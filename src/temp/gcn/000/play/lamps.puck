@@ -1,0 +1,120 @@
+/// The lights of a cave, from the file that each floor names: `gameLightMgr.cpp`, `GameLightSetting.h` and `light.cpp`
+/// of the original, and for how a light falls `GXInitLightSpot`. Two spots stand far above and far below what the
+/// camera looks at, and a third light makes what is wet shine. The file has them twice, for a player with the lamp that
+/// is found in the first cave and for one without it.
+module Lamps
+import Bearings
+import Gekkos
+import Scripts
+
+export struct Lamp {
+  ink: u32 = 0                              // Red in the lowest byte.
+  cut: Gekkos.Single                        // Where its cone ends, in degrees.
+}
+export struct Lights without == {
+  is_cave: bool = false
+  apart: Gekkos.Single                      // How far above and below the middle of the picture the two spots are.
+  above: Lamp
+  below: Lamp
+  shine: u32 = 0
+  ambient: u32 = 0
+  fog: u32 = 0
+  fog_from: Gekkos.Single
+  fog_to: Gekkos.Single
+}
+const n60: Gekkos.Single = Gekkos.of("60")
+const n1000: Gekkos.Single = Gekkos.of("1000")
+const n15000: Gekkos.Single = Gekkos.of("15000")
+const n180: Gekkos.Single = Gekkos.of("180")
+
+positional fn clear(l: &Lights) {
+  l.apart = n1000
+  l.above = Lamp(ink = 0xFF9B9B9B, cut = n60)
+  l.below = Lamp(ink = 0xFF9B9B9B, cut = n60)
+  l.shine = 0xFFFFFFFF
+  l.ambient = 0xFF202020
+  l.fog = 0xFF7F7F7F
+  l.fog_from = n1000
+  l.fog_to = n15000
+}
+
+// `Parameters::read`, for a block with a colour.
+positional fn read_ink(s: &Scripts.Script, before: u32) -> u32 {
+  var ink = before
+  while not Scripts.is_over(&s) bound 1000 {
+    let name = Scripts.word(&s)
+    if name == "_eof" { break }
+    let _ = Scripts.whole(&s)
+    if name == "u800" or name == "u801" or name == "u802" or name == "u803" {
+      let place = (u32(name[3] else 0) & 3) * 8
+      let n = u32(clamp(Scripts.whole(&s), 0, 255))
+      ink = (ink & ~(255 << place)) | (n << place)
+    } else {
+      Scripts.skip_line(&s)
+    }
+  }
+  return ink
+}
+// The same for one with up to two numbers.
+positional fn read_numbers(s: &Scripts.Script, first: &Gekkos.Single, second: &Gekkos.Single) {
+  while not Scripts.is_over(&s) bound 1000 {
+    let name = Scripts.word(&s)
+    if name == "_eof" { return }
+    let _ = Scripts.whole(&s)
+    if name == "f000" {
+      first = Scripts.single(&s)
+    } else if name == "f001" {
+      second = Scripts.single(&s)
+    } else {
+      Scripts.skip_line(&s)
+    }
+  }
+}
+// `GameLightSpotSetting::read`.
+positional fn read_set(s: &Scripts.Script, l: &Lights) {
+  let other = stack(Gekkos.Single)
+  read_numbers(&s, &l.apart, &other)
+  l.above.ink = read_ink(&s, l.above.ink)
+  read_numbers(&s, &l.above.cut, &other)
+  l.below.ink = read_ink(&s, l.below.ink)
+  read_numbers(&s, &l.below.cut, &other)
+  l.shine = read_ink(&s, l.shine)
+  l.ambient = read_ink(&s, l.ambient)
+  l.fog = read_ink(&s, l.fog)
+  read_numbers(&s, &l.fog_from, &l.fog_to)
+  let _ = read_ink(&s, 0)     // Of the shadows, which nothing here throws.
+}
+/// Reads the lights for a player who has the lamp, or for one who hasn't.
+export positional fn read(l: &Lights, text: [u8], has_lamp: bool) {
+  clear(&l)
+  let s = stack(Scripts.Script(text = text))
+  let version = Scripts.word(&s)
+  l.is_cave = Scripts.whole(&s) & 255 != 0
+  if not l.is_cave { return }
+  read_set(&s, &l)
+  // The first form of the file has one set alone, and then the other stays as it is at first.
+  if has_lamp { return }
+  clear(&l)
+  if version == "0001" { read_set(&s, &l) }
+}
+
+/// `GXInitLightSpot` with the way `GX_SP_COS2`: what the cosine and its square count, before all is cut at 0.
+export struct Cone without == { once: Gekkos.Single twice: Gekkos.Single plain: Gekkos.Single }
+export positional fn cone_of(cut: Gekkos.Single) -> Cone {
+  if not Gekkos.zero.less(cut) or Gekkos.of("90").less(cut) {
+    return Cone(once = Gekkos.zero, twice = Gekkos.zero, plain = Gekkos.one)
+  }
+  let cosine = Bearings.cosine(cut.times(Bearings.half_turn).over(n180))
+  let twice = Gekkos.one.over(Gekkos.one.minus(cosine))
+  return Cone(once = cosine.negated().times(twice), twice = twice, plain = Gekkos.zero)
+}
+
+example {
+  let l = stack(Lights)
+  read(
+    &l,
+    "{0001}\r\n1 # cave\r\n{\r\n{f000} 4 800.000000 # far\r\n{_eof}\r\n}\r\n{\r\n{u800} 4 10 # red\r\n{u801} 4 20\r\n{u802} 4 30\r\n{u803} 4 255\r\n{_eof}\r\n}{\r\n{f000} 4 45.0\r\n{_eof}\r\n}",
+    true,
+  )
+  l.is_cave and l.above.ink == 0xFF1E140A and l.apart.same(Gekkos.of("800")) and l.above.cut.same(Gekkos.of("45"))
+}

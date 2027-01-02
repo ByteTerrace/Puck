@@ -1,0 +1,1412 @@
+/// The title and all its pages: who flies, how the game is played and heard, the codes, the best, and whom one can read
+/// about. The original has this in `title_frontend.c`.
+module Titles
+import Diagrams
+import Elites
+import Frames
+import Lobbies
+import Menus
+import Phrases
+import Rosters
+import Saves
+import Sheets
+import Singles
+import Slots
+import Wheels
+import Wipes
+
+// Numbers that the original writes out.
+const n1_35: Singles.Single = Singles.of("1.35")
+const n1_075: Singles.Single = Singles.of("1.075")
+const n5: Singles.Single = Singles.of("5")
+const n0_8: Singles.Single = Singles.of("0.8")
+const n12: Singles.Single = Singles.of("12")
+const n127: Singles.Single = Singles.of("127")
+const n255: Singles.Single = Singles.of("255")
+const n2: Singles.Single = Singles.of("2")
+const n8: Singles.Single = Singles.of("8")
+const n30: Singles.Single = Singles.of("30")
+const n3: Singles.Single = Singles.of("3")
+const n23_2717: Singles.Single = Singles.of("23.2717")
+const n16: Singles.Single = Singles.of("16")
+const n4_99: Singles.Single = Singles.of("4.99")
+const n0_65: Singles.Single = Singles.of("0.65")
+const n0_6: Singles.Single = Singles.of("0.6")
+const less1: Singles.Single = Singles.of("-1")
+const less14: Singles.Single = Singles.of("-14")
+const n0_5: Singles.Single = Singles.of("0.5")
+const n0_14: Singles.Single = Singles.of("0.14")
+const less2: Singles.Single = Singles.of("-2")
+const less2_7: Singles.Single = Singles.of("-2.7")
+const n0_7: Singles.Single = Singles.of("0.7")
+const n254: Singles.Single = Singles.of("254")
+const n0_75: Singles.Single = Singles.of("0.75")
+const n128: Singles.Single = Singles.of("128")
+const n0_625: Singles.Single = Singles.of("0.625")
+const n0_55: Singles.Single = Singles.of("0.55")
+const n0_35664: Singles.Single = Singles.of("0.35664")
+const n0_14275: Singles.Single = Singles.of("0.14275")
+const less0_00168: Singles.Single = Singles.of("-0.00168")
+const less0_00081: Singles.Single = Singles.of("-0.00081")
+const n2_41421: Singles.Single = Singles.of("2.41421")
+const n0_025: Singles.Single = Singles.of("0.025")
+
+const zero = Singles.zero
+const one = Singles.one
+const panes_most = Sheets.panes_most
+const large = Menus.large
+const small = Menus.small
+const listed = Menus.listed
+const usual = Menus.usual
+const front = Menus.front
+const top = Menus.top
+
+/// What the title is told when it begins, one bit for each.
+export const must_choose_language: u32 = 1
+export const ends_dark: u32 = 2
+export const begins_with_best: u32 = 4
+export const begins_with_language: u32 = 8
+/// Only the sound of it is wanted.
+export const is_silent: u32 = 11
+
+/// The song of the title, and its group.
+export const song: u32 = 1
+
+export enum Step: u8 {
+  page = 0
+  goes = 1
+  wipes = 2
+  darkens = 3
+  pad = 4
+  rogue = 5
+  pilots = 6
+  new_pilot = 7
+  asks_name = 8
+  drops_name = 9
+  leaves_pilots = 10
+  asks_forget = 11
+  forgets = 12
+  code = 13
+  leaves_code = 14
+  best = 15
+  asks_settings = 16
+  volume = 17
+}
+export enum Asks: u8 { fades = 0 comes = 1 waits = 2 }
+export struct Title without == {
+  menu: Menus.Menu
+  ring: Slots.Ring
+  wheel: Wheels.Wheel
+  wipe: Wipes.Wipe
+  diagram: Diagrams.Diagram
+  elite: Elites.Elite
+  glow: Sheets.Glow
+  step: Step = .page
+  told: u32 = 0
+  clock: Singles.Single                       // In 30ths of a second.
+  part: Singles.Single                        // How much of the page is there,
+  last_part: Singles.Single                   // and how much there was before.
+  idle: Singles.Single                        // How long until a flight is shown.
+  language_time: Singles.Single
+  behind: Lobbies.Backdrop                    // The picture behind it all,
+  next: Lobbies.Backdrop                      // and the one that comes.
+  panel: Lobbies.Backdrop
+  mine: Lobbies.Backdrop
+  logo: Lobbies.Backdrop
+  logo_shade: u32 = panes_most
+  head: Lobbies.Backdrop
+  bar: Lobbies.Backdrop
+  bar_full: u32 = panes_most
+  bar_back: u32 = panes_most
+  bar_shade: Lobbies.Shade
+  behind_n: u32 in 0..7 = 0
+  behind_part: Singles.Single
+  is_bright: bool = false
+  next_leaf: Menus.Leaf = .title
+  keeps_behind: bool = false                  // The picture behind stays for the next page.
+  is_over: bool = false
+  has_medals: bool = false
+  // The pad.
+  pad_part: Singles.Single
+  turned: Singles.Single
+  turn_speed: Singles.Single
+  has_title: bool = false
+  // Reading about somebody.
+  read_step: u32 in 0..5 = 0
+  read_key: Menus.Does = .nothing
+  read_part: Singles.Single
+  leaves: bool = false
+  // The pilots.
+  slot_fade: Singles.Single                   // How much of the others is there while a name is written,
+  out_fade: Singles.Single                    // and while the page goes.
+  plays: bool = false
+  was_there: bool = true
+  name_long: u32 in 0..4 = 0
+  name_step: u32 in 0..3 = 0
+  drop_step: u32 in 0..4 = 0
+  drop_part: Singles.Single
+  letters_part: Singles.Single
+  has_pilots: bool = false
+  has_forgotten: bool = false
+  was_asked: bool = false
+  asks: Asks = .fades
+  asked_twice: bool = false
+  ask_part: Singles.Single
+  forget_step: u32 in 0..2 = 0
+  forget_part: Singles.Single
+  // The code.
+  code_part: Singles.Single
+  code_long: u32 in 0..9 = 0
+  // The best.
+  best_part: Singles.Single
+  best_speed: Singles.Single
+  // Asking about the settings.
+  forgets_sound: bool = false
+  settings_step: u32 in 0..5 = 0
+  settings_part: Singles.Single
+  settings_item: u32 in 0..Menus.items_most = 0
+  settings_ink: u32 = 0
+  // How loud it is.
+  volume_step: u32 in 0..4 = 0
+  volume_n: u32 in 0..3 = 0
+  volume_part: Singles.Single
+  last_effects: u8 = 0
+  last_speech: u8 = 0
+  spoken: [u16; 8]
+  signs: Lobbies.View                         // The signs of empty places.
+}
+
+/// Gets the view and the letters ready that the title and the summing up of a flight share.
+export positional fn begin_board(l: &Lobbies.Lobby, m: &Menus.Menu, g: &Sheets.Glow, rom: [u8]) {
+  m.inks = Menus.read_inks(rom)
+  Lobbies.set_view(&l, 512, 448)
+  let b = &l.board
+  b.has_solid_marks = false
+  Sheets.load(&b, rom, large, usual, 13, 0x20)
+  Sheets.load(&b, rom, small, usual, 17, 0x400)
+  Sheets.load(&b, rom, listed, top, 8, 0x200)
+  Sheets.add_hand(&b, listed, 0x14)
+  for i in 0..3u32 { Sheets.tint(&b, large, 8 + i * 2, m.inks.black) }
+  Sheets.add_hand(&b, small, 0x14)
+  Sheets.add_hand(&b, large, 0x14)
+  for i in 0..3u32 {
+    let pane = Sheets.pane_of(b, large, 8 + i * 2)
+    Sheets.reorder(&b, usual, pane, 0x19)
+  }
+  Sheets.begin_glow(&b, &g, small, 0x28, 14, -0xC8, -0x80, 0xB4, n1_35)
+  Sheets.tint(&b, small, 14, m.inks.pale)
+  Sheets.lay_as(&b, .centred, 0x200, 0)
+  l.speaker.is_there = false
+}
+
+// The name of the game, its shadow, and a head beside it.
+const logo_name: [u8] = "logo"
+positional fn make_logo(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) {
+  Lobbies.open_plain(&l, rom, &w, &t.logo, logo_name, 64, 32, false)
+  let logo = t.logo.pane
+  let shade = Sheets.add(&l.board)
+  t.logo_shade = shade
+  if logo < panes_most and shade < panes_most {
+    let p = &l.board.panes[logo]
+    p.look = p.look | Sheets.Look(3)
+    p.wide = n1_075
+    p.high = n1_075
+  }
+  Lobbies.put_at(&l, t.logo, -0xD0, -0xC5)
+  Sheets.insert(&l.board, usual, logo, 0x23)
+  if logo < panes_most and shade < panes_most {
+    l.board.panes[shade] = l.board.panes[logo]
+    l.board.panes[shade].x = l.board.panes[logo].x.plus(n5)
+    l.board.panes[shade].y = l.board.panes[logo].y.plus(n5)
+    l.board.panes[shade].ink = 0
+    let across = l.board.panes[logo].across
+    let down = l.board.panes[logo].down
+    let from = l.board.panes[logo].tiles
+    let to = Sheets.room(&l.board, wrap(across * down))
+    l.board.panes[shade].tiles = to
+    // Only what lies beyond the edge of the letters is seen of it.
+    for y in 0..down {
+      for x in 0..across {
+        let at = wrap(y * across + x)
+        let tile = if y + 1 < down and x + 1 < across then Sheets.no_tile else Sheets.tile_at(l.board, wrap(from + at))
+        Sheets.set_tile(&l.board, wrap(to + at), tile)
+      }
+    }
+  }
+  Sheets.insert(&l.board, usual, shade, 0x25)
+  var which: u32 = 0
+  for i in 0..12u32 { if ((l.keeper.player.codes >> (i + 7)) & 1) != 0 { which = i + 1 } }
+  let name = stack(Lobbies.Line())
+  Lobbies.add_text(&name, "the_head")
+  Lobbies.add_number(&name, which)
+  Lobbies.open_plain(&l, rom, &w, &t.head, Lobbies.line_of(name), 32, 32, false)
+  let head = t.head.pane
+  if head < panes_most {
+    let p = &l.board.panes[head]
+    p.look = p.look | Sheets.Look(3)
+    p.wide = n0_8
+  }
+  Lobbies.put_at(&l, t.head, 0x83, -0x86)
+  Sheets.insert(&l.board, usual, head, 0x22)
+}
+// The bar that shows how loud something is.
+positional fn make_bar(l: &Lobbies.Lobby, t: &Title) {
+  Lobbies.make_white(&l, &t.bar, 128, 16)
+  t.bar_full = Sheets.add(&l.board)
+  t.bar_back = Sheets.add(&l.board)
+  let tiles = if t.bar.pane < panes_most then l.board.panes[t.bar.pane].tiles else 0
+  for i in 0..2u32 {
+    let pane = if i == 0 then t.bar_full else t.bar_back
+    if pane < panes_most {
+      l.board.panes[pane] = Sheets.Pane(
+        across = 2,
+        down = 1,
+        look = Sheets.Look(3),
+        x = Singles.whole(-0x40),
+        y = Singles.whole(0x50),
+        wide = one,
+        high = one,
+        ink = if i == 0 then 0x208FFF else 0x482818,
+        tiles = tiles,
+      )
+    }
+    Sheets.insert(&l.board, usual, pane, 14 + i)
+  }
+  Lobbies.make_shade(&l, usual, &t.bar_shade, t.bar_back, 0x80, 0x10, n5, 15)
+}
+positional fn update_bar(l: &Lobbies.Lobby, t: &Title, part: Singles.Single, y: Singles.Single, volume: u8) {
+  let full = t.bar_full
+  let back = t.bar_back
+  if full >= panes_most or back >= panes_most { return }
+  l.board.panes[full].wide = Singles.whole(i32(volume)).over(n127)
+  let clear = Sheets.byte_of(part.times(n255))
+  for i in 0..2u32 {
+    let pane = if i == 0 then full else back
+    Sheets.set_clear(&l.board, pane, clear)
+    l.board.panes[pane].y = y
+  }
+  let is_there = not part.same(zero)
+  Sheets.show(&l.board, usual, full, is_there and not l.board.panes[full].wide.same(zero))
+  Sheets.show(&l.board, usual, back, is_there)
+  Lobbies.update_shade(&l, usual, t.bar_shade, zero)
+}
+
+/// Begins with the title. [told] says with which page.
+export positional fn begin(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works, told: u32) {
+  begin_board(&l, &t.menu, &t.glow, rom)
+  Lobbies.ask(&l, .group, song, 0, 0, 0)
+  Lobbies.ask(&l, .volume, 127, 50, 0xFE, 0)
+  Lobbies.ask(&l, .volume, 120, 50, 0xFD, 0)
+  Lobbies.ask(&l, .echo, 2, 0, 0, 0)
+  Slots.clear_all(&t.ring)
+  Wheels.begin(l, &t.wheel, rom)
+  t.told = told
+  t.pad_part = zero
+  t.last_part = zero
+  t.drop_part = zero
+  t.settings_part = zero
+  t.volume_part = zero
+  t.code_part = zero
+  t.out_fade = zero
+  t.read_part = zero
+  t.plays = false
+  t.leaves = false
+  t.was_there = true
+  t.name_long = 0
+  t.drop_step = 0
+  t.read_step = 0
+  t.read_key = .nothing
+  t.next_leaf = .title
+  t.name_step = 2
+  t.code_long = 0
+  t.last_effects = 0
+  t.last_speech = 0
+  t.forgets_sound = false
+  t.settings_step = 0
+  t.volume_step = 0
+  t.volume_n = 0
+  t.settings_item = 0
+  make_bar(&l, &t)
+  Diagrams.begin(&l, &t.diagram, rom, t.menu.inks.pale)
+  t.behind_n = u32(Lobbies.throw(&l)) % 7
+  Lobbies.make_later(&l, &t.next, 64, 32)
+  Lobbies.make_from(&l, &t.panel, t.next, 0xC0, 0xA0, false)
+  Sheets.insert(&l.board, usual, t.panel.pane, 0x14)
+  Lobbies.make_shade(&l, usual, &t.panel.shade, t.panel.pane, 0xC0, 0xA0, n8, 0x14)
+  for i in 0..Slots.count {
+    let p = &t.ring.slots[i].picture
+    Lobbies.make_from(&l, &p, t.next, 0x100, 0xA0, true)
+    Lobbies.make_shade(&l, usual, &p.shade, p.pane, 0x100, 0xA0, n12, 0x14)
+    let pane = p.pane
+    if pane < panes_most { l.board.panes[pane].look = l.board.panes[pane].look | .shade }
+    Sheets.insert(&l.board, usual, pane, 0x14)
+  }
+  Lobbies.open_plain(&l, rom, &w, &t.mine, "hilite", 128, 32, true)
+  Sheets.insert(&l.board, usual, t.mine.pane, 0x2D)
+  let name = stack(Lobbies.Line())
+  if told == 0 {
+    Lobbies.add_text(&name, "title")
+  } else {
+    Lobbies.add_text(&name, "back")
+    Lobbies.add_number(&name, t.behind_n + 1)
+  }
+  Lobbies.open(&l, rom, &w, &t.behind, Lobbies.line_of(name), 64, 32, false)
+  Lobbies.put_at(&l, t.behind, -0x100, -0xE0)
+  make_logo(&l, &t, rom, &w)
+  if told != is_silent { Lobbies.ask(&l, .song, song, song, 0, 0) }
+  t.step = .page
+  Menus.open(&l, &t.menu, rom, .title, (told & begins_with_language) != 0)
+  t.part = zero
+  t.turned = zero
+  t.turn_speed = zero
+  t.ring.part = zero
+  t.ring.speed = zero
+  t.ring.chosen = 0
+  t.menu.turn = 0
+  t.clock = zero
+  t.has_title = false
+  t.ring.words = one
+  t.best_part = zero
+  t.best_speed = zero
+  t.language_time = n30
+  l.time = zero
+  t.idle = n23_2717
+  t.keeps_behind = false
+  t.menu.is_turning = false
+  t.menu.is_mute = false
+  t.letters_part = zero
+  t.behind_part = zero
+  t.is_bright = false
+  t.has_medals = false
+  t.is_over = false
+  if (told & begins_with_best) != 0 {
+    Elites.begin(&t.elite)
+    t.best_speed = one
+    clear_page(&t.menu)
+    Menus.open(&l, &t.menu, rom, .best, false)
+    Menus.update(&l, &t.menu, zero, true, true, t.behind.pane)
+    t.menu.page.back = .pilots
+    t.step = .best
+  }
+  if (told & begins_with_language) != 0 {
+    clear_page(&t.menu)
+    Menus.open(&l, &t.menu, rom, .language, true)
+    Menus.update(&l, &t.menu, zero, true, true, t.behind.pane)
+    t.step = .page
+  }
+}
+positional fn clear_page(m: &Menus.Menu) {
+  m.page.count = 0
+  m.page.seen = 0
+}
+
+// Moves the page on. Whether it comes or goes is seen by how much of it is there.
+positional fn update_page(l: &Lobbies.Lobby, t: &Title) {
+  Menus.update(&l, &t.menu, t.part, not t.part.same(t.last_part), true, t.behind.pane)
+}
+// Leaves for another page, or for good.
+positional fn leave(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) {
+  if not t.keeps_behind { t.behind_n = (t.behind_n + (u32(Lobbies.throw(&l)) & 3) + 1) % 7 }
+  let name = stack(Lobbies.Line())
+  if (t.told & ends_dark) != 0 {
+    Lobbies.add_text(&name, "black")
+  } else if t.next_leaf == .title {
+    Lobbies.add_text(&name, "title")
+  } else {
+    Lobbies.add_text(&name, "back")
+    Lobbies.add_number(&name, t.behind_n + 1)
+  }
+  if not t.keeps_behind { let _ = Lobbies.send_for(&l, rom, &w, &t.next, Lobbies.line_of(name)) }
+  t.step = .goes
+}
+positional fn leave_back(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) {
+  t.next_leaf = t.menu.page.back
+  leave(&l, &t, rom, &w)
+}
+positional fn leave_dark(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) {
+  Lobbies.sound(&l, 0x17, 0x5F)
+  t.told = t.told | ends_dark
+  leave(&l, &t, rom, &w)
+}
+positional fn leave_for_music(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) {
+  l.keeper.player.wishes = l.keeper.player.wishes | .hears_music
+  leave_dark(&l, &t, rom, &w)
+}
+positional fn darken(l: &Lobbies.Lobby, t: &Title) {
+  if l.is_dark { return }
+  Lobbies.begin_dark(&l, front, n16)
+  Lobbies.song_to(&l, 0, 400, true)
+  t.step = .darkens
+}
+positional fn turn_switch(l: &Lobbies.Lobby, t: &Title, rom: [u8]) {
+  let s = Menus.switch_of(rom, t.menu.page.items[t.menu.page.chosen].param)
+  if s.is_wish {
+    l.keeper.player.wishes = Saves.Wish(u32(l.keeper.player.wishes) ^ (1 << s.bit))
+  } else {
+    l.keeper.player.marks = l.keeper.player.marks ^ (1 << s.bit)
+  }
+  Lobbies.sound(&l, 0x69, 0x64)
+  Menus.update_switches(&l, &t.menu, rom)
+  t.menu.page.shade = n4_99
+  Lobbies.apply_volumes(&l)
+}
+positional fn leave_pilots(t: &Title) {
+  t.out_fade = one
+  t.plays = true
+  t.step = .leaves_pilots
+}
+positional fn ask_settings(l: &Lobbies.Lobby, t: &Title, of_sound: bool) {
+  Lobbies.sound(&l, 0x17, 0x6E)
+  t.settings_part = zero
+  t.forgets_sound = of_sound
+  t.settings_step = 0
+  t.settings_item = t.menu.page.chosen
+  let pane = Sheets.pane_of(l.board, large, t.settings_item)
+  t.settings_ink = if pane < panes_most then l.board.panes[pane].ink else 0
+  t.step = .asks_settings
+}
+positional fn try_code(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) {
+  let told = Saves.take_code(rom, &l.keeper, t.menu.code[0..8])
+  match told.answer {
+    unknown { Lobbies.sound(&l, 0x66, 0x6E) }
+    is_on { Lobbies.sound(&l, 0x17, 0x5F) }
+    is_off { }
+  }
+  if told.is_kept { Saves.keep_wishes(rom, &l.keeper) }
+  for i in 0..8 { t.menu.code[i] = '-' }
+  Menus.write_items(&l, &t.menu, rom, 1, false)
+  t.code_long = 0
+  let codes = l.keeper.player.codes
+  if (codes & Saves.code_music) != 0 {
+    leave_for_music(&l, &t, rom, &w)
+    return
+  }
+  if (codes & (Saves.code_credits | Saves.code_on_foot)) != 0 { leave_dark(&l, &t, rom, &w) }
+}
+// Does what the chosen item is for.
+positional fn do_it(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) {
+  let does = t.menu.page.items[t.menu.page.chosen].does
+  let param = t.menu.page.items[t.menu.page.chosen].param
+  let pilot = t.ring.chosen
+  match does {
+    goes_back {
+      Lobbies.sound(&l, 0x6C, 0x64)
+      Saves.keep_wishes(rom, &l.keeper)
+      leave_back(&l, &t, rom, &w)
+    }
+    leaves_rogue, last_rogue, next_rogue { t.read_key = does }
+    opens {
+      Lobbies.sound(&l, 0x17, 0x6E)
+      t.next_leaf = Menus.Leaf(u8(param & 255)) else Menus.Leaf.title
+      if t.next_leaf == .rogues {
+        t.menu.last_item = -1
+        t.menu.rogue = 0
+      }
+      leave(&l, &t, rom, &w)
+    }
+    shows_rooms { leave_for_music(&l, &t, rom, &w) }
+    takes_pilot {
+      if t.menu.cards[pilot].is_there {
+        Lobbies.sound(&l, 0x17, 0x5F)
+        Saves.take_pilot(&l.keeper, pilot)
+        t.was_there = true
+        leave_pilots(&t)
+      } else {
+        Lobbies.sound(&l, 0x7A, 0x3C)
+        t.name_long = 0
+        t.slot_fade = one
+        t.name_step = 0
+        Wheels.set(&t.wheel, n0_65, less14)
+        Menus.announce(&t.menu, Menus.phrase(0xBF))
+        t.letters_part = zero
+        t.step = .new_pilot
+      }
+    }
+    plays { darken(&l, &t) }
+    turns { turn_switch(&l, &t, rom) }
+    keeps_name {
+      Lobbies.sound(&l, 0x17, 0x5F)
+      Saves.begin_pilot(&l.keeper, t.menu.cards[pilot].name[..], pilot)
+      t.was_there = false
+      leave_pilots(&t)
+    }
+    drops_name {
+      Lobbies.sound(&l, 0x18, 0x64)
+      Slots.forget_name(&t.menu, pilot)
+      t.has_pilots = false
+      t.drop_step = 1
+      t.drop_part = zero
+      t.step = .drops_name
+    }
+    forgets_pilot {
+      if t.menu.cards[pilot].is_there {
+        Lobbies.sound(&l, 0x69, 0x64)
+        Menus.announce(&t.menu, Menus.phrase(0xBD))
+        t.asked_twice = false
+        t.asks = .fades
+        t.ask_part = zero
+        t.step = .asks_forget
+      } else {
+        Lobbies.sound(&l, 0x18, 0x64)
+      }
+    }
+    forgets_game { ask_settings(&l, &t, false) }
+    forgets_sound { ask_settings(&l, &t, true) }
+    tries_code { try_code(&l, &t, rom, &w) }
+    music, effects, speech {
+      Lobbies.sound(&l, 0x69, 0x64)
+      t.volume_n = if does == .music then 0 else if does == .effects then 1 else 2
+      t.volume_step = 0
+      t.step = .volume
+    }
+    speaks {
+      Lobbies.sound(&l, 0x17, 0x6E)
+      l.keeper.player.language = u8(param & 255)
+      let _ = Phrases.read(
+        rom,
+        "front_TXT",
+        Phrases.Language(l.keeper.player.language) else Phrases.Language.english,
+        &l.book,
+      )
+      if l.keeper.player.language != 0 { l.keeper.player.wishes = l.keeper.player.wishes & ~Saves.Wish.no_captions }
+      leave_back(&l, &t, rom, &w)
+    }
+    is_sure {
+      if t.forgets_sound {
+        Saves.forget_volumes(&l.keeper)
+        Saves.keep_wishes(rom, &l.keeper)
+      } else {
+        let has_one_ear = (l.keeper.player.wishes & .one_ear) != .none
+        Saves.forget_wishes(&l.keeper)
+        Saves.keep_wishes(rom, &l.keeper)
+        if has_one_ear { l.keeper.player.wishes = l.keeper.player.wishes | .one_ear }
+      }
+      Lobbies.apply_volumes(&l)
+      Lobbies.sound(&l, 0x17, 0x5F)
+      t.settings_step = 3
+    }
+    is_not_sure {
+      Lobbies.sound(&l, 0x18, 0x64)
+      t.settings_step = 3
+    }
+    leaves_code {
+      Lobbies.sound(&l, 0x6C, 0x64)
+      t.code_part = one
+      t.step = .leaves_code
+    }
+    forgets_best {
+      Lobbies.sound(&l, 0x17, 0x5F)
+      Saves.forget_records(rom, &l.keeper)
+      leave_back(&l, &t, rom, &w)
+    }
+    else { }
+  }
+}
+// Goes back with a sound. False if nothing of the page is to move any more.
+positional fn go_back(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) -> bool {
+  Lobbies.sound(&l, 0x6C, 0x64)
+  Saves.keep_wishes(rom, &l.keeper)
+  if t.menu.page.leaf == .codes {
+    t.code_part = one
+    t.step = .leaves_code
+    return false
+  }
+  leave_back(&l, &t, rom, &w)
+  return true
+}
+// Lets the page come, and once it's there, takes the keys.
+positional fn choose(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) {
+  t.last_part = t.part
+  t.part = t.part.plus(l.time)
+  if t.part.above(one) {
+    let before = t.menu.page.chosen
+    t.part = one
+    if Lobbies.is_new(l, Lobbies.aside) and t.menu.page.items[before].does == .turns {
+      turn_switch(&l, &t, rom)
+    } else {
+      if Lobbies.is_new(l, Lobbies.ahead) { Menus.step(&t.menu, rom, false) }
+      if Lobbies.is_new(l, Lobbies.backward) { Menus.step(&t.menu, rom, true) }
+      if t.menu.page.chosen != before {
+        Lobbies.sound(&l, 0x16, 0x7F)
+        t.menu.page.shade = zero
+        t.menu.page.phase = n0_5
+      }
+      if (t.told & begins_with_language) != 0 { Lobbies.forget(&l, .back) }
+      if Lobbies.is_new(l, .back) and t.menu.page.back != t.menu.page.leaf {
+        if not go_back(&l, &t, rom, &w) { return }
+      } else if Lobbies.is_new(l, Lobbies.goes) {
+        do_it(&l, &t, rom, &w)
+      }
+    }
+  }
+  update_page(&l, &t)
+}
+
+positional fn step_page(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) {
+  if t.menu.page.leaf == .title {
+    t.idle = t.idle.minus(l.time)
+    if t.idle.less(zero) {
+      t.told = t.told | ends_dark
+      l.keeper.player.wishes = l.keeper.player.wishes | .shows_flight
+      leave(&l, &t, rom, &w)
+      update_page(&l, &t)
+      return
+    }
+    if l.held != .none { t.idle = n23_2717 }
+  }
+  if (t.told & must_choose_language) != 0 {
+    t.language_time = t.language_time.minus(l.time)
+    if t.language_time.less(zero) {
+      l.keeper.player.language = 0
+      if go_back(&l, &t, rom, &w) { update_page(&l, &t) }
+      return
+    }
+  }
+  choose(&l, &t, rom, &w)
+}
+positional fn step_goes(l: &Lobbies.Lobby, t: &Title) {
+  if t.part.above(zero) {
+    t.part = t.part.minus(l.time)
+    if t.part.less(zero) { t.part = zero }
+    Menus.update(&l, &t.menu, t.part, true, true, t.behind.pane)
+    return
+  }
+  if Lobbies.has_come(&l) == 0 and not t.keeps_behind { return }
+  let _ = Lobbies.throw(&l)
+  Wipes.begin(&l, &t.wipe, t.behind, t.next)
+  if (t.told & ends_dark) != 0 { Lobbies.song_to(&l, 0, 500, true) }
+  t.step = .wipes
+}
+positional fn step_wipes(l: &Lobbies.Lobby, t: &Title, rom: [u8]) {
+  if not Wipes.update(&l, &t.wipe, t.behind, t.next) and not t.keeps_behind { return }
+  if (t.told & ends_dark) != 0 {
+    t.is_over = true
+    return
+  }
+  t.keeps_behind = false
+  t.step = .page
+  match t.next_leaf {
+    title { t.idle = n23_2717 }
+    pad {
+      t.turn_speed = zero
+      t.turned = zero
+      t.pad_part = zero
+      Diagrams.set_words(&l, t.diagram, rom, u32(l.keeper.player.control), t.menu.inks.pale)
+      t.step = .pad
+    }
+    rogues {
+      t.leaves = false
+      t.read_step = 0
+      t.step = .rogue
+    }
+    pilots {
+      Slots.read(&l, &t.menu, &t.ring, t.next)
+      t.ring.part = zero
+      t.step = .pilots
+    }
+    codes {
+      Lobbies.sound(&l, 0x7A, 0x3C)
+      Wheels.set(&t.wheel, n0_14, less2_7)
+      t.code_part = zero
+      t.code_long = 0
+      t.step = .code
+    }
+    best {
+      Elites.begin(&t.elite)
+      t.best_part = zero
+      t.best_speed = one
+      t.step = .best
+    }
+    else { }
+  }
+  clear_page(&t.menu)
+  Menus.open(&l, &t.menu, rom, t.next_leaf, (t.told & begins_with_language) != 0)
+  t.part = zero
+}
+positional fn step_pad(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) {
+  if not t.turn_speed.same(zero) {
+    t.turned = t.turned.plus(t.turn_speed.times(l.time))
+    if t.turned.at_most(zero) or t.turned.at_least(one) {
+      t.turn_speed = zero
+      t.turned = zero
+    }
+    let is_past = (t.turned.above(n0_5) and t.turn_speed.above(zero))
+        or (t.turned.less(n0_5) and t.turn_speed.less(zero))
+    if not t.has_title and is_past {
+      Menus.make_pad_title(l, &t.menu)
+      t.menu.page.title = Menus.Said(from = .made)
+      let y = -0x48 - i32(t.menu.page.count) * 0x24 / 2 + t.menu.page.base + t.menu.page.y
+      Sheets.write(&l.board, large, Lobbies.line_of(t.menu.made), 9, t.menu.page.x - 0x100, y)
+      t.menu.page.shade = zero
+      Diagrams.set_words(&l, t.diagram, rom, u32(l.keeper.player.control), t.menu.inks.pale)
+      t.has_title = true
+    }
+  }
+  if t.turn_speed.same(zero) {
+    let way = l.keeper.player.control
+    if Lobbies.is_new(l, Lobbies.any_left) {
+      l.keeper.player.control = if way == 0 then 3 else way - 1
+      Lobbies.sound(&l, 0x7A, 0x41)
+      t.turned = one
+      t.turn_speed = less1
+      t.has_title = false
+    }
+    if Lobbies.is_new(l, Lobbies.any_right) {
+      let now = l.keeper.player.control
+      l.keeper.player.control = if now >= 3 then 0 else now + 1
+      Lobbies.sound(&l, 0x7A, 0x41)
+      t.turn_speed = one
+      t.has_title = false
+    }
+  }
+  choose(&l, &t, rom, &w)
+}
+positional fn step_rogue(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) {
+  let pane = t.panel.pane
+  if pane >= panes_most { return }
+  Lobbies.update_shade(&l, usual, t.panel.shade, zero)
+  let _ = Sheets.update_glow(&l.board, &t.glow, l.time)
+  let r = Menus.rogue_of(rom, t.menu.rogue)
+  match t.read_step {
+    0 {
+      l.board.panes[pane].across = (r.wide / 64) & 0xFFFF
+      l.board.panes[pane].down = (r.high / 32) & 0xFFFF
+      t.panel.shade.wide = r.wide
+      t.panel.shade.high = r.high
+      Lobbies.take_tiles(&l, t.panel, t.next, 0)
+      t.read_step = 1
+      let _ = Lobbies.send_for(&l, rom, &w, &t.panel, Menus.picture_of(rom, t.menu.rogue))
+      Lobbies.put_at(&l, t.panel, wrap(r.x - 0x100), wrap(r.y - 0xE0))
+      Lobbies.song_to(&l, 0x3C, 500, false)
+    }
+    1 {
+      if Lobbies.has_come(&l) == 0 { return }
+      Menus.said_of(rom, t.menu.rogue, &t.spoken)
+      Lobbies.begin_speech(&l, t.spoken[..], n0_7, 0x7D)
+      l.board.indent = i32(r.first & 0xFFFF)
+      l.board.indent_below = i32(r.lines & 0xFFFF)
+      Sheets.lay_as(&l.board, Sheets.Laid(0xD), 0, 0x1A1)
+      Sheets.start_glow(&l.board, &t.glow, Phrases.text_of(l.book, r.words), 8)
+      Sheets.lay_as(&l.board, .centred, 0x200, 0)
+      Sheets.show(&l.board, usual, pane, true)
+      l.board.panes[pane].look = l.board.panes[pane].look | Sheets.Look(3)
+      Sheets.set_clear(&l.board, pane, 0)
+      t.read_part = zero
+      t.read_step = 2
+    }
+    2 {
+      t.read_part = t.read_part.plus(l.time)
+      if t.read_part.above(one) { t.read_part = one }
+      Sheets.set_clear(&l.board, pane, Sheets.byte_of(t.read_part.times(n255)))
+      if t.read_part.same(one) {
+        l.board.panes[pane].look = l.board.panes[pane].look & ~Sheets.Look(3)
+        t.read_key = .nothing
+        t.read_step = 3
+      }
+    }
+    3 {
+      if Lobbies.is_new(l, .back) { t.read_key = .leaves_rogue }
+      if t.read_key != .nothing {
+        if t.read_key == .leaves_rogue {
+          t.leaves = true
+          t.menu.is_turning = false
+          Lobbies.sound(&l, 0x6C, 0x64)
+        } else {
+          t.keeps_behind = true
+          t.menu.is_turning = true
+          let is_next = t.read_key == .next_rogue
+          t.menu.last_item = if is_next then 2 else 0
+          t.menu.rogue = if is_next then min(t.menu.rogue + 1, 5)
+              else (if t.menu.rogue > 0 then t.menu.rogue - 1 else 0)
+          Lobbies.sound(&l, 0x17, 0x6E)
+        }
+        Sheets.end_glow(&t.glow)
+        l.board.panes[pane].look = l.board.panes[pane].look | Sheets.Look(3)
+        if l.speaker.is_there { Lobbies.stop_speech(&l) }
+        t.read_part = zero
+        t.read_step = 4
+        t.read_key = .nothing
+      }
+      Lobbies.forget(&l, .back)
+      choose(&l, &t, rom, &w)
+    }
+    else {
+      t.read_part = t.read_part.plus(l.time)
+      if t.read_part.above(one) { t.read_part = one }
+      Sheets.set_clear(&l.board, pane, Sheets.byte_of(one.minus(t.read_part).times(n255)))
+      if t.read_part.same(one) and Sheets.is_still(t.glow) {
+        Sheets.show(&l.board, usual, pane, false)
+        if t.leaves { t.next_leaf = t.menu.page.back }
+        leave(&l, &t, rom, &w)
+        update_page(&l, &t)
+      }
+    }
+  }
+}
+positional fn step_pilots(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) {
+  Slots.turn(&l, &t.menu, &t.ring, rom)
+  if t.ring.speed.same(zero) {
+    if Lobbies.is_new(l, Lobbies.any_right) {
+      Lobbies.sound(&l, 0x16, 0x7F)
+      t.ring.part = one.minus(l.time)
+      t.ring.speed = less1
+      t.menu.turn = if t.menu.turn == 0 then 2 else t.menu.turn - 1
+      t.ring.has_words = false
+    }
+    if Lobbies.is_new(l, Lobbies.any_left) {
+      Lobbies.sound(&l, 0x16, 0x7F)
+      t.ring.speed = one
+      t.menu.turn = if t.menu.turn == 2 then 0 else t.menu.turn + 1
+      t.ring.has_words = false
+    }
+  }
+  Slots.place(
+    &l,
+    &t.ring,
+    Lobbies.ease(Lobbies.rest(t.ring.part, one)).over(n3).plus(Singles.whole(i32(t.menu.turn)).over(n3)),
+  )
+  Lobbies.forget(&l, Lobbies.aside)
+  if not t.ring.part.same(zero) and not t.ring.part.same(one) { Lobbies.forget(&l, Lobbies.Keys(0xF09F00)) }
+  if not (t.ring.slots[0].is_there and t.ring.slots[1].is_there and t.ring.slots[2].is_there) {
+    Lobbies.forget(&l, .back)
+    choose(&l, &t, rom, &w)
+    return
+  }
+  if Lobbies.is_new(l, .back) {
+    Lobbies.sound(&l, 0x6C, 0x64)
+    t.out_fade = one
+    t.plays = false
+    t.step = .leaves_pilots
+    return
+  }
+  choose(&l, &t, rom, &w)
+}
+// The wheel turns. What is written grows by the letter in front, or loses the last one.
+positional fn write_letter(l: &Lobbies.Lobby, t: &Title, rom: [u8], part: Singles.Single, is_code: bool) {
+  let n = Wheels.update(&l, &t.wheel, t.clock, Lobbies.ease(part), true, is_code, true)
+  if not t.wheel.speed.same(zero) { return }
+  let pilot = t.ring.chosen
+  if Lobbies.is_new(l, Lobbies.goes) {
+    let c = t.wheel.letters[n]
+    var has_room = false
+    if is_code {
+      if t.code_long < 8 {
+        t.menu.code[t.code_long] = c
+        t.code_long = t.code_long + 1
+        has_room = true
+      }
+    } else if t.name_long < 3 {
+      t.menu.cards[pilot].name[t.name_long] = c
+      t.name_long = t.name_long + 1
+      has_room = true
+    }
+    if has_room {
+      Lobbies.sound(&l, 0x30, 0x50)
+      Menus.write_items(&l, &t.menu, rom, 1, false)
+    } else {
+      Lobbies.sound(&l, 0x18, 0x64)
+    }
+  }
+  if Lobbies.is_new(l, .back) {
+    var has_any = false
+    if is_code {
+      if t.code_long > 0 {
+        t.code_long = t.code_long - 1
+        t.menu.code[t.code_long] = '-'
+        has_any = true
+      }
+    } else if t.name_long > 0 {
+      t.name_long = t.name_long - 1
+      t.menu.cards[pilot].name[t.name_long] = '-'
+      has_any = true
+    }
+    if has_any {
+      Lobbies.sound(&l, 0x7B, 0x7F)
+      Menus.write_items(&l, &t.menu, rom, 1, false)
+    } else {
+      Lobbies.sound(&l, 0x18, 0x64)
+    }
+  }
+}
+positional fn chosen_is_there(t: Title) -> bool {
+  return t.ring.slots[t.ring.chosen].is_there and t.ring.slots[t.ring.chosen].fade.same(one)
+}
+positional fn step_new_pilot(l: &Lobbies.Lobby, t: &Title, rom: [u8]) {
+  if t.slot_fade.above(zero) {
+    t.slot_fade = t.slot_fade.minus(l.time)
+    if t.slot_fade.less(zero) { t.slot_fade = zero }
+  }
+  let half = if t.slot_fade.less(n0_5) then n0_5 else t.slot_fade
+  Slots.fade(&l, &t.ring, half.minus(n0_5).times(n2), true, true, false, false)
+  let pane = t.ring.slots[t.ring.chosen].picture.pane
+  match t.name_step {
+    0 {
+      if pane < panes_most { l.board.panes[pane].look = l.board.panes[pane].look | .clear }
+      Sheets.set_clear(&l.board, pane, Sheets.byte_of(t.slot_fade.times(n255)))
+      if t.slot_fade.same(zero) {
+        Sheets.show(&l.board, usual, pane, false)
+        Slots.choose(&t.ring, t.ring.chosen, "level0")
+        t.name_step = 1
+      }
+    }
+    1 { if chosen_is_there(t) { t.name_step = 2 } }
+    else {
+      if t.name_long == 3 {
+        Menus.ask_pilot(&l, &t.menu, rom, .nothing, true)
+        Menus.update(&l, &t.menu, t.part, false, true, t.behind.pane)
+        Menus.announce(&t.menu, Menus.phrase(0xBC))
+        t.step = .asks_name
+      }
+    }
+  }
+  if t.slot_fade.at_most(zero) {
+    t.letters_part = t.letters_part.plus(l.time)
+    if t.letters_part.above(one) { t.letters_part = one }
+    write_letter(&l, &t, rom, t.letters_part, false)
+  }
+}
+positional fn step_asks_name(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) {
+  if not t.slot_fade.less(one) {
+    choose(&l, &t, rom, &w)
+    return
+  }
+  t.slot_fade = t.slot_fade.plus(l.time)
+  if t.slot_fade.above(one) { t.slot_fade = one }
+  let _ = Wheels.update(&l, &t.wheel, t.clock, Lobbies.ease(one.minus(t.slot_fade)), false, false, false)
+  Slots.fade(&l, &t.ring, t.slot_fade, false, true, false, false)
+}
+positional fn step_drops_name(l: &Lobbies.Lobby, t: &Title, rom: [u8]) {
+  if t.drop_step == 1 {
+    t.drop_part = t.drop_part.plus(l.time.times(n2))
+    if t.drop_part.above(one) {
+      t.drop_part = one
+      Slots.choose(&t.ring, t.ring.chosen, "empty")
+      t.drop_step = 2
+    }
+  } else if t.drop_step == 2 {
+    if chosen_is_there(t) { t.drop_step = 3 }
+  }
+  if t.slot_fade.above(zero) {
+    t.slot_fade = t.slot_fade.minus(l.time)
+    if t.slot_fade.less(zero) { t.slot_fade = zero }
+    let half = if t.slot_fade.above(n0_5) then one.minus(t.slot_fade) else t.slot_fade
+    let part = one.minus(half.times(n2))
+    for i in 0..5u32 {
+      if i >= 2 or not t.was_asked { Sheets.fade(&l.board, large, i, Sheets.byte_of(part.times(n254))) }
+    }
+    Slots.fade(&l, &t.ring, one.minus(t.slot_fade), true, false, false, false)
+    Menus.fade_shade(&l, t.menu, t.part)
+    if t.slot_fade.less(n0_5) and not t.has_pilots {
+      Menus.show_pilots(&l, &t.menu, rom)
+      Menus.update(&l, &t.menu, t.part, false, true, t.behind.pane)
+      t.has_pilots = true
+    }
+  }
+  if t.slot_fade.same(zero) and (t.drop_step == 0 or t.drop_step == 3) {
+    t.was_asked = false
+    t.drop_step = 0
+    t.step = if t.has_forgotten then .forgets else .pilots
+    t.has_forgotten = false
+  }
+}
+positional fn step_leaves_pilots(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) {
+  t.out_fade = t.out_fade.minus(l.time.times(n3))
+  if t.out_fade.less(zero) { t.out_fade = zero }
+  Slots.fade(&l, &t.ring, t.out_fade, true, false, true, not t.was_there)
+  if not t.out_fade.same(zero) { return }
+  if t.plays {
+    darken(&l, &t)
+  } else {
+    t.menu.page.back = .title
+    leave_back(&l, &t, rom, &w)
+  }
+  update_page(&l, &t)
+}
+// Asks twice whether a pilot is to be forgotten.
+positional fn step_asks_forget(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) {
+  if t.asks == .waits {
+    if not Lobbies.is_new(l, Lobbies.goes) {
+      Lobbies.forget(&l, Lobbies.goes_or_back)
+      choose(&l, &t, rom, &w)
+      return
+    }
+    let pilot = t.ring.chosen
+    if t.menu.page.chosen == 3 and not t.asked_twice {
+      Lobbies.sound(&l, 0x69, 0x64)
+      t.asks = .fades
+      t.asked_twice = true
+      return
+    }
+    if t.menu.page.chosen == 3 {
+      Lobbies.sound(&l, 0x17, 0x5F)
+      Saves.forget_pilot(&l.keeper, pilot)
+      t.menu.cards[pilot].is_there = false
+      t.menu.cards[pilot].rank = 0
+      t.forget_part = zero
+      t.forget_step = 0
+      t.has_forgotten = true
+      Slots.forget_name(&t.menu, pilot)
+    } else {
+      Lobbies.sound(&l, 0x18, 0x64)
+    }
+    t.has_pilots = false
+    t.was_asked = true
+    t.slot_fade = one
+    Menus.announce(&t.menu, Menus.phrase(0xBC))
+    t.step = .drops_name
+    return
+  }
+  let goes = t.asks == .fades
+  t.ask_part = if goes then t.ask_part.plus(n2.times(l.time)) else t.ask_part.minus(n2.times(l.time))
+  if goes {
+    if t.ask_part.above(one) { t.ask_part = one }
+  } else if t.ask_part.less(zero) {
+    t.ask_part = zero
+    t.asks = .waits
+  }
+  let rest = one.minus(t.ask_part)
+  for i in 2..5u32 { Sheets.fade(&l.board, large, i, Sheets.byte_of(rest.times(n254))) }
+  if goes and not t.asked_twice { for i in 0..Slots.count { if i != t.ring.chosen { t.ring.slots[i].scale = rest } } }
+  Menus.fade_shade(&l, t.menu, t.part)
+  if goes and t.ask_part.same(one) {
+    Menus.ask_pilot(&l, &t.menu, rom, .asks, false)
+    if t.asked_twice { Menus.ask_again(&l, &t.menu, rom) }
+    Menus.update(&l, &t.menu, t.part, false, false, t.behind.pane)
+    t.asks = .comes
+  }
+}
+positional fn step_forgets(l: &Lobbies.Lobby, t: &Title) {
+  if t.forget_step != 0 {
+    if chosen_is_there(t) { t.step = .pilots }
+    return
+  }
+  t.forget_part = t.forget_part.plus(l.time.times(n2))
+  if t.forget_part.above(one) { t.forget_part = one }
+  let pane = t.ring.slots[t.ring.chosen].picture.pane
+  if pane < panes_most { l.board.panes[pane].look = l.board.panes[pane].look | .clear }
+  Sheets.set_clear(&l.board, pane, Sheets.byte_of(one.minus(t.forget_part).times(n255)))
+  if t.forget_part.same(one) {
+    Slots.choose(&t.ring, t.ring.chosen, "empty")
+    t.forget_step = 1
+  }
+}
+positional fn step_code(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) {
+  t.code_part = t.code_part.plus(l.time)
+  if t.code_part.above(one) { t.code_part = one }
+  if t.menu.page.chosen == 0 {
+    write_letter(&l, &t, rom, t.code_part, true)
+    Lobbies.forget(&l, Lobbies.Keys(0xC04300))
+  } else {
+    Lobbies.forget(&l, Lobbies.aside)
+    let _ = Wheels.update(&l, &t.wheel, t.clock, Lobbies.ease(t.code_part), false, true, false)
+    t.wheel.time = zero
+  }
+  choose(&l, &t, rom, &w)
+}
+positional fn step_leaves_code(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) {
+  t.code_part = t.code_part.minus(l.time)
+  if t.code_part.less(zero) { t.code_part = zero }
+  let _ = Wheels.update(&l, &t.wheel, t.clock, Lobbies.ease(t.code_part), false, true, false)
+  if t.code_part.same(zero) {
+    leave_back(&l, &t, rom, &w)
+    update_page(&l, &t)
+  }
+}
+positional fn step_best(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) {
+  t.best_part = t.best_part.plus(t.best_speed.times(l.time))
+  if t.best_part.above(one) { t.best_part = one }
+  if t.best_part.less(zero) { t.best_part = zero }
+  Elites.update(&l, t.menu, &t.elite, t.mine, t.clock, t.best_part, t.part.same(one))
+  if t.elite.step != .stands { return }
+  if t.part.same(one) and Lobbies.is_new(l, Lobbies.goes_or_back) and t.best_part.same(one) {
+    t.best_speed = less1
+    Lobbies.sound(&l, 0x6C, 0x64)
+  }
+  if t.best_part.same(zero) and t.best_speed.less(zero) {
+    Sheets.show(&l.board, usual, t.mine.pane, false)
+    leave_back(&l, &t, rom, &w)
+    update_page(&l, &t)
+    return
+  }
+  Lobbies.forget(&l, Lobbies.goes_or_back)
+  if t.best_speed.less(zero) { t.part = t.best_part }
+  choose(&l, &t, rom, &w)
+}
+positional fn mixed(from: u32, to: u32, part: Singles.Single) -> u32 {
+  var out: u32 = 0
+  for i in 0..4u32 {
+    let a = Singles.whole(i32((from >> (i * 8)) & 255)).times(one.minus(part))
+    let b = Singles.whole(i32((to >> (i * 8)) & 255)).times(part)
+    out = out | (Sheets.byte_of(a.plus(b)) << (i * 8))
+  }
+  return out
+}
+positional fn step_asks_settings(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) {
+  if t.settings_step == 2 {
+    choose(&l, &t, rom, &w)
+    return
+  }
+  let item = t.settings_item
+  let falls = t.settings_step == 1
+  t.settings_part = if falls then t.settings_part.minus(l.time) else t.settings_part.plus(l.time)
+  if falls {
+    if t.settings_part.less(zero) { t.settings_part = zero }
+  } else if t.settings_part.above(one) {
+    t.settings_part = one
+  }
+  Menus.update(
+    &l,
+    &t.menu,
+    if t.settings_step == 4 then t.settings_part else one.minus(t.settings_part),
+    true,
+    false,
+    t.behind.pane,
+  )
+  if t.settings_step == 0 {
+    let ink = mixed(t.settings_ink, t.menu.inks.gold, t.settings_part)
+    Sheets.tint(&l.board, large, item, ink)
+    Sheets.fade(&l.board, large, item, ink >> 24)
+  } else {
+    Sheets.fade(&l.board, large, item, 0xFE)
+  }
+  Sheets.fade(&l.board, large, 10, 0x55)
+  Sheets.fade(&l.board, large, 9, 0xFE)
+  match t.settings_step {
+    0 {
+      if not t.settings_part.same(one) { return }
+      Menus.ask_settings(&l, &t.menu, rom)
+      t.menu.page.seen = t.menu.page.seen | (1 << item)
+      t.menu.page.items[item].does = .nothing
+      t.settings_step = 1
+    }
+    1 { if t.settings_part.same(zero) { t.settings_step = 2 } }
+    3 {
+      if not t.settings_part.same(one) { return }
+      Menus.show_settings(&l, &t.menu, rom)
+      t.settings_part = zero
+      t.settings_step = 4
+    }
+    else {
+      if not t.settings_part.same(one) { return }
+      t.menu.page.phase = zero
+      t.step = .page
+    }
+  }
+}
+// How much of the bar and its two words is there, in place of the item.
+positional fn show_volume(l: &Lobbies.Lobby, t: &Title, part: Singles.Single, y: Singles.Single) {
+  update_bar(&l, &t, part, y, l.keeper.player.volumes[t.volume_n])
+  Sheets.fade(&l.board, large, t.menu.page.chosen, Sheets.byte_of(one.minus(part.times(n0_75)).times(n254)))
+  Sheets.fade(&l.board, small, 1, Sheets.byte_of(part.times(n254)))
+  Sheets.fade(&l.board, small, 2, Sheets.byte_of(part.times(n254)))
+}
+const samples_at: u32 = 0x800BE0FC
+positional fn step_volume(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) {
+  let chosen = t.menu.page.chosen
+  let y = Singles.whole(i32(chosen) * 36
+      - i32(t.menu.page.count) * 36 / 2
+      + t.menu.page.base
+      + t.menu.page.items[chosen].y
+      + 7)
+  let n = t.volume_n
+  if t.volume_step == 0 {
+    t.volume_part = zero
+    t.last_effects = l.keeper.player.volumes[1]
+    t.last_speech = l.keeper.player.volumes[2]
+    let down = y.plus(n2).cut()
+    Sheets.write(&l.board, small, Lobbies.words(l, 0xCD), 1, -0x155, down)
+    Sheets.write(&l.board, small, Lobbies.words(l, 0xCE), 2, -0xA8, down)
+    for i in 1..3u32 {
+      Sheets.tint(&l.board, small, i, t.menu.inks.pale)
+      let _ = Sheets.centre(&l.board, small, i, one)
+    }
+    t.volume_step = 1
+  }
+  if t.volume_step == 2 {
+    let volumes = &l.keeper.player.volumes
+    if t.last_effects != volumes[1] and not Lobbies.is_held(l, Lobbies.aside) {
+      let heard = if (Lobbies.throw(&l) & 1) != 0 then 0x19 else 0xA
+      Lobbies.sound(&l, heard, 0x7F)
+      t.last_effects = l.keeper.player.volumes[1]
+    }
+    if t.last_speech != l.keeper.player.volumes[2]
+        and not Lobbies.is_held(l, Lobbies.aside)
+        and not l.speaker.is_there {
+      t.spoken[0] = Menus.sample_of(rom, samples_at, u32(Lobbies.throw(&l)) & 3)
+      t.spoken[1] = 0xFFFF
+      Lobbies.begin_speech(&l, t.spoken[..], n0_7, 0x7F)
+      t.last_speech = l.keeper.player.volumes[2]
+    }
+    if Lobbies.is_held(l, Lobbies.any_left) and l.keeper.player.volumes[n] != 0 {
+      l.keeper.player.volumes[n] = l.keeper.player.volumes[n] - 1
+      Lobbies.apply_volumes(&l)
+    }
+    if Lobbies.is_held(l, Lobbies.any_right) and l.keeper.player.volumes[n] < 0x80 {
+      l.keeper.player.volumes[n] = l.keeper.player.volumes[n] + 1
+      Lobbies.apply_volumes(&l)
+    }
+    update_bar(&l, &t, t.volume_part, y, l.keeper.player.volumes[n])
+    t.menu.is_mute = l.keeper.player.volumes[2] == 0
+    Menus.update_switches(&l, &t.menu, rom)
+    if Lobbies.is_new(l, Lobbies.goes_or_back) {
+      Lobbies.sound(&l, 0x17, 0x6E)
+      t.volume_part = zero
+      t.volume_step = 3
+    }
+  } else {
+    t.volume_part = t.volume_part.plus(l.time.times(n3))
+    if t.volume_part.above(one) { t.volume_part = one }
+    let is_going = t.volume_step == 3
+    show_volume(&l, &t, if is_going then one.minus(t.volume_part) else t.volume_part, y)
+    if t.volume_part.same(one) { if is_going { t.step = .page } else { t.volume_step = 2 } }
+  }
+  Lobbies.forget(&l, Lobbies.Keys(0xF0DF00))
+  choose(&l, &t, rom, &w)
+}
+
+// The name of the game with its two marks, which only the first page has.
+positional fn show_logo(l: &Lobbies.Lobby, t: &Title) {
+  let is_there = t.menu.page.leaf == .title
+  let clear = Sheets.byte_of(t.part.times(n255))
+  Sheets.set_clear(&l.board, t.logo.pane, clear)
+  Sheets.show(&l.board, usual, t.logo.pane, is_there)
+  Sheets.set_clear(&l.board, t.logo_shade, Sheets.byte_of(t.part.times(n128)))
+  Sheets.show(&l.board, usual, t.logo_shade, is_there)
+  Sheets.set_clear(&l.board, t.head.pane, clear)
+  Sheets.show(&l.board, usual, t.head.pane, is_there)
+  if not is_there { return }
+  Sheets.write(&l.board, small, "\u{6}", 1, -0x4B, -0xC1)
+  Sheets.write(&l.board, small, "\u{5}", 2, -0x46, -0x93)
+  for i in 1..3u32 {
+    let pane = Sheets.pane_of(l.board, small, i)
+    Sheets.set_ink(&l.board, pane, if i == 1 then t.menu.inks.black else t.menu.inks.pale)
+    let _ = Sheets.centre(&l.board, small, i, n0_6)
+    if pane < panes_most {
+      l.board.panes[pane].high = if i == 1 then n0_625 else n0_55
+      l.board.panes[pane].wide = l.board.panes[pane].wide.times(n0_8)
+    }
+    Sheets.fade(&l.board, small, i, Sheets.byte_of(t.part.times(n254)))
+  }
+}
+/// Says that the pad is missing, in the set of letters [n].
+export positional fn show_no_pad(
+  l: &Lobbies.Lobby,
+  n: u32 in 0..12,
+  layer: u32,
+  x: i32,
+  scale: Singles.Single,
+  higher: Singles.Single,
+  gold: u32,
+  part: Singles.Single,
+) {
+  if not l.keeper.player.has_no_pad {
+    Sheets.fade(&l.board, n, layer, 0)
+    return
+  }
+  Sheets.lay_as(&l.board, .centred, 0x200, 0)
+  Sheets.write(&l.board, n, Lobbies.words(l, 0xD4), layer, x, 0xBE)
+  Sheets.tint(&l.board, n, layer, gold)
+  let _ = Sheets.centre(&l.board, n, layer, scale)
+  let pane = Sheets.pane_of(l.board, n, layer)
+  if pane < panes_most { l.board.panes[pane].high = l.board.panes[pane].high.times(higher) }
+  Sheets.fade(&l.board, n, layer, Sheets.byte_of(part.times(n254)))
+}
+
+/// Goes through a tick of the title. False once it is over.
+export positional fn update(l: &Lobbies.Lobby, t: &Title, rom: [u8], w: &Rosters.Works) -> bool {
+  t.clock = t.clock.plus(l.time.times(n30))
+  let _ = Lobbies.throw(&l)
+  if not t.is_bright {
+    t.behind_part = t.behind_part.plus(l.time.times(n3))
+    if t.behind_part.above(one) { t.behind_part = one }
+    let bright = Sheets.byte_of(t.behind_part.times(n255))
+    let pane = t.behind.pane
+    if pane < panes_most {
+      l.board.panes[pane].look = l.board.panes[pane].look | .tinted
+      l.board.panes[pane].ink = bright | (bright << 8) | (bright << 16) | 0xFF000000
+    }
+    if t.behind_part.same(one) { t.is_bright = true }
+  }
+  l.view.thing_count = 0
+  l.view.light_count = 0
+  Lobbies.show(&l, Lobbies.pane_of(t.behind.pane), Lobbies.nothing)
+  match t.step {
+    page { step_page(&l, &t, rom, &w) }
+    goes { step_goes(&l, &t) }
+    wipes { step_wipes(&l, &t, rom) }
+    darkens {
+      t.part = t.part.minus(l.time)
+      if t.part.less(zero) {
+        t.part = zero
+        if Lobbies.update_dark(&l) { t.is_over = true }
+      }
+      Menus.update(&l, &t.menu, t.part, true, true, t.behind.pane)
+    }
+    pad { step_pad(&l, &t, rom, &w) }
+    rogue { step_rogue(&l, &t, rom, &w) }
+    pilots { step_pilots(&l, &t, rom, &w) }
+    new_pilot { step_new_pilot(&l, &t, rom) }
+    asks_name { step_asks_name(&l, &t, rom, &w) }
+    drops_name { step_drops_name(&l, &t, rom) }
+    leaves_pilots { step_leaves_pilots(&l, &t, rom, &w) }
+    asks_forget { step_asks_forget(&l, &t, rom, &w) }
+    forgets { step_forgets(&l, &t) }
+    code { step_code(&l, &t, rom, &w) }
+    leaves_code { step_leaves_code(&l, &t, rom, &w) }
+    best { step_best(&l, &t, rom, &w) }
+    asks_settings { step_asks_settings(&l, &t, rom, &w) }
+    volume { step_volume(&l, &t, rom, &w) }
+  }
+  Slots.update(&l, &t.ring, rom, &w)
+  // The signs of the pilots lie over all else, and are put together by themselves.
+  show_no_pad(&l, small, 16, -96, one, one, t.menu.inks.gold, one)
+  let signs = &t.signs
+  signs.thing_count = 0
+  Slots.put_signs(&signs, &t.ring)
+  Menus.update_news(&l, &t.menu, rom)
+  let pane = t.ring.slots[t.ring.chosen].picture.pane
+  if Sheets.is_shown(l.board, usual, pane) {
+    Menus.fade_medals(&l, Singles.whole(i32(Sheets.clear_of(l.board, pane))).over(n255).times(t.ring.words))
+    t.has_medals = true
+  } else if t.has_medals {
+    Menus.fade_medals(&l, zero)
+    t.has_medals = false
+  }
+  for i in 0..Slots.count { Lobbies.update_shade(&l, usual, t.ring.slots[i].picture.shade, less2) }
+  if l.speaker.is_there and Lobbies.update_speech(&l) {
+    Lobbies.song_to(&l, 0x78, 500, false)
+    l.speaker.is_there = false
+  }
+  if t.step == .wipes {
+    let frame = stack(Frames.Frame())
+    Frames.set_scale(&frame, n0_35664, n0_14275, one)
+    Slots.move_by(&frame, Frames.Point(x = less0_00168, y = less0_00081, z = n2_41421))
+    Lobbies.put(&l.view, .wipe, 0, 0, frame)
+  }
+  if (t.told & ends_dark) == 0 or t.idle.less(zero) { show_logo(&l, &t) }
+  t.pad_part = if t.step == .pad then t.pad_part.plus(l.time) else t.pad_part.minus(l.time)
+  if t.pad_part.above(one) { t.pad_part = one }
+  if t.pad_part.less(zero) { t.pad_part = zero }
+  let half = if t.turned.above(n0_5) then one.minus(t.turned) else t.turned
+  if t.pad_part.above(n0_025) {
+    Diagrams.put_pad(&l.view, t.pad_part, t.clock, t.turned)
+    Diagrams.put_words(&l, &t.diagram, t.pad_part.times(one.minus(half.times(n2))))
+  } else {
+    Sheets.fade(&l.board, small, 0, 0)
+  }
+  if t.is_over {
+    Lobbies.end_dark(&l)
+    Lobbies.ask(&l, .silence, 0, 0, 0, 0)
+    Lobbies.ask(&l, .echo, 0, 0, 0, 0)
+    return false
+  }
+  Lobbies.show(&l, Lobbies.list_of(usual), Lobbies.list_of(front))
+  if t.signs.thing_count != 0 {
+    l.view.thing_count = t.signs.thing_count
+    for i in 0..Slots.count { l.view.things[i] = t.signs.things[i] }
+    Lobbies.show(&l, Lobbies.nothing, Lobbies.nothing)
+  }
+  l.view.thing_count = 0
+  Lobbies.show(&l, Lobbies.nothing, Lobbies.list_of(top))
+  return true
+}

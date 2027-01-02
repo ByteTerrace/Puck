@@ -2,6 +2,8 @@
 /// What is not in CardSpirv is refused, so that a shader has no calls, no remainder with a sign, no arrays of its own
 /// and no atomics.
 module CardRules
+import ByteWords
+import Integers
 import Memory
 import Pir
 import CardSpirv
@@ -48,7 +50,8 @@ positional fn operand(w: &Walk, k: u64) -> u32 { return w.operands[k] else 0 }
 positional fn text_end(w: &Walk, from: u64) -> u64 {
   for k in from..length(w.operands) bound greatest(u32) {
     let word = w.operands[k] else { break }
-    if word & 0xFF == 0 or word & 0xFF00 == 0 or word & 0xFF0000 == 0 or word >> 24 == 0 { return k + 1 }
+    // A text ends in the word that has a byte of zeros.
+    if ByteWords.place_of(ByteWords.marks_of_none(u64(word))) < size(u32) { return k + 1 }
   }
   return length(w.operands) + 1
 }
@@ -67,21 +70,18 @@ positional fn fact(facts: &[Fact], id: u32) -> Fact {
   return facts[id] else Fact()
 }
 
-/// Writes [text] behind what [told] says already.
-export positional fn say(told: &Texts.Writer, text: [u8]) { told.write(text) }
-
 // Says which rule the instruction before [w.at] breaks.
 positional fn breaks(told: &Texts.Writer, w: &Walk, rule: [u8], wanted: [u8]) -> bool {
-  say(&told, "FRM01 The shader breaks the rule `")
-  say(&told, rule)
-  say(&told, "` with `")
-  say(&told, CardSpirv.name(number = w.number))
-  say(&told, "` (")
+  told.write("FRM01 The shader breaks the rule `")
+  told.write(rule)
+  told.write("` with `")
+  told.write(CardSpirv.name(number = w.number))
+  told.write("` (")
   told.write_number(w.number)
-  say(&told, ") before word ")
+  told.write(") before word ")
   told.write_number(w.at)
-  say(&told, ": ")
-  say(&told, wanted)
+  told.write(": ")
+  told.write(wanted)
   return false
 }
 
@@ -129,7 +129,7 @@ positional fn held(math: u32, a: Known, b: Known) -> Known {
 export fn check(words: [u32], stage: Pir.Stage, from: &Memory.Source, told: &Texts.Writer) -> bool {
   let ids = words[CardSpirv.bound_word] else 0
   let facts = alloc([Fact; ids], &from) else {
-    say(&told, "FRM01 Out of memory checking the shader.")
+    told.write("FRM01 Out of memory checking the shader.")
     return false
   }
   return keeps(words, stage, &facts, &told)
@@ -260,7 +260,7 @@ positional fn learn(w: &Walk, facts: &[Fact], code: CardSpirv.Code, type: Fact) 
   }
   var made = Fact(.none, type.width)
   if code == .constant {
-    made = constant(u64(b) | (u64(w.operand(3)) << 32), type.width)
+    made = constant(Integers.u64_of(high = w.operand(3), low = b), type.width)
   } else if code == .constant_composite or code == .composite_construct {
     let parts = w.operands[2..] else { return true }
     made = lanes(&facts, type.width, parts)

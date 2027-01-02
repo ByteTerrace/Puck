@@ -9,9 +9,11 @@
 ///     if not p.ends() { return false }
 ///     Lastcheck.check(&p.promise, length(code), read, &found, from)
 module Promising
+import Arenas
 import ArmReading
 import BitWords
 import Chips
+import Integers
 import Lastcheck
 import Lists
 import Modules
@@ -134,9 +136,7 @@ positional fn is_flat(types: &Types.Table, type: u32) -> bool depth 64 bound gre
   if row.is.form == .plain { return true }
   if row.is.form == .array { return is_flat(&types, row.is.of) }
   if row.is.form != .record { return false }
-  let parts = types.parts(row.is.parts)
-  for k in 0..length(parts) { if not is_flat(&types, parts[k].type) { return false } }
-  return true
+  return all(for part in types.parts(row.is.parts) { is_flat(&types, part.type) })
 }
 
 // The number of the shape that was the one [nth] to be put down.
@@ -147,8 +147,7 @@ positional fn number_of(nth: u64) -> u8 { return u8(min(nth, most_shapes)) + 1 }
 positional fn shape(p: &Maker, types: &Types.Table, type: u32, is_many: bool, is_written: bool) -> u8 {
   if type == 0 or types.row(type).traits & .hides == .none { return 0 }
   let key = u64(type) * 4 + (if is_many then 2u64 else 0) + (if is_written then 1u64 else 0)
-  let had = p.shaped.used()
-  for k in 0..length(had) { if had[k] == key { return number_of(k) } }
+  if let k = first_position(for had in p.shaped.used() where had == key) { return number_of(u64(k)) }
   // What gets no number of its own may hide anything.
   if p.shaped.count >= most_shapes { return Lastcheck.mixed }
   p.room.push(&p.shaped, key)
@@ -168,8 +167,7 @@ positional fn shape(p: &Maker, types: &Types.Table, type: u32, is_many: bool, is
 // one more.
 positional fn members(p: &Maker, types: &Types.Table, type: u32) -> u8 {
   let key = key_of_block | type
-  let had = p.shaped.used()
-  for k in 0..length(had) { if had[k] == key { return number_of(k) } }
+  if let k = first_position(for had in p.shaped.used() where had == key) { return number_of(u64(k)) }
   if p.shaped.count >= most_shapes { return 0 }
   p.room.push(&p.shaped, key)
   let made: u8 = wrap(u8(p.shaped.count))
@@ -195,8 +193,7 @@ const key_of_filling: u64 = 1 << 62
 positional fn filling(p: &Maker, types: &Types.Table, type: u32) -> u8 {
   if type == 0 or types.row(type).traits & .hides == .none { return 0 }
   let key = key_of_filling | type
-  let had = p.shaped.used()
-  for k in 0..length(had) { if had[k] == key { return number_of(k) } }
+  if let k = first_position(for had in p.shaped.used() where had == key) { return number_of(u64(k)) }
   if p.shaped.count >= most_shapes { return 0 }
   p.room.push(&p.shaped, key)
   let made: u8 = wrap(u8(p.shaped.count))
@@ -272,7 +269,7 @@ positional fn words(p: &Maker, types: &Types.Table, type: u32, to: &Lists.List(W
     let is_vector = kind == .float32
     let each: u32 = if kind == .i128 or kind == .u128 then 2 else if kind == .i256 or kind == .u256 then 4 else 1
     let count: u32 = (each * max(u32(row.is.lanes), 1))
-    for _ in 0..count { p.room.push(&to, Word(is_vector = is_vector, secret = secret)) }
+    p.room.push_repeated(&to, Word(is_vector = is_vector, secret = secret), count)
   }
 }
 
@@ -442,26 +439,14 @@ positional fn signature(
     }
   }
   let fits = has_room(takes.count, all_takes) and has_room(gives.count, all_gives)
-  if let all = all_takes { fill_up(&p, &takes, all) }
-  if let all = all_gives { fill_up(&p, &gives, all) }
+  // The words that are added are public ones.
+  if let all = all_takes { p.room.extend_zeroed(&takes, all) }
+  if let all = all_gives { p.room.extend_zeroed(&gives, all) }
   return fits
 }
 
 // Whether [count] words are no more than somebody counted.
 positional fn has_room(count: u32, all: u32?) -> bool { return count <= (all else greatest(u32)) }
-
-// Puts public words behind [to] until it has [count].
-positional fn fill_up(p: &Maker, to: &Lists.List(Word), count: u32) {
-  while to.count < count and not p.room.short bound greatest(u32) { p.room.push(&to, Word()) }
-}
-
-// Puts the declared types of the parameters of [f] behind [to].
-positional fn declared_types(p: &Maker, m: &Modules.Module, f: Modules.Function, to: &Lists.List(u32)) {
-  for k in 0..f.params.count {
-    let param = m.params.get((i64(f.params.at) + k)) else { continue }
-    p.room.push(&to, param.type)
-  }
-}
 
 // The registers that no function leaves a number of its own in: the stack pointer, and the one that has where it
 // returns to.
@@ -472,14 +457,6 @@ export positional fn takes_report(p: &Maker) {
   p.promise.results = general_bit(&p, 0, true)
   p.promise.junk = ~p.cpu.survive & ~general_bit(&p, 0, false) & ~Lastcheck.flag_bit & ~own_registers(&p)
   p.promise.slot_end = 0
-}
-
-/// Says what the function [of] of [m] takes and gives, as declared.
-export positional fn takes(p: &Maker, types: &Types.Table, m: &Modules.Module, of: u32) {
-  let f = m.functions.get(of) else { return }
-  let params = stack(Lists.List(u32))
-  declared_types(&p, &m, f, &params)
-  takes_types(&p, &types, params.used(), f.gives)
 }
 
 /// The same by the types themselves: of each parameter in order, and of the result or 0. A version of an open function
@@ -517,8 +494,8 @@ export struct Plain { general: u32 = 0 vector: u32 = 0 }
 // Puts so many public words behind [to]. Nothing is said of an address among them, so none that leads to a secret goes
 // there.
 positional fn plain_words(p: &Maker, count: Plain, to: &Lists.List(Word)) {
-  fill_up(&p, &to, count.general)
-  for _ in 0..count.vector { p.room.push(&to, Word(is_vector = true)) }
+  p.room.extend_zeroed(&to, count.general)
+  p.room.push_repeated(&to, Word(is_vector = true), count.vector)
 }
 
 /// Says that the function takes and gives so many words, all of them public, as one does of which no source declares
@@ -603,7 +580,7 @@ positional fn results_of_routines(p: &Maker) -> u128 {
 
 /// Says that the call behind which the code is at [next] is the routine that writes zeros over the bytes at its first
 /// operand, as many as its second says.
-export positional fn erases(p: &Maker, next: u32) {
+positional fn erases(p: &Maker, next: u32) {
   let first = general(&p, 0, false) else { return }
   let second = general(&p, 1, false) else { return }
   let one = stack(Lastcheck.Called)
@@ -620,7 +597,7 @@ export positional fn erases(p: &Maker, next: u32) {
 }
 
 /// Says that the call behind which the code is at [next] is the routine that gives back a secret as a public value.
-export positional fn reveals(p: &Maker, next: u32) {
+positional fn reveals(p: &Maker, next: u32) {
   let first = general(&p, 0, false) else { return }
   let one = stack(Lastcheck.Called)
   one.next = next
@@ -678,19 +655,49 @@ export positional fn routine(p: &Maker, name: [u8], next: u32) -> bool {
 /// Where the buffers lie only whoever laid the frame out knows; nothing of secrets is taken from that.
 export positional fn buffers(p: &Maker, at: i64, bytes: i64) {
   p.room.push(&p.laid, Laying(at = at, bytes = bytes))
-  var from = sat(at + i64(Lastcheck.words_below) * 8)
+  let from = sat(at + i64(Lastcheck.words_below) * 8)
   let end = sat(from + bytes)
-  let first = from / 8
+  // The word that the first byte lies in, which is one below the followed ones for a byte below them.
+  let first = Integers.floor_divide(a = from, b = 8)
   if first >= 0 and first < i64(Lastcheck.most_words) {
     BitWords.add(to = p.started, number = wrap(u32(first))) else { return }
   }
-  while from < end bound greatest(u32) {
-    let word = from / 8
-    if word >= 0 and word < i64(Lastcheck.most_words) {
-      BitWords.add(to = p.buffered, number = wrap(u32(word))) else { return }
-    }
-    from = sat(from + 8)
-  }
+  if from >= end { return }
+  // Each word that has a byte of the buffer, of those that are followed.
+  let low: u32 = wrap(u32(clamp(first, 0, i64(Lastcheck.most_words))))
+  let high: u32 = wrap(u32(clamp(
+    sat(Integers.floor_divide(a = sat(end - 1), b = 8) + 1),
+    0,
+    i64(Lastcheck.most_words),
+  )))
+  BitWords.add_range(to = p.buffered, at = low, count = sat(high - low)) else { return }
+}
+
+// Whether a buffer of [bytes] bytes from the byte [from] of the followed ones on makes buffers of the words
+// [low]..[high] and of no others, and has its beginning at [low] if [starts] and else none.
+positional fn marks(from: i64, bytes: i64, low: u32, high: u32, starts: bool) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let maker = stack(Maker)
+  begin(&maker, .x64, &room)
+  buffers(&maker, sat(from - i64(Lastcheck.words_below) * 8), bytes)
+  if not ends(&maker) { return false }
+  return all(for word in 0..Lastcheck.most_words {
+    BitWords.contains(of = maker.promise.buffers, number = word) == (word >= low and word < high)
+        and BitWords.contains(of = maker.promise.starts, number = word) == (starts and word == low)
+  })
+}
+
+example {
+  marks(0, 16, 0, 2, true) and marks(8, 9, 1, 3, true) and marks(4, 8, 0, 2, true)
+  // Bytes below the followed ones are no part of any word, also where they are fewer than a word.
+  marks(-4, 2, 0, 0, false) and marks(-16, 16, 0, 0, false) and marks(-7, 7, 0, 0, false)
+  marks(-4, 16, 0, 2, false) and marks(-8, 12, 0, 1, false)
+  let past = i64(Lastcheck.most_words) * 8
+  marks(past - 4, 16, Lastcheck.most_words - 1, Lastcheck.most_words, true)
+  marks(past, 16, Lastcheck.most_words, Lastcheck.most_words, false)
 }
 
 /// Says that the instruction at the byte [at] names memory of the buffer [nth] of those told before. Of a buffer that

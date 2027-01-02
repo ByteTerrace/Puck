@@ -144,6 +144,18 @@ export positional fn set_speed(c: &Minds.Council, slot: u32 in 0..most, speed: S
   if c.moves[slot].how != .path { return }
   FlightPaths.set_speed(&c.moves[slot].follower, c.atlas.paths[..], speed, Singles.zero, Singles.zero, false)
 }
+/// Has it go over to another speed in [time] seconds.
+export positional fn change_speed(
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  speed: Singles.Single,
+  is_part: bool,
+  time: Singles.Single,
+) {
+  if c.moves[slot].how == .path {
+    FlightPaths.set_speed(&c.moves[slot].follower, c.atlas.paths[..], speed, Singles.zero, time, is_part)
+  }
+}
 /// A blow pushes it off its path.
 export positional fn push(s: Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, by: Frames.Point) {
   if c.moves[slot].how == .path { FlightPaths.push_away(&c.moves[slot].follower, s.pool.actors[slot].on, by) }
@@ -238,7 +250,6 @@ positional fn follow(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, 
   let m = &c.moves[slot]
   let mind = &c.all[slot]
   let a = &s.pool.actors[slot]
-  let before = m.follower.path
   h.goes_on = FlightPaths.begin_step(
     &m.follower,
     &a.on,
@@ -253,7 +264,7 @@ positional fn follow(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, 
     s.time,
     &h.said,
   )
-  if m.follower.path != before { Crafts.forget(&s.crafts[slot]) }
+  if h.said.turns_over { Crafts.forget(&s.crafts[slot]) }
   let did = h.said.did
   if did & .is_over != .none { mind.goes = true }
   if did & .is_done != .none { mind.tells = true }
@@ -262,6 +273,7 @@ positional fn follow(s: &Stages.Stage, c: &Minds.Council, slot: u32 in 0..most, 
   let n = min(h.said.event, PathFiles.events_most - 1)
   h.note = c.atlas.records[n]
   match c.atlas.events[n].what {
+    nothing { }
     note { h.has_note = true }
     wait {
       h.has_wait = true

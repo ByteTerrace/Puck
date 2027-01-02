@@ -12,6 +12,7 @@
 module Effects
 import Callorder
 import Core
+import Givers
 import Grammar
 import Kinds
 import Memory
@@ -54,7 +55,7 @@ export struct Effects {
 }
 
 /// The effect of the function [at] of [m].
-export positional fn effect_at(m: &Modules.Module, at: u32) -> Pir.Effect {
+positional fn effect_at(m: &Modules.Module, at: u32) -> Pir.Effect {
   return (m.functions.get(at) else Modules.Function(effect = .node)).effect
 }
 
@@ -68,46 +69,44 @@ export positional fn joined(a: Pir.Effect, b: Pir.Effect) -> Pir.Effect {
 }
 
 // What a value of [type] in a function makes of that: floating-point numbers are not the same on all machines. An
-// address by itself only reaches memory; what tells one machine from another is a step.
-positional fn of_type(types: &Types.Table, type: u32) -> Pir.Effect {
+// address by itself only reaches memory; what tells one machine from another is a step. [in_table] says that the value is
+// a place in a constant, which code looks up by its number: only the step that makes an address of that reaches memory.
+positional fn of_type(types: &Types.Table, type: u32, in_table: bool) -> Pir.Effect {
   let row = types.row(type)
   var made: Pir.Effect = if row.traits & .floating != .none then .floats else .pure
-  if row.traits & (.addressed | .holds_address) != .none { made = joined(made, .sim) }
+  if not in_table and row.traits & (.addressed | .holds_address) != .none { made = joined(made, .sim) }
   return made
 }
 
-// Whether the step [step] makes an address of a number, which only a node may.
-positional fn makes_address(types: &Types.Table, b: &Core.Body, step: Core.Step) -> bool {
+// Only a node can observe the number of an address or choose an address by number.
+positional fn converts_address(types: &Types.Table, b: &Core.Body, step: Core.Step) -> bool {
   if step.op != .raw and step.op != .wrap and step.op != .saturate { return false }
-  let to = types.row(step.type)
-  if to.is.form != .plain or to.is.kind != .ptr { return false }
   let v = b.read(step, 0)
   if v == nowhere { return false }
-  let from = types.row((b.values[v] else Core.Value()).type)
-  return from.is.form != .plain or from.is.kind != .ptr
+  return Givers.is_address(&types, step.type) != Givers.is_address(&types, (b.values[v] else Core.Value()).type)
 }
 
 // Whether a parameter or the result of the function [at] of [m] is a bare address.
 positional fn takes_address(types: &Types.Table, m: &Modules.Module, at: u32) -> bool {
   let f = m.functions.get(at) else { return false }
-  if is_bare(&types, f.gives) { return true }
-  return any(for param in (f.params.view(m.params.used()) else []) { is_bare(&types, param.type) })
+  if Givers.is_address(&types, f.gives) { return true }
+  return any(for param in (f.params.view(m.params.used()) else []) { Givers.is_address(&types, param.type) })
 }
 
-positional fn is_bare(types: &Types.Table, type: u32) -> bool {
-  let row = types.row(type)
-  return row.is.form == .plain and row.is.kind == .ptr
+// Whether [op] makes of a place another one in the same thing.
+positional fn leads_on(op: Core.Op) -> bool {
+  return op == .member or op == .element or op == .whole or op == .holding
 }
 
 // What the step [step] does by itself. [in_table] says that what it reads lies in a constant, which is looked up.
 positional fn of_step(step: Core.Step, in_table: bool) -> Pir.Effect {
   return match step.op {
     load, element, member, whole, holding, holder { if in_table then .pure else .sim }
-    stack, stack_many, store, copy, begin, fill, move_elements, is_same, pack, cell, state, input, fault, offset,
-        place_at, read, write {
+    stack, stack_many, store, copy, begin, fill, move_elements, is_same, pack, state, input, fault, offset, place_at,
+        read, write {
       .sim
     }
-    alloc, erase, call_at, call_host, exchange, read_acquire, write_release, keep_stores, machine { .node }
+    cell, alloc, erase, call_at, call_host, exchange, read_acquire, write_release, keep_stores, machine { .node }
     address { if step.number != 0 then .node else .sim }
     shade, sample, discard { .gpu }
     else { .pure }
@@ -217,10 +216,10 @@ positional fn walk_one(
   supply.open(&from)
   let in_table: &[bool] = supply.zeros(length(body.values))
   if supply.short { return false }
-  // Who takes or gives a bare address works for a node, whatever it does with it.
-  if takes_address(&types, &m, at) { effect = .node }
+  // The question and answer of an image entry are buffers supplied by the node. Their addresses
+  // are part of the calling convention. The steps of the entry and its callees still count.
+  if not Modules.answers(f) and takes_address(&types, &m, at) { effect = .node }
   for value in body.values {
-    effect = joined(effect, of_type(&types, value.type))
     // Shaders have numbers of 128 bits, and no vectors of them.
     let is = types.row(value.type).is
     if is.form == .plain and is.lanes > 1 and Kinds.bytes(of = is.kind) == 16 { lack = .wide_lanes }
@@ -229,11 +228,11 @@ positional fn walk_one(
     let step = body.step(wrap(k))
     let first = body.read(step, 0)
     let is_there = first != nowhere and (in_table[first] else false)
-    if step.op == .table or step.op == .text or (is_there and step.op != .load) {
+    if step.op == .table or step.op == .text or (is_there and leads_on(step.op)) {
       for n in 0..step.count { in_table[sat(step.value + n)] = true else { break } }
     }
     effect = joined(effect, of_step(step, is_there))
-    if makes_address(&types, &body, step) { effect = .node }
+    if converts_address(&types, &body, step) { effect = .node }
     if step.op == .shade or step.op == .sample or step.op == .discard { is_shaded = true }
     if step.op == .loop and step.node != 0 and tree.kind(step.node) == .While and is_unbounded(&tree, step.node) {
       is_endless = true
@@ -259,6 +258,10 @@ positional fn walk_one(
       lack = why
       mark = step.node
     }
+  }
+  for v in 0..length(body.values) {
+    let value = body.values[v] else { break }
+    effect = joined(effect, of_type(&types, value.type, in_table[v] else false))
   }
   if let node = reads_table {
     if lack == .nothing and f.role == .plain and not is_shaded {
@@ -576,37 +579,32 @@ positional fn beyond_interface(
   let at = first_position(for one in others where one.is_interface and one.name == m.implements) else { return }
   let shown = &others[at] else { return }
   let there = &shown.module[0] else { return }
-  for f in m.functions.used() {
-    if f.marks & .exported == .none or f.marks & .imported != .none { continue }
-    for k in 0..there.functions.count {
-      let want = there.functions.get(k) else { break }
-      if want.name != f.name { continue }
-      // The interface may not have been worked over yet, and floating-point numbers of its signature are allowed.
-      let most: Pir.Effect = if want.effect == .sim and takes_floats(&types, &there, want) then .present
-          else want.effect
-      if u8(f.effect) & ~u8(most) == 0 {
-        // A card alone runs it, and an image leaves such a function out, so it could not have its place among those of
-        // the interface.
-        if f.marks & .shades != .none {
-          let span = tree.span(f.node)
-          let say = "Function `{a}` needs a shader, which no interface allows\nnote: Only a card can run it."
-          book.tell(.E010, span.start, span.end, say, types.run(f.name), "")
-          let help = "\nhelp: Leave shader built-ins out, or export it from a module that implements no interface."
-          book.more(span.start, span.end, help)
-        }
-        break
+  for want in there.functions.used() {
+    if want.role != .asked or want.marks & .imported != .none { continue }
+    let member = Modules.shown(&m, want.name) else { continue }
+    if member.means != .function { continue }
+    let f = m.functions.get(member.at) else { continue }
+    // The interface may not have been worked over yet, and floating-point numbers of its signature are allowed.
+    let most: Pir.Effect = if want.effect == .sim and takes_floats(&types, &there, want) then .present else want.effect
+    if u8(f.effect) & ~u8(most) == 0 {
+      // A card alone runs it, and an image leaves such a function out, so it could not have its place among those of
+      // the interface.
+      if f.marks & .shades != .none {
+        let span = tree.span(f.node)
+        let say = "Function `{a}` needs a shader, which no interface allows\nnote: Only a card can run it."
+        book.tell(.E010, span.start, span.end, say, types.run(f.name), "")
+        let help = "\nhelp: Leave shader built-ins out, or export it from a module that implements no interface."
+        book.more(span.start, span.end, help)
       }
-      let what = if u8(f.effect) & ~u8(Pir.Effect.present) != 0 then "uses system services"
-          else if u8(most) & u8(Pir.Effect.floats) == 0 then "uses floating-point numbers"
-          else "accesses memory"
-      // It is told at the header of the module, by its name, since the interface is what says the limit.
-      // An interface can stand in the file in front of that header.
-      let first = tree.node(tree.child(0, .Module)).first
-      let name = tree.tokens.token(sat(first + (if tree.tokens.text(first) == "raw" then 2 else 1)))
-      let say = "Function `{a}` {b}, which its interface does not allow"
-      book.tell(.E010, name.start, name.end, say, types.run(f.name), what)
-      break
+      continue
     }
+    let what = if u8(f.effect) & ~u8(Pir.Effect.present) != 0 then "uses system services"
+        else if u8(most) & u8(Pir.Effect.floats) == 0 then "uses floating-point numbers"
+        else "accesses memory"
+    let header = tree.parent(f.node)
+    let name = tree.tokens.token(tree.name_token(header) else tree.node(f.node).first)
+    let say = "Function `{a}` {b}, which its interface does not allow"
+    book.tell(.E010, name.start, name.end, say, types.run(f.name), what)
   }
 }
 

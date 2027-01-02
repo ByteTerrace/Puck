@@ -17,7 +17,7 @@
 module Weighed
 import Arenas
 import BuildCaches
-import ByBlock
+import Coding
 import Cores
 import Costs
 import Edited
@@ -32,6 +32,7 @@ import Pir
 import Placing
 import Polishing
 import Regions
+import Shaping
 import Spans
 import Supplies
 import Texts
@@ -41,7 +42,7 @@ const nowhere: u32 = Pir.nowhere
 
 /// How much worse a right side may be is one part of so many, a quarter: that is how far a price of the model may be
 /// from what a Steam Deck measures.
-export const margin: u64 = 4
+const margin: u64 = 4
 
 // Less than a cycle of time or so many bytes never counts, since the model cannot tell such code apart. A function
 // begins at a multiple of 16 bytes, so fewer of them may move nothing.
@@ -225,8 +226,8 @@ example {
       ])
 }
 
-// So many picoseconds as nanoseconds with two digits behind the point.
-positional fn ns(room: &Supplies.Supply, time: u64) -> [u8] {
+/// So many picoseconds as nanoseconds with two digits behind the point, in memory of [room].
+export positional fn ns(room: &Supplies.Supply, time: u64) -> [u8] {
   if time == greatest(u64) { return "no limit known" }
   let all: u64 = sat(time + 5) / 10
   return room.copy(Texts.decimal_steps(all, 2, stack([u8; Texts.longest_number])))
@@ -279,8 +280,8 @@ positional fn close_bench(b: &Bench) {
 
 // The function [name] of [m], from 1, or 0.
 positional fn row_of(m: &Pir.Module, name: u32) -> u32 {
-  for k in 0..m.functions.count { if (m.functions.get(k) else Pir.Function()).name == name { return sat(k + 1) } }
-  return 0
+  let at: u32 = first_position(for f in m.functions.used() where f.name == name) else { return 0 }
+  return sat(at + 1)
 }
 
 positional fn put_value(
@@ -300,21 +301,16 @@ positional fn put_value(
   return own
 }
 
-positional fn put_numbers(r: &Supplies.Supply, m: &Pir.Module, f: &Pir.Function, numbers: [u128]) -> Spans.Span {
-  let at: u32 = wrap(m.numbers.count - f.numbers.at)
-  r.push_all(&m.numbers, numbers)
-  return Spans.Span(at = at, count = wrap(m.numbers.count - f.numbers.at - at))
-}
-
-positional fn put_distances(
+// Puts [items] behind the rows of [list] and says where they stand among those of a function whose rows begin at
+// [first].
+positional fn put_rows(
   r: &Supplies.Supply,
-  m: &Pir.Module,
-  f: &Pir.Function,
-  distances: [Pir.Distance],
-) -> Spans.Span {
-  let at: u32 = wrap(m.distances.count - f.distances.at)
-  r.push_all(&m.distances, distances)
-  return Spans.Span(at = at, count = wrap(m.distances.count - f.distances.at - at))
+  list: &Lists.List(T),
+  first: u32,
+  items: [T],
+) -> Spans.Span where T in zeroed {
+  let all = r.put_all(&list, items)
+  return Spans.Span(at = wrap(all.at - first), count = all.count)
 }
 
 positional fn put_step(
@@ -327,8 +323,7 @@ positional fn put_step(
 ) {
   var step = row
   step.results = gives
-  step.operands = Spans.Span(at = wrap(m.operands.count - f.operands.at), count = wrap(u32(length(reads))))
-  r.push_all(&m.operands, reads)
+  step.operands = put_rows(&r, &m.operands, f.operands.at, reads)
   r.push(&m.steps, step)
 }
 
@@ -490,7 +485,7 @@ positional fn put_side(
     let was = now[k] else { return 0 }
     let value = put_value(&r, &m, &f, type, own, 0)
     let op: Pir.Op = if one.knows == .number then .constant else .prove
-    let row = Pir.Step(op = op, extra = put_numbers(&r, &m, &f, one.numbers))
+    let row = Pir.Step(op = op, extra = put_rows(&r, &m.numbers, f.numbers.at, one.numbers))
     let taken = stack([was])
     put_step(&r, &m, &f, row, taken[0..if op == .constant then 0 else 1], Spans.Span(at = value, count = 1))
     now[k] = value else { return 0 }
@@ -522,9 +517,9 @@ positional fn put_side(
     row.region = placed[step.region] else 0
     row.other = placed[step.other] else 0
     if step.op == .constant or step.op == .prove or step.op == .switch {
-      row.extra = put_numbers(&r, &m, &f, step.extra.view(numbers) else [])
+      row.extra = put_rows(&r, &m.numbers, f.numbers.at, step.extra.view(numbers) else [])
     } else if step.op == .load or step.op == .store or step.op == .index or step.op == .offset {
-      row.extra = put_distances(&r, &m, &f, step.extra.view(distances) else [])
+      row.extra = put_rows(&r, &m.distances, f.distances.at, step.extra.view(distances) else [])
     }
     put_step(&r, &m, &f, row, reads.used(), gives)
   }
@@ -600,6 +595,8 @@ positional fn weight_of(b: &Bench, name: u32, few: u64, to: &Weight) -> State {
     b.cost.asks = if few == 0 then .counted else .time
     b.cost.patience = most_priced
     times[k] = b.cost.time(place, k == 1)
+    // Ahead of the others, which a shortage can bring about.
+    if Costs.is_short(&b.cost) { return .no_memory }
     if b.cost.is_tired { return .long }
     if b.cost.is_wrong { return .unpriced }
   }
@@ -672,15 +669,17 @@ positional fn work(
     }
     to.branches = if is_run then .counted else .long_case
   }
-  if not ByBlock.run(&m, roots.used(), &c.rows, &by, &told) or not Polishing.ways(&m, &c.rows, &by) {
+  if not Shaping.run(&m, &c.rows, &by, Shaping.Order(roots = roots.used()), &told) {
     to.why = r.copy(told.shortened())
-    return .bad_passes
+    return if told.written() == Shaping.no_memory or told.written() == Verifier.no_memory then .no_memory
+        else .bad_passes
   }
   let l = &b.linker
   l.prepare(&m)
   if not Placing.link(&l, &m, roots.used(), false, &b.linked, stack(BuildCaches.Cache), &told, &by) {
     to.why = r.copy(told.shortened())
-    return .unlinked
+    let is_short = l.room.short or Texts.starts_with(text = told.shortened(), front = Coding.no_memory)
+    return if is_short then .no_memory else .unlinked
   }
   b.has_cost = true
   if not b.cost.open(linked = &b.linked, m = &m, core = Cores.low, by = &by) { return .no_memory }

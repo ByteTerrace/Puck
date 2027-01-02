@@ -1,0 +1,10 @@
+// puckc proofs --passes --out out/own prints "2 PROVED, 0 DIFFERS, 0 NOT PROVED."
+// All possible arguments count, even without a test block.
+module BothWays
+
+fn changed(x: u8) -> u8 { return wrap(x * 2) }
+
+fn either(x: u8, y: u8) -> u8 {
+  if x < y { return changed(x = x) }
+  return changed(x = y)
+}

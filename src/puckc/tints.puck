@@ -1,13 +1,16 @@
 /// The colour of each name for an editor, by what it stands for. Words, numbers and texts have theirs from the grammar
 /// of the editor, which knows nothing of names. What a name stands for is what the last whole check noted: one that it
 /// says nothing of has no colour but what the text alone gives it.
-raw module Tints
+module Tints
+import Files
 import Goals
 import Grammar
 import Lists
 import OpenTexts
 import Replies
 import TextChanges
+import Texts
+import Views
 
 const nowhere: u32 = greatest(u32)
 
@@ -34,18 +37,18 @@ positional struct Tint { sort: u32 marks: u32 }
 // What an item is that somebody asked for, so that not each of its uses looks for it.
 struct Seen { home: [u8] = "" name: [u8] = "" kind: Grammar.SyntaxKind = .Error }
 
-/// Answers with the sort of each name of the document [of].
-export positional fn tokens(d: &OpenTexts.Desk, of: u32) -> bool {
+/// Answers with the sort of each name of the document [of] that begins in [within].
+export positional fn tokens(d: &OpenTexts.Desk, of: u32, within: Grammar.Span) -> bool {
   d.reply.write(",\"result\":{\"data\":[")
   let own = &d.document(of)[0] else {
     d.reply.write("]}")
     return true
   }
   let r = &d.shell()[0].room
-  let tree = &OpenTexts.file_at(own.file)[0].tree
+  let tree = unsafe { &Files.file_at(own.file)[0].tree }
   let count = length(tree.tokens.kinds)
   let all: &[Tint] = r.zeros(count)
-  for k in 0..length(all) { all[k] = Tint(nothing, 0) }
+  Views.fill(to = all, value = Tint(nothing, 0))
   declared(&tree, all)
   named(&d, of, all)
   let starts = r.line_starts(tree.tokens.source)
@@ -56,6 +59,8 @@ export positional fn tokens(d: &OpenTexts.Desk, of: u32) -> bool {
     let one = all[k]
     if one.sort == nothing or (tree.tokens.kinds[k] else .End) != .Name { continue }
     let token = tree.tokens.token(sat(u32(k)))
+    if token.start < within.start { continue }
+    if token.start >= within.end { break }
     let at = Replies.line_in(starts, token.start)
     let from = starts[at] else 0
     let front = tree.tokens.source[from..token.start] else ""
@@ -131,7 +136,7 @@ positional fn declared(tree: &Grammar.Tree, to: &[Tint]) {
 // What the last check found out of the names of the document [of].
 positional fn named(d: &OpenTexts.Desk, of: u32, to: &[Tint]) {
   let own = &d.document(of)[0] else { return }
-  let tree = &OpenTexts.file_at(own.file)[0].tree
+  let tree = unsafe { &Files.file_at(own.file)[0].tree }
   let r = &d.shell()[0].room
   let seen = stack(Lists.List(Seen))
   let all = stack(Lists.List(Goals.Known))
@@ -172,7 +177,7 @@ positional fn named(d: &OpenTexts.Desk, of: u32, to: &[Tint]) {
         if kind == .Error {
           let goal = stack(Goals.Goal)
           Goals.find_item(&d, own.program, home, one.name, "", &goal)
-          kind = if goal.is_there then OpenTexts.file_at(goal.file)[0].tree.kind(goal.node) else .File
+          kind = if goal.is_there then unsafe { Files.file_at(goal.file)[0].tree.kind(goal.node) } else .File
           r.push(&seen, Seen(home = home, name = one.name, kind = kind))
         }
         if one.member != "" {
@@ -195,7 +200,7 @@ positional fn named(d: &OpenTexts.Desk, of: u32, to: &[Tint]) {
     }
     let text = tree.tokens.text(sat(u32(k)))
     let first = text[0] else 0
-    if first < 'A' or first > 'Z' { continue }
+    if not Texts.is_capital(c = first) { continue }
     if any(for part in from.parts { part.name == text }) { to[k] = Tint(is_namespace, 0) }
   }
 }

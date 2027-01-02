@@ -1,0 +1,142 @@
+/// Plays an [Outings.Outing] as a world: `--data copy=file` is a copy of the game, `--data names=file` what `reference
+/// names` writes, and `--data play=file` a recorded play as `reference/outing/outing.cpp` reads it. `--export
+/// lines=file` takes out what `outing` writes for the same three.
+module Excursion
+import Gekkos
+import Outings
+import Pads
+import Texts
+input copy: [u8]
+input names: [u8]
+input play: [u8]
+
+const lines_most: u32 = 14680064
+const tick_most: u32 = 262144
+const head: u32 = 32
+const press: u32 = 8
+
+export state {
+  outing: Outings.Outing
+  bench: Outings.Bench
+  lines: [u8; lines_most]
+  used: u32 in 0..=lines_most = 0
+  ticks: u32 = 0
+  tick_lines: [u8; tick_most]           // What the last tick came to.
+  start: Outings.Start = .no_copy
+  is_there: bool = false
+  has_ended: bool = false
+}
+positional fn word_at(b: [u8], at: u64) -> u32 {
+  let t = b[at..][0..4] else { return 0 }
+  return u32(t[0]) | (u32(t[1]) << 8) | (u32(t[2]) << 16) | (u32(t[3]) << 24)
+}
+positional fn signed(x: u32) -> i32 in -128..=127 {
+  let n = x & 255
+  return if n >= 128 then i32(n) - 256 else i32(n)
+}
+
+// Whose life the play gives as 255 lies lost on a floor above.
+positional fn read_company(play: [u8], out: &Outings.Company) {
+  out.leads = (play[7] else 0) & 1
+  for i in 0..21u32 { out.counts[i] = play[8 + i] else 0 }
+  for n in 0..2u32 { out.is_lost[n] = (play[5 + n] else 0) == 255 }
+}
+
+// A line of a tick in short: its first two words and a number that stands for all of it (FNV-1a).
+positional fn shorten(text: [u8], to: &Texts.Writer) {
+  var at: u32 = 0
+  while at < length(text) bound tick_most {
+    var end = at
+    var hash: u32 = 2166136261
+    var spaces: u32 = 0
+    while end < length(text) bound tick_most {
+      let x = text[end] else 0
+      if x == '\n' { break }
+      if x == ' ' { spaces = min(spaces + 1, 9) }
+      if spaces < 2 { to.write(text[end..][0..1] else "") }
+      hash = wrap((hash ^ u32(x)) * 16777619)
+      end += 1
+    }
+    if end > at {
+      to.write(" ")
+      to.write_number(hash)
+      to.write("\n")
+    }
+    at = min(end, tick_most) + 1
+  }
+}
+
+tick {
+  let flags = play[29] else 0
+  let from = u32(play[30] else 0) | (u32(play[31] else 0) << 8)
+  let to = stack(Texts.Writer(to = &lines[used..]))
+  if not is_there {
+    is_there = true
+    let company = stack(Outings.Company)
+    read_company(play, &company)
+    start = Outings.begin(
+      &outing,
+      &bench,
+      copy,
+      names,
+      if flags & 8 != 0 then "made_2.txt" else if flags & 17 == 1 then "made_1.txt" else "made_0.txt",
+      word_at(play, 4) & 255,
+      word_at(play, 0),
+      company,
+    )
+    if start == .ready {
+      // Without that only the camera follows a tick, and nothing ends the floor.
+      outing.leads_on = flags & 1 == 0
+      for n in 0..2u32 {
+        let life = play[5 + n] else 0
+        if life != 0 and life != 255 { outing.cast.captains[n].health = Gekkos.whole(i32(life)) }
+      }
+      Outings.tell_floor(outing, &to)
+      Outings.tell(outing, 0, flags & 4 != 0, &to)
+    }
+  } else if start == .ready {
+    for _ in 0..50 {
+      let at = u64(ticks) * press + head
+      if at >= length(play) { break }
+      let keys = word_at(play, at)
+      let rest = word_at(play, at + 4)
+      Outings.go_on(
+        &outing,
+        Pads.Press(
+          keys = keys & 0xFFFF,
+          x = signed(keys >> 16),
+          y = signed(keys >> 24),
+          cx = signed(rest),
+          cy = signed(rest >> 8),
+          left = (rest >> 16) & 255,
+        ),
+      )
+      wrap(ticks += 1)
+      if has_ended { continue }
+      has_ended = outing.end != .goes_on
+      if flags & 2 != 0 {
+        // From a tick that the play names on, 12 ticks stand there in full.
+        if ticks >= from and ticks < from + 12 {
+          Outings.tell(outing, ticks, flags & 4 != 0, &to)
+        } else {
+          let tick_to = stack(Texts.Writer(to = &tick_lines[0..]))
+          Outings.tell(outing, ticks, flags & 4 != 0, &tick_to)
+          to.write("\n")
+          shorten(tick_lines[0..min(tick_to.used, tick_most)], &to)
+        }
+        if has_ended { Outings.tell_end(outing, &to) }
+      }
+    }
+  }
+  used = u32(min(used + to.used, lines_most))
+}
+
+world excursion {
+  rate 60
+  data copy
+  data names
+  data play
+  Excursion(copy = copy, names = names, play = play)
+  export lines = Excursion.lines
+  budget { cpu 400 MiB, gpu 1 MiB }
+}

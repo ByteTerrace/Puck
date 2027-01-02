@@ -15,6 +15,8 @@
 /// counts as a secret.
 module Lastcheck
 import BitWords
+import Integers
+import Lists
 import Memory
 import Supplies
 
@@ -23,7 +25,7 @@ import Supplies
 /// other place of the stack is refused (`Why.far`). A state of the check has this many bytes for each block of the
 /// code, so it is no more than the frames of functions with secrets need.
 export const most_words: u32 = 4096
-export const words_above: u32 = 2 * most_slots
+const words_above: u32 = 2 * most_slots
 export const words_below: u32 = most_words - words_above
 /// The bytes of a word, and how many things a row of bits says.
 export const word_bytes: u32 = 8
@@ -512,6 +514,17 @@ positional fn first_word(promise: &Promise, word: u32) -> u32? {
   return at
 }
 
+// The word behind the last one of the buffer that goes on from the word [begin], which is [begin] itself where no
+// buffer lies there.
+positional fn end_of_buffer(promise: &Promise, begin: u32) -> u32 in 0..=most_words {
+  var word = begin
+  while word < most_words bound greatest(u32) {
+    if not is_buffer(&promise, word) or (word != begin and begins_at(&promise, word)) { break }
+    word = (word + 1)
+  }
+  return min(word, most_words)
+}
+
 // Whether the places [a] and [b] of the frame lie in one buffer. The end of one is no place of it, since the next one
 // may begin there.
 positional fn is_one_buffer(promise: &Promise, a: i64, b: i64) -> bool {
@@ -547,13 +560,10 @@ positional fn holds_secret(promise: &Promise, s: &State, from: i64, is_loose: bo
     if not is_loose { return false }
     start = (start - 1)
   }
-  var word = if is_loose then (first_word(&promise, start) else start) else start
-  let begin = word
-  while word < most_words bound greatest(u32) {
-    if not is_buffer(&promise, word) or (word != begin and begins_at(&promise, word)) { break }
+  let begin = if is_loose then (first_word(&promise, start) else start) else start
+  for word in begin..end_of_buffer(&promise, begin) {
     let low = if is_loose then (word * 8) else max((word * 8), first)
     if any_secret(&s, low, sat(((word * 8) + 8) - low), is_open) { return true }
-    word = (word + 1)
   }
   return false
 }
@@ -730,7 +740,9 @@ positional fn is_among_secrets(of: [Stretch], shape: u8, at: i64, count: u32) ->
 
 // Where the byte [at] from the first of many things of [every] bytes lies in its own, or [at] if there is only one,
 // which 0 says.
-positional fn within(at: i64, every: i64) -> i64 { return if every > 0 then (at % every + every) % every else at }
+positional fn within(at: i64, every: i64) -> i64 {
+  return if every > 0 then Integers.floor_modulo(a = at, b = every) else at
+}
 
 // Which byte of those that are followed the address [at] of the frame is, or none for one that lies farther away.
 positional fn byte_of(at: i64) -> u32 in 0..most_bytes? {
@@ -819,12 +831,7 @@ positional fn spoil_from(promise: &Promise, s: &State, from: i64, is_loose: bool
   let start = at / word_bytes
   let first = first_word(&promise, start) else { return false }
   let begin = if is_loose then first else start
-  var word = begin
-  while word < most_words bound greatest(u32) {
-    if not is_buffer(&promise, word) or (word != begin and begins_at(&promise, word)) { break }
-    let _ = lose(&s, word)
-    word = (word + 1)
-  }
+  for word in begin..end_of_buffer(&promise, begin) { let _ = lose(&s, word) }
   return true
 }
 
@@ -837,15 +844,12 @@ positional fn spoil_hidden(promise: &Promise, s: &State, from: i64, count: u32, 
   let at = byte_of(from) else { return false }
   let first = first_word(&promise, at / word_bytes) else { return false }
   if not is_typed { return spoil_from(&promise, &s, from, true) }
-  var word = first
-  while word < most_words bound greatest(u32) {
-    if not is_buffer(&promise, word) or (word != first and begins_at(&promise, word)) { break }
+  for word in first..end_of_buffer(&promise, first) {
     let hidden = ~wrap(u32((promise.shown[word / 8] else 0) >> (8 * (word % 8)))) & u32(whole_word)
     if hidden != 0 {
       s.bytes[word / 8] = s.bytes[word / 8] | (u64(hidden) << (8 * (word % 8)))
       shut(&s, word)
     }
-    word = (word + 1)
   }
   return true
 }
@@ -857,12 +861,8 @@ struct Room { from: u32 = 0 bytes: u32 = 0 }
 positional fn room_of(promise: &Promise, at: i64) -> Room {
   let byte = byte_of(at) else { return Room() }
   let first = first_word(&promise, byte / word_bytes) else { return Room() }
-  var word = first
-  while word < most_words bound greatest(u32) {
-    if not is_buffer(&promise, word) or (word != first and begins_at(&promise, word)) { break }
-    word = (word + 1)
-  }
-  return Room(from = sat(first * word_bytes), bytes = sat(sat(word - first) * word_bytes))
+  let end = end_of_buffer(&promise, first)
+  return Room(from = sat(first * word_bytes), bytes = sat(sat(end - first) * word_bytes))
 }
 
 positional fn is_shown(promise: &Promise, byte: u32) -> bool {
@@ -1063,14 +1063,10 @@ positional fn leads_to_secret(
 positional fn may_hide_some(promise: &Promise, from: i64) -> bool {
   if length(promise.shown) == 0 { return true }
   let first = byte_of(from) else { return true }
-  var word = first_word(&promise, first / word_bytes) else { return true }
-  let begin = word
-  while word < most_words bound greatest(u32) {
-    if not is_buffer(&promise, word) or (word != begin and begins_at(&promise, word)) { return false }
-    if ((promise.shown[word / 8] else 0) >> (8 * (word % 8))) & 0xFF != 0xFF { return true }
-    word = (word + 1)
-  }
-  return false
+  let begin = first_word(&promise, first / word_bytes) else { return true }
+  return any(for word in begin..end_of_buffer(&promise, begin) {
+    ((promise.shown[word / 8] else 0) >> (8 * (word % 8))) & 0xFF != 0xFF
+  })
 }
 
 // The memory that the instruction [i] touches. [reads] says whether what it reads in registers is secret.
@@ -1310,11 +1306,8 @@ const old_vector: u64 = 0xFFFF
 positional fn wipe(s: &State, from: i64, to: i64) {
   let lowest = i64(words_below) * 8
   let end = min(sat(to + lowest), i64(most_bytes))
-  var at = max(sat(from + lowest), 0)
-  while at < end bound greatest(u32) {
-    mark(&s, wrap(u32(at)), 1, false)
-    at = (at + 1)
-  }
+  let at = max(sat(from + lowest), 0)
+  if at < end { BitWords.remove_range(from = s.bytes, at = wrap(u32(at)), count = wrap(u32(end - at))) }
 }
 
 // What a word that a call hands over is to the callee.
@@ -1588,12 +1581,7 @@ positional fn reveal_there(promise: &Promise, s: &State, one: Kept) -> bool {
   let first = first_word(&promise, from / word_bytes) else { return false }
   if one.varies and not one.is_own { return false }
   let begin = if one.varies then first else from / word_bytes
-  var word = begin
-  while word < most_words bound greatest(u32) {
-    if not is_buffer(&promise, word) or (word != begin and begins_at(&promise, word)) { break }
-    BitWords.set(of = s.open, number = word, on = true)
-    word = (word + 1)
-  }
+  for word in begin..end_of_buffer(&promise, begin) { BitWords.set(of = s.open, number = word, on = true) }
   return true
 }
 
@@ -2016,12 +2004,11 @@ export positional fn check(
   enter(&promise, &s)
   let first = &states[0] else { return false }
   first = s
-  queue[0] = 0 else { return false }
+  let todo = stack(Lists.List(memory = queue))
+  if not todo.push(0) { return false }
   waits[0] = true else { return false }
-  var waiting: u32 = 1
-  while waiting > 0 bound greatest(u32) {
-    waiting = wrap(waiting - 1)
-    let block = queue[waiting] else { break }
+  while todo.count > 0 bound greatest(u32) {
+    let block = todo.pop() else { break }
     waits[block] = false else { break }
     s = states[block] else { break }
     at = starts[block] else { break }
@@ -2072,8 +2059,7 @@ export positional fn check(
           if joined(&promise, &there, &behind) { is_more = true }
           if not is_more or (waits[block_of] else true) { continue }
           waits[block_of] = true else { return false }
-          queue[waiting] = block_of else { return false }
-          wrap(waiting += 1)
+          if not todo.push(block_of) { return false }
         }
         break
       }
@@ -2084,8 +2070,7 @@ export positional fn check(
           let there = &states[to] else { return false }
           if not joined(&promise, &there, &s) or (waits[to] else true) { continue }
           waits[to] = true else { return false }
-          queue[waiting] = to else { return false }
-          wrap(waiting += 1)
+          if not todo.push(to) { return false }
         }
       }
       if is_end { break }

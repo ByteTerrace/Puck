@@ -19,6 +19,7 @@ import Indexes
 import Lists
 import Maps
 import Memory
+import PriorityQueues
 import Supplies
 
 // What is known of a commit.
@@ -96,40 +97,14 @@ positional fn enqueue(h: &History, node: u32, time: i64) {
   own[0].value.marks = own[0].value.marks | waits
   h.room.push(&h.queue, Waiting(time = time, order = h.order, node = node))
   h.order = wrap(h.order + 1)
-  let all = h.queue.used()
-  if length(all) == 0 { return }
-  var at = length(all) - 1
-  while at > 0 bound 64 {
-    let above = (at - 1) / 2
-    if not is_first(all[at], all[above]) { break }
-    let moved = all[at]
-    all[at] = all[above]
-    all[above] = moved
-    at = above
-  }
+  PriorityQueues.sift_up(h.queue.used(), sat(h.queue.count - 1), is_first)
 }
 
 positional fn dequeue(h: &History) -> u32? {
-  let all = h.queue.used()
-  if length(all) == 0 { return none }
-  let first = all[0].node
-  let gone = h.entry(first)
+  let first = PriorityQueues.pop(&h.queue, is_first) else { return none }
+  let gone = h.entry(first.node)
   if length(gone) != 0 { gone[0].value.marks = gone[0].value.marks & ~waits }
-  all[0] = all[length(all) - 1]
-  let _ = h.queue.pop()
-  let rest = h.queue.used()
-  var at: u64 = 0
-  while at < length(rest) bound 64 {
-    let left = 2 * at + 1
-    if left >= length(rest) { break }
-    let under = if left + 1 < length(rest) and is_first(rest[left + 1], rest[left]) then left + 1 else left
-    if under >= length(rest) or not is_first(rest[under], rest[at]) { break }
-    let own = rest[at]
-    rest[at] = rest[under]
-    rest[under] = own
-    at = under
-  }
-  return first
+  return first.node
 }
 
 // ---- Commits
@@ -150,7 +125,7 @@ positional fn entry(h: &History, node: u32) -> &[Maps.Entry(GitIds.Id, Node)] {
 // Reads the commit [node] into [History.commit], and its parents, if they are not known yet.
 positional fn learn(h: &History, store: &GitStores.Store, node: u32, why: &GitTroubles.Trouble) -> bool {
   let own = h.entry(node)
-  if length(own) == 0 { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if length(own) == 0 { return GitTroubles.no_memory(&why) }
   if own[0].value.marks & is_read != 0 { return true }
   let id = own[0].key
   if not h.load(&store, id, &why) { return false }
@@ -159,8 +134,8 @@ positional fn learn(h: &History, store: &GitStores.Store, node: u32, why: &GitTr
   value.parents = h.parents.count
   value.marks = value.marks | is_read
   value.count = store.parents_of(id, &h.commit)
-  for i in 0..value.count { h.room.push(&h.parents, 0) }
-  if h.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  h.room.push_repeated(&h.parents, 0, value.count)
+  if h.room.short { return GitTroubles.no_memory(&why) }
   own[0].value = value
   for i in 0..value.count {
     // The table can move as it grows.
@@ -168,14 +143,16 @@ positional fn learn(h: &History, store: &GitStores.Store, node: u32, why: &GitTr
     let place = h.parents.used()[u64(value.parents) + i..u64(value.parents) + i + 1] else { break }
     place[0] = parent
   }
-  return not h.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+  return not h.room.short or GitTroubles.no_memory(&why)
 }
 
 /// Reads the commit [id] into [History.commit].
 export positional fn load(h: &History, store: &GitStores.Store, id: GitIds.Id, why: &GitTroubles.Trouble) -> bool {
-  if not store.read_as(id, .commit, &h.text, &h.room, &why) { return false }
+  // A commit that cannot be read or parsed leaves its parts there, which are those of none.
+  h.id = GitIds.Id()
+  if not store.read_commit(id, &h.commit, &h.text, &h.room, &why) { return false }
   h.id = id
-  return h.commit.parse(h.text.used(), store.naming) or GitTroubles.refuse_id(&why, .damaged, "this is no commit:", id)
+  return true
 }
 
 // The commit that [id] is or, as a tag, leads to.
@@ -204,7 +181,7 @@ export positional fn add(
   let node = h.node_of(commit)
   if not h.learn(&store, node, &why) { return false }
   let own = h.entry(node)
-  if length(own) == 0 { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if length(own) == 0 { return GitTroubles.no_memory(&why) }
   if leaves_out {
     h.is_limited = true
     own[0].value.marks = own[0].value.marks | is_left_out
@@ -213,7 +190,7 @@ export positional fn add(
     own[0].value.marks = own[0].value.marks | is_queued
     h.enqueue(node, own[0].value.time)
   }
-  return not h.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+  return not h.room.short or GitTroubles.no_memory(&why)
 }
 
 // Puts the parents of [node] into the queue, with the marks [adds] and all that go down with them.
@@ -231,7 +208,7 @@ positional fn follow(h: &History, store: &GitStores.Store, node: u32, adds: u32,
       return false
     }
     let there = h.entry(parent)
-    if length(there) == 0 { return GitTroubles.refuse(&why, .no_memory, "", "") }
+    if length(there) == 0 { return GitTroubles.no_memory(&why) }
     let marks = there[0].value.marks
     there[0].value.marks = marks | adds | is_queued
     if marks & is_queued == 0 { h.enqueue(parent, there[0].value.time) }
@@ -263,7 +240,7 @@ positional fn limit(h: &History, store: &GitStores.Store, why: &GitTroubles.Trou
       spare = spare - 1
     }
   }
-  return not h.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+  return not h.room.short or GitTroubles.no_memory(&why)
 }
 
 positional fn marks_of(h: &History, node: u32) -> u32 {
@@ -302,7 +279,7 @@ positional fn spread(h: &History, store: &GitStores.Store, node: u32, why: &GitT
       h.room.push(&todo, parent)
     }
   }
-  return not h.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+  return not h.room.short or GitTroubles.no_memory(&why)
 }
 
 /// Leaves out the commit [id] and all before it from here on, if the walk has come to it. It is for one that the caller
@@ -392,7 +369,7 @@ export positional fn compare(
     }
   }
   if h.room.short {
-    let _ = GitTroubles.refuse(&why, .no_memory, "", "")
+    let _ = GitTroubles.no_memory(&why)
     return none
   }
   for one in h.ids.used() {
@@ -424,7 +401,7 @@ positional fn paint(
       let parent = h.parents.used()[u64(value.parents) + i] else { break }
       if not h.learn(&store, parent, &why) { return false }
       let there = h.entry(parent)
-      if length(there) == 0 { return GitTroubles.refuse(&why, .no_memory, "", "") }
+      if length(there) == 0 { return GitTroubles.no_memory(&why) }
       let marks = there[0].value.marks
       if marks & adds == adds { continue }
       there[0].value.marks = marks | adds
@@ -437,7 +414,7 @@ positional fn paint(
       h.room.push(&todo, parent)
     }
   }
-  return not h.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+  return not h.room.short or GitTroubles.no_memory(&why)
 }
 
 /// Returns whether [early] is [late] or a commit before it.
@@ -469,7 +446,7 @@ export positional fn merge_base(
     if one.value.marks & (both | is_common) == both { h.room.push(&candidates, one.key) }
   }
   if h.room.short {
-    let _ = GitTroubles.refuse(&why, .no_memory, "", "")
+    let _ = GitTroubles.no_memory(&why)
     return none
   }
   if candidates.count == 0 {
@@ -512,7 +489,7 @@ positional fn add_parents(h: &History, store: &GitStores.Store, id: GitIds.Id, w
   // Adding the first parent reuses the buffer that holds the rest.
   let parents = stack(Lists.List(GitIds.Id))
   for i in 0..store.parents_of(id, &h.commit) { h.room.push(&parents, h.commit.parent(i)) }
-  if h.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if h.room.short { return GitTroubles.no_memory(&why) }
   for parent in parents.used() { if not h.add(&store, parent, false, &why) { return false } }
   return true
 }

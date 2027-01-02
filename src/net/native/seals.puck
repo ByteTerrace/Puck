@@ -1,62 +1,62 @@
 /// Bytes that only one user of this machine can open. On Windows the system seals them (DPAPI). On Linux libcrypto does
 /// it with a key that lies in the keyring of the user (libsecret), in a time that does not depend on that key.
 ///
-/// The module is raw because these libraries take and give addresses.
-raw module Seals
+module Seals
 import Aes
 import Bytes
+import NetCurves
 import Os
 import Texts
 import Views
 
 // ---- Windows
 
-foreign c {
-  fn seal(from: ptr, name: ptr, more: ptr, nothing: ptr, prompt: ptr, flags: u32, to: ptr) -> i32
-  fn free_local(at_place: ptr) -> ptr
+unsafe {
+  foreign c {
+    fn seal(from: ptr, name: ptr, more: ptr, nothing: ptr, prompt: ptr, flags: u32, to: ptr) -> i32
+    fn free_local(at_place: ptr) -> ptr
+  }
 }
 
-fn crypt32(name: ptr) -> ptr { return Os.symbol(library = "crypt32.dll", name = name) }
-fn crypto(name: ptr) -> ptr { return Os.symbol(library = "libcrypto.so.3", name = name) }
+unsafe fn crypt32(name: ptr) -> ptr { return Os.symbol(library = "crypt32.dll", name = name) }
 
 positional fn protect_windows(opens: bool, bytes: [u8], to: &[u8]) -> i64 {
-  let seals = crypt32(name = if opens then "CryptUnprotectData" else "CryptProtectData")
-  let frees = Os.symbol(library = "kernel32.dll", name = "LocalFree")
-  if seals == null or frees == null { return -1 }
-  let from = stack(16)
-  let out = stack(16)
-  store(u32, from, u32(length(bytes)))
-  store(ptr, from + 8, address(bytes))
+  let seals = unsafe { crypt32(name = if opens then "CryptUnprotectData" else "CryptProtectData") }
+  let frees = unsafe { Os.symbol(library = "kernel32.dll", name = "LocalFree") }
+  if unsafe { seals == null or frees == null } { return -1 }
+  let from = unsafe { stack(16) }
+  let out = unsafe { stack(16) }
+  unsafe { store(u32, from, u32(length(bytes))) }
+  unsafe { store(ptr, from + 8, address(bytes)) }
   // CRYPTPROTECT_UI_FORBIDDEN.
-  if seal(at = seals, from = from, name = null, more = null, nothing = null, prompt = null, flags = 1, to = out) == 0 {
+  if unsafe {
+    seal(at = seals, from = from, name = null, more = null, nothing = null, prompt = null, flags = 1, to = out) == 0
+  } {
     return -1
   }
-  let own = &view_from_pointer(&[u8], load(ptr, out + 8), load(u32, out))
+  let own = unsafe { &view_from_pointer(&[u8], load(ptr, out + 8), load(u32, out)) }
   let fits = length(own) <= length(to)
   if fits { Views.copy(to = to, from = own) }
   let count = length(own)
   erase(&own)
-  let _ = free_local(at = frees, at_place = load(ptr, out + 8))
+  let _ = unsafe { free_local(at = frees, at_place = load(ptr, out + 8)) }
   return if fits then i64(count) else -1
 }
 
 // ---- Linux
 
-foreign c {
-  fn take_nothing() -> ptr
-  fn give(a: ptr)
-  fn new_table(hash: ptr, same: ptr) -> ptr
-  fn put_entry(table: ptr, name: ptr, value: ptr) -> i32
-  fn look_up(schema: ptr, table: ptr, cancel: ptr, mistake: ptr) -> ptr
-  fn store_up(schema: ptr, table: ptr, collection: ptr, label: ptr, secret: ptr, cancel: ptr, mistake: ptr) -> i32
-  fn begin_cipher(context: ptr, kind: ptr, engine: ptr, key: ptr, start: ptr) -> i32
-  fn go_cipher(context: ptr, to: ptr, count: ptr, from: ptr, size: i32) -> i32
-  fn end_cipher(context: ptr, to: ptr, count: ptr) -> i32
-  fn control(context: ptr, what: i32, number: i32, value: ptr) -> i32
+unsafe {
+  foreign c {
+    fn give(a: ptr)
+    fn new_table(hash: ptr, same: ptr) -> ptr
+    fn put_entry(table: ptr, name: ptr, value: ptr) -> i32
+    fn look_up(schema: ptr, table: ptr, cancel: ptr, mistake: ptr) -> ptr
+    fn store_up(schema: ptr, table: ptr, collection: ptr, label: ptr, secret: ptr, cancel: ptr, mistake: ptr) -> i32
+  }
 }
 
-fn glib(name: ptr) -> ptr { return Os.symbol(library = "libglib-2.0.so.0", name = name) }
-fn libsecret(name: ptr) -> ptr { return Os.symbol(library = "libsecret-1.so.0", name = name) }
+unsafe fn glib(name: ptr) -> ptr { return Os.symbol(library = "libglib-2.0.so.0", name = name) }
+unsafe fn libsecret(name: ptr) -> ptr { return Os.symbol(library = "libsecret-1.so.0", name = name) }
 
 // The bytes of a `SecretSchema` of libsecret, and where its attributes begin.
 const schema_bytes = 1024
@@ -67,81 +67,66 @@ const key_text_bytes = 65
 const head_bytes = Aes.nonce_bytes + Aes.tag_bytes
 // The most bytes that libcrypto takes at once, as their number is an `int`.
 const most_count: u64 = 0x7FFFFFFF
-// EVP_CTRL_AEAD_SET_TAG and EVP_CTRL_AEAD_GET_TAG.
-const set_tag: i32 = 0x11
-const get_tag: i32 = 0x10
 
 // Writes the key that this user has in the keyring to [to], and makes one if there is none.
 positional fn ring_key(to: &[u8; 32]) -> bool {
-  let tables = glib(name = "g_hash_table_new")
-  let puts = glib(name = "g_hash_table_insert")
-  let drops = glib(name = "g_hash_table_unref")
-  let hashes = glib(name = "g_str_hash")
-  let equals = glib(name = "g_str_equal")
-  let looks = libsecret(name = "secret_password_lookupv_sync")
-  let stores = libsecret(name = "secret_password_storev_sync")
-  let frees = libsecret(name = "secret_password_free")
-  if tables == null
-      or puts == null
-      or drops == null
-      or hashes == null
-      or equals == null
-      or looks == null
-      or stores == null
-      or frees == null {
+  let tables = unsafe { glib(name = "g_hash_table_new") }
+  let puts = unsafe { glib(name = "g_hash_table_insert") }
+  let drops = unsafe { glib(name = "g_hash_table_unref") }
+  let hashes = unsafe { glib(name = "g_str_hash") }
+  let equals = unsafe { glib(name = "g_str_equal") }
+  let looks = unsafe { libsecret(name = "secret_password_lookupv_sync") }
+  let stores = unsafe { libsecret(name = "secret_password_storev_sync") }
+  let frees = unsafe { libsecret(name = "secret_password_free") }
+  if unsafe {
+    tables == null
+        or puts == null
+        or drops == null
+        or hashes == null
+        or equals == null
+        or looks == null
+        or stores == null
+        or frees == null
+  } {
     return false
   }
   // SecretSchema: a name, flags, and up to 32 attributes of a name and a kind, of which 0 is a text.
-  let schema = stack(schema_bytes)
-  store(ptr, schema, "http-client.tokens")
-  store(ptr, schema + attributes_at, "purpose")
-  let table = new_table(at = tables, hash = hashes, same = equals)
-  if table == null { return false }
-  let _ = put_entry(at = puts, table = table, name = "purpose", value = "seals kept tokens")
+  let schema = unsafe { stack(schema_bytes) }
+  unsafe { store(ptr, schema, "http-client.tokens") }
+  unsafe { store(ptr, schema + attributes_at, "purpose") }
+  let table = unsafe { new_table(at = tables, hash = hashes, same = equals) }
+  if unsafe { table == null } { return false }
+  let _ = unsafe { put_entry(at = puts, table = table, name = "purpose", value = "seals kept tokens") }
   let digits = stack([u8; key_text_bytes])
-  let there = look_up(at = looks, schema = schema, table = table, cancel = null, mistake = null)
+  let there = unsafe { look_up(at = looks, schema = schema, table = table, cancel = null, mistake = null) }
   var is_done = false
-  if there != null {
+  if unsafe { there != null } {
     // What is kept without an end is no key, as an empty text is none.
-    is_done = Texts.read_hex(text = Bytes.borrow_c_string(p = there) else "", to = &to)
-    give(at = frees, a = there)
+    unsafe { is_done = Texts.read_hex(text = Bytes.borrow_c_string(p = there) else "", to = &to) }
+    unsafe { give(at = frees, a = there) }
   } else if Os.random(to = &to) {
     let w = stack(Texts.Writer(to = digits))
     w.write_hex(to)
-    is_done = store_up(
-      at = stores,
-      schema = schema,
-      table = table,
-      collection = null,
-      label = "Key of kept tokens",
-      secret = address(digits),
-      cancel = null,
-      mistake = null,
-    ) != 0
+    unsafe {
+      is_done = store_up(
+        at = stores,
+        schema = schema,
+        table = table,
+        collection = null,
+        label = "Key of kept tokens",
+        secret = address(digits),
+        cancel = null,
+        mistake = null,
+      ) != 0
+    }
     erase(&digits)
   }
-  give(at = drops, a = table)
+  unsafe { give(at = drops, a = table) }
   return is_done
 }
 
 // AES-256-GCM (NIST SP 800-38D): 12 random bytes, the tag of 16 and what was sealed.
 positional fn protect_linux(opens: bool, bytes: [u8], to: &[u8]) -> i64 {
-  let makes = crypto(name = "EVP_CIPHER_CTX_new")
-  let drops = crypto(name = "EVP_CIPHER_CTX_free")
-  let kinds = crypto(name = "EVP_aes_256_gcm")
-  let begins = crypto(name = if opens then "EVP_DecryptInit_ex" else "EVP_EncryptInit_ex")
-  let goes = crypto(name = if opens then "EVP_DecryptUpdate" else "EVP_EncryptUpdate")
-  let ends = crypto(name = if opens then "EVP_DecryptFinal_ex" else "EVP_EncryptFinal_ex")
-  let controls = crypto(name = "EVP_CIPHER_CTX_ctrl")
-  if makes == null
-      or drops == null
-      or kinds == null
-      or begins == null
-      or goes == null
-      or ends == null
-      or controls == null {
-    return -1
-  }
   let from: [u8] = bytes[if opens then head_bytes else 0..] else { return -1 }
   let count = length(from)
   let whole = if opens then count else count + head_bytes
@@ -154,41 +139,21 @@ positional fn protect_linux(opens: bool, bytes: [u8], to: &[u8]) -> i64 {
   } else if not Os.random(to = &start[0..Aes.nonce_bytes]) {
     return -1
   }
-  let context = take_nothing(at = makes)
-  if context == null { return -1 }
-  let some = stack(8)
-  let out = if opens then address(to) else address(to) + head_bytes
-  let is_begun = begin_cipher(
-    at = begins,
-    context = context,
-    kind = take_nothing(at = kinds),
-    engine = null,
-    key = address(key),
-    start = address(start),
-  ) == 1
-      and go_cipher(at = goes, context = context, to = out, count = some, from = address(from), size = i32(count)) == 1
-      // EVP_CTRL_AEAD_SET_TAG.
-      and (not opens
-          or control(
-            at = controls,
-            context = context,
-            what = set_tag,
-            number = Aes.tag_bytes,
-            value = address(start) + Aes.nonce_bytes,
-          ) == 1)
-      and end_cipher(at = ends, context = context, to = out + load(u32, some), count = some) == 1
-      // EVP_CTRL_AEAD_GET_TAG.
-      and (opens
-          or control(
-            at = controls,
-            context = context,
-            what = get_tag,
-            number = Aes.tag_bytes,
-            value = address(start) + Aes.nonce_bytes,
-          ) == 1)
-  give(at = drops, a = context)
+  let out = unsafe { if opens then address(to) else address(to) + head_bytes }
+  let is_done = unsafe {
+    NetCurves.seal_linux(
+      opens,
+      key,
+      start[0..Aes.nonce_bytes],
+      "",
+      address(from),
+      i32(count),
+      out,
+      address(start) + Aes.nonce_bytes,
+    )
+  }
   erase(&key)
-  if not is_begun { return -1 }
+  if not is_done { return -1 }
   if not opens { Views.copy(to = to, from = start) else { return -1 } }
   return i64(whole)
 }

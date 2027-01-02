@@ -1,6 +1,7 @@
 /// Opens layout descriptors (`spec/layout.md` §4), writes default images, and finds what is wrong with external or
 /// restored bytes (§8). For the compiler and the node.
 module Layouts
+import Bits
 import Readers
 import Views
 import Integers
@@ -357,14 +358,7 @@ fn pattern_of(types: [Type], text: [u8], of: Type) -> u128? {
 }
 
 /// Returns the number whose bits are the up to 16 [bytes], the lowest first.
-export positional fn low_bits(bytes: [u8]) -> u128 {
-  var bits: u128 = 0
-  for k in 0..min(length(bytes), 16) {
-    let one = bytes[k] else { break }
-    bits = bits | (u128(one) << (8 * k))
-  }
-  return bits
-}
+export positional fn low_bits(bytes: [u8]) -> u128 { return Views.read_number(bytes, 0, 16, 0u128) }
 
 // Makes [one] a `T?` of one number with the type number [of] of [types] as its `T`, and keeps the pattern of its `none`,
 // if that type has one to spare. Returns whether it has.
@@ -623,10 +617,9 @@ fn number_at(block: [u8], one: Term) -> i128 {
     Views.copy(to = whole, from = part)
     bits = load(u64, whole)
   }
-  let past = (word - min(one.bytes, word)) * bits(u8)
-  if past > bits(u64) - 1 { return 0 }
-  let high: i64 = wrap(bits << past)                // Its sign stands at the top.
-  return if one.signed then high >> past else bits
+  let width = min(one.bytes, word) * bits(u8)
+  if width == 0 { return 0 }
+  return if one.signed then Bits.signed(bits, width) else bits
 }
 
 // Each width, with and without a sign, reads the lowest bytes of what was stored, and a number that does not lie in the
@@ -843,7 +836,7 @@ export fn advance(w: &Walk) -> bool {
     }
     if whole.kind == .pool {
       let bits = w.block[level.inner..] else { return false }
-      if not taken(bits = bits, slot = wrap(whole.count - level.left - 1)) { continue }
+      if not is_taken(bits = bits, slot = wrap(whole.count - level.left - 1)) { continue }
     }
     let own = one.held or one.kind == .pool  // Is given out itself, before what it holds.
     if one.kind != .record and one.kind != .array {
@@ -870,9 +863,17 @@ export fn pass_array(w: &Walk) -> u64 {
   return passed
 }
 
-fn taken(bits: [u8], slot: u32) -> bool {
+/// Returns whether the bit of [slot] is set in [bits], eight slots to a byte, the lowest bit first, as a pool says
+/// which of its slots are taken. A slot behind the end of [bits] is not.
+export fn is_taken(bits: [u8], slot: u32) -> bool {
   let part = bits[slot / 8] else { return false }
   return (part >> (slot & 7)) & 1 != 0
+}
+
+example {
+  let bits: [u8] = [0x81, 2]
+  is_taken(bits = bits, slot = 0) and is_taken(bits = bits, slot = 7) and is_taken(bits = bits, slot = 9)
+  not is_taken(bits = bits, slot = 1) and not is_taken(bits = bits, slot = 16)
 }
 
 // Finds a slot past the last that is taken, or one that is without a generation, or a byte that is not zero between the
@@ -880,7 +881,7 @@ fn taken(bits: [u8], slot: u32) -> bool {
 fn peopled(pool: [u8], slots: u32) -> Mistake {
   let all = Measures.ages(slots = min(slots, Measures.most_slots)) * bits(u8)
   for slot in 0..all {
-    if not taken(bits = pool, slot = slot) { continue }
+    if not is_taken(bits = pool, slot = slot) { continue }
     if slot >= slots { return Mistake(why = .slot, at = slot / bits(u64) * word) }
     let at = all / bits(u8) + slot * size(u32)
     let age = pool[at..at + size(u32)] else { return Mistake(why = .slot, at = slot / bits(u64) * word) }
@@ -1124,7 +1125,7 @@ fn fits(types: &[Type], table: [u8], t: u32, value: [u8], around: Around, left: 
     let step = u64(part.stride())
     var covered: u64 = length(head)
     for k in 0..slots bound Measures.most_slots {
-      if not taken(bits = head, slot = k) { continue }
+      if not is_taken(bits = head, slot = k) { continue }
       let at = one.room + u64(k) * step
       let between = value[covered..at] else { return false }
       let own = value[at..at + part.bytes] else { return false }
@@ -1392,7 +1393,7 @@ export fn begins_none(types: [Type], text: [u8], block: &[u8]) -> bool {
     }
     if pattern == 0 { continue }
     let to = &block[w.at..w.at + one.bytes] else { return found }
-    for k in 0..min(length(to), 16) { to[k] = wrap(u8(pattern >> (8 * k))) }
+    Views.write_number(to, 0, 16, pattern)
     found = true
   }
   return found
@@ -1516,9 +1517,7 @@ fn number_fits(one: Type, ends: [u8], number: [u8]) -> bool {
 
 // Returns true if value matches an active or retired variant discriminant, or if the type is a flag set.
 fn is_name(text: [u8], one: Type, value: [u8]) -> bool {
-  let bytes = stack([u8; word])
-  Views.copy(to = bytes, from = value[0..min(length(value), word)])
-  let number = load(u64, bytes)
+  let number = Views.read_number(value, 0, word, 0u64)
   if not one.names { return one.count == 0 or number < one.count }
   let r = stack(Readers.Reader)
   one.open_variants(text = text, r = &r)

@@ -35,18 +35,14 @@ positional fn put(tag: u32, useful: u32, counter: u32) -> u32 {
 // The place of a jump in a table with the past that this looks at, and its tag, which is not 0.
 struct Spot { at: u64 tag: u32 in 0..=greatest(u16) }
 
-// The multipliers of the mix 13 of David Stafford, as [SplitMix64] has them.
-const first_mix: u64 = 0xBF58476D1CE4E5B9
-const second_mix: u64 = 0x94D049BB133111EB
-
 positional fn spot(t: &Tables, k: u64 in 0..length(lengths), step: u32) -> Spot {
   let long = lengths[k]
   let seen = t.past & (greatest(u128) >> (128 - long))
   let low: u64 = wrap(u64(seen))
   let high = u64(seen >> 64)
-  var h = wrap((low ^ wrap(u64(step) * Multipliers.golden)) * first_mix)
+  var h = wrap((low ^ wrap(u64(step) * Multipliers.golden)) * Multipliers.stafford_first)
   h = h ^ (h >> 31)
-  h = wrap((h ^ wrap(high + k)) * second_mix)
+  h = wrap((h ^ wrap(high + k)) * Multipliers.stafford_second)
   h = h ^ (h >> 29)
   return Spot(at = rows * k + h % rows, tag = u32((h >> 32) & greatest(u16)) | 1)
 }

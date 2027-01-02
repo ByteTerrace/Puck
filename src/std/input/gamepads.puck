@@ -62,6 +62,17 @@ export fn is_down(gamepad: Gamepad, some: Buttons) -> bool { return gamepad.butt
 /// Whether one of [some] went down since the last tick.
 export fn is_pressed(gamepad: Gamepad, some: Buttons) -> bool { return gamepad.pressed & some != .none }
 
+/// Whether one of [some] is down, or went down since the last tick: so a button that is up again already counts for one
+/// tick, and no short press is lost.
+export fn holds(gamepad: Gamepad, some: Buttons) -> bool { return (gamepad.buttons | gamepad.pressed) & some != .none }
+
+example {
+  let gamepad = Gamepad(buttons = .south, pressed = .east)
+  holds(gamepad = gamepad, some = .south) and holds(gamepad = gamepad, some = .east)
+  holds(gamepad = gamepad, some = .north | .east)
+  not holds(gamepad = gamepad, some = .north) and not holds(gamepad = gamepad, some = .none)
+}
+
 /// [Gamepad.push] of a gamepad whose left stick and [buttons] these are.
 export fn pushed(left_stick: fixed64x2 in -1..=1, buttons: Buttons) -> fixed64x2 in -1..=1 {
   let x: fixed64 = (if buttons & .right != .none then 1 else 0) - (if buttons & .left != .none then 1 else 0)

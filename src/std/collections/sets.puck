@@ -177,40 +177,7 @@ workload large(seed: u64, held: u32 in large_room / 2..=large_room, pick: u32) {
 /// Removes matching keys and returns the number removed. Calls [predicate] once per key in order and preserves the
 /// order of survivors. Leave the set unchanged inside the callback. Where many are removed, the index is built anew.
 export fn remove_where(from: &Set(K), predicate: fn(it: K) -> bool) -> u32 where K in any {
-  let keys = from.keys.used()
-  let index = &from.index
-  let lines = length(index.slots) / Indexes.slots_per_line
-  var kept: u32 = 0
-  // The least position of a key that goes, read only once one has.
-  var first: u32 = greatest(u32)
-  // Keeping the index up takes a lookup for each key that goes or moves, so for all from `first` on. Building it anew
-  // passes over its lines and takes a lookup for each survivor, also those before `first`. That is less once more than
-  // `first + lines` keys have gone, and from there on the index is left alone.
-  var is_stale = false
-  for i in 0..length(keys) {
-    let key = keys[i]
-    if predicate(it = key) {
-      first = min(first, i)
-      is_stale = is_stale or i >= u64(kept) + u64(first) + lines
-      if not is_stale { let _ = index.remove(hash = (seed) { hash(key, seed) }, same = (n) { n == i }) }
-    } else {
-      if kept < i {
-        // Position `kept` is free because its previous occupant was removed or already moved forward.
-        if not is_stale { let _ = index.renumber(hash = (seed) { hash(key, seed) }, from = i, to = kept) }
-        keys[kept] = key
-      }
-      kept += 1
-    }
-  }
-  from.keys.truncate(kept)
-  if is_stale {
-    index.clear()
-    // These keys had a slot each before, so none is refused. No two are alike.
-    for i in 0..kept {
-      let _ = index.insert_new(hash = (seed) { hash_at(keys = keys, at = i, seed = seed) }, number = i)
-    }
-  }
-  return length(keys) - kept
+  return from.index.remove_where(keys = &from.keys, predicate = predicate, hash_of = (key, seed) { hash(key, seed) })
 }
 
 // Remove any set of keys from a set whose slots fill several lines. Few removals keep the index up, many build it

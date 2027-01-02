@@ -187,12 +187,7 @@ export positional fn meet(g: &Graph, merge: u32, turn: u32, unrolled: bool) {
   block.unrolled = unrolled
 }
 
-/// Number [k] of [of].
-export positional fn nth(of: u32x4, k: u32) -> u32 {
-  return if k == 0 then of.x else if k == 1 then of.y else if k == 2 then of.z else of.w
-}
-
-/// [of] with [value] as its number [k].
+/// [of] with [value] as its lane [k].
 export positional fn with_nth(of: u32x4, k: u32, value: u32) -> u32x4 {
   var made = of
   if k == 0 {
@@ -205,6 +200,14 @@ export positional fn with_nth(of: u32x4, k: u32, value: u32) -> u32x4 {
     made.w = value
   }
   return made
+}
+
+/// Whether the shader reads words of what the frame shows.
+export positional fn reads_shown(g: &Graph) -> bool { return any(for n in g.nodes.used() { n.what == .load_shown }) }
+
+/// Whether the shader reads or writes words of what compute stages wrote.
+export positional fn uses_computed(g: &Graph) -> bool {
+  return any(for n in g.nodes.used() { n.what == .load_computed or n.what == .store_word })
 }
 
 /// The value [v], or a constant that is false for a number that names none.
@@ -376,22 +379,16 @@ export positional fn step(g: &Graph, type: Pir.Type, op: Pir.Op, count: u32 in 0
     if let bits = folded(op, first.bits.x, second.bits.x) { return every(&g, type, bits & mask) }
   }
   if op == .select and first.constant { return if first.bits.x != 0 then arguments.y else arguments.z }
-  for k in 0..length(functions) {
-    let f = functions[k]
-    if f.op == op {
-      let math = if floating(from) then f.float else if signed(from) then f.signed else f.unsigned
-      if math != .none { return give(&g, type, (.math, count, arguments, .none, none, math)) }
-    }
+  if let f = first(for row in functions where row.op == op) {
+    let math = if floating(from) then f.float else if signed(from) then f.signed else f.unsigned
+    if math != .none { return give(&g, type, (.math, count, arguments, .none, none, math)) }
   }
-  for k in 0..length(codes) {
-    let c = codes[k]
-    if c.op == op {
-      let code = if from.kind == .bool then c.truth
-          else if floating(from) then c.float
-          else if signed(from) then c.signed
-          else c.unsigned
-      if code != .none { return give(&g, type, (.compute, count, arguments, code)) }
-    }
+  if let c = first(for row in codes where row.op == op) {
+    let code = if from.kind == .bool then c.truth
+        else if floating(from) then c.float
+        else if signed(from) then c.signed
+        else c.unsigned
+    if code != .none { return give(&g, type, (.compute, count, arguments, code)) }
   }
   refuse(&g, "uses an operation that shaders do not support.")
   return arguments.x
@@ -417,11 +414,10 @@ export positional fn small(g: &Graph, n: u32) -> u32 { return every(&g, u32_type
 export positional fn part(g: &Graph, a: u32, n: u32, type: Pir.Type) -> u32 {
   let whole = value(&g, a)
   if whole.constant {
-    let bits = whole.bits
-    return every(&g, type, if n == 0 then bits.x else if n == 1 then bits.y else if n == 2 then bits.z else bits.w)
+    return every(&g, type, whole.bits[n] else whole.bits.w)
   }
   if let made = g.nodes.used()[whole.node] {
-    if made.code == .composite_construct { return bits_as(&g, nth(made.arguments, n), type) }
+    if made.code == .composite_construct { return bits_as(&g, made.arguments[n] else made.arguments.w, type) }
   }
   let own = if whole.type == pair_type then u64_type else type
   return bits_as(&g, give(&g, own, (.compute, 1, (a, 0, 0, 0), .composite_extract, n)), type)

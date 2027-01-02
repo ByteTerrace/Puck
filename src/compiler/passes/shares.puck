@@ -38,7 +38,7 @@ const nowhere: u32 = Pir.nowhere
 /// The time in picoseconds that a loop takes on one core before helpers that look out are worth it, and that of one
 /// range.
 export const least: u64 = 15000000
-export const range: u64 = 5000000
+const range: u64 = 5000000
 // The most ranges of a loop. Claiming one takes a core some 100 ns. A range has the turns of the loop's bound through
 // this number at least, and a bound is often far above the turns that come: with 64 a loop that allows 16,384 turns
 // and has 200 got ranges of 256 and was never split. With 1024 its ranges have 16, and its world takes half the time
@@ -399,8 +399,7 @@ positional fn is_candidate(c: &Edited.Code, regions: [u64], at: u32) -> bool {
 
 // The usual picoseconds of all turns of the loop [at] of [function], or 0 if it was not tried.
 positional fn time_of(trials: [Trial], function: u32, at: u32) -> u64 {
-  for one in trials { if one.function == function and one.at == at { return one.time } }
-  return 0
+  return first(for one in trials where one.function == function and one.at == at { one.time }) else 0
 }
 
 // ---- What functions touch
@@ -596,13 +595,6 @@ struct Split {
   room: u32
 }
 
-// The value that [v] is, whatever is proved of it on the way.
-positional fn bare(c: &Edited.Code, v: u32) -> u32 {
-  var here = v
-  while c.step(c.maker(here)).op == .prove bound nowhere { here = c.read_at(c.maker(here), 0) }
-  return here
-}
-
 // What says whether the loop goes on, on a way through a turn that stays, and what the counter is next there.
 struct Way { goes: u32 next: u32 }
 
@@ -639,11 +631,11 @@ positional fn counted(c: &Edited.Code, l: &FreeTurns.Loop, at: u32, slots: [Edit
         }
         continue
       }
-      let sum = c.maker(bare(&c, way.next))
-      if c.step(sum).op != .add or bare(&c, c.read_at(sum, 0)) != slot.param { continue }
+      let sum = c.maker(c.unproved(way.next, nowhere))
+      if c.step(sum).op != .add or c.unproved(c.read_at(sum, 0), nowhere) != slot.param { continue }
       // A loop that ends by its bound and goes on until it meets the end begins below that.
       if (Facts.constant(&c, c.read_at(sum, 1)) else 0) != 1 or (row.op != .less and row.op != .unequal) { continue }
-      let compared = bare(&c, c.read_at(at_goes, 0))
+      let compared = c.unproved(c.read_at(at_goes, 0), nowhere)
       let end = c.read_at(at_goes, 1)
       if (compared != c.result(sum) and compared != slot.param) or l.is_inside(&c, end) { continue }
       return Counting(counter = k, start = slot.start, end = end, inclusive = compared == slot.param, test = way.goes)
@@ -730,11 +722,8 @@ positional fn taken(
     return Answer()
   }
   lay_out(&c, &w, &x)
-  let text = stack(Lists.List(u8))
-  c.room.push_all(&text, Pir.text(of = &m, symbol = f.name))
-  c.room.push_all(&text, "'steps")
-  c.room.push_number(&text, nth)
-  let name = Merged.symbol_in(&c.rows, &m, text.used())
+  let text = c.room.joined([Pir.text(of = &m, symbol = f.name), "'steps", c.room.decimal(nth)])
+  let name = Merged.symbol_in(&c.rows, &m, text)
   put_steps(&c, &to, &m, &l, &w, &x, f, name, summing)
   return Answer(at = in_place(&c, &w, &x, meetings, name, grain), name = name)
 }
@@ -778,13 +767,13 @@ positional fn lay_out(c: &Edited.Code, w: &Work, x: &Split) {
     if way == .stays { c.room.push(&x.lasts, Held(value = k, at = place_for(&end, c.type(slots[k].param)))) }
   }
   // A buffer starts at a multiple of 16 bytes and not of a line, so a line that nobody writes stands before each place.
-  x.cells = Integers.align_up(x = sat(end[0] + line), to = 16) else greatest(u32)
+  x.cells = Integers.align_up_sat(x = sat(end[0] + line), to = 16)
   let own = stack([u32; 1])
   for k in 0..length(slots) {
     let way = (carries[k] else FreeTurns.Carry(way = .counts, step = 0, op = .nothing)).way
     if way == .gathers { c.room.push(&x.sums, Held(value = k, at = place_for(&own, c.type(slots[k].param)))) }
   }
-  x.stride = sat(Integers.align_down(x = sat(own[0] + (line - 1)), to = line) + line)
+  x.stride = sat(Integers.align_up_sat(x = own[0], to = line) + line)
   x.room = max(16, if x.sums.count == 0 then end[0] else sat(x.cells + sat(x.stride * places)))
 }
 
@@ -878,7 +867,7 @@ positional fn claims(c: &Edited.Code, l: &FreeTurns.Loop, w: &Work, renaming: Ed
   if row.op == .prove {
     let step = Pir.Step(op = .prove, traits = row.traits, extra = row.extra)
     c.set_now(renaming, value, put(&c, &w, step, [c.now(renaming, value)], type, root))
-  } else if Facts.is_word(type) {
+  } else if Pir.is_word(type) {
     let lies = l.facts.range(&c, value)
     let full = Bounds.whole(type) else { return }
     if lies.is_empty() { return }
@@ -1100,7 +1089,7 @@ positional fn put_steps(
   made = Pir.begin(of = &m)
   made.name = name
   made.effect = f.effect
-  for _ in 0..4 { c.rows.push(&m.params, Pir.Param()) }
+  c.rows.push_repeated(&m.params, Pir.Param(), 4)
   made.params.count = 4
   c.rows.push(&m.outcomes, Pir.Outcome(type = word))
   made.gives.count = 1
@@ -1457,10 +1446,9 @@ positional fn possible(c: &Edited.Code, value: u32, to: &Lists.List(i256)) -> bo
   c.room.push(&open, value)
   while open.count != 0 bound nowhere {
     let v = open.pop() else { break }
-    if any(for one in seen.used() { one == v }) { continue }
-    c.room.push(&seen, v)
+    if not c.room.push_new(&seen, v) { continue }
     if let one = Facts.number_of(&c, v) {
-      if not any(for had in to.used() { had == one }) { c.room.push(&to, one) }
+      c.room.push_new(&to, one)
       continue
     }
     let at = c.maker(v)

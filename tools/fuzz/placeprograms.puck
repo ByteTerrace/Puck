@@ -1,0 +1,390 @@
+/// Programs that ask a question of each element of a block and take the answers as the bits of a word, as
+/// `positions(for b in block where c)` does. A compiler works all of them out at once, in lanes that have no more bits
+/// than an element: a sum that leaves them, a comparison with a sign that they do not have and a bit in the wrong place
+/// give another word.
+///
+/// The model works out each number by itself with 128 bits, one element after the other, and cuts it only where the
+/// program says so. What a row holds lies at the ends of its type, beside the numbers that the program names, or
+/// anywhere.
+module PlacePrograms
+import Decisions
+import Lists
+import Supplies
+
+// The type that a number of the question has.
+enum Of: u8 {
+  element = 0
+  wide = 1    // A type with a sign that holds each sum of a few elements, so nothing is cut.
+  truth = 2
+}
+
+enum Does: u8 {
+  number = 0       // [Node.n]
+  item = 1         // The element [Node.n] places behind that of the turn.
+  first = 2        // The parameter `k`,
+  second = 3       // or `m`.
+  bits_and = 4
+  bits_or = 5
+  bits_xor = 6
+  opposite = 7     // `~a`
+  up = 8           // `wrap(a << n)`
+  down = 9         // `a >> n`
+  least = 10
+  greatest = 11
+  sum = 12         // `wrap(a + b)`
+  difference = 13
+  held_sum = 14    // `sat(a + b)`
+  held_difference = 15
+  choice = 16      // `if c then a else b`
+  small_table = 17  // `few[a & 15]`, or by the four highest bits of a byte.
+  widened = 18
+  wide_sum = 19    // `a + b`, exact.
+  wide_difference = 20
+  cut = 21         // `wrap(T(a))` of a wide number.
+  equal = 22
+  unequal = 23
+  less = 24
+  at_most = 25
+  both = 26
+  either = 27
+  no = 28
+  alike = 29       // `(a) == (b)` of truth values.
+  yes_table = 30   // `eight[a >> 5]` of a byte.
+  before = 31      // `i < n`: by the place, which no lane has.
+}
+
+struct Node { does: Does = .number of: Of = .element a: u32 = 0 b: u32 = 0 c: u32 = 0 n: i128 = 0 text: [u8] = "" }
+
+struct Program {
+  room: Supplies.Supply
+  drawn: Decisions.Decisions
+  nodes: Lists.List(Node)
+  numbers: Lists.List(i128)  // Those that the question names. The rows take what lies around them.
+  bits: u32 in 8..=64 = 8
+  signed: bool
+  name: [u8]                 // The type of an element,
+  wide_name: [u8]            // and the wide one, or nothing for elements of 64 bits.
+  count: u32 in 8..=64 = 8
+  by_item: bool              // Whether the question goes over the elements and has no neighbours.
+  few: [i128; 16]
+  eight: [bool; 8]
+}
+
+const names: [[u8]; 8] = ["u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64"]
+const functions: u32 = 4
+const calls: u32 = 5
+const behind: u32 = 5     // How many elements a row has behind those of the turns.
+
+/// Puts a program that [d] draws behind [to].
+export positional fn draw(d: &Decisions.Decisions, room: &Supplies.Supply, to: &Lists.List(u8)) {
+  let p = stack(Program)
+  p.room = room
+  p.drawn = d
+  p.room.push_all(&to, "/// Drawn by tools/fuzz.\n")
+  for k in 0..functions {
+    let group = p.drawn.open()
+    if k == 0 or p.drawn.is_so(90) { draw_function(&p, &to, k) }
+    p.drawn.close(group)
+  }
+  d = p.drawn
+  room = p.room
+}
+
+// ---- Numbers of an element
+
+positional fn lowest(p: &Program) -> i128 { return if p.signed then -(1i128 << (p.bits - 1)) else 0 }
+
+positional fn highest(p: &Program) -> i128 {
+  return if p.signed then (1i128 << (p.bits - 1)) - 1 else (1i128 << p.bits) - 1
+}
+
+// The number that the lowest bits of [x] are in the type of an element.
+positional fn cut(p: &Program, x: i128) -> i128 {
+  let size = 1i128 << p.bits
+  let low = x & (size - 1)
+  return if low > highest(&p) then low - size else low
+}
+
+positional fn held(p: &Program, x: i128) -> i128 { return min(max(x, lowest(&p)), highest(&p)) }
+
+positional fn any_bits(p: &Program) -> i128 {
+  return cut(&p, i128(p.drawn.long_word()))
+}
+
+// A number that the program can name.
+positional fn any_number(p: &Program) -> i128 {
+  let made: i128 = match p.drawn.below(8) {
+    0 { lowest(&p) }
+    1 { highest(&p) }
+    2 { cut(&p, 1i128 << p.drawn.below(p.bits)) }
+    3 { cut(&p, (1i128 << p.drawn.below(p.bits)) - 1) }
+    4 { p.drawn.below(16) }
+    5 { cut(&p, -1 - i128(p.drawn.below(16))) }
+    else { any_bits(&p) }
+  }
+  p.room.push(&p.numbers, made)
+  return made
+}
+
+// ---- The question
+
+positional fn add(p: &Program, does: Does, of: Of, a: u32, b: u32, c: u32, n: i128, text: [[u8]]) -> u32 {
+  let words = p.room.joined(text)
+  return p.room.put(&p.nodes, Node(does = does, of = of, a = a, b = b, c = c, n = n, text = words))
+}
+
+positional fn text_of(p: &Program, at: u32) -> [u8] { return (p.nodes.get(at) else Node()).text }
+
+positional fn constant(p: &Program, n: i128, of: Of) -> u32 {
+  let text = p.room.decimal(n)
+  return add(&p, .number, of, 0, 0, 0, n, [if n < 0 then "(" else "", text, if n < 0 then ")" else ""])
+}
+
+// An element or a parameter.
+positional fn leaf(p: &Program) -> u32 {
+  if p.drawn.is_so(15) {
+    return if p.drawn.is_so(50) then add(&p, .first, .element, 0, 0, 0, 0, ["k"])
+        else add(&p, .second, .element, 0, 0, 0, 0, ["m"])
+  }
+  if p.by_item { return add(&p, .item, .element, 0, 0, 0, 0, ["b"]) }
+  let far = if p.drawn.is_so(50) then 0 else p.drawn.below(behind + 1)
+  if far == 0 { return add(&p, .item, .element, 0, 0, 0, 0, ["row[i]"]) }
+  return add(&p, .item, .element, 0, 0, 0, far, ["row[i + ", p.room.decimal(far), "]"])
+}
+
+// What stands on the other side: often a number.
+positional fn other(p: &Program, left: u32 in 0..=4) -> u32 depth 3 * left + 2 {
+  if left == 0 or p.drawn.is_so(60) { return constant(&p, any_number(&p), .element) }
+  return number(&p, left - 1)
+}
+
+positional fn number(p: &Program, left: u32 in 0..=4) -> u32 depth 3 * left + 1 {
+  if left == 0 or p.drawn.is_so(20) { return leaf(&p) }
+  let way = p.drawn.below(17)
+  let a = number(&p, left - 1)
+  let one = text_of(&p, a)
+  if way == 0 { return add(&p, .opposite, .element, a, 0, 0, 0, ["(~", one, ")"]) }
+  if way == 1 or way == 2 {
+    let by = p.drawn.below(p.bits)
+    let many = p.room.decimal(by)
+    return if way == 1 then add(&p, .up, .element, a, 0, 0, by, ["wrap(", one, " << ", many, ")"])
+        else add(&p, .down, .element, a, 0, 0, by, ["(", one, " >> ", many, ")"])
+  }
+  if way == 3 or way == 4 {
+    let is_high = p.bits == 8 and not p.signed and p.drawn.is_so(50)
+    let is_named = p.bits == 8 and not p.signed and p.drawn.is_so(50)
+    let nth = p.room.joined([one, if is_high then " >> 4" else " & 15"])
+    return add(
+      &p,
+      .small_table,
+      .element,
+      a,
+      0,
+      0,
+      if is_high then 1 else 0,
+      [if is_named then "look_up(few, " else "few[", nth, if is_named then ")" else "]"],
+    )
+  }
+  if way == 5 and p.wide_name != "" {
+    let from = wide(&p, left - 1)
+    return add(&p, .cut, .element, from, 0, 0, 0, ["wrap(", p.name, "(", text_of(&p, from), "))"])
+  }
+  let b = other(&p, left - 1)
+  let two = text_of(&p, b)
+  if way == 6 {
+    let c = truth(&p, left - 1)
+    return add(&p, .choice, .element, a, b, c, 0, ["(if ", text_of(&p, c), " then ", one, " else ", two, ")"])
+  }
+  return match way {
+    7 { add(&p, .bits_or, .element, a, b, 0, 0, ["(", one, " | ", two, ")"]) }
+    8 { add(&p, .bits_xor, .element, a, b, 0, 0, ["(", one, " ^ ", two, ")"]) }
+    9 { add(&p, .least, .element, a, b, 0, 0, ["min(", one, ", ", two, ")"]) }
+    10 { add(&p, .greatest, .element, a, b, 0, 0, ["max(", one, ", ", two, ")"]) }
+    11 { add(&p, .sum, .element, a, b, 0, 0, ["wrap(", one, " + ", two, ")"]) }
+    12 { add(&p, .difference, .element, a, b, 0, 0, ["wrap(", one, " - ", two, ")"]) }
+    13 { add(&p, .held_sum, .element, a, b, 0, 0, ["sat(", one, " + ", two, ")"]) }
+    14 { add(&p, .held_difference, .element, a, b, 0, 0, ["sat(", one, " - ", two, ")"]) }
+    else { add(&p, .bits_and, .element, a, b, 0, 0, ["(", one, " & ", two, ")"]) }
+  }
+}
+
+// A number of the wide type. Each step at most doubles what it can be, so it never leaves that type.
+positional fn wide(p: &Program, left: u32 in 0..=4) -> u32 depth 3 * left + 1 {
+  if left == 0 {
+    let a = leaf(&p)
+    return add(&p, .widened, .wide, a, 0, 0, 0, [p.wide_name, "(", text_of(&p, a), ")"])
+  }
+  let a = wide(&p, left - 1)
+  let b = if p.drawn.is_so(80) then constant(&p, any_number(&p), .wide) else wide(&p, left - 1)
+  let one = text_of(&p, a)
+  let two = text_of(&p, b)
+  return match p.drawn.below(4) {
+    0 { add(&p, .wide_sum, .wide, a, b, 0, 0, ["(", one, " + ", two, ")"]) }
+    1 { add(&p, .wide_difference, .wide, a, b, 0, 0, ["(", one, " - ", two, ")"]) }
+    2 { add(&p, .least, .wide, a, b, 0, 0, ["min(", one, ", ", two, ")"]) }
+    else { add(&p, .greatest, .wide, a, b, 0, 0, ["max(", one, ", ", two, ")"]) }
+  }
+}
+
+positional fn truth(p: &Program, left: u32 in 0..=4) -> u32 depth 3 * left + 3 {
+  let way = p.drawn.below(20)
+  if left != 0 and way < 8 {
+    let a = truth(&p, left - 1)
+    let one = text_of(&p, a)
+    if way == 0 { return add(&p, .no, .truth, a, 0, 0, 0, ["(not ", one, ")"]) }
+    let b = truth(&p, left - 1)
+    let two = text_of(&p, b)
+    if way == 1 { return add(&p, .alike, .truth, a, b, 0, 0, ["(", one, " == ", two, ")"]) }
+    return if way < 5 then add(&p, .both, .truth, a, b, 0, 0, ["(", one, " and ", two, ")"])
+        else add(&p, .either, .truth, a, b, 0, 0, ["(", one, " or ", two, ")"])
+  }
+  if way == 8 and p.bits == 8 and not p.signed {
+    let a = leaf(&p)
+    return add(&p, .yes_table, .truth, a, 0, 0, 0, ["eight[", text_of(&p, a), " >> 5]"])
+  }
+  if way == 9 and not p.by_item and p.drawn.is_so(30) {
+    let n = p.drawn.below(p.count + 1)
+    return add(&p, .before, .truth, 0, 0, 0, n, ["(i < ", p.room.decimal(n), ")"])
+  }
+  let below = if left == 0 then 0 else left - 1
+  let is_wide = p.wide_name != "" and p.drawn.is_so(25)
+  let a = if is_wide then wide(&p, below) else number(&p, below)
+  // A constant alone on both sides asks nothing of the row.
+  let b = if not is_wide then other(&p, below)
+      else if p.drawn.is_so(70) then constant(&p, any_number(&p), .wide)
+      else wide(&p, below)
+  let one = text_of(&p, a)
+  let two = text_of(&p, b)
+  return match p.drawn.below(6) {
+    0 { add(&p, .equal, .truth, a, b, 0, 0, ["(", one, " == ", two, ")"]) }
+    1 { add(&p, .unequal, .truth, a, b, 0, 0, ["(", one, " != ", two, ")"]) }
+    2 { add(&p, .less, .truth, a, b, 0, 0, ["(", one, " < ", two, ")"]) }
+    3 { add(&p, .at_most, .truth, a, b, 0, 0, ["(", one, " <= ", two, ")"]) }
+    4 { add(&p, .less, .truth, b, a, 0, 0, ["(", one, " > ", two, ")"]) }
+    else { add(&p, .at_most, .truth, b, a, 0, 0, ["(", one, " >= ", two, ")"]) }
+  }
+}
+
+// ---- What is right
+
+// What every node is in the turn [i]. A node reads only those before it.
+positional fn work_out(p: &Program, row: [i128], k: i128, m: i128, i: u32, to: &[i128]) {
+  for at in 0..min(p.nodes.count, length(to)) {
+    let node = p.nodes.get(at) else { break }
+    let a = to[node.a] else 0
+    let b = to[node.b] else 0
+    let made: i128 = match node.does {
+      number { node.n }
+      item { row[i + (u32(node.n) else 0)] else 0 }
+      first { k }
+      second { m }
+      bits_and { a & b }
+      bits_or { a | b }
+      bits_xor { a ^ b }
+      opposite { cut(&p, -1 - a) }
+      up { cut(&p, wrap(a << ((u32(node.n) else 0) % 64))) }
+      down { a >> ((u32(node.n) else 0) % 64) }
+      least { min(a, b) }
+      greatest { max(a, b) }
+      sum { cut(&p, wrap(a + b)) }
+      difference { cut(&p, wrap(a - b)) }
+      held_sum { held(&p, wrap(a + b)) }
+      held_difference { held(&p, wrap(a - b)) }
+      choice { if (to[node.c] else 0) != 0 then a else b }
+      small_table { p.few[u32((if node.n == 1 then a >> 4 else a) & 15)] }
+      widened { a }
+      wide_sum { wrap(a + b) }
+      wide_difference { wrap(a - b) }
+      cut { cut(&p, a) }
+      equal { if a == b then 1 else 0 }
+      unequal { if a != b then 1 else 0 }
+      less { if a < b then 1 else 0 }
+      at_most { if a <= b then 1 else 0 }
+      both { a & b }
+      either { a | b }
+      no { 1 - (a & 1) }
+      alike { if a == b then 1 else 0 }
+      yes_table { if p.eight[u32((a >> 5) & 7)] then 1 else 0 }
+      before { if i < node.n then 1 else 0 }
+    }
+    to[at] = made
+  }
+}
+
+// ---- The text
+
+positional fn draw_function(p: &Program, to: &Lists.List(u8), nth: u32) {
+  p.nodes.clear()
+  p.numbers.clear()
+  let type = if p.drawn.is_so(55) then p.drawn.below(2) else p.drawn.below(8)
+  p.bits = 8u32 << (type / 2)
+  p.signed = type % 2 == 1
+  p.name = names[type]
+  p.wide_name = if p.bits < 32 then "i32" else if p.bits == 32 then "i64" else ""
+  p.count = 8u32 << (if p.drawn.is_so(60) then 2 + p.drawn.below(2) else p.drawn.below(4))
+  p.by_item = p.drawn.is_so(40)
+  for k in 0..16 { p.few[k] = any_bits(&p) }
+  for k in 0..8 { p.eight[k] = p.drawn.is_so(50) }
+  let question = truth(&p, 1 + p.drawn.below(4))
+  let room = &p.room
+  let number = room.decimal(nth)
+  let turns = room.decimal(p.count)
+  let whole = room.decimal(p.count + behind)
+  let word = room.joined(["u", turns])
+  // A part of a longer row, so that what lies around it is there to be read by mistake.
+  let in_text = p.by_item and p.drawn.is_so(40)
+  room.push_parts(&to, ["module Made", number, "\nconst few: [", p.name, "; 16] = ["])
+  for k in 0..16 { room.push_parts(&to, [if k == 0 then "" else ", ", room.decimal(p.few[k])]) }
+  room.push_all(&to, "]\nconst eight: [bool; 8] = [")
+  for k in 0..8 {
+    room.push_parts(&to, [if k == 0 then "" else ", ", if p.eight[k] then "true" else "false"])
+  }
+  room.push_all(&to, "]\n")
+  let takes = if in_text then room.joined(["(text: [", p.name, "], at: u64, "])
+      else room.joined(["(row: [", p.name, "; ", if p.by_item then turns else whole, "], "])
+  room.push_parts(&to, ["fn asked", takes, "k: ", p.name, ", m: ", p.name, ") -> ", word, " {\n"])
+  if in_text { room.push_parts(&to, ["  let row = text[at..][0..", turns, "] else { return 0 }\n"]) }
+  let over = if p.by_item then "b in row" else room.joined(["i in 0..", turns])
+  room.push_parts(&to, ["  return positions(for ", over, " where ", text_of(&p, question), ")\n}\n"])
+  let far_takes = room.joined(["row: [", p.name, "; ", whole, "], k: ", p.name, ", m: ", p.name])
+  let hands = if in_text then "text = row, at = 2"
+      else if p.by_item then room.joined(["row = row[0..", turns, "]"])
+      else "row = row"
+  room.push_parts(&to, ["discrete fn far(", far_takes, ") -> ", word, " { return asked(", hands, ", k = k, m = m) }\n"])
+  room.push_all(&to, "example {\n")
+  for _ in 0..calls { draw_call(&p, &to, question, if in_text then 2 else 0) }
+  room.push_all(&to, "}\n")
+}
+
+// A number for a row: one that the question names or one beside it, an end of the type, or any.
+positional fn any_item(p: &Program) -> i128 {
+  let way = p.drawn.below(8)
+  if way < 4 and p.numbers.count != 0 {
+    let near = p.numbers.get(p.drawn.below(max(p.numbers.count, 1))) else 0
+    return cut(&p, wrap(near + p.drawn.below(3) - 1))
+  }
+  if way == 4 { return if p.drawn.is_so(50) then lowest(&p) else highest(&p) }
+  if way == 5 { return cut(&p, i128(p.drawn.below(5)) - 2) }
+  return any_bits(&p)
+}
+
+positional fn draw_call(p: &Program, to: &Lists.List(u8), question: u32, from: u32 in 0..=2) {
+  let row = stack([i128; 80])
+  let whole = p.count + behind
+  let k = any_item(&p)
+  let m = any_item(&p)
+  for i in 0..whole {
+    row[i] = match p.drawn.below(12) { 0 { k } 1 { m } else { any_item(&p) } }
+  }
+  let values: &[i128] = p.room.zeros(p.nodes.count)
+  var bits: u64 = 0
+  for i in 0..p.count {
+    work_out(&p, row[from..], k, m, i, &values)
+    if (values[question] else 0) != 0 { bits = bits | (1u64 << i) }
+  }
+  let room = &p.room
+  room.push_all(&to, "  far(row = [")
+  for i in 0..whole { room.push_parts(&to, [if i == 0 then "" else ", ", room.decimal(row[i])]) }
+  room.push_parts(&to, ["], k = ", room.decimal(k), ", m = ", room.decimal(m), ") == ", room.decimal(bits)])
+  room.push_all(&to, "\n")
+}

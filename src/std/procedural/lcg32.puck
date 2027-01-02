@@ -1,0 +1,14 @@
+/// The linear congruential generator of 32 bits of Numerical Recipes (Press and others, 3rd edition, 2007, 7.1): one
+/// multiplication for each number, for the noise of a sound. The state is the number, and its low bits repeat soon, so
+/// take the high ones: `i32(state >> 19) - 4096` is a sample from -4,096 to 4,095. For what chance decides in a world,
+/// take [Random], and [Pcg32] for a stream that is to be good.
+module Lcg32
+
+const multiplier: u32 = 1664525
+const increment: u32 = 1013904223
+
+/// Returns the state behind [state], which is `state * 1664525 + 1013904223`, wrapped. Every state is allowed, and all
+/// 2^32 come round before one comes again.
+export positional fn next(state: u32) -> u32 { return wrap(state * multiplier + increment) }
+
+example { next(0) == 1013904223 and next(1) == 1015568748 }

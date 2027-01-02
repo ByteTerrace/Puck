@@ -20,10 +20,11 @@
 ///     PUCK_LIVE_MIB         how large the large thing is, or 256
 ///
 /// What is not set is left out, and the run says so.
-raw module LiveTrials
+module LiveTrials
 import Admissions
 import AzureBlobs
 import AzureChains
+import AzureTrials
 import BlobLinks
 import Credentials
 import Durations
@@ -45,6 +46,7 @@ import Surroundings
 import Texts
 import TrialRuns
 import Urls
+import Views
 
 /// Runs those for which the environment has what they need.
 export positional fn all(r: &TrialRuns.Run) {
@@ -328,7 +330,7 @@ positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, wh
     let _ = Storage.put(&j, &box, one, "newer", &how, &thing)
     let terms = stack(BlobLinks.Terms(name = one, version = version, permissions = "r"))
     let former = AzureBlobs.delegated_link(&j, &box, &terms)
-    TrialRuns.works(&r, &j, "a link to a version", is_back and reads(&j, former, &nobody, one, "1"))
+    TrialRuns.works(&r, &j, "a link to a version", is_back and AzureTrials.reads(&j, former, &nobody, one, "1"))
   }
   let snapshot = snapshot_of(&j, one, &who)
   let _ = Storage.put(&j, &box, one, "1", &how, &thing)
@@ -338,7 +340,7 @@ positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, wh
     let frozen = stack(BlobLinks.Terms(name = one, snapshot = snapshot, permissions = "r"))
     let link_to = AzureBlobs.delegated_link(&j, &box, &frozen)
     let was = if version == "" then "1" else "newer"
-    TrialRuns.works(&r, &j, "a link to a snapshot", reads(&j, link_to, &nobody, one, was))
+    TrialRuns.works(&r, &j, "a link to a snapshot", AzureTrials.reads(&j, link_to, &nobody, one, was))
     let is_kept = Storage.remove(&j, &box, one, &how)
     TrialRuns.fails(&r, &j, "delete what has a snapshot", is_kept, .unmet, "SnapshotsPresent")
     let is_clean = AzureBlobs.remove_with_snapshots(&j, &box, one, &how)
@@ -350,7 +352,7 @@ positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, wh
     let is_put = Storage.put(&j, &box, deep, "deep", &how, &thing)
     let below = stack(BlobLinks.Terms(name = folder, is_folder = true, permissions = "r"))
     let to_folder = AzureBlobs.delegated_link(&j, &box, &below)
-    TrialRuns.works(&r, &j, "a link to a folder", is_put and reads(&j, to_folder, &nobody, deep, "deep"))
+    TrialRuns.works(&r, &j, "a link to a folder", is_put and AzureTrials.reads(&j, to_folder, &nobody, deep, "deep"))
     let is_out = AzureBlobs.open_link(&j, &own, to_folder, &nobody) != none
         and Storage.look(&j, &own, one, &how, &thing)
     TrialRuns.fails(&r, &j, "and to nothing beside it", is_out, .refused, "")
@@ -375,8 +377,13 @@ positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, wh
     delegated_user_object_id = claims.text_of("oid") else "",
   ))
   let personal = AzureBlobs.delegated_link(&j, &box, &mine)
-  TrialRuns.works(&r, &j, "a link for one user, with their token", is_in and reads(&j, personal, &who, one, "1"))
-  let is_alone = reads(&j, personal, &nobody, one, "1")
+  TrialRuns.works(
+    &r,
+    &j,
+    "a link for one user, with their token",
+    is_in and AzureTrials.reads(&j, personal, &who, one, "1"),
+  )
+  let is_alone = AzureTrials.reads(&j, personal, &nobody, one, "1")
   TrialRuns.fails(&r, &j, "and without it", is_alone, .refused, "AuthenticationFailed")
   let week = Storage.link(
     &j,
@@ -384,19 +391,17 @@ positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, wh
     one,
     &stack(Storage.Link(may = .read, seconds = u32(BlobLinks.week.whole_seconds()) else 0)),
   )
-  TrialRuns.works(&r, &j, "a link for seven days", reads(&j, week, &nobody, one, "1"))
+  TrialRuns.works(&r, &j, "a link for seven days", AzureTrials.reads(&j, week, &nobody, one, "1"))
   let short = Storage.link(&j, &box, one, &stack(Storage.Link(may = .read, seconds = 3)))
   Surroundings.sleep(8000)
-  TrialRuns.fails(&r, &j, "one that is over", reads(&j, short, &nobody, one, "1"), .refused, "the link is over")
-}
-
-// Whether [link] opens a container, for [name], and lets read [text] there.
-positional fn reads(j: &Jobs.Job, link: Secrets.Secret, user: &Credentials.Credential, name: [u8], text: [u8]) -> bool {
-  let box = stack(Storage.Box)
-  let to: &[u8] = j.room.zeros(64)
-  let own = AzureBlobs.open_link(&j, &box, link, &user) else { return false }
-  let got = Storage.get(&j, &box, name, 0, &to, &stack(Storage.How), &stack(Storage.Thing)) else { return false }
-  return Texts.starts_with(text = name, front = own) and StorageTrials.is_text(to, got, text)
+  TrialRuns.fails(
+    &r,
+    &j,
+    "one that is over",
+    AzureTrials.reads(&j, short, &nobody, one, "1"),
+    .refused,
+    "the link is over",
+  )
 }
 
 // Makes a snapshot of the blob [name], which has a plain name, and returns the time that the service calls it by.
@@ -459,7 +464,7 @@ positional fn vault(r: &TrialRuns.Run, j: &Jobs.Job) {
   let is_back = KeyVaults.put(&j, place, &who, name, Secrets.lying("made up"), "")
   TrialRuns.fails(&r, &j, "its name stays taken", is_back, .unmet, "ObjectIs")
   let long: &[u8] = j.room.zeros(25601)
-  for i in 0..length(long) { long[i] = 'a' }
+  Views.fill(to = long, value = 'a')
   let other = j.room.joined([name, "-long"])
   let is_long = KeyVaults.put(&j, place, &who, other, Secrets.lying(long), "")
   TrialRuns.fails(&r, &j, "a value that is too long", is_long, .wrong, "SecretTooLarge")
@@ -562,14 +567,14 @@ positional fn by_file(r: &TrialRuns.Run, j: &Jobs.Job, want: &Credentials.Want) 
   return is_in
 }
 
-fn hold_code(prompt: ptr) -> u32 { return if EntraDevice.prompt_at(prompt).code != "" then 1 else 0 }
+unsafe fn hold_code(prompt: ptr) -> u32 { return if EntraDevice.prompt_at(prompt).code != "" then 1 else 0 }
 
 positional fn code(r: &TrialRuns.Run, j: &Jobs.Job) {
   if not is_set(&r, &j, "PUCK_LIVE_PUBLIC") { return }
   TrialRuns.begin(&r, "a device code that nobody types")
   let who = stack(Credentials.Credential)
   let grant = stack(Admissions.Grant)
-  let options = stack(Entra.Options(patience = 14, shows_code = u64(address(hold_code))))
+  let options = unsafe { stack(Entra.Options(patience = 14, shows_code = u64(address(hold_code)))) }
   let want = stack(Credentials.Want(scope = AzureBlobs.scope))
   let is_in = Entra.device_code(&j, &who, j.variable("PUCK_LIVE_TENANT"), j.variable("PUCK_LIVE_PUBLIC"), &options)
       and Credentials.get(&j, &who, &want, &grant)

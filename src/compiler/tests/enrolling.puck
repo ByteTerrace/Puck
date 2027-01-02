@@ -9,6 +9,7 @@ import Claiming
 import Domains
 import Kinds
 import Emptied
+import Integers
 import Lists
 import Lowered
 import Modules
@@ -121,26 +122,16 @@ example {
 
 // ---- Where things lie
 
-positional fn aligned(at: u32, to: u32) -> u32 {
-  let step = max(to, 1)
-  return sat(sat(at + (step - 1)) / step * step)
-}
-
 positional fn take_room(i: &Domains.Inputs, bytes: u32) -> u32 {
   let at = i.bytes
-  i.bytes = aligned(sat(sat(at + max(bytes, 1)) + slot), slot)
+  let end = sat(sat(at + max(bytes, 1)) + slot)
+  i.bytes = Integers.align_down(x = sat(end + (slot - 1)), to = slot)
   return at
 }
 
 positional fn stride(t: &Types.Table, type: u32) -> u32 {
   let one = Types.extent(t.row(type)) else { return 0 }
   return one.stride()
-}
-
-// Which number the variant [nth], which is [part], has.
-positional fn number_of_variant(t: &Types.Table, is: Types.Type, part: Types.Part, nth: u64) -> u256 {
-  if is.marks & .numbered == .none { return nth }
-  return Types.number_of(.i256, t.run(part.number)).bits()
 }
 
 // A number of [kind] that can be any that the type [type] allows.
@@ -269,7 +260,7 @@ positional fn spots(
       one.closed = true
       one.chooses = holds
       one.known.at = i.known.count
-      for k in 0..length(parts) { r.push(&i.known, number_of_variant(&t, is, parts[k], k)) }
+      for k in 0..length(parts) { r.push(&i.known, Types.number_of_variant(&t, is, parts[k], k).bits()) }
       one.known.count = wrap(i.known.count - one.known.at)
       one.span = sat(one.known.count - 1)
       one.low = 0
@@ -279,7 +270,7 @@ positional fn spots(
       for k in 0..length(parts) {
         let part = parts[k]
         if part.type == 0 { continue }
-        spots(&i, &r, &t, &to, part.type, sat(at + row.room), own, number_of_variant(&t, is, part, k))
+        spots(&i, &r, &t, &to, part.type, sat(at + row.room), own, Types.number_of_variant(&t, is, part, k).bits())
       }
     }
     return
@@ -297,6 +288,39 @@ positional fn spots(
   atom(&i, &r, to.count)
   let bytes = is.kind.bytes()
   for k in 0..u32(max(is.lanes, 1)) { r.push(&to, spot(&t, type, is.kind, sat(at + k * bytes), tag, named)) }
+}
+
+/// Lists the numbers of a value of [type] that lies at [at] of a frame as it does in memory.
+export positional fn lay(i: &Domains.Inputs, r: &Supplies.Supply, t: &Types.Table, type: u32, at: u32) {
+  spots(&i, &r, &t, &i.items, type, at, Domains.nowhere, 0)
+}
+
+/// Lists the elements of [type] that lie from [at] of a frame on. How many they are stands at [length_at], of which the
+/// frame has [most].
+export positional fn lay_run(
+  i: &Domains.Inputs,
+  r: &Supplies.Supply,
+  t: &Types.Table,
+  type: u32,
+  at: u32,
+  length_at: u32,
+  most: u32,
+) {
+  let first = i.inner.count
+  spots(&i, &r, &t, &i.inner, type, 0, Domains.nowhere, 0)
+  let element = Spans.between(at = first, end = i.inner.count)
+  r.push(
+    &i.items,
+    Domains.Item(
+      many = true,
+      type = type,
+      at = at,
+      span = most,
+      element = element,
+      length_at = length_at,
+      stride = stride(&t, type),
+    ),
+  )
 }
 
 // Puts behind the leaves the values that carry the parameter of [type] to the function, which lies at [at] in the

@@ -47,14 +47,16 @@ positional fn named(t: Textures.Store, name: [u8]) -> u16 {
   return Textures.find(t, long)
 }
 /// Reads the pictures for all models that a level has.
-export positional fn begin(rom: [u8], f: &Shelf, w: &Rosters.Works) {
+export positional fn begin(rom: [u8], f: &Shelf, w: &Rosters.Works, is_small: bool) {
   for i in 0..books {
     let b = &f.books[i]
     b.count = 0
     b.texture = named(w.store, names[i])
     if b.texture == Textures.nothing { continue }
     let materials = stack([u16; pages_most])
-    let file = Levels.open(rom, files[i], &w.desk, &w.room)
+    let path = if is_small and i < 5 then Soldiers.small_files[i] else files[i]
+    if path == "" { continue }
+    let file = Levels.open(rom, path, &w.desk, &w.room)
     let n = min(ModelFiles.read_pictures(file, .none, &w.scene, &w.store, &w.shelf, &materials), pages_most)
     for k in 0..n { b.pages[k] = w.scene.materials[materials[k]].texture else Textures.nothing }
     b.count = n

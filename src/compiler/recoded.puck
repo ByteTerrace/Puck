@@ -1,0 +1,254 @@
+/// Puts new code for many functions into their module at once. Passes that work on several functions at a time have
+/// each thread write what it makes into lists of its own, and [put_all] brings that together in the order of the
+/// functions, so nothing hangs on which thread had which one.
+///
+/// The rows are moved twice at most, and into the lists that the module has: both the old and the new code in lists of
+/// the whole program would be the most memory that the compiler ever has.
+///
+/// The lists are those of [Pir.take_code]. [Pir.Module.distances] and [Pir.Module.fillers] say what code with open
+/// types leaves open, which no pass changes, so they stay as they are.
+module Recoded
+import Arenas
+import Edited
+import Lists
+import Pir
+import Spans
+import Supplies
+import Views
+
+/// The rows of new code, as a thread has them until all are done.
+export struct Rows {
+  params: Lists.List(Pir.Param)
+  steps: Lists.List(Pir.Step)
+  values: Lists.List(Pir.Value)
+  regions: Lists.List(Pir.Region)
+  operands: Lists.List(u32)
+  numbers: Lists.List(u128)
+  names: Lists.List(u8)
+}
+
+/// New code for the function in the row [row]. Its rows lie in those of the number [from] among the ones that [put_all]
+/// gets, and so do those of its parameters if it [takes_other].
+export struct Change {
+  row: u32 = 0
+  from: u32 = 0
+  code: Pir.Function = Pir.Function()
+  takes_other: bool = false
+}
+
+/// Has the functions of [m] that [changes] has, each once, have that code, whose rows lie in [made], and has the lists
+/// of [m] hold the code of all functions in their order and nothing else. They grow where that is longer than what they
+/// have room for, in memory of [rows]. No view of the code of [m] is good behind it, and whoever still reads that of a
+/// module which shares its rows gives [m] rows of its own first ([Edited.own_rows]).
+///
+/// Works in memory of [notes]. Where either has too little it is short, and [m] is not to be used.
+export positional fn put_all(
+  m: &Pir.Module,
+  changes: [Change],
+  made: &[Rows],
+  rows: &Supplies.Supply,
+  notes: &Supplies.Supply,
+) {
+  let functions = m.functions.used()
+  let which: &[u32] = notes.zeros(length(functions))
+  if notes.short { return }
+  for nth in 0..length(changes) {
+    let one = changes[nth]
+    which[one.row] = u32(nth) + 1 else { continue }
+    let f = &functions[one.row] else { continue }
+    // All but its code, which [moved] gives it.
+    f.sound = .new
+    f.gives = one.code.gives
+    f.effect = one.code.effect
+    if not one.takes_other { continue }
+    let from = &made[one.from] else { continue }
+    f.params = rows.put_all(&m.params, one.code.params.view(from.params.used()) else [])
+  }
+  let all = stack(Changes(which = which, changes = changes, made = made))
+  moved(&all, functions, .steps, &m.steps, &rows, (of) { of.steps.used() })
+  moved(&all, functions, .values, &m.values, &rows, (of) { of.values.used() })
+  moved(&all, functions, .regions, &m.regions, &rows, (of) { of.regions.used() })
+  moved(&all, functions, .operands, &m.operands, &rows, (of) { of.operands.used() })
+  moved(&all, functions, .numbers, &m.numbers, &rows, (of) { of.numbers.used() })
+  moved(&all, functions, .names, &m.names, &rows, (of) { of.names.used() })
+}
+
+// What [put_all] got, and by the row of a function which one is its change, from 1, or 0.
+struct Changes { which: [u32] changes: [Change] made: &[Rows] }
+
+positional fn change_of(all: &Changes, k: u64) -> Change? {
+  let nth = all.which[k] else 0
+  if nth == 0 { return none }
+  return all.changes[nth - 1] else none
+}
+
+// Has [list], the [part] of the code of [functions], hold what each has now. [used] says which list of [Rows] that
+// is.
+positional fn moved(
+  all: &Changes,
+  functions: &[Pir.Function],
+  part: Edited.Part,
+  list: &Lists.List(T),
+  rows: &Supplies.Supply,
+  used: fn(of: &Rows) -> [T],
+) where T in zeroed {
+  var total: u64 = 0
+  var seen: u64 = 0
+  var is_apart = true
+  for k in 0..length(functions) {
+    if let one = change_of(&all, k) {
+      total += Edited.part_of(one.code, part).count
+      continue
+    }
+    let span = Edited.part_of(functions[k], part)
+    if span.count == 0 { continue }
+    is_apart = is_apart and span.at >= seen
+    seen = max(seen, u64(span.at) + span.count)
+    total += span.count
+  }
+  // Where the lists have the code in another order, or one piece for two functions, nothing can move in its place.
+  let had = list.memory
+  if not is_apart { list = Lists.List(memory = []) }
+  let room = if is_apart then max(total, list.count) else total
+  rows.reserve(&list, room)
+  if rows.short { return }
+  let to = list.memory
+  if is_apart {
+    // What stays goes to the end, the last one first: there it lies behind all that is written in front of it.
+    var end = room
+    for back in 0..length(functions) {
+      let k = length(functions) - 1 - back
+      if change_of(&all, k) != none { continue }
+      let span = Edited.part_of(functions[k], part)
+      if span.count == 0 { continue }
+      end = sat(end - span.count)
+      Views.copy_within(items = to, to = end, from = span.at, count = span.count) else { continue }
+      Edited.set_part(&functions[k], part, Spans.Span(at = u32(min(end, greatest(u32))), count = span.count))
+    }
+  }
+  var at: u32 = 0
+  for k in 0..length(functions) {
+    var span = Edited.part_of(functions[k], part)
+    if let one = change_of(&all, k) {
+      span = Edited.part_of(one.code, part)
+      let from = &all.made[one.from] else { continue }
+      let items = span.view(used(of = &from)) else []
+      let there = &to[at..][0..length(items)] else { continue }
+      Views.copy_items(to = there, from = items) else { continue }
+    } else if is_apart {
+      if span.count != 0 {
+        Views.copy_within(items = to, to = at, from = span.at, count = span.count) else { continue }
+      }
+    } else {
+      let items = span.view(had) else []
+      let there = &to[at..][0..length(items)] else { continue }
+      Views.copy_items(to = there, from = items) else { continue }
+    }
+    Edited.set_part(&functions[k], part, Spans.Span(at = at, count = span.count))
+    at = sat(at + span.count)
+  }
+  list = Lists.List(memory = to, count = at) else {
+    rows.mark_short()
+    return
+  }
+}
+
+// ---- Tests
+
+// How many rows of each list a function has at the most here.
+const most_rows: u64 = 4
+
+// Puts new code for the functions that [changed] has a bit for into a module of 8, whose own code lies in order, or in
+// another one where [is_mixed]. In each row stands the function that it is of and whether it is new.
+fn puts(lengths: u64, others: u64, changed: u8, is_mixed: bool) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 12288]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  let made = stack([Rows; 2])
+  let changes = stack(Lists.List(Change))
+  for _ in 0..8 { room.push(&m.functions, Pir.Function()) }
+  for k in 0u32..8 {
+    let row = if is_mixed then (k * 3 + 1) % 8 else k
+    let count = (lengths >> (row * 8)) % (most_rows + 1)
+    let f = &m.functions.used()[row] else { return false }
+    f.operands = Spans.Span(at = m.operands.count, count = u32(count))
+    f.names = Spans.Span(at = m.names.count, count = u32(count))
+    for _ in 0..count {
+      room.push(&m.operands, row)
+      room.push(&m.names, u8(row))
+    }
+    // Rows that no function has are not kept.
+    if k == 3 { room.push(&m.operands, 99) }
+  }
+  // Backwards, as threads get to them in no order, and from two of them.
+  for back in 0u32..8 {
+    let row = 7 - back
+    if (changed >> row) & 1 == 0 { continue }
+    let from = row % 2
+    let to = &made[from]
+    let count = (others >> (row * 8)) % (most_rows * 3 + 1)
+    let code = stack(Pir.Function)
+    code.operands = Spans.Span(at = to.operands.count, count = u32(count))
+    for _ in 0..count { room.push(&to.operands, row + 100) }
+    room.push(&changes, Change(row = row, from = from, code = code))
+  }
+  put_all(&m, changes.used(), made, &room, &room)
+  if room.short { return false }
+  var at: u32 = 0
+  var named: u32 = 0
+  for row in 0u32..8 {
+    let f = m.functions.get(row) else { return false }
+    let is_new = (changed >> row) & 1 != 0
+    let count = if is_new then (others >> (row * 8)) % (most_rows * 3 + 1) else (lengths >> (row * 8)) % (most_rows + 1)
+    if f.operands != Spans.Span(at = at, count = u32(count)) { return false }
+    let holds = if is_new then row + 100 else row
+    if any(for one in (f.operands.view(m.operands.used()) else []) { one != holds }) { return false }
+    at = sat(at + f.operands.count)
+    // New code without a name has none here, whatever the old one had.
+    if f.names != Spans.Span(at = named, count = if is_new then 0 else u32(count)) { return false }
+    if any(for one in (f.names.view(m.names.used()) else []) { one != row }) { return false }
+    named = sat(named + f.names.count)
+  }
+  return m.operands.count == at and m.names.count == named
+}
+
+property(lengths: u64, others: u64, changed: u8, is_mixed: bool) {
+  puts(lengths = lengths, others = others, changed = changed, is_mixed = is_mixed)
+}
+
+// All functions have as much as they can and none is changed, or all are.
+example {
+  puts(lengths = 0x0404_0404_0404_0404, others = 0, changed = 0, is_mixed = false)
+  puts(lengths = 0x0404_0404_0404_0404, others = 0, changed = 255, is_mixed = false)
+  puts(lengths = 0, others = 0x0c0c_0c0c_0c0c_0c0c, changed = 255, is_mixed = true)
+  puts(lengths = 0x0400_0400_0400_0400, others = 0x0c0c_0c0c_0c0c_0c0c, changed = 0b1010_1010, is_mixed = false)
+}
+
+// Two functions with one piece of code each get their own.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  room.push_all(&m.operands, [7u32, 8])
+  for _ in 0..2 { room.push(&m.functions, Pir.Function(operands = Spans.Span(count = 2))) }
+  put_all(&m, [], [], &room, &room)
+  not room.short and m.operands.used() == stack([7u32, 8, 7, 8])
+  (m.functions.get(1) else Pir.Function()).operands == Spans.Span(at = 2, count = 2)
+}
+
+// Without memory it says so.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  let all = stack(Lists.List(memory = stack([Pir.Function()]), count = 1))
+  m.functions = all
+  put_all(&m, [], [], &room, &room)
+  room.short
+}

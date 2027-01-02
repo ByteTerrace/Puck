@@ -65,7 +65,7 @@ export fn reset(d: &Decoder) {
 /// Returns `false` for anything else.
 export fn open(d: &Decoder, rate: u32, channels: u32) -> bool {
   if channels == 0 or channels > 2 { return false }
-  let step: i32 = match rate { 48000 { 1 } 24000 { 2 } 16000 { 3 } 12000 { 4 } 8000 { 6 } else { return false } }
+  let step = OpusModes.step_of(rate) else { return false }
   d.rate = 48000 / step
   d.channels = channels
   d.gain = 0
@@ -94,10 +94,8 @@ fn reset_music(m: &CeltDecoder.State) {
   m.start = was.start
   m.end = was.end
   m.disable_inv = was.disable_inv
-  for i in 0..42 {
-    m.old_log_e[i] = -28672        // -28 in steps of 1/1024
-    m.old_log_e2[i] = -28672
-  }
+  m.old_log_e = -28672        // -28 in steps of 1/1024
+  m.old_log_e2 = -28672
   m.skip_plc = 1
 }
 positional struct CeltHow { channels: i32 stream_channels: i32 downsample: i32 start: i32 end: i32 disable_inv: i32 }

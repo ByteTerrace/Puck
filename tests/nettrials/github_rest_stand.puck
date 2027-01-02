@@ -1,0 +1,720 @@
+/// A stand-in for the part of the REST API of GitHub that `src/github` carries commits over. It keeps each repository
+/// as a bare one of Git in its folder, so that Git itself can look at what came of a trial, and refuses what GitHub
+/// refuses: a token without the rights, a folder or a commit that leads to nothing, and a branch that would not go
+/// forward.
+///
+/// A trial sets what it needs: `github writes` has it write commits in another way than they were sent, `github limit`
+/// has it want no more requests, and `github races` has somebody else change a branch before it moves. At
+/// `/made-up/change` somebody else changes one file.
+module GitHubRestStand
+import Base64
+import Git
+import GitHistory
+import GitIds
+import GitIndexes
+import GitObjects
+import GitRefs
+import GitStand
+import GitTrees
+import GitTroubles
+import Instants
+import JsonSupplies
+import JsonTrees
+import Lists
+import Stands
+import Supplies
+import Texts
+import TimeTexts
+
+/// How the tokens of the trials begin. What follows says what one may do.
+export const token_front: [u8] = "github_pat_made-up-"
+/// It may write to all repositories and make new ones, only to all that are there, only read, or nothing of them.
+export const makes: [u8] = "github_pat_made-up-makes"
+export const writes: [u8] = "github_pat_made-up-writes"
+export const reads: [u8] = "github_pat_made-up-reads"
+export const elsewhere: [u8] = "github_pat_made-up-elsewhere"
+
+/// How its addresses begin behind that of the door.
+export const front: [u8] = "/api/v3"
+
+const kind_json: [u8] = "application/json; charset=utf-8"
+
+// One request, and the repository that it is for.
+struct Ask {
+  r: Git.Repository
+  refs: GitRefs.Refs
+  name: [u8] = ""
+  rest: [u8] = ""
+  token: [u8] = ""
+  body: JsonTrees.Tree
+}
+
+positional fn room_of(t: &Stands.Talk) -> &[Supplies.Supply] where length(result) == 1 {
+  let j = &Stands.job_of(&t)[0]
+  return unsafe { view_from_pointer(&[Supplies.Supply], address(j.room), 1) }
+}
+
+positional fn joined(t: &Stands.Talk, parts: [[u8]]) -> [u8] { return Stands.job_of(&t)[0].room.joined(parts) }
+
+positional fn quoted(t: &Stands.Talk, text: [u8]) -> [u8] {
+  return JsonSupplies.text_of(value = text, indent = 0, more = &room_of(&t)[0]) else "\"\""
+}
+
+positional fn refuse(t: &Stands.Talk, status: u32, why: [u8]) {
+  Stands.note(&t, why)
+  let _ = Stands.answer(&t, status, kind_json, joined(&t, ["{\"message\":", quoted(&t, why), ",\"status\":\"-\"}"]))
+}
+
+positional fn give(t: &Stands.Talk, status: u32, parts: [[u8]]) {
+  let _ = Stands.answer(&t, status, kind_json, joined(&t, parts))
+}
+
+/// Answers what goes to the API.
+export positional fn answer(t: &Stands.Talk) {
+  if t.path == "/made-up/change" { change(&t) }
+  let path = stack(Texts.Cursor(rest = t.path))
+  if t.status != 0 or not path.consume_prefix(front) { return }
+  let said = stack(Texts.Cursor(rest = Stands.header(&t, "Authorization")))
+  let token = if said.consume_prefix("Bearer ") then said.rest else ""
+  // A sign-in of the App is for another stand-in.
+  if token != "" and not Texts.starts_with(text = token, front = token_front) and path.rest == "/user" { return }
+  Stands.tally(&t, "github calls")
+  if token == "" and Stands.header(&t, "Authorization") != "" {
+    refuse(&t, 401, "Bad credentials")
+    return
+  }
+  let limit = Stands.told(&t, "github limit")
+  if limit != "" {
+    Stands.put_header(&t, "X-RateLimit-Remaining", "0")
+    Stands.put_header(&t, "X-RateLimit-Reset", room_of(&t)[0].decimal(sat(Stands.unix_now(&t) + 90)))
+    refuse(&t, 403, "API rate limit exceeded for somebody.")
+    return
+  }
+  if token != "" and not any(for it in stack([makes, writes, reads, elsewhere]) { it == token }) {
+    refuse(&t, 401, "Bad credentials")
+    return
+  }
+  let a = stack(Ask)
+  a.token = token
+  if t.body != "" and not a.body.read_from(t.body, &room_of(&t)[0]) {
+    refuse(&t, 400, "Problems parsing JSON")
+    return
+  }
+  if path.rest == "/user" {
+    if token == "" {
+      refuse(&t, 401, "Requires authentication")
+      return
+    }
+    give(&t, 200, ["{\"login\":\"somebody\",\"id\":4711,\"name\":\"Some Body\"}"])
+    return
+  }
+  if path.rest == "/user/repos" and t.method == "POST" {
+    make(&t, &a)
+    return
+  }
+  if not path.consume_prefix("/repos/") { return }
+  let owner = path.read_part('/')
+  let name = path.read_part('/')
+  a.name = joined(&t, [owner, "/", name])
+  a.rest = path.rest
+  if not open(&t, &a) {
+    refuse(&t, 404, "Not Found")
+    return
+  }
+  repository(&t, &a)
+  a.refs.close()
+  a.r.close()
+}
+
+positional fn folder_of(t: &Stands.Talk, name: [u8]) -> [u8] {
+  return joined(&t, [Stands.stand_of(&t)[0].folder, "/github/", name, ".git"])
+}
+
+// Opens the repository of [a], if who asks may see it: those that are called `private` only with a token for them.
+positional fn open(t: &Stands.Talk, a: &Ask) -> bool {
+  let why = stack(GitTroubles.Trouble)
+  let is_shut = Texts.contains(text = a.name, part = "private") and (a.token == "" or a.token == elsewhere)
+  a.refs.open(&room_of(&t)[0].from)
+  return not is_shut and a.r.open(folder_of(&t, a.name), Git.User(), &room_of(&t)[0].from, &why)
+}
+
+positional fn make(t: &Stands.Talk, a: &Ask) {
+  let name = joined(&t, ["somebody/", (a.body.text_of("name") else "")])
+  if a.token != makes {
+    refuse(&t, 403, "Resource not accessible by personal access token")
+    return
+  }
+  if not create(&t, &a, name) {
+    refuse(&t, 422, "Repository creation failed.")
+    return
+  }
+  a.name = name
+  describe(&t, &a, 201)
+  a.refs.close()
+  a.r.close()
+}
+
+positional fn create(t: &Stands.Talk, a: &Ask, name: [u8]) -> bool {
+  let why = stack(GitTroubles.Trouble)
+  a.refs.open(&room_of(&t)[0].from)
+  let shape = Git.Shape(is_bare = true, form = .files)
+  let is_made = a.r.create(folder_of(&t, name), shape, Git.User(), &room_of(&t)[0].from, &why)
+  if not is_made { Stands.note(&t, GitTroubles.said_of(&why, .sha1, stack([u8; GitTroubles.longest]))) }
+  return is_made
+}
+
+positional fn can_write(a: &Ask) -> bool { return a.token == makes or a.token == writes }
+
+positional fn describe(t: &Stands.Talk, a: &Ask, status: u32) {
+  let is_private = Texts.contains(text = a.name, part = "private")
+  // What the user may do, which is more than what this token may.
+  let rights = if a.token == "" then "" else ",\"permissions\":{\"admin\":true,\"push\":true,\"pull\":true}"
+  give(
+    &t,
+    status,
+    [
+      "{\"full_name\":",
+      quoted(&t, a.name),
+      ",\"html_url\":\"https://github.example/",
+      a.name,
+      "\",\"default_branch\":\"main\",\"archived\":false,\"private\":",
+      if is_private then "true" else "false",
+      rights,
+      "}"
+    ],
+  )
+}
+
+positional fn repository(t: &Stands.Talk, a: &Ask) {
+  let rest = stack(Texts.Cursor(rest = a.rest))
+  if a.rest == "" {
+    describe(&t, &a, 200)
+    return
+  }
+  if t.method != "GET" and not can_write(&a) {
+    refuse(&t, 403, "Resource not accessible by personal access token")
+    return
+  }
+  if a.rest == "contents/README.md" and t.method == "PUT" {
+    first(&t, &a)
+    return
+  }
+  let tip = tip_of(&a, "main")
+  if a.rest == "branches" {
+    branches(&t, &a)
+    return
+  }
+  if GitIds.is_nothing(tip) {
+    refuse(&t, 409, "Git Repository is empty.")
+    return
+  }
+  if a.rest == "commits" { commits(&t, &a) }
+  if rest.consume_prefix("git/ref/heads/") and t.method == "GET" {
+    let name = Stands.decoded(&t, rest.rest, false)
+    let id = tip_of(&a, name)
+    if GitIds.is_nothing(id) { refuse(&t, 404, "Not Found") } else { give_ref(&t, name, id, 200) }
+    return
+  }
+  if rest.consume_prefix("git/trees/") and t.method == "GET" { tree(&t, &a, Stands.decoded(&t, rest.rest, false)) }
+  if rest.consume_prefix("git/blobs/") and t.method == "GET" { blob(&t, &a, rest.rest) }
+  if t.method == "POST" {
+    if a.rest == "git/blobs" { new_blob(&t, &a) }
+    if a.rest == "git/trees" { new_tree(&t, &a) }
+    if a.rest == "git/commits" { new_commit(&t, &a) }
+    if a.rest == "git/refs" { new_ref(&t, &a) }
+  }
+  if rest.consume_prefix("git/refs/heads/") and t.method == "PATCH" {
+    move(&t, &a, Stands.decoded(&t, rest.rest, false))
+  }
+}
+
+positional fn full(a: &Ask, branch: [u8]) -> [u8] { return a.r.room.joined(stack(["refs/heads/", branch])) }
+
+positional fn tip_of(a: &Ask, branch: [u8]) -> GitIds.Id {
+  return (a.refs.read(&a.r, full(&a, branch), stack(GitTroubles.Trouble)) else GitRefs.Ref()).id
+}
+
+positional fn give_ref(t: &Stands.Talk, branch: [u8], id: GitIds.Id, status: u32) {
+  let name = quoted(&t, joined(&t, ["refs/heads/", branch]))
+  give(
+    &t,
+    status,
+    ["{\"ref\":", name, ",\"object\":{\"type\":\"commit\",\"sha\":\"", GitStand.digits_of(&t, id), "\"}}"],
+  )
+}
+
+positional fn branches(t: &Stands.Talk, a: &Ask) {
+  let all = stack(Lists.List(GitRefs.Ref))
+  let _ = a.refs.list(&a.r, "refs/heads/", &all, stack(GitTroubles.Trouble))
+  let page = Texts.parse_u64(text = Stands.asked(&t, "page")) else 1
+  Stands.put(&t, ["["])
+  if page == 1 {
+    for i in 0..all.count {
+      let one = all.used()[i] else { break }
+      Stands.put(&t, [if i == 0 then "" else ",", "{\"name\":", quoted(&t, one.name[11..] else ""), "}"])
+    }
+  }
+  Stands.put(&t, ["]"])
+  let text = t.out.used()
+  give(&t, 200, [text])
+}
+
+// ---- Commits
+
+// Writes what the API tells of a person: the time is that of UTC, and nothing says that it was another one.
+positional fn put_person(t: &Stands.Talk, line: [u8]) {
+  let own = GitObjects.person_of(line)
+  let when = Instants.from_unix(clamp(own.time, Instants.first_unix, Instants.last_unix))
+  let date = room_of(&t)[0].copy(TimeTexts.rfc3339(at = when, to = stack([u8; TimeTexts.longest])))
+  Stands.put(
+    &t,
+    ["{\"name\":", quoted(&t, own.name), ",\"email\":", quoted(&t, own.mail), ",\"date\":", quoted(&t, date), "}"],
+  )
+}
+
+// Writes the members of a commit that lie in a member of their own in a list, and beside the name in an answer.
+positional fn put_inner(t: &Stands.Talk, text: [u8]) {
+  let c = stack(GitObjects.Commit)
+  let _ = c.parse(text, .sha1)
+  Stands.put(
+    &t,
+    ["\"message\":", quoted(&t, c.message), ",\"tree\":{\"sha\":\"", GitStand.digits_of(&t, c.tree), "\"},\"author\":"],
+  )
+  put_person(&t, c.author)
+  Stands.put(&t, [",\"committer\":"])
+  put_person(&t, c.committer)
+  let at = Texts.find(text = text, part = "\ngpgsig ") else {
+    Stands.put(&t, [",\"verification\":{\"verified\":false,\"signature\":null,\"payload\":null}"])
+    return
+  }
+  // The header goes on as long as its lines begin with a blank.
+  let signature = stack(Lists.List(u8))
+  let lines = stack(Texts.Cursor(rest = text[at + length("\ngpgsig ")..] else ""))
+  room_of(&t)[0].push_all(&signature, lines.read_part('\n'))
+  while lines.consume_prefix(" ") bound 1000 {
+    room_of(&t)[0].push(&signature, '\n')
+    room_of(&t)[0].push_all(&signature, lines.read_part('\n'))
+  }
+  let payload = joined(&t, [text[0..at + 1], lines.rest])
+  Stands.put(
+    &t,
+    [
+      ",\"verification\":{\"verified\":true,\"signature\":",
+      quoted(&t, signature.used()),
+      ",\"payload\":",
+      quoted(&t, payload),
+      "}"
+    ],
+  )
+}
+
+positional fn put_parents(t: &Stands.Talk, text: [u8]) {
+  let c = stack(GitObjects.Commit)
+  let _ = c.parse(text, .sha1)
+  Stands.put(&t, [",\"parents\":["])
+  for i in 0..c.parents {
+    Stands.put(&t, [if i == 0 then "" else ",", "{\"sha\":\"", GitStand.digits_of(&t, c.parent(i)), "\"}"])
+  }
+  Stands.put(&t, ["]"])
+}
+
+positional fn text_at(a: &Ask, id: GitIds.Id, kind: GitIds.Kind) -> [u8]? {
+  let text = stack(Lists.List(u8))
+  if not a.r.store.read_as(id, kind, &text, &a.r.room, stack(GitTroubles.Trouble)) { return none }
+  return text.used()
+}
+
+positional fn commits(t: &Stands.Talk, a: &Ask) {
+  let from = GitIds.parse(Stands.asked(&t, "sha"), .sha1) else tip_of(&a, Stands.asked(&t, "sha"))
+  let size = Texts.parse_u64(text = Stands.asked(&t, "per_page")) else 30
+  let page = Texts.parse_u64(text = Stands.asked(&t, "page")) else 1
+  let why = stack(GitTroubles.Trouble)
+  let h = stack(GitHistory.History)
+  h.open(&a.r.room.from)
+  if not h.add(&a.r.store, from, false, &why) or size > 100 {
+    refuse(&t, 422, "No commit found for that name")
+    return
+  }
+  var nth: u64 = 0
+  Stands.put(&t, ["["])
+  while h.next(&a.r.store, &why) bound greatest(u32) {
+    nth = sat(nth + 1)
+    if nth <= sat(sat(page - 1) * size) { continue }
+    if nth > sat(page * size) { break }
+    let text = text_at(&a, h.id, .commit) else ""
+    Stands.put(
+      &t,
+      [if t.out.count == 1 then "" else ",", "{\"sha\":\"", GitStand.digits_of(&t, h.id), "\",\"commit\":{"],
+    )
+    put_inner(&t, text)
+    Stands.put(&t, ["}"])
+    put_parents(&t, text)
+    Stands.put(&t, ["}"])
+  }
+  Stands.put(&t, ["]"])
+  let text = t.out.used()
+  give(&t, 200, [text])
+}
+
+positional fn new_commit(t: &Stands.Talk, a: &Ask) {
+  let b = &a.body
+  let tree = b.text_of("tree") else ""
+  if text_at(&a, GitIds.parse(tree, .sha1) else GitIds.Id(), .tree) == none {
+    refuse(&t, 422, "Tree SHA does not exist")
+    return
+  }
+  let text = stack(Lists.List(u8))
+  let room = &a.r.room
+  room.push_all(&text, joined(&t, ["tree ", tree, "\n"]))
+  for i in 0..b.count_of(b.member(0, "parents")) {
+    let parent = b.text(b.element(b.member(0, "parents"), i)) else ""
+    if text_at(&a, GitIds.parse(parent, .sha1) else GitIds.Id(), .commit) == none {
+      refuse(&t, 422, "Parent SHA does not exist or is not a commit object")
+      return
+    }
+    if Stands.told(&t, "github writes") != "something else" {
+      room.push_all(&text, joined(&t, ["parent ", parent, "\n"]))
+    }
+  }
+  let how = Stands.told(&t, "github writes")
+  for who in stack(["author", "committer"]) {
+    let date = TimeTexts.read_rfc3339(text = b.text(b.at(0, [who, "date"])) else "") else Instants.from_unix(0)
+    room.push_all(
+      &text,
+      joined(
+        &t,
+        [
+          who,
+          " ",
+          (b.text(b.at(0, [who, "name"])) else ""),
+          " <",
+          (b.text(b.at(0, [who, "email"])) else ""),
+          "> ",
+          room_of(&t)[0].decimal(date.unix_seconds()),
+          if how == "by another clock" then " -0730\n" else " +0000\n"
+        ],
+      ),
+    )
+  }
+  let message = b.text_of("message") else ""
+  room.push(&text, '\n')
+  room.push_all(&text, if how == "without the end" then Texts.trimmed_end(message) else message)
+  let why = stack(GitTroubles.Trouble)
+  let id = a.r.store.write(.commit, text.used(), &why) else GitIds.Id()
+  let _ = a.r.store.flush(&why)
+  Stands.tally(&t, "github commits")
+  Stands.put(&t, ["{\"sha\":\"", GitStand.digits_of(&t, id), "\","])
+  put_inner(&t, text.used())
+  put_parents(&t, text.used())
+  Stands.put(&t, ["}"])
+  let all = t.out.used()
+  give(&t, 201, [all])
+}
+
+// ---- Folders and files
+
+positional fn tree_of(a: &Ask, commit: GitIds.Id) -> GitIds.Id {
+  let c = stack(GitObjects.Commit)
+  let _ = c.parse(text_at(&a, commit, .commit) else "", .sha1)
+  return c.tree
+}
+
+positional fn tree(t: &Stands.Talk, a: &Ask, name: [u8]) {
+  let id = GitIds.parse(name, .sha1) else tree_of(&a, tip_of(&a, name))
+  let is_part = Stands.told(&t, "github tree") == "a part"
+  Stands.put(
+    &t,
+    [
+      "{\"sha\":\"",
+      GitStand.digits_of(&t, id),
+      "\",\"truncated\":",
+      if is_part then "true" else "false",
+      ",\"tree\":["
+    ],
+  )
+  if text_at(&a, id, .tree) == none {
+    refuse(&t, 404, "Not Found")
+    return
+  }
+  let start = t.out.count
+  put_tree(&t, &a, id, "", start) else { return }
+  Stands.put(&t, ["]}"])
+  let text = t.out.used()
+  give(&t, 200, [text])
+}
+
+positional fn put_tree(t: &Stands.Talk, a: &Ask, id: GitIds.Id, folder: [u8], start: u32) depth 64 bound greatest(u32) {
+  let entries = stack(GitObjects.Entries(rest = text_at(&a, id, .tree) else "", naming = .sha1))
+  let one = stack(GitObjects.Entry)
+  while entries.next(&one) bound greatest(u32) {
+    let path = joined(&t, [folder, one.name])
+    let kind = if one.mode == .tree then "tree" else if one.mode == .module then "commit" else "blob"
+    let mode = match one.mode {
+      tree { "040000" }
+      runnable { "100755" }
+      link { "120000" }
+      module { "160000" }
+      else { "100644" }
+    }
+    Stands.put(
+      &t,
+      [
+        if t.out.count == start then "" else ",",
+        "{\"path\":",
+        quoted(&t, path),
+        ",\"mode\":\"",
+        mode,
+        "\",\"type\":\"",
+        kind,
+        "\",\"sha\":\"",
+        GitStand.digits_of(&t, one.id),
+        "\""
+      ],
+    )
+    if kind == "blob" {
+      let size = length(text_at(&a, one.id, .blob) else "")
+      Stands.put(&t, [",\"size\":", room_of(&t)[0].decimal(size)])
+    }
+    Stands.put(&t, ["}"])
+    if one.mode == .tree { put_tree(&t, &a, one.id, joined(&t, [path, "/"]), start) else { return } }
+  }
+}
+
+positional fn blob(t: &Stands.Talk, a: &Ask, name: [u8]) {
+  let text = text_at(&a, GitIds.parse(name, .sha1) else GitIds.Id(), .blob) else {
+    refuse(&t, 404, "Not Found")
+    return
+  }
+  Stands.tally(&t, "github files")
+  if not Texts.contains(text = Stands.header(&t, "Accept"), part = "raw") {
+    give(&t, 200, ["{\"encoding\":\"base64\",\"content\":\"", Stands.base64(&t, text), "\"}"])
+    return
+  }
+  let bytes = if Stands.told(&t, "github bytes") == "others" then joined(&t, [text, "\n"]) else text
+  let _ = Stands.answer(&t, 200, "application/vnd.github.raw+json; charset=utf-8", bytes)
+}
+
+positional fn new_blob(t: &Stands.Talk, a: &Ask) {
+  let content = a.body.text_of("content") else ""
+  let bytes = if (a.body.text_of("encoding") else "") == "base64" then Stands.from_base64(&t, content, .plain)
+      else content
+  let why = stack(GitTroubles.Trouble)
+  let id = a.r.store.write(.blob, bytes, &why) else GitIds.Id()
+  Stands.tally(&t, "github blobs")
+  give(&t, 201, ["{\"sha\":\"", GitStand.digits_of(&t, id), "\"}"])
+}
+
+// Has [x] hold the files of the tree [id].
+positional fn read_files(t: &Stands.Talk, a: &Ask, x: &GitIndexes.Index, id: GitIds.Id) -> bool {
+  let why = stack(GitTroubles.Trouble)
+  let walk = stack(GitTrees.Walk)
+  x.open(&a.r.room.from)
+  x.naming = .sha1
+  walk.open(id, .sha1, &a.r.room.from)
+  while walk.next(&a.r.store, &why) bound greatest(u32) {
+    let path = a.r.room.copy(walk.path())
+    x.put(&stack(GitIndexes.Entry(path = path, id = walk.entry.id, mode = walk.entry.mode)))
+  }
+  return why.kind == .none
+}
+
+positional fn new_tree(t: &Stands.Talk, a: &Ask) {
+  let b = &a.body
+  let why = stack(GitTroubles.Trouble)
+  let x = stack(GitIndexes.Index)
+  if not read_files(&t, &a, &x, GitIds.parse(b.text_of("base_tree") else "", .sha1) else GitIds.Id()) {
+    refuse(&t, 404, "Not Found")
+    return
+  }
+  let list: u32? = b.member(0, "tree")
+  var one: u32? = b.first_of(list)
+  while one != none bound greatest(u32) {
+    let path = a.r.room.copy(b.text(b.member(one, "path")) else "")
+    let mode = b.text(b.member(one, "mode")) else ""
+    let content: [u8]? = b.text(b.member(one, "content"))
+    let sha: u32? = b.member(one, "sha")
+    let is_bad = path == ""
+        or Texts.starts_with(text = path, front = "/")
+        or Texts.contains(text = path, part = "//")
+        or Texts.starts_with(text = path, front = ".git/")
+        or (content == none and b.kind(sha) == .nothing)
+    if is_bad {
+      refuse(&t, 422, "tree.path contains a malformed path component")
+      return
+    }
+    x.remove(path)
+    let id = if let text = content then (a.r.store.write(.blob, text, &why) else GitIds.Id())
+        else (GitIds.parse(b.text(sha) else "", .sha1) else GitIds.Id())
+    if b.kind(sha) != .empty or content != none {
+      if mode != "160000" and text_at(&a, id, .blob) == none {
+        refuse(&t, 422, "tree.sha is not a valid blob")
+        return
+      }
+      let own = if mode == "100755" then GitObjects.Mode.runnable
+          else if mode == "120000" then .link
+          else if mode == "160000" then .module
+          else .file
+      x.put(&stack(GitIndexes.Entry(path = path, id = id, mode = own)))
+    }
+    one = b.next(list, one)
+  }
+  x.sort()
+  let id = GitTrees.write(&x, &a.r.store, &a.r.room, &why) else GitIds.Id()
+  let _ = a.r.store.flush(&why)
+  if GitIds.is_nothing(id) {
+    refuse(&t, 422, "the tree cannot be made")
+    return
+  }
+  give(&t, 201, ["{\"sha\":\"", GitStand.digits_of(&t, id), "\",\"tree\":[]}"])
+}
+
+// ---- Branches
+
+positional fn set(a: &Ask, branch: [u8], before: GitIds.Id, after: GitIds.Id) -> bool {
+  let own = GitRefs.Change(name = full(&a, branch), before = before, after = after)
+  return a.refs.change(&a.r, own, GitRefs.Note(), stack(GitTroubles.Trouble))
+}
+
+positional fn new_ref(t: &Stands.Talk, a: &Ask) {
+  let name = stack(Texts.Cursor(rest = a.body.text_of("ref") else ""))
+  let id = GitIds.parse(a.body.text_of("sha") else "", .sha1) else GitIds.Id()
+  let is_right = name.consume_prefix("refs/heads/") and text_at(&a, id, .commit) != none
+  race(&t, &a, name.rest)
+  if not is_right or not GitIds.is_nothing(tip_of(&a, name.rest)) {
+    refuse(&t, 422, if is_right then "Reference already exists" else "Object does not exist")
+    return
+  }
+  let _ = set(&a, name.rest, GitIds.Id(), id)
+  give_ref(&t, name.rest, id, 201)
+}
+
+positional fn move(t: &Stands.Talk, a: &Ask, branch: [u8]) {
+  let id = GitIds.parse(a.body.text_of("sha") else "", .sha1) else GitIds.Id()
+  let force = a.body.truth(a.body.member(0, "force")) else false
+  if force { Stands.tally(&t, "github forced") }
+  race(&t, &a, branch)
+  let now = tip_of(&a, branch)
+  if GitIds.is_nothing(now) or text_at(&a, id, .commit) == none {
+    refuse(&t, 422, "Reference does not exist")
+    return
+  }
+  let h = stack(GitHistory.History)
+  h.open(&a.r.room.from)
+  let base = (h.compare(&a.r.store, id, now, stack(GitTroubles.Trouble)) else GitHistory.Distance()).base
+  if base.number != now.number {
+    refuse(&t, 422, "Update is not a fast forward")
+    return
+  }
+  let _ = set(&a, branch, now, id)
+  give_ref(&t, branch, id, 200)
+}
+
+// Somebody else is quicker, if a trial wants that.
+positional fn race(t: &Stands.Talk, a: &Ask, branch: [u8]) {
+  let what = Stands.told(&t, "github races")
+  if what == "" { return }
+  if let row = &Stands.count_of(&Stands.stand_of(&t)[0], "github races")[0] { row.text = "" }
+  let from = tip_of(&a, if GitIds.is_nothing(tip_of(&a, branch)) then "main" else branch)
+  let _ = put_file(&t, &a, branch, from, what, "by somebody else\n", "plain", "Bo <bo@example.org> 1700001000 +0100")
+}
+
+// Has the file [path] of [branch] have [text], in a commit of its own on top of [from].
+positional fn put_file(
+  t: &Stands.Talk,
+  a: &Ask,
+  branch: [u8],
+  from: GitIds.Id,
+  path: [u8],
+  text: [u8],
+  how: [u8],
+  who: [u8],
+) -> GitIds.Id {
+  let why = stack(GitTroubles.Trouble)
+  let x = stack(GitIndexes.Index)
+  let base = if GitIds.is_nothing(from) then GitIds.Id() else tree_of(&a, from)
+  x.open(&a.r.room.from)
+  x.naming = .sha1
+  if not GitIds.is_nothing(base) and not read_files(&t, &a, &x, base) { return GitIds.Id() }
+  let own = a.r.room.copy(path)
+  x.remove(own)
+  if how != "gone" {
+    let id = a.r.store.write(.blob, text, &why) else GitIds.Id()
+    x.put(&stack(GitIndexes.Entry(path = own, id = id, mode = .file)))
+  }
+  x.sort()
+  let tree = GitTrees.write(&x, &a.r.store, &a.r.room, &why) else GitIds.Id()
+  let parent = if GitIds.is_nothing(from) then "" else joined(&t, ["parent ", GitStand.digits_of(&t, from), "\n"])
+  let more = if how == "signed"
+      then "gpgsig -----BEGIN PGP SIGNATURE-----\n \n made=up\n -----END PGP SIGNATURE-----\n \n"
+      else if how == "odd" then "encoding ISO-8859-1\n"
+      else ""
+  let whole = joined(
+    &t,
+    [
+      "tree ",
+      GitStand.digits_of(&t, tree),
+      "\n",
+      parent,
+      "author ",
+      who,
+      "\ncommitter ",
+      who,
+      "\n",
+      more,
+      "\nChange ",
+      path,
+      if how == "signed" then "" else "\n"
+    ],
+  )
+  let id = a.r.store.write(.commit, whole, &why) else GitIds.Id()
+  let _ = a.r.store.flush(&why)
+  let _ = set(&a, branch, tip_of(&a, branch), id)
+  return id
+}
+
+// The first file of an empty repository, as `PUT contents` makes it.
+positional fn first(t: &Stands.Talk, a: &Ask) {
+  if not GitIds.is_nothing(tip_of(&a, "main")) {
+    refuse(&t, 422, "Invalid request. \"sha\" wasn't supplied.")
+    return
+  }
+  let text = Stands.from_base64(&t, a.body.text_of("content") else "", .plain)
+  let id = put_file(
+    &t,
+    &a,
+    "main",
+    GitIds.Id(),
+    "README.md",
+    text,
+    "signed",
+    "Some Body <s@example.org> 1700000000 +0000",
+  )
+  give(&t, 201, ["{\"commit\":{\"sha\":\"", GitStand.digits_of(&t, id), "\"}}"])
+}
+
+// What a trial has somebody else do: change a file on a branch, and make the repository if there is none.
+positional fn change(t: &Stands.Talk) {
+  let a = stack(Ask)
+  a.token = makes
+  a.name = Stands.asked(&t, "repository")
+  let branch = Stands.asked(&t, "branch")
+  if not open(&t, &a) and not create(&t, &a, a.name) {
+    refuse(&t, 500, "no such repository can be made")
+    return
+  }
+  let base = Stands.asked(&t, "from")
+  let from = tip_of(&a, if base != "" then base else branch)
+  let id = put_file(
+    &t,
+    &a,
+    branch,
+    from,
+    Stands.asked(&t, "path"),
+    t.body,
+    Stands.asked(&t, "how"),
+    Stands.asked(&t, "who"),
+  )
+  a.refs.close()
+  a.r.close()
+  let _ = Stands.answer(&t, 200, "text/plain", GitStand.digits_of(&t, id))
+}

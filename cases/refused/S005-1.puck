@@ -1,5 +1,5 @@
 // edits mend it
-raw module Main
+module Main
 // says A007
 entry(start: ptr) -> u32 {
   // says S005 suggestion, N008, N008, N008

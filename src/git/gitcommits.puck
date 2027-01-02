@@ -169,8 +169,7 @@ positional fn add_file(w: &GitWorktrees.Worktree, r: &Git.Repository, path: [u8]
   if seen.kind != .file and seen.kind != .link {
     return GitTroubles.refuse(&why, .refused, "this is no file", path)
   }
-  let slash = Texts.last_position(path, '/') else greatest(u64)
-  if seen.kind == .link and GitNames.is_no_link(if slash == greatest(u64) then path else path[slash + 1..]) {
+  if seen.kind == .link and GitNames.is_no_link(Texts.last_part(path, '/')) {
     return GitTroubles.refuse(&why, .refused, "this file may not be a link", path)
   }
   let filter = if seen.kind == .link then "" else w.filter_of(&r, path)
@@ -469,7 +468,7 @@ positional fn commit_held(
     r.room.push_all(&text, part)
   }
   if r.room.short {
-    let _ = GitTroubles.refuse(&why, .no_memory, "", "")
+    let _ = GitTroubles.no_memory(&why)
     return none
   }
   let fault = GitObjects.fault_of(.commit, text.used(), r.naming, true)

@@ -24,42 +24,38 @@ This program is the [compiler](../compiler/README.md) itself.
 Use `--out <dir>` for a directory and `--out-file <file>` for one file.
 `page --serve` builds before serving. `page --serve-existing` serves the files already on disk.
 `check --links` checks links in documents and source comments without accessing the network.
+Where `check` and `format` walk a folder, they leave out what the repository's `.gitignore` files and `info/exclude`
+ignore there. A folder or file that is ignored itself and is named counts whole.
 
 A platform selects the system. An ISA selects the instructions. Native `--isa baseline` means ISA 1
 and `--isa upper` means ISA 2. On the web, upper enables wide arithmetic. For example, compare
 `run <path> --platform web` with `run <path> --platform web --isa upper`.
 `check <path> --platform web` adds WebAssembly trials to the native ones.
 `check --program <name>` takes the files of a program of the checkout, so that nobody has to know which files go
-together: `puckc`, `channel`, `node`, `host-windows`, `host-linux`, `host-web`, `launcher`, `system-memory`, `net`,
-`net-page`, `tools`, `trials`, `worlds`, `worlds-fall`, `doom`, `deck`, `voice-windows`, `voice-linux`, `voice-web`,
-`voice-host`, `voice-trials` and `interfaces`. [Systems](systems.puck) says what each is made of. Every Puck file under
+together. Each [source list](../../programs) `programs/<name>.sources` gives one check group. Every Puck file under
 `src`, `tools` and `tests` is in one of them, which [a landing](#landing) holds. A new file belongs there, a new module name that
 another file of the program has in another program. The check of a program runs the tests of its files on the machine of
 the check, also of those for another system: they cannot call a system.
 
 Put the command first. Each option value occupies a separate word. Quote a value with spaces.
-Use `--and` between complete programs or `--root <file>` with search directories for one program.
+Use `--and` between complete programs. For a link, `--target Linux` selects the [Linux target](../../targets/Linux.puck).
+A target declared in the input can use the same backend with different bindings.
 
 ### One module of a name
 
-A program has one module of a name. Where two of the given files declare it with another text, a command says
-"`Os` is declared in ... and in ..." and ends with 1. The order of the paths chooses nothing. The same text from two
-places is one module. Where two folders are those of two systems, such as `src/host/win` and `src/host/linux`, say which
-is meant: `link --platform` leaves unread each file in the folder of another system whose module is declared beside that
-folder too, in the folder of its own system or in that of none, and `check --program` takes the folders of a program by name. A module that `puckc` would add itself,
-from the standard library or from `src/system`, gives way to a given one of its name.
-### One implementer of an interface
+Two declarations of a module in different files with different text conflict. The order of the paths and their
+directory names cannot decide which is meant. Give providers distinct names and declare the interface that each
+implements.
 
-With `--root` a program has the modules that it names of those that implement an interface: in a `takes`, an instance
-of a world or in front of a dot. Where it names none and one is there, that one is meant. Where there are several, a
-command says "`I` is implemented by `A` (...) and by `B` (...): say which" and ends with 1. With `--platform` those in
-the folders of other systems are no candidates. A `takes` names modules and implementations
-([reference](../../spec/lang.md#5-node-and-host-code)), so one that names the interface itself names no implementer.
-`--root` only brings files: [a program that `link` makes binds no interface](../../spec/lang.md#9-interfaces).
+### Binding an interface
+
+A target declares default bindings. A [program](../../spec/lang.md#9-interfaces) declares its entry and any
+overrides, for example `program Trial { entry Main bind Disk = MemoryDisk }`. A world or node names each
+separately built image at the instance. A caller imports the contract.
 
 Give refactorings their names first and `profile` its paths first. Only `profile` forwards words after `--`.
 Exit 0 means success, 1 means failed work or a difference, and 2 means invalid arguments.
-A rejected invocation does no work. `format`, `check --fix`, `check --update-cases` and `states --keep` write all changed files or none; `check --fix` leaves unfixable errors to report after applying automatic fixes. `format` names each file that it cannot read or that has a mistake, formats the others and exits 1. Review those changes before keeping them.
+A rejected invocation does no work. `format`, `check --fix`, `check --update-cases` and `states --keep` write all changed files or none; `check --fix` leaves unfixable errors to report after applying automatic fixes, and changes no file where one that it wrote would not parse. `format` names each file that it cannot read or that has a mistake, formats the others and exits 1. Review those changes before keeping them.
 
 If the checker stops with neither code nor a message, the command ends with
 `CHK01` and the place. That is a fault of puckc, not of the program. Leave gaps in
@@ -78,6 +74,34 @@ these.
 `puckc check --links` follows the links of the documents and of the comments in sources, and ends with 1 if one leads to no file
 or to no heading. Run it after a heading or a file gets another name. Give it files or directories, or omit paths for the checkout including the skills.
 It skips `out` and other hidden directories in a checkout scan. Source options such as `--fix` and `--json` cannot accompany `--links`.
+
+`puckc check --unreached` follows each checkout program and world separately. Give it paths to
+check one program instead. It uses the same resolved names as `ask`. Calls, function addresses,
+types, constants and member references count. Imports alone, local names, strings and comments
+do not. An entry and its callable exports, the instances and exports of a world, all exported
+functions of each node instance (including threads called by ordinal), and the arithmetic
+functions requested by the compiler start the search.
+Instance arguments can name a module even without an instance of it.
+Seats and data feed the inputs. State fields and world exports can be read by the host,
+the console, MCP, replays and `why`. Console arguments are compiled beside the world's
+sources. Since future commands are unknown, the check counts every export of those
+sources as reached, including exports of helper modules. The standard library added
+to a program gets no such exemption. A call through a contract reaches the matching exports of its
+implementations in that program. The tick and shader
+bodies of an overload share a name. Unlisted source folders have their own scope. What one takes from
+other folders stands in its file `beside.sources`, a path from the root of the checkout on each line. In interface
+templates the check includes generated `hear_` calls and the capacities read from `view`,
+resolves qualified names of imports and binds
+`{Name}` to the interface modules. It considers every conditional branch of a template.
+
+A module or function can be `unreached and untested`, reached by test blocks (`tests only`),
+or reached by a program under `tests` (`trials only`) without being reached by the product.
+A function, type or constant exported but named only locally is marked `only within module`.
+Types exposed through public signatures and fields count as uses by their callers (T029).
+The checkout report lists standard library findings separately. Trial programs count as programs.
+The command ends with 1 for other non-library findings or if the search cannot finish.
+Trials add and remove instances in copies of `tests/edits` while the worlds run. The check
+counts the modules there as possible instances. It does not execute the edits.
 
 The compiler itself runs at ISA 1. Before starting a command it checks that baseline
 and names the first missing feature on stderr.
@@ -226,7 +250,7 @@ dependencies. A lookup cannot certify the whole program.
 
 `puckc ask Module.function --alike [<path>...]` suggests up to five other functions to review, ranking
 behavioral matches before word-and-type matches and `src/std` first within each tier. It takes the same
-paths, `--and` and `--root` as a name lookup. Without paths it searches the checkout's programs (including
+paths and `--and` as a name lookup. Without paths it searches the checkout's programs (including
 `tools`) and worlds. Use narrower paths if more than one declaration has that name.
 
 The name cache keeps words, written types and normalized body tokens by source file. For instruction,
@@ -257,6 +281,13 @@ and intent before sharing a function.
 chosen from, behind the passes and in the [text form of PIR](../../spec/pir.md#3-instructions-and-the-text-form). Use
 `--steps` to see whether a pass did what it is for: a load that left a loop, a branch that is gone. Lanes are not in
 them: those come behind, in front of the choosing of instructions, and show in `--code`.
+
+`puckc ask Module --code` lists the exports with code of their own. Use `std` for the library. The total counts
+code shared between exports once and includes the functions they reach. Add `--called` to see the internal calling
+convention, where a caller can pass a large struct by address. Offsets and branch destinations are hexadecimal. A jump through a table names it, and the table
+shows the destination of each index after the last instruction. The header counts instructions before any tables
+and gives the first six bytes of the SHA-256 digest of the linked code and tables. For a function that takes a
+block, the listing names the callers by line and shows the versions made for the blocks it was given.
 
 A listing says what is there, not what runs: a loop in lanes can stand in the code with a question in front of it that
 never lets a call in. `puckc ask <Module.function> --code --ran <path>` runs the examples, properties and identities of
@@ -487,7 +518,10 @@ where only the bracket at its end is missing. The processes that a command start
 behind the same file under their own numbers.
 
 At its end the command sums up what it told itself: each phase with the threads that were at work in it, and each
-stage with the pieces that were made and kept, their time and the longest one. A phase in which pieces were told also
+stage with the pieces that were made and kept, their time and the longest one. Of calls that were
+[worked out](../../spec/lang.md#what-makes-a-constant) since their arguments are known (`call`), and of those whose run
+had no answer (`call given up`), it also says how many steps they took: one alone can take 4,194,304, and no limit holds
+for all of them together. Each thread runs a call for itself, so the numbers differ with the threads. A phase in which pieces were told also
 says how long the thread of the command was in no piece of its own and in no wait: that is work which nothing tells,
 such as starting threads or what lies between two stages. What its processes told is in the file alone. `not told`
 names the phase in which threads shared work for a thousandth of a second or more and told no piece of it: writing
@@ -514,7 +548,9 @@ builds, restarts and momentarily empty files.
 `data`. A name without anything behind its `=` takes them back.
 
 `--export <name=file>` writes at the end what a world [exports](../../spec/lang.md#ports) as `name` into a file, without the
-zeros behind it.
+zeros behind it. To keep an exact number of bytes, have the same world also export a `u32` named
+`name_export_bytes`. For example, `kept_export_bytes` gives the size of `kept`, including any trailing zeros.
+The command fails if the count occupies anything other than four bytes or exceeds the export's capacity.
 
 `--card software` has the node draw with [SoftwareCard](../gpu/software/card.puck), the card that draws on the
 processors, in the place of `VulkanCard()`. No window opens: the node gets [Offscreen](../os/offscreen.puck) in the
@@ -577,18 +613,24 @@ With `--record` a recording has what the lines asked for, and a replay needs non
 [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) on standard input and output, so any
 editor that speaks it can use it. It writes no source.
 
-[OpenTexts](opentexts.puck) checks each program as a whole, with its worlds, on a thread of its own: when a text of it
-is first opened, and then once nobody has typed for 0.3 seconds. There is no check of one text alone. A newer text ends
-the check that runs, and only a check that came to its end and was not ended is shown. Until then the messages of the
-last one stay, moved with the text ([TextChanges](textchanges.puck)), without those whose bytes changed. Requests do not
-wait: they are answered from the last whole check and the newest text, and by none where neither says. The proofs of
+[OpenTexts](opentexts.puck) checks an open text with its imports first. The first whole check goes on even if
+somebody types. A new text can be checked on another thread meanwhile. Once the program is known, a look borrows
+its modules to read names in the changed text. After 0.3 seconds of quiet it checks the rest of that text and then
+the whole program, including worlds. A new edit ends a look or a later whole check.
+
+Only syntax and name errors can appear early. `puck/judging` gives the editor the URI, version and reason while the
+program still owes an answer. Only the whole check can clear the marks. Questions about known names use the last
+reading and [move the places](textchanges.puck) to the current text. References that need files nobody has read yet
+wait for the program. The proofs of
 the checks are kept in the folder `cache` under `out/editor`, or under the directory of `--out`, for the next server.
 
 The messages are those of `puckc check` for the same texts, except that what only a trial of the blocks finds is not
 among them, and that a mistake of a world can show beside a failed block. `puck/try` tries the block at a `line`, or
 all, in the interpreter, and with the option `triesOnSave` a save does: what failed is then shown, and `puck/tried` says
 what each block gave. A block counts as passed only where its module is right and all of it was tried. `puck/blocks`
-lists the blocks of a text. Rules and what only the making of code finds are not shown.
+lists the blocks of a text. Rules and what only the making of code finds are not shown. A client can ask for the colors
+of a range of lines alone (`textDocument/semanticTokens/range`), as the [editor of the web player](../editor/README.md)
+does for the lines in sight, and report files that changed on the disk (`workspace/didChangeWatchedFiles`).
 
 A rename answers with the edits. A variable or what a module keeps to itself is renamed in its own file at once, and a
 port, an instance or an export of a world in all files that use it. For all else a [thread of its own](errands.puck)
@@ -830,6 +872,71 @@ every world as that, and so do `run --platform web` and, for browsers with wide 
 as machine code and what passed as WebAssembly is cached apart, so a change of
 one back end tries only that.
 
+Use `puckc proofs <path>...` to see how each identity line was decided and the estimated time and size
+of both sides where they were weighed. For each function the lines call, the report counts the original
+calls that disappeared and those that stayed in the named sources. `--calls` lists their locations.
+It compares callee and source position before and after rewriting, before inlining. A call can disappear
+with its reader. The counts cannot assign it to a particular line or explain why a call stayed.
+Asking about sources without identity lines fails.
+
+Give one operator rule in quotes, as in `puckc proofs "x + 0 => x when exact(x)"`, to ask about every
+choice of types that it allows. A rule that allows none, stays open or has a counterexample fails.
+
+Use `puckc proofs --passes <path>...` to compare each plain function that gets steps in the named sources,
+including versions made for callers. A function that needs a type or a block from a caller has no steps by itself.
+Use `--program puckc` to supply the compiler's imports when asking about `src/compiler src/puckc`.
+Each function stays a root through the rewrites, optimization and final branch pass. The comparison ends at PIR,
+before changing the calling convention or choosing machine instructions.
+
+For a body that names no other code or data, equal steps, operands, values and contracts suffice.
+Otherwise the two walks share input bits. A claim in the original code restricts the inputs where its path runs.
+The second walk has to establish each of its claims and give the same results. Every byte of a local stack buffer
+that the passes leave uncleared may have any value until a store reaches it. A difference prints a call to try
+in the module. For instance, asking about `cases/a-chosen-buffer-keeps-its-zeros.puck` checks both choices even
+without its property.
+
+Each attempt has 4,096 steps including turns through loop bodies and switch entries, 32 nested calls and regions,
+1,024 stack bytes on each side, 32,768 gates and 100,000 solver steps per question. It handles scalar integers and
+truth values, direct calls, branches and local buffers with constant byte offsets. Overlapping slices
+of a buffer share the same bytes, including stores through either view. Passing one to a function
+checks its promised byte count, multiplied by the view length when the contract says so.
+Loops within the step budget run turn by turn. For larger bounds or no declared bound, the walks
+must agree on entry and on one arbitrary turn including the decision to continue. Each nested loop
+has its own proof. Loop state includes the bytes of live stack allocations. A new stack allocation
+or slice during an inductive turn leaves the proof open. The walks share an arbitrary exit state.
+A difference on a state that may be unreachable leaves the proof open.
+
+Both walks must reach a fault under the same conditions with the same message address.
+The command visits callees before callers. Where walking through calls left a function open it can
+use the proofs already in hand. An indirect call treats the supplied function as part of the input.
+Calls must agree in order, target, convention, argument and result types, arguments and guard.
+Both walks get the same arbitrary results. A local pointer passed to an opaque call leaves the proof open.
+
+When expansion fills the gates, a second attempt uses induction for shorter loops too and can
+match variable products of 32 bits or more by operands, type, overflow mode and guard.
+Each operation matched this way gets a shared arbitrary result. A difference still needs a concrete input.
+For a bounded loop the prover can use the bound on a carried counter once the original gates
+show that it starts at zero and goes up by one on every turn.
+For unsigned division by a power of two a shift and mask give the quotient and remainder.
+For signed division or a width above 32 bits the walks can also match operations with the same
+operands, signs and guards. The prover checks the divisor and overflow claims and shares an arbitrary
+result across the two operations. If that leaves room for a difference the proof stays open.
+
+For references and views the walks must touch the same addresses in the same order under the same conditions, store the same bits
+and agree on the claimed readable sizes. Each load gets arbitrary bits shared between the two walks.
+This covers aliases without assuming that references are disjoint. A sequence of such reads may be
+impossible in real memory, so a mismatch there leaves the proof open. A local buffer number is distinct
+from any caller address. A choice between the two leaves the proof open. The walks share symbolic
+addresses and elements of immutable tables only after the types, lengths and bytes agree.
+
+Each function gets one verdict. `PROVED` means all inputs agree. `DIFFERS` prints a witness and exits with 1. `NOT PROVED` names the reason, including a
+work limit, and counts toward the totals without failing the command. Compare the named results between
+heads to detect lost proofs. No functions or an incomplete report fails the command.
+
+`--out <folder>` writes the question of each proved function
+as DIMACS (`.cnf`) and its LRAT proof (`.lrat`). The file's comments describe the inputs and assumptions.
+An outside checker can verify the clauses and proof. It still trusts the translation to gates.
+
 `check --passes` also has the interpreter run what the [passes](../../spec/pir.md#312-one-of-many-ways) make of each block,
 with the calls that they put into others, for both targets. It is for changes of the passes: a claim that a jump rests on
 and that does not hold is told as such, where the machine code may only go somewhere else, or do the right thing by chance.
@@ -851,8 +958,10 @@ them too. It is for changes of the compiler, and before a merge.
 `check` also makes what a world has of each module with a `tick`: that, its `begin` and its exports, also where no block
 calls them. A program that passes does not stop the compiler when a world is made of it.
 
-That machine code is of ISA 1. With `--isa upper` it is of ISA 2, whose registers are twice as wide and whose loops take
-turns under a mask. It needs a processor that has it, and says so on another one.
+The blocks run as machine code of each ISA that the processor has, with the sources read and proved once: of ISA 1, and
+of ISA 2, whose registers are twice as wide and whose loops take turns under a mask. The report says which these were,
+and where the processor has nothing of ISA 2 it says that. `--isa baseline` runs ISA 1 alone and `--isa upper` ISA 2
+alone. `--isa both` asks for the two and is refused, as `upper` is, where the processor lacks ISA 2.
 
 The interpreter runs the steps in front of what only a back end reads, so a chain stays a chain there and large structs go by
 value, with `--passes` too: only the machine code and the WebAssembly try a jump through a table. And no block runs what
@@ -868,11 +977,9 @@ each. It is for changes of the compiler, and takes a few µs for each instructio
 each proof look whether going back from a guess left all that it knows as it was, and one that did not is a fault of
 `puckc`.
 
-What `--passes`, `--isa`, `--scribble` and `--platform web` find of a file as a whole is not kept, so such a check reads
-the files again. Of its runs of blocks [those that are known](#what-a-check-does-again) do not run.
-
-`--isa upper` runs the tests once more as code of ISA 2. `--isa both` runs each way of the check as ISA 1 and as ISA 2,
-with the sources read and proved once. Both need a processor with ISA 2.
+What `--passes`, `--scribble` and `--platform web` find of a file as a whole is not kept, so such a check reads the files
+again. Of its runs of blocks [those that are known](#what-a-check-does-again) do not run. What a plain check finds is kept
+for the ISAs that it ran, so a check for others reads the files again too.
 
 A `property` whose parameters have secrets is run in that way by every `check` that runs x86-64 code, [twice for each
 of its first four inputs](../../spec/lang.md#documentation): the second time with other secrets, and the two runs have
@@ -905,8 +1012,9 @@ over. The folder of the store is no part of it. So a run into another folder tak
 makes anew the plans of the worlds whose sources it changed and takes the rest.
 
 What has to be made again is not made from nothing. `run`, `page`, `compose`, `build` and `link` keep what was proved
-and checked of each function, and its code, in one [pack](../compiler/whole/packs.puck) for each thing that is built: an
-edit proves and translates the functions that it reaches. `link` keeps the program too, and takes it where the sources
+and checked of each function, what the [passes](../compiler/passes/keptwalks.puck) made of it, and its code, in one
+[pack](../compiler/whole/packs.puck) for each thing that is built: an edit proves and translates the functions that it
+reaches. `link` keeps the program too, and takes it where the sources
 and what is asked are the same.
 
 All of that lies in `<out>/cache`, for `link` in `cache` beside what it writes, or in the
@@ -929,6 +1037,11 @@ and its tests name, what the language calls by itself, and who implements an int
 another file asks nothing again. Of what its comments link to it covers the heads. A file with a world hangs on every
 other world of the command. What the check really looked into is held against that each time, and where it is more nothing is
 cached and `check` says so.
+
+A file that has to be read again because a body below it changed is seldom one whose functions have to be checked for
+memory and secrets again: that hangs on what they can see of the others, which are the heads, the summaries, the bodies
+that a constant ran, and the body of a function that a call hands one place to twice. So `verdicts` also has for each module that nothing was said of its functions, by a
+[key](../compiler/whole/recalling.puck) of just that.
 
 A module can put into a struct of another module what ends with a part of that struct. So a new line there can make a
 file wrong that does not name it. Each file has what it learned of the types of others beside its verdict, and a
@@ -1048,6 +1161,9 @@ where it is one of those that are played so, and for `stroll` and `harbor` the e
 what it did not compare, and runs neither a watched replay nor saves into a world that runs. So it is no substitute for
 the whole before a push.
 
+Before anything is composed or played it looks at the folders under `out/` that it will take files away in, and names
+every one that holds files and no `puck-made`, as one that an older `puckc` left does. With UEFI it does not look.
+
 ## Asking why
 
 Trace the sources that ran. A write counts even if it repeats a value.
@@ -1083,8 +1199,7 @@ Use `--compare-path abc` for a folder called `abc` and `--compare-seed abc` for 
 
 ## Renaming
 
-`rename`, `move` and `change` take paths with `--and` between programs, or `--root <file>` and the folders in which
-its modules are looked up. A module that the program needs from two files is [refused](#one-module-of-a-name).
+`rename`, `move` and `change` take paths with `--and` between programs. A module that the program needs from two files is [refused](#one-module-of-a-name).
 
 The [reader](../compiler/whole/nametable.puck) says what each name stands for, without a proof, also in a module with a
 mistake. So a mistake stops no rename: it writes the places of which it is sure, and lists those that it left because

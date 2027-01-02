@@ -10,7 +10,7 @@ fn beside_low(x: u64, n: u64) -> u64 {
   return if clamp(n, 3, 9) >= 5 or mixed(x = x) != 77 then far else ~far
 }
 identity(x: u64, n: u64) {
-  // says X011 "Nothing shows that this `=>` holds for every input", "more bits to work out than it takes"
+  // says X011 "Nothing shows that this `=>` holds for every input", "more bits to work out than the compiler takes"
   beside_low(x = x, n = n) => stirred(x = x) when clamp(n, 3, 9) != 4
 }
 module BesideHigh
@@ -25,7 +25,7 @@ fn beside_high(x: u64, n: u64) -> u64 {
   return if clamp(n, 3, 9) <= 7 or mixed(x = x) != 77 then far else ~far
 }
 identity(x: u64, n: u64) {
-  // says X011 "Nothing shows that this `=>` holds for every input", "more bits to work out than it takes"
+  // says X011 "Nothing shows that this `=>` holds for every input", "more bits to work out than the compiler takes"
   beside_high(x = x, n = n) => stirred(x = x) when 8 != clamp(n, 3, 9)
 }
 module BesideZero
@@ -40,6 +40,6 @@ fn beside_zero(x: u64, n: i64) -> u64 {
   return if n >> 60 >= 1 or mixed(x = x) != 77 then far else ~far
 }
 identity(x: u64, n: i64) {
-  // says X011 "Nothing shows that this `=>` holds for every input", "more bits to work out than it takes"
+  // says X011 "Nothing shows that this `=>` holds for every input", "more bits to work out than the compiler takes"
   beside_zero(x = x, n = n) => stirred(x = x) when not (n >> 60 == 0)
 }

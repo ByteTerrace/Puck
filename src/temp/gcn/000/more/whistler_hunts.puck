@@ -1,0 +1,188 @@
+/// The Antenna Beetle: what it does by itself. From the states of `Fuefuki` of the original.
+module WhistlerHunts
+import Bearings
+import Casts
+import Falls
+import Foes
+import Gekkos
+import Pikis
+import Points
+import Poses
+import Senses
+import Settings
+import Whistlers
+
+const one: Gekkos.Single = Gekkos.one
+const zero: Gekkos.Single = Gekkos.zero
+const n1500: Gekkos.Single = Gekkos.of("1500")
+const backward: Gekkos.Single = Gekkos.of("-1000")
+
+positional fn at_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Points.Point { return Senses.at_of(c, f) }
+positional fn general(c: Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Settings.enemy_count) -> Gekkos.Single {
+  return Foes.set(c, f, n)
+}
+// `updateWhisle`.
+positional fn whistle(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  var part = c.notes[f].n[Whistlers.loud].plus(c.world.time)
+  if part.above(one) { part = one }
+  c.notes[f].n[Whistlers.loud] = part
+  let far = part.times(general(c, f, Settings.enemy_attack_radius))
+  let most = far.times(far)
+  for i in 0..Casts.pikis_most {
+    let b = Casts.body_of(i)
+    if not c.pikis[i].is_there
+        or not Senses.can_be_seen(c, b)
+        or not Points.ground_square(at_of(c, f), c.bodies[b].w.at).less(most) {
+      continue
+    }
+    Pikis.be_lured(&c, i, f)
+  }
+  wrap(c.whistled += 1)
+}
+// `isJumpAway`: it has been there long enough, or nobody follows it and somebody is near.
+positional fn has_enough(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let most = Foes.rest(c, f, Whistlers.longest_stay)
+  if c.notes[f].n[Whistlers.stayed].above(most) { return true }
+  if Whistlers.leads(c, f) { return false }
+  let far = general(c, f, Settings.enemy_private_radius)
+  for n in 0..Casts.first_foe {
+    let who: u16 in 0..Casts.bodies_most = u16(n)
+    if not (if n < 2 then c.bodies[n].is_alive else Senses.can_be_seen(c, who))
+        or not Points.ground_square(at_of(c, f), Casts.place_of(c, who)).less(far.times(far)) {
+      continue
+    }
+    c.notes[f].n[Whistlers.stayed] = most
+    return true
+  }
+  return false
+}
+
+/// `onInit`.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Whistlers.start_stay(&c, f)
+  Whistlers.forget_marks(&c, f)
+  c.notes[f].n[Whistlers.led] = zero
+  c.notes[f].n[Whistlers.loud] = zero
+  Whistlers.begin(&c, f, Whistlers.comes_down)
+}
+positional fn end_for(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, next: u32) {
+  c.foes[f].next = next
+  Foes.let_end(&c, f)
+}
+positional fn go_to_next(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if let next = c.foes[f].next { Whistlers.change(&c, f, next) }
+}
+positional fn pass_time(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_calm: bool) {
+  c.foes[f].time = c.foes[f].time.plus(c.world.time)
+  if is_calm { c.notes[f].n[Whistlers.calm] = c.notes[f].n[Whistlers.calm].plus(c.world.time) }
+}
+positional fn rush(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  c.bodies[b].w.target.x = n1500.times(Bearings.true_sine(c.bodies[b].w.facing))
+  c.bodies[b].w.target.z = n1500.times(Bearings.true_cosine(c.bodies[b].w.facing))
+}
+positional fn decide(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let cue: u32? = c.foes[f].cue
+  let is_over = cue == Poses.ended
+  let now = c.foes[f].state
+  match now {
+    Whistlers.dies { if is_over { Falls.kill(&c, f) } }
+    Whistlers.is_gone {
+      pass_time(&c, f, false)
+      if c.foes[f].time.above(Foes.rest(c, f, Whistlers.away_time)) { Whistlers.change(&c, f, Whistlers.comes_down) }
+    }
+    Whistlers.comes_down {
+      if has_enough(&c, f) {
+        end_for(&c, f, Whistlers.jumps)
+      } else if Whistlers.has_to_whistle(c, f) {
+        end_for(&c, f, Whistlers.whistles)
+      }
+      if cue == 2 {
+        Foes.clear(&c, f, Casts.wont_stop)
+        Foes.mark(&c, f, Casts.shows_health)
+      } else if cue == 3 {
+        c.notes[f].k[Whistlers.can_struggle] = 1
+        Foes.mark(&c, f, Casts.may_sleep)
+      } else if is_over {
+        go_to_next(&c, f)
+      }
+    }
+    Whistlers.jumps {
+      if c.notes[f].k[Whistlers.can_struggle] != 0 {
+        Foes.stand_still(&c, f)
+        if Foes.is_dead(c, f) {
+          Whistlers.change(&c, f, Whistlers.dies)
+          return
+        }
+      } else {
+        rush(&c, f)
+        Senses.shake_off(&c, f, backward)
+      }
+      if c.foes[f].time.above(Foes.rest(c, f, Whistlers.jump_time)) { Foes.let_end(&c, f) }
+      pass_time(&c, f, false)
+      if cue == 2 {
+        Foes.mark(&c, f, Casts.no_stone)
+      } else if cue == 3 {
+        let b = Casts.foe_body(f)
+        c.notes[f].k[Whistlers.can_struggle] = 0
+        Foes.mark(&c, f, Casts.is_up)
+        Foes.clear(&c, f, Casts.shows_health | Casts.may_sleep)
+        rush(&c, f)
+        c.bodies[b].w.velocity = c.bodies[b].w.target
+        let far = general(c, f, Settings.enemy_shake_range)
+        let knock = general(c, f, Settings.enemy_shake_knockback)
+        Senses.shake_captains(&c, f, far, knock, general(c, f, Settings.enemy_shake_damage), backward)
+        Senses.shake_pikmin(&c, f, far, knock, backward)
+        Senses.shake_off(&c, f, backward)
+        c.foes[f].itch = zero
+      } else if is_over {
+        Whistlers.change(&c, f, Whistlers.is_gone)
+      }
+    }
+    Whistlers.waits, Whistlers.turns, Whistlers.walks, Whistlers.whistles {
+      let after = if Whistlers.leads(c, f) then Whistlers.turns else Whistlers.waits
+      if now == Whistlers.waits {
+        if c.foes[f].time.above(zero) { end_for(&c, f, Whistlers.turns) }
+      } else if now == Whistlers.turns {
+        let off = Senses.turn_to(&c, f, c.notes[f].p[Whistlers.goal])
+        if Senses.is_within(off, Gekkos.of("30")) { end_for(&c, f, Whistlers.walks) }
+      } else if now == Whistlers.walks {
+        if Foes.ends(c, f) {
+          Foes.stand_still(&c, f)
+        } else {
+          Senses.walk_to(&c, f, c.notes[f].p[Whistlers.goal])
+          if c.foes[f].at_wall
+              or Points.ground_square(at_of(c, f), c.notes[f].p[Whistlers.goal]).less(Gekkos.of("625")) {
+            end_for(&c, f, after)
+          }
+        }
+        if c.foes[f].time.above(Gekkos.of("5")) { end_for(&c, f, after) }
+      } else {
+        whistle(&c, f)
+        if c.foes[f].time.above(Gekkos.of("3")) { end_for(&c, f, after) }
+      }
+      if now != Whistlers.whistles and Whistlers.has_to_whistle(c, f) { end_for(&c, f, Whistlers.whistles) }
+      if has_enough(&c, f) { end_for(&c, f, Whistlers.jumps) }
+      if Foes.is_dead(c, f) { end_for(&c, f, Whistlers.dies) }
+      pass_time(&c, f, now != Whistlers.whistles)
+      if is_over { go_to_next(&c, f) }
+    }
+    Whistlers.struggles {
+      if Foes.is_dead(c, f)
+          or (c.foes[f].stuck == 0 and c.foes[f].time.above(Gekkos.of("3")))
+          or c.foes[f].time.above(Foes.rest(c, f, Whistlers.struggle_time)) {
+        Foes.let_end(&c, f)
+      }
+      pass_time(&c, f, true)
+      if is_over { Whistlers.change(&c, f, if Foes.is_dead(c, f) then Whistlers.dies else Whistlers.jumps) }
+    }
+    else { }
+  }
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  decide(&c, f)
+  c.notes[f].n[Whistlers.stayed] = c.notes[f].n[Whistlers.stayed].plus(c.world.time)
+  if Whistlers.leads(c, f) { c.notes[f].n[Whistlers.led] = c.notes[f].n[Whistlers.led].minus(one) }
+  Whistlers.leave_mark(&c, f)
+}

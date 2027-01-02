@@ -59,8 +59,15 @@ export positional fn close(o: &Output) {
   o.kept.close()
 }
 
-/// Forgets what lasts as long as one function.
+/// Has [Output.room] be short where [Output.now] is. What was made with too little of that is not whole, and nobody
+/// else asks it.
+export positional fn note_short(o: &Output) {
+  if o.now.short { o.room.mark_short() }
+}
+
+/// Forgets what lasts as long as one function, but not that there was too little memory for it ([note_short]).
 export positional fn renew(o: &Output) {
+  o.note_short()
   o.work.reset(0)
   o.now.open(&o.work.source)
 }
@@ -126,4 +133,18 @@ export positional fn shape(o: &Output, type: u32) -> u32 depth Types.most_deep +
   // What has no members that could be told apart is as secret as its most secret byte.
   let byte = Pir.Shape(type = Pir.single(kind = .u8), secret = row.traits & .hides != .none)
   return made_shape(&o, Pir.Shape(each = made_shape(&o, byte, []), count = max(row.bytes, 1)), [])
+}
+
+// What one function had too little memory for is known behind the next one, and behind the last.
+example {
+  let work = stack([u8; 64])
+  let o = stack(Output)
+  o.work.over(work)
+  o.room.open(&o.work.source)
+  o.renew()
+  not o.room.short
+  let had: &[u64] = o.now.zeros(64)
+  had == [] and o.now.short and not o.room.short
+  o.renew()
+  o.room.short and not o.now.short
 }

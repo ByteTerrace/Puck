@@ -52,9 +52,10 @@ export positional fn open(p: &Page, by: &Pages.System) -> bool {
 
 export positional fn write(p: &Page, text: [u8]) { p.room.push_all(&p.text, text) }
 
-export positional fn write_number(p: &Page, number: u64) {
-  p.write(Texts.decimal(number, stack([u8; Texts.longest_number])))
-}
+export positional fn write_number(p: &Page, number: u64) { p.room.push_number(&p.text, number) }
+
+/// Writes a blank and [text] at the right of a column of [width] ([Columns.right]).
+export positional fn write_right(p: &Page, text: [u8], width: u32) { Columns.right(&p.room, &p.text, text, width) }
 
 /// Writes [steps] × 10^-[places], as [Texts.decimal_steps] does.
 export positional fn write_steps(p: &Page, steps: u64, places: u32 in 0..=Texts.most_places) {
@@ -106,13 +107,8 @@ export positional fn show_span(p: &Page, source: [u8], start: u32, end: u32) {
   cut(&p, text, from)
   p.write("\n      | ")
   let blanks = sat(sat(at.column - 1) - from)
-  for _ in 0..min(if from > 0 then (blanks + 1) else blanks, 2 * columns) { p.write(" ") }
-  for _ in 0..min(marked, columns) { p.write("^") }
-}
-
-positional fn text_of(words: [u8], run: Said.Run) -> [u8] {
-  let from = words[run.start..] else ""
-  return from[0..run.length] else from
+  p.room.push_repeated(&p.text, ' ', min(if from > 0 then (blanks + 1) else blanks, 2 * columns))
+  p.room.push_repeated(&p.text, '^', min(marked, columns))
 }
 
 /// The edits of [said] in [edits], without the words on other places.
@@ -135,7 +131,7 @@ export positional fn trust(mends: [Said.Edit]) -> Said.Trust {
 export positional fn mended(room: &Supplies.Supply, source: [u8], mends: [Said.Edit], words: [u8]) -> [u8] {
   let all = stack(Lists.List(Splices.Splice))
   for one in mends {
-    room.push(&all, Splices.Splice(start = one.start, end = one.end, text = text_of(words, one.text)))
+    room.push(&all, Splices.Splice(start = one.start, end = one.end, text = Said.text_of(words, one.text)))
   }
   return Splices.spliced(&room, source, 0, length(source), all.used())
 }
@@ -168,7 +164,7 @@ positional fn show_mends(p: &Page, source: [u8], mends: [Said.Edit], words: [u8]
         p.write(gone[0..Texts.end_of_part(gone, '\n')])
       } else {
         p.write("\n    write `")
-        p.write(Texts.trimmed(text_of(words, one.text)))
+        p.write(Texts.trimmed(Said.text_of(words, one.text)))
       }
       p.write("` at ")
       p.write_number(at.line)
@@ -216,7 +212,7 @@ export positional fn show(p: &Page, of: &Shown, also: [Also]) {
   p.write(if of.remark then ": info " else ": error ")
   p.write(Said.name_of(said.code))
   p.write(": ")
-  p.write(text_of(of.words, said.problem))
+  p.write(Said.text_of(of.words, said.problem))
   show_span(&p, of.source, said.start, said.end)
   let all = of.edits[said.edits.start..] else of.edits[0..0]
   let own = all[0..said.edits.length] else all
@@ -228,12 +224,12 @@ export positional fn show(p: &Page, of: &Shown, also: [Also]) {
     p.write(":")
     p.write_number(at.column)
     p.write(": ")
-    p.write(text_of(of.words, one.text))
+    p.write(Said.text_of(of.words, one.text))
     show_span(&p, of.source, one.start, one.end)
   }
   if said.note.length > 0 {
     p.write("\n  note: ")
-    p.write(text_of(of.words, said.note))
+    p.write(Said.text_of(of.words, said.note))
   }
   if length(also) > 0 {
     p.write("\n  note: Also at ")
@@ -257,7 +253,7 @@ export positional fn show(p: &Page, of: &Shown, also: [Also]) {
   }
   if said.help.length > 0 {
     p.write("\n  help: ")
-    p.write(text_of(of.words, said.help))
+    p.write(Said.text_of(of.words, said.help))
   }
   let edits = mends(&p.room, said, of.edits)
   let how = trust(edits)

@@ -1,0 +1,364 @@
+/// Cave floors from made-up parts and wishes, to ask both the port and the original for: `reference/caves.h` makes the
+/// same ones, line for line. Nothing of the game's own data is in them.
+module Mockups
+import Caverns
+import Draws
+import Floorplans
+import Gekkos
+import Points
+import Texts
+import Tilers
+import Tolls
+import Barriers
+import Dens
+import Hoards
+
+const half = Gekkos.half
+const n15: Gekkos.Single = Gekkos.of("15")
+const n20: Gekkos.Single = Gekkos.of("20")
+const n50: Gekkos.Single = Gekkos.of("50")
+const eighth: Gekkos.Single = Gekkos.of("0.125")
+const n10: Gekkos.Single = Gekkos.of("10")
+
+// Numbers that a rule of the language needs to be small.
+positional fn small(n: i32) -> i32 in 0..=10000 { return clamp(n, 0, 10000) }
+
+positional fn add_part(
+  f: &Floorplans.Floor,
+  name: [u8],
+  kind: Floorplans.Kind,
+  wide: i32,
+  deep: i32,
+) -> u32 in 0..Floorplans.parts_most {
+  let id: u32 in 0..Floorplans.parts_most = min(f.part_count, Floorplans.parts_most - 1)
+  f.part_count = id + 1
+  f.parts[id] = Floorplans.Part(kind = kind, wide = wide, deep = deep)
+  for i in 0..min(length(name), Floorplans.name_most) { f.parts[id].name[i] = name[i] }
+  f.parts[id].name_length = min(length(name), Floorplans.name_most)
+  return id
+}
+positional fn add_door(f: &Floorplans.Floor, id: u32 in 0..Floorplans.parts_most, way: u32, offset: i32) {
+  let n = f.parts[id].door_count
+  if n >= Floorplans.doors_most { return }
+  f.parts[id].doors[n] = Floorplans.Door(way = way & 3, offset = offset)
+  f.parts[id].door_count = n + 1
+}
+positional fn link_doors(f: &Floorplans.Floor, d: &Draws.Draw, id: u32 in 0..Floorplans.parts_most) {
+  for a in 0..f.parts[id].door_count {
+    var n: u32 in 0..=Floorplans.doors_most = 0
+    for b in 0..f.parts[id].door_count {
+      if a == b or n >= Floorplans.doors_most { continue }
+      let far = Gekkos.whole(Draws.from(&d, 20, 4000)).times(half)
+      let meets: i32 = if Draws.from(&d, 0, 3) != 0 then 1 else 0
+      f.parts[id].links[a][n] = Floorplans.Link(door = b, distance = far.over(n10).cut(), meets = meets)
+      n += 1
+    }
+    f.parts[id].link_counts[a] = n
+  }
+}
+positional fn add_spot(
+  f: &Floorplans.Floor,
+  d: &Draws.Draw,
+  id: u32 in 0..Floorplans.parts_most,
+  use: Floorplans.Use,
+  wide: i32,
+  deep: i32,
+) {
+  let n = f.parts[id].spot_count
+  if n >= Floorplans.spots_most { return }
+  let x = Gekkos.whole(Draws.from(&d, 0, small(wide * 340 else 0)) - small(wide * 170 else 0)).times(half)
+  let y = Gekkos.whole(Draws.from(&d, 0, 40))
+  let z = Gekkos.whole(Draws.from(&d, 0, small(deep * 340 else 0)) - small(deep * 170 else 0)).times(half)
+  let angle = Gekkos.whole(Draws.from(&d, 0, 23)).times(n15)
+  let radius = Gekkos.whole(Draws.from(&d, 0, 200))
+  let least = Draws.from(&d, 0, 3)
+  let most = least + Draws.from(&d, 0, 4)
+  f.parts[id].spots[n] = Floorplans.Spot(
+    use = use,
+    at = Points.Point(x = x, y = y, z = z),
+    angle = angle,
+    radius = radius,
+    least = least,
+    most = most,
+  )
+  f.parts[id].spot_count = n + 1
+}
+const uses: [Floorplans.Use; 9] = [.easy, .hard, .treasure, .unused, .exit, .seam, .plant, .start, .special]
+positional fn make_room(f: &Floorplans.Floor, d: &Draws.Draw) {
+  let wide = Draws.from(&d, 2, 7)
+  let deep = Draws.from(&d, 2, 7)
+  let id = add_part(&f, "room", .room, wide, deep)
+  for _ in 0..Draws.from(&d, 1, 7) {
+    let way = u32(Draws.from(&d, 0, 3))
+    let offset = Draws.from(&d, 0, small((if way & 1 != 0 then deep else wide) - 1))
+    if not any(for o in f.parts[id].doors[0..f.parts[id].door_count] { o.way == way and o.offset == offset }) {
+      add_door(&f, id, way, offset)
+    }
+  }
+  link_doors(&f, &d, id)
+  add_spot(&f, &d, id, .start, wide, deep)
+  for _ in 0..Draws.from(&d, 0, 24) {
+    let use = Draws.from(&d, 0, 11)
+    add_spot(&f, &d, id, uses[use] else .easy, wide, deep)
+  }
+}
+positional fn make_parts(f: &Floorplans.Floor, d: &Draws.Draw) {
+  f.part_count = 0
+  for i in 0..2 {
+    let id = add_part(&f, if i == 0 then "cap_a" else "item_cap_a", .cap, 1, 1)
+    add_door(&f, id, 0, 0)
+  }
+  let ways = u32(Draws.from(&d, 0, 63))
+  make_corridor(&f, &d, "way2", 1, 5)
+  if ways & 3 != 0 { make_corridor(&f, &d, "wayl", 1, 3) }
+  if ways & 12 != 0 { make_corridor(&f, &d, "way3", 1, 11) }
+  if ways & 16 != 0 { make_corridor(&f, &d, "way4", 1, 15) }
+  if ways & 32 != 0 { make_corridor(&f, &d, "way2x2", 2, 5) }
+  // In the game a dead end or a corridor has none, or a few.
+  for id in 0..f.part_count {
+    if Draws.from(&d, 0, 3) != 0 { continue }
+    for _ in 0..Draws.from(&d, 1, 3) {
+      let use = Draws.from(&d, 0, 8)
+      add_spot(&f, &d, id, uses[use] else .easy, 1, 1)
+    }
+  }
+  for _ in 0..Draws.from(&d, 2, 8) { make_room(&f, &d) }
+}
+// Each bit of [doors] is a side that has a door.
+positional fn make_corridor(f: &Floorplans.Floor, d: &Draws.Draw, name: [u8], deep: i32, doors: u32) {
+  let id = add_part(&f, name, .corridor, 1, deep)
+  for way in 0..4 { if (doors >> way) & 1 != 0 { add_door(&f, id, way, 0) } }
+  link_doors(&f, &d, id)
+}
+
+const creature_ids: [u32; 8] = [0, 12, 3, 8, 82, 5, 12, 0]
+const creature_uses: [Floorplans.Use; 8] = [.easy, .hard, .seam, .special, .plant, .easy, .easy, .hard]
+positional fn make_creature(d: &Draws.Draw, mask: u32) -> Floorplans.Creature {
+  let any = u32(Draws.from(&d, 0, 90))
+  let which = Draws.from(&d, 0, 15)
+  let weight = if Draws.from(&d, 0, 3) != 0 then Draws.from(&d, 0, 35) else Draws.from(&d, 0, 9)
+  let use = u32(Draws.from(&d, 0, 7)) & mask & 7
+  let drop = u8(Draws.from(&d, 0, 5) & 7)
+  return Floorplans.Creature(id = creature_ids[which] else any, weight = weight, use = creature_uses[use], drop = drop)
+}
+positional fn make_wishes(f: &Floorplans.Floor, d: &Draws.Draw) {
+  f.wishes.creatures_most = Draws.from(&d, 0, 40)
+  f.wishes.treasures_most = Draws.from(&d, 0, 8)
+  f.wishes.gates_most = Draws.from(&d, 0, 6)
+  f.wishes.caps_in_100 = Draws.from(&d, 0, 100)
+  f.wishes.rooms = Draws.from(&d, 1, 10)
+  f.wishes.corridors = Gekkos.whole(Draws.from(&d, 0, 20)).over(n20)
+  f.wishes.has_fountain = Draws.from(&d, 0, 1) != 0
+  f.wishes.creature_count = u32(Draws.from(&d, 0, 14) & 31)
+  for i in 0..f.wishes.creature_count { f.wishes.creatures[i] = make_creature(&d, 7) }
+  f.wishes.treasure_count = u32(Draws.from(&d, 0, 6) & 31)
+  for i in 0..f.wishes.treasure_count { f.wishes.treasures[i] = Floorplans.Treasure(weight = Draws.from(&d, 0, 25)) }
+  f.wishes.gate_count = u32(Draws.from(&d, 0, 4) & 31)
+  for i in 0..f.wishes.gate_count {
+    let life = Gekkos.whole(Draws.from(&d, 0, 80)).times(n50)
+    f.wishes.gates[i] = Floorplans.Gate(life = life, weight = Draws.from(&d, 0, 20))
+  }
+  f.wishes.cap_count = u32(Draws.from(&d, 0, 6) & 31)
+  for i in 0..f.wishes.cap_count {
+    let is_empty = Draws.from(&d, 0, 7) == 0
+    let c = make_creature(&d, 1)
+    f.wishes.caps[i] = if is_empty then none else c
+  }
+}
+
+// ---- What a floor has come to
+
+struct Pen { places: [u16; Floorplans.tiles_most] }
+positional fn place_of(f: Floorplans.Floor, tile: u16) -> i32 {
+  if let n = first_position(for id in f.stands.items[0..f.stands.count] where id == tile) { return i32(n) }
+  return -1
+}
+positional fn row_or(n: u8, nothing: u8) -> i32 { return if n == nothing then -1 else i32(n) }
+
+positional fn fold_point(d: &Draws.Draw, to: &Texts.Writer, p: Points.Point) {
+  Draws.fold_plain(&d, &to, p.x)
+  Draws.fold_plain(&d, &to, p.y)
+  Draws.fold_plain(&d, &to, p.z)
+}
+positional fn fold_tiles(f: Floorplans.Floor, d: &Draws.Draw, to: &Texts.Writer) {
+  Draws.fold(&d, &to, f.stands.count)
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    let s = f.tiles[id].shape
+    Draws.fold(&d, &to, s.part * 4 + s.turn)
+    Draws.fold_whole(&d, &to, f.tiles[id].x)
+    Draws.fold_whole(&d, &to, f.tiles[id].y)
+    for door in 0..Floorplans.doors_of(f, s) {
+      Draws.fold_whole(&d, &to, place_of(f, f.tiles[id].ways[door].tile))
+      Draws.fold_whole(&d, &to, row_or(f.tiles[id].ways[door].door, Floorplans.no_door))
+    }
+  }
+}
+positional fn fold_dice(f: &Floorplans.Floor, d: &Draws.Draw, to: &Texts.Writer) {
+  Draws.fold_whole(&d, &to, Floorplans.roll(&f.dice))
+}
+positional fn fold_scores(f: &Floorplans.Floor, d: &Draws.Draw, to: &Texts.Writer) {
+  for n in 0..f.stands.count {
+    let id = Floorplans.standing(f, n)
+    Draws.fold_whole(&d, &to, f.tiles[id].danger)
+    Draws.fold_whole(&d, &to, f.tiles[id].toll)
+    Draws.fold_whole(&d, &to, f.tiles[id].versus)
+    for door in 0..Floorplans.doors_of(f, f.tiles[id].shape) { Draws.fold_whole(&d, &to, f.tiles[id].ways[door].toll) }
+  }
+  fold_dice(&f, &d, &to)
+}
+positional fn fold_marks(f: &Floorplans.Floor, d: &Draws.Draw, to: &Texts.Writer) {
+  for i in 0..5 {
+    let m = f.marks[i]
+    Draws.fold_whole(&d, &to, place_of(f, m.tile))
+    Draws.fold_whole(&d, &to, row_or(m.spot, Floorplans.no_spot))
+  }
+  fold_dice(&f, &d, &to)
+}
+positional fn fold_creatures(f: &Floorplans.Floor, d: &Draws.Draw, to: &Texts.Writer) {
+  for n in 0..f.stands.count {
+    let id = f.stands.items[n]
+    for l in f.creatures[0..f.creature_count] {
+      if l.tile != id { continue }
+      Draws.fold_whole(
+        &d,
+        &to,
+        if l.what == Floorplans.lightning then -2 else i32(l.what) + (if l.is_cap then 256 else 0),
+      )
+      Draws.fold_whole(&d, &to, row_or(l.spot, Floorplans.no_spot))
+      Draws.fold_whole(&d, &to, row_or(l.door, Floorplans.no_door))
+      Draws.fold_plain(&d, &to, l.way)
+      fold_point(&d, &to, l.at)
+    }
+  }
+  fold_dice(&f, &d, &to)
+}
+positional fn fold_hoards(f: &Floorplans.Floor, d: &Draws.Draw, to: &Texts.Writer) {
+  for n in 0..f.stands.count {
+    let id = f.stands.items[n]
+    for l in f.treasures[0..f.treasure_count] {
+      if l.tile != id { continue }
+      Draws.fold(&d, &to, l.what)
+      Draws.fold_whole(&d, &to, row_or(l.spot, Floorplans.no_spot))
+      Draws.fold_plain(&d, &to, l.way)
+      fold_point(&d, &to, l.at)
+    }
+    for l in f.gates[0..f.gate_count] {
+      if l.tile != id { continue }
+      Draws.fold(&d, &to, l.what)
+      Draws.fold_whole(&d, &to, row_or(l.door, Floorplans.no_door))
+      Draws.fold_plain(&d, &to, l.way)
+    }
+  }
+  fold_dice(&f, &d, &to)
+}
+// `has_room` of the reference: past that the original writes over what lies behind its lists.
+positional fn has_room(f: Floorplans.Floor) -> bool {
+  var rooms: u32 = 0
+  var doors: u32 = 0
+  var places: u32 = 0
+  let spots = stack([u32; 9])
+  for n in 0..f.stands.count {
+    let part = f.tiles[Floorplans.standing(f, n)].shape.part
+    if f.parts[part].kind != .cap { wrap(doors += f.parts[part].door_count) }
+    if f.parts[part].kind != .room {
+      wrap(places += 1)
+      continue
+    }
+    wrap(rooms += 1)
+    for s in f.parts[part].spots[0..f.parts[part].spot_count] { wrap(spots[u8(s.use)] += 1) }
+  }
+  return rooms >= (if f.mode == .versus then 2 else 1)
+      and rooms <= 16
+      and doors <= 256
+      and spots[0] <= 128
+      and spots[1] <= 128
+      and spots[8] <= 128
+      and wrap(spots[2] + places) <= 128
+}
+
+/// Makes the floor that the next numbers of [d] stand for, and folds what it is after each stage.
+export positional fn ask(f: &Floorplans.Floor, m: &Caverns.Maker, d: &Draws.Draw, to: &Texts.Writer) {
+  let mode = Draws.from(&d, 0, 2)
+  f.mode = if mode == 0 then .story else if mode == 1 then .versus else .challenge
+  make_parts(&f, &d)
+  make_wishes(&f, &d)
+  f.wishes.is_last = Draws.from(&d, 0, 1) != 0
+  let has_lightning = Draws.from(&d, 0, 1) != 0
+  fold_floor(&f, &m, has_lightning, &d, &to)
+}
+/// The same for the parts, the wishes and the mode that a floor has already.
+export positional fn fold_floor(
+  f: &Floorplans.Floor,
+  m: &Caverns.Maker,
+  has_lightning: bool,
+  d: &Draws.Draw,
+  to: &Texts.Writer,
+) {
+  f.dice.seed = Draws.next(&d)
+  Caverns.begin(&f, &m, has_lightning)
+  for k in 0..3 { for i in 0..f.kinds[k].count { Draws.fold(&d, &to, f.kinds[k].items[i]) } }
+  fold_dice(&f, &d, &to)
+  Draws.stage(&d)
+  let is_closed = Caverns.lay(&f, &m)
+  fold_tiles(f, &d, &to)
+  Draws.fold_whole(&d, &to, i32(Tilers.open_doors(f)) else 0)
+  fold_dice(&f, &d, &to)
+  Draws.stage(&d)
+  if not is_closed or not has_room(f) { return }
+
+  Tolls.place_start(&f)
+  Tolls.reckon(&f)
+  fold_scores(&f, &d, &to)
+  Draws.stage(&d)
+  Tolls.place_exits(&f)
+  fold_marks(&f, &d, &to)
+  Draws.fold_whole(&d, &to, f.high)
+  Draws.fold_whole(&d, &to, f.low)
+  Draws.stage(&d)
+  Dens.fill(&f, &m.den)
+  fold_creatures(&f, &d, &to)
+  Draws.stage(&d)
+  Tolls.reckon(&f)
+  fold_scores(&f, &d, &to)
+  Draws.stage(&d)
+  Dens.plant(&f)
+  fold_creatures(&f, &d, &to)
+  Draws.stage(&d)
+  Hoards.fill(&f)
+  fold_hoards(&f, &d, &to)
+  Draws.stage(&d)
+  Dens.fill_caps(&f, &m.den)
+  fold_creatures(&f, &d, &to)
+  Draws.stage(&d)
+  Tolls.reckon(&f)
+  Barriers.fill(&f)
+  fold_scores(&f, &d, &to)
+  Draws.stage(&d)
+  fold_hoards(&f, &d, &to)
+  Draws.stage(&d)
+
+  let low = Gekkos.whole(Draws.from(&d, 0, 8)).times(eighth)
+  let high = Gekkos.whole(Draws.from(&d, 0, 8)).times(eighth)
+  if f.mode == .versus {
+    let weight = low.plus(Floorplans.share(&f.dice, high.minus(low)))
+    fold_point(&d, &to, Hoards.drop_one(&f, weight) else Points.Point())
+    let count = u32(Draws.from(&d, 1, 6) & 7)
+    let at = stack([Points.Point; 16])
+    let is_enough = Caverns.drop_several(&f, count, low, high, &at)
+    Draws.fold(&d, &to, if is_enough then 0 else 1)
+    if not is_enough { return }
+    for i in 0..count { fold_point(&d, &to, at[i]) }
+  }
+  let from = Points.Point(
+    x = Gekkos.whole(Draws.from(&d, 0, 2000)),
+    y = Gekkos.zero,
+    z = Gekkos.whole(Draws.from(&d, 0, 2000)),
+  )
+  let h = Caverns.haunt(&f, from) else Caverns.Haunt(at = from, way = Gekkos.zero)
+  fold_point(&d, &to, h.at)
+  Draws.fold_plain(&d, &to, h.way)
+  Draws.fold(&d, &to, 0)
+  fold_dice(&f, &d, &to)
+  Draws.stage(&d)
+}

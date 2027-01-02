@@ -16,7 +16,6 @@ import Lists
 import Matches
 import Modules
 import Naming
-import Operating
 import Opens
 import Operators
 import Shading
@@ -57,6 +56,7 @@ export positional fn begins(
 ) -> Writing.Found? {
   let f = c.s.m.functions.get(at) else { return c.broken() }
   if f.state == .broken { return c.broken() }
+  if f.role == .foreign or f.marks & .unsafe_call != .none { c.s.needs_unsafe(node, "This call") }
   let leads: u32 = if led.is == .nothing then 0 else 1
   // A struct or an enum is never a number, a `bool` or a vector, so such a first parameter does not take it.
   let first = c.s.m.params.get(f.params.at) else Modules.Param()
@@ -78,14 +78,6 @@ export positional fn begins(
   }
   if leads == 1 and length(taken) > 0 { taken[0] = Writing.Taken(node = led_node, found = led) }
   Lending.call(&c, node, args, if leads == 1 then led_node else nowhere)
-  // A method on a field of `tick` changes it through a reference. What lies in memory, as an input does, is read there.
-  if leads == 1
-      and c.s.row(c.s.param_of(f, 0).type).is.form == .reference
-      and Operating.is_value_field(&c, led_node)
-      and (led.is != .place or Operating.root_of(&c, led_node).means != .input) {
-    let _ = Operating.no_reference(&c, node)
-    return c.broken()
-  }
   let decides = c.decides
   c.decides = false
   if want == 0 and not decides and Calling.is_said_by_place(&c, at, taken, leads) {
@@ -116,7 +108,7 @@ positional fn is_said(c: &Writing.Writer, f: Modules.Function, nth: u32) -> bool
 // Whether [node] gives a variant that still waits for the enum parameter [type].
 positional fn waits_variant(c: &Writing.Writer, type: u32, node: u32) -> bool {
   if node == nowhere { return false }
-  let inner = if c.s.row(type).is.form == .maybe then c.s.row(type).is.of else type
+  let inner = c.s.inner_of(type)
   if c.s.row(inner).is.form != .choice { return false }
   let one = Typing.ungrouped(&c.s, node)
   let kind = c.s.kind(one)
@@ -173,6 +165,10 @@ export positional fn takes(c: &Writing.Writer, call: &Call, nth: u32, found: Wri
   }
   let said = is_said(&c, f, nth)
   var own = if nth < call.leads then one.found else found
+  if own.is == .function and own.is_entry and f.role == .foreign and type == c.s.plain(.ptr) {
+    let entry = Core.Step(op = .address, type = type, number = sat(own.at + 1))
+    own = Operators.value(&c, c.draft.pure(entry, []), type)
+  }
   let defer_variant = nth >= call.leads
       and not said
       and waits_variant(&c, type, one.node)
@@ -199,8 +195,7 @@ export positional fn loads(c: &Writing.Writer, call: &Call, nth: u32, found: Wri
   let shows = is.form == .reference or (is.form == .view and c.s.row(found.type).is.form == .array)
   // A struct that lies in memory is data where it lies.
   let is_data = is.form == .open and is.marks & .data != .none and c.s.row(found.type).traits & .in_place != .none
-  // A `raw` module hands over the address of what it lends where one is due.
-  let is_address = is.form == .plain and is.kind == .ptr and found.is_lent and c.s.m.is_raw
+  let is_address = is.form == .plain and is.kind == .ptr and found.is_lent and c.s.permits(call.node)
   return found.is == .place and not shows and not is_data and not is_address
 }
 
@@ -333,6 +328,7 @@ export positional fn readies(c: &Writing.Writer, call: &Call, to: &Ready) -> Wri
   let node = call.node
   let taken = call.taken
   var own = named(&c, &call)
+  if own.marks & .unsafe_call != .none { c.s.needs_unsafe(node, "This call") }
   // A function that is written for a type stands for the one of the library that was called.
   if JsonCode.is_one(&c, own) {
     let made = JsonCode.stand_in(&c, call.at, call.given, node)

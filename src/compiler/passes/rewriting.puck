@@ -3,7 +3,8 @@
 /// so these are no passes but what the one walk does where it comes to
 ///
 /// - **a call**: the function is walked through in its place, if it is small or its common way is, with the arguments
-///   for its parameters. On a side of a branch that seldom runs one with calls of its own stays a call,
+///   for its parameters. On a side of a branch that seldom runs one with calls of its own stays a call. Where all that
+///   it is handed is known, `KnownCalls` works out what it gives, however large it is,
 /// - **a branch**: a side that nothing takes is left out, a check that ends the program lets the rest go on as if it
 ///   had no branch, and one of two values without any work is a choice,
 /// - **a load**: it is what was last known to lie there, or it goes in front of the loops that do not write there,
@@ -20,7 +21,9 @@ import Arenas
 import Evaluator
 import Folds
 import Integers
+import KnownCalls
 import Lists
+import OwnCode
 import Pir
 import PirText
 import Pools
@@ -30,12 +33,13 @@ import Spans
 import Supplies
 import Texts
 import Verifier
+import Views
 
 const nowhere: u32 = Pir.nowhere
 const bool_type: Pir.Type = Pir.Type(kind = .bool, lanes = 1)
 
 /// How many places in memory are remembered at once.
-export const most_held: u32 = 48
+const most_held: u32 = 48
 // How many writes of a loop are told apart. One with more may write anywhere.
 const most_writes: u64 = 32
 // How many steps a loop has that is written out, over all of its turns, and how many turns.
@@ -83,7 +87,7 @@ export struct Held {
 export struct Ways { region: u32 = 0 writes: Spans.Span = Spans.Span() is_any: bool = false }
 
 /// A function while it is walked through.
-export struct Frame {
+struct Frame {
   body: Pir.Body
   now: &[u32]                  /// Of each value the node that it is,
   uses: &[u32]                 /// and how many operands are that value.
@@ -151,6 +155,8 @@ struct Fork {
   yes: Spans.Span = Spans.Span()
   yes_cells: Lists.List(Was) = Lists.List(memory = [])
   yes_held: [Held] = []
+  left: u32 = 0                // What [Walker.left] was in front of the side that is being walked,
+  yes_left: bool = false       // and whether the first side left any.
 }
 
 // What one side of the branch in front came to with a branch behind it walked in it.
@@ -218,6 +224,12 @@ export struct Walker {
   /// The code of each function by its row, as it is by now. That of one that is not done yet may change.
   bodies: [Pir.Body]
   order: Order
+  /// By the row of a function whether a call of it is worked out where its arguments are known, by [runner], the only
+  /// one in its view. Without these all calls stay that do not go in.
+  fits: [bool]
+  runner: &[KnownCalls.Runner]
+  /// What was read of other functions, in the order in which the walk came to it, for [KeptWalks.Trail].
+  read: Lists.List(u32)
   held: Lists.List(Held)
   ids: u32
   still: u32
@@ -248,6 +260,8 @@ export struct Walker {
   is_deep: bool
   /// Whether the walk is in a side of a branch that seldom runs ([Scouting.Scout.seldom]).
   aside: bool
+  /// How many calls and stops have stayed steps of their own, to tell whether a side of a branch still has one.
+  left: u32
 }
 
 // ---- The function
@@ -277,6 +291,7 @@ export positional fn walk(w: &Walker, m: &[Pir.Module], f: Pir.Function, body: P
   w.hands = false
   w.fails = false
   w.aside = false
+  w.left = 0
   w.open = 0
   w.is_node = f.effect == .node
   let frames: &[Frame] = p.room.zeros(1)
@@ -389,6 +404,10 @@ positional fn steps(w: &Walker, t: &Todo, one: Pending) {
       break
     }
     let next = Pir.after(of = &g.body, at = at)
+    if step.op == .call and is_worked_out(&w, &g, step) {
+      at = next
+      continue
+    }
     if step.op == .branch or step.op == .loop or (step.op == .call and goes_in(&w, &g, step)) {
       w.p.room.push(&t.next, Pending(what = .region, of = one.of, at = next, end = one.end))
       if step.op == .branch {
@@ -429,7 +448,7 @@ positional fn through(w: &Walker, t: &Todo, of: &[Frame], r: u32) {
 positional fn plain(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
   let p = &w.p
   let result = step.results.at
-  let type = (g.body.values[result] else Pir.Value()).type
+  let type = g.body.type_of(result)
   let op = step.op
   if op == .constant {
     set(&g, result, p.constant(type, step.extra.view(g.body.numbers) else []))
@@ -461,13 +480,19 @@ positional fn plain(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
       forgets(&w)
     }
     reveal { item(&w, &g, step, reads, false) }
+    fault {
+      item(&w, &g, step, reads, false)
+      p.bars()
+      w.left = sat(w.left + 1)
+    }
     call, call_pointer, split {
       if op == .call { shows(&w, step, reads) }
       item(&w, &g, step, reads, false)
       if op == .call { called(&w, step, reads) } else { forgets(&w) }
       p.bars()
+      w.left = sat(w.left + 1)
     }
-    discard, fault {
+    discard {
       item(&w, &g, step, reads, false)
       p.bars()
     }
@@ -549,14 +574,13 @@ positional fn tabled(w: &Walker, symbol: u32, at: i64, type: Pir.Type) -> u32? {
   let m = &p.module[0] else { return none }
   if row == 0 or type.lanes != 1 or type.kind == .ptr or type.kind.is_float() { return none }
   let table = m.tables.get(i64(row) - 1) else { return none }
+  if OwnCode.is_unwritten(table, m.data.used()) { return none }
   let bytes = type.kind.bytes()
   if at < 0 or bytes == 0 or bytes > 16 or at + bytes > i64(table.count) * table.type.kind.bytes() { return none }
-  var bits: u128 = 0
-  for k in 0..bytes {
-    let byte = m.data.get(i64(table.at) + at + k) else { return none }
-    bits = bits | (u128(byte) << (8 * k))
-  }
-  return p.constant(type, [bits])
+  let data = m.data.used()
+  let from = u64(table.at) + u64(at)
+  if from + bytes > length(data) { return none }
+  return p.constant(type, [Views.read_number(data, from, bytes, 0u128)])
 }
 
 // Puts [step] at the end of the region that the walk is in. It is gone if [gives_only] and nobody reads what it gives.
@@ -571,21 +595,13 @@ positional fn item(w: &Walker, g: &Frame, step: Pir.Step, reads: [u32], gives_on
   let gives: &[u32] = p.room.zeros(count)
   for k in 0..length(gives) {
     let v = wrap(u32(step.results.at + k))
-    let n = p.given((g.body.values[v] else Pir.Value()).type, p.here, made)
+    let n = p.given(g.body.type_of(v), p.here, made)
     gives[k] = n
     set(&g, v, n)
   }
   if let one = &p.items.used()[made] { one.gives = p.room.put_all(&p.kids, gives) }
   if not gives_only { p.acts() }
-  if step.op == .call { claims_of(&w, step, gives) }
   wrap(w.still += 1)
-}
-
-// What the types of a called function say of its results holds of what the call gives. It says no more yet.
-positional fn claims_of(w: &Walker, step: Pir.Step, gives: [u32]) {
-  let _ = w
-  let _ = step
-  let _ = gives
 }
 
 // ---- Memory
@@ -645,21 +661,14 @@ positional fn forgets(w: &Walker) {
 positional fn reads_again(w: &Walker, way: Scouting.Write) {
   for k in 0..w.carried.count {
     let kept = w.carried.get(k) else { break }
-    if not reaches(&w, way, kept.base, kept.at, Scouting.bytes_of(kept.type)) { continue }
+    if not reaches(&w, way, kept.base, kept.at, Pir.bytes_of(kept.type)) { continue }
     set_cell(&w, kept.cell, loads(&w, Pir.Step(op = .load), kept.type, kept.base, kept.at, w.p.here))
   }
 }
 
 // Forgets what the write [way] can have changed.
 positional fn drops(w: &Walker, way: Scouting.Write) {
-  var kept: u32 = 0
-  for k in 0..w.held.count {
-    let one = w.held.get(k) else { break }
-    if reaches(&w, way, one.base, one.at, Scouting.bytes_of(one.type)) { continue }
-    if kept != k { let _ = w.held.set(index = kept, item = one) }
-    kept = (kept + 1)
-  }
-  w.held.truncate(kept)
+  let _ = w.held.remove_where((one) { reaches(&w, way, one.base, one.at, Pir.bytes_of(one.type)) })
 }
 
 positional fn hold(w: &Walker, base: u32, at: i64, type: Pir.Type, value: u32, item: u32) {
@@ -708,12 +717,11 @@ positional fn load(w: &Walker, g: &Frame, step: Pir.Step, type: Pir.Type, addres
   for k in 0..w.held.count {
     let one = &w.held.used()[k] else { break }
     if one.base == place.base and one.at == by and one.type == type { return p.stand(one.value) }
-    if one.item != nowhere
-        and meets(&w, one.base, one.at, Scouting.bytes_of(one.type), place.base, by, Scouting.bytes_of(type)) {
+    if one.item != nowhere and meets(&w, one.base, one.at, Pir.bytes_of(one.type), place.base, by, Pir.bytes_of(type)) {
       one.item = nowhere
     }
   }
-  let value = loads(&w, step, type, place.base, by, in_front(&w, place.base, by, Scouting.bytes_of(type)))
+  let value = loads(&w, step, type, place.base, by, in_front(&w, place.base, by, Pir.bytes_of(type)))
   hold(&w, place.base, by, type, value, nowhere)
   return value
 }
@@ -745,13 +753,13 @@ positional fn store(w: &Walker, g: &Frame, step: Pir.Step, value: u32, address: 
   let place = Folds.place(&p, address)
   let by: i64 = wrap(place.at + step.number)
   let type = p.type(plain)
-  let bytes = Scouting.bytes_of(type)
+  let bytes = Pir.bytes_of(type)
   for k in 0..w.held.count {
     let one = w.held.get(k) else { break }
     if one.base != place.base or one.at != by { continue }
     // What lies there already is not written again, and what nobody read was written for nothing.
     if one.type == type and p.stand(one.value) == plain { return }
-    if one.item != nowhere and one.still == w.still and Scouting.bytes_of(one.type) == bytes {
+    if one.item != nowhere and one.still == w.still and Pir.bytes_of(one.type) == bytes {
       if let before = &p.items.used()[one.item] { if before.region == p.here { before.is_gone = true } }
     }
   }
@@ -946,6 +954,7 @@ positional fn asked(w: &Walker, t: &Todo, of: &[Frame], step: Pir.Step, asks: u3
   fork.one = p.opens(false)
   p.learns(asks, true)
   fork.was_aside = w.aside
+  fork.left = w.left
   p.room.push(&t.forks, fork)
   p.room.push(&t.next, Pending(what = .yes, of = of, step = step))
   way_of(&w, &t, of, step.region)
@@ -991,6 +1000,8 @@ positional fn first_walked(w: &Walker, t: &Todo, one: Pending) {
 
   fork.made = p.opens(false)
   p.learns(fork.asks, false)
+  fork.yes_left = w.left != fork.left
+  fork.left = w.left
   p.room.push(&t.forks, fork)
   p.room.push(&t.next, Pending(what = .no, of = one.of, step = one.step))
   way_of(&w, &t, one.of, one.step.other)
@@ -1042,7 +1053,18 @@ positional fn both_walked(w: &Walker, t: &Todo, ends: Pending) {
   }
   let no_held = w.p.room.copy(w.held.used())
   common(&w, fork.yes_held)
-  let made = meet(&w, step, asks, one, two, from.used(), to.used(), start, nowhere)
+  // A side stays marked that this body shows as seldom, or that one did whose calls have gone in here since: growth
+  // that was one call in its own function is that function's body where it went in, and is run as seldom. A side that
+  // has no call left has nothing that costs the other one registers, and loses the mark.
+  let was_seldom = Pir.seldom_of(step)
+  let seldom: [bool] = if let g = &ends.of[0] then g.scout.seldom else []
+  var marked = step
+  marked.number = if fork.yes_left and ((seldom[step.region] else false) or was_seldom == .region)
+      then i64(u8(Pir.Seldom.region))
+      else if w.left != fork.left and ((seldom[step.other] else false) or was_seldom == .other)
+      then i64(u8(Pir.Seldom.other))
+      else 0
+  let made = meet(&w, marked, asks, one, two, from.used(), to.used(), start, nowhere)
   settles(&w, one, fork.yes_held, no_held)
   w.gave = parts(&w, step, made, cells.used())
 }
@@ -1500,7 +1522,10 @@ positional fn meet(
       and sides.count == 0
   let row = stack(Pools.Item)
   row = Pools.Item(step = step)
-  if is_turned { row.step.answers = .learnt }
+  if is_turned {
+    row.step.answers = .learnt
+    row.step.number = if step.number == 1 then 2 else if step.number == 2 then 1 else 0
+  }
   row.side = if is_turned then two else one
   row.other = if is_turned then one else two
   row.gives_only = not p.region(one).acts and not p.region(two).acts
@@ -1547,7 +1572,7 @@ positional fn longer(p: &Pools.Pool, had: Spans.Span, more: [u32]) -> Spans.Span
 
 /// How a loop counts, up or down by [by]. With [inclusive] it tests the current number against [end], otherwise the
 /// next. With [is_exact] it goes on until it meets that number.
-export struct Count {
+struct Count {
   by: i128 in 1..=1 << 62 = 1
   end: u32 = nowhere
   is_up: bool = true
@@ -1563,7 +1588,7 @@ positional fn core(g: &Frame, v: u32) -> u32 {
     let step = g.body.steps[value.step] else { return at }
     if step.op != .prove and step.op != .convert { return at }
     let from = Pir.reads(of = &g.body, step = step)[0] else { return at }
-    let had = (g.body.values[from] else Pir.Value()).type
+    let had = g.body.type_of(from)
     if had.kind == .ptr or not had.kind.is_integer() or had.lanes != 1 { return at }
     at = from
   }
@@ -1871,14 +1896,7 @@ positional fn looped(w: &Walker, t: &Todo, entry: Pending) {
   // may be one way of that branch alone.
   if own_cells != nowhere {
     let past = sat(own_cells + sat(w.carried.count - around))
-    var left: u32 = 0
-    for k in 0..w.was.count {
-      let one = w.was.get(k) else { break }
-      if one.cell >= own_cells and one.cell < past { continue }
-      if left != k { let _ = w.was.set(index = left, item = one) }
-      left = (left + 1)
-    }
-    w.was.truncate(left)
+    let _ = w.was.remove_where((one) { one.cell >= own_cells and one.cell < past })
   }
   w.carried.truncate(around)
   does_again(&w, own)
@@ -2201,7 +2219,7 @@ positional fn hands_on_some(w: &Walker, g: &Frame, r: u32, param: u32, next: u32
     v = gives[v - made.results.at] else { return false }
   }
   if v == param { return true }
-  let type = (g.body.values[v] else Pir.Value()).type
+  let type = g.body.type_of(v)
   if type.lanes != 1 or not type.kind.is_integer() or type.kind.is_signed() { return false }
   for term in terms.used() {
     let made = maker(&g, term)
@@ -2259,8 +2277,8 @@ positional fn carries(w: &Walker, g: &Frame, r: u32, region: Pir.Region, ways: W
     let base = outside(&g, from.base, r)
     if not from.is_fixed or base == nowhere { continue }
     let value = if op == .load then step.results.at else (reads[0] else nowhere)
-    let type = (g.body.values[value] else Pir.Value()).type
-    let bytes = Scouting.bytes_of(type)
+    let type = g.body.type_of(value)
+    let bytes = Pir.bytes_of(type)
     let place = Folds.place(&p, base)
     let by: i64 = wrap(place.at + from.at + step.number)
     if bytes == 0 or any(for had in to.used() { had.base == place.base and had.at == by }) { continue }
@@ -2332,7 +2350,7 @@ positional fn limits(w: &Walker, g: &Frame, r: u32, n: u32, start: u32, by: Coun
         else Folds.two(&p, test, .proved, bool_type, end, start)
     if not p.is_truth(is_before, true) { return }
   }
-  let ends = if end != nowhere then p.node(end).range else Pools.full((g.body.values[by.end] else Pir.Value()).type)
+  let ends = if end != nowhere then p.node(end).range else Pools.full(g.body.type_of(by.end))
   if not ends.is_known { return }
   if by.is_up {
     let last = if by.inclusive then ends.high else sat(ends.high - 1)
@@ -2438,7 +2456,7 @@ positional fn waits(w: &Walker, g: &Frame, r: u32, region: Pir.Region) -> bool {
       continue
     }
     let maker = g.body.steps[value.step] else { return true }
-    for n in Pir.reads(of = &g.body, step = maker) { w.p.room.push(&open, n) }
+    w.p.room.push_all(&open, Pir.reads(of = &g.body, step = maker))
     if maker.op != .branch { continue }
     for side in 0..2 {
       let inner = g.body.regions[if side == 0 then maker.region else maker.other] else { continue }
@@ -2460,6 +2478,78 @@ positional fn is_changed(g: &Frame, region: Pir.Region, nth: u32, v: u32, nexts:
 }
 
 // ---- Calls
+
+// Whether all that [step] hands over is known and a run says what the function gives for it ([KnownCalls.gives]). Its
+// results are that then, and nothing is left of the call.
+positional fn is_worked_out(w: &Walker, g: &Frame, step: Pir.Step) -> bool {
+  let p = &w.p
+  let row: u32 = (w.callees[step.symbol] else Scouting.Callee()).row - 1 else { return false }
+  // One that gives nothing does nothing either, if it fits, but to end the program where it does not hold.
+  if not (w.fits[row] else false) or step.extra.count != 0 or step.results.count == 0 { return false }
+  let runner = &w.runner[0] else { return false }
+  let m = &p.module[0] else { return false }
+  let takes = stack(Lists.List(u128))
+  for v in Pir.reads(of = &g.body, step = step) {
+    let n = node_of(&g, v)
+    if n == nowhere { return false }
+    if not known_bits(&w, p.known(n), &takes) { return false }
+  }
+  if p.room.short { return false }
+  p.room.push(&w.read, Scouting.read_number(row, true))
+  let gives = KnownCalls.gives(&runner, &m, row, takes.used()) else { return false }
+  let results: &[u32] = p.room.zeros(step.results.count)
+  var at: u64 = 0
+  for k in 0..length(results) {
+    let type = g.body.type_of(wrap(u64(step.results.at) + k))
+    let lanes = gives[at..at + max(type.lanes, 1)] else { return false }
+    results[k] = if type.kind == .ptr then place_known(&w, lanes[0] else 0) else p.constant(type, lanes)
+    if results[k] == nowhere { return false }
+    at = at + length(lanes)
+  }
+  for k in 0..length(results) { set(&g, wrap(u32(step.results.at + k)), results[k]) }
+  return not p.room.short
+}
+
+// Puts the bits of each lane of [n] behind [to], if they are known: those of an address as [KnownCalls.bits_of] has it.
+positional fn known_bits(w: &Walker, n: u32, to: &Lists.List(u128)) -> bool {
+  let p = &w.p
+  let own = p.bare(n)
+  let is_place = p.type(own).kind == .ptr
+  if p.is_constant(own) {
+    // A number that became an address can be one where a run has something else.
+    if is_place and (p.lanes(own)[0] else 1) != 0 { return false }
+    p.room.push_all(&to, p.lanes(own))
+    return true
+  }
+  if not is_place { return false }
+  let place = Folds.place(&p, own)
+  let base = p.node(place.base)
+  if base.op != .address or base.root != .table { return false }
+  let m = &p.module[0] else { return false }
+  let nth: u32 = (w.callees[base.symbol] else Scouting.Callee()).table - 1 else { return false }
+  let table = m.tables.get(nth) else { return false }
+  // [KnownCalls.finds] sees only the tables that a function names itself, and not one that it is handed.
+  if OwnCode.is_unwritten(table, m.data.used()) { return false }
+  if place.at < 0 or u64(place.at) > Pir.table_bytes(of = table) { return false }
+  let at: u32 = place.at else { return false }
+  p.room.push(&to, KnownCalls.bits_of(KnownCalls.Place(table = nth, at = at)))
+  return true
+}
+
+// The address that a run gave as [bits].
+positional fn place_known(w: &Walker, bits: u128) -> u32 {
+  let p = &w.p
+  let m = &p.module[0] else { return nowhere }
+  let place = KnownCalls.place_in(bits) else { return p.constant(Pir.single(kind = .ptr), [0]) }
+  let table = m.tables.get(place.table) else { return nowhere }
+  let like = stack(Pools.Node)
+  like = Pools.Node()
+  like.op = .address
+  like.type = Pir.single(kind = .ptr)
+  like.symbol = table.name
+  like.root = .table
+  return Folds.behind(&p, Folds.make(&p, &like, []), place.at)
+}
 
 // Whether the function that [step] calls goes in here.
 positional fn goes_in(w: &Walker, g: &Frame, step: Pir.Step) -> bool {
@@ -2492,7 +2582,7 @@ positional fn goes_in(w: &Walker, g: &Frame, step: Pir.Step) -> bool {
 }
 
 /// How many steps of a called function are left where its arguments are what they are, and how many are gone.
-export struct Rest { left: u32 = 0 gone: u32 = 0 }
+struct Rest { left: u32 = 0 gone: u32 = 0 }
 
 positional fn rest_of(w: &Walker, g: &Frame, step: Pir.Step, one: Scouting.Callee) -> Rest {
   if length(one.shares) == 0 { return Rest(left = one.size) }
@@ -2529,6 +2619,7 @@ positional fn inline_(w: &Walker, t: &Todo, of: &[Frame], step: Pir.Step) {
     w.fails = true
     return
   }
+  p.room.push(&w.read, Scouting.read_number(sat(one.row - 1), false))
   enters(&w, &h, body, f.effect == .node)
   w.size = sat(w.size + rest_of(&w, &g, step, one).left)
   w.taken = sat(w.taken + one.buffers)

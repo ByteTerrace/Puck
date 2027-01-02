@@ -1,0 +1,397 @@
+/// The movements of flat screens: `.bck` for the places of panes, `.bpk` for the inks of materials, `.btk` for how
+/// pictures lie on them, `.brk` for the colours that their steps mix, `.btp` for which pictures they have, `.bva` for
+/// which panes are shown, `.bxk` for the inks of corners. From `J2DAnimation.cpp`, `J2DAnmLoader.cpp` and
+/// `J2DMaterial.cpp` of the original. The few kinds that the game has no file of aren't read.
+module Stirs
+import Gekkos
+import Layouts
+
+// ---- Curves
+
+positional fn value(b: [u8], list: u64, n: u32, is_short: bool) -> Gekkos.Single {
+  return if is_short then Gekkos.whole(Layouts.signed_at(b, sat(list + u64(n) * 2)))
+      else Layouts.single_at(b, sat(list + u64(n) * 4))
+}
+positional fn key(b: [u8], list: u64, is_short: bool, at: u32, n: u32) -> Gekkos.Single {
+  return value(b, list, wrap(at + n), is_short)
+}
+// `JMAHermiteInterpolation`, between two keys: times [p2] and [p5], values [p3] and [p6], slopes [p4] and [p7].
+positional fn bent(
+  p1: Gekkos.Single,
+  p2: Gekkos.Single,
+  p3: Gekkos.Single,
+  p4: Gekkos.Single,
+  p5: Gekkos.Single,
+  p6: Gekkos.Single,
+  p7: Gekkos.Single,
+) -> Gekkos.Single {
+  let a = p1.minus(p2)
+  let t = a.over(p5.minus(p2))
+  let square = t.times(t)
+  let less = square.minus(t)
+  let f = Gekkos.fused_less(t.plus(t), less, square)
+  let g = Gekkos.fused(p7, less, Gekkos.fused(p4, less, p4))
+  return Gekkos.less_fused(Gekkos.fused(f, p3.minus(p6), p3), a, Gekkos.fused_less(t, p4, g))
+}
+// `J2DHermiteInterpolation` for values of two bytes, which takes its sums in another order.
+positional fn bent_short(
+  p1: Gekkos.Single,
+  p2: Gekkos.Single,
+  p3: Gekkos.Single,
+  p4: Gekkos.Single,
+  p5: Gekkos.Single,
+  p6: Gekkos.Single,
+  p7: Gekkos.Single,
+) -> Gekkos.Single {
+  let long = p5.minus(p2)
+  let t = p1.minus(p2).over(long)
+  let square = t.times(t)
+  let c = Gekkos.less_fused(p6.minus(p3), long, p4)
+  let d = square.times(Gekkos.fused(p7, long, p3).minus(p6).minus(c))
+  return Gekkos.fused(c, square, Gekkos.fused(Gekkos.fused(long, p4, d), t, p3)).minus(d)
+}
+// The value at [now] of the track whose three numbers stand at [track]: how many keys, where the first is in the list [list], and
+// of which kind.
+positional fn along(
+  b: [u8],
+  track: u64,
+  list: u64,
+  is_short: bool,
+  usual: Gekkos.Single,
+  now: Gekkos.Single,
+) -> Gekkos.Single {
+  let count = Layouts.half_at(b, track)
+  let first = Layouts.half_at(b, sat(track + 2))
+  if count == 0 { return usual }
+  if count == 1 { return value(b, list, first, is_short) }
+  if now.less(value(b, list, first, is_short)) { return value(b, list, first + 1, is_short) }
+  let size: u32 = if Layouts.half_at(b, sat(track + 4)) == 0 then 3 else 4
+  let last = first + (count - 1) * size
+  if value(b, list, last, is_short).at_most(now) { return value(b, list, last + 1, is_short) }
+  var left = count
+  var at = first
+  for _ in 0..17 {
+    if left <= 1 { break }
+    let part = left / 2
+    let middle = wrap(at + part * size)
+    if now.at_least(value(b, list, middle, is_short)) {
+      at = middle
+      left = sat(left - part)
+    } else {
+      left = part
+    }
+  }
+  let own = if size == 3 then 2 else 3
+  return if is_short
+      then bent_short(
+        now,
+        key(b, list, is_short, at, 0),
+        key(b, list, is_short, at, 1),
+        key(b, list, is_short, at, own),
+        key(b, list, is_short, at, size),
+        key(b, list, is_short, at, size + 1),
+        key(b, list, is_short, at, size + 2),
+      )
+      else bent(
+        now,
+        key(b, list, is_short, at, 0),
+        key(b, list, is_short, at, 1),
+        key(b, list, is_short, at, own),
+        key(b, list, is_short, at, size),
+        key(b, list, is_short, at, size + 1),
+        key(b, list, is_short, at, size + 2),
+      )
+}
+// The same for an angle: 65,536 of them are a turn.
+positional fn angle_along(b: [u8], track: u64, list: u64, bits: u32, now: Gekkos.Single) -> Gekkos.Single {
+  let n = along(b, track, list, true, Gekkos.zero, now).cut()
+  return degrees.times(Gekkos.whole(i32(wrap(u32(n) << (bits & 31)) & 0xFFFF))).over(most_angle)
+}
+const degrees: Gekkos.Single = Gekkos.of("360")
+const most_angle: Gekkos.Single = Gekkos.of("65535")
+// A colour of four tracks in a row, whose values stand in four lists named one behind the other at [lists] of the block.
+positional fn ink_along(b: [u8], block: u32, track: u64, lists: u32 in 0..=256, now: Gekkos.Single) -> u32 {
+  var ink: u32 = 0
+  for i in 0..4u32 {
+    let n = along(b, sat(track + i * 6), Layouts.list_at(b, block, lists + i * 4), true, Gekkos.zero, now).cut()
+    let is_one = Layouts.half_at(b, sat(track + i * 6)) == 1
+    ink = (ink << 8) | (if is_one then wrap(u32(n)) & 255 else u32(clamp(n, 0, 255)))
+  }
+  return ink
+}
+// Which of the values of a row without curves counts: the row has how many it has, and where the first stands.
+positional fn step_of(b: [u8], row: u64, now: Gekkos.Single) -> u32 {
+  let count = Layouts.half_at(b, row)
+  let first = Layouts.half_at(b, sat(row + 2))
+  if now.less(Gekkos.zero) { return first }
+  return first + (if now.at_least(Gekkos.whole(i32(count))) then sat(count - 1) else u32(clamp(now.cut(), 0, 65535)))
+}
+
+// ---- What moves what
+
+positional fn kind_of(word: u32) -> Layouts.MoveKind {
+  return match word {
+    0x414E4B31 { .places }
+    0x50414B31 { .inks }
+    0x54544B31 { .turns }
+    0x54524B31 { .registers }
+    0x54505431 { .pictures }
+    0x56414631 { .shows }
+    0x56434B31 { .corners }
+    else { .none_known }
+  }
+}
+/// Puts the movement whose file stands at [at] of the folder on the screen, or on the pane [pane] and what hangs in it.
+/// Gives its number.
+export positional fn put_on(
+  l: &Layouts.Layout,
+  b: [u8],
+  at: u32,
+  pane: u32 in 0..Layouts.panes_most,
+) -> u32 in 0..Layouts.moves_most? {
+  let n = l.move_count
+  if n >= Layouts.moves_most {
+    l.faults = l.faults | .no_room
+    return none
+  }
+  let block = u32(min(u64(at) + 32, 0xFFFFFFFF)) else 0
+  let kind = if Layouts.word_at(b, at) == 0x4A334431 then kind_of(Layouts.word_at(b, block)) else .none_known
+  if kind == .none_known {
+    l.faults = l.faults | .odd_move
+    return none
+  }
+  l.move_count = n + 1
+  l.moves[n].kind = kind
+  l.moves[n].at = block
+  l.moves[n].now = Gekkos.zero
+  l.moves[n].last = Layouts.signed_at(b, u64(block) + (if kind == .inks then 12 else 10))
+  let names = l.looks_at
+  if kind == .places {
+    l.panes[pane].move = n
+    return n
+  }
+  if kind == .shows {
+    for i in 0..l.count { l.panes[i].move_seen = n }
+    return n
+  }
+  if kind == .corners {
+    for i in 1..l.count { take_corners(&l.panes[i], b, block, n) }
+    return n
+  }
+  let known = Layouts.list_at(b, names, 0x14)
+  let look_count = l.look_count
+  if kind == .registers {
+    for part in 0..2u32 {
+      let rows = Layouts.list_at(b, block, 0x20 + part * 4)
+      for i in 0..Layouts.half_at(b, u64(block) + 12 + part * 2) {
+        let k = look_named(
+          b,
+          known,
+          Layouts.name_in(b, Layouts.list_at(b, block, 0x30 + part * 4), i),
+          look_count,
+        ) else { continue }
+        // The first row that names a material clears what it had from another movement.
+        if l.looks[k].register_move != n { clear_registers(&l.looks[k], n) }
+        let slot = Layouts.byte_at(b, sat(rows + u64(i) * 28 + 24)) & 3
+        if part == 0 { l.looks[k].register_rows[slot] = u16(i) } else { l.looks[k].steady_rows[slot] = u16(i) }
+      }
+    }
+    return n
+  }
+  let count = Layouts.half_at(b, u64(block) + (if kind == .inks then 14 else 12)) / (if kind == .turns then 3 else 1)
+  let table = Layouts.list_at(b, block, if kind == .inks then 0x20 else 0x1C)
+  for i in 0..count {
+    let k = look_named(b, known, Layouts.name_in(b, table, i), look_count) else { continue }
+    let to = &l.looks[k]
+    if kind == .inks {
+      if to.ink_move == n { continue }
+      to.ink_move = n
+      to.ink_row = i
+    } else if kind == .turns {
+      if to.turn_move != n {
+        to.turn_move = n
+        for j in 0..8 { to.turn_rows[j] = 0xFFFF }
+      }
+      to.turn_rows[Layouts.byte_at(b, sat(Layouts.list_at(b, block, 0x20) + i)) & 7] = u16(i)
+    } else {
+      if to.picture_move != n {
+        to.picture_move = n
+        for j in 0..8 { to.picture_rows[j] = 0xFFFF }
+      }
+      to.picture_rows[Layouts.byte_at(b, sat(Layouts.list_at(b, block, 0x10) + u64(i) * 8 + 4)) & 7] = u16(i)
+    }
+  }
+  return n
+}
+positional fn clear_registers(l: &Layouts.Look, n: u32 in 0..Layouts.moves_most) {
+  l.register_move = n
+  for j in 0..4 {
+    l.register_rows[j] = 0xFFFF
+    l.steady_rows[j] = 0xFFFF
+  }
+}
+positional fn look_named(
+  b: [u8],
+  table: u64,
+  name: [u8],
+  count: u32 in 0..=Layouts.looks_most,
+) -> u32 in 0..Layouts.looks_most? {
+  for i in 0..count { if Layouts.name_in(b, table, i) == name { return i } }
+  return none
+}
+// Which row of a movement of corners has the corner [slot] in it.
+positional fn row_with(b: [u8], block: u32, slot: u32) -> u32? {
+  for j in 0..Layouts.half_at(b, u64(block) + 12) {
+    let own = sat(Layouts.list_at(b, block, 0x20) + u64(j) * 8)
+    let first = Layouts.word_at(b, sat(own + 4))
+    for k in 0..Layouts.half_at(b, own) {
+      if Layouts.half_at(b, sat(Layouts.list_at(b, block, 0x28) + (u64(first) + k) * 2)) == slot { return j }
+    }
+  }
+  return none
+}
+positional fn take_corners(p: &Layouts.Pane, b: [u8], block: u32, n: u32 in 0..Layouts.moves_most) {
+  if p.kind != .picture and p.kind != .window { return }
+  var all: u32 in 0..=15 = 0
+  for i in 0..4u32 {
+    if p.slots[i] != 0xFFFF and row_with(b, block, p.slots[i]) != none { all = (all | (1 << i)) & 15 }
+  }
+  p.slots_moved = all
+  p.move_inks = if all == 0 then none else n
+}
+
+// ---- Movement
+
+/// Sets all things as their movements have them now: `J2DScreen::animation`.
+export positional fn stir(l: &Layouts.Layout, b: [u8], s: Layouts.Shelf) {
+  stir_panes(&l, b, 0, true)
+  for i in 0..l.look_count { stir_look(&l.looks[i], l.moves, b, s, l.pictures_at) }
+}
+/// Only the places of the pane [n] and of all that hangs in it: `animationTransform`.
+export positional fn stir_places(l: &Layouts.Layout, b: [u8], n: u32 in 0..Layouts.panes_most) {
+  stir_panes(&l, b, n, false)
+}
+
+positional fn stir_panes(l: &Layouts.Layout, b: [u8], from: u32 in 0..Layouts.panes_most, all: bool) {
+  let over = stack([u32; Layouts.depth_most + 1])
+  let first_depth = l.panes[from].depth
+  var is_past = false
+  for nth in 0..l.standing {
+    let i = l.order[nth]
+    if i == from { is_past = true }
+    if not is_past { continue }
+    let depth = if i == 0 then 0 else l.panes[i].depth + 1
+    if i != from and i != 0 and l.panes[i].depth < first_depth { break }
+    if i != from and from != 0 and l.panes[i].depth == first_depth { break }
+    var move = if i == from then Layouts.moves_most else over[min(sat(depth - 1), Layouts.depth_most)]
+    if let m = l.panes[i].move { move = m }
+    over[min(depth, Layouts.depth_most)] = move
+    let p = &l.panes[i]
+    if all and i != 0 {
+      if let m = p.move_seen {
+        let block = l.moves[m].at
+        if p.seen != 0xFFFF and p.kind != .pane {
+          let at = step_of(b, sat(Layouts.list_at(b, block, 0x10) + u64(p.seen) * 4), l.moves[m].now)
+          p.is_shown = Layouts.byte_at(b, sat(Layouts.list_at(b, block, 0x14) + at)) != 0
+        }
+      }
+      if let m = p.move_inks {
+        let block = l.moves[m].at
+        for k in 0..4u32 {
+          if (p.slots_moved >> k) & 1 == 0 { continue }
+          let row = row_with(b, block, p.slots[k]) else { continue }
+          p.inks[k] = ink_along(b, block, sat(Layouts.list_at(b, block, 0x18) + u64(row) * 24), 0x30, l.moves[m].now)
+        }
+      }
+    }
+    if p.joint == 0xFFFF or move >= Layouts.moves_most { continue }
+    let block = l.moves[min(move, Layouts.moves_most - 1)].at
+    let now = l.moves[min(move, Layouts.moves_most - 1)].now
+    let track = sat(Layouts.list_at(b, block, 0x14) + u64(p.joint) * 54)
+    let bits = Layouts.byte_at(b, u64(block) + 9)
+    let sizes = Layouts.list_at(b, block, 0x18)
+    let angles = Layouts.list_at(b, block, 0x1C)
+    let places = Layouts.list_at(b, block, 0x20)
+    // The height of a model goes into the screen, so what is ahead there is down here.
+    p.size_x = along(b, track, sizes, false, Gekkos.one, now)
+    p.size_y = along(b, sat(track + 36), sizes, false, Gekkos.one, now)
+    p.turns[0] = angle_along(b, sat(track + 6), angles, bits, now)
+    p.turns[1] = angle_along(b, sat(track + 42), angles, bits, now)
+    p.turns[2] = angle_along(b, sat(track + 24), angles, bits, now)
+    p.x = along(b, sat(track + 12), places, false, Gekkos.zero, now)
+    p.y = along(b, sat(track + 48), places, false, Gekkos.zero, now)
+    Layouts.settle(&p)
+  }
+}
+positional fn stir_look(
+  l: &Layouts.Look,
+  moves: [Layouts.Move; Layouts.moves_most],
+  b: [u8],
+  s: Layouts.Shelf,
+  pictures: u32,
+) {
+  if let m = l.ink_move {
+    let block = moves[m].at
+    if l.ink_row != 0xFFFF {
+      l.inks[0] = ink_along(b, block, sat(Layouts.list_at(b, block, 0x18) + u64(l.ink_row) * 24), 0x24, moves[m].now)
+    }
+  }
+  if let m = l.turn_move {
+    let block = moves[m].at
+    let now = moves[m].now
+    for i in 0..8u32 {
+      if l.turn_rows[i] == 0xFFFF { continue }
+      let t = &l.turns[i]
+      let track = sat(Layouts.list_at(b, block, 0x14) + u64(l.turn_rows[i]) * 54)
+      let sizes = Layouts.list_at(b, block, 0x28)
+      let places = Layouts.list_at(b, block, 0x30)
+      t.is_there = true
+      t.size_x = along(b, track, sizes, false, Gekkos.one, now)
+      t.size_y = along(b, sat(track + 18), sizes, false, Gekkos.one, now)
+      t.degrees = angle_along(
+        b,
+        sat(track + 42),
+        Layouts.list_at(b, block, 0x2C),
+        Layouts.byte_at(b, u64(block) + 9),
+        now,
+      )
+      t.x = along(b, sat(track + 12), places, false, Gekkos.zero, now)
+      t.y = along(b, sat(track + 30), places, false, Gekkos.zero, now)
+      Layouts.settle_turn(&t)
+      l.places[i] = (l.places[i] & 0xFFFF) | ((i * 3 + 30) << 16)
+    }
+  }
+  if let m = l.picture_move {
+    let block = moves[m].at
+    for i in 0..8u32 {
+      if l.picture_rows[i] == 0xFFFF or l.pictures[i] == none { continue }
+      let at = step_of(b, sat(Layouts.list_at(b, block, 0x10) + u64(l.picture_rows[i]) * 8), moves[m].now)
+      let number = Layouts.half_at(b, sat(Layouts.list_at(b, block, 0x14) + u64(at) * 2))
+      l.numbers[i] = u16(number)
+      if let k = Layouts.picture_named(b, s, pictures, number) { l.pictures[i] = k }
+    }
+  }
+  if let m = l.register_move {
+    let block = moves[m].at
+    let now = moves[m].now
+    for i in 0..4 {
+      if l.register_rows[i] != 0xFFFF {
+        let track = sat(Layouts.list_at(b, block, 0x20) + u64(l.register_rows[i]) * 28)
+        for k in 0..4u32 {
+          let n = along(b, sat(track + k * 6), Layouts.list_at(b, block, 0x38 + k * 4), true, Gekkos.zero, now).cut()
+          let is_one = Layouts.half_at(b, sat(track + k * 6)) == 1
+          l.registers[i][k] = i16(if is_one then clamp(n, -32768, 32767) else clamp(n, -1024, 1023))
+        }
+      }
+      if l.steady_rows[i] != 0xFFFF {
+        l.steadies[i] = ink_along(
+          b,
+          block,
+          sat(Layouts.list_at(b, block, 0x24) + u64(l.steady_rows[i]) * 28),
+          0x48,
+          now,
+        )
+      }
+    }
+  }
+}

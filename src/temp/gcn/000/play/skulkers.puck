@@ -1,0 +1,142 @@
+/// The Skitter Leaf: it lies still like a leaf until a captain comes near, runs about, and lies down again at its home.
+/// How it goes from one thing that it does to the next. From `Sokkuri.cpp` and its states of the original.
+module Skulkers
+import Bearings
+import Casts
+import Foes
+import Gekkos
+import Points
+import Settings
+
+/// What it is doing. The numbers are those of the original.
+export const dies: u32 = 0
+export const is_crushed: u32 = 1
+export const hides: u32 = 2
+export const rises: u32 = 3
+export const lies_down: u32 = 4
+export const waits: u32 = 5
+export const runs: u32 = 6
+export const swims: u32 = 7
+export const shakes: u32 = 8
+// How it moves then, in the same order.
+const moves: [i32; 9] = [4, 5, 1, 1, 3, 2, 0, 6, 7]
+
+/// What its file has besides.
+export const most_run: u32 = 0
+export const least_run: u32 = 1
+export const most_angle: u32 = 2
+export const least_angle: u32 = 3
+export const wait_chance: u32 = 4
+export const most_wait: u32 = 5
+export const least_wait: u32 = 6
+export const swim_speed: u32 = 7
+export const swim_turn: u32 = 8
+export const swim_turn_most: u32 = 9
+/// What it notes: for how long it has done this, how fast it runs, and where to.
+export const timer: u32 = 0
+export const speed: u32 = 1
+export const goal: u32 = 0
+
+const thousand: Gekkos.Single = Gekkos.of("1000")
+const degree: Gekkos.Single = Gekkos.one.over(Gekkos.of("180"))
+
+/// Whether it is in water.
+export positional fn is_wet(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return c.bodies[Casts.foe_body(f)].water != none
+}
+positional fn rest_speed(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.notes[f].n[speed] = if is_wet(c, f) then Foes.rest(c, f, swim_speed) else Foes.set(c, f, Settings.enemy_move_speed)
+}
+/// `setNextMoveInfo`.
+export positional fn choose(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  c.notes[f].n[timer] = Casts.chance(&c).times(Foes.rest(c, f, most_run).minus(Foes.rest(c, f, least_run)))
+  let least = Foes.rest(c, f, least_angle)
+  let angle = Casts.chance(&c).times(Foes.rest(
+    c,
+    f,
+    most_angle,
+  ).minus(least)).plus(least).times(degree).times(Bearings.half_turn)
+  let facing = c.bodies[b].w.facing
+  let way = if Casts.chance(&c).less(Gekkos.half) then angle.plus(facing) else angle.minus(facing)
+  let at = c.bodies[b].w.at
+  c.notes[f].p[goal] = Points.Point(
+    x = Gekkos.fused(thousand, Bearings.sine(way), at.x),
+    y = at.y,
+    z = Gekkos.fused(thousand, Bearings.cosine(way), at.z),
+  )
+}
+positional fn leave(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.foes[f].before = c.foes[f].state
+  match c.foes[f].state {
+    hides {
+      Foes.mark(&c, f, Casts.shows_health | Casts.is_moving)
+      Foes.clear(&c, f, Casts.no_stone)
+      c.foes[f].is_hidden = false
+      Foes.set_free(&c, f)
+    }
+    shakes { Foes.clear(&c, f, Casts.wont_stop) }
+    else { }
+  }
+}
+/// `init` of what it does.
+export positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  c.foes[f].state = to
+  if to != runs and to != swims { Foes.stand_still(&c, f) }
+  if to == is_crushed { c.foes[f].health = Gekkos.zero }
+  if to == dies or to == is_crushed {
+    Foes.die(&c, f)
+    if to == dies { Foes.clear(&c, f, Casts.may_sleep) }
+    c.foes[f].is_excited = false
+  } else {
+    c.notes[f].n[timer] = Gekkos.zero
+    c.foes[f].next = none
+    if to != runs and to != swims { rest_speed(&c, f) }
+  }
+  match to {
+    hides {
+      Foes.clear(&c, f, Casts.shows_health | Casts.is_moving)
+      Foes.mark(&c, f, Casts.no_stone)
+      c.foes[f].is_hidden = true
+      c.foes[f].is_calm = true
+      c.foes[f].is_excited = false
+      Foes.fix(&c, f)
+    }
+    rises {
+      c.foes[f].is_calm = false
+      c.foes[f].is_excited = true
+    }
+    lies_down { c.foes[f].is_excited = false }
+    waits {
+      c.notes[f].n[timer] = Casts.chance(&c).times(Foes.rest(c, f, most_wait).minus(Foes.rest(c, f, least_wait)))
+    }
+    runs, swims { choose(&c, f) }
+    shakes { Foes.clear(&c, f, Casts.wont_stop) }
+    else { }
+  }
+  Foes.start_motion(&c, f, moves[min(to, 8)])
+  if to == hides { Foes.halt(&c, f) }
+}
+/// `transit`.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  leave(&c, f)
+  begin(&c, f, to)
+}
+/// `pressCallBack` of a Pikmin.
+export positional fn press(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if Foes.has(c, f, Casts.is_stone) or c.foes[f].state <= is_crushed { return false }
+  change(&c, f, is_crushed)
+  return true
+}
+/// `wallCallback`: away from the wall.
+export positional fn turn_away(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, way: Points.Point) {
+  c.notes[f].p[goal] = Points.plus(
+    Points.times(Points.way_of(Points.Point(x = way.x, y = Gekkos.zero, z = way.z)), thousand),
+    c.bodies[Casts.foe_body(f)].w.at,
+  )
+}
+/// `doStartStoneState`.
+export positional fn stiffen(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Foes.mark(&c, f, Casts.shows_health)
+  c.foes[f].is_hidden = false
+}

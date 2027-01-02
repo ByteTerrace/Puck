@@ -173,7 +173,6 @@ export struct Railway {
   said: [Singles.Single; 2]                   // When the player was last told off for hitting one, of the Empire and of the rebels.
 }
 
-const distances_at: u32 = 0x800FC6F0
 const shades_at: u32 = 0x800FC704
 const shots_at: u32 = 0x800FC790
 const mountings_at: u32 = 0x800FC880
@@ -181,7 +180,7 @@ positional fn read_three(rom: [u8], at: u32, to: &[Singles.Single; 3]) {
   for i in 0..3u32 { to[i] = Cartridges.single_at(rom, wrap(at + i * 4)) }
 }
 /// Reads from the cartridge what is the same for all of a make.
-export positional fn read(rom: [u8], l: &Rosters.Library, q: &Railway) {
+export positional fn read(rom: [u8], q: &Railway) {
   q.said = [zero, zero]
   for i in 0..makes {
     let m = &q.mountings[i]
@@ -199,9 +198,6 @@ export positional fn read(rom: [u8], l: &Rosters.Library, q: &Railway) {
     read_three(rom, wrap(at + 84), &m.up)
     read_three(rom, wrap(at + 96), &m.kicks)
     q.shades[i] = Shadows.read_cast(rom, shades_at, i)
-    let n = Rosters.find(l, models[i])
-    if n >= Rosters.models_most { continue }
-    for k in 0..2u32 { l.models[n].far[k] = Cartridges.single_at(rom, wrap(Cartridges.table_at(distances_at) + k * 4)) }
   }
 }
 
@@ -209,6 +205,7 @@ export positional fn begin(s: &Stages.Stage, q: &Railway, c: &Minds.Council, slo
   let t = &q.all[slot]
   let i = u8(make) % 5
   let size = stack(Commons.set_down(&s, slot, models[i], true))
+  Stages.see_as(&s, slot, .train)
   let level = Heads.Head(yaw = zero, pitch = zero)
   t.make = make
   t.state = .runs
@@ -576,6 +573,27 @@ positional fn shoot(s: &Stages.Stage, t: &Car, m: Mounting, c: &Minds.Council, s
     look_for(&s, &c, slot, n180)
   }
   pull_heavy(&s, &t, m, &c, slot)
+}
+
+/// Has a train go over to another speed in [time] seconds, and with an engine all cars that run.
+export positional fn drive(
+  s: &Stages.Stage,
+  q: &Railway,
+  c: &Minds.Council,
+  slot: u32 in 0..most,
+  speed: Singles.Single,
+  is_part: bool,
+  time: Singles.Single,
+) {
+  let t = &q.all[slot]
+  if is_engine(t.make) and t.looks_in <= 0 {
+    for i in 0..t.car_count {
+      if not t.runs[i] { continue }
+      let of = Stages.slot_of(s, t.cars[i]) else { continue }
+      Moves.change_speed(&c, of, speed, is_part, time)
+    }
+  }
+  Moves.change_speed(&c, slot, speed, is_part, time)
 }
 
 // ---- Its cars

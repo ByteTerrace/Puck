@@ -9,6 +9,7 @@
 ///     d.close(group)
 module Decisions
 import Arenas
+import Integers
 import Lists
 import Random
 import SplitMix64
@@ -63,6 +64,39 @@ export positional fn below(d: &Decisions, n: u32 in 1..) -> u32 in 0..n {
   let less = Random.below(draw = one, n = n)
   let _ = d.taken.set(index = at, item = less)
   return less
+}
+
+/// Any number of 64 bits: two numbers as [word] gives them, of which the first is the high half.
+export positional fn long_word(d: &Decisions) -> u64 {
+  let high = d.word()
+  return Integers.u64_of(high = high, low = d.word())
+}
+
+/// One of [items], by one number as [below] takes it: the first one is the simplest choice. Returns `none` and takes no
+/// number where there are none.
+export positional fn one_of(d: &Decisions, items: [T]) -> T? where T in any {
+  if length(items) == 0 { return none }
+  let item = items[d.below(clamp(length(items)))] else { return none }
+  return item
+}
+
+// A long number is two numbers, and one of several takes one number, or none where there is nothing to take.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let d = stack(Decisions)
+  let given = stack([7u32, 9, 5, 4])
+  d.begin_again(room, given)
+  d.long_word() == (7 << 32) | 9
+  d.one_of(stack([10u32, 11, 12])) == 12
+  d.one_of(stack([u32; 1])[0..0]) == none
+  d.taken.count == 3
+  d.one_of(stack([20u32, 21, 22])) == 21
+  // Behind the end of the numbers stands 0, which takes the first.
+  d.one_of(stack([20u32, 21, 22])) == 20 and d.long_word() == 0
+  d.taken.count == 7 and not room.short
 }
 
 /// Whether something is so that is so [percent] times in a hundred, and seldom enough else.

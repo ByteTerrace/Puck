@@ -9,9 +9,9 @@ import Arenas
 import Grammar
 import Lists
 import NameTable
+import Readers
 import Supplies
 import Symbols
-import Texts
 import Views
 
 const nowhere: u32 = Grammar.nowhere
@@ -30,7 +30,7 @@ export struct Renamed {
 }
 
 /// What [line], which stands in the module [own], says once [all] have their new names.
-export positional fn turned(all: [Renamed], own: [u8], line: NameTable.Line) -> NameTable.Line {
+positional fn turned(all: [Renamed], own: [u8], line: NameTable.Line) -> NameTable.Line {
   if line.declared != 0 { return line }
   let home = if line.home == "" then own else line.home
   var made = line
@@ -56,18 +56,17 @@ export positional fn turned(all: [Renamed], own: [u8], line: NameTable.Line) -> 
 /// What [NameTable.write] wrote to [bytes] of the module [own], once [all] have their new names.
 export positional fn rewritten(bytes: [u8], own: [u8], all: [Renamed], room: &Supplies.Supply) -> [u8] {
   if length(bytes) == 0 { return bytes }
-  let from = stack(Texts.Cursor(rest = bytes))
+  let from = stack(Readers.Reader(rest = bytes))
   let made = stack(Lists.List(u8))
-  let count = min(NameTable.number(&from), length(bytes))
+  let count = min(from.leb(64), length(bytes))
   room.push_leb(&made, count)
   for _ in 0..count {
-    let home = NameTable.taken(&from, NameTable.number(&from))
-    let name = NameTable.taken(&from, NameTable.number(&from))
-    let member = NameTable.taken(&from, NameTable.number(&from))
+    let home = from.take(from.leb(64))
+    let name = from.take(from.leb(64))
+    let member = from.take(from.leb(64))
     let one = turned(all, own, NameTable.Line(home = home, name = name, member = member))
     for text in stack([one.home, one.name, one.member]) {
-      room.push_leb(&made, length(text))
-      room.push_all(&made, text)
+      room.push_counted(&made, text)
     }
   }
   room.push_all(&made, from.rest)

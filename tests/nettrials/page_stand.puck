@@ -1,5 +1,5 @@
 /// Serves the page of the trials: the files in `site` of the folder of the stand-ins.
-raw module PageStand
+module PageStand
 import Stands
 import Texts
 
@@ -11,7 +11,7 @@ export positional fn page(t: &Stands.Talk) {
   if name == "" { name = "index.html" }
   if name == "back" { name = "back.html" }
   let is_plain = all(for c in name { Texts.is_letter(c = c) or Texts.is_digit(c = c) or c == '.' or c == '_' })
-  if t.method != "GET" or name == "" or not is_plain or Texts.find(text = name, part = "..") != none { return }
+  if t.method != "GET" or name == "" or not is_plain or Texts.contains(text = name, part = "..") { return }
   let bytes = j.file(j.room.joined([s.folder, "/site/", name]), 1 << 26) else { return }
   let kind = if Texts.ends_with(text = name, end = ".html") then "text/html; charset=utf-8"
       else if Texts.ends_with(text = name, end = ".js") then "text/javascript"

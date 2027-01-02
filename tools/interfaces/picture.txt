@@ -1,7 +1,8 @@
 /// Draws [{Name}] without a browser or a graphics card: `<program> <file.png> [wide] [high] [dark] [places]`.
-raw module {Name}Picture takes Arenas, Bytes, Console, Disk, Environment, Memory, Pages, Program, Services, Startup, Streams, Threads
+module {Name}Picture
 import Console
 import Drawings
+import FontInks
 %pictures:import {Pictures}
 %effects:import Requests
 import Environment
@@ -35,8 +36,9 @@ positional fn faces() -> Screens.Faces {
 }
 
 positional fn texel(n: u32) -> u32 {
-%bold_font:  return if n < reg_texels then {Letters}.texel(n) else {BoldLetters}.texel(n - reg_texels)
-%!bold_font:  return {Letters}.texel(n)
+%bold_font:  let word = if n < reg_texels then ({Letters}.ink[n >> 2] else 0) else ({BoldLetters}.ink[(n - reg_texels) >> 2] else 0)
+%!bold_font:  let word = {Letters}.ink[n >> 2] else 0
+  return FontInks.from_word(word, n)
 }
 
 struct Rest { ui: Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}) drawing: Drawings.Drawing(4096) }
@@ -44,7 +46,7 @@ struct Rest { ui: Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}) drawing: Dra
 entry(start: ptr) -> u32 {
   let p = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
-  if not p.open(start, &why) { return p.end(1) }
+  if unsafe { not p.open(start, &why) } { return p.end(1) }
   let words = stack(Lists.List(Environment.Argument))
   if not p.environment.arguments(&p.room, &words, &why) or words.count == 0 { return p.end(2) }
   let given = words.used()
@@ -70,7 +72,12 @@ entry(start: ptr) -> u32 {
     Console.write_error(msg.shortened())
     return p.end(1)
   }
-%live:  let model = stack({Name}.Model)
+%live:  let models = alloc([{Name}.Model; 1], &p.room.from) else {
+%live:    Console.write_error("not enough memory for the model\n")
+%live:    return p.end(1)
+%live:  }
+%live:  models[0] = {Name}.Model()
+%live:  let model = &models[0]
   let moods = stack(Drawings.Moods)
   let touched = stack(Drawings.Touched)
 %effects:  let do = stack(Requests.Wants({Name}.Event))
@@ -143,7 +150,7 @@ entry(start: ptr) -> u32 {
   to.write_number(count)
   to.write(" marks\n")
   Console.write(to.shortened())
-  let bytes = view_from_pointer([u8], address(pixels), length(pixels) * size(u32))
+  let bytes = view_as([u8], pixels)
   let file = Pngs.png(&p.room, bytes, wide, high, .red_first)
   if file == "" { Console.write_error("cannot encode the picture\n") return p.end(1) }
   if FileSystem.write(name, file, .stored, FileSystem.How(), &why) { return p.end(0) }

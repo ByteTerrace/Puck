@@ -1,0 +1,478 @@
+/// What a flat screen draws: `J2DPane::draw` and the `drawSelf` of its kinds, as quads with four corners each, in the
+/// order in which they come.
+module Sheets
+import Frames
+import Gekkos
+import Layouts
+import Typeset
+
+export const quads_most: u32 = 4096
+export enum On: u8 { nowhere = 0 parts = 1 numbers = 2 }
+/// Four corners in the frame of a pane: to the left and the right above, and then below.
+export struct Quad without == {
+  is_flat: bool = false                     // Whether it lies on the screen as it is, and not in the frame of its pane.
+  is_own: bool = false                      // Whether it lies in the pane's own frame, and not in what that one hangs in.
+  pane: u32 in 0..Layouts.panes_most = 0
+  look: u32 in 0..Layouts.looks_most? = none
+  places: u32 = 0                           // How many places on pictures its material has,
+  alpha: u32 in 0..=255 = 0                 // and how clear its own ink is.
+  x: [Gekkos.Single; 2]
+  y: [Gekkos.Single; 2]
+  inks: [u32; 4]
+  kind: On = .nowhere                       // How its places on pictures are written: as parts of 256 or more, or as numbers.
+  on: [[u32; 2]; 4]
+  page: u32 = 0                             // Of a letter: the page of its font and the block of that.
+  block: u32 = 0
+}
+export struct Sheet without == {
+  quads: [Quad; quads_most]
+  count: u32 in 0..=quads_most = 0
+  letters: Typeset.Lines
+  font: Typeset.Font
+  // The material that the chip has now.
+  look: u32 in 0..Layouts.looks_most? = none
+  places: u32 = 0
+  alpha: u32 in 0..=255 = 0
+}
+
+positional fn take(s: &Sheet, l: Layouts.Layout, k: u32 in 0..Layouts.looks_most) {
+  s.look = k
+  s.places = l.looks[k].place_count
+  s.alpha = l.looks[k].inks[0] & 255
+}
+positional fn add(
+  s: &Sheet,
+  n: u32 in 0..Layouts.panes_most,
+  x: [Gekkos.Single; 2],
+  y: [Gekkos.Single; 2],
+  inks: [u32; 4],
+  kind: On,
+  on: [[u32; 2]; 4],
+) {
+  if s.count >= quads_most { return }
+  let q = &s.quads[s.count]
+  q.is_flat = false
+  q.is_own = false
+  q.pane = n
+  q.look = s.look
+  q.places = s.places
+  q.alpha = s.alpha
+  q.x = x
+  q.y = y
+  q.inks = inks
+  q.kind = kind
+  q.on = on
+  q.page = 0
+  q.block = 0
+  s.count += 1
+}
+positional fn clearer(ink: u32, alpha: u32 in 0..=255) -> u32 {
+  return (ink & 0xFFFFFF00) | ((ink & 255) * alpha / 255)
+}
+
+/// Draws the screen with its corner at [x], [y].
+export positional fn draw(
+  s: &Sheet,
+  l: &Layouts.Layout,
+  b: [u8],
+  shelf: Layouts.Shelf,
+  x: Gekkos.Single,
+  y: Gekkos.Single,
+) {
+  s.count = 0
+  s.look = none
+  s.places = 0
+  s.alpha = 0
+  // Of each depth, whether what hangs there is drawn at all, and whether it is shown.
+  let goes = stack([bool; Layouts.depth_most + 1])
+  let shows = stack([bool; Layouts.depth_most + 1])
+  for nth in 0..l.standing {
+    let i = l.order[nth]
+    let depth = if i == 0 then 0 else l.panes[i].depth + 1
+    let above = min(sat(depth - 1), Layouts.depth_most)
+    let here = min(depth, Layouts.depth_most)
+    let p = &l.panes[i]
+    goes[here] = Layouts.is_box(p.box) and (i == 0 or goes[above])
+    shows[here] = p.is_shown and (i == 0 or shows[above])
+    if not goes[here] { continue }
+    let is_shown = shows[here]
+    if is_shown { Layouts.take_back_alpha(&l, i) }
+    if i == 0 {
+      l.panes[0].seen_box = Layouts.shifted(Layouts.shifted(l.panes[0].box, l.panes[0].x, l.panes[0].y), x, y)
+      Layouts.put_frame(&l.panes[0], l.panes[0].x.plus(x), l.panes[0].y.plus(y))
+      l.panes[0].seen_frame.rows = l.panes[0].frame.rows
+      l.panes[0].seen_alpha = l.panes[0].alpha
+    } else {
+      let over = l.panes[i].parent
+      let left = l.panes[over].seen_box.left.minus(l.panes[over].box.left)
+      let top = l.panes[over].seen_box.top.minus(l.panes[over].box.top)
+      l.panes[i].seen_box = Layouts.shifted(Layouts.shifted(l.panes[i].box, l.panes[i].x, l.panes[i].y), left, top)
+      let f = stack(Frames.Frame)
+      Frames.joined(l.panes[over].seen_frame, l.panes[i].frame, &f)
+      l.panes[i].seen_frame.rows = f.rows
+      if is_shown {
+        l.panes[i].seen_alpha = if l.panes[i].takes_alpha then l.panes[i].alpha * l.panes[over].seen_alpha / 255
+            else l.panes[i].alpha
+      }
+    }
+    if not is_shown { continue }
+    match l.panes[i].kind {
+      screen { draw_ground(&s, l, if i == 0 then x else Gekkos.zero) }
+      pane { }
+      picture { draw_picture(&s, l, i) }
+      window { draw_window(&s, l, b, shelf, i) }
+      text { draw_text(&s, l, b, shelf, i) }
+    }
+  }
+}
+const none_on: [[u32; 2]; 4] = [[0, 0], [0, 0], [0, 0], [0, 0]]
+/// `J2DPictureEx::draw`: the picture of a pane alone at [x], [y], so large.
+export positional fn draw_alone(
+  s: &Sheet,
+  l: &Layouts.Layout,
+  n: u32 in 0..Layouts.panes_most,
+  x: Gekkos.Single,
+  y: Gekkos.Single,
+  wide: Gekkos.Single,
+  high: Gekkos.Single,
+) {
+  let k = l.panes[n].look else { return }
+  if not l.panes[n].is_shown or l.looks[k].place_count == 0 { return }
+  take(&s, l, k)
+  Layouts.put_frame_from(&l.panes[n], x, y, Gekkos.zero, Gekkos.zero)
+  l.panes[n].seen_alpha = l.panes[n].alpha
+  let alpha = if l.looks[k].takes_alpha == 1 then l.panes[n].alpha else 255
+  add(&s, n, [Gekkos.zero, wide], [Gekkos.zero, high], [
+      clearer(l.panes[n].inks[0], alpha),
+      clearer(l.panes[n].inks[1], alpha),
+      clearer(l.panes[n].inks[2], alpha),
+      clearer(l.panes[n].inks[3], alpha)
+    ], .parts, [[0, 0], [whole_side, 0], [0, whole_side], [whole_side, whole_side]])
+  if s.count > 0 { s.quads[s.count - 1].is_own = true }
+}
+// The ground of the whole screen, if it has a colour.
+positional fn draw_ground(s: &Sheet, l: Layouts.Layout, x: Gekkos.Single) {
+  let alpha = (l.ink & 255) * l.panes[0].alpha / 255
+  if alpha == 0 { return }
+  let ink = (l.ink & 0xFFFFFF00) | alpha
+  let p = l.panes[0].box
+  add(&s, 0, [Gekkos.zero, Layouts.wide(p)], [Gekkos.zero, Layouts.high(p)], [ink, ink, ink, ink], .nowhere, none_on)
+  if s.count > 0 { s.quads[s.count - 1].is_flat = true }
+}
+// Whether the corners' own alpha counts, or the material's, and in that case as clear as the pane is.
+positional fn clear_corners(
+  s: &Sheet,
+  l: Layouts.Layout,
+  n: u32 in 0..Layouts.panes_most,
+  k: u32 in 0..Layouts.looks_most,
+) -> bool {
+  if l.looks[k].sources[1] == 1 { return l.looks[k].takes_alpha == 1 }
+  if l.panes[n].takes_alpha { s.alpha = l.panes[n].seen_alpha }
+  return false
+}
+positional fn draw_picture(s: &Sheet, l: Layouts.Layout, n: u32 in 0..Layouts.panes_most) {
+  let k = l.panes[n].look else { return }
+  take(&s, l, k)
+  let alpha = if clear_corners(&s, l, n, k) then l.panes[n].seen_alpha else 255
+  add(
+    &s,
+    n,
+    [l.panes[n].box.left, l.panes[n].box.left.plus(Layouts.wide(l.panes[n].box))],
+    [l.panes[n].box.top, l.panes[n].box.top.plus(Layouts.high(l.panes[n].box))],
+    [
+      clearer(l.panes[n].inks[0], alpha),
+      clearer(l.panes[n].inks[1], alpha),
+      clearer(l.panes[n].inks[2], alpha),
+      clearer(l.panes[n].inks[3], alpha)
+    ],
+    .parts,
+    l.panes[n].on,
+  )
+}
+positional fn draw_text(s: &Sheet, l: Layouts.Layout, b: [u8], shelf: Layouts.Shelf, n: u32 in 0..Layouts.panes_most) {
+  let k = l.panes[n].look else { return }
+  take(&s, l, k)
+  if not l.panes[n].has_text { return }
+  let alpha = if clear_corners(&s, l, n, k) then l.panes[n].seen_alpha else 255
+  let font = l.looks[k].font else { return }
+  Typeset.open(&s.font, b, shelf.at[font])
+  s.letters.count = 0
+  let how = stack(Typeset.Setting(
+    apart = l.panes[n].apart,
+    line = l.panes[n].line,
+    wide = l.panes[n].letter_wide,
+    high = l.panes[n].letter_high,
+    upper = l.panes[n].inks[0],
+    lower = l.panes[n].inks[1],
+    across = l.panes[n].across,
+    down = l.panes[n].down,
+    alpha = alpha,
+  ))
+  let text = b[l.panes[n].text_at..][0..l.panes[n].text_size] else ""
+  Typeset.set(
+    &s.letters,
+    s.font,
+    b,
+    Layouts.until_zero(text),
+    how,
+    l.panes[n].box.left,
+    l.panes[n].box.top,
+    Layouts.wide(l.panes[n].box).plus(a_little).cut(),
+    Layouts.high(l.panes[n].box).cut(),
+  )
+  for i in 0..s.letters.count {
+    add(
+      &s,
+      n,
+      [s.letters.letters[i].box.left, s.letters.letters[i].box.right],
+      [s.letters.letters[i].box.top, s.letters.letters[i].box.bottom],
+      [s.letters.letters[i].upper, s.letters.letters[i].upper, s.letters.letters[i].lower, s.letters.letters[i].lower],
+      .parts,
+      [
+        [s.letters.letters[i].on[0], s.letters.letters[i].on[1]],
+        [s.letters.letters[i].on[2], s.letters.letters[i].on[1]],
+        [s.letters.letters[i].on[0], s.letters.letters[i].on[3]],
+        [s.letters.letters[i].on[2], s.letters.letters[i].on[3]],
+      ],
+    )
+    if s.count > 0 {
+      s.quads[s.count - 1].page = s.letters.letters[i].page
+      s.quads[s.count - 1].block = s.letters.letters[i].block
+    }
+  }
+}
+const a_little: Gekkos.Single = Gekkos.of("0.0001")
+const whole_side: u32 = 0x8000
+
+// `J2DWindowEx::draw_private`: what is inside, and the eight pieces of the edge, of four pictures that are turned round.
+positional fn draw_window(
+  s: &Sheet,
+  l: Layouts.Layout,
+  b: [u8],
+  shelf: Layouts.Shelf,
+  n: u32 in 0..Layouts.panes_most,
+) {
+  let w = l.panes[n].box
+  if not Layouts.wide(w).at_least(l.panes[n].least_wide) or not Layouts.high(w).at_least(l.panes[n].least_high) {
+    return
+  }
+  let edges = stack([u32 in 0..Layouts.looks_most; 4])
+  let sizes = stack([Layouts.Size; 4])
+  var is_whole = true
+  for i in 0..4 {
+    let k = l.panes[n].edges[i] else { return }
+    edges[i] = k
+    if let t = l.looks[k].pictures[0] { sizes[i] = Layouts.picture_size(b, shelf, t) } else { is_whole = false }
+  }
+  draw_inside(&s, l, b, shelf, n)
+  if is_whole {
+    let t = l.panes[n].turned
+    let wide_0 = Gekkos.whole(i32(sizes[0].wide))
+    let high_0 = Gekkos.whole(i32(sizes[0].high))
+    let wide_3 = Gekkos.whole(i32(sizes[3].wide))
+    let high_3 = Gekkos.whole(i32(sizes[3].high))
+    let x0 = w.left
+    let y0 = w.top
+    let x2 = w.right.minus(wide_3)
+    let y2 = w.bottom.minus(high_3)
+    let x1 = x0.plus(wide_0)
+    let y1 = y0.plus(high_0)
+    edge(
+      &s,
+      l,
+      n,
+      edges[0],
+      x0,
+      y0,
+      wide_0,
+      high_0,
+      bit(t, 0x80),
+      bit(t, 0x40),
+      whole_side - bit(t, 0x80),
+      whole_side - bit(t, 0x40),
+      true,
+    )
+    edge(
+      &s,
+      l,
+      n,
+      edges[1],
+      x2,
+      y0,
+      wide_3,
+      high_0,
+      bit(t, 0x20),
+      bit(t, 0x10),
+      whole_side - bit(t, 0x20),
+      whole_side - bit(t, 0x10),
+      edges[1] != edges[0],
+    )
+    edge(
+      &s,
+      l,
+      n,
+      edges[1],
+      x1,
+      y0,
+      x2.minus(x1),
+      high_0,
+      away(t, 0x20),
+      bit(t, 0x10),
+      away(t, 0x20),
+      bit(t, 0x10) ^ whole_side,
+      false,
+    )
+    edge(
+      &s,
+      l,
+      n,
+      edges[3],
+      x2,
+      y2,
+      wide_3,
+      high_3,
+      bit(t, 2),
+      bit(t, 1),
+      whole_side - bit(t, 2),
+      whole_side - bit(t, 1),
+      edges[3] != edges[1],
+    )
+    edge(
+      &s,
+      l,
+      n,
+      edges[3],
+      x1,
+      y2,
+      x2.minus(x1),
+      high_3,
+      away(t, 2),
+      bit(t, 1),
+      away(t, 2),
+      bit(t, 1) ^ whole_side,
+      false,
+    )
+    edge(
+      &s,
+      l,
+      n,
+      edges[3],
+      x2,
+      y1,
+      wide_3,
+      y2.minus(y1),
+      bit(t, 2),
+      away(t, 1),
+      bit(t, 2) ^ whole_side,
+      away(t, 1),
+      false,
+    )
+    edge(
+      &s,
+      l,
+      n,
+      edges[2],
+      x0,
+      y2,
+      wide_0,
+      high_3,
+      bit(t, 8),
+      bit(t, 4),
+      whole_side - bit(t, 8),
+      whole_side - bit(t, 4),
+      edges[2] != edges[3],
+    )
+    edge(
+      &s,
+      l,
+      n,
+      edges[2],
+      x0,
+      y1,
+      wide_0,
+      y2.minus(y1),
+      bit(t, 8),
+      away(t, 4),
+      bit(t, 8) ^ whole_side,
+      away(t, 4),
+      false,
+    )
+  }
+  s.places = 0
+  s.look = none
+}
+positional fn bit(t: u32, mask: u32) -> u32 in 0..=0x8000 { return if t & mask != 0 then 0 else whole_side }
+positional fn away(t: u32, mask: u32) -> u32 in 0..=0x8000 { return if t & mask != 0 then whole_side else 0 }
+// `drawFrameTexture`.
+positional fn edge(
+  s: &Sheet,
+  l: Layouts.Layout,
+  n: u32 in 0..Layouts.panes_most,
+  k: u32 in 0..Layouts.looks_most,
+  x: Gekkos.Single,
+  y: Gekkos.Single,
+  wide: Gekkos.Single,
+  high: Gekkos.Single,
+  right: u32,
+  bottom: u32,
+  left: u32,
+  top: u32,
+  is_first: bool,
+) {
+  if is_first { take(&s, l, k) }
+  let over = l.panes[l.panes[n].parent].seen_alpha
+  let own = l.looks[k].inks[0] & 255
+  let all = if l.panes[n].takes_alpha then own * over / 255 else own
+  var ink: u32 = 0xFFFFFFFF
+  if l.looks[k].sources[1] == 1 {
+    if l.looks[k].takes_alpha == 1 { ink = (if l.looks[k].inks[0] != 0 then all else 255) | 0xFFFFFF00 }
+  } else if l.panes[n].takes_alpha and is_first {
+    s.alpha = all
+  }
+  add(
+    &s,
+    n,
+    [x, x.plus(wide)],
+    [y, y.plus(high)],
+    [ink, ink, ink, ink],
+    .parts,
+    [[left, top], [right, top], [left, bottom], [right, bottom]],
+  )
+}
+// `drawContents`.
+positional fn draw_inside(
+  s: &Sheet,
+  l: Layouts.Layout,
+  b: [u8],
+  shelf: Layouts.Shelf,
+  n: u32 in 0..Layouts.panes_most,
+) {
+  let c = Layouts.shifted(l.panes[n].inside, l.panes[n].box.left, l.panes[n].box.top)
+  let k = l.panes[n].look else { return }
+  if not Layouts.is_box(c) { return }
+  take(&s, l, k)
+  let alpha = if clear_corners(&s, l, n, k) then l.panes[n].seen_alpha else 255
+  let inks = stack([u32; 4])
+  for i in 0..4 { inks[i] = clearer(l.panes[n].inks[i], alpha) }
+  let t = l.looks[k].pictures[0] else {
+    add(&s, n, [c.left, c.right], [c.top, c.bottom], inks, .nowhere, none_on)
+    return
+  }
+  // The picture lies in the middle and goes on to all sides.
+  let size = Layouts.picture_size(b, shelf, t)
+  let x = Layouts.wide(c).over(Gekkos.whole(i32(size.wide)))
+  let y = Layouts.high(c).over(Gekkos.whole(i32(size.high)))
+  let left = Layouts.halved(x.minus(Gekkos.one).negated())
+  let top = Layouts.halved(y.minus(Gekkos.one).negated())
+  let right = left.plus(x).bits
+  let bottom = top.plus(y).bits
+  add(
+    &s,
+    n,
+    [c.left, c.right],
+    [c.top, c.bottom],
+    inks,
+    .numbers,
+    [[left.bits, top.bits], [right, top.bits], [left.bits, bottom], [right, bottom]],
+  )
+}

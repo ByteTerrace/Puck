@@ -429,8 +429,6 @@ positional fn compare_program(
   let r = stack(Interpreter.Run)
   let ok = lower_selected(&m, &b.now, &h, number, &selected, &r, &lowered)
       and measure_bodies(&m, &b, &h, &r, lowered.used(), &selected, all)
-  // The name book still needs the trees for the signatures of the matches.
-  NameBook.detach(&h.program)
   h.close()
   return ok and not m.lacks() and not b.now.table.room.short
 }

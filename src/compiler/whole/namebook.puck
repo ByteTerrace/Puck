@@ -7,9 +7,9 @@
 ///     for one in b.open_places.used() { .. }              // and what nobody can say of
 ///     NameBook.close(&b, &m)
 ///
-/// A program is all sources of some paths, or a root file and the folders in which its modules are looked up, with what
-/// they need of the library. An [Edition] is the programs with one text for each source: [Book.now] with those of the
-/// files, and another one with those that a refactoring wants to write ([edited]).
+/// A program has the sources of the given paths and what they need of the library. An [Edition] is the programs with
+/// one text for each source: [Book.now] with those of the files, and another one with those that a refactoring wants to
+/// write ([edited]).
 ///
 /// Only the sources that have the word are looked into. What their names stand for the reader says ([NameTable]), which
 /// proves nothing for that, and it stays in the store of the next command by a stamp: the compiler, the text of the
@@ -18,7 +18,7 @@
 ///
 /// A module with a mistake is read as any other. All that the reader could tell of its names counts, and what it could
 /// not stands in [Book.open_places].
-raw module NameBook
+module NameBook
 import CommandLines
 import Arenas
 import Assembling
@@ -41,9 +41,9 @@ import OwnCode
 import Pages
 import Paths
 import Pens
+import Readers
 import ResultCaches
 import ResultFiles
-import Rooting
 import Shell
 import SourceFacts
 import Sourcing
@@ -60,9 +60,8 @@ const nowhere: u32 = Grammar.nowhere
 const file: [u8] = "/names"
 const form: u32 = 1
 
-/// The programs that the words of a command name. With [root], [paths] are the folders for its modules. Without, they
-/// are the program, with `--and` between several.
-export struct Scope { root: [u8] = "" paths: Lists.List(Shell.Path) }
+/// The programs that the words of a command name. [paths] has `--and` between programs.
+export struct Scope { paths: Lists.List(Shell.Path) }
 
 /// What is known of the names of a source in one program.
 export struct Known {
@@ -85,7 +84,7 @@ export struct Group {
   homes: Lists.List(Home)    // and by them who has each.
   ways: Lists.List(u32)      // The sources that others lead to,
   leads: &[Spans.Span]       // and by source which of these it does.
-  relied: Lists.List(u32)    // Those that the language calls by itself.
+  relied: Lists.List(u32)    // Implicit calls and files that set bindings.
   parts: &[u128]             // By source what a stamp has of it for others, or 0 before somebody asked.
 }
 
@@ -124,8 +123,8 @@ export struct Book {
 
 // ---- The words of a command
 
-/// Puts the programs that the words of a command name into [to]: the file of `--root`, and as paths the operands behind
-/// the first [skip], with `--and` between programs.
+/// Puts the programs that the words of a command name into [to] with the operands behind the first [skip], with `--and`
+/// between programs.
 export positional fn read_scope(m: &Shell.Shell, typed: &CommandLines.Parsed, skip: u64, to: &Scope) {
   let one = stack(CommandLines.items(&typed))
   var seen: u64 = 0
@@ -135,8 +134,6 @@ export positional fn read_scope(m: &Shell.Shell, typed: &CommandLines.Parsed, sk
       seen += 1
     } else if one.name == CommandLine.opt_and.name {
       m.room.push(&to.paths, Shell.Path(text = CommandLine.opt_and.name))
-    } else if one.name == CommandLine.opt_root.name {
-      to.root = one.value
     }
   }
 }
@@ -167,15 +164,11 @@ positional fn programs(m: &Shell.Shell, words: [Shell.Path], to: &Lists.List(Lis
   }
   let library = Shell.Path(text = m.whole(m.room.joined([root, "/src/std"])))
   if Shell.is_folder(m.room.joined([root, "/src/node"])) {
-    // The nodes of all systems lie together. The last one is the compiler.
-    let engine: [Systems.Program] = [
-      .node, .host_windows, .host_linux, .host_web, .host_uefi, .launcher, .channel, .system_memory, .system_uefi, .net,
-      .tools, .puckc
-    ]
-    for which in engine {
-      if which == .tools and not Shell.is_folder(m.room.joined([root, "/tools"])) { continue }
+    let groups = stack(Lists.List([u8]))
+    if not Systems.list_programs(&m, root, &groups) { return false }
+    for word in groups.used() {
       let paths = stack(Lists.List(Shell.Path))
-      Systems.program(&m, root, which, &paths)
+      Systems.sources(&m, root, word, &paths)
       m.room.push(&paths, library)
       m.room.push(&to, Listed(files = paths.used()))
     }
@@ -185,18 +178,12 @@ positional fn programs(m: &Shell.Shell, words: [Shell.Path], to: &Lists.List(Lis
   }
   let worlds = stack(Lists.List(Shell.Path))
   if not m.list(m.room.joined([root, "/worlds"]), true, &worlds) { return false }
-  let sorted = &worlds.used()
-  m.sort_paths(&sorted)
-  for k in 0..length(sorted) { m.room.push(&to, Listed(files = sorted[k..k + 1])) }
+  let all = worlds.used()
+  for k in 0..length(all) { m.room.push(&to, Listed(files = all[k..k + 1])) }
   return true
 }
 
 // ---- Opening
-
-fn no_memory() -> bool {
-  let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
-  return false
-}
 
 // Puts the numbers of the sources at [paths] behind [to]. Returns `false` once it said which is not there.
 positional fn list_files(b: &Book, m: &Shell.Shell, paths: [Shell.Path], to: &Lists.List(u32)) -> bool {
@@ -300,31 +287,25 @@ positional fn begin(b: &Book, m: &Shell.Shell) -> bool {
 /// Reads the programs that [scope] names, or all of the checkout if it names none. Returns `false` once it said why
 /// not.
 export positional fn open(b: &Book, m: &Shell.Shell, scope: &Scope) -> bool {
-  if not begin(&b, &m) { return no_memory() }
+  if not begin(&b, &m) { return Checkouts.no_memory() }
   // By their numbers in the store of files, those that each program was asked for.
   let first = stack(Lists.List([u32]))
-  if scope.root != "" {
-    // Which files a program has that begins in one, and with them which implementer of an interface, [Rooting] alone
-    // says, so that `check --root` and this cannot differ.
-    let files = Rooting.files(&m, scope.root, scope.paths.used(), none) else { return false }
+  let all = stack(Lists.List(Listed))
+  if not programs(&m, scope.paths.used(), &all) { return false }
+  for one in all.used() {
     let own = stack(Lists.List(u32))
-    if not list_files(&b, &m, files, &own) { return false }
+    if not list_files(&b, &m, one.files, &own) { return false }
     m.room.push(&first, m.room.copy(own.used()))
-  } else {
-    let all = stack(Lists.List(Listed))
-    if not programs(&m, scope.paths.used(), &all) { return false }
-    for one in all.used() {
-      let own = stack(Lists.List(u32))
-      if not list_files(&b, &m, one.files, &own) { return false }
-      m.room.push(&first, m.room.copy(own.used()))
-    }
   }
   let std = stack(Lists.List(u32))
   let home = Checkouts.home(&m)
-  let front = m.room.joined([home, "/src/std"])
-  if home != "" and not b.files.list(&m, front, &std) { return false }
+  if home != "" {
+    let files = stack(Lists.List(Shell.Path))
+    if not Checkouts.list_library(&m, home, &files) { return false }
+    for one in files.used() { m.room.push(&std, b.files.number(m.whole(one.text))) }
+  }
   let every: &[u32] = m.room.zeros(b.files.files.count)
-  for k in 0..length(every) { every[k] = wrap(u32(k)) }
+  Views.count_up(to = every)
   b.files.look(&m, every)
   m.lap("reading the files")
   let sources = stack(Lists.List(Assembling.Source))
@@ -351,13 +332,15 @@ export positional fn open(b: &Book, m: &Shell.Shell, scope: &Scope) -> bool {
     if not has_one_each(&b, &m, &g) { return false }
     m.room.push(&whole, m.room.copy(g.files.used()))
   }
-  let is_open = list_sources(&b, &m, whole.used(), m.room.joined([front, "/"]))
+  let in_library: &[bool] = m.room.zeros(length(every))
+  for at in std.used() { in_library[at] = true else { return false } }
+  let is_open = list_sources(&b, &m, whole.used(), in_library)
   m.lap("listing their modules")
-  return (is_open and not m.lacks()) or no_memory()
+  return (is_open and not m.lacks()) or Checkouts.no_memory()
 }
 
 // Has [Book.now] have the files of the programs [all], each once.
-positional fn list_sources(b: &Book, m: &Shell.Shell, all: [[u32]], front: [u8]) -> bool {
+positional fn list_sources(b: &Book, m: &Shell.Shell, all: [[u32]], in_library: [bool]) -> bool {
   let e = &b.now
   let t = &e.table
   if not t.open(by = &m.system) { return false }
@@ -375,12 +358,7 @@ positional fn list_sources(b: &Book, m: &Shell.Shell, all: [[u32]], front: [u8])
         }
         t.room.push(
           &t.sources,
-          Symbols.Source(
-            path = m.shown(one.path),
-            text = one.text,
-            standard = Texts.starts_with(text = one.path, front = front),
-            file = read,
-          ),
+          Symbols.Source(path = m.shown(one.path), text = one.text, standard = in_library[at] else false, file = read),
         )
         t.room.push(&b.numbers, at)
         places[at] = t.sources.count else { break }
@@ -417,6 +395,28 @@ positional fn list_pages(e: &Edition) {
   }
 }
 
+// A provider has two names in this index. Only its own is a declaration.
+positional fn add_home(t: &Symbols.Table, g: &Group, text: [u8], at: u32, place: u32, own: bool) {
+  let name = g.names.intern(text, &t.room.from) else { t.room.mark_short() return }
+  t.room.push(&g.homes, Home(name = name, source = at, nth = place, is_own = own))
+}
+
+// Build the complete index before following any edge. A contract can precede all of its providers.
+positional fn index_homes(e: &Edition, g: &Group, files: [u32]) {
+  let t = &e.table
+  for nth in 0..length(files) {
+    let at = files[nth]
+    for page in (e.facts[at] else SourceFacts.Facts()).pages {
+      let place = sat(u32(nth))
+      add_home(&t, &g, page.name, at, place, true)
+      if page.implements != "" { add_home(&t, &g, page.implements, at, place, false) }
+    }
+  }
+  t.room.sort(items = &g.homes.used(), less = (a, b) {
+    Interners.order_of(a.name) < Interners.order_of(b.name) or (a.name == b.name and a.nth < b.nth)
+  })
+}
+
 // Finds by the facts which source of each program leads to which.
 positional fn connect(e: &Edition) {
   let t = &e.table
@@ -427,28 +427,11 @@ positional fn connect(e: &Edition) {
     let files = (t.programs.get(k) else Symbols.Program()).files
     g.leads = t.room.zeros(t.sources.count)
     g.parts = t.room.zeros(t.sources.count)
-    for nth in 0..length(files) {
-      let at = files[nth]
-      for page in (e.facts[at] else SourceFacts.Facts()).pages {
-        let place = sat(u32(nth))
-        if let name = g.names.intern(page.name, &t.room.from) {
-          t.room.push(&g.homes, Home(name = name, source = at, nth = place, is_own = true))
-        } else {
-          t.room.mark_short()
-        }
-        if page.implements == "" { continue }
-        if let name = g.names.intern(page.implements, &t.room.from) {
-          t.room.push(&g.homes, Home(name = name, source = at, nth = place))
-        } else {
-          t.room.mark_short()
-        }
-      }
-    }
-    t.room.sort(items = &g.homes.used(), less = (a, b) {
-      order_of(a.name) < order_of(b.name) or (a.name == b.name and a.nth < b.nth)
-    })
+    index_homes(&e, &g, files)
     for at in files {
       let facts = e.facts[at] else { continue }
+      // A binding can be in a file without a module. Its name need not occur in any caller.
+      if facts.configures { t.room.push(&g.relied, at) }
       let from = g.ways.count
       for names in stack([facts.names, facts.tests]) {
         for name in names {
@@ -463,18 +446,14 @@ positional fn connect(e: &Edition) {
   }
 }
 
-// Where a name stands among those of its table, with 0 for none of them.
-positional fn order_of(name: Interners.Name?) -> u64 {
-  let own = name else { return 0 }
-  return rank(own)
-}
-
 // Who has the name [name] in a program, in the order of its files.
 positional fn homes_of(g: &Group, name: [u8]) -> [Home] {
   let run = g.names.find(name) else { return [] }
-  let from = Views.partition_point(items = g.homes.used(), before = (it) { order_of(it.name) < rank(run) })
-  let end = Views.partition_point(items = g.homes.used(), before = (it) { order_of(it.name) <= rank(run) })
-  return g.homes.used()[from..end] else []
+  return Views.equal_range(
+    items = g.homes.used(),
+    before = (it) { Interners.order_of(it.name) < rank(run) },
+    until = (it) { Interners.order_of(it.name) <= rank(run) },
+  )
 }
 
 /// Has [to], which is not open, be [Book.now] with the texts [texts], where one that is no text has as its file 0: the
@@ -581,13 +560,7 @@ positional fn stamp(b: &Book, e: &Edition, g: &Group, at: u32) -> [u8] {
 // ---- Reading
 
 // A source whose tree is asked for.
-struct Unread { at: u32 = 0 text: [u8] = "" by: u64 = 0 file: u64 = 0 }
-
-fn parse_one(given: ptr) -> u32 {
-  let own = &view_from_pointer(&[Unread], given, 1)[0]
-  own.file = u64(Files.read(source = own.text, asked = .tree, by = &Pages.System(ptr(own.by))))
-  return 0
-}
+struct Unread { at: u32 = 0 reading: Files.Reading = Files.Reading() }
 
 /// Reads the trees of the sources of [e] that [marks] has, on the cores of the command.
 export positional fn parse(m: &Shell.Shell, e: &Edition, marks: [bool]) {
@@ -597,16 +570,20 @@ export positional fn parse(m: &Shell.Shell, e: &Edition, marks: [bool]) {
     let one = t.sources.get(k) else { break }
     let is_marked = marks[k] else false
     if is_marked and one.file == 0 {
-      m.room.push(&unread, Unread(at = k, text = one.text, by = u64(address(m.system))))
+      let reading = unsafe { Files.Reading(text = one.text, by = u64(address(m.system))) }
+      m.room.push(&unread, Unread(at = k, reading = reading))
     }
   }
   let given = stack(Lists.List(u64))
-  for k in 0..unread.count { if let one = &unread.used()[k] { m.room.push(&given, u64(address(one))) } }
-  Crews.run(Commands.crew(&m), address(parse_one), given.used())
+  for k in 0..unread.count {
+    if let one = &unread.used()[k] { unsafe { m.room.push(&given, u64(address(one.reading))) } }
+  }
+  unsafe { Crews.run(Commands.crew(&m), address(Files.read_one), given.used()) }
   for one in unread.used() {
-    if one.file == 0 { continue }
-    t.owns(one.file)
-    if let to = &t.sources.used()[one.at] { to.file = one.file }
+    let read = one.reading.file
+    if read == 0 { continue }
+    t.owns(read)
+    if let to = &t.sources.used()[one.at] { to.file = read }
   }
 }
 
@@ -626,9 +603,9 @@ export positional fn known_of(e: &Edition, program: u32, at: u32) -> Known {
 positional fn take_in(e: &Edition, at: u32, bytes: [u8], to: &Known) {
   let source = e.table.sources.get(at) else { return }
   let all: &[[NameTable.Line]] = e.table.room.zeros(source.pages.count)
-  let from = stack(Texts.Cursor(rest = bytes))
+  let from = stack(Readers.Reader(rest = bytes))
   for k in 0..length(all) {
-    let own = NameTable.taken(&from, NameTable.number(&from))
+    let own = from.take(from.leb(64))
     all[k] = NameTable.lines(own, source.text, &e.table.room)
   }
   to.pages = all
@@ -643,10 +620,8 @@ positional fn put_quoted(e: &Edition, text: [u8], to: &Lists.List(u8)) {
     let c = text[at]
     at += 1
     if c != '"' { continue }
-    let rest = text[at..]
-    let end = first_position(for b in rest where not Texts.is_name_byte(c = b)) else length(rest)
-    let word = rest[0..end] else ""
-    at = (at + end)
+    let word = Texts.name_at(text, at)
+    at = (at + length(word))
     if word == "" or had.find(word) != none { continue }
     if had.intern(word, &e.table.room.from) == none { e.table.room.mark_short() }
     e.table.room.push_all(&to, word)
@@ -718,8 +693,7 @@ positional fn put_names(
       put_quoted(&e, unit.wrote, &json)
       if not Sourcing.is_sound(&p, k) { is_sound = false }
     }
-    t.room.push_leb(&to, length(names))
-    t.room.push_all(&to, names)
+    t.room.push_counted(&to, names)
   }
   t.room.push_all(&to, json.used())
   return is_sound
@@ -729,7 +703,7 @@ positional fn put_names(
 positional fn read_all(b: &Book, m: &Shell.Shell, e: &Edition, program: u32, asked: [u32], crew: Crews.Crew) -> bool {
   let t = &e.table
   let g = &e.groups[program] else { return true }
-  let by = &view_from_pointer(&[Pages.System], e.table.by, 1)[0]
+  let by = unsafe { &view_from_pointer(&[Pages.System], e.table.by, 1)[0] }
   let p = stack(Sourcing.Program)
   if not Sourcing.open(&p, &by) { return false }
   p.skims = true
@@ -804,6 +778,8 @@ export positional fn add_all(
   units: &Lists.List(u32),
 ) {
   let t = &e.table
+  // An edition owns even a file with just a target or a program. Such a file has no unit to detach.
+  p.lends_files = true
   parse(&m, &e, marks)
   for at in (t.programs.get(program) else Symbols.Program()).files {
     let source = t.sources.get(at) else { continue }
@@ -822,18 +798,12 @@ export positional fn add_all(
     } else {
       for page in facts.pages { if not page.is_plan { Sourcing.add_name(&p, page.name, page.is_interface) } }
     }
-    while units.count < p.units.count bound nowhere { m.room.push(&units, at) }
+    m.room.extend_with(&units, p.units.count, at)
   }
-}
-
-/// Detaches the edition's trees before the owner closes the program.
-export positional fn detach(p: &Sourcing.Program) {
-  for k in 0..p.units.count { if let unit = &p.units.used()[k] { unit.file = 0 } }
 }
 
 /// Closes [p], whose trees are those of an [Edition].
 export positional fn let_go(p: &Sourcing.Program) {
-  detach(&p)
   Sourcing.close(&p)
 }
 
@@ -904,7 +874,7 @@ positional fn gather_in(b: &Book, m: &Shell.Shell, marks: [bool]) -> bool {
   b.marks = marks
   parse(&m, &e, marks)
   m.lap("reading the trees")
-  if not learn(&b, &m, &e, marks) { return no_memory() }
+  if not learn(&b, &m, &e, marks) { return Checkouts.no_memory() }
   m.lap("finding what the names stand for")
   t.references.count = 0
   b.open_places.count = 0
@@ -958,19 +928,14 @@ export positional fn blocker(b: &Book, at: u32) -> u32 {
 
 positional fn is_asked(b: &Book, text: [u8]) -> bool { return any(for one in b.words.used() { one == text }) }
 
-// The name in front of the dot that stands in front of the byte [at] of [text], or nothing.
-positional fn word_before(text: [u8], at: u32) -> [u8] {
+/// The name in front of the dot that stands in front of the byte [at] of [text], or nothing.
+export positional fn word_before(text: [u8], at: u32) -> [u8] {
   if at == 0 or (text[at - 1] else ' ') != '.' { return "" }
-  var from = at - 1
-  while from > 0 bound nowhere {
-    if not Texts.is_name_byte(c = text[from - 1] else ' ') { break }
-    from -= 1
-  }
-  return text[from..at - 1] else ""
+  return text[Texts.name_start(text, at - 1)..at - 1] else ""
 }
 
 /// How the use of a [NameTable.Line] is told.
-export positional fn use_of(use: NameTable.Use) -> Symbols.Use {
+positional fn use_of(use: NameTable.Use) -> Symbols.Use {
   return match use {
     calls { .calls }
     addresses { .addresses }
@@ -1032,7 +997,7 @@ export positional fn pages_named(e: &Edition, program: u32, name: [u8]) -> [u32]
     for k in pages.at..pages.end() {
       let page = e.table.pages.get(k) else { break }
       if page.name != own and page.implements != own { continue }
-      if not any(for had in all.used() { had == k }) { e.table.room.push(&all, k) }
+      e.table.room.push_new(&all, k)
     }
   }
   return all.used()
@@ -1070,7 +1035,7 @@ positional fn list_open(b: &Book, page: u32, lines: [NameTable.Line]) {
 }
 
 /// Whether the token [k] is what the item [item], a member or a parameter of it is called.
-export positional fn is_head(tree: &Grammar.Tree, item: u32, k: u32) -> bool {
+positional fn is_head(tree: &Grammar.Tree, item: u32, k: u32) -> bool {
   if tree.name_token(item) == k { return true }
   for at in item..max(item, tree.node(item).next) {
     let one = tree.node(at)
@@ -1081,7 +1046,7 @@ export positional fn is_head(tree: &Grammar.Tree, item: u32, k: u32) -> bool {
 }
 
 /// Whether the token [k] says for which parameter or member a value is.
-export positional fn is_label(tree: &Grammar.Tree, k: u32) -> bool {
+positional fn is_label(tree: &Grammar.Tree, k: u32) -> bool {
   let before = if k == 0 then Grammar.nowhere else k - 1
   let front = tree.tokens.kinds[before] else .End
   return (tree.tokens.kinds[k + 1] else .End) == .Assign and (front == .OpenParen or front == .Comma)
@@ -1102,10 +1067,9 @@ positional fn link_homes(b: &Book, m: &Shell.Shell, program: u32, at: u32) -> bo
     var has = b.words.count == 0
     var first: [u8] = ""
     while from < length(text) bound 64 {
-      var end = from
-      while end < length(text) and Texts.is_name_byte(c = text[end]) bound 4096 { end += 1 }
-      let word = text[from..end]
+      let word = Texts.name_at(text, from)
       if word == "" { break }
+      let end = from + length(word)
       if names == 0 { first = word }
       wrap(names += 1)
       has = has or is_asked(&b, word)
@@ -1169,13 +1133,12 @@ export positional fn carry(b: &Book, m: &Shell.Shell, to: &Edition, texts: [Symb
 positional fn turned_in(e: &Edition, at: u32, bytes: [u8], all: [Carrying.Renamed]) -> [u8] {
   let source = e.table.sources.get(at) else { return bytes }
   let made = stack(Lists.List(u8))
-  let from = stack(Texts.Cursor(rest = bytes))
+  let from = stack(Readers.Reader(rest = bytes))
   for k in source.pages.at..source.pages.end() {
-    let own = NameTable.taken(&from, NameTable.number(&from))
+    let own = from.take(from.leb(64))
     let page = (e.table.pages.get(k) else Symbols.Page()).name
     let now = Carrying.rewritten(own, page, all, &e.table.room)
-    e.table.room.push_leb(&made, length(now))
-    e.table.room.push_all(&made, now)
+    e.table.room.push_counted(&made, now)
   }
   e.table.room.push_all(&made, from.rest)
   return made.used()

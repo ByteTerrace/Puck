@@ -32,8 +32,8 @@ async function first(file, nth) {
     const uri = pathToFileURL(file).href;
     editor.tell('textDocument/didOpen', { textDocument: { uri, languageId: 'puck', version: 1, text: fs.readFileSync(file, 'utf8') } });
     const said = message => editor.heard.some(x => x.method === '$/logTrace' && x.params.message === message);
-    // The first look is the check of the whole program: there is no look at one text yet.
-    await editor.until(`the first look at ${file}`, () => said('check of all: done'));
+    // The first answer checks this text with its imports. The whole program follows it.
+    await editor.until(`the first look at ${file}`, () => said('check for one text: done'));
     // The answer to a question comes behind what the look found.
     await editor.ask('textDocument/documentSymbol', { textDocument: { uri } });
     // A program has many files, and each message is of the one that it was published for.

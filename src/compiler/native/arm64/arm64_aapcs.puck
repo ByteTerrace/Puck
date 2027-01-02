@@ -6,7 +6,7 @@ import Kinds
 import Operations
 
 /// The number of `v0` among the places.
-export const first_vector: u32 = 32
+const first_vector: u32 = 32
 
 /// Gives one value after another its place. It begins with zeros and takes all arguments of a call.
 export struct Places {

@@ -1,0 +1,666 @@
+/// The menu of a level that waits: what the mission wants, and how the player wants the game, over the level in the
+/// dark with the sign of the Alliance turning in front of it. The original has this in `hud_craft_overlay.c`.
+module PauseMenus
+import Battles
+import Cartridges
+import Frames
+import Letters
+import Phrases
+import Pilots
+import Singles
+import Stages
+import Waves
+
+// Numbers that the original writes out.
+const n0_4: Singles.Single = Singles.of("0.4")
+const less0_4: Singles.Single = Singles.of("-0.4")
+const n1000: Singles.Single = Singles.of("1000")
+const n0_1: Singles.Single = Singles.of("0.1")
+const n0_75: Singles.Single = Singles.of("0.75")
+const n32: Singles.Single = Singles.of("32")
+const n127: Singles.Single = Singles.of("127")
+const n128: Singles.Single = Singles.of("128")
+const n40: Singles.Single = Singles.of("40")
+const n30: Singles.Single = Singles.of("30")
+const n16: Singles.Single = Singles.of("16")
+const n0_01: Singles.Single = Singles.of("0.01")
+const n0_8: Singles.Single = Singles.of("0.8")
+const n0_18: Singles.Single = Singles.of("0.18")
+const n360: Singles.Single = Singles.of("360")
+const n39: Singles.Single = Singles.of("39")
+const n2_5: Singles.Single = Singles.of("2.5")
+const n67: Singles.Single = Singles.of("67")
+const n1_2: Singles.Single = Singles.of("1.2")
+const n47: Singles.Single = Singles.of("47")
+const n53: Singles.Single = Singles.of("53")
+const n1_1: Singles.Single = Singles.of("1.1")
+const n90: Singles.Single = Singles.of("90")
+const n270: Singles.Single = Singles.of("270")
+const n180: Singles.Single = Singles.of("180")
+
+const zero = Singles.zero
+const one = Singles.one
+const half: Singles.Single = Singles.of("0.5")
+const quarter: Singles.Single = Singles.of("0.25")
+const two: Singles.Single = Singles.of("2")
+const pi: Singles.Single = Singles.of("3.1415927")
+
+/// What the player wants of the game, but for how it is flown.
+export struct Wishes without == {
+  music: u8 = 127
+  effects: u8 = 127
+  speech: u8 = 127
+  marks: Wish = .none
+}
+export flags Wish: u32 { none = 0 quiet_radio = 0x8 no_captions = 0x10 one_ear = 0x80 }
+
+export enum Step: u8 { away = 0 comes = 1 goes = 2 stands = 3 }
+// The menus: the first one, how the game is flown, how loud it is, and whether one really wants to leave.
+const first_list: u32 = 0
+const game_list: u32 = 1
+const sound_list: u32 = 2
+const last_list: u32 = 3
+const no_goal: u8 = 0xFF
+export const lines_most: u32 = 16
+const letters_most: u32 = 96
+
+/// A line of it. Its place is counted from the middle of the view.
+export struct Line without == {
+  letters: [Letters.Letter; letters_most]
+  count: u32 in 0..=letters_most = 0
+  x: Singles.Single
+  y: Singles.Single
+  wide: Singles.Single
+  high: Singles.Single
+  ink: u32 = 0
+  is_bar: bool = false                        // The picture of a bar instead of letters, 16 points wide and high.
+}
+export struct Menu without == {
+  step: Step = .away
+  list: u32 in 0..4 = first_list
+  chosen: i32 = 0                             // Which line, of those that one can choose.
+  is_held: bool = false                       // A key is still down.
+  keeps_in: u32 in 0..4 = 0                   // In so many ticks the wishes are to be kept for good.
+  keeps: bool = false                         // Now they are.
+  hint: u32 in 0..4 = 0                       // Which of the goals is told next,
+  told: u8 = 0xFF                             // and which one is told now.
+  hint_left: Singles.Single
+  fade: Singles.Single                        // How much of it is there.
+  spin: Singles.Single                        // How far the light on the sign has gone around.
+  blink: Singles.Single
+  rest: Singles.Single                        // For how long a held stick does nothing.
+  sway: Singles.Single
+  lines: [Line; lines_most]
+  line_count: u32 in 0..=lines_most = 0
+  shade: u32 in 0..256 = 0                    // How dark the level gets, 255 being black.
+  sign: Frames.Frame                          // How the sign stands before the camera.
+  has_sign: bool = false
+  light: Frames.Point                         // From where the light on it comes.
+}
+
+// What the menus are made of.
+const first_at: u32 = 0x800FB9C4
+const game_at: u32 = 0x800FBA14
+const sound_at: u32 = 0x800FBA58
+const last_at: u32 = 0x800FBADC
+const goals_at: u32 = 0x800FB91C
+const told_goals_at: u32 = 0x800FB970
+const items_most: u32 = 32
+const captions_item: u32 = 17
+// What an item of a menu is.
+flags Of: u32 {
+  none = 0
+  can_choose = 0x1
+  turns_game = 0x2
+  turns_flight = 0x4
+  turns_sound = 0x8
+  goal = 0x10
+  opens = 0x20
+  goes_on = 0x40
+  leaves = 0x80
+  is_turned = 0x100                           // It is on where its mark isn't there.
+  volume = 0x200
+  ends = 0x400                                // The two words beside a bar,
+  bar = 0x800                                 // and the bar, or what is behind it.
+  room = 0x1000
+  usual = 0x4000
+  title = 0x8000
+  end = 0xFFFF
+}
+struct Item { of: Of = .end label: i32 in -32768..32768 = 0 param: u32 in 0..32 = 0 }
+positional fn item_at(rom: [u8], list: u32 in 0..4, n: u32, w: Wishes) -> Item {
+  let from = match list { 0 { first_at } 1 { game_at } 2 { sound_at } else { last_at } }
+  let at = wrap(Cartridges.table_at(from) + n * 6)
+  var of = Cartridges.half_at(rom, at)
+  // Without speech there is nothing to write under it.
+  if list == sound_list and n == captions_item { of = (of & 0x1FFE) | (if w.speech == 0 then 0x4000 else 0x4001) }
+  return Item(
+    of = Of(of),
+    label = Cartridges.signed_half_at(rom, wrap(at + 2)),
+    param = Cartridges.half_at(rom, wrap(at + 4)) & 31,
+  )
+}
+positional fn is(it: Item, what: Of) -> bool { return it.of & what != .none }
+positional fn goal_at(rom: [u8], table: u32, level: u32, n: u32) -> u8 {
+  return u8(Cartridges.byte_at(rom, wrap(Cartridges.table_at(table) + level * 4 + n)))
+}
+
+// ---- The keys
+
+enum Key: u8 { up = 0 down = 1 left = 2 right = 3 back = 4 start = 5 choose = 6 }
+positional fn is_on(pad: Pilots.Pad, key: Key) -> bool {
+  let b = pad.buttons
+  return match key {
+    up { pad.y.above(n0_4) or b & 0x800 != 0 }
+    down { pad.y.less(less0_4) or b & 0x400 != 0 }
+    left { pad.x.less(less0_4) or b & 0x200 != 0 }
+    right { pad.x.above(n0_4) or b & 0x100 != 0 }
+    back { b & 0x4000 != 0 }
+    start { b & 0x1000 != 0 }
+    choose { b & 0x8000 != 0 }
+  }
+}
+
+// ---- A tick
+
+const moves_sound: u16 = 0x16
+const chooses_sound: u16 = 0x17
+const before_hints: Singles.Single = Singles.of("8")
+const goal_message: u16 = 0x2C0
+
+/// Begins with a level, in which nothing has been told yet.
+export positional fn begin(m: &Menu) {
+  m.step = .away
+  m.fade = zero
+  m.told = 0
+  m.keeps = false
+}
+positional fn go_to(m: &Menu, list: u32, chosen: i32) {
+  m.list = min(list, last_list)
+  m.chosen = chosen
+  m.hint = 0
+  m.hint_left = before_hints
+}
+/// Lets [time] seconds pass. [talks] is whether somebody says something now. What the player wants changes [pad] and
+/// [w].
+export positional fn update(
+  rom: [u8],
+  m: &Menu,
+  b: &Battles.Battle,
+  pad: &Pilots.Pad,
+  w: &Wishes,
+  talks: bool,
+  time: Singles.Single,
+) {
+  m.keeps = false
+  if m.step == .away {
+    if b.mode != .waits { return }
+    m.step = .comes
+    m.is_held = true
+    m.keeps_in = 0
+    m.rest = zero
+    m.sway = zero
+    m.blink = zero
+    m.spin = zero
+    m.fade = zero
+    go_to(&m, first_list, 0)
+  }
+  m.spin = m.spin.plus(time.times(quarter).times(pi))
+  match m.step {
+    comes {
+      m.fade = m.fade.plus(time)
+      if m.fade.at_least(one) {
+        m.step = .stands
+        m.fade = one
+      }
+    }
+    goes {
+      m.fade = m.fade.minus(time)
+      if m.fade.at_most(zero) {
+        m.step = .away
+        b.asks = b.asks | .goes_on
+      }
+      if b.shows_dials_again and m.fade.less(half) { b.pilot.cams.hides_view = false }
+    }
+    stands { stand(rom, &m, &b, &pad, &w, talks, time) }
+    away { }
+  }
+}
+
+// Tells the goals that are still open, one after the other, once nobody has done anything for a while.
+positional fn tell_goals(rom: [u8], m: &Menu, b: &Battles.Battle, time: Singles.Single) {
+  m.hint_left = m.hint_left.minus(time)
+  let was = m.hint
+  m.told = no_goal
+  if m.hint_left.above(zero) { return }
+  let message = goal_at(rom, told_goals_at, b.stage.level, was)
+  m.hint = (was + 1) % 4
+  let tells = message != 0xFF and (b.story.goals_open >> was) & 1 == 0 and (b.story.goals_done >> was) & 1 == 0
+  if tells {
+    Stages.say_first(&b.stage, goal_message + message, 0x73, 0x80)
+    m.told = u8(was)
+  }
+  m.hint_left = if m.hint == 0 then n1000 else if tells then half else n0_1
+}
+positional fn lines_of(rom: [u8], list: u32 in 0..4, w: Wishes) -> i32 in 0..=32 {
+  var count: i32 in 0..=32 = 0
+  for n in 0..items_most {
+    let it = item_at(rom, list, n, w)
+    if it.of == .end { break }
+    if is(it, .can_choose) { count = min(count + 1, 32) }
+  }
+  return count
+}
+positional fn stand(
+  rom: [u8],
+  m: &Menu,
+  b: &Battles.Battle,
+  pad: &Pilots.Pad,
+  w: &Wishes,
+  talks: bool,
+  time: Singles.Single,
+) {
+  if m.list == first_list and m.keeps_in != 0 {
+    m.keeps_in = m.keeps_in - 1
+    m.keeps = m.keeps_in == 0
+  }
+  var now = item_at(rom, m.list, 0, w)
+  var count: i32 = 0
+  for n in 0..items_most {
+    let it = item_at(rom, m.list, n, w)
+    if it.of == .end { break }
+    if is(it, .can_choose) {
+      if count == m.chosen { now = it }
+      count = min(count + 1, 32)
+    }
+  }
+  if w.marks & .quiet_radio == .none and m.list == first_list and not talks { tell_goals(rom, &m, &b, time) }
+  m.blink = m.blink.plus(time)
+  m.rest = m.rest.minus(time)
+  m.sway = m.sway.plus(time.times(n0_75))
+  if is_on(pad, .back) and m.list != first_list and not m.is_held {
+    m.is_held = true
+    count = 1
+    go_to(&m, first_list, 0)
+  } else if is_on(pad, .choose) or is_on(pad, .start) {
+    if not m.is_held {
+      m.is_held = true
+      if is(now, .opens) {
+        count = way_back(rom, now.param, m.list, w)
+        go_to(&m, now.param, count - 1)
+      } else {
+        choose(&m, &b, &pad, &w, now)
+      }
+      Stages.ring(&b.stage, chooses_sound, 0x5F)
+    }
+  } else {
+    m.is_held = false
+  }
+  if is(now, .volume) { turn_volume(&m, &b, pad, &w, now.param, time) }
+  if is_on(pad, .up) or (now.label == no_label and is_on(pad, .left)) {
+    step_by(&m, &b, -1, count)
+  } else if is_on(pad, .down) or (now.label == yes_label and is_on(pad, .right)) {
+    step_by(&m, &b, 1, count)
+  } else {
+    m.rest = zero
+  }
+  if b.mode != .waits { m.step = .goes }
+}
+const yes_label: i32 = 0x31
+const no_label: i32 = 0x32
+// Which line of a menu leads back to the one that it was opened from, counted from 1.
+positional fn way_back(rom: [u8], list: u32, from: u32, w: Wishes) -> i32 in 0..=32 {
+  var count: i32 in 0..=32 = 0
+  for n in 0..items_most {
+    let it = item_at(rom, min(list, last_list), n, w)
+    if it.of == .end { break }
+    if not is(it, .can_choose) { continue }
+    count = min(count + 1, 32)
+    if is(it, .opens) and it.param == from { break }
+  }
+  return count
+}
+positional fn step_by(m: &Menu, b: &Battles.Battle, by: i32 in -1..=1, count: i32) {
+  if m.rest.above(zero) { return }
+  m.rest = half
+  m.blink = quarter
+  let to: i32 = wrap(m.chosen + by)
+  m.chosen = if to < 0 then wrap(count - 1) else if to >= count then 0 else to
+  Stages.ring(&b.stage, moves_sound, 0x5F)
+}
+/// Has the level sound as the player wants it.
+export positional fn sound_again(b: &Battles.Battle, w: Wishes) {
+  Stages.sound_again(&b.stage, w.music, w.effects, w.speech, w.marks & .one_ear != .none)
+}
+positional fn choose(m: &Menu, b: &Battles.Battle, pad: &Pilots.Pad, w: &Wishes, now: Item) {
+  if is(now, .leaves) {
+    b.result = .none
+    b.asks = b.asks | .leaves
+  } else if is(now, .turns_flight) {
+    pad.marks = Pilots.Marks(u32(pad.marks) ^ (1u32 << now.param))
+    m.keeps_in = 3
+  } else if is(now, .turns_sound) {
+    w.marks = Wish(u32(w.marks) ^ (1u32 << now.param))
+    m.keeps_in = 3
+    if now.param == 7 { sound_again(&b, w) }
+  } else if is(now, .goes_on) {
+    m.step = .goes
+  }
+}
+positional fn turn_volume(m: &Menu, b: &Battles.Battle, pad: Pilots.Pad, w: &Wishes, which: u32, time: Singles.Single) {
+  var loud = Singles.whole(i32(match which { 0 { w.music } 1 { w.effects } else { w.speech } }))
+  if is_on(pad, .left) {
+    loud = loud.minus(time.times(n32))
+    if loud.less(zero) { loud = zero }
+  } else if is_on(pad, .right) {
+    loud = loud.plus(time.times(n32))
+    if loud.above(n127) { loud = n127 }
+  } else {
+    return
+  }
+  let to = u8(wrap(loud.cut() & 255))
+  match which { 0 { w.music = to } 1 { w.effects = to } else { w.speech = to } }
+  m.keeps_in = 3
+  sound_again(&b, w)
+}
+
+// ---- What is drawn
+
+positional fn count_of(text: [u8]) -> u32 { return u32(length(text) & 255) }
+struct Writer without == { bytes: [u8; 160] count: u32 in 0..160 = 0 }
+positional fn write(to: &Writer, text: [u8]) {
+  for c in text {
+    if to.count >= 156 { return }
+    to.bytes[to.count] = c
+    to.count = min(to.count + 1, 156)
+  }
+}
+positional fn lay(f: Letters.Set, l: &Line, text: Writer) -> u32 in 0..=letters_most {
+  return min(Letters.lay(f, text.bytes[..], &l.letters), letters_most)
+}
+positional fn x_of(l: Line, n: u32) -> i32 in -32768..32768 { return i32(l.letters[n % letters_most].x) }
+positional fn y_of(l: Line, n: u32) -> i32 in -32768..32768 { return i32(l.letters[n % letters_most].y) }
+
+const bar_wide: i32 = 100
+const row_most: u32 = 0x1B
+// A goal is broken into rows of some 28 letters, and each but the first begins further to the right.
+positional fn break_goal(t: &Writer) {
+  var along: u32 in 0..512 = 0
+  var j: u32 in 0..160 = 2
+  while j < 156 and t.bytes[j] != 0 bound 160 else { } {
+    if along > row_most {
+      var at = j
+      while at > 0 and t.bytes[at] != ' ' bound 160 else { } { at = sat(at - 1) }
+      if at > 0 {
+        var k: u32 in 0..160 = 156
+        while k > at + 3 bound 160 else { } {
+          t.bytes[k] = t.bytes[k - 3]
+          k = k - 1
+        }
+        t.bytes[at] = '\n'
+        for i in 1..4u32 { t.bytes[min(at + i, 159)] = ' ' }
+        j = min(j + 3, 156)
+        along = sat(j - (at + 3))
+      } else {
+        along = 0
+      }
+    }
+    j = min(j + 1, 156)
+    along = min(along + 1, 511)
+  }
+  t.count = j
+}
+// A colour, a bit lighter or darker, as the one that is chosen always changes. Like in the original it can run over.
+positional fn blinking(ink: u32, by: Singles.Single) -> u32 {
+  let red: u32 = wrap(Singles.whole(i32(ink & 255)).plus(by).cut())
+  let green: u32 = wrap(Singles.whole(i32((ink >> 8) & 255)).plus(by).cut())
+  return (ink & 0xFFFF0000) | (red & 255) | ((green & 255) << 8)
+}
+const gold: u32 = 0xFF00AFE1
+const dull: u32 = 0xFF007DA0
+const white: u32 = 0xFFFFFFFF
+const met: u32 = 0xFF46E146
+
+/// Finds out what is seen of it now, in a view with so many points.
+export positional fn draw(
+  rom: [u8],
+  m: &Menu,
+  f: Letters.Set,
+  book: Phrases.Book,
+  b: Battles.Battle,
+  pad: Pilots.Pad,
+  w: Wishes,
+  wide: i32,
+  high: i32,
+) {
+  m.line_count = 0
+  m.has_sign = false
+  m.shade = 0
+  if m.step == .away { return }
+  lay_lines(rom, &m, f, book, b, pad, w, wide, high)
+  if m.step != .stands { m.line_count = 0 }
+  var part = m.fade.over(half)
+  if part.above(one) { part = one }
+  m.shade = wrap(part.times(n128).cut() & 255)
+  put_sign(&m)
+}
+struct Wide { longest: i32 = 0 goals_end: i32 = 0 high: i32 = 0 }
+positional fn lay_lines(
+  rom: [u8],
+  m: &Menu,
+  f: Letters.Set,
+  book: Phrases.Book,
+  b: Battles.Battle,
+  pad: Pilots.Pad,
+  w: Wishes,
+  wide: i32,
+  high: i32,
+) {
+  let items = stack([Item; lines_most])
+  let whole = stack(Wide)
+  write_lines(rom, &m, f, book, b, pad, w, wide, &items, &whole)
+  let count = m.line_count
+  if count == 0 { return }
+  var ends = whole.goals_end
+  if m.list == first_list and ends == 0 { ends = m.lines[1].y.cut() }
+  var below = whole.high
+  var up: i32 = 0
+  if ends > 0 {
+    wrap(below -= ends)
+    up = wrap((high / 2 - ends) / 2 + high / 10)
+    if up < 16 { up = 16 }
+    wrap(up -= high / 2)
+  }
+  for n in 0..count {
+    let l = &m.lines[n]
+    let it = items[n]
+    if is(it, .goal) {
+      l.x = Singles.whole(wrap(0 - whole.longest) / 2)
+    } else if is(it, .turns_game | .turns_flight | .turns_sound) {
+      l.count = sat(l.count - 1)
+      let end = x_of(l, l.count)
+      var is_second = false
+      for j in 0..l.count {
+        if l.letters[j].y > l.letters[0].y { is_second = true }
+        if is_second {
+          l.letters[j].x = wrap(i16(whole.longest - (end - i32(l.letters[j].x))))
+          l.letters[j].y = l.letters[0].y
+        }
+      }
+      l.x = Singles.whole(wrap(0 - whole.longest) / 2)
+    } else if is(it, .ends) {
+      put_ends(&l)
+    }
+    if ends > 0 and l.y.less(Singles.whole(ends)) {
+      l.y = Singles.whole(up).plus(l.y)
+    } else if ends > 0 {
+      l.y = Singles.whole(wrap(wrap(high / 2 - below) / 2 - ends)).plus(l.y)
+    } else {
+      l.y = l.y.plus(Singles.whole(wrap(0 - below) / 2))
+    }
+  }
+}
+// Sets the two words beside a bar, the first one before it and the second one after it.
+positional fn put_ends(l: &Line) {
+  var second: u32 in 0..=letters_most = 0
+  while second < l.count and l.letters[0].y >= l.letters[second % letters_most].y bound letters_most else { } {
+    second = min(second + 1, letters_most)
+  }
+  let last = x_of(l, sat(second - 1))
+  l.x = Singles.whole(-bar_wide / 2 - last)
+  for j in second..l.count {
+    l.letters[j].x = wrap(i16(i32(l.letters[j].x) + last + bar_wide))
+    l.letters[j].y = l.letters[0].y
+  }
+  for j in 0..3u32 { if second >= j { l.letters[(second - j) % letters_most].what = Letters.no_letter } }
+}
+positional fn write_lines(
+  rom: [u8],
+  m: &Menu,
+  f: Letters.Set,
+  book: Phrases.Book,
+  b: Battles.Battle,
+  pad: Pilots.Pad,
+  w: Wishes,
+  wide: i32,
+  items: &[Item; lines_most],
+  whole: &Wide,
+) {
+  let row: i32 = f.high + f.between_lines
+  var on_wide: i32 = 0
+  for i in 0..2u32 {
+    let t = stack(Writer)
+    write(&t, Phrases.text_of(book, 0x2C + i))
+    write(&t, "A")
+    let n = lay(f, &m.lines[0], t)
+    on_wide = max(on_wide, x_of(m.lines[0], sat(n - 1)))
+  }
+  var y: i32 = 0
+  var n: u32 in 0..=lines_most = 0
+  var chosen: i32 = 0
+  for i in 0..items_most {
+    let it = item_at(rom, m.list, i, w)
+    if it.of == .end or n >= lines_most { break }
+    if it.of & .room != .none {
+      y = wrap(y + it.label * row / 2)
+      continue
+    }
+    let l = &m.lines[n]
+    let t = stack(Writer)
+    var ink = if is(it, .title) then white else if is(it, .usual) then dull else gold
+    if is(it, .can_choose) {
+      if chosen == m.chosen {
+        ink = blinking(ink, Waves.sine(m.blink.times(pi).times(two)).times(n40))
+      }
+      chosen = wrap(chosen + 1)
+    }
+    l.wide = one
+    l.high = one
+    l.is_bar = false
+    l.x = zero
+    l.y = Singles.whole(y)
+    if is(it, .goal) {
+      let which = u32(it.label & 3)
+      let text = goal_at(rom, goals_at, b.stage.level, which)
+      if text == 0 or (b.story.goals_open >> which) & 1 != 0 { continue }
+      if u32(m.told) == which {
+        let by = Waves.cosine(m.blink.times(pi).times(two)).times(n30)
+        ink = (blinking(0xA0 | (0x7D << 8), by) & 0xFFFF) | (ink & 0xFFFF0000)
+      }
+      write(&t, "# ")
+      write(&t, Phrases.text_of(book, text))
+      break_goal(&t)
+      write(&t, "A\nA")
+      if (b.story.goals_done >> which) & 1 != 0 {
+        t.bytes[0] = '$'
+        ink = met
+      }
+      let all = lay(f, &l, t)
+      l.count = sat(all - 2)
+      for j in 0..=l.count { whole.longest = max(whole.longest, x_of(l, j)) }
+      whole.goals_end = wrap(y + y_of(l, l.count + 1))
+      y = wrap(y + row / 3)
+    } else if is(it, .turns_game | .turns_flight | .turns_sound) {
+      var is_so = is_set(it, pad, w)
+      if is(it, .is_turned) { is_so = not is_so }
+      if is(it, .turns_sound) and it.param == 4 and w.speech == 0 { is_so = false }
+      let label = Phrases.text_of(book, u32(it.label & 255))
+      write(&t, label)
+      write(&t, "  A")
+      let first = lay(f, &l, t)
+      whole.longest = max(whole.longest, wrap(x_of(l, sat(first - 1)) + on_wide))
+      let u = stack(Writer)
+      write(&u, label)
+      write(&u, "\n")
+      write(&u, Phrases.text_of(book, if is_so then 0x2C else 0x2D))
+      write(&u, "AAA")
+      l.count = sat(lay(f, &l, u) - 2)
+    } else if is(it, .ends) {
+      write(&t, Phrases.text_of(book, 0x36))
+      write(&t, "AA\nA")
+      write(&t, Phrases.text_of(book, 0x37))
+      write(&t, "AA")
+      l.count = sat(lay(f, &l, t) - 2)
+      y = wrap(y - y_of(l, l.count + 1))
+    } else if is(it, .bar) {
+      write(&t, "O\nAA")
+      l.count = sat(lay(f, &l, t) - 2)
+      l.is_bar = true
+      if it.param == 0 {
+        let loud = match it.label { 0 { w.music } 1 { w.effects } else { w.speech } }
+        l.wide = Singles.whole(bar_wide).over(n16).over(n127).times(Singles.whole(i32(loud)))
+        if l.wide.less(n0_01) {
+          l.wide = one
+          ink = ink & 0xFFFFFF
+        }
+        l.x = Singles.whole(-bar_wide / 2)
+        l.high = n0_8
+        l.y = l.y.plus(one)
+        y = wrap(y - y_of(l, l.count + 1))
+      } else {
+        l.wide = Singles.whole(bar_wide).plus(two).over(n16)
+        ink = 0x7F000000
+        l.x = Singles.whole(-(bar_wide + 2) / 2)
+      }
+    } else {
+      write(&t, Phrases.text_of(book, u32(it.label & 255)))
+      write(&t, "A\nA")
+      l.count = sat(lay(f, &l, t) - 2)
+      let long = x_of(l, l.count)
+      l.x = Singles.whole(if it.label == yes_label then -(wide * 50) / 320
+          else if it.label == no_label then wide * 50 / 320 - long
+          else -long / 2)
+    }
+    l.ink = ink
+    items[n] = it
+    y = wrap(y + y_of(l, l.count + 1))
+    n = min(n + 1, lines_most)
+  }
+  m.line_count = n
+  whole.high = y
+}
+positional fn is_set(it: Item, pad: Pilots.Pad, w: Wishes) -> bool {
+  let bit = 1u32 << it.param
+  return if is(it, .turns_flight) then u32(pad.marks) & bit != 0
+      else if is(it, .turns_sound) then u32(w.marks) & bit != 0
+      else false
+}
+
+// The sign of the Alliance turns once around its upright axis as it comes, and then sways a bit.
+positional fn put_sign(m: &Menu) {
+  let eased = one.minus(Waves.cosine(m.fade.times(pi)).plus(one).times(half))
+  let size = eased.times(n0_18)
+  let turn = eased.times(n360)
+  if not size.above(n0_01) { return }
+  m.has_sign = true
+  m.light = Frames.unit(Frames.Point(x = Waves.sine(m.spin), y = Waves.cosine(m.spin), z = zero))
+  let goes = m.sway.times(n30)
+  let nods = Waves.sine(goes.over(n39)).times(n2_5).plus(Waves.sine(goes.over(n67)).times(n1_2)).times(n0_8)
+  var turns = turn.plus(Waves.sine(goes.over(n47)).times(n2_5).plus(Waves.sine(goes.over(n53)).times(n1_1)).times(n0_8))
+  // While its back would be seen, the front is shown instead.
+  if not (turn.above(n90) and turn.less(n270)) { turns = turns.plus(n180) }
+  Frames.set_scale(&m.sign, size, size, size)
+  Frames.turn_by(&m.sign, .x, nods)
+  Frames.turn_by(&m.sign, .y, turns)
+  m.sign.m[11] = m.sign.m[11].plus(one)
+}

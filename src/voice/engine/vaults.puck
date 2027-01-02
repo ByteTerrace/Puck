@@ -6,12 +6,12 @@
 /// [open] says what is wrong and writes nothing, for with another key nothing of the old would ever open again. The
 /// same holds for each file: what could not be read is never written over (`spec/voice.md` §5).
 ///
-/// The module is raw because it writes structures as they lie in memory.
-raw module Vaults
+module Vaults
 import MlsWires
 import Os
 import Surroundings
 import Texts
+import Views
 import WholeFiles
 
 export struct Vault {
@@ -27,12 +27,7 @@ export struct Vault {
 const sealed: [[u8]] = ["device", "words", "picture", "words.old-1", "picture.old-1"]
 
 positional fn path_in(v: Vault, name: [u8], to: &[u8; 512]) -> [u8] {
-  let w = stack(Texts.Writer(to = to))
-  w.write(v.folder[0..v.folder_count])
-  w.write("/")
-  w.write(name)
-  w.write("\0")
-  return w.written() else ""
+  return WholeFiles.path_in(v.folder[0..v.folder_count], name, &to)
 }
 
 /// Opens what is kept in [folder], or begins it if there is nothing. `false` says that neither could be, and `trouble`
@@ -43,7 +38,7 @@ export positional fn open(v: &Vault, folder: [u8]) -> bool {
     WholeFiles.say(&v.trouble, .nowhere, 0, "")
     return false
   }
-  for i in 0..length(folder) { v.folder[i] = folder[i] }
+  Views.copy(to = &v.folder, from = folder)
   v.folder_count = u32(length(folder))
   // If another program makes the key at the same moment, the second turn reads that one.
   for turn in 0..2 {
@@ -73,25 +68,10 @@ export positional fn open(v: &Vault, folder: [u8]) -> bool {
   return false
 }
 
-// A key as it lies in its file: 1 and what the system sealed, or 0 and the 32 bytes.
+// Takes the key of the vault out of the bytes of its file.
 positional fn take_key(v: &Vault, bytes: [u8]) -> bool {
-  let plain = stack([u8; 64])
-  let front = bytes[0] else 2
-  let rest = bytes[1..] else ""
-  if front == 1 and length(rest) > 0 {
-    let count = Surroundings.protect(true, rest, &plain) else 0
-    if count != 32 {
-      WholeFiles.say(&v.trouble, .sealed, 0, "key")
-      return false
-    }
-  } else if front == 0 and length(rest) == 32 {
-    v.is_weak = true
-    for i in 0..32 { plain[i] = rest[i] }
-  } else {
-    WholeFiles.say(&v.trouble, .strange, 0, "key")
-    return false
-  }
-  for i in 0..32 { v.key[i] = plain[i] }
+  let is_weak = WholeFiles.unpack_key(bytes, &v.key, &v.trouble) else { return false }
+  v.is_weak = is_weak
   return true
 }
 
@@ -120,19 +100,11 @@ positional fn make_key(v: &Vault) -> Surroundings.Made {
     WholeFiles.say(&v.trouble, .full, 0, "")
     return .failed
   }
-  room[0] = 1
-  var count: u64 = 0
-  if let made = Surroundings.protect(false, v.key, &room[1..]) {
-    count = made
-  } else {
-    v.is_weak = true
-    room[0] = 0
-    for i in 0..32 { room[1 + i] = v.key[i] }
-    count = 32
-  }
+  let kept = WholeFiles.pack_key(v.key, &room)
+  v.is_weak = (kept[0] else 0) == 0
   let place = stack([u8; 512])
   let code = stack([u32; 1])
-  let made = Surroundings.make_file(path_in(v, "key", &place), room[0..count + 1] else "", code)
+  let made = Surroundings.make_file(path_in(v, "key", &place), kept, code)
   if made != .made {
     v.key = 0
     v.is_weak = false
@@ -145,19 +117,9 @@ positional fn make_key(v: &Vault) -> Surroundings.Made {
 /// there. Two programs that both write would each take the last from the other.
 export positional fn hold(v: &Vault) -> bool {
   let place = stack([u8; 512])
-  let chance = stack([u8; 8])
-  let _ = Surroundings.random(&chance)
-  let name = stack(Texts.Writer(to = stack([u8; 24])))
-  name.write("try.")
-  name.write_hex(chance)
-  let code = stack([u32; 1])
-  if Surroundings.make_file(path_in(v, name.shortened(), &place), "", code) != .made {
-    WholeFiles.say(&v.trouble, .full, code[0], "")
-    return false
-  }
-  let _ = Surroundings.remove_file(path_in(v, name.shortened(), &place))
+  if not WholeFiles.can_write(v.folder[0..v.folder_count], &place, &v.trouble) { return false }
   let path = path_in(v, "open", &place)
-  v.lock = Os.lock_file(path = address(path))
+  unsafe { v.lock = Os.lock_file(path = address(path)) }
   if v.lock != 0 { return true }
   let is_taken = Os.in_use()
   WholeFiles.say(&v.trouble, if is_taken then .taken else .full, Os.last_error(), "")
@@ -174,7 +136,7 @@ export positional fn let_go(v: &Vault) {
 export positional fn keep(v: Vault, name: [u8], bytes: [u8], room: &[u8]) -> bool {
   let nonce = stack([u8; 12])
   if length(room) < 12 or not Surroundings.random(&nonce) { return false }
-  for i in 0..12 { room[i] = nonce[i] }
+  Views.copy(to = room, from = nonce)
   let made = Surroundings.seal(false, v.key, nonce, name, bytes, &room[12..]) else { return false }
   let place = stack([u8; 512])
   return Surroundings.keep_file(path_in(v, name, &place), room[0..made + 12] else "", .stored)
@@ -221,7 +183,7 @@ export positional fn set_aside(v: Vault, name: [u8], room: &[u8]) -> bool {
 positional fn unseal(v: Vault, name: [u8], bytes: [u8], to: &[u8]) -> u64? {
   let nonce = stack([u8; 12])
   let body = bytes[12..] else { return none }
-  for i in 0..12 { nonce[i] = bytes[i] }
+  Views.copy(to = &nonce, from = bytes[0..12])
   return Surroundings.seal(true, v.key, nonce, name, body, &to)
 }
 
@@ -232,7 +194,7 @@ positional fn pack_part(v: Vault, name: [u8], bytes: [u8], room: &[u8]) -> u64? 
   if length(room) < length(bytes) + 32 or length(bytes) > 1 << 28 or not Surroundings.random(&nonce) { return none }
   let w = stack(MlsWires.Writer(to = &room[0..4]))
   w.put32(u32(length(bytes) + 28))
-  for i in 0..12 { room[4 + i] = nonce[i] }
+  Views.copy(to = &room[4..], from = nonce)
   let made = Surroundings.seal(false, v.key, nonce, name, bytes, &room[16..]) else { return none }
   return sat(made + 16)
 }
@@ -271,8 +233,9 @@ export positional fn begin_anew(v: Vault, name: [u8], a: &Anew) -> bool {
   w.write(".")
   w.write_hex(chance)
   let made = w.shortened()
-  a = Anew(count = u32(min(length(made), 40)))
-  for i in 0..a.count { a.name[i] = made[i] else 0 }
+  let count = min(length(made), 40)
+  a = Anew(count = u32(count))
+  Views.copy(to = &a.name, from = made[0..count])
   return true
 }
 
@@ -362,6 +325,6 @@ positional fn read_part(
 }
 
 /// The bytes at [place], which has [count] of them, as they lie there.
-export positional fn bytes_at(place: ptr, count: u64) -> &[u8] {
+export positional unsafe fn bytes_at(place: ptr, count: u64) -> &[u8] {
   return view_from_pointer(&[u8], place, min(count, greatest(u32)))
 }

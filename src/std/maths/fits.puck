@@ -89,10 +89,8 @@ const settled: i64 = 4
 /// costs. Scratch arrays use ten `i64` entries per positive total, even for a single cost. Each of up to 256 rounds
 /// sorts the absolute relative errors. At the limit the last costs are returned without a convergence flag.
 export fn fit(parts: [fixed64], wholes: [fixed64], each: u32, before: [fixed64], more: &Supplies.Supply, to: &Fit) {
-  for j in 0..most_parts {
-    to.costs[j] = 0
-    to.off[j] = 0
-  }
+  to.costs = 0
+  to.off = 0
   to.apart = 0
   to.middle = 0
   to.rows = 0
@@ -247,7 +245,7 @@ positional fn root_of(x: u256) -> i256 {
 // information remains in a column after accounting for earlier columns. Returns zero if [to] is too short.
 positional fn solve(s: &Sums, n: u32 in 0..=most_parts, right: [i256], to: &[i256]) -> i256 {
   let m = stack([i256; most_parts * most_parts])
-  for k in 0..length(m) { m[k] = s.all[k] }
+  m = s.all
   let x = stack([i256; most_parts])
   for j in 0..n { x[j] = right[j] else 0 }
   var least = whole_part

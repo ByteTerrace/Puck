@@ -1,0 +1,19 @@
+interface Gate {
+  enum Way: u32 { left = 0 right = 1 }
+  flags Keys: u32 { none = 0 brass = 1 iron = 2 }
+  const most: u32 = 7
+  struct Ticket { way: Way = .left keys: Keys = .none count: u32 in 0..=most = 0 }
+  fn take(ticket: Ticket) -> Ticket pure
+}
+
+module Station implements Gate
+export fn take(ticket: Gate.Ticket) -> Gate.Ticket { return ticket }
+
+example {
+  let one = Gate.Ticket(way = .right, keys = .iron, count = Gate.most)
+  take(ticket = one).count == 7
+}
+
+module Train
+import Gate
+fn board() -> Gate.Ticket { return Gate.take(ticket = Gate.Ticket(count = Gate.most)) }

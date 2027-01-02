@@ -1,0 +1,13 @@
+/// Texts and bytes between a program and who started it.
+interface Streams {
+  import Services
+
+  /// Its number, or 0 if the program has none.
+  fn standard(which: Services.Standard) -> u64 node
+  /// The [Services.Answer.value] is how many bytes came, and 0 at the end.
+  fn read(stream: u64, to: &[u8]) -> Services.Answer node
+  /// Writes the first of [bytes], as text where a person reads it. The [Services.Answer.value] is how many.
+  fn write(stream: u64, bytes: [u8]) -> Services.Answer node
+  /// Has what goes to [which] go to [stream] from now on, for all of this process.
+  fn replace(which: Services.Standard, stream: u64) -> u32 node
+}

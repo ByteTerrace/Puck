@@ -11,7 +11,6 @@ import Amounts
 import Bounds
 import Core
 import Desks
-import Growable
 import Kinds
 import Maps
 import Types
@@ -104,9 +103,7 @@ positional fn nested_closed(
     is.given = desk.list_of(given)
   }
   let made = desk.typed(is)
-  if caches and not Growable.put(into = &seen, key = type, value = made, from = &desk.room.from) {
-    desk.room.mark_short()
-  }
+  if caches { desk.room.put_key(&seen, type, made) }
   return made
 }
 

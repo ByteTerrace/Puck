@@ -1,8 +1,7 @@
 /// A user who signs in on any device with a code that this program shows (RFC 8628). [Entra.device_code] makes such a
 /// credential. A program that shows the code in a way of its own reads it with [prompt_at].
 ///
-/// The module is raw because the function that shows the code goes by its address.
-raw module EntraDevice
+module EntraDevice
 import Admissions
 import Credentials
 import Durations
@@ -14,6 +13,7 @@ import JsonTrees
 import Lists
 import Secrets
 import Surroundings
+import Texts
 import Timers
 import Trusted
 import Urls
@@ -22,17 +22,16 @@ import Urls
 /// whoever types it lets this program in as themselves. It holds for [seconds].
 export struct Prompt { address: [u8] code: [u8] seconds: u64 }
 
-foreign puck { fn shows(prompt: ptr) -> u32 }
+unsafe { foreign puck { fn shows(prompt: ptr) -> u32 } }
 
 /// The prompt at [at], for the function of [Entra.Options.shows_code]. It holds during that call.
-export positional fn prompt_at(at: ptr) -> Prompt { return view_from_pointer([Prompt], at, 1)[0] }
+export positional unsafe fn prompt_at(at: ptr) -> Prompt { return view_from_pointer([Prompt], at, 1)[0] }
 
 const device_path: [u8] = "/oauth2/v2.0/devicecode"
 const usual_interval: u64 = 5      // Seconds, where the service names none (section 3.2), and more for `slow_down` (3.5).
 const longest_code: u64 = 64
 const usual_tries: u32 = 4         // For the one request that gets the code. A poll goes once.
-// The control character above the printable ones of ASCII, and the milliseconds of a second.
-const delete = 127
+// The milliseconds of a second.
 const second_ms = 1000
 
 // Returns the seconds to wait after a poll that came too early, or that nobody answered (section 3.5).
@@ -50,7 +49,7 @@ positional fn can_show(address: [u8], code: [u8]) -> bool {
       and Trusted.may_go(&at)
       and code != ""
       and length(code) <= longest_code
-      and all(for c in code { c > ' ' and c < delete })
+      and all(for c in code { Texts.is_graphic(c = c) })
 }
 
 example {
@@ -69,8 +68,8 @@ export positional fn sign_in(
 ) -> bool {
   let tenant = EntraTokens.tenant_of(&j, &s, &want) else { return false }
   let form = stack(Lists.List(u8))
-  EntraTokens.put(&j, &form, "client_id", s.app.client)
-  EntraTokens.put(&j, &form, "scope", EntraTokens.user_scope(&j, want.scope))
+  Urls.push_pair(&j.room, &form, "client_id", s.app.client)
+  Urls.push_pair(&j.room, &form, "scope", EntraTokens.user_scope(&j, want.scope))
   if not EntraTokens.put_claims(&j, &s, &want, &form) { return false }
   let response = stack(HttpRequests.Response)
   if not EntraTokens.post(&j, j.room.joined([s.authority, "/", tenant, device_path]), &form, usual_tries, &response) {
@@ -92,7 +91,7 @@ export positional fn sign_in(
   }
   if s.shows_code == 0 {
     Surroundings.say(j.room.joined(["To sign in, open ", prompt.address, " and type the code ", prompt.code, "\n"]))
-  } else if shows(at = ptr(s.shows_code), prompt = address(prompt)) != 1 {
+  } else if unsafe { shows(at = ptr(s.shows_code), prompt = address(prompt)) != 1 } {
     return j.fail(.signed_out, [s.name, ": the program did not show the code"])
   }
   let until = from.plus(Durations.seconds(min(seconds, s.patience)))
@@ -118,8 +117,8 @@ positional fn poll(
     if pause >= j.left(greatest(u32)) { break }
     Surroundings.sleep(u32(pause))
     let form = stack(Lists.List(u8))
-    EntraTokens.put(&j, &form, "grant_type", "urn:ietf:params:oauth:grant-type:device_code")
-    EntraTokens.put(&j, &form, "device_code", Secrets.disclosed(code))
+    Urls.push_pair(&j.room, &form, "grant_type", "urn:ietf:params:oauth:grant-type:device_code")
+    Urls.push_pair(&j.room, &form, "device_code", Secrets.disclosed(code))
     j.clear()
     // The scopes and claims went with the first request.
     if EntraTokens.ask_at_most(&j, &s, &want, &form, "", "", 1, &to) { return true }

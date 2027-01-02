@@ -1,6 +1,6 @@
 /// `--trace`: the file in which the threads of a command tell what they did ([Traces]), and the lines at the end that
-/// sum it up. The module is raw because the book of a trace takes the addresses of a clock and of a file.
-raw module Tracing
+/// sum it up.
+module Tracing
 import CommandLine
 import CommandLines
 import Durations
@@ -15,7 +15,7 @@ fn time() -> u64 { return Os.timer().nanoseconds }
 fn thread() -> u64 { return Os.thread_id() }
 
 // Puts [count] bytes at [text] behind the file [given], in one step that no other process cuts.
-fn put(given: ptr, text: ptr, count: u64) -> bool {
+unsafe fn put(given: ptr, text: ptr, count: u64) -> bool {
   return Os.write(file = u64(given), bytes = view_from_pointer([u8], text, min(count, Traces.room_bytes)))
 }
 
@@ -31,7 +31,7 @@ export positional fn open(m: &Shell.Shell, typed: &CommandLines.Parsed) -> bool 
   }
   Shell.make_folders(whole)
   if is_first { Shell.remove(whole) }
-  let file = Os.open_append(path = address(m.room.joined([whole, "\0"])))
+  let file = unsafe { Os.open_append(path = address(m.room.joined([whole, "\0"]))) }
   let lanes: &[u64] = m.room.zeros(Traces.lane_bytes / 8)
   let words: &[u64] = m.room.zeros(size(Traces.Book) / 8)
   if file == 0 or length(lanes) == 0 or length(words) == 0 {
@@ -39,17 +39,17 @@ export positional fn open(m: &Shell.Shell, typed: &CommandLines.Parsed) -> bool 
     Shell.warn(m.room.joined(["cannot write the trace `", whole, "`: ", m.why(), "\n"]))
     return false
   }
-  let b = &view_from_pointer(&[Traces.Book], address(words), 1)[0]
-  b.time = u64(address(time))
-  b.thread = u64(address(thread))
-  b.write = u64(address(put))
+  let b = unsafe { &view_from_pointer(&[Traces.Book], address(words), 1)[0] }
+  unsafe { b.time = u64(address(time)) }
+  unsafe { b.thread = u64(address(thread)) }
+  unsafe { b.write = u64(address(put)) }
   b.given = file
   b.process = Os.process_id()
-  if not Traces.open(&b, address(lanes), &m.system) {
+  if unsafe { not Traces.open(&b, address(lanes), &m.system) } {
     Shell.warn("no memory for the trace\n")
     return false
   }
-  m.trace.book = u64(address(b))
+  unsafe { m.trace.book = u64(address(b)) }
   Traces.joined(m.trace, 0)
   m.traced = whole
   // Every line behind this one begins with a comma, whoever writes it.
@@ -61,7 +61,7 @@ export positional fn open(m: &Shell.Shell, typed: &CommandLines.Parsed) -> bool 
 export positional fn close(m: &Shell.Shell, word: [u8], typed: &CommandLines.Parsed) {
   Traces.phase(m.trace, "")
   if m.trace.book == 0 { return }
-  let b = &view_from_pointer(&[Traces.Book], ptr(m.trace.book), 1)[0]
+  let b = unsafe { &view_from_pointer(&[Traces.Book], ptr(m.trace.book), 1)[0] }
   let is_first = CommandLines.given(&typed, CommandLine.opt_trace)
   let took = Os.timer().since(m.began).nanoseconds
   Traces.end(m.trace, m.began.nanoseconds, Traces.Piece(stage = .command, name = m.room.joined(["puckc ", word])))
@@ -107,6 +107,9 @@ positional fn sums(m: &Shell.Shell, b: &Traces.Book, took: u64) {
     let one = Traces.total(m.trace, stage, &name)
     if stage == .command or stage == .phase or (one.made == 0 and one.kept == 0) { continue }
     let kept = if one.kept == 0 then "" else m.room.joined([", ", m.room.decimal(one.kept), " kept"])
+    // What a run of a call costs hangs on its steps and not on how many calls there are, so these are told too.
+    let counts_steps = stage == .call or stage == .given_up
+    let steps = if counts_steps then m.room.joined([", ", m.room.decimal(one.amount), " ", Traces.unit(stage)]) else ""
     let shown: [u8] = name[0..one.name_at] else ""
     let longest = m.room.joined([", longest ", seconds(&m, one.longest), " ", shown])
     Shell.warn(m.room.joined([
@@ -115,6 +118,7 @@ positional fn sums(m: &Shell.Shell, b: &Traces.Book, took: u64) {
       ": ",
       m.room.decimal(one.made),
       kept,
+      steps,
       ", ",
       seconds(&m, one.time),
       longest,

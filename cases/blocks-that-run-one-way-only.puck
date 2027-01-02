@@ -1,5 +1,5 @@
 // puckc check prints "No check failed, but not every block ran every way"
-// puckc check prints "the machine code is reckoned to take more than the 268423168 bytes of stack that a test has"
+// puckc check prints "the machine code is reckoned to take more than the 67096576 bytes of stack that a test has"
 // puckc check prints "the interpreter gives a call up after 10000000 steps, so only the machine code ran to the end"
 module OneWay
 

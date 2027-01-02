@@ -8,11 +8,18 @@ const holder = document.createElement('template');
 // A page with Trusted Types can allow this policy by its name.
 const policy = globalThis.trustedTypes?.createPolicy('puck', { createHTML: text => text });
 // `LivePages.Act`, and the browser events for some of them.
-const acts = { press: 1, write: 2, turn: 3, send: 4, given: 5, begin: 6, key: 7, close: 8, answer: 9, hear: 10, draw: 11 };
+const acts = { press: 1, write: 2, turn: 3, send: 4, given: 5, begin: 6, key: 7, close: 8, answer: 9, hear: 10, draw: 11,
+  select: 12, scroll: 13, point: 14, follow: 15, compose: 16, add: 17, copy: 18, hit: 19 };
 const events = { click: acts.press, input: acts.write, change: acts.turn, submit: acts.send };
 // `Parts.Key`, by the key names of the browser.
 const keys = ['', 'Enter', 'Escape', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End',
   ...Array.from({ length: 12 }, (_, n) => `F${n + 1}`)];
+// `Parts.Held`.
+const held = { command: 1, shift: 2, alt: 4, control: 8 };
+// The characters of keys whose own are not ASCII, as on a Russian keyboard, by where the keys are.
+const places = { Space: ' ', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: "'",
+  Backquote: '`', Comma: ',', Period: '.', Slash: '/' };
+const is_mac = /^(Mac|iP)/.test(navigator.platform ?? '');
 // The messages for `Patches.Wrong`.
 const wrongs = ['',
   'the view has more parts or more text than its `Parts.Ui` has room for, so the page stays as it was',
@@ -20,7 +27,8 @@ const wrongs = ['',
   'a part of the view stands in one that cannot hold it, so the page stays as it was',
   'more was asked for at once than there is room for, so some of it never comes'];
 // The byte offsets of the members of `LivePages.Told`, and the maximum nesting depth of parts (`Parts.deepest`).
-const deepest = 32, way_at = 8, many_at = way_at + 4 * deepest, most_at = many_at + 4, value_at = most_at + 4;
+const deepest = 32, way_at = 8, many_at = way_at + 4 * deepest, most_at = many_at + 4,
+  anchor_at = most_at + 4, caret_at = anchor_at + 4, value_at = caret_at + 4;
 // The field in which an input method is composing a word. Nothing else may write to it until then.
 let composing = null;
 
@@ -51,6 +59,7 @@ function adopt(element) {
     all = [...element.children];
   }
   kin.set(element, all);
+  set_on_grid(element);
   all.forEach(adopt);
   return element;
 }
@@ -63,7 +72,7 @@ function dress(element, other, flags) {
   const is_typed = element.tagName === 'INPUT' && !/^(checkbox|radio|file)$/.test(element.type);
   const is_state = name => /^(checked|selected|open)$/.test(name) || (is_typed && name === 'value');
   for (const name of element.getAttributeNames()) {
-    if (!other.hasAttribute(name) && !is_state(name) && !/^(data-|style$)/.test(name)) element.removeAttribute(name);
+    if (!other.hasAttribute(name) && !is_state(name) && !/^(data-had$|style$|id$|aria-(controls|activedescendant|autocomplete)$)/.test(name)) element.removeAttribute(name);
   }
   for (const { name, value } of other.attributes) {
     if (!is_state(name) && element.getAttribute(name) !== value) element.setAttribute(name, value);
@@ -74,13 +83,65 @@ function dress(element, other, flags) {
     if ('checked' in element) element.checked = other.checked;
   }
   if (is_typed && flags & 1) write(element, other.value);
+  set_on_grid(element);
 }
+// Gives a part its place on the grid of characters (`Parts.Cells`), or takes it away. A policy for the page can forbid
+// styles in HTML but not these.
+function set_on_grid(element) {
+  cut_out(element);
+  if (element.dataset?.tells?.includes('hit')) element.style.cursor = 'pointer';
+  else if (element.style?.cursor === 'pointer') element.style.cursor = '';
+  const said = element.dataset?.at ?? '';
+  if (said === (grids.get(element) ?? '')) return;
+  grids.set(element, said);
+  const [placed, column, line, columns, lines, per = 1] = said.split(' '), style = element.style;
+  const across = count => `calc(${count / per} * var(--cell-wide, 1ch))`, down = count => `calc(${count / per} * var(--cell-high, 1lh))`;
+  const is_over = placed === 'at' || placed === 'above';
+  style.position = is_over ? 'absolute' : '';
+  style.left = is_over ? across(column) : '';
+  style.top = is_over ? down(line) : '';
+  style.translate = placed === 'above' ? '0 -100%' : '';
+  for (const [name, size] of [['width', across(columns)], ['height', down(lines)]]) {
+    const is_some = is_over && !/\(0 /.test(size);
+    style[name] = is_some ? size : '';
+    style[`min-${name}`] = placed === 'large' ? size : is_some ? '0' : '';
+  }
+}
+const grids = new WeakMap();
+// Cuts a part down to its rectangles on the grid (`Parts.shape_by`). The browser takes only pixels there, so this comes
+// again when the cells change.
+function cut_out(element) {
+  const said = element.dataset?.shape, box = said && element.parentElement?.closest('[data-tells~=scroll]');
+  if (!box) { if (said === undefined && shapes.delete(element)) element.style.clipPath = ''; return; }
+  const [wide, high] = ['wide', 'high'].map(name => parseFloat(box.style.getPropertyValue(`--cell-${name}`)) / (element.dataset.at?.split(' ')[5] ?? 1));
+  const now = `${wide} ${high} ${said}`;
+  if (!wide || shapes.get(element) === now) return;
+  shapes.set(element, now);
+  const all = said.split(' ').map(Number), path = [], put = number => Math.round(number * 100) / 100;
+  for (let k = 0; k < all.length; k += 4) path.push(`M${put(all[k] * wide)} ${put(all[k + 1] * high)}h${put(all[k + 2] * wide)}v${put(all[k + 3] * high)}h${-put(all[k + 2] * wide)}z`);
+  element.style.clipPath = `path("${path.join('')}")`;
+}
+const shapes = new WeakMap();
 function write(field, value) {
   if (field.value === value || field === composing) return;
   // Keep the caret where it was, limited to the length of the new text.
   const at = focused(field) === field && typeof field.selectionStart === 'number' ? [field.selectionStart, field.selectionEnd] : null;
   field.value = value;
   if (at) field.setSelectionRange(...at.map(one => Math.min(one, value.length)));
+}
+
+// Returns where the selection of a field starts and where its caret is.
+const ends_of = field => {
+  const ends = [field.selectionStart ?? 0, field.selectionEnd ?? 0];
+  return field.selectionDirection === 'backward' ? ends.reverse() : ends;
+};
+// What the program knows of the selection in each field.
+const told_at = new WeakMap();
+function set_selection(field, anchor, caret) {
+  const [from, to] = ends_of(field);
+  if (from !== anchor || to !== caret) {
+    field.setSelectionRange(Math.min(anchor, caret), Math.max(anchor, caret), caret < anchor ? 'backward' : 'forward');
+  }
 }
 
 // Returns the parts under [root] that match a selector.
@@ -110,10 +171,44 @@ function settle(root, left = new Set(), is_drawn = false) {
     for (const one of dialog?.parentNode.children ?? root.querySelectorAll('[inert]')) one.inert = Boolean(dialog) && one !== dialog;
   }
   for (const log of own(root, '[role=log]')) if (!left.has(log)) log.scrollTop = log.scrollHeight;
+  // What the program shows or gives the focus by a number that it has not used before.
+  for (const [name, act] of [['focuses', one => one.focus({ preventScroll: true })],
+    ['shows', one => one.scrollIntoView({ block: 'nearest', inline: 'nearest' })]]) {
+    for (const one of own(root, `[data-${name}]`)) {
+      const nth = one.dataset[name], had = numbers.get(one) ?? {};
+      if (had[name] === nth) continue;
+      numbers.set(one, { ...had, [name]: nth });
+      act(one);
+    }
+  }
+  offer(root);
   const first = own(root, '[autofocus]:not([data-had])')[0];
   if (first) {
     first.dataset.had = '';
     first.focus();
+  }
+}
+
+const numbers = new WeakMap();
+
+// Has a screen reader read the chosen one of the offers while the focus stays in the field.
+let offered = 0;
+function offer(root) {
+  const list = own(root, '[role=listbox]').at(-1), field = focused(root);
+  const names = ['aria-controls', 'aria-activedescendant', 'aria-autocomplete'];
+  for (const one of own(root, '[aria-activedescendant]')) if (one !== field || !list) for (const name of names) one.removeAttribute(name);
+  if (!list || !/^(INPUT|TEXTAREA)$/.test(field?.tagName)) return;
+  const chosen = list.querySelector('[aria-selected=true]');
+  for (const one of [list, chosen]) if (one && !one.id) one.id = `offer-${offered += 1}`;
+  [list.id, chosen?.id ?? '', 'list'].forEach((value, k) => {
+    if (field.getAttribute(names[k]) !== value) field.setAttribute(names[k], value);
+  });
+  // A positioned panel can be the offset parent of both the list and its rows.
+  // Measure from the list's own viewport so only the list scrolls.
+  if (chosen) {
+    const top = chosen.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientTop;
+    const bottom = top + chosen.offsetHeight - list.clientHeight;
+    if (top < 0 || bottom > 0) list.scrollTop += Math.min(top, Math.max(0, bottom));
   }
 }
 
@@ -168,6 +263,13 @@ function walk(root, top, steps) {
         const one = adopt(html().firstElementChild ?? Object.assign(document.createElement('div'), { hidden: true }));
         if (top) { close(top); top.replaceWith(one); } else root.append(one);
         here = top = one;
+        break;
+      }
+      case 10: {
+        const anchor = number(), caret = number();
+        if (here === composing) break;
+        set_selection(here, anchor, caret);
+        told_at.set(here, ends_of(here));
         break;
       }
       case 9: console.error(`the interface: ${wrongs[number()]}`); break;
@@ -240,7 +342,10 @@ export async function open(module, root = document.body, blank = {}, how = null,
           start = Number(live);
           how.placed(Number(places));
         },
-        apply: (from, count) => { top = apply(root, top, bytes(from, count), how !== null); },
+        apply: (from, count) => {
+          top = apply(root, top, bytes(from, count), how !== null);
+          watch();
+        },
         begin_event: (name, size) => said.push({ __proto__: null, what: text(name, size) }),
         event_text: (name, size, from, count) => { said.at(-1)[text(name, size)] = text(from, count); },
         event_flag: (name, size, flag) => { said.at(-1)[text(name, size)] = !!flag; },
@@ -284,11 +389,11 @@ export async function open(module, root = document.body, blank = {}, how = null,
 
   // Passes an event to the program and returns what the page does next: 0 if nothing handled it, 1 if it was handled,
   // and 2 to insert two spaces.
-  function ask(act, way = [], value = '', many = undefined) {
+  function ask(act, way = [], value = '', many = undefined, ends = [0, 0]) {
     if (is_dead) return 0;
     if (is_busy) {
       // A listener for a message can itself cause an event, which must wait until the current one is finished.
-      waiting.push([act, way, value, many]);
+      waiting.push([act, way, value, many, ends]);
       return 1;
     }
     const at = told();
@@ -303,6 +408,8 @@ export async function open(module, root = document.body, blank = {}, how = null,
       many = value.length;
     }
     at.setUint32(many_at, many, true);
+    at.setUint32(anchor_at, ends[0], true);
+    at.setUint32(caret_at, ends[1], true);
     let becomes = 0;
     is_busy = true;
     try {
@@ -337,6 +444,8 @@ export async function open(module, root = document.body, blank = {}, how = null,
 
   // Returns the innermost part that was pressed. The pressed element itself can be one that is not a part.
   const part_of = event => event.composedPath().find(one => kin.has(one));
+  // Returns the innermost part around an event that matches [selector].
+  const own_path = (event, selector) => event.composedPath().find(one => kin.has(one) && one.matches(selector));
   // Returns the part that another event occurred on. Events in fields that belong to others are not for this interface.
   const own_of = event => kin.has(event.target) ? event.target : null;
 
@@ -353,7 +462,86 @@ export async function open(module, root = document.body, blank = {}, how = null,
       const { read } = new TextEncoder().encodeInto(value, new Uint8Array(Math.min(most(), value.length * 3)));
       if (read < value.length) write(element, value = value.slice(0, read));
     }
-    return ask(act, way, value);
+    if (tells(element, 'select')) told_at.set(element, ends_of(element));
+    return ask(act, way, value, undefined, /^(INPUT|TEXTAREA)$/.test(element.tagName) ? ends_of(element) : undefined);
+  }
+
+  // ---- What a part tells besides its event (`Parts.Telling`)
+  const tells = (element, what) => kin.has(element) && (element.dataset.tells ?? '').split(' ').includes(what);
+  const seen = new Map();
+  const tell_part = (element, what, value = '', ends = undefined) => {
+    const way = way_to(element);
+    return way ? ask(acts[what], way, value, undefined, ends) : 0;
+  };
+  // A browser tells of a selection later than of a text, and at the document or at the field, so each is compared with
+  // the last one told.
+  function hear_selection(is_new = false) {
+    const field = focused(root);
+    if (!tells(field, 'select') || field === composing) return;
+    const known = told_at.get(field);
+    // When a patch closes a dialog, returning focus can reset a textarea to zero.
+    // Keep any selection the patch just set, including a jump to a different line.
+    if (is_new && is_busy && known && field.tagName === 'TEXTAREA') set_selection(field, ...known);
+    const ends = ends_of(field);
+    if (!is_new && known && ends[0] === known[0] && ends[1] === known[1]) return;
+    told_at.set(field, ends);
+    tell_part(field, 'select', '', ends);
+  }
+  // The size of a character in the font of [element]. A browser rounds the height of each line and the width of each
+  // letter by rules of its own, which add up in a long text, so many real ones are measured.
+  function cell_of(element) {
+    const probe = document.createElement('div'), own = getComputedStyle(element);
+    for (const [name, value] of Object.entries({ position: 'absolute', visibility: 'hidden', border: '0', padding: '0', width: 'auto', whiteSpace: 'pre', font: own.font, lineHeight: own.lineHeight })) probe.style[name] = value;
+    probe.textContent = Array(100).fill('0'.repeat(100)).join('\n');
+    element.append(probe);
+    const { width, height } = probe.getBoundingClientRect();
+    probe.remove();
+    return [width / 100 || 8, height / 100 || 16];
+  }
+  // Tells which cells the box [element] shows, if they are others than before.
+  function hear_scroll(element, is_new = false) {
+    const last = seen.get(element);
+    if (!last) return;
+    if (is_new) last.cell = cell_of(element);
+    const [wide, high] = last.cell;
+    // What stands on the grid inside goes by these ([set_on_grid]).
+    if (is_new) for (const [name, size] of [['--cell-wide', wide], ['--cell-high', high]]) element.style.setProperty(name, `${size}px`);
+    if (is_new) for (const one of element.querySelectorAll('[data-shape]')) cut_out(one);
+    const now = [Math.max(0, element.scrollLeft) / wide, Math.max(0, element.scrollTop) / high, element.clientWidth / wide, element.clientHeight / high]
+      .map(one => Math.floor(one + 0.01)).join(' ');
+    if (now === last.now || element.clientHeight === 0) return;
+    last.now = now;
+    tell_part(element, 'scroll', now);
+  }
+  const sizes = globalThis.ResizeObserver && new ResizeObserver(all => { for (const { target } of all) hear_scroll(target, true); });
+  // Notes the parts that tell of scrolling, which come and go with the steps.
+  function watch() {
+    if (how) return;
+    for (const one of seen.keys()) if (!root.contains(one)) { seen.delete(one); sizes?.unobserve(one); }
+    for (const one of own(root, '[data-tells~=scroll]')) {
+      if (seen.has(one)) continue;
+      seen.set(one, { cell: [8, 16], now: '' });
+      one.addEventListener('scroll', () => hear_scroll(one), { passive: true });
+      sizes?.observe(one);
+    }
+  }
+  // Returns the cell of [element] under the pointer, or with a half as [more] the one behind the nearest edge of two.
+  const cell_at = (element, event, more = 0) => {
+    const { left, top } = element.getBoundingClientRect(), around = element.closest('[data-tells~=scroll]');
+    const [wide, high] = seen.get(around)?.cell ?? cell_of(element.parentNode), per = Number(element.dataset.at?.split(' ')[5] ?? 1);
+    return `${Math.floor((event.clientX - left) / wide * per + more)} ${Math.floor((event.clientY - top) / high * per)} 1 1`;
+  };
+  let resting = 0, pointed = null;
+  // A part hears that the pointer left it behind what the next one hears, and so knows where the pointer went.
+  function rest(event, element) {
+    clearTimeout(resting);
+    if (!element && !pointed) return;
+    resting = setTimeout(() => {
+      const last = pointed;
+      pointed = element;
+      if (element && root.contains(element)) tell_part(element, 'point', cell_at(element, event));
+      if (last && last !== element && root.contains(last)) tell_part(last, 'point');
+    }, 350);
   }
 
   const has_choice = element => element?.tagName === 'SELECT' || /^(checkbox|radio|file)$/.test(element?.type);
@@ -363,23 +551,68 @@ export async function open(module, root = document.body, blank = {}, how = null,
       if (act === (has_choice(element) ? acts.write : acts.turn)) return;
       // With one of these modifier keys, the user wants to open the link elsewhere.
       if (act === acts.press && (event.ctrlKey || event.metaKey || event.shiftKey) && element?.closest?.('a')) return;
+      if (act === acts.press && (is_mac ? event.metaKey : event.ctrlKey) && tells(element, 'follow')) {
+        hear_selection();
+        if (tell_part(element, 'follow', cell_at(element, event))) event.preventDefault();
+        return;
+      }
       if (hear(act, element)) event.preventDefault();
     });
   }
-  root.addEventListener('compositionstart', event => { composing = event.target; });
+  root.addEventListener('compositionstart', event => {
+    if (tells(event.target, 'compose')) tell_part(event.target, 'compose', 'on');
+    composing = event.target;
+  });
   root.addEventListener('compositionend', event => {
     composing = null;
+    if (tells(event.target, 'compose')) tell_part(event.target, 'compose');
     hear(acts.write, own_of(event));
   });
+  // A field with a text of the program to copy, such as what several carets have selected, gives that.
+  for (const name of ['copy', 'cut']) root.addEventListener(name, event => {
+    const field = own_of(event), text = field?.dataset.copies;
+    if (!text || !event.clipboardData) return;
+    event.clipboardData.setData('text/plain', text);
+    event.preventDefault();
+    tell_part(field, 'copy', name);
+  });
+  // Returns the chord of a key press (`Parts.Chord`) as the program reads it, or 0 for one that only writes a character.
+  function chord_of(event) {
+    const command = is_mac ? event.metaKey : event.ctrlKey, control = is_mac && event.ctrlKey;
+    // The key for more characters is Ctrl and Alt at once on Windows, and there the key with the logo is the system's.
+    if (event.isComposing || event.getModifierState?.('AltGraph') || (!is_mac && event.metaKey)) return 0;
+    const key = Math.max(keys.indexOf(event.key), 0);
+    let character = '', has_shift = event.shiftKey;
+    if (key === 0) {
+      if (!command && !control && !event.altKey) return 0;
+      character = event.key.length === 1 ? event.key.toLowerCase() : '';
+      if (!/^[ -~]$/.test(character) || (is_mac && event.altKey)) {
+        character = /^(Key|Digit)(.)$/.exec(event.code)?.[2].toLowerCase() ?? places[event.code] ?? '';
+      }
+      if (character === '') return 0;
+      // For other characters, Shift is how some keyboards write them.
+      has_shift &&= /[a-z0-9 ]/.test(character);
+    }
+    const by = (command ? held.command : 0) + (has_shift ? held.shift : 0) + (event.altKey ? held.alt : 0) + (control ? held.control : 0);
+    return key + 256 * (character ? character.charCodeAt(0) : 0) + 65536 * by;
+  }
+  const press = (element, chord) => {
+    const way = element && way_to(element);
+    return way ? ask(acts.key, way, '', chord, ends_of(element)) : 0;
+  };
   // A drawn target handles the keys itself.
   if (!how) root.addEventListener('keydown', event => {
-    const element = own_of(event), key = keys.indexOf(event.key);
-    if (key < 1 || event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
-    const way = element && way_to(element);
-    if (!way) return;
-    if (event.key === 'Escape') leaves = true;
-    if (event.key === 'Tab' && leaves) { leaves = false; return; }
-    const becomes = ask(acts.key, way, '', key);
+    const element = own_of(event), chord = chord_of(event);
+    const is_tab = event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey;
+    if (is_tab && leaves) { leaves = false; return; }
+    if (!/^(Shift|Control|Alt|Meta|Escape)$/.test(event.key)) leaves = false;
+    if (chord === 0) return;
+    hear_selection();
+    const becomes = press(element, chord);
+    // Escape and then Tab always leads out of a field that has a use for Tab. Where Escape closes something first, it
+    // takes another one.
+    if (event.key === 'Escape') leaves = !becomes || was_escape;
+    was_escape = event.key === 'Escape';
     if (becomes) event.preventDefault();
     if (becomes === 2 && !element.readOnly) {
       // Insert the spaces as if typed, so that a single undo removes them.
@@ -389,6 +622,50 @@ export async function open(module, root = document.body, blank = {}, how = null,
       }
     }
   });
+  let was_escape = false;
+  // The menu of a browser and the gestures of a phone undo without a key, and a program that undoes itself hears the key.
+  root.addEventListener('beforeinput', event => {
+    const nth = ['historyUndo', 'historyRedo'].indexOf(event.inputType);
+    if (nth >= 0 && press(own_of(event), 256 * 122 + 65536 * (held.command + nth * held.shift))) event.preventDefault();
+  });
+  if (!how) {
+    document.addEventListener('selectionchange', () => hear_selection());
+    for (const name of ['selectionchange', 'select', 'keyup', 'pointerup']) root.addEventListener(name, () => hear_selection());
+    // A field that gets the focus says where its caret is, also where the program put it.
+    root.addEventListener('focusin', () => hear_selection(true));
+    root.addEventListener('pointerdown', event => { if (own_path(event, '[data-leaves-focus]')) event.preventDefault(); });
+    root.addEventListener('mousedown', event => { if (own_path(event, '[data-leaves-focus]')) event.preventDefault(); });
+    root.addEventListener('mousedown', event => {
+      const field = event.altKey && event.button === 0 ? own_path(event, '[data-tells~=add]') : null;
+      if (!field) return;
+      event.preventDefault();
+      if (focused(root) !== field) field.focus({ preventScroll: true });
+      hear_selection();
+      tell_part(field, 'add', cell_at(field, event, 0.5));
+    });
+    // What the user presses and drags, until the button is up again.
+    let held_at = null;
+    const hit = event => {
+      const [element, last] = held_at, cell = cell_at(element, event);
+      if (cell === last || !root.contains(element)) return;
+      held_at[1] = cell;
+      tell_part(element, 'hit', cell);
+    };
+    root.addEventListener('pointerdown', event => {
+      const element = event.button === 0 ? own_path(event, '[data-tells~=hit]') : null;
+      if (!element) return;
+      event.preventDefault();
+      if (event.isTrusted) element.setPointerCapture(event.pointerId);
+      held_at = [element, ''];
+      hit(event);
+    });
+    for (const name of ['pointerup', 'pointercancel']) root.addEventListener(name, () => { held_at = null; });
+    root.addEventListener('pointermove', event => {
+      if (held_at) hit(event);
+      if (event.pointerType !== 'touch') rest(event, event.buttons === 0 ? own_path(event, '[data-tells~=point]') : null);
+    }, { passive: true });
+    (root.host ?? root).addEventListener('pointerleave', event => rest(event, null));
+  }
   root.addEventListener('focusout', () => { leaves = false; });
   // The program decides whether a dialog closes. If the browser closes it anyway and it is still in the view, open it
   // again.
@@ -433,6 +710,7 @@ export async function open(module, root = document.body, blank = {}, how = null,
   };
   if (is_filled) {
     settle(root);
+    watch();
     // The user can have changed fields before the program was ready, or the browser can have restored them. Report
     // these changes.
     for (const one of own(root, 'input, textarea, select')) {
@@ -457,5 +735,5 @@ export async function open(module, root = document.body, blank = {}, how = null,
     is_asleep = is;
     if (!is) for (const one of missed.splice(0)) answer(...one);
   };
-  return { given, tell, sleep, files, ask, way_to, run, memory, state, get root() { return top; } };
+  return { given, tell, sleep, files, ask, way_to, cell_at, run, memory, state, get root() { return top; } };
 }

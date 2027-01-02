@@ -1,0 +1,51 @@
+/// The flames behind the engines of a craft in the menus. Each craft has two of them, which are seen in turn, and all
+/// their points flicker by chance. The original has this in `craft_thruster_fx.c`.
+module Flames
+import Displays
+import Lobbies
+import Rosters
+import Seats
+import Shines
+import Singles
+
+const n256: Singles.Single = Singles.of("256")
+
+export const flame_most: u32 = 16
+export const nothing: u32 = 0xFFFFFFFF
+/// How far back each point of a flame lies, as it was made and as it is now.
+export struct Flame without == {
+  mesh: u32 = nothing
+  count: u32 in 0..=flame_most = 0
+  from: [i32; flame_most]
+  now: [i32; flame_most]
+}
+const engines: [[u8]; 2] = ["eng_a", "eng_b"]
+
+/// Reads the two flames of a model. Without a model there are none.
+export positional fn read(f: &[Flame; 2], w: Rosters.Works, l: Rosters.Library, model: u32) {
+  for k in 0..2u32 {
+    f[k].mesh = nothing
+    f[k].count = 0
+    if model >= Rosters.models_most { continue }
+    let mesh = Seats.tagged(l.models[model], engines[k]) else { continue }
+    f[k].mesh = mesh
+    for n in 0..flame_most {
+      let p = w.scene.points[wrap(w.scene.meshes[mesh].points + n)] else { break }
+      f[k].from[n] = i32(wrap(i16(p.z.times(n256).cut())))
+      f[k].now[n] = f[k].from[n]
+      if n > 0 and f[k].from[n] - f[k].from[0] >= 16 { break }
+      f[k].count = n + 1
+    }
+  }
+}
+/// Has one of them flicker, the more the faster the craft flies.
+export positional fn flicker(l: &Lobbies.Lobby, both: &[Flame; 2], craft: u32, speed: Singles.Single) {
+  let f = &both[if l.pictures_shown % 2 == 1 then 0 else 1]
+  if f.mesh == nothing { return }
+  let reach = Shines.flame_at(
+    speed,
+    Singles.of(Displays.least_speeds[craft % 9]),
+    Singles.of(Displays.greatest_speeds[craft % 9]),
+  )
+  for n in 0..f.count { f.now[n] = wrap(f.from[n] - Lobbies.throw(&l) % i32(max(reach, 1))) }
+}

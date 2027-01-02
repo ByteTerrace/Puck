@@ -1,0 +1,13 @@
+interface Count {
+  fn smaller(a: u32, b: u32) -> u32 where a <= b and result <= b pure
+}
+
+module More implements Count  // says T025 "requires conditions"
+export fn smaller(a: u32, b: u32) -> u32 where a < b and result <= b { return a }
+
+module Less implements Count  // says T025 "does not promise"
+export fn smaller(a: u32, b: u32) -> u32 { return greatest(u32) }
+
+interface Storage { fn drop(one: &[u8], two: &[u8]) ends one node }
+module Other implements Storage  // says T025 "ends different memory"
+export fn drop(one: &[u8], two: &[u8]) ends two { }

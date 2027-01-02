@@ -1,0 +1,147 @@
+/// The first screen: who owns the names and the makings of the game, and whether the console has more memory. The
+/// original has this in `title_frontend.c`.
+module Notices
+import Cartridges
+import Frames
+import Lobbies
+import Menus
+import Rosters
+import Sheets
+import Singles
+import Titles
+import Waves
+
+// Numbers that the original writes out.
+const n0_84: Singles.Single = Singles.of("0.84")
+const n0_5: Singles.Single = Singles.of("0.5")
+const n3: Singles.Single = Singles.of("3")
+const n2: Singles.Single = Singles.of("2")
+const n254: Singles.Single = Singles.of("254")
+const n0_48: Singles.Single = Singles.of("0.48")
+const n1_2: Singles.Single = Singles.of("1.2")
+const n10: Singles.Single = Singles.of("10")
+const n0_3: Singles.Single = Singles.of("0.3")
+const n0_95: Singles.Single = Singles.of("0.95")
+const n0_05: Singles.Single = Singles.of("0.05")
+const n0_018: Singles.Single = Singles.of("0.018")
+const n0_005: Singles.Single = Singles.of("0.005")
+const less5: Singles.Single = Singles.of("-5")
+const n45: Singles.Single = Singles.of("45")
+const n180: Singles.Single = Singles.of("180")
+const n0_56: Singles.Single = Singles.of("0.56")
+const n2_41421008: Singles.Single = Singles.of("2.41421008")
+
+const zero = Singles.zero
+const one = Singles.one
+const usual: u32 = 0
+const hand: u32 = 9
+const lines: u32 = 14
+const lines_at: u32 = 0x800BE1BC
+const red_at: u32 = 0x800BDC8C
+// How high each line stands.
+const heights_at: u32 = 0x80099F9C
+
+export enum Step: u8 { comes = 0 stays = 1 goes = 2 }
+export struct Notice without == {
+  step: Step = .comes
+  gold: u32 = 0
+  part: Singles.Single
+  swing: Singles.Single
+  time: Singles.Single
+  clock: Singles.Single
+  long: Singles.Single
+}
+
+/// Begins with it.
+export positional fn begin(l: &Lobbies.Lobby, n: &Notice, rom: [u8], w: &Rosters.Works, library: &Rosters.Library) {
+  let inks = Menus.read_inks(rom)
+  let has_more = l.keeper.player.has_more_room
+  n.gold = inks.gold
+  Lobbies.set_view(&l, 640, 480)
+  let b = &l.board
+  Sheets.load(&b, rom, hand, usual, 15, 0x94)
+  Sheets.add_hand(&b, hand, 20)
+  Sheets.lay_as(&b, .centred, 0x280, 0)
+  for i in 0..lines {
+    let x: i32 = match i { 8 { -0x62 } 12 { -0x13 } else { 0 } }
+    let text = Cartridges.name_at(
+      rom,
+      Cartridges.menu_table_at(Cartridges.word_at(rom, wrap(Cartridges.menu_table_at(lines_at) + i * 4))),
+      255,
+    )
+    let y = Cartridges.signed_half_at(rom, wrap(Cartridges.menu_table_at(heights_at) + i * 2))
+    Sheets.write(&b, hand, text, i, x - 0x140, y - ((if has_more then 0x84 else 0x48) + 20))
+    Sheets.tint(&b, hand, i, if i == 8 or i == 12 then Menus.ink_at(rom, red_at) else inks.pale)
+    let _ = Sheets.centre(&b, hand, i, if i == 0 then n0_84 else n0_5)
+    if i == 12 and not has_more { break }
+  }
+  let _ = Rosters.read_pair(rom, "frontend/mempak/mempak", Rosters.usual_finish(), &w, &library)
+  n.step = .comes
+  n.part = zero
+  n.swing = one
+  n.time = zero
+  n.clock = zero
+  n.long = if has_more then n3 else n2
+}
+positional fn fade(l: &Lobbies.Lobby, part: Singles.Single) {
+  for i in 0..lines { Sheets.fade(&l.board, hand, i, Sheets.byte_of(part.times(n254))) }
+}
+
+/// Goes through a tick here. False once it has been seen.
+export positional fn update(l: &Lobbies.Lobby, n: &Notice) -> bool {
+  let time = l.time
+  var is_over = false
+  n.clock = n.clock.plus(time)
+  match n.step {
+    comes {
+      n.part = n.part.plus(n2.times(time))
+      if n.part.above(one) { n.part = one }
+      fade(&l, n.part)
+      if n.part.same(one) { n.step = .stays }
+    }
+    stays {
+      n.time = n.time.plus(time)
+      if n.time.above(n.long) {
+        n.time = n.long
+        n.step = .goes
+      }
+    }
+    goes {
+      n.part = n.part.minus(n2.times(time))
+      if n.part.less(zero) { n.part = zero }
+      fade(&l, n.part)
+      is_over = n.part.same(zero)
+    }
+  }
+  Titles.show_no_pad(&l, hand, 14, -44, n0_48, n1_2, n.gold, n.part)
+  l.view.thing_count = 0
+  l.view.light_count = 0
+  if n.step != .comes and l.keeper.player.has_more_room {
+    // The picture of the memory jumps in, and sways.
+    var size = Waves.sine(n.clock.times(n10)).times(n.swing).times(n0_3).plus(one)
+    if n.clock.above(one) {
+      n.swing = n.swing.minus(n2.times(time))
+      if n.swing.less(zero) { n.swing = zero }
+    }
+    if n.clock.at_least(n0_5) and n.clock.at_most(one) {
+      size = size.times(Lobbies.ease(n2.times(n.clock.minus(n0_5))).times(n0_95).plus(n0_05))
+    }
+    if n.step == .goes { size = size.times(n.part) }
+    size = size.times(n0_018)
+    if size.above(n0_005) {
+      let m = stack(Frames.Frame())
+      Frames.set_scale(&m, size, size, size)
+      Frames.turn_by(&m, .x, less5)
+      Frames.turn_by(&m, .y, Waves.sine(n.clock.times(n1_2)).times(n45).plus(n180))
+      m.m[10] = m.m[10].plus(n0_56)
+      m.m[11] = m.m[11].plus(n2_41421008)
+      Lobbies.put(&l.view, .model, 0, 0, m)
+    }
+  }
+  if is_over {
+    Lobbies.ask(&l, .silence, 0, 0, 0, 0)
+    return false
+  }
+  Lobbies.show(&l, Lobbies.nothing, Lobbies.list_of(usual))
+  return true
+}

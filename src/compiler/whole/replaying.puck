@@ -2,7 +2,7 @@
 ///
 /// The bytes have what each seat got in each tick. This says of it what the players did, plays that again with the code
 /// that the node hears devices with, and compares. Where a seat then gets something else, the text has its bytes.
-raw module Replaying
+module Replaying
 import CommandLine
 import CommandLines
 import Arenas
@@ -14,6 +14,7 @@ import GamepadModels
 import Gamepads
 import Holdings
 import Identities
+import Integers
 import Layouts
 import Lists
 import Paths
@@ -96,7 +97,7 @@ positional fn refuse(first: [u8], second: [u8], third: [u8]) -> u32 {
 // The replay [bytes] of the file [path] as a text, or `none` once it said why there is none. The plan of its world lies
 // in the store that has the file, or the one lies there that the store plays now.
 positional fn printed(m: &Shell.Shell, path: [u8], bytes: [u8]) -> [u8]? {
-  let head = &Identities.ReplayHead(address(bytes))
+  let head = unsafe { &Identities.ReplayHead(address(bytes)) }
   let family = m.room.copy(Identities.family(of = &head.identity))
   if head.identity.is_started() {
     let _ = refuse("a question started `", family, "`, and a text plays worlds that run by themselves")
@@ -403,17 +404,15 @@ positional fn tidy(m: &Shell.Shell, value: fixed64) -> [u8] {
   return m.room.copy(Texts.without_zeros(Texts.rounded_fixed64(value, 4, stack([u8; Texts.longest_number]))))
 }
 positional fn model_of(family: GamepadModels.Family) -> [u8] {
-  return match family {
-    dualsense { "dualsense" }
-    switch_pro { "switch" }
-    steam { "steam" }
-    triton { "triton" }
-    deck { "deck" }
-    else { "" }
+  let model: ReplayFiles.Model = match family {
+    dualsense { .dualsense }
+    switch_pro { .switch_pro }
+    steam { .steam }
+    triton { .triton }
+    deck { .deck }
+    else { .plain }
   }
-}
-positional fn whole(m: &Shell.Shell, value: i64) -> [u8] {
-  return m.room.copy(Texts.decimal(value, stack([u8; Texts.longest_number])))
+  return ReplayFiles.model_word(model)
 }
 
 // Looks up in all ticks which gamepad each player holds.
@@ -431,7 +430,7 @@ positional fn find_models(m: &Shell.Shell, w: &Writing, ticks: [u8]) {
       let command = command_of(&m, one.commands, of.seat, 0)
       let own = held(command, seat.places, of.place, bytes)
       if length(own.bytes) == bytes and own.here {
-        w.models[of.person] = model_of(PlayerDevices.State(address(own.bytes)).took)
+        unsafe { w.models[of.person] = model_of(PlayerDevices.State(address(own.bytes)).took) }
       }
     }
   }
@@ -447,7 +446,7 @@ positional fn write_all(m: &Shell.Shell, w: &Writing, ticks: [u8], apart: [Apart
   while next_tick(&r, &one) bound greatest(u32) {
     while next < length(apart) bound greatest(u32) {
       if apart[next].tick > one.number { break }
-      line(&m, &w, one.number, ["seat", w.family, whole(&m, apart[next].seat), m.room.hex(apart[next].bytes)])
+      line(&m, &w, one.number, ["seat", w.family, m.room.decimal(apart[next].seat), m.room.hex(apart[next].bytes)])
       next += 1
     }
     move_players(&m, &w, &one.players)
@@ -458,7 +457,7 @@ positional fn write_all(m: &Shell.Shell, w: &Writing, ticks: [u8], apart: [Apart
       if is(seat, words) {
         let command = command_of(&m, one.commands, nth, size(TextInput.Text))
         if length(command) != size(TextInput.Text) { continue }
-        let typed = TextInput.typed(text = TextInput.Text(address(command)))
+        let typed = unsafe { TextInput.typed(text = TextInput.Text(address(command))) }
         if typed != "" and all(for c in typed { c >= ' ' }) { line(&m, &w, one.number, ["text", typed]) }
         continue
       }
@@ -486,7 +485,7 @@ positional fn write_player(
   own: Held,
   is_gamepad: bool,
 ) {
-  let name = whole(&m, person + 1)
+  let name = m.room.decimal(person + 1)
   if not own.here {
     if w.is_there[person] { line(&m, &w, tick, ["leave", name]) }
     w.is_there[person] = false
@@ -495,9 +494,9 @@ positional fn write_player(
   }
   let devices = stack(PlayerDevices.State)
   if is_gamepad {
-    devices.gamepad = Gamepads.Gamepad(address(own.bytes))
+    unsafe { devices.gamepad = Gamepads.Gamepad(address(own.bytes)) }
   } else {
-    devices = PlayerDevices.State(address(own.bytes))
+    unsafe { devices = PlayerDevices.State(address(own.bytes)) }
   }
   // The keyboard alone gives a player no gamepad, but for one whose world knows of nothing else.
   let by_keys = devices.took == .none or devices.took == .keys or devices.took == .touch
@@ -615,7 +614,7 @@ positional fn write_desk(
   }
   // What a text cannot say goes in as bytes ([compare]).
   if (now.moved.x != 0 or now.moved.y != 0) and max(abs(now.moved.x), abs(now.moved.y)) <= 32767 {
-    line(&m, &w, tick, ["mouse", whole(&m, now.moved.x), whole(&m, now.moved.y)])
+    line(&m, &w, tick, ["mouse", m.room.decimal(now.moved.x), m.room.decimal(now.moved.y)])
   }
   if now.wheel != 0 or now.wheel_across != 0 {
     let up: fixed64 = fixed64(clamp(now.wheel, -24000, 24000)) / 120
@@ -626,7 +625,7 @@ positional fn write_desk(
 
 positional fn key_name(m: &Shell.Shell, key: u32) -> [u8] {
   let name = Controls.name(key)
-  return if name == "" then whole(&m, key) else name
+  return if name == "" then m.room.decimal(key) else name
 }
 
 // What went down, each with its time in the tick.
@@ -637,7 +636,7 @@ positional fn write_presses(m: &Shell.Shell, w: &Writing, tick: u64, name: [u8],
     let bits = if nth < 4 then now.presses[nth & 3] else now.presses_more[nth & 3]
     if bits == 0 { break }
     let control = bits & 511
-    last = max(last, u32(min((u64(bits >> 16) * min(span, 1000000) + 65535) / 65536, 999999)))
+    last = max(last, u32(min(Integers.scale_up(x = u64(bits >> 16), by = min(span, 1000000), over = 65536), 999999)))
     if control < Controls.keys_end {
       line_at(&m, &w, tick, last, ["key", key_name(&m, control), "down"])
       if not PlayerDevices.is_down(devices = now, key = control) {
@@ -700,7 +699,7 @@ positional fn gives_words(m: &Shell.Shell, w: &Writing, given: [u8]) -> bool {
     return true
   }
   w.heard.words_of(words = &made)
-  return view_from_pointer([u8], address(made), size(TextInput.Text)) == given
+  return unsafe { view_from_pointer([u8], address(made), size(TextInput.Text)) == given }
 }
 
 positional fn gives(m: &Shell.Shell, w: &Writing, nth: u32, given: [u8], now: u32) -> bool {
@@ -718,10 +717,14 @@ positional fn gives(m: &Shell.Shell, w: &Writing, nth: u32, given: [u8], now: u3
     if seat.places != 0 and has != own.here { is_same = false }
     let gamepad_now = stack(w.heard.gamepad_of(player = of.person, now = now, all = true))
     // A world that asks how a gamepad is held has it in every tick.
-    let moves = not is_gamepad and own.here and PlayerDevices.State(address(own.bytes)).motion != PlayerDevices.Motion()
+    let moves = unsafe {
+      not is_gamepad and own.here and PlayerDevices.State(address(own.bytes)).motion != PlayerDevices.Motion()
+    }
     let devices_now = stack(w.heard.devices_of(player = of.person, now = now, moves = moves))
-    let made = if is_gamepad then view_from_pointer([u8], address(gamepad_now), bytes)
-        else view_from_pointer([u8], address(devices_now), bytes)
+    let made = unsafe {
+      if is_gamepad then view_from_pointer([u8], address(gamepad_now), bytes)
+          else view_from_pointer([u8], address(devices_now), bytes)
+    }
     if own.here and made != own.bytes { is_same = false }
     w.heard.rest(player = of.person, now = now)
   }

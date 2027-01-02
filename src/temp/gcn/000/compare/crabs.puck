@@ -1,0 +1,119 @@
+/// The Segmented Crawbster: it waits above until somebody comes near, rolls after the captain who leads, and lies on
+/// its back for a while when it has run into a wall. From `DangoMushi.cpp` and `DangoMushiState.cpp` of the original.
+module Crabs
+import Bearings
+import Casts
+import Foes
+import Gekkos
+import Parts
+import Points
+import Poses
+import Settings
+
+export const id: u32 = 94
+/// What it is doing. The numbers are those of the original.
+export const dies: u32 = 0
+export const stays: u32 = 1
+export const appears: u32 = 2
+export const waits: u32 = 3
+export const walks: u32 = 4
+export const attacks: u32 = 5
+export const lies: u32 = 6
+export const rises: u32 = 7
+export const sweeps: u32 = 8
+
+/// What its file has besides.
+export const roll_speed: u32 = 0
+export const roll_turn: u32 = 1
+export const roll_most: u32 = 2
+export const lie_time: u32 = 3
+
+/// What it notes.
+export const timer: u32 = 0
+export const shadow: u32 = 1
+export const rolls: u32 = 0
+export const sweeps_now: u32 = 1
+export const is_ball: u32 = 2
+export const goal: u32 = 0
+export const roll: u32 = 1
+
+const up_high: Gekkos.Single = Gekkos.of("120")
+
+/// `damageCallBack`: only Pikmin do it harm, and but for the stone only at its soft side.
+export positional fn hurt(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  by: Gekkos.Single,
+  ball: u32 in 0..Parts.balls_most?,
+) -> bool {
+  if Casts.piki_of(who) == none { return false }
+  if Foes.has(c, f, Casts.is_stone) {
+    Foes.hurt(&c, f, by, Gekkos.one)
+    return true
+  }
+  let n = ball else { return false }
+  let name = c.trees[c.bodies[Casts.foe_body(f)].tree].balls[n].id
+  if name != Parts.letters("bod0") and name != Parts.letters("bod1") { return false }
+  Foes.hurt(&c, f, by, Gekkos.one)
+  return true
+}
+/// `startBlendAnimation`: from one movement over to the other, where there is enough left of the first.
+export positional fn go_over(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, move: i32) {
+  let own = &c.bodies[Casts.foe_body(f)].own
+  if not Gekkos.whole(Poses.long_of(c.poses, own)).minus(Gekkos.one).above(own.time) {
+    Foes.start_motion(&c, f, move)
+    return
+  }
+  if own.move != move { Foes.blend(&c, f, move) }
+}
+/// Whether who sits on its soft side may hang on there.
+export positional fn open(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_open: bool) {
+  let t = c.bodies[Casts.foe_body(f)].tree
+  for i in 0..c.trees[t].count {
+    let name = c.trees[t].balls[i].id
+    if name == Parts.letters("bod0") or name == Parts.letters("bod1") {
+      c.trees[t].balls[i].other = if is_open then Parts.letters("st__") else Parts.letters("_t__")
+    }
+  }
+}
+/// `isNoDamageCollision`.
+export positional fn is_closed(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let t = c.bodies[Casts.foe_body(f)].tree
+  for i in 0..c.trees[t].count {
+    if c.trees[t].balls[i].id == Parts.letters("bod0") { return c.trees[t].balls[i].other != Parts.letters("st__") }
+  }
+  return true
+}
+/// `updateMapCollisionSize`: how high it is over the ground, which all of its kind share.
+export positional fn settle(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let high = &c.breeds[c.foes[f].breed].set[Settings.enemy_height_offset_from_floor]
+  let fast = Gekkos.of("250")
+  let least = Gekkos.of("60")
+  if c.notes[f].k[is_ball] != 0 {
+    if high.above(least) {
+      high = Gekkos.fused_less(fast, c.world.time, high).negated()
+      if high.less(least) { high = least }
+    }
+  } else if high.less(up_high) {
+    high = Gekkos.fused(fast, c.world.time, high)
+    if high.above(up_high) { high = up_high }
+  }
+}
+/// `setRandTarget`.
+export positional fn choose_goal(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let near = Foes.set(c, f, Settings.enemy_home_radius)
+  let more = Foes.set(c, f, Settings.enemy_territory_radius).minus(near)
+  let far = near.plus(more.times(Casts.chance(&c)))
+  let home = c.foes[f].home
+  let at = c.bodies[Casts.foe_body(f)].w.at
+  let way = Bearings.angle(
+    at.x.minus(home.x),
+    at.z.minus(home.z),
+  ).plus(Bearings.half_turn.times(Casts.chance(&c))).plus(Bearings.quarter_turn)
+  c.notes[f].p[goal] = Points.Point(
+    x = Gekkos.fused(far, Bearings.sine(way), home.x),
+    y = home.y,
+    z = Gekkos.fused(far, Bearings.cosine(way), home.z),
+  )
+}

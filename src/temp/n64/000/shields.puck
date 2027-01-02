@@ -18,6 +18,8 @@ import Zones
 // Numbers that the original writes out.
 const n128: Singles.Single = Singles.of("128")
 const n255: Singles.Single = Singles.of("255")
+const n256: Singles.Single = Singles.of("256")
+const by_degrees: Singles.Single = Singles.of("0.01745329238474369")
 const n0_00390625: Singles.Single = Singles.of("0.00390625")
 const n40000: Singles.Single = Singles.of("40000")
 const n180: Singles.Single = Singles.of("180")
@@ -97,12 +99,12 @@ positional fn free_ripple(r: [Ripple; ripples_most]) -> u32 in 0..ripples_most? 
 }
 /// Begins a light in one of [count] colours, the first of which stands at [first] in the table.
 export positional fn begin_ripple(r: &Ripple, first: u32, count: i32, d: &Sprays.Dice) {
-  // Chance turns it, which comes to nothing, for the original turns it around the wrong axis.
-  let _ = Sprays.next(&d)
+  // Chance turns it. The original writes all three sides into the first one, where the last of them stays.
+  let turn = Singles.whole(Sprays.next(&d)).times(by_degrees)
   let pick = Sprays.next(&d) % max(count, 1)
   r.ways = .is_there
   r.from = wrap(first + u32(max(pick, 0)) * 8)
-  r.way[0] = 0
+  r.way[0] = Waves.sine(turn).negated().times(n256).cut()
   r.least = zero
   r.spin = Commons.nowhere
   r.age = zero
@@ -161,7 +163,7 @@ export positional fn begin(s: &Stages.Stage, q: &Domes, slot: u32 in 0..most) {
   t.left = zero
   t.far.ticks = 0
   t.falling = 0
-  for i in 0..ripples_most { t.ripples[i].ways = .none }
+  for i in 0..ripples_most { t.ripples[i] = Ripple() }
   begin_ripple(&t.ripples[0], ring_colours, 1, &s.dice)
   let r = &t.ripples[0]
   r.least = n40000
@@ -256,7 +258,7 @@ export positional fn update(s: &Stages.Stage, q: &Domes, slot: u32 in 0..most) {
   shine(&t.ripples, s.time)
 }
 export positional fn draw(s: &Stages.Stage, q: Domes, slot: u32 in 0..most) {
-  let _ = Stages.is_drawn(&s, slot, q.all[slot].reach)
+  let _ = Stages.is_drawn_whole(&s, slot, q.all[slot].reach)
 }
 
 /// It lights up where it is hit, and nothing else comes of that.

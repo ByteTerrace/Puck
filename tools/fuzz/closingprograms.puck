@@ -7,10 +7,12 @@
 /// It can do so only for a loop that needs no question at its elements. So [Loop] says where a count is known to be a
 /// place of the rows, and there the program asks nothing.
 module ClosingPrograms
+import Bits
 import Decisions
 import Lists
+import Multipliers
+import OrderPrograms
 import Supplies
-import Texts
 
 const most_elements: u32 = 300
 const cells: u32 = 600            // Two buffers of that many elements.
@@ -18,7 +20,6 @@ const most_loops: u32 = 3
 const most_statements: u32 = 3
 const given_up: u64 = 4242
 
-export enum Op: u8 { adds = 0 takes = 1 crosses = 2 shares = 3 joins = 4 least = 5 most = 6 times = 7 }
 export enum Mode: u8 { plain = 0 wraps = 1 stays = 2 }
 
 /// An element of the row [row] at the count that goes up or [is_down], or, for the rows 2 and 3, the number of the
@@ -29,8 +30,8 @@ export struct Leaf { row: u32 in 0..=3 = 0 is_down: bool = false n: u64 = 0 }
 /// sum gets the number.
 export struct Statement {
   to: Leaf
-  one: Op = .adds
-  two: Op = .adds
+  one: OrderPrograms.Op = .adds
+  two: OrderPrograms.Op = .adds
   leaves: [Leaf; 3]
   swaps: bool = false
   sums: bool = false
@@ -58,7 +59,6 @@ export struct Loop {
   down_known: bool = false
 }
 
-struct View { first: u32 in 0..=600 = 0 count: u32 in 0..=300 = 0 }
 struct Counts { i: u64 = 0 j: u64 = 0 is_over: bool = false }
 
 /// A drawn program.
@@ -74,16 +74,13 @@ export struct Program {
   sheet: Lists.List(u8)
 }
 
-fn greatest_of(bits: u32 in 0..=64) -> u64 { return if bits >= 64 then greatest(u64) else (1u64 << min(bits, 63)) - 1 }
-
 // ---- Drawing
 
 positional fn draw_number(p: &Program, bits: u32 in 0..=64) -> u64 {
   let q = p.drawn.below(6)
   if q < 3 { return u64(1 + p.drawn.below(9)) }
-  if q == 3 { return greatest_of(bits = bits) }
-  let high = p.drawn.word()
-  return ((u64(high) << 32) | u64(p.drawn.word())) & greatest_of(bits = bits)
+  if q == 3 { return Bits.low_mask(count = bits) }
+  return p.drawn.long_word() & Bits.low_mask(count = bits)
 }
 
 positional fn draw_leaf(p: &Program, l: &Loop, is_place: bool) -> Leaf {
@@ -95,7 +92,7 @@ positional fn draw_leaf(p: &Program, l: &Loop, is_place: bool) -> Leaf {
   return Leaf(row = row, is_down = is_down, n = draw_number(&p, p.bits))
 }
 
-positional fn draw_op(p: &Program) -> Op {
+positional fn draw_op(p: &Program) -> OrderPrograms.Op {
   return match p.drawn.below(10) {
     0, 1, 2 { .adds }
     3 { .takes }
@@ -163,10 +160,6 @@ positional fn draw_loop(p: &Program, l: &Loop) {
 
 // ---- Writing
 
-positional fn put_number(p: &Program, x: u64) {
-  p.room.push_all(&p.sheet, Texts.decimal(x, stack([u8; Texts.longest_number])))
-}
-
 positional fn is_known(l: &Loop, one: Leaf) -> bool { return if one.is_down then l.down_known else l.up_known }
 
 positional fn put_place(p: &Program, one: Leaf) {
@@ -182,43 +175,22 @@ positional fn put_leaf(p: &Program, one: Leaf) {
     p.room.push_all(&to, "u")
     p.room.push_number(&to, p.bits)
     p.room.push_all(&to, "(")
-    put_number(&p, one.n)
+    p.room.push_number(&to, one.n)
     p.room.push_all(&to, ")")
   } else {
     put_place(&p, one)
   }
 }
 
-positional fn front(op: Op) -> [u8] {
-  return match op {
-    adds, takes, times { "wrap(" }
-    least { "min(" }
-    most { "max(" }
-    else { "(" }
-  }
-}
-
-positional fn between(op: Op) -> [u8] {
-  return match op {
-    adds { " + " }
-    takes { " - " }
-    times { " * " }
-    crosses { " ^ " }
-    shares { " & " }
-    joins { " | " }
-    else { ", " }
-  }
-}
-
 positional fn put_made(p: &Program, s: &Statement) {
   let to = &p.sheet
-  p.room.push_all(&to, front(s.two))
-  p.room.push_all(&to, front(s.one))
+  p.room.push_all(&to, OrderPrograms.front(s.two))
+  p.room.push_all(&to, OrderPrograms.front(s.one))
   put_leaf(&p, s.leaves[0])
-  p.room.push_all(&to, between(s.one))
+  p.room.push_all(&to, OrderPrograms.between(s.one))
   put_leaf(&p, s.leaves[1])
   p.room.push_all(&to, ")")
-  p.room.push_all(&to, between(s.two))
+  p.room.push_all(&to, OrderPrograms.between(s.two))
   put_leaf(&p, s.leaves[2])
   p.room.push_all(&to, ")")
 }
@@ -279,7 +251,7 @@ positional fn put_side(p: &Program, name: [u8], s: Side) {
   p.room.push_all(&to, if s.mode == .wraps then "wrap(" else if s.mode == .stays then "sat(" else "(")
   p.room.push_all(&to, name)
   p.room.push_all(&to, if s.is_less then " - " else " + ")
-  put_number(&p, s.plus)
+  p.room.push_number(&to, s.plus)
   p.room.push_all(&to, ")")
 }
 
@@ -287,7 +259,7 @@ positional fn write_step(p: &Program, s: Step, is_down: bool) {
   let to = &p.sheet
   p.room.push_all(&to, if s.mode == .wraps then "    wrap(" else if s.mode == .stays then "    sat(" else "    ")
   p.room.push_all(&to, if is_down then "j -= " else "i += ")
-  put_number(&p, s.by)
+  p.room.push_number(&to, s.by)
   p.room.push_all(&to, if s.mode == .plain then "\n" else ")\n")
 }
 
@@ -311,8 +283,13 @@ positional fn write_loop(p: &Program, number: u32, l: &Loop) {
     p.room.push_all(&to, text)
   }
   if l.from_one { p.room.push_all(&to, "  if end > 1000 { return 1 }\n") }
-  p.room.push_all(&to, if l.from_one then "  var i = max(from, 1)\n" else "  var i = from\n")
-  p.room.push_all(&to, "  var j = end\n")
+  // The steps may cut the counts, and the questions compare them with lengths, which are wider. Without a type at the
+  // names that cut would be refused (`T050`).
+  p.room.push_all(&to, "  var i: u")
+  p.room.push_number(&to, p.wide)
+  p.room.push_all(&to, if l.from_one then " = max(from, 1)\n  var j: u" else " = from\n  var j: u")
+  p.room.push_number(&to, p.wide)
+  p.room.push_all(&to, " = end\n")
   if any(for k in 0..l.count { l.all[k].sums }) {
     p.room.push_all(&to, "  var sum: u")
     p.room.push_number(&to, p.bits)
@@ -332,7 +309,7 @@ positional fn write_loop(p: &Program, number: u32, l: &Loop) {
   p.room.push_number(&to, l.most_turns)
   if l.has_else {
     p.room.push_all(&to, " else { return ")
-    put_number(&p, given_up)
+    p.room.push_number(&to, given_up)
     p.room.push_all(&to, " }")
   }
   p.room.push_all(&to, " {\n")
@@ -349,8 +326,10 @@ positional fn write_loop(p: &Program, number: u32, l: &Loop) {
 positional fn write_world(p: &Program) {
   let to = &p.sheet
   p.room.push_all(&to, "fn first(at: u64 in 0..4000) -> u64 { return wrap((at + ")
-  put_number(&p, p.start)
-  p.room.push_all(&to, ") * 11400714819323198485) >> 7 }\n")
+  p.room.push_number(&to, p.start)
+  p.room.push_all(&to, ") * ")
+  p.room.push_number(&to, Multipliers.golden)
+  p.room.push_all(&to, ") >> 7 }\n")
   p.room.push_all(&to, "fn fill(row: &[u")
   p.room.push_number(&to, p.bits)
   p.room.push_all(&to, "; 300], from: u64 in 0..2000) { for i: u64 in 0..300 { row[i] = wrap(")
@@ -363,7 +342,7 @@ positional fn write_world(p: &Program) {
     &to,
     "; 300]) -> u32 {\n  var all = h\n  for i in 0..300 { all = with(h = all, x = row[i]) }\n  return all\n}\n",
   )
-  p.room.push_all(&to, "fn with(h: u32, x: u64) -> u32 { return wrap(h * 31 + wrap(u32(x ^ (x >> 32)))) }\n")
+  p.room.push_all(&to, OrderPrograms.with_text)
 }
 
 /// Draws a program from the decisions in [Program.drawn], which have begun, and writes it to [Program.sheet].
@@ -385,7 +364,8 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     write_loop(&p, k, &p.loops[k])
     p.drawn.close(group)
   }
-  for i in 0..cells { p.cell[i] = (wrap((u64(i) + p.start) * 0x9E3779B97F4A7C15) >> 7) & greatest_of(bits = p.bits) }
+  let mask: u64 = Bits.low_mask(count = p.bits)
+  for i in 0..cells { p.cell[i] = (wrap((u64(i) + p.start) * Multipliers.golden) >> 7) & mask }
   let to = &p.sheet
   p.room.push_all(&to, "fn all(o: u32) -> u32 {\n  let one = stack([u")
   p.room.push_number(&to, p.bits)
@@ -403,23 +383,13 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.room.push_all(&to, "  return all(o = o)\n}\nexample { far(o = 0) == 0 }\n")
 }
 
-positional fn draw_view(p: &Program, count: u32 in 0..=300, near: View) -> View {
-  let is_near = near.count != 0 and p.drawn.is_so(35)
-  let room = sat(most_elements - count)
-  let own = near.first % most_elements
-  let from = if is_near then min(sat(own + p.drawn.below(9) - 4), room) else p.drawn.below(room % most_elements + 1)
-  let buffer = if is_near then min(near.first / most_elements, 1) else p.drawn.below(2)
-  p.room.push_all(&p.sheet, if buffer == 0 then "&one[" else "&two[")
-  p.room.push_number(&p.sheet, from)
-  p.room.push_all(&p.sheet, "..")
-  p.room.push_number(&p.sheet, from + count)
-  p.room.push_all(&p.sheet, "]")
-  return View(first = buffer * most_elements + from, count = count)
+positional fn draw_view(p: &Program, count: u32 in 0..=300, near: OrderPrograms.View) -> OrderPrograms.View {
+  return OrderPrograms.draw_slice(&p.drawn, &p.room, &p.sheet, count, near, most_elements, 35, "&")
 }
 
 // Where the count that goes up begins: at places of the row, around the other one, and around the ends of its type.
 positional fn draw_start(p: &Program, end: u64, count: u32 in 0..=300) -> u64 {
-  let last = greatest_of(bits = p.wide)
+  let last: u64 = Bits.low_mask(count = p.wide)
   let near = u64(p.drawn.below(13))
   let made: u64 = match p.drawn.below(12) {
     0, 1, 2 { 0 }
@@ -450,22 +420,22 @@ positional fn draw_call(p: &Program, number: u32 in 1..=8) {
   p.room.push_all(&to, "  if run")
   p.room.push_number(&to, which)
   p.room.push_all(&to, "(v = ")
-  let v = draw_view(&p, count, View())
+  let v = draw_view(&p, count, OrderPrograms.View())
   p.room.push_all(&to, ", w = ")
   let w = draw_view(&p, count, v)
   p.room.push_all(&to, ", from = ")
-  put_number(&p, from)
+  p.room.push_number(&to, from)
   p.room.push_all(&to, ", end = ")
-  put_number(&p, end)
+  p.room.push_number(&to, end)
   p.room.push_all(&to, ", k = ")
-  put_number(&p, k)
+  p.room.push_number(&to, k)
   p.room.push_all(&to, ") != ")
-  put_number(&p, run(&p, &l, stack([v, w]), from, end, k))
+  p.room.push_number(&to, run(&p, &l, stack([v, w]), from, end, k))
   p.room.push_all(&to, " { return ")
   p.room.push_number(&to, number)
   p.room.push_all(&to, " }\n")
   var h: u32 = 0
-  for x in p.cell { h = wrap(h * 31 + wrap(u32(x ^ (x >> 32)))) }
+  for x in p.cell { h = OrderPrograms.folded(h, x) }
   p.room.push_all(&to, "  if seen(h = seen(h = 0, row = &one), row = &two) != ")
   p.room.push_number(&to, h)
   p.room.push_all(&to, " { return ")
@@ -478,7 +448,7 @@ positional fn draw_call(p: &Program, number: u32 in 1..=8) {
 // The count `x` and `by`, or without it, and whether a plain sum goes over the end of the type.
 struct Sum { x: u64 = 0 is_over: bool = false }
 positional fn moved(p: &Program, x: u64, by: u64, is_less: bool, mode: Mode) -> Sum {
-  let last = greatest_of(bits = p.wide)
+  let last: u64 = Bits.low_mask(count = p.wide)
   let is_over = if is_less then x < by else by > last - min(x, last)
   if mode == .stays and is_over { return Sum(x = if is_less then 0 else last) }
   return Sum(x = (if is_less then wrap(x - by) else wrap(x + by)) & last, is_over = is_over and mode == .plain)
@@ -524,34 +494,20 @@ positional fn is_whole(p: &Program, l: &Loop, from: u64, end: u64, count: u32) -
 }
 
 // The cell of [one], or [cells] if the row has no such element.
-positional fn cell_of(rows: [View; 2], at: Counts, one: Leaf) -> u32 {
+positional fn cell_of(rows: [OrderPrograms.View; 2], at: Counts, one: Leaf) -> u32 {
   let own = rows[one.row & 1]
   let nth = if one.is_down then at.j else at.i
   return if nth < own.count then own.first + u32(min(nth, cells)) else cells
 }
 
-positional fn read(p: &Program, rows: [View; 2], at: Counts, one: Leaf, k: u64) -> u64? {
+positional fn read(p: &Program, rows: [OrderPrograms.View; 2], at: Counts, one: Leaf, k: u64) -> u64? {
   if one.row >= 2 { return if one.row == 2 then k else one.n }
   let at_cell = cell_of(rows, at, one)
   if at_cell >= cells { return none }
   return p.cell[at_cell]
 }
 
-positional fn joined(p: &Program, op: Op, x: u64, y: u64) -> u64 {
-  let last = greatest_of(bits = p.bits)
-  return match op {
-    adds { wrap(x + y) & last }
-    takes { wrap(x - y) & last }
-    times { wrap(x * y) & last }
-    crosses { x ^ y }
-    shares { x & y }
-    joins { x | y }
-    least { min(x, y) }
-    most { max(x, y) }
-  }
-}
-
-positional fn run(p: &Program, l: &Loop, rows: [View; 2], from: u64, end: u64, k: u64) -> u64 {
+positional fn run(p: &Program, l: &Loop, rows: [OrderPrograms.View; 2], from: u64, end: u64, k: u64) -> u64 {
   if is_out(&l, end, rows[0].count) { return 1 }
   let at = stack(Counts)
   at.i = if l.from_one then max(from, 1) else from
@@ -577,8 +533,8 @@ positional fn run(p: &Program, l: &Loop, rows: [View; 2], from: u64, end: u64, k
       let x = read(&p, rows, at, s.leaves[0], k) else { continue }
       let y = read(&p, rows, at, s.leaves[1], k) else { continue }
       let z = read(&p, rows, at, s.leaves[2], k) else { continue }
-      let made = joined(&p, s.two, joined(&p, s.one, x, y), z)
-      if s.sums { sum = joined(&p, .adds, sum, made) } else { p.cell[to] = made else { continue } }
+      let made = OrderPrograms.joined(s.two, OrderPrograms.joined(s.one, x, y, p.bits), z, p.bits)
+      if s.sums { sum = OrderPrograms.joined(.adds, sum, made, p.bits) } else { p.cell[to] = made else { continue } }
     }
     if not l.rises.is_first { rise(&p, &l, &at) }
     if not l.falls.is_first { fall(&p, &l, &at) }

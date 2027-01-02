@@ -1,0 +1,168 @@
+/// An egg: it lies there until it is broken, and something falls out of it. From `egg.cpp` and `eggState.cpp` of the
+/// original.
+module Eggs
+import Bearings
+import Casts
+import Falls
+import Foes
+import Frames
+import Gekkos
+import Honeys
+import Points
+import Poses
+import Sites
+import Terrains
+
+export const id: u32 = 37
+// What its file has besides: how likely each of the things in it is.
+const one_honey: u32 = 0
+const two_honeys: u32 = 1
+const mites: u32 = 2
+const hot_spray: u32 = 3
+const bitter_spray: u32 = 4
+// A note of it: that somebody let it fall.
+const was_held: u32 = 0
+const n250: Gekkos.Single = Gekkos.of("250")
+const two: Gekkos.Single = Gekkos.of("2")
+
+positional fn stand(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  Frames.scale_and_turn(
+    &c.bodies[b].frame,
+    c.foes[f].scale,
+    Points.Point(x = c.foes[f].turned.x, y = c.bodies[b].w.facing, z = c.foes[f].turned.z),
+  )
+  c.bodies[b].frame.rows[0][3] = c.bodies[b].w.at.x
+  c.bodies[b].frame.rows[1][3] = c.bodies[b].w.at.y
+  c.bodies[b].frame.rows[2][3] = c.bodies[b].w.at.z
+}
+/// `onInit`.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  Foes.clear(&c, f, Casts.leaves_remains | Casts.shows_hurt | Casts.ends_loudly)
+  Foes.mark(&c, f, Casts.no_stone)
+  c.foes[f].is_calm = true
+  Foes.start_motion(&c, f, 0)
+  Foes.halt(&c, f)
+  if c.foes[f].drop != 0 { return }
+  Foes.mark(&c, f, Casts.stands_fast)
+  let at = c.bodies[b].w.at
+  c.bodies[b].w.at.y = Sites.ground_at(c.site, Points.Point(x = at.x, y = at.y.plus(Gekkos.of("20")), z = at.z))
+  stand(&c, f)
+  let neck = stack(Poses.Neck)
+  Casts.pose(&c, b, neck)
+}
+/// `onStartCapture`: [who] carries it at a [joint].
+export positional fn hold(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  joint: u32 in 0..Poses.joints_most,
+) {
+  let b = Casts.foe_body(f)
+  c.foes[f].held_by = who
+  c.foes[f].held_at = joint
+  c.foes[f].is_living = false
+  c.bodies[b].is_solid = false
+  c.bodies[b].w.at = Casts.grip_of(c, f)
+  c.bodies[b].w.velocity = Points.nowhere
+  c.bodies[b].w.target = Points.nowhere
+  Foes.mark(&c, f, Casts.stands_fast | Casts.is_proof)
+  Foes.clear(&c, f, Casts.may_sleep)
+}
+/// Somebody who carried it lets it fall: it breaks where it comes down. `onEndCapture`.
+export positional fn let_fall(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Foes.clear(&c, f, Casts.stands_fast | Casts.is_fixed)
+  c.notes[f].k[was_held] = 1
+  c.foes[f].held_by = none
+  c.foes[f].is_living = true
+  c.bodies[Casts.foe_body(f)].is_solid = true
+  Foes.mark(&c, f, Casts.may_sleep)
+}
+positional fn burst(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Foes.mark(&c, f, Casts.shows_health)
+  c.foes[f].health = Gekkos.zero
+}
+/// `bounceCallback`.
+export positional fn land(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.notes[f].k[was_held] != 0 or c.foes[f].drop != 0 { burst(&c, f) }
+}
+/// `collisionCallback`: one that falls also breaks on who stands below.
+export positional fn meet(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, who: u16 in 0..Casts.bodies_most) {
+  let kind = c.bodies[who].kind
+  if c.foes[f].drop != 0 and kind != .foe and kind != .plant { burst(&c, f) }
+}
+/// Whether its model is to be reckoned again in this tick: only where it has moved, or its movement goes on.
+export positional fn goes(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let b = Casts.foe_body(f)
+  let was = Frames.place_in(c.bodies[b].frame)
+  if let who = c.foes[f].held_by {
+    let to = Casts.grip_of(c, f)
+    if to.x.same(was.x) and to.y.same(was.y) and to.z.same(was.z) { return not c.foes[f].is_halted }
+    c.bodies[b].frame.rows = c.stances[who].frames[c.foes[f].held_at].rows
+    return true
+  }
+  let at = c.bodies[b].w.at
+  if at.x.same(was.x) and at.y.same(was.y) and at.z.same(was.z) { return not c.foes[f].is_halted }
+  stand(&c, f)
+  return true
+}
+/// `genItem`, but for the mites: true where they are what is in it.
+positional fn open(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let at = c.bodies[Casts.foe_body(f)].w.at
+  let from = Points.Point(x = at.x, y = at.y.plus(two), z = at.z)
+  let up = Points.Point(x = Gekkos.zero, y = n250, z = Gekkos.zero)
+  let die = Casts.chance(&c)
+  var limit = Gekkos.zero
+  var what: u32 = one_honey
+  for k in 0..5u32 {
+    limit = limit.plus(Foes.rest(c, f, k))
+    if die.less(limit) {
+      what = k
+      break
+    }
+  }
+  if what == mites { return true }
+  if what == two_honeys {
+    let angle = Bearings.turn.times(Casts.chance(&c))
+    for i in 0..2i32 {
+      let way = Gekkos.fused(Bearings.half_turn, Gekkos.whole(i), angle)
+      let _ = Honeys.spill(
+        &c,
+        Honeys.sweet,
+        from,
+        Points.Point(
+          x = Gekkos.of("50").times(Bearings.sine(way)),
+          y = n250,
+          z = Gekkos.of("50").times(Bearings.cosine(way)),
+        ),
+      )
+    }
+    return false
+  }
+  let _ = Honeys.spill(
+    &c,
+    if what == hot_spray then Honeys.hot else if what == bitter_spray then Honeys.bitter else Honeys.sweet,
+    from,
+    up,
+  )
+  return false
+}
+/// The first half of `exec`: it breaks. True where mites are to come out of it.
+export positional fn breaks(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let b = Casts.foe_body(f)
+  c.bodies[b].w.target = if c.bodies[b].w.floor == Terrains.no_face then c.bodies[b].w.velocity else Points.nowhere
+  return Foes.is_dead(c, f) and open(&c, f)
+}
+/// `doUpdate`, after that.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if Foes.is_dead(c, f) { Falls.kill(&c, f) }
+  if c.foes[f].itch.at_least(Gekkos.one) {
+    Foes.move_on(&c, f)
+    c.foes[f].itch = Gekkos.zero
+  }
+  if c.foes[f].cue == Poses.ended {
+    Foes.start_motion(&c, f, 0)
+    Foes.halt(&c, f)
+  }
+}

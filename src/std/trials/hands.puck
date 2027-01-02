@@ -12,7 +12,7 @@
 /// The world plays with the seed of the hand too, so each hand meets another one.
 ///
 /// A module that judges devices, and is no part of a world, can hold a hand itself: [take] it, and call [next] for each
-/// tick. A world cannot, not even in its tests, as [Devices] is raw.
+/// tick. Reading the device stream needs a node.
 module Hands
 import Devices
 import Gamepads
@@ -113,19 +113,16 @@ positional fn begin_line(to: &Texts.Writer, tick: u32, after: u32) {
 
 // Which of the bits of [all] is the one after [from], in turn.
 positional fn some_bit(all: u32, from: u32) -> u32 in 0..32 {
-  for i in 0u32..32 { if (all >> ((from % 32 + i) % 32)) & 1 != 0 { return (from % 32 + i) % 32 } }
-  return 0
+  if all == 0 { return 0 }
+  return (from % 32 + tzcnt(rotr(all, from % 32))) % 32
 }
 
 /// The seed that the world plays with, as a replay has it: that of the hand in base 16, so that another hand meets
 /// another world. [digits] has room for it.
 export positional fn seed_of(seed: u64, digits: &[u8; 16]) -> [u8] {
-  for i in 0u32..16 {
-    let one = u8((seed >> ((15 - i) * 4)) & 15)
-    digits[i] = if one < 10 then '0' + one else 'a' + (one - 10)
-  }
-  let first = first_position(for c in digits where c != '0') else 15
-  return digits[first..]
+  let w = stack(Texts.Writer(to = digits[..]))
+  w.write_hexadecimal(value = seed, least = 1)
+  return w.to[0..w.used]
 }
 
 example {
@@ -139,7 +136,7 @@ example {
   let text = stack([u8; room])
   let to = stack(Texts.Writer(to = text))
   write(&to, Plan(world = "moon+twin", seed = 1, ticks = 2))
-  Texts.find(text = to.written() else "", part = "\nworld moon\nworld twin\nseed 1\n") != none
+  Texts.contains(text = to.written() else "", part = "\nworld moon\nworld twin\nseed 1\n")
 }
 
 /// Writes the replay of [plan].

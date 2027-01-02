@@ -1,0 +1,145 @@
+/// The Ranging Bloyster (71), which goes after the captain who leads, and the Toady Bloyster (101), which is half as
+/// large and goes after nobody: what one begins when, and what hurts it. From `umiMushi.cpp` and `umiMushiState.cpp` of
+/// the original.
+module Bloysters
+import Casts
+import Foes
+import Gekkos
+import Parts
+import Points
+import Settings
+
+export const ranging: u32 = 71
+export const toady: u32 = 101
+/// What it is doing. The numbers are those of the original.
+export const waits: u32 = 0
+export const walks: u32 = 1
+export const finds: u32 = 2
+export const seeks: u32 = 3
+export const turns: u32 = 4
+export const shakes: u32 = 5
+export const bites: u32 = 6
+export const eats: u32 = 7
+export const dies: u32 = 8
+export const loses: u32 = 9
+const moves: [i32; 10] = [6, 4, 5, 6, 7, 3, 0, 2, 1, 9]
+
+/// What its file has besides.
+export const harm_part: u32 = 0
+export const turn_from: u32 = 1
+export const turn_to: u32 = 2
+export const seek_speed: u32 = 3
+export const turn_part: u32 = 4
+export const turn_most: u32 = 5
+export const purple_part: u32 = 6
+export const territory: u32 = 7
+export const poison_damage: u32 = 8
+export const toady_health: u32 = 9
+export const rest_ticks: u32 = 10
+export const go_ticks: u32 = 11
+export const wait_ticks: u32 = 12
+
+/// What it notes: whom it goes after, 1 more than the captain's number, and ticks.
+export const chased: u32 = 0
+export const blind_ticks: u32 = 1
+export const check_ticks: u32 = 2
+export const reach_ticks: u32 = 3
+export const waited: u32 = 4
+export const rested: u32 = 5
+export const gone: u32 = 6
+export const tongue: u32 = 7
+export const caught: u32 = 8
+/// Its tail has another color than at first, so the next captain whom it finds doesn't startle it as much.
+export const is_dyed: u32 = 9
+export const swing: u32 = 0
+export const faced: u32 = 1
+export const goal: u32 = 0
+export const old_place: u32 = 1
+/// Its joint that is larger than it should be.
+export const weak: u32 = 0
+
+export positional fn is_one(id: u32) -> bool { return id == ranging or id == toady }
+/// `transit`.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  c.foes[f].before = c.foes[f].state
+  begin(&c, f, to)
+}
+export positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, wish: u32) {
+  let b = Casts.foe_body(f)
+  // Where it finds that there is nobody any more, it has lost them.
+  let to = if wish == finds and c.notes[f].k[chased] == 0 then loses else wish
+  if wish == finds { c.foes[f].is_excited = to == finds }
+  if to != wish { c.foes[f].before = finds }
+  c.foes[f].state = to
+  let n: u32 in 0..10 = to else { return }
+  Foes.start_motion(&c, f, if to == finds and c.notes[f].k[is_dyed] == 0 then 10 else moves[n])
+  match to {
+    waits {
+      c.foes[f].next = none
+      c.notes[f].k[waited] = 0
+    }
+    walks {
+      c.foes[f].next = none
+      c.notes[f].n[faced] = c.bodies[b].w.facing
+      c.notes[f].n[swing] = Gekkos.zero
+      c.notes[f].k[rested] = 0
+      c.notes[f].k[gone] = 0
+    }
+    finds, seeks, turns { c.foes[f].next = none }
+    shakes { if c.foes[f].id == ranging { Casts.shake(&c, 9, c.bodies[b].w.at) } }
+    bites {
+      c.foes[f].next = none
+      c.notes[f].k[tongue] = 0
+      c.notes[f].k[caught] = 0
+    }
+    dies {
+      c.bodies[b].w.velocity = Points.nowhere
+      Foes.stand_still(&c, f)
+      Foes.die(&c, f)
+    }
+    loses {
+      c.bodies[b].w.velocity = Points.nowhere
+      Foes.stand_still(&c, f)
+    }
+    else { }
+  }
+}
+/// `damageCallBack`.
+export positional fn hurt(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  by: Gekkos.Single,
+  has_ball: bool,
+) -> bool {
+  if Foes.has(c, f, Casts.is_stone) {
+    Foes.hurt(&c, f, by, Gekkos.one)
+    return true
+  }
+  if not c.bodies[who].is_alive { return false }
+  if has_ball {
+    if c.bodies[who].stuck_to == none { return false }
+    Foes.hurt(&c, f, by, Gekkos.one)
+    return true
+  }
+  if not Casts.place_of(c, who).y.less(c.bodies[Casts.foe_body(f)].w.at.y.plus(Gekkos.of("50"))) { return false }
+  Foes.hurt(&c, f, by.times(Foes.rest(c, f, harm_part)), Gekkos.one)
+  return true
+}
+/// As stone all of it can be climbed.
+export positional fn roughen(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_rough: bool) {
+  let t = c.bodies[Casts.foe_body(f)].tree
+  for name in [Parts.letters("head"), Parts.letters("kuti"), Parts.letters("ketu")] {
+    for i in 0..c.trees[t].count {
+      if c.trees[t].balls[i].id == name {
+        c.trees[t].balls[i].other = if is_rough then Parts.letters("st__") else Parts.letters("____")
+        break
+      }
+    }
+  }
+}
+/// `getBodyRadius`.
+export positional fn body_radius(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Gekkos.Single {
+  if not Foes.has(c, f, Casts.is_stone) { return Gekkos.zero }
+  return if c.foes[f].id == toady then Gekkos.of("50") else Gekkos.of("100")
+}

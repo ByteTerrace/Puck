@@ -7,13 +7,14 @@
 /// `%` and two capital digits. A form (`application/x-www-form-urlencoded`) may have that as well, with `%20` for a
 /// blank.
 module Urls
+import Arenas
+import Lists
+import Supplies
 import Texts
 
 /// The ports of the two schemes.
 export const https_port = 443
 export const http_port = 80
-// The first byte behind the signs of ASCII.
-const delete = 0x7F
 
 /// The parts of an address, each as it stands there and none of them decoded.
 export struct Url {
@@ -31,7 +32,7 @@ export struct Url {
 /// something to: other programs read such ones differently.
 export fn read(text: [u8], to: &Url) -> bool {
   to = Url()
-  if any(for c in text { c <= ' ' or c >= delete or c == '\\' }) { return false }
+  if any(for c in text { not Texts.is_graphic(c = c) or c == '\\' }) { return false }
   let r = stack(Texts.Cursor(rest = text))
   let scheme = r.read_until(':') else { return false }
   if scheme == "" or not all(for c in scheme {
@@ -131,11 +132,22 @@ export fn write_encoded(w: &Texts.Writer, text: [u8], slashes: bool) {
   for c in text { w.write(encoded(c, slashes, &one)) }
 }
 
-positional fn hex_of(c: u8) -> u32 in 0..=16 {
-  if c >= '0' and c <= '9' { return c - '0' }
-  if c >= 'A' and c <= 'F' { return c - 'A' + 10 }
-  if c >= 'a' and c <= 'f' { return c - 'a' + 10 }
-  return 16
+/// Puts [text] encoded behind [to], as [write_encoded] writes it, for an address or a form of any length. A `/` stays
+/// if [slashes] do. Where there is no memory for all of it, [room] notes a shortage, and then a part can stand there.
+export positional fn push_encoded(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8], slashes: bool) {
+  let one = stack([u8; 3])
+  for c in text { room.push_all(&to, encoded(c, slashes, &one)) }
+}
+
+/// Puts `name=value` behind [to], with a `&` in front if [to] is not empty, as a query and a form
+/// (`application/x-www-form-urlencoded`) have it. The value is encoded, each `/` too, and a blank is `%20`. The name
+/// goes as it is. An empty value still puts `name=`: who leaves such a pair out asks first. A shortage is noted as by
+/// [push_encoded].
+export positional fn push_pair(room: &Supplies.Supply, to: &Lists.List(u8), name: [u8], value: [u8]) {
+  if to.count > 0 { room.push(&to, '&') }
+  room.push_all(&to, name)
+  room.push(&to, '=')
+  push_encoded(&room, &to, value, false)
 }
 
 /// Writes what [text] means to the front of [to] and returns it. A `+` is a blank if [form] says that this is a form.
@@ -149,10 +161,9 @@ export fn decode(text: [u8], form: bool, to: &[u8]) -> [u8]? {
     if c == '%' {
       let first = text[at + 1] else { return none }
       let second = text[at + 2] else { return none }
-      let high = hex_of(first)
-      let low = hex_of(second)
-      if high > 15 or low > 15 { return none }
-      c = u8(high * 16 + low)
+      let high = Texts.hex_digit(c = first) else { return none }
+      let low = Texts.hex_digit(c = second) else { return none }
+      c = high * 16 + low
       at += 2
     } else if c == '+' and form {
       c = ' '
@@ -162,6 +173,13 @@ export fn decode(text: [u8], form: bool, to: &[u8]) -> [u8]? {
     at += 1
   }
   return to[0..used]
+}
+
+/// Returns what [text] means, as [decode] reads it, in memory of [room]. Returns `none` if a `%` has not two digits
+/// behind it, and where there is no memory, which [room] notes. An empty text takes none and means itself.
+export positional fn decoded(room: &Supplies.Supply, text: [u8], form: bool) -> [u8]? {
+  let to: &[u8] = room.zeros(length(text))
+  return decode(text = text, form = form, to = &to)
 }
 
 /// Returns the value of [name] in [pairs], such as `a=1&b=2`, as it stands there. The answer is `none` if it is not
@@ -195,4 +213,28 @@ example {
   decode(text = "a%2", form = true, to = &to) == none and decode(text = "%zz", form = true, to = &to) == none
   (value_of(pairs = "code=x%20y&state=7&e", name = "state") else "") == "7"
   value_of(pairs = "a=1&a=2", name = "a") == none and value_of(pairs = "ab=1", name = "a") == none
+}
+
+// A list of two pairs, a text alone, and what they mean again, in room that is enough and in none.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let all = stack(Lists.List(u8))
+  push_pair(&room, &all, "a", "x y/z&")
+  push_pair(&room, &all, "b", "")
+  all.used() == "a=x%20y%2Fz%26&b="
+  let path = stack(Lists.List(u8))
+  push_encoded(&room, &path, "a b/c", true)
+  push_encoded(&room, &path, "", false)
+  path.used() == "a%20b/c" and not room.short
+  (decoded(&room, path.used(), false) else "") == "a b/c"
+  (decoded(&room, "a+b", true) else "") == "a b" and (decoded(&room, "", true) else "?") == ""
+  decoded(&room, "a%2", false) == none and not room.short
+  let spent = stack(Arenas.Arena)
+  spent.over(stack([u8; 1]))
+  let empty = stack(Supplies.Supply)
+  empty.open(&spent.source)
+  decoded(&empty, "abcdefgh", false) == none and empty.short
 }

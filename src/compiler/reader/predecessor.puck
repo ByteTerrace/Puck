@@ -10,9 +10,8 @@ import Lists
 import Readers
 import Subjects
 import Types
-
-// How many bytes of a descriptor stand before its types.
-const types_at: u64 = 32
+import Typing
+import Views
 
 /// The type of the state before, or 0 if [text] is no descriptor of one. It costs one walk over the types of it.
 export positional fn read(s: &Subjects.Subject, text: [u8]) -> u32 {
@@ -22,13 +21,6 @@ export positional fn read(s: &Subjects.Subject, text: [u8]) -> u32 {
   // A type stands behind all that are in it.
   for k in 0..min(length(known), length(l.types)) { known[k] = type(&s, l, wrap(u32(k)), known) }
   return known[l.root] else 0
-}
-
-// The types that the descriptor [text] says, or nothing if it is none.
-positional fn said(s: &Subjects.Subject, text: [u8]) -> [u8] {
-  let l = stack(Layouts.Layout)
-  if not opened(&s, &l, text) { return "" }
-  return text[types_at..wrap(length(text) - length(l.image))] else ""
 }
 
 positional fn opened(s: &Subjects.Subject, l: &Layouts.Layout, text: [u8]) -> bool {
@@ -53,7 +45,7 @@ positional fn type(s: &Subjects.Subject, l: Layouts.Layout, nth: u32, known: [u3
   }
   if one.kind == .handle {
     let name = s.run(r.string())
-    return name_type(&s, name, r.word())
+    return Typing.names_in(&s, r.word(), name, s.run(""))
   }
   if one.kind == .id { return identity(&s, l, one) }
   if one.kind == .record { return record(&s, l, one, known) }
@@ -77,31 +69,6 @@ positional fn identity(s: &Subjects.Subject, l: Layouts.Layout, one: Layouts.Typ
 
 positional fn kind(of: Layouts.Type) -> Kinds.Kind { return Kinds.Kind(wrap(u8(u32(of.kind)))) else .none }
 
-// The type of the names of the members of the population [name], of which there are at most [count].
-positional fn name_type(s: &Subjects.Subject, name: u32, count: u32) -> u32 {
-  let last = Edges.of(if count == 0 then 0 else count - 1)
-  let slot = s.typed(Types.Type(
-    form = .plain,
-    kind = .u32,
-    lanes = 1,
-    low = s.limit(Edges.of(0)),
-    high = s.limit(last),
-  ))
-  let types = &s.desk.types[0] else { return 0 }
-  let parts = stack([Types.Part; 3])
-  parts[0] = Types.Part(name = s.run("slot"), type = slot)
-  parts[1] = Types.Part(name = s.run("generation"), type = s.plain(.u32))
-  parts[2] = Types.Part(name = s.run("population"), type = s.plain(.u64))
-  return s.typed(Types.Type(
-    form = .record,
-    marks = .names,
-    count = count,
-    name = name,
-    home = s.run(""),
-    parts = types.enter_parts(parts),
-  ))
-}
-
 // The type of [lanes] numbers of the type [of], which says its least and its greatest.
 positional fn limited(s: &Subjects.Subject, l: Layouts.Layout, of: Layouts.Type, lanes: u8) -> u32 {
   let ends = l.text[of.bounds..] else ""
@@ -112,15 +79,9 @@ positional fn limited(s: &Subjects.Subject, l: Layouts.Layout, of: Layouts.Type,
 
 // The number of [kind] whose lowest [bytes] these are.
 positional fn end(kind: Kinds.Kind, bytes: [u8]) -> Edges.End {
-  let last = bytes[wrap(length(bytes) - 1)] else 0
-  let fill: u8 = if last >= 128 and kind.sort() != .unsigned then 255 else 0
-  var bits: u256 = 0
-  var k: u32 = 32
-  while k > 0 bound 32 {
-    k -= 1
-    bits = (bits << 8) | u256(bytes[k] else fill)
-  }
-  return Edges.read(kind, wrap(i256(bits)))
+  // A kind with a sign has it in the last bit of the bytes, and one without is never below zero.
+  if kind.sort() != .unsigned { return Types.number_of(kind, bytes) }
+  return Edges.read(kind, wrap(i256(Views.read_number(bytes, 0, 32, 0u256))))
 }
 
 positional fn record(s: &Subjects.Subject, l: Layouts.Layout, one: Layouts.Type, known: [u32]) -> u32 {

@@ -1,8 +1,12 @@
 /// How hard the compiler looks: the limits that trade its time and memory for what it finds. A command hands them down
 /// with what it asks for, and without a word of anybody they are these. None of them changes the code that is made:
-/// they change what is found, and so what can be refused. So all that keeps a verdict has [mark] in its key.
+/// they change what is found, and so what can be refused. So all that keeps a verdict has them in its key
+/// ([write_marks], [push_marks]).
 module Effort
 import Domains
+import Lists
+import Pens
+import Supplies
 
 /// How long one call of a test block, or one input of it, may take where [Effort.test_seconds] says nothing else,
 export const usual_test_seconds: u32 = 10
@@ -39,16 +43,25 @@ export struct Effort {
   draws: u32 in Domains.cases.. = Domains.cases
 }
 
-/// How many numbers of an [Effort] a verdict, or what a command says of one, can hang on.
-export const marked: u32 = 5
+// How many numbers of an [Effort] a verdict, or what a command says of one, can hang on.
+const marked: u32 = 5
 
-/// The number [at] of those of [e] that a verdict or what a command says of one can hang on, for a key.
-export positional fn mark(e: Effort, at: u32 in 0..marked) -> u32 {
+// The number [at] of those.
+positional fn mark(e: Effort, at: u32 in 0..marked) -> u32 {
   return if at == 0 then e.memory_work
       else if at == 1 then e.memory_walks
       else if at == 2 then e.test_seconds
       else if at == 3 then e.test_steps
       else e.draws
+}
+
+/// Writes into [p], for a key, the numbers of [e] that a verdict or what a command says of one can hang on, each as a
+/// word.
+export positional fn write_marks(p: &Pens.Pen, e: Effort) { for at in 0..marked { let _ = p.word(mark(e, at)) } }
+
+/// Puts those numbers of [e] behind [to], each in decimal digits with nothing between them.
+export positional fn push_marks(room: &Supplies.Supply, to: &Lists.List(u8), e: Effort) {
+  for at in 0..marked { room.push_number(&to, u64(mark(e, at))) }
 }
 
 example {

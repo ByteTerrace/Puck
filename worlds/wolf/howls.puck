@@ -34,12 +34,6 @@ fn begin(own: &State, voice: Voice) {
   wrap(own.next += 1)
 }
 
-// A soft bow in place of a sine, from -1024 to 1024.
-positional fn bow(phase: u32) -> i64 in -1024..=1024 {
-  let x = i64(phase >> 16) - 32768
-  return clamp(x * (32768 - abs(x)) * 4 / 1048576)
-}
-
 tick {
   var bells: u32 = 0
   for k in 0..Wolf.marks_most {
@@ -78,7 +72,7 @@ tick {
   let is_howling = wolf.mood == .howls
   if not is_howling { cry = 0 }
   for i in 0..samples {
-    bits = wrap(1664525 * bits + 1013904223)
+    bits = Lcg32.next(bits)
     let air = i32(bits >> 18) - 8192
     deep = sat(deep + sat(air - deep) / 22)
     var all = i64(deep) * (roar + 260) / 1500
@@ -89,17 +83,21 @@ tick {
       let high: i64 = if t < 14000 then 210 + t * 230 / 14000
           else if t < 52000 then 440
           else 440 - (t - 52000) * 190 / 24800
-      let shiver = bow(wrap(cry * (6 * hertz))) * 7 / 1024
+      let shiver = Synths.bow(wrap(cry * (6 * hertz))) * 7 / 1024
       turn = wrap(turn + u32(clamp(high + shiver, 100, 600)) * hertz)
       let loud = min(min(t / 8, 1100), (76800 - t) / 12)
-      all = all + (bow(turn) + bow(wrap(turn * 2)) / 2 + bow(wrap(turn * 3)) / 5 + i64(deep) / 24) * loud * 5 / 1024
+      all = all
+          + (Synths.bow(turn) + Synths.bow(wrap(turn * 2)) / 2 + Synths.bow(wrap(turn * 3)) / 5 + i64(deep) / 24)
+              * loud
+              * 5
+              / 1024
     }
     for v in 0..voices_most {
       let level = voices[v].level
       if level < 300 { continue }
       voices[v].phase = wrap(voices[v].phase + voices[v].pace)
       voices[v].pace = clamp(i64(voices[v].pace) + voices[v].bends, 20 * hertz, 4000 * hertz)
-      all = all + bow(voices[v].phase) * i64(level) / 262144
+      all = all + Synths.bow(voices[v].phase) * i64(level) / 262144
       voices[v].level = sat(level - level / max(voices[v].fades, 1) - 1)
     }
     let out: i16 = clamp(all * 3 / 4, -30000, 30000)

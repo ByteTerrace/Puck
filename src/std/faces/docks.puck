@@ -4,6 +4,7 @@
 /// The same numbers in give the same arrangement, so an arrangement can be kept and sent to another device as it is.
 module Docks
 import Painters
+import Views
 
 export const nodes_most: u32 = 32
 export const parts_most: u32 = 16
@@ -37,15 +38,17 @@ export positional fn node_of(d: Dock, part: u8) -> u8 in 0..32? {
 export positional fn has(d: Dock, part: u8) -> bool { return node_of(d, part) != none }
 
 /// Puts [part] on the [side] of [other], with [share] thousandths of its area. A part that is somewhere else leaves
-/// that.
+/// that. Returns false and changes nothing if [part] is [other] or none below [parts_most], if [other] is not there, or
+/// if no two nodes are free.
 export positional fn put(d: &Dock, part: u8, other: u8, side: Side, share: u32) -> bool {
-  if part == other { return false }
+  if part == other or part >= parts_most or not has(d, other) { return false }
+  // This frees two nodes, so the call cannot fail behind it.
   if has(d, part) { take(&d, part) }
   let at = node_of(d, other) else { return false }
   let a = free_node(d) else { return false }
   d.nodes[a] = d.nodes[at]
   let b = free_node(d) else {
-    d.nodes[a].cut = .none
+    d.nodes[a] = Node()
     return false
   }
   d.nodes[b] = Node(cut = .part, part = part)
@@ -74,8 +77,10 @@ export positional fn take(d: &Dock, part: u8) {
   }
 }
 
-/// Lets two parts change places. If one is not there, the other gives it its own.
+/// Lets two parts change places. If one is not there, the other gives it its own. Does nothing if one of them is none
+/// below [parts_most].
 export positional fn trade(d: &Dock, a: u8, b: u8) {
+  if a >= parts_most or b >= parts_most { return }
   for i in 0..nodes_most {
     if d.nodes[i].cut != .part { continue }
     if d.nodes[i].part == a { d.nodes[i].part = b } else if d.nodes[i].part == b { d.nodes[i].part = a }
@@ -141,16 +146,11 @@ export positional fn move(d: &Dock, e: Edge, x: i32, y: i32) {
 
 /// The part that takes the most room, which is the one on the stage.
 export positional fn stage(p: Places) -> u8 {
-  var best: u8 = 0
-  var most: i64 = -1
-  for i in 0..parts_most {
-    let size = i64(p.all[i].w) * p.all[i].h
-    if size > most {
-      most = size
-      best = u8(i)
-    }
-  }
-  return best
+  let best = Views.greatest_position(count = parts_most, zero = 0i64, key = (at) {
+    let one = p.all[at % parts_most]
+    i64(one.w) * one.h
+  }) else 0
+  return u8(best)
 }
 
 example {
@@ -176,6 +176,15 @@ example {
   has(d, 2)
 }
 
+// A call that fails leaves the arrangement as it is.
+example {
+  let d = stack(Dock)
+  d.nodes[0] = Node(cut = .part, part = 1)
+  put(&d, 2, 1, .right, 400)
+  not put(&d, 1, 9, .left, 300)
+  has(d, 1) and has(d, 2) and d.nodes[0].cut == .beside
+}
+
 // ---- As bytes
 
 /// The most bytes that [pack] writes.
@@ -194,8 +203,7 @@ export positional fn pack(d: Dock, to: &[u8; packed_most]) -> u32 in 0..=packed_
     if at > packed_most - 3 { return 0 }
     to[at] = u8(n.cut)
     if n.cut == .beside or n.cut == .below {
-      to[at + 1] = u8(n.share >> 8)
-      to[at + 2] = u8(n.share & 255)
+      Views.write_big_number(to, at + 1, 2, u16(n.share))
       at = at + 3
       if count > nodes_most - 2 { return 0 }
       open[count] = n.second
@@ -228,7 +236,7 @@ export positional fn unpack(bytes: [u8], d: &Dock) -> u32? {
       none { return none }
       part {
         let bit = 1u32 << (one & 31)
-        if one == 0 or one >= parts_most or seen & bit != 0 { return none }
+        if one >= parts_most or seen & bit != 0 { return none }
         seen = seen | bit
         made.nodes[own] = Node(cut = .part, part = one)
         at = min(at + 2, 200)
@@ -269,4 +277,11 @@ example {
   unpack([2, 1, 244, 1, 3, 1, 3], &back) == none
   unpack([2, 0, 5, 1, 3, 1, 2], &back) == none
   unpack([1, 3], &back) == 2 and back.nodes[0].part == 3
+  // Part 0 is a part as any other, and one from [parts_most] on is none.
+  d.nodes[0] = Node(cut = .part, part = 0)
+  put(&d, 1, 0, .left, 500)
+  unpack(bytes[0..pack(d, &bytes)], &back) == 7 and has(back, 0) and has(back, 1)
+  not put(&d, u8(parts_most), 0, .left, 500)
+  trade(&d, 0, u8(parts_most))
+  has(d, 0)
 }

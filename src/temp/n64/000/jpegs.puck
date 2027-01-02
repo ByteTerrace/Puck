@@ -1,0 +1,375 @@
+/// Reads the pictures that the menus stand in front of, which are packed as JPEG (ITU T.81): one pass, eight bits,
+/// either grey or with half as many colours across. The sums are those of `f5jpeg.c`, so that each point comes out the
+/// same.
+module Jpegs
+import Cartridges
+import Doubles
+import Singles
+
+export const points_most: u32 = 512 * 448
+export const colours_most: u32 = points_most / 2
+/// How it ended.
+export enum End: u8 { whole = 0 wrong = 1 strange = 2 }
+export struct Codes { counts: [u32; 17] symbols: [u8; 256] is_there: bool = false }
+/// What the work needs, and the picture that comes out: how bright each point is, and its colours.
+export struct Desk without == {
+  wide: u32 in 0..=640 = 0
+  high: u32 in 0..=512 = 0
+  is_grey: bool = false
+  bright: [u8; points_most]
+  blue: [u8; colours_most]
+  red: [u8; colours_most]
+  codes: [Codes; 4]
+  scales: [[Singles.Single; 64]; 4]
+  lost: [[u8; 3]; 2048]                       // What rounding has left over for the points of a tile.
+}
+
+const zigzag: [u8; 64] = [
+  0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
+  35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47,
+  55, 62, 63
+]
+// How much the quick way of Arai, Agui and Nakajima makes each wave larger: eight numbers of twice the length.
+const larger_at: u32 = 0x80096DF0
+const n1_41: Singles.Single = Singles.of("1.414213562")
+const n1_84: Singles.Single = Singles.of("1.847759065")
+const n1_08: Singles.Single = Singles.of("1.082392200")
+const less2_61: Singles.Single = Singles.of("-2.613125930")
+
+struct Source { from: [u8] at: u32 = 0 bits: u32 = 0 count: u32 in 0..=8 = 0 is_over: bool = false }
+positional fn byte(s: &Source) -> u32 in 0..256 {
+  let b = s.from[s.at] else 0
+  s.at = sat(s.at + 1)
+  return u32(b)
+}
+positional fn pair(s: &Source) -> u32 in 0..65536 {
+  let high = byte(&s)
+  return high * 256 + byte(&s)
+}
+positional fn bit(s: &Source) -> u32 in 0..2 {
+  if s.count == 0 {
+    s.bits = if s.is_over then 0 else byte(&s)
+    s.count = 8
+    if s.bits == 0xFF and byte(&s) == 0xD9 { s.is_over = true }
+  }
+  s.count = sat(s.count - 1)
+  return (s.bits >> s.count) & 1
+}
+positional fn bits_of(s: &Source, count: u32 in 0..16) -> u32 in 0..65536 {
+  var all: u32 in 0..65536 = 0
+  for _ in 0..count { all = (all * 2 + bit(&s)) & 0xFFFF }
+  return all
+}
+// The number that so many bits stand for: half of them are below 0.
+positional fn number(s: &Source, count: u32 in 0..16) -> i32 in -65536..65536 {
+  let n = i32(bits_of(&s, count))
+  return if count != 0 and n < (1i32 << (count - 1)) then clamp(n + 1 - (1i32 << count), -65535, 0) else n
+}
+positional fn symbol(s: &Source, c: Codes) -> u32 in 0..256 {
+  var code: u32 = 0
+  var first: u32 = 0
+  var before: u32 = 0
+  for long in 1..17u32 {
+    code = wrap(code * 2 + bit(&s))
+    first = wrap(first * 2)
+    let here = c.counts[long]
+    let n = wrap(code - first)
+    if n < here { return u32(c.symbols[wrap(before + n) & 255]) }
+    first = wrap(first + here)
+    before = wrap(before + here)
+  }
+  return 0
+}
+
+struct Part {
+  across: u32 in 0..3 = 1 down: u32 in 0..16 = 1 scale: u32 in 0..4 = 0 steady: u32 in 0..4 = 0 waves: u32 in 0..4 = 0
+  last: i32 = 0
+}
+
+positional fn larger(rom: [u8], n: u32) -> Doubles.Double {
+  let at = wrap(Cartridges.menu_table_at(larger_at) + n * 8)
+  return Doubles.Double(bits = (u64(Cartridges.word_at(rom, at)) << 32) | u64(Cartridges.word_at(rom, wrap(at + 4))))
+}
+positional fn read_scales(rom: [u8], d: &Desk, s: &Source, long: u32) {
+  let end = wrap(s.at + long - 2)
+  while s.at < end bound 4 else { } {
+    let n = byte(&s) & 3
+    let of = stack([u32; 64])
+    for i in 0..64 { of[zigzag[i] & 63] = byte(&s) }
+    for i in 0..64u32 {
+      let by = Doubles.whole(i32(of[i] & 255)).times(larger(rom, i / 8)).times(larger(rom, i % 8))
+      d.scales[n][i] = by.shorter()
+    }
+  }
+}
+positional fn read_codes(d: &Desk, s: &Source, long: u32) {
+  let end = wrap(s.at + long - 2)
+  while s.at < end bound 4 else { } {
+    let which = byte(&s)
+    let c = &d.codes[((which >> 4) & 1) + (which & 1) * 2]
+    var all: u32 = 0
+    for i in 1..17u32 {
+      c.counts[i] = byte(&s)
+      all = wrap(all + c.counts[i])
+    }
+    for i in 0..min(all, 256) { c.symbols[i] = u8(byte(&s)) }
+    c.is_there = true
+  }
+}
+
+/// How large a picture is, which its file says near its beginning.
+export struct Size { wide: u32 in 0..=640 = 0 high: u32 in 0..=512 = 0 }
+export positional fn size_of(file: [u8]) -> Size {
+  let s = stack(Source(from = file))
+  if pair(&s) != 0xFFD8 { return Size() }
+  for _ in 0..32 {
+    if byte(&s) != 0xFF { return Size() }
+    let what = byte(&s)
+    let from = s.at
+    let long = pair(&s)
+    if what == 0xC0 {
+      let _ = byte(&s)
+      let high = min(pair(&s), 512)
+      return Size(wide = min(pair(&s), 640), high = high)
+    }
+    s.at = wrap(from + long)
+  }
+  return Size()
+}
+
+/// Unpacks the picture [file], which is as the cartridge has it.
+export positional fn read(rom: [u8], file: [u8], d: &Desk) -> End {
+  let s = stack(Source(from = file))
+  let parts = stack([Part; 3])
+  var count: u32 in 0..4 = 0
+  d.wide = 0
+  d.high = 0
+  if pair(&s) != 0xFFD8 { return .strange }
+  for _ in 0..32 {
+    if byte(&s) != 0xFF { return .wrong }
+    let what = byte(&s)
+    let from = s.at
+    let long = pair(&s)
+    match what {
+      0xC0 {
+        if byte(&s) != 8 { return .strange }
+        d.high = min(pair(&s), 512)
+        d.wide = min(pair(&s), 640)
+        count = min(byte(&s), 3)
+        for i in 0..count {
+          let _ = byte(&s)
+          let how = byte(&s)
+          parts[i].across = clamp(how >> 4, 1, 2)
+          parts[i].down = how & 15
+          parts[i].scale = byte(&s) & 3
+        }
+        if count == 1 { parts[0].across = 1 }
+        // All that the cartridge holds have half as many colours across, and as many down.
+        if count != 1 and parts[0].across != 2 { return .strange }
+        for i in 0..count { if parts[i].down != 1 { return .strange } }
+      }
+      0xC4 { read_codes(&d, &s, long) }
+      0xDB { read_scales(rom, &d, &s, long) }
+      0xDA {
+        let n = byte(&s)
+        for i in 0..min(n, 3) {
+          let _ = byte(&s)
+          let which = byte(&s)
+          parts[i].steady = ((which >> 4) * 2) & 3
+          parts[i].waves = ((which & 1) * 2 + 1) & 3
+        }
+        for _ in 0..3 { let _ = byte(&s) }
+        if count == 0 or count == 2 or d.wide * d.high > points_most { return .strange }
+        d.is_grey = count == 1
+        unpack(&d, &s, &parts, count)
+        return .whole
+      }
+      else { }
+    }
+    s.at = wrap(from + long)
+  }
+  return .wrong
+}
+positional fn unpack(d: &Desk, s: &Source, parts: &[Part; 3], count: u32 in 0..4) {
+  let each: u32 in 8..=16 = if count == 1 then 8 else 16
+  let across = (d.wide + each - 1) / each
+  let down = (d.high + 7) / 8
+  for row in 0..down {
+    for column in 0..across {
+      for n in 0..min(count, 3) {
+        let p = &parts[n]
+        for i in 0..p.across {
+          let block = stack([i32; 64])
+          read_block(d, &s, &p, &block)
+          let x = (column * p.across + i) * 8
+          let wide = if n == 0 then d.wide else (d.wide + 1) / 2
+          let scale = p.scale
+          match n {
+            0 { put_block(block, d.scales[scale], d.bright[..], x, row * 8, wide) }
+            1 { put_block(block, d.scales[scale], d.blue[..], x, row * 8, wide) }
+            else { put_block(block, d.scales[scale], d.red[..], x, row * 8, wide) }
+          }
+        }
+      }
+    }
+  }
+}
+positional fn read_block(d: Desk, s: &Source, p: &Part, block: &[i32; 64]) {
+  p.last = wrap(p.last + number(&s, symbol(&s, d.codes[p.steady]) & 15))
+  block[0] = p.last
+  var k: u32 in 0..128 = 1
+  while k < 64 bound 64 {
+    let what = symbol(&s, d.codes[p.waves])
+    let count = what & 15
+    if count != 0 {
+      k = min(k + (what >> 4), 63)
+      block[zigzag[k] & 63] = number(&s, count)
+    } else {
+      if what >> 4 != 15 { break }
+      k = min(k + 15, 126)
+    }
+    k = min(k + 1, 127)
+  }
+}
+
+struct Eight { v: [Singles.Single; 8] }
+// Turns eight waves into eight values.
+positional fn turn(i: Eight, to: &Eight) {
+  let a = i.v[0].plus(i.v[4])
+  let b = i.v[0].minus(i.v[4])
+  let c = i.v[2].plus(i.v[6])
+  let e = i.v[2].minus(i.v[6]).times(n1_41).minus(c)
+  let even0 = a.plus(c)
+  let even3 = a.minus(c)
+  let even1 = b.plus(e)
+  let even2 = b.minus(e)
+  let z13 = i.v[5].plus(i.v[3])
+  let z10 = i.v[5].minus(i.v[3])
+  let z11 = i.v[1].plus(i.v[7])
+  let z12 = i.v[1].minus(i.v[7])
+  let odd7 = z11.plus(z13)
+  let z5 = z10.plus(z12).times(n1_84)
+  let odd6 = less2_61.times(z10).plus(z5).minus(odd7)
+  let odd5 = z11.minus(z13).times(n1_41).minus(odd6)
+  let odd4 = n1_08.times(z12).minus(z5).plus(odd5)
+  to.v[0] = even0.plus(odd7)
+  to.v[7] = even0.minus(odd7)
+  to.v[1] = even1.plus(odd6)
+  to.v[6] = even1.minus(odd6)
+  to.v[2] = even2.plus(odd5)
+  to.v[5] = even2.minus(odd5)
+  to.v[4] = even3.plus(odd4)
+  to.v[3] = even3.minus(odd4)
+}
+positional fn put_block(block: [i32; 64], scales: [Singles.Single; 64], to: &[u8], x: u32, y: u32, wide: u32) {
+  let half = stack([Eight; 8])                // Its rows, once the columns are done.
+  let own = stack(Eight)
+  let made = stack(Eight)
+  var is_flat = true
+  for c in 0..8u32 {
+    var is_steady = true
+    for r in 1..8u32 { if block[r * 8 + c] != 0 { is_steady = false } }
+    if is_steady {
+      let all = Singles.whole(block[c]).times(scales[c])
+      for r in 0..8 { half[r].v[c] = all }
+      if c != 0 and block[c] != 0 { is_flat = false }
+      continue
+    }
+    is_flat = false
+    for r in 0..8u32 { own.v[r] = Singles.whole(block[r * 8 + c]).times(scales[r * 8 + c]) }
+    turn(own, &made)
+    for r in 0..8 { half[r].v[c] = made.v[r] }
+  }
+  let even = if is_flat then value_of(half[0].v[0]) else 0
+  for r in 0..8u32 {
+    if not is_flat { turn(half[r], &made) }
+    let at = wrap(wrap(y + r) * wide + x)
+    for c in 0..8u32 {
+      if wrap(x + c) >= wide { continue }
+      let out = &to[wrap(at + c)] else { continue }
+      out = if is_flat then even else value_of(made.v[c])
+    }
+  }
+}
+positional fn value_of(v: Singles.Single) -> u8 {
+  let n = wrap(v.cut() + 4) >> 3
+  let low = u32(n & 0x3FF)
+  return if low < 128 then u8(low + 128) else if low < 512 then 255 else if low < 896 then 0 else u8(low - 896)
+}
+
+// ---- The points
+
+const from_red: i32 = 91881                   // How much the colours change red, blue and green, in 65536ths.
+const from_blue: i32 = 116130
+const red_to_green: i32 = 46802
+const blue_to_green: i32 = 22554
+positional fn kept(n: i32) -> u32 in 0..256 { return u32(clamp(n, 0, 255)) }
+
+/// Writes the picture, [wide] by [high] points large, with 32 shades of each colour. As on the cartridge's machine it
+/// is made of tiles: in each what rounding has left over goes on to the next points. Blue takes the lowest five bits.
+export positional fn write(
+  d: &Desk,
+  tile_wide: u32 in 8..=64,
+  tile_high: u32 in 8..=64,
+  wide: u32 in 0..=640,
+  high: u32 in 0..=512,
+  to: &[u16],
+) {
+  if d.is_grey or wide == 0 or high == 0 or d.wide == 0 { return }
+  let from_wide = d.wide * tile_wide / wide
+  let from_high = d.high * tile_high / high
+  for row in 0..high / tile_high {
+    for column in 0..wide / tile_wide {
+      for i in 0..2048 { for k in 0..3 { d.lost[i][k] = 0 } }
+      for y in 0..tile_high {
+        let all = row * from_high + y * d.high / high
+        let dy: i32 = if y != 0 and y + 1 != tile_high then (if y & 1 != 0 then 1 else -1) else 0
+        for x in 0..tile_wide {
+          let px = column * from_wide + x * d.wide / wide
+          let dx: i32 = if px != 0 and px + 1 < d.wide then (if x & 1 != 0 then 1 else -1) else 0
+          let bright = i32(d.bright[all * d.wide + px] else 0)
+          let half = (d.wide + 1) / 2
+          let first = i32((px / 2) + all * half)
+          let second = wrap(first + dx)
+          let third = wrap(second + dy * i32(half))
+          let cb = i32(mixed(d.blue[..], first, second, third))
+          let cr = i32(mixed(d.red[..], first, second, third))
+          let red = kept(bright + ((from_red * (cr - 128) + 0x8000) >> 16))
+          let green = kept(bright + ((0 - blue_to_green * (cb - 128) + 0x8000 - red_to_green * (cr - 128)) >> 16))
+          let blue = kept(bright + ((from_blue * (cb - 128) + 0x8000) >> 16))
+          let i = (x + y * tile_wide) % 2048
+          let r = min(red + u32(d.lost[i][0]), 255)
+          let g = min(green + u32(d.lost[i][1]), 255)
+          let b = min(blue + u32(d.lost[i][2]), 255)
+          let at = (row * tile_high + y) * wide + column * tile_wide + x
+          if at < length(to) { to[at] = u16((b >> 3) | ((g >> 3) << 5) | ((r >> 3) << 10)) }
+          let left = stack([u32 in 0..8; 3])
+          left[0] = r & 7
+          left[1] = g & 7
+          left[2] = b & 7
+          var last = i
+          if x + 1 != tile_wide {
+            last = (i + 1) % 2048
+            for k in 0..3 { d.lost[last][k] = wrap(d.lost[last][k] + u8(left[k] / 2)) }
+          }
+          if x != 0 and y + 1 != tile_high {
+            // Only red goes below and to the left; the original gives the others to the point before.
+            let below = (i + tile_wide - 1) % 2048
+            d.lost[below][0] = wrap(d.lost[below][0] + u8(left[0] * 3 / 16))
+            for k in 1..3 { d.lost[last][k] = wrap(d.lost[last][k] + u8(left[k] * 3 / 16)) }
+          }
+          if y + 1 != tile_high {
+            let under = (i + tile_wide) % 2048
+            for k in 0..3 { d.lost[under][k] = wrap(d.lost[under][k] + u8(left[k] * 5 / 16)) }
+          }
+        }
+      }
+    }
+  }
+}
+positional fn mixed(of: [u8], first: i32, second: i32, third: i32) -> u32 in 0..256 {
+  let a = u32(of[u32(max(first, 0))] else 0)
+  let b = u32(of[u32(max(second, 0))] else 0)
+  let c = u32(of[u32(max(third, 0))] else 0)
+  return (((a * 10 + b * 3) + c * 3) >> 4) & 255
+}

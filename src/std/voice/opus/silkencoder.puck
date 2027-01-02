@@ -206,9 +206,7 @@ positional fn encode_frame(
             ps_enc.s_cmn.ec_prev_lag_index = ec_prev_lag_index_copy
             ps_enc.s_cmn.ec_prev_signal_type = ec_prev_signal_type_copy
             // Clear all pulses.
-            for i in 0..ps_enc.s_cmn.frame_length {
-              ps_enc.s_cmn.pulses[i] = 0 else { return 0 }
-            }
+            OpusMaths.clear(&ps_enc.s_cmn.pulses, ps_enc.s_cmn.frame_length)
             SilkCoding.encode_indices(&ps_enc.s_cmn, &ps_range_enc, ps_enc.s_cmn.n_frames_encoded, 0, cond_coding)
             SilkCoding.encode_pulses(
               &ps_range_enc,

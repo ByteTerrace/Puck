@@ -1,0 +1,27 @@
+# Names that the original does define and that do nothing here, and with = before them those that give a thing back.
+_ZN9SysTimers6_startEPcb
+_ZN9SysTimers5_stopEPc
+=_ZN10JFWDisplay13createManagerEPK16_GXRenderModeObjP7JKRHeapN6JUTXfb10EXfbNumberEb  # the screen
+_ZN4Game14BaseHIOSection10addGenNodeEP5CNode
+_ZN15ModelEffectData5entryEv
+=_ZN10JKRExpHeap6createEmP7JKRHeapb
+=_ZN12JKRSolidHeap6createEmP7JKRHeapb
+_ZN12J3DModelData12makeSharedDLEv  # drawing
+_ZN12J3DModelData18simpleCalcMaterialEtPA4_f  # drawing
+_ZN12J3DModelData20newSharedDisplayListEm  # drawing
+_ZN8J3DModel11calcBumpMtxEv  # drawing
+_ZN8J3DModel12calcMaterialEv  # drawing
+_ZN8J3DModel14calcDiffTexMtxEv  # drawing
+_ZN8J3DModel22newDifferedDisplayListEm  # drawing
+_ZN8J3DModel4diffEv  # drawing
+_ZN8J3DModel5entryEv  # drawing
+_ZN8J3DModel6makeDLEv  # drawing
+_ZN8J3DModel8viewCalcEv  # drawing
+_ZN4Game12EnemyMgrBase22setupSoundViewerAndBasEv  # sound
+_ZN4Game15BaseGameSection10doViewCalcEv  # drawing
+_ZN4Game15BaseGameSection9doSetViewEi  # drawing
+_Z9loadTexNomRKt  # drawing
+_ZN11J3DMaterial4diffEm  # drawing
+_ZN4Game13PelletOtakara6Object14changeMaterialEv  # drawing, with a picture of the screen
+_ZN4Game8BlackMan3Obj14changeMaterialEv  # the same
+_ZN4Game12AABBWaterBox7doEntryEv  # drawing, with a picture of the screen

@@ -89,9 +89,7 @@ export fn row(of: &IdMap(I, T), id: I) -> &[T]? where I in id, T in any {
 
 /// Replaces the value for [id] with [item], returning `false` without changes if [of] does not cover it.
 export fn set(of: &IdMap(I, T), id: I, item: T) -> bool where I in id, T in any {
-  let all = of.rows.used()
-  all[id.number] = item else { return false }
-  return true
+  return of.rows.set(index = i64(id.number), item = item)
 }
 
 /// Returns the value for [id], faulting if [of] does not cover it. Even for optional values, a missing row faults and a
@@ -159,9 +157,8 @@ export fn is_empty(of: &IdMap(I, T)) -> bool where I in id, T in any { return of
 
 /// Returns whether both maps cover the same ids and give the same value for each.
 export fn equals(a: &IdMap(I, T), b: &IdMap(I, T)) -> bool where I in id, T in any {
-  let left = a.rows.used()
-  let right = b.rows.used()
-  return length(left) == length(right) and all(for i in 1..length(left) { left[i] == right[i] })
+  // Row 0 is zero bytes in every list of rows, so it makes no difference.
+  return a.rows.equals(&b.rows)
 }
 
 example {

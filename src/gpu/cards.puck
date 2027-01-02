@@ -9,7 +9,7 @@
 ///
 /// A frame is [next], [begin], [draw] for each program that it has, and [show]. A node draws one program in it today,
 /// and the cards know no more: a [draw] clears the picture first.
-interface Cards platform {
+interface Cards {
   /// What its frame programs are for, a `FramePrograms.Target`.
   fn target() -> u32
   /// How many bytes it keeps there, all told.
@@ -50,9 +50,13 @@ interface Cards platform {
     program: ptr,
     count: u64,
     fields: u32,
+    kept: u32,
     schema: [u8; 32],
     digest: [u8; 32],
   ) -> bool
+
+  /// Fills the part kept across frames on the frame thread before the first draw.
+  fn upload(card: ptr, which: u32, state: ptr, fixed: [u8])
 
   /// Waits until the next frame is to begin, and returns for when it is, on the clock of the host.
   fn next(host: Host, card: ptr) -> u64

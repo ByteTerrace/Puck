@@ -1,0 +1,153 @@
+/// A priority queue as a binary heap in a list: [pop] gives the element that comes first by a rule `less`, which is
+/// true where `a` comes before `b`. Use the same rule for every call on one list. Of elements of which neither comes
+/// before the other, any can come first, so where the order of equal ones counts, let `less` tell them apart, as by a
+/// running number. A push and a pop take as many comparisons as the list can be halved, and no memory.
+///
+///     let open = stack(Lists.List(memory = stack([Step; 256])))
+///     if not PriorityQueues.push(&open, step, (a, b) { a.cost < b.cost }) { return false }
+///     while open.count != 0 bound Views.most {
+///       let cheapest = PriorityQueues.pop(&open, (a, b) { a.cost < b.cost }) else { break }
+///     }
+///
+/// For a list that grows, push by its own means and then call [sift_up] for its last element:
+///
+///     room.push(&open, step)
+///     PriorityQueues.sift_up(open.used(), sat(open.count - 1), (a, b) { a.cost < b.cost })
+module PriorityQueues
+import Lists
+import SplitMix64
+
+/// Moves the element at [at] of the heap [items] towards the front for as long as it comes before the one above it, as
+/// after it was put there or made to come sooner. Does nothing for a place past the end.
+export positional fn sift_up(items: &[T], at: u64, less: fn(a: T, b: T) -> bool) where T in any {
+  let item = items[at] else { return }
+  var hole = at
+  while hole > 0 bound 64 {
+    let up = (hole - 1) / 2
+    let parent = items[up] else { break }
+    if not less(a = item, b = parent) { break }
+    items[hole] = parent
+    hole = up
+  }
+  items[hole] = item
+}
+
+/// Moves the element at [at] of [items] down for as long as one below it comes before it: both parts below [at] are
+/// heaps already. Calling it for each place of the first half, the last one first, makes a heap of any view. Does
+/// nothing for a place past the end.
+export positional fn sift_down(items: &[T], at: u64, less: fn(a: T, b: T) -> bool) where T in any {
+  let item = items[at] else { return }
+  var hole = at
+  // To the bottom along those that come first, and then back up. That takes one comparison a level and not two, since
+  // what is moved down mostly belongs near the end.
+  while hole < length(items) / 2 bound 64 {
+    var child = 2 * hole + 1
+    var first = items[child] else { break }
+    if let second = items[child + 1] {
+      if less(a = second, b = first) {
+        child += 1
+        first = second
+      }
+    }
+    items[hole] = first
+    hole = child
+  }
+  while hole > at bound 64 {
+    let up = (hole - 1) / 2
+    let parent = items[up] else { break }
+    if not less(a = item, b = parent) { break }
+    items[hole] = parent
+    hole = up
+  }
+  items[hole] = item
+}
+
+/// Puts [item] into the heap [to], and returns `false` without changes if the list is full.
+export positional fn push(to: &Lists.List(T), item: T, less: fn(a: T, b: T) -> bool) -> bool where T in any {
+  if not to.push(item) { return false }
+  sift_up(to.used(), sat(to.count - 1), less)
+  return true
+}
+
+/// Takes the element that comes first out of the heap [from], or returns `none` if it is empty.
+export positional fn pop(from: &Lists.List(T), less: fn(a: T, b: T) -> bool) -> T? where T in any {
+  let first = from.used()[0] else { return none }
+  let last = from.pop() else { return none }
+  let rest = from.used()
+  if length(rest) != 0 {
+    rest[0] = last
+    sift_down(rest, 0, less)
+  }
+  return first
+}
+
+example {
+  let bare = stack(Lists.List(u32))
+  not push(&bare, 1, (a, b) { a < b }) and pop(&bare, (a, b) { a < b }) == none
+  let list = stack(Lists.List(memory = stack([u32; 3])))
+  push(&list, 5, (a, b) { a < b }) and push(&list, 9, (a, b) { a < b }) and push(&list, 2, (a, b) { a < b })
+  // Full: nothing changes.
+  not push(&list, 1, (a, b) { a < b }) and list.count == 3
+  pop(&list, (a, b) { a < b }) == 2
+  push(&list, 7, (a, b) { a < b })
+  pop(&list, (a, b) { a < b }) == 5 and pop(&list, (a, b) { a < b }) == 7 and pop(&list, (a, b) { a < b }) == 9
+  pop(&list, (a, b) { a < b }) == none and list.count == 0
+  let items = stack([u32; 3])
+  sift_up(items, 9, (a, b) { a < b })
+  sift_down(items, 9, (a, b) { a < b })
+  all(for one in items { one == 0 })
+}
+
+// What comes out is what went in and was not taken yet, the first by the rule each time, also between the pushes.
+property(seed: u64, steps: u32 in 0..=48) {
+  let list = stack(Lists.List(memory = stack([u32; 16])))
+  let held = stack([u32; 8])          // How many of each number are in.
+  var count: u32 = 0
+  for i in 0..steps {
+    let draw = SplitMix64.at(seed = seed, index = i) >> 32
+    let item = u32(draw % 8)
+    if draw % 3 != 0 {
+      let had = list.count < 16
+      push(&list, item, (a, b) { a > b }) == had
+      if had {
+        wrap(held[item] += 1)
+        wrap(count += 1)
+      }
+    } else {
+      var first: u32 = 8
+      for k in 0..8u32 { if held[k] != 0 { first = k } }
+      let got = pop(&list, (a, b) { a > b }) else 8
+      got == first
+      if first < 8 {
+        wrap(held[first] -= 1)
+        wrap(count -= 1)
+      }
+    }
+    list.count == count
+  }
+}
+
+// [sift_down] makes a heap of any view, from which the elements come in order.
+property(items: [u32; 17], n: u32 in 0..=17) {
+  let own = stack([u32; 17])
+  for i in 0..17 { own[i] = items[i] % 8 }
+  let list = stack(Lists.List(memory = own, count = n))
+  for i in 0..n / 2 { sift_down(list.used(), u64(n / 2 - 1 - i), (a, b) { a < b }) }
+  var last: u32 = 0
+  for _ in 0..n {
+    let next = pop(&list, (a, b) { a < b }) else { return false }
+    next >= last
+    last = next
+  }
+  list.count == 0
+}
+
+// A queue of a thousand, of which the first goes and another comes.
+workload(seed: u64) {
+  let list = stack(Lists.List(memory = stack([u64; 1024])))
+  for i in 0..1000 { push(&list, SplitMix64.at(seed = seed, index = i), (a, b) { a < b }) }
+  for i in 1000..1100 {
+    let _ = pop(&list, (a, b) { a < b })
+    push(&list, SplitMix64.at(seed = seed, index = i), (a, b) { a < b })
+  }
+}

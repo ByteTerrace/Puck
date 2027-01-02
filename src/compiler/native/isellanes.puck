@@ -5,6 +5,7 @@
 /// What no processor has as one instruction is done lane by lane in general registers, which costs a few instructions a
 /// lane and nothing more.
 module IselLanes
+import Bits
 import Deposits
 import Features
 import IselFloats
@@ -17,6 +18,8 @@ import Lir
 import Lists
 import Pir
 import CodeNames
+import ByteWords
+import Views
 
 // How a vector of a type lies: [pieces] leaves of [per] lanes each, which are [width] bytes wide, in [bytes] in all.
 struct Shape { pieces: u32 = 1 per: u32 = 1 width: u32 = 1 bytes: u8 = 32 lanes: u32 = 1 }
@@ -77,10 +80,7 @@ positional fn pooled(s: &Leaves.Work, lanes: [u64], width: u32, bytes: u8) -> Li
     let lane = lanes[k]
     if k > 0 { s.room.push_all(&name, ", ") }
     s.room.push_number(&name, lane)
-    for d in 0..min(width, 8) {
-      let place = (k * width + d)
-      if place < length(data) { data[place] = u8((lane >> ((8 * d) & 63)) & 0xFF) }
-    }
+    Views.write_number(data, k * width, min(width, 8), lane)
   }
   s.room.push(&name, ')')
   let before = s.symbols.count
@@ -105,7 +105,7 @@ export positional fn constant(s: &Leaves.Work, type: Pir.Type, lanes: [u64]) -> 
 
 // Puts behind [to] each lane of the vector [value] in a general register.
 positional fn lanes_of(s: &Leaves.Work, value: u32, to: &Lists.List(Lir.Arg)) {
-  let type = s.type_of(value)
+  let type = s.body.type_of(value)
   if not Leaves.is_packed(type) {
     // Of a lane of two words this is the low one.
     let each: u32 = if Leaves.is_pair(type.kind) then 2 else 1
@@ -126,7 +126,7 @@ positional fn lanes_of(s: &Leaves.Work, value: u32, to: &Lists.List(Lir.Arg)) {
 
 // Has [value] be the vector whose lanes are the words [lanes].
 positional fn build(s: &Leaves.Work, value: u32, lanes: [Lir.Arg]) {
-  let type = s.type_of(value)
+  let type = s.body.type_of(value)
   if not Leaves.is_packed(type) {
     s.set(value, lanes)
     return
@@ -159,14 +159,14 @@ positional fn build(s: &Leaves.Work, value: u32, lanes: [Lir.Arg]) {
 
 // Has [value] be, leaf by leaf, what [ins] makes of the leaves of [a] and [b].
 positional fn leafwise(s: &Leaves.Work, value: u32, ins: Lir.Ins, a: u32, b: u32) {
-  let h = shape_of(&s, s.type_of(value))
+  let h = shape_of(&s, s.body.type_of(value))
   let leaves = stack(Lists.List(Lir.Arg))
   for p in 0..h.pieces {
     var x = s.leaf(a, p)
     var y = s.leaf(b, p)
     // One number stands for every lane.
-    if not Leaves.is_packed(s.type_of(a)) { x = all_lanes(&s, x, h.width, h.bytes) }
-    if not Leaves.is_packed(s.type_of(b)) { y = all_lanes(&s, y, h.width, h.bytes) }
+    if not Leaves.is_packed(s.body.type_of(a)) { x = all_lanes(&s, x, h.width, h.bytes) }
+    if not Leaves.is_packed(s.body.type_of(b)) { y = all_lanes(&s, y, h.width, h.bytes) }
     s.room.push(&leaves, made(&s, ins, h.bytes, [x, y]))
   }
   s.set(value, leaves.used())
@@ -174,7 +174,7 @@ positional fn leafwise(s: &Leaves.Work, value: u32, ins: Lir.Ins, a: u32, b: u32
 
 // The same for a step of one vector.
 positional fn leafwise_one(s: &Leaves.Work, value: u32, ins: Lir.Ins, a: u32) {
-  let h = shape_of(&s, s.type_of(value))
+  let h = shape_of(&s, s.body.type_of(value))
   let leaves = stack(Lists.List(Lir.Arg))
   for p in 0..h.pieces { s.room.push(&leaves, made(&s, ins, h.bytes, [s.leaf(a, p)])) }
   s.set(value, leaves.used())
@@ -182,7 +182,7 @@ positional fn leafwise_one(s: &Leaves.Work, value: u32, ins: Lir.Ins, a: u32) {
 
 // The operator [op] lane by lane in general registers, for what no processor has as one.
 positional fn by_lane(s: &Leaves.Work, value: u32, op: Pir.Op, mode: Pir.Mode, a: u32, b: u32) {
-  let kind = s.type_of(value).kind
+  let kind = s.body.type_of(value).kind
   let x = stack(Lists.List(Lir.Arg))
   let y = stack(Lists.List(Lir.Arg))
   lanes_of(&s, a, &x)
@@ -208,7 +208,7 @@ positional fn divisor_of(s: &Leaves.Work, value: u32, to: &Lists.List(Lir.Arg)) 
     if maker.op != .prove { break }
     v = s.body.reads(maker)[0] else v
   }
-  let lanes = u32(max(s.type_of(v).lanes, 1))
+  let lanes = u32(max(s.body.type_of(v).lanes, 1))
   if maker.op == .constant {
     let all = maker.extra.view(s.body.numbers) else []
     for k in 0..lanes {
@@ -220,7 +220,7 @@ positional fn divisor_of(s: &Leaves.Work, value: u32, to: &Lists.List(Lir.Arg)) 
   // A vector that is put together from single numbers.
   if maker.op == .vector {
     let reads = s.body.reads(maker)
-    if length(reads) == u64(lanes) and all(for one in reads { s.type_of(one).lanes <= 1 }) {
+    if length(reads) == u64(lanes) and all(for one in reads { s.body.type_of(one).lanes <= 1 }) {
       for one in reads { s.room.push(&to, s.leaf(one, 0)) }
       return
     }
@@ -230,7 +230,7 @@ positional fn divisor_of(s: &Leaves.Work, value: u32, to: &Lists.List(Lir.Arg)) 
 
 // A quotient or a rest, which no processor has for vectors.
 positional fn divides(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32, b: u32) {
-  let type = s.type_of(value)
+  let type = s.body.type_of(value)
   let kind = type.kind
   let x = stack(Lists.List(Lir.Arg))
   let y = stack(Lists.List(Lir.Arg))
@@ -249,8 +249,8 @@ positional fn divides(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32, b: u32) {
 // A conversion where one side has lanes of two words, which lie in general registers, and the other may lie in a
 // vector register.
 positional fn by_lane_pair(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32) {
-  let from = s.type_of(a).kind
-  let to = s.type_of(value).kind
+  let from = s.body.type_of(a).kind
+  let to = s.body.type_of(value).kind
   let out = stack(Lists.List(Lir.Arg))
   if Leaves.is_pair(to) {
     let x = stack(Lists.List(Lir.Arg))
@@ -264,7 +264,7 @@ positional fn by_lane_pair(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32) {
     return
   }
   let wide: Kinds.Kind = if from.is_signed() then .i64 else .u64
-  for k in 0..u32(max(s.type_of(a).lanes, 1)) {
+  for k in 0..u32(max(s.body.type_of(a).lanes, 1)) {
     let pair = IselWide.Pair(low = s.leaf(a, (2 * k)), high = s.leaf(a, ((2 * k) + 1)))
     let found = if op == .wrap then IselWords.converted(&s, .wrap, .u64, to, pair.low, IselRanges.Range())
         else IselWords.converted(&s, op, wide, to, IselWide.stopped_word(&s, from, pair), IselRanges.Range())
@@ -275,8 +275,8 @@ positional fn by_lane_pair(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32) {
 
 // The same for a step of one operand, whose lanes may be of another kind.
 positional fn by_lane_one(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32) {
-  let from = s.type_of(a).kind
-  let to = s.type_of(value).kind
+  let from = s.body.type_of(a).kind
+  let to = s.body.type_of(value).kind
   let x = stack(Lists.List(Lir.Arg))
   lanes_of(&s, a, &x)
   let out = stack(Lists.List(Lir.Arg))
@@ -337,14 +337,14 @@ positional fn of_words(s: &Leaves.Work, op: Pir.Op, signed: bool, a: Lir.Arg, b:
 
 // The same leaf by leaf, for [value].
 positional fn extreme_words(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32, b: u32) {
-  let type = s.type_of(value)
+  let type = s.body.type_of(value)
   let h = shape_of(&s, type)
   let leaves = stack(Lists.List(Lir.Arg))
   for p in 0..h.pieces {
     var x = s.leaf(a, p)
     var y = s.leaf(b, p)
-    if not Leaves.is_packed(s.type_of(a)) { x = all_lanes(&s, x, h.width, h.bytes) }
-    if not Leaves.is_packed(s.type_of(b)) { y = all_lanes(&s, y, h.width, h.bytes) }
+    if not Leaves.is_packed(s.body.type_of(a)) { x = all_lanes(&s, x, h.width, h.bytes) }
+    if not Leaves.is_packed(s.body.type_of(b)) { y = all_lanes(&s, y, h.width, h.bytes) }
     s.room.push(&leaves, of_words(&s, op, type.kind.is_signed(), x, y, h.bytes))
   }
   s.set(value, leaves.used())
@@ -357,10 +357,10 @@ positional fn is_logic(s: &Leaves.Work, step: Pir.Step) -> bool {
   let op = step.op
   if op != .bits_and and op != .bits_or and op != .bits_xor and op != .complement { return false }
   if step.results.count == 0 { return false }
-  let type = s.type_of(step.results.at)
+  let type = s.body.type_of(step.results.at)
   if not Leaves.is_packed(type) { return false }
   let reads = s.body.reads(step)
-  return all(for v in reads { is_like(s.type_of(v), type) })
+  return all(for v in reads { is_like(s.body.type_of(v), type) })
 }
 
 positional fn is_like(one: Pir.Type, other: Pir.Type) -> bool {
@@ -475,7 +475,7 @@ export positional fn fold(s: &Leaves.Work) {
 
 // Has [value] be the table [t], leaf by leaf.
 positional fn tabled(s: &Leaves.Work, value: u32, t: Leaves.Ternary) {
-  let h = shape_of(&s, s.type_of(value))
+  let h = shape_of(&s, s.body.type_of(value))
   let leaves = stack(Lists.List(Lir.Arg))
   for p in 0..h.pieces {
     let ins = Lir.Ins(op = .vector_table, size = h.bytes, member = t.table)
@@ -487,7 +487,7 @@ positional fn tabled(s: &Leaves.Work, value: u32, t: Leaves.Ternary) {
 // The lanes of [a] from the last to the first, in a vector register of 32 bytes. A function with secrets takes only
 // instructions that stand on a list of those whose time is the same for all operands.
 positional fn reverses(s: &Leaves.Work, value: u32, a: u32) {
-  let h = shape_of(&s, s.type_of(a))
+  let h = shape_of(&s, s.body.type_of(a))
   let x = s.leaf(a, 0)
   if h.width == 8 {
     s.set(value, [made(&s, Lir.Ins(op = .vector_order, size = 32, disp = 8, number = 0x1B), 32, [x])])
@@ -512,11 +512,11 @@ positional fn reverses(s: &Leaves.Work, value: u32, a: u32) {
 
 // A shift of the vector [a] by [b].
 positional fn shifts(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32, b: u32) {
-  let type = s.type_of(value)
+  let type = s.body.type_of(value)
   let h = shape_of(&s, type)
   let signed = type.kind.is_signed()
   let by = s.leaf(b, 0)
-  let is_fixed = not Leaves.is_packed(s.type_of(b)) and by.is_immediate()
+  let is_fixed = not Leaves.is_packed(s.body.type_of(b)) and by.is_immediate()
   // Down with its sign, a lane of 8 bytes is shifted with AVX-512 alone, and one of 1 byte never. That has rotations
   // of lanes of 4 and 8 bytes too, by one number in both directions and by a count for each lane to the left.
   let rotates = op == .rotate_left or op == .rotate_right
@@ -543,7 +543,7 @@ positional fn shifts(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32, b: u32) {
     return
   }
   // A vector of counts is read beside the lanes, so it has lanes of the same width.
-  let counts = s.type_of(b)
+  let counts = s.body.type_of(b)
   let has_each = h.width >= 4 or (h.width == 2 and wide)
   if not is_hard and Leaves.is_packed(counts) and counts.kind.bytes() == h.width and has_each {
     leafwise(&s, value, said(.vector, op, h.width, signed, h.bytes, 0), a, b)
@@ -562,12 +562,13 @@ positional fn table_of(s: &Leaves.Work, entries: [u8; 16], bytes: u8) -> Lir.Arg
 // With [counts] the set bits in each word, and else the bits of each byte turned: by what the halves of each byte name
 // in a table.
 positional fn by_halves(s: &Leaves.Work, value: u32, a: u32, counts: bool) {
-  let h = shape_of(&s, s.type_of(a))
+  let h = shape_of(&s, s.body.type_of(a))
   let low_table = stack([u8; 16])
   let high_table = stack([u8; 16])
   for k: u32 in 0..16 {
-    let turned = ((k & 1) << 3) | ((k & 2) << 1) | ((k & 4) >> 1) | ((k & 8) >> 3)
-    let ones = (k & 1) + ((k >> 1) & 1) + ((k >> 2) & 1) + ((k >> 3) & 1)
+    // The four bits of `k` from the last to the first.
+    let turned = Bits.reverse_low(x = k, count = 4)
+    let ones = popcount(k)
     low_table[k] = wrap(u8(if counts then ones else turned << 4))
     high_table[k] = wrap(u8(if counts then ones else turned))
   }
@@ -595,7 +596,7 @@ positional fn by_halves(s: &Leaves.Work, value: u32, a: u32, counts: bool) {
 
 // What all lanes give together by [member] of the words: all words of the vector, and then the lanes within the word.
 positional fn joins_lanes(s: &Leaves.Work, value: u32, a: u32, member: u8) {
-  let type = s.type_of(a)
+  let type = s.body.type_of(a)
   let h = shape_of(&s, type)
   var found = Lir.number(0)
   for p in 0..h.pieces {
@@ -646,7 +647,7 @@ positional fn squeezes_by_lane(s: &Leaves.Work, value: u32, a: u32, bits: u32) {
 // The lanes of [a] whose bit of [bits] is set, side by side from the lowest on, and zeros behind: each lane of the
 // result is named by its place, and those past the last one are cleared.
 positional fn squeezes(s: &Leaves.Work, value: u32, a: u32, bits: u32) {
-  let type = s.type_of(value)
+  let type = s.body.type_of(value)
   let h = shape_of(&s, type)
   if h.pieces != 1 or h.width < 4 or h.bytes != 32 {
     squeezes_by_lane(&s, value, a, bits)
@@ -674,7 +675,7 @@ positional fn squeezes(s: &Leaves.Work, value: u32, a: u32, bits: u32) {
 // The same by one instruction of AVX-512, which takes its bits from a mask. Lanes of 1 and 2 bytes are of VBMI2. No
 // list says that these take the same time for all operands, and [bits] may be a secret.
 positional fn packs(s: &Leaves.Work, value: u32, a: u32, bits: u32) -> bool {
-  let h = shape_of(&s, s.type_of(value))
+  let h = shape_of(&s, s.body.type_of(value))
   if h.pieces != 1 or h.bytes < 16 or s.hides or not s.has(if h.width >= 4 then .avx512 else .vbmi2) { return false }
   let ins = Lir.Ins(op = .vector_pack, size = h.bytes, disp = wrap(i32(h.width)))
   s.set(value, [made(&s, ins, h.bytes, [s.leaf(a, 0), s.leaf(bits, 0)])])
@@ -683,13 +684,13 @@ positional fn packs(s: &Leaves.Work, value: u32, a: u32, bits: u32) -> bool {
 
 // The same lane by lane, for a result that takes several registers: each lane is cut out of the word that has it.
 positional fn widens_by_lane(s: &Leaves.Work, value: u32, a: u32, narrow: u32 in 1..=4, signed: bool) {
-  let from = s.type_of(a)
+  let from = s.body.type_of(a)
   let words = stack(Lists.List(Lir.Arg))
   lanes_of(&s, a, &words)
   // Each word of what is read holds as many of the numbers as fit into it.
   let holds: u32 in 4..=8 = if from.kind == .u64 then 8 else 4
   let out = stack(Lists.List(Lir.Arg))
-  for k in 0..u32(min(s.type_of(value).lanes, 32)) {
+  for k in 0..u32(min(s.body.type_of(value).lanes, 32)) {
     let at = k * narrow
     let word = words.get(at / holds) else (Lir.number(0))
     let moved = s.shifted(1, 8, word, Lir.number(u64(8 * (at % holds))))
@@ -700,9 +701,9 @@ positional fn widens_by_lane(s: &Leaves.Work, value: u32, a: u32, narrow: u32 in
 
 // Whole numbers that lie side by side, each in a wider lane.
 positional fn widens(s: &Leaves.Work, value: u32, a: u32, signed: bool) {
-  let type = s.type_of(value)
+  let type = s.body.type_of(value)
   let h = shape_of(&s, type)
-  let from = s.type_of(a)
+  let from = s.body.type_of(a)
   let narrow = Pir.narrow_bytes(type, from)
   if narrow == 0 {
     s.refuse(.kind)
@@ -723,8 +724,8 @@ positional fn widens(s: &Leaves.Work, value: u32, a: u32, signed: bool) {
 
 // The low bits of each lane side by side, into a vector or one word.
 positional fn narrows(s: &Leaves.Work, value: u32, a: u32) {
-  let type = s.type_of(value)
-  let each = max(Pir.narrow_bytes(s.type_of(a), type), 1)
+  let type = s.body.type_of(value)
+  let each = max(Pir.narrow_bytes(s.body.type_of(a), type), 1)
   let x = stack(Lists.List(Lir.Arg))
   lanes_of(&s, a, &x)
   let holds: u32 in 4..=16 = if type.lanes > 1 then 16 else if type.kind == .u64 then 8 else 4
@@ -749,7 +750,7 @@ positional fn narrows(s: &Leaves.Work, value: u32, a: u32) {
 
 // Full-vector byte lookup: `out[k] = a[b[k]]` for `b[k]` in `0..lanes`.
 positional fn permutes(s: &Leaves.Work, value: u32, a: u32, b: u32) {
-  let h = shape_of(&s, s.type_of(a))
+  let h = shape_of(&s, s.body.type_of(a))
   if s.chip == .x64 and s.has(.vbmi) and not s.hides and h.pieces == 1 {
     leafwise(&s, value, said(.vector, .lanes_permute, 1, false, h.bytes, 0), a, b)
     return
@@ -805,7 +806,7 @@ positional fn permutes(s: &Leaves.Work, value: u32, a: u32, b: u32) {
 
 // Software lowering of 8x8 GF(2) bit-matrix multiply on one `u64` (bit-identical to `VGF2P8AFFINEQB(x, m, 0)`).
 positional fn bit_matrix_word(s: &Leaves.Work, x: Lir.Arg, m: Lir.Arg) -> Lir.Arg {
-  let ones = Lir.number(0x0101010101010101)
+  let ones = Lir.number(ByteWords.ones)
   var acc = Lir.number(0)
   for i: u32 in 0..8 {
     let shift = 56 - 8 * i
@@ -836,7 +837,7 @@ export positional fn bit_matrix_scalar(s: &Leaves.Work, x: Lir.Arg, m: Lir.Arg) 
 
 // Lowers vector [Pir.Op.bit_matrix] on `u64x4`/`u64x8`: `vgf2p8affineqb` on ISA 2 x64, per-lane software elsewhere.
 positional fn bit_matrices(s: &Leaves.Work, value: u32, a: u32, b: u32) {
-  let h = shape_of(&s, s.type_of(a))
+  let h = shape_of(&s, s.body.type_of(a))
   if s.chip == .x64 and s.has(.gfni) and not s.hides {
     leafwise(&s, value, said(.vector, .bit_matrix, 8, false, h.bytes, 0), a, b)
     return
@@ -855,13 +856,13 @@ positional fn bit_matrices(s: &Leaves.Work, value: u32, a: u32, b: u32) {
 // The step [step] on lanes, for those that nothing but vectors have. Returns `false` for none of these.
 positional fn lanes_step(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b: u32, c: u32) -> bool {
   let op = step.op
-  let of = s.type_of(a)
+  let of = s.body.type_of(a)
   let h = shape_of(&s, of)
   match op {
     lanes_equal, lanes_above { leafwise(&s, value, said(.vector, op, h.width, true, h.bytes, 0), a, b) }
     lanes_blend {
       let out = stack(Lists.List(Lir.Arg))
-      let shape = shape_of(&s, s.type_of(value))
+      let shape = shape_of(&s, s.body.type_of(value))
       for p in 0..shape.pieces {
         let ins = said(.vector_choose, .select, 1, false, shape.bytes, 0)
         s.room.push(&out, made(&s, ins, shape.bytes, [s.leaf(c, p), s.leaf(b, p), s.leaf(a, p)]))
@@ -954,7 +955,7 @@ positional fn lanes_step(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b:
     }
     lanes_pairs {
       if h.width == 1 or (h.width == 2 and of.kind.is_signed()) {
-        let shape = shape_of(&s, s.type_of(value))
+        let shape = shape_of(&s, s.body.type_of(value))
         leafwise(&s, value, said(.vector, op, h.width, of.kind.is_signed(), shape.bytes, 0), a, b)
       } else {
         let x = stack(Lists.List(Lir.Arg))
@@ -1030,16 +1031,16 @@ positional fn lanes_step(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b:
 positional fn masks(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b: u32) -> bool {
   let op = step.op
   if Pir.is_comparison(op) {
-    let of = s.type_of(a)
+    let of = s.body.type_of(a)
     let h = shape_of(&s, of)
     var x = s.leaf(a, 0)
     var y = s.leaf(b, 0)
-    if not Leaves.is_packed(s.type_of(b)) { y = all_lanes(&s, y, h.width, h.bytes) }
+    if not Leaves.is_packed(s.body.type_of(b)) { y = all_lanes(&s, y, h.width, h.bytes) }
     let ins = Lir.Ins(
       op = .mask_compare,
       size = 8,
       member = u8(rank(op)),
-      signed = Leaves.has_sign(of.kind),
+      signed = of.kind.has_sign(),
       disp = wrap(i32(h.width)),
     )
     s.set(value, [s.make(ins, [x, y])])
@@ -1065,7 +1066,7 @@ positional fn taken(s: &Leaves.Work, v: u32, type: Pir.Type) -> Taken? {
   let own = s.body.values[v] else { return none }
   let maker = s.body.steps[own.step] else { return none }
   let from = s.body.reads(maker)[0] else { return none }
-  if maker.op != .extract or s.type_of(from) != type { return none }
+  if maker.op != .extract or s.body.type_of(from) != type { return none }
   let lane: u32 in 0..4 = maker.number else { return none }
   return Taken(of = from, lane = lane)
 }
@@ -1128,7 +1129,7 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
   let b = reads[1] else 0
   let c = reads[2] else 0
   let value = step.results.at
-  let gives = if step.results.count == 0 then Pir.Type() else s.type_of(value)
+  let gives = if step.results.count == 0 then Pir.Type() else s.body.type_of(value)
   // A table of three takes this step: its own place has all of it.
   let mark = if step.results.count == 0 then 0 else (s.folded[value] else 0)
   if mark == 1 { return true }
@@ -1155,17 +1156,17 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
     return lanes_step(&s, step, value, a, b, c)
   }
   if Leaves.is_mask(gives) { return masks(&s, step, value, a, b) }
-  if op == .select and Leaves.is_mask(s.type_of(a)) {
+  if op == .select and Leaves.is_mask(s.body.type_of(a)) {
     let h = shape_of(&s, gives)
     let ins = Lir.Ins(op = .mask_choose, size = 64, disp = wrap(i32(h.width)))
     s.set(value, [made(&s, ins, 64, [s.leaf(c, 0), s.leaf(b, 0), s.leaf(a, 0)])])
     return true
   }
   let is_out = Leaves.is_packed(gives)
-  let is_in = any(for v in reads { Leaves.is_packed(s.type_of(v)) })
+  let is_in = any(for v in reads { Leaves.is_packed(s.body.type_of(v)) })
   if not is_out and not is_in { return false }
-  let h = shape_of(&s, if is_out then gives else s.type_of(a))
-  if op == .vector and length(reads) == 1 and s.type_of(a).lanes <= 1 and gives.lanes > 1 {
+  let h = shape_of(&s, if is_out then gives else s.body.type_of(a))
+  if op == .vector and length(reads) == 1 and s.body.type_of(a).lanes <= 1 and gives.lanes > 1 {
     // One number in every lane, which only a pass says so.
     let out = stack(Lists.List(Lir.Arg))
     for _ in 0..h.pieces { s.room.push(&out, all_lanes(&s, s.leaf(a, 0), h.width, h.bytes)) }
@@ -1177,7 +1178,7 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
     for v in reads { lanes_of(&s, v, &x) }
     build(&s, value, x.used())
   } else if op == .extract {
-    let whole = shape_of(&s, s.type_of(a))
+    let whole = shape_of(&s, s.body.type_of(a))
     let nth = u32(clamp(step.number, 0, 63))
     let ins = Lir.Ins(
       op = .lane_get,
@@ -1191,7 +1192,7 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
     lanes_of(&s, a, &x)
     let _ = x.set(index = step.number, item = s.leaf(b, 0))
     build(&s, value, x.used())
-  } else if op == .select and s.type_of(a).lanes > 1 {
+  } else if op == .select and s.body.type_of(a).lanes > 1 {
     // A truth value for each lane chooses for its own.
     let x = stack(Lists.List(Lir.Arg))
     let y = stack(Lists.List(Lir.Arg))
@@ -1270,7 +1271,7 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
   } else if (op == .wrap or op == .raw or op == .convert)
       and is_out
       and is_in
-      and s.type_of(a).kind.bytes() == gives.kind.bytes() {
+      and s.body.type_of(a).kind.bytes() == gives.kind.bytes() {
     // The same bits under another name.
     s.set(value, s.leaves_of(a))
   } else if gives.kind == .float32 {
@@ -1278,10 +1279,10 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
     let x = stack(Lists.List(Lir.Arg))
     lanes_of(&s, a, &x)
     let out = stack(Lists.List(Lir.Arg))
-    let from = s.type_of(a).kind
+    let from = s.body.type_of(a).kind
     for one in x.used() { s.room.push(&out, IselFloats.converted(&s, op, from, .float32, one, Lir.Arg.absent)) }
     s.set(value, out.used())
-  } else if Leaves.is_pair(gives.kind) != Leaves.is_pair(s.type_of(a).kind)
+  } else if Leaves.is_pair(gives.kind) != Leaves.is_pair(s.body.type_of(a).kind)
       and (op == .wrap or op == .convert or op == .raw or op == .narrow) {
     by_lane_pair(&s, value, op, a)
   } else {

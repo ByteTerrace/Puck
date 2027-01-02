@@ -25,25 +25,21 @@ const rbp: u8 = 5
 // The registers that a call may change: rax, rcx, rdx, rsi, rdi and r8 to r11.
 const of_calls: u32 = 0xFC7
 const mov: u8 = Notes.mov
-const lea: u16 = named("lea")
-const call: u16 = named("call")
-const test: u16 = named("test")
-const ret: u16 = named("ret")
+const lea: u16 = Instructions.row_of("lea")
+const call: u16 = Instructions.row_of("call")
+const test: u16 = Instructions.row_of("test")
+const ret: u16 = Instructions.row_of("ret")
 const with_compare: u8 = 7
 const every_register = 0xFFFF         // the 16 general ones, a bit each
 // How far in front of a zero the comparison can stand.
 const most_between: u32 = Notes.most_ahead - 1
-
-positional fn named(name: [u8]) -> u16 {
-  return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
-}
 
 /// The words of the frame that values have: from [low] bytes behind rbp up to [high], and those from 16 on, where the
 /// caller put arguments.
 export struct Words { low: i32 = 0 high: i32 = 0 }
 
 /// What is known behind the notes that were gone through.
-export struct Known {
+struct Known {
   words: Words
   at: [i32; 16]        // By register the word that it holds,
   known: u32           // if its bit is set.
@@ -68,7 +64,7 @@ export struct Known {
 
 /// Begins with nothing known behind the first [body] notes of [n]. Of the first [labels] labels the caller says which
 /// ones a later jump goes to ([goes_back]). Any other label counts as one of these.
-export positional fn open(w: &Known, n: &Notes.Notes, body: u32, words: Words, labels: u32) {
+positional fn open(w: &Known, n: &Notes.Notes, body: u32, words: Words, labels: u32) {
   w.words = words
   w.body = body
   w.met = n.supply.zeros(labels)
@@ -83,7 +79,7 @@ export positional fn open(w: &Known, n: &Notes.Notes, body: u32, words: Words, l
 }
 
 /// Says that a jump to the [label] stands behind it. That has to be said before the label is gone through.
-export positional fn goes_back(w: &Known, label: u32) { if label < length(w.back) { w.back[label] = true } }
+positional fn goes_back(w: &Known, label: u32) { if label < length(w.back) { w.back[label] = true } }
 
 /// Does the notes of [n] from [first] on, all in one list with those that seldom run.
 export positional fn run(n: &Notes.Notes, first: u32, words: Words) {

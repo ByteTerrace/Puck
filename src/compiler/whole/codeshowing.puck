@@ -22,7 +22,7 @@
 /// that can stop behind each instruction, and else says that nothing ran. Each instruction takes some µs, and of each
 /// block the first [most_counted] are counted. Only the thread that runs a block is counted, so a world is refused. No
 /// cost is shown then.
-raw module CodeShowing
+module CodeShowing
 import CommandLines
 import Arenas
 import Assembling
@@ -36,13 +36,16 @@ import Examining
 import Excerpts
 import Expectations
 import Faults
+import Graphs
 import Hosting
 import Kinds
 import LineBooks
+import Linked
 import Lists
 import Making
 import Merged
 import Modules
+import NameTable
 import Narrowing
 import Pir
 import PirText
@@ -50,6 +53,9 @@ import Polishing
 import Pricing
 import Purposes
 import Shell
+import Sha256
+import Sourcing
+import Spans
 import Supplies
 import Swaps
 import Systems
@@ -59,6 +65,7 @@ import Trapping
 import Trying
 import Twinning
 import Types
+import Views
 
 // So many instructions of each block are counted at most. At some µs each a block that has more takes a second or two,
 // and a case has some blocks.
@@ -76,7 +83,7 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let arm64 = CommandLines.given(&typed, CommandLine.opt_arm64)
   let steps = CommandLines.given(&typed, CommandLine.opt_steps)
   let ran = CommandLines.given(&typed, CommandLine.opt_ran)
-  let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
+  let host = unsafe { stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false)) }
   if ran {
     var can = false
     if Trapping.open(&host) { can = Faults.steps_alone() }
@@ -90,11 +97,14 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   Checkouts.put_operands(&m, &typed, 1, &paths)
   let whole = first_position(for c in asked where c == '\'') else length(asked)
   let plain = asked[0..whole] else asked
-  let dot = first_position(for c in plain where c == '.') else {
-    return Checkouts.refuse(first = "`--code` needs `Module.function`, got `", second = asked, third = "`")
-  }
+  let dot = first_position(for c in plain where c == '.') else length(plain)
+  let group = dot == length(plain)
+  let called = CommandLines.given(&typed, CommandLine.opt_called) or ran
   let module = plain[0..dot] else ""
   let home = Checkouts.home(&m)
+  if group and module == "std" and paths.count == 0 {
+    m.room.push(&paths, Shell.Path(text = m.room.joined([home, "/src/std"])))
+  }
   if paths.count == 0 {
     let library = stack(Lists.List(Shell.Path))
     for folder in stack(["/src", "/worlds"]) {
@@ -112,6 +122,7 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let h = stack(Making.Making)
   if not Making.open(&h, &m.system) { return Checkouts.refuse(first = "out of memory", second = "", third = "") }
   h.program.lines_known = LineBooks.of(&m)
+  h.program.keeps_names = true
   let n = stack(Narrowing.Narrowed)
   Narrowing.open(&m, &n, sources.used(), true)
   Narrowing.add(&m, &n, &h, false)
@@ -122,8 +133,9 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     examples = true,
     runs_here = ran,
     crew = Commands.deep_crew(&m),
-    workloads = not ran,
-    callers = not ran,
+    workloads = not ran and not group,
+    callers = not ran and not group,
+    all_functions = group,
     also = plain,
     tells = true,
     lines = true,
@@ -140,7 +152,7 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   }
   // The estimate is of the code of x86-64, which is not what `--arm64` shows. Its program is made of the same steps
   // where nothing changed them for this one.
-  let is_priced = not steps and not arm64 and not ran
+  let is_priced = not steps and not arm64 and not ran and not group
   let is_shared = is_priced and not upper and not shares
   if not Making.steps(&h, order) or (is_shared and not Making.lines_hold(&h, order.crew)) {
     Shell.say(h.program.messages.used())
@@ -151,27 +163,28 @@ export positional fn show(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
     Making.share_steps(&h)
     let _ = Making.begin_way(&h, false)
   }
-  let code = shown(&m, &h, order, asked, plain, upper, steps, shares, ran, host)
+  let code = shown(&m, &h, order, asked, plain, upper, steps, shares, ran, called, host)
   if is_shared { Making.end_way(&h) }
-  let handed = handed_to(&m, &h, plain)
+  let handed = if group then "" else handed_to(&m, &h, plain)
   let lines = stack(Lists.List(u8))
   let function = plain[dot + 1..] else ""
-  if code == CommandLine.success and is_shared { Pricing.said_of(&m, &h, module, function, &lines) }
+  var is_told = true
+  if code == CommandLine.success and is_shared { is_told = Pricing.said_of(&m, &h, module, function, &lines) }
   Making.close(&h)
   Narrowing.close(&m, &n)
   if code == CommandLine.success and is_priced {
-    if not is_shared { Pricing.said(&m, paths.used(), module, function, &lines) }
+    if not is_shared { is_told = Pricing.said(&m, paths.used(), module, function, &lines) }
     if lines.count != 0 {
       Shell.say("Estimated Steam Deck time of a call (spec/budget.md, Reading an estimate):\n")
       Shell.say(lines.used())
-    } else if handed != "" {
+    } else if is_told and handed != "" {
       Shell.say(m.room.joined([
         "No estimated time: a call costs what it does with the functions that it is handed (", handed,
         "). A `workload` that hands it some is priced.\n"
       ]))
     }
   }
-  return code
+  return if is_told then code else CommandLine.failed
 }
 
 positional fn shown(
@@ -184,6 +197,7 @@ positional fn shown(
   steps: bool,
   shares: bool,
   ran: bool,
+  as_called: bool,
   host: Hosting.Host,
 ) -> u32 {
   if shares and not Making.share(&h, order.crew) {
@@ -191,17 +205,33 @@ positional fn shown(
     return CommandLine.failed
   }
   // The functions of a module that was asked for can lack its name in front.
-  let own = plain[1 + (first_position(for c in plain where c == '.') else 0)..] else ""
-  let bare = asked[sat(length(plain) - length(own))..] else ""
+  let group = order.all_functions
+  let own = Texts.nth_part(plain, '.', 1)
+  let home = Texts.nth_part(plain, '.', 0)
+  let root = Pir.text(of = &h.steps, symbol = h.steps.name)
+  let bare = if home == root then (asked[sat(length(plain) - length(own))..] else "") else ""
   let fronts: [[u8]] = [m.room.joined([plain, "'"]), m.room.joined([own, "'"])]
   let names = stack(Lists.List([u8]))
   // Those of `names` that somebody calls from outside, which the passes keep as functions.
   let kept = stack(Lists.List([u8]))
+  let exports: &[bool] = m.room.zeros(h.steps.symbols.count)
+  if group {
+    let types = &h.versions.o.types[0] else { return CommandLine.failed }
+    for v in h.versions.all.used() {
+      let unit = h.program.units.get(v.home) else { continue }
+      if not unit.is_asked or (plain != "std" and types.run(unit.name) != plain) { continue }
+      let owner = &(h.program.shown.get(v.home) else Modules.Shown(name = 0)).module[0] else { continue }
+      let f = owner.functions.get(v.function) else { continue }
+      if Making.exported(&types, &owner, f) { exports[v.symbol] = true else { return CommandLine.failed } }
+    }
+  }
   for one in h.steps.functions.used() {
     let name = Pir.text(of = &h.steps, symbol = one.name)
-    let is_one = name == asked or name == bare
-    let is_version = asked == plain and any(for front in fronts { Texts.starts_with(text = name, front = front) })
-    let is_test = Texts.find(text = name, part = "'test") != none
+    let is_one = if group then (exports[one.name] else false) else name == asked or name == bare
+    let is_version = not group
+        and asked == plain
+        and any(for front in fronts { Texts.starts_with(text = name, front = front) })
+    let is_test = Texts.contains(text = name, part = "'test")
     if not (is_one or is_version) or is_test { continue }
     let own_name = m.room.copy(name)
     m.room.push(&names, own_name)
@@ -218,7 +248,19 @@ positional fn shown(
     m.room.push(&names, called)
     m.room.push(&kept, called)
   }
+  if not group and asked == plain and not steps {
+    let handed = handed_to(&m, &h, plain)
+    if handed != "" {
+      let found_calls = call_sites(&m, &h.program, home, own, handed) else {
+        return Checkouts.refuse(first = "could not list the callers of `", second = asked, third = "`")
+      }
+      if found_calls and names.count == 0 { return CommandLine.success }
+    }
+  }
   if names.count == 0 {
+    if group {
+      return Checkouts.refuse(first = "no exported functions with code of their own in `", second = asked, third = "`")
+    }
     let handed = handed_to(&m, &h, plain)
     let why: [u8] = if handed == ""
         then "`. No block or world in these files calls it, so they have no copy of it. Name the file of a caller too"
@@ -262,12 +304,15 @@ positional fn shown(
     }
     return CommandLine.success
   }
+  if not as_called { h.standalone = left.used() }
   if not Making.append(&h, if upper then guard else "module begins\n", left.used())
+      or (as_called and not ran and not callers(&h.room, &h.steps, left.used()))
       or not Making.program(&h, order, &image) {
     Shell.say(h.program.messages.used())
     return CommandLine.failed
   }
-  let map = CodeMaps.of(&m.room, "", &h.linked, &h.press.linked)
+  let map = CodeMaps.listing(&m.room, &h.linked, &h.press.linked)
+  let identity = digest(&m.room, map.code, h.press.linked.tables.used())
   // By the offset in the code how often the instruction there ran.
   var counts: &[u32] = []
   if ran {
@@ -284,10 +329,25 @@ positional fn shown(
   }
   let p = stack(Excerpts.Page)
   if not p.open(&m.system) { return Checkouts.refuse(first = "out of memory", second = "", third = "") }
+  if group {
+    let bytes = size(&m.room, &h.linked, &h.press.linked, left.used()) else {
+      p.arena.close()
+      return Checkouts.refuse(first = "could not count the code of ", second = asked, third = "")
+    }
+    p.write_number(found)
+    p.write(" functions of `")
+    p.write(plain)
+    p.write(if as_called then "`, as programs have them that call them: " else "`, compiled standalone: ")
+    p.write_number(bytes)
+    p.write(" bytes with all that they call.\n\n")
+  }
   for name in left.used() {
     for placed in map.functions {
       if placed.name != name { continue }
-      if not any(for c in name where c == '.' { true }) { p.write(plain[0..sat(length(plain) - length(own))] else "") }
+      if not any(for c in name where c == '.' { true }) {
+        p.write(if group then root else home)
+        p.write(".")
+      }
       p.write(name)
       p.write(made_for(&m, &h, name))
       if let nth = first_position(for had in names.used() where had == name) {
@@ -297,24 +357,39 @@ positional fn shown(
           p.write(called)
         }
       }
-      p.write(if order.target == .arm64 then " for ARM64: "
-          else if upper then " for the upper target (Zen 4): "
-          else " for the baseline target (Zen 2): ")
+      p.write(if order.target == .arm64 then " for ARM64"
+          else if upper then " for the upper target (Zen 4)"
+          else " for the baseline target (Zen 2)")
+      p.write(if as_called then ", as a program has it that calls it: " else ", compiled standalone: ")
+      let count = CodeMaps.instruction_count(map, placed) else {
+        p.arena.close()
+        return Checkouts.refuse(first = "could not count the instructions of `", second = name, third = "`")
+      }
       p.write_number(placed.bytes)
-      p.write(" bytes\n")
+      p.write(" bytes, ")
+      p.write_number(count)
+      p.write(if count == 1 then " instruction" else " instructions")
+      p.write(if group then "; linked code digest " else "; its code with what it calls is ")
+      p.write(identity)
+      p.write("\n")
+      var read = false
       if ran {
         let at = stack(Lists.List(u32))
         let often = stack(Lists.List(u32))
-        let past: u32 = sat(placed.offset + placed.bytes)
+        let past: u32 = sat(placed.offset + placed.code)
         for k in placed.offset..past {
           let n = counts[k] else 0
           if n == 0 { continue }
           m.room.push(&at, k)
           m.room.push(&often, n)
         }
-        CodeMaps.show_ran(&p, map, &h.program, placed, at.used(), often.used())
+        read = CodeMaps.show_ran(&p, map, &h.program, placed, at.used(), often.used())
       } else {
-        CodeMaps.show(&p, map, &h.program, placed)
+        read = CodeMaps.show(&p, map, &h.program, placed)
+      }
+      if not read {
+        p.arena.close()
+        return Checkouts.refuse(first = "could not read the code or jump tables of `", second = name, third = "`")
       }
       p.write("\n")
     }
@@ -322,6 +397,91 @@ positional fn shown(
   Shell.say(p.text.used())
   p.arena.close()
   return CommandLine.success
+}
+
+// A short identity of the bytes, including any tables, independent of the listing text.
+positional fn digest(r: &Supplies.Supply, code: [u8], tables: [u8]) -> [u8] {
+  let h = stack(Sha256.Hasher(u8))
+  h.begin()
+  h.update(data = code)
+  h.update(data = tables)
+  let bytes = stack([u8; Sha256.digest_bytes])
+  h.finish(out = bytes)
+  return r.hex(bytes[0..6])
+}
+
+// Count the union of what the exports reach, excluding the runner and counting shared code once.
+positional fn size(r: &Supplies.Supply, m: &Pir.Module, p: &Linked.Program, names: [[u8]]) -> u64? {
+  let reached: &[bool] = r.zeros(p.functions.count)
+  let ways: &[Spans.Span] = r.zeros(p.functions.count)
+  let ends = stack(Lists.List(u32))
+  for name in names {
+    let symbol = Pir.find(of = &m, name = name) else { return none }
+    let place = Linked.entry(&p.placed_at, symbol) - 1 else { return none }
+    reached[place] = true else { return none }
+  }
+  for k in 0..p.functions.count {
+    let one = p.functions.get(k) else { return none }
+    let start = ends.count
+    for link in one.piece.fixups {
+      if link.sort != .function { continue }
+      let place = Linked.entry(&p.placed_at, link.symbol) - 1 else { continue }
+      r.push(&ends, place)
+    }
+    ways[k] = Spans.between(at = start, end = ends.count) else { return none }
+  }
+  let graph = stack(Graphs.Graph(ways = ways, ends = ends.used()))
+  if r.short or not graph.mark_reachable(marks = reached, from = &r.from) { return none }
+  let counted: &[bool] = r.zeros(p.text.count)
+  var bytes: u64 = 0
+  for k in 0..p.functions.count {
+    if not (reached[k] else false) { continue }
+    let one = p.functions.get(k) else { return none }
+    if (counted[one.offset] else false) { continue }
+    counted[one.offset] = true else { return none }
+    bytes += length(one.piece.bytes)
+  }
+  return bytes
+}
+
+// A function with no calls to it has to keep its external signature. Give each listed function
+// a caller before Shaping chooses the internal one. The callers are outside the linker's roots.
+positional fn callers(r: &Supplies.Supply, m: &Pir.Module, names: [[u8]]) -> bool {
+  let wanted: &[bool] = r.zeros(m.symbols.count)
+  for name in names {
+    let symbol = Pir.find(of = &m, name = name) else { return false }
+    wanted[symbol] = true else { return false }
+  }
+  for f in m.functions.used() {
+    if not (wanted[f.name] else false) { continue }
+    let body = stack(Pir.Body)
+    if not Pir.show(of = &m, function = f, to = &body) { return false }
+    let args = Spans.Span(count = f.params.count)
+    let results = Spans.Span(at = args.count, count = f.gives.count)
+    let caller = stack(Pir.Function)
+    caller = Pir.begin(of = &m)
+    caller.name = Merged.symbol_in(&r, &m, r.joined(["'caller.", Pir.text(of = &m, symbol = f.name)]))
+    caller.effect = f.effect
+    caller.params = f.params
+    caller.gives = f.gives
+    for k in 0..args.count {
+      let value = body.values[k] else { return false }
+      r.push(&m.values, Pir.Value(type = value.type, step = Pir.nowhere))
+      r.push(&m.operands, k)
+    }
+    let gives = f.gives.view(m.outcomes.used()) else { return false }
+    for k in 0..length(gives) {
+      r.push(&m.values, Pir.Value(type = gives[k].type))
+      let index: u32 = args.count + k else { return false }
+      r.push(&m.operands, index)
+    }
+    r.push(&m.steps, Pir.Step(op = .call, results = results, operands = args, symbol = f.name))
+    r.push(&m.steps, Pir.Step(op = .leave, operands = results))
+    r.push(&m.regions, Pir.Region(params = args, end = 2, owner = Pir.nowhere))
+    Pir.finish(of = &m, function = &caller)
+    r.push(&m.functions, caller)
+  }
+  return not r.short
 }
 
 // Runs each of the [blocks] blocks that comes to one of the functions [names], each instruction alone, and adds to
@@ -396,18 +556,18 @@ positional fn counts_in(
       break
     }
     Hosting.clear(spot)
-    for n in 0..length(report) { report[n] = 0 }
+    Views.clear(of = report)
     ended.stack = sat(entry.stack + report_bytes)
     ended.steps = most_counted
-    ended.records = address(tape)
+    unsafe { ended.records = address(tape) }
     ended.recorded = 0
     ended.is_cut = false
     Hosting.run(host, spot, entry.offset, report, &ended)
-    ended.records = null
+    unsafe { ended.records = null }
     for i in 0..min(ended.recorded, most_counted) {
       let at = tape[i * u64(Twinning.record_words)] else { break }
       // What is not of the code is of whoever runs it.
-      let offset: u64 = at - u64(spot.at) else { continue }
+      let offset: u64 = unsafe { at - u64(spot.at) } else { continue }
       if offset >= length(counts) { continue }
       if let one = &counts[offset] { one = sat(one + 1) }
     }
@@ -433,7 +593,7 @@ positional fn counts_in(
 // by this very name. A block is named by the function that hands it over, as `total'block1` is, and only the passes say
 // whether it goes in there: kept from outside, it would be called where a program has its steps in place.
 positional fn stays_apart(name: [u8], is_asked: bool) -> bool {
-  return is_asked or Texts.find(text = name, part = "'block") == none
+  return is_asked or not Texts.contains(text = name, part = "'block")
 }
 
 example {
@@ -455,15 +615,14 @@ positional fn settled_of(m: &Shell.Shell, all: [u8], name: [u8]) -> [u8] {
   let front = m.room.joined([name, ": "])
   let found = stack(Lists.List(u8))
   var many: u32 = 0
-  var rest = all
-  while rest != "" bound greatest(u32) {
-    let end = Texts.find(text = rest, part = "\n") else { break }
-    let line = rest[0..end + 1] else { break }
-    rest = rest[end + 1..] else ""
-    if not Texts.starts_with(text = line, front = front) { continue }
+  let lines = stack(Texts.Cursor(rest = all))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_until('\n') else { break }
+    let rest = Texts.without_start(text = line, front = front) else { continue }
     many = sat(many + 1)
     m.room.push_all(&found, "  ")
-    m.room.push_all(&found, line[length(front)..] else "")
+    m.room.push_all(&found, rest)
+    m.room.push(&found, '\n')
   }
   if many == 0 { return "" }
   let noun = if many == 1 then " claim that a value breaks:\n" else " claims that a value breaks:\n"
@@ -523,6 +682,43 @@ positional fn handed_to(m: &Shell.Shell, h: &Making.Making, plain: [u8]) -> [u8]
     }
   }
   return ""
+}
+
+// Calls in functions that no example reaches still tell the reader where to ask for a version.
+positional fn call_sites(m: &Shell.Shell, p: &Sourcing.Program, home: [u8], name: [u8], handed: [u8]) -> bool? {
+  let r = &m.room
+  var found = false
+  for k in 0..p.units.count {
+    let unit = p.units.get(k) else { return none }
+    let read = &Sourcing.read_of(&p, k)[0] else { continue }
+    let s = &read.writer.s
+    let tree = &s.tree
+    if not Texts.contains(text = tree.tokens.source, part = name) { continue }
+    let bytes = stack(Lists.List(u8))
+    NameTable.write(&read.writer, tree.span(s.node).end, &bytes, &r)
+    let module = s.text(s.m.name)
+    var item = sat(s.node + 1)
+    let end = tree.node(s.node).next
+    let starts = r.line_starts(tree.tokens.source)
+    for line in NameTable.lines(bytes.used(), tree.tokens.source, &r) {
+      if line.use != .calls or line.declared != 0 or line.member != "" or line.name != name { continue }
+      if (if line.home == "" then module else line.home) != home { continue }
+      while item < end and tree.span(item).end <= line.start bound greatest(u32) { item = tree.node(item).next }
+      if item >= end { return none }
+      if not found {
+        Shell.say(r.joined([
+          home, ".", name, " has no code of its own. Each call supplies code for ", handed,
+          " and makes a version that goes into the caller or stays beside it.\n",
+          "These call it, by line. Ask for the caller with `--code`:\n"
+        ]))
+      }
+      found = true
+      let number = Texts.line_at(starts, line.start)
+      Shell.say(r.joined(["  ", unit.path, ":", r.decimal(number), "  ", module, ".", tree.titled(item), "\n"]))
+    }
+  }
+  if m.lacks() { return none }
+  return found
 }
 
 // What the copy [name] was made for, such as ` (N = 128)`, or nothing for a function that leaves nothing open.

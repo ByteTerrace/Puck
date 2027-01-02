@@ -419,40 +419,9 @@ workload(seed: u64, held: u32 in large_room / 2..=large_room, pick: u32) {
 ///
 ///     let gone = prices.remove_where((it) { it.value == 0 })
 export fn remove_where(from: &Map(K, V), predicate: fn(it: Entry(K, V)) -> bool) -> u32 where K in any, V in any {
-  let entries = from.entries.used()
-  let index = &from.index
-  let lines = length(index.slots) / Indexes.slots_per_line
-  var kept: u32 = 0
-  // The least position of an entry that goes, read only once one has.
-  var first: u32 = greatest(u32)
-  // Keeping the index up takes a lookup for each entry that goes or moves, so for all from `first` on. Building it anew
-  // passes over its lines and takes a lookup for each survivor, also those before `first`. That is less once more than
-  // `first + lines` entries have gone, and from there on the index is left alone.
-  var is_stale = false
-  for i in 0..length(entries) {
-    let entry = entries[i]
-    if predicate(it = entry) {
-      first = min(first, i)
-      is_stale = is_stale or i >= u64(kept) + u64(first) + lines
-      if not is_stale { let _ = index.remove(hash = (seed) { hash(entry.key, seed) }, same = (n) { n == i }) }
-    } else {
-      if kept < i {
-        // Position `kept` is free because its previous occupant was removed or already moved forward.
-        if not is_stale { let _ = index.renumber(hash = (seed) { hash(entry.key, seed) }, from = i, to = kept) }
-        entries[kept] = entry
-      }
-      kept += 1
-    }
-  }
-  from.entries.truncate(kept)
-  if is_stale {
-    index.clear()
-    // These keys had a slot each before, so none is refused. No two are alike.
-    for i in 0..kept {
-      let _ = index.insert_new(hash = (seed) { hash_at(entries = entries, at = i, seed = seed) }, number = i)
-    }
-  }
-  return length(entries) - kept
+  return from.index.remove_where(keys = &from.entries, predicate = predicate, hash_of = (entry, seed) {
+    hash(entry.key, seed)
+  })
 }
 
 // Remove any set of entries from a map whose slots fill several lines. Few removals keep the index up, many build it

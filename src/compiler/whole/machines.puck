@@ -9,7 +9,7 @@
 ///     let row = machine.code(&body, type) else { return none }
 ///     if not machine.readies() { return none }
 ///     machine.hands(type, bytes)               // an argument as it lies in memory
-///     if machine.runs(row) { machine.reads(type, &bytes) }
+///     if machine.runs(row, 1) { machine.reads(type, &bytes) }
 ///
 /// What a function takes and gives goes as it lies in memory. So nobody else has to know of which pieces a value is in
 /// the code ([Versions.handed_pieces]). The interpreter holds every claim in the code, so a run that goes against one
@@ -30,9 +30,6 @@ import Versions
 import Views
 
 const nowhere: u32 = greatest(u32)
-
-/// The steps that one value may take.
-export const patience: u64 = 1 << 22
 
 // The most bytes that are read of the words that a run ended with: more than any that the compiler writes there.
 const most_words: u64 = 4096
@@ -71,6 +68,9 @@ export positional fn begin(m: &Machine, types: &[Types.Table], others: &[Modules
   m.functions = nowhere
 }
 
+/// Has [m] take the modules from [others] from here on, which has those of [begin] by the same numbers.
+export positional fn sees(m: &Machine, others: &[Modules.Shown]) { if m.is_open { m.made.o.others = others } }
+
 /// Gives back all memory.
 export positional fn close(m: &Machine) {
   if not m.is_open { return }
@@ -95,14 +95,12 @@ export positional fn code(m: &Machine, body: &Core.Body, type: u32) -> u32? {
   return row
 }
 
-/// The name of the table with the bytes of the run [run].
-export positional fn text(m: &Machine, run: u32) -> u32 { return m.made.text_table(run) }
-
 /// Has all functions and tables that were made by now be there for the next run, which takes nothing yet. Returns
 /// `false` if there is no memory.
 export positional fn readies(m: &Machine) -> bool {
   m.handed = Lists.List(memory = [])
   m.room.open(&m.arena.source)
+  if m.made.o.room.short { return false }
   let own = &m.made.o.m
   if m.functions == own.functions.count and m.tables == own.tables.count { return true }
   m.arena.reset(0)
@@ -120,13 +118,14 @@ positional fn pieces(m: &Machine, type: u32) -> [Lowered.Piece] {
   return m.made.handed_pieces(type)
 }
 
-/// Runs the function in the row [row] with what it was handed, and returns whether it came to its end.
-export positional fn runs(m: &Machine, row: u32) -> bool {
+/// Runs the function in the row [row] with what it was handed, for at most the steps of [values] values, and returns
+/// whether it came to its end.
+export positional fn runs(m: &Machine, row: u32, values: u32) -> bool {
   let to = m.run.arguments(m.handed.count, &m.arena.source) else { return false }
   for k in 0..min(length(to), m.handed.count) { to[k] = m.handed.get(k) else 0 }
   m.has_run = true
   m.halt = Halt()
-  m.run.left = patience
+  m.run.left = sat(Interpreter.patience * max(values, 1))
   var stop = m.run.enter(row, &m.arena.source)
   if stop == .none { stop = m.run.go(&m.arena.source) }
   // A run that broke off leaves calls open.

@@ -18,7 +18,7 @@ import Views
 
 const nowhere: u32 = Supplies.nowhere
 /// The most words that [prove] asks for the cases of.
-export const most_words: u32 = 8
+const most_words: u32 = 8
 // The most bits of a word of which each number is a case.
 const most_bits: u32 = 8
 

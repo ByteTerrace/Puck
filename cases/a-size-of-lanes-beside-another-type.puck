@@ -1,0 +1,15 @@
+// Lanes of `unit64` stand beside lanes of `fixed64`. They can as they are, and so they can with a sign or as their size,
+// as one number of either type does.
+module Lanes
+
+fn one(a: fixed64, u: unit64) -> fixed64 { return a * abs(u) }
+fn both(a: fixed64, b: fixed64, u: unit64, w: unit64) -> fixed64x2 { return (a, b) * (u, w) }
+fn size(a: fixed64, b: fixed64, u: unit64, w: unit64) -> fixed64x2 { return (a, b) * abs((u, w)) }
+fn opposite(a: fixed64, b: fixed64, u: unit64, w: unit64) -> fixed64x2 { return (a, b) * -(u, w) }
+
+example {
+  one(a = 4, u = -0.5) == 2
+  all(both(a = 4, b = 8, u = -0.5, w = 0.25) == (-2, 2))
+  all(size(a = 4, b = 8, u = -0.5, w = 0.25) == (2, 2))
+  all(opposite(a = 4, b = 8, u = -0.5, w = 0.25) == (2, -2))
+}

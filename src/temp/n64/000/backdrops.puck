@@ -1,0 +1,53 @@
+/// Large pictures that stand behind all else, or over it: the signs of the makers, and what the menus stand in front
+/// of.
+module Backdrops
+import Cartridges
+import Levels
+import Looks
+import Rosters
+import Scenes
+import Singles
+import Textures
+
+/// A picture that has been read: its material, and how large it is.
+export struct Backdrop { material: u16 = Scenes.nothing wide: u32 = 0 high: u32 = 0 }
+
+const head_size: u32 = 12
+/// Reads a picture by its name. With [is_clear] how bright it is says how much one sees through it. Nothing of it is
+/// there if the cartridge has none, or there is no room.
+export positional fn read(rom: [u8], name: [u8], is_clear: bool, w: &Rosters.Works) -> Backdrop {
+  let path = stack([u8; 32])
+  let folder: [u8] = "backdrop/"
+  for i in 0..9 { path[i] = folder[i] }
+  let long = min(length(name), 20)
+  for i in 0..long { path[9 + i] = name[i] }
+  return read_file(rom, path[0..9 + long], if is_clear then .is_clear else .none, &w)
+}
+/// The same for a file by its whole path. With [more] marks of its own, which say what one sees through it.
+export positional fn read_file(rom: [u8], path: [u8], more: Textures.Marks, w: &Rosters.Works) -> Backdrop {
+  let b = Levels.open(rom, path, &w.desk, &w.room[..])
+  if length(b) < head_size { return Backdrop() }
+  let kind = Cartridges.half_at(b, 0)
+  let form = Textures.Form(u8(kind & 15)) else { return Backdrop() }
+  let wide = min(Cartridges.half_at(b, 4), 1024)
+  let high = min(Cartridges.half_at(b, 6), 1024)
+  let d = stack(Textures.Data(
+    form = form,
+    marks = Textures.Marks(u16(kind & 0xC000)) | more,
+    wide = wide,
+    deep = high,
+    count = 1,
+    grey_down = 0,
+    palette = head_size,
+  ))
+  for k in 0..3u32 { d.key[k] = u8(Cartridges.byte_at(b, wrap(8 + k))) }
+  let inks: u32 = match form { index4 { 16 } index8 { 256 } else { 0 } }
+  d.pictures[0] = head_size + inks * (if kind & 0x8000 != 0 then 4 else 3)
+  let own = Textures.add(&w.store, d, b)
+  if own == Textures.nothing { return Backdrop() }
+  let n = w.shelf.materials
+  let m = &w.scene.materials[n] else { return Backdrop() }
+  m = Looks.Material(texture = own, soft = Singles.zero.bits, lit = Singles.one.bits, shine = 0, sharp = 0)
+  w.shelf.materials = min(w.shelf.materials + 1, Looks.materials_most)
+  return Backdrop(material = u16(n), wide = wide, high = high)
+}

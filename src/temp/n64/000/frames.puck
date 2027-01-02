@@ -390,6 +390,13 @@ export positional fn set_quat(m: &Frame, of: Quat) {
   m.m[5] = yz.minus(wx)
 }
 
+/// Turns [m] and its place by a quaternion of any length.
+export positional fn turn_by_quat(m: &Frame, by: Quat) {
+  let first = stack(Frame)
+  set_quat(&first, by)
+  product(first, m, &m)
+}
+
 /// Writes the turn by [degrees] around [axis], which needs no length, to [to].
 export positional fn quat_around(axis: Point, degrees: Singles.Single, to: &Quat) {
   let angle = degrees.times(half_degree)

@@ -1,8 +1,8 @@
 /// One HTTP/1.1 connection (RFC 9112), for a server and for a client: a head at a time, and bodies by their
 /// `Content-Length` (`spec/channel.md` §1). The server of a channel and that of a page respond over it. Every call
-/// waits for as long as it takes, but no other end that has been silent for [idle_timeout] keeps a thread. The module
-/// is raw because sockets take addresses.
-raw module HttpConnections
+/// waits for as long as it takes, but no other end that has been silent for [idle_timeout] keeps a thread.
+module HttpConnections
+import Addresses
 import Durations
 import HttpMessages
 import Lists
@@ -12,7 +12,7 @@ import Texts
 import Views
 
 /// How long a connection stands on which nothing comes or goes.
-export const idle_timeout: Durations.Duration = Durations.minutes(5)
+const idle_timeout: Durations.Duration = Durations.minutes(5)
 
 const most_head: u64 = 8192
 
@@ -46,23 +46,22 @@ export struct Head {
 
 /// Connects to [ipv4] and [port]. Returns `false` if it cannot.
 export positional fn connect(c: &Connection, ipv4: u32, port: u32 in 0..=65535) -> bool {
-  let place = stack(16)
-  write_place(place, ipv4, port)
+  let place = unsafe { stack(16) }
+  unsafe { write_place(place, ipv4, port) }
   let socket = Os.open_socket()
   if socket == 0 { return false }
   c.use_socket(socket)
-  if Os.connect(s = socket, to = place) or (Os.unfinished() and c.waits(true) and Os.connected(s = socket)) {
+  if unsafe { Os.connect(s = socket, to = place) or (Os.unfinished() and c.waits(true) and Os.connected(s = socket)) } {
     return true
   }
   c.close()
   return false
 }
 
-// Writes a `sockaddr_in` to the 16 bytes at [to].
-positional fn write_place(to: ptr, ipv4: u32, port: u32 in 0..=65535) {
-  store(u16, to, 2)      // AF_INET
-  store(u16, to + 2, bswap(u16(port)))
-  store(u32, to + 4, bswap(ipv4))
+/// Writes a `sockaddr_in` for [ipv4] and [port] to the 16 bytes at [to], as the system takes an address.
+export positional unsafe fn write_place(to: ptr, ipv4: u32, port: u32 in 0..=65535) {
+  Addresses.write_socket_address(to, ipv4, u16(port))
+  store(u64, to + 8, 0)
 }
 
 /// A socket that listens, and the port that it got.
@@ -70,17 +69,39 @@ export struct Listener { socket: u64 port: u32 }
 
 /// Listens at [ipv4] and [port], or at a port that is free for 0. Returns `none` if it cannot.
 export positional fn listen(ipv4: u32, port: u32 in 0..=65535) -> Listener? {
-  let at = stack(16)
-  write_place(at, ipv4, port)
-  let socket = Os.listen(at = at)
+  let at = unsafe { stack(16) }
+  unsafe { write_place(at, ipv4, port) }
+  let socket = unsafe { Os.listen(at = at) }
   if socket == 0 { return none }
-  return Listener(socket = socket, port = bswap(load(u16, at + 2)))
+  return unsafe { Listener(socket = socket, port = bswap(load(u16, at + 2))) }
+}
+
+/// Whether [path], as a request names a file, leads into no other folder than the one it is looked up in: it begins
+/// with `/`, has no `..`, and no byte but small letters, digits, `/`, `.`, `-` and `_`, and with [capitals] capitals
+/// too.
+export positional fn is_plain_path(path: [u8], capitals: bool) -> bool {
+  return (path[0] else 0) == '/' and not Texts.contains(text = path, part = "..") and all(for c in path {
+        Texts.is_small(c = c)
+            or (capitals and Texts.is_capital(c = c))
+            or Texts.is_digit(c = c)
+            or c == '/'
+            or c == '.'
+            or c == '-'
+            or c == '_'
+      })
+}
+
+example {
+  is_plain_path("/play/pinball", false) and is_plain_path("/puck/manifest", true)
+  is_plain_path("/EFI/BOOT/BOOTx64.EFI", true) and not is_plain_path("/EFI/BOOT/BOOTx64.EFI", false)
+  not is_plain_path("/../seed", true) and not is_plain_path("page.js", false) and not is_plain_path("/a\\b", true)
+  not is_plain_path("/%2e%2e/x", true) and not is_plain_path("", true)
 }
 
 /// Has each who comes to the [socket] of a [Listener] served by the function [converse], a `fn(socket: ptr) -> u32`, on
 /// a thread of its own with [stack] bytes. Returns once the end was asked for, if the program listens for that
 /// (`Os.listen_quit`), and else never.
-export positional fn serve_connections(socket: u64, converse: ptr, stack: u64) {
+export positional unsafe fn serve_connections(socket: u64, converse: ptr, stack: u64) {
   while Os.times_asked() == 0 unbounded {
     let _ = Os.poll(s = socket, sends = false, milliseconds = 200)
     while true unbounded {

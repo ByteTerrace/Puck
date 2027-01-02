@@ -1,0 +1,50 @@
+/// Places on a ring: numbers that come round again after so much, as on a map whose edges meet. For turns, [Angles]
+/// counts in full turns.
+module Wraps
+
+/// Returns [x] brought onto the ring `0..size` by at most one turn: [size] more if it is below 0, [size] less if it is
+/// at least [size], and else itself. So it takes an [x] from `-size` up to but not `2 * size`, as one step on from a
+/// place on the ring gives, and leaves what lies further out off the ring.
+export positional fn wrapped_once(x: fixed64, size: fixed64 in 0..) -> fixed64 {
+  return if x < 0 then x + size else if x >= size then x - size else x
+}
+
+// From one ring beside it on either side, it comes to its own place.
+property(at: fixed64 in 0..1000, size: fixed64 in 1..=1000) {
+  at >= size
+      or (wrapped_once(at - size, size) == at and wrapped_once(at, size) == at and wrapped_once(at + size, size) == at)
+}
+
+example {
+  wrapped_once(-1, 8) == 7 and wrapped_once(8, 8) == 0 and wrapped_once(3, 8) == 3 and wrapped_once(16, 8) == 8
+}
+
+/// The same for `float32`. The sum of a number just below 0 and [size] can round to [size] itself.
+export positional fn wrapped_once(x: float32, size: float32) -> float32 {
+  return if x < 0.0 then x + size else if x >= size then x - size else x
+}
+
+/// Returns the difference [x] between two places of a ring by the shorter way round: [size] less if it is above half of
+/// [size], [size] more if it is below minus half of it, and else itself. Exactly half stays as it is, on either side.
+/// So it takes the difference of two places of the ring, and leaves what is more than one turn and a half too long.
+export positional fn shortest_way(x: fixed64, size: fixed64 in 0..) -> fixed64 {
+  return if x > size / 2 then x - size else if x < -size / 2 then x + size else x
+}
+
+// It is at most half a ring long, and it leads there.
+property(from: fixed64 in 0..1000, to: fixed64 in 0..1000, size: fixed64 in 1..=1000) {
+  if from < size and to < size {
+    let way = shortest_way(to - from, size)
+    abs(way) <= size / 2
+    wrapped_once(from + way, size) == to
+  }
+}
+
+example {
+  shortest_way(7, 8) == -1 and shortest_way(-7, 8) == 1 and shortest_way(4, 8) == 4 and shortest_way(-4, 8) == -4
+}
+
+/// The same for `float32`.
+export positional fn shortest_way(x: float32, size: float32) -> float32 {
+  return if x > size / 2.0 then x - size else if x < -size / 2.0 then x + size else x
+}

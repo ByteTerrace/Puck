@@ -45,7 +45,7 @@ repositories of every form, and [others](../../tests/gitfaults/README.md) have t
 
 Below them lie the forms of Git: [names](gitids.puck), [packs](gitpacks.puck), [changes](gitdeltas.puck), the
 [index](gitindexes.puck), the [tables](gittables.puck) of references and how they [lie over each other](gitstacks.puck),
-[patterns](gitpatterns.puck) and [rules](gitrules.puck), [ends of lines](gittexts.puck), what the disk
+[patterns](../std/text/gitpatterns.puck) and [rules](../std/text/gitrules.puck), [ends of lines](gittexts.puck), what the disk
 [calls a file](gitplaces.puck), what may stand in [`.gitmodules`](gitmodules.puck), and the [lines](gitlines.puck) of the
 protocol.
 
@@ -128,8 +128,10 @@ protocol.
 
 Only what Git and GitHub recommend today is spoken: version 2 of the protocol, indexes of packs of version 2, OAuth. For
 a push Git itself has no version 2, so that part is the older protocol. These are refused by name, and not done halfway:
-repositories for more than one user (`core.sharedRepository`), partial clones, a split or sparse index, files that lie
-elsewhere (`core.worktree`), signing, and to add a file that goes through a filter of `gitattributes` such as LFS or has
-another encoding. A checkout leaves such files as they are in the repository ([Worktree.untreated](gitworktrees.puck)).
-In a sparse checkout, what is left out stays out. Of a repository in another one (a submodule) only its commit is looked
-at, and not whether its files have changed.
+repositories for more than one user (`core.sharedRepository`), a split or sparse index, files that lie elsewhere
+(`core.worktree`), signing, and to add a file that goes through a filter of `gitattributes` such as LFS or has another
+encoding. A checkout leaves such files as they are in the repository ([Worktree.untreated](gitworktrees.puck)). In a
+sparse checkout, what is left out stays out. A partial clone (`git clone --filter`) lacks objects that a server promised
+to have. It is refused too, unless the caller says that it does without them ([Repository.takes_partial](git.puck)):
+nothing here fetches one on the way, as Git does. What is missing and was not promised is a loss there as well. Of a
+repository in another one (a submodule) only its commit is looked at, and not whether its files have changed.

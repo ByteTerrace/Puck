@@ -1,0 +1,19 @@
+// puckc ask Whither.offset --code prints "and eax, 4095  ; at & in_page: in_page = page - 1, page = 4096"
+// puckc ask Whither.pages --code prints "shr eax, 12  ; at / page: page = 4096"
+// puckc ask Whither.high --code prints "and eax, 240  ; at & mask: mask = 0b1111_0000"
+// puckc ask Whither.plain --code prints "and eax, 77"
+// puckc ask Whither.offset --code --arm64 prints "movz x15, #0xfff  ; at & in_page: in_page = page - 1, page = 4096"
+// puckc ask Whither.pages --code --arm64 prints "lsr w0, w0, #12  ; at / page: page = 4096"
+// puckc ask Whither.pages --code --arm64 prints "export fn pages(at: u32) -> u32 { return at / page }"
+// A number in a listing of machine code says which expression it is of and which constants that names, back to what
+// was typed, also where a pass made another instruction of it, and for ARM64, whose listing has its source lines with
+// that. One that was typed where it stands says nothing more.
+module Whither
+const page: u32 = 4096
+const in_page: u32 = page - 1
+const mask: u32 = 0b1111_0000
+
+export fn offset(at: u32) -> u32 { return at & in_page }
+export fn pages(at: u32) -> u32 { return at / page }
+export fn high(at: u32) -> u32 { return at & mask }
+export fn plain(at: u32) -> u32 { return at & 77 }

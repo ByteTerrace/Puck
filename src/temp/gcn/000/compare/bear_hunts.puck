@@ -1,0 +1,448 @@
+/// What the spotted bear of a Bulborb does by itself: it walks from stop to stop and after whom it sees, and comes to
+/// life again where nobody carries it away. And what its small ones do: they walk behind it, or after whom they see.
+/// From the states of `KumaChappy` and `KumaKochappy` of the original.
+module BearHunts
+import Bearings
+import Bears
+import Casts
+import Cubs
+import Falls
+import Foes
+import Gekkos
+import Hauls
+import Points
+import Poses
+import Senses
+import Settings
+import Trails
+
+const n60: Gekkos.Single = Gekkos.of("60")
+const n180: Gekkos.Single = Gekkos.of("180")
+const n45: Gekkos.Single = Gekkos.of("45")
+const backward: Gekkos.Single = Gekkos.of("-1000")
+
+// ---- The bear: where it goes
+
+positional fn take_stop(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, s: u32 in 0..Trails.stops_most) {
+  c.notes[f].k[Bears.stop] = i32(s)
+  c.notes[f].p[Bears.goal] = c.site.trail.stops[s].at
+}
+/// `setNearestWayPoint`.
+export positional fn take_nearest(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.notes[f].k[Bears.stop_before] = c.notes[f].k[Bears.stop]
+  if let s = Trails.nearest(c.site.trail, Senses.at_of(c, f), false) {
+    take_stop(&c, f, s)
+  } else {
+    c.notes[f].k[Bears.stop] = -1
+    c.notes[f].p[Bears.goal] = c.foes[f].home
+  }
+}
+// `setLinkWayPoint`: any of those that a way leads to, but back only where there is no other.
+positional fn take_next(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if let s: u32 in 0..Trails.stops_most = u32(c.notes[f].k[Bears.stop]) {
+    let last = c.notes[f].k[Bears.stop_before]
+    let found = stack([u32; 16])
+    var many: u32 in 0..=16 = 0
+    for w in 0..16u32 {
+      let to = if w < 8 then c.site.trail.stops[s].ways[w & 7] else c.site.trail.stops[s].back[w & 7]
+      if to == last { continue }
+      let t: u32 in 0..Trails.stops_most = u32(to) else { continue }
+      if c.site.trail.stops[t].is_closed or many >= 16 { continue }
+      found[many] = t
+      many += 1
+    }
+    if many > 0 {
+      c.notes[f].k[Bears.stop_before] = i32(s)
+      let n = Gekkos.whole(i32(many)).times(Casts.chance(&c)).cut()
+      if let t: u32 in 0..Trails.stops_most = found[u32(clamp(n, 0, 15))] { take_stop(&c, f, t) }
+      return
+    }
+    if let t: u32 in 0..Trails.stops_most = u32(last) {
+      if not c.site.trail.stops[t].is_closed {
+        c.notes[f].k[Bears.stop_before] = i32(s)
+        take_stop(&c, f, t)
+        return
+      }
+    }
+  }
+  take_nearest(&c, f)
+}
+/// `updateHomePosition`: its home is always a little before it.
+export positional fn move_home(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let far = Foes.set(c, f, Settings.enemy_home_radius)
+  let at = c.bodies[b].w.at
+  c.foes[f].home = Points.Point(
+    x = Gekkos.fused(Bearings.sine(c.bodies[b].w.facing), far, at.x),
+    y = at.y,
+    z = Gekkos.fused(Bearings.cosine(c.bodies[b].w.facing), far, at.z),
+  )
+}
+/// `updateTargetDistance`.
+export positional fn look_at_way(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let near = if let s: u32 in 0..Trails.stops_most = u32(c.notes[f].k[Bears.stop]) then c.site.trail.stops[s].radius
+      else Foes.set(c, f, Settings.enemy_home_radius)
+  if Points.ground_square(Senses.at_of(c, f), c.notes[f].p[Bears.goal]).less(near.times(near)) {
+    take_next(&c, f)
+    c.notes[f].n[Bears.timer] = Gekkos.zero
+  }
+  if c.notes[f].n[Bears.timer].above(Gekkos.of("5")) {
+    c.notes[f].n[Bears.timer] = Gekkos.zero
+    take_nearest(&c, f)
+    move_home(&c, f)
+  }
+}
+
+/// `onInit`.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Foes.clear(&c, f, Casts.may_sleep)
+  c.notes[f].k[Bears.stop] = -1
+  c.notes[f].k[Bears.stop_before] = -1
+  take_nearest(&c, f)
+  Bears.change(&c, f, Bears.turns_on)
+}
+
+// ---- What it does
+
+// `getViewAngle`: for a while after it has seen somebody it looks all around.
+positional fn view(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Gekkos.Single {
+  return if c.notes[f].n[Bears.unseen].less(Foes.set(c, f, Settings.enemy_alert_duration)) then n180
+      else Foes.set(c, f, Settings.enemy_view_angle)
+}
+// `getSearchedTarget`.
+positional fn look(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> u16 in 0..Casts.bodies_most? {
+  let prey: u16 in 0..Casts.bodies_most? = Senses.nearest(c, f, view(c, f), Foes.set(c, f, Settings.enemy_sight_radius))
+  if prey != none { c.notes[f].n[Bears.unseen] = Gekkos.zero }
+  return prey
+}
+positional fn faces(c: Casts.Cast, f: u32 in 0..Casts.foes_most, off: Gekkos.Single) -> bool {
+  return Senses.is_within(off, Foes.set(c, f, Settings.enemy_max_attack_angle))
+}
+positional fn end_for(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, next: u32, hurries: bool) {
+  c.foes[f].next = next
+  Foes.let_end(&c, f)
+  if hurries { Foes.set_pace(&c, f, n60) }
+}
+positional fn go_to_next(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].cue == Poses.ended { if let next = c.foes[f].next { Bears.change(&c, f, next) } }
+}
+// What comes after a movement that had to end first.
+positional fn go_on(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, may_shake: bool, looks_up: bool) {
+  if Foes.is_dead(c, f) {
+    Bears.change(&c, f, Bears.dies)
+    return
+  }
+  if may_shake and Senses.would_shake(c, f) {
+    Bears.change(&c, f, Bears.shakes)
+    return
+  }
+  if let prey = look(&c, f) {
+    let off = Senses.off_by(c, f, Casts.place_of(c, prey))
+    Bears.change(
+      &c,
+      f,
+      if Senses.can_attack_off(c, f, prey, off) then Bears.attacks
+          else if faces(c, f, off) then Bears.walks
+          else Bears.turns,
+    )
+    return
+  }
+  if looks_up { take_nearest(&c, f) }
+  Bears.change(
+    &c,
+    f,
+    if Senses.is_within(Senses.off_by(c, f, c.notes[f].p[Bears.goal]), n45) then Bears.walks_on else Bears.turns_on,
+  )
+}
+positional fn shake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, angle: Gekkos.Single) {
+  Senses.shake_all(&c, f, angle)
+  c.foes[f].itch = Gekkos.zero
+}
+positional fn attack(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let cue = c.foes[f].cue else { return }
+  match cue {
+    2 {
+      if Foes.move_of(c, f) != Bears.bite { return }
+      let bitten = Senses.bite_any_captain(&c, f)
+      let eaten = Senses.eat(&c, f)
+      Senses.shake_off(&c, f, c.bodies[Casts.foe_body(f)].w.facing)
+      if bitten == 0 and eaten == 0 { Foes.start_motion(&c, f, Bears.miss) }
+    }
+    3 {
+      Senses.swallow(&c, f, Foes.rest(c, f, Bears.poison_damage))
+      if Foes.is_dead(c, f) { Foes.set_pace(&c, f, n60) }
+    }
+    Poses.ended { go_on(&c, f, true, true) }
+    else { }
+  }
+}
+// What it does on its way, or while it turns: on its own way, or after somebody.
+positional fn roam(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, hunts: bool, moves: bool) {
+  if not hunts { move_home(&c, f) }
+  let is_over = moves and Foes.ends(c, f)
+  let speed = if is_over then Gekkos.of("0.01") else Foes.set(c, f, Settings.enemy_turn_speed)
+  let most = if is_over then Gekkos.one else Foes.set(c, f, Settings.enemy_max_turn_angle)
+  if Foes.is_dead(c, f) {
+    end_for(&c, f, Bears.dies, true)
+  } else if Senses.would_shake(c, f) {
+    end_for(&c, f, Bears.shakes, true)
+  } else if let prey = look(&c, f) {
+    let off = Senses.turn_within(&c, f, Casts.place_of(c, prey), speed, most)
+    if Senses.can_attack_off(c, f, prey, off) {
+      end_for(&c, f, Bears.attacks, true)
+    } else if hunts and Senses.has_lost_at(c, f, prey, off, view(c, f)) {
+      end_for(&c, f, Bears.looks, false)
+    } else if faces(c, f, off) {
+      if not (hunts and moves) { end_for(&c, f, Bears.walks, false) }
+    } else if not (hunts and not moves) {
+      end_for(&c, f, Bears.turns, false)
+    }
+  } else {
+    if hunts { take_nearest(&c, f) }
+    let sees_way = Senses.is_within(Senses.turn_within(&c, f, c.notes[f].p[Bears.goal], speed, most), n45)
+    if sees_way {
+      if hunts or not moves { end_for(&c, f, Bears.walks_on, false) }
+    } else if hunts or moves {
+      end_for(&c, f, Bears.turns_on, false)
+    }
+  }
+  if moves {
+    if Foes.ends(c, f) {
+      Foes.stand_still(&c, f)
+    } else {
+      Senses.go_ahead(&c, f, Foes.set(c, f, Settings.enemy_move_speed))
+    }
+    if not hunts { c.notes[f].n[Bears.timer] = Gekkos.fused(Gekkos.half, c.world.time, c.notes[f].n[Bears.timer]) }
+  }
+  go_to_next(&c, f)
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.notes[f].n[Bears.unseen] = c.notes[f].n[Bears.unseen].plus(c.world.time)
+  look_at_way(&c, f)
+  let cue: u32? = c.foes[f].cue
+  match c.foes[f].state {
+    Bears.dies {
+      if cue == Poses.ended {
+        if c.foes[f].id != Bears.leafy { Foes.clear(&c, f, Casts.ends_loudly) }
+        Falls.kill(&c, f)
+        // `doBecomeCarcass`.
+        if c.foes[f].haul != none {
+          c.notes[f].n[Bears.unseen] = Gekkos.zero
+          c.foes[f].health = Gekkos.zero
+        }
+      }
+    }
+    Bears.gets_up {
+      if cue == 2 {
+        shake(&c, f, backward)
+      } else if cue == 3 {
+        Foes.mark(&c, f, Casts.wont_stop)
+      } else if cue == 4 {
+        Foes.clear(&c, f, Casts.wont_stop)
+      } else if cue == Poses.ended {
+        go_on(&c, f, true, false)
+      }
+    }
+    Bears.looks { if cue == Poses.ended { go_on(&c, f, true, true) } }
+    Bears.attacks { attack(&c, f) }
+    Bears.shakes {
+      if cue == 2 {
+        shake(&c, f, c.bodies[Casts.foe_body(f)].w.facing)
+      } else if cue == Poses.ended {
+        go_on(&c, f, false, true)
+      }
+    }
+    Bears.turns { roam(&c, f, true, false) }
+    Bears.turns_on { roam(&c, f, false, false) }
+    Bears.walks { roam(&c, f, true, true) }
+    Bears.walks_on { roam(&c, f, false, true) }
+    else { }
+  }
+}
+
+/// `doUpdateCarcass`: after a time it comes to life again where it lies. Whether it does so now.
+export positional fn lie(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let k = c.foes[f].haul else { return false }
+  let least = Foes.rest(c, f, Bears.lies_for)
+  if not c.bodies[Casts.load_body(k)].is_alive {
+    if c.notes[f].n[Bears.unseen].at_least(least) {
+      c.notes[f].n[Bears.unseen] = Gekkos.zero
+      c.foes[f].health = Gekkos.zero
+    }
+    return false
+  }
+  if c.notes[f].n[Bears.unseen].less(least) {
+    c.notes[f].n[Bears.unseen] = c.notes[f].n[Bears.unseen].plus(c.world.time)
+    return false
+  }
+  let most = c.foes[f].health_most
+  if not c.foes[f].health.less(most) { return false }
+  c.foes[f].health = Gekkos.fused(most.over(Foes.rest(c, f, Bears.recovers_for)), c.world.time, c.foes[f].health)
+  if c.foes[f].health.less(most) { return false }
+  Falls.shed(&c, Casts.load_body(k))
+  Hauls.vanish(&c, k)
+  return true
+}
+
+// ---- A small one
+
+const bear: u32 = 35
+// `setNearestParent`: it goes with the nearest one that it sees.
+positional fn take_parent(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let far = Foes.set(c, f, Settings.enemy_search_distance)
+  var least = far.times(far)
+  var best: u32 in 0..Casts.foes_most? = none
+  for o in 0..Casts.foes_most {
+    if c.foes[o].id != bear or not c.foes[o].is_there or not Foes.lives(c, o) { continue }
+    let at = Senses.at_of(c, o)
+    // The angle is in degrees here, and what it is held against isn't.
+    if not Gekkos.size_of(Senses.off_by(c, f, at)).at_most(Foes.set(c, f, Settings.enemy_search_angle)) { continue }
+    let near = Points.ground_square(Senses.at_of(c, f), at)
+    if near.less(least) {
+      least = near
+      best = o
+    }
+  }
+  let now: u16 in 0..Casts.bodies_most? = if let o = best then Casts.foe_body(o) else none
+  if now == c.notes[f].who[Cubs.parent] { return }
+  c.notes[f].who[Cubs.parent] = now
+  if now == none { return }
+  // The last of those who go with it already.
+  var last: i32 = 0
+  for o in 0..Casts.foes_most { if o != f and is_sibling(c, o, now) { last = max(last, c.notes[o].k[Cubs.turn]) } }
+  c.notes[f].k[Cubs.turn] = wrap(last + 1)
+}
+positional fn is_sibling(c: Casts.Cast, o: u32 in 0..Casts.foes_most, who: u16 in 0..Casts.bodies_most?) -> bool {
+  return c.foes[o].id == cub and c.foes[o].is_there and Foes.lives(c, o) and c.notes[o].who[Cubs.parent] == who
+}
+const cub: u32 = 76
+// `setTargetParentPosition`: its place behind it, farther away for each that came before.
+positional fn place(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> Points.Point? {
+  take_parent(&c, f)
+  let p = c.notes[f].who[Cubs.parent] else { return none }
+  let own = c.notes[f].k[Cubs.turn]
+  let before = count(for o in 0..Casts.foes_most where o != f and is_sibling(c, o, p) and c.notes[o].k[Cubs.turn] < own)
+  let at = Senses.at_of(c, f)
+  let there = c.bodies[p].w.at
+  let way = Points.times(
+    Points.way_of(Points.Point(x = at.x.minus(there.x), y = Gekkos.zero, z = at.z.minus(there.z))),
+    Gekkos.fused(Gekkos.of("10"), Gekkos.whole(i32(before)), Gekkos.of("15")),
+  )
+  return Points.Point(x = way.x.plus(there.x), y = there.y, z = way.z.plus(there.z))
+}
+/// Its `onInit`.
+export positional fn come_small(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Foes.clear(&c, f, Casts.may_sleep)
+  take_parent(&c, f)
+  Cubs.change(&c, f, Cubs.waits)
+}
+positional fn look_small(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> u16 in 0..Casts.bodies_most? {
+  return Senses.nearest(c, f, Foes.set(c, f, Settings.enemy_view_angle), Foes.set(c, f, Settings.enemy_sight_radius))
+}
+positional fn is_at(c: Casts.Cast, f: u32 in 0..Casts.foes_most, to: Points.Point) -> bool {
+  let near = Foes.set(c, f, Settings.enemy_home_radius)
+  return Points.ground_square(Senses.at_of(c, f), to).less(near.times(near))
+}
+positional fn after_shake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if Senses.would_shake(c, f) {
+    Cubs.change(&c, f, Cubs.shakes)
+    return
+  }
+  if let prey = look_small(c, f) {
+    Cubs.change(&c, f, if Senses.can_attack(c, f, prey) then Cubs.attacks else Cubs.walks)
+    return
+  }
+  if let to = place(&c, f) {
+    if not is_at(c, f, to) {
+      Cubs.change(&c, f, Cubs.follows)
+      return
+    }
+  }
+  Cubs.change(&c, f, Cubs.waits)
+}
+positional fn wants(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, next: u32, hurries: bool) {
+  c.foes[f].next = next
+  Foes.let_end(&c, f)
+  if hurries { Foes.set_pace(&c, f, n60) }
+}
+positional fn walk_small(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, hunts: bool) {
+  var is_slow = false
+  if let prey = look_small(c, f) {
+    if hunts {
+      let off = Senses.turn_to(&c, f, Casts.place_of(c, prey))
+      if Senses.can_attack_off(c, f, prey, off) {
+        wants(&c, f, Cubs.attacks, true)
+      } else if not faces(c, f, off) {
+        is_slow = true
+      }
+    } else if Senses.can_attack(c, f, prey) {
+      wants(&c, f, Cubs.attacks, true)
+    } else {
+      wants(&c, f, Cubs.walks, false)
+    }
+  } else if let to = place(&c, f) {
+    if is_at(c, f, to) {
+      wants(&c, f, Cubs.waits, false)
+    } else if hunts {
+      wants(&c, f, Cubs.follows, false)
+    } else {
+      let _ = Senses.turn_to(&c, f, to)
+    }
+  } else {
+    wants(&c, f, Cubs.waits, false)
+  }
+  let fast = Foes.set(c, f, if hunts then Settings.enemy_move_speed else Settings.enemy_search_height)
+  if Foes.ends(c, f) {
+    Foes.stand_still(&c, f)
+  } else {
+    Senses.go_ahead(&c, f, if is_slow then Gekkos.half.times(fast) else fast)
+  }
+}
+/// Its `doUpdate`.
+export positional fn think_small(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.foes[f].home = Senses.at_of(c, f)
+  let cue: u32? = c.foes[f].cue
+  let now = c.foes[f].state
+  if now == Cubs.dies or now == Cubs.is_crushed {
+    if cue == Poses.ended { Falls.kill(&c, f) }
+    return
+  }
+  if Foes.is_dead(c, f) {
+    Cubs.change(&c, f, Cubs.dies)
+    return
+  }
+  if now == Cubs.attacks {
+    if cue == 2 {
+      let bitten = Senses.bite_any_captain(&c, f)
+      let eaten = Senses.eat(&c, f)
+      Senses.shake_off(&c, f, c.bodies[Casts.foe_body(f)].w.facing)
+      if bitten == 0 and eaten == 0 { Foes.start_motion(&c, f, Cubs.miss) }
+    } else if cue == 3 {
+      Senses.swallow(&c, f, Foes.rest(c, f, Cubs.poison_damage))
+    } else if cue == Poses.ended {
+      after_shake(&c, f)
+    }
+    return
+  }
+  if now == Cubs.shakes {
+    if cue == 2 { shake(&c, f, c.bodies[Casts.foe_body(f)].w.facing) } else if cue == Poses.ended { after_shake(&c, f) }
+    return
+  }
+  let shakes_now = if now == Cubs.follows then Senses.begins_to_shake(&c, f) else Senses.would_shake(c, f)
+  if shakes_now {
+    Cubs.change(&c, f, Cubs.shakes)
+    return
+  }
+  if now == Cubs.waits {
+    if let prey = look_small(c, f) {
+      wants(&c, f, if Senses.can_attack(c, f, prey) then Cubs.attacks else Cubs.walks, false)
+    } else if place(&c, f) != none {
+      wants(&c, f, Cubs.follows, false)
+    }
+    if Foes.ends(c, f) { Foes.set_pace(&c, f, n60) }
+  } else {
+    walk_small(&c, f, now == Cubs.walks)
+  }
+  if cue == Poses.ended { if let next = c.foes[f].next { Cubs.change(&c, f, next) } }
+}

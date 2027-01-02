@@ -6,10 +6,10 @@
 /// for each way, and every message has to come, in its order.
 module NoiseLinks
 import Hkdf
-import Hmac
 import Hpke
 import Sha256
 import Surroundings
+import Views
 
 /// The most bytes of a message, with the 16 that prove it.
 export const message_most: u32 = 65535
@@ -45,15 +45,15 @@ positional fn mix_hash(l: &Link, bytes: [u8]) {
   s.finish(l.hash)
 }
 
-// Two keys from the chain and [secret].
+// Two keys from the chain and [secret]: the halves of what HKDF gives without info.
 positional fn two(chain: [u8; 32], secret: [u8], first: &[u8; 32], second: &[u8; 32]) -> bool {
   let key = stack([u8; 32])
-  let more = stack([u8; 33])
-  if not Hkdf.extract(chain, secret, &key) { return false }
-  Hmac.mac_revealed(key, [1], &first)
-  for i in 0..32 { more[i] = first[i] }
-  more[32] = 2
-  Hmac.mac_revealed(key, more, &second)
+  let both = stack([u8; 64])
+  if not Hkdf.extract(chain, secret, &key) or not Hkdf.expand(key, "", &both) { return false }
+  Views.copy(to = first, from = both[0..32])
+  Views.copy(to = second, from = both[32..])
+  erase(&key)
+  erase(&both)
   return true
 }
 
@@ -75,7 +75,7 @@ positional fn agree(l: &Link, own: Hpke.Pair, other: [u8; 65]) -> bool {
 
 positional fn crypt(w: &Way, opens: bool, more: [u8], bytes: [u8], to: &[u8]) -> u64? {
   let nonce = stack([u8; 12])
-  for i in 0..8 { nonce[4 + i] = u8((w.number >> (56 - 8 * i)) & 255) }
+  store(u64, nonce[4..], bswap(w.number))
   let made = Surroundings.seal(opens, w.key, nonce, more, bytes, &to) else { return none }
   w.number = w.number + 1 else { return none }
   return made
@@ -87,8 +87,7 @@ positional fn put(l: &Link, bytes: [u8], to: &[u8]) -> u64? {
   if l.has_key {
     count = crypt(&l.now, false, l.hash, bytes, &to) else { return none }
   } else {
-    if length(to) < length(bytes) { return none }
-    for i in 0..length(bytes) { to[i] = bytes[i] }
+    Views.copy(to = to, from = bytes) else { return none }
   }
   mix_hash(&l, to[0..count]) else { return none }
   return count
@@ -99,8 +98,7 @@ positional fn take(l: &Link, bytes: [u8], to: &[u8]) -> u64? {
   hash = l.hash
   mix_hash(&l, bytes)
   if l.has_key { return crypt(&l.now, true, hash, bytes, &to) }
-  if length(to) < length(bytes) { return none }
-  for i in 0..length(bytes) { to[i] = bytes[i] }
+  Views.copy(to = to, from = bytes) else { return none }
   return length(bytes)
 }
 
@@ -108,7 +106,7 @@ positional fn take(l: &Link, bytes: [u8], to: &[u8]) -> u64? {
 export positional fn begin(l: &Link, calls: bool, own: Hpke.Pair, about: [u8]) -> bool {
   l = Link(calls = calls)
   l.own = own
-  for i in 0..length(name) { l.hash[i] = name[i] }
+  Views.copy(to = &l.hash, from = name)
   l.chain = l.hash
   mix_hash(&l, about)
   return Hpke.make(&l.short)
@@ -144,7 +142,7 @@ export positional fn write(l: &Link, bytes: [u8], to: &[u8]) -> u64? {
   var at: u64 = 0
   if l.step < 2 {
     if length(to) < 65 { return none }
-    for i in 0..65 { to[i] = l.short.public[i] }
+    Views.copy(to = to, from = l.short.public)
     mix_hash(&l, l.short.public)
     at = 65
   }
@@ -168,7 +166,7 @@ export positional fn read(l: &Link, message: [u8], to: &[u8]) -> u64? {
   var rest = message
   if l.step < 2 {
     let key = rest[0..65] else { return none }
-    for i in 0..65 { l.other_short[i] = key[i] }
+    Views.copy(to = &l.other_short, from = key)
     mix_hash(&l, key)
     rest = rest[65..]
   }

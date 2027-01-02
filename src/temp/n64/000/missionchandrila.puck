@@ -1,0 +1,186 @@
+/// Chandrila, where a city is under attack and a train is on its way.
+module MissionChandrila
+import Battles
+import Scripts
+import Singles
+
+// Numbers that the original writes out.
+const n0_20000000298023224: Singles.Single = Singles.of("0.20000000298023224")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n2: Singles.Single = Singles.of("2")
+const n5: Singles.Single = Singles.of("5")
+const n7_5: Singles.Single = Singles.of("7.5")
+const n10: Singles.Single = Singles.of("10")
+const n20: Singles.Single = Singles.of("20")
+const zero = Singles.zero
+
+// What it keeps in mind.
+const train_music_active: u32 = 0
+const train_music_enabled: u32 = 1
+
+// What it measures.
+const train_music_timer: u32 = 0
+
+/// What happens once, when its time has come.
+export enum Cue: u8 {
+  train_approach_cue = 0 building_loss2_cue = 1 schedule_city_cam1 = 2 first_goal = 3 train_engaged_cue = 4
+  schedule_city_cam2 = 5 schedule_atst_cam = 6 bombing_run_cue = 7 walkers_alert_cue = 8 show_city = 9 show_walker = 10
+  show_city_again = 11
+}
+
+/// What the mission knows when its level begins.
+export positional fn begin(b: &Battles.Battle) {
+  b.story.times[train_music_timer] = zero
+  b.story.facts[train_music_active] = 0
+  b.story.facts[train_music_enabled] = 1
+  Scripts.set_reach(&b, n7_5)
+  Scripts.when(&b, u8(Cue.train_approach_cue), 0xB, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.building_loss2_cue), 0, 0, 0xA, 2)
+  Scripts.when(&b, u8(Cue.schedule_city_cam1), 0x3D, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.first_goal), 0x61, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.train_engaged_cue), 0xC, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.schedule_city_cam2), 0, 0, 0x20, 1)
+  Scripts.when(&b, u8(Cue.schedule_atst_cam), 0, 0, 0x28, 3)
+  Scripts.when(&b, u8(Cue.bombing_run_cue), 0x4D, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.walkers_alert_cue), 0x5C, 1, 0, 0)
+}
+
+/// What it looks after in each tick.
+export positional fn update(b: &Battles.Battle, time: Singles.Single) {
+  if Scripts.mark_of(b, 0x51) == 1 {
+    Scripts.fail(&b)
+    Scripts.say_after(&b, 0x5D, zero)
+    Scripts.say_after(&b, 0x14B, zero)
+  }
+  if Scripts.counter(b, 0x14) >= 7 {
+    Scripts.fail(&b)
+    Scripts.say_after(&b, 0x5D, zero)
+    Scripts.say_after(&b, 0x14B, zero)
+  }
+  if Scripts.counter(b, 0x1F) >= 3 {
+    Scripts.fail(&b)
+    Scripts.say_after(&b, 0x5D, zero)
+    Scripts.say_after(&b, 0x14B, zero)
+  }
+  if Scripts.counter(b, 0xA) >= 4 {
+    Scripts.fail(&b)
+    Scripts.say_after(&b, 0x1D0, zero)
+  }
+  if Scripts.counter(b, 0x20) > 0 and Scripts.counter(b, 0x1E) >= 3 and Scripts.mark_of(b, 0x61) == 1 {
+    Scripts.win(&b)
+  }
+  if b.story.facts[train_music_enabled] != 0 {
+    song_var50(&b, time)
+  }
+}
+
+/// How many were saved, once it is over.
+export positional fn end(b: &Battles.Battle) {
+  Scripts.set_saved(&b, wrap(4 - Scripts.counter(b, 0xA)))
+}
+
+/// Has one of these happen.
+export positional fn play(b: &Battles.Battle, cue: u8) {
+  let which = Cue(cue) else { return }
+  match which {
+    train_approach_cue { train_approach_cue(&b) }
+    building_loss2_cue { building_loss2_cue(&b) }
+    schedule_city_cam1 { schedule_city_cam1(&b) }
+    first_goal { first_goal(&b) }
+    train_engaged_cue { train_engaged_cue(&b) }
+    schedule_city_cam2 { schedule_city_cam2(&b) }
+    schedule_atst_cam { schedule_atst_cam(&b) }
+    bombing_run_cue { bombing_run_cue(&b) }
+    walkers_alert_cue { walkers_alert_cue(&b) }
+    show_city { show_city(&b) }
+    show_walker { show_walker(&b) }
+    show_city_again { show_city_again(&b) }
+  }
+}
+
+positional fn song_var50(b: &Battles.Battle, time: Singles.Single) {
+  var d = zero
+  if Scripts.counter(b, 0x78) == 0 {
+    d = Scripts.distance_to(b, "Train_Cargo_02")
+  } else if Scripts.counter(b, 0x79) == 0 {
+    d = Scripts.distance_to(b, "Train_Cargo_01")
+  } else {
+    d = Scripts.distance_to(b, "Train_Engine")
+  }
+  if d.less(n20) {
+    if b.story.facts[train_music_active] == 0 {
+      b.story.facts[train_music_active] = 1
+      Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 1)
+    }
+    b.story.times[train_music_timer] = n10
+  } else if b.story.facts[train_music_active] != 0 {
+    b.story.times[train_music_timer] = b.story.times[train_music_timer].minus(time)
+    if b.story.times[train_music_timer].at_most(zero) {
+      b.story.facts[train_music_active] = 0
+      Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 0)
+    }
+  }
+}
+
+positional fn train_approach_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x37, zero)
+  Scripts.say_after(&b, 0x11A, zero)
+  Scripts.say_after(&b, 0xBF, n1_5)
+}
+
+positional fn building_loss2_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x38, zero)
+  Scripts.say_after(&b, 0x11A, n0_20000000298023224)
+}
+
+positional fn schedule_city_cam1(b: &Battles.Battle) {
+  Scripts.after(&b, u8(Cue.show_city), n1_5)
+}
+
+positional fn show_city(b: &Battles.Battle) {
+  Scripts.show(&b, "City_Cam_01")
+  Scripts.say_after(&b, 0x1D1, zero)
+  Scripts.play_short(&b, 4)
+  Scripts.mark(&b, 0x78, 1)
+  b.story.facts[train_music_enabled] = 0
+  Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 0)
+}
+
+positional fn schedule_atst_cam(b: &Battles.Battle) {
+  Scripts.after(&b, u8(Cue.show_walker), n1_5)
+}
+
+positional fn show_walker(b: &Battles.Battle) {
+  Scripts.show(&b, "Camera_AT_ST")
+  Scripts.say_after(&b, 0x2CA, n5)
+  Scripts.play_short(&b, 3)
+}
+
+positional fn schedule_city_cam2(b: &Battles.Battle) {
+  Scripts.after(&b, u8(Cue.show_city_again), n0_20000000298023224)
+}
+
+positional fn show_city_again(b: &Battles.Battle) {
+  Scripts.show(&b, "City_Cam_02")
+  Scripts.say_after(&b, 0x2A5, zero)
+  Scripts.play_short(&b, 4)
+}
+
+positional fn train_engaged_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x1E6, zero)
+  Scripts.say_after(&b, 0x256, zero)
+}
+
+positional fn first_goal(b: &Battles.Battle) {
+  Scripts.drive(&b, "Train_Engine", zero, 0, n2)
+  Scripts.reward(&b, 1)
+}
+
+positional fn bombing_run_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0xAB, zero)
+  Scripts.say_after(&b, 0x11B, zero)
+}
+
+positional fn walkers_alert_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x296, zero)
+}

@@ -1,0 +1,97 @@
+/// Which numbers have come to be one set, as by joining two at a time: a forest in which each number has a parent, and
+/// the one that is its own parent stands for its set. At the start each is its own parent, `parents[i] = i`, so each is
+/// a set alone. [find] says whose set a number is in, and [union] makes two sets one:
+///
+///     for i in 0..count { parents[i] = i }
+///     DisjointSets.union(parents, kept = a, gone = b)
+///     DisjointSets.find(parents, of = b) == DisjointSets.find(parents, of = a)
+///
+/// Each search halves the way that it went, so that the next one is short. That writes to the parents: a forest whose
+/// joins have to be undone cannot be searched here. Where the parents are not in one view, such as a member of a
+/// record, [find_by] asks for them.
+module DisjointSets
+import SplitMix64
+
+/// Returns the number that stands for the set of [of], which is its own parent: it follows [parent] from [of] and has
+/// [shorten] give each number that it passes by its parent's parent. A forest has no circle but a number and itself.
+export fn find_by(of: T, parent: fn(at: T) -> T, shorten: fn(at: T, to: T)) -> T where T in any {
+  var at = of
+  while true bound greatest(u32) {
+    let up = parent(at = at)
+    if up == at { break }
+    let above = parent(at = up)
+    if above == up { return up }
+    shorten(at = at, to = above)
+    at = above
+  }
+  return at
+}
+
+/// Returns the number that stands for the set of [of], and halves the way to it. A number that lies outside [parents]
+/// is its own parent.
+export fn find(parents: &[u32], of: u32) -> u32 {
+  return find_by(
+    of = of,
+    parent = (at) { parents[at] else at },
+    shorten = (at, to) { if at < length(parents) { parents[at] = to } },
+  )
+}
+
+// A long way, from the end of a chain.
+workload(n: u32 in 1..=1024) {
+  let parents = stack([u32; 1024])
+  for i in 0..1024 { parents[i] = sat(i - 1) }
+  find(parents = parents, of = n - 1)
+}
+
+/// Makes one set of those of [kept] and [gone], whose number is then the one that stood for [kept]. Returns whether two
+/// became one: not where they are one already, nor where the number that stood for [gone] lies outside [parents] and so
+/// can have no parent.
+export fn union(parents: &[u32], kept: u32, gone: u32) -> bool extra {
+  let to = find(parents = parents, of = kept)
+  let from = find(parents = parents, of = gone)
+  if from == to or from >= length(parents) { return false }
+  parents[from] = to
+  return true
+}
+
+example {
+  let parents = stack([u32; 6])
+  for i in 0..6 { parents[i] = i }
+  union(parents = parents, kept = 4, gone = 5) and union(parents = parents, kept = 2, gone = 4)
+  find(parents = parents, of = 5) == 2 and parents[5] == 2
+  not union(parents = parents, kept = 5, gone = 2)
+  find(parents = parents, of = 0) == 0 and find(parents = parents, of = 9) == 9
+  // A number outside has no parent to set, but others can be joined to it.
+  not union(parents = parents, kept = 0, gone = 9)
+  union(parents = parents, kept = 9, gone = 0) and find(parents = parents, of = 0) == 9
+}
+
+// The way is halved and not only followed.
+example {
+  let parents = stack([u32; 8])
+  for i in 0..8 { parents[i] = sat(i - 1) }
+  find(parents = parents, of = 7) == 0
+  parents[7] == 5 and parents[5] == 3 and parents[3] == 1 and parents[1] == 0 and parents[6] == 5
+}
+
+// After any joins two numbers have one set exactly where a plain account, which renames a whole set at each join, says
+// so, and the number of a set is the one that `kept` had.
+property(seed: u64, joins: u32 in 0..=24) {
+  let parents = stack([u32; 12])
+  let plain = stack([u32; 12])
+  for i in 0..12 {
+    parents[i] = i
+    plain[i] = i
+  }
+  for j in 0..joins {
+    let draw = SplitMix64.at(seed = seed, index = j)
+    let kept = u32((draw >> 8) % 12)
+    let gone = u32((draw >> 32) % 12)
+    let to = plain[kept]
+    let from = plain[gone]
+    union(parents = parents, kept = kept, gone = gone) == (to != from)
+    for i in 0..12 { if plain[i] == from { plain[i] = to } }
+    all(for i in 0..12u32 { find(parents = parents, of = i) == plain[i] })
+  }
+}

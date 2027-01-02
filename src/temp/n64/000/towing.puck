@@ -22,6 +22,8 @@ const n20: Singles.Single = Singles.of("20")
 const n1_5: Singles.Single = Singles.of("1.5")
 const n3_2: Singles.Single = Singles.of("3.2")
 const n2_6: Singles.Single = Singles.of("2.6")
+const n0_165: Singles.Single = Singles.of("0.165")
+const n0_33: Singles.Single = Singles.of("0.33")
 const n0_5: Singles.Single = Singles.of("0.5")
 
 const zero = Singles.zero
@@ -87,6 +89,7 @@ positional fn begin(s: &Stages.Stage, p: &Pilots.Pilot, hook: Frames.Point) {
   t.time = zero
   t.from = p.f.on.at
   Stages.sound_at(&s, t.legs[0].at, Frames.Point(x = zero, y = zero, z = zero), n20, n0_2, 0x69, 0x78, 0x3C)
+  Stages.shake(&s, .cable_on)
 }
 // The camera begins to watch once the speeder has its cable on somebody.
 positional fn watch_prey(s: &Stages.Stage, p: &Pilots.Pilot, pad: Pilots.Pad) {
@@ -98,16 +101,37 @@ positional fn watch_prey(s: &Stages.Stage, p: &Pilots.Pilot, pad: Pilots.Pad) {
 }
 positional fn let_go(s: &Stages.Stage, p: &Pilots.Pilot, pad: Pilots.Pad) {
   let t = &p.tow
-  if p.h.tows { t.word = .goes_on }
+  if p.h.tows {
+    t.word = .goes_on
+    Stages.shake(&s, .cable_off)
+  }
   Cables.let_go(&t.cable)
   t.is_on = false
   p.h.tows = false
   Pilots.watch(s, &p, pad)
   CraftCameras.leave_prey(&p.cams, p.watched, s.ground)
+  p.cams.hides_view = false
   Pilots.settle(&s, &p)
   Pilots.see(&s, p)
 }
 
+/// Lets a tick pass for the cable alone, while somebody falls over it.
+export positional fn hang(s: &Stages.Stage, p: &Pilots.Pilot) {
+  let slot = Stages.slot_of(s, p.id) else { return }
+  let hook = if let m = Stages.mount_of(s, slot, "scnd", 0) then Stages.mounted(s, slot, m).at else p.f.on.at
+  Cables.update(&p.tow.cable, hook, p.tow.legs, s.ground, s.time)
+}
+
+/// Has the camera look for the links.
+export positional fn draw(s: &Stages.Stage, c: &Cables.Cable) {
+  if c.state == .rests { return }
+  for i in 0..c.count {
+    let l = &c.links[Cables.behind(c, i)]
+    if not l.is_on { continue }
+    let way = Frames.Point(x = l.frame.m[2], y = l.frame.m[5], z = l.frame.m[8])
+    Stages.watch(&s, &l.eye, l.at.sum(way.scaled(n0_165)), n0_33)
+  }
+}
 /// Lets a tick pass for the cable, and says in [Cables.Tow.word] what whoever is on it has to be told.
 export positional fn update(s: &Stages.Stage, p: &Pilots.Pilot, pad: Pilots.Pad) {
   let slot = Stages.slot_of(s, p.id) else { return }
@@ -154,9 +178,11 @@ export positional fn update(s: &Stages.Stage, p: &Pilots.Pilot, pad: Pilots.Pad)
   }
   if not t.time.above(n0_5) { return }
   t.word = .falls
+  p.cams.hides_view = false
   Cables.tie(&t.cable)
   t.is_on = false
   p.h.tows = false
   let _ = Stages.throw(&s)
   Pilots.warn(&s, &p, 0x128, 0x20C, 9)
+  Stages.shake(&s, .cable_off)
 }

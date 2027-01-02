@@ -282,9 +282,7 @@ positional fn nearest_option(command: Command, shared: [Option], word: [u8]) -> 
 
 /// Returns whether [word] is `low` to `high` hexadecimal digits.
 export positional fn is_hex(word: [u8], low: u64, high: u64) -> bool {
-  return length(word) >= low and length(word) <= high and all(for c in word {
-        (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f') or (c >= 'A' and c <= 'F')
-      })
+  return length(word) >= low and length(word) <= high and all(for c in word { Texts.hex_digit(c = c) != none })
 }
 
 /// Looks whether [word] is one of [values], which have a `|` between them. If not, [why] becomes a [Fault.not_a_choice]
@@ -1374,7 +1372,7 @@ fn reads_left_out() -> bool {
   if parse(command, [], ["--run", "--run"], &to, &why) != .refused or why.fault != .duplicate_option { return false }
   let page = stack(Texts.Writer(to = stack([u8; 100])))
   write_option(run, &page)
-  return Texts.find(text = page.written() else "", part = "  --run [<program>]\n") != none
+  return Texts.contains(text = page.written() else "", part = "  --run [<program>]\n")
 }
 
 // A command reads [most_words] words and no more. What it forwards is not read, so it is not counted.
@@ -1476,12 +1474,11 @@ fn reads_lines() -> bool {
   let page = stack(Texts.Writer(to = stack([u8; 512])))
   write_line_help(line, "", &page)
   let whole = page.written() else { return false }
-  if Texts.find(text = whole, part = "p greet <who>\n      Say hello.\n") == none { return false }
+  if not Texts.contains(text = whole, part = "p greet <who>\n      Say hello.\n") { return false }
   let one = stack(Texts.Writer(to = stack([u8; 512])))
   write_line_help(line, "greet", &one)
   let own = one.written() else { return false }
-  return Texts.find(text = own, part = "  --loud\n") != none
-      and Texts.find(text = own, part = "  --out <dir>\n") != none
+  return Texts.contains(text = own, part = "  --loud\n") and Texts.contains(text = own, part = "  --out <dir>\n")
 }
 
 // Whether [sound] refuses [command] in the words [says].

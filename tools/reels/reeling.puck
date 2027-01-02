@@ -1,0 +1,959 @@
+/// `reeling <trace> <puckc> <checkout> <reel>`: makes a reel ([Reels]) for the world `selfmade` of a build that `puckc
+/// seed --make <folder> --trace <trace>` recorded. That makes `puckc.exe` and then `puckc`, and the reel has the second
+/// one.
+///
+/// All that is shown comes from the trace, but for two things: the folder and the imports of a module are read from the
+/// sources in the checkout, and where a function lies in the program from the program's own table of symbols.
+module Reeling
+import Console
+import Environment
+import FileSystem
+import Interners
+import Json
+import Lists
+import Program
+import Reels
+import Supplies
+import SystemErrors
+import Texts
+import Views
+import Bits
+
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 26) } }
+
+// ---- What a trace has
+
+// What a piece of work is, in the order in which a column of the strips stacks them.
+enum Kind: u8 {
+  file = 0 module = 1 body = 2 summary = 3 proof = 4 check = 5 steps = 6 passes = 7 code = 8 wait = 9 phase = 10
+}
+const kinds: u32 = 11
+const words: [[u8]; kinds] = [
+  "file",
+  "module",
+  "body",
+  "summary",
+  "proof",
+  "check",
+  "steps",
+  "passes",
+  "code",
+  "wait",
+  "phase",
+]
+// The stage of each, of which the reading has three. A wait and a phase have none.
+const stage_of: [u32; Kind] = [
+  file = 0,
+  module = 0,
+  body = 0,
+  summary = 1,
+  proof = 2,
+  check = 3,
+  steps = 4,
+  passes = 5,
+  code = 6,
+  wait = Reels.stages,
+  phase = Reels.stages
+]
+
+// The longest time that anything here is about, some 200 days.
+const longest: i64 = 1 << 60
+
+// A piece of work: who did it, when, and what came of it. Times are in 1/65,536 of a microsecond, as a `fixed64` has them.
+struct Piece {
+  kind: Kind = .file
+  thread: u32 = 0
+  begun: i64 in 0..=longest = 0
+  ended: i64 in 0..=longest = 0
+  amount: u32 = 0
+  name: [u8] = ""
+  after: [u8] = ""
+}
+
+// A stretch of the time of a thread in which the piece [piece] is what it does, and no other one within that.
+struct Stretch { begun: i64 in 0..=longest = 0 ended: i64 in 0..=longest = 0 piece: u32 = 0 }
+
+struct Rect { x: fixed64 = 0 y: fixed64 = 0 w: fixed64 = 0 h: fixed64 = 0 }
+struct Item { size: fixed64 = 0 which: u32 = 0 }
+
+struct District { name: [u8] = "" place: Rect }
+struct Module {
+  name: [u8] = "" district: u32 = 0 read: i64 in 0..=longest = 0 place: Rect
+  uses: Lists.List([u8]) = Lists.List(memory = [])
+}
+struct Function { name: [u8] = "" module: u32 = 0 steps: u32 = 0 place: Rect }
+struct Placed { at: u64 = 0 bytes: u64 = 0 made: i64 in 0..=longest = 0 }
+// An arc of the map, from the middle of a place to that of another, and [ink] as [Reels] says it.
+struct Arc { at: i64 in 0..=longest = 0 from: Rect to: Rect ink: u32 = 0 }
+struct Event { at: u32 = 0 what: u32 = 0 target: u32 = 0 amount: u32 = 0 }
+
+struct Work {
+  p: Program.Program
+  why: SystemErrors.Failure
+  pieces: Lists.List(Piece)
+  phases: Lists.List(Piece)
+  districts: Lists.List(District)
+  modules: Lists.List(Module)
+  functions: Lists.List(Function)
+  module_names: Interners.Interner
+  function_names: Interners.Interner
+  zero: i64 in 0..=longest
+  end: i64 in 0..=longest
+  link: i64 in 0..=longest
+  files: u32
+  stretches: [Lists.List(Stretch); Reels.threads]
+  arcs: Lists.List(Arc)
+  busy: [i64; kinds]
+  texts: Lists.List(u8)
+  out: [Lists.List(u32); Reels.sections]
+}
+
+positional fn refuse(first: [u8], second: [u8]) -> bool {
+  Console.write_error("reeling: ")
+  Console.write_error(first)
+  Console.write_error(second)
+  Console.write_error("\n")
+  return false
+}
+
+unsafe fn command(start: ptr) -> u32 {
+  let w = stack(Work)
+  if not w.p.open(start, &w.why) { return w.p.end(1) }
+  return w.p.end(if made(&w) then 0 else 1)
+}
+
+positional fn made(w: &Work) -> bool {
+  let given = stack(Lists.List(Environment.Argument))
+  if not w.p.environment.arguments(&w.p.room, &given, &w.why) { return false }
+  if given.count != 4 { return refuse("reeling <trace> <puckc> <checkout> <reel>", "") }
+  let paths = stack([[u8]; 4])
+  for i in 0..4 { paths[i] = (given.get(i) else Environment.Argument(text = "")).text }
+  let trace = file(&w, paths[0]) else { return false }
+  let program = file(&w, paths[1]) else { return false }
+  if not read_trace(&w, trace) { return false }
+  if not read_sources(&w, paths[2]) { return false }
+  for one in w.pieces.used() { note_function(&w, one) }
+  lay_out(&w)
+  if not unfold(&w) { return false }
+  write_places(&w)
+  write_events(&w)
+  write_holds(&w)
+  write_strips(&w)
+  if not write_cells(&w, program) { return false }
+  write_arcs(&w)
+  put_arcs(&w)
+  write_words(&w, length(program))
+  return write_reel(&w, paths[3])
+}
+
+positional fn file(w: &Work, path: [u8]) -> [u8]? {
+  let all = FileSystem.read_whole(path, &w.p.room, &w.why) else {
+    let _ = refuse("cannot read ", w.p.room.joined([path, ": ", w.p.reason(&w.why)]))
+    return none
+  }
+  return all
+}
+
+// ---- Reading
+
+positional fn text_of(all: &Json.Items, name: [u8], w: &Work) -> [u8] { return text_at(all.find(name), &w) }
+
+positional fn text_at(value: Json.Value, w: &Work) -> [u8] {
+  let own = value.written_as()
+  return Json.text_of(value, w.p.room.zeros(length(own))) else ""
+}
+
+positional fn read_trace(w: &Work, text: [u8]) -> bool {
+  let lines = stack(Texts.Cursor(rest = text))
+  var over: i64 in 0..=longest = longest     // The end of the first program.
+  while lines.rest != "" bound Views.most {
+    let line = lines.read_part('\n')
+    if not Texts.starts_with(text = line, front = ",{\"ph\":\"X\"") { continue }
+    let all = stack(Json.items(Json.look(line[1..] else "")))
+    let one = stack(Piece)
+    one.thread = all.find("tid").whole() else 0
+    let begun = all.find("ts").fixed() else 0
+    let took = all.find("dur").fixed() else 0
+    one.begun = max(raw(begun), 0) else 0
+    one.ended = max(raw(begun + took), 0) else 0
+    let kind = text_of(&all, "cat", &w)
+    let at = first_position(for k in words where k == kind) else { continue }
+    one.kind = Kind(u8(at)) else { continue }
+    one.name = text_of(&all, "name", &w)
+    let more = all.find("args")
+    one.after = text_at(more.member("after"), &w)
+    let count = if one.kind == .body or one.kind == .passes then "steps" else "bytes"
+    one.amount = more.member(count).whole() else 0
+    if one.thread == 0 or one.thread > Reels.threads { return refuse("the trace has more than four threads", "") }
+    one.thread -= 1
+    if one.kind == .phase and one.name == "link" { over = min(over, one.ended) }
+    w.p.room.push(&w.pieces, one)
+  }
+  // The second program begins with the first file that is read behind the first one.
+  w.zero = min(for one in w.pieces.used() where one.kind == .file and one.begun > over { one.begun }) else {
+    return refuse("the trace has no second program: it is to be one of `puckc seed --make`", "")
+  }
+  let zero = w.zero
+  let _ = w.pieces.remove_where((it) { it.begun < zero })
+  let all = w.pieces.used()
+  for k in 0..length(all) {
+    all[k].begun = max(all[k].begun - zero, 0)
+    all[k].ended = max(all[k].ended - zero, 0)
+    if all[k].kind == .phase { w.p.room.push(&w.phases, all[k]) }
+  }
+  let _ = w.pieces.remove_where((it) { it.kind == .phase })
+  w.p.room.sort(items = &w.pieces.used(), less = (a, b) {
+    a.thread < b.thread or (a.thread == b.thread and (a.begun < b.begun or (a.begun == b.begun and a.ended > b.ended)))
+  })
+  w.p.room.sort(items = &w.phases.used(), less = (a, b) { a.begun < b.begun })
+  for one in w.phases.used() {
+    w.end = max(w.end, one.ended)
+    if one.name == "link" { w.link = one.begun }
+  }
+  return true
+}
+
+// The folder of the sources that the file at [path] counts to.
+positional fn district_of(path: [u8]) -> [u8] {
+  let first = Texts.nth_part(path, '/', 1)
+  if first == "compiler" {
+    return if Texts.nth_part(path, '/', 3) != "" then Texts.nth_part(path, '/', 2) else first
+  }
+  return if first == "std" or first == "puckc" then first else "host"
+}
+
+positional fn district(w: &Work, name: [u8]) -> u32 {
+  if let at = first_position(for d in w.districts.used() where d.name == name) { return at }
+  w.p.room.push(&w.districts, District(name = name))
+  return sat(w.districts.count - 1)
+}
+
+const linker: [u8] = "made by the linker"
+
+positional fn read_sources(w: &Work, home: [u8]) -> bool {
+  for one in w.pieces.used() {
+    if one.kind != .file { continue }
+    sat(w.files += 1)
+    let text = file(&w, w.p.room.joined([home, "/", one.name])) else { return false }
+    let own = stack(Module(district = 0))
+    own.read = one.ended
+    let lines = stack(Texts.Cursor(rest = text))
+    while lines.rest != "" bound Views.most {
+      let line = lines.read_part('\n')
+      let bare: [u8] = Texts.without_start(text = line, front = "raw ") else line
+      let kind = Texts.nth_part(bare, ' ', 0)
+      let name = Texts.nth_part(bare, ' ', 1)
+      if own.name == "" and (kind == "module" or kind == "interface") { own.name = name }
+      if kind == "import" { w.p.room.push(&own.uses, name) }
+    }
+    if own.name == "" { continue }
+    own.district = district(&w, district_of(one.name))
+    add_module(&w, own)
+  }
+  let none_of_them = stack(Module(name = linker))
+  none_of_them.district = district(&w, "linker")
+  add_module(&w, none_of_them)
+  return true
+}
+
+positional fn add_module(w: &Work, own: Module) {
+  let before = w.module_names.count()
+  let name = w.module_names.intern(own.name, &w.p.arena.source) else { return }
+  // A module of a name comes once in a program.
+  if name.number > before { w.p.room.push(&w.modules, own) }
+}
+
+positional fn module_at(w: &Work, name: [u8]) -> u32? {
+  let own = w.module_names.find(name) else { return none }
+  return own.number - 1
+}
+
+// The module that is called so, as a view of one, or of none.
+positional fn module_named(w: &Work, name: [u8]) -> &[Module] {
+  let at = module_at(&w, name) else { return w.modules.used()[0..0] }
+  return &w.modules.used()[at..][0..1] else []
+}
+
+positional fn function_named(w: &Work, name: [u8]) -> Function? {
+  let at = function_at(&w, name) else { return none }
+  return w.functions.get(at)
+}
+
+// A function without what tells its versions apart, which stands behind a quote.
+positional fn base(name: [u8]) -> [u8] { return Texts.nth_part(name, '\'', 0) }
+
+positional fn function_at(w: &Work, name: [u8]) -> u32? {
+  let own = w.function_names.find(base(name)) else { return none }
+  return own.number - 1
+}
+
+// Whether a piece of this kind is about one function.
+positional fn is_single(kind: Kind) -> bool {
+  return match kind { body, proof, check, steps, passes, code { true } else { false } }
+}
+
+positional fn note_function(w: &Work, one: Piece) {
+  if not is_single(one.kind) { return }
+  let name = base(one.name)
+  let own = w.function_names.intern(name, &w.p.arena.source) else { return }
+  let at = own.number - 1
+  if at == w.functions.count {
+    var home = module_at(&w, linker) else 0
+    if Texts.nth_part(name, '.', 1) != "" { home = module_at(&w, Texts.nth_part(name, '.', 0)) else home }
+    w.p.room.push(&w.functions, Function(name = name, module = home))
+  }
+  if one.kind == .body {
+    if let own_row = &w.functions.used()[at] { own_row.steps = max(own_row.steps, one.amount) }
+  }
+}
+
+// ---- The map
+
+// Cuts [all] into parts that are as large as the [items] say, and nearly square, the largest first (Bruls, Huizing and
+// van Wijk, Squarified Treemaps, 2000).
+positional fn cut(items: [Item], all: Rect, put: fn(which: u32, place: Rect)) {
+  var sum: fixed64 = 0
+  for one in items { sum += one.size }
+  if sum <= 0 { return }
+  var rest = all
+  // A part of the ground for each part of the sizes, rounded once.
+  let whole = max(sum, 1)
+  var at: u64 = 0
+  while at < length(items) bound greatest(u32) {
+    let short = max(min(rest.w, rest.h), 0.001)
+    let first = max(items[at].size * all.w * all.h / whole, 0.001)
+    // A row takes the next part as long as its worst one gets no longer by it.
+    var end = at + 1
+    var row = first
+    var worst = max(short * short / first, first / (short * short))
+    while end < length(items) bound greatest(u32) {
+      let next = max(items[end].size * all.w * all.h / whole, 0.001)
+      let more = row + next
+      let worse = max(short * short * first / (more * more), more * more / (short * short * next))
+      if worse > worst { break }
+      worst = worse
+      row = more
+      end += 1
+    }
+    let thick = row / short
+    var along: fixed64 = 0
+    for k in at..end {
+      let long = items[k].size * all.w * all.h / whole / max(thick, 0.0001)
+      if rest.w >= rest.h {
+        put(which = items[k].which, place = Rect(x = rest.x, y = rest.y + along, w = thick, h = long))
+      } else {
+        put(which = items[k].which, place = Rect(x = rest.x + along, y = rest.y, w = long, h = thick))
+      }
+      along += long
+    }
+    if rest.w >= rest.h {
+      rest.x += thick
+      rest.w -= thick
+    } else {
+      rest.y += thick
+      rest.h -= thick
+    }
+    at = end
+  }
+}
+
+positional fn inside(r: Rect, by: fixed64) -> Rect {
+  let gap = min(by, min(r.w, r.h) * 0.1)
+  return Rect(x = r.x + gap, y = r.y + gap, w = r.w - 2 * gap, h = r.h - 2 * gap)
+}
+
+// The ground that a function takes: its steps, and some more so that none vanishes.
+positional fn ground(f: Function) -> fixed64 { return fixed64(f.steps) + 25 }
+
+positional fn by_size(w: &Work, items: &Lists.List(Item)) {
+  w.p.room.sort(items = &items.used(), less = (a, b) { a.size > b.size or (a.size == b.size and a.which < b.which) })
+}
+
+positional fn lay_out(w: &Work) {
+  let modules = w.modules.used()
+  let sizes: &[fixed64] = w.p.room.zeros(w.modules.count)
+  for f in w.functions.used() { if let s = &sizes[f.module] { s = s + ground(f) } }
+  let outer = stack(Lists.List(Item))
+  for d in 0..w.districts.count {
+    var sum: fixed64 = 0
+    for m in 0..length(modules) { if modules[m].district == d { sum += (sizes[m] else 0) } }
+    w.p.room.push(&outer, Item(size = sum, which = d))
+  }
+  by_size(&w, &outer)
+  let districts = w.districts.used()
+  cut(outer.used(), Rect(w = Reels.wide, h = Reels.deep), (which, place) {
+    if let own = &districts[which] { own.place = place }
+  })
+  for d in 0..w.districts.count {
+    let inner = stack(Lists.List(Item))
+    for m in 0..length(modules) {
+      if modules[m].district == d and (sizes[m] else 0) > 0 {
+        w.p.room.push(&inner, Item(size = sizes[m], which = u32(m)))
+      }
+    }
+    by_size(&w, &inner)
+    let ground_of = inside((districts[d] else District()).place, 0.7)
+    cut(inner.used(), ground_of, (which, place) { if let own = &modules[which] { own.place = place } })
+  }
+  let functions = w.functions.used()
+  let of_each: &[Lists.List(Item)] = w.p.room.zeros(w.modules.count)
+  for f in 0..w.functions.count {
+    if let list = &of_each[functions[f].module] {
+      w.p.room.push(&list, Item(size = ground(functions[f]), which = f))
+    }
+  }
+  for m in 0..length(modules) {
+    let list = &of_each[m] else { break }
+    by_size(&w, &list)
+    let ground_of = inside(modules[m].place, 0.12)
+    cut(list.used(), ground_of, (which, place) { if let own = &functions[which] { own.place = place } })
+  }
+}
+
+// ---- What each thread does
+
+// Cuts the time of each thread into stretches in which one piece is the innermost: a body is read within the reading of
+// its module. The first thread works on the phase where it has no piece.
+positional fn unfold(w: &Work) -> bool {
+  let pieces = w.pieces.used()
+  for t in 0..Reels.threads {
+    let open = stack(Lists.List(u32))
+    var at: i64 in 0..=longest = 0
+    for k in 0..u32(length(pieces)) {
+      let one = pieces[k]
+      if one.thread != t { continue }
+      at = close_until(&w, t, &open, at, one.begun)
+      if let last = open.last() {
+        if one.ended > (pieces[last] else Piece()).ended {
+          return refuse("two pieces lie across each other: ", one.name)
+        }
+      }
+      w.p.room.push(&open, k)
+    }
+    let _ = close_until(&w, t, &open, at, w.end)
+    for s in w.stretches[t].used() {
+      let kind = u32((pieces[s.piece] else Piece()).kind)
+      w.busy[kind] = sat(w.busy[kind] + (s.ended - s.begun))
+    }
+  }
+  return true
+}
+
+// Adds what the thread [t] did from [at] until [end], of the pieces [open] that lie in each other, and leaves those that
+// are not over. Returns [end].
+positional fn close_until(
+  w: &Work,
+  t: u32 in 0..Reels.threads,
+  open: &Lists.List(u32),
+  at: i64 in 0..=longest,
+  end: i64 in 0..=longest,
+) -> i64 in 0..=longest {
+  var now = at
+  while open.last() != none bound greatest(u32) {
+    let piece = open.last() else { break }
+    let own = w.pieces.used()[piece] else Piece()
+    let until = min(own.ended, end)
+    if until > now { w.p.room.push(&w.stretches[t], Stretch(begun = now, ended = until, piece = piece)) }
+    now = max(now, until)
+    if own.ended > end { break }
+    let _ = open.pop()
+  }
+  return end
+}
+
+// The phase at [at], or nothing in front of the first one.
+positional fn phase_at(w: &Work, at: i64 in 0..=longest) -> [u8] {
+  for one in w.phases.used() { if one.begun <= at and at < one.ended { return one.name } }
+  return "other work"
+}
+
+// ---- Writing
+
+positional fn put(w: &Work, to: Reels.Section, word: u32) { w.p.room.push(&w.out[u32(to)], word) }
+
+positional fn micros(at: i64 in 0..=longest) -> u32 { return u32(at >> 16) else 0 }
+
+// Puts [text] into the texts and returns the word that stands for it.
+positional fn text(w: &Work, text: [u8]) -> u32 {
+  let short = text[0..255] else text
+  let at = w.texts.count
+  w.p.room.push_all(&w.texts, short)
+  return wrap(at << 8) | u32(length(short))
+}
+
+positional fn step(v: fixed64) -> u32 { return sat(round(max(v, 0) * Reels.steps)) }
+
+positional fn pair(x: fixed64, y: fixed64) -> u32 { return Bits.halves(low = step(x), high = step(y)) }
+
+positional fn put_place(w: &Work, to: Reels.Section, r: Rect) {
+  put(&w, to, pair(r.x, r.y))
+  put(&w, to, pair(r.w, r.h))
+}
+
+positional fn write_places(w: &Work) {
+  for d in w.districts.used() {
+    put_place(&w, .districts, d.place)
+    put(&w, .districts, text(&w, d.name))
+  }
+  for m in w.modules.used() {
+    put_place(&w, .modules, m.place)
+    put(&w, .modules, micros(m.read))
+    put(&w, .modules, text(&w, m.name))
+  }
+  for f in w.functions.used() {
+    let gap = min(0.05, min(f.place.w, f.place.h) * 0.08)
+    put_place(
+      &w,
+      .functions,
+      Rect(x = f.place.x + gap, y = f.place.y + gap, w = f.place.w - 2 * gap, h = f.place.h - 2 * gap),
+    )
+    put(&w, .functions, f.module)
+  }
+}
+
+positional fn write_events(w: &Work) {
+  let modules = w.modules.used()
+  let all = stack(Lists.List(Event))
+  for one in w.pieces.used() {
+    let stage = stage_of[one.kind]
+    if is_single(one.kind) {
+      let target = function_at(&w, one.name) else { continue }
+      let bytes = if one.kind == .code then one.amount else 0
+      w.p.room.push(&all, Event(at = micros(one.begun), what = u32(Reels.Event.begun) | (stage << 4), target = target))
+      w.p.room.push(
+        &all,
+        Event(at = micros(one.ended), what = u32(Reels.Event.done) | (stage << 4), target = target, amount = bytes),
+      )
+    } else if one.kind == .module or one.kind == .summary {
+      let target = module_at(&w, one.name) else { continue }
+      w.p.room.push(&all, Event(at = micros(one.begun), what = u32(Reels.Event.opened) | (stage << 4), target = target))
+      w.p.room.push(&all, Event(at = micros(one.ended), what = u32(Reels.Event.closed) | (stage << 4), target = target))
+    }
+  }
+  for m in 0..length(modules) {
+    let own = modules[m]
+    w.p.room.push(&all, Event(at = micros(own.read), what = u32(Reels.Event.read), target = u32(m)))
+  }
+  // Of what happens in one microsecond a piece begins before it ends.
+  w.p.room.sort(items = &all.used(), less = (a, b) { a.at < b.at or (a.at == b.at and a.what & 1 < b.what & 1) })
+  for one in all.used() {
+    put(&w, .events, one.at)
+    put(&w, .events, one.what)
+    put(&w, .events, one.target)
+    put(&w, .events, one.amount)
+  }
+}
+
+const hold_time: i64 in 0..=longest = i64(Reels.held) << 16
+
+// A thread is shown with the longest stretch of each fifth of a second, or as one that waits if it does so for most of it.
+positional fn write_holds(w: &Work) {
+  let starts = stack([u32; Reels.threads])
+  let turns = u32(w.end / hold_time + 1) else { return }
+  for n in 0..turns {
+    let from = i64(n) * hold_time
+    let to = min(from + hold_time, w.end)
+    for t in 0..Reels.threads {
+      let own = w.stretches[t].used()
+      var best = Stretch()
+      var waits: i64 = 0
+      var told: i64 = 0
+      while starts[t] < length(own) and (own[starts[t]]).ended <= from bound greatest(u32) { starts[t] += 1 }
+      for k in starts[t]..u32(length(own)) {
+        let one = own[k] else { break }
+        if one.begun >= to { break }
+        let long = min(one.ended, to) - max(one.begun, from)
+        told = sat(told + long)
+        if (w.pieces.used()[one.piece] else Piece()).kind == .wait {
+          waits = sat(waits + long)
+        } else if long > best.ended - best.begun {
+          best = Stretch(begun = 0, ended = long, piece = one.piece)
+        }
+      }
+      let rest = to - from - told
+      if waits > hold_time * 3 / 5 {
+        put_hold(&w, .waits, 0, "", 0)
+      } else if best.ended == 0 or (t == 0 and rest > best.ended) {
+        if t == 0 {
+          put_hold(&w, .phase, 0, phase_at(&w, min(from + hold_time / 2, w.end)), 0)
+        } else {
+          put_hold(&w, .nothing, 0, "", 0)
+        }
+      } else {
+        let one = w.pieces.used()[best.piece] else Piece()
+        let stage = stage_of[one.kind]
+        if is_single(one.kind) {
+          put_hold(&w, .function, stage, base(one.name), function_at(&w, one.name) else 0)
+        } else if one.kind == .file {
+          put_hold(&w, .phase, stage + 1, Texts.last_part(one.name, '/'), 0)
+        } else {
+          put_hold(&w, .module, stage, one.name, module_at(&w, one.name) else 0)
+        }
+      }
+    }
+  }
+}
+
+// A phase has its stage plus one, or 0 for none.
+positional fn put_hold(w: &Work, what: Reels.Hold, stage: u32, name: [u8], target: u32) {
+  put(&w, .holds, u32(what) | wrap(stage << 4))
+  put(&w, .holds, text(&w, name))
+  put(&w, .holds, target)
+}
+
+// The number for a kind in a strip, where 0 stands for no work.
+positional fn ink_of(kind: u32) -> u32 {
+  let own = Kind(u8(kind)) else { return 0 }
+  return if own == .phase then Reels.phase_ink else stage_of[own] + 1
+}
+
+// The strip of a thread has a column for each 620th of the build, and stacks in it what the thread did then.
+positional fn write_strips(w: &Work) {
+  let pieces = w.pieces.used()
+  for t in 0..Reels.threads {
+    let own = w.stretches[t].used()
+    var first: u64 = 0
+    for c in 0..Reels.strip_columns {
+      let from = i64(i128(w.end) * c / Reels.strip_columns)
+      let to = i64(i128(w.end) * (c + 1) / Reels.strip_columns)
+      let sums = stack([i64; kinds])
+      var told: i64 = 0
+      while first < length(own) and (own[first]).ended <= from bound greatest(u32) { first += 1 }
+      for k in first..length(own) {
+        let one = own[k]
+        if one.begun >= to { break }
+        let long = min(one.ended, to) - max(one.begun, from)
+        told = sat(told + long)
+        let sum = &sums[u32((pieces[one.piece] else Piece()).kind)]
+        sum = sat(sum + long)
+      }
+      if t == 0 { sums[u32(Kind.phase)] = sat(to - from - told) }
+      let rows = stack([u32; Reels.strip_words])
+      var high: i64 = 0
+      for k in 0..kinds {
+        if k == u32(Kind.wait) { continue }
+        let low = high
+        high = sat(high + sums[k])
+        let ink = ink_of(k)
+        let span = max(to - from, 1)
+        let bottom = u32(i128(low) * 2 * Reels.strip_rows / span + 1) / 2 else 0
+        let top = u32(i128(high) * 2 * Reels.strip_rows / span + 1) / 2 else 0
+        for r in bottom..min(top, Reels.strip_rows) {
+          rows[r / 8] = rows[r / 8] | (ink << (r % 8 * 4))
+        }
+      }
+      for r in rows { put(&w, .strips, r) }
+    }
+  }
+}
+
+// ---- The program
+
+positional fn write_cells(w: &Work, program: [u8]) -> bool {
+  if not Texts.starts_with(text = program, front = "\u{7f}ELF") { return refuse("the program is no ELF file", "") }
+  let sections = load(u64, program[0x28..][0..8] else "\0\0\0\0\0\0\0\0")
+  let count = u32(load(u16, program[0x3C..][0..2] else "\0\0"))
+  let codes = stack([u64; 3])
+  let table = stack([u64; 3])
+  var names: u64 = 0
+  for i in 0..count {
+    let at = sat(sections + i * 64)
+    let row = program[at..][0..64] else { return refuse("the program has no table of its sections", "") }
+    let kind = load(u32, row[4..8])
+    let place = stack([load(u64, row[0x10..0x18]), load(u64, row[0x18..0x20]), load(u64, row[0x20..0x28])])
+    if kind == 1 and load(u64, row[8..16]) & 4 != 0 { for k in 0..3 { codes[k] = place[k] } }
+    if kind == 2 {
+      for k in 0..3 { table[k] = place[k] }
+      let link = u64(load(u32, row[0x28..0x2C]))
+      let other = program[sections + link * 64..][0..64] else { return refuse("the program has no names", "") }
+      names = load(u64, other[0x18..0x20])
+    }
+  }
+  // Where each piece of code lies, by the name that it has in both.
+  let known = stack(Interners.Interner)
+  let places = stack(Lists.List(Placed))
+  for i in 0..table[2] / 24 bound greatest(u32) {
+    let row = program[table[1] + i * 24..][0..24] else { break }
+    if row[4] & 15 != 2 { continue }
+    let from = sat(names + load(u32, row[0..4]))
+    let rest = program[from..] else { continue }
+    let name = Texts.nth_part(rest, 0, 0)
+    let own = known.intern(name, &w.p.arena.source) else { break }
+    if own.number == places.count + 1 {
+      let at = load(u64, row[8..16]) - codes[0] + codes[1] else 0
+      w.p.room.push(&places, Placed(at = at, bytes = load(u64, row[16..24]), made = longest))
+    }
+  }
+  var found: u32 = 0
+  var same: u32 = 0
+  var pieces: u32 = 0
+  for one in w.pieces.used() {
+    if one.kind != .code { continue }
+    pieces += 1
+    let own = known.find(one.name) else { continue }
+    let place = &places.used()[own.number - 1] else { continue }
+    place.made = one.ended
+    found += 1
+    if place.bytes == one.amount { same += 1 }
+  }
+  Console.write(w.p.room.joined([
+    w.p.room.decimal(pieces),
+    " pieces of code, ",
+    w.p.room.decimal(found),
+    " with a place of their own, ",
+    w.p.room.decimal(same),
+    " of them with as many bytes there\n"
+  ]))
+  w.p.room.sort(items = &places.used(), less = (a, b) { a.at < b.at })
+  let cells = Reels.cell_columns * Reels.cell_rows
+  let all = places.used()
+  var next: u64 = 0
+  for c in 0..cells {
+    let from = length(program) * c / cells
+    let to = max(length(program) * (c + 1) / cells, from + 1)
+    let middle = (from + to) / 2
+    while next < length(all) and (all[next]).at + (all[next]).bytes <= middle bound greatest(u32) { next += 1 }
+    var made = w.end
+    if let own = all[next] { if own.at <= middle and own.made != longest { made = own.made } }
+    var light: u64 = 0
+    let part = program[from..to] else ""
+    for b in part { light += b }
+    let mean = light / (to - from)
+    let bright = min(sat(mean - 40) / 2, 63)
+    let is_code = middle >= codes[1] and middle < codes[1] + codes[2]
+    let when = min(micros(made) / Reels.cell_step, Reels.cell_times - 1)
+    put(&w, .cells, when | (u32(bright) << 24) | (if is_code then 1u32 << 30 else 0))
+  }
+  return true
+}
+
+// What flows into a piece as it begins: into a module from each that it imports, and most from the one that it waited
+// for last. Into a function that the passes work on from the one of another module that it waited for.
+positional fn write_arcs(w: &Work) {
+  let order = stack(Lists.List(Piece))
+  for one in w.pieces.used() { if one.kind == .module or one.kind == .passes { w.p.room.push(&order, one) } }
+  w.p.room.sort(items = &order.used(), less = (a, b) { a.begun < b.begun })
+  for one in order.used() {
+    if one.kind == .passes {
+      if one.after == "" { continue }
+      let to = function_named(&w, one.name) else { continue }
+      let from = function_named(&w, one.after) else { continue }
+      if to.module != from.module {
+        w.p.room.push(&w.arcs, Arc(at = one.begun, from = from.place, to = to.place, ink = Reels.behind))
+      }
+      continue
+    }
+    let own = &module_named(&w, one.name)[0] else { continue }
+    var has_after = false
+    for name in own.uses.used() {
+      let from = &module_named(&w, name)[0] else { continue }
+      if from.place.w == 0 { continue }
+      let is_last = name == one.after
+      has_after = has_after or is_last
+      let ink = if is_last then Reels.waited else Reels.imported
+      w.p.room.push(&w.arcs, Arc(at = one.begun, from = from.place, to = own.place, ink = ink))
+    }
+    if not has_after and one.after != "" {
+      let from = &module_named(&w, one.after)[0] else { continue }
+      w.p.room.push(&w.arcs, Arc(at = one.begun, from = from.place, to = own.place, ink = Reels.waited))
+    }
+  }
+}
+
+// The way of each thread over the map: an arc from the function that it was on to the next in another module, and no
+// more of them than one in [hop] for each thread.
+const hop: i64 = 40000 << 16
+positional fn follow_threads(w: &Work) {
+  let pieces = w.pieces.used()
+  for t in 0..Reels.threads {
+    var last: Function? = none
+    var free: i64 = 0
+    for s in w.stretches[t].used() {
+      let one = pieces[s.piece] else { continue }
+      let stage = stage_of[one.kind]
+      if not is_single(one.kind) or stage < stage_of[.check] { continue }
+      let own = function_named(&w, one.name) else { continue }
+      if own.place.w == 0 { continue }
+      if let from = last {
+        if from.module == own.module { continue }
+        if s.begun >= free {
+          w.p.room.push(&w.arcs, Arc(at = s.begun, from = from.place, to = own.place, ink = Reels.followed + stage))
+          free = s.begun + hop
+        }
+      }
+      last = own
+    }
+  }
+}
+
+positional fn put_arcs(w: &Work) {
+  follow_threads(&w)
+  w.p.room.sort(items = &w.arcs.used(), less = (a, b) { a.at < b.at })
+  for one in w.arcs.used() {
+    let from = one.from
+    let to = one.to
+    put(&w, .arcs, micros(one.at))
+    put(&w, .arcs, pair(from.x + from.w / 2, from.y + from.h / 2))
+    put(&w, .arcs, pair(to.x + to.w / 2, to.y + to.h / 2))
+    put(&w, .arcs, one.ink)
+  }
+}
+
+// ---- Words and numbers
+
+positional fn say(w: &Work, at: i64 in 0..=longest, parts: [[u8]]) {
+  put(&w, .captions, micros(at))
+  put(&w, .captions, text(&w, w.p.room.joined(parts)))
+}
+
+const seconds: i64 = 1000000 << 16
+
+positional fn tenths(time: i64 in 0..=longest) -> u32 { return u32((time * 10 + seconds / 2) / seconds) }
+
+// A time in seconds with one place behind the point.
+positional fn in_seconds(w: &Work, time: i64 in 0..=longest) -> [u8] {
+  return w.p.room.joined([Texts.decimal_steps(tenths(time), 1, stack([u8; Texts.longest_number])), " s"])
+}
+
+positional fn write_words(w: &Work, bytes: u64) {
+  let pieces = w.pieces.used()
+  // The longest stretch that a thread was on one piece, and the others had none.
+  var long = Stretch()
+  var by: u32 = 0
+  for t in 0..Reels.threads {
+    for s in w.stretches[t].used() {
+      if (pieces[s.piece] else Piece()).kind != .wait and s.ended - s.begun > long.ended - long.begun {
+        long = s
+        by = t
+      }
+    }
+  }
+  let decimal = w.p.room.decimal(w.files)
+  say(&w, 0, ["one thread reads the text of ", decimal, " files"])
+  for one in w.phases.used() {
+    let said: [u8] = match_phase(one.name)
+    if said != "" { say(&w, one.begun, [said]) }
+    if long.begun > one.begun and long.begun < one.ended {
+      let name = (pieces[long.piece] else Piece()).name
+      say(
+        &w,
+        long.begun,
+        [
+          "thread ",
+          w.p.room.decimal(by + 1),
+          " is on ",
+          name,
+          " for ",
+          in_seconds(&w, max(long.ended - long.begun, 0)),
+          ", the others wait"
+        ],
+      )
+      say(&w, long.ended, [said])
+    }
+  }
+  // Where the time went. The first thread is at work wherever it does not wait.
+  let all: i64 in 0..=4 * longest = w.end * Reels.threads
+  let sums = stack([i64; Reels.stages])
+  var told: i64 = 0
+  for k in 0..kinds {
+    let kind = Kind(u8(k)) else { break }
+    if kind == .wait or kind == .phase { continue }
+    if let sum = &sums[stage_of[kind]] { sum = sat(sum + w.busy[k]) }
+    told = sat(told + w.busy[k])
+  }
+  let lanes = stack([i64; Reels.threads])
+  for t in 0..Reels.threads {
+    for s in w.stretches[t].used() {
+      if (pieces[s.piece] else Piece()).kind != .wait { lanes[t] = sat(lanes[t] + (s.ended - s.begun)) }
+    }
+  }
+  let own = w.stretches[0].used()
+  let waited = sum_of(own, pieces)
+  let alone = w.end - waited - lanes[0] else 0
+  lanes[0] = sat(lanes[0] + alone)
+  for k in 0..Reels.stages { put_share(&w, clamp(sums[k], 0, longest), k + 1) }
+  put_share(&w, clamp(alone, 0, longest), Reels.phase_ink)
+  put_share(&w, clamp(all - told - alone, 0, longest), 0)
+  let link = w.link
+  let code = sum_code(pieces)
+  put(&w, .numbers, micros(w.end))
+  put(&w, .numbers, micros(link))
+  put(&w, .numbers, u32(bytes) else 0)
+  put(&w, .numbers, code)
+  for t in 0..Reels.threads { put(&w, .numbers, u32(i128(lanes[t]) * 1000 / max(w.end, 1)) else 0) }
+  for kind in stack([Kind.body, .summary, .proof, .check, .steps, .passes, .code]) {
+    put(&w, .numbers, count(for one in pieces where one.kind == kind))
+  }
+  put(&w, .numbers, 0)
+}
+
+positional fn sum_of(own: [Stretch], pieces: [Piece]) -> i64 {
+  var sum: i64 = 0
+  for s in own { if (pieces[s.piece] else Piece()).kind == .wait { sum = sat(sum + (s.ended - s.begun)) } }
+  return sum
+}
+
+positional fn sum_code(pieces: [Piece]) -> u32 {
+  var sum: u32 = 0
+  for one in pieces { if one.kind == .code { sum = sat(sum + one.amount) } }
+  return sum
+}
+
+positional fn put_share(w: &Work, time: i64 in 0..=longest, ink: u32) {
+  put(&w, .shares, tenths(time))
+  put(&w, .shares, ink)
+  put(&w, .shares, 0)
+}
+
+// What is said of a phase of `puckc`, or nothing where what was said still holds.
+positional fn match_phase(name: [u8]) -> [u8] {
+  if name == "read" { return "modules are read, each after its imports" }
+  if name == "check" { return "functions are checked for lifetimes and secrets" }
+  if name == "steps" { return "the steps of each function are made" }
+  if name == "verify" { return "one thread verifies all steps" }
+  if name == "passes" { return "the steps are optimized" }
+  if name == "verify the passes" { return "one thread verifies them again" }
+  if name == "structs and jumps" { return "one thread works on structs and jumps" }
+  if name == "link" { return "machine code: blocks rise with their bytes" }
+  return ""
+}
+
+positional fn write_reel(w: &Work, path: [u8]) -> bool {
+  let out = stack(Lists.List(u8))
+  w.p.room.push_bytes(&out, Reels.magic)
+  w.p.room.fill_to(&w.texts, 4, 0)
+  var at = Reels.heads
+  for k in 0..Reels.sections {
+    let section = Reels.Section(k) else { break }
+    let each = Reels.row_words[section]
+    let count = if section == .texts then w.texts.count / 4 else w.out[k].count
+    w.p.room.push_bytes(&out, at)
+    w.p.room.push_bytes(&out, count / each)
+    at = sat(at + count)
+  }
+  for k in 0..Reels.sections { for word in w.out[k].used() { w.p.room.push_bytes(&out, word) } }
+  if w.functions.count > Reels.most_functions or w.modules.count > Reels.most_modules {
+    return refuse("the world shows no build with so many functions or modules", ": raise the limits in Reels")
+  }
+  w.p.room.push_all(&out, w.texts.used())
+  if w.p.room.short { return false }
+  if not FileSystem.write(path, out.used(), .visible, FileSystem.How(), &w.why) {
+    return refuse("cannot write ", w.p.room.joined([path, ": ", w.p.reason(&w.why)]))
+  }
+  Console.write(w.p.room.joined([
+    "a build of ",
+    in_seconds(&w, w.end),
+    " with ",
+    w.p.room.decimal(w.pieces.count),
+    " pieces, ",
+    w.p.room.decimal(w.functions.count),
+    " functions in ",
+    w.p.room.decimal(w.modules.count - 1 else 0),
+    " modules, ",
+    w.p.room.decimal(w.out[u32(Reels.Section.arcs)].count / 4),
+    " arcs: ",
+    w.p.room.decimal(out.count),
+    " bytes\n"
+  ]))
+  return true
+}

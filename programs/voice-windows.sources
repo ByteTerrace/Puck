@@ -1,0 +1,12 @@
+@providers/Windows
+src/voice/app
+src/voice/engine
+src/voice/ways/win
+src/os/soundlinks.puck
+src/os/soundways.puck
+src/os/win/winsounds.puck
+src/net/native
+src/host/gates.puck
+src/host/faults.puck
+src/host/win
+src/std

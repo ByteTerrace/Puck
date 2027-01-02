@@ -15,10 +15,12 @@ import Focus
 import Gamepads
 import GamepadModels
 import GamepadReports
+import Integers
 import ReplayFiles
 import SplitMix64
 import Texts
 import Utf8
+import Views
 
 /// A gamepad that is played.
 export struct Played {
@@ -63,7 +65,7 @@ export positional fn begin(r: &Replay, text: [u8]) -> bool {
 export positional fn end_of(tick: u64, rate: u32) -> u64 {
   let own = max(rate, 1)
   let count = min(tick, ReplayFiles.tick_most)
-  return count / own * Controls.second + count % own * Controls.second / own
+  return Integers.scale(x = count, by = Controls.second, over = own)
 }
 
 /// Takes into [state] through the private [ring] all that happens up to the end of [tick], which is one more than the
@@ -277,7 +279,7 @@ positional fn has(p: &Played, button: Gamepads.Buttons) -> bool { return p.now.b
 
 /// Writes the report of a gamepad that does what [Played.now] says, and returns its length.
 export fn compose(p: &Played, out: &[u8; GamepadReports.report_most]) -> u32 in 0..=GamepadReports.report_most {
-  for i in 0..GamepadReports.report_most { out[i] = 0 }
+  Views.clear(of = out)
   return match p.device.family {
     dualsense { compose_dualsense(&p, &out) }
     switch_pro { compose_switch(&p, &out) }
@@ -291,9 +293,9 @@ export fn compose(p: &Played, out: &[u8; GamepadReports.report_most]) -> u32 in 
 // A stick in 8 bits rests here.
 const byte_middle = 128
 positional fn byte_of(axis: i16) -> u8 {
-  let far = if axis < 0 then (i32(axis) * byte_middle - Controls.full / 2) / Controls.full
-      else (i32(axis) * (byte_middle - 1) + Controls.full / 2) / Controls.full
-  return u8(clamp(far + byte_middle, 0, greatest(u8)))
+  let scaled = i32(axis) * (if axis < 0 then byte_middle else byte_middle - 1)
+  let far = Integers.nearest_divide(a = scaled, b = Controls.full)
+  return u8(clamp(i64(far) + byte_middle, 0, greatest(u8)))
 }
 // Up to here a trigger rests, in 8 bits, and in 16 for those that have so many. There the pull of the Steam Controller of
 // 2015 ends, and that of the later ones. From [fully] on it is a button too.
@@ -773,9 +775,9 @@ property(k: u32 in 0..5) {
   is_apart or t.state.entries[0].device == 1
 }
 fn last_turning(slot: &Devices.Slot) -> i32 {
-  var sum: i32 = 0
-  for i in 0..slot.count { if slot.changes[i].control == Controls.turning { sum = slot.changes[i].value } }
-  return sum
+  let turning = slot.changes[0..slot.count]
+  let at = Views.last_position(items = turning, matches = (it) { it.control == Controls.turning }) else { return 0 }
+  return turning[at].value
 }
 
 // What two players do, and what comes of it in each tick. The same text gives the same stream, whoever asks how often.

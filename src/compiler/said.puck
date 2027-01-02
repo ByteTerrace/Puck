@@ -64,6 +64,16 @@ export positional struct Run {
   length: u32 = 0
 }
 
+/// The words of [run] in [words]. A run that says more than there is gives what is there from its start on.
+export positional fn text_of(words: [u8], run: Run) -> [u8] {
+  let from = words[run.start..] else ""
+  return from[0..run.length] else from
+}
+
+example {
+  text_of("abcd", Run(1, 2)) == "bc" and text_of("abcd", Run(1, 9)) == "bcd" and text_of("abcd", Run(5, 1)) == ""
+}
+
 /// A mistake in the bytes `start..end` of the source, its words, and which edits mend it.
 export struct Mistake {
   start: u32
@@ -274,6 +284,15 @@ export positional fn adds_note(b: &Book, nth: u64, say: [u8]) {
   one.note = (start, wrap(b.words.count - start))
 }
 
+/// Adds [say] to the note of each mistake of [b] from the one numbered [from] on that is no remark.
+export positional fn adds_notes(b: &Book, from: u32, say: [u8]) {
+  let mistakes = b.mistakes.used()
+  for nth in u64(from)..length(mistakes) {
+    let one = mistakes[nth] else { break }
+    if not remarks(one) { b.adds_note(nth, say) }
+  }
+}
+
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
@@ -293,8 +312,29 @@ example {
   first.note == (8, 4) and second.note == (12, 1)
 }
 
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let book = stack(Book)
+  book.source = "x y"
+  let fits = book.supply.run(from = &arena.source, work = () {
+    book.tell(.R001, 0, 1, "One", "", "")
+    book.tell(.R001, 2, 3, "Two", "", "")
+    book.tell(.R001, 1, 2, "Three", "", "")
+    book.soften()
+    book.adds_notes(1, "f")
+    // There is no mistake from this number on.
+    book.adds_notes(9, "g")
+  })
+  fits
+  let first = book.mistakes.get(0) else { return }
+  let second = book.mistakes.get(1) else { return }
+  let third = book.mistakes.get(2) else { return }
+  first.note.length == 0 and second.note.length == 1 and third.note.length == 0
+}
+
 /// Whether [code] is only a remark: a module with it is right, and its program is made.
-export positional fn is_remark(code: Code) -> bool {
+positional fn is_remark(code: Code) -> bool {
   return code == .E018 or code == .T043 or code == .T052 or code == .T053 or code == .X005
 }
 
@@ -534,7 +574,7 @@ const rules: [[u8]; Code] = [
   D002 = "Link to a declaration with `[name]` or `[Module.name]` and put code samples in backticks.",
   D003 = "In a `///` comment, link each code name or put it in backticks.",
   E001 = "Keep floats out of simulation, `property` and `example`, and use shader built-ins only in passes.",
-  E002 = "Simulation code cannot access raw memory or call host or foreign functions.",
+  E002 = "Simulation code cannot call a function with a node effect.",
   E003 = "Shaders support a limited set of operations and small tables and cannot run node code.",
   E004 = "Each cycle of calls needs a limit, and a formula has to get smaller on every call of the cycle.",
   E005 = "Shaders read state through snapshots, and only `begin`, `tick` and scripts can draw random numbers.",
@@ -544,7 +584,7 @@ const rules: [[u8]; Code] = [
   E009 = "Fixed conventions and `host.sym` require an entry point, native library or platform implementation.",
   E010 = "Each function must stay within the effects its interface allows, so `pure` functions cannot run node code.",
   E011 = "A view cannot outlive the stack buffer it refers to.",
-  E012 = "Only `raw` modules can use raw memory, addresses and foreign calls.",
+  E012 = "An operation that can break memory safety needs an `unsafe` scope. Check the contract locally or declare an `unsafe fn` whose caller must keep it.",
   E013 = "Only a `fragment` stage can use `discard` to skip a pixel.",
   E014 = "A write to an optional value or enum can invalidate a reference to its payload.",
   E015 = "Only scripts can `wait` across ticks.",
@@ -565,7 +605,10 @@ const rules: [[u8]; Code] = [
   L001 = "This character can appear only in a string or comment.",
   L002 = "Use a full type suffix on a number, as in `0.5fixed64`, and no suffix on a character literal.",
   L003 = "Close each string or character literal with its matching delimiter.",
-  L004 = "A string escape is one of `\\n`, `\\r`, `\\t`, `\\0`, `\\\"`, `\\\\` or a Unicode scalar such as `\\u{1F41F}`.",
+  L004 = """
+  escape: A string escape is one of `\n`, `\r`, `\t`, `\0`, `\"`, `\\`, a byte such as `\x81` or a Unicode scalar such as `\u{1F41F}`.
+  byte: A byte escape in a string has exactly two hexadecimal digits after `\x`.
+  """,
   L005 = "Use escapes for direction marks so the displayed text follows the source order.",
   L006 = "Indent each line of a multiline string at least as far as its closing delimiter.",
   L007 = "Source files must contain valid UTF-8, which excludes lone UTF-16 surrogates.",
@@ -590,7 +633,10 @@ const rules: [[u8]; Code] = [
   N006 = "A type, constant or enum value cannot depend on itself, even indirectly.",
   N007 = "Use `old.field` only in `migrate` to read the previous value of a state field.",
   N008 = "A call needs a function, block or type that supports construction or conversion.",
-  N009 = "Pass state and inputs to functions as arguments.",
+  N009 = """
+  state: Pass state and inputs to functions as arguments.
+  snapshot: A function shared by stages takes a block that reads the snapshot in each stage.
+  """,
   N010 = """
   member: A type, module or `host` has no member, variant or function by that name.
   function: `x.f(...)` calls a function of the module that declares the type of `x`, and its first parameter takes `x`.
@@ -598,7 +644,7 @@ const rules: [[u8]; Code] = [
   N011 = "Use `var` for reassignment and a reference or writable view for changes to shared data.",
   N012 = "A graphics pass needs one `vertex`, one `fragment` and one `draw`.",
   N013 = "A module cannot depend on itself, even through other modules.",
-  N014 = "Export exactly the functions in the interface, in declaration order.",
+  N014 = "Export every function declared by the interface.",
   N015 = "Include the declaration of each interface the module implements.",
   R001 = """
   sum: An integer or `unit64` result cannot be proved to fit its type.
@@ -623,10 +669,16 @@ const rules: [[u8]; Code] = [
   R019 = "Use a distinct index for each draw from the same source because an index always repeats the same draw.",
   R020 = "Arguments must satisfy the function's `where` conditions and each return must satisfy those on `result`.",
   R021 = "A struct must satisfy its `where` conditions at construction and after each member assignment.",
-  S001 = "This part of the statement needs a different token.",
+  S001 = """
+  token: This part of the statement needs a different token.
+  comparison: Put the value and its fallback in parentheses before comparing the result.
+  """,
   S002 = "This token cannot appear here.",
   S003 = "A keyword cannot name a declaration.",
-  S004 = "A declaration or statement must appear in a part of the module that allows it.",
+  S004 = """
+  item: A declaration or statement must appear in a part of the module that allows it.
+  type: Write the type out or give a struct one member of that type.
+  """,
   S005 = "Use `bound` on `while` except in scripts that wait every iteration or node loops marked `unbounded`.",
   S006 = "Types, expressions and statements nest at most 200 levels deep.",
   S007 = "Use `and`, `or` and `not` for logical operations.",
@@ -653,6 +705,7 @@ const rules: [[u8]; Code] = [
   table: Read a table element by index.
   result: Return one element or fill a caller's buffer.
   copy: Read array elements in place.
+  view: `stack(x)` copies an array whose length is known. For a view of any length, make the room and copy into it.
   zeroed: An optional can fill an open type. For `zeroed`, every layer must represent `none` with zero bytes.
   equality: A struct declared with `without ==` rules out equality and hashing of any value containing it.
   """,
@@ -683,7 +736,7 @@ const rules: [[u8]; Code] = [
   extra: A function says `extra` behind a result that its callers may leave. A `T?` is none of these, since a `none` that nobody asks for would hide what failed.
   """,
   T024 = "Atomics use 32- or 64-bit unsigned storage, with 8 and 16 bits also allowed for acquire and release.",
-  T025 = "Match the parameter names, parameter types and result type in the interface.",
+  T025 = "Accept all inputs the interface allows and guarantee its results and lifetime clauses.",
   T026 = "A reference must never outlive the storage it refers to.",
   T027 = "The integer type of an enum or flag set must hold every declared number.",
   T028 = "Give each variant or flag a distinct number and declare the integer type for a numbered enum.",
@@ -693,7 +746,10 @@ const rules: [[u8]; Code] = [
   arm: An arm of a `match` names variants of its enum, or constant whole numbers and ranges of them.
   """,
   T031 = "`load`, `store` and data need unrestricted integers, vectors of them or flag sets, and memory at an address a type that begins as zeros.",
-  T032 = "Handle `none` before using an optional value and use `else` only after an operation that can fail.",
+  T032 = """
+  optional: Handle `none` before using an optional value and use `else` only after an operation that can fail.
+  binding: An optional type keeps `none`. Drop it to test for presence, or drop the test to keep the optional.
+  """,
   T033 = """
   names: Name each unnamed argument.
   order: Pass named arguments in declaration order.
@@ -712,7 +768,6 @@ const rules: [[u8]; Code] = [
   enum: A type or number that an enum leaves open must occur in a payload.
   family: A `where` clause names a known group of types or number of lanes for each type parameter.
   number: A type is written with all that it takes, in the order of its `where`: a type for `T in ...`, and a constant or a number left open for `N in 1..=64`.
-  raw: A function that leaves a type or a number open has its code made by each caller, so one of a `raw` module is for `raw` modules. One with a version for each type of a list is exported by no `raw` module.
   """,
   T041 = "A single choice of type and lane count must work for all arguments and the result.",
   T042 = "Use either `next_random` or `random_at` per source and only `random_at` for a timeless source.",
@@ -744,7 +799,7 @@ const rules: [[u8]; Code] = [
   W009 = "Choose a node platform with `os windows`, `os linux`, `os web` or `os uefi`.",
   W010 = "A node's `entry` instance must export `run`.",
   W011 = "A node's world and retiring plan limits must each be in `1..=65536`.",
-  W012 = "Create an instance of exactly one implementation of each interface the world calls.",
+  W012 = "Bind each required interface once to a module that implements it or to a named image of that module.",
   SEC01 = "Secrets cannot control branches, loop counts or early exits.",
   SEC02 = "Addresses, indices and slice bounds must be public because memory access can reveal a secret.",
   SEC03 = "Operations on secrets must take the same time for every secret value.",
@@ -757,7 +812,7 @@ const rules: [[u8]; Code] = [
   SEC07 = "A type parameter used for decisions through `==`, `rank` or `hash` cannot take a secret type.",
   SEC08 = "`erase` needs writable storage and `reveal` takes `bool`, integers up to 64 bits or views of them.",
   SEC09 = "A function that handles a secret cannot call a function by address.",
-  W013 = "A world runs no code of a `raw` module, and a node entry only that of the ones it lists in `takes`. A constant can call such code, since only its value stays.",
+  W013 = "A world cannot reach a function of effect `node`. A node entry lists every other module whose `node` functions it reaches in `takes`. Calls used only to make a constant leave no code in the image.",
   W014 = "Bind an owner input to an earlier instance of the named module.",
   W015 = "A port that uses `new` starts a world for one question and limits access to that port and its children.",
   W016 = "Exports of a keyed world take the same key type, and other worlds reach it through questions.",
@@ -819,11 +874,11 @@ property(code: Code) {
   let digits = count(for c in name where Texts.is_digit(c = c))
   digits == (if length(name) == 5 then 2 else 3) and length(name) == digits + (if digits == 2 then 3 else 1)
   let r = stack(Texts.Cursor(rest = rule_of(code)))
-  if Texts.find(text = r.rest, part = "\n") == none { return is_sentence(r.rest) }
+  if not Texts.contains(text = r.rest, part = "\n") { return is_sentence(r.rest) }
   while r.rest != "" bound 64 {
     let own = stack(Texts.Cursor(rest = r.read_part('\n')))
     let case = own.read_until(':') else { return false }
-    if case == "" or not all(for c in case { c >= 'a' and c <= 'z' }) { return false }
+    if case == "" or not all(for c in case { Texts.is_small(c = c) }) { return false }
     if not is_sentence(own.rest[1..] else "") { return false }
   }
   true

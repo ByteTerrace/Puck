@@ -35,7 +35,7 @@ export fn type(text: &Text, scalar: u32 in 0..Utf8.scalar_end) -> bool {
   let one = Utf8.encode(scalar = scalar)
   let from = u32(text.typed_count)
   if from + one.length > typed_most { return false }
-  for i in 0..one.length { text.typed_bytes[from + i] = u8((one.bytes >> (i * 8)) & 0xFF) else { return false } }
+  for i in 0..one.length { text.typed_bytes[from + i] = Utf8.byte(one, i) else { return false } }
   text.typed_count = from + one.length else { return false }
   return true
 }

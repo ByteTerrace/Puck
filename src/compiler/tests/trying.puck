@@ -16,6 +16,7 @@
 ///
 /// The cost is that of drawing each input once, and of the words of its frame.
 module Trying
+import Bits
 import Core
 import Corners
 import Domains
@@ -23,6 +24,7 @@ import Edges
 import Enrolling
 import Exhausting
 import Framing
+import Observing
 import Reaching
 import Reseeding
 import Arenas
@@ -78,7 +80,7 @@ export const no_input: u32 = greatest(u32)
 /// [Kept.what] of a block that failed for no input: too few were made,
 export const too_few: u32 = 1
 /// or too few met a condition of an `identity`.
-export const rarely_met: u32 = 2
+const rarely_met: u32 = 2
 
 /// A block of a program. The one at `N` of [blocks] has the function `'asks.N`.
 export struct Block { version: Workers.Version = Workers.Version() test: Modules.Test = Modules.Test() }
@@ -159,10 +161,11 @@ export positional fn put(
 ) -> bool {
   let all = stack(Lists.List(Block))
   blocks(&room, &p, &v, &all)
+  if all.count != 0 { put_reporter(&room, &text) }
   for k in 0..all.count {
     let one = all.get(k) else { break }
     let name: [u8] = room.joined(["'asks.", room.decimal(k)])
-    say(&room, &text, ["\ncell @", name, "'kept\n"])
+    room.push_parts(&text, ["\ncell @", name, "'kept\n"])
     if one.test.sort == .example {
       if not put_example(&room, &p, &v, &text, one, name) { return false }
     } else {
@@ -248,6 +251,20 @@ export positional fn told_narrowed(
 ) {
   spell(&room, &p, one, &n.now, &to)
   room.push_all(&to, unfinished_shrinking(&room, n.tries))
+}
+
+/// Puts behind [to] what the comparison of the block [one] saw that did not hold, as its [report] has it, or nothing
+/// ([Observing]).
+export positional fn observed(
+  room: &Supplies.Supply,
+  p: &Sourcing.Program,
+  one: Block,
+  report: [u8],
+  to: &Lists.List(u8),
+) {
+  let t = &Sourcing.table(&p)[0] else { return }
+  let m = &(p.shown.get(one.version.home) else Modules.Shown(name = 0)).module[0] else { return }
+  Observing.put(&room, &t, &m, one.version.function, report, &to)
 }
 
 // What stands behind an input that was made smaller by [tries] trials, where these were all that are tried.
@@ -423,9 +440,7 @@ export positional fn plan(
 
 // How many of the registers of the inputs [i] are addresses.
 positional fn points_of(i: &Domains.Inputs) -> u32 {
-  var all: u32 = 0
-  for leaf in i.leaves.used() { if leaf.points { all = (all + 1) } }
-  return all
+  return count(for leaf in i.leaves.used() where leaf.points)
 }
 
 // The `example`, `property` or `identity` that the function [function] of [m] is, if it is one.
@@ -440,11 +455,6 @@ positional fn test_of(m: &Modules.Module, function: u32) -> Modules.Test? {
 positional fn refuse(p: &Sourcing.Program, room: &Supplies.Supply, parts: [[u8]]) -> bool {
   Sourcing.complain(&p, "puckc", room.joined(parts))
   return false
-}
-
-// Puts [parts] behind [to], one after the other.
-positional fn say(room: &Supplies.Supply, to: &Lists.List(u8), parts: [[u8]]) {
-  for part in parts { room.push_all(&to, part) }
 }
 
 // How many numbers of the code the inputs are made from at most. Later ones are left to chance.
@@ -475,15 +485,16 @@ positional fn numbers_of(room: &Supplies.Supply, v: &Versions.Versions, symbol: 
         room.push(&open, row)
       }
       if step.op != .constant { continue }
-      let type = (body.values[step.results.at] else Pir.Value()).type
+      let type = body.type_of(step.results.at)
       if not type.kind.is_integer() and not type.kind.is_fixed() { continue }
       let bits = u32(8 * type.kind.bytes())
       for n in (step.extra.view(body.numbers) else []) {
         var number: u256 = n
         // The sign goes on in the higher bits.
         let is_low = not type.kind.is_integer() or type.kind.is_signed()
-        if is_low and bits > 0 and (number >> min(bits - min(bits, 1), 255)) & 1 != 0 {
-          number = number | (~0u256 << min(bits, 255))
+        if is_low and bits > 0 {
+          let extended = Bits.signed(number, bits)
+          if extended < 0 { number = wrap(u256(extended)) }
         }
         if made.count < most_numbers and not any(for one in made.used() { one == number }) { room.push(&made, number) }
       }
@@ -612,12 +623,12 @@ positional fn put_example(
   name: [u8],
 ) -> bool {
   let callee = callee_of(&v, one) else { return refuse(&p, &room, ["puckc `example` bug. Report a minimal case"]) }
-  say(&room, &text, ["\nfn @", name, " (%start: ptr) -> (u32) effect node {\n"])
-  say(&room, &text, ["  %frame = stack ", room.decimal(Domains.report_bytes), "\n"])
+  room.push_parts(&text, ["\nfn @", name, " (%start: ptr) -> (u32) effect node {\n"])
+  room.push_parts(&text, ["  %frame = stack ", room.decimal(Domains.report_bytes), "\n"])
   put_cells(&room, &v, &text)
-  say(&room, &text, ["  %what = call @", callee.name, "("])
-  for k in 0..callee.takes { say(&room, &text, [if k == 0 then "%frame" else ", %frame"]) }
-  say(&room, &text, [") -> (u32)\n  %none = const u32 0\n  %number = const u32 4294967295\n"])
+  room.push_parts(&text, ["  %what = call @", callee.name, "("])
+  for k in 0..callee.takes { room.push_parts(&text, [if k == 0 then "%frame" else ", %frame"]) }
+  room.push_parts(&text, [") -> (u32)\n  %none = const u32 0\n  %number = const u32 4294967295\n"])
   put_keeping(&room, &text, name, [])
   return true
 }
@@ -678,10 +689,10 @@ positional fn put_property(
   }
   if made == 0 {
     // Nothing to try is not the same as holding.
-    say(&room, &text, ["\nfn @", name, " (%start: ptr) -> (u32) effect node {\n"])
-    say(&room, &text, ["  %frame = stack ", room.decimal(Domains.report_bytes), "\n"])
-    say(&room, &text, ["  %none = const u32 0\n  %number = const u32 4294967295\n"])
-    say(&room, &text, ["  %what = const u32 ", room.decimal(too_few), "\n"])
+    room.push_parts(&text, ["\nfn @", name, " (%start: ptr) -> (u32) effect node {\n"])
+    room.push_parts(&text, ["  %frame = stack ", room.decimal(Domains.report_bytes), "\n"])
+    room.push_parts(&text, ["  %none = const u32 0\n  %number = const u32 4294967295\n"])
+    room.push_parts(&text, ["  %what = const u32 ", room.decimal(too_few), "\n"])
     put_scarce(&room, &text, made, turns)
     put_keeping(&room, &text, name, ["%met", "%of", "%takes", "%line"])
     return true
@@ -696,42 +707,42 @@ positional fn put_property(
   }
   let every = every_of(&i, drawing)
   let drawn_name: [u8] = if every == 0 then name else room.joined([name, "'drawn"])
-  say(&room, &text, ["\nfn @", drawn_name, " (%start: ptr) -> (u32) effect node {\n"])
-  say(&room, &text, ["  %frame = stack ", room.decimal(Reaching.slot_at(i.bytes, points_of(&i))), "\n"])
-  say(&room, &text, ["  %zero = const u64 0\n  %one = const u64 1\n  %none = const u32 0\n"])
-  say(&room, &text, ["  %head = const u64 ", room.decimal(i.bytes), "\n"])
-  say(&room, &text, ["  %count = const u64 ", room.decimal(made), "\n"])
+  room.push_parts(&text, ["\nfn @", drawn_name, " (%start: ptr) -> (u32) effect node {\n"])
+  room.push_parts(&text, ["  %frame = stack ", room.decimal(Reaching.slot_at(i.bytes, points_of(&i))), "\n"])
+  room.push_parts(&text, ["  %zero = const u64 0\n  %one = const u64 1\n  %none = const u32 0\n"])
+  room.push_parts(&text, ["  %head = const u64 ", room.decimal(i.bytes), "\n"])
+  room.push_parts(&text, ["  %count = const u64 ", room.decimal(made), "\n"])
   if words > 0 {
-    say(&room, &text, ["  %two.words = const u64 2\n"])
-    say(&room, &text, ["  %table = address @", name, "'frames\n"])
-    say(&room, &text, ["  %data = offset %frame + ", room.decimal(Domains.data_at), "\n"])
+    room.push_parts(&text, ["  %two.words = const u64 2\n"])
+    room.push_parts(&text, ["  %table = address @", name, "'frames\n"])
+    room.push_parts(&text, ["  %data = offset %frame + ", room.decimal(Domains.data_at), "\n"])
   }
   if is_identity {
     // Two in a byte says that no condition wrote it.
-    say(&room, &text, ["  %twos = const u64 144680345676153346\n  %yes = const u8 1\n  %two = const u8 2\n"])
-    say(&room, &text, ["  %add = const u32 1\n  %counts = stack 64\n  %seen = stack 64\n"])
+    room.push_parts(&text, ["  %twos = const u64 144680345676153346\n  %yes = const u8 1\n  %two = const u8 2\n"])
+    room.push_parts(&text, ["  %add = const u32 1\n  %counts = stack 64\n  %seen = stack 64\n"])
   }
-  say(&room, &text, ["  %own = address @", name, "'kept\n"])
-  say(&room, &text, ["  store %count, %own + ", room.decimal(turn_at + 8), "\n"])
-  say(&room, &text, ["  %turns, %bad, %end = loop bound ", room.decimal(made)])
-  say(&room, &text, [" carry(%k: u64 = %zero, %was: u32 = %none, %at: u64 = %zero) -> (u64, u32, u64) {\n"])
-  say(&room, &text, ["    store %k, %own + ", room.decimal(turn_at), "\n    erase %frame, %head\n"])
+  room.push_parts(&text, ["  %own = address @", name, "'kept\n"])
+  room.push_parts(&text, ["  store %count, %own + ", room.decimal(turn_at + 8), "\n"])
+  room.push_parts(&text, ["  %turns, %bad, %end = loop bound ", room.decimal(made)])
+  room.push_parts(&text, [" carry(%k: u64 = %zero, %was: u32 = %none, %at: u64 = %zero) -> (u64, u32, u64) {\n"])
+  room.push_parts(&text, ["    store %k, %own + ", room.decimal(turn_at), "\n    erase %frame, %head\n"])
   if words > 0 {
     put_copy(&room, &text, words)
   } else {
-    say(&room, &text, ["    %after = add %at, %zero\n"])
+    room.push_parts(&text, ["    %after = add %at, %zero\n"])
   }
-  if is_identity { say(&room, &text, ["    store %twos, %frame + 8\n    store %twos, %frame + 16\n"]) }
+  if is_identity { room.push_parts(&text, ["    store %twos, %frame + 8\n    store %twos, %frame + 16\n"]) }
   put_slots(&room, &text, &i)
-  say(&room, &text, ["    %got = call @", name, "'one(%frame) -> (u32)\n"])
+  room.push_parts(&text, ["    %got = call @", name, "'one(%frame) -> (u32)\n"])
   if is_identity { put_counting(&room, &text) }
-  say(&room, &text, ["    %k2 = add %k, %one\n    %in = lt %k2, %count\n    %good = eq %got, %none\n"])
-  say(&room, &text, ["    %more = and %good, %in\n    next %k2, %got, %after while %more\n  }\n"])
+  room.push_parts(&text, ["    %k2 = add %k, %one\n    %in = lt %k2, %count\n    %good = eq %got, %none\n"])
+  room.push_parts(&text, ["    %more = and %good, %in\n    next %k2, %got, %after while %more\n  }\n"])
   // Behind the loop: the input that failed, or that too few inputs were made or met a condition.
-  say(&room, &text, ["  %failed = ne %bad, %none\n  %last = sub %turns, %one\n  %ran = wrap u32, %last\n"])
-  say(&room, &text, ["  %nothing = const u32 4294967295\n  %number = select %failed, %ran, %nothing\n"])
+  room.push_parts(&text, ["  %failed = ne %bad, %none\n  %last = sub %turns, %one\n  %ran = wrap u32, %last\n"])
+  room.push_parts(&text, ["  %nothing = const u32 4294967295\n  %number = select %failed, %ran, %nothing\n"])
   let is_scarce = not drawing.is_all and made < u64(enough)
-  say(&room, &text, ["  %scarce = const u32 ", if is_scarce then room.decimal(too_few) else "0", "\n"])
+  room.push_parts(&text, ["  %scarce = const u32 ", if is_scarce then room.decimal(too_few) else "0", "\n"])
   put_scarce(&room, &text, made, turns)
   var other: [u8] = "%scarce"
   var met: [u8] = "%met"
@@ -743,29 +754,29 @@ positional fn put_property(
     let need: u64 = if drawing.is_all then 1 else u64(enough)
     let lines: &[u32] = room.zeros(most_conditions)
     condition_lines(&m, one.version.function, lines)
-    say(&room, &text, ["  %made = const u32 ", room.decimal(made), "\n"])
-    say(&room, &text, ["  %need = const u32 ", room.decimal(need), "\n"])
-    say(&room, &text, ["  %short = const u32 ", room.decimal(rarely_met), "\n"])
+    room.push_parts(&text, ["  %made = const u32 ", room.decimal(made), "\n"])
+    room.push_parts(&text, ["  %need = const u32 ", room.decimal(need), "\n"])
+    room.push_parts(&text, ["  %short = const u32 ", room.decimal(rarely_met), "\n"])
     for k in 0..most_conditions {
       if (left >> k) & 1 != 0 { continue }
       let n: [u8] = room.decimal(k)
       let at: [u8] = room.decimal(4 * k)
-      say(&room, &text, ["  %c.", n, " = load u32, %counts + ", at, "\n"])
-      say(&room, &text, ["  %s.", n, " = load u32, %seen + ", at, "\n"])
-      say(&room, &text, ["  %low.", n, " = lt %c.", n, ", %need\n"])
-      say(&room, &text, ["  %there.", n, " = ne %s.", n, ", %none\n"])
-      say(&room, &text, ["  %lack.", n, " = and %low.", n, ", %there.", n, "\n"])
+      room.push_parts(&text, ["  %c.", n, " = load u32, %counts + ", at, "\n"])
+      room.push_parts(&text, ["  %s.", n, " = load u32, %seen + ", at, "\n"])
+      room.push_parts(&text, ["  %low.", n, " = lt %c.", n, ", %need\n"])
+      room.push_parts(&text, ["  %there.", n, " = ne %s.", n, ", %none\n"])
+      room.push_parts(&text, ["  %lack.", n, " = and %low.", n, ", %there.", n, "\n"])
       let next: [u8] = room.joined(["%so.", n])
-      say(&room, &text, ["  ", next, " = select %lack.", n, ", %short, ", other, "\n"])
+      room.push_parts(&text, ["  ", next, " = select %lack.", n, ", %short, ", other, "\n"])
       other = next
-      say(&room, &text, ["  %at.", n, " = const u32 ", room.decimal(lines[k] else 0), "\n"])
+      room.push_parts(&text, ["  %at.", n, " = const u32 ", room.decimal(lines[k] else 0), "\n"])
       met = put_picked(&room, &text, "%met.", n, "%c.", n, met)
       of = put_picked(&room, &text, "%of.", n, "%made", "", of)
       needed = put_picked(&room, &text, "%takes.", n, "%need", "", needed)
       line = put_picked(&room, &text, "%line.", n, "%at.", n, line)
     }
   }
-  say(&room, &text, ["  %what = select %failed, %bad, ", other, "\n"])
+  room.push_parts(&text, ["  %what = select %failed, %bad, ", other, "\n"])
   put_keeping(&room, &text, name, [met, of, needed, line])
   if every != 0 {
     put_every(&room, &text, &i, name, every)
@@ -778,77 +789,77 @@ positional fn put_property(
 // one the fastest, as [Exhausting.nth] has them. It stops at the first that does not hold and keeps its place.
 positional fn put_every(room: &Supplies.Supply, text: &Lists.List(u8), i: &Domains.Inputs, name: [u8], every: u64) {
   let count = i.items.count
-  say(&room, &text, ["\nfn @", name, "'every (%start: ptr) -> (u32) effect node {\n"])
-  say(&room, &text, ["  %frame = stack ", room.decimal(i.bytes), "\n"])
-  say(&room, &text, ["  %zero = const u64 0\n  %one = const u64 1\n  %none = const u32 0\n"])
-  say(&room, &text, ["  %head = const u64 ", room.decimal(i.bytes), "\n"])
-  say(&room, &text, ["  %count = const u64 ", room.decimal(every), "\n"])
+  room.push_parts(&text, ["\nfn @", name, "'every (%start: ptr) -> (u32) effect node {\n"])
+  room.push_parts(&text, ["  %frame = stack ", room.decimal(i.bytes), "\n"])
+  room.push_parts(&text, ["  %zero = const u64 0\n  %one = const u64 1\n  %none = const u32 0\n"])
+  room.push_parts(&text, ["  %head = const u64 ", room.decimal(i.bytes), "\n"])
+  room.push_parts(&text, ["  %count = const u64 ", room.decimal(every), "\n"])
   for k in 0..count {
     let one = i.items.get(k) else { break }
     let n: [u8] = room.decimal(k)
     let first = if one.closed then Domains.known(&i, one, 0) else one.low
-    say(&room, &text, ["  %last.", n, " = const u64 ", room.decimal(wrap(u64(one.span))), "\n"])
-    say(&room, &text, ["  %low.", n, " = const u64 ", room.decimal(wrap(u64(first))), "\n"])
+    room.push_parts(&text, ["  %last.", n, " = const u64 ", room.decimal(wrap(u64(one.span))), "\n"])
+    room.push_parts(&text, ["  %low.", n, " = const u64 ", room.decimal(wrap(u64(first))), "\n"])
   }
-  say(&room, &text, ["  %turns, %bad"])
-  for k in 0..count { say(&room, &text, [", %end.", room.decimal(k)]) }
-  say(&room, &text, [" = loop bound ", room.decimal(every), " carry(%k: u64 = %zero, %was: u32 = %none"])
-  for k in 0..count { say(&room, &text, [", %d.", room.decimal(k), ": u64 = %zero"]) }
-  say(&room, &text, [") -> (u64, u32"])
-  for k in 0..count { say(&room, &text, [", u64"]) }
-  say(&room, &text, [") {\n    erase %frame, %head\n"])
+  room.push_parts(&text, ["  %turns, %bad"])
+  for k in 0..count { room.push_parts(&text, [", %end.", room.decimal(k)]) }
+  room.push_parts(&text, [" = loop bound ", room.decimal(every), " carry(%k: u64 = %zero, %was: u32 = %none"])
+  for k in 0..count { room.push_parts(&text, [", %d.", room.decimal(k), ": u64 = %zero"]) }
+  room.push_parts(&text, [") -> (u64, u32"])
+  for k in 0..count { room.push_parts(&text, [", u64"]) }
+  room.push_parts(&text, [") {\n    erase %frame, %head\n"])
   for k in 0..count {
     let one = i.items.get(k) else { break }
     let n: [u8] = room.decimal(k)
-    say(&room, &text, ["    %v.", n, " = add.wrap %low.", n, ", %d.", n, "\n"])
+    room.push_parts(&text, ["    %v.", n, " = add.wrap %low.", n, ", %d.", n, "\n"])
     let bytes = one.kind.bytes()
     var stored: [u8] = room.joined(["%v.", n])
     if bytes < 8 {
       stored = room.joined(["%b.", n])
-      say(&room, &text, ["    ", stored, " = wrap u", room.decimal(8 * bytes), ", %v.", n, "\n"])
+      room.push_parts(&text, ["    ", stored, " = wrap u", room.decimal(8 * bytes), ", %v.", n, "\n"])
     }
-    say(&room, &text, ["    store ", stored, ", %frame + ", room.decimal(one.at), "\n"])
+    room.push_parts(&text, ["    store ", stored, ", %frame + ", room.decimal(one.at), "\n"])
   }
-  say(&room, &text, ["    %got = call @", name, "'one(%frame) -> (u32)\n"])
+  room.push_parts(&text, ["    %got = call @", name, "'one(%frame) -> (u32)\n"])
   // The digits go on from the last one, each as long as those behind it came to their ends.
   var carries: [u8] = ""
   for back in 0..count {
     let k: u32 = sat(count - (back + 1))
     let n: [u8] = room.decimal(k)
-    say(&room, &text, ["    %over.", n, " = eq %d.", n, ", %last.", n, "\n"])
-    say(&room, &text, ["    %up.", n, " = add.wrap %d.", n, ", %one\n"])
+    room.push_parts(&text, ["    %over.", n, " = eq %d.", n, ", %last.", n, "\n"])
+    room.push_parts(&text, ["    %up.", n, " = add.wrap %d.", n, ", %one\n"])
     if back == 0 {
-      say(&room, &text, ["    %next.", n, " = select %over.", n, ", %zero, %up.", n, "\n"])
+      room.push_parts(&text, ["    %next.", n, " = select %over.", n, ", %zero, %up.", n, "\n"])
       carries = room.joined(["%over.", n])
     } else {
-      say(&room, &text, ["    %turned.", n, " = select %over.", n, ", %zero, %up.", n, "\n"])
-      say(&room, &text, ["    %next.", n, " = select ", carries, ", %turned.", n, ", %d.", n, "\n"])
+      room.push_parts(&text, ["    %turned.", n, " = select %over.", n, ", %zero, %up.", n, "\n"])
+      room.push_parts(&text, ["    %next.", n, " = select ", carries, ", %turned.", n, ", %d.", n, "\n"])
       let both: [u8] = room.joined(["%carry.", n])
-      say(&room, &text, ["    ", both, " = and ", carries, ", %over.", n, "\n"])
+      room.push_parts(&text, ["    ", both, " = and ", carries, ", %over.", n, "\n"])
       carries = both
     }
   }
-  say(&room, &text, ["    %k2 = add %k, %one\n    %in = lt %k2, %count\n    %good = eq %got, %none\n"])
-  say(&room, &text, ["    %more = and %good, %in\n    next %k2, %got"])
-  for k in 0..count { say(&room, &text, [", %next.", room.decimal(k)]) }
-  say(&room, &text, [" while %more\n  }\n"])
-  say(&room, &text, ["  %failed = ne %bad, %none\n  %final = sub %turns, %one\n  %ran = wrap u32, %final\n"])
-  say(&room, &text, ["  %mark = const u32 ", room.decimal(every_bit), "\n  %marked = add.wrap %ran, %mark\n"])
-  say(&room, &text, ["  %nothing = const u32 4294967295\n  %number = select %failed, %marked, %nothing\n"])
-  say(&room, &text, ["  %what = select %failed, %bad, %none\n"])
+  room.push_parts(&text, ["    %k2 = add %k, %one\n    %in = lt %k2, %count\n    %good = eq %got, %none\n"])
+  room.push_parts(&text, ["    %more = and %good, %in\n    next %k2, %got"])
+  for k in 0..count { room.push_parts(&text, [", %next.", room.decimal(k)]) }
+  room.push_parts(&text, [" while %more\n  }\n"])
+  room.push_parts(&text, ["  %failed = ne %bad, %none\n  %final = sub %turns, %one\n  %ran = wrap u32, %final\n"])
+  room.push_parts(&text, ["  %mark = const u32 ", room.decimal(every_bit), "\n  %marked = add.wrap %ran, %mark\n"])
+  room.push_parts(&text, ["  %nothing = const u32 4294967295\n  %number = select %failed, %marked, %nothing\n"])
+  room.push_parts(&text, ["  %what = select %failed, %bad, %none\n"])
   put_keeping(&room, &text, name, [])
 }
 
 // The function `'asks.N` of a block that has both: it calls the one that its cell asks for.
 positional fn put_choice(room: &Supplies.Supply, text: &Lists.List(u8), name: [u8]) {
-  say(&room, &text, ["\nfn @", name, " (%start: ptr) -> (u32) effect node {\n"])
-  say(&room, &text, ["  %kept = address @", name, "'kept\n"])
-  say(&room, &text, ["  %mode = load u32, %kept + ", room.decimal(every_at), "\n"])
-  say(&room, &text, ["  %none = const u32 0\n  %all = ne %mode, %none\n"])
-  say(&room, &text, ["  %code = if %all -> (u32) {\n"])
-  say(&room, &text, ["    %every = call @", name, "'every(%start) -> (u32)\n    yield %every\n  } else {\n"])
-  say(&room, &text, ["    %drawn = call @", name, "'drawn(%start) -> (u32)\n    yield %drawn\n  }\n"])
-  say(&room, &text, ["  return %code\n}\n"])
+  room.push_parts(&text, ["\nfn @", name, " (%start: ptr) -> (u32) effect node {\n"])
+  room.push_parts(&text, ["  %kept = address @", name, "'kept\n"])
+  room.push_parts(&text, ["  %mode = load u32, %kept + ", room.decimal(every_at), "\n"])
+  room.push_parts(&text, ["  %none = const u32 0\n  %all = ne %mode, %none\n"])
+  room.push_parts(&text, ["  %code = if %all -> (u32) {\n"])
+  room.push_parts(&text, ["    %every = call @", name, "'every(%start) -> (u32)\n    yield %every\n  } else {\n"])
+  room.push_parts(&text, ["    %drawn = call @", name, "'drawn(%start) -> (u32)\n    yield %drawn\n  }\n"])
+  room.push_parts(&text, ["  return %code\n}\n"])
 }
 
 // The function that calls the block with the frame at an address: each input finds the cells as a program of its own
@@ -861,7 +872,7 @@ positional fn put_one(
   callee: [u8],
   name: [u8],
 ) {
-  say(&room, &text, ["\nfn @", name, "'one (%frame: ptr) -> (u32) effect node {\n"])
+  room.push_parts(&text, ["\nfn @", name, "'one (%frame: ptr) -> (u32) effect node {\n"])
   put_cells(&room, &v, &text)
   var nth: u32 = 0
   for k in 0..i.leaves.count {
@@ -870,21 +881,21 @@ positional fn put_one(
     let at: [u8] = room.decimal(leaf.at)
     if leaf.points {
       let slot: [u8] = room.decimal(Reaching.slot_at(i.bytes, nth))
-      say(&room, &text, ["  %a.", n, " = load ptr, %frame + ", slot, "\n"])
+      room.push_parts(&text, ["  %a.", n, " = load ptr, %frame + ", slot, "\n"])
       nth = (nth + 1)
     } else if leaf.type.kind == .bool {
-      say(&room, &text, ["  %byte.", n, " = load u8, %frame + ", at, "\n"])
-      say(&room, &text, ["  %nil.", n, " = const u8 0\n"])
-      say(&room, &text, ["  %a.", n, " = ne %byte.", n, ", %nil.", n, "\n"])
+      room.push_parts(&text, ["  %byte.", n, " = load u8, %frame + ", at, "\n"])
+      room.push_parts(&text, ["  %nil.", n, " = const u8 0\n"])
+      room.push_parts(&text, ["  %a.", n, " = ne %byte.", n, ", %nil.", n, "\n"])
     } else {
-      say(&room, &text, ["  %a.", n, " = load ", leaf.type.kind.name()])
-      if leaf.type.lanes > 1 { say(&room, &text, ["x", room.decimal(leaf.type.lanes)]) }
-      say(&room, &text, [", %frame + ", at, "\n"])
+      room.push_parts(&text, ["  %a.", n, " = load ", leaf.type.kind.name()])
+      if leaf.type.lanes > 1 { room.push_parts(&text, ["x", room.decimal(leaf.type.lanes)]) }
+      room.push_parts(&text, [", %frame + ", at, "\n"])
     }
   }
-  say(&room, &text, ["  %got = call @", callee, "("])
-  for k in 0..i.leaves.count { say(&room, &text, ["%a.", room.decimal(k), ", "]) }
-  say(&room, &text, ["%frame) -> (u32)\n  return %got\n}\n"])
+  room.push_parts(&text, ["  %got = call @", callee, "("])
+  for k in 0..i.leaves.count { room.push_parts(&text, ["%a.", room.decimal(k), ", "]) }
+  room.push_parts(&text, ["%frame) -> (u32)\n  return %got\n}\n"])
 }
 
 // Puts into the slots the addresses of the views of the frame ([Reaching]).
@@ -894,16 +905,16 @@ positional fn put_slots(room: &Supplies.Supply, text: &Lists.List(u8), i: &Domai
     let leaf = i.leaves.get(k) else { break }
     if not leaf.points { continue }
     let n: [u8] = room.decimal(k)
-    say(&room, &text, ["    %view.", n, " = offset %frame + ", room.decimal(leaf.at), "\n"])
-    say(&room, &text, ["    store %view.", n, ", %frame + ", room.decimal(Reaching.slot_at(i.bytes, nth)), "\n"])
+    room.push_parts(&text, ["    %view.", n, " = offset %frame + ", room.decimal(leaf.at), "\n"])
+    room.push_parts(&text, ["    store %view.", n, ", %frame + ", room.decimal(Reaching.slot_at(i.bytes, nth)), "\n"])
     nth = (nth + 1)
   }
 }
 
 // Names what a block with too few inputs keeps: how many of [turns] draws gave one, and how many it takes.
 positional fn put_scarce(room: &Supplies.Supply, text: &Lists.List(u8), made: u64, turns: u32) {
-  say(&room, &text, ["  %met = const u32 ", room.decimal(made), "\n  %of = const u32 ", room.decimal(turns), "\n"])
-  say(&room, &text, ["  %takes = const u32 ", room.decimal(enough), "\n  %line = const u32 0\n"])
+  room.push_parts(&text, ["  %met = const u32 ", room.decimal(made), "\n  %of = const u32 ", room.decimal(turns), "\n"])
+  room.push_parts(&text, ["  %takes = const u32 ", room.decimal(enough), "\n  %line = const u32 0\n"])
 }
 
 // Names [to] and [n] as [one] and [m] where the condition [n] is lacking, and else as [was], and returns that name.
@@ -917,28 +928,42 @@ positional fn put_picked(
   was: [u8],
 ) -> [u8] {
   let name: [u8] = room.joined([to, "so.", n])
-  say(&room, &text, ["  ", name, " = select %lack.", n, ", ", one, m, ", ", was, "\n"])
+  room.push_parts(&text, ["  ", name, " = select %lack.", n, ", ", one, m, ", ", was, "\n"])
   return name
 }
 
+// The function that copies a report. All blocks share it.
+const reporter: [u8] = "'asks'report"
+
+positional fn put_reporter(room: &Supplies.Supply, text: &Lists.List(u8)) {
+  let words = room.decimal(Domains.report_bytes / 8)
+  room.push_parts(&text, ["\nfn @", reporter, " (%from: ptr, %to: ptr) -> () effect node {\n"])
+  room.push_parts(&text, ["  %zero = const u64 0\n  %one = const u64 1\n  %count = const u64 ", words, "\n"])
+  room.push_parts(&text, ["  %copied = loop bound ", words, " carry(%k: u64 = %zero) -> (u64) {\n"])
+  room.push_parts(&text, ["    %here = index %from, %k, 8\n    %there = index %to, %k, 8\n"])
+  room.push_parts(&text, ["    %word = load u64, %here + 0\n    store %word, %there + 0\n"])
+  room.push_parts(&text, ["    %k2 = add %k, %one\n    %more = lt %k2, %count\n    next %k2 while %more\n  }\n"])
+  room.push_parts(&text, ["  return\n}\n"])
+}
+
 // Ends the function `'asks.N`: keeps %number and %what, and behind them the numbers that [counted] names, in the order
-// of [Kept], and returns whether %what is not 0.
+// of [Kept], and returns whether %what is not 0. Then the report in %frame goes to %start, where whoever ran the block
+// has it read ([observed]).
 positional fn put_keeping(room: &Supplies.Supply, text: &Lists.List(u8), name: [u8], counted: [[u8]]) {
-  say(&room, &text, ["  %kept = address @", name, "'kept\n"])
-  say(&room, &text, ["  store %number, %kept + 0\n  store %what, %kept + 4\n"])
+  room.push_parts(&text, ["  %kept = address @", name, "'kept\n"])
+  room.push_parts(&text, ["  store %number, %kept + 0\n  store %what, %kept + 4\n"])
   for k in 0..wrap(u32(length(counted))) {
     let value = counted[k] else { break }
-    say(&room, &text, ["  store ", value, ", %kept + ", room.decimal(8 + 4 * k), "\n"])
+    room.push_parts(&text, ["  store ", value, ", %kept + ", room.decimal(8 + 4 * k), "\n"])
   }
-  say(&room, &text, ["  %wrong = ne %what, %none\n  %failure = const u32 1\n"])
-  say(&room, &text, ["  %code = select %wrong, %failure, %none\n  return %code\n}\n"])
+  room.push_parts(&text, ["  %wrong = ne %what, %none\n  %failure = const u32 1\n"])
+  room.push_parts(&text, ["  if %wrong {\n    call @", reporter, "(%frame, %start) -> ()\n    yield\n  }\n"])
+  room.push_parts(&text, ["  %code = select %wrong, %failure, %none\n  return %code\n}\n"])
 }
 
 // Puts [number] behind the numbers of the tables of [v].
 positional fn put_word(v: &Versions.Versions, number: u64) {
-  let bytes = stack([u8; 8])
-  Views.write_number(&bytes, 0, 8, number)
-  v.o.room.push_all(&v.o.m.data, bytes)
+  v.o.room.push_bytes(&v.o.m.data, number)
 }
 
 // Puts behind the numbers of the tables of [v] the words of [frame] that are not zero, as [put_copy] reads them, and
@@ -966,15 +991,18 @@ positional fn put_frame(v: &Versions.Versions, frame: [u8], words: u32) -> u64 {
 // Writes the words of the frame whose part of the table begins at %at into the frame, which is zeros, and has %after
 // be where the next part begins.
 positional fn put_copy(room: &Supplies.Supply, text: &Lists.List(u8), words: u32) {
-  say(&room, &text, ["    %here = index %table, %at, 8\n    %count.here = load u64, %here + 0\n"])
-  say(&room, &text, ["    %begin = add %at, %one\n"])
-  say(&room, &text, ["    %copied = loop bound ", room.decimal(words), " carry(%j: u64 = %zero) -> (u64) {\n"])
-  say(&room, &text, ["      %twice = mul %j, %two.words\n      %from = add %begin, %twice\n"])
-  say(&room, &text, ["      %there = index %table, %from, 8\n      %word = load u64, %there + 0\n"])
-  say(&room, &text, ["      %x = load u64, %there + 8\n      %to = index %data, %word, 8\n      store %x, %to + 0\n"])
-  say(&room, &text, ["      %j2 = add %j, %one\n      %again = lt %j2, %count.here\n"])
-  say(&room, &text, ["      next %j2 while %again\n    }\n"])
-  say(&room, &text, ["    %size = mul %count.here, %two.words\n    %after = add %begin, %size\n"])
+  room.push_parts(&text, ["    %here = index %table, %at, 8\n    %count.here = load u64, %here + 0\n"])
+  room.push_parts(&text, ["    %begin = add %at, %one\n"])
+  room.push_parts(&text, ["    %copied = loop bound ", room.decimal(words), " carry(%j: u64 = %zero) -> (u64) {\n"])
+  room.push_parts(&text, ["      %twice = mul %j, %two.words\n      %from = add %begin, %twice\n"])
+  room.push_parts(&text, ["      %there = index %table, %from, 8\n      %word = load u64, %there + 0\n"])
+  room.push_parts(
+    &text,
+    ["      %x = load u64, %there + 8\n      %to = index %data, %word, 8\n      store %x, %to + 0\n"],
+  )
+  room.push_parts(&text, ["      %j2 = add %j, %one\n      %again = lt %j2, %count.here\n"])
+  room.push_parts(&text, ["      next %j2 while %again\n    }\n"])
+  room.push_parts(&text, ["    %size = mul %count.here, %two.words\n    %after = add %begin, %size\n"])
 }
 
 // Each input finds the cells of the modules as a program of its own would.
@@ -982,9 +1010,9 @@ positional fn put_cells(room: &Supplies.Supply, v: &Versions.Versions, text: &Li
   for k in 0..v.o.m.cells.count {
     let cell = v.o.m.cells.get(k) else { break }
     let n: [u8] = room.decimal(k)
-    if k == 0 { say(&room, &text, ["  %line = const u64 ", room.decimal(cell_bytes), "\n"]) }
-    say(&room, &text, ["  %cell.", n, " = address @", Pir.text(of = &v.o.m, symbol = cell), "\n"])
-    say(&room, &text, ["  erase %cell.", n, ", %line\n"])
+    if k == 0 { room.push_parts(&text, ["  %line = const u64 ", room.decimal(cell_bytes), "\n"]) }
+    room.push_parts(&text, ["  %cell.", n, " = address @", Pir.text(of = &v.o.m, symbol = cell), "\n"])
+    room.push_parts(&text, ["  erase %cell.", n, ", %line\n"])
   }
 }
 
@@ -993,17 +1021,17 @@ positional fn put_counting(room: &Supplies.Supply, text: &Lists.List(u8)) {
   for k in 0..most_conditions {
     let n: [u8] = room.decimal(k)
     let at: [u8] = room.decimal(4 * k)
-    say(&room, &text, ["    %b.", n, " = load u8, %frame + ", room.decimal(conditions_at + k), "\n"])
-    say(&room, &text, ["    %met.", n, " = eq %b.", n, ", %yes\n"])
-    say(&room, &text, ["    %one.", n, " = select %met.", n, ", %add, %none\n"])
-    say(&room, &text, ["    %had.", n, " = load u32, %counts + ", at, "\n"])
-    say(&room, &text, ["    %has.", n, " = add %had.", n, ", %one.", n, "\n"])
-    say(&room, &text, ["    store %has.", n, ", %counts + ", at, "\n"])
-    say(&room, &text, ["    %set.", n, " = ne %b.", n, ", %two\n"])
-    say(&room, &text, ["    %mark.", n, " = select %set.", n, ", %add, %none\n"])
-    say(&room, &text, ["    %old.", n, " = load u32, %seen + ", at, "\n"])
-    say(&room, &text, ["    %new.", n, " = or %old.", n, ", %mark.", n, "\n"])
-    say(&room, &text, ["    store %new.", n, ", %seen + ", at, "\n"])
+    room.push_parts(&text, ["    %b.", n, " = load u8, %frame + ", room.decimal(conditions_at + k), "\n"])
+    room.push_parts(&text, ["    %met.", n, " = eq %b.", n, ", %yes\n"])
+    room.push_parts(&text, ["    %one.", n, " = select %met.", n, ", %add, %none\n"])
+    room.push_parts(&text, ["    %had.", n, " = load u32, %counts + ", at, "\n"])
+    room.push_parts(&text, ["    %has.", n, " = add %had.", n, ", %one.", n, "\n"])
+    room.push_parts(&text, ["    store %has.", n, ", %counts + ", at, "\n"])
+    room.push_parts(&text, ["    %set.", n, " = ne %b.", n, ", %two\n"])
+    room.push_parts(&text, ["    %mark.", n, " = select %set.", n, ", %add, %none\n"])
+    room.push_parts(&text, ["    %old.", n, " = load u32, %seen + ", at, "\n"])
+    room.push_parts(&text, ["    %new.", n, " = or %old.", n, ", %mark.", n, "\n"])
+    room.push_parts(&text, ["    store %new.", n, ", %seen + ", at, "\n"])
   }
 }
 
@@ -1080,7 +1108,7 @@ positional fn never_met(m: &Modules.Module, function: u32) -> u32 {
   var all: u32 = 0
   for k in 0..wrap(u32(length(body.steps))) {
     let step = body.step(k)
-    let at = reported_at(&body, step) else { continue }
+    let at = Observing.reported_at(&body, step) else { continue }
     for nth in 0..most_conditions {
       if at != conditions_at + nth { continue }
       if (constant_of(&body, body.read(step, 1)) else .unknown) == .false_ { all = all | (1u32 << nth) }
@@ -1098,7 +1126,7 @@ positional fn condition_lines(m: &Modules.Module, function: u32, lines: &[u32]) 
   var line: u32 = 0
   for k in 0..wrap(u32(length(body.steps))) {
     let step = body.step(k)
-    let at = reported_at(&body, step) else { continue }
+    let at = Observing.reported_at(&body, step) else { continue }
     let value = body.value(body.read(step, 1))
     if at == 0 and value.is == .constant { line = wrap(u32((body.numbers[value.of] else Edges.End()).near())) }
     if at >= conditions_at and at < conditions_at + most_conditions {
@@ -1114,16 +1142,6 @@ positional fn has_condition(p: &Sourcing.Program, one: Block) -> bool {
   let lines = stack([u32; most_conditions])
   condition_lines(&m, one.version.function, lines)
   return any(for line in lines { line != 0 })
-}
-
-// How many bytes behind the beginning of the report the step [step] writes, if it writes there.
-positional fn reported_at(body: &Core.Body, step: Core.Step) -> u32? {
-  if step.op != .write { return none }
-  let place = body.maker(body.read(step, 0))
-  if place.op != .offset { return none }
-  let at = body.value(body.read(place, 1))
-  if at.is != .constant { return none }
-  return clamp((body.numbers[at.of] else Edges.End()).near())
 }
 
 // The conditions that every version of the block [test] of [m] leaves out, so that nobody ever tries them.

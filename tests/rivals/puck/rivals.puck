@@ -1,21 +1,24 @@
 /// The Puck side of the comparison with C++ and C#. [The rules and the commands](../README.md).
 ///
-///     rivals [--quick] [--only <start of a workload's name>]
+///     rivals [--quick] [--clock] [--only <start of a workload's name>]
 ///
 /// It prints a line for each row: the workload, its size, the least and the median nanoseconds for each operation, and
 /// the digest of the result, which the other two programs have to print too. `--quick` runs each operation once, for
-/// the digests alone.
-raw module Rivals takes Arenas, Console, Environment, Heaps, Memory, Pages, Program, Rivals, Startup, Time
+/// the digests alone. `--clock` adds a line behind each row that takes the clock around every call: what the clock and
+/// an empty call come to there.
+module Rivals
 import BigWords
 import Console
 import Crcs
 import Environment
+import Fnv
 import Growable
 import Lists
 import Maps
 import Program
 import Sha256
 import Sorts
+import SplitMix64
 import Texts
 import Time
 import Views
@@ -36,26 +39,13 @@ const least_repeat: u64 = 200000000
 const least_warm: u64 = 200000000
 const repeats: u32 = 7
 
-// The digests are of FNV-1a over numbers of 64 bits.
-const digest_start: u64 = 0xcbf29ce484222325
-const digest_prime: u64 = 0x100000001b3
+// The digests are [Fnv] over numbers of 64 bits. Each set of inputs has a [SplitMix64.Stream] of its own.
 
-positional fn folded(digest: u64, value: u64) -> u64 { return wrap((digest ^ value) * digest_prime) }
-
-// SplitMix64. Each set of inputs has a stream of its own, a number that is the state before the first draw.
-struct Draw { state: u64 }
-
-fn next(d: &Draw) -> u64 {
-  wrap(d.state += 0x9E3779B97F4A7C15)
-  var z = d.state
-  z = wrap((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9)
-  z = wrap((z ^ (z >> 27)) * 0x94D049BB133111EB)
-  return z ^ (z >> 31)
-}
-
-foreign puck {
-  fn operation(context: ptr) -> u64
-  fn digested(context: ptr, last: u64) -> u64
+unsafe {
+  foreign puck {
+    fn operation(context: ptr) -> u64
+    fn digested(context: ptr, last: u64) -> u64
+  }
 }
 
 // One row. [restore] is null where the operation leaves its input as it was.
@@ -71,59 +61,85 @@ struct Row {
 
 struct Harness {
   quick: bool
+  clock: bool
   only: [u8]
 }
 
 // ---- Measuring
 
+// What stands in for the operation of a row where only the clock is asked for.
+unsafe fn run_nothing(given: ptr) -> u64 { return 0 }
+
 positional fn measure(h: &Harness, row: &Row) {
   let name = row.name
-  let context = row.context
-  let run = row.run
-  let restore = row.restore
+  let context = unsafe { row.context }
+  let run = unsafe { row.run }
+  let restore = unsafe { row.restore }
   var last: u64 = 0
   // A run that counts for nothing, which also says how many calls make a chunk of about a millisecond.
   let warm = if h.quick then 0 else least_warm
   var warmed: u64 = 0
   let begun = Time.timer()
   while warmed == 0 or Time.timer().since(begun).nanoseconds < warm unbounded {
-    if restore != null { let _ = operation(at = restore, context = context) }
-    last = operation(at = run, context = context)
+    if unsafe { restore != null } { let _ = unsafe { operation(at = restore, context = context) } }
+    unsafe { last = operation(at = run, context = context) }
     wrap(warmed += 1)
   }
   let chunk: u64 = if h.quick then 1 else warmed / 200 + 1
   let least = if h.quick then 0 else least_repeat
   let count: u32 = if h.quick then 1 else repeats
   let samples = stack([u64; repeats])
+  let calls = stack([u64; repeats])
   for r in 0..count {
     var total: u64 = 0
     var done: u64 = 0
     while done == 0 or total < least unbounded {
-      if restore != null {
-        let _ = operation(at = restore, context = context)
+      if unsafe { restore != null } {
+        let _ = unsafe { operation(at = restore, context = context) }
         let from = Time.timer()
-        last = operation(at = run, context = context)
+        unsafe { last = operation(at = run, context = context) }
         wrap(total += Time.timer().since(from).nanoseconds)
         wrap(done += 1)
       } else {
         let from = Time.timer()
-        for _ in 0..min(chunk, 1 << 30) { last = operation(at = run, context = context) }
+        for _ in 0..min(chunk, 1 << 30) { unsafe { last = operation(at = run, context = context) } }
         wrap(total += Time.timer().since(from).nanoseconds)
         wrap(done += chunk)
       }
     }
     // In ten-thousandths of a nanosecond for each operation.
     samples[r] = wrap(total * 10000) / max(wrap(done * row.operations), 1)
+    calls[r] = done
   }
-  Sorts.sort(items = samples[0..count], scratch = stack([u64; repeats])) else { return }
-  let digest = digested(at = row.digest, context = context, last = last)
-  Console.write(name)
+  write_row(&row, "", samples[0..count], unsafe { digested(at = row.digest, context = context, last = last) })
+  if not h.clock or unsafe { restore == null } { return }
+  // The same calls again with an operation that does nothing.
+  let nothing = unsafe { address(run_nothing) }
+  for r in 0..count {
+    var total: u64 = 0
+    for _ in 0..min(calls[r], 1 << 30) {
+      let _ = unsafe { operation(at = restore, context = context) }
+      let from = Time.timer()
+      unsafe { last = operation(at = nothing, context = context) }
+      wrap(total += Time.timer().since(from).nanoseconds)
+    }
+    samples[r] = wrap(total * 10000) / max(wrap(calls[r] * row.operations), 1)
+  }
+  write_row(&row, "_clock", samples[0..count], Fnv.word(hash = Fnv.start, word = last))
+}
+
+positional fn write_row(row: &Row, behind: [u8], samples: &[u64], digest: u64) where length(samples) <= repeats {
+  Sorts.sort(items = samples, scratch = stack([u64; repeats])) else { return }
+  let least = samples[0] else { return }
+  let median = samples[length(samples) / 2] else { return }
+  Console.write(row.name)
+  Console.write(behind)
   Console.write(" ")
   Console.write(row.size)
   Console.write(" ")
-  write_time(samples[0])
+  write_time(least)
   Console.write(" ")
-  write_time(samples[count / 2])
+  write_time(median)
   Console.write(" ")
   Console.write(Texts.hexadecimal(value = digest, least = 16, capitals = false, to = stack([u8; Texts.longest_number])))
   Console.write("\n")
@@ -132,13 +148,7 @@ positional fn measure(h: &Harness, row: &Row) {
 positional fn write_time(tenths: u64) {
   Console.write_number(tenths / 10000)
   Console.write(".")
-  let part = tenths % 10000
-  let text = stack([u8; 4])
-  text[0] = u8('0' + part / 1000)
-  text[1] = u8('0' + part / 100 % 10)
-  text[2] = u8('0' + part / 10 % 10)
-  text[3] = u8('0' + part % 10)
-  Console.write(text)
+  Console.write(Texts.padded(tenths % 10000, 4, stack([u8; Texts.longest_number])))
 }
 
 // Whether the rows of a group whose names begin with [group] are wanted.
@@ -158,40 +168,40 @@ struct Bytes {
   out: [u8; Sha256.digest_bytes]
 }
 
-fn run_sha256(given: ptr) -> u64 {
+unsafe fn run_sha256(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Bytes], given, 1)[0]
   Sha256.hash(data = c.data, out = &c.out)
   return load(u64, c.out)
 }
 
 // The same in software: what the library has for code that does not ask the processor for its SHA instructions.
-fn run_sha256_software(given: ptr) -> u64 {
+unsafe fn run_sha256_software(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Bytes], given, 1)[0]
   Sha256.hash_software(data = c.data, out = &c.out)
   return load(u64, c.out)
 }
 
-fn digest_sha256(given: ptr, last: u64) -> u64 {
+unsafe fn digest_sha256(given: ptr, last: u64) -> u64 {
   let c = &view_from_pointer(&[Bytes], given, 1)[0]
-  var digest = digest_start
-  for i in 0..Sha256.digest_bytes { digest = folded(digest, c.out[i]) }
+  var digest = Fnv.start
+  for i in 0..Sha256.digest_bytes { digest = Fnv.word(hash = digest, word = c.out[i]) }
   return digest
 }
 
-fn run_crc32(given: ptr) -> u64 {
+unsafe fn run_crc32(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Bytes], given, 1)[0]
   return Crcs.of(data = c.data, kind = .crc32)
 }
 
-fn run_find(given: ptr) -> u64 {
+unsafe fn run_find(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Bytes], given, 1)[0]
   return Texts.find(text = c.data, part = c.pattern) else greatest(u64)
 }
 
-fn digest_last(given: ptr, last: u64) -> u64 { return folded(digest_start, last) }
+unsafe fn digest_last(given: ptr, last: u64) -> u64 { return Fnv.word(hash = Fnv.start, word = last) }
 
 positional fn fill_bytes(to: &[u8], stream: u64) {
-  let d = stack(Draw(state = stream))
+  let d = stack(SplitMix64.Stream(seed = stream))
   var word: u64 = 0
   for i in 0..length(to) {
     if i % 8 == 0 { word = d.next() }
@@ -201,15 +211,15 @@ positional fn fill_bytes(to: &[u8], stream: u64) {
 
 // Letters from 'a' to 'p', and a pattern of 8 of them from a stream of its own at the very end of the text.
 positional fn fill_text(to: &[u8], pattern: &[u8; 8], stream: u64) {
-  let d = stack(Draw(state = stream))
+  let d = stack(SplitMix64.Stream(seed = stream))
   for i in 0..length(to) { to[i] = u8('a' + d.next() % 16) }
-  let p = stack(Draw(state = wrap(stream + 1)))
+  let p = stack(SplitMix64.Stream(seed = wrap(stream + 1)))
   for i in 0..8 { pattern[i] = u8('a' + p.next() % 16) }
   let at = length(to) - 8 else { return }
   for i in 0..8 { to[at + i] = pattern[i] else { return } }
 }
 
-positional fn bytes_rows(
+positional unsafe fn bytes_rows(
   h: &Harness,
   scratch: &Arenas.Arena,
   name: [u8],
@@ -265,7 +275,7 @@ struct Big {
   width: u64 in 0..=5120
 }
 
-fn run_product(given: ptr) -> u64 {
+unsafe fn run_product(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Big], given, 1)[0]
   let w = c.words
   var good: u64 = 0
@@ -278,7 +288,7 @@ fn run_product(given: ptr) -> u64 {
   return good
 }
 
-fn run_divide(given: ptr) -> u64 {
+unsafe fn run_divide(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Big], given, 1)[0]
   let w = c.words
   let half = c.half
@@ -293,7 +303,7 @@ fn run_divide(given: ptr) -> u64 {
   return good
 }
 
-fn run_to_text(given: ptr) -> u64 {
+unsafe fn run_to_text(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Big], given, 1)[0]
   let w = c.words
   let width = c.width
@@ -308,7 +318,7 @@ fn run_to_text(given: ptr) -> u64 {
   return total
 }
 
-fn run_from_text(given: ptr) -> u64 {
+unsafe fn run_from_text(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Big], given, 1)[0]
   let w = c.words
   let width = c.width
@@ -324,40 +334,40 @@ fn run_from_text(given: ptr) -> u64 {
 
 positional fn digest_words(start: u64, of: [u64]) -> u64 {
   var digest = start
-  for x in of { digest = folded(digest, x) }
+  for x in of { digest = Fnv.word(hash = digest, word = x) }
   return digest
 }
 
-fn digest_product(given: ptr, last: u64) -> u64 {
+unsafe fn digest_product(given: ptr, last: u64) -> u64 {
   let c = &view_from_pointer(&[Big], given, 1)[0]
-  return digest_words(folded(digest_start, last), c.out)
+  return digest_words(Fnv.word(hash = Fnv.start, word = last), c.out)
 }
 
-fn digest_divide(given: ptr, last: u64) -> u64 {
+unsafe fn digest_divide(given: ptr, last: u64) -> u64 {
   let c = &view_from_pointer(&[Big], given, 1)[0]
-  return digest_words(digest_words(folded(digest_start, last), c.quotients), c.remainders)
+  return digest_words(digest_words(Fnv.word(hash = Fnv.start, word = last), c.quotients), c.remainders)
 }
 
-fn digest_to_text(given: ptr, last: u64) -> u64 {
+unsafe fn digest_to_text(given: ptr, last: u64) -> u64 {
   let c = &view_from_pointer(&[Big], given, 1)[0]
-  var digest = folded(digest_start, last)
+  var digest = Fnv.word(hash = Fnv.start, word = last)
   for i in 0..c.count {
     let n = c.lengths[i] else { return 0 }
     let text = c.texts[i * c.width..i * c.width + n] else { return 0 }
-    for x in text { digest = folded(digest, x) }
+    for x in text { digest = Fnv.word(hash = digest, word = x) }
   }
   return digest
 }
 
-fn digest_from_text(given: ptr, last: u64) -> u64 {
+unsafe fn digest_from_text(given: ptr, last: u64) -> u64 {
   let c = &view_from_pointer(&[Big], given, 1)[0]
-  return digest_words(folded(digest_start, last), c.remainders)
+  return digest_words(Fnv.word(hash = Fnv.start, word = last), c.remainders)
 }
 
 // Fills [to] with `count` numbers of [words] words each, of which the highest has its highest bit set, so that each has
 // all of its bits.
 positional fn fill_numbers(to: &[u64], words: u64, stream: u64) {
-  let d = stack(Draw(state = stream))
+  let d = stack(SplitMix64.Stream(seed = stream))
   for i in 0..length(to) {
     let x = d.next()
     let is_top = (i + 1) % words else words
@@ -399,31 +409,33 @@ positional fn big_row(
       c.b[top] = c.b[top] | (1 << 63) else { return }
     }
   }
-  var run = address(run_product)
-  var digest = address(digest_product)
+  var run = unsafe { address(run_product) }
+  var digest = unsafe { address(digest_product) }
   if kind == 1 {
-    run = address(run_divide)
-    digest = address(digest_divide)
+    unsafe { run = address(run_divide) }
+    unsafe { digest = address(digest_divide) }
   } else if kind == 2 {
-    run = address(run_to_text)
-    digest = address(digest_to_text)
+    unsafe { run = address(run_to_text) }
+    unsafe { digest = address(digest_to_text) }
   } else if kind == 3 {
-    let _ = run_to_text(given = address(cs[0]))
-    run = address(run_from_text)
-    digest = address(digest_from_text)
+    let _ = unsafe { run_to_text(given = address(cs[0])) }
+    unsafe { run = address(run_from_text) }
+    unsafe { digest = address(digest_from_text) }
   }
-  offer(
-    &h,
-    &stack(Row(
-      name = name,
-      size = size,
-      operations = count,
-      context = address(cs[0]),
-      run = run,
-      restore = null,
-      digest = digest,
-    )),
-  )
+  unsafe {
+    offer(
+      &h,
+      &stack(Row(
+        name = name,
+        size = size,
+        operations = count,
+        context = address(cs[0]),
+        run = run,
+        restore = null,
+        digest = digest,
+      )),
+    )
+  }
   scratch.reset(before)
 }
 
@@ -458,20 +470,20 @@ struct Keys {
   source: Memory.Source
 } where T in any
 
-fn restore_keys32(given: ptr) -> u64 {
+unsafe fn restore_keys32(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Keys(u32)], given, 1)[0]
   Views.copy_items(to = c.keys, from = c.input) else { return 0 }
   return 1
 }
 
-fn restore_keys64(given: ptr) -> u64 {
+unsafe fn restore_keys64(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Keys(u64)], given, 1)[0]
   Views.copy_items(to = c.keys, from = c.input) else { return 0 }
   return 1
 }
 
 // The second buffer that the sort wants is taken and given back in each call, as `std::stable_sort` does with its own.
-fn run_sort32(given: ptr) -> u64 {
+unsafe fn run_sort32(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Keys(u32)], given, 1)[0]
   let spare = alloc([u32; length(c.keys)], &c.source) else { return 0 }
   Sorts.sort(items = c.keys, scratch = spare) else { return 0 }
@@ -479,7 +491,7 @@ fn run_sort32(given: ptr) -> u64 {
   return 1
 }
 
-fn run_sort64(given: ptr) -> u64 {
+unsafe fn run_sort64(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Keys(u64)], given, 1)[0]
   let spare = alloc([u64; length(c.keys)], &c.source) else { return 0 }
   Sorts.sort(items = c.keys, scratch = spare) else { return 0 }
@@ -487,16 +499,16 @@ fn run_sort64(given: ptr) -> u64 {
   return 1
 }
 
-fn digest_keys32(given: ptr, last: u64) -> u64 {
+unsafe fn digest_keys32(given: ptr, last: u64) -> u64 {
   let c = &view_from_pointer(&[Keys(u32)], given, 1)[0]
-  var digest = folded(digest_start, last)
-  for x in c.keys { digest = folded(digest, x) }
+  var digest = Fnv.word(hash = Fnv.start, word = last)
+  for x in c.keys { digest = Fnv.word(hash = digest, word = x) }
   return digest
 }
 
-fn digest_keys64(given: ptr, last: u64) -> u64 {
+unsafe fn digest_keys64(given: ptr, last: u64) -> u64 {
   let c = &view_from_pointer(&[Keys(u64)], given, 1)[0]
-  return digest_words(folded(digest_start, last), c.keys)
+  return digest_words(Fnv.word(hash = Fnv.start, word = last), c.keys)
 }
 
 // The kinds of keys: drawn, in order already, and of 16 values.
@@ -512,25 +524,27 @@ positional fn sort_rows32(h: &Harness, scratch: &Arenas.Arena, source: Memory.So
     c[0].input = alloc([u32; n], &scratch.source) else { return }
     c[0].keys = alloc([u32; n], &scratch.source) else { return }
     c[0].source = source
-    let d = stack(Draw(state = 300 + kind))
+    let d = stack(SplitMix64.Stream(seed = 300 + kind))
     let step = (1 << 32) / n
     for i in 0..n {
       let x = d.next()
       let drawn: u64 = if kind == 0 then x >> 32 else if kind == 1 then wrap(i * step) + (x % step) else x % 16
       c[0].input[i] = wrap(drawn) else { return }
     }
-    offer(
-      &h,
-      &stack(Row(
-        name = kind_names32[kind],
-        size = size_names[s],
-        operations = n,
-        context = address(c[0]),
-        run = address(run_sort32),
-        restore = address(restore_keys32),
-        digest = address(digest_keys32),
-      )),
-    )
+    unsafe {
+      offer(
+        &h,
+        &stack(Row(
+          name = kind_names32[kind],
+          size = size_names[s],
+          operations = n,
+          context = address(c[0]),
+          run = address(run_sort32),
+          restore = address(restore_keys32),
+          digest = address(digest_keys32),
+        )),
+      )
+    }
     scratch.reset(before)
   }
 }
@@ -544,25 +558,27 @@ positional fn sort_rows64(h: &Harness, scratch: &Arenas.Arena, source: Memory.So
     c[0].input = alloc([u64; n], &scratch.source) else { return }
     c[0].keys = alloc([u64; n], &scratch.source) else { return }
     c[0].source = source
-    let d = stack(Draw(state = 400 + kind))
+    let d = stack(SplitMix64.Stream(seed = 400 + kind))
     let step = greatest(u64) / n
     for i in 0..n {
       let x = d.next()
       let drawn: u64 = if kind == 0 then x else if kind == 1 then wrap(wrap(i * step) + (x % step)) else x % 16
       c[0].input[i] = drawn else { return }
     }
-    offer(
-      &h,
-      &stack(Row(
-        name = kind_names64[kind],
-        size = size_names[s],
-        operations = n,
-        context = address(c[0]),
-        run = address(run_sort64),
-        restore = address(restore_keys64),
-        digest = address(digest_keys64),
-      )),
-    )
+    unsafe {
+      offer(
+        &h,
+        &stack(Row(
+          name = kind_names64[kind],
+          size = size_names[s],
+          operations = n,
+          context = address(c[0]),
+          run = address(run_sort64),
+          restore = address(restore_keys64),
+          digest = address(digest_keys64),
+        )),
+      )
+    }
     scratch.reset(before)
   }
 }
@@ -576,7 +592,7 @@ struct Appended {
 }
 
 // Gives back the list of the call before and appends every value to an empty one.
-fn run_append(given: ptr) -> u64 {
+unsafe fn run_append(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Appended], given, 1)[0]
   Growable.free(of = &c.list, from = &c.source)
   for x in c.values {
@@ -585,7 +601,7 @@ fn run_append(given: ptr) -> u64 {
   return c.list.count
 }
 
-fn run_sum(given: ptr) -> u64 {
+unsafe fn run_sum(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Appended], given, 1)[0]
   var total: u64 = 0
   for x in c.list.used() { wrap(total += x) }
@@ -593,14 +609,14 @@ fn run_sum(given: ptr) -> u64 {
 }
 
 // Fills the list again, without giving its memory back.
-fn restore_list(given: ptr) -> u64 {
+unsafe fn restore_list(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Appended], given, 1)[0]
   c.list.clear()
   if not Growable.push_all(to = &c.list, items = c.values, from = &c.source) { return 0 }
   return 1
 }
 
-fn run_pop(given: ptr) -> u64 {
+unsafe fn run_pop(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Appended], given, 1)[0]
   var total: u64 = 0
   while c.list.count > 0 unbounded {
@@ -610,18 +626,39 @@ fn run_pop(given: ptr) -> u64 {
   return total
 }
 
-fn digest_append(given: ptr, last: u64) -> u64 {
+unsafe fn digest_append(given: ptr, last: u64) -> u64 {
   let c = &view_from_pointer(&[Appended], given, 1)[0]
-  return digest_words(folded(digest_start, last), c.list.used())
+  return digest_words(Fnv.word(hash = Fnv.start, word = last), c.list.used())
 }
 
-fn digest_pop(given: ptr, last: u64) -> u64 {
+unsafe fn digest_pop(given: ptr, last: u64) -> u64 {
   let c = &view_from_pointer(&[Appended], given, 1)[0]
-  return folded(folded(digest_start, last), c.list.count)
+  return Fnv.word(hash = Fnv.word(hash = Fnv.start, word = last), word = c.list.count)
 }
 
 positional fn list_rows(h: &Harness, scratch: &Arenas.Arena, source: Memory.Source) {
   if not wanted(&h, "list_") { return }
+  // A list of one value, whose only push has to get room first.
+  let few = stack([u64; 1])
+  few[0] = 500
+  let lone = stack(Appended)
+  lone.values = few
+  lone.source = source
+  unsafe {
+    offer(
+      &h,
+      &stack(Row(
+        name = "list_first",
+        size = "8B",
+        operations = 1,
+        context = address(lone),
+        run = address(run_append),
+        restore = null,
+        digest = address(digest_append),
+      )),
+    )
+  }
+  Growable.free(of = &lone.list, from = &lone.source)
   for s in 0..3 {
     let before = scratch.mark()
     let n = sizes[s] / size(u64)
@@ -629,47 +666,53 @@ positional fn list_rows(h: &Harness, scratch: &Arenas.Arena, source: Memory.Sour
     let c = &cs[0]
     c.values = alloc([u64; n], &scratch.source) else { return }
     c.source = source
-    let d = stack(Draw(state = 500))
+    let d = stack(SplitMix64.Stream(seed = 500))
     for i in 0..n { c.values[i] = d.next() else { return } }
-    let context = address(cs[0])
-    offer(
-      &h,
-      &stack(Row(
-        name = "list_append",
-        size = size_names[s],
-        operations = n,
-        context = context,
-        run = address(run_append),
-        restore = null,
-        digest = address(digest_append),
-      )),
-    )
+    let context = unsafe { address(cs[0]) }
+    unsafe {
+      offer(
+        &h,
+        &stack(Row(
+          name = "list_append",
+          size = size_names[s],
+          operations = n,
+          context = context,
+          run = address(run_append),
+          restore = null,
+          digest = address(digest_append),
+        )),
+      )
+    }
     // The other two begin with a full list, also where the row above was left out.
-    let _ = run_append(given = context)
-    offer(
-      &h,
-      &stack(Row(
-        name = "list_sum",
-        size = size_names[s],
-        operations = n,
-        context = context,
-        run = address(run_sum),
-        restore = null,
-        digest = address(digest_last),
-      )),
-    )
-    offer(
-      &h,
-      &stack(Row(
-        name = "list_pop",
-        size = size_names[s],
-        operations = n,
-        context = context,
-        run = address(run_pop),
-        restore = address(restore_list),
-        digest = address(digest_pop),
-      )),
-    )
+    let _ = unsafe { run_append(given = context) }
+    unsafe {
+      offer(
+        &h,
+        &stack(Row(
+          name = "list_sum",
+          size = size_names[s],
+          operations = n,
+          context = context,
+          run = address(run_sum),
+          restore = null,
+          digest = address(digest_last),
+        )),
+      )
+    }
+    unsafe {
+      offer(
+        &h,
+        &stack(Row(
+          name = "list_pop",
+          size = size_names[s],
+          operations = n,
+          context = context,
+          run = address(run_pop),
+          restore = address(restore_list),
+          digest = address(digest_pop),
+        )),
+      )
+    }
     let first = &c.source
     Growable.free(of = &c.list, from = &first)
     scratch.reset(before)
@@ -699,28 +742,28 @@ positional fn fill_map(c: &Table) -> bool {
 }
 
 // Gives back the map of the call before and puts every key into an empty one.
-fn run_insert(given: ptr) -> u64 {
+unsafe fn run_insert(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Table], given, 1)[0]
   Growable.free_map(of = &c.map, from = &c.source)
   if not fill_map(&c) { return 0 }
   return c.map.count()
 }
 
-fn run_find_key(given: ptr) -> u64 {
+unsafe fn run_find_key(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Table], given, 1)[0]
   var total: u64 = 0
   for key in c.lookups { wrap(total += (c.map.get(key) else 0)) }
   return total
 }
 
-fn run_miss(given: ptr) -> u64 {
+unsafe fn run_miss(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Table], given, 1)[0]
   var missed: u64 = 0
   for key in c.absent { wrap(missed += if c.map.contains(key) then 0 else 1) }
   return missed
 }
 
-fn restore_map(given: ptr) -> u64 {
+unsafe fn restore_map(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Table], given, 1)[0]
   c.map.clear()
   return if fill_map(&c) then 1 else 0
@@ -728,7 +771,7 @@ fn restore_map(given: ptr) -> u64 {
 
 // [Maps.swap_remove], which moves the last entry into the gap: [Maps.remove] keeps the order of the entries and shifts
 // all that follow, which the other two do not promise.
-fn run_remove(given: ptr) -> u64 {
+unsafe fn run_remove(given: ptr) -> u64 {
   let c = &view_from_pointer(&[Table], given, 1)[0]
   var removed: u64 = 0
   for key in c.victims { wrap(removed += if c.map.swap_remove(key) == none then 0 else 1) }
@@ -736,15 +779,17 @@ fn run_remove(given: ptr) -> u64 {
 }
 
 // The sum of a mix of each entry, which does not depend on the order of the entries.
-fn digest_table(given: ptr, last: u64) -> u64 {
+unsafe fn digest_table(given: ptr, last: u64) -> u64 {
   let c = &view_from_pointer(&[Table], given, 1)[0]
   var total: u64 = 0
-  for entry in c.map.used() { wrap(total += folded(folded(digest_start, entry.key), entry.value)) }
-  return folded(folded(folded(digest_start, last), c.map.count()), total)
+  for entry in c.map.used() {
+    wrap(total += Fnv.word(hash = Fnv.word(hash = Fnv.start, word = entry.key), word = entry.value))
+  }
+  return Fnv.word(hash = Fnv.word(hash = Fnv.word(hash = Fnv.start, word = last), word = c.map.count()), word = total)
 }
 
 positional fn shuffle(of: &[u64], stream: u64) {
-  let d = stack(Draw(state = stream))
+  let d = stack(SplitMix64.Stream(seed = stream))
   let n = length(of)
   for k in 1..n {
     let i = n - k
@@ -769,9 +814,9 @@ positional fn map_rows(h: &Harness, scratch: &Arenas.Arena, source: Memory.Sourc
     c.absent = alloc([u64; n], &scratch.source) else { return }
     let shuffled = alloc([u64; n], &scratch.source) else { return }
     c.source = source
-    let keys = stack(Draw(state = 600))
-    let values = stack(Draw(state = 601))
-    let absent = stack(Draw(state = 602))
+    let keys = stack(SplitMix64.Stream(seed = 600))
+    let values = stack(SplitMix64.Stream(seed = 601))
+    let absent = stack(SplitMix64.Stream(seed = 602))
     for i in 0..n {
       let key = keys.next()
       c.keys[i] = key else { return }
@@ -783,57 +828,65 @@ positional fn map_rows(h: &Harness, scratch: &Arenas.Arena, source: Memory.Sourc
     shuffle(c.lookups, 603)
     shuffle(shuffled, 604)
     c.victims = shuffled[0..n / 2] else { return }
-    let context = address(cs[0])
-    offer(
-      &h,
-      &stack(Row(
-        name = "map_insert",
-        size = map_names[s],
-        operations = n,
-        context = context,
-        run = address(run_insert),
-        restore = null,
-        digest = address(digest_table),
-      )),
-    )
+    let context = unsafe { address(cs[0]) }
+    unsafe {
+      offer(
+        &h,
+        &stack(Row(
+          name = "map_insert",
+          size = map_names[s],
+          operations = n,
+          context = context,
+          run = address(run_insert),
+          restore = null,
+          digest = address(digest_table),
+        )),
+      )
+    }
     // The other rows begin with a full map, also where the row above was left out.
-    let _ = run_insert(given = context)
-    offer(
-      &h,
-      &stack(Row(
-        name = "map_find",
-        size = map_names[s],
-        operations = n,
-        context = context,
-        run = address(run_find_key),
-        restore = null,
-        digest = address(digest_last),
-      )),
-    )
-    offer(
-      &h,
-      &stack(Row(
-        name = "map_miss",
-        size = map_names[s],
-        operations = n,
-        context = context,
-        run = address(run_miss),
-        restore = null,
-        digest = address(digest_last),
-      )),
-    )
-    offer(
-      &h,
-      &stack(Row(
-        name = "map_remove",
-        size = map_names[s],
-        operations = n / 2,
-        context = context,
-        run = address(run_remove),
-        restore = address(restore_map),
-        digest = address(digest_table),
-      )),
-    )
+    let _ = unsafe { run_insert(given = context) }
+    unsafe {
+      offer(
+        &h,
+        &stack(Row(
+          name = "map_find",
+          size = map_names[s],
+          operations = n,
+          context = context,
+          run = address(run_find_key),
+          restore = null,
+          digest = address(digest_last),
+        )),
+      )
+    }
+    unsafe {
+      offer(
+        &h,
+        &stack(Row(
+          name = "map_miss",
+          size = map_names[s],
+          operations = n,
+          context = context,
+          run = address(run_miss),
+          restore = null,
+          digest = address(digest_last),
+        )),
+      )
+    }
+    unsafe {
+      offer(
+        &h,
+        &stack(Row(
+          name = "map_remove",
+          size = map_names[s],
+          operations = n / 2,
+          context = context,
+          run = address(run_remove),
+          restore = address(restore_map),
+          digest = address(digest_table),
+        )),
+      )
+    }
     let first = &c.source
     Growable.free_map(of = &c.map, from = &first)
     scratch.reset(before)
@@ -842,25 +895,27 @@ positional fn map_rows(h: &Harness, scratch: &Arenas.Arena, source: Memory.Sourc
 
 // ---- The program
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 23) }
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 23) } }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let p = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
   if not p.open(start, &why) { return p.end(1) }
   let words = stack(Lists.List(Environment.Argument))
   if not p.environment.arguments(&p.room, &words, &why) { return p.end(1) }
-  let h = stack(Harness(quick = false, only = ""))
+  let h = stack(Harness(quick = false, clock = false, only = ""))
   var i: u64 = 0
   while i < words.count bound 16 {
-    let word = (words.used()[i] else Environment.Argument()).text
+    let word = Environment.word(words.used(), i)
     if word == "--quick" {
       h.quick = true
+    } else if word == "--clock" {
+      h.clock = true
     } else if word == "--only" {
       i += 1
-      h.only = (words.used()[i] else Environment.Argument()).text
+      h.only = Environment.word(words.used(), i)
     } else {
-      Console.write_error("rivals [--quick] [--only <start of a name>]\n")
+      Console.write_error("rivals [--quick] [--clock] [--only <start of a name>]\n")
       return p.end(2)
     }
     i += 1
@@ -883,3 +938,5 @@ fn command(start: ptr) -> u32 {
   scratch.close()
   return p.end(0)
 }
+
+program Rivals { entry Rivals }

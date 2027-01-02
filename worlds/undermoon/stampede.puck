@@ -86,7 +86,7 @@ export fn anew(own: &Rush) {
   own.shake = 0
   own.eye = (13, 2.4, -11)
   own.look = (-2, 7, 4)
-  for k in 0..pillars { own.broke[k] = 0 }
+  own.broke = 0
 }
 
 /// Where a pillar stands along the way.

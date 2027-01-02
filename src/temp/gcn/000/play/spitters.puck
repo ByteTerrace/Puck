@@ -1,0 +1,397 @@
+/// The Cannon Beetles' young: they spit stones that roll. One kind's stones run after a captain, and one sits in the
+/// ground and comes out when somebody is near. From `Kabuto.cpp` and `KabutoState.cpp` of the original.
+module Spitters
+import Bearings
+import Casts
+import Falls
+import Foes
+import Frames
+import Gekkos
+import Points
+import Poses
+import Pyramids
+import Senses
+import Settings
+
+export const red: u32 = 95
+export const rooted: u32 = 96
+/// What it is doing. The numbers are those of the original. From 6 on it is the one that sits in the ground.
+const dies: u32 = 0
+const waits: u32 = 1
+const turns: u32 = 2
+const moves: u32 = 3
+const shakes: u32 = 4
+const attacks: u32 = 5
+const hides: u32 = 6
+const comes_out: u32 = 7
+const goes_in: u32 = 8
+const sits: u32 = 9
+const turns_there: u32 = 10
+const attacks_there: u32 = 11
+const shakes_there: u32 = 12
+
+/// What it notes: since when nothing has bothered it, where it goes, what it does next counted from 1, whether it
+/// walks, and whether it spits now.
+const calm: u32 = 0
+const goal: u32 = 0
+const next: u32 = 0
+const walks: u32 = 1
+const spits: u32 = 2
+
+const ten: Gekkos.Single = Gekkos.of("10")
+const n15: Gekkos.Single = Gekkos.of("15")
+const backward: Gekkos.Single = Gekkos.of("-1000")
+
+positional fn general(c: Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Settings.enemy_count) -> Gekkos.Single {
+  return Foes.set(c, f, n)
+}
+// `setRandTarget`.
+positional fn choose(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let near = general(c, f, Settings.enemy_home_radius)
+  let far = near.plus(Casts.chance(&c).times(general(c, f, Settings.enemy_territory_radius).minus(near)))
+  let home = c.foes[f].home
+  let at = Senses.at_of(c, f)
+  let way = Bearings.angle(at.x.minus(home.x), at.z.minus(home.z))
+  let angle = Bearings.quarter_turn.plus(way.plus(Casts.chance(&c).times(Bearings.half_turn)))
+  c.notes[f].p[goal] = Points.Point(
+    x = Gekkos.fused(far, Bearings.sine(angle), home.x),
+    y = home.y,
+    z = Gekkos.fused(far, Bearings.cosine(angle), home.z),
+  )
+}
+// `getSearchedTarget`: for a while after something has bothered it it sees all around.
+positional fn look(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> u16 in 0..Casts.bodies_most? {
+  let view = if c.notes[f].n[calm].less(general(c, f, Settings.enemy_alert_duration)) then Gekkos.of("180")
+      else general(c, f, Settings.enemy_view_angle)
+  let who = Senses.nearest(c, f, view, general(c, f, Settings.enemy_sight_radius)) else { return none }
+  c.notes[f].n[calm] = Gekkos.zero
+  return who
+}
+// `isAttackableTarget`: whether somebody is straight ahead.
+positional fn has_aim(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let facing = c.bodies[Casts.foe_body(f)].w.facing
+  let at = Senses.at_of(c, f)
+  let way = Points.Point(x = Bearings.sine(facing), y = Gekkos.zero, z = Bearings.cosine(facing))
+  let side = Points.Point(x = way.z.negated(), y = Gekkos.zero, z = way.x)
+  let far = general(c, f, Settings.enemy_sight_radius)
+  let half = Gekkos.half.times(far)
+  let middle = Points.Point(x = Gekkos.fused(way.x, half, at.x), y = at.y, z = Gekkos.fused(way.z, half, at.z))
+  let s = stack(Pyramids.Search(at = middle, radius = Gekkos.of("0.75").times(far), in_squares = true))
+  Pyramids.begin(&s, &c.near)
+  for _ in 0..1000 {
+    let who = Pyramids.next_near(&s, c.near) else { break }
+    let _ = Casts.is_near(&c, s, who)
+    if who >= Casts.first_foe or not c.bodies[who].is_alive { continue }
+    if let i = Casts.piki_of(who) { if c.pikis[i].act == Casts.goes_after { continue } }
+    let off = Points.minus(Casts.place_of(c, who), at)
+    if not Gekkos.size_of(off.y).less(general(c, f, Settings.enemy_fov))
+        or not Gekkos.size_of(Points.dot(side, off)).less(n15) {
+      continue
+    }
+    let ahead = Points.dot(way, off)
+    if ahead.above(n15) and ahead.less(far) { return true }
+  }
+  return false
+}
+
+positional fn leave(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let now = c.foes[f].state
+  c.foes[f].before = now
+  match now {
+    waits, turns, moves { Foes.clear(&c, f, Casts.stands_fast) }
+    shakes, attacks {
+      Foes.clear(&c, f, Casts.stands_fast)
+      c.foes[f].is_excited = false
+      if now == attacks { Foes.mark(&c, f, Casts.may_sleep) }
+    }
+    hides {
+      c.foes[f].is_hidden = false
+      c.bodies[Casts.foe_body(f)].is_solid = true
+      Foes.clear(&c, f, Casts.no_stone | Casts.is_proof | Casts.is_unseen)
+      Foes.mark(&c, f, Casts.shows_health | Casts.is_moving)
+    }
+    comes_out { Foes.clear(&c, f, Casts.wont_stop) }
+    goes_in {
+      c.foes[f].is_hidden = false
+      Foes.clear(&c, f, Casts.no_stone | Casts.is_proof)
+    }
+    else { }
+  }
+}
+positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  c.foes[f].state = to
+  if to != dies { c.notes[f].k[next] = 0 }
+  if to >= waits and to <= attacks {
+    c.foes[f].time = Gekkos.zero
+    if to != moves { Foes.mark(&c, f, Casts.stands_fast) }
+  }
+  if to <= attacks { Foes.stand_still(&c, f) }
+  match to {
+    dies {
+      Foes.die(&c, f)
+      Foes.clear(&c, f, Casts.may_sleep)
+      Foes.start_motion(&c, f, if c.foes[f].id == rooted then 10 else 0)
+    }
+    waits {
+      choose(&c, f)
+      Foes.start_motion(&c, f, 5)
+    }
+    turns { Foes.start_motion(&c, f, 4) }
+    moves {
+      c.notes[f].k[walks] = 0
+      Foes.start_motion(&c, f, 1)
+    }
+    shakes {
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, 2)
+    }
+    attacks {
+      c.notes[f].n[calm] = Gekkos.zero
+      c.foes[f].is_excited = true
+      Foes.clear(&c, f, Casts.may_sleep)
+      Foes.start_motion(&c, f, 3)
+    }
+    hides {
+      c.foes[f].is_hidden = true
+      c.bodies[Casts.foe_body(f)].is_solid = false
+      Foes.mark(&c, f, Casts.no_stone | Casts.is_proof | Casts.is_unseen)
+      Foes.clear(&c, f, Casts.shows_health | Casts.is_moving)
+      Foes.start_motion(&c, f, 11)
+      Foes.halt(&c, f)
+    }
+    comes_out {
+      // `lifeIncrement`.
+      c.foes[f].harm = Gekkos.zero
+      Foes.clear(&c, f, Casts.was_hurt)
+      let most = general(c, f, Settings.enemy_health)
+      let more = c.foes[f].health.plus(Gekkos.one)
+      c.foes[f].health = if more.above(most) then most else more
+      c.notes[f].n[calm] = Gekkos.zero
+      Foes.mark(&c, f, Casts.wont_stop)
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, 11)
+      shake(&c, f, backward)
+    }
+    goes_in {
+      c.foes[f].is_hidden = true
+      Foes.mark(&c, f, Casts.no_stone | Casts.is_proof)
+      c.foes[f].is_excited = false
+      Foes.start_motion(&c, f, 12)
+    }
+    sits { Foes.start_motion(&c, f, 7) }
+    turns_there { Foes.start_motion(&c, f, 6) }
+    attacks_there {
+      c.notes[f].n[calm] = Gekkos.zero
+      Foes.clear(&c, f, Casts.may_sleep)
+      Foes.start_motion(&c, f, 8)
+    }
+    shakes_there { Foes.start_motion(&c, f, 9) }
+    else { }
+  }
+}
+positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  leave(&c, f)
+  begin(&c, f, to)
+}
+/// `onInit`.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.notes[f].n[calm] = Gekkos.zero
+  c.notes[f].k[spits] = 0
+  if c.foes[f].id == rooted { Foes.fix(&c, f) }
+  begin(&c, f, if c.foes[f].id == rooted then hides else waits)
+}
+/// `createStoneAttack`: where a stone comes out of its mouth now.
+export positional fn spits_at(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> Points.Point? {
+  if c.notes[f].k[spits] == 0 { return none }
+  c.notes[f].k[spits] = 0
+  let b = Casts.foe_body(f)
+  let mouth = Frames.place_in(c.stances[b].frames[Foes.joint(c, f, 0)])
+  return Points.Point(x = mouth.x, y = Gekkos.of("25").plus(c.bodies[b].w.at.y), z = mouth.z)
+}
+
+positional fn end_with(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32 in 0..16) {
+  c.notes[f].k[next] = i32(to) + 1
+  Foes.let_end(&c, f)
+}
+positional fn go_on(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let to = u32(c.notes[f].k[next] - 1) else { return }
+  change(&c, f, to)
+}
+positional fn shake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, angle: Gekkos.Single) {
+  let far = general(c, f, Settings.enemy_shake_range)
+  let knock = general(c, f, Settings.enemy_shake_knockback)
+  Senses.shake_captains(&c, f, far, knock, general(c, f, Settings.enemy_shake_damage), backward)
+  Senses.shake_pikmin(&c, f, far, knock, angle)
+  Senses.shake_off(&c, f, angle)
+}
+positional fn is_dead(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if not Foes.is_dead(c, f) { return false }
+  change(&c, f, dies)
+  return true
+}
+positional fn walk(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if Senses.would_shake(c, f) {
+    end_with(&c, f, shakes)
+  } else if look(&c, f) != none {
+    end_with(&c, f, turns)
+    if has_aim(&c, f) { end_with(&c, f, attacks) }
+  } else {
+    let to = c.notes[f].p[goal]
+    if c.foes[f].time.above(Gekkos.of("6")) or Points.ground_square(Senses.at_of(c, f), to).less(Gekkos.of("625")) {
+      end_with(&c, f, waits)
+    } else {
+      let off = Senses.turn_to(&c, f, to)
+      if not Senses.is_within(off, Gekkos.of("30")) {
+        end_with(&c, f, turns)
+      } else if c.notes[f].k[walks] != 0 {
+        Senses.go_ahead(&c, f, general(c, f, Settings.enemy_move_speed))
+      }
+    }
+  }
+  if Foes.ends(c, f) {
+    c.notes[f].k[walks] = 0
+    Foes.mark(&c, f, Casts.stands_fast)
+    Foes.stand_still(&c, f)
+  }
+}
+// What the one in the ground does next where it has nobody straight ahead.
+positional fn next_there(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> u32 in 0..16 {
+  let who = look(&c, f) else { return goes_in }
+  return if Senses.is_within(
+    Senses.off_by(c, f, Casts.place_of(c, who)),
+    general(c, f, Settings.enemy_max_attack_angle),
+  ) then sits
+      else turns_there
+}
+positional fn act(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let cue: u32? = c.foes[f].cue
+  let is_over = cue == Poses.ended
+  let now = c.foes[f].state
+  match now {
+    dies { if is_over { Falls.kill(&c, f) } }
+    waits {
+      if is_dead(&c, f) { return }
+      if Senses.would_shake(c, f) {
+        end_with(&c, f, shakes)
+      } else if c.foes[f].time.above(Gekkos.of("3")) or look(&c, f) != none {
+        end_with(&c, f, turns)
+      }
+      c.foes[f].time = c.foes[f].time.plus(c.world.time)
+      if is_over { go_on(&c, f) }
+    }
+    turns {
+      if is_dead(&c, f) { return }
+      if Senses.would_shake(c, f) {
+        end_with(&c, f, shakes)
+      } else if let who = look(&c, f) {
+        let _ = Senses.turn_to(&c, f, Casts.place_of(c, who))
+        if has_aim(&c, f) { end_with(&c, f, attacks) }
+      } else {
+        let off = Senses.turn_to(&c, f, c.notes[f].p[goal])
+        if Gekkos.size_of(off).at_most(Bearings.half_turn.over(Gekkos.of("6"))) { end_with(&c, f, moves) }
+      }
+      if is_over { go_on(&c, f) }
+    }
+    moves {
+      if is_dead(&c, f) { return }
+      walk(&c, f)
+      c.foes[f].time = c.foes[f].time.plus(c.world.time)
+      if cue == 0 { c.notes[f].k[walks] = 1 } else if is_over { go_on(&c, f) }
+    }
+    shakes, shakes_there {
+      if cue == 2 {
+        shake(&c, f, c.bodies[Casts.foe_body(f)].w.facing)
+        c.foes[f].itch = Gekkos.zero
+        let _ = is_dead(&c, f)
+      } else if is_over and not is_dead(&c, f) {
+        change(&c, f, if now == shakes then attacks else attacks_there)
+      }
+    }
+    attacks {
+      if is_dead(&c, f) { return }
+      if cue == 2 {
+        c.notes[f].k[spits] = 1
+      } else if is_over {
+        if Senses.would_shake(c, f) {
+          change(&c, f, shakes)
+        } else {
+          change(&c, f, if look(&c, f) != none then turns else waits)
+        }
+      }
+    }
+    hides {
+      let who = look(&c, f) else { return }
+      let to = Casts.place_of(c, who)
+      let at = Senses.at_of(c, f)
+      c.bodies[Casts.foe_body(f)].w.facing = Bearings.angle(to.x.minus(at.x), to.z.minus(at.z))
+      change(&c, f, comes_out)
+    }
+    comes_out {
+      if not is_over or is_dead(&c, f) { return }
+      if Senses.would_shake(c, f) {
+        change(&c, f, shakes_there)
+      } else if has_aim(&c, f) {
+        change(&c, f, attacks_there)
+      } else {
+        change(&c, f, next_there(&c, f))
+      }
+    }
+    goes_in {
+      Senses.shake_off(&c, f, backward)
+      if is_over { change(&c, f, hides) }
+    }
+    sits {
+      if is_dead(&c, f) { return }
+      if Senses.would_shake(c, f) {
+        end_with(&c, f, shakes_there)
+      } else if has_aim(&c, f) {
+        end_with(&c, f, attacks_there)
+      } else {
+        let to = next_there(&c, f)
+        if to == turns_there { end_with(&c, f, to) } else { c.notes[f].k[next] = i32(to) + 1 }
+      }
+      if is_over { go_on(&c, f) }
+    }
+    turns_there {
+      if is_dead(&c, f) { return }
+      if Senses.would_shake(c, f) {
+        end_with(&c, f, shakes_there)
+      } else if let who = look(&c, f) {
+        let off = Senses.turn_to(&c, f, Casts.place_of(c, who))
+        if has_aim(&c, f) {
+          end_with(&c, f, attacks_there)
+        } else if Senses.is_within(off, general(c, f, Settings.enemy_max_attack_angle)) {
+          end_with(&c, f, sits)
+        } else {
+          c.notes[f].k[next] = i32(turns_there) + 1
+        }
+      } else {
+        end_with(&c, f, goes_in)
+      }
+      if is_over { go_on(&c, f) }
+    }
+    attacks_there {
+      if is_dead(&c, f) { return }
+      if cue == 2 {
+        c.notes[f].k[spits] = 1
+      } else if is_over {
+        if Senses.would_shake(c, f) {
+          change(&c, f, shakes_there)
+        } else if has_aim(&c, f) {
+          change(&c, f, attacks_there)
+        } else {
+          change(&c, f, next_there(&c, f))
+        }
+      }
+    }
+    else { }
+  }
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if Foes.has(c, f, Casts.was_met | Casts.was_hurt) or c.foes[f].stuck != 0 { c.notes[f].n[calm] = Gekkos.zero }
+  if c.notes[f].n[calm].less(general(c, f, Settings.enemy_alert_duration)) {
+    c.notes[f].n[calm] = c.notes[f].n[calm].plus(c.world.time)
+  }
+  act(&c, f)
+}

@@ -5,6 +5,7 @@
 /// [Pairing], then [Forks].
 module RunTrials
 import Arenas
+import Edited
 import Forks
 import Interpreter
 import Pairing
@@ -41,32 +42,50 @@ export const lent_bytes: u64 = 1 << 18
 /// How a run ended: what it gave, or at which fault.
 export struct Ended { how: Interpreter.Stop count: u32 gives: [u128; 4] fault: u64 }
 
-/// Runs the first function of [m] with the numbers [given], of which there are 8 at most.
-export positional fn ran(m: &Pir.Module, memory: &[u8], given: [u64], from: &Arenas.Arena, made: &Ended) {
-  let r = stack(Interpreter.Run)
+/// Opens [r] on [m] over [memory], whose first byte has the address [trial_base], and enters its first function with
+/// the numbers [given], of which there are 8 at most. The caller sets [Interpreter.Run.left] first. Returns `false` if
+/// there is nothing to run, and then [made] says how that ended.
+export positional fn entered(
+  r: &Interpreter.Run,
+  m: &Pir.Module,
+  memory: &[u8],
+  given: [u64],
+  from: &Arenas.Arena,
+  made: &Ended,
+) -> bool {
   made.how = .unknown
   made.count = 0
   made.fault = 0
   r.module = m
   r.memory = memory
   r.base = trial_base
-  r.left = 1 << 20
-  if not Interpreter.open(r = &r, from = &from.source) { return }
+  if not Interpreter.open(r = &r, from = &from.source) { return false }
   let count = u32(min(length(given), 8))
-  let own = r.arguments(count, &from.source) else { return }
-  for k in 0..count { own[k] = given[k] else { return } }
+  let own = r.arguments(count, &from.source) else { return false }
+  for k in 0..count { own[k] = given[k] else { return false } }
   let begun = r.enter(0, &from.source)
-  if begun != .none {
-    made.how = begun
-    return
-  }
-  made.how = r.go(&from.source)
+  if begun == .none { return true }
+  made.how = begun
+  return false
+}
+
+/// Says in [made], whose [Ended.how] is where [r] stopped, at which fault that was or what the run gave.
+export positional fn ended(r: &Interpreter.Run, made: &Ended) {
   if made.how == .fault { made.fault = r.asked }
   if made.how == .done {
     let gives = r.handed()
     made.count = u32(min(length(gives), 4))
     for k in 0..min(length(gives), 4) { made.gives[k] = gives[k] }
   }
+}
+
+/// Runs the first function of [m] with the numbers [given], of which there are 8 at most.
+export positional fn ran(m: &Pir.Module, memory: &[u8], given: [u64], from: &Arenas.Arena, made: &Ended) {
+  let r = stack(Interpreter.Run)
+  r.left = 1 << 20
+  if not entered(&r, &m, memory, given, &from, &made) { return }
+  made.how = r.go(&from.source)
+  ended(&r, &made)
 }
 
 // How the run of the source [source] with the numbers [given] ends.
@@ -155,6 +174,23 @@ fn @main(%a: u32, %b: u32) -> (u32) effect pure {
 }
 """
 
+/// Reads [source] into [m] ([read]) and has [c], whose arena has memory, hold the steps of its first function, which
+/// [body] shows. Returns `false` for a text that is no right code or has no function.
+export positional fn opens(
+  c: &Edited.Code,
+  m: &Pir.Module,
+  body: &Pir.Body,
+  source: [u8],
+  from: &Arenas.Arena,
+) -> bool {
+  if read(source, &m, &from) != .same { return false }
+  c.room.open(&c.arena.source)
+  let f = m.functions.get(0) else { return false }
+  if not Pir.show(of = &m, function = f, to = &body) { return false }
+  c.read(&body)
+  return true
+}
+
 /// Whether the verifier takes [m].
 export positional fn verifies(m: &Pir.Module, from: &Arenas.Arena) -> bool {
   let told = stack(Texts.Writer(to = stack([u8; 256])))
@@ -198,18 +234,22 @@ export positional fn passed(m: &Pir.Module, from: &Arenas.Arena, order: Polishin
       let body = stack(Pir.Body)
       if not Pir.show(of = &m, function = one, to = &body) { return false }
       if Forks.run(&finder, &m, body, &to) {
-        body.steps = to.steps.used()
-        body.values = to.values.used()
-        body.regions = to.regions.used()
-        body.operands = to.operands.used()
-        body.numbers = to.numbers.used()
-        body.names = to.names.used()
+        to.show_in(&body)
         Polishing.takes(&m, &rows, at, &body)
       }
       if finder.room.short { return false }
     }
   }
   return not rows.short
+}
+
+/// Fills [memory] and [other], which are as long as each other, with the same bytes, which differ from place to place.
+export positional fn same_bytes(memory: &[u8], other: &[u8]) {
+  for k in 0..min(length(memory), length(other)) {
+    let nth: u32 = wrap(k)
+    memory[k] = wrap(u8(wrap(nth * 2654435761) >> 21))
+    other[k] = memory[k]
+  }
 }
 
 // Fills [memory] with small numbers, and some that are an end of their type.

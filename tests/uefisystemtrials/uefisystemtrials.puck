@@ -9,7 +9,7 @@
 /// `not_supported` for durable flushes (`Lasts.stored`) and child processes (`Children`). Prints `puck: uefi system ok`
 /// switches the machine off on success (and returns 0 where the firmware does not), or returns the failing trial number
 /// (non-zero, which UEFI receives as an `EFI_ERROR`).
-raw module UefiSystemTrials
+module UefiSystemTrials
 import Children
 import Console
 import Disk
@@ -19,7 +19,7 @@ import FileSystem
 import Lists
 import Program
 import Services
-import Startup
+import UefiStartup
 import SystemErrors
 import Threads
 import Time
@@ -87,7 +87,7 @@ positional fn check_disk(p: &Program.Program) -> u32 {
 entry(start: ptr) -> u32 {
   let p = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
-  if not p.open(start, &why) { return 1 }
+  if unsafe { not p.open(start, &why) } { return 1 }
   let here = p.environment.working_folder(&p.room, &why) else { return 2 }
   if here != "/" { return 3 }
   if p.environment.variable("HOME", &p.room, &why) != none or why.kind != .absent { return 4 }
@@ -97,9 +97,9 @@ entry(start: ptr) -> u32 {
   let t1 = Time.timer()
   if t1.since(t0).is_shorter(Durations.milliseconds(5)) { return 6 }
   let word = stack([0u32])
-  if not Threads.wait(at = address(word), expected = 1, time = greatest(u64)) { return 7 }
+  if unsafe { not Threads.wait(at = address(word), expected = 1, time = greatest(u64)) } { return 7 }
   let delay = Durations.milliseconds(2)
-  if Threads.wait(at = address(word), expected = 0, time = delay.nanoseconds) { return 8 }
+  if unsafe { Threads.wait(at = address(word), expected = 0, time = delay.nanoseconds) } { return 8 }
   if Time.timer().since(t1).is_shorter(delay) { return 9 }
   let disk_code = check_disk(&p)
   if disk_code != 0 { return p.end(disk_code) }
@@ -121,6 +121,8 @@ entry(start: ptr) -> u32 {
   if not Console.write("puck: uefi system ok\n") { return 51 }
   let code = p.end(0)
   // So that who runs the trials can tell this end from a machine that hangs.
-  Startup.switch_off()
+  UefiStartup.switch_off()
   return code
 }
+
+program UefiSystemTrials { entry UefiSystemTrials }

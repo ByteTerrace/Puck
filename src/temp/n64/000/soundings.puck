@@ -1,0 +1,592 @@
+/// Has the port's sound do again what the original's was asked by the game: groups, songs, effects, faders, and what
+/// sounds in space. What the original has told its mixer by that stands in the recording too. So there are two mixers
+/// here, one that is told by the port and one that is told by the recording, and after each step they have to be the
+/// same. What comes out is compared as well.
+module Soundings
+import Banks
+import Emitters
+import Frames
+import Instruments
+import Jukeboxes
+import Levels
+import Mixers
+import Radios
+import Singles
+import Songs
+import Speeches
+import Sprays
+import Studios
+import Texts
+import Unzips
+input rom: [u8]
+input asked: [u8]
+input said: [u8]
+input heard: [u8]
+
+const names_most: u32 = 512
+
+// What the original knows the things in space by. Their places here are in the same order.
+export struct Names { all: [u32; names_most] count: u32 in 0..=names_most = 0 }
+
+export state {
+  studio: Studios.Studio
+  desk: Unzips.Desk
+  right: Mixers.Board
+  speaker: Speeches.Speaker
+  radio: Radios.Radio
+  jukebox: Jukeboxes.Jukebox
+  dice: u32 = 0
+  flags: [u8; 256]
+  counters: [i32; 256]
+  level: u32 = 0
+  room: [u8; 262144]
+  told: u32 = 0                               // So many groups of the original's are there here as well.
+  speech: [Mixers.Speech; Mixers.voices_most]
+  own_speech: [Mixers.Speech; 1]
+  sound: Mixers.Sound
+  names: Names
+  songs: [u32; 2]                             // The songs that a crossing gave, for the original and here.
+  is_read: bool = false
+  is_over: bool = false
+  at: u32 = 0
+  said_at: u32 = 0
+  blocks: u32 = 0
+  played: u32 = 0
+  agreed: u32 = 0
+  was_right: [bool; 8]                        // Whether the last blocks agreed.
+  steps: u32 = 0                              // How often the mixers were compared, and how often they were the same.
+  same: u32 = 0
+  answers: u32 = 0
+  wrong_answers: u32 = 0
+  answer: u32 = 0
+  looks: u32 = 0                              // How often what is said was compared, and how often it was the same.
+  same_looks: u32 = 0
+  lines: [u8; 262144]
+  used: u32 in 0..=262144 = 0
+}
+
+positional fn word_at(b: [u8], n: u64) -> u32 {
+  let place = b[n * 4..][0..4] else { return 0 }
+  return load(u32, place)
+}
+positional fn point_of(w: [u32; 24], n: u32 in 0..=21) -> Frames.Point {
+  return Frames.Point(
+    x = Singles.Single(bits = w[n]),
+    y = Singles.Single(bits = w[n + 1]),
+    z = Singles.Single(bits = w[n + 2]),
+  )
+}
+positional fn single_of(bits: u32) -> Singles.Single { return Singles.Single(bits = bits) }
+positional fn after_of(n: u32) -> Instruments.After {
+  return if n == 1 then .stop else if n == 2 then .pause else if n == 3 then .mute else .nothing
+}
+
+positional fn place_of(n: &Names, name: u32) -> u32 in 0..names_most {
+  for i in 0..n.count { if n.all[i] == name { return i } }
+  let own = min(n.count, names_most - 1)
+  n.all[own] = name
+  n.count = own + 1
+  return own
+}
+
+const spoken_size: u32 = 1040
+const blocks_each: u32 = 64
+
+// What differs between two voices, as a letter, or nothing.
+positional fn different(a: Mixers.Voice, b: Mixers.Voice) -> [u8] {
+  if a.life != b.life { return "l" }
+  if a.life == .silent { return "" }
+  if a.pitch != b.pitch { return "p" }
+  for k in 0..3 { if a.wanted[k] != b.wanted[k] { return "v" } }
+  if a.wanted[3] != b.wanted[3] { return "e" }
+  if (a.address != b.address and not a.is_spoken) or a.at != b.at { return "a" }
+  if a.is_held != b.is_held { return "h" }
+  if a.rises != b.rises or a.falls != b.falls or a.fades != b.fades or a.stays.bits != b.stays.bits { return "s" }
+  return ""
+}
+
+// What differs in what is said, or nothing.
+positional fn other_speech(s: Speeches.Speaker, w: [u32; 24]) -> [u8] {
+  if u32(s.state) != w[0] { return "state" }
+  if s.state == .idle { return "" }
+  if u32(s.flow) != w[1] { return "flow" }
+  if s.frames != w[2] { return "frames" }
+  if s.taken != w[3] { return "taken" }
+  if s.put != w[4] { return "put" }
+  if (if s.voice < Mixers.voices_most then s.voice else 0xFFFFFFFF) != w[5] { return "voice" }
+  if s.state != .starting and s.heard != w[6] { return "heard" }
+  if s.state == .playing and s.time.bits != w[7] { return "time" }
+  if s.state == .stopping and s.leaves != w[9] { return "leaves" }
+  if s.put < s.size { return "" }
+  var sum: u32 = 0x811C9DC5
+  for i in 0..s.size {
+    let own: u16 = wrap(s.ring[i])
+    sum = wrap((sum ^ (u32(own) & 255)) * 16777619)
+    sum = wrap((sum ^ (u32(own) >> 8)) * 16777619)
+  }
+  return if sum == w[8] then "" else "samples"
+}
+
+// The same for which song plays.
+positional fn other_song(j: Jukeboxes.Jukebox, dice: u32, w: [u32; 24]) -> [u8] {
+  if j.now.id != w[0] { return "id" }
+  if wrap((j.now.group << 16) | j.now.song) != w[1] { return "song" }
+  if j.now.number != w[2] { return "number" }
+  let marks = (if j.is_changing then 1u32 else 0)
+      | (if j.is_ending then 2 else 0)
+      | (if j.is_playing then 4 else 0)
+      | (if j.short_plays then 8 else 0)
+      | (if j.short_starts then 16 else 0)
+      | (if j.other_plays then 32 else 0)
+      | (if j.waits then 64 else 0)
+      | (if j.counts then 128 else 0)
+      | (if j.has_instead then 256 else 0)
+      | (if j.has_other then 512 else 0)
+      | (if j.box_is_new then 1024 else 0)
+  if marks != w[3] { return "marks" }
+  if wrap((j.due.group << 16) | j.due.song) != w[4] { return "due" }
+  if wrap((j.saved.group << 16) | j.saved.song) != w[5] { return "saved" }
+  if j.waited.bits != w[6] { return "time" }
+  if wrap(u32(j.counts_to)) != w[7] or wrap(u32(j.counts_from)) != w[8] { return "rounds" }
+  if j.depth != w[9] { return "depth" }
+  if dice != w[10] { return "dice" }
+  return if u32(j.left_count) == w[11] then "" else "count"
+}
+
+tick {
+  if not is_read {
+    is_read = true
+    is_over = not Studios.begin(&studio, &desk, rom, Studios.Size())
+    Mixers.begin(&right, rom)
+  }
+  let to = stack(Texts.Writer(to = &lines[used..]))
+  let words = length(asked) / 4
+  var done: u32 = 0
+  while at < words and done < blocks_each and not is_over bound 65536 else { } {
+    let head = word_at(asked, at)
+    let kind = head >> 16
+    let long = head & 0xFFFF
+    let w = stack([u32; 24])
+    for i in 0..min(long, 24) { w[i] = word_at(asked, u64(at) + 1 + i) }
+    at = at + long + 1
+    let n = w[0] % Mixers.voices_most
+    match kind {
+      1 {
+        let form: Mixers.Form = if w[7] == 0 then .plain else .packed
+        Mixers.put(
+          &right,
+          n,
+          Mixers.Sample(
+            info = w[1],
+            address = w[2],
+            offset = w[3],
+            length = w[4],
+            loop = w[5],
+            loop_length = w[6],
+            form = form,
+          ),
+          w[8] != 0,
+        )
+      }
+      2 {
+        Mixers.set_shape(
+          &right,
+          n,
+          Mixers.Shape(
+            rises = wrap(u16(w[1])),
+            falls = wrap(u16(w[2])),
+            stays = wrap(u16(w[3])),
+            fades = wrap(u16(w[4])),
+          ),
+        )
+      }
+      3 { Mixers.release(&right, n, w[1] != 0) }
+      4 { Mixers.start(&right, n) }
+      5 { Mixers.let_go(&right, n) }
+      6 { Mixers.set_pitch(&right, n, w[1]) }
+      7 { Mixers.set_volume(&right, n, w[1], w[2], w[3], w[4]) }
+      8 { Mixers.break_off(&right, n) }
+      9 { Mixers.end(&right, n) }
+      10 { Mixers.silence(&right, n) }
+      11 {
+        for side in 0..2 {
+          let b = if side == 0 then &studio.board else &right
+          Mixers.begin_echo(&b, min(w[0] & 0xFFFF, 1000), min(w[0] >> 16, 1000), (w[4] >> 16) & 255, w[6] >> 24)
+        }
+      }
+      12 {
+        Mixers.end_echo(&studio.board)
+        Mixers.end_echo(&right)
+      }
+      20 {
+        // What was said in this block, voice by voice.
+        var i: u32 = 0
+        while word_at(said, u64(said_at) * (spoken_size / 4)) == blocks
+            and u64(said_at) * spoken_size < length(said)
+            and i < Mixers.voices_most bound Mixers.voices_most else { } {
+          let from = said[u64(said_at) * spoken_size + 16..][0..1024] else { break }
+          for k in 0..512u32 { speech[i].samples[k] = load(i16, from[k * 2..][0..2]) }
+          said_at = said_at + 1
+          i = i + 1
+        }
+        Studios.step(&studio)
+        steps = sat(steps + 1)
+        var is_same = true
+        for v in 0..Mixers.voices_most {
+          let what = different(studio.board.voices[v], right.voices[v])
+          if length(what) == 0 { continue }
+          if is_same {
+            to.write("block ")
+            to.write_number(blocks)
+            to.write(":")
+          }
+          is_same = false
+          to.write(" ")
+          to.write_number(v)
+          to.write(what)
+        }
+        if is_same { same = sat(same + 1) } else { to.write("\n") }
+        Mixers.mix(&right, rom, speech[..], &sound)
+        Speeches.read_on(speaker, studio.board, &own_speech[0])
+        Mixers.mix(&studio.board, rom, own_speech[..], &sound)
+        let own = heard[u64(blocks) * 768..][0..768] else {
+          at = u32(words)
+          break
+        }
+        var wrong: u32 = 0
+        for k in 0..Mixers.block {
+          let l = load(i16, own[k * 4..][0..2])
+          let r = load(i16, own[k * 4 + 2..][0..2])
+          if l != sound.frames[k].x or r != sound.frames[k].y { wrong = wrong + 1 }
+        }
+        if wrong == 0 { agreed = sat(agreed + 1) }
+        was_right[blocks % 8] = wrong == 0
+        blocks = blocks + 1
+        done = done + 1
+      }
+      // It begins again, and what was put together and not played yet is gone.
+      21 {
+        Mixers.begin(&right, rom)
+        right.rate = studio.board.rate
+        for k in played..max(blocks, played) { if was_right[k % 8] { agreed = sat(agreed - 1) } }
+        blocks = played
+      }
+      22 { played = sat(played + w[0]) }
+      40 {
+        // The jukebox has taken its own groups already. They have to be the same.
+        if told < studio.bank.group_count {
+          if Banks.id_of(studio.bank, told) != w[0] { to.write("another group\n") }
+        } else if not Banks.push(&studio.bank, w[0]) {
+          to.write("no such group\n")
+        }
+        told = sat(told + 1)
+      }
+      41 {
+        Banks.pop(&studio.bank)
+        told = studio.bank.group_count
+      }
+      42 {
+        // With more to say it is what a crossing asks of itself.
+        if w[2] != 0 { continue }
+        if not Banks.load_song(&studio.bank, &desk, rom, w[1]) { to.write("no such song\n") }
+        answer = Songs.play(&studio.songs, &studio.band, studio.bank, w[0], w[1], Songs.Opening())
+      }
+      43 { Songs.stop(&studio.songs, &studio.band, &studio.board, w[0]) }
+      44 { Songs.pause(&studio.songs, &studio.band, &studio.board, w[0]) }
+      45 { Songs.resume(&studio.songs, w[0]) }
+      46 { Songs.mute(&studio.songs, w[0], w[1], w[2]) }
+      47 { Songs.fade(&studio.songs, &studio.band, w[0] & 0xFF, w[1] & 0xFFFF, w[2], after_of(w[3])) }
+      48 {
+        let is_there = Banks.load_song(&studio.bank, &desk, rom, w[5])
+        if not is_there and w[11] & 2 == 0 { to.write("no such song\n") }
+        answer = Songs.cross(
+          &studio.songs,
+          &studio.band,
+          studio.bank,
+          &studio.board,
+          Songs.Crossing(
+            from = w[0],
+            out_time = w[1] & 0xFFFF,
+            to = w[2],
+            in_time = w[3] & 0xFFFF,
+            group = w[4],
+            song = w[5],
+            loud = w[6] & 0xFF,
+            mute_low = w[8],
+            mute_high = w[9],
+            speed = w[10] & 0xFFFF,
+            ways = w[11],
+          ),
+        )
+      }
+      49 { Songs.set_loop(&studio.songs, w[0], w[1] != 0) }
+      51 { Songs.set_speed(&studio.songs, w[0], w[1] & 0xFFFF) }
+      60 { answer = Instruments.start_effect(&studio.band, studio.bank, &studio.board, w[0], w[1] & 0xFF, w[2] & 0xFF) }
+      62 { Instruments.let_go(&studio.band, w[0]) }
+      63 { Instruments.set_side(&studio.band, w[0], w[1]) }
+      64 { Instruments.set_back(&studio.band, w[0], w[1]) }
+      65 { Instruments.set_bend(&studio.band, w[0], w[1]) }
+      66 { Instruments.set_doppler(&studio.band, w[0], w[1]) }
+      67 { Instruments.set_loud(&studio.band, w[0], w[1]) }
+      68 { Instruments.set_part(&studio.band, &studio.bank, w[0], w[1]) }
+      70 {
+        let o = Emitters.Order(
+          at = point_of(w, 1),
+          goes = point_of(w, 4),
+          reach = single_of(w[7]),
+          bow = single_of(w[8]),
+          flags = w[9],
+          effect = w[10],
+          group = w[11],
+          loudest = w[12],
+          softest = w[13],
+        )
+        if w[0] == 0 {
+          answer = Emitters.sound_once(studio.space, &studio.band, studio.bank, &studio.board, o)
+        } else {
+          Emitters.add(&studio.space, place_of(&names, w[0]), o)
+        }
+      }
+      71 { Emitters.remove(&studio.space, &studio.band, place_of(&names, w[0])) }
+      72 { Emitters.move(&studio.space, place_of(&names, w[0]), point_of(w, 1), point_of(w, 4), w[7]) }
+      73 {
+        let e = Emitters.Ear(
+          at = point_of(w, 1),
+          goes = point_of(w, 4),
+          ahead = point_of(w, 7),
+          up = point_of(w, 10),
+          loud = w[17],
+        )
+        Emitters.listen(&studio.space, w[0], e, single_of(w[13]), single_of(w[14]), single_of(w[15]), w[16] & 1 != 0)
+      }
+      74 {
+        let e = Emitters.Ear(
+          at = point_of(w, 1),
+          goes = point_of(w, 4),
+          ahead = point_of(w, 7),
+          up = point_of(w, 10),
+          loud = w[13],
+        )
+        Emitters.move_listener(&studio.space, w[0], e)
+      }
+      75 { Emitters.stop_listening(&studio.space, w[0]) }
+      80 { Instruments.fade(&studio.band, w[0] & 0xFF, w[1] & 0xFFFF, w[2], .nothing, 0) }
+      81 { Instruments.hold(&studio.band, w[0] & 0xFF, w[1] & 0xFFFF, w[2]) }
+      82 {
+        if w[2] != 0 { Instruments.fade(&studio.band, w[0] & 0xFF, w[1] & 0xFFFF, Instruments.music_part, .nothing, 0) }
+        if w[3] != 0 {
+          Instruments.fade(&studio.band, w[0] & 0xFF, w[1] & 0xFFFF, Instruments.effects_part, .nothing, 0)
+        }
+      }
+      83 { Studios.silence(&studio) }
+      84 { studio.band.is_mono = w[0] != 0 }
+      85, 86 {
+        Studios.restart(
+          &studio,
+          rom,
+          Studios.Size(voices = w[1], music = w[2], effects = w[3], rate = Mixers.rate_of(clamp(w[0], 8000, 48000))),
+        )
+        right.rate = studio.board.rate
+        studio.band.random = w[5]
+        studio.is_on = false
+        speaker.is_followed = false
+        told = 0
+      }
+      87 { studio.is_on = true }
+      88 { studio.is_on = false }
+      // The voice that a message has. The speaker takes it itself.
+      90 { answer = if speaker.voice < Mixers.voices_most then speaker.voice else 0xFFFFFFFF }
+      91, 92 { }
+      99 {
+        answers = sat(answers + 1)
+        if answer != w[0] {
+          wrong_answers = sat(wrong_answers + 1)
+          to.write("answer ")
+          to.write_number(answer)
+          to.write(" and not ")
+          to.write_number(w[0])
+          to.write("\n")
+        }
+      }
+      103 { Mixers.note_places(&studio.board) }
+      104 { Speeches.follow(&speaker, studio.board) }
+      113 { Speeches.advance(&speaker, &studio, rom) }
+      114 {
+        looks = sat(looks + 1)
+        let what = other_speech(speaker, w)
+        if length(what) == 0 {
+          same_looks = sat(same_looks + 1)
+        } else {
+          to.write_number(blocks)
+          to.write(": speech: ")
+          to.write(what)
+          to.write("\n")
+        }
+      }
+      120 {
+        if not Speeches.begin(&speaker, rom) { to.write("no speech\n") }
+        Radios.begin(&radio, w[1] & 0xFF)
+      }
+      121 { answer = Radios.say(&radio, &speaker, rom, w[0], w[1] & 0xFF) }
+      122 { Radios.set_scale(&radio, &speaker, &studio.board, single_of(w[0])) }
+      123 { Radios.queue(&radio, &speaker, w[0], w[1] & 0xFF, single_of(w[2]), Radios.way_of(w[3]), w[4] & 8 != 0) }
+      124 {
+        Radios.queue_first(&radio, &speaker, w[0], w[1] & 0xFF, single_of(w[2]), Radios.way_of(w[3]), w[4] & 8 != 0)
+      }
+      125 { Radios.advance(&radio, &speaker, &studio.band, &studio.board, rom, single_of(w[0])) }
+      126 { Radios.end(&radio, &speaker) }
+      127 { if speaker.state != .idle { Speeches.stop(&speaker, speaker.id) } }
+      128 { Radios.fade_out(&radio) }
+      129 { Radios.go_on(&radio) }
+      130 { Radios.hold(&radio) }
+      131 { Radios.let_go(&radio) }
+      132 { answer = if Radios.is_said(radio, speaker, radio.slot) then radio.message else 0xFFFFFFFF }
+      133 { answer = if Radios.is_idle(radio, speaker) then 1 else 0 }
+      134 { Radios.set_own(&radio, &speaker, &studio.board, w[0] & 0xFF) }
+      135 { answer = if Radios.is_said(radio, speaker, w[0]) then 1 else 0 }
+      136 { Radios.stop(&radio, &speaker, w[0] & 0xFF) }
+      137 { Radios.stop_all(&radio, &speaker) }
+      138 { Radios.stop_newest(&radio, &speaker) }
+      139 {
+        looks = sat(looks + 1)
+        if radio.slot == w[0]
+            and radio.waiting == wrap(16 - w[1])
+            and radio.delay.bits == w[2]
+            and radio.leaves.bits == w[3]
+            and radio.has_room == (w[4] != 0)
+            and (radio.message == w[5] or radio.slot == 0) {
+          same_looks = sat(same_looks + 1)
+        } else {
+          to.write("another state of the radio\n")
+        }
+      }
+      140 { speaker.state = .idle }
+      150 {
+        level = min(w[0], Levels.levels_most - 1)
+        Jukeboxes.begin(&jukebox)
+        if not Jukeboxes.load_short(&studio.bank) { to.write("no short songs\n") }
+      }
+      151 {
+        let b = Levels.open_things(rom, level, &desk, &room)
+        if not Jukeboxes.load_level(rom, b, level, &studio.bank) { to.write("no songs of the level\n") }
+      }
+      152 {
+        for i in 0..4u32 {
+          let which = w[2 + i * 2]
+          if which == 0 { continue }
+          if i % 2 == 0 {
+            flags[(which - 1) % 256] = wrap(u8(w[3 + i * 2]))
+          } else {
+            counters[(which - 1) % 256] = wrap(i32(w[3 + i * 2]))
+          }
+        }
+        let own = stack(Sprays.Dice(word = w[1]))
+        Jukeboxes.advance(
+          &jukebox,
+          &studio,
+          &desk,
+          rom,
+          level,
+          Jukeboxes.Signs(flags = flags[..], counters = counters[..]),
+          &own,
+          single_of(w[0]),
+        )
+        dice = own.word
+      }
+      153 {
+        if w[0] != 0 { continue }
+        Jukeboxes.enter(
+          &jukebox,
+          rom,
+          Jukeboxes.Box(
+            delay = single_of(w[1]),
+            other_delay = single_of(w[2]),
+            rounds = wrap(i32(w[3])),
+            rounds_most = wrap(i32(w[4])),
+            song = w[5],
+            after = w[6],
+            other = w[7],
+            in_time = w[8] & 65535,
+            out_time = w[9] & 65535,
+            is_entered = w[10] == 1,
+            ends_former = w[11] != 0,
+            breaks_off = w[12] == 1,
+            at_mark = w[13] == 1,
+            terms = Jukeboxes.Terms(flag = w[14], value = w[15], counter = w[16], count = wrap(i32(w[17]))),
+          ),
+        )
+      }
+      154 {
+        if w[0] == 0 { Jukeboxes.set_first(&jukebox, &studio, rom, w[2], single_of(w[3]), single_of(w[4]), w[1] != 0) }
+      }
+      155 { Jukeboxes.fade_out(&jukebox, &studio, single_of(w[0])) }
+      156 { Jukeboxes.stop(&jukebox, &studio) }
+      157 { Jukeboxes.restart(&jukebox, &studio, &desk, rom) }
+      158 { Jukeboxes.play_other(&jukebox, w[0], w[1]) }
+      159 { Jukeboxes.play_short(&jukebox, rom, w[0]) }
+      160 {
+        looks = sat(looks + 1)
+        let what = other_song(jukebox, dice, w)
+        if length(what) == 0 {
+          same_looks = sat(same_looks + 1)
+        } else {
+          to.write_number(blocks)
+          to.write(": jukebox: ")
+          to.write(what)
+          to.write("\n")
+        }
+      }
+      100 { Emitters.advance(&studio.space, &studio.band, studio.bank, &studio.board) }
+      101 { if studio.left != 1 or not studio.is_on { to.write("out of step\n") } }
+      102 { }
+      61 {
+        let own = place_of(&names, w[0])
+        if studio.space.emitters[own].sound != w[1] {
+          to.write("thing ")
+          to.write_number(own)
+          to.write(" has ")
+          to.write_number(studio.space.emitters[own].sound)
+          to.write(" and not ")
+          to.write_number(w[1])
+          to.write("\n")
+        }
+      }
+      else {
+        to.write("unknown ")
+        to.write_number(kind)
+        to.write("\n")
+      }
+    }
+  }
+  if at >= words and not is_over {
+    is_over = true
+    to.write_number(same)
+    to.write(" of ")
+    to.write_number(steps)
+    to.write(" mixers are the same, ")
+    to.write_number(sat(answers - wrong_answers))
+    to.write(" of ")
+    to.write_number(answers)
+    to.write(" answers, ")
+    to.write_number(same_looks)
+    to.write(" of ")
+    to.write_number(looks)
+    to.write(" looks at the speech and the songs, ")
+    to.write_number(agreed)
+    to.write(" of ")
+    to.write_number(blocks)
+    to.write(" blocks\n")
+  }
+  used = min(used + u32(min(to.used, 262144)), 262144)
+}
+
+world soundings {
+  rate 60
+  data rom
+  data asked
+  data said
+  data heard
+  Soundings(rom = rom, asked = asked, said = said, heard = heard)
+  export lines = Soundings.lines
+  budget { cpu 8 MiB, gpu 1 MiB }
+}

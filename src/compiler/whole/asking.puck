@@ -3,7 +3,7 @@
 /// come from [NameBook], so only the files are looked into that have the word, and what a function does and a constant
 /// is worth from a reading of the module that has it, which proves nothing. Of a function that code of a processor can
 /// call it says too what a call costs ([Pricing]), for which the module is built.
-raw module Asking
+module Asking
 import Alike
 import BitProofs
 import CommandLines
@@ -25,6 +25,7 @@ import Pages
 import Passages
 import Paths
 import Pricing
+import Refactors
 import Shell
 import Similar
 import Sourcing
@@ -59,6 +60,7 @@ struct Answer {
   text: Excerpts.Page
   lines: &[Lines]   // By the sources.
   looked: Lists.List(Looked)
+  is_cut: bool      // Whether a part of it is missing, which was said.
 }
 
 /// Does the command with the words behind its name. Returns the exit code.
@@ -79,7 +81,7 @@ export positional fn ask(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   a.text.arena.close()
   a.book.close(&m)
   if CommandLines.given(&typed, CommandLine.opt_alike) { m.lap("writing the caches and closing the programs") }
-  return code
+  return if a.is_cut then max(code, 1) else code
 }
 
 positional fn say_reason(a: &Answer, first: bool, text: [u8]) -> bool {
@@ -216,7 +218,7 @@ positional fn alike(a: &Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
 positional fn show_source(a: &Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
   let t = &a.book.now.table
   let all = stack(Lists.List(Passages.Found))
-  Passages.find(&t, asked, a.book.having(&m, stack([Passages.last_in(asked)])), &all)
+  Passages.find(&t, asked, a.book.having(&m, stack([Texts.last_part(asked, '.')])), &all)
   if all.count > most_asked {
     a.say_count("", all.count, " declarations are called so. Name the module, or give paths:\n")
     for one in all.used() {
@@ -276,7 +278,7 @@ positional fn line(a: &Answer, source: u32, at: u32) -> u32 {
   if length(own.starts) == 0 {
     own.starts = a.book.now.table.room.line_starts((a.book.now.table.sources.get(source) else Symbols.Source()).text)
   }
-  return sat(u32(Views.partition_point(items = own.starts, before = (it) { it <= at })))
+  return Texts.line_at(own.starts, at)
 }
 
 // Puts the file and the line of the byte [at] of the page [of] behind the answer.
@@ -328,19 +330,12 @@ positional fn text_of(a: &Answer, n: Symbols.Name) -> [u8] {
   return all.used()
 }
 
-// Whether [text] is [asked] or ends with it behind a dot.
-positional fn ends(text: [u8], asked: [u8]) -> bool {
-  if length(asked) > length(text) or not Texts.ends_with(text = text, end = asked) { return false }
-  let before = length(text) - length(asked)
-  return before == 0 or text[before - 1] == '.'
-}
-
 positional fn is_meant(a: &Answer, n: Symbols.Name, asked: [u8]) -> bool {
-  if ends(text_of(&a, n), asked) { return true }
+  if Refactors.ends(text_of(&a, n), asked) { return true }
   if n.of != "state" { return false }
   var short = n
   short.of = ""
-  return ends(text_of(&a, short), asked)
+  return Refactors.ends(text_of(&a, short), asked)
 }
 
 // Whether [text] has the word [word], also with an `s` behind it.
@@ -489,7 +484,7 @@ positional fn put_blocks(a: &Answer, asked: [u8], to: &Lists.List(Symbols.Name))
       if kind == .Begin or kind == .Tick or kind == .State or kind == .Migrate or kind == .Entry {
         name = tree.titled(item)
       }
-      if kind == .State and ends(asked, "State") { name = "State" }
+      if kind == .State and Refactors.ends(asked, "State") { name = "State" }
       if name != "" { t.room.push(&to, Symbols.Name(page = k, item = item, of = name)) }
       item = Symbols.next_item(&tree, page.node, item)
     }
@@ -523,7 +518,7 @@ positional fn read_near(a: &Answer, m: &Shell.Shell, asked: [u8]) -> [Symbols.Na
 positional fn answer(a: &Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
   let t = &a.book.now.table
   let all = stack(Lists.List(Symbols.Name))
-  let last = Passages.last_in(asked)
+  let last = Texts.last_part(asked, '.')
   t.room.push_all(&all, names_with(&a, &m, stack([last, if last == "State" then "state" else ""])))
   put_blocks(&a, asked, &all)
   // What the library exports comes before the declarations of the node, the host and worlds.
@@ -593,7 +588,7 @@ positional fn answer(a: &Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
 }
 
 positional fn say_modules(a: &Answer, asked: [u8]) -> u32 {
-  if any(for c in asked { c >= 'A' and c <= 'Z' }) { return 0 }
+  if any(for c in asked { Texts.is_capital(c = c) }) { return 0 }
   for page in a.book.now.table.pages.used() {
     if (page.kind != .Module and page.kind != .Interface)
         or page.name == asked
@@ -768,7 +763,7 @@ positional fn imports_at(a: &Answer, from: u32, name: [u8]) -> u32 {
 // The pages by the paths of their files.
 positional fn by_path(a: &Answer) -> [u32] {
   let all: &[u32] = a.book.now.table.room.zeros(a.book.now.table.pages.count)
-  for k in 0..length(all) { all[k] = wrap(u32(k)) }
+  Views.count_up(to = all)
   a.book.now.table.room.sort(items = all, less = (x, y) {
     Views.is_less(a = source(&a, x).path, b = source(&a, y).path)
   })
@@ -996,7 +991,7 @@ positional fn tell(a: &Answer, m: &Shell.Shell, n: Symbols.Name) {
   if is_item and kind == .Constant {
     let worth = looked(&a, &m, Commands.deep_crew(&m), n.page, n.of).worth
     let text = a.slice(n.page, a.span(n.page, n.item).start, a.span(n.page, n.item).end)
-    if worth != "" and not Texts.ends_with(text = text, end = m_joined(&a, "= ", worth)) {
+    if worth != "" and not Texts.ends_with(text = text, end = a.book.now.table.room.joined(["= ", worth])) {
       a.say("  It is worth `")
       a.say(worth)
       a.say("`.\n")
@@ -1065,7 +1060,7 @@ positional fn say_time(a: &Answer, m: &Shell.Shell, n: Symbols.Name) {
   let own = page(&a, n.page)
   let paths = stack([Shell.Path(text = source(&a, n.page).path)])
   let lines = stack(Lists.List(u8))
-  Pricing.said(&m, paths, own.name, n.of, &lines)
+  if not Pricing.said(&m, paths, own.name, n.of, &lines) { a.is_cut = true }
   if lines.count == 0 { return }
   let front: [u8] = "  Estimated Steam Deck time (spec/budget.md §2): "
   a.say(front)
@@ -1150,13 +1145,6 @@ positional fn say_rest(a: &Answer, n: Symbols.Name, pages: [u32]) {
     }
     a.say("\n")
   }
-}
-
-positional fn m_joined(a: &Answer, first: [u8], second: [u8]) -> [u8] {
-  let all = stack(Lists.List(u8))
-  a.book.now.table.room.push_all(&all, first)
-  a.book.now.table.room.push_all(&all, second)
-  return all.used()
 }
 
 positional fn say_calls(a: &Answer, n: Symbols.Name) {
@@ -1263,7 +1251,7 @@ positional fn looked(a: &Answer, m: &Shell.Shell, crew: Crews.Crew, at: u32, nam
   })) else {
     return made
   }
-  let by = &view_from_pointer(&[Pages.System], e.table.by, 1)[0]
+  let by = unsafe { &view_from_pointer(&[Pages.System], e.table.by, 1)[0] }
   let p = stack(Sourcing.Program)
   if not Sourcing.open(&p, &by) { return made }
   let marks: &[bool] = m.room.zeros(e.table.sources.count)

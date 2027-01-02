@@ -1,0 +1,449 @@
+/// Sends the commits of a branch here to a repository on GitHub by the REST API, as `git push` does it over a
+/// connection of Git: files, folders and commits first, which nobody sees, and then the one step by which the branch
+/// moves. That step goes only forward. If somebody else was quicker GitHub refuses it, and nothing of theirs is lost.
+///
+///     let p = stack(GitHubPushes.Push(repository = "somebody/things", branch = "main"))
+///     if not p.run(&r, &refs, &g, &j, &source, &why) { ... }
+///
+/// The commits keep their names there: of each folder and each commit that GitHub makes the name is held against the
+/// one here. GitHub writes times by the clock of UTC, so commits for it are made with that one. Of a commit that it
+/// writes in another way all the same, its own one takes the place of the one here, with the same files. Another Git
+/// that gets the branch sees no difference.
+module GitHubPushes
+import Git
+import GitCheckouts
+import GitHistory
+import GitHubCommits
+import GitHubFetches
+import GitHubRest
+import GitIds
+import GitObjects
+import GitRefs
+import GitTroubles
+import GitWorktrees
+import Instants
+import Jobs
+import JsonSupplies
+import JsonTrees
+import Lists
+import Maps
+import Memory
+import Supplies
+import Texts
+import TimeTexts
+import Utf8
+import Views
+
+/// What to send, and what came of it.
+export struct Push {
+  /// The owner and the name, with a `/` between them.
+  repository: [u8] = ""
+  /// The branch there. What is sent is the branch that is checked out here.
+  branch: [u8] = ""
+  /// Whether the branch is to be a new one there. Then one that is there already refuses it, and else one that is not.
+  is_new: bool = false
+  note: GitRefs.Note = GitRefs.Note()
+  /// How many commits went, and where the branch stands there now.
+  commits: u32 = 0
+  tip: GitIds.Id = GitIds.Id()
+}
+
+/// Sends what the branch there does not have. If it has moved since the last fetch the kind is
+/// [GitTroubles.Kind.changed], and nothing has changed there.
+export positional fn run(
+  p: &Push,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  g: &GitHubRest.Api,
+  j: &Jobs.Job,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  p.commits = 0
+  let head = refs.resolve(&r, "HEAD", &why) else { return false }
+  let ways = stack(Lists.List(GitIds.Id))
+  if not new_ones(&r, &refs, head.id, &ways, &from, &why) { return false }
+  let known = stack(Maps.Map(GitIds.Id, bool))
+  // By the name of a commit here, the one that it has there.
+  let names = stack(Maps.Map(GitIds.Id, GitIds.Id))
+  // By the clocks of those who made them a commit can be older than what it stands on, so each waits for its parents.
+  while p.commits < ways.count bound greatest(u32) {
+    let before = p.commits
+    for i in 0..ways.count {
+      let id = ways.used()[ways.count - 1 - i] else { break }
+      if names.contains(id) { continue }
+      let can_go = has_parents(&r, id, ways.used(), &names, &why) else { return false }
+      if not can_go { continue }
+      let there = p.send_commit(&r, &g, &j, id, &names, &known, &from, &why) else { return false }
+      r.room.put_key(&names, id, there)
+      sat(p.commits += 1)
+    }
+    if p.commits == before { return GitTroubles.no_memory(&why) }
+  }
+  if r.room.short or not r.store.flush(&why) { return why.kind == .none and GitTroubles.no_memory(&why) }
+  p.tip = names.get(head.id) else head.id
+  if p.tip != head.id {
+    let own = GitRefs.Change(name = head.name, before = head.id, after = p.tip)
+    if not refs.change(&r, own, p.note, &why) { return false }
+  }
+  if not p.move_branch(&r, &g, &j, &why) { return false }
+  let name = GitHubFetches.remote(&r.room, p.branch)
+  let trouble = stack(GitTroubles.Trouble)
+  let _ = refs.change(&r, GitRefs.Change(name = name, is_checked = false, after = p.tip), p.note, &trouble)
+  r.note_trouble("the push is done, but this does not follow it here", &trouble)
+  return true
+}
+
+// Whether all parents of the commit [id] that are among [all] have gone.
+positional fn has_parents(
+  r: &Git.Repository,
+  id: GitIds.Id,
+  all: [GitIds.Id],
+  names: &Maps.Map(GitIds.Id, GitIds.Id),
+  why: &GitTroubles.Trouble,
+) -> bool? {
+  let text = stack(Lists.List(u8))
+  let c = stack(GitObjects.Commit)
+  if not r.store.read_as(id, .commit, &text, &r.room, &why) { return none }
+  if not c.parse(text.used(), .sha1) {
+    let _ = GitTroubles.refuse_id(&why, .damaged, "this is no commit:", id)
+    return none
+  }
+  return all(for i in 0..c.parents {
+    let parent = c.parent(i)
+    names.contains(parent) or not any(for it in all { it.number == parent.number })
+  })
+}
+
+// The commits behind [tip] that no branch of the server had at the last fetch, the newest first.
+positional fn new_ones(
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  tip: GitIds.Id,
+  to: &Lists.List(GitIds.Id),
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let h = stack(GitHistory.History)
+  h.open(&from)
+  let there = stack(Lists.List(GitRefs.Ref))
+  if not refs.list(&r, "refs/remotes/origin/", &there, &why) { return false }
+  if there.count == 0 {
+    return GitTroubles.refuse(&why, .refused, "nothing of the repository there is known yet: fetch a branch first", "")
+  }
+  if not h.add(&r.store, tip, false, &why) { return false }
+  for one in there.used() { if not h.add(&r.store, one.id, true, &why) { return false } }
+  let trouble = stack(GitTroubles.Trouble)
+  while h.next(&r.store, &trouble) bound greatest(u32) { r.room.push(&to, h.id) }
+  if trouble.kind != .none {
+    why = trouble
+    return false
+  }
+  return not r.room.short or GitTroubles.no_memory(&why)
+}
+
+// ---- Commits
+
+struct Person { name: [u8] email: [u8] date: [u8] }
+
+struct Commit { message: [u8] tree: [u8] parents: [[u8]] author: Person committer: Person }
+
+positional fn person_of(room: &Supplies.Supply, line: [u8]) -> Person {
+  let own = GitObjects.person_of(line)
+  let when = Instants.from_unix(clamp(own.time, Instants.first_unix, Instants.last_unix))
+  let date = room.copy(TimeTexts.rfc3339(at = when, to = stack([u8; TimeTexts.longest])))
+  return Person(name = own.name, email = own.mail, date = date)
+}
+
+// Sends the commit [id] with its files, and returns the name that it has there.
+positional fn send_commit(
+  p: &Push,
+  r: &Git.Repository,
+  g: &GitHubRest.Api,
+  j: &Jobs.Job,
+  id: GitIds.Id,
+  names: &Maps.Map(GitIds.Id, GitIds.Id),
+  known: &Maps.Map(GitIds.Id, bool),
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> GitIds.Id? {
+  let text = stack(Lists.List(u8))
+  let c = stack(GitObjects.Commit)
+  if not r.store.read_as(id, .commit, &text, &r.room, &why) { return none }
+  if not c.parse(text.used(), .sha1) or c.parents == 0 {
+    let _ = GitTroubles.refuse_id(&why, .refused, "this commit has nothing before it that GitHub knows:", id)
+    return none
+  }
+  let parents = stack(Lists.List([u8]))
+  for i in 0..c.parents {
+    let parent = c.parent(i)
+    r.room.push(&parents, GitIds.digits_in(&r.room, names.get(parent) else parent, .sha1))
+  }
+  let other = if c.parents > 1 then c.parent(1) else c.parent(0)
+  if not p.send_tree(&r, &g, &j, c.parent(0), other, c.tree, &known, &from, &why) { return none }
+  let body = JsonSupplies.text_of(
+    value = Commit(
+      message = c.message,
+      tree = GitIds.digits_in(&r.room, c.tree, .sha1),
+      parents = parents.used(),
+      author = person_of(&r.room, c.author),
+      committer = person_of(&r.room, c.committer),
+    ),
+    indent = 0,
+    more = &j.room,
+  ) else {
+    let _ = GitTroubles.refuse_id(
+      &why,
+      .not_supported,
+      "GitHub takes only text in a commit, and this has other bytes:",
+      id,
+    )
+    return none
+  }
+  if not g.send(&j, "POST", p.path(&j, "/git/commits"), body, false) {
+    let _ = g.refuse(&j, &why, "GitHub did not take a commit")
+    return none
+  }
+  let there = GitIds.parse(g.said.text_of("sha") else "", .sha1) else GitIds.Id()
+  if there == id { return id }
+  let own = GitHubCommits.text_of(&r.room, &g.said, 0, there) else {
+    let _ = GitTroubles.refuse_id(&why, .server, "GitHub made another commit than it was sent:", there)
+    return none
+  }
+  return p.adopt(&r, own, there, &c, parents.used(), &why)
+}
+
+// Takes [text], which is the commit [there] as GitHub wrote it, in the place of [c], if it has the same files and what
+// comes before it.
+positional fn adopt(
+  p: &Push,
+  r: &Git.Repository,
+  text: [u8],
+  there: GitIds.Id,
+  c: &GitObjects.Commit,
+  parents: [[u8]],
+  why: &GitTroubles.Trouble,
+) -> GitIds.Id? {
+  let own = stack(GitObjects.Commit)
+  let is_same = own.parse(text, .sha1)
+      and own.tree == c.tree
+      and own.parents == length(parents)
+      and all(for i in 0..length(parents) { (GitIds.parse(parents[i], .sha1) else GitIds.Id()) == own.parent(i) })
+  if not is_same {
+    let _ = GitTroubles.refuse_id(&why, .server, "GitHub made another commit than it was sent:", there)
+    return none
+  }
+  return r.store.write(.commit, text, &why)
+}
+
+positional fn path(p: &Push, j: &Jobs.Job, rest: [u8]) -> [u8] {
+  return j.room.joined(["/repos/", p.repository, rest])
+}
+
+// ---- Files and folders
+
+// The changed files of a folder, as the API takes them.
+struct Rows {
+  text: Lists.List(u8)
+  // How many bytes of files it has.
+  along: u64 = 0
+}
+
+// How the text of a file goes: by its name, with the row, or not at all, since the file goes away.
+enum Carry { named along away }
+
+// How many bytes of files go along with their folder. What is longer goes by itself.
+const most_along: u64 = 1 << 20
+const most_along_all: u64 = 8 << 20
+
+positional fn word_of(mode: GitObjects.Mode) -> [u8] {
+  return match mode {
+    runnable { "100755" }
+    link { "120000" }
+    module { "160000" }
+    tree { "040000" }
+    file, none { "100644" }
+  }
+}
+
+// Has GitHub have the folders of [tree], by what differs from those of the commit [before]. Of what the commit [other]
+// has it knows the files already.
+positional fn send_tree(
+  p: &Push,
+  r: &Git.Repository,
+  g: &GitHubRest.Api,
+  j: &Jobs.Job,
+  before: GitIds.Id,
+  other: GitIds.Id,
+  tree: GitIds.Id,
+  known: &Maps.Map(GitIds.Id, bool),
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let w = stack(GitWorktrees.Worktree)
+  let c = stack(GitCheckouts.Checkout)
+  c.room.open(&from)
+  if not w.open(&r, &from, &why) { return false }
+  let base = tree_of(&r, before, &why) else { return false }
+  if base == tree { return true }
+  let was = stack(Lists.List(GitCheckouts.File))
+  let new = stack(Lists.List(GitCheckouts.File))
+  let more = stack(Lists.List(GitCheckouts.File))
+  if not c.read_tree(&w, &r, base, false, &was, &why) or not c.read_tree(&w, &r, tree, false, &new, &why) {
+    return false
+  }
+  if other != before {
+    let merged = tree_of(&r, other, &why) else { return false }
+    if not c.read_tree(&w, &r, merged, false, &more, &why) { return false }
+  }
+  for list in stack([was.used(), more.used()]) {
+    for one in list { r.room.put_key(&known, one.id, true) }
+  }
+  let rows = stack(Rows)
+  var at: u32 = 0
+  var last: u32 = 0
+  while at < new.count or last < was.count bound greatest(u32) {
+    let a = new.used()[at] else GitCheckouts.File()
+    let b = was.used()[last] else GitCheckouts.File()
+    let is_gone = a.path == "" or (b.path != "" and Views.is_less(a = b.path, b = a.path))
+    if is_gone {
+      last += 1
+      put_row(&j, &rows, b, .away, "")
+      continue
+    }
+    at += 1
+    if a.path == b.path {
+      last += 1
+      if a.id == b.id and a.mode == b.mode { continue }
+    }
+    if not p.put_file(&r, &g, &j, &rows, a, &known, &why) { return false }
+  }
+  let body = j.room.joined([
+    "{\"base_tree\":\"",
+    GitIds.digits_in(&j.room, base, .sha1),
+    "\",\"tree\":[",
+    rows.text.used(),
+    "]}"
+  ])
+  if j.room.short { return GitTroubles.no_memory(&why) }
+  if not g.send(&j, "POST", p.path(&j, "/git/trees"), body, false) {
+    return g.refuse(&j, &why, "GitHub did not take the files")
+  }
+  let there = GitIds.parse(g.said.text_of("sha") else "", .sha1) else GitIds.Id()
+  return there == tree
+      or GitTroubles.refuse_id(&why, .server, "GitHub made other folders of the files than are here:", there)
+}
+
+positional fn tree_of(r: &Git.Repository, commit: GitIds.Id, why: &GitTroubles.Trouble) -> GitIds.Id? {
+  let text = stack(Lists.List(u8))
+  let c = stack(GitObjects.Commit)
+  if not r.store.read_commit(commit, &c, &text, &r.room, &why) { return none }
+  return c.tree
+}
+
+positional fn put_row(j: &Jobs.Job, rows: &Rows, one: GitCheckouts.File, how: Carry, text: [u8]) {
+  if rows.text.count != 0 { j.room.push(&rows.text, ',') }
+  let parts = stack([
+    "{\"path\":",
+    GitHubRest.quoted(&j, one.path),
+    ",\"mode\":\"",
+    word_of(one.mode),
+    if one.mode == .module then "\",\"type\":\"commit\"," else "\",\"type\":\"blob\",",
+    if how == .along then "\"content\":" else "\"sha\":",
+    if how == .away then "null" else GitHubRest.quoted(&j, text),
+    "}"
+  ])
+  j.room.push_parts(&rows.text, parts)
+}
+
+// Puts the file [one] behind [rows]: by its name if GitHub has it, with its text, or by its name behind a request that
+// brings it.
+positional fn put_file(
+  p: &Push,
+  r: &Git.Repository,
+  g: &GitHubRest.Api,
+  j: &Jobs.Job,
+  rows: &Rows,
+  one: GitCheckouts.File,
+  known: &Maps.Map(GitIds.Id, bool),
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let name = GitIds.digits_in(&j.room, one.id, .sha1)
+  if one.mode == .module or known.contains(one.id) {
+    put_row(&j, &rows, one, .named, name)
+    return true
+  }
+  let text = stack(Lists.List(u8))
+  if not r.store.read_as(one.id, .blob, &text, &r.room, &why) { return false }
+  let count = u64(text.count)
+  let is_text = Utf8.valid(bytes = text.used()) and not any(for c in text.used() { c == 0 })
+  if is_text and count <= most_along and rows.along <= most_along_all {
+    rows.along = sat(rows.along + count)
+    put_row(&j, &rows, one, .along, text.used())
+    r.room.put_key(&known, one.id, true)
+    return not j.room.short or GitTroubles.no_memory(&why)
+  }
+  let coded = j.room.base64(text.used(), .plain)
+  let body = j.room.joined(["{\"encoding\":\"base64\",\"content\":\"", coded, "\"}"])
+  if j.room.short { return GitTroubles.no_memory(&why) }
+  if not g.send(&j, "POST", p.path(&j, "/git/blobs"), body, false) {
+    return g.refuse(&j, &why, "GitHub did not take a file")
+  }
+  if (GitIds.parse(g.said.text_of("sha") else "", .sha1) else GitIds.Id()).number != one.id.number {
+    return GitTroubles.refuse(&why, .server, "GitHub got other bytes of a file than were sent", one.path)
+  }
+  r.room.put_key(&known, one.id, true)
+  put_row(&j, &rows, one, .named, name)
+  return true
+}
+
+// ---- The branch
+
+positional fn move_branch(
+  p: &Push,
+  r: &Git.Repository,
+  g: &GitHubRest.Api,
+  j: &Jobs.Job,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let name = GitIds.digits_in(&j.room, p.tip, .sha1)
+  let full = j.room.joined(["refs/heads/", p.branch])
+  let text = GitHubRest.quoted(&j, full)
+  let is_done = if p.is_new
+      then g.send(
+        &j,
+        "POST",
+        p.path(&j, "/git/refs"),
+        j.room.joined(["{\"ref\":", text, ",\"sha\":\"", name, "\"}"]),
+        true,
+      )
+      else g.send(
+        &j,
+        "PATCH",
+        p.path(&j, j.room.joined(["/git/refs/heads/", GitHubRest.part(&j, p.branch, true)])),
+        j.room.joined(["{\"sha\":\"", name, "\",\"force\":false}"]),
+        true,
+      )
+  if is_done { return true }
+  let status = g.status
+  let _ = g.refuse(&j, &why, "the branch did not move")
+  // Of an answer that was lost, and of a no that can have several reasons, the branch itself tells what came of it.
+  if status >= 400 and status < 500 and status != 422 and status != 409 { return false }
+  let was = stack(why)
+  let trouble = stack(GitTroubles.Trouble)
+  let now = GitHubFetches.tip_of(&g, &j, p.repository, p.branch, &trouble) else {
+    why = was
+    return false
+  }
+  if now == p.tip { return true }
+  why = was
+  if p.is_moved(&r, now) {
+    return GitTroubles.refuse(&why, .changed, "somebody else has changed the branch meanwhile", p.branch)
+  }
+  return false
+}
+
+// Whether the branch stands at a commit there that nothing here leads to.
+positional fn is_moved(p: &Push, r: &Git.Repository, now: GitIds.Id) -> bool {
+  return p.is_new or not r.store.has(now)
+}

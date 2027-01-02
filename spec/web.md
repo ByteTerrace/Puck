@@ -16,6 +16,7 @@ place, and nothing else is.
 |---|---|
 | `index.html` `panel.css` `panel.js` `panel.wasm` `interface.js` | what is on the page: an [interface](interfaces.md) written in [Puck](../src/host/web/panel/panel.puck), and what keeps it alive |
 | `page.js` `system.js` `card.js` | what the page does: the programs and their files, what a program finds (§5), and the picture (§6) |
+| `editor.js` `editor.css` `editor.wasm` `element.js` | for an author: the [editor](../src/editor/README.md), a web component (§13). A page with `?play=` loads none of them. |
 | `host.wasm` | the host for every game |
 | `plays` | a line for each folder of worlds: its name, the name of its store and those of its worlds. No two folders of a page have one name, and no two worlds. |
 | `play/<folder>` | the store of these worlds, a bundle. Its file `data` names the [data](lang.md#data) that they ask for. |
@@ -62,11 +63,21 @@ to all modules in it. From the lowest:
 | what the module says | its constants and cells |
 | the rest | what the program reserves, in [pieces](../src/system/web/spaces.puck) of 65536 bytes. The memory grows by it. |
 
-Nothing there is reserved without being taken. So arenas begin small in a page and double
-([pages](../src/std/memory/pages.puck)), and the node has [smaller pools](../src/os/web/node.puck). A host gets at
-most 256 MiB and a compiler at most 4 GiB, and the program says so when it needs more. A world of the checkout plays in
-160 MiB, of which 96 MiB are the pools. To build one the compiler takes from 160 MiB to 1.2 GiB, and more than 1 GiB for
-`nightshift`, `pinball` and `slice`. To build a page with itself in it (the command `page`) takes nearly all of the 4 GiB.
+Every reserved address takes memory. An [arena](../src/std/memory/arenas.puck) normally begins with 64 KiB. Its ranges
+double up to 1 MiB. A larger block gets just the space for the block and the header, rounded up. A long list in a
+[reserve](../src/std/memory/reserves.puck) can leave readable copies behind each time it moves. For that reason its
+range grows to three times the last one, or more if the block needs it. When the space runs short the arena tries
+what the block needs. A block needs one continuous piece.
+
+To avoid replacing the buffer for every small request, the page can grow the memory by up to 1/64 of its size
+or 8 MiB, whichever is smaller, in place of a shorter increase. If refused, it asks for just what it needs.
+The browser can give less than the limit. The page reports the first refusal of an exact request, even if the
+program can go on with less.
+
+The node has [smaller pools](../src/os/web/node.puck). A host gets at most 256 MiB and a compiler at most 4 GiB.
+The [self-build](../tests/pagevisits/builds.mjs) of the checkout must fit in 2,560 MiB, including the stacks, unused
+space in ranges and gaps between them. The size at the end counts all of that since a WebAssembly memory never shrinks.
+More worlds can take more space as the command keeps what it reads and builds for them.
 
 Each form has two [stack limits](budget.md#who-is-admitted) of 512 KiB per thread. Calls across modules add the
 linear frames together and the browser frames together. For the latter `puckc` models each call as
@@ -282,8 +293,8 @@ its own that a browser on this machine shows.
 The page keeps the files under `/out/run/<store>` in IndexedDB (database `puck`, store `files`, by path), but for
 `running`, `log.txt` and `records.txt`. What changed in one turn goes in one transaction, so the browser has the files as they were
 at one moment, and the [saves](release.md) hold as on a disk. The file `link` there has a line for what the player
-took of a link for that world, with its name and its words. It keeps the edited sources under `/worlds` and what the
-compiler made under `/out/cache`, which goes with another `version`. A lock with the name `puck` lets one page keep files
+took of a link for that world, with its name and its words. It keeps the edited sources under `/worlds`, the settings of
+the editor in `/settings/editor` (§13), and what the compiler made under `/out/cache`, which goes with another `version`. A lock with the name `puck` lets one page keep files
 at a time: a second one that is open plays, but keeps no saves and no edits, and says so.
 
 A program that asks for a [stored](system.md#writing-a-file) file waits until a transaction with the durability `strict`
@@ -304,3 +315,92 @@ is gone, and the path that somebody waits for, and resolves to 0 or to a number 
 | immediates in WebGPU, if there | 149 | no | no |
 
 Tried are Chrome and Edge 159 and Firefox 157, all on Windows. Safari was not.
+
+## 13. The editor
+
+An author edits the sources in `<puck-editor>` ([`src/editor`](../src/editor/README.md)). `page.js` connects three parts
+that do not know each other: the editor, the files of the page, and the language server. The server is the same
+`puckc.wasm`, run as [`puckc language`](../src/puckc/README.md#editing) in a worker of its own. It starts when the text
+first gets the focus, so a visitor who only looks does not wait for it.
+
+The element sends these events. `detail` has `file`, an absolute path, and `text`.
+
+| Event | Meaning |
+|---|---|
+| `starts` | The editor wants a language server. |
+| `server` | `text` is for the input of the server. |
+| `edited` | `file` has the content `text` now, 250 ms after the last key. |
+| `saved` | The user saved `file`. An `edited` event comes first if the page does not have the text yet. |
+| `wants` | The editor needs the content of `file`, for example to go to a definition or to rename in it. |
+| `shows` | The editor shows `file` now, because the user went there. |
+| `gathers` | The editor looks for something in all files. The page brings them with `texts`, and begins again if this comes once more. |
+| `sets` | `text` has the settings, which the page stores. |
+
+The page calls `editor.tell(name, …)`:
+
+| Call | Meaning |
+|---|---|
+| `show` with file, text and whether it is read-only | shows the file |
+| `file` with the same, or `missing` with a file | answers `wants`, or brings a new text of an open file, which the user can undo |
+| `changed` with a file | the content of a file that is not open changed, so the server has to read it again |
+| `renamed` with a file and its new name | An open text goes on under the new name, with its carets and the way back, and the server forgets the old one. |
+| `gone` with a file | There is no such file any more. Where it was shown, the one before it shows, which `shows` says. |
+| `files` with paths, one on each line | the files that the user can open by name |
+| `texts` with paths, one on each line, their texts with a byte 0 between two, and whether they are read-only | some of the files that the editor `gathers` |
+| `gathered` | There are no more of them. |
+| `up` | The server runs and has received nothing yet. |
+| `server` with bytes of its output | They may end anywhere, but not inside a character. |
+| `down` with a reason, or "" | The server ended. The editor asks for it again after the next edit, at most five times in three minutes, and the user can start it at any time. |
+| `go` with file, line and column from 1 | goes to the place of a message |
+| `settings` with the stored text | gives the settings back |
+| `picker` with `commands` or `files` | opens the command palette or the file list |
+| `symbol` with `definition`, `references` or `rename` and a cell | acts at the text cell returned by `cell_at`, or at the caret for an empty string |
+| `focus` | moves the focus into the text |
+
+**Settings** are lines of a name, a space and a value: `tries yes` or `tries no` states whether saving runs the tests of
+the file, and `map yes` or `map no` whether a picture of the whole text shows beside it. `hover expanded` (the default)
+or `hover compact` determines how each new hover card opens. Each `program <path>` names a folder or file of the program
+to check, as the arguments of `puckc check` do.
+
+**What later versions keep.** These names and their meanings stay. New events, calls and settings can be added. The page
+ignores an event that it does not know, and the editor ignores a setting that it does not know, so a setting never
+changes its meaning: it gets a new name. Between the editor and the server there is only the Language Server Protocol
+with the [additions](../src/puckc/README.md#editing) of `puckc`. The editor works without those additions, and another
+editor can use the server.
+
+**The server in a page.** A page has no standard input. `Input` of [`system.js`](../src/host/web/system.js) queues what
+the page sends and ends the wait of the program that reads it. All threads of the server take turns in one worker (§3),
+so a check yields to the thread that reads, and typing never waits for the server. The browser limits the depth of calls:
+a source with more than about 100 nested blocks or parentheses can exceed it, which ends the server and not the editor.
+
+## 14. A panel of one's own
+
+`page.js` takes its view from `panel.js`, which exports `page`, an interface that hears and says what
+[`Panel`](../src/host/web/panel/panel.puck) does. The [website](../src/site/README.md) has another one, and the page looks
+at these other exports and page properties.
+
+- **Source and game bundles.** A panel can export `loadBundle(path)` to return a promise of a
+  `Uint8Array` for `code/<folder>` or `play/<folder>`. Each code bundle holds that folder's records
+  from `worlds`. `code/files` lists every original path, one per line, so file search works before
+  all folders are loaded. Worlds in a shared folder use the same bundle.
+  Without it, and for a game exported with `data-alone`, the page fetches the original path directly.
+- **A page that only plays.** If nothing in it has the id `editor`, the page plays one world and loads no editor, as with
+  `play=`. With the attribute `data-alone` on `body` it also has no compiler: an author took the world out. Then `seed`
+  says nothing, a page with another `version` begins the world anew, and the database and the lock of §11 are
+  `puck <path>`, since such pages can stand side by side at one address.
+- **A studio.** If `panel.js` exports the function `studio` too, the page calls it once the editor is there, with functions
+  that change the sources, build a store and play a world ([`studio.js`](../src/site/studio.js) uses all of them). The
+  panel then hears this too:
+
+| Call | Meaning |
+|---|---|
+| `own` with names, one on each line | the worlds that somebody began in this browser. Each has its sources in `/worlds/<name>`, a file in `/settings/own` and its store under `/out/own/<name>/run`. If a later release has a sample of that name, the world gets another one. |
+| `folders` with names | the folders of the samples, whose names no such world can have |
+| `edited` with a word | whether the world has other sources than the page gave it |
+| `kept` with `saving`, `saved` or `lost` | what became of the last edit |
+| `builds`, `rested` | An edit went to the compiler, and nothing more comes of it. A worker says that once the compiler has slept 1.5 seconds since its last files, because it prints nothing for an edit that leaves the world as it was. |
+| `built` with an exit code | the compiler ended |
+| `began`, `fell` with an exit code | a world plays, or ended by a mistake |
+
+`Program.hold(is)` stops the clock of a program, and `step(ms)` moves it. The program still hears the page meanwhile, and its
+worlds take an edit with the next step or once they go on.

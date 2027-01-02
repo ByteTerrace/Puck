@@ -6,9 +6,9 @@
 /// It also answers as the channel of the release that `puckc run` made of the store (`spec/channel.md` §2, §4): the
 /// head of the channel `test`, which has no signature, and each object of the store by its hash. A launcher that came
 /// from here over the network installs from it. It is not the server of a channel (`src/channel/serving.puck`): that
-/// one keeps heads that publishers signed, and takes none without a signature. The module is raw because each
-/// connection has a thread.
-raw module BootServing
+/// one keeps heads that publishers signed, and takes none without a signature.
+module BootServing
+import Addresses
 import BootFiles
 import Booting
 import Bytes
@@ -24,7 +24,7 @@ import Texts
 struct Server {
   start: ptr folder: ptr count: u64 ipv4: u32 port: u32 objects: ptr objects_count: u64 head: ptr keeps_on_volume: bool
 }
-cell server
+unsafe { cell server }
 
 // What a datagram of the console begins with, before the count of its line as `u32`.
 const mark: [u8] = "PUCK"
@@ -52,27 +52,13 @@ example {
   place_of("1.2.3.4:0") == none and place_of("1.2.3.4:70000") == none and place_of("a.b.c.d:1") == none
 }
 
-// Writes the address [ipv4] and [port] as the system takes them.
-positional fn write_place(to: ptr, ipv4: u32, port: u32 in 0..=65535) {
-  store(u16, to, 2)      // AF_INET
-  store(u16, to + 2, bswap(u16(port)))
-  store(u32, to + 4, bswap(ipv4))
-  store(u64, to + 8, 0)
-}
-
 // [ipv4] and [port] as `a.b.c.d:port`.
 positional fn named(m: &Shell.Shell, ipv4: u32, port: u32) -> [u8] {
-  return m.room.joined([
-    m.room.decimal(ipv4 >> 24),
-    ".",
-    m.room.decimal((ipv4 >> 16) & 255),
-    ".",
-    m.room.decimal((ipv4 >> 8) & 255),
-    ".",
-    m.room.decimal(ipv4 & 255),
-    ":",
-    m.room.decimal(port)
-  ])
+  let w = stack(Texts.Writer(to = stack([u8; length("255.255.255.255:4294967295")])))
+  Addresses.write_ipv4(&w, ipv4)
+  w.write(":")
+  w.write_number(port)
+  return m.room.copy(w.shortened())
 }
 
 /// Answers for the files in [folder], and as the channel `test` whose head is the manifest with the 64 digits [head] as
@@ -90,20 +76,20 @@ export positional fn serve(
   ipv4: u32,
   port: u32 in 1..=65535,
 ) -> u32 {
-  let own = &Server(address(server))
-  own.start = m.start
-  own.folder = address(folder)
+  let own = unsafe { &Server(address(server)) }
+  unsafe { own.start = m.start }
+  unsafe { own.folder = address(folder) }
   own.count = length(folder)
-  own.objects = address(objects)
+  unsafe { own.objects = address(objects) }
   own.objects_count = length(objects)
-  own.head = address(head)
+  unsafe { own.head = address(head) }
   own.keeps_on_volume = keeps_on_volume
   own.ipv4 = ipv4
   own.port = port
-  let place = stack(16)
-  write_place(place, ipv4, port)
+  let place = unsafe { stack(16) }
+  unsafe { HttpConnections.write_place(place, ipv4, port) }
   let name = named(&m, ipv4, port)
-  let datagrams = Os.open_datagrams(at = place)
+  let datagrams = unsafe { Os.open_datagrams(at = place) }
   let door = HttpConnections.listen(ipv4, port) else {
     if datagrams != 0 { Os.close_socket(s = datagrams) }
     return Checkouts.refuse(first = "cannot listen on ", second = name, third = ", which another program may do")
@@ -117,8 +103,8 @@ export positional fn serve(
     "/ with /boot.ipxe and the channel `test`, and listens there for the console; Ctrl+C ends\n"
   ]))
   let _ = Os.listen_quit()
-  let from = stack(16)
-  let known = stack(16)
+  let from = unsafe { stack(16) }
+  let known = unsafe { stack(16) }
   var is_known = false
   var expected: u32 = 0
   var asked: u32 = 0
@@ -129,16 +115,18 @@ export positional fn serve(
     while true unbounded {
       let one = Os.accept(s = door.socket)
       if one == 0 { break }
-      if not Os.thread(start = address(converse), given = ptr(one), stack = 1 << 21) { Os.close_socket(s = one) }
+      if unsafe { not Os.thread(start = address(converse), given = ptr(one), stack = 1 << 21) } {
+        Os.close_socket(s = one)
+      }
     }
     while true unbounded {
-      let count = Os.receive_datagram(s = datagrams, from = from, to = &got[..])
+      let count = unsafe { Os.receive_datagram(s = datagrams, from = from, to = &got[..]) }
       if count < 8 { break }
       let bytes: [u8] = got[0..min(u64(count), 2048)]
       if bytes[0..4] != mark { continue }
-      Bytes.copy(to = known, from = from, count = 16)
+      unsafe { Bytes.copy(to = known, from = from, count = 16) }
       is_known = true
-      let number = load(u32, address(bytes) + 4)
+      let number = unsafe { load(u32, address(bytes) + 4) }
       // A launcher that starts again counts from 0 again.
       if number != expected and number != 0 {
         Shell.say(if number > expected then "(lines of the console were lost)\n"
@@ -156,7 +144,7 @@ export positional fn serve(
     if exit_code == none and Os.times_asked() > asked {
       asked = Os.times_asked()
       if not is_known { break }
-      Os.send_datagram(s = datagrams, to = known, bytes = "PUCK\0\0\0\0quit")
+      unsafe { Os.send_datagram(s = datagrams, to = known, bytes = "PUCK\0\0\0\0quit") }
     }
   }
   Os.close_socket(s = door.socket)
@@ -166,7 +154,7 @@ export positional fn serve(
   return 1
 }
 
-fn converse(given: ptr) -> u32 {
+unsafe fn converse(given: ptr) -> u32 {
   let c = stack(HttpConnections.Connection)
   c.use_socket(u64(given))
   var stays = true
@@ -196,7 +184,7 @@ positional fn script(m: &Shell.Shell, machine: [u8], words: [u8], launch: [u8]) 
 
 // Reads a request and answers it. Returns whether the connection stays open.
 positional fn answer(c: &HttpConnections.Connection, m: &Shell.Shell) -> bool {
-  let own = &Server(address(server))
+  let own = unsafe { &Server(address(server)) }
   let h = stack(HttpConnections.Head)
   let fault = c.read_head(&m.room, &h)
   if fault == .closed or fault == .incomplete {
@@ -214,11 +202,11 @@ positional fn answer(c: &HttpConnections.Connection, m: &Shell.Shell) -> bool {
   let path = Texts.nth_part(h.target, '?', 0)
   var bytes: [u8] = ""
   var fields: [u8] = "Content-Type: application/octet-stream\r\n"
-  let objects = view_from_pointer([u8], own.objects, min(own.objects_count, Shell.longest))
+  let objects = unsafe { view_from_pointer([u8], own.objects, min(own.objects_count, Shell.longest)) }
   if path == "/c/test/head" {
     // The head of the channel (`spec/channel.md` §2): the manifest, with its name as the tag. Nothing is published
     // while this runs, so a wait for another head would only run out, and none is kept.
-    let name = view_from_pointer([u8], own.head, 64)
+    let name = unsafe { view_from_pointer([u8], own.head, 64) }
     let tag = m.room.joined(["\"", name, "\""])
     if (h.header("If-None-Match") else "") == tag {
       return c.send_response_head(&m.room, 304, m.room.joined(["ETag: ", tag, "\r\n"]), none) and stays
@@ -230,7 +218,7 @@ positional fn answer(c: &HttpConnections.Connection, m: &Shell.Shell) -> bool {
   } else if Texts.starts_with(text = path, front = "/o/") {
     // An object by its hash (`spec/channel.md` §4), whole: no part of one is asked for by a launcher.
     let name: [u8] = path[3..] else ""
-    if length(name) != 64 or not all(for digit in name { Texts.is_lower_hex(c = digit) }) {
+    if length(name) != 64 or not Texts.is_all_lower_hex(name) {
       return c.send_response_head(&m.room, 404, "", 0) and stays
     }
     bytes = m.read(m.room.joined([objects, "/", name])) else {
@@ -243,7 +231,7 @@ positional fn answer(c: &HttpConnections.Connection, m: &Shell.Shell) -> bool {
   } else if path == "/boot.ipxe" {
     // The device names this machine as it reaches it, which need not be the address that this listens at.
     let host = h.header("Host") else ""
-    let folder = view_from_pointer([u8], own.folder, min(own.count, Shell.longest))
+    let folder = unsafe { view_from_pointer([u8], own.folder, min(own.count, Shell.longest)) }
     let launch = m.read(m.room.joined([folder, "/EFI/BOOT/arguments.txt"])) else ""
     bytes = script(
       &m,
@@ -252,8 +240,9 @@ positional fn answer(c: &HttpConnections.Connection, m: &Shell.Shell) -> bool {
       launch,
     )
   } else {
-    if not is_plain(path) { return c.send_response_head(&m.room, 404, "", 0) and stays }
-    let folder = view_from_pointer([u8], own.folder, min(own.count, Shell.longest))
+    // The names of a medium are plain, so no other path leads out of the folder.
+    if not HttpConnections.is_plain_path(path, true) { return c.send_response_head(&m.room, 404, "", 0) and stays }
+    let folder = unsafe { view_from_pointer([u8], own.folder, min(own.count, Shell.longest)) }
     bytes = m.read(m.room.joined([folder, path])) else {
       return c.send_response_head(&m.room, 404, "", 0) and stays
     }
@@ -261,22 +250,4 @@ positional fn answer(c: &HttpConnections.Connection, m: &Shell.Shell) -> bool {
   if not Texts.starts_with(text = path, front = "/o/") { Shell.say(m.room.joined(["gave ", path, "\n"])) }
   if not c.send_response_head(&m.room, 200, fields, length(bytes)) { return false }
   return (h.method == "HEAD" or c.send(bytes)) and stays
-}
-
-// The names of a medium are plain, so no other path leads out of the folder.
-positional fn is_plain(path: [u8]) -> bool {
-  return (path[0] else 0) == '/' and Texts.find(text = path, part = "..") == none and all(for c in path {
-        (c >= 'a' and c <= 'z')
-            or (c >= 'A' and c <= 'Z')
-            or (c >= '0' and c <= '9')
-            or c == '/'
-            or c == '.'
-            or c == '-'
-            or c == '_'
-      })
-}
-
-example {
-  is_plain("/EFI/BOOT/BOOTx64.EFI") and is_plain("/puck/manifest")
-  not is_plain("/../seed") and not is_plain("boot.ipxe") and not is_plain("/a\\b") and not is_plain("/%2e%2e/x")
 }

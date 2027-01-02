@@ -1,0 +1,23 @@
+/// The whole game: the menus, and the films and the levels between them. `--data rom=file` names the cartridge. Without
+/// any words it begins as the console does. `--text "words=bridge"` begins with one of the menus instead, as [Lounges]
+/// says, and `--text "words=5 play"` has a level by itself, as [Tours] says. `--data book=file` gives the book with the
+/// pilots, which `--export written=file` writes.
+module Games
+import Lounges
+import PlayerDevices
+import Tours
+
+world game {
+  rate 60
+  seat player
+  data rom
+  data words
+  data views
+  data book
+  Lounges(player = player, rom = rom, words = words, book = book)
+  Tours(player = player, rom = rom, words = words, views = views, lounge = Lounges)
+  export sound = Tours.sound
+  export haptics = Tours.haptics
+  export written = Lounges.written
+  budget { cpu 256 MiB, gpu 180 MiB }
+}

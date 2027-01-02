@@ -6,10 +6,10 @@
 /// right before a view and right behind it, where nothing may see it, and the answer takes in the whole buffer, so that
 /// a byte written beside the view shows.
 module RowPrograms
+import Bits
 import Decisions
 import Lists
 import Supplies
-import Texts
 
 // What a function does. `a` is the view that it is about, `b` another one, which can lie in the same buffer.
 export enum Does: u8 {
@@ -576,24 +576,18 @@ export struct Program {
 // ---- Numbers. Each lies in 64 bits, with its sign carried on if it has one.
 
 positional fn cut(p: &Program, a: u64) -> u64 {
-  let away = 64 - max(p.bits, 1)
-  return if p.signed then wrap(u64(wrap(i64(a << away)) >> away)) else (a << away) >> away
+  let count = max(p.bits, 1)
+  return if p.signed then wrap(u64(Bits.signed(a, count))) else a & Bits.low_mask(count = count)
 }
 positional fn rank(p: &Program, a: u64) -> u64 { return if p.signed then a ^ (1 << 63) else a }
 positional fn is_less(p: &Program, a: u64, b: u64) -> bool { return rank(&p, a) < rank(&p, b) }
 positional fn lowest(p: &Program) -> u64 { return if p.signed then cut(&p, 1 << (max(p.bits, 1) - 1)) else 0 }
 positional fn highest(p: &Program) -> u64 {
-  return if p.signed then (greatest(u64) >> 1) >> (64 - max(p.bits, 1)) else cut(&p, greatest(u64))
+  return Bits.low_mask(count = max(p.bits, 1) - (if p.signed then 1 else 0))
 }
 
 positional fn put_number(p: &Program, to: &Lists.List(u8), a: u64) {
-  let digits = stack([u8; Texts.longest_number])
-  if p.signed and a >> 63 == 1 {
-    p.room.push_all(&to, "-")
-    p.room.push_all(&to, Texts.decimal(wrap(0 - a), digits))
-  } else {
-    p.room.push_all(&to, Texts.decimal(a, digits))
-  }
+  if p.signed { p.room.push_number(&to, wrap(i64(a))) } else { p.room.push_number(&to, a) }
 }
 
 positional fn draw_number(p: &Program) -> u64 {
@@ -604,8 +598,7 @@ positional fn draw_number(p: &Program) -> u64 {
   if q == 4 { return cut(&p, greatest(u64)) }
   if q < 7 { return cut(&p, 1 << p.drawn.below(clamp(p.bits, 1, 64))) }
   if q < 9 { return u64(p.drawn.below(100)) }
-  let high = p.drawn.word()
-  return cut(&p, (u64(high) << 32) | u64(p.drawn.word()))
+  return cut(&p, p.drawn.long_word())
 }
 
 positional fn put_type(p: &Program, to: &Lists.List(u8)) {
@@ -1097,13 +1090,16 @@ positional fn write_property(p: &Program, uses: [Uses]) {
   put_type(&p, &p.sheet)
   p.room.push_all(&to, ", d: u32 in 0..=40) {\n")
   for k in 0..2 {
-    p.room.push_all(&to, if k == 0 then "  let x = view_from_pointer(&[" else "  let y = view_from_pointer([")
+    p.room.push_all(
+      &to,
+      if k == 0 then "  let x = unsafe { view_from_pointer(&[" else "  let y = unsafe { view_from_pointer([",
+    )
     put_type(&p, &p.sheet)
     p.room.push_all(&to, if k == 0 then "], address(a) + (if ends then " else "], address(b) + (if ends then ")
     p.room.push_number(&to, p.longest)
     p.room.push_all(&to, if k == 0 then " - n else 0) * size(" else " - m else 0) * size(")
     put_type(&p, &p.sheet)
-    p.room.push_all(&to, if k == 0 then "), n)\n" else "), m)\n")
+    p.room.push_all(&to, if k == 0 then "), n) }\n" else "), m) }\n")
     p.room.push_all(&to, if k == 0 then "  let one = stack([" else "  let two = stack([")
     put_type(&p, &p.sheet)
     p.room.push_all(&to, "; ")
@@ -1890,13 +1886,8 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   let written = p.sheet.used()
   p.sheet = whole
   p.sheet = Lists.List(memory = [])
-  // Only a raw module may take views by an address, for [write_property]. Other threads may see what one does, so a
-  // compiler leaves much there as it is written: half of the programs are none.
-  let is_raw = p.drawn.is_so(50) and not is_long
-  p.room.push_all(
-    &p.sheet,
-    if is_raw then "/// Drawn by tools/fuzz.\nraw module Made\n" else "/// Drawn by tools/fuzz.\nmodule Made\n",
-  )
+  let tests_ends = p.drawn.is_so(50) and not is_long
+  p.room.push_all(&p.sheet, "/// Drawn by tools/fuzz.\nmodule Made\n")
   if p.uses_bits { p.room.push_all(&p.sheet, "import Bits\n") }
   if p.uses_sets { p.room.push_all(&p.sheet, "import BitWords\n") }
   if p.uses_lists { p.room.push_all(&p.sheet, "import Lists\n") }
@@ -1930,5 +1921,5 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     p.room.push_all(&p.sheet, "\n")
   }
   p.room.push_all(&p.sheet, "}\n\n")
-  if is_raw { write_property(&p, uses[0..count]) }
+  if tests_ends { write_property(&p, uses[0..count]) }
 }

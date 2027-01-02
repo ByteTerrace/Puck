@@ -32,7 +32,6 @@ import Lists
 import Merged
 import Pir
 import PirText
-import Sorts
 import Spans
 import StepKeys
 import Supplies
@@ -57,7 +56,6 @@ const handing: [Handing] = [
   Handing(function = "Crews.try_run", parameter = "task"),
   Handing(function = "Faults.run", parameter = "target"),
   Handing(function = "Faults.run_trial", parameter = "target"),
-  Handing(function = "Faults.run_inside", parameter = "target"),
   Handing(function = "Faults.run_tick", parameter = "target")
 ]
 // Only this one of those outside the threads hands over what it got itself: a place in the image that was laid out, or
@@ -92,11 +90,8 @@ export struct Walker {
 
 /// Puts [symbols] of [m] in the order of their names, which hangs on nothing else in the module.
 export positional fn by_name(m: &Pir.Module, symbols: &[u32], room: &Supplies.Supply) {
-  let spare: &[u32] = room.zeros(length(symbols))
-  if length(symbols) > length(spare) { return }
-  Sorts.sort(
+  room.sort(
     items = &symbols,
-    scratch = &spare,
     less = (a, b) { Views.is_less(a = Pir.text(of = &m, symbol = a), b = Pir.text(of = &m, symbol = b)) },
   )
 }

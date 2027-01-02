@@ -31,11 +31,21 @@ export struct Rows {
   names: Lists.List(u8)
 }
 
+/// Has [body] show the rows that were poured into [of]. Its parameters, distances and fillers stay as they are.
+export positional fn show_in(of: &Rows, body: &Pir.Body) {
+  body.steps = of.steps.used()
+  body.values = of.values.used()
+  body.regions = of.regions.used()
+  body.operands = of.operands.used()
+  body.numbers = of.numbers.used()
+  body.names = of.names.used()
+}
+
 /// Where a value is needed first, and which region holds all of its uses.
-export struct Need { region: u32 = nowhere first: u32 = nowhere inner: u32 = 0 }
+struct Need { region: u32 = nowhere first: u32 = nowhere inner: u32 = 0 }
 
 /// What is found out before anything is written.
-export struct Pour {
+struct Pour {
   is_live: &[bool]             /// Of each node.
   nth: &[u32]                  /// Of each that an item or a region gives, which one of them it is.
   work: Lists.List(u32)
@@ -244,13 +254,6 @@ positional fn around(p: &Pools.Pool, a0: u32, b0: u32) -> u32 {
   return a
 }
 
-positional fn is_within(p: &Pools.Pool, r: u32, holder: u32) -> bool {
-  var at = r
-  let depth = p.region(holder).depth
-  while p.region(at).depth > depth bound 65536 { at = p.region(at).parent }
-  return at == holder
-}
-
 // The value [n0] is read in the region [r] at the place [at].
 positional fn reads(p: &Pools.Pool, q: &Pour, n0: u32, r: u32, at: u32) {
   let n = p.stand(n0)
@@ -353,15 +356,7 @@ positional fn is_given(p: &Pools.Pool, q: &Pour, item: Pools.Item, k: u32) -> bo
 // Writes a new value, in the region [r] of the code that is written, and returns its number.
 positional fn fresh(p: &Pools.Pool, to: &Rows, type: Pir.Type, step: u32, r: u32, name: [u8]) -> u32 {
   let at = to.values.count
-  let first = to.names.count
-  if name != "" {
-    p.room.push_all(&to.names, name)
-  } else {
-    // No source has a name with two dots.
-    p.room.push_all(&to.names, "v..")
-    p.room.push_number(&to.names, at)
-  }
-  let span = Spans.between(at = first, end = to.names.count)
+  let span = if name == "" then Spans.Span() else p.room.put_all(&to.names, name)
   p.room.push(&to.values, Pir.Value(type = type, name = span, step = step, region = r))
   return at
 }
@@ -418,7 +413,7 @@ positional fn node(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32, r: u32) {
     row.member = wrap(u32(one.number))
     row.number = 0
   }
-  let is_hoisted = not is_within(&p, q.place[n] else 0, one.home)
+  let is_hoisted = not p.is_within(q.place[n] else 0, one.home)
   let has_wrapped = is_hoisted and any(for kid in p.listed(one.kids) { q.wrapped[kid] else false })
   let is_sum = one.op.within(.add, .multiply) or one.op == .shift_left
   if is_hoisted and is_sum and one.mode == .proved and one.type.kind.is_integer() {

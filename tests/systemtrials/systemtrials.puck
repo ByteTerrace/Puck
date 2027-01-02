@@ -9,7 +9,7 @@
 /// for a user who may read all.
 ///
 /// A loss of power is no trial: what is said of that rests on what the documentation says ([FileSystem]).
-raw module SystemTrials takes Arenas, Bytes, ChildPromises, Children, Console, Disk, Environment, Memory, Pages, Processes, Program, Promises, Services, Startup, Streams, SystemTrials, Threads, Time
+module SystemTrials
 import ChildPromises
 import Children
 import Console
@@ -23,16 +23,17 @@ import Services
 import SystemErrors
 import Texts
 import Time
+import Views
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 23) }
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 23) } }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let r = stack(Promises.Run)
   let p = &r.program
   if not p.open(start, &r.why) { return p.end(1) }
   let words = stack(Lists.List(Environment.Argument))
   if not p.environment.arguments(&p.room, &words, &r.why) { return p.end(2) }
-  let first = word(&words, 0)
+  let first = Environment.word(words.used(), 0)
   // What it is started with by itself, to see what then comes of its end.
   if first == "--says" {
     Console.write("a text\n")
@@ -42,7 +43,7 @@ fn command(start: ptr) -> u32 {
   if first == "--words" {
     Console.write("|")
     for i in 1..words.count {
-      Console.write(word(&words, i))
+      Console.write(Environment.word(words.used(), i))
       Console.write("|")
     }
     return p.end(0)
@@ -64,15 +65,7 @@ fn command(start: ptr) -> u32 {
   try_rights(&r)
   try_ends(&r)
   ChildPromises.try_all(&r)
-  Console.write_number(r.good)
-  Console.write(" held, ")
-  Console.write_number(r.bad)
-  Console.write(" did not.\n")
-  return p.end(if r.bad == 0 then 0 else 1)
-}
-
-positional fn word(all: &Lists.List(Environment.Argument), at: u32) -> [u8] {
-  return (all.used()[at] else Environment.Argument()).text
+  return p.end(Promises.summary(&r))
 }
 
 // Runs the program [name] of the search path with [words]. Returns its exit code.
@@ -98,15 +91,14 @@ positional fn start(r: &Promises.Run, path: [u8], words: [[u8]], to: &FileSystem
 
 // Does [run], and returns what it said.
 positional fn asked(r: &Promises.Run, name: [u8], words: [[u8]]) -> [u8] {
-  let said = stack(Lists.List(u8))
-  let _ = ChildPromises.run(&r, path_of(&r, name), words, "", &said)
-  return said.used()
+  let order = Children.Order(path = path_of(&r, name), output = .pipe, errors = .pipe)
+  return Children.output(order, words, Children.Within(), &r.program.room, &r.why).text
 }
 
 // A path as the programs of Windows want it.
 positional fn native(r: &Promises.Run, name: [u8]) -> [u8] {
   let path: &[u8] = r.program.room.copy(Promises.at(&r, name))
-  if Environment.is_windows() { for i in 0..length(path) { if path[i] == '/' { path[i] = '\\' } } }
+  if Environment.is_windows() { Views.replace(items = path, value = '/', with = '\\') }
   return path
 }
 
@@ -229,7 +221,7 @@ positional fn try_symbolic(r: &Promises.Run) {
   let own = r.program.environment.working_folder(&r.program.room, &r.why) else ""
   let there = Promises.at(&r, "sym/far/dir")
   let whole: &[u8] = room.copy(if Paths.is_whole(there) then there else room.joined([own, "/", there]))
-  for i in 0..length(whole) { if Environment.is_windows() and whole[i] == '\\' { whole[i] = '/' } }
+  if Environment.is_windows() { Views.replace(items = whole, value = '\\', with = '/') }
   Promises.hold(&r, "a link with a whole path", made(&r, "sym/whole", whole))
   Promises.hold(&r, "reads as it was made", is_link_to(&r, "sym/whole", whole, .folder))
 
@@ -338,7 +330,7 @@ positional fn try_rights(r: &Promises.Run) {
   let is_made = FileSystem.write(path, "k", .stored, how, &r.why)
   let first = rights(&r, "key")
   // `(I)` stands behind a right that comes from the folder.
-  let is_private = if Environment.is_windows() then first != "" and Texts.find(text = first, part = "(I)") == none
+  let is_private = if Environment.is_windows() then first != "" and not Texts.contains(text = first, part = "(I)")
       else first == "600\n"
   Promises.hold(&r, "a private file is for its owner alone", is_made and is_private)
   let is_again = Promises.write(&r, "key", "l", .stored)
@@ -380,3 +372,5 @@ positional fn try_ends(r: &Promises.Run) {
   let is_read = FileSystem.read("/proc/self/status", 1 << 20, &p.room, &r.why) else ""
   Promises.hold(&r, "a file without a size is read to its end", length(is_read) > 100)
 }
+
+program SystemTrials { entry SystemTrials }

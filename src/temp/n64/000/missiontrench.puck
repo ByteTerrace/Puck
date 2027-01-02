@@ -1,0 +1,115 @@
+/// The second one: the trench of a station as large as a moon.
+module MissionTrench
+import Battles
+import Scripts
+import Singles
+
+// Numbers that the original writes out.
+const less0_3: Singles.Single = Singles.of("-0.3")
+const n0_5: Singles.Single = Singles.of("0.5")
+const n2_5: Singles.Single = Singles.of("2.5")
+const n3_5: Singles.Single = Singles.of("3.5")
+const n7_5: Singles.Single = Singles.of("7.5")
+const n8: Singles.Single = Singles.of("8")
+const zero = Singles.zero
+
+/// What happens once, when its time has come.
+export enum Cue: u8 {
+  show_end = 0 trench_entry_cue = 1 vader_pursuit_cue = 2 towers_cleared_cue = 3 trench_midpoint_cue = 4
+  wingmen_cover_cue = 5 exhaust_approach_cue = 6 final_run_cue = 7
+}
+
+/// What the mission knows when its level begins.
+export positional fn begin(b: &Battles.Battle) {
+  Scripts.set_reach(&b, n7_5)
+  Scripts.when(&b, u8(Cue.show_end), 7, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.trench_entry_cue), 0xF, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.vader_pursuit_cue), 0x10, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.towers_cleared_cue), 0x11, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.trench_midpoint_cue), 0x15, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.wingmen_cover_cue), 0x16, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.exhaust_approach_cue), 0x17, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.final_run_cue), 0x18, 1, 0, 0)
+}
+
+/// What it looks after in each tick.
+export positional fn update(b: &Battles.Battle) {
+  if Scripts.height_of_player(b).at_most(less0_3) and Scripts.mark_of(b, 0x64) == 0 {
+    Scripts.mark(&b, 0x64, 1)
+    Scripts.count(&b, 0x65, 1)
+    Scripts.fail(&b)
+    Scripts.say_after(&b, 0x2B8, zero)
+    Scripts.say_after(&b, 0x1F0, zero)
+    return
+  }
+  if Scripts.mark_of(b, 0xA) == 1 {
+    Scripts.win(&b)
+  }
+}
+
+/// How many were saved, once it is over.
+export positional fn end(b: &Battles.Battle) {
+  let counter = Scripts.counter(b, 0x80)
+  Scripts.set_saved(&b, wrap(0 - (counter + Scripts.counter(b, 0x80))))
+}
+
+/// Has one of these happen.
+export positional fn play(b: &Battles.Battle, cue: u8) {
+  let which = Cue(cue) else { return }
+  match which {
+    show_end { show_end(&b) }
+    trench_entry_cue { trench_entry_cue(&b) }
+    vader_pursuit_cue { vader_pursuit_cue(&b) }
+    towers_cleared_cue { towers_cleared_cue(&b) }
+    trench_midpoint_cue { trench_midpoint_cue(&b) }
+    wingmen_cover_cue { wingmen_cover_cue(&b) }
+    exhaust_approach_cue { exhaust_approach_cue(&b) }
+    final_run_cue { final_run_cue(&b) }
+  }
+}
+
+positional fn show_end(b: &Battles.Battle) {
+  Scripts.show(&b, "Cam_01")
+  Scripts.say_after(&b, 0x8D, zero)
+  Scripts.say_after(&b, 0x13D, n0_5)
+  Scripts.say_after(&b, 1, zero)
+  Scripts.say_after(&b, 2, zero)
+  Scripts.say_after(&b, 3, zero)
+  Scripts.say_after(&b, 0x13F, zero)
+  Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 1)
+}
+
+positional fn trench_entry_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x2B4, zero)
+  Scripts.say_after(&b, 0x142, zero)
+  Scripts.say_after(&b, 0x1E6, zero)
+  Scripts.say_after(&b, 0x11A, n0_5)
+}
+
+positional fn vader_pursuit_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x93, zero)
+  Scripts.say_after(&b, 0x96, n3_5)
+}
+
+positional fn towers_cleared_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x1EB, zero)
+  Scripts.say_after(&b, 0x1AC, n2_5)
+}
+
+positional fn exhaust_approach_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x246, zero)
+  Scripts.say_after(&b, 0x11A, n0_5)
+}
+
+positional fn trench_midpoint_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x22E, n8)
+}
+
+positional fn wingmen_cover_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x1F7, zero)
+  Scripts.say_after(&b, 0x1F3, zero)
+}
+
+positional fn final_run_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x219, n8)
+}

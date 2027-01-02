@@ -1,7 +1,7 @@
 /// What the console tells of the worlds that run (`spec/console.md` §1, `describe`): what each exports, with types and
 /// the first sentence of its comment, and which parts its state has. It is all taken from the sources, so whatever a
-/// world exports is told here without a word more. The module is raw because a tree is known by its address.
-raw module Descriptions
+/// world exports is told here without a word more.
+module Descriptions
 import Arenas
 import Assembling
 import Checkouts
@@ -191,7 +191,7 @@ positional fn put_function(r: &Supplies.Supply, unit: Sourcing.Unit, name: [u8],
     while one < last bound greatest(u32) {
       let text = one_line(&r, tree.text_of(one))
       one = max(tree.node(one).next, (one + 1))
-      if Texts.has_word(text, "asker") or Texts.find(text = text, part = ": &") != none { continue }
+      if Texts.has_word(text, "asker") or Texts.contains(text = text, part = ": &") { continue }
       if not is_first { r.push_all(&all, ", ") }
       is_first = false
       r.push_all(&all, text)

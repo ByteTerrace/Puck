@@ -1,0 +1,563 @@
+/// The instruments over the picture: the radar, how much the craft can still take, the second weapon and how much of it
+/// is left, the marks that one aims by, and the picture that wipes all else away at the end. In the cockpit its screens
+/// show them. The original has this in `hud_craft_overlay.c` and `hud_target.c`.
+module Dials
+import Actors
+import Battles
+import Cables
+import Cartridges
+import Frames
+import Launchers
+import Pilots
+import Radars
+import Singles
+import Stages
+import Waves
+
+const zero = Singles.zero
+const one = Singles.one
+
+/// The pictures that they are made of, each of which [path_of] finds.
+export const pictures: u32 in 0..64 = 21
+export const black: u32 = 0
+export const black_edge: u32 = 1
+export const radar_frame: u32 = 2             // Four of them, one over the other.
+export const own_mark: u32 = 6
+export const craft: u32 = 7
+export const weapon: u32 = 8
+export const level: u32 = 9
+export const marks: u32 = 10                  // Ten of them.
+/// All figures in one picture, one over the other.
+export const figures: u32 = 20
+export positional fn figure_high(is_coarse: bool) -> u32 in 0..=20 { return if is_coarse then 10 else 20 }
+const nothing: u8 = 0xFF
+
+/// One of the small pictures. Its place is counted from the middle of the view, which has 400 by 448 points, and is
+/// where its upper left corner lies.
+export struct Sign without == {
+  what: u8 = 0
+  slot: u8 = 0                                // Which one the original has it in. The marks begin at 16.
+  count: u8 = 1                               // It can have parts, which lie [step_x] and [step_y] apart,
+  step_x: u8 = 0
+  step_y: u8 = 0
+  figures: [u8; 2]                            // and can be figures.
+  x: Singles.Single
+  y: Singles.Single
+  wide: Singles.Single                        // How much wider and higher it is than its picture.
+  high: Singles.Single
+  ink: u32 = 0
+}
+/// What a screen of the cockpit shows, if anything.
+export struct Screen { what: u8 = 0xFF figure: u8 = 0 ink: u32 = 0 }
+export const screens_most: u32 = 7
+const signs_most: u32 = 32
+const slots: u32 = 9
+const s_wipe: u32 = 0
+export const s_lives: u32 = 1
+const s_craft: u32 = 2
+const s_glow: u32 = 3
+const s_count: u32 = 4
+const s_weapon: u32 = 5
+const s_level: u32 = 6
+const s_frame: u32 = 7
+const s_own: u32 = 8
+const s_marks: u8 = 16
+
+export struct Dials without == {
+  radar: Radars.Radar
+  shows_radar: bool = false                   // Over the picture or in the cockpit.
+  signs: [Sign; signs_most]                   // What is over the picture now, the first one behind all others.
+  sign_count: u32 in 0..=signs_most = 0
+  screens: [Screen; screens_most]
+  places: [Sign; slots]                       // Each of them as it always is, but for its colour.
+  clear: Singles.Single                       // How much there is of all of it.
+  // For how long the level has been going on, in 256 parts of a second. The lives are only shown at first.
+  age: u32 in 0..0x10000 = 0
+  health: Singles.Single
+  pulse: Singles.Single
+  flash: Singles.Single
+  wipe: Singles.Single                        // How much is left of the picture at the end.
+  wipes: bool = false
+  was_lost: bool = false                      // As of the last tick the craft was lost,
+  was_shown: bool = false                     // and the mission showed something.
+  wipe_speed: Singles.Single
+  weapon_picture: u32 in 0..4 = 0
+  weapon_level: u32 in 0..3 = 0
+  cross_inks: [u32; 2]
+  far: Singles.Single                         // How far one saw in the last tick.
+  is_coarse: bool = false                     // The picture has half its lines, and what lies over it has coarser pictures.
+  wide: i32 = 400
+  high: i32 = 448
+}
+
+// Numbers that the original writes out.
+const half: Singles.Single = Singles.of("0.5")
+const quarter: Singles.Single = Singles.of("0.25")
+const two: Singles.Single = Singles.of("2")
+const three: Singles.Single = Singles.of("3")
+const four: Singles.Single = Singles.of("4")
+const five: Singles.Single = Singles.of("5")
+const six: Singles.Single = Singles.of("6")
+const eight: Singles.Single = Singles.of("8")
+const ten: Singles.Single = Singles.of("10")
+const fourteen: Singles.Single = Singles.of("14")
+const hundred: Singles.Single = Singles.of("100")
+const pi: Singles.Single = Singles.of("3.1415927")
+const half_pi: Singles.Single = Singles.of("1.5707964")
+const n16: Singles.Single = Singles.of("16")
+const n127: Singles.Single = Singles.of("127")
+const n129: Singles.Single = Singles.of("129")
+const n131: Singles.Single = Singles.of("131")
+const n177: Singles.Single = Singles.of("177")
+const n190: Singles.Single = Singles.of("190")
+const n200: Singles.Single = Singles.of("200")
+const n224: Singles.Single = Singles.of("224")
+const n240: Singles.Single = Singles.of("240")
+const n256: Singles.Single = Singles.of("256")
+const n320: Singles.Single = Singles.of("320")
+const n512: Singles.Single = Singles.of("512")
+const n0_001: Singles.Single = Singles.of("0.001")
+const n0_2: Singles.Single = Singles.of("0.2")
+const n0_3: Singles.Single = Singles.of("0.3")
+const n0_35: Singles.Single = Singles.of("0.35")
+const n0_7: Singles.Single = Singles.of("0.7")
+const n0_75: Singles.Single = Singles.of("0.75")
+const n1_1: Singles.Single = Singles.of("1.1")
+const n93_75: Singles.Single = Singles.of("93.75")
+const n1_125: Singles.Single = Singles.of("1.125")
+const n0_003125: Singles.Single = Singles.of("0.003125")
+const n0_004166667: Singles.Single = Singles.of("0.004166667")
+const n0_008726646: Singles.Single = Singles.of("0.008726646")
+
+const craft_names_at: u32 = 0x800FB8A0
+const weapon_names_at: u32 = 0x800FB8C4
+const level_inks_at: u32 = 0x800FB8D4
+const weapon_inks_at: u32 = 0x800FB8E0
+const grace_inks_at: u32 = 0x800FB8EC
+const health_inks_at: u32 = 0x800FB8F4
+const low_inks_at: u32 = 0x800FB904
+const mark_names_at: u32 = 0x800FD014
+const lock_sizes_at: u32 = 0x800FCFE0
+const lock_places_at: u32 = 0x800FCFEC
+
+positional fn word(rom: [u8], at: u32) -> u32 { return Cartridges.word_at(rom, Cartridges.table_at(at)) }
+// A colour, with red in the lowest byte.
+positional fn ink_at(rom: [u8], at: u32) -> u32 { return bswap(word(rom, at)) }
+
+/// Writes the path of one of the pictures and gives how long it is. Of most there is a finer one for the larger view,
+/// whose name has a 1 in front.
+export positional fn path_of(rom: [u8], d: Dials, make: u32, what: u32, to: &[u8; 32]) -> u32 in 0..=32 {
+  var n: u32 in 0..=32 = 0
+  if what == weapon {
+    n = add(&to, n, "ov/ov_2_")
+    n = add(&to, n, text_at(rom, wrap(weapon_names_at + d.weapon_picture * 4)))
+  } else if what == level {
+    n = add(&to, n, "ov/ov_2_lv1")
+    to[10] = u8('1' + d.weapon_level)
+  } else if what == craft {
+    n = add(&to, n, text_at(rom, wrap(craft_names_at + (make & 15) * 4)))
+  } else if what >= marks and what < figures {
+    n = add(&to, n, text_at(rom, wrap(mark_names_at + ((what - marks) & 15) * 4)))
+  } else {
+    n = add(
+      &to,
+      n,
+      match what { 0 { "ov/ov_wb" } 1 { "ov/ov_wp" } 6 { "ov/ov_player_id" } 20 { "ov/ov_font" } else { "ov/radar" } },
+    )
+  }
+  if d.is_coarse { return n }
+  let first = to[3]
+  to[3] = '1'
+  if Cartridges.find(rom, to[0..n]) == none { to[3] = first }
+  return n
+}
+positional fn add(to: &[u8; 32], at: u32 in 0..=32, text: [u8]) -> u32 in 0..=32 {
+  var n: u32 in 0..=32 = at
+  for c in text {
+    if n >= 32 { break }
+    to[n] = c
+    n = n + 1
+  }
+  return n
+}
+positional fn text_at(rom: [u8], at: u32) -> [u8] {
+  return Cartridges.name_at(rom, Cartridges.table_at(word(rom, at)), 16)
+}
+
+// ---- The beginning
+
+positional fn lay(d: &Dials, slot: u32 in 0..slots, what: u32, x: i32, y: i32, size: Singles.Single, has_finer: bool) {
+  let is_fine = has_finer and not d.is_coarse
+  let p = &d.places[slot]
+  let across = Singles.whole(d.wide).over(n320)
+  let down = Singles.whole(d.high).over(n224)
+  p.what = u8(what & 63)
+  p.slot = u8(slot)
+  p.count = 1
+  p.figures = [nothing, nothing]
+  p.wide = size.times(if is_fine then Singles.whole(d.wide).over(n512) else across)
+  p.high = if is_fine then size else size.times(down)
+  p.x = Singles.whole(x).times(across)
+  p.y = Singles.whole(y).times(down)
+  p.ink = 0xFFFFFFFF
+}
+
+// Which picture the second weapon has, and how good it is.
+positional fn read_weapon(d: &Dials, kind: Launchers.Kind, has: Pilots.Marks) {
+  d.weapon_picture = match kind {
+    cluster, homing_cluster { 1 }
+    torpedo, homing_torpedo { 2 }
+    bomb { 3 }
+    else { 0 }
+  }
+  d.weapon_level = match kind {
+    missile { if has & .better_missiles != .none then 1 else 0 }
+    cluster { if has & .seeking_clusters != .none then 1 else 0 }
+    bomb { if has & .better_bombs != .none then 1 else 0 }
+    torpedo { if has & .better_torpedoes != .none then 1 else if has & .seeking_torpedoes != .none then 2 else 0 }
+    homing_missile, homing_cluster, homing_torpedo { 2 }
+    else { 0 }
+  }
+}
+
+/// Begins with a level that has begun.
+export positional fn begin(rom: [u8], d: &Dials, b: Battles.Battle, pad: Pilots.Pad) {
+  Radars.begin(&d.radar, b.stage, b.pilot.f.on.at)
+  d.is_coarse = b.stage.is_coarse
+  d.wide = if d.is_coarse then 320 else 400
+  d.high = if d.is_coarse then 224 else 448
+  d.clear = one
+  d.wipe = zero
+  d.wipes = false
+  d.was_lost = false
+  d.was_shown = false
+  for i in 0..screens_most { d.screens[i] = Screen() }
+  d.cross_inks = [0, 0]
+  d.far = n93_75
+  read_weapon(&d, b.pilot.launchers[0].kind, pad.marks)
+  lay(&d, s_wipe, black, 0, 0, one, false)
+  lay(&d, s_frame, radar_frame, 76, -104, one, true)
+  d.places[s_frame].count = if d.is_coarse then 1 else 4
+  d.places[s_frame].step_y = if d.is_coarse then 0 else 32
+  d.places[s_frame].ink = 0xFF0005BE
+  lay(&d, s_own, own_mark, 106, -73, one, false)
+  if not d.is_coarse { d.places[s_own].x = Singles.whole(d.wide).times(n177).over(n512) }
+  d.places[s_own].ink = 0xFF0CA51F
+  lay(&d, s_craft, craft, -140, -100, one, true)
+  lay(&d, s_glow, craft, -142, -102, n1_125, true)
+  lay(&d, s_lives, figures, -128, -88, one, true)
+  lay(&d, s_count, figures, -127, if d.is_coarse then 81 else 80, one, true)
+  d.places[s_count].step_x = 8
+  lay(&d, s_weapon, weapon, -140, 70, one, true)
+  d.places[s_weapon].ink = ink_at(rom, wrap(weapon_inks_at + d.weapon_level * 4))
+  lay(&d, s_level, level, -140, 70, one, true)
+  d.places[s_level].ink = ink_at(rom, wrap(level_inks_at + d.weapon_level * 4))
+  begin_again(&d, b, b.pilot.f.on.at)
+}
+/// Begins again with another craft, which stood at [at].
+export positional fn begin_again(d: &Dials, b: Battles.Battle, at: Frames.Point) {
+  d.places[s_lives].figures[0] = u8(clamp(b.lives, 0, 9))
+  d.age = 0
+  d.pulse = zero
+  d.flash = zero
+  d.health = zero
+  Radars.clear(&d.radar, b.stage.ground, at)
+}
+
+// ---- A tick
+
+positional fn byte_of(x: Singles.Single) -> u32 in 0..256 { return wrap(x.cut() & 255) }
+positional fn part_of(ink: u32, at: u32 in 0..=24) -> i32 in 0..256 { return wrap((ink >> at) & 255) }
+positional fn mixed1(a: u32, b: u32, at: u32 in 0..=24, part: Singles.Single) -> u32 {
+  return byte_of(Singles.whole(part_of(a, at)).plus(Singles.whole(part_of(b, at) - part_of(a, at)).times(part))) << at
+}
+// A colour between two others. How clear it is is left out.
+positional fn mixed(a: u32, b: u32, part: Singles.Single) -> u32 {
+  return mixed1(a, b, 0, part) | mixed1(a, b, 8, part) | mixed1(a, b, 16, part)
+}
+positional fn fade(ink: u32, by: Singles.Single) -> u32 {
+  return (ink & 0xFFFFFF) | (byte_of(Singles.whole(part_of(ink, 24)).times(by)) << 24)
+}
+
+// The colours of the picture of the craft, which tell how much it can still take.
+positional fn show_health(rom: [u8], d: &Dials, b: Battles.Battle, time: Singles.Single) {
+  let health = if b.pilot.f.health.at_most(zero) then zero else b.pilot.f.health.over(b.pilot.f.traits.health)
+  var table = low_inks_at
+  var part = quarter.minus(health).times(four)
+  if not health.less(quarter) {
+    if b.pilot.f.grace.above(zero) {
+      table = grace_inks_at
+      d.health = health
+      part = one.minus(b.pilot.f.grace)
+    } else {
+      part = one.minus(health).times(four)
+      let step = part.cut()
+      table = wrap(health_inks_at + (u32(step & 7)) * 8)
+      part = part.minus(Singles.whole(step))
+    }
+  }
+  if health.less(d.health) { d.flash = one }
+  d.health = health
+  var ink = mixed(ink_at(rom, table), ink_at(rom, wrap(table + 8)), part) | 0xB9000000
+  d.places[s_glow].ink = mixed(ink_at(rom, wrap(table + 4)), ink_at(rom, wrap(table + 12)), part) | 0x5C000000
+  if health.less(quarter) {
+    ink = fade(ink, Waves.cosine(two.times(d.pulse.times(pi))).plus(one).times(half))
+    d.pulse = d.pulse.plus(two.times(part).times(time).plus(time))
+  }
+  if d.flash.above(zero) {
+    part = Waves.sine(two.times(two.times(d.flash).times(pi)).minus(half_pi)).plus(one).times(half)
+    ink = mixed(ink, 0xFFFFFF, part) | (ink & 0xFF000000)
+    ink = fade(ink, Waves.cosine(two.times(two.times(d.flash).times(pi))).plus(one).times(half))
+    d.flash = d.flash.minus(time)
+    if d.flash.less(zero) { d.flash = zero }
+  }
+  d.places[s_craft].ink = ink
+}
+
+positional fn show_lives(d: &Dials, step: u32) {
+  if d.age == 0xFFFF { return }
+  d.age = (d.age + step) & 0xFFFF
+  var clear: u32 = 0
+  if d.age >= 0x100 and d.age < 0x180 {
+    clear = (d.age - 0x100) * 0xFF / 0x80
+  } else if d.age >= 0x180 {
+    d.age = (d.age + step) & 0xFFFF
+    if d.age < 0x680 {
+      clear = 0xFF
+    } else if d.age < 0x780 {
+      clear = (0x780 - d.age) * 0xFF / 0x100
+    } else {
+      d.age = 0xFFFF
+    }
+  }
+  d.places[s_lives].ink = 0xFFFFFF | ((clear & 255) << 24)
+}
+
+/// Whether they are to be away.
+export positional fn is_hidden(b: Battles.Battle, pad: Pilots.Pad) -> bool {
+  return pad.marks & .shows_dials == .none or b.pilot.cams.hides_view
+}
+
+/// Lets a tick pass.
+export positional fn update(rom: [u8], d: &Dials, b: Battles.Battle, pad: Pilots.Pad, time: Singles.Single) {
+  if d.was_lost and b.mode == .plays { begin_again(&d, b, b.goes_on_from) }
+  d.was_lost = b.mode == .loses_craft
+  if b.is_shown and not d.was_shown { d.clear = zero }
+  d.was_shown = b.is_shown
+  let step = time.over(half)
+  if is_hidden(b, pad) {
+    d.clear = d.clear.minus(step)
+    if d.clear.less(zero) { d.clear = zero }
+  } else {
+    d.clear = d.clear.plus(step)
+    if d.clear.above(one) { d.clear = one }
+  }
+  show_lives(&d, u32(max(time.times(n256).cut(), 0)) & 0xFFFF)
+  show_health(rom, &d, b, time)
+  let left = min(b.pilot.launchers[0].left, 99)
+  let p = &d.places[s_count]
+  p.count = if left >= 10 then 2 else 1
+  p.figures[0] = if left >= 10 then left / 10 else left
+  p.figures[1] = if left >= 10 then left % 10 else nothing
+  p.x = Singles.whole(d.wide).times(if left < 10 then n127 else if d.is_coarse then n131 else n129).negated().over(n320)
+  Radars.update(&d.radar, time)
+  if b.is_wiped and not d.wipes {
+    d.wipes = true
+    d.wipe = one
+    d.wipe_speed = two
+  }
+  if d.wipe.above(zero) {
+    d.wipe = d.wipe.minus(d.wipe_speed.times(time))
+    if d.wipe.at_most(zero) { d.wipe = n0_001 }
+  }
+}
+
+// ---- What is drawn
+
+positional fn add_place(d: &Dials, slot: u32 in 0..slots) {
+  let n = d.sign_count
+  if n >= signs_most { return }
+  let from = &d.places[slot]
+  let to = &d.signs[n]
+  to.what = from.what
+  to.slot = from.slot
+  to.count = from.count
+  to.step_x = from.step_x
+  to.step_y = from.step_y
+  to.figures = from.figures
+  to.x = from.x
+  to.y = from.y
+  to.wide = from.wide
+  to.high = from.high
+  to.ink = fade(from.ink, d.clear)
+  d.sign_count = n + 1
+}
+
+// A point as the view sees it, where the picture goes from -1 to 1.
+positional fn seen(s: Stages.Stage, at: Frames.Point) -> Frames.Point {
+  let turn = s.lens.degrees.times(n0_008726646)
+  let deep = Waves.cosine(turn).over(Waves.sine(turn))
+  let to = Frames.moved(s.lens.eye, at)
+  return Frames.Point(x = to.x.times(deep).over(to.z).times(n0_75), y = to.y.times(deep).over(to.z), z = to.z)
+}
+positional fn add_mark(d: &Dials, which: u32 in 0..10, at: Frames.Point, back: Singles.Single, ink: u32) {
+  let n = d.sign_count
+  if n >= signs_most { return }
+  let to = &d.signs[n]
+  to.what = u8(marks + which)
+  to.slot = s_marks + u8(which)
+  to.count = 1
+  to.figures = [nothing, nothing]
+  to.x = Singles.whole(d.wide / 2).times(at.x).minus(Singles.whole(d.wide).over(n320).times(back))
+  to.y = Singles.whole(d.high / 2).times(at.y).minus(Singles.whole(d.high).over(n240).times(back))
+  to.wide = Singles.whole(d.wide).times(n0_003125)
+  to.high = Singles.whole(d.high).times(n0_004166667)
+  to.ink = ink
+  d.sign_count = n + 1
+}
+// A place some way ahead of the craft, and as far up.
+positional fn ahead_of(
+  b: Battles.Battle,
+  up: Singles.Single,
+  share: Singles.Single,
+  far: Singles.Single,
+) -> Frames.Point {
+  let to = b.pilot.f.on.at.sum(if share.same(one) then b.pilot.f.on.up.scaled(up)
+      else b.pilot.f.on.up.scaled(up).scaled(share))
+  return to.sum(b.pilot.f.on.ahead.scaled(far))
+}
+positional fn from_seat(b: Battles.Battle) -> Frames.Point {
+  let to = Stages.eye_at(b.stage).sum(b.pilot.f.on.ahead.scaled(two))
+  return if b.stage.make == .speeder then Frames.Point(x = to.x, y = to.y.plus(n0_2), z = to.z) else to
+}
+
+// The marks by which one aims, and those around what a weapon has found.
+positional fn add_marks(rom: [u8], d: &Dials, b: Battles.Battle) {
+  if b.pilot.f.state & .hidden != .none or b.pilot.cams.hides_view { return }
+  let always = b.pilot.shows_marks
+  if always and b.stage.make == .speeder and not Cables.is_free(b.pilot.tow.cable) { return }
+  let looks = b.pilot.launchers[0].kind == .homing_missile or b.pilot.launchers[0].kind == .homing_torpedo
+  let is_up = b.pilot.launchers[0].state != .rests
+  let inside = b.stage.sight == .inside
+  let seat = from_seat(b)
+  if always or (looks and is_up) {
+    let up = if b.stage.make == .speeder then n0_35 else if b.stage.make == .t16 then n0_7 else zero
+    let clear = if not is_up then hundred
+        else one.minus(Singles.whole(i32(b.pilot.launchers[0].shown)).over(if b.pilot.launchers[0].kind == .bomb
+            then n200
+            else n190)).times(hundred)
+    for i in 0..2 {
+      if always { d.cross_inks[i] = 0x00FF00 | (byte_of(clear) << 24) }
+      d.cross_inks[i] = fade(d.cross_inks[i], b.pilot.launchers[0].power)
+      let at = if inside then seat else ahead_of(b, up, if i == 0 then n0_3 else one, if i == 0 then two else six)
+      add_mark(&d, i, seen(b.stage, at), if i == 0 then n16 else eight, d.cross_inks[i])
+    }
+  }
+  if looks and is_up {
+    let ink = 0x00D2FF
+        | (byte_of(Singles.whole(i32(b.pilot.launchers[0].shown)).times(b.pilot.launchers[0].power)) << 24)
+    add_mark(&d, 8, seen(b.stage, if inside then seat else ahead_of(b, zero, one, two)), n16, ink)
+    add_mark(&d, 9, seen(b.stage, if inside then seat else ahead_of(b, zero, one, six)), eight, ink)
+    if b.pilot.launchers[0].is_locked
+        and b.pilot.locks[0] != Actors.nothing
+        and Actors.followed(b.stage.pool, b.pilot.locks[0]) != Actors.nothing {
+      add_lock(rom, &d, seen(b.stage, b.pilot.launchers[0].at), b.stage)
+    }
+  }
+  if b.pilot.launchers[0].kind == .bomb and is_up and b.pilot.launchers[0].has_spot {
+    let at = seen(b.stage, b.pilot.launchers[0].at)
+    if at.z.above(b.stage.lens.near) and at.z.less(d.far) and at.x.size_of().less(n1_1) and at.y.size_of().less(n1_1) {
+      add_mark(&d, 2, at, ten, 0x00D2FF | (u32(b.pilot.launchers[0].shown) << 24))
+    }
+  }
+}
+// The frame around what a weapon is after, which is wider the nearer that one is.
+positional fn add_lock(rom: [u8], d: &Dials, at: Frames.Point, s: Stages.Stage) {
+  let turn = s.lens.degrees.times(n0_008726646)
+  var wide = Waves.cosine(turn).over(Waves.sine(turn)).times(three).over(at.z)
+  wide = if wide.less(one) then one else if wide.above(five) then five else wide
+  let high = wide.times(Singles.whole(d.high)).over(n240)
+  let across = Singles.whole(d.wide).over(n320)
+  let down = Singles.whole(d.high).over(n240)
+  wide = wide.times(across)
+  for i in 0..5u32 {
+    let n = d.sign_count
+    add_mark(&d, 3 + i, at, zero, 0xBE0000FF)
+    if n >= signs_most { return }
+    let to = &d.signs[n]
+    let by = Cartridges.point_at(rom, wrap(Cartridges.table_at(lock_places_at) + i * 8))
+    let size = Cartridges.half_at(rom, wrap(Cartridges.table_at(lock_sizes_at) + i * 2))
+    to.x = Singles.whole(d.wide / 2).times(at.x).plus(by.x.times(wide)).minus(Singles.whole(i32((size >> 8)
+        & 255)).times(across))
+    to.y = Singles.whole(d.high / 2).times(at.y).plus(by.y.times(high)).minus(Singles.whole(i32(size
+        & 255)).times(down))
+  }
+}
+
+positional fn show_on(d: &Dials, n: u32 in 0..screens_most, slot: u32 in 0..slots, figure: u8) {
+  d.screens[n] = if slot == 0 then Screen()
+      else Screen(what = d.places[slot].what, figure = figure, ink = d.places[slot].ink)
+}
+// What the screens of the cockpit show.
+positional fn show_in_seat(d: &Dials, has_weapon: bool) {
+  let count = &d.places[s_count]
+  let is_two = count.count > 1
+  show_on(&d, 0, if has_weapon then s_weapon else 0, 0)
+  show_on(&d, 6, if has_weapon then s_level else 0, 0)
+  show_on(&d, 1, if has_weapon and is_two then s_count else 0, count.figures[0])
+  show_on(&d, 2, if has_weapon and is_two then s_count else 0, count.figures[1])
+  show_on(&d, 3, if has_weapon and not is_two then s_count else 0, count.figures[0])
+  show_on(&d, 4, s_lives, d.places[s_lives].figures[0])
+  show_on(&d, 5, s_craft, 0)
+}
+
+/// Finds out what is seen of them now, after everybody has been drawn.
+export positional fn draw(rom: [u8], d: &Dials, b: Battles.Battle, pad: Pilots.Pad) {
+  d.sign_count = 0
+  d.shows_radar = false
+  add_marks(rom, &d, b)
+  d.far = b.stage.lens.far
+  if b.stage.level != 20 {
+    let inside = b.stage.sight == .inside
+    let in_seat = inside and pad.marks & .shows_cockpit != .none and d.radar.has_seat
+    let aims_bomb = b.pilot.launchers[0].kind == .bomb and b.pilot.launchers[0].state != .rests
+    let clear = if not in_seat then d.clear
+        else if b.pilot.f.state & .hidden == .none
+            and b.pilot.looks_down_for.same(zero)
+            and (not aims_bomb or b.pilot.launchers[0].left == 0) then one
+        else zero
+    Radars.draw(rom, &d.radar, b.stage, b.pilot.f.on, clear, in_seat)
+    if in_seat { d.shows_radar = true }
+    if not is_hidden(b, pad) or d.clear.above(zero) or inside {
+      d.shows_radar = true
+      let has_weapon = b.stage.make != .speeder and b.pilot.launchers[0].kind != .nothing
+      if not in_seat {
+        add_place(&d, s_own)
+        add_place(&d, s_frame)
+        if has_weapon and not (b.stage.make == .xwing and b.pilot.launchers[0].kind == .charge) {
+          add_place(&d, s_level)
+          add_place(&d, s_weapon)
+          add_place(&d, s_count)
+        }
+        add_place(&d, s_glow)
+        add_place(&d, s_craft)
+        if d.age != 0xFFFF { add_place(&d, s_lives) }
+      }
+      if inside { show_in_seat(&d, has_weapon) }
+    }
+  }
+  if not d.wipe.above(zero) { return }
+  let n = d.sign_count
+  add_place(&d, s_wipe)
+  if n >= signs_most { return }
+  let to = &d.signs[n]
+  let wide = Singles.whole(d.wide)
+  // What a mission shows is less high.
+  let rows = if b.is_shown then d.high * 170 / 224 else d.high
+  to.x = Singles.whole(d.wide / 2).minus(wide.times(one.minus(d.wipe)))
+  to.y = Singles.whole(-rows / 2)
+  to.what = u8(if to.x.at_most(Singles.whole(-d.wide / 2 + 1)) then black else black_edge)
+  to.wide = wide.over(fourteen)
+  to.high = Singles.whole(rows).over(five)
+  to.ink = 0xFF000000
+}

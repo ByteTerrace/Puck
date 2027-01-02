@@ -1,0 +1,270 @@
+/// The gates that stand in doors, and how Pikmin break them down. From `itemGate.cpp` of the original.
+module Gates
+import Bearings
+import Boards
+import Casts
+import Floorplans
+import Frames
+import Gekkos
+import Parts
+import Points
+import Poses
+import Sites
+import Stocks
+import Trails
+
+const waits: u32 = 0
+const is_hurt: u32 = 1
+const goes_down: u32 = 2
+const parts: i32 = 3
+const n170: Gekkos.Single = Gekkos.of("170")
+const nowhere_near: Gekkos.Single = Gekkos.of("12800")
+const arc = "user/Kando/objects/gates/gate-arc.szs"
+const texts = "user/Kando/objects/gates/gate-texts.szs"
+const live_arc = "user/Kando/objects/gates/e-gate-arc.szs"
+const live_texts = "user/Kando/objects/gates/e-gate-texts.szs"
+/// What the middle of an electric one is called, which a plain one calls "gate".
+export const live: u32 = 0x656C6563
+
+/// The file of their model.
+export positional fn model_of(files: Stocks.Stock) -> [u8] { return Stocks.member(files, arc, "gate_soft.bmd") }
+
+// ---- To come
+
+// `doorDirs`.
+positional fn door_way(side: u32) -> Points.Point {
+  let on = if side < 2 then Gekkos.one else Gekkos.one.negated()
+  return if side & 1 == 0 then Points.Point(x = Gekkos.zero, y = Gekkos.zero, z = on)
+      else Points.Point(x = on, y = Gekkos.zero, z = Gekkos.zero)
+}
+/// A gate comes to stand in its door of the room [i].
+export positional fn put(
+  c: &Casts.Cast,
+  files: Stocks.Stock,
+  f: Floorplans.Floor,
+  i: u32 in 0..Sites.rooms_most,
+  gate: Floorplans.Lodger,
+) {
+  let p = c.site.rooms[i].part
+  let door: u32 in 0..Floorplans.doors_most = gate.door else { return }
+  let stop: u32 in 0..Trails.stops_most = u32(c.site.rooms[i].stops[min(f.parts[p].doors[door].stop, 63)]) else {
+    return
+  }
+  let way = Frames.turned_back(c.site.rooms[i].frame, door_way(u32(f.parts[p].doors[door].way)))
+  let life = f.wishes.gates[min(u32(gate.what), Floorplans.kinds_most - 1)].life
+  raise(&c, files, c.site.trail.stops[stop].at, Bearings.angle(way.x, way.z), life, false)
+}
+/// A gate comes to stand [at] that place, a plain or an electric one.
+export positional fn raise(
+  c: &Casts.Cast,
+  files: Stocks.Stock,
+  at: Points.Point,
+  facing: Gekkos.Single,
+  life: Gekkos.Single,
+  is_live: bool,
+) {
+  let g = c.gate_count
+  if g >= Casts.gates_most {
+    c.is_whole = false
+    return
+  }
+  let n = Casts.gate_body(g)
+  Casts.bring(&c, n, .thing)
+  let one: u32 in 0..3 = if is_live then 2 else 0
+  let other: u32 in 1..4 = if is_live then 3 else 1
+  if let k: u32 in 0..Casts.gates_most = first(for k in 0..g where c.gates[k].is_live == is_live { k }) {
+    let first = Casts.gate_body(k)
+    c.bodies[n].rig = c.bodies[first].rig
+    c.bodies[n].tree = c.bodies[first].tree
+    c.bodies[n].own.first = c.bodies[first].own.first
+  } else {
+    let models = if is_live then live_arc else arc
+    let lists = if is_live then live_texts else texts
+    c.bodies[n].rig = Poses.take_rig(
+      &c.poses,
+      if is_live then Stocks.member(files, live_arc, "e-gate.bmd") else model_of(files),
+    )
+    c.bodies[n].tree = Casts.take_tree(&c, "")
+    c.trees[c.bodies[n].tree].count = 0
+    c.bodies[n].own.first = Poses.take_moves(
+      &c.poses,
+      Stocks.member(files, lists, if is_live then "e-animmgr.txt" else "gateAnimMgr.txt"),
+      files,
+      models,
+    )
+    c.leads[c.bodies[n].rig] = Poses.Leads()
+    c.gate_joints[one] = Poses.joint_of(c.poses.rigs[c.bodies[n].rig], if is_live then "gate" else "move")
+    c.gate_joints[other] = Poses.joint_of(c.poses.rigs[c.bodies[n].rig], if is_live then "pole" else "fix")
+    c.gate_shapes[one] = Boards.take_shape(
+      &c.boards,
+      Stocks.member(files, lists, if is_live then "e-cent.pla" else "cent.pla"),
+    )
+    c.gate_shapes[other] = Boards.take_shape(
+      &c.boards,
+      Stocks.member(files, lists, if is_live then "e-side.pla" else "side.pla"),
+    )
+  }
+  c.gate_count = g + 1
+  Poses.start(&c.bodies[n].own, c.poses, 0, false)
+  c.bodies[n].speed = Gekkos.zero
+  c.bodies[n].w.is_still = true
+  c.bodies[n].w.mass = Gekkos.zero
+  c.bodies[n].w.radius = n170
+  c.gates[g] = Casts.Gate(at = at, life = life, life_most = life, is_live = is_live)
+  c.bodies[n].w.at = at
+  c.bodies[n].w.facing = facing
+  Casts.stand(&c, n)
+  let neck = stack(Poses.Neck)
+  Casts.pose(&c, n, neck)
+  let middle = Boards.add(
+    &c.boards,
+    c.gate_shapes[one],
+    c.stances[n].frames[c.gate_joints[one]],
+    n,
+    if is_live then live else Parts.letters("gate"),
+    0,
+    Gekkos.zero,
+  )
+  let posts = Boards.add(
+    &c.boards,
+    c.gate_shapes[other],
+    c.stances[n].frames[c.gate_joints[other]],
+    n,
+    Parts.letters(if is_live then "side" else "none"),
+    0,
+    Gekkos.zero,
+  )
+  c.gates[g].board = middle
+  c.gates[g].posts = posts
+  // `initPlanes`.
+  let sin = Bearings.sine(facing)
+  let cos = Bearings.cosine(facing)
+  let along = Points.Point(x = sin, y = Gekkos.zero, z = cos)
+  let aside = Points.Point(x = cos, y = Gekkos.zero, z = sin.negated())
+  for k in 0..4u32 {
+    let side = if k < 2 then along else aside
+    let out = if k & 1 == 0 then side else Points.back(side)
+    let on = Points.plus(at, Points.times(out, if k < 2 then Gekkos.of("20") else Gekkos.of("76.5")))
+    c.gates[g].ways[k] = out
+    c.gates[g].offsets[k] = Points.dot(out, on)
+  }
+  let near: u32 in 0..Trails.stops_most = Trails.nearest(c.site.trail, at, false) else { return }
+  c.gates[g].stop = near
+  c.site.trail.stops[near].is_closed = true
+  c.site.trail.stops[near].at = at
+}
+
+// ---- To be broken down
+
+positional fn off(c: Casts.Cast, g: u32 in 0..Casts.gates_most, k: u32 in 0..4, at: Points.Point) -> Gekkos.Single {
+  return Points.dot(at, c.gates[g].ways[k]).minus(c.gates[g].offsets[k])
+}
+/// `getVectorField`: which way a ball has to go to get at a gate.
+export positional fn way_to(
+  c: Casts.Cast,
+  g: u32 in 0..Casts.gates_most,
+  at: Points.Point,
+  radius: Gekkos.Single,
+) -> Points.Point {
+  let least = radius.negated()
+  let before = off(c, g, 0, at).at_least(least)
+  let behind = off(c, g, 1, at).at_least(least)
+  let left = off(c, g, 2, at).at_least(least)
+  let right = off(c, g, 3, at).at_least(least)
+  let along = c.gates[g].ways[0]
+  let aside = c.gates[g].ways[2]
+  if before or behind {
+    return if left then Points.back(aside) else if right then aside else if before then Points.back(along) else along
+  }
+  return if left or right then along else Points.nowhere
+}
+/// `getWorkDistance`.
+export positional fn distance_to(
+  c: Casts.Cast,
+  g: u32 in 0..Casts.gates_most,
+  at: Points.Point,
+  radius: Gekkos.Single,
+) -> Gekkos.Single {
+  let far = stack([Gekkos.Single; 4])
+  for k in 0..4u32 { far[k] = off(c, g, k, at).minus(radius) }
+  let aside = if far[2].above(Gekkos.zero) then far[2] else if far[3].above(Gekkos.zero) then far[3] else Gekkos.zero
+  if not far[0].above(Gekkos.zero) and not far[1].above(Gekkos.zero) {
+    return if aside.same(Gekkos.zero) then Gekkos.zero else nowhere_near
+  }
+  let along = if far[0].above(Gekkos.zero) then far[0] else far[1]
+  return if along.less(Gekkos.of("50")) and aside.less(Gekkos.of("30")) then along.plus(aside) else nowhere_near
+}
+/// Whether poison comes out beside it, which keeps off all but white Pikmin as long as nobody has met any of those. To
+/// be filled in with the pipes that the poison comes from, `GasHiba`: one that is alive within 200 of the gate.
+export positional fn is_guarded(c: Casts.Cast, g: u32 in 0..Casts.gates_most) -> bool { return false }
+
+positional fn change(c: &Casts.Cast, g: u32 in 0..Casts.gates_most, to: u32) {
+  let n = Casts.gate_body(g)
+  c.gates[g].state = to
+  if to == waits { return }
+  Poses.start(&c.bodies[n].own, c.poses, if to == is_hurt then c.gates[g].gone else wrap(c.gates[g].gone + parts), true)
+  c.bodies[n].speed = Gekkos.of("30")
+  if to == is_hurt { c.gates[g].is_told = false } else { wrap(c.gates[g].new_bustle += 200) }
+}
+/// `interactAttack`: somebody hits it.
+export positional fn hit(c: &Casts.Cast, g: u32 in 0..Casts.gates_most, harm: Gekkos.Single) {
+  c.gates[g].harm = c.gates[g].harm.plus(harm)
+  if c.gates[g].state == waits { change(&c, g, is_hurt) }
+}
+/// A chip of it may fly off where it is hit, the less often the more have: `createEfx` and `Mabiki`.
+export positional fn chip(c: &Casts.Cast, g: u32 in 0..Casts.gates_most) {
+  let part = Gekkos.whole(wrap(100 - c.gates[g].bustle)).over(Gekkos.of("100"))
+  if Casts.chance(&c).at_most(part) { wrap(c.gates[g].new_bustle += 1) }
+}
+// `onKeyEvent`.
+positional fn hear(c: &Casts.Cast, g: u32 in 0..Casts.gates_most) {
+  if c.gates[g].state == is_hurt { c.gates[g].is_told = true }
+  if c.gates[g].state != goes_down { return }
+  wrap(c.gates[g].gone += 1)
+  c.gates[g].life = c.gates[g].life_most
+  if c.gates[g].gone != parts {
+    change(&c, g, if c.gates[g].harm.above(Gekkos.zero) then is_hurt else waits)
+    return
+  }
+  Boards.let_through(&c.boards, c.gates[g].board)
+  c.bodies[Casts.gate_body(g)].is_alive = false
+  if let stop: u32 in 0..Trails.stops_most = c.gates[g].stop { c.site.trail.stops[stop].is_closed = false }
+}
+positional fn act(c: &Casts.Cast, g: u32 in 0..Casts.gates_most) {
+  let n = Casts.gate_body(g)
+  Poses.run(&c.bodies[n].own, c.bodies[n].speed.times(c.world.time))
+  for _ in 0..64 {
+    let _ = Poses.next_event(&c.bodies[n].own, &c.poses) else { break }
+    hear(&c, g)
+  }
+  let lead = Poses.lead_of(c.bodies[n].own)
+  c.leads[c.bodies[n].rig] = Poses.Leads(first = lead, second = lead)
+  let neck = stack(Poses.Neck)
+  Casts.pose(&c, n, neck)
+  Boards.move(&c.boards, c.gates[g].board, c.stances[n].frames[c.gate_joints[if c.gates[g].is_live then 2 else 0]])
+  Boards.move(&c.boards, c.gates[g].posts, c.stances[n].frames[c.gate_joints[if c.gates[g].is_live then 3 else 1]])
+  // `Mabiki::update`.
+  if c.gates[g].new_bustle > 0 {
+    wrap(c.gates[g].bustle += c.gates[g].new_bustle)
+  } else if c.gates[g].bustle > 0 {
+    c.gates[g].bustle = max(wrap(c.gates[g].bustle - 4), 0)
+  }
+  c.gates[g].new_bustle = 0
+  if c.gates[g].state == is_hurt {
+    c.gates[g].life = c.gates[g].life.minus(c.gates[g].harm)
+    c.gates[g].harm = Gekkos.zero
+    if c.gates[g].life.less(Gekkos.zero) {
+      change(&c, g, goes_down)
+    } else if c.gates[g].is_told {
+      change(&c, g, waits)
+    }
+  }
+  c.bodies[n].w.center = c.gates[g].at
+  Casts.enter(&c, n, c.gates[g].at, n170)
+  Casts.look_at(&c, n, c.gates[g].at, n170, Gekkos.of("0.07"), Gekkos.of("0.02"))
+}
+/// `doAnimation` of the two managers, the one with the electric ones after the other.
+export positional fn act_all(c: &Casts.Cast) {
+  for g in 0..c.gate_count { if not c.gates[g].is_live { act(&c, g) } }
+  for g in 0..c.gate_count { if c.gates[g].is_live { act(&c, g) } }
+}

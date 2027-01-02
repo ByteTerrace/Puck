@@ -10,14 +10,16 @@
 ///
 /// Each thread that calls has a seat of its own, from 0 to [seats] - 1, which it names in [Hosting.Ended.seat] and
 /// enters once. The cost of a call beside its own is that of a new stack.
-raw module Trapping
+module Trapping
 import Bytes
 import Cpu
 import Effort
 import Faults
 import Hosting
+import Integers
 import Os
 import Texts
+import Types
 import WebTarget
 
 // How often the thread that looks does so, in milliseconds. A call, or one turn of a call that counts them
@@ -35,7 +37,7 @@ const no_event: u64 = greatest(u64)
 const page_bytes: u64 = 4096
 // The most that a stack can take, and the addresses behind it that nobody can reach. As many lie below it, of which the
 // system may need some to tell of a fault ([Os.heard_below]).
-const most_stack: u64 = Os.deep_stack
+const most_stack: u64 = Types.test_stack_bytes
 const behind_stack: u64 = 65536
 // What an instruction that runs alone takes of the stack beside: the system tells of each there.
 const step_stack: u64 = 65536
@@ -47,6 +49,9 @@ const handler_stack: u64 = 65536
 /// How many threads can call at a time: a seat is also the place of its calls among those of [Faults].
 export const seats: u32 = Faults.ranges
 
+// Where the system gives no stack beside, a call runs on that of its thread ([lay_stack]).
+example { most_stack <= Os.deep_stack }
+
 // What all seats share.
 struct Root {
   opened: u32          // 0 before the first question, then 1 if code can run, and else 2.
@@ -56,7 +61,7 @@ struct Root {
   // 1 while the other thread goes over the seats, and may read a turn in a copy of a program.
   looking: u32
 }
-cell root
+unsafe { cell root }
 
 // A seat.
 struct State {
@@ -96,7 +101,7 @@ struct Page {
   stack: ptr           // The stack of its calls, or null,
   stack_bytes: u64     // and how many bytes that has.
 }
-cell page
+unsafe { cell page }
 
 /// Does what [open] does, and in a page fills [to] with how the browser runs the blocks of a check, whose code only
 /// [lay_page] places. Returns `false` where no code runs.
@@ -104,15 +109,17 @@ export positional fn open_trials(to: &Hosting.Host) -> bool {
   // The browser is asked by name and not through an address: what tries blocks has a digest only if all that it calls
   // can be shown ([OwnCode]), and no system but the web has a function behind such an address.
   if not Os.runs_modules { return open(&to) }
-  to = Hosting.Host(
-    place = null,
-    release = address(release_page),
-    call = address(call_page),
-    enter = address(enter_page),
-    windows = false,
-    lend = address(lend_page),
-    in_page = true,
-  )
+  unsafe {
+    to = Hosting.Host(
+      place = null,
+      release = address(release_page),
+      call = address(call_page),
+      enter = address(enter_page),
+      windows = false,
+      lend = address(lend_page),
+      in_page = true,
+    )
+  }
   return true
 }
 
@@ -120,26 +127,28 @@ export positional fn open_trials(to: &Hosting.Host) -> bool {
 /// are its count of turns and behind it the ranges that stop it, and writes the places of its exports to [to]. Returns
 /// `none` if the browser refuses the module or there is no memory. One module is laid at a time, until [Hosting.close].
 export positional fn lay_page(bytes: [u8], needs: u32, guard: u32, to: &[u64]) -> Hosting.Spot? {
-  let p = &Page(address(page))
-  let memory = Os.reserve(bytes = u64(needs))
-  if memory == null { return none }
-  p.module = Os.place_module(
-    bytes = address(bytes),
-    count = length(bytes),
-    base = memory,
-    to = address(to),
-    exports = wrap(u32(length(to))),
-  )
+  let p = unsafe { &Page(address(page)) }
+  let memory = unsafe { Os.reserve(bytes = u64(needs)) }
+  if unsafe { memory == null } { return none }
+  unsafe {
+    p.module = Os.place_module(
+      bytes = address(bytes),
+      count = length(bytes),
+      base = memory,
+      to = address(to),
+      exports = wrap(u32(length(to))),
+    )
+  }
   if p.module == 0 {
-    Os.release(at = memory)
+    unsafe { Os.release(at = memory) }
     return none
   }
-  p.memory = memory
-  p.guard = memory + u64(guard)
-  return Hosting.Spot(at = null, constants = u64(memory), length = min(u64(needs), 2147479551))
+  unsafe { p.memory = memory }
+  unsafe { p.guard = memory + u64(guard) }
+  return unsafe { Hosting.Spot(at = null, constants = u64(memory), length = min(u64(needs), 2147479551)) }
 }
 
-fn release_page(copy: ptr) {
+unsafe fn release_page(copy: ptr) {
   let p = &Page(address(page))
   if p.module == 0 { return }
   Os.drop_module(module = p.module)
@@ -151,7 +160,7 @@ fn enter_page(seat: u32) { }
 
 // Keeps the calls off what lies in front of the pages that are lent and behind each of them, of the size of a page. The
 // slots come in their order from 1, each one place behind the one before; slot 0, the frame, is not kept off anything.
-fn lend_page(seat: u32, slot: u32, from: ptr, bytes: u64) {
+unsafe fn lend_page(seat: u32, slot: u32, from: ptr, bytes: u64) {
   let p = &Page(address(page))
   if slot == 0 or p.module == 0 or slot >= WebTarget.most_ranges { return }
   var count: u64 = if slot == 1 then 0 else load(u64, p.guard + 32)
@@ -173,17 +182,17 @@ fn lend_page(seat: u32, slot: u32, from: ptr, bytes: u64) {
 // Has the calls of a page have a stack of [needed] bytes. Returns `false` if there is no memory.
 positional fn lay_page_stack(p: &Page, needed: u64) -> bool {
   if needed > most_needed { return false }
-  let bytes = (max(needed, page_stack) + page_stack_beside + (page_stack_beside - 1))
-      / page_stack_beside
-      * page_stack_beside
+  let bytes = Integers.align_up(x = max(needed, page_stack) + page_stack_beside, to = page_stack_beside) else {
+    return false
+  }
   if bytes <= p.stack_bytes { return true }
-  if p.stack != null { Os.release(at = p.stack) }
-  p.stack = Os.reserve(bytes = bytes)
-  p.stack_bytes = if p.stack == null then 0 else bytes
-  return p.stack != null
+  if unsafe { p.stack != null } { unsafe { Os.release(at = p.stack) } }
+  unsafe { p.stack = Os.reserve(bytes = bytes) }
+  unsafe { p.stack_bytes = if p.stack == null then 0 else bytes }
+  return unsafe { p.stack != null }
 }
 
-fn call_page(target: ptr, frame: ptr, ended: ptr) -> u32 {
+unsafe fn call_page(target: ptr, frame: ptr, ended: ptr) -> u32 {
   let to = &view_from_pointer(&[Hosting.Ended], ended, 1)[0]
   let p = &Page(address(page))
   let w = stack(Texts.Writer(to = to.text))
@@ -239,33 +248,39 @@ positional fn looks_of(seconds: u32 in 1..=Effort.most_test_seconds) -> u32 { re
 example { looks_of(Effort.usual_test_seconds) == 40 and looks_of(1) == 4 }
 
 // Where the [State] of the seat [seat] lies.
-positional fn state_at(seat: u32) -> ptr { return Root(address(root)).states + u64(min(seat, seats - 1)) * size(State) }
+positional unsafe fn state_at(seat: u32) -> ptr {
+  return Root(address(root)).states + u64(min(seat, seats - 1)) * size(State)
+}
 
 fn begin() -> bool {
-  let r = &Root(address(root))
+  let r = unsafe { &Root(address(root)) }
   r.event = no_event
-  r.states = Os.reserve(bytes = u64(seats) * size(State))
-  let memory = Os.reserve(bytes = Faults.room)
-  if memory == null or r.states == null { return false }
-  Faults.begin(memory = memory)
-  Faults.watch(event = address(r.event))
-  return Os.protect(at = memory, bytes = Faults.code_room, executable = true)
-      and Os.hear_faults()
-      and Os.thread(start = address(look), given = null, stack = 65536)
+  unsafe { r.states = Os.reserve(bytes = u64(seats) * size(State)) }
+  let memory = unsafe { Os.reserve(bytes = Faults.room) }
+  if unsafe { memory == null or r.states == null } { return false }
+  unsafe { Faults.begin(memory = memory) }
+  unsafe { Faults.watch(event = address(r.event)) }
+  return unsafe {
+    Os.protect(at = memory, bytes = Faults.code_room, executable = true)
+        and Os.hear_faults()
+        and Os.thread(start = address(look), given = null, stack = 65536)
+  }
 }
 
 /// Fills [to] with how code runs here. Returns `false` where none can.
 export positional fn open(to: &Hosting.Host) -> bool {
-  let r = &Root(address(root))
+  let r = unsafe { &Root(address(root)) }
   if r.opened == 0 { r.opened = if begin() then 1 else 2 }
   if r.opened != 1 { return false }
-  to = Hosting.Host(
-    place = address(place),
-    release = address(release),
-    call = address(call),
-    enter = address(enter),
-    windows = Os.system == "win",
-  )
+  unsafe {
+    to = Hosting.Host(
+      place = address(place),
+      release = address(release),
+      call = address(call),
+      enter = address(enter),
+      windows = Os.system == "win",
+    )
+  }
   return true
 }
 
@@ -280,16 +295,16 @@ const probe: [u8] = [
 /// Whether the memory below the stack is overwritten here where instructions run one at a time ([Hosting.Ended.steps]).
 /// Where a system keeps something else there nothing would be, and every check would pass.
 export fn can_scribble() -> bool {
-  let code = place(bytes = address(probe), count = length(probe), executable = length(probe))
-  if code == null { return false }
+  let code = unsafe { place(bytes = address(probe), count = length(probe), executable = length(probe)) }
+  if unsafe { code == null } { return false }
   enter(seat = 0)
   let ended = stack(Hosting.Ended)
   ended.text = stack([u8; 240])
   ended.stack = page_bytes
   ended.is_first = true
   ended.steps = 1000
-  let found = call(target = code, frame = null, ended = address(ended))
-  release(copy = code)
+  let found = unsafe { call(target = code, frame = null, ended = address(ended)) }
+  unsafe { release(copy = code) }
   return ended.way == .returned and found != 7
 }
 
@@ -328,7 +343,7 @@ export positional fn words(host: &Hosting.Host, least: bool, to: &[u32; answers]
   to[wrap(at + 1)] = wrap(u32(saved >> 32)) else { return }
 }
 
-fn place(bytes: ptr, count: u64, executable: u64) -> ptr {
+unsafe fn place(bytes: ptr, count: u64, executable: u64) -> ptr {
   let at = Os.reserve(bytes = count)
   if at == null { return null }
   Bytes.copy(to = at, from = bytes, count = count)
@@ -340,39 +355,43 @@ fn place(bytes: ptr, count: u64, executable: u64) -> ptr {
 }
 
 // No call runs in [copy] any more, but the other thread may still read a turn there.
-fn release(copy: ptr) {
+unsafe fn release(copy: ptr) {
   while atomic_add(u32, address(Root(address(root)).looking), 0) != 0 unbounded { Os.sleep_ms(milliseconds = 1) }
   Os.release(at = copy)
 }
 
 // The calling thread hears faults on a stack of its own, if the system has that.
 fn enter(seat: u32) {
-  let s = &State(state_at(seat))
+  let s = unsafe { &State(state_at(seat)) }
   s.entered = max(wrap(s.entered + 1), 1)
-  if s.handlers == null { s.handlers = Os.reserve(bytes = handler_stack) }
-  if s.handlers != null { let _ = Os.hear_on(at = s.handlers, bytes = handler_stack) }
+  if unsafe { s.handlers == null } { unsafe { s.handlers = Os.reserve(bytes = handler_stack) } }
+  if unsafe { s.handlers != null } { let _ = unsafe { Os.hear_on(at = s.handlers, bytes = handler_stack) } }
 }
 
 // Has the calls have a stack of [needed] bytes, all zeros, and a page more. Nobody can reach what lies behind it or
 // below it. Where the system gives none the calls run on the stack of the thread.
 positional fn lay_stack(s: &State, needed: u64) {
   if Os.system == "web" or needed == 0 or needed > most_needed { return }
-  if s.space == null { s.space = Os.reserve_space(bytes = space_bytes) }
-  if s.space == null { return }
-  let high = s.space + (space_bytes - behind_stack)
+  if unsafe { s.space == null } { unsafe { s.space = Os.reserve_space(bytes = space_bytes) } }
+  if unsafe { s.space == null } { return }
+  let high = unsafe { s.space + (space_bytes - behind_stack) }
   let bytes = (needed + 2 * page_bytes - 1) / page_bytes * page_bytes
   let below = Os.heard_below
-  if s.laid != 0 { Os.decommit_pages(at = ptr(wrap(u64(high) - s.laid - below)), bytes = wrap(s.laid + below)) }
+  if s.laid != 0 {
+    unsafe { Os.decommit_pages(at = ptr(wrap(u64(high) - s.laid - below)), bytes = wrap(s.laid + below)) }
+  }
   s.laid = 0
-  let low = wrap(u64(high) - bytes)
-  if not Os.commit_pages(at = ptr(wrap(low - below)), bytes = bytes + below)
-      or not Os.guard_page(at = ptr(wrap(low - page_bytes))) {
+  let low = unsafe { wrap(u64(high) - bytes) }
+  if unsafe {
+    not Os.commit_pages(at = ptr(wrap(low - below)), bytes = bytes + below)
+        or not Os.guard_page(at = ptr(wrap(low - page_bytes)))
+  } {
     return
   }
   s.laid = bytes
 }
 
-fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
+unsafe fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
   let to = &view_from_pointer(&[Hosting.Ended], ended, 1)[0]
   let seat = min(to.seat, seats - 1)
   let s = &State(state_at(seat))
@@ -387,7 +406,7 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
   for _ in 0..100 {
     let number = max(wrap(s.number + 1), 1)
     s.turn = to.turn
-    s.block = if to.block == 0 then 0 else (u64(s.entered) << 32) | u64(to.block)
+    s.block = if to.block == 0 then 0 else Integers.u64_of(high = s.entered, low = to.block)
     s.is_overdue = 0
     atomic_exchange(u32, address(s.number), number)
     atomic_exchange(u32, address(s.busy), 1)
@@ -441,7 +460,7 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
   return 0
 }
 
-fn look(given: ptr) -> u32 {
+unsafe fn look(given: ptr) -> u32 {
   while true unbounded {
     Os.sleep_ms(milliseconds = each_look)
     look_at()
@@ -450,10 +469,10 @@ fn look(given: ptr) -> u32 {
 }
 
 fn look_at() {
-  let looking = address(Root(address(root)).looking)
-  atomic_exchange(u32, looking, 1)
+  let looking = unsafe { address(Root(address(root)).looking) }
+  unsafe { atomic_exchange(u32, looking, 1) }
   for seat in 0..seats { look_at_seat(seat) }
-  atomic_exchange(u32, looking, 0)
+  unsafe { atomic_exchange(u32, looking, 0) }
 }
 
 // What ends a call.
@@ -498,28 +517,30 @@ example {
 }
 
 positional fn look_at_seat(seat: u32) {
-  let r = &Root(address(root))
-  let s = &State(state_at(seat))
-  let number = atomic_add(u32, address(s.number), 0)
-  if atomic_add(u32, address(s.busy), 0) == 0 {
+  let r = unsafe { &Root(address(root)) }
+  let s = unsafe { &State(state_at(seat)) }
+  let number = unsafe { atomic_add(u32, address(s.number), 0) }
+  if unsafe { atomic_add(u32, address(s.busy), 0) == 0 } {
     s.seen = number
     s.looks = 0
     return
   }
   // Read once: the next call may count elsewhere, or not at all.
-  let place = atomic_add(u64, address(s.turn), 0)
-  let turn = if place == 0 then 0 else atomic_add(u64, ptr(place), 0)
-  let why = s.late(number, atomic_add(u64, address(s.block), 0), turn)
+  let place = unsafe { atomic_add(u64, address(s.turn), 0) }
+  let turn = unsafe { if place == 0 then 0 else atomic_add(u64, ptr(place), 0) }
+  let why = unsafe { s.late(number, atomic_add(u64, address(s.block), 0), turn) }
   if why == .no { return }
   s.is_overdue = if why == .block then 1 else 0
-  let event = address(r.event)
-  atomic_exchange(u32, address(s.ended), number)
-  atomic_exchange(u64, event, 0)
-  while atomic_add(u32, address(s.number), 0) == number and atomic_add(u32, address(s.busy), 0) != 0 unbounded {
-    Os.stop(call = Faults.last(place = min(seat, seats - 1)))
+  let event = unsafe { address(r.event) }
+  unsafe { atomic_exchange(u32, address(s.ended), number) }
+  unsafe { atomic_exchange(u64, event, 0) }
+  while unsafe {
+    atomic_add(u32, address(s.number), 0) == number and atomic_add(u32, address(s.busy), 0) != 0
+  } unbounded {
+    unsafe { Os.stop(call = Faults.last(place = min(seat, seats - 1))) }
     Os.sleep_ms(milliseconds = 1)
   }
-  atomic_exchange(u64, event, no_event)
+  unsafe { atomic_exchange(u64, event, no_event) }
   s.looks = 0
   s.block_looks = 0
 }

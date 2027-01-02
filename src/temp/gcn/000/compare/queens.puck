@@ -1,0 +1,93 @@
+/// The Empress Bulblax: how she goes from one thing that she does to the next, and what she makes of what others do to
+/// her. From `Queen.cpp` and its states of the original.
+module Queens
+import Casts
+import Foes
+import Gekkos
+
+export const id: u32 = 30
+/// What she is doing. The numbers are those of the original.
+export const dies: u32 = 0
+export const sleeps: u32 = 1
+export const waits: u32 = 2
+export const suffers: u32 = 3
+export const shakes: u32 = 4
+export const rolls: u32 = 5
+export const bears: u32 = 6
+/// How she rolls to her left, and to the other side.
+export const moves_left: i32 = 5
+export const moves_right: i32 = 6
+const moves_born: i32 = 7
+
+/// What her file has besides.
+export const roll_time: u32 = 0
+export const birth_pause: u32 = 1
+export const first_health: u32 = 2
+export const births_most: u32 = 3
+export const births_least: u32 = 4
+/// What she notes: for how long she has done it, for how long she has borne nobody, and how often she had been hit.
+export const timer: u32 = 0
+export const birth_timer: u32 = 1
+export const old_itch: u32 = 2
+export const has_room: u32 = 0
+export const can_bear: u32 = 1
+export const rolls_gently: u32 = 2
+
+positional fn leave(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let now = c.foes[f].state
+  c.foes[f].before = now
+  if now == dies { return }
+  if now != rolls { Foes.unfix(&c, f) }
+  if now >= suffers { c.foes[f].is_excited = false }
+  if now == rolls {
+    c.foes[f].itch = Gekkos.zero
+    c.notes[f].n[old_itch] = Gekkos.zero
+    c.foes[f].lets_through = false
+  } else if now == bears {
+    c.notes[f].n[birth_timer] = Gekkos.zero
+  }
+}
+/// What begins: [goes_left] says to which side she rolls.
+export positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32, goes_left: bool) {
+  c.foes[f].state = to
+  Foes.stand_still(&c, f)
+  if to == dies {
+    Foes.die(&c, f)
+    Foes.start_motion(&c, f, 0)
+    return
+  }
+  c.foes[f].next = none
+  if to >= suffers { c.foes[f].is_excited = true }
+  if to == rolls {
+    c.foes[f].lets_through = false
+    Foes.start_motion(&c, f, if goes_left then moves_left else moves_right)
+    return
+  }
+  c.notes[f].n[timer] = Gekkos.zero
+  if to == sleeps or to == waits { c.notes[f].n[old_itch] = c.foes[f].itch }
+  Foes.fix(&c, f)
+  Foes.start_motion(&c, f, if to == bears then moves_born else i32(min(to, 4)))
+}
+/// `transit`.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32, goes_left: bool) {
+  leave(&c, f)
+  begin(&c, f, to, goes_left)
+}
+/// `damageCallBack`: only Pikmin that hit a ball of hers hurt her, and less while she sleeps or shakes.
+export positional fn hurt(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  by: Gekkos.Single,
+  has_ball: bool,
+) -> bool {
+  if not has_ball or Casts.piki_of(who) == none or c.bodies[who].kind != .piki { return false }
+  let state = c.foes[f].state
+  Foes.hurt(
+    &c,
+    f,
+    if state == sleeps then by.times(Gekkos.of("0.1")) else if state == shakes then by.times(Gekkos.of("0.2")) else by,
+    Gekkos.one,
+  )
+  return true
+}

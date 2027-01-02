@@ -42,6 +42,7 @@ import Histories
 import Land
 import Lattices
 import Noise
+import Paints
 import UndoLogs
 import Pcg32
 import Perlin
@@ -53,6 +54,7 @@ import Cellular
 import Weights
 import Cels
 import Vectors
+import Wraps
 
 const across = Rivers.across
 const last = across - 1
@@ -223,16 +225,9 @@ const float_unit = 1.0 / 65536
 const no_cell: u32 = 0xFFFFFFFF
 
 // Back onto the map from beyond its edge.
-positional fn around(x: fixed64) -> fixed64 {
-  return if x < 0 then x + across else if x >= across then x - across else x
-}
+positional fn around(x: fixed64) -> fixed64 { return Wraps.wrapped_once(x, across) }
 positional fn around2(at: fixed64x2) -> fixed64x2 { return (around(at.x), around(at.y)) }
 positional fn cell_of(x: fixed64) -> i32 in 0..across { return Lattices.whole(x) & last }
-
-// The shorter way from one place to another over the edges.
-positional fn shorter(x: fixed64) -> fixed64 {
-  return if x > across / 2 then x - across else if x < -across / 2 then x + across else x
-}
 
 // ---- The beginning
 
@@ -247,7 +242,6 @@ fn make(own: &State, seed: u32) {
   own.order_at = (0, 0)
   own.sky = 0
   own.sack = 0
-  own.past.clear()
   own.phase = 0
   own.is_back = false
   own.owed_back = 0
@@ -256,7 +250,7 @@ fn make(own: &State, seed: u32) {
   own.left = 0
   own.under = 0
   own.proof = Proof()
-  for i in 0..6 { own.pending[i] = false }
+  own.pending = false
   own.recent.clear()
   own.order = .nothing
   own.put = 0
@@ -264,21 +258,8 @@ fn make(own: &State, seed: u32) {
   own.finds = 0
   own.luck[0] = Pcg32.stream(seed = seed, id = 1)
   let on = Land.ground(seed)
-  for y in 0..across {
-    for x in 0..across {
-      let high: i32 in -highest..=highest = made_height(on, x, y)
-      own.made[y][x] = high
-      own.ground[y][x] = high
-      own.water[y][x] = max(-high, 0)
-    }
-  }
-  own.was_ground = own.ground
-  own.was_water = own.water
-  own.now_ground = own.ground
-  own.now_water = own.water
-  own.all_water = Rivers.whole_water(own.water)
-  own.all_soil = Rivers.whole_ground(own.ground)
-  for i in 0..most_trees { own.trees[i] = Tree() }
+  bed(own = &own, height = (x, y) { made_height(on, x, y) })
+  own.trees = Tree()
   let paces = across / 4
   let woods = Lattices.Lattice(seed = seed, x = paces - 1, y = paces - 1)
   BlueNoise.each(on = woods, low = (0, 0), high = (paces, paces), most = 1, see = (at, rank, word) {
@@ -296,10 +277,9 @@ fn make(own: &State, seed: u32) {
   })
   for i in 0..most_leaves { own.leaves[i].at = somewhere(&own) }
   for i in 0..most_clouds { own.clouds[i] = Cloud(at = somewhere(&own)) }
-  for i in 0..most_chests { own.chests[i] = Chest() }
+  own.chests = Chest()
   for i in 0..8 { hide(&own) }
   // The boat starts where the sea is deepest.
-  own.boat = Boat()
   var most: i32 = -1
   for y in 0..across {
     for x in 0..across {
@@ -359,33 +339,33 @@ positional fn hide(own: &State) {
     sat(own.finds[0] += 1)
     return
   }
-  for i in 0..most_chests {
-    if own.chests[i].holds != .nothing { continue }
-    own.chests[i] = Chest(at = at, holds = if what == 3 then .gold else if what == 2 then .silver else .copper)
-    wrap(own.put += 1)
-    return
-  }
+  let free = first(for i in 0..most_chests where own.chests[i].holds == .nothing) else { return }
+  own.chests[free] = Chest(at = at, holds = if what == 3 then .gold else if what == 2 then .silver else .copper)
+  wrap(own.put += 1)
 }
 
 begin { make(own = &state, seed = random_at(draws, 0)) }
 
 // ---- One step of the land
 
-// A level dry bed for examples, in place of the island that begin made.
-positional fn flat(own: &State) {
+// A new bed starts with no history, and with both sides of the last phase alike.
+fn bed(own: &State, height: fn(x: i32 in 0..across, y: i32 in 0..across) -> i32 in -highest..=highest) {
+  own.past.clear()
+  own.boat = Boat()
   for y in 0..across {
-    own.ground[y] = 0
-    own.water[y] = 0
+    for x in 0..across {
+      let high: i32 in -highest..=highest = height(x = x, y = y)
+      own.made[y][x] = high
+      own.ground[y][x] = high
+      own.water[y][x] = max(-high, 0)
+    }
   }
   own.was_ground = own.ground
   own.was_water = own.water
   own.now_ground = own.ground
   own.now_water = own.water
-  own.past.clear()
-  own.made = own.ground
-  own.all_water = 0
-  own.all_soil = 0
-  own.boat = Boat()
+  own.all_water = Rivers.whole_water(own.water)
+  own.all_soil = Rivers.whole_ground(own.ground)
 }
 
 // Keep the surface at or below highest, so even the lowest bed can hold the water.
@@ -396,7 +376,7 @@ positional fn room(own: &State, x: i32 in 0..across, y: i32 in 0..across) -> i32
 
 example {
   let own = stack(State)
-  flat(&own)
+  bed(own = &own, height = (_, _) { 0 })
   own.ground[last][last] = -highest
   own.water[last][last] = deepest - 1
   own.rain(who = 0, x = 0, y = 0)
@@ -549,7 +529,7 @@ positional fn asked_for(own: &State, k: i32 in 0..81) -> i32 in -7000..=7000 {
 // Both kinds of rain conserve water even with the wrong footprint or rate.
 example {
   let own = stack(State)
-  flat(&own)
+  bed(own = &own, height = (_, _) { 0 })
   own.rain(who = 0, x = 0, y = 0)
   obey(&own)
   own.water[last][4] == 700 and own.water[2][4] == 0
@@ -560,7 +540,7 @@ example {
 // Only one hill in reach across the seam. Leave a single drop for the second shower.
 example {
   let own = stack(State)
-  flat(&own)
+  bed(own = &own, height = (_, _) { 0 })
   own.ground[last][last] = 65536
   own.clouds[0] = Cloud(load = 13)
   weather(&own)
@@ -690,7 +670,7 @@ positional fn plainly(own: &State, y: i32 in 0..across) -> Rivers.Difference? {
 
 example {
   let own = stack(State)
-  flat(&own)
+  bed(own = &own, height = (_, _) { 0 })
   own.steps = most_steps
   judge(&own)
   own.steps = most_steps * 2
@@ -769,7 +749,7 @@ positional fn to_chest(own: &State) -> fixed64x2? {
   for i in 0..most_chests {
     if own.chests[i].holds == .nothing { continue }
     let to = own.chests[i].at - own.boat.at
-    let short: fixed64x2 = (shorter(to.x), shorter(to.y))
+    let short: fixed64x2 = (Wraps.shortest_way(to.x, across), Wraps.shortest_way(to.y, across))
     let far = short.x * short.x + short.y * short.y
     if far < least {
       least = far
@@ -786,7 +766,7 @@ positional fn sail(own: &State) -> fixed64x2 in -1..=1 {
     return (0, 0)
   }
   sat(own.boat.seeking += 1)
-  let far = sqrt(way.x * way.x + way.y * way.y)
+  let far = Vectors.magnitude(v = way)
   if far < 0.01 { return (0, 0) }
   let push: fixed64x2 in -1..=1 = (clamp(way.x / far), clamp(way.y / far))
   if own.boat.seeking > patience { return push }
@@ -843,13 +823,14 @@ positional fn move(own: &State, push: fixed64x2 in -1..=1, rewinding: bool) {
       own.boat.way.y = 0
     }
   }
-  let went = abs(shorter(own.boat.at.x - was.x)) + abs(shorter(own.boat.at.y - was.y))
+  let went = abs(Wraps.shortest_way(own.boat.at.x - was.x, across))
+      + abs(Wraps.shortest_way(own.boat.at.y - was.y, across))
   own.boat.blocked = if went < 0.01 and push != (0, 0) then sat(own.boat.blocked + 1) else 0
   if not floats(&own, own.boat.at) { own.boat.way = own.boat.way * 0.5 }
   for i in 0..most_chests {
     if own.chests[i].holds == .nothing { continue }
     let to = own.chests[i].at - own.boat.at
-    if abs(shorter(to.x)) > 1.6 or abs(shorter(to.y)) > 1.6 { continue }
+    if abs(Wraps.shortest_way(to.x, across)) > 1.6 or abs(Wraps.shortest_way(to.y, across)) > 1.6 { continue }
     let what = match own.chests[i].holds { nothing { 0 } copper { 1 } silver { 2 } gold { 3 } }
     own.boat.seeking = 0
     let prize = if rewinding then min(3, what + 1) else what
@@ -861,10 +842,10 @@ positional fn move(own: &State, push: fixed64x2 in -1..=1, rewinding: bool) {
 // Surrounded by dry dams with the water stopped and a player order waiting.
 example {
   let own = stack(State)
-  flat(&own)
+  bed(own = &own, height = (_, _) { 0 })
   own.pace = 0
   own.water[0][0] = draught
-  for i in 0..most_chests { own.chests[i] = Chest() }
+  own.chests = Chest()
   own.chests[0] = Chest(at = (124, 124), holds = .gold)
   own.dam(who = 0, x = last, y = last)
   obey(&own)
@@ -882,10 +863,9 @@ example {
 // One order may wait for the next step. A held button repeats when there is room.
 // A tap counts even if released between ticks. Dam wins over dig, dig over rain.
 positional fn steer(own: &State, pad: Gamepads.Gamepad) {
-  let buttons = pad.buttons | pad.pressed
-  let action: Order = if buttons & .north != .none then .dam
-      else if buttons & .east != .none then .dig
-      else if buttons & .south != .none then .rain
+  let action: Order = if Gamepads.holds(gamepad = pad, some = .north) then .dam
+      else if Gamepads.holds(gamepad = pad, some = .east) then .dig
+      else if Gamepads.holds(gamepad = pad, some = .south) then .rain
       else .nothing
   own.idle = if pad.push != (0, 0) or action != .nothing then 0 else sat(own.idle + 1)
   if action != .nothing and own.order == .nothing {
@@ -895,7 +875,7 @@ positional fn steer(own: &State, pad: Gamepads.Gamepad) {
 
 example {
   let own = stack(State)
-  flat(&own)
+  bed(own = &own, height = (_, _) { 0 })
   own.pace = 0
   steer(&own, Gamepads.Gamepad(pressed = .west))
   own.idle == 601
@@ -975,7 +955,10 @@ tick {
   var push: fixed64x2 in -1..=1 = (helm.push.x, -helm.push.y)
   if idle >= 600 { push = sail(&state) } else { boat.seeking = 0 }
   move(&state, push, is_turned)
-  let to_boat: fixed64x2 = (shorter(boat.at.x - eye.x), shorter(boat.at.y - eye.y))
+  let to_boat: fixed64x2 = (
+    Wraps.shortest_way(boat.at.x - eye.x, across),
+    Wraps.shortest_way(boat.at.y - eye.y, across)
+  )
   eye = (around(eye.x + to_boat.x / 32), around(eye.y + to_boat.y / 32))
   for i in 0..8 { probe(&state, i32((ticks & 7) * 8) + i) }
 
@@ -1007,7 +990,7 @@ example {
   let own = stack(State)
   own.again(who = 0, seed = 7) == 7
   let held = Gamepads.Gamepad(buttons = .left_trigger)
-  for i in 0..most_chests { own.chests[i] = Chest() }
+  own.chests = Chest()
   own.chests[0] = Chest(at = own.boat.at, holds = .copper)
   own.put = 1
   tick(own = &own, helm = held)
@@ -1043,8 +1026,8 @@ example {
 // Two clouds compete for the last drop. The one that came first gets it back last.
 example {
   let own = stack(State)
-  flat(&own)
-  for i in 0..most_clouds { own.clouds[i] = Cloud() }
+  bed(own = &own, height = (_, _) { 0 })
+  own.clouds = Cloud()
   own.ground[9][9] = 65536
   own.water[9][9] = highest - 65537
   own.clouds[0] = Cloud(at = (9, 9), load = 3)
@@ -1154,12 +1137,12 @@ positional fn break_picture(own: &State) {
     own.probes[i].product = from_raw(raw(own.probes[i].product) ^ 1)
   }
   if own.pending[u32(Spoil.made)] { own.made[y][x] = clamp(own.made[y][x] + 2000) }
-  for i in 0..6 { own.pending[i] = false }
+  own.pending = false
 }
 
 example {
   let own = stack(State)
-  flat(&own)
+  bed(own = &own, height = (_, _) { 0 })
   own.spoil(who = 0, what = .before) == .before
   own.spoil(who = 1, what = .made) == .made
   advance(&own)
@@ -1422,11 +1405,6 @@ positional fn sunward(steps: u32) -> float32x2 {
 // How far around the boat the floor below shows, in cells.
 positional fn opening(under: float32) -> float32 { return under * under * 84 }
 
-// The colour that a direction has, all round the wheel.
-positional fn wheel(turns: float32) -> float32x3 {
-  let x = fract(turns) * 6
-  return (clamp(abs(x - 3) - 1, 0, 1), clamp(2 - abs(x - 2), 0, 1), clamp(2 - abs(x - 4), 0, 1))
-}
 // An amount up to 65536 as 0 to 1, so that a sixteenth of it still gives a half.
 positional fn strength(much: float32) -> float32 { return pow(clamp(much / 65536, 0, 1), 0.25) }
 
@@ -1555,7 +1533,7 @@ fn seen(
       float32(wrap(went(it, east) - went(it, west))),
       float32(wrap(went(it, north) - went(it, south)))
     )
-    return Cels.mix(grey * 0.25, wheel(angle_turns(way)), strength(Vectors.magnitude(v = way)) * 2.5)
+    return Cels.mix(grey * 0.25, Paints.hue(angle_turns(way)), strength(Vectors.magnitude(v = way)) * 2.5)
   }
   if look == .soil {
     let moved = float32(wrap(it.ground - it.made))
@@ -1610,9 +1588,10 @@ positional fn sample(on: Lattices.Lattice, nth: u32, at: float32x2) -> float32x3
   return Cels.mix((0.3, 0.2, 0.12), (0.95, 0.85, 0.65), Probes.value(on, 7, at))
 }
 
-// The corner [i] of two triangles, (0, 1, 2) and (2, 1, 3), that make a square.
+// Which of the four corners of a square the corner [i] of two triangles is, (0, 1, 2) and (2, 1, 3).
+positional fn corner_of(i: i32) -> i32 { return if i < 3 then i else if i == 3 then 2 else if i == 4 then 1 else 3 }
 positional fn right_up(i: i32) -> float32x2 {
-  let nth = if i < 3 then i else if i == 3 then 2 else if i == 4 then 1 else 3
+  let nth = corner_of(i)
   return (float32(nth & 1), float32(nth >> 1))
 }
 
@@ -1796,7 +1775,7 @@ pass woods: graphics(screen) {
 
 // One of four corners, in the order of [right_up].
 positional fn one_of(i: i32, a: float32x2, b: float32x2, c: float32x2, d: float32x2) -> float32x2 {
-  let nth = if i < 3 then i else if i == 3 then 2 else if i == 4 then 1 else 3
+  let nth = corner_of(i)
   return if nth == 0 then a else if nth == 1 then b else if nth == 2 then c else d
 }
 

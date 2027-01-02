@@ -12,6 +12,7 @@ import Rotations
 import Supports
 import Vectors
 import Integers
+import Views
 
 // Cores reach up to 512 m from their origin (under sqrt(3) * 512 < 1024 m after rotation) and placements are at most
 // 1024 m apart per lane, a choice. So Minkowski difference points fit within 4096 m (2^28 raw steps) and edges within
@@ -268,7 +269,7 @@ fn depth(
   on: i64x3 in -point..=point,
 ) -> Deep {
   let points = stack([Vertex; most_points])
-  for i in 0..count { points[i] = simplex[i] }
+  Views.copy_items(to = points, from = simplex[0..count])
   var held: u32 in 1..=most_points = count
   var steps: u32 in 0..=most_points + 3 = 0
   while held < 4 bound 3 {

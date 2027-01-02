@@ -20,10 +20,6 @@ import Written
 
 const nowhere: u32 = Writing.nowhere
 
-export positional fn truth(c: &Writing.Writer, at: u32) -> Writing.Found {
-  return Operators.value(&c, at, c.s.plain(.bool))
-}
-
 /// The other truth value than [at].
 export positional fn opposite(c: &Writing.Writer, at: u32) -> u32 {
   let d = &c.draft
@@ -31,27 +27,6 @@ export positional fn opposite(c: &Writing.Writer, at: u32) -> u32 {
   let step = d.maker(at)
   if step.op == .complement { return d.reads(step)[0] else at }
   return d.pure(Core.Step(op = .complement, type = c.s.plain(.bool)), stack([at]))
-}
-
-/// The step that the sign [text] stands for.
-export positional fn signed(text: [u8]) -> Core.Op {
-  return if text == "+" then .add
-      else if text == "-" then .subtract
-      else if text == "*" then .multiply
-      else if text == "/" then .divide
-      else if text == "%" then .remainder
-      else if text == "&" then .bits_and
-      else if text == "|" then .bits_or
-      else if text == "^" then .bits_xor
-      else if text == "<<" then .shift_left
-      else if text == ">>" then .shift_right
-      else if text == "==" then .equal
-      else if text == "!=" then .unequal
-      else if text == "<" then .less
-      else if text == "<=" then .at_most
-      else if text == ">" then .greater
-      else if text == ">=" then .at_least
-      else .nothing
 }
 
 /// The type [type] if it is a `fixed64`, or 0.
@@ -69,7 +44,7 @@ export positional fn due_beside(c: &Writing.Writer, op: Core.Op, other: u32, wan
 
 /// The type that is due for the operand [node] of a sum of the [type]: a choice between single numbers is one number
 /// for each lane of a vector.
-export positional fn for_each_lane(c: &Writing.Writer, node: u32, type: u32) -> u32 {
+positional fn for_each_lane(c: &Writing.Writer, node: u32, type: u32) -> u32 {
   if Operators.lanes_of(&c, type) < 2 { return type }
   let kind = c.s.kind(Typing.ungrouped(&c.s, node))
   let is_choice = kind == .Conditional or kind == .Match or kind == .Instead or kind == .Binary or kind == .Unary
@@ -94,7 +69,7 @@ positional fn holds_written(c: &Writing.Writer, node: u32) -> bool depth Desks.m
 
 /// The type of the single number [node] without one beside something of the [type]. Whole numbers beside a vector of
 /// `unit64` stay such, since hardly one of them is a `unit64`.
-export positional fn lane_beside(c: &Writing.Writer, node: u32, type: u32) -> u32 {
+positional fn lane_beside(c: &Writing.Writer, node: u32, type: u32) -> u32 {
   let is_unit = Operators.lanes_of(&c, type) > 1 and Operators.kind_of(&c, type) == .unit64
   let is_whole = is_unit and Calling.hint(&c, node) == 0 and Calling.decimal_in(&c, node) == nowhere
   return if is_whole then c.s.plain(.i32) else Operators.spread(&c, type, 1)
@@ -102,7 +77,7 @@ export positional fn lane_beside(c: &Writing.Writer, node: u32, type: u32) -> u3
 
 /// Whether [node], a factor of a product of vectors where a [want] is due, is made of a vector that is written there
 /// and whose lanes have another type ([is_made_written]). It keeps that, as what is made of a name does.
-export positional fn is_own_factor(c: &Writing.Writer, op: Core.Op, node: u32, want: u32) -> bool {
+positional fn is_own_factor(c: &Writing.Writer, op: Core.Op, node: u32, want: u32) -> bool {
   if op != .multiply or Operators.lanes_of(&c, want) < 2 or not is_made_written(&c, node) { return false }
   let type = Calling.hint(&c, node)
   return is_formula_type(&c, type) and Operators.kind_of(&c, type) != Operators.kind_of(&c, want)
@@ -158,13 +133,13 @@ positional fn keeps_lanes(c: &Writing.Writer, node: u32) -> bool {
 }
 
 /// Whether [node] is a choice of which each way is a vector that is written there.
-export positional fn chooses_written(c: &Writing.Writer, node: u32) -> bool {
+positional fn chooses_written(c: &Writing.Writer, node: u32) -> bool {
   let one = Typing.ungrouped(&c.s, node)
   return c.s.kind(one) == .Conditional and is_vector_node(&c, c.s.part(one, 1)) and is_vector_node(&c, c.s.part(one, 2))
 }
 
 /// The type that is due for the side [node] beside [first]: that of a set of flags for one whose flags say no type.
-export positional fn set_beside(c: &Writing.Writer, first: Writing.Found, node: u32, due: u32) -> u32 {
+positional fn set_beside(c: &Writing.Writer, first: Writing.Found, node: u32, due: u32) -> u32 {
   let is_set = first.is == .value and c.s.row(first.type).is.marks & .set != .none
   return if is_set and Calling.waits(&c, node) then Operators.bare(&c, first.type) else due
 }
@@ -181,7 +156,7 @@ export positional fn is_formula_type(c: &Writing.Writer, type: u32) -> bool {
 }
 
 /// What [op] makes of two sets of flags, or `none` where neither is one.
-export positional fn of_flags(
+positional fn of_flags(
   c: &Writing.Writer,
   op: Core.Op,
   a: Writing.Found,
@@ -225,7 +200,7 @@ export positional fn of_flags(
 }
 
 /// An address and so many bytes, or `none` where neither operand is an address.
-export positional fn of_address(
+positional fn of_address(
   c: &Writing.Writer,
   op: Core.Op,
   a: Writing.Found,
@@ -235,6 +210,8 @@ export positional fn of_address(
   let is_one = a.is == .value and Operators.kind_of(&c, a.type) == .ptr
   let is_other = b.is == .value and Operators.kind_of(&c, b.type) == .ptr
   if not is_one and not is_other { return none }
+  c.s.needs_unsafe(node, "Moving an address")
+  Writing.reaches_node(&c)
   let is_moved = is_one and not is_other and (op == .add or op == .subtract)
   let long = c.s.plain(.u64)
   var by = nowhere
@@ -330,7 +307,7 @@ export positional fn unary(c: &Writing.Writer, state: &Sign, given: Writing.Foun
 
 /// `not x`, of which [one] is what the condition `x` says.
 export positional fn denied(c: &Writing.Writer, one: u32) -> Writing.Found {
-  return if one == nowhere then c.broken() else truth(&c, opposite(&c, one))
+  return if one == nowhere then c.broken() else Operators.truth(&c, opposite(&c, one))
 }
 
 /// What the operand of the `&` in `node` is wanted as: the place says what a call gives that leaves that open.
@@ -338,9 +315,8 @@ export positional fn wants_borrowed(c: &Writing.Writer, want: u32) -> u32 {
   return if c.s.row(want).is.form == .view then want else 0
 }
 
-/// Whether [node] is a field or an input that `tick` and `begin` name, or a member of one, of which there is no
-/// reference: only what holds arrays is always in its place.
-export positional fn is_value_field(c: &Writing.Writer, node: u32) -> bool {
+// Whether a non-struct is part of a field or input read by value in `tick` or `begin`.
+positional fn is_value_field(c: &Writing.Writer, node: u32) -> bool {
   if not c.plays { return false }
   let what = root_of(&c, node)
   let type = if what.means == .field then (c.s.parts(c.s.m.state)[what.at] else Types.Part()).type
@@ -349,18 +325,12 @@ export positional fn is_value_field(c: &Writing.Writer, node: u32) -> bool {
   return type != 0 and c.s.row(type).traits & .in_place == .none
 }
 
-/// What the name means from which [node] takes members, where it is none that the code declares.
-export positional fn root_of(c: &Writing.Writer, node: u32) -> Modules.Meaning {
+// What the name means from which [node] takes members, where it is none that the code declares.
+positional fn root_of(c: &Writing.Writer, node: u32) -> Modules.Meaning {
   var at = node
   while c.s.kind(at) == .Select or (c.s.kind(at) == .Group and c.s.count(at) == 1) bound nowhere { at = c.s.first(at) }
   if c.s.kind(at) != .Name or c.draft.find(c.s.name(at, 0)) != nowhere { return Modules.Meaning() }
   return c.s.meaning(c.s.name(at, 0))
-}
-
-/// Tells that no reference leads to what [node] takes or stands before.
-export positional fn no_reference(c: &Writing.Writer, node: u32) -> Writing.Found {
-  c.s.tell(.T026, node, "A reference needs a struct in memory\nhelp: Pass this value directly.\nplaceholder: 0", "", "")
-  return c.broken()
 }
 
 /// `&x`: where something lies, so that whoever gets it writes there. [given] is what `x` gave.
@@ -374,15 +344,18 @@ export positional fn borrowed(c: &Writing.Writer, node: u32, given: Writing.Foun
     found = Settling.load(&c, found, x)
     if found.is == .broken { return found }
   }
-  if is_value_field(&c, x) { return no_reference(&c, node) }
+  // A struct in state has a place even when reading it by value would copy it.
+  if c.s.row(found.type).is.form != .record and is_value_field(&c, x) { return no_struct(&c, node, found, want) }
   // A number is no struct, so where one of those is due nothing is referred to.
   let is_number = c.s.row(found.type).is.form == .plain or c.s.row(found.type).is.form == .choice
-  if found.is == .place and is_number and c.s.row(want).is.form == .reference { return no_struct(&c, node) }
+  if found.is == .place and is_number and c.s.row(want).is.form == .reference {
+    return no_struct(&c, node, found, want)
+  }
   if found.is == .place {
     if not found.writes {
       // There is no `&` of what another module has.
-      if is_of_input(&c, found.value) { return no_struct(&c, node) }
-      Naming.cannot_borrow(&c.s, x, node)
+      if is_of_input(&c, found.value) { return no_struct(&c, node, found, want) }
+      Naming.cannot_borrow(&c, found, x, node)
       return c.broken()
     }
     var own = found
@@ -403,12 +376,39 @@ export positional fn borrowed(c: &Writing.Writer, node: u32, given: Writing.Foun
     }
     return found
   }
-  return no_struct(&c, node)
+  return no_struct(&c, node, found, want)
 }
 
-// Tells that the `&` at [node] shows no struct that lies in memory.
-positional fn no_struct(c: &Writing.Writer, node: u32) -> Writing.Found {
-  c.s.tell(.T026, node, "A reference needs a struct in memory\nhelp: Pass this value directly.\nplaceholder: 0", "", "")
+// Tells why the operand of `&` cannot give the reference wanted here.
+positional fn no_struct(c: &Writing.Writer, node: u32, found: Writing.Found, want: u32) -> Writing.Found {
+  let due = c.s.row(want).is
+  if found.is == .value
+      and c.s.row(found.type).is.form == .record
+      and (want == 0 or (due.form == .reference and c.s.row(due.of).same == c.s.row(found.type).same)) {
+    c.s.tell(
+      .T026,
+      node,
+      "A reference needs a struct in memory\nhelp: Use `&` on the original writable struct, or use `stack({a})` to change a copy.\nplaceholder: stack({a})",
+      c.s.tree.text_of(c.s.first(node)),
+      "",
+    )
+  } else if due.form == .reference {
+    c.s.tell(
+      .T026,
+      node,
+      "A reference needs a struct in memory\nhelp: Use `&` on a writable `{a}` field or array element.\nplaceholder: &field",
+      Typing.told(&c.s, due.of),
+      "",
+    )
+  } else {
+    c.s.tell(
+      .T026,
+      node,
+      "A reference needs a struct in memory\nhelp: Use `&` on a writable struct field or array element.\nplaceholder: {a}",
+      c.s.tree.text_of(c.s.first(node)),
+      "",
+    )
+  }
   return c.broken()
 }
 
@@ -438,8 +438,8 @@ export struct Sum {
 /// Begins the sum in [node], where a [want] is due. `and`, `or` and comparisons have halves of their own.
 export positional fn begins_sum(c: &Writing.Writer, node: u32, want: u32) -> Sum {
   // Where one may be missing the sum is one that is there.
-  let due = if c.s.row(want).is.form == .maybe then c.s.row(want).is.of else want
-  return Sum(node = node, want = due, op = signed(c.s.own(node)), sense = c.sense)
+  let due = c.s.inner_of(want)
+  return Sum(node = node, want = due, op = Core.of_sign(c.s.own(node)), sense = c.sense)
 }
 
 /// What the left side is wanted as.
@@ -678,7 +678,7 @@ export positional fn is_joined(c: &Writing.Writer, node: u32) -> bool {
 }
 
 export positional fn is_compared(c: &Writing.Writer, node: u32) -> bool {
-  return not is_joined(&c, node) and signed(c.s.own(node)).is_comparison()
+  return not is_joined(&c, node) and Core.of_sign(c.s.own(node)).is_comparison()
 }
 
 /// Begins with [one], which the first condition says. The second is read right behind this.
@@ -713,7 +713,7 @@ export positional fn joined(c: &Writing.Writer, state: &Joined, other: u32) -> W
   }
   let given = d.close(state.at, stack([c.s.plain(.bool)]))
   if other == nowhere { return c.broken() }
-  return truth(&c, d.operands.get(given.at) else nowhere)
+  return Operators.truth(&c, d.operands.get(given.at) else nowhere)
 }
 
 // ---- Comparisons
@@ -740,7 +740,7 @@ export positional fn begins_compared(c: &Writing.Writer, op: Core.Op, x: u32, y:
 /// products beside it.
 export positional fn wants_first(c: &Writing.Writer, state: &Compared) -> u32 {
   let is_led = Calling.waits(&c, state.x) and not Calling.waits(&c, state.y)
-  if is_led { return if c.s.row(state.said).is.form == .maybe then c.s.row(state.said).is.of else state.said }
+  if is_led { return c.s.inner_of(state.said) }
   return formula_in(&c, state.said)
 }
 
@@ -748,7 +748,7 @@ export positional fn wants_first(c: &Writing.Writer, state: &Compared) -> u32 {
 /// behind the comparison may write what it reads.
 export positional fn rests_first(c: &Writing.Writer, state: &Compared, first: Writing.Found) -> u32 {
   let said = state.said
-  let type = if c.s.row(said).is.form == .maybe then c.s.row(said).is.of else said
+  let type = c.s.inner_of(said)
   if type == 0 { return 0 }
   return beside_due(&c, first, Writing.Found(is = .value, type = type), 0, formula_in(&c, said))
 }
@@ -834,7 +834,7 @@ export positional fn member_there(
 ) -> Writing.Found {
   if id == nowhere { return c.broken() }
   let is_there = People.lives(&c, people, id, node)
-  return truth(&c, if op == .unequal then is_there else opposite(&c, is_there))
+  return Operators.truth(&c, if op == .unequal then is_there else opposite(&c, is_there))
 }
 
 /// Whether [found], which [node] gave, is `none`, or is not for `!=`. [around] is the comparison.
@@ -872,5 +872,10 @@ export positional fn is_missing(
     return c.broken()
   }
   let is_there = c.draft.atom(found.value, 0)
-  return truth(&c, if op == .unequal then is_there else opposite(&c, is_there))
+  let made = Operators.truth(&c, if op == .unequal then is_there else opposite(&c, is_there))
+  if c.is_test {
+    let nobody = Settling.nothing_of(&c, found.type, node)
+    c.test.pair = Writing.Pair(made = made.value, op = op, a = found, b = nobody)
+  }
+  return made
 }

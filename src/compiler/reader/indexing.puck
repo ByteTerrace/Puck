@@ -58,7 +58,7 @@ export positional fn first_of(c: &Writing.Writer, all: Shown) -> u32 {
   return d.pure(step, stack([all.address, d.number(c.s.plain(.u64), 0)]))
 }
 
-export positional fn no_elements(c: &Writing.Writer, node: u32, type: [u8]) {
+positional fn no_elements(c: &Writing.Writer, node: u32, type: [u8]) {
   c.s.tell(.T020, node, "A value of type `{a}` has no elements", type, "")
 }
 
@@ -135,7 +135,7 @@ export positional fn element(c: &Writing.Writer, node: u32, given: Writing.Found
 }
 
 /// The lane [nth] of the vector [found], as the index in [node] names it.
-export positional fn lane_named(c: &Writing.Writer, found: Writing.Found, node: u32, nth: u32) -> Writing.Found {
+positional fn lane_named(c: &Writing.Writer, found: Writing.Found, node: u32, nth: u32) -> Writing.Found {
   if found.is != .value { return c.broken() }
   let at = c.s.part(node, 1)
   if nth == nowhere { return c.broken() }

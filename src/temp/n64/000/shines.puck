@@ -77,6 +77,31 @@ export positional fn map_chrome(
   }
 }
 
+/// The same for the medal, which takes the normal as it stands in the world, and shows so much of its texture.
+export positional fn map_medal(
+  s: &Scenes.Scene,
+  mesh: u32 in 0..Scenes.meshes_most,
+  on: Frames.Frame,
+  eye: Frames.Point,
+  by: Singles.Single,
+) {
+  for i in 0..s.meshes[mesh].face_count {
+    let k = s.meshes[mesh].faces + i
+    if k >= Scenes.faces_most { break }
+    for c in 0..4 {
+      let at = s.points[s.meshes[mesh].points + s.faces[k].corners[c].point] else nowhere
+      let normal = Frames.unit(Frames.turned(
+        on,
+        s.normals[s.meshes[mesh].normals + s.faces[k].corners[c].normal] else nowhere,
+      ))
+      let way = Frames.unit(Frames.moved(on, at).difference(eye))
+      let back = way.difference(Frames.scaled(normal, two.times(Frames.dot(normal, way))))
+      s.faces[k].corners[c].across = in_16(by.times(one.minus(back.x)).times(across))
+      s.faces[k].corners[c].down = in_16(by.times(one.minus(back.z)).times(across))
+    }
+  }
+}
+
 /// How far a flame can reach back, in 256 parts of the unit of the world and one more, for a speed between two others.
 export positional fn flame_at(
   speed: Singles.Single,

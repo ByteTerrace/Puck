@@ -1,0 +1,312 @@
+/// Corellia, where somebody changes sides and a city is bombed.
+module MissionCorellia
+import Battles
+import Scripts
+import Singles
+
+// Numbers that the original writes out.
+const n0_2: Singles.Single = Singles.of("0.2")
+const n0_5: Singles.Single = Singles.of("0.5")
+const n2: Singles.Single = Singles.of("2")
+const n2_5: Singles.Single = Singles.of("2.5")
+const n3: Singles.Single = Singles.of("3")
+const n5: Singles.Single = Singles.of("5")
+const n6: Singles.Single = Singles.of("6")
+const n7_5: Singles.Single = Singles.of("7.5")
+const n8: Singles.Single = Singles.of("8")
+const n15: Singles.Single = Singles.of("15")
+const n16: Singles.Single = Singles.of("16")
+const n20: Singles.Single = Singles.of("20")
+const zero = Singles.zero
+const one = Singles.one
+
+// What it keeps in mind.
+const mission_failed: u32 = 0
+const loss_count: u32 = 1
+
+/// What happens once, when its time has come.
+export enum Cue: u8 {
+  schedule_shuttle_cutscene = 0 gvt_under_attack_cue = 1 atat_warning_cue = 2 enable_solo_dialogue_flag = 3
+  tech_center_alert = 4 schedule_gvt_bldg_cutscene = 5 probes_spawned = 6 atpt_approach_cue = 7 bomber_wave_cue = 8
+  schedule_solo_cutscene = 9 solo_dialogue = 10 schedule_atat_intro = 11 shuttle_escort_done = 12
+  damage_gvt_bldg_primary = 13 damage_tech_center_main = 14 main_building_falls = 15 clear_shuttle_flag = 16
+  enable_solo_escort_flag = 17 enable_final_wave_flag = 18 solo_post_cutscene_cue = 19 play_solo_jingle = 20
+  show_main_building = 21 clear_gvt_bldg_flag = 22 probes_cleared = 23 walker_soon = 24 show_walker = 25
+  atat_cutscene_done = 26 show_solo = 27 show_shuttle = 28
+}
+
+/// What the mission knows when its level begins.
+export positional fn begin(b: &Battles.Battle) {
+  b.story.facts[mission_failed] = 0
+  b.story.facts[loss_count] = 0
+  Scripts.set_reach(&b, n7_5)
+  Scripts.when(&b, u8(Cue.schedule_shuttle_cutscene), 0, 0, 0x19, 2)
+  Scripts.when(&b, u8(Cue.gvt_under_attack_cue), 0x1A, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.atat_warning_cue), 0x1C, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.enable_solo_dialogue_flag), 0, 0, 0x12, 2)
+  Scripts.when(&b, u8(Cue.tech_center_alert), 0, 0, 5, 1)
+  Scripts.when(&b, u8(Cue.schedule_gvt_bldg_cutscene), 0, 0, 0x1D, 6)
+  Scripts.when(&b, u8(Cue.probes_spawned), 0, 0, 3, 1)
+  Scripts.when(&b, u8(Cue.atpt_approach_cue), 0, 0, 4, 1)
+  Scripts.when(&b, u8(Cue.bomber_wave_cue), 0, 0, 0xA, 1)
+  Scripts.when(&b, u8(Cue.schedule_solo_cutscene), 0, 0, 0xE, 4)
+  Scripts.when(&b, u8(Cue.solo_dialogue), 0x11, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.schedule_atat_intro), 0, 0, 0x13, 8)
+  Scripts.when(&b, u8(Cue.shuttle_escort_done), 0, 0, 0x15, 2)
+  Scripts.when(&b, u8(Cue.damage_gvt_bldg_primary), 0x24, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.damage_tech_center_main), 0x25, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.main_building_falls), 0x26, 1, 0, 0)
+  Scripts.set_goal(&b, 1, 1)
+  Scripts.set_goal(&b, 1, 2)
+  Scripts.set_goal(&b, 1, 3)
+  Scripts.set_goal(&b, 1, 4)
+  Scripts.when(&b, u8(Cue.clear_shuttle_flag), 0, 0, 0x6F, 3)
+}
+
+/// What it looks after in each tick.
+export positional fn update(b: &Battles.Battle) {
+  if Scripts.mark_of(b, 4) > 0 and b.story.facts[mission_failed] == 0 {
+    b.story.facts[mission_failed] = 1
+    Scripts.fail(&b)
+    Scripts.harm(&b, "Han_Solo_Stationary", 0x1869F)
+    Scripts.harm(&b, "Rieekan_Shuttle_Stationary", 0x1869F)
+    Scripts.say_after(&b, 0x140, zero)
+    Scripts.say_after(&b, 0x14B, n0_5)
+  }
+  if Scripts.mark_of(b, 0x12) > 0 and b.story.facts[mission_failed] == 0 {
+    b.story.facts[mission_failed] = 1
+    Scripts.fail(&b)
+    Scripts.say_after(&b, 0x237, zero)
+    Scripts.say_after(&b, 6, zero)
+    Scripts.say_after(&b, 0x5D, n0_5)
+  }
+  if Scripts.counter(b, 0x16) > 0 {
+    Scripts.reward(&b, 2)
+    Scripts.reward(&b, 3)
+    Scripts.reward(&b, 4)
+    Scripts.win(&b)
+    Scripts.say_after(&b, 7, zero)
+  }
+  if Scripts.mark_of(b, 0x15) > 0 and b.story.facts[mission_failed] == 0 {
+    b.story.facts[mission_failed] = 1
+    Scripts.fail(&b)
+    Scripts.say_after(&b, 0x56, zero)
+    Scripts.say_after(&b, 0x5D, n0_5)
+  }
+}
+
+/// How many were saved, once it is over.
+export positional fn end(b: &Battles.Battle) {
+  b.story.facts[loss_count] = wrap(Scripts.counter(b, 0x1B) + Scripts.counter(b, 0x1C))
+  Scripts.set_saved(&b, wrap(0x64 - b.story.facts[loss_count]))
+}
+
+/// Has one of these happen.
+export positional fn play(b: &Battles.Battle, cue: u8) {
+  let which = Cue(cue) else { return }
+  match which {
+    schedule_shuttle_cutscene { schedule_shuttle_cutscene(&b) }
+    gvt_under_attack_cue { gvt_under_attack_cue(&b) }
+    atat_warning_cue { atat_warning_cue(&b) }
+    enable_solo_dialogue_flag { enable_solo_dialogue_flag(&b) }
+    tech_center_alert { tech_center_alert(&b) }
+    schedule_gvt_bldg_cutscene { schedule_gvt_bldg_cutscene(&b) }
+    probes_spawned { probes_spawned(&b) }
+    atpt_approach_cue { atpt_approach_cue(&b) }
+    bomber_wave_cue { bomber_wave_cue(&b) }
+    schedule_solo_cutscene { schedule_solo_cutscene(&b) }
+    solo_dialogue { solo_dialogue(&b) }
+    schedule_atat_intro { schedule_atat_intro(&b) }
+    shuttle_escort_done { shuttle_escort_done(&b) }
+    damage_gvt_bldg_primary { damage_gvt_bldg_primary(&b) }
+    damage_tech_center_main { damage_tech_center_main(&b) }
+    main_building_falls { main_building_falls(&b) }
+    clear_shuttle_flag { clear_shuttle_flag(&b) }
+    enable_solo_escort_flag { enable_solo_escort_flag(&b) }
+    enable_final_wave_flag { enable_final_wave_flag(&b) }
+    solo_post_cutscene_cue { solo_post_cutscene_cue(&b) }
+    play_solo_jingle { play_solo_jingle(&b) }
+    show_main_building { show_main_building(&b) }
+    clear_gvt_bldg_flag { clear_gvt_bldg_flag(&b) }
+    probes_cleared { probes_cleared(&b) }
+    walker_soon { walker_soon(&b) }
+    show_walker { show_walker(&b) }
+    atat_cutscene_done { atat_cutscene_done(&b) }
+    show_solo { show_solo(&b) }
+    show_shuttle { show_shuttle(&b) }
+  }
+}
+
+positional fn show_solo(b: &Battles.Battle) {
+  Scripts.mark(&b, 0xB, 1)
+  Scripts.mark(&b, 0xC, 1)
+  Scripts.show(&b, "Camera_Solo_New")
+  Scripts.say_after(&b, 0x1E8, zero)
+  Scripts.say_after(&b, 0x1E6, zero)
+  Scripts.say_after(&b, 0x156, zero)
+  Scripts.say_after(&b, 0x8D, one)
+  Scripts.say_after(&b, 1, zero)
+  Scripts.say_after(&b, 0x13D, zero)
+  Scripts.say_after(&b, 0x8E, zero)
+  Scripts.after(&b, u8(Cue.enable_solo_escort_flag), n15)
+  Scripts.after(&b, u8(Cue.enable_final_wave_flag), n16)
+  Scripts.after(&b, u8(Cue.solo_post_cutscene_cue), n20)
+  Scripts.mark(&b, 0x6F, 0)
+  Scripts.after(&b, u8(Cue.play_solo_jingle), n6)
+}
+
+positional fn schedule_gvt_bldg_cutscene(b: &Battles.Battle) {
+  Scripts.after(&b, u8(Cue.show_main_building), n3)
+}
+
+positional fn show_main_building(b: &Battles.Battle) {
+  Scripts.count(&b, 1, 6)
+  Scripts.mark(&b, 6, 1)
+  Scripts.mark(&b, 0x27, 1)
+  Scripts.show(&b, "Camera_Gvt_Bldg")
+  Scripts.say_after(&b, 0x5A, n0_5)
+  Scripts.say_after(&b, 0x235, zero)
+  Scripts.count(&b, 0xD, 1)
+  Scripts.after(&b, u8(Cue.clear_gvt_bldg_flag), n2)
+  Scripts.reward(&b, 1)
+  Scripts.set_goal(&b, 0, 2)
+  Scripts.mark(&b, 0x6E, 1)
+}
+
+positional fn clear_gvt_bldg_flag(b: &Battles.Battle) {
+  Scripts.mark(&b, 6, 0)
+}
+
+positional fn probes_spawned(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x101, zero)
+  Scripts.after(&b, u8(Cue.probes_cleared), n6)
+  Scripts.mark(&b, 0x21, 1)
+}
+
+positional fn probes_cleared(b: &Battles.Battle) {
+  Scripts.set_goal(&b, 0, 1)
+  Scripts.say_after(&b, 0x28D, zero)
+  Scripts.say_after(&b, 0x11A, n0_2)
+  Scripts.say_after(&b, 0x103, zero)
+  Scripts.say_after(&b, 0x1EF, zero)
+  Scripts.count(&b, 0xC, 1)
+}
+
+positional fn atpt_approach_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x275, zero)
+  Scripts.say_after(&b, 0x234, zero)
+}
+
+positional fn bomber_wave_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x233, zero)
+}
+
+positional fn tech_center_alert(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x13C, zero)
+  Scripts.say_after(&b, 0x5B, n2_5)
+}
+
+positional fn schedule_atat_intro(b: &Battles.Battle) {
+  Scripts.after(&b, u8(Cue.walker_soon), n3)
+}
+
+positional fn walker_soon(b: &Battles.Battle) {
+  Scripts.after(&b, u8(Cue.show_walker), n5)
+  Scripts.say_after(&b, 4, n0_5)
+  Scripts.say_after(&b, 0x236, n0_5)
+  Scripts.set_goal(&b, 0, 3)
+  Scripts.mark(&b, 0x28, 1)
+}
+
+positional fn show_walker(b: &Battles.Battle) {
+  Scripts.show(&b, "Camera_CM_1")
+  Scripts.count(&b, 0xF, 1)
+  Scripts.mark(&b, 8, 1)
+  Scripts.after(&b, u8(Cue.atat_cutscene_done), n8)
+  Scripts.mark(&b, 0x6E, 0)
+  Scripts.mark(&b, 0x6F, 1)
+  Scripts.play_short(&b, 3)
+}
+
+positional fn play_solo_jingle(b: &Battles.Battle) {
+  Scripts.play_short(&b, 5)
+}
+
+positional fn enable_final_wave_flag(b: &Battles.Battle) {
+  Scripts.mark(&b, 0x1F, 1)
+}
+
+positional fn enable_solo_escort_flag(b: &Battles.Battle) {
+  Scripts.mark(&b, 0x10, 1)
+}
+
+positional fn atat_cutscene_done(b: &Battles.Battle) {
+  Scripts.mark(&b, 9, 1)
+  Scripts.mark(&b, 8, 0)
+}
+
+positional fn schedule_solo_cutscene(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x5C, zero)
+  Scripts.count(&b, 0x11, 1)
+  Scripts.after(&b, u8(Cue.show_solo), n5)
+}
+
+positional fn solo_dialogue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 3, zero)
+  Scripts.say_after(&b, 2, zero)
+  Scripts.say_after(&b, 0x8F, zero)
+  Scripts.count(&b, 0x14, 1)
+}
+
+positional fn enable_solo_dialogue_flag(b: &Battles.Battle) {
+  Scripts.mark(&b, 0x11, 1)
+}
+
+positional fn schedule_shuttle_cutscene(b: &Battles.Battle) {
+  Scripts.after(&b, u8(Cue.show_shuttle), n3)
+}
+
+positional fn show_shuttle(b: &Battles.Battle) {
+  Scripts.mark(&b, 0x13, 1)
+  Scripts.mark(&b, 0x14, 1)
+  Scripts.count(&b, 0x17, 1)
+  Scripts.show(&b, "Camera_HL_Shuttle")
+  Scripts.say_after(&b, 5, zero)
+  Scripts.count(&b, 6, 1)
+  Scripts.mark(&b, 0x6F, 1)
+}
+
+positional fn shuttle_escort_done(b: &Battles.Battle) {
+  Scripts.count(&b, 0x18, 1)
+  Scripts.say_after(&b, 0x29E, zero)
+  Scripts.set_goal(&b, 0, 4)
+}
+
+positional fn gvt_under_attack_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x2F3, n2)
+}
+
+positional fn solo_post_cutscene_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x29F, zero)
+}
+
+positional fn atat_warning_cue(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x126, zero)
+  Scripts.say_after(&b, 0x127, zero)
+}
+
+positional fn damage_gvt_bldg_primary(b: &Battles.Battle) {
+  Scripts.harm(&b, "GVT_BLDG_main", 0x3A98)
+}
+
+positional fn damage_tech_center_main(b: &Battles.Battle) {
+  Scripts.harm(&b, "Tech_Center_Main", 0x32C8)
+}
+
+positional fn main_building_falls(b: &Battles.Battle) {
+  Scripts.harm(&b, "GVT_BLDG_main", 0x3A98)
+}
+
+positional fn clear_shuttle_flag(b: &Battles.Battle) {
+  Scripts.mark(&b, 0x6F, 0)
+}

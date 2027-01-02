@@ -1,0 +1,201 @@
+/// Drops of honey, and of what the two sprays are made of: each falls, lies there and is drunk. From `itemHoney.cpp` of
+/// the original.
+module Honeys
+import Boards
+import Casts
+import Gekkos
+import Parts
+import Points
+import Poses
+import Stocks
+import Terrains
+
+/// What is in a drop: for the leaves of Pikmin, for a hot spray or for a bitter one.
+export const sweet: u32 = 0
+export const hot: u32 = 1
+export const bitter: u32 = 2
+const falls: u32 = 0
+const lands: u32 = 1
+const lies: u32 = 2
+const shrinks: u32 = 3
+const is_touched: u32 = 4
+const n15: Gekkos.Single = Gekkos.of("15")
+const n30: Gekkos.Single = Gekkos.of("30")
+const n7_5: Gekkos.Single = Gekkos.of("7.5")
+const deepest: Gekkos.Single = Gekkos.of("-500")
+const arc = "user/Kando/objects/honey/arc.szs"
+
+/// The file of their model.
+export positional fn model_of(files: Stocks.Stock) -> [u8] { return Stocks.member(files, arc, "mitu.bmd") }
+/// What all drops share: their model, movements and ball.
+export positional fn read(c: &Casts.Cast, files: Stocks.Stock) {
+  let n = Casts.honey_body(0)
+  let rig = Poses.take_rig(&c.poses, model_of(files))
+  let tree = Casts.take_tree(&c, "")
+  c.trees[tree].count = 1
+  c.trees[tree].balls[0] = Parts.Ball(radius = n15, id = Parts.letters("root"))
+  c.leads[rig] = Poses.Leads()
+  c.honey_rig = rig
+  c.honey_tree = tree
+  c.honey_moves = Poses.take_moves(
+    &c.poses,
+    Stocks.member(files, "user/Kando/objects/honey/texts.szs", "honeyAnimMgr.txt"),
+    files,
+    arc,
+  )
+}
+positional fn pose(c: &Casts.Cast, h: u32 in 0..Casts.honeys_most) {
+  let n = Casts.honey_body(h)
+  let at = c.bodies[n].w.at
+  // `makeST`.
+  let s = if c.honeys[h].kind == sweet then Gekkos.of("1.5") else Gekkos.of("1.75")
+  c.bodies[n].frame.rows[0] = [s, Gekkos.zero, Gekkos.zero, at.x]
+  c.bodies[n].frame.rows[1] = [Gekkos.zero, s, Gekkos.zero, at.y]
+  c.bodies[n].frame.rows[2] = [Gekkos.zero, Gekkos.zero, s, at.z]
+  let neck = stack(Poses.Neck)
+  Casts.pose(&c, n, neck)
+}
+/// Lets a drop fall: what is in it, [sweet], [hot] or [bitter], from where, and how fast. None where there are 24
+/// already.
+export positional fn drop(
+  c: &Casts.Cast,
+  kind: u32 in 0..3,
+  at: Points.Point,
+  velocity: Points.Point,
+) -> u32 in 0..Casts.honeys_most? {
+  let h = first(for i in 0..Casts.honeys_most where not c.honeys[i].is_there { i }) else { return none }
+  let n = Casts.honey_body(h)
+  // What is known of who sees it stays from the drop that had the place before it.
+  let sight = c.bodies[n].sight
+  Casts.bring(&c, n, .thing)
+  c.bodies[n].sight = sight
+  let has_ground = c.honeys[h].has_ground
+  c.honeys[h] = Casts.Honey(is_there = true, kind = kind, state = falls, has_ground = has_ground)
+  c.bodies[n].rig = c.honey_rig
+  c.bodies[n].tree = c.honey_tree
+  c.bodies[n].own.first = c.honey_moves
+  Poses.start(&c.bodies[n].own, c.poses, 0, false)
+  c.bodies[n].speed = n30
+  c.bodies[n].gives_way = false
+  c.bodies[n].w.mass = n100
+  c.bodies[n].w.at = at
+  c.bodies[n].w.velocity = velocity
+  c.bodies[n].w.radius = n15
+  // A new model stands still until its first tick.
+  c.leads[c.honey_rig] = Poses.Leads()
+  pose(&c, h)
+  return h
+}
+/// The same for those of the original that first leave it to a die what is in it, and then say it themselves.
+export positional fn spill(
+  c: &Casts.Cast,
+  kind: u32 in 0..3,
+  at: Points.Point,
+  velocity: Points.Point,
+) -> u32 in 0..Casts.honeys_most? {
+  let h: u32 in 0..Casts.honeys_most = drop(&c, kind, at, velocity) else { return none }
+  let _ = Casts.chance(&c)
+  return h
+}
+const n100: Gekkos.Single = Gekkos.of("100")
+/// `absorbable`: it lies there to be drunk, also while others drink it.
+export positional fn can_be_drunk(c: Casts.Cast, h: u32 in 0..Casts.honeys_most) -> bool {
+  return c.honeys[h].state >= lies
+}
+/// `isShrinking`: somebody drinks it.
+export positional fn is_drunk(c: Casts.Cast, h: u32 in 0..Casts.honeys_most) -> bool {
+  return c.honeys[h].state == shrinks
+}
+positional fn change(c: &Casts.Cast, h: u32 in 0..Casts.honeys_most, to: u32) {
+  let n = Casts.honey_body(h)
+  c.honeys[h].state = to
+  Poses.start(
+    &c.bodies[n].own,
+    c.poses,
+    if to == lands then 3 else if to == lies then 4 else if to == shrinks then 6 else 5,
+    true,
+  )
+  if to == lands { c.bodies[n].w.velocity = Points.nowhere }
+}
+/// `InteractAbsorb`: somebody drinks it.
+export positional fn drink(c: &Casts.Cast, h: u32 in 0..Casts.honeys_most) {
+  if can_be_drunk(c, h) and not is_drunk(c, h) { change(&c, h, shrinks) }
+}
+/// `collisionCallback`: it trembles where somebody runs through it who doesn't drink it. [speed] is how fast they are.
+export positional fn meet(
+  c: &Casts.Cast,
+  h: u32 in 0..Casts.honeys_most,
+  who: u16 in 0..Casts.bodies_most,
+  speed: Points.Point,
+) {
+  if c.honeys[h].state != lies
+      or Gekkos.fused(speed.x, speed.x, speed.z.times(speed.z)).less(n100)
+      or Casts.honey_of(who) != none {
+    return
+  }
+  if c.bodies[who].kind != (if c.honeys[h].kind == sweet then Casts.Kind.piki else Casts.Kind.captain) {
+    change(&c, h, is_touched)
+  }
+}
+positional fn hear(c: &Casts.Cast, h: u32 in 0..Casts.honeys_most) {
+  let state = c.honeys[h].state
+  if state == lands or state == is_touched {
+    change(&c, h, lies)
+  } else if state == shrinks and c.honeys[h].is_there {
+    Casts.take_away(&c, Casts.honey_body(h))
+    c.honeys[h].is_there = false
+  }
+}
+positional fn act(c: &Casts.Cast, h: u32 in 0..Casts.honeys_most) {
+  let n = Casts.honey_body(h)
+  Poses.run(&c.bodies[n].own, c.bodies[n].speed.times(c.world.time))
+  for _ in 0..64 {
+    let _ = Poses.next_event(&c.bodies[n].own, &c.poses) else { break }
+    hear(&c, h)
+  }
+  let lead = Poses.lead_of(c.bodies[n].own)
+  c.leads[c.honey_rig] = Poses.Leads(first = lead, second = lead)
+  pose(&c, h)
+  // Who falls out of the world is gone, but keeps its place.
+  if c.bodies[n].is_alive and c.bodies[n].w.at.y.less(deepest) { Casts.take_away(&c, n) }
+  c.bodies[n].w.center = c.bodies[n].balls.at[0]
+  if not c.bodies[n].is_alive { return }
+  // The squares go by where it is, the sight by its ball, which is a step behind.
+  Casts.enter(&c, n, c.bodies[n].w.at, n15)
+  Casts.look_at(&c, n, c.bodies[n].w.center, n15, Gekkos.of("0.07"), Gekkos.of("0.02"))
+}
+/// `doAnimation` of the manager.
+export positional fn act_all(c: &Casts.Cast) {
+  for h in 0..Casts.honeys_most { if c.honeys[h].is_there { act(&c, h) } }
+}
+
+/// `BaseItem::move`: a step of something that falls by itself. It tells whether it touched something to stand on.
+export positional fn step(c: &Casts.Cast, n: u16 in 0..Casts.bodies_most, radius: Gekkos.Single) -> bool {
+  let m = stack(Terrains.Move)
+  let h = stack(Boards.Hits)
+  let at = c.bodies[n].w.at
+  m.at = Points.Point(x = at.x, y = at.y.plus(radius), z = at.z)
+  m.radius = radius
+  m.velocity = c.bodies[n].w.velocity
+  m.bounce = Gekkos.one
+  Terrains.trace(&m, c.site.ground, c.world.time)
+  Boards.trace(&c.boards, &m, &h)
+  c.bodies[n].w.velocity = m.velocity
+  c.bodies[n].w.at = Points.Point(x = m.at.x, y = m.at.y.minus(radius), z = m.at.z)
+  return m.floor != Terrains.no_face or h.floor != Boards.no_hit
+}
+/// `doSimulation`.
+export positional fn go_on(c: &Casts.Cast) {
+  for h in 0..Casts.honeys_most {
+    if not c.honeys[h].is_there { continue }
+    let n = Casts.honey_body(h)
+    if c.honeys[h].state != falls {
+      c.bodies[n].w.velocity = Points.nowhere
+      continue
+    }
+    c.bodies[n].w.velocity.y = Gekkos.less_fused(c.bodies[n].w.velocity.y, c.world.time, c.world.gravity)
+    // Two ticks in a row don't count as landing twice.
+    c.honeys[h].has_ground = step(&c, n, n7_5) and not c.honeys[h].has_ground
+    if c.honeys[h].has_ground { change(&c, h, lands) }
+  }
+}

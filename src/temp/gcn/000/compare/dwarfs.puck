@@ -1,0 +1,137 @@
+/// The three Dwarf Bulborbs, red, orange and snow: how each goes from one thing that it does to the next, and what it
+/// makes of what others do to it. From `KochappyBase.cpp` and `kochappyState.cpp` of the original.
+module Dwarfs
+import Casts
+import Foes
+import Gekkos
+import Points
+import Settings
+
+/// What it is doing. The numbers are those of the original.
+export const waits: u32 = 0
+export const dies: u32 = 1
+export const turns: u32 = 2
+export const walks: u32 = 3
+export const attacks: u32 = 4
+export const shakes: u32 = 5
+export const turns_home: u32 = 6
+export const goes_home: u32 = 7
+export const is_crushed: u32 = 8
+export const is_over: u32 = 9
+/// How it moves then.
+export const bite: i32 = 0
+export const fall: i32 = 1
+export const shake: i32 = 2
+export const walk: i32 = 3
+export const crush: i32 = 4
+export const wait: i32 = 6
+export const turn: i32 = 7
+export const miss: i32 = 8                 // A bite that catches nobody.
+
+/// The Water Dumple, which goes by the same code.
+export const in_water: u32 = 26
+/// What its file has besides.
+export const poison_damage: u32 = 1
+export const turn_end_angle: u32 = 2
+
+const n40: Gekkos.Single = Gekkos.of("40")
+const n50: Gekkos.Single = Gekkos.of("50")
+
+// `cleanup` of what it was doing.
+positional fn leave(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.foes[f].before = c.foes[f].state
+  c.foes[f].is_excited = false
+  match c.foes[f].state {
+    waits { Foes.clear(&c, f, Casts.stands_fast) }
+    walks {
+      Foes.set_pace(&c, f, Foes.n30)
+      Foes.stand_still(&c, f)
+    }
+    goes_home {
+      Foes.set_pace(&c, f, Foes.n30)
+      Foes.stand_still(&c, f)
+    }
+    shakes {
+      Foes.mark(&c, f, Casts.itches)
+      if c.foes[f].id == in_water { Foes.clear(&c, f, Casts.wont_stop) }
+    }
+    else { }
+  }
+}
+positional fn begin_to_wait(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Foes.start_motion(&c, f, wait)
+  c.foes[f].prey = none
+  Foes.set_pace(&c, f, Foes.n30)
+  Foes.mark(&c, f, Casts.stands_fast)
+}
+/// Begins with [to], without an end of what came before it. After it shook, it does what [after] says.
+export positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32, after: u32?) {
+  c.foes[f].state = to
+  c.foes[f].is_excited = to == turns or to == walks or to == attacks or to == shakes
+  match to {
+    waits { begin_to_wait(&c, f) }
+    dies {
+      Foes.start_motion(&c, f, fall)
+      Foes.die(&c, f)
+    }
+    turns {
+      Foes.start_motion(&c, f, turn)
+      c.foes[f].next = none
+    }
+    walks {
+      Foes.set_pace(&c, f, n40.times(Foes.set(c, f, Settings.enemy_move_speed).over(n50)))
+      Foes.start_motion(&c, f, walk)
+      c.foes[f].next = none
+    }
+    attacks {
+      Foes.start_motion(&c, f, bite)
+      Foes.set_pace(&c, f, Foes.n30)
+    }
+    shakes {
+      c.foes[f].next = after
+      Foes.start_motion(&c, f, shake)
+      Foes.clear(&c, f, Casts.itches)
+    }
+    turns_home {
+      Foes.stand_still(&c, f)
+      if Points.distance(c.bodies[Casts.foe_body(f)].w.at, c.foes[f].home).less(Foes.set(
+        c,
+        f,
+        Settings.enemy_home_radius,
+      )) {
+        leave(&c, f)
+        c.foes[f].state = waits
+        begin_to_wait(&c, f)
+      } else {
+        Foes.start_motion(&c, f, turn)
+      }
+    }
+    goes_home {
+      Foes.set_pace(&c, f, n40)
+      Foes.start_motion(&c, f, walk)
+      c.foes[f].next = none
+    }
+    is_crushed {
+      c.foes[f].health = Gekkos.zero
+      Foes.start_motion(&c, f, crush)
+      Foes.die(&c, f)
+      c.foes[f].cue = none
+    }
+    else { }
+  }
+}
+/// `transit`.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  leave(&c, f)
+  begin(&c, f, to, none)
+}
+export positional fn change_for(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32, after: u32) {
+  leave(&c, f)
+  begin(&c, f, to, after)
+}
+/// `pressCallBack`: a Pikmin that falls on it crushes it.
+export positional fn press(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if not Foes.lives(c, f) or Foes.has(c, f, Casts.is_stone) { return false }
+  change(&c, f, is_crushed)
+  return true
+}

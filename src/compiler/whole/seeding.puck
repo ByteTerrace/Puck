@@ -3,7 +3,7 @@
 /// This compiler makes one of the sources in the checkout, and that one makes the next on one core and with another
 /// number for its tables to hash from. Only a program that comes out byte for byte the same takes the place of those in
 /// `bootstrap/seed`. So the seed makes itself, and neither a hash nor the order of threads decides anything in it.
-raw module Seeding
+module Seeding
 import Arenas
 import Assembling
 import Checkouts
@@ -13,24 +13,18 @@ import Commands
 import Examining
 import Lists
 import Making
+import Multipliers
 import Os
 import Paths
 import Purposes
-import Rooting
 import Shell
 import Supplies
 import Systems
 import Texts
 
 const names: [[u8]] = ["/puckc.exe", "/puckc"]
-// The module at which the program begins, and the folders for what it imports. `Saves` of the host is a node's, so
-// that of `src/puckc` is the one that this program has.
-const root: [u8] = "/src/compiler/whole/commanding.puck"
-const folders: [u8] = "src/compiler src/puckc src/host/* !src/host/saves.puck"
-// What the linker calls by name, and what the module takes besides its imports.
-const beside: [u8] = "src/puckc/shell.puck src/host/gates.puck src/host/faults.puck src/host/installs.puck src/host/terminal.puck src/host/test-root/root.puck src/host/store/*"
 // What the tables hash from ([Shell.open]), for the first program and for one that is made on one core.
-const hashes: [u64; 2] = [0x9E3779B97F4A7C15, 0x0123456789ABCDEF]
+const hashes: [u64; 2] = [Multipliers.golden, 0x0123456789ABCDEF]
 // What the name of a program begins with that a new one took the place of while it ran ([Shell.write_program]).
 const replaced: [u8] = "old-"
 
@@ -93,11 +87,13 @@ positional fn is_clean(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
   let log = m.room.joined([out, "/status.txt"])
   Shell.make_folders(log)
   Shell.remove(log)
-  let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
+  let file = unsafe { Os.open_append(path = address(m.room.joined([log, "\0"]))) }
   if file == 0 { return Checkouts.cannot(&m, "write", log) == 0 }
   let words = m.room.joined(["-C\0", home, "\0status\0--porcelain\0--\0src\0tools\0"])
-  let code = Os.run_program_into(path = address(m.room.joined([program, "\0"])), arguments = words, to = file)
-      else CommandLine.failed
+  let code = unsafe {
+    Os.run_program_into(path = address(m.room.joined([program, "\0"])), arguments = words, to = file)
+        else CommandLine.failed
+  }
   Os.close(file = file)
   let said = m.read(log) else ""
   if code == 0 and said == "" { return true }
@@ -130,7 +126,7 @@ positional fn make_with(m: &Shell.Shell, by: [u8], to: [u8], alone: bool) -> u32
   let cores = if alone then "1" else m.room.decimal(Commands.cores(&m))
   // The compiler in [by] is made of these sources, so it knows every option that this one was told.
   let arguments = m.room.joined(["seed\0--make\0", to, "\0--cores\0", cores, "\0", m.held_places()])
-  let code = Os.run_program(path = address(program), arguments = arguments) else {
+  let code = unsafe { Os.run_program(path = address(program), arguments = arguments) } else {
     return Checkouts.refuse(first = "cannot start the compiler in `", second = by, third = "`")
   }
   return CommandLine.child_result(code)
@@ -178,19 +174,13 @@ positional fn built(m: &Shell.Shell, home: [u8], system: Systems.System, lasting
 /// Puts the files of which this compiler is made as a program of [system] behind [to], out of the checkout at [home].
 /// Returns whether they were found, and else says why not.
 export positional fn files(m: &Shell.Shell, home: [u8], system: Systems.System, to: &Lists.List(Shell.Path)) -> bool {
-  let places = stack(Lists.List(Shell.Path))
-  Systems.paths(&m, home, folders, &places)
-  let own = Rooting.files(&m, m.room.joined([home, root]), places.used(), system) else { return false }
-  m.room.push_all(&to, own)
-  // The host of a page is a program of its own, and has a folder there.
-  let more: [u8] = if system == .web then " src/host/web/os.puck src/host/web/sampler.puck"
-      else m.room.joined(
-        [" src/host/", Systems.name_of(system), "/* src/system/", Systems.name_of(system), "/stops.puck"],
-      )
-  Systems.paths(&m, home, m.room.joined([beside, more]), &to)
-  // And the module of `src/system` that the host of a page imports.
-  if system == .web { Checkouts.add_services(&m, system, &to) }
-  return true
+  let paths = stack(Lists.List(Shell.Path))
+  Systems.compiler(&m, home, system, &paths)
+  Systems.runtime(&m, home, system, &paths)
+  let missing = Checkouts.list(&m, paths.used(), &to) else { return false }
+  if missing == "" { return true }
+  let _ = Checkouts.cannot(&m, "read", missing)
+  return false
 }
 
 /// The program of the files [paths] for [system] in memory of [lasting], or nothing once it said why there is none.

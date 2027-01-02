@@ -3,6 +3,7 @@
 /// whoever gets one reads it with what is here and not with the many formats of a system. So what somebody else sends
 /// only ever meets this one small reader, which writes nowhere but into its room.
 module Previews
+import Views
 
 /// The widest and the highest preview.
 export const wide_most: u32 = 400
@@ -43,23 +44,10 @@ export positional fn pack(pixels: [u32], size: Size, to: &[u8]) -> u32 {
   let count = size.wide * size.high
   if count == 0 or length(pixels) < count { return 0 }
   var at: u64 = 14
-  let front = stack([
-    u8('q'),
-    'o',
-    'i',
-    'f',
-    0,
-    0,
-    u8(size.wide >> 8),
-    u8(size.wide & 255),
-    0,
-    0,
-    u8(size.high >> 8),
-    u8(size.high & 255),
-    4,
-    0
-  ])
-  for i in 0..14u32 { to[i] = front[i] else { return 0 } }
+  let front = stack([u8('q'), 'o', 'i', 'f', 0, 0, 0, 0, 0, 0, 0, 0, 4, 0])
+  Views.write_big_number(front, 4, 4, u32(size.wide))
+  Views.write_big_number(front, 8, 4, u32(size.high))
+  Views.copy(to = to, from = front) else { return 0 }
   let seen = stack([u32; 64])
   var last: u32 = 0xFF000000
   var same: u32 in 0..=62 = 0
@@ -129,8 +117,8 @@ export positional fn pack(pixels: [u32], size: Size, to: &[u8]) -> u32 {
 export positional fn unpack(bytes: [u8], to: &[u32]) -> Size {
   let front = bytes[0..4] else ""
   if length(bytes) < 22 or front != "qoif" { return Size() }
-  let wide = number(bytes, 4)
-  let high = number(bytes, 8)
+  let wide = bswap(load(u32, bytes[4..]))
+  let high = bswap(load(u32, bytes[8..]))
   if wide == 0 or wide > wide_most or high == 0 or high > high_most { return Size() }
   let count = wide * high
   if length(to) < count { return Size() }
@@ -142,14 +130,14 @@ export positional fn unpack(bytes: [u8], to: &[u32]) -> Size {
     if same > 0 {
       same = sat(same - 1)
     } else {
-      let one = byte(bytes, at) else { return Size() }
+      let one = bytes[at] else { return Size() }
       at = sat(at + 1)
       if one == 0xFE or one == 0xFF {
-        let r = byte(bytes, at) else { return Size() }
-        let g = byte(bytes, sat(at + 1)) else { return Size() }
-        let b = byte(bytes, sat(at + 2)) else { return Size() }
+        let r = bytes[at] else { return Size() }
+        let g = bytes[sat(at + 1)] else { return Size() }
+        let b = bytes[sat(at + 2)] else { return Size() }
         var a = last >> 24
-        if one == 0xFF { a = byte(bytes, sat(at + 3)) else { return Size() } }
+        if one == 0xFF { a = bytes[sat(at + 3)] else { return Size() } }
         at = sat(at + (if one == 0xFF then 4 else 3))
         last = (a << 24) | (u32(r) << 16) | (u32(g) << 8) | b
       } else if one < 0x40 {
@@ -157,7 +145,7 @@ export positional fn unpack(bytes: [u8], to: &[u32]) -> Size {
       } else if one < 0x80 {
         last = moved(last, i32((one >> 4) & 3) - 2, i32((one >> 2) & 3) - 2, i32(one & 3) - 2)
       } else if one < 0xC0 {
-        let more = byte(bytes, at) else { return Size() }
+        let more = bytes[at] else { return Size() }
         at = sat(at + 1)
         let g = i32(one & 63) - 32
         last = moved(last, g + i32(more >> 4) - 8, g, g + i32(more & 15) - 8)
@@ -171,12 +159,6 @@ export positional fn unpack(bytes: [u8], to: &[u32]) -> Size {
   return Size(wide = wide, high = high)
 }
 
-positional fn byte(bytes: [u8], at: u64) -> u8? { return if at < length(bytes) then bytes[at] else none }
-positional fn number(bytes: [u8], at: u32 in 0..=8) -> u32 {
-  var n: u32 = 0
-  for i in 0..4u32 { n = wrap(n << 8) | (bytes[at + i] else 0) }
-  return n
-}
 positional fn moved(c: u32, r: i32 in -48..=48, g: i32 in -48..=48, b: i32 in -48..=48) -> u32 {
   let red = u32(i32((c >> 16) & 255) + 256 + r) & 255
   let green = u32(i32((c >> 8) & 255) + 256 + g) & 255

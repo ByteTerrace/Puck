@@ -15,6 +15,7 @@ import Screens
 import Styles
 import Texts
 import Utf8
+import Views
 
 /// The user input since the last call.
 export struct Given {
@@ -43,20 +44,15 @@ export flags Keys: u32 {
 
 /// The effects of the input.
 export struct Done {
-  event: E? = none              /// The event for the model, with the text of [Value].
+  /// The event for the model. [take] writes the text that belongs to it: the new content of a field, the value of what
+  /// was chosen, or `on` for a checked box.
+  event: E? = none
   follows: u32? = none          /// The index of the link that the user follows.
   /// The [Parts.file] for which the user wants to choose a file, if the program can offer files.
   picks: u32? = none
   copies: Parts.Span            /// The text that the user copies, as a range of bytes in the current tree.
   is_changed: bool = false      /// Whether the picture may have changed.
 } where E in zeroed
-
-/// The text that belongs to an event.
-export struct Value { count: u32 in 0..=65536 = 0 bytes: [u8; 65536] }
-
-/// Returns the text of the last event: the new content of a field, the value of what was chosen, or `on` for a checked
-/// box.
-export positional fn text_of(v: &Value) -> [u8] { return v.bytes[0..v.count] }
 
 struct Row { key: u8 means: Keys }
 // The keys by their evdev codes.
@@ -110,6 +106,9 @@ export positional fn given_of(devices: PlayerDevices.State, typed: [u8], wide: i
 
 // ---- Finding parts
 
+// Returns a coordinate in CSS pixels in steps, at most 16,384 pixels from 0.
+positional fn steps_at(at: fixed64) -> i32 { return clamp(floor(clamp(at, -16384, 16384) * Placements.step)) }
+
 positional fn is_active(part: Parts.Part) -> bool {
   if part.is_disabled { return false }
   return match part.kind {
@@ -137,10 +136,7 @@ export fn part_at(
   x: fixed64,
   y: fixed64,
 ) -> u32? where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes where result < N {
-  let place: i32x2 = (
-    clamp(floor(clamp(x, -16384, 16384) * Placements.step)),
-    clamp(floor(clamp(y, -16384, 16384) * Placements.step))
-  )
+  let place: i32x2 = (steps_at(x), steps_at(y))
   // Parts outside an open dialog do not react.
   let first: u32 in 0..N = clamp(dialog_of(&ui) else 0)
   var i = min(ui.count, ui.parts[first].end, N)
@@ -190,7 +186,7 @@ positional fn lies_at(
     let up_at = at_all[up] else { return false }
     let said_all = screen.said
     let page_words = screen.page.words
-    let word_cap = u32(min(length(said_all), length(page_words), Placements.most_words))
+    let word_cap = Screens.word_room(&screen)
     let inside = Screens.inside(it)
     let top = sat(sat(up_at.y - Drawings.scroll_around(&ui, &screen, &touched, up)) + inside.y)
     for w in it.words..min(it.past_words, word_cap) bound Placements.most_words {
@@ -245,7 +241,7 @@ export fn take(
   touched: &Drawings.Touched,
   given: Given,
   faces: Screens.Faces,
-  value: &Value,
+  value: &Parts.Written(65536),
   done: &Done(E),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   done.event = none
@@ -298,7 +294,7 @@ export fn take(
         let size_x = (screen.page.items[p] else Placements.Item()).size.x
         let pos_x = (screen.at[p] else i32x2(0)).x
         let way = i64(size_x) - 2 * half
-        let to = i64(floor(clamp(given.x, -16384, 16384) * Placements.step)) - pos_x - half
+        let to = i64(steps_at(given.x)) - pos_x - half
         set_range(&ui, p, if way <= 0 then 0 else to * 65536 / way, &done, &value)
       }
     }
@@ -460,7 +456,7 @@ positional fn hear_keys(
   while true bound Parts.deepest + 1 {
     for one in heard {
       if keys & one.flag == .none { continue }
-      if let event = Parts.key_event_of(ui = &ui, way = [at], key = one.means) {
+      if let event = Parts.told_event_of(ui = &ui, way = [at], what = .key, chord = Parts.Chord(key = one.means)) {
         done.event = event
         done.is_changed = true
         return true
@@ -486,7 +482,7 @@ positional fn pick(
   i: u32 in 0..N,
   nth: u32,
   done: &Done(E),
-  value: &Value,
+  value: &Parts.Written(65536),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let many = sat(ui.parts[i].end - i - 1)
   if nth >= many { return }
@@ -513,7 +509,7 @@ positional fn step_pick(
   i: u32 in 0..N,
   keys: Keys,
   done: &Done(E),
-  value: &Value,
+  value: &Parts.Written(65536),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let many = sat(ui.parts[i].end - i - 1)
   if many == 0 { return }
@@ -540,12 +536,12 @@ positional fn choose(
   box: Drawings.Popup,
   given: Given,
   done: &Done(E),
-  value: &Value,
+  value: &Parts.Written(65536),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let i: u32 in 0..N = clamp(box.part)
   let many = max(sat(ui.parts[i].end - i - 1), 1)
-  let x = i64(floor(clamp(given.x, -16384, 16384) * Placements.step))
-  let y = i64(floor(clamp(given.y, -16384, 16384) * Placements.step))
+  let x = i64(steps_at(given.x))
+  let y = i64(steps_at(given.y))
   var under: u32? = none
   if given.is_there { under = Drawings.option_at(box, x, y) }
   if let u = under { if u != touched.picked { touched.picked = u done.is_changed = true } }
@@ -572,7 +568,7 @@ positional fn set_range(
   i: u32 in 0..N,
   share: i64,
   done: &Done(E),
-  value: &Value,
+  value: &Parts.Written(65536),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let part = ui.parts[i]
   let far = i64(part.most) - part.least
@@ -593,7 +589,7 @@ positional fn step_range(
   i: u32 in 0..N,
   keys: Keys,
   done: &Done(E),
-  value: &Value,
+  value: &Parts.Written(65536),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let part = ui.parts[i]
   let far = i64(part.most) - part.least
@@ -632,13 +628,9 @@ positional fn caret_at(
   let pos = screen.at[i] else { return 0 }
   let worn = screen.worn[i] else { return 0 }
   let inside = Screens.inside(it)
-  let x = i64(floor(clamp(given.x, -16384, 16384) * Placements.step)) - pos.x - inside.x
+  let x = i64(steps_at(given.x)) - pos.x - inside.x
   let own = if part.kind == .area then Drawings.scrolled_by(&ui, &screen, &touched, i) else 0
-  let y = i64(floor(clamp(given.y, -16384, 16384) * Placements.step))
-      - pos.y
-      - inside.y
-      + Drawings.scroll_around(&ui, &screen, &touched, i)
-      + own
+  let y = i64(steps_at(given.y)) - pos.y - inside.y + Drawings.scroll_around(&ui, &screen, &touched, i) + own
   let line = if part.kind == .area then clamp(y / max(worn.line, 1), 0, 65535) else 0
   return Screens.byte_at(&ui, &screen, i, i32(clamp(x, 0, 1 << 30)), u32(line), faces)
 }
@@ -671,16 +663,13 @@ positional fn roll(
   given: Given,
   by: i32,
 ) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
-  let place: i32x2 = (
-    clamp(floor(clamp(given.x, -16384, 16384) * Placements.step)),
-    clamp(floor(clamp(given.y, -16384, 16384) * Placements.step))
-  )
+  let place: i32x2 = (steps_at(given.x), steps_at(given.y))
   if given.is_there {
     var i = min(ui.count, N)
     while i > 1 bound Parts.most_nodes {
       i -= 1
       let flow = (screen.worn[i] else Screens.Worn()).style.overflow
-      if (flow != .scrolled and ui.parts[i].kind != .area) or is_gone(&ui, &screen, i) { continue }
+      if (not Styles.scrolls(flow) and ui.parts[i].kind != .area) or is_gone(&ui, &screen, i) { continue }
       if lies_at(&ui, &screen, &touched, i, place) and slide(&ui, &screen, &touched, i, by) { return true }
     }
   }
@@ -730,7 +719,7 @@ positional fn show(
   var at: u32 in 0..N = i
   while at != 0 and ui.parts[at].kind != .dialog bound Parts.deepest {
     at = (worn[at] else Screens.Worn()).parent % N
-    if at != 0 and (worn[at] else Screens.Worn()).style.overflow != .scrolled { continue }
+    if at != 0 and not Styles.scrolls((worn[at] else Screens.Worn()).style.overflow) { continue }
     // The position of the part relative to the scrolling ancestor, and the visible height of that ancestor.
     let own = if at == 0 then 0
         else i64((at_all[at] else i32x2(0)).y) - Drawings.scroll_around(&ui, &screen, &touched, at)
@@ -774,7 +763,7 @@ positional fn act(
   i: u32 in 0..N,
   by_enter: bool,
   done: &Done(E),
-  value: &Value,
+  value: &Parts.Written(65536),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let part = ui.parts[i]
   if part.is_disabled { return }
@@ -825,21 +814,18 @@ positional fn form_of(
   return none
 }
 
-positional fn say(v: &Value, text: [u8]) {
-  for i in 0..min(length(text), 65536 - v.count) { if v.count < 65536 { v.bytes[v.count] = text[i] v.count += 1 } }
+// Puts [text] behind what [v] holds, as much of it as fits in whole letters.
+positional fn say(v: &Parts.Written(65536), text: [u8]) {
+  let kept = Utf8.front(text, 65536 - v.count)
+  Views.copy(to = v.bytes[v.count..], from = kept) else { return }
+  v.count = clamp(v.count + length(kept))
 }
 
 // Returns the position of the next code point in [text], or of the previous one.
 positional fn step_from(text: [u8], from: u32, back: bool) -> u32 {
   let end = u32(min(length(text), 65535))
-  var at = min(from, end)
-  if back {
-    while at > 0 bound Utf8.longest {
-      at -= 1
-      if at < length(text) and not Utf8.is_tail(text[at]) { break }
-    }
-    return at
-  }
+  let at = min(from, end)
+  if back { return if at == 0 then 0 else u32(Utf8.start_at(text, at - 1)) }
   if at >= end { return end }
   return min(at + max(Utf8.decode(bytes = text, at = at).length, 1), end)
 }
@@ -852,7 +838,7 @@ positional fn edit(
   given: Given,
   faces: Screens.Faces,
   done: &Done(E),
-  value: &Value,
+  value: &Parts.Written(65536),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let is_area = ui.parts[i].kind == .area
   let text = ui.text_of(ui.parts[i].text)
@@ -890,9 +876,8 @@ positional fn edit(
   }
   var low = min(caret, anchor)
   var high = max(caret, anchor)
-  if low != high and given.keys & (.copy | .cut) != .none and ui.parts[i].entry != .password {
-    done.copies = Parts.Span(from = sat(ui.parts[i].text.from + low), bytes = high - low)
-  }
+  // What is selected, which a backspace or a delete without a selection does not widen.
+  let (first, last) = (low, high)
   let cuts = given.keys & (.backspace | .delete) != .none or (given.keys & .cut != .none and low != high)
   if cuts and low == high {
     if given.keys & .backspace != .none {
@@ -904,21 +889,30 @@ positional fn edit(
   // Typed text can also contain line breaks and tabs, which the keys already cover.
   let breaks = is_area and given.keys & .enter != .none
   let indents = ui.parts[i].indents and not touched.leaves and given.keys & .tab != .none and not shift
-  var typed: u32 = if breaks then 1 else if indents then 2 else 0
+  var typed: u32 = (if breaks then 1 else 0) + (if indents then 2 else 0)
   for c in given.typed { if (c >= ' ' and c != 127) or (is_area and not breaks and c == '\n') { sat(typed += 1) } }
-  if (cuts and low != high) or typed > 0 {
+  var edits = (cuts and low != high) or typed > 0
+  // A caret and an anchor reach no farther than 65535, so an edit that would leave a longer text is refused whole.
+  let refused = edits and u64(low) + typed + (length(text) - high) > 65535
+  if refused { edits = false }
+  if first != last and given.keys & (.copy | .cut) != .none and ui.parts[i].entry != .password {
+    if not refused or given.keys & .cut == .none {
+      done.copies = Parts.Span(from = sat(ui.parts[i].text.from + first), bytes = last - first)
+    }
+  }
+  if edits {
     say(&value, text[0..low] else "")
     if breaks { say(&value, "\n") }
     if indents { say(&value, "  ") }
     for c in given.typed {
       if (c >= ' ' and c != 127) or (is_area and not breaks and c == '\n') { say(&value, [c]) }
     }
-    say(&value, text[high..end] else "")
+    say(&value, text[high..] else "")
     caret = u32(min(u64(low) + typed, 65535))
     anchor = caret
     done.event = ui.event_of(i)
   }
-  if was != i64(caret) * 65536 + anchor or typed > 0 or cuts { done.is_changed = true }
+  if was != i64(caret) * 65536 + anchor or (not refused and (typed > 0 or cuts)) { done.is_changed = true }
   touched.caret = caret
   touched.anchor = anchor
 }
@@ -942,7 +936,7 @@ struct Table {
   room: Screens.Room(16, 64, 32)
   touched: Drawings.Touched
   done: Done(Event)
-  value: Value
+  value: Parts.Written(65536)
 }
 
 // A form with a field, a checkbox and a button, and a long list to scroll.
@@ -989,19 +983,19 @@ example {
   t.ui.parts[field % 16].kind == .field and t.touched.shows_focus
   // The whole text of the field is selected, so typed text replaces it.
   does(t = &t, screen = &screen, given = Given(typed = "xy"))
-  t.done.event == .typed and text_of(&t.value) == "xy" and t.touched.caret == 2
+  t.done.event == .typed and t.value.shown() == "xy" and t.touched.caret == 2
   set(t = &t, screen = &screen, text = "xy")
   does(t = &t, screen = &screen, given = Given(keys = .left))
   does(t = &t, screen = &screen, given = Given(typed = "é"))
-  text_of(&t.value) == "xéy" and t.touched.caret == 3
+  t.value.shown() == "xéy" and t.touched.caret == 3
   set(t = &t, screen = &screen, text = "xéy")
   does(t = &t, screen = &screen, given = Given(keys = .backspace))
-  text_of(&t.value) == "xy" and t.touched.caret == 1
+  t.value.shown() == "xy" and t.touched.caret == 1
   does(t = &t, screen = &screen, given = Given(keys = .enter))
   t.done.event == .sent
   does(t = &t, screen = &screen, given = Given(keys = .tab))
   does(t = &t, screen = &screen, given = Given(keys = .space))
-  t.done.event == .turned and text_of(&t.value) == "on"
+  t.done.event == .turned and t.value.shown() == "on"
   does(t = &t, screen = &screen, given = Given(keys = .tab))
   does(t = &t, screen = &screen, given = Given(keys = .enter))
   t.done.event == .pressed
@@ -1045,7 +1039,7 @@ struct Desk {
   room: Screens.Room(24, 128, 32)
   touched: Drawings.Touched
   done: Done(Does)
-  value: Value
+  value: Parts.Written(65536)
   color: Parts.Written(8)
   number: i32 in 0..=100 = 40
   text: Parts.Written(64)
@@ -1095,9 +1089,9 @@ fn at_desk(d: &Desk, screen: &Screens.Screen, given: Given) -> Does? {
   )
   let event = d.done.event else { return none }
   match event {
-    chose { d.color.set(text_of(&d.value)) }
-    moved { d.number = clamp(Texts.parse_i128(text = text_of(&d.value)) else 0) }
-    wrote { d.text.set(text_of(&d.value)) }
+    chose { d.color.set(d.value.shown()) }
+    moved { d.number = clamp(Texts.parse_i128(text = d.value.shown()) else 0) }
+    wrote { d.text.set(d.value.shown()) }
     asked { d.is_asked = true }
     answered, closed { d.is_asked = false }
     else { }
@@ -1248,4 +1242,100 @@ example {
     faces = Screens.single(DotFont.metrics, DotFont.font),
   )
   Drawings.reach_of(&ui, &screen, 1) == 130 * Placements.step
+}
+
+// A value with no more room for a letter ends in front of it.
+example {
+  let v = stack(Parts.Written(65536))
+  v.count = 65535
+  say(&v, "é")
+  v.count == 65535
+  say(&v, "a")
+  v.count == 65536
+}
+
+// A form with one field or area, which holds more than a caret reaches.
+struct Long {
+  ui: Parts.Ui(Class, Event, 4, 131072)
+  room: Screens.Room(4, 64, 32)
+  touched: Drawings.Touched
+  done: Done(Event)
+  value: Parts.Written(65536)
+  text: [u8; 65537]
+}
+
+// Gives the field or area the first [length] bytes of the text, and applies [given].
+fn edits(t: &Long, screen: &Screens.Screen, is_area: bool, length: u32 in 0..=65537, given: Given) {
+  t.ui.clear()
+  t.ui.page(.page, () {
+    let how = Parts.Field(value = t.text[0..length], label = "Text", indents = is_area)
+    if is_area { t.ui.area(.field, .typed, how) } else { t.ui.field(.field, .typed, how) }
+  })
+  let faces = Screens.single(DotFont.metrics, DotFont.font)
+  Screens.lay(
+    ui = &t.ui,
+    screen = &screen,
+    window = Screens.Window(wide = 600, high = 100),
+    style = (class) { style(class = class) },
+    turned = t.touched.turned,
+    faces = faces,
+  )
+  take(
+    ui = &t.ui,
+    screen = &screen,
+    touched = &t.touched,
+    given = given,
+    faces = faces,
+    value = &t.value,
+    done = &t.done,
+  )
+}
+
+// An edit whose result is longer than a caret reaches is refused whole.
+example {
+  let t = stack(Long)
+  let screen = stack(Screens.over(&t.room))
+  for i in 0..65537 { t.text[i] = 'a' }
+  edits(t = &t, screen = &screen, is_area = false, length = 65534, given = Given(keys = .tab))
+  edits(t = &t, screen = &screen, is_area = false, length = 65534, given = Given(keys = .end))
+  // Two bytes of a letter with room for one.
+  edits(t = &t, screen = &screen, is_area = false, length = 65534, given = Given(typed = "é"))
+  t.done.event == none and not t.done.is_changed and t.touched.caret == 65534 and t.touched.anchor == 65534
+  // One byte fits.
+  edits(t = &t, screen = &screen, is_area = false, length = 65534, given = Given(typed = "x"))
+  t.done.event == .typed and length(t.value.shown()) == 65535 and t.touched.caret == 65535
+}
+
+// A letter at the front of a full field would push out its end.
+example {
+  let t = stack(Long)
+  let screen = stack(Screens.over(&t.room))
+  for i in 0..65537 { t.text[i] = 'a' }
+  edits(t = &t, screen = &screen, is_area = false, length = 65535, given = Given(keys = .tab))
+  edits(t = &t, screen = &screen, is_area = false, length = 65535, given = Given(keys = .home))
+  edits(t = &t, screen = &screen, is_area = false, length = 65535, given = Given(typed = "x"))
+  t.done.event == none and t.touched.caret == 0 and t.touched.anchor == 0
+}
+
+// What lies behind the last place of the caret stays when an edit brings the text within reach.
+example {
+  let t = stack(Long)
+  let screen = stack(Screens.over(&t.room))
+  for i in 0..65537 { t.text[i] = 'a' }
+  t.text[65535] = 'z'
+  edits(t = &t, screen = &screen, is_area = false, length = 65536, given = Given(keys = .tab))
+  edits(t = &t, screen = &screen, is_area = false, length = 65536, given = Given(keys = .end))
+  edits(t = &t, screen = &screen, is_area = false, length = 65536, given = Given(keys = .backspace))
+  t.done.event == .typed and length(t.value.shown()) == 65535 and (t.value.shown()[65534] else 0) == 'z'
+}
+
+// A line break and an indent in one call both count for the caret.
+example {
+  let t = stack(Long)
+  let screen = stack(Screens.over(&t.room))
+  t.text[0] = 'a'
+  edits(t = &t, screen = &screen, is_area = true, length = 1, given = Given(keys = .tab))
+  edits(t = &t, screen = &screen, is_area = true, length = 1, given = Given(keys = .end))
+  edits(t = &t, screen = &screen, is_area = true, length = 1, given = Given(keys = .enter | .tab))
+  t.value.shown() == "a\n  " and t.touched.caret == 4
 }

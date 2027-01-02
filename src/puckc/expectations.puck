@@ -1,6 +1,6 @@
 /// What a case says of itself (`cases/README.md`) and how what a check said is held against it. Of the compiler it
 /// knows only the lexer, which says what a comment is.
-raw module Expectations
+module Expectations
 import Arenas
 import Memory
 import Paths
@@ -15,7 +15,7 @@ export const says: [u8] = "// says "
 /// The command that says the message of a case.
 export enum By: u8 { check = 0 compose = 1 measure = 2 }
 
-export const commands: [[u8]; By] = [check = "check", compose = "compose", measure = "measure"]
+const commands: [[u8]; By] = [check = "check", compose = "compose", measure = "measure"]
 
 /// The word for it.
 export positional fn word_of(by: By) -> [u8] { return commands[by] }
@@ -37,7 +37,7 @@ positional fn code_length(text: [u8]) -> u32 in 0..=5 {
   var letters: u32 = 0
   while letters < 3 bound 3 {
     let c = text[letters] else ' '
-    if c < 'A' or c > 'Z' { break }
+    if not Texts.is_capital(c = c) { break }
     letters += 1
   }
   let end: u32 in 4..=5 = if letters == 3 then 5 else 4
@@ -233,6 +233,8 @@ export positional fn read(m: &Shell.Shell, text: [u8], marked: [u8], source: u32
       let c = spoken[n] else ','
       if c == '"' { is_quoted = not is_quoted }
       if n < length(spoken) and (c != ',' or is_quoted) { continue }
+      // Behind a comma stands another code, or one more text of the same one.
+      if n < length(spoken) and not is_code(Texts.trimmed_start(spoken[n + 1..] else "")) { continue }
       let item = Texts.trimmed(spoken[from..n] else "")
       from = n + 1
       if is_code(item) { m.room.push(&to, expect(item, source, wrap(target + 1))) }
@@ -254,7 +256,7 @@ export positional fn told_at(m: &Shell.Shell, text: [u8], comments: [u8], code: 
   return first(for one in all.used() where one.code == code { one.line })
 }
 
-export positional fn put(m: &Shell.Shell, to: &Lists.List(u8), text: [u8]) { m.room.push_all(&to, text) }
+positional fn put(m: &Shell.Shell, to: &Lists.List(u8), text: [u8]) { m.room.push_all(&to, text) }
 
 // ---- What a case says of a command
 
@@ -494,7 +496,7 @@ export positional fn judged(m: &Shell.Shell, asked: Command, code: u32, said: [u
       if is_run { return true }
       let what: [u8] = if found == 0 then ", and no instruction holds it:\n" else ". These hold it:\n"
       put(&m, &to, m.room.joined([front, " ran no instruction that holds ", quoted, what, shown]))
-      if found != 0 and Texts.find(text = said, part = cut_off) != none {
+      if found != 0 and Texts.contains(text = said, part = cut_off) {
         put(&m, &to, m.room.joined([cut_off, ", so one may have run later\n"]))
       }
     }
@@ -540,10 +542,9 @@ example {
 }
 
 export positional fn put_place(m: &Shell.Shell, to: &Lists.List(u8), path: [u8], line: u64) {
-  let w = m.room.decimal(line)
   put(&m, &to, path)
   put(&m, &to, ":")
-  put(&m, &to, w)
+  m.room.push_number(&to, line)
   put(&m, &to, ": ")
 }
 
@@ -563,6 +564,37 @@ export struct Heard {
 
 /// A source that was checked, and whether it was asked for.
 export struct Spoken { path: [u8] = "" text: [u8] = "" named: bool = false }
+
+// Writes behind [to] which of the [texts] of a case, each in quotes, the message [said] lacks.
+positional fn hold_texts(m: &Shell.Shell, said: Heard, texts: [u8], to: &Lists.List(u8)) {
+  var rest = texts
+  while rest != "" bound greatest(u32) {
+    // What is no text in quotes would be held against nothing.
+    let own = Texts.without_start(text = rest, front = "\"") else ""
+    let end = first_position(for c in own where c == '"') else {
+      put_place(&m, &to, said.path, said.line)
+      for text in stack(["the case says `", rest, "` of ", said.code, ", which is no text in quotes\n"]) {
+        put(&m, &to, text)
+      }
+      break
+    }
+    let part = own[0..end]
+    rest = Texts.trimmed_start(own[u64(end) + 1..])
+    if let more = Texts.without_start(text = rest, front = ",") { rest = Texts.trimmed_start(more) }
+    let is_there = Texts.contains(text = said.problem, part = part)
+        or Texts.contains(text = said.note, part = part)
+        or Texts.contains(text = said.help, part = part)
+        or Texts.contains(text = said.places, part = part)
+    if is_there { continue }
+    put_place(&m, &to, said.path, said.line)
+    put(&m, &to, "diagnostic ")
+    put(&m, &to, said.code)
+    put(&m, &to, " lacks the expected text \"")
+    put(&m, &to, part)
+    put(&m, &to, "\":\n")
+    put(&m, &to, said.shown)
+  }
+}
 
 /// Writes behind [to] each difference between what the asked [sources] say and what was [heard].
 export positional fn compare(m: &Shell.Shell, sources: [Spoken], heard: [Heard], to: &Lists.List(u8)) {
@@ -595,25 +627,7 @@ export positional fn compare(m: &Shell.Shell, sources: [Spoken], heard: [Heard],
         put(&m, &to, "`:\n")
         put(&m, &to, said.shown)
       }
-      var rest = wanted.texts
-      while length(rest) > 1 bound 64 {
-        let own = rest[1..]
-        let end = first_position(for c in own where c == '"') else { break }
-        let part = own[0..end]
-        rest = Texts.trimmed(own[u64(end) + 1..])
-        let is_there = (Texts.find(text = said.problem, part = part) != none)
-            or (Texts.find(text = said.note, part = part) != none)
-            or (Texts.find(text = said.help, part = part) != none)
-            or (Texts.find(text = said.places, part = part) != none)
-        if is_there { continue }
-        put_place(&m, &to, said.path, said.line)
-        put(&m, &to, "diagnostic ")
-        put(&m, &to, said.code)
-        put(&m, &to, " lacks the expected text \"")
-        put(&m, &to, part)
-        put(&m, &to, "\":\n")
-        put(&m, &to, said.shown)
-      }
+      hold_texts(&m, said, wanted.texts, &to)
       break
     }
     if is_met { continue }
@@ -628,4 +642,31 @@ export positional fn compare(m: &Shell.Shell, sources: [Spoken], heard: [Heard],
     put(&m, &to, one.code)
     put(&m, &to, " on this line\n")
   }
+}
+
+// What is wrong with a message "a and b" of R001 where a case says `line` behind `// says `, and how many codes it says.
+struct Judged { said: [u8] = "" codes: u32 = 0 }
+
+positional fn judged_of(m: &Shell.Shell, line: [u8]) -> Judged {
+  let text = m.room.joined([says, line, "\n"])
+  let all = stack(Lists.List(Expected))
+  read(&m, text, text, 0, &all)
+  let to = stack(Lists.List(u8))
+  let first = all.get(0) else { return Judged() }
+  hold_texts(&m, Heard(path = "a.puck", line = 1, code = "R001", problem = "a and b"), first.texts, &to)
+  return Judged(said = to.used(), codes = all.count)
+}
+
+// Each text is held against the message, with or without a comma in front, and nothing else stands behind a code.
+example {
+  let m = stack(Shell.Shell)
+  m.arena.over(stack([u8; 1 << 15]))
+  m.room.open(&m.arena.source)
+  for line in stack([Shell.Path(text = "R001 \"a\" \"b\""), Shell.Path(text = "R001 fix \"a\", \"b\"")]) {
+    judged_of(&m, line.text) == Judged(codes = 1)
+  }
+  Texts.contains(text = judged_of(&m, "R001 \"a\", \"c\"").said, part = "lacks the expected text \"c\"")
+  Texts.contains(text = judged_of(&m, "R001 `a`").said, part = "is no text in quotes")
+  Texts.contains(text = judged_of(&m, "R001 \"a\", but b").said, part = "is no text in quotes")
+  judged_of(&m, "R001 \"a\", R002") == Judged(codes = 2)
 }

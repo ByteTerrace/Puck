@@ -2,30 +2,30 @@
 // the factors of a product each have their own.
 module Mixed
 fn mixed(p: fixed64x2, a: fixed64, w: unit64) -> fixed64x2 {
-  // says T001 `unit64`, but the value has type `fixed64`
+  // says T001 "must have type `unit64` but has type `fixed64`"
   return p * (w, a)
 }
 
 module Sum
 fn total(p: fixed64x2, u: unit64, w: unit64) -> fixed64x2 {
-  // says T001 `fixed64`, but the value has type `unit64`, T001
+  // says T001 "must have type `fixed64` but has type `unit64`", T001
   return p + (w, u)
 }
 
 module Inner
 fn inner(p: fixed64x2, a: fixed64, b: fixed64, u: unit64, w: unit64) -> fixed64x2 {
-  // says T001 `unit64`, but the value has type `fixed64`, T001
+  // says T001 "must have type `fixed64` but has type `unit64`", T001
   return p * ((w, u) + (b, a))
 }
 
 module Quotient
 fn quotient(p: fixed64x2, u: unit64 in 0.1..=1, w: unit64 in 0.1..=1) -> fixed64x2 {
-  // says T001 `fixed64`, but the value has type `unit64`, T001
+  // says T001 "must have type `fixed64` but has type `unit64`", T001
   return p / (w, u)
 }
 
 module Taken
 fn taken(p: fixed64x2, u: unit64, w: unit64) -> i64 {
-  // says T001 `fixed64`, but the value has type `unit64`, T001
+  // says T001 "must have type `fixed64` but has type `unit64`", T001
   return floor((p + (w, u)).y)
 }

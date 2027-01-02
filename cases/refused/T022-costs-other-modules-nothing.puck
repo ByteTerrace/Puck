@@ -1,7 +1,7 @@
 // A mistake in a helper of one module costs another one nothing: its constant still runs a function of that module. So
 // the number is known, which a table of another length shows, and the member that begins with it is not asked of who
 // makes the struct.
-module Bits
+module OddBits
 export positional fn one(of: u32) -> u32 { return of | 1 }
 fn six() -> u32 { return 6 }
 fn helper() {
@@ -9,8 +9,8 @@ fn helper() {
 }
 
 module Walks
-import Bits
-const never: u32 = Bits.one(4)
+import OddBits
+const never: u32 = OddBits.one(4)
 const short: [u32; never] = [1, 2]  // says T016
 struct Walk { ran_by: u32 = never }
 export fn begun() -> u32 {

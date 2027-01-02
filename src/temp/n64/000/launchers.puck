@@ -80,6 +80,7 @@ export struct Launcher without == {
   state: State = .rests
   did: Did = .none
   left: u8 = 0
+  full: u8 = 0                              // How many it had at first.
   on_release: bool                          // It fires when the button is let go, and otherwise with a second press.
   was_let_go: bool
   shown: u8 = 0                             // How much of the sight can be seen.
@@ -96,9 +97,12 @@ export struct Launcher without == {
   charge: Singles.Single
 }
 
+/// Has as many again as it had at first.
+export positional fn fill(l: &Launcher) { l.left = l.full }
 export positional fn begin(l: &Launcher, kind: Kind, count: u8, on_release: bool, is_folded: bool) {
   l.kind = kind
   l.left = count
+  l.full = count
   l.on_release = on_release
   rest(&l, is_folded)
 }

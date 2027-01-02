@@ -16,7 +16,7 @@
 /// line.
 ///
 /// Costs what `ask --code` costs in front of the choosing of instructions, and one more walk over each loop.
-raw module LoopCounting
+module LoopCounting
 import Arenas
 import Assembling
 import Checkouts
@@ -136,7 +136,7 @@ positional fn counted(
   let kept = stack(Lists.List([u8]))
   for one in h.steps.functions.used() {
     let name = Pir.text(of = &h.steps, symbol = one.name)
-    if Texts.find(text = name, part = "'test") == none { m.room.push(&kept, m.room.copy(name)) }
+    if not Texts.contains(text = name, part = "'test") { m.room.push(&kept, m.room.copy(name)) }
   }
   if not Making.polish(&h, kept.used(), order.crew) {
     Shell.say(h.program.messages.used())
@@ -149,7 +149,7 @@ positional fn counted(
   var is_whole = true
   for f in h.steps.functions.used() {
     let name = Pir.text(of = &h.steps, symbol = f.name)
-    if Texts.find(text = name, part = "'test") != none { continue }
+    if Texts.contains(text = name, part = "'test") { continue }
     let body = stack(Pir.Body)
     if not Pir.show(of = &h.steps, function = f, to = &body) {
       is_whole = false
@@ -164,7 +164,7 @@ positional fn counted(
     if places {
       let added = sat(found.judged.count - before)
       put_marks(&m, &bench, &body, added, &found.marks)
-      for _ in 0..added { m.room.push(&found.made, name) }
+      m.room.push_repeated(&found.made, name, added)
     }
   }
   Wider.close(&bench)
@@ -194,9 +194,7 @@ positional fn put_marks(m: &Shell.Shell, bench: &Wider.Bench, body: &Pir.Body, a
 // pass can make two loops of one, so [kept] can have a mark more often than [all] has it.
 positional fn put_gone(room: &Supplies.Supply, all: [u32], kept: [u32], count: u32, to: &Lists.List(u32)) {
   if count == 0 { return }
-  let left = stack(Lists.List(u32))
-  for one in all { room.push(&left, one) }
-  let rest = &left.used()
+  let rest: &[u32] = room.copy(all)
   for one in kept {
     if let k = first_position(for had in rest where had == one) { rest[k] = taken }
   }
@@ -206,7 +204,7 @@ positional fn put_gone(room: &Supplies.Supply, all: [u32], kept: [u32], count: u
     room.push(&to, one)
     wrap(put += 1)
   }
-  for _ in put..count { room.push(&to, no_mark) }
+  room.push_repeated(&to, no_mark, sat(count - put))
 }
 
 example {
@@ -222,19 +220,16 @@ example {
 }
 
 positional fn told(m: &Shell.Shell, found: [Lanewise.Judged]) {
-  var goes: u64 = 0
-  for one in found { if one.stays == .none { wrap(goes += 1) } }
+  let goes = count(for one in found where one.stays == .none)
   Shell.say(m.room.joined([m.room.decimal(goes), " of ", m.room.decimal(length(found)), " loops run in lanes\n"]))
   for why in reasons {
-    var count: u64 = 0
-    for one in found { if one.stays == why { wrap(count += 1) } }
-    if count == 0 { continue }
-    Shell.say(m.room.joined(["  ", m.room.decimal(count), " stay: ", words_of(why), "\n"]))
+    let stay = count(for one in found where one.stays == why)
+    if stay == 0 { continue }
+    Shell.say(m.room.joined(["  ", m.room.decimal(stay), " stay: ", words_of(why), "\n"]))
     if why != .step { continue }
     // Which steps have none, each with its count.
     for row in Steps.all {
-      var of: u64 = 0
-      for one in found { if one.stays == .step and one.op == row.op { wrap(of += 1) } }
+      let of = count(for one in found where one.stays == .step and one.op == row.op)
       if of != 0 { Shell.say(m.room.joined(["    ", m.room.decimal(of), " at `", row.text, "`\n"])) }
     }
   }
@@ -295,11 +290,8 @@ positional fn put_place(m: &Shell.Shell, p: &Sourcing.Program, made: [u8], mark:
 // The made name [made] without the numbers that other code gives other ones: those of the copies of a function behind a
 // `'`, and behind a `.` those of what runs the blocks of tests, whose names begin with `'`.
 positional fn steady_name(made: [u8]) -> [u8] {
-  let name = stack(Texts.Cursor(rest = made))
-  let front = name.read_part('\'')
-  if front != "" { return front }
-  let whole = stack(Texts.Cursor(rest = made))
-  return whole.read_part('.')
+  let front = Texts.nth_part(made, '\'', 0)
+  return if front != "" then front else Texts.nth_part(made, '.', 0)
 }
 
 example {

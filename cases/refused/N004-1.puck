@@ -1,5 +1,5 @@
 // edits mend it
-raw module Main
+module Main
 // says N004 suggestion
 import Mth
 module Math

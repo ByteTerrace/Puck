@@ -79,7 +79,7 @@ positional fn mark(types: &Types.Table, b: &Core.Body, to: &[bool], v: u32, is_r
 /// What keeps the caller of the call that the step [at] of [b] makes. [due] is the result type that the called function
 /// declares and [given] that of the function of [b], 0 where there is none. [frame] is what [framed] said of [b].
 export positional fn keeps(types: &Types.Table, b: &Core.Body, at: u32, due: u32, given: u32, frame: [bool]) -> Keeps {
-  var region = region_of(&b, at)
+  var region = b.region_of(at)
   while region != 0 bound greatest(u32) {
     let one = b.regions[region] else { break }
     let owner = b.step(one.owner)
@@ -100,16 +100,6 @@ export positional fn keeps(types: &Types.Table, b: &Core.Body, at: u32, due: u32
 // What [onward] finds: what keeps the caller, and the type to which the result was rounded on its way, 0 for none.
 struct Walked { keeps: Keeps = .used rounded: u32 = 0 }
 
-// The innermost region that has the step [at]. A region that stands in another one has a higher number.
-positional fn region_of(b: &Core.Body, at: u32) -> u32 {
-  var found: u32 = 0
-  for k in 0..length(b.regions) {
-    let one = b.regions[k] else { break }
-    if at >= one.first and at < one.end { found = sat(u32(k)) }
-  }
-  return found
-}
-
 // Follows the way behind the call at [at], whose result is the value [result], or [nowhere] for a call without one:
 // only proofs, steps that do nothing but give a value, and ways out that hand the result on may stand on it.
 //
@@ -122,7 +112,7 @@ positional fn onward(b: &Core.Body, at: u32, result: u32) -> Walked {
   var own = nowhere
   var unit = nowhere
   var rounded: u32 = 0
-  var region = region_of(&b, at)
+  var region = b.region_of(at)
   var next = Core.behind(&b, at)
   while region < length(b.regions) bound greatest(u32) {
     let around = b.regions[region] else { return Walked() }
@@ -148,7 +138,7 @@ positional fn onward(b: &Core.Body, at: u32, result: u32) -> Walked {
         let target = b.step(step.to)
         if nth < target.count { held = sat(target.value + nth) }
       }
-      region = region_of(&b, step.to)
+      region = b.region_of(step.to)
       next = Core.behind(&b, step.to)
       continue
     }

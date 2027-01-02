@@ -1,0 +1,153 @@
+/// Says where a number in machine code comes from: the expression that the instruction was made of, and each constant
+/// that the expression names, back to what somebody typed.
+///
+///     and eax, 4095    ; at & in_page: in_page = page - 1, page = 4096
+///     shr eax, 12      ; at / page: page = 4096
+///
+/// Nothing here knows a number. A step says which node of the source it is of ([Edited.place_of]), and the passes hand
+/// that on to what they put in its place, so a shift that was a division is still of the division. From the node on
+/// this only walks: the names in it that a `const` of a module declares, then the names in what that is made of, and so
+/// on. A token is said as it was typed.
+///
+/// A name in a function that a constant of its module has is that constant: nothing in a function may take the name of
+/// one (`N002`).
+module Whence
+import Edited
+import Grammar
+import Lists
+import Sourcing
+import Supplies
+import Words
+
+const nowhere: u32 = Grammar.nowhere
+
+// How far a constant is followed into the constants that it is made of.
+const most_deep: u32 = 8
+
+// The longest text of an expression, or of what a constant is made of, that is said whole.
+const longest: u64 = 72
+
+// The constants that one note names at most.
+const most_named: u32 = 12
+
+// A constant that was named already: the unit that declares it and its node there.
+struct Named { unit: u32 node: u32 }
+
+// What a note is written with.
+struct Note {
+  named: Lists.List(Named)
+  text: Lists.List(u8)
+}
+
+/// Returns what there is to say of a step with the mark [mark] in the program [p], in memory of [room], or nothing
+/// where the mark says no place or its expression names no constant.
+export positional fn note(room: &Supplies.Supply, p: &Sourcing.Program, mark: u32) -> [u8] {
+  let place = Edited.place_of(mark)
+  if place.y == 0 { return "" }
+  let unit = p.units.get(place.x) else { return "" }
+  if not is_read(unit) { return "" }
+  let tree = &Sourcing.tree_of(unit)[0]
+  let one = tree.node(place.y)
+  let n = stack(Note(named = Lists.List(memory = []), text = Lists.List(memory = [])))
+  follow(&room, &n, &p, place.x, one.first, one.end, 0)
+  if n.text.count == 0 { return "" }
+  let whole = said(&tree, one.first, one.end)
+  return room.joined([whole, if whole == "" then "" else ": ", n.text.used()])
+}
+
+// Whether the source of [unit] is there to walk. A unit that an earlier command found right is named and not read, and
+// has no tree: of its constants nothing is said.
+positional fn is_read(unit: Sourcing.Unit) -> bool { return unit.file != 0 or unit.parsed != 0 }
+
+// The text of the tokens [first] up to before [end], or nothing if it has more than one line or is long.
+positional fn said(tree: &Grammar.Tree, first: u32, end: u32) -> [u8] {
+  if end <= first { return "" }
+  let from = tree.tokens.token(first).start
+  let to = tree.tokens.token(end - 1).end
+  let text = tree.tokens.source[from..to] else ""
+  if length(text) > longest or any(for c in text { c == '\n' }) { return "" }
+  return text
+}
+
+// The module that [tree] declares, by the name behind its word `module` or `interface`.
+positional fn module_of(tree: &Grammar.Tree) -> [u8] {
+  for k in 0..length(tree.tokens.kinds) {
+    if tree.tokens.token(k).kind != .Name { continue }
+    let word = tree.tokens.text(k)
+    if word == "module" or word == "interface" { return tree.tokens.text(k + 1) }
+  }
+  return ""
+}
+
+// The unit of [p] whose module is called [name], or [nowhere].
+positional fn unit_called(p: &Sourcing.Program, name: [u8]) -> u32 {
+  for i in 0..p.units.count {
+    let unit = p.units.get(i) else { break }
+    if is_read(unit) and module_of(&Sourcing.tree_of(unit)[0]) == name { return i }
+  }
+  return nowhere
+}
+
+// The node of the constant [name] that the module of [tree] declares, or [nowhere].
+positional fn constant_of(tree: &Grammar.Tree, name: [u8]) -> u32 {
+  for id in 0..length(tree.nodes) {
+    let at = u32(id) else { break }
+    if tree.kind(at) == .Constant and tree.declared(at) == name { return at }
+  }
+  return nowhere
+}
+
+// Writes the constants that the tokens [first] up to before [end] of the unit [unit] name, each once, and behind each
+// those that it is made of.
+positional fn follow(
+  room: &Supplies.Supply,
+  n: &Note,
+  p: &Sourcing.Program,
+  unit: u32,
+  first: u32,
+  end: u32,
+  deep: u32,
+) depth most_deep bound greatest(u32) {
+  if deep >= most_deep { return }
+  let here = p.units.get(unit) else { return }
+  if not is_read(here) { return }
+  let tree = &Sourcing.tree_of(here)[0]
+  for k in first..end {
+    if n.named.count >= most_named { return }
+    if tree.tokens.token(k).kind != .Name { continue }
+    let name = tree.tokens.text(k)
+    let is_member = k > 0 and tree.tokens.token(k - 1).kind == .Dot
+    // The name in front of a dot is a module or a value, and what stands behind the dot is looked at when it comes.
+    if k + 1 < end and tree.tokens.token(k + 1).kind == .Dot { continue }
+    var home = unit
+    var front: [u8] = ""
+    if is_member {
+      if k < 2 or tree.tokens.token(k - 2).kind != .Name { continue }
+      front = tree.tokens.text(k - 2)
+      home = unit_called(&p, front)
+      if home == nowhere { continue }
+    }
+    let there = p.units.get(home) else { continue }
+    if not is_read(there) { continue }
+    let other = &Sourcing.tree_of(there)[0]
+    let at = constant_of(&other, name)
+    if at == nowhere { continue }
+    if any(for one in n.named.used() { one.unit == home and one.node == at }) { continue }
+    room.push(&n.named, Named(unit = home, node = at))
+    // What it is made of stands behind its `=`.
+    let one = other.node(at)
+    let from = first(for t in one.first..one.end where other.tokens.token(t).kind == .Assign { t + 1 }) else one.end
+    if n.text.count != 0 { room.push_all(&n.text, ", ") }
+    if is_member {
+      room.push_all(&n.text, front)
+      room.push(&n.text, '.')
+    }
+    room.push_all(&n.text, name)
+    let made = said(&other, from, one.end)
+    if made != "" {
+      room.push_all(&n.text, " = ")
+      room.push_all(&n.text, made)
+    }
+    follow(&room, &n, &p, home, from, one.end, deep + 1)
+  }
+}

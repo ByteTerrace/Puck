@@ -62,7 +62,7 @@ positional fn words(room: &Supplies.Supply, text: [u8], summary: bool, to: &List
     let word = text[start..at]
     if Texts.is_same_word(a = word, b = "has") or Texts.is_same_word(a = word, b = "can") { continue }
     if length(word) < 3 or (summary and any(for skip in common { Texts.is_same_word(a = skip, b = word) })) { continue }
-    if not any(for had in to.used() { had == key }) { room.push(&to, key) }
+    room.push_new(&to, key)
   }
 }
 

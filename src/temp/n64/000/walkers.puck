@@ -128,19 +128,13 @@ export struct Herd {
 }
 
 const shot_sizes_at: [u32; 2] = [0x800FC288, 0x800FCD68]
-const distances_at: [u32; 2] = [0x800FC270, 0x800FCD50]
 const models: [[u8]; 2] = ["atst", "atpt_imp"]
 /// Reads from the cartridge what is the same for all of them.
-export positional fn read(rom: [u8], w: &Rosters.Works, l: &Rosters.Library, h: &Herd) {
+export positional fn read(rom: [u8], w: &Rosters.Works, h: &Herd) {
   Gaits.read(rom, &w, &h.films)
   h.quiet_until = zero
   for i in 0..2u32 {
     h.shot_sizes[i] = Cartridges.point_at(rom, Cartridges.table_at(shot_sizes_at[i]))
-    let n = Rosters.find(l, models[i])
-    if n >= Rosters.models_most { continue }
-    for k in 0..2u32 {
-      l.models[n].far[k] = Cartridges.single_at(rom, wrap(Cartridges.table_at(distances_at[i]) + k * 4))
-    }
   }
 }
 
@@ -176,6 +170,7 @@ export positional fn begin(
   let d = s.difficulty * 4
   let is_whole = make == .light or Commons.whole_of(s, slot, Commons.health_at + d) > 0
   let size = stack(Commons.set_down(&s, slot, if is_whole then models[u8(make) % 2] else "atstdest", true))
+  Stages.see_as(&s, slot, if make == .light then .light_walker else .walker)
   let name = stack([u8; 64])
   var long = Commons.copy_text(s, slot, path_at, &name)
   if born.maker != 0 {
@@ -495,12 +490,15 @@ positional fn burst(s: &Stages.Stage, t: Walker, slot: u32 in 0..most, leaves_wr
   Blasts.explode(&s, middle, t.size.reach.times(if is_light then n3 else n4))
   Blasts.light_up(&s, on.at, 0)
   Commons.hear(&s, slot, loud, n0_7, 0x20, 0x7D, 0x50)
-  Blasts.ring(&s, .fire, true, middle, none, large.times(n0_75), large.times(n1_2), one, n0_6)
+  let has_rings = not (s.is_small and Blasts.spares_rings(s.level))
+  if has_rings { Blasts.ring(&s, .fire, true, middle, none, large.times(n0_75), large.times(n1_2), one, n0_6) }
   if is_light {
-    Blasts.ring_in(&s, Blasts.brown, .flash, true, middle, none, large.times(n0_6), large, one, n0_6)
+    if has_rings { Blasts.ring_in(&s, Blasts.brown, .flash, true, middle, none, large.times(n0_6), large, one, n0_6) }
     let _ = Blasts.cloud(&s, on.at, nothing, n1_6, large.times(n1_6), n1_4, one)
   } else {
-    Blasts.ring_in(&s, Blasts.brown, .second, true, middle, none, large.times(n0_75), large.times(n0_9), one, n0_4)
+    if has_rings {
+      Blasts.ring_in(&s, Blasts.brown, .second, true, middle, none, large.times(n0_75), large.times(n0_9), one, n0_4)
+    }
     let _ = Blasts.cloud(&s, middle, nothing, n1_6, large.times(half), n1_5, one)
   }
   let count = Stages.throw(&s) % 3 + (if is_light then 4 else 5)

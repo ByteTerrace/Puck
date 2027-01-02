@@ -1,0 +1,198 @@
+/// What the mission of a level can ask and do. The original has this in `mission_script.c`.
+module Scripts
+import Battles
+import Frames
+import FlightPaths
+import Levels
+import Cartridges
+import Minds
+import Buildings
+import Moves
+import Pilots
+import Singles
+import Sprays
+import Stages
+import Stories
+import Trains
+import Zones
+
+const zero = Singles.zero
+const most = Battles.most
+const usual_loud: u8 = 0x73
+const usual_way: u16 = 0x43
+const nothing_known: i32 = 0x7FFFFFFF
+const very_far: Singles.Single = Singles.of("10000000")
+const hundred: Singles.Single = Singles.of("100")
+const four: Singles.Single = Singles.of("4")
+
+// ---- What it knows
+
+export positional fn mark_of(b: Battles.Battle, n: u32) -> i32 {
+  return if n == 0 then 1 else i32(Zones.mark_of(b.stage.mission, n))
+}
+export positional fn counter(b: Battles.Battle, n: u32) -> i32 {
+  return if n == 0 then 0 else Zones.counter_of(b.stage.mission, n)
+}
+export positional fn timer(b: Battles.Battle, n: u32 in 0..8) -> Singles.Single { return b.story.timers[n] }
+export positional fn difficulty_of(b: Battles.Battle) -> i32 { return i32(b.stage.difficulty) }
+export positional fn is_again(b: Battles.Battle) -> i32 { return if b.story.is_again then 1 else 0 }
+/// Any number below [n].
+export positional fn chance(b: &Battles.Battle, n: i32 in 1..1000) -> i32 { return i32(Sprays.next(&b.stage.dice)) % n }
+
+export positional fn mark(b: &Battles.Battle, n: u32, to: u8) { Zones.set(&b.stage.mission, n, to) }
+/// Sets all marks of a list, which has a number in each byte.
+export positional fn mark_all(b: &Battles.Battle, list: [u8], to: u8) { for n in list { mark(&b, u32(n), to) } }
+export positional fn set_counter(b: &Battles.Battle, n: u32, to: i32) {
+  if let c = &b.stage.mission.counters[wrap(n - 1)] { c = to }
+}
+export positional fn count(b: &Battles.Battle, n: u32, by: i32) { Zones.count(&b.stage.mission, n, by) }
+export positional fn set_timer(b: &Battles.Battle, n: u32 in 0..8, to: Singles.Single) { b.story.timers[n] = to }
+/// Lets turrets and dishes of a kind shoot, or has them stop.
+export positional fn set_sign(b: &Battles.Battle, n: u32 in 0..8, to: u32) { b.stage.acts[n] = to == 1 }
+/// How far the lasers of those who go after the player can turn.
+export positional fn set_reach(b: &Battles.Battle, to: Singles.Single) { b.stage.tie_turn = to }
+
+// ---- How the player does
+
+/// Hides one of the goals from the player, or shows it.
+export positional fn set_goal(b: &Battles.Battle, is_open: u32, n: u32 in 1..9) {
+  let bit = 1u8 << (n - 1)
+  b.story.goals_open = if is_open != 0 then b.story.goals_open | bit else b.story.goals_open & ~bit
+}
+/// One of the goals is met.
+export positional fn reward(b: &Battles.Battle, n: u32 in 1..9) {
+  b.story.goals_done = b.story.goals_done | (1u8 << (n - 1))
+}
+export positional fn set_saved(b: &Battles.Battle, n: i32) { b.story.saved = clamp(n, 0, 255) }
+export positional fn fail(b: &Battles.Battle) {
+  if b.mode != .plays { return }
+  b.asks = b.asks | .loses
+  hush(&b)
+}
+export positional fn win(b: &Battles.Battle) {
+  if b.mode != .plays { return }
+  b.asks = b.asks | .wins
+  hush(&b)
+}
+
+// ---- When something happens
+
+export positional fn when(b: &Battles.Battle, cue: u8, mark: u8, to: u8, counter: u8, least: i32) {
+  Stories.when(&b.story, cue, mark, to, counter, least)
+}
+export positional fn after(b: &Battles.Battle, cue: u8, time: Singles.Single) { Stories.after(&b.story, cue, time) }
+/// Shows what the camera with this name sees.
+export positional fn show(b: &Battles.Battle, name: [u8]) {
+  let found = Levels.find(b.stage.things[..], name) else { return }
+  b.shown = found.at
+  b.asks = b.asks | .shows
+}
+
+// ---- What is heard
+
+export positional fn say(b: &Battles.Battle, message: u16) { say_after(&b, message, zero) }
+export positional fn say_after(b: &Battles.Battle, message: u16, time: Singles.Single) {
+  Stages.say_after(&b.stage, message, usual_loud, usual_way, time)
+}
+/// Whoever talks fades out, and nobody says anything more.
+export positional fn hush(b: &Battles.Battle) { Stages.ask(&b.stage, .hushes, 0, 0) }
+/// Plays one of the songs of the place with this name when the next one would come,
+export positional fn queue_song(b: &Battles.Battle, place: [u8], n: i32) { ask_song(&b, .queues_song, place, n) }
+/// or at once.
+export positional fn force_song(b: &Battles.Battle, place: [u8], n: i32) { ask_song(&b, .forces_song, place, n) }
+positional fn ask_song(b: &Battles.Battle, does: Stages.Does, place: [u8], n: i32) {
+  let found = Levels.find(b.stage.things[..], place) else { return }
+  if n >= 0 and n < 4 { Stages.ask(&b.stage, does, u16(n), found.at) }
+}
+export positional fn play_short(b: &Battles.Battle, n: u16) { Stages.ask(&b.stage, .short_song, n, 0) }
+
+// ---- Those who are in the level, by their names
+
+positional fn record_of(b: Battles.Battle, name: [u8]) -> u32? {
+  let found = Levels.find(b.stage.things[..], name) else { return none }
+  return found.at
+}
+// Who answers for a record now, if anybody does.
+positional fn slot_at(b: Battles.Battle, record: u32) -> u32 in 0..most? {
+  return Stages.slot_of(b.stage, u16(Cartridges.half_at(b.stage.things[..], wrap(record + 6)) & 0xFFFF))
+}
+const health_at: u32 = 0x6C
+positional fn stored_health(b: Battles.Battle, record: u32) -> i32 {
+  return wrap(Cartridges.word_at(b.stage.things[..], wrap(record + health_at + b.stage.difficulty * 4)))
+}
+
+/// How far it is from the player.
+export positional fn distance_to(b: Battles.Battle, name: [u8]) -> Singles.Single {
+  let record = record_of(b, name) else { return very_far }
+  let slot = slot_at(b, record) else { return very_far }
+  let own = Stages.slot_of(b.stage, b.stage.player) else { return very_far }
+  return Frames.length_of(b.stage.pool.actors[slot].on.at.difference(b.stage.pool.actors[own].on.at))
+}
+export positional fn height_of_player(b: Battles.Battle) -> Singles.Single {
+  let own = Stages.slot_of(b.stage, b.stage.player) else { return zero }
+  return b.stage.pool.actors[own].on.at.y.times(four)
+}
+export positional fn health_of(b: Battles.Battle, name: [u8]) -> i32 {
+  let record = record_of(b, name) else { return nothing_known }
+  let slot = slot_at(b, record) else {
+    return if Cartridges.byte_at(b.stage.things[..], wrap(record + 2)) == 0 then stored_health(b, record)
+        else nothing_known
+  }
+  return Battles.told_health(b, slot) else nothing_known
+}
+/// What is left of it, in parts of 100.
+export positional fn health_left(b: Battles.Battle, name: [u8]) -> Singles.Single {
+  let record = record_of(b, name) else { return hundred }
+  let slot = slot_at(b, record) else { return hundred }
+  return if Battles.has_mind(b.stage.pool.actors[slot].kind) then Minds.part_of(b.stage, b.council, slot) else hundred
+}
+/// Takes so much from it, whether it has begun yet or not.
+export positional fn harm(b: &Battles.Battle, name: [u8], by: u32) {
+  let record = record_of(b, name) else { return }
+  if let slot = slot_at(b, record) {
+    Battles.strike(&b, b.stage.pool.actors[slot].id, Battles.blow_of(min(by, 0xFFFF)), stack(Pilots.Pad))
+    return
+  }
+  let things = &b.stage.things[..]
+  Cartridges.put_word(
+    &things,
+    wrap(record + health_at + b.stage.difficulty * 4),
+    wrap(u32(wrap(stored_health(b, record) - i32(min(by, 1000000))))),
+  )
+  if Cartridges.half_at(things, record) != scene_kind { return }
+  let m = &b.stage.mission
+  Zones.set(
+    &m,
+    Cartridges.word_at(things, wrap(record + 0x78)),
+    wrap(u8(Cartridges.word_at(things, wrap(record + 0x7C)))),
+  )
+  Zones.count(
+    &m,
+    Cartridges.word_at(things, wrap(record + 0x70)),
+    wrap(Cartridges.word_at(things, wrap(record + 0x74))),
+  )
+  Zones.count(
+    &m,
+    Cartridges.word_at(things, wrap(record + 0x80)),
+    wrap(Cartridges.word_at(things, wrap(record + 0x84))),
+  )
+}
+const scene_kind: u32 = 0x14
+/// Has a train go over to another speed in [time] seconds.
+export positional fn drive(b: &Battles.Battle, name: [u8], speed: Singles.Single, is_part: u32, time: Singles.Single) {
+  let record = record_of(b, name) else { return }
+  let slot = slot_at(b, record) else { return }
+  if b.stage.pool.actors[slot].kind == .train {
+    Trains.drive(&b.stage, &b.railway, &b.council, slot, speed, is_part != 0, time)
+  }
+}
+/// Has somebody who follows a path follow another one, as he goes.
+export positional fn send_along(b: &Battles.Battle, name: [u8], path: [u8]) {
+  let record = record_of(b, name) else { return }
+  let slot = slot_at(b, record) else { return }
+  if not Battles.has_mind(b.stage.pool.actors[slot].kind) { return }
+  let m = &b.council.moves[slot]
+  if m.how != .path { return }
+  let n = Levels.index_of(b.stage.things[..], .path, path) else { return }
+  Moves.attach(&b.stage, &b.council, slot, n, Moves.Start(speed = m.follower.speed, leaning = m.follower.leaning), true)
+}

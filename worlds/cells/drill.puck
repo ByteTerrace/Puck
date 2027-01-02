@@ -1,6 +1,8 @@
 /// Independent sorts. A range owns its scratch until it has checked the last key.
 module Drill
 import Sorts
+import Views
+import Integers
 
 export const limit: u32 = 16384
 export enum Fault {
@@ -57,7 +59,7 @@ positional fn key(seed: u32, shape: u32, i: u32) -> u64 {
   if shape == 2 { return greatest(u32) - i }
   if shape == 3 { return if i == 63 then 64 else if i == 64 then 63 else i }
   if shape == 4 and (i & 3) != 0 { return 0xFACE000000000000 | u64(a) }
-  return (u64(a) << 32) | u64(mix(a))
+  return Integers.u64_of(high = a, low = mix(a))
 }
 
 // Reuse the spare ids as a set. Never use an unchecked id as an index.
@@ -72,7 +74,7 @@ export fn inspect(
   shape: u32,
 ) where length(keys) == length(ids) and length(ids) <= length(seen) {
   let n = length(ids)
-  for i in 0..n { seen[i] = 0 }
+  Views.fill(to = &seen[0..n], value = 0)
   let order: Fault = if drill then .drill_order else .order
   let ties: Fault = if drill then .drill_ties else .ties
   let lost: Fault = if drill then .drill_permutation else .permutation

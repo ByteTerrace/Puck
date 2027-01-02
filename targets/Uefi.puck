@@ -1,0 +1,12 @@
+target Uefi {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_efi
+  entry return
+  bind Disk = UefiDisk
+  bind Startup = UefiStartup
+  bind Processes = UefiProcesses
+  bind Streams = UefiStreams
+  bind Threads = UefiThreads
+}

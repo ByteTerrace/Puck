@@ -1,0 +1,376 @@
+/// What the Skitter Leaf and the Wogpole do by themselves: they run from captains, and swim. From the states of
+/// `Sokkuri` and `Tadpole` of the original.
+module SkulkerHunts
+import Bearings
+import Casts
+import Falls
+import Foes
+import Gekkos
+import Points
+import Poses
+import Senses
+import Settings
+import Skulkers
+
+const backward: Gekkos.Single = Gekkos.of("-1000")
+const part10: Gekkos.Single = Gekkos.of("0.1")
+
+/// `onInit` of the leaf.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Foes.clear(&c, f, Casts.shows_health)
+  Skulkers.begin(&c, f, Skulkers.hides)
+}
+positional fn look(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> u16 in 0..Casts.bodies_most? {
+  return Senses.nearest_captain(
+    c,
+    f,
+    Foes.set(c, f, Settings.enemy_view_angle),
+    Foes.set(c, f, Settings.enemy_sight_radius),
+  )
+}
+positional fn end_for(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, next: u32) {
+  c.foes[f].next = next
+  Foes.let_end(&c, f)
+}
+// `isDisappear`.
+positional fn may_hide(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let near = Foes.set(c, f, Settings.enemy_home_radius)
+  return Points.ground_square(Senses.at_of(c, f), c.foes[f].home).less(near.times(near)) and look(c, f) == none
+}
+positional fn pass(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.notes[f].n[Skulkers.timer] = c.notes[f].n[Skulkers.timer].plus(c.world.time)
+}
+positional fn approach(now: Gekkos.Single, to: Gekkos.Single, step: Gekkos.Single) -> Gekkos.Single {
+  return if Gekkos.size_of(now.minus(to)).less(step) then to
+      else if now.less(to) then now.plus(step)
+      else now.minus(step)
+}
+/// Its `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let cue: u32? = c.foes[f].cue
+  let is_over = cue == Poses.ended
+  let now = c.foes[f].state
+  if now <= Skulkers.is_crushed {
+    if is_over { Falls.kill(&c, f) }
+    return
+  }
+  if now == Skulkers.hides {
+    if look(c, f) != none { Skulkers.change(&c, f, Skulkers.rises) }
+    return
+  }
+  let is_wet = Skulkers.is_wet(c, f)
+  if now == Skulkers.runs or now == Skulkers.swims {
+    // `updateMoveState`.
+    let far = Foes.set(c, f, Settings.enemy_territory_radius)
+    if Points.ground_square(Senses.at_of(c, f), c.foes[f].home).above(far.times(far)) {
+      c.notes[f].p[Skulkers.goal] = c.foes[f].home
+    }
+    if is_wet {
+      let w = &c.bodies[Casts.foe_body(f)].w
+      w.velocity.y = w.velocity.y.plus(Gekkos.of("5"))
+      c.notes[f].n[Skulkers.speed] = approach(
+        c.notes[f].n[Skulkers.speed],
+        Foes.rest(c, f, Skulkers.swim_speed),
+        Gekkos.of("10"),
+      )
+    } else {
+      c.notes[f].n[Skulkers.speed] = approach(
+        c.notes[f].n[Skulkers.speed],
+        Foes.set(c, f, Settings.enemy_move_speed),
+        Gekkos.of("25"),
+      )
+    }
+  }
+  if Foes.is_dead(c, f) {
+    Skulkers.change(&c, f, Skulkers.dies)
+    return
+  }
+  if now != Skulkers.lies_down and now != Skulkers.shakes and Senses.would_shake(c, f) {
+    Skulkers.change(&c, f, Skulkers.shakes)
+    return
+  }
+  match now {
+    Skulkers.rises { if is_over { Skulkers.change(&c, f, Skulkers.runs) } }
+    Skulkers.lies_down { if is_over { Skulkers.change(&c, f, Skulkers.hides) } }
+    Skulkers.waits {
+      if c.notes[f].n[Skulkers.timer].above(Foes.rest(c, f, Skulkers.most_wait)) {
+        end_for(&c, f, if may_hide(c, f) then Skulkers.lies_down else if is_wet then Skulkers.swims else Skulkers.runs)
+      }
+      pass(&c, f)
+      go_to_next(&c, f, is_over)
+    }
+    Skulkers.runs {
+      if c.notes[f].n[Skulkers.timer].above(Foes.rest(c, f, Skulkers.most_run)) {
+        if may_hide(c, f) {
+          end_for(&c, f, Skulkers.lies_down)
+        } else if Casts.chance(&c).less(Foes.rest(c, f, Skulkers.wait_chance)) {
+          end_for(&c, f, Skulkers.waits)
+        } else {
+          dive(&c, f, is_wet)
+        }
+      } else if is_wet {
+        dive(&c, f, true)
+      } else {
+        let _ = Senses.turn_to(&c, f, c.notes[f].p[Skulkers.goal])
+        Senses.go_ahead(&c, f, c.notes[f].n[Skulkers.speed])
+      }
+      pass(&c, f)
+      go_to_next(&c, f, is_over)
+    }
+    Skulkers.swims {
+      if may_hide(c, f) {
+        end_for(&c, f, Skulkers.lies_down)
+      } else if not is_wet {
+        dive(&c, f, false)
+      } else if c.notes[f].n[Skulkers.timer].above(Foes.rest(c, f, Skulkers.most_run)) {
+        c.notes[f].n[Skulkers.timer] = Gekkos.zero
+        Skulkers.choose(&c, f)
+      } else {
+        let _ = Senses.turn_within(
+          &c,
+          f,
+          c.notes[f].p[Skulkers.goal],
+          Foes.rest(c, f, Skulkers.swim_turn),
+          Foes.rest(c, f, Skulkers.swim_turn_most),
+        )
+        Senses.go_ahead(&c, f, c.notes[f].n[Skulkers.speed])
+      }
+      pass(&c, f)
+      go_to_next(&c, f, is_over)
+    }
+    Skulkers.shakes {
+      end_for(&c, f, if is_wet then Skulkers.swims else Skulkers.runs)
+      pass(&c, f)
+      if cue == 2 {
+        Foes.mark(&c, f, Casts.wont_stop)
+      } else if cue == 3 {
+        let far = Foes.set(c, f, Settings.enemy_shake_range)
+        let knock = Foes.set(c, f, Settings.enemy_shake_knockback)
+        Senses.shake_captains(&c, f, far, knock, Foes.set(c, f, Settings.enemy_shake_damage), backward)
+        Senses.shake_pikmin(&c, f, far, knock, backward)
+        Senses.shake_off(&c, f, backward)
+        c.foes[f].itch = Gekkos.zero
+      } else if cue == 4 {
+        Foes.clear(&c, f, Casts.wont_stop)
+      } else {
+        go_to_next(&c, f, is_over)
+      }
+    }
+    else { }
+  }
+}
+// It goes on in the water, or on the ground.
+positional fn dive(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_wet: bool) {
+  if is_wet or c.foes[f].state == Skulkers.swims { Foes.stand_still(&c, f) }
+  end_for(&c, f, if is_wet then Skulkers.swims else Skulkers.runs)
+}
+positional fn go_to_next(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_over: bool) {
+  if is_over { if let next = c.foes[f].next { Skulkers.change(&c, f, next) } }
+}
+
+// ---- The Wogpole
+
+const dies: u32 = 0
+const waits: u32 = 1
+const swims: u32 = 2
+const starts: u32 = 3
+const flees: u32 = 4
+const flops: u32 = 5
+const timer: u32 = 0
+const turns_left: u32 = 0
+const goal: u32 = 0
+const flop_speed: u32 = 0
+
+// `setRandTarget`: somewhere beside its home.
+positional fn choose(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_near: bool) {
+  let near = Foes.set(c, f, Settings.enemy_home_radius)
+  let more = if is_near then Gekkos.zero else Foes.set(c, f, Settings.enemy_territory_radius).minus(near)
+  let far = Casts.chance(&c).times(more).plus(near)
+  let at = Senses.at_of(c, f)
+  let home = c.foes[f].home
+  let way = Casts.chance(&c).times(Bearings.half_turn).plus(Bearings.angle(
+    at.x.minus(home.x),
+    at.z.minus(home.z),
+  )).plus(Bearings.quarter_turn)
+  c.notes[f].p[goal] = Points.Point(
+    x = Gekkos.fused(far, Bearings.sine(way), home.x),
+    y = home.y,
+    z = Gekkos.fused(far, Bearings.cosine(way), home.z),
+  )
+}
+// `getTargetPosition`: away from them, but not too far from home.
+positional fn away_from(c: Casts.Cast, f: u32 in 0..Casts.foes_most, who: u16 in 0..Casts.bodies_most) -> Points.Point {
+  let at = Senses.at_of(c, f)
+  let other = Casts.place_of(c, who)
+  let home = c.foes[f].home
+  let way = Points.way_of(Points.Point(x = at.x.minus(other.x), y = Gekkos.zero, z = at.z.minus(other.z)))
+  let to = Points.plus(Points.times(way, Foes.set(c, f, Settings.enemy_move_speed)), at)
+  let most = Foes.set(c, f, Settings.enemy_territory_radius)
+  if not Points.ground_square(to, home).above(most.times(most)) { return to }
+  let out = Points.way_of(Points.Point(x = to.x.minus(home.x), y = Gekkos.zero, z = to.z.minus(home.z)))
+  return Points.plus(Points.times(out, most), home)
+}
+positional fn change_small(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  if c.foes[f].state == starts or c.foes[f].state == flops { Foes.clear(&c, f, Casts.wont_stop) }
+  c.foes[f].is_excited = false
+  c.foes[f].before = c.foes[f].state
+  begin_small(&c, f, to)
+}
+positional fn begin_small(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  c.foes[f].state = to
+  match to {
+    dies {
+      Foes.die(&c, f)
+      Foes.clear(&c, f, Casts.may_sleep)
+      Foes.stand_still(&c, f)
+      Foes.start_motion(&c, f, 0)
+    }
+    waits {
+      c.notes[f].n[timer] = Gekkos.zero
+      c.foes[f].next = swims
+      Foes.stand_still(&c, f)
+      Foes.start_motion(&c, f, 1)
+    }
+    swims {
+      c.notes[f].n[timer] = Gekkos.zero
+      choose(&c, f, false)
+      c.foes[f].next = waits
+      Foes.start_motion(&c, f, 2)
+    }
+    starts {
+      Foes.clear(&c, f, Casts.wont_stop)
+      Foes.stand_still(&c, f)
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, 3)
+    }
+    flees {
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, 2)
+    }
+    flops {
+      c.notes[f].n[timer] = Gekkos.zero
+      choose(&c, f, true)
+      c.notes[f].k[turns_left] = if Casts.chance(&c).less(Gekkos.half) then 1 else 0
+      c.foes[f].next = none
+      Foes.mark(&c, f, Casts.wont_stop)
+      Foes.start_motion(&c, f, 4)
+      let b = Casts.foe_body(f)
+      c.bodies[b].w.target = c.bodies[b].w.velocity
+    }
+    else { }
+  }
+}
+/// Its `onInit`.
+export positional fn come_small(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) { begin_small(&c, f, waits) }
+/// Its `doUpdate`.
+export positional fn think_small(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let cue: u32? = c.foes[f].cue
+  let is_over = cue == Poses.ended
+  let now = c.foes[f].state
+  let seen: u16 in 0..Casts.bodies_most? = look(c, f)
+  match now {
+    dies {
+      if is_over { Falls.kill(&c, f) }
+      return
+    }
+    starts {
+      if cue == 2 {
+        Foes.mark(&c, f, Casts.wont_stop)
+        Senses.shake_pikmin(
+          &c,
+          f,
+          Foes.set(c, f, Settings.enemy_shake_range),
+          Foes.set(c, f, Settings.enemy_shake_knockback),
+          backward,
+        )
+      } else if cue == 3 {
+        Foes.clear(&c, f, Casts.wont_stop)
+      } else if is_over {
+        change_small(&c, f, flees)
+      }
+      return
+    }
+    flops {
+      flop(&c, f)
+      if Foes.is_dead(c, f) { change_small(&c, f, dies) } else { hear_flops(&c, f, cue) }
+      return
+    }
+    waits { if c.notes[f].n[timer].above(Gekkos.of("3")) { Foes.let_end(&c, f) } }
+    swims {
+      let at = Senses.at_of(c, f)
+      Senses.walk_to(&c, f, c.notes[f].p[goal])
+      if c.notes[f].n[timer].above(Gekkos.of("3"))
+          or Points.ground_square(at, c.notes[f].p[goal]).less(Gekkos.of("100")) {
+        Foes.stand_still(&c, f)
+        Foes.let_end(&c, f)
+      }
+    }
+    flees { if let who = seen { Senses.walk_to(&c, f, away_from(c, f, who)) } else { Foes.let_end(&c, f) } }
+    else { }
+  }
+  if now != flees {
+    if let who = seen {
+      c.notes[f].p[goal] = away_from(c, f, who)
+      if now == swims { Foes.stand_still(&c, f) }
+      end_for(&c, f, starts)
+    }
+    c.notes[f].n[timer] = c.notes[f].n[timer].plus(c.world.time)
+  }
+  if Foes.is_dead(c, f) {
+    change_small(&c, f, dies)
+    return
+  }
+  // Both can come in one tick.
+  if not Skulkers.is_wet(c, f) { change_small(&c, f, flops) }
+  if is_over {
+    if now == flees { change_small(&c, f, waits) } else if let next = c.foes[f].next { change_small(&c, f, next) }
+  }
+}
+positional fn flop(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  if Foes.ends(c, f) {
+    Foes.stand_still(&c, f)
+  } else if Foes.frame_of(c, f).at_least(Gekkos.of("15")) {
+    let at = Senses.at_of(c, f)
+    let to = c.notes[f].p[goal]
+    if Skulkers.is_wet(c, f) {
+      end_for(&c, f, waits)
+    } else if c.notes[f].n[timer].above(Gekkos.of("10")) or Points.ground_square(at, to).less(Gekkos.of("100")) {
+      c.notes[f].n[timer] = Gekkos.zero
+      choose(&c, f, true)
+    }
+    let part15 = Gekkos.of("0.15")
+    let turned = (if c.notes[f].k[turns_left] != 0 then part15 else part15.negated()).plus(c.bodies[b].w.facing)
+    c.bodies[b].w.facing = if turned.less(Gekkos.zero) then Bearings.turn.plus(turned)
+        else if turned.at_least(Bearings.turn) then turned.minus(Bearings.turn)
+        else turned
+    let was = c.bodies[b].w.target
+    let way = Points.times(
+      Points.way_of(Points.Point(x = to.x.minus(at.x), y = Gekkos.zero, z = to.z.minus(at.z))),
+      Foes.rest(c, f, flop_speed),
+    )
+    c.bodies[b].w.target = Points.Point(
+      x = Gekkos.fused(part10, way.x.minus(was.x), was.x),
+      y = way.y,
+      z = Gekkos.fused(part10, way.z.minus(was.z), was.z),
+    )
+  }
+  c.notes[f].n[timer] = c.notes[f].n[timer].plus(c.world.time)
+}
+positional fn hear_flops(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, cue: u32?) {
+  let kind = cue else { return }
+  if kind == 3 {
+    Foes.clear(&c, f, Casts.wont_stop)
+  } else if kind == 4 or kind == 0 {
+    Foes.mark(&c, f, Casts.wont_stop)
+  } else if kind == 1 {
+    Foes.clear(&c, f, Casts.wont_stop)
+    c.notes[f].k[turns_left] = if Casts.chance(&c).less(Gekkos.half) then 1 else 0
+  } else if kind == Poses.ended {
+    if let who = look(c, f) {
+      c.notes[f].p[goal] = away_from(c, f, who)
+      c.foes[f].next = starts
+    }
+    if let next = c.foes[f].next { change_small(&c, f, next) }
+  }
+}

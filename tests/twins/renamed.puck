@@ -10,10 +10,6 @@ fn accepts(k: u32, span: Bounds) -> bool {
   return not (k < span.lower or span.upper < k)
 }
 
-fn getter(x: Interval) -> u32 { return x.upper }
-
-fn fixed(n: u32) -> u32 { return 71 }
-
 fn exclusive(box: Interval, n: u32) -> bool { return n >= box.lower and n < box.upper }
 
 example {

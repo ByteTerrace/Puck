@@ -30,6 +30,7 @@ import Devices
 import Gamepads
 import GamepadReports
 import PlayerDevices
+import Views
 
 // Commands go in feature reports: a number, the command, how many bytes follow, and those.
 const clear_keys: u8 = 0x81
@@ -348,12 +349,13 @@ positional fn command(
   what: u8,
   more: [u8],
 ) -> GamepadReports.Want {
-  for i in 0..GamepadReports.report_most { out[i] = 0 }
+  Views.clear(of = out)
   let is_second = d.family == .triton
   out[0] = if is_second then 1 else 0
   out[1] = what
-  out[2] = u8(min(length(more), most_more))
-  for i in 0..min(length(more), most_more) { out[command_head + i] = more[i] }
+  let count = min(length(more), most_more)
+  out[2] = u8(count)
+  Views.copy(to = &out[command_head..], from = more[0..count])
   // The number of the report counts for the later ones, and stands in front of 64 bytes for the others.
   return .set(if is_second then report_bytes else report_bytes + 1)
 }
@@ -481,7 +483,7 @@ export positional fn wants(
   if is_deck {
     return command(&d, &out, shake, [0, 0, 0, u8(low & 0xFF), u8(low >> 8), u8(high & 0xFF), u8(high >> 8), 2, 0])
   }
-  for i in 0..GamepadReports.report_most { out[i] = 0 }
+  Views.clear(of = out)
   out[0] = plays_motors
   store(u16, &out[4..6], low)
   store(u16, &out[7..9], high)
@@ -517,7 +519,7 @@ positional fn taps(d: &GamepadReports.Device, out: &[u8; GamepadReports.report_m
       if tap.play == .pulses { return pulses(&d, &out, u8(1 - side), tap.first, tap.second, tap.count, tap.gain) }
       continue
     }
-    for i in 0..GamepadReports.report_most { out[i] = 0 }
+    Views.clear(of = out)
     out[1] = u8(side + 1)
     let gain: u8 = wrap(u8(tap.gain))
     match tap.play {

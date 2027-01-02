@@ -1,0 +1,9 @@
+module Other
+export fn count() -> u32 { return 1 }
+
+interface Way { fn opens(key: u32) -> bool sim }
+
+// says E010 "Function `opens` uses floating-point numbers"
+module Door implements Way
+export fn helper() -> bool { return false }
+export fn opens(key: u32) -> bool { return float32(key) * 0.5 > 3.0 }

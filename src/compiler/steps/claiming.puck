@@ -9,6 +9,7 @@
 ///
 /// One walk over the parameters and one over the claims of a function.
 module Claiming
+import Bits
 import Bounds
 import Counting
 import Edges
@@ -56,11 +57,6 @@ export positional fn is_view(l: &Lowered.Lowered, type: u32) -> bool {
   return is.form == .view and is.marks & .sized == .none
 }
 
-// Whether [type] is one whole number of at most 64 bits.
-positional fn is_word(type: Pir.Type) -> bool {
-  return type.lanes == 1 and type.kind.is_integer() and type.kind.bytes() <= 8
-}
-
 /// Puts behind [to] what the head of [f] says of each value that it takes for its parameters, of which [types_] are the
 /// types with 0 for a function. The first of these values is the one [first] of all. With [bare] nothing is said but
 /// what an address has behind it for whoever writes about secrets.
@@ -102,7 +98,7 @@ export positional fn list(
       l.c.room.push(&to, said)
     }
     let own = all.get(0) else Pir.Type()
-    if all.count != 1 or not is_word(own) { continue }
+    if all.count != 1 or not Pir.is_word(own) { continue }
     at[nth] = here else { break }
     if bare or is.form != .plain { continue }
     let full = Bounds.full(own.kind)
@@ -154,9 +150,8 @@ export positional fn list(
 
 // The number whose bits are [bits] in a number of [type], a whole one.
 positional fn number_of(type: Pir.Type, bits: u64) -> i256 {
-  let size = 8 * u32(min(type.kind.bytes(), 8))
-  let is_below = type.kind.is_signed() and size > 0 and (bits >> (max(size, 1) - 1)) & 1 != 0
-  return if is_below then i256(bits) - (1i256 << size) else i256(bits)
+  if not type.kind.is_signed() { return i256(bits) }
+  return i256(Bits.signed(bits, clamp(8 * u32(min(type.kind.bytes(), 8)), 1, 64)))
 }
 
 // Has the value [at] of [to] lie in [range], if that is less than all that its [type] has.
@@ -181,7 +176,7 @@ export positional fn vouches(l: &Lowered.Lowered, said: [Said], operands: &Lists
     if not one.ends.is_said and one.top.of == nowhere { continue }
     var x = operands.get(k) else { continue }
     let type = l.c.type(x)
-    if not is_word(type) { continue }
+    if not Pir.is_word(type) { continue }
     let full = Bounds.full(type.kind)
     let range = if one.ends.is_said then Bounds.between(number_of(type, one.ends.low), number_of(type, one.ends.high))
         else full

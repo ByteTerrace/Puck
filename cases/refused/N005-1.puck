@@ -1,6 +1,8 @@
 // edits mend it
-raw module Main
-// says N005 placeholder
-foreign puck "os" {
+module Main
+unsafe {
+  // says N005 placeholder
+  foreign puck "os" {
+  }
 }
 module Math

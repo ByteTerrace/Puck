@@ -6,6 +6,7 @@ import Blasts
 import Crafts
 import Frames
 import Grounds
+import Lenses
 import Poses
 import Singles
 import Stages
@@ -13,6 +14,7 @@ import Stages
 const less0_05: Singles.Single = Singles.of("-0.05")
 const n8: Singles.Single = Singles.of("8")
 const n4: Singles.Single = Singles.of("4")
+const n5: Singles.Single = Singles.of("5")
 const n360: Singles.Single = Singles.of("360")
 const less2: Singles.Single = Singles.of("-2")
 const n0_040000003: Singles.Single = Singles.of("0.040000003")
@@ -43,6 +45,7 @@ export struct Scrap without == {
   place: Frames.Frame                         // The part as it was in the world, around its own middle.
   axis: Frames.Point
   age: Singles.Single
+  lit: Frames.Frame                           // Where the lights of its owner found the part in the last tick.
 }
 export struct Yard { all: [Scrap; most] }
 
@@ -91,11 +94,17 @@ export positional fn throw_off(
   k.place.m[11] = o.offset.z.negated()
   Stages.cut_off(&s, on, part)
   Stages.join(&s, slot, .others)
-  show(&s, y, slot)
+  place(&s, y, slot)
   return a.id
 }
-/// Puts the part where its piece is now.
-export positional fn show(s: &Stages.Stage, y: Yard, slot: u32 in 0..most) {
+/// Puts the part where its piece is now, and draws it if the camera sees it.
+export positional fn show(s: &Stages.Stage, y: &Yard, slot: u32 in 0..most) {
+  if let on = Stages.slot_of(s, y.all[slot].of) { y.all[slot].lit.m = s.crafts[on].frames[y.all[slot].part].m }
+  place(&s, y, slot)
+  let at = s.pool.actors[slot].on.at.sum(y.all[slot].order.offset)
+  if Lenses.sees_ball(s.lens, at, n5).is { Stages.show(&s, slot) }
+}
+positional fn place(s: &Stages.Stage, y: Yard, slot: u32 in 0..most) {
   let on = Stages.slot_of(s, y.all[slot].of) else { return }
   let m = stack(Frames.Frame)
   Poses.write_frame(s.pool.actors[slot].on, Frames.Point(x = one, y = one, z = one), &m)

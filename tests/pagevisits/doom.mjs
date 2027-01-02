@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { browse } from './chrome.mjs';
+import { browse, source as field } from './chrome.mjs';
 
 const [,, puckc, folder, data, ...options] = process.argv;
 if (!data || data.startsWith('--') || !existsSync(data)) {
@@ -41,7 +41,7 @@ mkdirSync(pictures, { recursive: true });
 
 // ---- The native run
 
-const source = fileURLToPath(new URL('../../src/temp/pc/000', import.meta.url));
+const source = fileURLToPath(new URL('../../worlds/doom', import.meta.url));
 // Plays [words] for [ticks], and returns the lines of `states`, the whole state as text, and what the ticks took.
 const run_natively = (name, words, ticks) => {
   const states = join(scratch, `${name}.txt`), out = join(scratch, name);
@@ -188,7 +188,7 @@ const by_name = async () => {
   let asked = '';
   for (let k = 0; k < 100 && !asked; k++, await sleep(100)) asked = await question();
   if (!asked) await picture('by-name');
-  holds(`the address ?play=doom opens Doom${asked ? '' : `: it asks for nothing, see by-name.png`}`, asked.startsWith('doom takes'));
+  holds(`the address ?play=doom opens Doom${asked ? '' : `: it asks for nothing, see by-name.png`}`, asked.includes('World data') && asked.includes('doom'));
 };
 
 // The words of a link are offered, and the data that the browser keeps stays.
@@ -200,7 +200,7 @@ const went_wrong = /\berror [A-Z]|\w*Error: |\bfault|stopped after tick|ended wi
 // Has the world save until [look] says that enough is there, or nothing grew for half a minute.
 const saved_until = async look_again => {
   for (let grown = performance.now(), had = 0; performance.now() - grown < 30000;) {
-    await look(`dispatchEvent(new Event('pagehide'))`);
+    await look(`dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))`);
     await sleep(1000);
     const [has, enough] = await look_again();
     if (enough) return true;
@@ -279,7 +279,7 @@ const draws = async ({ needs }) => {
     before = now;
     return stands;
   });
-  await look(`dispatchEvent(new Event('pagehide'))`);
+  await look(`dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))`);
   await sleep(2000);
   await picture('report');
   holds(`the report of the demo in the page is that of puckc run, point for point: state ${hex('state')}, pictures ${hex('pictures')}, see report.png`,
@@ -292,7 +292,7 @@ const draws = async ({ needs }) => {
 const edits = async () => {
   await begin('world', level_words);
   await press_play();
-  await until('the source of Doom', () => look(`document.querySelector('[aria-label=Source]')?.value.includes('pass picture') ?? false`));
+  await until('the source of Doom', () => look(`${field}?.value.includes('pass picture') ?? false`));
   await until('the level', async () => (await log()).includes(' accepted '));
   await sleep(4000);
   await picture('start');
@@ -309,7 +309,7 @@ const edits = async () => {
   const tinted = async (name, find, put) => {
     const had = (await log()).length, from = performance.now();
     const changed = await look(`(() => {
-      const text = document.querySelector('[aria-label=Source]'), was = text.value;
+      const text = ${field}, was = text.value;
       text.value = was.replace(${JSON.stringify(find)}, ${JSON.stringify(put)});
       if (text.value === was) return false;
       text.dispatchEvent(new Event('input', { bubbles: true }));

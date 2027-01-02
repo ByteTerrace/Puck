@@ -2,17 +2,12 @@
 /// what a person hears and never for a world, since floats can differ between machines.
 module Spectra
 import Angles
+import Bits
 
 export const size: u32 = 1024
 export const half: u32 = 512
 /// How many places a spectrum has, from 0 to 24 kHz.
 export const places: u32 = 513
-
-/// The whole number nearest to [x], which has to lie between -4,000,000 and 4,000,000. Added to 1.5 × 2^23 a number has
-/// its whole part in its last bits.
-export positional fn nearest(x: float32) -> i32 {
-  return wrap(i32(raw(clamp(x, -4000000.0, 4000000.0) + 12582912.0)) - 0x4B400000)
-}
 
 /// The sines and cosines, which [begin] works out.
 export struct Turns { is_ready: bool = false cos: [float32; half] sin: [float32; half] }
@@ -30,10 +25,8 @@ export positional fn begin(t: &Turns) {
 }
 
 // The place whose nine bits are those of [i] in the other direction.
-positional fn mirrored(i: u32) -> u32 in 0..half {
-  var bits: u32 = 0
-  for k in 0..9 { bits = bits | (((i >> k) & 1) << (8 - k)) }
-  return bits & 511
+positional fn mirrored(i: u32 in 0..half) -> u32 in 0..half {
+  return Bits.reverse_low(x = i, count = tzcnt(half)) % half
 }
 
 // The transform of 512 complex numbers in place.
@@ -145,5 +138,3 @@ example {
   backward(t, s, &back)
   all(for i in 0..size { abs(back[i] - from[i]) < 0.00001 })
 }
-
-example { nearest(0.4) == 0 and nearest(-0.6) == -1 and nearest(32767.2) == 32767 and nearest(-32768.0) == -32768 }

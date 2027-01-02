@@ -34,6 +34,7 @@ import Tails
 import Tallying
 import ThreadedJumps
 import Unwinding
+import Views
 import X64Needs
 
 // How far apart a large frame is touched: less than a page, so that no touch skips the page that guards the stack, and
@@ -41,14 +42,14 @@ import X64Needs
 const stride: u32 = 4032
 
 // The rows of the instructions that are asked for by name, each found once.
-const the_add: Instructions.Named = Seats.named("add")
-const the_lea: Instructions.Named = Seats.named("lea")
-const the_mov: Instructions.Named = Seats.named("mov")
-const the_pop: Instructions.Named = Seats.named("pop")
-const the_push: Instructions.Named = Seats.named("push")
-const the_ret: Instructions.Named = Seats.named("ret")
-const the_test: Instructions.Named = Seats.named("test")
-const the_zeroupper: Instructions.Named = Seats.named("zeroupper")
+const the_add: Instructions.Named = Instructions.named("add")
+const the_lea: Instructions.Named = Instructions.named("lea")
+const the_mov: Instructions.Named = Instructions.named("mov")
+const the_pop: Instructions.Named = Instructions.named("pop")
+const the_push: Instructions.Named = Instructions.named("push")
+const the_ret: Instructions.Named = Instructions.named("ret")
+const the_test: Instructions.Named = Instructions.named("test")
+const the_zeroupper: Instructions.Named = Instructions.named("zeroupper")
 
 // ---- The frame
 
@@ -65,7 +66,7 @@ positional fn lay(s: &Leaves.Work, homes: &Allot.Homes, lends: bool, frame: &Sea
   for place in s.code.places.used() { if not place.in_register { needs = true } }
   frame.saved = wrap(written & Chips.row(s.chip).kept)
   let pushed: u64 = 8 * u64(popcount(frame.saved))
-  let top = Integers.align_up(x = pushed, to = 16) else pushed
+  let top = Integers.align_up_sat(x = pushed, to = 16)
   let down: &[u32] = s.room.zeros(s.code.buffers.count)
   var at = top
   for k in 0..length(down) {
@@ -86,14 +87,14 @@ positional fn lay(s: &Leaves.Work, homes: &Allot.Homes, lends: bool, frame: &Sea
   let outgoing = 8 * u64(s.outgoing)
   frame.framed = needs or pushed != 0 or lowest != top or outgoing != 0
   if not frame.framed { return true }
-  let all = Integers.align_up(x = sat(lowest + outgoing), to = 16) else greatest(u64)
+  let all = Integers.align_up_sat(x = sat(lowest + outgoing), to = 16)
   if all > 1 << 30 { return false }
   frame.room = u32(sat(all - pushed))
   return true
 }
 
 positional fn on_register(name: [u8], r: u8) -> Assembler.Note {
-  return Assembler.Note(row = Seats.named(name).row, size = 8, a = r, count = 1)
+  return Assembler.Note(row = Instructions.row_of(name), size = 8, a = r, count = 1)
 }
 
 // Works out from [note] itself where rsp stands behind it, and whether each register gets back what it held.
@@ -626,7 +627,7 @@ positional fn tables_of(s: &Leaves.Work) -> &[Assembler.Table] {
     if i.op != .table { continue }
     let count: u32 = wrap(u32(i.number))
     let ways: &[u32] = s.room.zeros(count)
-    for j in 0..length(ways) { ways[j] = wrap(u32(j)) }
+    Views.count_up(to = ways)
     tables[i.label] = Assembler.Table(ways = ways, arms = count) else { break }
   }
   return tables
@@ -706,6 +707,10 @@ positional fn finish(
   let code = done.code
   let placed = done.placed
   out.bytes = code[0..made.length] else { return }
+  // Padding and jump tables have no instructions. All readers of a Piece use this boundary.
+  if made.code < made.length {
+    w.n.supply.push(&out.told, Emitted.Told(at = made.code, mark = .data, number = sat(made.length - made.code)))
+  }
   out.line = made.line
   let end = Assembler.Placed(at = made.code, size = 0, field = 0)
   out.body = (placed[w.n.split] else end).at
@@ -750,7 +755,7 @@ positional fn finish(
   // that has no secret of its own is checked, if it calls some that has.
   for b in 0..length(w.frame.buffers) {
     let down = w.frame.buffers[b] else 0
-    let number = (u64(down) << 32) | (s.code.buffers.get(b) else 0)
+    let number = Integers.u64_of(high = down, low = s.code.buffers.get(b) else 0)
     w.n.supply.push(&out.told, Emitted.Told(at = 0, mark = .buffer, number = number))
   }
   if s.hides {

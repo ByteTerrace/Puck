@@ -13,6 +13,7 @@
 module FontInks
 import Fonts
 import TextLayouts
+import Vectors
 
 // The byte of the outline.
 const outline: u32 = 128
@@ -102,6 +103,19 @@ property(
   got.at.y * 32 == float32(y * 32 + along * 1000)
 }
 
+/// The single distance of a baked font in all four channels of [distance]. The caller has fetched the word of four
+/// texels that contains [n], with the first in its low byte.
+export positional fn from_word(word: u32, n: u32) -> u32 {
+  return ((word >> ((n & 3) * 8)) & 255) * 0x1010101
+}
+
+example {
+  from_word(0xff807f00, 4) == 0
+  from_word(0xff807f00, 5) == 0x7f7f7f7f
+  from_word(0xff807f00, 6) == 0x80808080
+  from_word(0xff807f00, 7) == 0xffffffff
+}
+
 /// The median of the first three distances and the true distance at [at], both in texels, more than 0 inside.
 ///
 /// [at] is in texels from the lower left corner of the cell. [cell] has the first word of the glyph's ink, how many
@@ -134,9 +148,9 @@ export fn distance(at: Tx2, cell: u32x4, read: fn(n: u32) -> u32) -> Tx2 where T
   let lower_right: Tx4 = channels(word = read(n = wrap(low + right)))
   let upper_left: Tx4 = channels(word = read(n = wrap(upper + i)))
   let upper_right: Tx4 = channels(word = read(n = wrap(upper + right)))
-  let below = lower_left + (lower_right - lower_left) * to_right
-  let above = upper_left + (upper_right - upper_left) * to_right
-  let found = below + (above - below) * to_up
+  let below = Vectors.lerp(a = lower_left, b = lower_right, t = to_right)
+  let above = Vectors.lerp(a = upper_left, b = upper_right, t = to_right)
+  let found = Vectors.lerp(a = below, b = above, t = to_up)
   let median = max(min(found.x, found.y), min(max(found.x, found.y), found.z))
   return ((median - T(outline)) * band / T(outline), (found.w - T(outline)) * band / T(outline))
 }

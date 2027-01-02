@@ -18,6 +18,7 @@
 module Stays
 import Allot
 import Arenas
+import Bits
 import BitWords
 import Lir
 import IdMaps
@@ -201,7 +202,7 @@ positional fn free_up_to(s: &Stays, r: u8, from: u32) -> u32 {
 }
 
 /// Whether no value has the register [r] from the point [from] up to [to].
-export positional fn is_free(s: &Stays, r: u8, from: u32, to: u32) -> bool { return s.free_up_to(r, from) >= to }
+positional fn is_free(s: &Stays, r: u8, from: u32, to: u32) -> bool { return s.free_up_to(r, from) >= to }
 
 /// Whether no value has it behind what the instruction at hand reads.
 export positional fn is_free_behind(s: &Stays, r: u8) -> bool {
@@ -231,13 +232,10 @@ export positional fn lose(s: &Stays, lost: u64) { s.full = s.full & ~lost }
 
 // Forgets each register that holds the value [v], but for one that a loop keeps for it.
 positional fn change(s: &Stays, v: Lir.RegId) {
-  var left = s.full & ~s.kept
-  while left != 0 bound registers {
-    let r: u8 = wrap(u8(tzcnt(left) & 63))
-    left = left & wrap(left - 1)
-    let one = s.holds[r & 63]
-    if one.register() == v { s.full = s.full & ~(1u64 << (r & 63)) }
-  }
+  Bits.each(of = s.full & ~s.kept, do = (r) {
+    let one = s.holds[r]
+    if one.register() == v { s.full = s.full & ~(1u64 << r) }
+  })
 }
 
 /// The register [r] holds [a] behind the instruction at hand, if nothing takes it there and somebody asks for it. A
@@ -360,14 +358,11 @@ positional fn arrive(s: &Stays, room: &Supplies.Supply, to: u32) {
   if s.ended { return }
   if not (s.met[to] else true) {
     s.met[to] = true else { return }
-    var left = s.full
-    while left != 0 bound registers {
-      let r: u8 = wrap(u8(tzcnt(left) & 63))
-      left = left & wrap(left - 1)
-      let next = s.first[to] else { return }
-      let made = room.put(&s.entries, Entry(register = r, holds = s.holds[r & 63], next = next))
-      s.first[to] = wrap(made + 1) else { return }
-    }
+    let head = &s.first[to] else { return }
+    Bits.each(of = s.full, do = (r) {
+      let made = room.put(&s.entries, Entry(register = wrap(r), holds = s.holds[r], next = head))
+      head = wrap(made + 1)
+    })
     return
   }
   var at = s.first[to] else { return }
@@ -463,9 +458,7 @@ export positional fn begin(s: &Stays, c: &Lir.Code, room: &Supplies.Supply, n: u
   s.from = s.at
   s.until = sat(s.at + (if i.op == .call then 2 else points))
   s.busy = 0
-  if s.kept != 0 {
-    for r in 0..registers { if (s.kept >> r) & 1 != 0 and s.ends[r] < n { s.kept = s.kept & ~(1u64 << r) } }
-  }
+  Bits.each(of = s.kept, do = (r) { if s.ends[r] < n { s.kept = s.kept & ~(1u64 << r) } })
   if i.cold != s.cold {
     // It stands where the last instruction of its sort left it, and nobody else goes there.
     let left = sat(s.labels + (if s.cold then 1 else 0))
@@ -480,12 +473,9 @@ export positional fn begin(s: &Stays, c: &Lir.Code, room: &Supplies.Supply, n: u
   s.fresh = 0
   // What a value or the instruction by itself has as this one begins holds nothing else. Where something begins in a
   // register later, it can still be read ([settle]).
-  var left = s.full
-  while left != 0 bound registers {
-    let r: u8 = wrap(u8(tzcnt(left) & 63))
-    left = left & wrap(left - 1)
-    if not s.is_free(r, s.at, sat(s.at + 1)) { s.full = s.full & ~(1u64 << (r & 63)) }
-  }
+  Bits.each(of = s.full, do = (r) {
+    if not s.is_free(wrap(r), s.at, sat(s.at + 1)) { s.full = s.full & ~(1u64 << r) }
+  })
   for turn in 0..2 {
     for one in (if turn == 0 then c.used(i) else c.defined(i)) {
       var r = nowhere
@@ -519,12 +509,9 @@ export positional fn called(s: &Stays, changed: u64) {
 
 /// Ends the instruction at hand: what was in a register that something began in is gone.
 export positional fn settle(s: &Stays) {
-  var left = s.full & ~s.fresh & ~s.kept
-  while left != 0 bound registers {
-    let r: u8 = wrap(u8(tzcnt(left) & 63))
-    left = left & wrap(left - 1)
-    if not s.is_free_behind(r) { s.full = s.full & ~(1u64 << (r & 63)) }
-  }
+  Bits.each(of = s.full & ~s.fresh & ~s.kept, do = (r) {
+    if not s.is_free_behind(wrap(r)) { s.full = s.full & ~(1u64 << r) }
+  })
 }
 
 // ---- Loops

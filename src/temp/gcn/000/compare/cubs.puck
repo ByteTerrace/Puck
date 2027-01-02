@@ -1,0 +1,81 @@
+/// The small Breadbugs' cousins that follow the spotted bear of a Bulborb: how each goes from one thing that it does to
+/// the next, and what it makes of what others do to it. From `KumaKochappy.cpp` and its states of the original.
+module Cubs
+import Casts
+import Foes
+import Gekkos
+import Poses
+
+/// What it is doing. The numbers are those of the original.
+export const dies: u32 = 0
+export const is_crushed: u32 = 1
+export const waits: u32 = 2
+export const attacks: u32 = 3
+export const shakes: u32 = 4
+export const walks: u32 = 5
+export const follows: u32 = 6
+/// How it moves then.
+export const bite: i32 = 0
+export const fall: i32 = 1
+export const shake: i32 = 2
+export const walk: i32 = 3
+export const crush: i32 = 4
+export const wait: i32 = 6
+export const miss: i32 = 8
+
+export const poison_damage: u32 = 0
+/// What it notes: whom it follows, and as which of them.
+export const parent: u32 = 0
+export const turn: u32 = 0
+
+positional fn leave(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.foes[f].before = c.foes[f].state
+  match c.foes[f].state {
+    waits {
+      Foes.clear(&c, f, Casts.stands_fast)
+      Foes.set_pace(&c, f, Foes.n30)
+    }
+    attacks { c.foes[f].is_excited = false }
+    walks, follows { Foes.set_pace(&c, f, Foes.n30) }
+    else { }
+  }
+}
+/// `transit`.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  leave(&c, f)
+  c.foes[f].state = to
+  if to != dies and to != is_crushed { c.foes[f].next = none }
+  if to != walks and to != follows { Foes.stand_still(&c, f) }
+  match to {
+    dies {
+      Foes.die(&c, f)
+      Foes.start_motion(&c, f, fall)
+    }
+    is_crushed {
+      c.foes[f].health = Gekkos.zero
+      Foes.die(&c, f)
+      Foes.start_motion(&c, f, crush)
+    }
+    waits {
+      Foes.mark(&c, f, Casts.stands_fast)
+      Foes.start_motion(&c, f, wait)
+    }
+    attacks {
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, bite)
+    }
+    shakes { Foes.start_motion(&c, f, shake) }
+    walks { Foes.start_motion(&c, f, walk) }
+    follows {
+      Foes.start_motion(&c, f, walk)
+      Foes.set_pace(&c, f, Gekkos.of("45"))
+    }
+    else { }
+  }
+}
+/// `pressCallBack`.
+export positional fn press(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if not Foes.lives(c, f) or Foes.has(c, f, Casts.is_stone) or c.foes[f].state <= is_crushed { return false }
+  change(&c, f, is_crushed)
+  return true
+}

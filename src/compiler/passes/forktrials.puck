@@ -7,11 +7,13 @@
 /// round.
 module ForkTrials
 import Arenas
-import Bits
+import Evaluator
 import Interpreter
+import Kinds
 import Lists
 import Pir
 import Polishing
+import Pools
 import RunTrials
 import SplitMix64
 import Supplies
@@ -28,19 +30,8 @@ enum Lie: u8 {
   ends = 7       // Both, turn about.
 }
 
-// A type of the number that is asked for.
-struct Kind { name: [u8] wide: u32 in 8..=64 signed: bool }
-
-const kinds: [Kind] = [
-  Kind(name = "u8", wide = 8, signed = false),
-  Kind(name = "i8", wide = 8, signed = true),
-  Kind(name = "u16", wide = 16, signed = false),
-  Kind(name = "i16", wide = 16, signed = true),
-  Kind(name = "u32", wide = 32, signed = false),
-  Kind(name = "i32", wide = 32, signed = true),
-  Kind(name = "u64", wide = 64, signed = false),
-  Kind(name = "i64", wide = 64, signed = true)
-]
+// The types of the number that is asked for.
+const kinds: [Kinds.Kind] = [.u8, .i8, .u16, .i16, .u32, .i32, .u64, .i64]
 
 const most_arms: u32 = 24
 
@@ -65,37 +56,22 @@ positional fn say_at(c: &Chain, text: [u8], at: u32, behind: [u8]) {
   say(&c, behind)
 }
 
-// The bits of a number in the type of [c], in the low ones of 64.
-positional fn low_bits(c: &Chain, number: i128) -> u64 {
-  let one = kinds[c.kind]
-  let all: u64 = wrap(number)
-  return all & Bits.low_mask(count = one.wide)
-}
-
 // The number of the type of [c] that has the low bits of [number].
 positional fn in_type(c: &Chain, number: i128) -> i128 {
-  let one = kinds[c.kind]
-  let low = low_bits(&c, number)
-  if not one.signed { return i128(low) }
-  return i128(Bits.signed(low, one.wide))
+  let kind = kinds[c.kind]
+  return wrap(Evaluator.number(kind, Evaluator.bits(kind, number)))
 }
 
-positional fn lowest(c: &Chain) -> i128 {
-  let one = kinds[c.kind]
-  return if one.signed then wrap(-(1i128 << (one.wide - 1))) else 0
-}
+positional fn lowest(c: &Chain) -> i128 { return Pools.full(Pir.single(kind = kinds[c.kind])).low }
 
-positional fn highest(c: &Chain) -> i128 {
-  let one = kinds[c.kind]
-  return wrap((1i128 << (if one.signed then one.wide - 1 else one.wide)) - 1)
-}
+positional fn highest(c: &Chain) -> i128 { return Pools.full(Pir.single(kind = kinds[c.kind])).high }
 
 // `%name<at> = const T <number>`.
 positional fn constant(c: &Chain, name: [u8], at: u32, number: i128) {
   say(&c, "%")
   say(&c, name)
   say_at(&c, "", at, " = const ")
-  say(&c, kinds[c.kind].name)
+  say(&c, kinds[c.kind].name())
   say(&c, " ")
   c.room.push_number(&c.text, number)
   say(&c, "\n")
@@ -201,7 +177,7 @@ positional fn write(c: &Chain, kind: u32 in 0..8, lie: Lie, seed: u64) {
   pick_numbers(&c, lie)
   let same: u32 = if lie == .one then 1 else 1 + draw(&c, 12)
   say(&c, "module m\n\nfn @main(%k: ")
-  say(&c, kinds[kind].name)
+  say(&c, kinds[kind].name())
   say(&c, ", %x: u32) -> (u32) effect pure {\n%one = const u32 1\n")
   var turned: u32 = 0
   for at in 0..c.count {
@@ -261,7 +237,7 @@ positional fn probes(c: &Chain, m: &Pir.Module, seed: u64, from: &Arenas.Arena, 
   for nth in 0..count {
     let number = probe(&c, nth)
     let given = r.arguments(2, &from.source) else { return false }
-    given[0] = low_bits(&c, number) else { return false }
+    given[0] = wrap(Evaluator.bits(kinds[c.kind], number)) else { return false }
     given[1] = 1000 else { return false }
     r.left = probe_steps
     if r.enter(0, &from.source) != .none or r.go(&from.source) != .done { return false }
@@ -825,4 +801,78 @@ example {
   RunTrials.left_of(shared_convert, .convert, Polishing.Order(), only) == 2
   for k in 0..4 { RunTrials.held(shared_convert, [k, 7], 0, Polishing.Order(), only) == .same }
   RunTrials.left_of(float_select_between, .switch, Polishing.Order(), only) == 0
+}
+
+// Two arms each ask the bits counted behind the first question which of three numbers they are, by questions that stand
+// there too. No step of an arm reads the count then, and only the fork in it does.
+const shared_index: [u8] = """
+module m
+fn @main(%k: u32, %x: u32) -> (u32) effect pure {
+  %zero = const u32 0
+  %one = const u32 1
+  %two = const u32 2
+  %three = const u32 3
+  %a = eq %k, %zero
+  %r = if %a -> (u32) {
+    yield %zero
+  } else {
+    %b = eq %k, %one
+    %n = popcount %x
+    %p = eq %n, %zero
+    %q = eq %n, %one
+    %s = eq %n, %two
+    %y = if %b -> (u32) {
+      %e = if %p -> (u32) {
+        yield %three
+      } else {
+        %f = if %q -> (u32) {
+          yield %x
+        } else {
+          %g = if %s -> (u32) {
+            yield %k
+          } else {
+            %h = add.wrap %x, %k
+            yield %h
+          }
+          yield %g
+        }
+        yield %f
+      }
+      yield %e
+    } else {
+      %c = eq %k, %two
+      %z = if %c -> (u32) {
+        %i = if %p -> (u32) {
+          yield %x
+        } else {
+          %j = if %q -> (u32) {
+            yield %three
+          } else {
+            %l = if %s -> (u32) {
+              yield %two
+            } else {
+              %m = xor %x, %k
+              yield %m
+            }
+            yield %l
+          }
+          yield %j
+        }
+        yield %i
+      } else {
+        yield %x
+      }
+      yield %z
+    }
+    yield %y
+  }
+  return %r
+}
+"""
+
+example {
+  let only = RunTrials.Stages(walks = false, pairs = false)
+  RunTrials.left_of(shared_index, .switch, Polishing.Order(), only) == 3
+  RunTrials.left_of(shared_index, .count_ones, Polishing.Order(), only) == 2
+  for k in 1..3 { RunTrials.held(shared_index, [k, 3], 0, Polishing.Order(), only) == .same }
 }

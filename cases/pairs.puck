@@ -1,16 +1,16 @@
 /// Two addresses in one tuple are taken apart as any other two values. There are no vectors of addresses, so such a
 /// tuple is a struct of two.
-raw module Pairs
+module Pairs
 
 export fn alike(x: &[u8], y: &[u8]) -> bool {
-  let (a, b) = (address(x), address(y))
-  return a == b
+  let (a, b) = unsafe { (address(x), address(y)) }
+  return unsafe { a == b }
 }
 
 /// Two places, or none where [apart] does not hold.
 export fn either(x: &[u8; 8], apart: bool) -> bool {
-  let (a, b) = if apart then (address(x), address(x) + 4) else (null, null)
-  return a == b
+  let (a, b) = unsafe { if apart then (address(x), address(x) + 4) else (null, null) }
+  return unsafe { a == b }
 }
 
 example {

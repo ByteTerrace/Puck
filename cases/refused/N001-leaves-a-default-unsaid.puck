@@ -1,11 +1,11 @@
 // A constant that calls a broken function has no number, and the member that begins with it still has a default: who
 // makes the struct is not told that it lacks one.
-module Bits
+module OddBits
 export positional fn one(of: u32) -> u32 { return of | missing() }  // says N001
 
 module Walks
-import Bits
-const never: u32 = Bits.one(4)
+import OddBits
+const never: u32 = OddBits.one(4)
 struct Walk { ran_by: u32 = never }
 export fn begun() -> u32 {
   let walk = Walk()

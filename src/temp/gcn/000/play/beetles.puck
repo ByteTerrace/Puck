@@ -1,0 +1,144 @@
+/// The beetles that spark in pairs: how each goes from one thing that it does to the next. From `ElecBug.cpp` and
+/// `ElecBugState.cpp` of the original.
+module Beetles
+import Bearings
+import Casts
+import Floorplans
+import Foes
+import Gekkos
+import Points
+import Settings
+
+export const beetle: u32 = 28
+/// What it is doing. The numbers are those of the original.
+export const dies: u32 = 0
+export const waits: u32 = 1
+export const turns: u32 = 2
+export const walks: u32 = 3
+export const warns: u32 = 4
+export const strikes: u32 = 5
+export const warns_too: u32 = 6
+export const strikes_too: u32 = 7
+export const lies: u32 = 8
+export const rises: u32 = 9
+const fall: i32 = 0
+const walk: i32 = 1
+const wait: i32 = 2
+const warn: i32 = 3
+const strike: i32 = 4
+const tip: i32 = 5
+const rise: i32 = 6
+
+/// Among the notes: how long it was idle, how long it has done what it does, where it goes, whether it has looked for
+/// another one, and which one that is.
+export const idle: u32 = 0
+export const timer: u32 = 1
+export const goal: u32 = 0
+export const has_looked: u32 = 0
+export const mate: u32 = 0
+const has_stung: u32 = 1
+
+const ten: Gekkos.Single = Gekkos.of("10")
+
+/// The other one of its pair.
+export positional fn mate_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> u32 in 0..Casts.foes_most? {
+  let who = c.notes[f].who[mate] else { return none }
+  return Casts.foe_of(who)
+}
+/// `finishPartnerAndEffect`: neither knows the other any more.
+export positional fn part(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if let k = mate_of(c, f) { c.notes[k].who[mate] = none }
+  c.notes[f].who[mate] = none
+}
+// `setTargetPosition`.
+positional fn choose_goal(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let way = Floorplans.share(&c.dice, Bearings.turn)
+  let near = Foes.set(c, f, Settings.enemy_home_radius)
+  let far = near.plus(Floorplans.share(&c.dice, Foes.set(c, f, Settings.enemy_territory_radius).minus(near)))
+  let home = c.foes[f].home
+  c.notes[f].p[goal] = Points.Point(
+    x = Gekkos.fused(far, Bearings.sine(way), home.x),
+    y = home.y,
+    z = Gekkos.fused(far, Bearings.cosine(way), home.z),
+  )
+}
+positional fn leave(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let state = c.foes[f].state
+  c.foes[f].before = state
+  if state >= warns and state <= strikes_too { c.notes[f].n[idle] = Floorplans.share(&c.dice, ten) }
+  if state == strikes or state == strikes_too { part(&c, f) }
+  if state == lies { Foes.mark(&c, f, Casts.is_proof) }
+}
+/// Begins with [to], without an end of what came before it.
+export positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  c.foes[f].state = to
+  if to != walks { Foes.stand_still(&c, f) }
+  if to == dies or to == strikes or to == warns_too or to == strikes_too {
+    Foes.clear(&c, f, Casts.may_sleep)
+  } else {
+    Foes.mark(&c, f, Casts.may_sleep)
+  }
+  if to != dies and to != turns and to != walks and to != rises { c.notes[f].n[timer] = Gekkos.zero }
+  match to {
+    dies {
+      Foes.die(&c, f)
+      Foes.start_motion(&c, f, fall)
+    }
+    waits { Foes.start_motion(&c, f, wait) }
+    turns {
+      choose_goal(&c, f)
+      Foes.start_motion(&c, f, walk)
+    }
+    walks { Foes.start_motion(&c, f, walk) }
+    warns {
+      c.notes[f].k[has_looked] = 0
+      part(&c, f)
+      Foes.start_motion(&c, f, warn)
+    }
+    warns_too { Foes.start_motion(&c, f, warn) }
+    strikes, strikes_too { Foes.start_motion(&c, f, strike) }
+    lies {
+      part(&c, f)
+      Foes.clear(&c, f, Casts.is_proof)
+      Foes.start_motion(&c, f, tip)
+    }
+    rises { Foes.start_motion(&c, f, rise) }
+    else { }
+  }
+}
+/// `transit`.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  leave(&c, f)
+  begin(&c, f, to)
+}
+positional fn is_up(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return Foes.lives(c, f)
+      and not Foes.has(c, f, Casts.is_stone)
+      and c.foes[f].state >= waits
+      and c.foes[f].state <= strikes_too
+}
+/// `isBecomeChargeState`: another one may spark with it.
+export positional fn is_free(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return is_up(c, f) and c.foes[f].state <= walks
+}
+/// `pressCallBack`: a Pikmin that falls on it tips it over, and feels it where it sparks just then, for which see
+/// [stings].
+export positional fn press(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, who: u16 in 0..Casts.bodies_most) -> bool {
+  if Casts.piki_of(who) == none or not is_up(c, f) { return false }
+  let state = c.foes[f].state
+  change(&c, f, lies)
+  c.notes[f].k[has_stung] = if state == strikes or state == strikes_too then 1 else 0
+  return true
+}
+/// Whether it is a beetle that has just stung who fell on it. Asked once.
+export positional fn stings(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if c.foes[f].id != beetle or c.notes[f].k[has_stung] == 0 { return false }
+  c.notes[f].k[has_stung] = 0
+  return true
+}
+/// `earthquakeCallBack`: so does one that comes down near it.
+export positional fn jolt(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) { if is_up(c, f) { change(&c, f, lies) } }
+/// `doFinishStoneState`.
+export positional fn soften(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].state != lies { Foes.mark(&c, f, Casts.is_proof) }
+}

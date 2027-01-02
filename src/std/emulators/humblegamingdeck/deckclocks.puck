@@ -1,0 +1,17 @@
+/// Master clock frequencies and processor dividers of the two consoles.
+module DeckClocks
+
+/// Ticks of the NTSC clock in a second, times [clock_seconds]. The processor takes twelve for a cycle and the picture
+/// unit four for a dot.
+export const clock: u64 = 236250000
+
+export const clock_seconds: u64 = 11
+
+export const cycle_ticks: u64 = 12
+
+/// The PAL crystal is six times the 4,433,618.75 Hz color subcarrier.
+export const pal_clock: u64 = 53203425
+
+export const pal_seconds: u64 = 2
+
+export const pal_cycle: u64 = 16

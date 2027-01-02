@@ -1,0 +1,235 @@
+/// What waits in the ground until somebody comes: the Sheargrubs, the one that gets wings, and the Cloaking Burrow-nit
+/// that only its belly can be hurt at. How each goes from one thing that it does to the next, and what it makes of what
+/// others do to it. From `Ujia.cpp`, `Ujib.cpp`, `Tobi.cpp`, `Armor.cpp` and their states of the original.
+module Crawlers
+import Bearings
+import Casts
+import Foes
+import Gekkos
+import Parts
+import Points
+import Poses
+import Settings
+import Sites
+
+/// What they do. Each kind has numbers of its own for it. At a bridge they are never in a cave.
+export enum Doing: u8 {
+  dies = 0 is_crushed = 1 hides = 2 rises = 3 digs_in = 4 walks = 5 eats_bridge = 6 goes_home = 7 flies = 8 bites = 9
+  chews = 10 shakes = 11 misses = 12
+}
+const grub_states: [Doing; 14] = [
+  .dies, .is_crushed, .hides, .rises, .digs_in, .walks, .eats_bridge, .eats_bridge, .eats_bridge, .goes_home,
+  .eats_bridge, .bites, .chews, .eats_bridge
+]
+const fly_states: [Doing; 14] = [
+  .dies, .is_crushed, .hides, .rises, .digs_in, .walks, .eats_bridge, .eats_bridge, .eats_bridge, .goes_home, .flies,
+  .eats_bridge, .bites, .chews
+]
+const grass_states: [Doing; 14] = [
+  .dies, .eats_bridge, .eats_bridge, .eats_bridge, .hides, .eats_bridge, .eats_bridge, .eats_bridge, .eats_bridge,
+  .eats_bridge, .eats_bridge, .eats_bridge, .eats_bridge, .eats_bridge
+]
+const nit_states: [Doing; 14] = [
+  .dies, .hides, .rises, .digs_in, .walks, .eats_bridge, .eats_bridge, .eats_bridge, .goes_home, .eats_bridge, .bites,
+  .chews, .shakes, .misses
+]
+export const meek: u32 = 12
+export const winged: u32 = 14
+export const armored: u32 = 15
+export const grassy: u32 = 65
+
+/// What their files have besides.
+export const rises_below: u32 = 0
+export const lands_above: u32 = 1
+export const fly_height: u32 = 2
+export const bite_time: u32 = 1
+/// What they note: for how long it bites, and where it flies.
+export const timer: u32 = 0
+export const goal: u32 = 0
+
+positional fn doing_as(id: u32, n: u32 in 0..14) -> Doing {
+  return if id == grassy then grass_states[n]
+      else if id == armored then nit_states[n]
+      else if id == winged then fly_states[n]
+      else grub_states[n]
+}
+/// What it is doing now.
+export positional fn doing(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Doing {
+  return doing_as(c.foes[f].id, min(c.foes[f].state, 13))
+}
+/// The poison of a white one, and by which place of its file.
+export positional fn poison_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Gekkos.Single {
+  return Foes.rest(c, f, if c.foes[f].id == winged then 3 else 0)
+}
+positional fn move_for(id: u32, to: Doing) -> i32 {
+  let is_nit = id == armored or id == grassy
+  let is_fly = id == winged
+  return match to {
+    dies { 0 }
+    is_crushed { 1 }
+    hides, rises { if is_nit then 1 else 2 }
+    digs_in { if is_nit then 2 else 3 }
+    walks, goes_home { if is_nit then 3 else 4 }
+    flies { 5 }
+    bites { if is_nit then 5 else if is_fly then 7 else 6 }
+    chews { if is_nit then 6 else if is_fly then 8 else 7 }
+    shakes { 7 }
+    misses { 8 }
+    eats_bridge { 5 }
+  }
+}
+// `cleanup`.
+positional fn leave(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let is_nit = c.foes[f].id == armored
+  c.foes[f].before = c.foes[f].state
+  match doing(c, f) {
+    hides {
+      Foes.set_free(&c, f)
+      Foes.mark(&c, f, Casts.is_moving)
+      if is_nit { return }
+      c.bodies[b].is_solid = true
+      c.foes[f].is_hidden = false
+      Foes.clear(&c, f, Casts.is_proof | Casts.no_stone | Casts.is_unseen)
+    }
+    rises {
+      Foes.set_free(&c, f)
+      if not is_nit { Foes.clear(&c, f, Casts.wont_stop) }
+    }
+    digs_in {
+      Foes.set_free(&c, f)
+      if not is_nit { Foes.clear(&c, f, Casts.no_stone) }
+    }
+    flies { Foes.clear(&c, f, Casts.is_up | Casts.is_proof) }
+    bites { if not is_nit { Foes.clear(&c, f, Casts.wont_stop) } }
+    else { }
+  }
+}
+/// `init` of what it does.
+export positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: Doing) {
+  let id = c.foes[f].id
+  let is_nit = id == armored
+  c.foes[f].state = first(for i in 0..14u32 where doing_as(id, i) == to { i }) else 0
+  if to != .walks and to != .goes_home { Foes.stand_still(&c, f) }
+  match to {
+    dies, is_crushed {
+      if to == .is_crushed or id == winged { Foes.clear(&c, f, Casts.is_up) }
+      if to == .is_crushed or id == winged { c.foes[f].health = Gekkos.zero }
+      Foes.die(&c, f)
+      Foes.clear(&c, f, Casts.may_sleep)
+    }
+    hides {
+      Foes.fix(&c, f)
+      Foes.clear(&c, f, Casts.shows_health | Casts.is_moving)
+      if not is_nit {
+        c.bodies[Casts.foe_body(f)].is_solid = false
+        c.foes[f].is_hidden = true
+        Foes.mark(&c, f, Casts.is_proof | Casts.no_stone | Casts.is_unseen)
+      }
+    }
+    rises {
+      // `lifeIncrement`.
+      c.foes[f].harm = Gekkos.zero
+      Foes.clear(&c, f, Casts.was_hurt)
+      if Foes.is_dead(c, f) { c.foes[f].health = Gekkos.one }
+      Foes.fix(&c, f)
+      Foes.mark(&c, f, if is_nit then Casts.shows_health else Casts.shows_health | Casts.wont_stop)
+      c.foes[f].is_excited = true
+    }
+    digs_in {
+      Foes.fix(&c, f)
+      if not is_nit { Foes.mark(&c, f, Casts.no_stone) }
+      c.foes[f].is_excited = false
+    }
+    walks, goes_home { c.foes[f].next = none }
+    flies {
+      c.notes[f].p[goal] = c.bodies[Casts.foe_body(f)].w.at
+      choose(&c, f)
+      Foes.mark(&c, f, Casts.is_proof | Casts.is_up)
+      Foes.stand_still(&c, f)
+    }
+    bites { if is_nit { c.notes[f].n[timer] = Gekkos.zero } else { Foes.clear(&c, f, Casts.wont_stop) } }
+    else { }
+  }
+  Foes.start_motion(&c, f, move_for(id, to))
+  if to == .hides { Foes.halt(&c, f) }
+}
+/// `transit`.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: Doing) {
+  leave(&c, f)
+  begin(&c, f, to)
+}
+/// `randomFlyingTarget`: somewhere around its home, high up, as soon as it gets where it flies.
+export positional fn choose(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let at = c.bodies[b].w.at
+  var to = c.notes[f].p[goal]
+  if Points.ground_square(to, at).less(Points.ground_square(
+    Points.nowhere,
+    c.bodies[b].w.velocity,
+  ).over(Gekkos.of("2"))) {
+    let angle = Casts.chance(&c).times(Bearings.turn)
+    let far = Casts.chance(&c).times(Foes.set(c, f, Settings.enemy_territory_radius))
+    to = Points.plus(
+      Points.Point(x = far.times(Bearings.sine(angle)), y = Gekkos.zero, z = far.times(Bearings.cosine(angle))),
+      c.foes[f].home,
+    )
+  }
+  to.y = Sites.ground_at(c.site, at).plus(Foes.rest(c, f, fly_height))
+  c.notes[f].p[goal] = to
+  c.bodies[b].w.target.y = to.y.minus(at.y).times(Gekkos.of("2"))
+}
+
+// ---- What others do to it
+
+/// `damageCallBack` of the one with the armor: only what it has below can be hurt.
+export positional fn hurt(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  by: Gekkos.Single,
+  ball: u32 in 0..Parts.balls_most?,
+) -> bool {
+  if not Foes.has(c, f, Casts.is_stone) {
+    let k = ball else { return false }
+    if c.trees[c.bodies[Casts.foe_body(f)].tree].balls[k].id != soft { return false }
+  }
+  Foes.hurt(&c, f, by, Gekkos.one)
+  return true
+}
+const soft: u32 = 0x646D6731                // `dmg1`.
+/// Its `hipdropCallBack`.
+export positional fn pound(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, ball: u32 in 0..Parts.balls_most?) -> bool {
+  let is_hurt = hurt(&c, f, Foes.set(c, f, Settings.enemy_purple_piki_stun_damage), ball)
+  if is_hurt and not Foes.has(c, f, Casts.is_stone) { Foes.mark(&c, f, Casts.is_flat) }
+  return not is_hurt
+}
+/// `pressCallBack` of a Pikmin.
+export positional fn press(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let now = doing(c, f)
+  if Foes.has(c, f, Casts.is_stone) or c.foes[f].id == armored or c.foes[f].state <= 4 or now == .flies { return false }
+  change(&c, f, .is_crushed)
+  return true
+}
+/// `flyCollisionCallBack`: a Pikmin flies against the one in the air.
+export positional fn knock(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if c.foes[f].id != winged or Foes.has(c, f, Casts.is_stone) or doing(c, f) != .flies { return false }
+  change(&c, f, .dies)
+  return true
+}
+/// `doStartStoneState` and `doStartEarthquakeFitState`.
+export positional fn stiffen(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].id == winged { Foes.clear(&c, f, Casts.is_proof) }
+}
+/// `doFinishStoneState`, and the same after a stun.
+export positional fn wake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, was_stone: bool) {
+  if c.foes[f].id == winged and doing(c, f) == .flies { change(&c, f, .walks) }
+  if c.foes[f].id == armored and was_stone { c.foes[f].itch = Gekkos.zero }
+}
+/// `lifeRecover` of the one that flies: whether it did that.
+export positional fn heal(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if c.foes[f].id != winged or not Foes.has(c, f, Casts.is_up) { return false }
+  let most = Foes.set(c, f, Settings.enemy_health)
+  let now = Gekkos.fused(Gekkos.of("0.001"), most, c.foes[f].health)
+  c.foes[f].health = if now.above(most) then most else now
+  return true
+}

@@ -24,6 +24,7 @@ import SeatLayouts
 import Settling
 import Spans
 import Subjects
+import Turnings
 import Types
 import Typing
 import Writing
@@ -79,8 +80,8 @@ export positional fn untold(c: &Writing.Writer, doubts: [Modules.Doubt], from: u
   }
 }
 
-// The code of the draft as it stands, in rows that stay.
-positional fn copied(c: &Writing.Writer) -> Core.Code {
+/// The code of the draft as it stands, in rows that stay.
+export positional fn copied(c: &Writing.Writer) -> Core.Code {
   let d = &c.draft
   Writing.asks_ways(&c)
   if let whole = &d.regions.used()[0] { whole.end = d.steps.count }
@@ -187,12 +188,12 @@ export positional fn run_or_ask(c: &Writing.Writer, at: u32, from: u32, node: u3
   if calls or hands { c.s.kept.push(&c.s.constant_calls, code) }
   d.end_whole(mark)
   c.s.kept.push(&c.s.wanted, Subjects.Wanted(code = code, type = type, node = node))
-  for _ in 0..numbers_in(&c, type) { c.s.work.push(&to, Edges.End()) }
+  c.s.work.push_repeated(&to, Edges.End(), numbers_in(&c, type))
   return true
 }
 
 /// Tells that [doubt] is nothing that is known while a module is checked.
-export positional fn unknown(c: &Writing.Writer, doubt: Modules.Doubt) {
+positional fn unknown(c: &Writing.Writer, doubt: Modules.Doubt) {
   let node = doubt.node
   if doubt.says != "" {
     c.s.tell(
@@ -265,7 +266,7 @@ export positional fn start(c: &Writing.Writer, node: u32, type: u32) -> u32 {
   // An array begins with what a list says of each element, as a table that has a name, or with one value for all.
   let inner = Typing.ungrouped(&c.s, node)
   let is_named = c.s.kind(inner) == .Name or c.s.kind(inner) == .Select
-  if not can_begin(&c, node, inner, cell_of(&c, type), is_named) { return 0 }
+  if not can_begin(&c, node, inner, c.s.cell_of(type), is_named) { return 0 }
   if is_named {
     let found = Bodies.expression(&c, inner, 0)
     if of_table(&c, found, type, &all) { return Constants.run_of(&c, all.used()) }
@@ -276,7 +277,7 @@ export positional fn start(c: &Writing.Writer, node: u32, type: u32) -> u32 {
     }
   }
   let is_right = if c.s.kind(inner) == .List then listed(&c, inner, type, &all)
-      else value(&c, node, cell_of(&c, type), &all)
+      else value(&c, node, c.s.cell_of(type), &all)
   return if is_right then Constants.run_of(&c, all.used()) else 0
 }
 
@@ -328,13 +329,6 @@ positional fn of_table(c: &Writing.Writer, found: Writing.Found, type: u32, to: 
   if is_plain and not all(for number in numbers { Bounds.only(number).within(c.s.limits(is.of)) }) { return false }
   c.s.work.push_all(&to, numbers)
   return true
-}
-
-// The type of what an array of arrays has in the end.
-positional fn cell_of(c: &Writing.Writer, type: u32) -> u32 {
-  var of = type
-  while c.s.row(of).is.form == .array bound Desks.most_nested { of = c.s.row(of).is.of }
-  return of
 }
 
 // ---- Lists
@@ -466,6 +460,137 @@ positional fn fresh(c: &Writing.Writer) {
   }
 }
 
+/// Whether a value of [type] is numbers alone, and leads to nothing in memory. The view that the block of a constant
+/// array gives stands for its elements, whose number it says.
+export positional fn has_numbers(c: &Writing.Writer, type: u32) -> bool {
+  if type == 0 or not c.s.is_known(type) or c.s.row(type).traits & .open != .none { return false }
+  var of = type
+  if c.s.row(of).is.form == .view {
+    if c.s.row(of).is.marks & .sized == .none { return false }
+    of = c.s.row(of).is.of
+  }
+  while c.s.row(of).is.form == .array bound Desks.most_nested { of = c.s.row(of).is.of }
+  return all(for one in c.draft.atoms_of(of) { is_number(c.s.row(one).is.form) })
+}
+
+positional fn is_number(form: Types.Form) -> bool {
+  return form == .plain or form == .choice or form == .tag or form == .entry
+}
+
+// The steps of how many values all turns may take together. More could be one turn that never ends, which is found by
+// reading it alone, and that costs the steps of one value.
+const most_shared: u32 = 16
+
+// Whether the elements of the type [of] that a loop gives for its turns [over] can be what one code gives ([gathered]).
+positional fn can_gather(c: &Writing.Writer, over: Bodies.ListedRange, of: u32) -> bool {
+  let is = c.s.row(of).is
+  if not c.s.gathers or over.count < 2 or is.form == .array or is.form == .view { return false }
+  if c.s.row(of).traits & (.in_place | .entries) != .none or not has_numbers(&c, of) { return false }
+  if u64(over.count) * Constants.atoms_in(&c, of) > Types.most_atoms { return false }
+  // The place of an element is the counter less its first number. Far from 0 nobody proves that to be a place.
+  let _ = i32(over.first.near()) else { return false }
+  return true
+}
+
+// Puts the numbers of the elements behind [to] that the loop [node] with the [parts] gives for its turns [over], each
+// of the type [of] and as [last] says it, as what one code gives: the loop itself, which fills an array. So that is
+// read, made and proved once, however many turns there are. The counter is no constant in it, so it can be refused what
+// each turn by itself is allowed. Whoever let the loops be gathered ([Subjects.Subject.gathers]) has the constant read
+// again without that where anything was told.
+positional fn gathered(
+  c: &Writing.Writer,
+  node: u32,
+  parts: Turnings.Each,
+  last: u32,
+  over: Bodies.ListedRange,
+  of: u32,
+  to: &Lists.List(Edges.End),
+) -> bool {
+  c.s.has_gathered = true
+  fresh(&c)
+  let from = c.draft.steps.count
+  c.draft.rests()
+  let whole = c.s.typed(Types.Type(form = .array, of = of, count = over.count))
+  let room = c.draft.work(Core.Step(op = .stack, type = c.draft.place_type(whole, true)), [])
+  return fills(&c, node, parts, last, over, of, room) and asks_all(&c, node, room, whole, from, &to)
+}
+
+// Puts the numbers of the array of the type [whole] at [room] behind [to], which the steps from [from] on fill, as the
+// view that the code gives.
+positional fn asks_all(
+  c: &Writing.Writer,
+  node: u32,
+  room: u32,
+  whole: u32,
+  from: u32,
+  to: &Lists.List(Edges.End),
+) -> bool {
+  let is = c.s.row(whole).is
+  let shown = c.s.typed(Types.Type(form = .view, marks = .sized, of = is.of, count = is.count))
+  let made = Settling.stored(&c, Operators.value(&c, Settling.whole_view(&c, room, whole, false), shown), shown, node)
+  if made == nowhere { return false }
+  let asked = c.s.wanted.count
+  let is_right = run_or_ask(&c, made, from, node, &to)
+  if let own = &c.s.wanted.used()[asked] { own.values = min(is.count, most_shared) }
+  return is_right
+}
+
+// Writes the loop of [gathered], which puts the element of each turn into the array at [room].
+positional fn fills(
+  c: &Writing.Writer,
+  node: u32,
+  parts: Turnings.Each,
+  last: u32,
+  over: Bodies.ListedRange,
+  of: u32,
+  room: u32,
+) -> bool {
+  let d = &c.draft
+  let names = d.locals.count
+  let first = d.number_in(over.type, over.first, 0)
+  let end = d.number_in(over.type, over.first.more(if parts.is_inclusive then over.count - 1 else over.count), 0)
+  let goes = Turnings.Range(from = first, until = end, type = over.type, is_right = true)
+  let turns = stack(Turnings.For)
+  let changed = Turnings.assigned(&c, node)
+  let around = c.around.count
+  Turnings.each_opens(&c, goes, parts, node, Turnings.Limit(), Turnings.Past(), changed, &turns)
+  // The source has no loop here but one element for each turn, so a `break` or a `continue` finds none to leave: it
+  // would keep an element from being there.
+  let own = c.around.last() else Writing.Around()
+  let is_open = c.around.count > around
+  if is_open { let _ = c.around.pop() }
+  let value = turn_of(&c, last, of)
+  if is_open { d.room.push(&c.around, own) }
+  if value != nowhere {
+    let nth = d.subtract(turns.i, first, over.type)
+    let at = d.pure(Core.Step(op = .element, type = d.place_type(of, true)), stack([room, nth]))
+    let _ = d.put(Core.Step(op = .store, flags = .made, type = of), stack([at, value]))
+  }
+  Turnings.each_ends(&c, &turns)
+  d.end_names(names)
+  d.forget_names(names)
+  return value != nowhere
+}
+
+// The element of the type [of] that [node] gives for a turn, or [nowhere]: an expression, or a block that gives it at
+// its end or by a `return`.
+positional fn turn_of(c: &Writing.Writer, node: u32, of: u32) -> u32 {
+  c.gives = of
+  c.is_expression = c.s.kind(node) != .Block
+  if c.is_expression { return placed(&c, node, of) }
+  let d = &c.draft
+  let at = d.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
+  let _ = d.enter(at)
+  c.returns_to = at
+  let last = Bodies.block_value(&c, node, of)
+  c.returns_to = nowhere
+  d.leave(at, stack([last]))
+  d.end()
+  let gives = d.close(at, stack([of]))
+  if last == nowhere { return nowhere }
+  return d.operands.get(gives.at) else nowhere
+}
+
 // A loop in a list can supply no elements. Only a mistake gives `none`.
 positional fn turned(
   c: &Writing.Writer,
@@ -478,6 +603,9 @@ positional fn turned(
   let d = &c.draft
   let body = parts.body
   let last = if c.s.count(body) == 1 and c.s.kind(c.s.first(body)) == .Value then c.s.first(c.s.first(body)) else body
+  if can_gather(&c, over, of) {
+    return if gathered(&c, node, parts, last, over, of, &to) then over.count else none
+  }
   for i in 0..over.count {
     let names = d.locals.count
     let counter = d.number_in(over.type, over.first.more(i), 0)
@@ -751,7 +879,7 @@ positional fn holds(
 
 // Whether a constant can hold elements of the type [of], which is told if not.
 positional fn can_hold(c: &Writing.Writer, of: u32, node: u32) -> bool {
-  let cell = cell_of(&c, of)
+  let cell = c.s.cell_of(of)
   let row = c.s.row(cell)
   if row.traits & (.constant | .entries) != .none { return Typing.keeps(&c.s, cell, node, .constant) }
   c.s.tell(
@@ -789,21 +917,7 @@ positional fn array(c: &Writing.Writer, own: &Modules.Constant, type: u32, node:
   if by == c.s.desk.unknown { return false }
   let of = Typing.said(&c.s, c.s.first(type), .element)
   if not c.s.is_known(of) or not can_hold(&c, of, c.s.first(type)) { return false }
-  let parts = c.s.parts(by)
-  let is = c.s.row(by).is
-  let counts = is.form == .choice
-      and is.marks & .set == .none
-      and all(for k in 0..length(parts) { parts[k].type == 0 and c.s.number_in_run(parts[k].number) == Edges.of(k) })
-  if not counts {
-    c.s.tell(
-      .T016,
-      size,
-      "Enum indices need numbers from zero and no payloads\nhelp: Specify the table length.\nplaceholder: 1",
-      "",
-      "",
-    )
-    return false
-  }
+  if Typing.index_count(&c.s, size, by, of) == none { return false }
   return by_variants(&c, &own, of, by, inner) else false
 }
 
@@ -877,7 +991,7 @@ positional fn by_variants(
   node: u32,
 ) -> bool depth Desks.most_nested bound greatest(u32) {
   let parts = c.s.parts(by)
-  let count = u32(min(length(parts), 1 << 16))
+  let count = u32(length(parts)) else { return false }
   let is_named = c.s.kind(node) == .List
       and c.s.count(node) > 0
       and all(for k in 0..c.s.count(node) { c.s.kind(c.s.part(node, k)) == .Argument })
@@ -943,9 +1057,8 @@ positional fn unnamed(c: &Writing.Writer, node: u32, by: u32) {
   var from = whole.start
   for k in 0..count {
     let start = c.s.tree.span(c.s.part(node, k)).start
-    c.s.kept.push_all(&to, source[from..start] else "")
-    c.s.kept.push_all(&to, c.s.text(parts[k].name))
-    c.s.kept.push_all(&to, " = ")
+    let before = source[from..start] else ""
+    c.s.kept.push_parts(&to, [before, c.s.text(parts[k].name), " = "])
     from = start
   }
   c.s.kept.push_all(&to, source[from..whole.end] else "")

@@ -144,12 +144,15 @@ positional fn much(
   f.ranges.count = 0
   Hidden.ranges(&m, &c.room, root.shape, 0, &f.ranges)
   var covered: u64 = 0
-  for r in f.ranges.used() {
-    let a = max(r.from, low)
-    let b = min(r.to, high)
-    if a < b { covered = sat(covered + (b - a)) }
-  }
+  for r in f.ranges.used() { covered = sat(covered + shared(r, low, high)) }
   return if covered == 0 then .nothing else if covered >= high - low then .all else .some
+}
+
+// How many bytes of [r] lie in `from..to`.
+positional fn shared(r: Hidden.Range, from: u64, to: u64) -> u64 {
+  let a = max(r.from, from)
+  let b = min(r.to, to)
+  return if a < b then b - a else 0
 }
 
 // The bytes that a value of [type] has in memory.
@@ -417,9 +420,7 @@ positional fn same_within(f: &Flow, c: &Edited.Code, m: &Pir.Module, whole: u32,
   var there: u64 = 0
   for i in 0..split {
     let r = all[i] else Hidden.Range(from = 0, to = 0)
-    let a = max(r.from, at)
-    let b = min(r.to, end)
-    if a < b { there = sat(there + (b - a)) }
+    there = sat(there + shared(r, at, end))
   }
   var wanted: u64 = 0
   var both: u64 = 0
@@ -428,9 +429,7 @@ positional fn same_within(f: &Flow, c: &Edited.Code, m: &Pir.Module, whole: u32,
     wanted = sat(wanted + sat(w.to - w.from))
     for i in 0..split {
       let r = all[i] else Hidden.Range(from = 0, to = 0)
-      let a = max(r.from, w.from)
-      let b = min(r.to, w.to)
-      if a < b { both = sat(both + (b - a)) }
+      both = sat(both + shared(r, w.from, w.to))
     }
   }
   return there == wanted and both == wanted
@@ -531,14 +530,4 @@ positional fn takes(f: &Flow, c: &Edited.Code, m: &Pir.Module, to: Info, from: i
   let root = f.known(&c, to.root)
   if root.shape == 0 { return root.holds or c.step(c.maker(to.root)).op == .stack }
   return f.much(&c, &m, root, from, sat(from + size), to.exact) == .all
-}
-
-/// The buffers of [c] that a secret may go into though no type says so, by the steps that make them: these are erased
-/// before the function returns, as those with a shape are.
-export positional fn held(f: &Flow, c: &Edited.Code, to: &Lists.List(u32)) {
-  for at in 0..c.steps.count {
-    let step = c.step(at)
-    if step.op != .stack or step.shape != 0 { continue }
-    if f.known(&c, c.result(at)).holds { c.room.push(&to, at) }
-  }
 }

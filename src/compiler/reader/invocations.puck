@@ -12,7 +12,6 @@ import Modules
 import Naming
 import Playing
 import Designating
-import Settling
 import Typing
 import Waiting
 import Writing
@@ -159,7 +158,7 @@ positional fn behind(c: &Writing.Writer, callee: u32) -> Route {
 
 // Whether [callee] is `named` behind the id type [type].
 positional fn is_named(c: &Writing.Writer, type: u32, callee: u32) -> bool {
-  return c.s.row(type).is.marks & .id != .none and c.s.tree.tokens.text(Settling.last_token(&c, callee)) == "named"
+  return c.s.row(type).is.marks & .id != .none and Naming.last_name(&c.s, callee) == "named"
 }
 
 positional fn called_constant(c: &Writing.Writer, callee: u32, name: [u8]) {
@@ -175,7 +174,7 @@ positional fn called_constant(c: &Writing.Writer, callee: u32, name: [u8]) {
 positional fn there(c: &Writing.Writer, callee: u32) -> Route {
   let base = c.s.first(callee)
   let at = c.s.module_named(c.s.name(base, 0))
-  if at == nowhere or Naming.interface_of(&c.s, c.s.word(base, 0)) != "" {
+  if at == nowhere {
     Naming.no_module(&c, base, c.s.word(base, 0))
     return Route()
   }
@@ -195,7 +194,7 @@ positional fn there(c: &Writing.Writer, callee: u32) -> Route {
 /// What the call of the name behind the dot of [callee] means on the value [found], which stands in front of that.
 export positional fn on_value(c: &Writing.Writer, callee: u32, found: Writing.Found) -> Route {
   if found.is == .broken { return Route() }
-  let name = c.s.tree.tokens.text(Settling.last_token(&c, callee))
+  let name = Naming.last_name(&c.s, callee)
   let is = c.s.row(found.type).is
   if is.form == .population { return Route(means = .people) }
   if is.form == .special { return Route(means = .hosted) }

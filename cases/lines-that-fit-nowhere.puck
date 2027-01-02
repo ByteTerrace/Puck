@@ -1,0 +1,7 @@
+/// A program decides only those lines with `=>` of the library that fit somewhere in it. Nobody can use the lines of
+/// `Integers.nearest_divide` where nothing says that the divisor is a power of two, so nothing is proved for it.
+// puckc ask Shares.share --steps --cache-report lacks "decided anew"
+module Shares
+import Integers
+fn share(all: i32, by: i32 in 2..=1000) -> i32 { return Integers.nearest_divide(a = all, b = by) }
+example { share(all = 7, by = 2) == 4 and share(all = 20, by = 10) == 2 }

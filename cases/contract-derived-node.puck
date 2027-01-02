@@ -1,0 +1,21 @@
+// puckc compose --out out/own
+interface Door { fn open() -> u32 node }
+module Wall implements Door
+export fn open() -> u32 { return 0 }
+module Gate implements Door
+export fn open() -> u32 { return 1 }
+module Scheduler
+state { }
+export unsafe fn run(host: Host, node: &State, boot: ptr) -> u32 { return Door.open() }
+node Base {
+  os windows
+  rate 60
+  worlds 16
+  retiring 2
+  takes Door, Wall, Gate
+  window = image Gate()
+  bind Door = window
+  entry Scheduler()
+  budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }
+}
+node Closed from Base { bind Door = Wall }

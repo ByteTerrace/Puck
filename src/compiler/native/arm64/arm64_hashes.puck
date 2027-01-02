@@ -32,16 +32,14 @@ const eor_r: u16 = row("eor Rd,Rn,Rm,Yh")
 const lsr: u32 = 1
 const ror: u32 = 3
 
-positional fn arg(s: &Leaves.Work, i: Lir.Ins, k: u32) -> Lir.Arg { return s.code.used(i)[k] else Lir.Arg.absent }
-
 // Puts the four words of the operand [k] into the registers [to], by lane from the lowest.
 positional fn words(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, k: u32, to: [u32; 4]) {
-  let v = w.read_in_vector(arg(&s, i, k), v30)
+  let v = w.read_in_vector(s.code.operand(i, k), v30)
   for lane in 0..4u32 { ArmLanes.take_lane(&w, to[lane], v, 4, lane) }
 }
 
 positional fn give(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, v: u32) {
-  w.close_vector(s.code.defined(i)[0] else Lir.Arg.absent, v)
+  w.close_vector(s.code.definition(i, 0), v)
 }
 
 // Makes the result of the four registers [from], by lane.
@@ -180,7 +178,7 @@ positional fn schedule(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, op: Pir.
 
 // A round of AES, its way back, and the mixing of columns alone.
 positional fn cipher(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, op: Pir.Op) {
-  let state = w.read_in_vector(arg(&s, i, 0), v30)
+  let state = w.read_in_vector(s.code.operand(i, 0), v30)
   if op == .aes_inverse_mix {
     w.m.by_name("aesimc Vd.16b,Vn.16b", "dn", [v29, state])
     give(&w, &s, i, v29)
@@ -188,7 +186,7 @@ positional fn cipher(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, op: Pir.Op
   }
   let back = op == .aes_inverse_round or op == .aes_inverse_last_round
   w.m.by_name("mov Vd.b,Vn.b", "qdnm", [1, v29, state, state])
-  let key = w.read_in_vector(arg(&s, i, 1), v31)
+  let key = w.read_in_vector(s.code.operand(i, 1), v31)
   // The round key of zeros is in `v30`, which the state has left.
   w.m.by_name("eor Vd.b,Vn.b,Vm.b", "qdnm", [1, v30, v30, v30])
   w.m.by_name(if back then "aesd Vd.16b,Vn.16b" else "aese Vd.16b,Vn.16b", "dn", [v29, v30])
@@ -204,7 +202,7 @@ positional fn cipher(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, op: Pir.Op
 // `SubWord` of lanes 1 and 3 and the same turned (FIPS 197 §5.2). Where all four columns of a state are one word, the
 // shifting of rows changes nothing, so `aese` with a key of zeros is `SubWord` of it.
 positional fn key_words(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let from = w.read_in_vector(arg(&s, i, 0), v30)
+  let from = w.read_in_vector(s.code.operand(i, 0), v30)
   ArmLanes.take_lane(&w, 0, from, 4, 1)
   ArmLanes.take_lane(&w, 2, from, 4, 3)
   w.m.by_name("eor Vd.b,Vn.b,Vm.b", "qdnm", [1, v31, v31, v31])

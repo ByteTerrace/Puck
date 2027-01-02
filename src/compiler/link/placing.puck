@@ -385,9 +385,8 @@ positional fn want(l: &Linker, r: &Reached, name: u32) {
 
 // Has the thunks for a platform slot placed too: that of either system.
 positional fn slot(l: &Linker, m: &Pir.Module, r: &Reached, name: u32) {
-  if any(for one in r.slots.used() { one == name }) { return }
-  l.room.push(&r.slots, name)
-  if not any(for one in l.platforms.used() { one == name }) { l.room.push(&l.platforms, name) }
+  if not l.room.push_new(&r.slots, name) { return }
+  l.room.push_new(&l.platforms, name)
   let text = Pir.text(of = &m, symbol = name)
   let rest = text[2..] else ""
   l.want(&r, l.joined(&m, "out sysv ", rest))
@@ -395,7 +394,7 @@ positional fn slot(l: &Linker, m: &Pir.Module, r: &Reached, name: u32) {
 }
 
 /// The code of the function [name] that an earlier link made, for the wide target or the other one.
-export positional fn had(l: &Linker, name: u32, wide: bool) -> Linked.Piece? {
+positional fn had(l: &Linker, name: u32, wide: bool) -> Linked.Piece? {
   let there = if wide then Linked.entry(&l.wide_at, name) else Linked.entry(&l.low_at, name)
   if there == 0 { return none }
   if wide { return l.wide.get(there - 1) }
@@ -471,13 +470,13 @@ positional fn gather(
 // ---- Their order
 
 // Whether the piece [a] of [pieces] lies in front of [b].
-positional fn lies_before(pieces: [Linked.Piece], texts: [u8], spans: [Spans.Span], a: u32, b: u32) -> bool {
+positional fn lies_before(pieces: [Linked.Piece], m: &Pir.Module, a: u32, b: u32) -> bool {
   let x = pieces[a] else { return false }
   let y = pieces[b] else { return false }
   let xr: u32 = if x.row == 0 then nowhere else x.row
   let yr: u32 = if y.row == 0 then nowhere else y.row
   if xr != yr { return xr < yr }
-  return Views.is_less(a = name_in(texts, spans, x.name), b = name_in(texts, spans, y.name))
+  return Views.is_less(a = Pir.text(of = &m, symbol = x.name), b = Pir.text(of = &m, symbol = y.name))
 }
 
 // The pieces of [r] in the order in which they lie: those of the module in its order, and behind them what the linker
@@ -485,19 +484,12 @@ positional fn lies_before(pieces: [Linked.Piece], texts: [u8], spans: [Spans.Spa
 positional fn ordered(l: &Linker, m: &Pir.Module, r: &Reached) -> [Linked.Piece] {
   let count = r.pieces.count
   let order: &[u32] = l.room.zeros(count)
-  for k in 0..length(order) { order[k] = wrap(u32(k)) else { break } }
+  Views.count_up(to = order)
   let pieces = r.pieces.used()
-  let texts = m.text.used()
-  let spans = m.symbols.used()
-  l.room.sort(items = order, less = (a, b) { lies_before(pieces, texts, spans, a, b) })
+  l.room.sort(items = order, less = (a, b) { lies_before(pieces, &m, a, b) })
   let made = stack(Lists.List(Linked.Piece))
   for k in order { if let one = pieces[k] { l.room.push(&made, one) } }
   return made.used()
-}
-
-positional fn name_in(text: [u8], symbols: [Spans.Span], symbol: u32) -> [u8] {
-  let span = symbols[symbol] else { return "" }
-  return span.view(text) else []
 }
 
 // What is worked out about the functions that have their order.
@@ -617,7 +609,7 @@ positional fn is_at(all: [u8], n: u32, digest: [u8]) -> bool {
 positional fn join(l: &Linker, m: &Pir.Module, p: &Plan) {
   let count = u32(min(length(p.order), nowhere))
   p.stand = l.room.zeros(count)
-  for k in 0..count { p.stand[k] = k else { return } }
+  Views.count_up(to = p.stand)
   let keys = stack(Lists.List(u8))  // The digests, of 32 bytes each, one behind the other.
   let owners = stack(Lists.List(u32))
   let index = stack(Indexes.Index)
@@ -716,7 +708,7 @@ positional fn lay_out(l: &Linker, m: &Pir.Module, p: &Plan, to: &Linked.Program,
   for k in 0..count {
     let one = p.order[k] else { break }
     if (p.stand[k] else k) != k { continue }
-    total = Integers.align_up(x = total, to = max(u64(one.line), 16)) else greatest(u64)
+    total = Integers.align_up_sat(x = total, to = max(u64(one.line), 16))
     guessed[k] = wrap(u32(total & 0xFFFFFFFF)) else { break }
     total = sat(total + length(one.bytes))
   }
@@ -756,11 +748,9 @@ positional fn lay_out(l: &Linker, m: &Pir.Module, p: &Plan, to: &Linked.Program,
       if stretch == nowhere or not x.called or place == 0 { continue }
       let twin = p.stand[place - 1] else 0
       let there = guessed[twin] else 0
-      let away: u32 = if there > offset then there - offset else wrap(offset - there)
+      let away = Integers.abs_difference(a = there, b = offset)
       // What is in between moves things apart by far less than half of what a call reaches.
-      if away >= reach / 2 and not any(for had in far.used() { had == x.symbol }) {
-        l.room.push(&far, x.symbol)
-      }
+      if away >= reach / 2 { l.room.push_new(&far, x.symbol) }
     }
     if stretch != nowhere and (to.text.count - begins >= stretch or k + 1 == count) {
       for symbol in far.used() {
@@ -821,10 +811,8 @@ positional fn lay_tables(l: &Linker, m: &Pir.Module, p: &Plan, to: &Linked.Progr
     }
   }
   let all = pooled.used()
-  let texts = m.text.used()
-  let spans = m.symbols.used()
   l.room.sort(items = &all, less = (a, b) {
-    Views.is_less(a = name_in(texts, spans, a.symbol), b = name_in(texts, spans, b.symbol))
+    Views.is_less(a = Pir.text(of = &m, symbol = a.symbol), b = Pir.text(of = &m, symbol = b.symbol))
   })
   for x in all {
     Supplies.fill_to(&l.room, &to.tables, u32(max(min(length(x.bytes), 4096), 1)), 0)
@@ -972,7 +960,7 @@ example {
   room.push(&linked.functions, sample_of(twice, "eleven byte"))
   room.push(&linked.functions, sample_of(once, "four"))
   room.push(&linked.functions, sample_of([], "three"))
-  for _ in 0..5 { room.push(&linked.placed_at, 0) }
+  room.push_repeated(&linked.placed_at, 0, 5)
   room.push(&linked.placed_at, 2)
   bytes_from(&room, &linked, 0) == 15 and bytes_from(&room, &linked, 1) == 4 and bytes_from(&room, &linked, 2) == 5
 }

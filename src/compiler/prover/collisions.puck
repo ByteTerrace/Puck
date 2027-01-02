@@ -27,6 +27,7 @@ import Proven
 import Reruns
 import Subjects
 import Texts
+import Views
 
 const nowhere: u32 = Core.nowhere
 
@@ -96,13 +97,8 @@ export positional fn tells(s: &Subjects.Subject, body: &Core.Body, facts: &Prove
     let own = all[at]
     if own.op != .check or own.asks != .apart { continue }
     // The draw that asks stands behind it, with the same node.
-    var source = nowhere
-    for behind in at + 1..length(all) {
-      let one = all[behind] else { break }
-      if one.op != .draw or one.node != own.node { continue }
-      source = one.number
-      break
-    }
+    let source = first(for one in all[at + 1..] where one.op == .draw and one.node == own.node { one.number })
+        else nowhere
     if source == nowhere { continue }
     let drew = Drew(step = sat(u32(at)), node = own.node, source = source, index = body.read(own, 0))
     s.work.push(&draws, drew)
@@ -155,13 +151,10 @@ positional fn repeated(s: &Subjects.Subject, node: u32, other: u32) {
 
 // Notes at each refusal from the mistake [from] on that it rests on values that are not known.
 positional fn says_unsure(s: &Subjects.Subject, from: u32) {
-  let mistakes = s.book.mistakes.used()
-  for nth in u64(from)..length(mistakes) {
-    s.book.adds_note(
-      nth,
-      "Which values the functions that the block is handed to run it with is not known here, so they count as the same",
-    )
-  }
+  s.book.adds_notes(
+    from,
+    "Which values the functions that the block is handed to run it with is not known here, so they count as the same",
+  )
 }
 
 // Notes at each refusal from the mistake [from] on that no two turns with one index were found, only that the search
@@ -173,8 +166,7 @@ positional fn says_cut_off(s: &Subjects.Subject, from: u32) {
     Texts.decimal(most_tried, digits),
     " turns were tried, so there may be none"
   ])
-  let mistakes = s.book.mistakes.used()
-  for nth in u64(from)..length(mistakes) { s.book.adds_note(nth, note) }
+  s.book.adds_notes(from, note)
 }
 
 // ---- What an index is made of
@@ -390,12 +382,9 @@ positional fn enters(e: &Equation, one: Turns) {
   // There is room for the loops of two draws, and nobody puts more into it.
   let count = e.count
   if count >= most_unknowns { return }
-  for k in 0..count {
-    let at = count - 1 - k
-    if at < place { break }
-    e.parts[at + 1] = e.parts[at]
-  }
-  e.parts[min(place, count)] = own
+  let at = min(place, count)
+  Views.copy_within(items = &e.parts, to = u64(at) + 1, from = u64(at), count = u64(count - at)) else { return }
+  e.parts[at] = own
   e.count = count + 1
 }
 
@@ -453,26 +442,10 @@ positional fn crosses(x: Turns, y: Turns, target: i256) -> bool {
   // step * i == due - every * k
   let low = max(Integers.floor_divide(a = sat(sat(due - every * y.high) + (step - 1)), b = step), x.low)
   let high = min(Integers.floor_divide(a = sat(due - every * y.low), b = step), x.high)
-  let back = inverse(Integers.floor_modulo(a = step, b = every), every)
-  let turns = Integers.floor_modulo(a = back * Integers.floor_modulo(a = due, b = every), b = every)
-  return low + Integers.floor_modulo(a = turns - low, b = every) <= high
-}
-
-// The number below [every] that makes 1 of [of], but for multiples of [every], with which it has no factor in common.
-positional fn inverse(of: i256 in 0.., every: i256 in 1..=longest) -> i256 in 0..=longest {
-  var rest: i256 = every
-  var next: i256 = of
-  var back: i256 = 0
-  var one: i256 = 1
-  // None of these is ever past [every]. Each two steps halve what is left of 62 bits.
-  while next > 0 bound 200 {
-    let times = rest / next
-    let left = rest % next
-    let was = wrap(back - times * one)
-    rest = next
-    next = left
-    back = one
-    one = was
+  // The two have no factor in common, so `step` has an inverse modulo `every`.
+  let back = Integers.inverse_mod(n = u64(Integers.floor_modulo(a = step, b = every)), modulus = u64(every)) else {
+    return false
   }
-  return Integers.floor_modulo(a = back, b = every)
+  let turns = Integers.floor_modulo(a = i256(back) * Integers.floor_modulo(a = due, b = every), b = every)
+  return low + Integers.floor_modulo(a = turns - low, b = every) <= high
 }

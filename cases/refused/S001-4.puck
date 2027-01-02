@@ -1,4 +1,4 @@
-raw module Wrong
+module Wrong
 struct Box { view: [u8] }
 fn f() -> u32 {
   // says S001 suggestion

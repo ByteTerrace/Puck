@@ -14,11 +14,12 @@ import Core
 import Draft
 import Edges
 import Kinds
+import Relations
 
 const nowhere: u32 = Core.nowhere
 
 /// The most different numbers of one sum.
-export const most: u32 = 16
+const most: u32 = 16
 
 // How deep sums stand in each other.
 const most_deep: u32 = 48
@@ -157,7 +158,7 @@ positional fn gather(
     }
     subtract {
       part(&s, &d, unit, first, lane, times, is_beside)
-      part(&s, &d, unit, second, lane, opposite(times), is_beside)
+      part(&s, &d, unit, second, lane, Relations.opposite(times), is_beside)
     }
     scale {
       // The number that its operand is, counted in other steps.
@@ -166,7 +167,7 @@ positional fn gather(
     negate {
       // A fixed-point number counts once, for or against.
       if is_whole {
-        part(&s, &d, unit, first, lane, opposite(times), is_beside)
+        part(&s, &d, unit, first, lane, Relations.opposite(times), is_beside)
       } else {
         put(&s, value, lane, times, is_beside)
       }
@@ -239,9 +240,6 @@ export positional fn is_each(d: &Draft.Draft, value: u32, unit: Edges.End, kind:
   if is.form != .plain or not is.kind.is_integer() or d.is_loose(value) { return false }
   return Bounds.result(.multiply, t.limits(type), Bounds.only(unit)).within(Bounds.full(kind))
 }
-
-// The number [times] of a sum turned around ([Sum.is_far]).
-positional fn opposite(times: i256) -> i256 { return if times == least(i256) then times else -times }
 
 // How many lanes the vector [value] has.
 positional fn lanes_of(d: &Draft.Draft, value: u32) -> u32 {

@@ -1,6 +1,7 @@
 /// The cable with which a snow speeder ties the legs of an AT-AT together: it runs out link by link behind the speeder,
 /// lies down around the four legs, and falls to the ground when it is let go. The original has it in `towcable.c`.
 module Cables
+import Crafts
 import Frames
 import Grounds
 import Poses
@@ -32,6 +33,7 @@ export struct Link without == {
   frame: Frames.Frame                         // From where it is to the next one, as long as that is far.
   is_on: bool = false
   has_landed: bool = false
+  eye: Crafts.Watch
 }
 export struct Cable without == {
   state: State = .rests

@@ -1,0 +1,120 @@
+/// Made-up maps of stops and ways, and what is asked about them: `reference/routes.h` makes and asks the same.
+module Ramblings
+import Draws
+import Gekkos
+import Points
+import Texts
+import Trails
+
+export struct Ramble without == { map: Trails.Map search: Trails.Search }
+
+const n40: Gekkos.Single = Gekkos.of("40")
+const half = Gekkos.half
+
+// On an even map many ways are as long as others.
+positional fn spot(d: &Draws.Draw, column: i32, row: i32, is_even: bool) -> Points.Point {
+  if is_even {
+    return Points.Point(x = Gekkos.whole(column).times(n40), y = Gekkos.zero, z = Gekkos.whole(row).times(n40))
+  }
+  let x = Gekkos.whole(column).times(n40).plus(Gekkos.whole(Draws.from(&d, 0, 60)).times(half))
+  let y = Gekkos.whole(Draws.from(&d, 0, 40)).times(half)
+  return Points.Point(
+    x = x,
+    y = y,
+    z = Gekkos.whole(row).times(n40).plus(Gekkos.whole(Draws.from(&d, 0, 60)).times(half)),
+  )
+}
+positional fn make(m: &Trails.Map, d: &Draws.Draw) -> bool {
+  let is_even = Draws.from(&d, 0, 2) == 0
+  let wide = Draws.from(&d, 1, 14)
+  let count: u32 in 0..=140 = u32(Draws.from(&d, 2, 140)) else 2
+  m.count = count
+  let odds = min(Draws.from(&d, 1, 12), 12)
+  for i in 0..count {
+    let column = i32(i) % max(wide, 1)
+    let row = i32(i) / max(wide, 1)
+    m.stops[i] = Trails.Stop(at = spot(&d, column, row, is_even), radius = Gekkos.whole(Draws.from(&d, 0, 60)))
+    let ways = u32(Draws.from(&d, 0, 5)) else 0
+    var n: u32 in 0..=Trails.ways_most = 0
+    for _ in 0..ways {
+      // Mostly to a stop nearby, now and then to any.
+      let kind = Draws.from(&d, 0, 9)
+      let to = if kind == 0 then Draws.from(&d, 0, 139)
+          else if kind < 4 then i32(i) + 1
+          else if kind < 6 then i32(i) - 1
+          else if kind < 8 then i32(i) + wide
+          else i32(i) - wide
+      if to < 0 or to >= i32(count) or to == i32(i) or n >= Trails.ways_most { continue }
+      m.stops[i].ways[n] = to else -1
+      n += 1
+    }
+    m.stops[i].rooms[0] = Draws.from(&d, 0, 5)
+    if Draws.from(&d, 0, 3) == 0 { m.stops[i].rooms[1] = Draws.from(&d, 0, 5) }
+    m.stops[i].is_closed = Draws.from(&d, 0, odds) == 1
+    m.stops[i].has_water = Draws.from(&d, 0, odds) == 1
+    m.stops[i].has_bridge = Draws.from(&d, 0, odds) == 1
+    m.stops[i].is_blue = Draws.from(&d, 0, odds * 2) == 1
+    m.stops[i].is_red = Draws.from(&d, 0, odds * 2) == 1
+    m.stops[i].is_unseen = Draws.from(&d, 0, odds * 2) == 1
+  }
+  return is_even
+}
+
+export positional fn ask(r: &Ramble, d: &Draws.Draw, to: &Texts.Writer) {
+  let is_even = make(&r.map, &d)
+  Trails.turn_ways(&r.map)
+  for i in 0..r.map.count { for b in r.map.stops[i].back { Draws.fold_whole(&d, &to, b) } }
+  let last: i32 in 0..=255 = clamp(i32(r.map.count) - 1, 0, 255)
+  for _ in 0..6 {
+    let from: u32 in 0..Trails.stops_most = u32(Draws.from(&d, 0, last)) else 0
+    let goal: u32 in 0..Trails.stops_most = u32(Draws.from(&d, 0, last)) else 0
+    let flags = Draws.next(&d)
+    let keeps = Draws.from(&d, 0, 2) != 0
+    r.search.from = from
+    r.search.to = goal
+    r.search.rules = Trails.Rules(
+      keeps_out_of_closed = keeps and flags & 1 != 0,
+      goes_through_water = keeps or flags & 2 != 0,
+      no_bridge_from_water = flags & 4 != 0,
+      is_red = flags & 48 == 16,
+      is_blue = flags & 48 == 32,
+      goes_unseen = keeps or flags & 64 != 0,
+      goes_back = flags & 128 != 0,
+    )
+    Trails.begin(&r.search, r.map)
+    let each = u32(Draws.from(&d, 1, 9)) else 1
+    var steps: i32 = 0
+    var answer = Trails.Answer.busy
+    while answer == .busy bound 100000 {
+      answer = Trails.go_on(&r.search, r.map, each)
+      wrap(steps += 1)
+    }
+    Draws.fold_whole(&d, &to, steps)
+    Draws.fold(&d, &to, u8(answer))
+    if answer == .found {
+      let way = stack([u8; Trails.stops_most])
+      let count = Trails.path(r.search, &way)
+      Draws.fold(&d, &to, count)
+      for i in 0..count { Draws.fold(&d, &to, way[i]) }
+      Draws.fold_plain(&d, &to, r.search.nodes[goal].from_start)
+    }
+  }
+  for _ in 0..4 {
+    let at = spot(&d, Draws.from(&d, 0, 14), Draws.from(&d, 0, 14), is_even)
+    let is_dry = Draws.from(&d, 0, 1) != 0
+    if let near = Trails.nearest(r.map, at, is_dry) { Draws.fold(&d, &to, near) } else { Draws.fold(&d, &to, 0xFFFF) }
+  }
+  for _ in 0..4 {
+    let look = stack(Trails.Look(at = spot(&d, Draws.from(&d, 0, 14), Draws.from(&d, 0, 14), is_even)))
+    look.avoids_bridges = Draws.from(&d, 0, 1) != 0
+    if Draws.from(&d, 0, 2) == 0 { look.room = Draws.from(&d, 0, 5) }
+    let count = min(u32(Draws.from(&d, 0, 4)) else 0, 4)
+    for i in 0..count { look.links[i] = Draws.from(&d, 0, last) }
+    if let edge = Trails.nearest_edge(r.map, look) {
+      Draws.fold(&d, &to, edge.from)
+      Draws.fold(&d, &to, edge.to)
+    } else {
+      Draws.fold(&d, &to, 0xFFFF)
+    }
+  }
+}

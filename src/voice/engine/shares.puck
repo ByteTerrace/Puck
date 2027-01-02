@@ -6,11 +6,12 @@
 /// them wait for that, for each of them only says what is different from the one before. After 400 ms it goes on with
 /// the next one that can be seen by itself, or asks for one.
 ///
-/// All of it has a thread of its own. The module is raw because pixels lie at addresses.
-raw module Shares
+/// All of it has a thread of its own.
+module Shares
 import Durations
 import Pictures
 import Timers
+import Views
 import VoiceTalks
 
 export const wide_most: u32 = 1280
@@ -20,8 +21,6 @@ const bits: u32 = 1500000
 // The most bytes of one picture.
 const packed_most: u32 = 262144
 const pieces_most: u32 = 256
-// Three seconds of samples: who has not said for so long that it watches does not.
-const patience: u64 = 48000 * 3
 
 // How many pictures are kept on each side.
 const kept: u32 = 8
@@ -68,7 +67,7 @@ export struct Shares {
   needs_key: bool = false
   asked_at: Timers.Reading? = none
   piece: VoiceTalks.Piece
-  pixels: ptr = null                   /// The picture that is watched, [wide_most] pixels in each row.
+  pixels: ptr = unsafe { null }                   /// The picture that is watched, [wide_most] pixels in each row.
   wide: u32 in 0..=wide_most = 0
   high: u32 in 0..=high_most = 0
   stamp: u32 = 0                       /// Rises with each picture.
@@ -85,7 +84,7 @@ export positional fn is_busy(s: Shares) -> bool {
 export positional fn watchers(t: &VoiceTalks.Talk) -> u32 {
   return count(for i in 0..VoiceTalks.voices_most where t.voices[i].is_there
       and u32(t.voices[i].watches & 255) == t.own + 1
-      and t.clock < sat(t.voices[i].marked + patience))
+      and VoiceTalks.marks_hold(t.voices[i].marked, t.clock))
 }
 
 // Whether somebody who watches needs a whole picture. The caller holds the lock of the talk.
@@ -126,7 +125,7 @@ export positional fn next(s: &Shares, watched: bool, is_new: bool, size: &[u32; 
 
 /// Whether the picture of [bytes] can be seen without one before it: it has a slice of an IDR picture (H.264
 /// §7.4.1.2.4).
-export positional fn is_whole(bytes: [u8]) -> bool {
+positional fn is_whole(bytes: [u8]) -> bool {
   if length(bytes) < 4 { return false }
   for i in 0..length(bytes) - 3 {
     if bytes[i] == 0 and bytes[i + 1] == 0 and bytes[i + 2] == 1 and bytes[i + 3] & 31 == 5 { return true }
@@ -142,7 +141,7 @@ export positional fn keep(s: &Shares, count: u32 in 0..=packed_most, size: [u32;
   one.count = count
   one.is_key = is_whole(s.packed[0..count])
   one.size = size
-  for i in 0..count { one.bytes[i] = s.packed[i] }
+  Views.copy(to = &one.bytes, from = s.packed[0..count])
 }
 
 /// Fills in the [nth] piece of the picture [number]. Returns whether there is one.
@@ -310,8 +309,8 @@ export positional fn unpack(s: &Shares, is_new: bool) -> bool {
   let one = &s.coming[s.ready]
   if is_new and not Pictures.put(&s.pictures, one.bytes[0..one.size], one.is_key) { s.needs_key = true }
   let size = stack([u32; 2])
-  if s.pixels == null { return false }
-  let to = view_from_pointer(&[u32], s.pixels, u64(wide_most) * high_most)
+  if unsafe { s.pixels == null } { return false }
+  let to = unsafe { view_from_pointer(&[u32], s.pixels, u64(wide_most) * high_most) }
   if not Pictures.picture(&s.pictures, &to, wide_most, high_most, &size) { return false }
   let wide = size[0]
   let high = size[1]

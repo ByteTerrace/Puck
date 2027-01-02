@@ -1,0 +1,386 @@
+/// A console as a world. It plays the cartridge file that is given at the start as `cartridge`, at the speed of the
+/// machine. Give `even = true` for one picture a tick and even scrolling instead. What the battery of a cartridge keeps
+/// stays when another one is played, for the last eight of them. A save of another program can be given as `battery`,
+/// and what the battery keeps comes out as `kept`.
+module HumbleGamingDeck
+import DeckCartridges
+import DeckClocks
+import DeckColors
+import DeckMachines
+import DeckPictures
+import Decks
+import DotLetters
+import Gamepads
+import MulCrc
+import Paints
+import PlayerDevices
+import Views
+input players: [PlayerDevices.State?; 2]
+input cartridge: [u8]
+input battery: [u8]
+
+input mapper4: [u8]
+
+input region: [u8]
+input rate: u32 in 1..=Decks.fastest
+input even: bool = false
+
+/// The rate of the world below and the size of its sound buffer.
+export const ticks_per_second: u32 = 60
+export const heard: u32 = 48000 / ticks_per_second
+
+/// What the battery of a cartridge kept that is not in the console now.
+export struct Shelf { of: u64 = 0 since: u64 = 0 bytes: [u8; Decks.kept_most] }
+
+export enum ConsoleTiming: u8 { automatic = 0 ntsc = 1 pal = 2 famicom = 3 unknown = 4 }
+
+export state {
+  deck: Decks.Deck
+  timing: ConsoleTiming = .automatic
+  playing: u64 = 0             // the digest of the cartridge that is in it,
+  given: u64 = 0               // and that of the last save that was given
+  turn: u64 = 0
+  shelves: [Shelf; 8]
+  picture: [u32; DeckPictures.pixels]  // the colors of its last picture
+  sound: [i16x2; heard]
+  kept_export_bytes: u32 = 0
+  kept: [u8; Decks.kept_most]
+}
+
+// Never 0, which stands for nothing.
+positional fn digest_of(bytes: [u8]) -> u64 { return max(MulCrc.hash(data = bytes, seed = length(bytes)), 1) }
+
+// The place where the save of a cartridge is, or the one that was not used for longest.
+positional fn shelf_of(shelves: [Shelf; 8], of: u64) -> u32 in 0..8 {
+  if let own = first(for i in 0..8u32 where shelves[i].of == of) { return own }
+  var oldest: u32 in 0..8 = 0
+  for i in 1..8u32 { if shelves[i].since < shelves[oldest].since { oldest = i } }
+  return oldest
+}
+
+positional fn put_away(s: &State) {
+  let bytes = Decks.kept(&s.deck)
+  if length(bytes) == 0 { return }
+  let shelf = &s.shelves[shelf_of(s.shelves, s.playing)]
+  shelf.of = s.playing
+  shelf.since = s.turn
+  for i in 0..Decks.kept_most { shelf.bytes[i] = bytes[i] else 0 }
+}
+
+positional fn change_cartridge(s: &State, image: [u8], own: u64, chip: [u8]) {
+  put_away(&s)
+  s.playing = own
+  var chosen: DeckCartridges.Mapper4? = none
+  if chip == "mmc6" {
+    chosen = DeckCartridges.Mapper4.mmc6
+  } else if chip == "mmc3-alt" {
+    chosen = DeckCartridges.Mapper4.alternate
+  } else if length(chip) != 0 {
+    s.deck = Decks.Deck()
+    Views.fill(to = &s.deck.picture, value = paper)
+    write(&s.deck.picture, 6, "Unknown mapper chip.")
+    return
+  }
+  let pal: bool? = match s.timing {
+    automatic { none }
+    pal { true }
+    ntsc, famicom { false }
+    unknown {
+      s.deck = Decks.Deck()
+      Views.fill(to = &s.deck.picture, value = paper)
+      write(&s.deck.picture, 6, "Unknown region.")
+      return
+    }
+  }
+  s.deck.tones.is_on = true
+  if let why = Decks.insert(
+    &s.deck,
+    image,
+    DeckMachines.PowerOn(pal = pal, mapper4 = chosen, independent_picture = s.timing == .famicom),
+  ) {
+    say(&s.deck.picture, image, why)
+    return
+  }
+  let shelf = &s.shelves[shelf_of(s.shelves, own)]
+  if shelf.of != own { return }
+  let to = Decks.kept(&s.deck)
+  let count = min(length(to), Decks.kept_most)
+  Views.copy(to = &to, from = shelf.bytes[0..count])
+}
+
+example {
+  let s = stack(State)
+  let image = stack([u8; 16 + 32768])
+  let head: [u8] = [0x4E, 0x45, 0x53, 0x1A, 2, 0, 0x40]
+  Views.copy(to = &image, from = head)
+  change_cartridge(&s, image, 1, "mmc6")
+  s.deck.is_on and s.deck.machine.board.chip == .mmc6 and s.deck.machine.board.ram == 1024
+  change_cartridge(&s, image, 2, "mmc3-alt")
+  s.deck.is_on and s.deck.machine.board.chip == .alternate and s.deck.machine.board.ram == 8192
+  change_cartridge(&s, image, 3, "unknown")
+  not s.deck.is_on
+  change_cartridge(&s, image, 4, "")
+  s.deck.is_on and s.deck.machine.board.chip == .standard and not s.deck.machine.sound.is_pal
+  s.timing = .pal
+  change_cartridge(&s, image, 4, "")
+  s.deck.is_on and s.deck.machine.sound.is_pal and s.deck.machine.picture.is_pal and s.deck.clock.is_pal
+  s.timing = .famicom
+  change_cartridge(&s, image, 4, "")
+  s.deck.is_on and not s.deck.clock.is_pal and not s.deck.machine.picture.is_warming
+  s.timing = .unknown
+  change_cartridge(&s, image, 4, "")
+  not s.deck.is_on
+}
+
+// ---- Words in place of a picture
+
+const paper: u16 = 0x0F
+const ink: u16 = 0x30
+
+positional fn write(to: &[u16; DeckPictures.pixels], line: u32 in 0..14, words: [u8]) {
+  for i in 0..min(length(words), 21) {
+    let bits = DotLetters.dots(code = words[i])
+    for y in 0..DotLetters.height * 2 {
+      for x in 0..DotLetters.width * 2 {
+        let nth = DotLetters.width * DotLetters.height - 1 - (y / 2 * DotLetters.width + x / 2)
+        let at = (8 + line * 16 + y) * Decks.wide + 3 + i * 12 + x
+        if (bits >> nth) & 1 != 0 { to[at] = ink }
+      }
+    }
+  }
+}
+
+positional fn say(to: &[u16; DeckPictures.pixels], image: [u8], why: DeckCartridges.Refusal) {
+  Views.fill(to = &to, value = paper)
+  if length(image) == 0 {
+    write(&to, 5, "No cartridge is in.")
+    write(&to, 7, "--data cartridge=")
+    write(&to, 8, "gives one.")
+    return
+  }
+  write(&to, 4, "This file cannot be")
+  write(&to, 5, "played:")
+  match why {
+    signature { write(&to, 7, "it is no NES file.") }
+    header { write(&to, 7, "its header is wrong.") }
+    length { write(&to, 7, "its end is missing.") }
+    console {
+      write(&to, 7, "it is for another")
+      write(&to, 8, "console.")
+    }
+    board {
+      write(&to, 7, "it needs a board that")
+      write(&to, 8, "is not here.")
+    }
+    memory { write(&to, 7, "its sizes are wrong.") }
+  }
+}
+
+// ---- The pads
+
+// The numbers of keys by their places, as `input-event-codes.h` has them.
+const key_z: u32 = 44
+const key_x: u32 = 45
+const key_j: u32 = 36
+const key_k: u32 = 37
+const key_enter: u32 = 28
+const key_shift: u32 = 54
+const key_backspace: u32 = 14
+const key_r: u32 = 19
+
+positional fn holds(d: PlayerDevices.State, one: u32 in 0..256, two: u32 in 0..256) -> bool {
+  // A key that is up again already counts for one world tick.
+  return PlayerDevices.holds_key(devices = d, key = one) or PlayerDevices.holds_key(devices = d, key = two)
+}
+
+/// The buttons of the old pad that somebody holds with these devices. Its cross could not be pressed on two sides at
+/// once, and some games do strange things if it seems so, so then neither of them counts.
+export positional fn buttons_of(d: PlayerDevices.State) -> DeckMachines.Buttons {
+  let push = d.gamepad.push
+  let up = holds(d, 103, 17) or push.y < -0.5
+  let down = holds(d, 108, 31) or push.y > 0.5
+  let left = holds(d, 105, 30) or push.x < -0.5
+  let right = holds(d, 106, 32) or push.x > 0.5
+  var all = DeckMachines.Buttons.none
+  if up and not down { all = all | .up }
+  if down and not up { all = all | .down }
+  if left and not right { all = all | .left }
+  if right and not left { all = all | .right }
+  if holds(d, key_x, key_k) or Gamepads.holds(gamepad = d.gamepad, some = .south | .east) { all = all | .a }
+  if holds(d, key_z, key_j) or Gamepads.holds(gamepad = d.gamepad, some = .west | .north) { all = all | .b }
+  if holds(d, key_enter, key_enter) or Gamepads.holds(gamepad = d.gamepad, some = .start) { all = all | .start }
+  if holds(d, key_shift, key_backspace) or Gamepads.holds(gamepad = d.gamepad, some = .back) { all = all | .select }
+  return all
+}
+
+example {
+  var d = PlayerDevices.State()
+  buttons_of(d) == .none
+  d.gamepad.buttons = .south | .start
+  d.gamepad.push = (0.9, -0.2)
+  buttons_of(d) == .a | .start | .right
+  // The arrow to the left against a stick to the right.
+  d.down = PlayerDevices.with_key(keys = d.down, key = 105, down = true)
+  buttons_of(d) == .a | .start
+}
+
+// ---- The tick
+
+// The game sees a whole save on reset. A mismatched file must leave both the battery and the processor alone.
+positional fn give_save(d: &Decks.Deck, bytes: [u8]) -> bool {
+  let to = Decks.kept(&d)
+  if length(to) == 0 or length(bytes) != length(to) { return false }
+  Views.copy(to = &to, from = bytes)
+  Decks.reset(&d)
+  return true
+}
+
+example {
+  let d = stack(Decks.Deck)
+  let bytes = stack([u8; 8193])
+  d.is_on = true
+  d.cartridge.kept = 8192
+  d.machine.now = 1
+  d.memory[0] = 31
+  d.memory[8191] = 17
+  not give_save(&d, bytes)
+  not give_save(&d, bytes[0..8191])
+  not d.resets and d.memory[0] == 31 and d.memory[8191] == 17
+  give_save(&d, bytes[0..8192])
+  d.resets and Views.is_zero(of = Decks.kept(&d))
+  d.cartridge.kept = 0
+  not give_save(&d, bytes)
+}
+
+tick {
+  wrap(turn += 1)
+  // The same image can have different battery sizes on different chips. Keep their saves apart.
+  let image = digest_of(cartridge)
+  let own = if length(mapper4) == 0 then image else max(MulCrc.hash(data = mapper4, seed = image), 1)
+  // Changing the region restarts the machine with the same cartridge and battery.
+  let wanted: ConsoleTiming = if length(region) == 0 then .automatic
+      else if region == "pal" then .pal
+      else if region == "ntsc" then .ntsc
+      else if region == "famicom" then .famicom
+      else .unknown
+  if own != playing or wanted != timing {
+    timing = wanted
+    change_cartridge(&state, cartridge, own, mapper4)
+    Views.fill(to = &kept, value = 0)
+  }
+  if length(battery) == 0 { given = 0 }
+  let is_given = length(battery) != 0 and digest_of(battery) != given
+  let wrong_size = is_given and deck.is_on and not give_save(&deck, battery)
+  if is_given and deck.is_on and not wrong_size { given = digest_of(battery) }
+  if not wrong_size {
+    for port in 0..2u32 {
+      if let d = players[port] {
+        Decks.press(&deck, port, buttons_of(d))
+        if PlayerDevices.is_struck(devices = d, key = key_r) { Decks.reset(&deck) }
+      } else {
+        Decks.press(&deck, port, .none)
+      }
+    }
+    if even { Decks.run_picture(&deck, cartridge) } else { Decks.run_tick(&deck, cartridge, rate) }
+  }
+  let samples = stack([i16; heard])
+  if wrong_size {
+    Views.fill(to = &deck.picture, value = paper)
+    write(&deck.picture, 6, "Wrong save size.")
+    write(&deck.picture, 8, "Check --data battery")
+  } else if deck.is_on and not Decks.hear(&deck, &samples) {
+    Views.fill(to = &deck.picture, value = paper)
+    write(&deck.picture, 6, "Sound buffer full.")
+  }
+  if deck.machine.picture.is_pal {
+    for i in 0..DeckPictures.pixels { picture[i] = DeckColors.pal_colors[deck.picture[i] & 511] }
+  } else {
+    for i in 0..DeckPictures.pixels { picture[i] = DeckColors.colors[deck.picture[i] & 511] }
+  }
+  for i in 0..heard { sound[i] = (samples[i], samples[i]) }
+  let own_kept = Decks.kept(&deck)
+  kept_export_bytes = if deck.is_on then deck.cartridge.kept + deck.cartridge.drawn_kept else 0
+  if length(own_kept) <= Decks.kept_most { Views.copy(to = &kept, from = own_kept) }
+}
+
+// Take the sound of the last cycle in each tick. No sample can be -32768, so an unwritten one shows.
+property(loud_first: bool) {
+  let d = stack(Decks.Deck)
+  d.tones.is_on = true
+  let samples = stack([i16; heard])
+  var made: u64 = 0
+  for i in 0..ticks_per_second {
+    let elapsed = Decks.ticks_for(&d.clock, ticks_per_second)
+    d.machine.now = d.machine.now + elapsed else { return false }
+    let ticks = u64(i) + 1
+    d.machine.now == ticks * DeckClocks.clock / (DeckClocks.clock_seconds * ticks_per_second)
+    let cycles = d.machine.now / DeckClocks.cycle_ticks
+    let level: u32 = if (i & 1 == 0) == loud_first then 2000 else 1000
+    if cycles == 0 { return false }
+    d.tones.change(cycles - 1, level)
+    Views.fill(to = &samples, value = -32768)
+    Decks.hear(&d, &samples)
+    d.tones.begun == cycles and d.tones.count == 0 and d.tones.before == level
+    // The change on the last cycle of one tick rings into the next.
+    if i != 0 { any(for x in samples[0..32] where x != 0) }
+    made = made + count(for x in samples where x != -32768) else { return false }
+    if made > 48000 { return false }
+    made * ticks_per_second == ticks * 48000
+  }
+  made == 48000
+}
+
+// ---- The picture
+
+// The place of a point in the picture. What lies beside it is as the point next to it.
+positional fn place_of(x: i32, y: i32) -> u32 in 0..DeckPictures.pixels {
+  return u32(clamp(y, 0, i32(Decks.tall) - 1)) * Decks.wide + u32(clamp(x, 0, i32(Decks.wide) - 1))
+}
+
+// The dots of the machine were a seventh wider than they are high. The picture is as large as the window has room for, and
+// its dots have sharp edges: only a point of the window on such an edge has something of two.
+pass screen_of_console: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> (position, at: float32x2) {
+    let corner = (float32((i & 1) * 4) - 1, float32((i & 2) * 2) - 1)
+    ((corner, 0, 1), (corner * 0.5 + 0.5) * screen_size)
+  }
+  fragment(at: float32x2) -> color0 {
+    let scale = max(min(screen_size.x * 7 / (256 * 8), screen_size.y / 240), 0.01)
+    let size: float32x2 = (scale * 8 / 7, scale)
+    // In dots, from the middle of the first one on.
+    let place = (at - screen_size * 0.5) / size + (128, 120) - 0.5
+    if place.x < -0.5 or place.x > 255.5 or place.y < -0.5 or place.y > 239.5 { discard }
+    let x: i32 = sat(floor(place.x))
+    let y: i32 = sat(floor(place.y))
+    let part = clamp((place - (float32(x), float32(y)) - 0.5) * size + 0.5, 0, 1)
+    let a = Paints.light_of(latest(picture[place_of(x, y)]))
+    let b = Paints.light_of(latest(picture[place_of(wrap(x + 1), y)]))
+    let c = Paints.light_of(latest(picture[place_of(x, wrap(y + 1))]))
+    let d = Paints.light_of(latest(picture[place_of(wrap(x + 1), wrap(y + 1))]))
+    let upper: float32x3 = a * (1 - part.x) + b * part.x
+    let lower: float32x3 = c * (1 - part.x) + d * part.x
+    (upper * (1 - part.y) + lower * part.y, 1)
+  }
+  draw 3
+}
+
+world humblegamingdeck {
+  rate 60
+  seat players
+  data cartridge
+  data battery
+  data mapper4
+  data region
+  HumbleGamingDeck(
+    players = players,
+    cartridge = cartridge,
+    battery = battery,
+    mapper4 = mapper4,
+    region = region,
+    rate = HumbleGamingDeck.ticks_per_second,
+  )
+  export sound = HumbleGamingDeck.sound
+  export kept = HumbleGamingDeck.kept
+  export kept_export_bytes = HumbleGamingDeck.kept_export_bytes
+  budget { cpu 16 MiB, gpu 4 MiB }
+}

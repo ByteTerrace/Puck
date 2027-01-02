@@ -1,6 +1,6 @@
 /// What people found who tried to break the client: small states of a repository in which it would have taken the work
 /// of somebody, or said something else than what is so. Each is a line or two here, and held against what Git does.
-raw module GitFindingTrials
+module GitFindingTrials
 import FileSystem
 import Git
 import GitCheckouts
@@ -66,20 +66,12 @@ positional fn written(path: [u8]) -> i64 {
   return seen.written
 }
 
-// The file of the object [id].
-positional fn name_of(t: &GitRuns.Run, id: GitIds.Id) -> [u8] {
-  let digits = GitIds.digits(id, t.r.naming, stack([u8; GitIds.most_digits]))
-  let front = digits[0..2] else ""
-  let rest = digits[2..] else ""
-  return t.room.joined(stack(["find/.git/objects/", front, "/", rest]))
-}
-
 // Git clears away what nothing leads to and nobody has written for two weeks. So whoever uses such an object again has
 // to write it anew, or its file has to look new.
 positional fn objects(t: &GitRuns.Run, from: &Memory.Source) {
   let why = stack(GitTroubles.Trouble)
   let id = t.r.store.write(.blob, "again\n", &why) else GitIds.Id()
-  let path = t.path(name_of(&t, id))
+  let path = t.path(t.object_file("find", id))
   let before = written(path)
   Startup.pause(milliseconds = 30)
   let again = t.r.store.write(.blob, "again\n", &why) else GitIds.Id()
@@ -100,8 +92,8 @@ positional fn packs(t: &GitRuns.Run, two: GitIds.Id, from: &Memory.Source) {
   sender.open(&from)
   let _ = sender.add(id, .blob, GitIds.Id())
   t.goes("a pack", sender.write(&t.r.store, true, &pack, &why), &why)
-  t.drop(name_of(&t, id))
-  let system = &view_from_pointer(&[Pages.System], t.system, 1)[0]
+  t.drop(t.object_file("find", id))
+  let system = unsafe { &Pages.system_at(u64(t.system))[0] }
   let v = stack(GitReceives.Receiver)
   let limits = GitReceives.Limits(is_kept = true)
   let is_fed = v.begin(&t.r.store, &system, 1, [], limits, &from, &why) and v.feed(pack.used(), &why)
@@ -172,7 +164,7 @@ positional fn versions(t: &GitRuns.Run, from: &Memory.Source) {
   t.goes("one more file", t.stages("more", &from, &why), &why)
   let index = t.text_of("find/.git/index")
   let line = "run\0100755\0100755\0100755\0"
-  t.holds("the index has the versions still", Texts.find(text = index, part = line) != none)
+  t.holds("the index has the versions still", Texts.contains(text = index, part = line))
   t.holds("a commit of it", not GitIds.is_nothing(t.commit("settled", &from)))
   t.holds("leaves Git nothing to learn", not t.is_there("find/.git/MERGE_RR"))
 }
@@ -264,13 +256,10 @@ positional fn sides(t: &GitRuns.Run, one: GitIds.Id, two: GitIds.Id, from: &Memo
 // A commit with a file that nobody has.
 positional fn broken(t: &GitRuns.Run, why: &GitTroubles.Trouble) -> GitIds.Id {
   let id = stack([u8; GitIds.most_bytes])
-  for i in 0..length(id) { id[i] = 0x5A }
+  id = 0x5A
   let text = t.room.joined(stack(["100644 file\0", id[0..GitIds.bytes_of(t.r.naming)]]))
   let tree = t.r.store.write(.tree, text, &why) else { return GitIds.Id() }
-  let digits = GitIds.digits(tree, t.r.naming, stack([u8; GitIds.most_digits]))
-  let who = GitRuns.who
-  let words = stack(["tree ", digits, "\nauthor ", who, "\ncommitter ", who, "\n\nbroken\n"])
-  return t.r.store.write(.commit, t.room.joined(words), &why) else GitIds.Id()
+  return t.r.store.write(.commit, t.commit_text(tree, GitIds.Id(), "broken"), &why) else GitIds.Id()
 }
 
 // Worktrees whose folders are gone. What only their part of the repository has is not cleared away.
@@ -371,8 +360,8 @@ positional fn undone(t: &GitRuns.Run, one: GitIds.Id, two: GitIds.Id, from: &Mem
   let text = stack(Lists.List(u8))
   let head = t.refs.resolve(&t.r, "HEAD", &why) else GitRefs.Ref()
   let commits = stack([GitObjects.Commit(), GitObjects.Commit()])
-  let _ = t.r.store.read_as(head.id, .commit, &text, &t.room, &why) and commits[0].parse(text.used(), t.r.naming)
-  let _ = t.r.store.read_as(two, .commit, &text, &t.room, &why) and commits[1].parse(text.used(), t.r.naming)
+  let _ = t.r.store.read_commit(head.id, &commits[0], &text, &t.room, &why)
+  let _ = t.r.store.read_commit(two, &commits[1], &text, &t.room, &why)
   let is_there = w.open(&t.r, &from, &why)
       and w.hold(&t.r, &why)
       and c.bring(&w, &t.r, commits[0].tree, commits[1].tree, &from, &why)
@@ -405,9 +394,9 @@ positional fn thrown(t: &GitRuns.Run) {
   let times = t.room.joined(stack([own.path, ".mtimes"]))
   let disk = stack(SystemErrors.Failure)
   t.holds("a pack of what is thrown away", FileSystem.write(times, "", .visible, FileSystem.How(), &disk))
-  let is_there = t.is_there(name_of(&t, id))
+  let is_there = t.is_there(t.object_file("find", id))
   let again = t.r.store.write(.blob, "in a pack\n", &why) else GitIds.Id()
-  t.holds("is no place for what is used again", not is_there and again == id and t.is_there(name_of(&t, id)))
+  t.holds("is no place for what is used again", not is_there and again == id and t.is_there(t.object_file("find", id)))
   let _ = FileSystem.remove(times, &disk)
 }
 
@@ -466,16 +455,15 @@ positional fn aliases(t: &GitRuns.Run, one: GitIds.Id, two: GitIds.Id, from: &Me
   t.goes("without it", t.refs.change(&t.r, GitRefs.Change(name = other_name, goes = true), note, &why), &why)
   if t.r.form == .tables { return }
   // Whoever wrote these did not say what a tag leads to, so nobody may say that none leads anywhere.
-  let digits = stack([u8; GitIds.most_digits])
-  let first: [u8] = t.room.copy(GitIds.digits(one, t.r.naming, digits))
-  let last: [u8] = t.room.copy(GitIds.digits(two, t.r.naming, digits))
+  let first = GitIds.digits_in(&t.room, one, t.r.naming)
+  let last = GitIds.digits_in(&t.room, two, t.r.naming)
   let lines = stack([first, " refs/heads/packed-a\n", last, " refs/heads/packed-b\n"])
   t.put("find/.git/packed-refs", t.room.joined(lines))
   t.refs.refresh()
   let gone = GitRefs.Change(name = "refs/heads/packed-a", before = one, goes = true)
   t.goes("a packed branch goes", t.refs.change(&t.r, gone, note, &why), &why)
   let text = t.text_of("find/.git/packed-refs")
-  let is_so = Texts.find(text = text, part = "peeled") == none and Texts.find(text = text, part = "packed-b") != none
+  let is_so = not Texts.contains(text = text, part = "peeled") and Texts.contains(text = text, part = "packed-b")
   t.holds("and nothing is said of tags", is_so)
   // `HEAD` is a link itself, as Git makes it for `core.preferSymlinkRefs`.
   let disk = stack(SystemErrors.Failure)

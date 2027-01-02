@@ -45,7 +45,7 @@
 ///     let attacked = Grids.reach_diagonal_8x8(cell = 27, taken = pieces)
 module Grids
 import BitWords
-import Multipliers
+import Rings
 import SplitMix64
 
 const word = bits(u64)
@@ -284,8 +284,8 @@ export fn lay_out(of: &Shape, rectangle: Rectangle, memory: &[u64]) -> bool {
   let each = shifts_for(rectangle = rectangle)
   let cells = &memory[0..words] else { return false }
   let shifts = &memory[words..words + rectangle.directions * each * (words + 1)] else { return false }
-  for i in 0..words { cells[i] = 0 }
-  for i in 0..length(shifts) { shifts[i] = 0 }
+  BitWords.clear(of = cells)
+  BitWords.clear(of = shifts)
   BitWords.add_range(to = cells, at = 0, count = count)
   for direction in 0..rectangle.directions {
     let (down_by, right_by) = (row_steps[direction], column_steps[direction])
@@ -338,7 +338,7 @@ export fn lay_out_hexagon(of: &Shape, radius: u32 in 0..longest_side / 2, memory
   let side = 2 * radius + 1
   if not of.lay_out(rectangle = around_hexagon(radius = radius), memory = memory) { return false }
   let cells = of.cells
-  for i in 0..length(cells) { cells[i] = 0 }
+  BitWords.clear(of = cells)
   for row in 0..side {
     // The third hexagonal coordinate restricts row plus column to the inclusive range from [radius] to three times
     // [radius].
@@ -479,9 +479,6 @@ const board_memory: u32 = 64
 // Small-grid dimension limit and corresponding set size in words.
 const small_side: u32 = 22
 const small_words: u32 = BitWords.words_for(count = small_side * small_side)
-
-// Set roughly half the bits.
-fn fill_half(to: &[u64], seed: u64) { for i in 0..length(to) { to[i] = wrap(wrap(seed + i) * Multipliers.golden) } }
 
 fn is_set(of: [u64], cell: u32) -> bool { return ((of[cell / word] else 0) >> (cell % word)) % 2 == 1 }
 
@@ -693,7 +690,7 @@ workload short(seed: u64, rows: u32 in 1..=small_side, columns: u32 in 1..=small
   if not grid.lay_out(rectangle = small, memory = stack([u64; board_memory])) { return }
   let words = (rows * columns + word - 1) / word
   let cells = stack([u64; small_words])
-  fill_half(to = cells, seed = seed)
+  BitWords.fill_sample(to = cells, seed = seed)
   shift(on = &grid, to = stack([u64; small_words])[0..words], cells = cells[0..words], direction = direction)
 }
 
@@ -873,9 +870,9 @@ workload short(
   let one = stack([u64; small_words])
   BitWords.add(to = one, number = cell % (rows * columns))
   let taken = stack([u64; small_words])
-  fill_half(to = taken, seed = seed)
+  BitWords.fill_sample(to = taken, seed = seed)
   let more = stack([u64; small_words])
-  fill_half(to = more, seed = ~seed)
+  BitWords.fill_sample(to = more, seed = ~seed)
   BitWords.intersect_with(of = taken, other = more)
   trace(
     on = &grid,
@@ -976,7 +973,7 @@ workload short(seed: u64, rows: u32 in 1..=small_side, columns: u32 in 1..=small
   let group = stack([u64; small_words])
   BitWords.add(to = group, number = cell % (rows * columns))
   let through = stack([u64; small_words])
-  fill_half(to = through, seed = seed)
+  BitWords.fill_sample(to = through, seed = seed)
   flood(on = &grid, cells = group[0..words], through = through[0..words])
 }
 
@@ -989,24 +986,20 @@ export fn flood_far(on: &Shape, cells: &[u64], through: [u64], frontier: &[u32])
   let waiting = &frontier[0..words] else { return false }
   let is_waiting = &frontier[words..words + words] else { return false }
   let shifts = on.shift_count()
-  // The words that wait, as a ring: each waits at most once, so there is room for all.
-  var head: u32 = 0
-  var count: u32 = 0
+  // The words that wait: each waits at most once, so there is room for all.
+  let queue = stack(Rings.Ring(memory = waiting))
   for i in 0..words {
     is_waiting[i] = 0
     if cells[i] == 0 { continue }
-    waiting[count] = wrap(u32(i)) else { return false }
+    if not queue.push(wrap(u32(i))) { return false }
     is_waiting[i] = 1
-    count = count + 1 else { return false }
   }
-  if count == 0 { return true }
+  if queue.count == 0 { return true }
   // Each enqueue accounts for a distinct new bit, including the initial words. A 2^32nd queued word
   // means all u32 cell numbers are already present, so even that last word can reach nothing new.
-  while count > 0 bound greatest(u32) else { return on.flood(cells = cells, through = through) } {
-    let next = waiting[head] else { return true }
+  while queue.count > 0 bound greatest(u32) else { return on.flood(cells = cells, through = through) } {
+    let next = queue.pop() else { return true }
     let at = u64(next)
-    head = if u64(head) + 1 < words then wrap(head + 1) else 0
-    count -= 1
     is_waiting[at] = 0 else { return true }
     // What its cells reach within the same word goes on at once.
     while true bound word + 1 {
@@ -1031,10 +1024,7 @@ export fn flood_far(on: &Shape, cells: &[u64], through: [u64], frontier: &[u32])
           }
           if is_waiting[spot] != 0 { continue }
           is_waiting[spot] = 1 else { continue }
-          var tail = u64(head) + u64(count)
-          if tail >= words { tail = tail - words else { return true } }
-          waiting[tail] = wrap(u32(to)) else { return true }
-          count = count + 1 else { return true }
+          if not queue.push(wrap(u32(to))) { return true }
         }
       }
       if added == 0 { break }
@@ -2010,8 +2000,6 @@ fn add_number(to: &[u64], cells: T) where T in u64, u128 {
   if length(to) > 1 { to[1] = to[1] | high }
 }
 
-fn word_at(cells: [u64], at: u64) -> u64 { return cells[at] else 0 }
-
 // Word [at] of [cells] moved up by [distance] bit places, or down where it is negative. A shift by one and then by
 // `rest` takes the other word's bits without ever shifting by 64.
 fn moved_word(cells: [u64], at: u64, distance: i32 in -most_jump..=most_jump) -> u64 {
@@ -2019,13 +2007,13 @@ fn moved_word(cells: [u64], at: u64, distance: i32 in -most_jump..=most_jump) ->
   let (skip, turn) = (by / word, by % word)
   let rest = word - 1 - turn
   if distance < 0 {
-    let near = word_at(cells = cells, at = wrap(at + skip))
-    let far = word_at(cells = cells, at = wrap(at + skip + 1))
+    let near = BitWords.word_at(cells, wrap(at + skip))
+    let far = BitWords.word_at(cells, wrap(at + skip + 1))
     return (near >> turn) | wrap(wrap(far << 1) << rest)
   }
   if at < skip { return 0 }
-  let near = word_at(cells = cells, at = at - skip)
-  let far = if at > skip then word_at(cells = cells, at = at - skip - 1) else 0
+  let near = BitWords.word_at(cells, at - skip)
+  let far = if at > skip then BitWords.word_at(cells, at - skip - 1) else 0
   return wrap(near << turn) | (far >> 1 >> rest)
 }
 
@@ -2373,7 +2361,7 @@ positional fn trace_holds(
 
 // Set roughly half the cells of a board, for the workloads.
 fn half_board(to: &Grid(R, C), seed: u64) where R in 1..=most_side, C in 1..=most_side {
-  fill_half(to = to.words, seed = seed)
+  BitWords.fill_sample(to = to.words, seed = seed)
   for i in 0..length(to.words) {
     to.words[i] = to.words[i] & arrivals(rows = R, columns = C, right_by = 0, at = i)
   }
@@ -2410,8 +2398,8 @@ export fn trace_grid(
   let open = stack([u64; BitWords.words_for(count = R * C)])
   let arriving = stack([u64; BitWords.words_for(count = R * C)])
   arrivals_words(to = arriving, rows = R, columns = C, right_by = right_by)
-  for i in 0..length(reached) { reached[i] = word_at(cells = of.words, at = i) }
-  for i in 0..min(length(open), length(arriving)) { open[i] = ~word_at(cells = taken.words, at = i) & arriving[i] }
+  for i in 0..length(reached) { reached[i] = BitWords.word_at(of.words, i) }
+  for i in 0..min(length(open), length(arriving)) { open[i] = ~BitWords.word_at(taken.words, i) & arriving[i] }
   let distance = step_distance(direction = direction, columns = C)
   let run = longest_ray(direction = direction, rows = R, columns = C)
   for stage in 0..most_stages {

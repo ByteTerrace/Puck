@@ -1,2 +1,5 @@
-// says S002 "Expected a function declaration"
-interface Deep { struct Row { a: u8 } }
+// A contract can own a struct, but no mutable state.
+interface Deep {
+  struct Row { a: u8 }
+  state { row: Row }  // says S002 "Expected a contract declaration"
+}

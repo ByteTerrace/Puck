@@ -22,6 +22,7 @@ import BitWords
 import Cores
 import Emitted
 import Instructions
+import Integers
 import Linked
 import Lists
 import Notes
@@ -40,11 +41,11 @@ const most_calls: u32 = nowhere
 /// The numbers of elements at which a function is priced that takes as long as a view: what 100 more take says what
 /// each takes.
 export const few: u64 = 100
-export const many: u64 = 200
+const many: u64 = 200
 
 /// The picoseconds past which loops in each other say only that they multiply: a function that takes longer for [few]
 /// elements, with a loop of which nobody knows how often it runs, has no limit that anybody knows.
-export const unlimited: u64 = 1000000000000
+const unlimited: u64 = 1000000000000
 
 // More turns than this and nobody knows how many there are: a count up to all that a number of 32 bits holds, or the
 // most elements of 4 KiB that a view can have.
@@ -312,6 +313,10 @@ positional fn begin_lists(c: &Cost) {
   c.room.push(&c.flips, Flip(number = 0, before = 0))
 }
 
+/// Whether [c] had too little memory since [open]. No answer behind that says anything, also where [Cost.is_wrong] does
+/// not say so, and that there is none does not mean that an instruction has no price.
+export positional fn is_short(c: &Cost) -> bool { return c.room.short or c.work.short }
+
 /// Gives back what [open] took.
 export fn close(c: &Cost) {
   c.work_arena.close()
@@ -361,7 +366,7 @@ const set_words: u32 = 16
 // A new set without jumps, from 1.
 positional fn new_set(c: &Cost) -> u32 {
   let at = c.sets.count
-  for _ in 0..set_words { c.room.push(&c.sets, 0) }
+  c.room.extend_zeroed(&c.sets, u64(at) + set_words)
   return sat(at + 1)
 }
 
@@ -396,6 +401,7 @@ positional fn take(c: &Cost) -> u32 {
   let block = c.given / block_states
   if length(c.states[block]) == 0 {
     c.states[block] = alloc([Pipelines.State; block_states], &c.room.from) else {
+      c.room.mark_short()
       c.is_wrong = true
       return 0
     }
@@ -457,7 +463,7 @@ positional fn mixed(c: &Cost, a: u32, share: u32, b: u32, others: u32) -> u32 {
   let is_later = c.cycles_of(b) > c.cycles_of(a)
   let own = if is_later then a else b
   let later = if is_later then b else a
-  let part = share_of(65536, if is_later then others else share, max(u64(share) + others, 1))
+  let part = Integers.scale(x = 65536, by = if is_later then others else share, over = max(u64(share) + others, 1))
   let more: u64 = sat(c.cycles_of(later) - c.cycles_of(own))
   let weighed: u64 = sat(c.weighed_of(later) - c.weighed_of(own))
   let x = &c.state(own)[0] else { return later }
@@ -545,7 +551,7 @@ positional fn graph(c: &Cost, place: u32) -> Graph {
     if c.lacks == 0 { c.lacks = made.lacks }
   }
   // What was made without enough memory is not whole.
-  if c.room.short or c.work.short { c.is_wrong = true }
+  if is_short(&c) { c.is_wrong = true }
   return made
 }
 
@@ -578,12 +584,10 @@ positional fn arms_of(c: &Cost, offset: u32, ways: Notes.Ways, told: [Emitted.To
       is_said = true
     }
   }
-  var most: u64 = 0
-  for k in 0..length(arms) {
-    // Where nobody counted, all are alike.
-    if not is_said { arms[k].share = u32(always / max(length(arms), 1)) }
-    if arms[k].share > (arms[most] else Arm(to = 0)).share { most = k }
-  }
+  // Where nobody counted, all are alike.
+  if not is_said { for k in 0..length(arms) { arms[k].share = u32(always / max(length(arms), 1)) } }
+  let most = Views.greatest_position(count = length(arms), zero = 0u32, key = (k) { (arms[k] else Arm(to = 0)).share })
+      else 0
   for k in 0..length(arms) {
     arms[k].is_told = is_said
     // Without counts no way is the rarer one ([go_ways]).
@@ -819,9 +823,9 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
       if mean != 0 { made.usual = mean - 1 }
       made.wrong = wrong_ends[here] else 0
       made.inside = c.bits.count
-      for _ in 0..words { c.room.push(&c.bits, 0) }
+      c.room.extend_zeroed(&c.bits, u64(c.bits.count) + words)
       made.latches = c.bits.count
-      for _ in 0..words { c.room.push(&c.bits, 0) }
+      c.room.extend_zeroed(&c.bits, u64(c.bits.count) + words)
       c.set_bit(made.inside, first, latch.head)
       head.loop = sat(c.room.put(&c.loops, made) + 1)
     }
@@ -1052,8 +1056,8 @@ positional fn choose_end(c: &Cost, which: u32, loops: u32) {
     }
   }
   let left: u64 = sat(always - said)
-  var last: u32 in 0..most_ends = 0
-  for k in 1..e.count { if e.open[k] > e.open[last] { last = k } }
+  let open = Views.greatest_position(count = u64(e.count), zero = 0u32, key = (k) { e.open[k] else 0 }) else 0
+  let last = u32(min(open, u64(most_ends - 1)))
   if e.open[last] != 0 { e.shares[last] = sat(e.shares[last] + left) }
   var all: u64 = 0
   for k in 0..e.count { all = sat(all + e.shares[k]) }
@@ -1073,9 +1077,8 @@ positional fn choose_end(c: &Cost, which: u32, loops: u32) {
 
 // Which of the places has the greatest share.
 positional fn most_of(e: &Ends) -> u32 in 0..most_ends {
-  var most: u32 in 0..most_ends = 0
-  for k in 1..e.count { if e.shares[k] > e.shares[most] { most = k } }
-  return most
+  let most = Views.greatest_position(count = u64(e.count), zero = 0u64, key = (k) { e.shares[k] else 0 }) else 0
+  return u32(min(most, u64(most_ends - 1)))
 }
 
 // The usual way through a turn leads to some of the places where the loop [of] ends, and its counts say how often to each.
@@ -1114,8 +1117,7 @@ positional fn all_ends(c: &Cost, of: Loop, first: u32) -> u32 {
 
 // How often the loop [of] ends at [to], in parts of 2^31.
 positional fn share_to(c: &Cost, of: Loop, to: u32) -> u64 {
-  for one in (of.leaves.view(c.leavings.used()) else []) { if one.to == to { return one.share } }
-  return 0
+  return first(for one in (of.leaves.view(c.leavings.used()) else []) where one.to == to { u64(one.share) }) else 0
 }
 
 // Whether one of the ways from [first] on leads where the loop [of] ends in some of its runs, but not in most.
@@ -1132,8 +1134,7 @@ positional fn is_taken_elsewhere(c: &Cost, of: Loop, first: u32) -> bool {
 // In how many parts the loop around [of] ends where that leads to [to], or 0 where nobody counted it.
 positional fn around(c: &Cost, of: Loop, to: u32) -> u32 {
   if c.longest { return 0 }
-  for one in (of.leaves.view(c.leavings.used()) else []) { if one.to == to { return one.around } }
-  return 0
+  return first(for one in (of.leaves.view(c.leavings.used()) else []) where one.to == to { one.around }) else 0
 }
 
 // Notes that the loop [which] ends by the jump of the block [at] in [part] of 2^31 runs.
@@ -1735,7 +1736,7 @@ positional fn rounds(
           } else if own.by == 0 {
             turns = c.elements
           } else {
-            let all = share_of(65536, sat(c.elements * 65536), own.by)
+            let all = Integers.scale(x = 65536, by = sat(c.elements * 65536), over = own.by)
             turns = max(all >> 16, 2)
             share = if all >> 16 >= 2 then all & 0xFFFF else 0
           }
@@ -1809,7 +1810,7 @@ positional fn rounds(
     let weighed: u64 = sat(c.weighed_of(by.way) - there.weighed)
     if by.way != way { c.drop(by.way) }
     if more == 0 { continue }
-    let times = share_of(65536, sat(more + own), max(by.turns, 1))
+    let times = Integers.scale(x = 65536, by = sat(more + own), over = max(by.turns, 1))
     if let s = &c.state(way)[0] {
       let so_far: u64 = sat(Pipelines.cycles(&s) - there.cycles)
       let missed_so_far: u64 = sat(Pipelines.weighed(&s) - there.weighed)
@@ -1820,11 +1821,6 @@ positional fn rounds(
   }
   c.end_rounds(tests, loose, ends)
   return Rounds(exits = exits)
-}
-
-// [of] for [part] of [all].
-positional fn share_of(of: u64, part: u64, all: u64 in 1..) -> u64 {
-  return u64(min(u128(of) * part / all, greatest(u64)))
 }
 
 struct Sample { way: u32 = 0 turns: u64 = 0 }
@@ -2046,7 +2042,7 @@ positional fn taking(c: &Cost, tests: u32, loose: u32, way: u32) -> Taking {
     if step == 0 { continue }
     let grows = Pipelines.grows_both(left.first.by, right.first.by)
     let is_sized = grows != 0 and grows != Pipelines.never
-    let by = if is_sized then share_of(65536, step * 65536, max(grows, 1)) else 0
+    let by = if is_sized then Integers.scale(x = 65536, by = step * 65536, over = max(grows, 1)) else 0
     // One element with more turns than a few bits or bytes of it is a size that the caller does not count in.
     is_known = by >= 65536 / 256
     count += 1
@@ -2373,6 +2369,35 @@ example {
   }
   each[0] > 0 and each[1] > 2 * each[0]
 }
+
+// What a loop costs in [room] bytes and [work] bytes for what it works in, or 0 if it says that it was short. With
+// [lends] the first states lie elsewhere. 1 stands for a price that is missing for no reason.
+positional fn cramped(room: u64 in 0..=1 << 20, work: u64 in 0..=1 << 16, lends: bool) -> u64 {
+  // xor eax, eax; and again: imul rcx, rdx; add eax, 1; cmp eax, 64; jb; ret
+  let code: [u8] = [0x31, 0xC0, 0x48, 0x0F, 0xAF, 0xCA, 0x83, 0xC0, 0x01, 0x83, 0xF8, 0x40, 0x72, 0xF4, 0xC3]
+  let arena = stack(Arenas.Arena)
+  let whole = stack([u8; 1 << 20])
+  arena.over(&whole[0..room])
+  let c = stack(Cost)
+  let rest = stack([u8; 1 << 16])
+  c.work_arena.over(&rest[0..work])
+  if lends { c.states[0] = stack([Pipelines.State; 16]) }
+  let placed = stack([Linked.Placed; 1])
+  placed[0].piece.bytes = code
+  c.open_over(&arena, code, placed)
+  c.renew(elements = 8, turns = 8)
+  let time = c.time(0, false)
+  if c.is_short() { return 0 }
+  return if c.is_wrong then 1 else time
+}
+
+// Too little memory is said as that, and never as an instruction without a price or as another price.
+property(room: u64 in 0..=1024, work: u64 in 0..=1024, lends: bool) {
+  let time = cramped(room * 1024, min(work * 64, 1 << 16), lends)
+  time == 0 or (time != 1 and time == cramped(1 << 20, 1 << 16, true))
+}
+
+example { cramped(1 << 20, 1 << 16, true) > 1 }
 
 // A function without a price takes that from itself alone, and at each question again.
 example {

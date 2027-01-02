@@ -1,0 +1,64 @@
+/// What a Bulborb larva does by itself: it crawls after whoever is near and bites. From `BabyState.cpp` of the
+/// original.
+module BabyHunts
+import Babies
+import Casts
+import Falls
+import Foes
+import Gekkos
+import Poses
+import Senses
+import Settings
+import Terrains
+
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let cue: u32? = c.foes[f].cue
+  let is_over = cue == Poses.ended
+  match c.foes[f].state {
+    Babies.dies, Babies.is_crushed { if is_over { Falls.kill(&c, f) } }
+    Babies.is_born {
+      if c.bodies[b].w.floor != Terrains.no_face {
+        let part = Gekkos.of("0.95")
+        c.bodies[b].w.target.x = c.bodies[b].w.target.x.times(part)
+        c.bodies[b].w.target.z = c.bodies[b].w.target.z.times(part)
+        Foes.let_end(&c, f)
+      }
+      if is_over { Babies.change(&c, f, if Foes.is_dead(c, f) then Babies.dies else Babies.crawls) }
+    }
+    Babies.crawls {
+      if Foes.is_dead(c, f) {
+        Babies.change(&c, f, Babies.dies)
+        return
+      }
+      if let prey = Senses.nearest(
+        c,
+        f,
+        Foes.set(c, f, Settings.enemy_view_angle),
+        Foes.set(c, f, Settings.enemy_sight_radius),
+      ) {
+        let off = Senses.turn_to(&c, f, Casts.place_of(c, prey))
+        let speed = Foes.set(c, f, Settings.enemy_move_speed)
+        let is_ahead = Senses.is_within(off, Foes.set(c, f, Settings.enemy_max_attack_angle))
+        Senses.go_ahead(&c, f, if is_ahead then speed else Gekkos.of("0.25").times(speed))
+        if Senses.can_attack_off(c, f, prey, off) { Babies.change(&c, f, Babies.bites) }
+      } else {
+        Foes.stand_still(&c, f)
+      }
+      if is_over { Babies.change(&c, f, Babies.crawls) }
+    }
+    Babies.bites {
+      if cue == 2 {
+        Senses.bite_captains(&c, f)
+        let _ = Senses.eat(&c, f)
+        if c.notes[f].mouths[0] == none { Foes.start_motion(&c, f, Babies.moves_miss) }
+      } else if cue == 3 {
+        Senses.swallow(&c, f, Foes.rest(c, f, Babies.poison_damage))
+      } else if is_over {
+        Babies.change(&c, f, if Foes.is_dead(c, f) then Babies.dies else Babies.crawls)
+      }
+    }
+    else { }
+  }
+}

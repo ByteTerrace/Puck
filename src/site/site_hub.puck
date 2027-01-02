@@ -1,0 +1,916 @@
+/// Publishes a world to GitHub and opens one from there, as the element `<puck-github>` of the workshop. `github.js`
+/// has the program of [SiteGitLines] do what is asked here, and hands over each line that it says.
+///
+/// Whoever has never used Git meets four words of it at most: a repository is where the world is kept, a branch is a
+/// line of versions, and both sides changed something is told as just that.
+module SiteHub
+import Parts
+import SiteGitLines
+import SiteLooks
+import SiteNames
+import Styles
+import Texts
+
+export enum Class: u8 {
+  root = 0 first = 1 second = 2 plain = 3 risky = 4 dialog = 5 form = 6 headline = 7 quiet = 8 buttons = 9 label = 10
+  field = 11 wrong = 12 good = 13 link = 14 step = 15 choice = 16 words = 17 row = 18 name = 19 list = 20 notice = 21
+  kicker = 22 below = 23
+}
+
+export const styles: [Styles.Style; Class] = [
+  root = Styles.Style(flow = .stack),
+  first = SiteLooks.first,
+  second = SiteLooks.second,
+  plain = SiteLooks.plain,
+  risky = SiteLooks.risky,
+  dialog = Styles.Style(
+    width = .percent(100),
+    most_width = .rem(34),
+    padding = Styles.all(.rem(1.25)),
+    background = .page,
+    border = .line,
+    border_width = 1,
+    round = .px(10),
+    shadow = .high,
+  ),
+  form = Styles.Style(flow = .column, gap = .rem(1)),
+  headline = SiteLooks.headline,
+  quiet = Styles.Style(size = .rem(0.875), color = .quiet),
+  buttons = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.5)),
+  label = Styles.Style(flow = .column, gap = .rem(0.25), weight = .medium),
+  field = SiteLooks.field,
+  wrong = Styles.Style(color = .danger),
+  good = Styles.Style(color = .good),
+  link = Styles.Style(color = .accent, hover = Styles.Look(color = .text)),
+  step = Styles.Style(flow = .column, gap = .rem(0.5)),
+  // A choice with what it means below its words.
+  choice = Styles.Style(flow = .row, align = .start, gap = .rem(0.5)),
+  words = Styles.Style(flow = .column, gap = .rem(0.125), grows = 1, least_width = .px(0)),
+  row = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.5)),
+  name = Styles.Style(grows = 1, least_width = .rem(8), face = .code),
+  list = Styles.Style(
+    flow = .column,
+    gap = .rem(0.375),
+    most_height = .rem(14),
+    padding = Styles.all(.rem(0.5)),
+    overflow = .scrolled,
+    background = .surface,
+    round = .px(6),
+  ),
+  notice = Styles.Style(padding = Styles.all(.rem(0.625)), background = .soft, round = .px(6)),
+  kicker = Styles.Style(weight = .semibold),
+  // What a choice means, as far in as its words.
+  below = Styles.Style(
+    padding = Styles.Edges(top = .px(0), right = .px(0), bottom = .px(0), left = .rem(1.375)),
+    size = .rem(0.875),
+    color = .quiet,
+  )
+]
+
+/// What the dialog shows.
+export enum Screen: u8 {
+  start = 0            /// Which repository, and the key.
+  place = 1            /// Where in the repository.
+  home = 2             /// A world that is on GitHub.
+  clash = 3            /// Both sides changed the same place.
+  leaves = 4           /// Whether the world really is to be on its own again.
+}
+
+/// Which branch a world goes to.
+export enum Way: u8 { first = 0 new = 1 other = 2 }
+
+export struct Folder { path: Parts.Written(200) count: Parts.Written(8) is_large: bool is_part: bool }
+export struct Clash { name: Parts.Written(64) is_gone_here: bool is_gone_there: bool is_both: bool }
+
+const most_branches = 100
+const most_folders = 60
+const most_names = 40
+
+export struct Model {
+  is_open: bool = false
+  /// Whether a world is to come from GitHub, and not to go there.
+  is_opening: bool = false
+  screen: Screen = .start
+  is_busy: bool = false
+  step: Parts.Written(96)
+  failed: Parts.Written(512)
+  has_key: bool = false
+  login: Parts.Written(64)
+  world: Parts.Written(64)
+  /// The names of all worlds, one in each line.
+  names: Parts.Written(4096)
+  typed: Parts.Written(256)
+  repository: Parts.Written(160)
+  page: Parts.Written(256)
+  main: Parts.Written(200)
+  is_private: bool = false
+  can_write: bool = false
+  is_archived: bool = false
+  is_empty: bool = false
+  branch_count: u32 in 0..=most_branches = 0
+  branches: [Parts.Written(200); most_branches]
+  has_more_branches: bool = false
+  way: Way = .first
+  own_branch: Parts.Written(200)
+  other: Parts.Written(200)
+  folder_count: u32 in 0..=most_folders = 0
+  folders: [Folder; most_folders]
+  folder: u32 = 0
+  name: Parts.Written(64)
+  wrong: SiteNames.Wrong? = none
+  message: Parts.Written(200)
+  /// Where the world is kept: the branch, the folder and its page.
+  branch: Parts.Written(200)
+  kept_in: Parts.Written(200)
+  kept_page: Parts.Written(512)
+  changed_count: u32 = 0
+  changed: [Parts.Written(64); most_names]
+  waiting: u32 = 0
+  clash_count: u32 in 0..=most_names = 0
+  clashes: [Clash; most_names]
+  /// How many sources the work of others changed, if some just came.
+  joined: u32? = none
+  is_sent: bool = false
+  sent_page: Parts.Written(512)
+  compare_page: Parts.Written(512)
+  left: Parts.Written(256)
+  /// Whether the last event asks the page for something.
+  is_asked: bool = false
+}
+
+export enum Event {
+  nothing type send back
+  to_first to_new to_other branch_name branch pick_folder(u32) name message
+  bring mine(u32) theirs(u32) both(u32) leave
+  disconnect forget close
+}
+
+/// What the page is asked to do, as an event of the element.
+export enum Saying {
+  nothing look folders begin import publish bring settle finish leave disconnect forget closes
+}
+
+/// The texts go to the program behind its first word as they are.
+export struct Said { what: Saying a: [u8] = "" b: [u8] = "" c: [u8] = "" d: [u8] = "" }
+
+// ---- What the page says
+
+/// The user wants to publish [world] or to do more with it, or with [is_opening] to open another one. [names] has those
+/// that are there, and [is_kept] tells whether [world] is on GitHub already.
+export fn hear_opens(model: &Model, world: [u8], names: [u8], is_opening: bool, is_kept: bool) {
+  model.is_open = true
+  model.is_opening = is_opening
+  model.is_busy = false
+  model.screen = if is_kept and not is_opening then .home else .start
+  model.world.set(world)
+  model.names.set(names)
+  model.failed.set("")
+  model.left.set("")
+  model.sent_page.set("")
+  model.compare_page.set("")
+  model.is_sent = false
+  model.joined = none
+  write_message(&model, "Publish ")
+  let own = stack(Texts.Writer(to = stack([u8; 96])))
+  own.write("puck/")
+  own.write(world)
+  model.own_branch.set(own.shortened())
+  if is_kept { clear_state(&model) }
+}
+
+/// Whether the page has a key.
+export fn hear_key(model: &Model, has_key: bool) {
+  model.has_key = has_key
+  if not has_key { model.login.set("") }
+}
+
+/// The program begins with something.
+export fn hear_begins(model: &Model) {
+  model.is_busy = true
+  model.failed.set("")
+  model.step.set("One moment")
+}
+
+/// The program is over, or never came to its end, which [why] tells.
+export fn hear_ends(model: &Model, why: [u8]) {
+  model.is_busy = false
+  if why != "" and model.failed.shown() == "" { model.failed.set(why) }
+}
+
+/// The world is on its own again.
+export fn hear_leaves(model: &Model) { model.screen = .start }
+
+positional fn clear_state(model: &Model) {
+  model.changed_count = 0
+  model.waiting = 0
+  model.clash_count = 0
+}
+
+positional fn write_message(model: &Model, front: [u8]) {
+  let text = stack(Texts.Writer(to = stack([u8; 200])))
+  text.write(front)
+  text.write(model.world.shown())
+  model.message.set(text.shortened())
+}
+
+/// A line of the program.
+export fn hear_line(model: &Model, text: [u8]) {
+  let line = SiteGitLines.read(text) else { return }
+  match line.what {
+    user { model.login.set(line.a) model.has_key = true }
+    repository {
+      model.repository.set(line.a)
+      model.is_private = Texts.has_word(line.b, "private")
+      model.can_write = Texts.has_word(line.b, "writes")
+      model.is_archived = Texts.has_word(line.b, "archived")
+      model.is_empty = Texts.has_word(line.b, "empty")
+      model.main.set(line.c)
+      model.other.set(line.c)
+      model.page.set(line.d)
+      model.branch_count = 0
+      model.has_more_branches = false
+      model.folder_count = 0
+      // A repository of somebody else gets a branch of its own, so that its owner can look first.
+      let own = Texts.nth_part(line.a, '/', 0)
+      model.way = if model.is_empty or Texts.is_same_word(a = own, b = model.login.shown()) then .first else .new
+      model.screen = .place
+    }
+    branch {
+      if model.branch_count == most_branches { model.has_more_branches = true return }
+      // A name that is cut would be another branch.
+      if model.branches[model.branch_count].set(line.a) {
+        model.branch_count += 1
+      } else {
+        model.has_more_branches = true
+      }
+    }
+    folder {
+      if model.folder_count == most_folders { return }
+      let own = &model.folders[model.folder_count]
+      own.count.set(line.b)
+      own.is_large = line.c == "large"
+      own.is_part = line.c == "part"
+      if own.path.set(line.a) { model.folder_count += 1 }
+      if model.folder_count == 1 { choose(&model, 0) }
+    }
+    place {
+      model.repository.set(line.a)
+      model.branch.set(line.b)
+      model.kept_in.set(line.c)
+      model.kept_page.set(line.d)
+      clear_state(&model)
+      model.screen = .home
+      if not model.is_sent { write_message(&model, "Change ") }
+    }
+    changed {
+      if model.changed_count < most_names { model.changed[model.changed_count].set(line.a) }
+      sat(model.changed_count += 1)
+    }
+    waiting { model.waiting = number_in(line.a) else 0 }
+    clash {
+      model.screen = .clash
+      if line.a == "" or model.clash_count == most_names { return }
+      let own = &model.clashes[model.clash_count]
+      own.name.set(line.a)
+      own.is_gone_here = line.b == "gone"
+      own.is_gone_there = line.c == "gone"
+      own.is_both = line.d == "both"
+      model.clash_count += 1
+    }
+    joined { model.joined = number_in(line.a) else 1 }
+    sent {
+      model.is_sent = true
+      model.sent_page.set(line.a)
+      model.compare_page.set(line.b)
+    }
+    left {
+      let all = stack(Texts.Writer(to = stack([u8; 256])))
+      all.write(model.left.shown())
+      if model.left.shown() != "" { all.write(", ") }
+      all.write(line.a)
+      model.left.set(all.shortened())
+    }
+    step { model.step.set(line.a) }
+    failed {
+      model.failed.set(line.b)
+      if SiteGitLines.reason_of(line.a) == .key {
+        model.has_key = false
+        model.login.set("")
+      }
+    }
+  }
+}
+
+positional fn number_in(text: [u8]) -> u32? {
+  let number = Texts.parse_u64(text = text) else { return none }
+  return u32(min(number, greatest(u32)))
+}
+
+// ---- What the user does
+
+// Chooses a folder to open, and gives its world a name that does here and is free.
+positional fn choose(model: &Model, n: u32) {
+  if n >= model.folder_count { return }
+  model.folder = n
+  let path = model.folders[n].path.shown()
+  let folder = Texts.last_part(path[0..sat(length(path) - 1)], '/')
+  let name = stack(Texts.Writer(to = stack([u8; 64])))
+  for c in if folder == "" then Texts.last_part(model.repository.shown(), '/') else folder {
+    let own = Texts.lowercase(c = c)
+    let is_good = Texts.is_small(c = own) or Texts.is_digit(c = own)
+    if length(name.shortened()) < SiteNames.longest - 4 { name.write(stack([if is_good then own else '_'])) }
+  }
+  let own = name.shortened()
+  SiteNames.put_free(&model.name, if SiteNames.wrong_in(own) == none then own else "my_world", model.names.shown())
+  check_name(&model)
+}
+
+positional fn check_name(model: &Model) {
+  model.wrong = SiteNames.wrong_in(model.name.shown())
+  if model.wrong == none and SiteNames.has_line(model.names.shown(), model.name.shown()) { model.wrong = .taken }
+}
+
+positional fn can_send(model: Model) -> bool {
+  if model.is_busy { return false }
+  return match model.screen {
+    start { model.typed.shown() != "" }
+    place {
+      if model.is_opening
+          then model.folder < model.folder_count
+              and not model.folders[min(model.folder, most_folders - 1)].is_large
+              and model.wrong == none
+          else can_publish(model)
+              and model.message.shown() != ""
+              and (model.way != .new or model.own_branch.shown() != "")
+    }
+    home { model.changed_count > 0 or model.waiting > 0 }
+    clash, leaves { true }
+  }
+}
+
+positional fn can_publish(model: Model) -> bool { return model.can_write and not model.is_archived }
+
+export fn update(model: &Model, event: Event, value: [u8]) {
+  model.is_asked = not model.is_busy
+  match event {
+    nothing, disconnect { }
+    type { model.typed.set(value) }
+    send { model.is_asked = can_send(model) }
+    back {
+      model.failed.set("")
+      model.screen = if model.screen == .leaves then .home else .start
+    }
+    to_first { model.way = .first }
+    to_new { model.way = .new }
+    to_other { model.way = .other }
+    branch_name { model.own_branch.set(value) }
+    branch {
+      if model.is_busy { return }
+      model.other.set(value)
+      model.folder_count = 0
+    }
+    pick_folder(n) { choose(&model, n) }
+    name { model.name.set(value) check_name(&model) }
+    message { model.message.set(value) }
+    forget { model.failed.set("") }
+    close { if not model.is_busy { model.is_open = false } }
+    bring, mine, theirs, both, leave { }
+  }
+  if event == .disconnect and model.is_asked and model.screen != .leaves {
+    model.screen = .leaves
+    model.is_asked = false
+  }
+  // What was told of the last thing is over when the next one begins.
+  if model.is_asked and (event == .send or event == .bring) and model.screen == .home {
+    model.is_sent = false
+    model.joined = none
+  }
+}
+
+positional fn branch_of(model: Model) -> [u8] {
+  return if model.way == .other then model.other.shown() else model.main.shown()
+}
+
+positional fn clash_of(model: Model, n: u32) -> [u8] { return model.clashes[min(n, most_names - 1)].name.shown() }
+
+export fn says(event: Event, model: Model, say: fn(said: Said)) {
+  if not model.is_asked { return }
+  let world = model.world.shown()
+  let repository = model.repository.shown()
+  match event {
+    send {
+      match model.screen {
+        start { say(said = Said(what = .look, a = model.typed.shown())) }
+        place {
+          if model.is_opening {
+            let folder = model.folders[min(model.folder, most_folders - 1)].path.shown()
+            say(
+              said = Said(what = .import, a = model.name.shown(), b = repository, c = model.other.shown(), d = folder),
+            )
+          } else {
+            let own = if model.way == .new and not model.is_empty then model.own_branch.shown() else ""
+            say(said = Said(what = .begin, a = repository, b = branch_of(model), c = own, d = model.message.shown()))
+          }
+        }
+        home { say(said = Said(what = .publish, a = model.message.shown())) }
+        clash { say(said = Said(what = .finish)) }
+        leaves { say(said = Said(what = .disconnect, a = world)) }
+      }
+    }
+    branch { if model.is_opening { say(said = Said(what = .folders, a = repository, b = model.other.shown())) } }
+    bring { say(said = Said(what = .bring)) }
+    mine(n) { say(said = Said(what = .settle, a = clash_of(model, n), b = "mine")) }
+    theirs(n) { say(said = Said(what = .settle, a = clash_of(model, n), b = "theirs")) }
+    both(n) { say(said = Said(what = .settle, a = clash_of(model, n), b = "both")) }
+    leave { say(said = Said(what = .leave)) }
+    forget { say(said = Said(what = .forget)) }
+    close { say(said = Said(what = .closes)) }
+    else { }
+  }
+}
+
+// ---- What it looks like
+
+export fn view(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) {
+  ui.group(.root, () {
+    if model.is_open {
+      let title = match model.screen {
+        start, place { if model.is_opening then "Open a world from GitHub" else "Publish to GitHub" }
+        home { "Your world on GitHub" }
+        clash { "Resolve merge conflicts" }
+        leaves { "Disconnect from GitHub" }
+      }
+      ui.dialog(.dialog, title, .close, () {
+        ui.form(.form, "", .send, () {
+          ui.heading(.headline, 2, title)
+          match model.screen {
+            start { start_of(&ui, model) }
+            place { if model.is_opening { folders_of(&ui, model) } else { place_of(&ui, model) } }
+            home { home_of(&ui, model) }
+            clash { clash_of_all(&ui, model) }
+            leaves {
+              ui.paragraph(
+                none,
+                "Disconnecting removes the link to this repository in this browser. Your world and the files on GitHub stay where they are.",
+              )
+            }
+          }
+          if model.is_busy {
+            ui.status(.quiet, model.step.shown())
+          } else if model.failed.shown() != "" {
+            ui.status(.wrong, model.failed.shown())
+          }
+          buttons_of(&ui, model)
+        })
+      })
+    }
+  })
+}
+
+positional fn buttons_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) {
+  let waits = Parts.Press(is_disabled = model.is_busy)
+  let goes = Parts.Press(is_disabled = not can_send(model))
+  ui.group(.buttons, () {
+    match model.screen {
+      start { ui.press_send(.first, "Continue", goes) }
+      place {
+        ui.press_send(.first, if model.is_opening then "Open" else "Publish", goes)
+        ui.press_button(.second, "Back", .back, waits)
+      }
+      home {
+        ui.press_send(.first, "Publish changes", goes)
+        ui.press_button(.second, "Get changes", .bring, waits)
+      }
+      clash {
+        ui.press_send(.first, "Finish", goes)
+        ui.press_button(.second, "Abort merge", .leave, waits)
+      }
+      leaves {
+        ui.press_send(.risky, "Disconnect", goes)
+        ui.press_button(.second, "Back", .back, waits)
+      }
+    }
+    ui.press_button(.second, if model.screen == .start then "Cancel" else "Close", .close, waits)
+  })
+}
+
+// Where a token is made with all that this takes filled in, and where it is taken back.
+const key_page: [u8] = "https://github.com/settings/personal-access-tokens/new?name=Puck%20workshop&description=Publishes%20worlds%20from%20the%20Puck%20workshop&expires_in=90&contents=write"
+const keys_page: [u8] = "https://github.com/settings/personal-access-tokens"
+
+positional fn start_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) {
+  ui.paragraph(
+    .quiet,
+    if model.is_opening then "Open a copy in the Workshop. Your changes stay in this browser until you publish them."
+        else "Choose a GitHub repository for your world’s source files and revision history.",
+  )
+  ui.group(.step, () {
+    ui.label(.label, () {
+      ui.text(none, "Repository")
+      let how = Parts.Field(
+        value = model.typed.shown(),
+        entry = .code,
+        name = "repository",
+        hint = "owner/name or repository URL",
+        label = "Repository",
+        is_first = true,
+      )
+      ui.field(.field, .type, how)
+    })
+    if not model.is_opening {
+      let page = stack(Texts.Writer(to = stack([u8; 160])))
+      page.write("https://github.com/new?name=")
+      page.write(model.world.shown())
+      ui.passage(.quiet, () {
+        ui.words("Need a repository? ")
+        ui.link(.link, "Create one on GitHub", page.shortened(), false)
+        ui.words(", leave it empty, then enter its name here.")
+      })
+    }
+  })
+  ui.group(.step, () {
+    if model.has_key {
+      ui.text(.kicker, "Personal access token")
+      ui.group(.row, () {
+        let text = stack(Texts.Writer(to = stack([u8; 128])))
+        text.write("This tab has a token")
+        if model.login.shown() != "" { for part in stack([" for ", model.login.shown()]) { text.write(part) } }
+        text.write(".")
+        ui.text(none, text.shortened())
+        ui.press_button(.plain, "Forget token", .forget, Parts.Press(is_disabled = model.is_busy))
+      })
+    } else {
+      ui.text(
+        .kicker,
+        if model.is_opening then "Personal access token (private repositories only)" else "Personal access token",
+      )
+      ui.passage(.quiet, () {
+        ui.link(.link, "Create a token on GitHub", key_page, false)
+        ui.words(". Under ")
+        ui.strong("Repository access")
+        ui.words(", choose ")
+        ui.strong("Only select repositories")
+        ui.words(" and select this repository. Generate the token and paste it here.")
+      })
+      // The field is one of the page, so that the key is never in the memory of this program.
+      ui.place(none, "key")
+      ui.passage(.quiet, () {
+        ui.words("This token grants read and write access to files in the selected repositories. The Workshop sends it only to GitHub and discards it when you reload or close this tab. You can ")
+        ui.link(.link, "revoke the token", keys_page, false)
+        ui.words(" at any time.")
+      })
+    }
+  })
+}
+
+positional fn choice_of(
+  ui: &Parts.Ui(Class, Event, 1400, 131072),
+  group: [u8],
+  event: Event,
+  is_on: bool,
+  title: [u8],
+  says: [u8],
+) {
+  ui.group(.words, () {
+    ui.label(.choice, () {
+      ui.choice(none, event, group, title, is_on)
+      ui.text(none, title)
+    })
+    if says != "" { ui.text(.below, says) }
+  })
+}
+
+positional fn branches_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) {
+  ui.pick(.field, .branch, "branch", "Branch", () {
+    for n in 0..model.branch_count {
+      let name = model.branches[n].shown()
+      ui.option(name, name, name == model.other.shown())
+    }
+  })
+  if model.has_more_branches { ui.text(.quiet, "This list shows only some of the branches.") }
+}
+
+positional fn repository_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) {
+  ui.passage(none, () {
+    ui.link(.link, model.repository.shown(), model.page.shown(), false)
+    ui.words(if model.is_private then " is private. Only people with access can see it."
+        else " is public. Anyone can see it.")
+  })
+}
+
+positional fn place_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) {
+  repository_of(&ui, model)
+  if not can_publish(model) {
+    ui.paragraph(
+      .wrong,
+      if model.is_archived then "This repository is archived and read-only."
+          else "You need write access. Ask the owner for access or choose another repository.",
+    )
+    return
+  }
+  if model.is_empty {
+    ui.paragraph(.quiet, "The Workshop adds a README when you publish to an empty repository.")
+  } else {
+    ui.controls(.step, "Branch", () {
+      let text = stack(Texts.Writer(to = stack([u8; 256])))
+      text.write("Publish to ")
+      text.write(model.main.shown())
+      choice_of(&ui, "way", .to_first, model.way == .first, text.shortened(), "Publish directly to the default branch.")
+      choice_of(
+        &ui,
+        "way",
+        .to_new,
+        model.way == .new,
+        "Create a branch",
+        "Review the changes on GitHub before merging them into the default branch.",
+      )
+      if model.way == .new {
+        let how = Parts.Field(
+          value = model.own_branch.shown(),
+          entry = .code,
+          name = "own",
+          label = "Name of the new branch",
+        )
+        ui.field(.field, .branch_name, how)
+      }
+      if model.branch_count > 1 {
+        choice_of(&ui, "way", .to_other, model.way == .other, "Choose another existing branch", "")
+        if model.way == .other { branches_of(&ui, model) }
+      }
+    })
+  }
+  let text = stack(Texts.Writer(to = stack([u8; 200])))
+  for part in stack([
+    "The Workshop publishes your files to worlds/",
+    model.world.shown(),
+    ". Existing files stay unchanged."
+  ]) {
+    text.write(part)
+  }
+  ui.paragraph(.quiet, text.shortened())
+  message_of(&ui, model)
+}
+
+positional fn message_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) {
+  ui.label(.label, () {
+    ui.text(none, "Commit message")
+    ui.field(.field, .message, Parts.Field(value = model.message.shown(), name = "message", label = "Commit message"))
+  })
+}
+
+positional fn folders_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) {
+  repository_of(&ui, model)
+  if model.is_empty {
+    ui.paragraph(.wrong, "This repository is empty.")
+    return
+  }
+  ui.label(.label, () {
+    ui.text(none, "Branch")
+    branches_of(&ui, model)
+  })
+  if model.folder_count == 0 {
+    if not model.is_busy and model.failed.shown() == "" {
+      ui.paragraph(.wrong, "No Puck source files found on this branch.")
+    }
+    return
+  }
+  ui.controls(.list, "World to open", () {
+    for n in 0..model.folder_count { folder_of(&ui, model.folders[n], n, model.folder == n) }
+  })
+  ui.label(.label, () {
+    ui.text(none, "Name in the Workshop")
+    ui.field(
+      .field,
+      .name,
+      Parts.Field(value = model.name.shown(), entry = .code, name = "name", label = "Name in the Workshop"),
+    )
+  })
+  if let wrong = model.wrong { ui.status(.wrong, SiteNames.told(wrong)) }
+}
+
+positional fn folder_of(ui: &Parts.Ui(Class, Event, 1400, 131072), one: Folder, n: u32, is_on: bool) {
+  let path = if one.path.shown() == "" then "Repository root" else one.path.shown()
+  let says = stack(Texts.Writer(to = stack([u8; 160])))
+  says.write(one.count.shown())
+  says.write(if one.count.shown() == "1" then " source file" else " source files")
+  if one.is_large { says.write(". Too large to open in the Workshop.") }
+  if one.is_part { says.write(". Files over 512 KiB stay on GitHub.") }
+  choice_of(&ui, "folder", .pick_folder(n), is_on, path, says.shortened())
+}
+
+positional fn home_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) {
+  if model.is_sent {
+    ui.passage(.notice, () {
+      ui.words("Published to GitHub. ")
+      ui.link(.link, "See what changed", model.sent_page.shown(), false)
+      if model.compare_page.shown() != "" {
+        ui.words(" or ")
+        ui.link(.link, "open a pull request", model.compare_page.shown(), false)
+        ui.words(" to merge into the default branch")
+      }
+      ui.words(".")
+    })
+  }
+  if let count = model.joined {
+    let text = stack(Texts.Writer(to = stack([u8; 200])))
+    text.write("Updates from GitHub changed ")
+    text.write_number(count)
+    text.write(if count == 1 then " source file" else " source files")
+    text.write(if model.waiting > 0 then ". Test the world before publishing your changes." else ".")
+    ui.paragraph(.notice, text.shortened())
+  }
+  ui.passage(none, () {
+    ui.strong(model.world.shown())
+    ui.words(" is in ")
+    ui.link(.link, model.repository.shown(), model.kept_page.shown(), false)
+    ui.words(", branch ")
+    ui.code(model.branch.shown())
+    if model.kept_in.shown() != "" {
+      ui.words(", folder ")
+      ui.code(model.kept_in.shown())
+    }
+    ui.words(".")
+  })
+  if model.left.shown() != "" {
+    let text = stack(Texts.Writer(to = stack([u8; 400])))
+    for part in stack(["Files over 512 KiB left on GitHub: ", model.left.shown(), "."]) { text.write(part) }
+    ui.paragraph(.quiet, text.shortened())
+  }
+  if model.changed_count > 0 {
+    ui.text(.kicker, "Local changes")
+    ui.list(.list, () {
+      for n in 0..min(model.changed_count, most_names) {
+        ui.item(none, n + 1, () { ui.code(model.changed[n].shown()) })
+      }
+      if model.changed_count > most_names { ui.item(none, most_names + 1, () { ui.text(.quiet, "and more") }) }
+    })
+  } else if model.waiting > 0 {
+    ui.paragraph(none, "You have unpublished changes.")
+  } else if not model.is_busy and not model.is_sent {
+    ui.paragraph(.quiet, "No local changes.")
+  }
+  if model.changed_count > 0 { message_of(&ui, model) }
+  if not model.has_key {
+    ui.group(.step, () {
+      ui.text(.kicker, "Personal access token")
+      ui.passage(.quiet, () {
+        ui.words("Paste your token to publish or ")
+        ui.link(.link, "create one", key_page, false)
+        ui.words(" for this repository.")
+      })
+      ui.place(none, "key")
+    })
+  }
+  ui.group(
+    .row,
+    () { ui.press_button(.plain, "Disconnect\u{2026}", .disconnect, Parts.Press(is_disabled = model.is_busy)) },
+  )
+}
+
+positional fn clash_of_all(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) {
+  if model.clash_count == 0 {
+    ui.paragraph(none, "All conflicts resolved. Select Finish, then test the world before publishing.")
+    return
+  }
+  ui.paragraph(none, "Choose which changes to keep in each file. Git keeps both versions in the commit history.")
+  ui.list(.list, () {
+    for n in 0..model.clash_count { clash_row(&ui, model.clashes[n], n, model.is_busy) }
+  })
+}
+
+positional fn clash_row(ui: &Parts.Ui(Class, Event, 1400, 131072), one: Clash, n: u32 in 0..most_names, is_busy: bool) {
+  let how = Parts.Press(is_disabled = is_busy)
+  ui.item(none, n + 1, () {
+    ui.group(.row, () {
+      ui.text(.name, one.name.shown())
+      ui.press_button(.second, if one.is_gone_here then "Leave it deleted" else "Keep mine", .mine(n), how)
+      ui.press_button(.second, if one.is_gone_there then "Delete it too" else "Take theirs", .theirs(n), how)
+      if not one.is_gone_here and not one.is_gone_there and not one.is_both {
+        ui.press_button(.second, "Edit both", .both(n), how)
+      }
+    })
+    if one.is_both {
+      ui.text(
+        .quiet,
+        "In the editor, your changes appear above ======= and theirs below. Keep the code you want and remove the <<<<<<<, ======= and >>>>>>> lines. Then return here and select Finish.",
+      )
+    }
+  })
+}
+
+// ---- The ways through it
+
+// What the element asks for when [event] comes.
+positional fn asked(model: &Model, event: Event, value: [u8]) -> Saying {
+  let nothing: Saying = .nothing
+  let all = stack([nothing])
+  update(model = &model, event = event, value = value)
+  says(event = event, model = model, say = (said) { all[0] = said.what })
+  return all[0]
+}
+
+// Whether the view has a part that triggers [event], and can.
+positional fn offers(model: Model, event: Event) -> bool {
+  let ui = stack(Parts.Ui(Class, Event, 1400, 131072))
+  view(ui = &ui, model = model)
+  return not ui.short
+      and not ui.misplaced
+      and any(for i in 0..ui.count { ui.parts[i].has_event and ui.events[i] == event and not ui.parts[i].is_disabled })
+}
+
+positional fn has_place(model: Model) -> bool {
+  let ui = stack(Parts.Ui(Class, Event, 1400, 131072))
+  view(ui = &ui, model = model)
+  return any(for i in 0..ui.count { ui.parts[i].kind == .place })
+}
+
+// A world goes up for the first time, and once more.
+example {
+  let model = stack(Model)
+  hear_opens(model = &model, world = "pond", names = "pond\nhill", is_opening = false, is_kept = false)
+  asked(&model, .send, "") == .nothing and has_place(model)
+  asked(&model, .type, "ada/worlds") == .nothing and asked(&model, .send, "") == .look
+  hear_begins(model = &model)
+  asked(&model, .send, "") == .nothing and asked(&model, .close, "") == .nothing and model.is_open
+  hear_line(model = &model, text = "u\tada\n")
+  hear_line(model = &model, text = "r\tada/worlds\tpublic writes\tmain\thttps://github.com/ada/worlds\n")
+  hear_line(model = &model, text = "b\tmain\n")
+  hear_line(model = &model, text = "b\told\n")
+  hear_ends(model = &model, why = "")
+  model.screen == .place and model.way == .first and model.has_key and offers(model, .to_other) and not has_place(model)
+  asked(&model, .send, "") == .begin
+  hear_line(model = &model, text = "s\thttps://github.com/ada/worlds/commit/1\t\n")
+  hear_line(
+    model = &model,
+    text = "c\tada/worlds\tmain\tworlds/pond/\thttps://github.com/ada/worlds/tree/main/worlds/pond\n",
+  )
+  model.screen == .home and model.is_sent and asked(&model, .send, "") == .nothing
+  hear_opens(model = &model, world = "pond", names = "pond\nhill", is_opening = false, is_kept = true)
+  hear_line(model = &model, text = "c\tada/worlds\tmain\tworlds/pond/\thttps://github.com\n")
+  hear_line(model = &model, text = "m\tpond.puck\n")
+  model.changed_count == 1 and asked(&model, .send, "") == .publish and model.message.shown() == "Change pond"
+  asked(&model, .disconnect, "") == .nothing and model.screen == .leaves and asked(&model, .send, "") == .disconnect
+}
+
+// A repository of somebody else gets a branch of its own, and one that nobody may write to gets nothing.
+example {
+  let model = stack(Model)
+  hear_opens(model = &model, world = "pond", names = "pond", is_opening = false, is_kept = false)
+  hear_line(model = &model, text = "u\tada\n")
+  hear_line(model = &model, text = "r\tbo/worlds\tpublic writes\tmain\thttps://github.com/bo/worlds\n")
+  model.way == .new and model.own_branch.shown() == "puck/pond" and offers(model, .branch_name)
+  asked(&model, .branch_name, "") == .nothing and asked(&model, .send, "") == .nothing
+  hear_line(model = &model, text = "r\tbo/worlds\tpublic\tmain\thttps://github.com/bo/worlds\n")
+  not offers(model, .to_first) and asked(&model, .send, "") == .nothing
+  // A key that is over is asked for again.
+  hear_line(model = &model, text = "f\tk\tIt is over.\n")
+  not model.has_key and model.failed.shown() == "It is over."
+}
+
+// A world comes from a folder, under a name that is free.
+example {
+  let model = stack(Model)
+  hear_opens(model = &model, world = "pond", names = "pond\nice_hockey", is_opening = true, is_kept = true)
+  model.screen == .start
+  hear_line(model = &model, text = "r\tbo/worlds\tpublic\tmain\thttps://github.com/bo/worlds\n")
+  hear_line(model = &model, text = "b\tmain\n")
+  hear_line(model = &model, text = "w\tworlds/Ice Hockey/\t3\t\n")
+  hear_line(model = &model, text = "w\tworlds/2/\t300\tlarge\n")
+  model.name.shown() == "ice_hockey_2" and asked(&model, .send, "") == .import
+  asked(&model, .name, "pond") == .nothing
+      and model.wrong == SiteNames.Wrong.taken
+      and asked(&model, .send, "") == .nothing
+  asked(&model, .pick_folder(1), "") == .nothing and model.name.shown() == "my_world"
+  // More than the workshop can hold stays there.
+  asked(&model, .send, "") == .nothing
+  asked(&model, .branch, "old") == .folders and model.folder_count == 0
+}
+
+// Both sides changed the same place.
+example {
+  let model = stack(Model)
+  hear_opens(model = &model, world = "pond", names = "pond", is_opening = false, is_kept = true)
+  hear_line(model = &model, text = "c\tada/worlds\tmain\tworlds/pond/\thttps://github.com\n")
+  hear_line(model = &model, text = "x\tpond.puck\tthere\tthere\t\n")
+  hear_line(model = &model, text = "x\tfrog.puck\tgone\tthere\t\n")
+  model.screen == .clash and offers(model, .both(0)) and not offers(model, .both(1)) and offers(model, .theirs(1))
+  asked(&model, .mine(1), "") == .settle and asked(&model, .leave, "") == .leave
+  hear_line(model = &model, text = "c\tada/worlds\tmain\tworlds/pond/\thttps://github.com\n")
+  hear_line(model = &model, text = "x\t\t\t\t\n")
+  model.screen == .clash and model.clash_count == 0 and asked(&model, .send, "") == .finish
+}
+
+// The longest that each list can hold still fits the view.
+example {
+  let model = stack(Model)
+  hear_opens(model = &model, world = "pond", names = "pond", is_opening = true, is_kept = false)
+  hear_line(model = &model, text = "r\tbo/worlds\tpublic writes\tmain\thttps://github.com/bo/worlds\n")
+  for _ in 0..200 {
+    hear_line(model = &model, text = "b\ta-name-of-a-branch-that-somebody-gave-it-with-a-lot-of-care-and-patience\n")
+    hear_line(
+      model = &model,
+      text = "w\tworlds/a-name-of-a-folder-that-somebody-gave-it-with-a-lot-of-care/\t3\tpart\n",
+    )
+  }
+  model.has_more_branches and model.folder_count == most_folders and offers(model, .pick_folder(1))
+}

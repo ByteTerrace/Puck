@@ -42,7 +42,7 @@
 ///
 /// A page of the web starts nothing: all is refused with `not_supported`. In examples a function of the trial plays the
 /// program ([Processes](memory/processes.puck)).
-raw module Children
+module Children
 import Disk
 import Durations
 import Lists
@@ -107,7 +107,7 @@ fn is_windows() -> bool { return Startup.rules() == .windows }
 positional fn kind_from(code: u32) -> SystemErrors.Kind { return SystemErrors.kind_of(code, is_windows()) }
 
 positional fn refused(why: &SystemErrors.Failure, code: u32, path: [u8]) -> bool {
-  why = SystemErrors.Failure(kind = kind_from(code), code = code, is_windows = is_windows(), path = path)
+  why = SystemErrors.of_code(code, is_windows(), path)
   return false
 }
 
@@ -128,14 +128,9 @@ positional fn number_of(stream: Stream, which: Services.Standard) -> u64 {
 
 // Whether Windows would hand [path] to `cmd.exe`. It also takes a name with dots and blanks behind it for one.
 positional fn is_batch(path: [u8]) -> bool {
-  var end = length(path)
-  while end > 0 and ((path[end - 1] else 'x') == '.' or (path[end - 1] else 'x') == ' ') bound greatest(u32) {
-    end -= 1
-  }
-  let last = path[sat(end - 4)..end] else ""
-  let own = stack([u8; 4])
-  for i in 0..min(length(last), 4) { own[i] = Texts.lowercase(c = last[i]) }
-  return own == ".bat" or own == ".cmd"
+  let own = Texts.trimmed_end_where(path, (c) { c == '.' or c == ' ' })
+  let last = own[sat(length(own) - 4)..]
+  return Texts.is_same_word(a = last, b = ".bat") or Texts.is_same_word(a = last, b = ".cmd")
 }
 
 example {
@@ -344,6 +339,27 @@ positional fn hears(
   return true
 }
 
+/// How a program of [output] ended, and what it said.
+export struct Said {
+  end: End? = none      /// `none` where [run] returns that.
+  text: [u8] = ""
+}
+
+/// Does [run], and returns what the program wrote to its pipe together with how it ended. [order] says which of output
+/// and errors are a `pipe`: without one [Said.text] is empty. The text has its memory from [room]. Where there is no
+/// [Said.end], it has what came until then, and [why] says what was wrong.
+export positional fn output(
+  order: Order,
+  arguments: [[u8]],
+  within: Within,
+  room: &Supplies.Supply,
+  why: &SystemErrors.Failure,
+) -> Said {
+  let said = stack(Lists.List(u8))
+  let end: End? = run(order, arguments, within, &room, &said, &why)
+  return Said(end = end, text = said.used())
+}
+
 // ---- One that outlives this program
 
 /// Starts [order] with [arguments] so that it goes on when this program ends. It can have no pipe, and has no console
@@ -382,6 +398,12 @@ export positional fn at(number: u32) -> Process? {
   let own = Processes.began(process = number)
   if own.code != 0 { return none }
   return Process(number = number, started = own.value)
+}
+
+/// Returns whether [process] still runs, and not a later one that has its number.
+export positional fn runs(process: Process) -> bool {
+  let now = at(process.number) else { return false }
+  return now == process
 }
 
 /// Ends [process], and nothing that it started. Returns whether it is gone, also if it was before. A later one that has

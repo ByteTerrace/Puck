@@ -18,9 +18,9 @@ import Lists
 import Measures
 import Modules
 import Opens
-import Pir
 import Spellings
 import Subjects
+import Texts
 import Types
 
 const nowhere: u32 = Core.nowhere
@@ -135,6 +135,27 @@ export positional fn is_population(s: &Subjects.Subject, node: u32) -> bool {
   return sign == "..=" or sign == ".."
 }
 
+/// An enum index becomes an offset without a bounds check, also in a row inside another array.
+export positional fn index_count(s: &Subjects.Subject, size: u32, by: u32, of: u32) -> u32? {
+  let parts = s.parts(by)
+  let is = s.row(by).is
+  let counts = is.form == .choice
+      and is.marks & .set == .none
+      and length(parts) > 0
+      and all(for k in 0..length(parts) { parts[k].type == 0 and s.number_in_run(parts[k].number) == Edges.of(k) })
+  if not counts {
+    s.tell(.T016, size, "Enum indices need numbers from zero and no payloads\nhelp: Specify the array length.", "", "")
+    return none
+  }
+  let most = most_of(&s, of)
+  if length(parts) > most {
+    s.book.number = most
+    s.tell(.R008, size, "The count must be in `1..={number}`\nhelp: Use fewer variants or smaller elements.", "", "")
+    return none
+  }
+  return u32(length(parts))
+}
+
 // An array where one can lie, and a view that says how many it shows where a value is handed over.
 positional fn array(
   s: &Subjects.Subject,
@@ -149,15 +170,16 @@ positional fn array(
     return s.desk.unknown
   }
   if is_population(&s, node) { return population(&s, node, of, at) }
-  let by = if at == .element or at == .constant then type_by_name(&s, s.part(node, 1)) else 0
+  let size = s.part(node, 1)
+  let stored = at == .element or at == .constant or at == .member or at == .field
+  let by = if stored then type_by_name(&s, size) else 0
   if s.row(by).is.form == .choice and s.is_known(of) {
-    // A row of a table with an element for each variant.
-    let many = u32(min(length(s.parts(by)), 1 << 16))
+    let many = index_count(&s, size, by, of) else { return s.desk.unknown }
     return s.typed(Types.Type(form = .array, of = of, count = many, given = s.list_of([by])))
   }
-  let count = counted(&s, s.part(node, 1), most_of(&s, of))
+  let count = counted(&s, size, most_of(&s, of))
   if count == 0 or not s.is_known(of) { return s.desk.unknown }
-  let lies = at == .member or at == .field or at == .element or at == .input or at == .constant or at == .said
+  let lies = stored or at == .input or at == .said
   var own = Types.Type(form = if lies then .array else .view, of = of, count = s.row(count).is.count)
   if s.row(count).traits & .open != .none { own.by = s.list_of([count]) }
   if lies { return s.typed(own) }
@@ -263,7 +285,8 @@ export positional fn names_of(s: &Subjects.Subject, type: u32) -> u32 {
   return names_in(&s, is.count, is.name, is.home)
 }
 
-positional fn names_in(s: &Subjects.Subject, count: u32, name: u32, home: u32) -> u32 {
+/// The type of the names of a population of at most [count] members, which is called [name] in the module [home].
+export positional fn names_in(s: &Subjects.Subject, count: u32, name: u32, home: u32) -> u32 {
   let types = &s.desk.types[0] else { return 0 }
   let slot = types.enter_whole(.u32, 0, max(count, 1) - 1)
   let parts = types.enter_parts([
@@ -287,7 +310,7 @@ positional fn population_named(s: &Subjects.Subject, node: u32, words: u32) -> u
 // of a struct, and both also of another module.
 positional fn holder_of(s: &Subjects.Subject, node: u32, words: u32) -> u32 {
   if words == 1 { return s.m.state }
-  let own = type_named(&s, s.name(node, 0))
+  let own = s.type_declared(s.name(node, 0))
   if words == 3 and own != 0 { return own }
   let m = &s.home_of(s.module_named(s.name(node, 0)))[0] else { return 0 }
   if words == 3 { return if m.is_state_exported then m.state else 0 }
@@ -330,13 +353,6 @@ positional fn names_said(s: &Subjects.Subject, node: u32, words: u32) -> u32 {
   }
   let people = population_named(&s, node, sat(words - 2))
   return if people == 0 then 0 else names_of(&s, people)
-}
-
-// The type that the module declares by the name [name], or 0.
-positional fn type_named(s: &Subjects.Subject, name: u32) -> u32 {
-  let what = s.declared(name)
-  if what.means != .type { return 0 }
-  return (s.m.declared.get(what.at) else Modules.Declared()).type
 }
 
 // ---- What may be none, and secrets
@@ -382,9 +398,9 @@ export positional fn optional(s: &Subjects.Subject, of: u32) -> u32 {
 }
 
 /// Where a secret cannot be, and why, as a message says it.
-export const no_place: [u8] = "This type must be public\nnote: It cannot hold secrets.\nhelp: Use a local instead."
+const no_place: [u8] = "This type must be public\nnote: It cannot hold secrets.\nhelp: Use a local instead."
 export const in_memory: [u8] = "Memory cannot keep a view or reference to secrets\nnote: The last checks do not follow it there.\nhelp: Pass each view as a parameter."
-export const in_struct: [u8] = "A struct cannot store a view or reference to secrets\nhelp: Pass it separately."
+const in_struct: [u8] = "A struct cannot store a view or reference to secrets\nhelp: Pass it separately."
 
 positional fn no_secret(s: &Subjects.Subject, node: u32, say: [u8]) -> u32 {
   s.tell(.SEC05, node, say, "", "")
@@ -734,7 +750,7 @@ export positional fn unheld(s: &Subjects.Subject, node: u32, of: u32) {
     "{a} cannot be an enum payload\nhelp: {b}\nplaceholder: u32",
     what,
     if row.traits & .holds_view != .none then "Store an index into the data."
-        else if row.traits & .addressed != .none then "Store an index or, in a raw module, a `u64`."
+        else if row.traits & .addressed != .none then "Store an index."
         else if row.traits & .floating != .none then "Use `fixed64`."
         else "Store an index into the data.",
   )
@@ -1185,8 +1201,18 @@ export positional fn shown_number(s: &Subjects.Subject, kind: Kinds.Kind, end: E
   return decimal(&s, end, kind.fraction())
 }
 
-// The number of [steps], of which 2 to the power of [bits] are 1, with a point.
+// The number of [steps], of which 2 to the power of [bits] are 1, with a point. It has as few digits as read back as
+// the same step, as `Literals` writes it. One that lies beyond `i64`, as no fixed-point kind does, has all of its digits.
 positional fn decimal(s: &Subjects.Subject, steps: Edges.End, bits: u32) -> [u8] {
+  if let own = steps.held() {
+    if own >= least(i64) and own <= greatest(i64) {
+      let to = stack([u8; Texts.longest_number])
+      let word: i64 = wrap(own)
+      return s.kept.copy(
+        if bits == 62 then Texts.decimal_unit64(unit_from_raw(word), to) else Texts.decimal_fixed64(from_raw(word), to),
+      )
+    }
+  }
   let size = steps.size()
   let one = Edges.power(min(bits, 255))
   let whole = size.quotient(one)
@@ -1196,16 +1222,12 @@ positional fn decimal(s: &Subjects.Subject, steps: Edges.End, bits: u32) -> [u8]
   var rest = size.rest(one)
   if rest != Edges.End() {
     s.kept.push(&digits, '.')
-    // As many digits as read back as the same step.
-    var half = one.quotient(Edges.of(2))
     while rest != Edges.End() bound 80 {
       let more = rest.times(Edges.of(10))
-      half = Edges.of(5)
       let digit = more.quotient(one)
       s.kept.push(&digits, ('0' + u8(clamp(digit.near(), 0, 9))))
       rest = more.rest(one)
     }
-    let _ = half
   }
   return digits.used()
 }
@@ -1251,7 +1273,7 @@ positional fn open_range(s: &Subjects.Subject, node: u32, of: Types.Type) -> u32
 // ---- Numbers
 
 /// The number left open that the name [node] stands for, or 0.
-export positional fn open_number(s: &Subjects.Subject, node: u32) -> u32 {
+positional fn open_number(s: &Subjects.Subject, node: u32) -> u32 {
   if (s.kind(node) != .Name and s.kind(node) != .NamedType) or s.count(node) != 0 { return 0 }
   let what = s.meaning(s.name(node, 0))
   return if what.means == .given and Amounts.is_one(&s.desk, what.at) then what.at else 0
@@ -1283,6 +1305,12 @@ export positional fn counted(s: &Subjects.Subject, node: u32, most: u32) -> u32 
 /// also where it has no part. One of 0 is of no type.
 export positional fn has_parts(s: &Subjects.Subject, type: u32) -> bool {
   return type != 0 and not s.row(type).is.kind.is_integer()
+}
+
+/// The number that [made] is, if it is there, is whole, and has a type of whole numbers or none ([has_parts]).
+export positional fn whole_of(s: &Subjects.Subject, made: Constant) -> Edges.End? {
+  if not made.is_there or has_parts(&s, made.type) or not s.m.exacts.is_whole(made.number) { return none }
+  return s.m.exacts.end(made.number)
 }
 
 positional fn of_constant(s: &Subjects.Subject, node: u32, most: u32) -> u32 {
@@ -1395,23 +1423,8 @@ export positional fn amount(s: &Subjects.Subject, node: u32) -> u32 {
 /// The expression in the brackets around it.
 export positional fn ungrouped(s: &Subjects.Subject, node: u32) -> u32 {
   var at = node
-  while s.kind(at) == .Group and s.count(at) == 1 bound 4096 { at = s.first(at) }
+  while (s.kind(at) == .Group or s.kind(at) == .Unsafe) and s.count(at) == 1 bound 4096 { at = s.first(at) }
   return at
-}
-
-/// The operation of whole numbers that the sign [text] stands for.
-export positional fn operation(text: [u8]) -> Pir.Op {
-  return if text == "+" then .add
-      else if text == "-" then .subtract
-      else if text == "*" then .multiply
-      else if text == "/" then .divide
-      else if text == "%" then .remainder
-      else if text == "&" then .bits_and
-      else if text == "|" then .bits_or
-      else if text == "^" then .bits_xor
-      else if text == "<<" then .shift_left
-      else if text == ">>" then .shift_right
-      else .nothing
 }
 
 positional fn amount_by(
@@ -1477,7 +1490,7 @@ positional fn amount_of_chain(s: &Subjects.Subject, node: u32, loose: bool) -> u
     }
     if open {
       let other = amount_by(&s, right, loose)
-      let op = operation(s.own(at))
+      let op = Core.of_sign(s.own(at)).machine()
       let is_known = op == .add or op == .subtract or op == .multiply or op == .divide or op == .remainder
       made = if is_known then Amounts.worked(&s.desk, op, made, other, loose) else 0
     }
@@ -1610,7 +1623,7 @@ positional fn operated(s: &Subjects.Subject, node: u32, a: Constant, b: Constant
   let r = &s.m.exacts
   if a.is_broken or b.is_broken { return Constant(is_broken = true) }
   if not a.is_there or not b.is_there { return none }
-  let op = operation(s.own(node))
+  let op = Core.of_sign(s.own(node)).machine()
   let type = if a.type != 0 then a.type else b.type
   let both_whole = r.is_whole(a.number) and r.is_whole(b.number)
   if op == .add { return Constant(number = r.add(a.number, b.number), type = type, is_there = true) }
@@ -1651,7 +1664,9 @@ export positional fn number(s: &Subjects.Subject, node: u32) -> Constant? {
     let kind = Kinds.named(text = suffix) else { return none }
     type = s.plain(kind)
   }
-  if (digits[0..2] else "") == "0x" {
+  let front: [u8] = digits[0..2] else ""
+  if front == "0x" or front == "0b" {
+    let base = if front == "0x" then 16 else 2
     var made = Edges.End()
     let places = digits[2..] else ""
     for one in places {
@@ -1659,7 +1674,7 @@ export positional fn number(s: &Subjects.Subject, node: u32) -> Constant? {
       let digit: i256 = if one <= '9' then one - '0'
           else if one >= 'a' then one - 'a' + 10
           else i256(sat(one - 'A')) + 10
-      made = made.times(Edges.of(16)).more(digit)
+      made = made.times(Edges.of(base)).more(digit)
     }
     return Constant(number = r.of(made), type = type, is_there = true)
   }
@@ -1904,7 +1919,9 @@ positional fn write(s: &Subjects.Subject, to: &Lists.List(u8), type: u32) depth 
       let by = Amounts.by(&s.desk, type)
       if is.form == .array or is.form == .population or is.marks & .sized != .none {
         s.kept.push_all(&put, if is.form == .population then "; ..=" else "; ")
-        if length(by) == 1 {
+        if is.form == .array and is.given != 0 {
+          write(&s, &put, s.types_in(is.given)[0] else 0) else { s.kept.push_all(&put, "...") }
+        } else if length(by) == 1 {
           s.kept.push_all(&put, Amounts.text(&s.desk, by[0]))
         } else {
           s.kept.push_number(&put, is.count)

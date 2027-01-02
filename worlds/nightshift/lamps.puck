@@ -32,23 +32,20 @@ tick {
   warning = 6
   let left = every - age % every
   if left <= 90 {
-    let first = Random.below(draw = Lattices.hash2(seed = shift.seed, x = i32(age + left), y = 91), n = 6)
-    for i in 0..6 {
-      let j = (first + i) % 6
-      if fuel[j] == 2 { warning = j break }
-    }
+    let drawn = Random.below(draw = Lattices.hash2(seed = shift.seed, x = i32(age + left), y = 91), n = 6)
+    if let j = burning_from(fuel, drawn) { warning = j }
   }
 }
 
+// The first lamp with both its cells, counting round from [from]: the one that a surge strikes.
+positional fn burning_from(fuel: [u8 in 0..=2; 6], from: u32 in 0..6) -> u32 in 0..6? {
+  return first(for i in 0..6 where fuel[(from + i) % 6] == 2 { (from + i) % 6 })
+}
+
 fn surge(own: &State, first: u32 in 0..6) {
-  for i in 0..6 {
-    let j = (i + first) % 6
-    if own.fuel[j] == 2 {
-      own.fuel[j] = 1
-      sat(own.outages += 1)
-      return
-    }
-  }
+  let j = burning_from(own.fuel, first) else { return }
+  own.fuel[j] = 1
+  sat(own.outages += 1)
 }
 
 example {

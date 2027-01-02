@@ -1,7 +1,6 @@
 /// The way of a channel to the console of a node (`spec/console.md` §2 and §3): finds the file in the store that says
-/// where it is, proves itself there, and hands in operations or asks what they came to. The module is raw because
-/// sockets take addresses.
-raw module Nodes
+/// where it is, proves itself there, and hands in operations or asks what they came to.
+module Nodes
 import HttpConnections
 import Consoles
 import ConsoleWires
@@ -12,6 +11,7 @@ import Shell
 import Supplies
 import Texts
 import Views
+import Secrets
 
 const localhost: u32 = 0x7F000001
 
@@ -27,7 +27,7 @@ export struct Node {
 }
 
 /// What the store in [root] says of its console, or `false` if it has none that is open.
-export positional fn notice_of(m: &Shell.Shell, root: [u8], to: &Consoles.Notice) -> bool {
+positional fn notice_of(m: &Shell.Shell, root: [u8], to: &Consoles.Notice) -> bool {
   let text = m.read(m.room.joined([root, Consoles.notice_name])) else { return false }
   return Consoles.read_notice(text, &to)
 }
@@ -79,7 +79,7 @@ positional fn prove(n: &Node, notice: &Consoles.Notice) -> [u8] {
   Consoles.proof(.node, notice.secret, channel, node, proof)
   let theirs = r.take(32)[0..32] else { return "what answers there is no console" }
   // Another program can have the port by now. It gets nothing that it could use.
-  if not Consoles.is_same(theirs, proof) { return "what answers there does not know the secret of the console" }
+  if not Secrets.same(theirs[..], proof[..]) { return "what answers there does not know the secret of the console" }
   Consoles.proof(.channel, notice.secret, channel, node, proof)
   if not n.say(.prove, proof) { return "the console does not listen" }
   r.open(n.hear())

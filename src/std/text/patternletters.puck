@@ -14,6 +14,7 @@ import Memory
 import Sorts
 import Spans
 import Utf8
+import Views
 
 /// The letter of a byte that is no UTF-8, one past the last scalar value.
 export const stray: u32 = Utf8.scalar_end
@@ -51,18 +52,13 @@ export fn add(to: &Draft, low: u32, high: u32) {
   let n = to.count
   // The ranges from `from` up to `past` touch the new one or lie over it. The first of them is the first that does
   // not end more than one before it.
-  var from: u32 = 0
-  var upto = n
-  while from < upto bound bits(u32) {
-    let middle = from + (upto - from) / 2
-    let one = range_at(to.ranges, middle) else { break }
-    if sat(one.high + 1) < low { from = sat(middle + 1) } else { upto = middle }
-  }
+  let held = to.ranges[0..min(u64(n), length(to.ranges))]
+  let from: u32 = wrap(u32(Views.partition_point(items = held, before = (one) { sat(one.high + 1) < low })))
   var past = from
   var start = low
   var end = high
   while past < n bound greatest(u32) {
-    let one = range_at(to.ranges, past) else { break }
+    let one = get_at(to.ranges, past) else { break }
     if one.low > sat(end + 1) { break }
     start = min(start, one.low)
     end = max(end, one.high)
@@ -76,8 +72,8 @@ export fn add(to: &Draft, low: u32, high: u32) {
     }
     var at = n
     while at > from bound greatest(u32) {
-      let before = range_at(to.ranges, (at - 1)) else { break }
-      if not put_range(to.ranges, at, before) { break }
+      let before = get_at(to.ranges, (at - 1)) else { break }
+      if not put_at(to.ranges, at, before) { break }
       at -= 1
     }
     to.count = (n + 1)
@@ -85,12 +81,12 @@ export fn add(to: &Draft, low: u32, high: u32) {
     // All that it joins become one.
     let gone = sat(sat(past - from) - 1)
     for i in past..n {
-      let one = range_at(to.ranges, i) else { break }
-      if not put_range(to.ranges, sat(i - gone), one) { break }
+      let one = get_at(to.ranges, i) else { break }
+      if not put_at(to.ranges, sat(i - gone), one) { break }
     }
     to.count = sat(n - gone)
   }
-  if not put_range(to.ranges, from, Range(start, end)) { to.is_full = true }
+  if not put_at(to.ranges, from, Range(start, end)) { to.is_full = true }
 }
 
 /// Where a set stands while ranges are put into it in the order of their first characters, from [begin_rising] to
@@ -111,8 +107,8 @@ export fn begin_rising(to: &Draft) -> Rising {
   let room = length(to.ranges)
   // The ranges go to the back of the room, the last one first, so that what comes is written where it was read.
   for k in 0..n {
-    let one = range_at(to.ranges, sat(n - 1 - k)) else { break }
-    if not put_range(to.ranges, sat(room - 1 - k), one) { break }
+    let one = get_at(to.ranges, sat(n - 1 - k)) else { break }
+    if not put_at(to.ranges, sat(room - 1 - k), one) { break }
   }
   return Rising(next = sat(room - n))
 }
@@ -129,7 +125,7 @@ export fn add_rising(to: &Draft, at: &Rising, low: u32, high: u32) {
   at.from = low
   // Those of the set that begin before it come first.
   while at.next < length(to.ranges) bound greatest(u32) {
-    let one = range_at(to.ranges, at.next) else { break }
+    let one = get_at(to.ranges, at.next) else { break }
     if one.low > low { break }
     at.next = sat(at.next + 1)
     if not joins(&at, one) {
@@ -140,7 +136,7 @@ export fn add_rising(to: &Draft, at: &Rising, low: u32, high: u32) {
   // Those that it reaches become part of it.
   var end = high
   while at.next < length(to.ranges) bound greatest(u32) {
-    let one = range_at(to.ranges, at.next) else { break }
+    let one = get_at(to.ranges, at.next) else { break }
     if one.low > sat(end + 1) { break }
     end = max(end, one.high)
     at.next = sat(at.next + 1)
@@ -160,8 +156,8 @@ export fn end_rising(to: &Draft, at: &Rising) {
   write_last(&to, &at)
   at.last = none
   for k in at.next..length(to.ranges) {
-    let one = range_at(to.ranges, k) else { break }
-    if not put_range(to.ranges, at.out, one) { break }
+    let one = get_at(to.ranges, k) else { break }
+    if not put_at(to.ranges, at.out, one) { break }
     at.out = sat(at.out + 1)
   }
   to.count = sat(u32(at.out))
@@ -177,7 +173,7 @@ positional fn joins(at: &Rising, one: Range) -> bool {
 
 positional fn write_last(to: &Draft, at: &Rising) {
   let last = at.last else { return }
-  if not put_range(to.ranges, at.out, last) {
+  if not put_at(to.ranges, at.out, last) {
     to.is_full = true
     return
   }
@@ -264,9 +260,9 @@ example {
 }
 
 // Reads and stores where the caller knows more of the index than it has to.
-positional fn range_at(from: [Range], at: u64) -> Range? { return from[at] else none }
+positional fn get_at(from: [T], at: u64) -> T? where T in any { return from[at] else none }
 
-positional fn put_range(to: &[Range], at: u64, value: Range) -> bool {
+positional fn put_at(to: &[T], at: u64, value: T) -> bool where T in any {
   to[at] = value else { return false }
   return true
 }
@@ -302,20 +298,11 @@ example {
 
 /// Returns whether [draft] holds the character [c].
 export fn contains(draft: Draft, c: u32) -> bool {
-  var low: u32 = 0
-  var high = draft.count
-  while low < high bound bits(u32) {
-    let middle = low + (high - low) / 2
-    let one = draft.ranges[middle] else { return false }
-    if c < one.low {
-      high = middle
-    } else if c > one.high {
-      low = (middle + 1)
-    } else {
-      return true
-    }
-  }
-  return false
+  let held = draft.ranges[0..draft.count] else { return false }
+  // The first range that does not end in front of [c].
+  let at = Views.partition_point(items = held, before = (one) { one.high < c })
+  let one = held[at] else { return false }
+  return one.low <= c
 }
 
 /// Empties [draft] for the next set.
@@ -478,7 +465,7 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
   let spare = alloc([u32; most], &from) else { return .no_memory }
   // The stray letter stands behind the characters, in a run of its own.
   var given: u32 = 0
-  if not put_word(found, 0, 0) or not put_word(found, 1, stray) { return .no_memory }
+  if not put_at(found, 0, 0) or not put_at(found, 1, stray) { return .no_memory }
   given = 2
   for i in 0..pool.used {
     let one = pool.ranges[i] else { return .no_memory }
@@ -500,7 +487,7 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
     if runs > 0 {
       if last == next { continue }
     }
-    if not put_word(starts, runs, next) { return .no_memory }
+    if not put_at(starts, runs, next) { return .no_memory }
     last = next
     runs += 1
   }
@@ -514,7 +501,7 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
       let one = pool.ranges[sat(span.at + k)] else { return .no_memory }
       var run = run_of(starts, runs, one.low)
       while run < runs bound greatest(u32) {
-        let first = word_at(starts, run) else { break }
+        let first = get_at(starts, run) else { break }
         if first > one.high { break }
         let at = u64(run) * width + s / 64
         signs[at] = signs[at] | (1u64 << (s % 64)) else { return .no_memory }
@@ -535,11 +522,11 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
       hash = (seed) { signs_hash(signs, width, run, seed) },
       same = (letter) { same_signs(signs, width, run, first_of, letter) },
     ) {
-      if not put_letter(of_run, run, sat(u8(letter))) { return .no_memory }
+      if not put_at(of_run, run, sat(u8(letter))) { return .no_memory }
     } else {
       if letters >= most_letters { return .too_many }
-      if not put_word(first_of, letters, run) { return .no_memory }
-      if not put_letter(of_run, run, sat(u8(letters))) { return .too_many }
+      if not put_at(first_of, letters, run) { return .no_memory }
+      if not put_at(of_run, run, sat(u8(letters))) { return .too_many }
       if not Indexes.insert_new(
         into = &by_signs,
         hash = (seed) { signs_hash(signs, width, run, seed) },
@@ -552,7 +539,7 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
   }
   let masks = alloc([u64; u64(max(pool.count, 1u32)) * mask_words], &from) else { return .no_memory }
   for letter in 0..letters {
-    let run = word_at(first_of, letter) else { return .no_memory }
+    let run = get_at(first_of, letter) else { return .no_memory }
     for s in 0..pool.count {
       let sign = signs[u64(run) * width + s / 64] else 0
       if (sign >> (s % 64)) & 1 == 0 { continue }
@@ -574,19 +561,6 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
   return .done
 }
 
-// Reads and stores where the caller knows more of the index than it has to.
-positional fn word_at(from: [u32], at: u64) -> u32? { return from[at] else none }
-
-positional fn put_word(to: &[u32], at: u64, value: u32) -> bool {
-  to[at] = value else { return false }
-  return true
-}
-
-positional fn put_letter(to: &[u8], at: u64, value: u8) -> bool {
-  to[at] = value else { return false }
-  return true
-}
-
 // The hash of the signs of a run, from [seed] on, as [Indexes] takes it: each word is hashed with the hash before it.
 positional fn signs_hash(signs: [u64], width: u32, run: u32, seed: u64) -> u64 {
   var h = seed
@@ -604,13 +578,9 @@ positional fn same_signs(signs: [u64], width: u32, run: u32, first_of: [u32], le
 
 // The run that the character [c] is in: the last one that does not begin behind it.
 positional fn run_of(starts: [u32], runs: u32, c: u32) -> u32 {
-  var low: u32 = 0
-  var high = runs
-  while low + 1 < high bound 32 {
-    let middle = low + (high - low) / 2
-    if (starts[middle] else greatest(u32)) <= c { low = middle } else { high = middle }
-  }
-  return low
+  let held = starts[0..min(u64(runs), length(starts))]
+  let behind: u32 = wrap(u32(Views.partition_point(items = held, before = (start) { start <= c })))
+  return sat(behind - 1)
 }
 
 // Ranges that touch or lie over each other become one, in whatever order they come, and a set says what did not fit.

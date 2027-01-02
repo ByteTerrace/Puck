@@ -1,0 +1,339 @@
+/// A portable machine of 1989 and its relatives up to the one of 2003, which play cartridges: what a world or a program
+/// that wants one calls. [insert] switches a [Brick] on with the bytes of a cartridge file, [press] says what the
+/// player holds, [run_tick] has it go on, and then [Brick.picture] has what is seen and [hear] what was heard.
+///
+/// A brick holds no address of anything, and the files are given anew with each call. So a copy of a brick is a save of
+/// the whole machine in the midst of whatever it did, and goes on from there. What a battery kept in the cartridge is
+/// [keep], and [give_back] puts it in again.
+module Bricks
+import BrickBoards
+import BrickCartridges
+import BrickColors
+import BrickInterrupts
+import BrickLights
+import BrickMachines
+import BrickModels
+import BrickPads
+import BrickPictures
+import BrickSteps
+import BrickTones
+import Views
+
+/// The size of a picture.
+export const wide: u32 = BrickPictures.wide
+export const tall: u32 = BrickPictures.tall
+/// The most that a battery keeps, with what a clock says.
+export const kept_most: u32 = BrickCartridges.ram_most + BrickCartridges.clock_most
+/// The most ticks a second that a world has here.
+export const fastest: u32 = 1 << 16
+
+/// What the machine is given anew with each call, and which has to stay the same while a cartridge is in.
+export struct Files {
+  image: [u8]                    /// the cartridge
+  /// The program that the machine starts with, [BrickModels.firmware_size] bytes, or nothing. Without one the cartridge
+  /// begins at once, with everything as such a program leaves it.
+  firmware: [u8] = []
+  /// What the eye of a camera sees now, or nothing. [BrickBoards.Chips.sight] says how it lies.
+  sight: [u8] = []
+}
+
+export struct Brick {
+  is_on: bool = false            /// whether a cartridge is in it
+  model: BrickModels.Model = .cgb_e
+  cartridge: BrickCartridges.Cartridge
+  machine: BrickMachines.Machine
+  memory: [u8; BrickCartridges.ram_most]  /// the memory of the cartridge
+  /// The last whole picture, from the upper left to the lower right. Each point is a number for [BrickColors.rgb_of].
+  picture: [u16; BrickPictures.pixels]
+  out: BrickMachines.Output      // The next one can be half drawn when the world shows this one.
+  until: u64 = 0                 // the halves of a dot that the machine was told to go
+  rest: u32 in 0..fastest = 0    // what is left of a dot, times the rate of the world
+}
+
+/// Puts the cartridge file in and switches the machine on. All that was in the brick before is lost, but for what
+/// [listen] said. Returns why it does not take that file, or `none`.
+export positional fn insert(brick: &Brick, files: Files, model: BrickModels.Model) -> BrickCartridges.Refusal? {
+  let rate = brick.out.tones.rate
+  brick = Brick()
+  brick.model = model
+  listen(&brick, rate)
+  if let why = BrickCartridges.read(files.image, &brick.cartridge) { return why }
+  brick.machine.begin(model, brick.cartridge, chips_of(&brick, files))
+  brick.is_on = true
+  return none
+}
+
+positional fn chips_of(brick: &Brick, files: Files) -> BrickBoards.Chips {
+  return BrickBoards.Chips(
+    image = files.image,
+    memory = &brick.memory[0..BrickCartridges.memory_of(brick.cartridge)],
+    firmware = files.firmware,
+    sight = files.sight,
+  )
+}
+
+/// Goes one instruction on, or a cycle while the processor stands still.
+export positional fn step(brick: &Brick, files: Files) { go_on(&brick, chips_of(&brick, files)) }
+
+positional fn go_on(brick: &Brick, chips: BrickBoards.Chips) {
+  let before = brick.machine.picture.count
+  BrickSteps.step(&brick.machine, chips, &brick.out)
+  // A picture is whole as the lines below it begin, and no instruction is as long as these.
+  if brick.machine.picture.count != before { brick.picture = brick.out.screen }
+}
+
+/// Goes on by so many [dots], of which [BrickMachines.clock] are a second. It stops behind the instruction that is
+/// under way then, and the next call goes less far by as much.
+export positional fn run(brick: &Brick, files: Files, dots: u32) {
+  if not brick.is_on { return }
+  let chips = chips_of(&brick, files)
+  wrap(brick.until += 2 * u64(dots))
+  while brick.machine.now < brick.until bound greatest(u32) { go_on(&brick, chips) }
+}
+
+/// Goes on until the next picture is whole, or as long as one takes if the screen is off. There are 59.7275 in a
+/// second.
+export positional fn run_picture(brick: &Brick, files: Files) {
+  if not brick.is_on { return }
+  let chips = chips_of(&brick, files)
+  let before = brick.machine.picture.count
+  let end = wrap(brick.machine.now + 2 * BrickPictures.picture_dots)
+  while brick.machine.picture.count == before and brick.machine.now < end bound greatest(u32) { go_on(&brick, chips) }
+  brick.until = brick.machine.now
+}
+
+/// How many dots fall in the next tick of a world at [rate] ticks a second.
+export positional fn dots_for(brick: &Brick, rate: u32 in 1..=fastest) -> u32 {
+  let total = BrickMachines.clock + brick.rest
+  brick.rest = total % rate
+  return total / rate
+}
+
+/// Runs one tick of a world. Give the same [rate] in ticks a second from insertion on.
+export positional fn run_tick(brick: &Brick, files: Files, rate: u32 in 1..=fastest) {
+  if brick.is_on { run(&brick, files, dots_for(&brick, rate)) }
+}
+
+/// Says which buttons are down from now on.
+export positional fn press(brick: &Brick, buttons: BrickPads.Buttons) {
+  brick.machine.pad.press(buttons, &brick.machine.interrupts)
+}
+
+/// Says how a machine with scales in its cartridge lies in the hand. Each number is how far that side is down, from one
+/// edge of [BrickBoards.scales_most] to the other.
+export positional fn tilt(
+  brick: &Brick,
+  right: i32 in -BrickBoards.scales_most..=BrickBoards.scales_most,
+  down: i32 in -BrickBoards.scales_most..=BrickBoards.scales_most,
+) {
+  brick.machine.board.tilt(right, down)
+}
+
+/// Says where on the screen a light gun points, or with the default that there is none.
+export positional fn aim(brick: &Brick, gun: BrickLights.Gun) { brick.machine.light.gun = gun }
+
+/// Whether the motor in the cartridge runs.
+export positional fn shakes(brick: &Brick) -> bool { return brick.machine.board.shakes }
+
+/// Has samples made, [rate] of them a second for each ear, or none for 0. Nobody has to, and without them it goes a
+/// little faster.
+export positional fn listen(brick: &Brick, rate: u32 in 0..=BrickTones.rate_most) {
+  // An instruction more or less at the end of a tick is less than the time of one sample.
+  brick.out.tones.listen(rate, 1)
+}
+
+/// Takes as many of them as [to] has room for, the left ear first. What [run_tick] made is there to the last sample
+/// where the rate of the world divides that of the samples.
+export positional fn hear(brick: &Brick, to: &[i16x2]) { brick.out.tones.take(&to) }
+
+// ---- What a battery keeps
+
+/// Writes what the battery keeps to [to] and returns that part of it, which is nothing for a cartridge without one. The
+/// bytes are what other machines have in a file `.sav`: the memory, and behind it what a clock on the board says.
+export positional fn keep(brick: &Brick, to: &[u8; kept_most]) -> [u8] {
+  if not brick.is_on { return [] }
+  let all = BrickCartridges.kept_of(brick.cartridge)
+  if all == 0 { return [] }
+  let memory = BrickCartridges.memory_of(brick.cartridge)
+  Views.copy(to = &to[0..memory], from = brick.memory[0..memory])
+  brick.machine.board.write_kept_clock(&to[memory..all] else [])
+  return to[0..all]
+}
+
+/// Puts such bytes back, before the cartridge looks for them. Where there are fewer the rest stays as it is, and a
+/// clock goes on from what it said.
+export positional fn give_back(brick: &Brick, bytes: [u8]) {
+  if not brick.is_on or BrickCartridges.kept_of(brick.cartridge) == 0 { return }
+  let memory = BrickCartridges.memory_of(brick.cartridge)
+  Views.copy(to = &brick.memory, from = bytes[0..min(length(bytes), memory)])
+  brick.machine.board.read_kept_clock(bytes[memory..] else [])
+}
+
+// ---- Two of them
+
+/// How two machines see each other.
+export flags Join: u8 { none = 0 cable = 1 light = 2 }
+
+/// Goes on with two machines beside each other, as [run] does for one, with the bits that go over a cable or the light
+/// of their lamps in between. Always the one goes on that is further behind, by a whole instruction.
+export positional fn run_joined(
+  first: &Brick,
+  first_files: Files,
+  second: &Brick,
+  second_files: Files,
+  dots: u32,
+  by: Join,
+) {
+  if not first.is_on or not second.is_on { return }
+  let first_chips = chips_of(&first, first_files)
+  let second_chips = chips_of(&second, second_files)
+  wrap(first.until += 2 * u64(dots))
+  wrap(second.until += 2 * u64(dots))
+  for _ in 0..greatest(u32) {
+    let first_left = sat(first.until - first.machine.now)
+    let second_left = sat(second.until - second.machine.now)
+    if first_left == 0 and second_left == 0 { break }
+    if first_left >= second_left {
+      step_beside(&first, first_chips, &second.machine, by)
+    } else {
+      step_beside(&second, second_chips, &first.machine, by)
+    }
+  }
+  first.machine.far.is_there = false
+  second.machine.far.is_there = false
+  first.machine.light.far = false
+  second.machine.light.far = false
+}
+
+positional fn step_beside(brick: &Brick, chips: BrickBoards.Chips, other: &BrickMachines.Machine, by: Join) {
+  let far = &brick.machine.far
+  far.is_there = by & .cable != .none
+  far.is_stopped = other.speed.is_stopped
+  far.port = other.port
+  brick.machine.light.far = by & .light != .none and other.shines()
+  go_on(&brick, chips)
+  if not far.is_there { return }
+  other.port = far.port
+  if far.asks { other.interrupts.ask(BrickInterrupts.serial) }
+  far.asks = false
+}
+
+// ---- Two cartridges to try that with
+
+const example_bytes: u32 = 0x8000
+const entry_at: u32 = 0x100
+
+// Counts the lines of the screen in the memory of its battery, has them dark, and plays a tone.
+const counter_program: [u8] = [
+  0x3E, 0xFF, 0xE0, 0x47,                // ld a, $ff : ldh (back), a
+  0x3E, 0x0A, 0xEA, 0x00, 0x00,          // ld a, $0a : ld ($0000), a, which has the memory there
+  0x3E, 0x80, 0xE0, 0x26, 0x3E, 0x77, 0xE0, 0x24, 0x3E, 0xFF, 0xE0, 0x25,  // the sound on, loud, for both ears
+  0x3E, 0xF0, 0xE0, 0x12, 0x3E, 0xE0, 0xE0, 0x13, 0x3E, 0x87, 0xE0, 0x14,  // the first channel on, at 4096 Hz
+  0x21, 0x00, 0xA0,                      // ld hl, $a000
+  0x34, 0xF0, 0x44, 0x47,                // inc (hl) : ldh a, (line) : ld b, a
+  0xF0, 0x44, 0xB8, 0x28, 0xFB,          // waits for another one
+  0x18, 0xF5
+]
+
+// Sends a byte over the cable, at the pace that the machines with colours have, and keeps the one that comes back.
+const sender_program: [u8] = [
+  0x3E, 0x35, 0xE0, 0x01,                // ld a, byte : ldh (data), a
+  0x3E, 0x83, 0xE0, 0x02,                // ld a, $83 : ldh (control), a
+  0xF0, 0x02, 0xCB, 0x7F, 0x20, 0xFA,    // waits until it has gone
+  0xF0, 0x01, 0xE0, 0x80,                // ldh a, (data) : ldh ($80), a
+  0x18, 0xFE
+]
+const sent_at: u32 = 1
+const control_at: u32 = 5
+const waits: u8 = 0x80                   // for the other machine to send
+
+positional fn make(to: &[u8; example_bytes], program: [u8]) {
+  Views.clear(of = &to)
+  let start = BrickCartridges.header_end
+  to[entry_at + 1] = 0xC3                // jp start
+  to[entry_at + 2] = u8(start & 0xFF)
+  to[entry_at + 3] = u8(start >> 8)
+  Views.copy(to = &to[start..], from = program[0..min(length(program), 256)])
+  to[BrickCartridges.color_at] = 0x80
+  to[BrickCartridges.board_at] = 3       // a battery
+  to[BrickCartridges.memory_at] = 2      // for 8 KB
+  to[BrickCartridges.sum_at] = BrickCartridges.sum_of(to)
+}
+
+example {
+  let image = stack([u8; example_bytes])
+  let brick = stack(Brick)
+  let kept = stack([u8; kept_most])
+  let files = Files(image = image)
+  // Nothing is a cartridge without its description, and a machine without one stands still.
+  insert(&brick, files, .mgb) == BrickCartridges.Refusal.header
+  run_picture(&brick, files)
+  not brick.is_on and brick.machine.now == 0 and length(keep(&brick, &kept)) == 0
+  make(&image, counter_program)
+  listen(&brick, 48000)
+  insert(&brick, files, .mgb) == none
+  run(&brick, files, 6 * BrickPictures.line_dots)
+  any(for point in brick.out.screen where point == BrickColors.shade(3))
+  // The lows of the tone are where nothing plays, and its highs as far above that as one channel goes.
+  let heard = stack([i16x2; 24])
+  hear(&brick, &heard)
+  let lows = count(for s in heard where s == (-16384, -16384))
+  let highs = count(for s in heard where s == (-8704, -8704))
+  lows > 6 and highs > 6
+  let bytes = keep(&brick, &kept)
+  let lines = bytes[0] else 0
+  length(bytes) == 0x2000 and lines >= 5 and lines <= 7
+  // What the battery kept is there when it is switched on again, and the cartridge goes on with that.
+  insert(&brick, files, .mgb) == none
+  brick.memory[0] == 0
+  give_back(&brick, bytes)
+  run(&brick, files, 2 * BrickPictures.line_dots)
+  brick.memory[0] > lines
+}
+
+// A copy goes on from where it was taken, and comes to the same.
+example {
+  let image = stack([u8; example_bytes])
+  make(&image, counter_program)
+  let files = Files(image = image)
+  let brick = stack(Brick)
+  insert(&brick, files, .cgb_e) == none
+  run(&brick, files, 1001)
+  let copy = stack(Brick)
+  copy = brick
+  run(&brick, files, 1001)
+  let ends = brick.machine.now
+  let count = brick.memory[0]
+  brick = copy
+  run(&copy, files, 1001)
+  copy.machine.now == ends and copy.memory[0] == count and copy.memory[0] > brick.memory[0]
+}
+
+// A second of a world is a second of the machine, whatever its ticks are.
+example {
+  for rate in stack([1u32, 50, 60, 144, fastest]) {
+    let brick = stack(Brick)
+    var ran: u64 = 0
+    for _ in 0..rate { ran = ran + dots_for(&brick, rate) else { return false } }
+    ran == BrickMachines.clock and brick.rest == 0
+  }
+}
+
+// Two machines change a byte. Only one of them sends, and without a cable neither hears of the other.
+example {
+  let image = stack([u8; example_bytes])
+  let other_image = stack([u8; example_bytes])
+  make(&image, sender_program)
+  make(&other_image, sender_program)
+  other_image[BrickCartridges.header_end + sent_at] = 0xC9
+  other_image[BrickCartridges.header_end + control_at] = waits
+  let brick = stack(Brick)
+  let other = stack(Brick)
+  for by in stack([Join.cable, .none]) {
+    insert(&brick, Files(image = image), .cgb_e) == none
+    insert(&other, Files(image = other_image), .cgb_e) == none
+    run_joined(&brick, Files(image = image), &other, Files(image = other_image), 600, by)
+    brick.machine.memory.high[0] == (if by == .cable then 0xC9 else 0xFF)
+    other.machine.memory.high[0] == (if by == .cable then 0x35 else 0)
+  }
+}

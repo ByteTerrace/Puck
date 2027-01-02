@@ -6,6 +6,7 @@ import Blasts
 import Bolts
 import Cartridges
 import Doubles
+import FilmSmokes
 import Frames
 import Levels
 import Poses
@@ -16,7 +17,10 @@ import ThingGrids
 import Zones
 
 // Numbers that the original writes out.
+const n0_3: Singles.Single = Singles.of("0.3")
+const n0_2: Singles.Single = Singles.of("0.2")
 const n0_8: Singles.Single = Singles.of("0.8")
+const n1_5: Singles.Single = Singles.of("1.5")
 const n0_4: Singles.Single = Singles.of("0.4")
 const n0_6: Singles.Single = Singles.of("0.6")
 const n0_05: Singles.Single = Singles.of("0.05")
@@ -24,13 +28,12 @@ const less0_7: Singles.Single = Singles.of("-0.7")
 const less1_5: Singles.Single = Singles.of("-1.5")
 const n12_8: Singles.Single = Singles.of("12.8")
 const long_12: Doubles.Double = Doubles.of("12")
+const long_1: Doubles.Double = Doubles.of("1")
 const n128: Singles.Single = Singles.of("128")
 const n320: Singles.Single = Singles.of("320")
 const n2: Singles.Single = Singles.of("2")
 const n3_5: Singles.Single = Singles.of("3.5")
-const long_1: Doubles.Double = Doubles.of("1")
 const n2_5: Singles.Single = Singles.of("2.5")
-const n1_5: Singles.Single = Singles.of("1.5")
 const n64: Singles.Single = Singles.of("64")
 const long_1_5: Doubles.Double = Doubles.of("1.5")
 
@@ -105,6 +108,48 @@ positional fn stand_at(s: &Stages.Stage, slot: u32 in 0..most) {
   a.way = Frames.Point(x = zero, y = zero, z = zero)
 }
 
+// ---- What breaks as a film begins
+
+/// What a record of a level has for its kind in a film where nobody acts: that it is a model and no more, and below it
+/// what the level would have there.
+export const only_model: u32 = 0x8000
+// The turrets of those kinds that say no model of their own.
+positional fn model_of_turret(kind: u32) -> [u8] {
+  return match kind {
+    0x42 { "b_ttu_hi" }
+    0x2A { "b_lrsp" }
+    0x2B { "reb_transport" }
+    0x2E { "r_combat" }
+    0x28 { "megaturret" }
+    0x41 { "r_tur_hi" }
+    0x0D { "i_gtu_hi" }
+    else { "" }
+  }
+}
+const whole_turrets: [[u8]; 5] = ["i_gtu_hi", "i_mtu_hi", "megaturret", "r_tur_hi", "b_ttu_hi"]
+const broken_turrets: [[u8]; 5] = ["i_gtu_hi_dst", "i_gtu_hi_dst", "megaturdst", "r_tur_dst", "b_ttu_dst"]
+const kile: u32 = 7
+positional fn is_same(a: [u8], b: [u8]) -> bool {
+  if length(a) != length(b) { return false }
+  for i in 0..length(a) { if a[i] != b[i] { return false } }
+  return true
+}
+// What is left of something in a film in which all that can be shot is broken, or nothing if it stands. It smokes.
+positional fn left_of(s: &Stages.Stage, name: [u8], ruin: u32, at: Frames.Point) -> [u8] {
+  if not s.breaks { return "" }
+  var left: [u8] = ""
+  for i in 0..5 { if is_same(name, whole_turrets[i]) { left = broken_turrets[i] } }
+  if left == "" and s.level == kile and ruin >= 1 and ruin <= 4 {
+    left = wrecks[ruin - 1]
+    wrap(s.break_count += 1)
+    if s.break_count & 1 != 0 { return left }
+  }
+  if left == "" { return "" }
+  let way = Stages.throw_length(&s, Frames.Point(x = n0_3, y = one, z = n0_2), n0_8, n1_5)
+  let _ = FilmSmokes.send(&s, .ruin, Poses.Pose(at = at, ahead = way, up = Frames.Point(x = zero, y = one, z = zero)))
+  return left
+}
+
 // ---- Those that can be shot
 
 const wrecks: [[u8]; 4] = ["bld_a_dst", "bld_b_dst", "bld_c_dst", "fueltnk_dst"]
@@ -152,15 +197,20 @@ export positional fn begin(s: &Stages.Stage, t: &Town, slot: u32 in 0..most) {
   let name = stack([u8; 64])
   let long = copy_name(s, slot, &name)
   s.belongs[slot].waits = Stages.dress(&s, slot, name[0..long])
-  Stages.light_lamps(&s, slot)
   let scale = record_point(s, slot, scale_at)
   let model = min(s.pool.actors[slot].model, Rosters.models_most - 1)
   b.reach = s.library.models[model].reach.times(largest(scale))
   s.bodies[slot].scaled_by = longest_way(scale)
-  if health_of(s, slot) <= 0 {
+  var is_broken = health_of(s, slot) <= 0
+  if s.is_film {
+    is_broken = left_of(&s, name[0..long], record_word(s, slot, wreck_at), record_point(s, slot, place_at)) != ""
+  }
+  if is_broken {
     let _ = wreck(&s, slot)
+    Stages.light_lamps(&s, slot)
     return
   }
+  Stages.light_lamps(&s, slot)
   Stages.stand(&s, slot, scale)
   let side = record_word(s, slot, side_at)
   b.side = enter(&s, slot, if side == 1 then .enemy_buildings else .friendly_buildings)
@@ -175,11 +225,13 @@ export positional fn begin(s: &Stages.Stage, t: &Town, slot: u32 in 0..most) {
   b.solid = enter(&s, slot, .solid)
   s.bodies[slot].stays = true
 }
-positional fn copy_name(s: Stages.Stage, slot: u32 in 0..most, to: &[u8; 64]) -> u32 in 0..=64 {
-  let from = Levels.text_of(s.things[..], s.records[slot], Levels.model_place)
+positional fn take_name(from: [u8], to: &[u8; 64]) -> u32 in 0..=64 {
   let long = min(length(from), 64)
   for i in 0..long { to[i] = from[i] }
   return u32(long)
+}
+positional fn copy_name(s: Stages.Stage, slot: u32 in 0..most, to: &[u8; 64]) -> u32 in 0..=64 {
+  return take_name(Levels.text_of(s.things[..], s.records[slot], Levels.model_place), &to)
 }
 
 // ---- Those that can't
@@ -189,9 +241,14 @@ export positional fn begin_scenery(s: &Stages.Stage, t: &Town, slot: u32 in 0..m
   let b = &t.all[slot]
   let kind = Cartridges.half_at(s.things[..], s.records[slot])
   let name = stack([u8; 64])
-  let long = copy_name(s, slot, &name)
+  var long = copy_name(s, slot, &name)
   let scale = record_point(s, slot, scale_at)
-  let is_simple = kind == 0 or kind == 0x52
+  let is_simple = kind == 0 or kind == 0x52 or kind & only_model != 0
+  if s.is_film {
+    if long == 0 { long = take_name(model_of_turret(kind & 255), &name) }
+    let left = left_of(&s, name[0..long], 0, record_point(s, slot, place_at))
+    if left != "" { long = take_name(left, &name) }
+  }
   b = Building(reach = zero, is_simple = is_simple)
   if not Stages.dress(&s, slot, name[0..long]) { return false }
   s.belongs[slot].waits = true
@@ -262,7 +319,7 @@ const six: Singles.Single = Singles.of("6")
 
 // Where a shot meets something, as one sees it.
 positional fn seen_at(s: Stages.Stage, by: Stages.Blow) -> Frames.Point {
-  return if not s.is_played then by.at else by.at.difference(by.normal.scaled(fifth))
+  return if not s.is_played or s.is_film then by.at else by.at.difference(by.normal.scaled(fifth))
 }
 
 // What is seen of a shot that a building takes. One time in twenty a piece of the wall flies off.
@@ -300,7 +357,7 @@ positional fn burst(s: &Stages.Stage, slot: u32 in 0..most, reach: Singles.Singl
   let count = Singles.whole(Stages.throw(&s) % 3 + 4).times(if room.less(one) then one else room).cut()
   let at = s.pool.actors[slot].on.at
   let far = reach.times(half)
-  for _ in 0..count bound 40 {
+  for _ in 0..(if s.is_small and Blasts.spares_rings(s.level) then min(count, 12) else count) bound 40 {
     let out = Stages.throw_way(&s, 0, 60, 0, 0)
     let from = out.scaled(far).sum(at)
     let way = Stages.throw_length(&s, out, n2, n3_5)
@@ -312,8 +369,8 @@ positional fn burst(s: &Stages.Stage, slot: u32 in 0..most, reach: Singles.Singl
   var wide = part.times(n2_5)
   if wide.less(one) { wide = one }
   if wide.above(three) { wide = three }
-  // The picture has all its lines, for which the original wants smaller clouds.
-  wide = wide.over(n1_5)
+  // The original wants smaller clouds if the picture has all its lines.
+  if not s.is_coarse { wide = wide.over(n1_5) }
   let ground = Frames.Point(x = middle.x, y = Stages.height(s, middle.x, middle.z), z = middle.z)
   let life = Stages.farther(&s, n64, long_1_5, one)
   let high = large.times(n0_8)
@@ -348,10 +405,12 @@ export positional fn hit(s: &Stages.Stage, t: &Town, slot: u32 in 0..most, by: S
     if health_of(s, slot) <= 0 {
       burst(&s, slot, b.reach, by)
       for node in stack([b.solid, b.side, b.wanted, b.target]) { Stages.leave(&s, slot, node) }
-      tell_mission(&s, slot, mark_at, mark_at + 4, gains_at, mark_at + 8)
       let a = &s.pool.actors[slot]
-      if (u16(a.marks) & 0xFF) >> 6 == 2 { wrap(s.kills += 1) }
-      a.marks = a.marks | .dead
+      if not s.is_film {
+        tell_mission(&s, slot, mark_at, mark_at + 4, gains_at, mark_at + 8)
+        if (u16(a.marks) & 0xFF) >> 6 == 2 { wrap(s.kills += 1) }
+        a.marks = a.marks | .dead
+      }
       if not wreck(&s, slot) {
         s.belongs[slot].waits = false
         Stages.destroy(&s, a.id)

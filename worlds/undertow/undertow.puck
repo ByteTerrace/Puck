@@ -6,6 +6,7 @@
 module Undertow
 import Gamepads
 import Random
+import Vectors
 
 input pad: Gamepads.Gamepad
 
@@ -163,7 +164,7 @@ tick {
     if pulls and living > 0 { state.enter(phase = .haul) }
   } else if phase == .haul {
     pull = clamp(pull + 0.0052)
-    let gone = pull * pull * (3 - 2 * pull)
+    let gone = Vectors.eased(pull)
     front = shore + 12 * gone
     flood = front
     height = 1.2 + (tallest - 1.2) * gone

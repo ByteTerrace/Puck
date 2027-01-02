@@ -29,9 +29,12 @@
 ///   processor, one that asks a counter, one that takes secrets and did not run twice, and one that does not hold.
 /// - Whether a check whose cache never settles tells what is wrong with the sources, and that it did not settle.
 /// - Whether a program that `link` takes from the cache is the one that it makes without it, and whether a `run` into
-///   another folder takes the plans of the run before. With `--cache-verify` both make all again and agree, and with
-///   `--cache-fault` the changed byte is found. Where nothing can be written into the cache folder, `link` says so.
+///   another folder takes the plans of the run before. With `--cache-verify` both make all again and agree, also on
+///   what was proved of each function of a merged cycle, and with `--cache-fault` the changed byte is found. Where
+///   nothing can be written into the cache folder, `link` says so.
 /// - Whether a program for the web has no function that nothing calls once its only call has its lines instead.
+/// - Whether a call that hands over one place twice is judged again once the body of the callee, or of what that calls
+///   in turn, is another one, and whether what is known of its module stays where any other body changes.
 /// - Whether `link` proves a caller again where only what its callee says changed, and makes its code again where only
 ///   what is written into it did.
 /// - Whether two files that declare one module are refused with both paths, with and without kept verdicts, and whether
@@ -53,6 +56,8 @@
 /// - Whether each thread of a check has the files that constants name.
 /// - What `check --each` says once somebody else ends one of its processes: that `puckc` stopped on the file which that
 ///   one had begun, and nothing of the files before and behind it, which another process has to check then.
+/// - Whether `check --each` names a file of a case that it cannot read, and does not say that the commands of the case
+///   change the program: the copy that they edit, what they should make of it, and the program that ran before.
 /// - Whether a file that only its owner may open stays so when `format` and `rename` write it again. The system is
 ///   asked with `icacls` or `stat`.
 /// - Whether the code of a long constant is given back once it has run, and what it was read in before the next one is
@@ -65,7 +70,7 @@
 ///
 ///     puckc link tests/checktrials tools/fuzz/verdicts.puck --platform windows --out-file out/checktrials.exe
 ///     out/checktrials.exe bootstrap/seed/puckc.exe out/checktrials
-raw module CheckTrials takes Arenas, Bytes, CheckTrials, Children, Console, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Time, Verdicts
+module CheckTrials
 import Children
 import Console
 import Environment
@@ -73,16 +78,17 @@ import FileSystem
 import Lists
 import Program
 import SystemErrors
+import TrialTallies
 import Texts
 import Time
 import Verdicts
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 26) }
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 26) } }
 
-struct Run { program: Program.Program puckc: [u8] folder: [u8] good: u32 bad: u32 why: SystemErrors.Failure }
+struct Run { program: Program.Program puckc: [u8] folder: [u8] tally: TrialTallies.Tally why: SystemErrors.Failure }
 
 positional fn hold(r: &Run, what: [u8], is_good: bool, said: [u8]) {
-  if is_good { r.good = sat(r.good + 1) } else { r.bad = sat(r.bad + 1) }
+  r.tally.hold(is_good)
   Console.write(if is_good then "ok   " else "FAIL ")
   Console.write(what)
   Console.write("\n")
@@ -96,17 +102,7 @@ positional fn write(r: &Run, name: [u8], text: [u8]) {
   hold(&r, name, false, r.program.room.joined(["     the file cannot be written: ", r.program.reason(&r.why), "\n"]))
 }
 
-// Takes all files under [folder] away, where another run has left them. The folders stay.
-positional fn clear(r: &Run, folder: [u8]) -> bool {
-  let all = stack(Lists.List(FileSystem.Entry))
-  if not FileSystem.list_all(folder, &r.program.room, &all, &r.why) {
-    return r.why.kind == .absent and r.why.path == folder
-  }
-  for one in all.used() { if one.kind != .folder and not FileSystem.remove(one.path, &r.why) { return false } }
-  return true
-}
-
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let r = stack(Run)
   let m = &r.program
   if not m.open(start, &r.why) { return m.end(1) }
@@ -117,9 +113,9 @@ fn command(start: ptr) -> u32 {
     return m.end(2)
   }
   let given = words.used()
-  r.puckc = m.environment.whole_path(given[0].text else "", &m.room, &r.why) else ""
-  r.folder = given[1].text else ""
-  if not clear(&r, r.folder) {
+  r.puckc = m.environment.whole_path(Environment.word(given, 0), &m.room, &r.why) else ""
+  r.folder = Environment.word(given, 1)
+  if not FileSystem.remove_files(r.folder, &m.room, &r.why) {
     Console.write_error(m.room.joined(["cannot make `", r.why.path, "` empty: ", m.reason(&r.why), "\n"]))
     return m.end(1)
   }
@@ -130,7 +126,9 @@ fn command(start: ptr) -> u32 {
   try_known(&r)
   try_learned(&r)
   try_taught(&r)
+  try_vetted(&r)
   try_instances(&r)
+  try_reaches(&r)
   try_wanting(&r)
   try_reached(&r)
   try_bare(&r)
@@ -143,9 +141,13 @@ fn command(start: ptr) -> u32 {
   try_unsettled(&r)
   try_link(&r)
   try_unreached(&r)
+  try_uses(&r)
   try_recall(&r)
   try_joined(&r)
   try_joined_through(&r)
+  try_joined_below(&r)
+  try_joined_beside(&r)
+  try_joined_apart(&r)
   try_run(&r)
   try_names(&r)
   try_damage(&r)
@@ -159,16 +161,14 @@ fn command(start: ptr) -> u32 {
   try_compared(&r)
   try_files(&r)
   try_ended(&r)
+  try_unread(&r)
   try_rights(&r)
   try_answered(&r)
   try_seven(&r)
   try_mutate(&r)
   try_profile(&r)
-  Console.write_number(r.good)
-  Console.write(" held, ")
-  Console.write_number(r.bad)
-  Console.write(" did not.\n")
-  return m.end(if r.bad == 0 then 0 else 1)
+  Console.write(r.tally.summary(stack([u8; TrialTallies.summary_bytes])))
+  return m.end(if r.tally.failed == 0 then 0 else 1)
 }
 
 // ---- What is kept
@@ -328,7 +328,7 @@ positional fn try_mistakes(r: &Run) {
     write(&r, name, edited(&r, text, one.was, one.now))
     let _ = Verdicts.check(&m, r.puckc, words, folder, &v)
     let place = m.room.joined([one.file, ".puck", one.line])
-    let is_told = v.code == 1 and v.word == one.word and Texts.find(text = v.line, part = place) != none
+    let is_told = v.code == 1 and v.word == one.word and Texts.contains(text = v.line, part = place)
     hold(&r, m.room.joined([one.what, " is told"]), is_told, v.said)
     write(&r, name, text)
     hold(&r, "  and it passes once that is taken back", Verdicts.check(&m, r.puckc, words, folder, &v), v.said)
@@ -350,7 +350,7 @@ positional fn try_once(r: &Run) {
     stack(["check", path(&r, "once/failing.puck"), "--passes", "--cache-at", path(&r, "once/kept")]),
   )
   let first = Texts.find(text = one.text, part = "error X004") else length(one.text)
-  let is_once = first < length(one.text) and Texts.find(text = one.text[first + 1..], part = "error X004") == none
+  let is_once = first < length(one.text) and not Texts.contains(text = one.text[first + 1..], part = "error X004")
   hold(&r, "an example that fails is told once with `--passes`", one.code == 1 and is_once, one.text)
 }
 
@@ -478,7 +478,7 @@ positional fn follows(r: &Run, what: [u8], folder: [u8], first: [u8], second: [u
   let one = composed(&r, folder, "first.puck", "--cache-report")
   hold(&r, m.room.joined([what, ": the first passes"]), one.code == 0, one.text)
   let other = composed(&r, folder, "second.puck", "--cache-report")
-  let is_told = other.code != 0 and Texts.find(text = other.text, part = part) != none
+  let is_told = other.code != 0 and Texts.contains(text = other.text, part = part)
   hold(&r, "  and the second is refused for itself", is_told, other.text)
 }
 
@@ -512,7 +512,7 @@ positional fn try_shared(r: &Run) {
   let m = &r.program
   write(&r, "stages/stages.puck", stages)
   let staged = composed(&r, "stages", "stages.puck", "--cache-report")
-  let is_told = staged.code != 0 and Texts.find(text = staged.text, part = "error R005") != none
+  let is_told = staged.code != 0 and Texts.contains(text = staged.text, part = "error R005")
   hold(&r, "a stage with the text of a proved one is proved for its own pass", is_told, staged.text)
   agrees(&r, "a world with an exported function", "answered", answered)
   agrees(&r, "a world whose `tick` is written from a script", "paced", paced)
@@ -544,7 +544,7 @@ positional fn try_shared(r: &Run) {
   let fits = moves(&r, "moved/one", old_world)
   hold(&r, "a `migrate` takes over a state that it fits", fits.code == 0, fits.text)
   let widened = moves(&r, "moved/two", edited(&r, old_world, "0..4", "0..8"))
-  let is_refused = widened.code != 0 and Texts.find(text = widened.text, part = "error R005") != none
+  let is_refused = widened.code != 0 and Texts.contains(text = widened.text, part = "error R005")
   hold(&r, "  and is proved again for a state that it does not", is_refused, widened.text)
 }
 
@@ -594,7 +594,7 @@ positional fn try_known(r: &Run) {
 // ---- What one source learns of the types of another
 
 const shelf: [u8] = """
-raw module Shelf
+module Shelf
 import Arenas
 import Supplies
 export struct Rows { arena: Arenas.Arena room: Supplies.Supply }
@@ -603,7 +603,7 @@ export struct Rows { arena: Arenas.Arena room: Supplies.Supply }
 
 // The reading of this one learns that the room of a [shelf] lies in its arena.
 const filler: [u8] = """
-raw module Filler
+module Filler
 import Shelf
 fn is_filled() -> bool {
   let own = stack(Shelf.Rows)
@@ -615,7 +615,7 @@ fn is_filled() -> bool {
 """
 
 const reader: [u8] = """
-raw module Reader
+module Reader
 import Shelf
 fn first(own: &Shelf.Rows) -> u32 {
   let all: &[u32] = own.room.zeros(2)
@@ -631,7 +631,7 @@ positional fn try_learned(r: &Run) {
   let room = &r.program.room
   let words = stack(["check", path(&r, "learned"), "--cache-at", path(&r, "learned/kept"), "--cache-report"])
   let late = edited(&r, reader, "  return had", "  return all[0] else had")
-  let empty: [u8] = "raw module Filler\n"
+  let empty: [u8] = "module Filler\n"
   write(&r, "learned/shelf.puck", shelf)
   write(&r, "learned/filler.puck", filler)
   write(&r, "learned/reader.puck", reader)
@@ -640,7 +640,7 @@ positional fn try_learned(r: &Run) {
   write(&r, "learned/filler.puck", other)
   says(&r, "  and where that one learns the same once more the others are known", words, true, "2 known as right")
   let one = said_of(&r, words)
-  let is_known = Texts.find(text = one.text, part = "0 files to check") != none
+  let is_known = Texts.contains(text = one.text, part = "0 files to check")
   hold(&r, "  and all of them the next time", is_known, one.text)
   write(&r, "learned/filler.puck", empty)
   write(&r, "learned/reader.puck", late)
@@ -670,7 +670,8 @@ positional fn try_taught(r: &Run) {
   says(&r, "five modules pass of which two learn of others", words, true, "5 files to check")
   write(&r, "taught/reader.puck", edited(&r, reader, "own.room.zeros(2)", "own.room.zeros(3)"))
   let one = said_of(&r, words)
-  let is_so = has(one.text, "1 files to check, 4 known as right") and has(one.text, "1 only for what they learned")
+  let is_so = Texts.contains(text = one.text, part = "1 files to check, 4 known as right")
+      and Texts.contains(text = one.text, part = "1 only for what they learned")
   hold(
     &r,
     "  and an edit of a third is told what the one learned that learned of what it reads",
@@ -679,6 +680,148 @@ positional fn try_taught(r: &Run) {
   )
   write(&r, "taught/reader.puck", edited(&r, reader, "  return had", "  return all[0] else had"))
   says(&r, "  and a mistake in it that only that one shows is told", words, false, "error E019")
+}
+
+const lower: [u8] = """
+module Lower
+import Arenas
+export positional fn bit(n: u32) -> u32 { return u32("old"[1]) & n & 1 }
+export positional fn ended(own: &Arenas.Arena) -> u32 { return if own.lacks then 1 else 0 }
+export fn width() -> u32 { return 4 }
+
+"""
+
+const over_lower: [u8] = """
+module Upper
+import Lower
+import Shelf
+const names: [[u8]; 2] = ["one", "another"]
+fn last(own: &Shelf.Rows) -> u32 {
+  let all: &[u32] = own.room.zeros(2)
+  let had = Lower.ended(&own.arena)
+  let name = names[Lower.bit(had) & 1]
+  return all[0] else u32(length(name))
+}
+
+"""
+
+const over_lower_in_a_test: [u8] = """
+module Upper
+import Shelf
+fn one() -> u32 { return 1 }
+example {
+  let own = stack(Shelf.Rows)
+  own.arena.over(stack([u8; 256]))
+  own.room.open(&own.arena.source)
+  let all: &[u32] = own.room.zeros(2)
+  let had = Lower.ended(&own.arena)
+  one() == 1 and (all[0] else had) == 0
+}
+
+"""
+
+const lower_of_either: [u8] = """
+module Lower
+import Arenas
+export positional fn ended(own: &Arenas.Arena, other: &Arenas.Arena) -> u32 {
+  other.reset(0)
+  return 1
+}
+
+"""
+
+const over_either: [u8] = """
+module Upper
+import Arenas
+import Lower
+import Shelf
+fn last(own: &Shelf.Rows, spare: &Arenas.Arena) -> u32 {
+  let all: &[u32] = own.room.zeros(2)
+  let had = Lower.ended(&own.arena, &spare)
+  return all[0] else had
+}
+
+"""
+
+const over_either_in_a_test: [u8] = """
+module Upper
+import Arenas
+import Shelf
+fn one() -> u32 { return 1 }
+example {
+  let own = stack(Shelf.Rows)
+  let spare = stack(Arenas.Arena)
+  own.arena.over(stack([u8; 256]))
+  own.room.open(&own.arena.source)
+  let all: &[u32] = own.room.zeros(2)
+  let had = Lower.ended(&own.arena, &spare)
+  one() == 1 and (all[0] else had) == 0
+}
+
+"""
+
+// Whether the command that wrote the trace [name] took it from the store that the checks find nothing in the functions
+// of the module [of].
+positional fn is_vetted(r: &Run, name: [u8], of: [u8]) -> bool {
+  return Texts.contains(
+    text = text_of(&r, name),
+    part = r.program.room.joined(["\"cat\":\"check\",\"name\":\"", of, "\",\"args\":{\"kept\":true"]),
+  )
+}
+
+// What the checks found of a module stays where a body below it changes, though its source is checked again, and it goes
+// with all that they can see of that body.
+positional fn try_vetted(r: &Run) {
+  let trace = path(&r, "vetted/trace.json")
+  let words = stack(["check", path(&r, "vetted"), "--cache-at", path(&r, "vetted/kept"), "--trace", trace])
+  write(&r, "vetted/shelf.puck", shelf)
+  write(&r, "vetted/filler.puck", filler)
+  write(&r, "vetted/lower.puck", lower)
+  write(&r, "vetted/upper.puck", over_lower)
+  says(&r, "a module over another one passes", words, true, "All checks passed")
+  hold(&r, "  and nothing of it was known", not is_vetted(&r, "vetted/trace.json", "Upper"), "")
+  // The new text takes a number in front of those of the table above it.
+  let other = edited(&r, lower, "return u32", "return u32(\"a new text\"[3]) & u32")
+  write(&r, "vetted/lower.puck", other)
+  says(&r, "  and with another body below it", words, true, "All checks passed")
+  hold(&r, "  its functions are not checked again", is_vetted(&r, "vetted/trace.json", "Upper"), "")
+  hold(&r, "  but those of the other are", not is_vetted(&r, "vetted/trace.json", "Lower"), "")
+  let ending = edited(&r, lower, "return if own.lacks then 1 else 0", "own.reset(0)\n  return 1")
+  write(&r, "vetted/lower.puck", ending)
+  says(&r, "  and a body that ends the memory above it is told there", words, false, "error E019")
+  write(&r, "vetted/lower.puck", lower)
+  says(&r, "  and it passes without that", words, true, "All checks passed")
+  // A constant that a body gives can be anything after an edit of that, also where it comes out the same.
+  let ran = edited(
+    &r,
+    over_lower,
+    "fn last",
+    "const wide: u32 = Lower.width()\nfn wider() -> u32 { return wide }\nfn last",
+  )
+  write(&r, "vetted/upper.puck", ran)
+  says(&r, "a module with a constant that runs a function passes", words, true, "All checks passed")
+  write(&r, "vetted/lower.puck", edited(&r, lower, "& n & 1", "& 1 & n"))
+  says(&r, "  and with another body that it does not run", words, true, "All checks passed")
+  hold(&r, "  its functions are not checked again", is_vetted(&r, "vetted/trace.json", "Upper"), "")
+  write(&r, "vetted/lower.puck", edited(&r, lower, "return 4", "return 2 + 2"))
+  says(&r, "  and with another body that it runs", words, true, "All checks passed")
+  hold(&r, "  they are", not is_vetted(&r, "vetted/trace.json", "Upper"), "")
+  // What only the tests of a module name counts as well. Both bodies write.
+  let writing = edited(&r, lower, "return if own.lacks then 1 else 0", "own.lacks = false\n  return 1")
+  write(&r, "vetted/lower.puck", writing)
+  write(&r, "vetted/upper.puck", over_lower_in_a_test)
+  says(&r, "a module passes whose test alone names another one", words, true, "All checks passed")
+  write(&r, "vetted/lower.puck", ending)
+  says(&r, "  and it is told where that one ends the memory of the test", words, false, "error E019")
+  // Both bodies call the same function, so nothing of a key differs but which of the two arenas a summary names. The key
+  // of a function has that of all that it calls. The stamp of its module has it too, but not of what only a test names.
+  for source in stack([over_either, over_either_in_a_test]) {
+    write(&r, "vetted/upper.puck", source)
+    write(&r, "vetted/lower.puck", lower_of_either)
+    says(&r, "a module passes over one that ends the memory of another arena", words, true, "All checks passed")
+    write(&r, "vetted/lower.puck", edited(&r, lower_of_either, "other.reset(0)", "own.reset(0)"))
+    says(&r, "  and is told where it ends that of its own in place of it", words, false, "error E019")
+  }
 }
 
 // Its test asks for the code that writes a `Price` as JSON, which nobody knows before it is read.
@@ -753,12 +896,41 @@ positional fn try_wanting(r: &Run) {
   write(&r, "wanting/user.puck", edited(&r, wanted_by, "== 2 }", "== 3 }"))
   let cached = said_of(&r, ["check", folder, "--cache-at", kept])
   let cold = said_of(&r, ["check", folder, "--cache-at", path(&r, "wanting/anew")])
-  let is_told = cached.code != 0 and cached.code == cold.code and has(cached.text, "user.puck")
+  let is_told = cached.code != 0 and cached.code == cold.code and Texts.contains(text = cached.text, part = "user.puck")
   hold(&r, "  and with a cache and without a mistake reads the same", is_told and cached.text == cold.text, cached.text)
+  // Neither the filler nor the reader is read again, and the second is wrong only by what the first learned.
+  write(&r, "wanted/shelf.puck", shelf)
+  write(&r, "wanted/filler.puck", filler)
+  write(&r, "wanted/reader.puck", edited(&r, reader, "  return had", "  return all[0] else had"))
+  write(&r, "wanted/wanting.puck", wanting)
+  let late = path(&r, "wanted/trace.json")
+  let again = said_of(&r, ["check", path(&r, "wanted"), "--cache-at", path(&r, "wanted/kept"), "--trace", late])
+  let is_partial = readings(&r, "wanted/trace.json", "Wanting") == 2
+      and readings(&r, "wanted/trace.json", "Filler") == 1
+      and readings(&r, "wanted/trace.json", "Reader") == 1
+  hold(
+    &r,
+    "  and what one that is not read again learned",
+    is_partial and Texts.contains(text = again.text, part = "error E019"),
+    again.text,
+  )
+  write(&r, "wanted/wanting.puck", "module Wanting\n")
+  let once = said_of(&r, ["check", path(&r, "wanted"), "--cache-at", path(&r, "wanted/anew"), "--trace", late])
+  let is_once = readings(&r, "wanted/trace.json", "Wanting") == 1
+  let is_same = again.code == once.code and mistake_of(again.text) == mistake_of(once.text)
+  hold(&r, "  is told as where all are read once", is_once and is_same and mistake_of(once.text) != "", once.text)
+}
+
+// What [text] says from its first use after a release up to the times of the trace, or nothing if it tells none.
+positional fn mistake_of(text: [u8]) -> [u8] {
+  let at = Texts.find(text = text, part = "error E019") else { return "" }
+  let rest = text[at..] else ""
+  let end = Texts.find(text = rest, part = "\ntrace: ") else length(rest)
+  return rest[0..end] else ""
 }
 
 const shelf_of_any: [u8] = """
-raw module Shelf
+module Shelf
 import Arenas
 import Supplies
 export struct Rows { arena: Arenas.Arena room: Supplies.Supply one: T } where T in any
@@ -766,7 +938,7 @@ export struct Rows { arena: Arenas.Arena room: Supplies.Supply one: T } where T 
 """
 
 const filler_of_one: [u8] = """
-raw module Filler
+module Filler
 import Shelf
 fn is_filled(own: &Shelf.Rows(u8)) -> bool {
   own.room.open(&own.arena.source)
@@ -794,6 +966,118 @@ positional fn try_instances(r: &Run) {
   says(&r, "  and is told where its own is filled in place of that", words, false, "error E019")
   write(&r, "instances/filler.puck", filler_of_one)
   says(&r, "  and passes again where that is filled as before", words, true, "All checks passed")
+}
+
+const desks: [u8] = """
+module Desks
+import Shelf
+export struct Desk { rows: Shelf.Rows }
+export struct Room { all: &[Shelf.Rows] }
+export positional fn rows_of(r: &Room) -> &[Shelf.Rows] { return r.all }
+export positional fn given(d: &Desk) -> &[u32] { return d.rows.room.zeros(2) }
+export positional fn ended(d: &Desk) { d.rows.arena.reset(0) }
+
+"""
+
+const racks: [u8] = """
+module Desks
+import Shelf
+export struct Rack { rows: Shelf.Rows(T) } where T in any
+
+"""
+
+// Readers of a view after its memory is gone, none of which names the struct that has both.
+const by_a_result: [u8] = """
+module Reader
+import Desks
+fn late(r: &Desks.Room) -> u32 {
+  let own = &Desks.rows_of(&r)[0] else { return 0 }
+  let all: &[u32] = own.room.zeros(2)
+  own.arena.reset(0)
+  return all[0] else 0
+}
+
+"""
+
+const by_an_element: [u8] = """
+module Reader
+import Desks
+fn late(desks: &[Desks.Desk]) -> u32 {
+  let own = &desks[0] else { return 0 }
+  let all: &[u32] = own.rows.room.zeros(2)
+  own.rows.arena.reset(0)
+  return all[0] else 0
+}
+
+"""
+
+const by_an_open_type: [u8] = """
+module Reader
+import Desks
+fn late(rack: &Desks.Rack(u32)) -> u32 {
+  let all: &[u32] = rack.rows.room.zeros(2)
+  rack.rows.arena.reset(0)
+  return all[0] else 0
+}
+
+"""
+
+const by_summaries: [u8] = """
+module Reader
+import Desks
+fn late(d: &Desks.Desk) -> u32 {
+  let all = Desks.given(&d)
+  Desks.ended(&d)
+  return all[0] else 0
+}
+
+"""
+
+struct Reach { what: [u8] reader: [u8] is_open: bool = false }
+
+// What a third module learns of a struct makes the reader wrong, whose own text and whose callees stay. It comes to that
+// struct by what a call gives, behind a view, by a type that it leaves open or by what summaries say alone.
+positional fn try_reaches(r: &Run) {
+  let ways = stack([
+    Reach(what = "a late read passes of what a call gives", reader = by_a_result),
+    Reach(what = "a late read passes of an element behind a view", reader = by_an_element),
+    Reach(what = "a late read passes of a struct with an open type", reader = by_an_open_type, is_open = true),
+    Reach(what = "a late read passes of what two callees do", reader = by_summaries)
+  ])
+  for nth in 0..4u32 {
+    let way = ways[nth]
+    let folder = r.program.room.joined(["reaches/", r.program.room.decimal(nth)])
+    let near = r.program.room.joined([folder, "/of"])
+    let filled = r.program.room.joined([near, "/filler.puck"])
+    let words = stack(["check", path(&r, near), "--cache-at", path(&r, r.program.room.joined([folder, "/kept"]))])
+    write(&r, r.program.room.joined([near, "/shelf.puck"]), if way.is_open then shelf_of_any else shelf)
+    write(&r, r.program.room.joined([near, "/desks.puck"]), if way.is_open then racks else desks)
+    write(&r, r.program.room.joined([near, "/reader.puck"]), way.reader)
+    write(&r, filled, "module Filler\n")
+    says(&r, way.what, words, true, "All checks passed")
+    write(&r, filled, if way.is_open then edited(&r, filler_of_one, "u8", "u32") else filler)
+    let warm = said_of(&r, words)
+    let is_told = warm.code != 0 and Texts.contains(text = warm.text, part = "error E019")
+    hold(&r, "  and is told once another module says what lies in what", is_told, warm.text)
+    let cold = said_of(
+      &r,
+      stack(["check", path(&r, near), "--cache-at", path(&r, r.program.room.joined([folder, "/empty"]))]),
+    )
+    hold(
+      &r,
+      "  in the words of a check with nothing cached",
+      cold.code == warm.code and cold.text == warm.text,
+      cold.text,
+    )
+  }
+  // Here it is the body of the callee that changes, which the check walks for the caller.
+  write(&r, "reaches/joined/upper.puck", joined_above)
+  write(&r, "reaches/joined/lower.puck", joined_below)
+  let words = stack(["check", path(&r, "reaches/joined"), "--cache-at", path(&r, "ways/joined-kept")])
+  says(&r, "a call that hands over one place twice passes", words, true, "All checks passed")
+  let late = edited(&r, edited(&r, joined_below, "  let had = p.x\n", ""), "return had", "return p.x")
+  write(&r, "reaches/joined/lower.puck", late)
+  says(&r, "  and is told once the callee reads it behind what it puts there", words, false, "error E019")
 }
 
 // Two programs of one folder, of which the second has the module that teaches the other two something. Each verdict is
@@ -960,7 +1244,7 @@ positional fn try_reached(r: &Run) {
     let one = said_of(&r, words)
     let line = Verdicts.first_error(one.text)
     let is_told = one.code != 0
-        and has(line, "user.puck")
+        and Texts.contains(text = line, part = "user.puck")
         and Texts.starts_with(text = Verdicts.word_of(line), front = way.word)
     hold(&r, "  and an edit of the other has a mistake told in the one that leads there", is_told, one.text)
     write(&r, other, way.other)
@@ -1072,15 +1356,19 @@ positional fn try_faults(r: &Run) {
         both,
       )
       if fault.ends {
-        let is_all = has(two.text, "other.puck:") and has(two.text, ended_at_syntax) and not has(two.text, "user.puck")
+        let is_all = Texts.contains(text = two.text, part = "other.puck:")
+            and Texts.contains(text = two.text, part = ended_at_syntax)
+            and not Texts.contains(text = two.text, part = "user.puck")
         hold(&r, "  and it ends there, and says what it did not judge", is_all, two.text)
       } else if n != 1 {
         let line = room.joined(["leaves out 1 module: ", path(&r, room.joined([folder, "/", fault.out])), "\n"])
-        let is_said = if fault.out == "" then not has(two.text, "leaves out") else has(two.text, line)
+        let is_said = if fault.out == "" then not Texts.contains(text = two.text, part = "leaves out")
+            else Texts.contains(text = two.text, part = line)
         let what: [u8] = if fault.out == "" then "  and nobody is left out" else "  and who names it is left out"
         hold(&r, what, is_said, two.text)
       } else {
-        let is_told = has(one.text, "user.puck:5:") and has(two.text, "user.puck:5:")
+        let is_told = Texts.contains(text = one.text, part = "user.puck:5:")
+            and Texts.contains(text = two.text, part = "user.puck:5:")
         hold(&r, "  and what is wrong with the one that names it is told", is_told, both)
       }
     }
@@ -1190,8 +1478,6 @@ fn down(n: u32) -> u32 depth 4096 {
 
 const no_file: [u8] = " 0 files to check, "
 
-positional fn holds_part(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
-
 // The words of a report hang on neither the cores nor on what is known of which source.
 positional fn try_kept_halves(r: &Run) {
   let room = &r.program.room
@@ -1205,15 +1491,15 @@ positional fn try_kept_halves(r: &Run) {
   write(&r, "halves/all/stacked.puck", stacked)
   let cold = result_of(&r, words)
   let is_told = cold.code == 0
-      and holds_part(cold.text, "No check failed, but not every block ran every way.")
-      and holds_part(cold.text, "long.puck turned example for its steps")
-      and holds_part(cold.text, "parts.puck near property: ")
-      and holds_part(cold.text, "stacked.puck down example for its stack")
+      and Texts.contains(text = cold.text, part = "No check failed, but not every block ran every way.")
+      and Texts.contains(text = cold.text, part = "long.puck turned example for its steps")
+      and Texts.contains(text = cold.text, part = "parts.puck near property: ")
+      and Texts.contains(text = cold.text, part = "stacked.puck down example for its stack")
   hold(&r, "blocks that did not run both ways are told, each kind of them", is_told, cold.text)
   says(&r, "  and their sources are known the next time", report, true, no_file)
   let warm = result_of(&r, words)
   hold(&r, "  and told in the same words", warm.code == 0 and warm.text == cold.text, warm.text)
-  hold(&r, "  and never as if all had run", not holds_part(warm.text, "All checks passed"), warm.text)
+  hold(&r, "  and never as if all had run", not Texts.contains(text = warm.text, part = "All checks passed"), warm.text)
   let on_one = result_of(&r, stack(["check", folder, "--cache-at", kept, "--one-way", "--cores", "1"]))
   hold(&r, "  and on one core", on_one.code == 0 and on_one.text == cold.text, on_one.text)
   let alone = path(&r, "halves/alone")
@@ -1230,8 +1516,8 @@ positional fn try_kept_halves(r: &Run) {
   write(&r, "halves/moved/long.puck", long)
   let moved = result_of(&r, stack(["check", path(&r, "halves/moved"), "--cache-at", kept, "--one-way"]))
   let is_there = moved.code == 0
-      and holds_part(moved.text, "moved/long.puck:")
-      and not holds_part(moved.text, "all/long")
+      and Texts.contains(text = moved.text, part = "moved/long.puck:")
+      and not Texts.contains(text = moved.text, part = "all/long")
   hold(&r, "  and by the path where the text stands now", is_there, moved.text)
 }
 
@@ -1242,13 +1528,13 @@ const asked_again: [Unkept] = [
   (
     "a block without an instruction of the processor",
     "lacking",
-    "raw module Lacking\nconst base: u32 = 0\nexample {\n  let words = u32x4(base)\n  sha256_msg1(words = words, next = words) == words\n}\n",
+    "module Lacking\nconst base: u32 = 0\nexample {\n  let words = u32x4(base)\n  sha256_msg1(words = words, next = words) == words\n}\n",
     "for want of SHA instructions"
   ),
   (
     "a block that asks a counter of the processor",
     "ticked",
-    "raw module Ticked\nfn is_early() -> bool { return time_stamp() < greatest(u64) }\nexample { is_early() }\n",
+    "module Ticked\nfn is_early() -> bool { return time_stamp() < greatest(u64) }\nexample { is_early() }\n",
     "All checks passed"
   ),
   (
@@ -1283,8 +1569,8 @@ positional fn is_checked_again(r: &Run, what: [u8], name: [u8], text: [u8], part
   says(&r, room.joined([what, " is told"]), words, is_right, part)
   let again = said_of(&r, words)
   let is_again = (again.code == 0) == is_right
-      and holds_part(again.text, part)
-      and holds_part(again.text, " 1 files to check, ")
+      and Texts.contains(text = again.text, part = part)
+      and Texts.contains(text = again.text, part = " 1 files to check, ")
   hold(&r, "  and checked again the next time", is_again, again.text)
 }
 
@@ -1316,11 +1602,7 @@ positional fn kept_apart(r: &Run, words: [[u8]]) -> [[u8]] {
 
 // The code of `puckc` and its result with the arguments [words], without what it says beside that.
 positional fn result_of(r: &Run, words: [[u8]]) -> Result {
-  let said = stack(Lists.List(u8))
-  let order = Children.Order(path = r.puckc, output = .pipe)
-  let end = Children.run(order, kept_apart(&r, words), Children.Within(), &r.program.room, &said, &r.why)
-      else Children.End(code = 1)
-  return Result(code = end.code, text = said.used())
+  return result_from(&r, Children.Order(path = r.puckc, output = .pipe), words)
 }
 
 // What is told where what is known never settles, with a mistake in the sources and without one.
@@ -1338,15 +1620,14 @@ positional fn try_unsettled(r: &Run) {
   let bug: [u8] = "puckc bug: what the cache knows does not settle for `"
   write(&r, "unsettled/puts.puck", edited(&r, puts, "both() == 2", "both() == x"))
   let _ = Verdicts.check(&m, r.puckc, doubts, folder, &v)
-  let is_told = v.word == "N001" and Texts.find(text = v.line, part = "puts.puck:9:") != none
+  let is_told = v.word == "N001" and Texts.contains(text = v.line, part = "puts.puck:9:")
   hold(&r, "  a mistake is told where nothing settles", v.code == 1 and is_told, v.said)
-  let names_one = Texts.find(text = v.said, part = bug) != none
-      and (Texts.find(text = v.said, part = "held.puck`") != none
-          or Texts.find(text = v.said, part = "size.puck`") != none)
+  let names_one = Texts.contains(text = v.said, part = bug)
+      and (Texts.contains(text = v.said, part = "held.puck`") or Texts.contains(text = v.said, part = "size.puck`"))
   hold(&r, "  and that it did not settle, with a name", names_one, v.said)
   write(&r, "unsettled/puts.puck", m.room.joined([puts, "// Another comment.\n"]))
   let _ = Verdicts.check(&m, r.puckc, doubts, folder, &v)
-  let is_bug = v.code == 1 and v.word == "" and Texts.find(text = v.said, part = bug) != none
+  let is_bug = v.code == 1 and v.word == "" and Texts.contains(text = v.said, part = bug)
   hold(&r, "  right sources end with 1 there too", is_bug, v.said)
   // Who reads the result alone has to see it as well, and before the praise.
   let result = result_of(&r, stack(["check", folder, "--cache-at", kept, "--cache-unsettled"]))
@@ -1362,6 +1643,27 @@ const built: [u8] = """
 module Built
 fn twice(n: u32 in 0..100) -> u32 { return n * 2 }
 entry(start: ptr) -> u32 { return twice(n = 4) }
+
+"""
+
+// Two functions that call each other at their ends become one loop, for which each of them is proved by itself. What is
+// kept of the one is not what the other finds.
+const looped: [u8] = """
+module Looped
+fn even(n: u32 in 0..=40, sum: u32) -> u32 bound 64 {
+  if n == 0 { return sum }
+  return odd(n = n - 1, sum = wrap(sum + n * 3))
+}
+fn odd(n: u32 in 0..=40, sum: u32) -> u32 bound 64 {
+  let room = stack([u32; 64])
+  room[n] = sum
+  if n == 0 { return room[0] }
+  return even(n = n - 1, sum = sum ^ n)
+}
+entry(start: ptr) -> u32 {
+  let at = unsafe { u64(start) }
+  return wrap(even(n = u32(at % 40), sum = 1))
+}
 
 """
 
@@ -1389,17 +1691,19 @@ world counter {
 
 // The code of `puckc` with the arguments [words] and all that it says.
 positional fn said_of(r: &Run, words: [[u8]]) -> Result {
-  let said = stack(Lists.List(u8))
-  let order = Children.Order(path = r.puckc, output = .pipe, errors = .pipe)
-  let end = Children.run(order, kept_apart(&r, words), Children.Within(), &r.program.room, &said, &r.why)
-      else Children.End(code = 1)
-  return Result(code = end.code, text = said.used())
+  return result_from(&r, Children.Order(path = r.puckc, output = .pipe, errors = .pipe), words)
+}
+
+// Runs [words] as [order] says, and takes what comes out.
+positional fn result_from(r: &Run, order: Children.Order, words: [[u8]]) -> Result {
+  let got = Children.output(order, kept_apart(&r, words), Children.Within(), &r.program.room, &r.why)
+  return Result(code = (got.end else Children.End(code = 1)).code, text = got.text)
 }
 
 // Holds that the command ended with 0, or not with it, and that it said [part].
 positional fn says(r: &Run, what: [u8], words: [[u8]], is_right: bool, part: [u8]) {
   let one = said_of(&r, words)
-  let is_said = Texts.find(text = one.text, part = part) != none
+  let is_said = Texts.contains(text = one.text, part = part)
   hold(&r, what, (one.code == 0) == is_right and is_said, one.text)
 }
 
@@ -1411,18 +1715,18 @@ const found: [u8] = "the changed byte of a cached result was found"
 
 // A program with a function that is called once, and the same with its lines in the place of that call.
 const apart: [u8] = """
-raw module Main
+module Main
 fn mixed(n: u32) -> u32 {
   var x = n
   for i in 0..64 { x = wrap(x * 33) ^ (x >> 7) ^ i }
   return x
 }
-entry(start: ptr) -> u32 { return mixed(n = if start == null then 1 else 2) }
+entry(start: ptr) -> u32 { return unsafe { mixed(n = if start == null then 1 else 2) } }
 """
 const in_place: [u8] = """
-raw module Main
+module Main
 entry(start: ptr) -> u32 {
-  var x: u32 = if start == null then 1 else 2
+  var x: u32 = unsafe { if start == null then 1 else 2 }
   for i in 0..64 { x = wrap(x * 33) ^ (x >> 7) ^ i }
   return x
 }
@@ -1447,8 +1751,105 @@ positional fn try_unreached(r: &Run) {
   hold(
     &r,
     "  and names its entry but no unused arithmetic helper",
-    Texts.find(text = bytes, part = "entry") != none and Texts.find(text = bytes, part = "float_s128") == none,
+    Texts.contains(text = bytes, part = "entry") and not Texts.contains(text = bytes, part = "float_s128"),
     "",
+  )
+}
+
+// The name shared by the two modules must not make both functions live.
+const unused: [u8] = """
+fn bottom() -> u32 { return 1 }
+fn idle() -> u32 { return bottom() }
+fn tried() -> u32 { return 2 }
+example { tried() == 2 }
+unsafe { foreign c { fn unused_call() -> u32 } }
+module Island
+export fn mixed() -> u32 { return 0 }
+"""
+
+// A program of its own, the module [name] with the function [does].
+positional fn own_program(r: &Run, name: [u8], does: [u8]) -> [u8] {
+  return r.program.room.joined([
+    "module ", name, "\nexport positional fn ", does, "(x: u32) -> u32 { return wrap(x * 2) ^ 5 }\n",
+    "entry(start: ptr) -> u32 { return ", does, "(5) }\n", "program ", name, " { entry ", name, " }\n"
+  ])
+}
+
+positional fn try_uses(r: &Run) {
+  says(
+    &r,
+    "an edit can add the instance while the world runs",
+    stack(["check", "--unreached", "tests/edits/late"]),
+    true,
+    "2 declarations, 0 unreached",
+  )
+  // Nobody links what is only compared, so its sources can hold any number of programs.
+  write(&r, "programs/one.puck", own_program(&r, "One", "doubled"))
+  write(&r, "programs/two.puck", own_program(&r, "Two", "twice"))
+  says(
+    &r,
+    "a function is compared with those of another program",
+    stack(["ask", "One.doubled", "--alike", path(&r, "programs")]),
+    true,
+    "Two.twice",
+  )
+  let file: [u8] = "uses/main.puck"
+  let words = stack(["check", "--unreached", path(&r, file)])
+  let entry = edited(&r, apart, "mixed(n = if start == null then 1 else 2)", "if start == address(mixed) then 1 else 2")
+  write(&r, file, entry)
+  says(&r, "an address reaches a function", words, true, "0 unreached")
+  write(
+    &r,
+    file,
+    "module Door\nstate { open: bool = false }\ntick { open = not open }\nworld Gates {\n  rate 60\n  front = image Door()\n  budget { cpu 32 KiB, gpu 1 MiB }\n}\n",
+  )
+  says(&r, "an image reaches its module through its instance name", words, true, "0 unreached")
+  write(
+    &r,
+    file,
+    "module Main\nimport Startup\nentry(start: ptr) -> u32 { return if Startup.rules() == .windows then 1 else 0 }\n",
+  )
+  says(&r, "a lone file sees the system contract without a target", words, true, "0 unreached")
+  write(&r, "detached/main.puck", "module Main\nentry(start: ptr) -> u32 { return 0 }\n")
+  write(&r, "detached/program.puck", "program App { entry Main }\n")
+  let detached = stack(["check", "--unreached", path(&r, "detached")])
+  says(&r, "a program file stays with the name book until it closes", detached, true, "0 unreached")
+  let forms = edited(&r, entry, "then 1 else 2", "then if pick(n = 0unit64) == 0 then 1 else 0 else 2")
+  write(
+    &r,
+    file,
+    r.program.room.joined([
+      forms, "\nfn pick(n: unit64) -> unit64 { return n }\nfn pick(n: float32) -> float32 { return n }\n"
+    ]),
+  )
+  says(&r, "the shader and tick bodies share one name", words, true, "0 unreached")
+  let visible: [u8] = """
+  export struct Unit { n: u32 }
+  export struct Along { part: Unit }
+  export fn read(own: Along) -> u32 { return own.part.n }
+  """
+  write(&r, file, r.program.room.joined([entry, "\n", visible]))
+  says(&r, "a caller needs to name the types an exported function shows", words, true, "0 unreached")
+  let local = edited(&r, entry, "then 1 else 2", "then own else 2")
+  write(&r, file, r.program.room.joined([local, "\nexport const own: u32 = 1\n"]))
+  says(&r, "an export used only here is private work", words, false, "only within module: ")
+  write(&r, file, r.program.room.joined([local, "\n"]))
+  says(&r, "an unresolved name fails the search", words, false, "cannot resolve")
+  write(&r, file, r.program.room.joined([entry, "\n", unused]))
+  let one = said_of(&r, words)
+  hold(
+    &r,
+    "the entry reaches neither the idle function nor the other module, and only the example reaches tried",
+    one.code == 1
+        and Texts.contains(text = one.text, part = " Main.idle\n")
+        and Texts.contains(text = one.text, part = " Main.bottom\n")
+        and Texts.contains(text = one.text, part = " Main.unused_call\n")
+        and Texts.contains(text = one.text, part = " Island\n")
+        and Texts.contains(text = one.text, part = " Island.mixed\n")
+        and not Texts.contains(text = one.text, part = " Main.mixed")
+        and Texts.contains(text = one.text, part = "tests only: ")
+        and Texts.contains(text = one.text, part = " Main.tried\n"),
+    one.text,
   )
 }
 
@@ -1484,7 +1885,7 @@ positional fn try_link(r: &Run) {
       "--cache-report"
     ]),
   )
-  let is_denied = Texts.find(text = told.text, part = "takes nothing from it") != none
+  let is_denied = Texts.contains(text = told.text, part = "takes nothing from it")
   hold(&r, "  and `link` is not told of as a command that keeps nothing", told.code == 0 and not is_denied, told.text)
   let first = text_of(&r, "link/one/built.exe")
   let is_same = first != ""
@@ -1496,6 +1897,12 @@ positional fn try_link(r: &Run) {
   says(&r, "  and `--cache-verify` makes it again and agrees", verify, true, "")
   let fault = stack(["link", source, "--platform", system, "--out-file", out, "--cache-at", kept, "--cache-fault"])
   says(&r, "  and `--cache-fault` is found", fault, false, found)
+  write(&r, "link/looped.puck", looped)
+  let circle = path(&r, "link/looped.puck")
+  let linked = stack(["link", circle, "--platform", system, "--out-file", out, "--cache-at", kept])
+  says(&r, "a cycle that is merged is linked", linked, true, "")
+  let again = stack(["link", circle, "--platform", system, "--out-file", out, "--cache-at", kept, "--cache-verify"])
+  says(&r, "  and `--cache-verify` finds the same of each of its functions", again, true, "")
   // A file where the folder of the cache should be, so nothing can be kept.
   write(&r, "link/blocked", "")
   let unkept = stack(["link", source, "--platform", system, "--out-file", out, "--cache-at", path(&r, "link/blocked")])
@@ -1527,7 +1934,7 @@ export fn first(p: &Pair, q: &Pair, a: &Arenas.Arena) -> [u8] {
 """
 
 const joined_above: [u8] = """
-raw module Upper
+module Upper
 import Arenas
 import Lower
 struct Desk { a: Arenas.Arena p: Lower.Pair }
@@ -1539,7 +1946,7 @@ fn last(d: &Desk) -> u8 {
 }
 entry(start: ptr) -> u32 {
   let d = stack(Desk)
-  return if start == null then last(d = &d) else 1
+  return unsafe { if start == null then last(d = &d) else 1 }
 }
 
 """
@@ -1559,11 +1966,167 @@ positional fn try_joined(r: &Run) {
   let late = edited(&r, edited(&r, joined_below, "  let had = p.x\n", ""), "return had", "return p.x")
   write(&r, "joined/lower.puck", late)
   let warm = said_of(&r, words)
-  let is_told = warm.code != 0 and has(warm.text, "error E019")
+  let is_told = warm.code != 0 and Texts.contains(text = warm.text, part = "error E019")
   hold(&r, "  and refused once the callee reads it behind what it puts there", is_told, warm.text)
   let anew = path(&r, "joined/anew")
   let cold = said_of(&r, ["link", above, below, "--platform", system, "--out-file", out, "--cache-at", anew])
   hold(&r, "  in the words of a link with nothing cached", cold.code == warm.code and cold.text == warm.text, cold.text)
+}
+
+// Two modules that are the same but for the order in which their function does its two things. The one hands a place
+// over twice to the first, which is right only if that one reads in front of what it writes.
+const joined_apart: [u8] = """
+module Upper
+import Arenas
+import One
+import Two
+struct Desk { a: Arenas.Arena p: One.Pair r: Two.Pair s: Two.Pair }
+fn last(d: &Desk) -> u8 {
+  d.p = One.Pair(x = "", y = "")
+  d.r = Two.Pair(x = "", y = "")
+  d.s = Two.Pair(x = "", y = "")
+  let v = One.first(p = &d.p, q = &d.p, a = &d.a)
+  let w = Two.first(p = &d.r, q = &d.s, a = &d.a)
+  d.a.reset(0)
+  return (v[0] else 0) & (w[0] else 0)
+}
+"""
+
+// What is kept of a call knows whose body it read: here two modules change theirs, and no body is a new one.
+positional fn try_joined_apart(r: &Run) {
+  let early = joined_deep
+  let late = edited(&r, edited(&r, early, "  let had = p.x\n", ""), "return had", "return p.x")
+  let words = stack([
+    "check",
+    path(&r, "apart/upper.puck"),
+    path(&r, "apart/one.puck"),
+    path(&r, "apart/two.puck"),
+    "--cache-at",
+    path(&r, "apart/kept")
+  ])
+  write(&r, "apart/upper.puck", joined_apart)
+  write(&r, "apart/one.puck", edited(&r, early, "module Deep", "module One"))
+  write(&r, "apart/two.puck", edited(&r, late, "module Deep", "module Two"))
+  says(&r, "a place that is handed over twice passes where that body reads first", words, true, "All checks passed")
+  write(&r, "apart/one.puck", edited(&r, late, "module Deep", "module One"))
+  write(&r, "apart/two.puck", edited(&r, early, "module Deep", "module Two"))
+  says(&r, "  and is refused once two modules changed bodies", words, false, "error E019")
+}
+
+// That body alone is in the key: another one of the same module leaves the summaries of the middle one known.
+positional fn try_joined_beside(r: &Run) {
+  let system: [u8] = if Environment.is_windows() then "windows" else "linux"
+  let above = stack([path(&r, "beside/top.puck"), path(&r, "beside/middle.puck")])
+  let below = path(&r, "beside/lower.puck")
+  let traced = path(&r, "beside/trace.json")
+  let plain = r.program.room.joined([joined_below, "export fn beside(n: u8) -> u8 { return n & 3 }\n"])
+  write(&r, "beside/top.puck", joined_top)
+  write(&r, "beside/middle.puck", joined_between)
+  write(&r, "beside/lower.puck", plain)
+  let words = stack([
+    "link",
+    above[0],
+    above[1],
+    below,
+    "--platform",
+    system,
+    "--out-file",
+    path(&r, "beside/built.exe"),
+    "--cache-at",
+    path(&r, "beside/kept"),
+    "--trace",
+    traced
+  ])
+  let is_known: [u8] = "\"name\":\"Middle\",\"args\":{\"kept\":true}"
+  says(&r, "a module that hands a place over twice is linked", words, true, "")
+  hold(
+    &r,
+    "  and nothing was known of it",
+    not Texts.contains(text = text_of(&r, "beside/trace.json"), part = is_known),
+    "",
+  )
+  write(&r, "beside/lower.puck", edited(&r, plain, "n & 3", "n & 7"))
+  says(&r, "  and again with another body beside the one that it reads", words, true, "")
+  hold(
+    &r,
+    "  and then its summaries are known",
+    Texts.contains(text = text_of(&r, "beside/trace.json"), part = is_known),
+    "",
+  )
+}
+
+const joined_deep: [u8] = """
+module Deep
+import Arenas
+export struct Pair { x: [u8] y: [u8] }
+fn took(of: &Arenas.Arena, n: u8) -> [u8] {
+  let own = alloc([u8; 4], &of.source) else { return "" }
+  own[0] = n
+  return own
+}
+export fn first(p: &Pair, q: &Pair, a: &Arenas.Arena) -> [u8] {
+  let had = p.x
+  q.x = took(of = &a, n = 1)
+  return had
+}
+
+"""
+
+const joined_onto: [u8] = """
+module Onto
+import Arenas
+import Deep
+export fn first(p: &Deep.Pair, q: &Deep.Pair, a: &Arenas.Arena) -> [u8] { return Deep.first(p = &p, q = &q, a = &a) }
+
+"""
+
+const joined_upon: [u8] = """
+module Upper
+import Arenas
+import Deep
+import Onto
+struct Desk { a: Arenas.Arena p: Deep.Pair }
+fn last(d: &Desk) -> u8 {
+  d.p = Deep.Pair(x = "", y = "")
+  let v = Onto.first(p = &d.p, q = &d.p, a = &d.a)
+  d.a.reset(0)
+  return v[0] else 0
+}
+entry(start: ptr) -> u32 {
+  let d = stack(Desk)
+  return unsafe { if start == null then last(d = &d) else 1 }
+}
+
+"""
+
+// Calls with two arguments in front of [joined_upon], in which nothing can matter. Their functions have the numbers in
+// `Upper` that those of `Deep` have in `Onto`, and a number says which function it is only in one module.
+const joined_numbers: [u8] = """
+positional fn one(a: u8, b: u8) -> u8 { return a & b }
+positional fn two(a: u8, b: u8) -> u8 { return a | b }
+positional fn three(a: u8, b: u8) -> u8 { return a ^ b }
+positional fn four(a: u8, b: u8) -> u8 { return max(a, b) }
+export fn all(a: u8, b: u8) -> u8 { return one(a, b) ^ two(a, b) ^ three(a, b) ^ four(a, b) }
+"""
+
+// The walk of the callee walks what that calls in turn, so the body that matters is two calls below the one that hands
+// the place over twice, and the one between stays as it is.
+positional fn try_joined_below(r: &Run) {
+  let system: [u8] = if Environment.is_windows() then "windows" else "linux"
+  let above = path(&r, "deep/upper.puck")
+  let between = path(&r, "deep/onto.puck")
+  let below = path(&r, "deep/deep.puck")
+  let out = path(&r, "deep/built.exe")
+  let kept = path(&r, "deep/kept")
+  let head: [u8] = "struct Desk {"
+  write(&r, "deep/upper.puck", edited(&r, joined_upon, head, r.program.room.joined([joined_numbers, head])))
+  write(&r, "deep/onto.puck", joined_onto)
+  write(&r, "deep/deep.puck", joined_deep)
+  let words = stack(["link", above, between, below, "--platform", system, "--out-file", out, "--cache-at", kept])
+  says(&r, "a place that is handed over twice and then on is linked", words, true, "")
+  let late = edited(&r, edited(&r, joined_deep, "  let had = p.x\n", ""), "return had", "return p.x")
+  write(&r, "deep/deep.puck", late)
+  says(&r, "  and refused once the function below reads it behind what it puts there", words, false, "error E019")
 }
 
 const joined_between: [u8] = """
@@ -1575,7 +2138,7 @@ export fn both(p: &Lower.Pair, a: &Arenas.Arena) -> [u8] { return Lower.first(p 
 """
 
 const joined_top: [u8] = """
-raw module Top
+module Top
 import Arenas
 import Lower
 import Middle
@@ -1588,7 +2151,7 @@ fn last(d: &Desk) -> u8 {
 }
 entry(start: ptr) -> u32 {
   let d = stack(Desk)
-  return if start == null then last(d = &d) else 1
+  return unsafe { if start == null then last(d = &d) else 1 }
 }
 
 """
@@ -1611,7 +2174,7 @@ positional fn try_joined_through(r: &Run) {
   let late = edited(&r, edited(&r, joined_below, "  let had = p.x\n", ""), "return had", "return p.x")
   write(&r, "through/lower.puck", late)
   let warm = said_of(&r, words)
-  let is_told = warm.code != 0 and has(warm.text, "error E019")
+  let is_told = warm.code != 0 and Texts.contains(text = warm.text, part = "error E019")
   hold(&r, "  and refused once the lowest reads it behind what it puts there", is_told, warm.text)
   let anew = path(&r, "through/anew")
   let cold = said_of(&r, ["link", above, between, below, "--platform", system, "--out-file", out, "--cache-at", anew])
@@ -1748,7 +2311,6 @@ positional fn words_of(r: &Run, kept: [u8], paths: [[u8]]) -> [[u8]] {
   let all = stack(Lists.List([u8]))
   let room = &r.program.room
   room.push_all(&all, ["--passes", "--cache-report", "--cache-at", path(&r, kept)])
-  if length(paths) > 1 { room.push(&all, "--root") }
   for one in paths { room.push(&all, path(&r, one)) }
   return all.used()
 }
@@ -1757,8 +2319,10 @@ positional fn words_of(r: &Run, kept: [u8], paths: [[u8]]) -> [[u8]] {
 const not_held: [u8] = "X004"
 
 // Checks [paths], of which the first is the program if there are several, and the others are its folders.
-positional fn proofs(r: &Run, kept: [u8], paths: [[u8]]) -> Proofs {
-  let words = words_of(&r, kept, paths)
+positional fn proofs(r: &Run, kept: [u8], paths: [[u8]]) -> Proofs { return proofs_with(&r, words_of(&r, kept, paths)) }
+
+// Checks with [words], of which the last is the folder or file that is checked.
+positional fn proofs_with(r: &Run, words: [[u8]]) -> Proofs {
   let last = sat(length(words) - 1)
   let v = stack(Verdicts.Verdict)
   let _ = Verdicts.check(&r.program, r.puckc, words[0..last], words[last] else "", &v)
@@ -1788,8 +2352,8 @@ positional fn try_names(r: &Run) {
     let which = r.program.room.joined(["  and both folders, with `", first, "` in front, are refused with both paths"])
     hold(&r, which, is_twice(both.code, both.said, "names/twos", "names/threes"), both.said)
   }
-  let asked = stack(["ask", "Same.many", "--root", path(&r, "names/asks.puck"), path(&r, twos), path(&r, threes)])
-  says(&r, "  and `ask --root` refuses them too", asked, false, "` is declared in ")
+  let asked = stack(["ask", "Same.many", path(&r, "names/asks.puck"), path(&r, twos), path(&r, threes)])
+  says(&r, "  and `ask` refuses them too", asked, false, "` is declared in ")
   // Two files of one name among those that are checked, when the verdict on each is kept.
   write(&r, "names/pair/a/same.puck", same_of(&r, 2))
   write(&r, "names/pair/b/same.puck", same_of(&r, 3))
@@ -1821,30 +2385,29 @@ positional fn try_names(r: &Run) {
 // Whether a command ended with [code] because one module is declared in a file at [first] and in one at [second].
 positional fn is_twice(code: u32, said: [u8], first: [u8], second: [u8]) -> bool {
   return code == 1
-      and Texts.find(text = said, part = "` is declared in ") != none
-      and Texts.find(text = said, part = first) != none
-      and Texts.find(text = said, part = second) != none
+      and Texts.contains(text = said, part = "` is declared in ")
+      and Texts.contains(text = said, part = first)
+      and Texts.contains(text = said, part = second)
 }
 
-// Two folders of systems with a module of one name each. The one of Linux has a mistake, which only a command that
-// reads it tells.
+// Duplicate declarations remain visible on every target, even in nested folders.
 positional fn try_systems(r: &Run) {
-  write(&r, "systems/main.puck", "raw module Main\nimport Pick\nentry(start: ptr) -> u32 { return Pick.which() }\n")
+  write(&r, "systems/main.puck", "module Main\nimport Pick\nentry(start: ptr) -> u32 { return Pick.which() }\n")
   write(&r, "systems/win/pick.puck", "module Pick\nexport fn which() -> u32 { return 0 }\n")
   write(&r, "systems/linux/pick.puck", "module Pick\nexport fn which() -> u32 { return nothing }\n")
   let folder = path(&r, "systems")
   let out = path(&r, "systems/out/main")
   let windows = stack(["link", folder, "--platform", "windows", "--out-file", out])
-  says(&r, "`link --platform windows` does not read Linux's module of a name", windows, true, "")
+  says(&r, "`link --platform windows` refuses two declarations of Pick", windows, false, "error N002")
   let linux = stack(["link", folder, "--platform", "linux", "--out-file", out])
-  says(&r, "  and `--platform linux` reads that one", linux, false, "linux/pick.puck")
+  says(&r, "  and `--platform linux` refuses them too", linux, false, "error N002")
   let web = stack(["link", folder, "--platform", "web", "--out-file", out])
-  says(&r, "  and a system that neither folder is for is refused", web, false, "` is declared in ")
-  write(&r, "nearest/main.puck", "raw module Main\nimport Pick\nentry(start: ptr) -> u32 { return Pick.which() }\n")
+  says(&r, "  and `--platform web` names the conflict", web, false, "error N002")
+  write(&r, "nearest/main.puck", "module Main\nimport Pick\nentry(start: ptr) -> u32 { return Pick.which() }\n")
   write(&r, "nearest/pick.puck", "module Pick\nexport fn which() -> u32 { return 0 }\n")
   write(&r, "nearest/web/host/pick.puck", "module Pick\nexport fn which() -> u32 { return nothing }\n")
   let shared = stack(["link", path(&r, "nearest"), "--platform", "windows", "--out-file", out])
-  says(&r, "  and one for no system goes before that of another system", shared, true, "")
+  says(&r, "  and a parent folder cannot shadow a child", shared, false, "error N002")
 }
 
 // A module whose comments show its function called in each way, and one of its name of another module's type.
@@ -1882,30 +2445,48 @@ positional fn try_comments(r: &Run) {
   write(&r, "comments/others.puck", shown_others)
   let folder = path(&r, "comments")
   let one = said_of(&r, stack(["rename", "Things.bump", "raise_by_one", folder]))
-  let listed = Texts.find(text = one.text, part = "things.puck:3: a comment names `bump`") != none
+  let listed = Texts.contains(text = one.text, part = "things.puck:3: a comment names `bump`")
   hold(&r, "`rename` lists a method call in a comment of a value that nothing declares", listed, one.text)
-  let is_kept = Texts.find(text = one.text, part = "things.puck:6:") == none
+  let is_kept = not Texts.contains(text = one.text, part = "things.puck:6:")
   hold(&r, "  and says nothing of one of another module's type", one.code == 0 and is_kept, one.text)
-  let is_left = has(one.text, "others.puck:1: a comment names `bump` that its module declares itself: looked at, left")
+  let is_left = Texts.contains(
+    text = one.text,
+    part = "others.puck:1: a comment names `bump` that its module declares itself: looked at, left",
+  )
   hold(&r, "  and says that it left one of a module that declares the name itself", is_left, one.text)
   var made = text_of(&r, "comments/things.puck")
-  hold(&r, "  and leaves the listed one", has(made, "///     one.bump()\n"), made)
-  hold(&r, "  and writes one behind the module's name", has(made, "Things.raise_by_one(of = &one)"), made)
-  hold(&r, "  and one of a variable that the comment declares", has(made, "two.raise_by_one()  two.n"), made)
-  hold(&r, "  and one of a parameter of the function", has(made, "`of.raise_by_one()`"), made)
-  hold(&r, "  and keeps one of another type", has(made, "far.bump()"), made)
+  hold(&r, "  and leaves the listed one", Texts.contains(text = made, part = "///     one.bump()\n"), made)
+  hold(
+    &r,
+    "  and writes one behind the module's name",
+    Texts.contains(text = made, part = "Things.raise_by_one(of = &one)"),
+    made,
+  )
+  hold(
+    &r,
+    "  and one of a variable that the comment declares",
+    Texts.contains(text = made, part = "two.raise_by_one()  two.n"),
+    made,
+  )
+  hold(&r, "  and one of a parameter of the function", Texts.contains(text = made, part = "`of.raise_by_one()`"), made)
+  hold(&r, "  and keeps one of another type", Texts.contains(text = made, part = "far.bump()"), made)
   let members = said_of(&r, stack(["rename", "Thing.n", "total", folder]))
   made = text_of(&r, "comments/things.puck")
-  hold(&r, "  and a member of such a variable", members.code == 0 and has(made, "two.total == 1"), made)
+  hold(
+    &r,
+    "  and a member of such a variable",
+    members.code == 0 and Texts.contains(text = made, part = "two.total == 1"),
+    made,
+  )
   let parameters = said_of(&r, stack(["rename", "Things.raise_by_one.of", "at", folder]))
   made = text_of(&r, "comments/things.puck")
-  let is_written = parameters.code == 0 and has(made, "Things.raise_by_one(at = &one)")
+  let is_written = parameters.code == 0 and Texts.contains(text = made, part = "Things.raise_by_one(at = &one)")
   hold(&r, "  and the label of a parameter that it renames", is_written, made)
   let changed = said_of(&r, stack(["change", "Things.raise_by_one", "(at: &Thing, by: u32 = 1)", folder]))
-  let is_told = has(changed.text, "things.puck:4: a comment names `raise_by_one`")
-      and has(changed.text, "things.puck:5: a comment names `raise_by_one`")
-      and has(changed.text, "things.puck:9: a comment names `raise_by_one`")
-      and not has(changed.text, "things.puck:3:")
+  let is_told = Texts.contains(text = changed.text, part = "things.puck:4: a comment names `raise_by_one`")
+      and Texts.contains(text = changed.text, part = "things.puck:5: a comment names `raise_by_one`")
+      and Texts.contains(text = changed.text, part = "things.puck:9: a comment names `raise_by_one`")
+      and not Texts.contains(text = changed.text, part = "things.puck:3:")
   hold(&r, "`change` lists each call in a comment", changed.code == 0 and is_told, changed.text)
 }
 
@@ -1930,11 +2511,11 @@ positional fn try_moved_comments(r: &Run) {
   write(&r, "moved/from.puck", shown_from)
   write(&r, "moved/into.puck", "module Into\nexport fn other() -> u32 { return 1 }\n")
   let one = said_of(&r, stack(["move", "From.bump", "From.raise", "Into", path(&r, "moved")]))
-  let is_called = has(one.text, "from.puck:3: a comment names `bump`")
+  let is_called = Texts.contains(text = one.text, part = "from.puck:3: a comment names `bump`")
   hold(&r, "`move` lists a method call in a comment that its type no longer leads to", is_called, one.text)
-  let is_bare = has(one.text, "from.puck:4: a comment names `bump`")
+  let is_bare = Texts.contains(text = one.text, part = "from.puck:4: a comment names `bump`")
   hold(&r, "  and a bare name in the module that it leaves", is_bare, one.text)
-  let is_left_behind = one.code == 0 and has(one.text, "a comment names `hold_one`")
+  let is_left_behind = one.code == 0 and Texts.contains(text = one.text, part = "a comment names `hold_one`")
   hold(&r, "  and in what moves a bare name of what stays", is_left_behind, one.text)
 }
 
@@ -1965,23 +2546,33 @@ positional fn try_clauses(r: &Run) {
   says(&r, "  and the one behind `since`", stack(["rename", "Ends.shut.mark", "since_then", ends]), true, "")
   says(&r, "  and a member on the way there", stack(["rename", "Desk.spare", "other", ends]), true, "")
   let ends_now = text_of(&r, "clauses/ends/ends.puck")
-  hold(&r, "  all in the clause", has(ends_now, "ends desk.other since since_then {"), ends_now)
+  hold(
+    &r,
+    "  all in the clause",
+    Texts.contains(text = ends_now, part = "ends desk.other since since_then {"),
+    ends_now,
+  )
   write(&r, "clauses/herd/herd.puck", herded)
   let herd = said_of(&r, stack(["rename", "Camp.army", "troop", path(&r, "clauses/herd")]))
   let herd_now = text_of(&r, "clauses/herd/herd.puck")
-  let is_herd = herd.code == 0 and has(herd_now, "of: Camp.troop, id: Camp.troop.Id")
+  let is_herd = herd.code == 0 and Texts.contains(text = herd_now, part = "of: Camp.troop, id: Camp.troop.Id")
   hold(&r, "  and a member in the type of an id", is_herd, herd.text)
   write(&r, "clauses/far/pond.puck", "module Pond\nexport struct F { n: u32 = 0 }\nexport state { fish: [F; ..=4] }\n")
   write(&r, "clauses/far/net.puck", "module Net\nexport fn kept(id: Pond.fish.Id) -> Pond.fish.Id { return id }\n")
   let far = said_of(&r, stack(["rename", "Pond.fish", "shoal", path(&r, "clauses/far")]))
   let far_now = text_of(&r, "clauses/far/net.puck")
-  let is_far = far.code == 0 and has(far_now, "id: Pond.shoal.Id) -> Pond.shoal.Id")
+  let is_far = far.code == 0 and Texts.contains(text = far_now, part = "id: Pond.shoal.Id) -> Pond.shoal.Id")
   hold(&r, "  and a field of another module's state there", is_far, far.text)
   write(&r, "clauses/ids/slots.puck", "module Slots\nexport id Step: u16 with Shelves\n")
   write(&r, "clauses/ids/shelves.puck", "module Shelves\nexport fn none_yet() -> u32 { return 0 }\n")
   let ids = said_of(&r, stack(["rename", "Shelves", "Racks", path(&r, "clauses/ids")]))
   let ids_now = text_of(&r, "clauses/ids/slots.puck")
-  hold(&r, "  and a module behind `with`", ids.code == 0 and has(ids_now, "u16 with Racks"), ids.text)
+  hold(
+    &r,
+    "  and a module behind `with`",
+    ids.code == 0 and Texts.contains(text = ids_now, part = "u16 with Racks"),
+    ids.text,
+  )
 }
 
 // What stands in the brackets of a type is no member of that type, wherever it stands: a bracket, which is no name, a
@@ -1991,27 +2582,28 @@ positional fn try_open_types(r: &Run) {
   let shelf_of_views = "module Shop\nimport Box\nstruct Shelf { of: Box.Thing([u8]) }\nfn price() -> u32 { return 1 }\n"
   write(&r, "open/view/shop.puck", shelf_of_views)
   let fee = said_of(&r, stack(["rename", "Shop.price", "fee", path(&r, "open/view")]))
-  let is_fee = fee.code == 0 and has(text_of(&r, "open/view/shop.puck"), "fn fee()")
+  let is_fee = fee.code == 0 and Texts.contains(text = text_of(&r, "open/view/shop.puck"), part = "fn fee()")
   hold(&r, "`rename` goes past a type of views", is_fee, fee.text)
 
   write(&r, "open/count/box.puck", "module Box\nexport struct Row { all: [u32; N] } where N in 1..=8\n")
   let shelf_of_most = "module Shop\nimport Box\nconst most: u32 = 4\nstruct Shelf { of: Box.Row(most) }\n"
   write(&r, "open/count/shop.puck", r.program.room.joined([shelf_of_most, "fn price() -> u32 { return most }\n"]))
   let uses = said_of(&r, stack(["ask", "Shop.most", path(&r, "open/count")]))
-  let has_both = uses.code == 0 and has(uses.text, "2 references") and has(uses.text, "Shelf 4; price 5")
+  let has_both = uses.code == 0
+      and Texts.contains(text = uses.text, part = "2 references")
+      and Texts.contains(text = uses.text, part = "Shelf 4; price 5")
   hold(&r, "`ask` counts a constant that a type is given", has_both, uses.text)
   let many = said_of(&r, stack(["rename", "Shop.most", "greatest_count", path(&r, "open/count")]))
-  let is_many = many.code == 0 and has(text_of(&r, "open/count/shop.puck"), "Box.Row(greatest_count)")
+  let is_many = many.code == 0
+      and Texts.contains(text = text_of(&r, "open/count/shop.puck"), part = "Box.Row(greatest_count)")
   hold(&r, "  and `rename` writes it there", is_many, many.text)
 
   write(&r, "open/type/box.puck", "module Box\nexport struct Thing { u8: u32 = 0 one: T } where T in any\n")
   write(&r, "open/type/shop.puck", "module Shop\nimport Box\nstruct Shelf { of: Box.Thing(u8) }\n")
   let none_of_it = said_of(&r, stack(["ask", "Box.Thing.u8", path(&r, "open/type")]))
-  let is_none = none_of_it.code == 0 and has(none_of_it.text, "No references")
+  let is_none = none_of_it.code == 0 and Texts.contains(text = none_of_it.text, part = "No references")
   hold(&r, "  and takes no type for the member that is called as it", is_none, none_of_it.text)
 }
-
-positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
 
 // A module that no world holds, whose `first_of` takes 4,096 numbers: how it is called fits the interface.
 const short_face: [u8] = """
@@ -2052,118 +2644,51 @@ positional fn try_faces(r: &Run) {
   )
 }
 
-// Two modules that implement one interface: nothing but a `takes` says which of them a program has.
+// The provider's name decides. A folder name has no bearing on a binding or a duplicate declaration.
 positional fn try_choices(r: &Run) {
-  // Each step has a folder of its own, so that one that writes what it should not fails alone. What a program leaves
-  // out has a mistake, which only a command that takes it in tells.
-  let right: [u8] = "module A implements I\nexport fn one() -> u32 { return 1 }\n"
-  let wrong: [u8] = "module A implements I\nexport fn one() -> u32 { return nothing }\n"
-  let other: [u8] = "module B implements I\nexport fn one() -> u32 { return 2 }\n"
-  let open: [u8] = "module Main\nimport I\nfn two() -> u32 { return I.one() }\n"
-  let said: [u8] = "raw module Main takes B\nimport I\nentry(start: ptr) -> u32 { return I.one() }\n"
-
-  write_choices(&r, "choices/check", wrong, other, open)
-  let checked = said_of(&r, rooted(&r, ["check"], "choices/check"))
-  hold(&r, "`check --root` refuses two implementers of which none is named", is_open(checked), checked.text)
-
-  write_choices(&r, "choices/rename", right, other, open)
-  let renamed = said_of(&r, rooted(&r, ["rename", "I.one", "uno"], "choices/rename"))
-  let is_kept = text_of(&r, "choices/rename/all/a.puck") == right and text_of(&r, "choices/rename/all/b.puck") == other
-  hold(&r, "  and so does `rename`, which writes nothing", is_open(renamed) and is_kept, renamed.text)
-
-  write_choices(&r, "choices/said", wrong, other, said)
-  let named = rooted(&r, ["check"], "choices/said")
-  says(&r, "  and `check --root` takes the one that a `takes` names", named, true, "passed")
-
-  write_choices(&r, "choices/written", wrong, other, said)
-  let written = rooted(&r, ["rename", "I.one", "uno"], "choices/written")
-  says(&r, "  and `rename` goes on with it", written, true, "I.one -> uno")
-  let left = text_of(&r, "choices/written/all/a.puck")
-  hold(&r, "  and leaves the one that the program does not have", left == wrong, left)
-  try_named(&r)
-}
-
-// A world with an instance of one of two implementers.
-const choosing: [u8] = """
-module Counts
-import I
-export state { x: u32 = 0 }
-tick { x = I.one() }
-world counting {
-  rate 60
-  A()
-  Counts()
-  budget { cpu 64 KiB, gpu 0 }
-}
-
-"""
-
-// An interface with the implementers [a] and [b], and the program [main], in the folder [at] of the run.
-positional fn write_choices(r: &Run, at: [u8], a: [u8], b: [u8], main: [u8]) {
+  let main: [u8] = "module Main\nimport I\nentry(start: ptr) -> u32 { return I.one() }\n"
   let room = &r.program.room
-  write(&r, room.joined([at, "/all/i.puck"]), "interface I {\n  fn one() -> u32\n}\n")
-  write(&r, room.joined([at, "/all/a.puck"]), a)
-  write(&r, room.joined([at, "/all/b.puck"]), b)
-  write(&r, room.joined([at, "/main.puck"]), main)
-}
-
-// The words of a command [first] on the program that [write_choices] wrote to the folder [at].
-positional fn rooted(r: &Run, first: [[u8]], at: [u8]) -> [[u8]] {
-  let room = &r.program.room
-  let words = stack(Lists.List([u8]))
-  room.push_all(&words, first)
-  let main = path(&r, room.joined([at, "/main.puck"]))
-  room.push_all(&words, ["--root", main, path(&r, room.joined([at, "/all"]))])
-  return words.used()
-}
-
-// The other ways in which a program names an implementer, or has only one to name.
-positional fn try_named(r: &Run) {
-  write(&r, "named/all/i.puck", "interface I {\n  fn one() -> u32 pure\n}\n")
-  write(&r, "named/all/a.puck", "module A implements I\nexport fn one() -> u32 { return 1 }\n")
-  write(&r, "named/all/b.puck", "module B implements I\nexport fn one() -> u32 { return nothing }\n")
-  let all = path(&r, "named/all")
-  write(&r, "named/itself.puck", "raw module Main takes I\nimport I\nfn two() -> u32 { return I.one() }\n")
-  let itself = said_of(&r, stack(["check", "--root", path(&r, "named/itself.puck"), all]))
-  hold(&r, "a `takes` of the interface itself names no implementer", is_open(itself), itself.text)
-  let linked = stack([
-    "link",
-    "--root",
-    path(&r, "named/itself.puck"),
-    all,
-    "--platform",
-    "windows",
-    "--out-file",
-    path(&r, "named/out/main")
-  ])
-  let refused = said_of(&r, linked)
-  hold(&r, "  and `link --root` refuses it too", is_open(refused), refused.text)
-  write(&r, "named/world.puck", choosing)
-  let played = stack(["check", "--root", path(&r, "named/world.puck"), all])
-  says(&r, "  and an instance in a world names one", played, true, "passed")
-  // The one of Linux has a mistake, which only a command that takes it in tells.
-  write(&r, "named/systems/i.puck", "interface I {\n  fn one() -> u32\n}\n")
-  write(&r, "named/systems/win/a.puck", "module A implements I\nexport fn one() -> u32 { return 1 }\n")
-  write(&r, "named/systems/linux/b.puck", "module B implements I\nexport fn one() -> u32 { return nothing }\n")
-  write(&r, "named/only.puck", "raw module Main\nimport I\nentry(start: ptr) -> u32 { return 0 }\n")
-  let only = stack([
-    "link",
-    "--root",
-    path(&r, "named/only.puck"),
-    path(&r, "named/systems"),
-    "--platform",
-    "windows",
-    "--out-file",
-    path(&r, "named/out/only")
-  ])
-  says(&r, "  and `--platform` leaves those of other systems out of the choice", only, true, "")
-}
-
-positional fn is_open(one: Result) -> bool {
-  return one.code != 0
-      and has(one.text, "`I` is implemented by `A` (")
-      and has(one.text, "a.puck) and by `B` (")
-      and has(one.text, "b.puck): say which")
+  let folder = path(&r, "choices")
+  write(&r, "choices/i.puck", "interface I { fn one() -> u32 pure }\n")
+  write(&r, "choices/win/a.puck", "module A implements I\nexport fn one() -> u32 { return 1 }\n")
+  write(&r, "choices/linux/b.puck", "module B implements I\nexport fn one() -> u32 { return 2 }\n")
+  // Prime the cache with only the target and provider. A later entry still needs the same binding.
+  write(
+    &r,
+    "bound/base/target.puck",
+    "target Demo { chip x86_64 isa baseline abi sysv format elf entry exit bind I = A }\n",
+  )
+  write(
+    &r,
+    "bound/base/body.puck",
+    "interface I { fn one() -> u32 pure }\nmodule A implements I\nexport fn one() -> u32 { return 1 }\n",
+  )
+  write(&r, "bound/use.puck", room.joined(["program App { entry Main }\n", main]))
+  let cache = path(&r, "bound-cache")
+  let base = path(&r, "bound/base")
+  says(&r, "a target can be checked before its callers", stack(["check", base, "--cache-at", cache]), true, "passed")
+  let caller = stack(["check", base, path(&r, "bound/use.puck"), "--cache-at", cache])
+  says(&r, "a cached target binds a new caller", caller, true, "passed")
+  let first = stack(["check", "--unreached", base, "--cache-at", cache])
+  says(&r, "no caller yet uses the provider", first, false, "3 unreached")
+  let later = stack(["check", "--unreached", base, path(&r, "bound/use.puck"), "--cache-at", cache])
+  says(&r, "a new caller reaches the provider of a cached target", later, true, "0 unreached")
+  let checked = stack(["check", folder])
+  write(&r, "choices/main.puck", room.joined(["program Test { entry Main }\n", main]))
+  says(&r, "a program must bind the contract it reaches", checked, false, "I has no binding")
+  write(&r, "choices/main.puck", room.joined(["program Test { entry Main bind I = B }\n", main]))
+  says(&r, "a program selects its provider by name", checked, true, "passed")
+  let linked = stack(["link", folder, "--platform", "windows", "--out-file", path(&r, "choice.exe")])
+  says(&r, "a Windows program can bind a module in a folder called linux", linked, true, "")
+  write(&r, "choices/win/b.puck", "module B implements I\nexport fn one() -> u32 { return 3 }\n")
+  says(&r, "the system cannot hide a duplicate", linked, false, "is declared in")
+  write(&r, "choices/win/b.puck", "module Extra\n")
+  let renamed = stack(["rename", "I.one", "uno", folder])
+  says(&r, "rename follows the slot across implementations", renamed, true, "I.one -> uno")
+  for one in stack(["choices/win/a.puck", "choices/linux/b.puck"]) {
+    let text = text_of(&r, one)
+    hold(&r, "the implementation has the new name", Texts.contains(text = text, part = "fn uno()"), text)
+  }
 }
 
 positional struct Damage { what: [u8] from: u64 to: u64 flips: bool = false }
@@ -2413,10 +2938,12 @@ positional fn try_constants(r: &Run) {
 positional fn try_scribbled(r: &Run) {
   let file = "scribbled/one.puck"
   write(&r, file, read_one)
-  let words = stack(["--platform", "web", "--cache-report", "--cache-at", path(&r, "scribbled/kept"), "--scribble"])
+  // For one ISA, so that it runs as often on each processor.
+  let kept = path(&r, "scribbled/kept")
+  let words = stack(["--platform", "web", "--isa", "baseline", "--cache-report", "--cache-at", kept, "--scribble"])
   let v = stack(Verdicts.Verdict)
   let folder = path(&r, "scribbled")
-  let is_right = Verdicts.check(&r.program, r.puckc, words[0..5], folder, &v)
+  let is_right = Verdicts.check(&r.program, r.puckc, words[0..7], folder, &v)
   let begun = runs_in(v.said) else Runs()
   hold(&r, "a block runs as WebAssembly without `--scribble`", is_right and begun.anew == 3, v.said)
   // A comment has the module looked into again.
@@ -2537,13 +3064,13 @@ positional fn try_in_part(r: &Run) {
   let words = stack(["check", path(&r, "part/parts.puck"), "--one-way", "--cache-at", kept])
   let cold = result_of(&r, words)
   let said = cold.text
-  let is_apart = Texts.find(text = said, part = "1 block was not run both ways") != none
-      and Texts.find(text = said, part = " never example for its steps") != none
+  let is_apart = Texts.contains(text = said, part = "1 block was not run both ways")
+      and Texts.contains(text = said, part = " never example for its steps")
   hold(&r, "a block that the interpreter finished no input of did not run both ways", cold.code == 0 and is_apart, said)
-  let is_part = Texts.find(text = said, part = "1 block ran both ways for some of its inputs only") != none
+  let is_part = Texts.contains(text = said, part = "1 block ran both ways for some of its inputs only")
       and part_of(said, " near property: ") > 0
   hold(&r, "  and one that it gave up behind some ran both ways in part", is_part, said)
-  hold(&r, "  and one that it finished is in neither list", Texts.find(text = said, part = " cheap ") == none, said)
+  hold(&r, "  and one that it finished is in neither list", not Texts.contains(text = said, part = " cheap "), said)
   // The source itself is known by now, so its text has to be another one for its blocks to be asked for.
   write(&r, "part/parts.puck", r.program.room.joined([parts, "// A comment.\n"]))
   let counted = said_of(&r, stack(["check", path(&r, "part/parts.puck"), "--cache-at", kept, "--cache-report"]))
@@ -2607,11 +3134,7 @@ positional fn compared(r: &Run, kept: [u8], paths: [[u8]], option: [u8]) -> Proo
   let words = stack(Lists.List([u8]))
   r.program.room.push(&words, option)
   r.program.room.push_all(&words, words_of(&r, kept, paths))
-  let all = words.used()
-  let last = sat(length(all) - 1)
-  let v = stack(Verdicts.Verdict)
-  let _ = Verdicts.check(&r.program, r.puckc, all[0..last], all[last] else "", &v)
-  return Proofs(code = v.code, word = v.word, anew = anew_in(v.said), said = v.said)
+  return proofs_with(&r, words.used())
 }
 
 // How many prices were weighed anew by all that [got] says, or `none` if it does not say so.
@@ -2632,9 +3155,9 @@ positional fn try_compared(r: &Run) {
   let is_whole = verified.code == 0 and again >= anew and (weighed_in(verified) else 0) == again
   hold(&r, "  and `--cache-verify` decides and weighs them anew and agrees", is_whole, verified.said)
   let fault = compared(&r, "compared/kept", program, "--cache-fault")
-  let proof = Texts.find(text = fault.said, part = "the changed word of a cached proof was found") != none
+  let proof = Texts.contains(text = fault.said, part = "the changed word of a cached proof was found")
   hold(&r, "  and `--cache-fault` has a changed proof found", fault.code != 0 and proof, fault.said)
-  let price = Texts.find(text = fault.said, part = "the changed word of a cached price was found") != none
+  let price = Texts.contains(text = fault.said, part = "the changed word of a cached price was found")
   hold(&r, "  and a changed price", fault.code != 0 and price, fault.said)
   holds_proofs(&r, "  and what was kept is as before behind that", proofs(&r, "compared/kept", program), 0)
 }
@@ -2662,16 +3185,16 @@ positional fn try_files(r: &Run) {
 // Who may open the file at [path], as a program of the system says it, or nothing if that says nothing.
 positional fn rights_of(r: &Run, path: [u8]) -> [u8] {
   let m = &r.program
-  let folders = m.environment.variable("PATH", &m.room, &r.why) else ""
+  let folders = m.environment.variable_or_empty("PATH", &m.room)
   let name: [u8] = if Environment.is_windows() then "icacls" else "stat"
   let program = FileSystem.find_program(name, folders, &m.room, &r.why) else { return "" }
   let whole = m.environment.whole_path(path, &m.room, &r.why) else { return "" }
   let words = if Environment.is_windows() then stack([whole, "/q"]) else stack([whole, "--format=%a"])
-  let said = stack(Lists.List(u8))
   let order = Children.Order(path = program, output = .pipe, errors = .pipe)
-  let end = Children.run(order, words, Children.Within(), &m.room, &said, &r.why) else { return "" }
+  let got = Children.output(order, words, Children.Within(), &m.room, &r.why)
+  let end = got.end else { return "" }
   if end.code != 0 { return "" }
-  return said.used()
+  return got.text
 }
 
 positional fn try_rights(r: &Run) {
@@ -2705,9 +3228,9 @@ positional fn stays_closed(r: &Run, what: [u8], words: [[u8]], file: [u8], close
 // Divisions take many times as long as what `cool` does. Both are called by their addresses, so that neither goes into
 // the entry.
 const hot: [u8] = """
-raw module Hot takes Hot
+module Hot
 const rows: [u64; 8] = [3, 1, 4, 1, 5, 9, 2, 6]
-foreign puck { fn work(from: u64) -> u64 }
+unsafe { foreign puck { fn work(from: u64) -> u64 } }
 fn cool(from: u64) -> u64 {
   var x = from
   for k in 0..100000000u64 { x = wrap(x + rows[k & 7]) }
@@ -2721,8 +3244,8 @@ fn hot(from: u64) -> u64 {
   return x
 }
 entry(start: ptr) -> u32 {
-  var x = u64(start)
-  for _ in 0..4 { x = work(at = address(hot), from = work(at = address(cool), from = x)) }
+  var x = unsafe { u64(start) }
+  for _ in 0..4 { unsafe { x = work(at = address(hot), from = work(at = address(cool), from = x)) } }
   return if x == 1 then 1 else 0
 }
 
@@ -2869,21 +3392,21 @@ positional fn try_mutate(r: &Run) {
   write(&r, "bad/high.puck", high)
   write(&r, "bad/aside.puck", sound_one)
   let bad = said_of(&r, stack(["mutate", path(&r, "bad")]))
-  let is_told = bad.code == 1 and Texts.find(text = bad.text, part = "error N001: Unknown name `b`") != none
+  let is_told = bad.code == 1 and Texts.contains(text = bad.text, part = "error N001: Unknown name `b`")
   hold(&r, "a program with a mistake is not mutated, though a module beside it has none", is_told, bad.text)
-  let is_untold = Texts.find(text = bad.text, part = "no tests") == none
+  let is_untold = not Texts.contains(text = bad.text, part = "no tests")
   hold(&r, "  and its files are not told to have no tests", is_untold, bad.text)
   let only = said_of(&r, stack(["mutate", path(&r, "bad"), "--only", "more"]))
   let is_only = only.code == 1
-      and Texts.find(text = only.text, part = "error N001: Unknown name `b`") != none
-      and Texts.find(text = only.text, part = "no mutations for") == none
+      and Texts.contains(text = only.text, part = "error N001: Unknown name `b`")
+      and not Texts.contains(text = only.text, part = "no mutations for")
   hold(&r, "  nor a function of them to have no mutations", is_only, only.text)
   write(&r, "quiet/aside.puck", sound_one)
   write(&r, "quiet/untried.puck", untried)
   let quiet = said_of(&r, stack(["mutate", path(&r, "quiet"), "--only", "same"]))
   let is_named = quiet.code == 1
-      and Texts.find(text = quiet.text, part = "Skipped files with no tests: ") != none
-      and Texts.find(text = quiet.text, part = "the files with tests have no mutations for") != none
+      and Texts.contains(text = quiet.text, part = "Skipped files with no tests: ")
+      and Texts.contains(text = quiet.text, part = "the files with tests have no mutations for")
   hold(&r, "where a name is not found, the files without tests are told", is_named, quiet.text)
   write(&r, "long/long.puck", endless)
   let long_words = stack(["mutate", path(&r, "long")])
@@ -2893,9 +3416,9 @@ positional fn try_mutate(r: &Run) {
   // Another file of the program has a function of this name, and many have no tests. The end of the command hangs on what
   // the example of the function misses, which is not asked here.
   let whole = said_of(&r, stack(["mutate", one_file, "--program", "puckc", "--only", "comes_again"]))
-  let is_one = Texts.find(text = whole.text, part = " in 1 function of Relations: ") != none
-      and Texts.find(text = whole.text, part = " of Collisions: ") == none
-      and Texts.find(text = whole.text, part = "Skipped") == none
+  let is_one = Texts.contains(text = whole.text, part = " in 1 function of Relations: ")
+      and not Texts.contains(text = whole.text, part = " of Collisions: ")
+      and not Texts.contains(text = whole.text, part = "Skipped")
   hold(&r, "  and is with the files of its program, which are not", is_one, whole.text)
   let unknown = stack(["mutate", one_file, "--program", "nowhere"])
   says(&r, "  and a program that is none is refused", unknown, false, "no program of the checkout is called `nowhere`")
@@ -2909,13 +3432,13 @@ positional fn try_profile(r: &Run) {
   // The first row of each kind has what was met most.
   let rows = stack(Texts.Cursor(rest = text))
   let function = rows.read_part('\n')
-  hold(&r, "its hot function comes first", Texts.find(text = function, part = "\"Hot.hot\"") != none, text)
+  hold(&r, "its hot function comes first", Texts.contains(text = function, part = "\"Hot.hot\""), text)
   var line: [u8] = ""
   while rows.rest != "" and line == "" bound greatest(u32) {
     let one = rows.read_part('\n')
-    if Texts.find(text = one, part = "\"line\"") != none { line = one }
+    if Texts.contains(text = one, part = "\"line\"") { line = one }
   }
-  hold(&r, "its hot line comes first", Texts.find(text = line, part = "hot.puck:12 ") != none, text)
+  hold(&r, "its hot line comes first", Texts.contains(text = line, part = "hot.puck:12 "), text)
 }
 
 // ---- A process that somebody ends
@@ -2950,15 +3473,14 @@ positional fn ends_slow(r: &Run, above: u32) -> bool {
     "' | Where-Object CommandLine -like '*b_slow.puck*'; if ($p) { Stop-Process -Id $p.ProcessId -Force; 'ended' }"
   ])
   let kill = m.room.joined(["pkill -KILL -P ", number, " -f b_slow.puck && echo ended"])
-  let said = stack(Lists.List(u8))
   let is_windows = Environment.is_windows()
-  let folders = m.environment.variable("PATH", &m.room, &r.why) else ""
+  let folders = m.environment.variable_or_empty("PATH", &m.room)
   let shell = FileSystem.find_program(if is_windows then "powershell" else "sh", folders, &m.room, &r.why) else ""
   let order = Children.Order(path = shell, output = .pipe)
   let words = if is_windows then stack(["-NoProfile", "-Command", find]) else stack(["-c", kill, ""])
   let given = words[0..(if is_windows then 3 else 2)] else []
-  let _ = Children.run(order, given, Children.Within(), &m.room, &said, &r.why)
-  let is_ended = Texts.starts_with(text = said.used(), front = "ended")
+  let said = Children.output(order, given, Children.Within(), &m.room, &r.why).text
+  let is_ended = Texts.starts_with(text = said, front = "ended")
   m.arena.reset(mark)
   return is_ended
 }
@@ -3000,6 +3522,60 @@ positional fn try_ended(r: &Run) {
   let front: [u8] = "`puckc` stopped while it checked this, with the code "
   let is_told = Texts.starts_with(text = Verdicts.told_of(text, first), front = front)
   hold(&r, "it says that `puckc` stopped there", is_told, text)
-  let is_rest = Texts.find(text = text, part = "1 of 3 programs say or do otherwise.") != none
+  let is_rest = Texts.contains(text = text, part = "1 of 3 programs say or do otherwise.")
   hold(&r, "it checks the others all the same", is_rest, text)
 }
+
+// A command that gives the module another name gives the copy of its file another one too, so nothing is left to read at
+// the place of the copy.
+const leaves: [u8] = """
+// puckc rename Leaves Found
+module Leaves
+fn one() -> u32 { return 1 }
+example { one() == 1 }
+
+"""
+
+// A command that changes the program, where a folder lies at the place of what it should make.
+const changes: [u8] = """
+// puckc rename Changes.one single
+module Changes
+fn one() -> u32 { return 1 }
+example { one() == 1 }
+
+"""
+
+// A folder lies at the place of the program that ran before.
+const follows_one: [u8] = """
+module Behind
+fn one() -> u32 { return 1 }
+example { one() == 1 }
+
+"""
+
+// Holds that a check of the file [name] fails since it cannot read [unread], and blames no command for it.
+positional fn names_unread(r: &Run, what: [u8], name: [u8], unread: [u8]) {
+  let one = said_of(&r, stack(["check", "--each", path(&r, name)]))
+  let at = Texts.find(text = one.text, part = "cannot read `") else length(one.text)
+  let line = one.text[at..]
+  let is_named = Texts.contains(text = line[0..Texts.end_of_part(line, '\n')], part = unread)
+  hold(
+    &r,
+    what,
+    one.code == 1 and is_named and not Texts.contains(text = one.text, part = "the commands change the program"),
+    one.text,
+  )
+}
+
+positional fn try_unread(r: &Run) {
+  write(&r, "unread/leaves.puck", leaves)
+  names_unread(&r, "a copy that is gone is named", "unread/leaves.puck", "/edited/leaves.puck`")
+  write(&r, "unread/changes.puck", changes)
+  write(&r, "unread/changes.after.puck/note.txt", "")
+  names_unread(&r, "an `after` that cannot be read is named", "unread/changes.puck", "changes.after.puck`")
+  write(&r, "unread/behind.puck", follows_one)
+  write(&r, "unread/behind.before.puck/note.txt", "")
+  names_unread(&r, "a `before` that cannot be read is named", "unread/behind.puck", "behind.before.puck`")
+}
+
+program CheckTrials { entry CheckTrials }

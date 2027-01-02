@@ -4,21 +4,19 @@
 ///
 /// A core copies the declarations once, and then each body costs what it writes. What a core worked with is given back
 /// behind the join, which copies all that stays.
-raw module Spreading
+module Spreading
 import Traces
 import Arenas
 import Bodywork
 import Core
 import Crews
 import Draft
-import Edges
 import Lists
 import Made
 import Maps
 import Modules
 import Pages
 import Purposes
-import Said
 import Subjects
 import Supplies
 import BigIntegers
@@ -38,7 +36,7 @@ export positional fn hands(room: &Supplies.Supply, count: u32) -> &[Hand] {
   let many = min(count, most_hands)
   let words: &[u64] = room.zeros(u64(many) * (size(Hand) / 8 + 1))
   let fits = u64(length(words)) * 8 >= u64(many) * size(Hand)
-  return view_from_pointer(&[Hand], address(words), if fits then many else 0)
+  return unsafe { view_from_pointer(&[Hand], address(words), if fits then many else 0) }
 }
 
 /// What one core works with. What its bodies made lies in [kept], so it stays as long as the module.
@@ -64,11 +62,11 @@ struct Shared {
 const most: u32 = 1 << 20
 const most_hands: u32 = Crews.most_hands
 
-fn read_some(given: ptr) -> u32 {
+unsafe fn read_some(given: ptr) -> u32 {
   let hand = &view_from_pointer(&[Hand], given, 1)[0]
   let s = &view_from_pointer(&[Shared], hand.shared, 1)[0]
   let main = &view_from_pointer(&[Writing.Writer], s.main, 1)[0]
-  let by = &view_from_pointer(&[Pages.System], s.by, 1)[0]
+  let by = &Pages.system_at(u64(s.by))[0]
   let todo = view_from_pointer([Apart], s.todo, min(s.count, most))
   let made = view_from_pointer(&[Made.Made], s.made, min(s.count, most))
   if not hand.kept.open(by = &by, first = first_bytes) or not hand.work.open(by = &by, first = first_bytes) {
@@ -157,8 +155,8 @@ export positional fn renew(c: &Writing.Writer) {
 }
 
 positional fn shows(arena: &Arenas.Arena, c: &Writing.Writer) -> bool {
-  let words = view_from_pointer([u64], address(c), size(Writing.Writer) / 8)
-  return any(for one in words { arena.holds(at = ptr(one), bytes = 1) })
+  let words = unsafe { view_from_pointer([u64], address(c), size(Writing.Writer) / 8) }
+  return any(for one in words { unsafe { arena.holds(at = ptr(one), bytes = 1) } })
 }
 
 // Each member that [renew] has to begin anew, by itself: it shows the memory, and nothing does behind [renew].
@@ -218,8 +216,6 @@ export positional fn copy(c: &Writing.Writer, main: &Writing.Writer, hand: &Hand
   let _ = c.s.kept.put_all(&m.terms, main.s.m.terms.used())
   m.ends = Lists.List(memory = [])
   let _ = c.s.kept.put_all(&m.ends, main.s.m.ends.used())
-  m.kept = Lists.List(memory = [])
-  let _ = c.s.kept.put_all(&m.kept, main.s.m.kept.used())
   m.constants = Lists.List(memory = [])
   let _ = c.s.kept.put_all(&m.constants, main.s.m.constants.used())
   m.numbers = Lists.List(memory = [])
@@ -248,72 +244,32 @@ positional fn taken(c: &Writing.Writer, main: &Writing.Writer, base: Made.Base, 
     let none_yet = stack(Core.Body)
     code = none_yet
   }
-  let functions = stack(Lists.List(Modules.Function))
-  let _ = c.s.kept.put_all(&functions, c.s.m.functions.used()[base.functions..] else [])
-  let params = stack(Lists.List(Modules.Param))
-  let _ = c.s.kept.put_all(&params, c.s.m.params.used()[base.params..] else [])
-  let claims = stack(Lists.List(Modules.Claim))
-  let _ = c.s.kept.put_all(&claims, c.s.m.claims.used()[base.claims..] else [])
-  let terms = stack(Lists.List(Modules.Term))
-  let _ = c.s.kept.put_all(&terms, c.s.m.terms.used()[base.terms..] else [])
-  let ends = stack(Lists.List(Modules.End))
-  let _ = c.s.kept.put_all(&ends, c.s.m.ends.used()[base.ends..] else [])
-  let keeps = stack(Lists.List(Modules.Kept))
-  let _ = c.s.kept.put_all(&keeps, c.s.m.kept.used()[base.keeps..] else [])
-  let constants = stack(Lists.List(Modules.Constant))
-  let _ = c.s.kept.put_all(&constants, c.s.m.constants.used()[base.constants..] else [])
-  let numbers = stack(Lists.List(Edges.End))
-  let _ = c.s.kept.put_all(&numbers, c.s.m.numbers.used()[base.numbers..] else [])
-  let steps = stack(Lists.List(Core.Step))
-  let _ = c.s.kept.put_all(&steps, code.steps)
-  let values = stack(Lists.List(Core.Value))
-  let _ = c.s.kept.put_all(&values, code.values)
-  let regions = stack(Lists.List(Core.Region))
-  let _ = c.s.kept.put_all(&regions, code.regions)
-  let operands = stack(Lists.List(u32))
-  let _ = c.s.kept.put_all(&operands, code.operands)
-  let constant_numbers = stack(Lists.List(Edges.End))
-  let _ = c.s.kept.put_all(&constant_numbers, code.numbers)
-  let ways = stack(Lists.List(Core.Way))
-  let _ = c.s.kept.put_all(&ways, code.ways)
-  let handed = stack(Lists.List(Core.Handed))
-  let _ = c.s.kept.put_all(&handed, code.handed)
-  let sets = stack(Lists.List(Writing.Set))
-  let _ = c.s.kept.put_all(&sets, c.sets.used())
-  let wants = stack(Lists.List(Subjects.Derived))
-  let _ = c.s.kept.put_all(&wants, c.s.wants.used())
-  let mistakes = stack(Lists.List(Said.Mistake))
-  let _ = c.s.kept.put_all(&mistakes, c.s.book.mistakes.used())
-  let edits = stack(Lists.List(Said.Edit))
-  let _ = c.s.kept.put_all(&edits, c.s.book.edits.used())
-  let words = stack(Lists.List(u8))
-  let _ = c.s.kept.put_all(&words, c.s.book.words.used())
+  let kept = &c.s.kept
   return Made.Made(
     is_done = true,
     at = at,
     own = own,
     code = Core.Body(
-      steps = steps.used(),
-      values = values.used(),
-      regions = regions.used(),
-      operands = operands.used(),
-      numbers = constant_numbers.used(),
-      ways = ways.used(),
-      handed = handed.used(),
+      steps = kept.copy(code.steps),
+      values = kept.copy(code.values),
+      regions = kept.copy(code.regions),
+      operands = kept.copy(code.operands),
+      numbers = kept.copy(code.numbers),
+      ways = kept.copy(code.ways),
+      handed = kept.copy(code.handed),
     ),
-    functions = functions.used(),
-    params = params.used(),
-    claims = claims.used(),
-    terms = terms.used(),
-    ends = ends.used(),
-    keeps = keeps.used(),
-    constants = constants.used(),
-    numbers = numbers.used(),
-    sets = sets.used(),
-    wants = wants.used(),
-    mistakes = mistakes.used(),
-    edits = edits.used(),
-    words = words.used(),
+    functions = kept.copy(c.s.m.functions.used()[base.functions..] else []),
+    params = kept.copy(c.s.m.params.used()[base.params..] else []),
+    claims = kept.copy(c.s.m.claims.used()[base.claims..] else []),
+    terms = kept.copy(c.s.m.terms.used()[base.terms..] else []),
+    ends = kept.copy(c.s.m.ends.used()[base.ends..] else []),
+    constants = kept.copy(c.s.m.constants.used()[base.constants..] else []),
+    numbers = kept.copy(c.s.m.numbers.used()[base.numbers..] else []),
+    sets = kept.copy(c.sets.used()),
+    wants = kept.copy(c.s.wants.used()),
+    mistakes = kept.copy(c.s.book.mistakes.used()),
+    edits = kept.copy(c.s.book.edits.used()),
+    words = kept.copy(c.s.book.words.used()),
     stops = c.s.m.stops,
     stops_at = c.s.m.stops_at,
   )
@@ -326,7 +282,6 @@ positional fn back(c: &Writing.Writer, base: Made.Base) {
   c.s.m.claims.truncate(base.claims)
   c.s.m.terms.truncate(base.terms)
   c.s.m.ends.truncate(base.ends)
-  c.s.m.kept.truncate(base.keeps)
   c.s.m.constants.truncate(base.constants)
   c.s.m.numbers.truncate(base.numbers)
   c.s.m.core.steps.count = 0
@@ -361,20 +316,20 @@ export positional fn all(
   // The threads are waited for here, but what each works with names it, so it lies where those do.
   let words: &[u64] = c.s.kept.zeros(size(Shared) / 8 + 1)
   if length(words) == 0 { return false }
-  let s = &view_from_pointer(&[Shared], address(words), 1)[0]
-  s.main = address(c)
+  let s = unsafe { &view_from_pointer(&[Shared], address(words), 1)[0] }
+  unsafe { s.main = address(c) }
   s.crew = crew
-  s.by = address(by)
-  s.todo = address(todo)
-  s.made = address(room)
+  unsafe { s.by = address(by) }
+  unsafe { s.todo = address(todo) }
+  unsafe { s.made = address(room) }
   s.count = count
   let cores = stack(Lists.List(u64))
   for k in 0..length(hands) {
     let hand = &hands[k]
-    hand.shared = address(s)
-    c.work.push(&cores, u64(address(hand)))
+    unsafe { hand.shared = address(s) }
+    unsafe { c.work.push(&cores, u64(address(hand))) }
   }
-  Crews.try_run(crew, address(read_some), cores.used())
+  unsafe { Crews.try_run(crew, address(read_some), cores.used()) }
   let j = stack(Made.Joined)
   Made.begin(&j, &c)
   var is_whole = true

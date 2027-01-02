@@ -25,11 +25,13 @@ import Derivation
 import Drafts
 import Fingerprints
 import Grammar
+import Growable
 import Integers
 import Interfaces
 import LayoutWriter
 import Layouts
 import Lists
+import Maps
 import Measures
 import Modimage
 import Memory
@@ -70,7 +72,7 @@ export struct Laid { name: [u8] text: [u8] bytes: u32 }
 
 /// A part of the state that the passes of a module show: the member [member] of the module's own state, or of the
 /// module that the input [input] names. It lies at [offset] in what they read.
-export struct Shown { input: u32 member: u32 offset: u32 bytes: u32 }
+export struct Shown { input: u32 member: u32 offset: u32 bytes: u32 fixed: bool }
 /// A pass: its shaders and how often they run. Where the stages are made as machine code too, [stages] has their
 /// images.
 export struct Pass {
@@ -128,9 +130,10 @@ export struct Image {
 /// What was made of a module.
 export struct Sheet {
   name: [u8]
+  image_key: [u8] = ""  /// Which instance supplies that interface when the binding is explicit.
   implements: [u8]     /// The interface that it implements, if it does.
   binding: [u8]        /// The digest by which others import it.
-  raw: bool            /// Whether it works with raw memory.
+  needs_node: bool     /// An entry has effect node.
   uses: [[u8]]         /// The modules that it imports.
   state: [u8]          /// The descriptor of its state.
   image: [u8]
@@ -142,7 +145,8 @@ export struct Sheet {
   imports: [Modimage.Import]
   passes: [Pass]
   shown: [Shown]       /// What the passes read,
-  shown_bytes: u32     /// which is so many bytes.
+  shown_bytes: u32     /// which is so many bytes per half,
+  offsets: [u32]       /// and the fixed fields by offset when each needs its own address.
   entries: u32         /// The number of roots before the passes. A module with state alone can have none.
   forms: &[Image]      /// The frames and calls of each form, in the order of [forms].
   kept: u32                       /// For whoever keeps its steps, one more than their number there.
@@ -164,6 +168,9 @@ export struct Order {
   /// Whether the passes have their stages as machine code too ([Pass.stages]). The code table then names a second frame
   /// program, for a card that draws on the processors.
   stages: bool = false
+  /// Whether the machine code is that of a page read back, which has both stacks of a page on one
+  /// ([Processors.both_stacks_most]).
+  has_both_stacks: bool = false
   before: [u8]
   before_table: [u8]   /// The digest of the code table of that plan for this processor, or nothing,
   before_before: [u8]  /// and of the one that this names as the table before it.
@@ -309,33 +316,27 @@ positional fn matches(w: &Work) {
 
 // ---- Code
 
-// The number of the module that an import with the interface [binding] goes to. For a declared interface that is the one
-// implementer of which there is an instance. The sheet [by] has the import.
+// Only an explicit image binding crosses a seam. The presence of a provider as an ordinary instance
+// never authorizes the loader to install its address in another module.
 positional fn target(w: &Work, binding: [u8], by: u32) -> u32 {
-  var found = Blueprints.none
-  let modules = w.sheets[0..w.modules] else { return found }
+  let modules = w.sheets[0..w.modules] else { return Blueprints.none }
   for i in 0..length(modules) {
     let one = modules[i]
     if one.binding != binding { continue }
     if one.implements == "" { return i }
-    let has_one = first_position(for k in w.chosen where (w.sheets[k].name else "") == one.name) else Blueprints.none
-    if has_one == Blueprints.none { continue }
-    if found != Blueprints.none {
-      let first = w.sheets[found].name else ""
-      let place = w.world.tree.span(w.instances()[has_one].at else w.world.at)
-      let say = "Two modules implement `{a}` here\nnote: `{b}` sees `{c}` and `{d}`.\nhelp: Choose one for `{a}`."
-      let importer = w.sheets[by].name else ""
-      if w.refuse(.W012, w.world.own_name(), say, [one.implements, importer, first, one.name]) {
-        w.world.more(place, "\nplace: conflicting `{d}` instance")
-        w.world.more(place, "\nplaceholder: ")
-      }
-      return found
+    if one.image_key != "" {
+      let at = w.instance_of(one.image_key)
+      return w.chosen[at] else Blueprints.none
     }
-    // The sheet of that instance: one with numbers of its own has its own code and input rate.
-    found = w.chosen[has_one] else i
+    let has_one = first_position(for k in w.chosen where (w.sheets[k].name else "") == one.name) else { continue }
+    let instance = w.instances()[has_one] else { continue }
+    let importer = w.sheets[by].name else ""
+    let say = "{a} -> {b} has no binding\nhelp: Write `port = image {c}()` and `bind {b} = port`."
+    let _ = w.refuse(.W012, w.world.tree.span(instance.at), say, [importer, one.implements, one.name])
+    return Blueprints.none
   }
-  if found == Blueprints.none { w.unbound(binding, w.sheets[by].name else "") }
-  return found
+  w.unbound(binding, w.sheets[by].name else "")
+  return Blueprints.none
 }
 
 // Tells that the declared interface [binding], which the module [by] imports, has no instance.
@@ -358,9 +359,9 @@ positional fn unbound(w: &Work, binding: [u8], by: [u8]) {
     w.halt(.order, w.supply.joined(["`", by, "` needs interface `", name, "`"]))
     return
   }
-  let say = "No instance implements `{a}`\nnote: `{b}` imports `{a}`. Choices include {c}.\nhelp: Add one instance."
+  let say = "No instance implements `{a}`\nnote: `{b}` imports `{a}`. Choices include {c}.\nhelp: Bind the interface to a module or a named image."
   if w.refuse(.W012, w.world.own_name(), say, [name, by, w.world.list_text(could.used()), first]) {
-    let one = if could.count == 1 then "\nfix: \n  {d}()" else "\nsuggestion: \n  {d}()"
+    let one = if could.count == 1 then "\nfix: \n  bind {a} = {d}" else "\nsuggestion: \n  bind {a} = {d}"
     w.world.more(w.world.inside(), one)
   }
 }
@@ -444,6 +445,13 @@ positional fn enter(w: &Work, number: u32) -> u32 {
   return w.code[number] else Blueprints.none
 }
 
+// The most that the form [which] of a world may take. The stacks of a page stay apart where they are the page's own.
+positional fn stack_most(w: &Work, which: u32) -> u64 {
+  let form = forms[which] else { return Processors.stack_most }
+  return if w.order.has_both_stacks and form.processor != .web then Processors.both_stacks_most
+      else Processors.stack_most
+}
+
 // Bind each external to the selected instance before measuring. A web call can then add only like stacks.
 positional fn deepest(w: &Work, which: u32, trace: &Lists.List(u8)) -> u64? {
   let first: &[u32] = w.supply.zeros(length(w.sheets))
@@ -522,7 +530,7 @@ positional fn deepest(w: &Work, which: u32, trace: &Lists.List(u8)) -> u64? {
       at = root
     }
   }
-  if most > Processors.stack_most and w.plan.kind == .world {
+  if most > w.stack_most(which) and w.plan.kind == .world {
     let chain = d.chain(names.used(), at) else { return none }
     w.supply.push_all(&trace, chain)
   }
@@ -981,19 +989,15 @@ positional fn exports(w: &Work) {
   for one in w.world.world.exports.used() {
     if one.of.is != .state { continue }
     let instance = w.instance_of(one.of.instance)
-    let type = w.world.member_type(one.of.module, one.of.number)
+    let type = one.of.member_type()
     let own = w.laid_type(w.world.types(type.module), type.type)
     let sheet = w.chosen[instance] else Blueprints.none
     let at = w.member_at(w.sheets[sheet].state else "", one.of.number)
-    w.supply.push(
-      &all,
-      Blueprints.Export(
-        key = one.name,
-        layout = own.name,
-        offset = sat((w.plan.blocks[wrap(instance + 1)].offset else 0) + at),
-        bytes = own.bytes,
-      ),
-    )
+    let offset: u32 = w.plan.blocks[instance + 1].offset + at + one.of.within else {
+      w.halt(.order, "the exported field lies outside the state arena")
+      return
+    }
+    w.supply.push(&all, Blueprints.Export(key = one.name, layout = own.name, offset = offset, bytes = own.bytes))
   }
   w.plan.exports = all.used()
 }
@@ -1071,7 +1075,7 @@ const opaque: u32 = 0x3f800000
 /// draws on the processors and takes machine code.
 export const graphics_vulkan: u32 = 1
 export const graphics_web: u32 = 2
-export const graphics_processor: u32 = Blueprints.processor
+const graphics_processor: u32 = Blueprints.processor
 
 // Where the member [member] of the state that [layout] describes lies in it.
 positional fn member_at(w: &Work, layout: [u8], member: u32) -> u32 {
@@ -1104,41 +1108,35 @@ positional fn stage(w: &Work, low: [u8], upper: [u8]) -> CodeTables.Code {
   return CodeTables.Code(images = images, slots = [])
 }
 
+/// In a copy or a pass, the destination is in the part kept across frames.
+export const once_bit: u32 = 1 << 31
+
+// The last field ends the block. The card reads whole words.
+positional fn fixed_bytes(plan: &Blueprints.Plan) -> u64 in 0..=2 * greatest(u32) + 3 {
+  let n = length(plan.shown)
+  if n == 0 { return 0 }
+  let last = plan.shown[n - 1]
+  if last.to & once_bit == 0 { return 0 }
+  return Integers.align_down(x = u64(last.to ^ once_bit) + max(4, last.bytes) + 3, to = 4)
+}
+
 // Makes the frame program of all passes, in the order of the instances, and says what is copied for them. Where the order
 // has the stages as machine code too, it makes a second program of the same passes with these, and the code table names
 // both.
 positional fn show(w: &Work) {
   let plan = &w.plan
-  let copies = stack(Lists.List(Blueprints.Copy))
+  let placed = stack(Fields)
   let passes = stack(Lists.List(Blueprints.Pass))
   let outputs = stack(Lists.List(Blueprints.Outputs))
   let stages = stack(Lists.List(CodeTables.Code))
   let staged = stack(Lists.List(Blueprints.Pass))
   let frame = stack(Blueprints.Frame)
-  var end: u64 = 0
   let instances = w.instances()
   for i in 0..length(instances) {
     let sheet = w.sheet_at(i)
     let block = plan.blocks[i + 1] else { continue }
     if length(sheet.passes) == 0 { continue }
-    // All passes of an instance read one copy of what they show.
-    let from = Integers.align_up(x = end, to = 16) else 0
-    for one in sheet.shown {
-      // A pass shows its own state, or that of another instance which is an input of its module.
-      var state = sheet.state
-      var from_block = block.offset
-      if one.input != Blueprints.none {
-        let owner = w.instance_of(instances[i].given[one.input] else "")
-        state = w.sheet_at(owner).state
-        from_block = block.inputs[one.input] else 0
-      }
-      let at = w.member_at(state, one.member)
-      w.supply.push(
-        &copies,
-        Blueprints.Copy(from = sat(from_block + at), to = clamp(sat(from + one.offset)), bytes = one.bytes),
-      )
-    }
-    if sheet.shown_bytes != 0 { end = sat(from + sheet.shown_bytes) }
+    let start = w.fields(&placed, sheet, instances[i], block)
     for pass in sheet.passes {
       // All later ones draw over the first colour.
       if length(frame.clear) == 0 { frame.clear = pass.clear }
@@ -1147,7 +1145,7 @@ positional fn show(w: &Work) {
         fragment = pass.fragment,
         vertices = pass.vertices,
         instances = pass.instances,
-        shown = if sheet.shown_bytes != 0 then clamp(from) else Blueprints.none,
+        shown = start,
         mode = pass.mode,
         blend = pass.blend,
       )
@@ -1165,8 +1163,9 @@ positional fn show(w: &Work) {
       w.supply.push(&staged, one)
     }
   }
-  plan.present = clamp(end)
-  plan.shown = copies.used()
+  plan.present = clamp(placed.end)
+  w.supply.push_all(&placed.copies, placed.once.used())
+  plan.shown = placed.copies.used()
   plan.frame_operations = pass_operations * passes.count
   if passes.count == 0 { return }
   // Black, if no pass says a colour.
@@ -1205,6 +1204,71 @@ positional fn show(w: &Work) {
   let q = stack(w.pen())
   if not Blueprints.pass_frame(&q, 0, &frame) { w.supply.mark_short() }
   plan.picture = w.digest(w.written(&q))
+}
+
+// One entry per arena address, even when different readers ask for different subsets of an owner's fields.
+struct Fields {
+  copies: Lists.List(Blueprints.Copy)
+  once: Lists.List(Blueprints.Copy)
+  known: Maps.Map(u32, u32)
+  end: u64
+  kept: u64
+}
+
+positional fn fields(w: &Work, rows: &Fields, sheet: Sheet, instance: Worlds.Instance, block: Blueprints.Block) -> u32 {
+  if length(sheet.shown) == 0 { return Blueprints.none }
+  let moving = sheet.shown_bytes != 0
+  let start = Integers.align_up_sat(x = if moving then rows.end else rows.kept, to = 16)
+  let table = u64(length(sheet.offsets)) * 4
+  if moving { rows.end = sat(start + sheet.shown_bytes) } else if table != 0 { rows.kept = sat(start + table) }
+  if max(rows.end, rows.kept) > once_bit - 4 {
+    w.halt(.order, "present fields exceed their offset range")
+    return Blueprints.none
+  }
+  let list = if moving then &rows.copies else &rows.once
+  let first = list.count
+  var pointer = first
+  for offset in sheet.offsets { w.supply.push(&list, Blueprints.Copy(from = offset, to = 0, bytes = 0)) }
+  var result: u32 = clamp(start)
+  for one in sheet.shown {
+    var state = sheet.state
+    var source = block.offset
+    if one.input != Blueprints.none {
+      let owner = w.instance_of(instance.given[one.input] else "")
+      state = w.sheet_at(owner).state
+      source = block.inputs[one.input] else 0
+    }
+    let from = sat(source + w.member_at(state, one.member))
+    if not one.fixed {
+      w.supply.push(&rows.copies, Blueprints.Copy(from = from, to = clamp(sat(start + one.offset)), bytes = one.bytes))
+      continue
+    }
+    let next = if table == 0 then sat(start + one.offset) else Integers.align_up_sat(x = rows.kept, to = 4)
+    let kept = w.keep_field(&rows, from, next, one.bytes) else { return Blueprints.none }
+    if table != 0 {
+      let slot = &list.used()[pointer] else { w.supply.mark_short() return Blueprints.none }
+      let word: u32 = clamp(sat(start + 4 * u64(pointer - first)))
+      slot.from = kept
+      slot.to = if moving then word else word | once_bit
+      pointer += 1
+    } else if one.offset == 0 {
+      result = kept
+    }
+  }
+  return if moving then result else result | once_bit
+}
+
+positional fn keep_field(w: &Work, rows: &Fields, from: u32, next: u64, bytes: u32) -> u32? {
+  if let had = rows.known.get(key = from) { return had }
+  rows.kept = sat(next + bytes)
+  if rows.kept > once_bit - 4 { w.halt(.order, "fixed fields exceed their offset range") return none }
+  let place: u32 = clamp(next)
+  if not Growable.put(into = &rows.known, key = from, value = place, from = &w.supply.from) {
+    w.supply.mark_short()
+    return none
+  }
+  w.supply.push(&rows.once, Blueprints.Copy(from = from, to = once_bit | place, bytes = bytes))
+  return place
 }
 
 // ---- How a state begins, and what it takes over
@@ -1365,6 +1429,14 @@ positional fn rename(w: &Work, id: u32, could: u32, has_names: bool, say: [[u8]]
   )
 }
 
+/// Writes with [p] the text whose SHA-256 is the mark by which a plan knows that the state of the block [key] was taken
+/// over by a `migrate` that says [said].
+export positional fn write_mark(p: &Pens.Pen, key: [u8], said: [u8]) {
+  let _ = p.raw_bytes("puck.migrated.v1\0")
+  let _ = p.string(key)
+  let _ = p.raw_bytes(said)
+}
+
 // Says how a new state begins, how that of the running plan is carried over, and which `migrate` never runs again.
 positional fn take_over(w: &Work) {
   let all = stack(Lists.List(Blueprints.Migration))
@@ -1382,9 +1454,7 @@ positional fn take_over(w: &Work) {
     let migrated = w.sheet_at(i).migrated
     if migrated == "" { continue }
     let mark = stack(w.pen())
-    let _ = mark.raw_bytes("puck.migrated.v1\0")
-    let _ = mark.string(one.key)
-    let _ = mark.raw_bytes(migrated)
+    write_mark(&mark, one.key, migrated)
     w.supply.push(&all, Blueprints.Migration(from = w.digest(w.written(&mark)), program = no_step))
   }
   w.supply.sort(items = all.used(), less = (a, b) { Views.is_less(a = a.from, b = b.from) })
@@ -1483,7 +1553,8 @@ positional fn need(w: &Work) -> bool {
   if switches { sat(plan.cpu_need += w.beside()) }
   // Two frames of each of two programs, each with both halves of what is shown.
   let halves = PresentBuffers.half_bytes(count = plan.present) + plan.present
-  plan.gpu_need = if plan.present == 0 then 0 else 4 * Integers.align_down(x = halves + 63, to = 64)
+  plan.gpu_need = 4 * Integers.align_down(x = halves + 63, to = 64) + fixed_bytes(&plan)
+  if switches { sat(plan.gpu_need += fixed_bytes(&w.before)) }
   return switches
 }
 
@@ -1516,7 +1587,15 @@ positional fn afford(w: &Work, switches: bool) {
     let need = if is_gpu then plan.gpu_need else plan.cpu_need
     if (not is_gpu and what != "cpu") or need <= (if is_gpu then plan.gpu else plan.cpu) { continue }
     let terms = if is_gpu
-        then c.text(["Each of four frames stores two copies of ", c.number_text(plan.present), " bytes"])
+        then c.text([
+          "Each of four frames stores two copies of ",
+          c.number_text(plan.present),
+          " bytes. Fixed fields take ",
+          c.number_text(fixed_bytes(&plan)),
+          " bytes once",
+          if switches then c.text([" and the running plan keeps ", c.number_text(fixed_bytes(&w.before)), " bytes"])
+              else ""
+        ])
         else c.text([
           "The arena uses ",
           c.number_text(plan.arena),
@@ -1561,7 +1640,7 @@ export fn compose(of: &Worlds.Work, order: &Order, to: &Composed, from: &Memory.
   to = w.to
 }
 
-struct Excess { form: [u8] bytes: u64 chain: [u8] }
+struct Excess { form: [u8] bytes: u64 most: u64 chain: [u8] }
 
 // A node needs its own processor's figure. A world must fit every form, including each stack of a page.
 positional fn stand(w: &Work) {
@@ -1577,7 +1656,7 @@ positional fn stand(w: &Work) {
       w.plan.family,
       excess.form,
       c.number_text(excess.bytes),
-      w.supply.joined([c.number_text(Processors.stack_most), "\nnote: ", excess.chain])
+      w.supply.joined([c.number_text(excess.most), "\nnote: ", excess.chain])
     ],
   )
 }
@@ -1605,8 +1684,9 @@ positional fn examine(w: &Work) -> Excess? {
       measured = true
       w.table.stack = max(w.table.stack, size)
     }
-    if world and size > Processors.stack_most {
-      return Excess(form = form.name, bytes = size, chain = witness.used())
+    let most = w.stack_most(wrap(u32(k)))
+    if world and size > most {
+      return Excess(form = form.name, bytes = size, most = most, chain = witness.used())
     }
     w.supply.push_all(&report, ", ")
     w.supply.push_all(&report, form.name)
@@ -1619,15 +1699,16 @@ positional fn examine(w: &Work) -> Excess? {
 }
 
 // Put one form exactly at the limit and then one byte over. The choice of code to write changes only the table.
-positional fn one_over(processor: Processors.Processor, which: u32, name: [u8]) -> bool {
+positional fn one_over(processor: Processors.Processor, which: u32, name: [u8], has_both: bool, most: u64) -> bool {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 65536]))
   let w = stack(Work)
   w.supply.open(&arena.source)
   w.plan.kind = .world
   w.order.processor = processor
+  w.order.has_both_stacks = has_both
   let pictures: &[Image] = w.supply.zeros(length(forms))
-  let row = stack([Depths.Frame(bytes = 524288)])
+  let row = stack([Depths.Frame(bytes = most)])
   let small = stack([Depths.Frame(bytes = 1)])
   for k in 0..length(pictures) {
     pictures[k] = Image(
@@ -1647,20 +1728,26 @@ positional fn one_over(processor: Processors.Processor, which: u32, name: [u8]) 
   w.supply.push(&w.entered, 0)
   if w.examine() != none or w.is_stopped() { return false }
   let own = forms[which] else { return false }
-  if w.table.stack != (if own.processor == processor then 524288 else 1) { return false }
-  row[0].bytes = 524289
+  if w.table.stack != (if own.processor == processor then most else 1) { return false }
+  row[0].bytes = sat(most + 1)
   let excess = w.examine() else { return false }
-  if excess.form != name or excess.bytes != 524289 or excess.chain != "tick 524289 x 1" { return false }
+  if excess.form != name or excess.bytes != sat(most + 1) or excess.most != most { return false }
+  if excess.chain != w.supply.joined(["tick ", w.supply.decimal(sat(most + 1)), " x 1"]) { return false }
   pictures[which].ready = false else { return false }
   return w.examine() == none and w.to.stop == .order
 }
 
 example {
   for processor in stack([Processors.Processor.x86_64, .arm64, .web]) {
-    one_over(processor, x64_wide, "x64 wide")
-    one_over(processor, arm, "arm64")
-    one_over(processor, web + 1, "web base browser model")
-    one_over(processor, wide + 1, "web wide browser model")
+    one_over(processor, x64_wide, "x64 wide", false, 524288)
+    one_over(processor, arm, "arm64", false, 524288)
+    one_over(processor, web + 1, "web base browser model", false, 524288)
+    one_over(processor, wide + 1, "web wide browser model", false, 524288)
+    // A page that became machine code again has room for both of its stacks there, and for no more in either of them.
+    one_over(processor, x64, "x64", true, 1048576)
+    one_over(processor, x64_wide, "x64 wide", true, 1048576)
+    one_over(processor, web, "web base linear", true, 524288)
+    one_over(processor, wide + 1, "web wide browser model", true, 524288)
   }
   let w = stack(Work)
   w.order.processor = .none

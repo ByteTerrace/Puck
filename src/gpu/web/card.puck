@@ -5,34 +5,39 @@
 /// Of each program the page keeps the pipelines, the buffer of what the world shows and that of what its kernels work
 /// out. The browser has the canvas and what is behind it: nothing here makes swapchains, frees what a frame still uses,
 /// or says when to begin a frame.
-raw module WebCard implements Cards
+module WebCard implements Cards
 import FramePrograms
+import HostTables
 import Integers
+import Plans
 import PresentBuffers
 import Refusals
+import Scenes
 import Texts
 
 // Functions of the page, whose addresses [open] asks for.
-foreign c {
-  fn find(name: ptr) -> ptr
-  // Whether the page has a card to draw with, or 2 where it wants no picture.
-  fn begin_card() -> u32
-  // Begins the program [which], and forgets the one that was there.
-  fn begin_program(which: u32, shown: u64, work: u64)
-  // Has the page make its next pipeline of one or two shaders in WGSL.
-  fn add_pipeline(which: u32, vertex: ptr, vertex_count: u64, fragment: ptr, fragment_count: u64, how: u32)
-  // Waits until all of them are there, or returns 0 if the card refuses one.
-  fn are_made(which: u32) -> u32
-  // Waits until the display wants the next frame, and says when that is and how large: 0 once the card is lost.
-  fn wait_for_display(to: ptr) -> u32
-  fn draw_frame(frame: ptr)
-  // Ends that wait.
-  fn release()
+unsafe {
+  foreign c {
+    fn find(name: ptr) -> ptr
+    // Whether the page has a card to draw with, or 2 where it wants no picture.
+    fn begin_card() -> u32
+    // Begins the program [which], and forgets the one that was there.
+    fn begin_program(which: u32, shown: u64, work: u64)
+    // Has the page make its next pipeline of one or two shaders in WGSL.
+    fn add_pipeline(which: u32, vertex: ptr, vertex_count: u64, fragment: ptr, fragment_count: u64, how: u32)
+    // Waits until all of them are there, or returns 0 if the card refuses one.
+    fn are_made(which: u32) -> u32
+    // Waits until the display wants the next frame, and says when that is and how large: 0 once the card is lost.
+    fn wait_for_display(to: ptr) -> u32
+    fn draw_frame(frame: ptr)
+    // Ends that wait.
+    fn release()
+  }
 }
 struct Page { program: ptr pipeline: ptr made: ptr next: ptr draw: ptr release: ptr }
 
 // A program that the page has.
-struct Prepared { program: ptr passes: u32 depth: bool fields: u32 schema: [u8; 32] }
+struct Prepared { program: ptr passes: u32 depth: bool fields: u32 kept: u32 fresh: bool schema: [u8; 32] }
 
 // What the display says of the next frame.
 struct Wanted { now: u64 width: u32 height: u32 }
@@ -73,18 +78,16 @@ const os_room = 65536
 const pipelines_longest: u64 = 20000000000
 const work_wait: u64 = 1000000000
 const microsecond = 1000
-// The steps in which the time of a frame counts a tick.
-const tick_steps = 65536
 
-positional fn shown_at(b: &Block) -> ptr { return address(b) + size(Block) }
+positional unsafe fn shown_at(b: &Block) -> ptr { return address(b) + size(Block) }
 
 // The page goes over these by their places.
 example {
   size(Command) == 40 and size(Frame) == 56
   let one = stack(Command)
   let all = stack(Frame)
-  address(one.pushed) == address(one) + 16
-  address(all.shown) == address(all) + 16 and address(all.clear) == address(all) + 40
+  unsafe { address(one.pushed) == address(one) + 16 }
+  unsafe { address(all.shown) == address(all) + 16 and address(all.clear) == address(all) + 40 }
 }
 
 export fn target() -> u32 { return u32(FramePrograms.Target.web) }
@@ -94,9 +97,9 @@ export fn room() -> u32 in 0..=1 << 30 { return size(Block) + most_shown }
 // The picture is in the memory of a device.
 export fn memory() -> bool { return false }
 
-export fn lend(card: ptr, memory: ptr, bytes: u64) { }
+export unsafe fn lend(card: ptr, memory: ptr, bytes: u64) { }
 
-export fn open(host: Host, card: ptr, os: &[u8; os_room], free: bool) -> u32 {
+export unsafe fn open(host: Host, card: ptr, os: &[u8; os_room], free: bool) -> u32 {
   let b = &Block(card)
   let all = host.sym(library = "page", symbol = "find")
   if all == null { return u32(Refusals.Why.no_web_gpu) }
@@ -113,34 +116,33 @@ export fn open(host: Host, card: ptr, os: &[u8; os_room], free: bool) -> u32 {
   return u32(if has == 0 then Refusals.Why.no_web_gpu else .none)
 }
 
-export fn draws(card: ptr) -> bool { return not Block(card).blind }
+export unsafe fn draws(card: ptr) -> bool { return not Block(card).blind }
 
-export fn lost(card: ptr) -> bool { return Block(card).lost }
+export unsafe fn lost(card: ptr) -> bool { return Block(card).lost }
 
 // With each frame the display says how large the picture is.
-export fn resized(card: ptr) { }
+export unsafe fn resized(card: ptr) { }
 
-export fn stop(card: ptr) { release(at = Block(card).page.release) }
+export unsafe fn stop(card: ptr) { release(at = Block(card).page.release) }
 
 // The pipelines of a large program, which a browser makes one after the other.
 export fn longest() -> u64 { return pipelines_longest }
 
 // The page frees what the program had, once it has ended.
-export fn close(host: Host, card: ptr) -> bool { return true }
+export unsafe fn close(host: Host, card: ptr) -> bool { return true }
 
-export fn work(host: Host, card: ptr, asks: ptr, seen: u32) {
+export unsafe fn work(host: Host, card: ptr, asks: ptr, seen: u32) {
   let _ = host.wait(word = asks, expected = seen, timeout = work_wait)
 }
 
-positional fn say(host: Host, text: [u8]) { host.log(text = address(text), length = length(text)) }
-
-export fn make(
+export unsafe fn make(
   host: Host,
   card: ptr,
   which: u32,
   program: ptr,
   count: u64,
   fields: u32,
+  kept: u32,
   schema: [u8; 32],
   digest: [u8; 32],
 ) -> bool {
@@ -148,6 +150,8 @@ export fn make(
   let p = &b.programs[which & 1]
   p.program = null
   p.fields = fields
+  p.kept = kept
+  p.fresh = false
   p.schema = schema
   if program != null
       and p.take(host, b.page, which, program, count)
@@ -155,24 +159,38 @@ export fn make(
     p.program = program
     return true
   }
-  say(
+  HostTables.say(
     host,
     "FRM10: this frame program is not drawn: a shader is missing, or the card makes no pipeline of it; the one before it is drawn on",
   )
   return false
 }
 
+export unsafe fn upload(card: ptr, which: u32, state: ptr, fixed: [u8]) {
+  let b = &Block(card)
+  let p = &b.programs[which & 1]
+  Plans.upload(state = state, fixed = fixed, to = shown_at(&b), fields = p.fields)
+  p.fresh = true
+}
+
 // Has the page make the pipelines of the program at [program].
-positional fn take(p: &Prepared, host: Host, page: Page, which: u32, program: ptr, count: u64) -> bool {
+positional unsafe fn take(p: &Prepared, host: Host, page: Page, which: u32, program: ptr, count: u64) -> bool {
   let needs = stack(FramePrograms.Needs)
-  let fault = FramePrograms.check(program = program, length = count, target = .web, fields = p.fields, to = &needs)
-  if fault != .none or p.fields > most_shown / 2 - 64 { return false }
+  let fault = Scenes.check(
+    program = program,
+    count = count,
+    kept = p.kept,
+    target = .web,
+    fields = p.fields,
+    to = &needs,
+  )
+  if fault != .none or PresentBuffers.half_bytes(count = p.fields) * 2 + p.kept > most_shown { return false }
   p.passes = FramePrograms.Program(program).passes
   p.depth = needs.depth
   begin_program(
     at = page.program,
     which = which,
-    shown = PresentBuffers.half_bytes(count = p.fields) + p.fields,
+    shown = PresentBuffers.half_bytes(count = p.fields) * 2 + p.kept,
     work = u64(needs.words) * 4,
   )
   for i in 0..p.passes {
@@ -204,20 +222,20 @@ positional fn take(p: &Prepared, host: Host, page: Page, which: u32, program: pt
   return true
 }
 
-export fn next(host: Host, card: ptr) -> u64 {
+export unsafe fn next(host: Host, card: ptr) -> u64 {
   let b = &Block(card)
   if wait_for_display(at = b.page.next, to = address(b.wanted)) == 0 { b.lost = true }
   return b.wanted.now
 }
 
-export fn begin(host: Host, card: ptr) -> bool {
+export unsafe fn begin(host: Host, card: ptr) -> bool {
   let b = &Block(card)
   b.began = host.now_ns()
   b.frame.commands = null
   return not b.lost
 }
 
-export fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -> u64 {
+export unsafe fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -> u64 {
   let b = &Block(card)
   let p = &b.programs[which & 1]
   if p.program == null { return 0 }
@@ -232,8 +250,7 @@ export fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -> u64 {
   )
   let is_whole = copy.read == .whole
   let half = PresentBuffers.half_bytes(count = p.fields)
-  let from = wrap(copy.tick << 16)
-  let alpha = u32(min(sat(at - from), tick_steps))
+  let shown = PresentBuffers.shown_time(&copy, at)
   var count: u32 in 0..=2 * FramePrograms.most_passes = 0
   // The kernels first, since every pass can read what they give.
   for kernels in stack([true, false]) {
@@ -246,16 +263,21 @@ export fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -> u64 {
       if is_kernel { wrap(work += pass.vertices * pass.instances) }
       if is_kernel != kernels or (shows and not is_whole) { continue }
       let to = &b.commands[count] else { break }
-      let now: u32 = if shows then wrap((half + pass.shown) / 4) else 0
+      let offsets = Scenes.words(
+        shown = pass.shown,
+        now = half,
+        half = if copy.previous then half else 0,
+        fixed = 2 * half,
+      )
       to.pipeline = i
       to.count = if is_kernel then Integers.ceil_divide(a = pass.vertices, b = FramePrograms.group_size)
           else pass.vertices
       to.instances = pass.instances
       to.is_kernel = if is_kernel then 1 else 0
       to.pushed = FramePrograms.Pushed(
-        now = now,
-        before = if not shows then 0 else if copy.previous then pass.shown / 4 else now,
-        between = float32(alpha) / 65536.0,
+        now = offsets.x,
+        before = offsets.y,
+        between = float32(shown.alpha) / 65536.0,
         width = float32(b.wanted.width & 0xFFFFFF),
         height = float32(b.wanted.height & 0xFFFFFF),
         work = own,
@@ -269,14 +291,15 @@ export fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -> u64 {
     count = count,
     zero = 0,
     shown = shown_at(&b),
-    bytes = if is_whole then half + p.fields else 0,
+    bytes = if p.fresh then 2 * half + p.kept else if is_whole then half + p.fields else 0,
     commands = address(b.commands),
     clear = FramePrograms.Program(p.program).clear,
   )
-  return if is_whole then wrap(from + alpha) else 0
+  p.fresh = false
+  return shown.time
 }
 
-export fn show(host: Host, card: ptr) -> bool {
+export unsafe fn show(host: Host, card: ptr) -> bool {
   let b = &Block(card)
   if b.frame.commands != null { draw_frame(at = b.page.draw, frame = address(b.frame)) }
   wrap(b.counted += 1)
@@ -285,19 +308,19 @@ export fn show(host: Host, card: ptr) -> bool {
 }
 
 // The page has no way to ask for the pixels yet, and nobody opens a console there.
-export fn begin_still(host: Host, card: ptr) -> bool { return false }
-export fn still(host: Host, card: ptr, which: u32, slot: ptr) -> u32 { return 2 }
-export fn read_still(card: ptr, out: &[u64; 5]) { out[0] = 0 }
-export fn end_still(host: Host, card: ptr) { }
+export unsafe fn begin_still(host: Host, card: ptr) -> bool { return false }
+export unsafe fn still(host: Host, card: ptr, which: u32, slot: ptr) -> u32 { return 2 }
+export unsafe fn read_still(card: ptr, out: &[u64; 5]) { out[0] = 0 }
+export unsafe fn end_still(host: Host, card: ptr) { }
 
 // How long the card takes for a pass a browser tells only coarsely, if at all.
-export fn tell(host: Host, card: ptr, which: u32) {
+export unsafe fn tell(host: Host, card: ptr, which: u32) {
   let b = &Block(card)
   let line = stack(Texts.Writer(to = stack([u8; 128])))
   line.write("the page: each frame written in ")
   line.write_number(b.busy / max(b.counted, 1) / microsecond)
   line.write(" us")
-  say(host, line.shortened())
+  HostTables.say(host, line.shortened())
   b.counted = 0
   b.busy = 0
 }

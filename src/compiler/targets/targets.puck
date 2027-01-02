@@ -72,7 +72,7 @@ export struct Row {
 }
 
 /// The rows by the number of their [Which].
-export const rows: [Row] = [
+const rows: [Row] = [
   Row(name = "x64", chip = .x64, features = Features.isa1, vector_bytes = 32, told = "x86-64"),
   Row(name = "x64 wide", chip = .x64, features = Features.isa2, vector_bytes = 64, told = "x86-64"),
   Row(name = "arm64", chip = .arm64, way = .objects, base = .arm64, processor = .arm64, told = "ARM64"),

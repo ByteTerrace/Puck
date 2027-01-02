@@ -1,0 +1,158 @@
+/// What rocks and stones do by themselves: a rock waits until somebody is below, grows and falls, and a stone rolls
+/// until it meets something. From `Rock.cpp` and `RockState.cpp` of the original.
+module RockHunts
+import Bearings
+import Captains
+import Casts
+import Falls
+import Floorplans
+import Foes
+import Gekkos
+import Parts
+import Pikis
+import Points
+import Poses
+import Rocks
+import Senses
+import Settings
+import Tempers
+
+const tiny: Gekkos.Single = Gekkos.of("0.0001")
+positional fn resize(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, size: Gekkos.Single) {
+  c.foes[f].size = size
+  c.foes[f].scale = Points.Point(x = size, y = size, z = size)
+  c.bodies[Casts.foe_body(f)].ball_scale = size
+}
+// `fallRockScaleUp` and `moveRockScaleUp`: true when it has its full size now.
+positional fn grow(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, rate: Gekkos.Single) -> bool {
+  if not c.foes[f].size.less(Gekkos.one) { return false }
+  let size = Gekkos.fused(rate, c.world.time, c.foes[f].size)
+  let is_done = size.at_least(Gekkos.one)
+  resize(&c, f, if is_done then Gekkos.one else size)
+  return is_done
+}
+// `updateMoveVelocity`.
+positional fn roll(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let at = c.bodies[b].w.at
+  if c.notes[f].k[Rocks.hunts] == 0 {
+    let most = Gekkos.of("0.99")
+    let rest = Gekkos.of("0.01")
+    let v = c.bodies[b].w.velocity
+    let t = c.bodies[b].w.target
+    let to = Points.Point(
+      x = Gekkos.fused(rest, v.x, most.times(t.x)),
+      y = Gekkos.fused(rest, v.y, most.times(t.y)),
+      z = Gekkos.fused(rest, v.z, most.times(t.z)),
+    )
+    c.bodies[b].w.target = to
+    let _ = Senses.turn_to(&c, f, Points.plus(at, to))
+    return
+  }
+  var who: u16 in 0..Casts.bodies_most? = none
+  for n in 0..Casts.captains { if c.captains[n].leads { who = u16(n) } }
+  if who == none { who = Senses.nearest(c, f, Gekkos.of("180"), Foes.set(c, f, Settings.enemy_sight_radius)) }
+  let _ = Senses.turn_to(&c, f, if let w = who then Casts.place_of(c, w) else Points.plus(at, c.bodies[b].w.target))
+  let speed = Foes.rest(c, f, Rocks.hunting_speed)
+  c.bodies[b].w.target.x = speed.times(Bearings.true_sine(c.bodies[b].w.facing))
+  c.bodies[b].w.target.z = speed.times(Bearings.true_cosine(c.bodies[b].w.facing))
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  match c.foes[f].state {
+    Rocks.waits {
+      if c.foes[f].lasts.same(Gekkos.zero) {
+        if Senses.is_any_near(c, f, Foes.set(c, f, Settings.enemy_sight_radius)) { Rocks.change(&c, f, Rocks.appears) }
+        return
+      }
+      c.notes[f].n[Rocks.timer] = c.notes[f].n[Rocks.timer].plus(c.world.time)
+      if c.notes[f].n[Rocks.timer].above(Gekkos.of("1.5")) { Rocks.change(&c, f, Rocks.appears) }
+    }
+    Rocks.appears { if grow(&c, f, Foes.set(c, f, Settings.enemy_search_angle)) { Rocks.change(&c, f, Rocks.falls) } }
+    Rocks.waits_above { Rocks.change(&c, f, Rocks.falls) }
+    Rocks.falls {
+      if c.bodies[b].w.floor != Casts.no_floor or Foes.has(c, f, Casts.was_met) { Rocks.change(&c, f, Rocks.breaks) }
+    }
+    Rocks.rolls {
+      roll(&c, f)
+      let _ = grow(&c, f, Gekkos.of("5"))
+      c.notes[f].n[Rocks.timer] = c.notes[f].n[Rocks.timer].plus(c.world.time)
+      // Whoever let it roll is safe from it at first.
+      if not c.notes[f].n[Rocks.timer].less(Gekkos.one) { c.foes[f].spares = none }
+      if Foes.is_dead(c, f) or c.notes[f].n[Rocks.timer].above(Gekkos.of("15")) { Rocks.change(&c, f, Rocks.breaks) }
+    }
+    Rocks.breaks {
+      if c.bodies[b].is_solid {
+        c.bodies[b].is_solid = false
+        Foes.fix(&c, f)
+      }
+      if c.foes[f].cue == Poses.ended { Falls.kill(&c, f) }
+    }
+    else { }
+  }
+}
+/// `onInit`. What comes down like other enemies has its full size at once. Hunts sets its joints after it.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, comes_down: bool) {
+  let b = Casts.foe_body(f)
+  if not comes_down { resize(&c, f, tiny) }
+  Foes.mark(&c, f, Casts.is_proof | Casts.no_stone)
+  Foes.clear(&c, f, Casts.shows_hurt | Casts.leaves_remains | Casts.ends_loudly | Casts.shows_health)
+  c.foes[f].is_calm = true
+  c.foes[f].is_living = false
+  if c.foes[f].id == Rocks.falling {
+    if not c.foes[f].lasts.same(Gekkos.zero) {
+      Foes.clear(&c, f, Casts.may_sleep)
+      c.notes[f].n[Rocks.timer] = Floorplans.share(&c.dice, Gekkos.of("1.5"))
+    }
+    Rocks.begin(&c, f, if comes_down then Rocks.waits_above else Rocks.waits)
+    return
+  }
+  let facing = c.bodies[b].w.facing
+  let way = Points.Point(x = Bearings.sine(facing), y = Gekkos.zero, z = Bearings.cosine(facing))
+  let speed = Points.times(way, Foes.set(c, f, Settings.enemy_move_speed))
+  c.bodies[b].w.target = speed
+  c.bodies[b].w.velocity = speed
+  Rocks.begin(&c, f, Rocks.rolls)
+}
+/// What `Kabuto` does to a stone that it lets roll: [who] is safe from it at first, and with [hunts] it runs after a
+/// captain.
+export positional fn send(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, who: u16 in 0..Casts.bodies_most, hunts: bool) {
+  c.notes[f].who[Rocks.sender] = who
+  c.foes[f].spares = who
+  c.notes[f].k[Rocks.hunts] = if hunts then 1 else 0
+}
+/// `collisionCallback`: it presses who stands on the ground, hurts other enemies, and breaks on all but Pikmin and
+/// captains.
+export positional fn meet(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  ball: u32 in 0..Parts.balls_most,
+) {
+  let b = Casts.foe_body(f)
+  if who < Casts.first_foe {
+    if c.bodies[who].w.floor != Casts.no_floor {
+      if who < Casts.captains {
+        let _ = Captains.crush(&c, min(u32(who), 1), Foes.set(c, f, Settings.enemy_attack_damage))
+      } else if let i = Casts.piki_of(who) {
+        let _ = Pikis.crush(&c, i)
+      }
+    }
+    Foes.mark(&c, f, Casts.was_met)
+    return
+  }
+  var is_rock = false
+  if c.bodies[who].kind == .foe {
+    if let k = Casts.foe_of(who) {
+      let _ = Tempers.attack(&c, k, b, Gekkos.of("250"), ball)
+      is_rock = c.foes[f].id == Rocks.falling and c.foes[k].id == Rocks.falling
+    }
+  }
+  c.foes[f].health = Gekkos.zero
+  if not is_rock { Foes.mark(&c, f, Casts.was_met) }
+}
+/// `wallCallback`.
+export positional fn hit_wall(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].state == Rocks.rolls { Rocks.change(&c, f, Rocks.breaks) }
+}

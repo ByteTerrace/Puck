@@ -111,6 +111,7 @@ positional fn throw_wait(s: &Stages.Stage) -> Singles.Single { return Stages.far
 export positional fn begin(s: &Stages.Stage, q: &Swarm, c: &Minds.Council, slot: u32 in 0..most) {
   let t = &q.all[slot]
   let size = stack(Commons.set_down(&s, slot, "probe_droid", false))
+  Stages.see_as(&s, slot, .droid)
   let wide = Commons.point_of(s, slot, Commons.scale_at)
   var scale = wide.x
   if wide.y.above(scale) { scale = wide.y }

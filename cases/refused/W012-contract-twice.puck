@@ -1,0 +1,13 @@
+program Copy {
+  entry Main
+  bind I = A
+  // says W012 "Copy binds I twice, to A and B"
+  bind I = B
+}
+interface I { fn one() -> u32 pure }
+module A implements I
+export fn one() -> u32 { return 1 }
+module B implements I
+export fn one() -> u32 { return 2 }
+module Main
+entry(start: ptr) -> u32 { return I.one() }

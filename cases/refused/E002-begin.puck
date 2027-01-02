@@ -1,5 +1,5 @@
-raw module Desk
+module Desk
 state { asked: u32 = 0 }
-fn count(at: ptr) -> u32 { return 1 }
+unsafe fn count(at: ptr) -> u32 { return 1 }
 // says E002 "cannot call `count`"
-begin { asked = count(at = null) }
+begin { unsafe { asked = count(at = null) } }

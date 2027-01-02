@@ -1,0 +1,6 @@
+@providers/Windows
+src/host/gates.puck
+src/host/faults.puck
+src/host/win/os.puck
+tests/bricktrials
+src/std

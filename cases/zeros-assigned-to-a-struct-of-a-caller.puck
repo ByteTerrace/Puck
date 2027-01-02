@@ -1,0 +1,12 @@
+// What `stack` makes is stored in a struct that a function was handed, and the struct is zero then.
+module Rows
+struct Row { a: u32 b: u32 }
+
+fn empty(row: &Row) { row = stack(Row) }
+
+example {
+  let row = stack(Row)
+  row.a = 7
+  empty(row = &row)
+  row.a == 0 and row.b == 0
+}

@@ -103,14 +103,6 @@ export positional fn as_stored(c: &Writing.Writer, at: u32, type: u32) -> Writin
   return if at == nowhere then Writing.Found(is = .broken, type = type) else Operators.value(&c, at, type)
 }
 
-// Asks that the whole number [found] lies in its own type, if it may not.
-positional fn in_own(c: &Writing.Writer, found: Writing.Found, node: u32) {
-  if found.is != .value or not c.draft.is_loose(found.value) or not Operators.kind_of(&c, found.type).is_integer() {
-    return
-  }
-  Operators.fits(&c, found.value, Operators.bare(&c, found.type), node)
-}
-
 /// Gives the name at [token] to `own`, which is no constant and waits for nothing, of the type [type] if one is said.
 /// [part] is where the value stands, and [is_sum] whether that is made by nothing but `+`, `-` and `*`.
 export positional fn names(
@@ -128,7 +120,8 @@ export positional fn names(
   var own = found
   if own.is == .broken {
     // The value not fitting and the type not being the simulation's are two things to mend.
-    if c.plays and type != 0 and Operators.kind_of(&c, type).is_float() {
+    // A shader names the state as a tick does, and computes in floats.
+    if c.plays and not c.shades and type != 0 and Operators.kind_of(&c, type).is_float() {
       c.s.tell(
         .E001,
         c.s.first(node),
@@ -167,7 +160,8 @@ export positional fn names(
     return
   }
   // Something in memory goes by where it lies, if the source asks for that or if no value of it can be made.
-  let is_borrowed = c.s.kind(part) == .Unary and c.s.own(part) == "&"
+  let inner = c.s.inside_scope(part)
+  let is_borrowed = c.s.kind(inner) == .Unary and c.s.own(inner) == "&"
   let is_made = own.is == .place and own.is_made
   let stays = own.is == .place
       and c.s.row(own.type).is.form != .array
@@ -177,7 +171,7 @@ export positional fn names(
   // A `var` of a number that a shader shows is a copy of it, which it can change.
   let is_copied = changes and is_made and not is_borrowed and c.s.row(own.type).is.form == .plain
   // What lies in memory and is named there, `let seat = seats[0]`, is no value to give a name: the source says `&`.
-  let kind = c.s.kind(part)
+  let kind = c.s.kind(inner)
   // A member of a population that is found by its name is the exception: a name for it names that member.
   let is_named = any(for one in c.named.used() where one.there == own.value)
   let is_taken = stays
@@ -239,7 +233,7 @@ export positional fn names(
     local.is_cut = own.is_cut
     // A name that stays stands for the number itself, however great, if that is a sum of one type. A variable is a
     // place, which has to hold it, and any other of its type.
-    if changes or own.is_mixed or not is_sum { in_own(&c, own, part) }
+    if changes or own.is_mixed or not is_sum { Settling.in_own(&c, own, part) }
     if changes and Operators.kind_of(&c, own.type) != .none { local.type = Operators.bare(&c, own.type) }
   }
   let now = if type != 0 and own.is == .value then d.under_written_type(own.value) else own.value
@@ -303,7 +297,7 @@ export positional fn splits(c: &Writing.Writer, found: Writing.Found, bindings: 
         local.value = d.part(own.value, k, local.type)
       } else {
         let lane = Settling.lane(&c, own, k)
-        if changes { in_own(&c, lane, part) }
+        if changes { Settling.in_own(&c, lane, part) }
         local.type = lane.type
         local.value = lane.value
       }

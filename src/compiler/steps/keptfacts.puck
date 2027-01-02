@@ -1,0 +1,264 @@
+/// What the walk of a function found ([Proven.Facts]), kept in the store of results. The code of a function is made of
+/// that, and the walk takes longer than the making, so a build that finds the facts of a function walks it no more.
+///
+/// The facts hang on all that the proof of the function hangs on, whose key is the one of [Recalling.key], and on the
+/// types that the version puts in place of those that the function leaves open. What the check of a function learned
+/// and the numbers of types do not stand in them, so they hold in another program too.
+///
+/// The checks that failed are not among them. Who makes the code looks at them where the walk is made, and keeps
+/// nothing where one is a fault.
+module KeptFacts
+import Arenas
+import Bounds
+import BuildCaches
+import Crews
+import Edges
+import Lists
+import Memory
+import Pens
+import Proven
+import Recalling
+import Sha256
+import Supplies
+import Types
+import Views
+
+/// Where facts are kept, for threads that take turns, or nowhere.
+export struct Store {
+  cache: &[BuildCaches.Cache] = []
+  turn: Crews.Turn = Crews.Turn()
+}
+
+/// The name of the facts of the version of a function for the types [given], or nothing where its proof has no name.
+/// [proof] is that name, and [shades] says whether a shader runs the version. [types] are those of the program, and
+/// [read] has the digests that the thread made.
+export positional fn name(
+  room: &Supplies.Supply,
+  types: &Types.Table,
+  read: &Recalling.Read,
+  proof: [u8],
+  given: [u32],
+  shades: bool,
+) -> [u8] {
+  if length(proof) == 0 { return "" }
+  let all = stack(Lists.List(u8))
+  room.push_all(&all, "facts")
+  room.push_all(&all, proof)
+  room.push(&all, if shades then 1 else 0)
+  // Each is of one length, or nothing for a type that is none.
+  for one in given {
+    let digest = Recalling.type_digest(&types, &read, one)
+    room.push(&all, if length(digest) == 0 then 0 else 1)
+    room.push_all(&all, digest)
+  }
+  let made = stack([u8; 32])
+  Sha256.hash(data = all.used(), out = &made)
+  return if room.short or read.room.short then "" else room.copy(made)
+}
+
+/// The facts under [name] of a body with so many [values] and [steps], in memory of [from], or `none` if the store has
+/// none or is verified: then they are found again, and [keep] holds them against what is there.
+export positional fn find(s: Store, name: [u8], values: u32, steps: u32, from: &Memory.Source) -> Proven.Facts? {
+  let store = &s.cache[0] else { return none }
+  if length(name) == 0 or store.verifies { return none }
+  Crews.take(s.turn)
+  let had = store.find(name)
+  Crews.give_up(s.turn)
+  if length(had) == 0 { return none }
+  let p = stack(Pens.Pen)
+  p.read(had, &from)
+  let facts = stack(Proven.Facts)
+  passes(&p, stack(Proven.Facts), &facts)
+  let is_whole = p.is_whole() and length(p.bytes.rest) == 0
+  return if is_whole and length(facts.numbers) == values and length(facts.reached) == steps then facts else none
+}
+
+/// Keeps [facts] under [name], if they are whole. Works in memory of [from].
+export positional fn keep(s: Store, name: [u8], facts: &Proven.Facts, from: &Memory.Source) {
+  let store = &s.cache[0] else { return }
+  if length(name) == 0 or not facts.is_whole { return }
+  let p = stack(Pens.Pen)
+  p.write(&from)
+  passes(&p, &facts, stack(Proven.Facts))
+  if not p.is_whole() { return }
+  Crews.take(s.turn)
+  store.put(name, p.text.used())
+  Crews.give_up(s.turn)
+}
+
+// Passes [it] and has [to] be what comes of that. What is only for the words of a mistake, and for who proves, is left
+// out. The two halves are apart, since the memory check comes to an end with each and not with both at once.
+positional fn passes(p: &Pens.Pen, it: &Proven.Facts, to: &Proven.Facts) {
+  of_values(&p, &it, &to)
+  of_steps(&p, &it, &to)
+  to.is_void = p.flag(it.is_void)
+  to.is_whole = true
+}
+
+positional fn of_values(p: &Pens.Pen, it: &Proven.Facts, to: &Proven.Facts) {
+  to.numbers = p.list(items = it.numbers, each = (one) { p.flag(one) })
+  to.ranges = p.list(items = it.ranges, each = (one) { range(&p, one) })
+  to.uses = p.list(items = it.uses, each = (one) {
+    Proven.Use(step = p.word(one.step), value = p.word(one.value), range = range(&p, one.range))
+  })
+}
+
+positional fn of_steps(p: &Pens.Pen, it: &Proven.Facts, to: &Proven.Facts) {
+  to.outcomes = p.list(items = it.outcomes, each = (one) { outcome(&p, one) })
+  to.reached = p.list(items = it.reached, each = (one) { p.flag(one) })
+  to.counted = p.list(items = it.counted, each = (one) { p.flag(one) })
+  to.turns = p.list(items = it.turns, each = (one) { few(&p, one) })
+}
+
+// Passes a number that is nearly always small.
+positional fn few(p: &Pens.Pen, n: u32) -> u32 {
+  let first = p.byte(min(n, long_one))
+  return if first == long_one then p.word(n) else first
+}
+
+const long_one: u32 = greatest(u8)
+
+positional fn outcome(p: &Pens.Pen, it: Proven.Outcome) -> Proven.Outcome {
+  let n = p.byte(u32(it))
+  if n == 0 { return .unreached }
+  if n == 1 { return .proved }
+  if n == 2 { return .open }
+  if n > 3 { p.short = true }
+  return .failed
+}
+
+// How a range is written: as [anything], as two ends of up to 15 bytes each, or as all that it has.
+const anything: u32 = 0
+const ends: u32 = 1
+const whole: u32 = 2
+// What stands beside that if the range leaves out 0.
+const nonzero: u32 = 4
+
+// The most bytes of a short end. Its length takes half a byte.
+const most_short: u32 = 15
+
+positional fn range(p: &Pens.Pen, it: Bounds.Range) -> Bounds.Range {
+  let low = length_of(it.low)
+  let high = length_of(it.high)
+  var how = if it == Bounds.any then anything else if low <= most_short and high <= most_short then ends else whole
+  if how != anything and it.nonzero { how = how | nonzero }
+  how = p.byte(how)
+  let is = how & ~nonzero
+  if is == anything and how == anything { return Bounds.any }
+  if is != ends and is != whole {
+    p.short = true
+    return Bounds.any
+  }
+  if is == whole { return Bounds.Range(low = long_end(&p, it.low), high = long_end(&p, it.high), nonzero = how != is) }
+  let lengths = p.byte(min(low, most_short) | (min(high, most_short) << 4))
+  return Bounds.Range(
+    low = short_end(&p, it.low, lengths & 15),
+    high = short_end(&p, it.high, (lengths >> 4) & 15),
+    nonzero = how != is,
+  )
+}
+
+// How many bytes [end] takes with its sign, or more than [most_short].
+positional fn length_of(end: Edges.End) -> u32 {
+  if end.laps != 0 { return most_short + 1 }
+  if end.at == 0 { return 0 }
+  let small: i128 = end.at else { return most_short + 1 }
+  let size = u128(if small < 0 then -(small + 1) else small)
+  return (bits(u128) - lzcnt(size)) / 8 + 1
+}
+
+positional fn short_end(p: &Pens.Pen, it: Edges.End, count: u32) -> Edges.End {
+  let bytes = stack([u8; 16])
+  store(i128, bytes, clamp(it.at))
+  let there = p.raw_bytes(bytes[0..count] else "")
+  if there == "" { return Edges.End() }
+  let made = stack([u8; 16])
+  let sign: u8 = if (there[length(there) - 1] else 0) >= 128 then 255 else 0
+  for k in 0..length(made) { made[k] = there[k] else sign }
+  return Edges.End(at = load(i128, made))
+}
+
+positional fn long_end(p: &Pens.Pen, it: Edges.End) -> Edges.End {
+  let bytes = stack([u8; 64])
+  store(i256, bytes, it.at)
+  store(i32, bytes[32..], it.laps)
+  let there = p.raw_bytes(bytes[0..36])
+  let made = stack([u8; 64])
+  Views.copy(to = made[0..36], from = there) else { return Edges.End() }
+  return Edges.End(at = load(i256, made), laps = clamp(load(i32, made[32..])))
+}
+
+// ---- Tests
+
+// What [it] is once it was written and read again, or [Bounds.nothing] where that took another way than it came.
+positional fn again(it: Bounds.Range) -> Bounds.Range {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let p = stack(Pens.Pen)
+  p.write(&arena.source)
+  let _ = range(&p, it)
+  let text = p.text.used()
+  if not p.is_whole() { return Bounds.nothing }
+  p.read(text, &arena.source)
+  let made = range(&p, Bounds.any)
+  return if p.is_whole() and length(p.bytes.rest) == 0 then made else Bounds.nothing
+}
+
+property(low: i256, more: u128, shift: u32 in 0..256, is_some: bool) {
+  // All lengths come up, and not only the longest.
+  let first = low >> shift
+  let end = Edges.of(first).more(clamp(more >> (shift / 2)))
+  let one = Bounds.Range(low = Edges.of(first), high = end, nonzero = is_some)
+  again(one) == one
+}
+
+example {
+  again(Bounds.any) == Bounds.any
+  again(Bounds.exactly(0)) == Bounds.exactly(0)
+  again(Bounds.exactly(-1)) == Bounds.exactly(-1)
+  again(Bounds.full(.u64)) == Bounds.full(.u64) and again(Bounds.full(.i128)) == Bounds.full(.i128)
+  again(Bounds.from(Edges.End())) == Bounds.from(Edges.End())
+}
+
+// A byte that stands for nothing is refused.
+property(how: u8) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let p = stack(Pens.Pen)
+  p.read([how, 0], &arena.source)
+  let _ = range(&p, Bounds.any)
+  p.is_whole() == (how == 0 or how == 1 or how == 5)
+}
+
+// Each list comes back in its place.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let it = stack(Proven.Facts)
+  it.numbers = [true, false]
+  it.ranges = [Bounds.exactly(7), Bounds.any]
+  it.uses = [Proven.Use(step = 300, value = 1, range = Bounds.between(-3, 9))]
+  it.outcomes = [Proven.Outcome.proved, .failed, .open]
+  it.reached = [true, false, true]
+  it.counted = [false, true, false]
+  it.turns = [0u32, 70000, 255]
+  it.is_void = true
+  let p = stack(Pens.Pen)
+  p.write(&arena.source)
+  passes(&p, &it, stack(Proven.Facts))
+  let text = p.text.used()
+  p.is_whole()
+  p.read(text, &arena.source)
+  let made = stack(Proven.Facts)
+  passes(&p, stack(Proven.Facts), &made)
+  p.is_whole() and length(p.bytes.rest) == 0 and made.is_whole and made.is_void
+  made.numbers == it.numbers and made.outcomes == it.outcomes
+  length(made.ranges) == 2 and (made.ranges[0] else Bounds.any) == Bounds.exactly(7)
+  (made.ranges[1] else Bounds.nothing) == Bounds.any
+  length(made.uses) == 1 and (made.uses[0] else Proven.Use()) == (it.uses[0] else Proven.Use())
+  made.reached == it.reached and made.counted == it.counted and made.turns == it.turns
+  // One that lost its end is none.
+  p.read(text[0..sat(length(text) - 1)], &arena.source)
+  passes(&p, stack(Proven.Facts), &made)
+  not p.is_whole()
+}

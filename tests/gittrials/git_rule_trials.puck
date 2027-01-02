@@ -2,7 +2,7 @@
 /// one in the index or from one in a commit that is to come. Git takes a repository with such a link, so the client
 /// does too. Without links the disk has a file with its target in it, which says nothing either. One in capitals holds
 /// where the disk finds it by the usual name, and nowhere else.
-raw module GitRuleTrials
+module GitRuleTrials
 import FileSystem
 import Git
 import GitIds
@@ -84,10 +84,7 @@ positional fn coming(t: &GitRuns.Run, branch: [u8], name: [u8], mode: [u8], says
   let second: [u8] = bytes[GitIds.most_bytes..][0..count]
   let entries = t.room.joined(stack([mode, " ", name, "\0", first, "100644 c.txt\0", second]))
   let tree = t.r.store.write(.tree, entries, &why) else GitIds.Id()
-  let digits = GitIds.digits(tree, t.r.naming, stack([u8; GitIds.most_digits]))
-  let who = GitRuns.who
-  let words = stack(["tree ", digits, "\nauthor ", who, "\ncommitter ", who, "\n\nrules\n"])
-  let commit = t.r.store.write(.commit, t.room.joined(words), &why) else GitIds.Id()
+  let commit = t.r.store.write(.commit, t.commit_text(tree, GitIds.Id(), "rules"), &why) else GitIds.Id()
   let full = t.room.joined(stack(["refs/heads/", branch]))
   let change = GitRefs.Change(name = full, after = commit)
   t.goes("a branch with rules", t.refs.change(&t.r, change, GitRuns.note("made"), &why), &why)

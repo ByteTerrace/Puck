@@ -1,0 +1,198 @@
+/// The first page of the website: what Puck is, and worlds to play. It is a page without a program. Only the account in
+/// its bar is live (`account.js`).
+module SiteHome
+import HtmlTexts
+import Parts
+import SiteLooks
+import Styles
+
+export const page = HtmlTexts.Document(
+  title = "Puck",
+  language = "en",
+  description = "Build, play and share games in your browser with Puck.",
+  icon = "puck-32.png",
+  script = "account.js",
+)
+export const theme = SiteLooks.reading
+
+export enum Class: u8 {
+  page = 0
+  bar = 1
+  brand = 2
+  way = 3
+  account = 4
+  content = 5
+  opening = 6
+  title = 7
+  lead = 8
+  buttons = 9
+  first = 10
+  second = 11
+  part = 12
+  name = 13
+  card_name = 14
+  quiet = 15
+  links = 16
+  facts = 17
+  fact = 18
+  foot = 19
+  lead_picture = 20
+  words = 21
+  mark = 22
+  label = 23
+  needs = 24
+  cannot = 25
+}
+
+export const styles: [Styles.Style; Class] = [
+  page = Styles.Style(flow = .column, least_height = .window(100)),
+  bar = Styles.Style(
+    flow = .row,
+    align = .center,
+    gap = .rem(0.75),
+    is_rigid = true,
+    is_centered = true,
+    width = .percent(100),
+    most_width = .rem(72),
+    least_height = SiteLooks.bar_high,
+    padding = Styles.sides(.rem(0.375), .rem(1.25)),
+  ),
+  brand = SiteLooks.brand,
+  way = Styles.Style(is_rigid = true, weight = .medium, color = .text, hover = Styles.Look(color = .accent)),
+  account = SiteLooks.account,
+  content = Styles.Style(
+    flow = .column,
+    gap = .rem(3.5),
+    is_centered = true,
+    width = .percent(100),
+    most_width = .rem(72),
+    padding = Styles.sides(.rem(2), .rem(1.25)),
+  ),
+  // The words stand beside the picture where there is room for both.
+  opening = Styles.Style(
+    flow = .grid,
+    align = .center,
+    gap = .rem(2),
+    wide = Styles.Change(from = .rem(56), columns = .equal(2)),
+  ),
+  title = Styles.Style(
+    size = .rem(2.25),
+    weight = .bold,
+    line = 1.1,
+    wide = Styles.Change(from = .rem(56), size = .rem(3)),
+  ),
+  lead = Styles.Style(size = .rem(1.125), color = .quiet),
+  buttons = Styles.Style(flow = .row, wraps = true, gap = .rem(0.75)),
+  first = SiteLooks.first,
+  second = SiteLooks.second,
+  part = Styles.Style(flow = .column, gap = .rem(1.25)),
+  name = Styles.Style(size = .rem(1.5), weight = .bold),
+  card_name = Styles.Style(size = .rem(1.125), weight = .semibold),
+  quiet = Styles.Style(grows = 1, size = .rem(0.9375), color = .quiet),
+  links = Styles.Style(flow = .row, wraps = true, gap = .rem(1.25)),
+  facts = Styles.Style(flow = .grid, gap = .rem(1.5), columns = .fill(.rem(18))),
+  fact = Styles.Style(flow = .column, gap = .rem(0.375)),
+  foot = Styles.Style(
+    flow = .row,
+    wraps = true,
+    gap = .rem(1.25),
+    is_centered = true,
+    width = .percent(100),
+    most_width = .rem(72),
+    padding = Styles.sides(.rem(1.5), .rem(1.25)),
+    size = .rem(0.875),
+    color = .quiet,
+  ),
+  lead_picture = Styles.Style(width = .percent(100), height = .auto, round = .px(10), shadow = .low),
+  words = Styles.Style(flow = .column, gap = .rem(1.25)),
+  mark = SiteLooks.mark,
+  label = Styles.Style(size = .rem(0.8125), face = .code, color = .good),
+  needs = Styles.Style(size = .rem(0.9375), color = .quiet),
+  cannot = Styles.Style(weight = .semibold, color = .danger)
+]
+
+/// A world of the website, by its source name, and what it is.
+export positional struct Card { name: [u8] says: [u8] }
+
+/// The worlds that the website has, with the default world first. The maker of the site leaves all others of the
+/// checkout out.
+export const cards: [Card] = [
+  ("pinball", "Eclipse: wake two sleeping suns, and sink the ball into a black hole."),
+  ("humblegamingbrick", "Play a Game Boy or Game Boy Color cartridge file."),
+  ("humblegamingdeck", "Play an NES cartridge file in iNES or NES 2.0 format."),
+  ("doom", "Play Doom with your own WAD file.")
+]
+const picture_wide: u32 = 640
+const picture_high: u32 = 360
+
+export fn view(ui: &Parts.Ui(Class, bool, 160, 8192)) {
+  ui.page(.page, () {
+    ui.header(.bar, () {
+      ui.image(.mark, "puck-48.png", "", 48, 48)
+      ui.link(.brand, "Puck", "./", false)
+      ui.nav(
+        .links,
+        "Main",
+        () { ui.link(.way, "Workshop", "workshop.html", false) ui.link(.way, "Reference", SiteLooks.language, false) },
+      )
+      ui.place(.account, "account")
+    })
+    ui.main(.content, () {
+      ui.section(.opening, () {
+        ui.group(.words, () {
+          ui.paragraph(.label, "A language and an engine for games")
+          ui.heading(.title, 1, "Edit your game while it runs.")
+          ui.paragraph(
+            .lead,
+            "The Workshop shows your code beside the game. Puck compiles each change in your browser, so there’s nothing to install.",
+          )
+          ui.group(.buttons, () {
+            ui.link(.first, "Make a world", "workshop.html?new", false)
+            ui.link(.second, "Play pinball", "play.html?play=pinball", false)
+          })
+          ui.paragraph(.needs, "Requires WebGPU and Chrome 137+, Edge 137+, or Firefox 153+.")
+          ui.place(.cannot, "cannot")
+        })
+        ui.image(
+          .lead_picture,
+          "pinball.webp",
+          "A pinball table with two sleeping suns and a black hole",
+          picture_wide,
+          picture_high,
+        )
+      })
+      ui.section(.part, () {
+        ui.heading(.name, 2, "How it works")
+        ui.group(.facts, () {
+          fact_of(
+            &ui,
+            "Build in your browser",
+            "Your code stays on your machine. You can edit and rebuild the Puck compiler and standard library in the Workshop.",
+          )
+          fact_of(
+            &ui,
+            "Edit as you play",
+            "Press Resume to play. You can change the code without losing your place. If an edit requires a restart, the Workshop tells you.",
+          )
+          fact_of(
+            &ui,
+            "Share your game",
+            "Send a link to an editable copy, export a web game, or build for Windows, Linux or UEFI on x86-64. Download the source as a ZIP for backup.",
+          )
+        })
+      })
+    })
+    ui.footer(.foot, () {
+      ui.link(.way, "Source code", SiteLooks.code, false)
+      ui.link(.way, "How to make a world", SiteLooks.guide, false)
+      ui.link(.way, "Language reference", SiteLooks.language, false)
+    })
+  })
+}
+
+positional fn fact_of(ui: &Parts.Ui(Class, bool, 160, 8192), name: [u8], says: [u8]) {
+  ui.group(.fact, () {
+    ui.heading(.card_name, 3, name)
+    ui.paragraph(.quiet, says)
+  })
+}
