@@ -187,7 +187,7 @@ export struct Picture {
   spoiled: u32 in 0..32 = 0          // which one
 }
 
-// A write to $2001 changes what is drawn two dots later.
+// Starting or stopping the rendering pipeline takes two dots after a $2001 write. Individual layer gates can change earlier.
 const mask_dots: u32 = 2
 // The second write to $2006 changes the address behind the second dot.
 const v_dots: u32 = 2

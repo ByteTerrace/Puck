@@ -178,6 +178,61 @@ example {
 /// Says which buttons of the pad [port] are down.
 export positional fn press(deck: &Machine, port: u32 in 0..2, buttons: Buttons) { deck.pads[port].buttons = buttons }
 
+/// M2 rises between master ticks 4 and 5 on the 2A03 and 6 and 7 on the 2A07. Apply the rising edge after the earlier
+/// tick and before the next dot.
+export positional fn rise_at(deck: Machine) -> u64 { return if deck.picture.is_pal then 6 else 4 }
+
+/// Changing which layers contribute while rendering stays on does not restart the fetch pipeline. Only the two output
+/// gates change here. Blanking and the other mask bits still follow [DeckPictures.close_write].
+export positional fn switch_layers(deck: &Machine) {
+  let p = &deck.picture
+  let layers: u8 = 0x18
+  if p.is_warming or not p.draws() or deck.value & layers == 0 { return }
+  p.mask = (p.mask & ~layers) | (deck.value & layers)
+}
+
+example {
+  let d = stack(Machine)
+  d.picture.mask = 0x1E
+  d.value = 0xF0
+  d.switch_layers()
+  d.picture.mask == 0x1E
+  d.picture.is_warming = false
+  d.switch_layers()
+  d.picture.mask == 0x16 and d.picture.mask_written == 0
+  d.value = 0
+  d.switch_layers()
+  d.picture.mask == 0x16
+  d.picture.mask = 0
+  d.value = 0x1E
+  d.switch_layers()
+  d.picture.mask == 0
+}
+
+// A mirrored PPUMASK write halfway through a line must affect the pixel before M2 falls.
+example {
+  let d = stack(Machine)
+  let chips = DeckBoards.Chips(image = [], memory = [])
+  let to = stack([u16; DeckPictures.pixels])
+  let tones = stack(DeckTones.Tones)
+  d.picture.dot = 32
+  d.picture.line = 0
+  d.picture.is_warming = false
+  d.picture.mask_written = 0x1E
+  d.picture.set_mask()
+  d.picture.shift_low = 0xFFFF
+  d.picture.palette[0] = 1
+  d.picture.palette[1] = 0x30
+  d.now = 1
+  d.address = 0x3FF9
+  d.writes = true
+  d.value = 0x16
+  d.step(chips, &to, &tones, 3)
+  d.picture.mask == 0x1E and to[32] == 0x30
+  d.step(chips, &to, &tones, 4)
+  d.picture.mask == 0x16 and to[33] == 1 and d.picture.mask_written == 0x1E
+}
+
 /// Goes [ticks] ticks on, each one for itself. This says what the machine does, and is not the fast way.
 export positional fn step(
   deck: &Machine,
@@ -189,10 +244,12 @@ export positional fn step(
   let cycle = cycle_length(deck)
   let dot = deck.picture.dot_ticks()
   let middle = (dot + 1) / 2
+  let rise = rise_at(deck)
   let opens = opens_at(deck)
   for _ in 0..ticks {
     let at = deck.now % cycle
     if at == 0 { begin_cycle(&deck, deck.sound.is_get) }
+    if at == rise and deck.writes and deck.address & 0xE007 == 0x2001 { switch_layers(&deck) }
     // What the board asks for later than here is too late for this cycle.
     if at == opens {
       if deck.board.kind == .mmc5 {
