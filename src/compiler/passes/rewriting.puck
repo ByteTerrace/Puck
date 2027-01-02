@@ -2604,7 +2604,9 @@ positional fn rest_of(w: &Walker, g: &Frame, step: Pir.Step, one: Scouting.Calle
   var short: u64 = 0
   for k in 0..min(length(reads), Scouting.most_noted) {
     let n = node_of(&g, reads[k])
-    if n != nowhere and has_few_bits(w.p.each(w.p.known(n))) { short = short | (1u64 << (k & (Scouting.most_noted - 1))) }
+    if n != nowhere and has_few_bits(w.p.each(w.p.known(n))) {
+      short = short | (1u64 << (k & (Scouting.most_noted - 1)))
+    }
     if n != nowhere and w.p.is_constant(w.p.bare(w.p.stand(n))) {
       known = known | (1u64 << (k & (Scouting.most_noted - 1)))
     }

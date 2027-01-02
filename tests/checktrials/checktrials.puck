@@ -3610,7 +3610,11 @@ positional fn holds_rules(r: &Run, what: [u8], got: Proofs, known: u32, proved: 
 positional fn says_rules(r: &Run, said: [u8], known: u32, proved: u32) -> bool {
   let room = &r.program.room
   let line = room.joined([
-    "cache: rules: ", room.decimal(known), " known to hold, ", room.decimal(proved), " proved again"
+    "cache: rules: ",
+    room.decimal(known),
+    " known to hold, ",
+    room.decimal(proved),
+    " proved again"
   ])
   return Texts.contains(text = said, part = line)
 }

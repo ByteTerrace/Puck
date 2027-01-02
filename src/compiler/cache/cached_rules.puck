@@ -47,7 +47,13 @@ export positional fn key_of(room: &Supplies.Supply, by: CachedLines.Compiler, te
   let _ = p.long_text(text)
   for one in terms {
     for word in stack([
-      u32(one.is), u32(one.op), u32(u8(one.kind)), u32(one.parts), u32(one.wraps), one.size, wrap(u32(one.number)),
+      u32(one.is),
+      u32(one.op),
+      u32(u8(one.kind)),
+      u32(one.parts),
+      u32(one.wraps),
+      one.size,
+      wrap(u32(one.number)),
       wrap(u32(one.number >> 32))
     ]) {
       let _ = p.word(word)
