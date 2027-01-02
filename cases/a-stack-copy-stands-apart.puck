@@ -1,0 +1,80 @@
+/// What `stack(x)` gives of an array is memory of the frame and no other name for `x`. So it is there when what gave
+/// `x` its memory has ended, what is known of `x` stays known while the copy is written, and what the copy held is not
+/// what `x` holds later. A view in an element, or in a member of a struct that is copied, is copied as the view that it
+/// is: it shows the same elements as before.
+// puckc check --platform web --passes
+module AStackCopyStandsApart
+import Arenas
+
+struct Held { text: &[u32] count: u32 = 0 }
+
+// The copy outlives the arena that the elements came from.
+fn outlives(arena: &Arenas.Arena, n: u32) -> u32 {
+  let first = alloc([u32; 4], &arena.source) else { return 0 }
+  first[3] = n
+  let own = stack(first[0..4])
+  arena.reset(0)
+  return own[3]
+}
+
+// An index that is read from `x` is still known to fit when the copy has another number there.
+fn known(x: &[u32; 4], table: [u8; 8], n: u32) -> u8 {
+  x[0] = 3
+  let own = stack(x)
+  own[0] = n
+  return table[x[0]]
+}
+
+// And one that is read from the copy is the number that `x` had when it was made.
+fn as_it_was(x: &[u32; 4], table: [u8; 8], n: u32) -> u8 {
+  x[0] = 5
+  let own = stack(x)
+  x[0] = n
+  return table[own[0]] else 255
+}
+
+// A struct is copied with its members, of which a view still shows what it showed.
+fn held(of: &Held, n: u32) -> bool {
+  let own = stack(of)
+  own.count = ~of.count
+  own.text[0] = n else { return false }
+  return own.count != of.count and (of.text[0] else ~n) == n
+}
+
+// So does a view that is an element: the copy has views of its own, and each shows what the one in `x` shows.
+fn views(all: &[&[u32]; 2], other: &[u32], n: u32) -> bool {
+  let own = stack(all)
+  own[1][0] = n else { return false }
+  own[0] = other
+  return (all[1][0] else ~n) == n and length(all[0]) == 2 and length(own[0]) == 1
+}
+
+// And a view in a struct that is an element.
+fn structs(all: &[Held; 2], n: u32) -> bool {
+  let own = stack(all)
+  own[0].count = ~all[0].count
+  own[1].text[0] = n else { return false }
+  return own[0].count != all[0].count and (all[1].text[0] else ~n) == n
+}
+
+property(n: u32) {
+  let arena = stack(Arenas.Arena)
+  Arenas.over(of = &arena, memory = stack([u8; 64]))
+  outlives(arena = &arena, n = n) == n
+}
+
+property(a: u32, n: u32) {
+  let table: [u8] = [10, 11, 12, 13, 14, 15, 16, 17]
+  known(x = stack([a, 2, 3, 4]), table = table, n = n) == 13
+  as_it_was(x = stack([a, 2, 3, 4]), table = table, n = n) == 15
+}
+
+property(a: u32, b: u32, n: u32) {
+  let numbers = stack([a, b])
+  let one = stack(Held(text = numbers, count = 2))
+  held(of = &one, n = n) and numbers[0] == n
+  let more = stack([b, a])
+  let single = stack([a])
+  views(all = stack([numbers, more]), other = single, n = ~n) and more[0] == ~n
+  structs(all = stack([Held(text = numbers), Held(text = more, count = 1)]), n = n) and more[0] == n
+}

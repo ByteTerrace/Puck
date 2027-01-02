@@ -2,7 +2,8 @@
 /// itself or through what it calls, `T011` for a call that gives a type which cannot be compared or ordered, and `T055`
 /// for one that gives an id type which does not name the module that makes its ids. An open type that is compared may
 /// hold neither a view nor a struct declared with `without ==`. What may be ordered has an order of its own, or the
-/// call hands over the rule that the function goes by instead.
+/// call hands over the rule that the function goes by instead. An open type of which `stack(x)` copies a value is no
+/// view (`T011`): its elements would stay where they are, and the copy would be of their address.
 ///
 /// [Modules.Function.compares] has a bit for each open type. [Modules.Function.ranks] has such bits four times, 16 bits
 /// each: first those whose order is asked for in any case, then those for which it is asked for only where a call
@@ -34,6 +35,7 @@ export struct Asked {
   payloads: u64 = 0
   buries_secret: u64 = 0
   buries_view: u64 = 0
+  copies: u64 = 0
 }
 
 // How many open types [Asked.ranks] has a bit for at each level, and how many levels there are.
@@ -110,6 +112,7 @@ export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, bod
     payloads = f.payloads,
     buries_secret = f.buries_secret,
     buries_view = f.buries_view,
+    copies = f.copies,
   ))
   if f.opens == 0 { return made }
   made.payloads = made.payloads | types.row(f.gives).payloads
@@ -137,7 +140,7 @@ export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, bod
       made.compares = made.compares | types.row(step.number).compared_opens
     } else if step.op == .call {
       let to = m.functions.get(step.number) else { continue }
-      let asks = to.compares | to.ranks | to.payloads | to.buries_secret | to.buries_view
+      let asks = to.compares | to.ranks | to.payloads | to.buries_secret | to.buries_view | to.copies
       if asks == 0 and to.converts == 0 { continue }
       let given = types.types(step.other)
       handed_on(&types, &made, to, given)
@@ -193,6 +196,12 @@ positional fn handed_on(types: &Types.Table, made: &Asked, to: Modules.Function,
   if to.payloads != 0 {
     for n in 0..length(given) {
       if to.payloads & bit(n) != 0 { made.payloads = made.payloads | types.row(given[n]).parameters }
+    }
+  }
+  if to.copies != 0 {
+    for n in 0..length(given) {
+      let row = types.row(given[n])
+      if to.copies & bit(n) != 0 and row.is.form == .open { made.copies = made.copies | row.parameters }
     }
   }
   if to.buries_secret | to.buries_view != 0 {
@@ -292,7 +301,7 @@ export positional fn check(
       let call = called(&m, &body, step, nth) else { continue }
       let to = call.to
       let given = call.given
-      if to.compares == 0 and to.ranks == 0 and to.converts == 0 and to.payloads == 0 { continue }
+      if to.compares == 0 and to.ranks == 0 and to.converts == 0 and to.payloads == 0 and to.copies == 0 { continue }
       if barred(&types, step, to, given, &tree, &book) { break }
       if lacks_one(&types, &body, step, to, nth, given, &tree, &book) { break }
     }
@@ -392,6 +401,18 @@ positional fn lacks_one(
         book.tell(.T011, at.start, at.end, Types.no_equality, types.run(name), "")
         return true
       }
+    }
+    if to.copies & bit(n) != 0 and types.row(type).is.form == .view {
+      let at = tree.span(step.node)
+      book.tell(
+        .T011,
+        at.start,
+        at.end,
+        "`stack` copies a `{a}` behind this call, and a view is the address and the length of its elements alone\nhelp: Copy the elements first, or give a struct that holds the view, whose copy shows the same elements.",
+        open_name(&types, to, n),
+        "",
+      )
+      return true
     }
     let lack = lacking(&types, &body, step, to, nth == 0, n, type)
     if lack == .nothing { continue }
