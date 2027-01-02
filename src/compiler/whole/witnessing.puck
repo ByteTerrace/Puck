@@ -208,11 +208,7 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   m.sort_paths(&now.used())
   let file = m.room.joined([home, "/spec/states.txt"])
   let was = stack(Lists.List(Shell.Path))
-  let rest = stack(Texts.Cursor(rest = m.read(file) else ""))
-  while length(rest.rest) > 0 bound greatest(u32) {
-    let line = rest.read_part('\n')
-    if line != "" and (line[0] else '#') != '#' { m.room.push(&was, Shell.Path(text = line)) }
-  }
+  states_in(&m, m.read(file) else "", &was)
   for one in now.used() {
     let before = Stores.found(was.used(), Stores.world_of(one.text))
     if before == one.text { continue }
@@ -302,6 +298,27 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   Shell.say(if whole then " worlds end in" else " asked for, and each ends in")
   Shell.say(" the state that spec/states.txt says, as machine code, as both forms of WebAssembly, and with each tick played twice\n")
   return 0
+}
+
+// Puts the lines of [text], which is `spec/states.txt`, that say a state behind [to].
+positional fn states_in(m: &Shell.Shell, text: [u8], to: &Lists.List(Shell.Path)) {
+  let rest = stack(Texts.Cursor(rest = text))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = rest.read_line()
+    if line != "" and (line[0] else '#') != '#' { m.room.push(&to, Shell.Path(text = line)) }
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  let all = stack(Lists.List(Shell.Path))
+  states_in(&m, "# head\r\n\r\na tick 1 holds abc\r\nb tick 1 holds def\n", &all)
+  all.count == 2
+  let first = all.get(0) else { return false }
+  first.text == "a tick 1 holds abc"
 }
 
 // A replay, and the folder of the worlds that it plays.
@@ -606,11 +623,7 @@ positional fn compare_on_uefi(
   let file = m.room.joined([home, "/spec/states.txt"])
   let text = m.read(file) else { return Checkouts.cannot(&m, "read", file) }
   let was = stack(Lists.List(Shell.Path))
-  let rest = stack(Texts.Cursor(rest = text))
-  while length(rest.rest) > 0 bound greatest(u32) {
-    let line = rest.read_line()
-    if line != "" and (line[0] else '#') != '#' { m.room.push(&was, Shell.Path(text = line)) }
-  }
+  states_in(&m, text, &was)
   m.sort_paths(&was.used())
   m.sort_paths(&now.used())
   if not matches(was.used(), now.used(), whole) {
