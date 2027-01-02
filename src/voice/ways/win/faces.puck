@@ -912,7 +912,7 @@ positional fn is_web(url: [u8]) -> bool {
   return Texts.starts_with(text = url, front = "https://") or Texts.starts_with(text = url, front = "http://")
 }
 
-// A scheme with nothing behind it is one too, as [`Sights` draws it.
+// A scheme with nothing behind it is one too, as `Sights` draws it.
 example { is_web("http://") and is_web("http://a") and is_web("https://") and is_web("https://a.b/c") }
 example { not is_web("http:/") and not is_web("ftp://a.example") and not is_web("") }
 
