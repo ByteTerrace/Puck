@@ -890,15 +890,27 @@ positional unsafe fn give(f: &Face, e: ptr) {
   let _ = i1(at = x11("XFlush"), a = f.display)
 }
 
-/// Writes what another program has copied to [to] and returns its bytes. A program that does not answer in 300 ms has
-/// nothing.
+// How many bytes of an answer to a paste are taken: [count] of them came in units of [format] bits, [rest] stayed
+// behind, and [room] is where they go.
+positional fn whole_paste(format: u64, count: u64, rest: u64, room: u64) -> u64 where result <= 16384 {
+  if format != 8 or rest != 0 or count > min(room, 16384) { return 0 }
+  return count
+}
+
+// All of it or nothing: one of which the system holds some back, or that has no room, is not cut.
+example { whole_paste(8, 5, 0, 5) == 5 and whole_paste(8, 16384, 0, 65536) == 16384 }
+example { whole_paste(8, 16384, 1, 65536) == 0 and whole_paste(8, 6, 0, 5) == 0 and whole_paste(32, 5, 0, 5) == 0 }
+
+/// Writes what another program has copied to [to] and returns its bytes, whole: one of more than 16384 bytes, or more
+/// than [to] holds, gives 0. A program that does not answer in 300 ms has nothing.
 export positional fn paste(f: &Face, to: &[u8]) -> u64 {
   let d = unsafe { f.display }
   if unsafe { d == null } { return 0 }
   let owner = unsafe { owner_of(at = x11("XGetSelectionOwner"), d = d, what = f.clipboard) }
   if owner == 0 { return 0 }
   if owner == f.own {
-    let count = min(u64(f.copied_count), length(to))
+    let count = u64(f.copied_count)
+    if count > length(to) { return 0 }
     Views.copy(to = to, from = f.copied[0..count])
     return count
   }
@@ -946,7 +958,7 @@ export positional fn paste(f: &Face, to: &[u8]) -> u64 {
   }
   let from = unsafe { ptr(told[4]) }
   if unsafe { status != 0 or from == null } { return 0 }
-  let count = min(if told[1] & 0xFFFFFFFF == 8 then told[2] else 0, length(to), 16384)
+  let count = whole_paste(told[1] & 0xFFFFFFFF, told[2], told[3], length(to))
   for i in 0..count { unsafe { to[i] = load(u8, from + i) else { break } } }
   let _ = unsafe { i1(at = x11("XFree"), a = from) }
   return count
