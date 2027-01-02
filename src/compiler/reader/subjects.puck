@@ -32,8 +32,9 @@ export struct Worked {
   node: u32 = nowhere type: u32 = 0 is_there: bool = false number: Exacts.Number = Exacts.Number()
 }
 
-/// A number that takes code to work out: the code, the type of what it gives, and the node that gives it.
-export struct Wanted { code: Core.Code type: u32 = 0 node: u32 = nowhere }
+/// A number that takes code to work out: the code, the type of what it gives, the node that gives it, and the steps of
+/// how many values it may take (`Interpreter.patience`).
+export struct Wanted { code: Core.Code type: u32 = 0 node: u32 = nowhere values: u32 = 1 }
 
 /// What came of one that ran: its numbers in [Subject.answered], or nothing, and whether a mistake that was told is the
 /// reason, or a check of its own that did not hold. [why] says how the run ended, and [check] is the node of that
@@ -52,6 +53,12 @@ export struct Answer {
 /// written.
 export struct Derived { does: u8 = 0 type: u32 = 0 made: [u8] = "" }
 
+/// What names stand for in every module of a program. It is one for all of them, since a program has hundreds.
+export struct Names {
+  modules: Maps.Map(u32, u32)   /// The number among [Subject.others] of each module, by its name.
+  language: Maps.Map(u32, u32)  /// The number of each name that the language has, and 256 more for one of a type.
+}
+
 /// A look-up of a name takes one step in a map, and of a type one row of the table of the process.
 export struct Subject {
   kept: Supplies.Supply     /// What lasts as long as the module.
@@ -64,8 +71,8 @@ export struct Subject {
   m: Modules.Module
   others: &[Modules.Shown]  /// All modules of the program that can be named, this one too,
   here: u32                 /// which has this number among them.
-  modules: Maps.Map(u32, u32)  /// The number among [Subject.others] of each module, by its name.
-  language: Maps.Map(u32, u32)  /// The number of each name that the language has, and 256 more for one of a type.
+  names: Names              /// What names stand for in every module of the program,
+  modules: Maps.Map(u32, u32)  /// and what this one alone calls other modules, which comes first.
   given: Lists.List(Modules.Meaning)  /// What names stand for in the declaration that is read, the last one first.
   worked: Lists.List(Worked)
   /// The reader runs no code. What the item that is read wants run stands here,
@@ -80,6 +87,9 @@ export struct Subject {
   refused: Lists.List(Modules.Doubt)  /// And of what a check did not hold when it ran.
   lacks: bool                    /// Whether there was one of these.
   told: u32
+  /// Whether a loop in the list of a constant may be read once for all its turns, and whether one was.
+  gathers: bool
+  has_gathered: bool
   /// Whether what the code of a constant asks is proved. Who only calls the module needs no more than its heads.
   proves: bool
   derived: [Derived]             /// The functions for types that the reading before this one asked for, and that stand
@@ -401,16 +411,16 @@ export positional fn is_known(s: &Subject, type: u32) -> bool { return s.desk.is
 /// Has a name stand for what [meaning] says in the whole module. The first one that says so has it.
 export positional fn mean(s: &Subject, meaning: Modules.Meaning) {
   let at = s.kept.put(&s.m.meanings, meaning)
-  keep_first(&s, &s.m.named, meaning.name, at)
+  named_first(&s.kept, &s.m.named, meaning.name, at)
 }
 
-positional fn keep(s: &Subject, to: &Maps.Map(u32, u32), key: u32, value: u32) {
-  if not Growable.put(into = &to, key = key, value = value, from = &s.kept.from) { s.kept.mark_short() }
+positional fn named(room: &Supplies.Supply, to: &Maps.Map(u32, u32), key: u32, value: u32) {
+  if not Growable.put(into = &to, key = key, value = value, from = &room.from) { room.mark_short() }
 }
 
-// As [keep], but a key that has a value keeps it.
-positional fn keep_first(s: &Subject, to: &Maps.Map(u32, u32), key: u32, value: u32) {
-  if Growable.put_if_absent(into = &to, key = key, value = value, from = &s.kept.from) == none { s.kept.mark_short() }
+// As [named], but a key that has a value keeps it.
+positional fn named_first(room: &Supplies.Supply, to: &Maps.Map(u32, u32), key: u32, value: u32) {
+  if Growable.put_if_absent(into = &to, key = key, value = value, from = &room.from) == none { room.mark_short() }
 }
 
 /// What the module has by the name [name], or nothing.
@@ -436,32 +446,38 @@ export positional fn meaning(s: &Subject, name: u32) -> Modules.Meaning {
   return if own.means != .nothing then own else s.spoken(name)
 }
 
-/// Has the names of the language stand for what it has by them.
-export positional fn speak(s: &Subject) {
-  for k in 1..length(Builtins.rows) { keep(&s, &s.language, s.run(Builtins.rows[k].text), u32(k)) }
+/// Notes the names of [shown] and of the language, which [types] has or gets, in memory of [room]. The first module of
+/// a name has it.
+export positional fn note_names(to: &Names, types: &Types.Table, shown: [Modules.Shown], room: &Supplies.Supply) {
+  for k in 0..min(length(shown), 1 << 30) { named_first(&room, &to.modules, shown[k].name, sat(u32(k))) }
+  for k in 1..length(Builtins.rows) { named(&room, &to.language, types.enter_run(Builtins.rows[k].text), u32(k)) }
   for k in 0..256u32 {
     let kind = Kinds.nth(k) else { continue }
-    keep(&s, &s.language, s.run(Kinds.name(of = kind)), k + 256)
+    named(&room, &to.language, types.enter_run(Kinds.name(of = kind)), k + 256)
   }
 }
 
-/// Has [s] see the modules [others], by their names. The first one of a name has it.
+/// Has [s] see the modules [others], by their names and by those that they have beside these. The first one of a name
+/// has it, but what the module itself calls one comes before all.
 export positional fn see(s: &Subject, others: &[Modules.Shown]) {
   s.others = others
   for k in 0..min(length(others), 1 << 30) {
-    keep_first(&s, &s.modules, others[k].name, sat(u32(k)))
-    for name in others[k].aliases.used() { keep_first(&s, &s.modules, name, sat(u32(k))) }
+    for name in others[k].aliases.used() {
+      if (s.names.modules.get(name) else nowhere) > k { named_first(&s.kept, &s.modules, name, sat(u32(k))) }
+    }
   }
   if let scope = &others[s.here].scope[0] {
     for pair in scope.locals.used() {
       let name = others[pair.key].name else { continue }
-      keep(&s, &s.modules, name, pair.value)
+      named(&s.kept, &s.modules, name, pair.value)
     }
   }
 }
 
 /// The other module that has the name [name], or [nowhere].
-export positional fn module_named(s: &Subject, name: u32) -> u32 { return s.modules.get(name) else nowhere }
+export positional fn module_named(s: &Subject, name: u32) -> u32 {
+  return s.modules.get(name) else (s.names.modules.get(name) else nowhere)
+}
 
 /// How many modules the program has that can be named.
 export positional fn others_count(s: &Subject) -> u32 { return u32(min(length(s.others), 1 << 30)) }
@@ -541,7 +557,7 @@ export positional fn stop(s: &Subject, node: u32, why: [u8]) {
 
 /// What the language has by the name [name], whatever the module calls so.
 export positional fn spoken(s: &Subject, name: u32) -> Modules.Meaning {
-  let at = s.language.get(name) else { return Modules.Meaning() }
+  let at = s.names.language.get(name) else { return Modules.Meaning() }
   return if at >= 256 then Modules.Meaning(name = name, means = .kind, at = at - 256)
       else Modules.Meaning(name = name, means = .built_in, at = at)
 }

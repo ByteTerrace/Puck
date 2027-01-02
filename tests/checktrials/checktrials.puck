@@ -29,9 +29,12 @@
 ///   processor, one that asks a counter, one that takes secrets and did not run twice, and one that does not hold.
 /// - Whether a check whose cache never settles tells what is wrong with the sources, and that it did not settle.
 /// - Whether a program that `link` takes from the cache is the one that it makes without it, and whether a `run` into
-///   another folder takes the plans of the run before. With `--cache-verify` both make all again and agree, and with
-///   `--cache-fault` the changed byte is found. Where nothing can be written into the cache folder, `link` says so.
+///   another folder takes the plans of the run before. With `--cache-verify` both make all again and agree, also on
+///   what was proved of each function of a merged cycle, and with `--cache-fault` the changed byte is found. Where
+///   nothing can be written into the cache folder, `link` says so.
 /// - Whether a program for the web has no function that nothing calls once its only call has its lines instead.
+/// - Whether a call that hands over one place twice is judged again once the body of the callee, or of what that calls
+///   in turn, is another one, and whether what is known of its module stays where any other body changes.
 /// - Whether `link` proves a caller again where only what its callee says changed, and makes its code again where only
 ///   what is written into it did.
 /// - Whether two files that declare one module are refused with both paths, with and without kept verdicts, and whether
@@ -142,6 +145,9 @@ unsafe fn command(start: ptr) -> u32 {
   try_recall(&r)
   try_joined(&r)
   try_joined_through(&r)
+  try_joined_below(&r)
+  try_joined_beside(&r)
+  try_joined_apart(&r)
   try_run(&r)
   try_names(&r)
   try_damage(&r)
@@ -1640,6 +1646,27 @@ entry(start: ptr) -> u32 { return twice(n = 4) }
 
 """
 
+// Two functions that call each other at their ends become one loop, for which each of them is proved by itself. What is
+// kept of the one is not what the other finds.
+const looped: [u8] = """
+module Looped
+fn even(n: u32 in 0..=40, sum: u32) -> u32 bound 64 {
+  if n == 0 { return sum }
+  return odd(n = n - 1, sum = wrap(sum + n * 3))
+}
+fn odd(n: u32 in 0..=40, sum: u32) -> u32 bound 64 {
+  let room = stack([u32; 64])
+  room[n] = sum
+  if n == 0 { return room[0] }
+  return even(n = n - 1, sum = sum ^ n)
+}
+entry(start: ptr) -> u32 {
+  let at = unsafe { u64(start) }
+  return wrap(even(n = u32(at % 40), sum = 1))
+}
+
+"""
+
 const narrow: [u8] = "fn small(x: u32) -> u32 in 0..=3 { return min(x, 3) }\n"
 const wide: [u8] = "fn small(x: u32) -> u32 in 0..=9 { return min(x, 3) }\n"
 const begins: [u8] = "entry(start: ptr) -> u32 { return use_it(x = 5) }\n"
@@ -1870,6 +1897,12 @@ positional fn try_link(r: &Run) {
   says(&r, "  and `--cache-verify` makes it again and agrees", verify, true, "")
   let fault = stack(["link", source, "--platform", system, "--out-file", out, "--cache-at", kept, "--cache-fault"])
   says(&r, "  and `--cache-fault` is found", fault, false, found)
+  write(&r, "link/looped.puck", looped)
+  let circle = path(&r, "link/looped.puck")
+  let linked = stack(["link", circle, "--platform", system, "--out-file", out, "--cache-at", kept])
+  says(&r, "a cycle that is merged is linked", linked, true, "")
+  let again = stack(["link", circle, "--platform", system, "--out-file", out, "--cache-at", kept, "--cache-verify"])
+  says(&r, "  and `--cache-verify` finds the same of each of its functions", again, true, "")
   // A file where the folder of the cache should be, so nothing can be kept.
   write(&r, "link/blocked", "")
   let unkept = stack(["link", source, "--platform", system, "--out-file", out, "--cache-at", path(&r, "link/blocked")])
@@ -1938,6 +1971,152 @@ positional fn try_joined(r: &Run) {
   let anew = path(&r, "joined/anew")
   let cold = said_of(&r, ["link", above, below, "--platform", system, "--out-file", out, "--cache-at", anew])
   hold(&r, "  in the words of a link with nothing cached", cold.code == warm.code and cold.text == warm.text, cold.text)
+}
+
+// Two modules that are the same but for the order in which their function does its two things. The one hands a place
+// over twice to the first, which is right only if that one reads in front of what it writes.
+const joined_apart: [u8] = """
+module Upper
+import Arenas
+import One
+import Two
+struct Desk { a: Arenas.Arena p: One.Pair r: Two.Pair s: Two.Pair }
+fn last(d: &Desk) -> u8 {
+  d.p = One.Pair(x = "", y = "")
+  d.r = Two.Pair(x = "", y = "")
+  d.s = Two.Pair(x = "", y = "")
+  let v = One.first(p = &d.p, q = &d.p, a = &d.a)
+  let w = Two.first(p = &d.r, q = &d.s, a = &d.a)
+  d.a.reset(0)
+  return (v[0] else 0) & (w[0] else 0)
+}
+"""
+
+// What is kept of a call knows whose body it read: here two modules change theirs, and no body is a new one.
+positional fn try_joined_apart(r: &Run) {
+  let early = joined_deep
+  let late = edited(&r, edited(&r, early, "  let had = p.x\n", ""), "return had", "return p.x")
+  let words = stack([
+    "check",
+    path(&r, "apart/upper.puck"),
+    path(&r, "apart/one.puck"),
+    path(&r, "apart/two.puck"),
+    "--cache-at",
+    path(&r, "apart/kept")
+  ])
+  write(&r, "apart/upper.puck", joined_apart)
+  write(&r, "apart/one.puck", edited(&r, early, "module Deep", "module One"))
+  write(&r, "apart/two.puck", edited(&r, late, "module Deep", "module Two"))
+  says(&r, "a place that is handed over twice passes where that body reads first", words, true, "All checks passed")
+  write(&r, "apart/one.puck", edited(&r, late, "module Deep", "module One"))
+  write(&r, "apart/two.puck", edited(&r, early, "module Deep", "module Two"))
+  says(&r, "  and is refused once two modules changed bodies", words, false, "error E019")
+}
+
+// That body alone is in the key: another one of the same module leaves the summaries of the middle one known.
+positional fn try_joined_beside(r: &Run) {
+  let system: [u8] = if Environment.is_windows() then "windows" else "linux"
+  let above = stack([path(&r, "beside/top.puck"), path(&r, "beside/middle.puck")])
+  let below = path(&r, "beside/lower.puck")
+  let traced = path(&r, "beside/trace.json")
+  let plain = r.program.room.joined([joined_below, "export fn beside(n: u8) -> u8 { return n & 3 }\n"])
+  write(&r, "beside/top.puck", joined_top)
+  write(&r, "beside/middle.puck", joined_between)
+  write(&r, "beside/lower.puck", plain)
+  let words = stack([
+    "link",
+    above[0],
+    above[1],
+    below,
+    "--platform",
+    system,
+    "--out-file",
+    path(&r, "beside/built.exe"),
+    "--cache-at",
+    path(&r, "beside/kept"),
+    "--trace",
+    traced
+  ])
+  let is_known: [u8] = "\"name\":\"Middle\",\"args\":{\"kept\":true}"
+  says(&r, "a module that hands a place over twice is linked", words, true, "")
+  hold(&r, "  and nothing was known of it", not has(text_of(&r, "beside/trace.json"), is_known), "")
+  write(&r, "beside/lower.puck", edited(&r, plain, "n & 3", "n & 7"))
+  says(&r, "  and again with another body beside the one that it reads", words, true, "")
+  hold(&r, "  and then its summaries are known", has(text_of(&r, "beside/trace.json"), is_known), "")
+}
+
+const joined_deep: [u8] = """
+module Deep
+import Arenas
+export struct Pair { x: [u8] y: [u8] }
+fn took(of: &Arenas.Arena, n: u8) -> [u8] {
+  let own = alloc([u8; 4], &of.source) else { return "" }
+  own[0] = n
+  return own
+}
+export fn first(p: &Pair, q: &Pair, a: &Arenas.Arena) -> [u8] {
+  let had = p.x
+  q.x = took(of = &a, n = 1)
+  return had
+}
+
+"""
+
+const joined_onto: [u8] = """
+module Onto
+import Arenas
+import Deep
+export fn first(p: &Deep.Pair, q: &Deep.Pair, a: &Arenas.Arena) -> [u8] { return Deep.first(p = &p, q = &q, a = &a) }
+
+"""
+
+const joined_upon: [u8] = """
+module Upper
+import Arenas
+import Deep
+import Onto
+struct Desk { a: Arenas.Arena p: Deep.Pair }
+fn last(d: &Desk) -> u8 {
+  d.p = Deep.Pair(x = "", y = "")
+  let v = Onto.first(p = &d.p, q = &d.p, a = &d.a)
+  d.a.reset(0)
+  return v[0] else 0
+}
+entry(start: ptr) -> u32 {
+  let d = stack(Desk)
+  return unsafe { if start == null then last(d = &d) else 1 }
+}
+
+"""
+
+// Calls with two arguments in front of [joined_upon], in which nothing can matter. Their functions have the numbers in
+// `Upper` that those of `Deep` have in `Onto`, and a number says which function it is only in one module.
+const joined_numbers: [u8] = """
+positional fn one(a: u8, b: u8) -> u8 { return a & b }
+positional fn two(a: u8, b: u8) -> u8 { return a | b }
+positional fn three(a: u8, b: u8) -> u8 { return a ^ b }
+positional fn four(a: u8, b: u8) -> u8 { return max(a, b) }
+export fn all(a: u8, b: u8) -> u8 { return one(a, b) ^ two(a, b) ^ three(a, b) ^ four(a, b) }
+"""
+
+// The walk of the callee walks what that calls in turn, so the body that matters is two calls below the one that hands
+// the place over twice, and the one between stays as it is.
+positional fn try_joined_below(r: &Run) {
+  let system: [u8] = if Environment.is_windows() then "windows" else "linux"
+  let above = path(&r, "deep/upper.puck")
+  let between = path(&r, "deep/onto.puck")
+  let below = path(&r, "deep/deep.puck")
+  let out = path(&r, "deep/built.exe")
+  let kept = path(&r, "deep/kept")
+  let head: [u8] = "struct Desk {"
+  write(&r, "deep/upper.puck", edited(&r, joined_upon, head, r.program.room.joined([joined_numbers, head])))
+  write(&r, "deep/onto.puck", joined_onto)
+  write(&r, "deep/deep.puck", joined_deep)
+  let words = stack(["link", above, between, below, "--platform", system, "--out-file", out, "--cache-at", kept])
+  says(&r, "a place that is handed over twice and then on is linked", words, true, "")
+  let late = edited(&r, edited(&r, joined_deep, "  let had = p.x\n", ""), "return had", "return p.x")
+  write(&r, "deep/deep.puck", late)
+  says(&r, "  and refused once the function below reads it behind what it puts there", words, false, "error E019")
 }
 
 const joined_between: [u8] = """

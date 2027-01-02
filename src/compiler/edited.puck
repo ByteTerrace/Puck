@@ -304,7 +304,8 @@ export positional fn is_in(c: &Code, value: u32, body: u32) -> bool {
 
 // ---- New rows
 
-/// A new value of [type], whose name is that of [like] with [tag] and [number] behind it, or without a number for 0.
+/// A new value of [type], whose name is that of [like] with [tag] and [number] behind it, or without a number for 0. It
+/// has none if [like] is a value that has none.
 export positional fn fresh(c: &Code, type: Pir.Type, like: u32, tag: [u8], number: u32) -> u32 {
   return c.named(type, like, nowhere, tag, number)
 }
@@ -317,6 +318,11 @@ export positional fn fresh_lane(c: &Code, like: u32, nth: u32, tag: [u8], number
 positional fn named(c: &Code, type: Pir.Type, like: u32, nth: u32, tag: [u8], number: u32) -> u32 {
   let at = c.names.count
   let before = (c.values.get(like) else Pir.Value()).name
+  c.room.push(&c.notes, Note())
+  // One like no other has [tag] for its name.
+  if like != nowhere and before.count == 0 {
+    return c.room.put(&c.values, Pir.Value(type = type, step = nowhere))
+  }
   let start = before.view(c.names.used()) else ""
   c.room.push_all(&c.names, start)
   if nth != nowhere {
@@ -326,7 +332,6 @@ positional fn named(c: &Code, type: Pir.Type, like: u32, nth: u32, tag: [u8], nu
   c.room.push_all(&c.names, tag)
   if number != 0 { c.room.push_number(&c.names, number) }
   let name = Spans.between(at = at, end = c.names.count)
-  c.room.push(&c.notes, Note())
   return c.room.put(&c.values, Pir.Value(type = type, name = name, step = nowhere))
 }
 
@@ -1075,7 +1080,7 @@ positional fn bring(c: &Code, body: &Pir.Body, owner: u32, tag: [u8], number: u3
   let runs = c.operands.count
   for v in body.values {
     var value = v
-    if number != 0 {
+    if number != 0 and v.name.count != 0 {
       value.name = c.room.put_all(&c.names, v.name.view(body.names) else "")
       c.room.push_all(&c.names, tag)
       c.room.push_number(&c.names, number)
@@ -1244,10 +1249,11 @@ export positional fn replace_code(
   return true
 }
 
-// The lists of a module that hold the code of its functions.
-enum Part: u8 { steps = 0 values = 1 regions = 2 operands = 3 numbers = 4 distances = 5 fillers = 6 names = 7 }
+/// The lists of a module that hold the code of its functions.
+export enum Part: u8 { steps = 0 values = 1 regions = 2 operands = 3 numbers = 4 distances = 5 fillers = 6 names = 7 }
 
-positional fn part_of(f: Pir.Function, part: Part) -> Spans.Span {
+/// The rows of [f] in the list [part].
+export positional fn part_of(f: Pir.Function, part: Part) -> Spans.Span {
   match part {
     steps { return f.steps }
     values { return f.values }
@@ -1260,7 +1266,8 @@ positional fn part_of(f: Pir.Function, part: Part) -> Spans.Span {
   }
 }
 
-positional fn set_part(f: &Pir.Function, part: Part, now: Spans.Span) {
+/// Has [f] have the rows [now] of the list [part].
+export positional fn set_part(f: &Pir.Function, part: Part, now: Spans.Span) {
   match part {
     steps { f.steps = now }
     values { f.values = now }

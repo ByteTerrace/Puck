@@ -23,15 +23,14 @@
 /// `spec/abi.md` says.
 module Blocks
 import Edited
-import Emptied
 import Hidden
 import Integers
 import Lists
 import Pir
-import PutBack
 import Regions
 import Spans
 import StructCopies
+import Supplies
 import Unused
 import Views
 
@@ -55,7 +54,8 @@ export struct Own {
   changes: bool = false
   gives: u32 = 0         // The bytes that it writes where its caller says, or 0.
   parts: Spans.Span = Spans.Span()
-  touches: bool = false  // It has blocks.
+  touches: bool = false  /// It has blocks.
+  is_split: bool = false  // Its steps are those of a loop whose turns go to several threads.
   secret: bool = false   // It takes or gives a secret, as one of another module can too.
 }
 
@@ -160,39 +160,27 @@ export struct Work {
   out: u32                      // The block that the caller gives, or 0.
 }
 
-/// Does the functions of [m]. Those that [stays] has, by symbol, are called from elsewhere too. [w] is empty.
-export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, stays: [bool], w: &Work) {
-  w.all = c.rows.zeros(m.symbols.count)
-  for s in m.steps.used() { if s.op == .split { if let own = &w.all[s.symbol] { own.touches = true } } }
+/// Says in [w], which is empty, what each function of [m] is to take and give, in memory of [room]. Those that [stays]
+/// has, by symbol, are called from elsewhere too. [change] then does one function after the other, in any order.
+export positional fn plan_all(room: &Supplies.Supply, m: &Pir.Module, stays: [bool], w: &Work) {
+  w.all = room.zeros(m.symbols.count)
+  for s in m.steps.used() { if s.op == .split { if let own = &w.all[s.symbol] { own.is_split = true } } }
   for e in m.externals.used() { if let own = &w.all[e.name] { own.secret = Hidden.is_signed_outside(e) } }
-  var any_changes = false
   for k in 0..m.functions.count {
     let f = m.functions.used()[k] else { break }
     let own = &w.all[f.name] else { return }
-    let is_split = own.touches
-    own.touches = false
     own.secret = Hidden.is_signed(&m, f)
     own.row = k + 1
-    if is_split or (stays[f.name] else true) or f.stage != .none or f.effect == .gpu or f.inbound != .puck { continue }
+    let is_called = own.is_split or (stays[f.name] else true)
+    if is_called or f.stage != .none or f.effect == .gpu or f.inbound != .puck { continue }
     if not Pir.show(of = &m, function = f, to = &w.body) { return }
-    plan(&c, &w, &m, f, &own)
-    any_changes = any_changes or own.changes
+    plan(&room, &w, &m, f, &own)
   }
-  if not any_changes { return }
-  for k in 0..m.functions.count {
-    let f = m.functions.used()[k] else { break }
-    let own = w.all[f.name] else { return }
-    if not is_asked(&w, &m, own, f) { continue }
-    if not make_row(&c, &to, &w, &m, own, k) { break }
-    let is_touched = w.blocks.count != 0
-    c.tidy(&m, false)
-    if let row = &w.all[f.name] { row.touches = is_touched }
-  }
-  raise(&w, &m)
 }
 
-// Whether the pass has something to do with [f]: it takes or gives something else now, or one that it calls does.
-positional fn is_asked(w: &Work, m: &Pir.Module, own: Own, f: Pir.Function) -> bool {
+/// Whether the pass has something to do with [f], of which [own] is planned: it takes or gives something else now, or
+/// one that it calls does.
+export positional fn is_asked(w: &Work, m: &Pir.Module, own: Own, f: Pir.Function) -> bool {
   if f.effect == .gpu or length(w.parts.used()) == 0 { return false }
   return own.changes or calls_any(&w, &m, f, (one) { one.changes })
 }
@@ -202,18 +190,6 @@ positional fn calls_any(w: &Work, m: &Pir.Module, f: Pir.Function, holds: fn(one
   return any(for s in (f.steps.view(m.steps.used()) else []) {
     s.op == .call and holds(one = w.all[s.symbol] else Own())
   })
-}
-
-// Makes the function in row [row]. Returns `false`, and leaves it as it was, if there is no memory.
-positional fn make_row(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Module, own: Own, row: u32) -> bool {
-  let f = m.functions.get(row) else { return false }
-  if not Pir.show(of = &m, function = f, to = &w.body) { return false }
-  make(&c, &to, &w, &m, own)
-  PutBack.write(&c, &to, &m, row)
-  if not c.is_short() { return true }
-  // It says what it takes and gives now, and its code is still the one from before.
-  let _ = m.functions.set(index = row, item = f)
-  return false
 }
 
 // How many registers a value of [type] takes.
@@ -232,7 +208,7 @@ positional fn place_for(type: Pir.Type, end: u32) -> u32 {
 }
 
 // Says what [f] is to take and give. The members of a struct are parameters beside each other ([Pir.joins]).
-positional fn plan(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, own: &Own) {
+positional fn plan(room: &Supplies.Supply, w: &Work, m: &Pir.Module, f: Pir.Function, own: &Own) {
   let params = (w.body.regions[0] else Pir.Region()).params
   let at = w.parts.count
   // What takes or gives a secret says so of each number by itself (`spec/secrets.md`): it stays as it is.
@@ -253,7 +229,7 @@ positional fn plan(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, o
     }
     let by_address = words >= least and count > 1
     if by_address { own.changes = true }
-    c.rows.push(&w.parts, if by_address then Part(count = count, bytes = bytes) else Part(count = 1))
+    room.push(&w.parts, if by_address then Part(count = count, bytes = bytes) else Part(count = 1))
     wrap(k += if by_address then count else 1)
   }
   own.parts = Spans.between(at = at, end = w.parts.count)
@@ -270,8 +246,8 @@ positional fn plan(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, o
   }
 }
 
-// Has each function that has blocks, or calls one that has, say that it reads and writes memory.
-positional fn raise(w: &Work, m: &Pir.Module) {
+/// Has each function that has blocks ([Own.touches]), or calls one that has, say that it reads and writes memory.
+export positional fn raise(w: &Work, m: &Pir.Module) {
   var again = true
   while again bound nowhere {
     again = false
@@ -291,9 +267,19 @@ positional fn raise(w: &Work, m: &Pir.Module) {
 
 // ---- One function
 
-positional fn make(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Module, own: Own) {
-  c.renew(&to)
-  c.read(&w.body)
+/// Changes the function [f], whose code is [body] and which [c] has just read, to what [own] plans. [f] says behind it
+/// what it takes and gives, and the rows of its parameters lie in [params], in memory of [Edited.Code.rows]. [w] is new
+/// for each function and has of [plan_all] only [Work.all] and [Work.parts], which are not written: threads can share
+/// them. What else it gets lasts as long as what [c] has read. Returns whether the function has blocks.
+export positional fn change(
+  c: &Edited.Code,
+  w: &Work,
+  body: Pir.Body,
+  own: Own,
+  f: &Pir.Function,
+  params: &Lists.List(Pir.Param),
+) -> bool {
+  w.body = body
   Regions.carry(&c)
   Regions.thread(&c)
   // A choice by a secret has no jump, so one that holds a secret keeps its choices as they are.
@@ -312,16 +298,6 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Modul
   w.begun = c.room.zeros(c.steps.count)
   w.ended = c.room.zeros(c.steps.count)
   w.calling = c.room.zeros(c.steps.count)
-  Emptied.empty(&w.blocks, false)
-  Emptied.empty(&w.reads, false)
-  Emptied.empty(&w.built, false)
-  Emptied.empty(&w.uses, false)
-  Emptied.empty(&w.spots, false)
-  Emptied.empty(&w.flows, false)
-  Emptied.empty(&w.turns, false)
-  Emptied.empty(&w.behind, false)
-  w.calls = 0
-  w.out = 0
   w.area = c.fresh(Pir.single(kind = .ptr), nowhere, "blocks", 0)
   w.passed = c.room.zeros(c.steps.count)
   w.read_from = c.room.zeros(u64(c.values.count) + 1)
@@ -342,7 +318,7 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Modul
     }
   }
 
-  take(&c, &w, &m, own)
+  take(&c, &w, own, &f, &params)
   var walk = c.walk(0)
   while walk.at != nowhere and not c.room.short bound nowhere {
     let next = c.next(walk)
@@ -352,12 +328,12 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Modul
     if step.region != 0 and not walk.done {
       if step.op == .loop { enter(&c, &w, at) }
       read_all(&c, &w, at)
-      w.begun[at] = w.uses.count else { return }
+      w.begun[at] = w.uses.count else { return false }
       if step.op == .loop and (w.calling[at] else true) { wrap(w.calls += 1) }
     } else if step.op == .branch {
       join(&c, &w, at)
     } else if step.op == .yield {
-      w.ended[at] = w.calls else { return }
+      w.ended[at] = w.calls else { return false }
     } else if step.op == .call {
       call(&c, &w, at)
       wrap(w.calls += 1)
@@ -377,6 +353,7 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Modul
     walk = next
   }
   settle(&c, &w)
+  return w.blocks.count != 0
 }
 
 // Notes that the pass has come to what the step [at] reads.
@@ -464,8 +441,7 @@ positional fn moved(top: Pir.Top, places: [u32]) -> Pir.Top {
 }
 
 // Has the function take what [own] says.
-positional fn take(c: &Edited.Code, w: &Work, m: &Pir.Module, own: Own) {
-  let row = wrap(own.row - 1)
+positional fn take(c: &Edited.Code, w: &Work, own: Own, f: &Pir.Function, all: &Lists.List(Pir.Param)) {
   if not own.changes { return }
   let was = c.room.copy(c.params(0))
   let said = c.room.copy(w.body.params)
@@ -520,9 +496,8 @@ positional fn take(c: &Edited.Code, w: &Work, m: &Pir.Module, own: Own) {
     }
   }
   c.set_params(0, params.used())
-  let f = &m.functions.used()[row] else { return }
-  f.params = c.rows.put_all(&m.params, rows.used())
-  if own.gives != 0 { f.gives = Spans.Span(at = m.outcomes.count) }
+  f.params = c.rows.put_all(&all, rows.used())
+  if own.gives != 0 { f.gives = Spans.Span() }
 }
 
 // ---- Reading
@@ -1226,7 +1201,7 @@ positional fn elsewhere(c: &Edited.Code, w: &Work, number: u32, at: u32) -> u32 
 
 // Numbers the regions, each before those within it, so that these follow it without a gap, and so do the regions of
 // one step with all within them. The numbers hold while no region is added and no step with one is moved or taken out:
-// [divide] is the last of this pass to do that, and [make] numbers each function anew behind it.
+// [divide] is the last of this pass to do that, and [change] numbers each function anew behind it.
 positional fn number_regions(c: &Edited.Code, w: &Work) {
   w.region_first = c.room.zeros(c.regions.count)
   w.region_last = c.room.zeros(c.regions.count)

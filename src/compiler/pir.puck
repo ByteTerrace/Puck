@@ -482,7 +482,9 @@ export struct Step {
 /// A value.
 export struct Value {
   type: Type = Type()
-  name: Spans.Span = Spans.Span()  /// Its name, in the [Module.names] of the function.
+  /// Its name, in the [Module.names] of the function. One that a pass makes of its own has none, since most are made in
+  /// code that nobody reads, and stands in a text by its number ([PirText]).
+  name: Spans.Span = Spans.Span()
   step: u32 = 0  /// The step that defines it, or [nowhere] for a parameter of its region.
   region: u32 = 0  /// The region in which it is defined. It can be read there and in the regions within.
 }

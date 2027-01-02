@@ -22,9 +22,11 @@
 module Versions
 import Traces
 import Abilities
+import BuildCaches
 import Core
 import Crews
 import Keyed
+import KeptFacts
 import Lists
 import Lowered
 import Merging
@@ -49,6 +51,8 @@ export struct Versions {
   /// The threads, if somebody lends some. Lowering recurses for each construct that stands in another, up to
   /// `Weaving.most_deep`, which takes more than the stack of `Commands.crew`: lend `Commands.deep_crew`.
   crew: Crews.Crew
+  cache: &[BuildCaches.Cache]  /// Where what the walks of functions find is kept, or nothing. Set it before [make].
+  gate: Crews.Gate          // Whose turn it is there.
   tells: bool               /// Whether each step says where it comes from ([Edited.place_of]). Set it before [make].
   checks_trials: bool       /// Whether each proof looks whether a step back left all as it was. Set it before [make].
   differed: u32             /// One more than the number of a version whose proof did not, or 0.
@@ -296,6 +300,10 @@ positional fn known(v: &Versions) -> Workers.Known {
       noted = v.noted,
       addressed = v.addressed.used(),
       seconds = v.seconds.used(),
+      facts = KeptFacts.Store(
+        cache = v.cache,
+        turn = Crews.Turn(crew = v.crew, gate = view_from_pointer(&[Crews.Gate], address(v.gate), 1)),
+      ),
     )
   }
 }

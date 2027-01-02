@@ -8,6 +8,7 @@
 /// A key costs as much as the function has steps and names, and reading code back as much as it has bytes.
 module Kept
 import Arenas
+import CacheDigests
 import CachedCode
 import Emitted
 import Linked
@@ -49,7 +50,7 @@ export positional fn key_of(
   room.push_all(&all, shape)
   named(&m, f.name, &all, &room)
   for symbol in keys.steps.names.met.used() { named(&m, symbol, &all, &room) }
-  return room.sha256(all.used())
+  return CacheDigests.digest(&room, all.used())
 }
 
 // Puts the name of [symbol] behind [to], with its length in front.

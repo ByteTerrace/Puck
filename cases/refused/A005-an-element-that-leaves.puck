@@ -1,0 +1,15 @@
+// Each element of a list is there. What stands for the turns of one is no loop that an element could leave, however many
+// turns there are.
+module Left
+const skipped: [u32 in 5..=9; 4] = [for i in 0..4 { if i == 2 { continue } 5 }]  // says A005
+const ended: [u32; 4] = [for i in 0..4 { if i == 2 { break } i }]  // says A005
+const one: [u32; 1] = [for i in 0..1 { if i == 0 { continue } i }]  // says A005
+
+module Kept
+// A loop of the element itself can be left.
+const all: [u32; 3] = [for i in 0..3 {
+    var n = 0u32
+    for k in 0..9 { if k > i { break } n = k }
+    n
+  }]
+example { all[2] == 2 }

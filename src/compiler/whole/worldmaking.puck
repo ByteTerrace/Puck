@@ -28,7 +28,6 @@
 module Worldmaking
 import Arenas
 import Blueprints
-import ByBlock
 import BuildCaches
 import CodeMaps
 import CardTarget
@@ -63,6 +62,7 @@ import Referents
 import Relied
 import Retelling
 import Said
+import Shaping
 import SourceDigests
 import Sourcing
 import Spans
@@ -1630,6 +1630,7 @@ positional fn code(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
   let types = Sourcing.table(&w.program)
   if not versions.begin(types, w.program.shown.used(), k, &by) { return refuse(&w, sheet.name, no_memory) }
   versions.crew = order.crew
+  versions.cache = w.program.cache
   versions.tells = order.keeps_steps or order.maps
   w.maps_code = order.maps
   let is_right = imaged(&w, &versions, k, order, &sheet)
@@ -1816,7 +1817,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   sheet.entries = roots.count
   sheet.forms = w.room.zeros(length(Composing.forms))
   let before = w.program.wrong
-  let _ = Upholding.uphold(&w.room, &w.program, &v, &m, [], order.crew, &system(&w)[0])
+  let _ = Upholding.uphold(&w.room, &w.program, &v, &m, aside, [], order.crew, &system(&w)[0])
   Sourcing.settle(&w.program)
   if w.program.wrong > before { return false }
   // In front of the split, which leaves out the code of the lines.
@@ -1870,7 +1871,7 @@ positional fn emitted(
     let page = stack(m)
     if not Merged.keep_shared(&again, &page, roots.used(), false) { return refuse(&w, sheet.name, no_memory) }
     if not row.registers {
-      if not web(&w, &origins, &v, &page, roots.used(), &sheet, &told) { return false }
+      if not web(&w, &origins, &v, &page, roots.used(), order.crew, &sheet, &told) { return false }
       if not w.universal { return true }
     } else if w.universal {
       if not other_web(&w, &page, roots.used(), &sheet) { return false }
@@ -1880,7 +1881,7 @@ positional fn emitted(
   if row.registers and order.through != .nothing {
     // What a page would be given is checked as such, and the machine code that is made of it once more.
     if not Inspecting.web(&w.program, &origins, &v, &m, &system(&w)[0]) { return false }
-    if not read_back(&w, &m, &again, &roots, order.through, sheet.name, &told) { return false }
+    if not read_back(&w, &m, &again, &roots, order, sheet.name, &told) { return false }
     Inspecting.renumbered(&origins, &v, &m, &w.room)
   }
   return native_code(&w, &origins, &v, &m, roots.used(), order, &sheet, &told)
@@ -1909,12 +1910,8 @@ positional fn native_code(
   let why = stack(Texts.Writer(to = stack([u8; 4096])))
   // Until here the steps are those of the versions, unless a pass made them anew.
   Edited.own_rows(&v.o.room, &m)
-  if not ByBlock.run(&m, roots, &v.o.room, &system(&w)[0], &why) {
+  if not Shaping.run(&m, &v.o.room, &system(&w)[0], Shaping.Order(roots = roots, crew = order.crew), &why) {
     return refuse(&w, sheet.name, Texts.shortened(w = &why))
-  }
-  // One step of the branches that ask one number, behind all that changes steps.
-  if not Polishing.ways(&m, &v.o.room, &system(&w)[0]) {
-    return refuse(&w, sheet.name, no_memory)
   }
   if w.universal {
     for target in stack([Targets.Which.x64_wide, .arm64]) {
@@ -1983,14 +1980,14 @@ positional fn read_back(
   m: &Pir.Module,
   again: &Edited.Code,
   roots: &Lists.List(u32),
-  through: Through,
+  order: Order,
   module: [u8],
   told: &Texts.Writer,
 ) -> bool {
   let exports = WebTarget.numbered(&w.room, roots.used())
   let made = stack(WebTarget.Made)
-  let order = WebTarget.Order(is_wide = through == .wide)
-  if not WebTarget.write(&w.room, &system(&w)[0], &m, exports, order, &told, &made) {
+  let how = WebTarget.Order(is_wide = order.through == .wide, crew = order.crew)
+  if not WebTarget.write(&w.room, &system(&w)[0], &m, exports, how, &told, &made) {
     return refuse(&w, module, Texts.shortened(w = &told))
   }
   let names: &[[u8]] = w.room.zeros(roots.count)
@@ -2306,8 +2303,9 @@ positional fn stage_image(
     return refuse(&w, module, Polishing.lacks_words(&did))
   }
   w.untaken = w.room.joined([w.untaken, did.untaken])
-  if not ByBlock.run(&m, roots, &rows, &by, &told) { return refuse(&w, module, Texts.shortened(w = &told)) }
-  if not Polishing.ways(&m, &rows, &by) { return refuse(&w, module, no_memory) }
+  if not Shaping.run(&m, &rows, &by, Shaping.Order(roots = roots), &told) {
+    return refuse(&w, module, Texts.shortened(w = &told))
+  }
   let l = stack(Placing.Linker)
   var whom = goal(order)
   whom.wider = true
@@ -2460,6 +2458,7 @@ positional fn web(
   v: &Versions.Versions,
   m: &Pir.Module,
   roots: [u32],
+  crew: Crews.Crew,
   sheet: &Composing.Sheet,
   told: &Texts.Writer,
 ) -> bool {
@@ -2468,8 +2467,8 @@ positional fn web(
   // By their numbers, which is how a host finds them, with `begin` and `migrate` behind the others.
   let exports = WebTarget.numbered(&w.room, roots)
   let made = stack(WebTarget.Made)
-  let is_written = WebTarget.write(&w.room, &by, &m, exports, WebTarget.Order(), &told, &made)
-      and WebModules.holds(&by, made.bytes, length(exports), &m, WebTarget.ranges(&w.room, &made, &m), &told)
+  let is_written = WebTarget.write(&w.room, &by, &m, exports, WebTarget.Order(crew = crew), &told, &made)
+      and WebModules.holds(&by, crew, made.bytes, length(exports), &m, WebTarget.ranges(&w.room, &made, &m), &told)
   if not is_written {
     return refuse(&w, sheet.name, Texts.shortened(w = &told))
   }
@@ -2495,8 +2494,16 @@ positional fn web(
   if not made.has_wide { return web_frames(&w, &sheet, &m, roots, &made, true) or refuse(&w, sheet.name, no_slot) }
   // For the browsers with wide arithmetic. It takes the same of others in the same order.
   let wide = stack(WebTarget.Made)
-  let is_wide_written = WebTarget.write(&w.room, &by, &m, exports, WebTarget.Order(is_wide = true), &told, &wide)
-      and WebModules.holds(&by, wide.bytes, length(exports), &m, WebTarget.ranges(&w.room, &wide, &m), &told)
+  let is_wide_written = WebTarget.write(
+    &w.room,
+    &by,
+    &m,
+    exports,
+    WebTarget.Order(is_wide = true, crew = crew),
+    &told,
+    &wide,
+  )
+      and WebModules.holds(&by, crew, wide.bytes, length(exports), &m, WebTarget.ranges(&w.room, &wide, &m), &told)
   if not is_wide_written {
     return refuse(&w, sheet.name, Texts.shortened(w = &told))
   }

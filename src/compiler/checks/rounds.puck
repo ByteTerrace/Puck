@@ -1,0 +1,246 @@
+/// Turns that stand in an order, of which some are taken at once, and nobody can tell from what they leave.
+///
+/// Each seat has one turn in a round. A turn reads what its own seat and those beside it say, and changes what its own
+/// says. So it can begin once those beside it that come before it are done, and those that come behind it wait until it
+/// is: each reads what it would have read in the order. What all seats know is another matter. A turn that finds more
+/// of it ends the round for those behind it ([finds]), since these would have known it too: whoever takes turns takes
+/// back what they did, once those in front are done, adds what was found, and goes on behind it ([settled], [resume]).
+///
+///     let r = stack(Rounds.Round(beside = ..))
+///     r.seats = room.zeros(count)
+///     r.begin()
+///     while not r.is_over() {
+///       if let nth = r.settled() {
+///         for k in nth + 1..count { if r.is_done(k) { /* take back the turn of k */ } }
+///         /* add what nth found */
+///         r.resume()
+///       }
+///       let k = r.next() else { /* wait for one of another thread */ }
+///       /* the turn of k */
+///       if is_new { r.finds(k) } else { r.ends(k) }
+///     }
+///
+/// The turns themselves can lie on any thread. All that is said here to a [Round] needs its lock.
+module Rounds
+import Arenas
+import Graphs
+
+/// Where the turn of a seat stands.
+export enum Stand: u8 { waits = 0 runs = 1 done = 2 }
+
+/// A seat: how many of those beside it that come before it are not done, and where its own turn stands.
+export struct Seat { waits: u32 = 0 stand: Stand = .waits }
+
+/// A round. Who stands beside whom is said both ways in [beside].
+export struct Round {
+  seats: &[Seat] = []
+  beside: Graphs.Graph = Graphs.Graph(ways = [], ends = [])
+  left: u32 = 0           // How many are not done.
+  running: u32 = 0        /// How many turns are under way.
+  stop: u32? = none       // The first one that found something, or that has to be alone. Nobody behind it begins.
+  is_alone: bool = false  // Whether the one at [stop] has its turn with no other beside it.
+}
+
+/// Begins a round in which nobody had a turn.
+export positional fn begin(r: &Round) {
+  r.left = u32(min(length(r.seats), greatest(u32)))
+  r.running = 0
+  r.stop = none
+  r.is_alone = false
+  let seats = r.seats
+  for k in 0..length(seats) { seats[k] = Seat() }
+  count_all(&r)
+}
+
+// Counts anew for whom each seat waits.
+positional fn count_all(r: &Round) {
+  for k in 0..u32(min(length(r.seats), greatest(u32))) {
+    let waits = u32(count(for other in r.beside.outgoing(at = k) where other < k and not is_done(&r, other)))
+    if let seat = &r.seats[k] { seat.waits = waits }
+  }
+}
+
+/// Whether the seat [k] had its turn.
+export positional fn is_done(r: &Round, k: u32) -> bool { return (r.seats[k] else Seat()).stand == .done }
+
+/// Whether all had their turns, and nothing that one found is left to add.
+export positional fn is_over(r: &Round) -> bool { return r.left == 0 and r.stop == none }
+
+/// The first seat whose turn can begin now, which is under way from here on, or `none`. Looking for it takes a step for
+/// each seat, which is little beside a turn.
+export positional fn next(r: &Round) -> u32? {
+  let count = u32(min(length(r.seats), greatest(u32)))
+  let end = if let stop = r.stop then (if r.is_alone then sat(stop + 1) else stop) else count
+  for k in (if r.is_alone then (r.stop else 0) else 0)..min(end, count) {
+    let seat = &r.seats[k] else { break }
+    if seat.stand != .waits or seat.waits != 0 { continue }
+    seat.stand = .runs
+    sat(r.running += 1)
+    return k
+  }
+  return none
+}
+
+/// The turn of [k] is over.
+export positional fn ends(r: &Round, k: u32) {
+  let seat = &r.seats[k] else { return }
+  seat.stand = .done
+  r.running = sat(r.running - 1)
+  r.left = sat(r.left - 1)
+  if r.is_alone {
+    r.is_alone = false
+    r.stop = none
+  }
+  for other in r.beside.outgoing(at = k) {
+    if other <= k { continue }
+    if let one = &r.seats[other] { one.waits = sat(one.waits - 1) }
+  }
+}
+
+/// The same, and it found something that all behind it have to know.
+export positional fn finds(r: &Round, k: u32) {
+  ends(&r, k)
+  stops_at(&r, k)
+}
+
+/// The turn of [k] came to nothing, since it reads more than what is beside it. It comes again with nobody else under
+/// way, once all in front of it are done.
+export positional fn holds(r: &Round, k: u32) {
+  if let seat = &r.seats[k] { seat.stand = .waits }
+  r.running = sat(r.running - 1)
+  stops_at(&r, k)
+}
+
+positional fn stops_at(r: &Round, k: u32) { r.stop = min(r.stop else k, k) }
+
+/// The seat at which the round stopped, once all in front of it are done and no turn is under way. The turns of those
+/// behind it that are done have to be taken back then, before [resume].
+export positional fn settled(r: &Round) -> u32? {
+  let stop = r.stop else { return none }
+  if r.running != 0 or r.is_alone { return none }
+  if any(for k in 0..stop { not is_done(&r, k) }) { return none }
+  return stop
+}
+
+/// Goes on behind [settled]: those behind have their turns again, and one that was held has its own now.
+export positional fn resume(r: &Round) {
+  let stop = r.stop else { return }
+  for k in u64(stop) + 1..length(r.seats) {
+    let seat = &r.seats[k] else { break }
+    if seat.stand == .done { sat(r.left += 1) }
+    seat.stand = .waits
+  }
+  count_all(&r)
+  r.is_alone = not is_done(&r, stop)
+  if not r.is_alone { r.stop = none }
+}
+
+const chairs: u32 = 7
+const most_hands: u32 = 4
+
+positional fn has(bits: u8, k: u32) -> bool { return k < 8 and (bits >> k) & 1 != 0 }
+
+struct Hand { k: u32? = none says: u64 = 0 found: u64 = 0 is_held: bool = false }
+
+// What the seats say behind two rounds of turns that read all that they may, on [hands] threads, each of which ends its
+// turn when [picks] says so, or one behind the other for 0. What one finds is what all know then. A seat in [helds]
+// notices that it reads a seat that is not beside it, and has to be alone for that.
+positional fn played(
+  says: &[u64; chairs],
+  ways: [u8; 10],
+  finds_at: u8,
+  helds: u8,
+  hands: u32,
+  picks: [u8; 32],
+) -> u64 {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let edges = stack([Graphs.Edge; 20])
+  for k in 0..length(ways) {
+    let way = ways[k]
+    let from: u32 = way % chairs
+    let to: u32 = way / 16 % chairs
+    edges[2 * k] = Graphs.Edge(from = from, to = to) else { break }
+    edges[2 * k + 1] = Graphs.Edge(from = to, to = from) else { break }
+  }
+  let r = stack(Round)
+  if not Graphs.build(to = &r.beside, edges = edges, count = chairs, from = &arena.source) { return 0 }
+  r.seats = stack([Seat; chairs])
+  var known: u64 = 1
+  let was = stack([u64; chairs])
+  let found = stack([u64; chairs])
+  let under_way = stack([Hand; most_hands])
+  var at: u32 = 0
+  for round in 0..2u32 {
+    r.begin()
+    while not r.is_over() bound 2000 {
+      if let nth = r.settled() {
+        for k in 0..chairs { if k > nth and r.is_done(k) { says[k] = was[k] } }
+        if r.is_done(nth) { known = hash(known, found[nth] else 0) }
+        r.resume()
+      }
+      // Each free hand takes a turn, which reads as it begins.
+      for h in 0..max(hands, 1) {
+        let hand = &under_way[h] else { break }
+        if hand.k != none { continue }
+        let k = r.next() else { break }
+        var sum = hash(says[k] else 0, known)
+        for other in r.beside.outgoing(at = k) { sum = hash(says[other] else 0, sum) }
+        let reads_far = has(helds, k)
+        if reads_far { for other in 0..chairs { sum = hash(says[other], sum) } }
+        hand = Hand(
+          k = k,
+          says = sum,
+          found = if has(finds_at, k) and round == 0 then sum | 1 else 0,
+          is_held = reads_far and not r.is_alone,
+        )
+      }
+      // And one of those under way ends.
+      let pick: u32 = picks[at % 32]
+      at = wrap(at + 1)
+      for n in 0..most_hands {
+        let hand = &under_way[(pick + n) % most_hands] else { break }
+        let k = hand.k else { continue }
+        if hand.is_held {
+          r.holds(k)
+        } else {
+          was[k] = says[k] else { break }
+          says[k] = hand.says else { break }
+          found[k] = hand.found else { break }
+          if hand.found != 0 { r.finds(k) } else { r.ends(k) }
+        }
+        hand = Hand()
+        break
+      }
+    }
+    if not r.is_over() or r.running != 0 { return 0 }
+  }
+  return known
+}
+
+// On any number of threads, in whatever order the turns end, each leaves what it leaves in the order.
+property(ways: [u8; 10], finds_at: u8, helds: u8, hands: u32 in 2..=most_hands, picks: [u8; 32]) {
+  let plain = stack([u64; chairs])
+  let others = stack([u64; chairs])
+  let known = played(&plain, ways, finds_at, helds, 1, picks)
+  known != 0 and played(&others, ways, finds_at, helds, hands, picks) == known and others == plain
+}
+
+// Two that do not stand beside each other are under way at once, and a third that stands beside the first waits.
+example {
+  let r = stack(Round)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let edges = stack([Graphs.Edge(from = 0, to = 2), Graphs.Edge(from = 2, to = 0)])
+  Graphs.build(to = &r.beside, edges = edges, count = 3, from = &arena.source)
+  r.seats = stack([Seat; 3])
+  r.begin()
+  r.next() == 0 and r.next() == 1 and r.next() == none
+  r.finds(1)
+  r.settled() == none
+  r.ends(0)
+  // What 1 found stands before 2 begins.
+  r.next() == none and r.settled() == 1
+  r.resume()
+  r.next() == 2 and r.left == 1
+}

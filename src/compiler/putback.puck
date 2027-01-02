@@ -8,7 +8,7 @@ import Regions
 /// Puts the function in row [number] of [m], as [c] has it, behind all others, with only the names and numbers that it
 /// still has.
 export positional fn write(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, number: u32) {
-  let made = written(&c, &to, &m) else { return }
+  let made = put(&c, &to, &m) else { return }
   let row = &m.functions.used()[number] else { return }
   Pir.take_code(function = &row, rows = made)
 }
@@ -31,8 +31,8 @@ export positional fn end_early(c: &Edited.Code, to: &Edited.Written, m: &Pir.Mod
   }
 }
 
-// Puts the code that [c] has behind that of [m], and returns the rows of it.
-positional fn written(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) -> Pir.Function? {
+/// Puts the code that [c] has behind that of [m], and returns the rows of it, or `none` where memory was missing.
+export positional fn put(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) -> Pir.Function? {
   if not Edited.write(&c, 0, &to) { return none }
   let made = stack(Pir.Function)
   made = Pir.begin(of = &m)

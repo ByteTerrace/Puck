@@ -95,6 +95,15 @@ puckc page --out out/page
 node tests/pagevisits/stores.mjs out/page
 ```
 
+[`keeps.mjs`](keeps.mjs) has the compiler of a page build a world twice and once more behind an edit, under node, each
+time with the cache that the first build left. The second build has to take the plan from there, and the third has to prove
+no line with `=>` anew. It says nothing if all holds. A second word names another world than `pinball`.
+
+```
+puckc page --out out/page
+node tests/pagevisits/keeps.mjs out/page
+```
+
 [`faults.mjs`](faults.mjs) has the compiler of a page check tests that go wrong only as code, after more steps than the
 interpreter takes: one that does not hold, one that faults and one that does not end. Each has to be told as that of its
 block. It says nothing if all holds.

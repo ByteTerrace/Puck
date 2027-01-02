@@ -228,6 +228,8 @@ export struct Walker {
   /// one in its view. Without these all calls stay that do not go in.
   fits: [bool]
   runner: &[KnownCalls.Runner]
+  /// What was read of other functions, in the order in which the walk came to it, for [KeptWalks.Trail].
+  read: Lists.List(u32)
   held: Lists.List(Held)
   ids: u32
   still: u32
@@ -2493,6 +2495,7 @@ positional fn is_worked_out(w: &Walker, g: &Frame, step: Pir.Step) -> bool {
     if not known_bits(&w, p.known(n), &takes) { return false }
   }
   if p.room.short { return false }
+  p.room.push(&w.read, Scouting.read_number(row, true))
   let gives = KnownCalls.gives(&runner, &m, row, takes.used()) else { return false }
   let results: &[u32] = p.room.zeros(step.results.count)
   var at: u64 = 0
@@ -2616,6 +2619,7 @@ positional fn inline_(w: &Walker, t: &Todo, of: &[Frame], step: Pir.Step) {
     w.fails = true
     return
   }
+  p.room.push(&w.read, Scouting.read_number(sat(one.row - 1), false))
   enters(&w, &h, body, f.effect == .node)
   w.size = sat(w.size + rest_of(&w, &g, step, one).left)
   w.taken = sat(w.taken + one.buffers)

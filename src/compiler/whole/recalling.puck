@@ -1,13 +1,14 @@
 /// What the prover and the checks found of a function in a build before. One store ([BuildCaches.Cache]) and one kind
-/// of key: the sha-256 of all that the result hangs on. A result is kept only where nothing was told of the function,
-/// so that nothing has to be said again.
+/// of key: the digest ([CacheDigests]) of all that the result hangs on. A result is kept only where nothing was told of
+/// the function, so that nothing has to be said again.
 ///
 /// What a result hangs on is the stamp of its module and what its proof and its checks read of the function: its text,
 /// and all that they are handed of it. The stamp is the tokens of the module without the bodies of its functions, what
 /// the summaries say of them, and the stamps of the modules that it imports. So a change in a body proves and checks
 /// that function again, one in a declaration all of its module and of those that import it, and one in a comment
-/// outside of the functions none. The stamp has the bodies of the functions, wherever they stand, that a constant of
-/// the module ran, and of its functions whose result a type can take, since declarations hang on them.
+/// outside of the functions none. The memory check can read a few bodies beside that of the function, which its key has
+/// too ([put_joined]). The stamp has the bodies of the functions, wherever they stand, that a constant of the module
+/// ran, and of its functions whose result a type can take, since declarations hang on them.
 ///
 /// A text does not say what a function is: the stages of two passes, a function and the one that answers for it, the
 /// functions that the elements of one table choose and a `tick` beside the script that it was written from can each
@@ -24,6 +25,7 @@
 module Recalling
 import Arenas
 import BuildCaches
+import CacheDigests
 import Core
 import Crews
 import Edges
@@ -35,9 +37,10 @@ import Lists
 import Maps
 import Modules
 import Pages
+import Pens
 import Proven
 import Purposes
-import Sha256
+import Sets
 import Spans
 import Subjects
 import Summaries
@@ -49,18 +52,10 @@ import Writing
 
 const nowhere: u32 = Core.nowhere
 
-/// The store is one for all threads: whoever finds or puts in it while others read modules takes a turn. Without a gate
-/// nobody else is there.
-export struct Turn { crew: Crews.Crew = Crews.Crew() gate: &[Crews.Gate] = [] }
-
-export positional fn take(t: Turn) { if let gate = &t.gate[0] { Crews.hold(t.crew, &gate) } }
-
-export positional fn give_up(t: Turn) { if let gate = &t.gate[0] { Crews.let_go(t.crew, &gate) } }
-
-// Puts the sha-256 of [bytes] behind [to].
+// Puts the digest of [bytes] behind [to].
 positional fn digest(room: &Supplies.Supply, to: &Lists.List(u8), bytes: [u8]) {
-  let made = stack([u8; 32])
-  Sha256.hash(data = bytes, out = &made)
+  let made = stack([u8; Pens.digest_bytes])
+  CacheDigests.hash(bytes, &made)
   room.push_all(&to, made)
 }
 
@@ -143,8 +138,9 @@ export positional fn stamp(
   return made.used()
 }
 
-// Puts behind [to] the texts of the functions [ran], with their bodies, in an order that hangs on them alone: a constant
-// took what these gave, and the stamps of their modules leave the bodies out. Of a function that no source has, the text
+// Puts behind [to] the texts of the functions [ran], with their bodies and each with the name of its module, in an order
+// that hangs on them alone. Two modules can have a function of one head, and which of the bodies is whose is not said
+// elsewhere. A constant took what these gave, and the stamps of their modules leave the bodies out. Of a function that no source has, the text
 // of its whole module goes in, which it was made from. Returns `false` where a text is not there.
 positional fn put_ran(
   c: &Writing.Writer,
@@ -165,6 +161,7 @@ positional fn put_ran(
     }
     let f = functions[one.function] else Modules.Function()
     let said = stack(Lists.List(u8))
+    put_text(&room, &said, tree.titled(text.node))
     put_tokens(&said, &room, &tree, if f.node == nowhere then text.node else f.node, [])
     let made = stack(Lists.List(u8))
     digest(&room, &made, said.used())
@@ -258,19 +255,14 @@ example {
   tokens_of("module A\nconst n: u32 = - 1", false, &room) != tokens_of("module A\nconst n: u32 = -1", false, &room)
 }
 
-/// The digest of all tokens of the module that [c] has read, whose node is [node], and of [imported], this for each
-/// module that it imports.
-export positional fn whole(c: &Writing.Writer, node: u32, imported: [u8]) -> [u8] {
-  let room = &c.s.work
+/// The digest of all tokens of the module that [c] has read, whose node is [node].
+export positional fn whole(c: &Writing.Writer, node: u32) -> [u8] {
   let text = stack(Lists.List(u8))
-  put_tokens(&text, &room, &c.s.tree, node, [])
-  let all = stack(Lists.List(u8))
-  room.push_all(&all, imported)
-  digest(&room, &all, text.used())
-  return hashed(&c, all.used())
+  put_tokens(&text, &c.s.work, &c.s.tree, node, [])
+  return hashed(&c, text.used())
 }
 
-/// The sha-256 of [bytes], in memory of the module.
+/// The digest of [bytes], in memory of the module.
 export positional fn hashed(c: &Writing.Writer, bytes: [u8]) -> [u8] {
   let made = stack(Lists.List(u8))
   digest(&c.s.kept, &made, bytes)
@@ -309,27 +301,96 @@ export positional fn begin(k: &Keys, by: &Pages.System) -> bool {
 
 export positional fn end(k: &Keys) { k.arena.close() }
 
-/// Whether the memory check of the function [at] can walk the body of one that it calls, with two parameters as one
-/// place (`walk_joined` in [Lifetimes]). Whether it does hangs on what the arguments are. This says it of each call
-/// where that could matter by the summary of the callee, so of more than those, and of no fewer: that check asks the
-/// same first.
-export positional fn can_join(c: &Writing.Writer, at: u32) -> bool {
-  let f = c.s.m.functions.get(at) else { return false }
+/// What [put_joined] found of each function that is called, by the number of the module that calls it and its own
+/// there, for all the keys that are made while the modules stay as they are: nearly all call the same ones.
+export struct Joins { callees: Maps.Map(u64, Ran) }
+
+/// Puts behind [to] the texts of the functions whose bodies the memory check of the functions from [first] to [end] can
+/// read beside their own: where a call hands over one place twice, it walks what is called with the two as one place
+/// (`walk_joined` in [Lifetimes]), and the calls in there again, as deep as [Twins.most_within]. No stamp has a body,
+/// so a key has this beside it. Whether a call does that hangs on its arguments. This takes each call where it could
+/// matter by the summary of the callee, so more than those, and no fewer: that check asks the same first. A callee
+/// whose summary is not there yet has none of it, so who asks in front of the summaries of the module has to have its
+/// whole text. Returns `false` where a text is missing: then there is no key.
+export positional fn put_joined(
+  c: &Writing.Writer,
+  room: &Supplies.Supply,
+  to: &Lists.List(u8),
+  joins: &Joins,
+  first: u32,
+  end: u32,
+  texts: [Text],
+) -> bool {
+  let met = stack(Sets.Set(Ran))
+  for at in first..max(first, end) { note_joined(&c.s.m, c.s.here, c.s.others, at, &joins, &room, &met) }
+  var from: u32 = 0
+  for _ in 1..Twins.most_within {
+    let last = met.count()
+    for k in from..last {
+      let one = met.used()[k] else { break }
+      if one.home == c.s.here {
+        note_joined(&c.s.m, one.home, c.s.others, one.function, &joins, &room, &met)
+        continue
+      }
+      let shown = &c.s.others[one.home] else { continue }
+      let m = &shown.module[0] else { continue }
+      note_joined(&m, one.home, c.s.others, one.function, &joins, &room, &met)
+    }
+    from = last
+  }
+  return put_ran(&c, &room, &to, met.used(), texts) and not room.short
+}
+
+// Puts into [met] the functions that the function [at] of [m], which is the module number [home], calls where two
+// parameters that are one place could matter.
+positional fn note_joined(
+  m: &Modules.Module,
+  home: u32,
+  others: &[Modules.Shown],
+  at: u32,
+  joins: &Joins,
+  room: &Supplies.Supply,
+  met: &Sets.Set(Ran),
+) {
+  let f = m.functions.get(at) else { return }
   let body = stack(Core.Body)
-  if f.code.steps.count == 0 or not c.s.m.core.show(f.code, &body) { return false }
+  if f.code.steps.count == 0 or not m.core.show(f.code, &body) { return }
   for step in body.steps {
     if step.op != .call or step.operands.count < 2 { continue }
-    let uses = Twins.uses(Summaries.rows(&c.s.m, c.s.others, step.number))
-    if uses.written == 0 { continue }
-    let count = (c.s.m.functions.get(step.number) else Modules.Function()).params.count
-    for a in 0..count { for b in 0..count { if a != b and Twins.may_matter(uses, a, b) { return true } } }
+    let place = (u64(home) << 32) | step.number
+    var one = Ran()
+    if let known = joins.callees.get(place) {
+      one = known
+    } else {
+      one = joined(&m, home, others, step.number)
+      if not Growable.put(into = &joins.callees, key = place, value = one, from = &room.from) { room.mark_short() }
+    }
+    if one.function == nowhere { continue }
+    if Growable.add(to = &met, key = one, from = &room.from) == none { room.mark_short() }
   }
-  return false
+}
+
+// Which function the one [at] of [m], the module number [home], is, or none where two of its parameters that are one
+// place cannot matter.
+positional fn joined(m: &Modules.Module, home: u32, others: &[Modules.Shown], at: u32) -> Ran {
+  let to = m.functions.get(at) else { return Ran() }
+  if not may_join(&m, others, at) { return Ran() }
+  if to.marks & .imported == .none { return Ran(home = home, function = at) }
+  return Ran(home = Summaries.home(others, to) else nowhere, function = to.there)
+}
+
+// Whether two parameters of the function [at] of [m] that are one place could matter, by what its summary says.
+positional fn may_join(m: &Modules.Module, others: &[Modules.Shown], at: u32) -> bool {
+  let uses = Twins.uses(Summaries.rows(&m, others, at))
+  if uses.written == 0 { return false }
+  let count = (m.functions.get(at) else Modules.Function()).params.count
+  return any(for a in 0..count { any(for b in 0..count { a != b and Twins.may_matter(uses, a, b) }) })
 }
 
 /// The key of what [what] found of the function [at], whose module has the stamp [of], or nothing for one that no
-/// source has. It is to be made before the function is proved, which notes in its steps what it found.
-export positional fn key(c: &Writing.Writer, k: &Keys, what: [u8], of: [u8], at: u32) -> [u8] {
+/// source has. [beside] is what else it read, such as the bodies of [put_joined]. It is to be made before the function
+/// is proved, which notes in its steps what it found.
+export positional fn key(c: &Writing.Writer, k: &Keys, what: [u8], of: [u8], at: u32, beside: [u8]) -> [u8] {
   let f = c.s.m.functions.get(at) else { return "" }
   // The head of a generic function has no code of its own, and a function that was made for the types of a table's
   // element is not written in the source: neither is kept.
@@ -342,12 +403,15 @@ export positional fn key(c: &Writing.Writer, k: &Keys, what: [u8], of: [u8], at:
   k.said.truncate(0)
   put_text(&k.read.room, &k.said, what)
   put_text(&k.read.room, &k.said, of)
+  put_text(&k.read.room, &k.said, beside)
   put_text(&k.read.room, &k.said, source[span.start..span.end] else "")
   // What is needless is not told of a function that leaves types open or that is wrong, so it can be silent of one and
   // not of another.
   put(&k.read.room, &k.said, if f.opens != 0 or f.whole != nowhere or f.is_wrong then 1u64 else 0u64)
   put_head(&c, &k.read, &k.said, f, f.cycle)
   put_body(&c, &k.read, &k.said, f)
+  // What had no room would be missing in the key, which then is that of another state too.
+  if k.read.room.short { return "" }
   // A key of a store is a digest, and one that is longer would keep the whole pack from being written.
   return hashed(&c, k.said.used())
 }
@@ -437,18 +501,18 @@ export positional fn type_digest(t: &Types.Table, r: &Read, type: u32) -> [u8] d
   }
   if let shapes = &r.shapes[0] {
     // Not by [Summaries.first]: that notes who asked, for the summaries that are made again.
-    if shapes.rows.count != 0 { put_lies(&r.room, &all, shapes.rows.used(), shapes.heads.get(type) else 0) }
+    if shapes.count_of() != 0 { put_lies(&r.room, &all, &shapes, shapes.head(type)) }
   }
   return note(&r.room, &r.types, &r.digests, type, all.used())
 }
 
-// Puts what the rows [lies] say of one type, of which [first] is the first, counted from 1, or 0 for none. They go in the
+// Puts what [lies] says of one type, of which [first] is the first row, or 0 for none. They go in the
 // order of what they say: they stand in the order in which modules were read, which another command can have otherwise.
-positional fn put_lies(room: &Supplies.Supply, to: &Lists.List(u8), lies: [Summaries.Lies], first: u32) {
+positional fn put_lies(room: &Supplies.Supply, to: &Lists.List(u8), lies: &Summaries.Shapes, first: u32) {
   let rows = stack(Lists.List([u8]))
   var nth = first
   while nth != 0 bound greatest(u32) {
-    let one = lies[i64(nth) - 1] else Summaries.Lies()
+    let one = lies.row(nth)
     nth = one.next
     let said = stack(Lists.List(u8))
     room.push(&said, u8(one.how))
