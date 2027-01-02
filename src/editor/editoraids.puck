@@ -53,6 +53,8 @@ export struct Rework {
   /// How many files are done.
   done: u32 = 0
   edits: u32 = 0
+  /// In how many of the files matches were left unchanged.
+  left: u32 = 0
   is_asked: bool = false
   /// Whether it puts something else for what the user found. [changes] has the paths then, each on a line.
   is_found: bool = false
@@ -871,6 +873,7 @@ export positional fn rework(desk: &EditorDesks.Desk, aids: &Aids, edit: Json.Val
   if not aids.rework.changes.set(changes.written_as()) { say(&aids, "These edits are too long") return }
   aids.rework.done = 0
   aids.rework.edits = 0
+  aids.rework.left = 0
   aids.rework.is_asked = false
   aids.rework.is_found = false
   aids.rework.is_on = true
@@ -913,5 +916,10 @@ export positional fn end_rework(aids: &Aids) {
   w.write(if of.edits == 1 then " edit in " else " edits in ")
   w.write_number(of.done)
   w.write(if of.done == 1 then " file" else " files")
+  if of.left > 0 {
+    w.write(". Matches are left unchanged in ")
+    w.write_number(of.left)
+    w.write(if of.left == 1 then " file" else " files")
+  }
   say(&aids, w.shortened())
 }

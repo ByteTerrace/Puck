@@ -2194,6 +2194,7 @@ positional fn change_files(model: &Model) {
   aids.rework.changes.set(model.gatherer.own.shown())
   aids.rework.done = 0
   aids.rework.edits = 0
+  aids.rework.left = 0
   aids.rework.is_asked = false
   aids.rework.is_found = true
   aids.rework.is_on = true
@@ -2215,7 +2216,9 @@ positional fn change_next_file(model: &Model, room: &[u8; EditorDesks.most_path]
       w.write(path)
       return w.written() else ""
     }
-    sat(of.edits += change_all_in(&model, n))
+    let came = change_all_in(&model, n)
+    sat(of.edits += came.places)
+    if came.has_more or came.is_unfit { sat(of.left += 1) }
     of.done = nth
     of.is_asked = false
   }
@@ -2223,26 +2226,31 @@ positional fn change_next_file(model: &Model, room: &[u8; EditorDesks.most_path]
   return ""
 }
 
+// What a change of all matches in one text came to: how many were changed, whether there are more than a search
+// returns, and whether what was to replace one did not fit.
+struct Changed { places: u32 = 0 has_more: bool = false is_unfit: bool = false }
+
 // Puts something else for all matches in the text [n], from the end to the front, so that the places of the others stay.
-// Returns how many there were.
-positional fn change_all_in(model: &Model, n: u32 in 0..EditorDesks.most_documents) -> u32 {
+positional fn change_all_in(model: &Model, n: u32 in 0..EditorDesks.most_documents) -> Changed {
   let of = &model.finder
   let one = &model.desk.documents[n]
-  if one.is_fixed { return 0 }
+  if one.is_fixed { return Changed() }
   let found = EditorSeeks.find(of.query, &of.room, one.text.shown(), &of.found)
   let count = min(found.count, most_found)
   of.count = 0
   one.text.begin()
   let was = one.text.selection
   var by = was
+  var came = Changed(has_more = found.is_more)
   for i in 0..count {
     let it = of.found[(count - 1 - i) % most_found]
-    let change = put_instead(&model, n, it) else { continue }
+    let change = put_instead(&model, n, it) else { came.is_unfit = true continue }
+    came.places += 1
     by = Parts.Selection(anchor = EditorTexts.moved(change, by.anchor), caret = EditorTexts.moved(change, by.caret))
   }
   one.text.select(by.anchor, by.caret)
-  if count > 0 { one.text.note_selection() }
-  return count
+  if came.places > 0 { one.text.note_selection() }
+  return came
 }
 
 // Puts what the user wants for one match.
@@ -2294,12 +2302,12 @@ positional fn change_found(model: &Model, is_all: bool) {
     return
   }
   EditorCarets.drop(&model.desk)
-  let is_more = of.is_more
-  let count = change_all_in(&model, model.desk.now % EditorDesks.most_documents)
+  let came = change_all_in(&model, model.desk.now % EditorDesks.most_documents)
   let w = stack(Texts.Writer(to = stack([u8; 128])))
-  w.write_number(count)
-  w.write(if count == 1 then " place changed" else " places changed")
-  if is_more { w.write(". There are more: change all again") }
+  w.write_number(came.places)
+  w.write(if came.places == 1 then " place changed" else " places changed")
+  if came.has_more { w.write(". There are more: change all again") }
+  if came.is_unfit { w.write(". Not all fit, and those are unchanged") }
   model.aids.say(w.shortened())
   seek(&model, false)
 }
@@ -4084,4 +4092,49 @@ example {
     }
   })
   whole > 400 and whole < EditorDesks.most_problems and ends
+}
+
+// A change of all that leaves matches says in how many files: one has more than a search returns, and one has no room
+// for what is put there. The third is changed whole.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_show(model = &model, file = "/a.puck", text = "x", fixed = false, do = &do)
+  does(&model, .act(.find_all), "")
+  does(&model, .query, "a")
+  does(&model, .gather(model.gatherer.nth), "")
+  let many = stack([u8; 8200])
+  for k in 0..8200 { many[k] = 'a' }
+  let full = stack([u8; EditorTexts.most_bytes])
+  for k in 0..EditorTexts.most_bytes { full[k] = 'x' }
+  full[0] = 'a'
+  hear_texts(model = &model, files = "/b.puck", texts = many, fixed = false, do = &do)
+  hear_texts(model = &model, files = "/c.puck", texts = full, fixed = false, do = &do)
+  hear_texts(model = &model, files = "/d.puck", texts = "a", fixed = false, do = &do)
+  hear_gathered(model = &model, do = &do)
+  does(&model, .seek_with, "bb")
+  does(&model, .change_files, "")
+  hear_file(model = &model, file = "/b.puck", text = many, fixed = false, do = &do)
+  goes_on(&model)
+  hear_file(model = &model, file = "/c.puck", text = full, fixed = false, do = &do)
+  goes_on(&model)
+  hear_file(model = &model, file = "/d.puck", text = "a", fixed = false, do = &do)
+  goes_on(&model)
+  not model.aids.rework.is_on and model.desk.documents[3].text.shown() == "bb"
+  model.aids.note.shown() == "8193 edits in 3 files. Matches are left unchanged in 2 files"
+}
+
+// The same in the text that is shown alone.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  let full = stack([u8; EditorTexts.most_bytes])
+  for k in 0..EditorTexts.most_bytes { full[k] = 'x' }
+  full[0] = 'a'
+  hear_show(model = &model, file = "/c.puck", text = full, fixed = false, do = &do)
+  does(&model, .act(.replace), "")
+  does(&model, .seek, "a")
+  does(&model, .seek_with, "bb")
+  does(&model, .change_all, "")
+  model.aids.note.shown() == "0 places changed. Not all fit, and those are unchanged"
 }
