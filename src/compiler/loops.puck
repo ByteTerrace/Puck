@@ -32,8 +32,6 @@ export positional fn unroll(c: &Edited.Code) {
     let step = c.step(at)
     if step.op != .loop or c.step(c.ends(step.region).last).traits & .optional == .optional { continue }
     let turns = min(u64(max(step.number, 0)), nowhere)
-    // A copy of a step takes the first and the last region of a `switch` alone, so a turn with one is not written out.
-    if any(for one in c.order(step.region) { c.step(one).op == .switch }) { continue }
     if turns == 1 {
       Pairing.write_out(&c, at, 1)
       continue
@@ -71,7 +69,7 @@ fn @main(%a: ptr, %x: u32) -> (u32) effect sim {
 }
 """
 
-// A copy of a step takes the first and the last region of a `switch` alone, so a turn with one is never written out.
+// The turn is written out with all of its ways ([Edited.copy]), also those between the first and the last one.
 example {
   let from = stack(Arenas.Arena)
   from.over(stack([u8; 1 << 19]))

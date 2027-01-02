@@ -113,7 +113,7 @@ export positional fn cost_of_turn(c: &Edited.Code, region: u32) -> u32? {
   var cost: u32 = 0
   for at in c.order(region) {
     let op = c.step(at).op
-    // A `switch` has more regions than a copy of a step takes along.
+    // A copy of a `switch` would be one more table and one more jump through it.
     if op == .loop or op == .call or op == .call_pointer or op == .split or op == .stack or op == .switch {
       return none
     }
