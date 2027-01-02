@@ -32,7 +32,6 @@ unsafe {
     fn buffer_hold(buffer: ptr)
     fn reader_make(width: i32, height: i32, format: i32, usage: u64, most: i32, out: ptr) -> i32
     fn reader_window(reader: ptr, out: ptr) -> i32
-    fn reader_tells(reader: ptr, listener: ptr) -> i32
     fn reader_take(reader: ptr, image: ptr, fence: ptr) -> i32
     fn reader_drop(reader: ptr)
     fn image_buffer(image: ptr, out: ptr) -> i32
@@ -40,12 +39,6 @@ unsafe {
     fn window_size(window: ptr, width: i32, height: i32, format: i32) -> i32
     fn vk_get_instance_proc_addr(instance: ptr, name: ptr) -> ptr
     fn vk_create_surface(instance: ptr, info: ptr, allocator: ptr, out: ptr) -> i32
-  }
-}
-unsafe {
-  foreign sysv {
-    // On a thread of the system, for each picture that the card presents.
-    fn presented(block: ptr, reader: ptr) { hand_over(&Block(block), reader) }
   }
 }
 unsafe {
@@ -110,17 +103,16 @@ positional unsafe fn of_android(host: Host, name: ptr) -> ptr {
 }
 
 // What a card needs beside the buffers, by the order of [Card].
-enum Card: u32 { make = 0 window = 1 tells = 2 take = 3 drop = 4 buffer = 5 image_drop = 6 size = 7 }
-const card_functions: u32 = 8
+enum Card: u32 { make = 0 window = 1 take = 2 drop = 3 buffer = 4 image_drop = 5 size = 6 }
+const card_functions: u32 = 7
 positional unsafe fn card_name(nth: u32) -> ptr {
   return match nth {
     0 { "AImageReader_newWithUsage" }
     1 { "AImageReader_getWindow" }
-    2 { "AImageReader_setImageListener" }
-    3 { "AImageReader_acquireNextImageAsync" }
-    4 { "AImageReader_delete" }
-    5 { "AImage_getHardwareBuffer" }
-    6 { "AImage_deleteAsync" }
+    2 { "AImageReader_acquireNextImageAsync" }
+    3 { "AImageReader_delete" }
+    4 { "AImage_getHardwareBuffer" }
+    5 { "AImage_deleteAsync" }
     else { "ANativeWindow_setBuffersGeometry" }
   }
 }
@@ -220,8 +212,6 @@ const most_out: i32 = 4
 
 // `VkAndroidSurfaceCreateInfoKHR`.
 struct SurfaceWish { sort: u32 rest: u32 next: ptr flags: u32 more: u32 window: ptr }
-// `AImageReader_ImageListener`.
-struct Listener { context: ptr does: ptr }
 
 /// Opens the reader whose pictures the app gets, and returns a surface of its window.
 export unsafe fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? {
@@ -247,9 +237,7 @@ export unsafe fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: 
     return none
   }
   w.reader = place[0]
-  let listener = stack(Listener(context = address(window), does = address(presented)))
-  if reader_tells(at = w.cards[u32(Card.tells)], reader = w.reader, listener = address(listener)) != 0
-      or reader_window(at = w.cards[u32(Card.window)], reader = w.reader, out = address(place)) != 0 {
+  if reader_window(at = w.cards[u32(Card.window)], reader = w.reader, out = address(place)) != 0 {
     return none
   }
   w.window = place[0]
@@ -266,8 +254,12 @@ export unsafe fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: 
   return if code == 0 then out[0] else none
 }
 
-// Hands the pictures that the card presented over to the app. Only the thread of the reader calls this.
-positional unsafe fn hand_over(w: &Block, reader: ptr) {
+// Hands the pictures that the card presented over to the app. Only the thread of the window calls this, each time that it
+// looks for input. Android would also call a function for each picture, but it ends a process whose function is not in a
+// file that the system loaded, and the code of a node is not.
+positional unsafe fn hand_over(w: &Block) {
+  let reader = w.reader
+  if reader == null { return }
   for _ in 0..PaneWires.buffers {
     let place = stack([ptr; 1])
     let fence = stack([-1i32])
@@ -381,6 +373,7 @@ positional unsafe fn take(w: &Block, host: Host, ring: ptr) -> bool {
 export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
   let w = &Block(address(window))
   let any = w.take(host, ring)
+  w.hand_over()
   let size = client_size(window = window)
   if w.window != null and size != w.window_size and size.x != 0 and size.y != 0 {
     w.window_size = size
@@ -424,7 +417,7 @@ positional fn says(w: &Block, word: PaneWires.Word) -> bool {
   } == i64(size(PaneWires.Word))
 }
 
-/// Waits up to 4 ms, or until the app says something.
+/// Waits up to 4 ms, or until the app says something. A picture waits no longer than that for [pump].
 export fn wait_events(host: Host, window: &[u8; 65536]) {
   let w = unsafe { &Block(address(window)) }
   w.rest(4)
