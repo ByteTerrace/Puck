@@ -44,8 +44,6 @@ const ns_in_ms: u64 = 1000000
 const name_most: u32 = 64
 // How long the end of a world may take before the page goes on without it, in milliseconds.
 const last_wait: u32 = 2000
-// The most pixels that the card on the processors draws (`src/gpu/software/card.puck`).
-const most_pixels: fixed64 = 921600
 // Android counts dots from 160 to the inch, and a page has one pixel for each.
 const dots: fixed64 = 160
 
@@ -204,13 +202,9 @@ positional fn lay(s: &Shell, h: &Held) {
 
 // ---- A world that plays
 
-// How many pixels the world draws for [box] of the window: all of them, or as many as the card can, which the system
-// then draws larger.
+// How many pixels the world draws for [box] of the window.
 positional fn size_for(box: Activities.Box) -> u32x2 {
-  let wide = fixed64(clamp(i64(box.past) - box.left, 1, 16384))
-  let high = fixed64(clamp(i64(box.below) - box.top, 1, 16384))
-  let share = if wide * high <= most_pixels then 1 else sqrt(most_pixels / (wide * high))
-  return (u32(clamp(floor(wide * share), 1, 16384)), u32(clamp(floor(high * share), 1, 16384)))
+  return (u32(clamp(i64(box.past) - box.left, 1, 16384)), u32(clamp(i64(box.below) - box.top, 1, 16384)))
 }
 
 positional fn place_world(s: &Shell, h: &Held) {
@@ -222,7 +216,10 @@ positional fn place_world(s: &Shell, h: &Held) {
     let class = s.game.ui.classes[k] else { break }
     if class != .over and class != .dialog { continue }
     let at = h.screen.at[k] else { continue }
-    free.below = min(free.below, i32(clamp(box.top + floor(fixed64(clamp(at.y, 0, 1 << 20)) / Placements.step * s.scale), 0, 16384)))
+    free.below = min(
+      free.below,
+      i32(clamp(box.top + floor(fixed64(clamp(at.y, 0, 1 << 20)) / Placements.step * s.scale), 0, 16384)),
+    )
   }
   unsafe { Panes.show(&s.pane, s.app.window, box, free) }
   Panes.resize(&s.pane, size_for(box))
@@ -325,15 +322,18 @@ positional fn touch_world(s: &Shell) {
   let high = fixed64(clamp(i64(box.below) - box.top, 1, 16384))
   let x = (touch.x - clamp(box.left, 0, 16384)) * size.x / wide
   let y = (touch.y - clamp(box.top, 0, 16384)) * size.y / high
-  Panes.tell(&s.pane, WebInput.Heard(
-    sort = .touch,
-    way = way,
-    id = wrap(u32(touch.finger)) & 63,
-    x = i32(clamp(floor(x), 0, 16384)),
-    y = i32(clamp(floor(y), 0, 16384)),
-    more = PlayerDevices.whole,
-    buttons = u32(PlayerDevices.Sort.finger),
-  ))
+  Panes.tell(
+    &s.pane,
+    WebInput.Heard(
+      sort = .touch,
+      way = way,
+      id = wrap(u32(touch.finger)) & 63,
+      x = i32(clamp(floor(x), 0, 16384)),
+      y = i32(clamp(floor(y), 0, 16384)),
+      more = PlayerDevices.whole,
+      buttons = u32(PlayerDevices.Sort.finger),
+    ),
+  )
 }
 
 const key_back: u32 = 4
@@ -368,7 +368,10 @@ positional fn took(s: &Shell, h: &Held, step: Fingers.Step) -> bool {
 positional fn follow(s: &Shell, h: &Held, link: [u8]) {
   if not HtmlTexts.is_safe(link) { return }
   if Texts.starts_with(text = link, front = play_link) { open_play(&s, link[length(play_link)..] else "") return }
-  if not Texts.starts_with(text = link, front = "https://") { Activities.log("a page that the app has not yet\0") return }
+  if not Texts.starts_with(text = link, front = "https://") {
+    Activities.log("a page that the app has not yet\0")
+    return
+  }
   let whole = stack([u8; 2048])
   if length(link) >= length(whole) { return }
   for k in 0..length(link) { whole[k] = link[k] }
@@ -433,7 +436,8 @@ positional fn draw(s: &Shell, h: &Held) -> bool {
   if s.drawing.short { fault("the picture of a page ran out of marks") }
   // Behind a world it is dark, whatever the page has.
   let page: u32 = if s.page == .play then behind_world
-      else if Styles.is_night(theme, s.is_dark) then theme.page.dark else theme.page.light
+      else if Styles.is_night(theme, s.is_dark) then theme.page.dark
+      else theme.page.light
   let back = 0xFF000000 | ((page & 255) << 16) | (page & 0xFF00) | (page >> 16)
   let box = free_part(&s)
   let wide: u32 in 1..=16384 = clamp(i64(box.past) - box.left)

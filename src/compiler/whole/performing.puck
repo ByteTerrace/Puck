@@ -134,14 +134,14 @@ export positional fn node_sources(m: &Shell.Shell, home: [u8], to: &Lists.List(A
 export positional fn node_name(m: &Shell.Shell, system: Systems.System, headless: bool, software: bool) -> [u8] {
   let base = Systems.node_of(system)
   if system == .web { return base }
-  if software and system != .uefi and system != .android { return m.room.joined([base, "Software"]) }
+  if software and system != .uefi { return m.room.joined([base, "Software"]) }
   return if headless then m.room.joined([base, "Headless"]) else base
 }
 
 // The card on the processors draws with stages that are machine code, which a world of a run is made with only for it
-// or for a UEFI machine or an app of Android, which have that card alone.
+// or for a UEFI machine, which has that card alone.
 positional fn aims_card(o: &Stores.Options, order: &Worldmaking.Order) {
-  if o.software or o.system == .uefi or o.system == .android { order.stages = true }
+  if o.software or o.system == .uefi { order.stages = true }
 }
 
 // What the options say of the card reaches the node and the worlds of a run.

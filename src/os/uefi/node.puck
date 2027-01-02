@@ -5,7 +5,7 @@ node Uefi {
   rate 60
   worlds 4096
   retiring 2
-  takes Android, AndroidSounds, Android, AtomicBitSets, Boots, Bytes, Cards, Cpu, DatagramSockets, Device, Devices, Drawing, Drivers, Dualsenses, FramePrograms, Frames, FrameTimes, GamepadReports, Headless, Identities, InputRequests, Inputs, Linux, LinuxDatagramSockets, LinuxGamepads, LinuxSounds, Migrations, Mixes, Offscreen, Origins, Os, Pacer, PaneWires, PaneWires, PassTimes, Places, PlanDigests, PlanMigrations, Plans, PresentBuffers, ReplayedDevices, Scenes, Seats, Sha256, SharedWords, Snapshots, SoftwareCard, SoundLinks, SoundRings, SoundWays, Speakers, States, Steams, Stills, Swapchains, Switches, TickEnvs, Udp, Uefi, UefiDatagramSockets, UefiUsb, Vk, VulkanCard, Web, WebCard, WebDatagramSockets, WebInput, WebSounds, Win, WinDatagramSockets, WinGamepads, WinSounds
+  takes Android, AndroidSounds, AtomicBitSets, Boots, Bytes, Cards, Cpu, DatagramSockets, Device, Devices, Drawing, Drivers, Dualsenses, FramePrograms, Frames, FrameTimes, GamepadReports, Headless, Identities, InputRequests, Inputs, Linux, LinuxDatagramSockets, LinuxGamepads, LinuxSounds, Migrations, Mixes, Offscreen, Origins, Os, Pacer, PaneWires, PassTimes, Places, PlanDigests, PlanMigrations, Plans, PresentBuffers, ReplayedDevices, Scenes, Seats, Sha256, SharedWords, Snapshots, SoftwareCard, SoundLinks, SoundRings, SoundWays, Speakers, States, Steams, Stills, Swapchains, Switches, TickEnvs, Udp, Uefi, UefiDatagramSockets, UefiUsb, Vk, VulkanCard, Web, WebCard, WebDatagramSockets, WebInput, WebSounds, Win, WinDatagramSockets, WinGamepads, WinSounds
   window = image Uefi()
   sockets = image UefiDatagramSockets()
   card = image SoftwareCard()
