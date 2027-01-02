@@ -1,0 +1,137 @@
+/// A program that the app talks with by pipes, such as the language server: what it says is read on a thread of its
+/// own, and the page takes it when it has the time.
+module Servers
+import Children
+import Services
+import Stage
+import Stages
+import SystemErrors
+import Threads
+
+const room: u32 = 1 << 20
+const piece: u32 = 1 << 16
+
+/// Where a program stands.
+export enum State: u32 { none = 0 runs = 1 over = 2 }
+
+/// One such program, or a place for one. It has to stay where it is.
+export struct Server {
+  running: Services.Running
+  app: ptr
+  state: u32
+  // A ring: how many bytes came and how many of them the page took, as words that both threads read.
+  came: u32
+  taken: u32
+  bytes: [u8; room]
+}
+
+/// Where the program stands.
+export positional fn state_of(s: &Server) -> State {
+  return State(unsafe { load_acquire(u32, address(s.state)) }) else .none
+}
+
+// The program as [Children] has it, whose path only a failure tells.
+positional fn take_child(s: &Server, to: &Children.Child) { to.running = s.running }
+
+/// Whether the page took all that the program said.
+export positional fn is_heard(s: &Server) -> bool { return unsafe { load_acquire(u32, address(s.came)) } == s.taken }
+
+/// Starts [program] with [words] in [folder]. A program from before has to be [end]ed. With [merges] its errors come
+/// with what it says, and else they go nowhere. Returns whether it runs.
+export positional fn begin(
+  s: &Server,
+  app: &Stages.App,
+  program: [u8],
+  words: [[u8]],
+  folder: [u8],
+  merges: bool,
+  why: &SystemErrors.Failure,
+) -> bool {
+  let child = stack(Children.Child)
+  let order = Children.Order(
+    path = program,
+    folder = folder,
+    input = .pipe,
+    output = .pipe,
+    errors = if merges then .pipe else .nothing,
+  )
+  if not Children.start(&child, order, words, &why) { return false }
+  s.running = child.running
+  s.came = 0
+  s.taken = 0
+  unsafe {
+    s.app = address(app)
+    store_release(u32, address(s.state), u32(State.runs))
+    if Threads.start(work = address(listen), given = address(s), stack = 1 << 20) == 0 { return true }
+    store_release(u32, address(s.state), u32(State.none))
+  }
+  Children.close(&child)
+  return false
+}
+
+/// The thread of the program whose [Server] is at [given].
+export unsafe fn listen(given: ptr) -> u32 {
+  let s = &Server(given)
+  let why = stack(SystemErrors.Failure)
+  let child = stack(Children.Child)
+  take_child(&s, &child)
+  let some = stack([u8; piece])
+  while true unbounded {
+    let count = Children.read(&child, some, &why) else { break }
+    if count == 0 { break }
+    var at: u64 = 0
+    while at < count unbounded {
+      let taken = load_acquire(u32, address(s.taken))
+      let free = room - min(u64(wrap(s.came - taken)), room)
+      if free == 0 { let _ = Threads.wait(at = address(s.taken), expected = taken, time = 1000000000) continue }
+      let many = u32(min(free, count - at))
+      for k in 0..many { s.bytes[wrap(s.came + k) % room] = some[at + k] else 0 }
+      store_release(u32, address(s.came), wrap(s.came + many))
+      at += many
+      Stage.wake(&Stages.App(s.app))
+    }
+  }
+  store_release(u32, address(s.state), u32(State.over))
+  Threads.wake(at = address(s.state), count = greatest(u32))
+  Stage.wake(&Stages.App(s.app))
+  return 0
+}
+
+/// Takes as much of what the program said as [to] has room for, and returns how much that is.
+export positional fn take(s: &Server, to: &[u8]) -> u64 {
+  let came = unsafe { load_acquire(u32, address(s.came)) }
+  let many = u32(min(u64(wrap(came - s.taken)), room, length(to)))
+  if many == 0 { return 0 }
+  for k in 0..many { to[k] = s.bytes[wrap(s.taken + k) % room] }
+  unsafe {
+    store_release(u32, address(s.taken), wrap(s.taken + many))
+    Threads.wake(at = address(s.taken), count = 1)
+  }
+  return many
+}
+
+/// Sends [text] to the program. One that is over hears nothing.
+export positional fn send(s: &Server, text: [u8]) -> bool extra {
+  let child = stack(Children.Child)
+  take_child(&s, &child)
+  return state_of(&s) == .runs and Children.send(&child, text, stack(SystemErrors.Failure))
+}
+
+/// Ends the program and gives back what it had.
+export positional fn end(s: &Server) {
+  if state_of(&s) == .none { return }
+  let child = stack(Children.Child)
+  take_child(&s, &child)
+  let _ = Children.end(&child)
+  unsafe {
+    // The thread reads the end of the pipe, and stands still if the page takes nothing.
+    while load_acquire(u32, address(s.state)) == u32(State.runs) unbounded {
+      store_release(u32, address(s.taken), load_acquire(u32, address(s.came)))
+      Threads.wake(at = address(s.taken), count = 1)
+      let _ = Threads.wait(at = address(s.state), expected = u32(State.runs), time = 10000000)
+    }
+    store_release(u32, address(s.state), u32(State.none))
+  }
+  Children.close(&child)
+  s.taken = s.came
+}

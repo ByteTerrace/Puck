@@ -1,0 +1,14 @@
+target AndroidProgram {
+  chip arm64
+  isa baseline
+  abi sysv
+  format elf_android
+  entry exit
+  bind Disk = LinuxDisk
+  bind Startup = LinuxStartup
+  bind Processes = LinuxProcesses
+  bind Streams = LinuxStreams
+  bind Threads = LinuxThreads
+  bind LinuxCalls = LinuxCallsArm64
+  bind Network = Native
+}

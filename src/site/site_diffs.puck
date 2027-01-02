@@ -1,0 +1,620 @@
+/// What somebody changed in a file of the workshop: the lines of two texts beside each other or one below the other,
+/// with those between two changes folded away. The line numbers are those of the two texts as they are.
+module SiteDiffs
+import Arenas
+import LineDiffs
+import Parts
+import SiteLooks
+import Styles
+import Supplies
+import Texts
+import Utf8
+
+export enum Look: u8 {
+  sheet = 0 tools = 1 name = 2 added = 3 removed = 4 place = 5 tool = 6 strong_tool = 7 up = 8 down = 9 close = 10
+  labels = 11 label = 12 note = 13 rows = 14 fold = 15 row = 16 row_inline = 17 side = 18 side_removed = 19
+  side_added = 20
+  side_blank = 21 number = 22 sign = 23 sign_removed = 24 sign_added = 25 code = 26 mark_removed = 27 mark_added = 28
+  ending = 29 block = 30 block_now = 31 words = 32 end = 33
+}
+
+/// The longest text of a file that can be compared, and how many changes are told apart.
+export const most_text: u32 = 262144
+export const most_blocks: u32 = 2048
+// With fewer characters beside each other, the two texts stand in one column.
+const least_columns: u32 = 92
+// How many lines without a change stand around one.
+const around: u32 = 3
+// How many rows show at first, and how many at most.
+const first_rows: u32 = 200
+const most_rows: u32 = 400
+const room_bytes: u32 = 1 << 22
+
+/// A change: the lines [a] up to but excluding [end_a] became the lines [b] up to but excluding [end_b].
+export struct Block { a: u32 = 0 end_a: u32 = 0 b: u32 = 0 end_b: u32 = 0 }
+
+export struct Model {
+  is_open: bool = false
+  path: Parts.Written(256)
+  label: Parts.Written(32)             /// What the older text is.
+  has_before: bool = false
+  has_after: bool = false
+  before: Parts.Written(most_text)
+  after: Parts.Written(most_text)
+  lines_a: u32 = 0
+  lines_b: u32 = 0
+  added: u32 = 0
+  removed: u32 = 0
+  is_coarse: bool = false              /// Whether all shows as one change, because there are too many.
+  count: u32 in 0..=most_blocks = 0
+  blocks: [Block; most_blocks]
+  /// Which of the gaps before the changes show all their lines. The last one is behind all changes.
+  opened: [bool; most_blocks + 1]
+  now: u32 = 0                         /// The change where the user is, and the first that shows.
+  from: u32 = 0
+  rows: u32 = first_rows
+  is_inline: bool = false
+  /// Whether two texts have no room beside each other, which the view tells of itself.
+  is_narrow: bool = false
+  shows: u32 = 0
+  room: [u8; room_bytes]
+}
+
+export enum Event { next last mode unfold(u32) earlier more close open_file revert seen }
+
+/// Opens the comparison of the file [path]. A text that is missing is that of a file which was added or deleted.
+export fn open(m: &Model, path: [u8], label: [u8], has_before: bool, before: [u8], has_after: bool, after: [u8]) {
+  if m.path.shown() != path or not m.is_open { m.now = 0 m.from = 0 m.rows = first_rows }
+  m.is_open = true
+  m.path.set(path)
+  m.label.set(label)
+  m.has_before = has_before
+  m.has_after = has_after
+  m.before.set(before)
+  m.after.set(after)
+  for n in 0..most_blocks + 1 { m.opened[n] = false }
+  compare(&m)
+  m.now = min(m.now, sat(m.count - 1))
+  m.from = min(m.from, m.now)
+  m.shows = wrap(m.shows + 1)
+}
+export positional fn close(m: &Model) { m.is_open = false }
+
+positional fn compare(m: &Model) {
+  m.count = 0
+  m.added = 0
+  m.removed = 0
+  m.is_coarse = false
+  m.lines_a = line_count(m.before.shown())
+  m.lines_b = line_count(m.after.shown())
+  let arena = stack(Arenas.Arena)
+  let room = stack(Supplies.Supply)
+  var is_done = false
+  if arena.over(memory = &m.room) {
+    room.open(&arena.source)
+    let a = LineDiffs.lines(m.before.shown(), &room)
+    let b = LineDiffs.lines(m.after.shown(), &room)
+    if not room.short {
+      if let edits = LineDiffs.changes(a, b, &room) {
+        is_done = length(edits) <= most_blocks
+        if is_done {
+          for e in edits {
+            add(&m, Block(a = sat(u32(e.a)), end_a = sat(u32(e.end_a)), b = sat(u32(e.b)), end_b = sat(u32(e.end_b))))
+          }
+        }
+      }
+    }
+  }
+  if is_done or (m.lines_a == 0 and m.lines_b == 0) { return }
+  m.is_coarse = true
+  add(&m, Block(end_a = m.lines_a, end_b = m.lines_b))
+}
+positional fn add(m: &Model, one: Block) {
+  if m.count >= most_blocks { return }
+  m.blocks[m.count] = one
+  m.count += 1
+  m.removed = sat(m.removed + sat(one.end_a - one.a))
+  m.added = sat(m.added + sat(one.end_b - one.b))
+}
+positional fn line_count(text: [u8]) -> u32 {
+  let many = count(for c in text where c == '\n')
+  return sat(u32(many + (if text == "" or Texts.ends_with(text = text, end = "\n") then 0 else 1)))
+}
+
+/// Takes an event of the view. To open the file and to take its changes back is for the page around it.
+export positional fn update(m: &Model, event: Event, value: [u8]) {
+  match event {
+    next { go(&m, if m.now + 1 >= m.count then 0 else m.now + 1) }
+    last { go(&m, if m.now == 0 then sat(m.count - 1) else m.now - 1) }
+    mode { m.is_inline = not m.is_inline }
+    unfold(n) { if n <= most_blocks { m.opened[n] = true } }
+    earlier { m.from = sat(m.from - 8) }
+    more { m.rows = min(m.rows + first_rows, most_rows) }
+    close { m.is_open = false }
+    seen { if let all = Parts.cells_of(value) { m.is_narrow = all.columns < least_columns } }
+    open_file, revert { }
+  }
+}
+// Whether the lines that are gone stand before the new ones, in one column.
+positional fn is_one(m: Model) -> bool { return m.is_inline or m.is_narrow }
+positional fn go(m: &Model, n: u32) {
+  if m.count == 0 { return }
+  m.now = min(n, m.count - 1)
+  if m.now < m.from or m.now >= past_shown(m) { m.from = m.now m.rows = first_rows }
+  m.shows = wrap(m.shows + 1)
+}
+/// The line in the newer text where the user is, counted from 1.
+export positional fn line_now(m: Model) -> u32 {
+  return if m.now < m.count and m.now < most_blocks then sat(m.blocks[m.now].b + 1) else 1
+}
+
+positional fn height_of(one: Block, is_inline: bool) -> u32 {
+  let left = sat(one.end_a - one.a)
+  let right = sat(one.end_b - one.b)
+  return if is_inline then sat(left + right) else max(left, right)
+}
+// The first change behind those that show whole.
+positional fn past_shown(m: Model) -> u32 {
+  var sum: u32 = 0
+  for n in m.from..m.count {
+    sum = sat(sum + height_of(m.blocks[n], is_one(m)) + 2 * around)
+    if sum > m.rows { return n }
+  }
+  return m.count
+}
+
+// Goes through a text line by line.
+struct Lines { rest: [u8] = "" at: u32 = 0 }
+positional fn line_at(of: &Lines, n: u32) -> [u8] {
+  let r = stack(Texts.Cursor(rest = of.rest))
+  while of.at < n and r.rest != "" bound greatest(u32) { let _ = r.read_part('\n') of.at += 1 }
+  let from = r.rest
+  let _ = r.read_part('\n')
+  of.rest = r.rest
+  of.at = sat(of.at + 1)
+  return from[0..sat(length(from) - length(r.rest))]
+}
+positional fn body_of(line: [u8]) -> [u8] {
+  let front = Texts.without_end(text = line, end = "\n") else { return line }
+  return Texts.without_end(text = front, end = "\r") else front
+}
+positional fn ending_of(line: [u8]) -> [u8] {
+  return if Texts.ends_with(text = line, end = "\r\n") then "CRLF"
+      else if Texts.ends_with(text = line, end = "\n") then "LF"
+      else "No newline"
+}
+
+// Which bytes of a line are not at the same end of the other one, without a part of a letter.
+struct Span { from: u64 = 0 past: u64 = 0 }
+positional fn own_part(line: [u8], other: [u8]) -> Span {
+  var from: u64 = 0
+  while from < length(line) and from < length(other) and line[from] == other[from] bound greatest(u32) { from += 1 }
+  while from > 0 and from < length(line) and Utf8.is_tail(line[from]) bound Utf8.longest { from -= 1 }
+  var past: u64 = length(line)
+  var tail: u64 = length(other)
+  while past > from and tail > from and line[past - 1] == other[tail - 1] bound greatest(u32) {
+    past -= 1
+    tail -= 1
+  }
+  while past < length(line) and Utf8.is_tail(line[past]) bound Utf8.longest { past += 1 }
+  return Span(from = from, past = past)
+}
+
+example {
+  own_part("let a = 1", "let b = 1") == Span(from = 4, past = 5) and own_part("ab", "ab") == Span(from = 2, past = 2)
+  own_part("aa", "a") == Span(from = 1, past = 2) and own_part("x\u{E9}", "x\u{E8}") == Span(from = 1, past = 3)
+}
+
+// ---- The view
+
+// A removed line, one that was added, and the letters in them that differ.
+const removed_ground: Styles.Paint = .pair(Styles.Shade(0xF1DEE3, 0x33202C))
+const added_ground: Styles.Paint = .pair(Styles.Shade(0xDAEBE3, 0x1A302B))
+const removed_mark: Styles.Paint = .pair(Styles.Shade(0xE6B9C3, 0x66364A))
+const added_mark: Styles.Paint = .pair(Styles.Shade(0xABD6C2, 0x27604F))
+const removed_ink: Styles.Paint = .pair(Styles.Shade(0xA5273D, 0xFF92A5))
+const added_ink: Styles.Paint = .pair(Styles.Shade(0x08683B, 0x69DDB0))
+const small: Styles.Length = .rem(0.8125)
+const wide: Styles.Length = .rem(56)
+
+positional fn tool_of(color: Styles.Paint, sign: SiteLooks.Sign) -> Styles.Style {
+  return Styles.Style(
+    is_rigid = true,
+    least_width = .rem(2.75),
+    height = .rem(2.75),
+    padding = Styles.sides(.px(0), .rem(0.5)),
+    size = small,
+    weight = .medium,
+    color = color,
+    round = .px(5),
+    sign = u8(sign),
+    is_sign_alone = sign != .none,
+    hover = Styles.Look(background = .raised),
+    disabled = Styles.Look(opacity = 0.4),
+    wide = Styles.Change(from = wide, with_mouse = true, height = .rem(1.875)),
+  )
+}
+positional fn side_of(ground: Styles.Paint) -> Styles.Style {
+  return Styles.Style(flow = .row, least_width = .px(0), background = ground)
+}
+positional fn cell_of(wide_by: Styles.Length, color: Styles.Paint, lean: Styles.Lean) -> Styles.Style {
+  return Styles.Style(is_rigid = true, width = wide_by, lean = lean, color = color)
+}
+positional fn mark_of(ground: Styles.Paint) -> Styles.Style { return Styles.Style(background = ground, round = .px(2)) }
+
+/// The style of each.
+export const looks: [Styles.Style; Look] = [
+  sheet = Styles.Style(flow = .column, least_width = .px(0), background = .surface),
+  tools = Styles.Style(
+    flow = .row,
+    wraps = true,
+    align = .center,
+    gap = .rem(0.25),
+    is_rigid = true,
+    padding = Styles.sides(.rem(0.25), .rem(0.5)),
+    size = small,
+    color = .quiet,
+    background = .page,
+    ruled = .line,
+  ),
+  name = Styles.Style(
+    least_width = .px(0),
+    padding = Styles.sides(.px(0), .rem(0.375)),
+    overflow = .cut,
+    weight = .medium,
+    face = .code,
+    blanks = .whole,
+    color = .text,
+  ),
+  added = Styles.Style(is_rigid = true, weight = .medium, face = .code, color = added_ink),
+  removed = Styles.Style(is_rigid = true, weight = .medium, face = .code, color = removed_ink),
+  place = Styles.Style(is_rigid = true, padding = Styles.sides(.px(0), .rem(0.25))),
+  tool = tool_of(.text, .none),
+  strong_tool = tool_of(.accent_strong, .none),
+  up = tool_of(.text, .up),
+  down = tool_of(.text, .down),
+  close = tool_of(.text, .close),
+  labels = Styles.Style(
+    flow = .grid,
+    columns = .equal(2),
+    is_rigid = true,
+    size = small,
+    weight = .medium,
+    color = .quiet,
+    background = .page,
+    ruled = .line,
+  ),
+  label = Styles.Style(padding = Styles.sides(.rem(0.375), .rem(0.75))),
+  note = Styles.Style(is_rigid = true, padding = Styles.sides(.rem(0.5), .rem(1)), color = .quiet),
+  rows = Styles.Style(
+    grows = 1,
+    height = .px(0),
+    padding = Styles.sides(.rem(0.5), .px(0)),
+    overflow = .scrolled,
+    size = small,
+    line = 1.55,
+    face = .code,
+    background = .surface,
+  ),
+  fold = Styles.Style(
+    width = .percent(100),
+    padding = Styles.sides(.rem(0.3125), .rem(0.5)),
+    size = .rem(0.75),
+    face = .text,
+    color = .quiet,
+    background = .raised,
+    hover = Styles.Look(color = .text, background = .soft),
+  ),
+  row = Styles.Style(flow = .grid, gap = .px(1), columns = .equal(2)),
+  row_inline = Styles.Style(),
+  side = side_of(.surface),
+  side_removed = side_of(removed_ground),
+  side_added = side_of(added_ground),
+  side_blank = side_of(.page),
+  number = cell_of(.rem(2.75), .quiet, .end),
+  sign = cell_of(.rem(1.125), .quiet, .center),
+  sign_removed = cell_of(.rem(1.125), removed_ink, .center),
+  sign_added = cell_of(.rem(1.125), added_ink, .center),
+  code = Styles.Style(
+    grows = 1,
+    width = .px(0),
+    least_width = .px(0),
+    padding = Styles.Edges(right = .rem(0.5)),
+    blanks = .kept,
+  ),
+  mark_removed = mark_of(removed_mark),
+  mark_added = mark_of(added_mark),
+  ending = Styles.Style(size = .rem(0.6875), color = .quiet, background = .raised),
+  block = Styles.Style(padding = Styles.Edges(left = .px(3))),
+  block_now = Styles.Style(padding = Styles.Edges(left = .px(3)), background = .accent),
+  words = Styles.Style(grows = 1),
+  end = Styles.Style(flow = .row, spread = .end, align = .center, gap = .rem(0.25), grows = 1)
+]
+
+/// Adds the comparison. [class] says which class of the page has a look, and [hears] which of its events is one of
+/// here.
+export positional fn view(
+  ui: &Parts.Ui(C, E, N, B),
+  m: Model,
+  class: fn(look: Look) -> C,
+  hears: fn(event: Event) -> E,
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  ui.section(class(look = .sheet), () {
+    ui.group(class(look = .tools), () {
+      ui.heading(class(look = .name), 2, Texts.last_part(m.path.shown(), '/'))
+      let text = stack(Texts.Writer(to = stack([u8; 32])))
+      text.write("+")
+      text.write_number(m.added)
+      ui.text(class(look = .added), text.shortened())
+      text.used = 0
+      text.write("\u{2212}")
+      text.write_number(m.removed)
+      ui.text(class(look = .removed), text.shortened())
+      ui.group(class(look = .end), () {
+        if m.count > 1 {
+          let place = stack(Texts.Writer(to = stack([u8; 32])))
+          place.write_number(u64(m.now) + 1)
+          place.write(" / ")
+          place.write_number(m.count)
+          ui.status(class(look = .place), place.shortened())
+          let last = Parts.Press(label = "Previous change", tip = "Previous change (Shift+F7)")
+          ui.press_button(class(look = .up), "Previous change", hears(event = .last), last)
+          let next = Parts.Press(label = "Next change", tip = "Next change (F7)")
+          ui.press_button(class(look = .down), "Next change", hears(event = .next), next)
+        }
+        if not m.is_narrow {
+          let other: [u8] = if m.is_inline then "Side by side" else "Inline"
+          ui.button(class(look = .tool), other, hears(event = .mode))
+        }
+        if m.has_after { ui.button(class(look = .tool), "Open file", hears(event = .open_file)) }
+        ui.button(class(look = .strong_tool), "Revert\u{2026}", hears(event = .revert))
+        let close = Parts.Press(label = "Close diff", tip = "Close diff (Esc)")
+        ui.press_button(class(look = .close), "Close", hears(event = .close), close)
+      })
+    })
+    ui.group(class(look = .labels), () {
+      let front = stack(Texts.Writer(to = stack([u8; 48])))
+      front.write("\u{2212}  ")
+      front.write(if m.has_before then m.label.shown() else "New file")
+      ui.text(class(look = .label), front.shortened())
+      ui.text(class(look = .label), if m.has_after then "+  Current" else "+  Deleted")
+    })
+    if m.is_coarse { ui.text(class(look = .note), "Large rewrite shown as a single replacement.") }
+    ui.controls(class(look = .rows), "File differences", () {
+      if m.count == 0 {
+        let why = if m.has_before and m.has_after then "No changes"
+            else if m.has_before then "Empty file deleted"
+            else "Empty file added"
+        ui.text(class(look = .note), why)
+      } else {
+        rows_of(&ui, m, class, hears)
+      }
+    })
+    ui.on(.scroll, hears(event = .seen))
+  })
+}
+
+// Where the view is in both texts, and how many rows it has room for yet.
+struct Rows { before: Lines after: Lines left: u32 = 0 }
+
+positional fn rows_of(
+  ui: &Parts.Ui(C, E, N, B),
+  m: Model,
+  class: fn(look: Look) -> C,
+  hears: fn(event: Event) -> E,
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let at = stack(Rows)
+  at.before.rest = m.before.shown()
+  at.after.rest = m.after.shown()
+  at.left = m.rows
+  if m.from > 0 { ui.button(class(look = .fold), "Show earlier changes", hears(event = .earlier)) }
+  for n in m.from..m.count {
+    let one = m.blocks[n]
+    gap_of(&ui, m, &at, n, class, hears)
+    let high = height_of(one, is_one(m))
+    let many = min(high, at.left)
+    at.left = sat(at.left - many)
+    ui.group(class(look = if n == m.now then .block_now else .block), () {
+      if is_one(m) {
+        let removes = sat(one.end_a - one.a)
+        for k in 0..min(removes, many) {
+          side_of_line(&ui, line_at(&at.before, sat(one.a + k)), "", false, sat(one.a + k), .removed, class)
+        }
+        for k in 0..sat(many - removes) {
+          side_of_line(&ui, line_at(&at.after, sat(one.b + k)), "", false, sat(one.b + k), .added, class)
+        }
+      } else {
+        for k in 0..many {
+          let a = sat(one.a + k)
+          let b = sat(one.b + k)
+          let is_old = a < one.end_a
+          let is_new = b < one.end_b
+          let was = if is_old then line_at(&at.before, a) else ""
+          let now = if is_new then line_at(&at.after, b) else ""
+          ui.group(class(look = .row), () {
+            if is_old {
+              side_of_line(&ui, was, now, is_new, a, .removed, class)
+            } else {
+              ui.group(class(look = .side_blank), () { })
+            }
+            if is_new {
+              side_of_line(&ui, now, was, is_old, b, .added, class)
+            } else {
+              ui.group(class(look = .side_blank), () { })
+            }
+          })
+        }
+      }
+    })
+    if n == m.now { ui.show_by(m.shows) }
+    if many < high or at.left == 0 {
+      if m.rows < most_rows {
+        ui.button(class(look = .fold), "Show more lines", hears(event = .more))
+      } else if many < high {
+        ui.text(class(look = .note), "The rest of this change is too long to show here.")
+      } else {
+        ui.button(class(look = .fold), "Go to the next change", hears(event = .next))
+      }
+      return
+    }
+  }
+  gap_of(&ui, m, &at, m.count, class, hears)
+}
+
+// The lines without a change before the change [n], or behind the last one.
+positional fn gap_of(
+  ui: &Parts.Ui(C, E, N, B),
+  m: Model,
+  at: &Rows,
+  n: u32 in 0..=most_blocks,
+  class: fn(look: Look) -> C,
+  hears: fn(event: Event) -> E,
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let was = if n == 0 then Block() else m.blocks[n - 1]
+  let count = sat((if n < m.count then m.blocks[n % most_blocks].a else m.lines_a) - was.end_a)
+  // Which of them show at once: those beside a change.
+  let start = if n == 0 or (n == m.from and m.from > 0) then 0 else min(around, count)
+  let end = if n == m.count then count else sat(count - around)
+  let is_folded = end > start + 1 and not m.opened[n]
+  for k in 0..count {
+    if is_folded and k >= start and k < end {
+      if k == start and not (n == m.from and m.from > 0) {
+        let text = stack(Texts.Writer(to = stack([u8; 64])))
+        text.write("\u{2195}  Show ")
+        text.write_number(end - start)
+        text.write(" unchanged lines")
+        ui.button(class(look = .fold), text.shortened(), hears(event = .unfold(n)))
+      }
+      continue
+    }
+    if at.left == 0 { return }
+    at.left -= 1
+    let line = line_at(&at.before, sat(was.end_a + k))
+    let a = sat(was.end_a + k)
+    let b = sat(was.end_b + k)
+    if is_one(m) {
+      side_of_line(&ui, line, "", false, b, .same, class)
+    } else {
+      ui.group(class(look = .row), () {
+        side_of_line(&ui, line, "", false, a, .same, class)
+        side_of_line(&ui, line, "", false, b, .same, class)
+      })
+    }
+  }
+}
+
+enum Sort { same removed added }
+// A line with its number. What is not in the line [other] beside it stands out.
+positional fn side_of_line(
+  ui: &Parts.Ui(C, E, N, B),
+  line: [u8],
+  other: [u8],
+  is_paired: bool,
+  n: u32,
+  sort: Sort,
+  class: fn(look: Look) -> C,
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let side: Look = match sort { same { .side } removed { .side_removed } added { .side_added } }
+  ui.group(class(look = side), () {
+    let number = stack(Texts.Writer(to = stack([u8; 12])))
+    number.write_number(u64(n) + 1)
+    ui.text(class(look = .number), number.shortened())
+    match sort {
+      same { ui.text(class(look = .sign), "") }
+      removed { ui.text(class(look = .sign_removed), "\u{2212}") }
+      added { ui.text(class(look = .sign_added), "+") }
+    }
+    ui.passage(class(look = .code), () {
+      let text = body_of(line)
+      let span = if is_paired then own_part(text, body_of(other)) else Span()
+      if span.from < span.past {
+        ui.words(text[0..span.from] else "")
+        ui.text(
+          class(look = if sort == .removed then .mark_removed else .mark_added),
+          text[span.from..span.past] else "",
+        )
+        ui.words(text[span.past..] else "")
+      } else {
+        ui.words(text)
+      }
+      // Without a letter for it a line with another end would look the same.
+      let differs = is_paired and ending_of(line) != ending_of(other)
+      if differs or not Texts.ends_with(text = line, end = "\n") { ui.text(class(look = .ending), ending_of(line)) }
+    })
+  })
+}
+
+// How each change is paired, for a text that has one in the middle, one with a file that came, and one without a change.
+example {
+  let m = stack(Model)
+  open(
+    m = &m,
+    path = "/a.puck",
+    label = "Original",
+    has_before = true,
+    before = "one\ntwo\nthree\n",
+    has_after = true,
+    after = "ONE\ntwo\nTHREE\n",
+  )
+  m.count == 2 and m.added == 2 and m.removed == 2 and not m.is_coarse and line_now(m) == 1
+  update(&m, .next, "")
+  m.now == 1 and line_now(m) == 3
+  update(&m, .next, "")
+  m.now == 0
+  open(m = &m, path = "/b.puck", label = "Original", has_before = false, before = "", has_after = true, after = "a\nb")
+  m.count == 1 and m.added == 2 and m.removed == 0 and not m.has_before
+  open(
+    m = &m,
+    path = "/b.puck",
+    label = "Original",
+    has_before = true,
+    before = "a\r\nb\n",
+    has_after = true,
+    after = "a\nb",
+  )
+  m.count == 1 and m.added == 2 and m.removed == 2
+  open(
+    m = &m,
+    path = "/b.puck",
+    label = "Original",
+    has_before = true,
+    before = "a\nb\na\nc\n",
+    has_after = true,
+    after = "b\na\nd\nc\n",
+  )
+  m.added == 1 and m.removed == 1 and m.count == 2
+}
+
+// Of a long text only what is around its changes shows, until somebody wants more.
+example {
+  let m = stack(Model)
+  let text = stack(Texts.Writer(to = stack([u8; 4096])))
+  for n in 0..300 {
+    text.write_number(n)
+    text.write("\n")
+  }
+  let other = stack(Texts.Writer(to = stack([u8; 4096])))
+  for n in 0..300 {
+    other.write_number(if n == 150 then 9999 else n)
+    other.write("\n")
+  }
+  open(
+    m = &m,
+    path = "/a.puck",
+    label = "Original",
+    has_before = true,
+    before = text.shortened(),
+    has_after = true,
+    after = other.shortened(),
+  )
+  m.count == 1
+  let ui = stack(Parts.Ui(Look, Event, 8000, 65536))
+  ui.page(none, () { view(&ui, m, (look) { look }, (event) { event }) })
+  not ui.short and not ui.misplaced
+  count(for i in 0..ui.count where ui.classes[i] == .row) == 7
+  count(for i in 0..ui.count where ui.classes[i] == .fold) == 2
+  update(&m, .unfold(0), "")
+  let more = stack(Parts.Ui(Look, Event, 8000, 65536))
+  more.page(none, () { view(&more, m, (look) { look }, (event) { event }) })
+  not more.short and not more.misplaced and count(for i in 0..more.count where more.classes[i] == .row) == 154
+}

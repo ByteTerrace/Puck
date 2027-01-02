@@ -1,0 +1,107 @@
+/// What an app of Android and the node that draws in it say to each other. The app starts the host as a program of its
+/// own and keeps one end of a pair of sockets (`AF_UNIX`, `SOCK_SEQPACKET`). The number of the other one stands in the
+/// environment of the host as [variable]. A packet is a [Word], which the app follows with what the player did and the
+/// node with nothing. Behind [Kind.buffer] the node hands over the buffer itself, as the system does that
+/// (`AHardwareBuffer_sendHandleToUnixSocket`).
+///
+/// The app owns the window, and the node owns the buffers and draws into them. The app shows the last one that it was
+/// told of and gives each back once the display has let go of it. So a world is a part of a page like a picture, and
+/// one that falls takes nothing along.
+module PaneWires
+import WebInput
+
+/// The variable of the environment with the number of the socket, which ends in a NUL.
+export const variable: [u8] = "PUCK_PANE\0"
+
+export enum Kind: u32 {
+  none = 0
+  /// From the app: [Word.a] of [WebInput.Heard] stand behind this, up to [most_heard].
+  heard = 1
+  /// From the app: nobody needs the buffer [Word.a] any more, once the fence that comes along says so ([Letter]).
+  free = 2
+  /// From the node: the next packet is a buffer of [Word.b] by [Word.c] pixels, which is called [Word.a] from now on.
+  buffer = 3
+  /// From the node: the buffer [Word.a] holds the next picture, once the fence that comes along says so.
+  frame = 4
+  /// From the node: what the world wants of the player ([InputRequests.Requests.some]) is [Word.a]. Where somebody
+  /// writes is [Word.b], with y in the upper half, and [Word.c] is how high that is, in 1/65,535 of the picture.
+  asks = 5
+  /// From the node: the gamepad [Word.a] has its motors go as [Word.b] says, a byte for each.
+  rumble = 6
+}
+
+/// What each packet begins with.
+export struct Word { kind: u32 = 0 a: u32 = 0 b: u32 = 0 c: u32 = 0 }
+
+/// What the player did stands behind the [Word] of a packet.
+export const most_heard: u32 = 32
+export struct Heard { word: Word of: [WebInput.Heard; most_heard] }
+
+/// The buffers that the app knows at a time. A node that draws on the processors has three: one is shown, one waits to
+/// be, and one is drawn. A card has as many as its swapchain, and for a while those of the one before.
+export const buffers: u32 = 12
+
+// Both ends are of one app, but they agree in any case.
+example {
+  size(Word) == 16 and size(WebInput.Heard) == 40
+  let one = stack(Heard)
+  unsafe { address(one.of) == address(one) + 16 and address(one.of[1]) == address(one) + 56 }
+}
+
+/// A [Word] and a file with it, which the system makes known to the other end: a fence, which can be read from once it
+/// is over. It stands still between [write] or [clear] and the call of the system.
+export struct Letter {
+  word: Word
+  vector: [u64; 2]     // `struct iovec`
+  note: [u64; 3]       // `struct cmsghdr`, and behind it the number of the file
+  head: [u64; 7]       // `struct msghdr`
+}
+const of_socket: u64 = 1                 // SOL_SOCKET
+const files: u64 = 1                     // SCM_RIGHTS
+const note_bytes: u64 = 20               // CMSG_LEN of one file
+
+/// Has [letter] be [word] with the file [fence], or without one if that is less than 0, and returns what sendmsg(2)
+/// takes.
+export positional unsafe fn write(letter: &Letter, word: Word, fence: i32) -> ptr {
+  let head = clear(&letter, address(letter.word), size(Word))
+  letter.word = word
+  if fence < 0 {
+    letter.head[4] = 0
+    letter.head[5] = 0
+    return head
+  }
+  letter.note[0] = note_bytes
+  letter.note[1] = of_socket | (files << 32)
+  letter.note[2] = u64(wrap(u32(fence)))
+  return head
+}
+
+/// Empties [letter], and returns what recvmsg(2) takes to fill it and to write a packet of up to [bytes] bytes to [to].
+export positional unsafe fn clear(letter: &Letter, to: ptr, bytes: u64) -> ptr {
+  letter.word = Word()
+  letter.vector[0] = u64(to)
+  letter.vector[1] = bytes
+  for k in 0..3 { letter.note[k] = 0 }
+  for k in 0..7 { letter.head[k] = 0 }
+  letter.head[2] = u64(address(letter.vector))
+  letter.head[3] = 1
+  letter.head[4] = u64(address(letter.note))
+  letter.head[5] = size([u64; 3])
+  return address(letter.head)
+}
+
+/// The file that came with [letter], or less than 0. Whoever asks has to close it.
+export positional fn fence_of(letter: &Letter) -> i32 {
+  let has_one = letter.head[5] >= note_bytes
+      and letter.note[0] >= note_bytes
+      and letter.note[1] == of_socket | (files << 32)
+  return if has_one then wrap(i32(wrap(u32(letter.note[2])))) else -1
+}
+
+example {
+  let letter = stack(Letter)
+  let _ = unsafe { write(&letter, Word(kind = 4, a = 2), 37) }
+  fence_of(&letter) == 37 and letter.word.a == 2
+  let _ = unsafe { write(&letter, Word(kind = 4, a = 2), -1) }
+  fence_of(&letter) == -1
+}

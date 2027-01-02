@@ -6,7 +6,7 @@ import { Card } from './card.js';
 import { Files, Program, Sound, isolated, sameSource, unpack } from './system.js';
 
 // What stands around the world is `panel.puck`. A browser without the program of it shows why in place of what others say.
-const { page, studio, loadBundle, prepareData } = await import('./panel.js').catch(error => {
+const { page, studio, loadBundle, has_data_sheet } = await import('./panel.js').catch(error => {
   const log = document.querySelector('[role=log]') ?? document.body.appendChild(document.createElement('p'));
   log.textContent = String(error) + ' Try reopening the workshop in a new tab.';
   throw error;
@@ -32,22 +32,19 @@ const say = (kind, text) => page.tell('line', kind, text);
 const has_sources = !('alone' in document.body.dataset);
 // What only the panel of a studio hears (`studio`).
 const note = (name, ...values) => { if (studio && !only) page.tell(name, ...values); };
-const loading = document.createElement('div');
-if (studio && !only) {
-  loading.className = 'preview-status';
-  loading.setAttribute('role', 'status');
-  loading.textContent = 'Loading game…';
-  canvas.after(loading);
-}
+// What is to come before the world shows, or why it does not.
+let loading = '';
+const show_loading = text => { loading = text; note('loading', text); };
+show_loading('Loading game…');
 const finish_loading = (message = '') => {
   if (only) page.tell('frames', 'done');
-  else loading.textContent = message;
+  else show_loading(message);
 };
 const say_error = error => {
   const memory = error instanceof RangeError && /WebAssembly\.Memory|allocate memory/i.test(error.message);
   const message = memory ? 'This tab ran out of memory. Close it and reopen the game in a new tab.'
     : 'Couldn’t load the game. See Console for details.';
-  if (only || loading.textContent) finish_loading(message);
+  if (only || loading) finish_loading(message);
   say(wrong, only && memory ? message + '\n' : `${error?.stack ?? error}\n`);
 };
 
@@ -543,7 +540,7 @@ class Player {
       }) : no_picture },
     });
     if (this.shows) {
-      if (drawn) loading.textContent = 'Starting game…';
+      if (drawn) show_loading('Starting game…');
       // The name of a world of one's own is that of its store, and the author can change it.
       if (this.root.startsWith('/out/own/') && words[1]?.startsWith(this.root + '/')) kept.write([[store_path(this.root), encode(words[1])]]);
       program.speed(previewRate);
@@ -598,6 +595,20 @@ async function give(files, root, name, bytes) {
   if (!asks.has('replay')) kept.write(all);
 }
 
+// A press outside of the open dialog closes it. A drag from inside isn't one.
+const shuts_outside = () => {
+  const dialog = page.root.querySelector('dialog[open]');
+  if (!dialog) return;
+  if ('closedBy' in dialog) { dialog.closedBy = 'any'; return; }
+  const outside = event => {
+    const box = dialog.getBoundingClientRect();
+    return event.target === dialog && (event.clientX < box.left || event.clientX >= box.right ||
+      event.clientY < box.top || event.clientY >= box.bottom);
+  };
+  let backdrop = false;
+  dialog.addEventListener('pointerdown', event => { backdrop = outside(event); });
+  dialog.addEventListener('click', event => { if (backdrop && outside(event)) dialog.close(); });
+};
 // Asks [text] with a field for each of [names], and resolves to what was chosen: bytes by name. The fields begin with the
 // words that [offered] has for them. With [other] there is a second button to say no, for which this resolves to null.
 const words = new Map();
@@ -607,21 +618,8 @@ const ask = (text, names, press, offered = new Map(), other = '') => new Promise
   words.clear();
   page.tell('ask', text, press, other);
   for (const name of names) page.tell('field', name, offered.get(name) ?? '');
-  // A drag from inside isn't a click outside. Leave one-answer prompts (Play again) alone.
-  if (other) {
-    const dialog = page.root.querySelector('dialog[open]');
-    if ('closedBy' in dialog) dialog.closedBy = 'any';
-    else {
-      const outside = event => {
-        const box = dialog.getBoundingClientRect();
-        return event.target === dialog && (event.clientX < box.left || event.clientX >= box.right ||
-          event.clientY < box.top || event.clientY >= box.bottom);
-      };
-      let backdrop = false;
-      dialog.addEventListener('pointerdown', event => { backdrop = outside(event); });
-      dialog.addEventListener('click', event => { if (backdrop && outside(event)) dialog.close(); });
-    }
-  }
+  // Leave one-answer prompts (Play again) alone.
+  if (other) shuts_outside();
   document.addEventListener('answer', async ({ detail }) => {
     try {
       if (!detail.is_yes) return done(null);
@@ -642,19 +640,44 @@ const ask = (text, names, press, offered = new Map(), other = '') => new Promise
     }
   }, { once: true });
 });
-// Presets fit inside the panel's 64-byte input name limit. Do not retain binary files between runs.
+// Values of a few words fit inside the 64 bytes that the panel keeps of one. Do not retain binary files between runs.
 const describe_input = bytes => bytes?.length
   ? { size: bytes.length, value: bytes.length <= 64 ? decode(bytes) : null } : null;
+// What the dialog for the data of a world says: a file that the user chose, each row that changed, and that it is over.
+const picked = new Map(), given = new Map();
+let gives = null;
+hear('chooses', ({ file, line }) => {
+  const one = file && page.files.get(file);
+  if (!one) return;
+  picked.set(file, one);
+  // The browser tells of no change when the same file is chosen again behind an undo.
+  const field = [...page.root.querySelectorAll('dialog input[type=file]')].find(({ name }) => name === file);
+  if (field) field.value = '';
+  page.tell('picked', line, one.name, one.size);
+});
+hear('given', ({ file, text, is_yes }) => given.set(file, is_yes ? picked.get(file) : text));
+hear('gives', ({ is_yes }) => gives?.(is_yes));
 const ask_data = async (name, inputs, offered, again) => {
   const source = offered.size ? `Review text from the link for ${[...offered.keys()].join(' and ')}.` : '';
   const stays = asks.has('replay') ? 'Only for this replay' : 'Stays in this browser';
-  const text = prepareData ? source : `Add files or text for ${name}. ${stays}. ${source}`;
-  const answer = ask(text, [...inputs.keys()], studio && !only ? (again ? 'Apply and restart' : 'Apply data') : 'Play',
-    offered, again ? 'Cancel' : 'Skip for now');
-  const presets = prepareData?.(data_form(), name, inputs, stays);
-  const chosen = await answer;
-  // Blank fields keep existing data. Only an explicit return to the default clears a saved setting.
-  if (chosen && presets) for (const [key, value] of presets) chosen.set(key, encode(value));
+  const yes = studio && !only ? (again ? 'Apply and restart' : 'Apply data') : 'Play', no = again ? 'Cancel' : 'Skip for now';
+  if (!has_data_sheet) return ask(`Add files or text for ${name}. ${stays}. ${source}`, [...inputs.keys()], yes, offered, no);
+  page.files.clear();
+  for (const all of [picked, given]) all.clear();
+  page.tell('takes', name, yes, no, stays, source);
+  for (const [key, has] of inputs) page.tell('row', key, !!has, has?.size ?? 0, has?.value ?? '', offered.get(key) ?? '');
+  shuts_outside();
+  const is_yes = await new Promise(done => { gives = done; });
+  gives = null;
+  let chosen = null;
+  if (is_yes) {
+    speaker.wake();
+    chosen = new Map();
+    for (const [key, one] of given) chosen.set(key, typeof one === 'string' ? encode(one) : new Uint8Array(await one.arrayBuffer()));
+    canvas.focus();
+  }
+  page.files.clear();
+  for (const all of [picked, given]) all.clear();
   return chosen;
 };
 const data_form = () => page.root.querySelector('dialog[open] .row input[type=file]')?.form;
@@ -669,12 +692,25 @@ for (const type of ['input', 'change']) document.addEventListener(type, ({ targe
   other.dispatchEvent(new Event(file ? 'input' : 'change', { bubbles: true }));
 });
 // A drop fills just its own row. Never submit a multi-input form or guess which input takes the file.
-document.addEventListener('dragover', event => { if (data_form()) event.preventDefault(); });
+const drop_form = () => page.root.querySelector('dialog[open] :is(.row, .data-row) input[type=file]')?.form;
+let under = null;
+const drags_over = place => {
+  if (under !== place) under?.classList.remove('over');
+  under = place;
+  place?.classList.add('over');
+};
+document.addEventListener('dragover', event => {
+  if (!drop_form()) return;
+  event.preventDefault();
+  drags_over(event.target.closest?.('.data-drop, .data-drop-small') ?? null);
+});
+document.addEventListener('dragleave', event => { if (!event.relatedTarget) drags_over(null); });
 document.addEventListener('drop', event => {
-  const form = data_form();
+  drags_over(null);
+  const form = drop_form();
   if (!form || !event.dataTransfer.files.length) return;
   event.preventDefault();
-  const field = event.target.closest('.row')?.querySelector('input[type=file]') ??
+  const field = event.target.closest('.row, .data-row')?.querySelector('input[type=file]') ??
     (form.querySelectorAll('input[type=file]').length === 1 && form.querySelector('input[type=file]'));
   if (!field || field.form !== form) return;
   field.files = event.dataTransfer.files;
@@ -901,6 +937,8 @@ async function start() {
     return play(next, fresh, false, anew);
   };
 
+  // What the user applied for a world, until one that plays has it. Another start can come in between and take over.
+  let applied;
   // With [anew] the compiler builds the world though no source is edited.
   const play = async (next, fresh = false, asks_data = false, anew = false, onBuild) => {
     // Ask before stopping the player. Cancel must leave the current run and its compiler session alone.
@@ -908,10 +946,11 @@ async function start() {
     if (asks_data) {
       const previous = turn;
       chosen = await ask_data(next, data_inputs, new Map(), true);
-      if (!chosen || previous !== turn) return;
+      if (!chosen || (previous !== turn && world !== next)) return;
+      applied = { next, chosen };
     }
     const mine = ++turn;
-    loading.textContent = 'Loading game…';
+    show_loading('Loading game…');
     if (!onBuild) tools?.clearBuild?.();
     // One that was asked for before, and did not come to its end, counts too.
     const rebuilds = '/settings/rebuild/' + next;
@@ -926,7 +965,7 @@ async function start() {
     const { store: name, own: is_own } = worlds.get(world), front = is_own ? own_root(folder) : `/out/run/${name}/`;
     const [bundle, was_there] = await Promise.all([is_own ? null : load_bundle(`play/${folder}`), kept.read(front), graphics]);
     if (mine !== turn) return;
-    if (!card) loading.textContent = picture_fault;
+    if (!card) show_loading(picture_fault);
     const files = is_own ? new Files() : unpack(bundle);
     // The compiler names the store of a world that was built here after what is in it.
     const last_store = is_own ? decode((await kept.read(store_path(front.slice(0, -1))))[0]?.[1] ?? new Uint8Array()) + '/' : '';
@@ -971,10 +1010,12 @@ async function start() {
     if (mine !== turn) return;
     data_inputs = new Map(names.map(key => [key, describe_input(has.get(key) && files.get(root + 'objects/' + has.get(key)))]));
     const is_asked = offered.size > 0 || (names.length && names.every(one => !has.get(one)));
-    if (!asks_data && is_asked) chosen = await ask_data(next, data_inputs, offered, false);
+    if (applied?.next === next) chosen = applied.chosen;
+    if (!chosen && is_asked) chosen = await ask_data(next, data_inputs, offered, false);
     if (mine !== turn) return;
     if (chosen) for (const [one, bytes] of chosen) await give(files, root, one, bytes);
     if (mine !== turn) return;
+    if (applied?.chosen === chosen) applied = undefined;
     if (chosen) for (const [key, bytes] of chosen) data_inputs.set(key, describe_input(bytes));
     page.tell('data', names.length > 0);
     const own = player = new Player(name, files, true, front.slice(0, -1));
@@ -987,7 +1028,7 @@ async function start() {
     // A save of an older release goes over to this one by way of its sources, and so does one that an author changed.
     // A replay plays apart from the world that the browser keeps, and leaves that as it is.
     if (seed || (!replay && has_sources && (is_own || anew || (saved.length && is_new) || has_edits(folder)))) {
-      if (card) loading.textContent = 'Building game…';
+      if (card) show_loading('Building game…');
       if (seed) await author('--seed', seed);
       else await author();
     } else {
@@ -1373,19 +1414,6 @@ async function start() {
     tell_edited();
     note('kept', kept.mine ? 'saved' : 'lost');
 
-    // The caller captured this world and compiler before starting any asynchronous work.
-    const store_of = async (folder, sources, build, { wait, run }) => {
-      const own = new Player('', new Files(), false, '/out/new');
-      let path = null;
-      own.start = async words => { path = words[1]; return 0; };
-      const [base, cached] = await wait(Promise.all([author_parts(), cache(build)]));
-      const all = base.files.list().filter(([name]) => !name.startsWith('/worlds/'));
-      const words = ['run', folder, '--out', '/out/new', '--cache-at', '/out/cache'];
-      const made = compile(build ?? base, words, [...all, ...sources, ...cached], changed => own.files.take(changed),
-        (kind, text) => page.tell('tool_log', kind, text), own);
-      if (await run(made)) return null;
-      return path && { path, files: own.files.list().filter(([name]) => name.startsWith(path + '/') && !is_passing(name)) };
-    };
     // Takes files of the author away, or brings new ones, for the editor, the language server and the browser alike.
     // Without a compiler at work it begins one, unless the world [begins] anyway.
     const change = (all, begins = false, bundled = false) => {
@@ -1418,12 +1446,13 @@ async function start() {
       author_parts, tree_parts, version, keep, run_command, bytes_of,
       // Keep the minimap in the editor's own preferences. Its command and the switch share one value.
       has_map,
-      defaults: ({ pauseOnLoad, expandHovers, minimap }) => {
+      defaults: ({ pauseOnLoad, expandHovers, browserMenu, minimap }) => {
         pause_on_load = pauseOnLoad;
         if (minimap !== has_map()) {
           save_settings('map ' + (minimap ? 'yes' : 'no') + '\n' + settings.replace(/^map .*\n?/gm, ''));
         }
-        editor.tell('settings', settings + '\nhover ' + (expandHovers ? 'expanded' : 'compact') + '\n');
+        editor.tell('settings', settings + '\nhover ' + (expandHovers ? 'expanded' : 'compact') +
+          '\nmenu ' + (browserMenu ? 'no' : 'yes') + '\n');
       },
       compile,
       rebuild: onBuild => {
@@ -1440,7 +1469,7 @@ async function start() {
         } else server?.postMessage({ files: [...sources] });
         for (const path of open.keys()) if (sources.has(path)) give_editor('file', path, sources.get(path));
       },
-      page, hear, say, say_error, load, worlds, kept, editor, change, command, go, stop, restore, store_of, tell_worlds, own_root, add_own, drop_own, own_word,
+      page, hear, say, say_error, load, worlds, kept, editor, change, command, go, stop, restore, tell_worlds, own_root, add_own, drop_own, own_word,
       prepare, originals, edits, editable,
       list: () => files.list(),
       picked: () => picked,

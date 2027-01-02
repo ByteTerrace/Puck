@@ -257,11 +257,12 @@ fn writing_of(
   let line = (screen.worn[i] else Screens.Worn()).line
   let inside = Screens.inside(item)
   let spot = Screens.spot_of(&ui, &screen, i, min(touched.caret, part.text.bytes), faces)
-  let own = if part.kind == .area then i64(Drawings.scrolled_by(&ui, &screen, &touched, i)) else 0
+  let own = if part.kind == .area then Drawings.scrolled_by(&ui, &screen, &touched, i) else i32x2(0)
+  let around = Drawings.scroll_around(&ui, &screen, &touched, i)
   // A caret beside the field, as in a long line, is at the edge of the field.
-  let x = at.x + clamp(i64(inside.x) + spot.x, 0, max(item.size.x, 0))
-  let down = clamp(i64(inside.y) + i64(spot.line) * line - own, 0, max(item.size.y, 0))
-  let y = i64(at.y) - Drawings.scroll_around(&ui, &screen, &touched, i) + down
+  let x = i64(at.x) - around.x + clamp(i64(inside.x) + spot.x - own.x, 0, max(item.size.x, 0))
+  let down = clamp(i64(inside.y) + i64(spot.line) * line - own.y, 0, max(item.size.y, 0))
+  let y = i64(at.y) - around.y + down
   return TextInput.Writing(
     on = true,
     x = part_of(x, screen.window.wide),

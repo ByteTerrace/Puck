@@ -1,0 +1,48 @@
+/// The system as the app needs it: one window, what the user does in it, and the files that came along. All calls are
+/// for the one thread that has the pages, but for [wake].
+interface Stage {
+  import Stages
+  import Supplies
+
+  /// Runs [work], an exported `fn(app: ptr)`, with a stack of [stack] bytes, and gives it [memory], which has to be
+  /// zeros and begins with the [Stages.App]. [start] is what `entry` got. Returns what that is to return.
+  positional unsafe fn embark(start: ptr, memory: ptr, work: ptr, stack: u64) -> u32 node
+  /// Waits up to [milliseconds] for something to happen, or without an end if that is less than 0, and returns what it
+  /// was. Ask again with 0 until there is nothing more: many things can come at once.
+  positional fn next(app: &Stages.App, milliseconds: i32) -> Stages.What node
+  /// Has [next] come back, from any other thread.
+  positional fn wake(app: &Stages.App) node
+  /// Writes a line for who looks for a mistake. [text] ends with a NUL.
+  positional fn log(text: [u8]) node
+  /// Shows the keyboard of the screen, or puts it away. A desktop has none.
+  positional fn show_keyboard(app: &Stages.App, is_shown: bool) node
+  /// Puts [text], which ends with a NUL, where every app can paste it from.
+  positional fn copy(app: &Stages.App, text: [u8]) node
+  /// Gives the text that another app or this one copied last to [does], if the system has one.
+  positional fn paste(app: &Stages.App, does: fn(text: [u8])) node
+  /// The folder in which the app keeps its files.
+  positional fn own_folder(app: &Stages.App, room: &Supplies.Supply) -> [u8] node
+  /// The path of the program [name] that came with the app, with a NUL behind it.
+  positional fn program(app: &Stages.App, name: [u8], room: &Supplies.Supply) -> [u8] node
+  /// Reads the file [name] that came with the app into [room]. [name] ends with a NUL. Returns `none` if there is none.
+  positional fn asset(app: &Stages.App, name: [u8], room: &Supplies.Supply) -> [u8]? node
+  /// Has the user choose a file with the dialog of the system, and puts a copy of it at [to], a path that ends with a
+  /// NUL. [next] tells how it went ([Stages.What.file]). Returns `false` if the system has no such dialog.
+  positional fn choose_file(app: &Stages.App, to: [u8]) -> bool node
+  /// The folder of the user's own files, where the page lists them itself because [choose_file] has no dialog, or "".
+  positional fn user_folder(app: &Stages.App, room: &Supplies.Supply) -> [u8] node
+  /// Has the user choose where to keep a copy of the file [from], a path that ends with a NUL. The dialog begins with
+  /// [name], which ends with a NUL too. All else as with [choose_file].
+  positional fn save_file(app: &Stages.App, from: [u8], name: [u8]) -> bool node
+  /// Opens a page of the web, whose address ends with a NUL, in the browser of the user.
+  positional fn open_link(app: &Stages.App, link: [u8]) -> bool node
+  /// Calls [draw] with the pixels of the window, row by row from the top, each as `0xAABBGGRR`, and shows what it makes
+  /// of them. A row has [row] pixels, of which the window shows the first [size].x. What is outside the area [dirty] is
+  /// there from the picture before; [draw] gets the area that it has to draw, which can be larger. Returns `false`
+  /// without a window.
+  positional fn paint(
+    app: &Stages.App,
+    dirty: Stages.Box,
+    draw: fn(pixels: &[u32], row: u32, size: i32x2, area: Stages.Box),
+  ) -> bool node
+}

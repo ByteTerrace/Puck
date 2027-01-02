@@ -149,11 +149,9 @@ export function github(at, take) {
     element.tell('opens', folder, names(), is_import, is_kept);
     if (is_kept && !is_import) work(['state', folder], folder);
   };
-  at.hear('github', () => opens(false));
+  at.hear('github', ({ text }) => opens(text === 'open').catch(at.say_error));
   return {
     has,
-    open: () => opens(true).catch(at.say_error),
-    publish: () => opens(false).catch(at.say_error),
     files_of: own => kept.read(repos(own)),
     drops: own => kept.clear(repos(own)),
     // The repository goes with a world that gets another name here. Its folder there keeps its own.

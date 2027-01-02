@@ -12,6 +12,7 @@ import GamepadSources
 import HostTables
 import LinuxGamepads
 import LinuxSounds
+import PaneEars
 import Refusals
 import SoundWays
 import Texts
@@ -325,6 +326,7 @@ const choices_at: u64 = 65536 - size(DesktopChoices.State)
 // Per-window state stored in the caller's zero-initialized 65,536-byte buffer.
 struct Block {
   conn: ptr              // xcb connection, null when closed
+  ears: PaneEars.Ears    // what the app says whose page the window is in
   window: u32
   root: u32              // screen root window
   delete_atom: u32       // WM_DELETE_WINDOW
@@ -445,6 +447,7 @@ export unsafe fn open(
   w.fn_read = libc(host, "read")
   w.fn_close = libc(host, "close")
   w.fn_ioctl = libc(host, "ioctl")
+  PaneEars.open(&w.ears, libc(host, "getenv"), libc(host, "recv"), libc(host, "send"))
   w.width = min(width, side_most)
   w.height = min(height, side_most)
   if not make_window(host = host, w = &w) {
@@ -501,7 +504,7 @@ fn make_window(host: Host, w: &Block) -> bool {
       c = w.conn,
       depth = xcb_copy_from_parent,
       wid = w.window,
-      parent = w.root,
+      parent = if w.ears.parent != 0 then wrap(u32(w.ears.parent)) else w.root,
       x = 0,
       y = 0,
       w = min(w.width, side_most),
@@ -669,6 +672,7 @@ export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr
   if not w.is_told { w.tell_size() }
   w.text_focus(some & InputRequests.text != 0, w.focused)
   pump_window(host = host, w = &w)
+  PaneEars.pump(&w.ears, &Devices.Ring(ring), requests, w.time)
   if w.letters_untold { tell_letters(host = host, w = &w) }
   hold(host, &w, some & InputRequests.mouse != 0 and w.focused)
   wrap(w.pumps += 1)
@@ -1226,6 +1230,8 @@ export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool 
 // at most on Steam Machine).
 export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool {
   let w = unsafe { &Block(address(window)) }
+  // The time of a world in an app can be another one than that of the display.
+  if w.ears.is_open { return false }
   let changes = unsafe { atomic_add(u32, address(w.changes), 0) }
   let cycle = unsafe { load_acquire(u64, address(w.cycle)) }
   if cycle == 0 { return false }

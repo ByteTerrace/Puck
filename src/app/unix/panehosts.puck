@@ -1,0 +1,429 @@
+/// The program of a world in a page of the app, on the systems that go by the calls of Unix. It is started and ended
+/// here, hears what the player does over a socket ([PaneWires]), and a thread keeps what it says for the page.
+module PaneHosts
+import Bytes
+import PaneWires
+import PlayClocks
+import Stage
+import Stages
+import Startup
+import Texts
+import Threads
+import WebInput
+
+unsafe {
+  foreign sysv "libc.so.6" {
+    fn c_socketpair(family: i32, kind: i32, protocol: i32, to: ptr) -> i32 as "socketpair" version "GLIBC_2.2.5"
+    fn c_pipe(to: ptr, flags: i32) -> i32 as "pipe2" version "GLIBC_2.9"
+    fn c_fcntl(file: i32, what: i32, ...) -> i32 as "fcntl" version "GLIBC_2.2.5"
+    fn c_close(file: i32) -> i32 as "close" version "GLIBC_2.2.5"
+    fn c_send(file: i32, bytes: ptr, count: u64, flags: i32) -> i64 as "send" version "GLIBC_2.2.5"
+    fn c_send_letter(file: i32, head: ptr, flags: i32) -> i64 as "sendmsg" version "GLIBC_2.2.5"
+    fn c_take_letter(file: i32, head: ptr, flags: i32) -> i64 as "recvmsg" version "GLIBC_2.2.5"
+    fn c_read(file: i32, bytes: ptr, count: u64) -> i64 as "read" version "GLIBC_2.2.5"
+    fn c_poll(all: ptr, count: u64, milliseconds: i32) -> i32 as "poll" version "GLIBC_2.2.5"
+    fn c_wait(process: i32, status: ptr, options: i32) -> i32 as "waitpid" version "GLIBC_2.2.5"
+    fn c_spawn(
+      process: ptr,
+      path: ptr,
+      actions: ptr,
+      attributes: ptr,
+      words: ptr,
+      variables: ptr,
+    ) -> i32 as "posix_spawn" version "GLIBC_2.2.5"
+    fn c_actions(actions: ptr) -> i32 as "posix_spawn_file_actions_init" version "GLIBC_2.2.5"
+    fn c_actions_end(actions: ptr) -> i32 as "posix_spawn_file_actions_destroy" version "GLIBC_2.2.5"
+    fn c_action_give(
+      actions: ptr,
+      from: i32,
+      to: i32,
+    ) -> i32 as "posix_spawn_file_actions_adddup2" version "GLIBC_2.2.5"
+    fn c_manners(attributes: ptr) -> i32 as "posix_spawnattr_init" version "GLIBC_2.2.5"
+    fn c_manners_end(attributes: ptr) -> i32 as "posix_spawnattr_destroy" version "GLIBC_2.2.5"
+    fn c_manners_flags(attributes: ptr, flags: i16) -> i32 as "posix_spawnattr_setflags" version "GLIBC_2.2.5"
+    fn c_manners_mask(attributes: ptr, mask: ptr) -> i32 as "posix_spawnattr_setsigmask" version "GLIBC_2.2.5"
+    fn c_go(folder: ptr) -> i32 as "chdir" version "GLIBC_2.2.5"
+    fn c_time(clock: i32, to: ptr) -> i32 as "clock_gettime" version "GLIBC_2.17"
+    fn c_memory_file(name: ptr, flags: u32) -> i32 as "memfd_create" version "GLIBC_2.27"
+    fn c_size(file: i32, bytes: i64) -> i32 as "ftruncate" version "GLIBC_2.2.5"
+    fn c_map(
+      address: ptr,
+      length: u64,
+      protection: i32,
+      flags: i32,
+      file: i32,
+      offset: i64,
+    ) -> ptr as "mmap" version "GLIBC_2.2.5"
+    fn c_find(library: ptr, name: ptr) -> ptr as "dlsym" version "GLIBC_2.34"
+  }
+}
+unsafe { foreign puck { fn hears(given: ptr) -> bool } }
+
+const af_unix = 1
+const sock_packets = 5                // SOCK_SEQPACKET
+const closes_itself = 0x80000         // SOCK_CLOEXEC and O_CLOEXEC
+const copy_above = 1030               // F_DUPFD_CLOEXEC
+const no_signal = 0x4000              // MSG_NOSIGNAL
+const letter_closes = 0x40000000      // MSG_CMSG_CLOEXEC
+const pollin: u16 = 1
+const sets_mask: i16 = 8              // POSIX_SPAWN_SETSIGMASK
+const room_of_spawn = 512             // No C library has more than 336 bytes for what it is told of a start.
+
+// The files of the host by their numbers there: what it says, the socket and the pipe that it ends with.
+const said_at = 1
+const errors_at = 2
+const socket_at = 3
+const bond_at = 4
+const clock_at = 5
+// The host counts from 1, so that 0 is none (`Os.Bond`).
+const bond_word: [u8] = "5\0"
+const socket_word: [u8] = "3\0"
+const clock_word: [u8] = "5\0"
+// Numbers from here on are none of these.
+const free_files = 64
+
+// What the host said and the page has not taken yet: pieces, each with its [Stages.Kind] and two bytes for its length.
+const said_most: u32 = 1 << 17
+const piece_most: u32 = 1024
+const most_words: u32 = 32
+
+/// A host, or a place for one. It has to stay where it is.
+export struct Host {
+  app: ptr                    // The [Stages.App], which is woken when something happened.
+  state: u32                  // A [Stages.State], which the thread of the world ends.
+  process: i32
+  socket: i32
+  bond: i32
+  said: i32
+  errors: i32
+  // Whoever has this has the text, and what else of the world both threads use.
+  lock: u32
+  hears: ptr
+  given: ptr
+  // The time of the world ([PlayClocks]), and the file with it.
+  clock: ptr
+  clock_file: i32
+  /// How it ended, once [state_of] says that it is over.
+  code: u32
+  text: [u8; said_most]
+  text_count: u32 in 0..=said_most
+  // The variables of the host: those of this process, the one that names the socket, and one of the caller.
+  variables: [ptr; 256]
+}
+
+/// Has what both threads use of the world, until [leave].
+export positional unsafe fn take(p: &Host) {
+  while atomic_compare_exchange(u32, at = address(p.lock), expected = 0, value = 1) != 0 unbounded {
+    let _ = Threads.wait(at = address(p.lock), expected = 1, time = 1000000)
+  }
+}
+
+/// Gives it back.
+export positional unsafe fn leave(p: &Host) {
+  store_release(u32, address(p.lock), 0)
+  Threads.wake(at = address(p.lock), count = 1)
+}
+
+/// Where the host stands.
+export positional fn state_of(p: &Host) -> Stages.State {
+  return Stages.State(unsafe { load_acquire(u32, address(p.state)) }) else .none
+}
+
+// ---- The start
+
+positional unsafe fn above(file: i32) -> i32 {
+  let high = c_fcntl(file, copy_above, free_files)
+  let _ = c_close(file = file)
+  return high
+}
+
+positional unsafe fn close_all(files: [i32]) { for one in files { if one >= 0 { let _ = c_close(file = one) } } }
+
+/// Starts [program] with [words] behind its own name, all of which end in a NUL, and with the variable [more], such as
+/// `NAME=value`, if that is not empty. It stands in [folder], if that is not empty, and gets `--owner` with the pipe
+/// that it ends with. [hears] is called with [given] on the thread of the host for each packet that comes, and returns
+/// `false` once there is none more. Returns `false` once the log of the system has why it does not start.
+export positional unsafe fn begin(
+  p: &Host,
+  app: &Stages.App,
+  program: [u8],
+  words: [[u8]],
+  folder: [u8],
+  more: [u8],
+  hears: ptr,
+  given: ptr,
+) -> bool {
+  p.app = address(app)
+  p.hears = hears
+  p.given = given
+  p.text_count = 0
+  p.code = 0
+  // This program names all that it opens by its whole path, so it can stand anywhere.
+  if folder != "" and c_go(folder = address(folder)) != 0 { return failed([], "the folder of a world is not there\0") }
+  let files = stack([i32; 8])
+  for i in 0..8 { files[i] = -1 }
+  let pair = stack([i32; 2])
+  if c_socketpair(family = af_unix, kind = sock_packets | closes_itself, protocol = 0, to = address(pair)) != 0 {
+    return failed(files, "no socket for a world\0")
+  }
+  files[0] = above(pair[0])
+  files[1] = above(pair[1])
+  for i in 1..4u32 {
+    if c_pipe(to = address(pair), flags = closes_itself) != 0 { return failed(files, "no pipe for a world\0") }
+    files[2 * i] = above(pair[0])
+    files[2 * i + 1] = above(pair[1])
+  }
+  if any(for one in files { one < 0 }) { return failed(files, "no files for a world\0") }
+  let actions = stack([u64; room_of_spawn / 8])
+  let manners = stack([u64; room_of_spawn / 8])
+  let mask = stack([u64; 16])
+  let no_actions = c_actions(actions = address(actions)) != 0 or c_manners(attributes = address(manners)) != 0
+  if no_actions { return failed(files, "no way to start a world\0") }
+  var good = c_action_give(actions = address(actions), from = files[5], to = said_at) == 0
+  good = c_action_give(actions = address(actions), from = files[7], to = errors_at) == 0 and good
+  good = c_action_give(actions = address(actions), from = files[1], to = socket_at) == 0 and good
+  good = c_action_give(actions = address(actions), from = files[2], to = bond_at) == 0 and good
+  // The runtime of Android blocks signals in its threads, and a program begins with what its thread had.
+  good = c_manners_mask(attributes = address(manners), mask = address(mask)) == 0 and good
+  good = c_manners_flags(attributes = address(manners), flags = sets_mask) == 0 and good
+  let all = stack([ptr; most_words + 4])
+  all[0] = address(program)
+  var count: u32 = 1
+  for one in words { if count <= most_words { all[count] = address(one) count += 1 } }
+  all[min(count, most_words + 1)] = "--owner\0"
+  all[min(count, most_words + 1) + 1] = address(bond_word)
+  let named = stack([u8; 64])
+  name_file(named, PaneWires.variable, socket_word)
+  let clocked = stack([u8; 64])
+  name_file(clocked, PlayClocks.variable, clock_word)
+  let has_clock = open_clock(&p)
+  if has_clock {
+    good = c_action_give(actions = address(actions), from = p.clock_file, to = clock_at) == 0 and good
+  }
+  take_variables(
+    &p,
+    address(named),
+    if more == "" then null else address(more),
+    if has_clock then address(clocked) else null,
+  )
+  let process = stack([0i32])
+  let code = if good
+      then c_spawn(
+        process = address(process),
+        path = address(program),
+        actions = address(actions),
+        attributes = address(manners),
+        words = address(all),
+        variables = address(p.variables),
+      )
+      else -1
+  let _ = c_actions_end(actions = address(actions))
+  let _ = c_manners_end(attributes = address(manners))
+  if code != 0 { return failed(files, "the system does not start the host\0") }
+  close_all(stack([files[1], files[2], files[5], files[7]]))
+  p.process = process[0]
+  p.socket = files[0]
+  p.bond = files[3]
+  p.said = files[4]
+  p.errors = files[6]
+  store_release(u32, address(p.state), u32(Stages.State.runs))
+  if Threads.start(work = address(follow), given = address(p), stack = 1 << 20) != 0 {
+    close_all(stack([p.socket, p.bond, p.said, p.errors]))
+    p.bond = -1
+    p.socket = -1
+    let _ = c_wait(process = p.process, status = null, options = 0)
+    store_release(u32, address(p.state), u32(Stages.State.none))
+    Stage.log("no thread for a world\0")
+    return false
+  }
+  return true
+}
+
+positional unsafe fn failed(files: [i32], why: [u8]) -> bool {
+  close_all(files)
+  Stage.log(why)
+  return false
+}
+
+// Has the memory with the time of the world be there, as of a world that nobody held yet.
+positional unsafe fn open_clock(p: &Host) -> bool {
+  if p.clock == null {
+    let file = c_memory_file(name = "puck clock\0", flags = 1)     // MFD_CLOEXEC
+    if file < 0 { return false }
+    p.clock_file = above(file)
+    if p.clock_file < 0 or c_size(file = p.clock_file, bytes = i64(PlayClocks.bytes)) != 0 { return false }
+    let at = c_map(
+      address = null,
+      length = PlayClocks.bytes,
+      protection = 3,
+      flags = 1,
+      file = p.clock_file,
+      offset = 0,
+    )
+    if u64(at) == greatest(u64) { return false }
+    p.clock = at
+  }
+  PlayClocks.Clock(p.clock) = PlayClocks.Clock()
+  return true
+}
+
+/// Has the world go on at [rate] of the time of the system, which is 0 to hold it, and has it be [more] nanoseconds
+/// later at once. That lasts until the next world begins.
+export positional fn pace(p: &Host, rate: fixed64 in 0..=16, more: u64) {
+  // The time that the host goes by (CLOCK_MONOTONIC), which stands while the machine sleeps.
+  let time = stack([u64(0), 0])
+  let _ = unsafe { c_time(clock = 1, to = address(time)) }
+  let now = sat(sat(time[0] * 1000000000) + time[1])
+  unsafe { PlayClocks.write(p.clock, now, u64(clamp(floor(rate * PlayClocks.whole), 0, 1 << 20)), more) }
+}
+
+// Writes the variable [name] with the number [file], both with a NUL behind it, and a NUL.
+positional fn name_file(to: &[u8], name: [u8], file: [u8]) {
+  let w = stack(Texts.Writer(to = &to))
+  w.write(name[0..sat(length(name) - 1)])
+  w.write("=")
+  w.write(file)
+}
+
+example {
+  let to = stack([u8; 64])
+  name_file(to, PaneWires.variable, socket_word)
+  to[0..12] == "PUCK_PANE=3\0"
+}
+
+// The variables that the host gets: [one], [more] and [clock] if they are there, and those of this process as they are now.
+positional unsafe fn take_variables(p: &Host, one: ptr, more: ptr, clock: ptr) {
+  p.variables[0] = one
+  var count: u32 = 1
+  for other in stack([more, clock]) { if other != null { p.variables[count] = other count += 1 } }
+  let place = c_find(library = null, name = "environ")
+  let all = if place == null then null else load(ptr, place)
+  for k in 0..length(p.variables) - 4 {
+    let word = if all == null then null else load(ptr, all + 8 * k)
+    if word == null { break }
+    p.variables[count] = word
+    count += 1
+  }
+  p.variables[count] = null
+}
+
+// ---- What the page tells
+
+/// Tells the world what the player did. Nothing comes back: a world that has ended hears nothing.
+export positional fn tell(p: &Host, one: WebInput.Heard) {
+  if state_of(&p) != .runs { return }
+  let packet = stack(PaneWires.Heard)
+  packet.word = PaneWires.Word(kind = u32(PaneWires.Kind.heard), a = 1)
+  packet.of[0] = one
+  let bytes = size(PaneWires.Word) + size(WebInput.Heard)
+  let _ = unsafe { c_send(file = p.socket, bytes = address(packet), count = bytes, flags = no_signal) }
+}
+
+/// Has the world draw [size] pixels from now on.
+export positional fn resize(p: &Host, size: u32x2) {
+  tell(&p, WebInput.Heard(sort = .size, x = i32(min(size.x, 16384)), y = i32(min(size.y, 16384))))
+}
+
+// ---- The thread of the world
+
+// `struct pollfd`.
+struct Polled { file: i32 = -1 asked: u16 = pollin told: u16 = 0 }
+
+/// What the thread of a world does, whose [Host] is at [given].
+export unsafe fn follow(given: ptr) -> u32 {
+  let p = &Host(given)
+  let all = stack([Polled; 3])
+  all[0] = Polled(file = p.socket)
+  all[1] = Polled(file = p.said)
+  all[2] = Polled(file = p.errors)
+  while any(for one in all { one.file >= 0 }) unbounded {
+    if c_poll(all = address(all), count = 3, milliseconds = -1) < 0 { continue }
+    for k in 0..3u32 {
+      if all[k].told == 0 { continue }
+      let goes_on = if k == 0 then hears(at = p.hears, given = p.given)
+          else read_said(&p, all[k].file, if k == 1 then .output else .wrong)
+      // The system leaves out a file below 0.
+      if not goes_on { all[k] = Polled() }
+    }
+  }
+  let status = stack([0i32])
+  let _ = c_wait(process = p.process, status = address(status), options = 0)
+  let how = wrap(u32(status[0]))
+  p.code = if how & 127 == 0 then (how >> 8) & 255 else 128 + (how & 127)
+  close_all(stack([p.said, p.errors]))
+  store_release(u32, address(p.state), u32(Stages.State.over))
+  Threads.wake(at = address(p.state), count = greatest(u32))
+  Stage.wake(&Stages.App(p.app))
+  return 0
+}
+
+// Keeps what comes from [file] for the page. Returns `false` once nothing more comes.
+positional unsafe fn read_said(p: &Host, file: i32, kind: Stages.Kind) -> bool {
+  let some = stack([u8; piece_most])
+  let came = c_read(file = file, bytes = address(some), count = length(some) - 1)
+  if came <= 0 { return false }
+  let new = some[0..u64(came)] else { return false }
+  take(&p)
+  let at = u64(p.text_count)
+  // A page that does not listen loses the end of a long talk. The file `log.txt` of the store has all of it.
+  if at + 3 + length(new) <= said_most {
+    p.text[at] = u8(kind)
+    store(u16, p.text[at + 1..], u16(length(new)))
+    for k in 0..length(new) { p.text[at + 3 + k] = new[k] }
+    p.text_count = u32(at + 3 + length(new))
+  }
+  leave(&p)
+  Stage.wake(&Stages.App(p.app))
+  return true
+}
+
+/// Gives what the host said since the last time to [does], piece by piece. Returns whether that was anything.
+export fn take_said(p: &Host, does: fn(kind: Stages.Kind, text: [u8])) -> bool {
+  let own = stack([u8; said_most])
+  unsafe { take(&p) }
+  let count = p.text_count
+  for k in 0..count { own[k] = p.text[k] }
+  p.text_count = 0
+  unsafe { leave(&p) }
+  var rest: [u8] = own[0..count]
+  while length(rest) > 3 bound said_most {
+    let long = load(u16, rest[1..])
+    let text = rest[3..][0..u64(long)] else { break }
+    does(kind = Stages.Kind(rest[0]) else .output, text = text)
+    rest = rest[3 + length(text)..]
+  }
+  return count != 0
+}
+
+// ---- The end
+
+/// Has the host save and end. With [milliseconds] it waits so long for that, and returns whether it came to pass.
+export positional unsafe fn end(p: &Host, milliseconds: u32) -> bool {
+  if state_of(&p) == .none { return true }
+  if p.bond >= 0 { let _ = c_close(file = p.bond) }
+  p.bond = -1
+  let until = sat(Startup.now() + u64(milliseconds) * 1000000)
+  while state_of(&p) == .runs unbounded {
+    if Startup.now() >= until { return false }
+    let _ = Threads.wait(at = address(p.state), expected = u32(Stages.State.runs), time = 20000000)
+  }
+  return true
+}
+
+/// Gives back all that a host had that is over, so that the next can [begin] here.
+export positional unsafe fn clear(p: &Host) {
+  if p.socket >= 0 { let _ = c_close(file = p.socket) }
+  p.socket = -1
+  store_release(u32, address(p.state), u32(Stages.State.none))
+}
+
+/// Sends a letter of [PaneWires] to the node, whose `struct msghdr` is at [head].
+export positional unsafe fn send_letter(p: &Host, head: ptr) {
+  let _ = c_send_letter(file = p.socket, head = head, flags = no_signal)
+}
+/// Takes the next one into [head], whose files this program alone has. Returns its bytes, or 0 if none comes any more.
+export positional unsafe fn take_letter(p: &Host, head: ptr) -> u64 {
+  return u64(max(c_take_letter(file = p.socket, head = head, flags = letter_closes), 0))
+}
+/// Gives [file] back to the system.
+export positional unsafe fn close(file: i32) { if file >= 0 { let _ = c_close(file = file) } }

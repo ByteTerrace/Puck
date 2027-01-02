@@ -243,8 +243,8 @@ export positional fn open(f: &Face, title: [u8], wide: i32, high: i32) -> bool {
   unsafe { f.ends = name_of(d, "WM_DELETE_WINDOW") }
   all[0] = f.ends
   let _ = unsafe { protocols(at = x11("XSetWMProtocols"), d = d, w = f.own, all = address(all), count = 1) }
-  // Keys, buttons, the pointer, what was laid bare, the size, and who has the keyboard.
-  let _ = unsafe { listen(at = x11("XSelectInput"), d = d, w = f.own, mask = 0x228067) }
+  // Keys, buttons both ways, the pointer, what was laid bare, the size, and who has the keyboard.
+  let _ = unsafe { listen(at = x11("XSelectInput"), d = d, w = f.own, mask = 0x22806F) }
   let _ = unsafe { repeats(at = x11("XkbSetDetectableAutoRepeat"), d = d, on = 1, supported = null) }
   unsafe { f.method = open_method(at = x11("XOpenIM"), d = d, base = null, name = null, class = null) }
   if unsafe { f.method != null } {
@@ -442,7 +442,7 @@ positional unsafe fn heard(f: &Face, ring: &Devices.Ring, e: ptr) {
       let is_down = load(i32, e) == 2
       let code = load(u32, e + 84)
       if own != f.own {
-        // A key that was grabbed for a command ([Guests.take_key]).
+        // A key that was grabbed for a command (`Guests.take_key`).
         if is_down {
           for i in 0..32u32 { if f.grabbed[i] != 0 and f.grabbed[i] + 8 == code { f.hot = f.hot | (1u32 << i) } }
         }

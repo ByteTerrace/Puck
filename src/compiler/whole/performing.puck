@@ -161,8 +161,15 @@ example {
   node_name(&m, .web, true, false) == "Web"
 }
 
-/// The folder of a page that has the host and the node, which no page makes itself ([WebPages]).
-export const shipped: [u8] = "/web"
+/// The folder beside the sources that has the host and the node for [system], where they came along ([WebPages]): no
+/// page makes them itself, and no phone lets a program start that it made.
+export positional fn shipped(system: Systems.System) -> [u8] { return if system == .web then "/web" else "/along" }
+
+/// The path of the host that came along with the sources in [home], or nothing if none did.
+export positional fn host_along(m: &Shell.Shell, home: [u8], system: Systems.System) -> [u8] {
+  let path = m.room.joined([home, shipped(system), "/host", Systems.suffix_of(system)])
+  return if system != .uefi and Shell.is_file(path) then path else ""
+}
 
 positional fn cached_host(m: &Shell.Shell, had: [u8]) -> [u8]? {
   if had == "" { return none }
@@ -202,7 +209,7 @@ positional fn compile_host(
   for one in sources { Making.add(&h, one.path, one.text, one.is_asked) }
   let order = stack(Making.Order(
     target = if system == .web then .web else if arch == .arm64 then .arm64 else .x64,
-    system = if system == .uefi then .uefi else if system == .windows then .windows else .linux,
+    system = Systems.linked(system),
     crew = Commands.deep_crew(&m),
   ))
   var program: [u8] = ""
@@ -226,9 +233,8 @@ export positional fn host(
   system: Systems.System,
   arch: Processors.Processor,
 ) -> [u8] {
-  if system != .uefi {
-    if let there = m.read(m.room.joined([home, shipped, "/host", Systems.suffix_of(system)])) { return there }
-  }
+  let along = host_along(&m, home, system)
+  if along != "" { return m.read(along) else "" }
   let chip = Processors.names[u32(arch)]
   let paths = stack(Lists.List(Shell.Path))
   Systems.host(&m, home, system, &paths)
@@ -463,7 +469,7 @@ export positional fn node(
   system: Systems.System,
   p: &Stores.Play,
 ) -> [u8] {
-  let o = stack(Stores.Options(headless = headless))
+  let o = stack(Stores.Options(headless = headless, arch = if system == .android then .arm64 else .x86_64))
   return node_drawn(&m, &s, home, &o, system, &p)
 }
 
@@ -477,7 +483,7 @@ positional fn node_drawn(
   p: &Stores.Play,
 ) -> [u8] {
   // A node that came along is made already, with its own card.
-  if o.software and m.read(m.room.joined([home, shipped, "/node"])) != none {
+  if o.software and m.read(m.room.joined([home, shipped(system), "/node"])) != none {
     let _ = Checkouts.refuse(
       first = "`--card software` cannot be had: the node of this folder is already made",
       second = "",
@@ -485,8 +491,11 @@ positional fn node_drawn(
     )
     return ""
   }
-  if system == .web {
-    if let there = m.read(m.room.joined([home, shipped, "/node"])) { return shipped_node(&m, home, there, p.objects) }
+  // One without a window is another node.
+  if not o.headless or system == .web {
+    if let there = m.read(m.room.joined([home, shipped(system), "/node"])) {
+      return shipped_node(&m, home, system, there, p.objects)
+    }
   }
   let sources = stack(Lists.List(Assembling.Source))
   if not node_sources(&m, home, &sources) { return "" }
@@ -507,11 +516,16 @@ positional fn node_drawn(
   return if is_made then made.digest else ""
 }
 
+/// Where a store keeps which code belongs to a plan, for the processor of [system].
+export positional fn code_folder(system: Systems.System) -> [u8] {
+  return match system { web { "/code/web/" } android { "/code/arm64/" } else { "/code/x86-64/" } }
+}
+
 // Copies the objects of the node that came along to [objects], and returns the digest of its plan, whose digits are
 // [plan].
-positional fn shipped_node(m: &Shell.Shell, home: [u8], plan: [u8], objects: [u8]) -> [u8] {
+positional fn shipped_node(m: &Shell.Shell, home: [u8], system: Systems.System, plan: [u8], objects: [u8]) -> [u8] {
   let files = stack(Lists.List(Shell.Path))
-  if not m.list(m.room.joined([home, shipped, "/objects"]), false, &files) { return "" }
+  if not m.list(m.room.joined([home, shipped(system), "/objects"]), false, &files) { return "" }
   for one in files.used() {
     let to = m.room.joined([objects, "/", Paths.name_of(one.text)])
     if Shell.is_file(to) { continue }
@@ -520,8 +534,8 @@ positional fn shipped_node(m: &Shell.Shell, home: [u8], plan: [u8], objects: [u8
   let digest: &[u8] = m.room.zeros(Pens.digest_bytes)
   if not Texts.read_hex(text = plan, to = &digest) { return "" }
   // What leads from the plan to its code table lies beside the folder of the objects.
-  let text = m.read(m.room.joined([home, shipped, "/code"])) else ""
-  if not m.write(m.room.joined([Paths.folder_of(objects), "/code/web/", plan]), text, false) { return "" }
+  let text = m.read(m.room.joined([home, shipped(system), "/code"])) else ""
+  if not m.write(m.room.joined([Paths.folder_of(objects), code_folder(system), plan]), text, false) { return "" }
   return digest
 }
 
@@ -548,11 +562,13 @@ positional fn prepared(
   // The seed of a new world is chance.
   let o = stack(Stores.Options(
     out = out,
-    // The firmware starts the host itself from the boot folder ([Booting.lay_out]), so no launcher looks for one.
-    portable = system != .web and system != .uefi,
+    // The firmware starts the host itself from the boot folder ([Booting.lay_out]), and an app of Android starts its own,
+    // so no launcher looks for one.
+    portable = system != .web and system != .uefi and system != .android,
     fresh = system == .web,
     headless = system == .web,
     system = system,
+    arch = if system == .android then Processors.Processor.arm64 else .x86_64,
   ))
   let n = stack(Narrowing.Narrowed)
   let declares = stack(Lists.List(Assembling.Named))
@@ -570,7 +586,7 @@ positional fn prepared(
   if not are_made { return false }
   let home = Checkouts.home(&m)
   if system != .web { Shell.say("Building the runtime node\n") }
-  let plan = node(&m, &s, home, false, system, &p)
+  let plan = node_drawn(&m, &s, home, &o, system, &p)
   if plan == "" { return false }
   if system != .web { Shell.say("Building the native host\n") }
   let program = host(&m, &s, home, system, o.arch)
@@ -759,6 +775,7 @@ positional fn play_in(
   let judged = m.cache_judged(0)
   if judged != 0 { return judged }
   m.lap("the host")
+  p.along = host_along(&m, home, o.system)
   let released = Stores.release(&m, &o, &p, made.worlds.used(), plan, program, made.data.used(), o.system)
   if released != 0 { return released }
   if replay.count != 0 and not Stores.fits(&m, &o, &p, &replay, names.used(), made.worlds.used()) { return 2 }
