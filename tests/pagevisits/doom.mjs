@@ -41,7 +41,7 @@ mkdirSync(pictures, { recursive: true });
 
 // ---- The native run
 
-const source = fileURLToPath(new URL('../../src/temp/pc/000', import.meta.url));
+const source = fileURLToPath(new URL('../../worlds/doom', import.meta.url));
 // Plays [words] for [ticks], and returns the lines of `states`, the whole state as text, and what the ticks took.
 const run_natively = (name, words, ticks) => {
   const states = join(scratch, `${name}.txt`), out = join(scratch, name);

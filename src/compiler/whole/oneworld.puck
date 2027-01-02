@@ -104,6 +104,7 @@ positional fn folders_of(m: &Shell.Shell, home: [u8], parts: [Shell.Path], to: &
     if part == table_part {
       m.room.push(&to, Shell.Path(text = m.room.joined([out, "/afloat/made"])))
       m.room.push(&to, Shell.Path(text = m.room.joined([out, "/soundings"])))
+      m.room.push(&to, Shell.Path(text = m.room.joined([out, "/apart"])))
     } else if part == edits_part {
       m.room.push(&to, Shell.Path(text = m.room.joined([out, "/edits/plans/w"])))
     } else if part == wakes_part {
@@ -332,7 +333,8 @@ positional fn wrong_file(m: &Shell.Shell, home: [u8], name: [u8]) -> [u8] {
 export positional fn try_part(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], name: [u8]) -> u32 {
   let out = m.room.joined([home, "/out/one"])
   let is_good = if name == refusals_part then same_refusals(&m, &wrong, home, out)
-      else if name == table_part then has_page_table(&m, &wrong, out) and same_after_edits(&m, &wrong, out)
+      else if name == table_part
+      then has_page_table(&m, &wrong, out) and same_after_edits(&m, &wrong, out) and has_room_for_both(&m, &wrong, out)
       else if name == edits_part then are_told_apart(&m, &wrong, home, m.room.joined([out, "/edits"]))
       else if name == wakes_part then wakes(&m, &wrong, home, out)
       else if name == undone_part then undone(&m, &wrong, home, out)
@@ -617,6 +619,74 @@ positional fn same_after_edits(m: &Shell.Shell, wrong: &Wrongs.Wrong, out: [u8])
     }
     last = figures
   }
+  return true
+}
+
+// A world whose one function takes most of the one stack of a page and whose other one, called after it, most of the
+// other. Machine code takes the larger of the two. That of a page read back lays one on the other, which is more than
+// either may have.
+const twofold = """
+module Well
+state { last: u32 = 1 }
+fn broad(of: u32) -> u32 {
+  let words = stack([u32; 120000])
+  for i in 0..length(words) { words[i] = wrap(of + i) }
+  return words[of % 120000]
+}
+fn deep(n: u32, x: u32) -> u32 depth 2200 bound 4096 {
+  if n == 0 { return x }
+  let below = deep(n = n - 1, x = wrap(x * 31 + n))
+  return wrap(below * 33) ^ n ^ x
+}
+tick { last = deep(n = 2199, x = broad(of = last)) }
+
+world apart {
+  rate 60
+  Well()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+"""
+
+// Runs [twofold] as machine code and as that of a page, and holds that it is the same and that it took more in the page's
+// code than one stack may have.
+positional fn has_room_for_both(m: &Shell.Shell, wrong: &Wrongs.Wrong, out: [u8]) -> bool {
+  let folder = m.room.joined([out, "/apart"])
+  if Shell.is_folder(folder) and not m.remove_all(folder) { return wrong.add(&m, ["cannot empty ", folder, "\n"]) }
+  let path = m.room.joined([folder, "/apart.puck"])
+  Shell.make_folders(path)
+  let _ = m.mark_made(folder)
+  if not m.write(path, twofold, false) { return wrong.add(&m, ["cannot write ", path, "\n"]) }
+  var first: [u8] = ""
+  for word in stack(["own", "web"]) {
+    let run = m.room.joined([folder, "/", word])
+    let said = m.room.joined([run, ".txt"])
+    let words = stack(Lists.List([u8]))
+    m.room.push_all(&words, ["run", path, "--ticks", "10", "--seed", "7", "--headless", "--fresh", "--out", run])
+    m.room.push_all(&words, form_words(&m, if word == "web" then word else ""))
+    let ended = Apart.run_puckc(&m, words.used(), said)
+    let text = m.read(said) else ""
+    let at = Texts.find(text = text, part = ", holds ") else {
+      return wrong.add(&m, ["`apart` does not run as `", word, "`, though each stack has room\n", text])
+    }
+    let held = (text[at..] else "")[0..40] else ""
+    if ended != 0 or held == "" or (first != "" and held != first) {
+      return wrong.add(&m, ["`apart` comes to something else as `", word, "`", held, ", and not", first, "\n"])
+    }
+    first = held
+  }
+  let files = stack(Lists.List(Shell.Path))
+  if not m.list(m.room.joined([folder, "/web/run/apart/objects"]), false, &files) { return false }
+  var most: u64 = 0
+  for file in files.used() {
+    let table = stack(CodeTables.Table)
+    let pen = stack(Pens.Pen)
+    pen.read(m.read(file.text) else "", &m.room.from)
+    if CodeTables.pass(&pen, &table) { most = max(most, table.stack) }
+  }
+  if most <= Processors.stack_most {
+    return wrong.add(&m, ["the code of `apart` takes ", m.room.decimal(most), " bytes of stack, so it shows nothing\n"])
+  }
+  tell(&m, ["a page's two stacks have room on one thread, where its code becomes machine code again\n"])
   return true
 }
 

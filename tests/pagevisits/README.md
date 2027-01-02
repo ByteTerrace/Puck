@@ -125,12 +125,12 @@ node tests/pagevisits/exports.mjs out/site <path of puckc> [<world> [<folder>]]
 
 Node 24 needs `--experimental-wasm-jspi` in front of the path. Node 26 has no such option and needs none.
 
-[`doom.mjs`](doom.mjs) plays [Doom](../../src/temp/pc/000/README.md) in a page and has the page's compiler rebuild it
+[`doom.mjs`](doom.mjs) plays [Doom](../../worlds/doom/README.md) in a page and has the page's compiler rebuild it
 while it plays. It needs a data file of the game, which is not in the repository, such as `freedoom1.wad` of
 [Freedoom](https://freedoom.github.io). Without one it says that it was not run and ends with 2.
 
 ```
-puckc page src/temp/pc/000 --out out/doompage
+puckc page --out out/doompage
 node tests/pagevisits/doom.mjs <path of puckc> out/doompage <data file> [<path of Chrome>]
 ```
 

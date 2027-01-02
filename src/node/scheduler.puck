@@ -431,10 +431,17 @@ const most_worked: u64 = 75      // Percent.
 const most_edit: u64 = 65536
 // How often a node that follows edits looks for one, 5 ms: an edit waits for half of that on average.
 const follow_every: u64 = 5000000
-// Stack bytes of a helper. The code of a world gets [Processors.stack_most] of them. [run] is on the host's first
-// thread, which has 1 MiB on Windows too, and the frames of the host and the node below a tick take well under a
-// quarter of that.
-const helper_stack: u64 = 1048576
+// Stack bytes that a helper has beside those for the code of a world ([world_stack]). [run] is on the host's first
+// thread, whose program asks for 8 MiB and more, and the frames of the host and the node below a tick take well under
+// a quarter of a mebibyte.
+const own_stack: u64 = 524288
+
+// The bytes of stack that a thread has for the code of a world on [processor]. A machine can be given the code of a
+// page, read back, and its threads only set addresses aside. In a page a stack is memory from the start, and its other stack
+// is the browser's.
+positional fn world_stack(processor: Processors.Processor) -> u64 {
+  return if processor == .web then Processors.stack_most else Processors.both_stacks_most
+}
 // Bytes for the index of the node's own plan ([Plans.room]).
 const own_room: u64 = 131072
 // Interval between periodic saves in a run by the clock (ns).
@@ -1037,14 +1044,20 @@ positional fn release(host: Host, node: &State, g: &Generation) {
   unsafe { Bytes.fill(to = address(g), value = 0, count = size(Generation)) }
 }
 
-positional fn fits_stack(plan: &Plans.Plan) -> bool { return plan.deepest <= Processors.stack_most }
+positional fn fits_stack(plan: &Plans.Plan, processor: Processors.Processor) -> bool {
+  return plan.deepest <= world_stack(processor)
+}
 
 example {
   let plan = stack(Plans.Plan)
   plan.deepest = 512 << 10
-  fits_stack(&plan)
+  fits_stack(&plan, .web) and fits_stack(&plan, .x86_64)
   plan.deepest = (512 << 10) + 1
-  not fits_stack(&plan)
+  not fits_stack(&plan, .web) and fits_stack(&plan, .x86_64) and fits_stack(&plan, .arm64)
+  plan.deepest = 1 << 20
+  fits_stack(&plan, .x86_64)
+  plan.deepest = (1 << 20) + 1
+  not fits_stack(&plan, .x86_64) and not fits_stack(&plan, .arm64)
 }
 
 positional fn assemble(
@@ -1064,7 +1077,7 @@ positional fn assemble(
   if why != .none { return why }
   let first = unsafe { &view_from_pointer(&[Kit], kit(&g), 1)[0] }
   if first.plan.kind != .world or first.plan.family != Identities.family(of = &w.identity) { return .family }
-  if not fits_stack(&first.plan) { return .deep }
+  if not fits_stack(&first.plan, unsafe { processor(host) }) { return .deep }
   first.plan.digests(rules = g.rules, present = g.schema, arena = g.shape)
   if let i = before {
     // An arena of the same shape is copied as it is. Another one needs the plan's migration from it.
@@ -5999,7 +6012,7 @@ positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
   if host.thread(
     ordinal = wrap(boot.ordinal + worker_after),
     argument = 0,
-    stack = sat(deepest + Processors.stack_most),
+    stack = sat(deepest + world_stack(unsafe { processor(host) })),
   ) == 0 {
     return "NOD11 the host gave no thread for the node's worker"
   }
@@ -6024,7 +6037,7 @@ positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
   }
   // As many as the host sees fit. Without any, a tick runs its loops alone. The host has 16 places for threads that
   // run the code of worlds: those of the helpers, that of the thread that ticks, and the worker's.
-  let _ = host.team(helpers = code_places - 2, stack = helper_stack)
+  let _ = host.team(helpers = code_places - 2, stack = sat(own_stack + world_stack(unsafe { processor(host) })))
   host.seal()
   return ""
 }
