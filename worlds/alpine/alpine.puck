@@ -1,0 +1,12 @@
+world alpine {
+  rate 60
+  seat hand
+  Cabinet(hand = hand)
+  Foundry(cab = Cabinet)
+  Panel(cab = Cabinet)
+  export sound = Cabinet.sound
+  export press = Cabinet.press
+  export command = Cabinet.command
+  export inspect = Cabinet.inspect
+  budget { cpu 64 MiB, gpu 32 MiB }
+}

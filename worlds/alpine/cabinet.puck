@@ -1,0 +1,552 @@
+module Cabinet
+
+input hand: PlayerDevices.State
+
+const ticks_per_second = 60
+const tour_ticks = 24 * ticks_per_second
+const frames = 400
+
+export enum Action { idle pause restart sound practice inspect cycle table lift railway flippers play }
+const contacts_max = 3 * PlayerDevices.contact_ids
+
+export struct Contact {
+  id: u8 in 0..contacts_max = 0
+  point: fixed64x2 in 0..=1 = (0, 0)
+}
+
+export state {
+  game: Post.Game
+  view: u32 in 0..=4 = 0
+  yaw: fixed64 = 0
+  tilt: fixed64 = 0
+  zoom: fixed64 = 1
+  clock: fixed64 = 0
+  train: u32 in 0..tour_ticks = 0
+  paused: bool = false
+  muted: bool = false
+  practice: bool = false
+  saved_game: Post.Game
+  preview: bool = false
+  before_demo: Post.Game
+  demo_ticks: u32 = 0
+  keys: u32 = 0
+  script_keys: u32 = 0
+  script_ticks: u32 = 0
+  fingers: [u32; contacts_max] = 0
+  grip: [Contact; 2]
+  contacts: u32 in 0..=2 = 0
+  sound: [i16x2; frames] = i16x2(0)
+  angle: u32 = 0
+  pitch: u32 = 0
+  fall: u32 = 0
+  level: u32 = 0
+  decay: u32 = 0
+  ringing: u32 = 0
+}
+
+/// Supply a held combination of cabinet buttons for a finite number of ticks.
+export fn press(own: &State, who: asker in 0..8, keys: u32 in 0..64, ticks: u32 in 1..=3600) -> bool {
+  if own.paused or own.view != 0 or own.game.phase == .over { return false }
+  own.script_keys = keys
+  own.script_ticks = ticks
+  return true
+}
+
+/// Select a camera. A preset always starts at its authored angle and distance.
+export fn inspect(own: &State, who: asker in 0..8, scene: u32 in 0..=4) -> bool {
+  if own.preview { own.game = own.before_demo own.preview = false }
+  own.view = scene
+  own.tilt = 0
+  own.yaw = 0
+  own.zoom = 1
+  own.contacts = 0
+  if scene == 3 { own.train = 0 own.clock = 0 }
+  return true
+}
+
+/// The same menu actions as a player pressing a key or a picture.
+export fn command(own: &State, who: asker in 0..8, action: Action) -> bool {
+  match action {
+    idle { return false }
+    sound { own.muted = not own.muted }
+    table { return own.inspect(who = who, scene = 1) }
+    lift { return own.inspect(who = who, scene = 2) }
+    railway { return own.inspect(who = who, scene = 3) }
+    flippers { return own.inspect(who = who, scene = 4) }
+    play { return own.inspect(who = who, scene = 0) }
+    inspect { return own.inspect(who = who, scene = if own.view == 0 then 1 else 0) }
+    cycle {
+      let stopping = own.preview
+      let _ = own.inspect(who = who, scene = 2)
+      if not stopping {
+        own.preview = true
+        own.before_demo = own.game
+        Post.demo(&own.game)
+        own.demo_ticks = 0
+      }
+    }
+    practice {
+      let _ = own.inspect(who = who, scene = 0)
+      if own.practice { own.game = own.saved_game } else { own.saved_game = own.game Post.practice(&own.game) }
+      own.practice = not own.practice
+      own.paused = false
+      own.script_ticks = 0
+    }
+    pause, restart {
+      if action == .pause and own.view != 0 { return own.inspect(who = who, scene = 0) }
+      if action == .restart or own.game.phase == .over {
+        let _ = own.inspect(who = who, scene = 0)
+        own.game = Post.Game()
+        own.practice = false
+        own.paused = false
+        own.script_ticks = 0
+      } else {
+        own.paused = not own.paused
+      }
+    }
+  }
+  return true
+}
+import Controls
+import Gamepads
+import Post
+
+// The six physical controls are also the bits accepted by Post.play and press.
+export const left: u32 = 1
+export const right: u32 = 2
+export const launch: u32 = 4
+const bump_left: u32 = 8
+const bump_right: u32 = 16
+export const nudge: u32 = 32
+const primary = 1
+const secondary = 2
+
+const key_left = Controls.number(name = "left")
+const key_right = Controls.number(name = "right")
+const key_lshift = Controls.number(name = "left_shift")
+const key_rshift = Controls.number(name = "right_shift")
+const key_space = Controls.number(name = "space")
+const key_up = Controls.number(name = "up")
+const key_down = Controls.number(name = "down")
+const key_z = Controls.number(name = "z")
+const key_slash = Controls.number(name = "slash")
+const key_escape = Controls.number(name = "escape")
+const key_pause = Controls.number(name = "p")
+const key_practice = Controls.number(name = "f")
+const key_view = Controls.number(name = "i")
+const key_mute = Controls.number(name = "m")
+const key_replay = Controls.number(name = "r")
+const key_demo = Controls.number(name = "d")
+const key_near = Controls.number(name = "equal")
+const key_far = Controls.number(name = "minus")
+const key_first = Controls.number(name = "1")
+
+positional fn hit(d: PlayerDevices.State, key: u32 in 0..Controls.keys_end) -> bool {
+  return d.is_down(key) or d.is_struck(key)
+}
+
+// Hit areas use fractions of the seat, the only coordinates that follow a replay.
+// Keep them in the same places in both of Panel's arrangements.
+export const strip = 0.93
+export const menu = 0.86
+export const tools = 0.069
+export const sound_edge = 0.74
+export const pause_edge = 0.89
+export const inspect_strip = 0.91
+const presets: [Action; 6] = [.table, .lift, .railway, .flippers, .cycle, .play]
+
+positional fn menu_at(own: &State, x: fixed64 in 0..=1, y: fixed64 in 0..=1) -> Action {
+  if own.view != 0 {
+    if y >= inspect_strip { return presets[min(5, u32(floor(x * 6)))] }
+    return .idle
+  }
+  if y <= tools and x >= sound_edge { return if x >= pause_edge then .pause else .sound }
+  if own.paused or own.game.phase == .over {
+    if y >= 0.47 and y < 0.56 and x >= 0.33 and x < 0.67 { return .pause }
+    if y >= 0.57 and y < 0.66 and x >= 0.33 and x < 0.67 { return .restart }
+    if y >= strip { return .pause }
+  }
+  if y >= menu and y < strip {
+    if x < 0.28 { return .inspect }
+    if x >= right_edge { return .practice }
+  }
+  return .idle
+}
+
+example {
+  let own = stack(State)
+  own.menu_at(sound_edge, tools) == .sound
+  own.menu_at(pause_edge, tools) == .pause
+  own.menu_at(0.1, menu) == .inspect
+  own.menu_at(right_edge, menu) == .practice
+  own.menu_at(0.5, menu) == .idle
+  own.menu_at(0.8, menu) == .practice
+  own.menu_at(0.8, strip) == .idle
+  own.menu_at(0.5, 0.515) == .idle
+  own.command(who = 0, action = .pause)
+  own.menu_at(0.5, 0.515) == .pause
+  own.menu_at(0.5, 0.615) == .restart
+  own.inspect(who = 0, scene = 1)
+  own.menu_at(0, inspect_strip) == .table
+  own.menu_at(0.75, 1) == .cycle
+  own.menu_at(1, 1) == .play
+  own.menu_at(1, 0) == .idle
+}
+
+positional fn choose(own: &State, d: PlayerDevices.State) -> Action {
+  let b = d.gamepad.pressed
+      & (if d.touch(0) == none then ~Gamepads.Buttons.none else ~(Gamepads.Buttons.south | Gamepads.Buttons.east))
+  if d.is_struck(key_pause) or d.is_struck(key_escape) or b & .start != .none { return .pause }
+  if d.is_struck(key_mute) or b & .mute != .none { return .sound }
+  if d.is_struck(key_view) or b & .back != .none { return .inspect }
+  if own.view != 0 {
+    if b & .east != .none { return .play }
+    if d.is_struck(key_demo) or b & .south != .none { return .cycle }
+    if b & .right_shoulder != .none { return presets[own.view % 4] }
+    if b & .left_shoulder != .none { return presets[(own.view + 2) % 4] }
+    for i in 0..4 { if d.is_struck(key_first + i) { return presets[i] } }
+    return .idle
+  }
+  if (own.paused or own.game.phase == .over) and (d.is_struck(key_space) or b & .south != .none) { return .pause }
+  if d.is_struck(key_practice) or b & .west != .none { return .practice }
+  if d.is_struck(key_replay) or (own.paused and b & .north != .none) { return .restart }
+  return .idle
+}
+
+positional fn move_lens(own: &State, da: fixed64x2, factor: fixed64) {
+  // Preserve an offset from the authored preset, including reset after a different view.
+  own.yaw = clamp(own.yaw + da.x, -1000, 1000)
+  let base: fixed64 = match own.view { 1 { 0.99 } 2 { 1.12 } 3 { 1.10 } else { 1.08 } }
+  own.tilt = clamp(base + own.tilt + da.y, 0.04, 1.51) - base
+  own.zoom = clamp(own.zoom * factor, 0.26, 3.75)
+}
+
+positional fn orbit(own: &State, d: PlayerDevices.State, first: Contact, second: Contact, count: u32 in 0..=2) {
+  if count == own.contacts and count > 0 and own.grip[0].id == first.id {
+    if count == 1 {
+      own.move_lens((own.grip[0].point - first.point) * (6, 3), 1)
+    } else if own.grip[1].id == second.id {
+      let was = Vectors.distance(a = own.grip[0].point, b = own.grip[1].point)
+      let now = Vectors.distance(a = first.point, b = second.point)
+      if now > 0.01 and was > 0.01 { own.move_lens((0, 0), was / now) }
+    }
+  }
+  own.grip[0] = first
+  own.grip[1] = second
+  own.contacts = count
+  let stick = if count > 0 then fixed64x2(0) else d.gamepad.push
+  let x: fixed64 = if hit(d, key_left) then -1
+      else if hit(d, key_right) then 1
+      else if abs(stick.x) > 0.15 then stick.x
+      else 0
+  let y: fixed64 = if hit(d, key_up) then -1
+      else if hit(d, key_down) then 1
+      else if abs(stick.y) > 0.15 then stick.y
+      else 0
+  let pull: fixed64 = if hit(d, key_near) then 1
+      else if hit(d, key_far) then -1
+      else d.gamepad.right_trigger - d.gamepad.left_trigger
+  own.move_lens((x * 0.035, y * 0.019), 1 - fixed64(clamp(d.wheel, -600, 600)) / 1200 - pull * 0.022)
+}
+
+positional fn buttons(own: &State, d: PlayerDevices.State) -> u32 {
+  var action = own.choose(d)
+  var keys: u32 = 0
+  var first = Contact()
+  var second = Contact()
+  var count: u32 in 0..=2 = 0
+  var mouse = false
+  var screen = false
+  for i in 0..PlayerDevices.touches_most {
+    let t = d.touch(i) else { break }
+    if t.sort != .finger and t.sort != .pen and t.sort != .mouse { continue }
+    if t.sort == .mouse { mouse = true } else { screen = true }
+    if t.cancelled { continue }
+    // A mouse, pen and finger can have the same number at the same time.
+    let kind: u8 = if t.sort == .mouse then 0 else if t.sort == .finger then 1 else 2
+    let id: u8 in 0..contacts_max = kind * PlayerDevices.contact_ids + t.id
+    let item = own.menu_at(t.x, t.y)
+    if t.began {
+      own.fingers[id] = 0
+      if item != .idle {
+        action = item
+      } else if own.view == 0 and not own.paused {
+        if t.y >= strip {
+          own.fingers[id] = if t.x < left_edge then left else if t.x >= right_edge then right else launch
+        } else {
+          own.fingers[id] = if own.game.phase == .serve and own.game.pull == 0 then launch
+              else if t.sort == .mouse or t.x < 0.5 then left
+              else right
+        }
+      }
+    }
+    if own.view != 0 {
+      if t.y < inspect_strip and not t.ended and count < 2 {
+        let c = Contact(id = id, point = (t.x, t.y))
+        if count == 0 { first = c } else { second = c }
+        count += 1
+      }
+    } else if not t.ended or t.began {
+      keys = keys | own.fingers[id]
+    }
+  }
+  if d.blurred {
+    if own.view == 0 and own.game.phase != .serve and own.game.phase != .over { own.paused = true }
+    own.contacts = 0
+    return 0
+  }
+  if action != .idle {
+    let _ = own.command(who = 0, action = action)
+    if action != .sound { return 0 }
+  }
+  if own.view != 0 { own.orbit(d, first, second, count) return 0 }
+  if own.paused or own.game.phase == .over { return 0 }
+  let clicks = d.buttons | d.clicked
+  if not mouse and clicks & primary != 0 { keys = keys | (if own.game.phase == .serve then launch else left) }
+  if clicks & secondary != 0 { keys = keys | right }
+  let b = d.gamepad.buttons | d.gamepad.pressed
+  if hit(d, key_left) or hit(d, key_lshift) or b & (.left_shoulder | .left_trigger) != .none { keys = keys | left }
+  if hit(d, key_right) or hit(d, key_rshift) or b & (.right_shoulder | .right_trigger) != .none { keys = keys | right }
+  // A screen tap also emulates the south button. The original contact owns its action.
+  if hit(d, key_space) or (not screen and not mouse and b & .south != .none) { keys = keys | launch }
+  let stick = d.gamepad.push
+  if hit(d, key_z) or (not screen and not mouse and stick.x < -0.57) { keys = keys | bump_left }
+  if hit(d, key_slash) or (not screen and not mouse and stick.x > 0.57) { keys = keys | bump_right }
+  if hit(d, key_up) or (not screen and not mouse and stick.y < -0.57) { keys = keys | nudge }
+  if own.game.phase != .serve and keys & launch != 0 { keys = (keys & ~launch) | nudge }
+  return keys
+}
+
+example {
+  let own = stack(State)
+  let d = stack(PlayerDevices.State())
+  let first = PlayerDevices.packed(
+    sort = .finger,
+    id = 0,
+    begins = true,
+    ends = false,
+    x = 5400,
+    y = 63000,
+    force = 0,
+    cancelled = false,
+  )
+  let second = PlayerDevices.packed(
+    sort = .finger,
+    id = 1,
+    begins = true,
+    ends = false,
+    x = 43100,
+    y = 63000,
+    force = 0,
+    cancelled = false,
+  )
+  d.touches = (first, second, 0, 0)
+  own.buttons(d) == left | right
+  d.touches = (
+    PlayerDevices.packed(
+      sort = .finger,
+      id = 0,
+      begins = true,
+      ends = false,
+      x = 24300,
+      y = 63000,
+      force = 0,
+      cancelled = false,
+    ),
+    0,
+    0,
+    0
+  )
+  own.buttons(d) == launch
+  own.game.phase = .free
+  own.buttons(d) == nudge
+}
+import Vectors
+
+// Pitched cabinet effects, in Post's sound order. One phase wraps once per wave.
+// Both pitch and volume decay exponentially, including across tick boundaries.
+const audio_rate = frames * ticks_per_second
+const hue: [u32] = [360, 720, 470, 1120, 183, 134]
+const millis: [u32] = [42, 110, 90, 230, 54, 300]
+const scale: u32 = 1 << 24
+const phase_cycle = 1u64 << 32
+const durations: [u32; 6] = [for n in 0..6 { u32(millis[n] * audio_rate / 1000) }]
+
+positional fn coefficient(target: unit64 in 0..=1, n: u32) -> u32 {
+  let power = fixed64(1) / max(1, n)
+  return u32(round(fixed64(Powers.pow(x = target, p = power)) * scale))
+}
+
+const sweeps: [u32; 6] = [for n in 0..6 { coefficient(0.25, durations[n]) }]
+const tails: [u32; 6] = [for n in 0..6 { coefficient(0.00147, durations[n]) }]
+
+positional fn damp(value: u32, ratio: u32) -> u32 {
+  return sat(u32(u64(value) * ratio / scale))
+}
+
+positional fn emit(own: &State, strike: u32) {
+  if own.muted {
+    own.ringing = 0
+  } else if strike >= 1 and strike <= length(hue) {
+    let j = strike - 1
+    own.ringing = durations[j]
+    own.angle = 0
+    own.pitch = u32(phase_cycle * hue[j] / audio_rate)
+    own.level = 2228 << 16
+    own.decay = tails[j]
+    own.fall = sweeps[j]
+  }
+  for i in 0..frames {
+    var v: i16 = 0
+    if own.ringing > 0 {
+      let tri = 16384 - abs(i32(wrap((own.angle >> 16) + 16384) & 65535) - 32768)
+      v = sat(i16(tri * i64(own.level) / (1 << 30)))
+      wrap(own.angle += own.pitch)
+      own.pitch = damp(own.pitch, own.fall)
+      own.level = damp(own.level, own.decay)
+      own.ringing -= 1
+    }
+    own.sound[i] = i16x2(v)
+  }
+}
+
+const demo_length = 279
+const feed_time = Post.hz * 82 / 100
+
+positional fn advance(own: &State, held: u32) {
+  own.keys = 0
+  var strike: u32 = 0
+  if not own.paused or own.view != 0 {
+    own.train = (own.train + 1) % tour_ticks
+    own.clock = fixed64(own.train) / ticks_per_second
+  }
+  if own.preview {
+    // The demonstration is a separate ball, not a restart of the player's game.
+    if own.demo_ticks >= demo_length {
+      own.game = own.before_demo
+      own.preview = false
+    } else {
+      own.demo_ticks += 1
+      if own.demo_ticks % 4 != 0 {
+        Post.play(&own.game, right)
+        strike = own.game.sound
+      }
+    }
+  } else if own.view == 0 and not own.paused and own.game.phase != .over {
+    own.keys = held
+    if own.script_ticks > 0 {
+      own.keys = own.keys | own.script_keys
+      own.script_ticks -= 1
+    }
+    Post.play(&own.game, own.keys)
+    strike = own.game.sound
+    if own.practice and own.game.phase == .drain and own.game.age >= feed_time {
+      let was_right = own.game.ball % 2 == 1
+      Post.practice(&own.game)
+      if was_right { own.game.x = 74 own.game.ball = 2 }
+    }
+  }
+  own.emit(strike)
+}
+
+tick {
+  let held = state.buttons(hand)
+  state.advance(held)
+}
+
+example {
+  let own = stack(State)
+  own.press(who = 0, keys = launch, ticks = 2)
+  own.advance(0)
+  own.advance(0)
+  own.game.phase == .serve and own.game.pull > 0
+  own.advance(0)
+  own.game.phase == .launch and any(for a in own.sound where a.x != 0)
+  let game = stack(Post.Game)
+  game = own.game
+  own.command(who = 0, action = .pause)
+  not own.press(who = 0, keys = left, ticks = 1)
+  own.advance(right)
+  own.game.z == game.z and own.game.phase == game.phase
+  own.command(who = 0, action = .sound)
+  own.advance(0)
+  all(for a in own.sound { a == 0 })
+  own.command(who = 0, action = .practice)
+  own.practice and own.game.phase == .free and own.game.x == 486
+  own.game.phase = .drain
+  own.game.age = feed_time
+  own.advance(0)
+  own.game.phase == .free and own.game.x == 74
+  own.command(who = 0, action = .practice)
+  not own.practice and own.game.z == game.z and own.game.phase == game.phase
+  own.command(who = 0, action = .cycle)
+  own.preview and own.view == 2 and own.game.z == 475
+  own.advance(0)
+  own.inspect(who = 0, scene = 3)
+  own.game.z == game.z and own.game.phase == game.phase and own.view == 3 and own.clock == 0 and not own.preview
+  own.move_lens((0.2, 0.1), 0.5)
+  own.zoom == 0.5 and own.yaw > 0
+  own.command(who = 0, action = .play)
+  own.view == 0 and own.yaw == 0 and own.zoom == 1
+}
+
+example {
+  let own = stack(State)
+  let a = PlayerDevices.packed(
+    sort = .finger,
+    id = 1,
+    begins = true,
+    ends = false,
+    x = 5000,
+    y = 62600,
+    force = 65535,
+    cancelled = false,
+  )
+  let b = PlayerDevices.packed(
+    sort = .finger,
+    id = 5,
+    begins = true,
+    ends = false,
+    x = 60100,
+    y = 62600,
+    force = 65535,
+    cancelled = false,
+  )
+  let crossed = PlayerDevices.packed(
+    sort = .finger,
+    id = 1,
+    begins = false,
+    ends = false,
+    x = 61000,
+    y = 62600,
+    force = 65535,
+    cancelled = false,
+  )
+  own.buttons(PlayerDevices.State(touches = (a, b, 0, 0))) == (left | right)
+  own.buttons(PlayerDevices.State(touches = (crossed, 0, 0, 0))) == left
+  let mouse = PlayerDevices.packed(
+    sort = .mouse,
+    id = 1,
+    begins = true,
+    ends = false,
+    x = 60200,
+    y = 62600,
+    force = 65535,
+    cancelled = false,
+  )
+  own.buttons(PlayerDevices.State(touches = (mouse, crossed, 0, 0))) == (right | left)
+  let mute = PlayerDevices.with_key(keys = u64x4(0), key = key_mute, down = true)
+  own.buttons(PlayerDevices.State(struck = mute, touches = (crossed, 0, 0, 0))) == left and own.muted
+  own.buttons(PlayerDevices.State(clicked = primary)) == launch
+  own.buttons(PlayerDevices.State(gamepad = Gamepads.Gamepad(pressed = .right_trigger))) == right
+  own.buttons(PlayerDevices.State(
+    struck = PlayerDevices.with_key(keys = u64x4(0), key = key_space, down = true),
+  )) == launch
+  own.game.phase = .free
+  own.buttons(PlayerDevices.State(gamepad = Gamepads.Gamepad(pressed = .south))) == nudge
+  own.buttons(PlayerDevices.State(blurred = true)) == 0 and own.paused
+}
+
+/// Flipper zones outside the central launch control, in fractions of the seat.
+export const left_edge = 0.29
+export const right_edge = 0.60

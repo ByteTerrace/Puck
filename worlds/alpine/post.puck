@@ -1,0 +1,832 @@
+/// Alpine Post. Cabinet distances are in millimetres. Positive z runs toward the player and y is height above the deck.
+module Post
+
+/// One tick advances twelve steps. Durations in the game count these steps.
+export const hz = 720
+
+/// What holds the ball. Only launch and free use the playfield contacts.
+export enum Phase { serve launch free ramp pickup hoist carry drop drain over }
+
+/// Which orbit exit would complete the pass that crossed the back of the cabinet.
+export enum Pass { idle west east }
+
+const shooter_x = 582
+const shooter_z = 1005
+const spring_rate = 1.24
+const speed_limit = 3320
+const drag = 0.14
+const pop_radius = 32
+// Cooling by 0.62 nudges per second takes 31 of these parts each step.
+const heat_units = 50 * hz
+const cooling = 31
+
+/// Everything needed to replay a game from a tick boundary, including held buttons.
+export struct Game {
+  phase: Phase = .serve
+  x: fixed64 = shooter_x
+  z: fixed64 = shooter_z
+  y: fixed64 = 0
+  vx: fixed64 = 0
+  vz: fixed64 = 0
+  fl: [fixed64; 2] = 0
+  pull: fixed64 = 0
+  car: fixed64 = cup
+  /// Portion of the lift cable paid out.
+  desc: fixed64 = 0
+  targets: [bool; 3] = false
+  lit: [u32; 3] = 0
+  kick: [u32; 2] = 0
+  /// Saturates at the largest `u32` score.
+  score: u32 = 0
+  /// Net points from the most recent scoring tick, including simultaneous awards.
+  gain: u32 = 0
+  flash: u32 = 0
+  ball: u32 = 1
+  sound: u32 = 0
+  save: u32 = 0
+  age: u32 = 0
+  tilt: bool = false
+  heat: fixed64 = 0
+  keys: u32 = 0
+  /// Whether this drain will feed the same ball again.
+  saved: bool = false
+  /// The first plunge already started this ball’s save window, even if the ball fell back into the shooter.
+  insured: bool = false
+  /// At one remaining step the bank waits for the ball to clear.
+  reset: u32 = 0
+  pass: Pass = .idle
+  slow: u32 = 0
+  travel: fixed64 = 0
+  speed: fixed64 = 0
+  entry: fixed64 = 0
+  start_x: fixed64 = 0
+  start_z: fixed64 = 0
+}
+
+/// Begin a fresh right inlane feed.
+export positional fn practice(g: &Game) {
+  g = Game(phase = .free, x = 486, z = 782, vz = 420)
+}
+
+/// Begin the inspection shot into the magnet cup.
+export positional fn demo(g: &Game) {
+  g = Game(phase = .free, x = 164, z = 475, vx = -418, vz = -1230)
+}
+
+const ball_radius = 13.5
+const width = 560
+const bridge = 350
+const cup = 123
+const dock_x = 504
+const release_height = 126
+const wire_height = 82
+const gravity = 1060
+const steps_per_tick = hz / ticks_per_second
+const launch_key = 4
+const nudge_left = 8
+const nudge_right = 16
+const nudge_up = 32
+
+// The deck uses (x,z). For the wire, the third coordinate is the height of the running surface.
+const quarter = 22
+const arch_points = (quarter + 1) * 2
+positional fn arch(i: u32 in 0..arch_points, radius: fixed64) -> fixed64x2 {
+  let left = i <= quarter
+  let part = if left then i else i - 1
+  let turns = unit64(0.5 + fixed64(part) / (quarter * 4))
+  let (s, c) = Angles.sincos(turns = turns)
+  return ((if left then 180 else 380) + radius * c, 198 + radius * s)
+}
+const outer: [fixed64x2; arch_points] = [for i in 0..arch_points { arch(i, 180) }]
+const inner: [fixed64x2; arch_points] = [for i in 0..arch_points { arch(i, 127) }]
+const shooter: [fixed64x2] = [(604, 1060), (604, 363), (603, 335), (599, 304), (590, 266), (577, 231), (560, 198)]
+const tongue: [fixed64x2] = [(560, 391), (554, 318), (546, 277), (528, 231), (510, 195)]
+const approach: [fixed64x2] = [(101, 591), (74, 550), (58, 507), (53, 465), (53, 198)]
+const stop: [fixed64x2] = [(0, 463), (4, 517), (16, 564), (41, 606), (67, 631)]
+const inrail: [fixed64x2] = [(45, 754), (45, 865), (49, 886), (63, 902), (156, 950)]
+const outlane: [fixed64x2] = [(0, 900), (5, 925), (18, 944), (203, 1052)]
+const sling: [fixed64x2] = [(99, 735), (96, 859), (152, 895), (99, 735)]
+const throat: [fixed64x2] = [(143, 495), (119, 419), (101, 363), (101, bridge)]
+const lip: [fixed64x2] = [(145, bridge), (148, 361), (170, 415), (205, 478)]
+const cup_parts = 12
+const cup_top: [fixed64x2; cup_parts + 1] = [for i in 0..=cup_parts {
+    let (s, c) = Angles.sincos(turns = unit64(0.5 + fixed64(i) / (cup_parts * 2)))
+    (cup + c * 22, bridge + s * 22)
+  }]
+const pops: [fixed64x2; 3] = [(205, 147), (311, 153), (265, 274)]
+const entry_left: [fixed64x2] = [(341, 514), (360, 381), (369, 315)]
+const entry_right: [fixed64x2] = [(405, 524), (418, 389), (425, 319)]
+const pins: [fixed64x2] = [
+  (101, 591), (459, 591), (67, 631), (493, 631), (45, 754), (515, 754), (143, 495), (205, 478), (341, 514), (405, 524),
+  (225, 350), (333, 359), (356, 215), (183, 229), (93, 162)
+]
+
+const climb: [fixed64x3] = [(373, 519, 0), (390, 385, 35), (397, 317, 58), (397, 222, wire_height)]
+const descent: [fixed64x3] = [
+  (dock_x, bridge, wire_height), (504, 425, 75), (510, 506, 65), (516, 561, 56), (512, 614, 46), (497, 672, 36),
+  (487, 723, 21), (486, 787, 0)
+]
+const turn_parts = 32
+const summit = length(climb) - 1
+const dock = length(climb) + turn_parts
+const end_wire = dock + length(descent) - 1
+positional fn knot(i: u32 in 0..=end_wire) -> fixed64x3 {
+  if i <= summit { return climb[i] }
+  if i >= dock { return descent[i - dock] }
+  let (s, c) = Angles.sincos(turns = unit64(0.5 + fixed64(i - summit) / (turn_parts * 2)))
+  let x: fixed64 = 450.5 + c * 53.5
+  return (x, 222 + s * 53.5, wire_height + (x - 397) * 0.08)
+}
+const wire: [fixed64x3; end_wire + 1] = [for i in 0..=end_wire { knot(i) }]
+// Each physical span must be nonempty. Sample locations may run past either end while a return finishes.
+const spans: [fixed64 in 1..; end_wire] = [for k in 0..end_wire {
+    Vectors.distance(a = wire[k], b = wire[k + 1])
+  }]
+
+const distances: [fixed64; end_wire + 1] = [for i in 0..=end_wire {
+    var d: fixed64 = 0
+    for k in 0..i { d += spans[k] }
+    d
+  }]
+
+struct Sample { position: fixed64x3 direction: fixed64x3 }
+positional fn on_wire(d: fixed64) -> Sample {
+  let i = clamp(Views.partition_point(items = distances, before = (it) { it < d }), 1, end_wire)
+  let a = wire[i - 1]
+  let b = wire[i]
+  let from = distances[i - 1]
+  let span = spans[i - 1]
+  let part: fixed64 = (d - from) / span
+  return Sample(position = Vectors.mix(a = a, b = b, t = part), direction = (b - a) / span)
+}
+example {
+  for i in 1..=end_wire { distances[i] > distances[i - 1] }
+  on_wire(distances[dock]).position == (dock_x, bridge, wire_height)
+  on_wire(distances[end_wire]).position == (486, 787, 0)
+}
+
+// The cabinet sound circuit takes the most recent event of the tick.
+const rubber = 1
+const bumper = 2
+const strike = 3
+const bell = 4
+const bat_sound = 5
+const lost = 6
+
+positional fn award(g: &Game, points: u32, sound: u32) {
+  if g.tilt { return }
+  sat(g.score += points)
+  g.sound = sound
+}
+
+enum Face { rail post guide sling pop target }
+const cooldown = (hz * 14 + 99) / 100
+positional fn impact(g: &Game, face: Face, i: u32 in 0..3, dx: fixed64, v: fixed64) -> fixed64 {
+  let rebound: fixed64 = match face {
+    post { 0.76 }
+    guide { 0.22 }
+    sling { 0.69 }
+    pop { 0.62 }
+    target { 0.48 }
+    rail { 0.32 }
+  }
+  let force = -v * (1 + rebound)
+  if not g.tilt {
+    if face == .pop and g.lit[i] == 0 {
+      g.lit[i] = cooldown
+      award(&g, 250, bumper)
+      return max(force, 1100 - v)
+    }
+    if face == .sling and i < 2 and (if i == 0 then dx else -dx) < -40 and v < -80 and g.kick[i] == 0 {
+      g.kick[i] = cooldown
+      award(&g, 120, bumper)
+      return max(force, 890 - v)
+    }
+    if face == .target and v < -30 {
+      g.targets[i] = true
+      award(&g, 500, strike)
+      if g.targets[0] and g.targets[1] and g.targets[2] {
+        g.reset = 5 * hz + 1
+        award(&g, 3000, bell)
+      }
+      return force
+    }
+  }
+  if -v > 320 { g.sound = rubber }
+  return force
+}
+
+// A relevant segment and its expanded bounds fit inside the length of the shooter plus the widest bumper and a ball.
+const cabinet_length = shooter[0].y
+const contact_limit = cabinet_length + 2 * ball_radius + pop_radius
+
+// A point is a box of zero extent. The segment query keeps the projection precise even on the long shooter wall.
+positional fn hit(g: &Game, a: fixed64x2, b: fixed64x2, radius: fixed64, face: Face, i: u32 in 0..3) {
+  let reach = ball_radius + radius
+  let p: fixed64x2 = (g.x, g.z)
+  if any(p < min(a, b) - fixed64x2(reach)) or any(p > max(a, b) + fixed64x2(reach)) { return }
+  let from: fixed64x2 in -contact_limit..=contact_limit = a - p else { fault("contact outside the cabinet") }
+  let axis: fixed64x2 in -contact_limit..=contact_limit = b - a else { fault("rail longer than the cabinet") }
+  let q = Segments.closest_to_box(half = (0, 0, 0), from = (from, 0), by = (axis, 0))
+  let n: fixed64x2 = (-q.point.x, -q.point.y)
+  if sum(n * n) >= reach * reach { return }
+  let normal = Vectors.unit(v = n) else { return }
+  let push = reach - Vectors.magnitude(v = n)
+  g.x += normal.x * push
+  g.z += normal.y * push
+  let v: fixed64 = g.vx * normal.x + g.vz * normal.y
+  if v >= 0 { return }
+  let force = impact(&g, face, i, axis.x, v)
+  g.vx += force * normal.x
+  g.vz += force * normal.y
+}
+
+// Bounds come from the whole chain. A collision can shift the ball into another chain, so test one box at a time.
+struct Rail {
+  area: Boxes.Box(2)
+  radius: fixed64
+}
+positional fn rail(points: [fixed64x2], radius: fixed64) -> Rail {
+  var area = Boxes.Box(minimum = fixed64x2(greatest(fixed64)), maximum = fixed64x2(least(fixed64)))
+  for k in 0..length(points) {
+    area = area.union(Boxes.Box(minimum = points[k], maximum = points[k]))
+  }
+  return Rail(area = area.expanded(fixed64x2(radius + ball_radius)), radius = radius)
+}
+const east_entry: [fixed64x2; length(approach)] = [for k in 0..length(approach) {
+    let p = approach[length(approach) - k - 1]
+    (width - p.x, p.y)
+  }]
+const roof = rail(outer, 4)
+const inside = rail(inner, 3.8)
+const plunge = rail(shooter, 4)
+const gate = rail(tongue, 2.5)
+const west = rail(approach, 3.8)
+const east = rail(east_entry, 3.8)
+const curve = rail(stop, 3)
+const return_lane = rail(inrail, 3.8)
+const exit_lane = rail(outlane, 4)
+const kicker = rail(sling, 7)
+const pocket = rail(throat, 3.5)
+const crown = rail(cup_top, 3.5)
+const mouth = rail(lip, 3.5)
+const climb_left = rail(entry_left, 3)
+const climb_right = rail(entry_right, 3)
+
+positional fn guide(g: &Game, points: [fixed64x2], line: Rail, face: Face, side: u32 in 0..2) {
+  let x = if side == 0 then g.x else width - g.x
+  if not line.area.contains((x, g.z)) { return }
+  for k in 1..length(points) {
+    let a = points[k - 1]
+    let b = points[k]
+    if side == 0 {
+      hit(&g, a, b, line.radius, face, side)
+    } else {
+      hit(&g, (width - a.x, a.y), (width - b.x, b.y), line.radius, face, side)
+    }
+  }
+}
+
+const post_field = rail(pins, 7.6)
+
+// At a seam, an earlier contact can move the ball across the next face. Keep the same order on every visit.
+positional fn contacts(g: &Game) {
+  hit(&g, (0, 900), (0, 198), 4, .rail, 0)
+  guide(&g, outer, roof, .rail, 0)
+  if g.phase != .launch { hit(&g, (width, 198), (width, 391), 2.4, .rail, 0) }
+  hit(&g, (width, 391), (width, 900), 4, .rail, 0)
+  guide(&g, shooter, plunge, .rail, 0)
+  if g.phase == .launch { guide(&g, tongue, gate, .rail, 0) }
+  if g.z <= curve.area.maximum.y {
+    guide(&g, approach, west, .rail, 0)
+    guide(&g, inner, inside, .rail, 0)
+    guide(&g, east_entry, east, .rail, 0)
+    for side in 0..2 { guide(&g, stop, curve, .rail, side) }
+  }
+  if g.z >= kicker.area.minimum.y {
+    for side in 0..2 {
+      guide(&g, inrail, return_lane, .guide, side)
+      guide(&g, outlane, exit_lane, .rail, side)
+      guide(&g, sling, kicker, .sling, side)
+    }
+  }
+  if g.z > post_field.area.maximum.y { return }
+  if g.z <= climb_right.area.maximum.y {
+    guide(&g, throat, pocket, .rail, 0)
+    guide(&g, cup_top, crown, .rail, 0)
+    guide(&g, lip, mouth, .rail, 0)
+    for i in 0..length(pops) { hit(&g, pops[i], pops[i], pop_radius, .pop, i) }
+    for i in 0..3 {
+      if g.targets[i] { continue }
+      let a: fixed64x2 = (220 + 33 * i, 426 + 6 * i)
+      hit(&g, a, a + (31, 6), 4, .target, i)
+    }
+    guide(&g, entry_left, climb_left, .rail, 0)
+    guide(&g, entry_right, climb_right, .rail, 0)
+  }
+  for i in 0..length(pins) { hit(&g, pins[i], pins[i], post_field.radius, .post, 0) }
+}
+
+// The early exits cover the complete rail groups, even with the ball radius added.
+example {
+  west.area.maximum.y <= curve.area.maximum.y and east.area.maximum.y <= curve.area.maximum.y
+  inside.area.maximum.y <= curve.area.maximum.y
+  kicker.area.minimum.y <= exit_lane.area.minimum.y and kicker.area.minimum.y <= return_lane.area.minimum.y
+  let low = climb_right.area.maximum.y
+  pocket.area.maximum.y <= low and mouth.area.maximum.y <= low and crown.area.maximum.y <= low
+  climb_left.area.maximum.y <= low and low <= post_field.area.maximum.y
+  for i in 0..3 {
+    pops[i].y + ball_radius + pop_radius <= low
+    432 + i * 6 + ball_radius + 4 <= low
+  }
+}
+
+positional fn change(g: &Game, phase: Phase) {
+  g.phase = phase
+  g.age = 0
+}
+
+positional fn feed(g: &Game) {
+  change(&g, .serve)
+  g.x = shooter_x
+  g.z = shooter_z
+  g.y = 0
+  g.vx = 0
+  g.vz = 0
+  g.pull = 0
+  g.heat = 0
+  g.tilt = false
+  g.pass = .idle
+}
+
+// The bends resist speed. On the way down the brake lets go below 440 mm/s.
+positional fn ride(g: &Game) {
+  let slope = on_wire(g.travel).direction
+  let brake: fixed64 = if g.travel > distances[dock] then max(0, g.speed - 440) * 5.3
+      else if g.travel > distances[summit] then g.speed * 3.4
+      else 0
+  g.speed += (gravity * slope.y - 6910 * slope.z - g.speed * 0.145 - brake) / hz
+  g.travel += g.speed / hz
+  let next = on_wire(g.travel)
+  let settle: fixed64 = max(0, 1 - fixed64(g.age) / (hz * 0.07))
+  g.x = next.position.x + g.entry * settle * settle
+  g.z = next.position.y
+  g.y = next.position.z
+  if g.travel >= distances[end_wire] {
+    award(&g, 1800, bell)
+    g.vx = -12
+    g.vz = 500
+    change(&g, .free)
+  } else if g.travel <= 0 {
+    // Leave below the entry switch, travelling back along the incline.
+    g.vx = next.direction.x * g.speed
+    g.vz = next.direction.y * g.speed
+    g.x = climb[0].x
+    g.z = climb[0].y + 1
+    g.y = 0
+    change(&g, .free)
+  }
+}
+
+positional fn lift(g: &Game) {
+  let age = fixed64(g.age)
+  if g.phase == .pickup {
+    let part: fixed64 = age / (hz * 0.07)
+    g.x = Vectors.mix(a = g.start_x, b = fixed64(cup), t = part)
+    g.z = Vectors.mix(a = g.start_z, b = fixed64(bridge), t = part)
+    g.desc = clamp(age / (hz * 0.38), 0, 1)
+    if age > hz * 0.38 { change(&g, .hoist) }
+  } else if g.phase == .hoist {
+    g.desc = 1 - clamp(age / (hz * 0.52), 0, 1)
+    g.y = release_height * (1 - g.desc)
+    if age >= hz * 0.52 { change(&g, .carry) }
+  } else if g.phase == .carry {
+    let u: fixed64 = clamp(age / (hz * 1.5), 0, 1)
+    g.car = Vectors.mix(a = fixed64(cup), b = fixed64(dock_x), t = u * u * (3 - 2 * u))
+    g.x = g.car
+    if u >= 1 { change(&g, .drop) }
+  } else if g.phase == .drop {
+    g.y = release_height - 4905 * age * age / (hz * hz)
+    if g.y <= wire_height {
+      g.y = wire_height
+      g.entry = 0
+      g.travel = distances[dock]
+      g.speed = 290
+      change(&g, .ramp)
+      award(&g, 3500, bell)
+    }
+  }
+}
+
+const hinge = 165
+const axle = 967
+const bat_length = 89
+const taper = 6
+const root_radius = 14.8
+const stroke = 1.015
+const radians_per_turn = 6.283185307
+
+// The radius drops by 6 mm along the bat. Its nearest surface point lies closer to the hinge than the projection on
+// the axis does. The contact speed must include the motion of the rubber even when the ball is at rest.
+positional fn flipper(g: &Game, i: u32 in 0..2, omega: fixed64) {
+  let sign: fixed64 = if i == 0 then 1 else -1
+  let x = if i == 0 then g.x - hinge else width - hinge - g.x
+  let z = g.z - axle
+  let reach: fixed64 = ball_radius + root_radius
+  if x < -reach or x > bat_length + reach or abs(z) > bat_length + reach { return }
+  let angle = unit64((0.408 - stroke * clamp(g.fl[i], 0, 1)) / radians_per_turn)
+  let (s, c) = Angles.sincos(turns = angle)
+  let along: fixed64 = x * c + z * s
+  let across: fixed64 = z * c - x * s
+  let tangent: fixed64 = sqrt(fixed64(bat_length * bat_length - taper * taper))
+  let at: fixed64 = clamp((along - taper * abs(across) / tangent) / bat_length, 0, 1)
+  let gap: fixed64x2 = (x - c * bat_length * at, z - s * bat_length * at)
+  let pen = reach - taper * at - Vectors.magnitude(v = gap)
+  if pen <= 0 { return }
+  let n = Vectors.unit(v = gap) else { return }
+  g.x += sign * n.x * pen
+  g.z += n.y * pen
+  let v: fixed64 = (g.vx * sign + omega * z) * n.x + (g.vz - omega * x) * n.y
+  if v >= 0 { return }
+  let impulse: fixed64 = if omega < 0 then -1.91 * v else -1.13 * v
+  g.vx += sign * impulse * n.x
+  g.vz += impulse * n.y
+  if omega < 0 and v < -180 {
+    let release = clamp((1 - at) * 0.76, 0, 0.53) * impulse
+    g.vx += sign * n.y * release
+    g.vz -= n.x * release
+  }
+  let roll: fixed64 = (-n.y * g.vx * sign + n.x * g.vz) * 0.003
+  g.vx += sign * n.y * roll
+  g.vz -= n.x * roll
+}
+
+// One rise takes 1/20.8 s and one fall 1/14 s. Both step exactly on an 1800-part stroke.
+const divisions = 1800
+
+const rise = divisions * 208 / (10 * hz)
+const fall = divisions * 14 / hz
+positional fn bats(g: &Game, live: bool) {
+  for i in 0..2 {
+    let up = not g.tilt and g.keys & (1u32 << i) != 0
+    let prior: i32 = sat(round(g.fl[i] * divisions))
+    let next: i32 = clamp(prior + (if up then rise else -fall), 0, divisions)
+    g.fl[i] = fixed64(next) / divisions
+    if up and prior == 0 { g.sound = bat_sound }
+    if live and g.z > axle - 120 {
+      flipper(&g, i, (fixed64(prior) - next) * stroke * hz / divisions)
+    }
+  }
+}
+
+const entry_depth = 8
+const save_steps = hz * 8
+const search_delay = hz * 21 / 10
+
+positional fn switches(g: &Game, prior: fixed64, speed: fixed64) {
+  if prior >= 511 and g.z < 511 and g.x > 352 and g.x < 395 {
+    g.travel = entry_depth
+    let rail = on_wire(entry_depth)
+    g.entry = g.x - rail.position.x
+    g.speed = rail.direction.x * g.vx + rail.direction.y * g.vz
+    change(&g, .ramp)
+    return
+  }
+  if g.car == cup and not g.tilt and (g.x - cup) * (g.x - cup) + (g.z - bridge) * (g.z - bridge) < 19 * 19 {
+    g.start_x = g.x
+    g.start_z = g.z
+    change(&g, .pickup)
+    award(&g, 1200, strike)
+    return
+  }
+  if g.z < 90 and g.x > 240 and g.x < 316 and g.pass == .idle {
+    g.pass = if g.vx > 0 then .east else .west
+  }
+  if g.pass != .idle and g.z > 500 {
+    if (g.pass == .east and g.x > 460) or (g.pass == .west and g.x < 100) { award(&g, 1000, bell) }
+    g.pass = .idle
+  }
+  g.slow = if speed < 42 and g.z < 916 then sat(g.slow + 1) else 0
+  if g.slow > search_delay {
+    g.vz = -460
+    g.vx = if g.x < width / 2 then 140 else -140
+    g.slow = 0
+  }
+}
+
+positional fn roll(g: &Game, edge: u32) {
+  if edge & (nudge_left | nudge_right | nudge_up) != 0 and g.phase == .free and not g.tilt {
+    g.heat += 1
+    if g.heat > 2.55 {
+      g.tilt = true
+    } else {
+      if edge & nudge_left != 0 { g.vx -= 260 } else if edge & nudge_right != 0 { g.vx += 260 }
+      g.vz -= if edge & nudge_up != 0 then 355 else 110
+    }
+  }
+  let speed: fixed64 = Vectors.magnitude(v = (g.vx, g.vz))
+  // Keep the small drag term inside the formula so that it rounds only after multiplication by speed.
+  if speed > 0 and speed * (1 - drag / hz) > speed_limit {
+    g.vx = g.vx * speed_limit / speed
+    g.vz = g.vz * speed_limit / speed + fixed64(gravity) / hz
+  } else {
+    g.vx *= 1 - drag / hz
+    g.vz = g.vz * (1 - drag / hz) + fixed64(gravity) / hz
+  }
+  let prior = g.z
+  g.x += g.vx / hz
+  g.z += g.vz / hz
+  if g.phase == .launch and g.z < 197 { change(&g, .free) }
+  contacts(&g)
+  if g.phase == .launch {
+    if g.z >= shooter_z and g.vz > 0 { feed(&g) }
+    return
+  }
+  if g.z > 1045 {
+    g.saved = not g.tilt and g.save > 0
+    change(&g, .drain)
+    g.sound = lost
+    return
+  }
+  switches(&g, prior, speed)
+}
+
+positional fn serve(g: &Game) {
+  if g.keys & launch_key != 0 {
+    // Use the whole step count. Rounding the increase on each step makes a weak plunge stronger.
+    let held: i32 = sat(round(g.pull * hz / spring_rate))
+    g.pull = min(1, (fixed64(held) + 1) * spring_rate / hz)
+    g.z = shooter_z + g.pull * 53
+  } else if g.pull > 0 {
+    g.vz = -1150 - 1397 * g.pull
+    g.pull = 0
+    g.sound = strike
+    change(&g, .launch)
+    if not g.insured {
+      g.save = save_steps
+      g.insured = true
+    }
+  }
+}
+
+positional fn drain(g: &Game) {
+  g.y = -min(fixed64(g.age) / (hz * 0.2), 1) * 39
+  if fixed64(g.age) <= hz * 0.92 { return }
+  g.save = 0
+  if g.saved {
+    g.saved = false
+    feed(&g)
+  } else if g.ball < 3 {
+    g.ball += 1
+    g.insured = false
+    feed(&g)
+  } else {
+    change(&g, .over)
+  }
+}
+
+positional fn step(g: &Game, keys: u32) {
+  let edge = keys & ~g.keys
+  sat(g.age += 1)
+  g.keys = keys
+  if g.phase == .over { return }
+  if g.heat > 0 {
+    // The cooldown quantum is representable as a count. Rounding the decrement each step changes the tilt boundary.
+    let parts: i32 = sat(round(g.heat * heat_units))
+    g.heat = max(0, (fixed64(parts) - cooling) / heat_units)
+  }
+  sat(g.save -= 1)
+  for i in 0..3 { sat(g.lit[i] -= 1) }
+  for i in 0..2 { sat(g.kick[i] -= 1) }
+  if g.reset > 1 {
+    g.reset -= 1
+  } else if g.reset == 1 and (g.z < 390 or g.z > 470 or g.x < 192 or g.x > 348) {
+    g.targets = false
+    g.reset = 0
+  }
+  let lifting = g.phase == .pickup or g.phase == .hoist or g.phase == .carry or g.phase == .drop
+  if not lifting { g.car = max(cup, g.car - fixed64(234) / hz) }
+  let live = g.phase == .free or g.phase == .launch
+  bats(&g, live)
+  if live {
+    roll(&g, edge)
+  } else if g.phase == .serve {
+    serve(&g)
+  } else if g.phase == .drain {
+    drain(&g)
+  } else if g.phase == .ramp {
+    ride(&g)
+  } else {
+    lift(&g)
+  }
+}
+
+example {
+  let g = stack(Game)
+  g = Game(phase = .free, x = 374, z = 511.01, vz = -90)
+  step(&g, 0)
+  g.phase == .ramp and g.travel == entry_depth
+  for _ in 0..100 { step(&g, 0) }
+  g.phase == .free and g.score == 0 and g.z > 519 and g.vz > 0
+}
+
+// The three targets stay down until the timer has elapsed and it is clear to stand them up.
+example {
+  let g = stack(Game)
+  g.phase = .free
+  for i in 0..3 {
+    g.x = 236 + 33 * i
+    g.z = 444 + 6 * i
+    g.vx = 0
+    g.vz = -250
+    step(&g, 0)
+    g.targets[i] and g.vz > 0
+  }
+  g.score == 4500 and g.sound == bell and g.reset == 5 * hz + 1
+  g.reset = 1
+  step(&g, 0)
+  g.targets[0] and g.targets[1] and g.targets[2]
+  g.z = 370
+  step(&g, 0)
+  not g.targets[0] and not g.targets[1] and not g.targets[2] and g.reset == 0
+}
+
+example {
+  let g = stack(Game)
+  g = Game(phase = .free, x = 205, z = 191, vz = -10)
+  step(&g, 0)
+  g.score == 250 and g.lit[0] == cooldown and g.vz == 1100
+  g.z = 191
+  g.vz = -10
+  step(&g, 0)
+  g.score == 250 and g.lit[0] == cooldown - 1 and g.vz < 10
+  for i in 0..2 {
+    g.x = if i == 0 then 128 else 432
+    g.z = 773
+    g.vx = if i == 0 then -400 else 400
+    g.vz = 0
+    step(&g, 0)
+    g.kick[i] == cooldown and abs(g.vx) > 700
+  }
+  g.score == 490
+}
+
+// The save belongs to one plunge. It cannot pay for another drain on the same ball, and tilt voids it.
+example {
+  let g = stack(Game)
+  g = Game(phase = .free, x = 280, z = 1045, vz = 80, save = 2, insured = true)
+  step(&g, 0)
+  g.phase == .drain and g.saved and g.sound == lost
+  for _ in 0..663 { step(&g, 0) }
+  g.phase == .serve and g.ball == 1
+  step(&g, launch_key)
+  step(&g, 0)
+  g.phase == .launch and g.save == 0
+  g = Game(phase = .free, x = 280, z = 1045, vz = 80, save = 20, insured = true, tilt = true)
+  step(&g, 0)
+  not g.saved
+  for _ in 0..663 { step(&g, 0) }
+  g.ball == 2 and g.phase == .serve and not g.tilt
+  step(&g, launch_key)
+  step(&g, 0)
+  g.save == save_steps
+  g = Game(phase = .drain, ball = 3, age = 662)
+  step(&g, 0)
+  g.phase == .over and g.ball == 3
+}
+
+example {
+  let g = stack(Game)
+  g = Game(phase = .free, x = 280, z = 680, slow = search_delay)
+  step(&g, 0)
+  g.vz == -460 and g.slow == 0
+  g = Game(phase = .launch, z = 1005, vz = 10, insured = true, save = 100)
+  step(&g, 0)
+  g.phase == .serve and g.vz == 0 and g.save == 99 and g.ball == 1
+}
+
+// Cooling below 2.55 takes more than 522 steps at 0.62 units per second.
+example {
+  let g = stack(Game)
+  for wait in 522..=523 {
+    g = Game(heat = 2)
+    for _ in 1..wait { step(&g, 0) }
+    g.phase = .free
+    g.x = 280
+    g.z = 680
+    step(&g, nudge_up)
+    g.tilt == (wait == 522)
+  }
+}
+
+example {
+  let g = stack(Game)
+  // A 300 ms pull stores 37.2% of full tension, even though the increase per step is inexact.
+  for _ in 0..216 { step(&g, launch_key) }
+  g.pull == 0.372
+  step(&g, 0)
+  abs(g.vz + 1669.684) < 0.01
+}
+
+/// Advances one 60 Hz tick. In order from bit zero, [keys] holds left, right, spring and the three nudges. The last
+/// audible contact wins. A silent tick clears the previous sound.
+export positional fn play(g: &Game, keys: u32) {
+  let before = g.score
+  g.sound = 0
+  for substep in 0..steps_per_tick { step(&g, keys) }
+  if g.score > before {
+    g.gain = g.score - before
+    g.flash = ticks_per_second * 3 / 4
+  } else {
+    sat(g.flash -= 1)
+    if g.flash == 0 { g.gain = 0 }
+  }
+}
+example {
+  let g = stack(Game)
+  play(&g, launch_key)
+  g.pull > 0 and g.z > 1005 and g.phase == .serve
+  play(&g, 0)
+  g.phase == .launch and g.vz < 0 and g.sound == strike and g.age == steps_per_tick - 1
+  play(&g, 0)
+  g.sound == 0
+}
+
+example {
+  let g = stack(Game)
+  for _ in 0..54 { play(&g, launch_key) }
+  g.pull == 1
+  for _ in 0..24 { play(&g, 2) }
+  g.phase == .free and abs(g.x - 523) < 1 and abs(g.z - 168) < 1
+  // No points until the ball emerges on the west.
+  for _ in 0..18 { play(&g, 2) }
+  g.score == 0 and g.pass == .west
+  for _ in 0..31 { play(&g, 2) }
+  g.score == 1000 and g.pass == .idle
+}
+
+// From a settled right catch, release for 43 ticks. The ball should clear the bank and engage the lift.
+example {
+  let g = stack(Game)
+  g = Game(phase = .free, score = 1000, x = 396.041, z = 934.639, vx = -0.896, vz = 0.283)
+  g.fl[1] = 1
+  for _ in 0..43 { play(&g, 0) }
+  abs(g.x - 328) < 1 and abs(g.z - 969) < 1
+  for _ in 0..8 { play(&g, 2) }
+  abs(g.x - 237) < 3 and abs(g.z - 659) < 3
+  for _ in 0..30 { play(&g, 2) }
+  g.phase == .pickup and g.score == 2200
+}
+
+// A mirror catch and one more tick of roll put the ball on the upper wire without using the magnet.
+example {
+  let g = stack(Game)
+  g = Game(phase = .free, x = 163.959, z = 934.639, vx = 0.896, vz = 0.283)
+  g.fl[0] = 1
+  for _ in 0..44 { play(&g, 0) }
+  for _ in 0..8 { play(&g, 1) }
+  for _ in 0..12 { play(&g, 2) }
+  g.phase == .ramp and g.y > 70 and g.score == 0
+  for _ in 0..58 { play(&g, 2) }
+  g.phase == .free and g.score == 1800 and g.x > 480
+}
+
+example {
+  let g = stack(Game)
+  demo(&g)
+  for _ in 0..18 { play(&g, 2) }
+  g.phase == .pickup and g.score == 1200 and g.x == cup and g.z == bridge
+  for _ in 0..24 { play(&g, 2) }
+  g.phase == .hoist and g.y > 50 and g.y < 60
+  for _ in 0..48 { play(&g, 2) }
+  g.phase == .carry and g.x == g.car and g.y == release_height
+  for _ in 0..62 { play(&g, 2) }
+  g.phase == .drop and g.x == dock_x and g.y > wire_height
+  for _ in 0..4 { play(&g, 2) }
+  g.phase == .ramp and g.score == 4700 and g.z > bridge
+  for _ in 0..46 { play(&g, 2) }
+  g.phase == .free and g.y == 0 and g.score == 6500
+}
+
+example {
+  let g = stack(Game)
+  practice(&g)
+  for _ in 0..138 { play(&g, 2) }
+  g.phase == .free and abs(g.x - 396) < 1 and abs(g.z - 935) < 1
+  play(&g, nudge_left)
+  play(&g, nudge_left)
+  play(&g, nudge_right)
+  not g.tilt
+  play(&g, nudge_up)
+  g.tilt
+}
+
+example {
+  let g = stack(Game(phase = .free, x = 164, z = 475, vx = -418, vz = -1230))
+  for i in 0..30 { play(&g, 0) }
+  g.gain == 1200 and g.flash > 0
+  for i in 0..ticks_per_second { play(&g, 0) }
+  g.gain == 0 and g.flash == 0
+}
+
+const ticks_per_second = 60

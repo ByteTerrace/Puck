@@ -1,0 +1,782 @@
+module Panel
+import AlpineType
+import Fonts
+import Post
+import Vectors
+
+input cab: Cabinet
+
+// Only the currently relevant shot and its timing cue are visible on the playfield.
+const blank = 0
+const title = 1
+const points = 2
+const digits = 3
+const ball = 4
+const drill = 5
+const listen = 6
+const muted = 7
+const pause = 8
+const resume = 9
+const view = 10
+const back = 11
+const begin = 12
+const push = 13
+const lt = 14
+const rt = 15
+const table = 16
+const lift = 17
+const route = 18
+const bats = 19
+const demo = 20
+const stop = 21
+const drag = 22
+const scale = 23
+const guide = 24
+const paused = 25
+const start = 26
+const finish = 27
+const restart = 28
+const rejoin = 29
+const keys = 30
+const flips = 31
+const pace = 32
+const bump = 33
+const pad = 34
+const ready = 35
+const catch_ball = 36
+const trap = 37
+const orbit = 38
+const bank = 39
+const center_lane = 40
+const target = 41
+const options = 42
+const slope = 43
+const lift_shot = 44
+const ramp_shot = 45
+const roll = 46
+const gold = 47
+const ride = 48
+const hill = 49
+const rollback = 50
+const retry = 51
+const tilt = 52
+const out = 53
+const saved = 54
+const again = 55
+const alt = 56
+const wait = 57
+const locked = 58
+const wheel = 59
+const let_go = 60
+
+const tension = 61
+
+const frame = 62
+const power = 63
+const rail = 64
+
+const columns = 16
+const words: [[u8; columns]] = [
+  "                ",
+  "  Puck Pinball  ",
+  "   S C O R E    ",
+  "   0000000000   ",
+  "    Ball 1/3    ",
+  "    Practice    ",
+  "     Sound      ",
+  "     Muted      ",
+  "     Pause      ",
+  "      Play      ",
+  "    Inspect     ",
+  "     Return     ",
+  "     Launch     ",
+  "     Nudge      ",
+  "      Left      ",
+  "     Right      ",
+  "     Table      ",
+  "      Lift      ",
+  "     Train      ",
+  "    Flippers    ",
+  "    Run lift    ",
+  "   Stop lift    ",
+  " Drag to orbit  ",
+  " Pinch to zoom  ",
+  "1-4 view  D lift",
+  "     Paused     ",
+  "    New game    ",
+  "   Game over    ",
+  "    Restart     ",
+  "     Resume     ",
+  "    Flippers    ",
+  "  Pad flippers  ",
+  "     Launch     ",
+  "     Nudge      ",
+  "   Pad nudge    ",
+  "  Hold to 100%  ",
+  "   hold right   ",
+  "    to catch    ",
+  "  Outer orbit   ",
+  "  Bank cleared  ",
+  "  +3,000 bonus  ",
+  "  Find a route  ",
+  " Lift on left,  ",
+  " ramp on right  ",
+  "Aim for the lift",
+  "Aim for the ramp",
+  " Release, then  ",
+  " flip on gold.  ",
+  "  Lift engaged  ",
+  "  Wire return   ",
+  "  Rolling back  ",
+  "   Flip again   ",
+  "      Tilt      ",
+  "    Ball out    ",
+  "   Ball saved   ",
+  "   Next feed    ",
+  "  Switch sides  ",
+  "Ready to launch ",
+  "  Flippers off  ",
+  " Wheel to zoom  ",
+  " Release, then  ",
+  "      100%      ",
+  "    Practice    ",
+  "   Full power   ",
+  "    Inspect     ",
+  "   Hold right   ",
+  "    Save  8s    ",
+  "    Bank  5s    ",
+  "  Flip on gold  ",
+  "Shift or arrows ",
+  "    LB / RB     ",
+  " Space / pad A  ",
+  "   Z   Up   /   ",
+  "       F        ",
+  "       I        ",
+  "   Left stick   ",
+  "     +0,000     ",
+  "   Short shot   ",
+  "   Pull again   ",
+  "   Final ball   ",
+]
+
+// Four ASCII characters per lane. Each caption occupies one shader table entry.
+const titles: [u32x4; length(words)] = [for i in 0..length(words) { load(u32x4, words[i]) }]
+
+positional fn letter(t: u32x4, col: i32 in 0..columns) -> u32 {
+  let q = match col / 4 { 0 { t.x } 1 { t.y } 2 { t.z } else { t.w } }
+  return (q >> (8 * (col % 4))) & 255
+}
+
+example {
+  for i in 0..length(words) {
+    for j in 0..columns { letter(titles[i], j) == words[i][j] }
+  }
+}
+
+const letters: [i32; length(words)] = [for i in 0..length(words) { i32(length(Texts.trimmed(words[i]))) }]
+
+const snow: float32x3 = (0.88, 0.92, 0.9)
+const haze: float32x3 = (0.46, 0.6, 0.65)
+const amber: float32x3 = (1, 0.57, 0.15)
+const dark: float32x3 = (0.0015, 0.005, 0.019)
+const slate: float32x3 = (0.007, 0.02, 0.046)
+const lit: float32x3 = (0.065, 0.196, 0.294)
+
+positional struct Note {
+  head: i32 in 0..length(words)
+  one: i32 in 0..length(words)
+  two: i32 in 0..length(words)
+}
+
+positional fn shot(
+  phase: Post.Phase,
+  feeding: bool,
+  pulled: float32,
+  saved_ball: bool,
+  tilted: bool,
+  backward: bool,
+  open: bool,
+  right: bool,
+  trapped: bool,
+) -> Note {
+  if phase == .serve { return Note(if pulled >= 1 then power else ready, let_go, catch_ball) }
+  if phase == .launch { return Note(orbit, keep_right, trap) }
+  if phase == .drain or phase == .over {
+    if feeding { return Note(again, alt, blank) }
+    return Note(if saved_ball then saved else out, if phase == .over then blank else wait, blank)
+  }
+  if tilted { return Note(tilt, locked, blank) }
+  if phase == .ramp {
+    if backward { return Note(rollback, retry, blank) }
+    return Note(hill, keep_right, trap)
+  }
+  if phase != .free { return Note(ride, keep_right, trap) }
+  if trapped { return Note(if right then lift_shot else ramp_shot, roll, gold) }
+  if feeding { return Note(drill, roll, gold) }
+  if open { return Note(bank, center_lane, blank) }
+  return Note(target, options, slope)
+}
+
+example {
+  shot(.serve, false, 0.75, false, false, false, false, false, false) == Note(ready, let_go, catch_ball)
+  shot(.serve, false, 1, false, false, false, false, false, false) == Note(power, let_go, catch_ball)
+  shot(.free, false, 0, false, false, false, false, true, true) == Note(lift_shot, roll, gold)
+  shot(.free, false, 0, false, false, false, false, false, true) == Note(ramp_shot, roll, gold)
+  shot(.ramp, false, 0, false, false, true, false, true, true) == Note(rollback, retry, blank)
+  shot(.drop, true, 0, false, false, false, false, true, false) == Note(ride, keep_right, trap)
+}
+
+// Captions and their plates share positions, including for the six inspection views.
+positional struct Sign {
+  text: i32 in 0..length(words)
+  at: float32x2
+  width: float32
+  font: float32
+  ink: float32x3
+  stock: float32x3
+  height: float32
+}
+
+positional fn caption(
+  name: i32 in 0..length(words),
+  x: float32,
+  y: float32,
+  width: float32,
+  font: float32,
+  ink: float32x3,
+) -> Sign {
+  return Sign(name, (x, y), width, font, ink, dark, 0)
+}
+
+const nothing = Sign(blank, (0, 0), 0, 0, dark, dark, 0)
+
+positional fn scene(row: i32, tall: bool, camera: u32, rolling: bool) -> Sign {
+  if row < 6 {
+    let name = match row {
+      0 { table }
+      1 { lift }
+      2 { route }
+      3 { bats }
+      4 { if rolling then stop else demo }
+      else { resume }
+    }
+    let active = if row == 4 then rolling else camera == u32(max(row, 0) + 1)
+    return Sign(
+      name,
+      ((float32(row) + 0.5) / 6, 0.955),
+      if tall then 0.159 else 0.115,
+      0.019,
+      if active or row == 5 then dark else snow,
+      if row == 5 then amber else if active then haze else slate,
+      0.059,
+    )
+  }
+  if rolling { return nothing }
+  if row == 6 {
+    return Sign(drag, (if tall then 0.25 else 0.399, 0.041), if tall then 0.485 else 0.194, 0.018, snow, dark, 0.047)
+  }
+  if row == 7 {
+    return Sign(
+      if tall then scale else wheel,
+      (if tall then 0.75 else 0.601, 0.041),
+      if tall then 0.485 else 0.194,
+      0.018,
+      snow,
+      dark,
+      0.047,
+    )
+  }
+  if row == 8 and not tall { return Sign(guide, (0.5, 0.891), 0.209, 0.016, haze, dark, 0.043) }
+  return nothing
+}
+
+example {
+  scene(4, true, 1, false).text == demo
+  scene(4, false, 2, true).text == stop
+  scene(6, false, 2, true) == nothing
+  scene(6, false, 2, false).text == drag
+  scene(7, true, 2, false).text == scale
+}
+
+const rail_x: float32 = 0.858
+const rail_width: float32 = 0.222
+const controls_y: float32 = 0.965
+const menu_y: float32 = 0.895
+const card_width: float32 = 0.34
+const score_row = 3
+const message_row = 5
+const help_row = 10
+const menu_row = 17
+const pad_row = 19
+const shade_row = 22
+const lines = 46
+
+positional fn layout(
+  row: i32,
+  tall: bool,
+  note: Note,
+  feeding: bool,
+  pulling: bool,
+  silent: bool,
+  paused_now: bool,
+  over: bool,
+  held: u32,
+) -> Sign {
+  let x = if tall then 0.5 else rail_x
+  let width = if tall then 0.56 else rail_width
+  let stopped = paused_now or over
+  if row == 0 {
+    return if tall then Sign(blank, (0.5, 0.06), 1, 0, dark, dark, 0.12)
+        else Sign(blank, (0.81, 0.5), 0.38, 0, dark, dark, 1)
+  }
+  if row == 1 {
+    if tall { return Sign(blank, (0.5, 0.93), 1, 0, dark, dark, 0.14) }
+    return caption(title, x + 0.021, 0.128, width - 0.042, 0.028, snow)
+  }
+  if row == 2 and not tall { return caption(points, x, 0.232, width, 0.012, haze) }
+  if row == score_row {
+    if tall { return caption(digits, 0.177, 0.03, 0.315, 0.031, snow) }
+    return caption(digits, x, 0.304, width, 0.061, snow)
+  }
+  if row == 4 {
+    if not tall and not feeding { return nothing }
+    return caption(
+      if feeding then drill else ball,
+      if tall then 0.524 else x,
+      if tall then 0.03 else 0.349,
+      if tall then 0.315 else width,
+      0.019,
+      haze,
+    )
+  }
+  if over and row >= message_row and row <= message_row + 2 { return nothing }
+  if row == message_row { return caption(note.head, x, if tall then 0.071 else 0.438, width, 0.022, amber) }
+  if row == message_row + 1 or row == message_row + 2 {
+    if tall {
+      let second = row == message_row + 2
+      let at: float32 = if note.two == blank then x else if second then 0.72 else 0.28
+      return caption(if second then note.two else note.one, at, 0.1, 0.422, 0.016, haze)
+    }
+    return caption(
+      if row == message_row + 1 then note.one else note.two,
+      x,
+      if row == message_row + 1 then 0.487 else 0.519,
+      width,
+      0.015,
+      haze,
+    )
+  }
+  if row == 8 or row == 9 {
+    let audio = row == 8
+    let at: float32 = if audio then (if tall then 0.808 else 0.791) else (if tall then 0.946 else 0.935)
+    let label = if audio then (if silent then muted else listen) else (if stopped then resume else pause)
+    return Sign(
+      label,
+      (at, 0.035),
+      if tall then (if audio then 0.135 else 0.097) else 0.088,
+      0.016,
+      if silent and audio then haze else snow,
+      slate,
+      0.052,
+    )
+  }
+  if ((row >= help_row and row < menu_row) or (row >= help_keys and row < timers)) and not tall {
+    let cap = row >= help_keys
+    let item = max(0, row) - (if cap then help_keys else help_row)
+    let label = match item {
+      0 { if cap then flip_keys else keys }
+      1 { if cap then launch_keys else pace }
+      2 { if cap then nudge_keys else bump }
+      3 { if cap then pad_keys else flips }
+      4 { if cap then stick else pad }
+      5 { if cap then key_i else rail }
+      else { if cap then key_f else frame }
+    }
+    let y = 0.628 + float32(item) * 0.039 + (if item >= 3 then 0.019 else 0) + (if item >= 5 then 0.019 else 0)
+    if cap { return Sign(label, (x + 0.05, y), 0.122, 0.0135, snow, slate, 0.032) }
+    return caption(label, x - 0.065, y, width - 0.13, 0.014, haze)
+  }
+  if row == menu_row or row == menu_row + 1 {
+    let inspect = row == menu_row
+    let at: float32 = if tall then (if inspect then 0.143 else 0.85) else (if inspect then 0.078 else 0.659)
+    return Sign(
+      if inspect then view else if feeding then back else drill,
+      (at, menu_y),
+      if tall then 0.27 else 0.098,
+      0.017,
+      snow,
+      slate,
+      0.052,
+    )
+  }
+  if row >= pad_row and row < shade_row {
+    if stopped { return nothing }
+    let side = row - pad_row
+    let at: float32 = if tall then (if side == 0 then 0.143 else if side == 1 then 0.445 else 0.8)
+        else (if side == 0 then 0.078 else if side == 1 then 0.3685 else 0.659)
+    let label = if side == 0 then lt else if side == 2 then rt else if pulling then begin else push
+    let down = held
+        & (if side == 0 then Cabinet.left else if side == 2 then Cabinet.right else Cabinet.launch | Cabinet.nudge) != 0
+    return Sign(
+      label,
+      (at, controls_y),
+      if tall then (if side == 1 then 0.295 else if side == 2 then 0.37 else 0.27)
+          else (if side == 1 then 0.145 else 0.098),
+      0.019,
+      if side == 1 and not down then dark else snow,
+      if down then lit else if side == 1 then amber else slate,
+      0.057,
+    )
+  }
+  if stopped {
+    if row == shade_row { return Sign(blank, (0.5, 0.5), if tall then 0.79 else 0.43, 0, dark, dark, 0.38) }
+    if row == shade_row + 1 { return caption(if over then finish else paused, 0.5, 0.397, 0.4, 0.03, snow) }
+    if row == shade_row + 2 {
+      return Sign(if over then start else rejoin, (0.5, 0.515), card_width, 0.023, dark, amber, 0.084)
+    }
+    if row == shade_row + 3 and over { return caption(digits, 0.5, 0.616, card_width, 0.025, snow) }
+    if row == shade_row + 3 and not over { return Sign(restart, (0.5, 0.615), card_width, 0.019, snow, slate, 0.084) }
+  }
+  return nothing
+}
+
+example {
+  let before = Note(ready, let_go, catch_ball)
+  for n in 0..2 {
+    let tall = n == 1
+    let action = layout(pad_row + 1, tall, before, false, true, false, false, false, 0)
+    action.text == begin and action.stock == amber
+    action.at.x - action.width * 0.5 >= float32(Cabinet.left_edge)
+        and action.at.x + action.width * 0.5 <= float32(Cabinet.right_edge)
+    let side = layout(pad_row + 2, tall, before, false, true, false, false, false, Cabinet.right)
+    side.text == rt and side.stock == lit and side.at.x - side.width * 0.5 >= float32(Cabinet.right_edge)
+    layout(menu_row + 1, tall, before, true, false, false, false, false, 0).text == back
+    layout(shade_row + 2, tall, before, false, false, false, false, true, 0).text == start
+  }
+}
+
+// One plate followed by up to sixteen glyphs. Instance order keeps text in front
+// and lets the pause panel cover the field without another compositing pass.
+const count = columns + 1
+
+pass signs: graphics(screen, blend = over) {
+  vertex(
+    i: vertex_index,
+    n: instance_index,
+  ) -> (position, uv: float32x2, delta: float32x2, paint: float32x3, mask: u32x4) {
+    let row = n / count
+    let col = n % count
+    let tall = screen_size.x < screen_size.y
+    let current = latest(cab.view)
+    var sign = nothing
+    if current != 0 {
+      sign = scene(row, tall, current, latest(cab.preview))
+    } else {
+      let g = latest(cab.game)
+      let right = g.x > 280
+      let up = if right then g.fl[1] else g.fl[0]
+      let along = if right then 560 - g.x else g.x
+      let caught = along > 135
+          and along < 192
+          and up > 0.85
+          and g.z > 920
+          and g.z < 965
+          and g.vx * g.vx + g.vz * g.vz < 2500
+      var message = shot(
+        g.phase,
+        latest(cab.practice),
+        float32(g.pull),
+        g.saved,
+        g.tilt,
+        g.speed < 0,
+        g.reset > 0,
+        g.x > 280,
+        caught,
+      )
+      if g.phase == .free
+          and not g.tilt
+          and approaching(
+            float32(along),
+            float32(g.z),
+            float32(if right then -g.vx else g.vx),
+            float32(g.vz),
+            float32(up),
+          ) {
+        message = Note(gold_tip, if right then lift_shot else ramp_shot, blank)
+      }
+      if g.phase == .launch and g.vz > 0 { message = Note(short_shot, pull_again, blank) }
+      if g.phase == .drain and g.ball == 3 and not g.saved and not latest(cab.practice) {
+        message = Note(out, final_ball, blank)
+      }
+      if latest(cab.paused) { message = Note(paused, blank, blank) }
+      sign = layout(
+        row,
+        tall,
+        message,
+        latest(cab.practice),
+        g.phase == .serve,
+        latest(cab.muted),
+        latest(cab.paused),
+        g.phase == .over,
+        latest(cab.keys),
+      )
+    }
+    if current == 0 and tall and not latest(cab.paused) and latest(cab.game.phase) != .over {
+      if row == flash_row and latest(cab.game.flash) > 0 {
+        sign = caption(bonus, 0.5, 0.881, 0.36, 0.017, amber)
+      }
+      if row == timers and not latest(cab.game.tilt) and latest(cab.game.phase) != .drain {
+        let which = if latest(cab.game.reset) > 1 then bank_label
+            else if latest(cab.game.save) > 0 then save_label
+            else blank
+        sign = caption(which, 0.5, if latest(cab.game.flash) > 0 then 0.91 else 0.895, 0.36, 0.014, haze)
+      }
+    }
+    if current == 0 and not tall {
+      if row == flash_row and latest(cab.game.flash) > 0 and not latest(cab.paused) {
+        sign = caption(bonus, rail_x + 0.075, 0.351, 0.071, 0.015, amber)
+      }
+      if row == emblem {
+        let size = min(0.035 * screen_size.x, 0.068 * screen_size.y)
+        sign = Sign(
+          blank,
+          (rail_x - rail_width * 0.5 + size * 0.5 / screen_size.x, 0.128),
+          size / screen_size.x,
+          0,
+          amber,
+          amber,
+          size / screen_size.y,
+        )
+      }
+      if row >= ball_row and row < rule_row and not latest(cab.practice) {
+        let size = 0.018 * screen_size.y / screen_size.x
+        let ball_number = row - ball_row
+        let color = if u32(ball_number) + latest(cab.game.ball) <= 3 then (0.62, 0.82, 1) else slate
+        sign = Sign(
+          blank,
+          (rail_x + rail_width * 0.5 - (0.5 + 1.39 * float32(ball_number)) * size, 0.232),
+          size,
+          0,
+          dark,
+          color,
+          0.018,
+        )
+      }
+      if row >= rule_row and row < help_keys {
+        let y: float32 = if row == rule_row then 0.187 else if row == rule_row + 1 then 0.377 else 0.584
+        sign = Sign(blank, (rail_x, y), rail_width, 0, dark, slate, 1 / screen_size.y)
+      }
+      if row >= timers and row < emblem and not latest(cab.paused) and not latest(cab.game.tilt) {
+        let save = row == timers
+        if (save and latest(cab.game.save) > 0 and latest(cab.game.phase) != .drain)
+            or (not save and latest(cab.game.reset) > 1) {
+          sign = Sign(
+            if save then save_label else bank_label,
+            (rail_x + (if save then -0.059 else 0.059), 0.959),
+            0.105,
+            0.016,
+            snow,
+            lit,
+            0.053,
+          )
+        }
+      }
+    }
+    if row == lines - 1
+        and current == 0
+        and latest(cab.game.phase) == .serve
+        and latest(cab.game.pull) > 0
+        and not latest(cab.paused) {
+      let level = clamp(float32(latest(cab.game.pull)), 0, 1)
+      let left: float32 = if tall then 0.31 else 0.302
+      let wide = level * (if tall then 0.27 else 0.133)
+      sign = Sign(blank, (left + wide * 0.5, 0.985), wide, 0, dark, amber, 0.005)
+    }
+    let a: float32x2 = (if i == 1 or i == 2 or i == 4 then 1 else 0, if i == 2 or i == 4 or i == 5 then 1 else 0)
+    if col == 0 {
+      let p = sign.at + (a - 0.5) * (sign.width, sign.height)
+      return ((p * 2 - 1, 0, 1), a, (sign.width, sign.height) * screen_size, sign.stock, (u32(row), 0, 0, 0))
+    }
+    let k = max(0, col - 1)
+    let word = if sign.text == begin and latest(cab.game.pull) > 0 then tension else sign.text
+    let value = if word == bonus then latest(cab.game.gain) else latest(cab.game.score)
+    var span = letters[word]
+    if word == digits {
+      span = if value < 1000000 then 7
+          else if value < 10000000 then 9
+          else if value < 100000000 then 10
+          else if value < 1000000000 then 11
+          else 13
+    }
+    if word == bonus {
+      span = if value < 10 then 2
+          else if value < 100 then 3
+          else if value < 1000 then 4
+          else if value < 10000 then 6
+          else if value < 100000 then 7
+          else if value < 1000000 then 8
+          else if value < 10000000 then 10
+          else if value < 100000000 then 11
+          else if value < 1000000000 then 12
+          else 14
+    }
+    let first = (columns - span) / 2
+    if k < first or k >= first + span { return ((2, 2, 0, 1), a, (0, 0), dark, (0, 0, 0, 0)) }
+    var code = letter(titles[word], k)
+    var pen: float32 = 0
+    var total: float32 = 0
+    for j in 0..columns {
+      if j >= first and j < first + span {
+        let ch = if word == bonus and j == first then '+'
+            else if word == digits or word == bonus then numeral(value, clamp(first + span - 1 - j, 0, columns - 1))
+            else letter(titles[word], j)
+        if j == k { pen = total code = ch }
+        total += bearings[ch & 127].z
+      }
+    }
+    if word == tension and k < first + 3 {
+      let percent: u32 = sat(floor(float32(latest(cab.game.pull)) * 100))
+      let place = clamp(first + 2 - k, 0, 2)
+      code = if percent < divisors[place] and place > 0 then ' ' else numeral(percent, place)
+    } else if word == ball and k == 9 {
+      code = '0' + min(latest(cab.game.ball), 3)
+    } else if (word == save_label or word == bank_label) and k == first + 6 {
+      let left = if word == save_label then latest(cab.game.save) else sat(latest(cab.game.reset) - 1)
+      code = '1' + min(sat(left - 1) / Post.hz, 8)
+    }
+    let face = cells[code & 127]
+    let spec = bearings[code & 127]
+    let room: float32 = if sign.height > 0 then 0.85 else 1
+    let px = min(sign.font * screen_size.y * 1.36 / em, room * sign.width * screen_size.x / max(total, 1))
+    let aligned = not tall and current == 0 and sign.height == 0 and row < shade_row
+    let pair = tall and current == 0 and (row == message_row + 1 or row == message_row + 2)
+    let half = sign.width * screen_size.x * 0.5
+    let home = if aligned or (pair and sign.at.x > 0.5) then -half
+        else if pair and sign.at.x < 0.5 then half - total * px
+        else -total * px * 0.5
+    let size: float32x2 = (float32(face.y), float32(face.z))
+    let texel = (a.x, 1 - a.y) * size
+    let p = sign.at + ((home, 0) + (pen + spec.x + texel.x, em * 0.35 - spec.y - texel.y) * px) / screen_size
+    let weight = if word == digits then 0.46 else if word == title or row == message_row then 0.63 else 0.29
+    return ((p * 2 - 1, 0, 1), texel, (1 / max(px, 0.001), weight), sign.ink, face)
+  }
+  fragment(uv: float32x2, delta: float32x2, paint: float32x3, mask: u32x4) -> color0 {
+    if mask.w == 0 {
+      if mask.x == 0 and delta.y > screen_size.y * 0.75 {
+        let f = smoothstep(0, 0.38, uv.x) * (0.986 + 0.014 * uv.x)
+        return (paint * f, f)
+      }
+      if delta.x > screen_size.x * 0.85 { return (paint * 0.97, 0.97) }
+      if mask.x == emblem {
+        // Repeat the winged envelope stamped into the table.
+        let q = (uv - 0.5) * 2
+        let x = abs(q.x)
+        let seam = abs(q.y + x * 0.65 - 0.055) - 0.038
+        let body = max(max(x - 0.39, abs(q.y) - 0.25), -seam)
+        let wing = max(max(0.44 - x, x - 0.96), abs(q.y + x * 0.18 + 0.087) - 0.057)
+        let tail = max(max(0.44 - x, x - 0.79), abs(q.y + x * 0.18 - 0.086) - 0.057)
+        let coverage = clamp(0.5 - min(body, min(wing, tail)) * delta.x * 0.5, 0, 1)
+        return (paint * coverage, coverage)
+      }
+      if mask.x >= ball_row and mask.x < rule_row {
+        let q = (uv - 0.5) * 2
+        let r = sum(q * q)
+        let t = q - (-0.33, -0.4)
+        let sheen = 1 - smoothstep(0, 0.4, sum(t * t))
+        let alpha = 1 - smoothstep(0.74, 1, r)
+        let color = paint * (0.05 + 0.63 * smoothstep(0.42, 0.92, r) + 0.98 * sheen)
+        return (color * alpha, alpha)
+      }
+      if mask.x >= rule_row and mask.x < help_keys { return (paint, 1) }
+      let radius = min(screen_size.y * 0.012, delta.y * 0.26)
+      let offset = abs((uv - 0.5) * delta) - delta * 0.5 + radius
+      let d = Vectors.magnitude(v = max(offset, 0)) + min(max(offset.x, offset.y), 0) - radius
+      let edge = smoothstep(-1.35, -0.5, d)
+      let shade = if paint.x > 0.3 then paint else paint + (haze - paint) * edge * 0.19
+      let alpha = (1 - smoothstep(-0.85, 0.15, d)) * (if paint.x > 0.3 then 1 else 0.93)
+      return (shade * alpha, alpha)
+    }
+    let d = FontInks.distance(at = uv, cell = mask, read = (n) {
+      FontInks.from_word(latest(atlas[(n >> 2) % texels]), n)
+    })
+    let alpha = FontInks.cover(distance = d.y + delta.y, pixels = delta.x * 1.04)
+    return (paint * alpha, alpha)
+  }
+  draw 6, instances = lines * count
+}
+
+const texels: u32 = length(AlpineType.ink)
+state { atlas: [u32; texels] = AlpineType.ink }
+
+// Convert the baked face once. The sign shader needs only printable ASCII.
+positional fn cell(code: u32) -> u32x4 {
+  let face = AlpineType.font
+  let id = Fonts.glyph_of(words = AlpineType.metrics, font = face, scalar = code) else 0
+  let g = Fonts.glyph(words = AlpineType.metrics, font = face, at = id) else { return (0, 0, 0, 0) }
+  return (g.ink, g.wide, g.high, face.band)
+}
+
+positional fn bearing(code: u32) -> float32x3 {
+  let face = AlpineType.font
+  let id = Fonts.glyph_of(words = AlpineType.metrics, font = face, scalar = code) else 0
+  let g = Fonts.glyph(words = AlpineType.metrics, font = face, at = id) else { return (0, 0, 0) }
+  return (float32(g.cell_left), float32(g.cell_bottom), float32(g.advance) * float32(face.texels) / float32(face.units))
+}
+
+const cells: [u32x4; 128] = [for i in 0..128 { cell(i) }]
+const bearings: [float32x3; 128] = [for i in 0..128 { bearing(i) }]
+const em: float32 = float32(AlpineType.font.texels)
+const divisors: [u32] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000]
+
+// Index from the ones, reserving a narrow comma after each group of three.
+positional fn numeral(value: u32, place: i32 in 0..columns) -> u32 {
+  if place % 4 == 3 { return ',' }
+  var rest = value
+  for _ in 0..min(9, place - place / 4) { rest /= 10 }
+  return '0' + rest % 10
+}
+example {
+  numeral(16360, 3) == ','
+  numeral(16360, 4) == '6'
+  numeral(greatest(u32), 12) == '4'
+  for j in 0..length(words) {
+    for i in 0..columns {
+      let k = words[j][i]
+      k < 128 and (k == ' ' or cell(k).y > 0)
+    }
+  }
+}
+
+const stick = 75
+const save_label = 66
+const bank_label = 67
+const gold_tip = 68
+const flip_keys = 69
+const pad_keys = 70
+const launch_keys = 71
+const nudge_keys = 72
+const key_f = 73
+const key_i = 74
+const ball_row = 29
+const rule_row = 32
+const help_keys = 35
+const timers = 42
+const emblem = 44
+
+// The same stripe in the model meets the ball on both bats.
+positional fn approaching(x: float32, z: float32, vx: float32, vz: float32, up: float32) -> bool {
+  return x > 139 and x < 253 and z >= 925 and z < 989 and vx >= -45 and vx < 390 and abs(vz) < 250 and up < 0.85
+}
+example {
+  approaching(218, 960, 160, 80, 0)
+  not approaching(160, 930, 0, 0, 1)
+  not approaching(218, 960, -610, 0, 0)
+  not approaching(270, 965, 25, 0, 0)
+}
+
+const keep_right = 65
+const bonus = 76
+const short_shot = 77
+const pull_again = 78
+const final_ball = 79
+const flash_row = 27

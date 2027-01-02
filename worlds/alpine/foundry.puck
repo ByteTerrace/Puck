@@ -1,0 +1,563 @@
+/// The cabinet, rail line and alpine basin share millimetres. Y points up and Z points to the player.
+module Foundry
+
+// The model is split into 128 KiB zlib blocks to bound scratch on the world thread.
+// A four-character base64 prefix counts encoded bytes in the next block.
+const block_bytes = 131072
+const vertices = 183422
+const solid_end = 793599
+const fir_count = 8088
+const glass_count = 648
+const glass_start = solid_end + fir_count
+const width = 610
+const height = 1130
+const points: [u8] = file("points.b64")
+const faces: [u8] = file("faces.b64")
+const enamel: [u8] = file("enamel.b64")
+
+state {
+  model: [u32; vertices * 4]
+  triangles: [u32; glass_start + glass_count]
+  print: [u32; width * height / 2]
+}
+
+positional fn read_model(text: [u8], words: &[u32]) -> bool {
+  let zip = stack([u8; block_bytes + 256])
+  let raw_bytes = stack([u8; block_bytes])
+  let inflater = stack(Inflates.Unpacker)
+  var offset: u64 = 0
+  for page in 0..(length(words) + block_bytes / 4 - 1) / (block_bytes / 4) {
+    let heading = text[offset..offset + 4] else { return false }
+    let code = Base64.decode(text = heading, to = &zip, form = .plain) else { return false }
+    if length(code) != 3 { return false }
+    let size = u64(code[0]) + u64(code[1]) * 256 + u64(code[2]) * 65536
+    offset += 4
+    let piece = text[offset..offset + size] else { return false }
+    offset += size
+    let data = Base64.decode(text = piece, to = &zip, form = .plain) else { return false }
+    let info = inflater.unpack(data, &raw_bytes)
+    let start = page * (block_bytes / 4)
+    let count = min(block_bytes / 4, length(words) - start)
+    if info.is != .whole or info.count != count * 4 or info.taken != length(data) { return false }
+    let r = stack(Readers.Reader(rest = raw_bytes))
+    for i in 0..count {
+      if start + i >= length(words) { return false }
+      words[start + i] = r.word()
+    }
+    if r.cut { return false }
+  }
+  return offset == length(text)
+}
+
+example {
+  let words = stack([u32; 1])
+  read_model("EAAAeJxjZGJmAQAAGAAL", &words)
+  words[0] == 0x04030201
+  not read_model("EAAAeJxjZGJmAQAAGAAM", &words)
+  not read_model("EAAAeJxjZGJmAQAAGAALx", &words)
+  not read_model("AAAA", &words)
+}
+
+begin {
+  if not read_model(points, &model) { fault("Corrupt Alpine vertex block") }
+  if not read_model(faces, &triangles) { fault("Corrupt Alpine triangles") }
+  if not read_model(enamel, &print) { fault("Corrupt Alpine playfield") }
+  for index in triangles { if index >= vertices { fault("Alpine face references a missing vertex") } }
+}
+
+input cab: Cabinet
+
+const turn: float32 = 6.2831853
+
+struct Lens { eye: Cameras.View scale: float32x2 offset: float32x2 }
+
+positional fn train_at(t: float32) -> float32 {
+  if t < 9 { return 302 + t * 58 }
+  return -127 + max(0, t - 15) * (429.0 / 9)
+}
+
+// The head of the machine is uphill. Angles of inspection are measured from the vertical.
+positional fn lens(screen: float32x2, scene: u32, hand: float32x3, time: float32, lift: float32, car: float32) -> Lens {
+  let portrait = screen.x < screen.y
+  let aspect = screen.x / max(1, screen.y)
+  var scale: float32x2 = (1, 1)
+  var offset: float32x2 = (0, if scene == 1 then -0.068 else -0.038)
+  var spot: float32x3 = (302, 460, 22)
+  var tilt: float32 = 0.99
+  var yaw: float32 = -0.69
+  var distance = 2400 * max(1, 1.12 / aspect)
+  var field: float32 = 0.2679492
+  if scene == 0 {
+    scale = if portrait then (1, 0.74) else (0.737, 0.927)
+    offset = if portrait then (0, -0.033) else (-0.263, -0.063)
+    let ratio = aspect * scale.x / scale.y
+    let narrow = ratio < 0.65
+    let carry = smoothstep(0, 0.82, lift) * (1 - smoothstep(1.55, 2.38, lift))
+    let side = clamp((ratio - 0.42) / 0.35, 0, 1)
+    let home: float32x3 = (302, if narrow then 534 else 543, 12)
+    spot = Cels.mix(home, (car + (310 - car) * side * 0.8, 326, 100), carry)
+    let pitch: float32 = if narrow then 0.43 else 0.53
+    tilt = pitch + (1.14 - pitch) * carry
+    yaw = -0.63 * carry
+    let full = max(if narrow then 2420 else 2230, 1235 / ratio + 318)
+    distance = full + (1450 - side * 230 - full) * carry
+  } else if scene == 2 {
+    spot = (302, 307, 82)
+    tilt = 1.12
+    yaw = 0.45
+    distance = 1100 * max(1, 0.78 / aspect)
+  } else if scene == 3 {
+    let pan = if time >= 9 and time < 15 then 533 - 469 * smoothstep(9, 15, time)
+        else clamp(train_at(time) - 25, 64, 533)
+    spot = (if portrait and hand.x == 0 then pan else 302, -126, 57)
+    tilt = if portrait then 1.1 else 1.044
+    yaw = 0.04
+    distance = if portrait then 465 else 628
+    field = if portrait then 0.76733 else clamp(438 / (628 * aspect), 0.344, 0.839)
+  } else if scene == 4 {
+    spot = (280, 874, 37)
+    tilt = 1.08
+    yaw = -0.43
+    distance = 795 * max(1, 0.78 / aspect)
+  }
+  let eye = Cameras.view(
+    spot = spot,
+    turn = -(yaw + hand.x) / turn,
+    tilt = 0.25 - clamp(tilt + hand.y, 0.04, 1.51) / turn,
+    far = clamp(distance * hand.z, 275, 7000),
+    field = field,
+    screen = screen * scale,
+  )
+  return Lens(eye = eye, scale = scale, offset = offset)
+}
+
+positional fn project(c: Lens, p: float32x3) -> float32x4 {
+  let q = c.eye.project((p.x, p.z, p.y))
+  return ((q.x, q.y) * c.scale + c.offset * q.w, 12, q.w)
+}
+
+positional fn rgb(bits: u32) -> float32x3 {
+  let paint: float32x3 = (bits & 255, (bits >> 8) & 255, (bits >> 16) & 255)
+  return paint * paint / 65025
+}
+
+// Mesh coordinates use 1/16 mm on the cabinet, 1/4 mm on distant peaks.
+positional fn point(a: u32, b: u32) -> float32x3 {
+  let p: float32x3 = (a & 65535, a >> 16, b & 65535)
+  return (p - float32x3(32768)) * (if (b & 0x800000) != 0 then 0.25 else 0.0625)
+}
+
+positional fn spin(p: float32x2, angle: float32) -> float32x2 {
+  let sc = Angles.sincos(turns = angle / turn)
+  return (p.x * sc.y - p.y * sc.x, p.y * sc.y + p.x * sc.x)
+}
+
+const forest: [i32x4] = [
+  (-1504, 361, 304, 1904), (-4016, -218, 544, 2704), (-4720, -706, 1440, 1904), (-4464, -337, 3472, 2080),
+  (-1424, 49, 3936, 1344), (-2768, -888, 6528, 1552), (-1552, -630, 7104, 1776), (-3968, -1696, 7216, 2160),
+  (-1968, -661, 10480, 2416), (-2800, -895, 11120, 1744), (-1568, -713, 12096, 1168), (-3968, -2470, 13760, 2800),
+  (-2432, -2188, 14576, 1408), (-2608, -1948, 16528, 1776), (-1456, -1909, 16000, 1536), (-7531, 1117, -288, 1840),
+  (-7743, -1896, 624, 2583), (-7552, -1344, 1536, 1626), (-7348, -1211, 2448, 2367), (-6302, -926, 3360, 3441),
+  (-6602, -1089, 4272, 3251), (-6364, -1573, 5184, 2056), (-7090, -2360, 6096, 3645), (-7857, -2413, 7008, 2919),
+  (-6622, -2167, 7920, 3485), (-7351, -2136, 8832, 2854), (-7645, -2043, 9744, 3753), (-6930, -2066, 10656, 1642),
+  (-6840, -2568, 11568, 3069), (-8026, -3110, 12480, 3768), (-6717, -3058, 13392, 3100), (-8357, -3182, 14304, 2364),
+  (-6475, -2718, 15216, 3120), (-7284, -3081, 16128, 2176), (-7264, -3270, 17040, 2119), (-7251, -4009, 17952, 2757),
+  (-8428, -5407, 18864, 3514), (-1440, 2984, -1808, 1767), (-2112, 3212, -2478, 1472), (-2784, 3431, -2161, 2274),
+  (-3456, 3646, -2233, 1958), (-4128, 3896, -2099, 1331), (-4800, 4120, -2265, 2166), (-5472, 4116, -2137, 2216),
+  (11568, 933, 256, 2304), (12320, 46, 1152, 1488), (14032, 336, 2976, 2368), (11088, -21, 5024, 2032),
+  (12720, -705, 6704, 3072), (13648, -1261, 7696, 2064), (11392, -960, 8640, 1760), (12192, -1135, 9456, 1936),
+  (11168, -915, 12224, 1408), (12528, -1671, 12976, 1952), (13472, -2244, 15008, 2416), (12080, -2002, 16144, 1616),
+  (13168, -1995, 16656, 1344), (16259, 1266, -288, 1599), (16005, -1444, 624, 2703), (17620, -1256, 1536, 2354),
+  (17640, -1335, 2448, 3227), (16696, -1104, 3360, 2712), (16416, -1483, 4272, 3752), (16242, -2044, 5184, 2285),
+  (17878, -2590, 6096, 3603), (17659, -2161, 7008, 3747), (16988, -2006, 7920, 2960), (16441, -1430, 8832, 2879),
+  (16393, -1682, 9744, 1825), (16294, -2270, 10656, 3613), (17736, -3286, 11568, 2311), (17377, -3318, 12480, 2181),
+  (17838, -3387, 13392, 4085), (16472, -2655, 14304, 2684), (17201, -2621, 15216, 2212), (16571, -2622, 16128, 4185),
+  (16978, -3096, 17040, 2629), (16646, -4160, 17952, 1615), (17533, -5553, 18864, 1681), (11104, 3038, -1999, 2066),
+  (11776, 3242, -1914, 1617), (12448, 3473, -1804, 1575), (13120, 3581, -2220, 1443), (13792, 3871, -2573, 2107),
+  (14464, 4094, -2457, 1990), (15136, 4127, -1933, 1968), (5465, -4160, -6686, 2481), (3535, -4160, -6255, 2407),
+  (93, -4160, -6492, 1857), (4450, -4160, -6327, 3090), (2798, -4160, -6415, 2098), (9813, -4160, -6128, 2854),
+  (10805, -4160, -6559, 3064), (11759, -4160, -6167, 3227), (-6375, -4160, -6195, 1729), (-3289, -4160, -6150, 3351),
+  (-4858, -4160, -6434, 2560), (5627, -4160, -6226, 3157), (12818, -4160, -6384, 2873), (5642, -4160, -6512, 2276),
+  (2220, -4160, -6408, 1952), (-1708, -4160, -6654, 2441), (14633, -4160, -6138, 3404), (9162, -4160, -6745, 2563),
+  (10491, -4160, -6484, 2710), (10459, -4160, -6482, 2849), (-1027, -4160, -6021, 2539), (10585, -4160, -6472, 2207),
+  (4838, -4160, -6729, 3070), (15626, -4160, -6626, 1940), (12132, -4160, -6186, 2317), (7039, -4160, -6680, 3412),
+  (7919, -4160, -6691, 3403), (-714, -4160, -6607, 2306), (-554, -4160, -6027, 2338), (8843, -4160, -6038, 1794),
+  (1454, -4160, -6454, 3139)
+]
+const wheel_at: [i32] = [-29, -6, 18, 38, -75, -116]
+
+// The painted highlights are finite studio strips. Their reflection travels with the eye.
+positional fn finish(base: float32x3, kind: u32, n: float32x3, eye: float32x3, p: float32x3) -> float32x3 {
+  if kind == 253 { return base * 1.75 + (0.08, 0.055, 0.028) }
+  let chrome = kind == 254
+  let metal = if chrome then 1.0 else float32(kind >> 4) / 15
+  let rough = if chrome then 0.06 else float32(kind & 15) / 14
+  let lambert = clamp(sum(n * (-0.329, 0.941, -0.076)), 0, 1)
+  let fill = clamp(sum(n * (0.65, 0.39, -0.65)), 0, 1)
+  let light: float32x3 = (0.19, 0.244, 0.38) + (0.76, 0.84, 0.99) * lambert + (0.07, 0.2, 0.31) * fill
+  let facing = clamp(sum(eye * n), 0, 1)
+  let ray = n * (facing * 2) - eye
+  let gleam = 1 - rough
+  // Broad sources keep the reflections continuous even on a rail two pixels across.
+  let horizon = smoothstep(-0.15, 0.34, ray.y)
+  let ceiling = max(0, ray.y)
+  let across = abs(ray.y - 0.54 + ray.x * 0.22)
+  let soft = 1 - smoothstep(0, 0.32 + rough * 0.3, across)
+  let rim = 1 - smoothstep(0, 0.17 + rough * 0.23, abs(ray.y + 0.26))
+  let side = smoothstep(0.60, 1, ray.x) * (0.33 + 0.67 * horizon)
+  let sky: float32x3 = (0.025, 0.042, 0.081) + (0.34, 0.43, 0.56) * ceiling + (0.04, 0.076, 0.14) * max(0, -ray.y)
+  let room = sky + (0.59, 0.72, 0.88) * (soft + side) * gleam + (0.61, 0.42, 0.21) * rim * gleam
+  let edge = 1 - facing
+  let key = max(0, sum(ray * (-0.41, 0.9, 0.145)))
+  let focus = key * key * key * key
+  let spot = focus * focus * focus * focus
+  if chrome {
+    let ribbon = smoothstep(-0.27, -0.03, ray.y) * (1 - smoothstep(0.03, 0.24, ray.y))
+    let fixtures = (1, 0.9, 0.75) * smoothstep(0.68, 0.96, focus) + (0.58, 0.89, 1) * smoothstep(0.85, 1, ray.x)
+    return (room * 1.23 + fixtures + float32x3(spot)) * (1 - 0.9 * ribbon) + float32x3(edge * edge * edge * 0.82)
+  }
+  let reflected = Cels.mix(float32x3(0.026), base, metal) + float32x3(edge * edge * edge * 0.11)
+  let luster = 0.65 * focus + spot * 1.65 + 0.78 * spot * spot
+  var steel = base * light * (1 - 0.7 * metal) * (0.65 + 0.35 * horizon)
+      + reflected * (room * (0.48 + 0.42 * gleam) + float32x3(luster * gleam))
+  if metal > 0.62 and base.x > base.z * 1.8 {
+    // Reflections of the warm windows on the west, cold mountains on the east.
+    let sun = max(0, sum(ray * (-0.81, 0.08, 0.58)))
+    let pane = sun * sun * sun * sun
+    let blue = max(0, sum(ray * (0.865, 0.48, -0.14)))
+    let glint = blue * blue * blue * blue
+    steel *= 0.57 + 0.32 * smoothstep(-0.2, 0.86, ray.y)
+    steel += (0.97, 0.39, 0.069) * pane * pane * pane
+        + (0.32, 0.72, 0.62) * glint * glint * glint * glint * glint * glint
+        + (1.08, 1.03, 0.85) * spot * spot * spot * spot
+  }
+  if kind == 242 {
+    // Polished wire picks up more of the bright roof than brushed cabinet hardware.
+    steel += (0.088, 0.124, 0.18) * (0.16 + horizon * 0.84)
+  }
+  let contact = if p.x > -25 and p.x < 630 and p.z > 0 and p.z < 1100 then 0.61 + 0.39 * smoothstep(0, 12, p.y) else 1.0
+  let shine = steel * contact
+  let peak = max(0, max(shine.x, max(shine.y, shine.z)) - 0.68)
+  return shine / (1 + peak * 0.45)
+}
+pass mountain: graphics(screen, depth, clear = (0.002, 0.009, 0.029, 1)) {
+  vertex(
+    i: vertex_index,
+  ) -> (position, place: float32x3, normal: float32x3, pigment: float32x4, kind: u32, sight: float32x3) {
+    let phase = shown(cab.game.phase)
+    let t = float32(shown(cab.game.age)) / 720
+    let lift = if phase == .pickup then t
+        else if phase == .hoist then t + 0.38
+        else if phase == .carry then t + 0.9
+        else 0
+    let time = if shown(cab.train) == 0 then 0.0 else shown(cab.clock)
+    let car = shown(cab.game.car)
+    let camera = lens(screen_size, shown(cab.view), (shown(cab.yaw), shown(cab.tilt), shown(cab.zoom)), time, lift, car)
+    let tree = max(0, i - solid_end)
+    let k = if i < solid_end then i else solid_end + tree % fir_count
+    let start = min(shown(triangles[k]), vertices - 1) * 4
+    let b = shown(model[start + 1])
+    let c = shown(model[start + 2])
+    let d = shown(model[start + 3])
+    var p = point(shown(model[start]), b)
+    var n: float32x3 = (float32(b >> 24), float32(c & 255), float32((c >> 8) & 255))
+    n = n / 127.5 - float32x3(1)
+    let part = (b >> 16) & 127
+    // Keep the timing mark in paddle coordinates while the bat turns.
+    let along = if part == 2 then p.x - 165 else if part == 3 then p.x - 395 else 0
+    if i >= solid_end {
+      let f = forest[min(tree / fir_count, length(forest) - 1)]
+      p = (p * (float32(f.w) / 200) + (float32(f.x), float32(f.y), float32(f.z))) / 16
+    } else if part == 1 {
+      let live = phase != .over and shown(cab.game.y) > -25
+      if phase == .serve {
+        p.z += shown(cab.game.pull) * 53
+      } else {
+        p += (shown(cab.game.x) - 582, if live then shown(cab.game.y) else -2000, shown(cab.game.z) - 1005)
+      }
+    } else if part == 2 or part == 3 {
+      let left = part == 2
+      let hub: float32x2 = (if left then 165 else 395, 967)
+      let up = if left then shown(cab.game.fl[0]) else shown(cab.game.fl[1])
+      let angle = if left then 0.408 - 1.015 * up else 3.14159265 - 0.408 + 1.015 * up
+      let arm = hub + spin((p.x, p.z) - hub, angle)
+      let out = spin((n.x, n.z), angle)
+      p = (arm.x, p.y, arm.y)
+      n = (out.x, n.y, out.y)
+    } else if part >= 4 and part <= 6 {
+      let pulse = shown(cab.game.lit[part - 4])
+      p.y -= 9 * sin_turns(float32(pulse) / 202)
+    } else if part >= 7 and part <= 9 {
+      if shown(cab.game.targets[part - 7]) { p.y -= 42 }
+    } else if part == 10 or part == 11 {
+      let open = phase == .serve or phase == .launch
+      if open == (part == 10) { p.y -= 28 }
+    } else if part >= 12 and part <= 15 {
+      p.x += car - 123
+      let down = 126 * shown(cab.game.desc)
+      if part == 13 { p.y -= down }
+      if part > 13 { p.y = 182.5 - 0.5 * down + p.y * (11 + down) }
+    } else if part >= 16 and part <= 18 {
+      let pull = shown(cab.game.pull)
+      if part == 16 { p.z += pull * 53 }
+      if part == 17 { p.z = 1103 + (p.z - 0.5) * (68 - pull * 53) }
+      if part == 18 { p.z = 1101 + (p.z - 1101) * (1 - pull * 0.82) }
+    } else if part >= 19 {
+      let engine = train_at(time)
+      if part < 34 {
+        if part >= 20 and part < 32 {
+          let a = (part - 20) / 2
+          let radius: float32 = if a < 3 then 10 else if a == 3 then 7 else 8
+          let center: float32x2 = (wheel_at[a], 51 + radius)
+          let q = center + spin((p.x, p.y) - center, -engine / radius)
+          p = (q, p.z)
+          n = (spin((n.x, n.y), -engine / radius), n.z)
+        }
+        if part >= 32 { p += (spin((4, 0), -engine / 10), 0) }
+        p.x += engine
+      } else {
+        let hub: float32x2 = (if part < 36 then 106 else 140, 262)
+        p = (hub + spin((p.x, p.y) - hub, -car / 10.5), p.z)
+        p.x += car - 123
+        n = (spin((n.x, n.y), -car / 10.5), n.z)
+      }
+    }
+    let eye = camera.eye.place()
+    return (project(camera, p), p, n, (rgb(d), along), d >> 24, (eye.x, eye.z, eye.y) - p)
+  }
+  fragment(place: float32x3, normal: float32x3, pigment: float32x4, kind: u32, sight: float32x3) -> color0 {
+    if kind == 255 {
+      let u = clamp(place.x - 0.5, 0, width - 1.01)
+      let v = clamp(place.z - 0.5, 0, height - 1.01)
+      let x = clamp(Float32.floor_i32(u), 0, width - 2)
+      let z = clamp(Float32.floor_i32(v), 0, height - 2)
+      let a = z * width + x
+      let b = a + width
+      let top = Cels.mix(sample(shown(print[a / 2]), x), sample(shown(print[(a + 1) / 2]), x + 1), fract(u))
+      let lower = Cels.mix(sample(shown(print[b / 2]), x), sample(shown(print[(b + 1) / 2]), x + 1), fract(u))
+      let ink = Cels.mix(top, lower, fract(v))
+      let relative: float32x2 = (place.x - shown(cab.game.x), place.z - shown(cab.game.z))
+      let contact = smoothstep(0, 465, sum(relative * relative) + shown(cab.game.y) * 12)
+      let paddles = shade((place.x - 6, place.z - 3), shown(cab.game.fl[0]))
+          * shade((566 - place.x, place.z - 3), shown(cab.game.fl[1]))
+      let post = (place.x - shown(cab.game.car) - 55, place.z - 366)
+      let shadow = 0.68 + 0.32 * smoothstep(200, 2350, sum(post * post))
+      let ray = Vectors.unit(v = sight) else (0, 1, 0)
+      let strip = 1 - smoothstep(0.02, 0.32, abs(ray.y - ray.x * 0.26 + ray.z * 0.1 - 0.77))
+      let pool = (place.x - 310, place.z - 490)
+      let wash = (1 - smoothstep(10000, 228000, sum(pool * pool))) * (0.21 + 0.79 * strip)
+      let varnish = ink * ink * (0.96, 0.97, 1.24) + (0.002, 0.012, 0.039) * wash
+      // The crosshead rides two rails above the field. The shadow stays behind as the ball rises.
+      let rail = 0.98 - 0.27 * (1 - smoothstep(1, 8, abs(abs(place.z - 367) - 11)))
+      let mark = (place.x - 280, place.z - 864)
+      let saver = sum(mark * mark)
+      let active = shown(cab.game.save) > 0 and not shown(cab.game.tilt)
+      let halo = if active then 1 - smoothstep(0, 3100, saver) else 0
+      return (
+        varnish * (0.19 + 0.81 * contact) * paddles * shadow * rail
+            + (0.0008, 0.001, 0.003)
+            + (0.25, 0.117, 0.023) * halo,
+        1
+      )
+    }
+    let n = Vectors.unit(v = normal) else (0, 1, 0)
+    let eye = Vectors.unit(v = sight) else (0, 1, 0)
+    let paint = finish((pigment.x, pigment.y, pigment.z), kind, n, eye, place)
+    if kind == 254 {
+      let ray = n * (2 * sum(eye * n)) - eye
+      let at = (place.x, place.z) + (ray.x, ray.z) * (place.y / max(0.01, -ray.y))
+      if ray.y < -0.1 and at.x >= 0 and at.x < width and at.y >= 0 and at.y < height {
+        let x = clamp(Float32.floor_i32(at.x), 0, width - 1)
+        let z = clamp(Float32.floor_i32(at.y), 0, height - 1)
+        let ink = sample(shown(print[(z * width + x) / 2]), x)
+        let under = shade(at, shown(cab.game.fl[0])) * shade((560 - at.x, at.y), shown(cab.game.fl[1]))
+        let deck = Cels.mix((0.92, 0.66, 0.45), ink * ink, under)
+        return (paint + deck * smoothstep(0.1, 0.64, -ray.y), 1)
+      }
+    }
+    if place.y < 6
+        and abs(place.z - 864) < 13
+        and abs(place.x - 280) < 13
+        and kind == 253
+        and (shown(cab.game.save) == 0 or shown(cab.game.tilt)) {
+      return (paint * 0.092, 1)
+    }
+    // From a cradle the two successful strokes meet the rubber 62 and 66 mm from the pivot.
+    let band = abs(pigment.w - 64)
+    if place.y > 24.6 and band < 7 {
+      return (Cels.mix((1, 0.55, 0.025), (0.045, 0.018, 0.008), smoothstep(3.5, 5, band)), 1)
+    }
+    return (paint, 1)
+  }
+  draw solid_end + length(forest) * fir_count
+}
+
+pass chute: graphics(screen, depth, blend = over) {
+  vertex(i: vertex_index) -> (position, normal: float32x3, sight: float32x3) {
+    let phase = shown(cab.game.phase)
+    let t = float32(shown(cab.game.age)) / 720
+    let lift = if phase == .pickup then t
+        else if phase == .hoist then t + 0.38
+        else if phase == .carry then t + 0.9
+        else 0
+    let time = if shown(cab.train) == 0 then 0.0 else shown(cab.clock)
+    let car = shown(cab.game.car)
+    let camera = lens(screen_size, shown(cab.view), (shown(cab.yaw), shown(cab.tilt), shown(cab.zoom)), time, lift, car)
+    let start = min(shown(triangles[glass_start + i]), vertices - 1) * 4
+    let b = shown(model[start + 1])
+    let c = shown(model[start + 2])
+    let at = point(shown(model[start]), b)
+    let eye = camera.eye.place()
+    let n: float32x3 = (float32(b >> 24), float32(c & 255), float32((c >> 8) & 255))
+    return (project(camera, at), n / 127.5 - float32x3(1), (eye.x, eye.z, eye.y) - at)
+  }
+  fragment(normal: float32x3, sight: float32x3) -> color0 {
+    let n = Vectors.unit(v = normal) else (0, 1, 0)
+    let eye = Vectors.unit(v = sight) else (0, 1, 0)
+    let cosine = sum(n * eye)
+    let ray = n * (cosine * 2) - eye
+    let grazing = 1 - min(1, abs(cosine))
+    let sheen = grazing * grazing * grazing
+    let strip = 1 - smoothstep(0.01, 0.22, abs(ray.x + ray.z * 0.42 + 0.2))
+    let opacity = 0.27 + 0.26 * sheen + 0.085 * strip
+    let light: float32x3 = (0.134, 0.395, 0.54) + (0.34, 0.41, 0.44) * sheen + (0.11, 0.13, 0.14) * strip
+    return (light * opacity, opacity)
+  }
+  draw glass_count
+}
+
+// Lamp anchors are sixteenths of a millimetre. The high byte selects the switch.
+const lamps: [i32x4] = [
+  (1856, 592, 13280, 1120), (7104, 592, 13280, 1120), (3280, 1152, 2352, 1504), (4976, 1152, 2448, 1504),
+  (4240, 1152, 4384, 1504), (1760, 112, 10656, 1232), (3056, 112, 9056, 1232), (4368, 112, 8000, 1232),
+  (5840, 112, 9520, 1232), (7168, 112, 10656, 1232), (4480, 112, 13824, 1232), (-1570, 241, 5982, 400),
+  (-2208, 241, 6289, 400), (-2867, 238, 6003, 400), (-3103, 222, 5344, 400), (-2310, 750, 6129, 400),
+  (-2836, 758, 5827, 400), (-1397, 740, 5449, 400), (-1729, 737, 5966, 400), (-1553, 1272, 5517, 400),
+  (-1879, 1263, 5910, 400), (-2384, 1267, 6008, 400), (-2777, 1260, 5675, 400), (-1694, 1787, 5554, 400),
+  (-1997, 1782, 5846, 400), (-2407, 1783, 5831, 400), (-2697, 1790, 5549, 400), (-2208, 3502, 5424, 1312),
+  (-2848, 1040, 2777, 1216), (-2553, 1791, 2616, 1216), (-3681, 1019, 1968, 1216), (-3442, 1019, 2517, 1216),
+  (-3365, 1056, 1322, 1216), (-1879, 1040, 2356, 1216), (-2198, 1791, 2462, 1216), (-1902, 1019, 1195, 1216),
+  (-1663, 1019, 1744, 1216), (-2590, 1056, 985, 1216), (-4560, -557, 9812, 1216), (-4348, -59, 9742, 1216),
+  (-5008, -571, 9185, 1216), (-4917, -571, 9572, 1216), (-4725, -546, 8801, 1216), (-3878, -557, 9653, 1216),
+  (-4098, -59, 9684, 1216), (-3755, -571, 8892, 1216), (-3664, -571, 9279, 1216), (-4179, -546, 8673, 1216),
+  (11730, 1101, 3513, 1216), (12039, 1865, 3658, 1216), (11894, 1080, 2342, 1216), (11586, 1080, 2868, 1216),
+  (12615, 1117, 2214, 1216), (12657, 1101, 4056, 1216), (12379, 1865, 3858, 1216), (13598, 1080, 3340, 1216),
+  (13290, 1080, 3866, 1216), (13357, 1117, 2649, 1216), (13736, -1216, 11253, 1216), (13930, -738, 11342, 1216),
+  (13831, -1229, 10520, 1216), (13642, -1229, 10851, 1216), (14281, -1206, 10436, 1216), (14319, -1216, 11587, 1216),
+  (14144, -738, 11464, 1216), (14902, -1229, 11133, 1216), (14713, -1229, 11464, 1216), (14747, -1206, 10703, 1216),
+  (-192, 1568, 1760, 1232), (9856, 1568, 1760, 1232), (-192, 1568, 7760, 1232), (9856, 1568, 7760, 1232),
+  (-192, 1568, 11440, 1232), (9856, 1568, 11440, 1232), (-192, 1568, 15056, 1232), (9856, 1568, 15056, 1232),
+  (-256, 1168, -1312, 624), (-256, 1168, -2720, 624), (9920, 1168, -2720, 624), (9920, 1168, -1312, 624),
+  (864, 240, -1136, 992), (2848, 240, -1136, 992), (4832, 240, -1136, 992), (6816, 240, -1136, 992),
+  (8800, 240, -1136, 992), (800, 1344, -2016, 816), (-2293, 864, 2728, 1984), (12103, 922, 3939, 1984)
+]
+const bulbs: [u32] = [
+  118702591, 135479807, 151748351, 168525567, 185302783, 33545506, 35559423, 51266047, 83877154, 100654370, 102668287,
+  1740543, 1740543, 1740543, 1740543, 1740543, 1740543, 1740543, 1740543, 1740543, 1740543, 1740543, 1740543, 1740543,
+  1740543, 1740543, 1740543, 2528767, 1669631, 1669631, 1669631, 1669631, 1669631, 1669631, 1669631, 1669631, 1669631,
+  1669631, 1669631, 1669631, 1669631, 1669631, 1669631, 1669631, 1669631, 1669631, 1669631, 1669631, 1669631, 1669631,
+  1669631, 1669631, 1669631, 1669631, 1669631, 1669631, 1669631, 1669631, 1669631, 1669631, 1669631, 1669631, 1669631,
+  1669631, 1669631, 1669631, 1669631, 1669631, 2793215, 2793215, 2793215, 2793215, 2793215, 2793215, 2793215, 2793215,
+  1998079, 1998079, 1998079, 1998079, 1870335, 1870335, 1870335, 1870335, 1870335, 205238271, 3901183, 3901183
+]
+const steam = 7
+
+pass lanterns: graphics(screen, depth, blend = add) {
+  vertex(i: vertex_index, j: instance_index) -> (position, uv: float32x2, glow: float32x3) {
+    let phase = shown(cab.game.phase)
+    let t = float32(shown(cab.game.age)) / 720
+    let lift = if phase == .pickup then t
+        else if phase == .hoist then t + 0.38
+        else if phase == .carry then t + 0.9
+        else 0
+    let time = if shown(cab.train) == 0 then 0.0 else shown(cab.clock)
+    let car = shown(cab.game.car)
+    let camera = lens(screen_size, shown(cab.view), (shown(cab.yaw), shown(cab.tilt), shown(cab.zoom)), time, lift, car)
+    let q: float32x2 = (if i == 0 then -1 else if i == 1 then 3 else -1, if i == 2 then 3 else -1)
+    let engine = train_at(time)
+    let k = min(j, length(lamps) - 1)
+    let a = lamps[k]
+    let switch = bulbs[k] >> 24
+    var pos: float32x3 = (float32(a.x) / 16, float32(a.y) / 16, float32(a.z) / 16)
+    var size = float32(a.w) / 32
+    var level = 0.45
+    var light = rgb(bulbs[k])
+    if j >= length(lamps) {
+      let u = fract(time * 0.85 + float32(j - length(lamps)) / steam)
+      pos = (engine + 26 - u * 53, 116 + u * 58, -126)
+      size = 13 + 29 * u
+      level = 0.31 * (1 - u) * smoothstep(-25, 18, pos.x) * (1 - smoothstep(598, 633, pos.x))
+      light = (0.62, 0.77, 1)
+    } else if switch == 12 {
+      pos.x += engine
+      level = 0.85
+    } else if switch >= 9 and switch <= 11 {
+      level = 0.14 + float32(shown(cab.game.lit[switch - 9])) / 101
+    } else if switch >= 7 and switch <= 8 {
+      level = 0.13 + float32(shown(cab.game.kick[switch - 7])) / 101
+    } else if switch == 6 {
+      level = if shown(cab.game.save) > 0 and not shown(cab.game.tilt) then 0.94 else 0
+    } else if switch > 0 {
+      level = 0.26 + 0.16 * sin_turns(time * 0.5 - float32(switch) * 0.23)
+    }
+    let center = project(camera, pos)
+    let local = q * camera.eye.zoom * camera.scale * size
+    return (((center.x, center.y) + local, center.z, center.w - size * 0.45), q, light * level)
+  }
+  fragment(uv: float32x2, glow: float32x3) -> color0 {
+    let r = sum(uv * uv)
+    if r >= 1 { discard }
+    return (glow * ((1 - r) * (1 - r) / (1 + r * 14)), 0)
+  }
+  draw 3, instances = length(lamps) + steam
+}
+
+positional fn sample(word: u32, x: i32) -> float32x3 {
+  let bits = if (x & 1) == 0 then word else word >> 16
+  return (float32(bits & 31) / 31, float32((bits >> 5) & 63) / 63, float32((bits >> 11) & 31) / 31)
+}
+
+// Project the swinging paddles onto the lacquer. The contact patch narrows towards the rubber tip.
+positional fn shade(p: float32x2, up: float32) -> float32 {
+  let q = spin(p - (165, 967), 1.015 * up - 0.408)
+  let k = clamp(q.x, 0, 89)
+  let d = q - (k, 0)
+  return 0.31 + 0.69 * smoothstep(22, 628 - 3 * k, sum(d * d))
+}
+
+// In the overhead view the gantry can completely hide a fast ball. Test its sightline at
+// the heights of the cable and return, leaving unobstructed shots alone.
+pass trace: graphics(screen, blend = over) {
+  vertex(i: vertex_index) -> (position, uv: float32x2) {
+    let phase = shown(cab.game.phase)
+    if shown(cab.view) != 0 or (phase != .free and phase != .ramp) {
+      return ((2, 2, 0, 1), (0, 0))
+    }
+    let cam = lens(screen_size, 0, (0, 0, 1), 0, 0, 0)
+    let ball: float32x3 = (shown(cab.game.x), 13.5 + shown(cab.game.y), shown(cab.game.z))
+    let eye = cam.eye.place()
+    let slope: float32x2 = ((eye.x - ball.x), (eye.y - ball.z)) / max(1, eye.z - ball.y)
+    let line = (ball.x, ball.z) + slope * (252 - ball.y)
+    let crossing = abs(line.y - 350) < 31 and line.x < 577
+    let lane = (ball.x, ball.z) + slope * (74 - ball.y)
+    let behind = ball.y < 62 and lane.x > 355 and lane.x < 535 and lane.y > 155 and lane.y < 762
+    let cabin = (ball.x, ball.z) + slope * (210 - ball.y)
+    if phase != .ramp
+        and not crossing
+        and not behind
+        and (abs(cabin.y - 350) > 40 or abs(cabin.x - shown(cab.game.car)) > 58) {
+      return ((2, 2, 0, 1), (0, 0))
+    }
+    let q: float32x2 = (if i == 0 then -1 else if i == 1 then 3 else -1, if i == 2 then 3 else -1)
+    let center = project(cam, ball)
+    return (((center.x, center.y) + q * cam.eye.zoom * cam.scale * 18, center.z, center.w), q)
+  }
+  fragment(uv: float32x2) -> color0 {
+    let r = sum(uv * uv)
+    let ring = abs(r - 0.53)
+    let alpha = 0.97 * (1 - smoothstep(0.24, 0.44, ring))
+    let tint = Cels.mix((0.68, 0.957, 1), (0.001, 0.005, 0.019), smoothstep(0.035, 0.175, ring))
+    return (tint * alpha, alpha)
+  }
+  draw 3
+}
