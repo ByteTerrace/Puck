@@ -44,7 +44,7 @@ The app of a desktop is the program of `programs/app-linux.sources`. It looks fo
 
 ## What is not there
 
-- The pages for the account, GitHub and the reference, links to worlds, and exports other than the sources.
+- The pages for the account and GitHub, links to worlds, and exports other than the sources.
 - Keys of a world on the screen of a phone, and gamepads on Android.
 - A screen reader.
 - Windows: the pages are the same, and nobody has built or tried it.

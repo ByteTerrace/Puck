@@ -698,6 +698,8 @@ export positional fn width_of(text: [u8], worn: Worn, faces: Faces) -> i32 {
   return clamp(i64(grains(units, worn, font)) + clamp(many, 0, 65536) * between(worn))
 }
 
+positional fn is_white(c: u8) -> bool { return c == ' ' or c == '\n' or c == '\t' or c == '\r' }
+
 // Appends the words of the part [i], from its own text or from the pieces of a passage.
 positional fn speak(
   ui: &Parts.Ui(C, E, N, B),
@@ -718,16 +720,19 @@ positional fn speak(
     for k in i + 1..min(part.end, ui.count, limit) {
       let text = ui.text_of(ui.parts[k].text)
       if text == "" { continue }
-      let first = LineBreaks.class_of(scalar = Utf8.decode(bytes = text, at = 0).scalar)
-      let is_apart = before == .blank or first == .blank
       let is_joined = worn_all[i].blanks == .joined
+      // A line break of the text is a space like any other there.
+      let begins_blank = is_joined and is_white(text[0] else 0)
+      let first = if begins_blank then LineBreaks.Class.blank
+          else LineBreaks.class_of(scalar = Utf8.decode(bytes = text, at = 0).scalar)
+      let is_apart = before == .blank or first == .blank
       if is_joined and first == .blank and before != .blank and screen.words > start {
         // A space at the start of a piece belongs to the word before it. Where each space counts, the piece has it.
         let last = screen.words - 1
         if last < length(page_words) { page_words[last].blank = width_of(" ", worn_all[i], faces) }
       }
       say(&ui, &screen, k, ui.parts[k].text, not is_apart and not LineBreaks.may_break(before, first), faces)
-      before = last_class(text)
+      before = if is_joined and is_white(text[length(text) - 1] else 0) then .blank else last_class(text)
     }
     items[i].past_words = screen.words
     return
@@ -1108,6 +1113,24 @@ example {
   room.page.items[1].size == (640, 360) * Placements.step
   show(ui = &ui, screen = &screen, wide = 320)
   room.page.items[1].size == (320, 180) * Placements.step
+}
+
+// A line break of the text between two pieces of a passage is a space.
+example {
+  let ui = stack(Parts.Ui(Class, bool, 16, 256))
+  let room = stack(Room(16, 64, 32))
+  let screen = stack(over(&room))
+  ui.page(none, () {
+    for between in stack([" ", "\n"]) {
+      ui.passage(none, () {
+        ui.strong("let")
+        ui.words(if between == " " then " a" else "\na")
+      })
+    }
+  })
+  show(ui = &ui, screen = &screen, wide = 88)
+  let first = room.said[sat(room.page.items[1].past_words - 1) % 64].x
+  first > 18 * Placements.step and room.said[sat(room.page.items[4].past_words - 1) % 64].x == first
 }
 
 // Where each space counts, one between two pieces of a passage is as wide as any, whichever piece has it.
