@@ -5,6 +5,9 @@ tests/soundtrials/cards.puck
 tests/soundtrials/win
 src/voice/app/keeps.puck
 src/voice/engine
+src/voice/host/calls.puck
+src/voice/host/circlefolders.puck
+src/voice/host/relays.puck
 src/voice/ways/win
 src/os/soundlinks.puck
 src/os/soundways.puck

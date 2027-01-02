@@ -4,9 +4,9 @@
 ///
 ///     load_trials <port> <folder of the host> [circles] [people] [talkers] [seconds] [pictures] [words]
 ///
-/// The host has to run with `--near --circles` and room for so many. In each circle [people] are in one room and
-/// [talkers] of them speak all the time. With [pictures] one of them shows a screen of 1.5 Mbit/s as well, and with
-/// [words] so many messages are written in each circle in a second. Run several at once if one cannot send enough. What
+/// The host has to run with `--near --circles` and room for so many. In each circle `people` are in one room and
+/// `talkers` of them speak all the time. With `pictures` one of them shows a screen of 1.5 Mbit/s as well, and with
+/// `words` so many messages are written in each circle in a second. Run several at once if one cannot send enough. What
 /// the host needs for it stands in what the system says of that process.
 module LoadTrials
 import Arenas
