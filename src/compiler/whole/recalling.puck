@@ -1,6 +1,6 @@
 /// What the prover and the checks found of a function in a build before. One store ([BuildCaches.Cache]) and one kind
-/// of key: the sha-256 of all that the result hangs on. A result is kept only where nothing was told of the function,
-/// so that nothing has to be said again.
+/// of key: the digest ([CacheDigests]) of all that the result hangs on. A result is kept only where nothing was told of
+/// the function, so that nothing has to be said again.
 ///
 /// What a result hangs on is the stamp of its module and what its proof and its checks read of the function: its text,
 /// and all that they are handed of it. The stamp is the tokens of the module without the bodies of its functions, what
@@ -25,6 +25,7 @@
 module Recalling
 import Arenas
 import BuildCaches
+import CacheDigests
 import Core
 import Crews
 import Edges
@@ -35,10 +36,10 @@ import Lists
 import Maps
 import Modules
 import Pages
+import Pens
 import Proven
 import Purposes
 import Sets
-import Sha256
 import Spans
 import Subjects
 import Summaries
@@ -58,10 +59,10 @@ export positional fn take(t: Turn) { if let gate = &t.gate[0] { Crews.hold(t.cre
 
 export positional fn give_up(t: Turn) { if let gate = &t.gate[0] { Crews.let_go(t.crew, &gate) } }
 
-// Puts the sha-256 of [bytes] behind [to].
+// Puts the digest of [bytes] behind [to].
 positional fn digest(room: &Supplies.Supply, to: &Lists.List(u8), bytes: [u8]) {
-  let made = stack([u8; 32])
-  Sha256.hash(data = bytes, out = &made)
+  let made = stack([u8; Pens.digest_bytes])
+  CacheDigests.hash(bytes, &made)
   room.push_all(&to, made)
 }
 
@@ -265,7 +266,7 @@ export positional fn whole(c: &Writing.Writer, node: u32) -> [u8] {
   return hashed(&c, text.used())
 }
 
-/// The sha-256 of [bytes], in memory of the module.
+/// The digest of [bytes], in memory of the module.
 export positional fn hashed(c: &Writing.Writer, bytes: [u8]) -> [u8] {
   let made = stack(Lists.List(u8))
   digest(&c.s.kept, &made, bytes)
