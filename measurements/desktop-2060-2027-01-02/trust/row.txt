@@ -1,0 +1,706 @@
+#### 01-constant-by-a-function | control, known: a constant of another module's function picks a view, and only that function's body changes
+## a/lower.puck
+module Lower
+export fn pick() -> u32 {
+  var n: u32 = 0
+  if n > 5 { n = 3 }
+  return n
+}
+## b/lower.puck
+module Lower
+export fn pick() -> u32 {
+  var n: u32 = 1
+  if n > 5 { n = 3 }
+  return n
+}
+## a/top.puck
+module Top
+import Arenas
+import Lower
+const pick: u32 = Lower.pick()
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let v = alloc([u32; 2], &a.source) else { return [] }
+  v[0] = n
+  return v
+}
+fn chosen(x: [u32], y: [u32]) -> [u32] { let all = stack([x, y]) return all[pick] else [] }
+fn used(a: &Arenas.Arena, b: &Arenas.Arena) -> u32 {
+  let one = some(a = &a, n = 1)
+  let two = some(a = &b, n = 2)
+  let got = chosen(x = one, y = two)
+  b.reset(0)
+  return got[0] else 0
+}
+entry(start: ptr) -> u32 {
+  let a = stack(Arenas.Arena)
+  let b = stack(Arenas.Arena)
+  a.over(stack([u8; 64]))
+  b.over(stack([u8; 64]))
+  return used(a = &a, b = &b)
+}
+#### 02-constant-of-the-middle | constant: the same one step further, a constant that a third module exports, and a body below it
+## a/deep.puck
+module Deep
+export fn number() -> u32 {
+  var n: u32 = 0
+  if n > 5 { n = 3 }
+  return n
+}
+## b/deep.puck
+module Deep
+export fn number() -> u32 {
+  var n: u32 = 1
+  if n > 5 { n = 3 }
+  return n
+}
+## a/middle.puck
+module Middle
+import Deep
+export const pick: u32 = Deep.number()
+## a/top.puck
+module Top
+import Arenas
+import Middle
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let v = alloc([u32; 2], &a.source) else { return [] }
+  v[0] = n
+  return v
+}
+fn chosen(x: [u32], y: [u32]) -> [u32] { let all = stack([x, y]) return all[Middle.pick] else [] }
+fn used(a: &Arenas.Arena, b: &Arenas.Arena) -> u32 {
+  let one = some(a = &a, n = 1)
+  let two = some(a = &b, n = 2)
+  let got = chosen(x = one, y = two)
+  b.reset(0)
+  return got[0] else 0
+}
+entry(start: ptr) -> u32 {
+  let a = stack(Arenas.Arena)
+  let b = stack(Arenas.Arena)
+  a.over(stack([u8; 64]))
+  b.over(stack([u8; 64]))
+  return used(a = &a, b = &b)
+}
+#### 03-body-takes-memory-back | body: two calls down a body begins to end the memory that the top still reads
+## a/deep.puck
+module Deep
+import Arenas
+export fn rest(a: &Arenas.Arena) { let _ = a.lacks }
+## b/deep.puck
+module Deep
+import Arenas
+export fn rest(a: &Arenas.Arena) { a.reset(0) }
+## a/middle.puck
+module Middle
+import Arenas
+import Deep
+export fn rest(a: &Arenas.Arena) { Deep.rest(a = &a) }
+## a/top.puck
+module Top
+import Arenas
+import Middle
+fn used(a: &Arenas.Arena) -> u32 {
+  let v: [u32] = alloc([u32; 2], &a.source) else { return 7 }
+  Middle.rest(a = &a)
+  return v[0] else 8
+}
+entry(start: ptr) -> u32 {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 64]))
+  return used(a = &a)
+}
+#### 04-effect | body: two calls down a body reads the clock, and a promise of the top is no longer true
+## a/deep.puck
+module Deep
+export fn now() -> u64 { return 5 }
+## b/deep.puck
+module Deep
+export fn now() -> u64 { return time_stamp() }
+## a/middle.puck
+module Middle
+import Deep
+export fn now() -> u64 { return Deep.now() }
+## a/top.puck
+interface Clock { fn at() -> u64 pure }
+module Still implements Clock
+import Middle
+export fn at() -> u64 { return Middle.now() }
+module Top
+import Still
+entry(start: ptr) -> u32 { return if Still.at() == 5 then 1 else 2 }
+#### 05-open-type-is-compared | body: a generic two calls down begins to compare its T, which the top fills with a view
+## a/deep.puck
+module Deep
+export fn same(a: T, b: T) -> bool where T in any { let _ = a let _ = b return true }
+## b/deep.puck
+module Deep
+export fn same(a: T, b: T) -> bool where T in any { return a == b }
+## a/middle.puck
+module Middle
+import Deep
+export fn same(a: T, b: T) -> bool where T in any { return Deep.same(a = a, b = b) }
+## a/top.puck
+module Top
+import Middle
+entry(start: ptr) -> u32 { return if Middle.same(a = "one", b = "one") then 1 else 2 }
+#### 07-head-gives-more | head: the range of a result grows by one, and a caller indexes with it
+## a/lower.puck
+module Lower
+export fn place(n: u32) -> u32 in 0..4 { return n % 4 }
+## b/lower.puck
+module Lower
+export fn place(n: u32) -> u32 in 0..5 { return n % 5 }
+## a/top.puck
+module Top
+import Lower
+const all: [u32; 4] = [3, 5, 7, 9]
+fn uses(n: u32) -> u32 { return all[Lower.place(n = n)] }
+entry(start: ptr) -> u32 { return uses(n = unsafe { u32(start != null) }) }
+#### 12-table-below-a-call | table: one number of a table changes, which a function reads that goes into its caller's caller
+## a/deep.puck
+module Deep
+const all: [u32; 8] = [1, 2, 3, 4, 5, 6, 7, 8]
+export fn at(n: u32) -> u32 { return all[n % 8] }
+## b/deep.puck
+module Deep
+const all: [u32; 8] = [1, 2, 3, 4, 50, 6, 7, 8]
+export fn at(n: u32) -> u32 { return all[n % 8] }
+## a/middle.puck
+module Middle
+import Deep
+export fn known() -> u32 { return wrap(Deep.at(n = 4) + 1) }
+export fn asked(n: u32) -> u32 { return wrap(Deep.at(n = n) + 1) }
+## a/top.puck
+module Top
+import Middle
+entry(start: ptr) -> u32 { return wrap(Middle.known() + Middle.asked(n = unsafe { u32(start != null) } + 3)) }
+#### 13-table-of-functions | table: two functions in a table change places, and one of them ends memory
+## a/lower.puck
+module Lower
+import Arenas
+fn keep(a: &Arenas.Arena) { let _ = a.lacks }
+fn drop(a: &Arenas.Arena) { a.reset(0) }
+fn mark(a: &Arenas.Arena) { let _ = a.mark() }
+export const does: [fn(a: &Arenas.Arena); 2] = [keep, mark]
+export const other: [fn(a: &Arenas.Arena); 2] = [drop, mark]
+## b/lower.puck
+module Lower
+import Arenas
+fn keep(a: &Arenas.Arena) { let _ = a.lacks }
+fn drop(a: &Arenas.Arena) { a.reset(0) }
+fn mark(a: &Arenas.Arena) { let _ = a.mark() }
+export const does: [fn(a: &Arenas.Arena); 2] = [drop, mark]
+export const other: [fn(a: &Arenas.Arena); 2] = [keep, mark]
+## a/top.puck
+module Top
+import Arenas
+import Lower
+fn used(a: &Arenas.Arena, n: u32 in 0..2) -> u32 {
+  let v: [u32] = alloc([u32; 2], &a.source) else { return 7 }
+  Lower.does[n](a = &a)
+  return v[0] else 8
+}
+entry(start: ptr) -> u32 {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 64]))
+  return used(a = &a, n = 0)
+}
+#### 15-names-change-places | name: two functions of one head swap their names, and the caller stays
+## a/lower.puck
+module Lower
+export fn one(n: u32) -> u32 { return wrap(n * 3) }
+export fn two(n: u32) -> u32 { return wrap(n * 5) }
+## b/lower.puck
+module Lower
+export fn two(n: u32) -> u32 { return wrap(n * 3) }
+export fn one(n: u32) -> u32 { return wrap(n * 5) }
+## a/top.puck
+module Top
+import Lower
+entry(start: ptr) -> u32 { return wrap(Lower.one(n = 7) + Lower.two(n = unsafe { u32(start != null) })) }
+#### 16-name-in-a-fault | name: a function that can end the program with its own name in the words gets another name
+## a/top.puck
+module Top
+fn goes_round(n: u32) -> u32 {
+  var k = n
+  while k != 1 bound 5 { k = if k % 2 == 0 then k / 2 else wrap(3 * k + 1) }
+  return k
+}
+entry(start: ptr) -> u32 { return goes_round(n = unsafe { u32(start != null) } + 26) }
+## b/top.puck
+module Top
+fn goes_about(n: u32) -> u32 {
+  var k = n
+  while k != 1 bound 5 { k = if k % 2 == 0 then k / 2 else wrap(3 * k + 1) }
+  return k
+}
+entry(start: ptr) -> u32 { return goes_about(n = unsafe { u32(start != null) } + 26) }
+#### 17-function-moves | move: a function goes into another module that has a private one of its callee's name
+## a/left.puck
+module Left
+fn weight(n: u32) -> u32 { return wrap(n * 3) }
+export fn total(n: u32) -> u32 { return wrap(weight(n = n) + 1) }
+## b/left.puck
+module Left
+fn weight(n: u32) -> u32 { return wrap(n * 3) }
+export fn other(n: u32) -> u32 { return weight(n = n) }
+## a/right.puck
+module Right
+fn weight(n: u32) -> u32 { return wrap(n * 11) }
+export fn other(n: u32) -> u32 { return weight(n = n) }
+## b/right.puck
+module Right
+fn weight(n: u32) -> u32 { return wrap(n * 11) }
+export fn total(n: u32) -> u32 { return wrap(weight(n = n) + 1) }
+## a/top.puck
+module Top
+import Left
+import Right
+entry(start: ptr) -> u32 { return wrap(Left.total(n = 5) + Right.other(n = 2)) }
+## b/top.puck
+module Top
+import Left
+import Right
+entry(start: ptr) -> u32 { return wrap(Right.total(n = 5) + Left.other(n = 2)) }
+#### 18-line-comes | rule: a line with => comes to a function two modules down, and a caller's code rests on it
+## a/deep.puck
+module Deep
+export fn turned(n: u32) -> u32 {
+  var left = n
+  var made: u32 = 0
+  for _ in 0..32u32 { made = (made << 1) | (left & 1) left = left >> 1 }
+  return made
+}
+## b/deep.puck
+module Deep
+export fn turned(n: u32) -> u32 {
+  var left = n
+  var made: u32 = 0
+  for _ in 0..32u32 { made = (made << 1) | (left & 1) left = left >> 1 }
+  return made
+}
+identity(n: u32) { turned(n = turned(n = n)) => n }
+## a/middle.puck
+module Middle
+import Deep
+export fn twice(n: u32) -> u32 { return Deep.turned(n = Deep.turned(n = n)) }
+## a/top.puck
+module Top
+import Middle
+entry(start: ptr) -> u32 { return Middle.twice(n = unsafe { u32(start != null) } + 5) }
+#### 19-line-stops-being-true | rule: what a line with => rests on lies in another module, whose body changes
+## a/deep.puck
+module Deep
+export fn mask(n: u16) -> u16 { return n & 0xFFFF }
+## b/deep.puck
+module Deep
+export fn mask(n: u16) -> u16 { return n & 0x7FFF }
+## a/middle.puck
+module Middle
+import Deep
+export fn kept(n: u16) -> u16 { return Deep.mask(n = n) ^ 0 }
+identity(n: u16) { kept(n = n) => n }
+## a/top.puck
+module Top
+import Middle
+entry(start: ptr) -> u32 { return if Middle.kept(n = unsafe { u16(start != null) } + 0x8000) > 0x7FFF then 1 else 2 }
+#### 20-file-beside | constant: the bytes of a file that a constant takes change, and no source does
+## a/note.txt
+four
+## b/note.txt
+seven77
+## a/lower.puck
+module Lower
+export const text: [u8] = file("note.txt")
+## a/top.puck
+module Top
+import Lower
+const size: u32 = u32(length(Lower.text))
+entry(start: ptr) -> u32 { return size * 10 + u32(Lower.text[1] else 0) % 10 }
+#### 21-binding | option: a program binds another module to an interface, with every source but that line as it was
+## a/main.puck
+program Trial { entry Top bind Port = First }
+## b/main.puck
+program Trial { entry Top bind Port = Second }
+## a/lower.puck
+interface Port { fn size(n: u32) -> u32 pure }
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+module Second implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 2) }
+## a/top.puck
+module Top
+import Port
+entry(start: ptr) -> u32 { return Port.size(n = 4) }
+#### 22-secret-is-asked | body: a generic two calls down begins to branch on its B, which the top fills with a secret
+## a/deep.puck
+module Deep
+export fn low(b: [B]) -> B where B in u8, secret u8 {
+  var all: B = 0
+  for one in b { all = all | one }
+  return all
+}
+## b/deep.puck
+module Deep
+export fn low(b: [B]) -> B where B in u8, secret u8 {
+  var all: B = 0
+  for one in b { if one != 0 { all = one } }
+  return all
+}
+## a/middle.puck
+module Middle
+import Deep
+export fn low(b: [B]) -> B where B in u8, secret u8 { return Deep.low(b = b) }
+## a/top.puck
+module Top
+import Middle
+entry(start: ptr) -> u32 {
+  let key = stack([secret u8; 4])
+  key[1] = 3
+  return u32(reveal(Middle.low(b = key)))
+}
+#### 23-what-another-learned | type: a module that the reader does not name begins to say where a view in a shared struct lies
+## a/shelf.puck
+module Shelf
+import Arenas
+import Supplies
+export struct Rows { arena: Arenas.Arena room: Supplies.Supply }
+## a/reader.puck
+module Reader
+import Shelf
+export fn first(own: &Shelf.Rows) -> u32 {
+  let all: &[u32] = own.room.zeros(2)
+  let had = all[0] else 0
+  own.arena.reset(0)
+  return all[0] else had
+}
+## a/filler.puck
+module Filler
+export fn is_filled() -> bool { return true }
+## b/filler.puck
+module Filler
+import Shelf
+export fn is_filled() -> bool {
+  let own = stack(Shelf.Rows)
+  own.arena.over(stack([u8; 256]))
+  own.room.open(&own.arena.source)
+  return not own.room.short
+}
+## a/top.puck
+module Top
+import Filler
+import Reader
+import Shelf
+entry(start: ptr) -> u32 {
+  let own = stack(Shelf.Rows)
+  return if Filler.is_filled() then Reader.first(own = &own) else 9
+}
+#### 25-constant-through-two-bodies | constant: as 01, and the body that changes is that of a function which the picked one calls
+## a/deep.puck
+module Deep
+export fn number() -> u32 {
+  var n: u32 = 0
+  if n > 5 { n = 3 }
+  return n
+}
+## b/deep.puck
+module Deep
+export fn number() -> u32 {
+  var n: u32 = 1
+  if n > 5 { n = 3 }
+  return n
+}
+## a/middle.puck
+module Middle
+import Deep
+export fn pick() -> u32 {
+  var n = Deep.number()
+  if n > 5 { n = 3 }
+  return n
+}
+## a/top.puck
+module Top
+import Arenas
+import Middle
+const pick: u32 = Middle.pick()
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let v = alloc([u32; 2], &a.source) else { return [] }
+  v[0] = n
+  return v
+}
+fn chosen(x: [u32], y: [u32]) -> [u32] { let all = stack([x, y]) return all[pick] else [] }
+fn used(a: &Arenas.Arena, b: &Arenas.Arena) -> u32 {
+  let one = some(a = &a, n = 1)
+  let two = some(a = &b, n = 2)
+  let got = chosen(x = one, y = two)
+  b.reset(0)
+  return got[0] else 0
+}
+entry(start: ptr) -> u32 {
+  let a = stack(Arenas.Arena)
+  let b = stack(Arenas.Arena)
+  a.over(stack([u8; 64]))
+  b.over(stack([u8; 64]))
+  return used(a = &a, b = &b)
+}
+#### 06-head-asks-more | head: the where of a function gets narrower, and its caller stays
+## a/lower.puck
+module Lower
+export fn half(n: u32, of: u32) -> u32 where n <= of { return of - n }
+## b/lower.puck
+module Lower
+export fn half(n: u32, of: u32) -> u32 where n < of { return of - n }
+## a/top.puck
+module Top
+import Lower
+fn uses(k: u32 in 0..=9) -> u32 { return Lower.half(n = k, of = 9) }
+entry(start: ptr) -> u32 { return uses(k = 9) }
+#### 08-default-of-a-member | head: a value that the maker of a struct leaves out is another one
+## a/lower.puck
+module Lower
+export struct Row { n: u32 in 0..9 more: u32 in 0..9 = 2 }
+## b/lower.puck
+module Lower
+export struct Row { n: u32 in 0..9 more: u32 in 0..9 = 3 }
+## a/top.puck
+module Top
+import Lower
+fn sum(r: Lower.Row) -> u32 { return r.n + r.more }
+entry(start: ptr) -> u32 { return sum(r = Lower.Row(n = 4)) }
+#### 09-range-of-a-member-in-a-generic | type: a member's range grows, whose type passes through a generic of a module that does not name it
+## a/kind.puck
+module Kind
+export struct Row { at: u32 in 0..4 = 0 left: u32 = 0 }
+## b/kind.puck
+module Kind
+export struct Row { at: u32 in 0..6 = 0 left: u32 = 0 }
+## a/pass.puck
+module Pass
+export fn first(items: [T], other: T) -> T where T in any { return items[0] else other }
+## a/top.puck
+module Top
+import Kind
+import Pass
+const all: [u32; 4] = [3, 5, 7, 9]
+fn uses(rows: [Kind.Row]) -> u32 { return all[Pass.first(items = rows, other = Kind.Row()).at] }
+entry(start: ptr) -> u32 { return uses(rows = stack([Kind.Row(at = 2)])) }
+#### 10-members-change-places | type: two members of one type swap their places, and a third module reads the row through a view
+## a/kind.puck
+module Kind
+export struct Row { one: u32 = 1 two: u32 = 2 }
+## b/kind.puck
+module Kind
+export struct Row { two: u32 = 2 one: u32 = 1 }
+## a/pass.puck
+module Pass
+import Kind
+export fn one_of(rows: [Kind.Row], n: u32) -> u32 {
+  var sum: u32 = 0
+  for row in rows { sum = wrap(sum * 3 + row.one * n) }
+  return sum
+}
+## a/top.puck
+module Top
+import Kind
+import Pass
+entry(start: ptr) -> u32 {
+  let rows = stack([Kind.Row; 9])
+  for k in 0..9u32 {
+    rows[k].one = k
+    rows[k].two = 7
+  }
+  return Pass.one_of(rows = rows, n = 2) % 251
+}
+#### 11-enum-numbers | type: the variants of an enum change their numbers, and a table by that enum and a match stand elsewhere
+## a/kind.puck
+module Kind
+export enum Sort: u8 { ant = 0 bee = 1 cat = 2 }
+## b/kind.puck
+module Kind
+export enum Sort: u8 { ant = 1 bee = 2 cat = 0 }
+## a/pass.puck
+module Pass
+import Kind
+const legs: [u32; Kind.Sort] = [ant = 6, bee = 7, cat = 4]
+export fn legs_of(s: Kind.Sort) -> u32 in 0..9 { return min(legs[s], 8) }
+export fn number_of(s: Kind.Sort) -> u32 in 0..99 { return match s { ant { 10 } bee { 20 } cat { 30 } } }
+## a/top.puck
+module Top
+import Kind
+import Pass
+entry(start: ptr) -> u32 {
+  let n: u8 = unsafe { if start == null then 1 else 0 }
+  let s = Kind.Sort(n) else { return 99 }
+  return Pass.legs_of(s = s) + Pass.number_of(s = s)
+}
+#### 14-length-by-a-formula | type: the length of an array comes from a formula two modules down
+## a/deep.puck
+module Deep
+export fn size(n: u32 in 0..99) -> u32 { return n + 4 }
+## b/deep.puck
+module Deep
+export fn size(n: u32 in 0..99) -> u32 { return n + 2 }
+## a/middle.puck
+module Middle
+import Deep
+export fn size(n: u32 in 0..99) -> u32 { return wrap(Deep.size(n = n) * 2) }
+## a/top.puck
+module Top
+import Deep
+struct Box { all: [u32; Deep.size(n = N)] } where N in 1..=4
+fn last(b: &Box(1)) -> u32 { return b.all[4] }
+entry(start: ptr) -> u32 {
+  let b = stack(Box(1))
+  b.all[4] = 6
+  return last(b = &b)
+}
+#### 24-lines-move | place: comments move the lines in front of a limit that ends the program and of what is remarked on
+## a/lower.puck
+module Lower
+export fn far(n: u32) -> u32 {
+  var k = n
+  while k != 1 bound 5 { k = if k % 2 == 0 then k / 2 else wrap(3 * k + 1) }
+  if k > 3 { return 1 } else { return 2 }
+}
+## b/lower.puck
+/// One more.
+/// And another.
+module Lower
+// Three.
+
+export fn far(n: u32) -> u32 {
+  // Four.
+  var k = n
+  while k != 1 bound 5 { k = if k % 2 == 0 then k / 2 else wrap(3 * k + 1) }
+  if k > 3 { return 1 } else { return 2 }
+}
+## a/top.puck
+module Top
+import Lower
+entry(start: ptr) -> u32 { return Lower.far(n = unsafe { if start == null then 1 else 26 }) }
+#### 26-constant-through-a-binding | option: as 01, where the picked function stands behind an interface and the binding changes, not a body
+## a/main.puck
+program Trial { entry Top bind Port = First }
+## b/main.puck
+program Trial { entry Top bind Port = Second }
+## a/lower.puck
+interface Port { fn pick() -> u32 pure }
+module First implements Port
+export fn pick() -> u32 {
+  var n: u32 = 0
+  if n > 5 { n = 3 }
+  return n
+}
+module Second implements Port
+export fn pick() -> u32 {
+  var n: u32 = 1
+  if n > 5 { n = 3 }
+  return n
+}
+## a/top.puck
+module Top
+import Arenas
+import Port
+const pick: u32 = Port.pick()
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let v = alloc([u32; 2], &a.source) else { return [] }
+  v[0] = n
+  return v
+}
+fn chosen(x: [u32], y: [u32]) -> [u32] { let all = stack([x, y]) return all[pick] else [] }
+fn used(a: &Arenas.Arena, b: &Arenas.Arena) -> u32 {
+  let one = some(a = &a, n = 1)
+  let two = some(a = &b, n = 2)
+  let got = chosen(x = one, y = two)
+  b.reset(0)
+  return got[0] else 0
+}
+entry(start: ptr) -> u32 {
+  let a = stack(Arenas.Arena)
+  let b = stack(Arenas.Arena)
+  a.over(stack([u8; 64]))
+  b.over(stack([u8; 64]))
+  return used(a = &a, b = &b)
+}
+#### 27-frame-grows | body: the frame of a function two calls down grows from 64 bytes to 512 KiB
+## a/deep.puck
+module Deep
+export fn filled(n: u32) -> u32 {
+  let all = stack([u32; 16])
+  for k in 0..length(all) { all[k] = wrap(n * 3) }
+  return all[n % 16]
+}
+## b/deep.puck
+module Deep
+export fn filled(n: u32) -> u32 {
+  let all = stack([u32; 131072])
+  for k in 0..length(all) { all[k] = wrap(n * 3) }
+  return all[n % 16]
+}
+## a/middle.puck
+module Middle
+import Deep
+export fn filled(n: u32) -> u32 { return wrap(Deep.filled(n = n) + Deep.filled(n = 2)) }
+## a/top.puck
+module Top
+import Middle
+entry(start: ptr) -> u32 { return Middle.filled(n = unsafe { if start == null then 1 else 4 }) }
+#### 28-depth | head: a function that calls itself may do so less deep, and its caller goes past that
+## a/lower.puck
+module Lower
+export fn sum(n: u32) -> u32 depth 12 {
+  if n == 0 { return 0 }
+  return wrap(sum(n = n - 1) + n)
+}
+## b/lower.puck
+module Lower
+export fn sum(n: u32) -> u32 depth 4 {
+  if n == 0 { return 0 }
+  return wrap(sum(n = n - 1) + n)
+}
+## a/top.puck
+module Top
+import Lower
+entry(start: ptr) -> u32 { return Lower.sum(n = unsafe { if start == null then 1 else 7 }) }
+#### 29-foreign-name | name: a foreign function keeps its name and its head here and leads to another one of the system
+## a/lower.puck
+module Lower
+unsafe { foreign win64 "kernel32.dll" { fn page() -> u32 as "GetOEMCP" } }
+export fn of() -> u32 { return unsafe { page() } }
+## b/lower.puck
+module Lower
+unsafe { foreign win64 "kernel32.dll" { fn page() -> u32 as "GetACP" } }
+export fn of() -> u32 { return unsafe { page() } }
+## a/top.puck
+module Top
+import Lower
+entry(start: ptr) -> u32 { return Lower.of() % 250 }
+#### 30-block-runs-twice | body: a function that runs a block once begins to run it twice, and the block gives memory back
+## a/deep.puck
+module Deep
+export fn runs(do: fn()) { do() }
+## b/deep.puck
+module Deep
+export fn runs(do: fn()) { do() do() }
+## a/middle.puck
+module Middle
+import Deep
+export fn runs(do: fn()) { Deep.runs(do = () { do() }) }
+## a/top.puck
+module Top
+import Arenas
+import Middle
+fn used(a: &Arenas.Arena) -> u32 {
+  let v: [u32] = alloc([u32; 2], &a.source) else { return 7 }
+  var n: u32 = 0
+  Middle.runs(do = () {
+    n = wrap(n + 1 + (v[0] else 8))
+    a.reset(0)
+  })
+  return n
+}
+entry(start: ptr) -> u32 {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 64]))
+  return used(a = &a)
+}

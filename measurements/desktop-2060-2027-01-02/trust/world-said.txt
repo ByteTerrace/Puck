@@ -1,0 +1,5 @@
+1 same: as it is | compose ends with 0 run ends with 0  18415e4aeb
+2 same: a member comes | compose ends with 0 run ends with 0  2e9113f65f
+3 same: the older text again | compose ends with 0 run ends with 0  18415e4aeb
+4 same: a member begins with another number | compose ends with 0 run ends with 0  31d94ff24b
+5 same: a member changes its place | compose ends with 0 run ends with 0  71f3a1057e

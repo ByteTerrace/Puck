@@ -1,0 +1,25 @@
+out/trust/h1/now/top.puck:16:14: error E019: This view outlives the memory released by `b.reset(0)`
+   16 |   return got[0] else 0
+      |              ^
+  15:3: The memory becomes unavailable here
+   15 |   b.reset(0)
+      |   ^^^^^^^^^^
+  help: Copy the elements you need before releasing the memory.
+out/trust/h1/now/top.puck:10:73: info T032: This value is always present
+   10 | fn chosen(x: [u32], y: [u32]) -> [u32] { let all = stack([x, y]) return all[pick] else [] }
+      |                                                                         ^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   10 | fn chosen(x: [u32], y: [u32]) -> [u32] { let all = stack([x, y]) return all[pick] }
+check ends with 1
+out/trust/h1/now/top.puck:10:73: info T032: This value is always present
+   10 | fn chosen(x: [u32], y: [u32]) -> [u32] { let all = stack([x, y]) return all[pick] else [] }
+      |                                                                         ^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   10 | fn chosen(x: [u32], y: [u32]) -> [u32] { let all = stack([x, y]) return all[pick] }
+1 function was not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold (1 reached memory that a caller cannot name, as it lies too deep or behind a late parameter). `puckc check .. --unjudged` lists them.
+out/trust/h1/x.exe
+link ends with 0
+32562a3eca29afa1129eea0c1f7084e1ae67ac1a956d380c3a45243dd1ed1d6b *-
+the program ends with 0

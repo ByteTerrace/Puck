@@ -1,0 +1,13 @@
+an empty cache ends with 0
+takes 2275 ms
+after 682 ms: 137, 2 KiB kept, 2 files
+after 1365 ms: 137, 2 KiB kept, 2 files
+after 1706 ms: 137, 2 KiB kept, 2 files
+after 1933 ms: 137, 2 KiB kept, 2 files
+after 2047 ms: 137, 2 KiB kept, 2 files
+after 2138 ms: 137, 2 KiB kept, 2 files
+after 2206 ms: 0, 3782 KiB kept, 7 files
+after 2252 ms: 0, 3782 KiB kept, 7 files
+kept ends with 0
+22
+same files, same words

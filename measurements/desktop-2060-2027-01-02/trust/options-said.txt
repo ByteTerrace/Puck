@@ -1,0 +1,20 @@
+1 same: link --platform windows | ends with 0 a0d60de76b
+2 same: link --platform windows --reveals | ends with 0 a0d60de76b
+3 same: link --platform windows --isa upper | ends with 0 a8a77d44a4
+4 same: link --platform windows --cores 1 | ends with 0 a0d60de76b
+5 same: link --platform linux | ends with 0 90027489fa
+6 same: link --platform windows --subsystem gui | ends with 0 af1f414756
+7 same: link --platform windows --product One --company Two --description Three --version 1.2.3.4 | ends with 0 250441f721
+8 same: link --platform windows --product One --company Two --description Three --version 1.2.3.5 | ends with 0 b231c1cc29
+9 same: link --platform windows --hashes 7 | ends with 0 a0d60de76b
+10 same: link --platform windows | ends with 0 a0d60de76b
+11 same: check | ends with 0 ends with 
+12 same: check --platform web | ends with 0 ends with 
+13 same: check --unjudged | ends with 0 ends with 
+14 same: check --one-way | ends with 0 ends with 
+15 same: check --passes | ends with 0 ends with 
+16 same: check --processor least | ends with 0 ends with 
+17 same: check --isa baseline --cores 1 | ends with 0 ends with 
+18 same: check --scribble | ends with 0 ends with 
+19 same: check --json | ends with 0 ends with 
+20 same: check | ends with 0 ends with 

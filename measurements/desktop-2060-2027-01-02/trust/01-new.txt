@@ -1,0 +1,28 @@
+out/trust/h1/now/top.puck:16:14: error E019: This view outlives the memory released by `b.reset(0)`
+   16 |   return got[0] else 0
+      |              ^
+  15:3: The memory becomes unavailable here
+   15 |   b.reset(0)
+      |   ^^^^^^^^^^
+  help: Copy the elements you need before releasing the memory.
+out/trust/h1/now/top.puck:10:73: info T032: This value is always present
+   10 | fn chosen(x: [u32], y: [u32]) -> [u32] { let all = stack([x, y]) return all[pick] else [] }
+      |                                                                         ^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   10 | fn chosen(x: [u32], y: [u32]) -> [u32] { let all = stack([x, y]) return all[pick] }
+check ends with 1
+out/trust/h1/now/top.puck:16:14: error E019: This view outlives the memory released by `b.reset(0)`
+   16 |   return got[0] else 0
+      |              ^
+  15:3: The memory becomes unavailable here
+   15 |   b.reset(0)
+      |   ^^^^^^^^^^
+  help: Copy the elements you need before releasing the memory.
+out/trust/h1/now/top.puck:10:73: info T032: This value is always present
+   10 | fn chosen(x: [u32], y: [u32]) -> [u32] { let all = stack([x, y]) return all[pick] else [] }
+      |                                                                         ^^^^^^^^^^^^^^^^^
+  help: Remove the `else` branch.
+  suggestion:
+   10 | fn chosen(x: [u32], y: [u32]) -> [u32] { let all = stack([x, y]) return all[pick] }
+link ends with 1
