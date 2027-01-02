@@ -335,10 +335,7 @@ export positional fn fill(
   // Inside `migrate` a place of the state before is taken as it lies, where its type is the one of now.
   if found.is == .place
       and (found.type == to.type or (c.older != 0 and Successors.are_same(&c.s, found.type, to.type))) {
-    if c.s.row(to.type).traits & .peopled != .none and not is_copied_whole(&c, to.type) {
-      Settling.no_copy_of_people(&c, node)
-      return
-    }
+    if is_copy_of_people(&c, to.type, node) { return }
     // Keeping asks and tells nothing for what says nothing of its fields.
     Keeping.copied(&c, to.value, found.value, to.type, node)
     return
@@ -366,6 +363,14 @@ positional fn is_length_open(c: &Writing.Writer, type: u32) -> bool {
   return not (is_run and row.is.by == 0 and c.s.row(row.is.of).traits & .in_place == .none)
 }
 
+// Whether [type] holds a population that no copy may take along, which is told at [node]: the members have their names
+// in the one place where they live.
+positional fn is_copy_of_people(c: &Writing.Writer, type: u32, node: u32) -> bool {
+  if c.s.row(type).traits & .peopled == .none or is_copied_whole(&c, type) { return false }
+  Settling.no_copy_of_people(&c, node)
+  return true
+}
+
 // Whether a value of [type], which contains a population, is copied whole all the same. The names of the members are of
 // that one place, so a copy would have members without names. That is no loss for a population that is a field of the
 // state, for the whole state, or in a `migrate`, where what is copied is gone after it.
@@ -381,6 +386,7 @@ positional fn array_from(c: &Writing.Writer, to: Writing.Found, found: Writing.F
   let is = c.s.row(to.type).is
   let same = found.is == .place and (found.type == to.type or c.s.row(found.type).same == c.s.row(to.type).same)
   if same {
+    if is_copy_of_people(&c, to.type, node) { return }
     let _ = d.put(Core.Step(op = .copy, type = to.type), stack([to.value, found.value]))
     return
   }
@@ -398,6 +404,8 @@ positional fn array_from(c: &Writing.Writer, to: Writing.Found, found: Writing.F
   let own = if found.is == .constant then Constants.value_of(&c, found, node) else found
   let from = c.s.row(own.type).is
   if (own.is == .value or own.is == .place) and (from.form == .view or from.form == .array) {
+    // A list was read into room of its own, and the structs in it are new: none of their populations has a member.
+    if c.s.kind(Typing.ungrouped(&c.s, node)) != .List and is_copy_of_people(&c, to.type, node) { return }
     let view = Settling.view_in(
       &c,
       own,
