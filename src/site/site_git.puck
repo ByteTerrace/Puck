@@ -81,7 +81,7 @@ positional fn does(w: &Work, j: &Jobs.Job) -> bool {
   // Only these write to somebody else, and need to know who does.
   let asks = what == "publish" or what == "bring" or what == "finish"
   if asks {
-    step(&w, "Asking GitHub who you are")
+    step(&w, "Checking your GitHub account")
     if not d.meets() { return false }
   }
   if not d.opens(&from) { return false }
@@ -107,7 +107,7 @@ positional fn acts(w: &Work, what: [u8]) -> bool {
   }
   if what == "finish" { return d.ends_joining(&from) }
   if what == "leave" { return d.gives_up(&from) }
-  return d.refuse(.refused, "there is no such word", what)
+  return d.refuse(.refused, "unknown Git command", what)
 }
 
 // ---- What the page hears
@@ -135,35 +135,35 @@ positional fn tell_failure(w: &Work, is_open: bool) {
   var text = ""
   if not is_open {
     reason = .key
-    text = "That is no key of GitHub. Copy it again, from its first letter to its last."
+    text = "Invalid GitHub token. Copy the entire token and paste it again."
   } else if d.g.is_limited and why.kind == .server {
     reason = .limited
     let minutes = d.g.again / 60 + 1
     let how_long = if d.g.again == 0 then "a while" else d.room.joined([d.room.decimal(minutes), " minutes"])
-    let more = if d.g.has_token then "" else " With a key it allows many more."
-    text = d.room.joined(["GitHub takes no more requests from here for now. Try again in ", how_long, ".", more])
+    let more = if d.g.has_token then "" else " Using a token raises the request limit."
+    text = d.room.joined(["GitHub’s request limit has been reached. Try again in ", how_long, ".", more])
   } else {
     match why.kind {
       no_rights {
         let is_known = d.g.status != 401
         reason = if is_known then .rights else .key
         text = if is_known
-            then "GitHub does not let this key write there. Make one for this repository with “Contents: Read and write”, or ask its owner."
-            else "GitHub does not take this key. It may be over, or it was taken back. Make a new one."
+            then "GitHub denied write access. Check that your token has “Contents: Read and write” for this repository or ask the owner for access."
+            else "GitHub rejected the token. It may have expired or been revoked. Create a new token."
       }
       network {
         reason = .network
-        text = "GitHub cannot be reached. Nothing is lost: try again when the connection is back."
+        text = "Can’t reach GitHub. Check your connection and try again."
       }
       absent {
         if d.g.status == 404 {
           reason = .absent
-          text = "There is no such repository or branch, or this key does not see it. A private one needs a key that was made for it."
+          text = "Repository or branch not found. Check the name and make sure your token can access the repository."
         }
       }
       changed {
         reason = .late
-        text = "Others changed the branch in this very moment. Nothing was sent and nothing is lost. Publish again."
+        text = "The branch changed during publication. Your changes weren’t published. Try publishing again."
       }
       else { }
     }
@@ -229,13 +229,13 @@ positional fn tell_state(w: &Work) {
 positional fn looks(w: &Work, j: &Jobs.Job) -> bool {
   let d = &w.d
   if d.g.has_token {
-    step(&w, "Asking GitHub who you are")
+    step(&w, "Checking your GitHub account")
     if not d.meets() { return false }
     say(&w, SiteGitLines.Line(what = .user, a = d.user.login))
   }
   let name = SiteRepositories.name_in(&d.room, word(&w, 1), d.user.login)
-  if name == "" { return fails(&w, .absent, "Type a repository as owner/name, or paste the address of its page.") }
-  step(&w, "Looking at the repository")
+  if name == "" { return fails(&w, .absent, "Enter owner/name or paste the repository URL.") }
+  step(&w, "Checking the repository")
   let there = stack(GitHubRepositories.Repository)
   if not GitHubRepositories.look(&d.g, &j, name, &there, &d.why) { return false }
   let branches = stack(Lists.List([u8]))
@@ -256,7 +256,7 @@ positional fn lists(
   branch: [u8],
   to: &Lists.List(GitHubRepositories.File),
 ) -> bool {
-  step(&w, "Looking at the files")
+  step(&w, "Listing files")
   return GitHubRepositories.files(&w.d.g, &j, name, branch, &to, &w.d.why)
 }
 
@@ -290,7 +290,7 @@ positional fn begins(w: &Work, j: &Jobs.Job) -> bool {
   let name = word(&w, 2)
   let own_branch = word(&w, 4)
   let folder = d.room.joined([SiteRepositories.standard, d.world, "/"])
-  step(&w, "Asking GitHub who you are")
+  step(&w, "Checking your GitHub account")
   if not d.meets() { return false }
   let branches = stack(Lists.List([u8]))
   let there = stack(GitHubRepositories.Repository)
@@ -300,13 +300,13 @@ positional fn begins(w: &Work, j: &Jobs.Job) -> bool {
   }
   var branch = word(&w, 3)
   if branches.count == 0 {
-    step(&w, "Beginning the repository")
+    step(&w, "Adding a README")
     let text = SiteRepositories.readme_of(&d.room, name)
     if not GitHubRepositories.begin(&d.g, &j, name, "Begin with a README", text, &d.why) { return false }
     branch = there.branch
   }
   if any(for it in branches.used() { it == own_branch }) {
-    return fails(&w, .taken, "There is a branch of that name already. Choose it from the list, or take another name.")
+    return fails(&w, .taken, "That branch already exists. Select it from the list or choose a different name.")
   }
   let files = stack(Lists.List(GitHubRepositories.File))
   if not lists(&w, &j, name, branch, &files) { return false }
@@ -315,14 +315,13 @@ positional fn begins(w: &Work, j: &Jobs.Job) -> bool {
       &w,
       .taken,
       d.room.joined([
-        "The repository has something in ", folder,
-        " already. Open it from GitHub to go on with that, or give this world another name."
+        "The repository already contains files in ", folder, ". Open that world from GitHub or rename this world."
       ]),
     )
   }
-  step(&w, "Getting the branch")
+  step(&w, "Fetching the branch")
   if not d.connect(name, branch, own_branch, folder, [], &from) { return false }
-  step(&w, "Sending the world")
+  step(&w, "Publishing the world")
   if not d.takes_in() or not d.commits(word(&w, 5), &from) or not d.sends(own_branch != "", &from) { return drops(&w) }
   tell_sent(&w, own_branch != "")
   tell_state(&w)
@@ -362,9 +361,13 @@ positional fn opens(w: &Work, j: &Jobs.Job) -> bool {
     sat(count += 1)
   }
   if count == 0 or bytes > SiteRepositories.most_all {
-    return fails(&w, .other, "This folder has no sources that the workshop can hold.")
+    return fails(
+      &w,
+      .other,
+      "Can’t open this folder. Include at least one .puck file and keep source files under the Workshop limits (512 KiB each, 16 MiB total).",
+    )
   }
-  step(&w, "Getting the sources")
+  step(&w, "Downloading source files")
   if not d.connect(word(&w, 2), word(&w, 3), "", folder, without.used(), &from) { return false }
   let _ = d.gives_out([]) else { return drops(&w) }
   tell_state(&w)
@@ -382,17 +385,17 @@ const most_turns: u32 = 3
 positional fn publishes(w: &Work, message: [u8], is_sent: bool) -> bool {
   let d = &w.d
   let from = &w.source
-  if d.is_joining() { return d.refuse(.refused, "first settle what both sides changed", "") }
+  if d.is_joining() { return d.refuse(.refused, "resolve the merge conflicts first", "") }
   let text = if message == "" then d.room.joined(["Change ", d.world]) else message
   if not d.takes_in() or not d.commits(text, &from) { return false }
   let is_new = d.is_new_branch()
   for _ in 0..most_turns {
     if not is_new {
-      step(&w, "Looking for work of others")
+      step(&w, "Checking GitHub for changes")
       if not d.looks(&from) { return false }
       let far = d.distance(&from) else { return false }
       if far.behind != 0 {
-        step(&w, "Joining both sides")
+        step(&w, "Merging changes")
         let came = d.joins(&from) else { return false }
         match came {
           clash { return true }
@@ -405,7 +408,7 @@ positional fn publishes(w: &Work, message: [u8], is_sent: bool) -> bool {
       }
     }
     if not is_sent { return true }
-    step(&w, "Sending what is new")
+    step(&w, "Publishing changes")
     if d.sends(is_new, &from) {
       tell_sent(&w, is_new)
       return true

@@ -82,7 +82,8 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
     holds(what, now(), text);
   };
   const press = button => button.click();
-  const send = () => one('dialog form').requestSubmit();
+  const rename = () => one('.rename-panel input');
+  const send = () => one('.rename-panel form').requestSubmit();
 
   for (const name of ['edited', 'saved', 'shows', 'wants']) editor.addEventListener(name, event => said.push({ name, ...event.detail }));
   editor.tell('show', path, text, false);
@@ -90,6 +91,7 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
   holds('there is room for the steps', sight(editor), ({ lines }) => lines >= text.split('\n').length);
   await choose(0);
   await comes('the language server answers, and both tests have their mark', () => every('.run').length === 2);
+  holds('each example has a play button', every('.gutter .run').map(button => button.textContent), ['▶', '▶']);
   await comes('the names have the colors of what they are', () => every('.parameter').length > 0);
 
   // ---- What the server offers
@@ -115,6 +117,12 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
   key('s', command);
   await comes('the page hears that the file is saved', () => said.some(event => event.name === 'saved' && event.file === path));
   await comes('saving runs the tests', () => one('.failed') && one('.passed'));
+  for (const [state, sign] of [['passed', '✔'], ['failed', '✖']]) {
+    const mark = one('.gutter .' + state);
+    holds(state + ' has its own symbol', mark.textContent, sign);
+    holds(state + ' stands out against the gutter', getComputedStyle(mark).backgroundColor,
+      fill => fill !== 'rgba(0, 0, 0, 0)' && fill !== getComputedStyle(one('.gutter')).backgroundColor);
+  }
   holds('and says what came of them', news(), '1 test passed, 1 failed');
   holds('a test that failed has a wave where it did', every('.wrong').length, count => count > 0);
 
@@ -122,19 +130,33 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
   at = text.indexOf('other');
   await choose(at + 2);
   editor.tell('symbol', 'rename', '8 0 1 1');
-  if (await comes('the menu can rename a module away from the caret', () => one('dialog form'))) {
-    holds('the pointer chooses the module', one('dialog input').value, 'Trial');
-    one('dialog').dispatchEvent(new Event('cancel', { cancelable: true }));
+  if (await comes('the menu can rename a module away from the caret', rename)) {
+    holds('the pointer chooses the module', rename().value, 'Trial');
+    holds('Rename leaves the page accessible', !one('dialog[open]') && rename().matches(':focus'), true);
+    holds('an unchanged name cannot be submitted', one('.rename-panel .submit').disabled, true);
+    key('Escape', {}, rename());
     holds('cancelling keeps the caret on the function', area().selectionStart, at + 2);
   }
   key('F2');
-  if (await comes('a name can be changed', () => one('dialog form'))) {
-    holds('from what it is', one('dialog input').value, 'other');
-    put(one('dialog input'), 'third');
+  if (await comes('a name can be changed', rename)) {
+    holds('from what it is', rename().value, 'other');
+    put(rename(), 'third');
     send();
     await comes('and is another everywhere', () => now().includes('fn third()'));
     undo('which is undone');
   }
+  await choose(text.indexOf('Adds.') + 5);
+  write(' [add]');
+  await choose(now().indexOf('[add]') + 2);
+  key('F2');
+  if (await comes('Rename resolves a link in a comment', rename)) {
+    holds('only the linked name is selected', rename().value, 'add');
+    put(rename(), 'add_pair');
+    send();
+    await comes('renaming a link changes the declaration, calls and link', () =>
+      now().includes('fn add_pair(') && now().includes('return add_pair(') && now().includes('[add_pair]'));
+  }
+  undo('the link and its rename can be undone');
 
   // ---- Form, lines and brackets
   await choose(text.indexOf('  return u64'));
@@ -217,10 +239,21 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
 
   // ---- Finding
   await choose(0);
-  key('f', command);
+  key('g', command);
+  put(one('.jump-panel input'), '5');
+  key('f', command, one('.jump-panel input'));
   await sleep(20);
   const field = one('input[aria-label=Find]');
+  holds('opening Find keeps the line number', one('.jump-panel input')?.value, '5');
+  holds('Find floats at the top of the code', one('.tools').getBoundingClientRect().top,
+    one('.workspace').getBoundingClientRect().top);
   holds('the field to find has the focus', root.activeElement === field, true);
+  key('g', command, field);
+  holds('Go to line takes focus from Find', root.activeElement === one('.jump-panel input'), true);
+  holds('Go to line is below Find', one('.jump-panel').getBoundingClientRect().top,
+    top => top > one('.bar').getBoundingClientRect().bottom);
+  key('Escape', {}, one('.jump-panel input'));
+  holds('Escape returns to Find', root.activeElement === field && !one('.jump-panel'), true);
   put(field, 'ADD');
   holds('it finds all, whatever their case', one('.bar .note').textContent, '1 of 5');
   holds('and selects the first', chosen(), 'Add');
@@ -250,19 +283,19 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
   await choose(text.indexOf('add(a') + 1);
   key('F', { ...command, shiftKey: true });
   await sleep(20);
-  put(one('dialog input'), 'example {');
-  await comes('files come, this one among them', () => every('dialog [role=option]').some(row => row.textContent.endsWith('trial.puck:8')));
-  await comes('and the library too', () => /^\d+ places in \d\d+ files$/.test(one('dialog .note').textContent));
-  put(one('dialog input'), 'positional fn other() -> u64');
-  await comes('a longer query finds less', () => one('dialog .note').textContent === '1 place in 1 file');
-  holds('each row shows what it found', one('dialog [role=option] strong').textContent, 'positional fn other() -> u64');
-  key('Enter', {}, one('dialog input'));
+  put(one('.palette input'), 'example {');
+  await comes('files come, this one among them', () => every('.palette [role=option]').some(row => row.textContent.endsWith('trial.puck:8')));
+  await comes('and the library too', () => /^\d+ places in \d\d+ files$/.test(one('.palette .note').textContent));
+  put(one('.palette input'), 'positional fn other() -> u64');
+  await comes('a longer query finds less', () => one('.palette .note').textContent === '1 place in 1 file');
+  holds('each row shows what it found', one('.palette [role=option] strong').textContent, 'positional fn other() -> u64');
+  key('Enter', {}, one('.palette input'));
   await comes('and leads there', () => chosen() === 'positional fn other() -> u64');
   key('F', { ...command, shiftKey: true });
-  put(one('dialog input'), 'fn other() -> u64');
-  put(one('dialog input[aria-label="Replace with"]'), 'fn another() -> u64');
-  await comes('something else can go there', () => every('dialog button').find(button => button.textContent === 'Replace 1 in 1 file')?.disabled === false);
-  press(every('dialog button').find(button => button.textContent === 'Replace 1 in 1 file'));
+  put(one('.palette input'), 'fn other() -> u64');
+  put(one('.palette input[aria-label="Replace with"]'), 'fn another() -> u64');
+  await comes('something else can go there', () => every('.palette button').find(button => button.textContent === 'Replace 1 in 1 file')?.disabled === false);
+  press(every('.palette button').find(button => button.textContent === 'Replace 1 in 1 file'));
   await comes('in each file', () => now().includes('positional fn another()'));
   undo('which is undone');
 
@@ -283,15 +316,19 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
   // ---- Going somewhere
   await choose(0);
   key('F1');
-  holds('a key shows all commands', every('dialog [role=option]').length, count => count > 35);
-  holds('the first command opens files', one('dialog [aria-selected=true]').textContent, 'Go to fileCtrl+P');
-  put(one('dialog input'), 'minimap');
-  holds('the minimap is searchable', every('dialog [role=option]').map(row => row.textContent), ['Toggle minimap']);
-  put(one('dialog input'), 'go to line');
-  key('Enter', {}, one('dialog input'));
-  holds('one of them asks for a line', one('dialog .title')?.textContent, 'Go to a line');
-  put(one('dialog input'), '5');
-  send();
+  holds('a key shows all commands', every('.palette [role=option]').length, count => count > 35);
+  holds('the first command opens files', one('.palette [aria-selected=true]').textContent, 'Go to fileCtrl+P');
+  key('Enter', {}, one('.palette input'));
+  holds('Go to file takes focus from the command palette', one('.palette input')?.matches(':focus'), true);
+  key('Escape', {}, one('.palette input'));
+  key('F1');
+  put(one('.palette input'), 'minimap');
+  holds('the minimap is searchable', every('.palette [role=option]').map(row => row.textContent), ['Toggle minimap']);
+  put(one('.palette input'), 'go to line');
+  key('Enter', {}, one('.palette input'));
+  holds('one of them asks for a line', one('.jump-panel .title')?.textContent, 'Go to line');
+  put(one('.jump-panel input'), '5');
+  one('.jump-panel form').requestSubmit();
   holds('and goes there', area().selectionStart, text.indexOf('  return u64'));
   await choose(text.indexOf('add(1, 3)') + 1);
   key('F12');
@@ -299,11 +336,11 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
   key('k', command);
   await comes('and says what it is', () => one('.card, .small-card')?.textContent.includes('Adds.'));
   key('j', command);
-  await comes('names of all files are listed', () => one('dialog [role=option]'));
-  put(one('dialog input'), 'write_number');
-  await comes('and found', () => one('dialog [role=option]')?.textContent.startsWith('write_number'));
+  await comes('names of all files are listed', () => one('.palette [role=option]'));
+  put(one('.palette input'), 'write_number');
+  await comes('and found', () => one('.palette [role=option]')?.textContent.startsWith('write_number'));
   await sleep(200);
-  key('Enter', {}, one('dialog input'));
+  key('Enter', {}, one('.palette input'));
   await comes('a file of the library opens', () => area().getAttribute('aria-label').endsWith('can only be read'));
   const library = now();
   write('x');

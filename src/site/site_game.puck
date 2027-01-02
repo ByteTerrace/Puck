@@ -241,7 +241,7 @@ export fn view(ui: &Parts.Ui(Class, Event, 2100, 393216), model: Model) {
 positional fn page_of(ui: &Parts.Ui(Class, Event, 2100, 393216), model: Model) {
   ui.page(.page, () {
     ui.main(.whole, () { ui.place(.whole, "world") })
-    ui.heading(.hidden, 1, "A world of Puck")
+    ui.heading(.hidden, 1, "Puck game")
     if model.panel.frames.count == 0 and not model.panel.is_asked and not model.data.is_open {
       ui.status(.loading, "Loading game…")
     }
@@ -259,7 +259,7 @@ positional fn page_of(ui: &Parts.Ui(Class, Event, 2100, 393216), model: Model) {
 }
 
 positional fn log_of(ui: &Parts.Ui(Class, Event, 2100, 393216), own: Panel.Model) {
-  ui.log(.log, "What the world says", () {
+  ui.log(.log, "Game messages", () {
     for n in 0..own.said.count {
       let class: Class? = match Logs.kind_at(own.said, n) { own { .own } wrong { .wrong } else { none } }
       ui.line(class, Logs.key_at(own.said, n), Logs.text_at(own.said, n))
@@ -270,7 +270,7 @@ positional fn log_of(ui: &Parts.Ui(Class, Event, 2100, 393216), own: Panel.Model
 positional fn question_of(ui: &Parts.Ui(Class, Event, 2100, 393216), own: Panel.Model) {
   let has_no = own.no.shown() != ""
   let data = own.field_count > 0
-  let title = if data then "World data" else "Before the world begins"
+  let title = if data then "World data" else "Before you play"
   let close: Event = if has_no then .panel(.refuse) else .panel(.nothing)
   ui.dialog(.dialog, title, close, () {
     ui.form(.form, "", .panel(.answer), () {

@@ -123,10 +123,10 @@ export positional fn unpacks(
       room.push(&seen, file)
       if bad.used > 0 {
       } else if is_double {
-        bad.write("It has two files of the name ")
+        bad.write("The ZIP contains two files named ")
         bad.write(file)
       } else if SiteNames.wrong_in(SiteNames.file_name(file)) != none {
-        bad.write("The name of this file needs small letters, digits and _: ")
+        bad.write("Invalid filename. Start with a lowercase letter and use up to 40 lowercase letters, digits or underscores before .puck. Rename ")
         bad.write(file)
       } else if length(bytes) > most_edited {
         count[0] = count[0] | 2
@@ -135,14 +135,14 @@ export positional fn unpacks(
       }
     }
   })
-  if not is_read { said.write("This is not a whole ZIP file.\n") return false }
+  if not is_read { said.write("The ZIP file is invalid or incomplete.\n") return false }
   if count[0] & 2 != 0 { said.write(long) return false }
   if bad.used > 0 { said.write(bad.shortened()) return false }
-  if count[0] == 0 { said.write("There is no Puck source in this file.\n") return false }
+  if count[0] == 0 { said.write("The ZIP contains no .puck files.\n") return false }
   return true
 }
 
-const long: [u8] = "A source in it has more than 512 KiB, which the editor does not open.\n"
+const long: [u8] = "A source file exceeds the editor’s 512 KiB limit.\n"
 
 /// Makes the folder of the new world [name] with the source [text] alone.
 export positional fn takes_one(

@@ -9,7 +9,7 @@ import Styles
 export const page = HtmlTexts.Document(
   title = "Puck",
   language = "en",
-  description = "Write worlds in Puck and play them, all in your browser.",
+  description = "Build, play and share games in your browser with Puck.",
   icon = "puck-32.png",
   script = "account.js",
 )
@@ -114,12 +114,13 @@ export const styles: [Styles.Style; Class] = [
 /// A world of the website, by its source name, and what it is.
 export positional struct Card { name: [u8] says: [u8] }
 
-/// The worlds that the website has, in the order of the workshop's list. The maker of the site leaves all others of the
+/// The worlds that the website has, with the default world first. The maker of the site leaves all others of the
 /// checkout out.
 export const cards: [Card] = [
   ("pinball", "Eclipse: wake two sleeping suns, and sink the ball into a black hole."),
-  ("humblegamingbrick", "A portable machine that plays the cartridge you give it."),
-  ("humblegamingdeck", "A console that plays the cartridge you give it.")
+  ("humblegamingbrick", "Play a Game Boy or Game Boy Color cartridge file."),
+  ("humblegamingdeck", "Play an NES cartridge file in iNES or NES 2.0 format."),
+  ("doom", "Play Doom with your own WAD file.")
 ]
 /// Whether the website has the world in [folder].
 export positional fn has(folder: [u8]) -> bool { return any(for card in cards { card.name == folder }) }
@@ -151,18 +152,18 @@ export positional fn view_in(ui: &Parts.Ui(Class, bool, 160, 8192), is_app: bool
       ui.section(.opening, () {
         ui.group(.words, () {
           ui.paragraph(.label, "A language and an engine for games")
-          ui.heading(.title, 1, "Write a world. Play it while you write.")
+          ui.heading(.title, 1, "Edit your game while it runs.")
           ui.paragraph(
             .lead,
             if is_app
-                then "Change a line, and the running game takes it a moment later. The compiler is in this app and runs without a network."
-                else "Change a line, and the running game takes it a moment later. The compiler runs in your browser, so there is nothing to install.",
+                then "The Workshop shows your code beside the game. Puck compiles each change on your device, without a network."
+                else "The Workshop shows your code beside the game. Puck compiles each change in your browser, so there’s nothing to install.",
           )
           ui.group(.buttons, () {
             ui.link(.first, "Make a world", "workshop.html?new", false)
             ui.link(.second, "Play pinball", "play.html?play=pinball", false)
           })
-          if not is_app { ui.paragraph(.needs, "It runs in Chrome or Edge 137, Firefox 153, or later, with WebGPU.") }
+          if not is_app { ui.paragraph(.needs, "Requires WebGPU and Chrome 137+, Edge 137+, or Firefox 153+.") }
           ui.place(.cannot, "cannot")
         })
         ui.image(
@@ -180,20 +181,20 @@ export positional fn view_in(ui: &Parts.Ui(Class, bool, 160, 8192), is_app: bool
             &ui,
             if is_app then "Build on your device" else "Build in your browser",
             if is_app then "Your code stays on your device, and every world is built there from its sources."
-                else "Your code stays on your machine. You can even edit the Puck compiler and its standard library, then rebuild them in the Workshop.",
+                else "Your code stays on your machine. You can edit and rebuild the Puck compiler and standard library in the Workshop.",
           )
           fact_of(
             &ui,
             "Edit as you play",
-            "Press Resume to start playing. Change the code and see what happens without losing your place.",
+            "Press Resume to play. You can change the code without losing your place. If an edit requires a restart, the Workshop tells you.",
           )
-          if not is_app {
-            fact_of(
-              &ui,
-              "Share a playable build",
-              "Share a link, export a web game, or build for Windows, Linux or UEFI on x86-64. Download the source to keep a backup.",
-            )
-          }
+          fact_of(
+            &ui,
+            "Share your game",
+            if is_app
+                then "Export a web game, or build for Windows, Linux or UEFI on x86-64. Download the source as a ZIP for backup."
+                else "Send a link to an editable copy, export a web game, or build for Windows, Linux or UEFI on x86-64. Download the source as a ZIP for backup.",
+          )
         })
       })
     })

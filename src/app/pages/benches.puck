@@ -487,6 +487,8 @@ positional fn send_editor(b: &Bench, event: Editor.Event, value: [u8], now: i64)
       wants { b.wants.set(one.file) }
       shows { b.file.set(one.file) tell_sources(&b) }
       gathers { b.gathers = true }
+      // The app lets the editor show its own list of commands.
+      commands { }
       sets {
         // The editor does not know that one, which is of the page.
         let waits = b.model.sets[.waits]

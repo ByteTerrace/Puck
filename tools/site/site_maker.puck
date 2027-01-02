@@ -139,7 +139,7 @@ positional fn makes(w: &Work) -> bool {
           "--tag",
           "puck-github",
         ])
-      and copies_from(&w, room.joined([w.made, "/site_home"]), ["index.html", "site_home.css"])
+      and copies_from(&w, room.joined([w.made, "/site_home"]), ["site_home.css"])
       and workshop_page(&w)
       and reference_page(&w)
       and copies_from(&w, "src/site", ["reference.css", "reference.js"])
@@ -265,6 +265,7 @@ positional fn workshop_page(w: &Work) -> bool {
     return false
   }
   return not room.short
+      and FileSystem.write(room.joined([w.out, "/index.html"]), result, .stored, FileSystem.How(), &w.why)
       and FileSystem.write(room.joined([w.out, "/workshop.html"]), result, .stored, FileSystem.How(), &w.why)
 }
 

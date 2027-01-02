@@ -280,7 +280,7 @@ export positional fn view(
         ui.text(class(look = .local), m.stays.shown())
         // Enter presses the one that changes nothing.
         ui.press_button(class(look = .no), m.no.shown(), hears(event = .close), Parts.Press(is_first = true))
-        ui.press_send(class(look = .apply), m.yes.shown(), Parts.Press(is_disabled = not SiteData.has_changed(m)))
+        ui.press_send(class(look = .apply), m.yes.shown(), Parts.Press(is_disabled = not SiteData.can_apply(m)))
       })
     })
   })

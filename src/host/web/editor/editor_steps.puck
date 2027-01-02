@@ -29,6 +29,7 @@ const saying_names: [[u8]; Editor.Saying] = [
   gathers = "gathers",
   sets = "sets",
   diagnostics = "diagnostics",
+  commands = "commands",
 ]
 
 positional fn send_text(name: [u8], text: [u8]) {
@@ -64,7 +65,7 @@ const class_names: [[u8]; Editor.Class] = [
   button = "button",
   input = "input",
   news = "news",
-  dialog = "dialog",
+  rename_panel = "rename-panel",
   form = "form",
   rows = "rows",
   note = "note",
@@ -152,6 +153,10 @@ const class_names: [[u8]; Editor.Class] = [
   submit = "submit",
   invalid = "invalid",
   issue_meta = "issue-meta",
+  workspace = "workspace",
+  jump_panel = "jump-panel",
+  find_row = "find-row",
+  tools = "tools",
 ]
 
 export struct Live { page: LivePages.Page(Editor.Class, Editor.Event, 12288, 1048576) model: Editor.Model }
@@ -259,6 +264,15 @@ export positional fn step(live: &Live) -> u32 {
     if name == "picker" {
       is_known = true
       Editor.hear_picker(model = &live.model, list = LivePages.piece(handed, 1) else "", do = &do)
+    }
+    if name == "command" {
+      is_known = true
+      Editor.hear_command(
+        model = &live.model,
+        action = LivePages.piece(handed, 1) else "",
+        value = LivePages.piece(handed, 2) else "",
+        do = &do,
+      )
     }
     if name == "symbol" {
       is_known = true

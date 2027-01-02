@@ -1,12 +1,12 @@
 # The website
 
-The website of Puck: a first page, the workshop, in which the compiler, the [editor](../editor/README.md) and the worlds
-run in the browser, and the sign-in with the setup of an account. All pages are
+The site opens in the Workshop. The compiler, the [editor](../editor/README.md) and the worlds
+run in the browser. The site also handles sign-in and account setup. All pages are
 [interfaces](../../spec/interfaces.md) in Puck, and the sign-in is a Puck program. A few scripts connect them.
 
 | File | Content |
 |---|---|
-| [`SiteHome`](site_home.puck) | the first page, which has no program of its own, and its [pictures](pictures) |
+| [`SiteHome`](site_home.puck) | the world catalog and the stylesheet used by the reference page |
 | [Language reference](../../tools/site/reference.puck) | builds `reference.html` from [the language rules](../../spec/lang.md) with a section index. The text and links work without JavaScript. |
 | [`SiteWorkshop`](site_workshop.puck) | the view of the workshop, over the model of the [panel](../host/web/panel/panel.puck) of `puckc page` |
 | [`SiteBook`](site_book.puck) | the language reference as pages of the app, a section at a time |
@@ -41,11 +41,16 @@ puckc page --serve-existing --out out/site --port 8080
 On Windows the platform is `windows` and the program `out/sitemaker.exe`. `--puckc` names another compiler than that of
 the seed. Everything in `out/site` but the folder `made` is the website.
 
-The website has the worlds that `SiteHome.cards` names, in that order, and none of the others of the checkout.
+The website includes the worlds listed in `SiteHome.cards`. The first is the default. The Workshop lists them alphabetically.
+Open `./?world=doom` to edit Doom or `play.html?play=doom` to play. Choose your own Doom or Freedoom WAD
+when prompted. The browser stores the file locally. The site build includes no game data.
 
-Each world has two addresses: `workshop.html?world=pinball` opens its source beside it, and `play.html?play=pinball` plays it
-alone. Without a name the workshop goes on with the world that it had last. `?new` asks for the name of a new world, and
+Both `index.html` and `workshop.html` serve the Workshop. Open `./?world=pinball` for the source and preview, or
+`play.html?play=pinball` for the game alone. The Workshop remembers the last world you opened. `?new` asks for the name of a new world, and
 `?worlds` shows all of them.
+
+On a touchscreen, tap or scroll through code to read it. Tap **Edit** beside the file name to type.
+Tap **Done** to hide the keyboard. Opening another file returns you to reading.
 
 `workshop.html#world=<name>.<data>` carries a world: the data is a ZIP file of its sources in base64url. No server gets
 what stands behind `#`. The workshop asks first, and makes a world of the visitor's own of it.
@@ -54,6 +59,8 @@ The world name switches worlds. **Manage worlds** opens the full list with descr
 to rename, reset or delete a world. The file name switches files. Right-click a file or the world
 folder, or tap **⋯**, and choose **Rename**. Renaming a built-in world saves a personal copy.
 For a file in a built-in world, name the copy first, then rename the file in it.
+**Copy world** copies all source files, including your edits. Your saved game stays with the original.
+Use the world menu or the world folder’s actions to make a copy.
 
 Use **Files** and **Changes** at the bottom of the sidebar to switch between the whole tree and
 changed files in the selected source list. The count includes added (A), modified (M) and deleted (D)
@@ -67,7 +74,8 @@ Use **F7** and **Shift+F7** to move between changes, then **Open file** to edit 
 **Revert** asks before replacing a file, restoring a deletion or removing a newly added file.
 Escape closes the comparison and returns to the editor.
 
-Right-click a name in the code to go to its definition, find references or **Rename symbol** (F2).
+Right-click a name in the code or a linked name in a comment to go to its definition, find references
+or **Rename symbol** (F2). Type the new name and press Enter. Escape or a click outside cancels the rename.
 Shift + right-click opens the browser menu. **Settings** can make that the default for code and files.
 
 Use **Commands** or press **F1** in the editor to search the command palette. The arrow keys
@@ -88,6 +96,8 @@ Use **Format** under the code or press **Shift+Alt+F** to format the current fil
 The command list calls it **Format Document**. One undo restores the previous formatting.
 
 World edits build as you type. **Build** beside the filename rebuilds the world on demand.
+The button shows **Building…** until the compiler starts the game. A check mark confirms success.
+If the build fails, see **Problems** or **Console** for details.
 Select **Compiler** or **Standard library** and open **Changes** to review edits to that source list.
 From either list, or with pending compiler or library edits, **Build** first builds both with
 the bundled compiler. The button becomes **Cancel** while the build runs. See **Console** for output.
@@ -130,15 +140,14 @@ page does not have. So whoever played begins anew when the author puts up anothe
 
 Choose **Export** → **GitHub** → **Publish…** to put this world's source in a repository.
 Once connected, **Sync…** offers **Get changes** and **Publish changes**. The world menu also has
-**Publish or sync with GitHub…**. **Open from GitHub…** makes a world of a folder there. All of it happens between the
-browser and GitHub. This website has no server that sees a world, a name or a key.
+**Publish or sync with GitHub…**. Use **Open from GitHub…** to open a folder as a world.
+Your browser exchanges files and credentials directly with GitHub.
 
-1. **The repository.** The visitor makes one on GitHub, or names any that they may write to. An empty one gets a README.
-2. **The key.** GitHub lets nobody write without one, and its page for new keys opens with all that is needed filled in: a
-   fine-grained personal access token with **Contents: Read and write** for the repositories that the visitor chooses. To
-   open a world from a public repository takes none.
-3. **The place.** The world goes right into the first branch, into a new branch that the owner can look at first, or into
-   another one that is there. In a repository of somebody else the new branch is what the dialog offers.
+1. Create a repository or choose one you can write to. The Workshop adds a README to an empty repository.
+2. To publish, create a fine-grained personal access token with **Contents: Read and write** for that repository.
+   You can open a public repository without a token.
+3. Publish directly to the default branch, create a branch for review or choose another existing branch.
+   For someone else's repository, the Workshop suggests a new branch.
 
 [Git](../git/README.md) runs in the page: it keeps the history, compares and merges. Only what it has to send or to get goes
 over the [REST API](../github/README.md#without-a-connection-of-git), since GitHub's addresses for Git turn web pages away.
@@ -178,7 +187,8 @@ dialog says so.
 
 The field for the key is empty again once `git_worker.js` has it. From then on it is in a variable of that worker and in the
 memory of a program while it asks GitHub. It is in no file, log, address, link or ZIP, and goes to `api.github.com` alone.
-**Forget it**, a reload and closing the tab take it away. A password manager keeps it only if the visitor has it do so.
+Select **Forget token**, reload the page or close the tab to clear the token from memory.
+Your password manager can save a separate copy if you ask it to.
 
 Worlds and compilers are WebAssembly without `fetch`, in memories of their own, so they do not reach it. What does not
 protect it: a script that somebody gets onto this website, an extension of the browser that may read its pages, and a

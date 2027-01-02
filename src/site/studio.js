@@ -1,10 +1,10 @@
 // What the workshop does beside writing and playing: worlds and files of one's own, pausing, and taking a world out. The
 // decisions are those of `site_workshop.puck`, and what happens to the files is in `site_files.puck`.
 
-import { Files, unpack } from './system.js';
+import { Files, sameSource, unpack } from './system.js';
 import { make, menuKeys, popover, settings } from './desk.js';
 import { layout } from './workshop.js';
-import { sameSource, toolchain } from './toolchain.js';
+import { toolchain } from './toolchain.js';
 import { comparison } from './diff.js';
 import { github } from './github.js';
 import { titleOf } from './names.js';
@@ -97,9 +97,78 @@ function folders(hear) {
   return restore;
 }
 
+// Keep native selection, scrolling and copying when a tap is just for reading.
+// Only the source field is gated. Find, Rename and other inputs keep their keyboards.
+function touchEditing({ editor, editable }) {
+  const root = editor.shadowRoot, mount = document.getElementById('editing');
+  const button = make(mount, 'button', 'Edit');
+  const coarse = matchMedia('(pointer: coarse)');
+  const source = 'textarea.area[name=source]';
+  let touch = coarse.matches, editing = false, path;
+  const syncField = () => {
+    const field = root.querySelector(source);
+    if (!field) return;
+    const reading = touch && !editing;
+    if (field.readOnly !== reading) field.readOnly = reading;
+    if (reading && field.inputMode !== 'none') field.inputMode = 'none';
+    if (!reading && field.inputMode === 'none') field.removeAttribute('inputmode');
+  };
+  // Folding and file navigation can replace the area or its attributes.
+  const observer = new MutationObserver(syncField);
+  // Some phones shrink only the visual viewport when their keyboard opens.
+  // Leave pinch zoom alone, and keep Done and the shortcut row within reach.
+  const viewport = window.visualViewport;
+  const fit = () => {
+    if (touch && viewport?.scale === 1) document.body.style.maxHeight = viewport.height + 'px';
+    else document.body.style.removeProperty('max-height');
+  };
+  const setMode = active => {
+    editing = active;
+    mount.hidden = !touch || !path || !editable(path);
+    button.textContent = editing ? 'Done' : 'Edit';
+    button.title = editing ? 'Hide keyboard and browse code' : 'Edit code at the cursor';
+    button.classList.toggle('editing', editing);
+    editor.toggleAttribute('data-browsing', touch && !editing);
+    observer.disconnect();
+    syncField();
+    if (touch && !editing) observer.observe(root, {
+      subtree: true, childList: true, attributeFilter: ['readonly', 'inputmode'],
+    });
+  };
+  button.onclick = () => {
+    const field = root.querySelector(source);
+    if (!field) return;
+    // A phone may already have focused the read-only area. Refocus during
+    // this tap so it can open the keyboard without losing the selection.
+    field.blur();
+    setMode(!editing);
+    if (editing) field.focus({ preventScroll: true });
+  };
+  coarse.onchange = () => { touch = coarse.matches; setMode(false); fit(); };
+  root.addEventListener('pointerdown', event => {
+    if (!touch && event.pointerType === 'touch') { touch = true; setMode(false); fit(); }
+    else if (touch && !coarse.matches && event.pointerType === 'mouse') { touch = false; setMode(false); fit(); }
+  }, true);
+  root.addEventListener('focus', event => {
+    if (touch && !editing && event.target.matches(source)) syncField();
+  }, true);
+  document.querySelector('.switches').addEventListener('click', event => {
+    if (editing && event.target.closest('button[aria-pressed=false]')) setMode(false);
+  }, true);
+  viewport?.addEventListener('resize', fit);
+  fit();
+  setMode(false);
+  return file => {
+    if (file === path) return;
+    path = file;
+    setMode(false);
+  };
+}
+
 // Autosave is independent of the comparison. A file leaves Changes when it has
 // its original bytes again, even if the browser still has an edit for it.
 function fileViews(at, fileMenu, diff) {
+  const selectSource = touchEditing(at);
   const tree = document.querySelector('.desk .files'), sidebar = tree.parentElement;
   const filter = sidebar.querySelector('.filter'), originals = at.originals;
   const panel = make(sidebar, 'div'), tabs = make(sidebar, 'div');
@@ -220,6 +289,7 @@ function fileViews(at, fileMenu, diff) {
   return {
     changed,
     selected(path) {
+      selectSource(path);
       diff.close();
       current = path;
       if (panel.hidden) return;
@@ -241,6 +311,132 @@ function fileViews(at, fileMenu, diff) {
       for (const [path, bytes] of sources) originals.set(path, bytes);
     },
   };
+}
+
+// The editor ranks the commands and runs the chosen one. Keep keyboard focus in the
+// header while a screen reader follows the active option in the list below it.
+function commandPalette(at, diff) {
+  const { editor, page } = at;
+  const host = document.getElementById('commands');
+  const field = make(host, 'input');
+  field.name = 'command';
+  field.placeholder = 'Commands';
+  field.autocomplete = 'off';
+  field.spellcheck = false;
+  field.setAttribute('role', 'combobox');
+  field.setAttribute('aria-label', 'Command palette');
+  field.setAttribute('aria-autocomplete', 'list');
+  field.setAttribute('aria-expanded', 'false');
+  field.title = 'Command palette (F1 or Ctrl+Shift+P)';
+  const key = make(host, 'kbd', 'F1');
+  const list = make(document.body, 'div');
+  list.id = 'command-results';
+  list.popover = 'manual';
+  list.setAttribute('role', 'listbox');
+  list.setAttribute('aria-label', 'Commands');
+  field.setAttribute('aria-controls', list.id);
+  let selected, waiting = false;
+  const opened = () => list.matches(':popover-open');
+  const place = () => {
+    if (!opened()) return;
+    const box = host.getBoundingClientRect();
+    list.style.setProperty('--width', Math.max(box.width, 360) + 'px');
+    list.style.left = Math.max(8, Math.min(box.left + (box.width - list.offsetWidth) / 2,
+      innerWidth - list.offsetWidth - 8)) + 'px';
+    list.style.top = box.bottom + 5 + 'px';
+  };
+  const open = () => {
+    if (opened()) return;
+    diff.close();
+    page.tell('code');
+    key.textContent = 'Esc';
+    field.placeholder = 'Search commands…';
+    field.setAttribute('aria-expanded', 'true');
+    list.showPopover({ source: field });
+    place();
+  };
+  const close = () => {
+    if (!opened()) return;
+    list.hidePopover();
+    list.replaceChildren();
+    selected = undefined;
+    field.removeAttribute('aria-activedescendant');
+    field.setAttribute('aria-expanded', 'false');
+    field.placeholder = 'Commands';
+    field.value = '';
+    key.textContent = 'F1';
+  };
+  const select = row => {
+    selected?.setAttribute('aria-selected', 'false');
+    selected = row;
+    if (!row) { field.removeAttribute('aria-activedescendant'); return; }
+    row.setAttribute('aria-selected', 'true');
+    field.setAttribute('aria-activedescendant', row.id);
+    row.scrollIntoView({ block: 'nearest' });
+  };
+  const take = row => {
+    if (waiting || !row) return;
+    close();
+    field.blur();
+    editor.tell('command', 'take', row.dataset.index);
+  };
+  editor.addEventListener('commands', event => {
+    event.stopPropagation();
+    open();
+    field.focus({ preventScroll: true });
+    waiting = false;
+    list.replaceChildren();
+    const text = event.detail.text;
+    if (!text.includes('\t')) {
+      make(list, 'div', text || 'No matching commands').setAttribute('role', 'status');
+    } else {
+      for (const line of text.trimEnd().split('\n')) {
+        const [title, shortcut] = line.split('\t');
+        const index = list.childElementCount;
+        const row = make(list, 'div', title);
+        row.id = 'command-' + index;
+        row.dataset.index = index;
+        row.setAttribute('role', 'option');
+        if (shortcut) make(row, 'kbd', shortcut);
+        row.onclick = () => take(row);
+      }
+    }
+    list.scrollTop = 0;
+    select(list.querySelector('[role=option]'));
+  });
+  editor.tell('picker', 'header');
+  field.onfocus = () => {
+    if (opened()) return;
+    open();
+    waiting = true;
+    editor.tell('picker', 'commands');
+  };
+  field.oninput = () => {
+    waiting = true;
+    editor.tell('command', 'filter', field.value);
+  };
+  field.onblur = () => {
+    if (!opened()) return;
+    close();
+    editor.tell('picker', 'dismiss');
+  };
+  list.onmousedown = event => event.preventDefault();
+  field.onkeydown = event => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape') {
+      field.blur();
+      editor.tell('focus');
+    } else if (event.key === 'Enter') take(selected);
+    else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      if (!waiting && selected) select(event.key === 'ArrowUp'
+        ? selected.previousElementSibling ?? list.lastElementChild
+        : selected.nextElementSibling ?? list.firstElementChild);
+    } else return;
+    event.preventDefault();
+  };
+  window.addEventListener('resize', place);
+  new ResizeObserver(place).observe(host);
+  return () => field.focus({ preventScroll: true });
 }
 
 // One transient menu for the two switchers and the file tree. A context click never
@@ -265,21 +461,12 @@ function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
       }).catch(at.say_error);
     });
   }
-  const command = make(document.getElementById('commands'), 'button');
-  make(command, 'span', 'Commands');
-  make(command, 'kbd', 'F1');
-  command.setAttribute('aria-label', 'Command palette');
-  command.title = 'Command palette (F1 or Ctrl+Shift+P)';
-  command.onclick = () => {
-    diff.close();
-    page.tell('code');
-    editor.tell('picker', 'commands');
-  };
+  const commands = commandPalette(at, diff);
   document.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.target === editor || at.is_played() || document.querySelector('dialog[open]')) return;
     if (event.key === 'F1' || ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'p')) {
       event.preventDefault();
-      command.click();
+      commands();
     }
   });
 
@@ -382,11 +569,13 @@ function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
     item('Import…', () => manage('import'));
     item('Open from GitHub…', hub.open);
     item('Publish or sync with GitHub…', hub.publish);
-    item('Duplicate world…', () => manage('copy'));
+    item('Copy world…', () => manage('copy'));
     item('Manage worlds…', manageWorlds);
+    const alphabet = new Intl.Collator('en', { numeric: true });
     for (const own of [true, false]) {
       const names = [...worlds.keys()].filter(name => !!worlds.get(name).own === own);
       if (!names.length) continue;
+      names.sort((a, b) => alphabet.compare(titleOf(a), titleOf(b)));
       section(own ? 'Your worlds' : 'Built-in worlds');
       for (const name of names) item(titleOf(name), () => {
         if (name !== current) at.go(name);
@@ -410,7 +599,7 @@ function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
   const worldMenu = (source, point) => {
     if (!open(source, 'World actions for ' + titleOf(at.picked()), 'actions', point)) return;
     item('Rename…', () => manage('rename-world'));
-    item('Duplicate world…', () => manage('copy'));
+    item('Copy world…', () => manage('copy'));
     make(menu, 'hr');
     item('Manage worlds…', manageWorlds);
     show(point);
@@ -465,8 +654,6 @@ function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
         remove.title = 'A world needs at least one file.';
         remove.setAttribute('aria-description', remove.title);
       }
-    } else if (here) {
-      item('Duplicate world…', () => manage('copy'));
     }
     show(point);
   };
@@ -514,7 +701,7 @@ function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
     make(menu, 'hr');
     action('Rename symbol…', 'F2', 'rename');
     make(menu, 'hr');
-    make(item('Command palette…', () => command.click()), 'kbd', 'F1');
+    make(item('Command palette…', commands), 'kbd', 'F1');
     show(point);
   });
   return { fileMenu, exportButton: document.querySelector('#export > button') };
@@ -533,7 +720,7 @@ export async function studio(at) {
     const worker = at.run_command(module, ['site_files', ...words], given,
       all => written.push(...all), (kind, text) => (kind === 1 ? said : wrong).push(text));
     const ended = await (task ? task.run(worker) : worker.done);
-    if (ended !== 0) throw new Failed(wrong.join('').trim() || 'That did not work.');
+    if (ended !== 0) throw new Failed(wrong.join('').trim() || 'The file operation failed.');
     return { written, said: said.join('') };
   };
   const sources_of = name => at.list().filter(([path]) => path.startsWith(`/worlds/${worlds.get(name).folder}/`) && path.endsWith('.puck'));
@@ -554,7 +741,7 @@ export async function studio(at) {
       await act(detail);
       if (name === 'links' || name === 'packs') document.querySelector('.export-sheet:popover-open')?.hidePopover();
     }).catch(error => {
-      page.tell('failed', error instanceof Failed ? error.message : 'That did not work. The console says more.');
+      page.tell('failed', error instanceof Failed ? error.message : 'The Workshop couldn’t finish this action. See Console for details.');
       if (!(error instanceof Failed)) at.say_error(error);
     }).finally(() => page.tell('done', name));
   });
@@ -584,7 +771,7 @@ export async function studio(at) {
   // The editor shows files of other worlds and of the library too, and those are not for renaming or deleting.
   const only_own = path => {
     const { folder, own } = worlds.get(at.picked());
-    if (!own || !path.startsWith(`/worlds/${folder}/`)) throw new Failed('This file is not one of this world.');
+    if (!own || !path.startsWith(`/worlds/${folder}/`)) throw new Failed('Choose a file in a world you own.');
   };
   hear('undoes', () => {
     const undo = back;
@@ -635,7 +822,7 @@ export async function studio(at) {
     at.restore([...gone, ...first]);
     // What was built of the edits is in the browser still.
     at.go(at.picked(), true);
-    tells(`${titleOf(at.picked())} is the sample again.`, () => at.go(undo()));
+    tells(`Restored the built-in version of ${titleOf(at.picked())}.`, () => at.go(undo()));
   });
 
   // ---- Files
@@ -658,7 +845,7 @@ export async function studio(at) {
     at.change([...(moved ? [[moved[0], null]] : []), [file, null], [text, bytes]]);
     at.removed(file, text);
     const others = all().filter(([path, bytes]) => path !== text && before.some(([other, were]) => other === path && decode(were) !== decode(bytes)));
-    const too = others.length ? `, and the module in ${others.length} other file${others.length > 1 ? 's' : ''}` : '';
+    const too = others.length ? `. Updated references in ${others.length} other file${others.length > 1 ? 's' : ''}` : '';
     tells(`Renamed ${last(file)} to ${last(text)}${too}.`, () => { undo(); at.show(file); });
   });
   does('drops', async ({ file }) => {
@@ -691,9 +878,9 @@ export async function studio(at) {
     const name = at.picked(), front = location.origin + location.pathname, is_edited = sources_of(name).some(([path]) => at.is_edited(path));
     // A sample as the page has it needs no more than its name.
     const link = is_edited ? `${front}#world=${name}.${to_text(await packed_sources(name))}` : `${front}?world=${name}`;
-    try { await navigator.clipboard.writeText(link); } catch { throw new Failed('The browser did not let me copy the link.'); }
-    const many = link.length > long_link ? ` It has ${link.length.toLocaleString('en')} characters, which some messengers cut. A ZIP file always arrives whole.` : '';
-    tells(`Copied a link to ${name} as it is now.${many}`);
+    try { await navigator.clipboard.writeText(link); } catch { throw new Failed('The browser blocked clipboard access.'); }
+    const many = link.length > long_link ? ` Some messaging apps cut off links this long (${link.length.toLocaleString('en')} characters). Send the source ZIP instead.` : '';
+    tells(`Copied a link to this version of ${titleOf(name)}.${many}`);
   });
   let cancel_export, download;
   const mark = (state, title) => {
@@ -804,7 +991,7 @@ export async function studio(at) {
 
   does('brings', async ({ file }) => {
     let bytes;
-    try { bytes = from_text(brought[2]); } catch { throw new Failed('The link is not whole.'); }
+    try { bytes = from_text(brought[2]); } catch { throw new Failed('The world link is invalid or incomplete.'); }
     take(file, await work(['unpack', file], [['/given.zip', bytes]]));
   });
   // What each world is, in the first sentence of its source.
@@ -843,9 +1030,9 @@ export async function studio(at) {
   const views = fileViews(at, fileMenu, diff);
   hear('forgets', () => page.files.clear());
   at.picture_fault.then(fault => {
-    if (fault) tells(`${fault}. The game runs, and nobody sees it.`);
+    if (fault) tells(`${fault}. The game is running without graphics.`);
   });
-  // The first page leads here to begin a world, and a link brings one.
+  // A link can start a new world or bring its sources.
   if (brought) page.tell('brought', brought[1]);
   else if (is_new) page.tell('new');
   else if (shows_all) manageWorlds();
