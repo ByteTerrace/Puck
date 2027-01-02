@@ -250,14 +250,24 @@ positional fn later(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], id: [u
   if method == "puck/try" {
     let at = document_of(&d, &j, given)
     let line: u32? = j.member(given, "line")
-    return Errands.send(&office, &d, at, .tries, id, blocks_at(&d, at, line, &j), "", "", false)
+    return Errands.send(&office, &d, at, .tries, id, blocks_at(&d, at, line, &j), Errands.Place(), "", false)
   }
   if method == "workspace/executeCommand" and j.text(j.member(given, "command")) == "puck.try" {
     let all: u32? = j.member(given, "arguments")
     let first: u32? = j.first_of(all)
     if first == none { return false }
     let at = d.find(j.text(first) else "")
-    return Errands.send(&office, &d, at, .tries, id, blocks_at(&d, at, j.next(all, first), &j), "", "", false)
+    return Errands.send(
+      &office,
+      &d,
+      at,
+      .tries,
+      id,
+      blocks_at(&d, at, j.next(all, first), &j),
+      Errands.Place(),
+      "",
+      false,
+    )
   }
   if method != "textDocument/rename" { return false }
   let at = document_of(&d, &j, given)
@@ -268,13 +278,28 @@ positional fn later(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], id: [u
   let goal = stack(Goals.Goal)
   Goals.find(&d, at, byte, &goal)
   if not goal.is_there or Hovers.is_part(&goal) or Hovers.is_quick(&d, &goal, name) { return false }
-  let place = Texts.position(unsafe { OpenTexts.text_at(own.file) }, Goals.name_start(&d, at, byte))
+  // A link in a comment has no token. Ask the refactoring tool at the declaration it names.
+  let linked = goal.link != none
+  let path = if linked then goal.path else own.path
+  let file = if linked then goal.file else own.file
+  let start = if linked then goal.start else Goals.name_start(&d, at, byte)
+  let place = Texts.position(unsafe { OpenTexts.text_at(file) }, start)
   let asked = r.joined([":", r.decimal(place.line), ":", r.decimal(place.column)])
   let is_seen = not goal.is_local and unsafe { OpenTexts.file_at(goal.file)[0].tree.is_exported(goal.node) }
   let is_wide = d.home != ""
       and (is_seen or goal.member != "" or goal.name == "")
-      and Texts.starts_with(text = own.path, front = r.joined([d.home, "/src/"]))
-  return Errands.send(&office, &d, at, .rename, id, Grammar.Span(0, 0), asked, name, is_wide)
+      and Texts.starts_with(text = path, front = r.joined([d.home, "/src/"]))
+  return Errands.send(
+    &office,
+    &d,
+    at,
+    .rename,
+    id,
+    Grammar.Span(0, 0),
+    Errands.Place(path = path, suffix = asked),
+    name,
+    is_wide,
+  )
 }
 
 // Where the block stands that begins at the line that [line] says, or an empty place if it says none.
@@ -455,7 +480,7 @@ positional fn notice(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], given
   } else if method == "textDocument/didSave" {
     if d.tries_saved {
       let office = unsafe { &view_from_pointer(&[Errands.Office], ptr(d.office), 1)[0] }
-      let _ = Errands.send(&office, &d, d.find(uri), .tries, "", Grammar.Span(0, 0), "", "", false)
+      let _ = Errands.send(&office, &d, d.find(uri), .tries, "", Grammar.Span(0, 0), Errands.Place(), "", false)
     }
   } else if method == "$/setTrace" {
     d.traces = traces(value = j.text(j.member(given, "value")) else "")

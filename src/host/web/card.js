@@ -156,9 +156,10 @@ export class Card {
     return 1;
   }
 
-  // What the program that [of] gives calls. [ready] runs once, when its first pipelines are made.
-  calls(of, ready, painted) {
+  // A paused preview needs its first step after the pipelines are ready.
+  calls(of, preview, painted) {
     const waits = work => new WebAssembly.Suspending(work);
+    let ready = preview;
     return {
       begin: () => 1,
       program: (which, shown, work) => this.begin_program(which, shown, work),
@@ -182,8 +183,13 @@ export class Card {
       next: waits(to => this.next(of(), to)),
       draw: frame => {
         const program = of();
-        this.draw(program, Number(frame));
+        const complete = this.draw(program, Number(frame));
         program.drawnAt = program.held === undefined ? undefined : program.clock();
+        if (!complete) {
+          preview?.();
+          return;
+        }
+        preview = undefined;
         painted?.();
         painted = undefined;
       },
@@ -224,6 +230,9 @@ export class Card {
     if (!this.immediate) device.queue.writeBuffer(this.pushed, 0, this.pushes, 0, stride * Math.max(count, 1));
     device.queue.submit([encoder.finish()]);
     this.frames++;
+    // WebCard.draw omits passes that need a slot the world hasn't published yet.
+    // Even a clear-only frame submits work to the GPU.
+    return count === own.pipelines.length;
   }
 
   // The canvas as what a pass draws to, with a depth of its size if the program is [deep].

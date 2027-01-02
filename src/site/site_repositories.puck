@@ -258,7 +258,7 @@ export positional fn connect(
   without: [GitHubRepositories.File],
   from: &Memory.Source,
 ) -> bool {
-  if not is_folder(folder) { return refuse(&d, .refused, "this folder has a name that does not do here", folder) }
+  if not is_folder(folder) { return refuse(&d, .refused, "unsupported folder name", folder) }
   d.repository = repository
   d.branch = if own_branch != "" then own_branch else branch
   d.folder = folder
@@ -294,7 +294,7 @@ export positional fn opens(d: &Desk, from: &Memory.Source) -> bool {
   let is_known = first.consume_prefix("/")
   d.folder = folder_of(first.rest)
   return (is_there and is_known and d.branch != "")
-      or refuse(&d, .damaged, "the repository of this world in the browser is not one of the workshop", d.top)
+      or refuse(&d, .damaged, "the Workshop cannot read this world’s local repository", d.top)
 }
 
 /// Returns whether there is no branch of this name on GitHub yet, as far as the last look says.
@@ -438,7 +438,7 @@ export positional fn joins(d: &Desk, from: &Memory.Source) -> Joined? {
     // Something that the workshop cannot show is for Git.
     if open.count != m.conflicts.count {
       if gives_up(&d, &from) {
-        let _ = refuse(&d, .not_supported, "both sides changed something that only Git can join", "")
+        let _ = refuse(&d, .not_supported, "use Git to resolve conflicts outside this world’s source files", "")
       }
       return none
     }
@@ -498,7 +498,7 @@ export positional fn settles(d: &Desk, name: [u8], side: Side, from: &Memory.Sou
   let all = stack(Lists.List(Clash))
   if not clashes(&d, &all, &from) { return false }
   let own = first(for it in all.used() where it.name == name) else {
-    return refuse(&d, .absent, "nothing of this source is to be settled", name)
+    return refuse(&d, .absent, "no merge conflict in", name)
   }
   let here = d.room.joined([d.here, "/", name])
   if side == .both {
@@ -552,12 +552,12 @@ export positional fn ends_joining(d: &Desk, from: &Memory.Source) -> bool {
   for one in all.used() {
     let text = FileSystem.read(d.room.joined([d.here, "/", one.name]), most_all, &d.room, &d.disk) else ""
     if is_marked(text) {
-      return refuse(&d, .refused, "there is still a place between <<<<<<< and >>>>>>> in", one.name)
+      return refuse(&d, .refused, "remove the remaining conflict markers in", one.name)
     }
     // Until somebody has chosen, the world has the one that was here.
     let mine = stack(Lists.List(u8))
     let has_mine = d.r.store.read_as(one.ours, .blob, &mine, &d.room, stack(GitTroubles.Trouble))
-    if has_mine and mine.used() == text { return refuse(&d, .refused, "choose first what becomes of", one.name) }
+    if has_mine and mine.used() == text { return refuse(&d, .refused, "choose which version to keep for", one.name) }
   }
   let w = stack(GitWorktrees.Worktree)
   let by = who(&d)

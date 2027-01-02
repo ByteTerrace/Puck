@@ -17,8 +17,10 @@ const named = async () => {
 try {
   await connect();
   await command('Emulation.setDeviceMetricsOverride', { width: 1641, height: 900, deviceScaleFactor: 1, mobile: false });
-  await visit('index.html');
-  assert.equal(await look("document.querySelector('header').getBoundingClientRect().left === document.querySelector('main').getBoundingClientRect().left && document.body.innerText.includes('UEFI')"), true);
+  await command('Page.navigate', { url: new URL('/', home).href });
+  await until('Workshop at the site root', () => look(`location.pathname === '/' && ${source}?.value &&
+    !!document.querySelector('#world canvas')`));
+  assert.equal(await look(`${source}.readOnly || !!document.querySelector('#editing button')?.offsetWidth`), false);
   await visit('reference.html');
   await named();
   for (const word of ['unsafe', 'tick', 'pass', 'world', 'state']) {
@@ -71,6 +73,9 @@ try {
 
   await look(`document.querySelector('button.source[title$="/field.puck"]').dispatchEvent(
     new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+  const fileActions = await look(`[...document.querySelectorAll('#workshop-menu button')].map(b => b.textContent)`);
+  assert.ok(fileActions.includes('Copy path') && fileActions.includes('Rename…'));
+  assert.ok(!fileActions.some(action => /world/i.test(action)), 'file actions only affect files');
   await look(`[...document.querySelectorAll('#workshop-menu button')].find(b => b.textContent.startsWith('Rename')).click()`);
   const field = "document.querySelector('dialog[open] input[name=name]')";
   await until('copy', () => look(`Boolean(${field})`));
@@ -118,6 +123,18 @@ try {
   await until('clean copy', () => look(`!document.body.innerText.includes('Apply ') && !${foot}.includes('note') && document.body.innerText.includes('No problems.')`));
   console.log('Switching to a clean world clears editor notes and fixes');
 
+  // A worker can finish reading the files without producing a game.
+  await until('copy source', () => look(`${source}.value.includes('module ')`));
+  await look(`${source}.focus(); ${source}.setSelectionRange(0, 0)`);
+  await command('Input.insertText', { text: 'module {\n' });
+  await until('syntax error', () => look(`!!document.querySelector('.problem-row')`));
+  const build = "document.querySelector('#build > button')";
+  await look(`${build}.click()`);
+  await until('failed world build', () => look(`${build}.dataset.state === 'failed' && !${build}.disabled &&
+    document.querySelector('#build [role=status]').innerText === 'Build failed' &&
+    getComputedStyle(document.querySelector('#build [role=status]'), '::before').content.includes('!')`));
+  console.log('Build reports a failed world and allows retry');
+
   await visit('play.html?play=unknown_world');
   await until('unknown world', () => look("document.querySelector('[role=log]')?.innerText.includes('no world')"));
   assert.equal(await look("document.querySelector('.loading') === null"), true);
@@ -131,7 +148,7 @@ try {
   await visit('play.html?play=pinball');
   await until('player with save warning', () => look("draws > 0 && !!document.querySelector('[role=log]')"));
   const message = await look("document.querySelector('[role=log]').innerText");
-  assert.match(message, /keeps nothing/);
+  assert.match(message, /This tab can’t save changes/);
   assert.doesNotMatch(message, /T019|fix:|frames:/);
   await named();
   assert.equal(await look("!!window.sawLoading && !document.querySelector('.loading')"), true);

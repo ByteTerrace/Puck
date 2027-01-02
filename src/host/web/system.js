@@ -13,6 +13,9 @@ const batch_bytes = 2056;
 
 // ---- Files
 
+export const sameSource = (bytes, original) => bytes === original ||
+  (bytes.length === original.length && bytes.every((b, i) => b === original[i]));
+
 // The files of a program, by their paths. Whoever listens hears once in a turn which ones have changed.
 export class Files {
   constructor() {

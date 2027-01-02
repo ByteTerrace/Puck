@@ -95,6 +95,7 @@ export struct Aids {
 
   question: Question = .none
   answer: Parts.Written(256)
+  original_name: Parts.Written(256)
   question_at: u32 = 0
 
   jump: Jump
@@ -402,7 +403,9 @@ export positional fn take(desk: &EditorDesks.Desk, aids: &Aids, body: [u8]) {
     }
     prepare {
       let words = result.member("placeholder").text_of(&aids.room) else ""
-      if words == "" { say(&aids, "There is no name to change here") return }
+      if words == "" { say(&aids, "Choose a symbol to rename.") return }
+      aids.note.set("")
+      aids.original_name.set(words)
       aids.question = .rename
       aids.question_at = asked.at
       aids.answer.set(words)

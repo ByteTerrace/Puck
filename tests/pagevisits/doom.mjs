@@ -200,7 +200,7 @@ const went_wrong = /\berror [A-Z]|\w*Error: |\bfault|stopped after tick|ended wi
 // Has the world save until [look] says that enough is there, or nothing grew for half a minute.
 const saved_until = async look_again => {
   for (let grown = performance.now(), had = 0; performance.now() - grown < 30000;) {
-    await look(`dispatchEvent(new Event('pagehide'))`);
+    await look(`dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))`);
     await sleep(1000);
     const [has, enough] = await look_again();
     if (enough) return true;
@@ -279,7 +279,7 @@ const draws = async ({ needs }) => {
     before = now;
     return stands;
   });
-  await look(`dispatchEvent(new Event('pagehide'))`);
+  await look(`dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))`);
   await sleep(2000);
   await picture('report');
   holds(`the report of the demo in the page is that of puckc run, point for point: state ${hex('state')}, pictures ${hex('pictures')}, see report.png`,

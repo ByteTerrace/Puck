@@ -1,20 +1,38 @@
 // Only an explicit build activates compiler edits, and only in this tab.
 // The worker that builds the compiler always runs the bundled compiler.
 import { make } from './desk.js';
-
-export const sameSource = (bytes, original) => bytes === original ||
-  (bytes.length === original.length && bytes.every((b, i) => b === original[i]));
+import { sameSource } from './system.js';
 
 export function toolchain(at, desk) {
   const { page } = at, status = document.getElementById('source-status');
   status.setAttribute('role', 'status');
-  const trigger = make(document.getElementById('build'), 'button', 'Build');
+  const mount = document.getElementById('build');
+  const feedback = make(mount, 'span');
+  feedback.setAttribute('role', 'status');
+  const trigger = make(mount, 'button', 'Build');
   const prefix = '/draft/' + at.version, sources = new Map(), drafts = new Map();
   const decode = bytes => new TextDecoder().decode(bytes);
   const library = path => path.startsWith('/src/std/');
   const log = (kind, text) => page.tell('tool_log', kind, text);
   let scope = '', loading, ready, tree, base, inputs, current, active, built, cancel, message = '', transcript = '';
-  let revision = 0, failed = false;
+  let revision = 0, failed = false, pending, dismiss, checking = false;
+  const buildLimit = 10 * 60 * 1000;
+  const resultDuration = 4000;
+  const clearBuild = () => {
+    if (cancel && !pending) return;
+    clearTimeout(dismiss);
+    pending = undefined;
+    feedback.textContent = '';
+    feedback.dataset.state = '';
+    draw();
+  };
+  const report = (state, text) => {
+    clearTimeout(dismiss);
+    feedback.dataset.state = state;
+    feedback.textContent = text;
+    if (state !== 'building') dismiss = setTimeout(clearBuild, resultDuration);
+    draw();
+  };
   const load = async () => {
     const [parts, extra, saved] = await Promise.all([at.author_parts(), at.tree_parts(), at.kept.read(prefix + '/')]);
     if (!extra) throw new Error('This site has no compiler sources.');
@@ -79,15 +97,19 @@ export function toolchain(at, desk) {
     let bytes, job, timer;
     const cancelled = new Promise((_, reject) => {
       cancel = () => reject(new Error('Build cancelled.'));
-      timer = setTimeout(() => reject(new Error('Build timed out.')), 10 * 60 * 1000);
+      timer = setTimeout(() => reject(new Error('Build timed out.')), buildLimit);
     });
     failed = false;
+    // Keep Build in place while checking for drafts. Offer Cancel only for a compiler build.
+    checking = !ready && !scope;
+    report('building', 'Building…');
     try {
       // World authors do not need to download the source tree. Check for edits saved
       // in a previous session before taking that shortcut.
       const fromSource = !!scope;
-      if (!ready && !fromSource) {
+      if (checking) {
         const saved = await Promise.race([at.kept.read(prefix + '/'), cancelled]);
+        checking = false;
         if (!ready && !saved.length) return rebuild();
       }
       if (!ready) {
@@ -126,6 +148,7 @@ export function toolchain(at, desk) {
       if (version !== revision) {
         message = 'Sources changed while building. Build again to use the latest edits.';
         log(at.own_word, message + '\n');
+        report('draft', 'Edits pending');
         return;
       }
       active = built;
@@ -135,16 +158,41 @@ export function toolchain(at, desk) {
     } catch (error) {
       message = error.message;
       failed = message !== 'Build cancelled.';
+      report(failed ? 'failed' : '', failed ? 'Build failed' : 'Cancelled');
       log(2, message + '\n');
       if (failed) { desk.showOutput(); page.tell('console'); }
     } finally {
       clearTimeout(timer);
       job?.worker.terminate();
+      checking = false;
       cancel = null;
       draw();
     }
   };
-  const rebuild = () => at.rebuild().catch(at.say_error);
+  const rebuild = async () => {
+    // A later play or rebuild can supersede this one while its files are loading.
+    const finish = success => {
+      if (pending !== finish) return;
+      pending = undefined;
+      const text = success ? 'Build succeeded' : 'Build failed. See Problems or Console.';
+      log(success ? at.own_word : 2, text + '\n');
+      report(success ? 'ready' : 'failed', success ? 'Succeeded' : 'Build failed');
+    };
+    pending = finish;
+    report('building', 'Building…');
+    dismiss = setTimeout(() => {
+      if (pending !== finish) return;
+      pending = undefined;
+      log(2, 'Timed out waiting for the world build.\n');
+      report('failed', 'Build timed out');
+    }, buildLimit);
+    try { await at.rebuild(finish); }
+    catch (error) {
+      if (pending !== finish) return;
+      at.say_error(error);
+      finish(false);
+    }
+  };
   const edit = (path, bytes) => {
     const original = at.originals.get(path);
     const same = sameSource(bytes, original);
@@ -156,7 +204,7 @@ export function toolchain(at, desk) {
     revision++;
     if (scope && was !== drafts.size && inScope(path)) showDrafts();
     at.diff.updated(path);
-    draw();
+    if (!pending && !cancel) clearBuild(); else draw();
   };
   trigger.onclick = () => cancel ? cancel() : build();
   const files = make(document.querySelector('#settings [popover]'), 'section');
@@ -179,14 +227,23 @@ export function toolchain(at, desk) {
     saveLog.hidden = !!cancel || !transcript;
     reset.hidden = !active || !!cancel;
     files.hidden = !hint && save.hidden && saveLog.hidden && reset.hidden;
-    trigger.dataset.state = cancel ? 'building' : failed ? 'failed' : changed ? 'draft' : active ? 'custom' : '';
-    trigger.textContent = cancel ? 'Cancel' : 'Build';
-    trigger.title = cancel ? 'Cancel compiler build' : 'Build world and include compiler and library edits' +
+    const building = feedback.dataset.state === 'building';
+    const cancellable = building && cancel && !checking && !pending;
+    trigger.disabled = building && !cancellable;
+    reset.disabled = building;
+    trigger.dataset.state = feedback.dataset.state || (failed ? 'failed' : changed ? 'draft' : active ? 'custom' : '');
+    trigger.textContent = cancellable ? 'Cancel' : 'Build';
+    trigger.setAttribute('aria-label', trigger.textContent);
+    trigger.title = cancellable ? 'Cancel compiler build' : building ? 'Building the current world' : 'Rebuild the current world with your compiler and standard library edits' +
       (hint ? '\n' + hint : '');
   }
   draw();
   return {
-    sources, edit, changed: at.views.changed, world: () => browse(''), get active() { return active; },
+    sources, edit, clearBuild, world: () => browse(''), get active() { return active; },
+    changed(files) {
+      if (!pending && !cancel && feedback.textContent) clearBuild();
+      at.views.changed(files);
+    },
     selected(path) {
       at.views.selected(path);
       current = path;

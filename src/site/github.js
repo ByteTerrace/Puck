@@ -4,9 +4,9 @@
 import './site_hub.js';
 
 const repos = folder => `/repos/${folder}/`, sources = folder => `/worlds/${folder}/`;
-const lost = 'GitHub needs the browser to keep something. Close other tabs with the workshop, and reload this one.';
-const no_key = 'Paste your key first. Without one GitHub lets nobody write.';
-const broken = 'That did not work, and nothing was lost. Try again, or reload the page.';
+const lost = 'The Workshop needs local storage to sync with GitHub. Check your browser’s storage settings, close other Puck tabs and reload this one.';
+const no_key = 'Paste your GitHub personal access token to continue.';
+const broken = 'The GitHub operation failed. Try again or reload the page.';
 
 // [take] makes a world of sources that came. Returns what the menus and the steps with worlds use.
 export function github(at, take) {
@@ -20,7 +20,7 @@ export function github(at, take) {
   // empty again as soon as the worker has it. A password manager can keep the key, if the user has it do that.
   const field = document.createElement('input');
   Object.assign(field, { type: 'password', name: 'github-key', className: 'field', autocomplete: 'current-password', placeholder: 'github_pat_…' });
-  field.setAttribute('aria-label', 'Key');
+  field.setAttribute('aria-label', 'Personal access token');
   const places = new MutationObserver(() => {
     const place = element.shadowRoot.getElementById('key');
     if (place && !place.contains(field)) place.append(field);
@@ -38,7 +38,7 @@ export function github(at, take) {
   let worker, last = 0, folder = '', is_opening = false, is_at_work = false;
   const asked = new Map();
   const fails = () => {
-    for (const { done } of asked.values()) done({ ended: null, why: 'The browser did not start the client of Git.', changed: [] });
+    for (const { done } of asked.values()) done({ ended: null, why: 'The Git client failed to start in this browser.', changed: [] });
     asked.clear();
     // It had the key, and the next one has none.
     worker?.terminate();

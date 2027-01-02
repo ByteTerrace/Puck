@@ -41,18 +41,21 @@ try {
   await window_of(1280, 900);
   for (const one of await among('return await writes(editor)')) holds(one.what, one.is_so, one.got);
 
-  // Only a real pointer press and release exercise the browser's backdrop handling.
+  // The palette floats over the code and leaves the rest of the editor interactive.
   await begin();
   await among(`editor.shadowRoot.querySelector('textarea').focus(); editor.tell('picker', 'commands');`);
-  const palette = inside('dialog.palette[open]');
+  const palette = inside('.workspace > .palette');
   await until('the command palette opens', () => look(`Boolean(${palette})`));
   const box = await look(`${palette}.getBoundingClientRect().toJSON()`);
+  const workspace = await look(`${inside('.workspace')}.getBoundingClientRect().toJSON()`);
+  holds('commands are centered over the code', Math.abs(box.top + box.bottom - workspace.top - workspace.bottom) < 2);
+  holds('commands do not block the editor', await look(`!${inside('dialog[open]')} && ${palette}.querySelector('input').matches(':focus')`));
   const inset = 4; // Inside the padding, clear of the command rows.
   for (const [x, stays] of [[box.left + inset, true], [box.left - inset, false]]) {
     for (const type of ['mousePressed', 'mouseReleased']) {
       await command('Input.dispatchMouseEvent', { type, x, y: box.top + box.height / 2, button: 'left', clickCount: 1 });
     }
-    holds(stays ? 'inside padding keeps the palette open' : 'a backdrop click closes the palette',
+    holds(stays ? 'inside padding keeps the palette open' : 'a click outside closes the palette',
       await look(`Boolean(${palette})`) === stays);
   }
   holds('dismissing the palette returns focus to the text', await look(`${field}.matches(':focus')`));
