@@ -76,5 +76,4 @@ that the tests use, from a number and nothing of the real game. `scripts` holds 
 expect the folders of the computer that it was done on, `fake` for `made-up` and `sh` for `scripts`. `GUIDE.md` explains them.
 
 `original.txt` and pictures of the floor come from the game, so they stay beside the copy and go into no repository.
-`floors.txt`, `report.txt` and the summary hold counts, names of cave files and kinds of things only. The license of the
-decompilation doesn't cover the game's own code, so neither `original` nor the port belongs in a public repository.
+`floors.txt`, `report.txt` and the summary hold counts, names of cave files and kinds of things only.
