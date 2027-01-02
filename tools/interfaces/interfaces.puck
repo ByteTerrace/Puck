@@ -29,6 +29,8 @@ import SystemErrors
 import Texts
 import Views
 
+// What `"""` begins and ends.
+const fence: [u8] = "\"\"\""
 const page_text: [u8] = file("page.txt")
 const live_text: [u8] = file("live.txt")
 const steps_text: [u8] = file("steps.txt")
@@ -381,26 +383,59 @@ positional fn bake_pictures(w: &Work) -> bool {
 
 // ---- Reading the module
 
-// Returns the text without comments, so that nothing in them is mistaken for a declaration.
+// Returns the text without comments, so that nothing in them is mistaken for a declaration. A `//` in a text, a text
+// block or behind a letter such as `'"'` is told from one that begins a comment.
 positional fn without_comments(room: &Supplies.Supply, text: [u8]) -> [u8] {
   let to = stack(Lists.List(u8))
   room.push(&to, '\n')
   let lines = stack(Texts.Cursor(rest = text))
+  var is_in_block = false
   while lines.rest != "" bound 1 << 24 {
     let line = lines.read_part('\n')
     var end: u64 = 0
-    var is_in_text = false
-    while end < length(line) bound 1 << 24 {
-      if line[end] == '\\' and is_in_text { end += 2 continue }
-      if line[end] == '"' { is_in_text = not is_in_text }
-      if not is_in_text and Texts.starts_with(text = line[end..], front = "//") { break }
+    // A text block ends in the line that begins with what opened it.
+    if is_in_block and Texts.starts_with(text = Texts.trimmed(line), front = fence) {
+      is_in_block = false
+      end = sat((Texts.find(text = line, part = fence) else 0) + length(fence))
+    }
+    var quote: u8 = 0
+    while not is_in_block and end < length(line) bound 1 << 24 {
+      let c = line[end]
+      if quote != 0 {
+        if c == '\\' { end += 2 continue }
+        if c == quote { quote = 0 }
+      } else if Texts.starts_with(text = line[end..], front = fence) {
+        is_in_block = true
+        break
+      } else if c == '"' or c == '\'' {
+        quote = c
+      } else if Texts.starts_with(text = line[end..], front = "//") {
+        break
+      }
       end += 1
     }
-    room.push_all(&to, line[0..min(end, length(line))])
+    room.push_all(&to, if is_in_block then line else line[0..min(end, length(line))])
     room.push(&to, '\n')
   }
   return to.used()
 }
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  without_comments(&room, "a = \"//\" // b") == "\na = \"//\" \n"
+  // A quote as a letter opens no text, and the letter may be a quote of its own kind.
+  without_comments(&room, "q = '\"' // export fn update(\nx") == "\nq = '\"' \nx\n"
+  without_comments(&room, "q = '\\'' // c") == "\nq = '\\'' \n"
+  // The lines of a text block are text, and what stands behind its end is not.
+  without_comments(
+    &room,
+    "f(\"\"\"\n  a \" // kept\n  \"\"\") // gone\ny",
+  ) == "\nf(\"\"\"\n  a \" // kept\n  \"\"\") \ny\n"
+}
+
 // Returns the value of a number or of a constant of the module, or 0 if [text] is neither.
 positional fn value_of_constant(w: &Work, text: [u8]) -> u64? {
   if let n = Texts.parse_u64(text = text) { return n }
