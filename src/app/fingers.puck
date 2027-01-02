@@ -1,0 +1,224 @@
+/// What a finger on the screen means for a page, as a browser on a phone takes it: a finger that stays where it came
+/// down presses what is there when it goes up, and one that moves takes the page along, which then glides on by itself.
+module Fingers
+import Activities
+import Placements
+import Powers
+
+// How far a finger moves, in pixels of a page, before it is no press any more (`ViewConfiguration`, `TOUCH_SLOP`).
+const slop: fixed64 = 8
+// The slowest and the fastest glide, in pixels a second (`MINIMUM_FLING_VELOCITY`, `MAXIMUM_FLING_VELOCITY`).
+const slowest: fixed64 = 50
+const fastest: fixed64 = 8000
+const second_ms: i64 = 1000
+const ns_in_ms: i64 = 1000000
+// How much of the past says how fast a finger is, in milliseconds (`VelocityTracker`, `HORIZON`).
+const horizon: i64 = 100
+// A finger that rests this long before it goes stands still (`ASSUME_POINTER_STOPPED_TIME`).
+const rest: i64 = 40
+const places: u32 = 16
+
+/// Where the finger was.
+export struct Place { y: fixed64 = 0 at: i64 = 0 }
+
+export enum State: u8 {
+  none = 0
+  waits = 1            /// It is down and has not moved.
+  scrolls = 2
+  holds = 3            /// It moves what it came down on, such as the knob of a range.
+}
+
+/// The finger that the page follows, and the glide after the last one.
+export struct Finger {
+  state: State
+  id: i32
+  from: fixed64x2
+  last: fixed64x2
+  /// What the page has not moved by yet, less than a step.
+  left: fixed64
+  count: u32
+  seen: [Place; places]
+  glides: bool
+  glide_from: i64
+  lasts: i64 in 0..=20000                   // In milliseconds.
+  far: fixed64                 // Where it ends, in pixels, and how much of that is done.
+  gone: fixed64
+}
+
+/// By how many steps of [Placements.step] to scroll what is at a place, in pixels of a page.
+export struct Roll { at: fixed64x2 steps: i32 }
+
+/// A finger that comes down or goes up at a place.
+export struct Press { at: fixed64x2 down: bool up: bool }
+
+/// What to do with the page.
+export enum Step {
+  none
+  lets_go                      /// What looked pressed is not.
+  scrolls(Roll)
+  does(Press)
+}
+
+positional fn given(at: fixed64x2, down: bool, up: bool) -> Press { return Press(at = at, down = down, up = up) }
+
+/// Takes a [touch] at [at] in pixels of a page. [holds] says whether what lies there is moved by the finger itself, and
+/// [clock] is the time for [glide], which need not be that of the touches.
+export fn hear(f: &Finger, touch: Activities.Touch, at: fixed64x2, holds: bool, clock: i64) -> Step {
+  let now = touch.at / ns_in_ms
+  match touch.does {
+    down {
+      // Another finger changes nothing for now.
+      if f.state != .none { return .none }
+      let was_gliding = f.glides
+      f.glides = false
+      f.id = touch.finger
+      f.from = at
+      f.last = at
+      f.left = 0
+      f.count = 0
+      note(&f, at.y, now)
+      if holds { f.state = .holds return .does(given(at, true, false)) }
+      // A finger that stops a glide presses nothing.
+      f.state = if was_gliding then .scrolls else .waits
+      return .none
+    }
+    moves {
+      if touch.finger != f.id { return .none }
+      note(&f, at.y, now)
+      if f.state == .holds { f.last = at return .does(given(at, false, false)) }
+      if f.state == .waits {
+        let off = at - f.from
+        if off.x * off.x + off.y * off.y < slop * slop { return .none }
+        // The page starts under the finger, and does not jump by what it took to tell.
+        f.state = .scrolls
+        f.last = at
+        return .lets_go
+      }
+      if f.state != .scrolls { return .none }
+      let by = f.last.y - at.y
+      f.last = at
+      return rolled(&f, by)
+    }
+    up {
+      if touch.finger != f.id or f.state == .none { return .none }
+      let was = f.state
+      f.state = .none
+      if was == .holds { return .does(given(at, false, true)) }
+      if was == .waits { return .does(given(at, true, true)) }
+      let speed = speed_of(f, now)
+      if abs(speed) >= slowest { begin_glide(&f, clamp(speed, -fastest, fastest), clock) }
+      return .none
+    }
+    cancelled {
+      let was = f.state
+      f.state = .none
+      return if was == .none then .none else .lets_go
+    }
+    wheel { return rolled(&f, clamp(touch.turned, -100, 100) * -48) }
+    hovers { return .none }
+  }
+}
+
+positional fn rolled(f: &Finger, by: fixed64) -> Step {
+  let all = f.left + by * Placements.step
+  let steps = i32(clamp(floor(all), -(1 << 24), 1 << 24))
+  f.left = all - steps
+  return if steps == 0 then .none else .scrolls(Roll(at = f.from, steps = steps))
+}
+
+positional fn note(f: &Finger, y: fixed64, now: i64) {
+  f.seen[f.count % places] = Place(y = y, at = now)
+  wrap(f.count += 1)
+}
+
+// How fast the page follows, in pixels a second, more than 0 when the finger goes up the screen.
+positional fn speed_of(f: Finger, now: i64) -> fixed64 {
+  if f.count < 2 { return 0 }
+  let last = f.seen[wrap(f.count - 1) % places]
+  if now - last.at > rest { return 0 }
+  var first = last
+  for back in 1..min(f.count, places) {
+    let one = f.seen[wrap(f.count - 1 - back) % places]
+    if last.at - one.at > horizon { break }
+    first = one
+  }
+  let time = last.at - first.at
+  return if time <= 0 then 0 else (first.y - last.y) * second_ms / min(time, horizon)
+}
+
+// ---- The glide (`OverScroller.SplineOverScroller`)
+
+// The friction of a page against the glass: 0.015 of the gravity of the earth, in pixels of 1/160 inch.
+const drag: fixed64 = 778.354
+const inflexion: fixed64 = 0.35
+// `ln(0.78) / ln(0.9)`, less 1.
+const decay: fixed64 = 1.35820
+const grows_by: fixed64 = 1.73627      // (decay + 1) / decay
+const lasts_by: fixed64 = 0.73627      // 1 / decay
+// A power takes at most 1, so what it is taken of is an eighth, and 8 to both powers comes back in.
+const eighth_far: fixed64 = 36.9832
+const eighth_lasts: fixed64 = 4.62290
+
+positional fn begin_glide(f: &Finger, speed: fixed64, now: i64) {
+  let share: unit64 in 0..=1 = clamp(unit64(clamp(abs(speed) * inflexion / drag / 8, 0, 1)))
+  let far = fixed64(Powers.pow(x = share, p = grows_by)) * eighth_far * drag
+  f.lasts = i64(clamp(floor(fixed64(Powers.pow(x = share, p = lasts_by)) * eighth_lasts * second_ms), 1, 20000))
+  f.far = if speed < 0 then -far else far
+  f.gone = 0
+  f.left = 0
+  f.glide_from = now
+  f.glides = true
+}
+
+// How much of the way is done after [share] of the time: a curve that begins with the speed of the finger and ends at
+// rest. It is found between its two ends, as the system fills its table.
+positional fn spline(share: fixed64) -> fixed64 {
+  let first: fixed64 = 0.175
+  let second: fixed64 = 0.35
+  var low: fixed64 = 0
+  var high: fixed64 = 1
+  var x: fixed64 = 0.5
+  for _ in 0..24 {
+    x = (low + high) / 2
+    let other = 1 - x
+    let time = 3 * x * other * (other * first + x * second) + x * x * x
+    if time < share { low = x } else { high = x }
+  }
+  let other = 1 - x
+  return 3 * x * other * (other * 0.5 + x) + x * x * x
+}
+
+/// Goes on with the glide at [now], in milliseconds of the clock that [hear] had.
+export fn glide(f: &Finger, now: i64) -> Step {
+  if not f.glides { return .none }
+  let time: i64 in 0..=20000 = clamp(i128(now) - f.glide_from)
+  let is_over = time >= f.lasts
+  let gone = if is_over then f.far else f.far * spline(fixed64(time) / max(f.lasts, 1))
+  let by = gone - f.gone
+  f.gone = gone
+  if is_over { f.glides = false }
+  return rolled(&f, by)
+}
+
+/// Ends the glide, when the page cannot go further.
+export fn stop(f: &Finger) { f.glides = false }
+
+example {
+  spline(0) < 0.001 and spline(1) > 0.999
+  // A third of the time takes the page most of the way.
+  spline(0.35) > 0.6 and spline(0.35) < 0.9
+  let f = stack(Finger)
+  let down = Activities.Touch(does = .down, at = 0)
+  hear(f = &f, touch = down, at = (10, 100), holds = false, clock = 25) == .none
+  let up = Activities.Touch(does = .up, at = 50 * ns_in_ms)
+  hear(f = &f, touch = up, at = (10, 101), holds = false, clock = 25) == .does(given((10, 101), true, true))
+  // A finger that goes up the screen takes the page down, and it glides on.
+  hear(f = &f, touch = down, at = (10, 400), holds = false, clock = 25) == .none
+  hear(f = &f, touch = Activities.Touch(does = .moves, at = 10 * ns_in_ms), at = (10, 380), holds = false, clock = 25) == .lets_go
+  hear(f = &f, touch = Activities.Touch(does = .moves, at = 20 * ns_in_ms), at = (10, 360), holds = false, clock = 25)
+      == .scrolls(Roll(at = (10, 400), steps = 20 * Placements.step))
+  hear(f = &f, touch = Activities.Touch(does = .up, at = 25 * ns_in_ms), at = (10, 360), holds = false, clock = 25) == .none
+  f.glides and f.far > 300 and f.far < 1500 and f.lasts > 600 and f.lasts < 2500
+  let _ = glide(f = &f, now = 25 + f.lasts)
+  not f.glides
+}

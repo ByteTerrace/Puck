@@ -13,6 +13,7 @@
 module Activities
 import Float32
 import Startup
+import Supplies
 import Threads
 
 unsafe {
@@ -49,6 +50,13 @@ unsafe {
     fn a_settings_density(settings: ptr) -> i32 as "AConfiguration_getDensity"
     fn a_settings_night(settings: ptr) -> i32 as "AConfiguration_getUiModeNight"
     fn a_settings_drop(settings: ptr) as "AConfiguration_delete"
+    fn a_file_open(assets: ptr, name: ptr, mode: i32) -> ptr as "AAssetManager_open"
+    fn a_file_size(file: ptr) -> i64 as "AAsset_getLength64"
+    fn a_file_read(file: ptr, to: ptr, bytes: u64) -> i32 as "AAsset_read"
+    fn a_file_close(file: ptr) as "AAsset_close"
+    fn a_window_format(window: ptr, wide: i32, high: i32, format: i32) -> i32 as "ANativeWindow_setBuffersGeometry"
+    fn a_window_lock(window: ptr, to: ptr, dirty: ptr) -> i32 as "ANativeWindow_lock"
+    fn a_window_post(window: ptr) -> i32 as "ANativeWindow_unlockAndPost"
     fn a_finish(activity: ptr) as "ANativeActivity_finish"
     fn a_keyboard(activity: ptr, flags: u32) as "ANativeActivity_showSoftInput"
     fn a_no_keyboard(activity: ptr, flags: u32) as "ANativeActivity_hideSoftInput"
@@ -157,6 +165,7 @@ export struct App {
   // Only the thread of the work uses what stands from here on.
   window: ptr                /// The `ANativeWindow`, or `null`.
   queue: ptr
+  formatted: ptr             // The window that has the form of the pixels of [paint].
   content: Box               /// What is free of it, and no area before the system has said so.
   density: u32               /// The dots of an inch, 160 for one pixel of a page.
   is_night: bool             /// Whether the user has dark colors on.
@@ -309,6 +318,7 @@ unsafe {
 positional unsafe fn let_go_of_window(app: &App) {
   if app.window != null { a_window_leave(window = app.window) }
   app.window = null
+  app.formatted = null
 }
 
 positional unsafe fn let_go_of_queue(app: &App) {
@@ -469,6 +479,59 @@ export positional fn show_keyboard(app: &App, is_shown: bool) {
 /// The folder in which the app keeps its files, which nobody else can read. It goes when the app is uninstalled.
 export positional fn own_folder(app: &App) -> [u8] {
   return unsafe { text_at(load(ptr, app.activity + own_folder_at)) }
+}
+
+/// Reads the file [name] from the folder `assets` of the package into [room]. [name] ends with a NUL. Returns `none` if
+/// the package has no such file.
+export positional fn asset(app: &App, name: [u8], room: &Supplies.Supply) -> [u8]? {
+  unsafe {
+    let at_once = 3
+    let file = a_file_open(assets = load(ptr, app.activity + assets_at), name = address(name), mode = at_once)
+    if file == null { return none }
+    let size = u64(clamp(a_file_size(file = file), 0, 1 << 30))
+    let to: &[u8] = room.zeros(size)
+    var done: u64 = 0
+    while done < length(to) bound 1 << 20 {
+      let rest = &to[done..]
+      let got = a_file_read(file = file, to = address(rest), bytes = length(rest))
+      if got <= 0 { break }
+      done += u32(got) else { break }
+    }
+    a_file_close(file = file)
+    return if length(to) == size and done == size then to else none
+  }
+}
+
+// ---- Drawing with the processor
+
+// `ANativeWindow_Buffer` (android/native_window.h).
+struct Buffer { wide: i32 high: i32 row: i32 format: i32 bits: ptr rest: [u32; 6] }
+
+/// Calls [draw] with the pixels of the window, row by row from the top, each as `0xAABBGGRR`, and shows what it makes of
+/// them. A row has [row] pixels, of which the window shows the first [size].x. What is outside the area [dirty] is there
+/// from the picture before; [draw] gets the area that it has to draw, which can be larger. Returns `false` without a
+/// window.
+export positional fn paint(
+  app: &App,
+  dirty: Box,
+  draw: fn(pixels: &[u32], row: u32, size: i32x2, area: Box),
+) -> bool {
+  if unsafe { app.window == null } { return false }
+  let buffer = stack(Buffer)
+  let area = stack(dirty)
+  let rgba = 1
+  unsafe {
+    if app.formatted != app.window {
+      let _ = a_window_format(window = app.window, wide = 0, high = 0, format = rgba)
+      app.formatted = app.window
+    }
+    if a_window_lock(window = app.window, to = address(buffer), dirty = address(area)) != 0 { return false }
+    let row = u32(clamp(buffer.row, 1, 16384))
+    let high = u32(clamp(buffer.high, 0, 16384))
+    let pixels = view_from_pointer(&[u32], buffer.bits, u64(row) * high)
+    draw(pixels = &pixels, row = row, size = (min(buffer.wide, buffer.row), i32(high)), area = area)
+    return a_window_post(window = app.window) == 0
+  }
 }
 
 const longest_path = 4096

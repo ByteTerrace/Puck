@@ -1,0 +1,40 @@
+/// The letters of the site for the app: Lora for what is read and JetBrains Mono for code, each in two weights, baked
+/// from the files in `fonts`, which hold what the site sends a browser.
+module Letters
+import FontInks
+import Fonts
+import Lora400
+import Lora600
+import Mono400
+import Mono500
+import Screens
+
+const strong_from: u32 = u32(length(Lora400.ink)) * 4
+const code_from: u32 = strong_from + u32(length(Lora600.ink)) * 4
+const code_strong_from: u32 = code_from + u32(length(Mono400.ink)) * 4
+
+/// The faces that measure and draw the text of a page.
+export fn faces() -> Screens.Faces {
+  return Screens.Faces(
+    regular = Lora400.metrics,
+    font = Lora400.font,
+    bold = Lora600.metrics,
+    bold_font = Lora600.font,
+    bold_offset = strong_from,
+    code = Mono400.metrics,
+    code_font = Mono400.font,
+    code_offset = code_from,
+    code_strong = Mono500.metrics,
+    code_strong_font = Mono500.font,
+    code_strong_offset = code_strong_from,
+  )
+}
+
+/// The texel [n] of all their ink, one behind the other.
+export positional fn texel(n: u32) -> u32 {
+  let word = if n < strong_from then (Lora400.ink[n >> 2] else 0)
+      else if n < code_from then (Lora600.ink[(n - strong_from) >> 2] else 0)
+      else if n < code_strong_from then (Mono400.ink[(n - code_from) >> 2] else 0)
+      else (Mono500.ink[(n - code_strong_from) >> 2] else 0)
+  return FontInks.from_word(word, n)
+}

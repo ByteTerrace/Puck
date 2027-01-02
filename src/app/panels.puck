@@ -1,0 +1,112 @@
+/// One page of the app: a tree of an interface that the app lays out, hears and draws, as a canvas or a world does with
+/// its own (`tools/interfaces/canvas.txt`). Every page of the site has its own classes and events, so a panel is made
+/// for each, and what is done with it takes the view and the styles of the page.
+module Panels
+import Drawings
+import Fingers
+import Gestures
+import Parts
+import Screens
+import Styles
+
+/// The most marks of a picture.
+export const most_marks: u32 = 8192
+
+export struct Panel {
+  ui: Parts.Ui(C, E, N, B)
+  touched: Drawings.Touched
+  moods: Drawings.Moods
+} where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes
+
+/// What the pages need of the phone: the free part of the window in pixels of a page, the letters, and the night.
+export struct Around {
+  window: Screens.Window = Screens.Window(has_mouse = false)
+  faces: Screens.Faces
+  scale: fixed64 in 0.25..=8 = 1
+  is_dark: bool = false
+  now: i64 = 0
+}
+
+/// Makes the tree of the page anew and lays it out on [screen], which the pages can share: only one of them shows.
+export fn lay(
+  panel: &Panel(C, E, N, B),
+  screen: &Screens.Screen,
+  around: Around,
+  view: fn(ui: &Parts.Ui(C, E, N, B)),
+  style: fn(class: C) -> Styles.Style,
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  panel.ui.clear()
+  view(ui = &panel.ui)
+  let fits = Screens.lay(
+    ui = &panel.ui,
+    screen = &screen,
+    window = around.window,
+    style = (class) { style(class = class) },
+    turned = panel.touched.turned,
+    faces = around.faces,
+  )
+  if not fits { fault("a page did not fit in its layout storage") }
+}
+
+/// Takes one [step] of the fingers, and returns whether the picture can differ.
+export fn take(
+  panel: &Panel(C, E, N, B),
+  screen: &Screens.Screen,
+  around: Around,
+  step: Fingers.Step,
+  value: &Gestures.Value,
+  done: &Gestures.Done(E),
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  match step {
+    none { return false }
+    lets_go {
+      let had = panel.touched.pressed != 0 or panel.touched.hovered != 0
+      panel.touched.pressed = 0
+      panel.touched.hovered = 0
+      return had
+    }
+    scrolls(by) {
+      let at = Gestures.Given(x = by.at.x, y = by.at.y, is_there = true)
+      return Gestures.roll(&panel.ui, &screen, &panel.touched, at, by.steps)
+    }
+    does(press) {
+      Gestures.take(
+        ui = &panel.ui,
+        screen = &screen,
+        touched = &panel.touched,
+        given = Gestures.Given(
+          x = press.at.x,
+          y = press.at.y,
+          is_there = true,
+          went_down = press.down,
+          went_up = press.up,
+        ),
+        faces = around.faces,
+        value = &value,
+        done = &done,
+      )
+      return done.is_changed or done.event != none
+    }
+  }
+}
+
+/// Writes the picture of the page to [to], and returns whether it goes on changing by itself.
+export fn draw(
+  panel: &Panel(C, E, N, B),
+  screen: &Screens.Screen,
+  around: Around,
+  theme: Styles.Theme,
+  pictures: [Drawings.Picture],
+  to: &Drawings.Drawing(most_marks),
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  return Drawings.draw(
+    ui = &panel.ui,
+    screen = &screen,
+    touched = &panel.touched,
+    moods = &panel.moods,
+    how = Drawings.How(theme = theme, is_dark = around.is_dark, scale = around.scale, now = around.now),
+    faces = around.faces,
+    pictures = pictures,
+    to = &to,
+  )
+}

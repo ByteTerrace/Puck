@@ -1,0 +1,275 @@
+/// The website as an app of Android. It draws the pages of the site itself, from the same interfaces as the site, and
+/// no browser takes part.
+module App
+import Activities
+import Arenas
+import Drawings
+import Fingers
+import Gestures
+import HtmlTexts
+import Letters
+import Pages
+import Panels
+import Pictures
+import ScreenRooms
+import Screens
+import SiteHome
+import Startup
+import Styles
+import Supplies
+
+/// The pages of the site that the app has.
+export enum Page: u8 { home = 0 }
+
+// The most that a page of the site can have.
+const most_parts: u32 = 4096
+const most_words: u32 = 65536
+const most_lanes: u32 = 4096
+const work_stack: u64 = 64 << 20
+const ns_in_ms: u64 = 1000000
+// Android counts dots from 160 to the inch, and a page has one pixel for each.
+const dots: fixed64 = 160
+
+export struct Shell {
+  app: Activities.App
+  finger: Fingers.Finger
+  page: Page
+  window: Screens.Window       // The free part, in pixels of a page.
+  scale: fixed64 in 0.25..=8
+  is_dark: bool
+  now: i64
+  home: Panels.Panel(SiteHome.Class, bool, 160, 8192)
+  value: Gestures.Value
+  // The picture on the screen, and the one that is made.
+  shown: Drawings.Drawing(Panels.most_marks)
+  drawing: Drawings.Drawing(Panels.most_marks)
+  shown_at: i32x4
+  shown_back: u32
+  changed: Drawings.Areas
+  is_laid: bool
+  has_to_draw: bool
+  has_to_paint: bool           // Also where nothing changed.
+  is_moving: bool
+}
+
+/// What the work holds besides, which has views of memory that it took.
+export struct Held without == { screen: Screens.Screen pictures: Pictures.Set }
+
+entry(start: ptr) -> u32 {
+  let system = stack(Pages.System)
+  unsafe {
+    Startup.open_memory(start = start, to = &system)
+    let bytes = Pages.whole(bytes = size(Shell)) else { return 1 }
+    let at = system.reserve(bytes)
+    if at == null or not system.commit(at = at, bytes = bytes) { return 1 }
+    return Activities.embark(start = start, memory = at, work = address(work), stack = work_stack)
+  }
+}
+
+positional fn clock() -> i64 { return i64(Startup.now() / ns_in_ms) }
+
+/// The work of the app, on a thread of its own.
+export unsafe fn work(given: ptr) {
+  let s = &Shell(given)
+  let system = stack(Pages.System)
+  Startup.open_memory(start = given, to = &system)
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &system, first = 1 << 20) { fault("the system gives no memory") }
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let h = stack(Held)
+  if let _ = ScreenRooms.open(
+    screen = &h.screen,
+    parts = most_parts,
+    words = most_words,
+    lanes = most_lanes,
+    from = &arena.source,
+  ) { fault("the system gives no memory to lay out pages") }
+  Pictures.load(&h.pictures, &room, (name) { Activities.asset(&s.app, name, &room) })
+  run(&s, &h)
+}
+
+positional fn run(s: &Shell, h: &Held) {
+  while true unbounded {
+    let has_window = unsafe { s.app.window != null }
+    let waits = not has_window or not (s.has_to_draw or s.is_moving or s.finger.glides)
+    match Activities.next(&s.app, if waits then -1 else 0) {
+      end { return }
+      window, content, settings { s.is_laid = false s.has_to_draw = true s.has_to_paint = true continue }
+      redraw { s.has_to_draw = true s.has_to_paint = true continue }
+      touch { touched(&s, &h) continue }
+      key { pressed(&s, &h) continue }
+      no_window, resumed, paused, queue, no_queue { continue }
+      none { }
+    }
+    if unsafe { s.app.window == null } { continue }
+    if s.finger.glides {
+      let step = Fingers.glide(f = &s.finger, now = clock())
+      // At its end a page stands still.
+      if not took(&s, &h, step) and step != .none { Fingers.stop(f = &s.finger) }
+    }
+    if s.has_to_draw or s.is_moving {
+      if not draw(&s, &h) { Startup.pause(milliseconds = 8) }
+    }
+  }
+}
+
+// The free part of the window, in its pixels.
+positional fn free_part(s: &Shell) -> Activities.Box {
+  let size = Activities.size(&s.app)
+  let all = Activities.Box(past = size.x, below = size.y)
+  let box = s.app.content
+  let is_there = box.past > box.left and box.below > box.top and box.past <= size.x and box.below <= size.y
+  return if is_there and box.left >= 0 and box.top >= 0 then box else all
+}
+
+positional fn around(s: &Shell) -> Panels.Around {
+  return Panels.Around(window = s.window, faces = Letters.faces(), scale = s.scale, is_dark = s.is_dark, now = s.now)
+}
+
+positional fn lay(s: &Shell, h: &Held) {
+  let box = free_part(&s)
+  s.scale = clamp(fixed64(clamp(s.app.density, 1, 2000)) / dots)
+  s.is_dark = s.app.is_night
+  s.window.wide = clamp(floor(fixed64(clamp(i64(box.past) - box.left, 0, 16384)) / s.scale))
+  s.window.high = clamp(floor(fixed64(clamp(i64(box.below) - box.top, 0, 16384)) / s.scale))
+  s.window.has_mouse = false
+  match s.page {
+    home {
+      Panels.lay(
+        panel = &s.home,
+        screen = &h.screen,
+        around = around(&s),
+        view = (ui) { SiteHome.view(ui = &ui) },
+        style = (class) { SiteHome.styles[class] },
+      )
+    }
+  }
+  s.is_laid = true
+}
+
+positional fn took(s: &Shell, h: &Held, step: Fingers.Step) -> bool {
+  if step == .none { return false }
+  var has_changed = false
+  match s.page {
+    home {
+      let done = stack(Gestures.Done(bool))
+      has_changed = Panels.take(panel = &s.home, screen = &h.screen, around = around(&s), step = step, value = &s.value, done = &done)
+      if let link = done.follows { follow(&s, &h, s.home.ui.text_of(s.home.ui.parts[link % 160].link)) }
+      if done.is_changed { s.is_laid = false }
+    }
+  }
+  if has_changed { s.has_to_draw = true }
+  return has_changed
+}
+
+positional fn follow(s: &Shell, h: &Held, link: [u8]) {
+  if not HtmlTexts.is_safe(link) { return }
+  Activities.log("a link\0")
+}
+
+positional fn touched(s: &Shell, h: &Held) {
+  if not s.is_laid { lay(&s, &h) }
+  let box = free_part(&s)
+  let touch = s.app.touch
+  let at: fixed64x2 = (
+    (touch.x - clamp(box.left, 0, 16384)) / s.scale,
+    (touch.y - clamp(box.top, 0, 16384)) / s.scale
+  )
+  let _ = took(&s, &h, Fingers.hear(f = &s.finger, touch = touch, at = at, holds = false, clock = clock()))
+}
+
+positional fn pressed(s: &Shell, h: &Held) { }
+
+positional fn theme_of(page: Page) -> Styles.Theme { return match page { home { SiteHome.theme } } }
+
+// Draws the page where it is another than on the screen. Returns whether it was.
+positional fn draw(s: &Shell, h: &Held) -> bool {
+  if not s.is_laid { lay(&s, &h) }
+  s.now = clock()
+  let theme = theme_of(s.page)
+  s.drawing.count = 0
+  s.drawing.short = false
+  let held = h.pictures.all[0..h.pictures.count]
+  s.is_moving = match s.page {
+    home { Panels.draw(panel = &s.home, screen = &h.screen, around = around(&s), theme = theme, pictures = held, to = &s.drawing) }
+  }
+  if s.drawing.short { fault("the picture of a page ran out of marks") }
+  let page = if Styles.is_night(theme, s.is_dark) then theme.page.dark else theme.page.light
+  let back = 0xFF000000 | ((page & 255) << 16) | (page & 0xFF00) | (page >> 16)
+  let box = free_part(&s)
+  let wide: u32 in 1..=16384 = clamp(i64(box.past) - box.left)
+  let high: u32 in 0..=16384 = clamp(i64(box.below) - box.top)
+  let at: i32x4 = (box.left, box.top, box.past, box.below)
+  if s.has_to_paint or at != s.shown_at or back != s.shown_back {
+    s.changed.count = 1
+    s.changed.all[0] = Drawings.Area(past = wide, below = high)
+  } else {
+    Drawings.changes(before = &s.shown, after = &s.drawing, scale = 1, wide = wide, high = high, to = &s.changed)
+  }
+  var all = Drawings.Area(left = 16384, top = 16384)
+  for k in 0..s.changed.count {
+    let one = s.changed.all[k]
+    if one.left >= one.past or one.top >= one.below { continue }
+    all = Drawings.Area(
+      left = min(all.left, one.left),
+      top = min(all.top, one.top),
+      past = max(all.past, one.past),
+      below = max(all.below, one.below),
+    )
+  }
+  s.has_to_draw = false
+  if all.left >= all.past { return false }
+  var dirty = Activities.Box(
+    left = i32(clamp(i64(box.left) + all.left, 0, 1 << 20)),
+    top = i32(clamp(i64(box.top) + all.top, 0, 1 << 20)),
+    past = i32(clamp(i64(box.left) + all.past, 0, 1 << 20)),
+    below = i32(clamp(i64(box.top) + all.below, 0, 1 << 20)),
+  )
+  if s.has_to_paint { let size = Activities.size(&s.app) dirty = Activities.Box(past = size.x, below = size.y) }
+  let is_shown = Activities.paint(&s.app, dirty, (pixels, row, size, area) {
+    paint_part(&s, &pixels, row, size, area, box, back, h.pictures.pixels)
+  })
+  if not is_shown { return false }
+  s.has_to_paint = false
+  s.shown_at = at
+  s.shown_back = back
+  s.shown.count = s.drawing.count
+  for k in 0..s.drawing.count { s.shown.marks[k] = s.drawing.marks[k] }
+  return true
+}
+
+// Draws the [area] of the window: the color of the page, and over it what of the page lies in it.
+positional fn paint_part(
+  s: &Shell,
+  pixels: &[u32],
+  row: u32,
+  size: i32x2,
+  area: Activities.Box,
+  box: Activities.Box,
+  back: u32,
+  ink: [u32],
+) {
+  let left = u64(clamp(area.left, 0, max(size.x, 0)))
+  let past = u64(clamp(area.past, 0, max(size.x, 0)))
+  for y in clamp(area.top, 0, max(size.y, 0))..clamp(area.below, 0, max(size.y, 0)) {
+    let line = pixels[u64(max(y, 0)) * row + left..][0..sat(past - left)] else { continue }
+    for x in 0..length(line) { line[x] = back }
+  }
+  let from = u64(max(box.top, 0)) * row + u32(max(box.left, 0))
+  let under = pixels[from..] else { return }
+  Drawings.paint_area(
+    drawing = &s.drawing,
+    to = &under,
+    wide = clamp(row),
+    scale = 1,
+    area = Drawings.Area(
+      left = clamp(i64(area.left) - box.left),
+      top = clamp(i64(area.top) - box.top),
+      past = clamp(i64(min(area.past, box.past)) - box.left),
+      below = clamp(i64(min(area.below, box.below)) - box.top),
+    ),
+    read = (n) { Letters.texel(n) },
+    read_image = (n) { ink[n] else 0 },
+  )
+}
