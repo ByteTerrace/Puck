@@ -8,6 +8,7 @@
 module Sampler
 import Bytes
 import Durations
+import LinuxKind
 import Os
 import Texts
 import Timers
@@ -71,8 +72,6 @@ const sample_ip = 1
 const exclude_kernel = 0x20
 const exclude_hv = 0x40
 const flag_fd_cloexec = 8
-const nr_perf_event_open = 298
-const nr_process_vm_readv = 310
 const path_bytes = 96                        // Of a path under /proc.
 const prot_read_write = 3
 const map_shared = 1
@@ -170,7 +169,7 @@ unsafe fn notes_of(t: &Target, id: u64) -> ptr {
   store(u64, asked + attr_period_at, period.nanoseconds)
   store(u64, asked + attr_sample_at, sample_ip)
   store(u64, asked + attr_flags_at, exclude_kernel | exclude_hv)
-  let file = sampler_syscall(nr_perf_event_open, asked, id, i64(-1), i64(-1), flag_fd_cloexec)
+  let file = sampler_syscall(LinuxKind.nr_perf_event_open, asked, id, i64(-1), i64(-1), flag_fd_cloexec)
   if file < 0 {
     t.refused = Os.last_error()
     return null
@@ -255,7 +254,7 @@ export fn read(t: &Target, at: u64, to: &[u8]) -> bool {
   there[1] = length(to)
   // Linux lets a process read so of those that it started.
   return unsafe {
-    sampler_syscall(nr_process_vm_readv, t.process, address(here), 1, address(there), 1, 0) == i64(length(to)
+    sampler_syscall(LinuxKind.nr_process_vm_readv, t.process, address(here), 1, address(there), 1, 0) == i64(length(to)
             & 0x7FFFFFFF)
   }
 }

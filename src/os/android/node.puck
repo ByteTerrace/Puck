@@ -17,3 +17,5 @@ node Android {
 }
 
 node AndroidSoftware from Android { bind Cards = SoftwareCard }
+
+node AndroidHeadless from Android { bind Os = Headless }

@@ -24,6 +24,7 @@ export const nr_sched_setaffinity: i64 = 122
 export const nr_sched_getaffinity: i64 = 123
 export const nr_utimensat: i64 = 88
 export const nr_perf_event_open: i64 = 241
+export const nr_process_vm_readv: i64 = 270
 export const nr_getcpu: i64 = 168
 export const nr_statx: i64 = 291
 export const nr_statfs: i64 = 43
