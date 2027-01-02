@@ -96,16 +96,12 @@ export positional fn changed(d: &Decisions.Decisions, room: &Supplies.Supply, te
   return made.used()
 }
 
-positional fn is_letter(b: u8) -> bool {
-  return (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9') or b == '_'
-}
-
 /// Cuts [text] into pieces, and puts them behind [to]. A comment is none. A text of several lines stays in one piece.
 export positional fn split(room: &Supplies.Supply, text: [u8], to: &Lists.List(Piece)) {
   var rest = text
   while rest != "" bound 1 << 20 {
     if Texts.starts_with(text = rest, front = "//") {
-      rest = rest[(Texts.find(text = rest, part = "\n") else length(rest))..]
+      rest = rest[Texts.end_of_part(rest, '\n')..]
       continue
     }
     let b = rest[0] else 0
@@ -118,14 +114,13 @@ export positional fn split(room: &Supplies.Supply, text: [u8], to: &Lists.List(P
     } else if b == '"' {
       kind = .text
       count = end_of_text(rest)
-    } else if is_letter(b) {
-      kind = if b >= '0' and b <= '9' then .number else .word
-      count = first(for i in 0..length(rest) where not is_letter(rest[i])) else length(rest)
+    } else if Texts.is_name_byte(c = b) {
+      kind = if Texts.is_digit(c = b) then .number else .word
+      count = Texts.name_end(rest, 0)
       // `0.5` is one number, and `0..5` is two.
-      let is_part = kind == .number and (rest[count] else 0) == '.' and is_digit(rest[count + 1] else 0)
+      let is_part = kind == .number and (rest[count] else 0) == '.' and Texts.is_digit(c = rest[count + 1] else 0)
       if is_part {
-        let behind = rest[count + 1..]
-        count = count + 1 + (first(for i in 0..length(behind) where not is_letter(behind[i])) else length(behind))
+        count = count + 1 + Texts.name_end(rest[count + 1..], 0)
       }
     } else if b == ' ' or b == '\n' {
       kind = .space
@@ -136,8 +131,6 @@ export positional fn split(room: &Supplies.Supply, text: [u8], to: &Lists.List(P
     rest = rest[count..] else ""
   }
 }
-
-positional fn is_digit(b: u8) -> bool { return b >= '0' and b <= '9' }
 
 // How long the text is that [rest] begins with.
 positional fn end_of_text(rest: [u8]) -> u64 {

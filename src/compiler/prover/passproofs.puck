@@ -107,7 +107,7 @@ positional fn require(w: &Walk, path: u32, bit: u32) {
   w.valid = Circuits.both(&c, w.valid, Circuits.either(&c, guard ^ 1, bit))
 }
 
-positional fn kind(f: &Frame, v: u32) -> Kinds.Kind { return (f.body.values[v] else Pir.Value()).type.kind }
+positional fn kind(f: &Frame, v: u32) -> Kinds.Kind { return f.body.type_of(v).kind }
 
 positional fn between(c: &Circuits.Circuit, word: Spans.Span, signed: bool, low: u128, high: u128) -> u32 {
   let below = Circuits.less(&c, word, Circuits.number(&c, low, word.count), signed)
@@ -615,7 +615,7 @@ positional fn equal_words(c: &Circuits.Circuit, a: [Spans.Span], b: [Spans.Span]
 // pointing at its own bytes, including two slices that overlap.
 positional fn saved(w: &Walk) -> [Spans.Span] {
   let words = stack(Lists.List(Spans.Span))
-  for bytes in w.allocations.used() { w.proof.c.room.push_all(&words, bytes) }
+  w.proof.c.room.push_parts(&words, w.allocations.used())
   return words.used()
 }
 
@@ -809,7 +809,7 @@ positional fn write(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32) ->
 
 positional fn result_of(w: &Walk, f: &Frame, s: Pir.Step, args: [u32], path: u32) -> bool {
   let v = s.results.at
-  let target = (f.body.values[v] else Pir.Value()).type
+  let target = f.body.type_of(v)
   if s.results.count != 1 or target.lanes != 1 or s.region != 0 { return fail(&w, Steps.word_of(s.op)) }
   let word = scalar(&w, &f, s, args, path, target.kind) else {
     if w.why == "" { w.why = Steps.word_of(s.op) }

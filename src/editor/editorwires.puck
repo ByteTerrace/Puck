@@ -8,11 +8,12 @@
 ///
 /// Places in a text are lines and columns from 0, with columns in units of UTF-16.
 module EditorWires
+import ContentFrames
 import EditorTexts
-import HttpMessages
 import Json
 import Parts
 import Texts
+import Urls
 import Utf16
 import Views
 
@@ -100,8 +101,7 @@ export positional fn place(w: &Json.Writer, text: EditorTexts.Text, at: u32) {
   raw(&w, "{\"line\":")
   number(&w, line)
   raw(&w, ",\"character\":")
-  let front = text.shown()[text.line(line).from..min(at, text.count)] else ""
-  number(&w, sat(u32(Utf16.units_of(front))))
+  number(&w, sat(u32(Utf16.units_of(text.front_of(min(at, text.count))))))
   raw(&w, "}")
 }
 /// Writes the places of a range.
@@ -122,7 +122,7 @@ export positional fn tell(wire: &Wire, method: [u8], params: fn(w: &Json.Writer)
 export positional fn ask(wire: &Wire, asked: Asked, method: [u8], params: fn(w: &Json.Writer)) {
   let id = wire.next_id
   wire.next_id = if id >= greatest(i32) then 1 else id + 1
-  for k in 1..most_asked { wire.asked[k - 1] = wire.asked[k] }
+  Views.copy_within(items = wire.asked, to = 0, from = 1, count = most_asked - 1)
   wire.asked[most_asked - 1] = Asked(
     what = asked.what,
     id = id,
@@ -162,9 +162,7 @@ positional fn send(wire: &Wire, method: [u8], id: [u8], params: fn(w: &Json.Writ
 // Puts the message in [Wire.written], which has [bytes] bytes, behind what waits for the server.
 positional fn finish(wire: &Wire, bytes: u64) {
   let head = stack(Texts.Writer(to = stack([u8; 64])))
-  head.write("Content-Length: ")
-  head.write_number(bytes)
-  head.write("\r\n\r\n")
+  ContentFrames.write_head(&head, bytes)
   let front = head.shortened()
   let from = wire.used
   let middle = from + length(front)
@@ -214,29 +212,22 @@ export positional fn receive(wire: &Wire, from: &Texts.Cursor) -> bool {
 
 // Finds a whole message at the front of the bytes that came.
 positional fn find(wire: &Wire) -> bool {
-  match HttpMessages.find_head(wire.received[0..wire.come], most_head) {
+  match ContentFrames.next_message(wire.received[0..wire.come], most_head) {
     incomplete { return false }
-    too_long {
+    too_long, no_length {
       wire.come = 0
       wire.is_torn = true
       return false
     }
-    complete(head) {
-      let fields = wire.received[0..sat(head - 2)] else { return false }
-      let size = (if let said = HttpMessages.field(fields, "Content-Length") then HttpMessages.content_length(said)
-          else none) else {
-        wire.come = 0
-        wire.is_torn = true
-        return false
-      }
-      let end = head + u128(size)
+    message(m) {
+      let end = m.from + u128(m.bytes)
       if end > most_received {
         wire.left_out = sat(u64(end - wire.come))
         wire.come = 0
         return false
       }
       if end > wire.come { return false }
-      wire.start = sat(u32(head))
+      wire.start = sat(u32(m.from))
       wire.end = sat(u32(end))
       return true
     }
@@ -278,21 +269,11 @@ export positional fn byte_at(text: EditorTexts.Text, line: u32, unit: u32) -> u3
 export positional fn path_of(uri: [u8], root: [u8], to: &[u8]) -> [u8] {
   let front: [u8] = "file://"
   if not Texts.starts_with(text = uri, front = front) { return "" }
-  let w = stack(Texts.Writer(to = to))
   var k = length(front)
   // The server writes a path of the library of the page with one slash more.
-  while (uri[k] else 0) == '/' and (uri[k + 1] else 0) == '/' bound 8 { k += 1 }
-  while k < length(uri) bound 65536 {
-    let c = uri[k]
-    if c == '%' {
-      w.write([wrap(u8(Texts.parse_hexadecimal(text = uri[k + 1..k + 3] else "") else '?'))])
-      k += 3
-      continue
-    }
-    w.write([c])
-    k += 1
-  }
-  let all = w.written() else ""
+  while (uri[k] else 0) == '/' and (uri[k + 1] else 0) == '/' bound greatest(u32) { k += 1 }
+  // A `%` without its two digits names no file, and neither does a path that does not fit.
+  let all = Urls.decode(text = uri[k..] else "", form = false, to = &to) else ""
   let rest = all[length(root)..] else ""
   return if Texts.starts_with(text = all, front = root) and (rest[0] else 0) == '/' then rest else all
 }
@@ -300,19 +281,9 @@ export positional fn path_of(uri: [u8], root: [u8], to: &[u8]) -> [u8] {
 /// Writes the URI of a path that counts from the folder [root].
 export positional fn uri(w: &Json.Writer, root: [u8], path: [u8]) {
   raw(&w, "\"file://")
-  for c in root { escape(&w, c) }
-  for c in path { escape(&w, c) }
+  let one = stack([u8; 3])
+  for part in stack([root, path]) { for c in part { raw(&w, Urls.encoded(c, true, &one)) } }
   raw(&w, "\"")
-}
-
-positional fn escape(w: &Json.Writer, c: u8) {
-  let is_plain = Texts.is_name_byte(c = c) or c == '/' or c == '.' or c == '-' or c == '~'
-  if is_plain {
-    raw(&w, [c])
-  } else {
-    raw(&w, "%")
-    raw(&w, Texts.hexadecimal(value = c, least = 2, capitals = true, to = stack([u8; Texts.longest_number])))
-  }
 }
 
 // ---- Examples
@@ -383,4 +354,17 @@ example {
   let wire = stack(Wire)
   wire.tell("a", (w) { raw(&w, stack([u8; most_written])) })
   wire.sent() == "" and wire.is_torn
+}
+
+// An escape that is none names no file, and a URI of any length is read or names none.
+example {
+  let to = stack([u8; 64])
+  path_of("file:///a%zz", "", &to) == ""
+      and path_of("file:///a%4", "", &to) == ""
+      and path_of("file:///a%", "", &to) == ""
+  path_of("file:////////////a", "", &to) == "/a"
+  let long = stack([u8; 70000])
+  for k in 0..70000 { long[k] = 'a' }
+  Views.copy(to = long[0..8], from = "file:///") else { return false }
+  path_of(long, "", &to) == ""
 }

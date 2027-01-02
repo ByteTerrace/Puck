@@ -108,8 +108,7 @@ positional fn cut(p: &Program, x: i128) -> i128 {
 positional fn held(p: &Program, x: i128) -> i128 { return min(max(x, lowest(&p)), highest(&p)) }
 
 positional fn any_bits(p: &Program) -> i128 {
-  let high = p.drawn.word()
-  return cut(&p, (i128(high) << 32) | p.drawn.word())
+  return cut(&p, i128(p.drawn.long_word()))
 }
 
 // A number that the program can name.
@@ -334,27 +333,24 @@ positional fn draw_function(p: &Program, to: &Lists.List(u8), nth: u32) {
   let word = room.joined(["u", turns])
   // A part of a longer row, so that what lies around it is there to be read by mistake.
   let in_text = p.by_item and p.drawn.is_so(40)
-  room.push_all(&to, room.joined(["module Made", number, "\nconst few: [", p.name, "; 16] = ["]))
-  for k in 0..16 { room.push_all(&to, room.joined([if k == 0 then "" else ", ", room.decimal(p.few[k])])) }
+  room.push_parts(&to, ["module Made", number, "\nconst few: [", p.name, "; 16] = ["])
+  for k in 0..16 { room.push_parts(&to, [if k == 0 then "" else ", ", room.decimal(p.few[k])]) }
   room.push_all(&to, "]\nconst eight: [bool; 8] = [")
   for k in 0..8 {
-    room.push_all(&to, room.joined([if k == 0 then "" else ", ", if p.eight[k] then "true" else "false"]))
+    room.push_parts(&to, [if k == 0 then "" else ", ", if p.eight[k] then "true" else "false"])
   }
   room.push_all(&to, "]\n")
   let takes = if in_text then room.joined(["(text: [", p.name, "], at: u64, "])
       else room.joined(["(row: [", p.name, "; ", if p.by_item then turns else whole, "], "])
-  room.push_all(&to, room.joined(["fn asked", takes, "k: ", p.name, ", m: ", p.name, ") -> ", word, " {\n"]))
-  if in_text { room.push_all(&to, room.joined(["  let row = text[at..][0..", turns, "] else { return 0 }\n"])) }
+  room.push_parts(&to, ["fn asked", takes, "k: ", p.name, ", m: ", p.name, ") -> ", word, " {\n"])
+  if in_text { room.push_parts(&to, ["  let row = text[at..][0..", turns, "] else { return 0 }\n"]) }
   let over = if p.by_item then "b in row" else room.joined(["i in 0..", turns])
-  room.push_all(&to, room.joined(["  return positions(for ", over, " where ", text_of(&p, question), ")\n}\n"]))
+  room.push_parts(&to, ["  return positions(for ", over, " where ", text_of(&p, question), ")\n}\n"])
   let far_takes = room.joined(["row: [", p.name, "; ", whole, "], k: ", p.name, ", m: ", p.name])
   let hands = if in_text then "text = row, at = 2"
       else if p.by_item then room.joined(["row = row[0..", turns, "]"])
       else "row = row"
-  room.push_all(
-    &to,
-    room.joined(["discrete fn far(", far_takes, ") -> ", word, " { return asked(", hands, ", k = k, m = m) }\n"]),
-  )
+  room.push_parts(&to, ["discrete fn far(", far_takes, ") -> ", word, " { return asked(", hands, ", k = k, m = m) }\n"])
   room.push_all(&to, "example {\n")
   for _ in 0..calls { draw_call(&p, &to, question, if in_text then 2 else 0) }
   room.push_all(&to, "}\n")
@@ -388,7 +384,7 @@ positional fn draw_call(p: &Program, to: &Lists.List(u8), question: u32, from: u
   }
   let room = &p.room
   room.push_all(&to, "  far(row = [")
-  for i in 0..whole { room.push_all(&to, room.joined([if i == 0 then "" else ", ", room.decimal(row[i])])) }
-  room.push_all(&to, room.joined(["], k = ", room.decimal(k), ", m = ", room.decimal(m), ") == ", room.decimal(bits)]))
+  for i in 0..whole { room.push_parts(&to, [if i == 0 then "" else ", ", room.decimal(row[i])]) }
+  room.push_parts(&to, ["], k = ", room.decimal(k), ", m = ", room.decimal(m), ") == ", room.decimal(bits)])
   room.push_all(&to, "\n")
 }

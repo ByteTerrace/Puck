@@ -3,6 +3,7 @@
 /// script come from Pango, which draws into a mask by Cairo, and pads from [LinuxGamepads].
 ///
 module Faces
+import Bits
 import Devices
 import Durations
 import GamepadSources
@@ -11,10 +12,12 @@ import Instants
 import LinuxGamepads
 import Os
 import Previews
+import SharedWords
 import Surroundings
 import Texts
 import Timers
 import Utf8
+import Views
 
 // Numbers of X.h, Xlib.h and XI2.h. An `unsigned long` is a u64, and an `XID` is one.
 unsafe {
@@ -107,7 +110,7 @@ export struct Two { x: i32 = 0 y: i32 = 0 }
 
 /// The path that the user chose, until somebody takes it: 0 for the window, 1 for the thread that asks, 2 once it is
 /// done.
-export struct Given { count: u32 in 0..=4096 = 0 bytes: [u8; 4096] state: u32 = 0 }
+export struct Given { count: u32 in 0..=4096 = 0 bytes: [u8; 4096] state: SharedWords.Word }
 
 export struct Face {
   window: ptr = unsafe { null }                       /// Not null while there is a window.
@@ -428,9 +431,7 @@ positional fn tell(ring: &Devices.Ring, kind: Devices.Kind, code: u16, value: i3
 }
 
 positional fn spot(x: i32, y: i32) -> i32 {
-  let low: u32 = wrap(x)
-  let high: u32 = wrap(y)
-  return wrap((low & 0xFFFF) | ((high & 0xFFFF) << 16))
+  return wrap(Bits.halves(low = wrap(x), high = wrap(y)))
 }
 
 positional unsafe fn heard(f: &Face, ring: &Devices.Ring, e: ptr) {
@@ -791,27 +792,52 @@ export positional fn byte_at(f: &Face, text: [u8], x: i32, size: u32, bold: bool
 /// The list of an input method stands where that puts it.
 export positional fn put_caret(f: &Face, x: i32, y: i32) { }
 
+// Whether [url] says that it is an address of the web.
+positional fn is_web(url: [u8]) -> bool {
+  return Texts.starts_with(text = url, front = "https://") or Texts.starts_with(text = url, front = "http://")
+}
+
+// A scheme with nothing behind it is one too, as `Sights` draws it.
+example { is_web("http://") and is_web("http://a") and is_web("https://") and is_web("https://a.b/c") }
+example { not is_web("http:/") and not is_web("ftp://a.example") and not is_web("") }
+
 /// Opens an address of the web in the browser. Anything else is refused, since it comes from somebody else's words.
 export positional fn open_link(url: [u8]) -> bool {
-  let is_web = url[0..8] == "https://" or url[0..7] == "http://" else false
-  if not is_web or length(url) > 1000 { return false }
+  if not is_web(url) or length(url) > 1000 { return false }
   for c in url { if c <= 32 or c == 127 { return false } }
   let own = stack([u8; 1024])
-  for i in 0..min(length(url), 1000) { own[i] = url[i] }
+  Views.copy(to = &own, from = url)
   // `xdg-open` hands it over and ends.
   return unsafe { Os.run_program(path = "/usr/bin/xdg-open", arguments = own[0..length(url) + 1]) == 0 }
 }
 
-/// Puts [text] where another program can paste it from. This program gives it to who asks, as long as it runs.
+// Keeps [text] whole as what was copied here. Returns `false`, and keeps what there was, if it has no room.
+positional fn keep(f: &Face, text: [u8]) -> bool {
+  if length(text) > copied_most { return false }
+  Views.copy(to = &f.copied, from = text)
+  f.copied_count = u32(length(text))
+  return true
+}
+
+/// Puts [text] where another program can paste it from. This program gives it to who asks, as long as it runs. One of
+/// more than [copied_most] bytes leaves what was copied before.
 export positional fn copy(f: &Face, text: [u8]) {
-  let count = u32(min(length(text), copied_most))
-  for i in 0..count { f.copied[i] = text[i] }
-  f.copied_count = count
+  if not keep(&f, text) { return }
   if unsafe { f.display != null } {
     let _ = unsafe {
       own_selection(at = x11("XSetSelectionOwner"), d = f.display, what = f.clipboard, w = f.own, time = 0)
     }
   }
+}
+
+// A text that has no room leaves what was copied before.
+example {
+  let f = stack(Face)
+  let _ = keep(&f, "kept")
+  let long = stack([u8; copied_most + 1])
+  long = 'a'
+  not keep(&f, long) and f.copied_count == 4 and f.copied[0..4] == "kept"
+  keep(&f, long[0..copied_most]) and f.copied_count == copied_most
 }
 
 // Answers a program that asks for what was copied here.
@@ -864,16 +890,28 @@ positional unsafe fn give(f: &Face, e: ptr) {
   let _ = i1(at = x11("XFlush"), a = f.display)
 }
 
-/// Writes what another program has copied to [to] and returns its bytes. A program that does not answer in 300 ms has
-/// nothing.
+// How many bytes of an answer to a paste are taken: [count] of them came in units of [format] bits, [rest] stayed
+// behind, and [room] is where they go.
+positional fn whole_paste(format: u64, count: u64, rest: u64, room: u64) -> u64 where result <= 16384 {
+  if format != 8 or rest != 0 or count > min(room, 16384) { return 0 }
+  return count
+}
+
+// All of it or nothing: one of which the system holds some back, or that has no room, is not cut.
+example { whole_paste(8, 5, 0, 5) == 5 and whole_paste(8, 16384, 0, 65536) == 16384 }
+example { whole_paste(8, 16384, 1, 65536) == 0 and whole_paste(8, 6, 0, 5) == 0 and whole_paste(32, 5, 0, 5) == 0 }
+
+/// Writes what another program has copied to [to] and returns its bytes, whole: one of more than 16384 bytes, or more
+/// than [to] holds, gives 0. A program that does not answer in 300 ms has nothing.
 export positional fn paste(f: &Face, to: &[u8]) -> u64 {
   let d = unsafe { f.display }
   if unsafe { d == null } { return 0 }
   let owner = unsafe { owner_of(at = x11("XGetSelectionOwner"), d = d, what = f.clipboard) }
   if owner == 0 { return 0 }
   if owner == f.own {
-    let count = min(u64(f.copied_count), length(to))
-    for i in 0..count { to[i] = f.copied[i] }
+    let count = u64(f.copied_count)
+    if count > length(to) { return 0 }
+    Views.copy(to = to, from = f.copied[0..count])
     return count
   }
   let _ = unsafe {
@@ -920,7 +958,7 @@ export positional fn paste(f: &Face, to: &[u8]) -> u64 {
   }
   let from = unsafe { ptr(told[4]) }
   if unsafe { status != 0 or from == null } { return 0 }
-  let count = min(if told[1] & 0xFFFFFFFF == 8 then told[2] else 0, length(to), 16384)
+  let count = whole_paste(told[1] & 0xFFFFFFFF, told[2], told[3], length(to))
   for i in 0..count { unsafe { to[i] = load(u8, from + i) else { break } } }
   let _ = unsafe { i1(at = x11("XFree"), a = from) }
   return count
@@ -940,10 +978,10 @@ positional unsafe fn pixbuf(name: ptr) -> ptr { return Os.symbol(library = "libg
 /// Lets the user choose a file, by the window that the desktop has for that (`zenity`, or `kdialog` under KDE). The own
 /// window goes on meanwhile, and [take_files] has the path once that is done.
 export positional fn pick_file(f: &Face) {
-  if unsafe { atomic_add(u32, address(f.given_files.state), 0) != 0 } { return }
-  let _ = unsafe { atomic_exchange(u32, address(f.given_files.state), 1) }
+  if f.given_files.state.read() != 0 { return }
+  f.given_files.state.publish(1)
   if unsafe { not Os.thread(start = address(choose_file), given = address(f), stack = 1 << 20) } {
-    let _ = unsafe { atomic_exchange(u32, address(f.given_files.state), 0) }
+    f.given_files.state.publish(0)
   }
 }
 
@@ -972,8 +1010,7 @@ unsafe fn choose_file(given: ptr) -> u32 {
     // The first line that is a path, for these programs also tell what they do not like.
     var from: u64 = 0
     while from < got bound 4096 {
-      var end = from
-      while end < got and g.bytes[end] != '\n' bound 4096 { end = sat(end + 1) }
+      let end = Texts.line_end(g.bytes[0..got], from)
       if g.bytes[from] == '/' {
         let long = u32(min(sat(end - from), 4095))
         for i in 0..long { g.bytes[i] = g.bytes[from + i] }
@@ -984,16 +1021,16 @@ unsafe fn choose_file(given: ptr) -> u32 {
       from = sat(end + 1)
     }
   }
-  let _ = atomic_exchange(u32, address(g.state), 2)
+  g.state.publish(2)
   return 0
 }
 
 export positional fn take_files(f: &Face, to: &[u8]) -> u64 {
-  if unsafe { atomic_add(u32, address(f.given_files.state), 0) != 2 } { return 0 }
+  if f.given_files.state.read() != 2 { return 0 }
   let count = min(u64(f.given_files.count), length(to))
-  for i in 0..count { to[i] = f.given_files.bytes[i] }
+  Views.copy(to = to, from = f.given_files.bytes[0..count])
   f.given_files.count = 0
-  let _ = unsafe { atomic_exchange(u32, address(f.given_files.state), 0) }
+  f.given_files.state.publish(0)
   return count
 }
 
@@ -1004,7 +1041,7 @@ export positional fn paste_files(f: &Face) -> bool { return false }
 export positional fn look_at(f: &Face, path: [u8], to: &[u32]) -> Previews.Size {
   let own = stack([u8; 1024])
   if length(path) > 1023 or length(to) < Previews.pixels_most { return Previews.Size() }
-  for i in 0..length(path) { own[i] = path[i] }
+  Views.copy(to = &own, from = path)
   let asks = unsafe { pixbuf("gdk_pixbuf_get_file_info") }
   let sizes = stack([i32; 2])
   if unsafe {
@@ -1058,7 +1095,7 @@ export positional fn downloads(to: &[u8]) -> [u8] {
   w.write("/Downloads")
   let path = stack([u8; 1024])
   let made = w.shortened()
-  for i in 0..min(length(made), 1023) { path[i] = made[i] }
+  Views.copy(to = &path, from = made[0..min(length(made), 1023)])
   let _ = unsafe { Os.make_dir(path = address(path)) }
   w.write("/")
   return w.shortened()
@@ -1073,9 +1110,12 @@ export positional fn keep_recording(f: &Face, path: [u8]) { }
 /// Shows the folder of the file at [path]. The file itself is never opened.
 export positional fn show_file(path: [u8]) {
   let own = stack([u8; 1024])
+  let front = path[0..min(length(path), 1000)]
   var end: u64 in 0..=1000 = 0
-  for i in 0..min(length(path), 1000) { if path[i] == '/' { end = i } }
-  for i in 0..end { own[i] = path[i] }
+  if let slash = Texts.last_position(front, '/') {
+    Views.copy(to = &own, from = front[0..slash])
+    end = slash
+  }
   let _ = unsafe { Os.run_program(path = "/usr/bin/xdg-open", arguments = own[0..end + 1]) }
 }
 
@@ -1093,7 +1133,7 @@ export positional fn start_with_system(line: [u8], on: bool) -> bool {
   path.write("/autostart")
   let folder = stack([u8; 1024])
   let front = path.shortened()
-  for i in 0..min(length(front), 1000) { folder[i] = front[i] }
+  Views.copy(to = &folder, from = front[0..min(length(front), 1000)])
   let _ = unsafe { Os.make_dir(path = address(folder)) }
   path.write("/puck-voice.desktop\0")
   let whole_path = path.shortened()
@@ -1130,6 +1170,6 @@ export positional fn program_path(to: &[u8]) -> [u8] {
   let own = stack([u8; 1024])
   let path = Os.own_path(to = &own) else ""
   let count = min(length(path), length(to))
-  for i in 0..count { to[i] = path[i] }
+  Views.copy(to = to, from = path[0..count])
   return to[0..count]
 }

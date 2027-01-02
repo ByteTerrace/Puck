@@ -230,11 +230,7 @@ positional fn put_exit(p: &Press, m: &Pir.Module) {
 }
 
 // The most stack that a function of the program takes with all that it calls.
-positional fn deepest(p: &Press) -> u64 {
-  var most: u64 = 0
-  for one in p.linked.functions.used() { most = max(most, one.stack) }
-  return most
-}
+positional fn deepest(p: &Press) -> u64 { return max(for one in p.linked.functions.used() { one.stack }) else 0 }
 
 // Whether every chain of calls of the program fits a thread. Where one does not, [told] says which function begins the
 // largest, what it takes and what most of that comes from.

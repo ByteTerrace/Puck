@@ -26,14 +26,10 @@ positional fn put_lines(
   var is_beside = token > 0
   var is_open = false
   while at < end bound greatest(u32) {
-    let last = u32(min(at + Texts.end_of_part(text[at..] else "", '\n'), end))
-    var comment = last
-    for k in at..max(at, last) {
-      if (text[k..u64(k) + 2] else "") == "//" {
-        comment = k
-        break
-      }
-    }
+    let last = u32(min(Texts.line_end(text, at), end))
+    let comment: u32 = if let found = Texts.find(text = text[at..last] else "", part = "//")
+        then u32(min(at + found, last))
+        else last
     let is_said = (text[comment..u64(comment) + 3] else "") == "///" and comment < last
     if is_said and is_beside == beside {
       if not is_open and not beside { to.truncate(from) }

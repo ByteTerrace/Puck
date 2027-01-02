@@ -144,7 +144,7 @@ export positional fn next_in_order(
   if count <= half {
     let places = &order[0..count]
     if nth == 0 {
-      for i in 0..count { places[i] = u32(i) }
+      Views.count_up(to = places)
       sort_places(places, &order[half..half + count], is_before)
       // Those that are alike stand beside each other now.
       for k in 1..count { if not is_before(a = places[k - 1], b = places[k]) { return none } }

@@ -1,0 +1,4 @@
+// puckc ask  Spacedwords.one  --source
+module Spacedwords
+const one: u32 = 1
+example { one == 1 }

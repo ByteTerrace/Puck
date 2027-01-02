@@ -12,8 +12,10 @@ import MlsWires
 import Os
 import Previews
 import Surroundings
+import Texts
 import Timers
 import Vaults
+import Views
 
 // The bytes of a file that are sealed together, and what that adds.
 const piece: u32 = 32752
@@ -56,23 +58,21 @@ positional fn put_about(w: &MlsWires.Writer, a: About) {
   }
 }
 
-positional fn copy(to: &[u8], from: [u8]) {
-  if length(from) == length(to) { for i in 0..length(to) { to[i] = from[i] } }
-}
-
 /// Reads the next file of a message. Somebody else wrote it, so all of it is looked at, and `false` ends the list.
 export positional fn take_about(r: &MlsWires.Reader, a: &About) -> bool {
   if length(r.rest) == 0 { return false }
   a = About()
   a.is_picture = r.take8() == 1
-  copy(&a.name, r.take(length(a.name)))
-  copy(&a.key, r.take(length(a.key)))
+  // A take gives all that was asked for or nothing, and nothing ends the list below.
+  Views.copy(to = &a.name, from = r.take(length(a.name))) else { }
+  Views.copy(to = &a.key, from = r.take(length(a.key))) else { }
   a.size = r.take64()
   let called = r.take_row()
-  for i in 0..min(length(called), called_most) { a.called[i] = called[i] }
-  a.called_count = u32(min(length(called), called_most))
+  let long = min(length(called), called_most)
+  Views.copy(to = &a.called, from = called[0..long])
+  a.called_count = u32(long)
   if a.is_picture {
-    copy(&a.look, r.take(length(a.look)))
+    Views.copy(to = &a.look, from = r.take(length(a.look))) else { }
     a.look_size = r.take32()
     let wide = r.take16()
     let high = r.take16()
@@ -117,26 +117,22 @@ export positional fn safe_name(called: [u8], to: &[u8; called_most + 8]) -> [u8]
       count = count + 1
     }
   }
-  while count > 0 bound called_most {
-    let last = to[count - 1]
-    if last != '.' and last != ' ' { break }
-    count = sat(count - 1)
-  }
+  count = u32(length(Texts.trimmed_end_where(to[0..count], (c) { c == '.' or c == ' ' })))
   // `CON`, `NUL`, `COM1` and the like, whatever follows behind a point.
-  var stem = count
-  for i in 0..count { if to[i] == '.' and i < stem { stem = i } }
+  let stem = Texts.end_of_part(to[0..count], '.')
   if stem == 3 or stem == 4 {
-    let word = stack([0u8, 0, 0])
-    for i in 0..3 {
-      let c = to[i]
-      word[i] = if c >= 'a' and c <= 'z' then c - 32 else c
-    }
-    let is_device = if stem == 3 then word == "CON" or word == "PRN" or word == "AUX" or word == "NUL"
-        else (word == "COM" or word == "LPT") and to[3] >= '0' and to[3] <= '9'
+    let word = to[0..3]
+    let is_device = if stem == 3
+        then Texts.is_same_word(a = word, b = "CON")
+            or Texts.is_same_word(a = word, b = "PRN")
+            or Texts.is_same_word(a = word, b = "AUX")
+            or Texts.is_same_word(a = word, b = "NUL")
+        else (Texts.is_same_word(a = word, b = "COM") or Texts.is_same_word(a = word, b = "LPT"))
+            and Texts.is_digit(c = to[3])
     if is_device { to[0] = '_' }
   }
   if count == 0 {
-    for i in 0..4u32 { to[i] = "file"[i] }
+    Views.copy(to = to, from = "file")
     count = 4
   }
   return to[0..count]
@@ -248,12 +244,10 @@ export positional fn look_of(p: &Parcels, a: About) -> u32 in 0..looks_most {
 positional fn draw_name(to: &[u8]) { let _ = Surroundings.random(&to) }
 
 positional fn free_job(p: &Parcels) -> u32 in 0..jobs_most? {
-  for i in 0..jobs_most { if p.jobs[i].way == .free { return i } }
-  for i in 0..jobs_most {
-    if p.jobs[i].way == .done or p.jobs[i].way == .failed {
-      p.jobs[i] = Job()
-      return i
-    }
+  if let i = first(for i in 0..jobs_most where p.jobs[i].way == .free) { return i }
+  if let i = first(for i in 0..jobs_most where p.jobs[i].way == .done or p.jobs[i].way == .failed) {
+    p.jobs[i] = Job()
+    return i
   }
   return none
 }
@@ -274,7 +268,7 @@ export positional fn send(
   let i = free_job(&p) else { return false }
   let j = &p.jobs[i]
   j = Job()
-  for k in 0..length(path) { j.path[k] = path[k] }
+  Views.copy(to = &j.path, from = path)
   j.path_count = u32(length(path))
   let file = unsafe { Os.open_read(path = address(j.path)) }
   if file == 0 { return false }
@@ -287,8 +281,9 @@ export positional fn send(
   draw_name(&a.name)
   draw_name(&a.key)
   a.size = bytes
-  for k in 0..min(length(called), called_most) { a.called[k] = called[k] }
-  a.called_count = u32(min(length(called), called_most))
+  let long = min(length(called), called_most)
+  Views.copy(to = &a.called, from = called[0..long])
+  a.called_count = u32(long)
   if size.wide > 0 {
     let count = Previews.pack(pixels, size, &packed(p, i))
     if count > 0 {
@@ -317,7 +312,7 @@ export positional fn bring(p: &Parcels, a: About, path: [u8]) -> bool {
   let i = free_job(&p) else { return false }
   let j = &p.jobs[i]
   j = Job()
-  for k in 0..length(path) { j.path[k] = path[k] }
+  Views.copy(to = &j.path, from = path)
   j.path_count = u32(length(path))
   unsafe { j.file = Os.open_new(path = address(j.path)) }
   if j.file == 0 { return false }
@@ -336,8 +331,7 @@ export positional fn cancel(p: &Parcels, i: u32 in 0..jobs_most) {
 
 /// The job for the file with this [name], if there is or was one.
 export positional fn job_of(p: Parcels, name: [u8; 16]) -> u32 in 0..jobs_most? {
-  for i in 0..jobs_most { if p.jobs[i].way != .free and p.jobs[i].about.name == name { return i } }
-  return none
+  return first(for i in 0..jobs_most where p.jobs[i].way != .free and p.jobs[i].about.name == name)
 }
 
 /// How much of a job is done, in hundredths.
@@ -358,7 +352,8 @@ positional fn seal(opens: bool, j: Job, bytes: [u8], to: &[u8]) -> u64? {
   let nonce = stack([u8; 12])
   let number = j.at / piece
   nonce[3] = if j.is_look then 1 else 0
-  for i in 0..8 { nonce[11 - i] = u8((number >> (8 * u32(i))) & 255) }
+  let high_first = stack(MlsWires.Writer(to = &nonce[4..12]))
+  high_first.put64(number)
   let more = stack(MlsWires.Writer(to = stack([u8; 24])))
   if j.is_look { more.put(j.about.look) } else { more.put(j.about.name) }
   more.put64(whole(j))
@@ -419,7 +414,7 @@ positional fn work_on(p: &Parcels, j: &Job, i: u32 in 0..=jobs_most) {
     let bytes = p.plain[0..done]
     if j.is_look {
       let to = &packed(p, i)[j.at..] else { return }
-      for k in 0..min(length(bytes), length(to)) { to[k] = bytes[k] }
+      Views.copy(to = to, from = bytes[0..min(length(bytes), length(to))])
     } else if not Os.write(file = j.file, bytes = bytes) {
       j.has_failed = true
       return
@@ -531,8 +526,9 @@ positional fn step_down(p: &Parcels, c: &Circles.Circle, j: &Job, now: Timers.Re
       j.has_failed = true
       return false
     }
-    for k in 0..min(c.part.count, sealed) { j.buffer[k] = c.part.bytes[k] }
-    j.count = min(c.part.count, sealed)
+    let count = min(c.part.count, sealed)
+    Views.copy(to = &j.buffer, from = c.part.bytes[0..count])
+    j.count = count
     j.is_full = true
     wrap(p.news += 1)
     return false

@@ -90,10 +90,7 @@ export positional fn module_in(text: [u8]) -> [u8] {
   while r.rest != "" bound greatest(u32) {
     let line = stack(Texts.Cursor(rest = r.read_line()))
     if not line.consume_prefix("module ") { continue }
-    let name = Texts.trimmed(line.rest)
-    var count: u64 = 0
-    while count < length(name) and Texts.is_name_byte(c = name[count]) bound greatest(u32) { count += 1 }
-    return name[0..count]
+    return Texts.name_at(Texts.trimmed(line.rest), 0)
   }
   return ""
 }
@@ -179,9 +176,9 @@ export positional fn tells(
       if not has_world(text, name) { continue }
       let said = stack(Texts.Writer(to = stack([u8; 160])))
       // The first page says it better of the worlds that it has.
-      for k in 0..length(SiteHome.cards) { if SiteHome.cards[k].name == name { said.write(SiteHome.cards[k].says) } }
+      said.write(first(for card in SiteHome.cards where card.name == name { card.says }) else "")
       if said.used == 0 { write_sentence(&said, text) }
-      for part in stack([name, "\t", short_of(said.shortened()), "\n"]) { room.push_all(&to, part) }
+      room.push_parts(&to, [name, "\t", short_of(said.shortened()), "\n"])
     }
   }
   return true

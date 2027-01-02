@@ -12,6 +12,7 @@ import Decks
 import DotLetters
 import Gamepads
 import MulCrc
+import Paints
 import PlayerDevices
 import Views
 input players: [PlayerDevices.State?; 2]
@@ -103,7 +104,8 @@ positional fn change_cartridge(s: &State, image: [u8], own: u64, chip: [u8]) {
   let shelf = &s.shelves[shelf_of(s.shelves, own)]
   if shelf.of != own { return }
   let to = Decks.kept(&s.deck)
-  for i in 0..min(length(to), Decks.kept_most) { to[i] = shelf.bytes[i] }
+  let count = min(length(to), Decks.kept_most)
+  Views.copy(to = &to, from = shelf.bytes[0..count])
 }
 
 example {
@@ -149,7 +151,7 @@ positional fn write(to: &[u16; DeckPictures.pixels], line: u32 in 0..14, words: 
 }
 
 positional fn say(to: &[u16; DeckPictures.pixels], image: [u8], why: DeckCartridges.Refusal) {
-  for i in 0..DeckPictures.pixels { to[i] = paper }
+  Views.fill(to = &to, value = paper)
   if length(image) == 0 {
     write(&to, 5, "No cartridge is in.")
     write(&to, 7, "--data cartridge=")
@@ -188,14 +190,7 @@ const key_r: u32 = 19
 
 positional fn holds(d: PlayerDevices.State, one: u32 in 0..256, two: u32 in 0..256) -> bool {
   // A key that is up again already counts for one world tick.
-  return PlayerDevices.is_down(devices = d, key = one)
-      or PlayerDevices.is_down(devices = d, key = two)
-      or PlayerDevices.is_struck(devices = d, key = one)
-      or PlayerDevices.is_struck(devices = d, key = two)
-}
-
-positional fn touches(d: PlayerDevices.State, some: Gamepads.Buttons) -> bool {
-  return Gamepads.is_down(gamepad = d.gamepad, some = some) or Gamepads.is_pressed(gamepad = d.gamepad, some = some)
+  return PlayerDevices.holds_key(devices = d, key = one) or PlayerDevices.holds_key(devices = d, key = two)
 }
 
 /// The buttons of the old pad that somebody holds with these devices. Its cross could not be pressed on two sides at
@@ -211,10 +206,10 @@ export positional fn buttons_of(d: PlayerDevices.State) -> DeckMachines.Buttons 
   if down and not up { all = all | .down }
   if left and not right { all = all | .left }
   if right and not left { all = all | .right }
-  if holds(d, key_x, key_k) or touches(d, .south | .east) { all = all | .a }
-  if holds(d, key_z, key_j) or touches(d, .west | .north) { all = all | .b }
-  if holds(d, key_enter, key_enter) or touches(d, .start) { all = all | .start }
-  if holds(d, key_shift, key_backspace) or touches(d, .back) { all = all | .select }
+  if holds(d, key_x, key_k) or Gamepads.holds(gamepad = d.gamepad, some = .south | .east) { all = all | .a }
+  if holds(d, key_z, key_j) or Gamepads.holds(gamepad = d.gamepad, some = .west | .north) { all = all | .b }
+  if holds(d, key_enter, key_enter) or Gamepads.holds(gamepad = d.gamepad, some = .start) { all = all | .start }
+  if holds(d, key_shift, key_backspace) or Gamepads.holds(gamepad = d.gamepad, some = .back) { all = all | .select }
   return all
 }
 
@@ -342,12 +337,6 @@ positional fn place_of(x: i32, y: i32) -> u32 in 0..DeckPictures.pixels {
   return u32(clamp(y, 0, i32(Decks.tall) - 1)) * Decks.wide + u32(clamp(x, 0, i32(Decks.wide) - 1))
 }
 
-// The light of a color. Two lights can be mixed, and two colors cannot.
-positional fn light_of(color: u32) -> float32x3 {
-  let c: float32x3 = 0.00392156862 * (float32(color & 255), float32((color >> 8) & 255), float32((color >> 16) & 255))
-  return c * c * (c * 0.28 + 0.72)
-}
-
 // The dots of the machine were a seventh wider than they are high. The picture is as large as the window has room for, and
 // its dots have sharp edges: only a point of the window on such an edge has something of two.
 pass screen_of_console: graphics(screen, clear = (0, 0, 0, 1)) {
@@ -364,10 +353,10 @@ pass screen_of_console: graphics(screen, clear = (0, 0, 0, 1)) {
     let x: i32 = sat(floor(place.x))
     let y: i32 = sat(floor(place.y))
     let part = clamp((place - (float32(x), float32(y)) - 0.5) * size + 0.5, 0, 1)
-    let a = light_of(latest(picture[place_of(x, y)]))
-    let b = light_of(latest(picture[place_of(wrap(x + 1), y)]))
-    let c = light_of(latest(picture[place_of(x, wrap(y + 1))]))
-    let d = light_of(latest(picture[place_of(wrap(x + 1), wrap(y + 1))]))
+    let a = Paints.light_of(latest(picture[place_of(x, y)]))
+    let b = Paints.light_of(latest(picture[place_of(wrap(x + 1), y)]))
+    let c = Paints.light_of(latest(picture[place_of(x, wrap(y + 1))]))
+    let d = Paints.light_of(latest(picture[place_of(wrap(x + 1), wrap(y + 1))]))
     let upper: float32x3 = a * (1 - part.x) + b * part.x
     let lower: float32x3 = c * (1 - part.x) + d * part.x
     (upper * (1 - part.y) + lower * part.y, 1)

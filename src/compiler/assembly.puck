@@ -10,6 +10,7 @@ import Assembler
 import Instructions
 import Lists
 import Notes
+import Texts
 
 /// A label by its name.
 export struct Named { name: [u8] label: u32 }
@@ -27,14 +28,14 @@ struct Register { number: u8 size: u8 }
 // The register with this name, in which [lane] stands for `x`.
 positional fn register(word: [u8], lane: u8) -> Register? {
   if word == "x" { return Register(number = lane, size = 8) }
-  if length(word) > 3 and word[0..3] == "xmm" {
-    let number = whole(word[3..]) else { return none }
+  if let digits = Texts.without_start(text = word, front = "xmm") {
+    let number = whole(digits) else { return none }
     return Register(number = 16 | u8(number & 15), size = 0)
   }
   for r: u8 in 0..16 {
-    if Instructions.word(names, r) == word { return Register(number = r, size = 8) }
-    if Instructions.word(middle, r) == word { return Register(number = r, size = 4) }
-    if Instructions.word(low, r) == word { return Register(number = r, size = 1) }
+    if Texts.nth_part(names, ' ', r) == word { return Register(number = r, size = 8) }
+    if Texts.nth_part(middle, ' ', r) == word { return Register(number = r, size = 4) }
+    if Texts.nth_part(low, ' ', r) == word { return Register(number = r, size = 1) }
   }
   return none
 }

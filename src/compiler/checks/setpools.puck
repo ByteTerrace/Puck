@@ -7,9 +7,11 @@ module SetPools
 import Arenas
 import Growable
 import Indexes
+import Integers
 import Lists
 import Memory
 import Supplies
+import Views
 
 /// The set without members.
 export const empty: u32 = 0
@@ -77,15 +79,9 @@ export positional fn has(p: &Pool, set: u32, one: u32) -> bool {
   if set == empty { return false }
   if set & single != 0 { return set & most == one }
   let row = p.rows.get(i64(set) - 1) else Row()
-  var low = row.at
-  var end = sat(row.at + row.count)
-  while low < end bound 40 {
-    let middle = low + (end - low) / 2
-    let had = p.members.get(middle) else 0
-    if had == one { return true }
-    if had < one { low = sat(middle + 1) } else { end = middle }
-  }
-  return false
+  let mine: [u32] = p.members.used()[row.at..sat(row.at + row.count)] else []
+  let at = Views.partition_point(items = mine, before = (had) { had < one })
+  return at < length(mine) and mine[at] == one
 }
 
 // The set of the members from [at] on, which stand sorted at the end of the list and leave it if the set is there.
@@ -130,12 +126,13 @@ export positional fn both(p: &Pool, a: u32, b: u32) -> u32 {
   let x = min(a, b)
   let y = max(a, b)
   if length(p.answers) == 0 { p.answers = p.room.zeros(kept_answers) }
-  let slot = u32(hash((u64(x) << 32) | y) >> (64 - answer_bits))
+  let slot = u32(hash(Integers.u64_of(high = x, low = y)) >> (64 - answer_bits))
   let had = p.answers[slot] else Answer()
   if had.a == x and had.b == y { return had.made }
   let at = p.members.count
   let many = size(&p, x)
   let more = size(&p, y)
+  var made = empty
   var i: u32 = 0
   var j: u32 = 0
   while i < many or j < more bound greatest(u32) {
@@ -145,7 +142,16 @@ export positional fn both(p: &Pool, a: u32, b: u32) -> u32 {
     if right <= left { j = (j + 1) }
     p.room.push(&p.members, min(left, right))
   }
-  let made = settle(&p, at)
+  // A set that has all of the other one is the answer, and most questions are of that kind: nothing is looked up then.
+  let count = p.members.count - at else 0
+  if count == more {
+    made = y
+  } else if count == many {
+    made = x
+  } else {
+    made = settle(&p, at)
+  }
+  if made == x or made == y { p.members.truncate(at) }
   if let to = &p.answers[slot] { to = Answer(a = x, b = y, made = made) }
   return made
 }
@@ -160,13 +166,8 @@ export positional fn gathered(p: &Pool, items: [u32]) -> u32 {
   let mine: &[u32] = p.members.used()[at..] else []
   if not all(for n in 1..length(mine) { mine[n - 1] < mine[n] }) {
     p.room.sort(mine)
-    var last: u32 = 0
-    for n in 1..length(mine) {
-      if mine[n] == (mine[last] else 0) { continue }
-      last = (last + 1)
-      mine[last] = mine[n] else { break }
-    }
-    p.members.truncate(((at + last) + 1))
+    let kept = Views.drop_repeats(items = mine, same = (a, b) { a == b })
+    p.members.truncate(sat(u64(at) + kept))
   }
   return settle(&p, at)
 }
@@ -236,4 +237,7 @@ example {
   let c = with(&p, a, 5)
   size(&p, c) == 3 and common(&p, c, a) == a and swapped(&p, c, 5, 3) == a
   those(&p, c, (k) { k > 3 }) == both(&p, one(5), one(9))
+  // What has all of the other one is the answer, and leaves nothing behind.
+  let held = p.members.count
+  both(&p, c, a) == c and both(&p, c, one(5)) == c and both(&p, a, one(9)) == a and p.members.count == held
 }

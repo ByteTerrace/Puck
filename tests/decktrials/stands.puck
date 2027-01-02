@@ -7,6 +7,8 @@ import DeckPictures
 import DeckRunners
 import DeckTones
 import MulCrc
+import Multipliers
+import Texts
 import WildCartridges
 
 /// Mean ticks in a rendered NTSC picture.
@@ -35,8 +37,8 @@ export positional fn begin(s: &Stand, image: [u8], phase: u32 in 0..5) -> DeckCa
   let bytes = DeckCartridges.memory_of(cartridge = s.cartridge)
   let memory = &s.memory[0..bytes] else { return .memory }
   s.chips = DeckBoards.Chips(image = image, memory = memory)
-  for i in 0..length(s.memory) { s.memory[i] = 0 }
-  for i in 0..DeckPictures.pixels { s.picture[i] = 0 }
+  s.memory = 0
+  s.picture = 0
   s.tones = DeckTones.Tones()
   DeckMachines.begin(
     &s.deck,
@@ -81,7 +83,7 @@ export positional fn stir(s: &Stand, chance: u64) {
 /// Has the processor go on somewhere else with other registers, if it stands between two instructions, and puts
 /// something else into a part of the memory. A program by chance gets nowhere for long without that.
 export positional fn jolt(s: &Stand, chance: u64) {
-  let more = wrap(chance * 0x9E3779B97F4A7C15)
+  let more = wrap(chance * Multipliers.golden)
   for i in 0..8u32 { s.deck.ram[(u32(more >> 53) + i) & 2047] = u8((chance >> (8 * i)) & 0xFF) }
   let c = &s.deck.processor
   // One that an opcode has stopped for good would have nothing more to show.
@@ -169,8 +171,7 @@ export positional fn difference(a: &Stand, b: &Stand) -> [u8] {
 export positional fn place(a: &Stand, b: &Stand) -> u64 {
   let one = unsafe { view_from_pointer([u8], address(a.deck.picture), size(DeckPictures.Picture)) }
   let two = unsafe { view_from_pointer([u8], address(b.deck.picture), size(DeckPictures.Picture)) }
-  for i in 0..length(one) { if one[i] != two[i] { return i } }
-  return length(one)
+  return Texts.shared_prefix_length(a = one, b = two)
 }
 
 /// Goes [ticks] on in the way that [Stand.is_plain] says.
@@ -225,10 +226,13 @@ export positional fn digest(s: &Stand, all: u64) -> u64 {
     u64(s.deck.sound.cycle),
     u64(s.deck.sound.samples.left)
   ]) {
-    sum = wrap((sum ^ (sum >> 32) ^ n) * 0x9E3779B97F4A7C15)
+    sum = stirred(sum, n)
   }
   return sum
 }
+
+// Mixes [n] into the digest [sum].
+positional fn stirred(sum: u64, n: u64) -> u64 { return wrap((sum ^ (sum >> 32) ^ n) * Multipliers.golden) }
 
 /// Adds all of its memories and the picture.
 export positional fn digest_memory(s: &Stand, all: u64) -> u64 {
@@ -238,6 +242,6 @@ export positional fn digest_memory(s: &Stand, all: u64) -> u64 {
   sum = MulCrc.hash(data = p.memory, seed = sum)
   sum = MulCrc.hash(data = p.objects, seed = sum)
   unsafe { sum = MulCrc.hash(data = view_from_pointer([u8], address(s.picture), 2 * DeckPictures.pixels), seed = sum) }
-  for i in 0..32 { sum = wrap((sum ^ (sum >> 32) ^ p.palette[i]) * 0x9E3779B97F4A7C15) }
+  for i in 0..32 { sum = stirred(sum, p.palette[i]) }
   return sum
 }

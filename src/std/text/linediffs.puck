@@ -230,13 +230,13 @@ property(from: [u8], into: [u8]) {
   var at: u64 = 0
   for e in edits {
     let same = before[at..e.a] else { return false }
-    for line in same { room.push_all(&made, line) }
+    room.push_parts(&made, same)
     let come = after[e.b..e.end_b] else { return false }
-    for line in come { room.push_all(&made, line) }
+    room.push_parts(&made, come)
     at = e.end_a
   }
   let same = before[at..] else { return false }
-  for line in same { room.push_all(&made, line) }
+  room.push_parts(&made, same)
   made.used() == now and not room.short
 }
 

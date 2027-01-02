@@ -27,6 +27,9 @@ import Words
 
 const nowhere: u32 = Grammar.nowhere
 
+// What a folder that is in no list stands on, one path from the root of the checkout in a line.
+const beside: [u8] = "beside.sources"
+
 struct Item {
   page: u32
   start: u32
@@ -62,6 +65,27 @@ struct Walk {
   whole: bool
   groups: Lists.List([u8])
   tools: u32? = none
+}
+
+// Puts behind the paths of [scope] what the unlisted folder [folder] takes from other folders: its file [beside] names
+// them. Without that file it takes nothing. Returns false once it said why it cannot.
+positional fn stands_on(m: &Shell.Shell, home: [u8], folder: [u8], scope: &NameBook.Scope) -> bool {
+  let list = m.room.joined([folder, "/", beside])
+  if Shell.is_absent(list) { return true }
+  let text = m.read(list) else { return Checkouts.refuse(first = "cannot read ", second = list, third = "") == 0 }
+  let paths = stack(Lists.List(Shell.Path))
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let line = Texts.trimmed(lines.read_part('\n'))
+    if line != "" { m.room.push(&paths, Shell.Path(text = m.whole(m.room.joined([home, "/", line])))) }
+  }
+  let files = stack(Lists.List(Shell.Path))
+  let missing = Checkouts.list(&m, paths.used(), &files) else { return false }
+  if missing != "" {
+    return Checkouts.refuse(first = list, second = " names what is not there: ", third = missing) == 0
+  }
+  m.room.push_all(&scope.paths, files.used())
+  return true
 }
 
 // An explicit list is one program. Otherwise take even programs with no entry, and include the worlds
@@ -122,7 +146,10 @@ positional fn checkout(m: &Shell.Shell, scope: &NameBook.Scope, w: &Walk) -> boo
   for one in all.used() {
     if known.contains(one.text) { continue }
     let folder = Paths.folder_of(one.text)
-    if folder != last { m.room.push(&scope.paths, Shell.Path(text = CommandLine.opt_and.name)) }
+    if folder != last {
+      m.room.push(&scope.paths, Shell.Path(text = CommandLine.opt_and.name))
+      if not stands_on(&m, home, folder, &scope) { return false }
+    }
     last = folder
     m.room.push(&scope.paths, one)
   }

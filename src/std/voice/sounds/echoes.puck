@@ -6,6 +6,7 @@
 /// Cancellation with Double-Talk", 2007), so that it does not learn from the voice of the one here.
 module Echoes
 import Spectra
+import Views
 
 export const block: u32 = 480
 const parts: u32 = 20
@@ -40,8 +41,8 @@ export positional fn cancel(
   to: &[float32; block],
 ) {
   // The newest block of what was played, behind the ones before.
-  for i in 0..Spectra.size - block { e.far[i] = e.far[i + block] }
-  for i in 0..block { e.far[Spectra.size - block + i] = played[i] }
+  Views.copy_within(items = &e.far, to = 0, from = block, count = Spectra.size - block)
+  Views.copy_items(to = &e.far[Spectra.size - block..], from = played)
   e.at = (e.at + parts - 1) % parts
   Spectra.forward(t, e.far, &e.spoken[e.at])
   let now = e.at
@@ -141,6 +142,6 @@ positional fn power_of(e: Echo, x: u32 in 0..parts) -> float32 {
 positional fn shorten(e: &Echo, t: Spectra.Turns, p: u32 in 0..parts) {
   let time = stack([float32; Spectra.size])
   Spectra.backward(t, e.way[p], &time)
-  for i in block..Spectra.size { time[i] = 0.0 }
+  Views.fill(to = &time[block..], value = 0.0)
   Spectra.forward(t, time, &e.way[p])
 }

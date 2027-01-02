@@ -100,7 +100,7 @@ export positional fn run(c: &Edited.Code, ordered: bool, widest: u32 in 32..=64)
   w.stretches = c.room.zeros(c.steps.count)
   w.order = c.room.zeros(c.steps.count)
   w.uses = c.room.zeros(c.values.count)
-  for at in c.order(0) { for v in c.reads(at) { w.uses[v] = sat(w.uses[v] + 1) else { return false } } }
+  if not c.count_reads(w.uses) { return false }
   for region in 0..c.regions.count {
     end(&w)
     var at = c.ends(region).first

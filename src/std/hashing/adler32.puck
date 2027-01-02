@@ -1,6 +1,7 @@
 /// Adler-32, the checksum that ends a text of zlib (RFC 1950, sections 8.2 and 9). It finds what a line has broken, and
 /// is weak for texts of a few bytes. Nothing but zlib asks for it. For another checksum take [Crcs].
 module Adler32
+import Bits
 import Views
 
 // The largest prime below 2^16.
@@ -32,7 +33,7 @@ export positional fn of(data: [u8]) -> u32 {
     x = wrap(x + one)
     y = wrap(y + x)
   }
-  return ((y % largest_prime) << 16) | (x % largest_prime)
+  return Bits.halves(low = x % largest_prime, high = y % largest_prime)
 }
 
 // An object of Git and a row of a picture.

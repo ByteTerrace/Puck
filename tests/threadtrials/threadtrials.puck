@@ -34,7 +34,7 @@ unsafe fn command(start: ptr) -> u32 {
   if not m.open(start, &why) { return m.end(1) }
   let given = stack(Lists.List(Environment.Argument))
   if not m.environment.arguments(&m.room, &given, &why) { return m.end(2) }
-  let word = (given.used()[0] else Environment.Argument()).text
+  let word = Environment.word(given.used(), 0)
   let milliseconds = u32(min(Texts.parse_u64(text = word) else 500, 3600000))
   var is_right = places_return(milliseconds = milliseconds)
   if not places_edit(milliseconds = milliseconds) { is_right = false }

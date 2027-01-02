@@ -10,6 +10,7 @@ import Parts
 import Signs
 import Styles
 import Texts
+import Placements
 
 /// The input for a style sheet.
 export struct Sheet {
@@ -156,11 +157,7 @@ positional fn root(w: &Texts.Writer, sheet: Sheet, paints: u64, shadows: u32) {
       w.write(", ")
     }
     if sheet.theme.times == .both {
-      w.write("light-dark(")
-      hex(&w, shade.light)
-      w.write(", ")
-      hex(&w, shade.dark)
-      w.write(")")
+      light_dark(&w, shade)
     } else {
       hex(&w, if sheet.theme.times == .day then shade.light else shade.dark)
     }
@@ -173,9 +170,16 @@ positional fn root(w: &Texts.Writer, sheet: Sheet, paints: u64, shadows: u32) {
 
 /// Writes a color in the form `#0b636d`.
 export positional fn hex(w: &Texts.Writer, color: u32 in 0..1 << 24) {
-  let room = stack([u8; Texts.longest_number])
   w.write("#")
-  w.write(Texts.hexadecimal(value = color, least = 6, capitals = false, to = &room))
+  w.write_hexadecimal(value = color, least = 6)
+}
+
+positional fn light_dark(w: &Texts.Writer, shade: Styles.Shade) {
+  w.write("light-dark(")
+  hex(&w, shade.light)
+  w.write(", ")
+  hex(&w, shade.dark)
+  w.write(")")
 }
 
 positional fn base(w: &Texts.Writer, sheet: Sheet) {
@@ -183,7 +187,7 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
   w.write("* {\n  box-sizing: border-box;\n  margin: 0;\n  padding: 0;\n}\n\n")
   w.write(if sheet.is_part then ":host {\n" else "body {\n  background: var(--page);\n")
   w.write("  color: ")
-  w.write(if sheet.is_part then "var(--_text)" else "var(--text)")
+  paint(&w, .text, sheet.is_part)
   if sheet.is_part {
     // The surrounding page determines the font, unless the theme sets one.
     w.write(";\n  font-size: 1rem;\n  line-height: ")
@@ -249,7 +253,7 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
   }
   if has(k, .range) {
     w.write("\n[type=\"range\"] {\n  width: 100%;\n  height: 1.25rem;\n  accent-color: ")
-    w.write(if sheet.is_part then "var(--_accent)" else "var(--accent)")
+    paint(&w, .accent, sheet.is_part)
     w.write(";\n}\n")
   }
   if has(k, .dialog) {
@@ -259,12 +263,12 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
   if has(k, .area) { w.write("\ntextarea {\n  width: 100%;\n  height: 6rem;\n  resize: none;\n}\n") }
   if has(k, .field) or has(k, .area) {
     w.write("\n::placeholder {\n  color: ")
-    w.write(if sheet.is_part then "var(--_quiet)" else "var(--quiet)")
+    paint(&w, .quiet, sheet.is_part)
     w.write(";\n  opacity: 1;\n}\n")
   }
   if has(k, .check) or has(k, .choice) {
     w.write("\n[type=\"checkbox\"], [type=\"radio\"] {\n  flex: none;\n  width: 1.25rem;\n  height: 1.25rem;\n  accent-color: ")
-    w.write(if sheet.is_part then "var(--_accent)" else "var(--accent)")
+    paint(&w, .accent, sheet.is_part)
     w.write(";\n}\n")
   }
   if has(k, .check) {
@@ -290,16 +294,16 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
   if has(k, .image) { w.write("\nimg {\n  display: block;\n  max-width: 100%;\n  height: auto;\n}\n") }
   if has(k, .progress) {
     w.write("\nprogress {\n  width: 100%;\n  height: 0.5rem;\n  accent-color: ")
-    w.write(if sheet.is_part then "var(--_accent)" else "var(--accent)")
+    paint(&w, .accent, sheet.is_part)
     w.write(";\n}\n")
   }
   if has(k, .rule) {
     w.write("\nhr {\n  height: 1px;\n  border: 0;\n  background: ")
-    w.write(if sheet.is_part then "var(--_line)" else "var(--line)")
+    paint(&w, .line, sheet.is_part)
     w.write(";\n}\n")
   }
   w.write("\n:focus-visible {\n  outline: 3px solid ")
-  w.write(if sheet.is_part then "var(--_accent)" else "var(--accent)")
+  paint(&w, .accent, sheet.is_part)
   w.write(";\n  outline-offset: 2px;\n}\n")
   // A menu cuts off what lies outside of it, so a line around one of its parts lies inside.
   if has(k, .dialog) {
@@ -367,13 +371,7 @@ positional fn paint(w: &Texts.Writer, of: Styles.Paint, is_part: bool) {
   match of {
     clear { w.write("transparent") }
     rgb(n) { hex(&w, n) }
-    pair(shade) {
-      w.write("light-dark(")
-      hex(&w, shade.light)
-      w.write(", ")
-      hex(&w, shade.dark)
-      w.write(")")
-    }
+    pair(shade) { light_dark(&w, shade) }
     else {
       w.write(if is_part then "var(--_" else "var(--")
       w.write(Styles.name_of(paint = of))
@@ -384,7 +382,7 @@ positional fn paint(w: &Texts.Writer, of: Styles.Paint, is_part: bool) {
 
 // Writes one declaration of a rule, indented by [deep] levels. [value] writes its value.
 positional fn says(w: &Texts.Writer, deep: u32, property: [u8], value: fn()) {
-  for _ in 0..deep bound 16 { w.write("  ") }
+  w.write_repeated(byte = ' ', count = 2 * u64(deep))
   w.write(property)
   w.write(": ")
   value()
@@ -412,7 +410,7 @@ positional fn edges(w: &Texts.Writer, deep: u32, of: Styles.Edges) {
   })
 }
 
-positional fn spread_name(of: Styles.Spread) -> [u8] {
+positional fn spread_name(of: Placements.Spread) -> [u8] {
   return match of {
     start { "start" }
     center { "center" }
@@ -422,7 +420,7 @@ positional fn spread_name(of: Styles.Spread) -> [u8] {
     evenly { "space-evenly" }
   }
 }
-positional fn align_name(of: Styles.Align) -> [u8] {
+positional fn align_name(of: Placements.Align) -> [u8] {
   return match of { stretch { "stretch" } start { "start" } center { "center" } end { "end" } }
 }
 
@@ -589,20 +587,17 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
     w.write("\n  @media (prefers-reduced-motion: no-preference) {\n    transition: ")
     w.write_number(u16(s.motion))
     w.write("ms ease-out;\n    transition-property: ")
-    var many: u32 = 0
-    for name in stack([
-      if moves(s, (l) { l.border != none }) then "border-color" else "",
-      if moves(s, (l) { l.background != none }) then "background-color" else "",
-      if moves(s, (l) { l.shadow != none }) then "box-shadow" else "",
-      if moves(s, (l) { l.color != none }) then "color" else "",
-      if moves(s, (l) { l.opacity != none }) then "opacity" else "",
-      if moves(s, (l) { l.lift != none }) then "translate" else ""
-    ]) {
-      if name == "" { continue }
-      if many > 0 { w.write(", ") }
-      w.write(name)
-      many = 1
-    }
+    w.write_joined(
+      parts = stack([
+        if moves(s, (l) { l.border != none }) then "border-color" else "",
+        if moves(s, (l) { l.background != none }) then "background-color" else "",
+        if moves(s, (l) { l.shadow != none }) then "box-shadow" else "",
+        if moves(s, (l) { l.color != none }) then "color" else "",
+        if moves(s, (l) { l.opacity != none }) then "opacity" else "",
+        if moves(s, (l) { l.lift != none }) then "translate" else ""
+      ]),
+      between = ", ",
+    )
     w.write(";\n  }\n")
   }
   if let look = s.hover {
@@ -710,13 +705,7 @@ positional fn chosen(w: &Texts.Writer, kinds: u64) {
   ])
   let many = count(for way in ways where way != "")
   w.write(if many > 1 then "&:is(" else "&")
-  var is_first = true
-  for way in ways {
-    if way == "" { continue }
-    if not is_first { w.write(", ") }
-    w.write(way)
-    is_first = false
-  }
+  w.write_joined(parts = ways, between = ", ")
   if many > 1 { w.write(")") }
 }
 
@@ -803,13 +792,13 @@ example {
   let w = stack(Texts.Writer(to = stack([u8; 256])))
   let wide = Styles.Change(from = .px(9), align = .end)
   change(&w, Styles.Style(flow = .layers), wide, false, true)
-  Texts.find(text = w.shortened(), part = "    place-items: end;\n") != none
+  Texts.contains(text = w.shortened(), part = "    place-items: end;\n")
   w.used = 0
   change(&w, Styles.Style(flow = .row), wide, false, true)
-  Texts.find(text = w.shortened(), part = "    align-items: end;\n") != none
+  Texts.contains(text = w.shortened(), part = "    align-items: end;\n")
   w.used = 0
   change(&w, Styles.Style(align = .center), Styles.Change(from = .px(9), flow = .layers), false, true)
-  Texts.find(text = w.shortened(), part = "    place-items: center;\n") != none
+  Texts.contains(text = w.shortened(), part = "    place-items: center;\n")
 }
 
 // The change of somebody with a mouse, at any width and from some width on.
@@ -845,7 +834,7 @@ example {
   let from = Texts.find(text = all, part = "\n.") else 0
   all[from..] == "\n.tool-bar {\n  display: flex;\n  gap: 0.5rem;\n  width: 50%;\n  background-color: var(--surface);\n\n  @media (prefers-reduced-motion: no-preference) {\n    transition: 120ms ease-out;\n    transition-property: background-color, translate;\n  }\n\n  @media (hover: hover) {\n    &:hover {\n      background-color: var(--soft);\n      translate: 0 -1px;\n    }\n  }\n\n  @media (width >= 40rem) {\n    gap: 1rem;\n  }\n}\n"
   // Colors that nothing uses are left out.
-  Texts.find(text = all, part = "--surface:") != none and Texts.find(text = all, part = "--danger:") == none
+  Texts.contains(text = all, part = "--surface:") and not Texts.contains(text = all, part = "--danger:")
 }
 
 example {
@@ -857,9 +846,9 @@ example {
     name = (_, _) { },
   )
   let all = to.written() else { return false }
-  Texts.find(text = all, part = "font-family: InterfaceText;") != none
-  Texts.find(text = all, part = "url(\"two.ttf\");\n  font-weight: 700;") != none
-  Texts.find(text = all, part = "InterfaceText, sans-serif;") != none
+  Texts.contains(text = all, part = "font-family: InterfaceText;")
+  Texts.contains(text = all, part = "url(\"two.ttf\");\n  font-weight: 700;")
+  Texts.contains(text = all, part = "InterfaceText, sans-serif;")
 }
 
 // A sign in place of the text of a button, and one over the edge of a box.

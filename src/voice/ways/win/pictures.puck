@@ -5,8 +5,10 @@
 /// All of it is for one thread.
 module Pictures
 import Durations
+import Integers
 import Os
 import Timers
+import Views
 
 unsafe {
   foreign c {
@@ -156,9 +158,14 @@ positional unsafe fn type_of(sort: ptr, wide: u32, high: u32, rate: u32) -> ptr 
   let _ = set_id(at = method(t, 24), of = t, key_ = address(key_major), value = address(video))
   let _ = set_id(at = method(t, 24), of = t, key_ = address(key_sort), value = sort)
   if wide != 0 {
-    let _ = set_u64(at = method(t, 22), of = t, key_ = address(key_size), value = (u64(wide) << 32) | high)
-    let _ = set_u64(at = method(t, 22), of = t, key_ = address(key_rate), value = (u64(rate) << 32) | 1)
-    let _ = set_u64(at = method(t, 22), of = t, key_ = address(key_shape), value = (1 << 32) | 1)
+    let _ = set_u64(
+      at = method(t, 22),
+      of = t,
+      key_ = address(key_size),
+      value = Integers.u64_of(high = wide, low = high),
+    )
+    let _ = set_u64(at = method(t, 22), of = t, key_ = address(key_rate), value = Integers.u64_of(high = rate, low = 1))
+    let _ = set_u64(at = method(t, 22), of = t, key_ = address(key_shape), value = Integers.u64_of(high = 1, low = 1))
   }
   let _ = set_u32(at = method(t, 21), of = t, key_ = address(key_lines), value = 2)
   return t
@@ -621,7 +628,7 @@ export positional fn put(p: &Pictures, bytes: [u8], is_whole: bool) -> bool {
   let sample = unsafe {
     sample_with(count, (to) {
       let out = view_from_pointer(&[u8], to, count)
-      for i in 0..length(out) { out[i] = bytes[i] }
+      Views.copy(to = out, from = bytes[0..count])
     })
   }
   if unsafe { sample == null } { return false }
@@ -677,7 +684,7 @@ positional fn turn_out(from: [u8], wide: u32, high: u32, to: &[u32], step: u32, 
       out[x] = 0xFF000000 | (r << 16) | (g << 8) | b
     }
   }
-  return (u64(wide) << 32) | high
+  return Integers.u64_of(high = wide, low = high)
 }
 
 /// Lets go of the decoder.

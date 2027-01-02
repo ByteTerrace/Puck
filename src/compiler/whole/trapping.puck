@@ -16,6 +16,7 @@ import Cpu
 import Effort
 import Faults
 import Hosting
+import Integers
 import Os
 import Texts
 import Types
@@ -181,9 +182,9 @@ unsafe fn lend_page(seat: u32, slot: u32, from: ptr, bytes: u64) {
 // Has the calls of a page have a stack of [needed] bytes. Returns `false` if there is no memory.
 positional fn lay_page_stack(p: &Page, needed: u64) -> bool {
   if needed > most_needed { return false }
-  let bytes = (max(needed, page_stack) + page_stack_beside + (page_stack_beside - 1))
-      / page_stack_beside
-      * page_stack_beside
+  let bytes = Integers.align_up(x = max(needed, page_stack) + page_stack_beside, to = page_stack_beside) else {
+    return false
+  }
   if bytes <= p.stack_bytes { return true }
   if unsafe { p.stack != null } { unsafe { Os.release(at = p.stack) } }
   unsafe { p.stack = Os.reserve(bytes = bytes) }
@@ -405,7 +406,7 @@ unsafe fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
   for _ in 0..100 {
     let number = max(wrap(s.number + 1), 1)
     s.turn = to.turn
-    s.block = if to.block == 0 then 0 else (u64(s.entered) << 32) | u64(to.block)
+    s.block = if to.block == 0 then 0 else Integers.u64_of(high = s.entered, low = to.block)
     s.is_overdue = 0
     atomic_exchange(u32, address(s.number), number)
     atomic_exchange(u32, address(s.busy), 1)

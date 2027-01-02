@@ -85,14 +85,11 @@ export positional fn take(
   do: &Wants(E),
   n: u32 in 0..most,
 ) -> u32? where E in zeroed where result < most_open {
-  for at in 0..most_open {
-    if open.waits[at] { continue }
-    open.waits[at] = true
-    open.comes[at] = do.comes[n]
-    open.fails[at] = do.fails[n]
-    return at
-  }
-  return none
+  let at = first_position(for waits in open.waits where not waits) else { return none }
+  open.waits[at] = true
+  open.comes[at] = do.comes[n]
+  open.fails[at] = do.fails[n]
+  return at
 }
 
 /// Returns the event for the answer to the request [number] and ends the request. Returns `none` if that request is not
@@ -162,8 +159,7 @@ export positional fn first_due(later: &Later(E)) -> i64? where E in zeroed {
 
 /// Returns whether a request is still pending.
 export positional fn is_waiting(later: &Later(E)) -> bool where E in zeroed {
-  for one in later.events { if one != none { return true } }
-  return false
+  return any(for one in later.events { one != none })
 }
 
 example {

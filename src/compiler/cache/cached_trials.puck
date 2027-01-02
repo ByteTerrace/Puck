@@ -100,9 +100,8 @@ export positional fn open(k: &Keeper, book: &[Book], effort: Effort.Effort, room
   p.write(&k.room.from)
   let _ = p.word(form)
   let _ = p.long_text(own.trier)
-  let _ = p.word(wrap(u32(length(own.words))))
-  for word in own.words { let _ = p.word(word) }
-  for at in 0..Effort.marked { let _ = p.word(Effort.mark(effort, at)) }
+  let _ = p.list(items = own.words, each = (one) { p.word(one) })
+  Effort.write_marks(&p, effort)
   if p.is_whole() { k.front = CacheDigests.digest(&k.room, p.text.used()) }
 }
 
@@ -311,7 +310,7 @@ export positional fn differs(k: &Keeper, key: [u8], words: [u32]) -> [u8] {
   let own = &k.book[0] else { return "" }
   if key == "" or not own.verifies { return "" }
   let had = own.results.look(key) else { return "" }
-  if length(had) == length(words) and all(for n in 0..length(had) { had[n] == (words[n] else 0) }) { return "" }
+  if had == words { return "" }
   own.results.drop(key)
   return if own.injects then "the changed word of a cached run of a block was found, as it has to be"
       else "puckc bug: a cached run of this block is not what its code gives. It was run again. Report a minimal program"
@@ -475,7 +474,7 @@ positional fn made_key(room: &Supplies.Supply, book: &[Book], made: Made) -> [u8
   ]))
   let constants = room.copy(stack([Linked.Constant(symbol = t, bytes = made.constant)]))
   let p = stack(Linked.Program)
-  for _ in 0..m.symbols.count { room.push(&p.placed_at, 0) }
+  room.push_repeated(&p.placed_at, 0, m.symbols.count)
   let _ = p.placed_at.set(index = f, item = 1)
   let _ = p.placed_at.set(index = g, item = 2)
   let first = Linked.Piece(

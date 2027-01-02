@@ -60,7 +60,7 @@ positional fn names_programs(name: [u8]) -> bool {
     0
   })
   let page = w.written() else { return false }
-  return Texts.find(text = page, part = "programs/<name>.sources") != none
+  return Texts.contains(text = page, part = "programs/<name>.sources")
 }
 
 example {

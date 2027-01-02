@@ -108,7 +108,7 @@ positional fn is_said(c: &Writing.Writer, f: Modules.Function, nth: u32) -> bool
 // Whether [node] gives a variant that still waits for the enum parameter [type].
 positional fn waits_variant(c: &Writing.Writer, type: u32, node: u32) -> bool {
   if node == nowhere { return false }
-  let inner = if c.s.row(type).is.form == .maybe then c.s.row(type).is.of else type
+  let inner = c.s.inner_of(type)
   if c.s.row(inner).is.form != .choice { return false }
   let one = Typing.ungrouped(&c.s, node)
   let kind = c.s.kind(one)

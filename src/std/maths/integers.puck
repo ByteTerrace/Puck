@@ -1,5 +1,5 @@
-/// Integer division with explicit rounding, high halves of products, 128-bit word packing, unsigned differences,
-/// multiples, divisors and modular inverses. For division by a positive number, choose [floor_divide] and
+/// Integer division with explicit rounding, high halves of products, scaling by a ratio, word packing, unsigned
+/// differences, multiples, divisors and modular inverses. For division by a positive number, choose [floor_divide] and
 /// [floor_modulo] together when you need a nonnegative remainder, even for a negative dividend.
 module Integers
 
@@ -234,6 +234,39 @@ property(x: u256, y: u256, n: u32 in 0..256) {
   high_product_u256(x, u256(1) << n) == (if n == 0 then 0 else x >> (256 - n))
 }
 
+/// Returns `x * by / over`, rounded down, with the product kept whole: a share of a number, or a count in another unit.
+/// A result past the greatest `u64` is that number.
+export fn scale(x: u64, by: u64, over: u64 in 1..) -> u64 {
+  return u64(min(u128(x) * by / over, greatest(u64)))
+}
+
+// A share of a count of cycles.
+workload(x: u64 in 0..=1000000000000, by: u64 in 0..=1000000, over: u64 in 1..=1000000) {
+  scale(x = x, by = by, over = over)
+}
+
+/// Returns `x * by / over` rounded up, else as [scale] does.
+export fn scale_up(x: u64, by: u64, over: u64 in 1..) -> u64 {
+  return u64(min((u128(x) * by + (over - 1)) / over, greatest(u64)))
+}
+
+// The quotient and one more where there is a remainder, both cut to the greatest number.
+property(x: u64, by: u64, over: u64 in 1..) {
+  let product = u256(x) * by
+  let down = product / over
+  let up = down + (if product % over == 0 then 0 else 1)
+  scale(x = x, by = by, over = over) == min(down, greatest(u64))
+  scale_up(x = x, by = by, over = over) == min(up, greatest(u64))
+}
+
+example {
+  scale(x = 7, by = 3, over = 2) == 10 and scale_up(x = 7, by = 3, over = 2) == 11
+  scale(x = 0, by = 5, over = 3) == 0 and scale_up(x = 0, by = 5, over = 3) == 0
+  scale(x = greatest(u64), by = greatest(u64), over = greatest(u64)) == greatest(u64)
+  scale(x = greatest(u64), by = 2, over = 1) == greatest(u64)
+  scale_up(x = greatest(u64), by = greatest(u64), over = 1) == greatest(u64)
+}
+
 /// Returns the `u128` whose upper 64 bits are [high] and lower 64 bits are [low].
 export fn u128_of(high: u64, low: u64) -> u128 { return (u128(high) << bits(u64)) | low }
 
@@ -243,6 +276,16 @@ property(high: u64, low: u64) {
 }
 
 example { u128_of(high = 1, low = 2) == (1u128 << 64) + 2 }
+
+/// Returns the `u64` whose upper 32 bits are [high] and lower 32 bits are [low].
+export fn u64_of(high: u32, low: u32) -> u64 { return (u64(high) << bits(u32)) | low }
+
+property(high: u32, low: u32) {
+  let whole = u64_of(high = high, low = low)
+  whole >> bits(u32) == high and wrap(u32(whole)) == low
+}
+
+example { u64_of(high = 1, low = 2) == 0x100000002 }
 
 /// Returns the unsigned distance `|a - b|` without overflow or wraparound.
 export fn abs_difference(a: T, b: T) -> T where T in unsigned { return if a < b then b - a else a - b }
@@ -303,6 +346,42 @@ example {
   align_up(x = 60u64, to = 8) == 64
   align_up(x = 190u8, to = 100) == 200
 }
+
+/// Returns [x] rounded up to a multiple of [to], where a [to] of 0 counts as 1, or the greatest `T` if no multiple is
+/// left, which need not be a multiple itself. [align_up] says `none` there.
+export fn align_up_sat(x: T, to: T) -> T where T in unsigned {
+  return align_up(x = x, to = max(to, 1)) else greatest(T)
+}
+
+property(x: u8, to: u8) {
+  var want: u32 = 0
+  let step = max(u32(to), 1)
+  for _ in 0..256 { if want < x { want += step else { break } } }
+  align_up_sat(x = x, to = to) == min(want, 255)
+}
+
+example {
+  align_up_sat(x = 60u32, to = 8) == 64 and align_up_sat(x = 60u32, to = 0) == 60
+  align_up_sat(x = greatest(u32) - 3, to = 16) == greatest(u32)
+}
+
+/// Returns the smallest multiple of [to] that is at least [x], where that is known to leave room: [x] + ([to] - 1) is
+/// at most the greatest `T`, and a call where that is not known needs an `else`. A caller knows that the result is at
+/// least [x] and at most [x] + ([to] - 1).
+export fn round_up(x: T, to: T in 1..) -> T where T in u8, u16, u32, u64 where x + (to - 1) <= greatest(T)
+    and result >= x
+    and result <= x + (to - 1) {
+  let up = x + (to - 1)
+  return up - up % to
+}
+
+property(x: T, to: T in 1..) {
+  let up = round_up(x = x, to = to) else { return x > greatest(T) - (to - 1) }
+  up % to == 0 and up >= x and up - x < to
+}
+
+// As many pages or lines as hold so many bytes.
+workload(x: u64 in 0..1048576) { round_up(x = x, to = 64) }
 
 // ---- divisors
 

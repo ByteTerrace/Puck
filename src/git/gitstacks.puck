@@ -406,7 +406,7 @@ positional fn write_table(s: &Stack, first: u64, last: u64, why: &GitTroubles.Tr
 
 positional fn digits(s: &Stack, number: u64) -> [u8] {
   let bytes = stack([u8; 8])
-  store(u64, bytes, bswap(number))
+  Views.write_big_number(&bytes, 0, 8, number)
   return s.by.room.hex(if number >> 48 == 0 then bytes[2..] else bytes)
 }
 

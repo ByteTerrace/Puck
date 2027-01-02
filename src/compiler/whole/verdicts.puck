@@ -194,7 +194,7 @@ struct Unread {
 
 unsafe fn read_one(given: ptr) -> u32 {
   let own = &view_from_pointer(&[Unread], given, 1)[0]
-  let by = &view_from_pointer(&[Pages.System], ptr(own.by), 1)[0]
+  let by = &Pages.system_at(own.by)[0]
   let begun = Traces.begin(own.trace)
   own.file = u64(Files.read(source = own.text, asked = .tree, by = &by))
   Traces.end(own.trace, begun, Traces.Piece(stage = .file, name = own.path, amount = length(own.text)))
@@ -212,11 +212,7 @@ positional fn read_files(m: &Shell.Shell, unread: &Lists.List(Unread)) {
 export positional fn words_of(room: &Supplies.Supply, bytes: [u8]) -> [u32] {
   let all = stack(Lists.List(u32))
   room.push(&all, wrap(u32(length(bytes))))
-  for k in 0..(length(bytes) + 3) / 4 {
-    var word: u32 = 0
-    for n in 0..4u32 { word = word | (u32(bytes[4 * k + n] else 0) << (8 * n)) }
-    room.push(&all, word)
-  }
+  for k in 0..(length(bytes) + 3) / 4 { room.push(&all, Views.read_number(bytes, 4 * k, 4, 0u32)) }
   return all.used()
 }
 
@@ -224,7 +220,7 @@ export positional fn words_of(room: &Supplies.Supply, bytes: [u8]) -> [u32] {
 export positional fn bytes_of(room: &Supplies.Supply, words: [u32]) -> [u8] {
   let count = words[0] else 0
   let all: &[u8] = room.zeros(min(count, 4 * u64(length(words))))
-  for k in 0..length(all) { all[k] = wrap(u8((words[k / 4 + 1] else 0) >> (8 * u32(k % 4)))) }
+  for k in 0..(length(all) + 3) / 4 { Views.write_number(all, 4 * k, 4, words[k + 1] else 0) }
   return all
 }
 
@@ -310,15 +306,9 @@ positional fn led_to(m: &Shell.Shell, v: &Book, names: [[u8]], own: u32) -> Span
   return Spans.between(at = from, end = v.ways.count)
 }
 
-// Where a name stands among those of its table, with 0 for none of them.
-positional fn order_of(name: Interners.Name?) -> u64 {
-  let own = name else { return 0 }
-  return rank(own)
-}
-
 // The homes of the name [run], which stand one behind the other.
 positional fn homes_of(v: &Book, run: Interners.Name) -> [Home] {
-  let from = Views.partition_point(items = v.homes.used(), before = (it) { order_of(it.name) < rank(run) })
+  let from = Views.partition_point(items = v.homes.used(), before = (it) { Interners.order_of(it.name) < rank(run) })
   let rest = v.homes.used()[from..] else []
   let end = first_position(for home in rest where home.name != run) else length(rest)
   return rest[0..end] else []
@@ -609,7 +599,7 @@ export positional fn open(
   let _ = p.long_text(own)
   let _ = p.list(items = processor, each = (one) { p.word(one) })
   // What a source was found to be hangs on how hard it was looked at.
-  for at in 0..Effort.marked { let _ = p.word(Effort.mark(effort, at)) }
+  Effort.write_marks(&p, effort)
   v.front = CacheDigests.digest(&m.room, p.text.used())
 }
 
@@ -633,7 +623,7 @@ positional fn connect(m: &Shell.Shell, v: &Book) {
     if (v.facts[k] else SourceFacts.Facts()).configures { m.room.push(&v.relied, k) }
   }
   m.room.sort(items = &v.homes.used(), less = (a, b) {
-    order_of(a.name) < order_of(b.name) or (a.name == b.name and a.source < b.source)
+    Interners.order_of(a.name) < Interners.order_of(b.name) or (a.name == b.name and a.source < b.source)
   })
   for k in 0..count_of(&v) {
     let facts = v.facts[k] else { break }
@@ -1296,16 +1286,29 @@ positional fn moved(m: &Shell.Shell, from: [u8], run: Said.Run, to: &Lists.List(
   return Said.Run(start, sat(to.count - start))
 }
 
+// Whether [a] and [b] hold the same remarks, in any order. Two can start at one place with one code.
 positional fn are_same(a: [Remark], b: [Remark]) -> bool {
   if length(a) != length(b) { return false }
   for one in a {
-    let there = first(for other in b where other.said.start == one.said.start
-        and other.said.code == one.said.code) else {
+    if count(for other in a where is_alike(other, one)) != count(for other in b where is_alike(other, one)) {
       return false
     }
-    if there.words != one.words { return false }
   }
   return true
+}
+
+positional fn is_alike(a: Remark, b: Remark) -> bool {
+  return a.said.start == b.said.start and a.said.code == b.said.code and a.words == b.words
+}
+
+example {
+  let at = Said.Mistake(start = 3, end = 4, code = .S001)
+  let one = Remark(said = at, words = "a")
+  let other = Remark(said = at, words = "b")
+  let both = stack([one, other])
+  are_same(both, both) and are_same(both, stack([other, one]))
+  not are_same(both, stack([one, one])) and not are_same(stack([one, one]), both)
+  not are_same(both, both[0..1])
 }
 
 // Whether [a] and [b] say the same of the blocks of one source, wherever that stands.

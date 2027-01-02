@@ -262,14 +262,14 @@ positional fn clear_doubts(w: &Worktree, r: &Git.Repository) {
 /// Returns what the repository calls the file at [path], which goes from the root on: nothing for [Worktree.top]
 /// itself, and `none` for what does not lie in there.
 export positional fn name_of(w: &Worktree, path: [u8]) -> [u8]? {
-  let top = if Texts.ends_with(text = w.top, end = "/") then w.top[0..sat(length(w.top) - 1)] else w.top
+  let top = Texts.without_end(text = w.top, end = "/") else w.top
   let front = path[0..length(top)] else { return none }
   let rest = path[length(front)..]
   if not all(for i in 0..length(front) { is_alike(front[i], top[i], w.rules) }) { return none }
   if rest == "" { return "" }
   if not is_alike(rest[0] else ' ', '/', w.rules) { return none }
   let name: &[u8] = w.room.copy(rest[1..] else "")
-  if w.rules == .windows { for i in 0..length(name) { if name[i] == '\\' { name[i] = '/' } } }
+  if w.rules == .windows { Views.replace(items = name, value = '\\', with = '/') }
   return name
 }
 
@@ -283,8 +283,8 @@ positional fn is_alike(a: u8, b: u8, rules: Paths.Rules) -> bool {
 /// Returns whether the paths [a] and [b], which go from the root on, are one for the system. Windows has more than one
 /// way to spell a path.
 export positional fn is_one_path(a: [u8], b: [u8], rules: Paths.Rules) -> bool {
-  let x = if Texts.ends_with(text = a, end = "/") then a[0..sat(length(a) - 1)] else a
-  let y = if Texts.ends_with(text = b, end = "/") then b[0..sat(length(b) - 1)] else b
+  let x = Texts.without_end(text = a, end = "/") else a
+  let y = Texts.without_end(text = b, end = "/") else b
   return length(x) == length(y) and all(for i in 0..length(x) { is_alike(x[i], y[i], rules) })
 }
 
@@ -686,7 +686,7 @@ export positional fn is_aside(name: [u8]) -> bool {
   let is_draft = length(name) == 21 and Texts.ends_with(text = name, end = ".new")
   if not c.consume_prefix(aside_front) and not (is_draft and c.consume_prefix(".")) { return false }
   let digits = c.rest[0..16] else { return false }
-  return all(for it in digits { (it >= '0' and it <= '9') or (it >= 'a' and it <= 'f') })
+  return Texts.is_all_lower_hex(digits)
 }
 
 example {
@@ -868,8 +868,7 @@ positional fn find_unknown(
   let before = w.ignores.rules.count
   w.enter_ignores(&r, folder, any(for it in all.used() { Texts.ends_with(text = it.path, end = "/.gitignore") }))
   for one in all.used() {
-    let slash = Texts.last_position(one.path, '/') else { continue }
-    let name = one.path[slash + 1..]
+    let name = Texts.last_part(one.path, '/')
     // Other names that a system takes for `.git` are not hidden: to add one is refused.
     if name == ".git" or (w.folds and Texts.is_same_word(a = name, b = ".git")) { continue }
     // What a checkout that was ended in the middle has left ([GitCheckouts]) is nobody's work.
@@ -927,9 +926,9 @@ positional fn has_any(
   var found = false
   for one in all.used() {
     if found { break }
-    let slash = Texts.last_position(one.path, '/') else { continue }
-    if is_aside(one.path[slash + 1..]) { continue }
-    let path = w.room.joined(stack([folder, one.path[slash + 1..]]))
+    let name = Texts.last_part(one.path, '/')
+    if is_aside(name) { continue }
+    let path = w.room.joined(stack([folder, name]))
     if w.ignores.is_ignored(path, one.kind == .folder) { continue }
     found = if one.kind == .folder then (w.has_any(&r, w.room.joined(stack([path, "/"]))) else true)
         else one.kind != .other

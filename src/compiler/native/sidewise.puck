@@ -27,14 +27,12 @@
 module Sidewise
 import Arenas
 import Edited
-import Interpreter
+import Lanewise
 import Lists
 import Pir
-import PirText
+import RunTrials
 import Supplies
-import Texts
 import Unused
-import Verifier
 
 const nowhere: u32 = Pir.nowhere
 // A register of 32 bytes holds four words of 8, which is what a number of 256 bits is made of.
@@ -56,7 +54,7 @@ struct Group {
 /// Joins the groups of [c]. With [ordered] only loose steps are taken. Returns whether there was one.
 export positional fn run(c: &Edited.Code, ordered: bool) -> bool {
   let uses: &[u32] = c.room.zeros(c.values.count)
-  for at in c.order(0) { for v in c.reads(at) { uses[v] = sat(uses[v] + 1) else { return false } } }
+  if not c.count_reads(uses) { return false }
   // The steps that there were. A new one is no part of a group.
   let taken: &[bool] = c.room.zeros(c.steps.count)
   let gone = stack(Lists.List(u32))
@@ -316,69 +314,39 @@ positional fn place(c: &Edited.Code, g: &Group) {
 
 // ---- Trials
 
-// What the pass does to a group.
-enum Trial: u8 {
-  refused = 0   // It stays as it is.
-  same = 1      // It leaves the same in memory.
-  other = 2     // It does not.
-  astray = 3    // It ends otherwise than at its end.
-  broken = 4    // The verifier refuses what the pass made.
-  unread = 5    // The trial itself is wrong: its source is no right code, or takes more room.
-}
-
 const trial_bytes: u32 = 1024
-const trial_base: u64 = 4096
 // So many bytes into the memory the first row begins. The second one begins anywhere around it.
 const trial_row: u32 = 256
 
 // Runs the first function of [m] with the two addresses [given]. Returns whether it came to its end.
 positional fn ran(m: &Pir.Module, memory: &[u8], given: [u64; 2], from: &Arenas.Arena) -> bool {
-  let r = stack(Interpreter.Run)
-  r.module = m
-  r.memory = memory
-  r.base = trial_base
-  r.left = 1 << 16
-  if not Interpreter.open(r = &r, from = &from.source) { return false }
-  let own = r.arguments(2, &from.source) else { return false }
-  for k in 0..2 { own[k] = given[k] else { return false } }
-  return r.enter(0, &from.source) == .none and r.go(&from.source) == .done
+  let made = stack(RunTrials.Ended)
+  RunTrials.ran(&m, memory, given, &from, &made)
+  return made.how == .done
 }
 
 // Holds the steps of [source] against what the pass makes of them. The second row begins [b] bytes into the memory.
-positional fn tries(source: [u8], ordered: bool, b: u32) -> Trial {
+positional fn tries(source: [u8], ordered: bool, b: u32) -> Lanewise.Trial {
   let from = stack(Arenas.Arena)
   from.over(stack([u8; 1 << 18]))
   let room = stack(Supplies.Supply)
   room.open(&from.source)
   let m = stack(Pir.Module)
-  let told = stack(Texts.Writer(to = stack([u8; 256])))
-  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return .unread }
-  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return .unread }
   let c = stack(Edited.Code)
   c.arena.over(stack([u8; 1 << 17]))
-  c.room.open(&c.arena.source)
-  let body = stack(Pir.Body)
-  let f = m.functions.get(0) else { return .unread }
-  if not Pir.show(of = &m, function = f, to = &body) { return .unread }
-  c.read(&body)
+  if not RunTrials.opens(&c, &m, &stack(Pir.Body), source, &from) { return .unread }
   if not run(&c, ordered) { return .refused }
   let written = stack(Edited.Written)
   if not c.write(0, &written) or c.is_short() { return .unread }
 
   let memory = stack([u8; trial_bytes])
   let other = stack([u8; trial_bytes])
-  for k: u32 in 0..trial_bytes {
-    memory[k] = wrap(u8(wrap(k * 2654435761) >> 21))
-    other[k] = memory[k]
-  }
-  let given = stack([trial_base + trial_row, trial_base + b])
+  RunTrials.same_bytes(&memory, &other)
+  let given = stack([RunTrials.trial_base + trial_row, RunTrials.trial_base + b])
   if not ran(&m, &memory, given, &from) { return .unread }
-  let now = stack(Pir.begin(of = &m))
-  written.put_into(&m, &c, &room)
-  Pir.finish(of = &m, function = &now)
-  if let own = &m.functions.used()[0] { Pir.take_code(function = &own, rows = now) }
+  written.replace_code(&m, 0, &c, &room)
   if room.short { return .unread }
-  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return .broken }
+  if not RunTrials.verifies(&m, &from) { return .broken }
   if not ran(&m, &other, given, &from) { return .astray }
   return if all(for k in 0..trial_bytes { memory[k] == other[k] }) then .same else .other
 }
@@ -483,5 +451,5 @@ property(is_long: bool, behind: i64 in -40..=40, to: u32 in 0..=72, is_loose: bo
   let room = stack(Supplies.Supply)
   room.open(&from.source)
   let came = tries(lanes_of(&room, is_long, to, is_loose, turned), ordered, wrap(u32(trial_row + behind)))
-  came == (if ordered and not is_loose then Trial.refused else .same)
+  came == (if ordered and not is_loose then Lanewise.Trial.refused else .same)
 }

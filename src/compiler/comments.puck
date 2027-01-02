@@ -12,6 +12,7 @@ import Pir
 import Said
 import Supplies
 import Texts
+import Views
 
 const nowhere: u32 = Pir.nowhere
 
@@ -41,9 +42,7 @@ struct Check {
 /// at the address [file]. The [last] one is what the link leads to, and the others are on the way there.
 export struct Linked { start: u32 = 0 end: u32 = 0 file: u64 = 0 top: u32 = 0 item: u32 = 0 last: bool = false }
 
-positional fn tree_at(at: u64) -> &[Files.File] where length(result) == 1 {
-  return unsafe { view_from_pointer(&[Files.File], ptr(at), 1) }
-}
+positional fn tree_at(at: u64) -> &[Files.File] where length(result) == 1 { return unsafe { Files.file_at(at) } }
 
 // The name by which a link leads to an item of a module.
 positional fn called(tree: &Grammar.Tree, node: u32) -> [u8] {
@@ -344,7 +343,7 @@ positional fn path_end(text: [u8], from: u32) -> u32 {
   var at = from
   while at < length(text) bound nowhere {
     if not Texts.is_name_start(c = text[at]) { break }
-    while at < length(text) and Texts.is_name_byte(c = text[at]) bound nowhere { at = wrap(at + 1) }
+    at = wrap(u32(Texts.name_end(text, at)))
     if at >= length(text) or text[at] != '.' or not Texts.is_name_start(c = text[(at + 1)] else 0) { break }
     at = wrap(at + 1)
   }
@@ -356,11 +355,8 @@ positional fn bare(c: &Check, room: &Supplies.Supply, token: u32, start: u32, na
   let end = wrap(start + wrap(u32(length(name))))
   let known = lead(&c, &room, token, name).found
   let word = is_word(name)
-  let plain: &[u8] = room.zeros(length(name))
-  for k in 0..length(plain) {
-    let b = name[k] else 0
-    plain[k] = if b == '_' then ' ' else b
-  }
+  let plain = room.copy(name)
+  Views.replace(items = plain, value = '_', with = ' ')
   let b = &c.book
   b.tell(.D003, start, end, "Possible code identifier `{}` lacks brackets or backticks in doc comment", name, plain)
   b.more(
@@ -396,10 +392,10 @@ positional fn read(c: &Check, room: &Supplies.Supply, i: u32, text: [u8], start:
         is_doc = (rest[0..3] else "") == "///"
         let is_code = (rest[0..8] else "") == "///     " or (rest[0..7] else "") == "///    "
         let is_case = (rest[0..8] else "") == "// says "
-            and is_upper(rest[8] else 0)
+            and Texts.is_capital(c = rest[8] else 0)
             and Texts.is_digit(c = rest[9] else 0)
         if is_code or is_case {
-          at = wrap(u32(at + Texts.end_of_part(rest, '\n')))
+          at = wrap(u32(Texts.line_end(text, at)))
         } else {
           at = sat(at + (if is_doc then 3 else 2))
         }
@@ -442,14 +438,12 @@ positional fn read(c: &Check, room: &Supplies.Supply, i: u32, text: [u8], start:
       continue
     }
     if Texts.is_name_byte(c = b) {
-      while at < length(text) and Texts.is_name_byte(c = text[at]) bound nowhere { at = wrap(at + 1) }
+      at = wrap(u32(Texts.name_end(text, at)))
       continue
     }
     at = wrap(at + 1)
   }
 }
-
-positional fn is_upper(b: u8) -> bool { return b >= 'A' and b <= 'Z' }
 
 // Where the code in backticks ends that [text] begins with, or `none` where that is not closed.
 positional fn code_end(text: [u8]) -> u32? {
@@ -471,7 +465,7 @@ positional fn is_code_name(name: [u8]) -> bool {
   let own = name[from..]
   var has_line = false
   for k in 1..length(own) { if own[k] == '_' and k + 1 < length(own) { has_line = true } }
-  return has_line and (own[0] else '_') != '_' and any(for b in name { b >= 'a' and b <= 'z' })
+  return has_line and (own[0] else '_') != '_' and any(for b in name { Texts.is_small(c = b) })
 }
 
 // ---- Where `///` may stand
@@ -501,7 +495,7 @@ positional fn place(c: &Check, above: &[bool], beside: &[bool], i: u32, is_besid
   while at < of.end bound nowhere {
     if (text[at..at + 3] else "") == "///" {
       b.more(at, sat(at + 3), "\nfix: //")
-      at = sat(u32(at + Texts.end_of_part(text[at..] else "", '\n')))
+      at = sat(u32(Texts.line_end(text, at)))
     }
     at = wrap(at + 1)
   }
@@ -520,15 +514,9 @@ positional fn place_all(
   var is_beside = i > 0
   var now = Lines()
   while at < length(text) bound nowhere {
-    let line = text[at..]
-    let end = wrap(u32(at + Texts.end_of_part(line, '\n')))
+    let end = wrap(u32(Texts.line_end(text, at)))
     var comment = nowhere
-    for k in at..end {
-      if (text[k..k + 2] else "") == "//" {
-        comment = k
-        break
-      }
-    }
+    if let k = Texts.find(text = text[at..end] else "", part = "//") { comment = wrap(u32(at + k)) }
     if comment != nowhere and (text[comment..comment + 3] else "") == "///" {
       if now.count == 0 { now.start = wrap(start + comment) }
       now.end = wrap(start + end)

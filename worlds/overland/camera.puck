@@ -5,9 +5,9 @@ import Angles
 import Boxes
 import Cameras
 import Land
-import Lattices
 import Rooms
 import Train
+import Turns
 import Vectors
 import Walker
 
@@ -25,7 +25,14 @@ export struct Eye {
 /// Signed shortest turn to face the same way as the room.
 export positional fn offset(right: fixed64x2, yaw: fixed64) -> fixed64 {
   let angle = Angles.from_vector(v = right) else 0unit64
-  return Lattices.part(fixed64(angle) - yaw + 0.5) - 0.5
+  return Turns.nearest(from = yaw, to = fixed64(angle))
+}
+
+// The part of the ray before it meets [of], if it does so at least [least] of the way along.
+positional fn before(part: fixed64, of: Boxes.Box(3), from: fixed64x3, by: fixed64x3, least: fixed64) -> fixed64 {
+  let hit = of.clip_segment3(from = from, by = by) else { return part }
+  let entry = fixed64(hit.entry)
+  return if entry >= least then min(part, entry) else part
 }
 
 // Clip one ray from [start] by ([d], [dz]) against rocks, vehicles and sand.
@@ -60,39 +67,24 @@ positional fn ray_clip(
     let min_entry: fixed64 = if driving then 0.03 else 0
     for side in 0..2 {
       let luggage = Train.rack(i, side == 0).expanded(by = (0.14, 0.14, 0.14))
-      if let hit = luggage.clip_segment3(from = (a, height), by = (b, change)) {
-        let e = fixed64(hit.entry)
-        if e >= min_entry { part = min(part, e) }
-      }
+      part = before(part, luggage, (a, height), (b, change), min_entry)
     }
     if i == 0 {
       let bridge = Train.bridge_top().expanded(by = (0.14, 0.14, 0.14))
-      if let hit = bridge.clip_segment3(from = (a, height), by = (b, change)) {
-        let e = fixed64(hit.entry)
-        if e >= min_entry { part = min(part, e) }
-      }
+      part = before(part, bridge, (a, height), (b, change), min_entry)
     }
     // Full-height car envelope (down to sand so camera never ducks beneath the belly to the far side) plus giant wheels.
     let hull = Boxes.around(center = (0, 0, 0.25), half = (Train.side + 0.22, Train.end + 0.2, 2.7))
-    if let hit = hull.clip_segment3(from = (a, height), by = (b, change)) {
-      let e = fixed64(hit.entry)
-      if e >= min_entry { part = min(part, e) }
-    }
+    part = before(part, hull, (a, height), (b, change), min_entry)
     let steps = Boxes.around(center = (0, 0, -1.1), half = (Train.side + 0.58, 0.95, 1.2))
-    if let hit = steps.clip_segment3(from = (a, height), by = (b, change)) {
-      let e = fixed64(hit.entry)
-      if e >= min_entry { part = min(part, e) }
-    }
+    part = before(part, steps, (a, height), (b, change), min_entry)
     for end_i in 0..2 {
       let wy: fixed64 = if end_i == 0 then -Train.axle else Train.axle
       let wheels = Boxes.around(
         center = (0, wy, -0.58),
         half = (Train.width + 0.12, Train.tyre + 0.14, Train.tyre + 0.28),
       )
-      if let hit = wheels.clip_segment3(from = (a, height), by = (b, change)) {
-        let e = fixed64(hit.entry)
-        if e >= min_entry { part = min(part, e) }
-      }
+      part = before(part, wheels, (a, height), (b, change), min_entry)
     }
   }
   for i in 1..=24 {

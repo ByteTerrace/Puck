@@ -2,6 +2,7 @@
 /// seldom makes: all numbers at their ends or in the middle, views empty, full and between, each beside the others, one
 /// parameter as what the code names, and more drawn ones that often have these numbers.
 module Corners
+import Bits
 import Dealing
 import Domains
 import Emptied
@@ -148,7 +149,7 @@ positional fn corners_of(i: &Domains.Inputs) -> Meetings {
   }
   if all.product != 0 { return all }
   let last = i.items.last() else Domains.Item()
-  all.pairs = 2 * (32 - lzcnt(count - 1))
+  all.pairs = 2 * Bits.bit_length(x = count - 1)
   all.owners = if last.owner == 0 then 0 else 1 << min(sat(last.owner + 1), most_owners)
   all.apart = 2 * min(count, most_apart)
   return all

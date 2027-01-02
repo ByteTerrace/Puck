@@ -1218,7 +1218,7 @@ struct Fields {
 positional fn fields(w: &Work, rows: &Fields, sheet: Sheet, instance: Worlds.Instance, block: Blueprints.Block) -> u32 {
   if length(sheet.shown) == 0 { return Blueprints.none }
   let moving = sheet.shown_bytes != 0
-  let start = Integers.align_up(x = if moving then rows.end else rows.kept, to = 16) else greatest(u64)
+  let start = Integers.align_up_sat(x = if moving then rows.end else rows.kept, to = 16)
   let table = u64(length(sheet.offsets)) * 4
   if moving { rows.end = sat(start + sheet.shown_bytes) } else if table != 0 { rows.kept = sat(start + table) }
   if max(rows.end, rows.kept) > once_bit - 4 {
@@ -1243,8 +1243,7 @@ positional fn fields(w: &Work, rows: &Fields, sheet: Sheet, instance: Worlds.Ins
       w.supply.push(&rows.copies, Blueprints.Copy(from = from, to = clamp(sat(start + one.offset)), bytes = one.bytes))
       continue
     }
-    let next = if table == 0 then sat(start + one.offset)
-        else (Integers.align_up(x = rows.kept, to = 4) else greatest(u64))
+    let next = if table == 0 then sat(start + one.offset) else Integers.align_up_sat(x = rows.kept, to = 4)
     let kept = w.keep_field(&rows, from, next, one.bytes) else { return Blueprints.none }
     if table != 0 {
       let slot = &list.used()[pointer] else { w.supply.mark_short() return Blueprints.none }
@@ -1430,6 +1429,14 @@ positional fn rename(w: &Work, id: u32, could: u32, has_names: bool, say: [[u8]]
   )
 }
 
+/// Writes with [p] the text whose SHA-256 is the mark by which a plan knows that the state of the block [key] was taken
+/// over by a `migrate` that says [said].
+export positional fn write_mark(p: &Pens.Pen, key: [u8], said: [u8]) {
+  let _ = p.raw_bytes("puck.migrated.v1\0")
+  let _ = p.string(key)
+  let _ = p.raw_bytes(said)
+}
+
 // Says how a new state begins, how that of the running plan is carried over, and which `migrate` never runs again.
 positional fn take_over(w: &Work) {
   let all = stack(Lists.List(Blueprints.Migration))
@@ -1447,9 +1454,7 @@ positional fn take_over(w: &Work) {
     let migrated = w.sheet_at(i).migrated
     if migrated == "" { continue }
     let mark = stack(w.pen())
-    let _ = mark.raw_bytes("puck.migrated.v1\0")
-    let _ = mark.string(one.key)
-    let _ = mark.raw_bytes(migrated)
+    write_mark(&mark, one.key, migrated)
     w.supply.push(&all, Blueprints.Migration(from = w.digest(w.written(&mark)), program = no_step))
   }
   w.supply.sort(items = all.used(), less = (a, b) { Views.is_less(a = a.from, b = b.from) })

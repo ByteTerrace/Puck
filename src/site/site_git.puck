@@ -332,7 +332,7 @@ positional fn begins(w: &Work, j: &Jobs.Job) -> bool {
 positional fn tell_sent(w: &Work, is_new: bool) {
   let d = &w.d
   let head = d.refs.resolve(&d.r, "HEAD", &d.why) else { return }
-  let digits = d.room.copy(GitIds.digits(head.id, .sha1, stack([u8; GitIds.most_digits])))
+  let digits = GitIds.digits_in(&d.room, head.id, .sha1)
   let compare = if is_new then page_of(&w, ["/compare/", d.branch, "?expand=1"]) else ""
   say(&w, SiteGitLines.Line(what = .sent, a = page_of(&w, ["/commit/", digits]), b = compare))
 }
@@ -350,7 +350,7 @@ positional fn opens(w: &Work, j: &Jobs.Job) -> bool {
   var count: u32 = 0
   for one in files.used() {
     let rest = stack(Texts.Cursor(rest = one.path))
-    if not rest.consume_prefix(folder) or Texts.find(text = rest.rest, part = "/") != none { continue }
+    if not rest.consume_prefix(folder) or Texts.contains(text = rest.rest, part = "/") { continue }
     if not Texts.ends_with(text = rest.rest, end = ".puck") { continue }
     if one.size > SiteRepositories.most_file {
       d.room.push(&without, one)

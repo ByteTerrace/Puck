@@ -1,12 +1,13 @@
 /// The functions of a module in the order in which summaries are worked out: callees before callers, and those of a
-/// cycle of calls one behind the other as one group (Tarjan, Depth-First Search and Linear Graph Algorithms, 1972). One
-/// walk over all steps and all calls of the module, with a stack of its own instead of calls.
+/// cycle of calls one behind the other as one group: the components of the calls ([Graphs.components]), and within each
+/// its functions in the order in which a walk finished them ([Graphs.postorder]).
 ///
 ///     let order = stack(Callorder.Order)
 ///     if not order.sort(&m, &arena.source) { return false }
 ///     for g in 0..order.count { for f in order.group(g) { ... } }
 module Callorder
 import Core
+import Graphs
 import Lists
 import Memory
 import Modules
@@ -99,83 +100,22 @@ export positional fn sort(of: &Order, m: &Modules.Module, from: &Memory.Source) 
   firsts[count] = calls.count else { return false }
   of.firsts = firsts
   of.calls = calls.used()
-  let functions: &[u32] = room.zeros(count)
+  let ways: &[Spans.Span] = room.zeros(count)
+  let numbers: &[u32] = room.zeros(count)
   let ends: &[u32] = room.zeros(count)
-  // One more than the number in which a function was met, the lowest that it reaches, and whether it waits for its
-  // group.
-  let met: &[u32] = room.zeros(count)
-  let low: &[u32] = room.zeros(count)
-  let is_open: &[bool] = room.zeros(count)
-  let next: &[u32] = room.zeros(count)
-  let path: &[u32] = room.zeros(count)
-  let open: &[u32] = room.zeros(count)
   if room.short { return false }
-  // When all that a function calls had been gone into. Those of a cycle stand by that, so that but for the calls that
-  // close the cycle each stands behind what it calls: what one says has reached its callers by the end of one round.
-  let left: &[u32] = room.zeros(count)
+  for k in 0..count { ways[k] = Spans.between(at = firsts[k] else 0, end = firsts[sat(k + 1)] else 0) else { break } }
+  let graph = stack(Graphs.Graph(ways = ways, ends = calls.used()))
+  let groups = graph.components(numbers = numbers, from = &from) else { return false }
+  // Those of a cycle stand by when all that each calls had been gone into, so that but for the calls that close the
+  // cycle each stands behind what it calls: what one says has reached its callers by the end of one round.
+  let finished = graph.postorder(from = &from) else { return false }
+  let functions: &[u32] = room.copy(finished)
+  room.sort(items = &functions, less = (a, b) { (numbers[a] else 0) < (numbers[b] else 0) })
   if room.short { return false }
-  var finished: u32 = 0
-  var seen: u32 = 0
-  var deep: u32 = 0
-  var waiting: u32 = 0
-  var done: u32 = 0
-  var groups: u32 = 0
-  for root in 0..count {
-    if (met[root] else 1) != 0 { continue }
-    var at = root
-    var is_new = true
-    while true bound greatest(u32) {
-      if is_new {
-        wrap(seen += 1)
-        met[at] = seen else { return false }
-        low[at] = seen else { return false }
-        is_open[at] = true else { return false }
-        open[waiting] = at else { return false }
-        wrap(waiting += 1)
-        next[at] = 0 else { return false }
-        is_new = false
-      }
-      let all = of.callees(at)
-      let nth = next[at] else 0
-      if nth < length(all) {
-        next[at] = (nth + 1) else { return false }
-        let to = all[nth]
-        if (met[to] else 0) == 0 {
-          path[deep] = at else { return false }
-          wrap(deep += 1)
-          at = to
-          is_new = true
-        } else {
-          let is_waiting = is_open[to] else false
-          if is_waiting { low[at] = min(low[at], met[to] else 0) else { return false } }
-        }
-        continue
-      }
-      wrap(finished += 1)
-      left[at] = finished else { return false }
-      if (low[at] else 0) == (met[at] else 0) {
-        let from_here = done
-        while waiting > 0 bound greatest(u32) {
-          waiting = wrap(waiting - 1)
-          let one = open[waiting] else { return false }
-          is_open[one] = false else { return false }
-          functions[done] = one else { return false }
-          wrap(done += 1)
-          if one == at { break }
-        }
-        if done - from_here > 1 {
-          let cycle = &functions[from_here..done] else { return false }
-          room.sort(items = &cycle, less = (a, b) { (left[a] else 0) < (left[b] else 0) })
-        }
-        ends[groups] = done else { return false }
-        wrap(groups += 1)
-      }
-      if deep == 0 { break }
-      deep = wrap(deep - 1)
-      let back = path[deep] else { return false }
-      low[back] = min(low[back], low[at] else 0) else { return false }
-      at = back
-    }
+  for k in 0..length(functions) {
+    let group = numbers[functions[k]] else { return false }
+    ends[group] = wrap(k + 1) else { return false }
   }
   of.functions = functions
   of.ends = ends

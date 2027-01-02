@@ -25,6 +25,7 @@ import Memory
 import Referents
 import Sha256
 import SourceNames
+import SplitMix64
 import Supplies
 import Texts
 import Views
@@ -333,11 +334,11 @@ export fn begin(w: &Walk, module: [u8], numbers: [u8], order: [[u8]], names: [[u
   if of == none { return }
   let sorted = w.room.copy(names)
   w.room.sort(items = sorted, less = (a, b) { Views.is_less(a = a, b = b) })
-  for k in 0..length(sorted) {
-    if k > 0 and sorted[k] == sorted[k - 1] { continue }
-    let item = w.meet(of, w.intern(sorted[k]), .whole)
+  let kept = Views.drop_repeats(items = sorted, same = (a, b) { a == b })
+  for name in sorted[0..kept] {
+    let item = w.meet(of, w.intern(name), .whole)
     if item == 0 { continue }
-    w.room.push(&w.roots, Root(instance = instance, item = item, name = w.intern(sorted[k])))
+    w.room.push(&w.roots, Root(instance = instance, item = item, name = w.intern(name)))
     if let one = &w.items.used()[item - 1] { one.is_asked = true }
   }
   if any(for one in names { one == "tick" }) { w.begin_all(.Script) }
@@ -420,11 +421,7 @@ enum Sign: u8 {
 
 positional fn put(w: &Walk, sign: Sign) { w.room.push(&w.part, u8(sign)) }
 
-positional fn put_number(w: &Walk, number: u32) {
-  let four = stack([u8; 4])
-  store(u32, four, number)
-  w.room.push_all(&w.part, four)
-}
+positional fn put_number(w: &Walk, number: u32) { w.room.push_bytes(&w.part, number) }
 
 positional fn put_with(w: &Walk, sign: Sign, number: u32) {
   w.put(sign)
@@ -705,10 +702,8 @@ positional fn put_value(w: &Walk, tree: &Grammar.Tree, at: u32) {
   let digits = if is_letter then tree.tokens.value(at) else text[0..Words.digits_of(number = text)]
   let type = if is_letter then "" else (text[length(digits)..] else "")
   if let whole = Texts.parse_grouped(text = digits) {
-    let bytes = stack([u8; 32])
-    store(u256, bytes, whole)
     w.put(.number)
-    w.room.push_all(&w.part, bytes)
+    w.room.push_bytes(&w.part, whole)
   } else {
     let own = stack(Lists.List(u8))
     var has_point = false
@@ -1347,15 +1342,10 @@ struct Drawn {
   blocks: Lists.List(u32)  // How many did where each block began.
   made: u32                // How many variables there were,
   used: u32                // and how often one was used.
-  seed: u64
+  chance: SplitMix64.Stream
   naming: Naming
   other: u32               // The use that takes another variable than the drawn one.
   is_other: bool           // Whether there was another one.
-}
-
-positional fn draw(d: &Drawn, below: u32 in 1..) -> u32 {
-  d.seed = wrap(d.seed * 6364136223846793005 + 1442695040888963407)
-  return u32(clamp(d.seed >> 33)) % below
 }
 
 positional fn say(d: &Drawn, text: [u8]) { d.room.push_all(&d.text, text) }
@@ -1377,7 +1367,7 @@ positional fn say_use(d: &Drawn) {
     d.say("s")
     return
   }
-  var place = d.draw(max(d.open.count, 1))
+  var place: u32 = d.chance.next_below(max(d.open.count, 1))
   if d.used == d.other and d.open.count > 1 {
     place = wrap(place + 1) % max(d.open.count, 1)
     d.is_other = true
@@ -1400,13 +1390,13 @@ positional fn say_block(d: &Drawn, stood: u32) {
 // Writes a game of the seed [seed], in room from [from]. The use [other] takes another variable, if there is one.
 positional fn write_game(d: &Drawn, seed: u64, naming: Naming, other: u32, from: &Memory.Source) {
   d.room.open(&from)
-  d.seed = seed
+  d.chance = SplitMix64.Stream(seed = seed)
   d.naming = naming
   d.other = other
   d.say("module Game\nstate { s: u32 = 0 }\ntick {\n")
   for _ in 0..14 {
     let stood = d.open.count
-    match d.draw(5) {
+    match d.chance.next_below(5) {
       0, 1 {
         // The value stands before the variable does.
         d.say("let ")

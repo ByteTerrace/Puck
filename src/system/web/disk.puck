@@ -32,7 +32,6 @@ unsafe {
 }
 
 // The numbers of Linux (errno.h).
-const eio = 5
 const file_too_large: u32 = 27
 const not_supported: u32 = 95
 
@@ -41,17 +40,14 @@ const most_size = 1 << 40      // bytes: no page has room for so much
 const length_shift = 2
 const kind_mask = 3
 
-positional fn told(number: i64) -> Services.Answer {
-  if number >= 0 { return Services.Answer(value = u64(number)) }
-  return Services.Answer(code = u32(-number) else eio)
-}
-
 export fn kind_of(path: [u8], follows: bool) -> Services.Answer {
-  return unsafe { told(disk_kind(path = address(path), count = length(path), follows = if follows then 1 else 0)) }
+  return unsafe {
+    Services.page_answer(disk_kind(path = address(path), count = length(path), follows = if follows then 1 else 0))
+  }
 }
 
 export fn open(path: [u8], use: Services.Use) -> Services.Answer {
-  return unsafe { told(disk_open(path = address(path), count = length(path), use = u32(use))) }
+  return unsafe { Services.page_answer(disk_open(path = address(path), count = length(path), use = u32(use))) }
 }
 
 /// The files of a page are nobody else's. So [rights] and [like] say only whether the file can be run.
@@ -70,36 +66,40 @@ export fn create(path: [u8], rights: Services.Rights, like: [u8]) -> Services.An
 // For [disk_read] and [disk_write]: where the last call ended, and the end of the file.
 const onward: u64 = greatest(u64)
 
-export fn size_of(file: u64) -> Services.Answer { return unsafe { told(disk_size(file = file)) } }
+export fn size_of(file: u64) -> Services.Answer { return unsafe { Services.page_answer(disk_size(file = file)) } }
 
 export fn read(file: u64, to: &[u8]) -> Services.Answer {
-  return unsafe { told(disk_read(file = file, at = onward, to = address(to), count = length(to))) }
+  return unsafe { Services.page_answer(disk_read(file = file, at = onward, to = address(to), count = length(to))) }
 }
 
 export fn read_at(file: u64, at: u64, to: &[u8]) -> Services.Answer {
-  return unsafe { told(disk_read(file = file, at = min(at, onward - 1), to = address(to), count = length(to))) }
+  return unsafe {
+    Services.page_answer(disk_read(file = file, at = min(at, onward - 1), to = address(to), count = length(to)))
+  }
 }
 
 export fn write_at(file: u64, at: u64, bytes: [u8]) -> Services.Answer {
   if at > most_size { return Services.Answer(code = file_too_large) }
-  return unsafe { told(disk_write(file = file, at = at, from = address(bytes), count = length(bytes))) }
+  return unsafe { Services.page_answer(disk_write(file = file, at = at, from = address(bytes), count = length(bytes))) }
 }
 
 export fn append(file: u64, bytes: [u8]) -> Services.Answer {
-  return unsafe { told(disk_write(file = file, at = onward, from = address(bytes), count = length(bytes))) }
+  return unsafe {
+    Services.page_answer(disk_write(file = file, at = onward, from = address(bytes), count = length(bytes)))
+  }
 }
 
-export fn flush(file: u64) -> u32 { return unsafe { told(disk_store_file(file = file)).code } }
+export fn flush(file: u64) -> u32 { return unsafe { Services.page_answer(disk_store_file(file = file)).code } }
 
-export fn close(file: u64) -> u32 { return unsafe { told(disk_close(file = file)).code } }
+export fn close(file: u64) -> u32 { return unsafe { Services.page_answer(disk_close(file = file)).code } }
 
 export fn flush_at(path: [u8]) -> u32 {
-  return unsafe { told(disk_store(path = address(path), count = length(path))).code }
+  return unsafe { Services.page_answer(disk_store(path = address(path), count = length(path))).code }
 }
 
 export fn move(from: [u8], to: [u8], replaces: bool, lasts: bool) -> Services.Answer {
   let own = unsafe {
-    told(disk_move(
+    Services.page_answer(disk_move(
       from = address(from),
       from_count = length(from),
       to = address(to),
@@ -111,23 +111,23 @@ export fn move(from: [u8], to: [u8], replaces: bool, lasts: bool) -> Services.An
 }
 
 export fn remove(path: [u8]) -> u32 {
-  return unsafe { told(disk_remove(path = address(path), count = length(path))).code }
+  return unsafe { Services.page_answer(disk_remove(path = address(path), count = length(path))).code }
 }
 
 export fn make_folder(path: [u8]) -> u32 {
-  return unsafe { told(disk_make(path = address(path), count = length(path))).code }
+  return unsafe { Services.page_answer(disk_make(path = address(path), count = length(path))).code }
 }
 
 export fn remove_folder(path: [u8]) -> u32 {
-  return unsafe { told(disk_unmake(path = address(path), count = length(path))).code }
+  return unsafe { Services.page_answer(disk_unmake(path = address(path), count = length(path))).code }
 }
 
 export fn open_folder(path: [u8]) -> Services.Answer {
-  return unsafe { told(disk_list(path = address(path), count = length(path))) }
+  return unsafe { Services.page_answer(disk_list(path = address(path), count = length(path))) }
 }
 
 export fn next_in(folder: u64, to: &[u8]) -> Services.Found {
-  let own = unsafe { told(disk_next(list = folder, to = address(to), room = length(to))) }
+  let own = unsafe { Services.page_answer(disk_next(list = folder, to = address(to), room = length(to))) }
   return Services.Found(
     code = own.code,
     count = own.value >> length_shift,
@@ -155,7 +155,7 @@ const own_disk: u32 = 1
 export fn look_at(path: [u8], follows: bool, to: &Services.Seen) -> u32 {
   let own = stack(Looked)
   let code = unsafe {
-    told(disk_look(
+    Services.page_answer(disk_look(
       path = address(path),
       count = length(path),
       follows = if follows then 1 else 0,
@@ -177,7 +177,7 @@ export fn look_at(path: [u8], follows: bool, to: &Services.Seen) -> u32 {
 
 export fn make_link(path: [u8], target: [u8]) -> u32 {
   return unsafe {
-    told(disk_link(
+    Services.page_answer(disk_link(
       path = address(path),
       count = length(path),
       target = address(target),
@@ -188,14 +188,21 @@ export fn make_link(path: [u8], target: [u8]) -> u32 {
 
 export fn read_link(path: [u8], to: &[u8]) -> Services.Answer {
   return unsafe {
-    told(disk_read_link(path = address(path), count = length(path), to = address(to), room = length(to)))
+    Services.page_answer(disk_read_link(
+      path = address(path),
+      count = length(path),
+      to = address(to),
+      room = length(to),
+    ))
   }
 }
 
 export fn let_run(path: [u8], runs: bool) -> u32 {
-  return unsafe { told(disk_let_run(path = address(path), count = length(path), runs = if runs then 1 else 0)).code }
+  return unsafe {
+    Services.page_answer(disk_let_run(path = address(path), count = length(path), runs = if runs then 1 else 0)).code
+  }
 }
 
 export fn renew(path: [u8]) -> u32 {
-  return unsafe { told(disk_renew(path = address(path), count = length(path))).code }
+  return unsafe { Services.page_answer(disk_renew(path = address(path), count = length(path))).code }
 }

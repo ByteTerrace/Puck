@@ -90,6 +90,9 @@ export const entries: [Entry] = [
 /// How many entries there are.
 export const count: u32 = length(entries)
 
+/// Has [host] write [text] to its log, as one line. An empty text is an empty line.
+export positional fn say(host: Host, text: [u8]) { unsafe { host.log(text = address(text), length = length(text)) } }
+
 example { all(for i in 0..count { u32(entries[i].call) == i }) }
 
 /// The name of the type that [sign] stands for in [Entry.takes] and [Entry.gives].

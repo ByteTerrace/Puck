@@ -24,6 +24,7 @@ import OpusRounds
 import Os
 import Pages
 import Texts
+import Views
 
 struct Room {
   decoder: OpusDecoder.Decoder
@@ -114,8 +115,6 @@ positional fn read_all(file: u64, to: &[u8]) -> bool {
   return true
 }
 
-positional fn highest_first(at: [u8; 4]) -> u32 { return bswap(load(u32, at)) }
-
 positional fn decode(from: [u8; 1024], to: [u8; 1024], rate: u32, channels: u32) -> u32 {
   let system = stack(Pages.System)
   Os.open_memory(to = &system)
@@ -133,8 +132,8 @@ positional fn decode(from: [u8; 1024], to: [u8; 1024], rate: u32, channels: u32)
   var time: u64 = 0
   let head = stack([u8; 8])
   while read_all(packets, &head) unbounded {
-    let bytes = highest_first(head[0..4])
-    let range = highest_first(head[4..8])
+    let bytes = Views.read_big_number(head[0..4], 0, 4, 0u32)
+    let range = Views.read_big_number(head[4..8], 0, 4, 0u32)
     let packet = &own.packet[0..bytes] else { return 1 }
     if not read_all(packets, &packet) { return 1 }
     let begun = Os.timer().nanoseconds
@@ -183,7 +182,7 @@ positional fn lose(
   var last: u32 in 0..=OpusDecoder.samples_most = 0
   let head = stack([u8; 8])
   while read_all(packets, &head) unbounded {
-    let bytes = highest_first(head[0..4])
+    let bytes = Views.read_big_number(head[0..4], 0, 4, 0u32)
     let packet = &own.packet[0..bytes] else { return 1 }
     if not read_all(packets, &packet) { return 1 }
     let mark = stack([u8; 1])
@@ -243,8 +242,8 @@ positional fn encode(from: [u8; 1024], to: [u8; 1024], ask: Ask) -> u32 {
     let made = e.encode(pcm = pcm, to = &own.packet[0..1500]) else { return 1 }
     wrap(time += Os.timer().nanoseconds - begun)
     let head = stack([u8; 8])
-    store(u32, head[0..4], bswap(made))
-    store(u32, head[4..8], bswap(e.range_final))
+    Views.write_big_number(head, 0, 4, made)
+    Views.write_big_number(head, 4, 4, e.range_final)
     let _ = Os.write(file = packets, bytes = head)
     let _ = Os.write(file = packets, bytes = own.packet[0..made] else "")
     wrap(count += 1)

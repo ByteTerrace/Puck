@@ -4,6 +4,7 @@
 module Seals
 import Aes
 import Bytes
+import NetCurves
 import Os
 import Texts
 import Views
@@ -18,7 +19,6 @@ unsafe {
 }
 
 unsafe fn crypt32(name: ptr) -> ptr { return Os.symbol(library = "crypt32.dll", name = name) }
-unsafe fn crypto(name: ptr) -> ptr { return Os.symbol(library = "libcrypto.so.3", name = name) }
 
 positional fn protect_windows(opens: bool, bytes: [u8], to: &[u8]) -> i64 {
   let seals = unsafe { crypt32(name = if opens then "CryptUnprotectData" else "CryptProtectData") }
@@ -47,16 +47,11 @@ positional fn protect_windows(opens: bool, bytes: [u8], to: &[u8]) -> i64 {
 
 unsafe {
   foreign c {
-    fn take_nothing() -> ptr
     fn give(a: ptr)
     fn new_table(hash: ptr, same: ptr) -> ptr
     fn put_entry(table: ptr, name: ptr, value: ptr) -> i32
     fn look_up(schema: ptr, table: ptr, cancel: ptr, mistake: ptr) -> ptr
     fn store_up(schema: ptr, table: ptr, collection: ptr, label: ptr, secret: ptr, cancel: ptr, mistake: ptr) -> i32
-    fn begin_cipher(context: ptr, kind: ptr, engine: ptr, key: ptr, start: ptr) -> i32
-    fn go_cipher(context: ptr, to: ptr, count: ptr, from: ptr, size: i32) -> i32
-    fn end_cipher(context: ptr, to: ptr, count: ptr) -> i32
-    fn control(context: ptr, what: i32, number: i32, value: ptr) -> i32
   }
 }
 
@@ -72,9 +67,6 @@ const key_text_bytes = 65
 const head_bytes = Aes.nonce_bytes + Aes.tag_bytes
 // The most bytes that libcrypto takes at once, as their number is an `int`.
 const most_count: u64 = 0x7FFFFFFF
-// EVP_CTRL_AEAD_SET_TAG and EVP_CTRL_AEAD_GET_TAG.
-const set_tag: i32 = 0x11
-const get_tag: i32 = 0x10
 
 // Writes the key that this user has in the keyring to [to], and makes one if there is none.
 positional fn ring_key(to: &[u8; 32]) -> bool {
@@ -135,24 +127,6 @@ positional fn ring_key(to: &[u8; 32]) -> bool {
 
 // AES-256-GCM (NIST SP 800-38D): 12 random bytes, the tag of 16 and what was sealed.
 positional fn protect_linux(opens: bool, bytes: [u8], to: &[u8]) -> i64 {
-  let makes = unsafe { crypto(name = "EVP_CIPHER_CTX_new") }
-  let drops = unsafe { crypto(name = "EVP_CIPHER_CTX_free") }
-  let kinds = unsafe { crypto(name = "EVP_aes_256_gcm") }
-  let begins = unsafe { crypto(name = if opens then "EVP_DecryptInit_ex" else "EVP_EncryptInit_ex") }
-  let goes = unsafe { crypto(name = if opens then "EVP_DecryptUpdate" else "EVP_EncryptUpdate") }
-  let ends = unsafe { crypto(name = if opens then "EVP_DecryptFinal_ex" else "EVP_EncryptFinal_ex") }
-  let controls = unsafe { crypto(name = "EVP_CIPHER_CTX_ctrl") }
-  if unsafe {
-    makes == null
-        or drops == null
-        or kinds == null
-        or begins == null
-        or goes == null
-        or ends == null
-        or controls == null
-  } {
-    return -1
-  }
   let from: [u8] = bytes[if opens then head_bytes else 0..] else { return -1 }
   let count = length(from)
   let whole = if opens then count else count + head_bytes
@@ -165,50 +139,21 @@ positional fn protect_linux(opens: bool, bytes: [u8], to: &[u8]) -> i64 {
   } else if not Os.random(to = &start[0..Aes.nonce_bytes]) {
     return -1
   }
-  let context = unsafe { take_nothing(at = makes) }
-  if unsafe { context == null } { return -1 }
-  let some = unsafe { stack(8) }
   let out = unsafe { if opens then address(to) else address(to) + head_bytes }
-  let is_begun = unsafe {
-    begin_cipher(
-      at = begins,
-      context = context,
-      kind = take_nothing(at = kinds),
-      engine = null,
-      key = address(key),
-      start = address(start),
-    ) == 1
-        and go_cipher(
-          at = goes,
-          context = context,
-          to = out,
-          count = some,
-          from = address(from),
-          size = i32(count),
-        ) == 1
-        // EVP_CTRL_AEAD_SET_TAG.
-        and (not opens
-            or control(
-              at = controls,
-              context = context,
-              what = set_tag,
-              number = Aes.tag_bytes,
-              value = address(start) + Aes.nonce_bytes,
-            ) == 1)
-        and end_cipher(at = ends, context = context, to = out + load(u32, some), count = some) == 1
-        // EVP_CTRL_AEAD_GET_TAG.
-        and (opens
-            or control(
-              at = controls,
-              context = context,
-              what = get_tag,
-              number = Aes.tag_bytes,
-              value = address(start) + Aes.nonce_bytes,
-            ) == 1)
+  let is_done = unsafe {
+    NetCurves.seal_linux(
+      opens,
+      key,
+      start[0..Aes.nonce_bytes],
+      "",
+      address(from),
+      i32(count),
+      out,
+      address(start) + Aes.nonce_bytes,
+    )
   }
-  unsafe { give(at = drops, a = context) }
   erase(&key)
-  if not is_begun { return -1 }
+  if not is_done { return -1 }
   if not opens { Views.copy(to = to, from = start) else { return -1 } }
   return i64(whole)
 }

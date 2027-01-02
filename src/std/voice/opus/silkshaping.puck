@@ -17,35 +17,38 @@ positional fn warped_gain(coefs_q24: [i32], given_lambda_q16: i32, order: i32) -
   return OpusMaths.inverse32_var_q(gain_q24, 40)
 }
 
-// Convert warped filter coefficients to monic pseudo-warped coefficients and limit maximum
-// amplitude of monic warped coefficients by using bandwidth expansion on the true coefficients
-positional fn limit_warped_coefs(coefs_q24: &[i32], given_lambda_q16: i32, limit_q24: i32, order: i32) {
-  var lambda_q16 = given_lambda_q16
-  var ind: i32 = 0
-  // Convert to monic coefficients
-  lambda_q16 = wrap(-lambda_q16)
+// Converts the warped filter coefficients [coefs_q24] to monic pseudo-warped ones in place. Returns the gain in Q16 that
+// did it, or `none` if they are fewer than [order].
+positional fn to_monic(coefs_q24: &[i32], lambda_q16: i32, order: i32) -> i32? {
+  let back_q16: i32 = wrap(-lambda_q16)
   for i_down in 0..=wrap(wrap(order - 1) - 1) {
     let i: i32 = wrap(wrap(order - 1) - i_down)
-    coefs_q24[i - 1] = OpusMaths.smlawb(coefs_q24[i - 1], coefs_q24[i], lambda_q16) else { return }
+    coefs_q24[i - 1] = OpusMaths.smlawb(coefs_q24[i - 1], coefs_q24[i], back_q16) else { return none }
   }
-  lambda_q16 = wrap(-lambda_q16)
-  var nom_q16: i32 = OpusMaths.smlawb(65536, wrap(-lambda_q16), lambda_q16)        // 65536 is 1 in Q16
-  var den_q24: i32 = OpusMaths.smlawb(16777216, coefs_q24[0], lambda_q16) else 0        // 16777216 is 1 in Q24
-  var gain_q16: i32 = OpusMaths.div32_var_q(nom_q16, den_q24, 24)
+  let nom_q16: i32 = OpusMaths.smlawb(65536, wrap(-lambda_q16), lambda_q16)        // 65536 is 1 in Q16
+  let den_q24: i32 = OpusMaths.smlawb(16777216, coefs_q24[0], lambda_q16) else 0        // 16777216 is 1 in Q24
+  let gain_q16: i32 = OpusMaths.div32_var_q(nom_q16, den_q24, 24)
   for i in 0..order {
-    coefs_q24[i] = OpusMaths.smulww(gain_q16, coefs_q24[i]) else { return }
+    coefs_q24[i] = OpusMaths.smulww(gain_q16, coefs_q24[i]) else { return none }
   }
+  return gain_q16
+}
+
+// Convert warped filter coefficients to monic pseudo-warped coefficients and limit maximum
+// amplitude of monic warped coefficients by using bandwidth expansion on the true coefficients
+positional fn limit_warped_coefs(coefs_q24: &[i32], lambda_q16: i32, limit_q24: i32, order: i32) {
+  var gain_q16: i32 = to_monic(&coefs_q24, lambda_q16, order) else { return }
   let limit_q20: i32 = limit_q24 >> 4
   for iter in 0..10 {
     // Find maximum absolute value
-    var maxabs_q24: i32 = -1
-    for i in 0..order {
-      let tmp: i32 = wrap(abs(coefs_q24[i])) else 0
-      if tmp > maxabs_q24 {
-        maxabs_q24 = tmp
-        ind = i
-      }
-    }
+    let found: u64? = Views.greatest_position(
+      count = u64(max(order, 0)),
+      zero = 0i32,
+      key = (i) { wrap(abs(coefs_q24[i])) else 0 },
+    )
+    let at: u64 = found else 0
+    let ind: i32 = wrap(at)
+    let maxabs_q24: i32 = if found == none then -1 else max(wrap(abs(coefs_q24[at])) else 0, -1)
     // Use Q20 to avoid any overflow when multiplying by (ind + 1) later.
     let maxabs_q20: i32 = maxabs_q24 >> 4
     if maxabs_q20 <= limit_q20 {
@@ -69,18 +72,7 @@ positional fn limit_warped_coefs(coefs_q24: &[i32], given_lambda_q16: i32, limit
         ))        // 64881 is 0.99 in Q16, 819 is 0.8 in Q10, 102 is 0.1 in Q10
     SilkMaths.bwexpander_32(&coefs_q24, order, chirp_q16)
     // Convert to monic warped coefficients
-    lambda_q16 = wrap(-lambda_q16)
-    for i_down in 0..=wrap(wrap(order - 1) - 1) {
-      let i: i32 = wrap(wrap(order - 1) - i_down)
-      coefs_q24[i - 1] = OpusMaths.smlawb(coefs_q24[i - 1], coefs_q24[i], lambda_q16) else { return }
-    }
-    lambda_q16 = wrap(-lambda_q16)
-    nom_q16 = OpusMaths.smlawb(65536, wrap(-lambda_q16), lambda_q16)        // 65536 is 1 in Q16
-    den_q24 = OpusMaths.smlawb(16777216, coefs_q24[0], lambda_q16) else 0        // 16777216 is 1 in Q24
-    gain_q16 = OpusMaths.div32_var_q(nom_q16, den_q24, 24)
-    for i in 0..order {
-      coefs_q24[i] = OpusMaths.smulww(gain_q16, coefs_q24[i]) else { return }
-    }
+    gain_q16 = to_monic(&coefs_q24, lambda_q16, order) else { return }
   }
 }
 

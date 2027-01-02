@@ -11,6 +11,7 @@ module Shares
 import Durations
 import Pictures
 import Timers
+import Views
 import VoiceTalks
 
 export const wide_most: u32 = 1280
@@ -20,8 +21,6 @@ const bits: u32 = 1500000
 // The most bytes of one picture.
 const packed_most: u32 = 262144
 const pieces_most: u32 = 256
-// Three seconds of samples: who has not said for so long that it watches does not.
-const patience: u64 = 48000 * 3
 
 // How many pictures are kept on each side.
 const kept: u32 = 8
@@ -85,7 +84,7 @@ export positional fn is_busy(s: Shares) -> bool {
 export positional fn watchers(t: &VoiceTalks.Talk) -> u32 {
   return count(for i in 0..VoiceTalks.voices_most where t.voices[i].is_there
       and u32(t.voices[i].watches & 255) == t.own + 1
-      and t.clock < sat(t.voices[i].marked + patience))
+      and VoiceTalks.marks_hold(t.voices[i].marked, t.clock))
 }
 
 // Whether somebody who watches needs a whole picture. The caller holds the lock of the talk.
@@ -142,7 +141,7 @@ export positional fn keep(s: &Shares, count: u32 in 0..=packed_most, size: [u32;
   one.count = count
   one.is_key = is_whole(s.packed[0..count])
   one.size = size
-  for i in 0..count { one.bytes[i] = s.packed[i] }
+  Views.copy(to = &one.bytes, from = s.packed[0..count])
 }
 
 /// Fills in the [nth] piece of the picture [number]. Returns whether there is one.

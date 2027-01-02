@@ -1,6 +1,7 @@
 /// Threads for work of which no part needs another. The compiler starts none of its own: a command that has some lends
 /// them, and without them all is done one part after the other.
 module Crews
+import Locks
 import Traces
 import Pages
 
@@ -123,15 +124,11 @@ export positional unsafe fn try_run(c: Crew, task: ptr, all: [u64]) {
     run(c, task, all)
     return
   }
-  let by = &system(c)[0]
+  let system = unsafe { Pages.system_at(c.by) }
+  let by = &system[0]
   let before = by.lacks
   run(c, task, all)
   by.lacks = before
-}
-
-/// Where the threads of [c] take memory from.
-positional fn system(c: Crew) -> &[Pages.System] where length(result) == 1 {
-  return unsafe { view_from_pointer(&[Pages.System], ptr(c.by), 1) }
 }
 
 example { most_hands >= most_asked }
@@ -139,20 +136,19 @@ example { most_hands >= most_asked }
 /// What the tasks of a crew share and change: one at a time has it ([hold]), and who finds nothing to do there waits
 /// until another one changed something ([wait], [ring]).
 export struct Gate {
-  held: u32    // 0 for nobody, 1 for one, and 2 where others may sleep until it is free.
+  held: Locks.Lock
   rung: u32    // How often somebody rang.
   waits: u32   // How many wait for that.
 }
 
 /// Waits until nobody else has [g], and has it from then on, up to [let_go].
 export positional fn hold(c: Crew, g: &Gate) {
-  if unsafe { atomic_compare_exchange(u32, at = address(g.held), expected = 0, value = 1) == 0 } { return }
-  while unsafe { atomic_exchange(u32, address(g.held), 2) != 0 } unbounded { unsafe { rest(c, address(g.held), 2) } }
+  Locks.lock(&g.held, (at, expected) { unsafe { rest(c, at, expected) } })
 }
 
 /// Gives back what [hold] took.
 export positional fn let_go(c: Crew, g: &Gate) {
-  if unsafe { atomic_exchange(u32, address(g.held), 0) == 2 } { unsafe { rouse(c, address(g.held), 1) } }
+  Locks.unlock(&g.held, (at) { unsafe { rouse(c, at, 1) } })
 }
 
 /// Lets [g] go until somebody rings, and has it again then. Nothing may have changed for the one who waits, so it
@@ -174,6 +170,19 @@ export positional fn ring(c: Crew, g: &Gate) {
   let _ = unsafe { atomic_add(u32, address(g.rung), 1) }
   unsafe { rouse(c, address(g.rung), greatest(u32)) }
 }
+
+/// Whose turn it is at something that threads share, such as the store of results: whoever works with it while others
+/// may takes the turn. Without a gate nobody else is there.
+export struct Turn { crew: Crew = Crew() gate: &[Gate] = [] }
+
+export positional fn take(t: Turn) { if let gate = &t.gate[0] { hold(t.crew, &gate) } }
+
+export positional fn give_up(t: Turn) { if let gate = &t.gate[0] { let_go(t.crew, &gate) } }
+
+/// [wait] and [ring] for who has the turn. Without a gate nothing changes while one waits, so nobody may.
+export positional fn wait_turn(t: Turn) { if let gate = &t.gate[0] { wait(t.crew, &gate) } }
+
+export positional fn ring_turn(t: Turn) { if let gate = &t.gate[0] { ring(t.crew, &gate) } }
 
 positional unsafe fn rest(c: Crew, at: ptr, is: u32) {
   if c.sleep != 0 { sleep(at = ptr(c.sleep), word = at, is = is) }

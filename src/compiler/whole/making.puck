@@ -21,7 +21,6 @@ import Traces
 import Arenas
 import Binaries
 import BuildCaches
-import ByBlock
 import CardTarget
 import Crews
 import Deepening
@@ -52,6 +51,7 @@ import Resources
 import Routines
 import Sha256
 import ShaderStages
+import Shaping
 import Sourcing
 import StopWords
 import Supplies
@@ -243,11 +243,14 @@ export positional fn note_name(h: &Making, name: [u8], is_interface: bool) {
 // Puts a file behind [Making.texts] with all of it that a result can hang on. Each part has its length in front.
 positional fn note(h: &Making, path: [u8], name: [u8], how: u8, text: [u8]) {
   h.notes.push(&h.texts, how)
-  for part in stack([path, name, text]) {
-    h.notes.push_number(&h.texts, length(part))
-    h.notes.push(&h.texts, ' ')
-    h.notes.push_all(&h.texts, part)
-  }
+  for part in stack([path, name, text]) { put_counted(&h.notes, &h.texts, part) }
+}
+
+// Puts [part] behind [to] with its length and a blank in front, so that no two rows of parts read the same.
+positional fn put_counted(room: &Supplies.Supply, to: &Lists.List(u8), part: [u8]) {
+  room.push_number(&to, length(part))
+  room.push(&to, ' ')
+  room.push_all(&to, part)
 }
 
 /// Takes a file that lies beside the source at [path], which a constant of that can name. Its [text] has to stay until
@@ -295,6 +298,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   if not h.versions.begin(types, p.shown.used(), root, &by) { return refuse(&h, no_memory) }
   h.begun = true
   h.versions.crew = order.crew
+  h.versions.cache = p.cache
   h.versions.tells = order.tells
   h.versions.checks_trials = order.checks_trials
   Traces.phase(order.crew.trace, "what is asked")
@@ -328,7 +332,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   if p.lines { h.aside = Upholding.ask_lines(&h.room, &h.program, &h.versions) }
   if h.versions.o.room.short or h.room.short { return refuse(&h, no_memory) }
   Traces.phase(order.crew.trace, "verify")
-  if not Verifier.verify(of = &h.versions.o.m, told = &told, from = &h.versions.o.room.from) {
+  if not Verifier.verify_on(&h.versions.o.m, &told, &h.versions.o.room.from, &system(&h)[0], order.crew) {
     return said(&h, "puckc bug checking generated code. Report with the smallest failing program. ", &told)
   }
   // The shaders of all stages that were asked go into the steps as tables, before anything is linked.
@@ -381,7 +385,7 @@ export positional fn steps(h: &Making, order: Order) -> bool {
 export positional fn uphold(h: &Making, room: &Supplies.Supply, told_of: [u64], crew: Crews.Crew) -> Upholding.Found {
   h.decided = true
   Traces.phase(crew.trace, "lines")
-  let found = Upholding.uphold(&room, &h.program, &h.versions, &h.steps, told_of, crew, &system(&h)[0])
+  let found = Upholding.uphold(&room, &h.program, &h.versions, &h.steps, h.aside, told_of, crew, &system(&h)[0])
   // It had the code of the lines made.
   let _ = tells_difference(&h)
   return found
@@ -407,16 +411,17 @@ export positional fn lines_hold(h: &Making, crew: Crews.Crew) -> bool {
 }
 
 // Holds the steps to their rules behind a pass.
-positional fn verified(h: &Making, told: &Texts.Writer) -> bool {
+positional fn verified(h: &Making, crew: Crews.Crew, told: &Texts.Writer) -> bool {
   // What it works in is not looked at behind it, so where a way runs, that goes with the way.
-  let holds = if h.is_own then Verifier.verify(of = &h.steps, told = &told, from = &h.row_room.from)
-      else Verifier.verify(of = &h.steps, told = &told, from = &h.room.from)
+  let by = &system(&h)[0]
+  let holds = if h.is_own then Verifier.verify_on(&h.steps, &told, &h.row_room.from, &by, crew)
+      else Verifier.verify_on(&h.steps, &told, &h.room.from, &by, crew)
   if holds { return true }
   return said(&h, "puckc bug optimizing code. Report with the smallest failing program. ", &told)
 }
 
 // What the passes make of the steps: the lines with `=>` are used and then [Polishing] goes over them, as [how] says.
-// [branched] is the rest of the passes, behind all else that changes steps. A file and a test under `--passes` both come
+// [shaped] is the rest, behind all else that changes steps. A file and a test under `--passes` both come
 // through the two, so the test runs what a program gets.
 positional fn passed(h: &Making, how: Polishing.Order) -> bool {
   if not lines_hold(&h, how.crew) { return false }
@@ -432,32 +437,22 @@ positional fn passed(h: &Making, how: Polishing.Order) -> bool {
   return true
 }
 
-// Where the steps went through the passes, makes one step of the branches that ask one number ([Polishing.ways]), which
-// a back end makes a jump through a table of. Each way to code of a program comes through here.
-positional fn branched(h: &Making, told: &Texts.Writer) -> bool {
-  if not h.is_polished { return true }
-  // New rows lie where those of the steps do.
-  let fits = if h.is_own then Polishing.ways(&h.steps, &h.row_room, &system(&h)[0])
-      else Polishing.ways(&h.steps, &h.versions.o.room, &system(&h)[0])
-  if not fits { return refuse(&h, no_memory) }
-  return verified(&h, &told)
-}
-
 /// Finishes the branch pass for a comparison that keeps the original calling convention.
-export positional fn finish_branches(h: &Making) -> bool {
+export positional fn finish_branches(h: &Making, crew: Crews.Crew) -> bool {
   let told = stack(Texts.Writer(to = room_for_telling(&h.way_room)))
-  return branched(&h, &told)
+  return shaped(&h, "", false, crew, &told)
 }
 
-// What stands between the steps and the code of a processor, for a file ([make]) and for code that runs here
-// ([program]).
-positional fn shaped(h: &Making, calls: [u8], by: &Pages.System, told: &Texts.Writer) -> bool {
-  if not by_block(&h, calls, &by, &told) { return said(&h, "", &told) }
-  return branched(&h, &told)
+// Where what the passes make of each function is kept.
+positional fn kept_in(h: &Making) -> &[BuildCaches.Cache] {
+  return unsafe { view_from_pointer(&[BuildCaches.Cache], address(&h.cache), 1) }
 }
 
-// Has large structs go by their address (`spec/abi.md` §1), where the program has [calls] called from outside.
-positional fn by_block(h: &Making, calls: [u8], by: &Pages.System, told: &Texts.Writer) -> bool {
+// What stands between the steps and the code of a processor ([Shaping]), for a file ([make]) and for code that runs
+// here ([program]), where the program has [calls] called from outside. The web takes its structs as they are, without
+// [structs]. Each way to code of a program comes through here.
+positional fn shaped(h: &Making, calls: [u8], structs: bool, crew: Crews.Crew, told: &Texts.Writer) -> bool {
+  if not structs and not h.is_polished { return true }
   let roots = stack([u32; 2])
   roots[0] = Pir.find(of = &h.steps, name = calls) else 0
   roots[1] = Pir.find(of = &h.steps, name = "entry") else 0
@@ -467,10 +462,17 @@ positional fn by_block(h: &Making, calls: [u8], by: &Pages.System, told: &Texts.
     for name in h.standalone { h.room.push(&all, Pir.find(of = &h.steps, name = name) else 0) }
     if h.room.short { return refuse(&h, no_memory) }
   }
-  let outside = if all.count == 0 then roots else all.used()
+  let order = Shaping.Order(
+    roots = if all.count == 0 then roots else all.used(),
+    structs = structs,
+    forks = h.is_polished,
+    crew = crew,
+  )
   // Its tables grow with the steps, so they lie where those do.
-  return if h.is_own then ByBlock.run(&h.steps, outside, &h.row_room, &by, &told)
-      else ByBlock.run(&h.steps, outside, &h.versions.o.room, &by, &told)
+  let by = &system(&h)[0]
+  let is_done = if h.is_own then Shaping.run(&h.steps, &h.row_room, &by, order, &told)
+      else Shaping.run(&h.steps, &h.versions.o.room, &by, order, &told)
+  return is_done or said(&h, "", &told)
 }
 
 /// Makes what [order] asks for, once for each [Making]. Returns `false`, and tells why in the messages of
@@ -529,20 +531,15 @@ positional fn whole_key(h: &Making, order: Order) -> [u8] {
   ]) {
     h.room.push(&all, u8(one))
   }
-  h.room.push_number(&all, length(order.also))
-  h.room.push(&all, ' ')
-  h.room.push_all(&all, order.also)
+  put_counted(&h.room, &all, order.also)
   let who = h.who
   // What is said of functions that were not judged whole hangs on it.
-  for at in 0..Effort.marked { h.room.push_number(&all, u64(Effort.mark(h.program.effort, at))) }
+  Effort.push_marks(&h.room, &all, h.program.effort)
   for part in stack([who.product, who.company, who.description, who.file, who.version, who.text]) {
-    h.room.push_number(&all, length(part))
-    h.room.push(&all, ' ')
-    h.room.push_all(&all, part)
+    put_counted(&h.room, &all, part)
   }
   // A key of a store is a digest.
-  Sha256.hash(data = all.used(), out = &digest)
-  return h.room.copy(digest)
+  return h.room.sha256(all.used())
 }
 
 // Takes what an earlier [make] left under [key]: the messages, what is revealed, and the bytes.
@@ -572,9 +569,7 @@ positional fn recalls(h: &Making, key: [u8]) -> bool {
 // The digest of the file at [path] as it is, comments and all, or nothing if [note_code] noted none.
 positional fn digest_of(h: &Making, path: [u8]) -> [u8] {
   let text = first(for one in h.coded.used() where one.path == path { one.text }) else { return "" }
-  let digest = stack([u8; Sha256.digest_bytes])
-  Sha256.hash(data = text, out = &digest)
-  return h.room.copy(digest)
+  return h.room.sha256(text)
 }
 
 positional fn keeps(h: &Making, key: [u8]) {
@@ -605,10 +600,13 @@ positional fn made(h: &Making, order: Order) -> bool {
   var whole = order
   whole.lines = true
   if not prepare(&h, whole, &asked, &told) { return false }
-  Traces.phase(order.crew.trace, "digests of the compiler's parts")
-  // In the steps of the checker, where all that a part reaches is still a function of its own.
-  if not OwnCode.reach(&h.steps, &by, &h.own, &h.room) { return refuse(&h, no_memory) }
   let row = Targets.row(order.target)
+  // In the steps of the checker, where all that a part reaches is still a function of its own. A page has its digests of
+  // the whole ([OwnCode.fill_page]).
+  if row.way != .module {
+    Traces.phase(order.crew.trace, "digests of the compiler's parts")
+    if not OwnCode.reach(&h.steps, &by, &h.own, &h.room) { return refuse(&h, no_memory) }
+  }
   // In front of what goes behind the steps, which calls `entry` and would leave a callee that nobody defines.
   if not order.examples
       and row.way != .module
@@ -640,7 +638,13 @@ positional fn made(h: &Making, order: Order) -> bool {
   roots[2] = Pir.find(of = &h.steps, name = Guarding.first) else 0
   // The page calls what a module exports too.
   let asked_for: [u32] = roots[0..if row.way == .module then 0 else length(roots)]
-  let how = Polishing.Order(roots = asked_for, apart = h.own.reach.apart.used(), writes_over = true, crew = order.crew)
+  let how = Polishing.Order(
+    roots = asked_for,
+    apart = h.own.reach.apart.used(),
+    writes_over = true,
+    crew = order.crew,
+    cache = kept_in(&h),
+  )
   let before = census(&h.steps)
   if not lines_hold(&h, order.crew) { return false }
   // The passes write over the code that the versions share. So those have none from here on, in front of that: who asks
@@ -649,11 +653,14 @@ positional fn made(h: &Making, order: Order) -> bool {
   if not passed(&h, how) { return false }
   if h.counts_rows { count_rows(&h, before) }
   Traces.phase(order.crew.trace, "verify the passes")
-  if not verified(&h, &told) { return false }
+  if not verified(&h, order.crew, &told) { return false }
   // The web takes its structs as they are, so what comes behind that for a processor comes here.
-  if row.way == .module and not branched(&h, &told) { return false }
+  if row.way == .module {
+    Traces.phase(order.crew.trace, "jumps")
+    if not shaped(&h, "", false, order.crew, &told) { return false }
+  }
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
-  if row.way == .module { return web(&h, &origins, asked.root, begins(order), &told) }
+  if row.way == .module { return web(&h, &origins, asked.root, begins(order), order.crew, &told) }
   if row.way == .none { return refuse(&h, "this target does not support code generation") }
   if not h.press.open(order.target, order.system, order.window, h.is_polished, order.crew, &by) {
     return refuse(&h, no_memory)
@@ -661,7 +668,7 @@ positional fn made(h: &Making, order: Order) -> bool {
   h.pressed = true
   h.press.who = h.who
   Traces.phase(order.crew.trace, "structs and jumps")
-  if not shaped(&h, calls, &by, &told) { return false }
+  if not shaped(&h, calls, true, order.crew, &told) { return false }
   Traces.phase(order.crew.trace, "link")
   let file = h.press.made(
     &h.steps,
@@ -706,7 +713,7 @@ export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -
   // the passes of the only way the steps are a copy already ([polish]).
   let is_copy = h.is_polished and not h.is_shared
   if not is_copy and not own_steps(&h) { return false }
-  if not shaped(&h, begins(order), &by, &told) { return false }
+  if not shaped(&h, begins(order), true, order.crew, &told) { return false }
   let m = &h.linked
   Traces.phase(order.crew.trace, "link")
   if h.press.link_up(&h.steps, &h.program, &origins, &h.versions, begins(order), &h.cache, &by, &told, &m, &image) {
@@ -737,7 +744,7 @@ export positional fn share(h: &Making, crew: Crews.Crew) -> bool {
   if not Grains.split(&h.steps, [], &h.versions.o.room, &system(&h)[0], crew, &did) {
     return refuse(&h, Polishing.lacks_words(&did))
   }
-  return verified(&h, &told)
+  return verified(&h, crew, &told)
 }
 
 /// Has the steps of [steps] go through the passes as those of a shipped program do, where the functions [names] are
@@ -753,9 +760,9 @@ export positional fn polish(h: &Making, names: [[u8]], crew: Crews.Crew) -> bool
     Edited.own_rows(&h.versions.o.room, &h.steps)
     if h.versions.o.room.short { return refuse(&h, no_memory) }
   }
-  let how = Polishing.Order(roots = roots.used(), writes_over = true, crew = crew)
+  let how = Polishing.Order(roots = roots.used(), writes_over = true, crew = crew, cache = kept_in(&h))
   if not passed(&h, how) { return false }
-  return verified(&h, &told)
+  return verified(&h, crew, &told)
 }
 
 /// Has the steps, whose lines with `=>` are decided, be run in several ways, each between [begin_way] and [end_way].
@@ -835,7 +842,7 @@ export positional fn append(h: &Making, text: [u8], roots: [[u8]]) -> bool {
   h.steps = h.versions.o.m
   h.is_own = false
   h.press.roots = roots
-  return verified(&h, &told)
+  return verified(&h, Crews.Crew(), &told)
 }
 
 // Has [steps] be what the WebAssembly of the functions [names] is written of: what they reach alone. [kept] gets those
@@ -865,7 +872,7 @@ positional fn toward_web(
   }
   if not Merged.keep_shared(&h.again, &h.steps, roots.used(), false) { return refuse(&h, no_memory) }
   // A page that is linked gets its `br_table` here, and so does the module that is read back.
-  if not branched(&h, &told) { return false }
+  if not shaped(&h, "", false, Crews.Crew(), &told) { return false }
   if not Inspecting.web(&h.program, &origins, &h.versions, &h.steps, &by) { return false }
   return true
 }
@@ -975,8 +982,8 @@ struct Asked {
   hear: u32 = 0    // [Hearing.hears], by its symbol, or 0 where no handler is put in front of the program.
 }
 
-// Where a reason is written: in memory of [room], since what it keeps would show a buffer of the stack.
-positional fn room_for_telling(room: &Supplies.Supply) -> &[u8] {
+/// Where a reason is written: in memory of [room], since what it keeps would show a buffer of the stack.
+export positional fn room_for_telling(room: &Supplies.Supply) -> &[u8] {
   let made: &[u8] = room.zeros(4096)
   return made
 }
@@ -1428,7 +1435,15 @@ positional fn count_list(h: &Making, what: [u8], each: u64, before: u32, behind:
 }
 
 // The page calls what it finds under the name `entry`: the function [start] of the steps.
-positional fn web(h: &Making, origins: &Inspecting.Origins, root: u32, start: [u8], told: &Texts.Writer) -> bool {
+positional fn web(
+  h: &Making,
+  origins: &Inspecting.Origins,
+  root: u32,
+  start: [u8],
+  crew: Crews.Crew,
+  told: &Texts.Writer,
+) -> bool {
+  Traces.phase(crew.trace, "what the page calls")
   let by = &system(&h)[0]
   let m = &h.steps
   if not Inspecting.web(&h.program, &origins, &h.versions, &m, &by) { return false }
@@ -1463,9 +1478,17 @@ positional fn web(h: &Making, origins: &Inspecting.Origins, root: u32, start: [u
   h.again.rows.open(&h.kept.source)
   if not Merged.keep_shared(&h.again, &m, roots.used(), false) { return refuse(&h, no_memory) }
   let made = stack(WebTarget.Made)
-  let is_written = WebTarget.write(&h.room, &by, &m, exports.used(), WebTarget.Order(), &told, &made)
-      and WebModules.holds(&by, made.bytes, exports.count, &m, WebTarget.ranges(&h.room, &made, &m), &told)
-  if not is_written { return said(&h, "", &told) }
+  Traces.phase(crew.trace, "write the module")
+  if not WebTarget.write(&h.room, &by, &m, exports.used(), WebTarget.Order(crew = crew), &told, &made) {
+    return said(&h, "", &told)
+  }
+  Traces.phase(crew.trace, "read the module back")
+  if not WebModules.holds(&by, crew, made.bytes, exports.count, &m, WebTarget.ranges(&h.room, &made, &m), &told) {
+    return said(&h, "", &told)
+  }
+  if not OwnCode.fill_page(&m, made.tables_at, made.constants_at, &made.bytes) {
+    return refuse(&h, "puckc bug writing the digest. Report with the smallest failing program")
+  }
   h.image = made.bytes
   return true
 }

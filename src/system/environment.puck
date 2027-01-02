@@ -27,12 +27,7 @@ export struct Environment { start: ptr = unsafe { null } }
 export struct Argument { text: [u8] = "" }
 
 positional fn refused(why: &SystemErrors.Failure, code: u32, name: [u8]) -> bool {
-  why = SystemErrors.Failure(
-    kind = SystemErrors.kind_of(code, is_windows()),
-    code = code,
-    is_windows = is_windows(),
-    path = name,
-  )
+  why = SystemErrors.of_code(code, is_windows(), name)
   return false
 }
 
@@ -97,6 +92,9 @@ export positional fn arguments(
   return true
 }
 
+/// Returns the text of the argument at [at] of those that [arguments] gave, or an empty text if there are not so many.
+export positional fn word(words: [Argument], at: u64) -> [u8] { return (words[at] else Argument()).text }
+
 /// Returns the value of the variable [name], which is empty if it is there and has none. If there is no such variable,
 /// it returns `none` and says `absent`.
 export positional fn variable(
@@ -147,6 +145,12 @@ export positional fn own_path(e: &Environment, room: &Supplies.Supply, why: &Sys
     why = &why,
     does = (at, bytes) { unsafe { Startup.own_path(start = e.start, to = view(at = at, bytes = bytes)) } },
   )
+}
+
+/// Returns the [own_path], or nothing if the system does not tell it or there is no memory. Whoever has to know why
+/// asks [own_path].
+export positional fn own_path_or_empty(e: &Environment, room: &Supplies.Supply) -> [u8] {
+  return own_path(&e, &room, stack(SystemErrors.Failure)) else ""
 }
 
 /// What the names of programs end in.

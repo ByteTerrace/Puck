@@ -329,11 +329,6 @@ positional fn resampler_private_up2_hq(s_: &[i32], out: &[i16], in_: [i16], len:
   }
 }
 
-positional fn resampler_private_up2_hq_wrapper(ss: &SilkStates.Resampler, out: &[i16], in_: [i16], len: i32) {
-  let s_ = &ss
-  resampler_private_up2_hq(&s_.s_iir, &out, in_, len)
-}
-
 /// Downsample by a factor 2
 export positional fn resampler_down2(s_: &[i32], out: &[i16], in_: [i16], in_len: i32) {
   let len2: i32 = in_len >> 1
@@ -424,6 +419,12 @@ const delay_matrix_enc: [[i8; 3]; 5] = [[6, 0, 3], [0, 7, 3], [0, 1, 10], [0, 2,
 
 const delay_matrix_dec: [[i8; 5]; 3] = [[4, 0, 2, 0, 0], [0, 9, 4, 7, 4], [0, 3, 12, 7, 7]]
 
+// The place of a rate of 8, 12, 16, 24 or 48 kHz in the tables of delays.
+positional fn rate_id(fs_hz: i32) -> i32 {
+  let thousands: i32 = wrap((fs_hz >> 12) - (if fs_hz > 16000 then i32(1) else 0))
+  return wrap((thousands >> (if fs_hz > 24000 then i32(1) else 0)) - 1)
+}
+
 /// Initialize/reset the resampler state for a given pair of input/output sampling rates
 export positional fn resampler_init(s_: &SilkStates.Resampler, fs_hz_in: i32, fs_hz_out: i32, for_enc: i32) -> i32 {
   // Clear state
@@ -434,12 +435,7 @@ export positional fn resampler_init(s_: &SilkStates.Resampler, fs_hz_in: i32, fs
         or (fs_hz_out != 8000 and fs_hz_out != 12000 and fs_hz_out != 16000) {
       return -1
     }
-    s_.input_delay = delay_matrix_enc[(wrap((fs_hz_in >> 12) - (if fs_hz_in > 16000 then i32(1) else 0))
-        >> (if fs_hz_in > 24000 then i32(1) else 0))
-        - 1][(wrap((fs_hz_out >> 12) - (if fs_hz_out > 16000 then i32(1) else 0))
-        >> (if fs_hz_out > 24000 then i32(1) else 0))
-        - 1]
-        else 0
+    s_.input_delay = delay_matrix_enc[rate_id(fs_hz_in)][rate_id(fs_hz_out)] else 0
   } else {
     if (fs_hz_in != 8000 and fs_hz_in != 12000 and fs_hz_in != 16000)
         or (fs_hz_out != 8000
@@ -449,12 +445,7 @@ export positional fn resampler_init(s_: &SilkStates.Resampler, fs_hz_in: i32, fs
             and fs_hz_out != 48000) {
       return -1
     }
-    s_.input_delay = delay_matrix_dec[(wrap((fs_hz_in >> 12) - (if fs_hz_in > 16000 then i32(1) else 0))
-        >> (if fs_hz_in > 24000 then i32(1) else 0))
-        - 1][(wrap((fs_hz_out >> 12) - (if fs_hz_out > 16000 then i32(1) else 0))
-        >> (if fs_hz_out > 24000 then i32(1) else 0))
-        - 1]
-        else 0
+    s_.input_delay = delay_matrix_dec[rate_id(fs_hz_in)][rate_id(fs_hz_out)] else 0
   }
   s_.fs_in_k_hz = fs_hz_in / 1000
   s_.fs_out_k_hz = fs_hz_out / 1000
@@ -545,10 +536,10 @@ export positional fn resampler(s_: &SilkStates.Resampler, out: &[i16], in_: [i16
   OpusMaths.copy(&to_1, in_, n_samples)
   match s_.resampler_function {
     OpusSizes.use_silk_resampler_private_up2_hq_wrapper {
-      resampler_private_up2_hq_wrapper(&s_, &out, s_.delay_buf, s_.fs_in_k_hz)
+      resampler_private_up2_hq(&s_.s_iir, &out, s_.delay_buf, s_.fs_in_k_hz)
       let out_2 = &out[s_.fs_out_k_hz..] else { return 0 }
       let in__3 = in_[n_samples..] else { return 0 }
-      resampler_private_up2_hq_wrapper(&s_, &out_2, in__3, wrap(in_len - s_.fs_in_k_hz))
+      resampler_private_up2_hq(&s_.s_iir, &out_2, in__3, wrap(in_len - s_.fs_in_k_hz))
     }
     OpusSizes.use_silk_resampler_private_iir_fir {
       resampler_private_iir_fir(&s_, &out, s_.delay_buf, s_.fs_in_k_hz)

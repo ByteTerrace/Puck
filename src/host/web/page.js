@@ -924,6 +924,8 @@ async function start() {
     return play(next, fresh, false, anew);
   };
 
+  // What the user applied for a world, until one that plays has it. Another start can come in between and take over.
+  let applied;
   // With [anew] the compiler builds the world though no source is edited.
   const play = async (next, fresh = false, asks_data = false, anew = false, onBuild) => {
     // Ask before stopping the player. Cancel must leave the current run and its compiler session alone.
@@ -931,7 +933,8 @@ async function start() {
     if (asks_data) {
       const previous = turn;
       chosen = await ask_data(next, data_inputs, new Map(), true);
-      if (!chosen || previous !== turn) return;
+      if (!chosen || (previous !== turn && world !== next)) return;
+      applied = { next, chosen };
     }
     const mine = ++turn;
     show_loading('Loading game…');
@@ -994,10 +997,12 @@ async function start() {
     if (mine !== turn) return;
     data_inputs = new Map(names.map(key => [key, describe_input(has.get(key) && files.get(root + 'objects/' + has.get(key)))]));
     const is_asked = offered.size > 0 || (names.length && names.every(one => !has.get(one)));
-    if (!asks_data && is_asked) chosen = await ask_data(next, data_inputs, offered, false);
+    if (applied?.next === next) chosen = applied.chosen;
+    if (!chosen && is_asked) chosen = await ask_data(next, data_inputs, offered, false);
     if (mine !== turn) return;
     if (chosen) for (const [one, bytes] of chosen) await give(files, root, one, bytes);
     if (mine !== turn) return;
+    if (applied?.chosen === chosen) applied = undefined;
     if (chosen) for (const [key, bytes] of chosen) data_inputs.set(key, describe_input(bytes));
     page.tell('data', names.length > 0);
     const own = player = new Player(name, files, true, front.slice(0, -1));

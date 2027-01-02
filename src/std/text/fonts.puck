@@ -20,6 +20,7 @@
 /// for each glyph, and the kerning.
 module Fonts
 import SplitMix64
+import Utf8
 
 // The head has one word for each: [mark], units, texels, band, ascent, descent, line step, cap height, x height, the
 // position and the thickness of the underline, how many ranges, glyphs, left classes and right classes, and 0. A signed
@@ -47,9 +48,6 @@ export const most: u32 = 65535
 export const least_metric: i32 = -32768
 export const greatest_metric: i32 = 32767
 
-// The first number behind those of the scalars.
-const scalar_end: u32 = 0x110000
-
 // Past every word that a table of the greatest counts has.
 const past_rows: u64 = 1 << 38
 const past_words: u64 = 1 << 40
@@ -69,7 +67,7 @@ export struct Font {
   x_height: i32 in least_metric..=greatest_metric
   underline_at: i32 in least_metric..=greatest_metric
   underline_size: u32 in 0..=most
-  ranges: u32 in 0..=scalar_end         /// How many ranges of scalars there are.
+  ranges: u32 in 0..=Utf8.scalar_end         /// How many ranges of scalars there are.
   glyphs: u32 in 1..=most                /// How many glyphs there are. Glyph 0 stands for what the font lacks.
   left_classes: u32 in 1..=most
   right_classes: u32 in 1..=most
@@ -132,7 +130,7 @@ export fn checked(words: [u32]) -> Checked {
   if cap_height < least_metric or cap_height > greatest_metric { return .head }
   if x_height < least_metric or x_height > greatest_metric { return .head }
   if underline_at < least_metric or underline_at > greatest_metric or underline_size > most { return .head }
-  if ranges > scalar_end or glyphs == 0 or glyphs > most { return .head }
+  if ranges > Utf8.scalar_end or glyphs == 0 or glyphs > most { return .head }
   if left_classes == 0 or left_classes > most or right_classes == 0 or right_classes > most { return .head }
   let font = Font(
     units = units,
@@ -158,7 +156,7 @@ export fn checked(words: [u32]) -> Checked {
     let first = word(words, base)
     let last = word(words, base + 1)
     let glyph = word(words, base + 2)
-    if first < end or last < first or last >= scalar_end { return .range(r) }
+    if first < end or last < first or last >= Utf8.scalar_end { return .range(r) }
     if u64(glyph) + (last - first) >= glyphs { return .range(r) }
     end = last + 1
   }
@@ -383,7 +381,7 @@ example {
   changed(at = 12, to = 4) == .size
   changed(at = 13, to = 4) == .size
   changed(at = 17, to = 'A' - 1) == .range(0)
-  changed(at = 17, to = scalar_end) == .range(0)
+  changed(at = 17, to = Utf8.scalar_end) == .range(0)
   changed(at = 18, to = 2) == .range(0)
   changed(at = 19, to = 'B') == .range(1)
   changed(at = 21, to = 3) == .range(1)
@@ -406,8 +404,8 @@ example {
     changed(at = at, to = wrap(u32(greatest_metric))) != .head
     changed(at = at, to = wrap(u32(least_metric))) != .head
   }
-  changed(at = 11, to = scalar_end) == .size
-  changed(at = 11, to = scalar_end + 1) == .head
+  changed(at = 11, to = Utf8.scalar_end) == .size
+  changed(at = 11, to = Utf8.scalar_end + 1) == .head
   changed(at = 12, to = 1) == .size
   changed(at = 12, to = most) == .size
   changed(at = 12, to = most + 1) == .head
@@ -430,8 +428,8 @@ fn second_range(first: u32, last: u32) -> Checked {
 example {
   second_range(first = 'C', last = 'C') != .range(1)
   second_range(first = 'B', last = 'B') == .range(1)
-  second_range(first = scalar_end - 1, last = scalar_end - 1) != .range(1)
-  second_range(first = scalar_end, last = scalar_end) == .range(1)
+  second_range(first = Utf8.scalar_end - 1, last = Utf8.scalar_end - 1) != .range(1)
+  second_range(first = Utf8.scalar_end, last = Utf8.scalar_end) == .range(1)
 }
 
 example {
@@ -469,7 +467,7 @@ property(
 ) {
   let words = stack([u32; 16 + 5 * 3 + 4 * 5 + 5])
   let size = 16 + ranges * 3 + glyphs * 5 + (left * right + 1) / 2
-  for i in 0..length(words) { words[i] = wrap(u32(SplitMix64.at(seed = seed, index = i))) }
+  SplitMix64.fill(to = words, seed = seed, of = (draw) { wrap(u32(draw)) })
   words[0] = mark
   for i in 1..11 { words[i] = 1 + words[i] % 1000 }
   words[11] = ranges

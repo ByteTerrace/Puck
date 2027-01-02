@@ -52,7 +52,7 @@ export positional fn read_plan(
 // The bytes of the file that is named by [digest], if they are those.
 export positional fn object(m: &Shell.Shell, folder: [u8], digest: [u8]) -> [u8]? {
   let bytes = m.read(m.room.joined([folder, "/", digest])) else { return none }
-  if m.room.hex(digest_of(&m, bytes)) != digest { return none }
+  if m.room.hex(m.room.sha256(bytes)) != digest { return none }
   return bytes
 }
 
@@ -70,6 +70,7 @@ import Durations
 import StorePaths
 import Arenas
 import Blueprints
+import Boots
 import Bytes
 import CacheDigests
 import Checkouts
@@ -331,12 +332,6 @@ positional fn table_of(m: &Shell.Shell, plan: [u8], objects: [u8], processor: [u
   return ""
 }
 
-export positional fn digest_of(m: &Shell.Shell, bytes: [u8]) -> [u8] {
-  let made: &[u8] = m.room.zeros(Pens.digest_bytes)
-  if let out = &made[0..Pens.digest_bytes] { Sha256.hash(data = bytes, out = out) }
-  return made
-}
-
 positional fn put_listed(m: &Shell.Shell, to: &Lists.List(u8), digest: [u8], bytes: u64) {
   let w = m.room.decimal(bytes)
   m.room.push(&to, ' ')
@@ -405,7 +400,7 @@ positional fn checkpoint(
   let bytes = m.read(m.room.joined([root, saves_below, m.room.hex(digest)])) else {
     return unsafe { view_from_pointer(&[Identities.Checkpoint], null, 0) }
   }
-  if length(bytes) != size(Identities.Checkpoint) or digest_of(&m, bytes) != digest {
+  if length(bytes) != size(Identities.Checkpoint) or m.room.sha256(bytes) != digest {
     return unsafe { view_from_pointer(&[Identities.Checkpoint], null, 0) }
   }
   return unsafe { view_from_pointer(&[Identities.Checkpoint], address(bytes), 1) }
@@ -498,7 +493,7 @@ export unsafe fn play(given: ptr) -> u32 {
   return 0
 }
 
-positional fn add(m: &Shell.Shell, p: &Play, word: [u8]) { m.room.push_all(&p.arguments, m.room.joined([word, "\0"])) }
+positional fn add(m: &Shell.Shell, p: &Play, word: [u8]) { m.room.push_terminated(&p.arguments, word) }
 
 positional fn add_number(m: &Shell.Shell, p: &Play, word: [u8], number: u64) {
   if number == 0 { return }
@@ -656,10 +651,8 @@ positional fn refused_in(line: [u8], name: [u8]) -> [u8] {
 export struct Watch { seen: [u8; Pens.digest_bytes] arena: Arenas.Arena others: Lists.List(Shell.Path) }
 
 positional fn put_file(m: &Shell.Shell, to: &Lists.List(u8), path: [u8], text: [u8]) {
-  m.room.push_all(&to, path)
-  m.room.push(&to, 0)
-  m.room.push_all(&to, text)
-  m.room.push(&to, 0)
+  m.room.push_terminated(&to, path)
+  m.room.push_terminated(&to, text)
 }
 
 // The digest of the files that [w] follows, with their names, in the order in which `Assembling.gather` gives them.
@@ -837,7 +830,7 @@ export positional fn release(
   system: Systems.System,
 ) -> u32 {
   let home = Checkouts.home(&m)
-  let digest = digest_of(&m, program)
+  let digest = m.room.sha256(program)
   let folder = if o.portable then m.room.joined([p.root, "/hosts/", m.room.hex(digest)]) else p.root
   p.host = m.room.joined([folder, host_name, Systems.suffix_of(system), "\0"])
   let file = p.host[0..length(p.host) - 1] else ""
@@ -889,7 +882,7 @@ export positional fn launch(m: &Shell.Shell, o: &Options, p: &Play, f: &Flight) 
   Shell.remove(m.room.joined([p.root, Consoles.notice_name]))
   if o.replay != "" {
     // The host reads it from the store, where it also stays for `puckc replay`.
-    let name = m.room.hex(digest_of(&m, o.bytes))
+    let name = m.room.hex(m.room.sha256(o.bytes))
     let file = m.room.joined([p.root, saves_below, name])
     Shell.make_folders(m.room.joined([p.root, saves_below]))
     if not m.write(file, o.bytes, false) { return Checkouts.cannot(&m, "write", file) }
@@ -1162,12 +1155,9 @@ export positional fn only(names: [Shell.Path], name: [u8]) -> [Shell.Path] {
 /// The digits of a seed as they are told: zeros behind the last other digit say nothing ([read_seed]), so they are left
 /// out.
 export positional fn without_zeros(digits: [u8]) -> [u8] {
-  var count = length(digits)
-  while count > 1 bound CommandLine.most_seed_digits {
-    if digits[count - 1] != '0' { break }
-    count -= 1
-  }
-  return digits[0..count]
+  let kept = Texts.trimmed_end_where(digits, (c) { c == '0' })
+  // Zero itself keeps its one digit.
+  return if kept == "" then digits[0..min(length(digits), 1)] else kept
 }
 
 /// The digits of the seed by which a run of the replay [bytes] plays. A replay in bytes names it in the identity of its
@@ -1230,7 +1220,7 @@ export positional fn is_right(m: &Shell.Shell, path: [u8], text: [u8], head: &Re
   // The bytes of a seat can be long.
   let shown = all[0..min(length(all), 160)]
   let blanks: &[u8] = m.room.zeros(min(sat(r.wrong_column - 1), 160))
-  for i in 0..length(blanks) { blanks[i] = ' ' }
+  Views.fill(to = blanks, value = ' ')
   Shell.warn(m.room.joined([
     "  ", line, " | ", shown, "\n  ", blanks[0..min(length(line), length(blanks))], "   ", blanks, "^\n"
   ]))
@@ -1309,7 +1299,7 @@ positional fn splice(m: &Shell.Shell, text: [u8], held: [u8], digests: bool, to:
   let records = stack(Lists.List(RunRecords.Record))
   gather_held(&m, held, &records)
   let all = records.used()
-  let of_text = m.room.hex(digest_of(&m, text))
+  let of_text = m.room.hex(m.room.sha256(text))
   if any(for one in all where one.of_text != of_text) {
     return "it is no longer the text that was played: it was changed during the run"
   }
@@ -1479,7 +1469,7 @@ positional fn give_data(m: &Shell.Shell, p: &Play, given: [Given], asked: [[u8]]
     let bytes = one.text
     // To a world an empty file is nothing, and so it is to a page, which gives neither a digest.
     if bytes == "" { continue }
-    let name = m.room.hex(digest_of(&m, bytes))
+    let name = m.room.hex(m.room.sha256(bytes))
     let object = m.room.joined([p.objects, "/", name])
     if not Shell.is_file(object) and not m.write(object, bytes, false) {
       return Checkouts.cannot(&m, "write", object) == 0
@@ -1489,6 +1479,19 @@ positional fn give_data(m: &Shell.Shell, p: &Play, given: [Given], asked: [[u8]]
     m.room.push(&all, ' ')
     m.room.push_all(&all, name)
     m.room.push(&all, '\n')
+  }
+  // The host refuses a store with more, and the names of earlier runs add up here.
+  if has.count > Boots.given_most {
+    return Checkouts.refuse(
+      first = m.room.joined([
+        path,
+        " would have data under ",
+        m.room.decimal(has.count),
+        " names, and a program takes "
+      ]),
+      second = m.room.decimal(Boots.given_most),
+      third = ". Take out the lines that no world needs",
+    ) == 0
   }
   for name in asked {
     if any(for one in has.used() { one == name }) { continue }
@@ -1515,11 +1518,6 @@ positional fn is_started(m: &Shell.Shell, p: &Play, worlds: [Made], family: [u8]
     }
   }
   return false
-}
-
-positional fn until_zero(text: [u8]) -> [u8] {
-  let end = first_position(for c in text where c == 0) else { return text }
-  return text[0..end]
 }
 
 // Says the last words of a world: in color on a terminal, and elsewhere without the signs for that (`ESC [ ... m`).
@@ -1604,11 +1602,11 @@ positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept:
       let bytes = m.read(m.room.joined([p.root, saves_below, m.room.hex(c.snapshot)])) else ""
       let layouts = stack(Lists.List(Holdings.Layout))
       let plan = stack(Blueprints.Plan)
-      if load(&m, m.room.hex(c.plan), p.objects, &plan, &layouts) != "" and digest_of(&m, bytes) == c.snapshot {
+      if load(&m, m.room.hex(c.plan), p.objects, &plan, &layouts) != "" and m.room.sha256(bytes) == c.snapshot {
         let exports = plan.exports
         for one in exports {
           let all = Holdings.arena_of(bytes)[one.offset..(u64(one.offset) + one.bytes)] else { continue }
-          if one.key == "parting" { say_parting(until_zero(all)) }
+          if one.key == "parting" { say_parting(Texts.nth_part(all, 0, 0)) }
           let at = first_position(for it in kept where it.name == one.key) else { continue }
           if (found[at] else false) {
             let _ = Checkouts.refuse(first = "more than one world exports `", second = one.key, third = "`")
@@ -1646,9 +1644,7 @@ positional fn export_content(all: [u8], name: [u8], exports: [Blueprints.Export]
     let count = Views.read_number(bytes, 0, field.bytes, 0u32)
     return all[0..count] else none
   }
-  var end = length(all)
-  while end > 0 and all[end - 1] == 0 bound greatest(u32) { end -= 1 }
-  return all[0..end]
+  return Texts.trimmed_end_where(all, (c) { c == 0 })
 }
 
 example {
@@ -1697,20 +1693,10 @@ enum Source: u8 {
 // says its state at the latest tick, then an entry without a save, then that it never ticked.
 positional fn key_of(m: &Shell.Shell, one: Seen, k: u32) -> Shell.Path {
   let group: [u8] = match one.source { saved_entry, saved, left { "0" } entry { "1" } unticked { "2" } }
-  let back = m.room.decimal(greatest(u64) - one.tick)
-  let zeros_before: [u8] = "00000000000000000000"[0..sat(20 - length(back))] else ""
+  // As many digits as the greatest `u64` has, so that the keys of later ticks come first.
+  let back = Texts.padded(greatest(u64) - one.tick, 20, stack([u8; Texts.longest_number]))
   return Shell.Path(
-    text = m.room.joined([
-      one.name,
-      " ",
-      one.id,
-      group,
-      zeros_before,
-      back,
-      m.room.decimal(u64(one.source)),
-      " ",
-      m.room.decimal(k)
-    ]),
+    text = m.room.joined([one.name, " ", one.id, group, back, m.room.decimal(u64(one.source)), " ", m.room.decimal(k)]),
   )
 }
 
@@ -1797,8 +1783,7 @@ positional fn choose(
   var is_good = true
   for k in 0..length(keys) {
     let item = keys[k].text
-    if not Texts.starts_with(text = item, front = front) { continue }
-    let rest = item[min(length(front), length(item))..]
+    let rest = Texts.without_start(text = item, front = front) else { continue }
     let id = rest[0..64] else { continue }
     // Only the first of a world counts.
     if id == last { continue }
@@ -1964,7 +1949,7 @@ positional fn say_all(
       let plan = m.room.hex(c.plan)
       let bytes = m.read(m.room.joined([p.root, saves_below, m.room.hex(c.snapshot)])) else ""
       let text = load(&m, plan, p.objects, &laid, &layouts)
-      if text == "" or digest_of(&m, bytes) != c.snapshot {
+      if text == "" or m.room.sha256(bytes) != c.snapshot {
         Shell.warn(m.room.joined(["puckc: the save of `", called, "` is damaged\n"]))
         is_all = false
         continue
@@ -2067,7 +2052,7 @@ positional fn install(
   for one in worlds { if not put_code(&m, &codes, one.digest, p.objects, processor) { return false } }
   m.sort_paths(&codes.used())
   for one in codes.used() { m.room.push_all(&all, one.text) }
-  let manifest = digest_of(&m, all.used())
+  let manifest = m.room.sha256(all.used())
   if not m.write(m.room.joined([p.objects, "/", m.room.hex(manifest)]), all.used(), false) {
     return Checkouts.refuse(first = "cannot write to `", second = p.root, third = "`") == 0
   }
@@ -2109,8 +2094,7 @@ export positional fn world_of(line: [u8]) -> [u8] {
 }
 
 export positional fn found(lines: [Shell.Path], world: [u8]) -> [u8] {
-  for one in lines { if world_of(one.text) == world { return one.text } }
-  return ""
+  return first(for one in lines where world_of(one.text) == world { one.text }) else ""
 }
 
 // The lines of [text] that begin with [front].
@@ -2140,7 +2124,7 @@ positional fn held_of(m: &Shell.Shell, tape: [u8], of: RunRecords.Record) -> [u8
   var record = of
   record.kind = .held
   record.id = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
-  record.of_text = m.room.hex(digest_of(&m, tape))
+  record.of_text = m.room.hex(m.room.sha256(tape))
   record.verdict = if record.digest == "" then .unreached
       else if record.expected == "" then .unsaid
       else if record.expected == record.digest then .same
@@ -2190,9 +2174,9 @@ example {
   let moved: [u8] = "world a\nseed 1\n3 holds a 00000000000000000000000000000000\n9 end\n"
   let other: [u8] = "world a\nseed 1\n3 blur\n4 holds a 22222222222222222222222222222222\n9 end\n"
   let below: [u8] = "world a\nseed 1\n3 blur\n# a remark\n4 holds a 00000000000000000000000000000000\n9 end\n"
-  Texts.find(text = with_states(&m, moved, right).why, part = "changed during the run") != none
-  Texts.find(text = with_states(&m, other, right).why, part = "changed during the run") != none
-  Texts.find(text = with_states(&m, below, right).why, part = "changed during the run") != none
+  Texts.contains(text = with_states(&m, moved, right).why, part = "changed during the run")
+  Texts.contains(text = with_states(&m, other, right).why, part = "changed during the run")
+  Texts.contains(text = with_states(&m, below, right).why, part = "changed during the run")
   // And each fact of a record is held against its line, whatever text it names.
   let wrong_tick = held_of(&m, tape, RunRecords.Record(world = "a", tick = 3, line = 4, digest = one, expected = was))
   let wrong_time = held_of(
@@ -2207,11 +2191,11 @@ example {
     RunRecords.Record(world = "a", tick = 4, line = 4, digest = one, expected = one),
   )
   let another: [u8] = "of another `holds`"
-  Texts.find(text = with_states(&m, tape, wrong_tick).why, part = another) != none
-  Texts.find(text = with_states(&m, tape, wrong_time).why, part = another) != none
-  Texts.find(text = with_states(&m, tape, wrong_world).why, part = another) != none
-  Texts.find(text = with_states(&m, tape, wrong_expected).why, part = another) != none
-  Texts.find(text = with_states(&m, tape, "").why, part = "no record") != none
+  Texts.contains(text = with_states(&m, tape, wrong_tick).why, part = another)
+  Texts.contains(text = with_states(&m, tape, wrong_time).why, part = another)
+  Texts.contains(text = with_states(&m, tape, wrong_world).why, part = another)
+  Texts.contains(text = with_states(&m, tape, wrong_expected).why, part = another)
+  Texts.contains(text = with_states(&m, tape, "").why, part = "no record")
   let early = held_of(&m, tape, RunRecords.Record(world = "a", tick = 4, line = 4, expected = was))
-  Texts.find(text = with_states(&m, tape, early).why, part = "ended before that") != none
+  Texts.contains(text = with_states(&m, tape, early).why, part = "ended before that")
 }

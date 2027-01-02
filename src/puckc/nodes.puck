@@ -11,6 +11,7 @@ import Shell
 import Supplies
 import Texts
 import Views
+import Secrets
 
 const localhost: u32 = 0x7F000001
 
@@ -78,7 +79,7 @@ positional fn prove(n: &Node, notice: &Consoles.Notice) -> [u8] {
   Consoles.proof(.node, notice.secret, channel, node, proof)
   let theirs = r.take(32)[0..32] else { return "what answers there is no console" }
   // Another program can have the port by now. It gets nothing that it could use.
-  if not Consoles.is_same(theirs, proof) { return "what answers there does not know the secret of the console" }
+  if not Secrets.same(theirs[..], proof[..]) { return "what answers there does not know the secret of the console" }
   Consoles.proof(.channel, notice.secret, channel, node, proof)
   if not n.say(.prove, proof) { return "the console does not listen" }
   r.open(n.hear())

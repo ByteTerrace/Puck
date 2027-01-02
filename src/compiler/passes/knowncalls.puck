@@ -151,7 +151,7 @@ export positional fn finds(
       is_bound = is_bound or hangs_on_more(&body, step, callees)
     }
     to.fits[k] = is_bound else { break }
-    to.tries[k] = Texts.find(text = Pir.text(of = &m, symbol = f.name), part = "'test") != none else { break }
+    to.tries[k] = Texts.contains(text = Pir.text(of = &m, symbol = f.name), part = "'test") else { break }
   }
   let graph = stack(Graphs.Graph)
   let back = stack(Graphs.Graph)
@@ -230,11 +230,11 @@ positional fn hangs_on_more(body: &Pir.Body, step: Pir.Step, callees: [Scouting.
   // A buffer with a shape hides a secret, and the program is asked to erase it.
   if op == .stack { return step.shape != 0 }
   if op == .offset or op == .index { return false }
-  if op == .convert and (body.values[step.results.at] else Pir.Value()).type.kind == .ptr { return true }
+  if op == .convert and body.type_of(step.results.at).kind == .ptr { return true }
   let reads = Pir.reads(of = &body, step = step)
   let free = op == .load or op == .load_lanes or op == .keep_stores or op == .erase or op == .select or op == .disjoint
   for nth in 0..length(reads) {
-    if (body.values[reads[nth]] else Pir.Value()).type.kind != .ptr { continue }
+    if body.type_of(reads[nth]).kind != .ptr { continue }
     let is_place = nth == 1 and (op == .store or op == .store_lanes)
     if not free and not is_place { return true }
   }
@@ -400,7 +400,7 @@ positional fn runs(
   let params = (body.regions[0] else Pir.Region()).params
   var at: u32 = 0
   for v in params.at..params.end() {
-    let type = (body.values[v] else Pir.Value()).type
+    let type = body.type_of(v)
     for _ in 0..type.lanes {
       let bits = takes[at] else { return false }
       to[at] = if type.kind == .ptr then address_of(&r, bits) else bits else { return false }

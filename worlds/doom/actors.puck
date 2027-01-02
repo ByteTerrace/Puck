@@ -33,8 +33,8 @@ const deepest: u32 = 48
 
 // An angle [by] further.
 positional fn turned(angle: u32, by: i32) -> u32 { return wrap(i64(angle) + by) }
-// The number of the player whose thing it is.
-positional fn player_of(mo: &Games.Thing) -> u32 in 0..4 { return wrap(u32(mo.player) + 3) & 3 }
+/// The number of the player whose thing [mo] is.
+export positional fn player_of(mo: &Games.Thing) -> u32 in 0..4 { return wrap(u32(mo.player) + 3) & 3 }
 positional fn is_far(a: i32, b: i32, by: i32) -> bool { return Fixeds.magnitude(wrap(a - b)) >= by }
 
 // ---- States
@@ -230,7 +230,8 @@ export positional fn remove(g: &Games.Game, mo: &Games.Thing) {
 positional fn kind_with(number: i32) -> u32 in 0..States.kind_count? {
   return first(for i in 0..States.kind_count where States.kinds[i].number == number)
 }
-positional fn eighths(degrees: i32) -> u32 { return wrap(i64(Fixeds.ang45) * (degrees / 45)) }
+/// The angle of [degrees], in whole eighths of a turn.
+export positional fn eighths(degrees: i32) -> u32 { return wrap(i64(Fixeds.ang45) * (degrees / 45)) }
 
 positional fn respawn_items(g: &Games.Game) {
   if g.deathmatch != 2 or g.respawn_head == g.respawn_tail { return }
@@ -1746,16 +1747,15 @@ export positional fn damage(
     let cause = &g.things[with]
     var angle = Fixeds.angle_to(cause.x, cause.y, mo.x, mo.y)
     let force: i32 = wrap(hurt * 819200)
-    var thrust: i32 = force / max(kind.mass, 1)
+    var push: i32 = force / max(kind.mass, 1)
     // Now and then somebody falls forwards.
     if hurt < 40 and hurt > mo.health and wrap(mo.z - cause.z) > 64 * unit {
       if Fixeds.draw(&g.play_dice) & 1 != 0 {
         wrap(angle += Fixeds.ang180)
-        wrap(thrust *= 4)
+        wrap(push *= 4)
       }
     }
-    wrap(mo.mom_x += Fixeds.mul(thrust, Fixeds.cosine(angle)))
-    wrap(mo.mom_y += Fixeds.mul(thrust, Fixeds.sine(angle)))
+    thrust(&mo, angle, push)
   }
   if mo.player != 0 {
     let own = &g.players[p]

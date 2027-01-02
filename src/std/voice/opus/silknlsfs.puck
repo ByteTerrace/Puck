@@ -201,14 +201,9 @@ positional fn nlsf_del_dec_quant(
     }
   }
   // last sample: find winner, copy indices and return RD value
-  ind_tmp = 0
-  var min_q25: i32 = 2147483647
-  for j in 0..8 {
-    if min_q25 > rd_q25[j] {
-      min_q25 = rd_q25[j]
-      ind_tmp = j
-    }
-  }
+  let winner: u64 = Views.least_position(count = 8, zero = 0i32, key = (j) { rd_q25[j] else greatest(i32) }) else 0
+  ind_tmp = wrap(winner)
+  let min_q25: i32 = rd_q25[winner]
   for j in 0..order {
     indices[j] = ind[ind_tmp & 3][j] else { return 0 }
   }

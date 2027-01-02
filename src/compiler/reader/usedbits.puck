@@ -13,6 +13,7 @@ module UsedBits
 import Amounts
 import Core
 import Desks
+import Integers
 import Naming
 import Types
 import Typing
@@ -88,7 +89,7 @@ positional fn is_exact(c: &Writing.Writer, node: u32, type: u32, bits: u32, widt
     if n > high { break }
     let used = at(&c, bits, n) else 0
     let count = at(&c, many, n) else 0
-    let wanted: u64 = (u64(used) + sat(width - 1)) / max(width, 1)
+    let wanted: u64 = Integers.ceil_divide(a = u64(used), b = u64(max(width, 1)))
     if wanted == count { continue }
     let whose = if open == 0 then ""
         else c.s.kept.joined([" for `", c.s.text(c.s.row(open).is.name), " = ", c.s.kept.decimal(n), "`"])

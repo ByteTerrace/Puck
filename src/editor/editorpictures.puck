@@ -49,7 +49,7 @@ export positional fn colors(
   let deep = EditorTints.tint_brackets(all, start.deep, &tints)
   let end = sat(own.from + own.bytes)
   let names = desk.names[0..desk.name_count]
-  var k = u32(partition(names, own.from))
+  var k = u32(Views.partition_point(items = names, before = (it) { it.start < own.from }))
   while k < desk.name_count bound EditorDesks.most_names {
     let name = desk.names[k % EditorDesks.most_names]
     k += 1
@@ -86,16 +86,6 @@ export positional fn fragment(code: [u8], piece: fn(text: [u8], tint: EditorTint
     )
     if lines.rest != "" { piece(text = "\n", tint = .plain) }
   }
-}
-
-positional fn partition(names: [EditorDesks.Name], from: u32) -> u64 where result <= length(names) {
-  var low: u64 = 0
-  var high = length(names)
-  while low < high bound 64 {
-    let middle = low + (high - low) / 2
-    if names[middle].start < from { low = middle + 1 } else { high = middle }
-  }
-  return low
 }
 
 // Calls [piece] for each run of bytes of one look. A piece never ends inside a character.
@@ -240,6 +230,12 @@ export positional fn byte_at(text: [u8], column: u32) -> u32 {
     sat(at += max(one.length, 1))
   }
   return at
+}
+
+/// Returns the place in the text of the character at a column of a line, or the end of the line if it is shorter.
+export positional fn place_in(text: EditorTexts.Text, line: u32, column: u32) -> u32 {
+  let own = text.line(line)
+  return sat(u32(own.from + byte_at(text.bytes_of(own), column)))
 }
 
 example {

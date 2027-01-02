@@ -5,6 +5,7 @@
 /// A connection has a thread of its own. It lays what a channel asks on the [Consoles.Desk], rings the bell of the
 /// node, and tells what came of it. It waits for the node, and the node never for it.
 module Endpoint
+import Addresses
 import StorePaths
 import Consoles
 import ConsoleWires
@@ -15,6 +16,7 @@ import Terminal
 import Texts
 import Timers
 import Views
+import Secrets
 
 struct State {
   desk: ptr            // Null until the console is open.
@@ -33,9 +35,7 @@ export unsafe fn desk() -> ptr { return ptr(atomic_add(u64, address(State(addres
 // that the end of the node is noticed.
 const patience: Durations.Duration = Durations.seconds(5)
 const each_look: u32 = 100             // Milliseconds, as [Os.poll] takes them.
-const localhost: u32 = 0x0100007F      // 127.0.0.1, the highest byte first.
-const af_inet = 2
-const sockaddr_bytes = 16
+const localhost: u32 = 0x7F000001      // 127.0.0.1.
 const thread_stack = 262144
 const last_words: Durations.Duration = Durations.seconds(2)      // That [finish] gives the connections.
 const send_patience: Durations.Duration = Durations.minutes(1)   // That [sent] waits for a channel to take a message.
@@ -80,9 +80,9 @@ positional fn open(s: &State) -> bool {
   let notice = unsafe { &Consoles.Notice(address(noticed)) }
   let place = unsafe { Os.reserve(bytes = size(Consoles.Desk)) }
   if unsafe { place == null or not Os.random(to = notice.secret) } { return false }
-  let at = unsafe { stack(sockaddr_bytes) }
-  unsafe { store(u16, at, af_inet) }
-  unsafe { store(u32, at + 4, localhost) }
+  let at = unsafe { stack(Addresses.socket_bytes) }
+  // Port 0 asks for any free one, and `listen` writes which it took.
+  unsafe { Addresses.write_socket_address(at, localhost, 0) }
   unsafe { s.door = Os.listen(at = at) }
   if s.door == 0 { return false }
   notice.process = Os.own_process()
@@ -237,7 +237,7 @@ positional fn proves(l: &Link) -> bool {
   if length(second) != 1 + proof_bytes or second[0] != u8(Consoles.Kind.prove) { return false }
   Consoles.proof(.channel, secret, channel, node, proof)
   let theirs = second[1..1 + proof_bytes]
-  if not Consoles.is_same(theirs, proof) { return refuse(&l, "that is not the secret of this console") }
+  if not Secrets.same(theirs[..], proof[..]) { return refuse(&l, "that is not the secret of this console") }
   let number = stack([u8; 4])
   store(u32, number, Os.own_process())
   return say(&l, .prove, number)

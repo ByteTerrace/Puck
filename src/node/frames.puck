@@ -10,6 +10,8 @@
 ///
 module Frames
 import Cards
+import HostTables
+import Integers
 import Os
 import PresentBuffers
 import Refusals
@@ -86,11 +88,11 @@ struct Area {
 struct Shown { began: u64 start: u64 world: u64 }
 
 /// Returns how many bytes [Area] and the card take, in whole pages.
-export fn room() -> u64 in 0..=greatest(u32) { return (size(Area) + Cards.room() + (page - 1)) & ~(page - 1) }
+export fn room() -> u64 in 0..=greatest(u32) {
+  return Integers.round_up(x = size(Area) + Cards.room(), to = page)
+}
 
 positional unsafe fn card(a: &Area) -> ptr { return address(a) + size(Area) }
-
-positional fn say(host: Host, text: [u8]) { unsafe { host.log(text = address(text), length = length(text)) } }
 
 /// Says where the `gpu` pool of the node lies, before [open]: a card that draws into memory of the node gets it
 /// (`Cards.memory`).
@@ -219,7 +221,7 @@ export unsafe fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
     let _ = host.wait(word = address(a.left), expected = done, timeout = end_look)
   }
   if not ended_ {
-    say(
+    HostTables.say(
       host,
       "NOD19 the window's helpers have not ended within what they wait on; the window stays open and finish is asked again",
     )
@@ -381,7 +383,7 @@ fn prepare(host: Host, a: &Area) {
   let want = Scenes.wanted(s = &scene)
   if want == 0 { return }
   if Scenes.is_empty(s = &scene) {
-    say(host, "this world draws nothing: it has no pass")
+    HostTables.say(host, "this world draws nothing: it has no pass")
     Scenes.refuse(s = &scene, want = want)
     return
   }
@@ -512,7 +514,7 @@ positional unsafe fn count(a: &Area, host: Host, now: Shown, region: ptr, presen
   if a.tally.counted < report_every and not a.is_done() { return }
   let line = stack(Texts.Writer(to = stack([u8; line_room])))
   report(w = &line, t = a.tally, region = region, present = present)
-  say(host, line.shortened())
+  HostTables.say(host, line.shortened())
   Cards.tell(host = host, card = card(&a), which = a.scene.drawing)
   a.tally = Tally()
 }

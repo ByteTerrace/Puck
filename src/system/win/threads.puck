@@ -1,5 +1,6 @@
 /// Threads of Windows ([Threads]).
 module WinThreads implements Threads
+import Integers
 
 unsafe {
   foreign win64 "kernel32.dll" {
@@ -68,7 +69,7 @@ export unsafe fn start(work: ptr, given: ptr, stack: u64) -> u32 {
 export unsafe fn wait(at: ptr, expected: u32, time: u64) -> bool {
   let compare = stack([expected])
   let milliseconds: u32 = if time == greatest(u64) then infinite
-      else u32(min(sat(time + (millisecond_ns - 1)) / millisecond_ns, infinite - 1))
+      else u32(min(Integers.ceil_divide(a = time, b = millisecond_ns), infinite - 1))
   return WaitOnAddress(at = at, compare = address(compare), size = size(u32), milliseconds = milliseconds) != 0
       or GetLastError() != error_timeout
 }

@@ -122,11 +122,10 @@ positional fn last_of(c: &Writing.Writer, node: u32) -> u32 { return c.s.part(no
 
 // Whether something in [block] names the state or a field of it.
 positional fn uses_state(c: &Writing.Writer, block: u32) -> bool {
-  for at in block..max(block, c.s.tree.node(block).next) {
-    if c.s.kind(at) != .Name or c.draft.find(c.s.name(at, 0)) != nowhere { continue }
-    if c.s.word(at, 0) == "state" or c.s.meaning(c.s.name(at, 0)).means == .field { return true }
-  }
-  return false
+  return any(for at in block..max(block, c.s.tree.node(block).next) where c.s.kind(at) == .Name
+      and c.draft.find(c.s.name(at, 0)) == nowhere {
+    c.s.word(at, 0) == "state" or c.s.meaning(c.s.name(at, 0)).means == .field
+  })
 }
 
 // Whether something in [block] assigns to a variable that stands around it.
@@ -153,8 +152,7 @@ positional fn changes_local(c: &Writing.Writer, block: u32) -> bool {
 
 // The population that [node] is or leads to, or 0.
 positional fn people_of(c: &Writing.Writer, node: u32) -> u32 {
-  var type = Calling.hint(&c, node)
-  if c.s.row(type).is.form == .reference { type = c.s.row(type).is.of }
+  let type = c.s.referred(Calling.hint(&c, node))
   return if c.s.row(type).is.form == .population then type else 0
 }
 

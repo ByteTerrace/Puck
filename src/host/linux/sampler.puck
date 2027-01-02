@@ -203,11 +203,8 @@ fn kernel_time(t: &Target, id: u64) -> u64 {
   Os.close(file = file)
   // The name stands in brackets, and can have blanks and brackets in it.
   let line = text[0..min(count, stat_bytes)]
-  var end: u64 = 0
-  for k in 0..length(line) { if line[k] == ')' { end = k + 1 } }
-  let rest = stack(Texts.Cursor(rest = line[end..]))
-  for _ in 0..fields_before_stime { let _ = rest.read_part(' ') }
-  return sat((Texts.parse_u64(text = rest.read_part(' ')) else 0) * ms_per_tick)
+  let stime = Texts.nth_part(Texts.last_part(line, ')'), ' ', fields_before_stime)
+  return sat((Texts.parse_u64(text = stime) else 0) * ms_per_tick)
 }
 
 /// Waits some milliseconds and writes the next notes of the kernel to [to]. Returns how many these are. Call it until
@@ -289,8 +286,8 @@ export unsafe fn code_at(t: &Target, place: u64, given: ptr, visit: ptr) {
   while lines.rest != "" bound maps_bytes {
     // `7f00-7f10 r-xp 00000000 08:01 1234   /usr/lib/libc.so.6`
     let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
-    let from = number_of(text = line.read_part('-'))
-    let end = number_of(text = line.read_part(' '))
+    let from = wrap(u64(Texts.parse_hexadecimal(text = line.read_part('-')) else 0))
+    let end = wrap(u64(Texts.parse_hexadecimal(text = line.read_part(' ')) else 0))
     let rights = line.read_part(' ')
     if (rights[2] else '-') != 'x' or place < from or place >= end { continue }
     for _ in 0..3 { let _ = line.read_part(' ') }
@@ -308,16 +305,6 @@ export unsafe fn code_at(t: &Target, place: u64, given: ptr, visit: ptr) {
     )
   }
   Os.release(at = room)
-}
-
-// Reads digits in base 16.
-fn number_of(text: [u8]) -> u64 {
-  var all: u64 = 0
-  for c in text {
-    let digit: u8 = if c <= '9' then wrap(c - '0') else wrap(c - 'a' + 10)
-    all = wrap((all << 4) | (digit & 15))
-  }
-  return all
 }
 
 /// The name that the program gave the thread [i] ([Os.name_thread]), or nothing.

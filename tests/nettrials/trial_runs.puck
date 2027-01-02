@@ -8,17 +8,18 @@ import Lists
 import SplitMix64
 import Stands
 import Surroundings
+import TrialTallies
 import Texts
 import Urls
 import Uuids
+import Views
 
 /// A run of trials.
 export struct Run {
   origins: [[u8]]                /// The addresses of the doors of [Stands.Door].
   folder: [u8]                   /// A folder for files, without a `/` at its end, or an empty text in a page.
   side: ptr                      /// The job that talks to the stand-ins about the trial itself.
-  good: u32 = 0
-  bad: u32 = 0
+  tally: TrialTallies.Tally = TrialTallies.Tally()
   left: u32 = 0                  /// How many groups were left out, for want of something on this machine.
   ahead: i64 = 0                 /// How far the clocks of all are ahead.
   is_small: bool = false         /// Whether large things are smaller, as in a page.
@@ -69,8 +70,7 @@ positional fn shown(r: &Run, text: [u8]) -> [u8] {
 // Two sources of random numbers that are none: the system says that it has no such numbers, or gives zeros.
 unsafe fn gives_none(to: ptr, count: u64) -> u32 { return 0 }
 unsafe fn gives_zeros(to: ptr, count: u64) -> u32 {
-  let room = &view_from_pointer(&[u8], to, min(count, 1 << 20))
-  for i in 0..length(room) { room[i] = 0 }
+  Views.clear(of = &view_from_pointer(&[u8], to, min(count, 1 << 20)))
   return 1
 }
 
@@ -89,7 +89,7 @@ export positional fn begin(r: &Run, name: [u8]) {
 
 /// Notes whether [is_good] holds, and says [why] it does not.
 export positional fn hold(r: &Run, what: [u8], is_good: bool, why: [u8]) {
-  if is_good { r.good = sat(r.good + 1) } else { r.bad = sat(r.bad + 1) }
+  r.tally.hold(is_good)
   let is_told = is_good or why == ""
   say(&r, [if is_good then "ok   " else "FAIL ", what, if is_told then "" else ": ", if is_told then "" else why])
 }
@@ -109,10 +109,10 @@ export positional fn works(r: &Run, j: &Jobs.Job, what: [u8], is_done: bool) {
 /// reason.
 export positional fn fails(r: &Run, j: &Jobs.Job, what: [u8], is_done: bool, why: Jobs.Why, word: [u8]) {
   let told = j.reason()
-  var is_good = not is_done and j.why == why and Texts.find(text = told, part = word) != none
+  var is_good = not is_done and j.why == why and Texts.contains(text = told, part = word)
   // Nothing that opens a door may stand in what a program may print.
-  for one in r.spoken.used() { if Texts.find(text = told, part = one) != none { is_good = false } }
-  if Texts.find(text = told, part = "eyJ") != none { is_good = false }
+  for one in r.spoken.used() { if Texts.contains(text = told, part = one) { is_good = false } }
+  if Texts.contains(text = told, part = "eyJ") { is_good = false }
   hold(&r, what, is_good, if is_done then "it worked" else told)
   if is_good { say(&r, ["       says: ", told]) }
 }
@@ -158,12 +158,12 @@ export positional fn tell(r: &Run, door: Stands.Door, what: [u8]) -> [u8] {
   return response.body
 }
 
-positional fn encoded(r: &Run, text: [u8]) -> [u8] {
-  let j = &side(&r)[0]
-  let all = stack(Lists.List(u8))
-  let one = stack([u8; 3])
-  for c in text { j.room.push_all(&all, Urls.encoded(c, false, &one)) }
-  return all.used()
+/// Returns [text] as it stands in a parameter of an address.
+export positional fn encoded(r: &Run, text: [u8]) -> [u8] {
+  let space: &[u8] = side(&r)[0].room.zeros(3 * length(text))
+  let w = stack(Texts.Writer(to = space))
+  Urls.write_encoded(w = &w, text = text, slashes = false)
+  return w.written() else ""
 }
 
 /// Has the stand-ins know [text] under [name].
@@ -187,14 +187,16 @@ export positional fn step(r: &Run, j: &Jobs.Job, seconds: u32) {
   j.base_of()[0].ahead = r.ahead
 }
 
+/// The path [name] in the folder of the run.
+export positional fn path(r: &Run, name: [u8]) -> [u8] { return side(&r)[0].room.joined([r.folder, "/", name]) }
+
 /// Writes [text] to the file [name] in the folder of the run, and returns its path.
 export positional fn write(r: &Run, name: [u8], text: [u8]) -> [u8] {
-  let j = &side(&r)[0]
-  let path = j.room.joined([r.folder, "/", name])
-  if not Surroundings.keep_file(j.room.joined([path, "\0"]), text, .visible) {
+  let at = path(&r, name)
+  if not Surroundings.keep_file(side(&r)[0].room.joined([at, "\0"]), text, .visible) {
     hold(&r, name, false, "the file cannot be written")
   }
-  return path
+  return at
 }
 
 /// Fills [to] with bytes that depend on their place, from the byte [from] of a long row of them on.

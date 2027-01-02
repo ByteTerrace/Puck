@@ -18,9 +18,9 @@ import Linear
 import Lists
 import Modules
 import Naming
-import Operating
 import Operators
 import Reckoning
+import Sorts
 import Spans
 import Types
 import Typing
@@ -130,7 +130,7 @@ positional fn read(
   if c.s.kind(one) == .Invoke and c.s.word(one, 0) == "all" {
     let args = c.s.part(one, 1)
     let pair = Typing.ungrouped(&c.s, c.s.first(c.s.first(args)))
-    if c.s.count(args) != 1 or c.s.kind(pair) != .Binary or not Operating.signed(c.s.own(pair)).is_comparison() {
+    if c.s.count(args) != 1 or c.s.kind(pair) != .Binary or not Core.of_sign(c.s.own(pair)).is_comparison() {
       c.s.tell(
         .T007,
         one,
@@ -143,7 +143,7 @@ positional fn read(
     compared(&c, pair, one, whose, count, true)
     return
   }
-  let is_one = c.s.kind(one) == .Binary and Operating.signed(c.s.own(one)).is_comparison() and c.s.own(one) != "!="
+  let is_one = c.s.kind(one) == .Binary and Core.of_sign(c.s.own(one)).is_comparison() and c.s.own(one) != "!="
   if is_one {
     compared(&c, one, one, whose, count, false)
   } else if c.s.kind(one) == .Number {
@@ -200,15 +200,10 @@ positional fn fixed_of(c: &Writing.Writer, a: u32, b: u32) -> Kinds.Kind {
 // Has [sum] be how far [a] or a lane of it is past [b], and [more] steps of the type [kind], or of whole numbers.
 positional fn apart(c: &Writing.Writer, sum: &Linear.Sum, kind: Kinds.Kind, a: u32, b: u32, lane: u32, more: i256) {
   let d = &c.draft
-  sum.clear(steps_of(kind))
+  sum.clear(Edges.one_of(kind))
   sum.add(&d, a, lane, 1)
   sum.add(&d, b, lane, -1)
   sum.more(more)
-}
-
-// How many steps of the fixed-point type [kind] are 1, or 1 for none.
-positional fn steps_of(kind: Kinds.Kind) -> Edges.End {
-  return if kind == .none then Edges.of(1) else Edges.power(kind.fraction())
 }
 
 // Puts the claim that [sum] is at most 0 behind the others. Returns whether it is one, and tells what is not.
@@ -228,27 +223,19 @@ positional fn put(c: &Writing.Writer, sum: &Linear.Sum, kind: Kinds.Kind, ask: u
     return false
   }
   let from = c.s.m.terms.count
-  var of_result = false
   // In the order of the parameters, so that a claim says the same however it is written.
-  let done = stack([bool; 16])
-  for _ in 0..sum.count {
-    var next = nowhere
-    var best = Modules.Term()
-    for k in 0..sum.count {
-      if done[k] { continue }
-      let own = term_of(&c, sum.terms[k], whose, count) else {
-        refuse(&c, sum.terms[k].value, ask, whose)
-        return false
-      }
-      if next != nowhere and not is_before(own, best) { continue }
-      next = k
-      best = own
+  let many = sum.count
+  let terms = stack([Modules.Term; 16])
+  for k in 0..many {
+    let own = term_of(&c, sum.terms[k], whose, count) else {
+      refuse(&c, sum.terms[k].value, ask, whose)
+      return false
     }
-    if next == nowhere { break }
-    done[next] = true else { break }
-    if best.of == Modules.result { of_result = true }
-    c.s.kept.push(&c.s.m.terms, best)
+    terms[k] = own
   }
+  Sorts.sort(items = terms[0..many], scratch = stack([Modules.Term; 16]), less = (a, b) { is_before(a, b) })
+  for own in terms[0..many] { c.s.kept.push(&c.s.m.terms, own) }
+  let of_result = any(for own in terms[0..many] { own.of == Modules.result })
   if sum.is_far
       or sum.count > most_named
       or any(for one in sum.used() { one.times > most_times or one.times < -most_times }) {

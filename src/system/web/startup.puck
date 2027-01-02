@@ -2,6 +2,7 @@
 /// program works in is what the page gives as the variable `PWD`, or else the root. The program lies in no file.
 module WebStartup implements Startup
 import Bytes
+import Integers
 import Pages
 import Paths
 import Services
@@ -24,7 +25,6 @@ unsafe {
 export fn rules() -> Paths.Rules { return .linux }
 
 // The numbers of Linux (errno.h) and of `VirtualAlloc` and `VirtualFree` (memoryapi.h).
-const eio = 5
 const not_supported: u32 = 95
 const mem_reserve = 0x2000
 const mem_release = 0x8000
@@ -32,19 +32,19 @@ const millisecond_ns = 1000000
 const second_ns = 1000000000
 const most_reserved = 1 << 40   // bytes, more than a page can have
 
-positional fn told(number: i64) -> Services.Answer {
-  if number >= 0 { return Services.Answer(value = u64(number)) }
-  return Services.Answer(code = u32(-number) else eio)
-}
-
 export unsafe fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word {
-  let own = told(word_at(nth = from, to = address(to), room = length(to)))
+  let own = Services.page_answer(word_at(nth = from, to = address(to), room = length(to)))
   if own.code != 0 { return Services.Word() }
   return Services.Word(count = own.value, next = sat(from + 1))
 }
 
 export unsafe fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
-  return told(variable_at(name = address(name), count = length(name), to = address(to), room = length(to)))
+  return Services.page_answer(variable_at(
+    name = address(name),
+    count = length(name),
+    to = address(to),
+    room = length(to),
+  ))
 }
 
 export unsafe fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
@@ -84,7 +84,7 @@ fn space() -> &[Memory] where length(result) == 1 {
   let own = unsafe { view_from_pointer(&[Memory], address(memory), 1) }
   let s = &own[0].space
   if s.start != 0 { return own }
-  let from = unsafe { wrap(heap_of_system() + (Spaces.step - 1)) / Spaces.step * Spaces.step }
+  let from = unsafe { Integers.align_down(x = wrap(heap_of_system() + (Spaces.step - 1)), to = Spaces.step) }
   let start = wrap(from + u64(most_pieces) * size(Spaces.Piece))
   if unsafe { grow_to(end = start) != 0 } {
     unsafe { s.rows = view_from_pointer(&[Spaces.Piece], ptr(from), most_pieces) }

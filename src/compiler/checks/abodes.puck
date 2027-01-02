@@ -6,6 +6,7 @@
 /// writes out or by the value that is its index: in core a value never changes within a turn. Two written numbers are
 /// two elements; any other two may be one.
 module Abodes
+import Bits
 import Givers
 import Types
 
@@ -99,7 +100,7 @@ export positional fn step(path: u128, nth: u32) -> u32 {
 
 /// How many steps [path] has. No step is 0, so the highest one that is there says it.
 export positional fn steps(path: u128) -> u32 in 0..=path_steps {
-  return (bits(u128) - lzcnt(path) + step_bits - 1) / step_bits
+  return (Bits.bit_length(x = path) + step_bits - 1) / step_bits
 }
 
 /// Whether [one] is a step to an element.
@@ -144,8 +145,7 @@ export positional fn begun(path: u128, count: u32) -> u128 {
 
 /// Whether [path] names one place and not one of several.
 export positional fn is_one(path: u128) -> bool {
-  for k in 0..path_steps { if step(path, k) == any_element { return false } }
-  return true
+  return all(for k in 0..path_steps { step(path, k) != any_element })
 }
 
 /// [path] as it holds in each function: an element by a value is any one.

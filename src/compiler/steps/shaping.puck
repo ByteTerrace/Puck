@@ -1,0 +1,369 @@
+/// What stands between the steps and the code of a processor. Each function goes through all of it in one go, so its
+/// new code is put into the program once:
+///
+/// - Structs of eight words and more go from function to function by the address of a block in the caller's frame
+///   (`spec/abi.md` §1). [Blocks] does that over the steps: the members of a struct are parameters beside each other,
+///   whose names say so. What takes or gives a secret stays word by word there.
+/// - [InPlace] has results written where they go and structs copied as a whole.
+/// - [Forks] makes one step of the branches that together ask one number for constants. It comes last, since a function
+///   that is written anew loses the numbers of a `switch`.
+///
+/// This says which functions keep what they take: those that are called from outside, those whose address is taken, and
+/// all that a shader reaches, since a card has no addresses. Nor has it a `switch`, so what a shader reaches keeps its
+/// branches too.
+///
+/// What comes of a function hangs on its steps and on what is planned of those that it calls before any is changed. So
+/// threads can take the functions in any order, each with memory of its own, and [Recoded] puts what they made into the
+/// module in the order of that.
+module Shaping
+import Arenas
+import Blocks
+import Crews
+import Edited
+import Forks
+import Heaps
+import InPlace
+import Lists
+import Pages
+import Pir
+import Polishing
+import Pourings
+import Purposes
+import PutBack
+import Recoded
+
+import Spans
+import Supplies
+import Texts
+import Verifier
+
+/// What to do.
+export struct Order {
+  /// The symbols of the functions that are called from outside.
+  roots: [u32] = []
+  structs: bool = true   /// Whether structs go by their address, which the web has no use for.
+  forks: bool = true     /// Whether [Forks] goes over the code, which it does behind the passes alone.
+  crew: Crews.Crew = Crews.Crew()
+}
+
+/// What [run] tells where there is no memory, beside what the verifier says of that.
+export const no_memory: [u8] = "out of memory generating code"
+
+// What the threads share. None writes any of it but [next].
+struct Desk {
+  m: &[Pir.Module]       // Alone in a view.
+  by: &[Pages.System]
+  order: Order
+  plan: &[Blocks.Work]   // What each function takes and gives. Each thread works with a copy.
+  secrets: [bool]        // That of [Polishing.secrets],
+  shaded: [bool]         // and that of [shaded].
+  next: u32
+}
+
+// What one thread makes: the new code, in [rows] until all are done. Its lists grow in turns, and what one leaves as it
+// moves is taken by another.
+struct Hand {
+  desk: ptr
+  rows: Heaps.Heap
+  kept: Supplies.Supply
+  code: Recoded.Rows
+  changes: Lists.List(Recoded.Change)
+  touched: Lists.List(u32)     // The symbols of the functions that have blocks.
+  number: u32
+  is_open: bool
+  is_short: bool
+}
+
+// How many functions a thread takes at once.
+const at_once: u32 = 16
+
+const first_bytes: u64 = 1 << 24
+
+/// Changes the steps [m] where they lie, which the verifier has passed and which are all of one program or image, and
+/// holds what comes of it to the verifier. Whoever still reads the code of another module with the same rows gives [m]
+/// rows of its own first ([Edited.own_rows]). [rows] is the room that [m] lasts as long as. Returns `false` for want of
+/// memory, or if what comes of it is not right, and [told] says which.
+export positional fn run(
+  m: &Pir.Module,
+  rows: &Supplies.Supply,
+  by: &Pages.System,
+  order: Order,
+  told: &Texts.Writer,
+) -> bool {
+  let arena = stack(Arenas.Arena)
+  let is_open = arena.open(by = &by, first = first_bytes)
+  arena.count_as(u32(Purposes.Purpose.polishing))
+  let notes = stack(Supplies.Supply)
+  notes.open(&arena.source)
+  let is_done = is_open and changes(&m, &rows, &notes, &by, order) and not notes.short and not rows.short
+  arena.close()
+  if not is_done {
+    told.write(no_memory)
+    return false
+  }
+  if Verifier.verify_on(&m, &told, &rows.from, &by, order.crew) { return true }
+  told.write(" Report this puckc bug shaping code for a processor with the smallest failing program.")
+  return false
+}
+
+positional fn changes(
+  m: &Pir.Module,
+  rows: &Supplies.Supply,
+  notes: &Supplies.Supply,
+  by: &Pages.System,
+  order: Order,
+) -> bool {
+  let count = m.functions.count
+  if count == 0 { return true }
+  let words: &[u64] = notes.zeros(size(Desk) / 8 + 1)
+  let plans: &[u64] = notes.zeros(size(Blocks.Work) / 8 + 1)
+  let cores = min(max(if order.crew.call == 0 then 1 else order.crew.cores, 1), min(count, Crews.most_hands))
+  let room: &[u64] = notes.zeros(u64(cores) * (size(Hand) / 8 + 1))
+  if notes.short { return false }
+  let d = unsafe { &view_from_pointer(&[Desk], address(words), 1)[0] }
+  unsafe { d.m = view_from_pointer(&[Pir.Module], address(m), 1) }
+  unsafe { d.by = view_from_pointer(&[Pages.System], address(by), 1) }
+  unsafe { d.plan = view_from_pointer(&[Blocks.Work], address(plans), 1) }
+  d.order = order
+  let plan = &d.plan[0] else { return false }
+  d.shaded = shaded(&notes, &m)
+  if order.structs { Blocks.plan_all(&notes, &m, stays(&notes, &m, order.roots, d.shaded), &plan) }
+  if order.forks { d.secrets = Polishing.secrets(&m, &notes) }
+  let hands = unsafe { view_from_pointer(&[Hand], address(room), cores) }
+  let all = stack(Lists.List(u64))
+  for k in 0..length(hands) {
+    let hand = &hands[k]
+    unsafe { hand.desk = address(d) }
+    hand.number = k
+    unsafe { notes.push(&all, u64(address(hand))) }
+  }
+  if notes.short { return false }
+  unsafe { Crews.try_run(order.crew, address(work), all.used()) }
+  // What is left where no thread had memory to begin with.
+  if d.next < count { let _ = unsafe { work(given = address(hands)) } }
+  let made = stack(Lists.List(Recoded.Change))
+  let codes = stack(Lists.List(Recoded.Rows))
+  var fits = d.next >= count
+  for k in 0..length(hands) {
+    let hand = &hands[k]
+    fits = fits and not hand.is_short
+    notes.push_all(&made, hand.changes.used())
+    notes.push(&codes, hand.code)
+    for symbol in hand.touched.used() { if let own = &plan.all[symbol] { own.touches = true } }
+  }
+  if fits and not notes.short {
+    Recoded.put_all(&m, made.used(), codes.used(), &rows, &notes)
+    if order.structs { Blocks.raise(&plan, &m) }
+  }
+  for k in 0..length(hands) {
+    let hand = &hands[k]
+    hand.rows.close()
+  }
+  return fits
+}
+
+// Of each symbol of [m] whether it names a shader, or a function that one reaches.
+positional fn shaded(room: &Supplies.Supply, m: &Pir.Module) -> [bool] {
+  let is_shaded: &[bool] = room.zeros(m.symbols.count)
+  let rows: &[u32] = room.zeros(m.symbols.count)    // Of each symbol one more than its function.
+  let found = stack(Lists.List(u32))
+  if room.short { return is_shaded }
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    rows[f.name] = (k + 1) else { continue }
+    if f.stage == .none and f.effect != .gpu { continue }
+    is_shaded[f.name] = true else { continue }
+    room.push(&found, f.name)
+  }
+  var next: u32 = 0
+  while next < found.count bound greatest(u32) {
+    let symbol = found.get(next) else { break }
+    next = (next + 1)
+    let row = rows[symbol] else 0
+    if row == 0 { continue }
+    let f = m.functions.get(row - 1) else { continue }
+    for one in (f.steps.view(m.steps.used()) else []) {
+      if one.op != .call or (is_shaded[one.symbol] else true) { continue }
+      is_shaded[one.symbol] = true else { continue }
+      room.push(&found, one.symbol)
+    }
+  }
+  return is_shaded
+}
+
+// Of each symbol of [m] whether the function that it names keeps what it takes. [roots] are called from outside, and
+// [is_shaded] is what [shaded] gives.
+positional fn stays(room: &Supplies.Supply, m: &Pir.Module, roots: [u32], is_shaded: [bool]) -> [bool] {
+  let stays: &[bool] = room.zeros(m.symbols.count)
+  let called: &[bool] = room.zeros(m.symbols.count)
+  if room.short { return stays }
+  for k in 0..min(length(stays), length(is_shaded)) { stays[k] = is_shaded[k] }
+  for one in roots { stays[one] = true else { continue } }
+  for f in m.functions.used() {
+    for one in (f.steps.view(m.steps.used()) else []) {
+      if one.op == .address { stays[one.symbol] = true else { continue } }
+      if one.op == .call or one.op == .split { called[one.symbol] = true else { continue } }
+    }
+  }
+  // What nobody here calls is there for somebody else.
+  for f in m.functions.used() { if not (called[f.name] else true) { stays[f.name] = true else { continue } } }
+  return stays
+}
+
+// Takes one function after the other until all are done.
+unsafe fn work(given: ptr) -> u32 {
+  let h = &view_from_pointer(&[Hand], given, 1)[0]
+  let d = &view_from_pointer(&[Desk], h.desk, 1)[0]
+  let by = &d.by[0] else { return 0 }
+  let plan = &d.plan[0] else { return 0 }
+  let m = &d.m[0] else { return 0 }
+  let c = stack(Edited.Code)
+  // For what a function becomes on its way to [Hand.code].
+  let between = stack(Arenas.Arena)
+  if not h.is_open { h.is_open = h.rows.open(by = &by) }
+  let has_all = h.is_open
+      and between.open(by = &by, first = first_bytes)
+      and c.arena.open(by = &by, first = first_bytes)
+  if has_all {
+    h.rows.count_as(u32(Purposes.Purpose.finished))
+    between.count_as(u32(Purposes.Purpose.polishing))
+    c.arena.count_as(u32(Purposes.Purpose.polishing))
+    h.kept.open(&h.rows.source)
+    c.room.open(&c.arena.source)
+    c.rows.open(&between.source)
+    all_of(&d, &m, &h, &c, &plan)
+  }
+  c.arena.close()
+  between.close()
+  return 0
+}
+
+// What [work] does once it has its memory. One loop, since the memory check goes round each loop until nothing new
+// comes of it, and round one within another too often to end.
+positional fn all_of(d: &Desk, m: &Pir.Module, h: &Hand, c: &Edited.Code, plan: &Blocks.Work) {
+  let written = stack(Edited.Written)
+  let half = stack(Pir.Module)
+  let count = m.functions.count
+  var row: u32 = 0
+  var end: u32 = 0
+  while not h.is_short bound greatest(u32) {
+    if row >= end {
+      row = unsafe { atomic_add(u32, address(d.next), at_once) }
+      end = min(sat(row + at_once), count)
+      if row >= end { break }
+    }
+    function(&d, &m, &h, &c, &written, &plan, &half, row)
+    if h.kept.short or c.is_short() { h.is_short = true }
+    row = sat(row + 1)
+  }
+}
+
+// Does the function in the row [row] of [m].
+positional fn function(
+  d: &Desk,
+  m: &Pir.Module,
+  h: &Hand,
+  c: &Edited.Code,
+  written: &Edited.Written,
+  plan: &Blocks.Work,
+  half: &Pir.Module,
+  row: u32,
+) {
+  let f = m.functions.get(row) else { return }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &body) { return }
+  let now = stack(Pir.Function)
+  now = f
+  // The rows of what [half] has of it, if it is another one by now.
+  var made: Pir.Function? = none
+  let w = stack(Blocks.Work)
+  w.all = plan.all
+  w.parts = plan.parts
+  let own = w.all[f.name] else Blocks.Own()
+  let takes_other = own.changes and d.order.structs
+  clear(&half)
+  if d.order.structs {
+    let straight = stack(Lists.List(InPlace.Straight))
+    if InPlace.is_sought(f, body) {
+      read(c = &c, written = &written, body = &body)
+      InPlace.find(&c, &m, w.all, &c.rows, &straight)
+    }
+    if Blocks.is_asked(&w, &m, own, f) {
+      read(c = &c, written = &written, body = &body)
+      if Blocks.change(&c, &w, body, own, &now, &half.params) { h.kept.push(&h.touched, f.name) }
+      made = PutBack.put(&c, &written, &half)
+      if not shows(&half, made, &body) { return }
+    }
+    if InPlace.is_stored_to(now, body) {
+      read(c = &c, written = &written, body = &body)
+      if InPlace.finish(&c, w.all, now, straight.used()) {
+        made = PutBack.put(&c, &written, &half)
+        if not shows(&half, made, &body) { return }
+      }
+    }
+  }
+  if made == none and not d.order.forks { return }
+  // Nobody reads what [c] has of this function any more.
+  c.renew(&written)
+  let is_forked = d.order.forks
+      and not (d.shaded[f.name] else true)
+      and Polishing.is_taken(now, &body, d.secrets)
+      and forks(room = &c.room, m = &m, body = &body)
+  if made == none and not is_forked { return }
+  Pir.take_code(function = &now, rows = put(h = &h, body = body))
+  if takes_other { now.params = h.kept.put_all(&h.code.params, now.params.view(half.params.used()) else []) }
+  h.kept.push(&h.changes, Recoded.Change(row = row, from = h.number, code = now, takes_other = takes_other))
+}
+
+// Has [c] have the code [body] to change, and nothing else.
+fn read(c: &Edited.Code, written: &Edited.Written, body: &Pir.Body) {
+  c.renew(&written)
+  c.read(&body)
+}
+
+// Has [body] be the code [made] of [half]. Returns `false` where there is none, for want of memory.
+positional fn shows(half: &Pir.Module, made: Pir.Function?, body: &Pir.Body) -> bool {
+  let f = made else { return false }
+  return Pir.show(of = &half, function = f, to = &body)
+}
+
+// Has [body] be what [Forks] makes of it, in memory of [room]. Returns `false` where that is nothing else.
+fn forks(room: &Supplies.Supply, m: &Pir.Module, body: &Pir.Body) -> bool {
+  let f = stack(Forks.Finder)
+  let to = stack(Pourings.Rows)
+  f.room.open(&room.from)
+  let is_other = Forks.run(&f, &m, body, &to)
+  if f.room.short { room.mark_short() }
+  if not is_other { return false }
+  body.steps = to.steps.used()
+  body.values = to.values.used()
+  body.regions = to.regions.used()
+  body.operands = to.operands.used()
+  body.numbers = to.numbers.used()
+  body.names = to.names.used()
+  return true
+}
+
+// Puts the code [body] behind what the thread has, and returns its rows there.
+fn put(h: &Hand, body: Pir.Body) -> Pir.Function {
+  let to = &h.code
+  return Pir.Function(
+    steps = h.kept.put_all(&to.steps, body.steps),
+    values = h.kept.put_all(&to.values, body.values),
+    regions = h.kept.put_all(&to.regions, body.regions),
+    operands = h.kept.put_all(&to.operands, body.operands),
+    numbers = h.kept.put_all(&to.numbers, body.numbers),
+    names = h.kept.put_all(&to.names, body.names),
+  )
+}
+
+// Has [half] hold nothing. Its room stays.
+positional fn clear(half: &Pir.Module) {
+  half.params.clear()
+  half.steps.clear()
+  half.values.clear()
+  half.regions.clear()
+  half.operands.clear()
+  half.numbers.clear()
+  half.names.clear()
+}

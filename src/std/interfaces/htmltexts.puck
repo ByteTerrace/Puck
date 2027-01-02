@@ -109,15 +109,7 @@ export fn write_parts(
   }
 }
 
-positional fn is_in_form(
-  ui: &Parts.Ui(C, E, N, B),
-  at: u32,
-) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
-  for i in 0..min(at, N) { if ui.parts[i].kind == .form and ui.parts[i].end > at { return true } }
-  return false
-}
-
-positional fn indent(w: &Texts.Writer, depth: u32) { for _ in 0..depth bound Parts.deepest { w.write("  ") } }
+positional fn indent(w: &Texts.Writer, depth: u32) { w.write_repeated(byte = ' ', count = 2 * u64(depth)) }
 
 /// Returns whether a part of this kind can contain other parts.
 export positional fn has_parts(kind: Parts.Kind) -> bool {
@@ -269,7 +261,7 @@ export fn write_tag(
       }
     }
     button {
-      if part.has_event or not is_in_form(&ui, at) { to.write(" type=\"button\"") }
+      if part.has_event or Parts.ancestor_of(&ui, at, .form) == none { to.write(" type=\"button\"") }
       if part.can_be_chosen { attribute(&to, "aria-pressed", if part.is_chosen then "true" else "false") }
     }
     field {

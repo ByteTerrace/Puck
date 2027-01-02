@@ -41,7 +41,6 @@ export positional fn retell(
 
 positional fn run(b: &Said.Book, with: [u8], from: Said.Run) -> Said.Run {
   let start = b.words.count
-  let rest = with[from.start..] else ""
-  b.put(rest[0..from.length] else rest)
+  b.put(Said.text_of(with, from))
   return Said.Run(start, sat(b.words.count - start))
 }

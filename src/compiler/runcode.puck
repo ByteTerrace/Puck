@@ -22,6 +22,7 @@ module Runcode
 import Bits
 import Evaluator
 import Growable
+import Integers
 import Kinds
 import Lists
 import Memory
@@ -101,7 +102,8 @@ export enum How: u8 {
   store_2 = 63
   store_4 = 64
   store_8 = 65
-  look_1 = 66           /// Reads the number `x` of the table that begins at the byte [Code.number] of all of them.
+  /// Reads the number `x` of the table that begins at the byte [Code.number] of all of them and has [Code.c] numbers.
+  look_1 = 66
   look_2 = 67
   look_4 = 68
   look_8 = 69
@@ -275,6 +277,7 @@ export struct Function {
 /// What has to be known of the module, and of the run.
 export struct About {
   addresses: [u64]     /// What each symbol stands for.
+  spans: [u64]         /// How many bytes each has that is a table, or 0.
   functions_at: u64    /// Where the addresses of functions begin, one for each row,
   tables_at: u64       /// and those of the tables.
   tables_end: u64
@@ -337,10 +340,7 @@ export const first_at: u32 = 33
 export const bound_bits: u64 = (1 << first_at) - 1
 
 /// How many words a value of [type] takes.
-positional fn words_of(type: Pir.Type) -> u32 { return u32(type.lanes) * lane_words(type.kind) }
-
-/// How many words a lane of [kind] takes.
-export positional fn lane_words(kind: Kinds.Kind) -> u32 in 1..=2 { return if kind.bytes() == 16 then 2 else 1 }
+positional fn words_of(type: Pir.Type) -> u32 { return u32(type.lanes) * type.kind.lane_words() }
 
 // How many bits of a word a number of [kind] leaves alone.
 positional fn unused_bits(kind: Kinds.Kind) -> u32 in 0..=56 { return 64 - 8 * clamp(kind.bytes(), 1, 8) }
@@ -407,8 +407,6 @@ positional fn begins(m: &Maker, b: &Pir.Body, from: &Memory.Source) -> bool {
 
 // ---- Where values lie
 
-positional fn type_of(b: &Pir.Body, value: u32) -> Pir.Type { return (b.values[value] else Pir.Value()).type }
-
 // Counts who reads each value, and finds those that lie where another one does.
 positional fn asks(m: &Maker, b: &Pir.Body) -> bool {
   let seats = m.seats
@@ -450,15 +448,15 @@ positional fn lies_there(b: &Pir.Body, step: Pir.Step) -> u32? {
       or op == .extract
       or (op == .offset and step.number == 0)
   if not is_one or step.results.count != 1 { return none }
-  let own = type_of(&b, step.results.at)
-  let from = type_of(&b, Pir.reads(of = &b, step = step)[0] else nowhere)
+  let own = Pir.type_of(&b, step.results.at)
+  let from = Pir.type_of(&b, Pir.reads(of = &b, step = step)[0] else nowhere)
   if op == .extract {
     if own.lanes != 1 or own.kind != from.kind or step.number < 0 or step.number >= from.lanes { return none }
-    return wrap(u32(step.number)) * lane_words(own.kind)
+    return wrap(u32(step.number)) * own.kind.lane_words()
   }
   if own.lanes != from.lanes { return none }
   if op == .prove or op == .reveal or op == .offset { return if own == from then 0 else none }
-  if own.lanes != 1 and lane_words(own.kind) != lane_words(from.kind) { return none }
+  if own.lanes != 1 and own.kind.lane_words() != from.kind.lane_words() { return none }
   if op == .raw {
     // The least `i64` is no `fixed64`: what becomes of it is not what it was.
     let is_same = own.kind.bytes() == from.kind.bytes() and own.kind.has_sign() == from.kind.has_sign()
@@ -527,7 +525,7 @@ positional fn want(m: &Maker, b: &Pir.Body, value: u32, region: u32, target: u32
   let is = b.values[origin] else { return }
   let step = b.steps[is.step] else { return }
   if is.region != region or step.results.count != 1 or step.op == .constant or step.op == .address { return }
-  if words_of(is.type) != words_of(type_of(&b, target)) or own.wanted != 0 { return }
+  if words_of(is.type) != words_of(Pir.type_of(&b, target)) or own.wanted != 0 { return }
   // A lane that is refused is asked again with all operands as they were, so none may lie where the first ones went.
   let last = m.seats[target].last else { return }
   if is_read and (last > is.step or (last == is.step and is.type.lanes > 1)) { return }
@@ -598,7 +596,7 @@ positional fn seat(m: &Maker, b: &Pir.Body, value: u32, next: u32) -> u32? {
   let wanted = m.seats[value].wanted else { return none }
   m.places[value] = if wanted != 0 then (m.places[wanted - 1] else 0) else next else { return none }
   if wanted != 0 { return next }
-  return next + words_of(type_of(&b, value)) else none
+  return next + words_of(Pir.type_of(&b, value)) else none
 }
 
 // The results of a loop are what its last turn hands on, and lie where that does if it was made in the loop: nothing
@@ -672,20 +670,21 @@ positional fn ends_run(m: &Maker, k: u64) {
 
 // A read-only constant word (never copied into the frame unless [in_frame] promotes it).
 positional fn ro_constant(m: &Maker, number: u64, from: &Memory.Source) -> u32 {
-  let pool = m.ro_pool.used()
-  let first: u32 = sat(m.ro_pool.count - looked_at)
-  for n in first..u32(length(pool)) { if pool[n] == number { return wrap(ro_tag + n) } }
-  if not Growable.push(to = &m.ro_pool, item = number, from = &from) { m.is_short = true }
-  return wrap(ro_tag + m.ro_pool.count - 1)
+  return m.pooled(&m.ro_pool, ro_tag, number, &from)
 }
 
 // A constant word copied into the frame at call entry.
 positional fn constant(m: &Maker, number: u64, from: &Memory.Source) -> u32 {
-  let pool = m.frame_pool.used()
-  let first: u32 = sat(m.frame_pool.count - looked_at)
-  for n in first..u32(length(pool)) { if pool[n] == number { return wrap(frame_pool_tag + n) } }
-  if not Growable.push(to = &m.frame_pool, item = number, from = &from) { m.is_short = true }
-  return wrap(frame_pool_tag + m.frame_pool.count - 1)
+  return m.pooled(&m.frame_pool, frame_pool_tag, number, &from)
+}
+
+// The slot of [number] in [pool], under [tag]: that of one among the last words there, or of one that is put behind them.
+positional fn pooled(m: &Maker, pool: &Lists.List(u64), tag: u32, number: u64, from: &Memory.Source) -> u32 {
+  let all = pool.used()
+  let first: u32 = sat(pool.count - looked_at)
+  for n in first..u32(length(all)) { if all[n] == number { return wrap(tag + n) } }
+  if not Growable.push(to = &pool, item = number, from = &from) { m.is_short = true }
+  return wrap(tag + pool.count - 1)
 }
 
 // The value of [slot] if it is a single-word constant in `ro_pool`.
@@ -723,7 +722,7 @@ positional fn hands(m: &Maker, b: &Pir.Body, values: [u32], to: u32, from: &Memo
     let value = values[n]
     let source = m.places[value] else { return false }
     let target = m.places[to + n] else { return false }
-    for w in 0..words_of(type_of(&b, value)) { m.pair(wrap(source + w), wrap(target + w), &from) }
+    for w in 0..words_of(Pir.type_of(&b, value)) { m.pair(wrap(source + w), wrap(target + w), &from) }
   }
   let end = m.pairs.count
   let count = end - first else { return false }
@@ -754,9 +753,7 @@ positional fn hands(m: &Maker, b: &Pir.Body, values: [u32], to: u32, from: &Memo
   m.spares = max(m.spares, waiting)
   // Those that wait are read first.
   let all = &m.pairs.used()[first..] else { return false }
-  Views.reverse(items = &all[0..count] else all[0..0])
-  Views.reverse(items = &all[count..] else all[0..0])
-  Views.reverse(items = all)
+  Views.rotate(items = all, middle = count) else { return false }
   return length(all) <= greatest(u16)
 }
 
@@ -764,7 +761,7 @@ positional fn hands(m: &Maker, b: &Pir.Body, values: [u32], to: u32, from: &Memo
 positional fn puts(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step, k: u64, from: &Memory.Source) {
   let op = step.op
   let reads = Pir.reads(of = &b, step = step)
-  let own = type_of(&b, step.results.at)
+  let own = Pir.type_of(&b, step.results.at)
   // What the caller asked for is counted on the way of the reference.
   let says = own.kind == .bool or op.within(.divide, .remainder) or op.within(.deposit, .gather)
   let is_told = about.told
@@ -788,7 +785,7 @@ positional fn puts(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step, k: u6
   // A raw fixed number keeps its slot, but the least signed word is no number of its type.
   if op == .raw {
     let value = reads[0] else nowhere
-    let type = type_of(&b, value)
+    let type = Pir.type_of(&b, value)
     if type.kind == .fixed64 or type.kind == .fixed32 {
       let high = mask_of(type.kind) >> 1
       let first = m.places[value] else { m.is_short = true return }
@@ -830,20 +827,20 @@ positional fn puts_stay(m: &Maker, op: Pir.Op, k: u64, from: &Memory.Source) {
 }
 
 positional fn puts_constant(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step, from: &Memory.Source) {
-  let own = type_of(&b, step.results.at)
+  let own = Pir.type_of(&b, step.results.at)
   if step.op == .address {
     m.places[step.results.at] = m.ro_constant(about.addresses[step.symbol] else 0, &from) else { return }
     return
   }
   let numbers = step.extra.view(b.numbers) else []
-  if own.lanes == 1 and lane_words(own.kind) == 1 {
+  if own.lanes == 1 and own.kind.lane_words() == 1 {
     m.places[step.results.at] = m.ro_constant(word_of(own.kind, numbers[0] else 0), &from) else { return }
     return
   }
   m.places[step.results.at] = wrap(frame_pool_tag + m.frame_pool.count) else { return }
   for lane in 0..own.lanes {
     let bits = numbers[lane] else 0
-    if lane_words(own.kind) == 2 {
+    if own.kind.lane_words() == 2 {
       let _ = m.wide_constant(bits, &from)
     } else if not Growable.push(to = &m.frame_pool, item = word_of(own.kind, bits), from = &from) {
       m.is_short = true
@@ -855,7 +852,7 @@ positional fn puts_constant(m: &Maker, b: &Pir.Body, about: &About, step: Pir.St
 // meets has no entry.
 positional fn puts_claim(m: &Maker, b: &Pir.Body, step: Pir.Step, k: u64, from: &Memory.Source) -> bool {
   let reads = Pir.reads(of = &b, step = step)
-  let type = type_of(&b, reads[0] else nowhere)
+  let type = Pir.type_of(&b, reads[0] else nowhere)
   let kind = type.kind
   if (type.lanes != 1 and step.operands.count > 1) or kind.is_float() or kind.bytes() > 16 { return false }
   let numbers = step.extra.view(b.numbers) else []
@@ -886,7 +883,7 @@ positional fn puts_claim(m: &Maker, b: &Pir.Body, step: Pir.Step, k: u64, from: 
   }
   let is_all = span >= mask_of(kind)
   if step.operands.count > 1 {
-    let other = type_of(&b, reads[1] else nowhere)
+    let other = Pir.type_of(&b, reads[1] else nowhere)
     if kind.has_sign() or other.kind.has_sign() or other.lanes != 1 or not is_word(other.kind) { return false }
     let less: u32 = step.number else { return false }
     let x = m.in_frame(first, &from)
@@ -927,9 +924,9 @@ struct Slots { x: u32 y: u32 z: u32 to: u32 }
 positional fn puts_number(m: &Maker, b: &Pir.Body, step: Pir.Step, k: u64, from: &Memory.Source) -> bool {
   let op = step.op
   let reads = Pir.reads(of = &b, step = step)
-  let own = type_of(&b, step.results.at)
-  let a = type_of(&b, reads[0] else nowhere)
-  let c = if length(reads) > 1 then type_of(&b, reads[1]) else a
+  let own = Pir.type_of(&b, step.results.at)
+  let a = Pir.type_of(&b, reads[0] else nowhere)
+  let c = if length(reads) > 1 then Pir.type_of(&b, reads[1]) else a
   if op == .lanes_or and a.kind == own.kind and is_word(a.kind) and own.lanes == 1 and a.lanes > 1 {
     let first = m.places[(reads[0] else nowhere)] else { return false }
     let to = m.places[step.results.at] else { return false }
@@ -943,13 +940,13 @@ positional fn puts_number(m: &Maker, b: &Pir.Body, step: Pir.Step, k: u64, from:
       or op == .select
       or op.within(.convert, .raw)
   if length(reads) == 0 or own.lanes == 0 or (own.lanes != 1 and not is_each) { return false }
-  for value in reads { let lanes = type_of(&b, value).lanes if lanes != 1 and lanes != own.lanes { return false } }
+  for value in reads { let lanes = Pir.type_of(&b, value).lanes if lanes != 1 and lanes != own.lanes { return false } }
   for lane in 0..u32(own.lanes) {
     let s = Slots(
       x = m.slot(&b, reads, 0, lane),
       y = m.slot(&b, reads, 1, lane),
       z = m.slot(&b, reads, 2, lane),
-      to = wrap((m.places[step.results.at] else 0) + lane * lane_words(own.kind)),
+      to = wrap((m.places[step.results.at] else 0) + lane * own.kind.lane_words()),
     )
     if not m.puts_lane(&b, step, own.kind, a.kind, c.kind, s, k, &from) { return false }
   }
@@ -959,8 +956,8 @@ positional fn puts_number(m: &Maker, b: &Pir.Body, step: Pir.Step, k: u64, from:
 // The slot of the lane [lane] of the operand [nth], of which one lane stands for all.
 positional fn slot(m: &Maker, b: &Pir.Body, reads: [u32], nth: u32, lane: u32) -> u32 {
   let value = reads[nth] else { return 0 }
-  let type = type_of(&b, value)
-  return wrap((m.places[value] else 0) + (if type.lanes == 1 then 0 else lane * lane_words(type.kind)))
+  let type = Pir.type_of(&b, value)
+  return wrap((m.places[value] else 0) + (if type.lanes == 1 then 0 else lane * type.kind.lane_words()))
 }
 
 // One lane of a step. Whether it has entries hangs on the kinds alone, so that the first lane answers for all.
@@ -979,7 +976,7 @@ positional fn puts_lane(
   if op == .select {
     if own.bytes() > 16 { return false }
     let x = m.in_frame(s.x, &from)
-    if lane_words(own) == 2 {
+    if own.lane_words() == 2 {
       m.put(k, Code(how = .select, to = s.to, a = x, b = s.y, c = s.z), &from)
       m.put(k, Code(how = .select, to = wrap(s.to + 1), a = x, b = wrap(s.y + 1), c = wrap(s.z + 1)), &from)
     } else {
@@ -1026,7 +1023,7 @@ positional fn puts_lane(
   if not is_whole(own) or not is_whole(a) or not is_whole(c) { return false }
   if op == .complement and own == .bool {
     let asks = Pir.reads(of = &b, step = step)[0] else nowhere
-    if type_of(&b, asks).lanes == 1 and m.turns_question(&b, asks, s.to, k) { return true }
+    if Pir.type_of(&b, asks).lanes == 1 and m.turns_question(&b, asks, s.to, k) { return true }
   }
   if op.is_comparison() { return m.puts_comparison(op, a, c, s, k, &from) }
   if op == .convert or op == .wrap { return m.puts_cut(a, own, s, k, &from) }
@@ -1496,7 +1493,7 @@ positional fn puts_wide(
 positional fn puts_reach(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step, k: u64, from: &Memory.Source) -> bool {
   let op = step.op
   let reads = Pir.reads(of = &b, step = step)
-  let own = type_of(&b, step.results.at)
+  let own = Pir.type_of(&b, step.results.at)
   let raw_x = m.places[(reads[0] else nowhere)] else 0
   let raw_y = m.places[(reads[1] else nowhere)] else 0
   let to = m.places[step.results.at] else 0
@@ -1512,8 +1509,10 @@ positional fn puts_reach(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step,
     let first = m.pairs.count
     var next = to
     if op == .insert {
-      let words = lane_words(own.kind)
-      if type_of(&b, reads[1] else nowhere).lanes != 1 or type_of(&b, reads[0] else nowhere) != own { return false }
+      let words = own.kind.lane_words()
+      if Pir.type_of(&b, reads[1] else nowhere).lanes != 1 or Pir.type_of(&b, reads[0] else nowhere) != own {
+        return false
+      }
       if step.number < 0 or step.number >= own.lanes { return false }
       for w in 0..words_of(own) {
         let is_new = i64(w / words) == step.number
@@ -1522,7 +1521,7 @@ positional fn puts_reach(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step,
     } else {
       for value in reads {
         let place = m.places[value] else 0
-        for w in 0..words_of(type_of(&b, value)) {
+        for w in 0..words_of(Pir.type_of(&b, value)) {
           m.pair(wrap(place + w), next, &from)
           next = wrap(next + 1)
         }
@@ -1552,7 +1551,7 @@ positional fn puts_reach(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step,
     return true
   }
   if op != .load and op != .store and op != .lookup { return false }
-  let type = if op == .store then type_of(&b, reads[0] else nowhere) else own
+  let type = if op == .store then Pir.type_of(&b, reads[0] else nowhere) else own
   let bytes = type.kind.bytes()
   if bytes == 0 or bytes > 16 { return false }
   if type.lanes != 1 {
@@ -1596,8 +1595,9 @@ positional fn puts_reach(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step,
     let tables_at = about.tables_at
     if table < tables_at or table >= about.tables_end or bytes == 16 { return false }
     let offset = table - tables_at
+    let count: u32 = ((about.spans[step.symbol] else 0) / bytes) else { return false }
     let how = if bytes == 1 then How.look_1 else if bytes == 2 then .look_2 else if bytes == 4 then .look_4 else .look_8
-    m.put(k, Code(how = how, to = to, a = m.in_frame(raw_x, &from), number = offset), &from)
+    m.put(k, Code(how = how, to = to, a = m.in_frame(raw_x, &from), number = offset, c = count), &from)
   } else if not m.joins_index(&b, reads[0] else nowhere, bytes, step, to, k) {
     let x = m.in_frame(raw_x, &from)
     if bytes == 16 {
@@ -1695,13 +1695,13 @@ positional fn puts_way(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step, k
   } else {
     // A call gives its words to the first slots of the callee, and a `leave` to those of the result.
     var gives: u32 = 0
-    for v in step.results.at..step.results.end() { gives = wrap(gives + words_of(type_of(&b, v))) }
+    for v in step.results.at..step.results.end() { gives = wrap(gives + words_of(Pir.type_of(&b, v))) }
     let row: u32 = (about.addresses[step.symbol] else 0) - about.functions_at else nowhere
     let is_apart = op == .call and (step.extra.count != 0 or (about.apart[row] else true))
     if is_apart { return false }
     for value in reads {
       let place = m.places[value] else 0
-      for w in 0..words_of(type_of(&b, value)) {
+      for w in 0..words_of(Pir.type_of(&b, value)) {
         let nth = wrap(m.pairs.count - first)
         if not Growable.push(to = &m.pairs, item = Pair(from = wrap(place + w), to = nth), from = &from) {
           return false
@@ -1715,7 +1715,7 @@ positional fn puts_way(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step, k
         how = if op == .call then .call else .leave,
         many = count,
         to = if op == .call and step.results.count != 0 then (m.places[step.results.at] else 0) else 0,
-        number = u64(first) | (u64(if op == .call then gives else 0) << 32),
+        number = Integers.u64_of(high = if op == .call then gives else 0, low = first),
         c = row,
       ),
       &from,
@@ -2215,7 +2215,7 @@ positional fn routes(code: &[Code], at: u64) -> bool {
     let no = onward(code, one.c) else { return false }
     one.to = yes.target
     one.c = no.target
-    one.number = u64(yes.cost) | (u64(no.cost) << 32)
+    one.number = Integers.u64_of(high = no.cost, low = yes.cost)
   }
   return true
 }
@@ -2313,7 +2313,7 @@ positional fn groups_order(m: &Maker, b: &Pir.Body, at: u64) {
   one.each = by
   one.to = keep.to
   one.c = keep.c
-  one.number = u64(yes) | (u64(no) << 32)
+  one.number = Integers.u64_of(high = no, low = yes)
 }
 
 // The low bit of the shifted value decides whether a tie goes up. The two adds wrap in PIR, even for

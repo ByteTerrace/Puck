@@ -46,12 +46,6 @@ export positional fn no_address(c: &Writing.Writer, node: u32, found: Writing.Fo
   return c.broken()
 }
 
-/// The type of what a place of the type [want] takes, if that may be none.
-export positional fn inner_of(c: &Writing.Writer, want: u32) -> u32 {
-  let is = c.s.row(want).is
-  return if is.form == .maybe then is.of else want
-}
-
 /// What stands for a value that is not there since something in it is wrong.
 positional fn is_wrong(c: &Writing.Writer, found: Writing.Found) -> bool {
   let _ = &c
@@ -173,10 +167,7 @@ positional fn text_at(c: &Writing.Writer, node: u32, type: u32) -> u32 {
 
 /// The value [of], which may be none, as one of [type], whose range is wider.
 positional fn retyped(c: &Writing.Writer, of: u32, type: u32) -> u32 {
-  let d = &c.draft
-  let all = stack(Lists.List(u32))
-  for k in 0..length(d.atoms_of(type)) { d.room.push(&all, d.atom(of, sat(u32(k)))) }
-  return d.make(type, all.used())
+  return c.draft.made_from(of, 0, type)
 }
 
 /// Whether each value of the type [from] is one of the type [to], apart from numbers whose ranges a check asks about.
@@ -200,8 +191,7 @@ export positional fn some(c: &Writing.Writer, of: u32, type: u32) -> u32 {
   let d = &c.draft
   let all = stack(Lists.List(u32))
   d.room.push(&all, d.number(c.s.plain(.bool), 1))
-  let own = d.type_of(of)
-  for k in 0..length(d.atoms_of(own)) { d.room.push(&all, d.atom(of, sat(u32(k)))) }
+  d.push_atoms(of, 0, d.type_of(of), &all)
   return d.make(type, all.used())
 }
 
@@ -490,10 +480,7 @@ positional fn only_read(c: &Writing.Writer, found: Writing.Found) -> Writing.Fou
   if found.is != .value or is.form != .view or is.marks & .writes == .none { return found }
   is.marks = is.marks & ~.writes
   let type = c.s.typed(is)
-  let d = &c.draft
-  let atoms = stack(Lists.List(u32))
-  for k in 0..length(d.atoms_of(found.type)) { d.room.push(&atoms, d.atom(found.value, sat(u32(k)))) }
-  return Operators.value(&c, d.make(type, atoms.used()), type)
+  return Operators.value(&c, retyped(&c, found.value, type), type)
 }
 
 /// What the value [found] is if an `else` stands behind it that takes what fails: what may be `none` is opened there.
@@ -507,9 +494,7 @@ export positional fn opened(c: &Writing.Writer, found: Writing.Found, node: u32)
   let d = &c.draft
   let of = c.s.row(found.type).is.of
   let _ = d.check(.given, stack([d.atom(found.value, 0)]), found.type, node, c.fails)
-  let all = stack(Lists.List(u32))
-  for k in 0..length(d.atoms_of(of)) { d.room.push(&all, d.atom(found.value, (u32(k) + 1))) }
-  let made = Operators.value(&c, d.make(of, all.used()), of)
+  let made = Operators.value(&c, d.made_from(found.value, 1, of), of)
   // What a snapshot showed as a `T?` is read in the stored types, and a number of it becomes a shader's here.
   return if c.shades and c.s.row(of).is.form == .plain then Shading.payload(&c, found.value, made, node) else made
 }
@@ -622,9 +607,6 @@ export positional fn part_of(c: &Writing.Writer, found: Writing.Found, at: u32, 
   one.is_free = found.is_free
   return one
 }
-
-/// The token of the name behind the last dot of [node].
-export positional fn last_token(c: &Writing.Writer, node: u32) -> u32 { return sat(c.s.tree.node(node).end - 1) }
 
 // ---- What a part gave, for whom it is
 

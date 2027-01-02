@@ -4,6 +4,7 @@
 /// modules call [raised] and [ended] from their handlers.
 module Faults
 import Bytes
+import Multipliers
 import StopWords
 import Texts
 
@@ -119,9 +120,6 @@ const move_stride: u64 = 32
 const steps_at: u64 = moves_at + ranges * move_stride  // Offset of the copy of [protected_call] with [begin_steps].
 
 struct Move { top: u64 target: ptr context: ptr }
-
-// Multiplied with it, numbers that differ anywhere mostly differ in their highest bits.
-const spread: u64 = 0x9E3779B97F4A7C15
 
 const page: u64 = 4096
 // From one call to the next, so that no two threads write to one cache line.
@@ -300,7 +298,7 @@ export unsafe fn run_trial(
 /// fault ended it, copies the [Call] to [out]. [target] may not call it again.
 export unsafe fn run_tick(thread: u64, target: ptr, context: ptr, out: &Call) -> bool {
   // No more threads run ticks than there are places. Most find one of their own at once.
-  let near = wrap(thread * spread) >> 60
+  let near = wrap(thread * Multipliers.golden) >> 60
   for turn in 0..ranges {
     let call = &Call(call_at(ranges + u32(wrap(near + turn) & (ranges - 1))))
     if atomic_compare_exchange(u64, at = address(call.thread), expected = 0, value = thread) != 0 { continue }
@@ -464,9 +462,8 @@ export fn describe(w: &Texts.Writer, fault: &Call) {
     }
     memory {
       w.write("an access to memory at address 0x")
-      let bytes = stack([u8; 8])
-      unsafe { store(u64, bytes, bswap(u64(fault.address))) }
-      w.write_hex(bytes)
+      let at = unsafe { u64(fault.address) }
+      w.write_hexadecimal(value = at, least = 16)
       w.write(", which the process cannot use in this way")
     }
     division { w.write("a division by zero, or one whose quotient does not fit its type") }

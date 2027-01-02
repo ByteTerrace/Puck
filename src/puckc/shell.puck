@@ -239,9 +239,9 @@ export positional fn held(m: &Shell) -> [u8] { return m.held_besides("") }
 
 /// The same without what [line], the words of a command as one text, says itself: an option stands once.
 export positional fn held_besides(m: &Shell, line: [u8]) -> [u8] {
-  let cores = if m.most == 0 or is_said(line, CommandLine.opt_cores.name) then ""
+  let cores = if m.most == 0 or Texts.contains(text = line, part = CommandLine.opt_cores.name) then ""
       else m.room.joined(["--cores\0", m.room.decimal(m.most), "\0"])
-  let within = if m.within == "" or is_said(line, CommandLine.opt_within.name) then ""
+  let within = if m.within == "" or Texts.contains(text = line, part = CommandLine.opt_within.name) then ""
       else m.room.joined(["--within\0", m.within, "\0"])
   return m.room.joined([cores, within, m.settings_besides(line), m.cache_besides(line)])
 }
@@ -255,16 +255,17 @@ export positional fn held_places(m: &Shell) -> [u8] {
 /// Those of them that say how it works and tells of itself: `--memory`, `--guard`, `--hashes` and `--processor`.
 export positional fn held_settings(m: &Shell) -> [u8] { return m.settings_besides("") }
 
-positional fn is_said(line: [u8], name: [u8]) -> bool { return Texts.find(text = line, part = name) != none }
-
 positional fn settings_besides(m: &Shell, line: [u8]) -> [u8] {
-  let memory: [u8] = if m.tells_memory and not is_said(line, CommandLine.opt_memory.name) then "--memory\0" else ""
-  let guard: [u8] = if m.guards and not is_said(line, CommandLine.opt_guard.name) then "--guard\0" else ""
-  let hashes = if m.hashes == "" or is_said(line, CommandLine.opt_hashes.name) then ""
+  let memory: [u8] = if m.tells_memory and not Texts.contains(text = line, part = CommandLine.opt_memory.name)
+      then "--memory\0"
+      else ""
+  let guard: [u8] = if m.guards and not Texts.contains(text = line, part = CommandLine.opt_guard.name) then "--guard\0"
+      else ""
+  let hashes = if m.hashes == "" or Texts.contains(text = line, part = CommandLine.opt_hashes.name) then ""
       else m.room.joined(["--hashes\0", m.hashes, "\0"])
-  let is_least = m.lessens and not is_said(line, CommandLine.opt_processor.name)
+  let is_least = m.lessens and not Texts.contains(text = line, part = CommandLine.opt_processor.name)
   let processor: [u8] = if is_least then "--processor\0least\0" else ""
-  let trace = if m.traced == "" or is_said(line, CommandLine.opt_trace_behind.name) then ""
+  let trace = if m.traced == "" or Texts.contains(text = line, part = CommandLine.opt_trace_behind.name) then ""
       else m.room.joined([CommandLine.opt_trace_behind.name, "\0", m.traced, "\0"])
   return m.room.joined([memory, guard, hashes, processor, trace])
 }
@@ -279,10 +280,11 @@ positional fn cache_besides(m: &Shell, line: [u8]) -> [u8] {
       else ""
   let unsettled = CommandLine.opt_cache_unsettled.name
   let told = m.room.joined([
-    if does == "" or is_said(line, does) then "" else m.room.joined([does, "\0"]),
-    if not m.unsettles_cache or is_said(line, unsettled) then "" else m.room.joined([unsettled, "\0"])
+    if does == "" or Texts.contains(text = line, part = does) then "" else m.room.joined([does, "\0"]),
+    if not m.unsettles_cache or Texts.contains(text = line, part = unsettled) then ""
+        else m.room.joined([unsettled, "\0"])
   ])
-  if m.shared == "" or is_said(line, CommandLine.opt_cache_at.name) { return told }
+  if m.shared == "" or Texts.contains(text = line, part = CommandLine.opt_cache_at.name) { return told }
   return m.room.joined([told, "--cache-at\0", m.shared, "\0"])
 }
 
@@ -436,14 +438,17 @@ export positional fn fill(f: &File, to: &[u8]) -> bool {
 }
 
 /// What the file at [path] holds, or `none` if it cannot be read ([why]).
-export positional fn read(m: &Shell, path: [u8]) -> [u8]? {
+export positional fn read(m: &Shell, path: [u8]) -> [u8]? { return m.read_into(path, &m.room) }
+
+/// The same in memory of [room], for what lasts as long as that.
+export positional fn read_into(m: &Shell, path: [u8], room: &Supplies.Supply) -> [u8]? {
   let file = stack(File)
   if not file.open_file(path) {
     m.refused = file.refused
     return none
   }
   let bytes = file.left
-  let made: &[u8] = m.room.zeros(bytes)
+  let made: &[u8] = room.zeros(bytes)
   let is_whole = length(made) == bytes and file.fill(&made)
   file.close_file()
   if not is_whole {
@@ -518,8 +523,11 @@ export positional fn unused(path: [u8]) -> u64? {
 }
 
 /// Does [read] for a file of the cache, and [mark]s it.
-export positional fn read_cached(m: &Shell, path: [u8]) -> [u8]? {
-  let bytes = m.read(path) else { return none }
+export positional fn read_cached(m: &Shell, path: [u8]) -> [u8]? { return m.read_cached_into(path, &m.room) }
+
+/// The same in memory of [room].
+export positional fn read_cached_into(m: &Shell, path: [u8], room: &Supplies.Supply) -> [u8]? {
+  let bytes = m.read_into(path, &room) else { return none }
   mark(path)
   return bytes
 }
@@ -857,9 +865,9 @@ example {
   forbidden("/w/out", "/w", "") == ""
 }
 
-positional fn digest_of(path: [u8]) -> u64 {
+positional fn digest_of(text: [u8]) -> u64 {
   let digest = stack([u8; Xxh128.digest_bytes])
-  Xxh128.hash(data = path, out = digest)
+  Xxh128.hash(data = text, out = digest)
   return load(u64, digest[0..size(u64)])
 }
 
@@ -932,10 +940,10 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let said = unmarked(&room, "out/run/w", "/c/out/run/w")
-  Texts.find(text = said, part = "`out/run/w`") != none
-  Texts.find(text = said, part = "put an empty file at `/c/out/run/w/puck-made`, and run") != none
-  Texts.find(text = said, part = "move the folder away, or remove it yourself") != none
-  Texts.find(text = said, part = "removing it removes them") != none
+  Texts.contains(text = said, part = "`out/run/w`")
+  Texts.contains(text = said, part = "put an empty file at `/c/out/run/w/puck-made`, and run")
+  Texts.contains(text = said, part = "move the folder away, or remove it yourself")
+  Texts.contains(text = said, part = "removing it removes them")
 }
 
 /// Has the command hold [folder], in which it then may take files away, until it ends. The folder is one that `puckc`
@@ -1044,10 +1052,8 @@ unsafe { cell listed }
 
 // Says these three, unless it did so a moment ago.
 positional fn say_listed(m: &Shell, first: [u8], path: [u8], last: [u8]) {
-  let digest = stack([u8; Xxh128.digest_bytes])
   let text = m.room.joined([first, if path == "" then "." else path, last, "\n"])
-  Xxh128.hash(data = text, out = digest)
-  let own = load(u64, digest[0..size(u64)])
+  let own = digest_of(text)
   let before = unsafe { &Listed(address(listed)) }
   if any(for one in before.last { one == own }) { return }
   before.last[before.next % length(before.last)] = own
@@ -1180,8 +1186,7 @@ positional fn add_excludes(m: &Shell, rules: &GitRules.Rules, top: [u8]) {
   if is_file(git) {
     let said = m.read(git) else { return }
     let own = Texts.trimmed(Texts.nth_part(said, '\n', 0))
-    if not Texts.starts_with(text = own, front = "gitdir: ") { return }
-    let there = own[length("gitdir: ")..] else ""
+    let there = Texts.without_start(text = own, front = "gitdir: ") else { return }
     git = m.led(top, there)
     let shared = m.room.joined([git, "/commondir"])
     if is_file(shared) {
@@ -1421,16 +1426,20 @@ example {
   Texts.ends_with(text = w.written() else "", end = "Tides by word 1, and more\n")
 }
 
-// Writes [bytes] in MiB with one place behind the point.
+// [bytes] in MiB with one place behind the point.
+positional fn mib(bytes: u64, to: &[u8; Texts.longest_number]) -> [u8] {
+  return Texts.decimal_steps(sat(bytes * 10) / (1 << 20), 1, to)
+}
+
 positional fn write_mib(w: &Texts.Writer, bytes: u64) {
-  w.write(Texts.decimal_steps(sat(bytes * 10) / (1 << 20), 1, stack([u8; Texts.longest_number])))
+  w.write(mib(bytes, stack([u8; Texts.longest_number])))
   w.write(" MiB")
 }
 
 // One line of [tell_memory], in MiB with one place behind the point.
 positional fn say_held(m: &Shell, title: [u8], now: u64, most: u64) {
-  let first = Texts.decimal_steps(sat(now * 10) / (1 << 20), 1, stack([u8; Texts.longest_number]))
-  let last = Texts.decimal_steps(sat(most * 10) / (1 << 20), 1, stack([u8; Texts.longest_number]))
+  let first = mib(now, stack([u8; Texts.longest_number]))
+  let last = mib(most, stack([u8; Texts.longest_number]))
   warn(m.room.joined(["  ", title, ": ", first, " MiB, ", last, " MiB\n"]))
 }
 

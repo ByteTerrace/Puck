@@ -96,6 +96,13 @@ export fn refuse(first: [u8], second: [u8], third: [u8]) -> u32 {
   return 1
 }
 
+/// Says that the command cannot go on since the system gives no memory. Returns `false`, for who says with that whether
+/// it came to its end.
+export fn no_memory() -> bool {
+  let _ = refuse(first = "the system gives no memory", second = "", third = "")
+  return false
+}
+
 /// What says that the environment has the variables [names], each in backticks, which nothing reads. It shows no value.
 positional fn unread_variables_words(room: &Supplies.Supply, names: [u8]) -> [u8] {
   return room.joined([
@@ -156,7 +163,7 @@ export positional fn name_of_entry(m: &Shell.Shell, files: [Shell.Path], suffix:
   var name: [u8] = ""
   for path in files {
     let text = m.read(path.text) else ""
-    if Texts.find(text = text, part = "entry") == none { continue }
+    if not Texts.contains(text = text, part = "entry") { continue }
     let place = unsafe { Files.read(source = text, asked = .tree, by = &m.system) }
     if unsafe { place == null } { return "" }
     let file = unsafe { &view_from_pointer(&[Files.File], place, 1)[0] }
@@ -234,8 +241,7 @@ export positional fn has_module(text: [u8], name: [u8]) -> bool {
   while lines.rest != "" bound greatest(u32) {
     let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
     if not line.consume_prefix("module ") { continue }
-    let end = first_position(for c in line.rest where not Texts.is_name_byte(c = c)) else length(line.rest)
-    if (line.rest[0..end] else "") == name { return true }
+    if Texts.name_at(line.rest, 0) == name { return true }
   }
   return false
 }

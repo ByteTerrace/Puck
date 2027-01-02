@@ -22,9 +22,11 @@
 module Versions
 import Traces
 import Abilities
+import BuildCaches
 import Core
 import Crews
 import Keyed
+import KeptFacts
 import Lists
 import Lowered
 import Merging
@@ -49,6 +51,8 @@ export struct Versions {
   /// The threads, if somebody lends some. Lowering recurses for each construct that stands in another, up to
   /// `Weaving.most_deep`, which takes more than the stack of `Commands.crew`: lend `Commands.deep_crew`.
   crew: Crews.Crew
+  cache: &[BuildCaches.Cache]  /// Where what the walks of functions find is kept, or nothing. Set it before [make].
+  gate: Crews.Gate          // Whose turn it is there.
   tells: bool               /// Whether each step says where it comes from ([Edited.place_of]). Set it before [make].
   checks_trials: bool       /// Whether each proof looks whether a step back left all as it was. Set it before [make].
   differed: u32             /// One more than the number of a version whose proof did not, or 0.
@@ -189,11 +193,7 @@ export positional fn asked(v: &Versions, home: u32, function: u32, types: u32) -
 // Enters the version [one], which there is not yet.
 positional fn adds(v: &Versions, one: Workers.Version) {
   v.o.room.push(&v.all, one)
-  while v.named.count <= one.symbol bound greatest(u32) {
-    let before = v.named.count
-    v.o.room.push(&v.named, 0)
-    if v.named.count == before { return }
-  }
+  v.o.room.extend_zeroed(&v.named, u64(one.symbol) + 1)
   let _ = v.named.set(index = one.symbol, item = v.all.count)
 }
 
@@ -215,10 +215,8 @@ positional fn notes(v: &Versions) {
     v.is_whole_[home] = whole else { continue }
     let count = m.functions.count
     let at = v.addressed.count
-    for _ in 0..count {
-      v.o.room.push(&v.addressed, false)
-      v.o.room.push(&v.seconds, false)
-    }
+    v.o.room.extend_zeroed(&v.addressed, u64(at) + count)
+    v.o.room.extend_zeroed(&v.seconds, u64(at) + count)
     if v.addressed.count != sat(at + count) or v.seconds.count != sat(at + count) { continue }
     let addressed = v.addressed.used()[u64(at)..] else []
     let seconds = v.seconds.used()[u64(at)..] else []
@@ -275,7 +273,9 @@ positional fn system(v: &Versions) -> &[Pages.System] where length(result) == 1 
 
 // Has [count] workers be there. Returns how many of them are.
 positional fn hires(v: &Versions, count: u32) -> u32 {
-  while v.workers.count < count bound most_threads {
+  // Their places come first, so that none is opened for which there is none.
+  v.o.room.reserve(&v.workers, count)
+  while v.workers.count < count and not v.o.room.short bound most_threads {
     let at = unsafe { v.o.kept.take(size(Workers.Worker)) }
     if unsafe { at == null } { break }
     let made = unsafe { &view_from_pointer(&[Workers.Worker], at, 1)[0] }
@@ -300,6 +300,10 @@ positional fn known(v: &Versions) -> Workers.Known {
       noted = v.noted,
       addressed = v.addressed.used(),
       seconds = v.seconds.used(),
+      facts = KeptFacts.Store(
+        cache = v.cache,
+        turn = Crews.Turn(crew = v.crew, gate = view_from_pointer(&[Crews.Gate], address(v.gate), 1)),
+      ),
     )
   }
 }
@@ -406,21 +410,13 @@ positional fn places(v: &Versions, version: u32, nth: u32, name: u32) {
   // Code that somebody else had comes behind that of all functions.
   let function: u64 = if one.function == nowhere then 0xffffff else u64(one.function)
   v.o.room.push(&v.places, (u64(one.home) << 40) | (min(function, 0xffffff) << 16) | u64(min(nth, 0xffff)))
-  while v.rows.count <= name bound greatest(u32) {
-    let before = v.rows.count
-    v.o.room.push(&v.rows, 0)
-    if v.rows.count == before { return }
-  }
+  v.o.room.extend_zeroed(&v.rows, u64(name) + 1)
   let _ = v.rows.set(index = name, item = v.o.m.functions.count)
 }
 
 // Whether the program has a table or a cell of the name [name], which it has from here on.
 positional fn takes(v: &Versions, name: u32) -> bool {
-  while v.has_table.count <= name bound greatest(u32) {
-    let before = v.has_table.count
-    v.o.room.push(&v.has_table, false)
-    if v.has_table.count == before { return true }
-  }
+  v.o.room.extend_zeroed(&v.has_table, u64(name) + 1)
   let had = v.has_table.get(name) else true
   let _ = v.has_table.set(index = name, item = true)
   return had
@@ -492,16 +488,13 @@ positional fn asks(v: &Versions) {
 /// Makes the code of [body], which takes nothing and gives a value of the type [type], as a function of the module
 /// [home] with the name [name], which others can have by now. What it calls is made by who asks next.
 export positional fn code(v: &Versions, home: u32, name: u32, body: &Core.Body, type: u32) {
-  makes(&v)
-  if hires(&v, 1) == 0 {
-    v.o.room.mark_short()
-    return
-  }
+  let at = first_worker(&v)
+  if at == 0 { return }
   let nth = v.all.count
   v.o.room.push(&v.all, Workers.Version(home = home, function = nowhere, symbol = name))
   v.done = v.all.count
   let k = stack(known(&v))
-  let t = &worker(v.workers.get(0) else 0)[0]
+  let t = &worker(at)[0]
   Workers.code(&t, &k, nth, &body, type)
   merges(&v, nth, sat(nth + 1))
   drops(&v, nth)
@@ -550,9 +543,9 @@ positional fn orders(v: &Versions) {
     return
   }
   let places_ = v.places.used()
+  Views.count_up(to = ids)
   for k in 0..count {
     keys[k] = places_[k] else 0
-    ids[k] = wrap(u32(k))
     had[k] = all[k]
   }
   Sorts.sort_pairs(keys = keys, ids = ids, scratch = room, scratch_ids = room_ids)

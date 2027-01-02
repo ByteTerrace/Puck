@@ -4,7 +4,6 @@
 /// is given. Each connection has a thread, and one lock orders what changes records.
 module Serving
 import Bytes
-import ChannelDownloads
 import Console
 import ContentStore
 import DurableFiles
@@ -26,6 +25,8 @@ import StorePaths
 import SystemErrors
 import Texts
 import Timers
+import Views
+import ChannelNames
 
 /// The most bytes of a manifest, an association or a report.
 const most_text: u64 = 1 << 20
@@ -37,8 +38,6 @@ const connection_stack = 1 << 21
 const lock_wait: Durations.Duration = Durations.milliseconds(10)
 // Room for a path in the store.
 const path_room = 1024
-// [HttpConnections] reads no head with more bytes.
-const head_most = 8192
 // The most digits of an end of a range: every number of so many fits a u64.
 const digits_most = 18
 // The greatest place in a file that the systems take, as they read it with a sign.
@@ -168,7 +167,7 @@ positional fn route(target: [u8], to: &Asked) -> Route {
   let r = stack(Texts.Cursor(rest = target))
   if r.consume_prefix("/c/") {
     to.key = r.read_until('/') else { return .nothing }
-    return if ChannelDownloads.is_channel_name(text = to.key) and r.rest == "head" then .head else .nothing
+    return if ChannelNames.is_valid(name = to.key) and r.rest == "head" then .head else .nothing
   }
   if r.consume_prefix("/o/") { return if Texts.read_hex(text = r.rest, to = to.name) then .object else .nothing }
   if r.consume_prefix("/d/") { return if Texts.read_hex(text = r.rest, to = to.name) then .build else .nothing }
@@ -183,9 +182,9 @@ positional fn route(target: [u8], to: &Asked) -> Route {
     to.key = channel
     to.number = r.rest
     let number = Texts.parse_u64(text = r.rest) else 0
-    return if ChannelDownloads.is_channel_name(text = channel) and number > 0 then .one else .nothing
+    return if ChannelNames.is_valid(name = channel) and number > 0 then .one else .nothing
   }
-  return if ChannelDownloads.is_channel_name(text = to.key) then .reports else .nothing
+  return if ChannelNames.is_valid(name = to.key) then .reports else .nothing
 }
 
 // Which methods a path takes.
@@ -364,19 +363,33 @@ positional fn head_of(m: &Program.Program, channel: [u8], to: &Kept) -> Found {
 
 // The seconds of `Prefer: wait=N`, at most [most_wait].
 positional fn wait_of(h: &HttpConnections.Head) -> u64 in 0..=most_wait {
-  let r = stack(Texts.Cursor(rest = h.header("Prefer") else ""))
-  while length(r.rest) > 0 bound head_most {
-    if r.consume_prefix("wait=") {
-      var n: u64 in 0..=most_wait = 0
-      for c in r.rest {
-        if not Texts.is_digit(c = c) { break }
-        n = min(sat(sat(n * 10) + sat(c - '0')), most_wait)
-      }
-      return n
+  return seconds_of(h.header("Prefer") else "")
+}
+
+// The seconds that the first preference `wait` of [prefer] asks for (RFC 7240), at most [most_wait], and 0 if none
+// does.
+positional fn seconds_of(prefer: [u8]) -> u64 in 0..=most_wait {
+  let all = stack(Texts.Cursor(rest = prefer))
+  while all.rest != "" bound greatest(u32) {
+    // What stands behind a `;` is a parameter of the preference, and no preference.
+    let one = stack(Texts.Cursor(rest = Texts.nth_part(all.read_part(','), ';', 0)))
+    let name = one.read_until('=') else { continue }
+    if not Texts.is_same_word(a = Texts.trimmed(name), b = "wait") { continue }
+    var n: u64 in 0..=most_wait = 0
+    for c in Texts.trimmed(one.rest) {
+      if not Texts.is_digit(c = c) { break }
+      n = min(sat(sat(n * 10) + sat(c - '0')), most_wait)
     }
-    let _ = r.read_bytes(1)
+    return n
   }
   return 0
+}
+
+example {
+  seconds_of("wait=5") == 5 and seconds_of("respond-async, wait=7") == 7 and seconds_of("Wait=3;x=1 , a") == 3
+  seconds_of("wait=100000") == most_wait and seconds_of("") == 0 and seconds_of("wait=") == 0
+  // Neither another preference that ends in the word nor a parameter of one asks for a wait.
+  seconds_of("nowait=5") == 0 and seconds_of("handling=lenient; wait=5") == 0
 }
 
 // Waits for news after [seen] until [until]. Returns false if it is that late already.
@@ -460,21 +473,16 @@ positional fn range_of(text: [u8]) -> Range? {
   let r = stack(Texts.Cursor(rest = text))
   if not r.consume_prefix("bytes=") { return none }
   let first = r.read_until('-') else { return none }
-  if length(first) == 0 or length(first) > digits_most or length(r.rest) > digits_most { return none }
-  if any(for c in first { not Texts.is_digit(c = c) }) or any(for c in r.rest { not Texts.is_digit(c = c) }) {
-    return none
+  if length(first) > digits_most or length(r.rest) > digits_most { return none }
+  let low = Texts.parse_digits(text = first) else { return none }
+  let from: u64 = low else { return none }
+  var to: u64 = greatest(u64)
+  if length(r.rest) > 0 {
+    let high = Texts.parse_digits(text = r.rest) else { return none }
+    to = high else { return none }
   }
-  let from = number_of(first)
-  let to = if length(r.rest) == 0 then greatest(u64) else number_of(r.rest)
   if to < from { return none }
   return Range(first = from, last = to)
-}
-
-// A number of digits that can begin with zeros.
-positional fn number_of(digits: [u8]) -> u64 {
-  var n: u64 = 0
-  for c in digits { n = sat(sat(n * 10) + sat(c - '0')) }
-  return n
 }
 
 positional fn give_object(w: &Work, name: [u8; 32], h: &HttpConnections.Head) -> bool {
@@ -633,14 +641,9 @@ positional fn missing(m: &Program.Program, listed: [u8]) -> [u8]? {
   }
   let sorted = &names.used()
   Papers.sort(&m.room, &sorted)
+  let kept = Views.drop_repeats(items = sorted, same = (a, b) { a.text == b.text })
   let to = stack(Lists.List(u8))
-  var last: [u8] = ""
-  for one in sorted {
-    if one.text == last { continue }
-    last = one.text
-    m.room.push_all(&to, one.text)
-    m.room.push_all(&to, "\n")
-  }
+  for one in sorted[0..kept] { m.room.push_parts(&to, [one.text, "\n"]) }
   return to.used()
 }
 
@@ -843,17 +846,16 @@ positional fn take_report(w: &Work, channel: [u8], body: [u8]) -> bool {
   if wrong != "" { return w.say(u32(HttpMessages.Status.unprocessable_content), wrong, "", "") }
   let m = unsafe { &view_from_pointer(&[Program.Program], w.m, 1)[0] }
   let last = last_report(&m, channel) else { return w.fail() }
-  let number = stack(Lists.List(u8))
-  m.room.push_number(&number, sat(last + 1))
+  let number = m.room.decimal(sat(last + 1))
   let folder = m.room.joined(["/reports/", channel])
-  if not StorePaths.make_folder("/reports", "") or not write_record(&m, folder, number.used(), body) {
+  if not StorePaths.make_folder("/reports", "") or not write_record(&m, folder, number, body) {
     return w.fail()
   }
   tell_news()
   w.put("Location: /r/")
   w.put(channel)
   w.put("/")
-  w.put(number.used())
+  w.put(number)
   w.put("\r\n")
   return w.reply(u32(HttpMessages.Status.created), "")
 }
@@ -871,22 +873,18 @@ positional fn give_reports(w: &Work, a: &Asked, h: &HttpConnections.Head) -> boo
       var n = a.after
       while n < last unbounded {
         n += 1
-        let number = stack(Lists.List(u8))
-        m.room.push_number(&number, n)
+        let number = m.room.decimal(n)
         let found = stack([Found; 1])
-        let one = record(&m, m.room.joined([folder, number.used()]), found)
+        let one = record(&m, m.room.joined([folder, number]), found)
         match found[0] {
           there { }
           absent { continue }
           // Whoever asks goes on behind the last one that it got, and would never hear of this one.
           unread { return w.fail() }
         }
-        m.room.push_all(&to, "report ")
-        m.room.push_all(&to, number.used())
-        m.room.push_all(&to, " ")
+        m.room.push_parts(&to, ["report ", number, " "])
         m.room.push_number(&to, length(one))
-        m.room.push_all(&to, "\n")
-        m.room.push_all(&to, one)
+        m.room.push_parts(&to, ["\n", one])
       }
       w.put(plain)
       return w.reply(u32(HttpMessages.Status.ok), to.used())

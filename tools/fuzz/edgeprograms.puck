@@ -5,10 +5,10 @@
 /// The ranges come out of functions of their own, so that the checker does not know them and takes no question for a
 /// useless one. The passes behind it put these functions in and know them.
 module EdgePrograms
+import Bits
 import Decisions
 import Lists
 import Supplies
-import Texts
 
 // How a number comes about. `a` and `b` are numbers before it, `k` and `l` are given.
 export enum Makes: u8 {
@@ -97,8 +97,8 @@ export struct Program {
 positional fn cut(p: &Program, a: u64) -> u64 {
   // A `fixed64` has no least number that is one further from 0 than its greatest: that one counts as the next.
   if p.sort == .fixed and a == 1 << 63 { return a + 1 }
-  let away = 64 - max(p.bits, 1)
-  return if p.signed then wrap(u64(wrap(i64(a << away)) >> away)) else (a << away) >> away
+  let count = max(p.bits, 1)
+  return if p.signed then wrap(u64(Bits.signed(a, count))) else a & Bits.low_mask(count = count)
 }
 
 // Puts numbers with a sign in the order of those without.
@@ -109,17 +109,16 @@ positional fn is_less(p: &Program, a: u64, b: u64) -> bool { return rank(&p, a) 
 positional fn lowest(p: &Program) -> u64 { return if p.signed then cut(&p, 1 << (max(p.bits, 1) - 1)) else 0 }
 
 positional fn highest(p: &Program) -> u64 {
-  return if p.signed then (greatest(u64) >> 1) >> (64 - max(p.bits, 1)) else cut(&p, greatest(u64))
+  return Bits.low_mask(count = max(p.bits, 1) - (if p.signed then 1 else 0))
+}
+
+// [x] moved down by [by] bits, with its sign if the numbers have one.
+positional fn shifted(p: &Program, x: u64, by: u64 in 0..64) -> u64 {
+  return if p.signed then wrap(u64(wrap(i64(x)) >> by)) else x >> by
 }
 
 positional fn put_number(p: &Program, to: &Lists.List(u8), a: u64) {
-  let digits = stack([u8; Texts.longest_number])
-  if p.signed and a >> 63 == 1 {
-    p.room.push_all(&to, "-")
-    p.room.push_all(&to, Texts.decimal(wrap(0 - a), digits))
-  } else {
-    p.room.push_all(&to, Texts.decimal(a, digits))
-  }
+  if p.signed { p.room.push_number(&to, wrap(i64(a))) } else { p.room.push_number(&to, a) }
 }
 
 positional fn draw_number(p: &Program) -> u64 {
@@ -129,8 +128,7 @@ positional fn draw_number(p: &Program) -> u64 {
   if q == 5 { return lowest(&p) }
   if q == 6 { return cut(&p, wrap(0 - u64(1 + p.drawn.below(4)))) }
   if q < 9 { return cut(&p, u64(p.drawn.below(100))) }
-  let high = p.drawn.word()
-  return cut(&p, (u64(high) << 32) | u64(p.drawn.word()))
+  return cut(&p, p.drawn.long_word())
 }
 
 // ---- Values
@@ -200,8 +198,8 @@ positional fn draw_value(p: &Program) {
     one.makes = .down
     one.k = u64(1 + p.drawn.below(clamp(p.bits - 1, 1, 63)))
     let by = min(one.k, 63)
-    one.least = if p.signed then wrap(u64(wrap(i64(from.least)) >> by)) else from.least >> by
-    one.most = if p.signed then wrap(u64(wrap(i64(from.most)) >> by)) else from.most >> by
+    one.least = shifted(&p, from.least, by)
+    one.most = shifted(&p, from.most, by)
   } else if q == 9 and not p.signed {
     one.makes = .rest
     one.k = u64(2 + p.drawn.below(12))
@@ -284,7 +282,7 @@ positional fn work_value(p: &Program, one: Value) -> u64 {
     given { a }
     clamped { if is_less(&p, a, one.k) then one.k else if is_less(&p, one.l, a) then one.l else a }
     masked { cut(&p, a & one.k) }
-    down { if p.signed then wrap(u64(wrap(i64(a)) >> min(one.k, 63))) else a >> min(one.k, 63) }
+    down { shifted(&p, a, min(one.k, 63)) }
     rest { a % max(one.k, 1) }
     smaller { if is_less(&p, b, a) then b else a }
     greater, chosen { if is_less(&p, a, b) then b else a }
@@ -431,7 +429,7 @@ positional fn are_so(p: &Program, one: Step) -> bool {
 
 // ---- Steps
 
-positional fn indent(p: &Program, level: u32) { for _ in 0..1 + min(level, 6) { p.room.push_all(&p.body, "  ") } }
+positional fn indent(p: &Program, level: u32) { p.room.push_repeated(&p.body, ' ', u64(2 * (1 + min(level, 6)))) }
 
 positional fn draw_steps(p: &Program, count: u32 in 0..=6, level: u32 in 0..=3) depth 12
     - level
@@ -707,10 +705,7 @@ positional fn run(p: &Program, first: u32, end: u32, level: u32 in 0..=4) -> End
       mixed { p.h = wrap(p.h * 31 + wrap(u32(read(&p, one.a)))) }
       stored { p.changed = read(&p, one.a) }
       given { p.changed = one.k }
-      halved {
-        let by = min(one.k, 63)
-        p.changed = if p.signed then wrap(u64(wrap(i64(p.changed)) >> by)) else p.changed >> by
-      }
+      halved { p.changed = shifted(&p, p.changed, min(one.k, 63)) }
       left {
         if are_so(&p, one) {
           p.h = wrap(p.h * 7 + wrap(u32(one.k)))
@@ -795,7 +790,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   }
   p.is_far = not p.drawn.is_so(25)
   p.room.push_all(&p.sheet, "/// Drawn by tools/fuzz.\nmodule Made\n")
-  for _ in 0..params { p.room.push(&p.values, Value(least = lowest(&p), most = highest(&p))) }
+  p.room.push_repeated(&p.values, Value(least = lowest(&p), most = highest(&p)), u64(params))
   for _ in 0..2 + p.drawn.below(5) { draw_value(&p) }
   draw_steps(&p, 2 + p.drawn.below(4), 0)
   write_head(&p, "fn all")

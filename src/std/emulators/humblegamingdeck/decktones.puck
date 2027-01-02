@@ -6,6 +6,7 @@
 module DeckTones
 import Angles
 import DeckClocks
+import Integers
 import Views
 
 /// The mix with all channels at their loudest.
@@ -170,7 +171,7 @@ positional fn part_of_angle(x: i64 in -100000..=100000) -> i64 {
 const unit: i64 = 1 << 30
 // The cosine of [part] of [turn], times [unit].
 positional fn wave(part: i64 in -5000000..=5000000, turn: i64 in 1..=6400) -> i64 in -unit..=unit {
-  let left = ((part % turn) + turn) % turn
+  let left = Integers.floor_modulo(a = part, b = turn)
   return clamp(raw(Angles.cos(turns = unit_from_raw(((left << 30) / turn) << 32))) >> 32, -unit, unit)
 }
 
@@ -196,7 +197,7 @@ export positional fn take(t: &Tones, now: u64, to: &[i16]) -> bool {
     soft = part_of(14000, cycles, count, t.is_pal),
   )
   let row = stack([i32; block + reach])
-  for i in 0..reach { row[i] = t.tail[i] }
+  Views.copy_items(to = &row[0..reach], from = t.tail)
   var nth: u32 = 0
   var from: u64 = 0
   while from < count bound 1 << 31 {
@@ -220,11 +221,11 @@ export positional fn take(t: &Tones, now: u64, to: &[i16]) -> bool {
     let many = min(count - from, block)
     let out = &to[from..from + many] else { break }
     pass(&t, filters, row, &out)
-    for i in 0..reach { row[i] = row[many + i] }
-    for i in reach..block + reach { row[i] = 0 }
+    Views.copy_within(items = &row, to = 0, from = many, count = u64(reach))
+    Views.fill(to = &row[reach..], value = 0)
     from += many
   }
-  for i in 0..reach { t.tail[i] = row[i] }
+  Views.copy_items(to = &t.tail, from = row[0..reach])
   t.count = 0
   t.begun = now / span
   return true

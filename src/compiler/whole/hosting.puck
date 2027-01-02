@@ -96,19 +96,15 @@ export struct Spot {
 /// Whether [host] can run code.
 export positional fn is_there(host: Host) -> bool { return unsafe { host.call != null } }
 
-positional fn rounded(of: u64 in 0..=1 << 40, to: u64 in 1..=1 << 20) -> u64 {
-  return Integers.align_down(x = of + (to - 1), to = to)
-}
-
 /// Lays [image] into memory that can run. Returns `none`, and tells why in [told], where that cannot be.
 export positional fn lay(host: Host, image: &Binaries.Image, room: &Supplies.Supply, told: &Texts.Writer) -> Spot? {
   let slots = stack(Binaries.Slots)
   if not Binaries.bind(to = &slots, image = &image, folded = host.windows, from = &room.from, told = &told) {
     return none
   }
-  let code: u64 = rounded(min(length(image.code), 1 << 32), page)
-  let data: u64 = rounded(min(sat(code + length(image.constants)), 1 << 33), page)
-  let imports: u64 = rounded(min(sat(data + u64(image.data)), 1 << 34), align)
+  let code: u64 = Integers.round_up(x = min(length(image.code), 1 << 32), to = page)
+  let data: u64 = Integers.round_up(x = min(sat(code + length(image.constants)), 1 << 33), to = page)
+  let imports: u64 = Integers.round_up(x = min(sat(data + u64(image.data)), 1 << 34), to = align)
   let total: u64 = sat(imports + 8 * u64(length(slots.places)))
   if total > Binaries.most_bytes {
     Binaries.too_large(told = &told)
@@ -171,14 +167,8 @@ export positional fn clear(spot: Spot) {
 /// Calls the function that begins [offset] bytes into the code with [frame], on a stack of its own, and says in [ended]
 /// how that ended. [ended] keeps its room for words.
 export positional fn run(host: Host, spot: Spot, offset: u32, frame: &[u8], ended: &Ended) {
-  ended.way = .returned
-  ended.count = 0
-  ended.address = 0
   ended.is_first = true
-  unsafe { lend(host, ended.seat, 0, address(frame), length(frame)) }
-  unsafe {
-    ended.line = call(at = host.call, target = spot.at + u64(offset), frame = address(frame), ended = address(ended))
-  }
+  run_again(host, spot, offset, frame, &ended)
 }
 
 /// Does what [run] does for a call behind one of [run] of the same function, on the stack that is there.

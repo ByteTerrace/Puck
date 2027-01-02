@@ -224,8 +224,8 @@ example {
 // The lines that have the sources right in [folder] come and nothing else, but for those of [without].
 positional fn wanted_of(d: &Desk, folder: [u8], without: [GitHubRepositories.File]) -> [u8] {
   let to = stack(Lists.List(u8))
-  for part in stack(["/", folder, "*.puck\n"]) { d.room.push_all(&to, part) }
-  for one in without { for part in stack(["!/", one.path, "\n"]) { d.room.push_all(&to, part) } }
+  d.room.push_parts(&to, ["/", folder, "*.puck\n"])
+  for one in without { d.room.push_parts(&to, ["!/", one.path, "\n"]) }
   return to.used()
 }
 

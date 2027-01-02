@@ -152,13 +152,8 @@ export fn build(to: &Graph, edges: [Edge], count: u32, from: &Memory.Source) -> 
     let way = &ways[edge.from] else { continue }
     way.count = way.count + 1 else { continue }
   }
-  var next: u32 = 0
-  for k in 0..count {
-    let held = ways[k].count
-    ways[k] = Spans.Span(at = next)
-    next = next + held else { break }
-  }
-  let ends = alloc([u32; next], &from) else {
+  let held = Spans.lay_end_to_end(spans = ways)
+  let ends = alloc([u32; held], &from) else {
     Growable.free_block(block = ways, from = &from)
     return false
   }
@@ -212,13 +207,8 @@ export fn reverse(to: &Graph, of: &Graph, from: &Memory.Source) -> bool {
       way.count = way.count + 1 else { continue }
     }
   }
-  var next: u32 = 0
-  for k in 0..count {
-    let held = ways[k].count
-    ways[k] = Spans.Span(at = next)
-    next = next + held else { break }
-  }
-  let ends = alloc([u32; next], &from) else {
+  let held = Spans.lay_end_to_end(spans = ways)
+  let ends = alloc([u32; held], &from) else {
     Growable.free_block(block = ways, from = &from)
     return false
   }
@@ -830,25 +820,22 @@ fn line_up(of: &Graph, queue: &[u32], into: &[u32]) -> bool? {
       into[end] = had + 1 else { return none }
     }
   }
-  var count: u64 = 0
+  let ready = stack(Lists.List(memory = queue))
   for k in 0..n {
     if into[k] != 0 { continue }
-    queue[count] = k else { break }
-    count += 1
+    if not ready.push(k) { break }
   }
   for head in 0..n {
-    if head >= count { break }
-    let at = queue[head] else { break }
+    let at = ready.get(head) else { break }
     for end in of.outgoing(at) {
       let had = into[end] else { continue }
       // Each edge that is met here was counted.
       into[end] = had - 1 else { continue }
       if had != 1 { continue }
-      queue[count] = end else { break }
-      count += 1
+      if not ready.push(end) { break }
     }
   }
-  return count == n
+  return ready.count == n
 }
 
 /// Writes a topological order to nonoverlapping [to], sources first, and returns `true` for an acyclic graph. Each
@@ -934,17 +921,15 @@ export fn distances(of: &Graph, starts: [u32], to: &[u32 in 0..most_vertices?], 
   // Breadth-first search from all starts at once. A vertex enters the queue when it gets its distance.
   let queue = alloc([u32; n], &from) else { return false }
   for k in 0..n { far[k] = none }
-  var count: u64 = 0
+  let open = stack(Lists.List(memory = queue))
   for start in starts {
     if start >= n { continue }
     if far[start] == 0 { continue }
     far[start] = 0
-    queue[count] = start else { break }
-    count += 1
+    if not open.push(start) { break }
   }
   for head in 0..n {
-    if head >= count { break }
-    let at = queue[head]
+    let at = open.get(head) else { break }
     // The queue holds vertices and their distances are below `n`, which the memory does not show the checker.
     let had = far[at] else { break }
     let next: u32 in 0..most_vertices = had + 1 else { break }
@@ -952,8 +937,7 @@ export fn distances(of: &Graph, starts: [u32], to: &[u32 in 0..most_vertices?], 
       if end >= n { continue }
       if far[end] != none { continue }
       far[end] = next
-      queue[count] = end else { break }
-      count += 1
+      if not open.push(end) { break }
     }
   }
   Growable.free_block(block = queue, from = &from)

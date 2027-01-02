@@ -516,7 +516,15 @@ positional fn name_here(s: &Scribe) -> [u8] {
 positional fn value(s: &Scribe, number: u32) -> u32 {
   if s.is_writing {
     s.put("%")
-    s.put(s.name_of(number))
+    let own = s.name_of(number)
+    s.put(own)
+    if own == "" {
+      let to = stack(Texts.Writer(to = stack([u8; 16])))
+      to.write_number(number)
+      // No source has a name with two dots.
+      s.put("v..")
+      s.put(to.written() else "")
+    }
     return number
   }
   let name = s.name_here()
@@ -1255,14 +1263,6 @@ fn items(s: &Scribe, name: [u8], count: u32, do: fn(at: u32)) {
 // Writes to [w] what [fault] is in [source], behind its code: `PIR02` for a name that stands twice, `PIR03` for a value
 // that is not there, and `PIR01` for all else.
 positional fn tell(w: &Texts.Writer, source: [u8], fault: Fault) {
-  var line: u32 = 1
-  var start: u32 = 0
-  for i in 0..min(fault.at, length(source)) {
-    if source[i] == '\n' {
-      line += 1 else { break }
-      start = i + 1
-    }
-  }
   // What stands there: a sign, or a word with what may stand before it.
   var end = u64(fault.at) + 1
   for i in end..length(source) {
@@ -1272,7 +1272,7 @@ positional fn tell(w: &Texts.Writer, source: [u8], fault: Fault) {
   let found = source[fault.at..end] else "end of text"
   let is_value = fault.wanted == .fresh or fault.wanted == .value
   w.write(if fault.wanted == .fresh then "PIR02 Line " else if is_value then "PIR03 Line " else "PIR01 Line ")
-  w.write_number(line)
+  w.write_number(Texts.line_of(source, fault.at))
   if is_value {
     w.write(": SSA value `")
     w.write(found)
@@ -1281,7 +1281,7 @@ positional fn tell(w: &Texts.Writer, source: [u8], fault: Fault) {
     return
   }
   w.write(", column ")
-  let column: u64 = sat(fault.at - start) + 1
+  let column: u64 = sat(fault.at - Texts.line_start(source, fault.at)) + 1
   w.write_number(column)
   w.write(" in PIR expected ")
   // The words stand between blanks in the text, which are not said.

@@ -14,6 +14,7 @@ import EditorTexts
 import EditorWires
 import Json
 import Parts
+import Sorts
 import Texts
 import Utf16
 import Views
@@ -52,6 +53,8 @@ export struct Rework {
   /// How many files are done.
   done: u32 = 0
   edits: u32 = 0
+  /// In how many of the files matches were left unchanged.
+  left: u32 = 0
   is_asked: bool = false
   /// Whether it puts something else for what the user found. [changes] has the paths then, each on a line.
   is_found: bool = false
@@ -154,27 +157,22 @@ export positional fn begin(desk: &EditorDesks.Desk) {
       &w,
       ",\"capabilities\":{\"workspace\":{\"semanticTokens\":{\"refreshSupport\":true}},\"window\":{\"workDoneProgress\":true},\"textDocument\":{\"completion\":{\"completionItem\":{\"snippetSupport\":true}}}},\"initializationOptions\":{\"programs\":[",
     )
-    var rest = desk.programs.shown()
+    let lines = stack(Texts.Cursor(rest = desk.programs.shown()))
     var is_first = true
-    while rest != "" bound 1024 {
-      let line = rest[0..Texts.end_of_part(rest, '\n')]
-      rest = rest[length(line) + 1..] else ""
-      if Texts.trimmed(line) == "" { continue }
+    while lines.rest != "" bound greatest(u32) {
+      let line = Texts.trimmed(lines.read_part('\n'))
+      if line == "" { continue }
       if not is_first { EditorWires.raw(&w, ",") }
       is_first = false
-      EditorWires.quoted(&w, Texts.trimmed(line))
+      EditorWires.quoted(&w, line)
     }
     EditorWires.raw(&w, "],\"triesOnSave\":false,\"lenses\":false}}")
   })
 }
 
-positional fn shown(desk: &EditorDesks.Desk) -> &[EditorDesks.Document] {
-  return if desk.now < EditorDesks.most_documents then desk.documents[desk.now..desk.now + 1] else desk.documents[0..0]
-}
-
 /// Asks again what the server says of the shown text, for the lines from [first] to [last].
 export positional fn refresh(desk: &EditorDesks.Desk, first: u32, last: u32) {
-  let one = &shown(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   desk.ask(.folds, "textDocument/foldingRange", 0, (_) { })
   desk.ask(.blocks, "puck/blocks", 0, (_) { })
   let from = one.text.line(first).from
@@ -187,7 +185,7 @@ export positional fn refresh(desk: &EditorDesks.Desk, first: u32, last: u32) {
 
 /// Asks where else the name at the caret stands.
 export positional fn ask_same(desk: &EditorDesks.Desk) {
-  let one = &shown(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   desk.same_count = 0
   let caret = one.text.selection.caret
   if EditorKeys.word_at(one.text, caret).bytes == 0 { return }
@@ -196,7 +194,7 @@ export positional fn ask_same(desk: &EditorDesks.Desk) {
 
 /// Asks for completions at the caret.
 export positional fn ask_offers(desk: &EditorDesks.Desk, aids: &Aids) {
-  let one = &shown(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   let caret = one.text.selection.caret
   desk.offer_from = EditorKeys.word_at(one.text, caret).from
   aids.asks_offers = true
@@ -210,7 +208,7 @@ export positional fn hear_news(desk: &EditorDesks.Desk, aids: &Aids) {
   aids.has_news = false
   if not aids.asks_offers { return }
   aids.asks_offers = false
-  let one = &shown(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   let caret = one.text.selection.caret
   let word = EditorKeys.word_at(one.text, caret)
   if word.from != desk.offer_from or word.bytes == 0 or (aids.is_offering and aids.offers.chosen > 0) { return }
@@ -219,13 +217,13 @@ export positional fn hear_news(desk: &EditorDesks.Desk, aids: &Aids) {
 
 /// Asks what the call around the caret takes.
 export positional fn ask_signature(desk: &EditorDesks.Desk) {
-  let one = &shown(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   desk.ask_at(.signature, "textDocument/signatureHelp", one.text.selection.caret, "")
 }
 
 /// Asks for the fixes of what is selected.
 export positional fn ask_fixes(desk: &EditorDesks.Desk, is_all: bool) {
-  let one = &shown(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   let span = if is_all then Parts.Span(from = 0, bytes = one.text.count) else one.text.selected()
   desk.ask(if is_all then .fix_all else .fixes, "textDocument/codeAction", 0, (w) {
     EditorWires.raw(&w, ",\"range\":")
@@ -238,7 +236,7 @@ export positional fn ask_fixes(desk: &EditorDesks.Desk, is_all: bool) {
 
 /// Runs the test at a place, or with [EditorDesks.nowhere] all of the shown text.
 export positional fn ask_trial(desk: &EditorDesks.Desk, aids: &Aids, at: u32) {
-  let one = &shown(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   var line = EditorDesks.nowhere
   for k in 0..desk.block_count {
     let span = desk.blocks[k].span
@@ -271,10 +269,10 @@ export positional fn ask_offer_says(desk: &EditorDesks.Desk, aids: &Aids) {
 
 // ---- Answers
 
-// Returns the number in a member, or 0.
-positional fn number_of(of: Json.Value, name: [u8]) -> u32 {
-  return u32(clamp(of.member(name).whole() else 0, 0, greatest(u32)))
-}
+// Returns the number that a value is, limited to a `u32`, or 0.
+positional fn whole_of(v: Json.Value) -> u32 { return u32(clamp(v.whole() else 0, 0, greatest(u32))) }
+// Returns that of a member.
+positional fn number_of(of: Json.Value, name: [u8]) -> u32 { return whole_of(of.member(name)) }
 positional fn place_of(text: &EditorTexts.Text, at: Json.Value) -> u32 {
   return EditorWires.byte_at(text, number_of(at, "line"), number_of(at, "character"))
 }
@@ -294,7 +292,7 @@ export positional fn take(desk: &EditorDesks.Desk, aids: &Aids, body: [u8]) {
     hear(&desk, &aids, name, message.member("params"))
     return
   }
-  let asked = desk.wire.take(u32(clamp(id.whole() else 0, 0, greatest(u32))))
+  let asked = desk.wire.take(whole_of(id))
   if asked.what == .hover {
     let pending = aids.hover_id else { return }
     if pending != asked.id { return }
@@ -492,7 +490,7 @@ positional fn take_problems(desk: &EditorDesks.Desk, params: Json.Value, name: [
 }
 
 positional fn take_names(desk: &EditorDesks.Desk, result: Json.Value) {
-  let one = &shown(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   let text = &one.text
   desk.name_count = 0
   let all = stack(result.member("data").items())
@@ -502,7 +500,7 @@ positional fn take_names(desk: &EditorDesks.Desk, result: Json.Value) {
   while desk.name_count < EditorDesks.most_names bound EditorDesks.most_names + 1 {
     for k in 0..5 {
       if not all.next() { return }
-      five[k] = u32(clamp(all.value.whole() else 0, 0, greatest(u32)))
+      five[k] = whole_of(all.value)
     }
     if five[0] > 0 { sat(line += five[0]) unit = 0 }
     sat(unit += five[1])
@@ -518,10 +516,10 @@ positional fn take_names(desk: &EditorDesks.Desk, result: Json.Value) {
 }
 
 positional fn take_blocks(desk: &EditorDesks.Desk, result: Json.Value) {
-  let one = &shown(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   let was = stack([EditorDesks.Block; EditorDesks.most_blocks])
   let count = desk.block_count
-  for k in 0..count { was[k] = desk.blocks[k] }
+  Views.copy_items(to = &was, from = desk.blocks[0..count])
   desk.block_count = 0
   let all = stack(result.items())
   while all.next() bound Views.most {
@@ -574,7 +572,7 @@ positional fn take_trials(desk: &EditorDesks.Desk, aids: &Aids, result: Json.Val
 }
 
 positional fn take_offers(desk: &EditorDesks.Desk, aids: &Aids, asked: EditorWires.Asked, result: Json.Value) {
-  let one = &shown(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   aids.offers.clear()
   aids.offer_row = EditorDesks.nowhere
   aids.offer_says.set("")
@@ -609,7 +607,7 @@ positional fn take_offers(desk: &EditorDesks.Desk, aids: &Aids, asked: EditorWir
 /// Finds the offers for what stands in front of the caret now. Closes the list if none is left or the caret left the
 /// word.
 export positional fn filter_offers(desk: &EditorDesks.Desk, aids: &Aids) {
-  let one = &shown(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   let caret = one.text.selection.caret
   let word = EditorKeys.word_at(one.text, caret)
   if word.from != desk.offer_from or caret < word.from { aids.is_offering = false aids.asks_offers = false return }
@@ -634,7 +632,6 @@ positional fn take_signature(aids: &Aids, result: Json.Value) {
   let end = sat(u32(Utf16.byte_of(label, whole_of(places.element(1)))))
   aids.parameter = Parts.Span(from = from, bytes = sat(end - from))
 }
-positional fn whole_of(v: Json.Value) -> u64 { return u64(clamp(v.whole() else 0, 0, greatest(u32))) }
 
 // The names of the kinds of symbols and completions that the server uses.
 positional fn kind_name(kind: u32) -> [u8] {
@@ -684,14 +681,10 @@ positional fn take_places(desk: &EditorDesks.Desk, aids: &Aids, asked: EditorWir
   if asked.what == .definition {
     let one = if is_list then result.element(0) else result
     let uri = one.member("uri").text_of(stack([u8; 1024])) else ""
-    if uri == "" { say(&aids, "Nothing is known of this name") return }
+    let file = EditorWires.path_of(uri, desk.root.shown(), &path)
+    if file == "" { say(&aids, "Nothing is known of this name") return }
     let start = one.member("range").member("start")
-    go_to(
-      &aids,
-      EditorWires.path_of(uri, desk.root.shown(), &path),
-      number_of(start, "line"),
-      number_of(start, "character"),
-    )
+    go_to(&aids, file, number_of(start, "line"), number_of(start, "character"))
     return
   }
   let is_symbols = asked.what == .symbols
@@ -744,7 +737,7 @@ export positional fn list_problems(desk: &EditorDesks.Desk, aids: &Aids) {
     if one.document < EditorDesks.most_documents {
       let text = &desk.documents[one.document].text
       line = text.line_at(one.span.from)
-      unit = sat(u32(Utf16.units_of(text.shown()[text.line(line).from..one.span.from] else "")))
+      unit = sat(u32(Utf16.units_of(text.front_of(one.span.from))))
     }
     let w = stack(Texts.Writer(to = stack([u8; 600])))
     w.write(Texts.last_part(desk.path_of(one), '/'))
@@ -787,7 +780,7 @@ export positional fn take_offer(desk: &EditorDesks.Desk, aids: &Aids) {
   aids.is_offering = false
   aids.asks_offers = false
   let n = desk.now
-  let one = &shown(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   let row = aids.offers.chosen_row() else { return }
   let caret = one.text.selection.caret
   let more = aids.offers.text(row.more)
@@ -835,39 +828,38 @@ export positional fn put_edits(desk: &EditorDesks.Desk, aids: &Aids, n: u32, edi
   return join_edits(&desk, &aids, n, edits)
 }
 
+// One edit of a list: the bytes that it replaces, and where it stands in the answer.
+struct Replacement { span: Parts.Span at: u64 }
+
 // Makes them part of what is undone together with the edits before.
 positional fn join_edits(desk: &EditorDesks.Desk, aids: &Aids, n: u32, edits: Json.Value) -> u32 extra {
   if n >= EditorDesks.most_documents { return 0 }
   let text = &desk.documents[n].text
-  let spans = stack([Parts.Span; most_edits])
-  let values = stack([u64; most_edits])
+  let puts = stack([Replacement; most_edits])
   let all = stack(edits.items())
   var count: u32 in 0..=most_edits = 0
   while all.next() bound Views.most {
     if count >= most_edits { say(&aids, "These are too many edits for one file") return 0 }
-    let span = span_of(&text, all.value.member("range"))
-    // In the order of the text, where they mostly stand already.
-    var k: u32 in 0..=most_edits = count
-    while k > 0 and spans[k - 1].from > span.from bound most_edits {
-      spans[k % most_edits] = spans[k - 1]
-      values[k % most_edits] = values[k - 1]
-      k -= 1
-    }
-    spans[k % most_edits] = span
-    values[k % most_edits] = all.value.at
+    puts[count % most_edits] = Replacement(span = span_of(&text, all.value.member("range")), at = all.value.at)
     count += 1
   }
   if count == 0 { return 0 }
+  // In the order of the text, where they mostly stand already. Those of one place keep their order.
+  Sorts.sort_by_key(
+    items = puts[0..count],
+    scratch = stack([Replacement; most_edits]),
+    key = (it) { u64(it.span.from) },
+  )
   let was = text.selection
   var anchor = was.anchor
   var caret = was.caret
   for i in 0..count {
     // From the end to the front, so that the places of the others stay.
-    let k = count - 1 - i
-    let with = Json.Value(text = edits.text, at = values[k]).member("newText").text_of(&desk.scratch) else ""
-    let end = sat(spans[k].from + spans[k].bytes)
-    if not desk.put(n, spans[k].from, end, with, .other) { continue }
-    let by = EditorTexts.Change(start = spans[k].from, end = end, now_end = sat(u32(spans[k].from + length(with))))
+    let one = puts[count - 1 - i]
+    let with = Json.Value(text = edits.text, at = one.at).member("newText").text_of(&desk.scratch) else ""
+    let end = sat(one.span.from + one.span.bytes)
+    if not desk.put(n, one.span.from, end, with, .other) { continue }
+    let by = EditorTexts.Change(start = one.span.from, end = end, now_end = sat(u32(one.span.from + length(with))))
     anchor = EditorTexts.moved(by, anchor)
     caret = EditorTexts.moved(by, caret)
   }
@@ -883,6 +875,7 @@ export positional fn rework(desk: &EditorDesks.Desk, aids: &Aids, edit: Json.Val
   if not aids.rework.changes.set(changes.written_as()) { say(&aids, "These edits are too long") return }
   aids.rework.done = 0
   aids.rework.edits = 0
+  aids.rework.left = 0
   aids.rework.is_asked = false
   aids.rework.is_found = false
   aids.rework.is_on = true
@@ -901,6 +894,12 @@ export positional fn step(desk: &EditorDesks.Desk, aids: &Aids, room: &[u8; Edit
     nth += 1
     if nth <= of.done { continue }
     let path = EditorWires.path_of(all.name, desk.root.shown(), &room)
+    if path == "" {
+      // "" says that all is done, which it is not.
+      of.is_on = false
+      say(&aids, "An edit names no file, so not all were made")
+      return ""
+    }
     let n = desk.find(path)
     if n >= EditorDesks.most_documents { return path }
     sat(of.edits += put_edits(&desk, &aids, n, all.value))
@@ -919,5 +918,10 @@ export positional fn end_rework(aids: &Aids) {
   w.write(if of.edits == 1 then " edit in " else " edits in ")
   w.write_number(of.done)
   w.write(if of.done == 1 then " file" else " files")
+  if of.left > 0 {
+    w.write(". Matches are left unchanged in ")
+    w.write_number(of.left)
+    w.write(if of.left == 1 then " file" else " files")
+  }
   say(&aids, w.shortened())
 }

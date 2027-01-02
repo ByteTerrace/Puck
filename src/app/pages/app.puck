@@ -77,7 +77,7 @@ export struct Shell {
   book: Panels.Panel(SiteBook.Class, SiteBook.Event, SiteBook.parts, SiteBook.bytes)
   read: SiteBook.Model
   bench: Benches.Bench
-  value: Gestures.Value(65536)
+  value: Parts.Written(65536)
   pads: Panels.Panel(SitePads.Class, SitePads.Button, SitePads.parts, SitePads.bytes)
   pads_shown: Drawings.Drawing(Panels.most_marks)
   holds: [Hold; most_fingers]
@@ -744,7 +744,7 @@ positional fn read_from(s: &Shell, n: u32) {
 positional fn take_book(s: &Shell, text: [u8], done: &Gestures.Done(SiteBook.Event)) {
   if let event = done.event {
     let was = s.read.section
-    SiteBook.update(&s.read, event, s.value.text_of())
+    SiteBook.update(&s.read, event, s.value.shown())
     if s.read.section != was { read_from(&s, s.read.section) }
   }
   if let link = done.follows {

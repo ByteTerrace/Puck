@@ -115,14 +115,12 @@ positional fn short(r: &Git.Repository, at: GitRefs.Ref) -> [u8] {
   let own = stack(Texts.Cursor(rest = at.target))
   if own.consume_prefix("refs/heads/") { return own.rest }
   if at.target != "" { return at.target }
-  return r.room.copy(GitIds.digits(at.id, r.naming, stack([u8; GitIds.most_digits])))
+  return GitIds.digits_in(&r.room, at.id, r.naming)
 }
 
 positional fn tree_of(r: &Git.Repository, id: GitIds.Id, why: &GitTroubles.Trouble) -> GitIds.Id? {
   let text = stack(Lists.List(u8))
   let commit = stack(GitObjects.Commit)
-  if not r.store.read_as(id, .commit, &text, &r.room, &why) { return none }
-  if commit.parse(text.used(), r.naming) { return commit.tree }
-  let _ = GitTroubles.refuse_id(&why, .damaged, "this is no commit:", id)
-  return none
+  if not r.store.read_commit(id, &commit, &text, &r.room, &why) { return none }
+  return commit.tree
 }

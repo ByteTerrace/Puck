@@ -64,6 +64,16 @@ export positional struct Run {
   length: u32 = 0
 }
 
+/// The words of [run] in [words]. A run that says more than there is gives what is there from its start on.
+export positional fn text_of(words: [u8], run: Run) -> [u8] {
+  let from = words[run.start..] else ""
+  return from[0..run.length] else from
+}
+
+example {
+  text_of("abcd", Run(1, 2)) == "bc" and text_of("abcd", Run(1, 9)) == "bcd" and text_of("abcd", Run(5, 1)) == ""
+}
+
 /// A mistake in the bytes `start..end` of the source, its words, and which edits mend it.
 export struct Mistake {
   start: u32
@@ -274,6 +284,15 @@ export positional fn adds_note(b: &Book, nth: u64, say: [u8]) {
   one.note = (start, wrap(b.words.count - start))
 }
 
+/// Adds [say] to the note of each mistake of [b] from the one numbered [from] on that is no remark.
+export positional fn adds_notes(b: &Book, from: u32, say: [u8]) {
+  let mistakes = b.mistakes.used()
+  for nth in u64(from)..length(mistakes) {
+    let one = mistakes[nth] else { break }
+    if not remarks(one) { b.adds_note(nth, say) }
+  }
+}
+
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
@@ -291,6 +310,27 @@ example {
   let first = book.mistakes.get(0) else { return }
   let second = book.mistakes.get(1) else { return }
   first.note == (8, 4) and second.note == (12, 1)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let book = stack(Book)
+  book.source = "x y"
+  let fits = book.supply.run(from = &arena.source, work = () {
+    book.tell(.R001, 0, 1, "One", "", "")
+    book.tell(.R001, 2, 3, "Two", "", "")
+    book.tell(.R001, 1, 2, "Three", "", "")
+    book.soften()
+    book.adds_notes(1, "f")
+    // There is no mistake from this number on.
+    book.adds_notes(9, "g")
+  })
+  fits
+  let first = book.mistakes.get(0) else { return }
+  let second = book.mistakes.get(1) else { return }
+  let third = book.mistakes.get(2) else { return }
+  first.note.length == 0 and second.note.length == 1 and third.note.length == 0
 }
 
 /// Whether [code] is only a remark: a module with it is right, and its program is made.
@@ -834,11 +874,11 @@ property(code: Code) {
   let digits = count(for c in name where Texts.is_digit(c = c))
   digits == (if length(name) == 5 then 2 else 3) and length(name) == digits + (if digits == 2 then 3 else 1)
   let r = stack(Texts.Cursor(rest = rule_of(code)))
-  if Texts.find(text = r.rest, part = "\n") == none { return is_sentence(r.rest) }
+  if not Texts.contains(text = r.rest, part = "\n") { return is_sentence(r.rest) }
   while r.rest != "" bound 64 {
     let own = stack(Texts.Cursor(rest = r.read_part('\n')))
     let case = own.read_until(':') else { return false }
-    if case == "" or not all(for c in case { c >= 'a' and c <= 'z' }) { return false }
+    if case == "" or not all(for c in case { Texts.is_small(c = c) }) { return false }
     if not is_sentence(own.rest[1..] else "") { return false }
   }
   true

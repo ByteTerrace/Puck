@@ -39,11 +39,7 @@ export positional fn close(folds: &Folds, first: u32, last: u32) -> bool {
     if one.last < first { at = n }
   }
   if n >= most { folds.count = n return false }
-  var k = n
-  while k > at bound most {
-    folds.all[k] = folds.all[k - 1]
-    k -= 1
-  }
+  Views.copy_within(items = folds.all, to = at + 1, from = at, count = sat(n - at)) else { return false }
   folds.all[at] = Fold(first = first, last = last)
   folds.count = n + 1
   return true

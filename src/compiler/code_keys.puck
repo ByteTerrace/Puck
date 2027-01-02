@@ -87,6 +87,9 @@ export positional fn named(r: &Reader, room: &Supplies.Supply, symbol: u32) -> u
   return made
 }
 
+/// The place of [symbol] among the names of the text, from 1, or 0 for one that it does not have.
+export positional fn place_of(r: &Reader, symbol: u32) -> u32 { return (r.symbols[symbol] else 0) / 8 }
+
 // The number of [shape]. The row of one that is new goes behind [to] first, and before it those of its parts.
 positional fn nested_shape(
   r: &Reader,
@@ -159,8 +162,7 @@ export positional fn put_hidden(room: &Supplies.Supply, to: &Lists.List(u8), m: 
 
 /// How much of [name] all versions of a function have: up to the first quotation mark.
 export positional fn stem_of(name: [u8]) -> [u8] {
-  let end = first_position(for c in name where c == '\'') else { return name }
-  return name[0..end]
+  return name[0..Texts.end_of_part(name, '\'')]
 }
 
 /// Puts all of the function [f] of [m] behind [to] but its name and its effect, which another function can change.

@@ -51,10 +51,7 @@ positional fn read(typed: &CommandLines.Parsed, o: &Asked) {
     if let mood = Hands.mood_of(name = name) { o.plan.mood = mood }
   }
   o.plan.world = o.world
-  if o.world == "" {
-    let parts = stack(Texts.Cursor(rest = o.path))
-    while length(parts.rest) > 0 bound 4096 { o.plan.world = parts.read_part('/') }
-  }
+  if o.world == "" { o.plan.world = Texts.last_part(Texts.without_end(text = o.path, end = "/") else o.path, '/') }
 }
 
 /// Writes one, or plays all that were asked for. Returns the exit code, which is 1 if one of them found something.
@@ -337,8 +334,7 @@ positional unsafe fn held(
   while length(lines.rest) > 0 bound greatest(u32) {
     let line = lines.read_part('\n')
     let name = Texts.nth_part(line, ' ', 0)
-    let next = name[length(o.watch)..] else { continue }
-    if not Texts.starts_with(text = name, front = o.watch) { continue }
+    let next = Texts.without_start(text = name, front = o.watch) else { continue }
     let behind = next[0] else ' '
     if behind != ' ' and behind != '.' and behind != '[' { continue }
     m.room.push_all(&own, m.room.joined(["  ", line, "\n"]))

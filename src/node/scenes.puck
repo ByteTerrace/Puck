@@ -3,7 +3,9 @@
 /// as good.
 module Scenes
 import FramePrograms
+import Integers
 import Plans
+import Views
 
 /// What stands in [Scene.drawing] before the first program.
 export const none: u32 = greatest(u32)
@@ -57,7 +59,7 @@ export fn wanted(s: &Scene) -> u64 {
 }
 
 /// Whether the world has no pass.
-export fn is_empty(s: &Scene) -> bool { return s.digest == stack([u8; 32]) }
+export fn is_empty(s: &Scene) -> bool { return Views.is_zero(of = s.digest) }
 
 /// Takes the spare place for the next program, and returns which one that is.
 export fn take_spare(s: &Scene) -> u32 in 0..2 {
@@ -198,7 +200,7 @@ export fn hold(s: &Scene) -> bool {
 export fn world_time(now: u64, origin: u64, rate: u32) -> u64 {
   let since = sat(now - wrap(origin + publish_slack))
   let ticks = u64(min(rate, rate_most))
-  return wrap((wrap(since / per_second * ticks) << 16) + since % per_second * ticks * tick_steps / per_second)
+  return Integers.scale(x = since, by = ticks * tick_steps, over = per_second)
 }
 
 example {

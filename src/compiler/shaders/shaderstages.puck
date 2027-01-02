@@ -60,7 +60,7 @@ export positional fn put(
     if order.text {
       room.push_all(&m.data, made.text)
     } else {
-      for word in made.words { Supplies.push_bytes(&room, &m.data, word) }
+      room.push_each_bytes(&m.data, made.words)
     }
     let count = if order.text then sat(m.data.count - at) else u32(min(length(made.words), greatest(u32)))
     let type = Pir.single(kind = if order.text then .u8 else .u32)

@@ -4,6 +4,7 @@
 /// Reading takes what comes as from a stranger: a line is at most [most_line] bytes long, and a length that is none
 /// ends the talk.
 module GitLines
+import Arenas
 import Http
 import Lists
 import Supplies
@@ -87,19 +88,23 @@ export positional fn next(r: &Reader, c: &Http.Connection) -> Kind {
 
 /// Returns the line of [r] without the end of line that most have.
 export positional fn text(r: &Reader) -> [u8] {
-  if not Texts.ends_with(text = r.line, end = "\n") { return r.line }
-  return r.line[0..sat(length(r.line) - 1)]
+  return Texts.without_end(text = r.line, end = "\n") else r.line
 }
 
-/// Puts a line with [parts] behind [to].
+/// Puts a line with [parts] behind [to]. Where they are too long for one line ([most_line]), none of them goes there,
+/// but the sign `0003`, which no reader takes: so the message is refused where it is read, and not garbled or read
+/// without this line.
 export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), parts: [[u8]]) {
   var count: u64 = 4
   for part in parts { count += length(part) }
-  for i in 0..4 { room.push(&to, digit(u32((count >> (12 - 4 * i)) & 15))) }
-  for part in parts { room.push_all(&to, part) }
+  if count > most_line {
+    room.push_all(&to, "0003")
+    return
+  }
+  let digits = stack([u8; Texts.longest_number])
+  room.push_all(&to, Texts.hexadecimal(value = count, least = 4, capitals = false, to = digits))
+  room.push_parts(&to, parts)
 }
-
-positional fn digit(value: u32 in 0..=15) -> u8 { return if value < 10 then '0' + u8(value) else 'a' - 10 + u8(value) }
 
 /// Puts the sign `0000` behind [to], or `0001`.
 export positional fn put_flush(room: &Supplies.Supply, to: &Lists.List(u8)) { room.push_all(&to, "0000") }
@@ -118,4 +123,29 @@ example {
   r.begin(stack([u8; 64]), "")
   r.is_over = true
   r.next(&c) == .over
+}
+
+// The longest parts go in one line. With one byte more, or so many that four digits cannot count them, no line goes
+// in, and what does is taken by nobody.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 19]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let half = stack([u8; most_line / 2])
+  let fits = stack(Lists.List(u8))
+  put(&room, &fits, stack([half[0..most_line / 2 - 4], half]))
+  let r = stack(Reader)
+  let c = stack(Http.Connection)
+  r.begin(stack([u8; 1 << 16]), fits.used())
+  r.is_over = true
+  fits.count == most_line and r.next(&c) == .line and length(r.line) == most_line - 4
+  let long = stack(Lists.List(u8))
+  put(&room, &long, stack([half, half[0..most_line / 2 - 3]]))
+  let longer = stack(Lists.List(u8))
+  put(&room, &longer, stack([half, half, half]))
+  not room.short and long.used() == "0003" and longer.used() == "0003"
+  r.begin(stack([u8; 64]), longer.used())
+  r.is_over = true
+  r.next(&c) == .broken
 }

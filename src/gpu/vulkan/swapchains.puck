@@ -6,6 +6,7 @@
 /// Retirement needs no Vulkan extension: an image presented later on a swapchain was acquired again and waited for, so
 /// the earlier presents are done.
 module Swapchains
+import Bits
 import Device
 import Pacer
 import Vk
@@ -202,21 +203,12 @@ fn describe(
     imageArrayLayers = 1,
     imageUsage = .color_attachment,
     preTransform = said.currentTransform,
-    compositeAlpha = if alpha & .opaque != .none then .opaque else lowest(alpha),
+    compositeAlpha = if alpha & .opaque != .none then .opaque
+        else Vk.CompositeAlphaFlagsKHR(Bits.lowest_bit(x = u32(alpha))),
     presentMode = d.mode,
     clipped = 1,
     oldSwapchain = replaced,
   )
-}
-
-// Returns the lowest set CompositeAlpha flag bit.
-positional fn lowest(of: Vk.CompositeAlphaFlagsKHR) -> Vk.CompositeAlphaFlagsKHR {
-  return Vk.CompositeAlphaFlagsKHR(u32(of) & wrap(0 - u32(of)))
-}
-
-example {
-  lowest(Vk.CompositeAlphaFlagsKHR(0xC)) == Vk.CompositeAlphaFlagsKHR(0x4)
-  lowest(.opaque) == .opaque
 }
 
 /// Enables depth attachments for all live and future swapchains (worker thread only). Sets [d.depth] before allocating

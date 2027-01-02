@@ -1,0 +1,286 @@
+/// What [KeptWalks] gives back, held against what the walks make where nothing is kept: of a program that changed in
+/// one place since something was kept of it, and of one in which all has other numbers. Each trial says too how many of
+/// the functions are taken. One that takes more than it may would be wrong where it happens to be right here, and one
+/// that takes fewer walks for nothing.
+module KeepingTrials
+import Arenas
+import BuildCaches
+import CodeKeys
+import Lists
+import Pir
+import PirText
+import Polishing
+import RunTrials
+import Supplies
+import Texts
+
+// `goes` goes into `main`, `runs` is run there, which runs `deep` too, and of `far` only the call is there.
+const source: [u8] = """
+module m
+
+table @t u32 [1, 2, 3, 4]
+
+fn @main(%n: u32) -> (u32) effect pure {
+  %a = call @goes(%n) -> (u32)
+  %b = call @far(%a) -> (u32)
+  %c = const u32 2
+  %d = call @runs(%c) -> (u32)
+  %e = xor %b, %d
+  return %e
+}
+
+fn @goes(%n: u32) -> (u32) effect pure {
+  %a = const u32 7
+  %b = add.wrap %n, %a
+  return %b
+}
+
+fn @far(%n: u32) -> (u32) effect pure discrete {
+  %a = const u32 11
+  %b = mul.wrap %n, %a
+  return %b
+}
+
+fn @runs(%n: u32) -> (u32) effect pure {
+  %a = const u32 3
+  %b = and %n, %a
+  %c = lookup u32, @t, %b
+  %d = call @deep(%c) -> (u32)
+  return %d
+}
+
+fn @deep(%n: u32) -> (u32) effect pure {
+  %a = const u32 13
+  %b = mul.wrap %n, %a
+  return %b
+}
+
+fn @holds(%p: ptr 64) -> (u32) effect sim discrete {
+  %a = const u32 5
+  store %a, %p + 0
+  call @looks(%p)
+  %b = load u32, %p + 0
+  return %b
+}
+
+fn @looks(%p: ptr 64) -> () effect sim discrete {
+  %a = const u32 6
+  store %a, %p + 8
+  return
+}
+
+"""
+
+// One more in front of all, so that each symbol, row and table has another number.
+const first: [u8] = "table @s u32 [9]\n\nfn @one(%n: u32) -> (u32) effect pure discrete {\n  return %n\n}\n\n"
+
+// What the walks make of [source] with [now] in place of [was], as a text in memory of [room], with what [cache] keeps.
+// [did] has how many functions were taken.
+positional fn made(
+  room: &Supplies.Supply,
+  was: [u8],
+  now: [u8],
+  cache: &[BuildCaches.Cache],
+  did: &Polishing.Polish,
+) -> [u8] {
+  let text = replaced(&room, source, was, now) else { return "" }
+  return made_of(&room, text, &stack([u8; RunTrials.lent_bytes]), &cache, &did)
+}
+
+// [text] with [now] in place of the first [was], or `none` without that.
+positional fn replaced(room: &Supplies.Supply, text: [u8], was: [u8], now: [u8]) -> [u8]? {
+  let at = Texts.find(text = text, part = was) else { return none }
+  return room.joined([(text[0..at] else ""), now, (text[at + length(was)..] else "")])
+}
+
+// What the walks make of the program [text], each in the memory [walking]. It is empty where they fail.
+positional fn made_of(
+  room: &Supplies.Supply,
+  text: [u8],
+  walking: &[u8],
+  cache: &[BuildCaches.Cache],
+  did: &Polishing.Polish,
+) -> [u8] {
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = text, to = &m, told = &told, from = &room.from) { return "" }
+  CodeKeys.unname(&m, &room)
+  let notes = stack(Supplies.Supply)
+  notes.open(&room.from)
+  did = Polishing.Polish()
+  let is_done = Polishing.run_in(
+    &m,
+    &room,
+    &notes,
+    &walking,
+    &stack([u8; RunTrials.lent_bytes]),
+    &stack([u8; RunTrials.lent_bytes]),
+    Polishing.Order(cache = &cache),
+    &did,
+  )
+  if not is_done or did.left != 0 { return "" }
+  let out = stack(Lists.List(u8))
+  return if PirText.write(to = &out, of = &m, from = &room.from) then out.used() else ""
+}
+
+// How many functions are taken of the program with [now] in place of [was] once [source] was made, or `none` if what
+// comes of it is not what comes of it with nothing kept.
+positional fn taken(was: [u8], now: [u8]) -> u32? {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let store = stack([BuildCaches.Cache; 1])
+  store[0].over(stack([u8; 1 << 16]))
+  let _ = store[0].begin("trial")
+  let did = stack(Polishing.Polish)
+  if made(&room, "module", "module", &store, &did) == "" or did.taken != 0 { return none }
+  let right = made(&room, was, now, [], &did)
+  let kept = made(&room, was, now, &store, &did)
+  return if right != "" and right == kept then did.taken else none
+}
+
+// A run says what `runs` gives: no call of it is left.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 19]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let text = made(&room, "module", "module", [], stack(Polishing.Polish))
+  Texts.find(text = text, part = "call @far") != none
+  Texts.find(text = text, part = "call @goes") == none and Texts.find(text = text, part = "call @runs") == none
+}
+
+// With `main` as what the program begins with the others go once all that calls them is done: `holds` and `looks`, which
+// nobody calls, `goes`, `runs`, and `deep` with that. `far` is still called.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 19]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = source, to = &m, told = &told, from = &room.from)
+  let main = Pir.find(of = &m, name = "main") else { return false }
+  let did = stack(Polishing.Polish)
+  Polishing.run_in(
+    &m,
+    &room,
+    &room,
+    &stack([u8; RunTrials.lent_bytes]),
+    &stack([u8; RunTrials.lent_bytes]),
+    &stack([u8; RunTrials.lent_bytes]),
+    Polishing.Order(roots = [main]),
+    &did,
+  )
+  did.gone == 5 and m.functions.count == 2
+}
+
+// Nothing changed, and then only the numbers.
+example { taken("module", "module") == 7 }
+example {
+  let begin: [u8] = "table @t"
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  taken(begin, room.joined([first, begin])) == 7
+}
+
+// The function itself and the one that it goes into.
+example { taken("u32 7", "u32 8") == 5 }
+// Of this one the caller reads no more than what anyone sees, which stays.
+example { taken("u32 11", "u32 12") == 6 }
+// But not if that changes: this one is no longer pure.
+example { taken("@far(%n: u32) -> (u32) effect pure discrete", "@far(%n: u32) -> (u32) effect pure") == 5 }
+// What a run comes to, in a function that it calls and in a table. The one that is run is walked through again for both:
+// the first goes into it, and it names the other.
+example { taken("u32 13", "u32 14") == 4 }
+example { taken("[1, 2, 3, 4]", "[1, 2, 5, 4]") == 5 }
+// One that writes elsewhere now, where its caller knew what lies.
+example { taken("%p + 8", "%p + 0") == 5 }
+// Another way to the same: what goes into the caller is what it was.
+example { taken("  %a = const u32 7\n", "  %x = const u32 3\n  %y = const u32 4\n  %a = add.wrap %x, %y\n") == 6 }
+
+// A function without parameters whose walk takes a lot of memory, since each call in it goes in.
+const wide: [u8] = """
+module m
+
+fn @main() -> (u32) effect sim {
+  %q = address @c
+  %n = load u32, %q + 0
+  %a = call @g(%n) -> (u32)
+  %b = call @g(%a) -> (u32)
+  %c = call @g(%b) -> (u32)
+  %d = call @g(%c) -> (u32)
+  %e = call @g(%d) -> (u32)
+  %f = call @g(%e) -> (u32)
+  return %f
+}
+
+fn @g(%n: u32) -> (u32) effect pure {
+  %a = add.wrap %n, %n
+  %b = add.wrap %a, %a
+  %c = add.wrap %b, %b
+  %d = add.wrap %c, %c
+  %e = add.wrap %d, %d
+  return %e
+}
+
+cell @c
+
+"""
+
+// Whether the walks of [wide] fail with [walking] bytes each, and what is kept of that is nothing that a run with enough
+// of them takes for its own.
+positional fn leaves_nothing(walking: u32) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let store = stack([BuildCaches.Cache; 1])
+  store[0].over(stack([u8; 1 << 16]))
+  let _ = store[0].begin("trial")
+  let did = stack(Polishing.Polish)
+  let all = stack([u8; RunTrials.lent_bytes])
+  if made_of(&room, wide, &all[0..min(walking, length(all))], &store, &did) != "" { return false }
+  let right = made_of(&room, wide, &all, [], &did)
+  return right != "" and made_of(&room, wide, &all, &store, &did) == right
+}
+
+example { leaves_nothing(4096) and leaves_nothing(8192) and leaves_nothing(16384) }
+
+// A number behind the end of its table is one of another table, which nobody asks for when this one is kept.
+const past: [u8] = """
+module m
+
+table @t u32 [1, 2]
+table @u u32 [7]
+
+fn @main() -> (u32) effect pure {
+  %c = const u32 2
+  %a = call @peek(%c) -> (u32)
+  return %a
+}
+
+fn @peek(%n: u32) -> (u32) effect pure {
+  %a = lookup u32, @t, %n
+  return %a
+}
+
+"""
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let did = stack(Polishing.Polish)
+  let all = stack([u8; RunTrials.lent_bytes])
+  // The run comes to no answer, and one within the table does.
+  not Texts.contains(text = made_of(&room, past, &all, [], &did), part = "const u32 7")
+  let within = replaced(&room, past, "const u32 2", "const u32 1") else { return false }
+  let found = made_of(&room, within, &all, [], &did)
+  let main = found[0..(Texts.find(text = found, part = "}") else 0)] else ""
+  Texts.find(text = main, part = "const u32 2") != none and Texts.find(text = main, part = "lookup") == none
+}

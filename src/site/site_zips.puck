@@ -96,10 +96,11 @@ positional fn put_head(
   more: u16,
 ) {
   let way: u16 = if is_smaller then 8 else 0
-  for one in stack([20u16, in_utf8, way, 0, first_day]) { room.push_bytes(&to, one) }
-  for one in stack([sum_of(bytes), u32(min(packed, greatest(u32))), u32(min(length(bytes), greatest(u32)))]) {
-    room.push_bytes(&to, one)
-  }
+  room.push_each_bytes(&to, stack([20u16, in_utf8, way, 0, first_day]))
+  room.push_each_bytes(
+    &to,
+    stack([sum_of(bytes), u32(min(packed, greatest(u32))), u32(min(length(bytes), greatest(u32)))]),
+  )
   room.push_bytes(&to, u16(length(name) & greatest(u16)))
   room.push_bytes(&to, more)
 }
@@ -119,7 +120,7 @@ export fn end(z: &Making, room: &Supplies.Supply) -> [u8] {
   room.push_bytes(&z.to, end_sign)
   room.push_bytes(&z.to, 0u32)
   for _ in 0..2 { room.push_bytes(&z.to, u16(z.count)) }
-  for one in stack([z.rows.count, at]) { room.push_bytes(&z.to, one) }
+  room.push_each_bytes(&z.to, stack([z.rows.count, at]))
   room.push_bytes(&z.to, 0u16)
   return z.to.used()
 }

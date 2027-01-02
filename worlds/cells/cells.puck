@@ -18,6 +18,7 @@
 /// `Cells.health` has the first fault that a tick found. Try `at(180, cells.spoil(what = .card))` and then `at(180,
 /// capture)`: `Cells.verdict` names the one rank that the card finds wrong.
 module Cells
+import Bits
 import Drill
 import Findings
 import Sorts
@@ -25,6 +26,8 @@ import Morton
 import Gamepads
 import MulCrc
 import Histories
+import Quads
+import Vectors
 
 const limit: u32 = Drill.limit
 export enum View: u32 {
@@ -160,7 +163,7 @@ export fn go(s: &State, who: asker in 0..2, ticks: u32) { s.frozen = true s.to_g
 /// What the tick of this number counted, while it is among the last 256.
 export fn before(s: &State, who: asker in 0..2, tick: u32) -> Sample? { return s.recent.last(wrap(s.age - tick)) }
 export fn counts(s: &State, who: asker in 0..2) -> Counts {
-  var now = s.recent.entries[(s.recent.next + 255) % 256]
+  var now = s.recent.last(0) else Sample()
   if s.edited {
     // No tick need follow a hand edit. Count the new positions without advancing history.
     now = Sample()
@@ -179,8 +182,8 @@ export fn counts(s: &State, who: asker in 0..2) -> Counts {
     now.busiest = max(now.busiest, mine)
     var near: u32 = 0
     for d in 0..9 {
-      let row = spread(wrap(evens(u32(k) >> 1) + u32(d) / 3 - 1) & 15) << 1
-      let key = (row | spread(wrap(evens(u32(k)) + u32(d) % 3 - 1) & 15)) & 255
+      let row = spread(wrap(Bits.gather2(x = u64(k >> 1)) + u32(d) / 3 - 1) & 15) << 1
+      let key = (row | spread(wrap(Bits.gather2(x = u64(k)) + u32(d) % 3 - 1) & 15)) & 255
       wrap(near += s.starts[key + 1] - s.starts[key])
     }
     wrap(met += mine * near)
@@ -235,12 +238,7 @@ positional fn spread(x: u32) -> u32 {
   let p = (x | (x << 2)) & 51
   return (p | (p << 1)) & 85
 }
-// The bits of a number at even places, together.
-positional fn evens(x: u32) -> u32 {
-  let p = (x & 85) | ((x & 85) >> 1)
-  return ((p & 51) | ((p & 51) >> 2)) & 15
-}
-property(x: u32 in 0..16) { evens(spread(x)) == x }
+property(x: u32 in 0..16) { Bits.gather2(x = u64(spread(x))) == x }
 
 positional fn cell(p: u32x2) -> u32 in 0..256 { return (spread(p.x >> 28) | (spread(p.y >> 28) << 1)) & 255 }
 
@@ -255,7 +253,7 @@ fn arrange(s: &State, r: &Drill.Report) -> u32 {
     ids[i] = i
   }
   Sorts.sort_pairs(keys = keys, ids = ids, scratch = stack([u64; n]), scratch_ids = spare)
-  for k in 0..257 { s.starts[k] = 0 }
+  s.starts = 0
   for i in 0..n {
     s.order[i] = u16(ids[i] & 16383)
     let k = u32(keys[i] & 255)
@@ -840,12 +838,9 @@ positional fn colour(k: u32) -> float32x3 {
   if k == 1 { return (0.24, 0.74, 0.5) }
   return (0.2, 0.36, 0.86)
 }
-positional fn quad(i: i32) -> float32x2 {
-  return (if i == 0 or i == 3 or i == 5 then -1 else 1, if i == 0 or i == 1 or i == 3 then -1 else 1)
-}
 pass water: graphics(screen, clear = (0, 0, 0, 1)) {
   vertex(i: vertex_index) -> (position, p: float32x2) {
-    let p = quad(i)
+    let p = Quads.corner(i)
     return ((p, 0, 1), p)
   }
   fragment(p: float32x2) -> color0 {
@@ -869,8 +864,8 @@ pass threads: graphics(screen, blend = add) {
     let a = point(latest(place[latest(order[n])]))
     let b = point(latest(place[latest(order[n + 1])]))
     let d = (b - a) * screen_size
-    let normal = (-d.y, d.x) / max(1, sqrt(d.x * d.x + d.y * d.y))
-    let q = quad(i)
+    let normal = Vectors.quarter_turn(v = d) / max(1, sqrt(d.x * d.x + d.y * d.y))
+    let q = Quads.corner(i)
     return (((if q.x < 0 then a else b) + normal * q.y * 1.4 / screen_size, 0, 1), (0.06, 0.23, 0.32))
   }
   fragment(ink: float32x3) -> color0 { return (ink, 1) }
@@ -887,7 +882,7 @@ pass lights: graphics(screen, blend = over) {
     let motion = (float32(v.x), float32(v.y)) * 0.00000005
     let len = sqrt(motion.x * motion.x + motion.y * motion.y)
     let axis = if len > 0.001 then motion / len else (1, 0)
-    let q = quad(i)
+    let q = Quads.corner(i)
     var ink = colour(latest(kind[id]))
     var size: float32 = 1
     var tail: float32 = 0.55
@@ -917,7 +912,7 @@ pass lights: graphics(screen, blend = over) {
       }
     }
     let along = q.x + (q.x - 0.4) * tail * len
-    let offset = axis * along + (-axis.y, axis.x) * q.y
+    let offset = axis * along + Vectors.quarter_turn(v = axis) * q.y
     let radius = 0.063 * size * min(1, sqrt(512.0 / float32(latest(living))))
     let since: u32 = wrap(latest(age) - latest(turned[id]))
     let blink: u32 = wrap(latest(age) + id * 97)
@@ -949,7 +944,7 @@ pass lights: graphics(screen, blend = over) {
 pass leads: graphics(screen, blend = add) {
   vertex(i: vertex_index) -> (position, uv: float32x2, ink: float32x3) {
     if not latest(is_led) { return ((2, 2, 0, 1), (0, 0), (0, 0, 0)) }
-    let q = quad(i)
+    let q = Quads.corner(i)
     let whom = latest(led)
     let ink = if whom == 3 then (0.6, 0.65, 0.7) else colour(whom)
     return ((point(latest(hand)) + q * 0.07 * screen_size.y / screen_size, 0, 1), q, ink)
@@ -965,7 +960,7 @@ pass leads: graphics(screen, blend = add) {
 // is dim, up to a minute, and the bright point on it is the best.
 pass shares: graphics(screen, blend = over) {
   vertex(i: vertex_index) -> (position, uv: float32x2) {
-    let q = quad(i)
+    let q = Quads.corner(i)
     return ((q * (0.4, 0.028) + (0, 0.94), 0, 1), q * 0.5 + 0.5)
   }
   fragment(uv: float32x2) -> color0 {
@@ -991,7 +986,7 @@ pass shares: graphics(screen, blend = over) {
 pass traces: graphics(screen, blend = over) {
   vertex(i: vertex_index) -> (position, uv: float32x2) {
     if shown(view) == .nothing { return ((2, 2, 0, 1), (0, 0)) }
-    let q = quad(i)
+    let q = Quads.corner(i)
     return ((q * (0.205, 0.093) + (-0.765, 0.86), 0, 1), q * 0.5 + 0.5)
   }
   fragment(uv: float32x2) -> color0 {

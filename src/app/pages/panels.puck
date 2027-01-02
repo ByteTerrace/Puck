@@ -55,7 +55,7 @@ export fn take(
   screen: &Screens.Screen,
   around: Around,
   step: Fingers.Step,
-  value: &Gestures.Value(V),
+  value: &Parts.Written(V),
   done: &Gestures.Done(E),
 ) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, V in 1..=Parts.most_bytes {
   done.event = none
@@ -122,7 +122,7 @@ export fn give(
   screen: &Screens.Screen,
   around: Around,
   given: Gestures.Given,
-  value: &Gestures.Value(V),
+  value: &Parts.Written(V),
   done: &Gestures.Done(E),
 ) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, V in 1..=Parts.most_bytes {
   Gestures.take(
@@ -142,7 +142,7 @@ export fn tell(
   panel: &Panel(C, E, N, B),
   screen: &Screens.Screen,
   around: Around,
-  value: &Gestures.Value(V),
+  value: &Parts.Written(V),
   done: &Gestures.Done(E),
 ) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, V in 1..=Parts.most_bytes {
   return Gestures.tell(&panel.ui, &screen, &panel.touched, around.faces, &value, &done)

@@ -316,8 +316,8 @@ positional fn sampled(c: &Writing.Writer, at: u32, moment: Modules.Reads) -> u32
   return c.draft.pure(step, stack([at]))
 }
 
-// The step that makes the place from which the members and elements on the way to [at] are taken.
-positional fn root(c: &Writing.Writer, at: u32) -> Core.Step {
+/// The step that makes the place from which the members and elements on the way to [at] are taken.
+export positional fn root(c: &Writing.Writer, at: u32) -> Core.Step {
   var step = c.draft.maker(at)
   while step.op == .member or step.op == .element or step.op == .holding or step.op == .whole bound nowhere {
     step = c.draft.maker(c.draft.reads(step)[0] else nowhere)

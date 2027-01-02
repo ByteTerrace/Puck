@@ -24,6 +24,7 @@ import Growable
 import Indexes
 import Lists
 import Relations
+import Spans
 import Supplies
 import Types
 
@@ -104,7 +105,7 @@ export positional fn begin(c: &Contents, types: &[Types.Table], room: Supplies.S
   c = empty
   c.types = types
   c.room = room
-  for _ in 0..u32(min(count, greatest(u32))) { c.room.push(&c.of_value, nowhere) }
+  c.room.push_repeated(&c.of_value, nowhere, min(count, greatest(u32)))
 }
 
 /// What is known of the type [type].
@@ -222,8 +223,7 @@ export positional fn leaf(c: &Contents, at: u32, type: u32, nth: u32) -> u32 {
     if is.form != .record { break }
     let parts = types.parts(is.parts)
     let firsts = types.firsts(of)
-    var which: u64 = 0
-    for k in 0..min(length(parts), length(firsts)) { if firsts[k] <= left { which = k } }
+    let which = Spans.holding(starts = firsts[0..min(length(parts), length(firsts))], nth = left)
     let part = parts[which] else { break }
     left = sat(left - (firsts[which] else 0))
     spot = c.member(spot, u32(which), part.type)

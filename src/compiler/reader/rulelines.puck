@@ -23,6 +23,7 @@
 /// for each two of the at most 64 parts of its sides.
 module RuleLines
 import Desks
+import DisjointSets
 import Edges
 import Kinds
 import Lists
@@ -356,13 +357,11 @@ positional fn ungrouped(s: &Subjects.Subject, node: u32) -> u32 {
 // ---- The types
 
 positional fn root(l: &Line, type: u32) -> u32 {
-  var at = type
-  while true bound nowhere {
-    let next = (l.types.get(at) else Kin(same = at)).same
-    if next == at { break }
-    at = next
-  }
-  return at
+  return DisjointSets.find_by(
+    of = type,
+    parent = (at) { (l.types.get(at) else Kin(same = at)).same },
+    shorten = (at, to) { if let row = &l.types.used()[at] { row.same = to } },
+  )
 }
 
 positional fn type(l: &Line, at: u32) -> Kin { return l.types.get(root(&l, at)) else Kin(same = 0) }
@@ -752,9 +751,7 @@ positional fn goes_down(s: &Subjects.Subject, l: &Line, node: u32, asks: u32) ->
     for row in l.rows[rows].used() {
       let of = type(&l, row.of.type)
       let is_open = row.of.sort == .value and of.kind == .none and of.word == 0 and not of.is_number
-      if is_open and is_either(&s, row.node) and not any(for one in open.used() { one == of.same }) {
-        s.work.push(&open, of.same)
-      }
+      if is_open and is_either(&s, row.node) { s.work.push_new(&open, of.same) }
     }
   }
   for truths in 0..1u32 << min(open.count, most_open) {
@@ -898,8 +895,7 @@ positional fn nearer(s: &Subjects.Subject, left: [RuleOrder.Part], right: [RuleO
   for one in right {
     if one.weight != .constant { continue }
     if let same = first_position(for node in gone.used() where is_written(&s, node, one.node)) {
-      let last = gone.pop() else { break }
-      if same < gone.count { let _ = gone.set(index = same, item = last) }
+      let _ = gone.swap_remove(index = same)
     } else {
       s.work.push(&kept, one.node)
     }

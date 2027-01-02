@@ -329,7 +329,7 @@ positional fn step(k: &Proof.Knowledge, at: u32) -> u32 depth most_deep bound gr
     assume { Premises.holds(&k, k.body.read(own, 0), true) }
     trust {
       let one = Proof.Trusted(spot = Whereabouts.spot_of(&k, k.body.read(own, 0)), type = own.type)
-      if not any(for had in k.trusted.used() { had == one }) { k.room.push(&k.trusted, one) }
+      k.room.push_new(&k.trusted, one)
       Whereabouts.told_all(&k, Proof.Holder(spot = one.spot), own.type)
     }
     wait { waits(&k) }

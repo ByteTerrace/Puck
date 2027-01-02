@@ -32,6 +32,13 @@ export positional fn open(n: &Nodes, from: &Memory.Source) {
   n.all = all
 }
 
+// The places of a node. That of a map without anything has none.
+positional fn places(n: &Nodes, node: u32) -> [u32] {
+  if node == empty { return [] }
+  let at = (u64(node) - 1) * fan
+  return n.all.memory[at..at + fan] else []
+}
+
 positional fn step(n: &Nodes, node: u32, nth: u32) -> u32 {
   if node == empty { return empty }
   let at = (u64(node) - 1) * fan + (nth & (fan - 1))
@@ -50,7 +57,6 @@ export positional fn get(n: &Nodes, root: u32, key: u32) -> u32 {
 
 /// In place of the number of a node: there are none that only one map has.
 export const none_owned: u32 = greatest(u32)
-const most_probed = 1 << 20
 
 /// How many nodes there are. Those that [put] makes from here on are behind that.
 export positional fn count(n: &Nodes) -> u32 { return n.all.count / fan }
@@ -92,31 +98,40 @@ export positional fn put(n: &Nodes, root: u32, key: u32, value: u32, owned: u32)
 /// The first number from [from] on for which the maps [a] and [b] have not the same, or `none`. With [empty] for [b]
 /// that is the first one that [a] has.
 export positional fn differs(n: &Nodes, a: u32, b: u32, from: u32) -> u32? {
-  if a == b { return none }
-  var key = from
-  while key < most bound most_probed {
-    var x = a
-    var y = b
-    var shift: u32 in 0..32 = top
-    var past: u32 = 0
-    for _ in 1..levels {
-      x = step(&n, x, key >> shift)
-      y = step(&n, y, key >> shift)
-      if x == y {
-        past = 1 << shift
-        break
+  if a == b or from >= most { return none }
+  // Only the first way down begins in the middle of a node.
+  var is_first = true
+  let x1 = places(&n, a)
+  let y1 = places(&n, b)
+  for i in from >> top..fan {
+    let x2 = x1[i] else 0
+    let y2 = y1[i] else 0
+    if x2 != y2 {
+      let p2 = places(&n, x2)
+      let q2 = places(&n, y2)
+      for j in (if is_first then (from >> (top - wide)) & (fan - 1) else 0)..fan {
+        let x3 = p2[j] else 0
+        let y3 = q2[j] else 0
+        if x3 != y3 {
+          let p3 = places(&n, x3)
+          let q3 = places(&n, y3)
+          for k in (if is_first then (from >> wide) & (fan - 1) else 0)..fan {
+            let x4 = p3[k] else 0
+            let y4 = q3[k] else 0
+            if x4 != y4 {
+              let p4 = places(&n, x4)
+              let q4 = places(&n, y4)
+              for nth in (if is_first then from & (fan - 1) else 0)..fan {
+                if (p4[nth] else 0) != (q4[nth] else 0) { return (((((i << wide) | j) << wide) | k) << wide) | nth }
+              }
+            }
+            is_first = false
+          }
+        }
+        is_first = false
       }
-      shift = (shift - wide)
     }
-    if past == 0 {
-      // The last node of the way has the numbers themselves, one behind the other.
-      for nth in key & (fan - 1)..fan {
-        if step(&n, x, nth) != step(&n, y, nth) { return (key & ~(fan - 1)) | nth }
-      }
-      past = fan
-    }
-    // All below that node is the same.
-    key = ((key | (past - 1)) + 1)
+    is_first = false
   }
   return none
 }
@@ -146,4 +161,30 @@ example {
   let c = put(&n, b, 7, 70, mark)
   b == c and get(&n, c, 5) == 50 and get(&n, c, 6) == 60 and get(&n, c, 7) == 70 and get(&n, a, 6) == 0
   put(&n, put(&n, put(&n, c, 5, 0, mark), 6, 0, mark), 7, 0, mark) == empty and get(&n, a, 5) == 50
+}
+
+// The first number that differs is the one that asking for each of them finds.
+property(keys: [u16; 6], values: [u8; 6], from: u32 in 0..most + 2, is_near: bool) {
+  let n = stack(Nodes)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 15]))
+  open(&n, &arena.source)
+  var a = empty
+  var b = empty
+  // Near each other they share nodes, and far from each other they do not.
+  let wide_of: u32 = if is_near then 40 else most
+  for k in 0..6 {
+    let key = u32(keys[k]) % wide_of
+    let value = u32(values[k] % 3)
+    if k != 4 { a = put(&n, a, key, value, none_owned) }
+    if k != 2 { b = put(&n, b, key, value, none_owned) }
+  }
+  let begin = if is_near then from % wide_of else from
+  var least: u32? = none
+  for k in 0..6 {
+    let key = u32(keys[k]) % wide_of
+    if key < begin or get(&n, a, key) == get(&n, b, key) { continue }
+    least = min(least else key, key)
+  }
+  differs(&n, a, b, begin) == least
 }

@@ -274,10 +274,9 @@ export struct Written {
 export positional fn shown(of: Written(N)) -> [u8] where N in 1..=most_bytes { return of.bytes[0..of.count] }
 
 positional fn keep_bytes(to: &[u8], text: [u8]) -> u32 where result <= length(to) {
-  var many: u64 = min(length(text), length(to))
-  while many > 0 and many < length(text) and Utf8.is_tail(text[many]) bound Utf8.longest { many -= 1 }
-  Views.copy(to = to[0..many], from = text[0..many]) else { return 0 }
-  return u32(many)
+  let kept = Utf8.front(text, length(to))
+  Views.copy(to = to[0..length(kept)], from = kept) else { return 0 }
+  return u32(length(kept))
 }
 
 /// Replaces the text with [text]. Truncates a text of more than `N` bytes at a code point boundary and returns `false`.
@@ -292,6 +291,10 @@ example {
   w.set("abc") and w.shown() == "abc"
   not w.set("abcé") and w.shown() == "abc"
   w.set("") and w.shown() == ""
+  // Bytes that are no UTF-8 are cut too, however many tails stand there.
+  let tails: [u8] = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80]
+  let room = stack(Written(8))
+  not room.set(tails) and length(room.shown()) <= 8
 }
 
 /// Resets the tree to an empty one.
@@ -376,10 +379,10 @@ export positional fn set_by_hand(
     choice {
       // Like a browser, uncheck the other choices with that name in the same form.
       if is_on {
-        let form = form_around(&ui, at)
+        let form: u32? = ancestor_of(&ui, at, .form)
         for k in 0..ui.count {
           if ui.parts[k].kind != .choice or ui.text_of(ui.parts[k].name) != ui.text_of(part.name) { continue }
-          if form_around(&ui, k) == form { ui.parts[k].is_chosen = false }
+          if ancestor_of(&ui, k, .form) == form { ui.parts[k].is_chosen = false }
         }
       }
       part.is_chosen = is_on
@@ -391,14 +394,18 @@ export positional fn set_by_hand(
   }
 }
 
-// Returns the index of the innermost form around a part, or the greatest `u32` if there is none.
-positional fn form_around(
+/// Returns the index of the innermost part of a [kind] around the part [at], or `none` if there is none.
+export positional fn ancestor_of(
   ui: &Ui(C, E, N, B),
   at: u32,
-) -> u32 where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
-  var found = greatest(u32)
-  for i in 0..min(at, N) { if ui.parts[i].kind == .form and ui.parts[i].end > at { found = i } }
-  return found
+  kind: Kind,
+) -> u32? where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  var i = min(at, N)
+  while i > 0 bound most_nodes {
+    i -= 1
+    if ui.parts[i].kind == kind and ui.parts[i].end > at { return i }
+  }
+  return none
 }
 
 /// Returns the value of an [option], which is its text if it has no value of its own.
@@ -881,7 +888,7 @@ positional fn stars(
   let from = ui.used
   if many > B - from { ui.short = true return Span() }
   let to = ui.bytes[from..][0..many] else { return Span() }
-  for i in 0..length(to) { to[i] = '*' }
+  Views.fill(to = to, value = '*')
   ui.used = from + u32(many)
   return Span(from = from, bytes = u32(many))
 }
@@ -1332,11 +1339,13 @@ positional fn numbers_of(value: [u8], all: &[i64]) -> bool {
   var rest = value
   for k in 0..length(all) {
     let end = Texts.end_of_part(rest, ' ')
+    // A space stands behind each number but the last one.
+    if (end < length(rest)) != (k + 1 < length(all)) { return false }
     let number = Texts.parse_i128(text = rest[0..end]) else { return false }
     all[k] = sat(i64(number))
     rest = rest[end + 1..] else ""
   }
-  return rest == ""
+  return true
 }
 
 example {
@@ -1344,6 +1353,7 @@ example {
   selection_of("3") == none and selection_of("3 x") == none and selection_of("3 4 5") == none
   cells_of("-1 7 80 24") == Cells(column = -1, line = 7, columns = 80, lines = 24)
   cells_of("") == none
+  selection_of("3 12 ") == none and cells_of("1 2 3 4 ") == none and selection_of("3  12") == none
 }
 
 enum Look: u8 { plain = 0 loud = 1 }
@@ -1411,6 +1421,8 @@ example {
   not ui.parts[4].is_chosen and ui.parts[5].is_chosen and ui.parts[6].is_chosen
   ui.set_by_hand(7, "on", true)
   ui.parts[7].is_chosen
+  ui.ancestor_of(5, .form) == 3 and ui.ancestor_of(6, .form) == none and ui.ancestor_of(2, .pick) == 0
+  ui.ancestor_of(0, .pick) == none
 }
 
 // An open part without children hears a key itself.

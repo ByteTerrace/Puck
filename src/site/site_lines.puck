@@ -23,7 +23,7 @@ export positional fn write(to: &Texts.Writer, line: Line) {
   to.write(codes[u8(line.what) - 1..][0..1])
   for text in stack([line.a, line.b]) {
     to.write("\t")
-    for c in text { to.write(stack([if c < ' ' then ' ' else c])) }
+    to.write_plain(text)
   }
   to.write("\n")
 }

@@ -4,17 +4,20 @@ module Town
 import Bits
 import DotLetters
 import Press
+import Cameras
 
 input press: Marks
 
-const square: [float32x2] = [(-1, -1), (1, -1), (-1, 1), (-1, 1), (1, -1), (1, 1)]
+/// The corners of the two planes of a square, from -1 to 1.
+export const square: [float32x2] = [(-1, -1), (1, -1), (-1, 1), (-1, 1), (1, -1), (1, 1)]
 /// How wide a window is with its wall, and how high.
 export const step: float32x2 = (0.46, 0.62)
 /// The middle of the first window of the street, from the middle of the picture.
 export const first: float32x2 = (-14.49, 4.2)
 const shore: float32 = 4.62
 const cells: u32 = Press.wide * Marks.rows
-const none_there: float32x4 = (2, 2, 0, 1)
+/// A place that no picture has, for what is not there.
+export const none_there: float32x4 = (2, 2, 0, 1)
 
 // A shader has no numbers of 64 bits, so each row comes in two halves.
 state {
@@ -26,7 +29,8 @@ state {
   hint: u32x2 = (0, 0)                       // the windows that the next stamp turns
 }
 
-fn halves(row: u64) -> u32x2 { return (wrap(row), row >> 32) }
+/// A row in two halves, the lower one first.
+export fn halves(row: u64) -> u32x2 { return (wrap(row), row >> 32) }
 
 tick {
   for y in 0..Marks.rows { wanted[y] = halves(row = press.wanted[y]) }
@@ -44,10 +48,8 @@ tick {
   gain = Press.worth(lit = lit ^ flip, wanted = press.wanted[press.row]) - worth
 }
 
-fn on_screen(p: float32x2, size: float32x2) -> float32x4 { return (p * min(size.x / 32, size.y / 18) * 2 / size, 0, 1) }
-
-// Whether bit [x] is set in a row of two halves.
-fn has(row: u32x2, x: u32) -> bool { return (if x < 32 then row.x >> x else row.y >> (x & 31)) & 1 == 1 }
+/// Whether bit [x] is set in a row of two halves.
+export fn has(row: u32x2, x: u32) -> bool { return (if x < 32 then row.x >> x else row.y >> (x & 31)) & 1 == 1 }
 
 fn spot(p: float32x2) -> float32 { return fract(sin_turns(sum(p * (12.9898, 78.233)) * 0.159) * 43758.5) }
 
@@ -61,7 +63,7 @@ pass sky: graphics(screen, clear = (0.004, 0.006, 0.02, 1)) {
     let high = abs(shore - y) * (if sea then 2.6 else 1.0) / 14
     let c = (0.10, 0.055, 0.13) * (1 - high) * (1 - high) + (0.008, 0.014, 0.05) * (0.5 + high)
     let ink = if sea then c * (0.75, 0.85, 1.0) * (0.95 - t * 0.438) else c
-    (on_screen(p = (square[i].x * 16, y), size = screen_size), ink)
+    (Cameras.fitted((square[i].x * 16, y), (32, 18), screen_size), ink)
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }
   draw 6, instances = 32
@@ -73,14 +75,14 @@ pass lights: graphics(screen, blend = add) {
     let time = float32(latest(press.ticks) % 100000)
     if n < 2 {
       let p = (10.5, if n == 0 then -5.6 else 8.55) + c * (5.3, if n == 0 then 5.3 else 2.03)
-      return (on_screen(p = p, size = screen_size), p, if n == 0 then -1 else -0.5)
+      return (Cameras.fitted(p, (32, 18), screen_size), p, if n == 0 then -1 else -0.5)
     }
     let j = float32(n)
     let a = spot(p = (j, 7))
     let b = spot(p = (j, 19))
     let p = ((a - 0.5) * 32, b * 12.0 - 7.45) + c * (0.04 + b * 0.04)
     let blink = 0.52 + 0.36 * sin_turns(time * 0.004 + a * 40)
-    return (on_screen(p = p, size = screen_size), c, blink)
+    return (Cameras.fitted(p, (32, 18), screen_size), c, blink)
   }
   fragment(at: float32x2, light: float32) -> color0 {
     if light > 0 {
@@ -126,14 +128,14 @@ pass windows: graphics(screen, blend = over) {
     let wall: float32 = if is_house then 1 else 0
     if not is_water {
       let p = first + (float32(x), -float32(y)) * step + c * step * 0.5
-      return (on_screen(p = p, size = screen_size), c, (ink, 1), wall)
+      return (Cameras.fitted(p, (32, 18), screen_size), c, (ink, 1), wall)
     }
     let down = 0.16 + float32(y) * 0.24
     let time = float32(latest(press.ticks) % 100000)
     let sway = sin_turns(down * 0.9 - time * 0.004) * 0.05 * (1 + down)
     let p = (first.x + float32(x) * step.x + sway, shore + down) + c * (step.x * 0.5, 0.12)
     let fade = 0.55 * (1 - down / 4.4)
-    return (on_screen(p = p, size = screen_size), c, (ink, fade), wall)
+    return (Cameras.fitted(p, (32, 18), screen_size), c, (ink, fade), wall)
   }
   fragment(p: float32x2, ink: float32x4, wall: float32) -> color0 {
     let pane = max(abs(p.x) - 0.56, abs(p.y) - 0.58)
@@ -160,7 +162,7 @@ pass rail: graphics(screen, blend = add) {
     if n < 2 {
       let side: float32 = if n == 0 then -0.33 else 0.33
       let p = (0.0, y + side) + c * (15.3, 0.035)
-      return (on_screen(p = p, size = screen_size), c, (0.6, 0.4, 0.15) * (0.6 + flash))
+      return (Cameras.fitted(p, (32, 18), screen_size), c, (0.6, 0.4, 0.15) * (0.6 + flash))
     }
     let x = min(u32(n - 2), Press.wide - 1)
     if not has(row = latest(hint), x = x) { return (none_there, c, (0, 0, 0)) }
@@ -168,7 +170,7 @@ pass rail: graphics(screen, blend = add) {
     let row = latest(press.row)
     let helps = has(row = latest(wanted[row]), x = x) != latest(press.lit[row][x])
     let ink: float32x3 = if helps then (0.05, 1, 0.72) else (1, 0.07, 0.18)
-    return (on_screen(p = p, size = screen_size), c, ink * (0.91 + 0.09 * sin_turns(time * 0.02)))
+    return (Cameras.fitted(p, (32, 18), screen_size), c, ink * (0.91 + 0.09 * sin_turns(time * 0.02)))
   }
   fragment(p: float32x2, ink: float32x3) -> color0 { (ink * (1 - 0.4 * max(abs(p.x), abs(p.y))), 1) }
   draw 6, instances = 2 + Press.wide
@@ -191,13 +193,13 @@ pass offers: graphics(screen, blend = add) {
     if forecast and latest(press.phase) != .printing { return (none_there, c, (0, 0, 0)) }
     if x == 64 {
       let p = mid + (0, 0.49) + c * (3.2, if chosen then 0.05 else 0.016)
-      return (on_screen(p = p, size = screen_size), c, ink * 0.7)
+      return (Cameras.fitted(p, (32, 18), screen_size), c, ink * 0.7)
     }
     let long = float32(latest(lengths[s]))
     if not has(row = latest(strips[s]), x = x) { return (none_there, c, (0, 0, 0)) }
     let pitch = min(0.46, 6.25 / max(1, long))
     let p = mid + ((float32(x) - (long - 1) * 0.5) * pitch, 0) + c * (pitch * 0.42, 0.28)
-    return (on_screen(p = p, size = screen_size), c, ink)
+    return (Cameras.fitted(p, (32, 18), screen_size), c, ink)
   }
   fragment(p: float32x2, ink: float32x3) -> color0 { (ink * (0.9 - 0.4 * p.y * p.y), 1) }
   draw 6, instances = 325
@@ -228,7 +230,7 @@ pass numbers: graphics(screen) {
     if n >= 80 {
       let j = min(u32(n) - 80, 56)
       let p = ((float32(j) - 28) * 0.32 - 0.6, 8.53) + c * (0.13, 0.16)
-      return (on_screen(p = p, size = screen_size), at, DotLetters.dots(code = shown(keys[j])), (0.6, 0.7, 0.86))
+      return (Cameras.fitted(p, (32, 18), screen_size), at, DotLetters.dots(code = shown(keys[j])), (0.6, 0.7, 0.86))
     }
     let k = u32(n) / 10
     let x = u32(n) % 10
@@ -266,7 +268,7 @@ pass numbers: graphics(screen) {
         else (if k < 5 then -11.9 else 6, if k % 2 == 1 then 6.55 else 7.57)
     let scale: float32 = if k < 3 then 0.74 else if k == 7 then 1.25 else 1
     let p = mid + ((float32(x) - 4.5) * 0.49 + c.x * 0.2, c.y * 0.24) * scale
-    (on_screen(p = p, size = screen_size), at, bits, ink)
+    (Cameras.fitted(p, (32, 18), screen_size), at, bits, ink)
   }
   fragment(at: float32x2, bits: u32, ink: float32x3) -> color0 {
     if not DotLetters.is_lit(dots = bits, at = at) { discard }

@@ -5,6 +5,7 @@
 /// samples are taken by turns as a node plays them, where they come through a filter, and as it hands them on
 /// ([SoundLinks]), where each has to be the very one.
 module RingTrials
+import Bits
 import Crews
 import Devices
 import Os
@@ -75,7 +76,7 @@ fn put(t: &Trial, mine: &Counts) {
     if steps % between_clocks == 0 { Crews.watch_clock(crew = &t.crew) }
     if (steps >> 16) & 1 == 0 and t.events.taken.read() != mine.written { continue }
     let n = u32(mine.written & 0xFFFF)
-    let both = wrap(i32((n << 16) | n))
+    let both = wrap(i32(Bits.halves(low = n, high = n)))
     if t.events.put(kind = .window, code = u16(Devices.Told.size), device = 0, value = both, time = n) {
       wrap(mine.written += 1)
     }

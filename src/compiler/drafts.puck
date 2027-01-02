@@ -299,10 +299,8 @@ positional fn one(
   }
   if of.form == .member {
     // The layout says the name of the field alone, and not in which struct it stands.
-    var from: u64 = 0
-    for i in 0..length(of.name) { if of.name[i] == '.' { from = i + 1 } }
     d.put_kind(.handle)
-    d.put_name(of.name[from..])
+    d.put_name(Texts.last_part(of.name, '.'))
     d.put(of.count)
     return d.done(.handle, 0, all)
   }

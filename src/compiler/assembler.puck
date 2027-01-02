@@ -6,6 +6,7 @@
 /// Instructions, 1978). None shrinks again, so that this ends.
 module Assembler
 import Instructions
+import Views
 
 /// What a note asks for.
 export enum What: u8 {
@@ -133,7 +134,9 @@ positional fn put(t: &Tape, byte: u8) {
 
 positional fn put_number(t: &Tape, value: i64, count: u8) {
   let bits: u64 = wrap(value)
-  for k: u32 in 0..8 { if k < count { t.put(u8((bits >> (8 * k)) & 0xFF)) } }
+  let bytes = min(u32(count), 8)
+  Views.write_number(t.to, t.used, bytes, bits)
+  sat(t.used += bytes)
 }
 
 positional fn is_small(value: i64) -> bool { return value >= -128 and value < 128 }
@@ -665,12 +668,7 @@ export fn assemble(
       let _ = t.put_instruction(r, n, Fields(), false)
     } else {
       sat(raw -= p.size)
-      for b: u32 in 0..p.size {
-        let past = p.size - 1 - b
-        let byte = to[u64(raw) + past] else { return made }
-        t.used = sat(p.at + past)
-        t.put(byte)
-      }
+      Views.copy_within(items = to, to = p.at, from = raw, count = p.size) else { return made }
     }
   }
   // Between the code and a table, and behind one, stands what stops who gets there.

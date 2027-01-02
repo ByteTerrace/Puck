@@ -4,6 +4,7 @@
 module GlovesSigns
 import Drawings
 import GlovesLetters
+import Histories
 import Parts
 import Screens
 import Styles
@@ -120,7 +121,7 @@ export state {
 // A letter for each, and a blank for what no font shows.
 positional fn put(w: &Texts.Writer, scalar: u32) {
   let one = Utf8.encode(scalar = if scalar < 32 or scalar >= Utf8.scalar_end then 32 else clamp(scalar))
-  for i in 0..one.length { w.write([u8((one.bytes >> (i * 8)) & 0xFF)]) }
+  for i in 0..one.length { w.write([Utf8.byte(one, i)]) }
 }
 
 fn view(ui: &Parts.Ui(Class, bool, most_parts, 1024), told: Told, own: Gloves.State) {
@@ -146,9 +147,7 @@ fn view(ui: &Parts.Ui(Class, bool, most_parts, 1024), told: Told, own: Gloves.St
       })
       if views & 8 == 0 {
         ui.group(.foot, () {
-          for i in 0..own.poster.count {
-            put(&line, own.poster.entries[(own.poster.next + 32 - own.poster.count + i) % 32])
-          }
+          for i in 0..own.poster.count { put(&line, own.poster.last(back = own.poster.count - 1 - i) else 0) }
           ui.paragraph(.paper, if own.poster.count == 0 then "PRESS A BUTTON TO JOIN" else line.shortened())
           ui.paragraph(
             .last,

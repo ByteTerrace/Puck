@@ -381,22 +381,22 @@ positional fn lacking(w: &Work, m: &Pir.Module, step: Pir.Step) -> Pir.Function?
   var kind = if converts(op) then longer(from.kind) else from.kind
   for _ in 0..2 {
     called.clear()
-    CardRules.say(&called, Steps.word_of(op))
-    if step.mode == .saturate and CardCode.width(from) == 128 { CardRules.say(&called, "_sat") }
-    CardRules.say(&called, "_")
-    CardRules.say(&called, kind.name())
+    called.write(Steps.word_of(op))
+    if step.mode == .saturate and CardCode.width(from) == 128 { called.write("_sat") }
+    called.write("_")
+    called.write(kind.name())
     if converts(op) {
-      CardRules.say(&called, "_")
+      called.write("_")
       let to = if CardCode.fixed(from) and type.kind.is_integer() then .i64 else longer(type.kind)
-      CardRules.say(&called, to.name())
+      called.write(to.name())
     }
     let last = called.written() else { return none }
     // Merged beside a stage it stands under [home]. In the steps of a whole program it is a module like any other.
     for front in stack([home, "ShaderMath"]) {
       let full = stack(Texts.Writer(to = stack([u8; 80])))
-      CardRules.say(&full, front)
-      CardRules.say(&full, ".")
-      CardRules.say(&full, last)
+      full.write(front)
+      full.write(".")
+      full.write(last)
       let name = full.written() else { return none }
       if let symbol = m.find(name) {
         if let found = w.function_of(&m, symbol) { return found }
@@ -600,9 +600,7 @@ positional fn enter_call(w: &Work, m: &Pir.Module, callee: Pir.Function, step: P
 // parameters.
 positional fn begin(w: &Work, m: &Pir.Module, function: Pir.Function, base: u32) {
   w.show(&m, function)
-  for _ in u64(sat(w.values.count - base))..length(w.body.values) bound greatest(u32) {
-    w.graph.supply.push(&w.values, CardCode.nowhere)
-  }
+  w.graph.supply.extend_with(&w.values, u64(base) + length(w.body.values), CardCode.nowhere)
   w.base = base
   w.at = 0
 }
@@ -796,23 +794,27 @@ positional fn store_element(w: &Work, m: &Pir.Module, result: u32, index: u32) {
 
 // Says why there is no shader for the function [name]: at the step that was met last, if it gives a value.
 positional fn tell(told: &Texts.Writer, w: &Work, name: [u8], code: [u8], why: [u8]) {
-  CardRules.say(&told, code)
-  CardRules.say(&told, " Function `@")
-  CardRules.say(&told, name)
-  CardRules.say(&told, "`")
+  told.write(code)
+  told.write(" Function `@")
+  told.write(name)
+  told.write("`")
   if let step = w.body.steps[w.at] {
     if step.results.count > 0 {
       if let value = w.body.values[step.results.at] {
         if let own = value.name.view(w.body.names) {
-          CardRules.say(&told, ", at result `%")
-          CardRules.say(&told, own)
-          CardRules.say(&told, "`,")
+          told.write(", at result `%")
+          told.write(own)
+          if own == "" {
+            told.write("v..")
+            told.write_number(step.results.at)
+          }
+          told.write("`,")
         }
       }
     }
   }
-  CardRules.say(&told, " ")
-  CardRules.say(&told, why)
+  told.write(" ")
+  told.write(why)
 }
 
 // Makes the graph of the stage [f].

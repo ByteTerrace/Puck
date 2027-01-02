@@ -13,7 +13,6 @@ module Results
 import Bounding
 import Bounds
 import Core
-import Divisors
 import Edges
 import Intervals
 import Proof
@@ -210,11 +209,11 @@ positional fn range_by(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> B
       let factor = k.body.numbers[own.number] else { return Bounds.any }
       let divisor = k.body.numbers[own.other] else { return Bounds.any }
       if not Edges.End().is_below(divisor) { return Bounds.any }
-      // Past what an end holds two units are not the same, and [Edges.common_divisor] would not end.
+      // Past what an end holds two units are not the same.
       if factor.is_far() or divisor.is_far() { return Bounds.any }
       // What both have in common goes away first: the product with a great unit is past what an end holds, also where
       // the number that it comes to is small. So a factor over itself changes nothing.
-      let common = Divisors.common(factor, divisor)
+      let common = Edges.common_divisor(factor, divisor)
       let up = factor.quotient(common)
       let down = divisor.quotient(common)
       let whole = if up == Edges.of(1) then x else Bounds.result(.multiply, x, Bounds.only(up))
@@ -240,7 +239,7 @@ positional fn range_by(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> B
       // What both kinds of steps have in common goes away first, so that the product stays short.
       let from = Proof.unit_of(&k, a)
       if unit.is_far() or from.is_far() { return limits }
-      let by = Divisors.common(unit, from)
+      let by = Edges.common_divisor(unit, from)
       let up = unit.quotient(by)
       let down = from.quotient(by)
       let whole = Bounds.Range(low = x.low.times(up), high = x.high.times(up)).sure()
@@ -298,7 +297,7 @@ positional fn range_by(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> B
       let from = Proof.unit_of(&k, a)
       let square = unit.times(unit)
       if square.is_far() or from.is_far() { return Bounds.any }
-      let by = Divisors.common(square, from)
+      let by = Edges.common_divisor(square, from)
       let up = square.quotient(by)
       let down = from.quotient(by)
       let whole = Bounds.Range(low = x.low.greater(Edges.End()).times(up), high = x.high.times(up)).sure()
@@ -438,7 +437,7 @@ positional fn knows(k: &Proof.Knowledge, own: Core.Step, v: u32, a: u32, b: u32)
     }
     divide, shift_right {
       if own.op == .divide {
-        if k.shares.count < 16 and not any(for had in k.shares.used() { had == v }) { k.room.push(&k.shares, v) }
+        if k.shares.count < 16 { k.room.push_new(&k.shares, v) }
         if x.high.near() <= 0 { for r in k.rests.used() { shares(&k, r, v) } }
       }
       if not is_positive { return }
@@ -461,7 +460,7 @@ positional fn knows(k: &Proof.Knowledge, own: Core.Step, v: u32, a: u32, b: u32)
       k.r.learn(&s)
     }
     remainder {
-      if k.rests.count < 16 and not any(for had in k.rests.used() { had == v }) { k.room.push(&k.rests, v) }
+      if k.rests.count < 16 { k.room.push_new(&k.rests, v) }
       if y.low.near() > 0 {
         // It is nearer to zero than what divides, on both sides of that.
         k.r.learn_less(v, 1, b)
@@ -627,7 +626,7 @@ positional fn made_before(
     k.r.join(v, w)
     return
   }
-  if k.products.count < 32 and not any(for had in k.products.used() { had == v }) { k.room.push(&k.products, v) }
+  if k.products.count < 32 { k.room.push_new(&k.products, v) }
 }
 
 // What a product of two numbers that are not below zero says of itself beside either.

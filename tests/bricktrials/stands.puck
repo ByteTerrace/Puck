@@ -8,6 +8,7 @@ import BrickModels
 import BrickPictures
 import BrickSteps
 import BrickTones
+import Fnv
 
 /// Samples a second that are compared.
 export const rate: u32 = 48000
@@ -33,11 +34,11 @@ export positional fn begin(
   let bytes = BrickCartridges.memory_of(s.cartridge)
   let memory = &s.memory[0..bytes] else { return .length }
   s.chips = BrickBoards.Chips(image = image, memory = memory, firmware = firmware)
-  for i in 0..length(s.memory) { s.memory[i] = 0 }
-  for i in 0..BrickPictures.pixels { s.out.screen[i] = 0 }
+  s.memory = 0
+  s.out.screen = 0
   s.out.tones.listen(rate, 0)
-  s.digest = first_digest
-  s.heard = first_digest
+  s.digest = Fnv.start
+  s.heard = Fnv.start
   BrickMachines.begin(&s.brick, model, s.cartridge, s.chips)
   return none
 }
@@ -47,11 +48,6 @@ export positional fn step(s: &Stand) { BrickSteps.step(&s.brick, s.chips, &s.out
 /// Dots of a picture.
 export const picture_dots: u32 = BrickPictures.picture_dots
 
-/// Goes on until the machine has done so many dots since it was switched on.
-export positional fn run_to(s: &Stand, dots: u64) {
-  while s.brick.now / 2 < dots bound greatest(u32) { step(&s) }
-}
-
 export positional fn peek(s: &Stand, address: u16) -> u8 {
   return BrickMachines.read(&s.brick, s.chips, s.out, address)
 }
@@ -59,9 +55,6 @@ export positional fn peek(s: &Stand, address: u16) -> u8 {
 export positional fn poke(s: &Stand, address: u16, value: u8) {
   BrickMachines.write(&s.brick, s.chips, address, value)
 }
-
-const first_digest: u64 = 0xCBF29CE484222325
-export positional fn mixed(digest: u64, word: u32) -> u64 { return wrap((digest ^ word) * 0x100000001B3) }
 
 /// What both machines say of themselves before each step.
 export const words: u32 = 7
@@ -84,7 +77,7 @@ export positional fn tell(s: &Stand, to: &[u32; words]) {
 export positional fn step_told(s: &Stand) {
   let all = stack([u32; words])
   tell(&s, &all)
-  for word in all { s.digest = mixed(s.digest, word) }
+  for word in all { s.digest = Fnv.word(hash = s.digest, word = word) }
   step(&s)
   if s.out.tones.count >= 1000 { listen(&s) }
 }
@@ -94,7 +87,8 @@ positional fn listen(s: &Stand) {
   let one = stack([i16x2; 1])
   for _ in 0..s.out.tones.count {
     s.out.tones.take(&one)
-    s.heard = mixed(s.heard, u32(i32(one[0].x) & 0xFFFF) | (u32(i32(one[0].y) & 0xFFFF) << 16))
+    let sample = u32(i32(one[0].x) & 0xFFFF) | (u32(i32(one[0].y) & 0xFFFF) << 16)
+    s.heard = Fnv.word(hash = s.heard, word = sample)
   }
 }
 
@@ -105,14 +99,14 @@ export const part_count: u32 = length(parts)
 /// Gives a digest of each of these, and takes the samples.
 export positional fn told_all(s: &Stand, to: &[u64; part_count]) {
   to[0] = s.digest
-  for i in 1..part_count { to[i] = first_digest }
-  for point in s.out.screen { to[1] = mixed(to[1], BrickColors.rgb_of(point)) }
+  for i in 1..part_count { to[i] = Fnv.start }
+  for point in s.out.screen { to[1] = Fnv.word(hash = to[1], word = BrickColors.rgb_of(point)) }
   listen(&s)
   to[2] = s.heard
   let m = &s.brick.memory
-  for b in m.video { to[3] = mixed(to[3], b) }
-  for b in m.work { to[4] = mixed(to[4], b) }
-  for b in m.objects { to[5] = mixed(to[5], b) }
-  for b in m.high { to[6] = mixed(to[6], b) }
-  for b in s.chips.memory { to[7] = mixed(to[7], b) }
+  for b in m.video { to[3] = Fnv.word(hash = to[3], word = b) }
+  for b in m.work { to[4] = Fnv.word(hash = to[4], word = b) }
+  for b in m.objects { to[5] = Fnv.word(hash = to[5], word = b) }
+  for b in m.high { to[6] = Fnv.word(hash = to[6], word = b) }
+  for b in s.chips.memory { to[7] = Fnv.word(hash = to[7], word = b) }
 }

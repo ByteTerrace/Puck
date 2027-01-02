@@ -232,13 +232,11 @@ property(seed: u64, stream: Stream) {
   let books = stack([Book; 4])
   ring.open(0)
   let _ = ring.put(kind = .window, code = 1, device = 0, value = (1280 << 16) | 720, time = 0)
-  var n: u64 = 0
+  let numbers = stack(SplitMix64.Stream(seed = seed))
   for tick in 0..ticks {
-    let count = u32(SplitMix64.at(seed = seed, index = n) % most)
-    wrap(n += 1)
+    let count = u32(numbers.next() % most)
     for i in 0..count {
-      let r = SplitMix64.at(seed = seed, index = n)
-      wrap(n += 1)
+      let r = numbers.next()
       let time = tick * 16667 + u32((r >> 40) % 16667)
       let device = 1 + u32((r >> 8) % 5)
       let pick = u32((r >> 12) % 64)

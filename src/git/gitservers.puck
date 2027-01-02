@@ -58,7 +58,7 @@ export positional fn open(
   s.room.open(&from)
   s.lines.buffer = s.room.zeros(GitLines.buffer_bytes)
   s.who = who
-  if s.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if s.room.short { return GitTroubles.no_memory(&why) }
   if not s.take_url(url, &why) { return false }
   if not s.ask(&j, "/info/refs?service=git-upload-pack", "", "", &why) { return false }
   if not s.hear_abilities(&j, &why) { return false }
@@ -140,7 +140,7 @@ export positional fn open_for_push(
   s.room.open(&from)
   s.lines.buffer = s.room.zeros(GitLines.buffer_bytes)
   s.who = who
-  if s.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if s.room.short { return GitTroubles.no_memory(&why) }
   if not s.take_url(url, &why) { return false }
   if not s.ask(&j, "/info/refs?service=git-receive-pack", "", "", &why) { return false }
   if s.lines.next(&j.connection) != .line or GitLines.text(&s.lines) != "# service=git-receive-pack" {
@@ -178,7 +178,7 @@ export positional fn open_for_push(
     s.room.push(&to, GitRefs.Ref(name = s.room.copy(r.rest), id = id))
   }
   j.connection.finish_response()
-  return not s.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+  return not s.room.short or GitTroubles.no_memory(&why)
 }
 
 positional fn read_abilities(words: [u8], to: &Abilities) {
@@ -214,13 +214,11 @@ positional fn take_url(s: &Server, url: [u8], why: &GitTroubles.Trouble) -> bool
   if host == "" or any(for c in host { c == '@' }) {
     return GitTroubles.refuse(&why, .refused, "the address has a name or a password in it, or no host", "")
   }
-  if any(for c in url { c <= ' ' or c == '?' or c == '#' or c >= 127 }) {
+  if any(for c in url { not Texts.is_graphic(c = c) or c == '?' or c == '#' }) {
     return GitTroubles.refuse(&why, .refused, "the address is not one of a repository", "")
   }
   s.origin = s.room.copy(url[0..sat(length(url) - length(r.rest) - (if r.rest == "" then 0 else 1))])
-  var end = length(url)
-  while end > 0 and (url[end - 1]) == '/' bound greatest(u32) { end = end - 1 }
-  s.url = s.room.copy(url[0..end])
+  s.url = s.room.copy(Texts.trimmed_end_where(url, (c) { c == '/' }))
   return true
 }
 
@@ -325,7 +323,7 @@ export positional fn list(
   if s.has_unborn { GitLines.put(&s.room, &body, stack(["unborn\n"])) }
   for front in fronts { GitLines.put(&s.room, &body, stack(["ref-prefix ", front, "\n"])) }
   GitLines.put_flush(&s.room, &body)
-  if s.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if s.room.short { return GitTroubles.no_memory(&why) }
   if not s.ask(&j, "/git-upload-pack", asks_upload, body.used(), &why) { return false }
   while true bound greatest(u32) {
     let kind = s.lines.next(&j.connection)
@@ -354,5 +352,5 @@ export positional fn list(
     s.room.push(&to, own)
   }
   j.connection.finish_response()
-  return not s.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+  return not s.room.short or GitTroubles.no_memory(&why)
 }

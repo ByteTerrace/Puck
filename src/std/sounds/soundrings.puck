@@ -7,7 +7,10 @@
 /// What is heard is never read by a world, so floats are of no harm here.
 module SoundRings
 import Angles
+import Integers
 import SharedWords
+import Float32
+import Vectors
 
 /// One sample for the left and the right loudspeaker, as a world gives them.
 export const sample_bytes: u32 = 4
@@ -129,13 +132,13 @@ const slower: u32 = 65536 - 327
 
 // So many samples of the world become [frames] of the device.
 positional fn of_world(frames: u64, per_second: u32) -> u64 {
-  return (min(frames, 1 << 20) * per_second + (heard - 1)) / heard
+  return Integers.ceil_divide(a = min(frames, 1 << 20) * per_second, b = u64(heard))
 }
 
 // The rate of [s], and how many samples behind the way the next one is made with.
 positional fn rate_of(s: &Ring) -> u32 in rate_least..=rate_most { return clamp(s.rate, rate_least, rate_most) }
 positional fn beyond(per_second: u32 in rate_least..=rate_most) -> u32 in 16..=64 {
-  return clamp((reach * per_second + (heard - 1)) / heard, 16, 64)
+  return clamp(Integers.ceil_divide(a = reach * per_second, b = heard), 16, 64)
 }
 
 // Whether the way goes on with [count] samples for a device that has room for [hungry], and how fast, or 0 for silence.
@@ -256,7 +259,7 @@ positional fn between_others(
     if k >= reach * places { continue }
     let t = float32(i32(place & 0x1FFFFFF)) / 33554432.0
     let a = f.weights[k]
-    let weight = a + (f.weights[k + 1] - a) * t
+    let weight = Vectors.lerp(a = a, b = f.weights[k + 1], t = t)
     let one = s.samples[wrap(first + j) % samples_most]
     left = left + weight * float32(one.x)
     right = right + weight * float32(one.y)
@@ -266,8 +269,6 @@ positional fn between_others(
 }
 
 // ---- Examples
-
-positional fn is_near(a: float32, b: float32, off: float32) -> bool { return abs(a - b) <= off }
 
 example {
   let s = stack(Ring)
@@ -288,7 +289,7 @@ example {
   s.give(samples = tick, rate = 60)
   s.give(samples = tick, rate = 60)
   s.take(way = &way, filter = f, to = &out, hungry = 480, ahead = 0, between = 0, spare = 375) == 480 and way.begun
-  is_near(out[400].x, 0.5, 0.001) and out[400].y == 0.0
+  Float32.is_near(out[400].x, 0.5, 0.001) and out[400].y == 0.0
   for i in 0..3 {
     let _ = s.take(way = &way, filter = f, to = &out, hungry = 480, ahead = 480, between = 0, spare = 375)
   }
@@ -332,8 +333,8 @@ fn slope(rate: u32 in rate_least..=rate_most) -> bool {
   let each = 16.0 / 32768.0 * float32(rate) / 48000.0
   // The filter begins with what lies before the first sample, which is silence.
   return all(for i in 100..length(out) - 1 {
-    is_near(out[i + 1].x - out[i].x, each, 0.0002)
-        and is_near(out[i].x - out[100].x, each * float32(i32(i) - 100), 0.0004)
+    Float32.is_near(out[i + 1].x - out[i].x, each, 0.0002)
+        and Float32.is_near(out[i].x - out[100].x, each * float32(i32(i) - 100), 0.0004)
   })
 }
 example { slope(rate = 8000) and slope(rate = 11025) }

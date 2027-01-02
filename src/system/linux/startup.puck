@@ -4,7 +4,6 @@ module LinuxStartup implements Startup
 import Pages
 import Paths
 import Services
-import Views
 
 unsafe {
   foreign sysv "libc.so.6" {
@@ -39,24 +38,24 @@ const millisecond_ns = 1000000
 const second_ns = 1000000000
 const naps_most = 1000           // that a signal can break one [pause] into
 
-fn said() -> u32 {
+/// What Linux said last, of a call that failed. It is never 0.
+export fn said() -> u32 {
   let code = unsafe { u32(load(i32, c_errno()) & int_max) }
   return if code == 0 then eio else code
+}
+
+/// What a call gave that returns how much it took, or a number below 0.
+export positional fn counted(count: i64) -> Services.Answer {
+  return if count < 0 then Services.Answer(code = said()) else Services.Answer(value = u64(count))
 }
 
 // All that lies from [p] on before the first NUL.
 positional unsafe fn text_at(p: ptr) -> [u8] { return view_from_pointer([u8], p, c_strlen(text = p)) else "" }
 
-// Puts [text] into [to] if there is room, and gives how many bytes it has.
-fn told(text: [u8], to: &[u8]) -> Services.Answer {
-  Views.copy(to = to, from = text) else { return Services.Answer(value = length(text)) }
-  return Services.Answer(value = length(text))
-}
-
 export unsafe fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word {
   if from >= min(load(u64, start), greatest(u32)) { return Services.Word() }
   let word = text_at(load(ptr, start + pointer_bytes + pointer_bytes * from))
-  return Services.Word(count = told(text = word, to = &to).value, next = from + 1)
+  return Services.Word(count = Services.text_answer(word, &to).value, next = from + 1)
 }
 
 export unsafe fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
@@ -69,7 +68,7 @@ export unsafe fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer 
     let line = text_at(one)
     let value = line[length(name) + 1..] else ""
     if (line[0..length(name)] else "") == name and (line[length(name)] else ' ') == '=' {
-      return told(text = value, to = &to)
+      return Services.text_answer(value, &to)
     }
     at += pointer_bytes
   }
@@ -87,7 +86,7 @@ export unsafe fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
   }
   let text = text_at(address(path))
   // "(unreachable)" stands before a folder that this process has no way to.
-  return if (text[0] else ' ') == '/' then told(text = text, to = &to) else Services.Answer(code = is_missing)
+  return if (text[0] else ' ') == '/' then Services.text_answer(text, &to) else Services.Answer(code = is_missing)
 }
 
 /// If somebody has taken the file of the program away or put another one there, Linux has ` (deleted)` behind the path.
@@ -96,7 +95,7 @@ export unsafe fn own_path(start: ptr, to: &[u8]) -> Services.Answer {
   let count = c_readlink(path = "/proc/self/exe\0", to = address(path), size = longest)
   if count < 0 { return Services.Answer(code = said()) }
   let text = path[0..count] else { return Services.Answer(code = too_long) }
-  return if length(text) == longest then Services.Answer(code = too_long) else told(text = text, to = &to)
+  return if length(text) == longest then Services.Answer(code = too_long) else Services.text_answer(text, &to)
 }
 
 export unsafe fn open_memory(start: ptr, to: &Pages.System) {

@@ -3,52 +3,33 @@
 module GitDeltas
 import Arenas
 import Lists
+import Multipliers
+import Readers
 import Supplies
+import Texts
 import Views
 
 /// How long the text that a delta starts from is, and the one that it makes.
 export struct Sizes { from: u64 = 0 to: u64 = 0 }
 
-// A place in a delta.
-struct Reader { rest: [u8] = "" is_cut: bool = false }
-
-positional fn byte(r: &Reader) -> u32 in 0..=greatest(u8) {
-  let rest = r.rest
-  if length(rest) == 0 {
-    r.is_cut = true
-    return 0
-  }
-  r.rest = rest[1..]
-  return rest[0]
-}
-
-// A number in groups of 7 bits, the lowest first.
-positional fn number(r: &Reader) -> u64 {
-  var value: u64 = 0
-  for i in 0..9 {
-    let own = r.byte()
-    value = value | (u64(own & 127) << (7 * i))
-    if own < 128 { return value }
-  }
-  r.is_cut = true
-  return 0
-}
+// The most bits of the numbers in front of a delta, which go in groups of 7, the lowest first.
+const number_bits: u32 = 63
 
 /// Returns how long the texts are that [delta] says it is for, or `none` if it is no delta.
 export positional fn sizes_of(delta: [u8]) -> Sizes? {
-  let r = stack(Reader(rest = delta))
-  let from = r.number()
-  let to = r.number()
-  if r.is_cut { return none }
+  let r = stack(Readers.Reader(rest = delta))
+  let from = r.leb(number_bits)
+  let to = r.leb(number_bits)
+  if r.cut { return none }
   return Sizes(from = from, to = to)
 }
 
 /// Returns whether [delta] makes as many bytes as it says of a text of so many. Ask it before you take the memory for
 /// them: a few bytes can say that they make 2 GiB.
 export positional fn is_whole(delta: [u8], base: u64) -> bool {
-  let r = stack(Reader(rest = delta))
-  if r.number() != base { return false }
-  let to = r.number()
+  let r = stack(Readers.Reader(rest = delta))
+  if r.leb(number_bits) != base { return false }
+  let to = r.leb(number_bits)
   var made: u64 = 0
   while r.rest != "" bound Views.most {
     let own = r.byte()
@@ -58,17 +39,17 @@ export positional fn is_whole(delta: [u8], base: u64) -> bool {
       r.rest = r.rest[own..] else { return false }
       continue
     }
-    let one = r.part(own)
+    let one = part(&r, own)
     if one.from + one.count > base { return false }
     made = made + one.count
   }
-  return made == to and not r.is_cut
+  return made == to and not r.cut
 }
 
 // Which part of the base a word says to copy.
 struct Part { from: u64 in 0..=greatest(u32) = 0 count: u64 in 0..=0xFFFFFF = 0 }
 
-positional fn part(r: &Reader, own: u32) -> Part {
+positional fn part(r: &Readers.Reader, own: u32) -> Part {
   var from: u32 = 0
   var count: u32 in 0..=0xFFFFFF = 0
   if own & 1 != 0 { from = r.byte() }
@@ -84,13 +65,13 @@ positional fn part(r: &Reader, own: u32) -> Part {
 /// Writes what [delta] makes of [base] to [to], which has just as many bytes as [sizes_of] says. Returns `false` if it
 /// is no delta for them. It never reads or writes past them, whoever made it.
 export positional fn apply(base: [u8], delta: [u8], to: &[u8]) -> bool {
-  let r = stack(Reader(rest = delta))
-  if r.number() != length(base) or r.number() != length(to) { return false }
+  let r = stack(Readers.Reader(rest = delta))
+  if r.leb(number_bits) != length(base) or r.leb(number_bits) != length(to) { return false }
   var at: u64 = 0
   while r.rest != "" bound Views.most {
     let own = r.byte()
     if own >= 128 {
-      let one = r.part(own)
+      let one = part(&r, own)
       let bytes = base[one.from..one.from + one.count] else { return false }
       let room = to[at..at + one.count] else { return false }
       put(&room, bytes)
@@ -105,7 +86,7 @@ export positional fn apply(base: [u8], delta: [u8], to: &[u8]) -> bool {
       r.rest = rest[own..]
     }
   }
-  return at == length(to) and not r.is_cut
+  return at == length(to) and not r.cut
 }
 
 // Copies [from] to [to], which is as long: the short parts, which are most, without a call.
@@ -141,7 +122,7 @@ export struct Maker {
 positional fn slot_of(m: &Maker, bytes: [u8]) -> u64 where length(bytes) >= 16 {
   let a = load(u64, bytes)
   let b = load(u64, bytes[8..])
-  let own = wrap((wrap(a * 0x9E3779B97F4A7C15) ^ b) * 0xC2B2AE3D27D4EB4F)
+  let own = wrap((wrap(a * Multipliers.golden) ^ b) * 0xC2B2AE3D27D4EB4F)
   return own >> ((64 - m.bits) % 64)
 }
 
@@ -184,12 +165,12 @@ export positional fn make(
     let nth = all[slot] else 0
     let there = u64(sat(nth - 1)) * block
     let other = base[there..][0..16] else ""
-    if nth == 0 or length(other) < 16 or not is_same(own, other) {
+    if nth == 0 or own != other {
       at += 1
       continue
     }
-    let front = shared_back(target[done..at], base[0..there] else "")
-    let count = sat(16 + shared(base[there + 16..] else "", target[at + 16..]))
+    let front = Texts.shared_suffix_length(a = target[done..at], b = base[0..there] else "")
+    let count = sat(16 + Texts.shared_prefix_length(a = base[there + 16..] else "", b = target[at + 16..]))
     add(&room, &to, target[done..at - front] else "")
     copy(&room, &to, sat(there - front), sat(count + front))
     at = min(at + count, length(target))
@@ -198,31 +179,6 @@ export positional fn make(
   }
   add(&room, &to, target[done..])
   return not room.short and to.count - start < most
-}
-
-positional fn is_same(a: [u8], b: [u8]) -> bool where length(a) >= 16 and length(b) >= 16 {
-  return load(u64, a) == load(u64, b) and load(u64, a[8..]) == load(u64, b[8..])
-}
-
-// How many bytes two texts end with that are the same.
-positional fn shared_back(a: [u8], b: [u8]) -> u64 {
-  let most = min(length(a), length(b))
-  for i in 0..most { if a[length(a) - 1 - i] != b[length(b) - 1 - i] { return i } }
-  return most
-}
-
-// How many bytes two texts begin with that are the same.
-positional fn shared(a: [u8], b: [u8]) -> u64 {
-  var count: u64 = 0
-  while true bound greatest(u32) {
-    let one = a[count..][0..8] else { break }
-    let two = b[count..][0..8] else { break }
-    let other = load(u64, one) ^ load(u64, two)
-    if other != 0 { return count + tzcnt(other) / 8 }
-    count += 8
-  }
-  while (a[count] else 0) == (b[count] else 1) and count < length(a) bound 8 { count += 1 }
-  return min(count, length(a), length(b))
 }
 
 positional fn add(room: &Supplies.Supply, to: &Lists.List(u8), bytes: [u8]) {

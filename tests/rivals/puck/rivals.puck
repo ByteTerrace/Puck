@@ -11,12 +11,14 @@ import BigWords
 import Console
 import Crcs
 import Environment
+import Fnv
 import Growable
 import Lists
 import Maps
 import Program
 import Sha256
 import Sorts
+import SplitMix64
 import Texts
 import Time
 import Views
@@ -37,22 +39,7 @@ const least_repeat: u64 = 200000000
 const least_warm: u64 = 200000000
 const repeats: u32 = 7
 
-// The digests are of FNV-1a over numbers of 64 bits.
-const digest_start: u64 = 0xcbf29ce484222325
-const digest_prime: u64 = 0x100000001b3
-
-positional fn folded(digest: u64, value: u64) -> u64 { return wrap((digest ^ value) * digest_prime) }
-
-// SplitMix64. Each set of inputs has a stream of its own, a number that is the state before the first draw.
-struct Draw { state: u64 }
-
-fn next(d: &Draw) -> u64 {
-  wrap(d.state += 0x9E3779B97F4A7C15)
-  var z = d.state
-  z = wrap((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9)
-  z = wrap((z ^ (z >> 27)) * 0x94D049BB133111EB)
-  return z ^ (z >> 31)
-}
+// The digests are [Fnv] over numbers of 64 bits. Each set of inputs has a [SplitMix64.Stream] of its own.
 
 unsafe {
   foreign puck {
@@ -138,7 +125,7 @@ positional fn measure(h: &Harness, row: &Row) {
     }
     samples[r] = wrap(total * 10000) / max(wrap(calls[r] * row.operations), 1)
   }
-  write_row(&row, "_clock", samples[0..count], folded(digest_start, last))
+  write_row(&row, "_clock", samples[0..count], Fnv.word(hash = Fnv.start, word = last))
 }
 
 positional fn write_row(row: &Row, behind: [u8], samples: &[u64], digest: u64) where length(samples) <= repeats {
@@ -161,13 +148,7 @@ positional fn write_row(row: &Row, behind: [u8], samples: &[u64], digest: u64) w
 positional fn write_time(tenths: u64) {
   Console.write_number(tenths / 10000)
   Console.write(".")
-  let part = tenths % 10000
-  let text = stack([u8; 4])
-  text[0] = u8('0' + part / 1000)
-  text[1] = u8('0' + part / 100 % 10)
-  text[2] = u8('0' + part / 10 % 10)
-  text[3] = u8('0' + part % 10)
-  Console.write(text)
+  Console.write(Texts.padded(tenths % 10000, 4, stack([u8; Texts.longest_number])))
 }
 
 // Whether the rows of a group whose names begin with [group] are wanted.
@@ -202,8 +183,8 @@ unsafe fn run_sha256_software(given: ptr) -> u64 {
 
 unsafe fn digest_sha256(given: ptr, last: u64) -> u64 {
   let c = &view_from_pointer(&[Bytes], given, 1)[0]
-  var digest = digest_start
-  for i in 0..Sha256.digest_bytes { digest = folded(digest, c.out[i]) }
+  var digest = Fnv.start
+  for i in 0..Sha256.digest_bytes { digest = Fnv.word(hash = digest, word = c.out[i]) }
   return digest
 }
 
@@ -217,10 +198,10 @@ unsafe fn run_find(given: ptr) -> u64 {
   return Texts.find(text = c.data, part = c.pattern) else greatest(u64)
 }
 
-unsafe fn digest_last(given: ptr, last: u64) -> u64 { return folded(digest_start, last) }
+unsafe fn digest_last(given: ptr, last: u64) -> u64 { return Fnv.word(hash = Fnv.start, word = last) }
 
 positional fn fill_bytes(to: &[u8], stream: u64) {
-  let d = stack(Draw(state = stream))
+  let d = stack(SplitMix64.Stream(seed = stream))
   var word: u64 = 0
   for i in 0..length(to) {
     if i % 8 == 0 { word = d.next() }
@@ -230,9 +211,9 @@ positional fn fill_bytes(to: &[u8], stream: u64) {
 
 // Letters from 'a' to 'p', and a pattern of 8 of them from a stream of its own at the very end of the text.
 positional fn fill_text(to: &[u8], pattern: &[u8; 8], stream: u64) {
-  let d = stack(Draw(state = stream))
+  let d = stack(SplitMix64.Stream(seed = stream))
   for i in 0..length(to) { to[i] = u8('a' + d.next() % 16) }
-  let p = stack(Draw(state = wrap(stream + 1)))
+  let p = stack(SplitMix64.Stream(seed = wrap(stream + 1)))
   for i in 0..8 { pattern[i] = u8('a' + p.next() % 16) }
   let at = length(to) - 8 else { return }
   for i in 0..8 { to[at + i] = pattern[i] else { return } }
@@ -353,40 +334,40 @@ unsafe fn run_from_text(given: ptr) -> u64 {
 
 positional fn digest_words(start: u64, of: [u64]) -> u64 {
   var digest = start
-  for x in of { digest = folded(digest, x) }
+  for x in of { digest = Fnv.word(hash = digest, word = x) }
   return digest
 }
 
 unsafe fn digest_product(given: ptr, last: u64) -> u64 {
   let c = &view_from_pointer(&[Big], given, 1)[0]
-  return digest_words(folded(digest_start, last), c.out)
+  return digest_words(Fnv.word(hash = Fnv.start, word = last), c.out)
 }
 
 unsafe fn digest_divide(given: ptr, last: u64) -> u64 {
   let c = &view_from_pointer(&[Big], given, 1)[0]
-  return digest_words(digest_words(folded(digest_start, last), c.quotients), c.remainders)
+  return digest_words(digest_words(Fnv.word(hash = Fnv.start, word = last), c.quotients), c.remainders)
 }
 
 unsafe fn digest_to_text(given: ptr, last: u64) -> u64 {
   let c = &view_from_pointer(&[Big], given, 1)[0]
-  var digest = folded(digest_start, last)
+  var digest = Fnv.word(hash = Fnv.start, word = last)
   for i in 0..c.count {
     let n = c.lengths[i] else { return 0 }
     let text = c.texts[i * c.width..i * c.width + n] else { return 0 }
-    for x in text { digest = folded(digest, x) }
+    for x in text { digest = Fnv.word(hash = digest, word = x) }
   }
   return digest
 }
 
 unsafe fn digest_from_text(given: ptr, last: u64) -> u64 {
   let c = &view_from_pointer(&[Big], given, 1)[0]
-  return digest_words(folded(digest_start, last), c.remainders)
+  return digest_words(Fnv.word(hash = Fnv.start, word = last), c.remainders)
 }
 
 // Fills [to] with `count` numbers of [words] words each, of which the highest has its highest bit set, so that each has
 // all of its bits.
 positional fn fill_numbers(to: &[u64], words: u64, stream: u64) {
-  let d = stack(Draw(state = stream))
+  let d = stack(SplitMix64.Stream(seed = stream))
   for i in 0..length(to) {
     let x = d.next()
     let is_top = (i + 1) % words else words
@@ -520,14 +501,14 @@ unsafe fn run_sort64(given: ptr) -> u64 {
 
 unsafe fn digest_keys32(given: ptr, last: u64) -> u64 {
   let c = &view_from_pointer(&[Keys(u32)], given, 1)[0]
-  var digest = folded(digest_start, last)
-  for x in c.keys { digest = folded(digest, x) }
+  var digest = Fnv.word(hash = Fnv.start, word = last)
+  for x in c.keys { digest = Fnv.word(hash = digest, word = x) }
   return digest
 }
 
 unsafe fn digest_keys64(given: ptr, last: u64) -> u64 {
   let c = &view_from_pointer(&[Keys(u64)], given, 1)[0]
-  return digest_words(folded(digest_start, last), c.keys)
+  return digest_words(Fnv.word(hash = Fnv.start, word = last), c.keys)
 }
 
 // The kinds of keys: drawn, in order already, and of 16 values.
@@ -543,7 +524,7 @@ positional fn sort_rows32(h: &Harness, scratch: &Arenas.Arena, source: Memory.So
     c[0].input = alloc([u32; n], &scratch.source) else { return }
     c[0].keys = alloc([u32; n], &scratch.source) else { return }
     c[0].source = source
-    let d = stack(Draw(state = 300 + kind))
+    let d = stack(SplitMix64.Stream(seed = 300 + kind))
     let step = (1 << 32) / n
     for i in 0..n {
       let x = d.next()
@@ -577,7 +558,7 @@ positional fn sort_rows64(h: &Harness, scratch: &Arenas.Arena, source: Memory.So
     c[0].input = alloc([u64; n], &scratch.source) else { return }
     c[0].keys = alloc([u64; n], &scratch.source) else { return }
     c[0].source = source
-    let d = stack(Draw(state = 400 + kind))
+    let d = stack(SplitMix64.Stream(seed = 400 + kind))
     let step = greatest(u64) / n
     for i in 0..n {
       let x = d.next()
@@ -647,12 +628,12 @@ unsafe fn run_pop(given: ptr) -> u64 {
 
 unsafe fn digest_append(given: ptr, last: u64) -> u64 {
   let c = &view_from_pointer(&[Appended], given, 1)[0]
-  return digest_words(folded(digest_start, last), c.list.used())
+  return digest_words(Fnv.word(hash = Fnv.start, word = last), c.list.used())
 }
 
 unsafe fn digest_pop(given: ptr, last: u64) -> u64 {
   let c = &view_from_pointer(&[Appended], given, 1)[0]
-  return folded(folded(digest_start, last), c.list.count)
+  return Fnv.word(hash = Fnv.word(hash = Fnv.start, word = last), word = c.list.count)
 }
 
 positional fn list_rows(h: &Harness, scratch: &Arenas.Arena, source: Memory.Source) {
@@ -685,7 +666,7 @@ positional fn list_rows(h: &Harness, scratch: &Arenas.Arena, source: Memory.Sour
     let c = &cs[0]
     c.values = alloc([u64; n], &scratch.source) else { return }
     c.source = source
-    let d = stack(Draw(state = 500))
+    let d = stack(SplitMix64.Stream(seed = 500))
     for i in 0..n { c.values[i] = d.next() else { return } }
     let context = unsafe { address(cs[0]) }
     unsafe {
@@ -801,12 +782,14 @@ unsafe fn run_remove(given: ptr) -> u64 {
 unsafe fn digest_table(given: ptr, last: u64) -> u64 {
   let c = &view_from_pointer(&[Table], given, 1)[0]
   var total: u64 = 0
-  for entry in c.map.used() { wrap(total += folded(folded(digest_start, entry.key), entry.value)) }
-  return folded(folded(folded(digest_start, last), c.map.count()), total)
+  for entry in c.map.used() {
+    wrap(total += Fnv.word(hash = Fnv.word(hash = Fnv.start, word = entry.key), word = entry.value))
+  }
+  return Fnv.word(hash = Fnv.word(hash = Fnv.word(hash = Fnv.start, word = last), word = c.map.count()), word = total)
 }
 
 positional fn shuffle(of: &[u64], stream: u64) {
-  let d = stack(Draw(state = stream))
+  let d = stack(SplitMix64.Stream(seed = stream))
   let n = length(of)
   for k in 1..n {
     let i = n - k
@@ -831,9 +814,9 @@ positional fn map_rows(h: &Harness, scratch: &Arenas.Arena, source: Memory.Sourc
     c.absent = alloc([u64; n], &scratch.source) else { return }
     let shuffled = alloc([u64; n], &scratch.source) else { return }
     c.source = source
-    let keys = stack(Draw(state = 600))
-    let values = stack(Draw(state = 601))
-    let absent = stack(Draw(state = 602))
+    let keys = stack(SplitMix64.Stream(seed = 600))
+    let values = stack(SplitMix64.Stream(seed = 601))
+    let absent = stack(SplitMix64.Stream(seed = 602))
     for i in 0..n {
       let key = keys.next()
       c.keys[i] = key else { return }
@@ -923,14 +906,14 @@ unsafe fn command(start: ptr) -> u32 {
   let h = stack(Harness(quick = false, clock = false, only = ""))
   var i: u64 = 0
   while i < words.count bound 16 {
-    let word = (words.used()[i] else Environment.Argument()).text
+    let word = Environment.word(words.used(), i)
     if word == "--quick" {
       h.quick = true
     } else if word == "--clock" {
       h.clock = true
     } else if word == "--only" {
       i += 1
-      h.only = (words.used()[i] else Environment.Argument()).text
+      h.only = Environment.word(words.used(), i)
     } else {
       Console.write_error("rivals [--quick] [--clock] [--only <start of a name>]\n")
       return p.end(2)

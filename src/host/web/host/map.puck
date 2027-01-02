@@ -6,6 +6,7 @@ module Map
 import ContentStore
 import Cpu
 import ImageStamps
+import Integers
 import FileAccess
 import ModuleHeads
 import Os
@@ -85,7 +86,7 @@ fn rows() -> &[Image] {
 
 // The bytes that the constants and cells of a module take, up to where those of the next one begin.
 positional fn room_of(head: ModuleHeads.Head) -> u64 in 0..=1 << 33 {
-  return (u64(head.bytes) + (ModuleHeads.align - 1)) / ModuleHeads.align * ModuleHeads.align
+  return Integers.align_down(x = u64(head.bytes) + (ModuleHeads.align - 1), to = u64(ModuleHeads.align))
 }
 
 /// Places all code images for [plan] and writes the mapping handle to [out]. On success the mapping has the files of

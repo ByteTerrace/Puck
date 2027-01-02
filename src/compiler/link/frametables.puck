@@ -166,9 +166,9 @@ positional fn put_codes(r: &Supplies.Supply, to: &Lists.List(u8), steps: [Unwind
     if bytes < alloc_s_below {
       r.push(&to, u8(units & 0x1F))
     } else if bytes < alloc_m_below {
-      r.push_all(&to, [u8(alloc_m | ((units >> 8) & 7)), u8(units & 0xFF)])
+      r.push_big_number(&to, u16((alloc_m << 8) | (units & 0x7FF)), 2)
     } else {
-      r.push_all(&to, [alloc_l, u8((units >> 16) & 0xFF), u8((units >> 8) & 0xFF), u8(units & 0xFF)])
+      r.push_big_number(&to, (u32(alloc_l) << 24) | (units & 0xFFFFFF), 4)
     }
     return
   }
@@ -268,7 +268,7 @@ positional fn record(
         epilogue_at = c.from
         last = c.from
       }
-      for _ in 0..(sat(c.from - last)) / instruction_bytes { r.push(&epilogue, nop) }
+      r.push_repeated(&epilogue, nop, sat(c.from - last) / instruction_bytes)
       if now < stands { put_codes(&r, &epilogue, steps, now, stands) }
       last = c.at
       is_body = true
@@ -302,7 +302,7 @@ positional fn record(
     r.push_all(&codes, epilogue.used())
     r.push(&codes, stop)
   }
-  while codes.count % code_word_bytes != 0 and not r.short bound code_word_bytes { r.push(&codes, nop) }
+  r.fill_to(&codes, code_word_bytes, nop)
   let words = codes.count / code_word_bytes
   let scopes: u32 = if has_epilogue then 1 else 0
   if words > most_words or index >= index_bound { return false }
@@ -340,16 +340,14 @@ positional fn advance(r: &Supplies.Supply, to: &Lists.List(u8), by: u32) {
     r.push(&to, u8(by) | Unwinding.cfa_advance_loc)
     return
   }
-  let bytes = stack([u8; 4])
-  store(u32, bytes, by)
-  let count: u32 = if by < 1 << 8 then 1 else if by < 1 << 16 then 2 else 4
+  let count: u32 in 1..=4 = if by < 1 << 8 then 1 else if by < 1 << 16 then 2 else 4
   r.push(
     &to,
     if count == 1 then Unwinding.cfa_advance_loc1
         else if count == 2 then Unwinding.cfa_advance_loc2
         else Unwinding.cfa_advance_loc4,
   )
-  r.push_all(&to, bytes[0..count])
+  r.push_low_bytes(&to, by, count)
 }
 
 // DW_CFA_offset and DW_CFA_offset_extended: the register lies so many words of 8 bytes below the frame of the caller.

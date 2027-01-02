@@ -325,8 +325,9 @@ try {
 
   await command('Emulation.setDeviceMetricsOverride', { width: 1641, height: 900, deviceScaleFactor: 1, mobile: false });
   await command('Page.navigate', { url: new URL('/workshop.html?world=pinball', home).href });
-  await until('the list of worlds', () => look(`document.querySelector('.world-button')?.click() ||
-    Boolean(document.querySelector('.menu-wide button'))`));
+  await until('the button of the worlds', () => look(`document.querySelector('.world-button')?.textContent.includes('pinball')`));
+  await look(`document.querySelector('.world-button').click()`);
+  await until('the list of worlds', () => look(`Boolean(document.querySelector('.menu-wide .menu-title:last-of-type ~ button'))`));
   assert.deepEqual(await look(`[...document.querySelectorAll('.menu-wide .menu-title:last-of-type ~ button')].map(one => one.textContent)`),
     ['doom', 'humble-gaming-brick', 'humble-gaming-deck', 'pinball']);
   assert.equal(await look("document.querySelector('button.menu-current')?.textContent"), 'pinball');

@@ -8,5 +8,10 @@ export const unknown: u32 = greatest(u32)
 /// Where the convention of calls has a value: a register as in [Machine], or a slot of 8 bytes.
 export struct Place { number: u32 in_register: bool }
 
+/// How many slots on the stack the places [places] take: up to the highest that one of them has.
+export positional fn stacked(places: [Place]) -> u32 {
+  return max(for p in places where not p.in_register { sat(p.number + 1) }) else 0
+}
+
 /// Secret bytes of the buffer [buffer] of the frame, as its type declares them: from [from] up to [to].
 export struct Hidden { buffer: u32 from: u32 to: u32 }

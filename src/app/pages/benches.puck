@@ -77,7 +77,7 @@ export struct Bench {
   do: Requests.Wants(Editor.Event)
   page_later: Requests.Later(SiteWorkshop.Event)
   page_do: Requests.Wants(SiteWorkshop.Event)
-  value: Gestures.Value(most_value)
+  value: Parts.Written(most_value)
   shown: Drawings.Drawing(Panels.most_marks)    // The picture of the editor.
   finger: Fingers.Finger
   ears: Ears
@@ -1572,7 +1572,7 @@ export positional fn lay(b: &Bench, screen: &Screens.Screen, inner: &Screens.Scr
     lay_once(&b, &screen, &inner, around)
     let own = stack(Gestures.Done(SiteWorkshop.Event))
     let _ = Panels.tell(panel = &b.shop, screen = &screen, around = around, value = &b.value, done = &own)
-    if let event = own.event { send_shop(&b, event, b.value.text_of(), around.now) continue }
+    if let event = own.event { send_shop(&b, event, b.value.shown(), around.now) continue }
     // What the editor is told of its own picture can change it once more.
     let done = stack(Gestures.Done(Editor.Event))
     if b.place.wide == 0 { break }
@@ -1584,7 +1584,7 @@ export positional fn lay(b: &Bench, screen: &Screens.Screen, inner: &Screens.Scr
       done = &done,
     )
     if not has_told and not done.is_changed { break }
-    if let event = done.event { send_editor(&b, event, b.value.text_of(), around.now) serve(&b, around.now) }
+    if let event = done.event { send_editor(&b, event, b.value.shown(), around.now) serve(&b, around.now) }
   }
   b.needs_lay = false
 }
@@ -1850,7 +1850,7 @@ positional fn take_editor(b: &Bench, done: &Gestures.Done(Editor.Event), now: i6
   if done.copies.bytes > 0 { copy(&b, b.desk.ui.text_of(done.copies)) }
   if let link = done.follows { b.link.set(b.desk.ui.text_of(b.desk.ui.parts[link % Editor.nodes].link)) }
   b.goes_on = done.goes_on
-  if let event = done.event { send_editor(&b, event, b.value.text_of(), now) serve(&b, now) }
+  if let event = done.event { send_editor(&b, event, b.value.shown(), now) serve(&b, now) }
 }
 positional fn take_shop(b: &Bench, done: &Gestures.Done(SiteWorkshop.Event), now: i64) {
   if done.copies.bytes > 0 { copy(&b, b.shop.ui.text_of(done.copies)) }
@@ -1858,7 +1858,7 @@ positional fn take_shop(b: &Bench, done: &Gestures.Done(SiteWorkshop.Event), now
   // Where the page wants a file, the event of that part says for what.
   if let n = done.picks { if let event = b.shop.ui.event_of(n % shop_parts) { send_shop(&b, event, "", now) } }
   b.goes_on = done.goes_on
-  if let event = done.event { send_shop(&b, event, b.value.text_of(), now) serve(&b, now) }
+  if let event = done.event { send_shop(&b, event, b.value.shown(), now) serve(&b, now) }
 }
 positional fn copy(b: &Bench, text: [u8]) {
   b.copied.set(text)

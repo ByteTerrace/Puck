@@ -4,9 +4,24 @@
 /// something says so (`not_supported` of [SystemErrors.Kind]) and never yes. Nothing here is for the programs of
 /// authors.
 module Services
+import Views
 
 /// What a call gave. A [code] that is not 0 is the number with which the system refused it.
 export struct Answer { code: u32 = 0 value: u64 = 0 }
+
+/// Copies [text] to [to] if that has room for all of it. The [Answer.value] is how many bytes [text] has.
+export positional fn text_answer(text: [u8], to: &[u8]) -> Answer {
+  Views.copy(to = to, from = text) else { return Answer(value = length(text)) }
+  return Answer(value = length(text))
+}
+
+const eio = 5                  // of `errno.h`
+
+/// What a function of a page of the web gave: a number that is not below 0, or one of `errno` with a minus.
+export positional fn page_answer(number: i64) -> Answer {
+  if number >= 0 { return Answer(value = u64(number)) }
+  return Answer(code = u32(-number) else eio)
+}
 
 /// What lies at a path.
 export enum Kind: u32 {

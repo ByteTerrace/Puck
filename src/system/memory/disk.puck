@@ -98,12 +98,15 @@ export struct World {
 /// Begins an empty disk, and returns the path of its root.
 export positional fn begin(w: &World) -> [u8] {
   w.nodes[0].kind = .folder
-  w.root[0] = '/'
   let at = unsafe { u64(address(w)) }
-  for i in 0..address_digits {
-    let digit = u8((at >> (60 - 4 * i)) & 15)
-    w.root[i + 1] = if digit < 10 then '0' + digit else 'a' - 10 + digit
-  }
+  let root = stack(Texts.Writer(to = &w.root))
+  root.write("/")
+  root.write(Texts.hexadecimal(
+    value = at,
+    least = address_digits,
+    capitals = false,
+    to = stack([u8; Texts.longest_number]),
+  ))
   return w.root
 }
 
@@ -118,12 +121,10 @@ export positional fn refuse(w: &World, nth: u32 in 1.., code: u32, times: u32) {
 /// Takes what was not flushed away, and closes all files. From now on nothing is refused.
 export positional fn cut_power(w: &World) {
   for i in 0..most_names {
-    let name = &w.now[i]
-    let kept = &w.kept[i]
-    copy_name(from = &kept, to = &name)
+    w.now[i] = w.kept[i]
     let node = &w.nodes[i]
     node.count = node.flushed
-    for k in 0..most_bytes { node.bytes[k] = node.kept[k] }
+    Views.copy(to = &node.bytes, from = node.kept)
   }
   for i in 0..most_open { w.opens[i].is_open = false }
   w.refuses_for = 0
@@ -132,9 +133,7 @@ export positional fn cut_power(w: &World) {
 /// Has all that is there now lie on the disk, as if everything had been flushed long ago.
 export positional fn settle(w: &World) {
   for i in 0..most_names {
-    let name = &w.now[i]
-    let kept = &w.kept[i]
-    copy_name(from = &name, to = &kept)
+    w.kept[i] = w.now[i]
     flush_node(node = &w.nodes[i])
   }
 }
@@ -166,14 +165,6 @@ export positional fn rights_of(w: &World, path: [u8]) -> Services.Rights? {
 
 // ---- Below
 
-fn copy_name(from: &Name, to: &Name) {
-  to.is_there = from.is_there
-  to.parent = from.parent
-  to.node = from.node
-  to.count = from.count
-  for k in 0..longest_name { to.text[k] = from.text[k] }
-}
-
 unsafe fn world_at(at: ptr) -> &[World] { return view_from_pointer(&[World], at, if at == null then 0 else 1) }
 
 // Counts a call of [w], and gives the number that it is refused with, or 0.
@@ -194,11 +185,14 @@ struct Place {
 
 // The name [text] in the folder [parent].
 fn find(w: &World, parent: u32, text: [u8]) -> u32 in 0..most_names? {
-  for i in 0..most_names {
-    let one = &w.now[i]
-    if one.is_there and one.parent == parent and one.text[0..one.count] == text { return i }
-  }
-  return none
+  return first(for i in 0..most_names where w.now[i].is_there
+      and w.now[i].parent == parent
+      and w.now[i].text[0..w.now[i].count] == text)
+}
+
+// The folder in which the first name of [node] stands, or [node] itself if it has no name.
+fn above_of(w: &World, node: u32 in 0..most_names) -> u32 in 0..most_names {
+  return first(for i in 0..most_names where w.now[i].is_there and w.now[i].node == node { w.now[i].parent }) else node
 }
 
 // The world that [path] begins with, whose root is [root_bytes] long.
@@ -228,9 +222,7 @@ positional fn locate(path: [u8], follows: bool) -> Place {
     own.parent = own.node
     own.name = part
     if part == ".." {
-      for one in 0..most_names {
-        if w.now[one].is_there and w.now[one].node == own.node { own.node = w.now[one].parent break }
-      }
+      own.node = above_of(w = &w, node = own.node)
       continue
     }
     let name = find(w = &w, parent = own.parent, text = part) else {
@@ -434,7 +426,7 @@ export fn flush(file: u64) -> u32 {
 
 fn flush_node(node: &Node) {
   node.flushed = node.count
-  for k in 0..most_bytes { node.kept[k] = node.bytes[k] }
+  Views.copy(to = &node.kept, from = node.bytes)
 }
 
 export fn close(file: u64) -> u32 {
@@ -461,7 +453,7 @@ export fn flush_at(path: [u8]) -> u32 {
     if not w.now[i].is_there or w.now[i].parent != own.node { continue }
     // What lies on the disk under two names after a move is there under the new one alone.
     let to = first(for k in 0..most_names where not w.kept[k].is_there) else { return no_room }
-    copy_name(from = &w.now[i], to = &w.kept[to])
+    w.kept[to] = w.now[i]
   }
   return 0
 }
@@ -497,7 +489,7 @@ fn moved(from: [u8], to: [u8], replaces: bool) -> Services.Answer {
   var above = there.parent
   for _ in 0..most_names {
     if above == own.node { return answer(code = invalid) }
-    for i in 0..most_names { if w.now[i].is_there and w.now[i].node == above { above = w.now[i].parent break } }
+    above = above_of(w = &w, node = above)
   }
   set_name(name = &w.now[name], parent = there.parent, node = own.node, text = there.name)
   return Services.Answer(value = 1)

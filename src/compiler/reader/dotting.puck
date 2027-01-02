@@ -1,5 +1,6 @@
 /// What stands behind a dot: a member, a lane, a variant, and what a type or another module has by a name.
 module Dotting
+import Assignments
 import Constructing
 import Calling
 import Constants
@@ -58,7 +59,7 @@ positional fn of_module(c: &Writing.Writer, node: u32) -> Writing.Found {
   c.s.book.c = near
   c.s.tell_at(
     .N010,
-    Settling.last_token(&c, node),
+    Naming.last_token(&c.s, node),
     if near == "" then "Module `{a}` does not export constant `{b}`"
         else "Module `{a}` does not export constant `{b}`\nhelp: Did you mean `{c}`?\nsuggestion: {c}",
     c.s.word(node, 0),
@@ -70,7 +71,7 @@ positional fn of_module(c: &Writing.Writer, node: u32) -> Writing.Found {
 
 /// The member of [found] that `.name` of [node] names.
 positional fn member(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
-  let name = c.s.tree.tokens.text(Settling.last_token(&c, node))
+  let name = Naming.last_name(&c.s, node)
   let is = c.s.row(found.type).is
   let d = &c.draft
   if Waiting.is_script(&c, found.type) { return of_script(&c, node, found, name) }
@@ -104,11 +105,7 @@ positional fn member(c: &Writing.Writer, found: Writing.Found, node: u32) -> Wri
     return Settling.place(&c, at, type, writes)
   }
   if is.form == .plain and is.lanes > 1 {
-    let nth: u32 = if name == "x" then 0
-        else if name == "y" then 1
-        else if name == "z" then 2
-        else if name == "w" then 3
-        else 9
+    let nth = Assignments.lane_of_name(name)
     if nth < is.lanes {
       let whole = Settling.load(&c, found, c.s.first(node))
       return Settling.lane(&c, whole, nth)
@@ -160,7 +157,7 @@ positional fn is_hidden(c: &Writing.Writer, type: u32) -> bool {
 
 /// What the member [name] of the [script] gives, of a field or of a copy, which [node] asks.
 positional fn of_script(c: &Writing.Writer, node: u32, script: Writing.Found, name: [u8]) -> Writing.Found {
-  if name == "running" { return Operating.truth(&c, Scripting.is_running(&c, script)) }
+  if name == "running" { return Operators.truth(&c, Scripting.is_running(&c, script)) }
   if name == Waiting.answer_name and length(c.s.parts(script.type)) > Waiting.answer {
     if script.is == .place {
       // Only what the script returns is written there.
@@ -184,7 +181,7 @@ positional fn of_script(c: &Writing.Writer, node: u32, script: Writing.Found, na
 }
 
 positional fn no_member(c: &Writing.Writer, node: u32, found: Writing.Found) -> Writing.Found {
-  let name = c.s.tree.tokens.text(Settling.last_token(&c, node))
+  let name = Naming.last_name(&c.s, node)
   if found.is == .exact {
     c.s.tell(.N010, node, "`{a}` has no member `{b}`", "integer", name)
     return c.broken()
@@ -211,24 +208,14 @@ export positional fn is_scripted(c: &Writing.Writer, found: Writing.Found, name:
   return any(for one in c.s.parts(found.type) where one.name == run { Waiting.is_script(&c, one.type) })
 }
 
-/// Begins what is only done with a member that is there, and returns the construct.
+/// Begins what is only done with a member that is there, and returns the construct, which [Stirring.over] ends: nothing
+/// is done where the member is gone.
 export positional fn begin_nobody(c: &Writing.Writer, node: u32) -> u32 {
   let at = c.draft.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
   let _ = c.draft.enter(at)
   c.nobody = at
   c.missed = nowhere
   return at
-}
-
-/// Ends it. Nothing is done where the member is gone.
-export positional fn end_nobody(c: &Writing.Writer, at: u32) {
-  let d = &c.draft
-  d.leave(at, [])
-  d.end()
-  let _ = d.enter(at)
-  d.leave(at, [])
-  d.end()
-  let _ = d.close(at, [])
 }
 
 // The place that an assignment writes, if [node] is that or what it lies in.
@@ -345,7 +332,7 @@ export positional fn selects(c: &Writing.Writer, node: u32, want: u32) -> Behind
       return Behind(made = Constructing.begins_variant(&c, node, nowhere, type, want).made)
     }
   }
-  let last = c.s.tree.tokens.text(Settling.last_token(&c, node))
+  let last = Naming.last_name(&c.s, node)
   if (last == "running" or last == "ticks_left") and may_name_nobody(&c, base) {
     return Behind(what = .nobody, part = base)
   }

@@ -11,6 +11,7 @@ import Pages
 import Paths
 import Services
 import Timers
+import Utf16
 import Utf8
 
 /// The firmware's clock is taken as UTC here: it has a field for the zone, which most machines leave unset.
@@ -124,7 +125,8 @@ export fn switch_off() {
 }
 
 // Parses the [index]-th whitespace-separated word from the NUL-terminated UCS-2 [units] into UTF-8 in [to]. Quoted
-// runs keep spaces inside them and strip the surrounding double quotes.
+// runs keep spaces inside them and strip the surrounding double quotes. A surrogate without its other half is written
+// as if it were a scalar, so that no two texts become one.
 positional fn argument_in_ucs2(units: [u16], index: u64, to: &[u8]) -> Services.Word {
   var at: u64 = 0
   let total = length(units)
@@ -148,7 +150,14 @@ positional fn argument_in_ucs2(units: [u16], index: u64, to: &[u8]) -> Services.
         continue
       }
       if word == index {
-        let enc = Utf8.encode(scalar = u)
+        var scalar: u32 = u
+        // The firmware's text is UCS-2, but a loader can pass UTF-16, where two units are one scalar.
+        let low = units[at] else 0
+        if scalar >= Utf16.firsts and scalar < Utf16.seconds and low >= Utf16.seconds and low < Utf16.seconds_end {
+          scalar = Utf16.joined(high = scalar, low = low)
+          at += 1
+        }
+        let enc = Utf8.encode(scalar = scalar)
         for j in 0..enc.length {
           if written < length(to) { to[written] = enc.byte(j) else { break } }
           written = written + 1
@@ -293,4 +302,16 @@ example {
   let small = stack([u8; 4])
   let short = argument_in_ucs2(cmd, 1, &small)
   short.next == 2 and short.count == 9
+}
+
+// Two halves of a pair are one letter, and a half alone stays as it is.
+example {
+  let units: [u16] = [0xD83D, 0xDE00, ' ', 0xD83D, 'a', 0xDE00, ' ', 0xD83D, '"', 0xDE00, 0]
+  let buf = stack([u8; 16])
+  let pair = argument_in_ucs2(units, 0, &buf)
+  pair.count == 4 and buf[0..4] == "\u{1F600}"
+  let lone = argument_in_ucs2(units, 1, &buf)
+  lone.count == 7 and buf[0] == 0xED and buf[3] == 'a' and buf[4] == 0xED
+  // A quote between two halves keeps them apart, and a first half can end the text.
+  argument_in_ucs2(units, 2, &buf).count == 6 and argument_in_ucs2([0xD83D], 0, &buf).count == 3
 }

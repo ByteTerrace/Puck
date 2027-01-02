@@ -126,7 +126,7 @@ fn change(t: &Trial, mine: &Counts, place: u32 in 0..changers) -> [u8] {
   let own = &t.own[place]
   own.clear()
   let added = &t.added[place]
-  for number in 0..most { added[number] = 0 }
+  added = 0
   var chance = hash(t.round, place)
   for turn in 0..changes {
     chance = hash(chance, turn)

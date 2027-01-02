@@ -131,8 +131,7 @@ export positional fn line_count(of: Text) -> u32 in 1..=most_lines { return of.b
 /// Returns the number of the line with the byte [at], counted from 0.
 export positional fn line_at(of: Text, at: u32) -> u32 in 0..most_lines {
   let starts: [u32] = of.starts[0..of.line_count()]
-  let past = Views.partition_point(items = starts, before = (it) { it <= at })
-  return clamp(past - 1)
+  return clamp(Texts.line_at(starts, at) - 1)
 }
 
 /// Returns the range of a line without its line break, or an empty range at the end for a line that the text lacks.
@@ -164,29 +163,24 @@ export positional fn select(of: &Text, anchor: u32, caret: u32) {
 
 /// Returns the last place up to [at] that is not inside a character.
 export positional fn whole_before(of: Text, at: u32) -> u32 {
-  var to = min(at, of.count)
-  // A text that is no UTF-8 can have more of these in a row, and then any of them will do.
-  for _ in 1..Utf8.longest {
-    if to == 0 or to >= of.count or not Utf8.is_tail(of.bytes[to % most_bytes]) { break }
-    to -= 1
-  }
-  return to
+  // A text that is no UTF-8 can have more tails in a row than a character has, and then any of them will do.
+  return sat(u32(Utf8.start_at(of.shown(), at)))
 }
 
 /// Returns the place behind the character that begins at [at], or the end of the text.
 export positional fn whole_after(of: Text, at: u32) -> u32 {
-  var to = min(u64(at) + 1, of.count)
-  for _ in 1..Utf8.longest {
-    if to >= of.count or not Utf8.is_tail(of.bytes[to % most_bytes]) { break }
-    to += 1
-  }
-  return u32(to)
+  return sat(u32(Utf8.next_start(of.shown(), at)))
 }
 
 /// Returns the place behind the last byte of the line that [at] is in.
 export positional fn end_at(of: Text, at: u32) -> u32 {
   let own = of.line(of.line_at(at))
   return sat(own.from + own.bytes)
+}
+
+/// Returns what stands in front of the byte [at] in its line.
+export positional fn front_of(of: Text, at: u32) -> [u8] {
+  return of.shown()[of.line(of.line_at(at)).from..at] else ""
 }
 
 /// Returns where the byte [at] of the text before [by] is after it. A place inside the replaced bytes moves to their
@@ -400,16 +394,11 @@ export positional fn redo(of: &Text, tell: fn(change: Change, with: [u8])) -> bo
 /// selection before the edit, which ends at [end].
 export fn change_to(was: [u8], now: [u8], end: u32) -> Change {
   let least = min(length(was), length(now))
-  var back: u64 = 0
-  while back < least and back < sat(length(was) - end) bound most_bytes {
-    if was[length(was) - 1 - back] != now[length(now) - 1 - back] { break }
-    back += 1
-  }
-  let front = min(Texts.shared_prefix_length(a = was, b = now), least - back)
-  while back + front < least bound most_bytes {
-    if was[length(was) - 1 - back] != now[length(now) - 1 - back] { break }
-    back += 1
-  }
+  // First the common end behind the selection, then the common front, and then what the front leaves of the common end.
+  let same_end = Texts.shared_suffix_length(a = was, b = now)
+  let behind = min(same_end, sat(length(was) - end))
+  let front = min(Texts.shared_prefix_length(a = was, b = now), sat(least - behind))
+  let back = min(same_end, sat(least - front))
   return Change(start = u32(front), end = u32(length(was) - back), now_end = u32(length(now) - back))
 }
 

@@ -66,25 +66,18 @@ fn section_bytes(plan: [u8], nth: u32 in 0..4) -> u64 in 0..=greatest(u32) {
 /// Begins the digest of an arena of [bytes] bytes with [count] blocks. [h] is a new hasher, or one that is finished.
 export fn begin_arena(h: &Sha256.Hasher(u8), bytes: u32, count: u32) {
   h.update("puck.arena.v1\0")
-  add_word(h = &h, word = bytes)
-  add_word(h = &h, word = count)
+  h.update_number(bytes)
+  h.update_number(count)
 }
 
 /// Adds the next block of the arena, of which [layout] is the digest.
 export fn add_block(h: &Sha256.Hasher(u8), key: [u8], layout: [u8], offset: u32, bytes: u32) {
-  let count = stack([u8; 2])
-  store(u16, count, wrap(length(key)))
-  h.update(count)
+  let count: u16 = wrap(length(key))
+  h.update_number(count)
   h.update(key)
   h.update(layout)
-  add_word(h = &h, word = offset)
-  add_word(h = &h, word = bytes)
-}
-
-fn add_word(h: &Sha256.Hasher(u8), word: u32) {
-  let four = stack([u8; 4])
-  store(u32, four, word)
-  h.update(four)
+  h.update_number(offset)
+  h.update_number(bytes)
 }
 
 // A plan of three bytes of rules, a history that is the digest of the plan before, and two bytes of what is shown

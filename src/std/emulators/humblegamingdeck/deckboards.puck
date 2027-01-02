@@ -132,8 +132,7 @@ export positional fn begin(of: &Board, cartridge: DeckCartridges.Cartridge) {
     }
     mmc3 {
       if of.chip == .mmc6 { of.protects = 0 }
-      let first: [u8] = [0, 2, 4, 5, 6, 7, 0, 1]
-      for i in 0..8 { of.registers[i] = first[i] else { break } }
+      of.registers = [0, 2, 4, 5, 6, 7, 0, 1]
     }
   }
   map(&of)
@@ -814,10 +813,14 @@ export positional fn pattern_at(of: Board, address: u16) -> u32 {
   return wrap(of.pattern_windows[(address >> 10) & 7] + (address & 0x3FF))
 }
 
+/// Returns the byte of the patterns that lies at [at], a place that [pattern_at] gave, or 0 where none does.
+export positional fn pattern_byte(of: Board, chips: Chips, at: u32) -> u8 {
+  return if of.draws then (chips.memory[at] else 0) else (chips.image[at] else 0)
+}
+
 /// Returns a byte of the patterns.
 export positional fn read_pattern(of: Board, chips: Chips, address: u16) -> u8 {
-  let at = pattern_at(of, address)
-  return if of.draws then (chips.memory[at] else 0) else (chips.image[at] else 0)
+  return pattern_byte(of, chips, pattern_at(of, address))
 }
 
 /// Writes a byte of the patterns, where they are drawn.

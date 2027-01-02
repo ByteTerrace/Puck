@@ -4,6 +4,7 @@
 /// run together.
 module BrickGarbles
 import BrickMemories
+import Views
 
 export const row_size: u32 = 8
 export const rows: u32 = BrickMemories.objects_size / row_size
@@ -19,7 +20,7 @@ positional fn set_first(m: &BrickMemories.Memory, row: u32 in 0..rows, value: u1
 }
 
 positional fn copy(m: &BrickMemories.Memory, from: u32 in 0..rows, to: u32 in 0..rows) {
-  for i in 0..row_size { m.objects[to * row_size + i] = m.objects[from * row_size + i] }
+  Views.copy_within(items = &m.objects, to = u64(to * row_size), from = u64(from * row_size), count = u64(row_size))
 }
 
 /// A write, or an address that only went up or down in a register, while the unit is at [row].
@@ -64,7 +65,7 @@ export positional fn read(m: &BrickMemories.Memory, row: u32 in 1..rows) {
 
 example {
   let m = stack(BrickMemories.Memory)
-  for i in 0..BrickMemories.objects_size { m.objects[i] = u8(i) }
+  Views.count_up(to = &m.objects)
   write(&m, 1)
   // 0x0908 with 0x0100 and 0x0504 is 0x0100 where two of three agree.
   m.objects[8] == 0 and m.objects[9] == 1 and m.objects[10] == 2 and m.objects[15] == 7 and m.objects[16] == 16

@@ -119,15 +119,14 @@ export fn height(of: Motion) -> fixed64 { return if of.is_low then low else tall
 
 /// Whether a body as tall as [height] has room at [at].
 export fn fits(at: fixed64x2, height: fixed64, blocks: [Block]) -> bool {
-  for b in blocks {
-    if b.is_slat { continue }
-    if b.lo.x < at.x + half and b.hi.x > at.x - half and b.lo.y < at.y + height and b.hi.y > at.y { return false }
-  }
-  return true
+  return not any(for b in blocks {
+    not b.is_slat and b.lo.x < at.x + half and b.hi.x > at.x - half and b.lo.y < at.y + height and b.hi.y > at.y
+  })
 }
 
-fn towards(v: fixed64, to: fixed64, by: fixed64) -> fixed64 {
-  return if v < to then min(v + by, to) else max(v - by, to)
+/// Whether feet at [at] are on the top of [block].
+export fn rests_on(at: fixed64x2, block: Block) -> bool {
+  return block.hi.y == at.y and block.lo.x < at.x + half and block.hi.x > at.x - half
 }
 
 /// How she looks as she moves.
@@ -144,11 +143,8 @@ fn go(own: &Motion, way: fixed64 in -1..=1, down: bool, holds: bool, presses: bo
   var is_dropping = false
   if presses and own.stands and down {
     // Off a slat she falls through it. Its top is above her feet then, so it does not hold her any more.
-    is_dropping = any(for b in blocks {
-      b.is_slat and b.hi.y == own.at.y and b.lo.x < own.at.x + half and b.hi.x > own.at.x - half
-    }) and not any(for b in blocks {
-          not b.is_slat and b.hi.y == own.at.y and b.lo.x < own.at.x + half and b.hi.x > own.at.x - half
-        })
+    is_dropping = any(for b in blocks { b.is_slat and rests_on(at = own.at, block = b) })
+        and not any(for b in blocks { not b.is_slat and rests_on(at = own.at, block = b) })
   }
   if down and own.stands and not presses {
     own.is_low = true
@@ -183,7 +179,7 @@ fn go(own: &Motion, way: fixed64 in -1..=1, down: bool, holds: bool, presses: bo
     let to = way * (if own.is_low and own.stands then crawl else pace)
     if own.stands and own.v.x * to < 0 { own.v.x = 0 }
     let by = if not own.stands then steers else if to == 0 then stops else starts
-    own.v.x = towards(v = own.v.x, to = to, by = by)
+    own.v.x = Vectors.approach(from = own.v.x, to = to, by = by)
     if way > 0 { own.faces = 1 } else if way < 0 { own.faces = -1 }
   }
   let tallness = height(of = own)
@@ -422,7 +418,7 @@ property(seed: u64) {
     let m = own.now
     if not fits(at = m.at, height = height(of = m), blocks = blocks) { return false }
     // Whoever stands has something below, and whoever leans has something beside.
-    let feet = any(for b in blocks { b.hi.y == m.at.y and b.lo.x < m.at.x + half and b.hi.x > m.at.x - half })
+    let feet = any(for b in blocks { rests_on(at = m.at, block = b) })
     if m.stands and not feet { return false }
     let edge = m.at.x + m.wall * half
     let beside = any(for b in blocks { not b.is_slat and (if m.wall > 0 then b.lo.x else b.hi.x) == edge })

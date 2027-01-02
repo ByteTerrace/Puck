@@ -13,6 +13,7 @@ import Commands
 import Examining
 import Lists
 import Making
+import Multipliers
 import Os
 import Paths
 import Purposes
@@ -23,7 +24,7 @@ import Texts
 
 const names: [[u8]] = ["/puckc.exe", "/puckc"]
 // What the tables hash from ([Shell.open]), for the first program and for one that is made on one core.
-const hashes: [u64; 2] = [0x9E3779B97F4A7C15, 0x0123456789ABCDEF]
+const hashes: [u64; 2] = [Multipliers.golden, 0x0123456789ABCDEF]
 // What the name of a program begins with that a new one took the place of while it ran ([Shell.write_program]).
 const replaced: [u8] = "old-"
 

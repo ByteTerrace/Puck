@@ -9,13 +9,14 @@ import Checkouts
 import CommandLine
 import CommandLines
 import Completions
+import ContentFrames
 import Errands
 import FileNames
+import Files
 import Fixes
 import Goals
 import Grammar
 import Hovers
-import HttpMessages
 import Durations
 import Json
 import JsonTrees
@@ -91,7 +92,7 @@ positional fn more(s: &Source) -> bool {
 positional fn head(s: &Source) -> u64? {
   while true unbounded {
     let held: [u8] = s.bytes[s.start..s.count] else { return none }
-    match HttpMessages.find_head(held, most_head) {
+    match ContentFrames.next_message(held, most_head) {
       incomplete {
         if more(&s) { continue }
         if s.count != s.start { Shell.warn("puckc: the input ends inside the head of a message\n") }
@@ -101,17 +102,14 @@ positional fn head(s: &Source) -> u64? {
         Shell.warn("puckc: the head of a message is too long\n")
         return none
       }
-      complete(bytes) {
-        // The fields are all of the head but the empty line at its end.
-        let fields = held[0..sat(bytes - 2)] else ""
-        s.start = min(sat(s.start + bytes), s.count)
-        if let said = HttpMessages.field(fields, "Content-Length") {
-          if let told = HttpMessages.content_length(said) { if told <= most_body { return told } }
-        }
-        Shell.warn("puckc: the head of a message says no length that is read\n")
-        return none
+      no_length { }
+      message(m) {
+        s.start = min(sat(s.start + m.from), s.count)
+        if m.bytes <= most_body { return m.bytes }
       }
     }
+    Shell.warn("puckc: the head of a message says no length that is read\n")
+    return none
   }
   return none
 }
@@ -283,9 +281,9 @@ positional fn later(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], id: [u
   let path = if linked then goal.path else own.path
   let file = if linked then goal.file else own.file
   let start = if linked then goal.start else Goals.name_start(&d, at, byte)
-  let place = Texts.position(unsafe { OpenTexts.text_at(file) }, start)
+  let place = Texts.position(unsafe { Files.text_at(file) }, start)
   let asked = r.joined([":", r.decimal(place.line), ":", r.decimal(place.column)])
-  let is_seen = not goal.is_local and unsafe { OpenTexts.file_at(goal.file)[0].tree.is_exported(goal.node) }
+  let is_seen = not goal.is_local and unsafe { Files.file_at(goal.file)[0].tree.is_exported(goal.node) }
   let is_wide = d.home != ""
       and (is_seen or goal.member != "" or goal.name == "")
       and Texts.starts_with(text = path, front = r.joined([d.home, "/src/"]))
@@ -306,7 +304,7 @@ positional fn later(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], id: [u
 positional fn blocks_at(d: &OpenTexts.Desk, at: u32, line: u32?, j: &JsonTrees.Tree) -> Grammar.Span {
   let own = &d.document(at)[0] else { return Grammar.Span(0, 0) }
   if line == none { return Grammar.Span(0, 0) }
-  let tree = unsafe { &OpenTexts.file_at(own.file)[0].tree }
+  let tree = unsafe { &Files.file_at(own.file)[0].tree }
   let byte = Replies.byte_at(tree.tokens.source, number(&j, line), 0)
   let item = Goals.item_at(&tree, byte)
   return if item == 0 then Grammar.Span(0, 0) else tree.span(item)
@@ -344,14 +342,14 @@ positional fn request(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], give
     // An editor of a large text asks for the lines in sight.
     let range: u32? = j.member(given, "range")
     let own = &d.document(at)[0] else { return Hovers.nothing(&d) }
-    let text = unsafe { OpenTexts.text_at(own.file) }
+    let text = unsafe { Files.text_at(own.file) }
     let from = place(&j, text, j.member(range, "start"))
     return Tints.tokens(&d, at, Grammar.Span(from, place(&j, text, j.member(range, "end"))))
   }
   if method == "textDocument/codeAction" {
     let range: u32? = j.member(given, "range")
     let own = &d.document(at)[0] else { return Hovers.nothing(&d) }
-    let text = unsafe { OpenTexts.text_at(own.file) }
+    let text = unsafe { Files.text_at(own.file) }
     let kind = j.text(j.first_of(j.at(given, ["context", "only"]))) else ""
     return Fixes.actions(
       &d,
@@ -387,7 +385,7 @@ fn traces(value: [u8]) -> bool { return value == "messages" or value == "verbose
 // The byte of the document [at] where the author asks.
 positional fn byte_of(d: &OpenTexts.Desk, j: &JsonTrees.Tree, at: u32, given: u32?) -> u32 {
   let own = &d.document(at)[0] else { return 0 }
-  return place(&j, unsafe { OpenTexts.text_at(own.file) }, j.member(given, "position"))
+  return place(&j, unsafe { Files.text_at(own.file) }, j.member(given, "position"))
 }
 
 positional fn initialize(d: &OpenTexts.Desk, j: &JsonTrees.Tree, given: u32?) {
@@ -492,7 +490,7 @@ positional fn notice(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], given
     while one != none bound greatest(u32) {
       let path = FileNames.path_of(j.text(j.member(one, "uri")) else "", &d.shell()[0].room)
       // What an editor has open counts, whatever the disk says.
-      let is_known = d.newest(path) != 0 and unsafe { OpenTexts.text_at(d.newest(path)) } == (m.read(path) else "")
+      let is_known = d.newest(path) != 0 and unsafe { Files.text_at(d.newest(path)) } == (m.read(path) else "")
       if path != "" and d.find_path(path) == nowhere and not is_known {
         d.forget_text(path)
         d.stale(path)
@@ -506,7 +504,7 @@ positional fn notice(d: &OpenTexts.Desk, j: &JsonTrees.Tree, method: [u8], given
 positional fn changed(d: &OpenTexts.Desk, j: &JsonTrees.Tree, at: u32, version: [u8], all: u32?) {
   let own = &d.document(at)[0] else { return }
   let r = &d.shell()[0].room
-  var text = unsafe { OpenTexts.text_at(own.file) }
+  var text = unsafe { Files.text_at(own.file) }
   var one: u32? = j.first_of(all)
   while one != none bound greatest(u32) {
     let now = j.text(j.member(one, "text")) else ""

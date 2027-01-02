@@ -41,6 +41,7 @@ import Program
 import Supplies
 import SystemErrors
 import Texts
+import Views
 
 positional fn work(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source) {
   let why = stack(GitTroubles.Trouble)
@@ -246,7 +247,7 @@ positional fn unsaid(t: &GitRuns.Run, third: GitIds.Id) {
     let refs = stack(GitRefs.Refs)
     refs.open(&arena.source)
     let tail = stack([u8; length(bytes)])
-    for i in 0..length(tail) { tail[i] = 'a' }
+    tail = 'a'
     let target = t.room.joined(stack(["refs/heads/", tail[..]]))
     let name = "refs/heads/short"
     let done = refs.point(&t.r, name, target, GitRuns.note("short"), &why)
@@ -367,10 +368,7 @@ positional fn breaks_off(t: &GitRuns.Run, from: &Memory.Source) {
   let _ = t.commit("z", &from)
   let last = t.entry_of("z", &from)
   t.goes("back again", t.goes_to("main", &from, &why), &why)
-  let digits = GitIds.digits(last.id, t.r.naming, stack([u8; GitIds.most_digits]))
-  let front: [u8] = digits[0..2] else ""
-  let rest: [u8] = digits[2..] else ""
-  let object = t.room.joined(stack(["one/.git/objects/", front, "/", rest]))
+  let object = t.object_file("one", last.id)
   let was = t.text_of(object)
   t.drop(object)
   t.is_refused("a commit that lacks a file", t.goes_to("other", &from, &why), .absent, &why)
@@ -474,7 +472,7 @@ positional fn merging(t: &GitRuns.Run, first: GitIds.Id, from: &Memory.Source) {
   let id = t.commit("merged", &from)
   let text = stack(Lists.List(u8))
   let c = stack(GitObjects.Commit)
-  let is_read = t.r.store.read_as(id, .commit, &text, &t.room, &why) and c.parse(text.used(), t.r.naming)
+  let is_read = t.r.store.read_commit(id, &c, &text, &t.room, &why)
   t.goes("the end of the merge", is_read and c.parents == 2, &why)
   t.holds("has both sides", c.parent(0).number == before.id.number and c.parent(1).number == other.id.number)
   let is_over = not t.is_there("one/.git/MERGE_HEAD") and not t.is_there("one/.git/MERGE_MSG")
@@ -588,7 +586,7 @@ positional fn takes(
   sender.open(&from)
   let _ = sender.add(id, kind, GitIds.Id())
   if not sender.write(&t.r.store, true, &pack, &why) { return false }
-  let system = unsafe { &view_from_pointer(&[Pages.System], t.system, 1)[0] }
+  let system = unsafe { &Pages.system_at(u64(t.system))[0] }
   let v = stack(GitReceives.Receiver)
   if not v.begin(&t.r.store, &system, 1, [], limits, &from, &why) { return false }
   if not v.feed(pack.used(), &why) {
@@ -617,7 +615,7 @@ positional fn thin_pack(t: &GitRuns.Run, base: GitIds.Id) -> [u8] {
 // A thin pack fits until the receiver puts the missing base in it.
 positional fn borrowed(t: &GitRuns.Run, from: &Memory.Source) {
   let why = stack(GitTroubles.Trouble)
-  let system = unsafe { &view_from_pointer(&[Pages.System], t.system, 1)[0] }
+  let system = unsafe { &Pages.system_at(u64(t.system))[0] }
   let base = t.r.store.write(.blob, "base", &why) else GitIds.Id()
   let id = GitIds.of(t.r.naming, .blob, "next") else GitIds.Id()
   let pack = thin_pack(&t, base)
@@ -645,14 +643,14 @@ positional fn borrowed(t: &GitRuns.Run, from: &Memory.Source) {
 // again, so it has to be refused as it comes.
 positional fn chains(t: &GitRuns.Run, from: &Memory.Source) {
   let why = stack(GitTroubles.Trouble)
-  let system = unsafe { &view_from_pointer(&[Pages.System], t.system, 1)[0] }
+  let system = unsafe { &Pages.system_at(u64(t.system))[0] }
   let packer = stack(Deflates.Packer)
   packer.open(&t.room)
   for is_short in stack([true, false]) {
     let count: u32 = if is_short then GitPacks.most_chain - 2 else GitPacks.most_chain - 1
     let pack = stack(Lists.List(u8))
     let bytes = stack([u8; 4])
-    store(u32, bytes, bswap(count + 1))
+    Views.write_big_number(&bytes, 0, 4, count + 1)
     t.room.push_all(&pack, "PACK\0\0\0\u{2}")
     t.room.push_all(&pack, bytes)
     var before = pack.count
@@ -695,7 +693,7 @@ positional fn chains(t: &GitRuns.Run, from: &Memory.Source) {
 // A pack that has one object two times. An index of it could name each only once.
 positional fn doubles(t: &GitRuns.Run, from: &Memory.Source) {
   let why = stack(GitTroubles.Trouble)
-  let system = unsafe { &view_from_pointer(&[Pages.System], t.system, 1)[0] }
+  let system = unsafe { &Pages.system_at(u64(t.system))[0] }
   let packer = stack(Deflates.Packer)
   packer.open(&t.room)
   let pack = stack(Lists.List(u8))
@@ -716,8 +714,8 @@ positional fn doubles(t: &GitRuns.Run, from: &Memory.Source) {
   // A pack whose header is refused must not be taken for open on a second look.
   let idx_bytes = 8 + 256 * 4 + 2 * GitIds.bytes_of(t.r.naming)
   let idx = stack([u8; 8 + 256 * 4 + 2 * GitIds.most_bytes])
-  store(u32, idx, bswap(u32(0xFF744F63)))
-  store(u32, idx[4..], bswap(u32(2)))
+  Views.write_big_number(&idx, 0, 4, u32(0xFF744F63))
+  Views.write_big_number(&idx, 4, 4, u32(2))
   t.put("badpack/pack-bad.idx", idx[0..idx_bytes])
   t.put("badpack/pack-bad.pack", "BADP\0\0\0\u{2}\0\0\0\0")
   let packs = stack(GitPacks.Packs)
@@ -893,7 +891,7 @@ unsafe fn command(start: ptr) -> u32 {
   let disk = stack(SystemErrors.Failure)
   let words = stack(Lists.List(Environment.Argument))
   if not p.open(start, &disk) or not p.environment.arguments(&p.room, &words, &disk) { return p.end(2) }
-  let folder = (words.used()[0] else Environment.Argument()).text
+  let folder = Environment.word(words.used(), 0)
   let top = p.environment.whole_path(folder, &p.room, &disk) else ""
   if folder == "" or top == "" or not FileSystem.create_folder(top, &disk) {
     Console.write_error("gittrials <a folder that is not there yet>\n")

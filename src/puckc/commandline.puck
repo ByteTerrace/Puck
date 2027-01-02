@@ -2016,7 +2016,7 @@ example {
     text = opt_seconds.says,
     part = Texts.decimal(profile_world_seconds, stack([u8; Texts.longest_number])),
   ) != none
-  Texts.find(text = opt_judge.says, part = Texts.decimal(judge_most_runs, stack([u8; Texts.longest_number]))) != none
+  Texts.contains(text = opt_judge.says, part = Texts.decimal(judge_most_runs, stack([u8; Texts.longest_number])))
 }
 
 example {

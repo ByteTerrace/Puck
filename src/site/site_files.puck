@@ -33,9 +33,9 @@ entry(start: ptr) -> u32 {
   let words = stack(Lists.List(Environment.Argument))
   if not w.p.environment.arguments(&w.p.room, &words, &w.why) { return w.p.end(2) }
   let what = words.used()
-  let a = what[1].text else ""
-  let b = what[2].text else ""
-  let first = what[0].text else ""
+  let a = Environment.word(what, 1)
+  let b = Environment.word(what, 2)
+  let first = Environment.word(what, 0)
   let is_done = if first == "new" then begins(&w, a)
       else if first == "copy" then SiteSources.copies("", "", a, b, &w.p.room, &w.why)
       else if first == "file" then writes_file(&w, a)

@@ -61,8 +61,6 @@ positional fn variant_of(text: [u8], of: Layouts.Type, number: u64) -> Layouts.V
   return Layouts.Variant()
 }
 
-positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) { room.push_all(&to, text) }
-
 positional fn put_name(room: &Supplies.Supply, to: &Lists.List(u8), name: [u8]) {
   room.push(&to, '"')
   room.push_all(&to, name)      // Names of a layout have letters, digits and `_`.
@@ -78,13 +76,13 @@ export positional fn write(
   to: &Lists.List(u8),
 ) depth deepest bound greatest(u32) {
   let of = h.types[type] else {
-    put(&room, &to, "null")
+    room.push_all(&to, "null")
     return
   }
   let low = number_at(h, at, of.bytes)
   let digits = stack([u8; Texts.longest_number])
   match of.kind {
-    truth { put(&room, &to, if low != 0 then "true" else "false") }
+    truth { room.push_all(&to, if low != 0 then "true" else "false") }
     n8, n16, n32, n64 { room.push_number(&to, low) }
     s8, s16, s32, s64, snorm16 { room.push_number(&to, signed_of(low, of.bytes)) }
     n128, s128, n256, s256 {
@@ -94,65 +92,65 @@ export positional fn write(
       let is_negative = (of.kind == .s128 or of.kind == .s256) and bytes > 0 and whole[max(bytes, 1) - 1] >= 128
       if is_negative { for k in bytes..32 { whole[k] = 255 } }
       let number = load(u256, whole)
-      if is_negative { put(&room, &to, "-") }
+      if is_negative { room.push_all(&to, "-") }
       room.push_number(&to, if is_negative then wrap(0 - number) else number)
     }
-    fixed64, fixed32 { put(&room, &to, Texts.decimal_fixed64(from_raw(signed_of(low, of.bytes)), &digits)) }
-    unit64 { put(&room, &to, Texts.decimal_unit64(unit_from_raw(signed_of(low, of.bytes)), &digits)) }
+    fixed64, fixed32 { room.push_all(&to, Texts.decimal_fixed64(from_raw(signed_of(low, of.bytes)), &digits)) }
+    unit64 { room.push_all(&to, Texts.decimal_unit64(unit_from_raw(signed_of(low, of.bytes)), &digits)) }
     vector, array {
       let each = h.types[of.of] else { return }
       let step = if of.kind == .array then each.stride() else each.bytes
-      put(&room, &to, "[")
+      room.push_all(&to, "[")
       for k in 0..of.count {
-        if k > 0 { put(&room, &to, ",") }
+        if k > 0 { room.push_all(&to, ",") }
         write(&room, h, of.of, sat(at + sat(k * step)), &to) else { return }
       }
-      put(&room, &to, "]")
+      room.push_all(&to, "]")
     }
     record {
       let r = stack(Readers.Reader)
       r.open(h.text[of.of..] else "")
       let one = stack(Layouts.Field)
-      put(&room, &to, "{")
+      room.push_all(&to, "{")
       for k in 0..of.count {
         Layouts.next_field(r = &r, to = &one)
         if r.cut { break }
-        if k > 0 { put(&room, &to, ",") }
+        if k > 0 { room.push_all(&to, ",") }
         put_name(&room, &to, one.key)
-        put(&room, &to, ":")
+        room.push_all(&to, ":")
         write(&room, h, one.type, sat(at + one.offset), &to) else { return }
       }
-      put(&room, &to, "}")
+      room.push_all(&to, "}")
     }
     pool {
       let each = h.types[of.of] else { return }
       var is_first = true
-      put(&room, &to, "{")
+      room.push_all(&to, "{")
       for slot in 0..of.count {
         if not is_taken(h, at, slot) { continue }
-        put(&room, &to, if is_first then "\"" else ",\"")
+        room.push_all(&to, if is_first then "\"" else ",\"")
         is_first = false
         room.push_number(&to, slot)
-        put(&room, &to, "\":")
+        room.push_all(&to, "\":")
         write(&room, h, of.of, sat(sat(at + of.room) + sat(slot * each.stride())), &to) else { return }
       }
-      put(&room, &to, "}")
+      room.push_all(&to, "}")
     }
     handle {
       let generation = number_at(h, sat(at + 4), 4)
       if generation == 0 {
-        put(&room, &to, "null")
+        room.push_all(&to, "null")
         return
       }
-      put(&room, &to, "{\"slot\":")
+      room.push_all(&to, "{\"slot\":")
       room.push_number(&to, number_at(h, at, 4))
-      put(&room, &to, ",\"generation\":")
+      room.push_all(&to, ",\"generation\":")
       room.push_number(&to, generation)
-      put(&room, &to, "}")
+      room.push_all(&to, "}")
     }
     named { write_named(&room, h, of, at, &to) else { return } }
     id { write(&room, h, of.of, at, &to) else { return } }
-    none, float16, float32 { put(&room, &to, "null") }
+    none, float16, float32 { room.push_all(&to, "null") }
   }
 }
 
@@ -166,7 +164,7 @@ positional fn write_named(
   if of.folded {
     let stored = h.block[at..u64(at) + of.bytes] else { return }
     let value = Layouts.unfold(part = of, stored = stored) else {
-      put(&room, &to, "null")
+      room.push_all(&to, "null")
       return
     }
     let bytes = stack([u8; 16])
@@ -180,21 +178,21 @@ positional fn write_named(
     of.open_variants(text = h.text, r = &r)
     let one = stack(Layouts.Variant)
     var is_first = true
-    put(&room, &to, "[")
+    room.push_all(&to, "[")
     for _ in 0..r.entries() {
       Layouts.next_variant(r = &r, form = of.form, to = &one)
       if one.number == 0 or number & one.number != one.number { continue }
-      if not is_first { put(&room, &to, ",") }
+      if not is_first { room.push_all(&to, ",") }
       is_first = false
       put_name(&room, &to, one.key)
     }
-    put(&room, &to, "]")
+    room.push_all(&to, "]")
     return
   }
   let one = variant_of(h.text, of, number)
   if of.form == .optional {
     if one.type == Layouts.nothing {
-      put(&room, &to, "null")
+      room.push_all(&to, "null")
     } else {
       write(&room, h, one.type, sat(at + of.room), &to) else { return }
     }
@@ -208,11 +206,11 @@ positional fn write_named(
     put_name(&room, &to, one.key)
     return
   }
-  put(&room, &to, "{")
+  room.push_all(&to, "{")
   put_name(&room, &to, one.key)
-  put(&room, &to, ":")
+  room.push_all(&to, ":")
   write(&room, h, one.type, sat(at + of.room), &to) else { return }
-  put(&room, &to, "}")
+  room.push_all(&to, "}")
 }
 
 /// Writes what a function answered, whose layout has it as [Held.block]: a `T?` that is there, in a member `value`
@@ -340,10 +338,10 @@ export positional fn put_lines(
     }
     return
   }
-  put(&room, &to, name)
-  put(&room, &to, if name == "" then "" else " = ")
+  room.push_all(&to, name)
+  room.push_all(&to, if name == "" then "" else " = ")
   put_plain(&room, &to, of)
-  put(&room, &to, "\n")
+  room.push_all(&to, "\n")
 }
 
 positional fn all_digits(text: [u8]) -> bool { return text != "" and all(for c in text { Texts.is_digit(c = c) }) }
@@ -365,22 +363,22 @@ positional fn put_plain(room: &Supplies.Supply, to: &Lists.List(u8), of: Json.Va
     text {
       let bytes: &[u8] = room.zeros(length(of.written_as()))
       let text = of.text_of(&bytes) else ""
-      put(&room, &to, text)
+      room.push_all(&to, text)
     }
-    empty { put(&room, &to, "none") }
+    empty { room.push_all(&to, "none") }
     list {
       let all = stack(of.items())
       var is_first = true
-      put(&room, &to, "(")
+      room.push_all(&to, "(")
       while all.next() bound most_beside {
-        if not is_first { put(&room, &to, ", ") }
+        if not is_first { room.push_all(&to, ", ") }
         is_first = false
-        put(&room, &to, all.value.written_as())
+        room.push_all(&to, all.value.written_as())
       }
-      put(&room, &to, ")")
+      room.push_all(&to, ")")
     }
-    object { put(&room, &to, "{}") }
-    nothing, truth, number { put(&room, &to, of.written_as()) }
+    object { room.push_all(&to, "{}") }
+    nothing, truth, number { room.push_all(&to, of.written_as()) }
   }
 }
 

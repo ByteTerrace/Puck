@@ -193,6 +193,6 @@ example {
   w.shortened() == "[-2, 2) is <a href=\"#diagnostics\">refused</a>"
   w.clear()
   render(&w, &menu, "## Bits\n\n| Name | Value |\n|---|---|\n| or | `a \\| b` |\n")
-  Texts.find(text = w.shortened(), part = "<td><code>a | b</code></td>") != none
+  Texts.contains(text = w.shortened(), part = "<td><code>a | b</code></td>")
   not render(&w, &menu, "## Bits\n| missing divider |")
 }

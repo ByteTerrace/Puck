@@ -101,25 +101,25 @@ export positional fn find_each(
 
 positional fn find_words(query: Query, text: [u8], to: &[Parts.Span]) -> Found {
   let words = query.text.shown()
-  let small = Texts.lowercase(c = words[0] else 0)
-  let large = Texts.uppercase(c = words[0] else 0)
   var count: u32 = 0
   var at: u64 = 0
   while at + length(words) <= length(text) bound Views.most {
     let rest = text[at..]
-    let here: u64? = if query.is_exact then (if let k = Texts.find(text = rest, part = words) then u64(k) else none)
-        else first_position(for c in rest where c == small or c == large)
-    at += here else { break }
-    let piece = text[at..at + length(words)] else ""
-    let is_it = piece == words or (not query.is_exact and Texts.is_same_word(a = piece, b = words))
+    let here: u64? = if query.is_exact then Texts.find(text = rest, part = words)
+        else Texts.find_any_case(text = rest, part = words)
+    let found = here else { break }
+    at = sat(at + found)
     let is_apart = not query.is_word
         or ((not Texts.is_name_byte(c = text[sat(at - 1)] else ' ') or at == 0)
             and not Texts.is_name_byte(c = text[at + length(words)] else ' '))
-    if not is_it or not is_apart { at += 1 continue }
+    if not is_apart {
+      sat(at += 1)
+      continue
+    }
     if count >= length(to) { return Found(count = count, is_more = true) }
     to[count] = Parts.Span(from = sat(u32(at)), bytes = u32(length(words)))
     count += 1
-    at += length(words)
+    sat(at += length(words))
   }
   return Found(count = count)
 }

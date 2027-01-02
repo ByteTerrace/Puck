@@ -1,5 +1,5 @@
 /// Chooses the instructions for what crosses the edge of a function: its parameters and results, its calls, and the
-/// addresses of what lies outside of it (`spec/abi.md` §1 and §2). [Conventions] says where each word goes, and the
+/// addresses of what lies outside of it (`spec/abi.md` §1 and §2). [Chips.Locator] says where each word goes, and the
 /// names of thunks and imports are those that `Linker` knows them by.
 module IselCalls
 import Chips
@@ -44,7 +44,7 @@ export positional fn parameters(s: &Leaves.Work) {
   let kinds = stack(Lists.List(Kinds.Kind))
   for k in 0..entry.params.count {
     let value = wrap(entry.params.at + k)
-    s.put_kinds(s.type_of(value), &kinds)
+    s.put_kinds(s.body.type_of(value), &kinds)
     s.expect(value, &to)
   }
   let l = stack(Chips.locator(s.chip))
@@ -71,9 +71,9 @@ export positional fn leave(s: &Leaves.Work, step: Pir.Step) {
   let takes = stack(Lists.List(Kinds.Kind))
   let gives = stack(Lists.List(Kinds.Kind))
   let uses = stack(Lists.List(Lir.Arg))
-  for k in 0..entry.params.count { s.put_kinds(s.type_of(wrap(entry.params.at + k)), &takes) }
+  for k in 0..entry.params.count { s.put_kinds(s.body.type_of(wrap(entry.params.at + k)), &takes) }
   for v in s.body.reads(step) {
-    s.put_kinds(s.type_of(v), &gives)
+    s.put_kinds(s.body.type_of(v), &gives)
     s.hand(v, &uses)
   }
   let l = stack(Chips.locator(s.chip))
@@ -93,7 +93,7 @@ positional fn send(s: &Leaves.Work, step: Pir.Step, from: u32, to: Lir.Call, poi
   let reads = s.body.reads(step)
   for k in u64(from)..length(reads) {
     let value = reads[k] else { break }
-    s.put_kinds(s.type_of(value), &takes)
+    s.put_kinds(s.body.type_of(value), &takes)
     s.hand(value, &uses)
   }
   if pointer != .absent {
@@ -102,7 +102,7 @@ positional fn send(s: &Leaves.Work, step: Pir.Step, from: u32, to: Lir.Call, poi
   }
   for k in 0..step.results.count {
     let value = wrap(step.results.at + k)
-    s.put_kinds(s.type_of(value), &gives)
+    s.put_kinds(s.body.type_of(value), &gives)
     s.expect(value, &defs)
   }
   let l = stack(Chips.locator(s.chip))
@@ -119,8 +119,8 @@ positional fn outbound(s: &Leaves.Work, step: Pir.Step, from: u32, convention: P
   let takes = stack(Lists.List(Kinds.Kind))
   let gives = stack(Lists.List(Kinds.Kind))
   let reads = s.body.reads(step)
-  for k in u64(from)..length(reads) { s.put_kinds(s.type_of(reads[k]), &takes) }
-  for k in 0..step.results.count { s.put_kinds(s.type_of(wrap(step.results.at + k)), &gives) }
+  for k in u64(from)..length(reads) { s.put_kinds(s.body.type_of(reads[k]), &takes) }
+  for k in 0..step.results.count { s.put_kinds(s.body.type_of(wrap(step.results.at + k)), &gives) }
   let own = if convention == .c and s.executable then s.platform else convention
   // An image calls a `c` function through a slot, which gets the thunk of its own platform.
   let slot = convention == .c and not s.executable
@@ -208,7 +208,7 @@ export positional fn direction(s: &Leaves.Work, value: u32, of: u32) {
   let defs = stack(Lists.List(Lir.Arg))
   s.hand(of, &uses)
   s.expect(value, &defs)
-  let lanes: u32 in 2..=4 = clamp(u32(s.type_of(of).lanes), 2, 4)
+  let lanes: u32 in 2..=4 = clamp(u32(s.body.type_of(of).lanes), 2, 4)
   let registers = Chips.row(s.chip).lanes_of_routines
   let at = s.code.places.count
   for k in 0..lanes {

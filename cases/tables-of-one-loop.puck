@@ -1,0 +1,54 @@
+/// The loop in the list of a constant is read once for all its turns. What holds in one of them is no advice about the
+/// others, and what only a turn by itself can say still counts.
+module TablesOfOneLoop
+
+const turns: u32 = 9
+
+// In the first turns the index is there and in the last ones it is not, so the `else` is needed.
+const padded: [u8; turns] = [for i in 0..turns { "a text"[i] else (if i == turns - 1 then 'b' else ' ') }]
+
+// The first number of the counter is not the first place of the table.
+const late: [u32; 4] = [for i in 3..7 { i * 10 }]
+const closed: [u8; 3] = [for i: u8 in 253..=255 { i }]
+const below: [i32; 4] = [for i in -2..2 { i * 3 }]
+const wide: [i8; 200] = [for i: i8 in -100..100 { i }]
+const mixed: [u32; 5] = [for i in 2..5 { i } 7, 9]
+const nested: [[u32; 3]; 2] = [for k in 0..2 { [for i in 0..3 { 10 * k + i }] }]
+
+struct Pair { one: u32 is_even: bool half: fixed64 }
+const pairs: [Pair; 5] = [for i in 0..5 { Pair(one = i, is_even = i % 2 == 0, half = fixed64(i) / 2) }]
+
+fn slow(n: u32, rounds: u32) -> u32 {
+  var all = n
+  for _ in 0..rounds { all = all ^ (all >> 1) ^ 3 }
+  return all
+}
+
+const some: [bool; 20] = [for i in 0..20 {
+    if i % 5 == 4 { return slow(n = i, rounds = 7) == i }
+    true
+  }]
+
+// One element takes more steps than a value may by itself, and has those that the others leave.
+const long: [u32; 16] = [for i in 0..16 { slow(n = i, rounds = if i == 3 then 1500000 else 1) & 0 }]
+
+// Here all turns take more than they may together, and none of them more than a value.
+const longer: [u32; 40] = [for i in 0..40 { slow(n = i, rounds = 500000) & 0 }]
+
+// Of all turns together `sat` is needless, which a reading of each by itself does not say.
+const next: [u32; 3] = [for i in 1..4 { sat(i + 1) }]
+
+example {
+  padded[0] == 'a' and padded[1] == ' ' and padded[5] == 't' and padded[6] == ' ' and padded[8] == 'b'
+  late[0] == 30 and late[3] == 60
+  closed[0] == 253 and closed[2] == 255
+  below[0] == -6 and below[3] == 3
+  wide[0] == -100 and wide[199] == 99
+  mixed[0] == 2 and mixed[1] == 3 and mixed[2] == 4 and mixed[3] == 7 and mixed[4] == 9
+  nested[0][2] == 2 and nested[1][0] == 10 and nested[1][2] == 12
+  pairs[3].one == 3 and not pairs[3].is_even and pairs[4].is_even and pairs[3].half == 1.5
+  some[3] and long[15] == 0 and longer[39] == 0
+  next[0] == 2 and next[2] == 4
+}
+
+property(i: u32 in 0..20) { some[i] == (i % 5 != 4 or slow(n = i, rounds = 7) == i) }

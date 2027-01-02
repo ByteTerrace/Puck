@@ -143,10 +143,8 @@ positional fn refuse(r: &Reader, why: [u8]) -> bool {
 // Goes on to the next line that says something. Returns `false` at the end.
 positional fn next_line(r: &Reader) -> bool {
   while r.at < length(r.whole) bound greatest(u32) {
-    let rest = r.whole[r.at..]
-    let long = Texts.end_of_part(rest, '\n')
     r.word = r.at
-    r.end = r.at + long
+    r.end = Texts.line_end(r.whole, r.at)
     r.at = r.end + 1
     sat(r.line += 1)
     if r.end != 0 and r.whole[r.end - 1] == '\r' { r.end -= 1 }
@@ -270,7 +268,7 @@ export positional fn world_in(head: &Head, name: [u8]) -> u32 in 0..worlds_most?
 }
 
 positional fn is_hex(text: [u8], most: u64) -> bool {
-  return text != "" and length(text) <= most and all(for c in text { Texts.is_lower_hex(c = c) })
+  return text != "" and length(text) <= most and Texts.is_all_lower_hex(text)
 }
 
 // ---- The ticks
@@ -290,6 +288,14 @@ const models: [Called] = [
   ("deck", .deck), ("dualsense", .dualsense), ("edge", .edge), ("switch", .switch_pro), ("steam", .steam),
   ("triton", .triton)
 ]
+/// The word for [model] in a text, which is empty for [Model.plain].
+export positional fn model_word(model: Model) -> [u8] {
+  return first(for it in models where it.model == model { it.word }) else ""
+}
+
+example {
+  model_word(.switch_pro) == "switch" and model_word(.edge) == "edge" and model_word(.plain) == ""
+}
 
 /// Reads the next line with a tick into [s]. Returns `false` at the end of the text, or with the first line that is
 /// wrong ([Reader.wrong]).
@@ -379,10 +385,10 @@ positional fn read_act(r: &Reader, s: &Step) -> bool {
     text, compose {
       // One blank behind the word, and then all of the line, also a `#`.
       let start = min(sat(r.word + 1), length(r.whole))
-      r.end = start + Texts.end_of_part(r.whole[start..], '\n')
+      r.end = Texts.line_end(r.whole, start)
       if (r.whole[r.word] else ' ') == '\n' { r.end = r.word }
       s.words = r.whole[start..r.end] else ""
-      if Texts.ends_with(text = s.words, end = "\r") { s.words = s.words[0..length(s.words) - 1] else "" }
+      s.words = Texts.without_end(text = s.words, end = "\r") else s.words
       if s.words == "" and s.act == .text { return r.refuse("`text` takes what is written") }
       r.word = r.end
       return true

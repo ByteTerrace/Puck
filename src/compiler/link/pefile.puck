@@ -130,12 +130,12 @@ struct Section {
 // The file in the making. All of it is written twice. The first time the tape has no room and only counts, and what
 // stands here of parts further on is not known yet. The second time it is.
 struct File {
-  tape: Binaries.Tape
+  tape: Executables.Tape
   // The sections so far, as the file will hold them, and behind them the one that is being written.
   sections: [Section; most_sections + 1]
   count: u32 in 0..=most_sections
   // Where that one begins in memory.
-  at: u64 in 0..=Binaries.far
+  at: u64 in 0..=Executables.far
   places: Binaries.Places
   unwind: u32
   // Where the names of the imports and of the libraries lie in memory.
@@ -166,7 +166,7 @@ positional fn end(f: &File) {
   f.tape.align(file_page)
   last.size = clamp(size)
   last.held = clamp(sat(f.tape.used - last.offset))
-  f.at = Binaries.up(x = f.at + size, to = page)
+  f.at = Executables.up(x = f.at + size, to = page)
   f.count = count + 1
 }
 
@@ -196,7 +196,7 @@ positional fn since(f: &File, at: u32) -> Directory {
 
 // Takes room for all that the tape has counted and for the headers of so many sections, and begins again behind them.
 positional fn rewind(f: &File, from: &Memory.Source) -> bool {
-  let first = Binaries.up(x = sections_at + size(Section) * f.count, to = file_page)
+  let first = Executables.up(x = sections_at + size(Section) * f.count, to = file_page)
   f.tape.to = alloc([u8; first + f.tape.used], &from) else { return false }
   f.tape.used = first
   f.sections[0].offset = clamp(first)
@@ -285,7 +285,7 @@ positional fn put_imports(f: &File, image: &Binaries.Image, slots: &Binaries.Slo
 positional fn put_identity(f: &File, who: &Resources.Identity) {
   if who.file != "" {
     let at = f.next(".rsrc\0\0\0", .data | .read)
-    // [Resources] writes to a tape of the old writers of files.
+    // [Resources] takes an empty tape and counts its places from the start of it.
     let t = stack(Executables.Tape)
     t.to = &f.tape.to[f.tape.used..] else []
     Resources.write(t = &t, who = &who, at = at)
@@ -462,7 +462,7 @@ fn program_bytes(file: [u8], certificates: Directory) -> u64? {
     let size = load(u32, all[at..]) else { return none }
     let kind = load(u32, all[at + 4..]) else { return none }
     if size <= certificate_head or at + size > length(all) or kind != signed_data { return none }
-    at = Binaries.up(x = at + size, to = certificate_step)
+    at = Executables.up(x = at + size, to = certificate_step)
   }
   return start
 }

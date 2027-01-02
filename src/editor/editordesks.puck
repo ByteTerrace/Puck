@@ -16,6 +16,9 @@ export const most_path: u32 = 512
 
 /// The capacities of what is marked in the texts.
 export const most_problems: u32 = 2048
+/// How many places of a snippet Tab goes to: [most_numbered] with a number, and the end.
+export const most_stops: u32 = most_numbered + 1
+export const most_numbered: u32 = 16
 export const most_problem_words: u32 = 262144
 export const most_names: u32 = 16384
 export const most_same: u32 = 1024
@@ -122,9 +125,9 @@ export struct Desk {
   /// The lines that were copied with nothing selected, which are pasted as lines, or nothing.
   line_copy: Parts.Written(65536)
   /// The places of a snippet that Tab goes to, in order, and which of them is next.
-  stop_count: u32 in 0..=16 = 0
+  stop_count: u32 in 0..=most_stops = 0
   stop_next: u32 = 0
-  stops: [Parts.Span; 16]
+  stops: [Parts.Span; most_stops]
   /// Room for a text that is written from another one.
   scratch: [u8; EditorTexts.most_bytes]
 }
@@ -136,14 +139,14 @@ export positional fn has_text(desk: Desk) -> bool { return desk.now < most_docum
 
 /// Returns the number of the text of this file, or [nowhere] if it is not open.
 export positional fn find(desk: Desk, path: [u8]) -> u32 {
-  for k in 0..most_documents {
-    if desk.documents[k].used != 0 and desk.documents[k].path.shown() == path { return k }
-  }
-  return nowhere
+  return first(for k in 0..most_documents where desk.documents[k].used != 0 and desk.documents[k].path.shown() == path)
+      else nowhere
 }
 
-/// What became of a file that was to be opened.
-export enum Opened: u8 { well = 0 too_long = 1 }
+/// Returns the shown document, or none of them if no text is shown.
+export positional fn showing(desk: &Desk) -> &[Document] {
+  return if desk.now < most_documents then desk.documents[desk.now..desk.now + 1] else desk.documents[0..0]
+}
 
 /// Opens a file, or takes the new text of an open one. The history stays, so that the user can undo what somebody else
 /// changed. Returns its number, or [nowhere] if the text is too long.
@@ -381,14 +384,14 @@ export positional fn knows_folds(desk: &Desk) {
   if desk.now >= most_documents { return }
   desk.known_at = desk.documents[desk.now].text.history.now
   desk.known_count = desk.foldable_count
-  for k in 0..desk.known_count { desk.known[k] = desk.foldable[k] }
+  Views.copy_items(to = &desk.known, from = desk.foldable[0..desk.known_count])
 }
 
 // Takes what was known back, if the text is what it was then.
 positional fn recalls(desk: &Desk) {
   if desk.now >= most_documents or desk.documents[desk.now].text.history.now != desk.known_at { return }
   desk.foldable_count = desk.known_count
-  for k in 0..desk.known_count { desk.foldable[k] = desk.known[k] }
+  Views.copy_items(to = &desk.foldable, from = desk.known[0..desk.known_count])
 }
 
 positional fn count_lines(text: [u8]) -> u32 { return sat(u32(count(for c in text where c == '\n')) + 1) }
@@ -710,16 +713,16 @@ example {
   desk.server = .ready
   let n = desk.open("/a.puck", "a\nb", false)
   desk.show(n)
-  Texts.find(text = desk.wire.sent(), part = "\"version\":2,\"text\":\"a\\nb\"") != none
+  Texts.contains(text = desk.wire.sent(), part = "\"version\":2,\"text\":\"a\\nb\"")
   desk.wire.clear_sent()
   desk.put(n, 2, 2, "x\n", .other)
   desk.put(n, 4, 5, "c", .other)
   desk.ask_at(.hover, "textDocument/hover", 2, "")
-  Texts.find(
+  Texts.contains(
     text = desk.wire.sent(),
     part = "\"version\":4},\"contentChanges\":[{\"range\":{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":1,\"character\":0}},\"text\":\"x\\n\"},{\"range\":{\"start\":{\"line\":2,\"character\":0},\"end\":{\"line\":2,\"character\":1}},\"text\":\"c\"}]",
-  ) != none
-  Texts.find(text = desk.wire.sent(), part = "\"position\":{\"line\":1,\"character\":0}}") != none
+  )
+  Texts.contains(text = desk.wire.sent(), part = "\"position\":{\"line\":1,\"character\":0}}")
 }
 
 // The text that was shown longest ago makes room, and the shown one stays.

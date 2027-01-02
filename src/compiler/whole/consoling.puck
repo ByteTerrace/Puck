@@ -178,32 +178,33 @@ positional fn put_note(r: &Supplies.Supply, n: Note) -> [u8] {
   let to = stack(Lists.List(u8))
   r.push(&to, u8(n.does))
   for text in stack([n.says, n.world, n.layout]) {
-    r.push(&to, u8(min(length(text), 255)))
-    r.push_all(&to, text[0..min(length(text), 255)])
+    put_name(&r, &to, text)
   }
-  let numbers = stack([u8; 4])
-  store(u32, numbers, n.type)
-  r.push_all(&to, numbers)
+  r.push_bytes(&to, n.type)
   for part in n.parts {
-    r.push(&to, u8(min(length(part.name), 255)))
-    r.push_all(&to, part.name[0..min(length(part.name), 255)])
-    store(u32, numbers, part.index)
-    r.push_all(&to, numbers)
+    put_name(&r, &to, part.name)
+    r.push_bytes(&to, part.index)
   }
   return to.used()
+}
+
+// Puts [text] behind [to] for [Readers.long_text]. It is never cut: a note past [Consoles.note_most] is refused.
+positional fn put_name(r: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) {
+  r.push_bytes(&to, u32(min(length(text), greatest(u32))))
+  r.push_all(&to, text)
 }
 
 positional fn read_note(r: &Supplies.Supply, text: [u8]) -> Note {
   let from = stack(Readers.Reader)
   from.open(text)
   let n = stack(Note(does = ConsoleLines.Does(from.byte()) else .read, says = ""))
-  n.says = from.take(from.byte())
-  n.world = from.take(from.byte())
-  n.layout = from.take(from.byte())
+  n.says = from.long_text()
+  n.world = from.long_text()
+  n.layout = from.long_text()
   n.type = from.word()
   let parts = stack(Lists.List(Valued.Part))
   while length(from.rest) != 0 bound Consoles.note_most {
-    let name = from.take(from.byte())
+    let name = from.long_text()
     r.push(&parts, Valued.Part(name = name, index = from.word()))
   }
   n.parts = parts.used()
@@ -223,6 +224,14 @@ example {
   let back = same.parts
   if length(back) != 2 { return false }
   back[0].name == "flock" and back[1].index == 7
+  // A name is whole or the note is too long for its step: none is cut.
+  let long = stack([u8; 300])
+  long = 'a'
+  parts[0].name = long
+  let whole = read_note(&r, put_note(&r, Note(does = .read, says = long, parts = parts)))
+  whole.says == long
+  let first = whole.parts[0] else { return false }
+  first.name == long
 }
 
 // ---- A script becomes steps

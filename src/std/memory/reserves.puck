@@ -273,10 +273,9 @@ export fn close(of: &Reserve) ends of {
 /// Returns whether the [bytes] bytes at [at] lie below the mark in one of the arenas of [of]. This includes padding and
 /// can span blocks. An empty view lies in every reserve, even a closed one.
 export unsafe fn holds(of: &Reserve, at: ptr, bytes: u64) -> bool {
-  if of.small.holds(at = at, bytes = bytes) { return true }
   let ranges = of.ranges
-  for k in 0..length(ranges) { if ranges[k].arena.holds(at = at, bytes = bytes) { return true } }
-  return false
+  return of.small.holds(at = at, bytes = bytes)
+      or any(for k in 0..length(ranges) { ranges[k].arena.holds(at = at, bytes = bytes) })
 }
 
 /// Returns the number of bytes in use.

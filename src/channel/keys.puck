@@ -1,10 +1,14 @@
 /// Makes ECDSA signatures on the curve P-384 with SHA-384. The cryptography of the system does what takes a private
 /// key, in a time that does not depend on that key: Windows has CNG, and Linux libcrypto. [P384] only checks.
+///
+/// A private key stays where the caller has it, and the caller erases it there. What is made of it here is erased or
+/// given back to the system to clear.
 module Keys
-import Bytes
 import Os
 import P384
 import Sha384
+import Texts
+import Utf16
 import Views
 
 /// Bytes of a private key: one number, its most significant byte first.
@@ -36,10 +40,9 @@ const magic_public: u32 = 0x33534345
 
 unsafe fn cng(name: ptr) -> ptr { return Os.symbol(library = "bcrypt.dll", name = name) }
 
-// Writes the ASCII [text] to [to] in UTF-16 with a NUL behind it.
+// Writes the ASCII [text] to [to] in UTF-16 with a NUL behind it, and returns where.
 positional unsafe fn wide(text: [u8], to: &[u16; wide_units]) -> ptr {
-  for i in 0..wide_units - 1 { to[i] = text[i] else 0 }
-  to[wide_units - 1] = 0
+  Utf16.widen(text = text, to = to)
   return address(to)
 }
 
@@ -76,7 +79,7 @@ fn with_cng(secret: [u8; secret_bytes], does: fn(key: ptr) -> bool) -> bool {
     unsafe { is_done = does(key = load(ptr, key)) }
     let _ = unsafe { destroy_key(at = destroys, key = load(ptr, key)) }
   }
-  unsafe { Bytes.fill(to = address(blob), value = 0, count = size(Blob)) }
+  erase(&blob)
   let _ = unsafe { close_provider(at = closes, provider = load(ptr, provider), flags = 0) }
   return is_done
 }
@@ -271,9 +274,5 @@ export positional fn has_test_root(bytes: [u8]) -> bool {
   Sha384.hash(data = "puck.test.root.ecdsa\0", out = secret)
   let root = stack([u8; P384.key_bytes])
   if not public_key(secret, root) { return true }
-  for at in 0..length(bytes) {
-    if bytes[at] != uncompressed { continue }
-    if (bytes[at..at + P384.key_bytes] else "") == root[..] { return true }
-  }
-  return false
+  return Texts.contains(text = bytes, part = root[..])
 }

@@ -2,6 +2,7 @@
 /// layouts of its own: the firmware of UEFI tells a character and not the key that wrote it, and a USB keyboard in the
 /// boot protocol tells the key and not what it writes.
 module UsLayout
+import Texts
 
 // What each place writes alone and with Shift, from place 0 on. A 0 is a key that writes nothing.
 const alone: [u8] = "\0\01234567890-=\0\0qwertyuiop[]\0\0asdfghjkl;'`\0\\zxcvbnm,./\0\0\0 "
@@ -24,7 +25,7 @@ export fn scalar_of(place: u32, with_shift: bool) -> u32 in 0..128 {
 /// Whether the key at [place] writes a letter, which Caps Lock makes a capital.
 export fn is_letter(place: u32) -> bool {
   let one = alone[place] else 0
-  return one >= 'a' and one <= 'z'
+  return Texts.is_small(c = one)
 }
 
 /// Returns the key that writes [scalar], or `none` if the layout has no such key.

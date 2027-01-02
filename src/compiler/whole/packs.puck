@@ -27,7 +27,7 @@ export positional fn open(m: &Shell.Shell, cache: &BuildCaches.Cache, folder: [u
   cache.injects_fault = m.needs_cache_fault()
   let digest = CacheDigests.digest(&m.room, m.room.joined([own, name]))
   cache.path = m.room.joined([folder, "/", m.room.hex(digest)])
-  if cache.begin(name) { cache.read(m.read_cached(cache.path) else "") }
+  if cache.begin(name) { cache.read(m.read_cached_into(cache.path, &cache.room) else "") }
 }
 
 /// Writes what is new, notes in [m] what a comparison found, and gives back the memory of [cache]. With

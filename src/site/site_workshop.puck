@@ -1775,6 +1775,10 @@ export struct Model {
   problems: [Problem; most_problems]
   problem_count: u32 in 0..=most_problems = 0
   told_last: u32 in 0..=most_problems = most_problems    /// The problem that the compiler tells more of.
+  /// What [problems] has no room for: how many of the editor's, with those that it left out itself, and whether the
+  /// build told more, which it does one at a time and may repeat, so that no number of them is known.
+  left_by_editor: u32 = 0
+  is_build_short: bool = false
   is_played: bool = false              /// Whether the keys go to the world.
   notice: Parts.Written(256)           /// What happened last.
   can_undo: bool = false
@@ -1901,6 +1905,8 @@ export fn hear_world(model: &Model, name: [u8]) {
   model.has_begun = false
   model.problem_count = 0
   model.told_last = most_problems
+  model.left_by_editor = 0
+  model.is_build_short = false
   model.is_stale = false
   model.is_building = true
   model.sources_say.set("")
@@ -2228,12 +2234,12 @@ export fn hear_line(model: &Model, kind: u32, text: [u8]) {
     }
     if let problem = SiteProblems.read(line) { take_problem(&model, problem, false) }
     // The store that plays has no place for another world, or for one of another name.
-    if kind != 3 and has(line, "NOD35") { model.needs_restart = true }
+    if kind != 3 and Texts.contains(text = line, part = "NOD35") { model.needs_restart = true }
     // The world took the edit, or began.
     if kind == 1
         and Texts.starts_with(text = line, front = "world ")
-        and has(line, ": plan ")
-        and has(line, " accepted ") {
+        and Texts.contains(text = line, part = ": plan ")
+        and Texts.contains(text = line, part = " accepted ") {
       forget_stale(&model)
       model.is_building = false
     }
@@ -2265,8 +2271,6 @@ positional fn clear_notice(model: &Model) {
   model.undo_stays = false
 }
 
-positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
-
 positional fn forget_stale(model: &Model) {
   if model.is_stale { forget_problems(&model, false) }
   model.is_stale = false
@@ -2276,6 +2280,7 @@ positional fn forget_stale(model: &Model) {
 // Replace only the incoming set. Only the build tells which fixes can be applied.
 positional fn forget_problems(model: &Model, editor: bool) {
   var left: u32 in 0..=most_problems = 0
+  if editor { model.left_by_editor = 0 } else { model.is_build_short = false }
   let last = model.told_last
   model.told_last = most_problems
   for k in 0..model.problem_count {
@@ -2293,7 +2298,14 @@ export fn hear_diagnostics(model: &Model, text: [u8]) {
   forget_problems(&model, true)
   let r = stack(Texts.Cursor(rest = text))
   while r.rest != "" bound greatest(u32) {
-    if let problem = SiteProblems.read(r.read_line()) { take_problem(&model, problem, true) }
+    let line = r.read_line()
+    if let problem = SiteProblems.read(line) {
+      take_problem(&model, problem, true)
+    } else if let count = Texts.without_end(text = line, end = " more problems are not listed") {
+      // The editor has room for so many, and says so in its last line.
+      let more = Texts.parse_u64(text = count) else { continue }
+      model.left_by_editor = sat(u32(model.left_by_editor + more))
+    }
   }
 }
 
@@ -2314,8 +2326,21 @@ positional fn take_problem(model: &Model, told: SiteProblems.Problem, editor: bo
       return
     }
   }
-  if model.problem_count >= most_problems { if not editor { model.told_last = most_problems } return }
-  let one = &model.problems[model.problem_count]
+  var place = model.problem_count
+  if place >= most_problems {
+    // An error changes what the Workshop says of the world, so the last warning or hint makes way for it.
+    if told.weight == .error {
+      for k in 0..model.problem_count { if model.problems[k].weight != .error { place = k } }
+    }
+    let goes_out = if place < most_problems then model.problems[place].from_editor else editor
+    if goes_out { sat(model.left_by_editor += 1) } else { model.is_build_short = true }
+    if place >= most_problems {
+      if not editor { model.told_last = most_problems }
+      return
+    }
+    if model.told_last == place { model.told_last = most_problems }
+  }
+  let one = &model.problems[place]
   one.file.set(told.file)
   one.line = told.line
   one.weight = told.weight
@@ -2324,8 +2349,8 @@ positional fn take_problem(model: &Model, told: SiteProblems.Problem, editor: bo
   one.has_fix = false
   one.from_editor = editor
   one.from_build = not editor
-  if not editor { model.told_last = model.problem_count }
-  model.problem_count += 1
+  if not editor { model.told_last = place }
+  if place == model.problem_count { model.problem_count = min(place + 1, most_problems) }
 }
 
 positional fn error_count(model: Model) -> u32 {
@@ -2344,6 +2369,46 @@ example {
   model.problem_count == 0 and not model.is_building
 }
 
+// More problems than the list holds: it says how many are not listed, and an error takes the place of a hint.
+example {
+  let model = stack(Model)
+  let all = stack(Texts.Writer(to = stack([u8; 8192])))
+  for k in 1..=102u32 {
+    all.write("/worlds/ice/ice.puck:")
+    all.write_number(k)
+    all.write(":1: info T019: So\n")
+  }
+  all.write("/worlds/ice/ice.puck:200:1: error T011: No\n5 more problems are not listed\n")
+  hear_diagnostics(model = &model, text = all.shortened())
+  let ui = stack(Parts.Ui(Class, Event, most_parts, 458752))
+  talk_of(&ui, model)
+  not ui.short and not ui.misplaced
+  error_count(model) == 1
+  count(for i in 0..ui.count where ui.text_of(ui.parts[i].text) == "8 more problems are not listed") == 1
+  count(for i in 0..ui.count where ui.text_of(ui.parts[i].text) == "Problems 108") == 1
+  hear_diagnostics(model = &model, text = "7 more problems are not listed\n")
+  let only = stack(Parts.Ui(Class, Event, most_parts, 458752))
+  talk_of(&only, model)
+  count(for i in 0..only.count where only.text_of(only.parts[i].text) == "7 more problems are not listed") == 1
+  count(for i in 0..only.count where Texts.starts_with(
+    text = only.text_of(only.parts[i].text),
+    front = "No problems",
+  )) == 0
+  hear_diagnostics(model = &model, text = "")
+  let none_left = stack(Parts.Ui(Class, Event, most_parts, 458752))
+  talk_of(&none_left, model)
+  count(for i in 0..none_left.count where Texts.contains(
+    text = none_left.text_of(none_left.parts[i].text),
+    part = "not listed",
+  )) == 0
+  // The build tells one at a time, and may tell one again, so no number is known of those.
+  hear_line(model = &model, kind = 2, text = all.shortened())
+  let built = stack(Parts.Ui(Class, Event, most_parts, 458752))
+  talk_of(&built, model)
+  count(for i in 0..built.count where built.text_of(built.parts[i].text) == "More problems are not listed. See Console") == 1
+  count(for i in 0..built.count where built.text_of(built.parts[i].text) == "Problems 100+") == 1
+}
+
 // ---- What the user does
 
 positional fn is_own(model: Model) -> bool { return SiteNames.has_line(model.own.shown(), model.panel.world.shown()) }
@@ -2357,8 +2422,6 @@ positional fn has_own_file(model: Model) -> bool {
       and r.consume_prefix(model.panel.world.shown())
       and r.consume_prefix("/")
 }
-
-positional fn nth_line(all: [u8], n: u32) -> [u8] { return Texts.nth_part(all, '\n', n) }
 
 positional fn take_name(model: &Model, text: [u8]) {
   let name = Texts.without_end(text = text, end = ".puck") else text
@@ -2420,7 +2483,7 @@ export fn hear_manage(model: &Model, action: [u8], path: [u8]) {
   if action != "rename" and action != "delete" { return }
   model.from.set(path)
   if not has_own_file(model) or model.from.shown() != path { return }
-  if action == "delete" and not has(model.panel.files.shown(), "\n") { return }
+  if action == "delete" and not Texts.contains(text = model.panel.files.shown(), part = "\n") { return }
   open(&model, if action == "rename" then .name_file else .delete_file)
 }
 
@@ -2537,7 +2600,7 @@ positional fn stays_open(event: Event) -> bool {
 // How many commands there are to choose from. Without one the editor says why.
 positional fn command_count(model: Model) -> u32 {
   let all = model.commands.shown()
-  return if has(all, "\t")
+  return if Texts.contains(text = all, part = "\t")
       then u32(min(
         count(for c in all where c == '\n') + (if Texts.ends_with(text = all, end = "\n") then 0 else 1),
         1024,
@@ -2572,7 +2635,7 @@ positional fn drag_line(model: &Model, n: u32, value: [u8]) {
 // The change in the line `n` of them: its letter and the path of its file.
 struct Changed { mark: u8 = ' ' path: [u8] = "" }
 positional fn changed_at(model: Model, n: u32) -> Changed {
-  let line = nth_line(model.changes.shown(), n)
+  let line = Texts.nth_part(model.changes.shown(), '\n', n)
   return Changed(mark = line[0] else ' ', path = line[2..] else "")
 }
 positional fn mark_in(model: Model, path: [u8]) -> u8 {
@@ -2593,7 +2656,7 @@ positional fn shows_file_menu(model: &Model, n: u32) {
   let paths = if model.scope.shown() == "" then model.panel.files.shown() else model.catalog.shown()
   model.menu = .file
   model.menu_row = n
-  model.from.set(nth_line(paths, n))
+  model.from.set(Texts.nth_part(paths, '\n', n))
 }
 
 export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(Event)) {
@@ -2644,9 +2707,12 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
       // While somebody looks for a file, the folders are open for what was found alone.
       if Texts.trimmed(model.filter.shown()) != "" { return }
       let all = if model.scope.shown() == "" then model.panel.files.shown() else model.catalog.shown()
-      let path = nth_line(all, one.file)
+      let path = Texts.nth_part(all, '\n', one.file)
       let front = path[0..one.bytes] else ""
-      let is_top = not has(front[hidden_front(model.scope.shown(), front)..sat(length(front) - 1)] else "", "/")
+      let is_top = not Texts.contains(
+        text = front[hidden_front(model.scope.shown(), front)..sat(length(front) - 1)] else "",
+        part = "/",
+      )
       fold_folder(&model, front, is_top, value != "")
     }
     asks_file { model.menu = .files model.from.set(model.panel.file.shown()) }
@@ -2722,8 +2788,8 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
     look, take_file { }
     close_looks { model.looks.is_open = false }
     panel(own) { Panel.update(model = &model.panel, event = own, value = value) }
-    world(n) { go_to(&model, nth_line(model.panel.worlds.shown(), n)) }
-    own_world(n) { go_to(&model, nth_line(model.own.shown(), n)) }
+    world(n) { go_to(&model, Texts.nth_part(model.panel.worlds.shown(), '\n', n)) }
+    own_world(n) { go_to(&model, Texts.nth_part(model.own.shown(), '\n', n)) }
     browse {
       model.scope.set(if value == "world" then "" else value)
       model.catalog.set("")
@@ -2732,8 +2798,9 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
       model.filter.set("")
     }
     file(n) {
-      model.panel.file.set(nth_line(
+      model.panel.file.set(Texts.nth_part(
         if model.scope.shown() == "" then model.panel.files.shown() else model.catalog.shown(),
+        '\n',
         n,
       ))
       model.area = .code
@@ -3201,7 +3268,7 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
       } else {
         path.write(folder)
         if folder != "/" { path.write("/") }
-        path.write(nth_line(model.looks.names.shown(), n - 1))
+        path.write(Texts.nth_part(model.looks.names.shown(), '\n', n - 1))
       }
       say(said = Said(what = .looks, text = path.shortened()))
     }
@@ -3515,7 +3582,9 @@ positional fn kept_in(model: Model) -> [u8] {
 
 positional fn write_problems(to: &Texts.Writer, model: Model) {
   to.write("Problems")
-  if model.problem_count > 0 { to.write(" ") to.write_number(model.problem_count) }
+  let count = sat(u32(model.problem_count + model.left_by_editor))
+  if count > 0 { to.write(" ") to.write_number(count) }
+  if model.is_build_short and model.left_by_editor == 0 { to.write("+") }
 }
 
 positional fn notice_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
@@ -3808,7 +3877,7 @@ positional fn file_menu(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: 
       ui.button(.menu_row, "Rename\u{2026}", .act(.rename_file))
     }
     if is_here and is_own(model) {
-      let is_last = not has(files, "\n")
+      let is_last = not Texts.contains(text = files, part = "\n")
       let how = Parts.Press(is_disabled = is_last, tip = if is_last then "A world needs at least one file." else "")
       ui.press_button(.menu_risky, "Delete\u{2026}", .act(.delete_file), how)
     }
@@ -4055,7 +4124,7 @@ positional fn files_below(
 ) depth Parts.deepest bound 3000 {
   let scope = model.scope.shown()
   while tree.lines.rest != "" and not ui.short bound 3000 {
-    let path = nth_line(tree.lines.rest, 0)
+    let path = Texts.nth_part(tree.lines.rest, '\n', 0)
     let rest = stack(Texts.Cursor(rest = path))
     if not rest.consume_prefix(parent) { break }
     // Keep the virtual worlds directory out of the tree and combine the library's common root.
@@ -4069,7 +4138,7 @@ positional fn files_below(
       let is_top = parent == "/"
       let files = files_in(tree.lines.rest, front, scope, model.filter.shown())
       if files.shown == 0 {
-        while Texts.starts_with(text = nth_line(tree.lines.rest, 0), front = front) bound 3000 {
+        while Texts.starts_with(text = Texts.nth_part(tree.lines.rest, '\n', 0), front = front) bound 3000 {
           let _ = tree.lines.read_part('\n')
           tree.index = sat(tree.index + 1)
         }
@@ -4161,13 +4230,7 @@ positional fn world_actions(ui: &Parts.Ui(Class, Event, most_parts, 458752), mod
 }
 
 positional fn matches_file(file: [u8], filter: [u8]) -> bool {
-  let part = Texts.trimmed(filter)
-  if part == "" { return true }
-  let last = length(file) - length(part) else { return false }
-  for at in 0..=last bound greatest(u32) {
-    if Texts.is_same_word(a = file[at..at + length(part)], b = part) { return true }
-  }
-  return false
+  return Texts.find_any_case(text = file, part = Texts.trimmed(filter)) != none
 }
 
 example {
@@ -4358,12 +4421,20 @@ positional fn talk_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Mo
     })
   } else {
     ui.group(.problems, () {
-      if model.problem_count == 0 {
+      if model.problem_count == 0 and model.left_by_editor == 0 and not model.is_build_short {
         let text = if model.scope.shown() == "" then "No problems. The Workshop rebuilds your game as you type."
             else "No problems in this world. See Console for compiler build output."
         ui.paragraph(.none_wrong, text)
       }
       for n in 0..model.problem_count { problem_of(&ui, model.problems[n], n) }
+      if model.left_by_editor > 0 {
+        let text = stack(Texts.Writer(to = stack([u8; 48])))
+        text.write_number(model.left_by_editor)
+        text.write(" more problems are not listed")
+        ui.paragraph(.place_quiet, text.shortened())
+      } else if model.is_build_short {
+        ui.paragraph(.place_quiet, "More problems are not listed. See Console")
+      }
     })
   }
 }

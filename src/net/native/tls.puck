@@ -8,10 +8,13 @@
 ///
 module Tls
 import Bytes
+import NetCurves
 import Os
 import Sha1
 import Sockets
+import Texts
 import Timers
+import Utf16
 import Views
 
 /// What became of a handshake.
@@ -134,8 +137,7 @@ const asks: u32 = 0x8 | 0x4 | 0x10 | 0x100 | 0x8000 | 0x80
 const wide_units = 256
 
 positional unsafe fn wide(text: [u8], to: &[u16; wide_units]) -> ptr {
-  for i in 0..wide_units - 1 { to[i] = text[i] else 0 }
-  to[wide_units - 1] = 0
+  Utf16.widen(text = text, to = to)
   return address(to)
 }
 
@@ -401,7 +403,6 @@ unsafe {
 }
 
 unsafe fn ssl(name: ptr) -> ptr { return Os.symbol(library = "libssl.so.3", name = name) }
-unsafe fn crypto(name: ptr) -> ptr { return Os.symbol(library = "libcrypto.so.3", name = name) }
 
 // SSL_CTRL_SET_MIN_PROTO_VERSION, TLS1_2_VERSION and SSL_CTRL_SET_TLSEXT_HOSTNAME.
 const set_least_version: i32 = 123
@@ -464,7 +465,7 @@ positional fn open_linux(t: &Tls, host: [u8], pin: [u8], until: Timers.Reading) 
   Views.copy(to = name, from = host)
   if unsafe { set_text(at = hosts, of = t.link, text = address(name)) != 1 } { return .other_name }
   // SSL_CTRL_SET_TLSEXT_HOSTNAME. An address has no such name.
-  if any(for c in host { (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') }) and not any(for c in host { c == ':' }) {
+  if any(for c in host { Texts.is_letter(c = c) }) and not any(for c in host { c == ':' }) {
     let _ = unsafe {
       control_library(at = link_controls, library = t.link, what = set_host_name, number = 0, value = address(name))
     }
@@ -494,9 +495,9 @@ positional fn open_linux(t: &Tls, host: [u8], pin: [u8], until: Timers.Reading) 
   }
   if length(pin) == 0 { return .fine }
   let certificates = unsafe { ssl(name = "SSL_get1_peer_certificate") }
-  let digests = unsafe { crypto(name = "X509_digest") }
-  let kinds = unsafe { crypto(name = "EVP_sha1") }
-  let frees = unsafe { crypto(name = "X509_free") }
+  let digests = unsafe { NetCurves.crypto(name = "X509_digest") }
+  let kinds = unsafe { NetCurves.crypto(name = "EVP_sha1") }
+  let frees = unsafe { NetCurves.crypto(name = "X509_free") }
   if unsafe { certificates == null or digests == null or kinds == null or frees == null } { return .missing }
   let certificate = unsafe { take_one(at = certificates, a = t.link) }
   if unsafe { certificate == null } { return .other_pin }

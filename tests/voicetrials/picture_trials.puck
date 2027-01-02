@@ -15,6 +15,7 @@ import Shares
 import Timers
 import VoiceTalks
 import Texts
+import Views
 
 const block: u32 = 480
 const late_most: u32 = 8
@@ -62,7 +63,8 @@ positional fn hand_over(own: &Room, bytes: [u8], loss: u32) {
   if chance() % 50 == 0 {
     let l = &own.late[chance() % late_most]
     if l.count == 0 {
-      for i in 0..length(bytes) { l.bytes[i] = bytes[i] else { return } }
+      let to = &l.bytes[0..length(bytes)] else { return }
+      Views.copy(to = &to, from = bytes)
       l.count = u32(min(length(bytes), VoiceTalks.frame_bytes_most))
       return
     }

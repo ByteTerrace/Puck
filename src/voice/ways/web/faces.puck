@@ -6,8 +6,10 @@ import Devices
 import Instants
 import Os
 import Previews
+import Texts
 import Timers
 import Utf8
+import Views
 
 unsafe {
   foreign sysv "voice" {
@@ -153,9 +155,18 @@ export positional fn byte_at(f: &Face, text: [u8], x: i32, size: u32, bold: bool
 }
 
 export positional fn put_caret(f: &Face, x: i32, y: i32) { unsafe { caret_put(x = x, y = y) } }
+
+// Whether [url] says that it is an address of the web.
+positional fn is_web(url: [u8]) -> bool {
+  return Texts.starts_with(text = url, front = "https://") or Texts.starts_with(text = url, front = "http://")
+}
+
+// A scheme with nothing behind it is one too, as `Sights` draws it.
+example { is_web("http://") and is_web("http://a") and is_web("https://") and is_web("https://a.b/c") }
+example { not is_web("http:/") and not is_web("ftp://a.example") and not is_web("") }
+
 export positional fn open_link(url: [u8]) -> bool {
-  let is_web = url[0..8] == "https://" or url[0..7] == "http://" else false
-  return unsafe { is_web and link_show(url = address(url), count = length(url)) == 1 }
+  return unsafe { is_web(url) and link_show(url = address(url), count = length(url)) == 1 }
 }
 export positional fn copy(f: &Face, text: [u8]) { unsafe { clip_put(text = address(text), count = length(text)) } }
 export positional fn paste(f: &Face, to: &[u8]) -> u64 {
@@ -199,7 +210,7 @@ export positional fn look_at(f: &Face, path: [u8], to: &[u32]) -> Previews.Size 
 
 export positional fn downloads(to: &[u8]) -> [u8] {
   let own: [u8] = "/downloads/"
-  for i in 0..min(length(own), length(to)) { to[i] = own[i] }
+  Views.copy(to = to, from = own[0..min(length(own), length(to))])
   return to[0..length(own)] else ""
 }
 /// Hands a file that came to the browser, which puts it where its user has files from the web.

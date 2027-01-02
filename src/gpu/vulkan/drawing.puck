@@ -5,6 +5,7 @@
 module Drawing
 import Device
 import FramePrograms
+import HostTables
 import Integers
 import PassTimes
 import PresentBuffers
@@ -24,8 +25,6 @@ const capability_int64: u32 = 11
 // Bytes for a line of the log.
 const line_room = 1024
 const why_room = 512
-// The steps in which the time of a frame counts a tick.
-const tick_steps = 65536
 
 /// Image layout and synchronization role before or after a pipeline barrier.
 export enum Access {
@@ -90,8 +89,6 @@ export struct Block {
   mismatched: u32                    // Count of frames encountering a mismatched present schema (FRM09).
   times: PassTimes.Block             // What the passes cost the card; owned by the frame thread.
 }
-
-positional fn say(host: Host, text: [u8]) { unsafe { host.log(text = address(text), length = length(text)) } }
 
 // Image layout transitions.
 
@@ -196,7 +193,7 @@ fn make_layout(d: &Device.Block, w: &Block) -> bool {
 // Byte size of both halves of a presentation slot, and 64-byte-aligned stride per frame in flight.
 fn shown_bytes(fields: u32) -> u64 in 0..=shown_most { return PresentBuffers.half_bytes(count = fields) + fields }
 fn shown_room(fields: u32) -> u64 {
-  return Integers.align_down(x = shown_bytes(fields = fields) + (stride_align - 1), to = stride_align)
+  return Integers.align_up_sat(x = shown_bytes(fields = fields), to = stride_align)
 }
 
 // Vulkan guarantees a storage range of at least 128 MiB.
@@ -272,7 +269,10 @@ unsafe fn shader(host: Host, d: &Device.Block, digest: ptr, out: ptr) -> bool {
       and load(u32, code + second_at) == op_capability
       and load(u32, code + (second_at + size(u32))) == capability_int64 {
     host.release(object = code)
-    say(host, "FRM10: this pass needs 64-bit shader integers. Choose a device with shaderInt64 or run headless.")
+    HostTables.say(
+      host,
+      "FRM10: this pass needs 64-bit shader integers. Choose a device with shaderInt64 or run headless.",
+    )
     return false
   }
   let made = d.vk.createShaderModule(Vk.ShaderModuleCreateInfo(codeSize = length[0], pCode = code), out)
@@ -503,7 +503,7 @@ fn refused_statistic(host: Host, d: &Device.Block, s: &Vk.PipelineExecutableStat
   line.write_number(value)
   if floats { line.write(" (float64 bits)") }
   line.write(": it spills, which ACO has miscompiled; simplify the pass or split it")
-  unsafe { host.log(text = address(line.to), length = line.used) }
+  HostTables.say(host, line.to[0..line.used] else "")
   return true
 }
 
@@ -570,7 +570,7 @@ fn say_refused(host: Host, why: Outcome, words: u32) {
     line.write_number(room)
   }
   line.write("; the one before it is drawn on")
-  unsafe { host.log(text = address(line.to), length = line.used) }
+  HostTables.say(host, line.to[0..line.used] else "")
 }
 
 unsafe fn prepare_into(
@@ -654,12 +654,11 @@ export unsafe fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, whic
     PresentBuffers.copy_pinned(slot = v.slot, schema = s.schema, count = s.fields, into = into, found = &copy)
   }
   // Interpolate relative to the slot actually read, even if newer ticks published concurrently.
-  let from = wrap(copy.tick << 16)
-  let alpha = if v.slot == null then u32(min(sat(at - from), tick_steps)) else tick_steps
-  let world = if copy.read == .whole then wrap(from + alpha) else 0
+  let shown = PresentBuffers.shown_time(&copy, if v.slot == null then at else none)
+  let world = shown.time
   if copy.read == .mismatched {
     if w.mismatched == 0 {
-      say(
+      HostTables.say(
         host,
         "FRM09: the present slot's schema is not the frame program's plan's; this frame draws no present fields: publish with the plan's present schema, or switch to its plan",
       )
@@ -680,7 +679,7 @@ export unsafe fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, whic
   a.pushed = FramePrograms.Pushed(
     now = 0,
     before = 0,
-    between = float32(alpha) / 65536.0,
+    between = float32(shown.alpha) / 65536.0,
     width = float32(v.width),
     height = float32(v.height),
     work = first,

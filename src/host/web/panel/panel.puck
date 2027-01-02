@@ -208,7 +208,7 @@ example {
   for _ in 0..most_fields { hear_field(model = &model, name = "map", words = "") }
   model.field_count == most_fields and model.said.count == 0
   hear_field(model = &model, name = "one too many", words = "")
-  model.field_count == most_fields and Texts.find(text = model.said.text_at(0), part = "one too many") != none
+  model.field_count == most_fields and Texts.contains(text = model.said.text_at(0), part = "one too many")
   let long = stack(Model)
   hear_field(
     model = &long,
@@ -315,10 +315,9 @@ positional fn log_of(ui: &Parts.Ui(Class, Event, 2200, 425984), model: Model) {
 // A choice of the lines of [all].
 positional fn pick_of(ui: &Parts.Ui(Class, Event, 2200, 425984), event: Event, label: [u8], all: [u8], now: [u8]) {
   ui.pick(.picker, event, "", label, () {
-    var rest = all
-    while rest != "" bound 1024 {
-      let one = rest[0..Texts.end_of_part(rest, '\n')]
-      rest = rest[length(one) + 1..] else ""
+    let lines = stack(Texts.Cursor(rest = all))
+    while lines.rest != "" bound 1024 {
+      let one = lines.read_part('\n')
       ui.option(Texts.last_part(one, '/'), one, one == now)
     }
   })

@@ -2,6 +2,7 @@
 /// and what a timed demo came to. The letters are of this port and not of the game.
 module Plates
 import Pictures
+import Texts
 
 // The points of the signs from the blank to the underline, the upper left one highest.
 const signs: [u16; 64] = [
@@ -17,8 +18,8 @@ export positional fn write(to: &[u8; Pictures.frame_bytes], y: u32 in 0..180, te
   let count = min(length(text), 40)
   let left = 160 - count * 4
   for i in 0..count {
-    let c = text[i]
-    let sign: u32 in 0..64 = if c >= 'a' and c <= 'z' then c - 64 else if c >= 32 and c < 96 then c - 32 else 0
+    let c = Texts.uppercase(c = text[i])
+    let sign: u32 in 0..64 = if c >= 32 and c < 96 then c - 32 else 0
     for row in 0..5 {
       for column in 0..3 {
         if (signs[sign] >> (14 - row * 3 - column)) & 1 == 0 { continue }

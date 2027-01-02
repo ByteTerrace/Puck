@@ -319,6 +319,51 @@ example {
   not FileSystem.remove_all(at(&b, "t/own"), &b.room, &b.why) and was(&b, .is_no_folder, "t/own")
 }
 
+// The files go and the folders stay. A link goes, and what it leads to stays.
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  write(&b, "s/b/2", "", .visible) and write(&b, "s/a", "", .visible) and write(&b, "t/own", "", .visible)
+  MemoryDisk.link(&b.world, at(&b, "s/c"), at(&b, "t"))
+  MemoryDisk.shut(&b.world, at(&b, "s/b"), true)
+  not FileSystem.remove_files(at(&b, "s"), &b.room, &b.why) and was(&b, .no_permission, "s/b")
+  FileSystem.kind_of(at(&b, "s/a"), &b.why) == .file
+  MemoryDisk.shut(&b.world, at(&b, "s/b"), false)
+  FileSystem.remove_files(at(&b, "s"), &b.room, &b.why)
+  is_absent(&b, "s/a") and is_absent(&b, "s/b/2") and is_absent(&b, "s/c")
+  FileSystem.kind_of(at(&b, "s/b"), &b.why) == .folder and FileSystem.kind_of(at(&b, "t/own"), &b.why) == .file
+  // A folder that is not there has no files, and that leaves [Bench.why] alone.
+  b.why = SystemErrors.Failure()
+  FileSystem.remove_files(at(&b, "none"), &b.room, &b.why) and b.why.kind == .nothing
+  not FileSystem.remove_files(at(&b, "t/own"), &b.room, &b.why) and was(&b, .is_no_folder, "t/own")
+}
+
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  write(&b, "s/b/2", "", .visible) and write(&b, "t/own", "", .visible) and write(&b, "f", "", .visible)
+  MemoryDisk.link(&b.world, at(&b, "l"), at(&b, "t"))
+  FileSystem.make_empty(at(&b, "s"), &b.room, &b.why) and FileSystem.make_empty(at(&b, "new/folder"), &b.room, &b.why)
+  FileSystem.kind_of(at(&b, "s"), &b.why) == .folder and is_absent(&b, "s/b")
+  FileSystem.kind_of(at(&b, "new/folder"), &b.why) == .folder
+  not FileSystem.make_empty(at(&b, "l"), &b.room, &b.why) and was(&b, .is_link, "l")
+  FileSystem.kind_of(at(&b, "t/own"), &b.why) == .file
+  not FileSystem.make_empty(at(&b, "f"), &b.room, &b.why) and was(&b, .is_no_folder, "f")
+}
+
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  write(&b, "a", old_text, .visible)
+  let how = FileSystem.How()
+  FileSystem.copy(at(&b, "a"), at(&b, "d/b"), 100, .stored, how, &b.room, &b.why)
+  has(&b, "a", old_text) and has(&b, "d/b", old_text)
+  not FileSystem.copy(at(&b, "none"), at(&b, "d/b"), 100, .visible, how, &b.room, &b.why) and was(&b, .absent, "none")
+  write(&b, "a", new_text, .visible)
+  not FileSystem.copy(at(&b, "a"), at(&b, "d/b"), 3, .visible, how, &b.room, &b.why) and was(&b, .too_large, "a")
+  has(&b, "d/b", old_text)
+}
+
 example {
   let b = stack(Bench)
   begin(&b, stack([u8; room_bytes]))

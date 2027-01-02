@@ -2,6 +2,7 @@
 /// input, and only for the indicated order of the lowered arguments.
 module TwinFunctions
 import BitProofs
+import Bits
 import Circuits
 import Commands
 import Dealing
@@ -16,6 +17,7 @@ import Shell
 import Spans
 import Supplies
 import Texts
+import Views
 
 /// Retains each side’s instructions in their original operand order for a proof.
 export struct Formula {
@@ -48,7 +50,7 @@ export struct Behavior {
 
 /// Returns whether [path] names a source in the standard library.
 export positional fn in_library(path: [u8]) -> bool {
-  return Texts.find(text = path, part = "/src/std/") != none or Texts.starts_with(text = path, front = "src/std/")
+  return Texts.contains(text = path, part = "/src/std/") or Texts.starts_with(text = path, front = "src/std/")
 }
 
 /// Returns a digest of the tokens, matching integer spellings and parameter uses by position.
@@ -83,7 +85,7 @@ positional fn eligible(b: &Pir.Body) -> bool {
   let params = b.params
   for k in 0..length(params) {
     let p = params[k]
-    if p.ends.is_said or p.top.of != Pir.nowhere or p.secret or not scalar((b.values[k] else Pir.Value()).type) {
+    if p.ends.is_said or p.top.of != Pir.nowhere or p.secret or not scalar(b.type_of(wrap(k))) {
       return false
     }
   }
@@ -93,7 +95,7 @@ positional fn eligible(b: &Pir.Body) -> bool {
 // Select the nth arrangement by taking a digit in each of the bases n, n-1, ... , 1.
 positional fn arrange(order: &[u32], nth: u32) {
   var left = nth
-  for k in 0..length(order) { order[k] = u32(k) }
+  Views.count_up(to = order)
   for k in 0..length(order) {
     let width = max(u32(length(order) - k), 1)
     let at = k + left % width
@@ -122,8 +124,8 @@ positional fn bytes_only(b: &Pir.Body) -> bool {
       and p.holds == 1
       and p.hides == 0
       and not n.ends.is_said
-      and (b.values[0] else Pir.Value()).type.kind == .ptr
-      and (b.values[1] else Pir.Value()).type.kind == .u64
+      and b.type_of(0).kind == .ptr
+      and b.type_of(1).kind == .u64
 }
 
 struct Sample { key: u64 varies: bool trials: u32 }
@@ -158,7 +160,7 @@ positional fn observed(
   var varies = false
   var first: u64 = 0
   let bytes = bytes_only(&b)
-  let width_of_one = (b.values[0] else Pir.Value()).type.kind.width()
+  let width_of_one = b.type_of(0).kind.width()
   let exhaust = length(order) == 1 and width_of_one <= bits(u8)
   let alphabet: u32 = 1 << bits(u8)
   let trials: u32 = if bytes then alphabet + samples else if exhaust then 1 << min(width_of_one, bits(u8)) else samples
@@ -180,7 +182,7 @@ positional fn observed(
         let input = b.values[k] else { return none }
         let kind = input.type.kind
         let width = kind.width()
-        let mask = (1u256 << min(width, 255)) - 1 else { return none }
+        let mask: u256 = Bits.low_mask(count = width)
         let low: u256 = if kind.is_signed() then wrap(0u256 - (1u256 << (sat(width - 1) & 255))) else 0
         let domain = Domains.Item(kind = kind, low = low, span = mask)
         let n = if exhaust then u256(draw)
@@ -202,7 +204,7 @@ positional fn retained(m: &Shell.Shell, b: &Pir.Body) -> Formula {
   if length(b.steps) > proof_limit or length(b.regions) != 1 or not eligible(&b) { return Formula() }
   for value in b.values { if not scalar(value.type) { return Formula() } }
   let params: &[Pir.Type] = m.room.zeros(length(b.params))
-  for k in 0..length(params) { params[k] = (b.values[k] else Pir.Value()).type }
+  for k in 0..length(params) { params[k] = b.type_of(wrap(k)) }
   return Formula(
     params = params,
     steps = m.room.copy(b.steps),
@@ -240,7 +242,7 @@ positional fn fingerprint(module: &Pir.Module, b: &Pir.Body, values: &[u64], ord
     }
     for j in 0..s.results.count {
       let at = sat(s.results.at + j)
-      let t = (b.values[at] else Pir.Value()).type
+      let t = b.type_of(at)
       key = hash(t, key)
       values[at] = hash(j, key) else { return seed }
     }
@@ -377,6 +379,7 @@ positional fn polish_all(m: &Shell.Shell, h: &Making.Making) -> [bool]? {
   // A hint uses the same reading as a name lookup. Versions still proves the selected code as it lowers it.
   // Skip the source rewrite rules because they require proofs from a full reading.
   h.program.skims = true
+  h.program.links_none = true
   let order = Making.Order(is_library = true, keeps_on = true, crew = crew, all_functions = true)
   if not Making.steps(&h, order) { return none }
   let names = stack(Lists.List([u8]))
@@ -384,7 +387,7 @@ positional fn polish_all(m: &Shell.Shell, h: &Making.Making) -> [bool]? {
   for version in h.versions.all.used() {
     let unit = h.program.units.get(version.home) else { return none }
     let name = Pir.text(of = &h.steps, symbol = version.symbol)
-    if Texts.find(text = name, part = "'") != none { continue }
+    if Texts.contains(text = name, part = "'") { continue }
     if in_library(unit.path) { is_std[version.symbol] = true else { return none } }
     h.room.push(&names, h.room.copy(name))
   }
@@ -407,9 +410,9 @@ export positional fn prepare(m: &Shell.Shell, h: &Making.Making, r: &Interpreter
   for row in 0..h.steps.functions.count {
     let f = h.steps.functions.get(row) else { return false }
     let name = Pir.text(of = &h.steps, symbol = f.name)
-    if Texts.find(text = name, part = "'") != none { continue }
+    if Texts.contains(text = name, part = "'") { continue }
     let standard = is_std[f.name] else false
-    let qualified = if Texts.find(text = name, part = ".") != none then name else h.room.joined([root, ".", name])
+    let qualified = if Texts.contains(text = name, part = ".") then name else h.room.joined([root, ".", name])
     if not h.selected.is_empty() and not h.selected.contains(qualified) { continue }
     h.room.push(&to, Named(name = qualified, standard = standard, row = row))
   }

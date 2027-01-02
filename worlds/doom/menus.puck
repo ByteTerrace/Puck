@@ -10,6 +10,7 @@ import Noises
 import Pictures
 import Sayings
 import Sounds
+import Texts
 import Wads
 
 export enum Page: u8 { main = 0 episode = 1 skill = 2 options = 3 help1 = 4 help2 = 5 sound = 6 load = 7 save = 8 }
@@ -114,17 +115,13 @@ positional fn place_of(g: &Games.Game, page: Page) -> Place {
     load, save { Place(x = 80, y = 54) }
   }
 }
-// Whether the program has the second page of help alone. The released source asks the data file for that.
-positional fn skips_first(g: &Games.Game) -> bool {
-  return if g.version == .released then g.mode == .retail else g.ultimate
-}
-
 // The page that one came from.
 positional fn before(g: &Games.Game, page: Page) -> Page? {
   return match page {
     main { none }
     skill { if g.mode == .commercial then .main else .episode }
-    help2 { if skips_first(&g) then none else .help1 }
+    // The game with four episodes has the second page of help alone.
+    help2 { if Games.shows_credits(&g) then none else .help1 }
     sound { .options }
     else { .main }
   }
@@ -152,7 +149,8 @@ positional fn ask(m: &Menu, text: [u8], after: After, needs_answer: bool) {
   m.after = after
   m.needs_answer = needs_answer
   m.text = 0
-  let _ = Letters.append(&m.text, 0, text)
+  let shown = stack(Texts.Writer(to = &m.text))
+  shown.write(text)
 }
 positional fn tell(m: &Menu, text: u16) { ask(&m, Sayings.texts[text] else "", .nothing, false) }
 
@@ -163,10 +161,11 @@ positional fn ask_named(m: &Menu, text: u16, after: After) {
   let cut = first(for i in 0..length(own) where own[i] == '%') else { return }
   let slot = clamp(m.quick, 0, 5)
   let name = stack([u8; 24])
-  for i in 0..24 { name[i] = m.names[slot][i] }
-  var n = Letters.append(&m.text, 0, own[0..cut])
-  n = Letters.append(&m.text, n, Letters.until_zero(name))
-  let _ = Letters.append(&m.text, n, own[cut + 2..] else "")
+  name = m.names[slot]
+  let shown = stack(Texts.Writer(to = &m.text))
+  shown.write(own[0..cut])
+  shown.write(Texts.nth_part(name, 0, 0))
+  shown.write(own[cut + 2..] else "")
 }
 
 // ---- What the items do
@@ -207,12 +206,9 @@ positional fn end_game(g: &Games.Game, m: &Menu) {
 positional fn ask_quit(g: &Games.Game, m: &Menu) {
   let nth = u32(max(g.run, 0)) % 8 + (if g.mode == .commercial then 8 else 0)
   ask(&m, Sayings.partings[nth], .quit, true)
-  let n = Letters.append(&m.text, u32(length(Letters.until_zero(m.text))), "\n\n")
-  let _ = Letters.append(
-    &m.text,
-    n,
-    if g.version == .released then Sayings.texts[Sayings.DOSY] else "(press y to quit to dos.)",
-  )
+  let more = stack(Texts.Writer(to = &m.text, used = Texts.end_of_part(m.text, 0)))
+  more.write("\n\n")
+  more.write(if g.version == .released then Sayings.texts[Sayings.DOSY] else "(press y to quit to dos.)")
 }
 
 positional fn toggle_messages(g: &Games.Game, m: &Menu, h: &Heads.Head) {
@@ -316,14 +312,16 @@ positional fn choose(g: &Games.Game, m: &Menu, h: &Heads.Head, more: bool) {
       }
     }
     load {
-      if nth < 6 and Sayings.texts[Sayings.EMPTYSTRING] != Letters.until_zero(name_view(&m, nth)) { load(&g, &m, nth) }
+      if nth < 6 and Sayings.texts[Sayings.EMPTYSTRING] != Texts.nth_part(name_view(&m, nth), 0, 0) {
+        load(&g, &m, nth)
+      }
     }
     save {
       if nth >= 6 { return }
       m.writes = true
       m.slot = nth
-      for i in 0..24 { m.old_name[i] = m.names[nth][i] }
-      if Letters.until_zero(name_view(&m, nth)) == Sayings.texts[Sayings.EMPTYSTRING] { m.names[nth][0] = 0 }
+      m.old_name = m.names[nth]
+      if Texts.nth_part(name_view(&m, nth), 0, 0) == Sayings.texts[Sayings.EMPTYSTRING] { m.names[nth][0] = 0 }
     }
   }
 }
@@ -333,12 +331,12 @@ positional fn name_view(m: &Menu, nth: u32 in 0..6) -> [u8] { return m.names[nth
 
 positional fn write_name(g: &Games.Game, m: &Menu, of: &Wads.Files, s: Keys.Stroke) {
   let own = &m.names[m.slot]
-  let count = u32(length(Letters.until_zero(name_view(&m, m.slot))))
+  let count = u32(length(Texts.nth_part(name_view(&m, m.slot), 0, 0)))
   match s.key {
     Keys.backspace { if count > 0 and count <= 24 { own[count - 1] = 0 } }
     Keys.escape {
       m.writes = false
-      for i in 0..24 { own[i] = m.old_name[i] }
+      own = m.old_name
     }
     Keys.enter {
       if count != 0 {
@@ -349,9 +347,9 @@ positional fn write_name(g: &Games.Game, m: &Menu, of: &Wads.Files, s: Keys.Stro
       }
     }
     else {
-      let c = if s.sign >= 'a' and s.sign <= 'z' then s.sign - 32 else s.sign
+      let c = Texts.uppercase(c = s.sign)
       if c < ' ' or c > '_' { return }
-      if count < 23 and Letters.width(&of, Letters.until_zero(name_view(&m, m.slot))) < 176 {
+      if count < 23 and Letters.width(&of, Texts.nth_part(name_view(&m, m.slot), 0, 0)) < 176 {
         own[count] = c
         own[count + 1] = 0
       }
@@ -409,7 +407,7 @@ positional fn function_key(g: &Games.Game, m: &Menu, h: &Heads.Head, key: u8) ->
   match nth {
     0 {
       open(&m)
-      m.page = if skips_first(&g) then .help2 else .help1
+      m.page = if Games.shows_credits(&g) then .help2 else .help1
       m.item = 0
     }
     1 {
@@ -538,14 +536,12 @@ positional fn draw_text(to: &[u8; Pictures.frame_bytes], of: &Wads.Files, text: 
   let step = clamp(Letters.height(&of), 0, 64)
   let lines = 1 + i64(count(for c in text where c == '\n'))
   var y: i32 = 100 - clamp(step * lines, 0, 200) / 2
-  var left = text
+  let left = stack(Texts.Cursor(rest = text))
   for turn in 0..32 {
-    let end = first_position(for c in left where c == '\n') else length(left)
-    let line = left[0..end] else ""
+    if length(left.rest) == 0 { return }
+    let line = left.read_part('\n')
     let _ = Letters.write(&to, &of, wrap(160 - Letters.width(&of, line) / 2), y, 0, line)
     y = wrap(y + step)
-    if end >= length(left) { return }
-    left = left[end + 1..]
   }
 }
 
@@ -557,7 +553,7 @@ export positional fn covers(m: &Menu) -> bool {
 /// Draws the menu.
 export positional fn draw(g: &Games.Game, m: &Menu, of: &Wads.Files, to: &[u8; Pictures.frame_bytes]) {
   if m.asks {
-    draw_text(&to, &of, Letters.until_zero(m.text))
+    draw_text(&to, &of, Texts.nth_part(m.text, 0, 0))
     return
   }
   if not m.is_on { return }
@@ -604,7 +600,7 @@ export positional fn draw(g: &Games.Game, m: &Menu, of: &Wads.Files, to: &[u8; P
         Pictures.draw_named(&to, &of, 72, y + 7, "M_LSLEFT")
         for k in 0..24 { Pictures.draw_named(&to, &of, 80 + i32(k) * 8, y + 7, "M_LSCNTR") }
         Pictures.draw_named(&to, &of, 272, y + 7, "M_LSRGHT")
-        let end = Letters.write(&to, &of, 80, y, 0, Letters.until_zero(name_view(&m, i)))
+        let end = Letters.write(&to, &of, 80, y, 0, Texts.nth_part(name_view(&m, i), 0, 0))
         if m.writes and i == m.slot { let _ = Letters.write(&to, &of, end, y, 0, "_") }
       }
     }

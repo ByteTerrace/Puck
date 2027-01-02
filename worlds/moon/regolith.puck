@@ -1,6 +1,7 @@
 /// Inside the suit. The valve hisses on the firing side. The main engine shakes the hull. Hear the latch catch, then
 /// the struts or breaking glass.
 module Regolith
+import Lcg32
 input flight: Flight
 const samples: u32 = 400
 
@@ -20,7 +21,7 @@ fn cabin(own: &State, jets: u8, latch: bool, down: u32 in 0..=90, safe: bool) {
   }
   let pan = match jets & 3 { 1 { -2 } 2 { 2 } else { 0 } }
   for i in 0..samples {
-    own.bits = wrap(1664525 * own.bits + 1013904223)
+    own.bits = Lcg32.next(own.bits)
     let air = i32(own.bits >> 18) - 8192
     own.hull = sat(own.hull + sat(air - own.hull) / 14)
     let j = i32(i)

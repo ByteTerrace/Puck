@@ -17,6 +17,7 @@ import Slants
 import Texts
 import Tides
 import Vectors
+import Distances
 
 const across = Shores.across
 const last = across - 1
@@ -133,7 +134,7 @@ fn make(own: &State, seed: u32) {
     own.captains[c] = Minds.Captain(temper = Minds.drawn(seed = seed, court = c))
     own.calls[c] = 0
     own.told_drowned[c] = 0
-    for i in 0..Courts.lost_most { own.drowned_at[c][i] = 0 }
+    own.drowned_at[c] = 0
   }
   own.over = 0
   own.is_played = own.idle < patience
@@ -760,17 +761,6 @@ pass water: graphics(screen, depth) {
 
 // ---- Who stands there
 
-// How far a place is from a line.
-positional fn beside(p: float32x2, a: float32x2, b: float32x2) -> float32 {
-  let d = b - a
-  let q = p - a
-  let t = clamp((q.x * d.x + q.y * d.y) / (d.x * d.x + d.y * d.y + 0.00001), 0, 1)
-  return Vectors.magnitude(v = q - d * t)
-}
-positional fn oval(p: float32x2, at: float32x2, size: float32x2) -> float32 {
-  return (Vectors.magnitude(v = (p - at) / size) - 1) * min(size.x, size.y)
-}
-
 // A strider: a banded shell on high thin legs. Its measure is a cell, its feet stand at (0, 0) and it goes to the right.
 // Less than 0 is within it, and [paint] is what it has there.
 struct Drawn { off: float32 paint: float32x3 light: float32 }
@@ -798,22 +788,37 @@ positional fn strider(p: float32x2, stride: float32, lunge: float32, tear: float
     let side: float32 = float32(k) * 0.27 - 0.4
     let foot: float32x2 = (side + swing, raise + (if k & 1 == 0 then 0.0 else 0.1))
     let knee: float32x2 = (side * 1.5 + swing * 0.6, 0.86)
-    d = over_it(d, min(beside(p, foot, knee), beside(p, knee, hip)) - 0.035, lavender * 0.5, 1)
+    d = over_it(
+      d,
+      min(Distances.to_segment(p, foot, knee), Distances.to_segment(p, knee, hip)) - 0.035,
+      lavender * 0.5,
+      1,
+    )
   }
   // The spear.
   let hand: float32x2 = hip + (0.18 + lunge * 0.35, 0.12)
-  d = over_it(d, beside(p, hand - (0.4, 0.16), hand + (0.62, 0.2)) - 0.03, ivory, 1)
+  d = over_it(d, Distances.to_segment(p, hand - (0.4, 0.16), hand + (0.62, 0.2)) - 0.03, ivory, 1)
   // The shell, folded over the back, in bands.
   let q = p - hip - (-0.14, 0.2)
   let lean: float32x2 = (q.x * 0.86 + q.y * 0.5, q.y * 0.86 - q.x * 0.5)
-  let shell = oval(lean, (0, 0), (0.44, 0.23))
+  let shell = Distances.to_ellipse(lean, (0.44, 0.23))
   let band = fract(lean.x * 3.1 + 0.2)
   d = over_it(d, shell, if band < 0.5 then lavender else ivory, Cels.held(lean.y + tear * 0.03, -0.02, 0.03))
   // The head, and two antennae that lag behind.
   let head = hip + (0.3 + lunge * 0.1, 0.42)
-  d = over_it(d, beside(p, head, head + (0.16 - abs(sin_turns(stride)) * 0.1, 0.34)) - 0.022, lavender * 0.5, 1)
-  d = over_it(d, oval(p, head, (0.17, 0.155)), ivory, Cels.held(p.y - head.y + tear * 0.02, -0.03, 0.03))
-  d = over_it(d, oval(p, head + (0.08, 0), (0.05, 0.065)), Paints.ink, 1)
+  d = over_it(
+    d,
+    Distances.to_segment(p, head, head + (0.16 - abs(sin_turns(stride)) * 0.1, 0.34)) - 0.022,
+    lavender * 0.5,
+    1,
+  )
+  d = over_it(
+    d,
+    Distances.to_ellipse(p - head, (0.17, 0.155)),
+    ivory,
+    Cels.held(p.y - head.y + tear * 0.02, -0.03, 0.03),
+  )
+  d = over_it(d, Distances.to_ellipse(p - (head + (0.08, 0)), (0.05, 0.065)), Paints.ink, 1)
   return d
 }
 // A beetle: a dome of blue close to the ground, and a horn.
@@ -822,18 +827,23 @@ positional fn beetle(p: float32x2, stride: float32, lunge: float32, tear: float3
   for k in 0u32..3 {
     let phase = stride * 1.4 + float32(k) * 0.33
     let foot: float32x2 = (float32(k) * 0.34 - 0.36 + sin_turns(phase) * 0.12, max(0, cos_turns(phase)) * 0.1)
-    d = over_it(d, beside(p, foot, foot + (0, 0.3)) - 0.075, cobalt * 0.35, 1)
+    d = over_it(d, Distances.to_segment(p, foot, foot + (0, 0.3)) - 0.075, cobalt * 0.35, 1)
   }
   let front: float32x2 = (0.42 + lunge * 0.28, 0.4 + lunge * 0.05)
   let horn = min(
-    beside(p, front, front + (0.3, 0.12)) - 0.075,
-    beside(p, front + (0.3, 0.12), front + (0.36, 0.42)) - 0.05,
+    Distances.to_segment(p, front, front + (0.3, 0.12)) - 0.075,
+    Distances.to_segment(p, front + (0.3, 0.12), front + (0.36, 0.42)) - 0.05,
   )
   d = over_it(d, horn, steel, 1)
-  d = over_it(d, oval(p, front, (0.23, 0.2)), steel, Cels.held(p.y - front.y + tear * 0.02, -0.02, 0.03))
-  d = over_it(d, oval(p, front + (0.09, 0.03), (0.045, 0.06)), Paints.ink, 1)
+  d = over_it(
+    d,
+    Distances.to_ellipse(p - front, (0.23, 0.2)),
+    steel,
+    Cels.held(p.y - front.y + tear * 0.02, -0.02, 0.03),
+  )
+  d = over_it(d, Distances.to_ellipse(p - (front + (0.09, 0.03)), (0.045, 0.06)), Paints.ink, 1)
   let q = p - (-0.12 + lunge * 0.12, 0.3)
-  let dome = max(oval(q, (0, 0), (0.52, 0.56)), -q.y)
+  let dome = max(Distances.to_ellipse(q, (0.52, 0.56)), -q.y)
   let seam = abs(q.x + 0.1 - q.y * 0.22)
   let is_rim = q.y < 0.1
   d = over_it(
@@ -843,7 +853,7 @@ positional fn beetle(p: float32x2, stride: float32, lunge: float32, tear: float3
     Cels.held(q.y - q.x * 0.35 + tear * 0.05, 0.19, 0.03),
   )
   let gleam_at: float32x2 = (-0.17, 0.4)
-  d = over_it(d, oval(q, gleam_at, (0.12, 0.05)), steel, 1)
+  d = over_it(d, Distances.to_ellipse(q - gleam_at, (0.12, 0.05)), steel, 1)
   return d
 }
 
@@ -957,10 +967,10 @@ pass crowd: graphics(screen, depth) {
 // The dragonfly, seen from above. Its wings are open by [beat], and 1 is as wide as they go.
 positional fn dragonfly(q: float32x2, beat: float32, body: float32x3, wing: float32x3) -> Drawn {
   let x = abs(q.x)
-  let one = oval((x, q.y - x * 0.2), (1.05 * beat, 0.52), (0.95 * beat, 0.2))
-  let two = oval((x, q.y + x * 0.22), (0.95 * beat, 0.2), (0.85 * beat, 0.19))
+  let one = Distances.to_ellipse((x, q.y - x * 0.2) - (1.05 * beat, 0.52), (0.95 * beat, 0.2))
+  let two = Distances.to_ellipse((x, q.y + x * 0.22) - (0.95 * beat, 0.2), (0.85 * beat, 0.19))
   let long = min(
-    beside(q, (0, -1.7), (0, 0.8)) - (0.1 + clamp(q.y, 0, 0.5) * 0.12),
+    Distances.to_segment(q, (0, -1.7), (0, 0.8)) - (0.1 + clamp(q.y, 0, 0.5) * 0.12),
     Vectors.magnitude(v = q - (0, 0.98)) - 0.24,
   )
   return if long < 0 then Drawn(off = long, paint = body, light = 0)

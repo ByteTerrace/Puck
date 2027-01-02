@@ -88,7 +88,8 @@ sources. Since future commands are unknown, the check counts every export of tho
 sources as reached, including exports of helper modules. The standard library added
 to a program gets no such exemption. A call through a contract reaches the matching exports of its
 implementations in that program. The tick and shader
-bodies of an overload share a name. Unlisted source folders have their own scope. In interface
+bodies of an overload share a name. Unlisted source folders have their own scope. What one takes from
+other folders stands in its file `beside.sources`, a path from the root of the checkout on each line. In interface
 templates the check includes generated `hear_` calls and the capacities read from `view`,
 resolves qualified names of imports and binds
 `{Name}` to the interface modules. It considers every conditional branch of a template.
@@ -1012,8 +1013,9 @@ over. The folder of the store is no part of it. So a run into another folder tak
 makes anew the plans of the worlds whose sources it changed and takes the rest.
 
 What has to be made again is not made from nothing. `run`, `page`, `compose`, `build` and `link` keep what was proved
-and checked of each function, and its code, in one [pack](../compiler/whole/packs.puck) for each thing that is built: an
-edit proves and translates the functions that it reaches. `link` keeps the program too, and takes it where the sources
+and checked of each function, what the [passes](../compiler/passes/keptwalks.puck) made of it, and its code, in one
+[pack](../compiler/whole/packs.puck) for each thing that is built: an edit proves and translates the functions that it
+reaches. `link` keeps the program too, and takes it where the sources
 and what is asked are the same.
 
 All of that lies in `<out>/cache`, for `link` in `cache` beside what it writes, or in the
@@ -1038,8 +1040,8 @@ other world of the command. What the check really looked into is held against th
 cached and `check` says so.
 
 A file that has to be read again because a body below it changed is seldom one whose functions have to be checked for
-memory and secrets again: that hangs on what they can see of the others, which are the heads, the summaries, and the bodies
-that a constant ran. So `verdicts` also has for each module that nothing was said of its functions, by a
+memory and secrets again: that hangs on what they can see of the others, which are the heads, the summaries, the bodies
+that a constant ran, and the body of a function that a call hands one place to twice. So `verdicts` also has for each module that nothing was said of its functions, by a
 [key](../compiler/whole/recalling.puck) of just that.
 
 A module can put into a struct of another module what ends with a part of that struct. So a new line there can make a

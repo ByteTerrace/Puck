@@ -45,7 +45,7 @@ export struct Session {
 %live:  model: {Name}.Model
 %effects:  later: Requests.Later({Name}.Event)
   touched: Drawings.Touched
-  value: Gestures.Value(65536)
+  value: Parts.Written(65536)
 }
 
 export state {
@@ -118,8 +118,8 @@ tick {
     done = &done,
   )
 %live:  if let event = done.event {
-%effects:%live:    {Name}.update(model = &session.model, event = event, value = Gestures.text_of(&session.value), do = &do)
-%!effects:%live:    {Name}.update(model = &session.model, event = event, value = Gestures.text_of(&session.value))
+%effects:%live:    {Name}.update(model = &session.model, event = event, value = session.value.shown(), do = &do)
+%!effects:%live:    {Name}.update(model = &session.model, event = event, value = session.value.shown())
 %live:  }
 %effects:  if not session.later.take_all(&do, now) { fault("too many pending interface requests") }
 %effects:  while true bound Requests.most_open {

@@ -179,8 +179,6 @@ export positional fn run(f: &Finder, m: &Pir.Module, body: Pir.Body, to: &Pourin
 
 positional fn step_at(f: &Finder, at: u32) -> Pir.Step { return f.b.steps[at] else Pir.Step() }
 
-positional fn type_of(f: &Finder, v: u32) -> Pir.Type { return (f.b.values[v] else Pir.Value()).type }
-
 // The step that gives [v], or [nowhere].
 positional fn maker(f: &Finder, v: u32) -> u32 { return (f.b.values[v] else Pir.Value(step = nowhere)).step }
 
@@ -192,15 +190,11 @@ positional fn read(f: &Finder, at: u32, nth: u32) -> u32 {
 // The number that [v] is, if it is a constant.
 positional fn number(f: &Finder, v: u32) -> i128? {
   let one = f.step_at(f.maker(v))
-  let type = f.type_of(v)
+  let type = f.b.type_of(v)
   if one.op != .constant or type.lanes != 1 { return none }
   let bits = f.b.numbers[one.extra.at] else { return none }
   let own: i128 = Evaluator.number(type.kind, bits) else { return none }
   return own
-}
-
-positional fn is_whole(type: Pir.Type) -> bool {
-  return type.lanes == 1 and type.kind.is_integer() and type.kind.bytes() <= 8
 }
 
 // The number whose value [v0] has in whatever whole type, without what is claimed of it.
@@ -211,7 +205,7 @@ positional fn core(f: &Finder, v0: u32) -> u32 {
     let op = f.step_at(at).op
     if op != .prove and op != .convert { break }
     let from = f.read(at, 0)
-    if not is_whole(f.type_of(from)) { break }
+    if not Pir.is_word(f.b.type_of(from)) { break }
     v = from
   }
   return v
@@ -220,21 +214,21 @@ positional fn core(f: &Finder, v0: u32) -> u32 {
 // Between which numbers [v0] always lies: by the types and the claims that it went through.
 positional fn range_of(f: &Finder, v0: u32) -> Pools.Range {
   var v = v0
-  var all = Pools.full(f.type_of(v))
+  var all = Pools.full(f.b.type_of(v))
   for _ in 0..most_parts {
     let at = f.maker(v)
     let one = f.step_at(at)
     if one.op != .prove and one.op != .convert { break }
     let from = f.read(at, 0)
-    if not is_whole(f.type_of(from)) { break }
+    if not Pir.is_word(f.b.type_of(from)) { break }
     if one.op == .prove {
       let ends = one.extra.view(f.b.numbers) else []
-      let kind = f.type_of(v).kind
+      let kind = f.b.type_of(v).kind
       let low: i128 = Evaluator.number(kind, ends[0] else 0) else { break }
       let high: i128 = Evaluator.number(kind, ends[1] else 0) else { break }
       all = Pools.meets(all, Pools.Range(is_known = true, low = low, high = high))
     }
-    all = Pools.meets(all, Pools.full(f.type_of(from)))
+    all = Pools.meets(all, Pools.full(f.b.type_of(from)))
     v = from
   }
   return all
@@ -251,7 +245,7 @@ positional fn asked_in(f: &Finder, v0: u32) -> u32 {
       let b = f.read(at, 1)
       let is_second = f.number(a) != none
       let found = if is_second then b else a
-      return if is_second != (f.number(b) != none) and is_whole(f.type_of(found)) then found else nowhere
+      return if is_second != (f.number(b) != none) and Pir.is_word(f.b.type_of(found)) then found else nowhere
     }
     if op != .complement and op != .bits_and and op != .bits_or { return nowhere }
     v = a
@@ -267,7 +261,7 @@ positional fn holds(
   subject: u32,
   all: Stretch,
 ) -> Spans.Span? depth most_parts bound greatest(u32) {
-  let type = f.type_of(v)
+  let type = f.b.type_of(v)
   if type.lanes != 1 or type.kind != .bool { return none }
   let at = f.maker(v)
   let op = f.step_at(at).op
@@ -396,14 +390,14 @@ positional fn is_exact(kind: Kinds.Kind) -> bool {
 positional fn may_run_early(f: &Finder, at: u32) -> bool {
   let one = f.step_at(at)
   let op = one.op
-  let kind = f.type_of(one.results.at).kind
+  let kind = f.b.type_of(one.results.at).kind
   if op == .constant or op == .wrap { return true }
   if op == .select { return not kind.is_float() }
   if op == .offset { return one.holds == 0 and one.operands.count == 1 }
-  if op == .convert { return is_exact(kind) and is_exact(f.type_of(f.read(at, 0)).kind) }
+  if op == .convert { return is_exact(kind) and is_exact(f.b.type_of(f.read(at, 0)).kind) }
   if op == .index or op == .multiply_wide or op.within(.count_ones, .trailing_zeros) { return true }
   if op == .complement or op.within(.least, .bits_xor) { return is_exact(kind) }
-  if op.is_comparison() { return is_exact(f.type_of(f.read(at, 0)).kind) }
+  if op.is_comparison() { return is_exact(f.b.type_of(f.read(at, 0)).kind) }
   if op.within(.rotate_left, .rotate_right) { return kind.is_integer() }
   if op.within(.add, .multiply) { return one.mode != .proved and kind.is_integer() }
   // Zero and, for numbers with a sign, -1 are the divisors that a division can fail by.
@@ -559,7 +553,7 @@ positional fn arrives(f: &Finder, one: Arm, subject: u32, all: Stretch) {
     return
   }
   let own = stack(Lists.List(u32))
-  for v in f.ends(one.region) { f.room.push(&own, v) }
+  f.room.push_all(&own, f.ends(one.region))
   // The choices that are parted, which every way that hands one on has to part.
   let gone = stack(Lists.List(u32))
   let open = stack(Lists.List(Arm))
@@ -772,25 +766,24 @@ positional fn element_of(f: &Finder, m: &Pir.Module, at: u32) -> Element? {
   let from = f.step_at(f.maker(f.read(into, 0)))
   if spot.op != .index or spot.shape != 0 or from.op != .address { return none }
   let table = first(for one in m.tables.used() where one.name == from.symbol { one }) else { return none }
-  if f.type_of(step.results.at) != table.type or spot.number != i64(table.type.kind.bytes()) { return none }
+  if f.b.type_of(step.results.at) != table.type or spot.number != i64(table.type.kind.bytes()) { return none }
   return Element(table = from.symbol, index = f.read(into, 1))
 }
 
 // The elements of the constant table that [of] names one of, in [Finder.given], and the number that says which.
 positional fn elements(f: &Finder, m: &Pir.Module, of: Element) -> Source? {
   let index = of.index
-  if not is_whole(f.type_of(index)) { return none }
+  if not Pir.is_word(f.b.type_of(index)) { return none }
   let table = first(for one in m.tables.used() where one.name == of.table { one }) else { return none }
   let bytes = table.type.kind.bytes()
   if table.type.lanes != 1 or bytes == 0 or bytes > 8 or table.count == 0 or table.count > largest { return none }
   if OwnCode.is_unwritten(table, m.data.used()) { return none }
   var past: i128 = 0
+  let data = m.data.used()
   for k in 0..table.count {
-    var bits: u128 = 0
-    for j in 0..bytes {
-      let byte = m.data.get(i64(table.at) + i64(k) * i64(bytes) + i64(j)) else { return none }
-      bits = bits | (u128(byte) << (8 * j))
-    }
+    let from = u64(table.at) + u64(k) * u64(bytes)
+    if from + bytes > length(data) { return none }
+    let bits = Views.read_number(data, from, bytes, 0u128)
     let own: i128 = Evaluator.number(table.type.kind, bits) else { return none }
     f.room.push(&f.given, own)
     past = own
@@ -920,7 +913,7 @@ positional fn compose(f: &Finder, m: &Pir.Module, of: &Fork) {
     Pools.note(&f.is_out, at, true)
   }
   f.arms.truncate(first)
-  for one in kept { f.room.push(&f.arms, one) }
+  f.room.push_all(&f.arms, kept)
   let list = f.list.count
   for k in lead..end { f.room.push(&f.list, ways[k] else last) }
   of.index = source.index
@@ -961,7 +954,7 @@ positional fn values(f: &Finder, to: &Pourings.Rows, span: Spans.Span, step: u32
     row.step = step
     row.region = r
     // Where two ways have one region, the second copy of a value needs a name of its own.
-    if (f.now[v] else nowhere) != nowhere { row.name = own_name(&f, &to) }
+    if (f.now[v] else nowhere) != nowhere { row.name = Spans.Span() }
     Pools.note(&f.now, v, f.room.put(&to.values, row))
   }
   return Spans.between(at = at, end = to.values.count)
@@ -1029,20 +1022,10 @@ positional fn joins(to: &Pourings.Rows, step: u32, last: u32, made: u32) {
   one.other = made
 }
 
-// A name for the next value of the copy, in [to].
-positional fn own_name(f: &Finder, to: &Pourings.Rows) -> Spans.Span {
-  let first = to.names.count
-  // No other name has these two dots.
-  f.room.push_all(&to.names, "k..")
-  f.room.push_number(&to.names, to.values.count)
-  return Spans.between(at = first, end = to.names.count)
-}
-
 // Writes a step [row] that gives one number of [type] from [reads], in the region [r] of the copy, and returns that.
 positional fn step(f: &Finder, to: &Pourings.Rows, row: &Pir.Step, type: Pir.Type, reads: [u32], r: u32) -> u32 {
   let at = to.values.count
-  let name = own_name(&f, &to)
-  f.room.push(&to.values, Pir.Value(type = type, name = name, step = to.steps.count, region = r))
+  f.room.push(&to.values, Pir.Value(type = type, step = to.steps.count, region = r))
   row.operands = f.room.put_all(&to.operands, reads)
   row.results = Spans.Span(at = at, count = 1)
   f.room.push(&to.steps, row)
@@ -1103,7 +1086,7 @@ positional fn fork(f: &Finder, to: &Pourings.Rows, root: Pir.Step, of: Fork, r: 
     if is_left { continue }
     let _ = copied(&f, &to, f.step_at(at), r) else { return false }
   }
-  let had = f.type_of(of.index).kind
+  let had = f.b.type_of(of.index).kind
   let kind: Kinds.Kind = if had.bytes() == 8 then .u64 else .u32
   let type = Pir.single(kind = kind)
   var by = f.now[of.index] else nowhere

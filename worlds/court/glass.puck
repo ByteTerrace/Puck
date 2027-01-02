@@ -3,6 +3,7 @@
 /// together.
 module CourtGlass
 import Bounces
+import Lcg32
 
 input court: Court
 const samples: u32 = 400
@@ -23,7 +24,7 @@ fn burst(own: &State, seed: u32, pan: i32 in -16..=16, sharp: bool, miss: bool, 
   let ring = stack([i32; 11])
   let chip = stack([i32; 7])
   for i in 0..samples {
-    bits = wrap(bits * 1664525 + 1013904223)
+    bits = Lcg32.next(bits)
     let air = i32(bits >> 18) - 8192
     let slow = if miss then 24 else 8
     low = sat(low + sat(air - low) / slow)

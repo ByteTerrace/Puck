@@ -1,18 +1,8 @@
 /// Small sums on the map, seen from above: x goes east and y south.
 module Flat
-import Dunes
 import Vectors
 
-/// The way to the right of [d].
-export positional fn right(d: fixed64x2) -> fixed64x2 { return (-d.y, d.x) }
 export positional fn long(v: fixed64x2) -> fixed64 in 0.. { return clamp(Vectors.magnitude(v = v), 0, 100000000) }
 // What is shorter than this has no way worth the name. A stored number, so that the quotient is a division of one word.
 const shortest: fixed64 = 0.0001
-export positional fn unit(v: fixed64x2) -> fixed64x2 { return v / max(long(v), shortest) }
-export positional fn dot(a: fixed64x2, b: fixed64x2) -> fixed64 { return Vectors.dot(a = a, b = b) }
-/// The shorter way round the moon.
-export positional fn shorter(x: fixed64) -> fixed64 {
-  return if x > Dunes.size / 2 then x - Dunes.size else if x < -Dunes.size / 2 then x + Dunes.size else x
-}
-/// From -1 to 1, by the high half of [draw].
-export positional fn chance(draw: u32) -> fixed64 in -1..=1 { return clamp(fixed64(draw >> 16) / 32768 - 1) }
+export positional fn unit(v: fixed64x2) -> fixed64x2 { return Vectors.unit_or_short(v = v, least = shortest) }

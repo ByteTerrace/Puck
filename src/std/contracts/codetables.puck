@@ -71,13 +71,6 @@ export positional fn pass(p: &Pens.Pen, it: &Table) -> bool {
   return p.is_whole() and it.processor != .none and zero == 0 and p.bytes.rest == ""
 }
 
-// A list of [item] alone, in the room that [p] has.
-positional fn one(p: &Pens.Pen, item: T) -> [T] where T in zeroed {
-  let made = alloc([T; 1], &p.from) else { return [] }
-  made[0] = item
-  return made
-}
-
 // One thing of every kind goes there and back.
 example {
   let arena = stack(Arenas.Arena)
@@ -90,12 +83,12 @@ example {
   it.processor = .arm64
   it.plan = name
   it.stack = 4384
-  it.codes = one(
+  it.codes = Pens.one(
     &p,
-    Code(images = one(&p, Made(target = 1, name = name)), slots = one(&p, Slot(target = cell, ordinal = 0))),
+    Code(images = Pens.one(&p, Made(target = 1, name = name)), slots = Pens.one(&p, Slot(target = cell, ordinal = 0))),
   )
-  it.blocks = one(&p, none)
-  it.frames = one(&p, Made(target = 1, name = name))
+  it.blocks = Pens.one(&p, none)
+  it.frames = Pens.one(&p, Made(target = 1, name = name))
   pass(&p, &it)
   let text = p.text.used()
   (text[7] else 0) == 2

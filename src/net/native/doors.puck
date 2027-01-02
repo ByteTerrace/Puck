@@ -4,7 +4,9 @@
 module Doors
 import Durations
 import Os
+import Sockets
 import Timers
+import Views
 
 unsafe {
   foreign c {
@@ -21,12 +23,6 @@ unsafe {
 }
 
 const is_win: bool = Os.system == "win"
-
-unsafe fn library() -> ptr { return if is_win then "ws2_32.dll" else "libc.so.6" }
-unsafe fn net(name: ptr) -> ptr { return Os.symbol(library = library(), name = name) }
-
-// A handle of [Os] is one more than the descriptor on Linux.
-positional fn own(s: u64) -> u64 { return if is_win then s else wrap(s - 1) }
 
 struct Place { family: u16 = 0 port: u16 = 0 flow: u32 = 0 bytes: [u8; 16] scope: u32 = 0 }
 
@@ -54,8 +50,8 @@ positional fn socket_for(family: u32, kind: i32, protocol: i32, code: &[u32; 1])
   // Winsock starts with the first socket of [Os].
   let first = Os.open_socket()
   if first != 0 { Os.close_socket(s = first) }
-  let makes = unsafe { net(name = "socket") }
-  let chooses = unsafe { net(name = "setsockopt") }
+  let makes = unsafe { Sockets.net(name = "socket") }
+  let chooses = unsafe { Sockets.net(name = "setsockopt") }
   if unsafe { makes == null or chooses == null } { return 0 }
   let zero = unsafe { stack(8) }
   let one = unsafe { stack(8) }
@@ -63,7 +59,7 @@ positional fn socket_for(family: u32, kind: i32, protocol: i32, code: &[u32; 1])
   let is_v4 = family == family_v4
   if is_win {
     let s = unsafe { make_socket(at = makes, family = i32(family & 0xFFFF), kind = kind, protocol = protocol) }
-    let controls = unsafe { net(name = "ioctlsocket") }
+    let controls = unsafe { Sockets.net(name = "ioctlsocket") }
     if unsafe { s == greatest(u64) or controls == null } {
       code[0] = Os.last_error()
       return 0
@@ -104,9 +100,9 @@ export positional fn open(is_box: bool, port: u32, near: bool, got: &[u32; 1], c
 positional fn open_for(family: u32, is_box: bool, port: u32, near: bool, got: &[u32; 1], code: &[u32; 1]) -> u64 {
   let s = if is_box then socket_for(family, 2, 17, &code) else socket_for(family, 1, 6, &code)
   if s == 0 { return 0 }
-  let binds = unsafe { net(name = "bind") }
-  let waits = unsafe { net(name = "listen") }
-  let asks = unsafe { net(name = "getsockname") }
+  let binds = unsafe { Sockets.net(name = "bind") }
+  let waits = unsafe { Sockets.net(name = "listen") }
+  let asks = unsafe { Sockets.net(name = "getsockname") }
   let place = stack(Place(family = u16(family & 0xFFFF), port = bswap(u16(min(port, 65535)))))
   let is_v4 = family == family_v4
   if near {
@@ -126,9 +122,9 @@ positional fn open_for(family: u32, is_box: bool, port: u32, near: bool, got: &[
     binds == null
         or waits == null
         or asks == null
-        or bind_to(at = binds, s = own(s), at_place = address(place), count = if is_v4 then 16 else 28) != 0
-        or place_of_socket(at = asks, s = own(s), to = address(place), count = count) != 0
-        or (not is_box and wait_at(at = waits, s = own(s), waiting = 64) != 0)
+        or bind_to(at = binds, s = Sockets.own(s), at_place = address(place), count = if is_v4 then 16 else 28) != 0
+        or place_of_socket(at = asks, s = Sockets.own(s), to = address(place), count = count) != 0
+        or (not is_box and wait_at(at = waits, s = Sockets.own(s), waiting = 64) != 0)
   } {
     code[0] = Os.last_error()
     Os.close_socket(s = s)
@@ -148,20 +144,20 @@ positional fn write_address(place: Place, to: &[u8; 18]) {
     to[11] = 0xFF
     for i in 0..4 { to[12 + i] = v4[i] }
   } else {
-    for i in 0..16 { to[i] = place.bytes[i] }
+    Views.copy(to = to, from = place.bytes)
   }
-  let port = bswap(place.port)
-  to[16] = u8(port >> 8)
-  to[17] = u8(port & 255)
+  Views.write_big_number(&to, 16, 2, bswap(place.port))
 }
 
 /// Writes the address of the machine at the other end of the connection [s] to [to].
 export positional fn address_of(s: u64, to: &[u8; 18]) -> bool {
-  let asks = unsafe { net(name = "getpeername") }
+  let asks = unsafe { Sockets.net(name = "getpeername") }
   let place = stack(Place)
   let count = unsafe { stack(8) }
   unsafe { store(u32, count, 28) }
-  if unsafe { asks == null or place_of_socket(at = asks, s = own(s), to = address(place), count = count) != 0 } {
+  if unsafe {
+    asks == null or place_of_socket(at = asks, s = Sockets.own(s), to = address(place), count = count) != 0
+  } {
     return false
   }
   write_address(place, &to)
@@ -174,34 +170,34 @@ export enum Sent { gone lost no_way }
 
 positional fn is_v4_alone(s: u64) -> bool {
   if unsafe { atomic_add(u32, address(has_v4), 0) == 0 } { return false }
-  let asks = unsafe { net(name = "getsockname") }
+  let asks = unsafe { Sockets.net(name = "getsockname") }
   let place = stack(Place)
   let count = unsafe { stack(8) }
   unsafe { store(u32, count, 28) }
   return unsafe {
     asks != null
-        and place_of_socket(at = asks, s = own(s), to = address(place), count = count) == 0
+        and place_of_socket(at = asks, s = Sockets.own(s), to = address(place), count = count) == 0
         and place.family == family_v4
   }
 }
 
 /// Sends [bytes] from the box [s] to the address [to].
 export positional fn send(s: u64, to: [u8; 18], bytes: [u8]) -> Sent {
-  let sends = unsafe { net(name = "sendto") }
+  let sends = unsafe { Sockets.net(name = "sendto") }
   if unsafe { sends == null } { return .lost }
-  let place = stack(Place(family = u16(family_v6), port = bswap((u16(to[16]) << 8) | to[17])))
+  let place = stack(Place(family = u16(family_v6), port = bswap(Views.read_big_number(to, 16, 2, 0u16))))
   let is_v4 = is_v4_alone(s)
   if is_v4 {
     if not (all(for i in 0..10 { to[i] == 0 }) and to[10] == 0xFF and to[11] == 0xFF) { return .no_way }
     place.family = u16(family_v4)
     place.flow = load(u32, to[12..16])
   } else {
-    for i in 0..16 { place.bytes[i] = to[i] }
+    Views.copy(to = place.bytes, from = to[0..16])
   }
   let some = unsafe {
     send_there(
       at = sends,
-      s = own(s),
+      s = Sockets.own(s),
       bytes = address(bytes),
       count = length(bytes),
       flags = 0,
@@ -213,10 +209,24 @@ export positional fn send(s: u64, to: [u8; 18], bytes: [u8]) -> Sent {
   return if (if is_win then i64(wrap(i32(some))) else some) < 0 then .lost else .gone
 }
 
+// How many bytes a datagram counts as, for which a reading into [room] bytes said [some]: one that is longer than the
+// room counts as none. Linux, asked with `MSG_TRUNC`, says its whole length then, and Winsock refuses the reading and
+// says by its error that it was too long. `none` where nothing was taken.
+positional fn counted(some: i64, room: u64, is_too_long: bool) -> u64? {
+  if some < 0 { return if is_too_long then 0 else none }
+  let length = u64(some)
+  return if length > room then 0 else length
+}
+
+example {
+  counted(0, 4, false) == 0 and counted(4, 4, false) == 4 and counted(5, 4, false) == 0
+  counted(-1, 4, true) == 0 and counted(-1, 4, false) == none
+}
+
 /// Takes the next datagram out of the box [s] into [to], and writes who sent it to [from]. Returns `none` if none is
 /// there. One that is longer than [to] counts as one of no bytes.
 export positional fn take(s: u64, from: &[u8; 18], to: &[u8]) -> u64? {
-  let takes = unsafe { net(name = "recvfrom") }
+  let takes = unsafe { Sockets.net(name = "recvfrom") }
   if unsafe { takes == null } { return none }
   // An earlier one that found nobody can be told of here. That is not the end of the box.
   for _ in 0..64 {
@@ -226,22 +236,25 @@ export positional fn take(s: u64, from: &[u8; 18], to: &[u8]) -> u64? {
     let got = unsafe {
       take_there(
         at = takes,
-        s = own(s),
+        s = Sockets.own(s),
         to = address(to),
         room = length(to),
-        flags = 0,
+        // MSG_TRUNC.
+        flags = if is_win then 0 else 0x20,
         from = address(place),
         length = count,
       )
     }
     // Winsock answers in 32 bits.
     let some: i64 = if is_win then i64(wrap(i32(got))) else got
-    if some < 0 {
+    // WSAEMSGSIZE.
+    let is_too_long = is_win and some < 0 and Os.last_error() == 10040
+    let came = counted(some, length(to), is_too_long) else {
       if Os.unfinished() or not is_win { return none }
       continue
     }
     write_address(place, &from)
-    return min(u64(some), length(to))
+    return came
   }
   return none
 }
@@ -257,7 +270,7 @@ export struct Watched {
 /// Waits until one of [all] is ready, or until the timer is at [until], and writes down which are. It is a minute at
 /// most. A wait that is over already looks once.
 export positional fn wait(all: &[Watched], until: Timers.Reading) {
-  let waits = unsafe { net(name = if is_win then "WSAPoll" else "poll") }
+  let waits = unsafe { Sockets.net(name = if is_win then "WSAPoll" else "poll") }
   if unsafe { waits == null or length(all) == 0 or length(all) > waits_most } { return }
   let step: u64 = if is_win then 16 else 8
   let list = unsafe { stack(16 * waits_most) }
@@ -270,7 +283,7 @@ export positional fn wait(all: &[Watched], until: Timers.Reading) {
     if is_win {
       unsafe { store(u64, one, all[i].socket) }
     } else {
-      unsafe { store(u32, one, u32(own(all[i].socket) & 0x7FFFFFFF)) }
+      unsafe { store(u32, one, u32(Sockets.own(all[i].socket) & 0x7FFFFFFF)) }
     }
     unsafe { store(u16, one + at, if all[i].sends then reads | sends else reads) }
     unsafe { store(u16, one + at + 2, 0) }

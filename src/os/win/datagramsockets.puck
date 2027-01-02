@@ -1,6 +1,7 @@
 /// Implements [DatagramSockets] on Windows with a nonblocking IPv4 UDP socket from Winsock (`ws2_32.dll`).
 module WinDatagramSockets implements DatagramSockets
 import Datagrams
+import HostTables
 import Udp
 
 unsafe {
@@ -108,7 +109,7 @@ export fn open(host: Host, socket: &[u8; 64], port: u16 in 1.., loopback: bool) 
   }
   let handle = unsafe { open_socket(at = make, family = af_inet, kind = sock_dgram, protocol = ipproto_udp) }
   if handle == greatest(u64) {
-    if unsafe { end_sockets(at = s.cleanup) != 0 } { report(host, "datagrams: WSACleanup failed") }
+    if unsafe { end_sockets(at = s.cleanup) != 0 } { HostTables.say(host, "datagrams: WSACleanup failed") }
     return u32(Udp.Failure.unavailable)
   }
   let yes = stack([1u32])
@@ -142,8 +143,8 @@ export fn open(host: Host, socket: &[u8; 64], port: u16 in 1.., loopback: bool) 
     let code = unsafe { last_error(at = s.last_error) }
     // A bind can give WSAEACCES for either an exclusive socket or a system reservation.
     let failure = if is_set and code == wsaeacces then Udp.Failure.taken else failure_of(code)
-    if unsafe { close_socket(at = s.close, s = handle) != 0 } { report(host, "datagrams: closesocket failed") }
-    if unsafe { end_sockets(at = s.cleanup) != 0 } { report(host, "datagrams: WSACleanup failed") }
+    if unsafe { close_socket(at = s.close, s = handle) != 0 } { HostTables.say(host, "datagrams: closesocket failed") }
+    if unsafe { end_sockets(at = s.cleanup) != 0 } { HostTables.say(host, "datagrams: WSACleanup failed") }
     return u32(failure)
   }
   s.socket = handle
@@ -208,9 +209,7 @@ export unsafe fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
 export fn close(host: Host, socket: &[u8; 64]) {
   let s = unsafe { &Socket(address(socket)) }
   if not s.is_open { return }
-  if unsafe { close_socket(at = s.close, s = s.socket) != 0 } { report(host, "datagrams: closesocket failed") }
-  if unsafe { end_sockets(at = s.cleanup) != 0 } { report(host, "datagrams: WSACleanup failed") }
+  if unsafe { close_socket(at = s.close, s = s.socket) != 0 } { HostTables.say(host, "datagrams: closesocket failed") }
+  if unsafe { end_sockets(at = s.cleanup) != 0 } { HostTables.say(host, "datagrams: WSACleanup failed") }
   s.is_open = false
 }
-
-positional fn report(host: Host, text: [u8]) { unsafe { host.log(text = address(text), length = length(text)) } }

@@ -12,6 +12,7 @@ import Lists
 import Spans
 import SplitMix64
 import Supplies
+import Views
 
 // Sums with more products than that are words of their own.
 const most_terms: u32 = 80
@@ -94,16 +95,12 @@ positional fn add(s: &Sums, to: &Sum, of: Spans.Span, times: u256) {
     if comes_first(own, other) { break }
     at += 1
   }
-  s.room.push(&to.terms, Term(of = of, times = times))
+  let term = Term(of = of, times = times)
+  s.room.push(&to.terms, term)
+  // What comes behind moves up by one. Where there was no room, [Sums.room] is short and no sum is used.
   let all = to.terms.used()
-  var k = u32(length(all))
-  while k > at + 1 bound nowhere {
-    k -= 1
-    let before = all[k - 1] else { break }
-    let here = all[k] else { break }
-    all[k] = before else { break }
-    all[k - 1] = here else { break }
-  }
+  Views.copy_within(items = all, to = u64(at) + 1, from = at, count = sat(length(all) - at - 1)) else { return }
+  all[at] = term else { return }
 }
 
 const nowhere: u32 = Supplies.nowhere
@@ -118,15 +115,8 @@ positional fn comes_first(a: [u32], b: [u32]) -> bool {
 positional fn tidy(to: &Sum, count: u32) {
   let all = to.terms.used()
   let mask: u256 = Bits.low_mask(count = min(count, 256))
-  var kept: u32 = 0
-  for k in 0..length(all) {
-    var one = all[k]
-    one.times = one.times & mask
-    if one.times == 0 { continue }
-    all[kept] = one else { break }
-    kept += 1
-  }
-  to.terms.truncate(kept)
+  for k in 0..length(all) { all[k].times = all[k].times & mask }
+  let _ = to.terms.remove_where((one) { one.times == 0 })
   to.plus = to.plus & mask
 }
 

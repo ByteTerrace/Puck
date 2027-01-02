@@ -2,12 +2,13 @@
 /// that needs it. They are instructions written by hand ([Assembly]). Their names have a space, which no name of a
 /// source has.
 ///
-/// A number of 128 bits is given and returned with its low word first, as [Conventions] says. The quotient of two is in
-/// rax and rdx, and the rest in r8 and r9.
+/// A number of 128 bits is given and returned with its low word first, as [Chips.Locator] says. The quotient of two is
+/// in rax and rdx, and the rest in r8 and r9.
 module Routines
 import Arenas
 import Assembly
 import Handmade
+import Integers
 import Memory
 
 // The product of rsi:rdi and rcx:rdx, or the most that 128 bits hold. It is too large if both high words count, if what
@@ -484,9 +485,9 @@ property(nth: u32 in 0..length(names)) { is_whole(name = names[nth]) }
 
 // A `float32` of two words, rounded once, ties to even. The caller of a routine reads the result register, so the bits
 // have to stand there.
-positional fn of_pair(high: u64, low: u64) -> u32 { return raw(float32((u128(high) << 64) | u128(low))) }
+positional fn of_pair(high: u64, low: u64) -> u32 { return raw(float32(Integers.u128_of(high = high, low = low))) }
 positional fn of_signed_pair(high: u64, low: u64) -> u32 {
-  return raw(float32(wrap(i128((u128(high) << 64) | u128(low)))))
+  return raw(float32(wrap(i128(Integers.u128_of(high = high, low = low)))))
 }
 
 example {

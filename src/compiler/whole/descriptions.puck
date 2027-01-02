@@ -191,7 +191,7 @@ positional fn put_function(r: &Supplies.Supply, unit: Sourcing.Unit, name: [u8],
     while one < last bound greatest(u32) {
       let text = one_line(&r, tree.text_of(one))
       one = max(tree.node(one).next, (one + 1))
-      if Texts.has_word(text, "asker") or Texts.find(text = text, part = ": &") != none { continue }
+      if Texts.has_word(text, "asker") or Texts.contains(text = text, part = ": &") { continue }
       if not is_first { r.push_all(&all, ", ") }
       is_first = false
       r.push_all(&all, text)

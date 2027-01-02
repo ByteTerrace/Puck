@@ -5,11 +5,10 @@
 /// 128 GiB, [equals] goes by the longest view and takes any count, and [c_string_length] goes by one and takes less
 /// than 4 GiB.
 module Bytes
+import ByteWords
 import Views
 
 const most: u32 = greatest(u32)
-// Multiplying a byte by `0x0101010101010101` repeats it across a 64-bit word.
-const ones: u64 = greatest(u64) / greatest(u8)
 // A C string is read this far at most, so that a missing NUL ends the search. How far is a choice.
 const longest_c_string: u64 = 65536
 
@@ -69,7 +68,7 @@ property(n: u32 in 0..=longest_tried) {
 
 /// Writes [value] to each of the [count] bytes starting at [to].
 export unsafe fn fill(to: ptr, value: u8, count: u64) {
-  let eight = value * ones
+  let eight = ByteWords.eight_times(value)
   if count >= widest {
     let all: u64x4 = u64x4(eight)
     let end = count - widest

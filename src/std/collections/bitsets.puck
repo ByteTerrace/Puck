@@ -236,10 +236,7 @@ example {
 // ---- Two sets
 
 /// Returns whether the sets have the same members. `==` returns the same result.
-export fn equals(a: Set(N), b: Set(N)) -> bool where N in 1..=most {
-  // Both lengths are fixed and equal, so the caller needs no test for missing words.
-  return all(for i in 0..length(a.words) { a.words[i] == b.words[i] })
-}
+export fn equals(a: Set(N), b: Set(N)) -> bool where N in 1..=most { return a == b }
 
 // Exercise a difference in each bit of both the vector loop and its scalar tail.
 property(number: u32 in 0..361) {
@@ -312,8 +309,6 @@ example {
   BitWords.union_with(to = low.words, other = small.words)
   low.first() == 63
 }
-
-positional fn is_same(a: u32?, b: u32?) -> bool { return a == b }
 
 // A number or a range that `N` has no room for is refused, and the set stays as it was.
 example {
@@ -501,14 +496,14 @@ property(a: [u64; 3], b: [u64; 3], number: u32 in 0..130, probe: u32 in 0..256, 
   if probe >= 130 { not set.contains(probe) }
   set.count() == in_count
   set.is_empty() == (in_count == 0)
-  is_same(set.first(), first_in)
-  is_same(set.last(), top)
-  is_same(set.next(probe), next_in)
-  is_same(set.previous(probe), below)
-  is_same(set.previous(greatest(u32)), top)
-  is_same(set.first_from(probe), from_in)
-  is_same(set.first_absent(), first_out)
-  is_same(set.next_absent(probe), next_out)
+  set.first() == first_in
+  set.last() == top
+  set.next(probe) == next_in
+  set.previous(probe) == below
+  set.previous(greatest(u32)) == top
+  set.first_from(probe) == from_in
+  set.first_absent() == first_out
+  set.next_absent(probe) == next_out
   set.count_range(at = number, count = span) == there
   set.intersects_range(at = number, count = span) == (there != 0)
   set.contains_range(at = number, count = span) == (span == 0 or (end <= 130 and there == span))

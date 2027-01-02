@@ -9,6 +9,24 @@ export const overlap: u32 = 120
 /// The filter that lifts high tones before they are coded: the factor in Q15, nothing, and its inverse in Q12 and Q13.
 export const preemph: [i16; 4] = [27853, 0, 4096, 8192]
 
+/// How long a frame of [frame_size] samples at 48 kHz is to the music half: 2.5 ms shifted to the left by 0 to 3.
+/// Returns `none` for another length.
+export positional fn lm_of(frame_size: i32) -> i32 in 0..=3? {
+  for lm: i32 in 0..4 { if i32(120) << lm == frame_size { return lm } }
+  return none
+}
+
+/// How many samples at 48 kHz one sample stands for at [rate] samples a second, or `none` for a rate that the codec
+/// does not have.
+export positional fn step_of(rate: u32) -> i32 in 1..=6? {
+  return match rate { 48000 { 1 } 24000 { 2 } 16000 { 3 } 12000 { 4 } 8000 { 6 } else { return none } }
+}
+
+example {
+  lm_of(120) == 0 and lm_of(960) == 3 and lm_of(961) == none
+  step_of(48000) == 1 and step_of(8000) == 6 and step_of(44100) == none
+}
+
 /// Where each band begins and the last one ends, in steps of 200 Hz.
 export const e_bands: [i16; 22] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20, 24, 28, 34, 40, 48, 60, 78, 100]
 

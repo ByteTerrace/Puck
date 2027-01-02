@@ -34,6 +34,7 @@
 /// regions (1997).
 module Arenas
 import Bytes
+import Integers
 import Memory
 import Pages
 import SplitMix64
@@ -82,7 +83,7 @@ export struct Arena {
 struct Past { base: ptr used: u64 ready: u64 most: u64 peak: u64 below: u64 }
 
 // The bytes in front of the first block of a range that is not the first.
-const head: u64 = (size(Past) + (aligned - 1)) / aligned * aligned
+const head: u64 = Integers.round_up(x = size(Past), to = aligned)
 
 /// Makes access to pages of a closed arena fault until the process ends, and to pages discarded by [reset] until taken
 /// again. Only for arenas from [open] and [root]. Call it before opening any; a further call changes nothing. Copies of
@@ -565,7 +566,7 @@ export unsafe fn take(of: &Arena, bytes: u64) -> ptr {
   // A closed arena has the address `null`.
   if bytes == 0 { return of.base }
   if bytes > Pages.most { return of.miss() }
-  let start = (of.used + (aligned - 1)) / aligned * aligned
+  let start = Integers.round_up(x = of.used, to = aligned)
   return if of.move_mark(start + bytes) then of.base + start else of.take_beyond(bytes)
 }
 
@@ -631,7 +632,7 @@ example {
 
 unsafe fn take_beyond(of: &Arena, bytes: u64 in 0..=Pages.most) -> ptr {
   // Where the range has room, it is the pages that are missing, and another range would have none either.
-  if of.by == null or (of.used + (aligned - 1)) / aligned * aligned + bytes <= of.most { return of.miss() }
+  if of.by == null or Integers.round_up(x = of.used, to = aligned) + bytes <= of.most { return of.miss() }
   // Near the budget, what is needed may still fit.
   let by = &Pages.System(of.by)
   let wanted = following(last = of.most, bytes = bytes, flat = by.flat)
@@ -732,7 +733,7 @@ workload moves(had: u64 in 8..=1024) {
 /// allocations. With [guard] this first pads to a page boundary so the next allocation shares no page with what stays.
 export fn mark(of: &Arena) -> u64 in 0..=2 * Pages.most {
   if unsafe { of.by != null and Pages.System(of.by).guard != null } {
-    let _ = of.move_mark((of.used + (Pages.page - 1)) / Pages.page * Pages.page)
+    let _ = of.move_mark(Integers.round_up(x = of.used, to = Pages.page))
   }
   return of.below + of.used
 }
@@ -820,7 +821,7 @@ fn rewind(of: &Arena, to: u64, spare: u64) {
     let ready = of.ready
     let system = unsafe { &Pages.System(of.by) }
     let above = if system.strict then 0 else min(spare, Pages.most)
-    let stay = min((to + above + (Pages.page - 1)) / Pages.page * Pages.page, ready)
+    let stay = min(Integers.round_up(x = to + above, to = Pages.page), ready)
     if stay < ready {
       unsafe { Pages.decommit(by = &system, at = base + stay, bytes = ready - stay) }
       Pages.count_given_back(by = &system, kind = of.kind, bytes = ready - stay)

@@ -225,7 +225,7 @@ positional fn send(
   let body = stack(Lists.List(u8))
   put_moves(&p, &r, &can, &body)
   if has_new and not sender.write(&r.store, can.has_places, &body, &why) { return false }
-  if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if r.room.short { return GitTroubles.no_memory(&why) }
   p.objects = sender.items.count
   p.changed = sender.changed
   p.bytes = body.count

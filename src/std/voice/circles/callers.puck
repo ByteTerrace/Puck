@@ -10,6 +10,7 @@ import Relays
 import SFrames
 import Surroundings
 import Timers
+import Views
 
 // The pause behind the first loss, and the longest: it doubles with each.
 const least_pause: Durations.Duration = Durations.seconds(1)
@@ -38,7 +39,7 @@ export struct Caller {
 export positional fn open(k: &Caller, host: [u8], port: u32) {
   k = Caller(port = port)
   if length(host) > 256 { return }
-  for i in 0..length(host) { k.host[i] = host[i] }
+  Views.copy(to = &k.host, from = host)
   k.host_count = u32(length(host))
 }
 

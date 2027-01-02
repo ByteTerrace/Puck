@@ -118,7 +118,7 @@ positional fn ways(
 ) depth Desks.most_nested bound greatest(u32) {
   let is_if = s.kind(node) == .If
   let common: &[bool] = s.work.zeros(length(given))
-  for i in 0..min(length(common), length(given)) { common[i] = true }
+  Views.fill(to = common, value = true)
   var count: u32 = 0
   var is_complete = not is_if
   for nth in 0..s.count(node) {
@@ -132,8 +132,7 @@ positional fn ways(
     // The second way of an `if` is its `else`.
     if is_if and count == 1 { is_complete = true }
     count += 1
-    let own: &[bool] = s.work.zeros(length(given))
-    for i in 0..min(length(own), length(given)) { own[i] = given[i] }
+    let own: &[bool] = s.work.copy(given)
     walk(&s, w, part, own)
     for i in 0..min(length(common), length(own)) { common[i] = common[i] and own[i] }
   }

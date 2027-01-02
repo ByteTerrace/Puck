@@ -57,10 +57,6 @@ export fn is_calm(own: &Night) -> bool {
   return abs(at.x - own.light) < sight and Canyon.is_shaded(at = clamp(at), light = (clamp(own.light), height))
 }
 
-fn is_below(at: fixed64x2, block: Hero.Block) -> bool {
-  return block.hi.y == at.y and block.lo.x < at.x + Hero.half and block.hi.x > at.x - Hero.half
-}
-
 // Whether it comes to stand further on if it goes on from here, with a hop or without.
 fn arrives(own: &Night, hops: bool, blocks: [Hero.Block]) -> bool {
   let there = stack(Hero.Body)
@@ -111,16 +107,16 @@ export fn advance(own: &Night, way: fixed64 in -1..=1) {
   let blocks = stack([Hero.Block; Canyon.near_most])
   var n = Canyon.near(at = clamp(own.body.now.at), light = (clamp(own.light), height), sight = sight, to = &blocks)
   let m = own.body.now
-  let is_on_stone = m.stands and any(for b in blocks[0..n] { not b.is_raft and is_below(at = m.at, block = b) })
+  let is_on_stone = m.stands and any(for b in blocks[0..n] { not b.is_raft and Hero.rests_on(at = m.at, block = b) })
   if is_on_stone {
     own.ledge = m.at
     own.is_held = false
   } else if m.stands {
     // It goes with the shadow that it stands on, and one that goes away holds on.
     let to: fixed64x2 = (m.at.x + (own.light - was) * drift, m.at.y)
-    let has_raft = any(for b in blocks[0..n] { b.is_raft and is_below(at = to, block = b) })
+    let has_raft = any(for b in blocks[0..n] { b.is_raft and Hero.rests_on(at = to, block = b) })
     if own.is_held {
-      if own.brave == courage and any(for b in blocks[0..n] { b.is_raft and is_below(at = m.at, block = b) }) {
+      if own.brave == courage and any(for b in blocks[0..n] { b.is_raft and Hero.rests_on(at = m.at, block = b) }) {
         own.is_held = false
       }
     } else if has_raft {
@@ -147,7 +143,7 @@ export fn advance(own: &Night, way: fixed64 in -1..=1) {
     if not own.is_curled {
       let at = own.body.now.at
       let next: fixed64x2 = (at.x + 0.1, at.y)
-      let goes_on = any(for b in blocks[0..n] { is_below(at = next, block = b) })
+      let goes_on = any(for b in blocks[0..n] { Hero.rests_on(at = next, block = b) })
       let is_stopped = any(for b in blocks[0..n] {
         not b.is_slat
             and b.lo.x >= at.x + Hero.half

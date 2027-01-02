@@ -63,9 +63,11 @@ unsafe fn listen(given: ptr) -> u32 {
       if not FileSystem.append(&e.events, some, &why) { atomic_exchange(u32, address(e.failed), 1) }
       let rest = stack(Texts.Cursor(rest = some))
       while rest.rest != "" bound 65536 {
-        let has_end = any(for c in rest.rest { c == '\n' })
-        room.push_all(&line, rest.read_part('\n'))
-        if not has_end { break }
+        let part = rest.read_until('\n') else {
+          room.push_all(&line, rest.rest)
+          break
+        }
+        room.push_all(&line, part)
         if not Letters.post(&e.box, .message, line.used()) { atomic_exchange(u32, address(e.failed), 1) }
         line.clear()
       }
@@ -437,7 +439,7 @@ positional fn one_turn(m: &Program.Program, p: Stores.Place, turn: u32, log: &Fi
     process = number.number,
     started = number.started,
     system = Stores.own_system(),
-    program = own_path(&m),
+    program = m.environment.own_path_or_empty(&m.room),
   )
   if not Stores.write_process(&m, p, turn, ".supervisor.json", own, &w.why) {
     note(&m, ["cannot write down the supervisor: ", m.reason(&w.why)])
@@ -494,10 +496,6 @@ export positional fn program_of(m: &Program.Program, cli: Clis.Cli) -> [u8] {
   return FileSystem.find_program(Clis.name_of(cli), folders, &m.room, &why) else ""
 }
 
-positional fn own_path(m: &Program.Program) -> [u8] {
-  return m.environment.own_path(&m.room, stack(SystemErrors.Failure)) else ""
-}
-
 /// What to say of a CLI that is not there.
 export positional fn missing(m: &Program.Program, cli: Clis.Cli) -> [u8] {
   return m.room.joined([
@@ -516,7 +514,7 @@ export positional fn launch(m: &Program.Program, store: [u8], id: [u8], turn: u3
   let why = stack(SystemErrors.Failure)
   let arguments = stack(["supervise", store, id, m.room.decimal(turn)])
   // Its folder is the store, since Windows lets nobody take away a folder that a process works in.
-  let order = Children.Order(path = own_path(&m), folder = store)
+  let order = Children.Order(path = m.environment.own_path_or_empty(&m.room), folder = store)
   if let made = Children.detach(order, arguments, &why) {
     let until = Time.timer().plus(Durations.seconds(30))
     while Time.timer().is_before(until) unbounded {
@@ -526,7 +524,7 @@ export positional fn launch(m: &Program.Program, store: [u8], id: [u8], turn: u3
         return if made.is_apart then ""
             else "nothing that is started here goes on by itself, so the run ends with this shell or agent"
       }
-      if not Stores.runs(made.process) { break }
+      if not Children.runs(made.process) { break }
       Time.pause(Durations.milliseconds(10))
     }
     let _ = Children.end_process(made.process)

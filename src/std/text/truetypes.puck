@@ -49,12 +49,14 @@ export struct Outline {
 }
 
 positional fn byte(f: Face, at: u64) -> u32 in 0..=255 { return f.bytes[at] else 0 }
-positional fn half(f: Face, at: u64 in 0..=4 * far) -> u32 in 0..=65535 { return f.byte(at) * 256 + f.byte(at + 1) }
+positional fn half(f: Face, at: u64 in 0..=4 * far) -> u32 in 0..=65535 {
+  return Views.read_big_number(f.bytes, at, 2, 0u16)
+}
 positional fn signed(f: Face, at: u64 in 0..=2 * far) -> i32 in -32768..=32767 {
   let n: i16 = wrap(f.half(at))
   return n
 }
-positional fn word(f: Face, at: u64 in 0..=2 * far) -> u32 { return (f.half(at) << 16) | f.half(at + 2) }
+positional fn word(f: Face, at: u64 in 0..=2 * far) -> u32 { return Views.read_big_number(f.bytes, at, 4, 0u32) }
 
 // Where the table [name] begins, or 0.
 positional fn table(f: Face, name: [u8]) -> u64 in 0..=greatest(u32) {

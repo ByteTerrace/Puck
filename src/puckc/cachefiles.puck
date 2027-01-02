@@ -7,6 +7,7 @@ import CommandLine
 import CommandLines
 import CacheDigests
 import Checkouts
+import Columns
 import Commands
 import Lists
 import Shell
@@ -37,19 +38,14 @@ positional fn add(to: &Count, bytes: u64) {
   sat(to.bytes += bytes)
 }
 
-positional fn is_hex(text: [u8]) -> bool {
-  return all(for c in text { Texts.is_lower_hex(c = c) })
-}
-
 const proved: [[u8]] = ["verdicts", "names", "lines", "trials", "lock"]
 
 // Which file one with the [name] is.
 positional fn sort_of(name: [u8]) -> Sort {
   // Such a name has the number between that says when it was begun.
   if Texts.ends_with(text = name, end = ".new") {
-    var at = sat(length(name) - 4)
-    let end = at
-    while at > 0 and Texts.is_digit(c = name[(at - 1)]) bound name_bytes * 2 { at -= 1 }
+    let end = sat(length(name) - 4)
+    let at = length(Texts.trimmed_end_where(name[0..end], (c) { Texts.is_digit(c = c) }))
     let is_begun = at != end and name[sat(at - 1)] == '.'
     return if is_begun and named(name[0..sat(at - 1)]) != .other then .draft else .other
   }
@@ -58,7 +54,7 @@ positional fn sort_of(name: [u8]) -> Sort {
 
 positional fn named(name: [u8]) -> Sort {
   if any(for one in proved where one == name) { return .proved }
-  if length(name) != name_bytes or not is_hex(name) { return .other }
+  if length(name) != name_bytes or not Texts.is_all_lower_hex(name) { return .other }
   // The other digest is half as long, with zeros behind it.
   return if all(for c in name[name_bytes / 2..] { c == '0' }) then .own else .object
 }
@@ -81,6 +77,14 @@ example {
   sort_of(more[0..71]) == .draft
   more[64] = 'x'
   sort_of(more[0..71]) == .other
+  // A stray file can have any number of digits.
+  let long = stack([u8; 213])
+  long = '1'
+  Views.copy(to = &long, from = "verdicts.")
+  Views.copy(to = &long[209..], from = ".new")
+  sort_of(long) == .draft
+  long[0] = 'x'
+  sort_of(long) == .other
 }
 
 struct Options { days: u64 has_days: bool removes: bool }
@@ -229,15 +233,12 @@ positional fn day_name(m: &Shell.Shell, days: u64) -> [u8] {
 
 // Says [count] in columns, and [what] behind it.
 positional fn say_line(m: &Shell.Shell, count: Count, what: [u8]) {
-  let files = m.room.decimal(count.files)
-  let size = m.room.decimal(count.bytes / 1000000)
-  for text in stack([files, size]) {
-    for _ in 0..sat(8 - length(text)) { Shell.say(" ") }
-    Shell.say(text)
-    unsafe {
-      Shell.say(if address(text) == address(files) then (if count.files == 1 then " file " else " files") else " MB  ")
-    }
-  }
-  Shell.say(what)
-  Shell.say("\n")
+  let line = stack(Lists.List(u8))
+  Columns.put_right(&m.room, &line, m.room.decimal(count.files), 8)
+  m.room.push_all(&line, if count.files == 1 then " file " else " files")
+  Columns.put_right(&m.room, &line, m.room.decimal(count.bytes / 1000000), 8)
+  m.room.push_all(&line, " MB  ")
+  m.room.push_all(&line, what)
+  m.room.push(&line, '\n')
+  Shell.say(line.used())
 }

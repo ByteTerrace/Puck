@@ -4,6 +4,7 @@ module WebSockets
 import Base64
 import Sha1
 import Texts
+import Views
 
 const guid: [u8] = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -59,15 +60,13 @@ export positional fn field(head: [u8], name: [u8]) -> [u8] {
     rest = rest[end + 2..] else ""
     let colon = Texts.find(text = line, part = ":") else { continue }
     if not Texts.is_same_word(a = line[0..colon], b = name) { continue }
-    var value = line[colon + 1..]
-    while length(value) > 0 and value[0] == ' ' bound 100 else { return "" } { value = value[1..] }
-    while length(value) > 0 and value[length(value) - 1] == ' ' bound 100 else { return "" } {
-      value = value[0..length(value) - 1]
-    }
-    return value
+    return Texts.trimmed_start_where(Texts.trimmed_end_where(line[colon + 1..], is_space), is_space)
   }
   return ""
 }
+
+// What can stand around a value without being part of it (OWS of RFC 9110, section 5.6.3).
+fn is_space(c: u8) -> bool { return c == ' ' or c == '\t' }
 
 /// What a frame is.
 export enum Kind { more bytes text close ping pong }
@@ -107,8 +106,7 @@ export positional fn read(bytes: [u8]) -> Front {
   if short < 126 { return Front(reading = .read, kind = kind, ends = ends, size = 6, count = short) }
   let more: u32 = if short == 126 then 2 else 8
   if length(bytes) < 2 + more { return Front() }
-  var count: u64 = 0
-  for i in 0..more { count = (count << 8) | bytes[2 + i] else { return wrong } }
+  let count = Views.read_big_number(bytes, 2, more, 0u64)
   if (more == 2 and count < 126) or (more == 8 and (count < 65536 or count >> 63 != 0)) { return wrong }
   return Front(reading = .read, kind = kind, ends = ends, size = min(6 + more, 14), count = count)
 }
@@ -128,7 +126,7 @@ export positional fn write(kind: Kind, count: u64, to: &[u8; 10]) -> u32 in 2..=
   }
   let more: u32 in 2..=8 = if count < 65536 then 2 else 8
   to[1] = if more == 2 then 126 else 127
-  for i in 0..more { to[2 + i] = u8((count >> (8 * (more - 1 - i))) & 255) }
+  Views.write_big_number(&to, 2, more, count)
   return 2 + more
 }
 
@@ -147,4 +145,19 @@ example {
   let front = stack([u8; 10])
   write(.bytes, 65535, &front) == 4 and front[1] == 126 and front[2] == 0xFF
   write(.bytes, 65536, &front) == 10 and front[7] == 1
+}
+
+// Spaces and tabs around a value are not part of it, however many there are (RFC 9110, section 5.5).
+example {
+  let many = stack([u8; 400])
+  let w = stack(Texts.Writer(to = many))
+  w.write("GET / HTTP/1.1\r\nA:")
+  w.write_repeated(byte = ' ', count = 150)
+  w.write("\t x \t")
+  w.write_repeated(byte = ' ', count = 150)
+  w.write("\r\nB:\t13\r\n")
+  let head = w.written() else ""
+  field(head, "a") == "x" and field(head, "b") == "13"
+  let request: [u8] = "GET /puck HTTP/1.1\r\nSec-WebSocket-Key:\tdGhlIHNhbXBsZSBub25jZQ==\t\r\nSec-WebSocket-Version:\t13\r\nSec-WebSocket-Protocol: chat\r\n\r\n"
+  answer(request, "chat", stack([u8; 300])).what == .answered
 }

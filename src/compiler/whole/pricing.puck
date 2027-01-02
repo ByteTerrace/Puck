@@ -35,6 +35,7 @@ import Shell
 import Sourcing
 import Supplies
 import Texts
+import Weighed
 import Workloading
 
 const nowhere: u32 = Pir.nowhere
@@ -49,6 +50,56 @@ const first_bytes: u64 = 1 << 24
 /// The cases of a `workload`, the function that its last line calls by its name in the steps, and why there are none.
 struct Drawn { function: [u8] = "" cases: Workloading.Cases why: [u8] = "" }
 
+/// What a `workload` times: the function that the last line of its block calls, and the code of the block. Each is said
+/// by its symbol and its row in the steps. Where [found] is not set, [why] says why, or nothing where the code of the
+/// block cannot be shown.
+export struct Called { found: bool = false why: [u8] = "" symbol: u32 = 0 row: u32 = 0 callee: u32 = 0 copy: u32 = 0 }
+
+/// What the `workload` [test] of the unit [k] of [h], whose steps are made, calls.
+export positional fn called_by(h: &Making.Making, k: u32, test: Modules.Test) -> Called {
+  let all = h.versions.all.used()
+  let version = first(for one in all where one.home == k and one.function == test.function { one }) else {
+    return Called(why = "its block has no code")
+  }
+  let steps = &h.steps
+  let row = h.versions.row_of(version.symbol) else { return Called(why = "its block has no code") }
+  // The last call of the block is what counts.
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &steps, function = steps.functions.get(row) else Pir.Function(), to = &body) { return Called() }
+  var callee: u32 = 0
+  for step in body.steps { if step.op == .call { callee = step.symbol } }
+  let copy = h.versions.row_of(callee) else {
+    return Called(why = "its last line calls nothing that has code of its own")
+  }
+  return Called(found = true, symbol = version.symbol, row = row, callee = callee, copy = copy)
+}
+
+/// Draws up to [most] cases of the `workload` [test] of the unit [k], which calls [at], into [to], with what they need
+/// in memory of [r], and with [places] runs each a second time ([Workloading.gather]). Returns why there are none,
+/// nothing if they are there, and `none` if the unit has no module.
+export positional fn gathered(
+  r: &Supplies.Supply,
+  h: &Making.Making,
+  k: u32,
+  test: Modules.Test,
+  at: Called,
+  most: u32,
+  seed: u64,
+  places: bool,
+  to: &Workloading.Cases,
+) -> [u8]? {
+  let i = stack(Domains.Inputs)
+  let of = &(h.program.shown.get(k) else Modules.Shown(name = 0)).module[0] else { return none }
+  let why = Enrolling.list(&i, &r, Sourcing.table(&h.program), &of, test.function, [])
+  if why != "" { return why }
+  let steps = &h.steps
+  let name = r.copy(Pir.text(of = &steps, symbol = at.symbol))
+  if not Workloading.gather(&i, &steps, &r, at.row, at.copy, name, most, seed, places, &to) {
+    return "the system gives no memory to draw the cases"
+  }
+  return ""
+}
+
 /// Draws up to [most] cases of the `workload` [test] of the unit [k] of [h], whose steps are made and which no pass has
 /// seen. The cases are the same for the same name, [most] and [seed].
 positional fn draw(
@@ -60,36 +111,16 @@ positional fn draw(
   seed: u64,
   to: &Drawn,
 ) {
-  let all = h.versions.all.used()
-  let version = first(for one in all where one.home == k and one.function == test.function { one }) else {
-    to.why = "its block has no code"
+  let at = called_by(&h, k, test)
+  if not at.found {
+    to.why = at.why
     return
   }
   let steps = &h.steps
-  let f = h.versions.row_of(version.symbol) else {
-    to.why = "its block has no code"
-    return
-  }
-  // The last call of the block is what is priced.
-  let body = stack(Pir.Body)
-  if not Pir.show(of = &steps, function = steps.functions.get(f) else Pir.Function(), to = &body) { return }
-  var callee: u32 = 0
-  for step in body.steps { if step.op == .call { callee = step.symbol } }
-  let copy = h.versions.row_of(callee) else {
-    to.why = "its last line calls nothing that has code of its own"
-    return
-  }
-  to.function = r.copy(Pir.text(of = &steps, symbol = callee))
-  let i = stack(Domains.Inputs)
-  let of = &(h.program.shown.get(k) else Modules.Shown(name = 0)).module[0] else { return }
-  let why = Enrolling.list(&i, &r, Sourcing.table(&h.program), &of, test.function, [])
+  to.function = r.copy(Pir.text(of = &steps, symbol = at.callee))
+  let why = gathered(&r, &h, k, test, at, most, seed, false, &to.cases) else { return }
   if why != "" {
     to.why = why
-    return
-  }
-  let name = r.copy(Pir.text(of = &steps, symbol = version.symbol))
-  if not Workloading.gather(&i, &steps, &r, f, copy, name, most, seed, false, &to.cases) {
-    to.why = "the system gives no memory to draw the cases"
     return
   }
   // At least one of two draws has to reach the call.
@@ -143,8 +174,7 @@ export positional fn note(m: &Shell.Shell, h: &Making.Making, seen: [Interpreter
 // The function [name] of [m] by its row, or `none`.
 positional fn row_of(m: &Pir.Module, name: [u8]) -> u32? {
   let symbol = Pir.find(of = &m, name = name) else { return none }
-  for k in 0..m.functions.count { if (m.functions.get(k) else Pir.Function()).name == symbol { return k } }
-  return none
+  return first_position(for f in m.functions.used() where f.name == symbol)
 }
 
 /// What is known of a time beside the number.
@@ -197,22 +227,15 @@ export positional fn price(m: &Shell.Shell, h: &Making.Making, name: [u8], core:
   return made
 }
 
-// So many picoseconds as nanoseconds with two digits behind the point.
-positional fn ns(r: &Supplies.Supply, time: u64) -> [u8] {
-  if time == greatest(u64) { return "no limit known" }
-  let all: u64 = sat(time + 5) / 10
-  return r.copy(Texts.decimal_steps(all, 2, stack([u8; Texts.longest_number])))
-}
-
 /// [of] in words, such as "1.20 ns, longest 4.00 ns".
 positional fn words(r: &Supplies.Supply, of: Price) -> [u8] {
   if of.mark == .no_time { return "no time that is known" }
   if of.mark == .no_memory { return "no time: out of memory asking the price model" }
   return r.joined([
-    if of.mark == .depth then "depth not known" else ns(&r, of.usual),
+    if of.mark == .depth then "depth not known" else Weighed.ns(&r, of.usual),
     if of.mark == .depth or of.usual == greatest(u64) then "" else " ns",
     ", longest ",
-    ns(&r, of.longest),
+    Weighed.ns(&r, of.longest),
     if of.longest == greatest(u64) then "" else " ns",
     if of.mark == .guess then " (guess: loops that nobody counted)"
         else if of.mark == .elements then " (for 100 elements)"
@@ -256,8 +279,8 @@ positional fn blocks(
   }
 }
 
-// What the block [test] is called, or nothing.
-positional fn block_name(h: &Making.Making, k: u32, test: Modules.Test) -> [u8] {
+/// What the block [test] of the unit [k] is called, or nothing.
+export positional fn block_name(h: &Making.Making, k: u32, test: Modules.Test) -> [u8] {
   let unit = h.program.units.get(k) else { return "" }
   let tree = &Sourcing.tree_of(unit)[0]
   return tree.own_name(test.node, 1)
@@ -318,7 +341,7 @@ positional fn is_whole(h: &Making.Making) -> bool {
   if why == "" { return true }
   // What is no file's says `puckc: ` in front, as the line does.
   let front = "puckc: "
-  let rest = if Texts.starts_with(text = why, front = front) then (why[length(front)..] else why) else why
+  let rest = Texts.without_start(text = why, front = front) else why
   let _ = Checkouts.refuse(first = no_time, second = rest, third = "")
   return false
 }

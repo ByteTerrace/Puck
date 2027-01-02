@@ -19,4 +19,4 @@ property(p: Part) { count(p = p) < 3 }  // says X004 "count = 3, memory = [0, 0,
 // No view is drawn as long as this, and the block says so instead of passing.
 struct Long { memory: [u8] } where length(memory) >= 100
 fn first(l: Long) -> u8 { return l.memory[0] }
-property(l: Long) { first(l = l) == l.memory[0] }  // says X004 "Too few inputs were found", "0 of 400 draws"
+property(l: Long) { first(l = l) == l.memory[0] }  // says X004 "Too few inputs were found", "draws gave one, and it takes 32"

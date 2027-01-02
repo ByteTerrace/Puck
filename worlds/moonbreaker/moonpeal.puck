@@ -1,6 +1,7 @@
 /// What one hears: the lantern in the air, the crackle of what it meets, and the moon, which is struck as a bell and
 /// breaks as a wall. A tick is 400 pairs of samples at 24 kHz.
 module Moonpeal
+import Lcg32
 
 input game: Moonbreaker
 
@@ -22,13 +23,6 @@ export state {
   fall: i32 in 0..=4096 = 0
 }
 
-// A wave without corners, from -4096 to 4096, once in 2^32.
-fn wave(phase: u32) -> i32 in -4096..=4096 {
-  let x: i32 in -128..=127 = clamp(i32(phase >> 24) - 128)
-  let y = x * (128 - abs(x))
-  return clamp(y)
-}
-
 tick {
   let speed: i32 in 0..=60 = clamp(round(abs(game.lamp_v.x) + abs(game.lamp_v.y)))
   let met: i32 in 0..=12 = clamp(sat(game.kills - kills))
@@ -47,15 +41,15 @@ tick {
   // To which side the lantern is.
   let pan: i32 in -16..=16 = clamp(round(game.lamp.x))
   for i in 0..samples {
-    bits = wrap(bits * 1664525 + 1013904223)
+    bits = Lcg32.next(bits)
     let noise = i32(bits >> 19) - 4096
     slow = clamp(slow + (noise * 8 - slow) / 24)
     air = clamp(air + (noise * 4 - air) / (4 + (60 - speed) / 4))
     // Low, and lower as it dies.
     phase = wrap(phase + 5400000 + u32(thud) * 1900)
     bell = wrap(bell + 39000000)
-    let low = wave(phase = phase) * max(thud, fall) / 4096
-    let ring = (wave(phase = bell) + wave(phase = wrap(bell * 3 / 2 + bell)) / 2) * peal / 4096
+    let low = Synths.wave(phase) * max(thud, fall) / 4096
+    let ring = (Synths.wave(bell) + Synths.wave(wrap(bell * 3 / 2 + bell)) / 2) * peal / 4096
     let snap = if bits % 23 < 5 then noise * crackle / 4096 else 0
     let rush = air * speed / 60
     let rock = slow * fall / 4096

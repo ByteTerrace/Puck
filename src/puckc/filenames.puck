@@ -20,7 +20,7 @@ export positional fn learn(disk: &Disk, uri: [u8]) {
   let behind = rest[1..4] else ""
   let is_plain = (rest[1] else 0) == ':'
   if not Texts.is_letter(c = letter) or not (is_plain or behind == "%3A" or behind == "%3a") { return }
-  disk = Disk(is_capital = letter <= 'Z', is_plain = is_plain)
+  disk = Disk(is_capital = Texts.is_capital(c = letter), is_plain = is_plain)
 }
 
 /// The name of the file [path], in memory of [room].
@@ -29,9 +29,9 @@ export positional fn uri_of(disk: Disk, path: [u8], room: &Supplies.Supply) -> [
   room.push_all(&made, if (path[0] else 0) == '/' then "file://" else disk_front)
   // [path_of] has the letter of a disk as a capital.
   let letter = path[0] else 0
-  let is_disk = letter >= 'A' and letter <= 'Z' and (path[1] else 0) == ':'
+  let is_disk = Texts.is_capital(c = letter) and (path[1] else 0) == ':'
   if is_disk {
-    room.push(&made, if disk.is_capital then letter else letter + ('a' - 'A'))
+    room.push(&made, if disk.is_capital then letter else Texts.lowercase(c = letter))
     room.push_all(&made, if disk.is_plain then ":" else "%3A")
   }
   let rest = path[if is_disk then 2 else 0..] else ""
@@ -48,7 +48,7 @@ export positional fn path_of(uri: [u8], room: &Supplies.Supply) -> [u8] {
   // `/C:/x` is `C:/x` on Windows. The letter of a disk is a capital there, whatever the editor writes.
   if (path[0] else 0) != '/' or (path[2] else 0) != ':' { return path }
   let letter = own[1] else 0
-  if letter >= 'a' and letter <= 'z' { if length(own) > 1 { own[1] = letter - ('a' - 'A') } }
+  if length(own) > 1 { own[1] = Texts.uppercase(c = letter) }
   return own[1..length(path)] else ""
 }
 

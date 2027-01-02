@@ -60,8 +60,6 @@ struct Question {
   next: u32 = 0 given: u64 = 0
 }
 
-positional fn ins(c: &Lir.Code, n: u32) -> Lir.Ins { return c.ins.get(n) else Lir.Ins() }
-
 // Whether nothing runs on behind [op].
 positional fn ends(op: Lir.Op) -> bool { return op == .jump or op == .table or op == .leave or op == .fault }
 
@@ -69,7 +67,7 @@ positional fn ends(op: Lir.Op) -> bool { return op == .jump or op == .table or o
 positional fn acts(w: &Work, c: &Lir.Code, n0: u32, moves: bool) -> u32 {
   var n = n0
   while true bound greatest(u32) {
-    let op = ins(&c, n).op
+    let op = c.instruction(n).op
     if op != .nothing and op != .label and ((op != .moves and op != .step) or not moves) { return n }
     let next = w.behind[n] else 0
     if next == 0 { return Lir.none_such }
@@ -88,7 +86,7 @@ positional fn question(w: &Work, c: &Lir.Code, at: u32) -> Question? {
   let from = placed(&w, &c, at)
   if from == Lir.none_such { return none }
   let n = acts(&w, &c, from, true)
-  let ask = ins(&c, n)
+  let ask = c.instruction(n)
   if n == Lir.none_such or ask.op != .compare or ask.takes != 0 { return none }
   let uses = c.used(ask)
   let a = uses[0] else { return none }
@@ -98,12 +96,12 @@ positional fn question(w: &Work, c: &Lir.Code, at: u32) -> Question? {
   let past_it = w.behind[n] else 0
   if past_it == 0 { return none }
   let m = acts(&w, &c, past_it - 1, true)
-  let jump = ins(&c, m)
+  let jump = c.instruction(m)
   let next = w.behind[m] else 0
   if m == Lir.none_such or jump.op != .jcc or next == 0 { return none }
   // Another jump can read the same flags.
-  if ins(&c, acts(&w, &c, next - 1, false)).op == .jcc
-      or ins(&c, acts(&w, &c, placed(&w, &c, jump.label), false)).op == .jcc {
+  if c.instruction(acts(&w, &c, next - 1, false)).op == .jcc
+      or c.instruction(acts(&w, &c, placed(&w, &c, jump.label), false)).op == .jcc {
     return none
   }
   return Question(
@@ -152,11 +150,11 @@ positional fn follows(q: Question, had: Notes.Condition, size: u8, number: u64) 
 
 // What the comparison in front of the jump at [n] says of [q], if that jump was taken, or was not.
 positional fn told(w: &Work, c: &Lir.Code, n: u32, q: Question, is_taken: bool) -> bool? {
-  let jump = ins(&c, n)
+  let jump = c.instruction(n)
   var at = w.before[n] else 0
-  while at != 0 and ins(&c, at - 1).op == .nothing bound greatest(u32) { at = w.before[at - 1] else 0 }
+  while at != 0 and c.instruction(at - 1).op == .nothing bound greatest(u32) { at = w.before[at - 1] else 0 }
   if at == 0 { return none }
-  let ask = ins(&c, at - 1)
+  let ask = c.instruction(at - 1)
   if ask.op != .compare or ask.takes != 0 { return none }
   let uses = c.used(ask)
   let a = uses[0] else { return none }
@@ -188,20 +186,20 @@ positional fn answer(w: &Work, c: &Lir.Code, from: u32, is_taken: bool, asked: Q
   // Backwards through what moves in front of the question, and through what this jump takes along already.
   var at = w.before[acts(&w, &c, q.first, true)] else 0
   while at > q.first bound greatest(u32) {
-    let is = says(&c, &q, ins(&c, at - 1))
+    let is = says(&c, &q, c.instruction(at - 1))
     if is == .number { return holds(q.cond, q.size, q.given, q.number) }
     if is == .unknown { return none }
     at = w.before[at - 1] else 0
   }
   for back in first..w.copies.count {
     let one = w.copies.get(w.copies.count - 1 - (back - first)) else { return none }
-    let is = says(&c, &q, ins(&c, one.moves))
+    let is = says(&c, &q, c.instruction(one.moves))
     if is == .number { return holds(q.cond, q.size, q.given, q.number) }
     if is == .unknown { return none }
   }
   var n = from
   for step in 0..most_seen {
-    let i = ins(&c, n)
+    let i = c.instruction(n)
     if i.op == .label or (ends(i.op) and step != 0) { return none }
     if i.op == .jcc { if let is = told(&w, &c, n, q, is_taken and step == 0) { return is } }
     let is = says(&c, &q, i)
@@ -233,7 +231,7 @@ positional fn leaves(w: &Work, c: &Lir.Code, from: u32, to: u32) -> bool {
     let n = acts(&w, &c, at, false)
     if n == Lir.none_such { break }
     if not lies_in(&w, &c, n, loop) { return true }
-    let i = ins(&c, n)
+    let i = c.instruction(n)
     if i.op != .jump { break }
     at = placed(&w, &c, i.label)
   }
@@ -254,7 +252,7 @@ positional fn reaches(w: &Work, c: &Lir.Code, from: u32, to: u32) -> bool {
 
 // The label in front of the instruction [n], which may be a new one.
 positional fn label_at(w: &Work, c: &Lir.Code, n: u32) -> u32 {
-  let i = ins(&c, n)
+  let i = c.instruction(n)
   if i.op == .label { return i.label }
   let had = w.within[n] else { return Lir.none_such }
   if had != 0 { return had - 1 }
@@ -277,12 +275,12 @@ positional fn takes(
   room: &Supplies.Supply,
 ) -> bool {
   var count: u32 = 0
-  for k in first..w.copies.count { count = sat(count + ins(&c, (w.copies.get(k) else Copy()).moves).defines) }
+  for k in first..w.copies.count { count = sat(count + c.instruction((w.copies.get(k) else Copy()).moves).defines) }
   var n = start
   let mine = w.copies.count
   let is_over = leaves(&w, &c, jump, to)
   while n != jump bound greatest(u32) {
-    let i = ins(&c, n)
+    let i = c.instruction(n)
     if i.op == .moves or (i.op == .step and not is_over) {
       count = sat(count + i.defines)
       let here = at else { return false }
@@ -307,7 +305,7 @@ positional fn onward(w: &Work, c: &Lir.Code, at: u32) -> Onward? {
   let from = placed(&w, &c, at)
   if from == Lir.none_such { return none }
   let n = acts(&w, &c, from, true)
-  let jump = ins(&c, n)
+  let jump = c.instruction(n)
   if n == Lir.none_such or jump.op != .jump { return none }
   return Onward(first = from, jump = n, label = jump.label)
 }
@@ -371,19 +369,16 @@ export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
   if room.short { return }
   let last = stack([u32; 2])
   for n in 0..count {
-    let i = ins(&c, n)
+    let i = c.instruction(n)
     let side = if i.cold then 1 else 0
     w.before[n] = last[side] else { return }
     if last[side] != 0 { w.behind[last[side] - 1] = n + 1 else { return } }
     last[side] = n + 1
     if i.op == .label { w.place[i.label] = n + 1 else { return } }
   }
-  // A loop opened later overwrites its parent where it holds the instruction.
-  c.loops.each(do = (id, one) {
-    for n in one.head..=min(one.end, sat(count - 1)) { w.loop[n] = id else { break } }
-  })
+  c.innermost_loops(w.loop)
   for n in 0..count {
-    let i = ins(&c, n)
+    let i = c.instruction(n)
     if i.op == .jump or i.op == .jcc {
       let to = past(&w, &c, n, i.op == .jcc, i.label, n, &room)
       if to == i.label { continue }
@@ -391,7 +386,7 @@ export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
       w.changed = true
     } else if i.op == .label {
       let before = w.before[n] else 0
-      if before == 0 or ends(ins(&c, before - 1).op) { continue }
+      if before == 0 or ends(c.instruction(before - 1).op) { continue }
       let to = past(&w, &c, before - 1, false, i.label, n, &room)
       if to == i.label { continue }
       w.jumps[n] = wrap(to + 1) else { continue }
@@ -498,9 +493,9 @@ positional fn ways(c: &Lir.Code, head: u32) -> Ways {
   var made = Ways()
   var bit: u32 = 1
   for n in 0..c.ins.count {
-    let i = ins(&c, n)
+    let i = c.instruction(n)
     if i.op != .jump { continue }
-    if n != 0 and ins(&c, n - 1).op == .step { made.stepped = made.stepped | bit }
+    if n != 0 and c.instruction(n - 1).op == .step { made.stepped = made.stepped | bit }
     if i.label == head { made.home = made.home | bit }
     bit = wrap(bit << 1)
   }
@@ -646,7 +641,7 @@ positional fn sent_on() -> SentOn {
   c.jump(&room, join)
   c.close_loop(loop)
   take(&c, &room)
-  return SentOn(ways = ways(&c, head), end = ins(&c, c.loop_of(loop).end).op)
+  return SentOn(ways = ways(&c, head), end = c.instruction(c.loop_of(loop).end).op)
 }
 
 // The side with 1 goes to the head and takes the step along, and the side with 0 leaves without it.
@@ -685,20 +680,22 @@ example {
 positional fn given_from(c: &Lir.Code, jump: u32, value: Lir.Arg) -> u64? {
   var made: u64? = none
   var back = jump
-  while back > 0 and ins(&c, back - 1).op == .moves bound greatest(u32) {
+  while back > 0 and c.instruction(back - 1).op == .moves bound greatest(u32) {
     back -= 1
-    let i = ins(&c, back)
+    let i = c.instruction(back)
     let k = first_position(for d in c.defined(i) where d == value) else { continue }
     let given = c.used(i)[k] else { return none }
     if made == none and given.is_immediate() { made = given.immediate() }
   }
-  var to = ins(&c, jump).label
+  var to = c.instruction(jump).label
   for _ in 0..most_passed {
-    let from = first(for k in 0..c.ins.count where ins(&c, k).op == .label and ins(&c, k).label == to { k }) else {
+    let from = first(for k in 0..c.ins.count where c.instruction(k).op == .label and c.instruction(k).label == to {
+      k
+    }) else {
       return none
     }
     for n in from..c.ins.count {
-      let i = ins(&c, n)
+      let i = c.instruction(n)
       if i.op == .leave { return made }
       if i.op == .jump {
         to = i.label
@@ -745,7 +742,7 @@ positional fn goes_to_a_jump_that_moves(is_asked: bool) -> u64? {
   stops(&c, &room)
   take(&c, &room)
   // The first jump of the code is that of the side with 0.
-  let jump = first(for n in 0..c.ins.count where ins(&c, n).op == .jump { n }) else { return none }
+  let jump = first(for n in 0..c.ins.count where c.instruction(n).op == .jump { n }) else { return none }
   return given_from(&c, jump, given)
 }
 

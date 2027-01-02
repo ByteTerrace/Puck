@@ -33,6 +33,7 @@ import GamepadModels
 import Hero
 import Small
 import Stampede
+import Vectors
 
 const walk = 0
 const jump = 1
@@ -162,7 +163,7 @@ export fn advance(own: &Game, wish: Hero.Wish) {
   if own.found > 0 {
     // She comes to her egg, and nobody has to hide.
     own.found -= 1
-    own.light = clamp(own.light + clamp(Canyon.egg - own.light, -0.2, 0.2))
+    own.light = clamp(Vectors.approach(from = own.light, to = Canyon.egg, by = 0.2))
     if own.found == 0 { own.anew() }
     return
   }
@@ -402,10 +403,10 @@ tick {
   view = clamp(view + ((if is_hers then hers_to else to) - view) / 20)
 
   if fault.rule == .none {
+    let p = now.hero.now.at
+    let tall = now.hero.now.height()
     for b in Canyon.blocks {
       if b.is_slat { continue }
-      let p = now.hero.now.at
-      let tall = now.hero.now.height()
       if p.x + Hero.half > b.lo.x and p.x - Hero.half < b.hi.x and p.y + tall > b.lo.y and p.y < b.hi.y {
         fault = Fault(rule = .stone, tick = now.ticks, at = clamp(p))
       }

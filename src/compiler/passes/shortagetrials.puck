@@ -129,12 +129,7 @@ positional fn walked(nth: u32 in 0..length(MemoryTrials.shapes), behind: i32 in 
   Clearings.run(&w.p)
   let to = stack(Pourings.Rows)
   if not Pourings.pour(&w.p, &body, &to) { return if w.p.room.short then .said else .silent }
-  body.steps = to.steps.used()
-  body.values = to.values.used()
-  body.regions = to.regions.used()
-  body.operands = to.operands.used()
-  body.numbers = to.numbers.used()
-  body.names = to.names.used()
+  to.show_in(&body)
   Polishing.takes(&now, &room, 0, &body)
   if room.short { return .unread }
   if not RunTrials.verifies(&now, &from) { return .broken }
@@ -423,12 +418,7 @@ positional fn forked(left: u32) -> End {
   finder.room.open(&source)
   let to = stack(Pourings.Rows)
   if not Forks.run(&finder, &now, body, &to) { return if finder.room.short then .said else .silent }
-  body.steps = to.steps.used()
-  body.values = to.values.used()
-  body.regions = to.regions.used()
-  body.operands = to.operands.used()
-  body.numbers = to.numbers.used()
-  body.names = to.names.used()
+  to.show_in(&body)
   let room = stack(Supplies.Supply)
   room.open(&from.source)
   Polishing.takes(&now, &room, 0, &body)

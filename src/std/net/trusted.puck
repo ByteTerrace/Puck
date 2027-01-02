@@ -3,6 +3,7 @@
 module Trusted
 import Texts
 import Urls
+import Addresses
 
 const loopback: [[u8]] = ["127.0.0.1", "::1", "localhost"]
 
@@ -18,12 +19,7 @@ export positional fn is_near(host: [u8]) -> bool {
 }
 
 positional fn is_link_local(host: [u8]) -> bool {
-  if not Texts.starts_with(text = host, front = "169.254.") or count(for c in host where c == '.') != 3 { return false }
-  for nth in 2..4 {
-    let part = Texts.nth_part(host, '.', nth)
-    if length(part) > 3 or (Texts.parse_u64(text = part) else greatest(u8) + 1) > greatest(u8) { return false }
-  }
-  return true
+  return Texts.starts_with(text = host, front = "169.254.") and Addresses.ipv4(host) != none
 }
 
 /// Returns whether something may be sent to [url]: with TLS anywhere, and without it to a host that [is_near].

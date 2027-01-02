@@ -130,11 +130,6 @@ export positional fn begins_wait(c: &Writing.Writer, state: &Rest, node: u32) ->
   return true
 }
 
-// A wait is one variant. Even a struct among its locals goes into it one atom at a time.
-positional fn keep_atoms(d: &Draft.Draft, values: &Lists.List(u32), value: u32) {
-  for k in 0..length(d.atoms_of(d.type_of(value))) { d.room.push(&values, d.atom(value, sat(u32(k)))) }
-}
-
 /// Keeps what is read behind, has the script stand there for [lasts] ticks, and goes on. A `wait until` says no time
 /// and takes [nowhere]. Returns false if the state cannot keep something.
 export positional fn waits(c: &Writing.Writer, state: &Rest, lasts: u32) -> bool {
@@ -152,7 +147,8 @@ export positional fn waits(c: &Writing.Writer, state: &Rest, lasts: u32) -> bool
   for keep in (stand.kept.view(c.stays.used()) else []) {
     let value = kept_value(&c, keep, node, over)
     if value == nowhere { return false }
-    keep_atoms(&d, &values, value)
+    // A wait is one variant. Even a struct among its locals goes into it one atom at a time.
+    d.push_atoms(value, 0, d.type_of(value), &values)
   }
   let when = if state.is_inside then Scripting.in_ticks(&c, one_tick) else over
   Launches.stands(&c, when, nth, values.used(), nowhere)
@@ -220,7 +216,7 @@ positional fn changed_values(d: &Draft.Draft, saved: [Saved], values: &Lists.Lis
   for it in saved {
     let value = if it.local == nowhere then it.value else d.standing(it.local)
     if value == nowhere { return false }
-    keep_atoms(&d, &values, value)
+    d.push_atoms(value, 0, d.type_of(value), &values)
   }
   return true
 }
@@ -553,8 +549,8 @@ export positional fn begins_each(
   if over.is_right and over.over == .numbers { bounds(&c, &state, over, is_constant) }
   let changed = stack(Lists.List(u32))
   d.room.push_all(&changed, Turnings.assigned(&c, node))
-  if state.is_counted { Turnings.noted(&c, &changed, state.i) }
-  if kept_end != nowhere { Turnings.noted(&c, &changed, kept_end) }
+  if state.is_counted { d.room.push_new(&changed, state.i) }
+  if kept_end != nowhere { d.room.push_new(&changed, kept_end) }
   // As for a `while` ([while_begins]).
   drops(&c, changed.used())
   // It does behind a construct that more than one way leaves with a counter that was made inside it: the turn of a

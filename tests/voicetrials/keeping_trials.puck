@@ -19,12 +19,10 @@ import Sha256
 import Surroundings
 import Texts
 import Vaults
+import Views
 import WholeFiles
 
 const files_most: u32 = 8
-// What stands for the bytes of a file: how many there are, and the first half of their digest.
-struct Print { is_there: bool = false count: u64 = 0 one: u64 = 0 two: u64 = 0 }
-
 struct Room {
   engine: Engines.Engine
   other: Engines.Engine
@@ -77,18 +75,9 @@ positional fn plain(path: [u8]) -> [u8] { return path[0..length(path) - 1] else 
 const of_device: [[u8]] = ["key", "device", "words", "picture"]
 const of_host: [[u8]] = ["key", "first", "state"]
 
-positional fn print_of(own: &Room, part: [u8], name: [u8]) -> Print {
+positional fn print_of(own: &Room, part: [u8], name: [u8]) -> Blocks.Mark {
   let place = stack([u8; 1200])
-  let got = WholeFiles.read(path_of(own, part, name, &place), &own.bytes)
-  if got.found != .there { return Print() }
-  let digest = stack([u8; 32])
-  Sha256.hash(data = own.bytes[0..got.count] else "", out = digest)
-  let at = unsafe { address(digest) }
-  return unsafe { Print(is_there = true, count = got.count, one = load(u64, at), two = load(u64, at + 8)) }
-}
-
-positional fn is_same(a: Print, b: Print) -> bool {
-  return a.is_there == b.is_there and a.count == b.count and a.one == b.one and a.two == b.two
+  return Blocks.mark_of(path_of(own, part, name, &place), &own.bytes)
 }
 
 positional fn copy_in(own: &Room, part: [u8], name: [u8]) -> u64 {
@@ -201,7 +190,7 @@ positional fn device(own: &Room) {
         mend(&own, part, name, how, count, lock)
         continue
       }
-      let before = stack([Print; 4])
+      let before = stack([Blocks.Mark; 4])
       for i in 0..4 { before[i] = print_of(&own, part, of_device[i]) }
       let e = &own.engine
       let is_open = open(&own, &e, part)
@@ -221,7 +210,7 @@ positional fn device(own: &Room) {
           holds(came == wanted, "the settings are said to be what they are: ", what.shortened())
           if how == .empty or how == .cut {
             let aside = print_of(&own, part, if how == .empty then "picture.old-1" else "picture.old-2")
-            holds(is_same(aside, before[3]), "the old settings lie beside: ", what.shortened())
+            holds(aside == before[3], "the old settings lie beside: ", what.shortened())
           }
         }
         close(&e)
@@ -243,10 +232,10 @@ positional fn device(own: &Room) {
         Engines.stop(&e)
       }
       for i in 0..4 {
-        holds(is_same(before[i], print_of(&own, part, of_device[i])), "the files are as they were: ", what.shortened())
+        holds(before[i] == print_of(&own, part, of_device[i]), "the files are as they were: ", what.shortened())
       }
       mend(&own, part, name, how, count, lock)
-      holds(is_same(whole, print_of(&own, part, name)), "its bytes are the ones from before: ", what.shortened())
+      holds(whole == print_of(&own, part, name), "its bytes are the ones from before: ", what.shortened())
       holds(reads_all(&own, part, 3), "all is read again after: ", what.shortened())
     }
   }
@@ -268,7 +257,7 @@ positional fn torn(own: &Room) {
     "the words before the torn part are there",
     "",
   )
-  holds(is_same(before, print_of(&own, part, "words.old-1")), "the torn file lies beside", "")
+  holds(before == print_of(&own, part, "words.old-1"), "the torn file lies beside", "")
   write_line(&e, 4, "after it")
   holds(Engines.save(&e), "and it goes on", "")
   close(&e)
@@ -282,7 +271,7 @@ positional fn folders(own: &Room) {
   let place = stack([u8; 1200])
   let path = path_of(own, part, "", &place)
   begin_device(&own, part)
-  let before = stack([Print; 4])
+  let before = stack([Blocks.Mark; 4])
   for i in 0..4 { before[i] = print_of(&own, part, of_device[i]) }
   Blocks.shut_folder(plain(path), true)
   let e = &own.engine
@@ -290,7 +279,7 @@ positional fn folders(own: &Room) {
   holds(e.vault.trouble.why == .full, "and the reason is right", "")
   Blocks.shut_folder(plain(path), false)
   for i in 0..4 {
-    holds(is_same(before[i], print_of(&own, part, of_device[i])), "its files are as they were: ", of_device[i])
+    holds(before[i] == print_of(&own, part, of_device[i]), "its files are as they were: ", of_device[i])
   }
   holds(reads_all(&own, part, 3), "all is read again after a folder without the right to write", "")
   // While it runs the right goes away and comes back.
@@ -298,7 +287,7 @@ positional fn folders(own: &Room) {
   write_line(&e, 4, "said meanwhile")
   Blocks.shut_folder(plain(path), true)
   holds(not Engines.save(&e) and e.cannot_keep, "it says that it cannot keep what is new", "")
-  holds(is_same(before[1], print_of(&own, part, "device")), "the device is as it was", "")
+  holds(before[1] == print_of(&own, part, "device"), "the device is as it was", "")
   Blocks.shut_folder(plain(path), false)
   write_line(&e, 5, "and after it")
   holds(Engines.save(&e) and not e.cannot_keep, "it keeps all of it once it can", "")
@@ -338,9 +327,10 @@ positional fn twins(own: &Room) {
     let two = stack([Twin; 2])
     for i in 0..2 {
       two[i].own_count = own.own_count
-      for k in 0..own.own_count { two[i].own[k] = own.own[k] }
-      two[i].count = u32(min(length(path), 1200))
-      for k in 0..two[i].count { two[i].path[k] = path[k] else 0 }
+      two[i].own = own.own
+      let count = min(length(path), 1200)
+      Views.copy(to = &two[i].path[0..count], from = path[0..count])
+      two[i].count = u32(count)
     }
     for i in 0..2 { let _ = unsafe { Surroundings.thread(address(run_twin), address(two[i]), 1 << 20) } }
     for _ in 0..4000 {
@@ -356,7 +346,7 @@ positional fn twins(own: &Room) {
   // Only one of them works there, for both would write over each other.
   let part: [u8] = "alone"
   begin_device(&own, part)
-  let before = stack([Print; 4])
+  let before = stack([Blocks.Mark; 4])
   for i in 0..4 { before[i] = print_of(&own, part, of_device[i]) }
   holds(open(&own, &own.other, part), "the first one opens it", "")
   holds(
@@ -364,7 +354,7 @@ positional fn twins(own: &Room) {
     "the second one is told of the first",
     "",
   )
-  for i in 0..4 { holds(is_same(before[i], print_of(&own, part, of_device[i])), "and changes nothing: ", of_device[i]) }
+  for i in 0..4 { holds(before[i] == print_of(&own, part, of_device[i]), "and changes nothing: ", of_device[i]) }
   close(&own.other)
   holds(reads_all(&own, part, 3), "after the first one it opens", "")
 }
@@ -425,11 +415,10 @@ positional fn killed(own: &Room) {
     let _ = Blocks.run(own.own[0..own.own_count], ["busy", path, w.shortened()], &out, got)
     let count = got[0]
     // The last whole line that it said.
-    var end: u64 = min(count, 1 << 20)
-    while end > 0 and out[end - 1] != '\n' bound 1 << 20 { end = sat(end - 1) }
-    var from: u64 = sat(max(end, 1) - 1)
-    while from > 0 and out[from - 1] != '\n' bound 1 << 20 { from = sat(from - 1) }
-    if end > from { last = max(last, Texts.parse_u64(text = out[from..end - 1]) else 0) }
+    let heard: [u8] = out[0..min(count, 1 << 20)] else ""
+    let end = Texts.line_start(heard, length(heard))
+    let from = Texts.line_start(heard, sat(end - 1))
+    if end > from { last = max(last, Texts.parse_u64(text = heard[from..end - 1] else "") else 0) }
     let e = &own.engine
     holds(open(&own, &e, part), "it opens after it was killed", "")
     if e.was_torn { torn_ = sat(torn_ + 1) }
@@ -437,8 +426,7 @@ positional fn killed(own: &Room) {
     var is_good = true
     for i in 0..e.circle.lines_count {
       let line = Circles.words_of(e.circle, e.circle.lines[i])
-      let blank = Texts.find(text = line, part = " ") else length(line)
-      let number = Texts.parse_u64(text = line[0..blank] else "") else 0
+      let number = Texts.parse_u64(text = Texts.nth_part(line, ' ', 0)) else 0
       if number != u64(i) + 1 { is_good = false }
     }
     holds(is_good, "and all of it in its order", "")
@@ -489,15 +477,15 @@ positional fn hosts(own: &Room) {
         mend(&own, part, name, how, count, lock)
         continue
       }
-      let before = stack([Print; 3])
+      let before = stack([Blocks.Mark; 3])
       for i in 0..3 { before[i] = print_of(&own, part, of_host[i]) }
       let is_no_harm = how == .held and Os.system != "win"
       holds(host_runs(&own, part) == is_no_harm, "the host starts or not as it should: ", what.shortened())
       for i in 0..3 {
-        holds(is_same(before[i], print_of(&own, part, of_host[i])), "its files are as they were: ", what.shortened())
+        holds(before[i] == print_of(&own, part, of_host[i]), "its files are as they were: ", what.shortened())
       }
       mend(&own, part, name, how, count, lock)
-      holds(is_same(whole, print_of(&own, part, name)), "its bytes are the ones from before: ", what.shortened())
+      holds(whole == print_of(&own, part, name), "its bytes are the ones from before: ", what.shortened())
       holds(host_runs(&own, part), "it starts again after: ", what.shortened())
     }
   }
@@ -515,7 +503,7 @@ positional fn hosts(own: &Room) {
   Blocks.shut_folder(plain(path), true)
   holds(not host_runs(&own, part), "a host that can keep nothing does not start", "")
   Blocks.shut_folder(plain(path), false)
-  holds(is_same(before, print_of(&own, part, "state")), "its state is as it was", "")
+  holds(before == print_of(&own, part, "state"), "its state is as it was", "")
 }
 
 // Says the digest of the key of a folder: for two that start at once.
@@ -549,12 +537,15 @@ entry(start: ptr) -> u32 {
   if not arena.open(by = &system, first = 1 << 24) { return 1 }
   let own = &alloc([Room; 1], &arena.source)[0] else { return 1 }
   let mine = Os.own_path(to = &words[0]) else { return 1 }
-  own.folder_count = u32(min(length(first), 600))
-  for i in 0..own.folder_count { own.folder[i] = first[i] else 0 }
-  own.host_count = u32(min(length(second), 600))
-  for i in 0..own.host_count { own.host[i] = second[i] else 0 }
-  own.own_count = u32(min(length(mine), 600))
-  for i in 0..own.own_count { own.own[i] = mine[i] else 0 }
+  let folder_count = min(length(first), 600)
+  Views.copy(to = &own.folder[0..folder_count], from = first[0..folder_count])
+  own.folder_count = u32(folder_count)
+  let host_count = min(length(second), 600)
+  Views.copy(to = &own.host[0..host_count], from = second[0..host_count])
+  own.host_count = u32(host_count)
+  let own_count = min(length(mine), 600)
+  Views.copy(to = &own.own[0..own_count], from = mine[0..own_count])
+  own.own_count = u32(own_count)
   device(&own)
   torn(&own)
   folders(&own)

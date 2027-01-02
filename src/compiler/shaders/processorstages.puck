@@ -32,6 +32,7 @@ import PirText
 import Spans
 import Texts
 import Verifier
+import Views
 
 const nowhere: u32 = Pir.nowhere
 
@@ -85,7 +86,8 @@ struct Work {
   shown: u32 = nowhere     // The address of the `shown` words, once a step asked for it,
   work: u32 = nowhere      // and that of the words of the kernels.
   made: u32 = 0
-  why: [u8] = ""           // Why there is no code, if so.
+  why: [u8] = ""           // Why there is no code, if so,
+  lacks: [u8] = ""         // and the function of the library that is missing, if that is why.
   outputs: Outputs = Outputs()
 }
 
@@ -171,9 +173,11 @@ positional fn stands_for(op: Pir.Op, kind: Kinds.Kind) -> [u8] {
 positional fn call_library(c: &Edited.Code, w: &Work, m: &Pir.Module, at: u32) {
   let step = c.step(at)
   let type = c.type(c.result(at))
-  let symbol = Pir.find(of = &m, name = stands_for(step.op, type.kind)) else 0
+  let name = stands_for(step.op, type.kind)
+  let symbol = Pir.find(of = &m, name = name) else 0
   if symbol == 0 or Pir.function(of = &m, symbol = symbol) == none {
-    w.why = "takes a `shade` step whose function of the module Float32 is not among the sources."
+    w.lacks = name
+    w.why = "takes a `shade` step for which the code of a library function is missing: "
     return
   }
   let row = Pir.Step(op = .call, symbol = symbol)
@@ -524,7 +528,7 @@ positional fn row_of(
   made.push = 0
   made.local = u32x3(0)
   made.params.at = m.params.count
-  for _ in 0..4 { c.rows.push(&m.params, Pir.Param()) }
+  c.rows.push_repeated(&m.params, Pir.Param(), 4)
   made.params.count = 4
   made.gives = Spans.Span(at = m.outcomes.count)
   return if keeps(&c, &to, &m, &made) then made else f
@@ -633,6 +637,7 @@ export positional fn run(
     told.write(entry)
     told.write(" ")
     told.write(w.why)
+    told.write(w.lacks)
     return false
   }
   if c.is_short() { return false }
@@ -723,10 +728,7 @@ positional fn expected(picture: &[u8; 128], width: float32, tint: float32) {
   }
 }
 
-positional fn store_bits(picture: &[u8; 128], at: u32, bits: u32) {
-  let part = &picture[at..at + 4] else { return }
-  store(u32, part, bits)
-}
+positional fn store_bits(memory: &[u8], at: u32, bits: u32) { Views.write_number(memory, at, 4, bits) }
 
 // Lowers the stage [entry] of [source] and runs it in the interpreter over [memory], which starts at [trial_base], with
 // the four numbers [given]. [outputs] is as [run] takes it. Returns why not, or nothing.
@@ -757,22 +759,19 @@ positional fn tried(source: [u8], entry: [u8], outputs: &Outputs, memory: &[u8],
   return ""
 }
 
-positional fn word_at(memory: &[u8], at: u32) -> u32 {
-  let part = &memory[at..at + 4] else { return 0 }
-  return load(u32, part)
-}
+positional fn word_at(memory: &[u8], at: u32) -> u32 { return Views.read_number(memory, at, 4, 0u32) }
 
 // Draws one row of [trial_pixels] pixels with the lowered fragment of [source] and puts its results in [picture].
 positional fn drawn(source: [u8], width: float32, tint: float32, picture: &[u8; 128]) -> [u8] {
   let memory = stack([u8; 512])
-  if let part = &memory[12..16] { store(u32, part, raw(width)) }
-  if let part = &memory[shown_at..shown_at + 8] { store(u64, part, trial_base + trial_shown) }
-  if let part = &memory[trial_shown..trial_shown + 4] { store(u32, part, raw(tint)) }
+  store_bits(memory, 12, raw(width))
+  Views.write_number(memory, shown_at, 8, trial_base + trial_shown)
+  store_bits(memory, trial_shown, raw(tint))
   for k in 0..trial_pixels {
     let base = trial_inputs + k * 2 * slot
-    if let part = &memory[base..base + 4] { store(u32, part, raw(float32(k) + 0.5)) }
-    if let part = &memory[base + 8..base + 12] { store(u32, part, raw(float32(0.75))) }
-    if let part = &memory[base + slot..base + slot + 4] { store(u32, part, raw(float32(k) * 0.25)) }
+    store_bits(memory, base, raw(float32(k) + 0.5))
+    store_bits(memory, base + 8, raw(float32(0.75)))
+    store_bits(memory, base + slot, raw(float32(k) * 0.25))
   }
   let outputs = stack(Outputs(count = 1))
   let came = tried(
@@ -783,7 +782,7 @@ positional fn drawn(source: [u8], width: float32, tint: float32, picture: &[u8; 
     [trial_base, trial_base + trial_inputs, trial_base + trial_results, trial_pixels],
   )
   if came != "" { return came }
-  for k in 0..128 { picture[k] = memory[trial_results + u32(k)] else { return "outside" } }
+  Views.copy(to = picture, from = memory[trial_results..trial_results + 128])
   return ""
 }
 

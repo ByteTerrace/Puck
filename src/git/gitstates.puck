@@ -98,7 +98,7 @@ export positional fn heads_of(r: &Git.Repository, to: &Lists.List(GitIds.Id), wh
     let id = GitIds.parse(Texts.trimmed_end(lines.read_part('\n')), r.naming) else {
       return GitTroubles.refuse(&why, .damaged, "it cannot be read what the merge brings in", path)
     }
-    if not any(for it in to.used() { it.number == id.number }) { r.room.push(&to, id) }
+    r.room.push_new(&to, id)
   }
   if to.count == 0 { return GitTroubles.refuse(&why, .damaged, "it cannot be read what the merge brings in", path) }
   return not r.room.short or GitTroubles.refuse(&why, .no_memory, "", path)

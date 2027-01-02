@@ -7,6 +7,9 @@ import Convoy
 import Dunes
 import Flat
 import Lattices
+import Random
+import Vectors
+import Wraps
 
 export const sleepers_most: u32 = 8
 export const drifters_most: u32 = 24
@@ -246,9 +249,9 @@ export positional fn walk(land: &Land, train: &Convoy.Train, is_seen_from_right:
     let march = marches[min(place, sleepers_most - 1)]
     let gone = head.at
         + head.way * march.x
-        + Flat.right(head.way) * (if is_seen_from_right then -march.y else march.y)
+        + Vectors.quarter_turn(v = head.way) * (if is_seen_from_right then -march.y else march.y)
         - one.at
-    let off = (Flat.shorter(gone.x), Flat.shorter(gone.y))
+    let off = (Wraps.shortest_way(gone.x, Dunes.size), Wraps.shortest_way(gone.y, Dunes.size))
     let fast: fixed64 = clamp(Flat.long(off) * 0.4, 0, 30)
     if Flat.long(off) < 4 { continue }
     one.way = Flat.unit(one.way + (Flat.unit(off) - one.way) * 0.02)
@@ -294,7 +297,7 @@ export positional fn come_round(land: &Land, train: &Convoy.Train, ticks: u32) {
   let c = ticks % Convoy.most
   if train.cars[c].mood != .coupled {
     let off = train.cars[c].at - here
-    let by = (Flat.shorter(off.x) - off.x, Flat.shorter(off.y) - off.y)
+    let by = (Wraps.shortest_way(off.x, Dunes.size) - off.x, Wraps.shortest_way(off.y, Dunes.size) - off.y)
     if by != (0, 0) {
       train.cars[c].at = train.cars[c].at + by
       for k in 0..6 { train.cars[c].wheels[k].at = train.cars[c].wheels[k].at + by }
@@ -303,12 +306,12 @@ export positional fn come_round(land: &Land, train: &Convoy.Train, ticks: u32) {
   let a = ticks % sleepers_most
   let one = &land.sleepers[a]
   let off = one.at - here
-  let by = (Flat.shorter(off.x) - off.x, Flat.shorter(off.y) - off.y)
+  let by = (Wraps.shortest_way(off.x, Dunes.size) - off.x, Wraps.shortest_way(off.y, Dunes.size) - off.y)
   one.at = one.at + by
   one.home = one.home + by
   let d = ticks % drifters_most
   let gone = land.drifters[d].at - here
-  land.drifters[d].at = here + (Flat.shorter(gone.x), Flat.shorter(gone.y))
+  land.drifters[d].at = here + (Wraps.shortest_way(gone.x, Dunes.size), Wraps.shortest_way(gone.y, Dunes.size))
 }
 
 // Whoever waits beside a train with bunks sleeps there a moment later, and only one in each bed.
@@ -422,7 +425,7 @@ positional fn meet(land: &Land, train: &Convoy.Train) {
   if which == 0 { return }
   if least > 220 {
     let side: fixed64 = if land.awake % 2 == 0 then 15 else -15
-    Convoy.put(&train, which, head.at + head.way * 190 + Flat.right(head.way) * side, -head.way, kind)
+    Convoy.put(&train, which, head.at + head.way * 190 + Vectors.quarter_turn(v = head.way) * side, -head.way, kind)
   }
   train.cars[which].mood = .comes
 }
@@ -505,7 +508,9 @@ positional fn unrest(seed: u32, at: fixed64x2) -> fixed64 {
 }
 
 // How far something is, the shorter way round the moon.
-positional fn long_around(off: fixed64x2) -> fixed64 { return Flat.long((Flat.shorter(off.x), Flat.shorter(off.y))) }
+positional fn long_around(off: fixed64x2) -> fixed64 {
+  return Flat.long((Wraps.shortest_way(off.x, Dunes.size), Wraps.shortest_way(off.y, Dunes.size)))
+}
 
 /// Sets out all cars, sleepers and drifters.
 export positional fn make(land: &Land, train: &Convoy.Train, seed: u32) {
@@ -557,7 +562,13 @@ export positional fn make(land: &Land, train: &Convoy.Train, seed: u32) {
     }
     let word = Lattices.hash2(seed = seed, x = i32(c), y = 100)
     let kind = Cars.Kind(1 + (c + 4) % 8)
-    Convoy.put(&train, c, there, Flat.unit((Flat.chance(word), Flat.chance(word << 16) + 0.01)), kind)
+    Convoy.put(
+      &train,
+      c,
+      there,
+      Flat.unit((Random.signed_fraction(word), Random.signed_fraction(word << 16) + 0.01)),
+      kind,
+    )
   }
   for a in 0..sleepers_most {
     let one = &land.sleepers[a]
@@ -577,7 +588,7 @@ export positional fn make(land: &Land, train: &Convoy.Train, seed: u32) {
         if is_free and much < calm { calm = much one.at = other }
       }
       let word = Lattices.hash2(seed = seed, x = i32(a), y = 200)
-      one.way = Flat.unit((Flat.chance(word), Flat.chance(word << 16) + 0.01))
+      one.way = Flat.unit((Random.signed_fraction(word), Random.signed_fraction(word << 16) + 0.01))
       // Different kinds. The step is prime to the eight that there are.
       let first = word & 7
       let by = 1 + ((word >> 3) & 3) * 2
@@ -591,7 +602,8 @@ export positional fn make(land: &Land, train: &Convoy.Train, seed: u32) {
     let c = 4 + (d / 3 * 5) % (Convoy.most - 4)
     let word = Lattices.hash2(seed = seed, x = i32(d), y = 300)
     let spot_at = train.cars[min(c, Convoy.most - 1)].at
-        + Flat.unit((Flat.chance(word), Flat.chance(word << 16) + 0.01)) * (8 + fixed64(d % 3) * 1.4)
+        + Flat.unit((Random.signed_fraction(word), Random.signed_fraction(word << 16) + 0.01))
+            * (8 + fixed64(d % 3) * 1.4)
     land.drifters[d].at = spot_at
     land.drifters[d].high = Dunes.floor_at(seed, spot_at)
   }

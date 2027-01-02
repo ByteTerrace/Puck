@@ -5,7 +5,10 @@ module WinSounds
 import SoundLinks
 import SoundWays
 import Texts
+import Utf16
+import Utf8
 import Uuids
+import Views
 
 unsafe {
   foreign c {
@@ -128,6 +131,34 @@ positional unsafe fn enumerator(w: SoundWays.Ways) -> ptr {
   return if is_made then ptr(found[0]) else null
 }
 
+// Writes [units], the name of a device, to [to] as UTF-8. Half a pair alone keeps its three bytes ([Utf16.to_name]), so
+// that the device can still be chosen. A name that is longer than [to] holds ends between two letters.
+positional fn write_device_name(units: [u16], to: &SoundWays.Name) {
+  to.count = 0
+  // A unit has a byte at least, so no more of them can have a place.
+  let front = units[0..min(length(units), SoundWays.name_most)] else { return }
+  let made = Utf16.to_name(units = front, to = stack([u8; 3 * SoundWays.name_most])) else { return }
+  let own = Utf8.front(made, SoundWays.name_most)
+  Views.copy(to = &to.bytes, from = own)
+  to.count = u32(length(own))
+}
+
+// Letters of two, three and four bytes, as UTF-8 has them.
+example {
+  let to = stack(SoundWays.Name)
+  write_device_name(['A', 0xAE, 0x20AC, 0xD83C, 0xDFA4], &to)
+  to.bytes[0..to.count] == "A®€🎤"
+}
+// A longer name ends between two letters, and nothing behind a letter that has no place takes its place.
+example {
+  let units = stack([u16; 96])
+  for i in 0..96 { units[i] = 'a' }
+  units[94] = 0x20AC
+  let to = stack(SoundWays.Name)
+  write_device_name(units, &to)
+  to.count == 94
+}
+
 positional unsafe fn read_name(w: SoundWays.Ways, device: ptr, to: &SoundWays.Name) {
   to.count = 0
   let store = stack([u64; 1])
@@ -138,22 +169,10 @@ positional unsafe fn read_name(w: SoundWays.Ways, device: ptr, to: &SoundWays.Na
   if property(at = method(own, 5), of = own, key = address(friendly_name), to = variant) >= 0
       and load(u16, variant) == 31 {
     let text = load(ptr, variant + 8)
-    for i in 0..SoundWays.name_most {
-      let c = load(u16, text + 2 * u64(i))
-      if c == 0 { break }
-      let at = to.count
-      if c < 0x80 {
-        if at < SoundWays.name_most {
-          to.bytes[at] = u8(c & 0x7F)
-          to.count = at + 1
-        }
-      } else if at + 3 <= SoundWays.name_most {
-        to.bytes[at] = u8(0xE0 | (c >> 12))
-        to.bytes[at + 1] = u8(0x80 | ((c >> 6) & 63))
-        to.bytes[at + 2] = u8(0x80 | (c & 63))
-        to.count = at + 3
-      }
-    }
+    // A unit has a byte at least, so no more of them can have a place in a name.
+    var count: u32 = 0
+    while count < SoundWays.name_most and load(u16, text + 2 * u64(count)) != 0 bound SoundWays.name_most { count += 1 }
+    write_device_name(view_from_pointer([u16], text, count), &to)
   }
   let _ = clear(at = entry(w, .clear), variant = variant)
   let_go(own)
@@ -329,7 +348,7 @@ unsafe {
       let frames = min(count, s.frames, 1 << 20)
       let sound = view_from_pointer([float32x2], from, frames)
       let out = view_from_pointer(&[float32x2], ptr(to[0]), frames)
-      for i in 0..frames { out[i] = sound[i] }
+      Views.copy_items(to = out, from = sound)
       let _ = release_buffer(at = method(s.service, 4), of = s.service, frames = count, flags = 0)
     }
 
@@ -351,7 +370,7 @@ positional fn write_name(number: u32, to: &[u16; 40]) {
   let w = stack(Texts.Writer(to = bytes))
   w.write("Local\\puck.sound.")
   w.write_number(number)
-  for i in 0..40 { to[i] = bytes[i] }
+  Utf16.widen(text = w.written() else "", to = to)
 }
 example {
   let to = stack([u16; 40])

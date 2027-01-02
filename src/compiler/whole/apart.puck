@@ -24,7 +24,7 @@ struct End { event: [u8] = "" told: [u8] = "" }
 /// that of this command.
 export positional fn run_program(m: &Shell.Shell, program: [u8], words: [[u8]], said: [u8]) -> u32 {
   let arguments = stack(Lists.List(u8))
-  for word in words { m.room.push_all(&arguments, m.room.joined([word, "\0"])) }
+  for word in words { m.room.push_terminated(&arguments, word) }
   Shell.make_folders(said)
   Shell.remove(said)
   let log = unsafe { Os.open_append(path = address(m.room.joined([said, "\0"]))) }
@@ -167,7 +167,7 @@ export positional fn open(p: &Pool, m: &Shell.Shell) {
 /// its own, which says its lines to the file [log]. With [behind] it starts once that job of the list is over.
 export positional fn hand(p: &Pool, m: &Shell.Shell, words: [[u8]], log: [u8], cores: u32, behind: u32?) {
   let text = stack(Lists.List(u8))
-  for word in words { m.room.push_all(&text, m.room.joined([word, "\0"])) }
+  for word in words { m.room.push_terminated(&text, word) }
   m.room.push_all(&text, m.held_besides(CommandLine.opt_cores.name))
   let own = min(max(cores, 1), p.most)
   m.room.push_all(&text, m.room.joined([CommandLine.opt_cores.name, "\0", m.room.decimal(own), "\0"]))

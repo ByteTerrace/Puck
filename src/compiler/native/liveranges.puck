@@ -437,10 +437,7 @@ positional fn shares(c: &Lir.Code, room: &Supplies.Supply, g: &Graph, blocks: u3
   f.ready = room.zeros(blocks)
   f.stamp = room.zeros(blocks)
   if room.short { return f.share }
-  // A loop opened later stands within those in front of it where it holds an instruction.
-  c.loops.each(do = (id, one) {
-    for n in one.head..=min(one.end, sat(c.ins.count - 1)) { f.loop[n] = id else { break } }
-  })
+  c.innermost_loops(f.loop)
   for b in 0..blocks {
     for k in 0..exits(&c, &g, b) {
       let to = exit(&c, &g, b, k)

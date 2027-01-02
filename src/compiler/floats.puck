@@ -21,18 +21,8 @@ const digits_mask = (2 << (fraction_bits + 1)) - 1
 // The number of an `snorm16` that is 1.
 const snorm_most = 32767
 
-struct Word { bits: u32 }
-struct Real { value: float32 }
-
-positional fn real(bits: u128) -> float32 {
-  let word = stack(Word(bits = wrap(u32(bits))))
-  return unsafe { Real(address(word)).value }
-}
-
-positional fn bits(value: float32) -> u32 {
-  let real = stack(Real(value = value))
-  return unsafe { Word(address(real)).bits }
-}
+// The `float32` whose bits are the lowest 32 of [bits].
+positional fn real(bits: u128) -> float32 { return float32_from_raw(wrap(u32(bits))) }
 
 // 2 to the power [n].
 positional fn power(n: u32 in 0..=exponent_bias) -> float32 { return real((n + exponent_bias) << fraction_bits) }
@@ -68,7 +58,7 @@ export fn evaluate(
       out[k] = if holds then 1 else 0
     } else if step.op == .convert and type.kind == .float32 {
       let number: i256 in Evaluator.least..=Evaluator.most = Evaluator.number(from, x) else { return 0 }
-      out[k] = bits(converted(from, number))
+      out[k] = raw(converted(from, number))
     } else if from != .float32 {
       return 0
     } else {
@@ -98,14 +88,14 @@ positional fn made(op: Pir.Op, a: u128, b: u128, c: u128) -> u32? {
   if op == .absolute { return wrap(u32(a)) & (sign_bit - 1) }
   let x = real(a)
   let y = real(b)
-  if op == .root { return bits(sqrt(x)) }
-  if op == .add { return bits(x + y) }
-  if op == .subtract { return bits(x - y) }
-  if op == .multiply { return bits(x * y) }
-  if op == .divide { return bits(x / y) }
-  if op == .least { return bits(if x < y then x else y) }
+  if op == .root { return raw(sqrt(x)) }
+  if op == .add { return raw(x + y) }
+  if op == .subtract { return raw(x - y) }
+  if op == .multiply { return raw(x * y) }
+  if op == .divide { return raw(x / y) }
+  if op == .least { return raw(if x < y then x else y) }
   let more = if x > y then x else y
-  if op == .greatest { return bits(more) }
+  if op == .greatest { return raw(more) }
   let most = real(c)
-  return if op == .clamp then bits(if more < most then more else most) else none
+  return if op == .clamp then raw(if more < most then more else most) else none
 }
