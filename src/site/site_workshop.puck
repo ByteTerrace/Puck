@@ -2392,16 +2392,22 @@ positional fn sure(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model, titl
 // What a world takes before it begins.
 positional fn question_of(ui: &Parts.Ui(Class, Event, 3000, 458752), own: Panel.Model) {
   let has_no = own.no.shown() != ""
-  // Escape says nothing, so whoever is asked has to answer.
-  ui.dialog(.dialog, "Before the world begins", .panel(.nothing), () {
+  let data = own.field_count > 0
+  let title = if data then "World data" else "Before the world begins"
+  let close: Event = if has_no then .panel(.refuse) else .panel(.nothing)
+  ui.dialog(.dialog, title, close, () {
     ui.form(.form, "", .panel(.answer), () {
+      if data {
+        ui.heading(none, 2, title)
+        if has_no { ui.press_button(none, "\u{d7}", close, Parts.Press(label = "Close", tip = "Close")) }
+      }
       ui.paragraph(none, own.question.shown())
       for n in 0..own.field_count {
         let name = own.fields[n].name.shown()
         ui.group(.row, () {
           ui.text(.name, name)
           ui.file(.half, none, name, name, "")
-          let words = Parts.Field(value = own.fields[n].words.shown(), hint = "or words", label = name)
+          let words = Parts.Field(value = own.fields[n].words.shown(), hint = "Or enter text", label = name)
           ui.field(.half, .panel(.words(n)), words)
         })
       }

@@ -181,7 +181,7 @@ const noted = bytes => {
 const data = async () => {
   for (const [what, bytes] of [['a file without a byte', ''], ['a file', '#..#']]) {
     const asked = await visit('', 'reader');
-    holds(`the page asks for data before ${what}`, asked.includes('reader takes these from you'));
+    holds(`the page asks for data before ${what}`, asked.includes('World data') && asked.includes('reader'));
     if (!asked) return;
     await look(`{
       const files = new DataTransfer();
