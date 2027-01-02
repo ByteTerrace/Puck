@@ -116,13 +116,17 @@ async function compiler_visit() {
   const helps = async text => {
     await look(`[...document.querySelectorAll('button')].find(one => one.textContent === 'Console').click()`);
     await until('the console', () => look(`!!document.querySelector('[aria-label="Compiler command"]')`));
-    await look(`(() => {
-      const field = document.querySelector('[aria-label="Compiler command"]');
-      field.value = 'help help';
-      field.dispatchEvent(new Event('input', { bubbles: true }));
-      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    })()`);
-    await until(text, () => look(`document.body.textContent.includes('${text}')`));
+    // What a command says is dropped once a world begins, so it is asked again.
+    await until(text, async () => {
+      await look(`(() => {
+        const field = document.querySelector('[aria-label="Compiler command"]');
+        field.value = 'help help';
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      })()`);
+      await pause(3000);
+      return look(`document.body.textContent.includes('${text}')`);
+    });
   };
   await open('/?world=pinball');
   await open_source('compiler', path, was);
@@ -131,9 +135,10 @@ async function compiler_visit() {
   await is_at('/own/');
   await is_told('This is the workshop you just built.');
   await press('Keep it');
+  says('The edited compiler is built, and the workshop with it');
   await helps('The first one lists commands.');
   assert.deepEqual((await kept()).filter(one => !/\/(state|edited)$/.test(one)), ['/own/1/mine/drafts', '/own/1/mine/compiler.wasm']);
-  says('The edited compiler built the same workshop');
+  says('It answers, and the workshop has the same bytes as that of the website');
   await holds('The first one');
   await type('The first one', 'The second one');
   await build();
