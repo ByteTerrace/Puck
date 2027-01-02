@@ -927,17 +927,39 @@ export positional fn open_link(url: [u8]) -> bool {
   }
 }
 
-/// Puts [text] where another program can paste it from.
+// How many units a text for the clipboard can have, its NUL among them.
+const clip_units: u32 = 8192
+
+// Writes [text] to [to] as the clipboard takes it, with a NUL behind it. None if it is no text or longer than [to] holds.
+positional fn clip_text(text: [u8], to: &[u16; clip_units]) -> [u16]? {
+  return Utf16.terminated(text = text, to = &to)
+}
+
+// The longest that a field of the app holds, whole, also where its 4000th byte is within a letter.
+example {
+  let text = stack([u8; 8000])
+  for i in 0..8000 { text[i] = if i < 3999 then 'a' else if i == 3999 then 0xC3 else if i == 4000 then 0xA9 else 'b' }
+  let units = clip_text(text, &stack([u16; clip_units])) else { return false }
+  length(units) == 8000 and units[3999] == 0xE9 and units[7998] == 'b' and units[7999] == 0
+}
+// Too long or no text is nothing, not a part of it.
+example {
+  let text = stack([u8; 8192])
+  for i in 0..8192 { text[i] = 'a' }
+  clip_text(text, &stack([u16; clip_units])) == none and clip_text([0x61, 0xFF], &stack([u16; clip_units])) == none
+}
+
+/// Puts [text] where another program can paste it from, whole. One that is no text, or of more than 8191 units of
+/// UTF-16, leaves what was copied before.
 export positional fn copy(f: &Face, text: [u8]) {
-  let units = stack([u16; 8192])
-  let count = wide_text(text[0..4000] else text, &units[0..8191])
+  let units = clip_text(text, &stack([u16; clip_units])) else { return }
+  let bytes = 2 * length(units)
   if unsafe { clip_open(at = user("OpenClipboard"), window = f.window) == 0 } { return }
   let _ = unsafe { clip_none(at = user("EmptyClipboard")) }
-  let own = unsafe { memory(at = kernel("GlobalAlloc"), flags = 2, bytes = u64(count) * 2 + 2) }
+  let own = unsafe { memory(at = kernel("GlobalAlloc"), flags = 2, bytes = bytes) }
   let at_place = unsafe { p1(at = kernel("GlobalLock"), a = own) }
   if unsafe { at_place != null } {
-    for i in 0..count { unsafe { store(u16, at_place + 2 * u64(i), units[i]) } }
-    unsafe { store(u16, at_place + 2 * u64(count), 0) }
+    for i in 0..length(units) { unsafe { store(u16, at_place + 2 * u64(i), units[i]) } }
     let _ = unsafe { u1(at = kernel("GlobalUnlock"), a = own) }
     let _ = unsafe { clip_put(at = user("SetClipboardData"), format = 13, data = own) }
   }
