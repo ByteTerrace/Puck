@@ -463,26 +463,7 @@ positional fn take_bytes(
     // The first message of a handshake has 65 bytes, so its first byte is 0. A page begins with `GET `.
     let first = rest[0] else { return }
     c.sort = if c.asked_count == 0 and first == 0 then .plain else .unknown
-    if c.sort == .unknown {
-      let room = min(length(rest), sat(WebSockets.request_most - c.asked_count))
-      for k in 0..room { c.asked[c.asked_count + k] = rest[k] else { return } }
-      c.asked_count = u32(min(c.asked_count + room, WebSockets.request_most))
-      let g = WebSockets.answer(c.asked[0..c.asked_count], "puck.voice.v1", &c.sent)
-      match g.what {
-        waits { return }
-        refused {
-          c.ends = true
-          return
-        }
-        answered {
-          c.sort = .web
-          c.sent_count = u32(min(g.count, 256))
-          // Whatever came behind the request belongs to the first frame.
-          let more = sat(c.asked_count - g.used)
-          rest = rest[length(rest) - min(more, length(rest))..]
-        }
-      }
-    }
+    if c.sort == .unknown { rest = take_request(&c, rest) }
   }
   if c.sort == .plain {
     Relays.feed(&own.relay, c.session & 31, rest, now, clock)
@@ -526,6 +507,59 @@ positional fn take_bytes(
     if f.count == 0 { take_part(&own, i, "", now, clock) }
   }
 }
+
+// Takes what came of the request of a page into [c] and answers it once all of it is there. Returns what of [bytes] lies
+// behind the request: the front of the frames. It is empty while more has to come, and after a refusal, which ends [c].
+positional fn take_request(c: &Connection, bytes: [u8]) -> [u8] {
+  let before = c.asked_count
+  let room = min(length(bytes), WebSockets.request_most - before)
+  for k in 0..room { c.asked[c.asked_count + k] = bytes[k] else { return "" } }
+  c.asked_count = u32(min(c.asked_count + room, WebSockets.request_most))
+  let g = WebSockets.answer(c.asked[0..c.asked_count], "puck.voice.v1", &c.sent)
+  match g.what {
+    waits { return "" }
+    refused {
+      c.ends = true
+      return ""
+    }
+    answered {
+      c.sort = .web
+      c.sent_count = u32(min(g.count, 256))
+      // Whatever came behind the request belongs to the first frame, also what there was no room for in [c.asked]. The
+      // request ends within these bytes, or it would have been answered before they came.
+      return bytes[min(sat(u64(g.used) - before), length(bytes))..]
+    }
+  }
+}
+
+const some_request: [u8] = "GET / HTTP/1.1\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: puck.voice.v1\r\n\r\n"
+
+// Gives [take_request] a request with [behind] bytes of frames behind it in two receives, cut at [cut], and returns
+// whether every byte of the frames came out, in order.
+positional fn gets_all(behind: u32 in 0..=8192, cut: u32) -> bool {
+  let all = stack([u8; 16384])
+  let front = u32(length(some_request))
+  let count = min(front + behind, 16384)
+  for i in 0..count { all[i] = some_request[i] else wrap((i - front) % 251) }
+  let c = stack(Connection)
+  let at = min(cut, count)
+  var seen = front
+  for k in 0..2 {
+    let part: [u8] = if k == 0 then all[0..at] else all[at..count]
+    if length(part) == 0 { continue }
+    let rest = if c.sort == .web then part else take_request(&c, part)
+    for byte in rest {
+      if byte != (all[seen] else 0) { return false }
+      seen = sat(seen + 1)
+    }
+  }
+  return c.sort == .web and not c.ends and seen == count
+}
+
+// Cut at every place of a request and some frames.
+example { all(for cut in 0..=u32(length(some_request)) + 40 where true { gets_all(40, cut) }) }
+// A first receive with more in it than there is room for the request.
+example { gets_all(8000, 16384) and gets_all(8000, 20) and gets_all(5000, u32(length(some_request))) }
 
 positional fn mask_of(c: Connection, k: u64) -> u8 { return c.front[(c.turn + k) & 3] }
 
