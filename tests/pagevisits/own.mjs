@@ -112,31 +112,33 @@ async function editor_visit() {
 
 // The edited compiler builds the workshop, and that one the next compiler.
 async function compiler_visit() {
-  const path = '/src/compiler/whole/reviewing.puck';
-  const checks = async text => {
+  const path = '/src/puckc/commandline.puck', was = 'List commands or show the options of one.';
+  const helps = async text => {
+    await look(`[...document.querySelectorAll('button')].find(one => one.textContent === 'Console').click()`);
+    await until('the console', () => look(`!!document.querySelector('[aria-label="Compiler command"]')`));
     await look(`(() => {
-      const field = document.querySelector('input[name=command]');
-      field.value = 'check /worlds/pinball';
+      const field = document.querySelector('[aria-label="Compiler command"]');
+      field.value = 'help';
       field.dispatchEvent(new Event('input', { bubbles: true }));
-      field.form.requestSubmit();
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     })()`);
     await until(text, () => look(`document.body.textContent.includes('${text}')`));
   };
   await open('/?world=pinball');
-  await open_source('compiler', path, 'all_passed');
-  await type('"All checks passed."', '"All checks passed, says the first."');
+  await open_source('compiler', path, was);
+  await type(was, 'The first one lists commands.');
   await build();
   await is_at('/own/');
   await is_told('This is the workshop you just built.');
   await press('Keep it');
-  await checks('All checks passed, says the first.');
+  await helps('The first one lists commands.');
   assert.deepEqual((await kept()).filter(one => !/\/(state|edited)$/.test(one)), ['/own/1/mine/drafts', '/own/1/mine/compiler.wasm']);
   says('The edited compiler built the same workshop');
-  await holds('says the first');
-  await type('says the first', 'says the second');
+  await holds('The first one');
+  await type('The first one', 'The second one');
   await build();
   await until('the second', async () => !(await look(`document.querySelector('#build > button').textContent === 'Cancel'`)));
-  await checks('All checks passed, says the second.');
+  await helps('The second one lists commands.');
   says('It built the next compiler');
 }
 

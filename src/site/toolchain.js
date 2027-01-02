@@ -229,12 +229,19 @@ export function toolchain(at, desk) {
     for (const path of shown) is_same &&= others.has(path) && sameSource(others.get(path), await load(path) ?? new Uint8Array());
     return { others, is_same };
   };
-  // Opens a workshop that was built, in place of this one, with what somebody was at.
+  // Notes what somebody is at, for the workshop that comes in place of this one. An editor that fell has no line to tell, and
+  // then the note stays that this workshop began with.
+  const note_place = () => {
+    const place = /(\d+)\D+(\d+)/.exec(at.editor.shadowRoot?.querySelector('.status-action[title="Go to a line"]')?.textContent ?? '');
+    if (!place) return;
+    try { sessionStorage.setItem(goes_on_at, JSON.stringify({ scope, file: at.shown(), line: +place[1], column: +place[2] })); }
+    catch { /* It opens all the same. */ }
+  };
+  // `own/guard.js` can lead away from here at any time.
+  if (is_own) addEventListener('pagehide', note_place);
   const open_own = async () => {
     await at.all_kept();
-    const place = /(\d+)\D+(\d+)/.exec(at.editor.shadowRoot.querySelector('.status-action[title="Go to a line"]')?.textContent ?? '');
-    try { sessionStorage.setItem(goes_on_at, JSON.stringify({ scope, file: at.shown(), line: +(place?.[1] ?? 1), column: +(place?.[2] ?? 1) })); }
-    catch { /* It opens all the same. */ }
+    note_place();
     return new URL(`?world=${encodeURIComponent(at.picked())}`, own).href;
   };
   const build = async () => {
@@ -415,7 +422,10 @@ export function toolchain(at, desk) {
   // Shows what somebody was at before this workshop took the place of another one.
   const goes_on = async () => {
     let was;
-    try { was = JSON.parse(sessionStorage.getItem(goes_on_at)); sessionStorage.removeItem(goes_on_at); } catch { return; }
+    try {
+      was = JSON.parse(sessionStorage.getItem(goes_on_at));
+      if (!is_own) sessionStorage.removeItem(goes_on_at);
+    } catch { return; }
     if (!was || (was.scope && !names[was.scope])) return;
     if (was.scope) {
       page.tell('scope', was.scope);
