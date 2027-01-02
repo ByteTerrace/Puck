@@ -231,7 +231,7 @@ example {
     at = (10, 360),
     holds = false,
     clock = 25,
-  ) == .scrolls(Roll(at = (10, 400), steps = 20 * Placements.step))
+  ) == .scrolls(Roll(at = (10, 400), steps = (0, 20 * Placements.step)))
   hear(f = &f, touch = Stages.Touch(does = .up, at = 25 * ns_in_ms), at = (10, 360), holds = false, clock = 25) == .none
   f.glides and f.far > 300 and f.far < 1500 and f.lasts > 600 and f.lasts < 2500
   let _ = glide(f = &f, now = 25 + f.lasts)

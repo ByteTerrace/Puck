@@ -129,6 +129,7 @@ Each part becomes exactly one element. There are no wrappers.
 | `list` `steps` `item` | `ul` `ol` `li` | neither target shows markers; an item can have a key |
 | `details` `summary` | the elements | the author's view decides only the first state |
 | `dialog` | `dialog` | opens over everything while the view has it; Escape is its event |
+| `menu` | `dialog` with `data-beside` | hangs at the part before it, darkens nothing, and a press outside is its event too |
 | `log` | `div role="log"` | shows its last line unless somebody scrolled up; [`Logs`](../src/std/interfaces/logs.puck) keeps the lines |
 | `place` `slot` | `div id`, `slot` | filled by the page |
 | `label` | `label` | around one control |
@@ -163,15 +164,24 @@ The layout model is a subset of CSS, chosen so that every feature has one exact 
 | line breaks | the browser | [UAX #14](https://www.unicode.org/reports/tr14/) for the scripts without a dictionary |
 | `overflow = .scrolled` | `overflow: auto` | wheel, keys, and scrolling to the focused part |
 | `hover` `pressed` `chosen` `disabled` | `:hover` `:active` the state attributes `:disabled` | the same order |
-| `Overflow.panned` | `overflow: auto` with room for both scroll bars | vertical only |
+| `Overflow.panned` | `overflow: auto` with room for both scroll bars | both ways, without bars |
 | `place_on` with `Cells` | `position: absolute`, or a least size, in units of `ch` and `lh` | the same grid |
-| `is_overlaid` `sticks` `wave` | invisible text over its picture, `position: sticky`, `text-decoration: wavy` | the wave; not the other two |
+| `is_overlaid` `sticks` `wave` | invisible text over its picture, `position: sticky`, `text-decoration: wavy` | the same |
+| `sign` `chosen_sign` of a [theme](../src/std/interfaces/signs.puck) | a mask over the color of the text | its lines and areas, sharp at every size |
+| a height in percent of the outermost part | the height of the window | the same |
 | `motion` | `transition`, only without `prefers-reduced-motion` | the same duration |
 | `wide` `wider` | `@media (width >= …)`, `@container` in a component | the width of the window |
 | `with_mouse` of `wide` and `wider` | `@media (pointer: fine)` | `has_mouse` of the window |
 | colors | custom properties with `light-dark()` | the theme |
 
 All boxes include their padding and border (`border-box`). Lengths are rounded to 1/64 pixel, the unit that Chrome uses.
+
+**What a drawn page needs beside the picture** ([`Gestures`](../src/std/interfaces/gestures.puck),
+[`Requests`](../src/std/interfaces/requests.puck)). A program that draws a page itself, as the [app](../src/app/README.md)
+does, gives `Gestures` the fingers and keys. What comes back is the event, where the caret is, a link to follow, a text to
+copy and the part that wants a file. `tell` gives what parts ask to hear beside their own event, and `Requests.first_due`
+says when the next delayed event is due, so that the program can sleep until then. `Drawings.Drawing.over` says from which
+mark on a dialog lies over the page, for a page within a page. `Faces.offset` lets pages have other fonts of one set.
 
 **Left out on purpose:**
 

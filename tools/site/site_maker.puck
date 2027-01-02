@@ -115,7 +115,16 @@ positional fn makes(w: &Work) -> bool {
       and draws(
         &w,
         "site_workshop",
-        ["--with", panel, "--with", "src/site/site_names.puck", "--with", "src/site/site_problems.puck"],
+        [
+          "--with",
+          panel,
+          "--with",
+          "src/site/site_data.puck",
+          "--with",
+          "src/site/site_names.puck",
+          "--with",
+          "src/site/site_problems.puck"
+        ],
       )
       and draws(&w, "site_game", ["--with", panel])
       and draws(&w, "site_account", ["--with", "src/site/site_lines.puck", "--tag", "puck-account"])

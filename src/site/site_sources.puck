@@ -1,5 +1,5 @@
 /// The sources of a world that somebody makes, copies or takes in, and what a world says of itself. The website does
-/// this in the browser ([SiteFiles]) and the app on the disk. Each gives the folder `root` in which `/worlds` lies. What
+/// this in the browser (`site_files.puck`) and the app on the disk. Each gives the folder `root` in which `/worlds` lies. What
 /// goes wrong with a file is in `why`, and what is wrong with something that was given is in `said`.
 module SiteSources
 import FileSystem
@@ -159,7 +159,7 @@ export positional fn takes_one(
 
 // ---- What a world is
 
-/// Gives [does] for each world of [names], one on a line, that a source below [root] begins, a line with its name, a
+/// Writes for each world of [names], one on a line, that a source below [root] begins, a line with its name, a
 /// tab and the first sentence of that source.
 export positional fn tells(
   root: [u8],
