@@ -325,17 +325,22 @@ positional fn pick_of(ui: &Parts.Ui(Class, Event, 2200, 425984), event: Event, l
 }
 
 positional fn question_of(ui: &Parts.Ui(Class, Event, 2200, 425984), model: Model) {
-  // Escape says nothing, so whoever is asked has to answer.
   let has_no = model.no.shown() != ""
-  ui.dialog(.question, "Before the world begins", .nothing, () {
+  let data = model.field_count > 0
+  let title = if data then "World data" else "Before the world begins"
+  let close: Event = if has_no then .refuse else .nothing
+  ui.dialog(.question, title, close, () {
     ui.form(.form, "", .answer, () {
+      if data {
+        ui.heading(none, 2, title)
+      }
       ui.paragraph(none, model.question.shown())
       for n in 0..model.field_count {
         let name = model.fields[n].name.shown()
         ui.group(.row, () {
           ui.text(.name, name)
           ui.file(.half, none, name, name, "")
-          let words = Parts.Field(value = model.fields[n].words.shown(), hint = "or words", label = name)
+          let words = Parts.Field(value = model.fields[n].words.shown(), hint = "Or enter text", label = name)
           ui.field(.half, .words(n), words)
         })
       }

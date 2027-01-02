@@ -6,7 +6,7 @@ import { Card } from './card.js';
 import { Files, Program, Sound, isolated, unpack } from './system.js';
 
 // What stands around the world is `panel.puck`. A browser without the program of it shows why in place of what others say.
-const { page, studio, loadBundle } = await import('./panel.js').catch(error => {
+const { page, studio, loadBundle, prepareData } = await import('./panel.js').catch(error => {
   const log = document.querySelector('[role=log]') ?? document.body.appendChild(document.createElement('p'));
   log.textContent = String(error) + ' Try reopening the workshop in a new tab.';
   throw error;
@@ -562,32 +562,83 @@ async function give(files, root, name, bytes) {
 // words that [offered] has for them. With [other] there is a second button to say no, for which this resolves to null.
 const words = new Map();
 hear('words', ({ file, text }) => words.set(file, text));
-const ask = (text, names, press, offered = new Map(), other = '') => new Promise(done => {
+const ask = (text, names, press, offered = new Map(), other = '') => new Promise((done, fail) => {
   page.files.clear();
+  words.clear();
   page.tell('ask', text, press, other);
   for (const name of names) page.tell('field', name, offered.get(name) ?? '');
-  document.addEventListener('answer', async ({ detail }) => {
-    speaker.wake();
-    const chosen = detail.is_yes ? new Map() : null;
-    for (const name of detail.is_yes ? names : []) {
-      const file = page.files.get(name);
-      if (file) chosen.set(name, new Uint8Array(await file.arrayBuffer()));
-      else if (words.get(name)) chosen.set(name, encode(words.get(name)));
+  // A drag from inside isn't a click outside. Leave one-answer prompts (Play again) alone.
+  if (other) {
+    const dialog = page.root.querySelector('dialog[open]');
+    if ('closedBy' in dialog) dialog.closedBy = 'any';
+    else {
+      const outside = event => {
+        const box = dialog.getBoundingClientRect();
+        return event.target === dialog && (event.clientX < box.left || event.clientX >= box.right ||
+          event.clientY < box.top || event.clientY >= box.bottom);
+      };
+      let backdrop = false;
+      dialog.addEventListener('pointerdown', event => { backdrop = outside(event); });
+      dialog.addEventListener('click', event => { if (backdrop && outside(event)) dialog.close(); });
     }
-    canvas.focus();
-    done(chosen);
+  }
+  document.addEventListener('answer', async ({ detail }) => {
+    try {
+      if (!detail.is_yes) return done(null);
+      speaker.wake();
+      const chosen = new Map();
+      for (const name of names) {
+        const file = page.files.get(name);
+        if (file) chosen.set(name, new Uint8Array(await file.arrayBuffer()));
+        else if (words.get(name)) chosen.set(name, encode(words.get(name)));
+      }
+      canvas.focus();
+      done(chosen);
+    } catch (error) {
+      fail(error);
+    } finally {
+      page.files.clear();
+      words.clear();
+    }
   }, { once: true });
 });
-// A file that is dropped is the first one, and the answer.
-const first_file = () => page.root.querySelector('dialog input[type=file]');
-document.addEventListener('dragover', event => { if (first_file()) event.preventDefault(); });
+// Presets fit inside the panel's 64-byte input name limit. Do not retain binary files between runs.
+const describe_input = bytes => bytes?.length
+  ? { size: bytes.length, value: bytes.length <= 64 ? decode(bytes) : null } : null;
+const ask_data = async (name, inputs, offered, again) => {
+  const source = offered.size ? `Review text from the link for ${[...offered.keys()].join(' and ')}.` : '';
+  const stays = asks.has('replay') ? 'Only for this replay' : 'Stays in this browser';
+  const text = prepareData ? source : `Add files or text for ${name}. ${stays}. ${source}`;
+  const answer = ask(text, [...inputs.keys()], studio && !only ? (again ? 'Apply and restart' : 'Apply data') : 'Play',
+    offered, again ? 'Cancel' : 'Skip for now');
+  const presets = prepareData?.(data_form(), name, inputs, stays);
+  const chosen = await answer;
+  // Blank fields keep existing data. Only an explicit return to the default clears a saved setting.
+  if (chosen && presets) for (const [key, value] of presets) chosen.set(key, encode(value));
+  return chosen;
+};
+const data_form = () => page.root.querySelector('dialog[open] .row input[type=file]')?.form;
+// Each input has one value. Switching from a file to text (or back) must also clear the old choice in the panel.
+for (const type of ['input', 'change']) document.addEventListener(type, ({ target }) => {
+  if (!target.value || !target.form || target.form !== data_form()) return;
+  const file = target.type === 'file';
+  if (type !== (file ? 'change' : 'input')) return;
+  const other = target.closest('.row')?.querySelector(file ? 'input[type=text]' : 'input[type=file]');
+  if (!other?.value) return;
+  other.value = '';
+  other.dispatchEvent(new Event(file ? 'input' : 'change', { bubbles: true }));
+});
+// A drop fills just its own row. Never submit a multi-input form or guess which input takes the file.
+document.addEventListener('dragover', event => { if (data_form()) event.preventDefault(); });
 document.addEventListener('drop', event => {
-  const field = first_file();
-  if (!field || !event.dataTransfer.files.length) return;
+  const form = data_form();
+  if (!form || !event.dataTransfer.files.length) return;
   event.preventDefault();
+  const field = event.target.closest('.row')?.querySelector('input[type=file]') ??
+    (form.querySelectorAll('input[type=file]').length === 1 && form.querySelector('input[type=file]'));
+  if (!field || field.form !== form) return;
   field.files = event.dataTransfer.files;
   field.dispatchEvent(new Event('change', { bubbles: true }));
-  field.form.requestSubmit();
 });
 
 // ---- What a link says
@@ -784,6 +835,7 @@ async function start() {
   // Only opening or restarting a world uses the workshop preference. A rebuild or a
   // replacement after device loss keeps the author's current choice of pause or play.
   let pause_on_load = false;
+  let data_inputs = new Map();
   const open_world = (next, fresh = false, anew = false) => {
     is_held = pause_on_load;
     note('held', is_held);
@@ -792,6 +844,13 @@ async function start() {
 
   // With [anew] the compiler builds the world though no source is edited.
   const play = async (next, fresh = false, asks_data = false, anew = false) => {
+    // Ask before stopping the player. Cancel must leave the current run and its compiler session alone.
+    let chosen;
+    if (asks_data) {
+      const previous = turn;
+      chosen = await ask_data(next, data_inputs, new Map(), true);
+      if (!chosen || previous !== turn) return;
+    }
     const mine = ++turn;
     // One that was asked for before, and did not come to its end, counts too.
     const rebuilds = '/settings/rebuild/' + next;
@@ -847,14 +906,14 @@ async function start() {
       if (words && await digest_of(encode(words)) !== has.get(one)) offered.set(one, words);
     }
     // A world is asked for once, unless the author wants to give it something else.
-    const is_asked = asks_data || offered.size > 0 || (names.length && names.every(one => !has.get(one)));
-    if (is_asked) {
-      const by_link = offered.size ? ` The link that you followed brings ${[...offered.keys()].join(' and ')}.` : '';
-      const stays = asks.has('replay') ? 'They are gone after the replay.' : 'They stay in this browser.';
-      const chosen = await ask(`${name} takes these from you. ${stays}${by_link}`, names, 'Play', offered);
-      for (const [one, bytes] of chosen) await give(files, root, one, bytes);
-    }
     if (mine !== turn) return;
+    data_inputs = new Map(names.map(key => [key, describe_input(has.get(key) && files.get(root + 'objects/' + has.get(key)))]));
+    const is_asked = offered.size > 0 || (names.length && names.every(one => !has.get(one)));
+    if (!asks_data && is_asked) chosen = await ask_data(next, data_inputs, offered, false);
+    if (mine !== turn) return;
+    if (chosen) for (const [one, bytes] of chosen) await give(files, root, one, bytes);
+    if (mine !== turn) return;
+    if (chosen) for (const [key, bytes] of chosen) data_inputs.set(key, describe_input(bytes));
     page.tell('data', names.length > 0);
     const own = player = new Player(name, files, true, front.slice(0, -1));
     // A save of an older release goes over to this one by way of its sources, and so does one that an author changed.

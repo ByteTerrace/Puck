@@ -293,11 +293,17 @@ positional fn there(s: &Side, j: &Jobs.Job) -> GitIds.Id {
   return GitHubFetches.tip_of(&s.g, &j, s.repository, s.branch, stack(GitTroubles.Trouble)) else GitIds.Id()
 }
 
-positional fn is_clean(s: &Side, from: &Memory.Source) -> bool {
+positional fn is_clean(s: &Side, from: &Memory.Source) -> bool { return is_clean_but(&s, "", &from) }
+
+// The same, where the file [path] may count as changed. One with `\r\n` in the repository that `.gitattributes` calls a
+// text does so for Git too, right behind a clone, unless the times of the files alone tell that nobody has touched it.
+positional fn is_clean_but(s: &Side, path: [u8], from: &Memory.Source) -> bool {
   let w = stack(GitWorktrees.Worktree)
   let why = stack(GitTroubles.Trouble)
   let items = stack(Lists.List(GitWorktrees.Item))
-  return w.open(&s.r, &from, &why) and w.find_changes(&s.r, &items, &why) and items.count == 0
+  return w.open(&s.r, &from, &why)
+      and w.find_changes(&s.r, &items, &why)
+      and all(for one in items.used() { one.path == path })
 }
 
 positional fn shuts(s: &Side) {
@@ -470,7 +476,8 @@ positional fn strangers(r: &TrialRuns.Run, j: &Jobs.Job, from: &Memory.Source) {
   let files = TrialRuns.count(&r, "github files")
   hold(&r, "a repository of others", clones(&r, &j, &s, "large", "main", &from, &why), &why)
   TrialRuns.hold(&r, "of which two files come", TrialRuns.count(&r, "github files") == files + 2, "")
-  let is_right = text_of(&s, "worlds/pond/pond.puck") == "module Pond\r\n" and is_clean(&s, &from)
+  let is_right = text_of(&s, "worlds/pond/pond.puck") == "module Pond\r\n"
+      and is_clean_but(&s, "worlds/pond/pond.puck", &from)
   TrialRuns.hold(&r, "as they are there", is_right, text_of(&s, "worlds/pond/pond.puck"))
   let _ = others(&r, s.repository, "main", "b", "odd", ada, "b\n")
   refused(
@@ -500,7 +507,12 @@ positional fn strangers(r: &TrialRuns.Run, j: &Jobs.Job, from: &Memory.Source) {
   TrialRuns.teach(&r, "github bytes", "others")
   refused(&r, "other bytes than were named", clones(&r, &j, &t, "bytes", "main", &from, &why), .forged, "bytes", &why)
   TrialRuns.teach(&r, "github bytes", "")
-  hold(&r, "a copy behind that commit", clones(&r, &j, &t, "behind", "main", &from, &why) and is_clean(&t, &from), &why)
+  hold(
+    &r,
+    "a copy behind that commit",
+    clones(&r, &j, &t, "behind", "main", &from, &why) and is_clean_but(&t, "worlds/pond/pond.puck", &from),
+    &why,
+  )
   shuts(&t)
   shuts(&s)
 }

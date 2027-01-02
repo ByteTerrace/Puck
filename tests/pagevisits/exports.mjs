@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { inflateSync } from 'node:zlib';
 
-const [site, puckc, world = 'stroll', kept] = process.argv.slice(2);
+const [site, puckc, world = 'pinball', kept] = process.argv.slice(2);
 if (!puckc) throw Error('expected the folder of the website and the path of puckc');
 const { Files, Program, unpack } = await import(new URL('../../src/host/web/system.js', import.meta.url));
 const read = name => new Uint8Array(readFileSync(join(site, name)));

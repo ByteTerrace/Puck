@@ -25,8 +25,8 @@ index d32a2729a6..49d91c980f 100644
 -      say, most: 4096, shared: isolated && !asks.has('alone'), low: asks.has('low'),
 +      say, most: this.name === 'venture' ? 65536 : 32768, shared: isolated && !asks.has('alone'), low: asks.has('low'),
        events: this.shows ? events : undefined, keys: use_keys, write_at, shake, sound: this.shows ? speaker : undefined,
-@@ -827,2 +827,21 @@ async function start() {
-     const is_asked = asks_data || offered.size > 0 || (names.length && names.every(one => !has.get(one)));
+@@ -876,6 +876,26 @@ async function start() {
+     const is_asked = offered.size > 0 || (names.length && names.every(one => !has.get(one)));
 +    // Only for the three local source previews. Leave the editor accessible before choosing files.
 +    const preview = { game: ['Rogue Squadron', 'N64 cartridge · USA Rev A (.z64)'], venture: ['Pikmin 2', 'GameCube disc image and cave inputs'], doom: ['Doom', 'PC game data (.wad)'] }[name];
 +    document.getElementById('preview-data')?.remove();
@@ -46,13 +46,13 @@ index d32a2729a6..49d91c980f 100644
 +      canvas.parentElement.append(panel);
 +      return;
 +    }
-     if (is_asked) {
-@@ -831,3 +850,4 @@ async function start() {
-       const chosen = await ask(`${name} takes these from you. ${stays}${by_link}`, names, 'Play', offered);
--      for (const [one, bytes] of chosen) await give(files, root, one, bytes);
-+      // Submit the disc last so the later small inputs don't requeue a pending gigabyte write.
-+      for (const [one, bytes] of [...chosen].sort((a, b) => a[1].length - b[1].length)) await give(files, root, one, bytes);
-     }
+     if (!asks_data && is_asked) chosen = await ask_data(next, data_inputs, offered, false);
+     if (mine !== turn) return;
+-    if (chosen) for (const [one, bytes] of chosen) await give(files, root, one, bytes);
++    // Submit the disc last so the later small inputs don't requeue a pending gigabyte write.
++    if (chosen) for (const [one, bytes] of [...chosen].sort((a, b) => a[1].length - b[1].length)) await give(files, root, one, bytes);
+     if (mine !== turn) return;
+     if (chosen) for (const [key, bytes] of chosen) data_inputs.set(key, describe_input(bytes));
 @@ -839,4 +859,7 @@ async function start() {
      const is_changed = !replay && [...edits.keys()].some(path => path.startsWith(`/worlds/${folder}/`));
 +    // A local input alone has no simulation state to migrate. Avoid cloning the disc into a compiler worker.
