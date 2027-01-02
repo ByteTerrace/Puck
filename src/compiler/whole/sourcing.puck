@@ -2355,9 +2355,10 @@ positional fn make_keys(p: &Program, to: &Vetted, by: &Pages.System) {
   }
   let joins = stack(Recalling.Joins)
   for n in 0..length(to.all_keys) {
-    // Where a call can hand over one place twice the memory check walks the body of the callee for it.
+    // Where a call can hand over one place twice the memory check walks the body of the callee for it, and asks there
+    // what is known of where views lie.
     let bodies = stack(Lists.List(u8))
-    if not Recalling.put_joined(&c, &room, &bodies, &joins, u32(n), u32(n) + 1, texts) { continue }
+    if not Recalling.put_joined_check(&c, &made.read, &bodies, &joins, u32(n), u32(n) + 1, texts) { continue }
     let key = Recalling.key(&c, &made, "check", to.of, u32(n), bodies.used())
     to.all_keys[n] = key else { break }
   }
