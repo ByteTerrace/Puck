@@ -154,7 +154,7 @@ export struct Picture {
   memory: [u8; 4096]                 // Two pages of tiles, and two more of a board that has them.
   low: u8 = 0                        // The low half of the address that the chip's outer latch holds.
   data: u8 = 0                       // What the last read left on those wires.
-  name: u8 = 0                       // The tile that is being read,
+  tile_address: u16 in 0..0x1FF8 = 0  // Base address of the background tile row being fetched,
   attribute: u8 in 0..4 = 0
   pattern_low: u8 = 0
   pattern_high: u8 = 0
@@ -698,18 +698,39 @@ export positional fn lines_of(p: Picture) -> u16 {
 // The address that the dot is about: dot 1 puts the first one out and dot 2 reads there, and so on by eights.
 positional fn address_of(p: Picture, dot: u32) -> u16 in 0..0x4000 {
   let name = 0x2000 | (p.v & 0x0FFF)
-  if dot == 0 { return pattern_of(p) }
+  if dot == 0 { return p.tile_address }
   let step = (dot - 1) & 7
   if step < 2 or dot > 336 { return name }
   if dot > wide and dot <= 320 {
     return if step < 4 then name else if step < 6 then sprite_pattern_of(p) else sprite_pattern_of(p) + 8
   }
   if step < 4 { return 0x23C0 | (p.v & 0x0C00) | ((p.v >> 4) & 0x38) | ((p.v >> 2) & 7) }
-  return if step < 6 then pattern_of(p) else pattern_of(p) + 8
+  return if step < 6 then p.tile_address else p.tile_address + 8
 }
 
-positional fn pattern_of(p: Picture) -> u16 in 0..0x1FF8 {
-  return ((u16(p.control) & 0x10) << 8) | (u16(p.name) << 4) | (p.v >> 12)
+/// Select the background pattern row when the name byte arrives. Writes to PPUCTRL or PPUADDR during the attribute and
+/// pattern fetches belong to a later tile. Each plane still reads the cartridge separately so a mapper can change its
+/// banks between reads.
+export positional fn select_tile(p: &Picture, name: u8) {
+  p.tile_address = ((u16(p.control) & 0x10) << 8) | (u16(name) << 4) | (p.v >> 12)
+}
+
+// Switching tables and rows between the name and pattern reads leaves both planes of this tile together.
+example {
+  let p = stack(Picture())
+  let b = stack(DeckBoards.Board)
+  let chips = DeckBoards.Chips(image = [], memory = [])
+  p.dot = 2
+  p.memory[0] = 0x37
+  p.control = 0x10
+  p.v = 0x3000
+  p.fetch(b, chips)
+  p.control = 0
+  p.v = 0x6000
+  address_of(p, 5) == 0x1373 and address_of(p, 8) == 0x137B
+  p.dot = 10
+  p.fetch(b, chips)
+  address_of(p, 13) == 0x376 and address_of(p, 16) == 0x37E
 }
 
 /// Lines of a sprite.
@@ -753,7 +774,7 @@ export positional fn fetch(p: &Picture, board: DeckBoards.Board, chips: DeckBoar
   if puts(p.reads) or puts(p.writes) { p.low = value }
   let step = (dot - 1) & 7
   if step == 1 or dot > 336 {
-    p.name = value
+    select_tile(&p, value)
   } else if dot > wide and dot <= 320 {
     let slot = ((dot - 1) >> 3) & 7
     let one = &p.sprites[slot]

@@ -362,7 +362,7 @@ positional fn whole(
   p.shift_attribute_high = set_high
   p.low = u8(p.v & 0xFF)
   p.data = p.memory[board.pages[(p.v >> 10) & 3] * 1024 + (p.v & 0x3FF)]
-  p.name = p.data
+  p.select_tile(p.data)
   p.object = p.found[0]
   p.object_shown = p.object
   p.object_at = 0
@@ -676,7 +676,7 @@ positional fn load_sprite(
   let low = byte_at(board, chips, at)
   let high = byte_at(board, chips, wrap(at + 8))
   if keeps {
-    p.name = p.memory[board.pages[(p.v >> 10) & 3] * 1024 + (p.v & 0x3FF)]
+    p.select_tile(p.memory[board.pages[(p.v >> 10) & 3] * 1024 + (p.v & 0x3FF)])
     p.low = u8((address + 8) & 0xFF)
     p.data = high
   }
@@ -803,7 +803,7 @@ positional fn show_tiles(
     read_tile(&p, board, chips)
     DeckPictures.next_tile(&p)
   }
-  p.low = u8((((u16(p.name) << 4) | (p.v >> 12)) + 8) & 0xFF)
+  p.low = u8((p.tile_address + 8) & 0xFF)
   p.data = p.pattern_high
   if p.dot + 8 * count == DeckPictures.wide { DeckPictures.next_row(&p) }
   for _ in 0..7 { p.shift_tiles() }
@@ -908,7 +908,7 @@ positional fn hidden(
       read_tile(&p, board, chips)
       for _ in 0..7 { p.shift_tiles() }
       p.dot = min(dot + 7, last_hidden)
-      p.low = u8((((u16(p.name) << 4) | (p.v >> 12)) + 8) & 0xFF)
+      p.low = u8((p.tile_address + 8) & 0xFF)
       p.data = p.pattern_high
       p.loads = true
       p.object = p.found[p.found_at]
@@ -948,10 +948,10 @@ const last_hidden: u32 = 338
 // Reads the tile that the address stands at.
 positional fn read_tile(p: &DeckPictures.Picture, board: DeckBoards.Board, chips: DeckBoards.Chips) {
   let page = board.pages[(p.v >> 10) & 3] * 1024
-  p.name = p.memory[page + (p.v & 0x3FF)]
+  p.select_tile(p.memory[page + (p.v & 0x3FF)])
   let sets = p.memory[page + (0x3C0 | ((p.v >> 4) & 0x38) | ((p.v >> 2) & 7))]
   p.attribute = (sets >> (((p.v >> 4) & 4) | (p.v & 2))) & 3
-  let at = DeckBoards.pattern_at(board, ((u16(p.control) & 0x10) << 8) | (u16(p.name) << 4) | (p.v >> 12))
+  let at = DeckBoards.pattern_at(board, p.tile_address)
   p.pattern_low = byte_at(board, chips, at)
   p.pattern_high = byte_at(board, chips, wrap(at + 8))
 }
