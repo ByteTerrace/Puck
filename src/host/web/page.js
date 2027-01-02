@@ -29,7 +29,8 @@ const say = (kind, text) => page.tell('line', kind, text);
 const has_sources = !('alone' in document.body.dataset);
 // What only the panel of a studio hears (`studio`).
 const note = (name, ...values) => { if (studio && !only) page.tell(name, ...values); };
-const say_error = error => say(wrong, `${error?.stack ?? error}\n`);
+const finish_loading = () => { if (only) page.tell('frames', 'done'); };
+const say_error = error => { finish_loading(); say(wrong, `${error?.stack ?? error}\n`); };
 
 // ---- What stays in the browser
 
@@ -146,6 +147,7 @@ new ResizeObserver(tell_size).observe(canvas);
 // What is written goes through a field that nobody sees, so that a phone shows its keyboard, and an input method shows its
 // choices beside the caret of the world.
 const writer = document.createElement('textarea');
+writer.name = 'world-input';
 Object.assign(writer, { tabIndex: -1, autocapitalize: 'sentences', autocomplete: 'off', spellcheck: false });
 writer.setAttribute('aria-label', 'What is written in the world');
 writer.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1em;opacity:0;border:0;padding:0;resize:none;pointer-events:none';
@@ -497,7 +499,7 @@ class Player {
       say, most: 4096, shared: isolated && !asks.has('alone'), low: asks.has('low'),
       events: this.shows ? events : undefined, keys: use_keys, write_at, shake, sound: this.shows ? speaker : undefined,
       datagrams: is_networked() ? datagrams : undefined,
-      imports: { gpu: drawn ? drawn.calls(() => program, preview) : no_picture },
+      imports: { gpu: drawn ? drawn.calls(() => program, preview, only ? finish_loading : undefined) : no_picture },
     });
     if (this.shows) {
       // The name of a world of one's own is that of its store, and the author can change it.
@@ -509,6 +511,7 @@ class Player {
     this.ended = host_bytes().then(bytes => program.run(bytes)).catch(error => { say_error(error); return 1; });
     this.ended.then(code => {
       this.over = true;
+      if (this.shows && !this.stopped) finish_loading();
       if (code !== 0) {
         say(wrong, `the world ended with ${code}\n`);
         if (this.shows && !this.stopped) note('fell', code);
@@ -703,6 +706,7 @@ async function start() {
     try { card = await Card.open(canvas, say); } catch (error) {
       card = undefined;
       picture_fault = error.message;
+      finish_loading();
       say(wrong, `${error.message}. The worlds go on without a picture.\n`);
       return;
     }
@@ -732,7 +736,17 @@ async function start() {
     const how = [...(is_networked() ? ['--network'] : []), ...(card ? [] : ['--headless'])];
     const out = worlds.get(world).own ? ['/out/own/' + folder, '--cache-at', '/out/cache'] : ['/out'];
     const words = ['run', '/worlds/' + folder, '--out', ...out, ...more, ...how];
+    // The compiler writes hints and errors to the same stream. In the player only
+    // surface the diagnostic tail if the build exits or goes idle without a game.
+    let diagnostics = '', reported = false;
+    const failed = () => {
+      if (reported || !only || own.program || mine !== turn || one !== tries) return;
+      reported = true;
+      finish_loading();
+      say(wrong, diagnostics.trim() || 'The game could not be built.');
+    };
     const made = await puckc(words, all, own, changed => {
+      if (mine !== turn || one !== tries) return;
       const of_store = changed.filter(([path]) => path.startsWith(own.root));
       own.files.take(of_store);
       if (!build) kept.write(changed.filter(([path]) => path.startsWith('/out/cache/')));
@@ -743,7 +757,12 @@ async function start() {
       if (mine !== turn || one !== tries) return;
       if (!build) kept.write([['/settings/rebuild/' + world, null]]);
       note('rested');
-    }, build);
+      failed();
+    }, build, (kind, text) => {
+      if (mine !== turn || one !== tries) return;
+      if (!only) say(kind, text);
+      else if (kind === wrong) diagnostics = (diagnostics + text).slice(-4096);
+    });
     if (mine !== turn || one !== tries) { made.worker.terminate(); return; }
     session = made;
     const forward = all => { if (session === made) made.worker.postMessage({ files: all }); };
@@ -752,8 +771,9 @@ async function start() {
     made.stop = () => { detach(); made.worker.terminate(); };
     made.done.then(code => {
       detach();
-      if (session !== made) return;
+      if (session !== made || mine !== turn || one !== tries) return;
       session = undefined;
+      if (code) failed();
       note('built', code);
     });
   };
@@ -859,7 +879,7 @@ async function start() {
       before = now;
       setTimeout(count, 1000);
     };
-    count();
+    if (!only) count();
   };
 
   // A page that is left has only what waits already: the world saves on hearing it, and each file goes to the browser
@@ -881,6 +901,7 @@ async function start() {
   const last = studio && decode(recent[0]?.[1] ?? new Uint8Array());
   const first = wanted && is_known ? wanted : worlds.has(last) ? last : [...worlds.keys()][0];
   if (!is_known) {
+    if (!studio) finish_loading();
     say(wrong, `This page has no world ${JSON.stringify(wanted)}.${studio ? '' : ` It has ${[...worlds.keys()].join(', ')}.`}\n`);
     if (!studio) return;
   }

@@ -13,16 +13,24 @@ export const theme = SiteLooks.theme
 
 export enum Class: u8 {
   page = 0 whole = 1 over = 2 log = 3 wrong = 4 own = 5 dialog = 6 form = 7 row = 8 name = 9 half = 10 buttons = 11
-  first = 12 second = 13 hidden = 14
+  first = 12 second = 13 hidden = 14 loading = 15
 }
 
 export const styles: [Styles.Style; Class] = [
   page = Styles.Style(flow = .layers, height = .window(100), background = .rgb(0x0B0A10)),
   whole = Styles.Style(height = .percent(100)),
-  over = Styles.Style(flow = .column, own = .stretch, own_down = .end, height = .percent(30), background = .page),
+  over = Styles.Style(
+    flow = .row,
+    align = .center,
+    own = .stretch,
+    own_down = .start,
+    padding = Styles.sides(.rem(0.25), .rem(0.5)),
+    background = .page,
+  ),
   log = Styles.Style(
     grows = 1,
-    height = .px(0),
+    least_width = .px(0),
+    most_height = .rem(5),
     padding = Styles.sides(.rem(0.5), .rem(0.75)),
     overflow = .scrolled,
     size = .rem(0.8125),
@@ -39,17 +47,34 @@ export const styles: [Styles.Style; Class] = [
   buttons = Styles.Style(flow = .row, wraps = true, gap = .rem(0.5)),
   first = SiteLooks.first,
   second = SiteLooks.second,
-  hidden = Styles.Style(flow = .gone, background = .page)
+  hidden = Styles.Style(flow = .gone, background = .page),
+  loading = Styles.Style(
+    own = .center,
+    own_down = .center,
+    padding = Styles.all(.rem(0.75)),
+    color = .text,
+    background = .page,
+  )
 ]
 
 /// What [Panel] keeps is all there is.
 export struct Model { panel: Panel.Model }
-export enum Event { panel(Panel.Event) }
+export enum Event { panel(Panel.Event) dismiss }
 
 export fn hear_data(model: &Model, has: bool) { Panel.hear_data(model = &model.panel, has = has) }
 export fn hear_frames(model: &Model, text: [u8]) { Panel.hear_frames(model = &model.panel, text = text) }
 export fn hear_line(model: &Model, kind: u32, text: [u8]) {
-  Panel.hear_line(model = &model.panel, kind = kind, text = text)
+  if kind == 2 { Panel.hear_line(model = &model.panel, kind = kind, text = text) }
+}
+
+example {
+  let model = stack(Model)
+  hear_line(model = &model, kind = 1, text = "frames")
+  model.panel.said.count == 0
+  hear_line(model = &model, kind = 2, text = "Save unavailable")
+  model.panel.has_wrong
+  update(model = &model, event = .dismiss, value = "")
+  not model.panel.has_wrong and model.panel.said.count == 0
 }
 export fn hear_alone(model: &Model) { Panel.hear_alone(model = &model.panel) }
 export fn hear_ask(model: &Model, text: [u8], yes: [u8], no: [u8]) {
@@ -60,7 +85,10 @@ export fn hear_field(model: &Model, name: [u8], words: [u8]) {
 }
 
 export fn update(model: &Model, event: Event, value: [u8]) {
-  match event { panel(own) { Panel.update(model = &model.panel, event = own, value = value) } }
+  match event {
+    dismiss { model.panel.has_wrong = false model.panel.said.clear() }
+    panel(own) { Panel.update(model = &model.panel, event = own, value = value) }
+  }
 }
 
 /// What a world that plays alone asks for.
@@ -69,6 +97,7 @@ export struct Said { what: Saying file: [u8] = "" text: [u8] = "" is_yes: bool =
 
 export fn says(event: Event, model: Model, say: fn(said: Said)) {
   match event {
+    dismiss { }
     panel(own) {
       Panel.says(event = own, model = model.panel, say = (one) {
         let what: Saying = match one.what { words { .words } answer { .answer } else { .nothing } }
@@ -98,7 +127,13 @@ positional fn page_of(ui: &Parts.Ui(Class, Event, 2100, 393216), own: Panel.Mode
   ui.page(.page, () {
     ui.main(.whole, () { ui.place(.whole, "world") })
     ui.heading(.hidden, 1, "A world of Puck")
-    if own.has_wrong { ui.group(.over, () { log_of(&ui, own) }) }
+    if own.frames.count == 0 and not own.is_asked { ui.status(.loading, "Loading game…") }
+    if own.has_wrong {
+      ui.group(.over, () {
+        log_of(&ui, own)
+        ui.button(.second, "Dismiss", .dismiss)
+      })
+    }
     if own.is_asked { question_of(&ui, own) }
   })
 }
