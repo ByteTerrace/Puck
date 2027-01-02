@@ -83,6 +83,8 @@ export struct Read {
   /// What this reading sees and learns of where views lie. What it learns lies in [kept], and what it sees with what it
   /// works in, until [rests].
   lies: Summaries.Shapes
+  /// What the walks for the summaries saw.
+  walks: Auditing.Walks = Auditing.Walks()
   is_too_deep: bool          // Whether it is nested too deep for any walk over it ([Entering.all]).
   /// The word of this that may still lead into memory that the reading is done with, as `Clearing` last found. Then
   /// that memory stays.
@@ -224,6 +226,8 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
         had = KeptSummaries.find(&c, &cache, key, &to.lies, given.turn)
       }
     }
+    to.walks.all = c.s.kept.zeros(c.s.m.functions.count)
+    if c.s.kept.short { return false }
     if not Auditing.summaries(
       given.types,
       &c.s.m,
@@ -236,6 +240,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
       given.effort,
       given.crew,
       had,
+      &to.walks,
       &by,
     ) {
       return false

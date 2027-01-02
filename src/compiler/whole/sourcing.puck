@@ -2215,6 +2215,9 @@ positional fn compiler_of(p: &Program) -> [u8] { return if let store = &p.cache[
 // Whether each module is checked all the same and held against what [Program.vetted] has.
 positional fn rechecks(p: &Program) -> bool { return any(for one in p.vetted { one.verifies }) }
 
+// Whether nothing stands for a check but the check, as whoever holds what was kept against what is so asks for it.
+positional fn walks_again(p: &Program) -> bool { return rechecks(&p) or any(for one in p.cache { one.verifies }) }
+
 // The key of a module by [keys], those of all its functions, of which one without a key counts as that: it is checked
 // each time.
 positional fn vetted_key(p: &Program, c: &Writing.Writer, keys: [[u8]]) -> [u8] {
@@ -2438,8 +2441,20 @@ positional fn vets(p: &Program, crew: Crews.Crew, by: &Pages.System) -> bool {
     one.had = vetted_of(&p, one.key, u32(length(one.all_keys)))
     take_known(&p, &one, crew)
     one.from = items.count
+    // Another module can have said more since of where views lie.
+    let again = walks_again(&p)
+    let stands: &[bool] = p.room.zeros(length(read.walks.questions))
+    for k in 0..length(stands) { stands[k] = p.lies.stands(read.walks.questions[k] else Summaries.Question()) }
     unsafe {
-      p.room.push(&parts, Vetting.Part(m = u64(address(read.writer.s.m)), tree = u64(address(tree_of(unit)[0]))))
+      p.room.push(
+        &parts,
+        Vetting.Part(
+          m = u64(address(read.writer.s.m)),
+          tree = u64(address(tree_of(unit)[0])),
+          walks = if again then [] else read.walks.all,
+          stands = stands,
+        ),
+      )
     }
     for at in one.todo.used() { p.room.push(&items, Vetting.Item(part = nth, at = at)) }
   }

@@ -390,16 +390,138 @@ export struct Shapes {
   /// The types that somebody asked about since this was last made 0, each by its [type_bit]. A summary that was made of
   /// what there is of a type has to be made again when that grows.
   asked: u64 = 0
+  asks: &[Question] = []     /// Each question, if somebody [listens],
+  asks_count: u32 = 0        // how many these are, also where there was no room for more,
+  recent: [Question; recent_asked]  // and the last one of those that share a place here, as most are asked again at once.
 }
+
+// How many questions are known as asked just now.
+const recent_asked: u32 = 32
 
 /// The bit of [type] in [Shapes.asked]. Types that share one are walked again for each other, which only costs time.
 export positional fn type_bit(type: u32) -> u64 { return u64(1) << (type % 64) }
 
-/// The first row of [type], as [row] takes it, or 0.
-export positional fn first(of: &Shapes, type: u32) -> u32 {
-  let bit = type_bit(type)
+/// What somebody asked of a type: for which rows that say [one] or [other] of a member along the way [way].
+export struct Question {
+  type: u32 = 0
+  one: How = .taken
+  other: How = .taken
+  is_source: bool = false  /// Whether the member is that of [Lies.source], and not that of [Lies.view].
+  way: u128 = 0
+  all: u32 = 0             /// How many rows there were of the type,
+  rows: u32 = 0            /// and how many of them were asked for.
+}
+
+/// Whether [row] is one that [of] asks for.
+export positional fn meets(of: Question, row: Lies) -> bool {
+  if row.how != of.one and row.how != of.other { return false }
+  return Abodes.along(if of.is_source then row.source else row.view, of.way) != .apart
+}
+
+/// Has [of] note from here on which types are asked about, in [asks], and forget what was.
+export positional fn listens(of: &Shapes, asks: &[Question]) {
+  let none = stack([Question; recent_asked])
+  of.asked = 0
+  of.asks = asks
+  of.asks_count = 0
+  of.recent = none
+}
+
+// Notes that [what] is asked, which can be more than once. One that does not fit is counted.
+positional fn hears(of: &Shapes, what: Question) {
+  if length(of.asks) == 0 or what.type == 0 { return }
+  let last = &of.recent[hash(what.way, what.type) % recent_asked]
+  if last == what { return }
+  last = what
+  if let one = &of.asks[of.asks_count] { one = what }
+  of.asks_count = sat(of.asks_count + 1)
+}
+
+/// Takes what [of] was asked as asked of [to].
+export positional fn hears_of(to: &Shapes, of: &Shapes) {
+  to.asked = to.asked | of.asked
+  for k in 0..min(of.asks_count, length(of.asks)) { hears(&to, of.asks[k] else Question()) }
+  // What did not fit there is not known here either.
+  if of.asks_count > length(of.asks) and length(to.asks) != 0 { to.asks_count = Core.nowhere }
+}
+
+/// What was asked since [listens], or `none` if that had not room for all of it. The rows are left to count ([answer]).
+export positional fn questions(of: &Shapes) -> [Question]? {
+  if of.asks_count > length(of.asks) { return none }
+  return of.asks[0..of.asks_count]
+}
+
+/// [what] with the rows that there are. Nobody is noted as having asked.
+export positional fn answer(of: &Shapes, what: Question) -> Question {
+  var made = what
+  made.all = 0
+  made.rows = 0
+  if of.known & type_bit(what.type) == 0 { return made }
+  var nth = of.head(what.type)
+  while nth != 0 bound greatest(u32) {
+    let row = of.row(nth)
+    made.all = sat(made.all + 1)
+    if meets(what, row) { made.rows = sat(made.rows + 1) }
+    nth = row.next
+  }
+  return made
+}
+
+/// Whether [of] has as many rows for [what] as that says. Rows only come, so then they are the same ones.
+export positional fn stands(of: &Shapes, what: Question) -> bool { return of.answer(what).rows == what.rows }
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 13]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let of = stack(Shapes)
+  of.note(&room, Lies(type = 3))
+  of.note(&room, Lies(type = 3, view = 1))
+  listens(&of, stack([Question; 2]))
+  let first = Question(type = 3, way = 1)
+  let second = Question(type = 5, one = .kin, other = .shows, is_source = true, way = 2)
+  // One is asked twice.
+  for one in stack([first, second, second]) { of.first(one) == of.head(one.type) }
+  let asked = of.questions() else { return false }
+  length(asked) == 2 and asked[0] == first and asked[1] == second
+  let whole = stack([of.answer(first), of.answer(second)])
+  // One of all of the struct says something of each of its members.
+  whole[0].rows == 2 and whole[0].all == 2 and whole[1].all == 0
+  all(for one in whole { of.stands(one) })
+  // What is there already is no other row. One of a type that nobody asked about is none to look at, and neither is
+  // one that says something else or of another member.
+  of.note(&room, Lies(type = 3, view = 1))
+  of.note(&room, Lies(type = 4))
+  of.note(&room, Lies(type = 3, view = 7))
+  of.note(&room, Lies(type = 3, how = .kin, view = 1))
+  of.note(&room, Lies(type = 5, how = .kin, view = 2, source = 9))
+  of.note(&room, Lies(type = 5, source = 2))
+  all(for one in whole { of.stands(one) })
+  let more = stack(Shapes)
+  more.copy(&of, &room)
+  all(for one in whole { more.stands(one) })
+  more.note(&room, Lies(type = 5, how = .shows, source = 2))
+  not all(for one in whole { more.stands(one) }) and all(for one in whole { of.stands(one) })
+  let above = stack(Shapes)
+  listens(&above, stack([Question; 2]))
+  above.hears_of(&of)
+  let same = above.questions() else { return false }
+  above.asked == of.asked and length(same) == 2 and same[0] == first and same[1] == second
+  // What does not fit is never taken for all that was asked.
+  of.first(Question(type = 10)) == 0
+  of.questions() == none
+  above.hears_of(&of)
+  above.questions() == none
+}
+
+/// The first row of the type that [what] asks about, as [row] takes it, or 0. Who asks takes no other rows than those
+/// that [what] is for ([meets]).
+export positional fn first(of: &Shapes, what: Question) -> u32 {
+  let bit = type_bit(what.type)
   of.asked = of.asked | bit
-  return if of.known & bit == 0 then 0 else of.head(type)
+  hears(&of, what)
+  return if of.known & bit == 0 then 0 else of.head(what.type)
 }
 
 /// The same for who rests nothing on it: nobody is noted as having asked.
@@ -473,6 +595,8 @@ property(rows: [u8; 24], n: u32 in 0..=24, all: u32 in 0..=24) {
   above.copy(&middle, &room)
   not room.short
   above.count_of() == plain.count_of()
-  all(for type in 0..6u32 { above.head(type) == plain.head(type) and above.first(type) == plain.first(type) })
+  all(for type in 0..6u32 {
+    above.head(type) == plain.head(type) and above.answer(Question(type = type)) == plain.answer(Question(type = type))
+  })
   all(for nth in 0..26u32 { above.row(nth) == plain.row(nth) })
 }

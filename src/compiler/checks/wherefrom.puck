@@ -109,11 +109,12 @@ positional fn along_facts(
     let own = Abodes.type_at(&types, type, around)
     if own == 0 { continue }
     let rest = Abodes.rest(path, q)
-    var nth = facts.first(own)
+    let asks = Summaries.Question(type = own, one = how, other = how, way = rest)
+    var nth = facts.first(asks)
     while nth != 0 bound greatest(u32) {
       let fact = facts.row(nth)
       nth = fact.next
-      if fact.how != how or Abodes.along(fact.view, rest) == .apart { continue }
+      if not Summaries.meets(asks, fact) { continue }
       // What is said of a member of the view says nothing of the whole.
       if how != .copy and Abodes.steps(fact.view) > Abodes.steps(rest) { continue }
       let way = Abodes.joined(around, fact.source)

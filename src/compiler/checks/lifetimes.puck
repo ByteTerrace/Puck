@@ -3648,11 +3648,12 @@ positional fn decides(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shap
       let around = Abodes.begun(one.path, q)
       let own = Abodes.type_at(&types, base.type, around)
       if own == 0 { continue }
-      var nth = facts.first(own)
+      let asked = Summaries.Question(type = own, one = .copy, other = .copy, way = Abodes.rest(one.path, q))
+      var nth = facts.first(asked)
       while nth != 0 bound greatest(u32) {
         let fact = facts.row(nth)
         nth = fact.next
-        if fact.how != .copy or Abodes.along(fact.view, Abodes.rest(one.path, q)) == .apart { continue }
+        if not Summaries.meets(asked, fact) { continue }
         from = SetPools.with(&l.sets, from, within(&l, one.base, Abodes.joined(around, fact.source)))
       }
     }
@@ -3686,12 +3687,18 @@ positional fn move_away(
       let around = Abodes.begun(root.path, q)
       let own = Abodes.type_at(&types, Grounds.type_of(&l.g, root.base), around)
       if own == 0 { continue }
-      var nth = facts.first(own)
+      let asks = Summaries.Question(
+        type = own,
+        one = .kin,
+        other = .shows,
+        is_source = true,
+        way = Abodes.rest(root.path, q),
+      )
+      var nth = facts.first(asks)
       while nth != 0 bound greatest(u32) {
         let fact = facts.row(nth)
         nth = fact.next
-        if fact.how != .kin and fact.how != .shows { continue }
-        if Abodes.along(fact.source, Abodes.rest(root.path, q)) == .apart { continue }
+        if not Summaries.meets(asks, fact) { continue }
         let there = found_at(&l, &types, within(&l, root.base, Abodes.joined(around, fact.view)))
         if there != nowhere and there != outer { gone = SetPools.with(&l.sets, gone, there) }
       }
@@ -5619,13 +5626,14 @@ positional fn walk_joined(
   // What such a walk tells of structs holds for this call alone, and goes with the room of this walk.
   let told = stack(Summaries.Shapes)
   told.copy(&facts, &l.room)
+  told.listens(l.room.zeros(length(facts.asks)))
   let inner = stack(Lifetimes)
   inner.effort = l.effort
   if not inner.walk(&types, &home, others, nth, &body, twins, sat(l.within_calls + 1), &told, &l.room, &l.room.from) {
     l.room.mark_short()
     return made
   }
-  facts.asked = facts.asked | told.asked
+  facts.hears_of(&told)
   // What it could not know the caller does not know either.
   if inner.gaps != .none { l.gaps = l.gaps | .deep | (inner.gaps & .unread) }
   let rows = stack(Lists.List(Modules.Kept))
