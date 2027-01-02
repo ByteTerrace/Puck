@@ -292,6 +292,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   if not h.versions.begin(types, p.shown.used(), root, &by) { return refuse(&h, no_memory) }
   h.begun = true
   h.versions.crew = order.crew
+  h.versions.cache = p.cache
   h.versions.tells = order.tells
   h.versions.checks_trials = order.checks_trials
   Traces.phase(order.crew.trace, "what is asked")

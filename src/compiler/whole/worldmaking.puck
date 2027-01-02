@@ -1658,6 +1658,7 @@ positional fn code(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
   let types = Sourcing.table(&w.program)
   if not versions.begin(types, w.program.shown.used(), k, &by) { return refuse(&w, sheet.name, no_memory) }
   versions.crew = order.crew
+  versions.cache = w.program.cache
   versions.tells = order.keeps_steps or order.maps
   w.maps_code = order.maps
   let is_right = imaged(&w, &versions, k, order, &sheet)

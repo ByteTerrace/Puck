@@ -150,7 +150,12 @@ export positional fn key_of(
   at: u32,
 ) -> [u8] {
   if length(cache) == 0 or length(of) == 0 or not is_proved(&c, at) { return "" }
-  return Recalling.key(&c, &keys, "proof", of, at, "")
+  let name = Recalling.key(&c, &keys, "proof", of, at, "")
+  // Whoever makes the code of the function asks for what its proof found by the same name.
+  let all = &c.s.m.proofs
+  while all.count <= at and not c.s.kept.short bound greatest(u32) { c.s.kept.push(&all, "") }
+  let _ = all.set(index = at, item = name)
+  return name
 }
 
 /// Does for the function [at], whose [key_of] is [name], what its proof would, if the store has that.

@@ -29,8 +29,9 @@
 ///   processor, one that asks a counter, one that takes secrets and did not run twice, and one that does not hold.
 /// - Whether a check whose cache never settles tells what is wrong with the sources, and that it did not settle.
 /// - Whether a program that `link` takes from the cache is the one that it makes without it, and whether a `run` into
-///   another folder takes the plans of the run before. With `--cache-verify` both make all again and agree, and with
-///   `--cache-fault` the changed byte is found. Where nothing can be written into the cache folder, `link` says so.
+///   another folder takes the plans of the run before. With `--cache-verify` both make all again and agree, also on
+///   what was proved of each function of a merged cycle, and with `--cache-fault` the changed byte is found. Where
+///   nothing can be written into the cache folder, `link` says so.
 /// - Whether a program for the web has no function that nothing calls once its only call has its lines instead.
 /// - Whether a call that hands over one place twice is judged again once the body of the callee, or of what that calls
 ///   in turn, is another one, and whether what is known of its module stays where any other body changes.
@@ -1653,6 +1654,27 @@ entry(start: ptr) -> u32 { return twice(n = 4) }
 
 """
 
+// Two functions that call each other at their ends become one loop, for which each of them is proved by itself. What is
+// kept of the one is not what the other finds.
+const looped: [u8] = """
+module Looped
+fn even(n: u32 in 0..=40, sum: u32) -> u32 bound 64 {
+  if n == 0 { return sum }
+  return odd(n = n - 1, sum = wrap(sum + n * 3))
+}
+fn odd(n: u32 in 0..=40, sum: u32) -> u32 bound 64 {
+  let room = stack([u32; 64])
+  room[n] = sum
+  if n == 0 { return room[0] }
+  return even(n = n - 1, sum = sum ^ n)
+}
+entry(start: ptr) -> u32 {
+  let at = unsafe { u64(start) }
+  return wrap(even(n = u32(at % 40), sum = 1))
+}
+
+"""
+
 const narrow: [u8] = "fn small(x: u32) -> u32 in 0..=3 { return min(x, 3) }\n"
 const wide: [u8] = "fn small(x: u32) -> u32 in 0..=9 { return min(x, 3) }\n"
 const begins: [u8] = "entry(start: ptr) -> u32 { return use_it(x = 5) }\n"
@@ -1863,6 +1885,12 @@ positional fn try_link(r: &Run) {
   says(&r, "  and `--cache-verify` makes it again and agrees", verify, true, "")
   let fault = stack(["link", source, "--platform", system, "--out-file", out, "--cache-at", kept, "--cache-fault"])
   says(&r, "  and `--cache-fault` is found", fault, false, found)
+  write(&r, "link/looped.puck", looped)
+  let circle = path(&r, "link/looped.puck")
+  let linked = stack(["link", circle, "--platform", system, "--out-file", out, "--cache-at", kept])
+  says(&r, "a cycle that is merged is linked", linked, true, "")
+  let again = stack(["link", circle, "--platform", system, "--out-file", out, "--cache-at", kept, "--cache-verify"])
+  says(&r, "  and `--cache-verify` finds the same of each of its functions", again, true, "")
   // A file where the folder of the cache should be, so nothing can be kept.
   write(&r, "link/blocked", "")
   let unkept = stack(["link", source, "--platform", system, "--out-file", out, "--cache-at", path(&r, "link/blocked")])

@@ -14,6 +14,8 @@ import Filling
 import Graphs
 import Invoking
 import Keyed
+import KeptFacts
+import Recalling
 import Lists
 import Lowered
 import Lowering
@@ -87,12 +89,14 @@ export struct Known {
   noted: [Spans.Span]      /// Of each module its functions in [Known.addressed] and [Known.seconds].
   addressed: [bool]        /// Of each function whether its module takes its address,
   seconds: [bool]          /// and whether it is the second one of its name.
+  facts: KeptFacts.Store   /// Where what the walks of functions found is kept.
 }
 
 export struct Worker {
   o: Output.Output
   w: Weaving.Loom
   proof: Proof.Knowledge
+  digests: Recalling.Read              // Those of the types that versions are made for.
   tables: ConstantTables.Tables
   units: Lists.List(Unit)
   wants: Lists.List(Version)           // The versions that it was asked for.
@@ -122,6 +126,7 @@ export positional fn open(
   t.w.l.c.rows.open(&t.o.kept.source)
   t.w.desk.types = types
   t.w.desk.room.open(&t.o.kept.source)
+  t.digests.room.open(&t.o.kept.source)
   t.w.desk.unknown = t.w.desk.typed(Types.Type(form = .special, name = t.w.desk.run("unknown")))
   return true
 }
@@ -534,17 +539,9 @@ positional fn lowers_as(
       return
     }
   }
-  // The walk empties the memory in which the facts of the function before lie.
   let facts = stack(Proven.Facts)
-  Prover.walk(&t.proof, body, f, heads, t.o.types, one.given, &facts)
+  knows(&t, &k, one.function, one.given, &m, &body, &f, heads, &facts)
   t.w.l.facts = facts
-  // The first proof told of each check that rests on what a choice by a secret asks. One that is left is a fault.
-  for short in facts.fails {
-    let step = body.step(short.step)
-    if short.is_hole or step.to != nowhere or Core.may_end(step) { continue }
-    if not Secrecies.hangs_on_veil(&body, short.step) { continue }
-    lacking(&t, short.step, step.op, step.node)
-  }
   // What it was handed has names of the program, which get those of the worker.
   let handings: &[Weaving.Handing] = t.o.now.zeros(u64(one.handed.count))
   let taken = stack(Lists.List(Pir.Type))
@@ -573,6 +570,53 @@ positional fn lowers_as(
     writes(&t, &k, one, body, f, heads, handings, taken.used(), threads.used(), region, name, own)
     for inner in t.w.blocks.used() { queues(&t, &blocks, is_there, inner) }
   }
+}
+
+// Has [facts] be what the walk of the function [at] of the module [m] for the types [given] finds, which is [f] with
+// the code [body]. A merged cycle walks each of its functions, and not only the one whose version it is. The facts are
+// good until the next function.
+positional fn knows(
+  t: &Worker,
+  k: &Known,
+  at: u32,
+  given: u32,
+  m: &Modules.Module,
+  body: &Core.Body,
+  f: &Modules.Function,
+  heads: Modules.Heads,
+  facts: &Proven.Facts,
+) {
+  var name: [u8] = ""
+  // One that is to look whether its steps back hold has to be made.
+  if not t.proof.is_checked and at != nowhere {
+    if let types = &t.o.types[0] {
+      let proof = m.proofs.get(at) else ""
+      let put_in = t.w.desk.types_in(given)
+      name = KeptFacts.name(&t.o.now, &types, &t.digests, proof, put_in, f.marks & .shades != .none)
+    }
+  }
+  if let found = KeptFacts.find(
+    k.facts,
+    name,
+    sat(u32(length(body.values))),
+    sat(u32(length(body.steps))),
+    &t.o.work.source,
+  ) {
+    facts = found
+    return
+  }
+  // The walk empties the memory in which the facts of the function before lie.
+  Prover.walk(&t.proof, body, f, heads, t.o.types, given, &facts)
+  // The first proof told of each check that rests on what a choice by a secret asks. One that is left is a fault.
+  var is_right = true
+  for short in facts.fails {
+    let step = body.step(short.step)
+    if short.is_hole or step.to != nowhere or Core.may_end(step) { continue }
+    if not Secrecies.hangs_on_veil(&body, short.step) { continue }
+    is_right = false
+    lacking(&t, short.step, step.op, step.node)
+  }
+  if is_right { KeptFacts.keep(k.facts, name, &facts, &t.o.work.source) }
 }
 
 // What the pass of [f] says to whoever writes it, if it is a stage of one.
@@ -1299,16 +1343,8 @@ positional fn prepares(
   }
   // The walk empties the memory in which the facts of the function before lie.
   let facts = stack(Proven.Facts)
-  if is_proved {
-    Prover.walk(&t.proof, body, f, m.heads(k.others), t.o.types, one.given, &facts)
-  }
+  if is_proved { knows(&t, &k, one.function, one.given, &m, &body, &f, m.heads(k.others), &facts) }
   t.w.l.facts = facts
-  for short in facts.fails {
-    let step = body.step(short.step)
-    if short.is_hole or step.to != nowhere or Core.may_end(step) { continue }
-    if not Secrecies.hangs_on_veil(&body, short.step) { continue }
-    lacking(&t, short.step, step.op, step.node)
-  }
   t.w.l.c.unit = version.home
   return true
 }
