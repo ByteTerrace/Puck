@@ -20,6 +20,7 @@ import Blocks
 import Crews
 import Edited
 import Forks
+import Heaps
 import InPlace
 import Lists
 import Pages
@@ -29,6 +30,7 @@ import Pourings
 import Purposes
 import PutBack
 import Recoded
+
 import Spans
 import Supplies
 import Texts
@@ -56,10 +58,11 @@ struct Desk {
   next: u32
 }
 
-// What one thread makes: the new code, in [arena] until all are done.
+// What one thread makes: the new code, in [rows] until all are done. Its lists grow in turns, and what one leaves as it
+// moves is taken by another.
 struct Hand {
   desk: ptr
-  arena: Arenas.Arena
+  rows: Heaps.Heap
   kept: Supplies.Supply
   code: Recoded.Rows
   changes: Lists.List(Recoded.Change)
@@ -151,7 +154,7 @@ positional fn changes(
   }
   for k in 0..length(hands) {
     let hand = &hands[k]
-    if hand.is_open { hand.arena.close() }
+    hand.rows.close()
   }
   return fits
 }
@@ -205,15 +208,15 @@ unsafe fn work(given: ptr) -> u32 {
   let c = stack(Edited.Code)
   // For what a function becomes on its way to [Hand.code].
   let between = stack(Arenas.Arena)
-  if not h.is_open { h.is_open = h.arena.open(by = &by, first = first_bytes) }
+  if not h.is_open { h.is_open = h.rows.open(by = &by) }
   let has_all = h.is_open
       and between.open(by = &by, first = first_bytes)
       and c.arena.open(by = &by, first = first_bytes)
   if has_all {
-    h.arena.count_as(u32(Purposes.Purpose.finished))
+    h.rows.count_as(u32(Purposes.Purpose.finished))
     between.count_as(u32(Purposes.Purpose.polishing))
     c.arena.count_as(u32(Purposes.Purpose.polishing))
-    h.kept.open(&h.arena.source)
+    h.kept.open(&h.rows.source)
     c.room.open(&c.arena.source)
     c.rows.open(&between.source)
     all_of(&d, &m, &h, &c, &plan)
