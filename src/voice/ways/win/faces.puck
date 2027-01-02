@@ -919,8 +919,8 @@ example { not is_web("http:/") and not is_web("ftp://a.example") and not is_web(
 /// Opens an address of the web in the browser. Anything else is refused, since it comes from somebody else's words.
 export positional fn open_link(url: [u8]) -> bool {
   if not is_web(url) or length(url) > 1000 { return false }
-  let text = stack([u16; 1024])
-  let _ = wide_text(url, &text[0..1023])
+  // One that is no text is refused, since the system would be asked to open nothing at all.
+  let text = Utf16.terminated(text = url, to = stack([u16; 1024])) else { return false }
   let opens = unsafe { Os.symbol(library = "shell32.dll", name = "ShellExecuteW") }
   return unsafe {
     open_shell(at = opens, window = null, what = null, file = address(text), with = null, folder = null, how = 1) > 32
