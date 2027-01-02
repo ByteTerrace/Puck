@@ -11,10 +11,12 @@ import Gestures
 import HtmlTexts
 import Javas
 import Letters
+import Logs
 import Pages
 import Panels
 import Panes
 import Pictures
+import Placements
 import ScreenRooms
 import Screens
 import SiteGame
@@ -61,6 +63,8 @@ export struct Shell {
   is_dark: bool
   now: i64
   home: Panels.Panel(SiteHome.Class, bool, 160, 8192)
+  game: Panels.Panel(SiteGame.Class, SiteGame.Event, 2100, 393216)
+  said: SiteGame.Model
   value: Gestures.Value
   // The picture on the screen, and the one that is made.
   shown: Drawings.Drawing(Panels.most_marks)
@@ -122,7 +126,7 @@ positional fn run(s: &Shell, h: &Held) {
       started { s.is_away = false start_world(&s) continue }
       // The world saves and goes on from there when the user comes back.
       stopped { s.is_away = true stop_world(&s) continue }
-      no_window { unsafe { Panes.show(&s.pane, null, Activities.Box()) } continue }
+      no_window { unsafe { Panes.show(&s.pane, null, Activities.Box(), Activities.Box()) } continue }
       window, content, settings { s.is_laid = false s.has_to_draw = true s.has_to_paint = true continue }
       redraw { s.has_to_draw = true s.has_to_paint = true continue }
       touch { touched(&s, &h) continue }
@@ -131,7 +135,7 @@ positional fn run(s: &Shell, h: &Held) {
       none { }
     }
     if unsafe { s.app.window == null } { continue }
-    if s.page == .play { start_world(&s) }
+    if s.page == .play { start_world(&s) hear_world(&s) }
     if s.finger.glides {
       let step = Fingers.glide(f = &s.finger, now = clock())
       // At its end a page stands still.
@@ -184,7 +188,16 @@ positional fn lay(s: &Shell, h: &Held) {
         },
       )
     }
-    play { place_world(&s) }
+    play {
+      Panels.lay(
+        panel = &s.game,
+        screen = &h.screen,
+        around = around(&s),
+        view = (ui) { SiteGame.view(ui = &ui, model = s.said) },
+        style = (class) { SiteGame.styles[class] },
+      )
+      place_world(&s, &h)
+    }
   }
   s.is_laid = true
 }
@@ -200,11 +213,32 @@ positional fn size_for(box: Activities.Box) -> u32x2 {
   return (u32(clamp(floor(wide * share), 1, 16384)), u32(clamp(floor(high * share), 1, 16384)))
 }
 
-positional fn place_world(s: &Shell) {
+positional fn place_world(s: &Shell, h: &Held) {
   if unsafe { s.app.window == null } { return }
   let box = free_part(&s)
-  unsafe { Panes.show(&s.pane, s.app.window, box) }
+  // The system has the world over the page, so it leaves out what the page has there.
+  var free = box
+  for k in 0..s.game.ui.count {
+    let class = s.game.ui.classes[k] else { break }
+    if class != .over and class != .dialog { continue }
+    let at = h.screen.at[k] else { continue }
+    free.below = min(free.below, i32(clamp(box.top + floor(fixed64(clamp(at.y, 0, 1 << 20)) / Placements.step * s.scale), 0, 16384)))
+  }
+  unsafe { Panes.show(&s.pane, s.app.window, box, free) }
   Panes.resize(&s.pane, size_for(box))
+}
+
+// Takes what the world says.
+positional fn hear_world(s: &Shell) {
+  if Panes.state_of(&s.pane) == .none { return }
+  let has_new = Panes.take_said(p = &s.pane, does = (kind, text) {
+    SiteGame.hear_line(model = &s.said, kind = u32(kind), text = text)
+  })
+  if has_new and s.page == .play { s.is_laid = false s.has_to_draw = true }
+  // A world of a page ends with the page alone.
+  if s.page == .play and Panes.state_of(&s.pane) == .over and not s.said.panel.has_wrong {
+    say_wrong(&s, "The world has stopped.\n")
+  }
 }
 
 positional fn name_of(s: Shell) -> [u8] { return s.world[0..(first_position(for c in s.world where c == 0) else 0)] }
@@ -229,14 +263,20 @@ positional fn start_world(s: &Shell) {
       let box = free_part(&s)
       let host = room.joined([Activities.library_folder(&s.app), "/libpuckhost.so\0"])
       let is_begun = unsafe { Panes.begin(&s.pane, &s.app, host, room.joined([folder, "\0"]), size_for(box)) }
-      if is_begun { unsafe { Panes.show(&s.pane, s.app.window, box) } }
+      if is_begun { s.is_laid = false s.has_to_draw = true } else { say_wrong(&s, "The world could not start.\n") }
     } else {
-      Activities.log("the files of a world could not be written\0")
+      say_wrong(&s, "The files of the world could not be written. Is the storage full?\n")
     }
   } else {
-    Activities.log("the app has no such world\0")
+    say_wrong(&s, "The app has no such world.\n")
   }
   arena.close()
+}
+
+positional fn say_wrong(s: &Shell, text: [u8]) {
+  SiteGame.hear_line(model = &s.said, kind = u32(Panes.Kind.wrong), text = text)
+  s.is_laid = false
+  s.has_to_draw = true
 }
 
 // Ends the world, which comes back with [start_world] if the page stays.
@@ -251,6 +291,10 @@ positional fn stop_world(s: &Shell) {
 positional fn open_play(s: &Shell, world: [u8]) {
   if length(world) >= name_most or world == "" or not all(for c in world { Texts.is_name_byte(c = c) }) { return }
   for k in 0..name_most { s.world[k] = world[k] else 0 }
+  // A page that is opened says nothing of what was there before.
+  Logs.clear(&s.said.panel.said)
+  s.said.panel.has_wrong = false
+  s.said.panel.is_asked = false
   s.wants_world = true
   turn_to(&s, .play)
 }
@@ -327,7 +371,7 @@ positional fn follow(s: &Shell, h: &Held, link: [u8]) {
   if not Texts.starts_with(text = link, front = "https://") { Activities.log("a page that the app has not yet\0") return }
   let whole = stack([u8; 2048])
   if length(link) >= length(whole) { return }
-  for k in 0..length(link) { whole[k] = link[k] else 0 }
+  for k in 0..length(link) { whole[k] = link[k] }
   if not Javas.open_link(&s.app, whole) { Activities.log("nobody opens a link\0") }
 }
 
@@ -375,7 +419,16 @@ positional fn draw(s: &Shell, h: &Held) -> bool {
         to = &s.drawing,
       )
     }
-    play { false }
+    play {
+      Panels.draw(
+        panel = &s.game,
+        screen = &h.screen,
+        around = around(&s),
+        theme = theme,
+        pictures = held,
+        to = &s.drawing,
+      )
+    }
   }
   if s.drawing.short { fault("the picture of a page ran out of marks") }
   // Behind a world it is dark, whatever the page has.

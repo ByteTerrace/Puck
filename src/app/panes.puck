@@ -97,8 +97,12 @@ const free_files = 64
 
 /// The most bytes of a path, its NUL among them.
 export const path_most: u32 = 1024
-/// What the host said last, of which the oldest goes first.
+// What the host said and the page has not taken yet: pieces, each with its [Kind] and two bytes for its length.
 const said_most: u32 = 16384
+
+/// What a host says, as a page of the web has it: an output, or that something is wrong.
+export enum Kind: u8 { output = 1 wrong = 2 }
+const piece_most: u32 = 1024
 
 /// Where a world stands.
 export enum State: u32 { none = 0 runs = 1 over = 2 }
@@ -117,11 +121,13 @@ export struct Pane {
   socket: i32
   bond: i32
   said: i32
+  errors: i32
   // Whoever has this has all that follows.
   lock: u32
   window: ptr
   surface: ptr
   place: Activities.Box
+  free: Activities.Box
   buffers: [ptr; PaneWires.buffers]
   sizes: [u32x2; PaneWires.buffers]
   shown: u32                  // The buffer that the system shows, or [nobody],
@@ -177,15 +183,15 @@ export positional unsafe fn begin(p: &Pane, app: &Activities.App, host: [u8], st
   p.pictures = 0
   p.code = 0
   p.asks = 0
-  let files = stack([i32; 6])
-  for i in 0..6 { files[i] = -1 }
+  let files = stack([i32; 8])
+  for i in 0..8 { files[i] = -1 }
   let pair = stack([i32; 2])
   if c_socketpair(family = af_unix, kind = sock_packets | closes_itself, protocol = 0, to = address(pair)) != 0 {
     return failed(files, "no socket for a world\0")
   }
   files[0] = above(pair[0])
   files[1] = above(pair[1])
-  for i in 1..3u32 {
+  for i in 1..4u32 {
     if c_pipe(to = address(pair), flags = closes_itself) != 0 { return failed(files, "no pipe for a world\0") }
     files[2 * i] = above(pair[0])
     files[2 * i + 1] = above(pair[1])
@@ -197,7 +203,7 @@ export positional unsafe fn begin(p: &Pane, app: &Activities.App, host: [u8], st
   let no_actions = c_actions(actions = address(actions)) != 0 or c_manners(attributes = address(manners)) != 0
   if no_actions { return failed(files, "no way to start a world\0") }
   var good = c_action_give(actions = address(actions), from = files[5], to = said_at) == 0
-  good = c_action_give(actions = address(actions), from = files[5], to = errors_at) == 0 and good
+  good = c_action_give(actions = address(actions), from = files[7], to = errors_at) == 0 and good
   good = c_action_give(actions = address(actions), from = files[1], to = socket_at) == 0 and good
   good = c_action_give(actions = address(actions), from = files[2], to = bond_at) == 0 and good
   // The runtime of Android blocks signals in its threads, and a program begins with what its thread had.
@@ -224,14 +230,15 @@ export positional unsafe fn begin(p: &Pane, app: &Activities.App, host: [u8], st
   let _ = c_actions_end(actions = address(actions))
   let _ = c_manners_end(attributes = address(manners))
   if code != 0 { return failed(files, "the system does not start the host\0") }
-  close_all(stack([files[1], files[2], files[5]]))
+  close_all(stack([files[1], files[2], files[5], files[7]]))
   p.process = process[0]
   p.socket = files[0]
   p.bond = files[3]
   p.said = files[4]
+  p.errors = files[6]
   store_release(u32, address(p.state), u32(State.runs))
   if Threads.start(work = address(follow), given = address(p), stack = 1 << 20) != 0 {
-    close_all(stack([p.socket, p.bond, p.said]))
+    close_all(stack([p.socket, p.bond, p.said, p.errors]))
     p.bond = -1
     p.socket = -1
     let _ = c_wait(process = p.process, status = null, options = 0)
@@ -297,19 +304,22 @@ export positional fn resize(p: &Pane, size: u32x2) {
 
 // ---- Where it is
 
-/// Shows the world at [place] of [window], in its pixels, or nowhere if [window] is `null`. Call it with `null` before
-/// the window goes.
-export positional unsafe fn show(p: &Pane, window: ptr, place: Activities.Box) {
+/// Shows the world at [place] of [window], in its pixels, or nowhere if [window] is `null`. Only what of it lies in [free]
+/// is seen, because the system has it over all that the page draws. Call it with `null` before the window goes.
+export positional unsafe fn show(p: &Pane, window: ptr, place: Activities.Box, free: Activities.Box) {
   take(&p)
+  let has_moved = place != p.place or free != p.free
   if window != p.window { change_window(&p, window) }
-  if p.surface != null and place != p.place and p.shown < PaneWires.buffers {
+  if p.surface != null and has_moved and p.shown < PaneWires.buffers {
     p.place = place
+    p.free = free
     let change = a_change_make()
     put_place(&p, change, p.shown)
     a_change_apply(change = change)
     a_change_drop(change = change)
   }
   p.place = place
+  p.free = free
   if p.surface != null and p.waiting < PaneWires.buffers { let next = p.waiting p.waiting = nobody turn_to(&p, next) }
   leave(&p)
 }
@@ -332,11 +342,47 @@ positional unsafe fn change_window(p: &Pane, window: ptr) {
   if p.surface == null { Activities.log("the system gives no place for a world\0") }
 }
 
+// What of the picture is seen and where: [place] and what of it lies in [free], for a picture of [size]. It is empty
+// where nothing is.
+positional fn cut(place: Activities.Box, free: Activities.Box, size: u32x2, from: &Activities.Box) -> Activities.Box {
+  let to = Activities.Box(
+    left = max(place.left, free.left),
+    top = max(place.top, free.top),
+    past = min(place.past, free.past),
+    below = min(place.below, free.below),
+  )
+  let wide = i64(place.past) - place.left
+  let high = i64(place.below) - place.top
+  if to.left >= to.past or to.top >= to.below or wide <= 0 or high <= 0 { return Activities.Box() }
+  from = Activities.Box(
+    left = part(i64(to.left) - place.left, wide, size.x),
+    top = part(i64(to.top) - place.top, high, size.y),
+    past = part(i64(to.past) - place.left, wide, size.x),
+    below = part(i64(to.below) - place.top, high, size.y),
+  )
+  return to
+}
+
+// The place [at] of [all] in a picture that has [many] pixels for them.
+positional fn part(at: i64, all: i64, many: u32) -> i32 {
+  return i32(clamp((clamp(at, 0, 1 << 31) * i64(min(many, 16384)) + all / 2) / max(all, 1), 0, 16384))
+}
+
+example {
+  let from = stack(Activities.Box())
+  let place = Activities.Box(left = 0, top = 100, past = 1080, below = 1100)
+  let free = Activities.Box(left = 0, top = 600, past = 1080, below = 2000)
+  cut(place, free, (540, 500), &from) == Activities.Box(left = 0, top = 600, past = 1080, below = 1100)
+  from == Activities.Box(left = 0, top = 250, past = 540, below = 500)
+  cut(place, Activities.Box(left = 0, top = 1100, past = 1080, below = 2000), (540, 500), &from) == Activities.Box()
+}
+
 positional unsafe fn put_place(p: &Pane, change: ptr, buffer: u32) {
-  let size = p.sizes[buffer % PaneWires.buffers]
-  let from = stack([0, 0, i32(min(size.x, 16384)), i32(min(size.y, 16384))])
-  let to = stack([p.place.left, p.place.top, p.place.past, p.place.below])
-  a_change_place(change = change, surface = p.surface, from = address(from), to = address(to), turn = 0)
+  let from = stack(Activities.Box())
+  let to = stack(cut(p.place, p.free, p.sizes[buffer % PaneWires.buffers], &from))
+  let is_seen = to.left < to.past and from.left < from.past and from.top < from.below
+  a_change_shows(change = change, surface = p.surface, shows = if is_seen then 1 else 0)
+  if is_seen { a_change_place(change = change, surface = p.surface, from = address(from), to = address(to), turn = 0) }
 }
 
 // Tells the node that it can draw into [buffer] again.
@@ -353,7 +399,6 @@ positional unsafe fn turn_to(p: &Pane, buffer: u32) {
   a_change_buffer(change = change, surface = p.surface, buffer = p.buffers[buffer % PaneWires.buffers], fence = -1)
   a_change_solid(change = change, surface = p.surface, how = is_opaque)
   put_place(&p, change, buffer)
-  a_change_shows(change = change, surface = p.surface, shows = 1)
   a_change_order(change = change, surface = p.surface, order = 1)
   if p.shown < PaneWires.buffers and p.shown != buffer {
     let one = &p.all[p.turn % turns]
@@ -392,19 +437,24 @@ struct Polled { file: i32 = -1 asked: u16 = pollin told: u16 = 0 }
 /// What the thread of a world does, whose [Pane] is at [given].
 export unsafe fn follow(given: ptr) -> u32 {
   let p = &Pane(given)
-  let all = stack([Polled; 2])
+  let all = stack([Polled; 3])
   all[0] = Polled(file = p.socket)
   all[1] = Polled(file = p.said)
-  while all[0].file >= 0 or all[1].file >= 0 unbounded {
-    if c_poll(all = address(all), count = 2, milliseconds = -1) < 0 { continue }
-    if all[0].told != 0 and not hear(&p) { all[0].file = -1 all[0].told = 0 }
-    if all[1].told != 0 and not read_said(&p) { all[1].file = -1 all[1].told = 0 }
+  all[2] = Polled(file = p.errors)
+  while any(for one in all { one.file >= 0 }) unbounded {
+    if c_poll(all = address(all), count = 3, milliseconds = -1) < 0 { continue }
+    for k in 0..3u32 {
+      if all[k].told == 0 { continue }
+      let goes_on = if k == 0 then hear(&p) else read_said(&p, all[k].file, if k == 1 then .output else .wrong)
+      // The system leaves out a file below 0.
+      if not goes_on { all[k] = Polled() }
+    }
   }
   let status = stack([0i32])
   let _ = c_wait(process = p.process, status = address(status), options = 0)
   let how = wrap(u32(status[0]))
   p.code = if how & 127 == 0 then (how >> 8) & 255 else 128 + (how & 127)
-  let _ = c_close(file = p.said)
+  close_all(stack([p.said, p.errors]))
   store_release(u32, address(p.state), u32(State.over))
   Threads.wake(at = address(p.state), count = greatest(u32))
   Activities.wake(&Activities.App(p.app))
@@ -447,32 +497,42 @@ positional unsafe fn hear(p: &Pane) -> bool {
   return true
 }
 
-// Keeps what the host says. Returns `false` once it says nothing more.
-positional unsafe fn read_said(p: &Pane) -> bool {
-  let some = stack([u8; 1024])
-  let came = c_read(file = p.said, bytes = address(some), count = length(some))
+// Keeps what comes from [file] for the page. Returns `false` once nothing more comes.
+positional unsafe fn read_said(p: &Pane, file: i32, kind: Kind) -> bool {
+  let some = stack([u8; piece_most])
+  let came = c_read(file = file, bytes = address(some), count = length(some) - 1)
   if came <= 0 { return false }
   let new = some[0..u64(came)] else { return false }
   take(&p)
-  if p.text_count + length(new) > said_most {
-    let goes = min(p.text_count, said_most / 2)
-    let stays = sat(p.text_count - goes)
-    for k in 0..stays { p.text[k] = p.text[goes + k] else 0 }
-    p.text_count = stays
-  }
-  for c in new {
-    let at = p.text_count
-    if at < said_most {
-      p.text[at] = c
-      p.text_count = at + 1
-    }
+  let at = u64(p.text_count)
+  // A page that does not listen loses the end of a long talk. The file `log.txt` of the store has all of it.
+  if at + 3 + length(new) <= said_most {
+    p.text[at] = u8(kind)
+    store(u16, p.text[at + 1..], u16(length(new)))
+    for k in 0..length(new) { p.text[at + 3 + k] = new[k] }
+    p.text_count = u32(at + 3 + length(new))
   }
   leave(&p)
-  let line = stack([u8; 1025])
-  for k in 0..length(new) { line[k] = new[k] }
-  Activities.log(line)
   Activities.wake(&Activities.App(p.app))
   return true
+}
+
+/// Gives what the host said since the last time to [does], piece by piece. Returns whether that was anything.
+export fn take_said(p: &Pane, does: fn(kind: Kind, text: [u8])) -> bool {
+  let own = stack([u8; said_most])
+  unsafe { take(&p) }
+  let count = p.text_count
+  for k in 0..count { own[k] = p.text[k] else 0 }
+  p.text_count = 0
+  unsafe { leave(&p) }
+  var rest: [u8] = own[0..count]
+  while length(rest) > 3 bound said_most {
+    let long = load(u16, rest[1..])
+    let text = rest[3..][0..u64(long)] else { break }
+    does(kind = Kind(rest[0]) else .output, text = text)
+    rest = rest[3 + length(text)..]
+  }
+  return count != 0
 }
 
 // ---- The end
@@ -492,7 +552,7 @@ export positional unsafe fn end(p: &Pane, milliseconds: u32) -> bool {
 
 /// Gives back all that a world had that is over, so that the next can [begin] here.
 export positional unsafe fn clear(p: &Pane) {
-  show(&p, null, Activities.Box())
+  show(&p, null, Activities.Box(), Activities.Box())
   for k in 0..PaneWires.buffers {
     if p.buffers[k] != null { a_buffer_drop(buffer = p.buffers[k]) }
     p.buffers[k] = null

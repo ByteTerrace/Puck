@@ -55,9 +55,22 @@ unsafe {
     ) -> ptr as "mmap" version "GLIBC_2.2.5"
     fn c_mprotect(at: ptr, length: u64, protection: i32) -> i32 as "mprotect" version "GLIBC_2.2.5"
     fn c_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
+    fn c_sigaction(signal: i32, action: ptr, before: ptr) -> i32 as "sigaction" version "GLIBC_2.2.5"
   }
 }
 unsafe { foreign puck { fn sync(first: ptr, past: ptr) } }
+unsafe {
+  foreign sysv {
+    // Android ends a program that makes a call of Linux which no app is to make (seccomp(2)). Here the call fails as
+    // it does where a kernel does not know it, and who made it goes on without.
+    fn refused_signal(signal: i32, information: ptr, context: ptr) {
+      store(u64, context + registers_at, wrap(u64(-not_known)))
+    }
+  }
+}
+const refused_call: i32 = 31               // SIGSYS
+const not_known: i64 = 38                  // ENOSYS
+const with_information: u32 = 4            // SA_SIGINFO
 
 // Offsets in `ucontext_t` (`asm/ucontext.h`, `asm/sigcontext.h`): the registers of the thread, and behind them records,
 // each with its kind and how long it is. The one of a memory fault holds the syndrome of the processor.
@@ -178,6 +191,10 @@ const sync_core: i64 = 1 << 5
 /// if Android gives no memory that can run it.
 export fn prepare() -> bool {
   if unsafe { load(ptr, address(place)) != null } { return true }
+  let action = stack(Action)
+  unsafe { action.handler = address(refused_signal) }
+  action.flags = with_information
+  if unsafe { c_sigaction(signal = refused_call, action = address(action), before = null) != 0 } { return false }
   let at = unsafe { 
     c_mmap(
       at = null,
