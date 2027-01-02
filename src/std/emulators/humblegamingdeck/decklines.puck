@@ -135,7 +135,7 @@ export positional fn go(
     if not is_calm(p) {
       catch_up(&p, &notes)
       now = next
-      if p.spoils { notes.has_rows = false }
+      if p.spoils or (p.dot < 8 and p.line == p.last_line() and p.object_at >= 8) { notes.has_rows = false }
       p.step(&board, chips, &to, next)
       continue
     }
@@ -184,13 +184,32 @@ export positional fn go(
     if p.dot != DeckPictures.dots - 1 and not p.skips { catch_up(&p, &notes) }
     now = next
     // A row of objects is lost if this is the first dot of the drawing since it was stopped.
-    if p.spoils { notes.has_rows = false }
+    if p.spoils or (p.dot < 8 and p.line == p.last_line() and p.object_at >= 8) { notes.has_rows = false }
     p.step(&board, chips, &to, next)
     if p.dot == 0 and p.line < DeckPictures.tall and DeckPictures.draws(p) and not p.spoils {
       notes.lags = p.found_at == 0 and not p.is_full and p.object_at == 0 and p.begins_wait == 0
     }
   }
   return now
+}
+// Enter pre-render with cached rows and a nonzero OAM row. Exercise both a whole line and a stop within the copy.
+example {
+  let p = stack(DeckPictures.Picture(line = DeckPictures.ready_line - 1, dot = 340, mask = 8, object_at = 8))
+  let b = stack(DeckBoards.Board)
+  let chips = DeckBoards.Chips(image = [], memory = [])
+  let to = stack([u16; DeckPictures.pixels])
+  let notes = stack(Notes)
+  p.objects[8] = 37
+  note_rows(p, &notes)
+  notes.rows[37] & 1 == 0
+  go(&p, &notes, &b, chips, &to, 0, 1364, 0, false) == 1364
+  p.objects[0] == 37
+  note_rows(p, &notes)
+  notes.rows[37] & 1 != 0
+  p.dot = 0
+  p.object_at = 16
+  go(&p, &notes, &b, chips, &to, 1364, 1368, 0, false) == 1368
+  not notes.has_rows and p.objects[0] == 0
 }
 
 // PAL blanks the signal after the sprites and background interact. Only touch the part already drawn.
@@ -222,10 +241,7 @@ positional fn rest(
     return 0
   }
   let count = u32(min(many, DeckPictures.dots - 1 - dot))
-  if p.refreshing() {
-    let reads = (dot + count) / 2 - dot / 2
-    p.object_at = wrap(p.object_at + reads)
-  }
+  if p.refreshing() { p.refresh(dot, dot + count) }
   p.object_shown = p.object
   if line < DeckPictures.tall and dot < DeckPictures.wide {
     let shown = min(count, DeckPictures.wide - dot)
@@ -255,7 +271,7 @@ positional fn rest(
 // Whether the next line is one that [whole] can do.
 positional fn begins_well(p: DeckPictures.Picture) -> bool {
   if not DeckPictures.draws(p) or p.spoils or p.loads { return false }
-  if p.line == p.last_line() - 1 { return p.begins_wait == 0 }
+  if p.line == p.last_line() - 1 { return p.begins_wait == 0 and p.object_at < 8 }
   if p.line >= DeckPictures.tall - 1 and p.line != p.last_line() { return false }
   if p.found_at != 0 or p.is_full or p.object_at != 0 { return false }
   if not is_even(p.shift_attribute_low) or not is_even(p.shift_attribute_high) { return false }
@@ -362,7 +378,7 @@ positional fn whole(
   p.shift_attribute_high = set_high
   p.low = u8(p.v & 0xFF)
   p.data = p.memory[board.pages[(p.v >> 10) & 3] * 1024 + (p.v & 0x3FF)]
-  p.name = p.data
+  p.select_tile(p.data)
   p.object = p.found[0]
   p.object_shown = p.object
   p.object_at = 0
@@ -676,7 +692,7 @@ positional fn load_sprite(
   let low = byte_at(board, chips, at)
   let high = byte_at(board, chips, wrap(at + 8))
   if keeps {
-    p.name = p.memory[board.pages[(p.v >> 10) & 3] * 1024 + (p.v & 0x3FF)]
+    p.select_tile(p.memory[board.pages[(p.v >> 10) & 3] * 1024 + (p.v & 0x3FF)])
     p.low = u8((address + 8) & 0xFF)
     p.data = high
   }
@@ -803,7 +819,7 @@ positional fn show_tiles(
     read_tile(&p, board, chips)
     DeckPictures.next_tile(&p)
   }
-  p.low = u8((((u16(p.name) << 4) | (p.v >> 12)) + 8) & 0xFF)
+  p.low = u8((p.tile_address + 8) & 0xFF)
   p.data = p.pattern_high
   if p.dot + 8 * count == DeckPictures.wide { DeckPictures.next_row(&p) }
   for _ in 0..7 { p.shift_tiles() }
@@ -908,7 +924,7 @@ positional fn hidden(
       read_tile(&p, board, chips)
       for _ in 0..7 { p.shift_tiles() }
       p.dot = min(dot + 7, last_hidden)
-      p.low = u8((((u16(p.name) << 4) | (p.v >> 12)) + 8) & 0xFF)
+      p.low = u8((p.tile_address + 8) & 0xFF)
       p.data = p.pattern_high
       p.loads = true
       p.object = p.found[p.found_at]
@@ -948,10 +964,10 @@ const last_hidden: u32 = 338
 // Reads the tile that the address stands at.
 positional fn read_tile(p: &DeckPictures.Picture, board: DeckBoards.Board, chips: DeckBoards.Chips) {
   let page = board.pages[(p.v >> 10) & 3] * 1024
-  p.name = p.memory[page + (p.v & 0x3FF)]
+  p.select_tile(p.memory[page + (p.v & 0x3FF)])
   let sets = p.memory[page + (0x3C0 | ((p.v >> 4) & 0x38) | ((p.v >> 2) & 7))]
   p.attribute = (sets >> (((p.v >> 4) & 4) | (p.v & 2))) & 3
-  let at = DeckBoards.pattern_at(board, ((u16(p.control) & 0x10) << 8) | (u16(p.name) << 4) | (p.v >> 12))
+  let at = DeckBoards.pattern_at(board, p.tile_address)
   p.pattern_low = byte_at(board, chips, at)
   p.pattern_high = byte_at(board, chips, wrap(at + 8))
 }

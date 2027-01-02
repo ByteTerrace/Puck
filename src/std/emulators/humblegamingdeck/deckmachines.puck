@@ -47,6 +47,7 @@ export struct Machine {
   /// Ticks since power on.
   now: u64 = 0
   phase: u32 in 0..5 = 0         // how the dots lie to the cycles
+  independent_picture: bool = false
   processor: DeckProcessors.Processor
   picture: DeckPictures.Picture
   sound: DeckSounds.Sound
@@ -80,6 +81,8 @@ export struct PowerOn {
   mapper4: DeckCartridges.Mapper4? = none   /// Which chip an ambiguous mapper 4 image uses.
   /// MMC5 SL wiring supplies the fine Y bits from the split counter. Standard CL boards keep the picture unit's bits.
   split_fine: bool = false
+  /// Famicom wiring. Video starts before the processor and stays running through reset.
+  independent_picture: bool = false
 }
 
 /// Puts the cartridge that [cartridge] describes into [deck] and switches it on.
@@ -91,6 +94,8 @@ export positional fn begin(
 ) {
   deck = Machine()
   deck.picture.is_pal = power.pal else (cartridge.region == .pal)
+  deck.independent_picture = power.independent_picture
+  deck.picture.is_warming = not power.independent_picture
   deck.phase = power.phase % deck.picture.dot_ticks()
   deck.sound.is_pal = deck.picture.is_pal
   if deck.sound.is_pal { deck.sound.write(16, 0) }
@@ -122,11 +127,28 @@ example {
   deck.sound.noise.period == 4068 and deck.sound.samples.period == 54
 }
 
+// An early NMI enable is ignored on a cold NES. With independent reset the same write sticks.
+example {
+  let d = stack(Machine)
+  let chips = DeckBoards.Chips(image = [], memory = [])
+  let c = DeckCartridges.Cartridge(programs = 16384, patterns = 8192)
+  d.begin(c, chips, PowerOn())
+  d.write(chips, 0x2000, 0x80)
+  d.picture.control == 0
+  d.begin(c, chips, PowerOn(independent_picture = true))
+  d.write(chips, 0x2000, 0x80)
+  d.picture.control == 0x80
+  d.reset()
+  d.picture.control == 0x80 and not d.picture.is_warming
+  d.begin(c, chips, PowerOn())
+  d.picture.is_warming and not d.independent_picture
+}
+
 /// Presses the button for a reset. All memory stays as it is. Call it between two cycles, where [Machine.now] is a
 /// multiple of [cycle_length].
 export fn reset(deck: &Machine) {
   deck.processor.reset_line()
-  deck.picture.reset()
+  if not deck.independent_picture { deck.picture.reset() }
   deck.sound.reset()
   if deck.board.kind == .mmc5 {
     deck.board.five.split_mode = 0
@@ -156,6 +178,106 @@ example {
 /// Says which buttons of the pad [port] are down.
 export positional fn press(deck: &Machine, port: u32 in 0..2, buttons: Buttons) { deck.pads[port].buttons = buttons }
 
+/// M2 rises between master ticks 4 and 5 on the 2A03 and 6 and 7 on the 2A07. Apply the rising edge after the earlier
+/// tick and before the next dot.
+export positional fn rise_at(deck: Machine) -> u64 { return if deck.picture.is_pal then 6 else 4 }
+
+/// The color gates respond to M2 rising even when the fetch pipeline is stopped. When rendering stays on, switching
+/// between layers can also change the output immediately. Blanking waits for [DeckPictures.close_write].
+export positional fn switch_layers(deck: &Machine) {
+  let p = &deck.picture
+  let layers: u8 = 0x18
+  if p.is_warming { return }
+  let colors: u8 = 0xE1
+  p.mask = (p.mask & ~colors) | (deck.value & colors)
+  // On consecutive writes the previous blanking change can still be pending. It must not restore the old colors.
+  if p.mask_waits != 0 { p.mask_written = (p.mask_written & ~colors) | (deck.value & colors) }
+  if not p.draws() or deck.value & layers == 0 { return }
+  p.mask = (p.mask & ~layers) | (deck.value & layers)
+}
+
+example {
+  let d = stack(Machine)
+  d.picture.mask = 0x1E
+  d.value = 0xF0
+  d.switch_layers()
+  d.picture.mask == 0x1E
+  d.picture.is_warming = false
+  d.switch_layers()
+  d.picture.mask == 0xF6 and d.picture.mask_written == 0
+  d.value = 0
+  d.switch_layers()
+  d.picture.mask == 0x16
+  d.picture.mask = 0
+  d.value = 0x1E
+  d.switch_layers()
+  d.picture.mask == 0
+}
+
+// A mirrored PPUMASK write halfway through a line must affect the pixel before M2 falls.
+example {
+  let d = stack(Machine)
+  let chips = DeckBoards.Chips(image = [], memory = [])
+  let to = stack([u16; DeckPictures.pixels])
+  let tones = stack(DeckTones.Tones)
+  d.picture.dot = 32
+  d.picture.line = 0
+  d.picture.is_warming = false
+  d.picture.mask_written = 0x1E
+  d.picture.set_mask()
+  d.picture.shift_low = 0xFFFF
+  d.picture.palette[0] = 1
+  d.picture.palette[1] = 0x30
+  d.now = 1
+  d.address = 0x3FF9
+  d.writes = true
+  d.value = 0x16
+  d.step(chips, &to, &tones, 3)
+  d.picture.mask == 0x1E and to[32] == 0x30
+  d.step(chips, &to, &tones, 4)
+  d.picture.mask == 0x16 and to[33] == 1 and d.picture.mask_written == 0x1E
+}
+
+// The timed $2001 writes in nmi_sync change monochrome before rendering can be disabled.
+example {
+  let d = stack(Machine)
+  let chips = DeckBoards.Chips(image = [], memory = [])
+  let to = stack([u16; DeckPictures.pixels])
+  let tones = stack(DeckTones.Tones)
+  for pal in stack([false, true]) {
+    d = Machine()
+    let p = &d.picture
+    p.is_pal = pal
+    p.is_warming = false
+    p.mask_written = 0x10
+    p.set_mask()
+    p.line = 121
+    p.dot = 80
+    p.palette[0] = 0x3F
+    d.now = 1
+    d.address = 0x2001
+    d.writes = true
+    d.value = 0x21
+    d.step(chips, &to, &tones, 2 * p.dot_ticks() - 1)
+    to[121 * DeckPictures.wide + 80] == 0x3F
+    to[121 * DeckPictures.wide + 81] == (if pal then 0xB0 else 0x70)
+    p.draws() and p.mask_written == 0x10
+  }
+}
+
+example {
+  let d = stack(Machine)
+  let p = &d.picture
+  p.is_warming = false
+  p.mask = 0x18
+  p.close_write(&d.board, 0x2001, 0, 12)
+  d.value = 0xE1
+  d.switch_layers()
+  p.mask == 0xF9
+  p.set_mask()
+  p.mask == 0xE1
+}
+
 /// Goes [ticks] ticks on, each one for itself. This says what the machine does, and is not the fast way.
 export positional fn step(
   deck: &Machine,
@@ -167,10 +289,12 @@ export positional fn step(
   let cycle = cycle_length(deck)
   let dot = deck.picture.dot_ticks()
   let middle = (dot + 1) / 2
+  let rise = rise_at(deck)
   let opens = opens_at(deck)
   for _ in 0..ticks {
     let at = deck.now % cycle
     if at == 0 { begin_cycle(&deck, deck.sound.is_get) }
+    if at == rise and deck.writes and deck.address & 0xE007 == 0x2001 { switch_layers(&deck) }
     // What the board asks for later than here is too late for this cycle.
     if at == opens {
       if deck.board.kind == .mmc5 {
