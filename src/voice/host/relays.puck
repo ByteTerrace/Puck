@@ -38,6 +38,9 @@ const patience: u64 = 30 * 86400
 // How many parts of what a group said are kept, at most.
 const parts_most: u32 = 32
 const shaking_most: Durations.Duration = Durations.seconds(10)
+// How long a session that has shown a key that no circle knows holds its place, unless it waits at a door: long enough
+// to ask for the note of an invitation and to come in with it.
+const unknown_most: Durations.Duration = Durations.minutes(1)
 /// Of no circle.
 export const nowhere: u32 = greatest(u32)
 
@@ -82,6 +85,7 @@ export struct Host {
   touched: &[u32]                              /// The sessions that have something new, as a ring: each stands in it once,
   touched_first: u32 = 0                       /// from here on,
   touched_count: u32 = 0                       /// so many.
+  now: Timers.Reading? = none                  /// When something last came in.
   calls: Calls.Calls                           /// The sound, which can have a thread of its own.
   salt: u32 = 0
   trouble: WholeFiles.Trouble                  /// Why the host could not be opened.
@@ -319,6 +323,8 @@ positional fn refuse(h: &Host, s: u32, why: CircleWire.Verdict) {
 
 /// Begins a session for a connection that is new, and returns its number. There is none if the host is full.
 export positional fn meet(h: &Host, now: Timers.Reading) -> u32? {
+  h.now = now
+  make_way(&h)
   let s = first(for i in 0..u32(length(h.sessions)) where h.sessions[i].since == none { i }) else { return none }
   let one = &h.sessions[s] else { return none }
   one.step = .shaking
@@ -364,13 +370,62 @@ export positional fn is_member(h: &Host, s: u32) -> bool { return h.sessions[s].
 /// Whether the connection of session [s] has to end: it broke the rules, or takes too long to shake hands.
 export positional fn is_over(h: &Host, s: u32, now: Timers.Reading) -> bool {
   let one = &h.sessions[s] else { return true }
-  return one.step == .free or (one.step == .shaking and now.has_passed(one.since, shaking_most))
+  return match one.step {
+    free { true }
+    shaking { now.has_passed(one.since, shaking_most) }
+    stranger { now.has_passed(one.since, unknown_most) and not waits_at_door(&h, s) }
+    known { false }
+  }
+}
+
+// Whether the session [s] is of somebody who waits at the door of a circle to be let in.
+positional fn waits_at_door(h: &Host, s: u32) -> bool {
+  let own = &h.sessions[s] else { return false }
+  if own.step != .stranger { return false }
+  let c = &h.circles[own.circle] else { return false }
+  return any(for i in 0..CircleFolders.strangers_most {
+    c.strangers[i].is_there and c.strangers[i].key == own.link.other
+  })
+}
+
+// Sees to it that who is not known cannot have all places. Of those who have shown a key that no circle knows, and wait
+// at no door, there are at most a quarter as many as the host has places. And while hardly a place is free, the oldest of
+// all who are not known goes, so that whoever is known finds one when it comes again.
+positional fn make_way(h: &Host) {
+  let all = u32(length(h.sessions))
+  var free: u32 = 0
+  var idle: u32 = 0
+  var oldest_idle: u32? = none
+  var oldest: u32? = none
+  var idle_since: u64 = greatest(u64)
+  var since: u64 = greatest(u64)
+  for s in 0..all {
+    let one = &h.sessions[s] else { break }
+    let began = one.since else {
+      free = free + 1
+      continue
+    }
+    if one.step == .known or one.step == .free or waits_at_door(&h, s) { continue }
+    if began.nanoseconds < since {
+      since = began.nanoseconds
+      oldest = s
+    }
+    if one.step != .stranger { continue }
+    idle = idle + 1
+    if began.nanoseconds < idle_since {
+      idle_since = began.nanoseconds
+      oldest_idle = s
+    }
+  }
+  if idle >= max(all / 4, 16) { if let s = oldest_idle { end(&h, s) } }
+  if free <= max(all / 16, 1) { if let s = oldest { end(&h, s) } }
 }
 
 /// Takes [bytes] that came over the connection of [s]. [now] is the timer, and [clock] the moment that the entries of
 /// the groups get.
 export positional fn feed(h: &Host, s: u32, bytes: [u8], now: Timers.Reading, clock: Instants.Instant) {
   let own = &h.sessions[s] else { return }
+  h.now = now
   var rest = bytes
   while own.step != .free bound 1 << 20 else { return } {
     var wants: u32 in 2..=65537 = 2
@@ -698,6 +753,12 @@ positional fn enter(h: &Host, s: u32, q: &MlsWires.Reader, seconds: u64) {
   CircleWire.copy_field(&one.name, name)
   CircleWire.copy_field(&one.proof, proof)
   CircleFolders.put_slot(&one.package, package)
+  // Whoever waits holds one place at the door and one session: an older connection with the same key is over.
+  for k in 0..c.there_count {
+    let i = c.there[k]
+    let other = &h.sessions[i] else { continue }
+    if i != s and other.step == .stranger and other.link.other == own.link.other { end(&h, i) }
+  }
   for k in 0..c.there_count {
     let i = c.there[k]
     if i != s and is_known(&h, i) { show_stranger(&h, i, one) }
@@ -1080,6 +1141,8 @@ positional fn forget_gone(h: &Host, c: &CircleFolders.Circle) {
     one.step = .stranger
     one.is_member = false
     one.room = CircleWire.nowhere
+    // It is unknown from now on, and has the time of any unknown one to hear what took it out.
+    one.since = h.now else one.since
     Calls.leave(&h.calls, s)
   }
 }

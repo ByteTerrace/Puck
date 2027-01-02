@@ -1,6 +1,6 @@
 /// Trials of a host with several circles: that none hears of another, and that each goes on after a new start, a loss
 /// of power, an older copy of its folder, and with the oldest words gone. Also that a session is in one circle, that a
-/// change stands only with its entry, and that an invitation makes one circle.
+/// change stands only with its entry, that an invitation makes one circle, and how long and how many can stay unknown.
 ///
 ///     host_trials <a folder that is not there yet>
 ///
@@ -10,6 +10,7 @@ import Arenas
 import CircleFolders
 import CircleWire
 import Circles
+import Durations
 import FileSystem
 import Hpke
 import Invitations
@@ -91,6 +92,7 @@ entry(start: ptr) -> u32 {
   one_circle(&own, folder)
   whole_changes(&own, folder)
   one_invitation(&own, folder)
+  unknown_ones(&own, folder)
   let all = unsafe { load(u64, address(failures)) }
   let w = stack(Texts.Writer(to = stack([u8; 100])))
   w.write("things that did not hold ")
@@ -881,6 +883,36 @@ positional fn one_invitation(own: &Room, base: [u8]) {
   let _ = start_host(&own)
   comes_with(&own, 1, secret)
   holds(own.all[1].way != .inside and own.host.count == 1, "an invitation takes a circle from who is in it")
+  lose_all(&own)
+}
+
+// ---- Who is not known
+
+positional fn unknown_ones(own: &Room, base: [u8]) {
+  start_in(&own, base, "unknown-ones", Relays.Limits(circles = 1))
+  begin_circle(&own, 0)
+  bring(&own, 0)
+  let door = stack([u8; 16])
+  door_of(&own, 0, &door)
+  let waiter = stack(Raw)
+  raw_calls(&own, &waiter)
+  raw_enters(&own, &waiter, door)
+  let first = stack(Raw)
+  raw_calls(&own, &first)
+  let later = Os.timer().plus(Durations.seconds(120))
+  holds(Relays.is_over(&own.host, first.s, later), "who is unknown can stay for good")
+  holds(not Relays.is_over(&own.host, waiter.s, later), "who waits at a door is hung up on")
+  holds(not Relays.is_over(&own.host, own.session[0], later), "who is known is hung up on")
+  let all = stack([u32; 20])
+  for n in 0..20 {
+    let r = stack(Raw)
+    raw_calls(&own, &r)
+    all[n] = r.s
+  }
+  let now = Os.timer()
+  holds(count(for n in 0..20 where Relays.is_over(&own.host, all[n], now)) >= 4, "any number can be unknown")
+  holds(not Relays.is_over(&own.host, waiter.s, now), "many unknown ones push out who waits")
+  holds(not Relays.is_over(&own.host, own.session[0], now), "many unknown ones push out who is known")
   lose_all(&own)
 }
 
