@@ -203,8 +203,13 @@ function offer(root) {
   [list.id, chosen?.id ?? '', 'list'].forEach((value, k) => {
     if (field.getAttribute(names[k]) !== value) field.setAttribute(names[k], value);
   });
-  // Only the list scrolls, and not what is around it.
-  if (chosen) list.scrollTop = Math.min(chosen.offsetTop, Math.max(list.scrollTop, chosen.offsetTop + chosen.offsetHeight - list.clientHeight));
+  // A positioned panel can be the offset parent of both the list and its rows.
+  // Measure from the list's own viewport so only the list scrolls.
+  if (chosen) {
+    const top = chosen.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientTop;
+    const bottom = top + chosen.offsetHeight - list.clientHeight;
+    if (top < 0 || bottom > 0) list.scrollTop += Math.min(top, Math.max(0, bottom));
+  }
 }
 
 function walk(root, top, steps) {

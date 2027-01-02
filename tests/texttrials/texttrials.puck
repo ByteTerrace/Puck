@@ -267,7 +267,7 @@ positional fn checks(m: &Shell.Shell) -> bool {
 
 // Has the blocks of the document [at] be tried, and waits for the letter that says it is done. Returns its address.
 positional fn tried(o: &Errands.Office, d: &OpenTexts.Desk, at: u32) -> u64 {
-  let _ = Errands.send(&o, &d, at, .tries, "1", Grammar.Span(0, 0), "", "", false)
+  let _ = Errands.send(&o, &d, at, .tries, "1", Grammar.Span(0, 0), Errands.Place(), "", false)
   for _ in 0..patience {
     let letter = Letters.take(&d.box)
     if letter == 0 {

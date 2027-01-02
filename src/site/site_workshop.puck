@@ -17,7 +17,7 @@ import Texts
 export const page = HtmlTexts.Document(
   title = "Puck workshop",
   language = "en",
-  description = "Write a world in Puck and play it while you write, in your browser.",
+  description = "Edit Puck code and play the game side by side in your browser.",
   icon = "puck-48.png",
   script = "workshop.js",
 )
@@ -1565,7 +1565,7 @@ export fn view(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
           ui.place(.editor, "editor")
         })
         ui.section(if model.area == .game then Class.played else .played_off, () {
-          ui.controls(.strip, "The world that plays", () { play_of(&ui, model) })
+          ui.controls(.strip, "Game controls", () { play_of(&ui, model) })
           ui.group(.stage, () {
             ui.place(.world, "world")
             if not model.is_played and not model.is_held and not model.has_fallen {
@@ -1606,7 +1606,7 @@ positional fn notice_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
       .notice_text,
       if is_told then model.notice.shown()
           else if is_lost
-          then "Your changes are not saved: another tab has the workshop open, or this browser keeps nothing."
+          then "This tab can’t save your changes. Check for another open Puck tab or blocked browser storage."
           else "",
     )
     if is_told {
@@ -1817,6 +1817,7 @@ positional fn source_bar(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model
     .switch_file,
     Parts.Press(is_disabled = file == "", tip = "Switch files or manage this file"),
   )
+  ui.place(.build, "editing")
   ui.place(.build, "build")
 }
 
@@ -1833,12 +1834,7 @@ positional fn play_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
   ui.place(.build, "speed")
   if model.is_held { ui.press_button(.step, "Step", .step, Parts.Press(label = "Step", tip = "Step one tick")) }
   if model.panel.has_data {
-    ui.press_button(
-      .data,
-      "Data",
-      .panel(.data),
-      Parts.Press(label = "Data", tip = "Give the world a file or words, and start it again"),
-    )
+    ui.press_button(.data, "Data", .panel(.data), Parts.Press(label = "Data", tip = "Restart with new files or text"))
   }
   let errors = error_count(model)
   let is_wrong = errors > 0 or model.has_fallen or model.needs_restart
@@ -1846,9 +1842,9 @@ positional fn play_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
   ui.status(
     if is_wrong then Class.state_wrong else if is_live then .state_good else .state,
     if model.has_fallen then "Stopped. Press Restart"
-        else if model.needs_restart then "Press Restart to take the change"
+        else if model.needs_restart then "Press Restart to apply changes"
         else if errors > 0
-        then if model.has_begun then "Errors. Playing the last good version" else "Errors. Nothing plays yet"
+        then if model.has_begun then "Errors. Using the last working version" else "Errors. See Problems"
         else if model.is_held then "Paused"
         else if model.is_building then "Building\u{2026}"
         else "Live",
@@ -1876,7 +1872,7 @@ positional fn talk_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
   let fixes = fix_count(model)
   let has_fixes = fixes > 0 and not model.shows_log
   // A narrow screen has these two in its switch.
-  ui.controls(if has_fixes then Class.strip else Class.strip_game, "What the compiler says", () {
+  ui.controls(if has_fixes then Class.strip else Class.strip_game, "Build output", () {
     ui.place(.side, "move-output")
     ui.group(.tabs, () {
       let title = stack(Texts.Writer(to = stack([u8; 32])))
@@ -1890,7 +1886,7 @@ positional fn talk_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
       title.write("Apply ")
       title.write_number(fixes)
       title.write(if fixes == 1 then " fix" else " fixes")
-      ui.press_button(.act, title.shortened(), .fix, Parts.Press(tip = "The edits that the compiler is sure of"))
+      ui.press_button(.act, title.shortened(), .fix, Parts.Press(tip = "Apply the compiler’s suggested fixes"))
     }
   })
   if model.shows_log {
@@ -1900,7 +1896,7 @@ positional fn talk_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
       entry = .code,
       name = "command",
       hint = "Type a command, such as help or check",
-      label = "A command of the compiler",
+      label = "Compiler command",
     )
     ui.group(.command_row, () {
       ui.field(.command, .panel(.command), how)
@@ -1910,8 +1906,8 @@ positional fn talk_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
   } else {
     ui.group(.problems, () {
       if model.problem_count == 0 {
-        let text = if model.scope.shown() == "" then "No problems. Changes go into the game as you type."
-            else "No world problems. Compiler builds report to Console."
+        let text = if model.scope.shown() == "" then "No problems. The Workshop rebuilds your game as you type."
+            else "No problems in this world. See Console for compiler build output."
         ui.paragraph(.none_wrong, text)
       }
       for n in 0..model.problem_count { problem_of(&ui, model.problems[n], n) }
@@ -1939,7 +1935,7 @@ positional fn problem_of(ui: &Parts.Ui(Class, Event, 3000, 458752), one: Problem
 }
 
 positional fn log_of(ui: &Parts.Ui(Class, Event, 3000, 458752), own: Panel.Model) {
-  ui.log(.log, "What the compiler and the world say", () {
+  ui.log(.log, "Compiler and game output", () {
     for n in 0..own.said.count {
       let class: Class? = match Logs.kind_at(own.said, n) { own { .own } wrong { .wrong } else { none } }
       ui.line(class, Logs.key_at(own.said, n), Logs.text_at(own.said, n))
@@ -1957,33 +1953,34 @@ positional fn dialog_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
       name_form(
         &ui,
         model,
-        "Open the world of this link?",
-        "It becomes a world of your own. Whoever sent it does not see what you change.",
+        "Open this shared world?",
+        "You’ll edit a copy in this browser. The sender won’t see your changes.",
         "Open",
       )
     }
-    create { name_form(&ui, model, "New world", "It begins with a puck on ice that you can push around.", "Create") }
+    create { name_form(&ui, model, "New world", "Start with a puck you can push across the ice.", "Create") }
     copy {
       name_form(
         &ui,
         model,
-        if model.rename_after_copy.count > 0 then "Copy world to rename a file" else "Make a copy",
+        if model.rename_after_copy.count > 0 then "Copy the world to rename this file" else "Copy world",
         if model.rename_after_copy.count > 0
-            then "Choose a name for your copy. Next, rename the file in that copy. The built-in world stays unchanged."
-            else if is_own(model) then "The copy begins with the files as they are now."
-            else "Copy this built-in world with your edits. You can add, rename and delete files in the copy.",
+            then "Name your copy, then rename the file in it. The built-in world keeps its original filenames."
+            else if is_own(model)
+            then "The new world includes all your source files and edits. Your saved game stays with the original."
+            else "Copy all source files and edits to a new world where you can add, rename and delete files.",
         "Copy",
       )
     }
     name_world {
       if is_own(model) {
-        name_form(&ui, model, "Rename world", "Your saved game goes with it.", "Rename")
+        name_form(&ui, model, "Rename world", "Renaming keeps your saved game.", "Rename")
       } else {
         name_form(
           &ui,
           model,
           "Rename world",
-          "This creates a copy with your edits under the new name. The built-in world stays unchanged.",
+          "The Workshop saves your edits in a new world and leaves the built-in world unchanged.",
           "Save a copy",
         )
       }
@@ -1993,7 +1990,7 @@ positional fn dialog_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
         &ui,
         model,
         "New file",
-        "A file is a module. Another one takes it in with a line such as: import IceRink",
+        "Each file defines a module. To use ice_rink.puck in another file, write import IceRink.",
         "Create",
       )
     }
@@ -2002,7 +1999,7 @@ positional fn dialog_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
         &ui,
         model,
         title_of("Rename ", model, &stack(Parts.Written(96))),
-        "Every file that uses its module gets the new name too.",
+        "If the module name matches the filename, the Workshop renames the module and updates references in this world.",
         "Rename",
       )
     }
@@ -2014,7 +2011,7 @@ positional fn dialog_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
         &ui,
         model,
         "Delete this world?",
-        "Its files and what you played of it go. Undo brings them back, until your next step here.",
+        "This deletes the world’s files and saved game. Use Undo before your next action to restore them.",
         "Delete",
       )
     }
@@ -2023,12 +2020,18 @@ positional fn dialog_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
         &ui,
         model,
         title_of("Delete ", model, &stack(Parts.Written(96))),
-        "Undo brings it back, until your next step here.",
+        "To restore the file, use Undo before your next action.",
         "Delete",
       )
     }
     restore {
-      sure(&ui, model, "Reset this built-in world?", "Your changes to it go. Make a copy first to keep them.", "Reset")
+      sure(
+        &ui,
+        model,
+        "Reset this built-in world?",
+        "Reset discards your edits. Copy the world first to keep them.",
+        "Reset",
+      )
     }
   }
 }
@@ -2054,7 +2057,7 @@ positional fn worlds_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
       ui.text(.kicker, title.shortened())
       ui.paragraph(.quiet, kept_in(model))
       ui.group(.buttons, () {
-        ui.button(.second, "Make a copy", .ask(.copy))
+        ui.button(.second, "Copy world", .ask(.copy))
         if is_own(model) {
           ui.button(.second, "Rename", .ask(.name_world))
           ui.group(.end, () { ui.button(.risky, "Delete", .ask(.delete_world)) })
@@ -2113,7 +2116,7 @@ example {
 }
 
 // What a game without a system lacks (`spec/uefi.md` §2, §3.5, §3.7, §3.8), for who chooses before it is built.
-const uefi_limits: [u8] = "The game is not signed, so Secure Boot has to be off. It has no sound, and the processor draws the picture. Turning the PC off is how you stop it, and at a bad moment that loses the save."
+const uefi_limits: [u8] = "The game is unsigned and requires Secure Boot to be off. The CPU draws the graphics. There’s no sound. Turn off the PC to quit. Shutting down during a save can corrupt it."
 
 positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
   let running = model.exporting.count > 0
@@ -2137,10 +2140,10 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
         windows { "Extract the ZIP and open launcher.exe. Keep the game files in the same folder." }
         linux { "Extract the ZIP and run ./launcher from the game folder." }
         uefi {
-          "Extract the ZIP onto an empty FAT32 USB stick, with the folder EFI at its top. Turn Secure Boot off and start the PC from the stick."
+          "Extract the ZIP onto an empty FAT32 USB stick, with the EFI folder at the root. Turn Secure Boot off and start the PC from the stick."
         }
-        source { "Import this ZIP into Workshop to continue editing." }
-        web { "Extract the ZIP and upload its contents to a web host. Open index.html through the host." }
+        source { "Import this ZIP into the Workshop to edit the world again." }
+        web { "Extract the ZIP and upload its contents to a web host. Open the hosted index.html in your browser." }
       })
       ui.group(.row, () {
         ui.press_button(.second, "Back", .back_export, how)
@@ -2194,14 +2197,14 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
       } else {
         ui.paragraph(.quiet, match target {
           windows {
-            "Build locally in your browser. The ZIP includes launcher.exe and the game files for Windows x86-64."
+            "Your browser packages launcher.exe and the game files for Windows x86-64."
           }
-          linux { "Build locally in your browser. The ZIP includes the launcher and game files for Linux x86-64." }
+          linux { "Your browser packages the launcher and game files for Linux x86-64." }
           uefi {
-            "Build locally in your browser. An x86-64 PC starts the game from a USB stick, without an operating system."
+            "Your browser builds a game that boots from a USB stick on an x86-64 PC without an operating system."
           }
-          source { "Download the editable project files as a ZIP. Import them into Workshop to continue development." }
-          web { "A playable website with all game files. Upload the extracted ZIP to a web host." }
+          source { "Download the world’s source files as a ZIP. Import the ZIP into the Workshop to edit them again." }
+          web { "Extract the ZIP and upload the files to a web host so others can play in their browsers." }
         })
         if target == .uefi { ui.paragraph(.quiet, uefi_limits) }
       }
@@ -2401,7 +2404,7 @@ positional fn sure(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model, titl
 positional fn question_of(ui: &Parts.Ui(Class, Event, 3000, 458752), own: Panel.Model) {
   let has_no = own.no.shown() != ""
   let data = own.field_count > 0
-  let title = if data then "World data" else "Before the world begins"
+  let title = if data then "World data" else "Before you play"
   let close: Event = if has_no then .panel(.refuse) else .panel(.nothing)
   ui.dialog(.dialog, title, close, () {
     ui.form(.form, "", .panel(.answer), () {

@@ -486,18 +486,25 @@ export positional fn prepare(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
   Goals.find(&d, of, at, &goal)
   let own = &d.document(of)[0] else { return nothing(&d) }
   let tree = unsafe { &OpenTexts.file_at(own.file)[0].tree }
-  let token = Goals.token_at(&tree, at)
-  if not goal.is_there or token == nowhere or goal.path == "" { return nothing(&d) }
+  if not goal.is_there or goal.path == "" { return nothing(&d) }
   // A save knows a world and its seats by their names, and nothing says what those were before.
   if is_in_world(&goal) and not is_part(&goal) { return nothing(&d) }
 
-  // `state`, `begin` and `tick` are words.
-  if not is_name(tree.tokens.text(token)) { return nothing(&d) }
-  let place = tree.tokens.token(token)
+  var place = Grammar.Span(0, 0)
+  if let link = goal.link {
+    place = link
+  } else {
+    let token = Goals.token_at(&tree, at)
+    if token == nowhere { return nothing(&d) }
+    let word = tree.tokens.token(token)
+    place = Grammar.Span(word.start, word.end)
+  }
+  let name = tree.tokens.source[place.start..place.end] else ""
+  if not is_name(name) { return nothing(&d) }
   d.reply.write(",\"result\":{\"range\":")
   d.reply.write_range(tree.tokens.source, place.start, place.end)
   d.reply.write(",\"placeholder\":")
-  d.reply.write_text(tree.tokens.text(token))
+  d.reply.write_text(name)
   d.reply.write("}")
   return true
 }

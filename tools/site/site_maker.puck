@@ -105,9 +105,14 @@ positional fn makes(w: &Work) -> bool {
   w.tool = room.joined([w.made, "/interfaces", Environment.program_end()])
   let here: [u8] = if Environment.is_windows() then "windows" else "linux"
   let worlds = room.joined([w.made, "/page"])
+  let page = stack(Lists.List([u8]))
+  room.push(&page, "page")
+  for card in SiteHome.cards { if Paths.folder_of(card.source) != "worlds" { room.push(&page, card.source) } }
+  room.push_all(&page, ["--compiler-sources", "--out", worlds])
+  if room.short { return false }
   let panel = "src/host/web/panel/panel.puck"
   return compiles(&w, ["link", "tools/interfaces/interfaces.puck", "--platform", here, "--out-file", w.tool])
-      and compiles(&w, ["page", "--compiler-sources", "--out", worlds])
+      and compiles(&w, page.used())
       and has_the_cards(&w, worlds)
       and copies_page(&w, worlds)
       and desktop_sources(&w)
@@ -127,7 +132,7 @@ positional fn makes(w: &Work) -> bool {
           "--tag",
           "puck-github",
         ])
-      and copies_from(&w, room.joined([w.made, "/site_home"]), ["index.html", "site_home.css"])
+      and copies_from(&w, room.joined([w.made, "/site_home"]), ["site_home.css"])
       and workshop_page(&w)
       and reference_page(&w)
       and copies_from(&w, "src/site", ["reference.css", "reference.js"])
@@ -238,6 +243,7 @@ positional fn workshop_page(w: &Work) -> bool {
     return false
   }
   return not room.short
+      and FileSystem.write(room.joined([w.out, "/index.html"]), result, .stored, FileSystem.How(), &w.why)
       and FileSystem.write(room.joined([w.out, "/workshop.html"]), result, .stored, FileSystem.How(), &w.why)
 }
 
@@ -375,6 +381,12 @@ struct Sources {
   paths: Lists.List(u8)
 }
 
+// The site uses world names for its folders. A port may live under a number in the checkout.
+positional fn world_of(folder: [u8]) -> [u8]? {
+  for card in SiteHome.cards { if Paths.name_of(card.source) == folder { return card.name } }
+  return none
+}
+
 positional fn group_sources(w: &Work, all: &Sources, bytes: [u8]) -> bool {
   let room = &w.p.room
   let r = stack(Texts.Cursor(rest = bytes))
@@ -388,12 +400,20 @@ positional fn group_sources(w: &Work, all: &Sources, bytes: [u8]) -> bool {
     if not Texts.starts_with(text = path, front = "/worlds/") { return false }
     let folder = Texts.nth_part(path, '/', 2)
     if folder == "" or folder == "." or folder == ".." or Texts.nth_part(path, '/', 3) == "" { return false }
+    let world = world_of(folder) else { continue }
     let id = all.folders.intern(folder, &room.from) else { return false }
     room.extend_zeroed(&all.groups, id.number)
     let group = &all.groups.used()[id.number - 1] else { return false }
     let record = before[0..length(before) - length(r.rest)] else { return false }
-    room.push_all(&group, record)
-    room.push_all(&all.paths, path)
+    let end = length("/worlds/") + length(folder)
+    let tail = record[end..] else { return false }
+    let rest = path[end..] else { return false }
+    for part in stack(["/worlds/", world]) {
+      room.push_all(&group, part)
+      room.push_all(&all.paths, part)
+    }
+    room.push_all(&group, tail)
+    room.push_all(&all.paths, rest)
     room.push(&all.paths, '\n')
   }
   return not room.short and all.groups.count > 0
@@ -405,12 +425,16 @@ example {
   let w = stack(Work)
   w.p.room.open(&arena.source)
   let all = stack(Sources)
-  group_sources(&w, &all, "/worlds/a/a.puck 2\nx\n/worlds/b/a b 0\n/worlds/a/data 3\n1\n2")
+  group_sources(
+    &w,
+    &all,
+    "/worlds/pinball/a.puck 2\nx\n/worlds/other/a 0\n/worlds/000/a b 0\n/worlds/pinball/data 3\n1\n2",
+  )
   all.groups.count == 2
   let first = &all.groups.used()[0] else { return false }
-  first.used() == "/worlds/a/a.puck 2\nx\n/worlds/a/data 3\n1\n2"
-  all.paths.used() == "/worlds/a/a.puck\n/worlds/b/a b\n/worlds/a/data\n"
-  not group_sources(&w, &all, "/worlds/a/a.puck 4\nabc")
+  first.used() == "/worlds/pinball/a.puck 2\nx\n/worlds/pinball/data 3\n1\n2"
+  all.paths.used() == "/worlds/pinball/a.puck\n/worlds/doom/a b\n/worlds/pinball/data\n"
+  not group_sources(&w, &all, "/worlds/pinball/a.puck 4\nabc")
   not group_sources(&w, &all, "/worlds/../a.puck 0\n")
 }
 
@@ -425,12 +449,12 @@ positional fn copies_page(w: &Work, page: [u8]) -> bool {
     Console.write_error("cannot split the world source bundle by folder\n")
     return false
   }
-  let paths = offered_lines(&room, all.paths.used(), '/', 2)
+  let paths = all.paths.used()
   if not FileSystem.write(room.joined([w.out, "/code/files"]), paths, .stored, FileSystem.How(), &w.why) {
     return false
   }
   let plays = FileSystem.read(room.joined([page, "/plays"]), most_file, &room, &w.why) else { return false }
-  let offered = offered_lines(&room, plays, ' ', 0)
+  let offered = offered_lines(&room, plays)
   if not FileSystem.write(room.joined([w.out, "/plays"]), offered, .stored, FileSystem.How(), &w.why) { return false }
   let packer = stack(Deflates.Packer)
   packer.open(&room)
@@ -438,31 +462,30 @@ positional fn copies_page(w: &Work, page: [u8]) -> bool {
   let names = all.folders.used()
   for i in 0..length(names) {
     let name = names[i]
-    if not is_offered(name) { continue }
+    let world = world_of(name) else { return false }
     let sources = &all.groups.used()[i] else { return false }
     let game = FileSystem.read(room.joined([page, "/play/", name]), most_file, &room, &w.why) else { return false }
     for kind in stack(["code", "play"]) {
       packed.clear()
       packer.pack(if kind == "code" then sources.used() else game, &room, &packed)
       if room.short { return false }
-      let to = room.joined([w.out, "/", kind, "/", name, ".zlib"])
+      let to = room.joined([w.out, "/", kind, "/", world, ".zlib"])
       if not FileSystem.write(to, packed.used(), .stored, FileSystem.How(), &w.why) { return false }
     }
   }
   return copies_all(&w, page, "", ["index.html", "panel.css", "panel.js", "panel.wasm", "plays", "worlds"])
 }
 
-// Whether the website has the worlds of this [folder].
-positional fn is_offered(folder: [u8]) -> bool { return any(for card in SiteHome.cards { card.name == folder }) }
-
-// The lines of [text] whose part [nth] between the letters [mark] is a folder that the website has.
-positional fn offered_lines(room: &Supplies.Supply, text: [u8], mark: u8, nth: u32) -> [u8] {
+// The play manifest keeps the store names and lists the folders as the site serves them.
+positional fn offered_lines(room: &Supplies.Supply, text: [u8]) -> [u8] {
   let to = stack(Lists.List(u8))
   let r = stack(Texts.Cursor(rest = text))
   while r.rest != "" bound greatest(u32) {
     let line = r.read_part('\n')
-    if not is_offered(Texts.nth_part(line, mark, nth)) { continue }
-    room.push_all(&to, line)
+    let folder = Texts.nth_part(line, ' ', 0)
+    let world = world_of(folder) else { continue }
+    room.push_all(&to, world)
+    room.push_all(&to, line[length(folder)..] else "")
     room.push(&to, '\n')
   }
   return to.used()
@@ -473,9 +496,9 @@ example {
   arena.over(stack([u8; 1024]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
-  offered_lines(&room, "pinball pinball pinball\ncells cells cells\n", ' ', 0) == "pinball pinball pinball\n"
-  offered_lines(&room, "/worlds/cells/pinball.puck\n/worlds/pinball/a.puck\n", '/', 2) == "/worlds/pinball/a.puck\n"
-  offered_lines(&room, "", ' ', 0) == ""
+  offered_lines(&room, "pinball pinball pinball\ncells cells cells\n") == "pinball pinball pinball\n"
+  offered_lines(&room, "000 doom doom\ncells cells cells\n") == "doom doom doom\n"
+  offered_lines(&room, "") == ""
 }
 
 // The native backends share the page's library. Only an author exporting a game for a system or for UEFI needs

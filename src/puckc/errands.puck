@@ -41,6 +41,9 @@ const address_digits: u32 = 20
 /// What is to be done.
 export enum Sort: u8 { tries = 0 rename = 1 }
 
+/// The file and the `:line:column` of a name to change.
+export struct Place { path: [u8] = "" suffix: [u8] = "" }
+
 /// A file of the program.
 struct Text { path: [u8] = "" text: [u8] = "" }
 
@@ -114,7 +117,7 @@ export positional fn send(
   sort: Sort,
   id: [u8],
   only: Grammar.Span,
-  asked: [u8],
+  asked: Place,
   now: [u8],
   wide: bool,
 ) -> bool {
@@ -143,10 +146,10 @@ export positional fn send(
   e.sort = sort
   e.id = r.copy(id)
   e.uri = r.copy(own.uri)
-  e.path = r.copy(own.path)
+  e.path = r.copy(if sort == .rename then asked.path else own.path)
   e.version = r.copy(own.version)
   e.was = r.copy(unsafe { OpenTexts.text_at(own.file) })
-  e.asked = r.copy(asked)
+  e.asked = r.copy(asked.suffix)
   e.now = r.copy(now)
   e.here = r.copy(m.here)
   e.out = r.copy(d.out)
