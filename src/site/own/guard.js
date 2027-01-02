@@ -31,8 +31,7 @@
   };
 
   const sheet = `
-    :host { all: initial; }
-    div { position: fixed; inset: auto 0 1rem; margin: 0 auto; width: max-content; max-width: calc(100vw - 2rem); box-sizing: border-box;
+    div { margin: 0 auto; width: max-content; max-width: calc(100vw - 2rem); box-sizing: border-box;
       display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .6rem .8rem; border: 1px solid #6c6a7c; border-radius: .6rem;
       background: #1b1a24; color: #f2f0fa; font: 14px/1.4 system-ui, sans-serif; box-shadow: 0 .5rem 2rem rgb(0 0 0 / 50%); }
     p { margin: 0 .5rem 0 0; max-width: 36rem; overflow-wrap: anywhere; }
@@ -59,7 +58,11 @@
       };
     }
     root.append(box);
+    // Above all that the page draws, and out of reach of its styles.
+    host.style.cssText = 'all: initial !important; display: block !important; position: fixed !important; inset: auto 0 1rem !important; z-index: 2147483647 !important';
+    host.popover = 'manual';
     document.documentElement.append(host);
+    host.showPopover?.();
   };
 
   const hide = () => { bar?.remove(); bar = undefined; };
