@@ -1045,15 +1045,11 @@ positional fn let_in(h: &Host, c: &CircleFolders.Circle) {
 // A device that is in no group is a stranger again. The first one of a circle that has no group yet is none.
 positional fn forget_gone(h: &Host, c: &CircleFolders.Circle) {
   let all = stack(BitSets.Set(CircleWire.devices_most))
-  for g in 0..CircleWire.groups_most {
-    if c.groups[g].is_there { BitSets.union_with(to = &all, other = c.groups[g].members) }
-  }
-  if all.is_empty() { return }
-  for i in 0..CircleWire.devices_most {
-    if not c.known[i].is_there or all.contains(i) { continue }
-    c.known[i].is_there = false
-    let s = session_of(&h, c, i) else { continue }
+  CircleFolders.forget_outsiders(&c, &all)
+  for k in 0..c.there_count {
+    let s = c.there[k]
     let one = &h.sessions[s] else { continue }
+    if one.step != .known or c.known[one.who].is_there { continue }
     one.step = .stranger
     one.is_member = false
     one.room = CircleWire.nowhere

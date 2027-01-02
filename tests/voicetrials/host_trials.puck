@@ -1,5 +1,6 @@
 /// Trials of a host with several circles: that none hears of another, and that each goes on after a new start, a loss
-/// of power, an older copy of its folder, and with the oldest words gone. Also that a session is in one circle.
+/// of power, an older copy of its folder, and with the oldest words gone. Also that a session is in one circle and that a
+/// change stands only with its entry.
 ///
 ///     host_trials <a folder that is not there yet>
 ///
@@ -32,7 +33,8 @@ const each_has: u32 = 3
 const devices: u32 = circles * each_has
 // How many circles fit in the memory of the host: fewer than there are.
 const in_memory: u32 = 3
-const snaps: u32 = each_has
+// A circle before a change and behind it.
+const snaps: u32 = 2 * each_has
 
 struct Room {
   host: Relays.Host
@@ -87,6 +89,7 @@ entry(start: ptr) -> u32 {
   harmed(&own)
   another(&own)
   one_circle(&own, folder)
+  whole_changes(&own, folder)
   let all = unsafe { load(u64, address(failures)) }
   let w = stack(Texts.Writer(to = stack([u8; 100])))
   w.write("things that did not hold ")
@@ -721,6 +724,98 @@ positional fn one_circle(own: &Room, base: [u8]) {
   Relays.part(&own.host, r.s)
   holds(circles_of(&own, r.s) == 0, "the place of a session is still in a circle")
   lose_all(&own)
+}
+
+// ---- A change of a group, and a host that ends in the middle of it
+
+// Who the host has in the first group of the circle `k`, and which epoch and root that has.
+struct Seen { epoch: u64 = 0 root: CircleWire.Mark members: u64 = 0 }
+
+positional fn seen_at_host(own: &Room, k: u32) -> Seen {
+  let home = stack([u8; 16])
+  home = own.all[first_of(k)].home
+  for i in 0..in_memory {
+    let p = &own.host.places[i] else { continue }
+    if not p.is_there or p.id != home { continue }
+    let c = &own.host.circles[i] else { break }
+    let g = &c.groups[0]
+    var members: u64 = 0
+    for n in 0..CircleWire.devices_most { if g.members.contains(n) { members += 1 } }
+    return Seen(epoch = g.epoch, root = g.root, members = members)
+  }
+  holds(false, "the circle is not in memory")
+  return Seen()
+}
+
+// Each place at which a host can end between two writes of a change, and what it has then.
+struct Stop { state: u32 words: u32 places: u32 stands: bool what: [u8] }
+const stops: [Stop] = [
+  Stop(state = 1, words = 0, places = 0, stands = false, what = "behind the state"),
+  Stop(state = 1, words = 2, places = 0, stands = false, what = "in the middle of the entry"),
+  Stop(state = 1, words = 1, places = 0, stands = true, what = "behind the entry"),
+  Stop(state = 1, words = 1, places = 1, stands = true, what = "behind its place")
+]
+
+positional fn whole_changes(own: &Room, base: [u8]) {
+  start_in(&own, base, "whole-changes", Relays.Limits(circles = 1))
+  begin_circle(&own, 0)
+  bring(&own, 0)
+  let why = stack(SystemErrors.Failure)
+  let how = FileSystem.How()
+  let state = path_of(&own, 0, "state", "", stack([u8; 1024]))
+  let words = path_of(&own, 0, "groups", "", stack([u8; 1024]))
+  let places = path_of(&own, 0, "groups", ".at", stack([u8; 1024]))
+  let before = seen_at_host(&own, 0)
+  lose_all(&own)
+  own.supply.open(&own.arena.source)
+  let state_0 = FileSystem.read_whole(state, &own.supply, &why) else ""
+  let words_0 = FileSystem.read_whole(words, &own.supply, &why) else ""
+  let places_0 = FileSystem.read_whole(places, &own.supply, &why) else ""
+  for n in 0..each_has { freeze(&own, n, n) }
+  // The change: the third one is taken out.
+  bring(&own, 0)
+  let gone = stack([u8; 16])
+  gone = own.all[2].who
+  lose(&own, 2)
+  Circles.take_out(&own.all[0], gone)
+  run(&own)
+  let after = seen_at_host(&own, 0)
+  holds(before.members == 3 and after.members == 2 and after.epoch == before.epoch + 1, "the trial has no change")
+  lose_all(&own)
+  for n in 0..each_has { freeze(&own, n, each_has + n) }
+  let state_1 = FileSystem.read_whole(state, &own.supply, &why) else ""
+  let words_1 = FileSystem.read_whole(words, &own.supply, &why) else ""
+  let places_1 = FileSystem.read_whole(places, &own.supply, &why) else ""
+  let half = words_1[0..length(words_0) + (length(words_1) - length(words_0) else 0) / 2] else ""
+  for at in stops {
+    let is_written = FileSystem.write(state, if at.state == 0 then state_0 else state_1, .visible, how, &why)
+        and FileSystem.write(
+          words,
+          if at.words == 0 then words_0 else if at.words == 1 then words_1 else half,
+          .visible,
+          how,
+          &why,
+        )
+        and FileSystem.write(places, if at.places == 0 then places_0 else places_1, .visible, how, &why)
+    holds(is_written, "the trial cannot write")
+    // The devices are as before the change, or as who has heard that it was done.
+    for n in 0..each_has { thaw(&own, n, if at.stands then each_has + n else n) }
+    let expects = if at.stands then after else before
+    let _ = start_host(&own)
+    meet(&own, 0)
+    meet(&own, 1)
+    run(&own)
+    holds(seen_at_host(&own, 0) == expects, at.what)
+    says(&own, 1, "a plain message in between")
+    let _ = start_host(&own)
+    meet(&own, 0)
+    meet(&own, 1)
+    run(&own)
+    holds(seen_at_host(&own, 0) == expects, at.what)
+    says(&own, 0, "after the second start")
+    holds(has(&own, 1, "after the second start") == 1, at.what)
+    lose_all(&own)
+  }
 }
 
 // Another host at the same address, with the same files and another key.

@@ -278,6 +278,17 @@ export positional fn put_slot(s: &Slot, bytes: [u8]) {
   s.count = u32(length(bytes))
 }
 
+/// Forgets the devices of [c] that are in no group, and leaves in [members] who is in one. A circle without a group
+/// keeps its first one.
+export positional fn forget_outsiders(c: &Circle, members: &BitSets.Set(CircleWire.devices_most)) {
+  BitSets.clear(of = &members)
+  for g in 0..CircleWire.groups_most {
+    if c.groups[g].is_there { BitSets.union_with(to = &members, other = c.groups[g].members) }
+  }
+  if members.is_empty() { return }
+  for i in 0..CircleWire.devices_most { if not members.contains(i) { c.known[i].is_there = false } }
+}
+
 /// Reads the circle [id] into [c]. If that cannot be, [Circle.trouble] says why, and nothing was changed.
 export positional fn load(d: &Desk, c: &Circle, id: [u8; 16]) -> bool {
   c = Circle(id = id)
@@ -301,6 +312,8 @@ export positional fn load(d: &Desk, c: &Circle, id: [u8; 16]) -> bool {
     if not recover(&d, &c, g) { return false }
     c.words = sat(c.words + c.groups[g].size + c.groups[g].older)
   }
+  // Who was taken out, or was to come in by a change that did not come about, is in no group. The state can still have it.
+  forget_outsiders(&c, &stack(BitSets.Set(CircleWire.devices_most)))
   return each_file(d = &d, c = &c, part = "files", f = (_, size) { c.kept = sat(c.kept + size) })
       and each_file(d = &d, c = &c, part = "mail", f = (at, size) { take_piece(&c, at, size) })
 }
@@ -462,6 +475,20 @@ positional fn mark_in(r: &Roll, number: u64) -> CircleWire.Mark? {
   return e.mark
 }
 
+// The same read from the front of the part on, for where the places are gone.
+positional fn mark_by_entries(r: &Roll, number: u64, to: &[u8; 65536]) -> CircleWire.Mark? {
+  var mark = r.mark
+  var at: u64 = part_front
+  var next = r.first
+  while next <= number unbounded {
+    let e = entry_at(&r.data, at, next, mark, &to) else { return none }
+    mark = e.mark
+    at = behind(at, e)
+    next = sat(next + 1)
+  }
+  return mark
+}
+
 // Finds out how far the newest part of the group [g] goes. It begins with the last entry whose place is written down, and
 // goes on from there for as long as whole ones come. So it reads all of them only where the places are gone.
 positional fn recover(d: &Desk, c: &Circle, g: u32 in 0..CircleWire.groups_most) -> bool {
@@ -502,14 +529,22 @@ positional fn recover(d: &Desk, c: &Circle, g: u32 in 0..CircleWire.groups_most)
     own.mark = e.mark
     found = sat(found + 1)
   }
+  // The state is written ahead of the entry of a change. If the host ended, or the disk was full, in between, nobody has
+  // heard of that change. Its number alone does not show it, for what somebody says next takes the number: the mark up to
+  // that entry has to be the root of the epoch. A part behind that entry was begun by a state that was written later, which
+  // has only what stands.
+  if own.changed != 0 and sat(own.changed + 1) >= own.part {
+    var mark: CircleWire.Mark? = none
+    if own.changed <= number { mark = mark_in(&r, own.changed) }
+    if mark == none and own.changed <= number { mark = mark_by_entries(&r, own.changed, &d.text) }
+    if mark != own.root { go_back(&own) }
+  }
   // The program can have ended before it knew that these are on the disk.
   let is_stored = found == 0 or FileSystem.store_file(&r.data, &why)
   let previous = r.previous
   close_roll(&r)
   own.last = number
   own.size = at
-  // The host ended between the state and the entry that it was written for. Nobody has heard of either.
-  if own.changed == sat(number + 1) { go_back(&own) }
   if not is_stored {
     note(&c, why, "groups")
     return false
