@@ -244,10 +244,9 @@ export struct Written {
 export positional fn shown(of: Written(N)) -> [u8] where N in 1..=most_bytes { return of.bytes[0..of.count] }
 
 positional fn keep_bytes(to: &[u8], text: [u8]) -> u32 where result <= length(to) {
-  var many: u64 = min(length(text), length(to))
-  while many > 0 and many < length(text) and Utf8.is_tail(text[many]) bound Utf8.longest { many -= 1 }
-  Views.copy(to = to[0..many], from = text[0..many]) else { return 0 }
-  return u32(many)
+  let kept = Utf8.front(text, length(to))
+  Views.copy(to = to[0..length(kept)], from = kept) else { return 0 }
+  return u32(length(kept))
 }
 
 /// Replaces the text with [text]. Truncates a text of more than `N` bytes at a code point boundary and returns `false`.
@@ -262,6 +261,10 @@ example {
   w.set("abc") and w.shown() == "abc"
   not w.set("abcé") and w.shown() == "abc"
   w.set("") and w.shown() == ""
+  // Bytes that are no UTF-8 are cut too, however many tails stand there.
+  let tails: [u8] = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80]
+  let room = stack(Written(8))
+  not room.set(tails) and length(room.shown()) <= 8
 }
 
 /// Resets the tree to an empty one.
