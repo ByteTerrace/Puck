@@ -483,18 +483,18 @@ export positional fn type_digest(t: &Types.Table, r: &Read, type: u32) -> [u8] d
   }
   if let shapes = &r.shapes[0] {
     // Not by [Summaries.first]: that notes who asked, for the summaries that are made again.
-    if shapes.rows.count != 0 { put_lies(&r.room, &all, shapes.rows.used(), shapes.heads.get(type) else 0) }
+    if shapes.count_of() != 0 { put_lies(&r.room, &all, &shapes, shapes.head(type)) }
   }
   return note(&r.room, &r.types, &r.digests, type, all.used())
 }
 
-// Puts what the rows [lies] say of one type, of which [first] is the first, counted from 1, or 0 for none. They go in the
+// Puts what [lies] says of one type, of which [first] is the first row, or 0 for none. They go in the
 // order of what they say: they stand in the order in which modules were read, which another command can have otherwise.
-positional fn put_lies(room: &Supplies.Supply, to: &Lists.List(u8), lies: [Summaries.Lies], first: u32) {
+positional fn put_lies(room: &Supplies.Supply, to: &Lists.List(u8), lies: &Summaries.Shapes, first: u32) {
   let rows = stack(Lists.List([u8]))
   var nth = first
   while nth != 0 bound greatest(u32) {
-    let one = lies[i64(nth) - 1] else Summaries.Lies()
+    let one = lies.row(nth)
     nth = one.next
     let said = stack(Lists.List(u8))
     room.push(&said, u8(one.how))

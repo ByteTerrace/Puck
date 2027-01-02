@@ -117,7 +117,7 @@ unsafe fn check_some(given: ptr) -> u32 {
     keep.push_all(&words, book.words.used())
     // What a check noted of views is of its function alone: each one sees what the summaries told, whichever core has
     // it and whatever that one checked before.
-    if facts.rows.count != told.rows.count {
+    if facts.count_of() != told.count_of() {
       let none = stack(Summaries.Shapes)
       facts = none
       facts.copy(&told, &keep)

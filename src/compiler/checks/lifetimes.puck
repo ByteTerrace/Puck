@@ -1624,7 +1624,7 @@ positional fn over_by(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shap
   if base.kind != .found or base.is_sum { return nowhere }
   let shown = if base.nth & Abodes.still != 0 then empty else s.shown
   if shown == empty and s.spent == empty { return nowhere }
-  let asks = Judged(base = at, shown = shown, spent = s.spent, spared = base.spared, facts = facts.rows.count)
+  let asks = Judged(base = at, shown = shown, spent = s.spent, spared = base.spared, facts = facts.count_of())
   if length(l.judged) == 0 { l.judged = l.room.zeros(most_judged) }
   let words: u32x4 = (at, shown, s.spent, base.spared)
   let slot = u32(hash(words) >> (64 - judged_bits))

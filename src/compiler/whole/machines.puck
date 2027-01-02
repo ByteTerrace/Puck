@@ -68,6 +68,9 @@ export positional fn begin(m: &Machine, types: &[Types.Table], others: &[Modules
   m.functions = nowhere
 }
 
+/// Has [m] take the modules from [others] from here on, which has those of [begin] by the same numbers.
+export positional fn sees(m: &Machine, others: &[Modules.Shown]) { if m.is_open { m.made.o.others = others } }
+
 /// Gives back all memory.
 export positional fn close(m: &Machine) {
   if not m.is_open { return }

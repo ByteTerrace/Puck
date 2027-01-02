@@ -5,6 +5,7 @@
 /// given back, and what is read. The first says whether anybody read the code of the function at all.
 module Summaries
 import Abodes
+import Arenas
 import Core
 import Growable
 import Integers
@@ -377,10 +378,13 @@ export enum How: u8 {
 }
 
 /// All that is known of that, for each type one chain: it is asked for every view that a function finds in a struct.
+/// The rows are numbered from 1, those that another one lent in front of its own.
 export struct Shapes {
-  rows: Lists.List(Lies)
-  /// Of each type of which there is a row one more than the number of the first. Few types have one, and a process has
-  /// some ten thousands of types, of which each module has such a table.
+  lent: [Lies] = []
+  lent_heads: Maps.Map(u32, u32)
+  rows: Lists.List(Lies)  /// Those that were noted here.
+  /// Of each type of which a row was noted here the number of the first of its chain, which can go on among those that
+  /// were lent. Few types have one, and a process has some ten thousands of types.
   heads: Maps.Map(u32, u32)
   known: u64 = 0          // The [type_bit] of each of these, since nearly all that is asked is about none.
   /// The types that somebody asked about since this was last made 0, each by its [type_bit]. A summary that was made of
@@ -395,16 +399,29 @@ export positional fn type_bit(type: u32) -> u64 { return u64(1) << (type % 64) }
 export positional fn first(of: &Shapes, type: u32) -> u32 {
   let bit = type_bit(type)
   of.asked = of.asked | bit
-  return if of.known & bit == 0 then 0 else (of.heads.get(type) else 0)
+  return if of.known & bit == 0 then 0 else of.head(type)
+}
+
+/// The same for who rests nothing on it: nobody is noted as having asked.
+export positional fn head(of: &Shapes, type: u32) -> u32 {
+  return of.heads.get(type) else (of.lent_heads.get(type) else 0)
+}
+
+/// How many rows there are.
+export positional fn count_of(of: &Shapes) -> u32 {
+  return sat(u32(min(length(of.lent), Core.nowhere)) + of.rows.count)
 }
 
 /// The row [nth], counted from 1. [Lies.next] is the one behind it.
-export positional fn row(of: &Shapes, nth: u32) -> Lies { return of.rows.get(i64(nth) - 1) else Lies() }
+export positional fn row(of: &Shapes, nth: u32) -> Lies {
+  let at = i64(nth) - 1
+  return of.lent[at] else (of.rows.get(at - i64(min(length(of.lent), Core.nowhere))) else Lies())
+}
 
 /// Adds [made], in memory of [room], if it is not there.
 export positional fn note(to: &Shapes, room: &Supplies.Supply, made: Lies) {
   // Who adds asks nothing by it.
-  let head = to.heads.get(made.type) else 0
+  let head = to.head(made.type)
   var nth = head
   while nth != 0 bound greatest(u32) {
     let had = to.row(nth)
@@ -417,10 +434,45 @@ export positional fn note(to: &Shapes, room: &Supplies.Supply, made: Lies) {
   // Whoever has the room asks it whether it was enough, and nobody goes on with half of this.
   if room.short { return }
   to.known = to.known | type_bit(made.type)
-  if not Growable.put(into = &to.heads, key = made.type, value = to.rows.count, from = &room.from) { room.mark_short() }
+  if not Growable.put(into = &to.heads, key = made.type, value = to.count_of(), from = &room.from) { room.mark_short() }
 }
 
-/// Has [to], which holds nothing, hold what [of] does, in memory of [room].
+/// Has [to], which holds nothing, hold what [of] does. It shows the rows of [of], which may get no other ones as long
+/// as [to] is in use, or those that were lent to [of], and then those that [of] noted itself go into memory of [room].
 export positional fn copy(to: &Shapes, of: &Shapes, room: &Supplies.Supply) {
+  to.known = of.known
+  if length(of.lent) == 0 {
+    to.lent = of.rows.used()
+    to.lent_heads = of.heads
+    return
+  }
+  to.lent = of.lent
+  to.lent_heads = of.lent_heads
   for one in of.rows.used() { to.note(&room, one) }
+}
+
+// What a set says that noted [n] rows, lent them, noted more and lent them once more is what one says that noted all.
+property(rows: [u8; 24], n: u32 in 0..=24, all: u32 in 0..=24) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 15]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let plain = stack(Shapes)
+  let below = stack(Shapes)
+  let middle = stack(Shapes)
+  let above = stack(Shapes)
+  let count = max(n, all)
+  for k in 0..count {
+    if k == n { middle.copy(&below, &room) }
+    let byte: u8 = rows[k] else 0
+    let one = Lies(type = u32(byte % 5), view = u128(byte / 5 % 4), source = u128(byte / 20))
+    plain.note(&room, one)
+    if k < n { below.note(&room, one) } else { middle.note(&room, one) }
+  }
+  if count == n { middle.copy(&below, &room) }
+  above.copy(&middle, &room)
+  not room.short
+  above.count_of() == plain.count_of()
+  all(for type in 0..6u32 { above.head(type) == plain.head(type) and above.first(type) == plain.first(type) })
+  all(for nth in 0..26u32 { above.row(nth) == plain.row(nth) })
 }

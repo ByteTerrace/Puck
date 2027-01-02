@@ -142,8 +142,7 @@ positional fn publish(
 
 // Whether a fact came since the walk that began with [since] of them, about a type that it [asked] about.
 positional fn is_stale(facts: &Summaries.Shapes, asked: u64, since: u32) -> bool {
-  let came: [Summaries.Lies] = facts.rows.used()[since..] else []
-  return any(for one in came { asked & Summaries.type_bit(one.type) != 0 })
+  return any(for nth in since..facts.count_of() { asked & Summaries.type_bit(facts.row(nth + 1).type) != 0 })
 }
 
 // Whether the rows [a] and [b] of [m] say the same, in the same order.
@@ -452,7 +451,7 @@ positional fn worked_out(
                 or any(for to in order.callees(at) { (changed[to] else 0) == pass })
           })
       if not is_due_anew { continue }
-      let began = facts.rows.count
+      let began = facts.count_of()
       for at in group {
         if not Callorder.has_code(&m, at) { continue }
         said_before[at] = (m.functions.get(at) else Modules.Function()).keeps else { return false }
@@ -460,7 +459,7 @@ positional fn worked_out(
         walked[at] = 0 else { return false }
         grown[at] = 0 else { return false }
         asked_of[at] = 0 else { return false }
-        since[at] = facts.rows.count else { return false }
+        since[at] = facts.count_of() else { return false }
       }
       var first = true
       var is_new = true
@@ -469,7 +468,7 @@ positional fn worked_out(
         for nth in 0..length(group) {
           let at = group[nth]
           if not Callorder.has_code(&m, at) { continue }
-          let more_facts = (knew[at] else 0) != facts.rows.count
+          let more_facts = (knew[at] else 0) != facts.count_of()
           if not due(&cycle, g, walked[at] else 0, more_facts, order.callees(at), grown) { continue }
           if not Crews.goes_on(crew) { return false }
           let f = m.functions.get(at) else { continue }
@@ -506,7 +505,7 @@ positional fn worked_out(
               row.instances = instances
             }
           }
-          let known = facts.rows.count
+          let known = facts.count_of()
           facts.asked = 0
           var says_more = false
           if length(had) == 0 {
@@ -520,8 +519,8 @@ positional fn worked_out(
           }
           if says_more { is_more = true }
           // What is new of views is for all to look at, which is another matter than who calls whom.
-          if facts.rows.count != known { is_new = true }
-          knew[at] = facts.rows.count else { return false }
+          if facts.count_of() != known { is_new = true }
+          knew[at] = facts.count_of() else { return false }
           if not is_more { continue }
           // One that calls itself is due again by this.
           walks = walks + 1 else { return false }
@@ -529,10 +528,10 @@ positional fn worked_out(
           is_new = true
         }
         if first and is_new and length(group) > 1 {
-          if pass == 1 and began != facts.rows.count {
+          if pass == 1 and began != facts.count_of() {
             // Only the last cycle to add facts can still have the same facts on the next pass.
             cycle.group = g
-            cycle.facts = facts.rows.count
+            cycle.facts = facts.count_of()
             cycle.turns = rows.zeros(length(group))
             if rows.short { return false }
             for k in 0..length(group) {
@@ -543,7 +542,7 @@ positional fn worked_out(
               cycle.turns[k] = Turn(said = f.keeps) else { return false }
             }
           } else if pass == 2 {
-            let reused = reuse_rounds(&cycle, &m, &order, g, facts.rows.count, said_before, &asked_of) else {
+            let reused = reuse_rounds(&cycle, &m, &order, g, facts.count_of(), said_before, &asked_of) else {
               return false
             }
             if reused { break }

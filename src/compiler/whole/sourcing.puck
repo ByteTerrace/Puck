@@ -156,6 +156,7 @@ export struct Program {
   chip: [u8] = ""
   isa: [u8] = ""
   shown: Lists.List(Modules.Shown)  /// The modules as they see each other, by the same numbers.
+  names: Subjects.Names    // What names stand for in each of them.
   order: Lists.List(u32)   /// The units in the order in which they were read: each behind what it imports.
   finished: u32            // How many readings of a module are done.
   lies: Summaries.Shapes
@@ -1150,6 +1151,9 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
   for face in p.shown.used() {
     if let at = face.provider { if let row = &p.shown.used()[at] { row.is_bound = true } }
   }
+  let called = stack(Subjects.Names)
+  if let types = &table(&p)[0] { Subjects.note_names(&called, &types, p.shown.used(), &p.room) }
+  p.names = called
   // Which units a reading takes: first all, and then those that [due] names.
   var takes: [bool] = []
   // Once more for what tests ask to be written, and once more for what that asks in turn.
@@ -1922,7 +1926,7 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
   let beside = stack(Lists.List(Subjects.Beside))
   for one in p.beside.used() { if one.path == unit.path { reader.room.push(&beside, one.file) } }
   // The modules as this one sees them: by name all of them, and what was read of those that it names and theirs.
-  let seen: &[Modules.Shown] = reader.room.zeros(p.units.count)
+  let seen: &[Modules.Shown] = reader.scratch.zeros(p.units.count)
   if length(seen) < p.units.count { return false }
   let texts: &[Recalling.Text] = reader.scratch.zeros(if stamps then p.units.count else 0)
   for j in 0..p.units.count {
@@ -1975,6 +1979,7 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
           types = table(&p),
           others = seen,
           here = k,
+          names = p.names,
           proves = unit.is_asked and not p.skims,
           is_wrong = length(file.mistakes) > 0 or unit.closes,
           crew = wave.inner,
@@ -2010,6 +2015,7 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
     unsafe { unit.read = u64(place + read_at) }
     unit.stamp = to.stamp
     unit.told = reader.room.copy(Reading.learned(&to))
+    Reading.rests(&to, p.shown.used())
     if let slot = &p.shown.used()[k] { shows(&slot, &to) }
     if not is_whole { without_memory(&p, &wave, unit.path) }
     // What only its tests need goes behind those ([read_tests]), which wait until all modules are read.

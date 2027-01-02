@@ -130,8 +130,8 @@ positional fn of_row(type: u32, path: u128, which: Which, seed: u64) -> u64 {
 }
 
 positional fn known(k: &Known, facts: &Summaries.Shapes, type: u32, path: u128, which: Which) -> [u128]? {
-  if k.facts != facts.rows.count {
-    k.facts = facts.rows.count
+  if k.facts != facts.count_of() {
+    k.facts = facts.count_of()
     forget(&k)
     return none
   }

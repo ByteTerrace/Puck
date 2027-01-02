@@ -80,9 +80,9 @@ export struct Read {
   /// What the results of an earlier build hang on beside the text of a function ([Recalling]), or nothing without a
   /// store.
   stamp: [u8] = ""
-  /// What this reading sees and learns of where views lie. Its rows lie in [kept], so they go with it.
+  /// What this reading sees and learns of where views lie. What it learns lies in [kept], and what it sees with what it
+  /// works in, until [rests].
   lies: Summaries.Shapes
-  seen_lies: u32             // How many of its rows came from other modules.
   is_too_deep: bool          // Whether it is nested too deep for any walk over it ([Entering.all]).
   /// The word of this that may still lead into memory that the reading is done with, as `Clearing` last found. Then
   /// that memory stays.
@@ -100,6 +100,7 @@ export struct Given {
   types: &[Types.Table]
   others: &[Modules.Shown]
   here: u32
+  names: Subjects.Names                    /// What names stand for in every module of the program.
   /// Whether what its constants ask is proved. Who only calls it needs no more than its heads.
   proves: bool = true
   /// Whether a mistake was told of its text or of what it names, so that something may be missing here.
@@ -142,8 +143,6 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   c.s.desk.room.open(&to.kept.source)
   c.s.work.open(&to.work.source)
   c.work.open(&to.work.source)
-  for row in given.lies { to.lies.note(&c.s.kept, row) }
-  to.seen_lies = to.lies.rows.count
   c.s.tree = given.tree
   c.s.desk.types = given.types
   c.s.book = given.book
@@ -163,11 +162,14 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   c.missed = nowhere
   room_for_digits(&c, given.digits)
   c.s.desk.unknown = c.s.typed(Types.Type(form = .special, name = c.s.run("unknown")))
+  let seen = stack(Summaries.Shapes)
+  for row in given.lies { seen.note(&c.s.work, row) }
+  to.lies.copy(&seen, &c.s.kept)
   c.s.m.name = (given.others[given.here] else Modules.Shown(name = 0)).name
   c.s.m.is_broken = given.is_wrong
   c.s.m.lacks_text = given.is_wrong
+  c.s.names = given.names
   c.s.see(given.others)
-  c.s.speak()
   let node = given.node
   c.s.m.is_interface = c.s.kind(node) == .Interface
   c.s.node = node
@@ -549,13 +551,22 @@ export positional fn heads_only(to: &Read, room: &Supplies.Supply) -> bool {
   to.stamp = ""
   let lies = stack(Summaries.Shapes)
   to.lies = lies
-  to.seen_lies = 0
   to.kept.close()
   return true
 }
 
 /// What the module of [to] learned of where views lie, beside what it was given. It goes with [close].
-export positional fn learned(to: &Read) -> [Summaries.Lies] { return to.lies.rows.used()[to.seen_lies..] else [] }
+export positional fn learned(to: &Read) -> [Summaries.Lies] { return to.lies.rows.used() }
+
+/// Ends what only [all] needs of the other modules: what they learned of views, and the rows by which this one saw
+/// them. From here it sees them as [others] has them, all of which has to last as long as it.
+export positional fn rests(to: &Read, others: &[Modules.Shown]) {
+  let none = stack(Summaries.Shapes)
+  to.lies.lent = []
+  to.lies.lent_heads = none.lent_heads
+  to.writer.s.others = others
+  to.machine.sees(others)
+}
 
 /// Gives back all memory of [to].
 export positional fn close(to: &Read) {

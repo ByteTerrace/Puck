@@ -70,7 +70,7 @@ export struct Made {
   stops_at: u32 = 0
 }
 
-/// What all joins of a module share.
+/// What all joins of a module share. Its maps lie with what the writer works in, and go with that.
 export struct Joined {
   base: Base = Base()
   /// The number of each constant of another module that has a row here, by the name of that module and its number
@@ -85,7 +85,7 @@ export positional fn begin(j: &Joined, c: &Writing.Writer) {
   j.base = base(&c.s.m)
   for k in 0..c.s.m.constants.count {
     let own = c.s.m.constants.get(k) else { break }
-    if own.there != nowhere { put(&c, &j.constants, key(own.home, own.there), k) }
+    if own.there != nowhere { put(&c.work, &j.constants, key(own.home, own.there), k) }
   }
   for k in 0..min(length(c.s.others), 1 << 30) {
     let one = &c.s.others[k] else { break }
@@ -95,12 +95,12 @@ export positional fn begin(j: &Joined, c: &Writing.Writer) {
 
 positional fn key(home: u32, there: u32) -> u64 { return (u64(home) << 32) | there }
 
-positional fn put(c: &Writing.Writer, to: &Maps.Map(u64, u32), of: u64, value: u32) {
-  if not Growable.put(into = &to, key = of, value = value, from = &c.s.kept.from) { c.s.kept.mark_short() }
+positional fn put(room: &Supplies.Supply, to: &Maps.Map(u64, u32), of: u64, value: u32) {
+  if not Growable.put(into = &to, key = of, value = value, from = &room.from) { room.mark_short() }
 }
 
 positional fn put_home(c: &Writing.Writer, j: &Joined, name: u32, value: u32) {
-  if not Growable.put(into = &j.homes, key = name, value = value, from = &c.s.kept.from) { c.s.kept.mark_short() }
+  if not Growable.put(into = &j.homes, key = name, value = value, from = &c.work.from) { c.work.mark_short() }
 }
 
 /// Puts what [made] has behind the rows of the module of [c].
@@ -169,7 +169,7 @@ positional fn constants(c: &Writing.Writer, j: &Joined, made: &Made, to: &[u32])
     }
     let row = c.s.kept.put(&c.s.m.constants, own)
     to[k] = row else { continue }
-    if is_brought { put(&c, &j.constants, key(own.home, own.there), row) }
+    if is_brought { put(&c.work, &j.constants, key(own.home, own.there), row) }
   }
 }
 
@@ -198,7 +198,7 @@ positional fn brought(c: &Writing.Writer, j: &Joined, made: &Made, to: &[u32]) {
     row.ends = moved(&c, &c.s.m.ends, made.ends, own.ends, j.base.ends)
     let number = c.s.kept.put(&c.s.m.functions, row)
     to[k] = number else { continue }
-    put(&c, &c.brought, key(home, own.there), number)
+    put(&c.s.kept, &c.brought, key(home, own.there), number)
   }
   // A version names others that came along.
   for k in 0..length(made.functions) {
