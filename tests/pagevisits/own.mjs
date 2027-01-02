@@ -137,7 +137,7 @@ async function compiler_visit() {
   await press('Keep it');
   says('The edited compiler is built, and the workshop with it');
   await helps('The first one lists commands.');
-  assert.deepEqual((await kept()).filter(one => !/\/(state|edited)$/.test(one)), ['/own/1/mine/drafts', '/own/1/mine/compiler.wasm']);
+  assert.deepEqual((await kept()).filter(one => !/\/(state|edited)$/.test(one)).sort(), ['/own/1/mine/compiler.wasm', '/own/1/mine/drafts']);
   says('It answers, and the workshop has the same bytes as that of the website');
   await holds('The first one');
   await type('The first one', 'The second one');
