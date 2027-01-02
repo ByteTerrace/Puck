@@ -814,10 +814,13 @@ positional fn form_of(
   return none
 }
 
-positional fn say(v: &Parts.Written(65536), text: [u8]) {
-  let many = min(length(text), 65536 - v.count)
-  Views.copy(to = v.bytes[v.count..], from = text[0..many]) else { return }
-  v.count = clamp(v.count + many)
+// Puts [text] behind what [v] holds, as much of it as fits in whole letters, and returns whether all of it did. Nothing
+// belongs behind a part that did not.
+positional fn say(v: &Parts.Written(65536), text: [u8]) -> bool extra {
+  let kept = Utf8.front(text, 65536 - v.count)
+  Views.copy(to = v.bytes[v.count..], from = kept) else { return false }
+  v.count = clamp(v.count + length(kept))
+  return length(kept) == length(text)
 }
 
 // Returns the position of the next code point in [text], or of the previous one.
@@ -892,13 +895,14 @@ positional fn edit(
   var typed: u32 = if breaks then 1 else if indents then 2 else 0
   for c in given.typed { if (c >= ' ' and c != 127) or (is_area and not breaks and c == '\n') { sat(typed += 1) } }
   if (cuts and low != high) or typed > 0 {
-    say(&value, text[0..low] else "")
-    if breaks { say(&value, "\n") }
-    if indents { say(&value, "  ") }
+    // A value that is full takes no later piece, or the text would have a hole.
+    var fits = say(&value, text[0..low] else "")
+    if fits and breaks { fits = say(&value, "\n") }
+    if fits and indents { fits = say(&value, "  ") }
     for c in given.typed {
-      if (c >= ' ' and c != 127) or (is_area and not breaks and c == '\n') { say(&value, [c]) }
+      if fits and ((c >= ' ' and c != 127) or (is_area and not breaks and c == '\n')) { fits = say(&value, [c]) }
     }
-    say(&value, text[high..end] else "")
+    if fits { say(&value, text[high..end] else "") }
     caret = u32(min(u64(low) + typed, 65535))
     anchor = caret
     done.event = ui.event_of(i)
@@ -1233,4 +1237,12 @@ example {
     faces = Screens.single(DotFont.metrics, DotFont.font),
   )
   Drawings.reach_of(&ui, &screen, 1) == 130 * Placements.step
+}
+
+// A value with no more room for a letter ends in front of it.
+example {
+  let v = stack(Parts.Written(65536))
+  v.count = 65535
+  not say(&v, "é") and v.count == 65535
+  say(&v, "a") and v.count == 65536
 }
