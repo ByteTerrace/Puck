@@ -1,0 +1,206 @@
+/// Goes from one screen of the menus to the next, until a level is to be flown or a film is to be shown. The original
+/// has this in `main_frontend.c`.
+module Rounds
+import Bays
+import Bridges
+import Cartridges
+import Concerts
+import Crawls
+import Lobbies
+import ModelFiles
+import Notices
+import Phrases
+import Rolls
+import Rosters
+import Saves
+import Tallies
+import Textures
+import Titles
+
+/// The screens, and how one leaves them: for a level or for something else.
+export enum Screen: u8 {
+  hangar = 0
+  bridge = 1
+  title = 2
+  tally = 3
+  story = 6
+  credits = 8
+  legal = 9
+  concert = 10
+  flight = 11
+  elsewhere = 12
+}
+export struct Round without == {
+  screen: Screen = .title
+  told: u32 = 0
+  was_told: u32 = 0
+  entered: u32 = 0                            // How many screens have begun.
+  title: Titles.Title
+  bridge: Bridges.Bridge
+  bay: Bays.Bay
+  crawl: Crawls.Crawl
+  tally: Tallies.Tally
+  roll: Rolls.Roll
+  notice: Notices.Notice
+  concert: Concerts.Concert
+  library: Rosters.Library                    // The models of the screen.
+}
+
+const shown_levels_at: u32 = 0x800BE814
+const sounds: u32 = 36
+
+// Which story is told before a level, or 255 for none.
+positional fn story_of(level: u32) -> u32 {
+  return match level {
+    0 { 0 }
+    5 { 1 }
+    10 { 2 }
+    15 { 3 }
+    else { 255 }
+  }
+}
+
+/// Begins with a screen.
+export positional fn begin(l: &Lobbies.Lobby, r: &Round, rom: [u8], w: &Rosters.Works, screen: Screen, told: u32) {
+  r.screen = screen
+  r.told = told
+  enter(&l, &r, rom, &w)
+}
+positional fn enter(l: &Lobbies.Lobby, r: &Round, rom: [u8], w: &Rosters.Works) {
+  wrap(r.entered += 1)
+  Lobbies.ask(&l, .silence, 0, 0, 0, 0)
+  Lobbies.ask(&l, .group, sounds, 0, 0, 0)
+  Lobbies.ask(&l, .volume, 0, 0, 0xFE, 0)
+  Lobbies.ask(&l, .volume, 0, 0, 0xFD, 0)
+  Lobbies.apply_volumes(&l)
+  let _ = Phrases.read(
+    rom,
+    "front_TXT",
+    Phrases.Language(l.keeper.player.language) else Phrases.Language.english,
+    &l.book,
+  )
+  Lobbies.begin_screen(&l)
+  Textures.clear(&w.store)
+  w.shelf = ModelFiles.Shelf()
+  r.library.count = 0
+  let level = u32(l.keeper.player.level)
+  if r.screen != .story { l.pictures_shown = 0 }
+  r.was_told = r.told
+  match r.screen {
+    title { Titles.begin(&l, &r.title, rom, &w, r.told) }
+    bridge {
+      let most = highest_of(l.keeper)
+      Bridges.begin(&l, &r.bridge, rom, &w, min(level, most), (1 << (most + 1)) - 1)
+    }
+    hangar { Bays.begin(&l, &r.bay, rom, &w, &r.library, level) }
+    story { Crawls.begin(&l, &r.crawl, rom, &w, &r.library, story_of(level) % 4) }
+    tally { Tallies.begin(&l, &r.tally, rom, &w, &r.library, level, r.told % 4) }
+    credits { Rolls.begin(&l, &r.roll, rom, &w) }
+    legal { Notices.begin(&l, &r.notice, rom, &w, &r.library) }
+    concert { Concerts.begin(&l, &r.concert, &r.title.menu, rom, &w, &r.library) }
+    flight, elsewhere { }
+  }
+}
+positional fn highest_of(k: Saves.Keeper) -> u32 in 0..=18 {
+  let marks = k.player.marks
+  let codes = k.player.codes
+  var most: u32 in 0..=18 = min(u32(k.career.highest), 15)
+  if (codes & Saves.code_all_levels) != 0 { most = 15 }
+  if (marks & Saves.opens_canyon) != 0 or (codes & Saves.code_canyon) != 0 { most = 16 }
+  if (marks & Saves.opens_trench) != 0 or (codes & Saves.code_trench) != 0 { most = 17 }
+  if (marks & Saves.opens_hoth) != 0 or (codes & Saves.code_hoth) != 0 { most = 18 }
+  return most
+}
+// Where to go from the title.
+positional fn after_title(k: &Saves.Keeper, rom: [u8], told: u32) -> Screen {
+  k.player.place = 0
+  if told == Titles.is_silent { return .elsewhere }
+  k.career.from_start = 0
+  let wishes = k.player.wishes
+  if (wishes & .shows_flight) != .none {
+    let level = Cartridges.byte_at(rom, wrap(Cartridges.menu_table_at(shown_levels_at) + k.player.shown_flight))
+    k.player.level = u8(level & 255)
+    k.player.craft = u8(Saves.usual_craft(rom, level))
+    k.player.difficulty = 0
+    return .elsewhere
+  }
+  if (wishes & .hears_music) != .none {
+    k.player.wishes = wishes & ~Saves.Wish.hears_music
+    return .concert
+  }
+  if (k.player.codes & Saves.code_credits) != 0 { return .credits }
+  if (k.player.codes & Saves.code_on_foot) != 0 { return .elsewhere }
+  k.career.had_bridge = 0
+  k.career.had_hangar = 0
+  return .bridge
+}
+positional fn after_craft(k: Saves.Keeper) -> Screen {
+  return if story_of(u32(k.player.level)) != 255 then .story else .flight
+}
+positional fn after_bridge(k: &Saves.Keeper, b: Bridges.Bridge) -> Screen {
+  if b.goes_back { return .title }
+  k.player.level = u8(b.level)
+  k.player.difficulty = 0
+  if b.level != 16 { return .hangar }
+  k.player.craft = 7
+  return after_craft(k)
+}
+
+/// Goes through a tick. False once there is a level to fly, or something else than menus.
+export positional fn update(l: &Lobbies.Lobby, r: &Round, rom: [u8], w: &Rosters.Works) -> bool {
+  let k = &l.keeper
+  match r.screen {
+    title {
+      if Titles.update(&l, &r.title, rom, &w) { return true }
+      r.screen = after_title(&l.keeper, rom, r.told)
+      r.told = 0
+    }
+    bridge {
+      if Bridges.update(&l, &r.bridge, rom, &w) { return true }
+      r.screen = after_bridge(&l.keeper, r.bridge)
+    }
+    hangar {
+      if Bays.update(&l, &r.bay, rom, r.library) { return true }
+      if r.bay.goes_back {
+        r.screen = .bridge
+      } else {
+        k.player.craft = u8(r.bay.result & 255)
+        r.screen = after_craft(k)
+      }
+    }
+    story {
+      if Crawls.update(&l, &r.crawl, rom, r.library) { return true }
+      r.screen = .flight
+    }
+    tally {
+      if Tallies.update(&l, &r.tally) { return true }
+      r.screen = .elsewhere
+    }
+    credits {
+      if Rolls.update(&l, &r.roll, rom) { return true }
+      r.screen = .elsewhere
+      if (k.player.codes & Saves.code_credits) != 0 {
+        k.player.codes = k.player.codes & ~Saves.code_credits
+        r.screen = .title
+      }
+    }
+    legal {
+      if Notices.update(&l, &r.notice) { return true }
+      r.screen = .elsewhere
+    }
+    concert {
+      if Concerts.update(&l, &r.concert, &r.title.menu, rom, w, r.library) { return true }
+      k.player.codes = k.player.codes & ~Saves.code_music
+      r.screen = if (k.player.wishes & .sees_films) != .none then Screen.elsewhere else Screen.title
+    }
+    flight, elsewhere { return false }
+  }
+  // The sound of this screen goes, and then that of all.
+  Lobbies.ask(&l, .silence, 0, 0, 0, 0)
+  if r.screen == .flight or r.screen == .elsewhere {
+    k.player.second = Saves.second_of(k, u32(k.player.level), u32(k.player.craft))
+    return false
+  }
+  enter(&l, &r, rom, &w)
+  return true
+}

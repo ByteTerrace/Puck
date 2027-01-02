@@ -1,5 +1,5 @@
-/// Functions over views: where a value belongs among sorted elements, and what turns around, copies, fills and
-/// compares.
+/// Functions over views: where a value belongs among sorted elements, what turns around, moves, copies, fills and
+/// compares, and numbers of a width in bytes.
 ///
 /// The type comes from the view that you pass, and a rule is a block beside it:
 ///
@@ -117,6 +117,69 @@ workload part(at: u32 in 0..=64, count: u32 in 1..=7, number: u64) {
   write_number(&to, at, count, number)
 }
 
+/// Returns the number that the [count] bytes of [bytes] from [at] on are, the highest first, as formats of networks
+/// have them. Else as [read_number]: bytes behind the end of [bytes] are zeros, so a number that the end cuts off has
+/// zeros for its low bytes, and of more bytes than `T` has the highest are left out. A count of 0 gives 0. [zero] only
+/// says which type `T` is.
+export positional fn read_big_number(bytes: [u8], at: u64, count: u32, zero: T) -> T where T in u16, u32, u64 {
+  let own = min(count, size(T))
+  if own == 0 { return 0 }
+  return bswap(read_number(bytes, sat(at + (count - own)), own, zero)) >> (bits(T) - 8 * own)
+}
+
+// Beside one byte after the other.
+property(bytes: [u8; 16], n: u32 in 0..=16, at: u32 in 0..=18, count: u32 in 0..=12) {
+  var want: u64 = 0
+  for k in 0..count { want = wrap(want << 8) | (if at + k < n then bytes[at + k] else 0) }
+  read_big_number(bytes[0..n], at, count, 0u64) == want
+  read_big_number(bytes[0..n], at, count, 0u32) == wrap(u32(want))
+  read_big_number(bytes[0..n], at, count, 0u16) == wrap(u16(want))
+}
+
+example {
+  read_big_number("\u{1}\u{2}\u{3}", 0, 2, 0u32) == 0x0102
+      and read_big_number("\u{1}\u{2}\u{3}", 1, 4, 0u32) == 0x02030000
+  read_big_number("\u{1}", greatest(u64), greatest(u32), 0u64) == 0
+}
+
+// A length or a field of a record, or a part of one.
+workload usual(at: u32 in 0..=64, count: u32 in 1..=8) { let _ = read_big_number(stack([u8; 72]), at, count, 0u64) }
+
+/// Writes the [count] bytes of [number] into [to] from [at] on, the highest first, as [read_big_number] reads them.
+/// Where [count] is more than `T` has, zeros stand in front, and where it is less, the highest bytes of [number] are
+/// left out. It stops at the end of [to] and does not tell, as [write_number].
+export positional fn write_big_number(to: &[u8], at: u64, count: u32, number: T) where T in u16, u32, u64 {
+  let own = min(count, size(T))
+  if own == 0 { return }
+  write_number(to, at, count - own, T(0))
+  write_number(to, sat(at + (count - own)), own, bswap(number) >> (bits(T) - 8 * own))
+}
+
+// Beside one byte after the other, and no byte outside them or behind the end.
+property(number: u64, n: u32 in 0..=24, at: u32 in 0..=26, count: u32 in 0..=12) {
+  let to = stack([u8; 32])
+  for i in 0..32 { to[i] = 0xAA }
+  write_big_number(&to[0..n], at, count, number)
+  for i in 0..32 {
+    let is_written = i < n and i >= at and i < at + count
+    let behind: u32 = sat(at + count - 1 - i)
+    let byte: u8 = if behind < 8 then wrap(u8(number >> (8 * behind))) else 0
+    to[i] == (if is_written then byte else 0xAA)
+  }
+}
+
+// A whole width, and what [read_big_number] reads of it.
+property(number: u32, at: u32 in 0..=4) {
+  let to = stack([u8; 8])
+  write_big_number(&to, at, 4, number)
+  read_big_number(to, at, 4, 0u32) == number
+}
+
+workload part(at: u32 in 0..=64, count: u32 in 1..=8, number: u64) {
+  let to = stack([u8; 72])
+  write_big_number(&to, at, count, number)
+}
+
 // ---- Elements of any type
 
 /// Of elements that stand with all that the rule picks first, returns how many it picks: in a sorted view, the place
@@ -167,8 +230,196 @@ example {
 // Sorted tables from a few entries to a thousand.
 workload(n: u32 in 0..=1024, one: u32 in 0..1024) {
   let keys = stack([u32; 1024])
-  for i in 0..1024 { keys[i] = i }
+  count_up(to = keys)
   let _ = partition_point(items = keys[0..n], before = (it) { it < one })
+}
+
+/// [partition_point] over the places `0..count`, for sorted things that lie in no view, such as records of a width in
+/// bytes or a column behind a function: of places that stand with all that the rule picks first, returns how many it
+/// picks. It asks and answers as [partition_point] does. A count of 0 gives 0 and asks nothing.
+///
+///     let row = Views.partition_of(count = rows, before = (at) { cell(at) < value })
+///
+/// For a range of places that does not begin at 0, count from its start and add that.
+// [partition_point] is not a call of this: a parameter of a block has no range that an argument gives, so it would ask in
+// each halving whether the place lies in the view.
+export fn partition_of(count: u64, before: fn(at: u64) -> bool) -> u64 where result <= count {
+  var low: u64 = 0
+  var high = count
+  while low < high bound bits(u64) {
+    let middle = low + (high - low) / 2
+    if before(at = middle) { low = middle + 1 } else { high = middle }
+  }
+  return low
+}
+
+// The same places as [partition_point] asks, in the same order, and the same answer, also where nothing is sorted.
+property(of: [u8; most_tried], n: u32 in 0..=most_tried, one: u8) {
+  let asked = stack([u64; 2])
+  let a = partition_point(items = of[0..n], before = (it) {
+    asked[0] = wrap(asked[0] * 67 + it + 1)
+    it < one
+  })
+  let b = partition_of(count = n, before = (at) {
+    let it = of[at] else 0
+    asked[1] = wrap(asked[1] * 67 + it + 1)
+    it < one
+  })
+  a == b and asked[0] == asked[1]
+}
+
+// Places past what a view holds, up to the greatest count.
+example {
+  partition_of(count = greatest(u64), before = (at) { at < 1 << 63 }) == 1 << 63
+  partition_of(count = greatest(u64), before = (_) { true }) == greatest(u64)
+  partition_of(count = 0, before = (_) { true }) == 0
+}
+
+// A table of records in bytes, from a few to a thousand.
+workload(n: u32 in 0..=1024, one: u32 in 0..1024) { let _ = partition_of(count = n, before = (at) { at < one }) }
+
+/// Returns the run of sorted elements that are what is looked for, as a view of [items]: [before] picks those that
+/// stand in front of the run, and [until] those and the run. It is empty, at the place where such an element belongs,
+/// if there is none, and also if [until] picks less than [before] does. It is [partition_point] twice.
+///
+///     let own = Views.equal_range(items = all, before = (it) { it.to < to }, until = (it) { it.to <= to })
+export fn equal_range(items: [T], before: fn(it: T) -> bool, until: fn(it: T) -> bool) -> [T] where T in any {
+  let rest = items[partition_point(items = items, before = before)..]
+  return rest[0..partition_point(items = rest, before = until)]
+}
+
+property(of: [u8; most_tried], n: u32 in 0..=most_tried, one: u8) {
+  // Sorted by counting each byte of [of] as a step up.
+  let some = stack([u32; most_tried])
+  var at: u32 = 0
+  for i in 0..most_tried {
+    wrap(at += of[i] % 2)
+    some[i] = at
+  }
+  let run = equal_range(items = some[0..n], before = (it) { it < one }, until = (it) { it <= one })
+  length(run) == count(for it in some[0..n] where it == one) and all(for it in run { it == one })
+}
+
+example {
+  let keys = stack([1u32, 3, 3, 3, 8])
+  let threes = equal_range(items = keys, before = (it) { it < 3 }, until = (it) { it <= 3 })
+  length(threes) == 3 and threes[0] == 3
+  length(equal_range(items = keys, before = (it) { it < 5 }, until = (it) { it <= 5 })) == 0
+  length(equal_range(items = keys[0..0], before = (it) { it < 3 }, until = (it) { it <= 3 })) == 0
+  length(equal_range(items = keys, before = (it) { it < 8 }, until = (it) { it <= 8 })) == 1
+}
+
+// A few of one key in a sorted table.
+workload(n: u32 in 0..=1024, one: u32 in 0..256) {
+  let keys = stack([u32; 1024])
+  for i in 0..1024 { keys[i] = i / 4 }
+  let _ = equal_range(items = keys[0..n], before = (it) { it < one }, until = (it) { it <= one })
+}
+
+// ---- Places that a query does not give
+//
+// `first_position` gives the first place that a condition picks.
+
+/// Returns the place of the last element that [matches] picks, or `none` if it picks none. It asks from the end on and
+/// stops there.
+export fn last_position(items: [T], matches: fn(it: T) -> bool) -> u64? where T in any where result < length(items) {
+  let n = length(items)
+  for k in 0..n {
+    let at = n - 1 - k
+    if matches(it = items[at]) { return at }
+  }
+  return none
+}
+
+property(of: [u8; most_tried], n: u32 in 0..=most_tried, one: u8) {
+  var want: u64 = most_tried
+  for i in 0..n { if of[i] == one { want = i } }
+  let found = last_position(items = of[0..n], matches = (it) { it == one }) else most_tried
+  found == want
+}
+
+example {
+  let some = stack([7u32, 0, 7, 0])
+  last_position(items = some, matches = (it) { it == 7 }) == 2
+  last_position(items = some, matches = (it) { it == 1 }) == none
+  last_position(items = some[0..0], matches = (_) { true }) == none
+}
+
+// Open blocks of a reader, innermost last.
+workload(n: u32 in 0..=64, one: u32 in 0..64) {
+  let some = stack([u32; 64])
+  count_up(to = some)
+  let _ = last_position(items = some[0..n], matches = (it) { it == one })
+}
+
+/// Returns the first place of `0..count` whose [key] is the greatest, or `none` for a count of 0. It asks for each key
+/// once, in order. The query `max` gives the key and not where it stands. A [count] that is not known to be at most
+/// [most] needs an `else`. [zero] says which type `K` is and nothing else: its value is not read.
+///
+///     let best = Views.greatest_position(count = count, zero = 0u32, key = (at) { shares[at] else 0 }) else 0
+export fn greatest_position(
+  count: u64 in 0..=most,
+  zero: K,
+  key: fn(at: u64) -> K,
+) -> u64? where K in integer where result < count {
+  if count == 0 { return none }
+  var found: u64 = 0
+  var best = key(at = 0)
+  for at in 1..count {
+    let here = key(at = at)
+    if here > best {
+      found = at
+      best = here
+    }
+  }
+  return found
+}
+
+// The delayed paths of a coder, and the lags of a codebook.
+workload(n: u32 in 1..=32, seed: u32) {
+  greatest_position(count = n, zero = 0u32, key = (at) { wrap(seed * (u32(wrap(at)) + 1)) })
+}
+
+/// Returns the first place of `0..count` whose [key] is the least, or `none` for a count of 0. Else as
+/// [greatest_position].
+export fn least_position(
+  count: u64 in 0..=most,
+  zero: K,
+  key: fn(at: u64) -> K,
+) -> u64? where K in integer where result < count {
+  if count == 0 { return none }
+  var found: u64 = 0
+  var best = key(at = 0)
+  for at in 1..count {
+    let here = key(at = at)
+    if here < best {
+      found = at
+      best = here
+    }
+  }
+  return found
+}
+
+property(of: [i8; most_tried], n: u32 in 0..=most_tried) {
+  var high: u64 = 0
+  var low: u64 = 0
+  for i in 1..n {
+    if of[i] > (of[high] else 0) { high = i }
+    if of[i] < (of[low] else 0) { low = i }
+  }
+  let top = greatest_position(count = n, zero = 0i8, key = (at) { of[at] else 0 }) else most_tried
+  let bottom = least_position(count = n, zero = 0i8, key = (at) { of[at] else 0 }) else most_tried
+  top == (if n == 0 then most_tried else high) and bottom == (if n == 0 then most_tried else low)
+}
+
+// Of equals the first, also where all are the least that the type has. The value of `zero` decides nothing.
+example {
+  let some = stack([3i32, 9, 1, 9, 1])
+  greatest_position(count = 5, zero = 0i32, key = (at) { some[at] else 0 }) == 1
+  least_position(count = 5, zero = 100i32, key = (at) { some[at] else 0 }) == 2
+  greatest_position(count = 5, zero = 0i32, key = (_) { least(i32) }) == 0
+  least_position(count = 5, zero = 0i32, key = (_) { greatest(i32) }) == 0
+  greatest_position(count = 0, zero = 0u32, key = (_) { 1u32 }) == none
 }
 
 /// Turns the order of the elements around, in place. It takes half as many swaps as there are elements.
@@ -197,7 +448,7 @@ property(of: [T]) {
 // Bytes, past two registers of 64 lanes: odd rows and even ones, and nothing behind the row changes.
 property(n: u32 in 0..=longest_tried) {
   let some = stack([u8; longest_tried])
-  for i in 0..longest_tried { some[i] = i }
+  count_up(to = some)
   reverse(items = some[0..n])
   for i in 0..longest_tried { some[i] == (if i < n then n - 1 - i else i) }
 }
@@ -340,6 +591,117 @@ property(of: [T; most_tried], value: T, from: u32 in 0..=most_tried, end: u32 in
 workload usual(n: u32 in 0..=24, value: u32) { fill(to = stack([u32; 24])[0..n], value = value) }
 workload long(n: u32 in 1000..=1024, value: u32) { fill(to = stack([u32; 1024])[0..n], value = value) }
 
+/// Gives each element its own place: 0, 1, 2 and so on, as an order begins that is to be sorted. Where `T` cannot count
+/// as far as the view is long, the places begin again as `wrap` cuts them.
+export fn count_up(to: &[T]) where T in integer { for k in 0..length(to) { to[k] = wrap(T(k)) } }
+
+property(from: u32 in 0..=most_tried, end: u32 in 0..=most_tried) {
+  let some = stack([u32; most_tried])
+  for i in 0..most_tried { some[i] = 99 }
+  if let part = &some[from..end] { count_up(to = part) }
+  all(for i in 0..most_tried { some[i] == (if i >= from and i < end then i - from else 99) })
+}
+
+example {
+  let few = stack([u8; 300])
+  count_up(to = few)
+  few[255] == 255 and few[256] == 0 and few[299] == 43
+}
+
+workload(n: u32 in 0..=1024) { count_up(to = stack([u32; 1024])[0..n]) }
+
+/// Writes [with] over every element of [items] that equals [value].
+export fn replace(items: &[T], value: T, with: T) where T in any {
+  for i in 0..length(items) { if items[i] == value { items[i] = with } }
+}
+
+property(of: [u8; most_tried], n: u32 in 0..=most_tried, value: u8, with: u8) {
+  let some = stack([u8; most_tried])
+  some = of
+  replace(items = &some[0..n], value = value, with = with)
+  all(for i in 0..most_tried { some[i] == (if i < n and of[i] == value then with else of[i]) })
+}
+
+// The slashes of a path.
+workload(n: u32 in 0..=260) {
+  let path = stack([u8; 260])
+  for i in 0..260 { path[i] = if i % 8 == 0 then '/' else 'a' }
+  replace(items = path[0..n], value = '/', with = '\\')
+}
+
+/// Turns the elements around in place so that the one at [middle] comes first, and each of the two parts keeps its
+/// order. [middle] has to be known to lie in [items] or just past the end; where it is not, the call needs an `else`,
+/// and then nothing moves. At 0 and at the end the elements stay as they are. It reverses each part and then the whole.
+export fn rotate(items: &[T], middle: u64) where T in any where middle <= length(items) {
+  reverse(items = &items[0..middle])
+  reverse(items = &items[middle..length(items)])
+  reverse(items = items)
+}
+
+property(of: [u32; most_tried], n: u32 in 0..=most_tried, middle: u32 in 0..=most_tried) {
+  let some = stack([u32; most_tried])
+  some = of
+  let part = &some[0..n]
+  let from = min(middle, n)
+  rotate(items = part, middle = from) else { return false }
+  all(for i in 0..most_tried {
+    let want = if i >= n then i else if i < n - from then i + from else i - (n - from)
+    some[i] == (of[want] else 0)
+  })
+}
+
+// The lines that a text was given, moved in front of others.
+workload(n: u32 in 0..=64, middle: u32 in 0..=64) {
+  rotate(items = stack([u32; 64])[0..n], middle = min(middle, n)) else { }
+}
+
+/// Keeps the first element of each run at the front of [items], in order, and returns how many there are. [same] says
+/// whether an element [b] belongs to the run that [a] began, which is the one that was kept. Of sorted elements these
+/// are the distinct ones. Behind them [items] holds what it held or copies of it. An empty view gives 0.
+///
+///     let kept = Views.drop_repeats(items = names, same = (a, b) { a == b })
+export fn drop_repeats(items: &[T], same: fn(a: T, b: T) -> bool) -> u64 where T in any where result <= length(items) {
+  var kept: u64 = 0
+  for i in 0..length(items) {
+    let one = items[i]
+    if kept > 0 and same(a = items[kept - 1], b = one) { continue }
+    items[kept] = one
+    kept += 1
+  }
+  return kept
+}
+
+property(of: [u8; most_tried], n: u32 in 0..=most_tried) {
+  let some = stack([u8; most_tried])
+  for i in 0..most_tried { some[i] = of[i] % 4 }
+  let was = stack([u8; most_tried])
+  was = some
+  let kept = drop_repeats(items = &some[0..n], same = (a, b) { a == b })
+  var want: u64 = 0
+  for i in 0..n {
+    if i == 0 or was[i] != (was[sat(i - 1)] else 0) {
+      (some[want] else 0) == was[i]
+      want += 1
+    }
+  }
+  kept == want and all(for i in n..most_tried { some[i] == was[i] })
+}
+
+// A run goes by its first element, not by the one just in front.
+example {
+  let some = stack([1u32, 2, 3, 4, 8, 9])
+  drop_repeats(items = some, same = (a, b) { b - a < 3 }) == 3
+  some[0] == 1 and some[1] == 4 and some[2] == 8
+  drop_repeats(items = some[0..0], same = (a, b) { a == b }) == 0
+}
+
+// Sorted numbers of which each stands about four times.
+workload(n: u32 in 0..=256) {
+  let some = stack([u32; 256])
+  for i in 0..256 { some[i] = i / 4 }
+  let _ = drop_repeats(items = some[0..n], same = (a, b) { a == b })
+}
+
 // ---- Bytes
 
 // Long views use two vectors per 64-byte chunk.
@@ -417,10 +779,10 @@ property(n: u32 in 0..=longest_tried) {
   // Down over an overlap of every size across a 64-byte boundary, and up, which changes nothing outside.
   let some = stack([u8; longest_tried + most_down + 1])
   for by in 0..=most_down {
-    for i in 0..length(some) { some[i] = i }
+    count_up(to = some)
     copy(to = &some, from = some[by..by + n])
     for i in 0..length(some) { some[i] == (if i < n then i + by else i) }
-    for i in 0..length(some) { some[i] = i }
+    count_up(to = some)
     copy(to = &some[by..], from = some[0..n])
     all(for i in 0..length(some) where i < by or i >= by + n { some[i] == i })
   }
@@ -551,10 +913,8 @@ export fn equals(a: [u8], b: [u8]) -> bool {
 property(n: u32 in 0..=longest_tried) {
   let a = stack([u8; longest_tried + 1])
   let b = stack([u8; longest_tried + 1])
-  for i in 0..longest_tried + 1 {
-    a[i] = u8(i)
-    b[i] = u8(i)
-  }
+  count_up(to = a)
+  count_up(to = b)
   equals(a = a[0..n], b = b[0..n])
   for i in 0..n + 1 {
     for bit in 0..bits(u8) {
@@ -852,7 +1212,7 @@ property(start: u32 in 0..size_of_block, n: u32 in 0..size_of_block, pad: u8) {
 // Every length at every start, and each block of it with the ones that begin behind its end.
 property(start: u32 in 0..size(u64), n: u32 in 0..=longest_text, nth: u32 in 0..=blocks_tried) {
   let text = stack([u8; longest_text + size(u64)])
-  for i in 0..longest_text + size(u64) { text[i] = u8(i) }
+  count_up(to = text)
   let own = text[start..start + n]
   let from = nth * size_of_block
   let block = block_at(own, from, greatest(u8), stack([u8; size_of_block]))

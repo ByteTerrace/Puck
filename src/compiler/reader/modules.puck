@@ -127,6 +127,8 @@ export flags Marks: u32 {
   beyond = 65536
   /// Its header says `discrete`: it is a function of its own, which a call from outside of it calls.
   discrete = 131072
+  /// Calling it requires an unsafe scope, even when the body happens to do nothing.
+  unsafe_call = 262144
 }
 
 /// A function.
@@ -167,6 +169,9 @@ export struct Function {
   payloads: u64 = 0         /// A bit for each open type that must fit in an enum payload.
   buries_secret: u64 = 0    /// A bit for each open type of which it keeps a view in memory,
   buries_view: u64 = 0      /// and for each that it keeps there itself.
+  /// A bit for each open type of which `stack(x)` copies a value into room of the frame, here or in what it calls. A
+  /// view is only the address and the length of its elements, so none is given for such a type.
+  copies: u64 = 0
   instances: u32 = 0        /// The types containing those payloads, to measure once their arguments are known.
   again: u64 = 0            /// A bit for each of its blocks that it can run twice with the same values ([Reruns]),
   unsure: u64 = 0           /// and of those each for which that is so only since the values are not known.
@@ -189,7 +194,10 @@ export struct Function {
   symbol: u32 = 0
   version: u32 = 0
   code: Core.Code = Core.Code()
-  keeps: Spans.Span = Spans.Span()  /// What it does with the memory that it is handed, in [Module.kept].
+  keeps: Spans.Span = Spans.Span()  /// What it does with memory, in the order of [sentences].
+  /// The module number holding [Function.keeps] for an import, or [nowhere] here. An interface can supply the
+  /// declaration even when the call goes to a different [Function.home].
+  keeps_from: u32 = nowhere
   stage: Pir.Stage = .none  /// Of one of the role [Role.pass] which stage of a shader it is,
   of_pass: u32 = nowhere    /// and of which of [Module.passes].
   /// Of a `begin` the name of an input with another module's state that it reads, or 0.
@@ -296,11 +304,8 @@ export positional fn place(inputs: &[Input], names: [[u8]]) {
   for k in 0..length(inputs) {
     let number = inputs[k].is_number
     let name = names[k] else { break }
-    var before: u32 = 0
-    for n in 0..min(length(inputs), length(names)) {
-      if inputs[n].is_number == number and Views.is_less(a = names[n], b = name) { wrap(before += 1) }
-    }
-    inputs[k].place = before
+    inputs[k].place = count(for n in 0..min(length(inputs), length(names)) where inputs[n].is_number == number
+        and Views.is_less(a = names[n], b = name))
   }
 }
 
@@ -407,20 +412,69 @@ export struct Test {
 /// What a function does with memory that it is handed.
 export struct Kept { words: u64x4 = u64x4(0) more: u64x2 = u64x2(0) below: u64x2 = u64x2(0) }
 
+/// One function's sentences in order. During a walk the rows stand together. Once the module is read, equal rows share
+/// a place in the table, with one number for each occurrence.
+export struct Sentences { table: [Kept] = [] order: [u32] = [] count: u32 = 0 }
+
+/// The rows of a walk that are still together.
+export positional fn direct(rows: [Kept]) -> Sentences {
+  let count: u32 = length(rows) else { fault("too many memory summary rows") }
+  return Sentences(table = rows, count = count)
+}
+
+/// What a function of [m] says, in the same order as the walk.
+export positional fn sentences(m: &Module, span: Spans.Span) -> Sentences {
+  if span.count == 0 { return Sentences() }
+  let table = m.kept.used()
+  if length(m.sentence_order) == 0 {
+    let rows = span.view(table) else { fault("missing rows of a memory summary") }
+    return direct(rows)
+  }
+  let order = span.view(m.sentence_order) else { fault("missing memory summary") }
+  return Sentences(table = table, order = order, count = span.count)
+}
+
+/// The rows of the declaration as imported, also where a provider supplies its code. A function can be imported along
+/// with its versions, so the span stays relative to its original module.
+export positional fn declared_rows(m: &Module, others: &[Shown], f: Function) -> Sentences {
+  if f.keeps.count == 0 { return Sentences() }
+  if f.keeps_from == nowhere { return sentences(&m, f.keeps) }
+  let home = &others[f.keeps_from].module[0] else { fault("missing module of a memory summary") }
+  return sentences(&home, f.keeps)
+}
+
+example {
+  let m = stack(Module)
+  let home = stack([Module; 1])
+  home[0].kept = Lists.List(memory = stack([Kept(words = u64x4(3)), Kept(words = u64x4(4))]), count = 2)
+  home[0].sentence_order = stack([1u32, 0, 1])
+  let others = stack([Shown(name = 1, module = &home)])
+  let f = Function(home = 2, marks = .imported, keeps = Spans.Span(at = 1, count = 2), keeps_from = 0)
+  let rows = declared_rows(&m, &others, f)
+  rows.count == 2 and sentence(rows, 0).words.x == 3 and sentence(rows, 1).words.x == 4
+}
+
+/// The row at [n]. The numbers are made from the table itself, never taken from a cache.
+export positional fn sentence(rows: Sentences, n: u32) -> Kept {
+  var at = n
+  if length(rows.order) != 0 { at = rows.order[n] else { fault("missing memory summary number") } }
+  let one = rows.table[at] else { fault("missing memory summary row") }
+  return one
+}
+
 /// Another module that this one names.
 export struct Seen { name: u32 = 0 is_imported: bool = false node: u32 = nowhere at: u32 = nowhere }
 
 /// A module.
 export struct Module {
   name: u32
-  is_raw: bool
   is_broken: bool           /// Whether something in it is wrong, so that others may miss what it would show,
   lacks_text: bool          /// and whether its source could not be read whole, so that parts of it may be missing.
   stops: u32                /// What went wrong in the compiler itself, as a run, or 0,
   stops_at: u32             /// and at which node.
   implements: u32           /// The interface that it implements, or 0,
+  slots: Lists.List(u32)    /// Its function rows in the order of that contract.
   is_interface: bool        /// or whether it is one itself,
-  is_platform: bool         /// and one for a system, so that only a raw module implements it.
   state: u32                /// The type of its state, or 0.
   is_state_exported: bool
   meanings: Lists.List(Meaning)  /// What each of its names stands for,
@@ -439,11 +493,15 @@ export struct Module {
   passes: Lists.List(Pass)
   shown: Lists.List(Snapped)  /// What the passes read of the state and the inputs.
   cells: Lists.List(u32)    /// The names of its cells.
-  stays: bool               /// Whether its bodies stay with it, so that no other module can have them.
   tests: Lists.List(Test)
   sees: Lists.List(Seen)
   kept: Lists.List(Kept)
+  /// The row numbers in function order once the summaries have been shared. While they grow, each span is in
+  /// [Module.kept] itself. The short report left by the reader also uses rows directly.
+  sentence_order: [u32] = []
   core: Core.Rows
+  /// Of each function the name under which its proof is kept, or nothing. It is shorter where nobody asked for more.
+  proofs: Lists.List([u8])
   asked: Lists.List(Asked)  /// What the code of constants asks: who reads proves it.
   /// The numbers of constants. The address of a text or of numbers that a constant shows is where they begin in
   /// [bytes].
@@ -460,13 +518,26 @@ export struct Doubt { node: u32 why: [u8] = "" check: u32 = 0 says: [u8] = "" }
 /// hold.
 export struct Asked { code: Core.Code refused: [Doubt] = [] }
 
+/// Only the modules on a path to an overridden contract have a version local to this instance.
+export struct Scope { choices: Maps.Map(u32, u32) locals: Maps.Map(u32, u32) }
+
 /// Another module as this one sees it. Without a [module] only its name is known: something in it is wrong.
 export struct Shown {
   name: u32                 /// Its name. One that implements an interface is called by that ([Module.implements]),
   own: u32 = 0              /// and this is the same.
   module: &[Module] = []
+  scope: &[Scope] = []
+  aliases: Lists.List(u32) = Lists.List(memory = [])
+  is_bound: bool = false
+  image: [u8] = ""        /// The instance supplying this contract across an image boundary.
+  provider: u32? = none    /// The unit supplying this contract inside the same image.
   is_interface: bool = false
-  is_raw: bool = false
+}
+
+/// Resolves a static provider for the calling unit. An image has no static provider.
+export positional fn provider_of(others: &[Shown], here: u32, face: u32) -> u32? {
+  if let scope = &others[here].scope[0] { if let local = scope.choices.get(face) { return local } }
+  return others[face].provider else none
 }
 
 /// What a proof asks of a module: what its functions say to those who call them, and its constants. The numbers of

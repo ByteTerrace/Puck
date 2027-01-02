@@ -1,0 +1,227 @@
+/// Made-up Dwarf Bulborbs that hunt made-up Pikmin and a captain over made-up ground: `reference/stalkings.h` has the
+/// original do the same.
+module Stalkings
+import Bearings
+import Draws
+import Floorplans
+import Footings
+import Gekkos
+import Grubs
+import Points
+import Pyramids
+import Terrains
+import Texts
+import Walkers
+
+const walkers_most: u32 = 40
+const grubs_most: u32 = 3
+export struct Stalking without == {
+  ground: Terrains.Terrain
+  walkers: [Walkers.Walker; walkers_most]
+  grubs: [Grubs.Grub; grubs_most]
+  traits: Grubs.Traits
+  pyramid: Pyramids.Pyramid
+  meetings: Pyramids.Meetings
+  dice: Floorplans.Dice = Floorplans.Dice()
+}
+
+const thirtieth: Gekkos.Single = Gekkos.one.over(Gekkos.of("30"))
+const tenth: Gekkos.Single = Gekkos.of("0.1")
+const hundredth: Gekkos.Single = Gekkos.of("0.01")
+const scale: Gekkos.Single = Gekkos.of("64")
+const n5: Gekkos.Single = Gekkos.of("5")
+const n100: Gekkos.Single = Gekkos.of("100")
+const lowest: Gekkos.Single = Gekkos.of("-200")
+
+positional fn some(
+  d: &Draws.Draw,
+  least: i32 in 0..=10000,
+  most: i32 in 0..=10000,
+) -> Gekkos.Single where least <= most {
+  return Gekkos.whole(Draws.from(&d, least, most))
+}
+positional fn make_traits(d: &Draws.Draw) -> Grubs.Traits {
+  // One at a time, in the order in which the original's side draws them.
+  let t = stack(Grubs.Traits)
+  t.alert_health = some(&d, 0, 100)
+  t.height = some(&d, 5, 40)
+  t.speed = some(&d, 20, 200)
+  t.turns = some(&d, 1, 10).times(tenth)
+  t.turn_most = some(&d, 2, 60)
+  t.turn_end = some(&d, 5, 180)
+  t.territory = some(&d, 50, 500)
+  t.home = some(&d, 5, 60)
+  t.near = some(&d, 20, 150)
+  t.sight = some(&d, 50, 400)
+  t.sight_height = some(&d, 5, 100)
+  t.view = some(&d, 20, 180)
+  t.search = some(&d, 50, 400)
+  t.search_angle = some(&d, 30, 180)
+  t.shake = some(&d, 30, 150)
+  t.attack = some(&d, 20, 120)
+  t.attack_angle = some(&d, 5, 90)
+  t.hit = some(&d, 20, 150)
+  t.hit_angle = some(&d, 5, 90)
+  t.alert_time = some(&d, 0, 3)
+  t.bounce = Footings.halves(&d, 2)
+  return t
+}
+positional fn aim(w: &Walkers.Walker, d: &Draws.Draw) {
+  w.target = Points.nowhere
+  if Draws.from(&d, 0, 2) == 0 { return }
+  w.target.x = Gekkos.whole(Draws.from(&d, 0, 320) - 160)
+  w.target.z = Gekkos.whole(Draws.from(&d, 0, 320) - 160)
+}
+positional fn fold_grub(g: Grubs.Grub, d: &Draws.Draw, to: &Texts.Writer) {
+  Footings.fold_point(&d, &to, g.body.at)
+  Footings.fold_point(&d, &to, g.body.velocity)
+  Footings.fold_point(&d, &to, g.body.target)
+  Draws.fold_plain(&d, &to, g.body.facing)
+  Draws.fold(&d, &to, u8(g.state))
+  Draws.fold(&d, &to, g.prey else 0xFFFF)
+  Draws.fold_plain(&d, &to, g.alert)
+  Draws.fold_plain(&d, &to, g.health)
+  Draws.fold_plain(&d, &to, g.itch)
+  Draws.fold_plain(&d, &to, g.pace)
+  Draws.fold(
+    &d,
+    &to,
+    (if g.is_ending then 1 else 0)
+        | (if g.holds then 2 else 0)
+        | (if g.is_pushed then 4 else 0)
+        | (if g.can_itch then 8 else 0),
+  )
+  Draws.fold(&d, &to, wrap(g.hits + g.shaken))
+}
+positional fn gap(s: Stalking, a: u16 in 0..Pyramids.bodies_most, b: u16 in 0..Pyramids.bodies_most) -> Gekkos.Single {
+  let off = Points.minus(measured(s, a), measured(s, b))
+  return Points.length_of(off).minus(size(s, a).plus(size(s, b)))
+}
+positional fn grub_of(body: u16 in 0..Pyramids.bodies_most) -> u32 in 0..grubs_most {
+  return min(max(u32(body), 40) - 40, grubs_most - 1)
+}
+// The balls by which the original measures: that of an enemy is where it was a tick ago.
+positional fn measured(s: Stalking, body: u16 in 0..Pyramids.bodies_most) -> Points.Point {
+  return if body >= 40 then s.grubs[grub_of(body)].body.before else s.walkers[min(body, walkers_most - 1)].at
+}
+positional fn size(s: Stalking, body: u16 in 0..Pyramids.bodies_most) -> Gekkos.Single {
+  return if body >= 40 then s.grubs[grub_of(body)].body.radius else s.walkers[min(body, walkers_most - 1)].reach
+}
+positional fn walker_of(s: Stalking, body: u16 in 0..Pyramids.bodies_most) -> Walkers.Walker {
+  return if body >= 40 then s.grubs[grub_of(body)].body else s.walkers[min(body, walkers_most - 1)]
+}
+positional fn put(s: &Stalking, body: u16 in 0..Pyramids.bodies_most, w: Walkers.Walker) {
+  if body >= 40 { s.grubs[grub_of(body)].body = w } else { s.walkers[min(body, walkers_most - 1)] = w }
+}
+
+export positional fn ask(s: &Stalking, d: &Draws.Draw, to: &Texts.Writer) {
+  if not Footings.make(&s.ground, &d) { return }
+  s.ground.has_floor = Draws.from(&d, 0, 4) != 0
+  if not Pyramids.create(&s.pyramid, s.ground.left, s.ground.near, s.ground.right, s.ground.far, scale) { return }
+  s.dice.seed = Draws.next(&d)
+  let world = Walkers.World(time = thirtieth, gravity = Gekkos.whole(Draws.from(&d, 200, 900)))
+  s.traits = make_traits(&d)
+  let cell = some(&d, 10, 60)
+  let radius = some(&d, 5, 30)
+  let mass = Gekkos.whole(Draws.from(&d, 0, 2) * 50)
+  let offset = stack(Points.nowhere)
+  offset.x = Footings.halves(&d, 20).minus(n5)
+  offset.z = Footings.halves(&d, 20).minus(n5)
+  let count: u32 in 1..=40 = clamp(u32(Draws.from(&d, 1, 30)) else 1, 1, 40)
+  for i in 0..count {
+    s.walkers[i] = Walkers.Walker(is_captain = i == 0)
+    s.walkers[i].at.x = s.ground.right.times(some(&d, 0, 100).times(hundredth))
+    s.walkers[i].at.z = s.ground.far.times(some(&d, 0, 100).times(hundredth))
+    s.walkers[i].at.y = Footings.halves(&d, 140)
+    s.walkers[i].before = s.walkers[i].at
+    s.walkers[i].center = s.walkers[i].at
+    s.walkers[i].facing = Bearings.turn.times(some(&d, 0, 99).times(hundredth))
+    if i == 0 { s.walkers[i].mass = Gekkos.whole(Draws.from(&d, 0, 1)) }
+    aim(&s.walkers[i], &d)
+    s.pyramid.bodies[i] = Pyramids.Body(is_piki = i != 0, is_walker = true, prefers_others = i != 0)
+  }
+  let grubs: u32 in 1..=grubs_most = clamp(u32(Draws.from(&d, 1, 3)) else 1, 1, grubs_most)
+  for k in 0..grubs {
+    s.grubs[k] = Grubs.Grub(health = s.traits.health)
+    let g = &s.grubs[k]
+    let x = s.ground.right.times(some(&d, 0, 100).times(hundredth))
+    let z = s.ground.far.times(some(&d, 0, 100).times(hundredth))
+    g.body = Walkers.Walker(
+      at = Points.Point(x = x, y = Footings.halves(&d, 140), z = z),
+      radius = radius,
+      reach = cell,
+      mass = mass,
+      is_other = true,
+    )
+    g.body.center = g.body.at
+    g.body.before = g.body.at
+    g.home = g.body.at
+    g.offset = offset
+    g.body.facing = Bearings.turn.times(some(&d, 0, 99).times(hundredth))
+    Grubs.begin(&g, s.traits, &s.dice)
+    s.pyramid.bodies[40 + k] = Pyramids.Body()
+  }
+  let ticks: u32 in 0..=400 = min(u32(Draws.from(&d, 60, 400)) else 60, 400)
+  let shifts: u32 in 1..=4 = clamp(u32(Draws.from(&d, 1, 4)) else 1, 1, 4)
+  for n in 0..ticks {
+    for i in 0..count {
+      if Draws.from(&d, 0, 24) == 0 { aim(&s.walkers[i], &d) }
+      s.pyramid.bodies[i].is_due = i == 0 or (i + n) % shifts == 0
+      s.pyramid.bodies[i].pass = 0xFFFFFFFF
+      let _ = Pyramids.enter(&s.pyramid, u16(i), s.walkers[i].at, s.walkers[i].reach)
+      Walkers.steer(&s.walkers[i], world)
+    }
+    for k in 0..grubs {
+      let g = &s.grubs[k]
+      if Draws.from(&d, 0, 19) == 0 {
+        let by = some(&d, 0, 10)
+        Grubs.hurt(&g, by, Footings.halves(&d, 8))
+      }
+      if Draws.from(&d, 0, 29) == 0 { g.stuck = Draws.from(&d, 0, 12) }
+      let what = Draws.from(&d, 0, 11)
+      let is_once = g.state == .attacks or g.state == .shakes
+      let cue: Grubs.Cue = if what == 0 and is_once then .acts
+          else if what == 1 and is_once then .swallows
+          else if what > 1 and what < 5 and (is_once or g.is_ending) then .ends
+          else .none
+      Grubs.think(&g, s.walkers[0..count], s.traits, cue, world)
+      let body: u16 in 0..Pyramids.bodies_most = 40 + u16(k)
+      s.pyramid.bodies[body].is_due = (k + n) % shifts == 0
+      s.pyramid.bodies[body].pass = 0xFFFFFFFF
+      let _ = Pyramids.enter(&s.pyramid, body, g.body.at, cell)
+      g.body.before = g.body.center
+      g.body.center = g.body.at
+    }
+    Pyramids.meet(&s.pyramid, &s.meetings, n == 0)
+    for k in 0..s.meetings.count {
+      let m = s.meetings.all[k]
+      let a = stack(walker_of(s, m.a))
+      let b = stack(walker_of(s, m.b))
+      if let way = Walkers.overlap(a, b) {
+        Walkers.bump(&a, &b, way, world.time)
+        put(&s, m.a, a)
+        put(&s, m.b, b)
+      }
+      if m.is_noted { Pyramids.note(&s.pyramid, m.a, m.b, gap(s, m.a, m.b)) }
+    }
+    for i in 0..count {
+      let _ = Walkers.walk(&s.walkers[i], s.ground, world, &s.dice)
+      if s.walkers[i].at.y.less(lowest) {
+        s.walkers[i].at.y = n100
+        s.walkers[i].velocity.y = Gekkos.zero
+      }
+      Footings.fold_point(&d, &to, s.walkers[i].at)
+      Footings.fold_point(&d, &to, s.walkers[i].velocity)
+    }
+    for k in 0..grubs {
+      let g = &s.grubs[k]
+      Grubs.go_on(&g, s.ground, s.traits, world)
+      if g.body.at.y.less(lowest) {
+        g.body.at.y = n100
+        g.body.velocity.y = Gekkos.zero
+      }
+      fold_grub(g, &d, &to)
+    }
+  }
+  Draws.fold_whole(&d, &to, Floorplans.roll(&s.dice))
+}

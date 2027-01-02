@@ -108,7 +108,6 @@ export struct Yard {
   complains_at: Singles.Single                // When one that the player hits says so again.
 }
 
-const distances_at: u32 = 0x800FC550
 const shades_at: u32 = 0x800FC560
 const shots_at: u32 = 0x800FC5B4
 const mountings_at: u32 = 0x800FC5F4
@@ -116,7 +115,7 @@ positional fn read_pair(rom: [u8], at: u32, to: &[Singles.Single; 2]) {
   for i in 0..2u32 { to[i] = Cartridges.single_at(rom, wrap(at + i * 4)) }
 }
 /// Reads from the cartridge what is the same for all of a make.
-export positional fn read(rom: [u8], l: &Rosters.Library, q: &Yard) {
+export positional fn read(rom: [u8], q: &Yard) {
   q.complains_at = zero
   for i in 0..4u32 {
     let at = wrap(Cartridges.table_at(shots_at) + i * 16)
@@ -133,9 +132,6 @@ export positional fn read(rom: [u8], l: &Rosters.Library, q: &Yard) {
     read_pair(rom, wrap(at + 48), &m.up)
     read_pair(rom, wrap(at + 56), &m.kicks)
     q.shades[i] = Shadows.read_cast(rom, shades_at, i)
-    let n = Rosters.find(l, models[i])
-    if n >= Rosters.models_most { continue }
-    for k in 0..2u32 { l.models[n].far[k] = Cartridges.single_at(rom, wrap(Cartridges.table_at(distances_at) + k * 4)) }
   }
 }
 
@@ -143,6 +139,7 @@ export positional fn begin(s: &Stages.Stage, q: &Yard, c: &Minds.Council, slot: 
   let t = &q.all[slot]
   let i = u8(make) % 3
   let size = stack(Commons.set_down(&s, slot, models[i], true))
+  Stages.see_as(&s, slot, .convoy)
   let level = Heads.Head(yaw = zero, pitch = zero)
   t = Freighter(
     make = make,

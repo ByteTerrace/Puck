@@ -173,6 +173,12 @@ export positional fn named(b: [u8], of: Shelf, name: [u8]) -> u32? {
   return none
 }
 
+/// Which one of a kind has this name.
+export positional fn index_of(b: [u8], of: Shelf, name: [u8]) -> u32? {
+  let found = find(b, name) else { return none }
+  return if found.shelf == of then found.n else none
+}
+
 /// Where a record is that has a name, and of which kind.
 export struct Found { shelf: Shelf n: u32 at: u32 }
 /// Finds a record of any kind by its name, as the game does: by a table that the file itself has.
@@ -375,6 +381,15 @@ export positional fn open(rom: [u8], path: [u8], desk: &Unzips.Desk, room: &[u8]
 const paths: [u8] = "level/lv_0/hmp"
 /// How many levels there are. Some are only for films and menus, and three are secret ones.
 export const levels_most: u32 = 21
+// How many tiles of the ground are kept at once, and how many places for lamps.
+positional fn tiles_kept(n: u32, has: Room) -> u32 {
+  if has == .large { return 2048 }
+  return match n { 3 { 400 } 7 { 625 } 5, 14 { 600 } else { 500 } }
+}
+positional fn places_kept(n: u32, has: Room) -> u32 {
+  if has == .large { return 2000 }
+  return match n { 4, 9, 13 { 400 } 11 { 500 } 14 { 600 } 16 { 1000 } else { 300 } }
+}
 
 /// The file with the things of the level [n].
 export positional fn open_things(rom: [u8], n: u32, desk: &Unzips.Desk, room: &[u8]) -> [u8] {
@@ -391,6 +406,7 @@ export positional fn open_things(rom: [u8], n: u32, desk: &Unzips.Desk, room: &[
 export positional fn load(
   rom: [u8],
   n: u32 in 0..levels_most,
+  has: Room,
   desk: &Unzips.Desk,
   room: &[u8],
   things: &[u8],
@@ -398,6 +414,7 @@ export positional fn load(
   night: &Lights.Night,
   l: &Light,
   sea: &Waters.Sea,
+  is_film: bool,
 ) -> u32 {
   let path = stack([u8; 14])
   for i in 0..14 { path[i] = paths[i] }
@@ -405,12 +422,12 @@ export positional fn load(
   let hmp = open(rom, path[..], &desk, &room)
   let tiles = tiles_of(hmp)
   read_ground(hmp, &m)
-  read_lights(hmp, m, .large, 2048, 2000, &night, &l)
+  read_lights(hmp, m, has, tiles_kept(n, has), places_kept(n, has), &night, &l)
   let dat = open_things(rom, n, &desk, &things)
   mark_areas(dat, &m)
   read_water(dat, &m, tiles, &sea)
-  // One of the secret ones stays as it is.
-  if n != 17 { smooth(&m, tiles) }
+  // One of the secret ones stays as it is, and so does each of them in a film.
+  if n != 17 and not is_film { smooth(&m, tiles) }
   return tiles
 }
 
@@ -520,11 +537,17 @@ export positional fn table_of(rom: [u8], n: u32 in 0..levels_most) -> Table {
 }
 
 /// How far the tiles of the ground reach for a camera as high as [y]: the higher it is, the farther.
-export positional fn reach_of(n: u32, y: Singles.Single) -> Singles.Single {
+export positional fn reach_of(n: u32, y: Singles.Single) -> Singles.Single { return reach_between(n, y, n16, n24) }
+/// The same where the one from above is [near] and the one from below [far], as a film can have it.
+export positional fn reach_between(
+  n: u32,
+  y: Singles.Single,
+  near: Singles.Single,
+  far: Singles.Single,
+) -> Singles.Single {
+  if n == 10 { return Singles.of("22") }
   let low = Singles.of(if n == 12 then "-2" else "2")
   let high = Singles.of(if n == 12 then "-20" else "-8")
-  let near = n16
-  let far = n24
   if y.above(low) { return near }
   if y.less(high) { return far }
   return near.plus(far.minus(near).times(y.minus(low)).over(high.minus(low)))

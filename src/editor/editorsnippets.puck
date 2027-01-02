@@ -1,0 +1,202 @@
+/// Writes pieces of code with places to fill in, as the language server and editors write them: `f(n = ${1:n})$0`. Tab
+/// goes from one place to the next, and `$0` is where it ends.
+module EditorSnippets
+import EditorDesks
+import EditorTexts
+import Parts
+import Texts
+
+/// A piece of code with the word that stands for it.
+export positional struct Snippet { word: [u8] code: [u8] says: [u8] }
+
+/// The pieces that the editor knows itself. `$NAME` is the name of the file without its ending, with a capital letter.
+export const all: [Snippet] = [
+  ("module", "module ${1:$NAME}\n\n$0", "A module"),
+  (
+    "export fn",
+    "/// ${1:What it does.}\nexport fn ${2:name}(${3:n: u32}) -> ${4:u32} {\n  $0\n}",
+    "A function that others can call"
+  ),
+  ("fn", "fn ${1:name}(${2:n: u32}) -> ${3:u32} {\n  $0\n}", "A function"),
+  ("example", "example { ${1:name(n = 1)} == ${2:1} }", "A block that must hold"),
+  ("property", "property(${1:n: u32}) {\n  ${2:name(n = n) >= n}\n}", "A block that must hold for every input"),
+  ("struct", "struct ${1:Name} {\n  ${2:member}: ${3:u32}\n}", "A struct"),
+  ("enum", "enum ${1:Name}: u8 { ${2:first} = 0 ${3:second} = 1 }", "An enum"),
+  ("state", "state {\n  ${1:count}: ${2:u32} = ${3:0}\n}", "What a module of a world remembers"),
+  ("tick", "tick {\n  $0\n}", "What happens in each tick"),
+  ("for", "for ${1:k} in 0..${2:count} {\n  $0\n}", "A loop over a range"),
+  ("while", "while ${1:condition} bound ${2:1024} {\n  $0\n}", "A loop with a bound"),
+  ("if let", "if let ${1:one} = ${2:value} {\n  $0\n}", "A block for a value that may be missing")
+]
+
+// A place that Tab goes to, by the number that the snippet gives it.
+struct Place { order: u32 span: Parts.Span }
+
+/// Replaces the bytes from [start] to [end] of the shown text by [code], and selects its first place. Each line behind
+/// the first one gets the indent of the line that it stands in.
+///
+/// Tab goes to the [EditorDesks.most_numbered] places with the lowest numbers, and of places with one number to those
+/// that stand first, and at last to the first `$0`. The text of all other places goes in too, and Tab passes them by.
+export positional fn insert(desk: &EditorDesks.Desk, start: u32, end: u32, code: [u8]) -> bool extra {
+  let n = desk.now
+  if n >= EditorDesks.most_documents { return false }
+  let one = &desk.documents[n]
+  let text = &one.text
+  let line = text.front_of(start)
+  let indent = min(length(line) - length(Texts.trimmed_start_where(line, (c) { c == ' ' })), 64)
+  let w = stack(Texts.Writer(to = desk.scratch))
+  // The places that have the lowest numbers so far, in their order, and where the snippet ends.
+  let places = stack([Place; EditorDesks.most_numbered])
+  var count: u32 in 0..=EditorDesks.most_numbered = 0
+  var last: Parts.Span? = none
+  var k: u64 = 0
+  while k < length(code) bound greatest(u32) {
+    let c = code[k]
+    k += 1
+    if c == '\\' {
+      let next = code[k] else '\\'
+      w.write([next])
+      k += 1
+      continue
+    }
+    if c == '\n' {
+      w.write("\n")
+      w.write_repeated(byte = ' ', count = indent)
+      continue
+    }
+    if c != '$' { w.write([c]) continue }
+    let rest = code[k..]
+    if Texts.starts_with(text = rest, front = "NAME") { write_name(&w, one.path.shown()) k += 4 continue }
+    let is_long = (rest[0] else 0) == '{'
+    var at: u64 = if is_long then 1 else 0
+    var number: u32 = 0
+    var has_digit = false
+    while Texts.is_digit(c = rest[at] else 0) bound greatest(u32) {
+      number = sat(u32(number * 10 + (u32(rest[at] else '0') - '0')))
+      has_digit = true
+      at += 1
+    }
+    if not has_digit { w.write("$") continue }
+    let from = w.used
+    if is_long {
+      // What stands there until somebody writes something else.
+      if (rest[at] else 0) == ':' {
+        at += 1
+        while at < length(rest) and rest[at] != '}' bound greatest(u32) {
+          if Texts.starts_with(text = rest[at..], front = "$NAME") { write_name(&w, one.path.shown()) at += 5 continue }
+          w.write([rest[at]])
+          at += 1
+        }
+      }
+      at += 1
+    }
+    k += at
+    let span = Parts.Span(from = sat(u32(start + from)), bytes = u32(sat(w.used - from)))
+    if number == 0 {
+      if last == none { last = span }
+      continue
+    }
+    var place = count
+    while place > 0 and places[place - 1].order > number bound EditorDesks.most_numbered { place -= 1 }
+    if place >= EditorDesks.most_numbered { continue }
+    // Those behind it move up, and of a full table the last one leaves.
+    var free = min(count, EditorDesks.most_numbered - 1)
+    while free > place bound EditorDesks.most_numbered {
+      places[free] = places[free - 1]
+      free -= 1
+    }
+    places[place] = Place(order = number, span = span)
+    count = min(count + 1, EditorDesks.most_numbered)
+  }
+  let with = w.written() else { return false }
+  if not desk.put(n, start, end, with, .other) { return false }
+  for i in 0..count { desk.stops[i] = places[i].span }
+  desk.stop_count = count
+  if let home = last {
+    desk.stops[count] = home
+    desk.stop_count = count + 1
+  }
+  desk.stop_next = 0
+  if desk.stop_count > 0 { next_stop(&desk, false) }
+  text.note_selection()
+  return true
+}
+
+positional fn write_name(w: &Texts.Writer, path: [u8]) {
+  let name = Texts.last_part(path, '/')
+  let base = name[0..Texts.end_of_part(name, '.')]
+  w.write([Texts.uppercase(c = base[0] else 'M')])
+  w.write(base[1..] else "")
+}
+
+/// Selects the next place of the snippet, or the one before with [is_back]. Returns `false` if there is none, and then
+/// the snippet is done.
+export positional fn next_stop(desk: &EditorDesks.Desk, is_back: bool) -> bool extra {
+  if desk.now >= EditorDesks.most_documents or desk.stop_count == 0 { return false }
+  if is_back {
+    if desk.stop_next < 2 { return false }
+    desk.stop_next -= 2
+  }
+  let nth = desk.stop_next
+  if nth >= desk.stop_count { desk.stop_count = 0 return false }
+  let one = desk.stops[nth % EditorDesks.most_stops]
+  desk.documents[desk.now].text.select(one.from, sat(one.from + one.bytes))
+  desk.stop_next = nth + 1
+  if desk.stop_next >= desk.stop_count { desk.stop_count = 0 }
+  return true
+}
+
+/// Returns whether the caret is still in the place of the snippet that is filled in.
+export positional fn is_at_stop(desk: &EditorDesks.Desk) -> bool {
+  if desk.now >= EditorDesks.most_documents or desk.stop_count == 0 or desk.stop_next == 0 { return false }
+  let one = desk.stops[(desk.stop_next - 1) % EditorDesks.most_stops]
+  let caret = desk.documents[desk.now].text.selection.caret
+  return caret >= one.from and caret <= one.from + one.bytes
+}
+
+example {
+  let desk = stack(EditorDesks.Desk)
+  desk.show(desk.open("/worlds/pond.puck", "  x", false))
+  insert(&desk, 2, 3, "f(a = ${1:one}, b = $2) {\n  $0\n}")
+  desk.documents[0].text.shown() == "  f(a = one, b = ) {\n    \n  }"
+  desk.documents[0].text.selection == Parts.Selection(anchor = 8, caret = 11) and is_at_stop(&desk)
+  // What is typed at a place moves the others.
+  desk.put(0, 8, 11, "1", .typing)
+  next_stop(&desk, false)
+  desk.documents[0].text.selection.caret == 15
+  next_stop(&desk, true)
+  desk.documents[0].text.selection == Parts.Selection(anchor = 8, caret = 9)
+  next_stop(&desk, false) and next_stop(&desk, false)
+  desk.documents[0].text.selection.caret == 23 and not next_stop(&desk, false)
+  desk.documents[0].text.select(0, 0)
+  insert(&desk, 0, 0, all[0].code)
+  Texts.starts_with(text = desk.documents[0].text.shown(), front = "module Pond\n\n")
+}
+
+// A number and a placeholder of any length, as a server may write them.
+example {
+  let desk = stack(EditorDesks.Desk)
+  desk.show(desk.open("/a.puck", "", false))
+  insert(&desk, 0, 0, "a$12345b")
+  desk.documents[0].text.shown() == "ab" and desk.documents[0].text.selection.caret == 1
+  let code = stack([u8; 70000])
+  for k in 0..70000 { code[k] = 'x' }
+  Views.copy(to = code[0..4], from = "${1:") else { return false }
+  code[69999] = '}'
+  desk.documents[0].text.set("")
+  insert(&desk, 0, 0, code)
+}
+
+// More places than a snippet keeps: those with the lowest numbers, in their order, and `$0` behind them.
+example {
+  let desk = stack(EditorDesks.Desk)
+  desk.show(desk.open("/a.puck", "", false))
+  let code: [u8] = "${20:t}${19:s}${18:r}${17:q}${16:p}${15:o}${14:n}${13:m}${12:l}${11:k}${10:j}${9:i}${8:h}${7:g}${6:f}${5:e}${4:d}${3:c}${2:b}${1:a}$0"
+  insert(&desk, 0, 0, code)
+  desk.documents[0].text.shown() == "tsrqponmlkjihgfedcba"
+  for k in 0..16 {
+    desk.documents[0].text.bytes_of(desk.documents[0].text.selected()) == "abcdefghijklmnop"[k..k + 1]
+    next_stop(&desk, false)
+  }
+  desk.documents[0].text.selection == Parts.Selection(anchor = 20, caret = 20) and not next_stop(&desk, false)
+}

@@ -1,0 +1,347 @@
+/// The balls that stand for a body where it touches others: a tree of them for each kind, and where they are for each
+/// body. From `collinfo.cpp` of the original.
+module Parts
+import Floorplans
+import Frames
+import Gekkos
+import Points
+import Poses
+import Scripts
+
+export const balls_most: u32 = 24
+export const no_ball: i32 = -1
+
+export struct Ball without == {
+  radius: Gekkos.Single
+  id: u32 = 0
+  other: u32 = 0
+  offset: Points.Point
+  joint: u32 in 0..Poses.joints_most = 0
+  kind: u32 = 0
+  child: i32 in -1..balls_most = -1
+  next: i32 in -1..balls_most = -1
+  is_whole: bool = false                // Nothing is asked of it but whether it is near: others hang on it.
+}
+export struct Tree without == { balls: [Ball; balls_most] count: u32 in 0..=balls_most = 0 }
+/// Where the balls of a body are.
+export struct Places without == { at: [Points.Point; balls_most] }
+
+/// Four letters as one number.
+export positional fn letters(t: [u8]) -> u32 {
+  return (u32(t[0] else 0) << 24) | (u32(t[1] else 0) << 16) | (u32(t[2] else 0) << 8) | (t[3] else 0)
+}
+/// `CollPart::read`.
+export positional fn read(t: &Tree, text: [u8]) {
+  let s = stack(Scripts.Script(text = text))
+  // For each ball that waits for more that hang on it, how many, and which came last.
+  let waits = stack([i32; 16])
+  let last = stack([i32 in -1..balls_most; 16])
+  let up = stack([i32 in -1..balls_most; 16])
+  var depth: u32 in 0..16 = 0
+  t.count = 0
+  waits[0] = 1
+  last[0] = -1
+  up[0] = -1
+  while t.count < balls_most bound balls_most + 16 {
+    while waits[depth] <= 0 bound 16 {
+      if depth == 0 { return }
+      depth -= 1
+    }
+    waits[depth] = wrap(waits[depth] - 1)
+    let n = t.count
+    if n >= balls_most { return }
+    t.count = n + 1
+    let children = Scripts.whole(&s)
+    let radius = Scripts.single(&s)
+    let id = letters(Scripts.word(&s))
+    let other = letters(Scripts.word(&s))
+    let x = Scripts.single(&s)
+    let y = Scripts.single(&s)
+    let offset = Points.Point(x = x, y = y, z = Scripts.single(&s))
+    let joint: u32 in 0..Poses.joints_most = u32(Scripts.whole(&s)) else 0
+    t.balls[n] = Ball(
+      radius = radius,
+      id = id,
+      other = other,
+      offset = offset,
+      joint = joint,
+      kind = u32(Scripts.whole(&s)) else 0,
+    )
+    if let before = u32(last[depth]) {
+      t.balls[before].next = i32(n)
+    } else if let parent = u32(up[depth]) {
+      t.balls[parent].child = i32(n)
+    }
+    last[depth] = i32(n)
+    if children > 0 and depth < 15 {
+      depth += 1
+      waits[depth] = children
+      last[depth] = -1
+      up[depth] = i32(n)
+    }
+  }
+}
+/// `CollTree::update`: each ball goes with its joint.
+export positional fn update(t: Tree, p: Poses.Pose, to: &Places) {
+  for i in 0..t.count { to.at[i] = Frames.placed_by_join(p.frames[t.balls[i].joint], t.balls[i].offset) }
+}
+/// `getAllCollPartToArray` and `getRandomCollPart`: one of the first 16 balls at random, counted in the original's
+/// order.
+export positional fn any(t: Tree, dice: &Floorplans.Dice) -> u32 in 0..balls_most {
+  let all = stack([u32 in 0..balls_most; 16])
+  var count: u32 in 0..=16 = 0
+  if t.count == 0 { return 0 }
+  let todo = stack([i32 in -1..balls_most; 64])
+  var left: u32 in 0..=64 = 1
+  todo[0] = 0
+  while left > 0 bound 256 {
+    left -= 1
+    let n: u32 in 0..balls_most = u32(todo[left]) else { continue }
+    if count >= 16 { continue }
+    all[count] = n
+    count += 1
+    // What comes after: the next one with its own, and then the first that hangs on it with its own. The last one put
+    // down here is taken first.
+    if left > 56 { break }
+    let side = t.balls[n].next
+    let child = t.balls[n].child
+    todo[left] = child
+    todo[left + 1] = side
+    left += 2
+  }
+  return all[min(u32(max(Gekkos.whole(i32(count)).times(Floorplans.part(&dice)).cut(), 0)), 15)]
+}
+
+// ---- Tubes
+
+/// `isTube` or `isTubeTree`: from one ball to the first that hangs on it.
+export positional fn is_tube(t: Tree, n: u32 in 0..balls_most) -> bool {
+  return t.balls[n].kind != 0 and t.balls[n].child != -1
+}
+/// `makeTubeTree` of the ball with a name: each one that something hangs on becomes a tube.
+export positional fn make_tubes(t: &Tree, name: u32) {
+  let is_in = stack([bool; balls_most])
+  for i in 0..t.count {
+    if t.balls[i].id == name {
+      is_in[i] = true
+      break
+    }
+  }
+  // What hangs on one comes after it in the file.
+  for i in 0..t.count {
+    if not is_in[i] { continue }
+    t.balls[i].kind = if t.balls[i].child != -1 then 2 else 0
+    var next: i32 in -1..balls_most = t.balls[i].child
+    for _ in 0..balls_most {
+      let k = u32(next) else { break }
+      is_in[k] = true
+      next = t.balls[k].next
+    }
+  }
+}
+/// `Tube::getPosRatio`: how far along the tube a place is.
+export positional fn along(t: Tree, p: Places, n: u32 in 0..balls_most, at: Points.Point) -> Gekkos.Single {
+  let end: u32 in 0..balls_most = u32(t.balls[n].child) else { return Gekkos.zero }
+  let off = Points.minus(p.at[end], p.at[n])
+  return Points.dot(Points.way_of(off), Points.minus(at, p.at[n])).over(Points.length_of(off))
+}
+/// `Tube::setPos`.
+export positional fn place_along(t: Tree, p: Places, n: u32 in 0..balls_most, part: Gekkos.Single) -> Points.Point {
+  let end: u32 in 0..balls_most = u32(t.balls[n].child) else { return p.at[n] }
+  return Points.plus(p.at[n], Points.times(Points.minus(p.at[end], p.at[n]), part))
+}
+/// `CRSplineTangent`, as `calcPoseMatrix` asks for it: which way the tube goes there, with those before and after it.
+export positional fn way_along(t: Tree, p: Places, n: u32 in 0..balls_most, part: Gekkos.Single) -> Points.Point {
+  let end: u32 in 0..balls_most = u32(t.balls[n].child) else { return Points.nowhere }
+  var first = p.at[n]
+  for i in 0..t.count {
+    if t.balls[i].kind != 2 { continue }
+    var next: i32 in -1..balls_most = t.balls[i].child
+    for _ in 0..balls_most {
+      let k = u32(next) else { break }
+      if k == n { first = p.at[i] }
+      next = t.balls[k].next
+    }
+  }
+  var last = p.at[end]
+  if let after = u32(t.balls[end].child) { if t.balls[after].kind == 2 { last = p.at[after] } }
+  let square = part.times(part)
+  let a = Gekkos.fused(Gekkos.of("-1.5"), square, two.times(part)).minus(Gekkos.half)
+  let b = Gekkos.fused_less(Gekkos.of("4.5"), square, Gekkos.of("5").times(part))
+  let c = Gekkos.fused(Gekkos.of("-4.5"), square, Gekkos.of("4").times(part)).plus(Gekkos.half)
+  let d = Gekkos.fused_less(Gekkos.of("1.5"), square, part)
+  return Points.plus(
+    Points.plus(Points.plus(Points.times(first, a), Points.times(p.at[n], b)), Points.times(p.at[end], c)),
+    Points.times(last, d),
+  )
+}
+const two: Gekkos.Single = Gekkos.of("2")
+/// `Tube::collide`: a ball against a tube, and the way out of it for the ball.
+export positional fn tube_way(
+  t: Tree,
+  p: Places,
+  scale: Gekkos.Single,
+  n: u32 in 0..balls_most,
+  at: Points.Point,
+  radius: Gekkos.Single,
+) -> Points.Point? {
+  let end: u32 in 0..balls_most = u32(t.balls[n].child) else { return none }
+  let off = Points.minus(p.at[end], p.at[n])
+  let long = Points.length_of(off)
+  if long.same(Gekkos.zero) { return none }
+  let part = Points.dot(Points.way_of(off), Points.minus(at, p.at[n])).over(long)
+  let out = Points.minus(Points.plus(Points.times(off, part), p.at[n]), at)
+  let wide = Gekkos.fused(
+    Gekkos.one.minus(part),
+    t.balls[n].radius.times(scale),
+    t.balls[end].radius.times(scale).times(part),
+  )
+  let over = radius.plus(wide).minus(Points.length_of(out))
+  if part.less(Gekkos.zero) or part.above(Gekkos.one) or over.less(Gekkos.zero) { return none }
+  return Points.times(Points.way_of(out), over.negated())
+}
+// `CollPart::collide`.
+positional fn meet(
+  a: Tree,
+  at_a: Places,
+  scale_a: Gekkos.Single,
+  i: u32 in 0..balls_most,
+  b: Tree,
+  at_b: Places,
+  scale_b: Gekkos.Single,
+  k: u32 in 0..balls_most,
+) -> Points.Point? {
+  if is_tube(a, i) {
+    return if is_tube(b, k) then none else tube_way(a, at_a, scale_a, i, at_b.at[k], b.balls[k].radius.times(scale_b))
+  }
+  if is_tube(b, k) { return tube_way(b, at_b, scale_b, k, at_a.at[i], a.balls[i].radius.times(scale_a)) }
+  return way_out(at_a.at[i], a.balls[i].radius.times(scale_a), at_b.at[k], b.balls[k].radius.times(scale_b))
+}
+positional fn is_simple(t: Tree, n: u32 in 0..balls_most) -> bool {
+  return t.balls[n].child == -1 or t.balls[n].kind != 0
+}
+
+// ---- To touch
+
+/// Two balls that touch: one of [first] of the two bodies, 0 or 1, and one of the other, with the way out of it.
+export struct Contact without == {
+  first: u32 in 0..2 = 0 one: u32 in 0..balls_most = 0 other: u32 in 0..balls_most = 0 way: Points.Point
+}
+export const contacts_most: u32 = 64
+export struct Contacts without == { all: [Contact; contacts_most] count: u32 in 0..=contacts_most = 0 }
+positional fn way_out(a: Points.Point, ra: Gekkos.Single, b: Points.Point, rb: Gekkos.Single) -> Points.Point? {
+  let off = Points.minus(b, a)
+  let gap = Points.length_of(off).minus(rb.plus(ra))
+  if gap.above(Gekkos.zero) { return none }
+  return Points.times(Points.way_of(off), gap)
+}
+/// `CollTree::checkCollision`: the first two balls that touch, for two walkers or for two of which none is one.
+export positional fn touch_once(
+  a: Tree,
+  at_a: Places,
+  scale_a: Gekkos.Single,
+  b: Tree,
+  at_b: Places,
+  scale_b: Gekkos.Single,
+  to: &Contacts,
+) {
+  to.count = 0
+  if a.count == 0 or b.count == 0 { return }
+  var i: u32 in 0..balls_most = 0
+  var k: u32 in 0..balls_most = 0
+  for _ in 0..1024 {
+    let x = a.balls[i].child
+    let y = b.balls[k].child
+    if let way = meet(a, at_a, scale_a, i, b, at_b, scale_b, k) {
+      if is_simple(a, i) and is_simple(b, k) {
+        to.all[0] = Contact(one = i, other = k, way = way)
+        to.count = 1
+        return
+      }
+      if let n = u32(x) {
+        i = n
+      } else if let n = u32(y) {
+        k = n
+      } else {
+        to.all[0] = Contact(one = i, other = k, way = way)
+        to.count = 1
+        return
+      }
+    } else if let n = u32(a.balls[i].next) {
+      i = n
+    } else if let n = u32(b.balls[k].next) {
+      k = n
+    } else {
+      return
+    }
+  }
+}
+struct Level {
+  side: u32 in 0..2 = 0 one: i32 in -1..balls_most = -1 other: i32 in -1..balls_most = -1
+  from: i32 in -1..balls_most = -1 is_top: bool = false
+}
+/// `CollTree::checkCollisionMulti`: all that touch, for a walker and something else. Where it goes deeper into the
+/// second body the original has the two change places.
+export positional fn touch_all(
+  a: Tree,
+  at_a: Places,
+  scale_a: Gekkos.Single,
+  b: Tree,
+  at_b: Places,
+  scale_b: Gekkos.Single,
+  to: &Contacts,
+) {
+  to.count = 0
+  if a.count == 0 or b.count == 0 { return }
+  let levels = stack([Level; 32])
+  var depth: u32 in 0..32 = 0
+  levels[0] = Level(one = 0, other = 0, from = 0, is_top = true)
+  for _ in 0..65536 {
+    let l = levels[depth]
+    let i: u32 in 0..balls_most = u32(l.one) else {
+      if depth == 0 { return }
+      depth -= 1
+      continue
+    }
+    let k: u32 in 0..balls_most = u32(l.other) else {
+      levels[depth].one = if l.side == 0 then a.balls[i].next else b.balls[i].next
+      levels[depth].other = l.from
+      continue
+    }
+    // Where it goes on when it comes back to this level.
+    levels[depth].other = if l.side == 0 then b.balls[k].next else a.balls[k].next
+    let hit: Points.Point? = if l.side == 0 then meet(a, at_a, scale_a, i, b, at_b, scale_b, k)
+        else meet(b, at_b, scale_b, i, a, at_a, scale_a, k)
+    let x = if l.side == 0 then a.balls[i].child else b.balls[i].child
+    let y = if l.side == 0 then b.balls[k].child else a.balls[k].child
+    let is_simple_one = if l.side == 0 then is_simple(a, i) else is_simple(b, i)
+    let is_simple_other = if l.side == 0 then is_simple(b, k) else is_simple(a, k)
+    let same = Level(side = l.side, one = l.one, other = y, from = y)
+    let swapped = Level(side = 1 - l.side, one = l.other, other = x, from = x)
+    let out = hit else {
+      // What hangs on a tube is looked at also where the tube itself isn't touched.
+      if l.is_top or depth >= 31 or ((x == -1 or not is_simple_one) and (y == -1 or not is_simple_other)) { continue }
+      depth += 1
+      levels[depth] = if x != -1 and is_simple_one then swapped else same
+      continue
+    }
+    if is_simple_one and is_simple_other {
+      if to.count < contacts_most {
+        to.all[to.count] = Contact(first = l.side, one = i, other = k, way = out)
+        to.count += 1
+      }
+      if (x == -1 and y == -1) or depth >= 31 { continue }
+      depth += 1
+      levels[depth] = if l.is_top
+          then if x != -1 then Level(side = l.side, one = x, other = l.other, from = l.other) else same
+          else if y != -1 then same
+          else swapped
+      continue
+    }
+    if depth >= 31 { continue }
+    depth += 1
+    levels[depth] = if x == -1 then Level(side = l.side, one = l.one, other = y, from = y)
+        else if y == -1 and not l.is_top then Level(side = 1 - l.side, one = l.other, other = x, from = x)
+        else Level(side = l.side, one = x, other = l.other, from = l.other)
+  }
+}

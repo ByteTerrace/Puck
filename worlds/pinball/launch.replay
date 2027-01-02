@@ -15,8 +15,8 @@ seed 7
 395  trigger 1 left 0
 420  press 1 right_shoulder
 432  release 1 right_shoulder
-600  holds pinball 7fe224594d66d26ddd7ae2baafebc648
+600  holds pinball ab3b24b711c3878600751983d446df6f
 900  press 1 south
 960  release 1 south
-1500 holds pinball cb61bbeed1025b81295081704f6255e6
+1500 holds pinball da30d334765db2d004eb0085cef84de5
 1500 end

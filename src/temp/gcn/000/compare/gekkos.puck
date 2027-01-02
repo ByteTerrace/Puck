@@ -1,0 +1,429 @@
+/// The numbers of the console: what its processor, the Gekko, makes of a `float`, worked out with whole numbers alone.
+/// So a tick can use them, and every machine comes to the same bits.
+///
+/// Three things set it apart from a processor of today. A result below the least normal number becomes 0, and that is
+/// settled before it is rounded. A product and a sum can be one step with one rounding, and the original's compiler
+/// makes such a step wherever it can ([fused], [fused_less], [less_fused]). And there is no square root, only a guess
+/// of one over it from a table in the chip, which the game multiplies with the number and takes for the root ([root]).
+///
+/// All that is no number is one number here, [nothing].
+module Gekkos
+import Decimals
+
+/// A `float`. Two of them are compared by [same]: 0 and -0 are the same, and what is no number is not even the same as
+/// itself.
+export struct Single without == { bits: u32 = 0 }
+
+const sign: u32 = 0x80000000
+const infinite: u32 = 0x7F800000
+/// What is no number.
+export const nothing: Single = Single(bits = 0x7FC00000)
+export const zero: Single = Single(bits = 0)
+export const one: Single = Single(bits = 0x3F800000)
+export const half: Single = Single(bits = 0x3F000000)
+
+/// Reads a constant of the source, such as `Gekkos.of("0.017453292")`.
+export positional fn of(text: [u8]) -> Single {
+  let d = Decimals.read(text, 0)
+  let bits = Decimals.bits_of(text, d, .single) else { fault("this is no number") }
+  return Single(bits = u32(bits) else 0)
+}
+
+positional fn is_nothing(bits: u32) -> bool { return bits & ~sign > infinite }
+/// Whether [a] is no number.
+export positional fn is_none(a: Single) -> bool { return is_nothing(a.bits) }
+
+// The 24 digits of a finite number other than 0, the highest of them set, and its power as a normal number has it. That
+// is below 1 where the number is smaller than those, as a file can hold them.
+positional struct Parts { digits: u32 in 0x800000..=0xFFFFFF power: i32 in -22..=255 }
+positional fn parts(size: u32) -> Parts {
+  let e = (size >> 23) & 255
+  let low = size & 0x7FFFFF
+  if e != 0 { return (low | 0x800000, i32(e)) }
+  let empty = min(lzcnt(low), 31) - min(lzcnt(low), 8)
+  return (((low << empty) & 0x7FFFFF) | 0x800000, 1 - i32(empty))
+}
+
+// The nearest number to one with the power [e] whose highest digit is bit 61 of [m], or whatever [m] has instead of it.
+// The lowest bit of [m] may stand for all that was cut below it.
+positional fn put(minus: u32, e: i32 in -700..=800, m: u64 in 1..=0x7FFFFFFFFFFFFFFF) -> Single {
+  let empty = clamp(lzcnt(m), 1, 63)
+  let up = e + 2 - i32(empty)
+  if up < 1 { return Single(bits = minus) }
+  if up > 254 { return Single(bits = minus | infinite) }
+  let whole = m << (empty - 1)
+  let digits = wrap(whole + 0x3FFFFFFFFF + ((whole >> 39) & 1)) >> 39
+  return Single(bits = minus | wrap((u32(up - 1) << 23) + u32(digits)))
+}
+
+// The sum of two numbers with 62 digits, of which the lowest 14 are 0.
+positional fn joined(
+  is_minus: u32,
+  e: i32 in -300..=600,
+  m: u64 in 0x2000000000000000..=0x3FFFFFFFFFFFC000,
+  is_less: u32,
+  f: i32 in -300..=600,
+  n: u64 in 0x2000000000000000..=0x3FFFFFFFFFFFC000,
+) -> Single {
+  let first = e > f or (e == f and m >= n)
+  let apart = clamp(if first then e - f else f - e, 0, 63)
+  let large = if first then m else n
+  let small = if first then n else m
+  let minus = if first then is_minus else is_less
+  // What goes lost stands more than 48 digits below the highest, so one bit says all of it.
+  let low = (small >> apart) | (if (small << (63 - apart)) << 1 != 0 then 1 else 0)
+  let power = max(e, f)
+  if is_minus == is_less { return put(minus, power, large + low) }
+  let m2 = large - low else 0
+  if m2 == 0 { return zero }
+  return put(minus, power, m2)
+}
+
+// Nearly all numbers of a game are normal, and so is what comes of them. [plus] and [fused] work those out on a short way
+// without a jump that hangs on them, and leave the rest to [any_sum] and [any_fused], which take any.
+const first_normal: u32 = 0x800000
+
+/// `a + b`.
+export positional fn plus(a: Single, b: Single) -> Single {
+  let x = a.bits & ~sign
+  let y = b.bits & ~sign
+  // The larger one first: its sign is that of the sum.
+  let large = max(x, y)
+  let small = min(x, y)
+  let minus = (if x >= y then a.bits else b.bits) & sign
+  if large >= infinite or small < first_normal { return any_sum(a, b) }
+  let apart = min((large >> 23) - (small >> 23), 63)
+  let high = u64((large & 0x7FFFFF) | 0x800000) << 38
+  let all = u64((small & 0x7FFFFF) | 0x800000) << 38
+  let low = (all >> apart) | (if (all << (63 - apart)) << 1 != 0 then 1 else 0)
+  let m: u64 = if (a.bits ^ b.bits) & sign != 0 then wrap(high - low) else high + low
+  if m == 0 { return zero }
+  return put(minus, i32(large >> 23), m) else nothing
+}
+property(a: u32, b: u32) {
+  plus(Single(bits = a), Single(bits = b)).bits == any_sum(Single(bits = a), Single(bits = b)).bits
+}
+// The same of two that lie near one another.
+property(a: u32, far: i32 in -0x0E000000..=0x0E000000, is_less: bool) {
+  let b = wrap(a + wrap(u32(far))) ^ (if is_less then sign else 0)
+  plus(Single(bits = a), Single(bits = b)).bits == any_sum(Single(bits = a), Single(bits = b)).bits
+}
+workload(a: u32 in 0x3E000000..=0x44000000, b: u32 in 0x3E000000..=0x44000000) {
+  plus(Single(bits = a), Single(bits = b))
+}
+
+// The sum of any two numbers.
+positional fn any_sum(a: Single, b: Single) -> Single {
+  let x = a.bits & ~sign
+  let y = b.bits & ~sign
+  if x >= infinite or y >= infinite { return endless_sum(a.bits, b.bits) }
+  if x == 0 or y == 0 {
+    return if y != 0 then settled(b) else if x != 0 then settled(a) else Single(bits = a.bits & b.bits)
+  }
+  let p = parts(x)
+  let q = parts(y)
+  return joined(a.bits & sign, p.power, u64(p.digits) << 38, b.bits & sign, q.power, u64(q.digits) << 38)
+}
+
+// A number as a result: one below the least normal number is 0.
+positional fn settled(a: Single) -> Single {
+  return if a.bits & infinite == 0 then Single(bits = a.bits & sign) else a
+}
+
+// The sum where one of the two is infinite or no number.
+positional fn endless_sum(a: u32, b: u32) -> Single {
+  let x = a & ~sign
+  let y = b & ~sign
+  if x > infinite or y > infinite or (x == infinite and y == infinite and a != b) { return nothing }
+  return Single(bits = if x == infinite then a else b)
+}
+
+/// `a - b`.
+export positional fn minus(a: Single, b: Single) -> Single { return plus(a, negated(b)) }
+
+/// `a * b`.
+export positional fn times(a: Single, b: Single) -> Single {
+  let minus = (a.bits ^ b.bits) & sign
+  let x = a.bits & ~sign
+  let y = b.bits & ~sign
+  if x >= infinite or y >= infinite { return endless_product(minus, x, y) }
+  if x == 0 or y == 0 { return Single(bits = minus) }
+  let p = parts(x)
+  let q = parts(y)
+  let m = u64(p.digits) * q.digits
+  let top = u32(m >> 47)
+  let up = p.power + q.power + i32(top) - 127
+  if up < 1 { return Single(bits = minus) }
+  if up > 254 { return Single(bits = minus | infinite) }
+  let whole = m << (1 - top)
+  let digits = (whole + 0x7FFFFF + ((whole >> 24) & 1)) >> 24
+  return Single(bits = minus | wrap((u32(up - 1) << 23) + u32(digits)))
+}
+workload(a: u32 in 0x3E000000..=0x44000000, b: u32 in 0x3E000000..=0x44000000) {
+  times(Single(bits = a), Single(bits = b))
+}
+
+// The product where one of the two is infinite or no number.
+positional fn endless_product(minus: u32, x: u32, y: u32) -> Single {
+  if x > infinite or y > infinite or x == 0 or y == 0 { return nothing }
+  return Single(bits = minus | infinite)
+}
+
+/// `a * b + c` in one step, rounded once.
+export positional fn fused(a: Single, b: Single, c: Single) -> Single {
+  let e = (a.bits >> 23) & 255
+  let f = (b.bits >> 23) & 255
+  let g = (c.bits >> 23) & 255
+  if e == 0 or f == 0 or g == 0 or e == 255 or f == 255 or g == 255 { return any_fused(a, b, c) }
+  let m = u64((a.bits & 0x7FFFFF) | 0x800000) * ((b.bits & 0x7FFFFF) | 0x800000)
+  let top = u32(m >> 47)
+  let x = m << (15 - top)
+  let y = u64((c.bits & 0x7FFFFF) | 0x800000) << 38
+  let power = i32(e + f + top) - 127
+  let left = power - i32(g)
+  // Which of the two is the larger one, without a jump.
+  let is_first = left * 2 + (if x >= y then 1 else 0) > 0
+  let large = if is_first then x else y
+  let small = if is_first then y else x
+  let apart = u32(min(abs(left), 63))
+  let low = (small >> apart) | (if (small << (63 - apart)) << 1 != 0 then 1 else 0)
+  let minus = a.bits ^ b.bits
+  let all: u64 = if (minus ^ c.bits) & sign != 0 then wrap(large - low) else wrap(large + low)
+  if all == 0 { return zero }
+  return put((if is_first then minus else c.bits) & sign, max(power, i32(g)), all) else nothing
+}
+property(a: u32, b: u32, c: u32) {
+  let r = any_fused(Single(bits = a), Single(bits = b), Single(bits = c))
+  fused(Single(bits = a), Single(bits = b), Single(bits = c)).bits == r.bits
+}
+// The same where the sum lies near the opposite of the product.
+property(a: u32 in 0x30000000..=0x4F000000, b: u32 in 0x30000000..=0x4F000000, far: i32 in -0x0E000000..=0x0E000000) {
+  let p = times(Single(bits = a), Single(bits = b)).bits
+  let c = Single(bits = wrap(p + wrap(u32(far))) ^ sign)
+  fused(Single(bits = a), Single(bits = b), c).bits == any_fused(Single(bits = a), Single(bits = b), c).bits
+}
+workload(a: u32 in 0x3E000000..=0x44000000, b: u32 in 0x3E000000..=0x44000000, c: u32 in 0x3E000000..=0x44000000) {
+  fused(Single(bits = a), Single(bits = b), Single(bits = c))
+}
+
+// The same of any three numbers.
+positional fn any_fused(a: Single, b: Single, c: Single) -> Single {
+  let x = a.bits & ~sign
+  let y = b.bits & ~sign
+  let z = c.bits & ~sign
+  let minus = (a.bits ^ b.bits) & sign
+  if x >= infinite or y >= infinite or z >= infinite {
+    // The sum knows what to make of an infinite one, and of a product that is none.
+    if x >= infinite or y >= infinite { return endless_sum(endless_product(minus, x, y).bits, c.bits) }
+    return if z > infinite then nothing else c
+  }
+  if x == 0 or y == 0 { return if z != 0 then settled(c) else Single(bits = minus & c.bits) }
+  if z == 0 { return times(a, b) }
+  let p = parts(x)
+  let q = parts(y)
+  let r = parts(z)
+  let m = u64(p.digits) * q.digits
+  let top = u32(m >> 47)
+  return joined(minus, p.power + q.power + i32(top) - 127, m << (15 - top), c.bits & sign, r.power, u64(r.digits) << 38)
+      else nothing
+}
+
+/// `a * b - c` in one step.
+export positional fn fused_less(a: Single, b: Single, c: Single) -> Single { return fused(a, b, negated(c)) }
+
+/// `c - a * b` in one step. The console has it as the opposite of `a * b - c`, so where nothing is left it gives -0.
+export positional fn less_fused(c: Single, a: Single, b: Single) -> Single {
+  let r = fused(a, b, negated(c))
+  return if is_nothing(r.bits) then nothing else negated(r)
+}
+
+/// `a / b`.
+export positional fn over(a: Single, b: Single) -> Single {
+  let minus = (a.bits ^ b.bits) & sign
+  let x = a.bits & ~sign
+  let y = b.bits & ~sign
+  if x >= infinite or y >= infinite or x == 0 or y == 0 {
+    if x > infinite or y > infinite or (x == infinite and y == infinite) or (x == 0 and y == 0) { return nothing }
+    return Single(bits = if x == infinite or y == 0 then minus | infinite else minus)
+  }
+  let p = parts(x)
+  let q = parts(y)
+  let by: u32 = if p.digits < q.digits then 1 else 0
+  let up = p.power - q.power - i32(by) + 127
+  if up < 1 { return Single(bits = minus) }
+  if up > 254 { return Single(bits = minus | infinite) }
+  // The quotient has 26 digits. It never lies in the middle of two numbers: that would take a 25th digit, and so many of
+  // `p` too.
+  let whole = u32(((u64(p.digits) << 25) << by) / q.digits)
+  return Single(bits = minus | wrap((u32(up - 1) << 23) + ((whole + 2) >> 2)))
+}
+workload(a: u32 in 0x3E000000..=0x44000000, b: u32 in 0x3E000000..=0x44000000) {
+  over(Single(bits = a), Single(bits = b))
+}
+
+// The table in the chip for one over a square root: where each of 32 pieces begins, and how much each of its 2,048
+// steps takes away. The first half is for an even power of two.
+const begins: [u32; 32] = [
+  0x1A7E800, 0x17CB800, 0x1552800, 0x130C000, 0x10F2000, 0x0EFF000, 0x0D2E000, 0x0B7C000, 0x09E5000, 0x0867000,
+  0x06FF000, 0x05AB800, 0x046A000, 0x0339800, 0x0218800, 0x0105800, 0x3FFA000, 0x3C29000, 0x38AA000, 0x3572000,
+  0x3279000, 0x2FB7000, 0x2D26000, 0x2AC0000, 0x2881000, 0x2665000, 0x2468000, 0x2287000, 0x20C1000, 0x1F12000,
+  0x1D79000, 0x1BF4000
+]
+const falls: [u32; 32] = [
+  0x568, 0x4F3, 0x48D, 0x435, 0x3E7, 0x3A2, 0x365, 0x32E, 0x2FC, 0x2D0, 0x2A8, 0x283, 0x261, 0x243, 0x226, 0x20B, 0x7A4,
+  0x700, 0x670, 0x5F2, 0x584, 0x524, 0x4CC, 0x47E, 0x43A, 0x3FA, 0x3C2, 0x38E, 0x35E, 0x332, 0x30A, 0x2E6
+]
+
+// The guess of one over the root of a number: 27 digits, the highest of them set, and its power as in [Parts].
+positional struct Guess { digits: u32 in 0x4000000..=0x7FFFFFF power: i32 in 63..=202 }
+positional fn guess(p: Parts) -> Guess {
+  let place = ((p.digits & 0x7FFFFF) >> 8) | (u32(p.power & 1) << 15)
+  let piece = (place >> 11) & 31
+  let digits = wrap(begins[piece] - falls[piece] * (place & 2047)) & 0x3FFFFFF
+  return (digits | 0x4000000, clamp((380 - p.power) >> 1, 63, 202))
+}
+
+/// The square root as the game takes it: the number times the guess of one over its root, which is off by up to 1 in
+/// 8,000 or so. What isn't above 0 stays as it is.
+export positional fn root(a: Single) -> Single {
+  if a.bits & sign != 0 or a.bits == 0 or a.bits > infinite { return a }
+  // Infinity times 0.
+  if a.bits == infinite { return nothing }
+  let p = parts(a.bits)
+  let g = guess(p)
+  return put(0, p.power + g.power - 126, (u64(p.digits) * g.digits) << 11)
+}
+workload(a: u32 in 0x3E000000..=0x44000000) { root(Single(bits = a)) }
+
+/// The square root to the last digit, `dolsqrtfull`, for what isn't below 0.
+export positional fn full_root(a: Single) -> Single {
+  if a.bits & ~sign == 0 { return a }
+  if a.bits & sign != 0 or a.bits > infinite { return nothing }
+  if a.bits == infinite { return a }
+  let p = parts(a.bits)
+  let power = p.power - 150
+  let odd = u32(power & 1)
+  let m = (u64(p.digits) << odd) << 38
+  let r = u64(isqrt(m))
+  let rest: u64 = if r * r == m then 0 else 1
+  return put(0, clamp((power - i32(odd) - 38) / 2 + 168, 0, 400), (r << 20) | rest) else nothing
+}
+/// The guess of one over a square root as a `float`, as the chip's `frsqrte` followed by a store of 32 bits. Asked for
+/// numbers above 0.
+export positional fn one_over_root(a: Single) -> Single {
+  if a.bits & sign != 0 or a.bits > infinite {
+    return if a.bits == sign then Single(bits = sign | infinite) else nothing
+  }
+  if a.bits == 0 { return Single(bits = infinite) }
+  if a.bits == infinite { return zero }
+  let g = guess(parts(a.bits))
+  return put(0, g.power, u64(g.digits) << 35)
+}
+
+// The table in the chip for one over a number: where each of its 32 pieces begins, and how much each of its 1,024 steps
+// takes away.
+const over_begins: [u32; 32] = [
+  0x7FF800, 0x783800, 0x70EA00, 0x6A0800, 0x638800, 0x5D6200, 0x579000, 0x520800, 0x4CC800, 0x47CA00, 0x430800,
+  0x3E8000, 0x3A2C00, 0x360800, 0x321400, 0x2E4A00, 0x2AA800, 0x272C00, 0x23D600, 0x209E00, 0x1D8800, 0x1A9000,
+  0x17AE00, 0x14F800, 0x124400, 0x0FBE00, 0x0D3800, 0x0ADE00, 0x088400, 0x065000, 0x041C00, 0x020C00
+]
+const over_falls: [u32; 32] = [
+  0x3E1, 0x3A7, 0x371, 0x340, 0x313, 0x2EA, 0x2C4, 0x2A0, 0x27F, 0x261, 0x245, 0x22A, 0x212, 0x1FB, 0x1E5, 0x1D1, 0x1BE,
+  0x1AC, 0x19B, 0x18B, 0x17C, 0x16E, 0x15B, 0x15B, 0x143, 0x143, 0x12D, 0x12D, 0x11A, 0x11A, 0x108, 0x106
+]
+/// The guess of one over a number, the chip's `fres`, which the console's library makes better by a step of its own.
+export positional fn guess_over(a: Single) -> Single {
+  let minus = a.bits & sign
+  let e = (a.bits >> 23) & 255
+  let m = a.bits & 0x7FFFFF
+  if e == 0 { return Single(bits = minus | infinite) }
+  if e == 255 { return if m != 0 then a else Single(bits = minus) }
+  if e >= 253 { return Single(bits = minus) }
+  let piece = m >> 18
+  let k = (m >> 8) & 1023
+  return Single(bits = minus | ((253 - e) << 23) | sat(over_begins[piece] - (over_falls[piece] * k + 1) / 2))
+}
+
+/// One over the length of something from the square of it, as the console's library works it out: the chip's guess and
+/// one step of Newton's. One of the two factors of its square loses its last digit.
+export positional fn one_over_length(square: Single) -> Single {
+  if square.bits & sign != 0 or square.bits == 0 or square.bits >= infinite { return one_over_root(square) }
+  let g = guess(parts(square.bits))
+  let low = u64(g.digits >> 1)
+  let short = low + (low & 1)
+  let twice = put(0, clamp(2 * g.power - 125, 0, 400), (g.digits * short) << 8) else nothing
+  let halved = put(0, clamp(g.power - 1, 0, 400), u64(g.digits) << 35)
+  return fused(twice, square, of("-3")).negated().times(halved)
+}
+
+export positional fn negated(a: Single) -> Single { return Single(bits = a.bits ^ sign) }
+/// The size, without the sign.
+export positional fn size_of(a: Single) -> Single { return Single(bits = a.bits & ~sign) }
+
+// A whole number in the order of the numbers, where 0 and -0 are one.
+positional fn place(bits: u32) -> i64 {
+  let size = i64(bits & ~sign)
+  return if bits & sign != 0 then -size else size
+}
+
+export positional fn less(a: Single, b: Single) -> bool {
+  return not is_nothing(a.bits) and not is_nothing(b.bits) and place(a.bits) < place(b.bits)
+}
+workload(a: u32 in 0x3E000000..=0x44000000, b: u32 in 0x3E000000..=0x44000000) {
+  less(Single(bits = a), Single(bits = b))
+}
+export positional fn at_most(a: Single, b: Single) -> bool {
+  return not is_nothing(a.bits) and not is_nothing(b.bits) and place(a.bits) <= place(b.bits)
+}
+export positional fn above(a: Single, b: Single) -> bool { return less(b, a) }
+export positional fn at_least(a: Single, b: Single) -> bool { return at_most(b, a) }
+export positional fn same(a: Single, b: Single) -> bool {
+  return not is_nothing(a.bits) and not is_nothing(b.bits) and place(a.bits) == place(b.bits)
+}
+
+/// The nearest number to a whole one, as `(float)n`.
+export positional fn whole(n: i32) -> Single {
+  if n == 0 { return zero }
+  let size = u64(abs(i64(n)))
+  return put(if n < 0 then sign else 0, 157, size << 31) else nothing
+}
+
+/// What is left of [a] without what stands behind the point, as `(int)a`. What is too large stops at the end of the
+/// type, and what is no number gives the least one. A PC gives the least one for all of these.
+export positional fn cut(a: Single) -> i32 {
+  let e = (a.bits >> 23) & 255
+  if e < 127 { return 0 }
+  let is_minus = a.bits & sign != 0
+  if e >= 158 { return if is_minus or is_nothing(a.bits) then least(i32) else greatest(i32) }
+  let digits = u64((a.bits & 0x7FFFFF) | 0x800000)
+  let size = i64((digits << (e - 127)) >> 23)
+  return wrap(if is_minus then -size else size)
+}
+
+example {
+  of("1").bits == one.bits and of("0.1").bits == 0x3DCCCCCD and of("-2.5").bits == 0xC0200000
+  of("0.1").plus(of("0.2")).bits == 0x3E99999A
+  one.over(of("3")).bits == 0x3EAAAAAB
+  whole(16777217).bits == 0x4B800000 and whole(least(i32)).bits == 0xCF000000 and whole(-3).bits == of("-3").bits
+  cut(of("-2.9")) == -2 and cut(of("3e9")) == greatest(i32) and cut(of("2147483520")) == 2147483520
+  cut(nothing) == least(i32) and cut(of("-3e9")) == least(i32)
+  one.minus(one).bits == 0 and one.less(of("2")) and not nothing.same(nothing) and zero.same(zero.negated())
+}
+// Below the least normal number there is only 0, also where rounding would come to that number.
+example {
+  let small = of("1.1754944e-38")
+  small.times(half).bits == 0 and small.negated().times(half).bits == sign
+  Single(bits = 0x007FFFFF).plus(zero).bits == 0
+  Single(bits = 0x00FFFFFF).times(half).bits == 0
+}
+// One rounding in place of two: the square of 1 + 2^-23 is 1 + 2^-22 and a little, and the little is what is left.
+example {
+  let x = Single(bits = 0x3F800001)
+  fused_less(x, x, Single(bits = 0x3F800002)).bits == 0x28800000
+  x.times(x).minus(Single(bits = 0x3F800002)).bits == 0
+  less_fused(one, one, one).bits == sign
+}
+// The game's root of 4 is a little less than 2.
+example {
+  root(of("4")).bits == 0x3FFFF400 and root(of("-4")).bits == 0xC0800000 and one_over_root(one).bits == 0x3F7FF400
+}

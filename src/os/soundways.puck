@@ -8,12 +8,12 @@
 ///
 /// The microphone stays closed unless [Ways.hears] is set, which no node does.
 ///
-/// The module is raw because threads and systems share a [Ways] by its address.
-raw module SoundWays
+module SoundWays
 import Durations
 import SoundLinks
 import SoundRings
 import Timers
+import Views
 
 /// How many frames the microphone gives at once.
 export const block: u32 = 480
@@ -28,8 +28,8 @@ export struct Side {
   wanted: Name                 /// The one that was chosen, or the usual one without a name.
   is_open: bool = false
   tried: Timers.Reading? = none
-  device: ptr = null
-  service: ptr = null
+  device: ptr = unsafe { null }
+  service: ptr = unsafe { null }
   frames: u32 = 0              /// How many it has room for, those that wait among them.
 }
 
@@ -53,7 +53,7 @@ const tasks: u32 = 12
 export struct Ways {
   functions: [ptr; tasks]
   entries: [ptr; entries_most]                 /// The functions of the system.
-  own: ptr = null                              /// What else the module keeps,
+  own: ptr = unsafe { null }                              /// What else the module keeps,
   more: [u64; 4]
   begun: bool = false
   /// Whether the microphone is wanted. Then the devices are those for talking.
@@ -71,61 +71,64 @@ export struct Ways {
   asks: u32 = 0                                // Rises when somebody chooses, and [seen] is what the devices go by.
   seen: u32 = 0
   bell: u32 = 0                                /// What a page rings when a device wants something.
-  link: ptr = null                             // The [SoundLinks.Shared], and for whom.
+  link: ptr = unsafe { null }                             // The [SoundLinks.Shared], and for whom.
   link_for: u32 = 0
   link_tried: Timers.Reading? = none           // When it was looked for or made last.
   wants_from: u32 = 0
 }
 
-foreign puck {
-  fn opens(ways: ptr, is_mic: u32) -> u32
-  fn closes(ways: ptr, is_mic: u32)
-  fn rests(ways: ptr) -> u64
-  fn hears(ways: ptr)
-  fn levels(ways: ptr) -> i64
-  fn plays(ways: ptr, from: ptr, count: u32)
-  fn names(ways: ptr, is_mic: u32, nth: u32, to: ptr) -> u32
-  fn finishes(ways: ptr)
-  fn maps(ways: ptr, who: u32) -> ptr
-  fn unmaps(ways: ptr, place: ptr, who: u32)
-  fn gives(ways: ptr, ring: ptr) -> u32
-  fn collects(ways: ptr, ring: ptr, who: u32)
+unsafe {
+  foreign puck {
+    fn opens(ways: ptr, is_mic: u32) -> u32
+    fn closes(ways: ptr, is_mic: u32)
+    fn rests(ways: ptr) -> u64
+    fn hears(ways: ptr)
+    fn levels(ways: ptr) -> i64
+    fn plays(ways: ptr, from: ptr, count: u32)
+    fn names(ways: ptr, is_mic: u32, nth: u32, to: ptr) -> u32
+    fn finishes(ways: ptr)
+    fn maps(ways: ptr, who: u32) -> ptr
+    fn unmaps(ways: ptr, place: ptr, who: u32)
+    fn gives(ways: ptr, ring: ptr) -> u32
+    fn collects(ways: ptr, ring: ptr, who: u32)
+  }
 }
 
 /// Has the module of a system do [task] by the function at [does].
-export positional fn put(w: &Ways, task: Task, does: ptr) { w.functions[u32(task)] = does }
+export positional unsafe fn put(w: &Ways, task: Task, does: ptr) { w.functions[u32(task)] = does }
 
-positional fn does(w: Ways, task: Task) -> ptr { return w.functions[u32(task)] }
+positional unsafe fn does(w: Ways, task: Task) -> ptr { return w.functions[u32(task)] }
 
 /// Whether the system has something to play and to hear with. One without can still hand on the sound of a world
 /// ([give]), as Linux can without ALSA.
-export positional fn can_play(w: Ways) -> bool { return does(w, .open) != null }
+export positional fn can_play(w: Ways) -> bool { return unsafe { does(w, .open) != null } }
 
 // ---- What any thread may do
 
 /// Writes the name of the [nth] microphone or loudspeaker that is there to [to]. Returns `false` behind the last one.
 export positional fn list(w: &Ways, is_mic: bool, nth: u32, to: &Name) -> bool {
-  let f = does(w, .name)
-  return f != null
-      and names(at = f, ways = address(w), is_mic = if is_mic then 1 else 0, nth = nth, to = address(to)) != 0
+  let f = unsafe { does(w, .name) }
+  return unsafe {
+    f != null and names(at = f, ways = address(w), is_mic = if is_mic then 1 else 0, nth = nth, to = address(to)) != 0
+  }
 }
 
 /// Chooses devices by their names, or the usual ones with empty names. The next [wait] opens them.
 export positional fn choose(w: &Ways, mic: Name, speaker: Name) {
   w.mic.wanted = mic
   w.speaker.wanted = speaker
-  let _ = atomic_add(u32, address(w.asks), 1)
+  let _ = unsafe { atomic_add(u32, address(w.asks), 1) }
 }
 
 /// Has the sound of the world in the process [who] come here, as long as devices are open, or that of none with 0.
-export positional fn mix_for(w: &Ways, who: u32) { let _ = atomic_exchange(u32, address(w.wants_from), who) }
+export positional fn mix_for(w: &Ways, who: u32) { let _ = unsafe { atomic_exchange(u32, address(w.wants_from), who) } }
 
 // ---- What the thread with the devices does
 
 positional fn close_side(w: &Ways, is_mic: bool) {
   let s = if is_mic then &w.mic else &w.speaker
-  let f = does(w, .close)
-  if f != null { closes(at = f, ways = address(w), is_mic = if is_mic then 1 else 0) }
+  let f = unsafe { does(w, .close) }
+  if unsafe { f != null } { unsafe { closes(at = f, ways = address(w), is_mic = if is_mic then 1 else 0) } }
   s.is_open = false
   s.frames = 0
 }
@@ -141,8 +144,8 @@ export positional fn close(w: &Ways) {
 /// Ends all of it. The thread that had the devices calls this last.
 export positional fn end(w: &Ways) {
   close(&w)
-  let f = does(w, .finish)
-  if f != null { finishes(at = f, ways = address(w)) }
+  let f = unsafe { does(w, .finish) }
+  if unsafe { f != null } { unsafe { finishes(at = f, ways = address(w)) } }
 }
 
 /// The longest wait while a device is open.
@@ -156,7 +159,7 @@ const mix_looks_every: Durations.Duration = Durations.milliseconds(100)
 /// how long the caller has to wait itself, at [Ways.bell], if that still has the value from before this call, or `none`
 /// if it has not to. It is a second while no device is open.
 export positional fn wait(w: &Ways, now: Timers.Reading) -> Durations.Duration? {
-  let asked = atomic_add(u32, address(w.asks), 0)
+  let asked = unsafe { atomic_add(u32, address(w.asks), 0) }
   if asked != w.seen {
     if w.mic.is_open { close_side(&w, true) }
     if w.speaker.is_open { close_side(&w, false) }
@@ -164,18 +167,18 @@ export positional fn wait(w: &Ways, now: Timers.Reading) -> Durations.Duration? 
     w.speaker.tried = none
     w.seen = asked
   }
-  let f = does(w, .open)
+  let f = unsafe { does(w, .open) }
   for k in 0..2 {
     let s = if k == 0 then &w.mic else &w.speaker
-    let is_wanted = not w.is_silent and f != null and (k == 1 or w.hears)
+    let is_wanted = unsafe { not w.is_silent and f != null and (k == 1 or w.hears) }
     if s.is_open or not is_wanted or not now.has_passed(s.tried, looks_every) { continue }
     s.tried = now
-    s.is_open = opens(at = f, ways = address(w), is_mic = if k == 0 then 1 else 0) != 0
+    unsafe { s.is_open = opens(at = f, ways = address(w), is_mic = if k == 0 then 1 else 0) != 0 }
     if not s.is_open { close_side(&w, k == 0) }
   }
-  let rest = does(w, .rest)
-  if rest == null or (not w.mic.is_open and not w.speaker.is_open) { return looks_every }
-  let left = rests(at = rest, ways = address(w))
+  let rest = unsafe { does(w, .rest) }
+  if unsafe { rest == null or (not w.mic.is_open and not w.speaker.is_open) } { return looks_every }
+  let left = unsafe { rests(at = rest, ways = address(w)) }
   if left == 0 { return none }
   return Durations.shorter(Durations.Duration(nanoseconds = left), longest_wait)
 }
@@ -184,7 +187,7 @@ export positional fn wait(w: &Ways, now: Timers.Reading) -> Durations.Duration? 
 export positional fn hungry(w: &Ways) -> u32 {
   let s = &w.speaker
   if not s.is_open { return 0 }
-  let level = levels(at = does(w, .level), ways = address(w))
+  let level = unsafe { levels(at = does(w, .level), ways = address(w)) }
   if level < 0 {
     close_side(&w, false)
     return 0
@@ -196,7 +199,9 @@ export positional fn hungry(w: &Ways) -> u32 {
 /// Plays [sound], which is no more than [hungry] said.
 export positional fn play(w: &Ways, sound: [float32x2]) {
   if not w.speaker.is_open or length(sound) == 0 { return }
-  plays(at = does(w, .play), ways = address(w), from = address(sound), count = u32(min(length(sound), 1 << 20)))
+  unsafe {
+    plays(at = does(w, .play), ways = address(w), from = address(sound), count = u32(min(length(sound), 1 << 20)))
+  }
 }
 
 /// Closes a device that a function of the system has found to be gone.
@@ -213,12 +218,12 @@ export positional fn hear(w: &Ways, sound: float32) {
 /// Takes the next 10 ms of the microphone into [to], or returns `false` if they are not there yet. Without a microphone
 /// it is `false` for ever, and the others are still heard.
 export positional fn take(w: &Ways, to: &[float32; block]) -> bool {
-  if w.heard_count < block and w.mic.is_open { hears(at = does(w, .hear), ways = address(w)) }
+  if w.heard_count < block and w.mic.is_open { unsafe { hears(at = does(w, .hear), ways = address(w)) } }
   if w.heard_count < block { return false }
-  for i in 0..block { to[i] = w.heard[i] }
-  let left = sat(w.heard_count - block)
-  for i in 0..left { w.heard[i] = w.heard[i + block] else { break } }
-  w.heard_count = min(left, 4800)
+  Views.copy_items(to = to, from = w.heard[0..block])
+  let left = min(sat(w.heard_count - block), 4800 - block)
+  Views.copy_within(items = &w.heard, to = 0, from = block, count = left)
+  w.heard_count = left
   return true
 }
 
@@ -227,26 +232,26 @@ export positional fn take(w: &Ways, to: &[float32; block]) -> bool {
 /// Hands what waits in [from] on to the program that mixes it. Returns `false` if there is none, so that the sound is
 /// to be played here.
 export positional fn give(w: &Ways, from: &SoundRings.Ring, now: Timers.Reading) -> bool {
-  let f = does(w, .give)
-  if f != null { return gives(at = f, ways = address(w), ring = address(from)) != 0 }
-  if w.link == null {
-    if not now.has_passed(w.link_tried, mix_looks_every) or does(w, .map) == null { return false }
+  let f = unsafe { does(w, .give) }
+  if unsafe { f != null } { return unsafe { gives(at = f, ways = address(w), ring = address(from)) != 0 } }
+  if unsafe { w.link == null } {
+    if unsafe { not now.has_passed(w.link_tried, mix_looks_every) or does(w, .map) == null } { return false }
     w.link_tried = now
-    w.link = maps(at = does(w, .map), ways = address(w), who = 0)
-    if w.link == null { return false }
+    unsafe { w.link = maps(at = does(w, .map), ways = address(w), who = 0) }
+    if unsafe { w.link == null } { return false }
   }
-  if SoundLinks.give(s = &SoundLinks.Shared(w.link), from = &from, now = now) { return true }
+  if unsafe { SoundLinks.give(s = &SoundLinks.Shared(w.link), from = &from, now = now) } { return true }
   // The next one who mixes makes another one.
   if now.has_passed(w.link_tried, mix_looks_every) {
-    unmaps(at = does(w, .unmap), ways = address(w), place = w.link, who = 0)
-    w.link = null
+    unsafe { unmaps(at = does(w, .unmap), ways = address(w), place = w.link, who = 0) }
+    unsafe { w.link = null }
   }
   return false
 }
 
 /// Puts what the world gave that [mix_for] names behind what lies in [to]. Without a world [to] is empty.
 export positional fn collect(w: &Ways, to: &SoundRings.Ring, now: Timers.Reading) {
-  let who = atomic_add(u32, address(w.wants_from), 0)
+  let who = unsafe { atomic_add(u32, address(w.wants_from), 0) }
   if who != w.link_for {
     leave(&w)
     w.link_for = who
@@ -254,29 +259,29 @@ export positional fn collect(w: &Ways, to: &SoundRings.Ring, now: Timers.Reading
     to.empty()
   }
   if who == 0 { return }
-  let f = does(w, .collect)
-  if f != null {
-    collects(at = f, ways = address(w), ring = address(to), who = who)
+  let f = unsafe { does(w, .collect) }
+  if unsafe { f != null } {
+    unsafe { collects(at = f, ways = address(w), ring = address(to), who = who) }
     return
   }
-  if w.link == null {
-    if not now.has_passed(w.link_tried, looks_every) or does(w, .map) == null { return }
+  if unsafe { w.link == null } {
+    if unsafe { not now.has_passed(w.link_tried, looks_every) or does(w, .map) == null } { return }
     w.link_tried = now
-    w.link = maps(at = does(w, .map), ways = address(w), who = who)
-    if w.link == null { return }
-    SoundLinks.begin(s = &SoundLinks.Shared(w.link), now = now)
+    unsafe { w.link = maps(at = does(w, .map), ways = address(w), who = who) }
+    if unsafe { w.link == null } { return }
+    unsafe { SoundLinks.begin(s = &SoundLinks.Shared(w.link), now = now) }
   }
-  SoundLinks.collect(s = &SoundLinks.Shared(w.link), to = &to, now = now)
+  unsafe { SoundLinks.collect(s = &SoundLinks.Shared(w.link), to = &to, now = now) }
 }
 
 // Lets go of the world, which plays by itself then.
 positional fn leave(w: &Ways) {
-  let f = does(w, .collect)
-  if f != null and w.link_for != 0 { collects(at = f, ways = address(w), ring = null, who = 0) }
-  if w.link != null {
-    if w.link_for != 0 { SoundLinks.leave(s = &SoundLinks.Shared(w.link)) }
-    unmaps(at = does(w, .unmap), ways = address(w), place = w.link, who = w.link_for)
+  let f = unsafe { does(w, .collect) }
+  if unsafe { f != null and w.link_for != 0 } { unsafe { collects(at = f, ways = address(w), ring = null, who = 0) } }
+  if unsafe { w.link != null } {
+    if w.link_for != 0 { unsafe { SoundLinks.leave(s = &SoundLinks.Shared(w.link)) } }
+    unsafe { unmaps(at = does(w, .unmap), ways = address(w), place = w.link, who = w.link_for) }
   }
-  w.link = null
+  unsafe { w.link = null }
   w.link_for = 0
 }

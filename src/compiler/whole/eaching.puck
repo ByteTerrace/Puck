@@ -3,12 +3,13 @@
 /// cases and the pages of documents among them.
 ///
 /// What each says goes to a file under `out/each`, which goes with the run.
-raw module Eaching
+module Eaching
 import Apart
 import Arenas
 import Checkouts
 import Examining
 import Expectations
+import Hosting
 import Lists
 import Os
 import Paths
@@ -16,6 +17,7 @@ import Shell
 import Sourcing
 import Supplies
 import Texts
+import Trapping
 
 /// How the summary of a run ends where all of its programs passed, behind their number: each of them ran all of its
 /// blocks every way, or some did not. `puckc land` looks for these ([Landings]).
@@ -41,12 +43,10 @@ const most_bytes: u64 = 1 << 40
 // [long_commands] takes longer, and of two with as many the longer file does.
 positional fn weight_of(text: [u8]) -> u64 {
   var long: u64 = 0
-  var rest = text
-  while length(rest) > 0 bound greatest(u32) {
-    let end = Texts.end_of_part(rest, '\n')
-    let line = rest[0..end]
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
     for front in long_commands { if Texts.starts_with(text = line, front = front) { long = sat(long + 1) } }
-    rest = rest[end + 1..] else ""
   }
   return sat(min(long, most_long) * most_bytes + min(length(text), most_bytes - 1))
 }
@@ -97,6 +97,31 @@ example {
   wishes_line(&room, 29) == "29 of them are wishes (`missing/`), refused as said there.\n"
 }
 
+// The line about the ISAs for which the blocks of a run ran, as [tries] asks.
+positional fn isas_line(room: &Supplies.Supply, tries: Examining.Tries) -> [u8] {
+  let which: [u8] = if tries.both then "ISA 1 and ISA 2" else if tries.upper then "ISA 2" else "ISA 1"
+  let lacks = Examining.lacks_words(tries)
+  return room.joined(["Their blocks ran as native code for ", which, if lacks == "" then "" else ". ", lacks, ".\n"])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let tries = stack(Examining.Tries())
+  isas_line(&room, tries) == "Their blocks ran as native code for ISA 1.\n"
+  Examining.choose_isas(&tries, "", false)
+  isas_line(&room, tries) == room.joined([
+        "Their blocks ran as native code for ISA 1. ",
+        "This processor has nothing of ISA 2, so no block ran as code for it.\n",
+      ])
+  Examining.choose_isas(&tries, "", true)
+  isas_line(&room, tries) == "Their blocks ran as native code for ISA 1 and ISA 2.\n"
+  Examining.choose_isas(&tries, "upper", true)
+  isas_line(&room, tries) == "Their blocks ran as native code for ISA 2.\n"
+}
+
 // How a line about [count] of the programs of a run begins.
 positional fn some_have(room: &Supplies.Supply, count: u32) -> [u8] {
   return room.joined([room.decimal(count), if count == 1 then " of them has" else " of them have"])
@@ -118,9 +143,11 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
   for one in paths {
     let path = m.whole(one.text)
     if Shell.is_folder(path) {
-      if not m.list_all(path, ".puck", &files) or not m.list_all(path, ".md", &pages) { return 2 }
+      if not m.list_kept(path, ".puck", &files) or not m.list_kept(path, ".md", &pages) {
+        return 2
+      }
     } else if Shell.is_file(path) {
-      let is_page = length(path) > 3 and (path[(length(path) - 3)..]) == ".md"
+      let is_page = Texts.ends_with(text = path, end = ".md")
       if is_page { m.room.push(&pages, Shell.Path(text = path)) } else { m.room.push(&files, Shell.Path(text = path)) }
     } else {
       Shell.warn(m.room.joined(["puckc: file or directory not found: ", one.text, "\n"]))
@@ -166,7 +193,8 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       m.held_settings(),
       m.held_cache(),
       if tries.passes then "--passes\0" else "",
-      if tries.upper then "--isa\0upper\0" else "",
+      // Each is told what this command chose, and who started it tells of an ISA that is not there.
+      if tries.both then "--isa\0both\0" else if tries.upper then "--isa\0upper\0" else "--isa\0baseline\0",
       if tries.scribbles then "--scribble\0" else "",
       if tries.web then "--platform\0web\0" else "",
       if tries.arm64 != "" then m.room.joined(["--arm64\0", tries.arm64, "\0"]) else "",
@@ -201,23 +229,31 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
         break
       }
       let one = pool.jobs.get(job) else { break }
-      var said = pool.text_of(&m, job)
-      if Texts.find(text = said, part = Sourcing.untold) != none { wrap(halves += 1) }
-      if Texts.find(text = said, part = Examining.untried_here) != none { wrap(untried += 1) }
-      if Texts.find(text = said, part = Examining.unended_here) != none { wrap(unended += 1) }
-      if Texts.find(text = said, part = Examining.unpaired_here) != none { wrap(unpaired += 1) }
-      if Texts.find(text = said, part = Examining.unread_here) != none { wrap(unread += 1) }
-      if Texts.find(text = said, part = Examining.one_way_here) != none { wrap(partial += 1) }
-      if Texts.find(text = said, part = Examining.in_part_here) != none { wrap(parted += 1) }
+      var said: [u8] = ""
+      if let heard = pool.heard_of(&m, job) {
+        said = heard
+      } else if one.is_ran {
+        // It would say which blocks and lines were not run, so without it nothing tells that the program passed.
+        let path = m.shown((own.used()[k] else Shell.Path()).text)
+        Shell.warn(m.room.joined(["puckc: cannot read what the check of `", path, "` said: ", m.why(), "\n"]))
+        wrap(wrong += 1)
+        continue
+      }
+      if Texts.contains(text = said, part = Sourcing.untold) { wrap(halves += 1) }
+      if Texts.contains(text = said, part = Examining.untried_here) { wrap(untried += 1) }
+      if Texts.contains(text = said, part = Examining.unended_here) { wrap(unended += 1) }
+      if Texts.contains(text = said, part = Examining.unpaired_here) { wrap(unpaired += 1) }
+      if Texts.contains(text = said, part = Examining.unread_here) { wrap(unread += 1) }
+      if Texts.contains(text = said, part = Examining.one_way_here) { wrap(partial += 1) }
+      if Texts.contains(text = said, part = Examining.in_part_here) { wrap(parted += 1) }
       // These are no JSON, so they are taken out and told with those of the other files.
       let kept = stack(Lists.List(u8))
       let lines = stack(Texts.Cursor(rest = said))
       while lines.rest != "" bound greatest(u32) {
         let line = lines.read_part('\n')
-        if Texts.starts_with(text = line, front = Expectations.not_run) {
+        if let which = Texts.without_start(text = line, front = Expectations.not_run) {
           wrap(missed += 1)
           let path = m.shown((own.used()[k] else Shell.Path()).text)
-          let which = line[length(Expectations.not_run)..] else ""
           m.room.push_all(&unrun, m.room.joined(["  ", path, ": ", which, "\n"]))
         } else {
           m.room.push_all(&kept, line)
@@ -235,12 +271,11 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       }
       Shell.say(m.shown((own.used()[k] else Shell.Path()).text))
       Shell.say(":\n")
-      while length(said) > 0 bound greatest(u32) {
-        let end = Texts.end_of_part(said, '\n')
+      let shown = stack(Texts.Cursor(rest = said))
+      while shown.rest != "" bound greatest(u32) {
         Shell.say("  ")
-        Shell.say(said[0..end])
+        Shell.say(shown.read_part('\n'))
         Shell.say("\n")
-        said = said[end + 1..] else ""
       }
       // What says that something is wrong with the sources ends with 1, and every other end is a fault.
       if not one.is_ran or one.code > 2 {
@@ -279,6 +314,11 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       Shell.say(" programs say or do otherwise.\n")
     }
     if wishes != 0 { Shell.say(wishes_line(&m.room, wishes)) }
+  }
+  let host = unsafe { stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false)) }
+  if Trapping.open_trials(&host) and not host.in_page {
+    let isas = isas_line(&m.room, tries)
+    if json { Shell.warn(isas) } else { Shell.say(isas) }
   }
   if missed != 0 {
     let what = m.room.joined([

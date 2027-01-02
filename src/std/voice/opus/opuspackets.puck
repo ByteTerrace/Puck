@@ -45,26 +45,16 @@ export positional fn read_head(to: &Packet, first: u8) {
   }
 }
 
-// What goes on in a packet: the bytes that are left, and where they begin.
-struct Rest { bytes: [u8] at: u32 = 0 }
-
-positional fn skip(r: &Rest, count: u64) -> bool {
-  let rest = r.bytes[count..] else { return false }
-  r.at = sat(r.at + u32(min(count, greatest(u32))))
-  r.bytes = rest
-  return true
-}
-
 // The bytes of a frame, in one byte or in two.
-positional fn read_size(r: &Rest) -> u32? {
-  let first = r.bytes[0] else { return none }
+positional fn read_size(r: &Readers.Reader) -> u32? {
+  let first = r.byte()
   if first < 252 {
-    if not skip(&r, 1) { return none }
+    if r.cut { return none }
     return first
   }
-  let second = r.bytes[1] else { return none }
-  if not skip(&r, 2) { return none }
-  return u32(second) * 4 + first
+  let second = r.byte()
+  if r.cut { return none }
+  return second * 4 + first
 }
 
 /// Finds the frames of [packet]. Returns `false` if it is none: too short, longer than 120 ms, or with frames that do
@@ -73,7 +63,9 @@ export positional fn parse(to: &Packet, packet: [u8]) -> bool {
   to.count = 0
   let first = packet[0] else { return false }
   read_head(&to, first)
-  let r = stack(Rest(bytes = packet[1..], at = 1))
+  let r = stack(Readers.Reader)
+  r.open(packet[1..])
+  var end: u64 = length(packet)   // where the bytes of the frames end
   var count: u32 in 1..=frames_most = 1
   var is_even = true         // whether all frames have as many bytes
   match first & 3 {
@@ -84,8 +76,8 @@ export positional fn parse(to: &Packet, packet: [u8]) -> bool {
       is_even = false
     }
     else {
-      let how = r.bytes[0] else { return false }
-      let _ = skip(&r, 1)
+      let how = r.byte()
+      if r.cut { return false }
       let frames = how & 0x3F
       if frames == 0 or frames > frames_most or u32(frames) * to.samples > 5760 { return false }
       count = frames
@@ -95,32 +87,33 @@ export positional fn parse(to: &Packet, packet: [u8]) -> bool {
         var more = true
         var padding: u64 = 0
         while more bound bytes_most * frames_most else { return false } {
-          let one = r.bytes[0] else { return false }
-          let _ = skip(&r, 1)
+          let one = r.byte()
+          if r.cut { return false }
           more = one == 255
           padding = sat(padding + min(one, 254))
         }
-        r.bytes = r.bytes[0..length(r.bytes) - padding] else { return false }
+        r.rest = r.rest[0..length(r.rest) - padding] else { return false }
+        end = sat(end - padding)
       }
     }
   }
   let sizes = stack([u32; frames_most])
   if is_even {
-    let each = length(r.bytes) / count
-    if each * count != length(r.bytes) or each > bytes_most { return false }
+    let each = length(r.rest) / count
+    if each * count != length(r.rest) or each > bytes_most { return false }
     for i in 0..count { sizes[i] = u32(each) }
   } else {
     for i in 0..count - 1 {
       let size = read_size(&r) else { return false }
-      if size > length(r.bytes) or size > bytes_most { return false }
+      if size > length(r.rest) or size > bytes_most { return false }
       sizes[i] = size
     }
     var used: u64 = 0
     for i in 0..count - 1 { used = sat(used + sizes[i]) }
-    if used > length(r.bytes) or length(r.bytes) - used > bytes_most { return false }
-    sizes[count - 1] = u32(length(r.bytes) - used)
+    if used > length(r.rest) or length(r.rest) - used > bytes_most { return false }
+    sizes[count - 1] = u32(length(r.rest) - used)
   }
-  var at = r.at
+  var at: u32 = wrap(end - length(r.rest))
   for i in 0..count {
     let size = sizes[i]
     if size > bytes_most { return false }

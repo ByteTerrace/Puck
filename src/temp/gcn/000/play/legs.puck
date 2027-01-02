@@ -1,0 +1,423 @@
+/// Four legs that walk by themselves: where each foot stands or how it comes to its next place, where that puts the
+/// body, and how the joints of a leg bend so that the foot is there. From `IKSystemBase.cpp`, `IKSystemMgr.cpp` and
+/// `nslibmath.cpp` of the original.
+module Legs
+import Bearings
+import Frames
+import Gekkos
+import Points
+import Poses
+import Sites
+
+const one: Gekkos.Single = Gekkos.one
+const zero: Gekkos.Single = Gekkos.zero
+const n2: Gekkos.Single = Gekkos.of("2")
+const tenth: Gekkos.Single = Gekkos.of("0.1")
+const quarter: Gekkos.Single = Gekkos.of("0.25")
+
+/// `IKSystemBase`: [part] says how far a foot is on its way, from 0 to 2, and [way] over which places it goes.
+export struct Leg without == {
+  is_on: bool = false
+  blends: bool = false
+  stands: bool = true
+  bend: Gekkos.Single
+  part: Gekkos.Single
+  haste: Gekkos.Single
+  upper: Gekkos.Single
+  lower: Gekkos.Single
+  foot: Points.Point
+  way: [Points.Point; 3]
+}
+/// `IKSystemMgr`. A leg [waits] for its turn, is [on_its_way], has come [down] or is [done].
+export struct Gait without == {
+  legs: [Leg; 4]
+  is_on: bool = false
+  moves: bool = false
+  stops: bool = false
+  scales: bool = false               // `mScaleJoints`: hip and knee keep how wide their movement draws them.
+  facing: Gekkos.Single
+  reach: Gekkos.Single = Gekkos.of("100")
+  turns: [Gekkos.Single; 4]
+  states: [u32; 4]
+  goal: Points.Point
+  next: [Points.Point; 4]
+  center: Points.Point
+  body: Points.Point
+  drift: Points.Point
+  landed: u32 in 0..4? = none        // Which foot has come down in this tick.
+}
+const waits: u32 = 0
+const on_its_way: u32 = 1
+const down: u32 = 2
+const done: u32 = 3
+/// `IKSystemParms`: at how many [points] of its rim a foot touches the ground, how it goes, and how far the body comes
+/// with it.
+export struct Rules {
+  points: i32 = -1
+  ahead: Gekkos.Single = Gekkos.zero
+  wide: Gekkos.Single = Gekkos.zero
+  high: Gekkos.Single
+  speed: Gekkos.Single
+  slows: Gekkos.Single
+  hurries: Gekkos.Single
+  most: Gekkos.Single
+  least: Gekkos.Single
+  bend: Gekkos.Single
+  stride: Gekkos.Single
+  turn: Gekkos.Single
+}
+
+/// `init`.
+export positional fn begin(g: &Gait, at: Points.Point, facing: Gekkos.Single) {
+  g = Gait(facing = facing, center = at, body = at)
+}
+positional fn joint_at(p: Poses.Pose, j: u32 in 0..Poses.joints_most) -> Points.Point {
+  return Frames.place_in(p.frames[j])
+}
+positional fn column(f: Frames.Frame, k: u32 in 0..3) -> Points.Point {
+  return Points.Point(x = f.rows[0][k], y = f.rows[1][k], z = f.rows[2][k])
+}
+positional fn set_column(f: &Frames.Frame, k: u32 in 0..4, to: Points.Point) {
+  f.rows[0][k] = to.x
+  f.rows[1][k] = to.y
+  f.rows[2][k] = to.z
+}
+/// `startProgramedIK`: from now on the feet say where it is. [joints] are the three of each leg.
+export positional fn take_over(
+  g: &Gait,
+  p: Poses.Pose,
+  joints: [u32 in 0..Poses.joints_most; 12],
+  at: Points.Point,
+  facing: Gekkos.Single,
+) {
+  g.scales = false
+  g.is_on = true
+  g.moves = false
+  g.stops = false
+  for i in 0..4 {
+    g.states[i] = waits
+    let l = &g.legs[i]
+    l.is_on = true
+    l.blends = false
+    l.bend = zero
+    l.part = n2
+    l.haste = zero
+    l.foot = joint_at(p, joints[i * 3 + 2])
+    let middle = joint_at(p, joints[i * 3 + 1])
+    l.upper = Points.distance(joint_at(p, joints[i * 3]), middle)
+    l.lower = Points.distance(middle, l.foot)
+  }
+  g.reach = Points.distance(at, g.legs[0].foot)
+  for i in 0..4 {
+    g.turns[i] = Bearings.angle(g.legs[i].foot.x.minus(at.x), g.legs[i].foot.z.minus(at.z)).minus(facing)
+  }
+}
+/// `startIKMotion`.
+export positional fn set_out(g: &Gait) {
+  g.moves = true
+  g.stops = false
+  for i in 0..4 { g.states[i] = waits }
+}
+/// `finishIKMotion`.
+export positional fn let_end(g: &Gait) { g.moves = false }
+/// `forceFinishIKMotion`.
+export positional fn stop(g: &Gait) {
+  g.moves = false
+  g.stops = true
+}
+/// `isFinishIKMotion`.
+export positional fn is_over(g: Gait) -> bool { return not g.moves and all(for s in g.states { s == done }) }
+/// `startBlendMotion`, or its end.
+export positional fn blend(g: &Gait, on: bool) { for i in 0..4 { g.legs[i].blends = on } }
+/// `isCollisionCheck`: whether that foot comes down on somebody.
+export positional fn treads(g: Gait, i: u32 in 0..4) -> bool {
+  return (g.states[i] == on_its_way or g.states[i] == down) and g.legs[i].part.above(one)
+}
+
+// `startMovePosition`.
+positional fn lift(g: &Gait, i: u32 in 0..4, r: Rules, site: Sites.Site) {
+  let l = &g.legs[i]
+  g.next[i].y = Sites.ground_at(site, g.next[i])
+  let to = g.next[i]
+  l.stands = false
+  l.bend = zero
+  l.part = zero
+  l.haste = zero
+  let far = Gekkos.of("0.75")
+  let rest = one.minus(far)
+  l.way[0] = l.foot
+  l.way[2] = to
+  l.way[1] = Points.Point(
+    x = Gekkos.fused(far, to.x, rest.times(l.way[0].x)),
+    y = Gekkos.fused(far, to.y, rest.times(l.way[0].y)).plus(r.high),
+    z = Gekkos.fused(far, to.z, rest.times(l.way[0].z)),
+  )
+}
+// `calcLagrange`.
+positional fn along(a: Gekkos.Single, b: Gekkos.Single, c: Gekkos.Single, t: Gekkos.Single) -> Gekkos.Single {
+  let t1 = t.minus(one)
+  let t2 = t.minus(n2)
+  return Gekkos.fused(
+    t1,
+    c.times(Gekkos.half).times(t),
+    Gekkos.fused_less(t2, a.times(Gekkos.half).times(t1), t2.times(b.times(t))),
+  )
+}
+// `onGroundPosition`.
+positional fn lands(l: &Leg, foot: Frames.Frame, r: Rules, site: Sites.Site) -> bool {
+  var is_down = false
+  var high = Gekkos.of("-12800")
+  let under = Sites.ground_at(site, l.foot)
+  if under.above(l.foot.y) {
+    high = under
+    is_down = true
+  }
+  if r.points > 0 {
+    let middle = Points.plus(Points.times(column(foot, 0), r.ahead), l.foot)
+    var angle = zero
+    let step = Bearings.turn.over(Gekkos.whole(r.points))
+    for _ in 0..min(u32(r.points) else 0, 64) {
+      let at = Points.Point(
+        x = Gekkos.fused(r.wide, Bearings.sine(angle), middle.x),
+        y = middle.y,
+        z = Gekkos.fused(r.wide, Bearings.cosine(angle), middle.z),
+      )
+      let low = Sites.ground_at(site, at)
+      angle = angle.plus(step)
+      if low.above(at.y) and low.above(high) {
+        high = low
+        is_down = true
+      }
+    }
+  }
+  if is_down { l.foot.y = high }
+  return is_down
+}
+// `update` of a leg.
+positional fn move(l: &Leg, foot: Frames.Frame, r: Rules, site: Sites.Site, time: Gekkos.Single) {
+  if not l.is_on { return }
+  if not l.stands {
+    l.haste = l.haste.plus(if l.part.less(one) then r.slows else r.hurries)
+    l.haste = if l.haste.less(r.least) then r.least else if l.haste.above(r.most) then r.most else l.haste
+    l.part = Gekkos.fused(r.speed.plus(l.haste), time, l.part)
+    l.foot = Points.Point(
+      x = along(l.way[0].x, l.way[1].x, l.way[2].x, l.part),
+      y = along(l.way[0].y, l.way[1].y, l.way[2].y, l.part),
+      z = along(l.way[0].z, l.way[1].z, l.way[2].z, l.part),
+    )
+    if l.part.above(one) and lands(&l, foot, r, site) { l.stands = true }
+  }
+  if l.stands {
+    l.bend = zero
+    return
+  }
+  let much = Gekkos.of("1.33").times(one.minus(Gekkos.size_of(one.minus(l.part))).minus(quarter))
+  l.bend = r.bend.times(if much.less(zero) then zero else if much.above(one) then one else much)
+}
+// `setNextCentrePosition`. [off] is how far it must turn to see where it goes.
+positional fn plan(g: &Gait, r: Rules, at: Points.Point, facing: Gekkos.Single, off: Gekkos.Single) {
+  let degree = Gekkos.of("0.0055555557")
+  var turn = off
+  let here = Points.Point(x = at.x, y = zero, z = at.z)
+  var to = here
+  if Gekkos.size_of(off).at_most(Bearings.half_turn.times(degree.times(Gekkos.of("30")))) {
+    to = Points.Point(x = g.goal.x, y = zero, z = g.goal.z)
+    let far = Points.length_of(Points.minus(here, to))
+    if far.above(r.stride) {
+      to = Points.plus(Points.times(Points.way_of(Points.minus(to, here)), r.stride), here)
+    } else if far.less(zero) {
+      to = here
+    }
+  } else {
+    let most = Bearings.half_turn.times(degree.times(r.turn))
+    if not Gekkos.size_of(off).at_most(most) { turn = if off.above(zero) then most else most.negated() }
+  }
+  let way = turn.plus(facing)
+  for i in 0..4 {
+    let angle = way.plus(g.turns[i])
+    g.next[i] = Points.plus(
+      to,
+      Points.Point(x = g.reach.times(Bearings.sine(angle)), y = zero, z = g.reach.times(Bearings.cosine(angle))),
+    )
+  }
+}
+// `updateController`.
+positional fn steer(g: &Gait, r: Rules, site: Sites.Site, at: Points.Point, facing: Gekkos.Single, off: Gekkos.Single) {
+  g.landed = none
+  if g.moves {
+    if all(for s in g.states { s == done }) { for i in 0..4 { g.states[i] = waits } }
+    if all(for s in g.states { s == waits }) {
+      plan(&g, r, at, facing, off)
+      lift(&g, 0, r, site)
+      g.states[0] = on_its_way
+    }
+  }
+  for i in 0..4u32 {
+    if g.states[i] == on_its_way {
+      if g.legs[i].stands { g.states[i] = down }
+    } else if g.states[i] == down {
+      g.states[i] = done
+      g.landed = i
+      g.drift.y = g.drift.y.plus(Gekkos.of("-1.5"))
+      if i < 3 and not g.stops {
+        let k: u32 in 0..4 = i + 1
+        lift(&g, k, r, site)
+        g.states[k] = on_its_way
+      }
+    }
+  }
+}
+/// `doUpdate`. Afterwards it is at [Gait.center] and looks to [Gait.facing].
+export positional fn go_on(
+  g: &Gait,
+  r: Rules,
+  site: Sites.Site,
+  time: Gekkos.Single,
+  p: Poses.Pose,
+  joints: [u32 in 0..Poses.joints_most; 12],
+  at: Points.Point,
+  facing: Gekkos.Single,
+  off: Gekkos.Single,
+) {
+  for i in 0..4 { move(&g.legs[i], p.frames[joints[i * 3 + 2]], r, site, time) }
+  steer(&g, r, site, at, facing, off)
+  if not g.is_on {
+    g.facing = facing
+    g.center = at
+    g.body = at
+    return
+  }
+  let a = g.legs[0].foot
+  let b = g.legs[1].foot
+  g.facing = Bearings.rounded(Bearings.angle(
+    a.x.plus(b.x).over(n2).minus(g.center.x),
+    a.z.plus(b.z).over(n2).minus(g.center.z),
+  ))
+  var x = zero
+  var z = zero
+  let highs = stack([Gekkos.Single; 4])
+  for i in 0..4 {
+    x = x.plus(g.legs[i].foot.x)
+    z = z.plus(g.legs[i].foot.z)
+    highs[i] = g.legs[i].foot.y
+  }
+  for i in 0..3u32 {
+    for j in i + 1..4 {
+      if highs[i].above(highs[j]) {
+        let kept = highs[i]
+        highs[i] = highs[j]
+        highs[j] = kept
+      }
+    }
+  }
+  var y = zero
+  y = Gekkos.fused(Gekkos.of("0.4"), highs[0], y)
+  y = Gekkos.fused(Gekkos.of("0.3"), highs[1], y)
+  y = Gekkos.fused(Gekkos.of("0.2"), highs[2], y)
+  y = Gekkos.fused(tenth, highs[3], y)
+  g.center = Points.Point(x = x.times(quarter), y = y, z = z.times(quarter))
+  g.drift = Points.plus(g.drift, Points.times(Points.minus(g.center, g.body), tenth))
+  g.body = Points.plus(g.body, g.drift)
+  g.drift = Points.times(g.drift, Gekkos.of("0.7"))
+}
+
+// `calcJointPos`: where the knee is, with [way] to which side it bends.
+positional fn knee_of(
+  top: Points.Point,
+  foot: Points.Point,
+  upper: Gekkos.Single,
+  lower: Gekkos.Single,
+  way: Points.Point,
+) -> Points.Point {
+  let to = Points.minus(foot, top)
+  let a = upper.times(upper)
+  let b = lower.times(lower)
+  let far = Points.squares(to.x, to.y, to.z)
+  if not far.less(Gekkos.of("0.000001")) {
+    let scale = Gekkos.half.over(far).times(far.plus(a.minus(b)))
+    let middle = Points.Point(
+      x = Gekkos.fused(scale, to.x, top.x),
+      y = Gekkos.fused(scale, to.y, top.y),
+      z = Gekkos.fused(scale, to.z, top.z),
+    )
+    let off = Points.minus(middle, top)
+    var left = Gekkos.fused_less(off.x, off.x, a).negated()
+    left = Gekkos.fused_less(off.y, off.y, left).negated()
+    left = Gekkos.fused_less(off.z, off.z, left).negated()
+    if not left.at_most(zero) {
+      let side = Points.cross(to, Points.cross(way, to))
+      let size = Points.squares(side.x, side.y, side.z)
+      if not size.same(zero) {
+        let bends = Points.rough_root(left.over(size))
+        return Points.Point(
+          x = Gekkos.fused(bends, side.x, middle.x),
+          y = Gekkos.fused(bends, side.y, middle.y),
+          z = Gekkos.fused(bends, side.z, middle.z),
+        )
+      }
+    }
+  }
+  let first = Points.rough_root(a)
+  let part = first.over(first.plus(Points.rough_root(b)))
+  return Points.Point(
+    x = Gekkos.fused(part, to.x, top.x),
+    y = Gekkos.fused(part, to.y, top.y),
+    z = Gekkos.fused(part, to.z, top.z),
+  )
+}
+// `setTopJointRotation` and `setMiddleJointRotation`: the joint looks along [along].
+positional fn turn_joint(f: &Frames.Frame, along: Points.Point, aside: Points.Point, blends: bool, scales: bool) {
+  var y = Points.nowhere
+  var z = Points.nowhere
+  if blends {
+    z = Points.cross(along, column(f, 1))
+    y = Points.cross(z, along)
+  } else {
+    y = Points.cross(aside, along)
+    z = Points.cross(along, y)
+  }
+  y = Points.way_of(y)
+  z = Points.way_of(z)
+  if scales {
+    y = Points.times(y, Points.length_of(column(f, 1)))
+    z = Points.times(z, Points.length_of(column(f, 2)))
+  }
+  set_column(&f, 0, Points.way_of(along))
+  set_column(&f, 1, y)
+  set_column(&f, 2, z)
+}
+/// `makeMatrix`: bends the legs.
+export positional fn bend(g: Gait, p: &Poses.Pose, joints: [u32 in 0..Poses.joints_most; 12]) {
+  for i in 0..4 {
+    if not g.legs[i].is_on { continue }
+    let hip = joints[i * 3]
+    let knee = joints[i * 3 + 1]
+    let foot = joints[i * 3 + 2]
+    let blends = g.legs[i].blends
+    let to = g.legs[i].foot
+    let top = joint_at(p, hip)
+    let flat = Points.minus(to, top)
+    let way = Points.way_of(Points.Point(x = flat.x, y = zero, z = flat.z))
+    let middle = knee_of(
+      top,
+      to,
+      g.legs[i].upper,
+      g.legs[i].lower,
+      if blends then column(p.frames[hip], 0) else Points.Point(x = way.x, y = way.y.plus(Gekkos.of("100")), z = way.z),
+    )
+    let aside = Points.Point(x = to.z.minus(top.z), y = zero, z = top.x.minus(to.x))
+    turn_joint(&p.frames[hip], Points.minus(middle, top), aside, blends, g.scales)
+    turn_joint(&p.frames[knee], Points.minus(to, middle), aside, blends, g.scales)
+    set_column(&p.frames[knee], 3, middle)
+    set_column(&p.frames[foot], 3, to)
+    if blends { continue }
+    set_column(&p.frames[foot], 0, way)
+    set_column(&p.frames[foot], 1, Points.Point(x = zero, y = one.negated(), z = zero))
+    set_column(&p.frames[foot], 2, column(p.frames[knee], 2))
+    let turn = stack(Frames.Frame)
+    let was = stack(Frames.Frame)
+    Frames.turned_on(&turn, 2, g.legs[i].bend)
+    was.rows = p.frames[foot].rows
+    Frames.joined(was, turn, &p.frames[foot])
+  }
+}

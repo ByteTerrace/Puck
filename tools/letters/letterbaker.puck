@@ -4,16 +4,19 @@
 /// alone, so an outline stays smooth at every size, and a corner gets as round as a texel is wide. It has the letters
 /// of Western Europe and the signs that an interface needs. Kerning and ligatures are left out, so a page that has to
 /// look the same switches both off.
-raw module LetterBaker takes Arenas, Bytes, Console, Disk, Environment, LetterBaker, Memory, Pages, Program, Services, Startup, Streams, Threads
+module LetterBaker
 import Console
 import Environment
 import FileSystem
 import Fonts
+import Integers
 import Lists
 import Program
 import SystemErrors
 import Texts
 import TrueTypes
+import Views
+import Bits
 
 struct Run { first: u32 last: u32 }
 // In their order, one behind the other.
@@ -24,8 +27,10 @@ const runs: [Run] = [
   Run(first = 0x20AC, last = 0x20AC),
   Run(first = 0x2190, last = 0x2193),
   Run(first = 0x2212, last = 0x2212),
-  Run(first = 0x25B8, last = 0x25B8),
-  Run(first = 0x25BE, last = 0x25BE)
+  Run(first = 0x25B7, last = 0x25B8),
+  Run(first = 0x25BE, last = 0x25BE),
+  Run(first = 0x2713, last = 0x2713),
+  Run(first = 0x2717, last = 0x2717)
 ]
 
 struct Work {
@@ -37,14 +42,14 @@ struct Work {
 entry(start: ptr) -> u32 {
   let p = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
-  if not p.open(start, &why) { return p.end(1) }
+  if unsafe { not p.open(start, &why) } { return p.end(1) }
   let words = stack(Lists.List(Environment.Argument))
   if not p.environment.arguments(&p.room, &words, &why) or words.count < 3 {
     Console.write_error("letters <font.ttf> <to.puck> <Module> [texels] [band]\n")
     return p.end(2)
   }
   let given = words.used()
-  let bytes = FileSystem.read(given[0].text else "", 1 << 26, &p.room, &why) else { return failed(&p, &why) }
+  let bytes = FileSystem.read(Environment.word(given, 0), 1 << 26, &p.room, &why) else { return failed(&p, &why) }
   let face = TrueTypes.open(bytes) else {
     Console.write_error("this is no font with quadratic curves\n")
     return p.end(1)
@@ -106,18 +111,16 @@ entry(start: ptr) -> u32 {
   to.write("/// The letters of a font, baked by `tools/letters`: ")
   to.write_number(texels)
   to.write(" texels to the em. Bake it anew and change nothing here.\nmodule ")
-  to.write(given[2].text else "")
+  to.write(Environment.word(given, 2))
   to.write("\nimport Fonts\n\n/// What a layout asks ([Fonts]).\nexport const metrics: [u32] = [")
   for i in 0..all.count { list(&to, i, all.get(i) else 0) }
   to.write("\n]\nexport const font: Fonts.Font = Fonts.sealed(words = metrics)\n\n/// The distances, four texels to a word with the first one lowest.\nexport const ink: [u32] = [")
-  for i in 0..(ink.count + 3) / 4 {
-    var word: u32 = 0
-    for k in 0..4 { word = word | (u32(ink.get(i * 4 + k) else 0) << (8 * k)) }
-    list(&to, i, word)
+  for i in 0..Integers.ceil_divide(a = ink.count, b = 4) {
+    list(&to, i, Views.read_number(ink.used(), u64(i) * 4, 4, 0u32))
   }
-  to.write("\n]\n\n/// The word of [FontInks.distance] for the texel [n].\nexport positional fn texel(n: u32) -> u32 {\n  return (((ink[n >> 2] else 0) >> ((n & 3) * 8)) & 255) * 0x1010101\n}\n")
+  to.write("\n]\n")
   let code = to.written() else { Console.write_error("the module did not fit\n") return p.end(1) }
-  if not FileSystem.write(given[1].text else "", code, .stored, FileSystem.How(), &why) {
+  if not FileSystem.write(Environment.word(given, 1), code, .stored, FileSystem.How(), &why) {
     return failed(&p, &why)
   }
   return p.end(0)
@@ -138,12 +141,6 @@ positional fn list(to: &Texts.Writer, i: u32, n: u32) {
   to.write(if i % 12 == 0 then "\n  " else " ")
   to.write_number(n)
   to.write(",")
-}
-
-positional fn pair(a: i32, b: i32) -> u32 {
-  let low: u32 = wrap(a)
-  let high: u32 = wrap(b)
-  return (low & 0xFFFF) | (high << 16)
 }
 
 positional fn scaled(at: i32x2, scale: fixed64) -> fixed64x2 {
@@ -187,7 +184,13 @@ positional fn bake(
   let tall: u32 in 0..=255 = clamp(past.y - corner.y)
   p.room.push_all(
     &rows,
-    [advance | (wide << 16) | (tall << 24), pair(low.x, high.x), pair(corner.x, corner.y), ink.count, 0],
+    [
+      advance | (wide << 16) | (tall << 24),
+      Bits.halves(low = wrap(low.x), high = wrap(high.x)),
+      Bits.halves(low = wrap(corner.x), high = wrap(corner.y)),
+      ink.count,
+      0
+    ],
   )
   for y in 0..tall {
     for x in 0..wide {
@@ -213,3 +216,5 @@ positional fn bake(
     }
   }
 }
+
+program LetterBaker { entry LetterBaker }

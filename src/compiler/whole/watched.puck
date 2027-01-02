@@ -8,7 +8,7 @@
 /// names rules whose plan lies in the store too, but no release goes back to that plan, so nothing of it may run.
 ///
 /// The host also plays the replay of worlds that begin others ([plays_bottles]), and ends with 0 only where that holds.
-raw module Watched
+module Watched
 import Apart
 import CacheDigests
 import Checkouts
@@ -123,7 +123,7 @@ positional fn tried(m: &Shell.Shell, home: [u8]) -> [u8] {
   }
   let log = m.read(m.room.joined([store, "/log.txt"])) else ""
   let refusal = m.room.joined([" of the plan ", stranger.plan, ", which is neither this release's"])
-  if Texts.find(text = log, part = refusal) == none { return "the host took a plan that no release goes back to" }
+  if not Texts.contains(text = log, part = refusal) { return "the host took a plan that no release goes back to" }
   return switched(&m, store, m.room.joined([folder, "left.replay"]), stranger.plan)
 }
 
@@ -156,6 +156,17 @@ positional fn names_refused(m: &Shell.Shell, store: [u8], plan: [u8]) -> bool {
   return false
 }
 
+// How many records of [store] say that the host held a state and found it the same.
+positional fn held_same(m: &Shell.Shell, store: [u8]) -> u32 {
+  var count: u32 = 0
+  let lines = stack(Texts.Cursor(rest = Saves.records_of(&m, store)))
+  while length(lines.rest) > 0 bound greatest(u32) {
+    let record = RunRecords.read_logged(lines.read_part('\n')) else { continue }
+    if record.kind == .held and record.verdict == .same { sat(count += 1) }
+  }
+  return count
+}
+
 // Plays the replay that lies beside the harbor by the host, which `puckc run` never does: it names four worlds, and
 // these begin others when asked. Then one with another state, which the host has to tell by its code. Returns what went
 // wrong, or nothing.
@@ -177,12 +188,7 @@ positional fn plays_bottles(m: &Shell.Shell, home: [u8]) -> [u8] {
   if code != 0 {
     return m.room.joined(["the host ends with ", m.room.decimal(code), " for the replay of the harbor"])
   }
-  let lines = stack(Texts.Cursor(rest = Saves.records_of(&m, store)))
-  var held_count: u32 = 0
-  while length(lines.rest) > 0 bound greatest(u32) {
-    let record = RunRecords.read_logged(lines.read_part('\n')) else { continue }
-    if record.kind == .held and record.verdict == .same { sat(held_count += 1) }
-  }
+  let held_count = held_same(&m, store)
   if held_count != 4 {
     return m.room.joined(["the host held ", m.room.decimal(held_count), " of the 4 states of the harbor"])
   }
@@ -290,22 +296,17 @@ positional fn keeps_every_record(m: &Shell.Shell, home: [u8]) -> [u8] {
   let log = m.read(m.room.joined([store, "/log.txt"])) else ""
   let full: [u8] = "the log is full"
   let first = Texts.find(text = log, part = full) else { return "a full log does not say that it is" }
-  if Texts.find(text = log[first + length(full)..] else "", part = full) != none {
+  if Texts.contains(text = log[first + length(full)..] else "", part = full) {
     return "a full log says more than once that it is"
   }
-  if Texts.find(text = Saves.records_of(&m, store), part = " stopped fuse ") == none {
+  if not Texts.contains(text = Saves.records_of(&m, store), part = " stopped fuse ") {
     return "there is no record of a world that stopped after the log was full"
   }
   // By the host, which holds each state.
   let code = launched(&m, store, saying, "--devices\0none\0", "3050") else { return "cannot start the host" }
   if Os.times_asked() != 0 { return "ended as asked" }
   if code != 0 { return m.room.joined(["the host ends with ", m.room.decimal(code), " for very many states"]) }
-  var same: u32 = 0
-  let lines = stack(Texts.Cursor(rest = Saves.records_of(&m, store)))
-  while length(lines.rest) > 0 bound greatest(u32) {
-    let record = RunRecords.read_logged(lines.read_part('\n')) else { continue }
-    if record.kind == .held and record.verdict == .same { sat(same += 1) }
-  }
+  let same = held_same(&m, store)
   if same != holds_many { return m.room.joined(["the host held ", m.room.decimal(same), " of very many states"]) }
   // A folder where the file of the records belongs keeps them from being written.
   let place = m.room.joined([store, RunRecords.file])
@@ -403,7 +404,7 @@ positional fn counts_who_left(m: &Shell.Shell, home: [u8]) -> [u8] {
 positional fn launched(m: &Shell.Shell, store: [u8], file: [u8], more: [u8], ticks: [u8]) -> u32? {
   let program = m.room.joined([store, Stores.host_name, Systems.suffix_of(Systems.own), "\0"])
   let arguments = m.room.joined(["run\0", store, "\0--replay\0", file, "\0", more, "--ticks\0", ticks, "\0"])
-  return Os.run_program(path = address(program), arguments = arguments)
+  return unsafe { Os.run_program(path = address(program), arguments = arguments) }
 }
 
 // The store of the run in [out].
@@ -452,11 +453,11 @@ positional fn misses_data(m: &Shell.Shell, home: [u8]) -> [u8] {
   let world = m.room.joined([home, "/cases/given-data.puck"])
   let out = m.room.joined([root, "/given"])
   let asked = m.room.joined(["why\0", world, "\0Level.walls\0--tick\0", "9\0--replay\0", file, "\0--out\0", out, "\0"])
-  if Texts.find(text = said(&m, asked), part = "Level.walls = 2 after tick 9 ") == none {
+  if not Texts.contains(text = said(&m, asked), part = "Level.walls = 2 after tick 9 ") {
     return "`puckc why` does not have the data that the replay names"
   }
   let made = said(&m, m.room.joined(["replay\0", recorded_at(told.used(), "level"), "\0"]))
-  if Texts.find(text = made, part = "\n# played with the data map, whose SHA-256 is 6dfb532e") == none {
+  if not Texts.contains(text = made, part = "\n# played with the data map, whose SHA-256 is 6dfb532e") {
     return "`puckc replay` does not say which data the replay had"
   }
   if give(&m, home, "/other", ["--text", "map=###", "--headless", "--replay", file], &told) == 0 {
@@ -507,9 +508,11 @@ positional fn play(m: &Shell.Shell, world: [u8], out: [u8], records: bool, told:
 positional fn said(m: &Shell.Shell, words: [u8]) -> [u8] {
   let log = m.room.joined([Checkouts.home(&m), "/out/watched/said.txt"])
   Shell.remove(log)
-  let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
+  let file = unsafe { Os.open_append(path = address(m.room.joined([log, "\0"]))) }
   let arguments = m.room.joined([words, m.held()])
-  let _ = Os.run_program_into(path = address(m.room.joined([m.own_path(), "\0"])), arguments = arguments, to = file)
+  let _ = unsafe {
+    Os.run_program_into(path = address(m.room.joined([m.own_path(), "\0"])), arguments = arguments, to = file)
+  }
   if file != 0 { Os.close(file = file) }
   return m.read(log) else ""
 }

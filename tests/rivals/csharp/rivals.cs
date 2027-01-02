@@ -1,6 +1,6 @@
 // The C# side of the comparison with Puck and C++. The rules and the commands are in ../README.md.
 //
-//     rivals [--quick] [--only <start of a workload's name>]
+//     rivals [--quick] [--clock] [--only <start of a workload's name>]
 
 using System;
 using System.Collections.Generic;
@@ -63,6 +63,8 @@ internal static class Rivals
     // ---- Measuring
 
     private static bool _quick;
+    private static bool _clock;
+    private static readonly Func<ulong> Nothing = () => 0;
     private static string _only = "";
 
     private static long Now() => Stopwatch.GetTimestamp();
@@ -94,6 +96,7 @@ internal static class Rivals
         long least = _quick ? 0 : LeastRepeat;
         var count = _quick ? 1 : Repeats;
         var samples = new long[count];
+        var calls = new long[count];
         for (var r = 0; r < count; r++)
         {
             long total = 0, done = 0;
@@ -117,9 +120,30 @@ internal static class Rivals
             }
             // In ten-thousandths of a nanosecond for each operation.
             samples[r] = (long)((Int128)Nanoseconds(total) * 10000 / ((Int128)done * operations));
+            calls[r] = done;
         }
+        PrintRow(name, size, samples, digest(last));
+        if (!_clock || restore is null) return;
+        // The same calls again with an operation that does nothing.
+        for (var r = 0; r < count; r++)
+        {
+            long total = 0;
+            for (long i = 0; i < calls[r]; i++)
+            {
+                restore();
+                var from = Now();
+                last = Nothing();
+                total += Now() - from;
+            }
+            samples[r] = (long)((Int128)Nanoseconds(total) * 10000 / ((Int128)calls[r] * operations));
+        }
+        PrintRow(name + "_clock", size, samples, Folded(DigestStart, last));
+    }
+
+    private static void PrintRow(string name, string size, long[] samples, ulong digest)
+    {
         Array.Sort(samples);
-        Console.WriteLine($"{name} {size} {Time(samples[0])} {Time(samples[count / 2])} {digest(last):x16}");
+        Console.WriteLine($"{name} {size} {Time(samples[0])} {Time(samples[samples.Length / 2])} {digest:x16}");
     }
 
     private static string Time(long tenths) =>
@@ -431,6 +455,15 @@ internal static class Rivals
     private static void ListRows()
     {
         if (!Wanted("list_")) return;
+        // A list of one value, whose only push has to get room first.
+        var few = new ulong[] { 500 };
+        var first = new List<ulong>();
+        Offer("list_first", "8B", 1, () =>
+        {
+            first = new List<ulong>();
+            foreach (var x in few) first.Add(x);
+            return (ulong)first.Count;
+        }, last => FoldedAll(Folded(DigestStart, last), first));
         for (var s = 0; s < 3; s++)
         {
             var n = Sizes[s] / 8;
@@ -558,10 +591,11 @@ internal static class Rivals
         for (var i = 0; i < args.Length; i++)
         {
             if (args[i] == "--quick") _quick = true;
+            else if (args[i] == "--clock") _clock = true;
             else if (args[i] == "--only" && i + 1 < args.Length) _only = args[++i];
             else
             {
-                Console.Error.WriteLine("rivals [--quick] [--only <start of a name>]");
+                Console.Error.WriteLine("rivals [--quick] [--clock] [--only <start of a name>]");
                 return 2;
             }
         }

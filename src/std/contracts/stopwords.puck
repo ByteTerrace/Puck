@@ -73,7 +73,7 @@ example {
 positional fn says(words: [u8]) -> bool {
   let r = stack(Texts.Cursor(rest = words))
   let first = r.read_until(' ') else { return false }
-  return (first[sat(length(first) - 1)] else ' ') == ':' or r.consume_prefix("faults: ")
+  return Texts.ends_with(text = first, end = ":") or r.consume_prefix("faults: ")
 }
 
 example {

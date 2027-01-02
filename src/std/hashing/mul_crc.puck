@@ -10,6 +10,7 @@
 /// For files and states, take [Xxh128]. Where someone could gain by a collision, take [Sha256]. For a P-384 signature,
 /// take [Sha384].
 module MulCrc
+import Integers
 import Multipliers
 import SplitMix64
 import Views
@@ -71,7 +72,7 @@ export fn hash(data: [u8], seed: u64) -> u64 {
     tail = load(u64, data[n - 8..n])
     if n > 16 { h = prefix(data = data[8..], seed = h) }
   } else if n >= 4 {
-    tail = u64(load(u32, data)) | (u64(load(u32, data[n - 4..n])) << 32)
+    tail = Integers.u64_of(high = load(u32, data[n - 4..n]), low = load(u32, data))
   } else if n > 0 {
     tail = u64(data[0]) | (u64(data[n / 2]) << 8) | (u64(data[n - 1]) << 16)
   }
@@ -137,7 +138,7 @@ example {
   hash(data = "width", seed = 5) == 0x537A28544A977F37
   hash(data = "instructions", seed = 5) == 0x39CAA999BB1F08EA
   let bytes = stack([u8; 97])
-  for i in 0..length(bytes) { bytes[i] = i }
+  Views.count_up(to = bytes)
   hash(data = bytes[0..32], seed = 5) == 0xF37D826EBAA25CB2
   hash(data = bytes, seed = 5) == 0x899918CD6FA9CB11
 }

@@ -330,15 +330,7 @@ positional fn last_baseline(font: Fonts.Font, style: Style, lines: u32 in 0..=mo
 }
 
 // How many bytes of [text] are laid at most: all, or as many as end with a scalar within [longest_text].
-positional fn text_end(text: [u8]) -> u32 {
-  if length(text) <= longest_text { return u32(length(text)) }
-  var at = longest_text
-  for _ in 1..Utf8.longest {
-    if not Utf8.is_tail(text[at] else 0) { break }
-    wrap(at -= 1)
-  }
-  return at
-}
+positional fn text_end(text: [u8]) -> u32 { return u32(length(Utf8.front(text, longest_text))) }
 
 // The byte at which the first scalar begins that would have a spot past the last of [room] spots, or the length.
 positional fn room_end(text: [u8], end: u32, room: u32) -> u32 {
@@ -828,7 +820,7 @@ property(seed: u64, count: u32 in 0..=16, width: u32 in 0..=30) {
   small_words(to = &words)
   let bytes: [u8] = ['a', 'b', 'w', ' ', '\n', '\r', '\t', 0xC2, 0xA0, 0xFF]
   let text = stack([u8; 16])
-  for i in 0..16 { text[i] = bytes[SplitMix64.at(seed = seed, index = i) % length(bytes)] }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { bytes[draw % length(bytes)] })
   let run = stack(Run(16))
   let took = lay(
     to = &run,

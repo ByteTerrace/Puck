@@ -84,6 +84,9 @@ export struct Callee {
   shares: [Share] = []         /// What is worked out once some of its parameters are known.
 }
 
+/// What a walk read of the function in [row], as one number: the code that went in, or that of a run if it [is_run].
+export positional fn read_number(row: u32, is_run: bool) -> u32 { return wrap(row * 2) | (if is_run then 1 else 0) }
+
 /// Steps that hang on nothing but some parameters, which have a bit each in [on].
 export struct Share {
   on: u64 = 0
@@ -105,7 +108,7 @@ export const most_noted: u32 = 64
 const most_known = 1 << 40
 
 /// Whether the function [one] may keep its parameter [nth].
-export positional fn is_kept(one: Callee, nth: u64) -> bool {
+positional fn is_kept(one: Callee, nth: u64) -> bool {
   return not one.is_done or nth >= most_noted or (one.keeps >> (nth & (most_noted - 1))) & 1 != 0
 }
 
@@ -130,11 +133,6 @@ export struct Scout {
   nests: &[u32]                /// By region how many regions stand in each other there, itself among them.
   common: u32                  /// How many steps that take time the function has outside these sides,
   common_calls: bool           /// and whether it makes a call there, or stops.
-}
-
-/// The bytes that a value of [type] takes in memory.
-export positional fn bytes_of(type: Pir.Type) -> u32 in 0..=32 * 255 {
-  return type.kind.bytes() * max(u32(type.lanes), 1)
 }
 
 /// Looks through [b], which calls some of the functions [known], by their symbols. Without [splits] no buffer is taken
@@ -361,10 +359,10 @@ positional fn looks(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, at: u32, kn
     let value = reads[0] else { return }
     let address = reads[1] else { return }
     escapes(&s, &b, value)
-    let type = (b.values[value] else Pir.Value()).type
+    let type = b.type_of(value)
     touches(&s, &room, address, step, type, at)
     let from = s.origins[address] else { return }
-    let bytes = if from.is_fixed and step.extra.count == 0 then bytes_of(type) else 0
+    let bytes = if from.is_fixed and step.extra.count == 0 then Pir.bytes_of(type) else 0
     let place: i64 = wrap(from.at + step.number)
     room.push(&s.writes, Write(step = at, base = from.base, at = place, bytes = bytes))
     return
@@ -430,7 +428,10 @@ positional fn touches(s: &Scout, room: &Supplies.Supply, address: u32, step: Pir
   let one = &s.buffers.used()[which - 1] else { return }
   let is_write = step.op == .store
   let place: i64 = wrap(from.at + step.number)
-  let is_inside = place >= 0 and place <= most_bytes and one.bytes <= most_bytes and place + bytes_of(type) <= one.bytes
+  let is_inside = place >= 0
+      and place <= most_bytes
+      and one.bytes <= most_bytes
+      and place + Pir.bytes_of(type) <= one.bytes
   if not from.is_fixed or step.extra.count != 0 or not is_inside {
     one.is_whole = true
     return
@@ -453,7 +454,7 @@ positional fn parts(s: &Scout, room: &Supplies.Supply) {
     } else if (one.at != last.at or one.type != last.type) and one.at < end {
       if let buffer = &s.buffers.used()[one.buffer] { buffer.is_whole = true }
     }
-    end = max(end, wrap(one.at + bytes_of(one.type)))
+    end = max(end, wrap(one.at + Pir.bytes_of(one.type)))
     last = one
   }
   last = Access(buffer = nowhere)

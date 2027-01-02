@@ -22,6 +22,7 @@
 /// The cost is that of reading each instruction of a run once.
 module Twinning
 import Arenas
+import Bits
 import Faults
 import Instructions
 import Listing
@@ -95,7 +96,7 @@ positional fn worked_on(i: Instructions.Step, word: u64) -> u64 {
   let bytes: u32 = if i.size == 1 or i.size == 2 or i.size == 4 or i.size == 8 then i.size
       else if i.size == 0 and not i.wide then 4
       else 8
-  return if bytes >= 8 then word else word & ((1u64 << (8 * bytes)) - 1)
+  return word & Bits.low_mask(count = 8 * min(bytes, 8))
 }
 
 // Whether [i] takes the same time in both runs, as far as the general registers say: one whose time does not depend on

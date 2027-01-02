@@ -5,7 +5,7 @@
 /// From the root of the checkout, for Windows, and for Linux with `src/host/linux` for `src/host/win` and `--platform
 /// linux`:
 ///
-///     puckc link --root tests/texttrials/texttrials.puck src/compiler src/puckc src/host/win src/host/store src/host/test-root src/host/letters.puck src/host/installs.puck src/host/terminal.puck src/host/gates.puck src/host/faults.puck --platform windows --out-file out/texttrials.exe
+///     puckc link tests/texttrials/texttrials.puck src/compiler src/puckc src/host/win src/host/store src/host/test-root src/host/letters.puck src/host/installs.puck src/host/terminal.puck src/host/gates.puck src/host/faults.puck --platform windows --out-file out/texttrials.exe
 ///     out/texttrials.exe
 ///
 /// It ends with 0 if all held, and else says what did not. What the server would send goes to standard output, and what
@@ -25,7 +25,7 @@
 /// To see that it notices: have `is_shown` in `opentexts.puck` return `came == .whole`, without `and not was_ended`.
 /// The cut check is then shown, and it fails. Or have `show_whole` not call `take_back`: what was said of a text that
 /// is gone, and of the other program's file, then stays, and both fail.
-raw module TextTrials takes Arenas, Bytes, Clocks, CodeKeys, CodeMaps, Commands, Comments, Cpu, Crews, Derivation, Dividing, Errands, Establishing, Faults, Files, Floats, Gates, Holders, Inspecting, Letters, Looks, Memory, OpenTexts, Os, Pages, Polishing, PresentBuffers, Remarks, Replies, Reserves, SharedWords, Shell, Shortages, SourceDigests, Sourcing, Spreading, Swaps, TickEnvs, Types, Upholding, Versions, Vetting, Waves, Workers, Worldmaking
+module TextTrials
 import Durations
 import Errands
 import Grammar
@@ -41,9 +41,9 @@ const long_count: u32 = 400
 // How long (ms) something is waited for before the trial gives up.
 const patience: u32 = 120000
 
-entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+entry(start: ptr) -> u32 { return unsafe { Shell.run(work = address(command), start = start) } }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let m = stack(Shell.Shell)
   if not m.open(start = start) { return 1 }
   Shell.turn_aside()
@@ -162,7 +162,7 @@ positional fn drain(d: &OpenTexts.Desk) {
   while true unbounded {
     let at = Letters.take(&d.box)
     if at == 0 { break }
-    Letters.drop(at)
+    unsafe { Letters.drop(at) }
   }
 }
 
@@ -179,9 +179,9 @@ positional fn begins(d: &OpenTexts.Desk) -> bool {
 // Waits for the check that runs to be done, and returns how it came out. It is not taken yet.
 positional fn done(d: &OpenTexts.Desk) -> Looks.Came {
   if d.running == 0 { return .nothing }
-  let own = &view_from_pointer(&[OpenTexts.Held], ptr(d.running), 1)[0]
+  let own = unsafe { &view_from_pointer(&[OpenTexts.Held], ptr(d.running), 1)[0] }
   for _ in 0..patience {
-    if atomic_add(u32, address(own.done), 0) != 0 { return own.came }
+    if unsafe { atomic_add(u32, address(own.done), 0) != 0 } { return own.came }
     Os.sleep_ms(milliseconds = 1)
   }
   return .nothing
@@ -190,7 +190,7 @@ positional fn done(d: &OpenTexts.Desk) -> Looks.Came {
 // Has the check that is done say that it failed, as one does that died.
 positional fn kill(d: &OpenTexts.Desk) {
   if d.running == 0 { return }
-  let own = &view_from_pointer(&[OpenTexts.Held], ptr(d.running), 1)[0]
+  let own = unsafe { &view_from_pointer(&[OpenTexts.Held], ptr(d.running), 1)[0] }
   own.came = .failed
 }
 
@@ -267,15 +267,15 @@ positional fn checks(m: &Shell.Shell) -> bool {
 
 // Has the blocks of the document [at] be tried, and waits for the letter that says it is done. Returns its address.
 positional fn tried(o: &Errands.Office, d: &OpenTexts.Desk, at: u32) -> u64 {
-  let _ = Errands.send(&o, &d, at, .tries, "1", Grammar.Span(0, 0), "", "", false)
+  let _ = Errands.send(&o, &d, at, .tries, "1", Grammar.Span(0, 0), Errands.Place(), "", false)
   for _ in 0..patience {
     let letter = Letters.take(&d.box)
     if letter == 0 {
       Os.sleep_ms(milliseconds = 1)
       continue
     }
-    if Letters.read(letter)[0].sort == .tried { return letter }
-    Letters.drop(letter)
+    if unsafe { Letters.read(letter)[0].sort } == .tried { return letter }
+    unsafe { Letters.drop(letter) }
   }
   return 0
 }
@@ -283,8 +283,8 @@ positional fn tried(o: &Errands.Office, d: &OpenTexts.Desk, at: u32) -> u64 {
 // How many remarks of a trial the document [at] has behind the letter [letter].
 positional fn taken(d: &OpenTexts.Desk, at: u32, letter: u64) -> u32 {
   if letter == 0 { return 0 }
-  Errands.take(&d, Letters.read(letter)[0].body)
-  Letters.drop(letter)
+  Errands.take(&d, unsafe { Letters.read(letter)[0].body })
+  unsafe { Letters.drop(letter) }
   let own = &d.document(at)[0] else { return 0 }
   return own.trial.remarks.count
 }
@@ -306,3 +306,5 @@ positional fn tries(m: &Shell.Shell) -> bool {
   d.keep()
   return is_right
 }
+
+program TextTrials { entry TextTrials }

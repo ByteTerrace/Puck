@@ -9,6 +9,7 @@ import Crafts
 import Doubles
 import Frames
 import Grounds
+import Lenses
 import Levels
 import Lights
 import Poses
@@ -239,13 +240,16 @@ positional fn pass_spark(s: &Stages.Stage, slot: u32 in 0..most, kind: Actors.Ki
   return true
 }
 
-/// Which picture of the sheet such an actor shows.
-export positional fn picture_of(k: Stages.Spark, kind: Actors.Kind) -> u32 {
+/// Whether a level leaves out the rings of large blasts without the memory pack.
+export positional fn spares_rings(level: u32) -> bool { return match level { 3, 6, 9, 13 { true } else { false } } }
+
+/// Which picture of the sheet such an actor shows. Without the memory pack there is none between two others.
+export positional fn picture_of(k: Stages.Spark, kind: Actors.Kind, is_small: bool) -> u32 {
   let n = u32(max(k.frame.cut(), 0))
   if kind == .puff { return picture_puff }
   if kind == .flash { return if k.is_second then picture_spark + n % 8 else picture_flash + n % 6 }
   let first = min(n, 19)
-  let is_between = first < 19 and k.frame.minus(Singles.whole(i32(first))).above(half)
+  let is_between = not is_small and first < 19 and k.frame.minus(Singles.whole(i32(first))).above(half)
   return if is_between then picture_between + first else picture_blast + first
 }
 
@@ -253,7 +257,8 @@ export positional fn picture_of(k: Stages.Spark, kind: Actors.Kind) -> u32 {
 
 // One with what the game gives it if nothing else is said. The caller changes that, for nothing goes on before the
 // next tick.
-positional fn spray(s: &Stages.Stage, at: Frames.Point) -> u32 in 0..most? {
+/// Something at [at] that sends out grains, as the original has it before whoever makes it says more.
+export positional fn spray(s: &Stages.Stage, at: Frames.Point) -> u32 in 0..most? {
   let slot = Stages.make(&s, .spray, .own, 15) else { return none }
   let p = &s.sprays[slot]
   p.radius = n5
@@ -778,6 +783,11 @@ export positional fn ring_sized(
   ring_on(&s, kind, white, false, on, size, from, to, life)
 }
 
+// How far a model reaches that is there for all.
+positional fn reach_of(s: Stages.Stage, name: [u8]) -> Singles.Single {
+  let n = Rosters.find(s.library, name)
+  return if n < Rosters.models_most then s.library.models[n].reach else zero
+}
 positional fn splash(
   s: &Stages.Stage,
   shape: Stages.Shape,
@@ -799,6 +809,9 @@ positional fn splash(
     growth = zero,
     rate = zero,
   )
+  var big = if size.x.above(size.y) then size.x else size.y
+  if size.z.above(big) { big = size.z }
+  w.reach = reach_of(s, "wtrspray").times(big)
   return slot
 }
 positional fn grows(w: &Stages.Splash, to: Singles.Single, life: Singles.Single) {
@@ -1163,7 +1176,10 @@ positional fn begin_trail(
   outlives: bool,
 ) -> u16 {
   let from = Stages.slot_of(s, of) else { return nothing }
+  // Without the memory pack there are only so many, and one more for the player.
+  if s.is_small and of != s.player and s.trail_count >= 11 { return nothing }
   let slot = Stages.make(&s, .trail, .own, wrap(s.pool.actors[from].first + 1)) else { return nothing }
+  s.trail_count = min(s.trail_count + 1, most)
   // One that outlives what it comes from asks for its place by number, even when somebody else has that.
   if not outlives { Stages.follow(&s, slot, of) }
   s.ties[slot] = tie
@@ -1456,6 +1472,8 @@ export positional fn wake(s: &Stages.Stage, id: u16, on: Poses.Pose, w: Wash, is
   k.growth = Frames.Point(x = fifth, y = fifth, z = w.long.times(n0_4))
   k.age = zero
   k.rate = one.over(w.life)
+  k.reach = reach_of(s, "wake")
+  k.eye = Crafts.Watch()
   Stages.join(&s, slot, .others)
 }
 /// One behind something that flies low, over water or dust, and no more often than eight times in a second.
@@ -1726,7 +1744,25 @@ export positional fn draw(s: &Stages.Stage, slot: u32 in 0..most) {
       if s.chunks[slot].has_model {
         let by = s.chunks[slot].scale
         Stages.stand(&s, slot, Frames.Point(x = by, y = by, z = by))
-        Stages.show(&s, slot)
+        let _ = Stages.is_drawn(&s, slot, one)
+      }
+    }
+    ring {
+      let on = stack(Frames.Frame)
+      let size = Shines.write_ring(s.rings[slot], &on)
+      Stages.look_for(&s, slot, s.rings[slot].on.at, size.plus(size))
+    }
+    splash {
+      let w = stack(s.splashes[slot])
+      if w.shape != .hangs or w.strength.above(zero) { Stages.look_for(&s, slot, w.on.at, w.reach) }
+    }
+    wake {
+      let k = &s.wakes[slot]
+      Stages.look_for(&s, slot, k.left.at, k.reach)
+      if s.is_film {
+        k.eye.is_seen = Lenses.sees_ball(s.lens, k.right.at, k.reach).is
+      } else {
+        let _ = Crafts.look(&k.eye, s.lens, k.right.at, k.reach, s.ticks, &s.turns)
       }
     }
     mark {

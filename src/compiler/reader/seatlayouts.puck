@@ -12,16 +12,14 @@ import Planfaces
 import Sha256
 import Writing
 
-/// Puts the digest of the layout of the seat type [of] into [to], 32 bytes. Returns `false` if it is no seat.
-export positional fn digest(c: &Writing.Writer, of: u32, to: &[u8]) -> bool {
+/// Puts the digest of the layout of the seat type [of] into [to]. Returns `false` if it is no seat.
+export positional fn digest(c: &Writing.Writer, of: u32, to: &[u8; Sha256.digest_bytes]) -> bool {
   let d = stack(Drafts.Draft)
   d.begin(&c.s.kept.from)
   if not Planfaces.seat(&c.s, of, &d) { return false }
   let made = stack(LayoutWriter.Written)
   LayoutWriter.state(&made, d.count, d.pen.text.used(), "", &c.s.kept.from)
   if made.fault != .none { return false }
-  let digest = stack([u8; Sha256.digest_bytes])
-  Sha256.hash_software(data = made.text, out = digest)
-  for k in 0..min(length(to), length(digest)) { to[k] = digest[k] }
+  Sha256.hash_software(data = made.text, out = to)
   return true
 }

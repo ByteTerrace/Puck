@@ -1,6 +1,5 @@
 /// Has Microsoft's SignTool sign programs for Windows, and asks Windows whether it trusts one (`spec/release.md` §5).
-/// The module is raw because Windows takes addresses.
-raw module CodeSigning
+module CodeSigning
 import Arenas
 import Children
 import Console
@@ -51,30 +50,8 @@ export positional fn read(m: &Program.Program, path: [u8], to: &Settings) -> boo
   let text = FileSystem.read(path, settings_most, &m.room, &why) else {
     return bad(path, "the file cannot be read: ", m.reason(&why))
   }
-  let r = stack(Texts.Cursor(rest = text))
-  var has_title = false
-  while length(r.rest) > 0 bound settings_lines {
-    var line = r.read_part('\n')
-    if (line[sat(length(line) - 1)] else 0) == '\r' { line = line[0..sat(length(line) - 1)] }
-    if line == "" or (line[0] else 0) == '#' { continue }
-    if not has_title {
-      if line != "puck-signing 1" { return bad(path, "the first line has to be `puck-signing 1`", "") }
-      has_title = true
-      continue
-    }
-    let words = stack(Texts.Cursor(rest = line))
-    let key = words.read_until(' ') else { return bad(path, "a line without a value: ", line) }
-    let value = expanded(&m, words.rest)
-    if any(for c in value { c == '%' }) { return bad(path, "an unknown variable: ", line) }
-    let is_known = key == "tool"
-        or key == "library"
-        or key == "metadata"
-        or key == "thumbprint"
-        or key == "certificate"
-        or key == "timestamp"
-    if not is_known { return bad(path, "an unknown setting: ", line) }
-    if to.of(key) != "" { return bad(path, "a setting is there twice: ", line) }
-    to.set(key, value)
+  if let wrong = take_lines(&m.room, text, &to, (name) { m.environment.variable_or_empty(name, &m.room) }) {
+    return bad(path, wrong.why, wrong.what)
   }
   if to.tool == "" { return bad(path, "`tool`, the path of `signtool.exe`, is missing", "") }
   if (to.library == "") != (to.metadata == "") { return bad(path, "`library` and `metadata` belong together", "") }
@@ -83,8 +60,7 @@ export positional fn read(m: &Program.Program, path: [u8], to: &Settings) -> boo
       + (if to.certificate != "" then 1 else 0)
   if signers != 1 { return bad(path, "one of `library`, `thumbprint` and `certificate` has to say who signs", "") }
   let is_print = length(to.thumbprint) == print_digits
-      and Texts.parse_hexadecimal(text = to.thumbprint[0..print_digits / 2] else "") != none
-      and Texts.parse_hexadecimal(text = to.thumbprint[print_digits / 2..print_digits] else "") != none
+      and all(for c in to.thumbprint { Texts.hex_digit(c = c) != none })
   if to.thumbprint != "" and not is_print { return bad(path, "`thumbprint` has to have 40 hex digits", "") }
   // The certificates of Artifact Signing last three days, and only a time stamp makes a signature last longer.
   if to.timestamp == "" and to.certificate == "" { return bad(path, "`timestamp` is missing", "") }
@@ -98,6 +74,67 @@ export positional fn read(m: &Program.Program, path: [u8], to: &Settings) -> boo
     to.set(key, full)
   }
   return true
+}
+
+// What is wrong with a line, and what of it to say.
+struct Wrong { why: [u8] what: [u8] = "" }
+
+// Reads the lines of the settings file [text] to [to], with the values of the variables that [value_of] gives.
+positional fn take_lines(
+  room: &Supplies.Supply,
+  text: [u8],
+  to: &Settings,
+  value_of: fn(name: [u8]) -> [u8],
+) -> Wrong? {
+  let r = stack(Texts.Cursor(rest = text))
+  var has_title = false
+  while length(r.rest) > 0 bound settings_lines else { return Wrong(why = "it has more than 65536 lines") } {
+    let line = r.read_line()
+    if line == "" or (line[0] else 0) == '#' { continue }
+    if not has_title {
+      if line != "puck-signing 1" { return Wrong(why = "the first line has to be `puck-signing 1`") }
+      has_title = true
+      continue
+    }
+    let words = stack(Texts.Cursor(rest = line))
+    let key = words.read_until(' ') else { return Wrong(why = "a line without a value: ", what = line) }
+    let value = expanded(&room, words.rest, value_of) else {
+      return Wrong(why = "a value names more than 1024 variables: ", what = key)
+    }
+    if any(for c in value { c == '%' }) { return Wrong(why = "an unknown variable: ", what = line) }
+    let is_known = key == "tool"
+        or key == "library"
+        or key == "metadata"
+        or key == "thumbprint"
+        or key == "certificate"
+        or key == "timestamp"
+    if not is_known { return Wrong(why = "an unknown setting: ", what = line) }
+    if to.of(key) != "" { return Wrong(why = "a setting is there twice: ", what = line) }
+    to.set(key, value)
+  }
+  return none
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  // As many lines as a file may have, and one more.
+  let lines = stack([u8; settings_lines + 1])
+  for i in 0..=settings_lines { lines[i] = '\n' }
+  take_lines(&room, lines[0..settings_lines], &stack(Settings), (name) { name }) == none
+  take_lines(&room, lines, &stack(Settings), (name) { name }) != none
+  // As many variables as a value may name, and one more.
+  let front: [u8] = "puck-signing 1\ntool "
+  let text = stack([u8; 3096])
+  let w = stack(Texts.Writer(to = text))
+  w.write(front)
+  for _ in 0..names_most { w.write("%a%") }
+  let to = stack(Settings)
+  take_lines(&room, w.written() else "", &to, (_) { "x" }) == none and length(to.tool) == names_most
+  w.write("%a%")
+  take_lines(&room, w.written() else "", &stack(Settings), (_) { "x" }) != none
 }
 
 positional fn of(s: &Settings, key: [u8]) -> [u8] {
@@ -118,40 +155,40 @@ positional fn set(s: &Settings, key: [u8], value: [u8]) {
   if key == "timestamp" { s.timestamp = value }
 }
 
-positional fn variable(m: &Program.Program, name: [u8]) -> [u8] {
-  return m.environment.variable(name, &m.room, stack(SystemErrors.Failure)) else ""
-}
-
-// [text] with the values of the variables that it names as `%NAME%`. An unknown one stays as it is.
-positional fn expanded(m: &Program.Program, text: [u8]) -> [u8] {
+// [text] with the values of the variables that it names as `%NAME%`. An unknown one stays as it is. Returns `none` if
+// it names more than [names_most].
+positional fn expanded(room: &Supplies.Supply, text: [u8], value_of: fn(name: [u8]) -> [u8]) -> [u8]? {
   let to = stack(Lists.List(u8))
   let r = stack(Texts.Cursor(rest = text))
-  while true bound names_most {
+  var named: u32 = 0
+  while true bound settings_most {
     let before = r.read_until('%') else { break }
-    m.room.push_all(&to, before)
+    room.push_all(&to, before)
     let rest = r.rest
     let name = r.read_until('%') else {
-      m.room.push_all(&to, "%")
+      room.push_all(&to, "%")
       r.rest = rest
       break
     }
-    let value = variable(&m, name)
+    if named >= names_most { return none }
+    named += 1
+    let value = value_of(name = name)
     if value == "" {
-      m.room.push_all(&to, "%")
-      m.room.push_all(&to, name)
-      m.room.push_all(&to, "%")
+      room.push_all(&to, "%")
+      room.push_all(&to, name)
+      room.push_all(&to, "%")
     } else {
-      m.room.push_all(&to, value)
+      room.push_all(&to, value)
     }
   }
-  m.room.push_all(&to, r.rest)
+  room.push_all(&to, r.rest)
   return to.used()
 }
 
 // A path for a file with [end] that nobody else has and nobody can guess, or an empty text once it said that there is
 // none.
 positional fn draft(m: &Program.Program, name: [u8], end: [u8]) -> [u8] {
-  let own = variable(&m, "TEMP")
+  let own = m.environment.variable_or_empty("TEMP", &m.room)
   let bytes = stack([u8; 16])
   let made = drawn_name(&m.room, bytes, end, () { Environment.random(bytes, stack(SystemErrors.Failure)) })
   if made == "" {
@@ -231,13 +268,13 @@ positional fn signed(m: &Program.Program, name: [u8], program: [u8], by: &Settin
     m.room.push(&words, if by.thumbprint != "" then by.thumbprint else by.certificate)
   }
   m.room.push(&words, path)
-  let said = stack(Lists.List(u8))
   let order = Children.Order(path = by.tool, output = .pipe, errors = .pipe)
-  let end = Children.run(order, words.used(), Children.Within(), &m.room, &said, &why) else {
+  let got = Children.output(order, words.used(), Children.Within(), &m.room, &why)
+  let end = got.end else {
     return failed(name, "cannot run SignTool: ", m.reason(&why))
   }
   // Also 2 is a failure: SignTool warns with it that there is no time stamp.
-  if end.code != 0 { return failed(name, "REL28 SignTool failed and said:\n", said.used()) }
+  if end.code != 0 { return failed(name, "REL28 SignTool failed and said:\n", got.text) }
   let now = read_back(&m, path, &why) else { return failed(name, "cannot read the signed program: ", m.reason(&why)) }
   let told = stack(Texts.Writer)
   let bare = Pefile.stamp(file = now, version = "", text = "", from = &m.room.from, told = &told) else {
@@ -248,9 +285,9 @@ positional fn signed(m: &Program.Program, name: [u8], program: [u8], by: &Settin
   }
   let status = trust(&m, path)
   if status != 0 {
-    let code_bytes = stack([u8; 4])
-    store(u32, code_bytes, bswap(status))
-    return failed(name, "REL27 Windows does not trust the signature: 0x", m.room.hex(code_bytes))
+    let digits = stack([u8; Texts.longest_number])
+    let code = Texts.hexadecimal(value = status, least = 8, capitals = false, to = &digits)
+    return failed(name, "REL27 Windows does not trust the signature: 0x", code)
   }
   return now
 }
@@ -274,7 +311,7 @@ export positional fn is_trusted(m: &Program.Program, program: [u8]) -> bool {
   return is_good
 }
 
-foreign c { fn verify_trust(window: ptr, action: ptr, data: ptr) -> u32 }
+unsafe { foreign c { fn verify_trust(window: ptr, action: ptr, data: ptr) -> u32 } }
 
 // WINTRUST_ACTION_GENERIC_VERIFY_V2, 00AAC56B-CD44-11d0-8CC2-00C04FC295EE.
 const generic: [u8; 16] = [0x6B, 0xC5, 0xAA, 0, 0x44, 0xCD, 0xD0, 0x11, 0x8C, 0xC2, 0, 0xC0, 0x4F, 0xC2, 0x95, 0xEE]
@@ -296,23 +333,23 @@ struct TrustData {
 positional fn trust(m: &Program.Program, path: [u8]) -> u32 {
   let nothing: u32 = 0x800B0001      // TRUST_E_PROVIDER_UNKNOWN
   if not Environment.is_windows() { return nothing }
-  let verify = Os.symbol(library = "wintrust.dll", name = "WinVerifyTrust")
-  if verify == null { return nothing }
+  let verify = unsafe { Os.symbol(library = "wintrust.dll", name = "WinVerifyTrust") }
+  if unsafe { verify == null } { return nothing }
   let units: &[u16] = m.room.zeros(length(path) + 1)
-  let _ = Utf16.from_utf8(text = path, to = &units) else { return nothing }
+  let _ = Utf16.terminated(text = path, to = &units) else { return nothing }
   let file = stack(TrustFile)
   file.bytes = size(TrustFile)
-  file.path = address(units)
+  unsafe { file.path = address(units) }
   let data = stack(TrustData)
   data.bytes = size(TrustData)
   data.ui = 2                        // WTD_UI_NONE
   data.revocation = 1                // WTD_REVOKE_WHOLECHAIN
   data.choice = 1                    // WTD_CHOICE_FILE
-  data.file = address(file)
+  unsafe { data.file = address(file) }
   data.action = 1                    // WTD_STATEACTION_VERIFY
-  let nobody = null - 1
-  let status = verify_trust(at = verify, window = nobody, action = address(generic), data = address(data))
+  let nobody = unsafe { null - 1 }
+  let status = unsafe { verify_trust(at = verify, window = nobody, action = address(generic), data = address(data)) }
   data.action = 2                    // WTD_STATEACTION_CLOSE
-  let _ = verify_trust(at = verify, window = nobody, action = address(generic), data = address(data))
+  let _ = unsafe { verify_trust(at = verify, window = nobody, action = address(generic), data = address(data)) }
   return status
 }

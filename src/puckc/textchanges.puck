@@ -11,11 +11,8 @@ export struct Change { start: u32 = 0 end: u32 = 0 now_end: u32 = 0 }
 export positional fn change_of(was: [u8], now: [u8]) -> Change {
   let front = Texts.shared_prefix_length(a = was, b = now)
   let least = min(length(was), length(now))
-  var back: u64 = 0
-  while back < sat(least - front) bound greatest(u32) {
-    if was[length(was) - 1 - back] != now[length(now) - 1 - back] { break }
-    back += 1
-  }
+  // What stands in front is not counted again behind.
+  let back = min(Texts.shared_suffix_length(a = was, b = now), sat(least - front))
   return Change(
     start = sat(u32(front)),
     end = sat(u32(sat(length(was) - back))),

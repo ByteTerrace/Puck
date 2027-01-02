@@ -1,0 +1,681 @@
+/// Those on four long legs: one that only walks, one that runs wild when it has shaken Pikmin off, and one with a
+/// cannon. From `Damagumo.cpp`, `BigFoot.cpp`, `Houdai.cpp`, `HoudaiShotGun.cpp` and their states of the original.
+module Striders
+import Bearings
+import Captains
+import Casts
+import Falls
+import Foes
+import Frames
+import Gekkos
+import Gunners
+import Legs
+import Parts
+import Pikis
+import Points
+import Poses
+import Senses
+import Settings
+import Sites
+import Tempers
+import Titans
+
+export const plain: u32 = 56
+export const wild: u32 = 69
+export const armed: u32 = 66
+/// What it is doing. The numbers are those of the original.
+const dies: u32 = 0
+const stays: u32 = 1
+const lands: u32 = 2
+const waits: u32 = 3
+const shakes: u32 = 4
+const walks: u32 = 5
+const shoots: u32 = 6
+
+/// What its file has besides, from `fp01` on: for its legs, how long it shoots and pauses, or its legs when it is wild.
+const speed: u32 = 0
+const slows: u32 = 1
+const hurries: u32 = 2
+const least: u32 = 3
+const most: u32 = 4
+const high: u32 = 5
+const shot_most: u32 = 6
+const shot_least: u32 = 7
+const pause_most: u32 = 8
+const pause_least: u32 = 9
+const wilder: u32 = 6
+const wild_step: u32 = 12
+const walk_time: u32 = 13
+const wild_time: u32 = 14
+
+/// What it notes.
+const long: u32 = 0
+const burst: u32 = 1
+const search: u32 = 2
+const yaw: u32 = 3
+const pitch: u32 = 4
+const walk_most: u32 = 5
+const shooting: u32 = 0
+const is_aiming: u32 = 1
+const is_ready: u32 = 2
+const is_done: u32 = 3
+const is_wild: u32 = 4
+const has_wild_legs: u32 = 5
+const smokes: u32 = 6
+const looks_for_party: u32 = 7
+const goal: u32 = 0
+const target: u32 = 1
+const aim: u32 = 2
+
+const one: Gekkos.Single = Gekkos.one
+const zero: Gekkos.Single = Gekkos.zero
+const n10: Gekkos.Single = Gekkos.of("10")
+const n100: Gekkos.Single = Gekkos.of("100")
+const step: Gekkos.Single = Gekkos.of("0.025")
+const backward: Gekkos.Single = Gekkos.of("-1000")
+
+export positional fn is_one(id: u32) -> bool { return id == plain or id == wild or id == armed }
+positional fn general(c: Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Settings.enemy_count) -> Gekkos.Single {
+  return Foes.set(c, f, n)
+}
+positional fn chance_of(c: &Casts.Cast, much: Gekkos.Single) -> Gekkos.Single { return much.times(Casts.chance(&c)) }
+
+// ---- Its legs
+
+export positional fn joints_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most, to: &[u32 in 0..Poses.joints_most; 12]) {
+  for i in 0..12u32 { to[i] = Foes.joint(c, f, i + 1) }
+}
+// `setIKParameter`. The wild one keeps what it set last.
+positional fn rules_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Legs.Rules {
+  let n: u32 in 0..7 = if c.notes[f].k[has_wild_legs] != 0 then wilder else 0
+  let is_wild_one = c.foes[f].id == wild
+  return Legs.Rules(
+    points = if is_wild_one then 12 else -1,
+    ahead = if is_wild_one then n10 else zero,
+    wide = if is_wild_one then Gekkos.of("40") else zero,
+    high = Foes.rest(c, f, n + high),
+    speed = Foes.rest(c, f, n + speed),
+    slows = Foes.rest(c, f, n + slows),
+    hurries = Foes.rest(c, f, n + hurries),
+    most = Foes.rest(c, f, n + most),
+    least = Foes.rest(c, f, n + least),
+    bend = if is_wild_one then Gekkos.half else Gekkos.of("0.67"),
+    stride = general(c, f, Settings.enemy_move_speed),
+    turn = general(c, f, Settings.enemy_max_turn_angle),
+  )
+}
+// `updateIKSystem`.
+/// The same for who walks like them.
+export positional fn step_on(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let joints = stack([u32 in 0..Poses.joints_most; 12])
+  joints_of(c, f, &joints)
+  let off = Senses.off_by(c, f, c.notes[f].gait.goal)
+  Legs.go_on(
+    &c.notes[f].gait,
+    rules_of(c, f),
+    c.site,
+    c.world.time,
+    c.stances[b],
+    joints,
+    c.bodies[b].w.at,
+    c.bodies[b].w.facing,
+    off,
+  )
+  c.bodies[b].w.at = c.notes[f].gait.center
+  c.bodies[b].w.facing = c.notes[f].gait.facing
+  if let leg = c.notes[f].gait.landed { if c.foes[f].id != armed { stamp(&c, f, leg) } }
+}
+// `createOnGroundEffect`: the ground shakes under a foot. One that only walks sets it down a little behind the joint.
+export positional fn stamp(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, leg: u32 in 0..4) {
+  let foot = &c.stances[Casts.foe_body(f)].frames[Foes.joint(c, f, leg * 3 + 3)]
+  if c.foes[f].id == Titans.id {
+    var at = Frames.place_in(foot)
+    if let pool: u32 in 0..Sites.waters_most = c.foes[f].pool { at.y = c.site.waters[pool].most.y }
+    Casts.shake(&c, 6, at)
+    return
+  }
+  let to = stack([Gekkos.Single; 3])
+  for k in 0..3 {
+    let back = Gekkos.of("-5")
+    to[k] = if c.foes[f].id == wild then foot.rows[k][0].times(n10)
+        else Gekkos.fused(foot.rows[k][0], back, foot.rows[k][1].times(back))
+  }
+  Casts.shake(&c, 6, Points.plus(Points.Point(x = to[0], y = to[1], z = to[2]), Frames.place_in(foot)))
+}
+/// `doAnimationIKSystem`, and how its joints are then.
+export positional fn show(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  Frames.placed_and_turned(
+    &c.bodies[b].frame,
+    c.foes[f].scale,
+    Points.Point(x = c.foes[f].turned.x, y = c.bodies[b].w.facing, z = c.foes[f].turned.z),
+    c.notes[f].gait.body,
+  )
+  let n = stack(Poses.Neck)
+  if c.foes[f].id == armed and c.notes[f].k[is_aiming] != 0 {
+    n.joint = Foes.joint(c, f, 13)
+    n.is_there = true
+    Frames.turned_on(&n.frame, 0, c.notes[f].n[yaw].negated())
+    n.second = Foes.joint(c, f, 14)
+    n.has_second = true
+    Frames.turned_on(&n.second_frame, 2, c.notes[f].n[pitch])
+  }
+  let joints = stack([u32 in 0..Poses.joints_most; 12])
+  joints_of(c, f, &joints)
+  let rig = c.bodies[b].rig
+  // `IKJointCallBack` comes right after the first foot, so what hangs elsewhere and comes later doesn't bend.
+  let was = stack(Poses.Pose)
+  let now = stack(Poses.Pose)
+  let bends = c.notes[f].gait.is_on
+  if bends { for j in 0..Poses.joints_most { was.frames[j].rows = c.stances[b].frames[j].rows } }
+  Poses.place(c.poses.rigs[rig], c.poses, c.bodies[b].frame, c.bodies[b].size, c.leads[rig], n, &c.stances[b])
+  if bends {
+    let end = Poses.end_of(c.poses.rigs[rig], joints[2])
+    for k in end..c.poses.rigs[rig].count {
+      let j = c.poses.rigs[rig].order[k]
+      now.frames[j].rows = c.stances[b].frames[j].rows
+      c.stances[b].frames[j].rows = was.frames[j].rows
+    }
+    Legs.bend(c.notes[f].gait, &c.stances[b], joints)
+    for k in end..c.poses.rigs[rig].count {
+      let j = c.poses.rigs[rig].order[k]
+      c.stances[b].frames[j].rows = now.frames[j].rows
+    }
+  }
+  Parts.update(c.trees[c.bodies[b].tree], c.stances[b], &c.bodies[b].balls)
+}
+/// `collisionCallback`: a foot comes down on somebody who stands.
+export positional fn meet(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  ball: u32 in 0..Parts.balls_most,
+  other: u32 in 0..Parts.balls_most,
+) {
+  if c.foes[f].id == armed
+      or Foes.has(c, f, Casts.is_stone)
+      or not c.bodies[who].is_alive
+      or c.bodies[who].w.floor == Casts.no_floor {
+    return
+  }
+  let leg: u32 in 0..4 = match c.trees[c.bodies[Casts.foe_body(f)].tree].balls[ball].id {
+    0x72687370 { 0 }
+    0x6C687370 { 1 }
+    0x72667370 { 2 }
+    0x6C667370 { 3 }
+    else { return }
+  }
+  if not Legs.treads(c.notes[f].gait, leg) { return }
+  if who < Casts.captains {
+    let _ = Captains.crush(&c, if who == 0 then 0 else 1, general(c, f, Settings.enemy_attack_damage))
+  } else if let i = Casts.piki_of(who) {
+    let _ = Pikis.crush(&c, i)
+  } else if c.bodies[who].kind == .foe {
+    if let k = Casts.foe_of(who) { let _ = Tempers.attack(&c, k, Casts.foe_body(f), Gekkos.of("500"), other) }
+  }
+}
+
+// ---- Its cannon
+
+positional fn nearest_pikmin(
+  c: Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  degrees: Gekkos.Single,
+  far: Gekkos.Single,
+) -> Points.Point? {
+  var best: Points.Point? = none
+  var near = far.times(far)
+  for b in Casts.first_piki..Casts.first_foe {
+    if not Senses.can_be_seen(c, u16(b)) or c.bodies[b].stuck_to == Casts.foe_body(f) { continue }
+    let at = c.bodies[b].w.at
+    if not Gekkos.size_of(Senses.off_by(c, f, at)).at_most(Senses.radians(degrees)) { continue }
+    let now = Points.ground_square(at, Senses.at_of(c, f))
+    if now.less(near) {
+      near = now
+      best = at
+    }
+  }
+  return best
+}
+// `setTargetPattern`: in one cave it is now after whoever is nearest, and now after who walks with the nearest captain.
+positional fn choose_prey(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.cave == Casts.second_last {
+    c.notes[f].k[looks_for_party] = if chance_of(&c, Gekkos.of("2")).less(one) then 1 else 0
+  }
+}
+positional fn nearest_follower(
+  c: Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  far: Gekkos.Single,
+) -> u16 in 0..Casts.bodies_most? {
+  let captain = Senses.nearest_captain(c, f, Gekkos.of("180"), far) else { return none }
+  let from = Casts.place_of(c, captain)
+  var best: u16 in 0..Casts.bodies_most? = none
+  var least_far = far.times(far)
+  for b in Casts.first_piki..Casts.first_foe {
+    if not Senses.can_be_seen(c, u16(b)) or c.bodies[b].stuck_to == Casts.foe_body(f) { continue }
+    let near = Points.ground_square(c.bodies[b].w.at, from)
+    if near.less(least_far) {
+      least_far = near
+      best = u16(b)
+    }
+  }
+  return best
+}
+// `setShotGunTargetPosition`.
+positional fn choose_target(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let far = general(c, f, Settings.enemy_search_distance)
+  let found: u16 in 0..Casts.bodies_most? = if c.notes[f].k[looks_for_party] != 0 then nearest_follower(c, f, far)
+      else Senses.nearest_but(c, f, Gekkos.of("180"), far, Casts.foe_body(f), none)
+  if let who = found {
+    c.notes[f].p[target] = Casts.place_of(c, who)
+  } else if c.notes[f].n[burst].above(one) {
+    c.notes[f].n[burst] = zero
+    let angle = chance_of(&c, Bearings.turn)
+    let wide = chance_of(&c, far)
+    let at = Senses.at_of(c, f)
+    c.notes[f].p[target] = Points.Point(
+      x = Gekkos.fused(wide, Bearings.sine(angle), at.x),
+      y = at.y,
+      z = Gekkos.fused(wide, Bearings.cosine(angle), at.z),
+    )
+  }
+  c.notes[f].p[aim] = c.notes[f].p[target]
+}
+positional fn come_near(now: Gekkos.Single, off: Gekkos.Single) -> Gekkos.Single {
+  let size = Gekkos.size_of(off)
+  let much = Gekkos.of("0.05")
+  return Bearings.rounded(if size.above(much) then Gekkos.fused_less(much, off.over(size), now).negated()
+      else now.minus(off))
+}
+positional fn rest_of(now: Gekkos.Single) -> Gekkos.Single {
+  return if now.above(zero) and Bearings.turn.minus(now).less(now) then Bearings.turn else zero
+}
+positional fn approach(now: Gekkos.Single, to: Gekkos.Single) -> Gekkos.Single {
+  return if Gekkos.size_of(now.minus(to)).less(step) then to
+      else if now.less(to) then now.plus(step)
+      else now.minus(step)
+}
+// `HoudaiShotGunMgr::doUpdate`.
+positional fn turn_cannon(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.notes[f].k[is_aiming] == 0 { return }
+  if c.notes[f].k[is_done] != 0 {
+    let side = rest_of(c.notes[f].n[yaw])
+    let up = rest_of(c.notes[f].n[pitch])
+    c.notes[f].n[yaw] = approach(c.notes[f].n[yaw], side)
+    c.notes[f].n[pitch] = approach(c.notes[f].n[pitch], up)
+    let near = Gekkos.of("0.01")
+    if Gekkos.size_of(c.notes[f].n[yaw].minus(side)).less(near)
+        and Gekkos.size_of(c.notes[f].n[pitch].minus(up)).less(near) {
+      c.notes[f].k[is_aiming] = 0
+      c.notes[f].k[is_ready] = 1
+    }
+    return
+  }
+  let b = Casts.foe_body(f)
+  let head = Foes.joint(c, f, 13)
+  let off = Points.minus(c.notes[f].p[aim], Frames.place_in(c.stances[b].frames[Foes.joint(c, f, 14)]))
+  let now = Bearings.angle(c.stances[b].frames[head].rows[0][1], c.stances[b].frames[head].rows[2][1])
+  c.notes[f].n[yaw] = come_near(
+    c.notes[f].n[yaw],
+    Bearings.between(now, Bearings.angle(off.x.negated(), off.z.negated())),
+  )
+  let up = Bearings.rounded(Bearings.half_turn.plus(Bearings.angle(Points.ground_length(off), off.y)))
+  c.notes[f].n[pitch] = come_near(c.notes[f].n[pitch], Bearings.between(c.notes[f].n[pitch], up))
+  c.notes[f].k[is_ready] = 1
+}
+// `emitShotGun`.
+positional fn shoot(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let n = c.notes[f].shell_count
+  if n >= Casts.shells_most { return }
+  let gun = &c.stances[Casts.foe_body(f)].frames[Foes.joint(c, f, 14)]
+  let way = Points.way_of(Points.Point(x = gun.rows[0][0], y = gun.rows[1][0], z = gun.rows[2][0]))
+  let from = Frames.place_in(gun)
+  let off = general(c, f, Settings.enemy_attack_hit_angle)
+  let wide = off.times(Gekkos.of("2"))
+  let x = way.x.plus(chance_of(&c, wide).minus(off))
+  let y = way.y.plus(chance_of(&c, wide).minus(off))
+  let z = way.z.plus(chance_of(&c, wide).minus(off))
+  let to = Points.way_of(Points.Point(x = x, y = y, z = z))
+  c.notes[f].shells[n] = Casts.Shell(
+    at = Points.plus(from, Points.times(to, Gekkos.of("45"))),
+    velocity = Points.times(to, Gekkos.of("600")),
+  )
+  c.notes[f].shell_count = n + 1
+}
+
+// ---- What it does
+
+positional fn is_any_near(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return Senses.is_any_near(c, f, general(c, f, Settings.enemy_private_radius))
+}
+positional fn free_of(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, knock: Gekkos.Single) {
+  Senses.shake_off_by(&c, f, one, knock, backward)
+}
+positional fn shake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Senses.shake_off(&c, f, backward)
+  c.foes[f].itch = zero
+}
+// `resetFlickWalkTimeMax`, or `setFlickWalkTimeMax`.
+positional fn choose_time(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Casts.rest_most) {
+  let much = Foes.rest(c, f, n)
+  let half = much.times(Gekkos.half)
+  c.notes[f].n[walk_most] = half.plus(chance_of(&c, much))
+}
+// `startPinchJointEffect`: where its sparks fly is thrown with dice too.
+positional fn spark(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].id != armed { for _ in 0..7 { let _ = Casts.chance(&c) } }
+}
+positional fn leave(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let now = c.foes[f].state
+  c.foes[f].before = now
+  if now == lands {
+    let b = Casts.foe_body(f)
+    if c.foes[f].id == armed { Foes.clear(&c, f, Casts.no_stone) } else { Foes.mark(&c, f, Casts.may_sleep) }
+    let joints = stack([u32 in 0..Poses.joints_most; 12])
+    joints_of(c, f, &joints)
+    Legs.take_over(&c.notes[f].gait, c.stances[b], joints, c.bodies[b].w.at, c.bodies[b].w.facing)
+  }
+  if now == shakes or now == shoots { Legs.blend(&c.notes[f].gait, false) }
+  if c.foes[f].id != wild { return }
+  if now == shakes {
+    choose_time(&c, f, wild_time)
+    c.notes[f].k[is_wild] = 1
+    c.notes[f].k[has_wild_legs] = 1
+  }
+  if now == walks { c.notes[f].k[is_wild] = 0 }
+}
+positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  leave(&c, f)
+  let id = c.foes[f].id
+  c.foes[f].state = to
+  if to != dies {
+    c.foes[f].next = none
+    c.foes[f].prey = none
+  }
+  if to > lands { c.foes[f].time = zero }
+  match to {
+    dies {
+      Legs.stop(&c.notes[f].gait)
+      Foes.die(&c, f)
+      if id != armed { Foes.clear(&c, f, Casts.may_sleep) }
+      c.foes[f].is_excited = false
+      Foes.start_motion(&c, f, 0)
+      if id != armed { Casts.shake(&c, 0, Senses.at_of(c, f)) }
+    }
+    stays {
+      Foes.mark(&c, f, Casts.no_stone)
+      Foes.clear(&c, f, Casts.is_moving)
+      if id != armed { Foes.mark(&c, f, Casts.is_unseen) }
+      Foes.start_motion(&c, f, 1)
+      Foes.halt(&c, f)
+    }
+    lands {
+      Foes.mark(&c, f, Casts.no_stone | Casts.is_moving)
+      if id != armed { Foes.clear(&c, f, Casts.may_sleep | Casts.is_unseen) }
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, 1)
+      if id == armed { Casts.shake(&c, 0, Senses.at_of(c, f)) }
+    }
+    waits {
+      if id == wild {
+        choose_time(&c, f, walk_time)
+        c.notes[f].k[has_wild_legs] = c.notes[f].k[is_wild]
+      } else {
+        let much = if id == armed then Gekkos.of("1.5") else Gekkos.of("1.75")
+        c.notes[f].n[long] = much.plus(chance_of(&c, much))
+      }
+      Foes.start_motion(&c, f, 2)
+    }
+    shakes {
+      Foes.start_motion(&c, f, 3)
+      Legs.blend(&c.notes[f].gait, true)
+    }
+    walks {
+      if id != wild {
+        let much = if id == armed then Gekkos.of("3.5") else Gekkos.of("3.25")
+        c.notes[f].n[long] = much.plus(chance_of(&c, much))
+      }
+      Legs.set_out(&c.notes[f].gait)
+      choose_way(&c, f)
+    }
+    shoots {
+      choose_prey(&c, f)
+      c.notes[f].k[shooting] = 0
+      c.notes[f].n[search] = zero
+      Foes.start_motion(&c, f, 4)
+      Legs.blend(&c.notes[f].gait, true)
+    }
+    else { }
+  }
+}
+/// `onInit`.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  Foes.fix(&c, f)
+  Foes.clear(&c, f, Casts.meets_boards | Casts.leaves_remains)
+  if c.foes[f].id == armed { Foes.clear(&c, f, Casts.may_sleep) }
+  c.notes[f].p[goal] = c.foes[f].home
+  c.notes[f].p[target] = c.foes[f].home
+  if c.foes[f].id == wild { choose_time(&c, f, walk_time) }
+  if c.foes[f].id == armed { choose_prey(&c, f) }
+  Legs.begin(&c.notes[f].gait, c.bodies[b].w.at, c.bodies[b].w.facing)
+  change(&c, f, stays)
+}
+// `getTargetPosition`.
+export positional fn choose_way(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let at = Senses.at_of(c, f)
+  let home = c.foes[f].home
+  let edge = general(c, f, Settings.enemy_territory_radius)
+  if not Points.ground_square(at, home).less(edge.times(edge)) {
+    c.notes[f].p[goal] = home
+  } else if c.notes[f].k[is_wild] != 0 {
+    let wide = Gekkos.of("30")
+    let degree = Gekkos.of("0.0055555557")
+    let off = chance_of(&c, Gekkos.of("2").times(wide)).minus(wide).times(degree).times(Bearings.half_turn)
+    let angle = c.bodies[Casts.foe_body(f)].w.facing.plus(off)
+    let far = Foes.rest(c, f, wild_step)
+    c.notes[f].p[goal] = Points.Point(
+      x = Gekkos.fused(far, Bearings.sine(angle), at.x),
+      y = at.y,
+      z = Gekkos.fused(far, Bearings.cosine(angle), at.z),
+    )
+  } else if let there = nearest_pikmin(
+    c,
+    f,
+    general(c, f, Settings.enemy_view_angle),
+    general(c, f, Settings.enemy_sight_radius),
+  ) {
+    c.notes[f].p[goal] = there
+  } else if Points.ground_square(at, c.notes[f].p[goal]).less(Gekkos.of("625")) {
+    let near = general(c, f, Settings.enemy_home_radius)
+    let far = near.plus(chance_of(&c, edge.minus(near)))
+    let way = Bearings.angle(at.x.minus(home.x), at.z.minus(home.z))
+    let angle = way.plus(chance_of(&c, Bearings.half_turn)).plus(Bearings.quarter_turn)
+    let z = if c.foes[f].id == wild then Bearings.sine(angle) else Bearings.cosine(angle)
+    c.notes[f].p[goal] = Points.Point(
+      x = Gekkos.fused(far, Bearings.sine(angle), home.x),
+      y = home.y,
+      z = Gekkos.fused(far, z, home.z),
+    )
+  }
+  c.notes[f].gait.goal = c.notes[f].p[goal]
+}
+positional fn pass_time(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.foes[f].time = c.foes[f].time.plus(c.world.time)
+}
+positional fn come_out(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, cue: u32) {
+  let is_armed = c.foes[f].id == armed
+  if is_armed and (cue == 2 or cue == 4 or cue == 5 or cue == 6 or cue == Poses.ended) { free_of(&c, f, n100) }
+  if not is_armed and cue == 2 {
+    Foes.clear(&c, f, Casts.no_stone)
+    for leg in 0..4u32 { stamp(&c, f, leg) }
+    Casts.shake(&c, 15, Senses.at_of(c, f))
+  }
+  if c.foes[f].id == plain and cue > 2 and cue < 7 { stamp(&c, f, match cue { 3 { 3 } 4 { 0 } 5 { 1 } else { 2 } }) }
+  if cue == Poses.ended {
+    change(&c, f, if Foes.is_dead(c, f) then dies else if Senses.would_shake(c, f) then shakes else waits)
+  }
+}
+positional fn attack(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let two = Gekkos.of("2")
+  let is_ready_now = c.notes[f].k[is_ready] != 0 and c.foes[f].time.above(two)
+  if c.foes[f].is_halted {
+    if c.notes[f].k[shooting] != 0 {
+      if Foes.ends(c, f) or c.notes[f].n[search].above(Foes.rest(c, f, pause_most)) {
+        c.notes[f].n[search] = chance_of(&c, Foes.rest(c, f, shot_most).minus(Foes.rest(c, f, shot_least)))
+        Foes.move_on(&c, f)
+      }
+    } else if is_ready_now {
+      if c.notes[f].k[is_done] == 0 {
+        c.notes[f].k[shooting] = 1
+        c.notes[f].n[search] = zero
+      }
+      c.foes[f].time = zero
+      Foes.move_on(&c, f)
+    }
+  }
+  if c.notes[f].k[is_aiming] != 0 {
+    choose_target(&c, f)
+    if c.foes[f].time.above(general(c, f, Settings.enemy_search_angle)) {
+      c.foes[f].time = zero
+      Foes.let_end(&c, f)
+    }
+  }
+  c.notes[f].n[search] = c.notes[f].n[search].plus(c.world.time)
+  pass_time(&c, f)
+  if Foes.is_dead(c, f) {
+    Foes.move_on(&c, f)
+    Foes.let_end(&c, f)
+  }
+  let cue = c.foes[f].cue else { return }
+  match cue {
+    2 {
+      c.foes[f].time = zero
+      Foes.halt(&c, f)
+      c.notes[f].k[is_aiming] = 1
+      c.notes[f].k[is_ready] = 0
+      c.notes[f].k[is_done] = 0
+      c.notes[f].n[yaw] = zero
+      c.notes[f].n[pitch] = zero
+    }
+    3 {
+      if not Foes.ends(c, f) {
+        shake(&c, f)
+        shoot(&c, f)
+      }
+    }
+    4 {
+      if not Foes.ends(c, f)
+          and general(c, f, Settings.enemy_search_angle).minus(c.foes[f].time).above(Foes.rest(c, f, pause_most))
+          and c.notes[f].n[search].above(Foes.rest(c, f, shot_most)) {
+        c.notes[f].n[search] = chance_of(&c, Foes.rest(c, f, pause_most).minus(Foes.rest(c, f, pause_least)))
+        Foes.halt(&c, f)
+      }
+    }
+    5 {
+      c.notes[f].k[shooting] = 0
+      c.foes[f].time = zero
+      Foes.halt(&c, f)
+      c.notes[f].k[is_ready] = 0
+      c.notes[f].k[is_done] = 1
+    }
+    Poses.ended { change(&c, f, if Foes.is_dead(c, f) then dies else walks) }
+    else { }
+  }
+}
+positional fn walk(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  choose_way(&c, f)
+  pass_time(&c, f)
+  if c.foes[f].id == wild and Foes.is_dead(c, f) {
+    change(&c, f, dies)
+    return
+  }
+  if Senses.would_shake(c, f) {
+    c.foes[f].next = shakes
+    Legs.let_end(&c.notes[f].gait)
+  } else if c.foes[f].time.above(c.notes[f].n[if c.foes[f].id == wild then walk_most else long]) {
+    c.foes[f].next = waits
+    Legs.let_end(&c.notes[f].gait)
+  }
+  if Foes.is_dead(c, f) {
+    change(&c, f, dies)
+  } else if Legs.is_over(c.notes[f].gait) {
+    if let next = c.foes[f].next { change(&c, f, next) }
+  }
+}
+/// `doUpdate`. Whether it lets mites out now.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let id = c.foes[f].id
+  let cue: u32? = c.foes[f].cue
+  let is_over = cue == Poses.ended
+  var opens = false
+  if id == armed {
+    c.notes[f].n[burst] = if Foes.has(c, f, Casts.was_hurt) then zero else c.notes[f].n[burst].plus(c.world.time)
+  }
+  match c.foes[f].state {
+    dies {
+      if id == armed {
+        if is_over {
+          Foes.throw_up(&c, f)
+          Casts.shake(&c, 21, Senses.at_of(c, f))
+          Falls.kill(&c, f)
+          return false
+        }
+      } else if cue == 2 {
+        opens = c.foes[f].treasure == none
+        Foes.throw_up(&c, f)
+      } else if is_over {
+        Falls.kill(&c, f)
+        return false
+      }
+    }
+    stays { if (id == armed and Foes.has(c, f, Casts.was_hurt)) or is_any_near(c, f) { change(&c, f, lands) } }
+    lands { if let now = cue { come_out(&c, f, now) } }
+    waits {
+      pass_time(&c, f)
+      let much = if id == wild then Gekkos.of("5") else c.notes[f].n[long]
+      let next: u32? = if Foes.is_dead(c, f) then dies
+          else if Senses.would_shake(c, f) then shakes
+          else if id == armed and c.notes[f].n[burst].above(general(c, f, Settings.enemy_search_height)) then shoots
+          else if c.foes[f].time.above(much) then walks
+          else none
+      if let n = next {
+        c.foes[f].next = n
+        Foes.let_end(&c, f)
+      }
+      if is_over { if let n = c.foes[f].next { change(&c, f, n) } }
+    }
+    shakes {
+      if cue == (if id == armed then 3 else 2) {
+        shake(&c, f)
+      } else if is_over {
+        change(&c, f, if Foes.is_dead(c, f) then dies else if id == armed then shoots else walks)
+      }
+    }
+    walks { walk(&c, f) }
+    shoots { attack(&c, f) }
+    else { }
+  }
+  // `updatePinchLife`.
+  if Foes.lives(c, f) {
+    let part = c.foes[f].health.over(general(c, f, Settings.enemy_health))
+    let limit = Gekkos.of("0.35")
+    if c.notes[f].k[smokes] != 0 {
+      if part.above(limit) { c.notes[f].k[smokes] = 0 }
+    } else if part.less(limit) {
+      c.notes[f].k[smokes] = 1
+      spark(&c, f)
+    }
+  }
+  step_on(&c, f)
+  if id == armed { turn_cannon(&c, f) }
+  return opens
+}
+/// `doFinishStoneState`.
+export positional fn wake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, was_stone: bool) {
+  if not was_stone { return }
+  free_of(&c, f, n10)
+  if c.notes[f].k[smokes] != 0 { spark(&c, f) }
+}

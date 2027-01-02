@@ -38,6 +38,7 @@ module Warden
 import BitWords
 import Histories
 import Meadow
+import Quads
 
 /// What is wrong.
 export enum Verdict {
@@ -198,6 +199,8 @@ fn gather(
   of.held[p] = held
 }
 
+enum Trouble { relay stranger missing forgery }
+
 tick {
   let shown = stack(Shown)
   var seen: u32 = 0
@@ -281,71 +284,57 @@ tick {
   books = shown.books
 }
 
-// Four pastures with a quarter of the sheep each.
-fn settled(of: &Shown) {
-  for i in 0..Meadow.marks { put(of = &of, p = i % pastures, mark = i) }
-}
-
-fn put(of: &Shown, p: u32 in 0..pastures, mark: u32 in 0..Meadow.marks) {
-  BitWords.add(to = &of.here[p], number = mark)
-  wrap(of.books[p].here_sum += Meadow.weight(mark = mark))
-}
-
-// The pasture [to] has taken a sheep of [from], which waits for the word.
-fn hand(of: &Shown, from: u32 in 0..pastures, to: u32 in 0..pastures, mark: u32 in 0..Meadow.marks) {
-  BitWords.add(to = &of.held[from][if to == (from + 1) % pastures then 1 else 0], number = mark)
-  put(of = &of, p = to, mark = mark)
-  wrap(of.books[to].come += 1)
-  wrap(of.books[to].come_sum += Meadow.weight(mark = mark))
-}
-
-example {
+// Begin with a quarter of the flock in each pasture.
+property(trouble: Trouble) {
   let shown = stack(Shown)
-  settled(of = &shown)
+  for i in 0..Meadow.marks {
+    let p = i % pastures
+    BitWords.add(to = &shown.here[p], number = i)
+    wrap(shown.books[p].here_sum += Meadow.weight(mark = i))
+  }
   judged(of = shown).verdict == .fine
-  // On its way it is in two books, and with a third pasture that was quick in three. Nothing is wrong with that.
-  hand(of = &shown, from = 1, to = 2, mark = 5)
-  judged(of = shown) == Look(copies = 1)
-  hand(of = &shown, from = 2, to = 3, mark = 5)
-  judged(of = shown) == Look(copies = 2)
-  // The first forgot that it asked.
-  BitWords.remove(from = &shown.held[1][1], number = 5)
-  judged(of = shown) == Look(verdict = .doubled, mark = 5, copies = 2)
-}
 
-// A pasture that nobody asked has a copy of a sheep on its way.
-example {
-  let shown = stack(Shown)
-  settled(of = &shown)
-  hand(of = &shown, from = 1, to = 2, mark = 5)
-  shown.held[2] = shown.held[1]
-  put(of = &shown, p = 0, mark = 5)
-  judged(of = shown).verdict == .doubled
-}
+  if trouble == .relay or trouble == .stranger {
+    // Each transfer leaves a copy at the sender until it hears back.
+    for p in 1..3 {
+      BitWords.add(to = &shown.held[p][1], number = 5)
+      if p == 2 and trouble == .stranger {
+        // Pasture 2 says it handed 5 to 3, but pasture 0 has the copy.
+        BitWords.add(to = &shown.here[0], number = 5)
+        wrap(shown.books[0].here_sum += Meadow.weight(mark = 5))
+        return judged(of = shown).verdict == .doubled
+      }
+      BitWords.add(to = &shown.here[p + 1], number = 5)
+      wrap(shown.books[p + 1].here_sum += Meadow.weight(mark = 5))
+      wrap(shown.books[p + 1].come += 1)
+      wrap(shown.books[p + 1].come_sum += Meadow.weight(mark = 5))
+      judged(of = shown) == Look(copies = p)
+    }
+    // The first forgot that it asked.
+    BitWords.remove(from = &shown.held[1][1], number = 5)
+    return judged(of = shown) == Look(verdict = .doubled, mark = 5, copies = 2)
+  }
 
-example {
-  let shown = stack(Shown)
-  settled(of = &shown)
-  BitWords.remove(from = &shown.here[3], number = 8191)
-  judged(of = shown) == Look(verdict = .lost, mark = 8191)
-  // Somebody has a sheep, asks about it as is right, and nobody wrote down that it came.
-  BitWords.add(to = &shown.here[3], number = 8191)
-  BitWords.add(to = &shown.here[0], number = 9)
-  BitWords.add(to = &shown.held[0][1], number = 9)
-  judged(of = shown) == Look(verdict = .miscounted, copies = 1)
-  // The number is right, and it was another sheep.
-  shown.books[0].come = 1
-  shown.books[0].come_sum = Meadow.weight(mark = 10)
-  wrap(shown.books[0].here_sum += Meadow.weight(mark = 9))
-  judged(of = shown) == Look(verdict = .misweighed, copies = 1)
-}
+  if trouble == .missing {
+    BitWords.remove(from = &shown.here[3], number = 8191)
+    judged(of = shown) == Look(verdict = .lost, mark = 8191)
+    // Somebody has a sheep, asks about it as is right, and nobody wrote down that it came.
+    BitWords.add(to = &shown.here[3], number = 8191)
+    BitWords.add(to = &shown.here[0], number = 9)
+    BitWords.add(to = &shown.held[0][1], number = 9)
+    judged(of = shown) == Look(verdict = .miscounted, copies = 1)
+    // The number is right, and it was another sheep.
+    shown.books[0].come = 1
+    shown.books[0].come_sum = Meadow.weight(mark = 10)
+    wrap(shown.books[0].here_sum += Meadow.weight(mark = 9))
+    judged(of = shown) == Look(verdict = .misweighed, copies = 1)
+    return true
+  }
 
-// A forged sheep is no fault as long as the pasture owns up to it, and hides none that is one.
-example {
-  let shown = stack(Shown)
+  // A forged sheep is no fault as long as the pasture owns up to it.
   let look = stack(Look)
-  settled(of = &shown)
-  put(of = &shown, p = 1, mark = 6)
+  BitWords.add(to = &shown.here[1], number = 6)
+  wrap(shown.books[1].here_sum += Meadow.weight(mark = 6))
   wrap(shown.books[1].come += 1)
   wrap(shown.books[1].come_sum += Meadow.weight(mark = 6))
   wrap(shown.books[1].come_as += 77)
@@ -367,7 +356,6 @@ example {
 
 // The west, the east, the moor and the fell.
 const inks: [float32x3; pastures] = [(0.3, 0.42, 0.14), (0.05, 0.36, 0.38), (0.82, 0.55, 0.18), (0.42, 0.3, 0.52)]
-const corners: [float32x2; 6] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
 const across: u32 = 64
 const down: u32 = 32
 
@@ -398,7 +386,7 @@ pass cloth: graphics(screen, clear = (0.1, 0.08, 0.1, 1)) {
     let y = float32(place / across) - (if is_low then -1.5 else float32(down) + 0.5)
     let step = min(1.9 / 132, 1.9 / 68 * screen_size.y / screen_size.x)
     let half: float32 = if is_wanted then 1.6 else 0.42
-    let at = ((x, y) + corners[i] * half) * step
+    let at = ((x, y) + Quads.corner(i) * half) * step
     ((at.x, at.y * screen_size.x / screen_size.y, 0, 1), ink)
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }

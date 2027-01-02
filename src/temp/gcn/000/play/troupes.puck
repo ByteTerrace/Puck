@@ -1,0 +1,180 @@
+/// Who moves on a floor, as the card draws them: the models of the captains, the squad with what grows on their heads,
+/// the enemies, the treasures, the pod and the ways out. Their corners stand still behind those of the rooms. What
+/// changes in each tick is where their joints are.
+module Troupes
+import Casts
+import Frames
+import Gekkos
+import Halls
+import Models
+import Outings
+import Points
+import Poses
+import Squads
+
+export const triangles: u32 = 32            // Of a piece at most.
+export const solid_most: u32 = 640
+export const clear_most: u32 = 128
+const frames_most: u32 = 5120
+export const words_most: u32 = frames_most * 12
+
+const heads: [[u8]; 5] = ["leaf.bmd", "bud.bmd", "flower.bmd", "bud_red.bmd", "flower_red.bmd"]
+const first_head: u32 = Poses.rigs_most
+const pointer: u32 = first_head + 5
+const kinds_most: u32 = pointer + 1
+
+export struct Kind without == {
+  is_there: bool = false
+  model: u32 in 0..Models.models_most = 0
+  joints: u32 in 0..=Poses.joints_most = 0
+  back: [Frames.Frame; Poses.joints_most]   // From where a joint is at rest to the joint itself.
+}
+/// Some triangles of somebody. [bones] is 1 and the place of their frames in [Troupe.words].
+export struct Piece { first: u32 = 0 count: u32 = 0 look: u32 = 0 bones: u32 = 0 }
+export struct Troupe without == {
+  kinds: [Kind; kinds_most]
+  stalks: [u32 in 0..Poses.joints_most; Squads.colors]  // The joint that a leaf, a bud or a flower grows on.
+  words: [u32; words_most]
+  used: u32 in 0..=words_most = 0
+  solids: [Piece; solid_most]
+  solid_count: u32 in 0..=solid_most = 0
+  clears: [Piece; clear_most]
+  clear_count: u32 in 0..=clear_most = 0
+  left_out: u32 = 0                         // Pieces and frames that there was no room for.
+  faults: Models.Fault = .none
+}
+
+positional fn take(t: &Troupe, h: &Halls.Hall, n: u32 in 0..kinds_most, b: [u8]) {
+  if b == "" { return }
+  let m = Models.take_in(&h.models, &h.pictures, b, true) else { return }
+  let k = &t.kinds[n]
+  k.model = min(m, Models.models_most - 1)
+  t.faults = t.faults | h.models.models[k.model].faults
+  let w = stack(Models.Work)
+  k.joints = min(Models.place_all(b, &w), Poses.joints_most)
+  for j in 0..k.joints { Models.from_rest(b, w, j, &k.back[j]) }
+  k.is_there = true
+}
+/// Takes in the models of all who are on the floor of [o], behind those that [h] has for its rooms.
+export positional fn gather(t: &Troupe, h: &Halls.Hall, o: Outings.Outing) {
+  for n in 0..o.cast.poses.rig_count { take(&t, &h, n, Outings.model_of(o, n)) }
+  for i in 0..5 { take(&t, &h, first_head + i, Outings.people_file(o, heads[i])) }
+  take(&t, &h, pointer, Outings.people_file(o, "cursor.bmd"))
+  for i in 0..Squads.colors { t.stalks[i] = Poses.joint_of(o.cast.poses.rigs[o.cast.piki_rigs[i]], "happajnt3") }
+}
+
+// Room for the frames of somebody of the kind [n], and their pieces.
+positional fn come_in(t: &Troupe, h: Halls.Hall, n: u32 in 0..kinds_most) -> u32 in 0..=words_most? {
+  if not t.kinds[n].is_there { return none }
+  let first = t.used
+  let size = t.kinds[n].joints * 12
+  if size > words_most - first {
+    wrap(t.left_out += 1)
+    return none
+  }
+  t.used = first + size
+  let model = t.kinds[n].model
+  for k in 0..h.models.models[model].run_count {
+    let run = h.models.runs[min(h.models.models[model].first_run + k, Models.runs_most - 1)]
+    let lie = h.models.looks[min(run.look, Models.looks_most - 1)].lie
+    for i in 0..(run.count / 3 + triangles - 1) / triangles {
+      let from = i * triangles * 3
+      let piece = Piece(
+        first = wrap(run.first + from),
+        count = min(sat(run.count - from), triangles * 3),
+        look = run.look,
+        bones = first + 1,
+      )
+      if lie == .clear or lie == .added {
+        if t.clear_count < clear_most {
+          t.clears[t.clear_count] = piece
+          t.clear_count += 1
+        } else {
+          wrap(t.left_out += 1)
+        }
+      } else if t.solid_count < solid_most {
+        t.solids[t.solid_count] = piece
+        t.solid_count += 1
+      } else {
+        wrap(t.left_out += 1)
+      }
+    }
+  }
+  return first
+}
+positional fn put(t: &Troupe, at: u32, f: Frames.Frame) {
+  for r in 0..3u32 { for c in 0..4u32 { t.words[min(at + r * 4 + c, words_most - 1)] = f.rows[r][c].bits } }
+}
+// Somebody whose joints stand as [p] says.
+positional fn show_one(t: &Troupe, h: Halls.Hall, n: u32 in 0..kinds_most, p: Poses.Pose) {
+  let first = come_in(&t, h, n) else { return }
+  let f = stack(Frames.Frame)
+  for j in 0..t.kinds[n].joints {
+    Frames.joined(p.frames[j], t.kinds[n].back[j], &f)
+    put(&t, first + j * 12, f)
+  }
+}
+// Something without joints of its own that stands as [own] says.
+positional fn show_still(t: &Troupe, h: Halls.Hall, n: u32 in 0..kinds_most, own: Frames.Frame) {
+  let first = come_in(&t, h, n) else { return }
+  for j in 0..t.kinds[n].joints { put(&t, first + j * 12, own) }
+}
+
+/// Everybody as they stand after a tick.
+export positional fn show(t: &Troupe, h: Halls.Hall, c: Casts.Cast) {
+  t.used = 0
+  t.solid_count = 0
+  t.clear_count = 0
+  t.left_out = 0
+  for n in 0..c.thing_count { show_one(&t, h, c.bodies[c.things[n].body].rig, c.stances[c.things[n].body]) }
+  for n in 0..Casts.captains { if not c.captains[n].is_lost { show_one(&t, h, c.bodies[n].rig, c.stances[n]) } }
+  for f in 0..c.foe_count {
+    let b = Casts.foe_body(f)
+    if c.foes[f].is_there { show_one(&t, h, c.bodies[b].rig, c.stances[b]) }
+  }
+  for p in 0..c.plant_count {
+    let b = Casts.first_plant + p
+    if c.bodies[b].sight & Casts.is_seen != 0 { show_one(&t, h, c.bodies[b].rig, c.stances[b]) }
+  }
+  for k in 0..Casts.loads_most {
+    let b = Casts.load_body(k)
+    if c.hauls[k].is_there
+        and c.hauls[k].is_treasure
+        and (not c.hauls[k].is_held or c.bodies[b].sight & Casts.is_seen != 0) {
+      show_one(&t, h, c.bodies[b].rig, c.stances[b])
+    }
+  }
+  for i in 0..Casts.pikis_most {
+    if not c.pikis[i].is_there { continue }
+    let b = Casts.body_of(i)
+    show_one(&t, h, c.bodies[b].rig, c.stances[b])
+    let color = c.members[i].color
+    let leaf = c.members[i].leaf
+    // The purple ones and the white ones have a red flower.
+    let head = if leaf == 0 then first_head
+        else if color == 3 or color == 4 then first_head + leaf + 2
+        else first_head + leaf
+    show_still(&t, h, head, c.stances[b].frames[t.stalks[color]])
+  }
+  if not c.is_filming { show_pointer(&t, h, c) }
+}
+// `Navi::updateCursor`: where the captain at the controls points.
+positional fn show_pointer(t: &Troupe, h: Halls.Hall, c: Casts.Cast) {
+  let n = c.holder
+  let at = c.captains[n].whistle.at
+  let up = c.captains[n].whistle.way
+  let side = Points.way_of(crossed(up, Points.way_of(Points.minus(at, c.bodies[n].w.at))))
+  let front = Points.way_of(crossed(side, up))
+  let f = stack(Frames.Frame)
+  f.rows[0] = [side.x, up.x, front.x, at.x]
+  f.rows[1] = [side.y, up.y, front.y, at.y]
+  f.rows[2] = [side.z, up.z, front.z, at.z]
+  show_still(&t, h, pointer, f)
+}
+positional fn crossed(a: Points.Point, b: Points.Point) -> Points.Point {
+  return Points.Point(
+    x = a.y.times(b.z).minus(a.z.times(b.y)),
+    y = a.z.times(b.x).minus(a.x.times(b.z)),
+    z = a.x.times(b.y).minus(a.y.times(b.x)),
+  )
+}

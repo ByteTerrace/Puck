@@ -1,0 +1,131 @@
+/// IPv4 addresses as people write them, `a.b.c.d`, with a port behind a `:` or without one. As a number an address has
+/// its first part highest, so 127.0.0.1 is 0x7F000001.
+///
+///     let there = Addresses.ipv4_with_port("10.0.0.2:5030") else { return false }
+///     there.ipv4 == 0x0A000002 and there.port == 5030
+///
+/// Nothing else is an address: not a name, three parts, a blank, a sign or anything behind the last part. So 0.0.0.0 is
+/// an address like any other, and `none` says that a text is none. All of it is the same in a tick.
+module Addresses
+import Texts
+
+/// An address and a port. No server listens at port 0, so no endpoint has it.
+export struct Endpoint { ipv4: u32 port: u32 in 1..=greatest(u16) }
+
+// So many digits a part of an address has at most.
+const part_digits: u64 = 3
+
+// The most bytes of an address as it is written.
+const longest = length("255.255.255.255")
+
+/// Returns the address that [text] is, or `none` if it is anything else. Each number has one spelling only: a part with
+/// zeros in front, such as `010`, is refused, which some systems read as a number of another base.
+export positional fn ipv4(text: [u8]) -> u32? { return dotted(text = text, takes_zeros = false) }
+
+/// Does what [ipv4] does, and also takes parts with zeros in front, as decimal ones, up to three digits in all: `010`
+/// is ten.
+export positional fn ipv4_padded(text: [u8]) -> u32? { return dotted(text = text, takes_zeros = true) }
+
+/// Returns the address and the port that [text] is, `a.b.c.d:port` with a port from 1 to 65535, or `none` if it is
+/// anything else, also without a port. Neither a part nor the port can have zeros in front.
+export positional fn ipv4_with_port(text: [u8]) -> Endpoint? {
+  let end = Texts.end_of_part(text, ':')
+  let address = ipv4(text[0..end]) else { return none }
+  // Without a `:` nothing stands behind it, and that is no number.
+  let port = Texts.parse_u64(text = text[end + 1..] else "") else { return none }
+  if port == 0 or port > greatest(u16) { return none }
+  return Endpoint(ipv4 = address, port = u32(port))
+}
+
+/// Writes [ipv4] as `a.b.c.d`, which takes up to 15 bytes. What does not fit is missing, as with `write`.
+export positional fn write_ipv4(w: &Texts.Writer, ipv4: u32) {
+  for part in 0..4u32 {
+    if part != 0 { w.write(".") }
+    w.write_number((ipv4 >> (24 - 8 * part)) & greatest(u8))
+  }
+}
+
+/// The bytes of a `sockaddr_in`, the form in which a socket takes an IPv4 address with its port.
+export const socket_bytes: u32 = 16
+
+// AF_INET, which Windows, Linux and UEFI number alike.
+const ipv4_family: u16 = 2
+
+/// Writes the front of a `sockaddr_in` to [to]: the family, then [port] and [ipv4], each with its high byte first. [to]
+/// has [socket_bytes] bytes. Those behind the front stay as they are, and have to be zeros.
+export positional unsafe fn write_socket_address(to: ptr, ipv4: u32, port: u16) {
+  store(u16, to, ipv4_family)
+  store(u16, to + 2, bswap(port))
+  store(u32, to + 4, bswap(ipv4))
+}
+
+example {
+  let at = stack([u8; socket_bytes])
+  unsafe { write_socket_address(address(at), 0x0A000002, 5030) }
+  at[0] == 2 and at[1] == 0 and at[2] == 0x13 and at[3] == 0xA6
+  at[4] == 10 and at[5] == 0 and at[6] == 0 and at[7] == 2 and at[8] == 0
+}
+
+// Four parts with a `.` between two.
+fn dotted(text: [u8], takes_zeros: bool) -> u32? {
+  var all: u32 = 0
+  var rest = text
+  for part in 0..4 {
+    let end = Texts.end_of_part(rest, '.')
+    // A `.` stands behind each part but the last.
+    if (part == 3) != (end == length(rest)) { return none }
+    let digits = rest[0..end]
+    if length(digits) > part_digits or (not takes_zeros and length(digits) > 1 and digits[0] == '0') { return none }
+    let number = Texts.parse_digits(text = digits) else { return none }
+    if number > greatest(u8) { return none }
+    all = (all << 8) | u32(number)
+    rest = rest[end + 1..] else ""
+  }
+  return all
+}
+
+example {
+  ipv4("127.0.0.1") == 0x7F000001 and ipv4("0.0.0.0") == 0 and ipv4("255.255.255.255") == greatest(u32)
+  ipv4("") == none and ipv4("1.2.3") == none and ipv4("1.2.3.4.") == none and ipv4("1.2.3.4.5") == none
+  ipv4("1..2.3") == none and ipv4(".1.2.3") == none and ipv4("1.2.3.") == none and ipv4("a.b.c.d") == none
+  ipv4("1.2.3.256") == none and ipv4("1.2.3.1000") == none and ipv4("1.2.3.4:5") == none
+  ipv4("1.2.3.4 ") == none and ipv4("1.2.3.-4") == none and ipv4("1.2.3.04") == none
+  ipv4("010.0.0.1") == none and ipv4_padded("010.0.00.001") == 0x0A000001
+  ipv4_padded("0010.0.0.1") == none and ipv4_padded("1.2.3.256") == none and ipv4_padded("1.2.3") == none
+  ipv4_padded("1.2.3.4:5") == none
+}
+
+example {
+  ipv4_with_port("127.0.0.1:8080") == Endpoint(ipv4 = 0x7F000001, port = 8080)
+  ipv4_with_port("0.0.0.0:65535") == Endpoint(ipv4 = 0, port = 65535)
+  ipv4_with_port("127.0.0.1") == none and ipv4_with_port("127.0.0.1:") == none and ipv4_with_port(":1") == none
+  ipv4_with_port("1.2.3.4:0") == none and ipv4_with_port("1.2.3.4:65536") == none
+  ipv4_with_port("1.2.3.4:080") == none and ipv4_with_port("1.2.3.4:80 ") == none
+  ipv4_with_port("1.2.3.4:80:1") == none and ipv4_with_port("1.2.3:4") == none
+  ipv4_with_port("1.2.3.4:80\0") == none
+}
+
+// What is written is read back, and what does not fit is cut off.
+property(address: u32) {
+  let w = stack(Texts.Writer(to = stack([u8; longest])))
+  write_ipv4(&w, address)
+  let text = w.written() else { return false }
+  ipv4(text) == address and ipv4_padded(text) == address
+}
+
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 16])))
+  write_ipv4(&w, 0x0A0000FF)
+  w.shortened() == "10.0.0.255"
+  let cut = stack(Texts.Writer(to = stack([u8; 4])))
+  write_ipv4(&cut, 0x0A0000FF)
+  cut.written() == none and cut.shortened() == "1..."
+}
+
+// An address of any length.
+workload(address: u32) {
+  let w = stack(Texts.Writer(to = stack([u8; longest])))
+  write_ipv4(&w, address)
+  let text = w.shortened()
+  dotted(text = text, takes_zeros = false)
+}

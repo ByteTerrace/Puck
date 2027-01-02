@@ -1,18 +1,27 @@
-/// What the modules of `src/system` need of a system: a struct of functions for each service. Each system fills them in
-/// `src/system/<system>/`, as `const holds: Services.Disk = Services.Disk(...)`, so `puckc check` refuses a system that
-/// lacks a function or takes less than another one (`T016`, `T046`). A program gets the modules of one system when it
-/// is linked.
-///
-/// Each function asks the system one thing and gives what that said, with the number of the system for a refusal and
-/// without any policy: who waits, tries again or makes folders on the way stands above, in `FileSystem`, `Environment`,
-/// `Console` and `Program`. A system that cannot do something says so (`not_supported` of [SystemErrors.Kind]) and
-/// never yes. Nothing here is for the programs of authors.
-raw module Services
-import Pages
-import Paths
+/// Shared values at the boundary between the system and the library. Each function asks the system one thing and gives
+/// what that said, with the number of the system for a refusal and without any policy: who waits, tries again or makes
+/// folders on the way stands above, in `FileSystem`, `Environment`, `Console` and `Program`. A system that cannot do
+/// something says so (`not_supported` of [SystemErrors.Kind]) and never yes. Nothing here is for the programs of
+/// authors.
+module Services
+import Views
 
 /// What a call gave. A [code] that is not 0 is the number with which the system refused it.
 export struct Answer { code: u32 = 0 value: u64 = 0 }
+
+/// Copies [text] to [to] if that has room for all of it. The [Answer.value] is how many bytes [text] has.
+export positional fn text_answer(text: [u8], to: &[u8]) -> Answer {
+  Views.copy(to = to, from = text) else { return Answer(value = length(text)) }
+  return Answer(value = length(text))
+}
+
+const eio = 5                  // of `errno.h`
+
+/// What a function of a page of the web gave: a number that is not below 0, or one of `errno` with a minus.
+export positional fn page_answer(number: i64) -> Answer {
+  if number >= 0 { return Answer(value = u64(number)) }
+  return Answer(code = u32(-number) else eio)
+}
 
 /// What lies at a path.
 export enum Kind: u32 {
@@ -59,118 +68,12 @@ export struct Seen {
   group: u32 = 0
 }
 
-/// Files and folders. A path is bytes as `Paths` has them, of any length and without a NUL behind it. A file and a
-/// folder that are open have a number, which is never 0.
-export struct Disk {
-  /// The number of a [Kind]. It says what a link leads to if it [follows], and else that it is one. What is not there
-  /// is refused as any call would be.
-  kind_of: fn(path: [u8], follows: bool) -> Answer
-  open: fn(path: [u8], use: Use) -> Answer
-  /// Makes a file for writing where nothing is, with [rights], or with those of the file [like] if that is not empty.
-  create: fn(path: [u8], rights: Rights, like: [u8]) -> Answer
-  size_of: fn(file: u64) -> Answer
-  /// Reads on from where the last call ended. The [Answer.value] is how many bytes came, and 0 at the end.
-  read: fn(file: u64, to: &[u8]) -> Answer
-  read_at: fn(file: u64, at: u64, to: &[u8]) -> Answer
-  /// Writes the first of [bytes]. The [Answer.value] is how many.
-  write_at: fn(file: u64, at: u64, bytes: [u8]) -> Answer
-  /// The same behind the end, for [Use.appends].
-  append: fn(file: u64, bytes: [u8]) -> Answer
-  /// Has what the file holds lie on the disk.
-  flush: fn(file: u64) -> u32
-  close: fn(file: u64) -> u32
-  /// The same for what lies at [path]: a file, or the names in a folder.
-  flush_at: fn(path: [u8]) -> u32
-  /// Gives what lies at [from] the name [to], in one step for all who look, and in the place of a file there if it
-  /// [replaces]. Else it is refused if anything is there. With [lasts] it goes on until the disk has the file and what
-  /// the system can write of the names with it. The [Answer.value] is 1 if the name has changed, also where what came
-  /// behind that was refused.
-  move: fn(from: [u8], to: [u8], replaces: bool, lasts: bool) -> Answer
-  /// Takes a file or a link away, and not what that leads to.
-  remove: fn(path: [u8]) -> u32
-  make_folder: fn(path: [u8]) -> u32
-  /// Takes an empty folder away.
-  remove_folder: fn(path: [u8]) -> u32
-  open_folder: fn(path: [u8]) -> Answer
-  /// Writes the next name of an open folder to [to], but for `.` and `..`.
-  next_in: fn(folder: u64, to: &[u8]) -> Found
-  close_folder: fn(folder: u64) -> u32
-  /// Refuses what this user cannot run.
-  may_run: fn(path: [u8]) -> u32
-  /// Has [to] tell of what lies at [path], and of a link itself unless it [follows].
-  look: fn(path: [u8], follows: bool, to: &Seen) -> u32
-  /// Makes a link that leads to [target], as that stands there. A system that lets no user make one refuses it.
-  make_link: fn(path: [u8], target: [u8]) -> u32
-  /// Writes where the link at [path] leads to [to]. The [Answer.value] is how many bytes that has, also if it is more
-  /// than [to] has: then nothing of [to] counts.
-  read_link: fn(path: [u8], to: &[u8]) -> Answer
-  /// Has the file at [path] be one that can be run by whoever can read it, or by nobody. Where only the name says so,
-  /// it does nothing.
-  let_run: fn(path: [u8], runs: bool) -> u32
-  /// Has the file at [path] look as if somebody had just written it ([Seen.written]). Where nothing tells the times of
-  /// files, it only says whether it is there.
-  renew: fn(path: [u8]) -> u32
-  /// Opens a file for nobody else who asks the same, and makes it if none is there. If somebody has it, this is refused
-  /// at once. The end of the process gives it back too.
-  lock: fn(path: [u8]) -> Answer
-  /// Gives back and closes what [lock] opened.
-  unlock: fn(file: u64) -> u32
-}
-
 /// A word of the command line: how many bytes it has, and from where to ask for the one behind it. Behind the last one
 /// [next] is 0.
 export struct Word { code: u32 = 0 count: u64 = 0 next: u64 = 0 }
 
-/// What a program finds when it starts, a clock, chance and memory. Where a text goes into [to], [Answer.value] is how
-/// many bytes it has, also if that is more than [to] has: then nothing of [to] counts, and the caller asks again.
-export struct Startup {
-  /// Whose rules the paths go by, and whose numbers say why something was refused.
-  rules: fn() -> Paths.Rules
-  /// The word of the command line that begins at [from]. The first one, from 0 on, is what the program was called.
-  argument: fn(start: ptr, from: u64, to: &[u8]) -> Word
-  /// What a variable that is not there gives is refused with a number for `absent`. An empty one is there.
-  variable: fn(start: ptr, name: [u8], to: &[u8]) -> Answer
-  /// The folder that paths are meant from, as [Paths.whole] wants it.
-  working_folder: fn(start: ptr, to: &[u8]) -> Answer
-  own_path: fn(start: ptr, to: &[u8]) -> Answer
-  /// Has [to] take memory from the system. It stays as it is if there is none.
-  open_memory: fn(start: ptr, to: &Pages.System)
-  /// Fills all of [to] with bytes that nobody can guess.
-  random: fn(to: &[u8]) -> u32
-  pause: fn(milliseconds: u32)
-  /// The nanoseconds of a clock that only goes forward, also while the machine sleeps.
-  now: fn() -> u64
-  /// The nanoseconds since 1970 by the clock of the machine, as fine as that tells them. They last until 2554.
-  unix_nanoseconds: fn() -> u64
-  /// By how many minutes the clocks of the user are ahead of UTC at so many [seconds] since 1970. It is 0 where the
-  /// system does not tell.
-  minutes_ahead: fn(seconds: i64) -> i32
-}
-
 /// The three streams that a program begins with.
 export enum Standard: u32 { input = 0 output = 1 error = 2 }
-
-/// Texts and bytes between a program and who started it.
-export struct Streams {
-  /// Its number, or 0 if the program has none.
-  standard: fn(which: Standard) -> u64
-  /// The [Answer.value] is how many bytes came, and 0 at the end.
-  read: fn(stream: u64, to: &[u8]) -> Answer
-  /// Writes the first of [bytes], as text where a person reads it. The [Answer.value] is how many.
-  write: fn(stream: u64, bytes: [u8]) -> Answer
-  /// Has what goes to [which] go to [stream] from now on, for all of this process.
-  replace: fn(which: Standard, stream: u64) -> u32
-}
-
-/// Threads. A machine without a system has none, so `FileSystem` does without them.
-export struct Threads {
-  /// Starts the function at [work], an exported `fn(given: ptr) -> u32`, on a thread with a stack of [stack] bytes.
-  start: fn(work: ptr, given: ptr, stack: u64) -> u32
-  /// Waits while the `u32` at [at] is [expected], until [wake] or for [time] ns. The greatest number stands for no
-  /// limit. It can come back early, so ask the word again. Returns `false` if the time was over.
-  wait: fn(at: ptr, expected: u32, time: u64) -> bool
-  wake: fn(at: ptr, count: u32)
-}
 
 /// For a stream of [Launch]: a pipe, whose other end this process gets. Output and errors share one.
 export const piped: u64 = greatest(u64)
@@ -204,34 +107,3 @@ export struct Running {
 
 /// How a program ended, once it has. The [signal] is 0 where none ended it.
 export struct Ended { is_over: bool = false code: u32 = 0 signal: u32 = 0 }
-
-/// Other programs.
-export struct Processes {
-  /// Starts a program with nothing of this one but the streams that [what] names. All below it ends with [end_all], and
-  /// with this process however that ends. Behind a good start [let_go] has to come once.
-  start: fn(what: &Launch, to: &Running) -> u32
-  /// Waits up to so many milliseconds, or without a limit for the greatest number. It tells the end once.
-  wait: fn(running: &Running, milliseconds: u32) -> Ended
-  /// Ends all of it and waits until all are gone. [wait] can still tell how it ended.
-  end_all: fn(running: &Running) -> u32
-  /// Gives back what a program took that has ended, but for the pipes. What it left goes on.
-  let_go: fn(running: &Running)
-  /// Starts a program that goes on when this one ends, without a pipe. The [Answer.value] is 1 if nothing can end it
-  /// with this one.
-  detach: fn(what: &Launch, to: &Running) -> Answer
-  /// The number of this process.
-  own: fn() -> u32
-  /// When the process with this number began, in a unit of the system. It is refused with a number for `absent` if none
-  /// runs. Another process that got the number later began at another time.
-  began: fn(process: u32) -> Answer
-  /// Ends the process with this number, and nothing below it, if it is the one that [began] then.
-  end_one: fn(process: u32, began: u64) -> u32
-  /// Waits until [Running.output] has something to read or its end, which gives 1. It gives 2 if the program ended
-  /// before that, and 0 if the time is over.
-  ready: fn(running: &Running, milliseconds: u32) -> Answer
-  /// As [Streams.read] and [Streams.write]. If nobody reads the pipe any more this is refused, and nothing else
-  /// happens.
-  read: fn(pipe: u64, to: &[u8]) -> Answer
-  write: fn(pipe: u64, bytes: [u8]) -> Answer
-  close: fn(pipe: u64)
-}

@@ -4,9 +4,9 @@
 /// of the processors differ in is a row of numbers ([machine]).
 ///
 /// Both files are the same few parts under other names, so both writers go the same way. They bind the imports, which
-/// gives each function of the system one slot ([bind]). Then they write the whole file to a [Tape], twice: first to one
-/// with no room, which only counts, so that the second time everything knows where everything else lies. Last they give
-/// the code its addresses ([settle]).
+/// gives each function of the system one slot ([bind]). Then they write the whole file to an [Executables.Tape], twice:
+/// first to one with no room, which only counts, so that the second time everything knows where everything else lies.
+/// Last they give the code its addresses ([settle]).
 ///
 /// [fill] takes what was linked into this shape, with one look at each function and place.
 module Binaries
@@ -14,7 +14,6 @@ import Chips
 import Frametables
 import Growable
 import Indexes
-import Integers
 import Linked
 import Lists
 import Memory
@@ -24,7 +23,6 @@ import Supplies
 import Targets
 import Texts
 import Unwinding
-import Views
 
 /// What the files of a processor say of it.
 export struct Machine {
@@ -40,7 +38,7 @@ export struct Machine {
 
 /// The rows by the number of their [Chips.Chip]: AMD64 psABI 1.0, and ELF for the Arm 64-bit Architecture (AAELF64),
 /// whose pages have up to 64 KiB.
-export const machines: [Machine] = [
+const machines: [Machine] = [
   Machine(
     pe = 0x8664,
     elf = 62,
@@ -66,10 +64,10 @@ export const machines: [Machine] = [
 export positional fn machine(chip: Chips.Chip) -> Machine { return machines[u8(chip)] }
 
 /// The most functions that a program can have.
-export const most_functions: u32 = 1 << 24
+const most_functions: u32 = 1 << 24
 
 /// The most functions of the system that a program can call.
-export const most_imports: u32 = 1 << 20
+const most_imports: u32 = 1 << 20
 
 /// The most bytes that a program can take in memory: code reaches everything with a signed distance of 32 bits.
 export const most_bytes: u64 = 2147479551
@@ -126,72 +124,6 @@ export fn text(of: &Image, span: Spans.Span) -> [u8] {
   return span.view(of.texts) else ""
 }
 
-// ---- What is not known before it is written
-
-/// Bytes written one after the other. What does not fit in [to] is counted and not written, so a tape with no room says
-/// how much a second one needs.
-export struct Tape {
-  to: &[u8]
-  used: u64 in 0..=far = 0
-}
-
-/// Writes [bytes].
-export fn put(t: &Tape, bytes: [u8]) {
-  let used = t.used
-  t.skip(length(bytes))
-  let room = &t.to[used..used + length(bytes)] else { return }
-  Views.copy(to = room, from = bytes)
-}
-
-/// Writes the low [count] bytes of [value], the lowest first.
-export positional fn put_low(t: &Tape, value: i64, count: u32 in 0..=8) {
-  let bytes = stack([u8; 8])
-  store(i64, bytes, value)
-  t.put(bytes[0..count])
-}
-
-/// Leaves [count] bytes as they are. The room of a tape is zero from the start.
-export fn skip(t: &Tape, count: u64) { t.used = min(t.used + count, far) }
-
-/// Leaves zero bytes up to the next multiple of [to].
-export fn align(t: &Tape, to: u64 in 1..=4096) { t.used = up(x = t.used, to = to) }
-
-/// Writes the low [count] bytes of [value] at [at], over what was written there.
-export fn patch(t: &Tape, at: u64 in 0..=far, value: i64, count: u32 in 0..=8) {
-  let used = t.used
-  t.used = at
-  t.put_low(value, count)
-  t.used = used
-}
-
-/// The furthest place that anything here says. No file reaches it, since [most_bytes] is far less.
-export const far: u64 = 1 << 40
-
-/// Returns [x] rounded up to a multiple of [to], or [far] if that is less.
-export fn up(x: u64, to: u64 in 1..=4096) -> u64 in 0..=far {
-  return min(Integers.align_up(x = x, to = to) else far, far)
-}
-
-example { up(x = 0, to = 8) == 0 and up(x = 1, to = 8) == 8 and up(x = 4096, to = 4096) == 4096 }
-
-example {
-  // The tape without room counts what the other writes.
-  let room = stack([u8; 16])
-  let counts = stack(Tape)
-  let writes = stack(Tape)
-  writes.to = room
-  counts.put("abc")
-  writes.put("abc")
-  counts.align(4)
-  writes.align(4)
-  counts.put_low(0x01020304, 3)
-  writes.put_low(0x01020304, 3)
-  counts.patch(at = 0, value = 'z', count = 1)
-  writes.patch(at = 0, value = 'z', count = 1)
-  counts.used == 7 and writes.used == 7
-  room[0..8] == "zbc\0\u{4}\u{3}\u{2}\0"
-}
-
 // ---- The imports
 
 /// The imports of an image without the repeated ones: a slot of eight bytes for each function, which the system fills
@@ -211,7 +143,7 @@ export struct Slots {
 }
 
 // Whether [name] has a character, and none but the printable ones of ASCII without the space.
-fn is_name(name: [u8]) -> bool { return name != "" and all(for c in name { c > ' ' and c <= '~' }) }
+fn is_name(name: [u8]) -> bool { return name != "" and all(for c in name { Texts.is_graphic(c = c) }) }
 
 // Whether two names are the same, with [folded] also if they differ in capitals.
 fn same_name(a: [u8], b: [u8], folded: bool) -> bool { return a == b or (folded and Texts.is_same_word(a = a, b = b)) }

@@ -1,7 +1,6 @@
 /// Asks clang what C headers say. Each name that is wanted becomes a constant of a C++ source, and clang's LLVM IR says
-/// what it is worth. Nothing that clang makes is run, so the headers may be those of another system. The module is raw
-/// because [Program] is.
-raw module Headers
+/// what it is worth. Nothing that clang makes is run, so the headers may be those of another system.
+module Headers
 import Children
 import FileSystem
 import Lists
@@ -113,8 +112,8 @@ positional fn file(m: &Program.Program, clang: &Clang, name: [u8]) -> [u8] {
 // What it says beside that goes to [errors].
 positional fn run(m: &Program.Program, clang: &Clang, before: [u8], all: [Question], errors: &Lists.List(u8)) -> [u8]? {
   let code = stack(Lists.List(u8))
-  Phrases.add(&m, &code, ["#line 1 \"ask.cpp\"\n", before])
-  for line in asks { Phrases.add(&m, &code, [line, "\n"]) }
+  m.room.push_parts(&code, ["#line 1 \"ask.cpp\"\n", before])
+  for line in asks { m.room.push_parts(&code, [line, "\n"]) }
   for i in 0..length(all) {
     let one = all[i]
     if not one.is_out {
@@ -122,7 +121,7 @@ positional fn run(m: &Program.Program, clang: &Clang, before: [u8], all: [Questi
       let at = Texts.find(text = one.code, part = "@") else 0
       let head = one.code[0..at] else ""
       let tail = one.code[at + 1..] else ""
-      Phrases.add(&m, &code, ["extern \"C\" { extern ", head, m.room.decimal(i), tail, " }"])
+      m.room.push_parts(&code, ["extern \"C\" { extern ", head, m.room.decimal(i), tail, " }"])
     }
     m.room.push(&code, '\n')
   }

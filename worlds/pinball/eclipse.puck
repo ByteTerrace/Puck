@@ -550,7 +550,7 @@ fn let_in(own: &Game, roll: u32) {
     if not own.is_free(p = p, radius = 0.25) { continue }
     let slant: fixed64 = Random.below(draw = Lattices.hash2(seed = roll, x = i32(i), y = 1), n = 100) * 0.01 - 0.5
     own.enter(Table.Body(p = p, v = clamp((slant * own.speed, own.speed * 0.8)), kind = .meteor))
-    sat(there += 1)
+    there += 1
   }
 }
 

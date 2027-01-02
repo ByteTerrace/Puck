@@ -1,0 +1,163 @@
+/// The [timer](https://gbdev.io/pandocs/Timer_and_Divider_Registers.html): one counter of 16 bits that goes with every
+/// tick of the processor, and a register that counts how often one bit of it falls. Whatever makes that bit fall
+/// counts, also a write to one of the registers.
+module BrickTimers
+import BrickInterrupts
+import BrickSpeeds
+
+export struct Timer {
+  /// The high byte is the register that a cartridge sees.
+  counter: u16 = 0
+  count: u8 = 0
+  reload: u8 = 0                 // what the count begins with anew
+  control: u8 in 0..8 = 0
+  was_high: bool = false         // the bit that is watched, as it was last
+  reloads_in: u32 in 0..=reload_wait = 0
+  has_reloaded: bool = false     // whether it began anew in this tick
+  is_stopped: bool = false
+  was_blocked: bool = false
+}
+
+// A count that came round stays at 0 for so many ticks.
+const reload_wait: u32 = 4
+
+// The bit of the counter that each clock watches.
+const watched: [u16; 4] = [1 << 9, 1 << 3, 1 << 5, 1 << 7]
+
+positional fn mask_of(control: u8 in 0..8) -> u16 { return if control & 4 != 0 then watched[control & 3] else 0 }
+
+// Notes how the watched bit stands, and counts when it fell.
+positional fn look(t: &Timer) {
+  let is_high = t.counter & mask_of(t.control) != 0
+  if t.was_high and not is_high {
+    wrap(t.count += 1)
+    if t.count == 0 { t.reloads_in = reload_wait }
+  }
+  t.was_high = is_high
+}
+
+positional fn set(t: &Timer, counter: u16) {
+  t.counter = counter
+  look(&t)
+}
+
+/// Goes one tick of the processor on.
+export positional fn step(t: &Timer, speed: BrickSpeeds.Speed, interrupts: &BrickInterrupts.Interrupts) {
+  if speed.is_stopped {
+    if not t.is_stopped {
+      t.is_stopped = true
+      set(&t, 0)
+    }
+    return
+  }
+  t.is_stopped = false
+  if speed.blocks_timer {
+    t.was_blocked = true
+    return
+  }
+  if t.was_blocked {
+    // The low bits live through a change of speed, count once and go. That can make the watched bit fall.
+    t.was_blocked = false
+    set(&t, t.counter & 0xF)
+    set(&t, wrap(t.counter + 1))
+    set(&t, 0)
+  }
+  t.has_reloaded = false
+  if t.reloads_in != 0 {
+    t.reloads_in -= 1
+    if t.reloads_in == 0 {
+      t.count = t.reload
+      t.has_reloaded = true
+      interrupts.ask(BrickInterrupts.timer)
+    }
+  }
+  set(&t, wrap(t.counter + 1))
+}
+
+/// Returns what one of the four registers from $FF04 on shows.
+export positional fn read(t: Timer, register: u32 in 0..4) -> u8 {
+  return match register { 0 { u8(t.counter >> 8) } 1 { t.count } 2 { t.reload } else { 0xF8 | t.control } }
+}
+
+/// Writes one of them.
+export positional fn write(t: &Timer, register: u32 in 0..4, value: u8) {
+  match register {
+    0 { set(&t, 0) }
+    1 {
+      // In the tick in which the count begins anew that is the stronger one.
+      if not t.has_reloaded {
+        t.reloads_in = 0
+        t.count = value
+      }
+    }
+    2 {
+      t.reload = value
+      if t.has_reloaded { t.count = value }
+    }
+    else {
+      t.control = value & 7
+      look(&t)
+    }
+  }
+}
+
+example {
+  let t = stack(Timer)
+  let speed = BrickSpeeds.Speed()
+  let i = stack(BrickInterrupts.Interrupts)
+  t.write(2, 0x42)
+  t.write(1, 0xFF)
+  t.write(3, 5)
+  for _ in 0..15 { t.step(speed, &i) }
+  t.read(1) == 0xFF
+  t.step(speed, &i)
+  // It stands at 0 for four ticks, and only then asks.
+  for _ in 0..3 {
+    t.read(1) == 0
+    t.step(speed, &i)
+  }
+  t.read(1) == 0 and i.asked == 0
+  t.step(speed, &i)
+  t.read(1) == 0x42 and i.asked == BrickInterrupts.timer
+  // A write in that tick is lost, and one to what it begins with counts.
+  t.write(1, 9)
+  t.read(1) == 0x42
+  t.write(2, 0x50)
+  t.read(1) == 0x50 and t.read(3) == 0xFD
+  // To set the counter back makes the bit fall.
+  for _ in 0..4 { t.step(speed, &i) }
+  t.counter == 24
+  t.write(0, 77)
+  t.read(1) == 0x51 and t.counter == 0
+  // So does turning it off while the bit is high.
+  for _ in 0..8 { t.step(speed, &i) }
+  t.write(3, 0)
+  t.read(1) == 0x52
+}
+
+// A write in the four ticks before takes the interrupt away.
+example {
+  let t = stack(Timer)
+  let speed = stack(BrickSpeeds.Speed)
+  let i = stack(BrickInterrupts.Interrupts)
+  t.write(1, 0xFF)
+  t.write(3, 5)
+  for _ in 0..18 { t.step(speed, &i) }
+  t.write(1, 3)
+  for _ in 0..8 { t.step(speed, &i) }
+  i.asked == 0 and t.read(1) == 3
+  // While everything stands, so does the counter, at 0.
+  speed.is_stopped = true
+  for _ in 0..50 { t.step(speed, &i) }
+  t.counter == 0
+  speed.is_stopped = false
+  t.step(speed, &i)
+  t.counter == 1
+  // A change of speed ends with 0 in it.
+  speed.blocks_timer = true
+  for _ in 0..50 { t.step(speed, &i) }
+  t.counter == 1
+  speed.blocks_timer = false
+  t.step(speed, &i)
+  t.counter == 1
+}

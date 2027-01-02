@@ -1,0 +1,33 @@
+// A loop of a node's own that only reads goes in lanes: plain loads have no order that another thread could see. `summed`
+// takes a bare address, which makes its code that of a node. The loop of `waited` reads by `load_acquire`, whose order
+// counts, so it stays out.
+// puckc check --passes
+// puckc ask ANodeLoopThatOnlyReadsInLanes.summed --code prints "vpaddq ymm"
+// puckc ask ANodeLoopThatOnlyReadsInLanes.waited --code lacks "ymm"
+module ANodeLoopThatOnlyReadsInLanes
+
+struct Row { of: [u64; 35] }
+
+unsafe fn summed(given: ptr) -> u64 {
+  let row = &view_from_pointer(&[Row], given, 1)[0]
+  var total: u64 = 0
+  for x in row.of { wrap(total += x) }
+  return total
+}
+
+unsafe fn waited(given: ptr) -> u64 {
+  var total: u64 = 0
+  for i in 0..35u64 { wrap(total += load_acquire(u64, given + i * 8)) }
+  return total
+}
+
+property(a: u64, b: u64, c: u64) {
+  let row = stack(Row)
+  for i in 0..35 { row.of[i] = i }
+  row.of[0] = a
+  row.of[17] = b
+  row.of[34] = c
+  let sum = wrap(a + b + c + (595 - 17 - 34))
+  unsafe { summed(given = address(row)) == sum }
+  unsafe { waited(given = address(row)) == sum }
+}

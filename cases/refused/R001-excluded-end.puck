@@ -1,0 +1,11 @@
+module BesideEnd
+fn after_bound(n: u32) -> u32 {
+  if n == 257 { return 1 }
+  if n < 256 { return 0 }
+  return n - 257  // says R001
+}
+fn before_bound(n: u32) -> u32 {
+  if 255 == n { return 1 }
+  if n > 256 { return 0 }
+  return 255 - n  // says R001
+}

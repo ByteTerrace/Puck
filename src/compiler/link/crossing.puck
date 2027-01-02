@@ -10,7 +10,7 @@ import Supplies
 import Texts
 
 /// The kind in which a register holds a value of [kind], or `none` for a kind that cannot cross.
-export positional fn word_of(kind: Kinds.Kind) -> Kinds.Kind? {
+positional fn word_of(kind: Kinds.Kind) -> Kinds.Kind? {
   if kind.is_integer() and kind.bytes() > 8 { return .u64 }
   if kind == .fixed64 or kind == .unit64 { return .i64 }
   if kind == .fixed32 { return .i32 }
@@ -20,10 +20,10 @@ export positional fn word_of(kind: Kinds.Kind) -> Kinds.Kind? {
 }
 
 /// Puts the registers of a value of [type] behind [to]. Returns `false` for one that cannot cross.
-export positional fn put_words(room: &Supplies.Supply, to: &Lists.List(Kinds.Kind), type: Pir.Type) -> bool {
+positional fn put_words(room: &Supplies.Supply, to: &Lists.List(Kinds.Kind), type: Pir.Type) -> bool {
   let word = word_of(type.kind) else { return false }
   let each = if type.kind.is_integer() then max(type.kind.bytes() / 8, 1) else 1
-  for _ in 0..type.lanes * each { room.push(&to, word) }
+  room.push_repeated(&to, word, type.lanes * each)
   return true
 }
 

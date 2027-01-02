@@ -284,7 +284,7 @@ positional fn number_locals(
   locals: &Lists.List(u8),
   to: &Lists.List(u8),
 ) {
-  for k in 0..takes { numbers[k] = k else { break } }
+  Views.count_up(to = &numbers[0..min(u64(takes), length(numbers))])
   let all = stack(Lists.List(u32))
   for k in 0..length(types) { if (uses[u64(takes) + k] else 0) != 0 { room.push(&all, wrap(u32(takes + k))) } }
   let short = min(sat(128 - sat(takes + locals.count)), all.count)

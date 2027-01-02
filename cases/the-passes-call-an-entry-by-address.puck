@@ -1,0 +1,9 @@
+// puckc proofs --passes prints "ByAddress.double PROVED"
+module ByAddress
+
+unsafe { foreign puck { fn read(x: u32) -> u32 } }
+
+unsafe fn double(entry: u64, x: u32) -> u32 {
+  let a = read(at = ptr(entry), x = x)
+  return wrap(a * 2)
+}

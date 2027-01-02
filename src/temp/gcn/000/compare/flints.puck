@@ -1,0 +1,186 @@
+/// The flint beetles: they come out of the ground where somebody walks, run about and let something fall when somebody
+/// hits them. How each goes from one thing that it does to the next, and what it makes of what others do to it. From
+/// `Kogane.cpp` and its states of the original, with `Wealthy.cpp` and `Fart.cpp`.
+module Flints
+import Bearings
+import Casts
+import Foes
+import Gekkos
+import Points
+import Settings
+
+/// What it is doing. The numbers are those of the original.
+export const hides: u32 = 0
+export const leaves: u32 = 1
+export const runs: u32 = 2
+export const stops: u32 = 3
+export const is_hit: u32 = 4
+const moves_run: i32 = 0
+const moves_stop: i32 = 1
+const moves_hit: i32 = 2
+
+/// What its file has besides.
+export const least_out: u32 = 0
+export const most_out: u32 = 1
+export const least_run: u32 = 2
+export const most_run: u32 = 3
+export const least_stop: u32 = 4
+export const most_stop: u32 = 5
+export const turn_angle: u32 = 6
+export const full_size: u32 = 7
+/// What it notes: how long it has been out, how long it runs or stops, how large it is, how old its gas is, how often
+/// it was hit, where it runs and where its gas is.
+export const out: u32 = 0
+export const timer: u32 = 1
+export const size: u32 = 2
+export const gas: u32 = 3
+export const hits: u32 = 0
+export const goal: u32 = 0
+export const cloud: u32 = 1
+export const smelly: u32 = 11
+
+export const smallest: Gekkos.Single = Gekkos.of("0.0001")
+/// So long is it out when it has nothing more.
+export const enough: Gekkos.Single = Gekkos.of("12800")
+const thousand: Gekkos.Single = Gekkos.of("1000")
+const degree: Gekkos.Single = Gekkos.one.over(Gekkos.of("180"))
+
+/// `resetMoveTimer` and the like: a part of the time that it may take has gone by already.
+export positional fn wind(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  which: u32 in 0..Casts.notes_most,
+  least: u32 in 0..Casts.rest_most,
+  most: u32 in 0..Casts.rest_most,
+) {
+  c.notes[f].n[which] = Casts.chance(&c).times(Foes.rest(c, f, most).minus(Foes.rest(c, f, least)))
+}
+// `getBodyJointPos`.
+export positional fn middle(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Points.Point {
+  let b = Casts.foe_body(f)
+  let j = Foes.joint(c, f, 0)
+  return Points.Point(
+    x = c.stances[b].frames[j].rows[0][3],
+    y = c.stances[b].frames[j].rows[1][3],
+    z = c.stances[b].frames[j].rows[2][3],
+  )
+}
+// `setTargetPosition`: somewhere ahead.
+positional fn choose(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  var angle = Gekkos.zero
+  if c.notes[f].n[size].above(Gekkos.of("0.1")) {
+    let most = Foes.rest(c, f, turn_angle)
+    angle = Casts.chance(&c).times(most.times(Gekkos.of("2"))).minus(most)
+  }
+  let way = Gekkos.fused(Bearings.half_turn, degree.times(angle), c.bodies[b].w.facing)
+  let at = c.bodies[b].w.at
+  c.notes[f].p[goal] = Points.Point(
+    x = Gekkos.fused(thousand, Bearings.sine(way), at.x),
+    y = at.y,
+    z = Gekkos.fused(thousand, Bearings.cosine(way), at.z),
+  )
+}
+/// `wallCallback`: away from the wall.
+export positional fn turn_away(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, way: Points.Point) {
+  let at = c.bodies[Casts.foe_body(f)].w.at
+  c.notes[f].p[goal] = Points.Point(
+    x = Gekkos.fused(way.x, thousand, at.x),
+    y = at.y,
+    z = Gekkos.fused(way.z, thousand, at.z),
+  )
+}
+// `createFartEffect`.
+positional fn let_gas(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].id != smelly { return }
+  c.notes[f].n[gas] = Gekkos.zero
+  let way = c.bodies[Casts.foe_body(f)].w.facing
+  let far = Foes.rest(c, f, full_size).times(Foes.set(c, f, Settings.enemy_max_attack_range))
+  c.notes[f].p[cloud] = Points.minus(
+    middle(c, f),
+    Points.Point(x = far.times(Bearings.sine(way)), y = Gekkos.zero, z = far.times(Bearings.cosine(way))),
+  )
+}
+positional fn leave(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  c.foes[f].before = c.foes[f].state
+  match c.foes[f].state {
+    hides {
+      c.bodies[b].is_solid = true
+      Foes.clear(&c, f, Casts.no_stone | Casts.may_sleep | Casts.is_fixed | Casts.is_unseen)
+      Foes.mark(&c, f, Casts.wont_stop | Casts.is_moving)
+      c.bodies[b].w.mass = c.foes[f].mass
+      c.foes[f].is_calm = false
+      c.foes[f].is_excited = true
+      Foes.move_on(&c, f)
+      c.notes[f].n[gas] = Gekkos.of("2.5")
+      c.notes[f].p[cloud] = c.bodies[b].w.at
+    }
+    is_hit { Foes.clear(&c, f, Casts.wont_stop) }
+    else { }
+  }
+}
+/// `init` of what it does.
+export positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  c.foes[f].state = to
+  match to {
+    hides {
+      c.bodies[Casts.foe_body(f)].is_solid = false
+      Foes.mark(&c, f, Casts.no_stone | Casts.is_unseen)
+      Foes.fix(&c, f)
+      Foes.clear(&c, f, Casts.is_moving)
+      Foes.stand_still(&c, f)
+      Foes.start_motion(&c, f, moves_run)
+      Foes.halt(&c, f)
+    }
+    leaves { Foes.mark(&c, f, Casts.no_stone) }
+    runs {
+      wind(&c, f, timer, least_run, most_run)
+      choose(&c, f)
+      Foes.start_motion(&c, f, moves_run)
+      let_gas(&c, f)
+    }
+    stops {
+      wind(&c, f, timer, least_stop, most_stop)
+      Foes.stand_still(&c, f)
+      Foes.start_motion(&c, f, moves_stop)
+    }
+    is_hit {
+      Foes.clear(&c, f, Casts.wont_stop)
+      Foes.start_motion(&c, f, moves_hit)
+    }
+    else { }
+  }
+}
+/// `transit`.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  leave(&c, f)
+  begin(&c, f, to)
+}
+/// `transitDamageState`: whoever falls on it, or near it if that is a purple one.
+export positional fn strike(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, by: Gekkos.Single) -> bool {
+  if Foes.has(c, f, Casts.is_stone) {
+    Foes.hurt(&c, f, by, Gekkos.one)
+    return true
+  }
+  if c.foes[f].state != runs and c.foes[f].state != stops { return false }
+  change(&c, f, is_hit)
+  return true
+}
+/// `doStartStoneState` and `doFinishStoneState`: only as stone can it be broken.
+export positional fn set_stone(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_stone: bool) {
+  if is_stone {
+    Foes.clear(&c, f, Casts.is_proof)
+    Foes.mark(&c, f, Casts.ends_loudly | Casts.shows_health)
+  } else {
+    Foes.mark(&c, f, Casts.is_proof)
+    Foes.clear(&c, f, Casts.ends_loudly | Casts.shows_health)
+  }
+}
+/// It is so large now, and its balls too.
+export positional fn grow_to(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, now: Gekkos.Single) {
+  c.notes[f].n[size] = now
+  c.foes[f].size = now
+  c.foes[f].scale = Points.Point(x = now, y = now, z = now)
+  c.bodies[Casts.foe_body(f)].ball_scale = now
+}

@@ -1,0 +1,200 @@
+/// A list that the user chooses from by typing, such as completions, commands and the places where a name is used.
+///
+///     list.clear()
+///     list.add(label, detail, more, Row(line = 3))
+///     list.filter("wri")                 // `list.shown` has the numbers of the best rows, and the first one is chosen
+module EditorLists
+import Integers
+import Parts
+import Texts
+import Views
+
+/// The maximum number of rows that [filter] finds.
+export const most_shown: u32 = 200
+
+export struct Row {
+  label: Parts.Span
+  detail: Parts.Span
+  /// What the row stands for, such as the text to insert or the path of a file.
+  more: Parts.Span
+  /// What the one who fills the list wants back.
+  sort: u32 = 0
+  line: u32 = 0
+  unit: u32 = 0
+  /// Rows with a smaller one come first if they match equally well.
+  order: u32 in 0..16 = 0
+}
+
+/// Up to `N` rows whose words have `B` bytes.
+export struct List {
+  count: u32 in 0..=N = 0
+  used: u32 in 0..=B = 0
+  /// Whether something was left out because there was no room.
+  is_short: bool = false
+  shown_count: u32 in 0..=most_shown = 0
+  /// The number of rows that match, also those without a place in [shown].
+  matches: u32 = 0
+  /// The chosen one among [shown].
+  chosen: u32 = 0
+  shown: [u32; most_shown]
+  rows: [Row; N]
+  words: [u8; B]
+} where N in 1..=65536, B in 1..=1048576
+
+export positional fn clear(list: &List(N, B)) where N in 1..=65536, B in 1..=1048576 {
+  list.count = 0
+  list.used = 0
+  list.is_short = false
+  list.shown_count = 0
+  list.matches = 0
+  list.chosen = 0
+}
+
+/// Keeps a text for the list. Returns an empty range if there is no room.
+export positional fn keep(list: &List(N, B), text: [u8]) -> Parts.Span where N in 1..=65536, B in 1..=1048576 {
+  let from = u64(list.used)
+  let end = from + length(text)
+  if end > B { list.is_short = true return Parts.Span() }
+  Views.copy(to = list.words[from..end], from = text) else { return Parts.Span() }
+  list.used = clamp(end)
+  return Parts.Span(from = sat(u32(from)), bytes = sat(u32(length(text))))
+}
+
+/// Adds a row with these words to the list.
+export positional fn add(
+  list: &List(N, B),
+  label: [u8],
+  detail: [u8],
+  more: [u8],
+  of: Row,
+) where N in 1..=65536, B in 1..=1048576 {
+  let at = list.count
+  if at >= N { list.is_short = true return }
+  var row = of
+  row.label = keep(&list, label)
+  row.detail = keep(&list, detail)
+  row.more = keep(&list, more)
+  // A row without its name cannot be chosen.
+  if row.label.bytes != length(label) { return }
+  list.rows[at] = row
+  list.count = at + 1
+}
+
+/// Returns the words of a [span] of the list.
+export positional fn text(list: List(N, B), span: Parts.Span) -> [u8] where N in 1..=65536, B in 1..=1048576 {
+  return list.words[span.from..sat(span.from + span.bytes)] else ""
+}
+
+/// Returns the row that is chosen, or `none` if none matches.
+export positional fn chosen_row(list: List(N, B)) -> Row? where N in 1..=65536, B in 1..=1048576 {
+  return shown_row(list, list.chosen)
+}
+
+/// Returns the row at a place of [List.shown].
+export positional fn shown_row(list: List(N, B), at: u32) -> Row? where N in 1..=65536, B in 1..=1048576 {
+  if at >= list.shown_count { return none }
+  let nth = list.shown[at]
+  if nth >= list.count { return none }
+  return list.rows[nth % N]
+}
+
+/// Chooses the row [by] places further down, or up for a negative number. It goes round at both ends.
+export positional fn move(list: &List(N, B), by: i32) where N in 1..=65536, B in 1..=1048576 {
+  if list.shown_count == 0 { return }
+  let count = max(i64(list.shown_count), 1)
+  list.chosen = sat(u32(Integers.floor_modulo(a = i64(list.chosen) + by, b = count)))
+}
+
+// The ranks go from 0, the best, to this one.
+const worst: u32 = 5
+
+/// Returns how well [label] matches [query], from 0 for one that begins with it, or `none` if the letters of [query] do
+/// not follow each other there. Case does not matter, but the same case is better.
+export positional fn rank_of(label: [u8], query: [u8]) -> u32? where result <= worst {
+  if query == "" or Texts.starts_with(text = label, front = query) { return 0 }
+  let front = label[0..length(query)] else ""
+  if front != "" and Texts.is_same_word(a = front, b = query) { return 1 }
+  // A part of the name that begins a word of it: `end` in `past_end` and `pastEnd`.
+  var rank: u32 in 0..=worst + 1 = worst + 1
+  for k in 1..length(label) {
+    let piece = label[k..k + length(query)] else { break }
+    if not Texts.is_same_word(a = piece, b = query) { continue }
+    let before = label[k - 1]
+    let c = label[k]
+    let begins = not Texts.is_word_byte(c = before) or (Texts.is_capital(c = c) and not Texts.is_capital(c = before))
+    rank = min(rank, if begins then 2 else 3)
+  }
+  if rank <= 3 { return rank }
+  var at: u64 = 0
+  for c in query {
+    let small = Texts.lowercase(c = c)
+    while at < length(label) and Texts.lowercase(c = label[at]) != small bound 65536 { at += 1 }
+    if at >= length(label) { return none }
+    at += 1
+  }
+  return if Texts.lowercase(c = label[0] else 0) == Texts.lowercase(c = query[0] else 1) then 4 else 5
+}
+
+/// Finds the rows that match [query], the best ones first, and chooses the first one.
+export positional fn filter(list: &List(N, B), query: [u8]) where N in 1..=65536, B in 1..=1048576 {
+  // Each row has a class, and the rows of one class keep their order.
+  let classes = stack([u8; N])
+  let counts = stack([u32; 128])
+  list.matches = 0
+  for k in 0..list.count {
+    let row = list.rows[k]
+    classes[k] = 127
+    let rank = rank_of(text(list, row.label), query) else { continue }
+    classes[k] = clamp(rank * 16 + row.order, 0, 126)
+    sat(counts[classes[k] & 127] += 1)
+    sat(list.matches += 1)
+  }
+  var next: u32 = 0
+  for c in 0..128 {
+    let many = counts[c]
+    counts[c] = next
+    sat(next += many)
+  }
+  for k in 0..list.count {
+    let c = classes[k] & 127
+    if c == 127 { continue }
+    let at = counts[c]
+    if at < most_shown { list.shown[at] = k }
+    sat(counts[c] += 1)
+  }
+  list.shown_count = min(list.matches, most_shown)
+  list.chosen = 0
+}
+
+example {
+  rank_of("write", "wri") == 0 and rank_of("Write", "wri") == 1 and rank_of("end_of_word", "word") == 2
+  rank_of("lastPart", "part") == 2 and rank_of("rewrite", "wri") == 3 and rank_of("first_position", "fpos") == 4
+  rank_of("write", "wx") == none and rank_of("", "a") == none and rank_of("a", "") == 0
+  // Each character of the query needs one of its own, and letters apart rank last when the first one is another.
+  rank_of("a", "aa") == none and rank_of("first_position", "rpos") == 5
+}
+
+example {
+  let list = stack(List(8, 256))
+  list.add("read", "a", "", Row(order = 1))
+  list.add("thread", "b", "", Row())
+  list.add("Reader", "c", "x", Row(line = 7))
+  list.add("write", "", "", Row())
+  list.filter("")
+  list.shown_count == 4 and list.text((list.chosen_row() else Row()).label) == "thread"
+  list.filter("read")
+  list.shown_count == 3 and list.text((list.chosen_row() else Row()).label) == "read"
+  list.move(1)
+  let second = list.chosen_row() else Row()
+  second.line == 7 and list.text(second.more) == "x"
+  list.move(-2)
+  list.text((list.chosen_row() else Row()).label) == "thread"
+  // It goes round at both ends, and the first row is one to stop at.
+  list.move(1)
+  list.chosen == 0
+  list.move(1)
+  list.move(-1)
+  list.chosen == 0
+  list.filter("none")
+  list.chosen_row() == none
+}

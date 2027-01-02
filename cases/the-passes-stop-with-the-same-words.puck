@@ -1,0 +1,7 @@
+// puckc proofs --passes prints "Stopping.double PROVED"
+module Stopping
+
+fn double(n: u32) -> u32 {
+  if n == 0 { fault("zero") }
+  return wrap(n * 2)
+}

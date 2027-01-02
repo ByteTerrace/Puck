@@ -1,0 +1,343 @@
+/// The ground and the walls that things stand on and push against: triangles, with a list of them for each square of a
+/// grid, from `geometry.cpp`, `geomIntersection.cpp` and `gameMapParts.cpp` of the original.
+module Terrains
+import Gekkos
+import Points
+
+export const corners_most: u32 = 32768
+export const faces_most: u32 = 32768
+export const squares_most: u32 = 16384
+export const entries_most: u32 = 262144
+
+/// `Plane`: what lies along [way] from it is on its outer side.
+export struct Plane without == { way: Points.Point offset: Gekkos.Single }
+export struct Face without == {
+  corners: [u32 in 0..corners_most; 3]
+  plane: Plane
+  edges: [Plane; 3]
+  room: i32 = 0
+  is_bald: bool = false       // Nothing grows there, `isBald`.
+  middle: Points.Point         // Of a ball round it, by which the ground levels pass over what is far off.
+  reach: Gekkos.Single
+  slip: u32 in 0..4 = 0       // 0 holds, 2 is so steep that nobody walks up, and what is between slides those who stand.
+}
+export struct Terrain without == {
+  corners: [Points.Point; corners_most]
+  corner_count: u32 in 0..=corners_most = 0
+  faces: [Face; faces_most]
+  face_count: u32 in 0..=faces_most = 0
+  // The grid: how many squares it has, and where in [entries] the faces of each begin.
+  wide: i32 = 0
+  deep: i32 = 0
+  left: Gekkos.Single
+  near: Gekkos.Single
+  right: Gekkos.Single
+  far: Gekkos.Single
+  size_x: Gekkos.Single
+  size_z: Gekkos.Single
+  begins: [u32 in 0..=entries_most; squares_most + 1]
+  entries: [u32 in 0..faces_most; entries_most]
+  has_floor: bool = false          // `hasHiddenCollision`: below 0 nothing falls.
+  is_open: bool = false            // A ground level, where the steps of who is fast are shorter still.
+}
+
+export positional fn off(p: Plane, at: Points.Point) -> Gekkos.Single { return Points.dot(at, p.way).minus(p.offset) }
+positional fn plane_at(at: Points.Point, way: Points.Point) -> Plane {
+  return Plane(way = way, offset = Points.dot(way, at))
+}
+
+/// `makePlanes`: the plane of a face, and one through each of its edges that looks away from it.
+export positional fn make_planes(t: &Terrain, n: u32 in 0..faces_most) {
+  let a = t.corners[t.faces[n].corners[0]]
+  let b = t.corners[t.faces[n].corners[1]]
+  let c = t.corners[t.faces[n].corners[2]]
+  let way = Points.way_of(Points.cross(Points.minus(c, a), Points.minus(b, a)))
+  t.faces[n].plane = plane_at(a, way)
+  t.faces[n].edges[0] = plane_at(a, Points.way_of(Points.cross(Points.minus(a, b), way)))
+  t.faces[n].edges[1] = plane_at(b, Points.way_of(Points.cross(Points.minus(b, c), way)))
+  t.faces[n].edges[2] = plane_at(c, Points.way_of(Points.cross(Points.minus(c, a), way)))
+}
+
+/// `createSphere`: the ball round a face.
+export positional fn wrap_up(t: &Terrain, n: u32 in 0..faces_most) {
+  let a = t.corners[t.faces[n].corners[0]]
+  let b = t.corners[t.faces[n].corners[1]]
+  let c = t.corners[t.faces[n].corners[2]]
+  let middle = Points.times(Points.plus(Points.plus(a, b), c), Gekkos.of("0.33333334"))
+  var reach = Gekkos.zero
+  for k in t.faces[n].corners {
+    let far = Points.length_of(Points.minus(t.corners[k], middle))
+    if far.above(reach) { reach = far }
+  }
+  t.faces[n].middle = middle
+  t.faces[n].reach = reach
+}
+
+struct Span without == { least: Gekkos.Single most: Gekkos.Single }
+positional fn include(s: Span, x: Gekkos.Single) -> Span {
+  return Span(least = if s.least.above(x) then x else s.least, most = if s.most.less(x) then x else s.most)
+}
+positional fn overlaps(a: Span, b: Span) -> bool { return not a.most.less(b.least) and not b.most.less(a.least) }
+const huge: Gekkos.Single = Gekkos.of("12800000")
+const no_span: Span = Span(least = huge, most = huge.negated())
+
+/// `GridDivider::create`: the lists of all squares of a grid over the box. False where there is no room for them.
+export positional fn divide(
+  t: &Terrain,
+  least: Points.Point,
+  most: Points.Point,
+  wide: i32 in 1..=100,
+  deep: i32 in 1..=100,
+) -> bool {
+  t.wide = wide
+  t.deep = deep
+  t.left = least.x
+  t.near = least.z
+  t.right = most.x
+  t.far = most.z
+  t.size_x = Gekkos.size_of(most.x.minus(least.x)).over(Gekkos.whole(wide))
+  t.size_z = Gekkos.size_of(most.z.minus(least.z)).over(Gekkos.whole(deep))
+  var n: u32 in 0..=entries_most = 0
+  var square: u32 in 0..=squares_most = 0
+  for i in 0..wide {
+    for j in 0..deep {
+      if square >= squares_most { return false }
+      t.begins[square] = n
+      square += 1
+      let left = Gekkos.fused(Gekkos.whole(i), t.size_x, t.left)
+      let near = Gekkos.fused(Gekkos.whole(j), t.size_z, t.near)
+      let across = Span(least = left, most = left.plus(t.size_x))
+      let along = Span(least = near, most = near.plus(t.size_z))
+      for k in 0..t.face_count {
+        var x = no_span
+        var z = no_span
+        for c in t.faces[k].corners {
+          x = include(x, t.corners[c].x)
+          z = include(z, t.corners[c].z)
+        }
+        if overlaps(across, x) and overlaps(along, z) {
+          if n >= entries_most { return false }
+          t.entries[n] = k
+          n += 1
+        }
+      }
+    }
+  }
+  t.begins[square] = n
+  return true
+}
+positional fn square_at(t: Terrain, x: i32, z: i32) -> u32 in 0..squares_most? {
+  if x < 0 or z < 0 or x >= t.wide or z >= t.deep { return none }
+  let n: u32 in 0..squares_most = u32(i64(z) + i64(x) * t.deep) else { return none }
+  return n
+}
+
+// ---- What is below
+
+// `insideXZ`: how high the face is above or below a point, if it is there and looks up.
+export positional fn height(t: Terrain, n: u32 in 0..faces_most, x: Gekkos.Single, z: Gekkos.Single) -> Gekkos.Single? {
+  let way = t.faces[n].plane.way
+  if way.y.at_most(Gekkos.zero) { return none }
+  let y = t.faces[n].plane.offset.minus(Gekkos.fused(way.x, x, way.z.times(z))).over(way.y)
+  let at = Points.Point(x = x, y = y, z = z)
+  for e in t.faces[n].edges { if off(e, at).above(Gekkos.zero) { return none } }
+  return y
+}
+const high: Gekkos.Single = Gekkos.of("328000")
+const lowest_known: Gekkos.Single = Gekkos.of("-32768")
+/// What `getCurrTri` finds of all faces above and below a point: the lowest and the highest, and which of them is
+/// [face], the lowest one or, with `takes_highest`, the other.
+export struct Below without == { face: u32 in 0..faces_most = 0 lowest: Gekkos.Single highest: Gekkos.Single }
+export positional fn below(t: Terrain, x: Gekkos.Single, z: Gekkos.Single, takes_highest: bool) -> Below? {
+  let square = square_at(t, x.minus(t.left).over(t.size_x).cut(), z.minus(t.near).over(t.size_z).cut()) else {
+    return none
+  }
+  var lowest = high
+  var highest = high.negated()
+  var face: u32 in 0..faces_most? = none
+  for i in t.begins[square]..t.begins[square + 1] {
+    let n = t.entries[i]
+    let y = height(t, n, x, z) else { continue }
+    if lowest.above(y) {
+      lowest = y
+      if not takes_highest { face = n }
+    }
+    if y.above(highest) {
+      highest = y
+      if takes_highest { face = n }
+    }
+  }
+  let found = face else { return none }
+  return Below(face = found, lowest = lowest, highest = highest)
+}
+/// `RoomMapMgr::getCurrTri`: how high the lowest face at a place is. A place outside the grid counts as its next
+/// square.
+export positional fn ground_under(t: Terrain, at: Points.Point) -> Gekkos.Single {
+  let column = clamp(at.x.minus(t.left).over(t.size_x).cut(), 0, max(t.wide, 1) - 1)
+  let row = clamp(at.z.minus(t.near).over(t.size_z).cut(), 0, max(t.deep, 1) - 1)
+  let square = square_at(t, column, row) else { return Gekkos.zero }
+  var lowest = high
+  var highest = lowest_known
+  var is_there = false
+  for i in t.begins[square]..t.begins[square + 1] {
+    let y = height(t, t.entries[i], at.x, at.z) else { continue }
+    if lowest.above(y) {
+      lowest = y
+      is_there = true
+    }
+    if highest.less(y) { highest = y }
+  }
+  return if not is_there or (t.has_floor and highest.less(Gekkos.zero)) then Gekkos.zero else lowest
+}
+/// `getMinY`.
+export positional fn lowest_at(t: Terrain, at: Points.Point) -> Gekkos.Single {
+  let b = below(t, at.x, at.z, false) else { return Gekkos.zero }
+  return b.lowest
+}
+
+// ---- A ball against a face
+
+/// How a ball is pushed out of what it touches.
+export struct Push without == { way: Points.Point by: Gekkos.Single }
+const n5: Gekkos.Single = Gekkos.of("5")
+
+positional fn from_end(end: Points.Point, at: Points.Point, radius: Gekkos.Single) -> Push? {
+  let far = Points.length_of(Points.minus(end, at))
+  if far.above(radius) { return none }
+  let way = Points.minus(at, end)
+  let long = Points.length_of(way)
+  return Push(
+    way = if long.above(Gekkos.zero) then Points.times(way, Gekkos.one.over(long)) else Points.nowhere,
+    by = radius.minus(long),
+  )
+}
+// `Sphere::intersect` with an edge.
+positional fn from_edge(a: Points.Point, b: Points.Point, at: Points.Point, radius: Gekkos.Single) -> Push? {
+  let edge = Points.minus(b, a)
+  let long = Points.length_of(edge)
+  let way = Points.way_of(edge)
+  let from = Points.minus(at, a)
+  let along = Points.dot(from, way)
+  if along.less(Gekkos.zero) or along.above(long) {
+    if let push = from_end(a, at, radius) { return push }
+    return from_end(b, at, radius)
+  }
+  let across = Points.minus(from, Points.times(way, along))
+  let far = Points.length_of(across)
+  if not far.less(radius) { return none }
+  if Gekkos.same(far, Gekkos.zero) { return Push(way = Points.nowhere, by = radius) }
+  return Push(way = Points.times(across, Gekkos.one.over(far)), by = radius.minus(far))
+}
+/// `Triangle::intersect`: with [is_hard] also from a little behind the face.
+export positional fn push_from(
+  t: Terrain,
+  n: u32 in 0..faces_most,
+  at: Points.Point,
+  radius: Gekkos.Single,
+  is_hard: bool,
+) -> Push? {
+  let far = off(t.faces[n].plane, at)
+  if is_hard {
+    if far.above(radius) or far.less(radius.negated().minus(n5)) { return none }
+  } else if Gekkos.size_of(far).above(radius) {
+    return none
+  }
+  if not any(for e in t.faces[n].edges { not off(e, at).at_most(Gekkos.zero) }) {
+    return Push(way = t.faces[n].plane.way, by = radius.minus(far))
+  }
+  let a = t.corners[t.faces[n].corners[0]]
+  let b = t.corners[t.faces[n].corners[1]]
+  let c = t.corners[t.faces[n].corners[2]]
+  if let push = from_edge(a, b, at, radius) { return push }
+  if let push = from_edge(b, c, at, radius) { return push }
+  return from_edge(c, a, at, radius)
+}
+
+// ---- A step
+
+export const no_face: i32 = -1
+export const bare_floor: i32 = -2          // The floor at 0 of a cave, which is no face.
+/// `MoveInfo`: a ball that moves, and what it came to touch.
+export struct Move without == {
+  at: Points.Point
+  radius: Gekkos.Single
+  velocity: Points.Point
+  bounce: Gekkos.Single          // How much of its speed it keeps, from 0 to 1.
+  is_hard: bool = false
+  floor: i32 = -1
+  floor_way: Points.Point
+  wall: i32 = -1
+  wall_way: Points.Point
+  room: i32 = -1
+  touches: u32 = 0               // How many faces it touched, of which [Touch] tells.
+}
+/// Where a ball touched a face, and which way that looks: what the original tells whoever asks for it.
+export struct Touch without == { at: Points.Point way: Points.Point }
+/// Writes down one more, where there is still room in [notes].
+export positional fn note(m: &Move, notes: &[Touch], at: Points.Point, way: Points.Point) {
+  if m.touches < length(notes) { notes[m.touches] = Touch(at = at, way = way) }
+  wrap(m.touches += 1)
+}
+const floor_least: Gekkos.Single = Gekkos.of("0.6")
+const wall_most: Gekkos.Single = Gekkos.of("0.70710677")
+
+positional fn step(m: &Move, t: Terrain, time: Gekkos.Single, notes: &[Touch]) {
+  m.at = Points.plus(m.at, Points.times(m.velocity, time))
+  let left = clamp(m.at.x.minus(m.radius).minus(t.left).over(t.size_x).cut(), 0, max(t.wide, 1) - 1)
+  let near = clamp(m.at.z.minus(m.radius).minus(t.near).over(t.size_z).cut(), 0, max(t.deep, 1) - 1)
+  let right = clamp(m.at.x.plus(m.radius).minus(t.left).over(t.size_x).cut(), 0, max(t.wide, 1) - 1)
+  let far = clamp(m.at.z.plus(m.radius).minus(t.near).over(t.size_z).cut(), 0, max(t.deep, 1) - 1)
+  for x in left..=min(right, 4095) {
+    for z in near..=min(far, 4095) {
+      let square = square_at(t, x, z) else { continue }
+      // A face that is over more than one square is asked for each of them.
+      for i in t.begins[square]..t.begins[square + 1] {
+        let n = t.entries[i]
+        if t.is_open
+            and not Points.length_of(Points.minus(m.at, t.faces[n].middle)).at_most(m.radius.plus(t.faces[n].reach)) {
+          continue
+        }
+        let push = push_from(t, n, m.at, m.radius, m.is_hard) else { continue }
+        m.room = t.faces[n].room
+        if length(notes) > 0 { note(&m, &notes, Points.minus(m.at, Points.times(push.way, m.radius)), push.way) }
+        if push.way.y.at_least(floor_least) {
+          m.floor = i32(n)
+          m.floor_way = push.way
+        } else if Gekkos.size_of(push.way.y).at_most(wall_most) {
+          m.wall = i32(n)
+          m.wall_way = push.way
+        }
+        let into = Points.dot(push.way, m.velocity)
+        m.velocity = Points.minus(m.velocity, Points.times(push.way, Gekkos.one.plus(m.bounce).times(into)))
+        m.at = Points.plus(m.at, Points.times(push.way, push.by))
+      }
+    }
+  }
+}
+/// `RoomMapMgr::traceMove`: moves the ball on for [time], in up to eight steps where it is fast.
+export positional fn trace(m: &Move, t: Terrain, time: Gekkos.Single) {
+  let nothing = stack([Touch; 1])
+  trace_noting(&m, t, time, &nothing[0..0])
+}
+/// The same, with [notes] of all that it touches, one after the other.
+export positional fn trace_noting(m: &Move, t: Terrain, time: Gekkos.Single, notes: &[Touch]) {
+  let speed = Points.length_of(m.velocity)
+  var each = time
+  let most: u32 in 4..=8 = if t.is_open then 8 else 4
+  var count: u32 in 1..=16 = 1
+  while count <= most bound 5 {
+    if not each.times(speed).above(m.radius) { break }
+    if count <= 8 { count *= 2 }
+    each = each.times(Gekkos.half)
+  }
+  for _ in 0..count { step(&m, t, each, &notes) }
+  if t.has_floor and m.floor == no_face and m.at.y.minus(m.radius).less(Gekkos.zero) {
+    m.at.y = m.radius
+    if m.velocity.y.less(Gekkos.zero) { m.velocity.y = m.velocity.y.negated().times(m.bounce.minus(Gekkos.one)) }
+    m.floor = bare_floor
+    m.floor_way = Points.Point(x = Gekkos.zero, y = Gekkos.one, z = Gekkos.zero)
+    if length(notes) > 0 {
+      note(&m, &notes, Points.Point(x = m.at.x, y = m.at.y.minus(m.radius), z = m.at.z), m.floor_way)
+    }
+  }
+}

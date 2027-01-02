@@ -4,6 +4,6 @@
 module BuffersPastTestThread
 export fn buffer_bytes() -> u64 { return 300000000 }
 example {
-  let b = stack([u8; 300000000])  // says R008 "more than the 268435456 bytes", "268435456 elements fit"
+  let b = stack([u8; 300000000])  // says R008 "more than the 67108864 bytes", "67108864 elements fit"
   length(b) == 300000000
 }

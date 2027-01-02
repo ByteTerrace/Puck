@@ -1,0 +1,25 @@
+// The padding before both members matters. The reader must get the bytes of the leaf.
+// puckc run --headless --fresh --ticks 4 --out out/own prints "Reader.got = 97"
+module Writer
+export struct Maker { prefix: u32 text: [u8; 8] }
+export struct Page { mark: u8 maker: Maker }
+export state { head: u8 = 0 page: Page }
+tick { page.maker.text[0] = 'a' }
+
+module Reader
+input text: [u8; 8]?
+export state { got: u8 = 0 }
+tick { if let bytes = text { got = bytes[0] } }
+
+world book {
+  rate 60
+  Writer()
+  budget { cpu 64 KiB, gpu 1 MiB }
+  export text = Writer.page.maker.text
+}
+world copy {
+  rate 60
+  port text from book.text
+  Reader(text = text)
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

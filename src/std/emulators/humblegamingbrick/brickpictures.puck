@@ -1,0 +1,985 @@
+/// The [picture unit](https://gbdev.io/pandocs/Rendering.html), dot by dot. A line begins with a search for the objects
+/// on it, then a fetcher and two queues bring one point after the other to the screen, for as long as this takes, and
+/// the rest of the line is a pause. What the processor sees of all that, such as the number of the line, follows by a
+/// dot or two, and each part of it by its own.
+///
+/// On the older machines a write to a register takes a tick in which both values are on its lines, and every reader
+/// makes something else of that. [announce] says how far ahead of its own time such a write counts.
+module BrickPictures
+import Bits
+import BrickCartridges
+import BrickColors
+import BrickGarbles
+import BrickInterrupts
+import BrickMemories
+import BrickModels
+import BrickSpeeds
+
+/// The size of a picture, and the dots of a line and of a whole picture.
+export const wide: u32 = 160
+export const tall: u32 = 144
+export const pixels: u32 = wide * tall
+export const line_dots: u32 = 456
+export const lines: u32 = 154
+export const picture_dots: u32 = lines * line_dots
+
+/// The registers, by the low byte of their address.
+export const control: u8 = 0x40
+export const status: u8 = 0x41
+export const scroll_y: u8 = 0x42
+export const scroll_x: u8 = 0x43
+export const line_number: u8 = 0x44
+export const line_wanted: u8 = 0x45
+export const back_palette: u8 = 0x47
+export const first_palette: u8 = 0x48
+export const second_palette: u8 = 0x49
+export const window_y: u8 = 0x4A
+export const window_x: u8 = 0x4B
+const back_index: u8 = 0x68
+const back_color: u8 = 0x69
+const object_index: u8 = 0x6A
+const object_color: u8 = 0x6B
+
+// The bits of [control].
+const shows: u8 = 0x80
+const window_map: u8 = 0x40
+const has_window: u8 = 0x20
+const low_tiles: u8 = 0x10
+const back_map: u8 = 0x08
+const tall_objects: u8 = 0x04
+const has_objects: u8 = 0x02
+const has_back: u8 = 0x01
+
+// What each tile of the background and each object says of itself.
+const behind: u8 = 0x80
+const flips_y: u8 = 0x40
+const flips_x: u8 = 0x20
+const second_of_two: u8 = 0x10
+const in_bank_1: u8 = 0x08
+
+// What the unit is at. The processor sees the same numbers.
+/// Between two lines.
+export const pause: u32 = 0
+/// Below the picture.
+export const below: u32 = 1
+const search: u32 = 2
+const draws: u32 = 3
+
+// The dots of a line at which something happens.
+const search_dots: u32 = 80
+const draws_shown: u32 = 83              // The processor sees the drawing begin,
+const entry_dots: u32 = 8                // and so many dots behind the search the first point moves.
+const entry_open: u32 = 4                // For the first of these the memories still take writes.
+const objects_close: u32 = 4             // From here on the search lets nobody write to the objects.
+// The first line after the unit is turned on is shorter and searches for nothing.
+const first_dots: u32 = 452
+const first_shown: u32 = 82
+const first_entry_dots: u32 = 4
+
+const objects_most: u32 = 10             // of a line
+const far_right: i32 = 1000              // right of every object
+
+/// One of the objects that the search found.
+export struct Found { nth: u8 in 0..40 = 0 x: u8 = 0 y: u8 = 0 is_drawn: bool = false }
+
+/// A point of an object that waits to be shown, or none where [color] is 0.
+export struct Point { color: u8 in 0..4 = 0 kind: u8 = 0 nth: u8 = 0 }
+
+/// What the fetcher of the background does next.
+export enum Fetch: u8 { tile = 0 low = 1 high = 2 push = 3 }
+
+export struct Picture {
+  // ---- What the machine is
+  has_color: bool = false
+  /// Whether it shows colours now, and not a cartridge that knows nothing of them.
+  is_colored: bool = false
+  latches_row: bool = false
+  garbles: bool = false
+  takes_palette_early: bool = false
+  drops_objects_early: bool = false
+  // ---- The registers
+  control: u8 = 0
+  select: u8 in 0..=0x78 = 0             // what the cartridge wants to be told,
+  scroll_y: u8 = 0
+  scroll_x: u8 = 0
+  wanted: u8 = 0                         // and of which line
+  back: u8 = 0
+  first: u8 = 0
+  second: u8 = 0
+  window_y: u8 = 0
+  window_x: u8 = 0
+  back_index: u8 = 0
+  object_index: u8 = 0
+  back_colors: [u8; 64]
+  object_colors: [u8; 64]
+  given: BrickColors.Given
+  written: Write
+  // ---- Where it is
+  dot: u32 in 0..line_dots = 0
+  line: u32 in 0..lines = 0
+  mode: u32 in 0..4 = pause
+  is_first: bool = false                 // the first line after it was turned on
+  /// Pictures that are whole.
+  count: u64 = 0
+  calm: u32 in 0..line_dots = 0          // dots to come in which only the dot moves
+  // ---- What the processor sees of it
+  line_seen: u8 in 0..lines = 0
+  mode_seen: u32 in 0..4 = pause
+  line_compared: u32 in 0..lines? = 0    // none for a while behind each start of a line
+  is_wanted: bool = false
+  wants_interrupt: bool = false          // the same for the interrupt, which sees less of that while
+  told: u32 in 0..3? = none              // which mode counts for it
+  was_told: bool = false
+  pause_told_in: u32 in 0..=1 = 0        // dots from the end of the drawing until each part knows of it
+  pause_seen_in: u32 in 0..=1 = 0
+  objects_read_in: u32 in 0..=2 = 0
+  objects_written_in: u32 in 0..=1 = 0
+  video_written_in: u32 in 0..=1 = 0
+  // ---- A line on its way to the screen
+  entry: u32 in 0..=entry_dots = 0
+  column: u32 in 0..=wide = 0            // on the screen
+  place: i32 in -15..=160 = 0            // of the next point, which is left of the screen at first
+  fetch: Fetch = .tile
+  is_second_dot: bool = false            // Each step of the fetcher but the last has two.
+  tile_x: u8 = 0
+  is_lead: bool = false                  // the first tile of a line
+  tile_at: u32 in 0..BrickMemories.video_bank = 0
+  tile: u8 = 0
+  kind: u8 = 0
+  row: u8 = 0
+  bits_at: u32 in 0..BrickMemories.video_bank = 0
+  bits_bank: u32 in 0..2 = 0
+  low: u8 = 0
+  high: u8 = 0
+  queue_low: u8 = 0                      // The queue of the background, the next point in the highest bits,
+  queue_high: u8 = 0
+  queue_kind: u8 = 0
+  queued: u32 in 0..=8 = 0
+  points: [Point; 8]                     // and that of the objects, as a ring.
+  head: u32 in 0..8 = 0
+  // ---- The window
+  window_line: u8 = 0xFF
+  is_window_reached: bool = false        // whether a line of this picture has been its first one
+  in_window: bool = false
+  window_waits: bool = false
+  window_masked: bool = false            // whether the match of this dot does not count
+  // ---- The objects of a line
+  found: [Found; objects_most]
+  found_count: u32 in 0..=objects_most = 0
+  next_x: i32 in 0..=far_right = 0       // none that is not drawn lies left of this
+  object_step: u32 in 0..8 = 0           // how far the fetch of one is, or 0
+  object: u32 in 0..objects_most = 0
+  object_tile: u8 = 0
+  object_kind: u8 = 0
+  object_low: u8 = 0
+  takes_object: bool = false
+  // ---- The mode in which everything stands still
+  is_dark: bool = false
+  was_stopped: bool = false
+}
+
+/// The write that the processor has on the lines of a register.
+export struct Write {
+  register: u8 = 0
+  arriving: u8 = 0
+  held: u8 = 0
+  settles: bool = false                  // whether this is the tick in which both are there
+}
+
+/// Sets [p] as it is at power on. With [starts] as false it is as a start-up program leaves it.
+export positional fn begin(p: &Picture, model: BrickModels.Model, cartridge: BrickCartridges.Cartridge, starts: bool) {
+  p = Picture()
+  p.has_color = BrickModels.has_color(model)
+  p.is_colored = p.has_color and cartridge.has_color
+  p.latches_row = BrickModels.latches_row_late(model)
+  p.garbles = BrickModels.garbles_objects(model)
+  p.takes_palette_early = BrickModels.takes_palette_early(model)
+  p.drops_objects_early = BrickModels.drops_objects_early(model)
+  if p.has_color { BrickColors.give(cartridge, &p.given) }
+  if starts { return }
+  p.control = 0x91
+  p.back = 0xFC
+  p.first = 0xFF
+  p.second = 0xFF
+  // These hand the machine over below the picture, and the others as a picture begins.
+  if p.has_color or BrickModels.has_first_program(model) {
+    p.line = if p.has_color then (if cartridge.has_color then 0x90 else 0x94) else 0x91
+    p.dot = if p.has_color then (if cartridge.has_color then 163 else 351) else 150
+    p.mode = below
+    p.mode_seen = below
+    p.line_seen = u8(p.line)
+    p.line_compared = p.line
+    p.told = below
+  }
+  p.is_wanted = p.line_compared == p.wanted
+  p.wants_interrupt = p.is_wanted
+  if p.is_colored {
+    for i in 0..64 { p.back_colors[i] = if i & 1 == 0 then 0xFF else 0x7F }
+  } else if p.has_color {
+    p.back_index = 0x88
+    p.object_index = 0x90
+  }
+}
+
+/// Says whether the unit shows colours from now on. Only a start-up program decides that.
+export positional fn show_colors(p: &Picture, is_colored: bool) {
+  p.is_colored = p.has_color and is_colored
+  p.calm = 0
+}
+
+// ---- What the processor can reach
+
+export positional fn closes_objects_to_reads(p: Picture) -> bool {
+  return p.mode == search or p.mode == draws or p.objects_read_in != 0
+}
+
+export positional fn closes_objects_to_writes(p: Picture) -> bool {
+  return (p.mode == search and p.dot >= objects_close) or has_entered(p) or p.objects_written_in != 0
+}
+
+export positional fn closes_video_to_reads(p: Picture) -> bool { return p.mode == draws }
+export positional fn closes_video_to_writes(p: Picture) -> bool { return has_entered(p) or p.video_written_in != 0 }
+
+/// Which row of eight bytes of the objects the search reads, where that garbles them if the processor has one of them
+/// on the bus, or `none`. [ahead] is how many dots later the processor looks than it set the address.
+export positional fn row_to_garble(p: Picture, ahead: u32 in 0..=2) -> u32 in 1..BrickGarbles.rows? {
+  if not p.garbles or p.mode != search or p.dot < 2 + ahead { return none }
+  let row = (p.dot - ahead + 2) / 4
+  return if row < BrickGarbles.rows then row else none
+}
+
+positional fn has_entered(p: Picture) -> bool { return p.mode == draws and p.entry <= entry_dots - entry_open }
+
+// ---- The registers
+
+/// How many ticks ahead of its own time a write counts, and whether the tick before it has both values.
+export struct Lead { ticks: u32 in 0..=2 = 0 settles: bool = false }
+
+/// Says that the processor is about to write [value] to [register].
+export positional fn announce(p: &Picture, register: u8, value: u8, speed: BrickSpeeds.Speed) -> Lead {
+  p.written = Write(register = register, arriving = value, held = read(p, register))
+  if p.has_color {
+    return match register {
+      back_palette, first_palette, second_palette { Lead(ticks = if p.takes_palette_early then 2 else 1) }
+      scroll_x { Lead(ticks = if speed.is_double then 2 else 0) }
+      else { Lead() }
+    }
+  }
+  return match register {
+    // Turning the unit on or off is the one thing that it takes from the lines as it comes.
+    control { if (p.control ^ value) & shows != 0 then Lead() else Lead(ticks = 2, settles = true) }
+    status, window_x { Lead(settles = true) }
+    scroll_y { Lead(ticks = 1) }
+    scroll_x { Lead(ticks = 2) }
+    back_palette, first_palette, second_palette { Lead(ticks = 2, settles = true) }
+    else { Lead() }
+  }
+}
+
+/// Begins the tick in which both values are there. [write] ends it.
+export positional fn settle(p: &Picture) {
+  p.written.settles = true
+  p.calm = 0
+}
+
+positional fn settles(p: Picture, register: u8) -> bool { return p.written.settles and p.written.register == register }
+
+/// Returns what [register] shows.
+export positional fn read(p: Picture, register: u8) -> u8 {
+  return match register {
+    control { p.control }
+    status { 0x80 | p.select | (if p.is_wanted then 4 else 0) | u8(p.mode_seen) }
+    scroll_y { p.scroll_y }
+    scroll_x { p.scroll_x }
+    line_number { p.line_seen }
+    line_wanted { p.wanted }
+    back_palette { p.back }
+    first_palette { p.first }
+    second_palette { p.second }
+    window_y { p.window_y }
+    window_x { p.window_x }
+    back_index { p.back_index | 0x40 }
+    back_color { if p.mode_seen != draws and is_open(p) then p.back_colors[p.back_index & 63] else 0xFF }
+    object_index { p.object_index | 0x40 }
+    object_color { if p.mode_seen != draws and is_open(p) then p.object_colors[p.object_index & 63] else 0xFF }
+    else { 0xFF }
+  }
+}
+
+// A cartridge without colours cannot read those that it was given.
+positional fn is_open(p: Picture) -> bool { return p.is_colored or not p.has_color }
+
+/// Writes [value] to [register].
+export positional fn write(p: &Picture, register: u8, value: u8, speed: BrickSpeeds.Speed) {
+  p.written.settles = false
+  p.calm = 0
+  match register {
+    control { write_control(&p, value, speed) }
+    status { p.select = value & 0x78 }
+    scroll_y { p.scroll_y = value }
+    scroll_x { p.scroll_x = value }
+    line_wanted { p.wanted = value }
+    back_palette { p.back = value }
+    first_palette { p.first = value }
+    second_palette { p.second = value }
+    window_y { p.window_y = value }
+    window_x { p.window_x = value }
+    back_index { p.back_index = value }
+    back_color {
+      if p.mode_seen != draws { p.back_colors[p.back_index & 63] = value }
+      p.back_index = next_index(p.back_index)
+    }
+    object_index { p.object_index = value }
+    object_color {
+      if p.mode_seen != draws { p.object_colors[p.object_index & 63] = value }
+      p.object_index = next_index(p.object_index)
+    }
+    else { }
+  }
+}
+
+// With the highest bit set the place moves on, also where nothing was written.
+positional fn next_index(index: u8) -> u8 {
+  return if index & 0x80 != 0 then 0x80 | ((index + 1) & 63) else index
+}
+
+positional fn write_control(p: &Picture, value: u8, speed: BrickSpeeds.Speed) {
+  let was_on = p.control & shows != 0
+  let is_on = value & shows != 0
+  p.control = value
+  if was_on and not is_on {
+    // Turned off, it goes back to the start of a picture and stays there. What it asked for last stays too, so that
+    // turning it on does not ask once more.
+    p.dot = 0
+    p.line = 0
+    p.mode = pause
+    p.mode_seen = pause
+    p.pause_seen_in = 0
+    p.pause_told_in = 0
+    p.objects_read_in = 0
+    p.objects_written_in = 0
+    p.video_written_in = 0
+    p.line_seen = 0
+    p.line_compared = 0
+    p.told = none
+    p.is_first = false
+    p.window_line = 0xFF
+    p.is_window_reached = false
+    p.takes_object = false
+    p.object_step = 0
+  } else if is_on and not was_on {
+    p.is_first = true
+    p.line_compared = 0
+    compare_line(&p, speed)
+  }
+}
+
+// ---- A dot
+
+/// Goes one dot on, and puts what it draws into [to].
+export positional fn step(
+  p: &Picture,
+  memory: BrickMemories.Memory,
+  speed: BrickSpeeds.Speed,
+  interrupts: &BrickInterrupts.Interrupts,
+  to: &[u16; pixels],
+) {
+  if p.calm != 0 {
+    if not speed.is_stopped and p.dot < line_dots - 1 {
+      p.calm -= 1
+      p.dot += 1
+      return
+    }
+    p.calm = 0
+  }
+  if speed.is_stopped {
+    // While everything stands still the screen gets dark, unless a line was just being drawn.
+    if not p.was_stopped and p.control & shows != 0 and p.mode != draws { p.is_dark = true }
+    p.was_stopped = true
+  } else {
+    p.was_stopped = false
+    p.is_dark = false
+  }
+  if p.control & shows == 0 { return }
+  if p.pause_seen_in != 0 {
+    p.pause_seen_in = 0
+    p.mode_seen = pause
+  }
+  if p.pause_told_in != 0 {
+    p.pause_told_in = 0
+    p.told = pause
+  }
+  if p.objects_read_in != 0 { p.objects_read_in -= 1 }
+  p.objects_written_in = 0
+  p.video_written_in = 0
+  let dots = if p.is_first then first_dots else line_dots
+  if p.dot + 1 < dots {
+    p.dot += 1
+  } else {
+    p.dot = 0
+    p.is_first = false
+    if p.line + 1 < lines {
+      p.line += 1
+    } else {
+      p.line = 0
+      p.window_line = 0xFF
+      p.is_window_reached = false
+    }
+  }
+  look_for_window(&p, speed)
+  if p.line >= tall {
+    p.mode = below
+  } else if p.dot < search_dots {
+    p.mode = if p.is_first then pause else search
+  } else {
+    if p.dot == search_dots {
+      p.mode = draws
+      begin_drawing(&p, memory)
+    }
+    if p.mode == draws { draw(&p, memory, speed, &to) }
+  }
+  keep_time(&p, speed, &interrupts)
+  compare_line(&p, speed)
+  tell(&p, &interrupts)
+  p.calm = calm_dots(p, speed)
+}
+
+// The picture finds out every four dots whether this line is the first one of the window.
+positional fn look_for_window(p: &Picture, speed: BrickSpeeds.Speed) {
+  if p.is_window_reached { return }
+  let phase: u32 = if not p.has_color then 2 else if speed.is_double then 0 else 3
+  if p.dot & 3 != phase or p.control & has_window == 0 or p.line != p.window_y { return }
+  p.is_window_reached = true
+  if p.has_color and not speed.is_double and p.mode == draws and p.entry == 0 and p.object_step == 0 {
+    p.window_masked = true
+  }
+}
+
+// ---- What the processor sees and is told
+
+// The dots of a line at which the parts change that the processor sees, each one dot sooner than its number, which
+// counts from the dot before the line.
+positional fn keep_time(p: &Picture, speed: BrickSpeeds.Speed, interrupts: &BrickInterrupts.Interrupts) {
+  if p.line < tall and p.dot == (if p.is_first then first_shown else draws_shown) { p.mode_seen = draws }
+  let at = p.dot + 1
+  if p.line < tall {
+    if at <= 6 and not p.is_first { begin_line(&p, at) }
+  } else if p.line == tall {
+    begin_below(&p, at, &interrupts)
+  } else if p.line == lines - 1 {
+    begin_last(&p, at, speed.is_double)
+  } else {
+    if at == 2 { p.line_seen = u8(p.line) }
+    if at == 4 { p.line_compared = p.line }
+  }
+  // What a line below the picture does first comes at the end of the one before.
+  if p.dot == line_dots - 1 and p.line >= tall - 1 and p.line != lines - 1 { p.line_compared = none }
+}
+
+positional fn begin_line(p: &Picture, at: u32) {
+  // The objects ask for a moment only, and in the first line one dot later than in the others.
+  let asks: u32 = if p.line == 0 then 4 else 3
+  if at == asks { p.told = search }
+  if at == asks + 2 { p.told = none }
+  if at == 3 {
+    p.line_seen = u8(p.line)
+    if p.line != 0 or not p.has_color { p.mode_seen = pause }
+    p.line_compared = if p.line != 0 then none else 0
+  }
+  if at == 4 {
+    p.mode_seen = search
+    p.line_compared = p.line
+  }
+}
+
+positional fn begin_below(p: &Picture, at: u32, interrupts: &BrickInterrupts.Interrupts) {
+  if at == 2 {
+    p.line_seen = u8(p.line)
+    tell_of_objects(p, &interrupts)
+  }
+  if at == 4 { p.line_compared = p.line }
+  if at == 5 {
+    p.mode_seen = below
+    p.told = below
+    wrap(p.count += 1)
+    interrupts.ask(BrickInterrupts.blank)
+    tell_of_objects(p, &interrupts)
+  }
+}
+
+// The last line has its own number only for a moment, and then the one of the first.
+positional fn begin_last(p: &Picture, at: u32, is_double: bool) {
+  match at {
+    2 { p.line_seen = u8(p.line) }
+    6 {
+      if not is_double { p.line_seen = 0 }
+      p.line_compared = p.line
+    }
+    8 {
+      p.line_seen = 0
+      if not is_double { p.line_compared = none }
+    }
+    12 { p.line_compared = 0 }
+    else { }
+  }
+}
+
+const tells_pause: u8 = 0x08
+const tells_below: u8 = 0x10
+const tells_search: u8 = 0x20
+const tells_line: u8 = 0x40
+const tells_all: u8 = 0x78
+
+// On the older machines a write lets go of these lines before its value arrives, and then each of them counts.
+positional fn telling(p: Picture) -> u8 { return if settles(p, status) then tells_all else p.select }
+
+// As the picture ends the search for objects asks twice more, where nothing else does.
+positional fn tell_of_objects(p: Picture, interrupts: &BrickInterrupts.Interrupts) {
+  if telling(p) & tells_search != 0 and not p.was_told { interrupts.ask(BrickInterrupts.picture) }
+}
+
+positional fn compare_line(p: &Picture, speed: BrickSpeeds.Speed) {
+  if let line = p.line_compared {
+    p.is_wanted = line == p.wanted
+    p.wants_interrupt = p.is_wanted
+  } else if not speed.is_double {
+    p.is_wanted = false
+  }
+}
+
+// However many of the things happen that a cartridge wants to know, it is told once, as the first of them begins.
+positional fn tell(p: &Picture, interrupts: &BrickInterrupts.Interrupts) {
+  let telling = telling(p)
+  var is_told = telling & tells_line != 0 and p.wants_interrupt
+  if let mode = p.told {
+    let bit = match mode { pause { tells_pause } below { tells_below } search { tells_search } }
+    is_told = is_told or telling & bit != 0
+  }
+  if is_told and not p.was_told { interrupts.ask(BrickInterrupts.picture) }
+  p.was_told = is_told
+}
+
+// How many dots come in which a step would only count.
+positional fn calm_dots(p: Picture, speed: BrickSpeeds.Speed) -> u32 in 0..line_dots {
+  if p.is_first
+      or speed.is_stopped
+      or (p.pause_told_in | p.pause_seen_in | p.objects_read_in | p.objects_written_in | p.video_written_in) != 0
+      or p.line_compared == none
+      or (not p.is_window_reached and p.control & has_window != 0 and p.line == p.window_y) {
+    return 0
+  }
+  var from: u32 = 0
+  var until: u32 = line_dots - 1
+  if p.line < tall {
+    if p.mode == search {
+      from = if p.line == 0 then 5 else 4
+      until = search_dots - 1
+    } else if p.mode == pause {
+      from = draws_shown + 1
+      if p.line == tall - 1 { until = line_dots - 2 }
+    } else {
+      return 0
+    }
+  } else {
+    from = if p.line == tall then 4 else if p.line == lines - 1 then 11 else 3
+    if p.line != lines - 1 { until = line_dots - 2 }
+  }
+  return if p.dot < from or p.dot > until then 0 else until - p.dot
+}
+
+// ---- Drawing
+
+positional fn empty_queue(p: &Picture) {
+  p.queued = 0
+  p.fetch = .tile
+  p.is_second_dot = false
+  p.tile_x = 0
+}
+
+// Eight points without meaning lie in the queue as a line begins. They and those that the scroll cuts off fall away
+// left of the screen.
+positional fn begin_drawing(p: &Picture, memory: BrickMemories.Memory) {
+  empty_queue(&p)
+  p.queued = 8
+  p.takes_object = false
+  p.is_lead = true
+  p.entry = if p.is_first then first_entry_dots else entry_dots
+  p.object_step = 0
+  p.column = 0
+  p.place = -8 - i32(p.scroll_x & 7)
+  p.in_window = false
+  p.window_waits = false
+  p.head = 0
+  for i in 0..8 { p.points[i].color = 0 }
+  p.next_x = far_right
+  p.found_count = 0
+  if not p.is_first { find_objects(&p, memory) }
+}
+
+// Finds the first ten objects on this line, in the order of their memory.
+positional fn find_objects(p: &Picture, memory: BrickMemories.Memory) {
+  let size: u32 = if p.control & tall_objects != 0 then 16 else 8
+  for nth in 0..40u32 {
+    let y = memory.objects[4 * nth]
+    if p.line + 16 < y or p.line + 16 - y >= size { continue }
+    let x = memory.objects[4 * nth + 1]
+    let at = p.found_count
+    if at == objects_most { return }
+    p.found[at] = Found(nth = u8(nth), x = x, y = y)
+    p.found_count = at + 1
+    p.next_x = min(p.next_x, i32(x))
+  }
+}
+
+positional fn draw(p: &Picture, memory: BrickMemories.Memory, speed: BrickSpeeds.Speed, to: &[u16; pixels]) {
+  if p.entry != 0 {
+    p.entry -= 1
+    return
+  }
+  if p.object_step == 0 {
+    if p.window_masked {
+      p.window_masked = false
+    } else if not p.in_window and p.is_window_reached and p.control & has_window != 0 and enter_window(&p) {
+      return
+    }
+    if p.place + 8 >= p.next_x { begin_object(&p) }
+  }
+  // While an object is fetched no point moves.
+  if p.object_step != 0 {
+    fetch_object(&p, memory)
+    return
+  }
+  if p.window_waits {
+    p.window_waits = false
+    return
+  }
+  fetch_back(&p, memory)
+  if p.queued == 0 { return }
+  let color = ((p.queue_high >> 7) << 1) | (p.queue_low >> 7)
+  p.queue_low = p.queue_low << 1
+  p.queue_high = p.queue_high << 1
+  p.queued -= 1
+  var over = p.points[p.head]
+  p.points[p.head].color = 0
+  p.head = (p.head + 1) & 7
+  if p.place < 0 {
+    p.place += 1
+    return
+  }
+  if control_for_objects(p) & has_objects == 0 { over.color = 0 }
+  let shown = if p.is_dark then dark(p) else mixed(p, color, over)
+  let column = min(p.column, wide - 1)
+  to[min(p.line, tall - 1) * wide + column] = shown
+  p.column = column + 1
+  p.place = min(p.place + 1, 160)
+  if p.place == 160 { end_line(&p, speed, &to) }
+}
+
+positional fn dark(p: Picture) -> u16 { return if p.has_color then 0 else BrickColors.shade(3) }
+
+positional fn end_line(p: &Picture, speed: BrickSpeeds.Speed, to: &[u16; pixels]) {
+  // Where the window slipped by a point, the last one of the line stays for one more.
+  let row = min(p.line, tall - 1) * wide
+  for column in p.column..wide { to[row + column] = if column == 0 then back_of(p, 0, 0) else to[row + column - 1] }
+  p.column = wide
+  p.mode = pause
+  let is_fast = p.has_color and speed.is_double
+  if is_fast { p.pause_seen_in = 1 } else { p.mode_seen = pause }
+  if p.has_color and not is_fast { p.told = pause } else { p.pause_told_in = 1 }
+  p.objects_read_in = if p.has_color then 2 else 1
+  p.objects_written_in = 1
+  p.video_written_in = 1
+}
+
+// ---- The window
+
+// Goes over to the window if it begins here. Returns whether that takes this dot.
+positional fn enter_window(p: &Picture) -> bool {
+  let start = window_start(p)
+  if start == .no { return false }
+  wrap(p.window_line += 1)
+  empty_queue(&p)
+  p.in_window = true
+  // The older machines can begin it one point early. The one that stands there is drawn over.
+  if start == .early and p.column != 0 { p.column -= 1 }
+  if not p.has_color and p.window_x == 0 and p.scroll_x & 7 != 0 {
+    p.window_waits = true
+    return true
+  }
+  return false
+}
+
+enum Start: u8 { no = 0 here = 1 early = 2 }
+
+positional fn window_x_seen(p: Picture) -> u8 {
+  return if settles(p, window_x) then p.written.arriving else p.window_x
+}
+
+positional fn window_start(p: Picture) -> Start {
+  let x = i32(window_x_seen(p))
+  if x == 0 { return if p.place == -7 or (p.scroll_x & 7 != 0 and p.place <= -8) then .here else .no }
+  if x >= (if p.has_color then 167 else 166) { return .no }
+  if p.place == x - 7 { return .here }
+  return if not p.has_color and not settles(p, window_x) and p.place == x - 6 then .early else .no
+}
+
+// Where the window was turned off in a line on the older machines, its first column still shows, as one empty point.
+positional fn leaks_window(p: Picture) -> bool {
+  if p.has_color or not p.is_window_reached or p.control & has_window != 0 { return false }
+  let column: u8 = wrap(u8(p.place + 7))
+  return window_x_seen(p) == (if column > 167 then 0 else column)
+}
+
+// ---- The background
+
+positional fn fetch_back(p: &Picture, memory: BrickMemories.Memory) {
+  if p.fetch == .push {
+    if p.queued != 0 { return }
+    if leaks_window(p) {
+      p.queue_low = 0
+      p.queue_high = 0
+      p.queue_kind = 0
+      p.queued = 1
+      return
+    }
+    let turns = p.kind & flips_x != 0
+    p.queue_low = if turns then Bits.reverse(x = p.low) else p.low
+    p.queue_high = if turns then Bits.reverse(x = p.high) else p.high
+    p.queue_kind = p.kind
+    p.queued = 8
+    wrap(p.tile_x += 1)
+    p.fetch = .tile
+    p.is_second_dot = false
+    p.is_lead = false
+    return
+  }
+  if not p.is_second_dot {
+    p.is_second_dot = true
+    if p.fetch == .tile { find_tile(&p) } else { find_bits(&p) }
+    return
+  }
+  p.is_second_dot = false
+  match p.fetch {
+    tile {
+      p.tile = memory.video[p.tile_at]
+      p.kind = if p.is_colored then memory.video[BrickMemories.video_bank + p.tile_at] else 0
+      p.fetch = .low
+    }
+    low {
+      p.low = memory.video[p.bits_bank * BrickMemories.video_bank + p.bits_at]
+      p.fetch = .high
+    }
+    high, push {
+      p.high = memory.video[p.bits_bank * BrickMemories.video_bank + (p.bits_at | 1)]
+      p.fetch = .push
+    }
+  }
+}
+
+// Finds the place of the next tile in its map. The column follows from the point that comes next, so that a write to
+// the scroll in the midst of a line moves the rest of it.
+positional fn find_tile(p: &Picture) {
+  if p.control & has_window == 0 { p.in_window = false }
+  var column: u32 = 0
+  if p.in_window {
+    p.row = p.window_line
+    column = p.tile_x & 31
+  } else {
+    p.row = wrap(u8(p.line) + p.scroll_y)
+    if p.is_lead {
+      column = p.scroll_x >> 3
+    } else {
+      let less: u32 = if p.has_color and not p.takes_object then 1 else 0
+      let place: u8 = wrap(u8(p.place))
+      column = ((u32(p.scroll_x) + place + 8 - less) >> 3) & 31
+    }
+  }
+  let map = if p.control & (if p.in_window then window_map else back_map) != 0 then 0x1C00 else 0x1800
+  p.tile_at = map + 32 * (u32(p.row) >> 3) + column
+}
+
+positional fn find_bits(p: &Picture) {
+  // The older chips look at the scroll once more for each half of the row.
+  let row = if p.latches_row then p.row else if p.in_window then p.window_line else wrap(u8(p.line) + p.scroll_y)
+  let inside: u32 = if p.kind & flips_y != 0 then 7 - (row & 7) else row & 7
+  p.bits_bank = if p.kind & in_bank_1 != 0 then 1 else 0
+  let upper: u32 = if p.control & low_tiles == 0 and p.tile < 0x80 then 0x1000 else 0
+  p.bits_at = upper + 16 * u32(p.tile) + 2 * inside
+}
+
+// ---- The objects
+
+// The register as the objects have it. In the tick in which a write turns them off, they notice that while one is on
+// its way, and most machines also at the start of the screen.
+positional fn control_for_objects(p: Picture) -> u8 {
+  if not settles(p, control) { return p.control }
+  let w = p.written
+  let notices = w.arriving & has_objects == 0 and (p.takes_object or (p.place == 0 and p.drops_objects_early))
+  return (if notices then w.held & ~has_objects else w.held) | (w.arriving & has_back)
+}
+
+// Begins the fetch of an object that the next point belongs to, of the leftmost one first. With colours they are all
+// fetched, and only not shown where they are turned off.
+positional fn begin_object(p: &Picture) {
+  if control_for_objects(p) & has_objects == 0 and not p.has_color { return }
+  let at = p.place + 8
+  var chosen: u32 in 0..objects_most? = none
+  var chosen_x: i32 = far_right
+  var next: i32 in 0..=far_right = far_right
+  for i in 0..p.found_count {
+    if p.found[i].is_drawn { continue }
+    let x = i32(p.found[i].x)
+    if x < at and p.place > 0 {
+      // The line has gone past it.
+      p.found[i].is_drawn = true
+    } else if x <= at and x < chosen_x {
+      next = min(next, chosen_x)
+      chosen = i
+      chosen_x = x
+    } else {
+      next = min(next, x)
+    }
+  }
+  p.next_x = next
+  let one = chosen else { return }
+  p.takes_object = true
+  p.object_step = 1
+  p.object = one
+  p.found[one].is_drawn = true
+}
+
+// The fetch of an object waits until the background has its tile, and then takes six dots.
+positional fn fetch_object(p: &Picture, memory: BrickMemories.Memory) {
+  if p.object_step == 1 {
+    let has_high = p.fetch == .high and (p.is_second_dot or not p.is_lead)
+    if p.queued == 0 or not (has_high or p.fetch == .push) {
+      fetch_back(&p, memory)
+      return
+    }
+    p.object_step = 2
+  }
+  match p.object_step {
+    2 { fetch_back(&p, memory) }
+    3 {
+      fetch_back(&p, memory)
+      let at = 4 * u32(p.found[p.object].nth)
+      p.object_tile = memory.objects[at + 2]
+      p.object_kind = memory.objects[at + 3]
+    }
+    5 { p.object_low = memory.video[object_bits_at(p)] }
+    7 {
+      p.takes_object = false
+      lay_object(&p, memory.video[object_bits_at(p) | 1])
+      p.object_step = 0
+      return
+    }
+    else { }
+  }
+  p.object_step = (p.object_step + 1) & 7
+}
+
+positional fn object_bits_at(p: Picture) -> u32 in 0..2 * BrickMemories.video_bank {
+  let is_tall = p.control & tall_objects != 0
+  var row: u32 = wrap(p.line + 16 - p.found[p.object].y)
+  if p.object_kind & flips_y != 0 { row = wrap((if is_tall then 15u32 else 7) - row) }
+  let tile = if not is_tall then p.object_tile else if row & 8 == 0 then p.object_tile & 0xFE else p.object_tile | 1
+  let bank: u32 = if p.is_colored and p.object_kind & in_bank_1 != 0 then BrickMemories.video_bank else 0
+  return bank + 16 * u32(tile) + 2 * (row & 7)
+}
+
+// Lays the eight points of an object into the queue. One that is there already stays, but where the machine shows
+// colours the object that comes first in the memory is the one on top.
+positional fn lay_object(p: &Picture, high: u8) {
+  let one = p.found[p.object]
+  let turns = p.object_kind & flips_x != 0
+  for i in 0..8u32 {
+    let bit = if turns then i else 7 - i
+    let color = (((high >> bit) & 1) << 1) | ((p.object_low >> bit) & 1)
+    let ahead = i32(one.x) - 8 + i32(i) - p.place
+    if color == 0 or ahead < 0 or ahead >= 8 { continue }
+    let at = (p.head + u32(ahead)) & 7
+    if p.points[at].color == 0 or (p.is_colored and one.nth < p.points[at].nth) {
+      p.points[at] = Point(color = color, kind = p.object_kind, nth = one.nth)
+    }
+  }
+}
+
+// ---- The colour of a point
+
+positional fn mixed(p: Picture, color: u8 in 0..4, over: Point) -> u16 {
+  return if over.color != 0 and is_over(p, color, over.kind) then object_of(p, over)
+      else back_of(p, color, p.queue_kind)
+}
+
+positional fn is_over(p: Picture, color: u8 in 0..4, kind: u8) -> bool {
+  if color == 0 { return true }
+  if not p.is_colored { return kind & behind == 0 }
+  return control_for_mixer(p) & has_back == 0 or (kind | p.queue_kind) & behind == 0
+}
+
+// Of a write to the register only the bit for the background gets so far at once.
+positional fn control_for_mixer(p: Picture) -> u8 {
+  return if settles(p, control) then p.written.held | (p.written.arriving & has_back) else p.control
+}
+
+positional fn palette(p: Picture, register: u8, value: u8) -> u8 {
+  return if settles(p, register) then p.written.held | p.written.arriving else value
+}
+
+positional fn object_of(p: Picture, over: Point) -> u16 {
+  if p.is_colored { return color_in(p.object_colors, over.kind, over.color) }
+  let is_second = over.kind & second_of_two != 0
+  let palette = if is_second then palette(p, second_palette, p.second) else palette(p, first_palette, p.first)
+  let shade = (palette >> (2 * over.color)) & 3
+  if not p.has_color { return BrickColors.shade(shade) }
+  return if is_second then p.given.second[shade] else p.given.first[shade]
+}
+
+positional fn back_of(p: Picture, color: u8 in 0..4, kind: u8) -> u16 {
+  if p.is_colored { return color_in(p.back_colors, kind, color) }
+  // Turned off, the background is white whatever the palette says.
+  let shade: u8 = if control_for_mixer(p) & has_back == 0 then 0
+      else (palette(p, back_palette, p.back) >> (2 * color)) & 3
+  return if p.has_color then p.given.background[shade] else BrickColors.shade(shade)
+}
+
+positional fn color_in(colors: [u8; 64], kind: u8, color: u8 in 0..4) -> u16 {
+  let at = 8 * u32(kind & 7) + 2 * color
+  return (u16(colors[at]) | (u16(colors[at + 1]) << 8)) & 0x7FFF
+}
+
+const picked: [u32 in 0..lines; 3] = [0, tall - 2, lines - 2]
+
+// A dot in which nothing happens is left out, and that changes nothing. Here every line with a rule of its own goes by
+// twice, once with each dot looked at, and with all that can ask for an interrupt doing so.
+example {
+  let memory = stack(BrickMemories.Memory)
+  for model in stack([BrickModels.Model.dmg_c, .cgb_e]) {
+    for first in picked {
+      let p = stack(Picture)
+      begin(&p, model, BrickCartridges.Cartridge(), true)
+      let speed = BrickSpeeds.Speed()
+      p.write(control, shows | 1, speed)
+      p.write(status, 0x78, speed)
+      p.write(line_wanted, u8((first + 1) % lines), speed)
+      p.line = first
+      p.is_first = false
+      let all = stack(Picture)
+      all = p
+      let asks = stack([BrickInterrupts.Interrupts; 2])
+      let screens = stack([[u16; pixels]; 2])
+      var left_out: u32 = 0
+      for dot in 0..3 * line_dots {
+        if p.calm != 0 { left_out = min(left_out + 1, 3 * line_dots) }
+        step(&p, memory, speed, &asks[0], &screens[0])
+        all.calm = 0
+        step(&all, memory, speed, &asks[1], &screens[1])
+        p.line == all.line and p.dot == all.dot and p.mode == all.mode and p.told == all.told
+        p.line_seen == all.line_seen and p.read(status) == all.read(status)
+        asks[0].asked == asks[1].asked
+        if dot % 50 == 0 { asks = stack([BrickInterrupts.Interrupts; 2]) }
+      }
+      left_out > line_dots / 2
+    }
+  }
+}

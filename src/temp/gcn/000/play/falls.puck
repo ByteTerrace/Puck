@@ -1,0 +1,95 @@
+/// How an enemy comes to its end: who hangs on it lets go, and what is left of it is something to carry. From `onKill`
+/// and `becomeCarcass` of `enemyBase.cpp` of the original.
+module Falls
+import Bearings
+import Bombs
+import Breeds
+import Casts
+import Foes
+import Gekkos
+import Hauls
+import Honeys
+import Pikis
+import Points
+import Stones
+
+/// `endStick` for all who hang on a body.
+export positional fn shed(c: &Casts.Cast, b: u16 in 0..Casts.bodies_most) {
+  for _ in 0..Casts.pikis_most {
+    let p = c.bodies[b].newest else { break }
+    if c.bodies[p].kind == .foe {
+      // A bomb rock in its mouth.
+      if let f = Casts.foe_of(b) {
+        for m in 0..Casts.mouths_most { if c.notes[f].mouths[m] == p { c.notes[f].mouths[m] = none } }
+      }
+      Pikis.unlink(&c, p, b)
+      c.bodies[p].in_mouth = false
+      c.bodies[p].slot = -1
+      continue
+    }
+    let i = Casts.piki_of(p) else { break }
+    Pikis.let_loose(&c, i)
+  }
+}
+/// `becomeCarcass` and `EnemyMgrBase::kill`: nothing is left of it.
+export positional fn vanish(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.foes[f].is_there = false
+  Foes.clear(&c, f, Casts.is_alive)
+}
+// What an enemy that breaks as stone lets fall, by the kind.
+positional fn drop_honey(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let row: u32 in 0..length(Breeds.rows) = c.breeds[c.foes[f].breed].row else { return }
+  let kind = Breeds.row_of(c.foes[f].id) else row
+  let juice = Breeds.rows[kind].juice
+  let many: u32 = match juice { 0 { 1 } 1 { 1 } 2 { 1 } 3 { 3 } 6 { 5 } 7 { 5 } 8 { 10 } else { 0 } }
+  let sweet = match juice {
+    0 { Gekkos.of("0.99") }
+    1 { Gekkos.of("0.9") }
+    2 { Gekkos.of("0.9") }
+    3 { Gekkos.of("0.9") }
+    8 { Gekkos.zero }
+    else { Gekkos.of("0.85") }
+  }
+  let red = Gekkos.fused(Gekkos.half, Gekkos.one.minus(sweet), sweet)
+  for _ in 0..many {
+    let die = Casts.chance(&c)
+    let what: u32 in 0..3 = if die.less(sweet) then Honeys.sweet
+        else if die.less(red) then Honeys.hot
+        else Honeys.bitter
+    let h = Honeys.drop(&c, what, c.bodies[Casts.foe_body(f)].w.center, Points.nowhere) else { continue }
+    let way = Bearings.turn.times(Casts.chance(&c))
+    let scale = Gekkos.one.plus(Gekkos.whole(i32(many)).over(Gekkos.of("10")))
+    c.bodies[Casts.honey_body(h)].w.velocity = Points.Point(
+      x = scale.times(n50.times(Bearings.sine(way))),
+      y = Gekkos.of("250").times(scale),
+      z = scale.times(n50.times(Bearings.cosine(way))),
+    )
+  }
+}
+const n50: Gekkos.Single = Gekkos.of("50")
+/// `kill`. Where it is [gone] for good, nothing stays behind, whatever its kind leaves.
+export positional fn end(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, gone: bool) {
+  let b = Casts.foe_body(f)
+  if c.foes[f].id == 58 { Bombs.throw(&c, f, Points.nowhere) }
+  c.notes[f].shell_count = 0
+  Casts.take_away(&c, b)
+  shed(&c, b)
+  let own = c.foes[f].breed
+  if not gone
+      and Foes.has(c, f, Casts.leaves_remains)
+      and not Foes.has(c, f, Casts.is_stone)
+      and c.foes[f].lasts.same(Gekkos.zero) {
+    if let make = c.breeds[own].make {
+      Hauls.leave_behind(&c, f, make)
+      return
+    }
+  }
+  if Foes.has(c, f, Casts.is_stone) {
+    Stones.let_go(&c, f)
+    Foes.die(&c, f)
+    Foes.clear(&c, f, Casts.is_stone | Casts.stands_fast)
+    drop_honey(&c, f)
+  }
+  vanish(&c, f)
+}
+export positional fn kill(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) { end(&c, f, false) }

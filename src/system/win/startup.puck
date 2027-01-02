@@ -1,46 +1,35 @@
-/// What Windows gives a program at its start, its clocks, chance and memory ([Services.Startup]). A text that is no
-/// UTF-16, as half a pair, comes as [Utf16.to_name] writes it.
-raw module Startup
+/// What Windows gives a program at its start, its clocks, chance and memory ([Startup]). A text that is no UTF-16, as
+/// half a pair, comes as [Utf16.to_name] writes it.
+module WinStartup implements Startup
 import Pages
 import Paths
 import Services
 import Utf16
+import Views
 
-foreign win64 "kernel32.dll" {
-  fn GetCommandLineW() -> ptr
-  fn GetEnvironmentVariableW(name: ptr, value: ptr, size: u32) -> u32
-  fn GetCurrentDirectoryW(size: u32, path: ptr) -> u32
-  fn GetModuleFileNameW(module: ptr, path: ptr, size: u32) -> u32
-  fn LoadLibraryExW(name: ptr, file: ptr, flags: u32) -> ptr
-  fn GetProcAddress(library: ptr, name: ptr) -> ptr
-  fn GetProcessHeap() -> ptr
-  fn HeapAlloc(heap: ptr, flags: u32, bytes: u64) -> ptr
-  fn HeapFree(heap: ptr, flags: u32, at: ptr) -> i32
-  fn SetLastError(code: u32)
-  fn GetLastError() -> u32
-  fn QueryPerformanceCounter(count: ptr)
-  fn QueryPerformanceFrequency(frequency: ptr)
-  fn FileTimeToSystemTime(time: ptr, to: ptr) -> i32
-  fn SystemTimeToFileTime(time: ptr, to: ptr) -> i32
-  fn SystemTimeToTzSpecificLocalTime(zone: ptr, time: ptr, to: ptr) -> i32
-  fn GetSystemTimeAsFileTime(time: ptr)
-  fn Sleep(milliseconds: u32)
+unsafe {
+  foreign win64 "kernel32.dll" {
+    fn GetCommandLineW() -> ptr
+    fn GetEnvironmentVariableW(name: ptr, value: ptr, size: u32) -> u32
+    fn GetCurrentDirectoryW(size: u32, path: ptr) -> u32
+    fn GetModuleFileNameW(module: ptr, path: ptr, size: u32) -> u32
+    fn LoadLibraryExW(name: ptr, file: ptr, flags: u32) -> ptr
+    fn GetProcAddress(library: ptr, name: ptr) -> ptr
+    fn GetProcessHeap() -> ptr
+    fn HeapAlloc(heap: ptr, flags: u32, bytes: u64) -> ptr
+    fn HeapFree(heap: ptr, flags: u32, at: ptr) -> i32
+    fn SetLastError(code: u32)
+    fn GetLastError() -> u32
+    fn QueryPerformanceCounter(count: ptr)
+    fn QueryPerformanceFrequency(frequency: ptr)
+    fn FileTimeToSystemTime(time: ptr, to: ptr) -> i32
+    fn SystemTimeToFileTime(time: ptr, to: ptr) -> i32
+    fn SystemTimeToTzSpecificLocalTime(zone: ptr, time: ptr, to: ptr) -> i32
+    fn GetSystemTimeAsFileTime(time: ptr)
+    fn Sleep(milliseconds: u32)
+  }
 }
-foreign win64 { fn gen_random(algorithm: ptr, bytes: ptr, count: u32, flags: u32) -> i32 }
-
-const holds: Services.Startup = Services.Startup(
-  rules = rules,
-  argument = argument,
-  variable = variable,
-  working_folder = working_folder,
-  own_path = own_path,
-  open_memory = open_memory,
-  random = random,
-  pause = pause,
-  now = now,
-  unix_nanoseconds = unix_nanoseconds,
-  minutes_ahead = minutes_ahead,
-)
+unsafe { foreign win64 { fn gen_random(algorithm: ptr, bytes: ptr, count: u32, flags: u32) -> i32 } }
 
 export fn rules() -> Paths.Rules { return .windows }
 
@@ -61,16 +50,22 @@ const filetime_step = 100                      // the nanoseconds of one step of
 const variable_units = 512                     // of the name of a variable, with the NUL
 const library_units = 32                       // of the name of a library, with the NUL
 
+/// What Windows said last, of a call that failed. It is never 0, so that a refusal never looks like none.
+export fn said() -> u32 {
+  let code = unsafe { GetLastError() }
+  return if code == 0 then gen_failure else code
+}
+
 // Calls [does] with room for [longest] units.
 fn with_room(does: fn(at: ptr) -> Services.Answer) -> Services.Answer {
-  let at = HeapAlloc(heap = GetProcessHeap(), flags = 0, bytes = 2 * longest)
-  if at == null { return Services.Answer(code = no_memory) }
-  let own = does(at = at)
-  let _ = HeapFree(heap = GetProcessHeap(), flags = 0, at = at)
+  let at = unsafe { HeapAlloc(heap = GetProcessHeap(), flags = 0, bytes = 2 * longest) }
+  if unsafe { at == null } { return Services.Answer(code = no_memory) }
+  let own = unsafe { does(at = at) }
+  let _ = unsafe { HeapFree(heap = GetProcessHeap(), flags = 0, at = at) }
   return own
 }
 
-fn room(at: ptr) -> &[u16] where length(result) == longest { return view_from_pointer(&[u16], at, longest) }
+unsafe fn room(at: ptr) -> &[u16] where length(result) == longest { return view_from_pointer(&[u16], at, longest) }
 
 // Puts [units] into [to] as far as there is room, and gives how many bytes they are.
 fn told(units: [u16], to: &[u8]) -> Services.Answer {
@@ -92,7 +87,7 @@ fn told(units: [u16], to: &[u8]) -> Services.Answer {
 
 // What Windows said to a call that gave [count] units in [units], where 0 can be a refusal and an empty text.
 fn given(count: u32, units: [u16], to: &[u8]) -> Services.Answer {
-  let code = GetLastError()
+  let code = unsafe { GetLastError() }
   if count == 0 and code != 0 { return Services.Answer(code = code) }
   return told(units = units[0..count] else [], to = &to)
 }
@@ -100,7 +95,7 @@ fn given(count: u32, units: [u16], to: &[u8]) -> Services.Answer {
 /// Splits the line as the C library of Microsoft does: a `\` is one, unless a `"` follows behind it and others. Of the
 /// name of the program each letter counts.
 /// ([Arguments](https://learn.microsoft.com/en-us/cpp/c-language/parsing-c-command-line-arguments).)
-export fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word {
+export unsafe fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word {
   let line = GetCommandLineW()
   let all = view_from_pointer([u16], line, longest)
   let count = first_position(for c in all where c == '\0') else longest
@@ -178,7 +173,7 @@ example {
   words_of(line = "", to = to) == "|" and words_of(line = "p", to = to) == "p|"
 }
 
-export fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
+export unsafe fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
   let wanted = stack([u16; variable_units])
   let units = Utf16.from_name(text = name, to = &wanted[0..variable_units - 1]) else {
     return Services.Answer(code = envvar_not_found)
@@ -193,7 +188,7 @@ export fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
   })
 }
 
-export fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
+export unsafe fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
   return with_room(does = (at) {
     SetLastError(code = 0)
     let count = GetCurrentDirectoryW(size = longest, path = at)
@@ -201,7 +196,7 @@ export fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
   })
 }
 
-export fn own_path(start: ptr, to: &[u8]) -> Services.Answer {
+export unsafe fn own_path(start: ptr, to: &[u8]) -> Services.Answer {
   return with_room(does = (at) {
     SetLastError(code = 0)
     let count = GetModuleFileNameW(module = null, path = at, size = longest)
@@ -212,10 +207,10 @@ export fn own_path(start: ptr, to: &[u8]) -> Services.Answer {
 // Gives a path of Windows with `/` between its parts, and without the `\\?\` that who started the program may have put
 // before it.
 fn plain(count: u32, path: &[u16; longest], to: &[u8]) -> Services.Answer {
-  let code = GetLastError()
+  let code = unsafe { GetLastError() }
   if count == 0 { return Services.Answer(code = max(code, gen_failure)) }
   if count >= longest { return Services.Answer(code = filename_exced_range) }
-  for i in 0..count { if path[i] == '\\' { path[i] = '/' } }
+  Views.replace(items = &path[0..count], value = '\\', with = '/')
   var from: u32 = 0
   if starts(units = path, front = "//?/") {
     from = 4
@@ -232,7 +227,7 @@ fn starts(units: [u16], front: [u8]) -> bool {
   return length(units) >= length(front) and all(for i in 0..length(front) { units[i] == front[i] })
 }
 
-export fn open_memory(start: ptr, to: &Pages.System) {
+export unsafe fn open_memory(start: ptr, to: &Pages.System) {
   to.windows(
     virtual_alloc = found(library = "kernel32.dll", name = "VirtualAlloc"),
     virtual_free = found(library = "kernel32.dll", name = "VirtualFree"),
@@ -240,31 +235,30 @@ export fn open_memory(start: ptr, to: &Pages.System) {
 }
 
 // Finds a function of a library of Windows itself, and never one in the folder of the program.
-fn found(library: ptr, name: ptr) -> ptr {
+unsafe fn found(library: [u8], name: ptr) -> ptr {
   let file = stack([u16; library_units])
-  for i in 0..library_units - 1 {
-    file[i] = load(u8, library + i)
-    if file[i] == '\0' { break }
-  }
+  Utf16.widen(text = library, to = file)
   let opened = LoadLibraryExW(name = address(file), file = null, flags = load_library_search_system32)
   return if opened == null then null else GetProcAddress(library = opened, name = name)
 }
 
 export fn random(to: &[u8]) -> u32 {
-  let gen = found(library = "bcrypt.dll", name = "BCryptGenRandom")
-  if gen == null { return proc_not_found }
+  let gen = unsafe { found(library = "bcrypt.dll", name = "BCryptGenRandom") }
+  if unsafe { gen == null } { return proc_not_found }
   let count = u32(length(to)) else { return invalid_parameter }
-  return if gen_random(
-    at = gen,
-    algorithm = null,
-    bytes = address(to),
-    count = count,
-    flags = bcrypt_use_system_preferred_rng,
-  ) == 0 then 0
-      else gen_failure
+  return unsafe {
+    if gen_random(
+      at = gen,
+      algorithm = null,
+      bytes = address(to),
+      count = count,
+      flags = bcrypt_use_system_preferred_rng,
+    ) == 0 then 0
+        else gen_failure
+  }
 }
 
-export fn pause(milliseconds: u32) { Sleep(milliseconds = milliseconds) }
+export fn pause(milliseconds: u32) { unsafe { Sleep(milliseconds = milliseconds) } }
 
 // Scale just the remainder. On a counter above 18 GHz even that product can need more than 64 bits.
 positional fn timer_nanoseconds(count: u64, frequency: u64 in 1..) -> u64 {
@@ -291,8 +285,8 @@ property(count: u64, frequency: u64 in 1..) {
 export fn now() -> u64 {
   let count = stack([0u64])
   let frequency = stack([0u64])
-  QueryPerformanceCounter(count = address(count))
-  QueryPerformanceFrequency(frequency = address(frequency))
+  unsafe { QueryPerformanceCounter(count = address(count)) }
+  unsafe { QueryPerformanceFrequency(frequency = address(frequency)) }
   let f: u64 in 1.. = frequency[0] else fault("QueryPerformanceFrequency gave a zero frequency")
   return timer_nanoseconds(count[0], f)
 }
@@ -300,7 +294,7 @@ export fn now() -> u64 {
 /// Nanoseconds since 1970 UTC in steps of 100 nanoseconds, clamped to the u64 range.
 export fn unix_nanoseconds() -> u64 {
   let time = stack([0u64])
-  GetSystemTimeAsFileTime(time = address(time))
+  unsafe { GetSystemTimeAsFileTime(time = address(time)) }
   return sat(sat(time[0] - filetime_1970) * filetime_step)
 }
 
@@ -311,9 +305,11 @@ export fn minutes_ahead(seconds: i64) -> i32 {
   let shown = stack([u64; system_time_words])
   let local = stack([u64; system_time_words])
   let own = stack([0u64])
-  if FileTimeToSystemTime(time = address(time), to = address(shown)) == 0
-      or SystemTimeToTzSpecificLocalTime(zone = null, time = address(shown), to = address(local)) == 0
-      or SystemTimeToFileTime(time = address(local), to = address(own)) == 0 {
+  if unsafe {
+    FileTimeToSystemTime(time = address(time), to = address(shown)) == 0
+        or SystemTimeToTzSpecificLocalTime(zone = null, time = address(shown), to = address(local)) == 0
+        or SystemTimeToFileTime(time = address(local), to = address(own)) == 0
+  } {
     return 0
   }
   // The parts of a second are the same in both.

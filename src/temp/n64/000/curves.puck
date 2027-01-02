@@ -76,6 +76,28 @@ positional fn turned_by(of: Singles.Single) -> Singles.Single {
 /// Where a camera is, and its angles in degrees.
 export struct Look without == { at: Frames.Point angles: Frames.Point }
 
+/// How far one turns to look along [by], in degrees.
+export positional fn yaw_of(by: Frames.Point) -> Singles.Single {
+  let flat = Frames.unit(Frames.Point(x = by.x, y = zero, z = by.z))
+  if flat.x.less(zero) and flat.z.less(zero) { return turned_by(flat.x.negated()).minus(Frames.half_turn) }
+  if flat.x.at_least(zero) and flat.z.less(zero) { return turned_by(flat.x).negated().minus(Frames.half_turn) }
+  if flat.x.less(zero) and flat.z.at_least(zero) { return turned_by(flat.x.negated()).negated() }
+  return turned_by(flat.x)
+}
+/// And how far up or down, once turned by [yaw].
+export positional fn pitch_of(by: Frames.Point, yaw: Singles.Single) -> Singles.Single {
+  let turn = stack(Frames.Frame)
+  Frames.set_turn(&turn, .y, yaw.negated())
+  let ahead = Frames.moved(turn, by)
+  let steep = Frames.unit(Frames.Point(x = zero, y = ahead.y, z = ahead.z))
+  if steep.y.less(zero) and steep.z.less(zero) { return turned_by(steep.z.negated()).minus(degrees_270) }
+  if steep.y.at_least(zero) and steep.z.less(zero) {
+    return turned_by(steep.z.negated()).negated().minus(Frames.ninety)
+  }
+  if steep.y.less(zero) and steep.z.at_least(zero) { return turned_by(steep.z).negated().minus(degrees_270) }
+  return turned_by(steep.z).minus(Frames.ninety)
+}
+
 /// Flies along [c], moved by [offset]: gives the place at the part [part] of the way, and the angles that look to where
 /// the curve goes. The roll follows how much the camera turned since [last], as strongly as [leaning] says.
 export positional fn look_along(
@@ -90,29 +112,8 @@ export positional fn look_along(
   let from = place_at(c, t.minus(n0_0009)).sum(offset)
   let to = place_at(c, t).sum(offset)
   let by = to.difference(from)
-  let flat = Frames.unit(Frames.Point(x = by.x, y = zero, z = by.z))
-  if flat.x.less(zero) and flat.z.less(zero) {
-    angles.y = turned_by(flat.x.negated()).minus(Frames.half_turn)
-  } else if flat.x.at_least(zero) and flat.z.less(zero) {
-    angles.y = turned_by(flat.x).negated().minus(Frames.half_turn)
-  } else if flat.x.less(zero) and flat.z.at_least(zero) {
-    angles.y = turned_by(flat.x.negated()).negated()
-  } else {
-    angles.y = turned_by(flat.x)
-  }
-  let turn = stack(Frames.Frame)
-  Frames.set_turn(&turn, .y, angles.y.negated())
-  let ahead = Frames.moved(turn, by)
-  let steep = Frames.unit(Frames.Point(x = zero, y = ahead.y, z = ahead.z))
-  if steep.y.less(zero) and steep.z.less(zero) {
-    angles.x = turned_by(steep.z.negated()).minus(degrees_270)
-  } else if steep.y.at_least(zero) and steep.z.less(zero) {
-    angles.x = turned_by(steep.z.negated()).negated().minus(Frames.ninety)
-  } else if steep.y.less(zero) and steep.z.at_least(zero) {
-    angles.x = turned_by(steep.z).negated().minus(degrees_270)
-  } else {
-    angles.x = turned_by(steep.z).minus(Frames.ninety)
-  }
+  angles.y = yaw_of(by)
+  angles.x = pitch_of(by, angles.y)
   var change = angles.y.minus(last.y)
   if change.above(Frames.half_turn) { change = change.minus(Frames.turn) }
   if change.less(Frames.half_turn.negated()) { change = change.plus(Frames.turn) }

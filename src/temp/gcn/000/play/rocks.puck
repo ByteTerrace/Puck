@@ -1,0 +1,99 @@
+/// Rocks that fall from above and stones that roll: how each goes from one thing that it does to the next, and what it
+/// makes of what others do to it. From `Rock.cpp` and `RockState.cpp` of the original.
+module Rocks
+import Casts
+import Foes
+import Gekkos
+import Points
+import Seers
+import Settings
+
+export const falling: u32 = 19
+export const rolling: u32 = 74
+/// What it is doing. The numbers are those of the original.
+export const waits: u32 = 0
+export const appears: u32 = 1
+export const waits_above: u32 = 2
+export const falls: u32 = 3
+export const rolls: u32 = 4
+export const breaks: u32 = 5
+const break_up: i32 = 0
+const run: i32 = 1
+
+/// What its file has besides: how fast it runs after somebody.
+export const hunting_speed: u32 = 0
+/// Among the notes: a time, and who let it roll. With a 1 in the last it runs after somebody.
+export const timer: u32 = 0
+export const sender: u32 = 0
+export const hunts: u32 = 0
+
+positional fn leave(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  c.foes[f].before = c.foes[f].state
+  match c.foes[f].state {
+    waits {
+      Foes.unfix(&c, f)
+      Foes.mark(&c, f, Casts.is_moving)
+      Foes.clear(&c, f, Casts.is_unseen)
+    }
+    appears {
+      c.bodies[b].is_solid = true
+      Foes.clear(&c, f, Casts.is_up | Casts.is_unseen)
+    }
+    waits_above { Foes.clear(&c, f, Casts.may_sleep) }
+    falls { Casts.shake(&c, Seers.crash, c.bodies[b].w.at) }
+    else { }
+  }
+}
+/// Begins with [to].
+export positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  let b = Casts.foe_body(f)
+  c.foes[f].state = to
+  match to {
+    waits {
+      c.bodies[b].is_solid = false
+      Foes.fix(&c, f)
+      Foes.mark(&c, f, Casts.is_up | Casts.is_unseen)
+      Foes.clear(&c, f, Casts.is_moving)
+      Foes.stand_still(&c, f)
+      Foes.start_motion(&c, f, run)
+      Foes.halt(&c, f)
+    }
+    appears {
+      c.bodies[b].w.at.y = c.bodies[b].w.at.y.plus(Foes.set(c, f, Settings.enemy_search_height))
+      Foes.mark(&c, f, Casts.is_unseen)
+      Foes.clear(&c, f, Casts.may_sleep)
+      Foes.stand_still(&c, f)
+      Foes.start_motion(&c, f, run)
+    }
+    waits_above { Foes.start_motion(&c, f, run) }
+    falls {
+      c.bodies[b].w.velocity = Points.Point(
+        x = Gekkos.zero,
+        y = Foes.set(c, f, Settings.enemy_search_distance).negated(),
+        z = Gekkos.zero,
+      )
+    }
+    rolls {
+      Foes.clear(&c, f, Casts.may_sleep)
+      Foes.start_motion(&c, f, run)
+      c.notes[f].n[timer] = Gekkos.zero
+    }
+    breaks {
+      Foes.stand_still(&c, f)
+      Foes.start_motion(&c, f, break_up)
+    }
+    else { }
+  }
+}
+/// `transit`.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  leave(&c, f)
+  begin(&c, f, to)
+}
+/// `hipdropCallBack`: a purple one breaks a stone that rolls.
+export positional fn pound(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if c.foes[f].state != rolls or not Foes.lives(c, f) or Foes.has(c, f, Casts.is_stone) { return false }
+  change(&c, f, breaks)
+  return true
+}

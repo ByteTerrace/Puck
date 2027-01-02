@@ -8,6 +8,7 @@
 /// The pieces are multiples of [step]. They lie in the order of their addresses without a gap, and no two free ones
 /// beside each other. The smallest free one that is large enough is taken.
 module Spaces
+import Integers
 import Views
 
 /// The bytes that each piece is a multiple of: a page of WebAssembly.
@@ -27,7 +28,7 @@ export struct Taken { at: u64 = 0 used: u64 = 0 }
 /// Gives out [bytes] bytes, rounded up. Where no free piece is large enough the stretch goes on, for which [grow] is
 /// asked with its new end. Returns `none` if that says no, or if there is no row for one more piece.
 export fn take(s: &Space, bytes: u64 in 0..=most_bytes, grow: fn(end: u64) -> bool) -> Taken? {
-  let some = (max(bytes, 1) + (step - 1)) / step * step
+  let some = Integers.align_down(x = max(bytes, 1) + (step - 1), to = step)
   var best: u32 = s.count
   for k in 0..s.count {
     let one = s.rows[k] else { break }

@@ -430,7 +430,7 @@ pass models: graphics(screen, depth) {
       right = f.right
       origin = (f.at, spring.x)
       slope = (spring.y, spring.z)
-      let eye_local = Train.inside(right, (-v.right.y, v.right.x))
+      let eye_local = Train.inside(right, Vectors.quarter_turn(v = v.right))
       let in_car = latest(game.people[0].car)
       let near_peer = if let ic = in_car
           then (latest(game.rig.units[ic].ends[0]) == c or latest(game.rig.units[ic].ends[1]) == c)
@@ -548,7 +548,7 @@ pass models: graphics(screen, depth) {
           right = (dir.y, -dir.x)
           let beam_len = min(dist * 0.36, 2.2)
           let mid_t = (beam_len * 0.5 + 0.35) / dist
-          origin = (sp + span * mid_t, sz + (tz - sz) * mid_t)
+          origin = (sp + span * mid_t, Vectors.lerp(a = sz, b = tz, t = mid_t))
           slope = (0, (tz - sz) / dist)
           let col = if latest(game.rig.block_timer) > 0 then warn else lamp
           part = box((0, 0, 0), (0.16, beam_len * 0.5, 0.08), col)

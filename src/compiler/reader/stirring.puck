@@ -13,6 +13,7 @@ import Writing
 import Constants
 import Core
 import Edges
+import Integers
 import Lists
 import Modules
 import People
@@ -25,7 +26,7 @@ const nowhere: u32 = Core.nowhere
 export const goes_now: u64 = 1
 
 /// The member with the rows of all populations that a state or a struct holds itself.
-export const name: [u8] = "_due"
+const name: [u8] = "_due"
 
 /// How many slots a row has.
 export const slots: u32 = 64
@@ -46,7 +47,7 @@ positional fn nested_waits(c: &Writing.Writer, type: u32) -> bool depth Desks.mo
 export positional fn rows_of(c: &Writing.Writer, type: u32) -> u32 {
   let is = c.s.row(type).is
   if is.form != .population or not waits(&c, is.of) { return 0 }
-  return is.count / slots + (if is.count % slots == 0 then 0 else 1)
+  return Integers.ceil_divide(a = is.count, b = slots)
 }
 
 /// Whether the compiler added the member [one], which stands behind all that the source writes: a script, the clock of
@@ -78,7 +79,7 @@ export positional fn holding_of(c: &Writing.Writer, type: u32) -> Holding? {
   if is.home != c.s.m.name { return none }
   let called = c.s.text(is.name)
   var holder = c.s.m.state
-  if let at = Texts.last_position(called, '.') { holder = declared(&c, c.s.run(called[0..at])) }
+  if let at = Texts.last_position(called, '.') { holder = c.s.type_declared(c.s.run(called[0..at])) }
   let key = c.s.run(Texts.last_part(called, '.'))
   let own = first_position(for one in c.s.parts(holder) where one.name == key) else { return none }
   return Holding(type = holder, nth = own)
@@ -108,13 +109,8 @@ export positional fn word(c: &Writing.Writer, at: Writing.Found, nth: u32) -> u3
   return d.pure(Core.Step(op = .element, type = d.place_type(long, true)), stack([place, d.add(first, nth, long)]))
 }
 
-positional fn declared(c: &Writing.Writer, name_run: u32) -> u32 {
-  let what = c.s.declared(name_run)
-  return if what.means == .type then (c.s.m.declared.get(what.at) else Modules.Declared()).type else 0
-}
-
 /// The number of the row that the slot [slot] is in.
-export positional fn row_at(c: &Writing.Writer, slot: u32) -> u32 {
+positional fn row_at(c: &Writing.Writer, slot: u32) -> u32 {
   let d = &c.draft
   return d.pure(Core.Step(op = .shift_right, type = c.s.plain(.u64)), stack([slot, d.number(c.s.plain(.u32), 6)]))
 }

@@ -184,7 +184,7 @@ positional fn take(w: &Work, room: &Supplies.Supply, text: [u8]) -> [u8] {
 positional fn no_column(room: &Supplies.Supply, name: [u8], head: [u8]) -> [u8] {
   let few = head[0..200] else head
   let names = room.copy(few)
-  for k in 0..length(names) { if names[k] == '\t' { names[k] = ' ' } }
+  Views.replace(items = names, value = '\t', with = ' ')
   return room.joined(["the first line names no column `", name, "`. It is: ", names])
 }
 
@@ -292,8 +292,6 @@ positional fn is_one(room: &Supplies.Supply, rows: Rows, a: u32, b: u32) -> bool
 
 // ---- What is said
 
-positional fn cell(p: &Excerpts.Page, text: [u8], width: u32) { Columns.right(&p.room, &p.text, text, width) }
-
 const tens: [i256; 40] = [for i in 0..40 {
     var n: i256 = 1
     for _ in 0..i { n = wrap(n * 10) }
@@ -352,7 +350,7 @@ positional fn say_costs(w: &Work, p: &Excerpts.Page, rows: Rows, found: &Fits.Fi
   for j in 0..rows.each {
     let name = column(&w, j + 1)
     if w.is_empty[j + 1] {
-      cell(&p, "?", 14)
+      p.write_right("?", 14)
       p.write("                    of `")
       p.write(name)
       p.write("`, of which no row has any\n")
@@ -364,7 +362,7 @@ positional fn say_costs(w: &Work, p: &Excerpts.Page, rows: Rows, found: &Fits.Fi
     let by = apart + many
     let cost = raw(found.costs[j])
     let off = raw(found.off[j])
-    cell(&p, text_of(&p, cost, by, cost_places - by), 14)
+    p.write_right(text_of(&p, cost, by, cost_places - by), 14)
     p.write(" +- ")
     Columns.left(&p.room, &p.text, text_of(&p, off, by, cost_places - by), 12)
     if name == each_row {
@@ -432,16 +430,16 @@ positional fn say_left(w: &Work, p: &Excerpts.Page, rows: Rows, found: &Fits.Fit
   p.write_steps(wrap(u64((all[length(all) / 2] else Left()).off)), 1)
   p.write(" % off with these.\n\n")
   Columns.put(&p.room, &p.text, "What they leave furthest off", 62)
-  cell(&p, column(&w, 0), 16)
-  cell(&p, "fits", 16)
-  cell(&p, "off", 11)
+  p.write_right(column(&w, 0), 16)
+  p.write_right("fits", 16)
+  p.write_right("off", 11)
   p.write("\n")
   let places = digits_left - (w.shifts[0] + digits_kept)
   for one in all[0..min(length(all), most_told)] {
     Columns.put(&p.room, &p.text, one.row, 62)
-    cell(&p, text_of(&p, one.whole, w.shifts[0], places), 16)
-    cell(&p, text_of(&p, one.fits, w.shifts[0], places), 16)
-    cell(&p, p.room.copy(Texts.decimal_steps(one.off, 1, stack([u8; Texts.longest_number]))), 9)
+    p.write_right(text_of(&p, one.whole, w.shifts[0], places), 16)
+    p.write_right(text_of(&p, one.fits, w.shifts[0], places), 16)
+    p.write_right(p.room.copy(Texts.decimal_steps(one.off, 1, stack([u8; Texts.longest_number]))), 9)
     p.write(" %\n")
   }
 }
@@ -475,8 +473,6 @@ positional fn told(t: &Trial, text: [u8], whole: [u8], causes: [[u8]]) -> [u8] {
   return t.page.text.used()
 }
 
-positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
-
 // Seconds of 2.5 for a run, 0.4 for each billion instructions and 0.03 for each million bytes, among columns of words.
 // One row has no count, and one nothing to explain.
 example {
@@ -507,12 +503,18 @@ example {
   t.room.push_all(&table, "late\t12\t\tdeck\t5\tno\r\n\r\nidle\t0\t5\tdeck\t5\tno\r\n")
   t.work.name = "commit"
   let text = told(&t, table.used(), "seconds", stack(["instructions", "bytes", "1"]))
-  has(text, "What `seconds` has by 40 rows") and has(text, "The rows tell these causes apart.")
-  has(text, " 0.4000 +- ") and has(text, "for each 1,000,000,000 of `instructions`\n")
-  has(text, " 0.0300 +- ") and has(text, "for each 1,000,000 of `bytes`\n")
-  has(text, " 2.500 +- ") and has(text, "for each row\n")
-  has(text, "1 more had nothing in one of these columns") and has(text, "1 more had nothing to explain")
-  not has(text, "can be nothing") and has(text, "\nc") and not t.page.room.short
+  Texts.contains(text = text, part = "What `seconds` has by 40 rows")
+      and Texts.contains(text = text, part = "The rows tell these causes apart.")
+  Texts.contains(text = text, part = " 0.4000 +- ")
+      and Texts.contains(text = text, part = "for each 1,000,000,000 of `instructions`\n")
+  Texts.contains(text = text, part = " 0.0300 +- ")
+      and Texts.contains(text = text, part = "for each 1,000,000 of `bytes`\n")
+  Texts.contains(text = text, part = " 2.500 +- ") and Texts.contains(text = text, part = "for each row\n")
+  Texts.contains(text = text, part = "1 more had nothing in one of these columns")
+      and Texts.contains(text = text, part = "1 more had nothing to explain")
+  not Texts.contains(text = text, part = "can be nothing")
+      and Texts.contains(text = text, part = "\nc")
+      and not t.page.room.short
 }
 
 // Of two causes that always come together nobody can say which it is, and the third is known all the same. A cause that
@@ -532,8 +534,11 @@ example {
     r.push_all(&table, "\t0\n")
   }
   let text = told(&t, table.used(), "cycles", stack(["jumps", "wrong", "fills", "held"]))
-  has(text, "The rows do not tell these causes apart") and has(text, ": `jumps` with `wrong`.\n")
-  has(text, "of `held`, of which no row has any") and has(text, " 40.00 +- ") and not has(text, "with `fills`")
+  Texts.contains(text = text, part = "The rows do not tell these causes apart")
+      and Texts.contains(text = text, part = ": `jumps` with `wrong`.\n")
+  Texts.contains(text = text, part = "of `held`, of which no row has any")
+      and Texts.contains(text = text, part = " 40.00 +- ")
+      and not Texts.contains(text = text, part = "with `fills`")
 }
 
 // The runs of one name are one row with their mean.
@@ -546,17 +551,19 @@ example {
     let calls = 1 + k % 20
     let clock = 5 * calls + (if k < 20 then 1 else -1)
     let r = &t.room
-    r.push_all(&table, r.joined(["f", r.decimal(calls), "\t", r.decimal(clock), "\t", r.decimal(calls), "\n"]))
+    r.push_parts(&table, ["f", r.decimal(calls), "\t", r.decimal(clock), "\t", r.decimal(calls), "\n"])
   }
   t.work.name = "name"
   let text = told(&t, table.used(), "clock", stack(["calls"]))
-  has(text, "by 20 rows") and has(text, " 5.000 +- ") and has(text, "is 0.0 % off")
+  Texts.contains(text = text, part = "by 20 rows")
+      and Texts.contains(text = text, part = " 5.000 +- ")
+      and Texts.contains(text = text, part = "is 0.0 % off")
 }
 
 positional fn refused(text: [u8], whole: [u8], causes: [[u8]], why: [u8]) -> bool {
   let t = stack(Trial)
   begin(&t, stack([u8; 300000]))
-  return has(told(&t, text, whole, causes), why)
+  return Texts.contains(text = told(&t, text, whole, causes), part = why)
 }
 
 example {

@@ -1,0 +1,239 @@
+/// Finds what the user looks for in a text: some letters, a word, or a pattern as [Patterns] has it.
+///
+///     let count = find(query, &room, text, &found)
+module EditorSeeks
+import Arenas
+import Parts
+import PatternTables
+import Patterns
+import Texts
+import Views
+
+/// What the user looks for.
+export struct Query {
+  text: Parts.Written(256)
+  /// Whether capitals and small letters differ.
+  is_exact: bool = false
+  /// Whether only whole words count.
+  is_word: bool = false
+  is_pattern: bool = false
+}
+
+// How many states the machine of a pattern can have. Few need more than some dozens.
+const most_states: u32 = 256
+
+/// The memory that patterns need, and what was wrong with the last one.
+export struct Room {
+  arena: [u8; 524288]
+  marks: [u64; 49152]
+  /// Why the last pattern is none, or "".
+  fault: Parts.Written(160)
+}
+
+/// What a search came to.
+export struct Found {
+  count: u32 = 0
+  /// Whether there are more matches than places for them.
+  is_more: bool = false
+}
+
+/// Writes the places of all matches in [text] to [to], in order. None lies over another, and none is empty.
+export positional fn find(query: Query, room: &Room, text: [u8], to: &[Parts.Span]) -> Found {
+  var is_done = false
+  var all = Found()
+  find_each(
+    query,
+    &room,
+    &to,
+    () {
+      let is_first = not is_done
+      is_done = true
+      if is_first then text else none
+    },
+    (found) { all = found },
+  )
+  return all
+}
+
+/// Does the same for each text that [next] returns, until that is `none`, and calls [take] after each. The work that a
+/// pattern takes before the first text comes only once.
+export positional fn find_each(
+  query: Query,
+  room: &Room,
+  to: &[Parts.Span],
+  next: fn() -> [u8]?,
+  take: fn(found: Found),
+) {
+  room.fault.set("")
+  if query.text.count == 0 { return }
+  if not query.is_pattern {
+    while true bound Views.most {
+      let text = next() else { break }
+      take(found = find_words(query, text, &to))
+    }
+    return
+  }
+  let words = query.text.shown()
+  // It has to be a pattern by itself, also where more goes around it.
+  if query.is_word and not is_pattern(&room, words) { return }
+  let w = stack(Texts.Writer(to = stack([u8; 300])))
+  if not query.is_exact { w.write("(?i)") }
+  if query.is_word { w.write("\\b(?:") }
+  w.write(words)
+  if query.is_word { w.write(")\\b") }
+  let p = stack(Patterns.Pattern(state_limit = most_states))
+  let arena = stack(Arenas.Arena)
+  arena.over(&room.arena)
+  if p.read(spelling = w.shortened(), from = &arena.source) {
+    // A search needs less room for one that is made whole, and can do without.
+    let _ = p.make_whole()
+    while true bound Views.most {
+      let text = next() else { break }
+      take(found = find_all(&p, &room, text, &to))
+    }
+  } else {
+    // The user does not see what stands in front.
+    if let at = p.fault_at { if not query.is_exact and not query.is_word { p.fault_at = sat(at - 4) } }
+    room.fault.set(p.message(stack([u8; 160])))
+  }
+  free(&arena)
+}
+
+positional fn find_words(query: Query, text: [u8], to: &[Parts.Span]) -> Found {
+  let words = query.text.shown()
+  var count: u32 = 0
+  var at: u64 = 0
+  while at + length(words) <= length(text) bound Views.most {
+    let rest = text[at..]
+    let here: u64? = if query.is_exact then Texts.find(text = rest, part = words)
+        else Texts.find_any_case(text = rest, part = words)
+    let found = here else { break }
+    at = sat(at + found)
+    let is_apart = not query.is_word
+        or ((not Texts.is_name_byte(c = text[sat(at - 1)] else ' ') or at == 0)
+            and not Texts.is_name_byte(c = text[at + length(words)] else ' '))
+    if not is_apart {
+      sat(at += 1)
+      continue
+    }
+    if count >= length(to) { return Found(count = count, is_more = true) }
+    to[count] = Parts.Span(from = sat(u32(at)), bytes = u32(length(words)))
+    count += 1
+    sat(at += length(words))
+  }
+  return Found(count = count)
+}
+
+// Returns whether [words] are a pattern, and notes why if they are none.
+positional fn is_pattern(room: &Room, words: [u8]) -> bool {
+  let p = stack(Patterns.Pattern(state_limit = most_states))
+  let arena = stack(Arenas.Arena)
+  arena.over(&room.arena)
+  let is_one = p.read(spelling = words, from = &arena.source)
+  if not is_one { room.fault.set(p.message(stack([u8; 160]))) }
+  free(&arena)
+  return is_one
+}
+
+// The next pattern needs room without anything in it.
+positional fn free(arena: &Arenas.Arena) ends arena {
+  arena.reset(0)
+  arena.close()
+}
+
+positional fn find_all(p: &Patterns.Pattern, room: &Room, text: [u8], to: &[Parts.Span]) -> Found {
+  let s = stack(PatternTables.Search(text = text, scratch = &room.marks))
+  var count: u32 = 0
+  while true bound Views.most {
+    match p.next(&s) {
+      found(m) {
+        if m.end == m.at { continue }
+        if count >= length(to) { return Found(count = count, is_more = true) }
+        to[count] = Parts.Span(from = sat(u32(m.at)), bytes = sat(u32(m.end - m.at)))
+        count += 1
+      }
+      absent { break }
+      failed {
+        room.fault.set(p.message(stack([u8; 160])))
+        return Found(count = count)
+      }
+    }
+  }
+  return Found(count = count)
+}
+
+/// Writes what stands instead of the match [was]. For a pattern `$0` is what was found, `$$` is a `$`, and `\n` and
+/// `\t` are a line break and a tab.
+export positional fn write_instead(w: &Texts.Writer, query: Query, with: [u8], was: [u8]) {
+  if not query.is_pattern { w.write(with) return }
+  var i: u64 = 0
+  while i < length(with) bound Views.most {
+    let c = with[i]
+    let next = with[i + 1] else 0
+    i += 2
+    if c == '$' and next == '0' { w.write(was) continue }
+    if c == '$' and next == '$' { w.write("$") continue }
+    if c == '\\' and next == 'n' { w.write("\n") continue }
+    if c == '\\' and next == 't' { w.write("\t") continue }
+    if c == '\\' and next == '\\' { w.write("\\") continue }
+    i -= 1
+    w.write([c])
+  }
+}
+
+// ---- Examples
+
+positional fn finds(query: Query, text: [u8], to: &[Parts.Span; 8]) -> [Parts.Span] {
+  let room = stack(Room)
+  return to[0..find(query, &room, text, &to).count] else to[0..0]
+}
+example {
+  let to = stack([Parts.Span; 8])
+  let query = stack(Query())
+  query.text.set("ad")
+  length(finds(query, "ad Ad add had", &to)) == 4
+  query.is_exact = true
+  length(finds(query, "ad Ad add had", &to)) == 3
+  query.is_word = true
+  length(finds(query, "ad Ad add had", &to)) == 1
+  // The same as a pattern.
+  query.is_pattern = true
+  length(finds(query, "ad Ad add had", &to)) == 1
+  query.is_exact = false
+  length(finds(query, "ad Ad add had", &to)) == 2
+  query.is_word = false
+  query.text.set("a(d+)")
+  finds(query, "ad Ad add had", &to) == [
+        Parts.Span(from = 0, bytes = 2),
+        Parts.Span(from = 3, bytes = 2),
+        Parts.Span(from = 6, bytes = 3),
+        Parts.Span(from = 11, bytes = 2)
+      ]
+  // A line break ends neither the text nor what was found before it.
+  query.text.set("^\\w+$")
+  finds(query, "ab\nc d\nef\n", &to) == [Parts.Span(from = 0, bytes = 2), Parts.Span(from = 7, bytes = 2)]
+  // An empty match is none.
+  query.text.set("x*")
+  finds(query, "ab", &to) == []
+}
+// A pattern that is none says why, at the byte that the user wrote.
+example {
+  let room = stack(Room)
+  let to = stack([Parts.Span; 8])
+  let query = stack(Query(is_word = true, is_pattern = true))
+  query.text.set("a)")
+  find(query, &room, "a)", &to).count == 0
+  Texts.starts_with(text = room.fault.shown(), front = "byte 1")
+  query.text.set("a")
+  find(query, &room, "a)", &to).count == 1 and room.fault.shown() == ""
+}
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 64])))
+  let query = stack(Query())
+  write_instead(&w, query, "$0\\n", "x")
+  w.shortened() == "$0\\n"
+  w.clear()
+  query.is_pattern = true
+  write_instead(&w, query, "<$0>$$\\n\\\\n$", "x")
+  w.shortened() == "<x>$\n\\n$"
+}

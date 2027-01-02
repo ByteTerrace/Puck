@@ -4,7 +4,7 @@
 /// says the same.
 ///
 /// A core copies the declarations once ([Spreading]) and keeps a prover of its own.
-raw module Dividing
+module Dividing
 import Traces
 import Arenas
 import BuildCaches
@@ -47,7 +47,7 @@ struct Found {
   differed: u32 = 0            // As [Writing.Writer.differed], which a core cannot tell the module itself.
 }
 
-fn prove_some(given: ptr) -> u32 {
+unsafe fn prove_some(given: ptr) -> u32 {
   let hand = &view_from_pointer(&[Spreading.Hand], given, 1)[0]
   let s = &view_from_pointer(&[Shared], hand.shared, 1)[0]
   let main = &view_from_pointer(&[Writing.Writer], s.main, 1)[0]
@@ -116,7 +116,7 @@ export positional fn bodies(
   by: &Pages.System,
   cache: &[BuildCaches.Cache],
   of: [u8],
-  turn: Recalling.Turn,
+  turn: Crews.Turn,
 ) -> bool {
   if c.s.m.functions.count > most {
     c.s.stop(c.s.node, "Too many functions in this module to check in parallel")
@@ -142,21 +142,21 @@ export positional fn bodies(
   // The threads are waited for here, but what each works with names it, so it lies where those do.
   let words: &[u64] = c.s.kept.zeros(size(Shared) / 8 + 1)
   if length(words) == 0 { return false }
-  let s = &view_from_pointer(&[Shared], address(words), 1)[0]
-  s.main = address(c)
+  let s = unsafe { &view_from_pointer(&[Shared], address(words), 1)[0] }
+  unsafe { s.main = address(c) }
   s.crew = crew
-  s.by = address(by)
+  unsafe { s.by = address(by) }
   s.trace = crew.trace
-  s.found = address(found)
-  s.known = address(known)
+  unsafe { s.found = address(found) }
+  unsafe { s.known = address(known) }
   s.count = count
   let cores = stack(Lists.List(u64))
   for k in 0..many {
     let hand = &hands[k] else { break }
-    hand.shared = address(s)
-    c.work.push(&cores, u64(address(hand)))
+    unsafe { hand.shared = address(s) }
+    unsafe { c.work.push(&cores, u64(address(hand))) }
   }
-  Crews.try_run(crew, address(prove_some), cores.used())
+  unsafe { Crews.try_run(crew, address(prove_some), cores.used()) }
   var is_whole = true
   for k in 0..count {
     let one = found[k]
@@ -174,9 +174,9 @@ export positional fn bodies(
     let name = names[k]
     if length(name) != 0 and length(one.mistakes) == 0 {
       if let store = &cache[0] {
-        Recalling.take(turn)
+        Crews.take(turn)
         Recalling.keep_proof(&c, &store, name, k, from)
-        Recalling.give_up(turn)
+        Crews.give_up(turn)
       }
     }
   }

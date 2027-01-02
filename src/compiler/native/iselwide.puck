@@ -1,6 +1,7 @@
 /// Chooses the instructions for numbers of 128 bits, which are two words with the low one first, and for the steps that
 /// work with a carry. The quotient, and the product that stops at the ends, are routines of the compiler.
 module IselWide
+import Bits
 import Integers
 import IselRanges
 import IselWords
@@ -133,7 +134,7 @@ positional fn by_constant(s: &Leaves.Work, x: Pair, d: u128) -> Pair {
   let lower_word: u64 = wrap(u64(d))
   let top: u64 = if upper_word != 0 then upper_word else lower_word
   let log = wrap(u32(sat((if upper_word != 0 then 127u64 else 63u64) - u64(lzcnt(top))))) & 127
-  if d & wrap(d - 1) == 0 { return shifted_down(&s, x, log) }
+  if Bits.is_power_of_two(x = d) { return shifted_down(&s, x, log) }
   // 2^(log + 1) - d, which is less than [d], times 2^128, divided by [d] bit by bit.
   var rest: u128 = if log == 127 then wrap(0 - d) else wrap((1u128 << ((log + 1) & 127)) - d)
   var factor: u128 = 0
@@ -200,7 +201,7 @@ positional fn by_number(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair, d: u
     a = size(&s, x, first)
   }
   let highest = if signed then 1u128 << 127 else plain
-  if size_d <= greatest(u64) and size_d & wrap(size_d - 1) != 0 {
+  if size_d <= greatest(u64) and not Bits.is_power_of_two(x = size_d) {
     let made = by_short_constant(&s, op, a, clamp(size_d, 1, greatest(u64)), highest)
     if not signed { return made }
     return size(
@@ -386,7 +387,7 @@ export positional fn unary(s: &Leaves.Work, op: Pir.Op, kind: Kinds.Kind, x: Pai
 /// The number [a] of [from], which is a word or less, as two words.
 export positional fn widened(s: &Leaves.Work, from: Kinds.Kind, a: Lir.Arg) -> Pair {
   let low = s.whole(a, from)
-  if not Leaves.has_sign(from) { return Pair(low = low, high = Lir.number(0)) }
+  if not from.has_sign() { return Pair(low = low, high = Lir.number(0)) }
   // A number stays one in both words, so that a division by it sees it.
   let high = if low.is_immediate() then Lir.number(if low.immediate() >> 63 != 0 then greatest(u64) else 0)
       else s.shifted(2, 8, low, Lir.number(63))

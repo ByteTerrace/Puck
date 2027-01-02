@@ -1,0 +1,209 @@
+/// What comes of it where a Pikmin touches the ground or somebody else: it lands, hangs on to an enemy, crushes it or
+/// shakes the ground. From `pikiState.cpp`, `pikiAI.cpp` and `fakePiki.cpp` of the original.
+module Meets
+import Boards
+import Beetles
+import BudHunts
+import Casts
+import Tempers
+import Followers
+import Gates
+import Gekkos
+import Hunts
+import MiteHunts
+import Parts
+import Pikis
+import Plants
+import Points
+import Pyramids
+import Settings
+import Terrains
+import Walkers
+
+positional fn at_of(c: Casts.Cast, i: u32 in 0..Casts.pikis_most) -> Points.Point {
+  return c.bodies[Casts.body_of(i)].w.at
+}
+
+// `earthquake`: the enemies around a purple one that has come down feel it.
+positional fn quake(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  let s = stack(Pyramids.Search(at = at_of(c, i), radius = c.piki_set[Settings.piki_pound_a_o_e_range]))
+  Pyramids.begin(&s, &c.near)
+  for _ in 0..1000 {
+    let who = Pyramids.next_near(&s, c.near) else { break }
+    if not Casts.is_near(&c, s, who) { continue }
+    if let p = Casts.plant_of(who) { Plants.sway(&c, p) }
+    if c.bodies[who].kind != .foe { continue }
+    if let f = Casts.foe_of(who) { Hunts.quake(&c, f, Casts.body_of(i)) }
+  }
+}
+// `dosin`.
+positional fn thump(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  Casts.shake(&c, 6, at_of(c, i))
+  c.pikis[i].step = 2
+  c.pikis[i].time = Gekkos.of("0.3")
+  quake(&c, i)
+}
+// `bounceCallback` of its state, and then of what it has in mind.
+positional fn touch_down(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, floor: i32) {
+  match c.pikis[i].state {
+    Casts.piki_falls {
+      Pikis.set_free(&c, i, none, Gekkos.zero)
+      Pikis.change(&c, i, Casts.piki_walks)
+    }
+    Casts.piki_flies {
+      Pikis.land(&c, i)
+      Casts.sound(&c, Casts.body_of(i), Casts.s_lands)
+    }
+    Casts.piki_is_thrown_down { Pikis.hit_ground(&c, i, floor) }
+    Casts.piki_drops { if c.pikis[i].step != 2 { thump(&c, i) } }
+    Casts.piki_tumbles { Pikis.fall_down(&c, i) }
+    Casts.piki_panics { c.pikis[i].has_landed = true }
+    else { }
+  }
+  if c.pikis[i].state == Casts.piki_walks { Pikis.end_jump(&c, i, none, none) }
+}
+positional fn touch_wall(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most) {
+  if c.pikis[i].state == Casts.piki_walks and c.pikis[i].act == Casts.in_squad {
+    Followers.touch_wall(&c.pikis[i].order, c.time)
+  }
+}
+// Whether the ball that the original names for this is one that a Pikmin can hang on.
+positional fn can_hold(c: Casts.Cast, owner: u16 in 0..Casts.bodies_most, ball: u32 in 0..Parts.balls_most) -> bool {
+  return c.trees[c.bodies[owner].tree].balls[ball].other >> 24 == 's'
+}
+
+/// `collisionCallback`: it has run into somebody, at a [ball] of one of the two, whom the original names together.
+export positional fn meet(
+  c: &Casts.Cast,
+  i: u32 in 0..Casts.pikis_most,
+  who: u16 in 0..Casts.bodies_most,
+  owner: u16 in 0..Casts.bodies_most,
+  ball: u32 in 0..Parts.balls_most,
+) {
+  let b = Casts.body_of(i)
+  let kind = c.bodies[who].kind
+  let holds = can_hold(c, owner, ball)
+  let may_cling = holds and Casts.is_prey(c, who)
+  match c.pikis[i].state {
+    Casts.piki_flies {
+      if kind == .foe and c.bodies[who].is_alive {
+        if let f = Casts.foe_of(who) {
+          let crushes = c.bodies[b].w.velocity.y.less(Gekkos.zero) and Tempers.press(&c, f, b, ball)
+          BudHunts.settle(&c, f)
+          if Beetles.stings(&c, f) { let _ = Pikis.shock(&c, i) }
+          MiteHunts.settle(&c, f)
+          let knocks = not crushes and Tempers.knock(&c, f)
+          if not crushes and not knocks and may_cling { let _ = Pikis.hang_on(&c, i, who, ball, false) }
+        }
+      }
+      if c.pikis[i].state == Casts.piki_flies and c.bodies[who].gives_way { come_upon(&c, i, who) }
+    }
+    Casts.piki_drops {
+      if kind != .piki {
+        Casts.shake(&c, 6, at_of(c, i))
+        if kind == .foe { if let f = Casts.foe_of(who) { drop_on(&c, i, f, who, owner, ball) } }
+        // To the original a plant is an enemy too, if one that nothing hurts.
+        if kind == .plant and c.bodies[b].w.velocity.y.less(Gekkos.zero) { quake(&c, i) }
+        if c.pikis[i].state == Casts.piki_drops { come_upon(&c, i, who) }
+      }
+    }
+    else { }
+  }
+  if c.pikis[i].state != Casts.piki_walks { return }
+  match c.pikis[i].act {
+    Casts.is_free {
+      if kind != .captain { return }
+      let n: u32 in 0..Casts.captains = min(u32(who), 1)
+      if c.bodies[who].is_alive and c.captains[n].leads and c.captains[n].part_wait == 0 {
+        let _ = Pikis.hear(&c, i, n, false)
+      }
+    }
+    Casts.in_squad {
+      var is_sent = false
+      if let n = c.pikis[i].captain { is_sent = c.captains[n].moves_squad and c.pikis[i].order.touch_wait == 0 }
+      let _ = Pikis.take_on(&c, i, who, is_sent)
+    }
+    Casts.digs { Pikis.begin_to_dig(&c, i, who) }
+    Casts.fights { Pikis.end_jump(&c, i, who, if holds then ball else none) }
+    else { }
+  }
+}
+// A throw ends where it has run into somebody.
+positional fn come_upon(c: &Casts.Cast, i: u32 in 0..Casts.pikis_most, who: u16 in 0..Casts.bodies_most) {
+  Pikis.change(&c, i, Casts.piki_walks)
+  if not Pikis.take_on(&c, i, who, true) { Pikis.set_free(&c, i, none, Gekkos.zero) }
+}
+// A purple one comes down on an enemy.
+positional fn drop_on(
+  c: &Casts.Cast,
+  i: u32 in 0..Casts.pikis_most,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  owner: u16 in 0..Casts.bodies_most,
+  ball: u32 in 0..Parts.balls_most,
+) {
+  let b = Casts.body_of(i)
+  var is_done = false
+  if c.bodies[b].w.velocity.y.less(Gekkos.zero) {
+    is_done = Tempers.pound(&c, f, b, ball)
+    BudHunts.settle(&c, f)
+    if Beetles.stings(&c, f) { let _ = Pikis.shock(&c, i) }
+    quake(&c, i)
+  }
+  if c.bodies[b].w.velocity.y.less(Gekkos.zero) {
+    is_done = Tempers.press(&c, f, b, ball)
+    BudHunts.settle(&c, f)
+    if Beetles.stings(&c, f) { let _ = Pikis.shock(&c, i) }
+  }
+  MiteHunts.settle(&c, f)
+  // Only now it is asked whether one can hang there: the blow may have opened it, or stopped a bomb rock that burns.
+  if can_hold(c, owner, ball) and Casts.is_prey(c, who) and not is_done {
+    let _ = Pikis.hang_on(&c, i, who, ball, false)
+  }
+}
+
+const deepest: Gekkos.Single = Gekkos.of("-500")
+/// `doSimulation` of all.
+export positional fn go_on(c: &Casts.Cast) {
+  for i in 0..Casts.pikis_most {
+    if not c.pikis[i].is_there { continue }
+    let b = Casts.body_of(i)
+    if c.pikis[i].is_inside {
+      Pikis.stay_inside(&c, i)
+      Casts.enter(&c, b, c.bodies[b].w.at, c.bodies[b].w.radius)
+      continue
+    }
+    if c.bodies[b].stuck_to != none {
+      Pikis.cling(&c, i)
+      Casts.enter(&c, b, c.bodies[b].w.at, c.bodies[b].w.radius)
+      c.bodies[b].speed = Gekkos.of("30")
+    } else {
+      let m = stack(Terrains.Move)
+      let h = stack(Boards.Hits)
+      let first = Casts.step_over_ground(&c, b, &m)
+      if first.lands { touch_down(&c, i, m.floor) }
+      Casts.stand_on_ground(&c, b, m)
+      if first.hits_wall { touch_wall(&c, i) }
+      let second = Casts.step_over_boards(&c, b, &m, &h)
+      for k in 0..h.count {
+        if k >= 32 { break }
+        if c.pikis[i].state == Casts.piki_drops and c.pikis[i].step != 2 { thump(&c, i) }
+        if c.pikis[i].state == Casts.piki_walks { Pikis.touch_board(&c, i, h.all[k].board, h.all[k].way) }
+        // `Piki::platCallback`: an electric gate.
+        if c.boards.boards[h.all[k].board].name == Gates.live and c.bodies[b].is_alive { let _ = Pikis.shock(&c, i) }
+      }
+      if second.lands { touch_down(&c, i, Terrains.bare_floor) }
+      Casts.stand_on_board(&c, b, h)
+      if second.hits_wall { touch_wall(&c, i) }
+      Casts.arrive(&c, b, m)
+      Casts.walk_on(&c, b)
+    }
+    Walkers.slow_down(&c.bodies[b].w)
+    c.bodies[b].w.center = c.bodies[b].w.at
+    // Who falls out of the world dies there.
+    if c.pikis[i].is_there and c.bodies[b].w.at.y.less(deepest) {
+      wrap(c.lost += 1)
+      Pikis.die(&c, i)
+    }
+  }
+}

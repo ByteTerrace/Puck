@@ -1,0 +1,363 @@
+/// Writes and reads the messages of the Language Server Protocol for an editor. The bytes themselves go through whoever
+/// has the server, such as the page, so that a test can connect an editor with any server:
+///
+///     wire.tell("initialized", (w) { w.write("{}") })
+///     ... take wire.sent() to the server, then wire.clear_sent()
+///     let from = stack(Texts.Cursor(rest = bytes))
+///     while wire.receive(&from) { ... wire.body() ... }
+///
+/// Places in a text are lines and columns from 0, with columns in units of UTF-16.
+module EditorWires
+import ContentFrames
+import EditorTexts
+import Json
+import Parts
+import Texts
+import Urls
+import Utf16
+import Views
+
+/// The capacity of what waits for the server, of one message to it, and of one message from it.
+export const most_sent: u32 = 2097152
+export const most_written: u32 = 1572864
+export const most_received: u32 = 2097152
+const most_head: u64 = 4096
+
+/// What an answer is for.
+export enum What: u8 {
+  nothing = 0
+  initialize = 1
+  completion = 2
+  resolve = 3
+  signature = 4
+  hover = 5
+  definition = 6
+  references = 7
+  highlight = 8
+  outline = 9
+  symbols = 10
+  blocks = 11
+  folds = 12
+  tokens = 13
+  format = 14
+  fixes = 15
+  fix_all = 16
+  prepare = 17
+  rename = 18
+  tries = 19
+}
+
+/// A request that has no answer yet.
+export struct Asked {
+  what: What = .nothing
+  id: u32 = 0
+  document: u32 = 0
+  /// The version of the text that it is about.
+  version: u32 = 0
+  /// A place in the text or another number that its sender wants back.
+  at: u32 = 0
+}
+/// The maximum number of requests that wait for an answer. The oldest is forgotten for a further one.
+export const most_asked: u32 = 32
+
+export struct Wire {
+  asked: [Asked; most_asked]
+  next_id: u32 = 1
+  /// Whether a message was lost for lack of room, after which the server knows another text than the editor.
+  is_torn: bool = false
+  used: u32 in 0..=most_sent = 0
+  out: [u8; most_sent]
+  written: [u8; most_written]
+  /// The bytes from the server that are not read yet, and how many more bytes to leave out of a message that is too
+  /// long.
+  come: u32 in 0..=most_received = 0
+  left_out: u64 = 0
+  /// Where the message that [receive] found begins and ends.
+  start: u32 = 0
+  end: u32 = 0
+  received: [u8; most_received]
+}
+
+/// Forgets all requests and bytes, for a new server.
+export positional fn open(wire: &Wire) {
+  for k in 0..most_asked { wire.asked[k] = Asked() }
+  wire.is_torn = false
+  wire.used = 0
+  wire.come = 0
+  wire.left_out = 0
+  wire.start = 0
+  wire.end = 0
+}
+
+/// Writes text as it is behind what [w] holds.
+export positional fn raw(w: &Json.Writer, text: [u8]) { w.used = w.put(w.used, text) }
+/// Writes a text in quotes.
+export positional fn quoted(w: &Json.Writer, text: [u8]) { if not Json.write(w = &w, value = text) { raw(&w, "\"\"") } }
+/// Writes a whole number.
+export positional fn number(w: &Json.Writer, value: u32) { w.used = w.put_whole(w.used, value) }
+/// Writes the place of a byte of a text.
+export positional fn place(w: &Json.Writer, text: EditorTexts.Text, at: u32) {
+  let line = text.line_at(at)
+  raw(&w, "{\"line\":")
+  number(&w, line)
+  raw(&w, ",\"character\":")
+  number(&w, sat(u32(Utf16.units_of(text.front_of(min(at, text.count))))))
+  raw(&w, "}")
+}
+/// Writes the places of a range.
+export positional fn range(w: &Json.Writer, text: EditorTexts.Text, span: Parts.Span) {
+  raw(&w, "{\"start\":")
+  place(&w, text, span.from)
+  raw(&w, ",\"end\":")
+  place(&w, text, sat(span.from + span.bytes))
+  raw(&w, "}")
+}
+
+/// Sends a notification. [params] writes its parameters.
+export positional fn tell(wire: &Wire, method: [u8], params: fn(w: &Json.Writer)) {
+  send(&wire, method, "", params)
+}
+
+/// Sends a request, and remembers what its answer is for.
+export positional fn ask(wire: &Wire, asked: Asked, method: [u8], params: fn(w: &Json.Writer)) {
+  let id = wire.next_id
+  wire.next_id = if id >= greatest(i32) then 1 else id + 1
+  Views.copy_within(items = wire.asked, to = 0, from = 1, count = most_asked - 1)
+  wire.asked[most_asked - 1] = Asked(
+    what = asked.what,
+    id = id,
+    document = asked.document,
+    version = asked.version,
+    at = asked.at,
+  )
+  let digits = stack([u8; Texts.longest_number])
+  send(&wire, method, Texts.decimal(id, &digits), params)
+}
+
+/// Answers the request of the server with the id [id], written as in the request, that there is nothing to say.
+export positional fn answer_nothing(wire: &Wire, id: [u8]) {
+  let w = stack(Json.Writer(to = wire.written))
+  raw(&w, "{\"jsonrpc\":\"2.0\",\"id\":")
+  raw(&w, id)
+  raw(&w, ",\"result\":null}")
+  finish(&wire, w.used)
+}
+
+positional fn send(wire: &Wire, method: [u8], id: [u8], params: fn(w: &Json.Writer)) {
+  let w = stack(Json.Writer(to = wire.written))
+  raw(&w, "{\"jsonrpc\":\"2.0\",")
+  if id != "" {
+    raw(&w, "\"id\":")
+    raw(&w, id)
+    raw(&w, ",")
+  }
+  raw(&w, "\"method\":\"")
+  raw(&w, method)
+  raw(&w, "\",\"params\":")
+  params(w = &w)
+  raw(&w, "}")
+  finish(&wire, if w.fault == .none then w.used else most_written + 1)
+}
+
+// Puts the message in [Wire.written], which has [bytes] bytes, behind what waits for the server.
+positional fn finish(wire: &Wire, bytes: u64) {
+  let head = stack(Texts.Writer(to = stack([u8; 64])))
+  ContentFrames.write_head(&head, bytes)
+  let front = head.shortened()
+  let from = wire.used
+  let middle = from + length(front)
+  let end = middle + bytes
+  if bytes > most_written or end > most_sent { wire.is_torn = true return }
+  Views.copy(to = &wire.out[from..middle], from = front) else { return }
+  Views.copy(to = &wire.out[middle..end], from = wire.written[0..bytes]) else { return }
+  wire.used = clamp(end)
+}
+
+/// Returns the messages for the server that were not taken yet.
+export positional fn sent(wire: &Wire) -> [u8] { return wire.out[0..wire.used] }
+export positional fn clear_sent(wire: &Wire) { wire.used = 0 }
+
+/// Goes on reading the bytes of [from] up to the end of the next message. Returns `false` once all bytes are read and
+/// no message is whole. Forgets the message before.
+export positional fn receive(wire: &Wire, from: &Texts.Cursor) -> bool {
+  if wire.end > 0 {
+    let rest = sat(wire.come - wire.end)
+    Views.copy_within(items = wire.received, to = 0, from = wire.end, count = rest) else { }
+    wire.come = clamp(rest)
+    wire.start = 0
+    wire.end = 0
+  }
+  for _ in 0..1024 {
+    if wire.left_out > 0 {
+      let here = min(wire.left_out, length(from.rest))
+      wire.left_out -= here
+      from.rest = from.rest[here..] else ""
+      if wire.left_out > 0 { return false }
+    }
+    if find(&wire) { return true }
+    let here = min(length(from.rest), most_received - wire.come)
+    if length(from.rest) == 0 { return false }
+    if here == 0 {
+      // No message that fits is as long as this.
+      wire.come = 0
+      wire.is_torn = true
+      return false
+    }
+    Views.copy(to = &wire.received[wire.come..wire.come + here], from = from.rest[0..here]) else { return false }
+    wire.come = clamp(wire.come + here)
+    from.rest = from.rest[here..] else ""
+  }
+  return false
+}
+
+// Finds a whole message at the front of the bytes that came.
+positional fn find(wire: &Wire) -> bool {
+  match ContentFrames.next_message(wire.received[0..wire.come], most_head) {
+    incomplete { return false }
+    too_long, no_length {
+      wire.come = 0
+      wire.is_torn = true
+      return false
+    }
+    message(m) {
+      let end = m.from + u128(m.bytes)
+      if end > most_received {
+        wire.left_out = sat(u64(end - wire.come))
+        wire.come = 0
+        return false
+      }
+      if end > wire.come { return false }
+      wire.start = sat(u32(m.from))
+      wire.end = sat(u32(end))
+      return true
+    }
+  }
+}
+
+/// Returns the message that [receive] found.
+export positional fn body(wire: &Wire) -> [u8] { return wire.received[wire.start..wire.end] else "" }
+
+/// Returns what the answer with this id is for, and forgets the request. The answer to a request that was forgotten is
+/// for [What.nothing].
+export positional fn take(wire: &Wire, id: u32) -> Asked {
+  for k in 0..most_asked {
+    let one = wire.asked[k]
+    if one.what != .nothing and one.id == id {
+      wire.asked[k] = Asked()
+      return one
+    }
+  }
+  return Asked()
+}
+
+/// Returns whether a request of this kind waits for its answer.
+export positional fn waits_for(wire: &Wire, what: What) -> bool {
+  return any(for k in 0..most_asked { wire.asked[k].what == what })
+}
+
+// ---- Places and files
+
+/// Returns the byte of a place in a text, limited to its line.
+export positional fn byte_at(text: EditorTexts.Text, line: u32, unit: u32) -> u32 {
+  if line >= text.line_count() { return text.count }
+  let own = text.line(line)
+  return sat(own.from + sat(u32(Utf16.byte_of(text.bytes_of(own), unit))))
+}
+
+/// Returns the path of the file that a URI names, written to [to], or "" if it names none.
+export positional fn path_of(uri: [u8], to: &[u8]) -> [u8] {
+  let front: [u8] = "file://"
+  if not Texts.starts_with(text = uri, front = front) { return "" }
+  var k = length(front)
+  // The server writes a path of the library of the page with one slash more.
+  while (uri[k] else 0) == '/' and (uri[k + 1] else 0) == '/' bound greatest(u32) { k += 1 }
+  // A `%` without its two digits names no file, and neither does a path that does not fit.
+  return Urls.decode(text = uri[k..] else "", form = false, to = &to) else ""
+}
+
+/// Writes the URI of a path.
+export positional fn uri(w: &Json.Writer, path: [u8]) {
+  raw(&w, "\"file://")
+  let one = stack([u8; 3])
+  for c in path { raw(&w, Urls.encoded(c, true, &one)) }
+  raw(&w, "\"")
+}
+
+// ---- Examples
+
+example {
+  let wire = stack(Wire)
+  wire.tell("a/b", (w) {
+    raw(&w, "{\"x\":")
+    quoted(&w, "say \"no\"\n")
+    raw(&w, "}")
+  })
+  wire.sent() == "Content-Length: 62\r\n\r\n{\"jsonrpc\":\"2.0\",\"method\":\"a/b\",\"params\":{\"x\":\"say \\\"no\\\"\\n\"}}"
+  wire.clear_sent()
+  wire.ask(Asked(what = .hover, version = 3), "c", (w) { raw(&w, "{}") })
+  wire.sent() == "Content-Length: 49\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"c\",\"params\":{}}"
+  wire.waits_for(.hover) and not wire.waits_for(.rename)
+  wire.take(1) == Asked(what = .hover, id = 1, version = 3)
+  wire.take(1).what == .nothing
+}
+
+// Messages come in pieces of any size.
+property(cut: u32 in 1..=60) {
+  let wire = stack(Wire)
+  let all: [u8] = "Content-Length: 2\r\n\r\n{}Content-Length: 5\r\n\r\n[1,2]Content-Length: 0\r\n\r\n"
+  let seen = stack(Texts.Writer(to = stack([u8; 32])))
+  var at: u32 = 0
+  while at < length(all) bound 100 {
+    let from = stack(Texts.Cursor(rest = all[at..min(at + cut, length(all))]))
+    while wire.receive(&from) bound 8 {
+      seen.write(wire.body())
+      seen.write(";")
+    }
+    at += cut
+  }
+  seen.shortened() == "{};[1,2];;" and not wire.is_torn
+}
+
+example {
+  let wire = stack(Wire)
+  // A message that is too long is left out, and the next one is read.
+  let long = stack(Texts.Cursor(rest = "Content-Length: 2097250\r\n\r\n"))
+  not wire.receive(&long) and wire.left_out == 2097250
+  wire.left_out = 3
+  let from = stack(Texts.Cursor(rest = "abcContent-Length: 1\r\n\r\n7"))
+  wire.receive(&from) and wire.body() == "7"
+}
+
+example {
+  let to = stack([u8; 64])
+  path_of("file:///worlds/a%20b.puck", &to) == "/worlds/a b.puck"
+      and path_of("file:////src/c.puck", &to) == "/src/c.puck"
+  path_of("untitled:1", &to) == ""
+  let w = stack(Json.Writer(to = stack([u8; 64])))
+  uri(&w, "/worlds/a b.puck")
+  (w.written() else "") == "\"file:///worlds/a%20b.puck\""
+  let text = stack(EditorTexts.Text)
+  text.set("a\n\u{1F41F}b\n")
+  let p = stack(Json.Writer(to = stack([u8; 64])))
+  place(&p, text, 6)
+  (p.written() else "") == "{\"line\":1,\"character\":2}"
+  byte_at(text, 1, 2) == 6 and byte_at(text, 1, 99) == 7 and byte_at(text, 9, 0) == 8
+}
+
+// A message that does not fit does not go out cut off.
+example {
+  let wire = stack(Wire)
+  wire.tell("a", (w) { raw(&w, stack([u8; most_written])) })
+  wire.sent() == "" and wire.is_torn
+}
+
+// An escape that is none names no file, and a URI of any length is read or names none.
+example {
+  let to = stack([u8; 64])
+  path_of("file:///a%zz", &to) == "" and path_of("file:///a%4", &to) == "" and path_of("file:///a%", &to) == ""
+  path_of("file:////////////a", &to) == "/a"
+  let long = stack([u8; 70000])
+  for k in 0..70000 { long[k] = 'a' }
+  Views.copy(to = long[0..8], from = "file:///") else { return false }
+  path_of(long, &to) == ""
+}

@@ -115,7 +115,11 @@ positional fn has_host(rest: [u8]) -> bool {
   let port = Texts.last_position(host, ':') else greatest(u64)
   if port != greatest(u64) and port >= start {
     let digits = host[port + 1..]
-    if digits != "" and (Texts.parse_u64(text = digits) else 1 << 16) >= 1 << 16 { return false }
+    // Git reads it in decimal, with any zeros in front, and takes none that is 0 or above 65535.
+    if digits != "" {
+      let number = Texts.parse_digits(text = digits) else 0
+      if number == 0 or number > 65535 { return false }
+    }
     host = host[0..port]
   }
   return host != "" and not any(for c in host { c <= ' ' or c == '\\' or c == 127 })
@@ -123,12 +127,9 @@ positional fn has_host(rest: [u8]) -> bool {
 
 // Whether there is an end of a line in [url], also one that is written as `%0a`: it would end what a program is told.
 positional fn has_newline(url: [u8]) -> bool {
-  for i in 0..length(url) {
-    if url[i] == '\n' or url[i] == '\r' { return true }
-    let own = url[i..i + 3] else "   "
-    if Texts.is_same_word(a = own, b = "%0a") or Texts.is_same_word(a = own, b = "%0d") { return true }
-  }
-  return false
+  return any(for c in url { c == '\n' or c == '\r' })
+      or Texts.find_any_case(text = url, part = "%0a") != none
+      or Texts.find_any_case(text = url, part = "%0d") != none
 }
 
 /// Returns whether [text] may be a file `.gitattributes`: whether none of its lines is longer than Git takes. Older
@@ -158,6 +159,8 @@ example {
     "[submodule \"a\"]\n\turl = https://me@[::1]:80/a\n\tupdate = none\n",
     "[core]\n\turl = -a\n",
     "module A\n[submodule \"a\"]\n\turl = -a\n",
+    "[submodule \"a\"]\n\turl = https://h:080/a\n",
+    "[submodule \"a\"]\n\turl = https://h:000000000000000000000000065535/a\n",
   ])
   all(for it in good { fault_of(it, &arena.source) == "" })
   let bad = stack([
@@ -177,6 +180,10 @@ example {
     "[submodule \"a\"]\n\tbranch = -a\n",
     "[submodule \"a\"]\n\tupdate = !a\n",
     "[submodule \"a\"]\n\turl = -a\n[[[\n",
+    "[submodule \"a\"]\n\turl = https://h:065536/a\n",
+    "[submodule \"a\"]\n\turl = https://h:8o/a\n",
+    "[submodule \"a\"]\n\turl = https://h:0/a\n",
+    "[submodule \"a\"]\n\turl = https://h:000/a\n",
   ])
   all(for it in bad { fault_of(it, &arena.source) != "" })
 }

@@ -1,0 +1,160 @@
+/// What grows on a floor: 17 kinds that do nothing but stand in the way and sway when somebody brushes past. From
+/// `plants.cpp` and `enemyBase.cpp` of the original, to which they are enemies that nothing can hurt.
+module Plants
+import Bearings
+import Casts
+import Gekkos
+import Herbals
+import Points
+import Poses
+import Scripts
+import Seers
+import Settings
+import Sites
+import Stocks
+import Texts
+
+/// What is the same for all of a kind on a floor.
+export struct Bed without == {
+  is_there: bool = false
+  rig: u32 in 0..Poses.rigs_most = 0
+  tree: u32 in 0..Casts.trees_most = 0
+  moves: u32 in 0..Poses.moves_most = 0
+  set: [Gekkos.Single; Settings.enemy_count]
+}
+export struct Beds without == { beds: [Bed; Herbals.kinds] }
+// A file of a kind: [before], its name and [after].
+positional fn path_to(room: &[u8; 96], before: [u8], row: u32 in 0..Herbals.kinds, after: [u8]) -> [u8] {
+  let w = stack(Texts.Writer(to = &room[0..]))
+  w.write(before)
+  w.write(Herbals.names[row])
+  w.write(after)
+  return room[0..min(w.used, 96)]
+}
+/// The file of the model of a kind.
+export positional fn model_of(files: Stocks.Stock, row: u32) -> [u8] {
+  let one = stack([u8; 96])
+  return Stocks.member(files, path_to(&one, "enemy/data/", min(row, Herbals.kinds - 1), "/model.szs"), "enemy.bmd")
+}
+const lists = "enemy/parm/enemyParms.szs"
+positional fn take_bed(c: &Casts.Cast, files: Stocks.Stock, b: &Bed, row: u32 in 0..Herbals.kinds) {
+  b.is_there = true
+  let one = stack([u8; 96])
+  let two = stack([u8; 96])
+  b.rig = Poses.take_rig(&c.poses, Stocks.member(files, path_to(&one, "enemy/data/", row, "/model.szs"), "enemy.bmd"))
+  c.leads[b.rig] = Poses.Leads()
+  b.tree = Casts.take_tree(&c, Stocks.member(files, lists, path_to(&one, "", row, "/enemyColl.txt")))
+  let moves = Stocks.member(files, lists, path_to(&one, "", row, "/enemyAnimMgr.txt"))
+  b.moves = Poses.take_moves(&c.poses, moves, files, path_to(&two, "enemy/data/", row, "/anim.szs"))
+  let own = stack([Gekkos.Single; Settings.creature_count])
+  for i in 0..Settings.enemy_count { b.set[i] = Settings.enemy[i] }
+  let s = stack(Scripts.Script(text = Stocks.member(files, lists, path_to(&one, "", row, "/enemyParm.txt"))))
+  Settings.read(&s, Settings.creature_keys, &own)
+  Settings.read(&s, Settings.enemy_keys, &b.set)
+}
+const n50: Gekkos.Single = Gekkos.of("50")
+const foxtail: u32 = 88                    // It hangs over, so that it is seen beside its foot.
+/// `birth` and `init`. Its balls stay where they are then.
+export positional fn grow(
+  c: &Casts.Cast,
+  beds: &Beds,
+  files: Stocks.Stock,
+  row: u32 in 0..Herbals.kinds,
+  place: Points.Point,
+  facing: Gekkos.Single,
+) {
+  if not beds.beds[row].is_there { take_bed(&c, files, &beds.beds[row], row) }
+  let p = c.plant_count
+  if p >= Casts.plants_most {
+    c.is_whole = false
+    return
+  }
+  c.plant_count = p + 1
+  let b = u16(Casts.first_plant + p)
+  let bed = &beds.beds[row]
+  c.plants[p] = Casts.Plant(
+    row = row,
+    eye = bed.set[Settings.enemy_territory_radius],
+    size = bed.set[Settings.enemy_off_camera_radius],
+    is_post = Herbals.is_post[row],
+    high = bed.set[Settings.enemy_private_radius],
+    wide = bed.set[Settings.enemy_home_radius],
+  )
+  Casts.bring(&c, b, .plant)
+  c.bodies[b].rig = bed.rig
+  c.bodies[b].tree = bed.tree
+  c.bodies[b].own.first = bed.moves
+  c.bodies[b].gives_way = false
+  c.bodies[b].w.mass = Gekkos.zero
+  c.bodies[b].w.at = Points.Point(x = place.x, y = Sites.ground_at(c.site, place), z = place.z)
+  c.bodies[b].w.reach = bed.set[Settings.enemy_cell_radius]
+  Casts.stand(&c, b)
+  let neck = stack(Poses.Neck)
+  Casts.pose(&c, b, neck)
+  c.bodies[b].w.facing = facing
+  c.plants[p].foot = c.bodies[b].w.at
+  if Herbals.ids[row] == foxtail {
+    c.plants[p].foot.x = Gekkos.fused_less(n50, Bearings.sine(facing), c.plants[p].foot.x).negated()
+    c.plants[p].foot.z = Gekkos.fused_less(n50, Bearings.cosine(facing), c.plants[p].foot.z).negated()
+  }
+  c.bodies[b].w.center = c.bodies[b].balls.at[0]
+  c.bodies[b].w.radius = c.trees[bed.tree].balls[0].radius
+  // The next one of its kind comes up in the movement that this one has begun.
+  Poses.start(&c.bodies[b].own, c.poses, 0, true)
+  pose(&c, b)
+}
+// Only how it looks: its balls stay where they are.
+positional fn pose(c: &Casts.Cast, b: u16 in 0..Casts.bodies_most) {
+  let rig = c.bodies[b].rig
+  c.leads[rig] = Poses.Leads(first = Poses.lead_of(c.bodies[b].own), second = Poses.lead_of(c.bodies[b].own))
+  Casts.stand(&c, b)
+  let neck = stack(Poses.Neck)
+  Poses.place(c.poses.rigs[rig], c.poses, c.bodies[b].frame, c.bodies[b].size, c.leads[rig], neck, &c.stances[b])
+}
+positional fn is_awake(c: Casts.Cast, b: u16 in 0..Casts.bodies_most) -> bool {
+  return c.bodies[b].sight & (Casts.is_seen | Casts.has_company) != 0
+}
+positional fn act(c: &Casts.Cast, p: u32 in 0..Casts.plants_most) {
+  let b = u16(Casts.first_plant + p)
+  Casts.enter(&c, b, c.bodies[b].w.at, c.bodies[b].w.reach)
+  let at = c.bodies[b].w.at
+  let eye = Points.Point(x = at.x, y = at.y.plus(c.plants[p].eye), z = at.z)
+  let seer = &c.seers[c.watched]
+  let sees = if c.plants[p].is_post then Seers.sees_post(seer, c.plants[p].foot, c.plants[p].high, c.plants[p].wide)
+      else Seers.sees(seer, eye, c.plants[p].size)
+  Casts.take_sight(&c, b, Seers.size_in(seer, eye, c.plants[p].size), sees, Gekkos.of("0.07"), Gekkos.of("0.02"))
+  if not c.plants[p].sways { return }
+  if is_awake(c, b) {
+    c.plants[p].cue = none
+    Poses.run(&c.bodies[b].own, c.bodies[b].speed.times(c.world.time))
+    for _ in 0..64 {
+      let e = Poses.next_event(&c.bodies[b].own, &c.poses) else { break }
+      c.plants[p].cue = e.kind
+    }
+    if c.bodies[b].sight & Casts.is_seen != 0 { pose(&c, b) }
+  }
+  if c.plants[p].cue == Poses.ended { c.plants[p].sways = false }
+}
+/// `doAnimation` of the managers, each for its own.
+export positional fn act_all(c: &Casts.Cast) {
+  for row in 0..Herbals.kinds { for p in 0..c.plant_count { if c.plants[p].row == row { act(&c, p) } } }
+}
+/// `collisionCallback`: it sways when somebody brushes past.
+export positional fn brush(
+  c: &Casts.Cast,
+  p: u32 in 0..Casts.plants_most,
+  who: u16 in 0..Casts.bodies_most,
+  speed: Points.Point,
+) {
+  let b = u16(Casts.first_plant + p)
+  if c.bodies[b].sight & Casts.is_seen == 0 or c.plants[p].sways { return }
+  if Casts.place_of(c, who).y.less(c.bodies[b].w.at.y.minus(Gekkos.of("5"))) { return }
+  if not Gekkos.size_of(speed.x).above(Gekkos.one) and not Gekkos.size_of(speed.z).above(Gekkos.one) { return }
+  sway(&c, p)
+}
+/// `earthquakeCallBack`: also when the ground shakes.
+export positional fn sway(c: &Casts.Cast, p: u32 in 0..Casts.plants_most) {
+  if c.plants[p].sways { return }
+  Poses.start(&c.bodies[Casts.first_plant + p].own, c.poses, 0, true)
+  c.plants[p].sways = true
+}

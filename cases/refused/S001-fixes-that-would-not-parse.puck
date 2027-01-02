@@ -1,0 +1,9 @@
+// `--fix` leaves a file as it is where its fixes would leave a text that does not parse, here for the second mistake,
+// which no edit mends.
+// puckc check --fix fails "leaves every file as it was"
+module Half
+fn f(a: u32) -> bool {
+  let b = a == 1 && a == 2  // says S007 fix
+  let c = (a a)  // says S001 no edit
+  return b and c == a
+}

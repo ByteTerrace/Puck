@@ -1,0 +1,12 @@
+module Lamps
+export struct Lamp { light: u32 = 0 }
+input other: Lamp
+state { lamp: Lamp }
+positional fn brighten(lamp: &Lamp) { lamp.light = 1 }
+tick {
+  let copy = lamp
+  brighten(&copy)  // says T026 placeholder "stack(copy)"
+  brighten(&lamp.light)  // says T026 placeholder "writable" "Lamp"
+  brighten(&other)  // says T026 placeholder "writable" "Lamp"
+  other.brighten()  // says N011 "read-only"
+}

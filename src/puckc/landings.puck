@@ -586,7 +586,7 @@ export positional fn page_run(room: &Supplies.Supply, said: [u8], world: [u8]) -
 
 /// How many tests a check that passed says it ran: the sentence behind the one that its report begins with. Nothing
 /// where [said] has no report.
-export positional fn tests_of(said: [u8]) -> [u8] {
+positional fn tests_of(said: [u8]) -> [u8] {
   let report = report_of(said)
   let from = Texts.find(text = report, part = ". ") else { return "" }
   let rest = report[min(sat(from + 2), length(report))..]
@@ -1598,7 +1598,7 @@ example {
 // ---- The kept folder
 
 /// Returns whether a line of [text] is [line], without the blanks around it.
-export positional fn has_line(text: [u8], line: [u8]) -> bool {
+positional fn has_line(text: [u8], line: [u8]) -> bool {
   let r = stack(Texts.Cursor(rest = text))
   while r.rest != "" bound greatest(u32) { if Texts.trimmed(r.read_part('\n')) == line { return true } }
   return false
@@ -1666,7 +1666,7 @@ example {
 
 /// Whether [line] is the summary of a `check --each` whose programs all passed: with all of their blocks run every way,
 /// or not.
-export positional fn is_all_passed(line: [u8]) -> bool {
+positional fn is_all_passed(line: [u8]) -> bool {
   if Texts.starts_with(text = line, front = "No program of ") {
     return Texts.ends_with(text = line, end = Eaching.not_every_way_of)
   }

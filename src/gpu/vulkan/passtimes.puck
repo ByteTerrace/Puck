@@ -1,9 +1,10 @@
 /// Tells how long the card takes for each pass (`spec/frame.md` §7), by two timestamps for each pass and frame in
 /// flight. They are read when the fence of their frame has signalled, and never waited for. Only the frame thread calls
 /// this, but for [open] and [close].
-raw module PassTimes
+module PassTimes
 import Device
 import FramePrograms
+import HostTables
 import Sorts
 import Texts
 import Vk
@@ -27,8 +28,22 @@ export struct Block {
   period: u64                        // One step of the card's clock, in 1/65,536 ns.
   mask: u64                          // The bits that a timestamp has.
   asked: [u32; 2]                    // Entries that a frame in flight measures, or 0 once they are read.
-  counts: [u32; entries]             // Times of each entry in samples.
-  samples: [[u32; most_samples]; entries]      // In ns.
+  taken: Samples
+}
+
+/// The times of each entry since the last report. Zeros are none. A card that takes its times by other means than the
+/// queries of [Block] keeps them here too, and so writes the same report.
+export struct Samples {
+  counts: [u32; entries]             // Times of each entry.
+  times: [[u32; most_samples]; entries]        // In ns.
+}
+
+/// Adds a time of [ns] nanoseconds to the entry [e]. A full one takes no more.
+export fn add(s: &Samples, e: u32 in 0..entries, ns: u64) {
+  let n = s.counts[e]
+  if n >= most_samples { return }
+  s.times[e][n] = u32(min(ns, greatest(u32)))
+  s.counts[e] = n + 1
 }
 
 // A timestamp as the driver gives it, and whether the card wrote it.
@@ -37,18 +52,18 @@ struct Stamp { at: u64 there: u64 }
 /// Makes the queries. A queue without timestamps is told of once, and then nothing is measured.
 export fn open(t: &Block, host: Host, d: &Device.Block) {
   let card = stack(Vk.PhysicalDeviceProperties)
-  d.instance.getPhysicalDeviceProperties(d.physical, &card)
+  unsafe { d.instance.getPhysicalDeviceProperties(d.physical, &card) }
   let queues = stack([Vk.QueueFamilyProperties; 16])
   let count = stack([u32; 1])
   count[0] = length(queues)
-  d.instance.getPhysicalDeviceQueueFamilyProperties(d.physical, address(count), address(queues))
+  unsafe { d.instance.getPhysicalDeviceQueueFamilyProperties(d.physical, address(count), address(queues)) }
   let bits = queues[d.family & 15].timestampValidBits
-  t.period = in_65536ths(load(u32, address(card.limits.timestampPeriod)))
+  unsafe { t.period = in_65536ths(load(u32, address(card.limits.timestampPeriod))) }
   t.mask = if bits >= 64 then greatest(u64) else (1 << (bits & 63)) - 1
   let info = Vk.QueryPoolCreateInfo(queryType = .timestamp, queryCount = 2 * 2 * entries)
-  if bits == 0 or not Device.created(d.vk.createQueryPool(info, address(t.pool)), address(t.pool)) {
+  if unsafe { bits == 0 or not Device.created(d.vk.createQueryPool(info, address(t.pool)), address(t.pool)) } {
     let line = "this card has no timestamps, so nothing tells how long a pass takes"
-    host.log(text = address(line), length = length(line))
+    HostTables.say(host, line)
   }
 }
 
@@ -72,14 +87,21 @@ export fn close(t: &Block, d: &Device.Block) { if t.pool != 0 { d.vk.destroyQuer
 fn first(frame: u32) -> u32 in 0..=2 * entries { return (frame & 1) * (2 * entries) }
 
 /// Prepares the timestamps of a frame with [passes] passes, outside of its rendering.
-export fn begin(t: &Block, d: &Device.Block, commands: ptr, frame: u32, passes: u32) {
+export unsafe fn begin(t: &Block, d: &Device.Block, commands: ptr, frame: u32, passes: u32) {
   if t.pool == 0 { return }
   d.vk.cmdResetQueryPool(commands, t.pool, first(frame = frame), 2 * entries)
   t.asked[frame & 1] = min(passes, most_passes) + 1
 }
 
 /// Has the card write a timestamp here.
-export fn mark(t: &Block, d: &Device.Block, commands: ptr, frame: u32, entry: u32 in 0..=most_passes, edge: Edge) {
+export unsafe fn mark(
+  t: &Block,
+  d: &Device.Block,
+  commands: ptr,
+  frame: u32,
+  entry: u32 in 0..=most_passes,
+  edge: Edge,
+) {
   if t.pool == 0 { return }
   d.vk.cmdWriteTimestamp2(commands, .all_commands, t.pool, first(frame = frame) + 2 * entry + u32(edge))
 }
@@ -91,53 +113,53 @@ export fn read(t: &Block, d: &Device.Block, frame: u32) {
   if asked == 0 { return }
   t.asked[frame & 1] = 0
   let stamps = stack([Stamp; 2 * entries])
-  let said = d.vk.getQueryPoolResults(
-    t.pool,
-    first(frame = frame),
-    2 * asked,
-    size([Stamp; 2 * entries]),
-    address(stamps),
-    size(Stamp),
-    .result_64 | .with_availability,
-  )
+  let said = unsafe {
+    d.vk.getQueryPoolResults(
+      t.pool,
+      first(frame = frame),
+      2 * asked,
+      size([Stamp; 2 * entries]),
+      address(stamps),
+      size(Stamp),
+      .result_64 | .with_availability,
+    )
+  }
   if said != .success and said != .not_ready { return }
   for e in 0..asked {
     let start = &stamps[2 * e]
     let end = &stamps[2 * e + 1]
-    let n = t.counts[e]
-    if start.there == 0 or end.there == 0 or n >= most_samples { continue }
+    if start.there == 0 or end.there == 0 { continue }
     let steps = min(wrap(end.at - start.at) & t.mask, greatest(u32))
-    t.samples[e][n] = u32(min(wrap(steps * t.period) >> 16, greatest(u32)))
-    t.counts[e] = n + 1
+    t.taken.add(e = e, ns = wrap(steps * t.period) >> 16)
   }
 }
 
 /// Drops what was measured and what is in flight: the next frame has other passes.
 export fn forget(t: &Block) {
   for i in 0..2 { t.asked[i] = 0 }
-  for e in 0..entries { t.counts[e] = 0 }
+  for e in 0..entries { t.taken.counts[e] = 0 }
 }
 
 /// Writes the middle, the mean and the longest time of each entry since the last report, in microseconds, and begins
 /// anew. The mean tells more where the card's clock has coarse steps. The passes go by their number, and `all` is the
 /// frame as a whole. [schema] is that of the plan whose passes they are. Returns `false` if nothing was measured.
-export fn report(t: &Block, w: &Texts.Writer, schema: [u8; 32]) -> bool {
-  let frames = t.counts[whole]
+export fn report(s: &Samples, w: &Texts.Writer, schema: [u8; 32]) -> bool {
+  let frames = s.counts[whole]
   if frames == 0 { return false }
   w.write("passes: ")
   w.write_number(frames)
   w.write(" frames of ")
   w.write_hex(schema[0..4])
   w.write(", us middle/mean/longest:")
-  for i in 0..most_passes { if t.counts[i + 1] != 0 { t.write_entry(w = &w, e = i + 1) } }
-  t.write_entry(w = &w, e = whole)
+  for i in 0..most_passes { if s.counts[i + 1] != 0 { s.write_entry(w = &w, e = i + 1) } }
+  s.write_entry(w = &w, e = whole)
   return true
 }
 
-fn write_entry(t: &Block, w: &Texts.Writer, e: u32 in 0..entries) {
-  let n = min(t.counts[e], most_samples)
-  t.counts[e] = 0
-  let all = &t.samples[e][0..n]
+fn write_entry(s: &Samples, w: &Texts.Writer, e: u32 in 0..entries) {
+  let n = min(s.counts[e], most_samples)
+  s.counts[e] = 0
+  let all = &s.times[e][0..n]
   Sorts.sort(items = &all, scratch = stack([u32; most_samples]))
   w.write(" ")
   if e == whole { w.write("all") } else { w.write_number(e - 1) }

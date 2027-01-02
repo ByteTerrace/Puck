@@ -127,10 +127,13 @@ export positional fn results(c: &Writing.Writer, node: u32, at: u32) -> Writing.
     return c.broken()
   }
   if at >= own.of_pass {
+    // Passes run as they are declared.
     c.s.tell(
       .E003,
       node,
-      "A compute pass cannot read `{a}` yet\nhelp: Read the output of an earlier pass.\nplaceholder: 0",
+      if at == own.of_pass
+          then "`{a}` cannot read its own results\nhelp: Read those of a pass that is declared above it.\nplaceholder: 0"
+          else "`{a}` has not run yet where this pass does, as passes run in the order of their declarations\nhelp: Move `pass {a}` above this pass.\nplaceholder: 0",
       c.s.word(node, 0),
       "",
     )
@@ -313,8 +316,8 @@ positional fn sampled(c: &Writing.Writer, at: u32, moment: Modules.Reads) -> u32
   return c.draft.pure(step, stack([at]))
 }
 
-// The step that makes the place from which the members and elements on the way to [at] are taken.
-positional fn root(c: &Writing.Writer, at: u32) -> Core.Step {
+/// The step that makes the place from which the members and elements on the way to [at] are taken.
+export positional fn root(c: &Writing.Writer, at: u32) -> Core.Step {
   var step = c.draft.maker(at)
   while step.op == .member or step.op == .element or step.op == .holding or step.op == .whole bound nowhere {
     step = c.draft.maker(c.draft.reads(step)[0] else nowhere)

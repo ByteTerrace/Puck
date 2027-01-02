@@ -11,6 +11,7 @@ import Lists
 import Readers
 import Supplies
 import Unwinding
+import Views
 
 const none_such: i64 = -1
 const rbp: u8 = 5
@@ -102,7 +103,7 @@ export positional fn begin(
 // Has nothing lie on the stack but the return address, on top.
 positional fn clear(to: &Found) {
   to.back = 0
-  for r in 0..32 { to.saved[r] = none_such }
+  to.saved = none_such
 }
 
 // Finds where everything lies where so many steps of a part stand.
@@ -170,7 +171,7 @@ positional fn ends(t: &Trial, row: Unwinding.Row, at: u32, to: &Found) -> bool {
       bytes = byte(&t, place + 3)
       place = min(place + 4, far)
     } else if byte(&t, place + 1) == add_long {
-      for k: u32 in 0..4 { bytes = bytes | (i64(byte(&t, place + 3 + k)) << (8 * k)) }
+      bytes = Views.read_number(t.code, place + 3, 4, 0u32)
       place = min(place + 7, far)
     }
   }
@@ -193,7 +194,7 @@ positional fn ends(t: &Trial, row: Unwinding.Row, at: u32, to: &Found) -> bool {
   if last == jmp_short {
     if by >= 128 { by = by | sign_above }
   } else {
-    for k: u32 in 1..4 { by = by | (u32(byte(&t, place + 1 + k)) << (8 * k)) }
+    by = Views.read_number(t.code, place + 1, 4, 0u32)
   }
   let next: u32 = wrap(place + (if last == jmp_short then 2 else 5))
   if not leaves(&t, row, wrap(origin.code + offset + wrap(next + by))) { return false }

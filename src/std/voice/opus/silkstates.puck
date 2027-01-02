@@ -280,13 +280,6 @@ export struct DecodeWish {
   enable_deep_plc: i32 = 0
 }
 
-/// See `silk_TOC_struct` of the reference.
-export struct Toc {
-  vadflag: i32 = 0
-  vadflags: [i32; 3]
-  inband_fecflag: i32 = 0
-}
-
 /// See `silk_decoder` of the reference.
 export struct Decoder {
   channel_state: [DecoderState; OpusSizes.decoder_num_channels]

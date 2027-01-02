@@ -1,6 +1,6 @@
 /// What another program does at the wrong moment, and what cannot be read: neither may take the work of anybody, and
 /// what is refused leaves everything as it was. A disk that fails is for [gitfaults](../gitfaults/README.md).
-raw module GitLossTrials
+module GitLossTrials
 import FileSystem
 import Git
 import GitCommits
@@ -91,7 +91,7 @@ positional fn creators(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source) 
     other.close()
     let all = stack(Lists.List(FileSystem.Entry))
     let is_read = FileSystem.list(top, &t.room, &all, &disk)
-    let has_draft = any(for it in all.used() { Texts.find(text = it.path, part = ".puck-") != none })
+    let has_draft = any(for it in all.used() { Texts.contains(text = it.path, part = ".puck-") })
     t.holds("with nothing of the first", is_read and not has_draft)
   }
   let r = stack(Git.Repository)
@@ -163,7 +163,7 @@ positional fn leftovers(t: &GitRuns.Run, one: GitIds.Id, two: GitIds.Id, from: &
   let id = t.commit("four", &from)
   let text = stack(Lists.List(u8))
   let c = stack(GitObjects.Commit)
-  let is_read = t.r.store.read_as(id, .commit, &text, &t.room, &why) and c.parse(text.used(), t.r.naming)
+  let is_read = t.r.store.read_commit(id, &c, &text, &t.room, &why)
   t.goes("and the next commit", is_read and c.parents == 1 and c.parent(0) == last.id, &why)
   t.holds("takes it away", not t.is_there("loss/.git/MERGE_HEAD"))
   t.put("loss/.git/MERGE_HEAD", t.room.joined(stack([GitIds.digits(one, t.r.naming, digits), "\n"])))

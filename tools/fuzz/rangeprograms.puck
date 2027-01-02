@@ -1,0 +1,872 @@
+/// Programs that work small whole numbers out on several ways, behind questions, early returns and loops, and then
+/// claim something of one of them that is false by one at one end or in one number of all. Whoever checks this has to
+/// join what holds on each way. All that a drawn function can be handed is tried here, so what its numbers can be is
+/// counted and not reasoned.
+module RangePrograms
+import Decisions
+import Lists
+import Shapes
+import Supplies
+
+const most_points: u32 = 4096
+const parameters: u32 = 3
+const most_names: u32 = 9
+/// How many functions a program has that is worth the start of a check.
+export const functions: u32 = 12
+/// How many numbers beside the least one a parameter of these has at most.
+export const widest: u32 = 20
+const levels: u32 = 5      // How many values can wait for each other while one is worked out.
+const most_depth: u32 = 3  // How many blocks can stand in each other.
+
+// Past this no name goes, whatever a check believes of the ways, so that nothing can leave its type.
+const most_size: i64 = 1 << 24
+const most_sum: i64 = 1 << 30
+
+// The elements of the row that is read, and the end of what the function that is called takes.
+const row_length: i32 = 64
+
+// What a function claims at its end.
+enum Claim: u8 { type_range = 0 divisor = 1 index = 2 argument = 3 }
+
+struct Values { at: [i32; most_points] }
+struct Truths { at: [bool; most_points] }
+
+// The type of a name.
+enum Form: u8 { whole = 0 byte = 1 plus = 2 short = 3 }
+struct Kind { form: Form letter: [u8] type: [u8] low: i32 high: i32 }
+const forms: [Kind] = [
+  Kind(form = .whole, letter = "v", type = "i32", low = least(i32), high = greatest(i32)),
+  Kind(form = .byte, letter = "w", type = "i8", low = -128, high = 127),
+  Kind(form = .plus, letter = "x", type = "u8", low = 0, high = 255),
+  Kind(form = .short, letter = "y", type = "i16", low = -32768, high = 32767)
+]
+
+struct Program {
+  room: Supplies.Supply
+  points: u32 in 0..=most_points       // How many ways there are to call the function.
+  names: [Values; most_names]          // What each name holds, by the point.
+  sizes: [i64 in 0..=most_sum; most_names]             // What its magnitude cannot pass by the steps that made it.
+  is_open: [bool; most_names]          // Whether it can be set again.
+  forms: [Form; most_names]
+  is_member: [bool; most_names]        // Whether it is one of the members of `s`.
+  count: u32 in 0..=most_names
+  version: u32                         // Another one each time that a name is set or ends.
+  old_version: u32                     // That of the value that can be written once more.
+  old_text: [u8]
+  old_values: Values
+  old_size: i64 in 0..=most_sum
+  has_odd: bool                        // Whether the value that is drawn is only right where it stands.
+  work: [Values; levels]
+  asked: [Truths; levels]
+  runs: [Truths; most_depth + 1]       // Whether a point gets into the block at each depth.
+  here: u32 in 0..=most_depth           // How deep the block is that is drawn.
+  is_plain: bool                       // Whether a value stands behind a question of its own, where fewer calls get.
+  has_left: Truths                     // Whether it left by an early return.
+  left: u32                            // How many steps may still be drawn.
+  loops: u32                           // How many loops the function has.
+}
+
+/// Draws a program from [d], and writes it to [to], in memory of [room]. It has at most [count] functions, and no
+/// parameter has more than [most] + 1 numbers.
+export positional fn draw(
+  d: &Decisions.Decisions,
+  room: &Supplies.Supply,
+  to: &Lists.List(u8),
+  count: u32,
+  most: u32 in 1..=widest,
+) {
+  let p = stack(Program)
+  p.room = room
+  let is_false = d.is_so(75)
+  p.room.push_all(&to, "/// Drawn by tools/fuzz.\nmodule Made\n")
+  p.room.push_all(&to, "const row: [i32; ")
+  p.room.push_number(&to, u32(row_length))
+  p.room.push_all(&to, "] = [for i: i32 in 0..")
+  p.room.push_number(&to, u32(row_length))
+  p.room.push_all(&to, " { i }]\npositional fn taken(x: i32 in 0..")
+  p.room.push_number(&to, u32(row_length))
+  p.room.push_all(&to, ") -> i32 { return x }\n")
+  p.room.push_all(
+    &to,
+    "positional fn less(a: i32, b: i32) -> i32 in 0..=500 where a >= b { return min(sat(a - b), 500) }\n",
+  )
+  p.room.push_all(&to, "positional fn half(a: i32 in 0..=99) -> i32 in 0..=49 where result * 2 <= a { return a / 2 }\n")
+  p.room.push_all(&to, "struct Kept {\n")
+  for n in parameters..most_names {
+    for kind in forms {
+      p.room.push_parts(&to, ["  ", kind.letter, p.room.decimal(n), ": ", kind.type, "\n"])
+    }
+  }
+  p.room.push_all(&to, "}\n")
+  for k in 0..count {
+    let group = d.open()
+    if k == 0 or d.is_so(90) { draw_function(&p, &d, &to, k, is_false, most) }
+    d.close(group)
+  }
+}
+
+// A number that has room by the sizes of what made it. One that has not is a mistake of the drawer.
+positional fn fit(n: i64) -> i32 {
+  if n < least(i32) or n > greatest(i32) { fault("a drawn number left its type") }
+  return i32(n)
+}
+
+positional fn write(p: &Program, to: &Lists.List(u8), text: [u8]) { p.room.push_all(&to, text) }
+
+positional fn write_number(p: &Program, to: &Lists.List(u8), n: i64) {
+  if n < 0 {
+    write(&p, &to, "(-")
+    p.room.push_number(&to, u64(abs(max(n, -(1 << 40)))))
+    write(&p, &to, ")")
+  } else {
+    p.room.push_number(&to, u64(n))
+  }
+}
+
+// Writes the name where it is read, as an `i32`.
+positional fn write_name(p: &Program, to: &Lists.List(u8), name: u32) {
+  let is_whole = name < parameters or name >= most_names or p.forms[name] == .whole
+  if not is_whole { write(&p, &to, "i32(") }
+  write_place(&p, &to, name)
+  if not is_whole { write(&p, &to, ")") }
+}
+
+// Writes the name where it is set.
+positional fn write_place(p: &Program, to: &Lists.List(u8), name: u32) {
+  let own = min(name, most_names - 1)
+  if own < parameters {
+    write(&p, &to, "p")
+  } else {
+    if p.is_member[own] { write(&p, &to, "s.") }
+    let kind = first(for it in forms where it.form == p.forms[own]) else forms[0]
+    write(&p, &to, kind.letter)
+  }
+  p.room.push_number(&to, name)
+}
+
+positional fn draw_function(
+  p: &Program,
+  d: &Decisions.Decisions,
+  to: &Lists.List(u8),
+  k: u32,
+  is_false: bool,
+  most: u32 in 1..=widest,
+) {
+  p.points = 1
+  p.count = parameters
+  p.version = 1
+  p.old_version = 0
+  p.loops = 0
+  p.is_plain = false
+  p.left = 3 + d.below(5)
+  let lows = stack([i32; parameters])
+  let ends = stack([i32; parameters])
+  write(&p, &to, "fn f")
+  p.room.push_number(&to, k)
+  write(&p, &to, "(")
+  for n: u32 in 0..parameters {
+    let spread: u32 = if n < 2 then 1 + d.below(most) else 1 + d.below(min(most, 6))
+    lows[n] = i32(d.below(24)) - (if d.is_so(50) then 16 else 0)
+    ends[n] = lows[n] + i32(spread)
+    p.points = min(p.points * (spread + 1), most_points)
+    p.sizes[n] = 64
+    p.is_open[n] = false
+    p.forms[n] = .whole
+    p.is_member[n] = false
+    if n > 0 { write(&p, &to, ", ") }
+    write_name(&p, &to, n)
+    write(&p, &to, ": i32 in ")
+    write_number(&p, &to, lows[n])
+    write(&p, &to, "..=")
+    write_number(&p, &to, ends[n])
+  }
+  write(&p, &to, ") -> i32 {\n")
+  // The points count through all calls, the first parameter fastest.
+  var each: u32 = 1
+  for n: u32 in 0..parameters {
+    let count = u32(clamp(ends[n] - lows[n], 0, 40)) + 1
+    for at in 0..p.points { p.names[n].at[at] = lows[n] + i32(at / each % count) }
+    each = min(each * count, most_points)
+  }
+  p.has_left = Truths()
+  for at in 0..p.points { p.runs[0].at[at] = true }
+  write(&p, &to, "  let s = stack(Kept)\n")
+  draw_block(&p, &d, &to, 0)
+  if is_false { write_claim(&p, &d, &to) } else { write_result(&p, &d, &to, k, &lows, &ends) }
+}
+
+// ---- Values
+
+positional fn draw_constant(p: &Program, d: &Decisions.Decisions, near: u32) -> i32 {
+  // Next to what some name can be, since that is where a question divides.
+  let name = min(near, most_names - 1)
+  let at = min(d.below(max(p.points, 1)), most_points - 1)
+  let most: i32 = 1 << 20
+  return clamp(p.names[name].at[at], -most, most) + (if d.is_so(40) then i32(d.below(3)) - 1 else 0)
+}
+
+positional fn any_name(p: &Program, d: &Decisions.Decisions) -> u32 { return d.below(max(p.count, 1)) }
+
+// Puts the constant [n] at [level], and returns its size.
+positional fn put_constant(p: &Program, to: &Lists.List(u8), level: u32, n: i32) -> i64 in 0..=most_sum {
+  let own = min(level, levels - 1)
+  for at in 0..p.points { p.work[own].at[at] = n }
+  write_number(&p, &to, n)
+  return min(abs(i64(n)), most_sum)
+}
+
+// Writes a value made of up to [deep] steps and puts it at [level]. Returns what its magnitude cannot pass.
+positional fn draw_value(
+  p: &Program,
+  d: &Decisions.Decisions,
+  to: &Lists.List(u8),
+  level: u32,
+  deep: u32 in 0..=3,
+) -> i64 in 0..=most_sum depth deep + 1 {
+  let own = min(level, levels - 1)
+  let next = min(own + 1, levels - 1)
+  let name = min(any_name(&p, &d), most_names - 1)
+  if deep == 0 or own == next or d.is_so(30) {
+    if d.is_so(15) { return put_constant(&p, &to, own, i32(d.below(12)) - 3) }
+    for at in 0..p.points { p.work[own].at[at] = p.names[name].at[at] }
+    write_name(&p, &to, name)
+    return p.sizes[name]
+  }
+  let how = d.below(22)
+  if how >= 13 { return draw_odd(&p, &d, &to, own, how) }
+  if how == 0 {
+    write(&p, &to, "abs(")
+    let size = draw_value(&p, &d, &to, own, deep - 1)
+    write(&p, &to, ")")
+    for at in 0..p.points { p.work[own].at[at] = fit(abs(i64(p.work[own].at[at]))) }
+    return size
+  }
+  if how <= 3 {
+    // By a constant, which a product needs so that sizes stay small.
+    let by = i32(d.below(6)) + 2
+    write(&p, &to, "(")
+    let size = draw_value(&p, &d, &to, own, deep - 1)
+    write(&p, &to, if how == 1 then " * " else if how == 2 then " / " else " % ")
+    write_number(&p, &to, by)
+    write(&p, &to, ")")
+    for at in 0..p.points {
+      let a = p.work[own].at[at]
+      p.work[own].at[at] = if how == 1 then fit(i64(a) * by) else if how == 2 then a / by else a % by
+    }
+    return if how == 1 then min(size, most_size) * by else size
+  }
+  if how == 4 {
+    write(&p, &to, "(if ")
+    draw_question(&p, &d, &to, own, 0)
+    // A question inside the first value takes the place of this one.
+    let answers = stack(Truths)
+    answers = p.asked[own]
+    let was_plain = p.is_plain
+    p.is_plain = true
+    write(&p, &to, " then ")
+    let a = draw_value(&p, &d, &to, own, deep - 1)
+    write(&p, &to, " else ")
+    let b = draw_value(&p, &d, &to, next, 0)
+    p.is_plain = was_plain
+    write(&p, &to, ")")
+    for at in 0..p.points { if not answers.at[at] { p.work[own].at[at] = p.work[next].at[at] } }
+    return max(a, b)
+  }
+  let is_named = how == 5 or how == 6
+  write(&p, &to, if how == 5 then "min(" else if how == 6 then "max(" else "(")
+  let a = draw_value(&p, &d, &to, own, deep - 1)
+  write(&p, &to, if is_named then ", " else if how <= 9 then " + " else " - ")
+  let b = draw_value(&p, &d, &to, next, deep - 1)
+  write(&p, &to, ")")
+  for at in 0..p.points {
+    let x = p.work[own].at[at]
+    let y = p.work[next].at[at]
+    p.work[own].at[at] = if how == 5 then min(x, y)
+        else if how == 6 then max(x, y)
+        else fit(if how <= 9 then i64(x) + y else i64(x) - y)
+  }
+  return if is_named then max(a, b) else min(a, most_size * 8) + min(b, most_size * 8)
+}
+
+// What an operator does that has another way out, or that takes only the low bits, of a name and maybe a second one. The
+// second one stands a level further, so the last level cannot ask for this. Some calls that get here take the one way
+// and some the other: so a message that it is always or never so is false, and only the name is left where none differ.
+positional fn draw_odd(
+  p: &Program,
+  d: &Decisions.Decisions,
+  to: &Lists.List(u8),
+  level: u32,
+  how: u32,
+) -> i64 in 0..=most_sum {
+  let own = min(level, levels - 1)
+  let next = min(own + 1, levels - 1)
+  let other = i32(d.below(9)) - 2
+  let first = stack(Lists.List(u8))
+  let second = stack(Lists.List(u8))
+  let size = draw_plain(&p, &d, &first, own)
+  let is_two = how <= 14 or how == 20
+  if is_two { let _ = draw_plain(&p, &d, &second, next) }
+  let made = stack(Values)
+  var one: u32 = 0
+  var two: u32 = 0
+  for at in 0..p.points {
+    let a = p.work[own].at[at]
+    let b = if is_two then p.work[next].at[at] else 0
+    let low = i64(a) & 255
+    made.at[at] = if how == 13 then (if b == 0 then other else fit(i64(a) / b))
+        else if how == 14 then (if b == 0 then other else fit(i64(a) % b))
+        else if how == 15 then (if a < 0 or a >= row_length then other else a)
+        else if how == 16 then fit(low)
+        else if how == 17 then clamp(a, 0, 255)
+        else if how == 18 then fit(if low > 127 then low - 256 else low)
+        else if how == 20 then (if a >= b then fit(min(i64(a) - b, 500)) else other)
+        else if how == 21 then (if a < 0 or a > 99 then other else a / 2)
+        else if other > 2 then a >> 1
+        else a & 7
+    if not p.runs[p.here].at[at] or p.has_left.at[at] { continue }
+    let is_whole = if how <= 14 then b != 0
+        else if how == 15 then a >= 0 and a < row_length
+        else if how == 20 then a >= b
+        else if how == 21 then a >= 0 and a <= 99
+        else made.at[at] == a
+    if is_whole { one = one + 1 } else { two = two + 1 }
+  }
+  if one == 0 or two == 0 or p.is_plain {
+    write(&p, &to, first.used())
+    return size
+  }
+  p.work[own] = made
+  p.has_odd = true
+  write(
+    &p,
+    &to,
+    if how == 15 then "(row["
+        else if how == 16 then "i32(wrap(u8("
+        else if how == 17 then "i32(sat(u8("
+        else if how == 18 then "i32(wrap(i8("
+        else if how == 20 then "(less("
+        else if how == 21 then "(half("
+        else "(",
+  )
+  write(&p, &to, first.used())
+  if is_two {
+    write(&p, &to, if how == 13 then " / " else if how == 14 then " % " else ", ")
+    write(&p, &to, second.used())
+  }
+  if how == 19 { write(&p, &to, if other > 2 then " >> 1" else " & 7") }
+  if how <= 15 or how >= 20 {
+    write(&p, &to, if how == 15 then "] else " else if how >= 20 then ") else " else " else ")
+    write_number(&p, &to, other)
+  }
+  write(&p, &to, if how >= 16 and how <= 18 then ")))" else ")")
+  return max(size, 256)
+}
+
+// ---- Questions
+
+// Writes a question and puts its answers at [level].
+positional fn draw_question(
+  p: &Program,
+  d: &Decisions.Decisions,
+  to: &Lists.List(u8),
+  level: u32,
+  deep: u32 in 0..=2,
+) depth deep + 1 {
+  let own = min(level, levels - 1)
+  let next = min(own + 1, levels - 1)
+  if deep > 0 and own != next and d.is_so(45) {
+    let how = d.below(3)
+    write(&p, &to, if how == 2 then "not (" else "(")
+    draw_question(&p, &d, &to, own, deep - 1)
+    if how == 2 {
+      for at in 0..p.points { p.asked[own].at[at] = not p.asked[own].at[at] }
+    } else {
+      write(&p, &to, if how == 0 then " and " else " or ")
+      draw_question(&p, &d, &to, next, deep - 1)
+      for at in 0..p.points {
+        let a = p.asked[own].at[at]
+        let b = p.asked[next].at[at]
+        p.asked[own].at[at] = if how == 0 then a and b else a or b
+      }
+    }
+    write(&p, &to, ")")
+    return
+  }
+  // The values are kept apart from those that wait at this level.
+  let left = stack(Values)
+  let kept = stack(Values)
+  kept = p.work[own]
+  let _ = draw_plain(&p, &d, &to, own)
+  left = p.work[own]
+  let how = d.below(6)
+  write(
+    &p,
+    &to,
+    if how == 0 then " < "
+        else if how == 1 then " <= "
+        else if how == 2 then " > "
+        else if how == 3 then " >= "
+        else if how == 4 then " != "
+        else " == ",
+  )
+  if d.is_so(55) {
+    // A number that the left side can be, or its neighbour.
+    let at = min(d.below(max(p.points, 1)), most_points - 1)
+    let n = clamp(left.at[at], -(1 << 24), 1 << 24) + (if d.is_so(40) then i32(d.below(3)) - 1 else 0)
+    let _ = put_constant(&p, &to, own, n)
+  } else {
+    let _ = draw_plain(&p, &d, &to, own)
+  }
+  for at in 0..p.points {
+    let x = left.at[at]
+    let y = p.work[own].at[at]
+    p.asked[own].at[at] = if how == 0 then x < y
+        else if how == 1 then x <= y
+        else if how == 2 then x > y
+        else if how == 3 then x >= y
+        else if how == 4 then x != y
+        else x == y
+  }
+  p.work[own] = kept
+}
+
+// A value to ask about: mostly a name, or how two of them lie to each other.
+positional fn draw_plain(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8), level: u32) -> i64 in 0..=most_sum {
+  let own = min(level, levels - 1)
+  let a = min(any_name(&p, &d), most_names - 1)
+  let b = min(any_name(&p, &d), most_names - 1)
+  let how = d.below(10)
+  if how < 6 {
+    for at in 0..p.points { p.work[own].at[at] = p.names[a].at[at] }
+    write_name(&p, &to, a)
+    return p.sizes[a]
+  }
+  let by = 2 + i32(d.below(5))
+  write(&p, &to, if how == 8 then "abs(" else "(")
+  write_name(&p, &to, a)
+  write(&p, &to, if how == 6 then " + " else if how == 9 then " % " else " - ")
+  if how == 9 { write_number(&p, &to, by) } else { write_name(&p, &to, b) }
+  write(&p, &to, ")")
+  for at in 0..p.points {
+    let x = i64(p.names[a].at[at])
+    let y = i64(p.names[b].at[at])
+    p.work[own].at[at] = fit(if how == 6 then x + y
+        else if how == 7 then x - y
+        else if how == 8 then abs(x - y)
+        else x % by)
+  }
+  return min(p.sizes[a] + p.sizes[b], most_sum)
+}
+
+// ---- Steps
+
+positional fn write_front(p: &Program, to: &Lists.List(u8), depth_: u32) {
+  p.room.push_repeated(&to, ' ', u64(2 * (min(depth_, 8) + 1)))
+}
+
+positional fn draw_block(
+  p: &Program,
+  d: &Decisions.Decisions,
+  to: &Lists.List(u8),
+  at_depth: u32 in 0..=most_depth,
+) depth 2 * (most_depth - at_depth) + 1 bound 4096 {
+  p.here = at_depth
+  // What a block makes known ends with it.
+  let before = p.count
+  let count = if at_depth == 0 then 9 else 1 + d.below(3)
+  for n in 0..count {
+    if p.left == 0 {
+      if n > 0 { break }
+    }
+    p.left = sat(p.left - 1)
+    let how = d.below(10)
+    if (how < 3 or n + p.count == parameters) and p.count < most_names {
+      draw_name(&p, &d, &to, at_depth)
+      continue
+    }
+    if (how < 5 and at_depth > 0) or (how < 4 and p.count > parameters) {
+      draw_set(&p, &d, &to, at_depth, false)
+      continue
+    }
+    if at_depth == most_depth {
+      draw_set(&p, &d, &to, at_depth, false)
+      continue
+    }
+    if how == 9 and p.loops < 2 {
+      draw_loop(&p, &d, &to, at_depth)
+      continue
+    }
+    draw_ways(&p, &d, &to, at_depth)
+  }
+  // The names of the whole function stay for its end.
+  if at_depth > 0 {
+    p.count = min(before, most_names)
+    p.version = sat(p.version + 1)
+  }
+  p.here = sat(at_depth - 1)
+}
+
+// Makes a name, which can be set again if it is a `var`.
+positional fn draw_name(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8), at_depth: u32) {
+  let name = min(p.count, most_names - 1)
+  let is_member = d.is_so(25)
+  let is_open = is_member or d.is_so(65)
+  let text = stack(Lists.List(u8))
+  var size = draw_once_more(&p, &d, &text)
+  p.is_member[name] = is_member
+  p.is_open[name] = is_open
+  p.forms[name] = .whole
+  write_front(&p, &to, at_depth)
+  // A number that all calls have in the narrower type needs nothing to get there, so there it stays an `i32`.
+  var made: [u8] = text.used()
+  if d.is_so(40) {
+    let kind = forms[1 + d.below(3)]
+    // Most numbers are small, and would never leave the type without being taken many times.
+    let times: i32 = if kind.form == .short then 1000 + i32(d.below(9000)) else 3 + i32(d.below(40))
+    if not leaves(&p, kind) and size <= 256 {
+      for at in 0..p.points { p.work[0].at[at] = fit(i64(p.work[0].at[at]) * times) }
+      made = p.room.joined(["(", made, " * ", p.room.decimal(u32(times)), ")"])
+      size = min(size * times, most_sum)
+    }
+    if leaves(&p, kind) {
+      p.forms[name] = kind.form
+      made = narrowed(&p, &d, kind, made)
+    }
+  }
+  if not is_member { write(&p, &to, if is_open then "var " else "let ") }
+  write_place(&p, &to, name)
+  write(&p, &to, " = ")
+  write(&p, &to, made)
+  write(&p, &to, "\n")
+  p.names[name] = p.work[0]
+  p.sizes[name] = if p.forms[name] == .whole then size else min(size, 32768)
+  p.count = min(name + 1, most_names)
+  // A member was something else before.
+  if is_member { p.version = sat(p.version + 1) }
+  if p.sizes[name] > most_size { cut(&p, &to, at_depth, name) }
+}
+
+// Draws a value, or writes the last one once more, as long as no name in it has changed.
+positional fn draw_once_more(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) -> i64 in 0..=most_sum {
+  if p.old_version == p.version and d.is_so(35) {
+    write(&p, &to, p.old_text)
+    p.work[0] = p.old_values
+    return p.old_size
+  }
+  p.has_odd = false
+  let size = draw_value(&p, &d, &to, 0, 2)
+  if not p.has_odd {
+    p.old_version = p.version
+    p.old_text = p.room.joined([to.used()])
+    p.old_values = p.work[0]
+    p.old_size = size
+  }
+  return size
+}
+
+// Whether some call that gets here has a number that [kind] does not hold.
+positional fn leaves(p: &Program, kind: Kind) -> bool {
+  for at in 0..p.points {
+    if not p.runs[p.here].at[at] or p.has_left.at[at] { continue }
+    if p.work[0].at[at] < kind.low or p.work[0].at[at] > kind.high { return true }
+  }
+  return false
+}
+
+// Brings the value [text] into the type of [kind], by its low bits or to the nearest number of it.
+positional fn narrowed(p: &Program, d: &Decisions.Decisions, kind: Kind, text: [u8]) -> [u8] {
+  let is_wrap = d.is_so(50)
+  let span = i64(kind.high) - kind.low + 1
+  for at in 0..p.points {
+    let n = i64(p.work[0].at[at])
+    if is_wrap {
+      let above = n & max(span - 1, 0)
+      p.work[0].at[at] = fit(if above > kind.high then above - span else above)
+    } else {
+      p.work[0].at[at] = fit(max(i64(kind.low), min(n, i64(kind.high))))
+    }
+  }
+  return p.room.joined([if is_wrap then "wrap(" else "sat(", kind.type, "(", text, "))"])
+}
+
+// Brings a name whose size grew too far back.
+positional fn cut(p: &Program, to: &Lists.List(u8), at_depth: u32, name: u32) {
+  let own = min(name, most_names - 1)
+  if not p.is_open[own] { return }
+  write_front(&p, &to, at_depth)
+  write_place(&p, &to, own)
+  write(&p, &to, " = clamp(")
+  write_name(&p, &to, own)
+  write(&p, &to, ", (-99), 99)\n")
+  p.version = sat(p.version + 1)
+  let depth_ = min(at_depth, most_depth)
+  for at in 0..p.points {
+    if p.runs[depth_].at[at] and not p.has_left.at[at] { p.names[own].at[at] = clamp(p.names[own].at[at], -99, 99) }
+  }
+}
+
+// Sets a name again. In a loop, one adds to it or sets it to what does not hang on it.
+positional fn draw_set(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8), at_depth: u32, is_added: bool) {
+  var name: u32 = most_names
+  for _ in 0..6 {
+    let one = any_name(&p, &d)
+    if (p.is_open[one] else false) and one < p.count { name = one }
+  }
+  if name >= most_names {
+    // Nothing can be set, and a block has something in it.
+    if p.count < most_names { draw_name(&p, &d, &to, at_depth) }
+    return
+  }
+  let depth_ = min(at_depth, most_depth)
+  write_front(&p, &to, at_depth)
+  let text = stack(Lists.List(u8))
+  let size = if is_added then draw_value(&p, &d, &text, 0, 0) else draw_once_more(&p, &d, &text)
+  var made: [u8] = text.used()
+  let kind = first(for it in forms where it.form == p.forms[name]) else forms[0]
+  if kind.form != .whole {
+    if leaves(&p, kind) {
+      made = narrowed(&p, &d, kind, made)
+    } else {
+      // Nobody has to be brought into the type, so a number of it is as good.
+      let n = i32(d.below(100))
+      for at in 0..p.points { p.work[0].at[at] = n }
+      made = p.room.decimal(u32(n))
+    }
+  }
+  write_place(&p, &to, name)
+  write(&p, &to, if is_added then " += " else " = ")
+  write(&p, &to, made)
+  write(&p, &to, "\n")
+  p.version = sat(p.version + 1)
+  for at in 0..p.points {
+    if not p.runs[depth_].at[at] or p.has_left.at[at] { continue }
+    let now = i64(p.names[name].at[at])
+    p.names[name].at[at] = fit(if is_added then now + p.work[0].at[at] else i64(p.work[0].at[at]))
+  }
+  p.sizes[name] = if is_added then min(p.sizes[name], most_size) + min(size, most_size) else max(p.sizes[name], size)
+  if p.sizes[name] > most_size { cut(&p, &to, at_depth, name) }
+}
+
+// An `if`, with another way or an early return, or without.
+positional fn draw_ways(
+  p: &Program,
+  d: &Decisions.Decisions,
+  to: &Lists.List(u8),
+  at_depth: u32 in 0..most_depth,
+) depth 2 * (most_depth - at_depth) bound 4096 {
+  write_front(&p, &to, at_depth)
+  write(&p, &to, "if ")
+  draw_question(&p, &d, &to, 0, 2)
+  let answers = stack(Truths)
+  answers = p.asked[0]
+  if d.is_so(30) {
+    write(&p, &to, " { return 0 }\n")
+    for at in 0..p.points {
+      if p.runs[at_depth].at[at] and answers.at[at] { p.has_left.at[at] = true }
+    }
+    return
+  }
+  write(&p, &to, " {\n")
+  for at in 0..p.points { p.runs[at_depth + 1].at[at] = p.runs[at_depth].at[at] and answers.at[at] }
+  draw_block(&p, &d, &to, at_depth + 1)
+  write_front(&p, &to, at_depth)
+  if d.is_so(55) {
+    write(&p, &to, "} else {\n")
+    for at in 0..p.points { p.runs[at_depth + 1].at[at] = p.runs[at_depth].at[at] and not answers.at[at] }
+    draw_block(&p, &d, &to, at_depth + 1)
+    write_front(&p, &to, at_depth)
+  }
+  write(&p, &to, "}\n")
+}
+
+// A loop of up to five turns that adds to one name, mostly behind a question that is put in each turn.
+positional fn draw_loop(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8), at_depth: u32 in 0..most_depth) {
+  var name: u32 = most_names
+  for one: u32 in parameters..p.count {
+    // How far a member gets in a loop is not worked out, unlike a variable.
+    let own = min(one, most_names - 1)
+    if p.is_open[one] and p.forms[own] == .whole and not p.is_member[own] and d.is_so(60) { name = one }
+  }
+  if name >= most_names { return }
+  p.loops = sat(p.loops + 1)
+  p.version = sat(p.version + 1)
+  let turns = 1 + d.below(5)
+  let limit = min(any_name(&p, &d), most_names - 1)
+  let by = i32(d.below(7)) - 3
+  let end = draw_constant(&p, &d, name)
+  let is_by_limit = d.is_so(50) and limit != name
+  let how = d.below(4)
+  write_front(&p, &to, at_depth)
+  write(&p, &to, "for _ in 0..")
+  p.room.push_number(&to, turns)
+  write(&p, &to, " { ")
+  if how < 3 {
+    write(&p, &to, "if ")
+    write_name(&p, &to, name)
+    write(&p, &to, if how == 0 then " < " else if how == 1 then " > " else " != ")
+    if is_by_limit { write_name(&p, &to, limit) } else { write_number(&p, &to, end) }
+    write(&p, &to, " { ")
+  }
+  write_place(&p, &to, name)
+  write(&p, &to, " += ")
+  write_number(&p, &to, by)
+  write(&p, &to, if how < 3 then " } }\n" else " }\n")
+  for at in 0..p.points {
+    if not p.runs[at_depth].at[at] or p.has_left.at[at] { continue }
+    for _ in 0..turns {
+      let now = p.names[name].at[at]
+      let other = if is_by_limit then p.names[limit].at[at] else end
+      if how == 3 or (if how == 0 then now < other else if how == 1 then now > other else now != other) {
+        p.names[name].at[at] = fit(i64(now) + by)
+      }
+    }
+  }
+  p.sizes[name] = min(p.sizes[name], most_size) + 32
+}
+
+// ---- The end
+
+// Claims of a name what is false for some of the calls that come here.
+positional fn write_claim(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
+  let is_asked = d.is_so(35)
+  if is_asked {
+    write(&p, &to, "  if ")
+    draw_question(&p, &d, &to, 0, 1)
+    write(&p, &to, " {\n")
+  }
+  let name = min(any_name(&p, &d), most_names - 1)
+  let values = &p.names[name]
+  var low = greatest(i32)
+  var high = least(i32)
+  var some: i32 = 0
+  var seen: u32 = 0
+  let which = d.below(most_points)
+  for at in 0..p.points {
+    if p.has_left.at[at] or (is_asked and not p.asked[0].at[at]) { continue }
+    let n = values.at[at]
+    low = min(low, n)
+    high = max(high, n)
+    if seen <= which { some = n }
+    seen = seen + 1
+  }
+  let front = if is_asked then "    " else "  "
+  let how: Claim = if d.is_so(40) then .type_range
+      else if d.is_so(40) then .divisor
+      else if d.is_so(50) then .index
+      else .argument
+  // A range has two ends at least, and a claim that nobody gets to is none.
+  if seen == 0 or low > high or (low == high and how != .divisor) {
+    write(&p, &to, front)
+    write(&p, &to, "return 1\n")
+  } else {
+    let is_low = d.is_so(50)
+    let bottom = i64(low) + (if is_low then 1 else 0)
+    let top = i64(high) - (if is_low then 0 else 1)
+    write(&p, &to, front)
+    match how {
+      type_range {
+        write(&p, &to, "let r: i32 in ")
+        write_number(&p, &to, bottom)
+        write(&p, &to, "..=")
+        write_number(&p, &to, top)
+        write(&p, &to, " = ")
+        write_name(&p, &to, name)
+      }
+      divisor {
+        write(&p, &to, "let r = 99 / (")
+        write_name(&p, &to, name)
+        write(&p, &to, " - ")
+        write_number(&p, &to, if d.is_so(60) then (if is_low then low else high) else some)
+        write(&p, &to, ")")
+      }
+      index {
+        write(&p, &to, "let r = row[")
+        write_name(&p, &to, name)
+        write(&p, &to, " + ")
+        write_number(&p, &to, if is_low then -1 - i64(low) else i64(row_length) - high)
+        write(&p, &to, "]")
+      }
+      argument {
+        write(&p, &to, "let r = taken(")
+        write_name(&p, &to, name)
+        write(&p, &to, " + ")
+        write_number(&p, &to, if is_low then -1 - i64(low) else i64(row_length) - high)
+        write(&p, &to, ")")
+      }
+    }
+    // In one piece the text would make a case of this file.
+    write(&p, &to, "  // ")
+    write(
+      &p,
+      &to,
+      match how { type_range { "says R015" } divisor { "says R002" } index { "says R005" } argument { "says R015" } },
+    )
+    write(&p, &to, "\n")
+    write(&p, &to, front)
+    write(&p, &to, "return r\n")
+  }
+  if is_asked { write(&p, &to, "  }\n  return 0\n") }
+  write(&p, &to, "}\n")
+}
+
+// Returns a name, and tells for some calls what they give, and of all together one number that hangs on each.
+positional fn write_result(
+  p: &Program,
+  d: &Decisions.Decisions,
+  to: &Lists.List(u8),
+  k: u32,
+  lows: &[i32; parameters],
+  ends: &[i32; parameters],
+) {
+  let name = min(any_name(&p, &d), most_names - 1)
+  write(&p, &to, "  return ")
+  write_name(&p, &to, name)
+  write(&p, &to, "\n}\nexample {\n")
+  for _ in 0..4 {
+    let at = min(d.below(max(p.points, 1)), most_points - 1)
+    write(&p, &to, "  f")
+    p.room.push_number(&to, k)
+    write(&p, &to, "(")
+    for n: u32 in 0..parameters {
+      if n > 0 { write(&p, &to, ", ") }
+      write_name(&p, &to, n)
+      write(&p, &to, " = ")
+      write_number(&p, &to, p.names[n].at[at])
+    }
+    write(&p, &to, ") == ")
+    write_number(&p, &to, if p.has_left.at[at] then 0 else p.names[name].at[at])
+    write(&p, &to, "\n")
+  }
+  var sum: u32 = 0
+  for at in 0..p.points { sum = wrap(sum * 31 + wrap(u32(if p.has_left.at[at] then 0 else p.names[name].at[at]))) }
+  write(&p, &to, "  var sum: u32 = 0\n")
+  for back: u32 in 0..parameters {
+    let n = parameters - 1 - back
+    write(&p, &to, "  for ")
+    write_name(&p, &to, n)
+    write(&p, &to, ": i32 in ")
+    write_number(&p, &to, lows[n])
+    write(&p, &to, "..=")
+    write_number(&p, &to, ends[n])
+    write(&p, &to, " {\n")
+  }
+  write(&p, &to, "  sum = wrap(sum * 31 + wrap(u32(f")
+  p.room.push_number(&to, k)
+  write(&p, &to, "(p0 = p0, p1 = p1, p2 = p2))))\n  }\n  }\n  }\n  sum == ")
+  p.room.push_number(&to, sum)
+  write(&p, &to, "\n")
+  write(&p, &to, "}\n")
+}
+
+// Whether each of [shapes] stands in one of 24 programs of two functions, of which [from] is the first.
+positional fn has_all(shapes: [[u8]], from: u32 in 0..=9999) -> bool {
+  return Shapes.all_come(shapes, from, 24, (d, room, to) { draw(&d, &room, &to, 2, 3) })
+}
+
+// Among a few programs each shape comes, or a chance that went to nothing would leave it out in silence.
+example { has_all(["  // says R015", "  // says R002", "  s.v", "for _ in 0..", "sat(u8("], 0) }
+example { has_all(["  sum == ", "wrap(i8("], 8) }
+example { has_all(["  // says R005", "wrap(i16("], 16) }
+example { has_all(["(half("], 24) }
+example { has_all(["] else "], 0) }
+example { has_all(["(less("], 168) }

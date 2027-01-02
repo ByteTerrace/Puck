@@ -367,7 +367,7 @@ export positional fn read_request_head(head: [u8], to: &RequestHead) -> Fault {
   line.rest = read_line(&r) else { return .first_line }
   to.method = line.read_until(' ') else { return .first_line }
   to.target = line.read_until(' ') else { return .first_line }
-  if not is_token(to.method) or to.target == "" or any(for c in to.target { c <= ' ' or c >= delete }) {
+  if not is_token(to.method) or to.target == "" or any(for c in to.target { not Texts.is_graphic(c = c) }) {
     return .first_line
   }
   to.is_1_0 = line.rest == "HTTP/1.0"

@@ -30,6 +30,7 @@ export positional fn told(vector: Vector, memory: &Memory) -> [u8] {
     flags = (from.p & ~DeckProcessors.pushed) | DeckProcessors.always,
     pc = from.pc,
     sequence = 0,
+    floats = 0xEE,
   ))
   for cycle in vector.cycles {
     let asked = cpu.access()

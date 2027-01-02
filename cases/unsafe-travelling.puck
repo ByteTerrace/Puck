@@ -1,0 +1,16 @@
+// A call to Cpu does not stop a caller specializing more. The cell keeps only first in its own image.
+module Counters
+import Cpu
+export struct Box { of: T count: u32 } where T in any
+/// Adds one.
+export fn more(to: &Box(T)) where T in any { to.count = wrap(to.count + (if Cpu.is_there() then 1 else 2)) }
+module Users
+import Counters
+fn two(b: &Counters.Box(u32)) -> u32 {
+  Counters.more(to = &b)
+  return b.count
+}
+module Shared
+unsafe { cell place }
+export struct Rows { of: [u8; N] } where N in 1..=9
+export fn first(of: &Rows(N)) -> u64 where N in 1..=9 { return unsafe { load(u64, address(place)) + of.of[0] else 0 } }

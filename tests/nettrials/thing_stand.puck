@@ -1,6 +1,6 @@
 /// What the stand-ins for storage services have in common: things in containers, whole or in parts, their conditions
 /// and their lists.
-raw module ThingStand
+module ThingStand
 import Crcs
 import Http
 import Instants
@@ -12,13 +12,14 @@ import Views
 
 /// Returns the thing [name] in [box], as a view of one, or an empty one.
 export positional fn find(t: &Stands.Talk, box: [u8], name: [u8]) -> &[Stands.Thing] {
-  let s = &Stands.stand_of(&t)[0]
-  for i in 0..s.things.count {
-    let rest = &s.things.used()[i..i + 1] else { break }
-    if length(rest) == 0 { break }
-    if rest[0].door == t.door and rest[0].is_there and rest[0].box == box and rest[0].name == name { return rest }
+  let all = Stands.stand_of(&t)[0].things.used()
+  let at = first_position(for it in all where it.door == t.door
+      and it.is_there
+      and it.box == box
+      and it.name == name) else {
+    return []
   }
-  return []
+  return &all[at..][0..1] else []
 }
 
 /// Has the container [box] behind [door] be there from the beginning.
@@ -103,8 +104,7 @@ export positional fn headers_of(t: &Stands.Talk, front: [u8]) -> [Http.Header] {
   let j = &Stands.job_of(&t)[0]
   let all = stack(Lists.List(Http.Header))
   for one in t.headers {
-    let name = j.room.copy(one.name)
-    for i in 0..length(name) { name[i] = Texts.lowercase(c = name[i]) }
+    let name = j.room.lowercased(one.name)
     if Texts.starts_with(text = name, front = front) { j.room.push(&all, Http.Header(name = name, value = one.value)) }
   }
   return all.used()

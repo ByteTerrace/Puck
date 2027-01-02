@@ -1,0 +1,401 @@
+/// The things of a floor that somebody can stand on besides the ground: the lid of a hole, a gate, a fountain. Each has
+/// triangles in boxes that its file brings along. From `gamePlatMgr.cpp`, `geomOBBTree.cpp` and `geomTraceMove.cpp` of
+/// the original.
+module Boards
+import Discs
+import Frames
+import Gekkos
+import Points
+import Pyramids
+import Sites
+import Terrains
+
+export const shapes_most: u32 = 16
+const boxes_most: u32 = 4096
+const entries_most: u32 = 65536
+export const boards_most: u32 = 128
+export const no_hit: i32 = -1
+
+export struct Box without == {
+  plane: Terrains.Plane                 // What divides it in two.
+  left: i32 in -1..boxes_most = -1
+  right: i32 in -1..boxes_most = -1
+  first: u32 in 0..=entries_most = 0
+  count: u32 in 0..=entries_most = 0
+}
+export struct Shape without == { box: i32 in -1..boxes_most = -1 middle: Points.Point radius: Gekkos.Single }
+export struct Board without == {
+  shape: u32 in 0..shapes_most = 0
+  item: u16 in 0..Pyramids.bodies_most = 0                          // Whose it is.
+  name: u32 = 0                         // Four letters.
+  slip: u32 in 0..4 = 0
+  is_solid: bool = false
+  frame: Frames.Frame
+  back: Frames.Frame
+}
+export struct Set without == {
+  faces: Terrains.Terrain
+  boxes: [Box; boxes_most]
+  box_count: u32 in 0..=boxes_most = 0
+  entries: [u16; entries_most]
+  entry_count: u32 in 0..=entries_most = 0
+  shapes: [Shape; shapes_most]
+  shape_count: u32 in 0..=shapes_most = 0
+  boards: [Board; boards_most]
+  count: u32 in 0..=boards_most = 0
+  near: Pyramids.Pyramid
+  is_whole: bool = true
+}
+struct Sides without == { has: [bool; 3] ways: [Points.Point; 3] }
+/// What came of a step against the boards.
+export struct Hits without == {
+  floor: i32 in -1..boards_most = -1    // The last one that it stands on.
+  floor_way: Points.Point
+  is_flat: bool = false                 // The face that it touched there, in its own place.
+  wall: i32 in -1..boards_most = -1
+  wall_way: Points.Point
+  // All that came of it, one after the other: each board that was touched says once on what one stands there, once which
+  // wall one leans on, and once what is neither.
+  all: [Hit; 32]
+  count: u32 in 0..=32 = 0
+}
+export struct Hit without == { board: u32 in 0..boards_most = 0 way: Points.Point }
+
+struct Reader { at: u64 = 0 }
+positional fn number(b: [u8], r: &Reader) -> u32 {
+  let n = Discs.word_at(b, r.at)
+  r.at = sat(r.at + 4)
+  return n
+}
+positional fn single(b: [u8], r: &Reader) -> Gekkos.Single { return Gekkos.Single(bits = number(b, &r)) }
+positional fn point(b: [u8], r: &Reader) -> Points.Point {
+  let x = single(b, &r)
+  let y = single(b, &r)
+  return Points.Point(x = x, y = y, z = single(b, &r))
+}
+positional fn plane(b: [u8], r: &Reader) -> Terrains.Plane {
+  let way = point(b, &r)
+  return Terrains.Plane(way = way, offset = single(b, &r))
+}
+
+/// `Platform::load`: takes a shape out of its file and returns its number.
+export positional fn take_shape(s: &Set, b: [u8]) -> u32 in 0..shapes_most {
+  let n = s.shape_count
+  if n >= shapes_most {
+    s.is_whole = false
+    return shapes_most - 1
+  }
+  s.shape_count = n + 1
+  let r = stack(Reader)
+  let first_corner = s.faces.corner_count
+  for _ in 0..min(number(b, &r), Terrains.corners_most) {
+    let at = point(b, &r)
+    if s.faces.corner_count >= Terrains.corners_most {
+      s.is_whole = false
+      return n
+    }
+    s.faces.corners[s.faces.corner_count] = at
+    s.faces.corner_count += 1
+  }
+  let first_face = s.faces.face_count
+  for _ in 0..min(number(b, &r), Terrains.faces_most) {
+    let f = s.faces.face_count
+    if f >= Terrains.faces_most {
+      s.is_whole = false
+      return n
+    }
+    for k in 0..3 { s.faces.faces[f].corners[k] = min(wrap(first_corner + number(b, &r)), Terrains.corners_most - 1) }
+    s.faces.faces[f].plane = plane(b, &r)
+    for k in 0..3 { s.faces.faces[f].edges[k] = plane(b, &r) }
+    s.faces.face_count = f + 1
+  }
+  // The boxes, each with the two halves behind it.
+  let waits = stack([i32 in -1..boxes_most; 32])
+  let sides = stack([u8; 32])
+  var depth: u32 in 0..=32 = 0
+  for i in 0..boxes_most {
+    let k = s.box_count
+    if k >= boxes_most {
+      s.is_whole = false
+      break
+    }
+    s.box_count = k + 1
+    if depth > 0 {
+      depth -= 1
+      let up: u32 in 0..boxes_most = u32(waits[depth]) else 0
+      if sides[depth] == 0 { s.boxes[up].left = i32(k) } else { s.boxes[up].right = i32(k) }
+    }
+    r.at = sat(r.at + (6 * 4 + 3 + 9 + 6) * 4)
+    s.boxes[k] = Box(plane = plane(b, &r), first = s.entry_count)
+    let middle = point(b, &r)
+    let radius = single(b, &r)
+    if i == 0 { s.shapes[n] = Shape(box = i32(k), middle = middle, radius = radius) }
+    let has_faces = b[r.at] else 0
+    r.at = sat(r.at + 1)
+    if has_faces == 1 {
+      for _ in 0..min(number(b, &r), entries_most) {
+        let face = wrap(first_face + number(b, &r))
+        if s.entry_count >= entries_most {
+          s.is_whole = false
+          break
+        }
+        s.entries[s.entry_count] = u16(face) else 0
+        s.entry_count += 1
+        s.boxes[k].count = min(s.boxes[k].count + 1, entries_most)
+      }
+    }
+    let halves = b[r.at] else 0
+    r.at = sat(r.at + 1)
+    if depth > 30 { break }
+    if halves & 2 != 0 {
+      waits[depth] = i32(k)
+      sides[depth] = 1
+      depth += 1
+    }
+    if halves & 1 != 0 and depth < 32 {
+      waits[depth] = i32(k)
+      sides[depth] = 0
+      depth += 1
+    }
+    if depth == 0 { break }
+  }
+  return n
+}
+const n128: Gekkos.Single = Gekkos.of("128")
+/// The squares in which boards are looked for.
+export positional fn begin(s: &Set, site: Sites.Site) {
+  if not Pyramids.create(&s.near, site.least.x, site.least.z, site.most.x, site.most.z, n128) { s.is_whole = false }
+}
+
+/// `addInstance`: puts a shape where [frame] says. [reach], where it isn't 0, is how far around it is looked for.
+export positional fn add(
+  s: &Set,
+  shape: u32 in 0..shapes_most,
+  frame: Frames.Frame,
+  item: u16 in 0..Pyramids.bodies_most,
+  name: u32,
+  slip: u32 in 0..4,
+  reach: Gekkos.Single,
+) -> u32 in 0..boards_most {
+  let n = s.count
+  if n >= boards_most {
+    s.is_whole = false
+    return boards_most - 1
+  }
+  s.count = n + 1
+  s.boards[n].shape = shape
+  s.boards[n].item = item
+  s.boards[n].name = name
+  s.boards[n].slip = slip
+  s.boards[n].is_solid = true
+  s.boards[n].frame.rows = frame.rows
+  let _ = Frames.undone(frame, &s.boards[n].back)
+  let at = Points.plus(Frames.place_in(frame), s.shapes[shape].middle)
+  let _ = Pyramids.enter(&s.near, u8(n), at, if reach.above(Gekkos.zero) then reach else s.shapes[shape].radius)
+  return n
+}
+/// It goes along with the joint that it belongs to. Where it is looked for stays as it was.
+export positional fn move(s: &Set, n: u32 in 0..boards_most, frame: Frames.Frame) {
+  s.boards[n].frame.rows = frame.rows
+  let _ = Frames.undone(frame, &s.boards[n].back)
+}
+/// `setCollision(false)`: nobody meets it any more.
+export positional fn let_through(s: &Set, n: u32 in 0..boards_most) { s.boards[n].is_solid = false }
+
+positional fn touches(shape: Shape, at: Points.Point, radius: Gekkos.Single) -> bool {
+  let off = Points.minus(shape.middle, at)
+  let sum = shape.radius.plus(radius)
+  return Gekkos.fused_less(sum, sum, Points.squares(off.x, off.y, off.z)).at_least(Gekkos.zero)
+}
+const floor_least: Gekkos.Single = Gekkos.of("0.6")
+const wall_most: Gekkos.Single = Gekkos.of("0.70710677")
+
+// `OBB::traceMoveTriList_new`.
+positional fn push_out(
+  s: Set,
+  b: Board,
+  n: u32 in 0..boxes_most,
+  m: &Terrains.Move,
+  h: &Hits,
+  which: u32 in 0..boards_most,
+  notes: &[Terrains.Touch],
+  sides: &Sides,
+) {
+  for i in 0..s.boxes[n].count {
+    let face = s.entries[min(s.boxes[n].first + i, entries_most - 1)]
+    let push = Terrains.push_from(s.faces, min(u32(face), Terrains.faces_most - 1), m.at, m.radius, m.is_hard) else {
+      continue
+    }
+    let way = Frames.turned_back(b.back, push.way)
+    if length(notes) > 0 {
+      Terrains.note(&m, &notes, Frames.placed(b.frame, Points.minus(m.at, Points.times(push.way, m.radius))), way)
+    }
+    let side: u32 in 0..3 = if way.y.at_least(floor_least) then 0
+        else if Gekkos.size_of(way.y).at_most(wall_most) then 1
+        else 2
+    sides.has[side] = true
+    sides.ways[side] = way
+    if side == 0 {
+      h.floor = i32(which)
+      h.floor_way = way
+      h.is_flat = s.faces.faces[min(u32(face), Terrains.faces_most - 1)].plane.way.y.above(floor_least)
+    } else if side == 1 {
+      h.wall = i32(which)
+      h.wall_way = way
+    }
+    let into = Points.dot(way, m.velocity)
+    m.velocity = Points.minus(m.velocity, Points.times(way, Gekkos.one.plus(m.bounce).times(into)))
+    m.at = Points.plus(m.at, Points.times(push.way, push.by))
+  }
+}
+// `PlatInstance::traceMove`.
+positional fn trace_one(s: Set, which: u32 in 0..boards_most, m: &Terrains.Move, h: &Hits, notes: &[Terrains.Touch]) {
+  let root: u32 in 0..boxes_most = u32(s.shapes[s.boards[which].shape].box) else { return }
+  m.at = Frames.placed(s.boards[which].back, m.at)
+  if touches(s.shapes[s.boards[which].shape], m.at, m.radius) {
+    let todo = stack([u32 in 0..boxes_most; 64])
+    var left: u32 in 0..=64 = 1
+    let sides = stack(Sides)
+    todo[0] = root
+    while left > 0 bound boxes_most {
+      left -= 1
+      let n = todo[left]
+      let a: i32 in -1..boxes_most = s.boxes[n].left
+      let b: i32 in -1..boxes_most = s.boxes[n].right
+      if a == -1 and b == -1 {
+        push_out(s, s.boards[which], n, &m, &h, which, &notes, &sides)
+        continue
+      }
+      let far = Terrains.off(s.boxes[n].plane, m.at)
+      let in_left = far.above(m.radius)
+      let in_right = far.less(m.radius.negated())
+      if (in_left and a == -1) or (in_right and b == -1) {
+        push_out(s, s.boards[which], n, &m, &h, which, &notes, &sides)
+        continue
+      }
+      if left > 60 { break }
+      if not in_left {
+        if let k = u32(b) {
+          todo[left] = k
+          left += 1
+        }
+      }
+      if not in_right {
+        if let k = u32(a) {
+          if left < 64 {
+            todo[left] = k
+            left += 1
+          }
+        }
+      }
+    }
+    for side in 0..3u32 {
+      if sides.has[side] and h.count < 32 {
+        h.all[h.count] = Hit(board = which, way = sides.ways[side])
+        h.count += 1
+      }
+    }
+  }
+  m.at = Frames.placed(s.boards[which].frame, m.at)
+}
+/// `PlatMgr::traceMove`: pushes a ball out of all boards near it.
+export positional fn trace(s: &Set, m: &Terrains.Move, h: &Hits) {
+  let nothing = stack([Terrains.Touch; 1])
+  trace_noting(&s, &m, &h, &nothing[0..0])
+}
+/// The same, with [notes] of all that it touches, one after the other.
+export positional fn trace_noting(s: &Set, m: &Terrains.Move, h: &Hits, notes: &[Terrains.Touch]) {
+  h.floor = -1
+  h.wall = -1
+  h.count = 0
+  if s.count == 0 { return }
+  let q = stack(Pyramids.Search(at = m.at, radius = m.radius, in_squares = true))
+  Pyramids.begin(&q, &s.near)
+  for _ in 0..boards_most {
+    let who = Pyramids.next_near(&q, s.near) else { break }
+    let _ = Pyramids.touches(q, &s.near, who, m.at, Gekkos.zero)
+    if who >= boards_most or not s.boards[min(who, boards_most - 1)].is_solid { continue }
+    trace_one(s, min(who, boards_most - 1), &m, &h, &notes)
+  }
+}
+
+const part100: Gekkos.Single = Gekkos.of("0.01")
+const lowest_known: Gekkos.Single = Gekkos.of("-128000")
+positional fn turned(f: Frames.Frame, v: Points.Point) -> Points.Point {
+  return Points.Point(
+    x = Gekkos.fused(f.rows[0][2], v.z, Gekkos.fused(f.rows[0][0], v.x, f.rows[0][1].times(v.y))),
+    y = Gekkos.fused(f.rows[1][2], v.z, Gekkos.fused(f.rows[1][0], v.x, f.rows[1][1].times(v.y))),
+    z = Gekkos.fused(f.rows[2][2], v.z, Gekkos.fused(f.rows[2][0], v.x, f.rows[2][1].times(v.y))),
+  )
+}
+/// `PlatMgr::getCurrTri` for the highest board over a place: how high it is there, and which way it looks. [low] is the
+/// lowest that was known before.
+export positional fn look(s: &Set, at: Points.Point, low: Gekkos.Single) -> Sites.Look {
+  let r = stack(Sites.Look(high = lowest_known, low = low))
+  if s.count == 0 { return Sites.Look(high = lowest_known, low = low) }
+  let q = stack(Pyramids.Search(at = at, in_squares = true))
+  Pyramids.begin(&q, &s.near)
+  for _ in 0..boards_most {
+    let who = Pyramids.next_near(&q, s.near) else { break }
+    let _ = Pyramids.touches(q, &s.near, who, at, Gekkos.zero)
+    if who >= boards_most or not s.boards[min(who, boards_most - 1)].is_solid { continue }
+    look_one(s, min(who, boards_most - 1), at, &r)
+  }
+  return Sites.Look(high = r.high, low = r.low, way = r.way, is_there = r.is_there)
+}
+positional fn look_one(s: Set, which: u32 in 0..boards_most, at: Points.Point, r: &Sites.Look) {
+  let root: u32 in 0..boxes_most = u32(s.shapes[s.boards[which].shape].box) else { return }
+  let p = Frames.placed(s.boards[which].back, at)
+  let todo = stack([u32 in 0..boxes_most; 64])
+  var left: u32 in 0..=64 = 1
+  var is_new = false
+  todo[0] = root
+  while left > 0 bound boxes_most {
+    left -= 1
+    let n = todo[left]
+    let a: i32 in -1..boxes_most = s.boxes[n].left
+    let b: i32 in -1..boxes_most = s.boxes[n].right
+    if a == -1 and b == -1 {
+      for i in 0..s.boxes[n].count {
+        let face = min(u32(s.entries[min(s.boxes[n].first + i, entries_most - 1)]), Terrains.faces_most - 1)
+        let y = Terrains.height(s.faces, face, p.x, p.z) else { continue }
+        if r.low.above(y) { r.low = y }
+        if r.high.less(y) {
+          r.high = y
+          r.way = s.faces.faces[face].plane.way
+          r.is_there = true
+          is_new = true
+        }
+      }
+      continue
+    }
+    let plane = s.boxes[n].plane
+    var on = p
+    if not plane.way.y.same(Gekkos.zero) {
+      on.y = Gekkos.less_fused(Gekkos.less_fused(plane.offset, plane.way.x, p.x), plane.way.z, p.z).over(plane.way.y)
+    }
+    let far = Terrains.off(plane, on)
+    if left > 60 { break }
+    if not far.above(part100) {
+      if let k = u32(b) {
+        todo[left] = k
+        left += 1
+      }
+    }
+    if not far.less(part100.negated()) {
+      if let k = u32(a) {
+        if left < 64 {
+          todo[left] = k
+          left += 1
+        }
+      }
+    }
+  }
+  if is_new {
+    let yy = s.boards[which].frame.rows[1][1]
+    let ty = s.boards[which].frame.rows[1][3]
+    r.way = turned(s.boards[which].frame, r.way)
+    r.high = Gekkos.fused(r.high, yy, ty)
+    r.low = Gekkos.fused(r.low, yy, ty)
+  }
+}

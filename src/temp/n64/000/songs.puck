@@ -453,8 +453,8 @@ positional fn read_master(q: &Sequence, band: &Instruments.Band, bank: Banks.Ban
     q.master.at = wrap(q.master.at + 8)
   }
 }
-positional fn set_step(q: &Sequence) {
-  let each: u32 = wrap(wrap(q.tempo * (384 * 8)) / 60 * ((Instruments.samples_each << 16) / Mixers.rate)) >> 3
+positional fn set_step(q: &Sequence, time: u32) {
+  let each: u32 = wrap(wrap(q.tempo * (384 * 8)) / 60 * time) >> 3
   let all: u32 = wrap(each * q.speed) >> 8
   q.step = Clock(whole = i32(all >> 16), part = all & 0xFFFF)
   q.half = q.step.whole >> 1
@@ -490,7 +490,7 @@ positional fn read_tracks(q: &Sequence, band: &Instruments.Band, bank: Banks.Ban
             q.master.at = q.master.base
             q.master.clock = Clock(whole = wrap(i32(loop_at)))
             read_master(&q, &band, bank, n)
-            set_step(&q)
+            set_step(&q, band.each)
           }
         }
         continue
@@ -686,7 +686,7 @@ export positional fn advance(s: &Player, band: &Instruments.Band, bank: Banks.Ba
     let q = &s.sequences[n]
     let is_fading = Instruments.is_fading_out(band, q.part)
     read_master(&q, &band, bank, n)
-    set_step(&q)
+    set_step(&q, band.each)
     if q.master.base != 0 { q.master.clock = go_on(q.master.clock, q.step) }
     let has_tracks = read_tracks(&q, &band, bank, n)
     let has_notes = read_patterns(&s, &band, bank, &board, n, is_fading)

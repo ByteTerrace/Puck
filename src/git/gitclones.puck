@@ -123,9 +123,9 @@ positional fn fill(
   if c.branch != "" and own.name == "" {
     return GitTroubles.refuse(&why, .absent, "the server has no such branch", c.branch)
   }
-  let is_named = Texts.starts_with(text = head.target, front = front)
-  let named = head.target[length(front)..] else ""
-  let branch = if c.branch != "" then c.branch else if is_named then named else "main"
+  let named: [u8]? = Texts.without_start(text = head.target, front = front)
+  let is_named = named != none
+  let branch = if c.branch != "" then c.branch else (named else "main")
   let full = s.room.joined(stack([front, branch]))
   if not GitRefs.is_name(full) or branch == "HEAD" {
     return GitTroubles.refuse(&why, .refused, "no branch can have this name", branch)
@@ -190,8 +190,7 @@ positional fn check_out(
 ) -> bool {
   let commit = stack(GitObjects.Commit)
   let text = stack(Lists.List(u8))
-  if not r.store.read_as(id, .commit, &text, &r.room, &why) { return false }
-  if not commit.parse(text.used(), r.naming) { return GitTroubles.refuse_id(&why, .damaged, "this is no commit:", id) }
+  if not r.store.read_commit(id, &commit, &text, &r.room, &why) { return false }
   let w = &files.w
   if not w.open(&r, &from, &why) { return false }
   if not files.out.bring(&w, &r, GitIds.Id(), commit.tree, &from, &why) {
@@ -241,7 +240,7 @@ export positional fn add_origin(
   }
   if r.room.short {
     lock.drop()
-    return GitTroubles.refuse(&why, .no_memory, "", "")
+    return GitTroubles.no_memory(&why)
   }
   // Not the lock itself takes its place: a file that only its user may read stays one, as with Git.
   let disk = stack(SystemErrors.Failure)

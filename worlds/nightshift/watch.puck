@@ -172,7 +172,7 @@ example {
 // The hatch is itself a steering tick. Give it a starting point just as for any other flight.
 fn nursery(own: &State, scene: Shift.Scene, seed: u32, active: u32 in 1..=Moths.count) {
   own.turns = 0
-  for k in 0..Moths.ears { own.headings[k] = (0, 0, 0) }
+  own.headings = (0, 0, 0)
   for i in 0..active {
     let draw = Lattices.hash2(seed = seed, x = i, y = 79)
     let x: fixed64 = 1.5 + (i % 3) * 12 + Random.below(draw = draw, n = 11)
@@ -447,7 +447,7 @@ example {
 // A breadth-first walk from a socket, independent of Light's local recurrence.
 fn distances(walls: [[bool; w]; h], start: Greenhouse.Tile, out: &[u8; area]) {
   let queue = stack([Greenhouse.Tile; area])
-  for i in 0..area { out[i] = Light.power }
+  out = Light.power
   out[start.y * w + start.x] = 0
   queue[0] = start
   var tail: u32 in 1..=area = 1
@@ -681,7 +681,7 @@ tick {
   }
   let every: u32 = if shift.scene == .blackout then 90 else Shift.interval
   let fuel = stack([u8 in 0..=2; 6])
-  for i in 0..6 { fuel[i] = was_fuel[i] }
+  fuel = was_fuel
   if begins {
     for i in 0..6 { fuel[i] = if i * 2 < shift.initial then 2 else 0 }
   } else if is_played and shift.age % every == 0 {
@@ -689,7 +689,7 @@ tick {
     strike(fuel = &fuel, first = Random.below(draw = draw, n = 6))
   }
   // Light goes out from the sockets as they were before the keeper fed one.
-  if begins or house.changed { for i in 0..6 { past[i] = 0 } }
+  if begins or house.changed { past = 0 }
   if is_played and shift.age % 3 == 0 {
     for i in 0..6 { past[i] = ((past[i] << 1) & 4095) | (if fuel[i] == 2 then 1 else 0) }
   }

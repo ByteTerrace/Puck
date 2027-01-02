@@ -1,0 +1,24 @@
+program Compare {
+  entry Main
+  bind Disk = Local
+  mem = FileSystem (Disk = Memory)
+  again = FileSystem (Disk = Memory)
+}
+interface Disk { fn size() -> u32 pure }
+module Memory implements Disk
+export fn size() -> u32 { return 29 }
+module Local implements Disk
+export fn size() -> u32 { return 11 }
+module Layer
+import Disk
+export fn bytes() -> u32 { return Disk.size() }
+module FileSystem
+import Layer
+export fn bytes() -> u32 { return Layer.bytes() }
+module Main
+import FileSystem
+import mem
+import again
+fn same() -> bool { return FileSystem.bytes() == 11 and mem.bytes() == 29 and again.bytes() == mem.bytes() }
+example { same() }
+entry(start: ptr) -> u32 { return if same() then 0 else 1 }

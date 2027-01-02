@@ -1,0 +1,401 @@
+/// The Wollywogs: each looks for whom it can jump on, comes down on them, and hops home. The white one looks for
+/// captains first. From `Frog.cpp`, its states and `MaroFrog.cpp` of the original.
+module Frogs
+import Bearings
+import Captains
+import Casts
+import Falls
+import Foes
+import Gekkos
+import Pikis
+import Points
+import Poses
+import Senses
+import Settings
+import Terrains
+
+/// What it is doing. The numbers are those of the original.
+export const dies: u32 = 0
+export const waits: u32 = 1
+export const turns: u32 = 2
+export const jumps: u32 = 3
+export const flies: u32 = 4
+export const falls: u32 = 5
+export const lands: u32 = 6
+export const slips: u32 = 7
+export const turns_home: u32 = 8
+export const goes_home: u32 = 9
+const moves_dead: i32 = 0
+const moves_wait: i32 = 1
+const moves_idle: i32 = 2
+const moves_hop: i32 = 3
+const moves_turn: i32 = 4
+const moves_jump: i32 = 5
+const moves_fly: i32 = 6
+const moves_fall: i32 = 7
+const moves_land: i32 = 8
+const moves_slip: i32 = 9
+
+/// What its file has besides.
+const air_time: u32 = 0
+const jump_speed: u32 = 1
+const fail_chance: u32 = 2
+const fall_speed: u32 = 3
+/// What it notes: for how long nobody has touched it, for how long it has been up, whether it is, and where it jumps.
+const calm: u32 = 0
+const up: u32 = 1
+const is_hopping: u32 = 0
+const comes_down: u32 = 1
+const goal: u32 = 0
+export const white: u32 = 18
+
+const n180: Gekkos.Single = Gekkos.of("180")
+const two: Gekkos.Single = Gekkos.of("2")
+const backward: Gekkos.Single = Gekkos.of("-1000")
+
+positional fn at_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Points.Point { return Senses.at_of(c, f) }
+// `attackNaviPosition`: the white one jumps on a captain in its reach instead.
+positional fn aim(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, at: Points.Point) {
+  c.notes[f].p[goal] = at
+  if c.foes[f].id != white { return }
+  for n in 0..2u32 {
+    if c.bodies[n].is_alive and Senses.can_attack(c, f, u16(n)) { c.notes[f].p[goal] = Casts.place_of(c, u16(n)) }
+  }
+}
+positional fn leave(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let now = c.foes[f].state
+  c.foes[f].before = now
+  match now {
+    turns {
+      c.foes[f].is_excited = false
+      if c.foes[f].next == jumps {
+        aim(&c, f, if let prey = c.foes[f].prey then Casts.place_of(c, prey) else at_of(c, f))
+      }
+    }
+    jumps, flies {
+      Foes.mark(&c, f, Casts.may_sleep)
+      Foes.clear(&c, f, Casts.is_up)
+      c.foes[f].is_excited = false
+    }
+    falls {
+      c.notes[f].k[comes_down] = 0
+      Foes.mark(&c, f, Casts.may_sleep)
+      c.foes[f].is_excited = false
+    }
+    lands {
+      Foes.mark(&c, f, Casts.may_sleep)
+      c.foes[f].is_excited = false
+    }
+    slips { c.foes[f].is_excited = false }
+    turns_home { if c.foes[f].next == jumps { c.notes[f].p[goal] = at_of(c, f) } }
+    goes_home {
+      Foes.clear(&c, f, Casts.wont_stop)
+      if c.foes[f].next == jumps {
+        let at = at_of(c, f)
+        let home = c.foes[f].home
+        let off = Points.Point(x = home.x.minus(at.x), y = Gekkos.zero, z = home.z.minus(at.z))
+        let most = Foes.set(c, f, Settings.enemy_max_attack_range)
+        c.notes[f].p[goal] = if Points.length_of(off).less(most) then home
+            else Points.plus(Points.times(Points.way_of(off), most), at)
+      }
+    }
+    else { }
+  }
+}
+// `init`, and what it does instead at once.
+positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) -> u32? {
+  c.foes[f].state = to
+  if to != flies { Foes.stand_still(&c, f) }
+  match to {
+    dies {
+      Foes.clear(&c, f, Casts.may_sleep | Casts.is_up)
+      Foes.die(&c, f)
+      Foes.start_motion(&c, f, moves_dead)
+    }
+    waits {
+      c.foes[f].prey = none
+      Foes.start_motion(&c, f, if Casts.chance(&c).less(Gekkos.of("0.2")) then moves_idle else moves_wait)
+    }
+    turns {
+      c.foes[f].next = none
+      c.foes[f].prey = none
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, moves_turn)
+    }
+    jumps {
+      Foes.clear(&c, f, Casts.may_sleep)
+      c.foes[f].is_excited = true
+      if c.foes[f].stuck != 0 and Casts.chance(&c).less(Foes.rest(c, f, fail_chance)) { return slips }
+      Foes.start_motion(&c, f, moves_jump)
+    }
+    flies {
+      Foes.clear(&c, f, Casts.may_sleep)
+      Foes.mark(&c, f, Casts.is_up)
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, moves_fly)
+    }
+    falls {
+      c.notes[f].k[comes_down] = 1
+      Foes.clear(&c, f, Casts.may_sleep | Casts.is_up)
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, moves_fall)
+      c.bodies[Casts.foe_body(f)].w.velocity = Points.Point(
+        x = Gekkos.zero,
+        y = Foes.rest(c, f, fall_speed).negated(),
+        z = Gekkos.zero,
+      )
+    }
+    lands {
+      c.notes[f].k[comes_down] = 0
+      // `pressOnGround`.
+      Senses.shake_off(&c, f, backward)
+      c.foes[f].itch = Gekkos.zero
+      let b = Casts.foe_body(f)
+      let high = if let sea = c.bodies[b].water then c.site.waters[sea].most.y else c.bodies[b].w.at.y
+      Casts.shake(&c, 6, Points.Point(x = c.bodies[b].w.center.x, y = high, z = c.bodies[b].w.center.z))
+      c.notes[f].n[calm] = Gekkos.zero
+      Foes.clear(&c, f, Casts.may_sleep)
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, moves_land)
+    }
+    slips {
+      c.foes[f].itch = Gekkos.zero
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, moves_slip)
+    }
+    turns_home {
+      c.foes[f].next = none
+      Foes.start_motion(&c, f, moves_turn)
+    }
+    goes_home {
+      c.foes[f].next = none
+      c.notes[f].k[is_hopping] = 0
+      c.notes[f].n[up] = Gekkos.zero
+      Foes.clear(&c, f, Casts.wont_stop)
+      Foes.start_motion(&c, f, moves_hop)
+    }
+    else { }
+  }
+  return none
+}
+/// `transit`.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  var next: u32? = to
+  for _ in 0..4 {
+    let now = next else { return }
+    leave(&c, f)
+    next = begin(&c, f, now)
+  }
+}
+/// `onInit`.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.notes[f].n[calm] = Gekkos.of("128")
+  let _ = begin(&c, f, waits)
+}
+
+// ---- What it does by itself
+
+// `getViewAngle`.
+positional fn look(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> u16 in 0..Casts.bodies_most? {
+  let angle = if c.notes[f].n[calm].less(Foes.set(c, f, Settings.enemy_alert_duration)) then n180
+      else Foes.set(c, f, Settings.enemy_view_angle)
+  return Senses.nearest(c, f, angle, Foes.set(c, f, Settings.enemy_sight_radius))
+}
+positional fn end_for(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, next: u32) {
+  c.foes[f].next = next
+  Foes.let_end(&c, f)
+}
+positional fn go_to_next(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if Senses.would_shake(c, f) { end_for(&c, f, jumps) }
+  if Foes.is_dead(c, f) { end_for(&c, f, dies) }
+}
+positional fn rest_or_go_home(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  change(
+    &c,
+    f,
+    if Senses.distance_to(c, f, c.foes[f].home).above(Foes.set(c, f, Settings.enemy_territory_radius)) then turns_home
+        else waits,
+  )
+}
+// `startJumpAttack`.
+positional fn jump(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  Foes.mark(&c, f, Casts.is_up)
+  c.notes[f].n[up] = Gekkos.zero
+  let off = Points.minus(c.notes[f].p[goal], c.bodies[b].w.at)
+  let far = Points.ground_length(off)
+  let fast = two.times(far).over(Foes.rest(c, f, air_time))
+  let high = Foes.rest(c, f, jump_speed)
+  c.bodies[b].w.velocity = if far.above(Gekkos.zero)
+      then Points.Point(x = off.x.over(far).times(fast), y = high, z = off.z.over(far).times(fast))
+      else Points.Point(x = Gekkos.zero, y = high, z = Gekkos.zero)
+}
+/// `doSimulationFlying`: it gets where it jumps in the time that it has.
+export positional fn fly(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let left = Foes.rest(c, f, air_time).minus(c.notes[f].n[up])
+  let old_way = c.bodies[b].w.velocity
+  var way = Points.Point(x = Gekkos.zero, y = old_way.y, z = Gekkos.zero)
+  if left.above(Gekkos.zero) {
+    let speed = Points.ground_length(old_way)
+    let off = Points.minus(c.notes[f].p[goal], c.bodies[b].w.at)
+    let far = Points.ground_length(off)
+    let fast = two.times(far).over(left)
+    if fast.above(speed) {
+      way.x = old_way.x
+      way.z = old_way.z
+    } else if fast.above(Gekkos.zero) {
+      way.x = fast.times(off.x.over(far))
+      way.z = fast.times(off.z.over(far))
+    }
+  }
+  way.y = Gekkos.fused_less(c.world.time, c.world.gravity, way.y).negated()
+  if way.y.above(Gekkos.zero) { let _ = Senses.turn_to(&c, f, c.notes[f].p[goal]) } else { way.y = Gekkos.zero }
+  c.bodies[b].w.velocity = way
+  c.notes[f].n[up] = c.notes[f].n[up].plus(c.world.time)
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  // `updateCaution`.
+  if Foes.has(c, f, Casts.was_met | Casts.was_hurt) or c.foes[f].stuck != 0 { c.notes[f].n[calm] = Gekkos.zero }
+  if c.notes[f].n[calm].less(Foes.set(c, f, Settings.enemy_alert_duration)) {
+    c.notes[f].n[calm] = c.notes[f].n[calm].plus(c.world.time)
+  }
+  let cue: u32? = c.foes[f].cue
+  let is_over = cue == Poses.ended
+  match c.foes[f].state {
+    dies { if cue == 2 { Casts.shake(&c, 0, c.bodies[b].w.at) } else if is_over { Falls.kill(&c, f) } }
+    waits {
+      if Foes.is_dead(c, f) {
+        change(&c, f, dies)
+        return
+      }
+      if Senses.would_shake(c, f) {
+        aim(&c, f, at_of(c, f))
+        change(&c, f, jumps)
+        return
+      }
+      if not is_over { return }
+      let prey = look(c, f) else {
+        change(&c, f, waits)
+        return
+      }
+      c.foes[f].prey = prey
+      c.notes[f].n[calm] = Gekkos.zero
+      let off = Senses.off_by(c, f, Casts.place_of(c, prey))
+      if Senses.can_attack_off(c, f, prey, off) {
+        aim(&c, f, Casts.place_of(c, prey))
+        change(&c, f, jumps)
+      } else {
+        change(&c, f, if Senses.is_within(off, Gekkos.of("10")) then waits else turns)
+      }
+    }
+    turns {
+      if let prey = look(c, f) {
+        c.notes[f].n[calm] = Gekkos.zero
+        let off = Senses.turn_to(&c, f, Casts.place_of(c, prey))
+        if Senses.can_attack_off(c, f, prey, off) {
+          c.foes[f].prey = prey
+          end_for(&c, f, jumps)
+        } else if Gekkos.size_of(off).at_most(Bearings.half_turn.over(Gekkos.of("18"))) {
+          end_for(&c, f, waits)
+        }
+      } else {
+        end_for(&c, f, waits)
+      }
+      go_to_next(&c, f)
+      if is_over { if let next = c.foes[f].next { change(&c, f, next) } }
+    }
+    jumps {
+      if cue == 2 {
+        jump(&c, f)
+        let far = Foes.set(c, f, Settings.enemy_shake_range)
+        Senses.shake_captains(&c, f, far, Gekkos.zero, Foes.set(c, f, Settings.enemy_shake_damage), backward)
+        Senses.shake_pikmin(&c, f, far, Gekkos.zero, backward)
+      } else if is_over {
+        change(&c, f, flies)
+      }
+    }
+    flies {
+      if c.notes[f].n[up].above(Foes.rest(c, f, air_time)) { Foes.let_end(&c, f) }
+      if is_over { change(&c, f, falls) }
+    }
+    falls { if c.bodies[b].w.floor != Terrains.no_face { change(&c, f, lands) } }
+    lands { if is_over { if Foes.is_dead(c, f) { change(&c, f, dies) } else { rest_or_go_home(&c, f) } } }
+    slips {
+      if is_over {
+        if Foes.is_dead(c, f) {
+          change(&c, f, dies)
+        } else if Senses.would_shake(c, f) {
+          change(&c, f, jumps)
+        } else {
+          rest_or_go_home(&c, f)
+        }
+      }
+    }
+    turns_home {
+      if Senses.is_within(Senses.turn_to(&c, f, c.foes[f].home), Foes.set(c, f, Settings.enemy_max_attack_angle)) {
+        end_for(&c, f, goes_home)
+      }
+      go_to_next(&c, f)
+      if is_over { if let next = c.foes[f].next { change(&c, f, next) } }
+    }
+    goes_home { go_home(&c, f, cue) }
+    else { }
+  }
+}
+positional fn go_home(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, cue: u32?) {
+  let b = Casts.foe_body(f)
+  if c.notes[f].k[is_hopping] != 0 {
+    let at = at_of(c, f)
+    Senses.walk_to(&c, f, c.foes[f].home)
+    let near = Foes.set(c, f, Settings.enemy_home_radius)
+    if Points.ground_square(at, c.foes[f].home).less(near.times(near)) {
+      end_for(&c, f, waits)
+    } else if c.notes[f].n[up].above(Gekkos.of("7.5")) {
+      // `resetHomePosition`.
+      let far = Gekkos.half.times(near)
+      let way = c.bodies[b].w.facing
+      c.foes[f].home = Points.Point(
+        x = Gekkos.fused(far, Bearings.sine(way), at.x),
+        y = at.y,
+        z = Gekkos.fused(far, Bearings.cosine(way), at.z),
+      )
+    }
+  } else {
+    Foes.stand_still(&c, f)
+  }
+  go_to_next(&c, f)
+  c.notes[f].n[up] = c.notes[f].n[up].plus(c.world.time)
+  let kind = cue else { return }
+  if kind == 2 {
+    c.notes[f].k[is_hopping] = 1
+    Foes.mark(&c, f, Casts.wont_stop)
+  } else if kind == 3 {
+    c.notes[f].k[is_hopping] = 0
+    Foes.clear(&c, f, Casts.wont_stop)
+    Casts.shake(&c, 0, c.bodies[b].w.at)
+  } else if kind == Poses.ended {
+    if let next = c.foes[f].next { change(&c, f, next) }
+  }
+}
+/// `collisionCallback`: whoever stands where it comes down is crushed.
+export positional fn meet(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, who: u16 in 0..Casts.bodies_most) {
+  if c.notes[f].k[comes_down] != 0
+      and not Foes.has(c, f, Casts.is_stone)
+      and who < Casts.first_foe
+      and c.bodies[who].w.floor != Terrains.no_face {
+    if let i = Casts.piki_of(who) {
+      let _ = Pikis.crush(&c, i)
+    } else {
+      let _ = Captains.crush(&c, min(u32(who), 1), Foes.set(c, f, Settings.enemy_attack_damage))
+    }
+  }
+  Foes.mark(&c, f, Casts.was_met)
+}
+/// `doFinishStoneState`, and the same where a purple one had stunned it: it doesn't go on with a jump.
+export positional fn wake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, was_stone: bool) {
+  let now = c.foes[f].state
+  if now == jumps or (was_stone and now > jumps and now <= lands) { change(&c, f, turns) }
+}

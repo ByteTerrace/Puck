@@ -1,0 +1,232 @@
+/// The list of the best, five at a time. The original has this in `title_frontend.c`.
+module Elites
+import Lobbies
+import Menus
+import Sheets
+import Singles
+import Waves
+
+// Numbers that the original writes out.
+const n0_71: Singles.Single = Singles.of("0.71")
+const n1_2717: Singles.Single = Singles.of("1.2717")
+const n254: Singles.Single = Singles.of("254")
+const n10: Singles.Single = Singles.of("10")
+const n3: Singles.Single = Singles.of("3")
+const n350: Singles.Single = Singles.of("350")
+const less1: Singles.Single = Singles.of("-1")
+const n0_5: Singles.Single = Singles.of("0.5")
+const n255: Singles.Single = Singles.of("255")
+const n3_9: Singles.Single = Singles.of("3.9")
+const n2_55: Singles.Single = Singles.of("2.55")
+const less64: Singles.Single = Singles.of("-64")
+const less16: Singles.Single = Singles.of("-16")
+const n93: Singles.Single = Singles.of("93")
+const n51: Singles.Single = Singles.of("51")
+const n5_5: Singles.Single = Singles.of("5.5")
+const n15: Singles.Single = Singles.of("15")
+const n75: Singles.Single = Singles.of("75")
+
+const zero = Singles.zero
+const one = Singles.one
+const pi: Singles.Single = Singles.of("3.1415927")
+const panes_most = Sheets.panes_most
+const large = Menus.large
+const small = Menus.small
+const listed = Menus.listed
+
+export enum Step: u8 { writes = 0 comes = 1 stands = 2 goes = 3 }
+export struct Elite without == {
+  step: Step = .writes
+  first: i32 in -5..=10 = 0                   // Who is on top.
+  way: i32 in -1..=1 = 0
+  time: Singles.Single
+  y: [Singles.Single; 11]                     // Where each text rests.
+}
+export positional fn begin(e: &Elite) {
+  e.step = .writes
+  e.first = 0
+  e.time = zero
+}
+positional fn counted(medals: u16, kind: u32 in 0..3) -> u32 { return (u32(medals) >> (kind * 5)) & 0x1F }
+const stops: [i16; 5] = [45, 90, 320, 360, 400]
+const medal_stops: [i16; 3] = [317, 357, 397]
+
+positional fn write(l: &Lobbies.Lobby, m: Menus.Menu, e: &Elite) {
+  let names = stack(Lobbies.Line())
+  let places = stack(Lobbies.Line())
+  let counts = stack([Lobbies.Line; 3])
+  Sheets.set_stops(&l.board, listed, stops[..])
+  Sheets.set_stops(&l.board, large, stops[..])
+  Sheets.lay_as(&l.board, .plain, 0, 0)
+  for row in 0..5u32 {
+    let n = u32(max(e.first, 0)) + row
+    if n >= 10 { break }
+    let r = &l.keeper.book.records[n]
+    let rank = min((counted(r.medals, 0) + counted(r.medals, 1) * 2 + counted(r.medals, 2) * 4) / 4, 15)
+    Lobbies.add_text(&names, "\t\t")
+    Lobbies.add_text(&names, Lobbies.words(l, u32(r.level)))
+    Lobbies.add_text(&names, "\t\t\t\n\t\t")
+    // The name of a rank without the dashes around it.
+    let title = Lobbies.words(l, rank + 0xA6)
+    for i in 1..length(title) { if i + 1 < length(title) { Lobbies.add_letter(&names, title[i]) } }
+    Lobbies.add_text(&names, "\n\n")
+    Lobbies.add_number(&places, n + 1)
+    Lobbies.add_text(&places, Lobbies.words(l, 0xD5 + min(n, 3)))
+    Lobbies.add_text(&places, "\n\n\n")
+    for k in 0..3u32 {
+      Lobbies.add_number(&counts[k], counted(r.medals, 2 - k))
+      Lobbies.add_text(&counts[k], "\n\n\n")
+    }
+    let name = stack([u8; 4])
+    for i in 0..3 { name[i] = r.name[i] }
+    Sheets.write(&l.board, large, name[..], row + 2, -0xB4, i32(row) * 0x33 - 0x6E)
+  }
+  Sheets.write(&l.board, listed, Lobbies.line_of(names), 1, -0xDC, -0x6E)
+  Sheets.write(&l.board, listed, Lobbies.line_of(places), 2, -0xD1, -0x66)
+  Sheets.lay_as(&l.board, .centred, 0x200, 0)
+  for k in 0..3u32 {
+    Sheets.write(
+      &l.board,
+      listed,
+      Lobbies.line_of(counts[k]),
+      k + 3,
+      i32(medal_stops[k]) - 0x1C5 + (if k == 2 then 1 else 0),
+      -0x66,
+    )
+  }
+  Sheets.lay_as(&l.board, .plain, 0, 0)
+  for row in 0..5u32 {
+    let _ = Sheets.centre(&l.board, large, row + 2, n0_71)
+    Sheets.tint(&l.board, large, row + 2, m.inks.gold)
+  }
+  for k in 1..6u32 {
+    Sheets.tint(&l.board, listed, k, m.inks.pale)
+    let _ = Sheets.centre(&l.board, listed, k, one)
+  }
+  Sheets.set_stops(&l.board, small, medal_stops[..])
+  let medals = stack(Lobbies.Line())
+  for row in 0..5 {
+    Lobbies.add_text(&medals, if row == 0 then "\t\u{4}\t\u{3}\t\u{2}" else "\n\n\n\t\u{4}\t\u{3}\t\u{2}")
+  }
+  Sheets.write(&l.board, small, Lobbies.line_of(medals), 1, -0xC4, -0x5E)
+  let pane = Sheets.pane_of(l.board, small, 1)
+  Sheets.reorder(&l.board, Menus.usual, pane, 0x19)
+  Sheets.tint(&l.board, small, 1, m.inks.white)
+  let _ = Sheets.centre(&l.board, small, 1, one)
+  Sheets.lay_as(&l.board, .centred, 0x200, 0)
+  Sheets.clear_stops(&l.board, listed)
+  Sheets.clear_stops(&l.board, small)
+  Sheets.clear_stops(&l.board, large)
+  for k in 0..11u32 { e.y[k] = y_of(l, k) }
+}
+positional fn pane_at(l: Lobbies.Lobby, k: u32) -> u32 {
+  if k < 5 { return Sheets.pane_of(l.board, listed, k + 1) }
+  return if k < 10 then Sheets.pane_of(l.board, large, k - 3) else Sheets.pane_of(l.board, small, 1)
+}
+positional fn y_of(l: Lobbies.Lobby, k: u32) -> Singles.Single {
+  let pane = pane_at(l, k)
+  return if pane < panes_most then l.board.panes[pane].y else zero
+}
+positional fn move_to(l: &Lobbies.Lobby, k: u32, y: Singles.Single) {
+  let pane = pane_at(l, k)
+  if pane < panes_most { l.board.panes[pane].y = y }
+}
+/// Shows the list, [part] of which is there. [clock] counts 30ths.
+export positional fn update(
+  l: &Lobbies.Lobby,
+  m: Menus.Menu,
+  e: &Elite,
+  mine: Lobbies.Backdrop,
+  clock: Singles.Single,
+  part: Singles.Single,
+  takes_keys: bool,
+) {
+  var bright = zero
+  if e.step == .writes {
+    write(&l, m, &e)
+    e.step = .comes
+  }
+  match e.step {
+    writes { }
+    comes {
+      e.time = e.time.plus(l.time.times(n1_2717))
+      if e.time.above(one) { e.time = one }
+      bright = e.time.times(n254)
+      if e.time.same(one) {
+        e.time = zero
+        e.step = .stands
+      }
+    }
+    stands {
+      var way: i32 in -1..=1 = 1
+      e.time = e.time.plus(l.time)
+      bright = n254
+      if takes_keys {
+        if Lobbies.is_new(l, Lobbies.backward) {
+          e.time = n10
+          way = -1
+        }
+        if Lobbies.is_new(l, Lobbies.ahead) { e.time = n10 }
+      }
+      if e.time.at_least(n10) {
+        Lobbies.sound(&l, 0x7A, 0x3C)
+        e.way = way
+        e.time = zero
+        e.step = .goes
+      }
+    }
+    goes {
+      e.time = e.time.plus(l.time.times(n1_2717))
+      if e.time.above(one) { e.time = one }
+      bright = one.minus(e.time).times(n254)
+      if e.time.same(one) {
+        let next = e.first + e.way * 5
+        e.first = if next >= 10 then 0 else if next < 0 then 5 else next
+        e.time = zero
+        e.step = .writes
+      }
+    }
+  }
+  for k in 0..8u32 {
+    let pane = Sheets.pane_of(l.board, listed, k)
+    Sheets.show(&l.board, Menus.top, pane, false)
+  }
+  let away = Lobbies.ease(one.minus(bright.times(part).over(n254))).times(n350)
+  let by = if e.step == .goes then away.negated() else away
+  for k in 0..5u32 {
+    Sheets.fade(&l.board, listed, k + 1, 0xFF)
+    move_to(&l, k, e.y[k].plus(if k < 2 then less1.times(by) else one.times(by)))
+    Sheets.fade(&l.board, large, k + 2, 0xFE)
+    move_to(&l, k + 5, e.y[k + 5].plus(by))
+  }
+  Sheets.fade(&l.board, small, 1, 0xFE)
+  move_to(&l, 10, e.y[10].plus(by))
+  for k in 0..5u32 {
+    let wave = Waves.sine(clock.over(n10).plus(Singles.whole(4 - i32(k)).times(pi).over(n3))).times(n0_5).plus(n0_5)
+    let of = Lobbies.ease(wave)
+    let rest = one.minus(of).times(n255)
+    var ink: u32 = 0
+    for i in 0..3u32 {
+      ink = ink
+          | (Sheets.byte_of(Singles.whole(i32((m.inks.dark_gold >> (i * 8)) & 255)).times(of).plus(rest)) << (i * 8))
+    }
+    Sheets.tint(&l.board, large, k + 2, ink)
+  }
+  let place = i32(l.keeper.player.place)
+  let pane = mine.pane
+  if place == 0 or pane >= panes_most { return }
+  let row = place - 1
+  if row < e.first or row >= e.first + 5 {
+    Sheets.show(&l.board, Menus.usual, pane, false)
+    return
+  }
+  let p = &l.board.panes[pane]
+  p.look = p.look | Sheets.Look(3)
+  p.wide = n3_9
+  p.high = n2_55
+  p.x = less64.times(n3_9)
+  p.y = less16.times(n2_55).minus(n93).plus(Singles.whole(place - e.first - 1).times(n51))
+  let clear = Sheets.byte_of(Waves.sine(clock.over(n5_5)).times(n15).plus(n75).times(bright).over(n254).times(part))
+  p.ink = (m.inks.mine & 0xFFFFFF) | (clear << 24)
+  Sheets.show(&l.board, Menus.usual, pane, clear != 0)
+}

@@ -4,22 +4,21 @@
 ///     circle_trials <a folder that is not there yet> [rounds] [seed]
 ///
 /// It ends with 0 if all held.
-raw module CircleTrials takes Arenas, Blocks, Bytes, Cpu, Curves, Doors, Faults, Gates, Memory, Native, Os, Pages, Sockets, Surroundings, Tls
+module CircleTrials
 import Arenas
 import Blocks
 import CircleWire
 import Circles
 import Hpke
 import Invitations
-import Native
+import Network
 import NoiseLinks
 import Os
 import Pages
 import Relays
-import Sha256
 import Surroundings
 import Texts
-import WholeFiles
+import Views
 
 const devices: u32 = 6
 const seen_most: u32 = 32 << 20
@@ -34,8 +33,8 @@ struct Room {
   file: [u8; 4 << 20]
 }
 
-cell failures
-cell seed
+unsafe { cell failures }
+unsafe { cell seed }
 
 positional fn told(text: [u8], count: u64) {
   let w = stack(Texts.Writer(to = stack([u8; 200])))
@@ -47,17 +46,19 @@ positional fn told(text: [u8], count: u64) {
 
 positional fn holds(is_so: bool, what: [u8]) {
   if is_so { return }
-  store(u64, address(failures), wrap(load(u64, address(failures)) + 1))
-  told(what, load(u64, address(failures)))
+  unsafe { store(u64, address(failures), wrap(load(u64, address(failures)) + 1)) }
+  unsafe { told(what, load(u64, address(failures))) }
 }
 
 entry(start: ptr) -> u32 {
-  Native.begin()
+  Network.begin()
   let kept = stack([[u8; 1024]; 3])
-  let folder = Os.argument(start = start, index = 1, to = &kept[0]) else { return 2 }
-  let rounds = u32(Texts.parse_u64(text = Os.argument(start = start, index = 2, to = &kept[1]) else "") else 40) else 40
-  let begins = Texts.parse_u64(text = Os.argument(start = start, index = 3, to = &kept[2]) else "") else 1
-  store(u64, address(seed), begins)
+  let folder = unsafe { Os.argument(start = start, index = 1, to = &kept[0]) } else { return 2 }
+  let rounds = unsafe {
+    u32(Texts.parse_u64(text = Os.argument(start = start, index = 2, to = &kept[1]) else "") else 40) else 40
+  }
+  let begins = unsafe { Texts.parse_u64(text = Os.argument(start = start, index = 3, to = &kept[2]) else "") else 1 }
+  unsafe { store(u64, address(seed), begins) }
   let system = stack(Pages.System)
   Os.open_memory(to = &system)
   let arena = stack(Arenas.Arena)
@@ -202,23 +203,23 @@ entry(start: ptr) -> u32 {
 
   // The host has seen all of it, and none of it.
   let seen: [u8] = own.seen[0..own.seen_count] else { return 1 }
-  holds(Texts.find(text = seen, part = "a word that nobody") == none, "the host read words ")
+  holds(not Texts.contains(text = seen, part = "a word that nobody"), "the host read words ")
   holds(
-    Texts.find(text = seen, part = "Cora") == none and Texts.find(text = seen, part = "Fireside") == none,
+    not Texts.contains(text = seen, part = "Cora") and not Texts.contains(text = seen, part = "Fireside"),
     "the host read names ",
   )
-  holds(Texts.find(text = seen, part = secret) == none, "the host has an invitation ")
-  holds(Texts.find(text = seen, part = c.signer.private) == none, "the host has a key ")
+  holds(not Texts.contains(text = seen, part = secret), "the host has an invitation ")
+  holds(not Texts.contains(text = seen, part = c.signer.private), "the host has a key ")
   told("bytes that the host saw ", own.seen_count)
   told("lines on each device ", c.lines_count)
-  told("things that did not hold ", load(u64, address(failures)))
-  return if load(u64, address(failures)) == 0 then 0 else 1
+  unsafe { told("things that did not hold ", load(u64, address(failures))) }
+  return unsafe { if load(u64, address(failures)) == 0 then 0 else 1 }
 }
 
 // The same row for the same seed, so that a run can be had again.
 fn chance() -> u32 {
-  let next = wrap(load(u64, address(seed)) * 6364136223846793005 + 1442695040888963407)
-  store(u64, address(seed), next)
+  let next = unsafe { wrap(load(u64, address(seed)) * 6364136223846793005 + 1442695040888963407) }
+  unsafe { store(u64, address(seed), next) }
   return u32(next >> 33)
 }
 
@@ -268,7 +269,7 @@ positional fn move_some(own: &Room, i: u32 in 0..devices) -> bool {
 positional fn watch(own: &Room, bytes: [u8]) {
   let to = &own.seen[own.seen_count..] else { return }
   if length(to) < length(bytes) { return }
-  for i in 0..length(bytes) { to[i] = bytes[i] }
+  Views.copy(to = &to, from = bytes)
   own.seen_count = sat(own.seen_count + length(bytes))
 }
 
@@ -343,27 +344,16 @@ positional fn say_name(w: &Texts.Writer, folder: [u8], kind: [u8], id: [u8; 16],
   w.write("\0")
 }
 
-struct Mark { found: bool = false count: u64 = 0 one: u64 = 0 }
-positional fn mark_of(own: &Room, path: [u8]) -> Mark {
-  let got = WholeFiles.read(path, &own.file)
-  if got.found != .there { return Mark() }
-  let digest = stack([u8; 32])
-  Sha256.hash(data = own.file[0..got.count] else "", out = digest)
-  return Mark(found = true, count = got.count, one = load(u64, address(digest)))
-}
-
 positional fn stores(own: &Room, folder: [u8]) {
   let c = &own.all[0]
   let place = stack(Texts.Writer(to = stack([u8; 1200])))
-  let id = stack([u8; 16])
-  for i in 0..16 { id[i] = c.groups[0].id[i] }
-  say_name(&place, folder, "groups", id, 0)
+  say_name(&place, folder, "groups", c.groups[0].id, 0)
   let path = place.shortened()
   let plain = path[0..length(path) - 1] else ""
   // The words of a group cannot be read: nothing goes behind them, and what is said waits with who said it.
-  let before = mark_of(&own, path)
+  let before = Blocks.mark_of(path, &own.file)
   Blocks.shut(plain, true)
-  holds(before.found and Blocks.is_shut(path), "the words of a group could not be shut ")
+  holds(before.is_there and Blocks.is_shut(path), "the words of a group could not be shut ")
   let _ = Circles.write(&c, 0, 1, 0, "said to a host that is full", "")
   run(&own)
   holds(c.host_is_full and Circles.waits(c) == 1, "what the host did not take does not wait ")
@@ -373,8 +363,8 @@ positional fn stores(own: &Room, folder: [u8]) {
   meet(&own, 1)
   run(&own)
   Blocks.shut(plain, false)
-  let after = mark_of(&own, path)
-  holds(after.count == before.count and after.one == before.one, "the words of a group changed while they were shut ")
+  let after = Blocks.mark_of(path, &own.file)
+  holds(after == before, "the words of a group changed while they were shut ")
   Circles.try_again(&c)
   for i in 0..devices { if i != 3 and (not own.is_met[i] or own.all[i].way == .apart) { lose(&own, i) meet(&own, i) } }
   run(&own)
@@ -393,13 +383,13 @@ positional fn stores(own: &Room, folder: [u8]) {
   let there = stack(Texts.Writer(to = stack([u8; 1200])))
   say_name(&there, folder, "files", name, 0)
   let file = there.shortened()
-  let was = mark_of(&own, file)
+  let was = Blocks.mark_of(file, &own.file)
   Blocks.shut(file[0..length(file) - 1] else "", true)
   Circles.store_part(&own.all[1], name, 0, 5, "other")
   run(&own)
   Blocks.shut(file[0..length(file) - 1] else "", false)
-  let is = mark_of(&own, file)
-  holds(was.found and is.count == was.count and is.one == was.one, "a file that could not be read was written over ")
+  let is = Blocks.mark_of(file, &own.file)
+  holds(was.is_there and is == was, "a file that could not be read was written over ")
 
   // Two pieces of mail wait for somebody who is away, and the first cannot be read when it comes back. Neither may go.
   let edda = &own.all[4]
@@ -417,16 +407,13 @@ positional fn stores(own: &Room, folder: [u8]) {
   let mail = stack(Texts.Writer(to = stack([u8; 1200])))
   say_name(&mail, folder, "mail", own.relay.known[k].name, number)
   let letter = mail.shortened()
-  let mail_was = mark_of(&own, letter)
+  let mail_was = Blocks.mark_of(letter, &own.file)
   Blocks.shut(letter[0..length(letter) - 1] else "", true)
   meet(&own, 4)
   run(&own)
   Blocks.shut(letter[0..length(letter) - 1] else "", false)
-  let mail_is = mark_of(&own, letter)
-  holds(
-    mail_was.found and mail_is.count == mail_was.count and mail_is.one == mail_was.one,
-    "mail went that nobody had got ",
-  )
+  let mail_is = Blocks.mark_of(letter, &own.file)
+  holds(mail_was.is_there and mail_is == mail_was, "mail went that nobody had got ")
   lose(&own, 4)
   meet(&own, 4)
   run(&own)
@@ -470,9 +457,10 @@ positional fn harm(own: &Room) {
     }
     let s = own.session[1] & 31
     let count = make_up(&plain)
-    if count > 17 and chance() % 2 == 0 { for i in 0..16 { plain[1 + i] = d.groups[0].id[i] } }
+    if count > 17 and chance() % 2 == 0 { Views.copy(to = &plain[1..17], from = d.groups[0].id) }
     let made = NoiseLinks.seal(&own.relay.sessions[s].link, plain[0..count] else "", &sealed) else { break }
-    let front = stack([u8((made >> 8) & 255), u8(made & 255)])
+    let front = stack([u8; 2])
+    Views.write_big_number(front, 0, 2, made)
     Circles.feed(&d, front)
     Circles.feed(&d, sealed[0..made] else "")
   }
@@ -493,7 +481,8 @@ positional fn harm(own: &Room) {
     // What it may do anyway, such as going or saying that somebody is out, is no harm by accident.
     if plain[0] == 4 or plain[0] == 5 or plain[0] == 9 { continue }
     let made = NoiseLinks.seal(&c.link, plain[0..count] else "", &sealed) else { break }
-    let front = stack([u8((made >> 8) & 255), u8(made & 255)])
+    let front = stack([u8; 2])
+    Views.write_big_number(front, 0, 2, made)
     Relays.feed(&own.relay, s, front, Os.timer(), Os.now())
     Relays.feed(&own.relay, s, sealed[0..made] else "", Os.timer(), Os.now())
   }
@@ -581,3 +570,5 @@ positional fn strangers(own: &Room, arena: &Arenas.Arena) {
   }
   holds(people_of(own.all[0]) == before, "there is one too many ")
 }
+
+program CircleTrials { entry CircleTrials }

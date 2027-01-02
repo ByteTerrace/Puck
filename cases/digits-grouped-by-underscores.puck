@@ -1,0 +1,19 @@
+module Grouped
+
+const million: u32 = 1_000_000
+const low: u32 = 0x00_FF
+const half: fixed64 = 1_000.000_5fixed64 - 1_000.000_0
+const typed: u32 = 1_0u32
+
+fn within(x: u32 in 0..=1_000) -> u32 { return x }
+
+example {
+  million == 1000000 and low == 255 and typed == 10
+  half == 0.0005
+  within(x = 1_000) == 1000
+}
+
+world Hall {
+  rate 6_0
+  budget { cpu 6_4 KiB, gpu 1 MiB }
+}

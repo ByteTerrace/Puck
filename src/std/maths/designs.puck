@@ -62,11 +62,7 @@ positional fn possible(
       if group & bit == 0 { continue }
       let spaces = popcount(group & later)
       if spaces < levels {
-        var missing: u32 = 0
-        for k in 0..levels {
-          if group & columns[at].rows[k] == 0 { missing += 1 }
-        }
-        if missing > spaces { return false }
+        if count(for k in 0..levels where group & columns[at].rows[k] == 0) > spaces { return false }
       }
       break
     }

@@ -10,6 +10,7 @@ import Haptics
 import Gamepads
 import GamepadReports
 import PlayerDevices
+import Views
 
 // The calibration, the firmware and the address of Bluetooth, and how long the answers are.
 const calibration: u8 = 0x05
@@ -331,7 +332,7 @@ positional fn calibrate(d: &GamepadReports.Device, b: [u8; calibration_bytes]) {
         and abs(usual_span - span) * 2 <= abs(span)
   }
   if not is_good { return }
-  for k in 0..kept_numbers { d.numbers[k] = n[k] }
+  Views.copy_items(to = d.numbers, from = n)
 }
 
 /// Stops the motors and lets go of the triggers, for a gamepad that somebody else will have.
@@ -351,7 +352,7 @@ positional fn compose(
   out: &[u8; GamepadReports.report_most],
   begins: bool,
 ) -> u32 in 0..=GamepadReports.report_most {
-  for i in 0..GamepadReports.report_most { out[i] = 0 }
+  Views.clear(of = out)
   let at: u32 in 1..=3 = if d.is_bluetooth then 3 else 1
   if d.is_bluetooth {
     out[0] = through_air

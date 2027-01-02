@@ -4,15 +4,9 @@
 ///     files.begin_round()
 ///     let at = files.number(path)
 ///     files.look(&m, [at])
-///     files.parse(&m, [at])
-///     let tree = &tree_at(files.tree_of(at))[0].tree
-///
-/// The tree of a text that is gone stays until [settle]. The module is raw because trees lie at addresses and threads
-/// take them.
-raw module KeptFiles
+module KeptFiles
 import Commands
 import Crews
-import Files
 import Growable
 import Indexes
 import Lists
@@ -22,17 +16,12 @@ import Supplies
 import Texts
 import Views
 
-/// A module or an interface at the top of a file.
-export struct Head { name: [u8] = "" implements: [u8] = "" is_interface: bool = false }
-
 /// A source as it was when somebody looked last.
 export struct Kept {
   path: [u8] = ""          /// From the root on.
   version: u128 = 0        // [Shell.version] of that time, or 0 for a file that is not there.
-  memory: u64 = 0          // The address of [text], until there is a tree with a copy of it.
+  memory: u64 = 0          // The address of [text].
   text: [u8] = ""
-  tree: u64 = 0            /// The address of its [Files.File] once somebody asked for it, or 0.
-  heads: [Head] = []       /// What the text says that it has.
   looked: u32 = 0          // In which round somebody looked at it.
 }
 
@@ -52,7 +41,6 @@ export struct Store {
   places: Indexes.Index
   folders: Lists.List(Folder)
   folder_places: Indexes.Index  // Finds those by their paths.
-  gone: Lists.List(u64)    // The trees of texts that were replaced.
   round: u32
   read: u32                /// How many files were read in this round.
 }
@@ -62,14 +50,6 @@ export fn begin_round(s: &Store) {
   wrap(s.round += 1)
   s.read = 0
 }
-
-/// The [Files.File] at an address that is not 0.
-export positional fn tree_at(at: u64) -> &[Files.File] where length(result) == 1 {
-  return view_from_pointer(&[Files.File], ptr(at), 1)
-}
-
-/// The text that the [Files.File] at the address [at] was read from.
-export positional fn text_at(at: u64) -> [u8] { return if at == 0 then "" else tree_at(at)[0].tree.tokens.source }
 
 /// The number of the file at [path], from the root on, in [Store.files].
 export positional fn number(s: &Store, path: [u8]) -> u32 {
@@ -101,7 +81,7 @@ const most_tries: u32 = 4
 // A source has fewer bytes ([Files]).
 const most_bytes: u64 = 1 << 27
 
-fn look_one(given: ptr) -> u32 {
+unsafe fn look_one(given: ptr) -> u32 {
   let l = &view_from_pointer(&[Look], given, 1)[0]
   l.now = Shell.version(l.path)
   for _ in 0..most_tries {
@@ -136,88 +116,17 @@ export positional fn look(s: &Store, m: &Shell.Shell, all: [u32]) {
     m.room.push(&looks, Look(at = at, path = one.path, was = one.version))
   }
   let given = stack(Lists.List(u64))
-  for k in 0..looks.count { if let one = &looks.used()[k] { m.room.push(&given, u64(address(one))) } }
-  Crews.run(Commands.crew(&m), address(look_one), given.used())
+  for k in 0..looks.count { if let one = &looks.used()[k] { unsafe { m.room.push(&given, u64(address(one))) } } }
+  unsafe { Crews.run(Commands.crew(&m), address(look_one), given.used()) }
   for l in looks.used() {
     let one = &s.files.used()[l.at] else { break }
     if l.now == l.was { continue }
-    s.drop(&one)
+    if one.memory != 0 { unsafe { Os.release(at = ptr(one.memory)) } }
     one.version = l.now
     one.memory = l.memory
-    one.text = if l.memory == 0 then "" else view_from_pointer([u8], ptr(l.memory), l.bytes)
-    one.heads = heads_of(&s.room, one.text)
+    unsafe { one.text = if l.memory == 0 then "" else view_from_pointer([u8], ptr(l.memory), l.bytes) }
     sat(s.read += 1)
   }
-}
-
-/// Has the file [at] have the text of the [Files.File] at the address [tree], since a command wrote it so, as the
-/// version [version]. The tree is of the store from then on.
-export positional fn put(s: &Store, at: u32, version: u128, tree: u64) {
-  let one = &s.files.used()[at] else { return }
-  s.drop(&one)
-  one.version = version
-  one.tree = tree
-  one.text = text_at(tree)
-  one.heads = heads_of(&s.room, one.text)
-}
-
-// Has [one] have no text. Its tree stays until [settle].
-positional fn drop(s: &Store, one: &Kept) {
-  if one.memory != 0 { Os.release(at = ptr(one.memory)) }
-  if one.tree != 0 { s.room.push(&s.gone, one.tree) }
-  one.memory = 0
-  one.text = ""
-  one.tree = 0
-  one.heads = []
-}
-
-// The word of [line] behind [front], or nothing.
-positional fn word_after(line: [u8], front: [u8]) -> [u8] {
-  if not Texts.starts_with(text = line, front = front) { return "" }
-  let rest = line[length(front)..] else ""
-  let end = first_position(for c in rest where not Texts.is_name_byte(c = c)) else length(rest)
-  return rest[0..end] else rest
-}
-
-positional fn heads_of(room: &Supplies.Supply, text: [u8]) -> [Head] {
-  let all = stack(Lists.List(Head))
-  let lines = stack(Texts.Cursor(rest = text))
-  while lines.rest != "" bound Views.most {
-    let line = lines.read_part('\n')
-    let own = if Texts.starts_with(text = line, front = "raw ") then (line[4..] else "") else line
-    let first = own[0] else ' '
-    if first != 'm' and first != 'i' { continue }
-    let interface = word_after(own, "interface ")
-    let name = if interface != "" then interface else word_after(own, "module ")
-    if name == "" { continue }
-    let at = Texts.find(text = own, part = " implements ") else length(own)
-    room.push(
-      &all,
-      Head(
-        name = room.copy(name),
-        implements = room.copy(word_after(own[at..] else "", " implements ")),
-        is_interface = interface != "",
-      ),
-    )
-  }
-  return all.used()
-}
-
-// ---- Trees
-
-/// Closes the trees of texts that are gone, but for those that are [needed] still.
-export positional fn settle(s: &Store, needed: [u64]) {
-  var kept: u32 = 0
-  for k in 0..s.gone.count {
-    let at = s.gone.get(k) else { break }
-    if any(for one in needed { one == at }) {
-      s.gone.used()[kept] = at else { break }
-      kept += 1
-    } else {
-      tree_at(at)[0].arena.close()
-    }
-  }
-  s.gone.truncate(kept)
 }
 
 // ---- Folders
@@ -271,8 +180,6 @@ positional fn look_into(s: &Store, m: &Shell.Shell, at: u32) -> bool {
     let files = stack(Lists.List(Shell.Path))
     let folders = stack(Lists.List(Shell.Path))
     if not m.list(was.path, false, &files) or not m.list(was.path, true, &folders) { return false }
-    m.sort_paths(&files.used())
-    m.sort_paths(&folders.used())
     let own = stack(Lists.List(u32))
     let under = stack(Lists.List(u32))
     for one in files.used() {

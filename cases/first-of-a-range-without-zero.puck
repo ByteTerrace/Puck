@@ -1,0 +1,46 @@
+// What a query looks for can have a type that 0 is not in. Until it finds something the loop carries no number of that
+// type, so nothing may claim that it does.
+module Firsts
+struct Pair { a: u32 in 2..5 = 2 b: u32 = 0 }
+enum Way: u32 { left = 3 right = 7 }
+positional fn first_under(count: u32) -> u32 in 1..4? { return first(for i in 1..4 where i < count) }
+positional fn first_from(count: u32) -> u32 in 1..4? {
+  return first(for i in 1..4 where i >= count and i % 2 == 0)
+}
+positional fn first_signed(most: i32) -> i32 in -9..=-2? { return first(for i in -9..=-2 where i > most) }
+positional fn first_pair(count: u32) -> Pair? { return first(for i in 2..5 where i < count { Pair(a = i, b = i) }) }
+positional fn first_way(of: [Way], not_: Way) -> Way? { return first(for one in of where one != not_ { one }) }
+positional fn least(of: [u32 in 5..=9]) -> u32? { return min(for one in of { one }) }
+positional fn most(of: [u32 in 5..=9]) -> u32? { return max(for one in of { one }) }
+positional fn read(items: [u32; 4], count: u32) -> u32 {
+  let at = first_under(count) else { return 0 }
+  return items[at]
+}
+example {
+  (first_under(3) else 9) == 1
+  (first_under(0) else 9) == 9
+  (first_under(1) else 9) == 9
+  (first_from(0) else 9) == 2
+  (first_from(3) else 9) == 9
+}
+example {
+  (first_signed(-5) else 9) == -4
+  (first_signed(-2) else 9) == 9
+}
+example {
+  (first_pair(5) else Pair(a = 4)).a == 2
+  (first_pair(2) else Pair(a = 4)).a == 4
+}
+example {
+  (first_way([.left, .right], .left) else .left) == .right
+  first_way([.left, .left], .left) == none
+}
+example {
+  (least([7, 5, 9]) else 0) == 5
+  (most([7, 5, 9]) else 0) == 9
+  least([]) == none and most([]) == none
+}
+example {
+  read([1, 2, 3, 4], 2) == 2
+  read([1, 2, 3, 4], 1) == 0
+}

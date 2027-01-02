@@ -16,6 +16,7 @@ import Modules
 import SecretShapes
 import Supplies
 import Types
+import Views
 
 const nowhere: u32 = Core.nowhere
 
@@ -36,7 +37,7 @@ export positional fn leaving(b: &Core.Body, room: &Supplies.Supply, to: &Exits) 
   let lefts: &[u32] = room.zeros(steps)
   let nexts: &[u32] = room.zeros(steps)
   if room.short { return false }
-  for k in 0..length(lefts) { lefts[k] = nowhere else { break } }
+  Views.fill(to = lefts, value = nowhere)
   for k in 0..steps {
     let step = b.step(wrap(k))
     let at: u32 = wrap(k)
@@ -163,12 +164,8 @@ export positional fn mask(s: &Secrecies, b: &Core.Body, at: u32) -> u64 {
 
 /// What is known of the value [at], also of one that is an atom of another.
 export positional fn held(s: &Secrecies, b: &Core.Body, at: u32) -> Held {
-  var v = at
-  while true bound greatest(u32) {
-    let one = b.values[v] else { return Held() }
-    if one.is != .atom { break }
-    v = one.of
-  }
+  let v = Core.whole_of(&b, at)
+  if v >= length(b.values) { return Held() }
   var made = s.values[v] else Held()
   if v != at {
     made.mask = mask(&s, &b, at)

@@ -1,0 +1,531 @@
+/// The radar of a craft: the ground around it seen from above, dots for whoever is there, and a wedge that points to
+/// where the mission goes on. The original has it in `hud_craft_overlay.c`.
+module Radars
+import Actors
+import Cartridges
+import Frames
+import Grounds
+import Levels
+import Poses
+import Singles
+import Stages
+import Waves
+
+const zero = Singles.zero
+const one = Singles.one
+
+/// The picture has 64 rows of 64 points, two of them in each byte, and goes on with its other side beyond each.
+export const side: u32 = 64
+export const bytes: u32 = 2048
+const row_bytes: u32 = 32
+const cells_around: i32 = 16
+const dots_most: u32 = 64
+const signs_most: u32 = 32
+/// So many corners the disc has.
+export const corners: u32 = 8
+const middle: u32 = 10
+const first_side: u32 = 8
+const last_side: u32 = 9
+
+/// A place in 256 parts.
+export struct Spot { x: i16 y: i16 z: i16 }
+/// What a dot has covered: the byte that it begins in, and the three beside and below.
+export struct Dot { at: u32 in 0..bytes was: [u8; 4] }
+/// A triangle of it, and where its corners lie on the picture that it has. 4096 is once across.
+export struct Slice {
+  corners: [u8; 3]
+  across: [i16; 3]
+  down: [i16; 3]
+  ink: u32
+}
+export struct Radar without == {
+  picture: [u8; bytes]
+  column: i32 = 0                             // The place of the map in its middle.
+  row: i32 = 0
+  dots: [Dot; dots_most]
+  dot_count: u32 in 0..=dots_most = 0
+  // The records of the places that it can point to, and which one it does.
+  records: [u32; signs_most]
+  record_count: u32 in 0..=signs_most = 0
+  now: u32 in 0..signs_most? = none
+  angle: Singles.Single                       // Where the wedge points, in degrees,
+  spread: Singles.Single                      // how far it reaches to both sides,
+  clear: Singles.Single                       // and how much of it there is.
+  since: Singles.Single                       // How long it has pointed there. It blinks at first.
+  disc: [Slice; corners]
+  wedge: [Slice; corners]                     // The last ones of these are there.
+  wedge_count: u32 in 0..=corners = 0
+  // Its corners over the picture and in the cockpit, in 256 parts. Behind the eight come both sides of the wedge, and
+  // the middle.
+  flat: [Spot; 11]
+  seat: [Spot; 11]
+  has_seat: bool = false
+  is_in_seat: bool = false
+}
+
+// Numbers that the original writes out.
+const half: Singles.Single = Singles.of("0.5")
+const two: Singles.Single = Singles.of("2")
+const pi: Singles.Single = Singles.of("3.1415927")
+const eighth: Singles.Single = Singles.of("0.125")
+const half_corner: Singles.Single = Singles.of("0.3926991")
+const whole: Singles.Single = Singles.of("256")
+const nine: Singles.Single = Singles.of("9")
+const three: Singles.Single = Singles.of("3")
+const quarter: Singles.Single = Singles.of("1.5707964")
+const eight: Singles.Single = Singles.of("8")
+const twenty: Singles.Single = Singles.of("20")
+const twelve: Singles.Single = Singles.of("12")
+const n4096: Singles.Single = Singles.of("4096")
+const n0_015625: Singles.Single = Singles.of("0.015625")
+const n210: Singles.Single = Singles.of("210")
+const n0_45: Singles.Single = Singles.of("0.45")
+const n1_5625: Singles.Single = Singles.of("1.5625")
+const n57_29578: Singles.Single = Singles.of("57.29578")
+const n145: Singles.Single = Singles.of("145")
+const n15: Singles.Single = Singles.of("15")
+const n255: Singles.Single = Singles.of("255")
+const n77: Singles.Single = Singles.of("77")
+const n143: Singles.Single = Singles.of("143")
+const n188: Singles.Single = Singles.of("188")
+const n32: Singles.Single = Singles.of("32")
+const n0_017453292: Singles.Single = Singles.of("0.017453292")
+const n12_566371: Singles.Single = Singles.of("12.566371")
+const n6_2831855: Singles.Single = Singles.of("6.2831855")
+const n0_7853982: Singles.Single = Singles.of("0.7853982")
+const n28_8: Singles.Single = Singles.of("28.8")
+const third: Singles.Single = Singles.Single(bits = 0x3EAAAAAB)
+
+/// Of each list of actors whose dots it shows, the number of it and the colour.
+const lists_at: u32 = 0x800FBBD4
+const palette_at: u32 = 0x800FBBE8
+const other_palette_at: u32 = 0x800FBC18
+/// The colours of its points, which are others over Taloraan. Red is in the lowest byte.
+export positional fn read_inks(rom: [u8], level: u32, to: &[u32; 16]) {
+  let at = Cartridges.table_at(if level == 10 then other_palette_at else palette_at)
+  for i in 0..16u32 {
+    let k = wrap(at + i * 3)
+    to[i] = u32(rom[k] else 0) | (u32(rom[wrap(k + 1)] else 0) << 8) | (u32(rom[wrap(k + 2)] else 0) << 16) | 0xFF000000
+  }
+}
+
+// ---- The ground
+
+positional fn heights_of(a: i8, b: i8) -> u8 {
+  let high = ((u32(i32(a) + 128) << 4) / 22) & 0xF0
+  return u8(high | (u32(i32(b) + 128) / 22))
+}
+positional fn paint_cell(r: &Radar, m: Grounds.Map, cell: i32, column: i32, row: i32) {
+  let n = m.cells[max(cell, 0)] else 0
+  let t = n & 0x1FFF
+  let at = (u32(column & 31) | (u32(row & 31) << 6)) & 0x7DF
+  r.picture[at] = heights_of(m.tiles[t].heights[0], m.tiles[t].heights[2])
+  r.picture[at | row_bytes] = heights_of(m.tiles[t].heights[10], m.tiles[t].heights[12])
+}
+positional fn fill_column(r: &Radar, m: Grounds.Map, column: i32) {
+  let wide = i32(m.wide)
+  let last = i32(m.deep) - 1
+  var z = wrap(r.row - cells_around)
+  var cell = clamp(column, 0, max(wide - 1, 0))
+  if z > 0 { cell = wrap(cell + clamp(z, 0, max(last, 0)) * wide) }
+  for _ in 0..32 {
+    paint_cell(&r, m, cell, column, z)
+    z = wrap(z + 1)
+    if z > 0 and z < last { cell = wrap(cell + wide) }
+  }
+}
+positional fn fill_row(r: &Radar, m: Grounds.Map, row: i32) {
+  let wide = i32(m.wide)
+  let last = wide - 1
+  var x = wrap(r.column - cells_around)
+  var cell = clamp(row, 0, max(i32(m.deep) - 1, 0)) * wide
+  if x > 0 { cell = wrap(cell + clamp(x, 0, max(last, 0))) }
+  for _ in 0..32 {
+    paint_cell(&r, m, cell, x, row)
+    x = wrap(x + 1)
+    if x > 0 and x < last { cell = wrap(cell + 1) }
+  }
+}
+
+/// Begins anew around the craft.
+export positional fn clear(r: &Radar, m: Grounds.Map, at: Frames.Point) {
+  r.column = at.x.times(half).cut()
+  r.row = at.z.times(half).cut()
+  for i in 0..32 { fill_column(&r, m, wrap(r.column + i - cells_around)) }
+  r.dot_count = 0
+  r.now = none
+  r.since = zero
+}
+
+const sign_kind: u32 = 0x3A
+/// Begins with a level.
+export positional fn begin(r: &Radar, s: Stages.Stage, at: Frames.Point) {
+  r.record_count = 0
+  for i in 0..Levels.count_of(s.things[..], .zone) {
+    let record = Levels.record_at(s.things[..], .zone, i)
+    if Cartridges.half_at(s.things[..], record) != sign_kind or r.record_count >= signs_most { continue }
+    r.records[r.record_count] = record
+    r.record_count = min(r.record_count + 1, signs_most)
+  }
+  for i in 0..corners {
+    let angle = Singles.whole(i32(i)).times(pi).times(two).times(eighth).minus(half_corner)
+    r.flat[i] = Spot(
+      x = wrap(Waves.sine(angle).times(whole).cut()),
+      y = wrap(Waves.cosine(angle).negated().times(whole).cut()),
+      z = 0,
+    )
+    r.disc[i].corners = [u8(middle), u8(i), u8((i + 1) % corners)]
+  }
+  for i in first_side..11 { r.flat[i] = Spot(x = 0, y = 0, z = 0) }
+  for i in 0..corners { r.wedge[i].corners = [u8(middle), 0, 0] }
+  r.angle = zero
+  r.spread = zero
+  r.clear = zero
+  r.has_seat = false
+  clear(&r, s.ground, at)
+}
+/// Finds the middle and the rim of the glass that the cockpit has for it, which are nine points.
+export positional fn sit(r: &Radar, points: [Frames.Point]) {
+  if length(points) < 9 { return }
+  let p = stack([Frames.Point; 9])
+  var sum = Frames.Point(x = zero, y = zero, z = zero)
+  for i in 0..9 {
+    p[i] = points[i].scaled(whole)
+    sum = Frames.Point(x = sum.x.plus(p[i].x), y = sum.y.plus(p[i].y), z = sum.z.plus(p[i].z))
+  }
+  let about = Frames.Point(x = sum.x.over(nine), y = sum.y.over(nine), z = sum.z.over(nine))
+  var centre: u32 in 0..9 = 0
+  var least = Frames.dot(p[0].difference(about), p[0].difference(about))
+  for i in 1..9u32 {
+    let far = Frames.dot(p[i].difference(about), p[i].difference(about))
+    if not far.less(least) { continue }
+    least = far
+    centre = i
+  }
+  r.seat[middle] = in_parts(p[centre])
+  let angles = stack([zero, zero, zero, zero, zero, zero, zero, zero])
+  let rim = stack([Spot; 8])
+  var count: u32 in 0..=corners = 0
+  for i in 0..9u32 {
+    if i == centre or count >= corners { continue }
+    let way = Frames.unit(Frames.Point(x = p[i].x.minus(p[centre].x), y = p[i].y.minus(p[centre].y), z = zero))
+    let angle = Frames.bearing(way.x, way.y.negated())
+    var at: u32 in 0..corners = count
+    for k in 0..count {
+      if angle.less(angles[k]) {
+        at = k
+        break
+      }
+    }
+    for k in at..count {
+      let to = count - (k - at)
+      let from = max(to, 1) - 1
+      if to < corners and from < corners {
+        rim[to] = rim[from]
+        angles[to] = angles[from]
+      }
+    }
+    rim[at] = in_parts(p[i])
+    angles[at] = angle
+    count = min(count + 1, corners)
+  }
+  for i in 0..corners { r.seat[i] = rim[(i + corners - 1) % corners] }
+  r.has_seat = true
+}
+positional fn in_parts(p: Frames.Point) -> Spot {
+  return Spot(x = wrap(p.x.cut()), y = wrap(p.y.cut()), z = wrap(p.z.cut()))
+}
+
+// ---- The disc and the wedge
+
+// Where a place of the map lies in the picture, in 4096 parts of it.
+positional fn place_of(x: Singles.Single, cell: i32) -> u32 in 0..0x2000 {
+  let part = x.times(half)
+  let rest = two.times(part.minus(Singles.whole(part.cut())))
+  let at: u32 = wrap(rest.times(n4096).times(n0_015625).cut())
+  return (wrap(at + (wrap(u32(cell % 32)) << 7)) & 0xFFF) | 0x1000
+}
+positional fn turn_disc(
+  r: &Radar,
+  at: Frames.Point,
+  way_x: Singles.Single,
+  way_z: Singles.Single,
+  clear: Singles.Single,
+) {
+  let x = place_of(at.x, r.column)
+  let z = place_of(at.z, r.row)
+  let middle_x = Singles.whole(i32(x))
+  let middle_z = Singles.whole(i32(z))
+  let clear_byte: u8 = wrap(u32(clear.times(n210).cut()))
+  var before_x: i16 = 0
+  var before_z: i16 = 0
+  for i in 0..=corners {
+    let angle = if i == 0 then half_corner.negated()
+        else two.times(Singles.whole(i32(i)).times(pi)).times(eighth).minus(half_corner)
+    let s = Waves.sine(angle)
+    let c = Waves.cosine(angle)
+    let to_x: i16 = wrap(middle_x.plus(s.times(way_z).plus(c.times(way_x)).times(n0_45).times(n4096)).cut())
+    let to_z: i16 = wrap(middle_z.minus(c.times(way_z).minus(s.times(way_x)).negated().times(n0_45).times(n4096)).cut())
+    if i != 0 {
+      let t = &r.disc[max(i, 1) - 1]
+      t.across = [i16(x), before_x, to_x]
+      t.down = [i16(z), before_z, to_z]
+      t.ink = 0xFFFFFF | (u32(clear_byte) << 24)
+    }
+    before_x = to_x
+    before_z = to_z
+  }
+}
+
+// Whether the mission points to a place now.
+positional fn is_wanted(s: Stages.Stage, record: u32) -> bool {
+  let things = s.things[..]
+  let flag_on = word(things, record, 0x30)
+  let count_on = word(things, record, 0x34)
+  let flag_off = word(things, record, 0x3C)
+  let count_off = word(things, record, 0x40)
+  if flag_on > 0 and mark_of(s, flag_on) == 0 { return false }
+  if count_on > 0 and count_of(s, count_on) < word(things, record, 0x38) { return false }
+  if flag_off > 0 and mark_of(s, flag_off) != 0 { return false }
+  return not (count_off > 0 and count_of(s, count_off) >= word(things, record, 0x44))
+}
+positional fn word(things: [u8], record: u32, at: u32) -> i32 {
+  return wrap(Cartridges.word_at(things, wrap(record + at)))
+}
+positional fn mark_of(s: Stages.Stage, n: i32) -> u8 { return s.mission.marks[n - 1] else 0 }
+positional fn count_of(s: Stages.Stage, n: i32) -> i32 { return s.mission.counters[n - 1] else 0 }
+
+const link_at: u32 = 0x2C
+const place_at: u32 = 0x10
+// Where such a place is, which can be that of somebody.
+positional fn place_now(s: Stages.Stage, record: u32) -> Frames.Point {
+  let things = s.things[..]
+  let own = Cartridges.point_at(things, wrap(record + place_at))
+  let name = Levels.text_of(things, record, link_at)
+  if length(name) == 0 or name[0] == '-' { return own }
+  let of = Levels.find(things, name) else { return own }
+  if let slot = Stages.slot_of(s, u16(Cartridges.half_at(things, wrap(of.at + 6)) & 0xFFFF)) {
+    if s.pool.actors[slot].has_pose { return s.pool.actors[slot].on.at }
+  }
+  return Cartridges.point_at(things, wrap(of.at + place_at))
+}
+positional fn far_of(a: Frames.Point, b: Frames.Point) -> Singles.Single {
+  let x = a.x.minus(b.x)
+  let z = a.z.minus(b.z)
+  return x.times(x).plus(z.times(z))
+}
+// Chooses the nearest of the places, and keeps to one until another is clearly nearer.
+positional fn choose(r: &Radar, s: Stages.Stage, at: Frames.Point, clear: Singles.Single) {
+  let places = stack([Frames.Point; signs_most])
+  var best: u32 in 0..signs_most? = none
+  var least = zero
+  for i in 0..r.record_count {
+    if not is_wanted(s, r.records[i]) {
+      if let now = r.now { if now == i { r.now = none } }
+      continue
+    }
+    places[i] = place_now(s, r.records[i])
+    let far = far_of(places[i], at)
+    if best == none or far.less(least) {
+      best = i
+      least = far
+    }
+  }
+  var changes = best == none
+  if let now = r.now {
+    if let to = best { changes = to != now and least.less(far_of(places[now], at).times(n1_5625)) }
+  } else {
+    changes = true
+  }
+  if changes {
+    r.now = best
+    r.since = zero
+  }
+  r.clear = zero
+  let own = r.now else { return }
+  let far = far_of(places[own], at).root()
+  if not far.above(eight) { return }
+  let part = one.minus((if far.above(twenty) then twenty else far).minus(eight).over(twelve))
+  r.angle = Frames.bearing(places[own].x.minus(at.x), places[own].z.minus(at.z)).times(n57_29578)
+  r.spread = n145.times(part).plus(n15)
+  r.clear = one.minus(part).times(clear)
+}
+
+positional fn byte_of(x: Singles.Single) -> u32 in 0..256 { return wrap(x.cut() & 255) }
+positional fn wedge_ink(r: Radar) -> u32 {
+  var ink: u32 = 0x208FFF
+  var much: u32 in 0..256 = 255
+  if r.since.less(one) {
+    let wave = Waves.sine(two.times(r.since.times(three)).times(pi).minus(quarter)).plus(one).times(half)
+    ink = byte_of(wave.times(zero).plus(n255))
+        | (byte_of(wave.times(n77).plus(n143)) << 8)
+        | (byte_of(wave.times(n188).plus(n32)) << 16)
+    let part = r.since.over(third)
+    if part.less(one) { much = byte_of(part.times(n255)) }
+  }
+  return ink | (byte_of(Singles.whole(i32(much)).times(r.clear)) << 24)
+}
+positional fn between1(a: i16, b: i16, part: Singles.Single) -> i16 {
+  return wrap(Singles.whole(a).plus(Singles.whole(i32(b) - a).times(part)).cut())
+}
+positional fn between(a: Spot, b: Spot, part: Singles.Single) -> Spot {
+  return Spot(x = between1(a.x, b.x, part), y = between1(a.y, b.y, part), z = between1(a.z, b.z, part))
+}
+positional fn rest_of_one(x: Singles.Single) -> Singles.Single { return x.minus(Singles.whole(x.cut())) }
+
+// Cuts the wedge out of the slices of the disc that it touches.
+positional fn point_wedge(r: &Radar, points: &[Spot; 11], way_x: Singles.Single, way_z: Singles.Single) {
+  r.wedge_count = 0
+  if not r.clear.above(zero) { return }
+  let ink = wedge_ink(r)
+  let way = if way_z.above(zero) then Frames.arc_sine(way_x) else pi.minus(Frames.arc_sine(way_x))
+  var from = Frames.rest_of(r.angle.minus(r.spread).times(n0_017453292).plus(n12_566371).minus(way), n6_2831855)
+  var to = Frames.rest_of(r.angle.plus(r.spread).times(n0_017453292).plus(n12_566371).minus(way), n6_2831855)
+  if to.less(from) { to = to.plus(n6_2831855) }
+  from = from.over(n0_7853982)
+  to = to.over(n0_7853982)
+  var gone = zero
+  let wide = to.minus(from)
+  var count: u32 in 0..=corners = 0
+  while from.less(to) and count < corners bound corners else { } {
+    let t = &r.wedge[corners - 1 - min(count, corners - 1)]
+    let corner = u32(max(from.plus(half).cut(), 0)) % corners
+    let next = (corner + 1) % corners
+    let part = rest_of_one(from.plus(half))
+    t.corners[1] = u8(corner)
+    t.corners[2] = u8(next)
+    if count == 0 {
+      points[first_side] = between(points[corner], points[next], part)
+      t.corners[1] = u8(first_side)
+    }
+    t.across[0] = 0x800
+    t.down = [0x1000, 0, 0]
+    t.across[1] = wrap(gone.over(wide).times(n4096).cut())
+    gone = gone.plus(one.minus(part))
+    if gone.above(wide) { gone = wide }
+    t.across[2] = wrap(gone.over(wide).times(n4096).cut())
+    from = from.plus(one.minus(part))
+    if from.above(to) {
+      points[last_side] = between(points[corner], points[next], rest_of_one(to.plus(half)))
+      from = to
+      t.corners[2] = u8(last_side)
+    }
+    t.ink = ink
+    count = min(count + 1, corners)
+  }
+  r.wedge_count = count
+}
+
+// ---- The dots
+
+positional fn byte_at(r: Radar, at: u32, by: u32) -> u8 { return r.picture[(at + by) & 0x7FF] }
+positional fn put_left(r: &Radar, at: u32, colour: u8) {
+  r.picture[at & 0x7FF] = (r.picture[at & 0x7FF] & 0x0F) | (colour << 4)
+}
+positional fn put_right(r: &Radar, at: u32, colour: u8) {
+  r.picture[at & 0x7FF] = (r.picture[at & 0x7FF] & 0xF0) | colour
+}
+const small_dot: u8 = 14
+
+positional fn add_dot(r: &Radar, x: i32, z: i32, colour: u8) {
+  let at = (wrap(u32(x & 0x3F)) >> 1) + (wrap(u32(z & 0x3F)) << 5)
+  let n = r.dot_count
+  if n >= dots_most { return }
+  let d = &r.dots[n]
+  d.at = at & 0x7FF
+  d.was = [byte_at(r, at, 0), byte_at(r, at, 1), byte_at(r, at, 32), byte_at(r, at, 33)]
+  if colour == small_dot {
+    if x & 1 != 0 { put_right(&r, at, colour) } else { put_left(&r, at, colour) }
+  } else if x & 1 != 0 {
+    put_right(&r, at, colour)
+    put_left(&r, at + 1, colour)
+    put_right(&r, at + 32, colour)
+    put_left(&r, at + 33, colour)
+  } else {
+    let both = colour | (colour << 4)
+    r.picture[at & 0x7FF] = both
+    r.picture[(at + 32) & 0x7FF] = both
+  }
+  r.dot_count = n + 1
+}
+positional fn take_dots(r: &Radar) {
+  var n = r.dot_count
+  while n > 0 bound dots_most else { } {
+    n -= 1
+    let d = &r.dots[min(n, dots_most - 1)]
+    r.picture[d.at] = d.was[0]
+    r.picture[(d.at + 1) & 0x7FF] = d.was[1]
+    r.picture[(d.at + 32) & 0x7FF] = d.was[2]
+    r.picture[(d.at + 33) & 0x7FF] = d.was[3]
+  }
+  r.dot_count = 0
+}
+positional fn add_dots(rom: [u8], r: &Radar, s: Stages.Stage, at: Frames.Point) {
+  let low_x = edge(at.x, n28_8.negated())
+  let high_x = edge(at.x, n28_8)
+  let low_z = edge(at.z, n28_8.negated())
+  let high_z = edge(at.z, n28_8)
+  let lists = Cartridges.table_at(lists_at)
+  for i in 0..16u32 {
+    let list = rom[wrap(lists + i * 2)] else 0xFF
+    if list == 0xFF or r.dot_count >= dots_most { return }
+    let colour = (rom[wrap(lists + i * 2 + 1)] else 0) & 15
+    let w = stack(Actors.Walk(now = 0, next = 0, last = 0))
+    var id = Actors.first_of(s.pool, u16(list) + 2, &w)
+    while id != Actors.nothing and r.dot_count < dots_most bound Actors.actors_most else { } {
+      if let slot = Stages.slot_of(s, id) {
+        if s.pool.actors[slot].has_pose {
+          let on = stack(s.pool.actors[slot].on.at)
+          let x = edge(on.x, one.negated())
+          let z = edge(on.z, one.negated())
+          if x > low_x and x < high_x and z > low_z and z < high_z { add_dot(&r, x, z, colour) }
+        }
+      }
+      id = Actors.next_of(s.pool, &w)
+    }
+  }
+}
+
+positional fn edge(x: Singles.Single, by: Singles.Single) -> i32 { return x.over(two).times(two).plus(by).cut() }
+
+// ---- All of it
+
+/// Lets a tick pass.
+export positional fn update(r: &Radar, time: Singles.Single) { if r.since.less(one) { r.since = r.since.plus(time) } }
+
+/// Has it show what is around the player now. [clear] says how much of it there is, and [is_in_seat] that it has its
+/// place in the cockpit.
+export positional fn draw(
+  rom: [u8],
+  r: &Radar,
+  s: Stages.Stage,
+  on: Poses.Pose,
+  clear: Singles.Single,
+  is_in_seat: bool,
+) {
+  take_dots(&r)
+  let column = on.at.x.over(two).cut()
+  let row = on.at.z.over(two).cut()
+  if row < r.row {
+    fill_row(&r, s.ground, wrap(r.row - cells_around))
+    wrap(r.row -= 1)
+  } else if row > r.row {
+    fill_row(&r, s.ground, wrap(r.row + cells_around))
+    wrap(r.row += 1)
+  }
+  if column < r.column {
+    fill_column(&r, s.ground, wrap(r.column - cells_around))
+    wrap(r.column -= 1)
+  } else if column > r.column {
+    fill_column(&r, s.ground, wrap(r.column + cells_around))
+    wrap(r.column += 1)
+  }
+  let long = on.ahead.x.times(on.ahead.x).plus(on.ahead.z.times(on.ahead.z)).root()
+  let way_x = on.ahead.x.over(long)
+  let way_z = on.ahead.z.over(long)
+  r.is_in_seat = is_in_seat
+  turn_disc(&r, on.at, way_x, way_z, clear)
+  choose(&r, s, on.at, clear)
+  if is_in_seat { point_wedge(&r, &r.seat, way_x, way_z) } else { point_wedge(&r, &r.flat, way_x, way_z) }
+  add_dots(rom, &r, s, on.at)
+}

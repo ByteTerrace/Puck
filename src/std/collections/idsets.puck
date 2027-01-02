@@ -92,9 +92,7 @@ export fn remove(from: &IdSet(I), id: I) -> bool extra where I in id {
 /// Adds [id] when [on] is true and removes it otherwise. Returns `false` without changes if [of] does not cover it.
 export fn set(of: &IdSet(I), id: I, on: bool) -> bool where I in id {
   if u32(id.number) > number_of(of.covered) { return false }
-  let words = of.words.used()
-  if u64(id.number) / BitWords.word_bits >= length(words) { return false }
-  BitWords.set(of = words, number = id.number, on = on)
+  BitWords.set(of = of.words.used(), number = id.number, on = on) else { return false }
   return true
 }
 

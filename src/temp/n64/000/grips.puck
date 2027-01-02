@@ -34,20 +34,30 @@ export struct Grip {
   x: i32 in -stick_most..=stick_most = 0
   y: i32 in -stick_most..=stick_most = 0      // Up is above 0.
   before: Buttons = .none                     // What was down in the last tick,
-  once: Buttons = .none                       // and which of the buttons only count when they are pressed.
+  once: Buttons = .none                       // and which of the buttons only count when they are pressed,
+  usual: Buttons = .none                      // now and while somebody flies.
 }
 /// As far as the stick goes in each way.
 export const stick_most: i32 = 80
 
-/// Begins with the buttons that count only once, by what they stand for.
-export positional fn begin(g: &Grip, pad: Pilots.Pad) {
+/// Begins with the buttons that count only once, by what they stand for. One that is held already doesn't count yet.
+export positional fn begin(g: &Grip, pad: Pilots.Pad, holds_special: bool) {
   g = Grip()
-  for key in stack([
-    Pilots.Key.halt, Pilots.Key.next_view, Pilots.Key.outside, Pilots.Key.second_fires, Pilots.Key.changes
-  ]) {
-    g.once = g.once | Buttons(pad.keys[u8(key)])
+  for key in stack([Pilots.Key.halt, Pilots.Key.next_view, Pilots.Key.outside, Pilots.Key.changes]) {
+    g.usual = g.usual | Buttons(pad.keys[u8(key)])
   }
+  if not holds_special { g.usual = g.usual | Buttons(pad.keys[u8(Pilots.Key.special)]) }
+  g.once = g.usual
+  g.before = g.usual
 }
+/// Has nothing be held.
+export positional fn rest(g: &Grip) {
+  g.buttons = .none
+  g.x = 0
+  g.y = 0
+}
+/// While the menu is open each button counts for as long as it is held.
+export positional fn open(g: &Grip, is_open: bool) { g.once = if is_open then .none else g.usual }
 
 struct Place { key: u32 in 0..256 is: Buttons }
 // The keys of the keyboard by their places, as `input-event-codes.h` numbers them.
@@ -109,6 +119,25 @@ export positional fn hold(g: &Grip, d: PlayerDevices.State) {
   let up = way(d, 103, 17) - way(d, 108, 31)
   g.x = part(fixed64(across) + d.gamepad.left_stick.x)
   g.y = part(fixed64(up) - d.gamepad.left_stick.y)
+}
+/// The same in the menus, where other keys are at hand: one chooses with Enter or the space bar, and goes back with
+/// Backspace or Escape.
+export positional fn hold_menu(g: &Grip, d: PlayerDevices.State) {
+  hold(&g, d)
+  let b = g.buttons & (Buttons.start | .up | .right | .down | .left | .first)
+  g.buttons = b
+  if is_hit(d, 57) or d.gamepad.buttons & .south != .none or d.gamepad.pressed & .south != .none {
+    g.buttons = g.buttons | .first
+  }
+  if is_hit(d, 14) or is_hit(d, 1) or d.gamepad.buttons & .east != .none or d.gamepad.pressed & .east != .none {
+    g.buttons = g.buttons | .second
+  }
+  if is_hit(d, 15) or d.gamepad.buttons & .west != .none or d.gamepad.pressed & .west != .none {
+    g.buttons = g.buttons | .under
+  }
+}
+positional fn is_hit(d: PlayerDevices.State, key: u32 in 0..256) -> bool {
+  return PlayerDevices.is_down(devices = d, key = key) or PlayerDevices.is_struck(devices = d, key = key)
 }
 positional fn way(d: PlayerDevices.State, key: u32 in 0..256, other: u32 in 0..256) -> i32 in 0..=1 {
   return if PlayerDevices.is_down(devices = d, key = key) or PlayerDevices.is_down(devices = d, key = other) then 1

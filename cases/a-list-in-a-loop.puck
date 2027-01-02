@@ -1,0 +1,17 @@
+module LoopOverAList
+fn small(n: u8) -> bool { return n < 3 }
+fn total() -> u32 {
+  var all: u32 = 0
+  for n in [3, 5, 8] { wrap(all += n) }
+  return all
+}
+example {
+  total() == 16
+  sum(for n in stack([3, 5, 8]) { u64(n) }) == 16
+  sum(for n in [2, -3]) == -1
+  all(for n in [1, u8(2)] { small(n = n) })
+  var x: u32 = 3
+  for n: u8 in [] { x = n }
+  for n in [x, x] { wrap(x += n) }
+  x == 9
+}

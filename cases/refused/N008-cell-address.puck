@@ -1,6 +1,6 @@
 // edits mend it
 // A cell is no value. What it holds stands behind its address.
-raw module Cells
-cell context
+module Cells
+unsafe { cell context }
 // says N008 suggestion "`context` names a cell"
-fn at() -> ptr { return context }
+unsafe fn at() -> ptr { return context }

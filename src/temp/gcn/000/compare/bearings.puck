@@ -1,0 +1,219 @@
+/// The sine, the cosine and the angle of the game. They come from tables that it works out at its start, 2,048 to a
+/// turn and 1,024 to an eighth, and nothing is worked out between two places. The tables are made here by the compiler.
+module Bearings
+import Gekkos
+import Longs
+
+const s1: Longs.Long = Longs.Long(bits = 0xBFC5555555555549)
+const s2: Longs.Long = Longs.Long(bits = 0x3F8111111110F8A6)
+const s3: Longs.Long = Longs.Long(bits = 0xBF2A01A019C161D5)
+const s4: Longs.Long = Longs.Long(bits = 0x3EC71DE357B1FE7D)
+const s5: Longs.Long = Longs.Long(bits = 0xBE5AE5E68A2B9CEB)
+const s6: Longs.Long = Longs.Long(bits = 0x3DE5D93A5ACFD57C)
+const c1: Longs.Long = Longs.Long(bits = 0x3FA555555555554C)
+const c2: Longs.Long = Longs.Long(bits = 0xBF56C16C16C15177)
+const c3: Longs.Long = Longs.Long(bits = 0x3EFA01A019CB1590)
+const c4: Longs.Long = Longs.Long(bits = 0xBE927E4F809C52AD)
+const c5: Longs.Long = Longs.Long(bits = 0x3E21EE9EBDB4B1C4)
+const c6: Longs.Long = Longs.Long(bits = 0xBDA8FAE9BE8838D4)
+const quarter_high: Longs.Long = Longs.Long(bits = 0x3FF921FB54400000)
+const quarter_low: Longs.Long = Longs.Long(bits = 0x3DD0B4611A626331)
+const long_one: Longs.Long = Longs.one
+const long_half: Longs.Long = Longs.Long(bits = 0x3FE0000000000000)
+// A turn, as the 32 bits of the game have it.
+const long_turn: Longs.Long = Longs.Long(bits = 0x401921FB60000000)
+
+// The sine of [x], which lies within an eighth of a turn, and its cosine: the polynomials of fdlibm.
+positional fn near_sine(x: Longs.Long) -> Longs.Long {
+  let z = x.times(x)
+  let r = s6.times(z).plus(s5).times(z).plus(s4).times(z).plus(s3).times(z).plus(s2).times(z).plus(s1)
+  return x.plus(x.times(z).times(r))
+}
+positional fn near_cosine(x: Longs.Long) -> Longs.Long {
+  let z = x.times(x)
+  let r = c6.times(z).plus(c5).times(z).plus(c4).times(z).plus(c3).times(z).plus(c2).times(z).plus(c1).times(z).times(z)
+  return long_one.minus(long_half.times(z)).plus(r)
+}
+
+// The sine of place [n] of 2,048, or its cosine.
+positional fn on_circle(n: i32 in 0..2048, wants_cosine: bool) -> Gekkos.Single {
+  let x = Longs.whole(n).times(long_turn).times(Longs.Long(bits = 0x3F40000000000000))
+  let quarters = (n + 256) / 512
+  let q = Longs.whole(quarters)
+  let left = x.minus(q.times(quarter_high)).minus(q.times(quarter_low))
+  let which = quarters + (if wants_cosine then 1 else 0)
+  let found = if which & 1 == 0 then near_sine(left) else near_cosine(left)
+  return (if which & 2 == 0 then found else found.negated()).shorter()
+}
+positional fn on_turn(x: Gekkos.Single, wants_cosine: bool) -> Gekkos.Single {
+  let long = Longs.longer(x)
+  let quarters = long.times(Longs.Long(bits = 0x3FE45F306DC9C883)).plus(long_half).cut()
+  let q = Longs.whole(quarters)
+  let left = long.minus(q.times(quarter_high)).minus(q.times(quarter_low))
+  let which = wrap(quarters + (if wants_cosine then 1 else 0))
+  let found = if which & 1 == 0 then near_sine(left) else near_cosine(left)
+  return (if which & 2 == 0 then found else found.negated()).shorter()
+}
+/// `sin` of the console's library, for [x] from 0 to a turn. It is worked out and in no table.
+export positional fn true_sine(x: Gekkos.Single) -> Gekkos.Single { return on_turn(x, false) }
+/// `cos` of the console's library, for [x] from 0 to a turn.
+export positional fn true_cosine(x: Gekkos.Single) -> Gekkos.Single { return on_turn(x, true) }
+/// Half of how wide a camera sees, `CullFrustum::getFOV`: the angle whose tangent is [by] times that of [x], for [x]
+/// from 0 to an eighth of a turn or so.
+export positional fn widened(x: Gekkos.Single, by: Gekkos.Single) -> Gekkos.Single {
+  return arctan(Longs.longer(by.times(tangent(x)))).shorter()
+}
+/// `tan` of the console's library, for [x] from 0 to a quarter of a turn.
+export positional fn tangent(x: Gekkos.Single) -> Gekkos.Single {
+  let long = Longs.longer(x)
+  return (if long.above(Longs.Long(bits = 0x3FE921FB54442D18)) then quarter_tangent(long)
+      else near_sine(long).over(near_cosine(long))).shorter()
+}
+positional fn quarter_tangent(x: Longs.Long) -> Longs.Long {
+  let left = quarter_high.minus(x).plus(quarter_low)
+  return near_cosine(left).over(near_sine(left))
+}
+/// `sin` and `cos` of the console's library for any angle of a turn to either side.
+export positional fn any_sine(x: Gekkos.Single) -> Gekkos.Single {
+  return if x.less(Gekkos.zero) then true_sine(x.negated()).negated() else true_sine(x)
+}
+export positional fn any_cosine(x: Gekkos.Single) -> Gekkos.Single { return true_cosine(Gekkos.size_of(x)) }
+const sines: [Gekkos.Single; 2048] = [for n in 0..2048 { on_circle(n, false) }]
+const cosines: [Gekkos.Single; 2048] = [for n in 0..2048 { on_circle(n, true) }]
+
+const atans: [Longs.Long; 11] = [
+  Longs.Long(bits = 0x3FD555555555550D),
+  Longs.Long(bits = 0xBFC999999998EBC4),
+  Longs.Long(bits = 0x3FC24924920083FF),
+  Longs.Long(bits = 0xBFBC71C6FE231671),
+  Longs.Long(bits = 0x3FB745CDC54C206E),
+  Longs.Long(bits = 0xBFB3B0F2AF749A6D),
+  Longs.Long(bits = 0x3FB10D66A0D03D51),
+  Longs.Long(bits = 0xBFADDE2D52DEFD9A),
+  Longs.Long(bits = 0x3FA97B4B24760DEB),
+  Longs.Long(bits = 0xBFA2B4442C6A6C2F),
+  Longs.Long(bits = 0x3F90AD3AE322DA11)
+]
+// The angle whose tangent is [x], from 0 on.
+positional fn arctan(x: Longs.Long) -> Longs.Long {
+  if x.above(Longs.Long(bits = 0x3FF3000000000000)) {
+    return Longs.Long(bits = 0x3FF921FB54442D18).minus(arctan_below(long_one.over(x)))
+  }
+  return arctan_below(x)
+}
+positional fn arctan_below(x: Longs.Long) -> Longs.Long {
+  let two = Longs.Long(bits = 0x4000000000000000)
+  var base = Longs.zero
+  var y = x
+  if not x.less(Longs.Long(bits = 0x3FE6000000000000)) {
+    base = Longs.Long(bits = 0x3FE921FB54442D18)
+    y = x.minus(long_one).over(x.plus(long_one))
+  } else if not x.less(Longs.Long(bits = 0x3FDC000000000000)) {
+    base = Longs.Long(bits = 0x3FDDAC670561BB4F)
+    y = two.times(x).minus(long_one).over(two.plus(x))
+  }
+  let z = y.times(y)
+  var sum = atans[10]
+  for i in 0..10 { sum = sum.times(z).plus(atans[9 - i]) }
+  return base.plus(y.minus(y.times(z).times(sum)))
+}
+// The square root of a number from 2^-11 to 1: half of its digits, and one step of Newton's for the rest.
+positional fn long_root(x: Longs.Long) -> Longs.Long {
+  let e = i32((x.bits >> 52) & 2047) - 1023
+  let digits = (x.bits & 0xFFFFFFFFFFFFF) | 0x10000000000000
+  let is_odd = e & 1 != 0
+  let near = isqrt(digits << (if is_odd then 11 else 10))
+  let power = (e - (if is_odd then 1 else 0)) / 2 - 31
+  var rough = Longs.whole(i32(near >> 1))
+  rough = Longs.Long(bits = wrap(rough.bits + (wrap(u64(i64(power + 1))) << 52)))
+  return rough.plus(x.over(rough)).times(long_half)
+}
+positional fn on_eighth(n: i32 in 0..1024) -> Longs.Long {
+  return Longs.whole(n).times(Longs.Long(bits = 0x3F50000000000000))
+}
+const tangents: [Gekkos.Single; 1024] = [for n in 0..1024 { arctan(on_eighth(n)).shorter() }]
+positional fn arcsine(n: i32 in 0..1024) -> Gekkos.Single {
+  if n == 0 { return Gekkos.zero }
+  let x = on_eighth(n)
+  return arctan(x.over(long_root(long_one.minus(x).times(long_one.plus(x))))).shorter()
+}
+const arcsines: [Gekkos.Single; 1024] = [for n in 0..1024 { arcsine(n) }]
+
+/// A turn, a half and a quarter of one in radians.
+export const turn: Gekkos.Single = Gekkos.of("6.2831855")
+export const half_turn: Gekkos.Single = Gekkos.of("3.1415927")
+export const quarter_turn: Gekkos.Single = Gekkos.of("1.5707964")
+const places: Gekkos.Single = Gekkos.of("325.9493")
+const n1024: Gekkos.Single = Gekkos.of("1024")
+const n1023_5: Gekkos.Single = Gekkos.of("1023.5")
+const zero = Gekkos.zero
+
+positional fn place_of(x: Gekkos.Single) -> u32 in 0..2048 { return wrap(u32(x.times(places).cut())) & 2047 }
+
+/// `sinf` of the game. [x] is in radians.
+export positional fn sine(x: Gekkos.Single) -> Gekkos.Single {
+  if x.less(zero) { return sines[place_of(x.negated())].negated() }
+  return sines[place_of(x)]
+}
+/// `cosf` of the game.
+export positional fn cosine(x: Gekkos.Single) -> Gekkos.Single {
+  return cosines[place_of(if x.less(zero) then x.negated() else x)]
+}
+
+// The angle of `y / x`, which lies from 0 to 1. The table is one short: at 1 the original reads the number behind it, an
+// eighth of a turn that somebody left there.
+positional fn eighth(y: Gekkos.Single, x: Gekkos.Single) -> Gekkos.Single {
+  if x.same(zero) { return zero }
+  let n = y.times(n1024).over(x).plus(Gekkos.half).cut()
+  return tangents[n] else Gekkos.Single(bits = 0x3F490FDB)
+}
+/// `JMAAtan2Radian`: the angle from -half a turn to half a turn whose sine goes with [y] and whose cosine with [x].
+export positional fn angle(y: Gekkos.Single, x: Gekkos.Single) -> Gekkos.Single {
+  if y.at_least(zero) {
+    if x.at_least(zero) {
+      return if x.at_least(y) then eighth(y, x) else quarter_turn.minus(eighth(x, y))
+    }
+    let back = x.negated()
+    return if back.less(y) then eighth(back, y).plus(quarter_turn) else half_turn.minus(eighth(y, back))
+  }
+  let down = y.negated()
+  if x.less(zero) {
+    let back = x.negated()
+    return if back.at_least(down) then eighth(down, back).minus(half_turn)
+        else quarter_turn.negated().minus(eighth(back, down))
+  }
+  return if x.less(down) then eighth(x, down).minus(quarter_turn) else eighth(down, x).negated()
+}
+
+/// `acosf` of the game.
+export positional fn arccosine(x: Gekkos.Single) -> Gekkos.Single {
+  if x.at_least(Gekkos.one) { return zero }
+  if x.at_most(Gekkos.one.negated()) { return half_turn }
+  if x.less(zero) { return (arcsines[x.negated().times(n1023_5).cut()] else zero).plus(quarter_turn) }
+  return quarter_turn.minus(arcsines[x.times(n1023_5).cut()] else zero)
+}
+
+/// `roundAng`: an angle not more than one turn off, brought into the turn from 0 on.
+export positional fn rounded(x: Gekkos.Single) -> Gekkos.Single {
+  let up = if x.less(zero) then x.plus(turn) else x
+  return if up.at_least(turn) then up.minus(turn) else up
+}
+/// `angDist`: how far to turn from [b] to [a], the short way.
+export positional fn between(a: Gekkos.Single, b: Gekkos.Single) -> Gekkos.Single {
+  let far = rounded(a.minus(b))
+  return if far.at_least(half_turn) then rounded(turn.minus(far)).negated() else far
+}
+
+/// The four tables.
+export positional fn table_places(n: u32 in 0..2048, to: &[Gekkos.Single]) where length(to) == 4 {
+  to[0] = sines[n]
+  to[1] = cosines[n]
+  to[2] = tangents[n & 1023]
+  to[3] = arcsines[n & 1023]
+}
+
+example {
+  sine(zero).bits == 0 and cosine(zero).same(Gekkos.one) and sine(quarter_turn).same(Gekkos.one)
+  angle(Gekkos.one, Gekkos.one).bits == 0x3F490FDB and angle(zero, Gekkos.one.negated()).same(half_turn)
+  arccosine(zero).same(quarter_turn)
+}

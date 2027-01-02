@@ -1,0 +1,174 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// Reads the data files. Each begins with `IWAD` or `PWAD`, the number of its lumps and where the list of them lies,
+/// which has for each its place, its size and its name in eight bytes. A lump goes here by its number through all both
+/// files, and one of the second is found before one of the same name in the first.
+module Wads
+import Texts
+import Multipliers
+
+/// The files: that of the game, and one that changes it or nothing. A place in one of them is proved nowhere, so
+/// whoever reads gets 0 from outside.
+export struct Files {
+  main: [u8]
+  extra: [u8] = ""
+  index: [u16] = []            /// what [note_names] made of them, so that a name is found at once, or nothing
+}
+
+/// The length of an index.
+export const index_most: u32 = 16384
+positional fn slot_of(name: u64) -> u32 in 0..index_most {
+  return wrap(u32((name ^ (name >> 29)) * u64(Multipliers.golden_prime)) >> 18)
+}
+
+/// Makes the index of [of]: at the place that a name leads to, or behind it, the number of its last lump and one more.
+export positional fn note_names(to: &[u16; index_most], of: &Files) {
+  to = 0
+  let count = min(count(&of), index_most - 1)
+  for i in 0..count {
+    let nth = count - 1 - i
+    let name = name_of(&of, nth)
+    var at: u32 in 0..index_most = slot_of(name)
+    for turn in 0..index_most {
+      let there = to[at]
+      if there == 0 {
+        to[at] = nth + 1
+        break
+      }
+      if name_of(&of, u32(there) - 1) == name { break }
+      at = (at + 1) % index_most
+    }
+  }
+}
+
+/// No lump.
+export const none: u32 = 0xFFFFFFFF
+
+const entry_bytes: u64 = 16
+
+/// The bytes of [v] at [at] as a number, or 0 outside.
+export positional fn u8_at(v: [u8], at: u64) -> u32 in 0..256 { return v[at] else 0 }
+export positional fn u16_at(v: [u8], at: u64) -> u32 in 0..65536 {
+  let two = v[at..][0..2] else { return 0 }
+  return load(u16, two)
+}
+export positional fn i16_at(v: [u8], at: u64) -> i32 in -32768..=32767 {
+  let two = v[at..][0..2] else { return 0 }
+  return load(i16, two)
+}
+export positional fn u32_at(v: [u8], at: u64) -> u32 {
+  let four = v[at..][0..4] else { return 0 }
+  return load(u32, four)
+}
+/// The eight bytes of a name at [at], in capitals and with zeros behind its end.
+export positional fn name_at(v: [u8], at: u64) -> u64 {
+  let eight = v[at..][0..8] else { return 0 }
+  return tidy(load(u64, eight))
+}
+
+// A name in capitals. What stands behind the first zero is not part of it.
+positional fn tidy(name: u64) -> u64 {
+  var out: u64 = 0
+  for i in 0..8 {
+    let c = (name >> (i * 8)) & 255
+    if c == 0 { return out }
+    out = out | (u64(Texts.uppercase(c = u8(c))) << (i * 8))
+  }
+  return out
+}
+
+/// The text [text], of which only eight letters count, as such a name.
+export positional fn name(text: [u8]) -> u64 {
+  var out: u64 = 0
+  for i in 0..min(length(text), 8) { out = out | (u64(text[i]) << (i * 8)) }
+  return tidy(out)
+}
+example {
+  name("e1m1") == 0x314D3145
+  name("TITLEPIC") == name("titlepicture")
+  name_at("..map01\0xyz", 2) == name("MAP01")
+  u16_at("ab", 1) == 0 and u16_at("ab", 0) == 0x6261 and i16_at("\u{7F}\u{7F}\u{7F}", 1) == 0x7F7F
+}
+
+/// Whether [file] begins as a data file does. [main] asks for one that a game can begin with.
+export positional fn is_wad(file: [u8], main: bool) -> bool {
+  let kind = u32_at(file, 0)
+  return length(file) >= 12 and (kind == 0x44415749 or (not main and kind == 0x44415750))
+}
+
+/// The name of a file that is no data file, and so a lump by itself, such as a demo.
+export const single: [u8] = "DEMO"
+
+/// How many lumps [file] has.
+export positional fn count_in(file: [u8]) -> u32 {
+  if not is_wad(file, false) { return if file == "" then 0 else 1 }
+  let room = (length(file) - 12) / entry_bytes
+  return min(u32_at(file, 4), min(room, 65535))
+}
+
+/// How many lumps there are.
+export positional fn count(of: &Files) -> u32 {
+  return sat(count_in(of.main) + count_in(of.extra))
+}
+
+/// The bytes of the lump [nth], or none if there is no such lump.
+export positional fn lump(of: &Files, nth: u32) -> [u8] {
+  let first = count_in(of.main)
+  let file = if nth < first then of.main else of.extra
+  let own = if nth < first then nth else nth - first
+  if own >= count_in(file) { return "" }
+  if not is_wad(file, false) { return file }
+  let at = u64(u32_at(file, 8)) + u64(own) * entry_bytes
+  let from = u64(u32_at(file, at))
+  return file[from..from + u32_at(file, at + 4)] else ""
+}
+
+/// The name of the lump [nth].
+export positional fn name_of(of: &Files, nth: u32) -> u64 {
+  let first = count_in(of.main)
+  let file = if nth < first then of.main else of.extra
+  let own = if nth < first then nth else nth - first
+  if own < count_in(file) and not is_wad(file, false) { return name(single) }
+  return if own < count_in(file) then name_at(file, u64(u32_at(file, 8)) + u64(own) * entry_bytes + 8) else 0
+}
+
+/// The number of the last lump with the name [named], or [none].
+export positional fn find(of: &Files, named: u64) -> u32 {
+  if let index = of.index[0..index_most] {
+    var at: u32 in 0..index_most = slot_of(named)
+    for turn in 0..index_most {
+      let there = index[at]
+      if there == 0 { return none }
+      if name_of(&of, u32(there) - 1) == named { return u32(there) - 1 }
+      at = (at + 1) % index_most
+    }
+  }
+  let all = count(&of)
+  for i in 0..all {
+    let nth = all - 1 - i
+    if name_of(&of, nth) == named { return nth }
+  }
+  return none
+}
+
+/// The bytes of the lump called [named], or none.
+export positional fn lump_named(of: &Files, named: [u8]) -> [u8] { return lump(&of, find(&of, name(named))) }
+
+const small: [u8] = "PWAD\u{2}\0\0\0\u{F}\0\0\0abc\u{C}\0\0\0\u{2}\0\0\0ONE\0\0\0\0\0\u{E}\0\0\0\u{1}\0\0\0TWO\0\0\0\0\0"
+example {
+  let of = stack(Files(main = small, extra = "a demo"))
+  count(&of) == 3 and lump_named(&of, "demo") == "a demo" and name_of(&of, 2) == name(single)
+}
+
+example {
+  let of = stack(Files(main = small, extra = small))
+  count(&of) == 4
+  find(&of, name("one")) == 2 and find(&of, name("three")) == none
+  lump(&of, 1) == "c" and lump(&of, 2) == "ab" and lump(&of, 4) == ""
+  name_of(&of, 3) == name("TWO")
+  lump_named(&of, "two") == "c"
+  let index = stack([u16; index_most])
+  note_names(&index, &of)
+  let same = stack(Files(main = small, extra = small, index = index))
+  find(&same, name("one")) == 2 and find(&same, name("three")) == none and lump_named(&same, "two") == "c"
+}

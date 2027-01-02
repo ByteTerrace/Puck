@@ -1,0 +1,5 @@
+// A place names a file by the whole parts of its path: `parts.puck` is not the end of this one.
+// puckc rename parts.puck:3:7 two fails "No declaration matches"
+module Wholeparts
+const one: u32 = 1
+example { one == 1 }

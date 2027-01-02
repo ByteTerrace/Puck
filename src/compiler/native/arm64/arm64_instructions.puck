@@ -484,7 +484,7 @@ const run_immr = 6
 const adr_reach = 1 << 20
 
 /// The letters of the fields, each at the number that [field] and [with] know it by.
-export const letters: [u8] = "dnmairsfqzcohvxl"
+const letters: [u8] = "dnmairsfqzcohvxl"
 
 const field_count: u32 = length(letters)
 
@@ -636,7 +636,7 @@ export positional fn field(row: u16, word: u32, letter: u8) -> u32 {
 }
 
 /// How many bits the field has.
-export positional fn bits_in(row: u16, letter: u8) -> u32 in 0..=32 { return popcount(mask_of(row, letter)) }
+positional fn bits_in(row: u16, letter: u8) -> u32 in 0..=32 { return popcount(mask_of(row, letter)) }
 
 /// The same field with its highest bit as a sign.
 export positional fn signed_field(row: u16, word: u32, letter: u8) -> i64 in -2147483648..=4294967295 {
@@ -680,7 +680,7 @@ export positional fn made(row: u16, fields: [u8], values: [u32]) -> u32 {
 /// and an `add` of a number the bytes of the place below its page, as a load of 8 bytes does in steps of 8 (Arm ARM
 /// C1.3.2). Any other word is no instruction and becomes the distance itself. Returns `none` where the field does not
 /// hold it.
-export positional fn aimed(word: u32, by: i64, at: u64) -> u32? {
+positional fn aimed(word: u32, by: i64, at: u64) -> u32? {
   let row = read(word, true) else { return none }
   let name = name_of(row)
   if name == "b" or name == "bl" {

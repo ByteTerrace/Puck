@@ -1,6 +1,6 @@
 // The C++ side of the comparison with Puck and C#. The rules and the commands are in ../README.md.
 //
-//     rivals [--quick] [--only <start of a workload's name>]
+//     rivals [--quick] [--clock] [--only <start of a workload's name>]
 //
 // x86-64 only, with GCC or Clang: the division of the big integers and the barriers are written in their assembly.
 
@@ -59,6 +59,7 @@ struct Draw {
 // ---- Measuring
 
 static bool quick = false;
+static bool with_clock = false;
 static std::string only;
 
 static u64 now() {
@@ -76,6 +77,15 @@ static void escape(const void* at) { asm volatile("" : : "r"(at) : "memory"); }
 static bool starts_with(std::string_view text, std::string_view front) { return text.substr(0, front.size()) == front; }
 
 static bool wanted(std::string_view group) { return starts_with(group, only) || starts_with(only, group); }
+
+static void print_row(const char* name, const char* behind, const char* size, u64* samples, int count, u64 digest) {
+    std::sort(samples, samples + count);
+    const u64 low = samples[0], middle = samples[count / 2];
+    std::printf("%s%s %s %llu.%04llu %llu.%04llu %016llx\n", name, behind, size, (unsigned long long)(low / 10000),
+                (unsigned long long)(low % 10000), (unsigned long long)(middle / 10000),
+                (unsigned long long)(middle % 10000), (unsigned long long)digest);
+    std::fflush(stdout);
+}
 
 // Stands for no restore: the operation leaves its input as it was.
 struct Nothing {};
@@ -97,7 +107,7 @@ static void offer(const char* name, const char* size, u64 operations, Run run, D
     const u64 chunk = quick ? 1 : warmed / 200 + 1;
     const u64 least = quick ? 0 : least_repeat;
     const int count = quick ? 1 : repeats;
-    u64 samples[repeats] = {};
+    u64 samples[repeats] = {}, calls[repeats] = {};
     for (int r = 0; r < count; ++r) {
         u64 total = 0, done = 0;
         while (done == 0 || total < least) {
@@ -120,13 +130,24 @@ static void offer(const char* name, const char* size, u64 operations, Run run, D
         }
         // In ten-thousandths of a nanosecond for each operation.
         samples[r] = total * 10000 / (done * operations);
+        calls[r] = done;
     }
-    std::sort(samples, samples + count);
-    const u64 low = samples[0], middle = samples[count / 2];
-    std::printf("%s %s %llu.%04llu %llu.%04llu %016llx\n", name, size, (unsigned long long)(low / 10000),
-                (unsigned long long)(low % 10000), (unsigned long long)(middle / 10000),
-                (unsigned long long)(middle % 10000), (unsigned long long)digest(last));
-    std::fflush(stdout);
+    print_row(name, "", size, samples, count, digest(last));
+    if constexpr (restores) {
+        if (!with_clock) return;
+        // The same calls again with nothing between the two readings of the clock.
+        for (int r = 0; r < count; ++r) {
+            u64 total = 0;
+            for (u64 i = 0; i < calls[r]; ++i) {
+                restore();
+                const u64 from = now();
+                keep(0);
+                total += now() - from;
+            }
+            samples[r] = total * 10000 / (calls[r] * operations);
+        }
+        print_row(name, "_clock", size, samples, count, folded(digest_start, 0));
+    }
 }
 
 // ---- SHA-256, written here: the plain algorithm of FIPS 180-4, without the SHA instructions
@@ -542,6 +563,21 @@ template <class Key> static void sort_rows(const char* const names[3], int kind,
 
 static void list_rows() {
     if (!wanted("list_")) return;
+    {
+        // A list of one value, whose only push has to get room first.
+        std::vector<u64> values(1, 500);
+        std::vector<u64> list;
+        escape(&values);
+        escape(&list);
+        offer(
+            "list_first", "8B", 1,
+            [&] {
+                std::vector<u64>().swap(list);
+                for (u64 x : values) list.push_back(x);
+                return u64(list.size());
+            },
+            [&](u64 last) { return folded_all(folded(digest_start, last), list); });
+    }
     for (int s = 0; s < 3; ++s) {
         const u64 n = sizes[s] / sizeof(u64);
         std::vector<u64> values(n);
@@ -661,10 +697,12 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         if (std::string_view(argv[i]) == "--quick") {
             quick = true;
+        } else if (std::string_view(argv[i]) == "--clock") {
+            with_clock = true;
         } else if (std::string_view(argv[i]) == "--only" && i + 1 < argc) {
             only = argv[++i];
         } else {
-            std::fprintf(stderr, "rivals [--quick] [--only <start of a name>]\n");
+            std::fprintf(stderr, "rivals [--quick] [--clock] [--only <start of a name>]\n");
             return 2;
         }
     }

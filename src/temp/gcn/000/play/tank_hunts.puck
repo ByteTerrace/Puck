@@ -1,0 +1,250 @@
+/// What a blowhog does by itself: it goes round its home, turns to whom it sees, and blows fire or water at them. From
+/// `Tank.cpp` and `TankState.cpp` of the original.
+module TankHunts
+import Bearings
+import Captains
+import Casts
+import Falls
+import Floorplans
+import Foes
+import Frames
+import Gekkos
+import Pikis
+import Points
+import Poses
+import Pyramids
+import Senses
+import Settings
+import Tanks
+import Terrains
+
+positional fn setting(c: Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Settings.enemy_count) -> Gekkos.Single {
+  return Foes.set(c, f, n)
+}
+const ten: Gekkos.Single = Gekkos.of("10")
+const two: Gekkos.Single = Gekkos.of("2")
+const n2_5: Gekkos.Single = Gekkos.of("2.5")
+// `updateEmit`: where its breath begins.
+positional fn mouth_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Points.Point {
+  return before(c.stances[Casts.foe_body(f)].frames[Foes.joint(c, f, 0)])
+}
+positional fn before(snout: Frames.Frame) -> Points.Point {
+  let off = Points.times(
+    Points.way_of(Points.Point(x = snout.rows[0][0], y = snout.rows[1][0], z = snout.rows[2][0])),
+    ten,
+  )
+  return Points.plus(Frames.place_in(snout), Points.Point(x = off.x, y = off.y.minus(ten), z = off.z))
+}
+// `emitCollideRatio`: how far its breath reaches. It grows until it meets the ground or a wall.
+positional fn reach_of(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  way: Points.Point,
+  from: Points.Point,
+  far: Gekkos.Single,
+) -> Gekkos.Single {
+  let range = far.times(c.notes[f].n[Tanks.breath])
+  if c.notes[f].n[Tanks.breath].same(Gekkos.zero) {
+    c.notes[f].n[Tanks.breath] = Gekkos.of("0.001")
+    c.notes[f].n[Tanks.breath_most] = Gekkos.one
+  }
+  if c.notes[f].n[Tanks.breath].less(c.notes[f].n[Tanks.breath_most]) {
+    let m = stack(Terrains.Move)
+    m.at = Points.plus(Points.times(way, range), from)
+    m.at.y = m.at.y.plus(ten)
+    m.radius = n2_5
+    m.velocity = Points.times(way, two.times(setting(c, f, Settings.enemy_max_attack_range)))
+    m.bounce = c.breeds[c.foes[f].breed].own[Settings.creature_wall_reflection]
+    Terrains.trace(&m, c.site.ground, c.world.time)
+    if m.floor != Terrains.no_face or m.wall != Terrains.no_face {
+      c.notes[f].n[Tanks.breath_most] = c.notes[f].n[Tanks.breath]
+    } else {
+      let part = Gekkos.fused(two, c.world.time, c.notes[f].n[Tanks.breath])
+      c.notes[f].n[Tanks.breath] = if part.above(c.notes[f].n[Tanks.breath_most]) then c.notes[f].n[Tanks.breath_most]
+          else part
+    }
+  }
+  return if c.notes[f].n[Tanks.breath_most].less(Gekkos.one) then n2_5.plus(range) else range
+}
+// `isAttackable`: whether somebody stands before it. Where it [blows], all of them feel that.
+positional fn attack(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, blows: bool) -> bool {
+  let from = mouth_of(c, f)
+  let facing = c.bodies[Casts.foe_body(f)].w.facing
+  let way = Points.Point(x = Bearings.sine(facing), y = Gekkos.zero, z = Bearings.cosine(facing))
+  let side = Points.Point(x = way.z.negated(), y = Gekkos.zero, z = way.x)
+  let far = setting(c, f, Settings.enemy_max_attack_range)
+  let reach = if blows then reach_of(&c, f, way, from, far) else far
+  let half = Gekkos.half.times(reach)
+  let wide = setting(c, f, Settings.enemy_attack_radius)
+  let middle = Points.Point(x = Gekkos.fused(way.x, half, from.x), y = from.y, z = Gekkos.fused(way.z, half, from.z))
+  let s = stack(Pyramids.Search(at = middle, radius = half, in_squares = true))
+  Pyramids.begin(&s, &c.near)
+  for _ in 0..1000 {
+    let who = Pyramids.next_near(&s, c.near) else { break }
+    let _ = Casts.is_near(&c, s, who)
+    if who >= Casts.first_foe or not c.bodies[who].is_alive { continue }
+    let off = Points.minus(Casts.place_of(c, who), from)
+    if not Gekkos.size_of(off.y).less(wide) or not Gekkos.size_of(Points.dot(side, off)).less(wide) { continue }
+    let ahead = Points.dot(way, off)
+    if not ahead.less(reach) or not ahead.above(Gekkos.zero) { continue }
+    if not blows {
+      c.foes[f].prey = who
+      return true
+    }
+    if who < Casts.captains {
+      Captains.hit(&c, min(u32(who), 1), setting(c, f, Settings.enemy_attack_damage))
+    } else if let i = Casts.piki_of(who) {
+      let _ = Pikis.scare(&c, i, if c.foes[f].id == Tanks.fire then .fire else .water)
+    }
+  }
+  return blows
+}
+positional fn is_dead(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if not Foes.is_dead(c, f) { return false }
+  Tanks.change(&c, f, Tanks.dies)
+  return true
+}
+// `getViewAngle`: for a while after something has bothered it it sees all around.
+positional fn view_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Gekkos.Single {
+  return if c.notes[f].n[Tanks.calm_time].less(setting(c, f, Settings.enemy_alert_duration)) then Gekkos.of("180")
+      else setting(c, f, Settings.enemy_view_angle)
+}
+positional fn look(c: Casts.Cast, f: u32 in 0..Casts.foes_most, view: Gekkos.Single) -> u16 in 0..Casts.bodies_most? {
+  return Senses.nearest(c, f, view, setting(c, f, Settings.enemy_sight_radius))
+}
+positional fn sees(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, view: Gekkos.Single) -> bool {
+  let prey = look(c, f, view) else { return false }
+  c.foes[f].prey = prey
+  c.notes[f].n[Tanks.calm_time] = Gekkos.zero
+  return true
+}
+// What it does first when it is done with something: it dies, shakes or attacks. False if none of them.
+positional fn goes_on_to_fight(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, may_attack: bool) -> bool {
+  if Senses.would_shake(c, f) {
+    Tanks.change(&c, f, Tanks.shakes)
+    return true
+  }
+  if not may_attack or not attack(&c, f, false) { return false }
+  Tanks.change(&c, f, Tanks.attacks)
+  return true
+}
+positional fn is_close(angle: Gekkos.Single) -> bool {
+  return Gekkos.size_of(angle).at_most(ten.times(Bearings.half_turn).over(Gekkos.of("180")))
+}
+
+positional fn wait(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let view = view_of(c, f)
+  if Senses.would_shake(c, f) or attack(&c, f, false) { Foes.set_pace(&c, f, Gekkos.of("60")) }
+  if c.foes[f].cue != Poses.ended or goes_on_to_fight(&c, f, true) { return }
+  if sees(&c, f, view) {
+    Tanks.change(&c, f, Tanks.turns_to_prey)
+  } else {
+    Tanks.change(
+      &c,
+      f,
+      if Floorplans.share(&c.dice, Gekkos.one).less(Gekkos.of("0.2")) then Tanks.waits else Tanks.turns,
+    )
+  }
+}
+positional fn stop(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Foes.stand_still(&c, f)
+  Foes.let_end(&c, f)
+}
+positional fn walk(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let view = view_of(c, f)
+  let goal = c.notes[f].p[Tanks.goal]
+  let may_walk = Points.ground_square(Senses.at_of(c, f), goal).above(Gekkos.of("2500"))
+      and c.notes[f].n[Tanks.walk_time].less(Gekkos.of("3"))
+  if may_walk { Senses.walk_to(&c, f, goal) } else { stop(&c, f) }
+  if is_dead(&c, f) { return }
+  if Senses.would_shake(c, f) or attack(&c, f, false) or sees(&c, f, view) { stop(&c, f) }
+  c.notes[f].n[Tanks.walk_time] = c.notes[f].n[Tanks.walk_time].plus(c.world.time)
+  if c.foes[f].cue != Poses.ended or goes_on_to_fight(&c, f, true) { return }
+  var next = Tanks.waits
+  if let prey = c.foes[f].prey { if not Senses.has_lost(c, f, prey, view) { next = Tanks.turns_to_prey } }
+  // Whom it goes after it keeps in mind.
+  Tanks.change(&c, f, next)
+}
+positional fn turn(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let view = view_of(c, f)
+  let off = Senses.turn_to(&c, f, c.notes[f].p[Tanks.goal])
+  if is_dead(&c, f) { return }
+  if Senses.would_shake(c, f) or attack(&c, f, false) or is_close(off) {
+    Foes.let_end(&c, f)
+    Foes.set_pace(&c, f, Gekkos.of("60"))
+  } else if look(c, f, view) != none {
+    Foes.let_end(&c, f)
+  }
+  if c.foes[f].cue != Poses.ended or goes_on_to_fight(&c, f, true) { return }
+  Tanks.change(&c, f, if sees(&c, f, view) then Tanks.turns_to_prey else Tanks.walks)
+}
+positional fn turn_to_prey(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let view = view_of(c, f)
+  if Senses.would_shake(c, f) or attack(&c, f, false) {
+    Foes.let_end(&c, f)
+    Foes.set_pace(&c, f, Gekkos.of("60"))
+  }
+  if let prey = c.foes[f].prey {
+    c.notes[f].n[Tanks.calm_time] = Gekkos.zero
+    let off = Senses.turn_to(&c, f, Casts.place_of(c, prey))
+    if not c.bodies[prey].is_alive or Senses.has_lost_at(c, f, prey, off, view) {
+      c.foes[f].prey = none
+      Foes.let_end(&c, f)
+    }
+  } else if is_close(Senses.turn_to(&c, f, c.notes[f].p[Tanks.goal])) {
+    Foes.let_end(&c, f)
+  }
+  if c.foes[f].cue != Poses.ended or goes_on_to_fight(&c, f, true) { return }
+  Tanks.change(&c, f, if sees(&c, f, view) then Tanks.turns_to_prey else Tanks.waits)
+}
+positional fn blow(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let view = view_of(c, f)
+  if c.notes[f].k[Tanks.blows] != 0 { let _ = attack(&c, f, true) }
+  let cue = c.foes[f].cue else { return }
+  if cue == 2 { c.notes[f].k[Tanks.blows] = 1 }
+  if cue != Poses.ended or goes_on_to_fight(&c, f, false) { return }
+  Tanks.change(&c, f, if sees(&c, f, view) then Tanks.turns_to_prey else Tanks.waits)
+}
+positional fn shake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let cue = c.foes[f].cue else { return }
+  if cue == 2 {
+    let facing = c.bodies[Casts.foe_body(f)].w.facing
+    let far = setting(c, f, Settings.enemy_shake_range)
+    let knock = setting(c, f, Settings.enemy_shake_knockback)
+    Senses.shake_captains(&c, f, far, knock, setting(c, f, Settings.enemy_shake_damage), Gekkos.of("-1000"))
+    Senses.shake_pikmin(&c, f, far, knock, facing)
+    Senses.shake_off(&c, f, facing)
+    c.foes[f].itch = Gekkos.zero
+  }
+  if cue == Poses.ended { Tanks.change(&c, f, Tanks.attacks) }
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  // `updateCaution`.
+  if Foes.has(c, f, Casts.was_met | Casts.was_hurt) or c.foes[f].stuck != 0 {
+    c.notes[f].n[Tanks.calm_time] = Gekkos.zero
+  }
+  if c.notes[f].n[Tanks.calm_time].less(setting(c, f, Settings.enemy_alert_duration)) {
+    c.notes[f].n[Tanks.calm_time] = c.notes[f].n[Tanks.calm_time].plus(c.world.time)
+  }
+  match c.foes[f].state {
+    Tanks.dies { if c.foes[f].cue == Poses.ended { Falls.kill(&c, f) } }
+    Tanks.walks { walk(&c, f) }
+    Tanks.turns { turn(&c, f) }
+    else {
+      if is_dead(&c, f) { return }
+      match c.foes[f].state {
+        Tanks.waits { wait(&c, f) }
+        Tanks.turns_to_prey { turn_to_prey(&c, f) }
+        Tanks.attacks { blow(&c, f) }
+        Tanks.shakes { shake(&c, f) }
+        else { }
+      }
+    }
+  }
+}
+/// `onInit`.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.notes[f].n[Tanks.breath_most] = Gekkos.one
+  Tanks.begin(&c, f, Tanks.waits)
+}

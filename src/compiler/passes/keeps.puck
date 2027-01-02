@@ -30,12 +30,12 @@
 module Keeps
 import Arenas
 import Edited
-import Interpreter
 import Lanewise
 import Lists
 import OwnBuffers
 import Pir
 import PirText
+import RunTrials
 import Supplies
 import Texts
 import Verifier
@@ -124,7 +124,7 @@ positional fn address_of(c: &Edited.Code, at: u32) -> Spot {
   let step = c.step(at)
   let is_store = step.op == .store
   let type = c.type(if is_store then c.read_at(at, 0) else c.result(at))
-  let bytes = u32(type.kind.bytes()) * max(u32(type.lanes), 1)
+  let bytes = Pir.bytes_of(type)
   var base = c.stand(c.read_at(at, if is_store then 1 else 0))
   var past = step.number
   while c.maker(base) != nowhere bound nowhere {
@@ -139,13 +139,6 @@ positional fn address_of(c: &Edited.Code, at: u32) -> Spot {
 
 positional fn is_one(a: Spot, b: Spot) -> bool {
   return a.base == b.base and a.at == b.at and a.bytes == b.bytes and a.type == b.type
-}
-
-// Whether [value] is made in the region [body], or handed to it.
-positional fn is_in(c: &Edited.Code, value: u32, body: u32) -> bool {
-  let maker = c.maker(value)
-  if maker != nowhere { return c.within(maker, body) }
-  return (c.values.get(value) else Pir.Value(region = body)).region == body
 }
 
 // Whether the bytes of [a] are never those of [b], whose address the step [b.step] has.
@@ -212,7 +205,7 @@ positional fn look(
     if c.step(one).op != .store or own.count >= most_places { continue }
     let spot = address_of(&c, one)
     let is_held = spot.type.lanes == 1 and spot.bytes <= 8 and spot.type.kind != .none and spot.type.kind != .ptr
-    if not is_held or is_in(&c, spot.base, body) or spot.at < 0 or spot.at > 1 << 31 { continue }
+    if not is_held or c.is_in(spot.base, body) or spot.at < 0 or spot.at > 1 << 31 { continue }
     if shared and not OwnBuffers.is_own(&c, &buffers, spot.base) { continue }
     if any(for k in 0..own.count { is_one(own.places[k], spot) }) { continue }
     own.places[own.count] = spot else { continue }
@@ -292,13 +285,13 @@ positional fn reach_of(c: &Edited.Code, at: u32, one: u32) -> Reach? {
   let body = c.step(at).region
   let spot = address_of(&c, one)
   if spot.at < 0 or spot.at > 1 << 31 { return none }
-  if not is_in(&c, spot.base, body) { return Reach(base = spot.base, at = spot.at, bytes = spot.bytes) }
+  if not c.is_in(spot.base, body) { return Reach(base = spot.base, at = spot.at, bytes = spot.bytes) }
   let maker = c.maker(spot.base)
   if maker == nowhere { return none }
   let step = c.step(maker)
   if step.op != .index or step.shape != 0 or step.number < 1 or step.number > most_stride { return none }
   let base = c.stand(c.read_at(maker, 0))
-  if is_in(&c, base, body) { return none }
+  if c.is_in(base, body) { return none }
   let goes = counted(&c, at, c.stand(c.read_at(maker, 1))) else { return none }
   return Reach(
     base = base,
@@ -385,7 +378,7 @@ positional fn below(c: &Edited.Code, at: u32, here: u32, next: u32, is_index: bo
     if op != .less { continue }
     let left = c.stand(c.read_at(maker, 0))
     let end = c.stand(c.read_at(maker, 1))
-    if is_in(&c, end, body) or not is_unsigned(&c, end) { continue }
+    if c.is_in(end, body) or not is_unsigned(&c, end) { continue }
     if not is_index {
       if left == next { return end }
       continue
@@ -398,13 +391,6 @@ positional fn below(c: &Edited.Code, at: u32, here: u32, next: u32, is_index: bo
 }
 
 // ---- The loop
-
-// A step like [row] in front of the step [at], and the value of [type] that it gives.
-positional fn put(c: &Edited.Code, row: Pir.Step, reads: [u32], type: Pir.Type, at: u32) -> u32 {
-  let value = c.fresh(type, nowhere, "kept'", c.values.count)
-  let _ = c.add(row, reads, [value], at)
-  return value
-}
 
 // Has the loop [at] keep the places of [own]. Each is read in front of it and written behind it.
 positional fn keep(c: &Edited.Code, own: &Loop, at: u32) {
@@ -428,7 +414,7 @@ positional fn keep(c: &Edited.Code, own: &Loop, at: u32) {
       continue
     }
     let load = Pir.Step(op = .load, traits = row.traits, mark = row.mark, number = spot.at)
-    let start = put(&c, load, [spot.base], spot.type, at)
+    let start = c.put_before(load, [spot.base], spot.type, "kept'", at)
     let param = c.fresh(spot.type, nowhere, "kept'", c.values.count)
     let give = c.fresh(spot.type, nowhere, "kept'", c.values.count)
     now[k] = param
@@ -632,11 +618,11 @@ positional fn copies(
   ordered: bool,
 ) -> Lanewise.Widening {
   let at = own.at
-  let yes = copied(&c, at)
+  let yes = c.copied(at)
   let truth = Pir.single(kind = .bool)
   // The question, until it is known that the copy stays.
-  let unasked = put(&c, Pir.Step(op = .constant, extra = c.lanes_of(1, truth)), c.no_values(), truth, at)
-  let around = choose(&c, at, yes, unasked)
+  let unasked = c.put_before(Pir.Step(op = .constant, extra = c.lanes_of(1, truth)), c.no_values(), truth, "kept'", at)
+  let around = c.choose(at, yes, unasked)
   let copy = c.ends(yes).first
   // The addresses of the places are made in front of the loop, so the copy has the same ones.
   let twin = stack(Loop)
@@ -657,72 +643,33 @@ positional fn copies(
   return how
 }
 
-/// Makes a region with a copy of the loop [at], which it hands on what that gives. It belongs to no step yet
-/// ([choose]).
-export positional fn copied(c: &Edited.Code, at: u32) -> u32 {
-  wrap(c.copies += 1)
-  let made = c.region(nowhere)
-  let renaming = c.rename()
-  c.copy_step(renaming, at, made, "^k", c.copies)
-  let gives = stack(Lists.List(u32))
-  for v in c.gives(at) { c.room.push(&gives, c.now(renaming, v)) }
-  let _ = c.append(Pir.Step(op = .yield), gives.used(), c.no_values(), made)
-  return made
-}
-
-/// Has the region [yes] of [copied] run in the place of the loop [at] where [question] holds, and the loop otherwise.
-/// Returns the branch, which is mostly taken the first way. It gives the values that the loop gave.
-export positional fn choose(c: &Edited.Code, at: u32, yes: u32, question: u32) -> u32 {
-  let was = stack(Lists.List(u32))
-  c.room.push_all(&was, c.gives(at))
-  let no = c.region(nowhere)
-  let row = Pir.Step(
-    op = .branch,
-    answers = .mostly,
-    region = yes,
-    other = no,
-    mark = c.step(at).mark,
-    mean = if c.step(at).mean != 0 then 2 else 0,
-  )
-  let around = c.add(row, [question], was.used(), at)
-  for region in stack([yes, no]) { if let one = &c.regions.used()[region] { one.owner = around } }
-  c.remove(at)
-  c.put_last(at, no)
-  wrap(c.copies += 1)
-  let gives = stack(Lists.List(u32))
-  for v in was.used() { c.room.push(&gives, c.fresh(c.type(v), v, "^o", c.copies)) }
-  c.set_gives(at, gives.used())
-  let _ = c.append(Pir.Step(op = .yield), gives.used(), c.no_values(), no)
-  return around
-}
-
 // The constant [value] of 64 bits, in front of the step [at].
 positional fn number(c: &Edited.Code, value: u64, at: u32) -> u32 {
   let type = Pir.single(kind = .u64)
-  return put(&c, Pir.Step(op = .constant, extra = c.lanes_of(value, type)), c.no_values(), type, at)
+  return c.put_before(Pir.Step(op = .constant, extra = c.lanes_of(value, type)), c.no_values(), type, "kept'", at)
 }
 
 // [value] without a sign in 64 bits, in front of the step [at].
 positional fn wide(c: &Edited.Code, value: u32, at: u32) -> u32 {
   if c.type(value).kind == .u64 { return value }
-  return put(&c, Pir.Step(op = .convert), [value], Pir.single(kind = .u64), at)
+  return c.put_before(Pir.Step(op = .convert), [value], Pir.single(kind = .u64), "kept'", at)
 }
 
 positional fn two(c: &Edited.Code, op: Pir.Op, x: u32, y: u32, type: Pir.Type, at: u32) -> u32 {
   let mode: Pir.Mode = if op == .add or op == .multiply then .wrap else .proved
-  return put(&c, Pir.Step(op = op, mode = mode), [x, y], type, at)
+  return c.put_before(Pir.Step(op = op, mode = mode), [x, y], type, "kept'", at)
 }
 
 // The address [at] bytes behind [base].
 positional fn behind_of(c: &Edited.Code, base: u32, by: i64, at: u32) -> u32 {
-  return put(&c, Pir.Step(op = .offset, number = by), [base], Pir.single(kind = .ptr), at)
+  return c.put_before(Pir.Step(op = .offset, number = by), [base], Pir.single(kind = .ptr), "kept'", at)
 }
 
 // Whether all that may meet a place of [own] lies apart from it, asked in front of the step [at].
 positional fn asked(c: &Edited.Code, own: &Loop, at: u32) -> u32 {
   let truth = Pir.single(kind = .bool)
   let word = Pir.single(kind = .u64)
-  var holds = put(&c, Pir.Step(op = .constant, extra = c.lanes_of(1, truth)), c.no_values(), truth, at)
+  var holds = c.put_before(Pir.Step(op = .constant, extra = c.lanes_of(1, truth)), c.no_values(), truth, "kept'", at)
   for one in own.others.used() {
     let there = behind_of(&c, one.base, one.at, at)
     var long = number(&c, u64(one.bytes), at)
@@ -768,61 +715,33 @@ positional fn asked(c: &Edited.Code, own: &Loop, at: u32) -> u32 {
 positional fn apart(c: &Edited.Code, before: u32, spot: Spot, there: u32, long: u32, at: u32) -> u32 {
   let truth = Pir.single(kind = .bool)
   let place = behind_of(&c, spot.base, spot.at, at)
-  let made = put(&c, Pir.Step(op = .disjoint), [place, number(&c, u64(spot.bytes), at), there, long], truth, at)
+  let made = c.put_before(
+    Pir.Step(op = .disjoint),
+    [place, number(&c, u64(spot.bytes), at), there, long],
+    truth,
+    "kept'",
+    at,
+  )
   return two(&c, .bits_and, before, made, truth, at)
 }
 
 // ---- Trials
 
-// What a run did: how it stopped, and what it gave if it came to its end.
-struct Ended { how: Interpreter.Stop = .unknown gave: u128 = 0 }
-
-// What the pass does to a loop.
-enum Trial: u8 {
-  same = 1      // It gives what it gave, and leaves the same in memory, also where both end at a fault.
-  other = 2     // It does not.
-  broken = 4    // The verifier refuses what the pass made.
-  unread = 5    // The trial itself is wrong: its source is no right code, or takes more room.
-}
-
 const trial_bytes: u32 = 2048
-const trial_base: u64 = 4096
 // So many bytes into the memory the row begins. The places lie where a trial says.
 const trial_row: u32 = 512
 
-// Runs the first function of [m] with the numbers [given].
-positional fn ran(m: &Pir.Module, memory: &[u8], given: [u64; 4], from: &Arenas.Arena) -> Ended {
-  let r = stack(Interpreter.Run)
-  r.module = m
-  r.memory = memory
-  r.base = trial_base
-  r.left = 1 << 20
-  if not Interpreter.open(r = &r, from = &from.source) { return Ended() }
-  let own = r.arguments(4, &from.source) else { return Ended() }
-  for k in 0..4 { own[k] = given[k] else { return Ended() } }
-  if r.enter(0, &from.source) != .none { return Ended() }
-  let how = r.go(&from.source)
-  if how != .done { return Ended(how = how) }
-  return Ended(how = how, gave = r.handed()[0] else 0)
-}
-
 // Has [c], whose memory the caller gives, hold the first function of [source] as the pass leaves it.
 positional fn kept_of(c: &Edited.Code, m: &Pir.Module, source: [u8], ordered: bool, from: &Arenas.Arena) -> bool {
-  let told = stack(Texts.Writer(to = stack([u8; 256])))
-  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return false }
-  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return false }
-  c.room.open(&c.arena.source)
   let body = stack(Pir.Body)
-  let f = m.functions.get(0) else { return false }
-  if not Pir.show(of = &m, function = f, to = &body) { return false }
-  c.read(&body)
+  if not RunTrials.opens(&c, &m, &body, source, &from) { return false }
   let _ = run(&c, ordered, false, body.params)
   return not c.is_short()
 }
 
-// Holds the loop of [source] against what the pass makes of it, with the places [b] bytes into the memory.
-
-positional fn tries(source: [u8], b: u32, first: u64, until: u64) -> Trial {
+// Holds the loop of [source] against what the pass makes of it, with the places [b] bytes into the memory. It is the
+// same only where the memory is too when both runs end at a fault.
+positional fn tries(source: [u8], b: u32, first: u64, until: u64) -> Lanewise.Trial {
   let from = stack(Arenas.Arena)
   from.over(stack([u8; 1 << 19]))
   let room = stack(Supplies.Supply)
@@ -835,22 +754,17 @@ positional fn tries(source: [u8], b: u32, first: u64, until: u64) -> Trial {
   if not c.write(0, &written) or c.is_short() { return .unread }
   let memory = stack([u8; trial_bytes])
   let other = stack([u8; trial_bytes])
-  for k: u32 in 0..trial_bytes {
-    memory[k] = wrap(u8(wrap(k * 2654435761) >> 21))
-    other[k] = memory[k]
-  }
-  let given = stack([trial_base + trial_row, trial_base + b, first, until])
-  let right = ran(&m, &memory, given, &from)
+  RunTrials.same_bytes(&memory, &other)
+  let given = stack([RunTrials.trial_base + trial_row, RunTrials.trial_base + b, first, until])
+  let right = stack(RunTrials.Ended)
+  RunTrials.ran(&m, &memory, given, &from, &right)
   if right.how != .done and right.how != .fault { return .unread }
-  let now = stack(Pir.begin(of = &m))
-  written.put_into(&m, &c, &room)
-  Pir.finish(of = &m, function = &now)
-  if let own = &m.functions.used()[0] { Pir.take_code(function = &own, rows = now) }
+  written.replace_code(&m, 0, &c, &room)
   if room.short { return .unread }
-  let told = stack(Texts.Writer(to = stack([u8; 256])))
-  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return .broken }
-  let kept = ran(&m, &other, given, &from)
-  let is_alike = kept.how == right.how and kept.gave == right.gave and all(for k in 0..trial_bytes {
+  if not RunTrials.verifies(&m, &from) { return .broken }
+  let kept = stack(RunTrials.Ended)
+  RunTrials.ran(&m, &other, given, &from, &kept)
+  let is_alike = kept.how == right.how and kept.gives[0] == right.gives[0] and all(for k in 0..trial_bytes {
         memory[k] == other[k]
       })
   return if is_alike then .same else .other
@@ -1267,14 +1181,13 @@ positional fn answers(source: [u8], behind: i64) -> bool? {
   let _ = c.add(Pir.Step(op = .store), [holds, to], c.no_values(), at)
   let written = stack(Edited.Written)
   if not c.write(0, &written) or c.is_short() { return none }
-  let now = stack(Pir.begin(of = &m))
-  written.put_into(&m, &c, &room)
-  Pir.finish(of = &m, function = &now)
-  if let one = &m.functions.used()[0] { Pir.take_code(function = &one, rows = now) }
+  written.replace_code(&m, 0, &c, &room)
   if room.short or not Verifier.verify(of = &m, told = &told, from = &from.source) { return none }
   let memory = stack([u8; trial_bytes])
-  let place = wrap(u64(sat(i64(trial_base + trial_row) + behind)) else 0)
-  if ran(&m, &memory, stack([trial_base + trial_row, place, 0, 64]), &from).how != .done { return none }
+  let place = wrap(u64(sat(i64(RunTrials.trial_base + trial_row) + behind)) else 0)
+  let made = stack(RunTrials.Ended)
+  RunTrials.ran(&m, &memory, stack([RunTrials.trial_base + trial_row, place, 0, 64]), &from, &made)
+  if made.how != .done { return none }
   return memory[trial_row - 256] != 0
 }
 
@@ -1408,6 +1321,6 @@ example {
   if not Pir.show(of = &m, function = f, to = &body) { return false }
   c.read(&body)
   let at = first(for one in c.order(0) where c.step(one).op == .loop { one }) else nowhere
-  let _ = copied(&c, at)
+  let _ = c.copied(at)
   c.reads_its_own(c.step(at).region)
 }

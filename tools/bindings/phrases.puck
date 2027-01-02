@@ -1,6 +1,6 @@
 /// Texts that the generators of bindings put together, the files that they read, and the folder of the checkout that
-/// they work on. The module is raw because Program is.
-raw module Phrases
+/// they work on.
+module Phrases
 import Console
 import FileSystem
 import Lists
@@ -11,11 +11,6 @@ import Texts
 
 /// A text in a list. Views of views can live in no struct of their own.
 export struct Phrase { text: [u8] = "" }
-
-/// Puts all of [parts] behind [to].
-export positional fn add(m: &Program.Program, to: &Lists.List(u8), parts: [[u8]]) {
-  for one in parts { m.room.push_all(&to, one) }
-}
 
 /// [number] with `0x` and capital digits.
 export positional fn hexadecimal(m: &Program.Program, number: u128) -> [u8] {
@@ -51,7 +46,7 @@ export positional fn folders_in(m: &Program.Program, folder: [u8], to: &Lists.Li
 export positional fn home(m: &Program.Program) -> [u8] {
   let why = stack(SystemErrors.Failure)
   if let there = above(&m, m.environment.whole_path("", &m.room, &why) else "") { return there }
-  if let there = above(&m, Paths.folder_of(m.environment.own_path(&m.room, &why) else "")) { return there }
+  if let there = above(&m, Paths.folder_of(m.environment.own_path_or_empty(&m.room))) { return there }
   return ""
 }
 

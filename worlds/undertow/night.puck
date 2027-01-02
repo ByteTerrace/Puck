@@ -17,13 +17,6 @@ const glow: float32x3 = (0.05, 0.95, 0.85)
 const cream: float32x3 = (1, 0.9, 0.76)
 const moon_at: float32x3 = (-0.3, -0.905, 0.302)
 
-positional fn dot3(a: float32x3, b: float32x3) -> float32 { return sum(a * b) }
-
-positional fn unit3(a: float32x3) -> float32x3 { return a / max(sqrt(sum(a * a)), 0.00001) }
-positional fn cross3(a: float32x3, b: float32x3) -> float32x3 {
-  return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
-}
-
 // A number from 0 to 1 for two whole ones.
 positional fn lot(x: i32, y: i32) -> float32 {
   var h = wrap(u32(x) * 374761393 + u32(y) * 668265263)
@@ -68,10 +61,12 @@ pass shared: compute(6) {
         * shake
     let at = (mx * 0.8 + jolt.x * 0.05, 5.4 + up * 1.7, 1.75 - up * 0.45 + jolt.y * 0.05)
     let look = (mx * 0.9 + jolt.x * 0.12, -14, 2.4 + up * 5.6 + jolt.y * 0.12)
-    let on = unit3(look - at)
+    let on = Vectors.unit_or_short(v = look - at, least = 0.00001)
     if i == 0 { return (at, clock) }
     if i == 1 { return (on, shown(game.height)) }
-    if i == 2 { return (unit3(cross3((0, 0, 1), on)), shown(game.front)) }
+    if i == 2 {
+      return (Vectors.unit_or_short(v = Vectors.cross3(a = (0, 0, 1), b = on), least = 0.00001), shown(game.front))
+    }
     if i == 3 { return (shown(game.curl), shown(game.flood), pull, if is_down then shown(game.held) else pull) }
     let holds = if phase == .haul then 1 else if phase == .hang then clamp(1 - since / 8, 0, 1) else 0
     if i == 5 {
@@ -94,13 +89,18 @@ positional fn eye_of(a: float32x4, b: float32x4, c: float32x4, size: float32x2) 
     at = (a.x, a.y, a.z),
     on = on,
     right = right,
-    up = cross3(on, right),
+    up = Vectors.cross3(a = on, b = right),
     zoom = (size.y / max(size.x, 1) / field, -1 / field),
   )
 }
 positional fn project(e: Eye, p: float32x3) -> float32x4 {
   let d = p - e.at
-  return (dot3(d, e.right) * e.zoom.x, dot3(d, e.up) * e.zoom.y, near, dot3(d, e.on))
+  return (
+    Vectors.dot(a = d, b = e.right) * e.zoom.x,
+    Vectors.dot(a = d, b = e.up) * e.zoom.y,
+    near,
+    Vectors.dot(a = d, b = e.on)
+  )
 }
 
 // ---- The sky ---------------------------------------------------------------------------------------------------------
@@ -125,7 +125,7 @@ positional fn sky(d: float32x3, clock: float32) -> float32x3 {
     c = c + cream * exp(-far * far * 260) * (l - 0.84) * 9 * blink
   }
   // The moon.
-  let m = dot3(d, moon_at)
+  let m = Vectors.dot(a = d, b = moon_at)
   c = c + (0.5, 0.36, 0.5) * exp((m - 1) * 26) * 0.55 + (0.9, 0.7, 0.62) * exp((m - 1) * 240) * 0.5
   if m > 0.9925 {
     let u = (d.x - moon_at.x) * 14
@@ -144,7 +144,7 @@ pass heaven: graphics(screen, clear = (0, 0, 0, 1)) {
   }
   fragment(p: float32x2) -> color0 {
     let e = eye_of(shared[0], shared[1], shared[2], screen_size)
-    let d = unit3(e.on + e.right * (p.x / e.zoom.x) + e.up * (p.y / e.zoom.y))
+    let d = Vectors.unit_or_short(v = e.on + e.right * (p.x / e.zoom.x) + e.up * (p.y / e.zoom.y), least = 0.00001)
     (film(sky(d, shared[0].w)), 1)
   }
   draw 3
@@ -195,7 +195,7 @@ positional fn water(
   var c = Cels.mix((0.006, 0.02, 0.085), (0.01, 0.12, 0.2), is_light)
   c = Cels.mix(c, c * 2.6 + (0, 0.05, 0.06), smoothstep(0.35, 1, s) * tall)
   // The moon stands behind it, and where the water is thin it comes through.
-  let m = dot3(d, moon_at)
+  let m = Vectors.dot(a = d, b = moon_at)
   let thin = 0.25 + 0.75 * smoothstep(0.2, 1, s)
   c = c + (0.1, 0.62, 0.45) * exp((m - 1) * 34) * thin * 1.1 + (0.95, 0.95, 0.65) * exp((m - 1) * 260) * thin * 0.8
   // What lives in it shines where it is torn: at the edge of each stripe, and it is drawn upward.
@@ -276,7 +276,7 @@ pass wall: graphics(screen, depth) {
     (project(e, at), at, (s, high))
   }
   fragment(p: float32x3, on: float32x2) -> color0 {
-    let d = unit3(p - (shared[0].x, shared[0].y, shared[0].z))
+    let d = Vectors.unit_or_short(v = p - (shared[0].x, shared[0].y, shared[0].z), least = 0.00001)
     let c = water(p.x, on.x, on.y, d, shared[0].w, shared[3].w, shared[4].x)
     let far = clamp((abs(p.x - shared[4].x) - 34) / 50, 0, 1)
     (film(Cels.mix(c, (0.07, 0.035, 0.12), far * far)), 1)
@@ -299,14 +299,14 @@ pass sand: graphics(screen, depth) {
     let front = shared[2].w
     let shine = shared[3].w
     let eye: float32x3 = (shared[0].x, shared[0].y, shared[0].z)
-    let d = unit3((p.x, p.y, 0) - eye)
+    let d = Vectors.unit_or_short(v = (p.x, p.y, 0) - eye, least = 0.00001)
     let far = p.y - eye.y
     // Wet in the hollows, matt on the ribs that the tide left.
     let hollow = smoothstep(0.38, 0.62, clouds((p.x * 0.32, p.y * 0.14)))
     let ribs = sin_turns(p.y * 0.9 + noise((p.x * 0.5, p.y * 0.4)) * 2.2)
     let still = 0.012 + (1 - hollow) * 0.05
     let bump = (noise((p.x * 2.2, p.y * 1.1 + clock * 0.2)) - 0.5, ribs * 0.5) * still
-    let m = unit3((d.x + bump.x, d.y + bump.y * 0.6, -d.z + bump.x * 0.5))
+    let m = Vectors.unit_or_short(v = (d.x + bump.x, d.y + bump.y * 0.6, -d.z + bump.x * 0.5), least = 0.00001)
     // What it mirrors: the wall if it is hit, or the sky.
     let t = (front - p.y) / min(m.y, -0.001)
     let wx = p.x + m.x * t
@@ -362,9 +362,15 @@ positional fn bone(p: float32x3, q: float32x3, wide: float32) -> Egg {
   let long = max(sqrt(sum(along * along)), 0.001)
   let a = along / long
   let other: float32x3 = if abs(a.z) > 0.8 then (1, 0, 0) else (0, 0, 1)
-  let b = unit3(cross3(a, other))
+  let b = Vectors.unit_or_short(v = Vectors.cross3(a = a, b = other), least = 0.00001)
   let half = long * 0.5 + wide * 0.7
-  return Egg(at = (p + q) * 0.5, a = a / half, b = b / wide, c = cross3(a, b) / wide, round = max(half, wide))
+  return Egg(
+    at = (p + q) * 0.5,
+    a = a / half,
+    b = b / wide,
+    c = Vectors.cross3(a = a, b = b) / wide,
+    round = max(half, wide),
+  )
 }
 positional fn ball(at: float32x3, r: float32x3) -> Egg {
   return Egg(at = at, a = (1 / r.x, 0, 0), b = (0, 1 / r.y, 0), c = (0, 0, 1 / r.z), round = max(r.x, max(r.y, r.z)))
@@ -372,17 +378,17 @@ positional fn ball(at: float32x3, r: float32x3) -> Egg {
 
 // The corner of what is drawn for an egg: a square before it that covers it.
 positional fn corner_of(e: Eye, egg: Egg, q: float32x2) -> float32x3 {
-  let to = unit3(egg.at - e.at)
-  let side = unit3(cross3(to, e.up))
-  let over = cross3(side, to)
+  let to = Vectors.unit_or_short(v = egg.at - e.at, least = 0.00001)
+  let side = Vectors.unit_or_short(v = Vectors.cross3(a = to, b = e.up), least = 0.00001)
+  let over = Vectors.cross3(a = side, b = to)
   let r = egg.round * 1.02
   return egg.at - to * r + (side * q.x + over * q.y) * r
 }
 
 // Where the ray [ray] from the eye meets it, as a part of the ray, or 0.
 positional fn hit(home: float32x3, ray: float32x3, a: float32x3, b: float32x3, c: float32x3) -> float32 {
-  let o = -(dot3(home, a), dot3(home, b), dot3(home, c))
-  let d = (dot3(ray, a), dot3(ray, b), dot3(ray, c))
+  let o = -(Vectors.dot(a = home, b = a), Vectors.dot(a = home, b = b), Vectors.dot(a = home, b = c))
+  let d = (Vectors.dot(a = ray, b = a), Vectors.dot(a = ray, b = b), Vectors.dot(a = ray, b = c))
   let dd = sum(d * d)
   let half = sum(o * d)
   let under = half * half - dd * (sum(o * o) - 1)
@@ -400,12 +406,12 @@ positional fn lit(
   mx: float32,
   on: float32,
 ) -> float32x3 {
-  let moon = clamp(dot3(n, (-0.42, -0.55, 0.72)), 0, 1)
+  let moon = clamp(Vectors.dot(a = n, b = (-0.42, -0.55, 0.72)), 0, 1)
   let sea = clamp(-n.y * 0.6 + 0.4, 0, 1)
-  let rim = pow(1 - abs(dot3(n, d)), 3)
+  let rim = pow(1 - abs(Vectors.dot(a = n, b = d)), 3)
   let to: float32x3 = (mx, 0.9, 1.5) - at
   let far = sqrt(sum(to * to))
-  let lamp = clamp(dot3(n, to / far) * 0.7 + 0.3, 0, 1) / (0.5 + far * far * 0.35)
+  let lamp = clamp(Vectors.dot(a = n, b = to / far) * 0.7 + 0.3, 0, 1) / (0.5 + far * far * 0.35)
   let steps = smoothstep(0.28, 0.36, moon) * 0.55 + smoothstep(0.62, 0.7, moon) * 0.45
   return ink
       * ((0.075, 0.05, 0.15)
@@ -512,7 +518,9 @@ pass army: graphics(screen, depth) {
     let e = eye_of(shared[0], shared[1], shared[2], screen_size)
     let at = corner_of(e, egg, square[i])
     let there = project(e, at)
-    if dot3(egg.at - e.at, e.on) < egg.round + 0.7 { return (none_at, zero, 1, zero, zero, zero, zero, ink) }
+    if Vectors.dot(a = egg.at - e.at, b = e.on) < egg.round + 0.7 {
+      return (none_at, zero, 1, zero, zero, zero, zero, ink)
+    }
     (there, at - e.at, there.w, egg.at - e.at, egg.a, egg.b, egg.c, ink)
   }
   fragment(
@@ -528,10 +536,14 @@ pass army: graphics(screen, depth) {
     if t <= 0 { discard }
     let p = ray * t
     let l = p - home
-    let n = unit3(a * dot3(l, a) + b * dot3(l, b) + c * dot3(l, c))
+    let n = Vectors.unit_or_short(
+      v = a * Vectors.dot(a = l, b = a) + b * Vectors.dot(a = l, b = b) + c * Vectors.dot(a = l, b = c),
+      least = 0.00001,
+    )
     let at = p + (shared[0].x, shared[0].y, shared[0].z)
     let colour: float32x3 = (ink.x, ink.y, ink.z)
-    let seen = lit(colour, n, at, unit3(p), shared[3].w, shared[4].x, shared[5].z) + colour * ink.w
+    let seen = lit(colour, n, at, Vectors.unit_or_short(v = p, least = 0.00001), shared[3].w, shared[4].x, shared[5].z)
+        + colour * ink.w
     let far = clamp((-at.y - 12) / 70, 0, 0.7)
     ((film(Cels.mix(seen, (0.12, 0.05, 0.15), if ink.w > 0 then 0 else far)), 1), (0, 0, near, t * deep))
   }
@@ -601,13 +613,22 @@ pass whale: graphics(screen, depth) {
     if t <= 0 { discard }
     let p = ray * t
     let l = p - home
-    let n = unit3(a * dot3(l, a) + b * dot3(l, b) + c * dot3(l, c))
+    let n = Vectors.unit_or_short(
+      v = a * Vectors.dot(a = l, b = a) + b * Vectors.dot(a = l, b = b) + c * Vectors.dot(a = l, b = c),
+      least = 0.00001,
+    )
     let at = p + (shared[0].x, shared[0].y, shared[0].z)
     if at.z < 0 { discard }
     var colour: float32x3 = (ink.x, ink.y, ink.z)
     // A pale throat with pleats.
     if ink.w == 0 and n.z < -0.25 { colour = if fract(n.z * 9) < 0.3 then (0.16, 0.2, 0.36) else (0.5, 0.5, 0.62) }
-    ((film(lit(colour, n, at, unit3(p), 0.5, shared[4].x, 1) + colour * ink.w), 1), (0, 0, near, t * deep))
+    (
+      (
+        film(lit(colour, n, at, Vectors.unit_or_short(v = p, least = 0.00001), 0.5, shared[4].x, 1) + colour * ink.w),
+        1
+      ),
+      (0, 0, near, t * deep)
+    )
   }
   draw 6, instances = whale_parts
 }
@@ -755,11 +776,18 @@ pass moth: graphics(screen, depth) {
     if t <= 0 { discard }
     let p = ray * t
     let l = p - home
-    let n = unit3(a * dot3(l, a) + b * dot3(l, b) + c * dot3(l, c))
+    let n = Vectors.unit_or_short(
+      v = a * Vectors.dot(a = l, b = a) + b * Vectors.dot(a = l, b = b) + c * Vectors.dot(a = l, b = c),
+      least = 0.00001,
+    )
     let at = p + (shared[0].x, shared[0].y, shared[0].z)
     let colour: float32x3 = (ink.x, ink.y, ink.z)
     (
-      (film(lit(colour, n, at, unit3(p), shared[3].w, shared[4].x, shared[5].z) + colour * ink.w), 1),
+      (
+        film(lit(colour, n, at, Vectors.unit_or_short(v = p, least = 0.00001), shared[3].w, shared[4].x, shared[5].z)
+            + colour * ink.w),
+        1
+      ),
       (0, 0, near, t * deep)
     )
   }
@@ -894,7 +922,7 @@ pass silk: graphics(screen, depth, blend = add) {
     if at.w < 0.2 { return (none_at, 0, (0, 0, 0)) }
     let along = project(e, p + (to - from) * 0.01)
     let way = (along.x / max(along.w, 0.2) - at.x / at.w, along.y / max(along.w, 0.2) - at.y / at.w) * screen_size
-    let turn: float32x2 = (-way.y, way.x) / max(Vectors.magnitude(v = way), 0.0001)
+    let turn: float32x2 = Vectors.quarter_turn(v = Vectors.unit_or_short(v = way, least = 0.0001))
     let wide = 2.6 + 3 / at.w
     let off = turn * s.y * wide / screen_size
     // Light runs down them to her.

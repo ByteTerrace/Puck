@@ -1,0 +1,54 @@
+/// The Candypop Buds: they open, swallow Pikmin that are thrown into them, and throw a sprout of their own color for
+/// each. What each notes and what it makes of who falls on it. From `Pom.cpp` of the original.
+module Buds
+import Casts
+import Foes
+import Gekkos
+
+/// Their numbers go from that of the blue one to that of the one which changes its color.
+export const first: u32 = 3
+export const queen: u32 = 8
+export const black: u32 = 6
+export const white: u32 = 7
+/// What it is doing. The numbers are those of the original.
+export const waits: u32 = 0
+export const dies: u32 = 1
+export const opens: u32 = 2
+export const closes: u32 = 3
+export const shoots: u32 = 4
+export const swings: u32 = 5
+/// What its file has besides.
+export const takes: u32 = 0
+export const queen_takes: u32 = 1
+export const queen_gives: u32 = 2
+export const open_time: u32 = 3
+export const color_time: u32 = 4
+/// What it notes: for how long it has been open and has had its color, how many it has taken, may take and gives for
+/// each, which color it gives, whether a touch closes it, whether it swallows, and who falls into it just now.
+export const open: u32 = 0
+export const colored: u32 = 1
+export const taken: u32 = 0
+export const most: u32 = 1
+export const gives: u32 = 2
+export const color: u32 = 3
+export const can_be_touched: u32 = 4
+export const swallows: u32 = 5
+export const guest: u32 = 0
+const slot: u32 = 0x736C6F74
+
+export positional fn is_one(id: u32) -> bool { return id >= first and id <= queen }
+export positional fn is_full(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return c.notes[f].k[taken] >= c.notes[f].k[most]
+}
+/// `pressCallBack`: who falls into it is swallowed, as soon as [guest] is asked for.
+export positional fn press(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  who: u16 in 0..Casts.bodies_most,
+  ball: u32,
+) -> bool {
+  if Casts.piki_of(who) == none or ball != slot or c.notes[f].k[swallows] == 0 or is_full(c, f) { return false }
+  c.notes[f].who[guest] = who
+  c.notes[f].n[open] = Gekkos.zero
+  return true
+}

@@ -7,7 +7,7 @@ PowerShell in the checkout. The error mode belongs to the process launching the 
 ```powershell
 Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class TrialProcess { [DllImport("kernel32.dll")] public static extern uint SetErrorMode(uint flags); }' -ErrorAction Stop
 $null = [TrialProcess]::SetErrorMode(0x0001 -bor 0x0002)
-out/tool/puckc.exe link --root tests/twins/twins.puck src/puckc src/compiler src/std src/host/gates.puck src/host/faults.puck src/host/store src/host/installs.puck src/host/terminal.puck src/host/letters.puck src/host/test-root/root.puck src/host/win src/system/win/stops.puck --platform windows --out-file out/relay/twins.exe --cores 2
+out/tool/puckc.exe link tests/twins/twins.puck src/puckc src/compiler src/std src/host/gates.puck src/host/faults.puck src/host/store src/host/installs.puck src/host/terminal.puck src/host/letters.puck src/host/test-root/root.puck src/host/win --target Windows --out-file out/relay/twins.exe --cores 2
 if ($LASTEXITCODE -ne 0) { throw 'link failed' }
 out/relay/twins.exe sample
 out/relay/twins.exe files tests/twins/renamed.puck

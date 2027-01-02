@@ -18,6 +18,7 @@ import Lists
 import Modules
 import Naming
 import People
+import Settling
 import Spans
 import Stirring
 import Types
@@ -103,8 +104,7 @@ positional fn shows_left(c: &Writing.Writer) -> bool {
 }
 
 positional fn names_own(c: &Writing.Writer, node: u32) -> bool {
-  let name = c.s.run(if c.s.kind(node) == .Select then Naming.last_name(&c.s, node) else c.s.word(node, 0))
-  return any(for one in c.s.m.scripts.used() { one.name == name })
+  return is_named(&c, if c.s.kind(node) == .Select then Naming.last_name(&c.s, node) else c.s.word(node, 0))
 }
 
 /// Whether a script of the module has the name [name].
@@ -185,9 +185,8 @@ positional fn count_homes(
 }
 
 /// The struct whose script [own] is, or 0 for one of the module.
-export positional fn struct_of(c: &Writing.Writer, own: Modules.Script) -> u32 {
-  let what = if own.of == 0 then Modules.Meaning() else c.s.declared(own.of)
-  return if what.means == .type then (c.s.m.declared.get(what.at) else Modules.Declared()).type else 0
+positional fn struct_of(c: &Writing.Writer, own: Modules.Script) -> u32 {
+  return if own.of == 0 then 0 else c.s.type_declared(own.of)
 }
 
 positional fn looked(c: &Writing.Writer, at: u32) {
@@ -305,7 +304,7 @@ positional fn members_of(
 // ---- What code does with one
 
 /// The number of the tick that is played, or of the last one in a test.
-export positional fn clock(c: &Writing.Writer) -> u32 {
+positional fn clock(c: &Writing.Writer) -> u32 {
   let d = &c.draft
   let long = c.s.plain(.u64)
   if not c.is_test { return d.pure(Core.Step(op = .clock, type = long), []) }
@@ -331,7 +330,7 @@ export positional fn is_running(c: &Writing.Writer, script: Writing.Found) -> u3
 }
 
 /// Whether the script at [script] is due in this tick.
-export positional fn is_due(c: &Writing.Writer, script: Writing.Found) -> u32 {
+positional fn is_due(c: &Writing.Writer, script: Writing.Found) -> u32 {
   let came = has_come(&c, Stirring.due(&c, script))
   return c.draft.pure(Core.Step(op = .bits_and, type = c.s.plain(.bool)), stack([came, is_running(&c, script)]))
 }
@@ -496,7 +495,7 @@ positional fn begin_turns(c: &Writing.Writer, count: u32, changed: [u32]) -> u32
   let long = c.s.plain(.u64)
   let ends = stack([d.number(long, 0), d.number(long, count)])
   let at = d.begin_loop(Core.Step(op = .loop, flags = .counts | .made, type = long), ends, long, changed)
-  ends_unless(&c, at, Stirring.ask(&c, .less, d.counter(at), ends[1]))
+  Settling.leaves_unless(&c, at, Stirring.ask(&c, .less, d.counter(at), ends[1]), d.node)
   return at
 }
 
@@ -504,19 +503,6 @@ positional fn end_turns(c: &Writing.Writer, at: u32) {
   c.draft.again(at)
   c.draft.end()
   let _ = c.draft.close(at, [])
-}
-
-// Leaves the loop [at] where [asked] does not hold.
-positional fn ends_unless(c: &Writing.Writer, at: u32, asked: u32) {
-  let d = &c.draft
-  let way = d.begin_way(Core.Step(op = .branch, flags = .made), stack([asked]))
-  let _ = d.enter(way)
-  d.leave(way, [])
-  d.end()
-  let _ = d.enter(way)
-  d.leave(at, [])
-  d.end()
-  let _ = d.close(way, [])
 }
 
 positional fn script_in(c: &Writing.Writer, t: Turn, at: Writing.Found) -> Writing.Found {
@@ -569,7 +555,7 @@ positional fn begin_bits(c: &Writing.Writer, first: u32, row: u32, more: u32) ->
   let changed = stack([left, more])[0..if more == nowhere then 1 else 2]
   let at = d.begin_loop(Core.Step(op = .loop, flags = .made, other = Stirring.slots), [], 0, changed)
   let now = d.standing(left)
-  ends_unless(&c, at, Stirring.ask(&c, .unequal, now, d.number(long, 0)))
+  Settling.leaves_unless(&c, at, Stirring.ask(&c, .unequal, now, d.number(long, 0)), d.node)
   let low = d.pure(Core.Step(op = .trailing_zeros, type = word), stack([now]))
   let start = d.pure(Core.Step(op = .multiply, type = word), stack([row, d.number(word, Stirring.slots)]))
   return Bits(at = at, left = left, slot = d.add(start, low, word))
@@ -585,10 +571,6 @@ positional fn end_bits(c: &Writing.Writer, own: Bits) {
   end_turns(&c, own.at)
 }
 
-positional fn slot_of(c: &Writing.Writer, at: Writing.Found, slot: u32) -> Writing.Found {
-  return People.at_slot(&c, at, slot)
-}
-
 // Goes on with the script of [t] in each member of the population at [at] in which it is due. The first of these structs
 // is the one with this [number]. Who goes on is settled before the first member does.
 positional fn go_among(c: &Writing.Writer, t: Turn, at: Writing.Found, number: u32) {
@@ -599,7 +581,7 @@ positional fn go_among(c: &Writing.Writer, t: Turn, at: Writing.Found, number: u
   let rows = Stirring.rows_of(&c, at.type)
   if rows == 0 { return }
   let first = stack(Lists.List(Writing.Found))
-  spots(&c, slot_of(&c, at, d.number(word, 0)), t.of, &first) else { return }
+  spots(&c, People.at_slot(&c, at, d.number(word, 0)), t.of, &first) else { return }
   let count = first.count
   // A word for each row and struct.
   let room = c.s.typed(Types.Type(form = .array, of = long, count = max(sat(rows * count), 1)))
@@ -620,7 +602,7 @@ positional fn go_among(c: &Writing.Writer, t: Turn, at: Writing.Found, number: u
   let ready = Stirring.when(&c, has_come(&c, Stirring.load(&c, Stirring.word(&c, at, nth))))
   let bits = begin_bits(&c, Stirring.load(&c, People.row_word(&c, at, nth)), nth, there_is)
   let all = stack(Lists.List(Writing.Found))
-  spots(&c, slot_of(&c, at, bits.slot), t.of, &all) else { return }
+  spots(&c, People.at_slot(&c, at, bits.slot), t.of, &all) else { return }
   for k in 0..all.count {
     let script = script_in(&c, t, all.get(k) else Writing.Found())
     let due = Stirring.when(&c, is_due(&c, script))
@@ -652,7 +634,7 @@ positional fn go_among(c: &Writing.Writer, t: Turn, at: Writing.Found, number: u
     now.slot = one.slot
   }
   all.clear()
-  spots(&c, slot_of(&c, at, one.slot), t.of, &all) else { return }
+  spots(&c, People.at_slot(&c, at, one.slot), t.of, &all) else { return }
   for k in 0..all.count {
     let there = all.get(k) else { break }
     let before = d.pure(Core.Step(op = .multiply, type = word), stack([one.slot, d.number(word, count)]))
@@ -736,7 +718,7 @@ positional fn settled(c: &Writing.Writer, at: Writing.Found) {
   ))
   let bits = begin_bits(&c, Stirring.load(&c, People.row_word(&c, at, nth)), nth, soonest)
   let all = stack(Lists.List(Writing.Found))
-  Stirring.scripts_in(&c, slot_of(&c, at, bits.slot), &all)
+  Stirring.scripts_in(&c, People.at_slot(&c, at, bits.slot), &all)
   for script in all.used() {
     let was = d.standing(soonest)
     let sooner = d.pure(Core.Step(op = .least, type = long), stack([was, Stirring.due(&c, script)]))
@@ -977,7 +959,7 @@ positional fn element_reached(c: &Writing.Writer, value: u32) -> u32 {
 }
 
 /// Tells that what [node] names cannot be kept at the `wait` [pause]: nothing says its type, or the type that it says
-/// is none that a script keeps ([Waiting.can_keep]).
+/// is none that a script keeps (`Waiting.can_keep`).
 export positional fn unsaid(c: &Writing.Writer, node: u32, pause: u32) {
   let name = c.s.word(node, 1)
   let value = c.s.part(node, sat(c.s.count(node) - 1))

@@ -1,0 +1,211 @@
+/// `stack(x)` of an array is new memory with a copy of its elements, which nobody else has: what is written to the copy
+/// is not written to `x`, and what is written to `x` afterwards is not in the copy. That holds for each way in which a
+/// function comes to an array whose length is known where the copy is made, also where it only reads `x`. A view is an
+/// address and a length, and room for those two would leave the elements where they are.
+// puckc check --platform web --passes
+module StackCopiesAnArray
+
+struct Box { items: [u32; 4] count: u32 = 0 }
+struct Grid { rows: [[u32; 4]; 2] }
+struct Pair { low: u32 = 1 high: u32 = 2 }
+struct Pairs { all: [Pair; 3] }
+
+const table: [u32; 4] = [1, 2, 3, 4]
+const pairs: [Pair; 2] = [Pair(low = 5, high = 6), Pair(low = 7, high = 8)]
+const squares: [[Pair; 2]; 2] = [
+  [Pair(low = 1, high = 2), Pair(low = 3, high = 4)],
+  [Pair(low = 5, high = 6), Pair(low = 7, high = 8)],
+]
+const word: [u8] = "abc"
+const names: [[u8]; 2] = ["ab", "cde"]
+
+// ---- What a function is handed
+
+// A parameter that can be written.
+fn writable(x: &[u32; 4]) -> bool {
+  let first = x[0]
+  let last = x[3]
+  let own = stack(x)
+  own[0] = ~first
+  x[3] = ~last
+  return x[0] == first and own[3] == last and own[0] == ~first and x[3] == ~last and own[1] == x[1] and own[2] == x[2]
+}
+
+// One that is only read. The copy can be written all the same, and [through] shows the elements of [x].
+fn read_only(x: [u32; 4], through: &[u32; 4]) -> bool {
+  let first = x[0]
+  let last = x[3]
+  let own = stack(x)
+  own[0] = ~first
+  through[3] = ~last
+  return x[0] == first and own[3] == last and own[0] == ~first and x[3] == ~last and own[1] == x[1] and own[2] == x[2]
+}
+
+// With `&` in front, which makes no difference to what is copied.
+fn lent(x: &[u32; 4]) -> bool {
+  let first = x[0]
+  let own = stack(&x)
+  own[0] = ~first
+  x[1] = ~x[1]
+  return x[0] == first and own[1] == ~x[1]
+}
+
+// Under another name, and as one way of a choice.
+fn renamed(x: &[u32; 4], y: &[u32; 4], is_first: bool) -> bool {
+  let one = if is_first then x else y
+  let first = one[0]
+  let own = stack(one)
+  own[0] = ~first
+  let chosen = stack(if is_first then x else y)
+  chosen[1] = ~one[1]
+  return one[0] == first and chosen[0] == first and one[1] != chosen[1] and own[1] == one[1]
+}
+
+// ---- An array of the frame
+
+// One that a list made, and one that began as its type says.
+fn local(a: u32, b: u32) -> bool {
+  let listed = stack([a, b, 3])
+  let own = stack(listed)
+  own[0] = ~a
+  listed[1] = ~b
+  let room = stack([u32; 3])
+  room[2] = a
+  let other = stack(room)
+  other[2] = ~a
+  room[0] = b
+  return listed[0] == a and own[1] == b and own[2] == 3 and room[2] == a and other[0] == 0 and other[2] == ~a
+}
+
+// A copy of a copy, and a part of an array between two numbers that are known.
+fn again(x: &[u32; 4]) -> bool {
+  let own = stack(x)
+  let second = stack(own)
+  second[0] = ~x[0]
+  let middle = stack(x[1..3])
+  middle[0] = ~x[1]
+  return own[0] == x[0] and second[0] != own[0] and length(middle) == 2 and middle[1] == x[2] and middle[0] != x[1]
+}
+
+// ---- A member, and an array in an array
+
+fn member(box: &Box) -> bool {
+  let first = box.items[0]
+  let last = box.items[3]
+  let own = stack(box.items)
+  own[0] = ~first
+  box.items[3] = ~last
+  let lent = stack(&box.items)
+  lent[1] = ~box.items[1]
+  return box.items[0] == first and own[3] == last and own[0] == ~first and lent[1] != box.items[1] and lent[3] == ~last
+}
+
+fn row(grid: &Grid, at: u32 in 0..2) -> bool {
+  let first = grid.rows[at][0]
+  let last = grid.rows[at][3]
+  let own = stack(grid.rows[at])
+  own[0] = ~first
+  grid.rows[at][3] = ~last
+  return grid.rows[at][0] == first and own[3] == last and own[0] == ~first and length(own) == 4
+}
+
+fn rows(grid: &Grid) -> bool {
+  let first = grid.rows[1][0]
+  let last = grid.rows[0][3]
+  let own = stack(grid.rows)
+  own[1][0] = ~first
+  grid.rows[0][3] = ~last
+  return grid.rows[1][0] == first and own[0][3] == last and own[1][0] == ~first and length(own) == 2
+}
+
+fn structs(of: &Pairs) -> bool {
+  let low = of.all[2].low
+  let high = of.all[0].high
+  let own = stack(of.all)
+  own[2].low = ~low
+  of.all[0].high = ~high
+  return of.all[2].low == low and own[0].high == high and own[2].low == ~low and own[1] == of.all[1]
+}
+
+// A row that a view of rows shows, whose length the type of the elements says.
+fn shown(all: &[[u32; 4]], at: u64) -> bool {
+  if at >= length(all) { return true }
+  let first = all[at][0]
+  let own = stack(all[at])
+  own[0] = ~first
+  all[at][1] = ~all[at][1]
+  return all[at][0] == first and own[1] != all[at][1]
+}
+
+// ---- Constants
+
+// A table of numbers lies in memory, and one of structs or of texts is read element by element. An empty text has
+// nothing to copy.
+fn constants(n: u32, at: u32 in 0..2) -> bool {
+  let own = stack(table)
+  own[0] = n
+  let two = stack(pairs)
+  two[at].low = n
+  let square = stack(squares)
+  square[at][1].high = n
+  let one = stack(squares[at])
+  one[0].low = n
+  let text = stack(word)
+  text[1] = wrap(n)
+  let written = stack("abc")
+  written[2] = wrap(n)
+  let texts = stack(names)
+  texts[at] = "xyz"
+  let nothing = stack("")
+  return table[0] == 1
+      and own[0] == n
+      and own[3] == 4
+      and pairs[at].low == 5 + 2 * at
+      and two[at].low == n
+      and two[1 - at] == pairs[1 - at]
+      and squares[at][1].high == 4 + 4 * at
+      and square[at][1].high == n
+      and square[1 - at][1] == squares[1 - at][1]
+      and one[0].low == n
+      and one[1] == squares[at][1]
+      and squares[at][0].low == 1 + 4 * at
+      and word == "abc"
+      and text[1] == wrap(u8(n))
+      and text[0] == 'a'
+      and text[2] == 'c'
+      and written[0] == 'a'
+      and written[2] == wrap(u8(n))
+      and length(written) == 3
+      and names[at] != "xyz"
+      and texts[at] == "xyz"
+      and texts[1 - at] == names[1 - at]
+      and length(nothing) == 0
+}
+
+// ---- What comes out
+
+property(a: u32, b: u32, c: u32, d: u32) {
+  writable(x = stack([a, b, c, d]))
+  let all = stack([a, b, c, d])
+  read_only(x = all, through = all)
+  lent(x = stack([a, b, c, d]))
+  again(x = stack([a, b, c, d]))
+}
+
+property(a: u32, b: u32, c: u32, is_first: bool) {
+  renamed(x = stack([a, b, c, 4]), y = stack([c, a, b, 5]), is_first = is_first)
+  local(a = a, b = b)
+}
+
+property(a: u32, b: u32, c: u32, d: u32, at: u32 in 0..2) {
+  let box = stack(Box(items = [a, b, c, d]))
+  member(box = &box)
+  let grid = stack(Grid(rows = [[a, b, c, d], [d, c, b, a]]))
+  row(grid = &grid, at = at)
+  rows(grid = &grid)
+  let of = stack(Pairs(all = [Pair(low = a, high = b), Pair(low = c, high = d), Pair(low = b, high = a)]))
+  structs(of = &of)
+  shown(all = &grid.rows, at = at)
+}
+
+property(n: u32, at: u32 in 0..2) { constants(n = n, at = at) }

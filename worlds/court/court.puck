@@ -27,6 +27,7 @@ import Gamepads
 import Headings
 import Philox
 import Random
+import Vectors
 
 input player: Gamepads.Gamepad
 random luck
@@ -549,7 +550,7 @@ fn wanted(own: &State) -> fixed64 {
 
 // Moves the paddle towards [to], by at most [most_move].
 fn steer(own: &State, to: fixed64, most_move: fixed64 in 0..=1) {
-  own.paddle = clamp(clamp(to, own.paddle - most_move, own.paddle + most_move), -paddle_far, paddle_far)
+  own.paddle = clamp(Vectors.approach(from = own.paddle, to = to, by = most_move), -paddle_far, paddle_far)
 }
 
 /// Reaching the target on the final tick counts.

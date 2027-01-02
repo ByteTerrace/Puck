@@ -1,9 +1,9 @@
 /// What the program keeps of its picture and its sound: where the parts lie, how big all of it is, and the devices.
-// Raw: it writes the structure as it lies in memory.
-raw module Keeps
+module Keeps
 import Docks
 import SoundWays
 import Vaults
+import Views
 
 export struct Keep {
   version: u32 = 1
@@ -31,8 +31,8 @@ export positional fn recall(v: Vaults.Vault, to: &Keep) -> Recalled {
   if got.found == .none { return .nothing }
   if got.found == .closed { return .closed }
   if got.found == .there and got.count == size(Keep) {
-    let bytes = &Vaults.bytes_at(address(to), size(Keep))
-    for i in 0..length(bytes) { bytes[i] = own[i] else 0 }
+    let bytes = unsafe { &Vaults.bytes_at(address(to), size(Keep)) }
+    Views.copy(to = bytes, from = own[0..size(Keep)]) else { }
     if to.version == 1 { return .all }
     to = Keep()
   }
@@ -45,5 +45,5 @@ export positional fn remember(v: Vaults.Vault, k: Keep) -> bool {
   let own = stack(Keep)
   own = k
   own.version = 1
-  return Vaults.keep(v, "picture", Vaults.bytes_at(address(own), size(Keep)), &room)
+  return unsafe { Vaults.keep(v, "picture", Vaults.bytes_at(address(own), size(Keep)), &room) }
 }

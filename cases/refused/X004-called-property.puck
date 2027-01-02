@@ -1,0 +1,20 @@
+// A line of a test that calls a `property` which does not hold is told at that line, however far down it stands, and not
+// at the line of the `property` that failed, counted from where the caller begins.
+module CalledProperty
+
+fn half(x: u32) -> u32 { return x / 2 }
+
+property(x: u32 in 0..=3) {
+  let y = half(x = x)
+  y <= x
+  y != 1  // says X004 "Failing input: `x = 2`. Observed 1 on both sides."
+}
+
+example {
+  let a = half(x = 4)
+  a == 2
+
+  property(x = 0)
+  property(x = 3)  // says X004 "Observed 1 on both sides."
+  a == 2
+}

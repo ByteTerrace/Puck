@@ -1,6 +1,7 @@
 /// One vocabulary for all that a player can touch: each key, button, half of a stick, turn of a wheel and finger has a
 /// number and a name, whatever device it lies on. Bindings (`Bindings`) and pictures ([Glyphs]) name them by it.
 module Controls
+import Bits
 import Gamepads
 
 /// How many numbers there are.
@@ -57,8 +58,9 @@ export struct Change { control: u16 = 0 value: i32 = 0 time: u32 = 0 }
 
 /// Puts two numbers into one value of a [Change], or of an event.
 export positional fn pair(x: i32, y: i32) -> i32 {
-  return wrap(i32((u32(clamp(y, least(i16), greatest(i16)) & greatest(u16)) << 16)
-      | u32(clamp(x, least(i16), greatest(i16)) & greatest(u16))))
+  let low = wrap(u32(clamp(x, least(i16), greatest(i16))))
+  let high = wrap(u32(clamp(y, least(i16), greatest(i16))))
+  return wrap(i32(Bits.halves(low = low, high = high)))
 }
 
 /// The two numbers in [value].
@@ -118,11 +120,13 @@ export positional fn name(control: u32) -> [u8] {
   return first(for it in named where it.number == control { it.name }) else ""
 }
 
-/// Returns the control that is called [name], or 0. A key goes by `key.a` too.
+/// Returns the control that is called [name], or 0. A key, and nothing else, goes by `key.a` too.
 export fn number(name: [u8]) -> u32 in 0..most {
   let front = name[0..4] else ""
-  let short = if front == "key." then (name[4..] else "") else name
-  for it in named { if Views.equals(a = it.name, b = short) and it.number < most { return it.number } }
+  let is_key = front == "key."
+  let short = if is_key then (name[4..] else "") else name
+  let end = if is_key then keys_end else most
+  for it in named { if Views.equals(a = it.name, b = short) and it.number < end { return it.number } }
   return 0
 }
 
@@ -138,6 +142,7 @@ property(control: u32 in 0..most) {
 }
 example {
   number(name = "key.w") == 17 and number(name = "gamepad.south") == button(.south) and number(name = "elbow") == 0
+  number(name = "key.gamepad.south") == 0 and number(name = "key.mouse.left") == 0 and number(name = "key.key.w") == 0
   name(button(.right_grip_touch)) == "gamepad.right_grip.touch" and name(first_click + 1) == "mouse.right"
   is_way(turning) and not is_motion(right_stick) and is_motion(right_touchpad)
 }

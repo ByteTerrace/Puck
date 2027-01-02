@@ -2,7 +2,9 @@
 /// HKDF-SHA256), HKDF-SHA256 and AES-128-GCM.
 module Hpke
 import Hkdf
+import Lists
 import Surroundings
+import Views
 
 /// A key pair of P-256.
 export struct Pair { private: [u8; 32] public: [u8; 65] }
@@ -10,35 +12,20 @@ export struct Pair { private: [u8; 32] public: [u8; 65] }
 const for_kem: [u8] = "HPKE-v1KEM\u{0}\u{10}"
 const for_hpke: [u8] = "HPKE-v1HPKE\u{0}\u{10}\u{0}\u{1}\u{0}\u{1}"
 
-struct Line { bytes: [u8; 1200] count: u32 in 0..=1200 = 0 is_full: bool = false }
-
-positional fn put(l: &Line, bytes: [u8]) {
-  if length(bytes) > 1200 - l.count {
-    l.is_full = true
-    return
-  }
-  for i in 0..length(bytes) { l.bytes[l.count + i] = bytes[i] else { return } }
-  l.count = min(l.count + u32(length(bytes)), 1200)
-}
-
 positional fn labeled_extract(suite: [u8], salt: [u8], label: [u8], secret: [u8], to: &[u8; 32]) -> bool {
-  let l = stack(Line)
-  put(&l, suite)
-  put(&l, label)
-  put(&l, secret)
-  let is_made = not l.is_full and Hkdf.extract(salt, l.bytes[0..l.count], &to)
-  erase(&l.bytes[0..l.count])
+  let room = stack([u8; 1200])
+  let l = stack(Lists.List(memory = room))
+  let is_whole = l.push_all(suite) and l.push_all(label) and l.push_all(secret)
+  let is_made = is_whole and Hkdf.extract(salt, l.used(), &to)
+  erase(&room)
   return is_made
 }
 
 positional fn labeled_expand(suite: [u8], from: [u8; 32], label: [u8], info: [u8], to: &[u8]) -> bool {
-  let l = stack(Line)
+  let l = stack(Lists.List(memory = stack([u8; 1200])))
   let count = min(length(to), 255)
-  put(&l, [0, u8(count)])
-  put(&l, suite)
-  put(&l, label)
-  put(&l, info)
-  return not l.is_full and Hkdf.expand(from, l.bytes[0..l.count], &to)
+  let is_whole = l.push_all([0, u8(count)]) and l.push_all(suite) and l.push_all(label) and l.push_all(info)
+  return is_whole and Hkdf.expand(from, l.used(), &to)
 }
 
 /// Makes a key pair by chance.
@@ -66,23 +53,16 @@ struct Keys { key: [u8; 16] nonce: [u8; 12] }
 
 /// Writes what goes into the keys for the `info` [info] to [to]. It can be long.
 export positional fn info_hash(info: [u8], to: &[u8; 32]) -> bool {
-  let front = 9 + length(for_hpke)
-  let room = stack([u8; 65536 + 256])
   if length(info) > 65536 + 128 { return false }
-  for i in 0..length(for_hpke) { room[i] = for_hpke[i] }
-  let label: [u8] = "info_hash"
-  for i in 0..9 { room[length(for_hpke) + i] = label[i] }
-  for i in 0..length(info) { room[front + i] = info[i] }
-  return Hkdf.extract("", room[0..front + length(info)], &to)
+  let l = stack(Lists.List(memory = stack([u8; 65536 + 256])))
+  return l.push_all(for_hpke) and l.push_all("info_hash") and l.push_all(info) and Hkdf.extract("", l.used(), &to)
 }
 
 // The keys behind what two sides agreed on, for the info whose [info_hash] is [about].
 positional fn schedule(agreed: [u8; 32], sent: [u8; 65], receiver: [u8; 65], about: [u8; 32], to: &Keys) -> bool {
   let both = stack([u8; 130])
-  for i in 0..65 {
-    both[i] = sent[i]
-    both[65 + i] = receiver[i]
-  }
+  Views.copy(to = both, from = sent)
+  Views.copy(to = both[65..], from = receiver)
   let first = stack([u8; 32])
   let shared = stack([u8; 32])
   if not labeled_extract(for_kem, "", "eae_prk", agreed, &first)
@@ -92,8 +72,8 @@ positional fn schedule(agreed: [u8; 32], sent: [u8; 65], receiver: [u8; 65], abo
   let context = stack([u8; 65])
   let part = stack([u8; 32])
   if not labeled_extract(for_hpke, "", "psk_id_hash", "", &part) { return false }
-  for i in 0..32 { context[1 + i] = part[i] }
-  for i in 0..32 { context[33 + i] = about[i] }
+  Views.copy(to = context[1..], from = part)
+  Views.copy(to = context[33..], from = about)
   let secret = stack([u8; 32])
   let is_made = labeled_extract(for_hpke, shared, "secret", "", &secret)
       and labeled_expand(for_hpke, secret, "key", context, &to.key)

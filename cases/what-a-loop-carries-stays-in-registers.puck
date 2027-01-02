@@ -1,0 +1,133 @@
+// puckc check --passes
+// puckc ask WhatALoopCarries.carried --code lacks "add qword ptr ["
+// puckc ask WhatALoopCarries.carried --code --isa upper lacks "add qword ptr ["
+// puckc ask WhatALoopCarries.summed --code lacks "[rbp"
+// puckc ask WhatALoopCarries.summed --code --isa upper lacks "[rbp"
+/// What a loop carries from one turn to the next stays in registers, also where each arm of a `match` in it reads other
+/// values, of which there are more than registers: each turn takes one arm, so a value that one arm reads counts by the
+/// share of its arm.
+module WhatALoopCarries
+
+export fn carried(code: [u8], k: [u64], n: u32) -> u64 {
+  let a = k[0] else 1
+  let b = k[1] else 2
+  let c = k[2] else 3
+  let d = k[3] else 4
+  let e = k[4] else 5
+  let f = k[5] else 6
+  let g = k[6] else 7
+  let h = k[7] else 8
+  let p = k[8] else 9
+  let q = k[9] else 10
+  let r = k[10] else 11
+  let t = k[11] else 12
+  var x: u64 = 1
+  var y: u64 = 2
+  var z: u64 = 3
+  for i in 0..n {
+    let op = code[i] else { break }
+    let s = u64(i)
+    var made: u64 = 0
+    match op {
+      0 {
+        made = wrap(wrap((s ^ a) * (s ^ b))
+            + wrap((s ^ c) * (s ^ d))
+            + wrap((s ^ e) * (s ^ a))
+            + wrap((s ^ b) * (s ^ c))
+            + wrap((s ^ d) * (s ^ e)))
+      }
+      1 {
+        made = wrap(wrap((s ^ f) * (s ^ g))
+            + wrap((s ^ h) * (s ^ p))
+            + wrap((s ^ q) * (s ^ f))
+            + wrap((s ^ g) * (s ^ h))
+            + wrap((s ^ p) * (s ^ q)))
+      }
+      2 {
+        made = wrap(wrap((s ^ r) * (s ^ t))
+            + wrap((s ^ a) * (s ^ b))
+            + wrap((s ^ c) * (s ^ r))
+            + wrap((s ^ t) * (s ^ a))
+            + wrap((s ^ b) * (s ^ c)))
+      }
+      3 {
+        made = wrap(wrap((s ^ d) * (s ^ e))
+            + wrap((s ^ f) * (s ^ g))
+            + wrap((s ^ h) * (s ^ d))
+            + wrap((s ^ e) * (s ^ f))
+            + wrap((s ^ g) * (s ^ h)))
+      }
+      4 {
+        made = wrap(wrap((s ^ p) * (s ^ q))
+            + wrap((s ^ r) * (s ^ t))
+            + wrap((s ^ a) * (s ^ p))
+            + wrap((s ^ q) * (s ^ r))
+            + wrap((s ^ t) * (s ^ a)))
+      }
+      5 {
+        made = wrap(wrap((s ^ b) * (s ^ c))
+            + wrap((s ^ d) * (s ^ e))
+            + wrap((s ^ f) * (s ^ b))
+            + wrap((s ^ c) * (s ^ d))
+            + wrap((s ^ e) * (s ^ f)))
+      }
+      6 {
+        made = wrap(wrap((s ^ g) * (s ^ h))
+            + wrap((s ^ p) * (s ^ q))
+            + wrap((s ^ r) * (s ^ g))
+            + wrap((s ^ h) * (s ^ p))
+            + wrap((s ^ q) * (s ^ r)))
+      }
+      else {
+        made = wrap(wrap((s ^ t) * (s ^ a))
+            + wrap((s ^ e) * (s ^ h))
+            + wrap((s ^ b) * (s ^ t))
+            + wrap((s ^ a) * (s ^ e))
+            + wrap((s ^ h) * (s ^ b)))
+      }
+    }
+    x = wrap(x + made)
+    y = y ^ made
+    z = wrap(z + made)
+  }
+  return x ^ y ^ z
+}
+
+export fn summed(of: [u64]) -> u64 {
+  var total: u64 = 0
+  for one in of { total = wrap(total + one) }
+  return total
+}
+
+// The same as [carried], with the five numbers of each arm named by their places.
+fn apart(code: [u8], k: [u64], n: u32 in 0..=4) -> u64 {
+  let picks = stack([
+    0u32, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+    0, 4, 7, 1
+  ])
+  var x: u64 = 1
+  var y: u64 = 2
+  var z: u64 = 3
+  for i in 0..n {
+    let op = code[i] else { break }
+    let arm = u32(min(op, 7)) * 5
+    let v = stack([u64; 5])
+    for j in 0..5u32 {
+      let at = picks[arm + j] else 0
+      v[j] = u64(i) ^ (k[at] else u64(at) + 1)
+    }
+    let made = wrap(wrap(v[0] * v[1]) + wrap(v[2] * v[3]) + wrap(v[4] * v[0]) + wrap(v[1] * v[2]) + wrap(v[3] * v[4]))
+    x = wrap(x + made)
+    y = y ^ made
+    z = wrap(z + made)
+  }
+  return x ^ y ^ z
+}
+
+property(a: u8 in 0..=8, b: u8 in 0..=8, c: u8 in 0..=8, d: u8 in 0..=8, seed: u64, have: u32 in 0..=12) {
+  let code = stack([a, b, c, d])
+  let all = stack([seed, seed ^ 3, 5, 7, ~seed, 11, 13, seed >> 9, 17, 19, 23, 29])
+  carried(code = code, k = all[0..have], n = 4) == apart(code = code, k = all[0..have], n = 4)
+}
+
+property(a: u64, b: u64, c: u64) { summed(of = stack([a, b, c, 1, 2])) == wrap(a + b + c + 3) }

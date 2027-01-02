@@ -14,7 +14,6 @@
 /// have their room before.
 module JsonSupplies
 import Arenas
-import Growable
 import Json
 import JsonCodecs
 import Lists
@@ -158,8 +157,7 @@ export positional fn put_in(
   value: V,
   more: &Supplies.Supply,
 ) where K in zeroed, V in zeroed {
-  if into.put(key = key, value = value) { return }
-  if more.short or not Growable.put(into = &into, key = key, value = value, from = &more.from) { more.mark_short() }
+  if not into.put(key = key, value = value) { more.put_key(&into, key, value) }
 }
 
 /// Returns [value] as a text in memory of [more], with [indent] blanks for each level or in one line for 0, or `none`
@@ -338,11 +336,11 @@ export positional fn add(of: &Pieces, bytes: [u8], more: &Supplies.Supply) -> bo
   if of.is_lost { return false }
   let all = of.held.used()
   if of.begins > 0 {
-    let rest = all[of.begins..] else &all[length(all)..]
     // The rest moves to the front, which may be a part of where it lies.
-    for i in 0..min(length(rest), length(all)) { all[i] = rest[i] }
+    let kept = u64(sat(of.held.count - of.begins))
+    Views.copy_within(items = all, to = 0, from = of.begins, count = kept) else { }
     of.looked = sat(of.looked - of.begins)
-    of.held.truncate(length(rest))
+    of.held.truncate(kept)
     of.begins = 0
   }
   let had = u64(of.held.count)

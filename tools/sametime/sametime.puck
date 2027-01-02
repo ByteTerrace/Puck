@@ -68,7 +68,7 @@
 /// that off, all of them say `same`, but for `hmac-32` as code for ISA 1, where up to 0.2 of a cycle was left in 7 of 9
 /// runs, and nobody knows of what. So a function of the library that differs by so little does not say that an
 /// instruction is marked wrongly.
-raw module SameTime takes Aes, Arenas, Boots, Bytes, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Program, SameTime, Secrets, Services, Startup, Streams, Threads
+module SameTime
 import Aes
 import Base64
 import Bits
@@ -91,8 +91,9 @@ import Sorts
 import Supplies
 import SystemErrors
 import Texts
+import Views
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 26) }
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 26) } }
 
 // ---- What a test is
 
@@ -159,9 +160,11 @@ struct Test {
   fewer: u64 in 1..=64 = 1        // By how much fewer measurements a long function gets.
 }
 
-foreign puck {
-  fn operate(record: ptr) -> u64
-  fn fills(record: ptr, draws: ptr, value: u32, own: u64)
+unsafe {
+  foreign puck {
+    fn operate(record: ptr) -> u64
+    fn fills(record: ptr, draws: ptr, value: u32, own: u64)
+  }
 }
 
 // ---- Instructions
@@ -176,7 +179,7 @@ const row_bytes: u64 = 128
 const words_record: u64 = 32
 const rows_record: u64 = 4 * row_bytes
 
-fn chain(record: ptr, step: fn(a: u64, b: u64) -> u64) -> u64 {
+unsafe fn chain(record: ptr, step: fn(a: u64, b: u64) -> u64) -> u64 {
   let first = load(u64, record)
   let second = load(u64, record + 8)
   let zero = load(u64, record + 16)
@@ -185,7 +188,7 @@ fn chain(record: ptr, step: fn(a: u64, b: u64) -> u64) -> u64 {
   return a
 }
 
-fn chain_32(record: ptr, step: fn(a: u32, b: u32) -> u32) -> u64 {
+unsafe fn chain_32(record: ptr, step: fn(a: u32, b: u32) -> u32) -> u64 {
   let first = load(u32, record)
   let second = load(u32, record + 8)
   let zero = load(u32, record + 16)
@@ -195,7 +198,7 @@ fn chain_32(record: ptr, step: fn(a: u32, b: u32) -> u32) -> u64 {
 }
 
 // The same with the second operand as what goes round: the count of a shift, or a mask.
-fn chain_count(record: ptr, step: fn(a: u64, b: u64) -> u64) -> u64 {
+unsafe fn chain_count(record: ptr, step: fn(a: u64, b: u64) -> u64) -> u64 {
   let first = load(u64, record)
   let second = load(u64, record + 8)
   let zero = load(u64, record + 16)
@@ -204,7 +207,7 @@ fn chain_count(record: ptr, step: fn(a: u64, b: u64) -> u64) -> u64 {
   return b
 }
 
-fn chain_count_32(record: ptr, step: fn(a: u32, b: u32) -> u32) -> u64 {
+unsafe fn chain_count_32(record: ptr, step: fn(a: u32, b: u32) -> u32) -> u64 {
   let first = load(u32, record)
   let second = load(u32, record + 8)
   let zero = load(u32, record + 16)
@@ -214,7 +217,7 @@ fn chain_count_32(record: ptr, step: fn(a: u32, b: u32) -> u32) -> u64 {
 }
 
 // Four words of 32 bits: a register of 16 bytes.
-fn chain_x(record: ptr, step: fn(a: u32x4, b: u32x4) -> u32x4) -> u64 {
+unsafe fn chain_x(record: ptr, step: fn(a: u32x4, b: u32x4) -> u32x4) -> u64 {
   let first = load(u32x4, record)
   let second = load(u32x4, record + row_bytes)
   let zero = load(u32x4, record + 2 * row_bytes)
@@ -225,7 +228,7 @@ fn chain_x(record: ptr, step: fn(a: u32x4, b: u32x4) -> u32x4) -> u64 {
 }
 
 // Four words of 64 bits: a register of 32 bytes.
-fn chain_y(record: ptr, step: fn(a: u64x4, b: u64x4) -> u64x4) -> u64 {
+unsafe fn chain_y(record: ptr, step: fn(a: u64x4, b: u64x4) -> u64x4) -> u64 {
   let first = load(u64x4, record)
   let second = load(u64x4, record + row_bytes)
   let zero = load(u64x4, record + 2 * row_bytes)
@@ -237,7 +240,7 @@ fn chain_y(record: ptr, step: fn(a: u64x4, b: u64x4) -> u64x4) -> u64 {
 
 // A row of 128 bytes, which a loop goes over in registers of 32 bytes, or of 64 as code for ISA 2. A step waits for
 // the one before through the row in memory.
-fn chain_bytes(record: ptr, step: fn(a: u8, b: u8) -> u8) -> u64 {
+unsafe fn chain_bytes(record: ptr, step: fn(a: u8, b: u8) -> u8) -> u64 {
   let first = view_from_pointer([u8], record, row_bytes)
   let second = view_from_pointer([u8], record + row_bytes, row_bytes)
   let zero = view_from_pointer([u8], record + 2 * row_bytes, row_bytes)
@@ -250,7 +253,7 @@ fn chain_bytes(record: ptr, step: fn(a: u8, b: u8) -> u8) -> u64 {
 }
 
 // The same row as words of 32 bits,
-fn chain_halves(record: ptr, step: fn(a: u32, b: u32) -> u32) -> u64 {
+unsafe fn chain_halves(record: ptr, step: fn(a: u32, b: u32) -> u32) -> u64 {
   let first = view_from_pointer([u32], record, row_bytes / 4)
   let second = view_from_pointer([u32], record + row_bytes, row_bytes / 4)
   let zero = view_from_pointer([u32], record + 2 * row_bytes, row_bytes / 4)
@@ -263,7 +266,7 @@ fn chain_halves(record: ptr, step: fn(a: u32, b: u32) -> u32) -> u64 {
 }
 
 // and of 64 bits.
-fn chain_words(record: ptr, step: fn(a: u64, b: u64) -> u64) -> u64 {
+unsafe fn chain_words(record: ptr, step: fn(a: u64, b: u64) -> u64) -> u64 {
   let first = view_from_pointer([u64], record, row_bytes / 8)
   let second = view_from_pointer([u64], record + row_bytes, row_bytes / 8)
   let zero = view_from_pointer([u64], record + 2 * row_bytes, row_bytes / 8)
@@ -278,66 +281,66 @@ fn chain_words(record: ptr, step: fn(a: u64, b: u64) -> u64) -> u64 {
 // The table of `pshufb`.
 const sixteen: [u8; 16] = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8, 9, 7, 9, 3]
 
-fn add_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { wrap(a + b) }) }
-fn adc_64(record: ptr) -> u64 {
+unsafe fn add_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { wrap(a + b) }) }
+unsafe fn adc_64(record: ptr) -> u64 {
   return chain(record = record, step = (a, b) {
     let low = add_carry(a = a, b = b, carry = false)
     add_carry(a = a, b = b, carry = low.carry).sum ^ low.sum
   })
 }
-fn sub_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { wrap(a - b) }) }
-fn sbb_64(record: ptr) -> u64 {
+unsafe fn sub_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { wrap(a - b) }) }
+unsafe fn sbb_64(record: ptr) -> u64 {
   return chain(record = record, step = (a, b) {
     let low = sub_borrow(a = a, b = b, borrow = false)
     sub_borrow(a = a, b = b, borrow = low.borrow).difference ^ low.difference
   })
 }
-fn and_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { a & b }) }
-fn or_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { a | b }) }
-fn xor_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { a ^ b }) }
-fn not_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { wrap(~a + b) }) }
-fn neg_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { wrap(0 - a) }) }
-fn setcc_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { if a < b then 1 else 0 }) }
-fn cmov_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { if a < b then b else a }) }
-fn test_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { if a & b == 0 then 1 else 0 }) }
-fn shl_const_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { wrap(a << 13) }) }
-fn shr_const_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { a >> 13 }) }
-fn sar_const_64(record: ptr) -> u64 {
+unsafe fn and_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { a & b }) }
+unsafe fn or_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { a | b }) }
+unsafe fn xor_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { a ^ b }) }
+unsafe fn not_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { wrap(~a + b) }) }
+unsafe fn neg_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { wrap(0 - a) }) }
+unsafe fn setcc_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { if a < b then 1 else 0 }) }
+unsafe fn cmov_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { if a < b then b else a }) }
+unsafe fn test_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { if a & b == 0 then 1 else 0 }) }
+unsafe fn shl_const_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { wrap(a << 13) }) }
+unsafe fn shr_const_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { a >> 13 }) }
+unsafe fn sar_const_64(record: ptr) -> u64 {
   return chain(record = record, step = (a, b) {
     let signed: i64 = wrap(a)
     wrap(signed >> 13)
   })
 }
-fn rol_const_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { rotl(a, 13) }) }
-fn ror_const_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { rotr(a, 13) }) }
-fn shl_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { a << (b & 63) }) }
-fn shr_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { a >> (b & 63) }) }
-fn sar_64(record: ptr) -> u64 {
+unsafe fn rol_const_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { rotl(a, 13) }) }
+unsafe fn ror_const_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { rotr(a, 13) }) }
+unsafe fn shl_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { a << (b & 63) }) }
+unsafe fn shr_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { a >> (b & 63) }) }
+unsafe fn sar_64(record: ptr) -> u64 {
   return chain(record = record, step = (a, b) {
     let signed: i64 = wrap(a)
     wrap(signed >> (b & 63))
   })
 }
-fn rol_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { rotl(a, b & 63) }) }
-fn ror_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { rotr(a, b & 63) }) }
-fn shl_count_64(record: ptr) -> u64 { return chain_count(record = record, step = (a, b) { a << (b & 63) }) }
-fn shr_count_64(record: ptr) -> u64 { return chain_count(record = record, step = (a, b) { a >> (b & 63) }) }
-fn sar_count_64(record: ptr) -> u64 {
+unsafe fn rol_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { rotl(a, b & 63) }) }
+unsafe fn ror_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { rotr(a, b & 63) }) }
+unsafe fn shl_count_64(record: ptr) -> u64 { return chain_count(record = record, step = (a, b) { a << (b & 63) }) }
+unsafe fn shr_count_64(record: ptr) -> u64 { return chain_count(record = record, step = (a, b) { a >> (b & 63) }) }
+unsafe fn sar_count_64(record: ptr) -> u64 {
   return chain_count(record = record, step = (a, b) {
     let signed: i64 = wrap(a)
     wrap(signed >> (b & 63))
   })
 }
-fn rol_count_64(record: ptr) -> u64 { return chain_count(record = record, step = (a, b) { rotl(a, b & 63) }) }
-fn ror_count_64(record: ptr) -> u64 { return chain_count(record = record, step = (a, b) { rotr(a, b & 63) }) }
-fn imul_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { wrap(a * b) }) }
-fn mulx_64(record: ptr) -> u64 {
+unsafe fn rol_count_64(record: ptr) -> u64 { return chain_count(record = record, step = (a, b) { rotl(a, b & 63) }) }
+unsafe fn ror_count_64(record: ptr) -> u64 { return chain_count(record = record, step = (a, b) { rotr(a, b & 63) }) }
+unsafe fn imul_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { wrap(a * b) }) }
+unsafe fn mulx_64(record: ptr) -> u64 {
   return chain(record = record, step = (a, b) {
     let product = mul_wide(a, b)
     wrap(u64(product >> 64)) ^ wrap(u64(product))
   })
 }
-fn imul_wide_64(record: ptr) -> u64 {
+unsafe fn imul_wide_64(record: ptr) -> u64 {
   return chain(record = record, step = (a, b) {
     let x: i64 = wrap(a)
     let y: i64 = wrap(b)
@@ -348,14 +351,14 @@ fn imul_wide_64(record: ptr) -> u64 {
     both
   })
 }
-fn bswap_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { bswap(a) }) }
-fn movzx_64(record: ptr) -> u64 {
+unsafe fn bswap_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { bswap(a) }) }
+unsafe fn movzx_64(record: ptr) -> u64 {
   return chain(record = record, step = (a, b) {
     let low: u8 = wrap(a)
     wrap(low + b)
   })
 }
-fn movsx_64(record: ptr) -> u64 {
+unsafe fn movsx_64(record: ptr) -> u64 {
   return chain(record = record, step = (a, b) {
     let low: i8 = wrap(a)
     let whole: i64 = low
@@ -363,167 +366,181 @@ fn movsx_64(record: ptr) -> u64 {
     all ^ b
   })
 }
-fn lea_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { wrap(a + b * 8 + 5) }) }
-fn lea_scaled_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { wrap(a * 8 + b) }) }
-fn popcnt_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { popcount(a) }) }
-fn lzcnt_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { lzcnt(a) }) }
-fn tzcnt_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { tzcnt(a) }) }
-fn add_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { wrap(a + b) }) }
-fn sub_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { wrap(a - b) }) }
-fn and_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { a & b }) }
-fn or_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { a | b }) }
-fn xor_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { a ^ b }) }
-fn not_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { wrap(~a + b) }) }
-fn neg_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { wrap(0 - a) }) }
-fn setcc_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { if a < b then 1 else 0 }) }
-fn cmov_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { if a < b then b else a }) }
-fn test_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { if a & b == 0 then 1 else 0 }) }
-fn shl_const_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { wrap(a << 13) }) }
-fn shr_const_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { a >> 13 }) }
-fn sar_const_32(record: ptr) -> u64 {
+unsafe fn lea_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { wrap(a + b * 8 + 5) }) }
+unsafe fn lea_scaled_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { wrap(a * 8 + b) }) }
+unsafe fn popcnt_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { popcount(a) }) }
+unsafe fn lzcnt_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { lzcnt(a) }) }
+unsafe fn tzcnt_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { tzcnt(a) }) }
+unsafe fn add_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { wrap(a + b) }) }
+unsafe fn sub_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { wrap(a - b) }) }
+unsafe fn and_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { a & b }) }
+unsafe fn or_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { a | b }) }
+unsafe fn xor_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { a ^ b }) }
+unsafe fn not_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { wrap(~a + b) }) }
+unsafe fn neg_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { wrap(0 - a) }) }
+unsafe fn setcc_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { if a < b then 1 else 0 }) }
+unsafe fn cmov_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { if a < b then b else a }) }
+unsafe fn test_32(record: ptr) -> u64 {
+  return chain_32(record = record, step = (a, b) { if a & b == 0 then 1 else 0 })
+}
+unsafe fn shl_const_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { wrap(a << 13) }) }
+unsafe fn shr_const_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { a >> 13 }) }
+unsafe fn sar_const_32(record: ptr) -> u64 {
   return chain_32(record = record, step = (a, b) {
     let signed: i32 = wrap(a)
     wrap(signed >> 13)
   })
 }
-fn rol_const_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { rotl(a, 13) }) }
-fn ror_const_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { rotr(a, 13) }) }
-fn shl_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { a << (b & 31) }) }
-fn shr_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { a >> (b & 31) }) }
-fn sar_32(record: ptr) -> u64 {
+unsafe fn rol_const_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { rotl(a, 13) }) }
+unsafe fn ror_const_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { rotr(a, 13) }) }
+unsafe fn shl_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { a << (b & 31) }) }
+unsafe fn shr_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { a >> (b & 31) }) }
+unsafe fn sar_32(record: ptr) -> u64 {
   return chain_32(record = record, step = (a, b) {
     let signed: i32 = wrap(a)
     wrap(signed >> (b & 31))
   })
 }
-fn rol_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { rotl(a, b & 31) }) }
-fn ror_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { rotr(a, b & 31) }) }
-fn shl_count_32(record: ptr) -> u64 { return chain_count_32(record = record, step = (a, b) { a << (b & 31) }) }
-fn shr_count_32(record: ptr) -> u64 { return chain_count_32(record = record, step = (a, b) { a >> (b & 31) }) }
-fn sar_count_32(record: ptr) -> u64 {
+unsafe fn rol_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { rotl(a, b & 31) }) }
+unsafe fn ror_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { rotr(a, b & 31) }) }
+unsafe fn shl_count_32(record: ptr) -> u64 { return chain_count_32(record = record, step = (a, b) { a << (b & 31) }) }
+unsafe fn shr_count_32(record: ptr) -> u64 { return chain_count_32(record = record, step = (a, b) { a >> (b & 31) }) }
+unsafe fn sar_count_32(record: ptr) -> u64 {
   return chain_count_32(record = record, step = (a, b) {
     let signed: i32 = wrap(a)
     wrap(signed >> (b & 31))
   })
 }
-fn rol_count_32(record: ptr) -> u64 { return chain_count_32(record = record, step = (a, b) { rotl(a, b & 31) }) }
-fn ror_count_32(record: ptr) -> u64 { return chain_count_32(record = record, step = (a, b) { rotr(a, b & 31) }) }
-fn imul_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { wrap(a * b) }) }
-fn bswap_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { bswap(a) }) }
-fn popcnt_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { popcount(a) }) }
-fn lzcnt_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { lzcnt(a) }) }
-fn tzcnt_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { tzcnt(a) }) }
-fn crc32_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { crc32(wrap(u32(a)), b) }) }
-fn deposit_value(record: ptr) -> u64 { return chain(record = record, step = (a, b) { deposit(a, b) }) }
-fn deposit_mask(record: ptr) -> u64 { return chain_count(record = record, step = (a, b) { deposit(a, b) }) }
-fn extract_value(record: ptr) -> u64 { return chain(record = record, step = (a, b) { extract(a, b) }) }
-fn extract_mask(record: ptr) -> u64 { return chain_count(record = record, step = (a, b) { extract(a, b) }) }
-fn clmul_64(record: ptr) -> u64 {
+unsafe fn rol_count_32(record: ptr) -> u64 { return chain_count_32(record = record, step = (a, b) { rotl(a, b & 31) }) }
+unsafe fn ror_count_32(record: ptr) -> u64 { return chain_count_32(record = record, step = (a, b) { rotr(a, b & 31) }) }
+unsafe fn imul_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { wrap(a * b) }) }
+unsafe fn bswap_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { bswap(a) }) }
+unsafe fn popcnt_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { popcount(a) }) }
+unsafe fn lzcnt_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { lzcnt(a) }) }
+unsafe fn tzcnt_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { tzcnt(a) }) }
+unsafe fn crc32_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { crc32(wrap(u32(a)), b) }) }
+unsafe fn deposit_value(record: ptr) -> u64 { return chain(record = record, step = (a, b) { deposit(a, b) }) }
+unsafe fn deposit_mask(record: ptr) -> u64 { return chain_count(record = record, step = (a, b) { deposit(a, b) }) }
+unsafe fn extract_value(record: ptr) -> u64 { return chain(record = record, step = (a, b) { extract(a, b) }) }
+unsafe fn extract_mask(record: ptr) -> u64 { return chain_count(record = record, step = (a, b) { extract(a, b) }) }
+unsafe fn clmul_64(record: ptr) -> u64 {
   return chain(record = record, step = (a, b) {
     let product = clmul(a, b)
     wrap(u64(product >> 64)) ^ wrap(u64(product))
   })
 }
-fn pxor_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { a ^ b }) }
-fn pand_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { a & b }) }
-fn por_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { a | b }) }
-fn paddd_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { wrap(a + b) }) }
-fn psubd_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { wrap(a - b) }) }
-fn pslld_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { a << 7 }) }
-fn psrld_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { a >> 7 }) }
-fn pshufb_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { bswap(a) }) }
-fn aesenc_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { aes_round(state = a, key = b) }) }
-fn aesenclast_x(record: ptr) -> u64 {
+unsafe fn pxor_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { a ^ b }) }
+unsafe fn pand_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { a & b }) }
+unsafe fn por_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { a | b }) }
+unsafe fn paddd_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { wrap(a + b) }) }
+unsafe fn psubd_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { wrap(a - b) }) }
+unsafe fn pslld_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { a << 7 }) }
+unsafe fn psrld_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { a >> 7 }) }
+unsafe fn pshufb_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { bswap(a) }) }
+unsafe fn aesenc_x(record: ptr) -> u64 {
+  return chain_x(record = record, step = (a, b) { aes_round(state = a, key = b) })
+}
+unsafe fn aesenclast_x(record: ptr) -> u64 {
   return chain_x(record = record, step = (a, b) {
     aes_last_round(state = a, key = b)
   })
 }
-fn aesdec_x(record: ptr) -> u64 {
+unsafe fn aesdec_x(record: ptr) -> u64 {
   return chain_x(record = record, step = (a, b) {
     aes_inverse_round(state = a, key = b)
   })
 }
-fn aesdeclast_x(record: ptr) -> u64 {
+unsafe fn aesdeclast_x(record: ptr) -> u64 {
   return chain_x(record = record, step = (a, b) {
     aes_inverse_last_round(state = a, key = b)
   })
 }
-fn aesimc_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { aes_inverse_mix(key = a) }) }
-fn aeskeygenassist_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { aes_key_words(words = a) }) }
-fn sha256rnds2_x(record: ptr) -> u64 {
+unsafe fn aesimc_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { aes_inverse_mix(key = a) }) }
+unsafe fn aeskeygenassist_x(record: ptr) -> u64 {
+  return chain_x(record = record, step = (a, b) { aes_key_words(words = a) })
+}
+unsafe fn sha256rnds2_x(record: ptr) -> u64 {
   return chain_x(record = record, step = (a, b) {
     sha256_rnds2(hgdc = a, feba = b, words = b)
   })
 }
-fn sha256msg1_x(record: ptr) -> u64 {
+unsafe fn sha256msg1_x(record: ptr) -> u64 {
   return chain_x(record = record, step = (a, b) {
     sha256_msg1(words = a, next = b)
   })
 }
-fn sha256msg2_x(record: ptr) -> u64 {
+unsafe fn sha256msg2_x(record: ptr) -> u64 {
   return chain_x(record = record, step = (a, b) {
     sha256_msg2(words = a, last = b)
   })
 }
-fn sha1rnds4_choose_x(record: ptr) -> u64 {
+unsafe fn sha1rnds4_choose_x(record: ptr) -> u64 {
   return chain_x(record = record, step = (a, b) {
     sha1_choose(abcd = a, words = b)
   })
 }
-fn sha1rnds4_parity_x(record: ptr) -> u64 {
+unsafe fn sha1rnds4_parity_x(record: ptr) -> u64 {
   return chain_x(record = record, step = (a, b) {
     sha1_parity(abcd = a, words = b)
   })
 }
-fn sha1rnds4_majority_x(record: ptr) -> u64 {
+unsafe fn sha1rnds4_majority_x(record: ptr) -> u64 {
   return chain_x(record = record, step = (a, b) {
     sha1_majority(abcd = a, words = b)
   })
 }
-fn sha1rnds4_late_x(record: ptr) -> u64 {
+unsafe fn sha1rnds4_late_x(record: ptr) -> u64 {
   return chain_x(record = record, step = (a, b) {
     sha1_parity_late(abcd = a, words = b)
   })
 }
-fn sha1nexte_x(record: ptr) -> u64 {
+unsafe fn sha1nexte_x(record: ptr) -> u64 {
   return chain_x(record = record, step = (a, b) {
     sha1_next_e(abcd = a, words = b)
   })
 }
-fn sha1msg1_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { sha1_msg1(words = a, next = b) }) }
-fn sha1msg2_x(record: ptr) -> u64 { return chain_x(record = record, step = (a, b) { sha1_msg2(words = a, last = b) }) }
-fn pxor_y(record: ptr) -> u64 { return chain_y(record = record, step = (a, b) { a ^ b }) }
-fn pand_y(record: ptr) -> u64 { return chain_y(record = record, step = (a, b) { a & b }) }
-fn por_y(record: ptr) -> u64 { return chain_y(record = record, step = (a, b) { a | b }) }
-fn paddq_y(record: ptr) -> u64 { return chain_y(record = record, step = (a, b) { wrap(a + b) }) }
-fn psllq_y(record: ptr) -> u64 { return chain_y(record = record, step = (a, b) { a << 7 }) }
-fn psrlq_y(record: ptr) -> u64 { return chain_y(record = record, step = (a, b) { a >> 7 }) }
-fn pxor_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { a ^ b }) }
-fn pand_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { a & b }) }
-fn por_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { a | b }) }
-fn paddb_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { wrap(a + b) }) }
-fn psubb_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { wrap(a - b) }) }
-fn pcmpeqb_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { if a == b then 255 else 0 }) }
-fn pminub_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { min(a, b) }) }
-fn pmaxub_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { max(a, b) }) }
-fn pshufb_row(record: ptr) -> u64 {
+unsafe fn sha1msg1_x(record: ptr) -> u64 {
+  return chain_x(record = record, step = (a, b) { sha1_msg1(words = a, next = b) })
+}
+unsafe fn sha1msg2_x(record: ptr) -> u64 {
+  return chain_x(record = record, step = (a, b) { sha1_msg2(words = a, last = b) })
+}
+unsafe fn pxor_y(record: ptr) -> u64 { return chain_y(record = record, step = (a, b) { a ^ b }) }
+unsafe fn pand_y(record: ptr) -> u64 { return chain_y(record = record, step = (a, b) { a & b }) }
+unsafe fn por_y(record: ptr) -> u64 { return chain_y(record = record, step = (a, b) { a | b }) }
+unsafe fn paddq_y(record: ptr) -> u64 { return chain_y(record = record, step = (a, b) { wrap(a + b) }) }
+unsafe fn psllq_y(record: ptr) -> u64 { return chain_y(record = record, step = (a, b) { a << 7 }) }
+unsafe fn psrlq_y(record: ptr) -> u64 { return chain_y(record = record, step = (a, b) { a >> 7 }) }
+unsafe fn pxor_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { a ^ b }) }
+unsafe fn pand_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { a & b }) }
+unsafe fn por_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { a | b }) }
+unsafe fn paddb_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { wrap(a + b) }) }
+unsafe fn psubb_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { wrap(a - b) }) }
+unsafe fn pcmpeqb_row(record: ptr) -> u64 {
+  return chain_bytes(record = record, step = (a, b) { if a == b then 255 else 0 })
+}
+unsafe fn pminub_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { min(a, b) }) }
+unsafe fn pmaxub_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { max(a, b) }) }
+unsafe fn pshufb_row(record: ptr) -> u64 {
   return chain_bytes(record = record, step = (a, b) {
     look_up(sixteen, a & 15) ^ b
   })
 }
-fn psllw_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { wrap(a << 3) ^ b }) }
-fn psrlw_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { (a >> 3) ^ b }) }
-fn paddd_row(record: ptr) -> u64 { return chain_halves(record = record, step = (a, b) { wrap(a + b) }) }
-fn psubd_row(record: ptr) -> u64 { return chain_halves(record = record, step = (a, b) { wrap(a - b) }) }
-fn pslld_row(record: ptr) -> u64 { return chain_halves(record = record, step = (a, b) { wrap(a << 7) }) }
-fn psrld_row(record: ptr) -> u64 { return chain_halves(record = record, step = (a, b) { a >> 7 }) }
-fn paddq_row(record: ptr) -> u64 { return chain_words(record = record, step = (a, b) { wrap(a + b) }) }
-fn psubq_row(record: ptr) -> u64 { return chain_words(record = record, step = (a, b) { wrap(a - b) }) }
-fn psllq_row(record: ptr) -> u64 { return chain_words(record = record, step = (a, b) { wrap(a << 7) }) }
-fn psrlq_row(record: ptr) -> u64 { return chain_words(record = record, step = (a, b) { a >> 7 }) }
-fn reversed_row(record: ptr) -> u64 { return chain_words(record = record, step = (a, b) { Bits.reverse(x = a) }) }
+unsafe fn psllw_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { wrap(a << 3) ^ b }) }
+unsafe fn psrlw_row(record: ptr) -> u64 { return chain_bytes(record = record, step = (a, b) { (a >> 3) ^ b }) }
+unsafe fn paddd_row(record: ptr) -> u64 { return chain_halves(record = record, step = (a, b) { wrap(a + b) }) }
+unsafe fn psubd_row(record: ptr) -> u64 { return chain_halves(record = record, step = (a, b) { wrap(a - b) }) }
+unsafe fn pslld_row(record: ptr) -> u64 { return chain_halves(record = record, step = (a, b) { wrap(a << 7) }) }
+unsafe fn psrld_row(record: ptr) -> u64 { return chain_halves(record = record, step = (a, b) { a >> 7 }) }
+unsafe fn paddq_row(record: ptr) -> u64 { return chain_words(record = record, step = (a, b) { wrap(a + b) }) }
+unsafe fn psubq_row(record: ptr) -> u64 { return chain_words(record = record, step = (a, b) { wrap(a - b) }) }
+unsafe fn psllq_row(record: ptr) -> u64 { return chain_words(record = record, step = (a, b) { wrap(a << 7) }) }
+unsafe fn psrlq_row(record: ptr) -> u64 { return chain_words(record = record, step = (a, b) { a >> 7 }) }
+unsafe fn reversed_row(record: ptr) -> u64 {
+  return chain_words(record = record, step = (a, b) { Bits.reverse(x = a) })
+}
 // A product of two numbers of 256 bits, as a big number has it: `mulx`, `imul` and sums with carries.
-fn mul_256(record: ptr) -> u64 {
+unsafe fn mul_256(record: ptr) -> u64 {
   let first = load(u256, record)
   let second = load(u256, record + row_bytes)
   let zero = load(u256, record + 2 * row_bytes)
@@ -536,7 +553,7 @@ fn mul_256(record: ptr) -> u64 {
 // Six words times one, added to six: two sums at once, whose carries the code for ISA 1 keeps in two flags with `adcx`
 // and `adox` (`src/compiler/native/carries.puck`). The six words stand at the start of the record, the one behind them,
 // and the sum behind that.
-fn six_sums(record: ptr) -> u64 {
+unsafe fn six_sums(record: ptr) -> u64 {
   let x = view_from_pointer([u64], record, 6)
   let by = load(u64, record + 48)
   let w = view_from_pointer(&[u64], record + 64, 8)
@@ -573,11 +590,11 @@ fn six_sums(record: ptr) -> u64 {
 
 // ---- Controls: what takes longer for some operands
 
-fn div_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { a / ((b & 255) | 1) }) }
-fn div_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { a / ((b & 255) | 1) }) }
+unsafe fn div_64(record: ptr) -> u64 { return chain(record = record, step = (a, b) { a / ((b & 255) | 1) }) }
+unsafe fn div_32(record: ptr) -> u64 { return chain_32(record = record, step = (a, b) { a / ((b & 255) | 1) }) }
 
 // Where two rows first differ: a comparison that leaves there, as one of secrets must not.
-fn leaves(record: ptr) -> u64 {
+unsafe fn leaves(record: ptr) -> u64 {
   let count = min(load(u64, record + count_at), rows_at)
   let a = view_from_pointer([u8], record, count)
   let b = view_from_pointer([u8], record + rows_at, count)
@@ -594,7 +611,7 @@ const library_record: u64 = 1024
 const rows_at: u64 = 512
 const count_at: u64 = library_record - 8
 
-fn same(record: ptr) -> u64 {
+unsafe fn same(record: ptr) -> u64 {
   let count = min(load(u64, record + count_at), rows_at)
   let a = view_from_pointer([u8], record, count)
   let b = view_from_pointer([u8], record + rows_at, count)
@@ -602,27 +619,27 @@ fn same(record: ptr) -> u64 {
 }
 
 // The secret is hashed as secret bytes, by the code that the compiler holds to a time that says nothing of them.
-fn sha256(record: ptr) -> u64 {
+unsafe fn sha256(record: ptr) -> u64 {
   let data = view_from_pointer([secret u8], record, min(load(u64, record + count_at), rows_at))
   let out = stack([secret u8; Sha256.digest_bytes])
   Sha256.hash_secret(data = data, out = &out)
   return 1
 }
 
-fn sha256_software(record: ptr) -> u64 {
+unsafe fn sha256_software(record: ptr) -> u64 {
   let data = view_from_pointer([u8], record, min(load(u64, record + count_at), rows_at))
   Sha256.hash_software(data = data, out = view_from_pointer(&[u8], record + rows_at, Sha256.digest_bytes))
   return load(u64, record + rows_at)
 }
 
-fn sha384(record: ptr) -> u64 {
+unsafe fn sha384(record: ptr) -> u64 {
   let data = view_from_pointer([secret u8], record, min(load(u64, record + count_at), rows_at))
   let out = stack([secret u8; Sha384.digest_bytes])
   Sha384.hash(data = data, out = &out)
   return 1
 }
 
-fn sha1(record: ptr) -> u64 {
+unsafe fn sha1(record: ptr) -> u64 {
   let data = view_from_pointer([secret u8], record, min(load(u64, record + count_at), rows_at))
   let out = stack([secret u8; Sha1.digest_bytes])
   Sha1.hash_secret(data = data, out = &out)
@@ -630,7 +647,7 @@ fn sha1(record: ptr) -> u64 {
 }
 
 // A MAC of the 64 public bytes behind the secret, which is the key.
-fn hmac(record: ptr) -> u64 {
+unsafe fn hmac(record: ptr) -> u64 {
   let key = view_from_pointer([secret u8], record, min(load(u64, record + count_at), rows_at))
   let made = stack([secret u8; Hmac.mac_bytes])
   Hmac.mac(key, view_from_pointer([u8], record + rows_at, 64), &made)
@@ -653,30 +670,30 @@ example { key_at + size(Aes.Key) <= message_at }
 
 // The key of a record as [Aes.begin] makes it, in a buffer of the frame: each function below makes it anew, so that
 // what it measures has the key schedule in it, and nothing of a key lies in memory that is also read as public.
-positional fn keyed(key: &Aes.Key, record: ptr) -> bool {
+positional unsafe fn keyed(key: &Aes.Key, record: ptr) -> bool {
   let count = if load(u64, record + key_count_at) == 16 then 16u64 else 32
   return Aes.begin(&key, view_from_pointer([secret u8], record, count))
 }
 
-fn aes_begin(record: ptr) -> u64 {
+unsafe fn aes_begin(record: ptr) -> u64 {
   let key = stack(Aes.Key)
   return if keyed(&key, record) then 1 else 0
 }
 
-positional fn aes_block(record: ptr, back: bool) -> u64 {
+positional unsafe fn aes_block(record: ptr, back: bool) -> u64 {
   let key = stack(Aes.Key)
   if not keyed(&key, record) { return 0 }
   let from = view_from_pointer([secret u8], record + block_at, Aes.block_bytes)
   let block = stack([secret u8; Aes.block_bytes])
-  for i in 0..Aes.block_bytes { block[i] = from[i] }
+  Views.copy(to = &block, from = from)
   let made = if back then Aes.decrypt(key = key, block = &block) else Aes.encrypt(key = key, block = &block)
   return if made then 1 else 0
 }
 
-fn aes_encrypt(record: ptr) -> u64 { return aes_block(record, false) }
-fn aes_decrypt(record: ptr) -> u64 { return aes_block(record, true) }
+unsafe fn aes_encrypt(record: ptr) -> u64 { return aes_block(record, false) }
+unsafe fn aes_decrypt(record: ptr) -> u64 { return aes_block(record, true) }
 
-fn aes_seal(record: ptr) -> u64 {
+unsafe fn aes_seal(record: ptr) -> u64 {
   let key = stack(Aes.Key)
   if not keyed(&key, record) { return 0 }
   let sealed = stack([u8; message_bytes])
@@ -692,7 +709,7 @@ fn aes_seal(record: ptr) -> u64 {
   return length(made)
 }
 
-fn aes_open(record: ptr) -> u64 {
+unsafe fn aes_open(record: ptr) -> u64 {
   let key = stack(Aes.Key)
   if not keyed(&key, record) { return 0 }
   let opened = stack([secret u8; message_bytes])
@@ -714,22 +731,22 @@ const key_bytes: u64 = 32
 const text_at: u64 = 64
 const back_at: u64 = 128
 
-positional fn encoded(record: ptr, form: Base64.Form) -> u64 {
+positional unsafe fn encoded(record: ptr, form: Base64.Form) -> u64 {
   let key = view_from_pointer([secret u8], record, key_bytes)
   let to = stack([secret u8; 64])
   return Base64.encode_secret(bytes = key, to = &to, form = form) else 0
 }
 
-positional fn decoded(record: ptr, form: Base64.Form) -> u64 {
+positional unsafe fn decoded(record: ptr, form: Base64.Form) -> u64 {
   let text = view_from_pointer([secret u8], record + text_at, min(Base64.encoded_length(key_bytes, form), 64))
   let to = stack([secret u8; 64])
   return Base64.decode_secret(text = text, to = &to, form = form) else 0
 }
 
-fn encode_plain(record: ptr) -> u64 { return encoded(record, .plain) }
-fn encode_url(record: ptr) -> u64 { return encoded(record, .url) }
-fn decode_plain(record: ptr) -> u64 { return decoded(record, .plain) }
-fn decode_url(record: ptr) -> u64 { return decoded(record, .url) }
+unsafe fn encode_plain(record: ptr) -> u64 { return encoded(record, .plain) }
+unsafe fn encode_url(record: ptr) -> u64 { return encoded(record, .url) }
+unsafe fn decode_plain(record: ptr) -> u64 { return decoded(record, .plain) }
+unsafe fn decode_url(record: ptr) -> u64 { return decoded(record, .url) }
 
 // ---- The two classes
 //
@@ -738,7 +755,7 @@ fn decode_url(record: ptr) -> u64 { return decoded(record, .url) }
 // The next word of xorshift64* (Vigna, "An experimental exploration of Marsaglia's xorshift generators, scrambled",
 // 2016) from the one at [draws], which is never 0. It only has to deal the two classes evenly and to hit no pattern of
 // the processor, so it need not be one for secrets.
-positional fn draw(draws: ptr) -> u64 {
+positional unsafe fn draw(draws: ptr) -> u64 {
   var x = load(u64, draws)
   x = x ^ (x >> 12)
   x = x ^ wrap(x << 25)
@@ -751,7 +768,7 @@ positional fn draw(draws: ptr) -> u64 {
 // each [lane] bytes, the first byte the lowest. A lane has 1, 2, 4 or 8 bytes, a multiple of 8, or all of them. Each
 // class is written by the same path: a word is drawn for all of them, and a mask says whether it stays, so that a
 // difference of time comes from the bytes and not from how they came there.
-positional fn put(to: ptr, count: u64 in 0..=4096, lane: u64 in 1..=4096, draws: ptr, value: u32) {
+positional unsafe fn put(to: ptr, count: u64 in 0..=4096, lane: u64 in 1..=4096, draws: ptr, value: u32) {
   let keeps: u64 = if value == drawn then greatest(u64) else 0
   let base: u64 = if value == ones then greatest(u64) else 0
   let has_high: u64 = if value == one_bit then greatest(u64) else 0
@@ -763,7 +780,7 @@ positional fn put(to: ptr, count: u64 in 0..=4096, lane: u64 in 1..=4096, draws:
       else 1
   let last = rotr(first, 1)
   var at: u64 in 0..4096 = 0
-  for i in 0..(count + 7) / 8 {
+  for i in 0..Integers.ceil_divide(a = count, b = 8) {
     let ends = lane <= 8 or lane - at <= 8
     let begins = lane <= 8 or at == 0
     let high = if lane <= 8 then last else if ends then u64(0x80) << (8 * clamp(sat(lane - at), 1, 8) - 8) else 0
@@ -782,7 +799,7 @@ property(pick: u32 in 0..=9, value: u32 in 0..4) {
   let made = stack([u8; 512])
   let draws = stack([u64; 1])
   draws[0] = 1
-  put(address(made), count, lane, address(draws), value)
+  unsafe { put(address(made), count, lane, address(draws), value) }
   not any(for i in 0..count {
     made[i] != (if value == ones then 0xFF
             else if value == one_bit and i % lane == lane - 1 then 0x80
@@ -794,20 +811,20 @@ property(pick: u32 in 0..=9, value: u32 in 0..4) {
 positional fn lane_of(own: u64) -> u64 in 1..=4096 { return clamp(own, 1, 4096) }
 
 // Both operands of a record of words are of the class, in lanes of [own] bytes.
-fn both_words(record: ptr, draws: ptr, value: u32, own: u64) {
+unsafe fn both_words(record: ptr, draws: ptr, value: u32, own: u64) {
   put(record, 16, lane_of(own), draws, value)
   store(u64, record + 16, 0)
 }
 
 // The first one is, and the second is drawn for both classes.
-fn first_word(record: ptr, draws: ptr, value: u32, own: u64) {
+unsafe fn first_word(record: ptr, draws: ptr, value: u32, own: u64) {
   put(record, 8, lane_of(own), draws, value)
   store(u64, record + 8, draw(draws))
   store(u64, record + 16, 0)
 }
 
 // The second one is, and the first is drawn for both classes.
-fn second_word(record: ptr, draws: ptr, value: u32, own: u64) {
+unsafe fn second_word(record: ptr, draws: ptr, value: u32, own: u64) {
   store(u64, record, draw(draws))
   put(record + 8, 8, lane_of(own), draws, value)
   store(u64, record + 16, 0)
@@ -815,7 +832,7 @@ fn second_word(record: ptr, draws: ptr, value: u32, own: u64) {
 
 // The second one is the count of a shift of [own] bits: its fixed values are none, all but one, half of them, which
 // is one bit, and three.
-fn count_word(record: ptr, draws: ptr, value: u32, own: u64) {
+unsafe fn count_word(record: ptr, draws: ptr, value: u32, own: u64) {
   store(u64, record, draw(draws))
   let count = if value == zeros then 0
       else if value == ones then greatest(u64)
@@ -827,46 +844,48 @@ fn count_word(record: ptr, draws: ptr, value: u32, own: u64) {
 }
 
 // Both operands of a record of rows are of the class.
-fn both_rows(record: ptr, draws: ptr, value: u32, own: u64) {
+unsafe fn both_rows(record: ptr, draws: ptr, value: u32, own: u64) {
   put(record, 2 * row_bytes, lane_of(own), draws, value)
   Bytes.fill(to = record + 2 * row_bytes, value = 0, count = row_bytes)
 }
 
 // The first one is, and the second is drawn for both classes.
-fn first_row(record: ptr, draws: ptr, value: u32, own: u64) {
+unsafe fn first_row(record: ptr, draws: ptr, value: u32, own: u64) {
   put(record, row_bytes, lane_of(own), draws, value)
   put(record + row_bytes, row_bytes, 8, draws, drawn)
   Bytes.fill(to = record + 2 * row_bytes, value = 0, count = row_bytes)
 }
 
 // Both classes are drawn, for a control that must show no difference.
-fn alike_words(record: ptr, draws: ptr, value: u32, own: u64) {
+unsafe fn alike_words(record: ptr, draws: ptr, value: u32, own: u64) {
   both_words(record = record, draws = draws, value = drawn, own = own)
 }
 
-fn alike_rows(record: ptr, draws: ptr, value: u32, own: u64) {
+unsafe fn alike_rows(record: ptr, draws: ptr, value: u32, own: u64) {
   both_rows(record = record, draws = draws, value = drawn, own = own)
 }
 
 // All words of [six_sums] are.
-fn sum_words(record: ptr, draws: ptr, value: u32, own: u64) { put(record, row_bytes, lane_of(own), draws, value) }
+unsafe fn sum_words(record: ptr, draws: ptr, value: u32, own: u64) {
+  put(record, row_bytes, lane_of(own), draws, value)
+}
 
 // The dividend is small or drawn, and the divisor is drawn for both classes: [div_64] takes a byte of it.
-fn dividend(record: ptr, draws: ptr, value: u32, own: u64) {
+unsafe fn dividend(record: ptr, draws: ptr, value: u32, own: u64) {
   store(u64, record, if value == drawn then draw(draws) else 3)
   store(u64, record + 8, draw(draws))
   store(u64, record + 16, 0)
 }
 
 // A secret of [own] bytes: the fixed value as one number of so many bytes, or drawn bytes.
-fn secret(record: ptr, draws: ptr, value: u32, own: u64) {
+unsafe fn secret(record: ptr, draws: ptr, value: u32, own: u64) {
   let count = clamp(own, 1, rows_at - 8)
   put(record, count, count, draws, value)
   store(u64, record + count_at, count)
 }
 
 // Two rows of [own] bytes: the same one twice for the fixed class, and two drawn ones for the other.
-fn two_rows(record: ptr, draws: ptr, value: u32, own: u64) {
+unsafe fn two_rows(record: ptr, draws: ptr, value: u32, own: u64) {
   let count = clamp(own, 1, rows_at - 8)
   put(record, count, count, draws, drawn)
   if value == drawn {
@@ -878,7 +897,7 @@ fn two_rows(record: ptr, draws: ptr, value: u32, own: u64) {
 }
 
 // The bytes of a key of AES, [own] of them, of the class.
-fn aes_secret(record: ptr, draws: ptr, value: u32, own: u64) {
+unsafe fn aes_secret(record: ptr, draws: ptr, value: u32, own: u64) {
   let count: u64 = if own == 16 then 16 else 32
   put(record, count, count, draws, value)
   store(u64, record + key_count_at, count)
@@ -886,7 +905,7 @@ fn aes_secret(record: ptr, draws: ptr, value: u32, own: u64) {
 
 // The same, made ready, and all else drawn for both classes: a nonce, a block, data that is not encrypted, and a
 // message.
-fn aes_key(record: ptr, draws: ptr, value: u32, own: u64) {
+unsafe fn aes_key(record: ptr, draws: ptr, value: u32, own: u64) {
   aes_secret(record = record, draws = draws, value = value, own = own)
   put(record + nonce_at, block_at + 16 - nonce_at, 8, draws, drawn)
   put(record + message_at, message_bytes, 8, draws, drawn)
@@ -894,14 +913,14 @@ fn aes_key(record: ptr, draws: ptr, value: u32, own: u64) {
 }
 
 // The same with the message sealed, so that [aes_open] opens it.
-fn aes_sealed(record: ptr, draws: ptr, value: u32, own: u64) {
+unsafe fn aes_sealed(record: ptr, draws: ptr, value: u32, own: u64) {
   aes_key(record = record, draws = draws, value = value, own = own)
   let _ = aes_seal(record = record)
 }
 
 // A sealed message under a drawn key with one bit of its tag turned: the first one for the fixed class, and a drawn
 // one for the other. [Aes.open] opens neither.
-fn aes_wrong(record: ptr, draws: ptr, value: u32, own: u64) {
+unsafe fn aes_wrong(record: ptr, draws: ptr, value: u32, own: u64) {
   aes_sealed(record = record, draws = draws, value = drawn, own = own)
   let bit = if value == drawn then draw(draws) >> 57 else 0
   let at = record + tag_at + bit / 8
@@ -910,7 +929,7 @@ fn aes_wrong(record: ptr, draws: ptr, value: u32, own: u64) {
 
 // A sealed message under a drawn key, as it is for the fixed class, and with a drawn bit of its tag turned for the
 // other.
-fn aes_changed(record: ptr, draws: ptr, value: u32, own: u64) {
+unsafe fn aes_changed(record: ptr, draws: ptr, value: u32, own: u64) {
   if value == drawn {
     aes_wrong(record = record, draws = draws, value = drawn, own = own)
   } else {
@@ -919,13 +938,13 @@ fn aes_changed(record: ptr, draws: ptr, value: u32, own: u64) {
 }
 
 // A key of the class as text of Base64, of the form that [own] says: 1 is that for addresses.
-fn key_text(record: ptr, draws: ptr, value: u32, own: u64) {
+unsafe fn key_text(record: ptr, draws: ptr, value: u32, own: u64) {
   put(record, key_bytes, key_bytes, draws, value)
   let _ = encoded(record, if own == 1 then .url else .plain)
 }
 
 // A key of the class alone.
-fn key_alone(record: ptr, draws: ptr, value: u32, own: u64) { put(record, key_bytes, key_bytes, draws, value) }
+unsafe fn key_alone(record: ptr, draws: ptr, value: u32, own: u64) { put(record, key_bytes, key_bytes, draws, value) }
 
 // ---- The table
 
@@ -945,38 +964,38 @@ positional fn add(t: &Table, one: Test) {
 
 // A row: what it is of, its name, what the listing of ISA 1 shows of it, what is timed, what makes its records, what
 // that needs to know, and the bytes of a record.
-positional fn row(t: &Table, sort: Sort, name: [u8], shows: [u8], run: ptr, fill: ptr, own: u64, record: u64) {
+positional unsafe fn row(t: &Table, sort: Sort, name: [u8], shows: [u8], run: ptr, fill: ptr, own: u64, record: u64) {
   t.add(Test(name = name, shows = shows, run = run, fill = fill, own = own, record = clamp(record), sort = sort))
 }
 
 // An instruction over words, with operands in lanes of [own] bytes,
-positional fn words(t: &Table, name: [u8], shows: [u8], run: ptr, fill: ptr, own: u64) {
+positional unsafe fn words(t: &Table, name: [u8], shows: [u8], run: ptr, fill: ptr, own: u64) {
   t.row(.form, name, shows, run, fill, own, words_record)
 }
 
 // and one over rows.
-positional fn rows(t: &Table, name: [u8], shows: [u8], run: ptr, fill: ptr, own: u64) {
+positional unsafe fn rows(t: &Table, name: [u8], shows: [u8], run: ptr, fill: ptr, own: u64) {
   t.row(.form, name, shows, run, fill, own, rows_record)
 }
 
 // A step of SHA, which not every processor has, with both operands of the class.
-positional fn sha(t: &Table, name: [u8], shows: [u8], run: ptr) {
+positional unsafe fn sha(t: &Table, name: [u8], shows: [u8], run: ptr) {
   t.rows(name, shows, run, address(both_rows), 16)
   let at = t.count
   if at > 0 { t.list[at - 1].needs = .sha }
 }
 
 // A function of the library over a secret of [own] bytes, and one of AES and of Base64.
-positional fn library(t: &Table, name: [u8], shows: [u8], run: ptr, fill: ptr, own: u64) {
+positional unsafe fn library(t: &Table, name: [u8], shows: [u8], run: ptr, fill: ptr, own: u64) {
   t.row(.library, name, shows, run, fill, own, library_record)
 }
 
-positional fn aes(t: &Table, name: [u8], shows: [u8], run: ptr, fill: ptr, own: u64) {
+positional unsafe fn aes(t: &Table, name: [u8], shows: [u8], run: ptr, fill: ptr, own: u64) {
   t.row(.library, name, shows, run, fill, own, aes_record)
   t.fewer(4)
 }
 
-positional fn base64(t: &Table, name: [u8], shows: [u8], run: ptr, fill: ptr, own: u64) {
+positional unsafe fn base64(t: &Table, name: [u8], shows: [u8], run: ptr, fill: ptr, own: u64) {
   t.row(.library, name, shows, run, fill, own, base64_record)
 }
 
@@ -1007,223 +1026,279 @@ positional fn of(t: &Table, sort: Sort) {
 // The tests. One more is one more row here.
 fn tests(t: &Table) {
   // General registers, of 64 bits and then of 32.
-  t.words("add64", "add r64, r64", address(add_64), address(both_words), 8)
-  t.words("adc64", "add r64, r64; adc r64, r64", address(adc_64), address(both_words), 8)
-  t.words("sub64", "sub r64, r64", address(sub_64), address(both_words), 8)
-  t.words("sbb64", "sub r64, r64; sbb r64, r64", address(sbb_64), address(both_words), 8)
-  t.words("and64", "and r64, r64", address(and_64), address(both_words), 8)
-  t.words("or64", "or r64, r64", address(or_64), address(both_words), 8)
-  t.words("xor64", "xor r64, r64", address(xor_64), address(both_words), 8)
-  t.words("not64", "not r64; add r64, r64", address(not_64), address(both_words), 8)
-  t.words("neg64", "neg r64", address(neg_64), address(first_word), 8)
-  t.words("setcc64", "cmp r64, r64; setb r8", address(setcc_64), address(both_words), 8)
-  t.words("cmov64", "cmp r64, r64; cmovb r64, r64", address(cmov_64), address(both_words), 8)
-  t.words("test64", "test r64, r64; sete r8", address(test_64), address(both_words), 8)
-  t.words("shl64-const", "shl r64, 13", address(shl_const_64), address(first_word), 8)
-  t.words("shr64-const", "shr r64, 13", address(shr_const_64), address(first_word), 8)
-  t.words("sar64-const", "sar r64, 13", address(sar_const_64), address(first_word), 8)
-  t.words("rol64-const", "rorx r64, r64, 51", address(rol_const_64), address(first_word), 8)
-  t.words("ror64-const", "rorx r64, r64, 13", address(ror_const_64), address(first_word), 8)
-  t.words("shl64-value", "shlx r64, r64, r64: the value", address(shl_64), address(first_word), 8)
-  t.words("shr64-value", "shrx r64, r64, r64: the value", address(shr_64), address(first_word), 8)
-  t.words("sar64-value", "sarx r64, r64, r64: the value", address(sar_64), address(first_word), 8)
-  t.words("rol64-value", "rol r64, cl: the value", address(rol_64), address(first_word), 8)
-  t.words("ror64-value", "ror r64, cl: the value", address(ror_64), address(first_word), 8)
-  t.words("shl64-count", "shlx r64, r64, r64: the count", address(shl_count_64), address(count_word), 64)
-  t.words("shr64-count", "shrx r64, r64, r64: the count", address(shr_count_64), address(count_word), 64)
-  t.words("sar64-count", "sarx r64, r64, r64: the count", address(sar_count_64), address(count_word), 64)
-  t.words("rol64-count", "rol r64, cl: the count", address(rol_count_64), address(count_word), 64)
-  t.words("ror64-count", "ror r64, cl: the count", address(ror_count_64), address(count_word), 64)
-  t.words("imul64", "imul r64, r64", address(imul_64), address(both_words), 8)
-  t.words("mulx64", "mulx r64, r64, r64", address(mulx_64), address(both_words), 8)
-  t.words("imul64-wide", "imul r64, into rdx and rax", address(imul_wide_64), address(both_words), 8)
-  t.words("bswap64", "bswap r64", address(bswap_64), address(first_word), 8)
-  t.words("movzx64", "movzx r32, r8; add r64, r64", address(movzx_64), address(both_words), 8)
-  t.words("movsx64", "movsx r64, r8; xor r64, r64", address(movsx_64), address(both_words), 8)
-  t.words("lea64", "lea r64, [r64 + r64 + 5]", address(lea_64), address(both_words), 8)
-  t.words("lea64-scaled", "lea r64, [r64 + 8*r64]", address(lea_scaled_64), address(both_words), 8)
-  t.words("popcnt64", "popcnt r64, r64", address(popcnt_64), address(first_word), 8)
-  t.words("lzcnt64", "lzcnt r64, r64", address(lzcnt_64), address(first_word), 8)
-  t.words("tzcnt64", "tzcnt r64, r64", address(tzcnt_64), address(first_word), 8)
-  t.words("add32", "add r32, r32", address(add_32), address(both_words), 4)
-  t.words("sub32", "sub r32, r32", address(sub_32), address(both_words), 4)
-  t.words("and32", "and r32, r32", address(and_32), address(both_words), 4)
-  t.words("or32", "or r32, r32", address(or_32), address(both_words), 4)
-  t.words("xor32", "xor r32, r32", address(xor_32), address(both_words), 4)
-  t.words("not32", "not r32; add r32, r32", address(not_32), address(both_words), 4)
-  t.words("neg32", "neg r32", address(neg_32), address(first_word), 4)
-  t.words("setcc32", "cmp r32, r32; setb r8", address(setcc_32), address(both_words), 4)
-  t.words("cmov32", "cmp r32, r32; cmovb r32, r32", address(cmov_32), address(both_words), 4)
-  t.words("test32", "test r32, r32; sete r8", address(test_32), address(both_words), 4)
-  t.words("shl32-const", "shl r32, 13", address(shl_const_32), address(first_word), 4)
-  t.words("shr32-const", "shr r32, 13", address(shr_const_32), address(first_word), 4)
-  t.words("sar32-const", "movsxd r64, r32; sar r64, 13", address(sar_const_32), address(first_word), 4)
-  t.words("rol32-const", "rorx r32, r32, 19", address(rol_const_32), address(first_word), 4)
-  t.words("ror32-const", "rorx r32, r32, 13", address(ror_const_32), address(first_word), 4)
-  t.words("shl32-value", "shlx r32, r32, r32: the value", address(shl_32), address(first_word), 4)
-  t.words("shr32-value", "shrx r32, r32, r32: the value", address(shr_32), address(first_word), 4)
-  t.words("sar32-value", "movsxd r64, r32; sarx r64, r64, r64: value", address(sar_32), address(first_word), 4)
-  t.words("rol32-value", "rol r32, cl: the value", address(rol_32), address(first_word), 4)
-  t.words("ror32-value", "ror r32, cl: the value", address(ror_32), address(first_word), 4)
-  t.words("shl32-count", "shlx r32, r32, r32: the count", address(shl_count_32), address(count_word), 32)
-  t.words("shr32-count", "shrx r32, r32, r32: the count", address(shr_count_32), address(count_word), 32)
-  t.words("sar32-count", "movsxd r64, r32; sarx r64, r64, r64: count", address(sar_count_32), address(count_word), 32)
-  t.words("rol32-count", "rol r32, cl: the count", address(rol_count_32), address(count_word), 32)
-  t.words("ror32-count", "ror r32, cl: the count", address(ror_count_32), address(count_word), 32)
-  t.words("imul32", "imul r32, r32", address(imul_32), address(both_words), 4)
-  t.words("bswap32", "bswap r32", address(bswap_32), address(first_word), 4)
-  t.words("popcnt32", "popcnt r32, r32", address(popcnt_32), address(first_word), 4)
-  t.words("lzcnt32", "lzcnt r32, r32", address(lzcnt_32), address(first_word), 4)
-  t.words("tzcnt32", "tzcnt r32, r32", address(tzcnt_32), address(first_word), 4)
+  unsafe { t.words("add64", "add r64, r64", address(add_64), address(both_words), 8) }
+  unsafe { t.words("adc64", "add r64, r64; adc r64, r64", address(adc_64), address(both_words), 8) }
+  unsafe { t.words("sub64", "sub r64, r64", address(sub_64), address(both_words), 8) }
+  unsafe { t.words("sbb64", "sub r64, r64; sbb r64, r64", address(sbb_64), address(both_words), 8) }
+  unsafe { t.words("and64", "and r64, r64", address(and_64), address(both_words), 8) }
+  unsafe { t.words("or64", "or r64, r64", address(or_64), address(both_words), 8) }
+  unsafe { t.words("xor64", "xor r64, r64", address(xor_64), address(both_words), 8) }
+  unsafe { t.words("not64", "not r64; add r64, r64", address(not_64), address(both_words), 8) }
+  unsafe { t.words("neg64", "neg r64", address(neg_64), address(first_word), 8) }
+  unsafe { t.words("setcc64", "cmp r64, r64; setb r8", address(setcc_64), address(both_words), 8) }
+  unsafe { t.words("cmov64", "cmp r64, r64; cmovb r64, r64", address(cmov_64), address(both_words), 8) }
+  unsafe { t.words("test64", "test r64, r64; sete r8", address(test_64), address(both_words), 8) }
+  unsafe { t.words("shl64-const", "shl r64, 13", address(shl_const_64), address(first_word), 8) }
+  unsafe { t.words("shr64-const", "shr r64, 13", address(shr_const_64), address(first_word), 8) }
+  unsafe { t.words("sar64-const", "sar r64, 13", address(sar_const_64), address(first_word), 8) }
+  unsafe { t.words("rol64-const", "rorx r64, r64, 51", address(rol_const_64), address(first_word), 8) }
+  unsafe { t.words("ror64-const", "rorx r64, r64, 13", address(ror_const_64), address(first_word), 8) }
+  unsafe { t.words("shl64-value", "shlx r64, r64, r64: the value", address(shl_64), address(first_word), 8) }
+  unsafe { t.words("shr64-value", "shrx r64, r64, r64: the value", address(shr_64), address(first_word), 8) }
+  unsafe { t.words("sar64-value", "sarx r64, r64, r64: the value", address(sar_64), address(first_word), 8) }
+  unsafe { t.words("rol64-value", "rol r64, cl: the value", address(rol_64), address(first_word), 8) }
+  unsafe { t.words("ror64-value", "ror r64, cl: the value", address(ror_64), address(first_word), 8) }
+  unsafe { t.words("shl64-count", "shlx r64, r64, r64: the count", address(shl_count_64), address(count_word), 64) }
+  unsafe { t.words("shr64-count", "shrx r64, r64, r64: the count", address(shr_count_64), address(count_word), 64) }
+  unsafe { t.words("sar64-count", "sarx r64, r64, r64: the count", address(sar_count_64), address(count_word), 64) }
+  unsafe { t.words("rol64-count", "rol r64, cl: the count", address(rol_count_64), address(count_word), 64) }
+  unsafe { t.words("ror64-count", "ror r64, cl: the count", address(ror_count_64), address(count_word), 64) }
+  unsafe { t.words("imul64", "imul r64, r64", address(imul_64), address(both_words), 8) }
+  unsafe { t.words("mulx64", "mulx r64, r64, r64", address(mulx_64), address(both_words), 8) }
+  unsafe { t.words("imul64-wide", "imul r64, into rdx and rax", address(imul_wide_64), address(both_words), 8) }
+  unsafe { t.words("bswap64", "bswap r64", address(bswap_64), address(first_word), 8) }
+  unsafe { t.words("movzx64", "movzx r32, r8; add r64, r64", address(movzx_64), address(both_words), 8) }
+  unsafe { t.words("movsx64", "movsx r64, r8; xor r64, r64", address(movsx_64), address(both_words), 8) }
+  unsafe { t.words("lea64", "lea r64, [r64 + r64 + 5]", address(lea_64), address(both_words), 8) }
+  unsafe { t.words("lea64-scaled", "lea r64, [r64 + 8*r64]", address(lea_scaled_64), address(both_words), 8) }
+  unsafe { t.words("popcnt64", "popcnt r64, r64", address(popcnt_64), address(first_word), 8) }
+  unsafe { t.words("lzcnt64", "lzcnt r64, r64", address(lzcnt_64), address(first_word), 8) }
+  unsafe { t.words("tzcnt64", "tzcnt r64, r64", address(tzcnt_64), address(first_word), 8) }
+  unsafe { t.words("add32", "add r32, r32", address(add_32), address(both_words), 4) }
+  unsafe { t.words("sub32", "sub r32, r32", address(sub_32), address(both_words), 4) }
+  unsafe { t.words("and32", "and r32, r32", address(and_32), address(both_words), 4) }
+  unsafe { t.words("or32", "or r32, r32", address(or_32), address(both_words), 4) }
+  unsafe { t.words("xor32", "xor r32, r32", address(xor_32), address(both_words), 4) }
+  unsafe { t.words("not32", "not r32; add r32, r32", address(not_32), address(both_words), 4) }
+  unsafe { t.words("neg32", "neg r32", address(neg_32), address(first_word), 4) }
+  unsafe { t.words("setcc32", "cmp r32, r32; setb r8", address(setcc_32), address(both_words), 4) }
+  unsafe { t.words("cmov32", "cmp r32, r32; cmovb r32, r32", address(cmov_32), address(both_words), 4) }
+  unsafe { t.words("test32", "test r32, r32; sete r8", address(test_32), address(both_words), 4) }
+  unsafe { t.words("shl32-const", "shl r32, 13", address(shl_const_32), address(first_word), 4) }
+  unsafe { t.words("shr32-const", "shr r32, 13", address(shr_const_32), address(first_word), 4) }
+  unsafe { t.words("sar32-const", "movsxd r64, r32; sar r64, 13", address(sar_const_32), address(first_word), 4) }
+  unsafe { t.words("rol32-const", "rorx r32, r32, 19", address(rol_const_32), address(first_word), 4) }
+  unsafe { t.words("ror32-const", "rorx r32, r32, 13", address(ror_const_32), address(first_word), 4) }
+  unsafe { t.words("shl32-value", "shlx r32, r32, r32: the value", address(shl_32), address(first_word), 4) }
+  unsafe { t.words("shr32-value", "shrx r32, r32, r32: the value", address(shr_32), address(first_word), 4) }
+  unsafe {
+    t.words("sar32-value", "movsxd r64, r32; sarx r64, r64, r64: value", address(sar_32), address(first_word), 4)
+  }
+  unsafe { t.words("rol32-value", "rol r32, cl: the value", address(rol_32), address(first_word), 4) }
+  unsafe { t.words("ror32-value", "ror r32, cl: the value", address(ror_32), address(first_word), 4) }
+  unsafe { t.words("shl32-count", "shlx r32, r32, r32: the count", address(shl_count_32), address(count_word), 32) }
+  unsafe { t.words("shr32-count", "shrx r32, r32, r32: the count", address(shr_count_32), address(count_word), 32) }
+  unsafe {
+    t.words("sar32-count", "movsxd r64, r32; sarx r64, r64, r64: count", address(sar_count_32), address(count_word), 32)
+  }
+  unsafe { t.words("rol32-count", "rol r32, cl: the count", address(rol_count_32), address(count_word), 32) }
+  unsafe { t.words("ror32-count", "ror r32, cl: the count", address(ror_count_32), address(count_word), 32) }
+  unsafe { t.words("imul32", "imul r32, r32", address(imul_32), address(both_words), 4) }
+  unsafe { t.words("bswap32", "bswap r32", address(bswap_32), address(first_word), 4) }
+  unsafe { t.words("popcnt32", "popcnt r32, r32", address(popcnt_32), address(first_word), 4) }
+  unsafe { t.words("lzcnt32", "lzcnt r32, r32", address(lzcnt_32), address(first_word), 4) }
+  unsafe { t.words("tzcnt32", "tzcnt r32, r32", address(tzcnt_32), address(first_word), 4) }
   // What else a register does. No instruction deposits or extracts bits as code for ISA 1: there a loop does.
-  t.words("crc32", "crc32 r64, r64", address(crc32_64), address(both_words), 8)
-  t.words("deposit-value", "loop of blsi, shrx, and, or: the value", address(deposit_value), address(first_word), 8)
+  unsafe { t.words("crc32", "crc32 r64, r64", address(crc32_64), address(both_words), 8) }
+  unsafe {
+    t.words("deposit-value", "loop of blsi, shrx, and, or: the value", address(deposit_value), address(first_word), 8)
+  }
   t.upper("pdep r64, r64, r64: the value")
-  t.words("deposit-mask", "loop of blsi, shrx, and, or: the mask", address(deposit_mask), address(second_word), 8)
+  unsafe {
+    t.words("deposit-mask", "loop of blsi, shrx, and, or: the mask", address(deposit_mask), address(second_word), 8)
+  }
   t.upper("pdep r64, r64, r64: the mask")
-  t.words("extract-value", "loop of blsi, popcnt, shlx, or: the value", address(extract_value), address(first_word), 8)
+  unsafe {
+    t.words(
+      "extract-value",
+      "loop of blsi, popcnt, shlx, or: the value",
+      address(extract_value),
+      address(first_word),
+      8,
+    )
+  }
   t.upper("pext r64, r64, r64: the value")
-  t.words("extract-mask", "loop of blsi, popcnt, shlx, or: the mask", address(extract_mask), address(second_word), 8)
+  unsafe {
+    t.words("extract-mask", "loop of blsi, popcnt, shlx, or: the mask", address(extract_mask), address(second_word), 8)
+  }
   t.upper("pext r64, r64, r64: the mask")
-  t.words("clmul", "vpclmulqdq xmm, xmm, xmm, 0", address(clmul_64), address(both_words), 8)
+  unsafe { t.words("clmul", "vpclmulqdq xmm, xmm, xmm, 0", address(clmul_64), address(both_words), 8) }
   // Registers of 16 bytes.
-  t.rows("pxor128", "vpxor xmm, xmm, xmm", address(pxor_x), address(both_rows), 4)
+  unsafe { t.rows("pxor128", "vpxor xmm, xmm, xmm", address(pxor_x), address(both_rows), 4) }
   t.upper("vpternlogd xmm, xmm, xmm, 150 and 72")
-  t.rows("pand128", "vpand xmm, xmm, xmm", address(pand_x), address(both_rows), 4)
+  unsafe { t.rows("pand128", "vpand xmm, xmm, xmm", address(pand_x), address(both_rows), 4) }
   t.upper("vpternlogd xmm, xmm, xmm, 128; vpand xmm")
-  t.rows("por128", "vpor xmm, xmm, xmm", address(por_x), address(both_rows), 4)
+  unsafe { t.rows("por128", "vpor xmm, xmm, xmm", address(por_x), address(both_rows), 4) }
   t.upper("vpternlogd xmm, xmm, xmm, 200 and 222")
-  t.rows("paddd128", "vpaddd xmm, xmm, xmm", address(paddd_x), address(both_rows), 4)
-  t.rows("psubd128", "vpsubd xmm, xmm, xmm", address(psubd_x), address(both_rows), 4)
-  t.rows("pslld128", "vpslld xmm, xmm, 7", address(pslld_x), address(first_row), 4)
-  t.rows("psrld128", "vpsrld xmm, xmm, 7", address(psrld_x), address(first_row), 4)
-  t.rows("pshufb128", "vpshufb xmm, xmm, xmm", address(pshufb_x), address(first_row), 4)
-  t.rows("aesenc", "vaesenc xmm, xmm, xmm", address(aesenc_x), address(both_rows), 16)
-  t.rows("aesenclast", "vaesenclast xmm, xmm, xmm", address(aesenclast_x), address(both_rows), 16)
-  t.rows("aesdec", "vaesdec xmm, xmm, xmm", address(aesdec_x), address(both_rows), 16)
-  t.rows("aesdeclast", "vaesdeclast xmm, xmm, xmm", address(aesdeclast_x), address(both_rows), 16)
-  t.rows("aesimc", "vaesimc xmm, xmm", address(aesimc_x), address(first_row), 16)
-  t.rows("aeskeygenassist", "vaeskeygenassist xmm, xmm, 0", address(aeskeygenassist_x), address(first_row), 16)
+  unsafe { t.rows("paddd128", "vpaddd xmm, xmm, xmm", address(paddd_x), address(both_rows), 4) }
+  unsafe { t.rows("psubd128", "vpsubd xmm, xmm, xmm", address(psubd_x), address(both_rows), 4) }
+  unsafe { t.rows("pslld128", "vpslld xmm, xmm, 7", address(pslld_x), address(first_row), 4) }
+  unsafe { t.rows("psrld128", "vpsrld xmm, xmm, 7", address(psrld_x), address(first_row), 4) }
+  unsafe { t.rows("pshufb128", "vpshufb xmm, xmm, xmm", address(pshufb_x), address(first_row), 4) }
+  unsafe { t.rows("aesenc", "vaesenc xmm, xmm, xmm", address(aesenc_x), address(both_rows), 16) }
+  unsafe { t.rows("aesenclast", "vaesenclast xmm, xmm, xmm", address(aesenclast_x), address(both_rows), 16) }
+  unsafe { t.rows("aesdec", "vaesdec xmm, xmm, xmm", address(aesdec_x), address(both_rows), 16) }
+  unsafe { t.rows("aesdeclast", "vaesdeclast xmm, xmm, xmm", address(aesdeclast_x), address(both_rows), 16) }
+  unsafe { t.rows("aesimc", "vaesimc xmm, xmm", address(aesimc_x), address(first_row), 16) }
+  unsafe {
+    t.rows("aeskeygenassist", "vaeskeygenassist xmm, xmm, 0", address(aeskeygenassist_x), address(first_row), 16)
+  }
   // The steps of SHA, which not every processor has.
-  t.sha("sha256rnds2", "sha256rnds2 xmm, xmm, xmm0", address(sha256rnds2_x))
-  t.sha("sha256msg1", "sha256msg1 xmm, xmm", address(sha256msg1_x))
-  t.sha("sha256msg2", "sha256msg2 xmm, xmm", address(sha256msg2_x))
-  t.sha("sha1rnds4-0", "sha1rnds4 xmm, xmm, 0", address(sha1rnds4_choose_x))
-  t.sha("sha1rnds4-1", "sha1rnds4 xmm, xmm, 1", address(sha1rnds4_parity_x))
-  t.sha("sha1rnds4-2", "sha1rnds4 xmm, xmm, 2", address(sha1rnds4_majority_x))
-  t.sha("sha1rnds4-3", "sha1rnds4 xmm, xmm, 3", address(sha1rnds4_late_x))
-  t.sha("sha1nexte", "sha1nexte xmm, xmm", address(sha1nexte_x))
-  t.sha("sha1msg1", "sha1msg1 xmm, xmm", address(sha1msg1_x))
-  t.sha("sha1msg2", "sha1msg2 xmm, xmm", address(sha1msg2_x))
+  unsafe { t.sha("sha256rnds2", "sha256rnds2 xmm, xmm, xmm0", address(sha256rnds2_x)) }
+  unsafe { t.sha("sha256msg1", "sha256msg1 xmm, xmm", address(sha256msg1_x)) }
+  unsafe { t.sha("sha256msg2", "sha256msg2 xmm, xmm", address(sha256msg2_x)) }
+  unsafe { t.sha("sha1rnds4-0", "sha1rnds4 xmm, xmm, 0", address(sha1rnds4_choose_x)) }
+  unsafe { t.sha("sha1rnds4-1", "sha1rnds4 xmm, xmm, 1", address(sha1rnds4_parity_x)) }
+  unsafe { t.sha("sha1rnds4-2", "sha1rnds4 xmm, xmm, 2", address(sha1rnds4_majority_x)) }
+  unsafe { t.sha("sha1rnds4-3", "sha1rnds4 xmm, xmm, 3", address(sha1rnds4_late_x)) }
+  unsafe { t.sha("sha1nexte", "sha1nexte xmm, xmm", address(sha1nexte_x)) }
+  unsafe { t.sha("sha1msg1", "sha1msg1 xmm, xmm", address(sha1msg1_x)) }
+  unsafe { t.sha("sha1msg2", "sha1msg2 xmm, xmm", address(sha1msg2_x)) }
   // Registers of 32 bytes.
-  t.rows("pxor256", "vpxor ymm, ymm, ymm", address(pxor_y), address(both_rows), 8)
+  unsafe { t.rows("pxor256", "vpxor ymm, ymm, ymm", address(pxor_y), address(both_rows), 8) }
   t.upper("vpternlogq ymm, ymm, ymm, 150 and 72")
-  t.rows("pand256", "vpand ymm, ymm, ymm", address(pand_y), address(both_rows), 8)
+  unsafe { t.rows("pand256", "vpand ymm, ymm, ymm", address(pand_y), address(both_rows), 8) }
   t.upper("vpternlogq ymm, ymm, ymm, 128; vpand ymm")
-  t.rows("por256", "vpor ymm, ymm, ymm", address(por_y), address(both_rows), 8)
+  unsafe { t.rows("por256", "vpor ymm, ymm, ymm", address(por_y), address(both_rows), 8) }
   t.upper("vpternlogq ymm, ymm, ymm, 200 and 222")
-  t.rows("paddq256", "vpaddq ymm, ymm, ymm", address(paddq_y), address(both_rows), 8)
-  t.rows("psllq256", "vpsllq ymm, ymm, 7", address(psllq_y), address(first_row), 8)
-  t.rows("psrlq256", "vpsrlq ymm, ymm, 7", address(psrlq_y), address(first_row), 8)
+  unsafe { t.rows("paddq256", "vpaddq ymm, ymm, ymm", address(paddq_y), address(both_rows), 8) }
+  unsafe { t.rows("psllq256", "vpsllq ymm, ymm, 7", address(psllq_y), address(first_row), 8) }
+  unsafe { t.rows("psrlq256", "vpsrlq ymm, ymm, 7", address(psrlq_y), address(first_row), 8) }
   // Rows of 128 bytes: registers of 32 bytes, and of 64 as code for ISA 2.
-  t.rows("pxor-row", "vpxor ymm, ymm, m256", address(pxor_row), address(both_rows), 1)
+  unsafe { t.rows("pxor-row", "vpxor ymm, ymm, m256", address(pxor_row), address(both_rows), 1) }
   t.upper("vpxord zmm, zmm, zmm; vpternlogd zmm, 108")
-  t.rows("pand-row", "vpand ymm, ymm, m256", address(pand_row), address(both_rows), 1)
+  unsafe { t.rows("pand-row", "vpand ymm, ymm, m256", address(pand_row), address(both_rows), 1) }
   t.upper("vpandd zmm, zmm, zmm; vpternlogd zmm, 108")
-  t.rows("por-row", "vpor ymm, ymm, m256", address(por_row), address(both_rows), 1)
+  unsafe { t.rows("por-row", "vpor ymm, ymm, m256", address(por_row), address(both_rows), 1) }
   t.upper("vpord zmm, zmm, zmm; vpternlogd zmm, 108")
-  t.rows("paddb-row", "vpaddb ymm, ymm, m256", address(paddb_row), address(both_rows), 1)
+  unsafe { t.rows("paddb-row", "vpaddb ymm, ymm, m256", address(paddb_row), address(both_rows), 1) }
   t.upper("vpaddb zmm, zmm, zmm")
-  t.rows("psubb-row", "vpsubb ymm, ymm, m256", address(psubb_row), address(both_rows), 1)
+  unsafe { t.rows("psubb-row", "vpsubb ymm, ymm, m256", address(psubb_row), address(both_rows), 1) }
   t.upper("vpsubb zmm, zmm, zmm")
-  t.rows("pcmpeqb-row", "vpcmpeqb ymm, ymm, m256", address(pcmpeqb_row), address(both_rows), 1)
+  unsafe { t.rows("pcmpeqb-row", "vpcmpeqb ymm, ymm, m256", address(pcmpeqb_row), address(both_rows), 1) }
   t.upper("vpcmpub k, zmm, zmm, 0; vmovdqu8 zmm {k} {z}")
-  t.rows("pminub-row", "vpminub ymm, ymm, m256", address(pminub_row), address(both_rows), 1)
+  unsafe { t.rows("pminub-row", "vpminub ymm, ymm, m256", address(pminub_row), address(both_rows), 1) }
   t.upper("vpminub zmm, zmm, zmm")
-  t.rows("pmaxub-row", "vpmaxub ymm, ymm, m256", address(pmaxub_row), address(both_rows), 1)
+  unsafe { t.rows("pmaxub-row", "vpmaxub ymm, ymm, m256", address(pmaxub_row), address(both_rows), 1) }
   t.upper("vpmaxub zmm, zmm, zmm")
-  t.rows("pshufb-row", "vpshufb ymm, ymm, ymm", address(pshufb_row), address(both_rows), 1)
+  unsafe { t.rows("pshufb-row", "vpshufb ymm, ymm, ymm", address(pshufb_row), address(both_rows), 1) }
   t.upper("vpshufb zmm, zmm, zmm")
-  t.rows("psllw-row", "vpsllw ymm, ymm, 3; vpand ymm", address(psllw_row), address(both_rows), 1)
+  unsafe { t.rows("psllw-row", "vpsllw ymm, ymm, 3; vpand ymm", address(psllw_row), address(both_rows), 1) }
   t.upper("vpsllw zmm, zmm, 3; vpandd zmm")
-  t.rows("psrlw-row", "vpsrlw ymm, ymm, 3; vpand ymm", address(psrlw_row), address(both_rows), 1)
+  unsafe { t.rows("psrlw-row", "vpsrlw ymm, ymm, 3; vpand ymm", address(psrlw_row), address(both_rows), 1) }
   t.upper("vpsrlw zmm, zmm, 3; vpandd zmm")
-  t.rows("paddd-row", "vpaddd ymm, ymm, m256", address(paddd_row), address(both_rows), 4)
+  unsafe { t.rows("paddd-row", "vpaddd ymm, ymm, m256", address(paddd_row), address(both_rows), 4) }
   t.upper("vpaddd zmm, zmm, zmm")
-  t.rows("psubd-row", "vpsubd ymm, ymm, m256", address(psubd_row), address(both_rows), 4)
+  unsafe { t.rows("psubd-row", "vpsubd ymm, ymm, m256", address(psubd_row), address(both_rows), 4) }
   t.upper("vpsubd zmm, zmm, zmm")
-  t.rows("pslld-row", "vpslld ymm, ymm, 7", address(pslld_row), address(first_row), 4)
+  unsafe { t.rows("pslld-row", "vpslld ymm, ymm, 7", address(pslld_row), address(first_row), 4) }
   t.upper("vpslld zmm, zmm, 7")
-  t.rows("psrld-row", "vpsrld ymm, ymm, 7", address(psrld_row), address(first_row), 4)
+  unsafe { t.rows("psrld-row", "vpsrld ymm, ymm, 7", address(psrld_row), address(first_row), 4) }
   t.upper("vpsrld zmm, zmm, 7")
-  t.rows("paddq-row", "vpaddq ymm, ymm, m256", address(paddq_row), address(both_rows), 8)
+  unsafe { t.rows("paddq-row", "vpaddq ymm, ymm, m256", address(paddq_row), address(both_rows), 8) }
   t.upper("vpaddq zmm, zmm, zmm; vpternlogq zmm, 108")
-  t.rows("psubq-row", "vpsubq ymm, ymm, m256", address(psubq_row), address(both_rows), 8)
+  unsafe { t.rows("psubq-row", "vpsubq ymm, ymm, m256", address(psubq_row), address(both_rows), 8) }
   t.upper("vpsubq zmm, zmm, zmm")
-  t.rows("psllq-row", "vpsllq ymm, ymm, 7", address(psllq_row), address(first_row), 8)
+  unsafe { t.rows("psllq-row", "vpsllq ymm, ymm, 7", address(psllq_row), address(first_row), 8) }
   t.upper("vpsllq zmm, zmm, 7")
-  t.rows("psrlq-row", "vpsrlq ymm, ymm, 7", address(psrlq_row), address(first_row), 8)
+  unsafe { t.rows("psrlq-row", "vpsrlq ymm, ymm, 7", address(psrlq_row), address(first_row), 8) }
   t.upper("vpsrlq zmm, zmm, 7")
-  t.rows("bits-reversed-row", "vpshufb ymm (two tables); vpsrlq; vpor", address(reversed_row), address(first_row), 8)
+  unsafe {
+    t.rows("bits-reversed-row", "vpshufb ymm (two tables); vpsrlq; vpor", address(reversed_row), address(first_row), 8)
+  }
   t.upper("vgf2p8affineqb zmm, zmm, zmm, 0; vpshufb zmm")
   // Numbers of several words.
-  t.rows("mul256", "mulx; imul r64, r64; add; adc: u256 * u256", address(mul_256), address(both_rows), 32)
-  t.rows("six-sums", "mulx r64, r64, m64; adcx; adox r64, r64", address(six_sums), address(sum_words), 8)
+  unsafe { t.rows("mul256", "mulx; imul r64, r64; add; adc: u256 * u256", address(mul_256), address(both_rows), 32) }
+  unsafe { t.rows("six-sums", "mulx r64, r64, m64; adcx; adox r64, r64", address(six_sums), address(sum_words), 8) }
   t.upper("mulx r64, r64, m64; add; adc r64, r64")
   // Controls. A division and a comparison that leaves at the first difference must differ, and two classes that are
   // both drawn must not.
-  t.row(.control, "control-div64", "div r64", address(div_64), address(dividend), 8, words_record)
+  unsafe { t.row(.control, "control-div64", "div r64", address(div_64), address(dividend), 8, words_record) }
   t.one_class()
-  t.row(.control, "control-div32", "div r32", address(div_32), address(dividend), 4, words_record)
+  unsafe { t.row(.control, "control-div32", "div r32", address(div_32), address(dividend), 4, words_record) }
   t.one_class()
-  t.library("control-leaves", "a comparison of 256 bytes that leaves early", address(leaves), address(two_rows), 256)
+  unsafe {
+    t.library("control-leaves", "a comparison of 256 bytes that leaves early", address(leaves), address(two_rows), 256)
+  }
   t.one_class()
   t.of(.control)
-  t.words("control-alike", "add r64, r64, both classes drawn", address(add_64), address(alike_words), 8)
+  unsafe { t.words("control-alike", "add r64, r64, both classes drawn", address(add_64), address(alike_words), 8) }
   t.one_class()
   t.of(.alike)
-  t.rows("control-alike-row", "vpaddb ymm, ymm, m256, both classes drawn", address(paddb_row), address(alike_rows), 1)
+  unsafe {
+    t.rows("control-alike-row", "vpaddb ymm, ymm, m256, both classes drawn", address(paddb_row), address(alike_rows), 1)
+  }
   t.upper("vpaddb zmm, zmm, zmm, both classes drawn")
   t.one_class()
   t.of(.alike)
   // The library: a fixed secret against drawn ones, and all else drawn for both classes.
-  t.library("same-32", "Secrets.same of 32 bytes: one row or two", address(same), address(two_rows), 32)
+  unsafe { t.library("same-32", "Secrets.same of 32 bytes: one row or two", address(same), address(two_rows), 32) }
   t.one_class()
-  t.library("same-256", "Secrets.same of 256 bytes: one row or two", address(same), address(two_rows), 256)
+  unsafe { t.library("same-256", "Secrets.same of 256 bytes: one row or two", address(same), address(two_rows), 256) }
   t.one_class()
-  t.library("sha256-32", "Sha256.hash of 32 bytes", address(sha256), address(secret), 32)
-  t.library("sha256-300", "Sha256.hash of 300 bytes", address(sha256), address(secret), 300)
+  unsafe { t.library("sha256-32", "Sha256.hash of 32 bytes", address(sha256), address(secret), 32) }
+  unsafe { t.library("sha256-300", "Sha256.hash of 300 bytes", address(sha256), address(secret), 300) }
   t.fewer(4)
-  t.library("sha256-software-32", "Sha256.hash_software of 32 bytes", address(sha256_software), address(secret), 32)
-  t.library("sha256-software-300", "Sha256.hash_software of 300 bytes", address(sha256_software), address(secret), 300)
+  unsafe {
+    t.library("sha256-software-32", "Sha256.hash_software of 32 bytes", address(sha256_software), address(secret), 32)
+  }
+  unsafe {
+    t.library(
+      "sha256-software-300",
+      "Sha256.hash_software of 300 bytes",
+      address(sha256_software),
+      address(secret),
+      300,
+    )
+  }
   t.fewer(4)
-  t.library("sha384-32", "Sha384.hash of 32 bytes", address(sha384), address(secret), 32)
-  t.library("sha384-300", "Sha384.hash of 300 bytes", address(sha384), address(secret), 300)
+  unsafe { t.library("sha384-32", "Sha384.hash of 32 bytes", address(sha384), address(secret), 32) }
+  unsafe { t.library("sha384-300", "Sha384.hash of 300 bytes", address(sha384), address(secret), 300) }
   t.fewer(4)
-  t.library("sha1-32", "Sha1.hash of 32 bytes", address(sha1), address(secret), 32)
-  t.library("sha1-300", "Sha1.hash of 300 bytes", address(sha1), address(secret), 300)
+  unsafe { t.library("sha1-32", "Sha1.hash of 32 bytes", address(sha1), address(secret), 32) }
+  unsafe { t.library("sha1-300", "Sha1.hash of 300 bytes", address(sha1), address(secret), 300) }
   t.fewer(4)
-  t.aes("aes128-key", "Aes.begin, a key of 16 bytes", address(aes_begin), address(aes_secret), 16)
-  t.aes("aes256-key", "Aes.begin, a key of 32 bytes", address(aes_begin), address(aes_secret), 32)
-  t.aes("aes128-encrypt", "Aes.encrypt of a block, a key of 16 bytes", address(aes_encrypt), address(aes_key), 16)
-  t.aes("aes256-encrypt", "Aes.encrypt of a block, a key of 32 bytes", address(aes_encrypt), address(aes_key), 32)
-  t.aes("aes256-decrypt", "Aes.decrypt of a block, a key of 32 bytes", address(aes_decrypt), address(aes_key), 32)
-  t.aes("aes256-seal", "Aes.seal of 256 bytes, a key of 32 bytes", address(aes_seal), address(aes_key), 32)
-  t.aes("aes256-open", "Aes.open of 256 bytes, a key of 32 bytes", address(aes_open), address(aes_sealed), 32)
+  unsafe { t.aes("aes128-key", "Aes.begin, a key of 16 bytes", address(aes_begin), address(aes_secret), 16) }
+  unsafe { t.aes("aes256-key", "Aes.begin, a key of 32 bytes", address(aes_begin), address(aes_secret), 32) }
+  unsafe {
+    t.aes("aes128-encrypt", "Aes.encrypt of a block, a key of 16 bytes", address(aes_encrypt), address(aes_key), 16)
+  }
+  unsafe {
+    t.aes("aes256-encrypt", "Aes.encrypt of a block, a key of 32 bytes", address(aes_encrypt), address(aes_key), 32)
+  }
+  unsafe {
+    t.aes("aes256-decrypt", "Aes.decrypt of a block, a key of 32 bytes", address(aes_decrypt), address(aes_key), 32)
+  }
+  unsafe { t.aes("aes256-seal", "Aes.seal of 256 bytes, a key of 32 bytes", address(aes_seal), address(aes_key), 32) }
+  unsafe {
+    t.aes("aes256-open", "Aes.open of 256 bytes, a key of 32 bytes", address(aes_open), address(aes_sealed), 32)
+  }
   // A tag that is wrong in its first bit against one that is wrong in a drawn bit, which must take the same time, and
   // a right tag against a wrong one, which need not: the answer says which it was.
-  t.aes("aes256-open-wrong", "Aes.open, a tag wrong in bit 0 or another", address(aes_open), address(aes_wrong), 32)
+  unsafe {
+    t.aes("aes256-open-wrong", "Aes.open, a tag wrong in bit 0 or another", address(aes_open), address(aes_wrong), 32)
+  }
   t.one_class()
-  t.aes("aes256-open-changed", "Aes.open, a right tag or a wrong one", address(aes_open), address(aes_changed), 32)
+  unsafe {
+    t.aes("aes256-open-changed", "Aes.open, a right tag or a wrong one", address(aes_open), address(aes_changed), 32)
+  }
   t.one_class()
   t.of(.told)
   // Keys of 32 bytes as text, in the plain form and in that for addresses.
-  t.base64("base64-encode", "Base64.encode of a key of 32 bytes", address(encode_plain), address(key_alone), 0)
-  t.base64("base64-encode-url", "Base64.encode, the form for addresses", address(encode_url), address(key_alone), 0)
-  t.base64("base64-decode", "Base64.decode of a key of 32 bytes", address(decode_plain), address(key_text), 0)
-  t.base64("base64-decode-url", "Base64.decode, the form for addresses", address(decode_url), address(key_text), 1)
-  t.library("hmac-32", "Hmac.mac of 64 bytes, a key of 32 bytes", address(hmac), address(secret), 32)
-  t.library("hmac-100", "Hmac.mac of 64 bytes, a key of 100 bytes", address(hmac), address(secret), 100)
+  unsafe {
+    t.base64("base64-encode", "Base64.encode of a key of 32 bytes", address(encode_plain), address(key_alone), 0)
+  }
+  unsafe {
+    t.base64("base64-encode-url", "Base64.encode, the form for addresses", address(encode_url), address(key_alone), 0)
+  }
+  unsafe {
+    t.base64("base64-decode", "Base64.decode of a key of 32 bytes", address(decode_plain), address(key_text), 0)
+  }
+  unsafe {
+    t.base64("base64-decode-url", "Base64.decode, the form for addresses", address(decode_url), address(key_text), 1)
+  }
+  unsafe { t.library("hmac-32", "Hmac.mac of 64 bytes, a key of 32 bytes", address(hmac), address(secret), 32) }
+  unsafe { t.library("hmac-100", "Hmac.mac of 64 bytes, a key of 100 bytes", address(hmac), address(secret), 100) }
 }
 
 // ---- The sets of dudect
@@ -1280,14 +1355,7 @@ positional fn set_cuts(t: &Tally, sorted: [u64]) {
 
 // How many cut-offs are not above [x]: the first set that has it.
 positional fn bin_of(t: &Tally, x: u64) -> u32 in 0..=cuts {
-  var low: u32 in 0..=cuts = 0
-  var high: u32 in 0..=cuts = cuts
-  for _ in 0..8 {
-    if low >= high { break }
-    let middle = (low + high) / 2
-    if t.cut[middle] <= x { low = middle + 1 } else { high = middle }
-  }
-  return low
+  return clamp(Views.partition_point(items = t.cut, before = (it) { it <= x }))
 }
 
 // All measurements of the class [class], or those below the last cut-off.
@@ -1398,7 +1466,7 @@ struct Bench {
 // Times a batch by the time-stamp counter, which counts time: the ticks from in front of the call of [run] with each
 // record to behind it. A read lets nothing before it be under way and nothing behind it begin (`time_stamp`), so no
 // measurement has a part of the next one in it.
-fn timed_ticks(run: ptr, records: ptr, size: u64 in 32..=4096, count: u64 in 0..=batch, times: ptr) {
+unsafe fn timed_ticks(run: ptr, records: ptr, size: u64 in 32..=4096, count: u64 in 0..=batch, times: ptr) {
   for i in 0..count {
     let record = records + i * size
     let before = time_stamp()
@@ -1410,7 +1478,7 @@ fn timed_ticks(run: ptr, records: ptr, size: u64 in 32..=4096, count: u64 in 0..
 
 // The same by the counter of the core's cycles, which counts what the core did, however fast its clock went. The two
 // loops are the same but for the counter, which no call may stand in front of.
-fn timed_cycles(run: ptr, records: ptr, size: u64 in 32..=4096, count: u64 in 0..=batch, times: ptr) {
+unsafe fn timed_cycles(run: ptr, records: ptr, size: u64 in 32..=4096, count: u64 in 0..=batch, times: ptr) {
   for i in 0..count {
     let record = records + i * size
     let before = core_cycles()
@@ -1425,37 +1493,39 @@ positional fn measure(m: &Bench, test: Test, value: u32, other: u32, tally: &Tal
   let count = clamp(room / test.record, left_out + 1, batch)
   let wanted = max(m.wanted / test.fewer, fewest)
   let rounds = (wanted + count - left_out - 1) / (count - left_out)
-  let times = view_from_pointer(&[u64], m.times, count)
-  let classes = view_from_pointer(&[u8], m.classes, count)
+  let times = unsafe { view_from_pointer(&[u64], m.times, count) }
+  let classes = unsafe { view_from_pointer(&[u8], m.classes, count) }
   // The first batch warms the code and the caches up, and the second sets the cut-offs: dudect has one for both.
   for round in 0..rounds + 2 bound most {
     for i in 0..count {
-      let is_other = draw(m.draws) >> 63 != 0
+      let is_other = unsafe { draw(m.draws) >> 63 != 0 }
       classes[i] = if is_other then 1 else 0
       // A record is made aside and then copied to its place, so that the records of both classes are written there in
       // the same way, whatever made them.
-      fills(
-        at = test.fill,
-        record = m.aside,
-        draws = m.draws,
-        value = if is_other then other else value,
-        own = test.own,
-      )
-      Bytes.copy(to = m.records + i * test.record, from = m.aside, count = test.record)
+      unsafe {
+        fills(
+          at = test.fill,
+          record = m.aside,
+          draws = m.draws,
+          value = if is_other then other else value,
+          own = test.own,
+        )
+      }
+      unsafe { Bytes.copy(to = m.records + i * test.record, from = m.aside, count = test.record) }
     }
     if m.counts_cycles {
-      timed_cycles(run = test.run, records = m.records, size = test.record, count = count, times = m.times)
+      unsafe { timed_cycles(run = test.run, records = m.records, size = test.record, count = count, times = m.times) }
     } else {
-      timed_ticks(run = test.run, records = m.records, size = test.record, count = count, times = m.times)
+      unsafe { timed_ticks(run = test.run, records = m.records, size = test.record, count = count, times = m.times) }
     }
     if round == 0 { continue }
     if round > 1 {
       take(&tally, times, classes)
       continue
     }
-    let sorted = view_from_pointer(&[u64], m.sorted, count)
-    for i in 0..count { sorted[i] = times[i] }
-    Sorts.sort(items = sorted, scratch = view_from_pointer(&[u64], m.spare, count))
+    let sorted = unsafe { view_from_pointer(&[u64], m.sorted, count) }
+    Views.copy_items(to = sorted, from = times)
+    unsafe { Sorts.sort(items = sorted, scratch = view_from_pointer(&[u64], m.spare, count)) }
     set_cuts(&tally, sorted)
   }
 }
@@ -1471,23 +1541,15 @@ const shown_width: u64 = 46
 // [text] and spaces behind it up to [width] bytes, and one more.
 positional fn column(w: &Texts.Writer, text: [u8], width: u64) {
   w.write(text)
-  for _ in 0..min(sat(width - length(text)), 80) { w.write(" ") }
+  w.write_repeated(byte = ' ', count = min(sat(width - length(text)), 80))
   w.write(" ")
 }
 
 // The same with the spaces in front, and two behind.
 positional fn column_right(w: &Texts.Writer, text: [u8], width: u64) {
-  for _ in 0..min(sat(width - length(text)), 80) { w.write(" ") }
+  w.write_repeated(byte = ' ', count = min(sat(width - length(text)), 80))
   w.write(text)
   w.write("  ")
-}
-
-// A number with [places] digits behind its point, which stand in its last digits.
-positional fn pointed(w: &Texts.Writer, value: u64, places: u32 in 1..=3) {
-  let unit: u64 = if places == 1 then 10 else if places == 2 then 100 else 1000
-  w.write_number(value / unit)
-  w.write(".")
-  w.write_padded(value = value % unit, least = places)
 }
 
 // The name of a set.
@@ -1500,7 +1562,7 @@ positional fn name_set(w: &Texts.Writer, set: u32) {
     w.write("squares below 99.9 %")
   } else {
     w.write("below ")
-    pointed(&w, share_below(clamp(set - 1, 0, cuts - 1)), 1)
+    w.write_steps(share_below(clamp(set - 1, 0, cuts - 1)), 1)
     w.write(" %")
   }
 }
@@ -1525,7 +1587,7 @@ positional fn tell(m: &Bench, test: Test, found: Best, part: [u8]) {
   let number = stack(Texts.Writer(to = stack([u8; 32])))
   if found.has {
     number.write(if t.is_less then "-" else "+")
-    if t.hundredths >= Samples.most_told { number.write("more") } else { pointed(&number, t.hundredths, 2) }
+    if t.hundredths >= Samples.most_told { number.write("more") } else { number.write_steps(t.hundredths, 2) }
   }
   column_right(&w, number.shortened(), t_width)
   let value: [u8] = if test.values == one_value then "fixed" else (value_names[found.value] else "drawn")
@@ -1544,9 +1606,9 @@ positional fn tell(m: &Bench, test: Test, found: Best, part: [u8]) {
     w.write_number(found.counted)
     if found.set <= cuts {
       w.write(if t.is_less then ", less by " else ", more by ")
-      pointed(&w, t.apart, 3)
+      w.write_steps(t.apart, 3)
       w.write(" of ")
-      pointed(&w, t.mean, 3)
+      w.write_steps(t.mean, 3)
     }
   }
   w.write("\n")
@@ -1676,7 +1738,7 @@ positional fn name_processor(w: &Texts.Writer) {
 positional fn microcode(more: &Supplies.Supply) -> [u8] {
   let text = FileSystem.read("/proc/cpuinfo", 1 << 24, &more, stack(SystemErrors.Failure)) else { return "" }
   let at = Texts.find(text = text, part = "microcode") else { return "" }
-  let line = text[at..at + Texts.end_of_part(text[at..], '\n')]
+  let line = text[at..Texts.line_end(text, at)] else ""
   let colon = first_position(for it in line where it == ':') else { return "" }
   return Texts.trimmed(line[colon + 1..])
 }
@@ -1702,23 +1764,14 @@ positional fn clock(m: &Bench, to: &[u64; 2]) {
     before = now
     if gone == 0 or gone >> 32 != 0 { continue }
     least = min(least, gone)
-    // Euclid's rule.
-    var a = gone
-    var b = step
-    for _ in 0..64 {
-      if b == 0 { break }
-      let rest = a % b
-      a = b
-      b = rest
-    }
-    step = a
+    step = Integers.gcd(a = gone, b = step)
   }
   to[0] = if least == greatest(u64) then 0 else least
   to[1] = step
 }
 
 // A loop over 64 bytes, which code for ISA 2 does in one register of 64 bytes, and that for ISA 1 in two of 32.
-fn widest(to: ptr) -> u64 {
+unsafe fn widest(to: ptr) -> u64 {
   let row = view_from_pointer(&[u8], to, 64)
   for i in 0..64 { row[i] = wrap(row[i] + row[i]) }
   return 0
@@ -1727,7 +1780,7 @@ fn widest(to: ptr) -> u64 {
 // Whether this is code for ISA 2 (`link --isa upper`). No source can ask that, since a program does the same as either, so
 // this looks at the code of [widest]: only an instruction of AVX-512 begins with the byte 62h, code for ISA 1 has none
 // of them, and as code for ISA 2 [widest] begins with one, the load of its 64 bytes.
-fn is_upper() -> bool { return load(u8, address(widest)) == 0x62 }
+fn is_upper() -> bool { return unsafe { load(u8, address(widest)) == 0x62 } }
 
 // ---- The command
 
@@ -1737,7 +1790,7 @@ positional fn usage() -> u32 {
   return 2
 }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let p = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
   if not p.open(start, &why) { return p.end(2) }
@@ -1774,25 +1827,25 @@ positional fn measured(p: &Program.Program, given: [Environment.Argument]) -> u3
   if takes_number { return usage() }
   let t = stack(Table)
   tests(t = &t)
-  let memory = Os.reserve(bytes = room + 3 * 4096 + 8 * batch * 8)
-  if memory == null {
+  let memory = unsafe { Os.reserve(bytes = room + 3 * 4096 + 8 * batch * 8) }
+  if unsafe { memory == null } {
     Console.write_error("sametime: the system gives no memory\n")
     return 2
   }
   let m = stack(Bench)
-  m.records = memory
-  m.classes = memory + room + 4096
-  m.times = m.classes + 8 * batch
-  m.sorted = m.times + 8 * batch
-  m.spare = m.sorted + 8 * batch
-  m.aside = m.spare + 8 * batch
-  m.draws = m.aside + 2 * 4096
+  unsafe { m.records = memory }
+  unsafe { m.classes = memory + room + 4096 }
+  unsafe { m.times = m.classes + 8 * batch }
+  unsafe { m.sorted = m.times + 8 * batch }
+  unsafe { m.spare = m.sorted + 8 * batch }
+  unsafe { m.aside = m.spare + 8 * batch }
+  unsafe { m.draws = m.aside + 2 * 4096 }
   m.wanted = wanted
   m.is_upper = is_upper()
   m.has_sha = Cpu.features() & .sha != .none
   m.counts_cycles = has_cycles() and not takes_time
   m.tells_each = tells_each
-  store(u64, m.draws, time_stamp() | 1)
+  unsafe { store(u64, m.draws, time_stamp() | 1) }
   if lists {
     for i in 0..t.count {
       let test = t.list[i]
@@ -1860,8 +1913,7 @@ positional fn measured(p: &Program.Program, given: [Environment.Argument]) -> u3
   let named = stack(Texts.Writer(to = stack([u8; 4096])))
   for i in 0..t.count {
     let test = t.list[i]
-    if words.count != 0
-        and not any(for word in words.used() { Texts.find(text = test.name, part = word.text) != none }) {
+    if words.count != 0 and not any(for word in words.used() { Texts.contains(text = test.name, part = word.text) }) {
       continue
     }
     run_test(&m, test, &all, &named)
@@ -1914,3 +1966,5 @@ positional fn measured(p: &Program.Program, given: [Environment.Argument]) -> u3
   Console.write(end.shortened())
   return if all.blind != 0 or all.seeing != 0 then 1 else 0
 }
+
+program SameTime { entry SameTime }

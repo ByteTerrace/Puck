@@ -1,0 +1,4 @@
+// says W012 "Unsupported target combination for Dock"
+target Dock { chip x86_64 isa baseline abi win64 format elf entry exit }
+module Main
+entry(start: ptr) -> u32 { return 1 }

@@ -42,6 +42,7 @@ import Kinds
 import Lists
 import Pir
 import Spans
+import Views
 
 /// In place of a number of a row: there is none.
 export const nowhere: u32 = greatest(u32)
@@ -148,7 +149,7 @@ export enum Op {
   alloc              /// Asks the source at the first for as many elements as the second says.
   erase              /// Writes zeros over all that a view shows, which stays.
   reveal             /// Gives a secret as a public value.
-  // ---- Addresses, which only a raw module has
+  // ---- Addresses
   offset             /// An address and so many bytes.
   address            /// The address of a place or of a function.
   place_at           /// The place of something of its type at an address.
@@ -558,8 +559,8 @@ export flags Traits: u8 {
   limited = 8
   /// A [Op.branch] that is an `and`, an `or` or a choice of values, and no statement.
   choice = 16
-  /// The value lies in a place that other threads write too.
-  shared = 32
+  /// The source accepts the memory contract of this operation.
+  answered = 32
   /// A [Op.check] whose `else` stands for more than this.
   covered = 64
   /// Nothing reads what it gives.
@@ -683,6 +684,11 @@ export positional fn show(of: &Rows, code: Code, to: &Body) -> bool {
 /// The step [at].
 export positional fn step(b: &Body, at: u32) -> Step { return b.steps[at] else Step() }
 
+/// The innermost region of [b] that has the step [at]. A region that stands in another one has a higher number.
+export positional fn region_of(b: &Body, at: u32) -> u32 {
+  return sat(u32(Views.last_position(items = b.regions, matches = (one) { at >= one.first and at < one.end }) else 0))
+}
+
 /// The step behind the step [at] and all that its regions have.
 export positional fn behind(b: &Body, at: u32) -> u32 {
   var end = sat(at + 1)
@@ -698,6 +704,17 @@ export positional fn behind(b: &Body, at: u32) -> u32 {
 /// The value [at].
 export positional fn value(b: &Body, at: u32) -> Value { return b.values[at] else Value() }
 
+/// The value that [v] is, or is an atom of, through atoms of atoms. A number that the body does not have stays.
+export positional fn whole_of(b: &Body, v: u32) -> u32 {
+  var at = v
+  while true bound greatest(u32) {
+    let one = b.values[at] else { break }
+    if one.is != .atom { break }
+    at = one.of
+  }
+  return at
+}
+
 /// The values that [step] reads.
 export positional fn reads(b: &Body, step: Step) -> [u32] { return step.operands.view(b.operands) else [] }
 
@@ -709,6 +726,19 @@ export positional fn maker(b: &Body, at: u32) -> Step {
 
 /// The operand [nth] of [step], or [nowhere].
 export positional fn read(b: &Body, step: Step, nth: u32) -> u32 { return b.reads(step)[nth] else nowhere }
+
+/// The place that an address or selection comes from. A load, a join and a call each lose the origin.
+export positional fn base(b: &Body, at: u32) -> u32 {
+  var v = at
+  while v != nowhere bound nowhere {
+    let step = b.maker(v)
+    match step.op {
+      member, element, holding, whole, holder, offset, address, place_at { v = b.read(step, 0) }
+      else { break }
+    }
+  }
+  return v
+}
 
 /// Whether [op] ends the region in which it stands.
 export positional fn is_end(op: Op) -> bool { return op == .leave or op == .again or op == .answer or op == .fault }
@@ -768,6 +798,27 @@ export positional fn machine(op: Op) -> Pir.Op {
   }
 }
 
+/// The step that the sign [text] stands for, between two operands, or [Op.nothing] for any other text.
+export positional fn of_sign(text: [u8]) -> Op {
+  return if text == "+" then .add
+      else if text == "-" then .subtract
+      else if text == "*" then .multiply
+      else if text == "/" then .divide
+      else if text == "%" then .remainder
+      else if text == "&" then .bits_and
+      else if text == "|" then .bits_or
+      else if text == "^" then .bits_xor
+      else if text == "<<" then .shift_left
+      else if text == ">>" then .shift_right
+      else if text == "==" then .equal
+      else if text == "!=" then .unequal
+      else if text == "<" then .less
+      else if text == "<=" then .at_most
+      else if text == ">" then .greater
+      else if text == ">=" then .at_least
+      else .nothing
+}
+
 /// The comparison that holds where [op] does not.
 export positional fn opposite(op: Op) -> Op {
   return match op {
@@ -777,17 +828,6 @@ export positional fn opposite(op: Op) -> Op {
     at_most { .greater }
     greater { .at_most }
     at_least { .less }
-    else { op }
-  }
-}
-
-/// The comparison that says the same of its operands the other way round.
-export positional fn mirrored(op: Op) -> Op {
-  return match op {
-    less { .greater }
-    at_most { .at_least }
-    greater { .less }
-    at_least { .at_most }
     else { op }
   }
 }

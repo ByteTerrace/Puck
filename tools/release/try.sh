@@ -11,7 +11,7 @@ checker="trial/puckc-release$suffix"
 chmod +x "$checker"
 mv release/puckc-release.txt list.txt
 [[ $("$checker" name list.txt) == "$landing" ]]
-grep -Fx 'channel vnext' list.txt
+grep -Fx 'channel preview' list.txt
 "$checker" check list.txt download release
 mkdir installed work
 "$tar" -xf "release/puckc-$landing-$platform.tar" -C installed

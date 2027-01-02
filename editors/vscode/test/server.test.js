@@ -167,9 +167,25 @@ test('a new name goes everywhere, and one that is taken nowhere', async () => {
   // What a module keeps to itself: its uses, its declaration and the link in a comment.
   counts.put('example {', '// How many there are.\nconst many: u32 = 3\n\n/// Gives [many].\nexport fn all() -> u32 { return many }\n\nexample {');
   await counts.right();
+  const link = await counts.ask('textDocument/hover', { position: counts.at('[many]', 2) });
+  assert.match(link.contents.value, /const many: u32/);
+  assert.deepEqual(link.range, { start: counts.at('[many]', 1), end: counts.at('[many]', 5) });
+  assert.equal(await counts.ask('textDocument/hover', { position: counts.at('Gives') }), null);
   await counts.ask('textDocument/semanticTokens/full');
   const own = await counts.ask('textDocument/rename', { position: counts.at('many:'), newName: 'most' });
   assert.equal(own.changes[counts.uri].length, 3);
+});
+
+test('an editor of a large text asks for the sorts of the names in some of its lines', async () => {
+  const { data } = await counts.ask('textDocument/semanticTokens/full');
+  const lines = [];
+  for (let k = 0, line = 0; k < data.length; k += 5) lines.push([line += data[k], data.slice(k + 2, k + 5)]);
+  const part = await counts.ask('textDocument/semanticTokens/range', { range: { start: { line: 4, character: 0 }, end: { line: 6, character: 0 } } });
+  assert.equal(part.data[0], 4);
+  const some = [];
+  for (let k = 0, line = 0; k < part.data.length; k += 5) some.push([line += part.data[k], part.data.slice(k + 2, k + 5)]);
+  assert.ok(some.length > 0 && some.length < lines.length);
+  assert.deepEqual(some, lines.filter(([line]) => line === 4 || line === 5));
 });
 
 test('a rename that is not applied writes nothing', async () => {
@@ -217,6 +233,15 @@ test('a block is tried where it stands', async () => {
   const tried = await editor.until('the blocks after saving', () => editor.heard.find(message => message.method === 'puck/tried'));
   assert.equal(tried.params.passed, true);
   await counts.right();
+});
+
+test('a block is tried without the others of its text', async () => {
+  counts.put('example { twice(1) == 4 }', 'example { twice(1) == 5 }\n\nexample { twice(1) == 4 }');
+  const [wrong, right] = await counts.ask('puck/blocks');
+  const one = await counts.ask('puck/try', { line: right.range.start.line });
+  assert.deepEqual([one.passed, one.failures, one.blocks], [true, [], [{ line: right.range.start.line, passed: true }]]);
+  const both = await counts.ask('puck/try');
+  assert.deepEqual(both.blocks, [{ line: wrong.range.start.line, passed: false }, { line: right.range.start.line, passed: true }]);
 });
 
 test('a file that comes and goes changes the program', async () => {

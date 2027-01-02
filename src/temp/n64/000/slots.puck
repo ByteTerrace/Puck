@@ -1,0 +1,279 @@
+/// The three pilots of the book on a ring that turns: each has a picture of the level he has come to, and where nobody
+/// is, the sign of the Alliance turns. The original has this in `title_frontend.c`.
+module Slots
+import Doubles
+import Frames
+import Lobbies
+import Menus
+import Rosters
+import Saves
+import Sheets
+import Singles
+import Waves
+
+// Numbers that the original writes out.
+const n3: Singles.Single = Singles.of("3")
+const n0_33333334: Singles.Single = Singles.of("0.33333334")
+const n2_0944057: Singles.Single = Singles.of("2.0944057")
+const n2: Singles.Single = Singles.of("2")
+const n0_5: Singles.Single = Singles.of("0.5")
+const n180: Singles.Single = Singles.of("180")
+const n128: Singles.Single = Singles.of("128")
+const n140: Singles.Single = Singles.of("140")
+const n20: Singles.Single = Singles.of("20")
+const n0_37: Singles.Single = Singles.of("0.37")
+const n512: Singles.Single = Singles.of("512")
+const n640: Singles.Single = Singles.of("640")
+const n256: Singles.Single = Singles.of("256")
+const n160: Singles.Single = Singles.of("160")
+const n1_2717: Singles.Single = Singles.of("1.2717")
+const n254: Singles.Single = Singles.of("254")
+const n255: Singles.Single = Singles.of("255")
+const n0_4: Singles.Single = Singles.of("0.4")
+const n0_005: Singles.Single = Singles.of("0.005")
+const n0_0352: Singles.Single = Singles.of("0.0352")
+const n0_02842: Singles.Single = Singles.of("0.02842")
+const n2_3: Singles.Single = Singles.of("2.3")
+const n15: Singles.Single = Singles.of("15")
+const n90: Singles.Single = Singles.of("90")
+const long_90: Doubles.Double = Doubles.of("90")
+const n3_5: Singles.Single = Singles.of("3.5")
+
+const zero = Singles.zero
+const one = Singles.one
+const panes_most = Sheets.panes_most
+const pi: Singles.Single = Singles.of("3.1415927")
+
+export const count = Saves.pilots_most
+export enum Step: u8 { comes = 0 goes = 1 shows = 2 stands = 3 waits = 4 }
+export struct Slot without == {
+  picture: Lobbies.Backdrop
+  x: i16 = 0
+  y: i16 = 0
+  near: Singles.Single                        // How near it stands on the ring.
+  is_empty: bool = true
+  is_there: bool = false
+  fade: Singles.Single
+  scale: Singles.Single
+  key: u32 = 0
+  name: [u8; 8]                               // The picture that comes next.
+  step: Step = .stands
+  turned: Singles.Single                      // How far the sign has turned.
+}
+export struct Ring without == {
+  slots: [Slot; count]
+  chosen: u32 in 0..count = 0
+  part: Singles.Single                        // How far it is between two pilots.
+  speed: Singles.Single
+  has_words: bool = false                     // The next pilot's name is on the page already.
+  words: Singles.Single                       // How much of the words is seen.
+}
+
+export positional fn clear_all(r: &Ring) {
+  for i in 0..count {
+    let s = &r.slots[i]
+    s.x = 0
+    s.y = 0
+    s.near = one
+    s.is_empty = true
+    s.is_there = false
+    s.fade = zero
+    s.scale = one
+    s.key = 0
+    for n in 0..8 { s.name[n] = 0 }
+    s.step = .stands
+    s.turned = zero
+  }
+}
+/// Has another picture come.
+export positional fn choose(r: &Ring, n: u32 in 0..count, name: [u8]) {
+  for i in 0..8 { r.slots[n].name[i] = if i < 7 then (name[i] else 0) else 0 }
+  r.slots[n].step = .waits
+}
+const nobody: [u8] = "---"
+export positional fn forget_name(m: &Menus.Menu, n: u32 in 0..count) {
+  for i in 0..4 { m.cards[n].name[i] = nobody[i] else 0 }
+}
+/// Reads the pilots of the book.
+export positional fn read(l: &Lobbies.Lobby, m: &Menus.Menu, r: &Ring, sheet: Lobbies.Backdrop) {
+  r.chosen = u32(l.keeper.book.now) % count
+  m.turn = (3 - r.chosen) % 3
+  for i in 0..count {
+    let t = stack(Lobbies.Line())
+    let has = Saves.has_pilot(l.keeper, i)
+    m.cards[i].is_there = has
+    if has {
+      Saves.mend_pilot(&l.keeper, i)
+      Lobbies.add_text(&t, "level")
+      Lobbies.add_number(&t, min(u32(l.keeper.book.pilots[i].done), 15))
+      var long: u32 = 4
+      for n in 0..4u32 {
+        m.cards[i].name[n] = l.keeper.book.pilots[i].name[n]
+        if m.cards[i].name[n] == 0 and long == 4 { long = n }
+      }
+      if long != 3 { forget_name(&m, i) }
+      m.cards[i].rank = u32(l.keeper.book.pilots[i].rank)
+    } else {
+      m.cards[i].rank = 0
+      forget_name(&m, i)
+      Lobbies.add_text(&t, "empty")
+    }
+    Menus.show_medals(&l, m, i, has)
+    Lobbies.take_tiles(&l, r.slots[i].picture, sheet, i * 20)
+    choose(&r, i, Lobbies.line_of(t))
+    r.slots[i].fade = zero
+    r.slots[i].scale = one
+  }
+  place(&l, &r, Singles.whole(i32(m.turn)).over(n3))
+}
+/// Puts the pictures where they belong on the ring.
+export positional fn place(l: &Lobbies.Lobby, r: &Ring, at: Singles.Single) {
+  let turned = if r.speed.above(zero) then at.minus(n0_33333334) else at
+  for i in 0..count {
+    let s = &r.slots[i]
+    let pane = s.picture.pane
+    if pane >= panes_most { continue }
+    let by = Singles.whole(i32(i)).times(n2_0944057)
+    let angle = n2.times(turned.plus(n0_5)).times(pi)
+    s.x = wrap(i16(Waves.sine(angle.plus(by)).times(n180).minus(n128).cut()))
+    s.y = wrap(i16(Waves.cosine(angle.plus(by)).times(n140).minus(n20).cut()))
+    s.near = Waves.cosine(n2.times(turned).times(pi).plus(by)).times(n0_37).plus(one).minus(n0_37)
+    let p = &l.board.panes[pane]
+    let wide = s.near.times(n512).over(n640)
+    p.x = Singles.whole(i32(s.x)).plus(one.minus(wide).times(n0_5).times(n256))
+    p.y = Singles.whole(i32(s.y)).plus(one.minus(s.near).times(n0_5).times(n160))
+    p.wide = wide
+    p.high = s.near
+  }
+}
+/// Turns the ring on, and changes the words when the next one is nearer.
+export positional fn turn(l: &Lobbies.Lobby, m: &Menus.Menu, r: &Ring, rom: [u8]) {
+  var words = one
+  if not r.speed.same(zero) {
+    r.part = r.part.plus(r.speed.times(l.time).over(n1_2717))
+    if r.part.at_most(zero) or r.part.at_least(one) {
+      r.speed = zero
+      r.part = zero
+    }
+    words = Lobbies.ease(if r.part.above(n0_5) then one.minus(one.minus(r.part).times(n2))
+        else one.minus(r.part.times(n2)))
+    for i in 0..4u32 { Sheets.fade(&l.board, Menus.large, i, Sheets.byte_of(words.times(n254))) }
+    if (r.part.above(n0_5) and r.speed.above(zero)) or (r.part.less(n0_5) and r.speed.less(zero)) {
+      if not r.has_words {
+        r.chosen = Menus.take_cards(&l, &m)
+        Menus.write_items(&l, &m, rom, 0xF, false)
+        r.has_words = true
+      }
+    }
+  }
+  r.words = words
+}
+positional fn is_nobody(name: [u8; 8]) -> bool {
+  let of: [u8] = "empty"
+  for i in 0..8 { if name[i] != (of[i] else 0) { return false } }
+  return true
+}
+/// Lets the pictures come and go.
+export positional fn update(l: &Lobbies.Lobby, r: &Ring, rom: [u8], w: &Rosters.Works) {
+  var come: u32 = 0
+  for i in 0..count {
+    if r.slots[i].step == .comes {
+      come = Lobbies.has_come(&l)
+      break
+    }
+  }
+  for j in 0..count {
+    let i = (r.chosen + j) % 3
+    match r.slots[i].step {
+      waits {
+        let s = &r.slots[i]
+        if s.fade.above(zero) { s.fade = s.fade.minus(l.time) }
+        if s.fade.at_most(zero) {
+          s.fade = zero
+          s.key = Lobbies.send_for(&l, rom, &w, &s.picture, s.name[..])
+          s.is_there = false
+          s.step = .comes
+        }
+      }
+      comes {
+        if come == 0 { continue }
+        for k in 0..count {
+          if r.slots[k].key != come { continue }
+          r.slots[k].is_there = true
+          r.slots[k].step = .shows
+          r.slots[k].is_empty = is_nobody(r.slots[k].name)
+          break
+        }
+      }
+      goes {
+        r.slots[i].fade = r.slots[i].fade.minus(l.time)
+        if r.slots[i].fade.less(zero) {
+          r.slots[i].fade = zero
+          r.slots[i].step = .stands
+        }
+      }
+      shows {
+        r.slots[i].fade = r.slots[i].fade.plus(l.time)
+        if r.slots[i].fade.above(one) {
+          r.slots[i].fade = one
+          r.slots[i].step = .stands
+        }
+      }
+      stands { }
+    }
+  }
+  for i in 0..count {
+    let pane = r.slots[i].picture.pane
+    if pane >= panes_most { continue }
+    let part = r.slots[i].fade.times(r.slots[i].scale)
+    let look = l.board.panes[pane].look & ~Sheets.Look(3)
+    l.board.panes[pane].look = if part.above(zero) and part.less(one) then look | Sheets.Look(3) else look
+    let clear = Sheets.byte_of(part.times(n255))
+    Sheets.set_clear(&l.board, pane, clear)
+    Sheets.show(&l.board, Menus.usual, pane, clear != 0)
+  }
+}
+/// Lets the other pilots fade, or the one in front too, and the words.
+export positional fn fade(
+  l: &Lobbies.Lobby,
+  r: &Ring,
+  to: Singles.Single,
+  pictures: bool,
+  words: bool,
+  with_chosen: bool,
+  without_others: bool,
+) {
+  if words { for i in 2..5u32 { Sheets.fade(&l.board, Menus.large, i, Sheets.byte_of(to.times(n254))) } }
+  if not pictures { return }
+  for i in 0..count { if (if i == r.chosen then with_chosen else not without_others) { r.slots[i].scale = to } }
+}
+/// Puts the signs of those places before the camera where nobody is.
+export positional fn put_signs(v: &Lobbies.View, r: &Ring) {
+  for i in 0..count {
+    let s = &r.slots[i]
+    if not s.is_empty { continue }
+    let scale = one.times(n0_4).times(s.near).times(s.fade).times(s.scale)
+    if not scale.above(n0_005) { continue }
+    let at = Frames.Point(
+      x = Singles.whole(i32(s.x)).plus(n128).times(n0_0352),
+      y = Singles.whole(i32(s.y)).plus(n160).times(n0_02842).minus(n2_3),
+      z = n15,
+    )
+    let frame = stack(Frames.Frame())
+    Frames.set_scale(&frame, scale, scale, scale)
+    Frames.turn_by(&frame, .x, n180)
+    s.turned = s.turned.plus(s.near.times(n0_5).plus(n2))
+    let angle = Lobbies.rest(s.turned, n180).minus(n90)
+    s.turned = s.turned.plus(Lobbies.ease(Doubles.longer(angle.size_of()).over(long_90).shorter()).times(n3_5))
+    Frames.turn_by(&frame, .y, angle)
+    Frames.turn_by(&frame, .z, n180)
+    move_by(&frame, at)
+    Lobbies.put(&v, .sign, i, 0, frame)
+  }
+}
+/// Moves a thing.
+export positional fn move_by(m: &Frames.Frame, by: Frames.Point) {
+  m.m[9] = m.m[9].plus(by.x)
+  m.m[10] = m.m[10].plus(by.y)
+  m.m[11] = m.m[11].plus(by.z)
+}

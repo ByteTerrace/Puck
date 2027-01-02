@@ -183,8 +183,8 @@ positional fn gives_truth(k: &Proof.Knowledge, own: Core.Step) -> bool {
 
 export positional fn open_of(k: &Proof.Knowledge, at: u32) -> Proof.Open {
   let all = k.opened.used()
-  return first(for n in 0..length(all) where all[length(all) - 1 - n].step == at { all[length(all) - 1 - n] })
-      else Proof.Open()
+  let n = Views.last_position(items = all, matches = (it) { it.step == at }) else { return Proof.Open() }
+  return all[n]
 }
 
 // Notes what is known here for the construct [to], which the step [step] leaves.
@@ -435,7 +435,7 @@ positional fn hands_on(k: &Proof.Knowledge, one: Proof.Open, step: u32, is_failu
 }
 
 // The most values of a construct that are looked at beside each other.
-export const most_paired: u32 = 4
+const most_paired: u32 = 4
 
 // Notes how the numbers are to each other that the step [step] hands on to the construct [one], by the values that this
 // gives: two that change together can stay beside each other where neither stays beside anything else.
@@ -878,8 +878,8 @@ positional fn merged(
 // Puts behind [to] the numbers beside which the way [way] knows the number [own].
 positional fn others_of(k: &Proof.Knowledge, to: &Lists.List(u32), way: Proof.Way, own: u32) {
   for one in (way.gaps.view(k.gaps.used()) else []) {
-    if one.own != own or to.count >= 6 or any(for had in to.used() { had == one.other }) { continue }
-    k.room.push(&to, one.other)
+    if one.own != own or to.count >= 6 { continue }
+    k.room.push_new(&to, one.other)
   }
 }
 
@@ -1027,7 +1027,7 @@ positional fn given_in(k: &Proof.Knowledge, way: Proof.Way, nth: u32, of: u32) -
 positional fn near_by(k: &Proof.Knowledge, to: &Lists.List(u32), atom: u32, one: Proof.Open, goes_on: bool) {
   if to.count >= 6 { return }
   let is_new = not Proof.was_there(&k, atom, one)
-  if not is_new and not any(for had in to.used() { had == atom }) { k.room.push(&to, atom) }
+  if not is_new { k.room.push_new(&to, atom) }
   if not goes_on { return }
   let from = to.count
   puts_beside(&k, &to, atom, one)
@@ -1052,8 +1052,8 @@ positional fn puts_beside(k: &Proof.Knowledge, to: &Lists.List(u32), atom: u32, 
 }
 
 positional fn near_by_one(k: &Proof.Knowledge, to: &Lists.List(u32), atom: u32, one: Proof.Open) {
-  if to.count >= 6 or not Proof.was_there(&k, atom, one) or any(for had in to.used() { had == atom }) { return }
-  k.room.push(&to, atom)
+  if to.count >= 6 or not Proof.was_there(&k, atom, one) { return }
+  k.room.push_new(&to, atom)
 }
 
 // The greater of [floor] and how much [a] is more than [b] at most, in the way [way].

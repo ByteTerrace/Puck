@@ -9,8 +9,6 @@ const { Editor, Text, folder } = require('./editor.js');
 after(() => fs.rmSync(folder, { recursive: true, force: true }));
 
 const all = 'check of all', one = 'check for one text', look = 'look at one text';
-// The server checks only whole programs so far. What needs an early check for one text, or a look at one, waits.
-const second_step = { skip: 'waits for the second step: no check or look at one text yet' };
 const work = (name, count) => Array.from({ length: count }, (_, k) => `
 /// Works on [a] and [b], as number ${k}.
 export fn ${name}${k}(a: u32 in 0..=1000, b: u32 in 1..=1000) -> u32 in 0..=2000 {
@@ -38,7 +36,7 @@ const traces = editor => editor.heard.filter(x => x.method === '$/logTrace').map
 const hears = (editor, what) => editor.until(what, () => traces(editor).includes(what));
 async function gone(editor) { editor.child.stdin.end(); await editor.ended; }
 
-test('the first mistake shows before the check of all is done', second_step, async () => {
+test('the first mistake shows before the check of all is done', async () => {
   const { editor, top } = await opened(24, 60, small.replace('Part0.step0', 'Part0.stop0'));
   try {
     await top.wrong('N010');
@@ -47,7 +45,7 @@ test('the first mistake shows before the check of all is done', second_step, asy
   } finally { await gone(editor); }
 });
 
-test('a new text does not wait for the first check of all, which goes on', second_step, async () => {
+test('a new text does not wait for the first check of all, which goes on', async () => {
   const { editor, top } = await opened(24, 60, small);
   try {
     await hears(editor, `${all}: begins`);
@@ -80,7 +78,7 @@ test('a later check of all gives way to a new text', async () => {
   } finally { await gone(editor); }
 });
 
-test('a question about what is known does not wait for a check, and does not end it', second_step, async () => {
+test('a question about what is known does not wait for a check, and does not end it', async () => {
   const { editor, top } = await opened(24, 60, small);
   try {
     await hears(editor, `${all}: begins`);
@@ -92,7 +90,7 @@ test('a question about what is known does not wait for a check, and does not end
   } finally { await gone(editor); }
 });
 
-test('a look at a long text gives way to a new one', second_step, async () => {
+test('a look at a long text gives way to a new one', async () => {
   const { editor, top } = await opened(1, 1, `/// Long.\nmodule Top\n${work('step', 1500)}`);
   try {
     await hears(editor, `${all}: done`);
@@ -108,7 +106,7 @@ test('a look at a long text gives way to a new one', second_step, async () => {
   } finally { await gone(editor); }
 });
 
-test('a question about what is known does not end the look at a long text', second_step, async () => {
+test('a question about what is known does not end the look at a long text', async () => {
   const { editor, top } = await opened(1, 1, `/// Long.\nmodule Top\n${work('step', 1500)}`);
   try {
     await hears(editor, `${all}: done`);
@@ -123,7 +121,7 @@ test('a question about what is known does not end the look at a long text', seco
   } finally { await gone(editor); }
 });
 
-test('beside a look, a name whose declaration has just changed leads to no other', second_step, async () => {
+test('beside a look, a name whose declaration has just changed leads to no other', async () => {
   const { editor, top } = await opened(1, 1, `/// Long.\nmodule Top\n${work('step', 1500)}`);
   try {
     await hears(editor, `${all}: done`);
@@ -152,8 +150,6 @@ test('what one server checked is there for the next one', async () => {
 test('the check of all ends with the editor', async () => {
   const { editor, top } = await opened(24, 60, small);
   await hears(editor, `${all}: begins`);
-  
   await gone(editor);
-  // With the second step the check and the look for one text stand in front of these.
-  assert.deepEqual(traces(editor), [`${all}: begins`, `${all}: given up`]);
+  assert.deepEqual(traces(editor), [`${one}: begins`, `${one}: done`, `${all}: begins`, `${all}: given up`]);
 });

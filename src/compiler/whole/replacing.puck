@@ -140,9 +140,9 @@ positional fn sides(room: &Supplies.Supply, body: &Pir.Body, ask: u32, to: &List
     let a = step_of(&body, one.left)
     let v = read(&body, a, 0)
     let w = read(&body, step_of(&body, one.right), 0)
-    let lanes = type_in(&body, v).lanes
+    let lanes = Pir.type_of(&body, v).lanes
     // All lanes of two vectors stand for these.
-    let is_lane = is_lane_of(&body, one, v, w) and type_in(&body, w).lanes == lanes
+    let is_lane = is_lane_of(&body, one, v, w) and Pir.type_of(&body, w).lanes == lanes
     let alike = if not is_lane then 0 else count(for other in found.used() where is_lane_of(&body, other, v, w))
     if alike != lanes {
       room.push(&to, one)
@@ -178,7 +178,9 @@ positional fn settle(k: &Known, room: &Supplies.Supply, body: &Pir.Body, pairs: 
       and not any(for one in pairs { maker(&body, one.left) != root })
       and not any(for n in 0..length(pairs) { any(for j in 0..n { pairs[j].left == pairs[n].left }) })
   if not is_whole { return Verdict(why = .parts) }
-  if any(for one in pairs { type_in(&body, one.left) != type_in(&body, one.right) }) { return Verdict(why = .types) }
+  if any(for one in pairs { Pir.type_of(&body, one.left) != Pir.type_of(&body, one.right) }) {
+    return Verdict(why = .types)
+  }
   // Where the left side stands, nothing says what a number is that it leaves out. Two conditions could each take another
   // one for it.
   let lefts = stack(Lists.List(u32))
@@ -368,9 +370,9 @@ positional fn is_in_table(m: &Pir.Module, body: &Pir.Body, value: u32) -> bool {
 
 // ---- One function
 
-// Whether [step] only says something of its first operand: between which numbers it lies, that anybody may see it, or
-// how much lies behind it.
-positional fn only_says(step: Pir.Step) -> bool {
+/// Whether [step] only says something of its first operand: between which numbers it lies, that anybody may see it, or
+/// how much lies behind it.
+export positional fn only_says(step: Pir.Step) -> bool {
   if step.op == .prove or step.op == .reveal { return true }
   return step.op == .offset and step.number == 0 and step.extra.count == 0 and (step.holds != 0 or step.shape != 0)
 }
@@ -391,19 +393,18 @@ positional fn read(body: &Pir.Body, step: Pir.Step, nth: u32) -> u32 {
   return plain(&body, Pir.reads(of = &body, step = step)[nth] else nowhere)
 }
 
-// The step that makes [value] in [body], or [nowhere] for a parameter.
-positional fn maker(body: &Pir.Body, value: u32) -> u32 {
+/// The step that makes [value] in [body] ([plain]), or [Pir.nowhere] for a parameter.
+export positional fn maker(body: &Pir.Body, value: u32) -> u32 {
   return (body.values[plain(&body, value)] else Pir.Value(step = nowhere)).step
 }
 
-positional fn step_of(body: &Pir.Body, value: u32) -> Pir.Step {
+/// The step that gives [value] in [body] itself, or `Pir.Step()` where none does.
+export positional fn step_of(body: &Pir.Body, value: u32) -> Pir.Step {
   return body.steps[(body.values[value] else Pir.Value(step = nowhere)).step] else Pir.Step()
 }
 
-positional fn type_in(body: &Pir.Body, value: u32) -> Pir.Type { return (body.values[value] else Pir.Value()).type }
-
-// The number that [value] is in [body], if that is a constant of one lane.
-positional fn number_in(body: &Pir.Body, value: u32) -> u128? {
+/// The number that [value] is in [body] ([plain]), if that is a constant of one lane.
+export positional fn number_in(body: &Pir.Body, value: u32) -> u128? {
   let step = step_of(&body, plain(&body, value))
   if step.op != .constant or step.extra.count != 1 { return none }
   return body.numbers[step.extra.at] else 0
@@ -425,8 +426,8 @@ positional fn is_no(body: &Pir.Body, value: u32) -> bool depth deepest bound mos
   return is_other and (first or (is_no(&body, ended(&body, step.region, nth)) else false))
 }
 
-// What the region [region] of [body] hands on as its result [nth].
-positional fn ended(body: &Pir.Body, region: u32, nth: u32) -> u32 {
+/// What the region [region] of [body] hands on as its result [nth], or [Pir.nowhere]. The region 0 hands on nothing.
+export positional fn ended(body: &Pir.Body, region: u32, nth: u32) -> u32 {
   if region == 0 { return nowhere }
   return Pir.reads(of = &body, step = last_of(&body, region))[nth] else nowhere
 }

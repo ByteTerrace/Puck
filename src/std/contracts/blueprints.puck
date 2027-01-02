@@ -371,13 +371,6 @@ fn is_of(digest: [u8; Sha256.digest_bytes], p: &Pens.Pen) -> bool {
   return p.is_whole() and own == digest
 }
 
-// A list of [item] alone, in the room that [p] has.
-positional fn one(p: &Pens.Pen, item: T) -> [T] where T in zeroed {
-  let made = alloc([T; 1], &p.from) else { return [] }
-  made[0] = item
-  return made
-}
-
 // One thing of every kind goes there and back.
 example {
   let arena = stack(Arenas.Arena)
@@ -392,15 +385,22 @@ example {
   it.arena = 128
   it.source = name
   let place: u32 = 64
-  it.blocks = one(
+  it.blocks = Pens.one(
     &p,
-    Block(key = "Yard", was = one(&p, "Garden"), layout = name, offset = place, bytes = 8, inputs = one(&p, place)),
+    Block(
+      key = "Yard",
+      was = Pens.one(&p, "Garden"),
+      layout = name,
+      offset = place,
+      bytes = 8,
+      inputs = Pens.one(&p, place),
+    ),
   )
-  it.steps = one(&p, place)
-  it.seats = one(&p, Seat(key = "gamepads", layout = name, offset = 0, places = 2, record = name, players = 8))
-  it.ports = one(&p, Port(key = "near", layout = name, offset = 8, bytes = 4, source = "shed.door"))
-  it.exports = one(&p, Export(key = "gate", layout = name, offset = 64, bytes = 4))
-  it.asks = one(
+  it.steps = Pens.one(&p, place)
+  it.seats = Pens.one(&p, Seat(key = "gamepads", layout = name, offset = 0, places = 2, record = name, players = 8))
+  it.ports = Pens.one(&p, Port(key = "near", layout = name, offset = 8, bytes = 4, source = "shed.door"))
+  it.exports = Pens.one(&p, Export(key = "gate", layout = name, offset = 64, bytes = 4))
+  it.asks = Pens.one(
     &p,
     Ask(
       key = "enter",
@@ -417,7 +417,7 @@ example {
       source = "shed.enter",
     ),
   )
-  it.answers = one(
+  it.answers = Pens.one(
     &p,
     Answer(
       key = "leave",
@@ -431,17 +431,17 @@ example {
       answer_at = 45,
     ),
   )
-  it.carries = one(&p, Carry(block = 0, ordinal = 2))
+  it.carries = Pens.one(&p, Carry(block = 0, ordinal = 2))
   let export: u32 = 3
-  it.entries = one(&p, export)
-  it.data = one(&p, Data(key = "level", offset = 16))
+  it.entries = Pens.one(&p, export)
+  it.data = Pens.one(&p, Data(key = "level", offset = 16))
   // A program with no operation is the number of them.
-  it.migrations = one(&p, Migration(from = name, program = [0, 0, 0, 0]))
+  it.migrations = Pens.one(&p, Migration(from = name, program = [0, 0, 0, 0]))
   it.present = 16
-  it.shown = one(&p, Copy(from = 64, to = 0, bytes = 8))
+  it.shown = Pens.one(&p, Copy(from = 64, to = 0, bytes = 8))
   it.picture = name
-  it.targets = one(&p, Target(profile = "deck", tick = 1000000, frame = 11000000))
-  it.pools = one(&p, Pool(name = "plans", bytes = 4096))
+  it.targets = Pens.one(&p, Target(profile = "deck", tick = 1000000, frame = 11000000))
+  it.pools = Pens.one(&p, Pool(name = "plans", bytes = 4096))
   pass(&p, &it)
   let text = p.text.used()
 

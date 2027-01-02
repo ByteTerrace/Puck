@@ -20,8 +20,6 @@ import Multipliers
 // of one and two bits fewer do not give every order.
 const rounds = 8
 
-const golden: u32 = Multipliers.golden >> bits(u32)
-
 // How the bits of the numbers below a limit are cut in two.
 struct Halves { low: u32 in 0..=16 = 0 high: u32 in 0..=16 = 0 }
 positional fn halves(n: u32 in 1..) -> Halves {
@@ -31,7 +29,7 @@ positional fn halves(n: u32 in 1..) -> Halves {
 
 // What round [k] lays on one half by the other.
 positional fn laid(seed: u32, k: u32, half: u32) -> u32 {
-  return Lattices.along(row = wrap(seed + k * golden), x = wrap(i32(half)))
+  return Lattices.along(row = wrap(seed + k * Multipliers.golden_word), x = wrap(i32(half)))
 }
 
 positional fn there(seed: u32, cut: Halves, x: u32) -> u32 {

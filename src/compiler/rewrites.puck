@@ -214,7 +214,7 @@ fn made(terms: [Rules.Term], rule: u32, root: u32, found: Found, work: &Work) ->
   for i in 0..Rules.letters {
     let one = work.nodes.get(found.letters[i]) else { continue }
     let sort = one.kind.sort()
-    let plain = one.kind == .bool or sort == .unsigned or sort == .signed
+    let plain = one.kind == .bool or one.kind.is_integer()
     if not (plain or work.any or (work.exact and (sort == .fixed or sort == .normal))) { return Pir.nowhere }
   }
   let given = given(side = terms[right..], found = found, work = &work) else { return Pir.nowhere }

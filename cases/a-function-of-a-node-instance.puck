@@ -1,0 +1,18 @@
+// puckc check --unreached prints "4 declarations, 0 unreached"
+// A node gives every instance a table of functions, including those outside its entry.
+module Worker
+export fn status() -> u32 { return 1 }
+
+module Starter
+state { }
+export unsafe fn run(host: Host, node: &State, boot: ptr) -> u32 { return 0 }
+
+node Windows {
+  os windows
+  rate 60
+  worlds 16
+  retiring 2
+  Worker()
+  entry Starter()
+  budget { code 16 MiB, gpu 256 MiB, scratch 4 MiB, staging 32 MiB, worlds 64 MiB }
+}

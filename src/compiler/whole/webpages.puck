@@ -1,7 +1,8 @@
 /// `puckc page`: writes a page that has the compiler, the host and the worlds of the checkout in it, and gives it to a
 /// browser of this machine ([PageServing]). `spec/web.md` says what lies in the files.
-raw module WebPages
+module WebPages
 import Arenas
+import Booting
 import CommandLine
 import CommandLines
 import Checkouts
@@ -10,13 +11,16 @@ import Os
 import PageServing
 import Paths
 import Performing
+import Processors
 import Purposes
 import Seeding
 import Shell
 import Standing
 import Stores
 import Supplies
+import Systems
 import Texts
+import Views
 import Workspace
 
 const first_world: [u8] = "pinball"
@@ -24,13 +28,19 @@ const own_files: [[u8]] = [
   "/panel/index.html",
   "/panel/panel.css",
   "/panel/panel.js",
+  "/editor/editor.js",
+  "/editor/editor.css",
   "/interface.js",
+  "/element.js",
   "/page.js",
   "/system.js",
   "/card.js",
 ]
 // The program of what stands around the world, and the interface that it shows.
 const panel_files: [[u8]] = ["/panel/panel_live.puck", "/panel/panel_steps.puck", "/panel/panel.puck"]
+// The program of the editor of the sources. The modules of the editor itself lie in a folder of their own, since any
+// page can have it.
+const editor_files: [[u8]] = ["/editor/editor_live.puck", "/editor/editor_steps.puck"]
 // What a host needs of a store to begin: the objects, which of them the release is, what leads from a plan to its code
 // table, and the file that brings edits.
 // The rest is of the machine that made it.
@@ -73,6 +83,47 @@ export positional fn page(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
       else 0
 }
 
+/// Makes the game in a new output directory: for a system its portable store with the launcher in it, and for UEFI the
+/// folder that a boot medium holds. No host is started.
+export positional fn package(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  let target = CommandLines.value(&typed, CommandLine.opt_platform) else { return CommandLine.invalid }
+  let system = Systems.named(target) else { return CommandLine.invalid }
+  let folder = m.whole(CommandLines.operand(&typed, 0) else "")
+  let out = m.whole(CommandLines.value(&typed, CommandLine.opt_out) else "")
+  if Shell.is_folder(out) or Shell.is_file(out) {
+    return Checkouts.refuse(first = "choose a new output folder, `", second = out, third = "` exists")
+  }
+  let home = Checkouts.home(&m)
+  if home == "" or not Shell.is_folder(folder) {
+    return Checkouts.refuse(first = "package needs a checkout and a world folder: ", second = folder, third = "")
+  }
+  Shell.say("Building the game\n")
+  let root = Performing.prepare(&m, folder, out, system) else { return 1 }
+  if system == .uefi { return lays_out(&m, root) }
+  Shell.say("Building the launcher\n")
+  let paths = stack(Lists.List(Shell.Path))
+  Systems.sources(&m, home, "launcher/shared", &paths)
+  m.room.push(&paths, Shell.Path(text = m.room.joined([home, "/src/host/", Systems.name_of(system)])))
+  Systems.runtime(&m, home, system, &paths)
+  let launcher = Seeding.linked(&m, paths.used(), system, &m.room)
+  if launcher == "" { return 1 }
+  let path = m.room.joined([root, "/launcher", Systems.suffix_of(system)])
+  if not m.write(path, launcher, true) { return Checkouts.cannot(&m, "write", path) }
+  Shell.say(m.room.joined([path, "\n"]))
+  return 0
+}
+
+// Lays out the boot folder of the store at [root], whose host is the program that the firmware starts.
+positional fn lays_out(m: &Shell.Shell, root: [u8]) -> u32 {
+  let host = m.room.joined([root, Stores.host_name, Systems.suffix_of(.uefi)])
+  let program = m.read(host) else { return Checkouts.cannot(&m, "read", host) }
+  let medium = Booting.lay_out(&m, root, program, "", Processors.names[u32(Processors.Processor.x86_64)]) else {
+    return 1
+  }
+  Shell.say(m.room.joined([medium, "\n"]))
+  return 0
+}
+
 // Makes the page in [out]. The folders of worlds [more] count as if they were beside the others. The page has `tree`, the
 // sources of the compiler, only if it [carries] them.
 positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path], carries: bool) -> u32 {
@@ -89,9 +140,13 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path], c
     if not put(&m, m.room.joined([out, "/", Paths.name_of(name)]), text) { return 1 }
   }
   let of_panel = stack(Lists.List(Shell.Path))
-  for name in panel_files { m.room.push(&of_panel, Shell.Path(text = m.room.joined([home, "/src/host/web", name]))) }
+  list_panel(&m, home, &of_panel)
   let panel = Seeding.linked(&m, of_panel.used(), .web, &m.room)
   if panel == "" or not put(&m, m.room.joined([out, "/panel.wasm"]), panel) { return 1 }
+  let of_editor = stack(Lists.List(Shell.Path))
+  if not list_editor(&m, home, &of_editor) { return 1 }
+  let editor = Seeding.linked(&m, of_editor.used(), .web, &m.room)
+  if editor == "" or not put(&m, m.room.joined([out, "/editor.wasm"]), editor) { return 1 }
   // The worlds are apart, as the page shows them before anybody needs the rest.
   let worlds = stack(Lists.List(u8))
   if not add_worlds(&m, m.room.joined([home, "/worlds"]), "/worlds", &worlds) { return 1 }
@@ -119,12 +174,14 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path], c
   add(&m.room, &all, m.room.joined([Performing.shipped, "/code"]), table)
   let made = stack(Lists.List(Shell.Path))
   if not m.list(objects, false, &made) { return 1 }
+  // A system can list them in any order, and the page that a page builds has the same bytes.
+  m.sort_paths(&made.used())
   for one in made.used() {
     let text = m.read(one.text) else { return Checkouts.cannot(&m, "read", one.text) }
     add(&m.room, &all, m.room.joined([Performing.shipped, "/objects/", Paths.name_of(one.text)]), text)
   }
   if not put(&m, m.room.joined([out, "/sources"]), all.used()) { return 1 }
-  let digest = m.room.hex(Standing.digest(&m, m.room.joined([program, host, worlds.used(), all.used()])))
+  let digest = m.room.hex(m.room.sha256(m.room.joined([program, host, worlds.used(), all.used()])))
   if not put(&m, m.room.joined([out, "/version"]), digest) { return 1 }
   if carries {
     if not rest_of_tree(&m, home, out, digest) { return 1 }
@@ -137,8 +194,17 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path], c
   return plays(&m, home, out, work, more)
 }
 
-// Writes `tree`: what a compiler in the page needs beside `sources` and `worlds` to make this page's `puckc.wasm` and
-// `panel.wasm` itself. A page fetches it for the command `page` alone. The compiler's files
+positional fn list_panel(m: &Shell.Shell, home: [u8], to: &Lists.List(Shell.Path)) {
+  for name in panel_files { m.room.push(&to, Shell.Path(text = m.room.joined([home, "/src/host/web", name]))) }
+}
+// Returns `false`, and says so, if the folder cannot be read.
+positional fn list_editor(m: &Shell.Shell, home: [u8], to: &Lists.List(Shell.Path)) -> bool {
+  for name in editor_files { m.room.push(&to, Shell.Path(text = m.room.joined([home, "/src/host/web", name]))) }
+  return m.list_all(m.room.joined([home, "/src/editor"]), ".puck", &to)
+}
+
+// Writes `tree`: what a compiler in the page needs beside `sources` and `worlds` to make this page's `puckc.wasm`,
+// `panel.wasm` and `editor.wasm` itself. A page fetches it for the command `page` alone. The compiler's files
 // are those that [Seeding.files] finds, as for every program it makes of itself: a list of its own here would drift.
 // Their texts lie in memory of their own, which goes again before the worlds are made, for a compiler in a page has 4 GiB
 // and building itself takes nearly all. `/web/tree-of` has the `version` of the page, by which `page.js` refuses another.
@@ -161,8 +227,14 @@ positional fn rest_of_tree(m: &Shell.Shell, home: [u8], out: [u8], version: [u8]
 positional fn put_tree(m: &Shell.Shell, home: [u8], out: [u8], version: [u8]) -> bool {
   let files = stack(Lists.List(Shell.Path))
   if not Seeding.files(&m, home, .web, &files) { return false }
+  // A compiler running inside the page reads the same inventories when it rebuilds itself and its host.
+  for name in stack(["compiler/Web", "targets/Web", "host/Web"]) {
+    m.room.push(&files, Shell.Path(text = m.room.joined([home, "/programs/", name, ".sources"])))
+  }
+  m.room.push(&files, Shell.Path(text = m.room.joined([home, "/programs/host.puck"])))
   for name in own_files { m.room.push(&files, Shell.Path(text = m.room.joined([home, "/src/host/web", name]))) }
-  for name in panel_files { m.room.push(&files, Shell.Path(text = m.room.joined([home, "/src/host/web", name]))) }
+  list_panel(&m, home, &files)
+  if not list_editor(&m, home, &files) { return false }
   // The same bytes on every system: each path as one spelling of it, in one order, once. A name is what stands behind
   // the checkout, which in a page is the root of all files.
   let all_of = m.whole(home)
@@ -170,13 +242,11 @@ positional fn put_tree(m: &Shell.Shell, home: [u8], out: [u8], version: [u8]) ->
   let whole = stack(Lists.List(Shell.Path))
   for one in files.used() { m.room.push(&whole, Shell.Path(text = m.whole(one.text))) }
   m.sort_paths(&whole.used())
-  let once = stack(Lists.List(Shell.Path))
-  for one in whole.used() {
-    if once.count == 0 or (once.get(once.count - 1) else Shell.Path()).text != one.text { m.room.push(&once, one) }
-  }
+  let sorted = whole.used()
+  let kept = Views.drop_repeats(items = sorted, same = (a, b) { a.text == b.text })
   let all = stack(Lists.List(u8))
   add(&m.room, &all, "/web/tree-of", version)
-  return add_sources(&m, once.used(), root, "", &all) and put(&m, m.room.joined([out, "/tree"]), all.used())
+  return add_sources(&m, sorted[0..kept], root, "", &all) and put(&m, m.room.joined([out, "/tree"]), all.used())
 }
 
 // Writes for each folder of worlds a store that a host plays as it is, and the file `plays`, which has a line for each:
@@ -223,7 +293,7 @@ positional fn plays(m: &Shell.Shell, home: [u8], out: [u8], work: [u8], more: [S
       add(&m.room, &bundle, m.room.joined([folder, "/replays/", Paths.name_of(file.text)]), text)
     }
     if not put(&m, m.room.joined([out, "/play/", folder_name]), bundle.used()) { return 1 }
-    for text in stack([folder_name, " ", Paths.name_of(root)]) { m.room.push_all(&plays, text) }
+    m.room.push_parts(&plays, stack([folder_name, " ", Paths.name_of(root)]))
     // The file `edit` of a store has a line for each of its worlds, which begins with the name.
     let edit = m.room.joined([root, "/edit"])
     let listed = m.read(edit) else { return Checkouts.cannot(&m, "read", edit) }

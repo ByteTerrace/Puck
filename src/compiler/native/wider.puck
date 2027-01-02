@@ -3,10 +3,10 @@
 /// run as many turns at once as a register has lanes ([Lanewise]). Both take 64 bytes where the processor has AVX-512.
 /// Ahead of them the loops that gather a bit for each element of a block become a few steps without a loop
 /// ([Positions]). In front of the lanes, places in memory that each turn of a loop stores go into registers ([Keeps]),
-/// and ahead of that a loop asks in front of it what all its turns would answer alike ([Guards]). `and`, `or` and `xor`
-/// of the four words of a long number become one step ([Sidewise]), and two such numbers that a loop compares are read
-/// as two vectors ([FourWords]). In between, the addresses of elements that a loop goes through go on by themselves
-/// ([Paces]).
+/// ahead of that a loop asks in front of it what all its turns would answer alike ([Guards]), and what one turn has
+/// from the turn before is worked out again ([Priors]). `and`, `or` and `xor` of the four words of a long number become
+/// one step ([Sidewise]), and two such numbers that a loop compares are read as two vectors ([FourWords]). In between,
+/// the addresses of elements that a loop goes through go on by themselves ([Paces]).
 ///
 /// A function that has to do with secrets is left as it is. Nothing here makes a jump or an address of a value, but
 /// pieces are wider than what the source says is secret, and the last check on bytes would have to follow them.
@@ -26,6 +26,7 @@ import Paces
 import Pages
 import Pir
 import Positions
+import Priors
 import Purposes
 import Sidewise
 import StructCopies
@@ -65,11 +66,13 @@ positional fn readies(
   if loops { let _ = Guards.split(&c) }
   // In front of the lanes, which may take the turns that ask nothing.
   if turns { let _ = Drains.run(&c, f.effect == .node) }
+  // A number that a turn has from the one before it keeps a loop out of the lanes too.
+  let redone = turns and Priors.run(&c, f.effect == .node, masks, params)
   // In code of a node too, where only what no other thread sees is kept.
   let kept = loops and stores and Keeps.run(&c, f.effect == .node, masks, params)
   // Two members copied together can be one whole lane. Join them before [Lanewise] checks the stride.
   if turns and stores and StructCopies.run(&c, f.effect == .node, if masks then 64 else 32) { return true }
-  return kept
+  return kept or redone
 }
 
 /// Adds to [to], whose room is [room], what [run] would find of each loop of [body], which shows the code of [f], on a
@@ -90,7 +93,7 @@ export positional fn judge(
   c.room.open(&c.arena.source)
   Edited.read(&c, &body)
   let ordered = f.effect == .node
-  if hides or not takes_turns(&body, ordered) {
+  if hides or not takes_turns(&c, ordered) {
     let why: Lanewise.Stays = if hides then .secret else .node
     for at in c.order(0) { if c.step(at).op == .loop { room.push(&to, Lanewise.Judged(stays = why)) } }
   } else {
@@ -99,7 +102,7 @@ export positional fn judge(
     let before = loops_of(&c)
     let _ = Positions.run(&c, masks, body.params, m.tables.used(), m.data.used(), ordered)
     // Such a loop is no loop any more, and all its turns ran in lanes.
-    for _ in loops_of(&c)..before { room.push(&to, Lanewise.Judged()) }
+    room.push_repeated(&to, Lanewise.Judged(), u64(sat(before - loops_of(&c))))
     let _ = readies(&c, f, masks, body.params, true, true, stores)
     Lanewise.judge(&c, masks, body.params, &room, &to, ordered)
   }
@@ -108,11 +111,39 @@ export positional fn judge(
 
 positional fn loops_of(c: &Edited.Code) -> u32 { return count(for at in c.order(0) where c.step(at).op == .loop) }
 
-// Whether a loop of [body] may run several turns at once. Other threads may look at what [ordered] code, that of a
-// node, writes, one word after the other, but not at what a loop does that was taken in from other code
-// ([Pir.Traits.quiet]).
-positional fn takes_turns(body: &Pir.Body, ordered: bool) -> bool {
-  return any(for step in body.steps { step.op == .loop and (not ordered or step.traits & .quiet != .none) })
+// Whether a loop of [c] may run several turns at once. Other threads may look at what [ordered] code, that of a node,
+// writes, one word after the other, but not at what a loop does that was taken in from other code
+// ([Pir.Traits.quiet]). One that only reads gets that mark here: plain loads have no order for another thread
+// (`spec/pir.md` §3.4).
+positional fn takes_turns(c: &Edited.Code, ordered: bool) -> bool {
+  var is_any = false
+  for at in c.order(0) {
+    let step = c.step(at)
+    if step.op != .loop { continue }
+    if ordered and step.traits & .quiet == .none {
+      if not only_reads(&c, step.region) { continue }
+      if let own = &c.steps.used()[at] { own.traits = own.traits | .quiet }
+    }
+    is_any = true
+  }
+  return is_any
+}
+
+// Whether the turns of the loop over [body] do nothing to memory but plain reads, and nothing that gives reads an order.
+// A step that is not known here counts as one that does.
+positional fn only_reads(c: &Edited.Code, body: u32) -> bool {
+  return all(for at in c.order(body) {
+    let op = c.step(at).op
+    Edited.is_expression(op)
+        or op == .load
+        or op == .prove
+        or op == .branch
+        or op == .loop
+        or op == .fault
+        or op == .yield
+        or op == .next
+        or op == .leave
+  })
 }
 
 /// Has [body], which shows the code of [f], move as much at once as a processor with [features] can if it [widens], and
@@ -130,7 +161,6 @@ export positional fn run(
   t.differs = false
   if hides { return true }
   let stores = widens and any(for step in body.steps { step.op == .store })
-  let turns = widens and takes_turns(&body, f.effect == .node)
   let paces = Paces.may_run(&body)
   // A vector that a source makes of four words can be one read, where nothing is stored too.
   let vectors = widens and any(for step in body.steps { step.op == .vector })
@@ -141,6 +171,7 @@ export positional fn run(
   Edited.renew(&c, &t.written)
   c.room.open(&c.arena.source)
   Edited.read(&c, &body)
+  let turns = widens and takes_turns(&c, f.effect == .node)
   let widest: u32 in 32..=64 = if Features.has(features, .avx512) then 64 else 32
   // Ahead of all else, which would find a loop of a few turns to take apart.
   if turns and Positions.may_run(&body) {

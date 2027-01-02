@@ -1,6 +1,6 @@
 /// What one thread has to say to another: it puts letters into a [Box], so whoever does long work can look meanwhile
-/// whether something came. The module is raw because threads share the box by its address.
-raw module Letters
+/// whether something came.
+module Letters
 import Arenas
 import Os
 import Pages
@@ -23,14 +23,15 @@ export struct Box {
 }
 
 /// Opens [box], which is empty, with memory from [by].
-export positional fn open(box: &Box, by: &Pages.System) { box.by = address(by) }
+export positional fn open(box: &Box, by: &Pages.System) { unsafe { box.by = address(by) } }
 
 positional fn lock(box: &Box) {
-  while atomic_exchange(u32, address(box.lock), 1) != 0 unbounded { Os.sleep_ms(milliseconds = 0) }
+  while unsafe { atomic_exchange(u32, address(box.lock), 1) != 0 } unbounded { Os.sleep_ms(milliseconds = 0) }
 }
-positional fn unlock(box: &Box) { let _ = atomic_exchange(u32, address(box.lock), 0) }
+positional fn unlock(box: &Box) { let _ = unsafe { atomic_exchange(u32, address(box.lock), 0) } }
 
-positional fn letter_at(at: u64) -> &[Letter] where length(result) == 1 {
+// The caller owns a live letter or holds the lock of its box.
+positional unsafe fn letter_at(at: u64) -> &[Letter] where length(result) == 1 {
   return view_from_pointer(&[Letter], ptr(at), 1)
 }
 
@@ -38,9 +39,11 @@ positional fn letter_at(at: u64) -> &[Letter] where length(result) == 1 {
 /// [put], or gives it back with [drop]. A thread that must still say something once memory has run out takes the letter
 /// for it ahead of time.
 export positional fn draft(box: &Box, sort: Sort, bytes: u64) -> u64 {
-  let at = u64(Arenas.root(by = &Pages.System(box.by), first = bytes + 65536 else bytes, bytes = size(Letter)))
+  let at = unsafe {
+    u64(Arenas.root(by = &Pages.System(box.by), first = bytes + 65536 else bytes, bytes = size(Letter)))
+  }
   if at == 0 { return 0 }
-  let one = &letter_at(at)[0]
+  let one = unsafe { &letter_at(at)[0] }
   one.sort = sort
   let room = alloc([u8; bytes], &one.arena.source) else {
     one.arena.close()
@@ -50,8 +53,8 @@ export positional fn draft(box: &Box, sort: Sort, bytes: u64) -> u64 {
   return at
 }
 
-/// Puts the letter that [draft] gave into [box]. Any thread may do this. It does nothing with 0.
-export positional fn put(box: &Box, at: u64) {
+/// Puts the letter that [draft] gave into [box]. Give up all access to it. It does nothing with 0.
+export positional unsafe fn put(box: &Box, at: u64) {
   if at == 0 { return }
   lock(&box)
   if box.last == 0 { box.first = at } else { letter_at(box.last)[0].next = at }
@@ -65,8 +68,9 @@ export positional fn put(box: &Box, at: u64) {
 positional fn handed(box: &Box, sort: Sort, text: [u8], to: fn(at: u64)) -> bool {
   let at = draft(&box, sort, length(text))
   if at == 0 { return false }
-  Views.copy(to = &letter_at(at)[0].body, from = text) else {
-    drop(at)
+  let body = unsafe { letter_at(at)[0].body }
+  Views.copy(to = body, from = text) else {
+    unsafe { drop(at) }
     return false
   }
   to(at = at)
@@ -76,7 +80,7 @@ positional fn handed(box: &Box, sort: Sort, text: [u8], to: fn(at: u64)) -> bool
 /// Puts [text] into [box] as a letter of the sort [sort]. Any thread may do this. Returns `false` if the system gives
 /// no memory: then nothing is in the box, and the caller says what is lost.
 export positional fn post(box: &Box, sort: Sort, text: [u8]) -> bool {
-  return handed(&box, sort, text, (at) { put(&box, at) })
+  return handed(&box, sort, text, (at) { unsafe { put(&box, at) } })
 }
 
 // A system that was never given its functions has no memory to give: nothing goes into the box, and the one who posts
@@ -88,15 +92,15 @@ example {
   let calls = stack([u32; 1])
   draft(&box, .message, 5) == 0
   not handed(&box, .message, "reply", (at) { calls[0] = 1 })
-  calls[0] == 0
+  calls[0] == 0 and box.first == 0 and box.last == 0
 }
 
-/// The next letter, which stays where it is, or nothing.
-export positional fn next(box: &Box) -> [Letter] where length(result) <= 1 {
+// A view of the letter would outlive the lock that keeps another reader from taking it.
+positional fn has_letter(box: &Box) -> bool {
   lock(&box)
-  let at = box.first
+  let found = box.first != 0
   unlock(&box)
-  return view_from_pointer([Letter], ptr(at), if at == 0 then 0 else 1)
+  return found
 }
 
 /// Takes the next letter out of [box] and returns its address for [read] and [drop], or 0.
@@ -104,22 +108,22 @@ export positional fn take(box: &Box) -> u64 {
   lock(&box)
   let at = box.first
   if at != 0 {
-    box.first = letter_at(at)[0].next
+    box.first = unsafe { letter_at(at)[0].next }
     if box.first == 0 { box.last = 0 }
   }
   unlock(&box)
   return at
 }
 
-/// The letter that [take] gave.
-export positional fn read(at: u64) -> &[Letter] where length(result) == 1 { return letter_at(at) }
+/// The caller owns the letter that [draft] or [take] gave, until [put] or [drop].
+export positional unsafe fn read(at: u64) -> &[Letter] where length(result) == 1 { return letter_at(at) }
 
-/// Gives back what [take] gave.
-export positional fn drop(at: u64) { letter_at(at)[0].arena.close() }
+/// Gives back a letter from [draft] or [take]. Nothing may use it afterwards.
+export positional unsafe fn drop(at: u64) { letter_at(at)[0].arena.close() }
 
 /// Waits until there is a letter, for at most [timeout] ns.
 export positional fn wait(box: &Box, timeout: u64) {
-  let heard = atomic_add(u32, address(box.bell), 0)
-  if length(next(&box)) != 0 { return }
-  let _ = Os.wait_u32(at = address(box.bell), expected = heard, timeout = timeout)
+  let heard = unsafe { atomic_add(u32, address(box.bell), 0) }
+  if has_letter(&box) { return }
+  let _ = unsafe { Os.wait_u32(at = address(box.bell), expected = heard, timeout = timeout) }
 }

@@ -1,0 +1,1133 @@
+/// The flat screens of the game, `.blo`: panes that hang in each other, pictures, windows and texts, and the materials
+/// that they are drawn with. From `J2DScreen.cpp`, `J2DPane.cpp`, `J2DPictureEx.cpp`, `J2DWindowEx.cpp`,
+/// `J2DTextBoxEx.cpp`, `J2DMaterialFactory.cpp` and `J2DMatBlock.cpp` of the original, for the newer of the two kinds
+/// of file, the only one that the game has.
+///
+/// All files of a screen stand in one piece of bytes, its folder, and a [Shelf] says by which names. [read] makes a
+/// [Layout] of the screen's own file, `Stirs` moves it, and `Sheets` says what is drawn.
+module Layouts
+import Bearings
+import Discs
+import Frames
+import Gekkos
+import Points
+
+export const panes_most: u32 = 512
+export const looks_most: u32 = 384
+export const shelf_most: u32 = 128
+export const moves_most: u32 = 24
+export const depth_most: u32 = 24
+
+/// The files of a folder by their names: where each begins in the piece of bytes.
+export struct Shelf without == {
+  count: u32 in 0..=shelf_most = 0
+  names: [[u8; 32]; shelf_most]
+  at: [u32; shelf_most]
+}
+/// Which file of the shelf has the name [name].
+export positional fn on_shelf(s: Shelf, name: [u8]) -> u32 in 0..shelf_most? {
+  for i in 0..s.count { if until_zero(s.names[i]) == name { return i } }
+  return none
+}
+
+export struct Box without == { left: Gekkos.Single top: Gekkos.Single right: Gekkos.Single bottom: Gekkos.Single }
+export positional fn wide(b: Box) -> Gekkos.Single { return b.right.minus(b.left) }
+export positional fn high(b: Box) -> Gekkos.Single { return b.bottom.minus(b.top) }
+/// The box [b] put [x] to the side and [y] down.
+export positional fn shifted(b: Box, x: Gekkos.Single, y: Gekkos.Single) -> Box {
+  return Box(left = b.left.plus(x), top = b.top.plus(y), right = b.right.plus(x), bottom = b.bottom.plus(y))
+}
+/// Whether a box is one at all, and not turned inside out.
+export positional fn is_box(b: Box) -> bool { return b.right.at_least(b.left) and b.bottom.at_least(b.top) }
+
+export enum Kind: u8 { screen = 0 pane = 1 picture = 2 window = 3 text = 4 }
+export struct Pane without == {
+  kind: Kind = .pane
+  is_made: bool = false                     // It comes from no file.
+  parent: u32 in 0..panes_most = 0
+  depth: u32 in 0..depth_most = 0
+  tag: u64 = 0
+  word: u64 = 0                             // A second name, mostly that of a message.
+  joint: u32 = 0xFFFF                       // Its number in movements.
+  is_shown: bool = true
+  base: u32 in 0..9 = 0                     // Which of nine points of it its place means, row by row.
+  alpha: u32 in 0..=255 = 255
+  takes_alpha: bool = true                  // Whether it gets clearer with what it hangs in.
+  box: Box                                  // Round its place.
+  x: Gekkos.Single
+  y: Gekkos.Single
+  turns: [Gekkos.Single; 3]                 // In degrees.
+  axis: u32 in 0..3 = 2
+  pivot_x: Gekkos.Single
+  pivot_y: Gekkos.Single
+  size_x: Gekkos.Single = Gekkos.one
+  size_y: Gekkos.Single = Gekkos.one
+  frame: Frames.Frame
+  // Of pictures, windows and texts.
+  look: u32 in 0..looks_most? = none
+  seen: u32 = 0xFFFF                        // Its number in movements that show and hide.
+  slots: [u16; 4]                           // The numbers of its corners in movements of colours.
+  slots_moved: u32 in 0..=15 = 0
+  inks: [u32; 4]                            // Of its corners, red on top. Of a text the two of its letters.
+  on: [[u32; 2]; 4]                         // Where its corners are on pictures, in 256ths.
+  // Of windows.
+  edges: [u32 in 0..looks_most?; 4]
+  turned: u32 = 0                           // Which way round each picture of the edge is.
+  inside: Box
+  least_wide: Gekkos.Single
+  least_high: Gekkos.Single
+  // Of texts.
+  apart: i32 in -32768..=32767 = 0
+  line: i32 in -32768..=32767 = 0
+  letter_wide: i32 in 0..=65535 = 0
+  letter_high: i32 in 0..=65535 = 0
+  across: u32 = 0                           // In the middle 0, to the right 1, to the left 2.
+  down: u32 = 0                             // In the middle 0, below 1, above 2.
+  text_at: u32 = 0
+  text_size: u32 in 0..=65535 = 0
+  has_text: bool = false
+  is_tied: bool = false                     // Whether it and the window that it hangs in grow together.
+  // What a picture of it told last.
+  seen_alpha: u32 in 0..=255 = 255
+  seen_frame: Frames.Frame
+  seen_box: Box
+  // Which of the movements moves it and all below it.
+  move: u32 in 0..moves_most? = none
+  move_seen: u32 in 0..moves_most? = none
+  move_inks: u32 in 0..moves_most? = none
+}
+
+/// One of the sixteen steps in which the chip mixes a colour, as `Models` has it for models: the bytes in the order of
+/// the chip's own word.
+export struct Step {
+  order: u32 = 0xFFFFFF                     // A place, a picture and a channel, 8 bits each.
+  colour: u32 = 0xF0AF08
+  alpha: u32 = 0x80BF08
+  steady: u32 = 0xFFFF                      // Which steady colour and which steady alpha it takes.
+}
+/// A frame for places on pictures.
+export struct Turn without == {
+  is_there: bool = false
+  kind: u32 = 1
+  way: u32 = 1                              // Round a point of its own, or as a drawing program does it.
+  middle_x: Gekkos.Single = Gekkos.half
+  middle_y: Gekkos.Single = Gekkos.half
+  size_x: Gekkos.Single = Gekkos.one
+  size_y: Gekkos.Single = Gekkos.one
+  degrees: Gekkos.Single
+  x: Gekkos.Single
+  y: Gekkos.Single
+  frame: Frames.Frame
+}
+export struct Look without == {
+  takes_alpha: u32 = 0
+  hides: u32 = 255
+  channel_count: u32 in 0..=255 = 0
+  place_count: u32 in 0..=255 = 0
+  inks: [u32; 2]
+  sources: [u32; 4]                         // Of four channels: whether the ink comes from the corners.
+  places: [u32; 8]
+  turns: [Turn; 8]
+  most: u32 in 1..=16 = 1                   // How many steps there is room for.
+  step_count: u32 in 0..=255 = 1
+  numbers: [u16; 8]                         // Of its pictures in the screen's own list, and where they are on the shelf.
+  pictures: [u32 in 0..shelf_most?; 8]
+  font_number: u32 = 0xFFFF
+  font: u32 in 0..shelf_most? = none
+  steps: [Step; 16]
+  registers: [[i16; 4]; 4]
+  steadies: [u32; 4]
+  swaps: [u32; 4]
+  test: u32 = 0xE7                          // Two comparisons of alpha, and their numbers in the two high bytes.
+  blend: u32 = 0x05050401
+  dither: u32 = 0
+  // Movements: which one, and which of its rows.
+  ink_move: u32 in 0..moves_most? = none
+  ink_row: u32 = 0xFFFF
+  turn_move: u32 in 0..moves_most? = none
+  turn_rows: [u16; 8]
+  picture_move: u32 in 0..moves_most? = none
+  picture_rows: [u16; 8]
+  register_move: u32 in 0..moves_most? = none
+  register_rows: [u16; 4]
+  steady_rows: [u16; 4]
+}
+
+export enum MoveKind: u8 {
+  none_known = 0 places = 1 inks = 2 turns = 3 registers = 4 pictures = 5 shows = 6 corners = 7
+}
+/// A movement: where its block stands in the folder, and at which picture it is.
+export struct Move without == { kind: MoveKind = .none_known at: u32 = 0 last: i32 = 0 now: Gekkos.Single }
+
+export flags Fault: u32 { none = 0 no_screen = 0x1 no_room = 0x2 old_pane = 0x4 odd_block = 0x8 odd_move = 0x10 }
+export struct Layout without == {
+  panes: [Pane; panes_most]                 // Each behind what it hangs in. The first is the screen itself.
+  count: u32 in 0..=panes_most = 0
+  order: [u32 in 0..panes_most; panes_most]  // In which they are drawn, each right behind what it hangs in and that one's earlier ones,
+  standing: u32 in 0..=panes_most = 0       // and how many of them hang in the screen at all.
+  looks: [Look; looks_most]
+  look_count: u32 in 0..=looks_most = 0
+  looks_at: u32 = 0                         // Where the block of materials stands, for their names,
+  pictures_at: u32 = 0                      // and the lists of pictures and fonts.
+  fonts_at: u32 = 0
+  ink: u32 = 0
+  moves: [Move; moves_most]
+  move_count: u32 in 0..=moves_most = 0
+  faults: Fault = .none
+}
+
+// ---- Numbers of a file
+
+export positional fn byte_at(b: [u8], at: u64) -> u32 in 0..=255 { return b[at] else 0 }
+export positional fn half_at(b: [u8], at: u64) -> u32 in 0..=65535 {
+  return (byte_at(b, at) << 8) | byte_at(b, sat(at + 1))
+}
+export positional fn signed_at(b: [u8], at: u64) -> i32 in -32768..=32767 {
+  let n = i32(half_at(b, at))
+  return if n >= 32768 then n - 65536 else n
+}
+export positional fn word_at(b: [u8], at: u64) -> u32 { return Discs.word_at(b, at) }
+export positional fn single_at(b: [u8], at: u64) -> Gekkos.Single { return Gekkos.Single(bits = word_at(b, at)) }
+positional fn long_at(b: [u8], at: u64) -> u64 { return (u64(word_at(b, at)) << 32) | word_at(b, sat(at + 4)) }
+/// Where the list begins whose offset stands at [at] of the block at [block].
+export positional fn list_at(b: [u8], block: u32, at: u32) -> u64 { return u64(block) + word_at(b, u64(block) + at) }
+
+/// What stands in [b] before the first 0.
+export positional fn until_zero(b: [u8]) -> [u8] {
+  for i in 0..length(b) { if b[i] == 0 { return b[0..i] } }
+  return b
+}
+/// The name with the number [n] in the table of names at [table].
+export positional fn name_in(b: [u8], table: u64, n: u32) -> [u8] {
+  if n >= half_at(b, table) { return "" }
+  let from = sat(table + half_at(b, sat(table + 6 + u64(n) * 4)))
+  let rest = b[from..] else ""
+  return until_zero(rest[0..min(length(rest), 256)])
+}
+/// The name of the picture or font with the number [n] in the list of the block at [block].
+positional fn name_of(b: [u8], block: u32, n: u32) -> [u8] {
+  if block == 0 { return "" }
+  let list = list_at(b, block, 12)
+  if n >= half_at(b, list) { return "" }
+  let at = sat(list + half_at(b, sat(list + 2 + u64(n) * 2)))
+  let kind = byte_at(b, at)
+  if kind < 2 or kind > 4 { return "" }
+  let name = b[sat(at + 2)..][0..byte_at(b, sat(at + 1))] else ""
+  // Of a path only what stands behind the last stroke counts.
+  var from: u64 = 0
+  for i in 0..length(name) { if name[i] == '/' { from = sat(i + 1) } }
+  return name[from..] else ""
+}
+
+/// The file of the picture with the number [n] of a screen's own list, which stands at [block].
+export positional fn picture_named(b: [u8], s: Shelf, block: u32, n: u32) -> u32 in 0..shelf_most? {
+  return on_shelf(s, name_of(b, block, n))
+}
+
+// ---- Panes in their place
+
+const to_radians: Gekkos.Single = Gekkos.of("0.01745329252")
+const two: Gekkos.Single = Gekkos.of("2")
+export positional fn halved(a: Gekkos.Single) -> Gekkos.Single { return a.over(two) }
+/// `J2DPane::makeMatrix` at [x] and [y]: turned and made larger round the pivot.
+export positional fn put_frame(p: &Pane, x: Gekkos.Single, y: Gekkos.Single) {
+  put_frame_from(&p, x, y, p.box.left, p.box.top)
+}
+/// The same where its corner is [left] and [top] from its place, whatever its box says.
+export positional fn put_frame_from(
+  p: &Pane,
+  x: Gekkos.Single,
+  y: Gekkos.Single,
+  left: Gekkos.Single,
+  top: Gekkos.Single,
+) {
+  let px = p.pivot_x.plus(left)
+  let py = p.pivot_y.plus(top)
+  let a = stack(Frames.Frame)
+  let c = stack(Frames.Frame)
+  let d = stack(Frames.Frame)
+  Frames.turned_on(&a, 2, p.turns[2].negated().times(to_radians))
+  Frames.turned_on(&c, 0, p.turns[0].times(to_radians))
+  Frames.joined(a, c, &d)
+  Frames.turned_on(&a, 1, p.turns[1].times(to_radians))
+  Frames.joined(a, d, &c)
+  Frames.moved(&a, px.negated(), py.negated(), Gekkos.zero)
+  for k in 0..4 {
+    a.rows[0][k] = a.rows[0][k].times(p.size_x)
+    a.rows[1][k] = a.rows[1][k].times(p.size_y)
+  }
+  Frames.joined(c, a, &p.frame)
+  p.frame.rows[0][3] = p.frame.rows[0][3].plus(x.plus(px))
+  p.frame.rows[1][3] = p.frame.rows[1][3].plus(y.plus(py))
+  p.frame.rows[2][3] = p.frame.rows[2][3].plus(Gekkos.zero)
+}
+/// `calcMtx`.
+export positional fn settle(p: &Pane) { put_frame(&p, p.x, p.y) }
+
+// ---- What is done to panes
+
+export positional fn set_size(p: &Pane, x: Gekkos.Single, y: Gekkos.Single) {
+  p.size_x = x
+  p.size_y = y
+  settle(&p)
+}
+export positional fn set_place(p: &Pane, x: Gekkos.Single, y: Gekkos.Single) {
+  p.x = x
+  p.y = y
+  settle(&p)
+}
+export positional fn shift(p: &Pane, x: Gekkos.Single, y: Gekkos.Single) { set_place(&p, p.x.plus(x), p.y.plus(y)) }
+export positional fn set_angle(p: &Pane, degrees: Gekkos.Single) {
+  p.turns[2] = degrees
+  settle(&p)
+}
+/// `rotate`: round the point [x], [y] of it from now on.
+export positional fn turn_round(
+  p: &Pane,
+  x: Gekkos.Single,
+  y: Gekkos.Single,
+  axis: u32 in 0..3,
+  degrees: Gekkos.Single,
+) {
+  p.pivot_x = x
+  p.pivot_y = y
+  p.axis = axis
+  p.turns[axis] = degrees
+  settle(&p)
+}
+// How far along a side one of three points is.
+positional fn third(side: Gekkos.Single, n: u32) -> Gekkos.Single {
+  return if n == 0 then Gekkos.zero else if n == 1 then halved(side) else side
+}
+/// `setBasePosition`.
+export positional fn set_base(p: &Pane, base: u32 in 0..9) {
+  p.base = base
+  p.axis = 2
+  p.pivot_x = third(wide(p.box), base % 3)
+  p.pivot_y = third(high(p.box), base / 3)
+  settle(&p)
+}
+struct Side { low: Gekkos.Single high: Gekkos.Single at: Gekkos.Single }
+// One side of `place`: where the new side [low] to [high] lies round its place, by where the old one did.
+positional fn sided(old_low: Gekkos.Single, old_high: Gekkos.Single, low: Gekkos.Single, top: Gekkos.Single) -> Side {
+  let size = top.minus(low)
+  if old_low.same(Gekkos.zero) { return Side(low = Gekkos.zero, high = size, at = low) }
+  if old_high.same(Gekkos.zero) { return Side(low = size.negated(), high = Gekkos.zero, at = top) }
+  return Side(low = halved(size).negated(), high = halved(size), at = halved(low.plus(top)))
+}
+/// `place`: into the box [b], given from the corner of what the pane hangs in. What hangs in it itself stays where it
+/// is.
+export positional fn place(l: &Layout, n: u32 in 0..panes_most, b: Box) {
+  let was = l.panes[n].box
+  let across = sided(was.left, was.right, b.left, b.right)
+  let down = sided(was.top, was.bottom, b.top, b.bottom)
+  let x = across.low.minus(was.left)
+  let y = down.low.minus(was.top)
+  for i in 1..l.count {
+    if u32(l.panes[i].parent) != n { continue }
+    l.panes[i].x = l.panes[i].x.plus(x)
+    l.panes[i].y = l.panes[i].y.plus(y)
+    if not x.same(Gekkos.zero) or not y.same(Gekkos.zero) { settle(&l.panes[i]) }
+  }
+  let p = &l.panes[n]
+  p.box = Box(left = across.low, top = down.low, right = across.high, bottom = down.high)
+  p.x = across.at
+  p.y = down.at
+  if n != 0 {
+    let over = l.panes[l.panes[n].parent].box
+    l.panes[n].x = l.panes[n].x.plus(over.left)
+    l.panes[n].y = l.panes[n].y.plus(over.top)
+  }
+  settle(&l.panes[n])
+}
+/// `move`: its corner to [x], [y].
+export positional fn move_to(l: &Layout, n: u32 in 0..panes_most, x: Gekkos.Single, y: Gekkos.Single) {
+  let b = l.panes[n].box
+  place(&l, n, Box(left = x, top = y, right = x.plus(wide(b)), bottom = y.plus(high(b))))
+}
+/// `resize`. What is inside of a window grows with it, and so do texts that are tied to it. Where such a text is to
+/// grow, the window does.
+export positional fn resize(l: &Layout, n: u32 in 0..panes_most, to_wide: Gekkos.Single, to_high: Gekkos.Single) {
+  if l.panes[n].kind == .text and l.panes[n].is_tied {
+    let over = l.panes[n].parent
+    let x = wide(l.panes[over].box).plus(to_wide.minus(wide(l.panes[n].box)))
+    let y = high(l.panes[over].box).plus(to_high.minus(high(l.panes[n].box)))
+    resize_window(&l, over, x, y)
+    return
+  }
+  if l.panes[n].kind == .window { resize_window(&l, n, to_wide, to_high) } else { resize_pane(&l, n, to_wide, to_high) }
+}
+positional fn resize_window(l: &Layout, n: u32 in 0..panes_most, to_wide: Gekkos.Single, to_high: Gekkos.Single) {
+  let was_wide = wide(l.panes[n].box)
+  let was_high = high(l.panes[n].box)
+  resize_pane(&l, n, to_wide, to_high)
+  l.panes[n].inside.right = l.panes[n].inside.right.plus(to_wide.minus(was_wide))
+  l.panes[n].inside.bottom = l.panes[n].inside.bottom.plus(to_high.minus(was_high))
+  for i in 1..l.count {
+    if u32(l.panes[i].parent) != n or not l.panes[i].is_tied { continue }
+    resize_pane(
+      &l,
+      i,
+      to_wide.minus(was_wide).plus(wide(l.panes[i].box)),
+      to_high.minus(was_high).plus(high(l.panes[i].box)),
+    )
+  }
+}
+positional fn resize_pane(l: &Layout, n: u32 in 0..panes_most, to_wide: Gekkos.Single, to_high: Gekkos.Single) {
+  var b = shifted(l.panes[n].box, l.panes[n].x, l.panes[n].y)
+  if n != 0 {
+    let over = l.panes[l.panes[n].parent].box
+    b = shifted(b, over.left.negated(), over.top.negated())
+  }
+  place(&l, n, Box(left = b.left, top = b.top, right = b.left.plus(to_wide), bottom = b.top.plus(to_high)))
+}
+positional fn with_alpha(ink: u32, alpha: u32 in 0..=255) -> u32 { return (ink & 0xFFFFFF00) | alpha }
+/// `setAlpha`. Pictures, windows and texts hand it on to their materials.
+export positional fn set_alpha(l: &Layout, n: u32 in 0..panes_most, alpha: u32 in 0..=255) {
+  l.panes[n].alpha = alpha
+  if let k = l.panes[n].look { l.looks[k].inks[0] = with_alpha(l.looks[k].inks[0], alpha) }
+  if l.panes[n].kind != .window { return }
+  for i in 0..4 { if let k = l.panes[n].edges[i] { l.looks[k].inks[0] = with_alpha(l.looks[k].inks[0], alpha) } }
+}
+positional fn to_byte(x: Gekkos.Single) -> u32 in 0..=255 { return wrap(u32(x.cut())) & 255 }
+const full: Gekkos.Single = Gekkos.of("255")
+/// `setInfluencedAlpha`. With [evens] it looks as clear as before.
+export positional fn take_alpha(l: &Layout, n: u32 in 0..panes_most, takes: bool, evens: bool) {
+  if evens and l.panes[n].takes_alpha != takes {
+    var all: u32 in 0..=255 = 255
+    var i = l.panes[n].parent
+    if n != 0 {
+      for _ in 0..depth_most {
+        if l.panes[i].alpha == 0 {
+          all = 0
+          break
+        }
+        all = to_byte(Gekkos.whole(i32(all)).times(Gekkos.whole(i32(l.panes[i].alpha))).over(full))
+        if not l.panes[i].takes_alpha or i == 0 { break }
+        i = l.panes[i].parent
+      }
+    }
+    let own = l.panes[n].alpha
+    if takes {
+      let to = if all == 0 then Gekkos.zero else Gekkos.whole(i32(own)).over(Gekkos.whole(i32(all))).times(full)
+      set_alpha(&l, n, if to.above(full) then 255 else to_byte(to))
+    } else {
+      set_alpha(&l, n, to_byte(Gekkos.whole(i32(all * own)).over(full)))
+    }
+  }
+  l.panes[n].takes_alpha = takes
+}
+/// `changeTexture` for the first picture of a pane.
+export positional fn set_picture(l: &Layout, n: u32 in 0..panes_most, to: u32 in 0..shelf_most) {
+  let k = l.panes[n].look else { return }
+  if l.looks[k].pictures[0] != none { l.looks[k].pictures[0] = to }
+}
+
+// The steps that the original writes for pictures, windows and texts: four sources of colour and of alpha, and whether the
+// result is clamped.
+positional fn step_of(
+  a: u32,
+  b: u32,
+  c: u32,
+  d: u32,
+  e: u32,
+  f: u32,
+  g: u32,
+  h: u32,
+  clamps: u32,
+  before: Step,
+) -> Step {
+  let way = clamps << 3
+  return Step(
+    order = before.order,
+    colour = way | (((a << 4) | b) << 8) | (((c << 4) | d) << 16),
+    alpha = way
+        | (((e << 5) | (f << 2) | (g >> 1)) << 8)
+        | ((((g & 1) << 7) | (h << 4) | ((before.alpha >> 16) & 15)) << 16),
+    steady = before.steady,
+  )
+}
+// `J2DPictureEx::setStage`.
+positional fn picture_step(n: u32, s: Step) -> Step {
+  return match n {
+    0 { step_of(15, 8, 10, 15, 7, 4, 5, 7, 1, s) }
+    1 { step_of(15, 8, 10, 15, 5, 7, 7, 7, 1, s) }
+    2 { step_of(15, 8, 14, 15, 7, 4, 6, 7, 0, s) }
+    3 { step_of(15, 8, 14, 0, 7, 4, 6, 0, 0, s) }
+    4 { step_of(15, 10, 0, 15, 7, 5, 0, 7, 1, s) }
+    5 { step_of(2, 4, 8, 15, 1, 2, 4, 7, 1, s) }
+    6 { step_of(2, 4, 8, 15, 7, 7, 7, 2, 1, s) }
+    else { step_of(2, 4, 0, 15, 1, 2, 0, 7, 0, s) }
+  }
+}
+// Whether a picture has no alpha of its own but only light.
+positional fn is_light(b: [u8], s: Shelf, l: Look) -> bool {
+  let k = l.pictures[0] else { return false }
+  let at = s.at[k]
+  return byte_at(b, at) <= 1 and byte_at(b, u64(at) + 1) == 0
+}
+positional fn set_order(l: &Look, i: u32, place_and_picture: u32, channel: u32) {
+  if i < 16 { l.steps[i].order = (place_and_picture & 255) | ((place_and_picture & 255) << 8) | (channel << 16) }
+}
+positional fn set_registers(l: &Look, black: u32, white: u32) {
+  for i in 0..4u32 {
+    l.registers[0][i] = i16((black >> (24 - i * 8)) & 255)
+    l.registers[1][i] = i16((white >> (24 - i * 8)) & 255)
+  }
+}
+/// `setBlackWhite`: what the darkest and the lightest of its pictures turn into.
+export positional fn set_black_white(l: &Layout, b: [u8], s: Shelf, n: u32 in 0..panes_most, black: u32, white: u32) {
+  let is_plain = black == 0 and white == 0xFFFFFFFF
+  let p = l.panes[n].kind
+  if p == .window {
+    for i in 0..4 {
+      let k = l.panes[n].edges[i] else { return }
+      if not is_plain and l.looks[k].most == 1 { return }
+    }
+    for i in 0..4 {
+      if let k = l.panes[n].edges[i] {
+        two_steps(&l.looks[k], true, is_light(b, s, l.looks[k]), is_plain, black, white)
+      }
+    }
+    return
+  }
+  let k = l.panes[n].look else { return }
+  let to = &l.looks[k]
+  if p == .text {
+    if is_plain or to.most > 1 { two_steps(&to, false, false, is_plain, black, white) }
+    return
+  }
+  if p != .picture { return }
+  let count = to.place_count
+  let steps = if count == 1 then if is_plain then 1 else 2 else count + (if is_plain then 1 else 2)
+  if not is_plain and steps > u32(to.most) { return }
+  if to.most > 1 { to.step_count = min(steps, 255) }
+  if count == 1 {
+    let light = is_light(b, s, to)
+    if is_plain {
+      set_order(&to, 0, 0, 4)
+      to.steps[0] = picture_step(if light then 1 else 0, to.steps[0])
+    } else {
+      set_order(&to, 0, 0, 255)
+      set_order(&to, 1, 255, 4)
+      to.steps[0] = picture_step(if light then 6 else 5, to.steps[0])
+      to.steps[1] = picture_step(4, to.steps[1])
+    }
+  } else {
+    for i in 0..min(count, 14) {
+      set_order(&to, i, i, 255)
+      if i < 16 { to.steps[i] = picture_step(if i == 0 then 2 else 3, to.steps[i]) }
+    }
+    // Without any picture the first step is still written once before the last ones.
+    if count == 0 { to.steps[0] = picture_step(2, to.steps[0]) }
+    if not is_plain { set_order(&to, count, 255, 255) }
+    let last = count + (if is_plain then 0 else 1)
+    set_order(&to, last, 255, 4)
+    if last < 16 {
+      if not is_plain and count < 16 { to.steps[count] = picture_step(7, to.steps[count]) }
+      to.steps[last] = picture_step(4, to.steps[last])
+    }
+    // All pictures count the same.
+    let share = if count == 0 then 255 else to_byte(full.over(Gekkos.whole(i32(count))))
+    let parts = stack([u32; 8])
+    for i in 0..8u32 { parts[i] = if i < count then share else 255 }
+    for i in 0..4 {
+      let from: u32 = if i % 2 == 1 then 0 else 4
+      to.steadies[i] = parts[from] | (parts[from + 1] << 8) | (parts[from + 2] << 16) | (parts[from + 3] << 24)
+    }
+  }
+  for i in 0..min(count, 8) {
+    let m = if i < 4 then 31 - i * 4 else 30 - (i - 4) * 4
+    to.steps[i].steady = m | ((m - 2) << 8)
+  }
+  if not is_plain { set_registers(&to, black, white) }
+}
+// The same for texts and the edges of windows, which have one picture.
+positional fn two_steps(to: &Look, is_edge: bool, is_light: bool, is_plain: bool, black: u32, white: u32) {
+  if to.most > 1 { to.step_count = if is_plain then 1 else 2 }
+  set_order(&to, 0, 0, if is_plain then 4 else 255)
+  if is_plain and to.most > 1 { set_order(&to, 1, 255, 255) }
+  if not is_plain { set_order(&to, 1, 255, 4) }
+  if is_plain {
+    to.steps[0] = picture_step(if is_edge and is_light then 1 else 0, to.steps[0])
+  } else {
+    to.steps[0] = picture_step(if is_edge and is_light then 6 else 5, to.steps[0])
+    to.steps[1] = picture_step(4, to.steps[1])
+    set_registers(&to, black, white)
+  }
+}
+
+// ---- Materials
+
+const pi: Gekkos.Single = Gekkos.of("3.1415927")
+const half_turn: Gekkos.Single = Gekkos.of("180")
+/// `J2DTexMtx::calc`.
+export positional fn settle_turn(t: &Turn) {
+  let angle = t.degrees.times(pi).over(half_turn)
+  let c = Bearings.any_cosine(angle)
+  let s = Bearings.any_sine(angle)
+  if t.way > 1 { return }
+  let f = &t.frame
+  Frames.level(&f)
+  if t.way == 0 {
+    f.rows[0][0] = t.size_x.times(c)
+    f.rows[0][1] = t.size_x.negated().times(s)
+    f.rows[0][3] = Gekkos.fused(
+      t.size_x.negated().times(c),
+      t.middle_x,
+      t.middle_y.times(t.size_x.times(s)),
+    ).plus(t.middle_x).plus(t.x)
+    f.rows[1][0] = t.size_y.times(s)
+    f.rows[1][1] = t.size_y.times(c)
+    f.rows[1][3] = Gekkos.fused_less(
+      t.size_y.negated().times(s),
+      t.middle_x,
+      t.middle_y.times(t.size_y.times(c)),
+    ).plus(t.middle_y).plus(t.y)
+  } else {
+    let x = t.x.minus(Gekkos.half)
+    let y = t.y.minus(Gekkos.half).plus(t.size_y)
+    f.rows[0][0] = t.size_x.times(c)
+    f.rows[0][1] = t.size_y.times(s)
+    f.rows[0][3] = Gekkos.fused_less(x, c, y.times(s)).plus(Gekkos.half)
+    f.rows[1][0] = t.size_x.negated().times(s)
+    f.rows[1][1] = t.size_y.times(c)
+    f.rows[1][3] = Gekkos.fused_less(x.negated(), s, y.times(c)).plus(Gekkos.half)
+  }
+}
+// A step's word of colour or alpha: how it mixes, from five bytes.
+positional fn way_at(b: [u8], at: u64 in 0..=0xFFFFFFFFFF) -> u32 {
+  let op = byte_at(b, at)
+  let mixed = if op <= 1 then ((byte_at(b, at + 2) & 3) << 4) | (byte_at(b, at + 1) & 3) else (((op >> 1) & 3) << 4) | 3
+  return ((op & 1) << 2) | mixed | ((byte_at(b, at + 3) & 1) << 3) | ((byte_at(b, at + 4) & 3) << 6)
+}
+positional fn four_at(b: [u8], at: u64 in 0..=0xFFFFFFFFFF) -> u32 {
+  return byte_at(b, at) | (byte_at(b, at + 1) << 8) | (byte_at(b, at + 2) << 16) | (byte_at(b, at + 3) << 24)
+}
+// Where a place may stand at which something more is read.
+positional fn spot(at: u64) -> u64 in 0..=0xFFFFFFFFFF { return min(at, 0xFFFFFFFFFF) }
+// Where the entry stands whose number in two bytes, or in one, is at [at] of a material's head. The list is named at [offset] of the
+// block, and its entries have [size] bytes.
+positional fn named(b: [u8], block: u32, head: u64, at: u32, offset: u32, size: u32) -> u64 in 0..=0xFFFFFFFFFF? {
+  let k = half_at(b, sat(head + at))
+  if k == 0xFFFF { return none }
+  return spot(sat(list_at(b, block, offset) + u64(k) * size))
+}
+positional fn small(b: [u8], block: u32, head: u64, at: u32, offset: u32, size: u32) -> u64 in 0..=0xFFFFFFFFFF? {
+  let k = byte_at(b, sat(head + at))
+  if k == 0xFF { return none }
+  return spot(sat(list_at(b, block, offset) + u64(k) * size))
+}
+positional fn plain_look(l: &Look) {
+  l.hides = 255
+  l.channel_count = 0
+  l.place_count = 0
+  l.step_count = 1
+  l.font_number = 0xFFFF
+  l.test = 0xE7
+  l.blend = 0x05050401
+  l.dither = 0
+  l.ink_move = none
+  l.ink_row = 0xFFFF
+  l.turn_move = none
+  l.picture_move = none
+  l.register_move = none
+  l.inks = [0xFFFFFFFF, 0xFFFFFFFF]
+  for i in 0..4 {
+    l.registers[i] = [0, 0, 0, 0]
+    l.steadies[i] = 0xFFFFFFFF
+    l.swaps[i] = 0x1B
+    l.sources[i] = 1
+    l.register_rows[i] = 0xFFFF
+    l.steady_rows[i] = 0xFFFF
+  }
+  for i in 0..8 {
+    l.places[i] = (60 << 16) | (4 << 8) | 1
+    l.turns[i] = Turn()
+    l.numbers[i] = 0xFFFF
+    l.pictures[i] = none
+    l.turn_rows[i] = 0xFFFF
+    l.picture_rows[i] = 0xFFFF
+  }
+  for i in 0..16 { l.steps[i] = Step() }
+}
+// `J2DMaterialFactory::create` for the material with the number [n] of the block at [block].
+positional fn read_look(l: &Look, b: [u8], s: Shelf, block: u32, pictures: u32, fonts: u32, n: u32, room: u32) {
+  plain_look(&l)
+  let init = spot(sat(list_at(b, block, 0x0C) + u64(half_at(b, sat(list_at(b, block, 0x10) + u64(n) * 2))) * 0xE8))
+  var stored: u32 in 0..=255 = 0
+  if let at = small(b, block, init, 4, 0x4C, 1) { stored = byte_at(b, at) }
+  var manual: u32 = 0
+  for i in 0..8u32 { if half_at(b, sat(init + 0x38 + i * 2)) != 0xFFFF { manual = sat(manual + 1) } }
+  let steps = min(max(if manual != 0 then max(stored, manual) else stored, room), 16)
+  l.most = if steps <= 1 then 1 else if steps == 2 then 2 else if steps <= 4 then 4 else if steps <= 8 then 8 else 16
+  l.takes_alpha = byte_at(b, sat(init + 6))
+  if let at = small(b, block, init, 2, 0x24, 1) { l.channel_count = byte_at(b, at) }
+  if let at = small(b, block, init, 1, 0x1C, 4) { l.hides = word_at(b, at) & 255 }
+  if let at = small(b, block, init, 3, 0x2C, 1) { l.place_count = byte_at(b, at) }
+  if let at = named(b, block, init, 0xE2, 0x5C, 8) {
+    l.test = (((byte_at(b, at) << 5) | (byte_at(b, at + 2) << 3) | byte_at(b, at + 3)) & 0xFFFF)
+        | (byte_at(b, at + 1) << 16)
+        | (byte_at(b, at + 4) << 24)
+  }
+  if let at = named(b, block, init, 0xE4, 0x60, 4) { l.blend = four_at(b, at) }
+  if let at = small(b, block, init, 5, 0x64, 1) { l.dither = byte_at(b, at) }
+  if l.most > 1 { l.step_count = if byte_at(b, sat(init + 4)) == 0xFF then 0xFF else stored }
+  // After a picture that is missing no other finds its place.
+  var all_there = true
+  for i in 0..min(steps, 8) {
+    var number: u32 = 0xFFFF
+    if let at = named(b, block, init, 0x38 + i * 2, 0x38, 2) { number = half_at(b, at) }
+    l.numbers[i] = u16(number & 0xFFFF)
+    if let k = on_shelf(s, name_of(b, pictures, number)) {
+      if all_there { l.pictures[i] = k }
+    } else {
+      all_there = false
+    }
+  }
+  if let at = named(b, block, init, 0x48, 0x3C, 2) { l.font_number = half_at(b, at) }
+  l.font = on_shelf(s, name_of(b, fonts, l.font_number))
+  for i in 0..steps {
+    let to = &l.steps[i]
+    if let at = named(b, block, init, 0x72 + i * 2, 0x40, 4) { to.order = four_at(b, at) & 0xFFFFFF }
+    if let at = named(b, block, init, 0x9A + i * 2, 0x50, 20) {
+      let first = ((byte_at(b, at + 1) << 4) | byte_at(b, at + 2)) & 255
+      let second = ((byte_at(b, at + 3) << 4) | byte_at(b, at + 4)) & 255
+      to.colour = way_at(b, spot(at + 5)) | (first << 8) | (second << 16)
+      let third_source = byte_at(b, at + 12)
+      let left = ((byte_at(b, at + 10) << 5) | (byte_at(b, at + 11) << 2) | (third_source >> 1)) & 255
+      to.alpha = way_at(b, spot(at + 14))
+          | (left << 8)
+          | ((((third_source & 1) << 7) | ((byte_at(b, at + 13) & 7) << 4)) << 16)
+    }
+    if let at = named(b, block, init, 0xBA + i * 2, 0x54, 4) {
+      to.alpha = (to.alpha & 0xF0FFFF) | (((byte_at(b, at + 1) & 3) << 18) | ((byte_at(b, at) & 3) << 16))
+    }
+    to.steady = byte_at(b, sat(init + 0x52 + i)) | (byte_at(b, sat(init + 0x62 + i)) << 8)
+  }
+  for i in 0..4u32 {
+    if let at = named(b, block, init, 0x4A + i * 2, 0x48, 4) { l.steadies[i] = word_at(b, at) }
+    if let at = named(b, block, init, 0x92 + i * 2, 0x44, 8) {
+      for k in 0..4u32 { l.registers[i][k] = i16(signed_at(b, at + k * 2)) }
+    }
+    if let at = named(b, block, init, 0xDA + i * 2, 0x58, 4) {
+      l.swaps[i] = ((byte_at(b, at) << 6) + (byte_at(b, at + 1) << 4) + (byte_at(b, at + 2) << 2) + byte_at(b, at + 3))
+          & 255
+    }
+    if let at = named(b, block, init, 0x0C + i * 2, 0x28, 4) { l.sources[i] = byte_at(b, at + 1) & 1 }
+  }
+  for i in 0..2u32 { if let at = named(b, block, init, 8 + i * 2, 0x20, 4) { l.inks[i] = word_at(b, at) } }
+  for i in 0..8u32 {
+    if let at = named(b, block, init, 0x14 + i * 2, 0x30, 4) { l.places[i] = four_at(b, at) & 0xFFFFFF }
+    if let at = named(b, block, init, 0x24 + i * 2, 0x34, 0x24) {
+      let t = &l.turns[i]
+      t.is_there = true
+      t.kind = byte_at(b, at)
+      t.way = byte_at(b, at + 1)
+      t.middle_x = single_at(b, at + 4)
+      t.middle_y = single_at(b, at + 8)
+      t.size_x = single_at(b, at + 16)
+      t.size_y = single_at(b, at + 20)
+      t.degrees = single_at(b, at + 24)
+      t.x = single_at(b, at + 28)
+      t.y = single_at(b, at + 32)
+      settle_turn(&t)
+    }
+  }
+}
+
+// ---- The file
+
+const word_pane: u32 = 0x50414E32
+const word_picture: u32 = 0x50494332
+const word_window: u32 = 0x57494E32
+const word_text: u32 = 0x54425832
+
+positional fn look_at(l: Layout, n: u32) -> u32 in 0..looks_most? {
+  if n >= l.look_count { return none }
+  return n
+}
+export struct Size { wide: u32 in 0..=65535 = 0 high: u32 in 0..=65535 = 0 }
+/// How large the picture with the number [k] of the shelf is.
+export positional fn picture_size(b: [u8], s: Shelf, k: u32 in 0..shelf_most) -> Size {
+  let at = u64(s.at[k])
+  return Size(wide = half_at(b, at + 2), high = half_at(b, at + 4))
+}
+
+/// Reads the screen that stands at [at] of the folder [b]. [room] is how many steps each material has room for at
+/// least.
+export positional fn read(l: &Layout, b: [u8], s: Shelf, at: u32, room: u32) {
+  l.count = 1
+  l.order[0] = 0
+  l.standing = 1
+  l.look_count = 0
+  l.move_count = 0
+  l.looks_at = 0
+  l.pictures_at = 0
+  l.fonts_at = 0
+  l.faults = .none
+  clear_pane(&l.panes[0])
+  l.panes[0].kind = .screen
+  l.panes[0].tag = 0x726F6F74
+  if word_at(b, at) != 0x5343524E or word_at(b, u64(at) + 4) != 0x626C6F32 {
+    l.faults = l.faults | .no_screen
+    return
+  }
+  var from: u64 in 0..=0xFFFFFFFFFF = u64(at) + 32
+  if word_at(b, from) != 0x494E4631 {
+    l.faults = l.faults | .no_screen
+    return
+  }
+  settle(&l.panes[0])
+  l.panes[0].box = Box(
+    left = Gekkos.zero,
+    top = Gekkos.zero,
+    right = Gekkos.whole(i32(half_at(b, from + 8))),
+    bottom = Gekkos.whole(i32(half_at(b, from + 10))),
+  )
+  settle(&l.panes[0])
+  l.ink = word_at(b, from + 12)
+  from = spot(from + word_at(b, from + 4))
+  let above = stack([u32 in 0..panes_most; depth_most])
+  var depth: u32 in 0..depth_most = 0
+  var last: u32 in 0..panes_most = 0
+  for _ in 0..4096u32 {
+    let word = word_at(b, from)
+    let size = word_at(b, sat(from + 4))
+    let here = u32(from) else 0
+    if word == 0x45585431 { return }
+    if word == 0x42474E31 {
+      if depth + 1 >= depth_most {
+        l.faults = l.faults | .no_room
+        return
+      }
+      depth += 1
+      above[depth] = last
+    } else if word == 0x454E4431 {
+      if depth == 0 { return }
+      last = above[depth]
+      depth -= 1
+    } else if word == 0x54455831 {
+      l.pictures_at = here
+    } else if word == 0x464E5431 {
+      l.fonts_at = here
+    } else if word == 0x4D415431 {
+      l.looks_at = here
+      l.look_count = min(half_at(b, from + 8), looks_most)
+      if half_at(b, from + 8) > looks_most { l.faults = l.faults | .no_room }
+      for i in 0..l.look_count { read_look(&l.looks[i], b, s, here, l.pictures_at, l.fonts_at, i, room) }
+    } else {
+      if l.count >= panes_most {
+        l.faults = l.faults | .no_room
+        return
+      }
+      let n = l.count
+      l.panes[n].parent = above[depth]
+      clear_pane(&l.panes[n])
+      l.panes[n].parent = above[depth]
+      l.panes[n].depth = depth
+      read_pane(&l, b, s, n, from, word)
+      last = n
+      l.count = n + 1
+      l.order[n] = n
+      l.standing = n + 1
+    }
+    if size < 8 {
+      l.faults = l.faults | .odd_block
+      return
+    }
+    from = spot(from + size)
+  }
+}
+positional fn clear_pane(p: &Pane) {
+  p.kind = .pane
+  p.is_made = false
+  p.parent = 0
+  p.depth = 0
+  p.tag = 0
+  p.word = 0
+  p.joint = 0xFFFF
+  p.is_shown = true
+  p.base = 0
+  p.alpha = 255
+  p.takes_alpha = true
+  p.box = Box()
+  p.x = Gekkos.zero
+  p.y = Gekkos.zero
+  p.axis = 2
+  p.pivot_x = Gekkos.zero
+  p.pivot_y = Gekkos.zero
+  p.size_x = Gekkos.one
+  p.size_y = Gekkos.one
+  p.look = none
+  p.seen = 0xFFFF
+  p.slots_moved = 0
+  p.turned = 0
+  p.inside = Box()
+  p.least_wide = Gekkos.zero
+  p.least_high = Gekkos.zero
+  p.has_text = false
+  p.is_tied = false
+  p.seen_alpha = 255
+  p.seen_box = Box()
+  p.move = none
+  p.move_seen = none
+  p.move_inks = none
+  for i in 0..3 { p.turns[i] = Gekkos.zero }
+  for i in 0..4 {
+    p.slots[i] = 0xFFFF
+    p.inks[i] = 0
+    p.on[i] = [0, 0]
+    p.edges[i] = none
+  }
+  for r in 0..3 {
+    for c in 0..4 {
+      p.frame.rows[r][c] = Gekkos.zero
+      p.seen_frame.rows[r][c] = Gekkos.zero
+    }
+  }
+}
+positional fn read_pane(l: &Layout, b: [u8], s: Shelf, n: u32 in 0..panes_most, from: u64, word: u32) {
+  let p = &l.panes[n]
+  p.kind = match word {
+    word_picture { .picture }
+    word_window { .window }
+    word_text { .text }
+    else { .pane }
+  }
+  if word != word_pane and p.kind == .pane {
+    l.faults = l.faults | .old_pane
+    return
+  }
+  let at = if p.kind == .pane then from else sat(from + 8)
+  let wide_side = single_at(b, sat(at + 0x20))
+  let high_side = single_at(b, sat(at + 0x24))
+  p.joint = half_at(b, sat(at + 0x0A))
+  p.is_shown = byte_at(b, sat(at + 0x0C)) != 0
+  p.base = byte_at(b, sat(at + 0x0D)) % 9
+  p.tag = long_at(b, sat(at + 0x10))
+  p.word = long_at(b, sat(at + 0x18))
+  p.size_x = single_at(b, sat(at + 0x28))
+  p.size_y = single_at(b, sat(at + 0x2C))
+  for i in 0..3u32 { p.turns[i] = single_at(b, sat(at + 0x30 + i * 4)) }
+  p.x = single_at(b, sat(at + 0x3C))
+  p.y = single_at(b, sat(at + 0x40))
+  p.pivot_x = third(wide_side, p.base % 3)
+  p.pivot_y = third(high_side, p.base / 3)
+  p.box = Box(
+    left = p.pivot_x.negated(),
+    top = p.pivot_y.negated(),
+    right = wide_side.minus(p.pivot_x),
+    bottom = high_side.minus(p.pivot_y),
+  )
+  p.takes_alpha = false
+  settle(&p)
+  if p.kind == .pane { return }
+  let rest = spot(sat(at + word_at(b, sat(at + 4))))
+  if p.kind == .picture {
+    p.seen = half_at(b, rest + 2)
+    p.look = look_at(l, half_at(b, rest + 4))
+    for i in 0..4u32 {
+      p.slots[i] = u16(half_at(b, rest + 8 + i * 2))
+      p.on[i] = [half_at(b, rest + 16 + i * 4), half_at(b, rest + 18 + i * 4)]
+      p.inks[i] = word_at(b, rest + 32 + i * 4)
+    }
+  } else if p.kind == .window {
+    p.turned = byte_at(b, rest + 0x18)
+    let x = Gekkos.whole(i32(half_at(b, rest + 0x1A)))
+    let y = Gekkos.whole(i32(half_at(b, rest + 0x1C)))
+    p.inside = Box(
+      left = x,
+      top = y,
+      right = Gekkos.whole(i32(half_at(b, rest + 0x1A) + half_at(b, rest + 0x1E))),
+      bottom = Gekkos.whole(i32(half_at(b, rest + 0x1C) + half_at(b, rest + 0x20))),
+    )
+    p.seen = half_at(b, rest + 0x22)
+    p.look = look_at(l, half_at(b, rest + 0x24))
+    for i in 0..4u32 {
+      p.edges[i] = look_at(l, half_at(b, rest + 0x10 + i * 2))
+      p.slots[i] = u16(half_at(b, rest + 0x28 + i * 2))
+      p.inks[i] = word_at(b, rest + 0x30 + i * 4)
+    }
+    p.least_wide = Gekkos.one
+    p.least_high = Gekkos.one
+    let sizes = stack([Size; 4])
+    var is_whole = true
+    for i in 0..4 {
+      let k = l.panes[n].edges[i] else {
+        is_whole = false
+        continue
+      }
+      if let t = l.looks[k].pictures[0] { sizes[i] = picture_size(b, s, t) } else { is_whole = false }
+    }
+    if is_whole {
+      l.panes[n].least_wide = Gekkos.whole(i32(sizes[0].wide + sizes[1].wide))
+      l.panes[n].least_high = Gekkos.whole(i32(sizes[0].high + sizes[2].high))
+    }
+  } else {
+    p.seen = half_at(b, rest + 2)
+    p.look = look_at(l, half_at(b, rest + 4))
+    p.apart = signed_at(b, rest + 6)
+    p.line = signed_at(b, rest + 8)
+    p.letter_wide = i32(half_at(b, rest + 10)) else 0
+    p.letter_high = i32(half_at(b, rest + 12)) else 0
+    p.across = byte_at(b, rest + 14) & 3
+    p.down = byte_at(b, rest + 15) & 3
+    p.inks[0] = word_at(b, rest + 16)
+    p.inks[1] = word_at(b, rest + 20)
+    let room = half_at(b, rest + 0x1C)
+    let size = half_at(b, rest + 0x1E)
+    p.has_text = room != 0
+    p.is_tied = byte_at(b, rest + 24) != 0 and l.panes[p.parent].kind == .window
+    p.text_at = u32(rest + 0x20) else 0
+    p.text_size = min(size, if room == 0xFFFF then size else sat(room - 1))
+  }
+  take_back_alpha(&l, n)
+}
+/// `rewriteAlpha`: as clear as its material says.
+export positional fn take_back_alpha(l: &Layout, n: u32 in 0..panes_most) {
+  if let k = l.panes[n].look { l.panes[n].alpha = l.looks[k].inks[0] & 255 }
+}
+/// The pane with the name [tag].
+export positional fn find(l: Layout, tag: u64) -> u32 in 0..panes_most? {
+  for k in 0..l.standing { if l.panes[l.order[k]].tag == tag { return l.order[k] } }
+  return none
+}
+/// `getGlbVtx`: where a corner of the pane stood when it was last drawn, two above and then two below.
+export positional fn corner(p: Pane, n: u32) -> Points.Point {
+  let x = if n & 1 != 0 then p.box.right else p.box.left
+  let y = if n & 2 != 0 then p.box.bottom else p.box.top
+  return Points.Point(
+    x = Gekkos.fused(x, p.seen_frame.rows[0][0], y.times(p.seen_frame.rows[0][1])).plus(p.seen_frame.rows[0][3]),
+    y = Gekkos.fused(x, p.seen_frame.rows[1][0], y.times(p.seen_frame.rows[1][1])).plus(p.seen_frame.rows[1][3]),
+    z = Gekkos.fused(x, p.seen_frame.rows[2][0], y.times(p.seen_frame.rows[2][1])).plus(p.seen_frame.rows[2][3]),
+  )
+}
+
+// ---- Panes that no file has
+
+/// A new plain pane that hangs in nothing yet, with the name [tag].
+export positional fn add_pane(l: &Layout, tag: u64) -> u32 in 0..panes_most? {
+  let n = l.count
+  if n >= panes_most {
+    l.faults = l.faults | .no_room
+    return none
+  }
+  clear_pane(&l.panes[n])
+  l.panes[n].tag = tag
+  l.panes[n].is_made = true
+  settle(&l.panes[n])
+  l.count = n + 1
+  return n
+}
+/// `appendChild`: hangs the new pane [n] in the pane [over], behind all that hangs there.
+export positional fn hang(l: &Layout, n: u32 in 0..panes_most, over: u32 in 0..panes_most) {
+  let depth = if over == 0 then 0 else min(l.panes[over].depth + 1, depth_most - 1)
+  l.panes[n].parent = over
+  l.panes[n].depth = depth
+  if l.standing >= panes_most { return }
+  var at = l.standing
+  var is_past = false
+  for k in 0..l.standing {
+    let i = l.order[k]
+    if i == over {
+      is_past = true
+    } else if is_past and (i == 0 or l.panes[i].depth < depth) {
+      at = k
+      break
+    }
+  }
+  for k in 0..l.standing {
+    let from = sat(l.standing - 1 - k)
+    if from < at { break }
+    if from + 1 < panes_most { l.order[from + 1] = l.order[from] }
+  }
+  if at < panes_most { l.order[at] = n }
+  l.standing = min(l.standing + 1, panes_most)
+  shift(&l.panes[n], l.panes[over].box.left, l.panes[over].box.top)
+}
+/// `removeChild`: the pane [n] and all that hangs in it are no longer there.
+export positional fn take_off(l: &Layout, n: u32 in 1..panes_most) {
+  var to: u32 in 0..=panes_most = 0
+  var goes = false
+  for k in 0..l.standing {
+    let i = l.order[k]
+    if i == n { goes = true } else if goes and (i == 0 or l.panes[i].depth <= l.panes[n].depth) { goes = false }
+    if goes { continue }
+    if to < panes_most { l.order[to] = i }
+    to = min(to + 1, panes_most)
+  }
+  l.standing = to
+}
+/// `CopyPicture` and `CopyPictureToPane`: a new pane with the first picture, the inks and the size of the pane [from],
+/// with its corner at [x], [y] or, where it hangs in the pane [over], with its middle there.
+export positional fn copy_picture(
+  l: &Layout,
+  b: [u8],
+  s: Shelf,
+  from: u32 in 0..panes_most,
+  tag: u64,
+  x: Gekkos.Single,
+  y: Gekkos.Single,
+  over: u32 in 0..panes_most?,
+) -> u32 in 0..panes_most? {
+  let n = add_pane(&l, tag) else { return none }
+  if l.look_count >= looks_most {
+    l.faults = l.faults | .no_room
+    return none
+  }
+  let k: u32 in 0..looks_most = l.look_count
+  l.look_count += 1
+  plain_look(&l.looks[k])
+  l.looks[k].takes_alpha = 1
+  l.looks[k].channel_count = 2
+  l.looks[k].place_count = 1
+  l.looks[k].most = 16
+  let was = l.panes[from].look else { return none }
+  l.looks[k].pictures[0] = l.looks[was].pictures[0]
+  let across = wide(l.panes[from].box)
+  let down = high(l.panes[from].box)
+  let left = if over == none then x else x.minus(halved(across))
+  let top = if over == none then y else y.minus(halved(down))
+  let place_to = Box(left = left, top = top, right = left.plus(across), bottom = top.plus(down))
+  l.panes[n].kind = .picture
+  l.panes[n].look = k
+  l.panes[n].box = Box(left = Gekkos.zero, top = Gekkos.zero, right = wide(place_to), bottom = high(place_to))
+  set_place(&l.panes[n], left, top)
+  if let o = over { hang(&l, n, o) }
+  set_base(&l.panes[n], if over == none then 0 else 4)
+  place(&l, n, place_to)
+  let tones = tones_of(l, from)
+  set_black_white(&l, b, s, n, 0, 0xFFFFFFFF)
+  set_black_white(&l, b, s, n, tones.black, tones.white)
+  l.panes[n].inks = l.panes[from].inks
+  l.panes[n].on = l.panes[from].on
+  set_alpha(&l, n, l.panes[from].alpha)
+  return n
+}
+export struct Tones { black: u32 white: u32 }
+/// `getBlackWhite`: what the darkest and the lightest of its pictures turn into.
+export positional fn tones_of(l: Layout, n: u32 in 0..panes_most) -> Tones {
+  let k = l.panes[n].look else { return Tones(black = 0, white = 0xFFFFFFFF) }
+  let count = l.looks[k].place_count
+  if l.looks[k].step_count == (if count == 1 then 1 else count + 1) { return Tones(black = 0, white = 0xFFFFFFFF) }
+  var tones = Tones(black = 0, white = 0)
+  for i in 0..4u32 {
+    tones.black = tones.black | ((u32(i32(l.looks[k].registers[0][i]) & 255)) << (24 - i * 8))
+    tones.white = tones.white | ((u32(i32(l.looks[k].registers[1][i]) & 255)) << (24 - i * 8))
+  }
+  return tones
+}
+/// `getBounds`: the box of the pane, from the corner of what it hangs in.
+export positional fn bounds_of(l: Layout, n: u32 in 0..panes_most) -> Box {
+  let b = shifted(l.panes[n].box, l.panes[n].x, l.panes[n].y)
+  if n == 0 { return b }
+  let over = l.panes[l.panes[n].parent].box
+  return shifted(b, over.left.negated(), over.top.negated())
+}
+/// The middle between two corners of where the pane was last drawn: `calcGlbCenter`.
+export positional fn middle_of(p: Pane) -> Points.Point {
+  let a = corner(p, 0)
+  let c = corner(p, 3)
+  return Points.Point(x = halved(a.x.plus(c.x)), y = halved(a.y.plus(c.y)), z = Gekkos.zero)
+}

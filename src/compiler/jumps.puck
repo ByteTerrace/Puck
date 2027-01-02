@@ -24,19 +24,18 @@ import Notes
 // How often all jumps are gone through, and how many jumps one is followed over: jumps in a circle would never end.
 const rounds: u32 = 16
 const hops: u32 = 8
-const ret: u16 = named("ret")
-const pop: u16 = named("pop")
-
-positional fn named(name: [u8]) -> u16 {
-  return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
-}
+const ret: u16 = Instructions.row_of("ret")
+const pop: u16 = Instructions.row_of("pop")
 
 // What leaves in the carry or the overflow whether its result fits.
-const sums: [Instructions.Named] = [whole("add"), whole("adc"), whole("sub"), whole("sbb"), whole("imul"), whole("neg")]
-
-positional fn whole(name: [u8]) -> Instructions.Named {
-  return Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)
-}
+const sums: [Instructions.Named] = [
+  Instructions.named("add"),
+  Instructions.named("adc"),
+  Instructions.named("sub"),
+  Instructions.named("sbb"),
+  Instructions.named("imul"),
+  Instructions.named("neg")
+]
 
 struct Work {
   places: &[u32]       // By label the note that binds it, and one more.
@@ -273,12 +272,6 @@ positional fn led(w: &Work, notes: [Assembler.Note], at: u32) -> u32 {
   return if (w.places[to] else 0) == 0 then to else (w.same[to] else to)
 }
 
-// A note that works on two registers.
-positional fn on(name: [u8], a: u8, b: u8) -> Assembler.Note {
-  let own = Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)
-  return Assembler.Note(row = own.row, member = own.member, size = 8, a = a, b = b, count = 2)
-}
-
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 32768]))
@@ -289,20 +282,20 @@ example {
   let far = n.new_label()
   let out = n.new_label()
   let out_too = n.new_label()
-  n.add(on("test", 0, 0))
+  n.add(Notes.on_two("test", 0, 0))
   n.jump_if_so(.no_sign, over)
   n.jump(far)
   n.bind(over, 0)
-  n.add(on("cmp", 1, 2))
+  n.add(Notes.on_two("cmp", 1, 2))
   n.jump_if_so(.above_or_equal, far)
-  n.add(on("add", 1, 2))
+  n.add(Notes.on_two("add", 1, 2))
   n.jump(next)
   n.bind(next, 0)
-  n.add(on("mov", 3, 1))
+  n.add(Notes.on_two("mov", 3, 1))
   n.jump(out)
   n.bind(far, 0)
   n.jump(out_too)
-  n.add(on("mov", 0, 3))
+  n.add(Notes.on_two("mov", 0, 3))
   n.bind(out, 0)
   n.bind(out_too, 0)
   n.put(ret, 4, 0, 0, 0)
@@ -314,8 +307,8 @@ example {
   notes[1].what == .jump and notes[1].member == u8(Notes.Condition.sign) and notes[1].label == notes[6].label
   notes[3].what == .jump
       and notes[3].label == notes[6].label
-      and notes[4] == on("add", 1, 2)
-      and notes[5] == on("mov", 3, 1)
+      and notes[4] == Notes.on_two("add", 1, 2)
+      and notes[5] == Notes.on_two("mov", 3, 1)
   notes[6].what == .bind and notes[7].what == .instruction
   not run(&n, 0)
 }
@@ -327,12 +320,12 @@ example {
   n.supply.open(&arena.source)
   let other = n.new_label()
   let end = n.new_label()
-  n.add(on("test", 0, 0))
+  n.add(Notes.on_two("test", 0, 0))
   n.jump_if_so(.equal, other)
   n.jump(end)
   n.bind(other, 0)
   n.mark(.begin, 7)
-  n.add(on("mov", 3, 1))
+  n.add(Notes.on_two("mov", 3, 1))
   n.bind(end, 0)
   n.put(pop, 8, 1, 5, 0)
   n.put(ret, 4, 0, 0, 0)
@@ -357,10 +350,10 @@ example {
   n.supply.open(&arena.source)
   let end = n.new_label()
   let end_too = n.new_label()
-  n.add(on("cmp", 1, 2))
+  n.add(Notes.on_two("cmp", 1, 2))
   n.jump_if_so(.equal, end)
   n.jump(end_too)
-  n.add(on("mov", 3, 1))
+  n.add(Notes.on_two("mov", 3, 1))
   n.bind(end, 0)
   n.bind(end_too, 0)
   n.put(ret, 4, 0, 0, 0)
@@ -379,18 +372,18 @@ example {
   let first = n.new_label()
   let other = n.new_label()
   let end = n.new_label()
-  n.add(on("cmp", 0, 3))
+  n.add(Notes.on_two("cmp", 0, 3))
   n.jump_if_so(.equal, first)
-  n.add(on("add", 1, 2))
+  n.add(Notes.on_two("add", 1, 2))
   n.jump_if_so(.below, other)
   n.jump(end)
   n.bind(first, 0)
-  n.add(on("cmp", 1, 2))
+  n.add(Notes.on_two("cmp", 1, 2))
   n.jump_if_so(.below, end)
   n.bind(other, 0)
-  n.add(on("mov", 1, 3))
+  n.add(Notes.on_two("mov", 1, 3))
   n.bind(end, 0)
-  n.add(on("mov", 0, 1))
+  n.add(Notes.on_two("mov", 0, 1))
   n.put(ret, 4, 0, 0, 0)
   n.gather()
   run(&n, 0)
@@ -442,24 +435,30 @@ example {
   let far = n.new_label()
   let other = n.new_label()
   let end = n.new_label()
-  n.add(on("test", 0, 0))
+  n.add(Notes.on_two("test", 0, 0))
   n.mark(.taken, 900)
   n.jump_if_so(.no_sign, over)
   n.jump(far)
   n.bind(over, 0)
-  n.add(on("add", 1, 2))
+  n.add(Notes.on_two("add", 1, 2))
   n.mark(.taken, 10)
   n.jump_if_so(.below, other)
   n.jump(end)
   n.bind(far, 0)
-  n.add(on("mov", 3, 1))
+  n.add(Notes.on_two("mov", 3, 1))
   n.bind(other, 0)
-  n.add(on("mov", 1, 3))
+  n.add(Notes.on_two("mov", 1, 3))
   n.bind(end, 0)
-  n.add(on("mov", 0, 1))
+  n.add(Notes.on_two("mov", 0, 1))
   n.put(ret, 4, 0, 0, 0)
   n.gather()
-  let steps = stack([on("test", 0, 0), on("add", 1, 2), on("mov", 3, 1), on("mov", 1, 3), on("mov", 0, 1)])
+  let steps = stack([
+    Notes.on_two("test", 0, 0),
+    Notes.on_two("add", 1, 2),
+    Notes.on_two("mov", 3, 1),
+    Notes.on_two("mov", 1, 3),
+    Notes.on_two("mov", 0, 1)
+  ])
   let before = stack([u64; 5])
   for k in 0..5 { before[k] = runs_of(&n, steps[k]) }
   before == stack([1000000u64, 900000, 100000, 109000, 1000000])
@@ -494,7 +493,7 @@ positional fn far_end(n: &Notes.Notes, between: u32) {
   n.jump_if_so(.equal, other)
   n.jump(end)
   n.bind(other, 0)
-  for _ in 0..between { n.add(on("mov", 3, 1)) }
+  for _ in 0..between { n.add(Notes.on_two("mov", 3, 1)) }
   n.bind(end, 0)
   for r in stack([12u8, 3, 5]) { n.put(pop, 8, 1, r, 0) }
   n.put(ret, 4, 0, 0, 0)

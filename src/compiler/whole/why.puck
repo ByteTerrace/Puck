@@ -1,6 +1,6 @@
 /// `puckc why`: how a field of a world got its value, and why a world stopped. The ticks are played again in the
 /// interpreter, by the steps that the compiler makes of the sources ([Retracing]).
-raw module Why
+module Why
 import CommandLines
 import Assembling
 import Blueprints
@@ -74,7 +74,7 @@ positional fn say(m: &Shell.Shell, parts: [[u8]]) {
 }
 
 // Zeros for something that is too large for the stack.
-positional fn large(m: &Shell.Shell, bytes: u64) -> ptr {
+positional unsafe fn large(m: &Shell.Shell, bytes: u64) -> ptr {
   let made: &[u64] = m.room.zeros((bytes / 8 + 1))
   return address(made)
 }
@@ -126,7 +126,7 @@ positional fn choose(m: &Shell.Shell, p: &Program, family: [u8]) -> bool {
   if not is_made or not Worldmaking.world_of(&p.w, name, &p.work) { return false }
   p.pen.read(p.w.made.plan, &m.room.from)
   if not Blueprints.pass(&p.pen, &p.plan) { return refuse(&m, ["The plan that was made cannot be read."]) }
-  p.digest = m.room.hex(Stores.digest_of(&m, p.w.made.plan))
+  p.digest = m.room.hex(m.room.sha256(p.w.made.plan))
   PlanDigests.rules(plan = p.w.made.plan, out = p.rules)
   for one in p.w.made.layouts { m.room.push(&p.layouts, Holdings.Layout(name = one.name, text = one.text)) }
   return true
@@ -168,7 +168,7 @@ positional fn data_of(m: &Shell.Shell, p: &Program, o: &Options, ticks: [u8], fi
   let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([root, "/data"])) else ""))
   while length(p.plan.data) > 0 and length(lines.rest) > 0 bound greatest(u32) {
     let digest = stack([u8; 32])
-    if decode(Texts.nth_part(lines.read_part('\n'), ' ', 1), digest) {
+    if Texts.read_hex(text = Texts.nth_part(lines.read_part('\n'), ' ', 1), to = digest) {
       m.room.push(&named, Retracing.Named(nth = 0, digest = m.room.copy(digest)))
     }
   }
@@ -193,7 +193,7 @@ positional fn ticks_of(tape: [u8]) -> [u8] { return tape[size(Identities.ReplayH
 
 // The identity that a local world of [family] with this [seed] has.
 positional fn identity_of(family: [u8], seed: [u8], to: &Identities.Identity) {
-  Sha256.hash(data = view_from_pointer([u8], Root.point(), 97), out = to.federation)
+  unsafe { Sha256.hash(data = view_from_pointer([u8], Root.point(), 97), out = to.federation) }
   if let room = &to.family[0..length(family)] { Views.copy(to = &room, from = family) }
   let nonce = stack([u8; 16])
   let _ = Stores.read_seed(seed, nonce)
@@ -203,12 +203,8 @@ positional fn identity_of(family: [u8], seed: [u8], to: &Identities.Identity) {
 // The seed that makes [of], without the zeros at its end.
 positional fn seed_of(m: &Shell.Shell, of: &Identities.Identity) -> [u8] {
   let text = m.room.hex(of.nonce)
-  var end = length(text)
-  while end > 1 bound 64 {
-    if text[end - 1] != '0' { break }
-    end -= 1
-  }
-  return text[0..end]
+  let short = Texts.trimmed_end_where(text, (c) { c == '0' })
+  return if short == "" then text[0..min(1, length(text))] else short
 }
 
 // ---- Saves
@@ -436,7 +432,7 @@ positional fn read_tape(m: &Shell.Shell, o: &Options, path: [u8], to: &Identitie
     let _ = refuse(&m, ["`", tape, "` is no replay."])
     return ""
   }
-  let head = &Identities.ReplayHead(address(bytes))
+  let head = unsafe { &Identities.ReplayHead(address(bytes)) }
   to = &head.identity
   return bytes
 }
@@ -463,15 +459,10 @@ positional fn recorded(
     m.room.push(&words, Shell.Path(text = m.room.decimal(tick)))
   }
   let told = stack(Lists.List(u8))
-  let watcher = stack(Stores.Watcher(
-    given = null,
-    begun = null,
-    stopped = null,
-    ended = null,
-    most = none,
-    quiet = true,
-  ))
-  let _ = Performing.play_watched(&m, words.used(), &told, address(watcher))
+  let watcher = unsafe {
+    stack(Stores.Watcher(given = null, begun = null, stopped = null, ended = null, most = none, quiet = true))
+  }
+  let _ = unsafe { Performing.play_watched(&m, words.used(), &told, address(watcher)) }
   let lines = stack(Texts.Cursor(rest = told.used()))
   while length(lines.rest) > 0 bound greatest(u32) {
     let record = RunRecords.read(lines.read_part('\n')) else { continue }
@@ -483,9 +474,9 @@ positional fn recorded(
 }
 
 positional fn explain(m: &Shell.Shell, o: &Options, path: [u8], field: [u8]) -> bool {
-  let p = &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0]
+  let p = unsafe { &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0] }
   if not compile(&m, path, &p) { return false }
-  let identity = &Identities.Identity(large(&m, size(Identities.Identity)))
+  let identity = unsafe { &Identities.Identity(large(&m, size(Identities.Identity))) }
   var tape: [u8] = ""
   if o.tape != "" {
     tape = read_tape(&m, &o, path, &identity)
@@ -498,11 +489,11 @@ positional fn explain(m: &Shell.Shell, o: &Options, path: [u8], field: [u8]) -> 
   if tape != "" and Identities.family(of = &identity) != p.plan.family {
     return refuse(&m, ["The replay is of ", Identities.family(of = &identity), ". Select that world."])
   }
-  let last = &Identities.Checkpoint(large(&m, size(Identities.Checkpoint)))
+  let last = unsafe { &Identities.Checkpoint(large(&m, size(Identities.Checkpoint))) }
   var is_saved = false
   let root = store_of(&m, &p, o.out)
   if tape == "" and o.seed == "" and Saves.is_store(&m, root) {
-    let entry = &Installs.World(large(&m, size(Installs.World)))
+    let entry = unsafe { &Installs.World(large(&m, size(Installs.World))) }
     is_saved = Saves.find(&m, root, p.plan.family, "", &entry) and Saves.last(&m, root, &entry, &last)
     if is_saved {
       let at = m.room.decimal(last.tick)
@@ -545,13 +536,13 @@ positional fn explain(m: &Shell.Shell, o: &Options, path: [u8], field: [u8]) -> 
       )
     }
   }
-  let h = &view_from_pointer(&[Retracing.History], large(&m, size(Retracing.History)), 1)[0]
+  let h = unsafe { &view_from_pointer(&[Retracing.History], large(&m, size(Retracing.History)), 1)[0] }
   if not open_history(&m, &p, &identity, o.tick, &h, data_of(&m, &p, &o, ticks_of(tape), 1)) { return false }
   if tape != "" and not h.take_tape(tape, o.tick) { return refuse(&m, [h.trouble]) }
   // A replay that is held against a save goes as far as that.
   if tape != "" and o.tick == 0 { o.tick = h.taped() }
   if is_saved and not restore(&m, &p, root, &last, &h) { return refuse(&m, [h.trouble]) }
-  let place = &view_from_pointer(&[Located.Found], large(&m, size(Located.Found)), 1)[0]
+  let place = unsafe { &view_from_pointer(&[Located.Found], large(&m, size(Located.Found)), 1)[0] }
   if field != "" and not find(&m, &h, field, &place) { return false }
   let is_done = if o.against != "" then compare(&m, &o, &p, &h, field, &place, &identity, tape)
       else after(&m, &o, &p, &h, field, &place)
@@ -612,8 +603,8 @@ positional fn compare(
   }
   let by_seed = o.comparison == CommandLine.opt_compare_seed.name
   if by_seed and tape != "" { return refuse(&m, ["A replay fixes the seed. Give edited sources to --compare-path."]) }
-  let other = &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0]
-  let own = &Identities.Identity(large(&m, size(Identities.Identity)))
+  let other = unsafe { &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0] }
+  let own = unsafe { &Identities.Identity(large(&m, size(Identities.Identity))) }
   own = identity
   if by_seed {
     identity_of(p.plan.family, o.against, &own)
@@ -629,7 +620,7 @@ positional fn compare(
       )
     }
   }
-  let second = &view_from_pointer(&[Retracing.History], large(&m, size(Retracing.History)), 1)[0]
+  let second = unsafe { &view_from_pointer(&[Retracing.History], large(&m, size(Retracing.History)), 1)[0] }
   if by_seed {
     if not open_history(&m, &p, &own, o.tick, &second, data_of(&m, &p, &o, "", 1)) { return false }
   } else if not open_history(&m, &other, &own, o.tick, &second, data_of(&m, &other, &o, ticks_of(tape), 1)) {
@@ -637,7 +628,7 @@ positional fn compare(
   }
   if tape != "" and not second.take_tape(tape, o.tick) { return refuse(&m, [second.trouble]) }
   if field == "" { return compare_all(&m, &o, &p, &h, if by_seed then &p else &other, &second) }
-  let target = &view_from_pointer(&[Located.Found], large(&m, size(Located.Found)), 1)[0]
+  let target = unsafe { &view_from_pointer(&[Located.Found], large(&m, size(Located.Found)), 1)[0] }
   if not find(&m, &second, field, &target) { return false }
   let a = &place.place
   let b = &target.place
@@ -683,7 +674,7 @@ positional fn compare_all(
       ["The states of the two versions of `", p.plan.family, "` are laid out otherwise. Give a field that both have."],
     )
   }
-  let is_seed_given = address(p) == address(other)
+  let is_seed_given = unsafe { address(p) == address(other) }
   let seed = if o.seed == "" then "0" else o.seed
   let front = if is_seed_given then m.room.joined(["with seed ", seed]) else m.room.joined(["in ", p.path])
   let back = if is_seed_given then m.room.joined(["with seed ", o.against]) else m.room.joined(["in ", other.path])
@@ -717,8 +708,8 @@ struct Saved { bytes: [u8] = "" tick: u64 = 0 id: [u8] = "" }
 
 positional fn saved_in(m: &Shell.Shell, p: &Program, out: [u8], to: &Saved) -> bool {
   let root = store_of(&m, &p, out)
-  let entry = &Installs.World(large(&m, size(Installs.World)))
-  let last = &Identities.Checkpoint(large(&m, size(Identities.Checkpoint)))
+  let entry = unsafe { &Installs.World(large(&m, size(Installs.World))) }
+  let last = unsafe { &Identities.Checkpoint(large(&m, size(Identities.Checkpoint))) }
   if not Saves.is_store(&m, root)
       or not Saves.find(&m, root, p.plan.family, "", &entry)
       or not Saves.last(&m, root, &entry, &last) {
@@ -767,7 +758,7 @@ export positional fn tell_saves(
   back: [u8],
   asks_when: bool,
 ) -> bool {
-  let p = &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0]
+  let p = unsafe { &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0] }
   if not compile(&m, path, &p) or not choose(&m, &p, world) { return false }
   let a = stack(Saved)
   let b = stack(Saved)
@@ -789,9 +780,9 @@ export positional fn tell_saves(
     )
   }
   // Nothing is played: the history is only asked where the fields lie.
-  let identity = &Identities.Identity(large(&m, size(Identities.Identity)))
+  let identity = unsafe { &Identities.Identity(large(&m, size(Identities.Identity))) }
   identity_of(p.plan.family, "0", &identity)
-  let h = &view_from_pointer(&[Retracing.History], large(&m, size(Retracing.History)), 1)[0]
+  let h = unsafe { &view_from_pointer(&[Retracing.History], large(&m, size(Retracing.History)), 1)[0] }
   let nothing = stack(Lists.List(Retracing.Given))
   if not open_history(&m, &p, &identity, 1, &h, &nothing.used()) { return false }
   let tick = m.room.decimal(a.tick)
@@ -831,7 +822,7 @@ positional fn open_recording(m: &Shell.Shell, p: &Program, out: [u8], id: [u8], 
     )
   }
   o.tape = at.text
-  let head = &Identities.ReplayHead(address(tape))
+  let head = unsafe { &Identities.ReplayHead(address(tape)) }
   if not open_history(&m, &p, &head.identity, 0, &h, data_of(&m, &p, &o, ticks_of(tape), 1)) { return false }
   return h.take_tape(tape, 0) or refuse(&m, [h.trouble])
 }
@@ -847,8 +838,8 @@ positional fn tell_first(
   front: [u8],
   back: [u8],
 ) {
-  let a = &view_from_pointer(&[Retracing.History], large(&m, size(Retracing.History)), 1)[0]
-  let b = &view_from_pointer(&[Retracing.History], large(&m, size(Retracing.History)), 1)[0]
+  let a = unsafe { &view_from_pointer(&[Retracing.History], large(&m, size(Retracing.History)), 1)[0] }
+  let b = unsafe { &view_from_pointer(&[Retracing.History], large(&m, size(Retracing.History)), 1)[0] }
   if not open_recording(&m, &p, one, first, &a) or not open_recording(&m, &p, other, second, &b) { return }
   let most = min(a.taped(), b.taped())
   var t: u64 = 0
@@ -884,7 +875,7 @@ positional fn stopped_at(m: &Shell.Shell, h: &Retracing.History, path: [u8]) -> 
 struct Stopped { world: [u8] id: [u8] tick: u64 plan: [u8] cause: [u8] input: [u8] }
 
 positional fn is_hex(text: [u8], digits: u64) -> bool {
-  return length(text) == digits and all(for c in text { Texts.is_lower_hex(c = c) })
+  return length(text) == digits and Texts.is_all_lower_hex(text)
 }
 
 const input_front: [u8] = "; its input is "
@@ -902,10 +893,7 @@ positional fn read_stop(line: [u8], to: &Stopped) -> bool {
   if not r.consume_prefix("of plan ") { return false }
   to.plan = r.read_until(' ') else { return false }
   if not is_hex(to.plan, 8) or not r.consume_prefix("failed: ") { return false }
-  to.cause = r.rest
-  if (to.cause[sat(length(to.cause) - 1)..] else "") == "\r" {
-    to.cause = to.cause[0..sat(length(to.cause) - 1)] else ""
-  }
+  to.cause = Texts.without_end(text = r.rest, end = "\r") else r.rest
   let tail = sat(length(to.cause) - (length(input_front) + 64))
   if (to.cause[tail..(tail + length(input_front))] else "") == input_front {
     to.input = to.cause[(tail + length(input_front))..] else ""
@@ -933,15 +921,14 @@ positional fn read_fault(cause: [u8]) -> Fault {
   made.name = r.read_until(' ') else { return made }
   if r.consume_prefix("faults: ") {
     made.says = true
-    let end = if (cause[sat(length(cause) - 1)..] else "") == " " then sat(length(cause) - 1) else length(cause)
-    made.whole = cause[0..end] else ""
+    made.whole = Texts.without_end(text = cause, end = " ") else cause
     return made
   }
   let is_loop = r.consume_prefix("loop ")
   if not is_loop and not r.consume_prefix("draws ") { return made }
   let word = r.read_until(' ') else { return made }
   if not is_loop { made.source = word }
-  if is_loop and any(for c in word { c < '0' or c > '9' }) { return made }
+  if is_loop and any(for c in word { not Texts.is_digit(c = c) }) { return made }
   made.whole = cause[0..sat(sat(length(cause) - length(r.rest)) - 1)]
   made.is_known = true
   return made
@@ -1009,8 +996,8 @@ positional fn explain_stop(m: &Shell.Shell, h: &Retracing.History, stop: Stopped
 
 // Tells why the world of [p] stopped, whose store is [root].
 positional fn explain_run(m: &Shell.Shell, p: &Program, o: &Options, root: [u8], stop: Stopped) -> bool {
-  let entry = &Installs.World(large(&m, size(Installs.World)))
-  let last = &Identities.Checkpoint(large(&m, size(Identities.Checkpoint)))
+  let entry = unsafe { &Installs.World(large(&m, size(Installs.World))) }
+  let last = unsafe { &Identities.Checkpoint(large(&m, size(Identities.Checkpoint))) }
   var is_there = false
   for _ in 0..patience / each_look {
     let is_found = Saves.find(&m, root, stop.world, stop.id, &entry)
@@ -1023,7 +1010,7 @@ positional fn explain_run(m: &Shell.Shell, p: &Program, o: &Options, root: [u8],
     Os.sleep_ms(milliseconds = each_look)
   }
   let digest = stack([u8; 32])
-  let is_input = decode(stop.input, digest)
+  let is_input = Texts.read_hex(text = stop.input, to = digest)
   if not is_there or not is_input {
     say_unplayed(&m, stop)
     return true
@@ -1031,7 +1018,7 @@ positional fn explain_run(m: &Shell.Shell, p: &Program, o: &Options, root: [u8],
   let bytes = Saves.bytes_of(&m, root, m.room.copy(digest)) else {
     return refuse(&m, ["The input of the tick that failed is damaged."])
   }
-  let h = &view_from_pointer(&[Retracing.History], large(&m, size(Retracing.History)), 1)[0]
+  let h = unsafe { &view_from_pointer(&[Retracing.History], large(&m, size(Retracing.History)), 1)[0] }
   if not open_history(&m, &p, &entry.identity, max(stop.tick, 1), &h, data_of(&m, &p, &o, bytes, sat(stop.tick + 1))) {
     return false
   }
@@ -1045,21 +1032,17 @@ positional fn explain_run(m: &Shell.Shell, p: &Program, o: &Options, root: [u8],
   return true
 }
 
-positional fn decode(text: [u8], to: &[u8; 32]) -> bool {
-  return is_hex(text, 64) and Texts.read_hex(text = text, to = to)
-}
-
 positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
-  let p = &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0]
+  let p = unsafe { &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0] }
   if not compile(&m, path, &p) { return false }
   if o.tape != "" {
-    let identity = &Identities.Identity(large(&m, size(Identities.Identity)))
+    let identity = unsafe { &Identities.Identity(large(&m, size(Identities.Identity))) }
     let tape = read_tape(&m, &o, path, &identity)
     if tape == ""
         or not choose(&m, &p, m.room.copy(if o.world != "" then o.world else Identities.family(of = &identity))) {
       return false
     }
-    let h = &view_from_pointer(&[Retracing.History], large(&m, size(Retracing.History)), 1)[0]
+    let h = unsafe { &view_from_pointer(&[Retracing.History], large(&m, size(Retracing.History)), 1)[0] }
     if not open_history(&m, &p, &identity, 1, &h, data_of(&m, &p, &o, ticks_of(tape), 1)) { return false }
     if not h.take_tape(tape, 0) { return refuse(&m, [h.trouble]) }
     let count = h.taped()

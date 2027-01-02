@@ -11,21 +11,19 @@
 ///
 /// The steps go to the target as the versions made them: no pass from PIR to PIR stands between. What `cache` has of
 /// the code of a function is not made again, and is checked like code that is new. A closed one has nothing.
-raw module Printing
+module Printing
 import Binaries
 import BuildCaches
 import Crews
 import Depths
 import Edited
 import Elffile
-import FirmwareStack
 import Guarding
 import Inspecting
 import Integers
 import Linked
 import Lists
 import Merged
-import Os
 import OwnCode
 import Pages
 import Pefile
@@ -42,10 +40,8 @@ import Views
 
 const nowhere: u32 = Pir.nowhere
 
-// Leave room for the system on the way into a program. The desktop limit is what the compiler gives its own
-// threads. The firmware entry allocates its own stack, independently of the system that ran the linker.
+// Leave room for the system on the way into a program.
 const way_in: u64 = 1 << 16
-const most_stack: u64 = Os.deep_stack
 
 export struct Press {
   linker: Placing.Linker
@@ -230,17 +226,13 @@ positional fn put_exit(p: &Press, m: &Pir.Module) {
 }
 
 // The most stack that a function of the program takes with all that it calls.
-positional fn deepest(p: &Press) -> u64 {
-  var most: u64 = 0
-  for one in p.linked.functions.used() { most = max(most, one.stack) }
-  return most
-}
+positional fn deepest(p: &Press) -> u64 { return max(for one in p.linked.functions.used() { one.stack }) else 0 }
 
 // Whether every chain of calls of the program fits a thread. Where one does not, [told] says which function begins the
 // largest, what it takes and what most of that comes from.
 positional fn fits_a_stack(p: &Press, m: &Pir.Module, told: &Texts.Writer) -> bool {
   let most = p.deepest()
-  let room: u64 = (if p.system == .uefi then FirmwareStack.bytes else most_stack) - way_in
+  let room: u64 = Linked.most_stack(p.system) - way_in
   if most <= room { return true }
   for one in p.linked.functions.used() {
     if one.stack != most { continue }
@@ -262,10 +254,13 @@ positional fn fits_a_stack(p: &Press, m: &Pir.Module, told: &Texts.Writer) -> bo
 }
 
 // A program has as much stack as the linker found that it takes, where Windows would give it 1 MiB ([fits_a_stack] held
-// that to [most_stack]). Linux gives what its user set for all programs.
+// that to [Linked.most_stack]). Linux gives what its user set for all programs.
 positional fn deepen(p: &Press, file: &[u8]) {
   // Up to whole pages, never down.
-  let asked = Integers.align_down(x = min(sat(p.deepest() + way_in), most_stack) + Pages.page - 1, to = Pages.page)
+  let asked = Integers.align_down(
+    x = min(sat(p.deepest() + way_in), Linked.most_stack(p.system)) + Pages.page - 1,
+    to = Pages.page,
+  )
   // The reserve of the stack stands 72 bytes into the optional header, which is 24 behind the place that the word at
   // 0x3C names (PE Format, "Optional Header Windows-Specific Fields").
   let header: u32 = Views.read_number(file, 0x3C, 4, 0u32)

@@ -1,0 +1,94 @@
+/// What a Honeywisp does by itself. From `Qurione.cpp` and `QurioneState.cpp` of the original.
+module WispHunts
+import Bearings
+import Casts
+import Eggs
+import Falls
+import Foes
+import Gekkos
+import Points
+import Poses
+import Senses
+import Settings
+import Sites
+import Wisps
+
+const far: Gekkos.Single = Gekkos.of("200")
+const aside: Gekkos.Single = Gekkos.of("30")
+
+/// `attachItem` and `setQurioneStartPos`: what its birth does besides. [k] is its Wisps.egg, if there was room for one.
+export positional fn be_born(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, k: u32 in 0..Casts.foes_most?) {
+  let b = Casts.foe_body(f)
+  let at = c.bodies[b].w.at
+  let facing = c.bodies[b].w.facing
+  if let e = k {
+    Eggs.hold(&c, e, b, Foes.joint(c, f, 0))
+    c.notes[f].who[Wisps.egg] = Casts.foe_body(e)
+  }
+  let from = Points.Point(x = at.x, y = at.y.plus(Foes.rest(c, f, Wisps.high)), z = at.z)
+  let side = facing.minus(Bearings.quarter_turn)
+  c.notes[f].p[0] = from
+  c.notes[f].p[1] = Points.Point(
+    x = aside.times(Bearings.sine(side)).plus(from.x.plus(far.times(Bearings.sine(facing)))),
+    y = from.y,
+    z = aside.times(Bearings.cosine(side)).plus(from.z.plus(far.times(Bearings.cosine(facing)))),
+  )
+}
+// `moveFaceDir`.
+positional fn drift(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let speed = Foes.set(c, f, Settings.enemy_move_speed)
+  c.bodies[b].w.target.x = speed.times(Bearings.any_sine(c.bodies[b].w.facing))
+  c.bodies[b].w.target.z = speed.times(Bearings.any_cosine(c.bodies[b].w.facing))
+  let ground = Sites.ground_at(c.site, c.bodies[b].w.at)
+  let now = Gekkos.fused(Foes.rest(c, f, Wisps.bob_speed), c.world.time, c.notes[f].n[Wisps.bob])
+  c.notes[f].n[Wisps.bob] = if now.above(Bearings.turn) then now.minus(Bearings.turn) else now
+  let up = Gekkos.fused(
+    Foes.rest(c, f, Wisps.bob_width),
+    Bearings.sine(c.notes[f].n[Wisps.bob]),
+    Foes.rest(c, f, Wisps.high),
+  )
+  c.bodies[b].w.velocity.y = Gekkos.of("2.5").times(ground.plus(up).minus(c.bodies[b].w.at.y))
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let cue: u32? = c.foes[f].cue
+  let is_over = cue == Poses.ended
+  match c.foes[f].state {
+    Wisps.stays {
+      c.notes[f].n[Wisps.timer] = c.notes[f].n[Wisps.timer].plus(c.world.time)
+      if c.notes[f].n[Wisps.timer].above(Gekkos.one)
+          and Senses.nearest(
+            c,
+            f,
+            Foes.set(c, f, Settings.enemy_view_angle),
+            Foes.set(c, f, Settings.enemy_sight_radius),
+          ) != none {
+        Wisps.change(&c, f, Wisps.appears)
+      }
+    }
+    Wisps.appears { if is_over { Wisps.change(&c, f, Wisps.moves) } }
+    Wisps.hides { if is_over { Wisps.change(&c, f, Wisps.stays) } }
+    Wisps.moves {
+      drift(&c, f)
+      if Points.ground_square(Wisps.place_of(c, f), c.bodies[b].w.at).above(far.times(far)) {
+        Wisps.change(&c, f, Wisps.hides)
+      }
+    }
+    Wisps.drops {
+      if cue == 2 {
+        if let who = c.notes[f].who[Wisps.egg] { if let k = Casts.foe_of(who) { Eggs.let_fall(&c, k) } }
+        c.notes[f].who[Wisps.egg] = none
+      } else if is_over {
+        Wisps.change(&c, f, Wisps.dies)
+      }
+    }
+    else {
+      c.notes[f].n[Wisps.timer] = c.notes[f].n[Wisps.timer].plus(c.world.time)
+      if c.bodies[b].sight & Casts.is_seen == 0 or c.notes[f].n[Wisps.timer].above(Foes.rest(c, f, Wisps.rise_time)) {
+        Falls.kill(&c, f)
+      }
+    }
+  }
+}

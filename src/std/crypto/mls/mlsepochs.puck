@@ -4,6 +4,7 @@ module MlsEpochs
 import Hkdf
 import MlsKeys
 import MlsTrees
+import Views
 
 /// The most bytes that say what a group is in an epoch.
 export const context_most: u32 = 640
@@ -39,7 +40,7 @@ export struct Epoch {
 export positional fn begin(e: &Epoch, number: u64, context: [u8], tree: MlsTrees.Tree, secret: [u8; 32]) -> bool {
   e = Epoch(number = number, width = tree.width)
   if length(context) > context_most { return false }
-  for i in 0..length(context) { e.context[i] = context[i] }
+  Views.copy(to = &e.context, from = context)
   e.context_count = u32(length(context))
   let facts = stack(MlsTrees.Facts)
   for i in 0..tree.width {
@@ -73,7 +74,7 @@ positional fn begin_ratchets(e: &Epoch, place: u32 in 0..64) -> bool {
       e.has[left & 127] = true
       e.has[right & 127] = true
       e.has[here] = false
-      forget(&e.secrets[here])
+      erase(&e.secrets[here])
     }
     node = if MlsTrees.is_below(place, left) then left else right
   }
@@ -82,14 +83,11 @@ positional fn begin_ratchets(e: &Epoch, place: u32 in 0..64) -> bool {
   let is_made = MlsKeys.derive(own, "handshake", &e.asked[place].secret)
       and MlsKeys.derive(own, "application", &e.said[place].secret)
   e.has[2 * place] = false
-  forget(&own)
+  erase(&own)
   e.asked[place].is_begun = is_made
   e.said[place].is_begun = is_made
   return is_made
 }
-
-/// Has nothing be left of a secret: no pass leaves these zeros out, also if nobody reads them.
-export positional fn forget(secret: &[u8; 32]) { erase(&secret) }
 
 positional fn step(r: &Ratchet, to: &Key) -> bool {
   let next = stack([u8; 32])
@@ -97,7 +95,7 @@ positional fn step(r: &Ratchet, to: &Key) -> bool {
       and MlsKeys.derive_step(r.secret, "key", r.generation, &to.key)
       and MlsKeys.derive_step(r.secret, "secret", r.generation, &next)
   r.secret = next
-  forget(&next)
+  erase(&next)
   r.generation = r.generation + 1 else { return false }
   return is_made
 }

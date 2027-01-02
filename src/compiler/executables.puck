@@ -1,63 +1,7 @@
-/// A program before it is a file, whichever system is to start it: its code and constants, the functions of the system
-/// that it calls, and the places in its code that wait for an address. The module Elf makes the file that Linux starts,
-/// and the module Pe the one that Windows starts.
-///
-/// Both files are the same few parts under other names, so both writers go the same way. They bind the imports, which
-/// gives each function of the system one slot ([Binaries.bind]). Then they write the whole file to a [Tape], twice:
-/// first to one with no room, which only counts, so that the second time everything knows where everything else lies.
-/// Last they give the code its addresses ([settle]).
+/// Writing the bytes of a program, once to count them and again to fill the file.
 module Executables
 import Integers
-import Spans
-import Texts
-import Unwinding
 import Views
-
-/// A function in the code, which spans the bytes from [begin] on.
-export struct Function {
-  begin: u32
-  size: u32
-  /// Where its name begins in the names of the image.
-  name: u32
-  /// Its bytes of the call frames of the image. A function that has none never moves the stack pointer.
-  frames: Spans.Span
-}
-
-/// A function of the system: its library, its name there, and the version that an ELF file can ask for. Each is a run
-/// of the texts of the image.
-export struct Import { library: Spans.Span symbol: Spans.Span version: Spans.Span }
-
-/// What a place in the code leads to.
-export enum Target: u32 { code = 0 constants = 1 data = 2 import = 3 }
-
-/// Four bytes of the code at [at] that say how far the target lies from the place [next], where the instruction ends.
-/// [offset] is the byte that is meant in the section of the target, or the number of an import.
-export struct Fixup { at: u32 next: u32 target: Target offset: u32 }
-
-/// What the compiler hands over. Imports may repeat.
-export struct Image {
-  code: [u8]
-  constants: [u8]
-  /// How many bytes of data the program has. They are zero when it starts.
-  data: u32
-  /// Where the program is entered in the code.
-  entry: u32
-  /// The functions in the order in which they lie in the code.
-  functions: [Function]
-  /// The names of the functions, each with a zero byte after it, and a zero byte before the first.
-  names: [u8]
-  /// How Windows unwinds the functions: the stretches of code with a frame in their order, and their UNWIND_INFO. These
-  /// count from the start of the code and of the unwind data, as three words in the latter do from each of its
-  /// [chains].
-  rows: [Unwinding.Row]
-  unwind: [u8]
-  chains: [u32]
-  /// What .eh_frame says of each function behind what holds for all ([Unwinding.tell]).
-  frames: [u8]
-  imports: [Import]
-  texts: [u8]
-  fixups: [Fixup]
-}
 
 /// Bytes written one after the other. What does not fit in [to] is counted and not written, so a tape with no room says
 /// how much a second one needs.
@@ -100,7 +44,7 @@ export const far: u64 = 1 << 40
 
 /// Returns [x] rounded up to a multiple of [to], or [far] if that is less.
 export fn up(x: u64, to: u64 in 1..=4096) -> u64 in 0..=far {
-  return min(Integers.align_up(x = x, to = to) else far, far)
+  return min(Integers.align_up_sat(x = x, to = to), far)
 }
 
 example { up(x = 0, to = 8) == 0 and up(x = 1, to = 8) == 8 and up(x = 4096, to = 4096) == 4096 }
@@ -121,74 +65,4 @@ example {
   writes.patch(at = 0, value = 'z', count = 1)
   counts.used == 7 and writes.used == 7
   room[0..8] == "zbc\0\u{4}\u{3}\u{2}\0"
-}
-
-// ---- The imports
-
-/// The imports of an image without the repeated ones: a slot of eight bytes for each function, which the system fills
-/// with the address of the function before the program starts. Slots and libraries are numbered in the order in which
-/// the imports bring them up.
-export struct Slots {
-  /// For each import of the image, its slot.
-  of: &[u32]
-  /// For each slot, the first import that it serves.
-  imports: &[Import]
-  /// For each slot, the number of its library.
-  library: &[u32]
-  /// For each slot, where it lies, counted from where the program is loaded. The writer of the file fills this in.
-  places: &[u64]
-  /// The names of the libraries, each as the first import has it.
-  libraries: &[Spans.Span]
-}
-
-// Whether [name] has a character, and none but the printable ones of ASCII without the space.
-fn is_name(name: [u8]) -> bool { return name != "" and all(for c in name { c > ' ' and c <= '~' }) }
-
-// Whether two names are the same, with [folded] also if they differ in capitals.
-fn same_name(a: [u8], b: [u8], folded: bool) -> bool { return a == b or (folded and Texts.is_same_word(a = a, b = b)) }
-
-example {
-  same_name(a = "KERNEL32.dll", b = "kernel32.DLL", folded = true)
-  not same_name(a = "KERNEL32.dll", b = "kernel32.DLL", folded = false)
-  not same_name(a = "kernel32.dll", b = "kernel33.dll", folded = true)
-  is_name(name = "GLIBC_2.2.5")
-  not is_name(name = "")
-  not is_name(name = "a b")
-}
-
-/// Where the sections of a program lie, counted from where it is loaded.
-export struct Places {
-  code: u64
-  constants: u64
-  data: u64
-}
-
-/// Writes the distances of all fixups of [image] into [code], its code in the file. Returns `false`, and tells it, for
-/// a fixup that leaves its section and for an entry outside the code: then the compiler is wrong, and not the program.
-export fn settle(image: &Image, code: &[u8], at: Places, slots: &Slots, told: &Texts.Writer) -> bool {
-  let most = length(code)
-  for f in image.fixups {
-    let (start, limit) = match f.target {
-      code { (at.code, most) }
-      constants { (at.constants, length(image.constants)) }
-      data { (at.data, image.data) }
-      import { ((slots.places[(slots.of[f.offset] else 0)] else 0), length(slots.of)) }
-    }
-    let field = &code[f.at..f.at + 4] else { return outside("fixup", f.at, &told) }
-    // An address may lie at the end of a section, as that of a text without a byte does. An import may not.
-    let leaves = limit == 0 or f.offset > limit or (f.target == .import and f.offset == limit)
-    if f.next < f.at + 4 or f.next > most or leaves { return outside("fixup", f.at, &told) }
-    let past = if f.target == .import then 0 else f.offset
-    store(u32, field, wrap(start + past - (at.code + f.next)))
-  }
-  return image.entry < most or outside("entry", image.entry, &told)
-}
-
-positional fn outside(what: [u8], at: u32, told: &Texts.Writer) -> bool {
-  told.write("EXE01 The compiler made a wrong program: the ")
-  told.write(what)
-  told.write(" at byte ")
-  told.write_number(at)
-  told.write(" of the code leads outside")
-  return false
 }

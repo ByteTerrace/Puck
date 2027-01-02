@@ -1,0 +1,1016 @@
+/// A film between two levels: its cameras and everybody in it go as the script says, in the level where it plays. The
+/// original has this in `cutscenes.c`.
+module Films
+import Actors
+import Battles
+import Blasts
+import Bolts
+import Cartridges
+import Casts
+import CraftFlights
+import Crafts
+import Curves
+import Doubles
+import FilmScripts
+import FilmSmokes
+import Frames
+import Lenses
+import Levels
+import Pilots
+import Poses
+import Rosters
+import Shots
+import Singles
+import Stages
+import Waves
+
+const nothing = Actors.nothing
+const most = Actors.actors_most
+const zero = Singles.zero
+const one = Singles.one
+const nowhere: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.zero)
+const above: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.one, z = Singles.zero)
+const below: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.of("-1"), z = Singles.zero)
+const quarter: Singles.Single = Singles.of("0.25")
+const half: Singles.Single = Singles.of("0.5")
+const two: Singles.Single = Singles.of("2")
+const ten: Singles.Single = Singles.of("10")
+const n64: Singles.Single = Singles.of("64")
+const n255: Singles.Single = Singles.of("255")
+
+/// What the player has won, for the film in which that is handed out.
+export enum Medal: u8 { nothing = 0 bronze = 1 silver = 2 gold = 3 }
+
+/// A piece of what happens that goes on for a while.
+export enum PieceKind: u8 { nothing = 0 blasts = 1 debris = 2 row = 3 missile = 4 rain = 5 }
+export struct Piece without == {
+  kind: PieceKind = .nothing
+  step: u32 = 0                             // How rare its blasts are, or how far a missile is.
+  at: Frames.Point
+  spread: Frames.Point
+  size: Singles.Single
+  size_varies: Singles.Single
+  left: Singles.Single
+  time: Singles.Single
+  model: u16 = nothing
+  on: Frames.Frame                          // Where a missile is drawn.
+  is_shown: bool = false
+}
+export const pieces_most: u32 = 64
+// What a piece begins as.
+struct Order without == {
+  kind: PieceKind
+  at: Frames.Point
+  left: Singles.Single
+  step: u32 = 0
+  spread: Frames.Point = nowhere
+  size: Singles.Single = zero
+  size_varies: Singles.Single = zero
+}
+
+/// Wings that open or close.
+export struct Wings without == {
+  goes: bool = false who: u32 = 0 from: Singles.Single to: Singles.Single first: Singles.Single last: Singles.Single
+}
+const wings_most: u32 = 16
+
+export struct Film without == {
+  level: u32 in 0..Levels.levels_most = 0
+  kind: FilmScripts.Kind = .before
+  medal: Medal = .nothing
+  script: FilmScripts.Script
+  cast: Casts.Cast
+  now: Singles.Single                       // How far it is, from 0 to 1,
+  picture: i32 = 0                          // and in which of its pictures.
+  pace: Singles.Single
+  camera: u32 in 0..FilmScripts.cameras_most = 0
+  next: u32 = 0                             // The event that comes next.
+  goes_straight: bool = false
+  is_asked_to_end: bool = false
+  shows_cockpit: bool = false
+  hides_first: bool = false                 // What was made last is not drawn.
+  blank: i32 = 0                            // So many pictures stay dark.
+  near: Singles.Single                      // How far one sees from above,
+  far: Singles.Single                       // and from below.
+  turn: Frames.Quat                         // How the camera is turned.
+  // The dark at the end.
+  is_ending: bool = false
+  dark: u32 = 0                             // Up to 255.
+  darker: Singles.Single                    // By how much it grows in a second.
+  dark_for: u32 = 0
+  is_over: bool = false
+  // What is heard.
+  songs: [bool; 4]
+  effects: [bool; 4]
+  song_time: u32 = 0                        // How long a song takes to begin or end, in thousandths of a second.
+  // What goes on.
+  pieces: [Piece; pieces_most]
+  wings: [Wings; wings_most]
+}
+
+const logos: u32 = 19
+const corellia: u32 = 3
+/// Whether that is the film in which the medals are given.
+export positional fn is_for_medals(f: Film) -> bool { return f.kind == .special and f.level == corellia }
+/// How much there is of all that is seen and said, from 1 down to 0 while the film ends.
+export positional fn bright_of(f: Film) -> Singles.Single {
+  return if f.is_ending then one.minus(Singles.whole(i32(f.dark & 255)).over(n255)) else one
+}
+
+const effects_at: u32 = 0x800A06C8
+const song_time_at: u32 = 0x800A069C
+// What the script says of the player's craft and of the medal before anything begins.
+positional fn adapt(f: &Film, s: &Stages.Stage, make: CraftFlights.Make) {
+  let medals = is_for_medals(f) and f.medal == .nothing
+  for i in 0..f.script.event_count {
+    let e = &f.script.events[i]
+    if e.does == .breaks_turrets { s.breaks = e.with[0] & 0xFFFF != 0 }
+    if medals {
+      if e.does == .shows and e.with[0] == 27 { e.does = .hides }
+      if e.does == .says {
+        e.does = .hides
+        e.with[0] = 27
+      }
+    }
+    if e.does == .is_own_craft {
+      var who = e.with[0]
+      if e.with[1] != 0 and make == .falcon {
+        who = e.with[1]
+        if who == 0x63 { return }
+      }
+      if who < FilmScripts.things_most { Casts.rename(&f.script.things[who], Casts.path_of(make)) }
+    }
+  }
+}
+
+/// Begins a film in the level that has been chosen in [Battles.Battle.stage]. [with_car] is for a player who has found
+/// the car. False if there is none, or something of it is missing.
+export positional fn begin(
+  rom: [u8],
+  f: &Film,
+  b: &Battles.Battle,
+  w: &Rosters.Works,
+  kind: FilmScripts.Kind,
+  make: CraftFlights.Make,
+  medal: Medal,
+  with_car: bool,
+) -> bool {
+  let s = &b.stage
+  f.level = s.level
+  f.kind = kind
+  f.medal = medal
+  if not FilmScripts.read(rom, s.level, kind, &w, &f.script) { return false }
+  var is_good = Battles.begin_film(rom, &b, &w, kind == .after)
+  let finish = stack(Rosters.plain_finish())
+  if s.level == 6 {
+    is_good = Rosters.read_pair(rom, "imp_stuff/atst", Rosters.usual_finish(), &w, &s.library) and is_good
+    is_good = Rosters.read_pair(rom, "imp_stuff/atat", Rosters.usual_finish(), &w, &s.library) and is_good
+  }
+  if s.level == 15 { is_good = Rosters.read_pair(rom, "imp_stuff/wrld_dvfx", finish, &w, &s.library) and is_good }
+  FilmSmokes.begin(&s)
+  adapt(&f, &s, make)
+  if s.level == logos and with_car {
+    Casts.rename(&f.script.things[32], Casts.path_of(.vwing))
+    Casts.rename(&f.script.things[35], Casts.path_of(.vwing))
+  }
+  is_good = Casts.begin(rom, &s, &w, f.script, &b.giants, &f.cast, s.level == logos and with_car) and is_good
+  f.now = zero
+  f.picture = 0
+  f.pace = one
+  f.next = 0
+  f.goes_straight = false
+  f.is_asked_to_end = false
+  f.shows_cockpit = false
+  f.hides_first = false
+  f.blank = 3
+  f.near = n16
+  f.far = n24
+  f.is_ending = false
+  f.is_over = false
+  f.dark = 0
+  f.dark_for = 0
+  f.darker = zero
+  f.song_time = Cartridges.word_at(rom, Cartridges.film_table_at(song_time_at))
+  for i in 0..4 {
+    f.songs[i] = false
+    f.effects[i] = false
+  }
+  for i in 0..pieces_most { f.pieces[i].kind = .nothing }
+  for i in 0..wings_most {
+    f.wings[i].goes = false
+    f.wings[i].from = zero
+  }
+  // Wings that stand some way from the first.
+  for i in 0..f.script.event_count {
+    let e = &f.script.events[i]
+    if e.does == .turns_wings and e.picture == 0 and e.with[2] == 0 {
+      swing(s, &f.cast, e.with[0] & 0xFFFF, Singles.whole(wrap(i32(e.with[1]))))
+    }
+  }
+  f.camera = 0
+  for i in 0..FilmScripts.cameras_most {
+    if f.script.cameras[i].place[0] != 0 {
+      f.camera = i
+      break
+    }
+  }
+  // The picture is as wide as that of a level, and not as high.
+  let high: Singles.Single = if s.level == logos then n448 else n340
+  s.lens.wide = n320.over(high).times(n480.over(n320)).times(n1_3333334)
+  look(&s, &f)
+  Casts.begin_sounds(&s, &f.cast)
+  return is_good
+}
+const n16: Singles.Single = Singles.of("16")
+const n24: Singles.Single = Singles.of("24")
+const n1_3333334: Singles.Single = Singles.of("1.3333334")
+
+// ---- The camera
+
+const n8: Singles.Single = Singles.of("8")
+const n2_5: Singles.Single = Singles.of("2.5")
+const n340: Singles.Single = Singles.of("340")
+const n448: Singles.Single = Singles.of("448")
+const n480: Singles.Single = Singles.of("480")
+// Has the stage look through the camera of the script.
+positional fn look(s: &Stages.Stage, f: &Film) {
+  let c = &f.script.cameras[f.camera]
+  s.lens.degrees = FilmScripts.value_at(f.script, c.degrees, f.now, n8, f.goes_straight, true)
+  let at = FilmScripts.point_at(f.script, c.place, f.now, n8, f.goes_straight, false).scaled(quarter)
+  let angle = FilmScripts.value_at(f.script, c.angle, f.now, n2_5, f.goes_straight, true)
+  let axis = FilmScripts.point_at(f.script, c.axis, f.now, n2_5, f.goes_straight, true)
+  let high: Singles.Single = if s.level == logos then n448.over(n480) else n340.over(n480)
+  Frames.set_scale(&s.eye, high, high, one)
+  Frames.quat_around(axis, angle, &f.turn)
+  let by = stack(Frames.Frame)
+  Frames.set_quat(&by, f.turn)
+  Frames.product(by, s.eye, &s.eye)
+  Crafts.move_by(&s.eye, at)
+  Frames.inverse(s.eye, &s.lens.eye)
+  s.elsewhere = at
+}
+/// How high the picture of a film is, against a whole one. The original makes all that it sees so much smaller, and
+/// with it the distances between the pictures that hang in the air, but not them: here they get smaller instead.
+export positional fn high_of(f: Film) -> Singles.Single {
+  let rows: Singles.Single = if f.level == logos then n448 else n340
+  return rows.over(n480)
+}
+
+const n0_008726646: Singles.Single = Singles.of("0.008726646")
+const n57_29578: Singles.Single = Singles.of("57.29578")
+/// Writes the camera as that of a level, with a picture of 448 rows, and how it stands in the world.
+export positional fn write_camera(f: Film, s: Stages.Stage, frame: &Frames.Frame, l: &Lenses.Lens) {
+  let high = high_of(f)
+  frame.m = s.eye.m
+  for r in 0..3 {
+    frame.m[r * 3] = s.eye.m[r * 3].over(high)
+    frame.m[r * 3 + 1] = s.eye.m[r * 3 + 1].over(high)
+  }
+  Frames.inverse(frame, &l.eye)
+  let half_of = s.lens.degrees.times(n0_008726646)
+  let slope = Waves.sine(half_of).over(Waves.cosine(half_of)).times(n448).over(n480)
+  let angle = Frames.arc_sine(slope.over(slope.times(slope).plus(one).root()))
+  l.degrees = angle.times(two).times(n57_29578)
+  l.near = s.lens.near
+  l.wide = n1_3809524
+}
+const n1_3809524: Singles.Single = Singles.of("1.3809524")
+/// The colour of the haze, which is [usual] unless the film has its own.
+export positional fn haze_of(f: Film, usual: u32) -> u32 {
+  if is_for_medals(f) { return 0xFF000000 }
+  if f.level != logos { return usual }
+  let n = f.picture
+  if n < 0x2E9 { return 0xFFFFFFFF }
+  if n > 0x307 { return usual }
+  let light = u32(Curves.eased(one.minus(Singles.whole(n - 745).over(n30))).times(n255).cut() & 255)
+  return 0xFF000000 | light | (light << 8) | (light << 16)
+}
+
+// ---- Wings
+
+positional fn part_named(m: Crafts.Model, name: [u8]) -> u32 in 0..Crafts.parts_most? {
+  for i in 0..m.part_count {
+    var is = true
+    for k in 0..9u32 {
+      let c = name[k] else 0
+      if m.names[i][k] != c { is = false }
+      if c == 0 { break }
+    }
+    if is { return i }
+  }
+  return none
+}
+// Turns both wings of somebody, if they can be turned.
+positional fn swing(s: Stages.Stage, c: &Casts.Cast, who: u32, angle: Singles.Single) {
+  if who >= Casts.members_most { return }
+  let m = &c.all[who]
+  if not has_wings(m.craft) or m.model >= Rosters.models_most { return }
+  let n = min(m.model, Rosters.models_most - 1)
+  let a = part_named(s.library.models[n], "wngrot_a") else { return }
+  let b = part_named(s.library.models[n], "wngrot_b") else { return }
+  Crafts.swing(&m.look.frames[a], s.library.models[n].joints[a], angle)
+  Crafts.swing(&m.look.frames[b], s.library.models[n].joints[b], angle.negated())
+}
+positional fn has_wings(c: Casts.Craft) -> bool { return c == .xwing or c == .shuttle or c == .heavy_shuttle }
+const half_turn: Singles.Single = Singles.of("180")
+positional fn begin_wings(f: &Film, who: u32, angle: Singles.Single, last: Singles.Single) {
+  for i in 0..wings_most {
+    let w = &f.wings[i]
+    if w.goes { continue }
+    w.who = who
+    w.goes = true
+    w.first = f.now
+    w.last = last
+    w.to = angle.minus(half_turn)
+    return
+  }
+}
+positional fn turn_wings(s: Stages.Stage, f: &Film) {
+  for i in 0..wings_most {
+    let w = &f.wings[i]
+    if not w.goes { continue }
+    var part = f.now.minus(w.first).over(w.last.minus(w.first))
+    if part.above(one) {
+      part = one
+      w.goes = false
+      w.from = w.to
+    } else if part.less(zero) {
+      part = zero
+    }
+    part = Curves.eased(part)
+    if w.who >= Casts.members_most or not has_wings(f.cast.all[min(w.who, Casts.members_most - 1)].craft) {
+      w.goes = false
+      continue
+    }
+    swing(s, &f.cast, w.who, w.to.minus(w.from).times(part).plus(w.from))
+  }
+}
+
+// ---- What happens
+
+positional fn is_wave(
+  s: &Stages.Stage,
+  kind: Blasts.Ring,
+  at: Frames.Point,
+  up: Frames.Point,
+  from: [u8],
+  to: Singles.Single,
+  high: [u8],
+  life: [u8],
+) {
+  Blasts.ring(&s, kind, false, at, up, Singles.of(from), to, Singles.of(high), Singles.of(life))
+}
+// Three rings that come one after the other, each a little smaller.
+positional fn three_waves(s: &Stages.Stage, at: Frames.Point) {
+  is_wave(&s, .wave, at, above, "0.5", Singles.of("15"), "1.5", "0.7")
+  is_wave(&s, .wave, at, above, "0.5", Singles.of("14"), "1.5", "1.4")
+  is_wave(&s, .wave, at, above, "0.5", Singles.of("13"), "1.5", "2.1")
+}
+const n12_8: Singles.Single = Singles.of("12.8")
+const n14: Singles.Single = Singles.of("14")
+const n256: Singles.Single = Singles.of("256")
+const n320: Singles.Single = Singles.of("320")
+const n0_6: Singles.Single = Singles.of("0.6")
+const n0_7: Singles.Single = Singles.of("0.7")
+const n0_8: Singles.Single = Singles.of("0.8")
+const n0_9: Singles.Single = Singles.of("0.9")
+const n0_3: Singles.Single = Singles.of("0.3")
+const n500: Singles.Single = Singles.of("500")
+positional fn burst(s: &Stages.Stage, at: Frames.Point, size: u32, kind: u32) {
+  var scale = if size == 0 then one else Singles.whole(wrap(i32(size))).over(n500)
+  match kind {
+    0 {
+      Blasts.explode(&s, at, scale)
+      Blasts.light_up(&s, at, 0)
+    }
+    1 { Blasts.arcs(&s, at, nothing, scale, false) }
+    2 {
+      is_wave(&s, .wave, at, above, "0.5", scale, "1.5", "0.7")
+      scale = scale.times(n0_9)
+      is_wave(&s, .wave, at, above, "0.5", scale, "1.5", "1.4")
+      scale = scale.times(n0_9)
+      is_wave(&s, .wave, at, above, "0.5", scale, "1.5", "2.1")
+    }
+    3 {
+      for k in 0..8 {
+        let way = Stages.throw_length(&s, Stages.throw_way(&s, 0, 15, 75, k * 45), n0_3, n0_8)
+        let rate = Stages.around(&s).over(n12_8).plus(n14)
+        let wide = Stages.around(&s).over(n256).plus(n0_7)
+        Blasts.debris(&s, at, way, rate, wide, n0_8)
+      }
+    }
+    4 { Blasts.splash_at(&s, at, scale.over(ten), scale, scale.over(ten), scale, one) }
+    else { }
+  }
+}
+
+const guns: [[u8]; 4] = ["a", "b", "a_b", "c_d"]
+const n0_1: Singles.Single = Singles.of("0.1")
+positional fn fire(s: &Stages.Stage, f: &Film, e: FilmScripts.Event) {
+  if e.with[1] >= 15 or e.with[0] >= f.cast.count { return }
+  let who = min(e.with[0], Casts.members_most - 1)
+  if not f.cast.all[who].is_model { return }
+  let kind = Shots.Kind(u8(e.with[1] & 15)) else { return }
+  let speed: Singles.Single = if e.with[2] == 0 then n2_5 else Singles.whole(wrap(i32(e.with[2]))).over(ten)
+  let o = stack(Bolts.Order(
+    kind = kind,
+    on = Poses.Pose(at = nowhere, ahead = nowhere, up = nowhere),
+    way = nowhere,
+    speed = speed,
+    is_lit = true,
+  ))
+  if e.with[1] == 13 {
+    o.on.set_frame(f.cast.all[who].world)
+    o.on.at = o.on.at.sum(Frames.Point(x = zero, y = n0_1, z = zero))
+    let _ = Bolts.fire(&s, o)
+  } else {
+    if s.level == logos { o.size = Frames.Point(x = two, y = two, z = two) }
+    for k in 0..8u32 {
+      let mount = Casts.mount_of(f.cast, s, who, guns[k / 2], k & 1) else { continue }
+      o.on = Casts.mounted(f.cast, s, who, mount)
+      if f.cast.all[who].craft == .giant {
+        o.on.ahead.y = half
+        o.on.ahead = Frames.unit(o.on.ahead)
+      }
+      let _ = Bolts.fire(&s, o)
+    }
+  }
+  if e.with[3] != 0 { Stages.ring(&s, u16(e.with[3] & 0xFFFF), 127) }
+}
+
+positional fn loud(n: u32) -> u8 { return if n == 0 then 127 else u8(n & 255) }
+positional fn noted(
+  s: &Stages.Stage,
+  does: Stages.Does,
+  place: u32,
+  effect: u32,
+  loudest: u8,
+  softest: u8,
+  record: u32,
+) {
+  Stages.note(
+    &s,
+    Stages.Sound(
+      does = does,
+      place = u16(place & 0xFFFF),
+      effect = u16(effect & 0xFFFF),
+      loudest = loudest,
+      softest = softest,
+      at = nowhere,
+      way = nowhere,
+      reach = zero,
+      bow = zero,
+      record = record,
+    ),
+  )
+}
+/// The two kinds of sound that a film can make louder or softer.
+export const all_music: u32 = 0xFD
+export const all_else: u32 = 0xFE
+
+// All events up to the picture that is shown now.
+positional fn go_on(rom: [u8], b: &Battles.Battle, f: &Film, pad: Pilots.Pad) {
+  let s = &b.stage
+  let now: u32 = wrap(f.picture)
+  for _ in 0..FilmScripts.events_most {
+    if f.next >= FilmScripts.events_most { return }
+    let e = &f.script.events[f.next]
+    if now < e.picture { return }
+    let who = min(e.with[0], Casts.members_most - 1)
+    let at = f.cast.all[who].at
+    match e.does {
+      says { Stages.say(&s, u16(e.with[0] & 0xFFFF), loud(e.with[1]), 3) }
+      takes_camera {
+        f.camera = min(e.with[0] & 255, FilmScripts.cameras_most - 1)
+        f.blank = 3
+      }
+      sounds {
+        let effect = Cartridges.half_at(rom, wrap(Cartridges.film_table_at(effects_at) + e.with[0] * 2))
+        f.effects[e.with[3] & 3] = true
+        noted(
+          &s,
+          .rings_on,
+          e.with[3] & 3,
+          effect,
+          loud(e.with[1]),
+          if e.with[2] == 0 then 0x40 else u8(e.with[2] & 255),
+          0,
+        )
+      }
+      bursts { burst(&s, at, e.with[1], e.with[2]) }
+      hides {
+        f.cast.all[who].is_hidden = true
+        if e.with[0] < f.script.thing_count { Casts.end_smoke(&s, &f.cast.all[who]) }
+      }
+      shows { f.cast.all[who].is_hidden = false }
+      begins_song {
+        let place = e.with[2] & 3
+        if not f.songs[place] {
+          let song = FilmScripts.song_of(rom, e.with[0])
+          f.songs[place] = true
+          noted(&s, .plays, place, song, loud(e.with[1]), 0, f.song_time & 0xFFFF)
+        }
+      }
+      ends_song {
+        let place = e.with[0] & 3
+        if f.songs[place] {
+          f.songs[place] = false
+          noted(&s, .ends_play, place, 0, 0, 0, f.song_time & 0xFFFF)
+        }
+      }
+      fires { fire(&s, &f, e) }
+      sets_fade { f.song_time = e.with[0] }
+      ends { f.is_asked_to_end = true }
+      turns_wings {
+        if e.with[2] != 0 {
+          let last = Singles.whole(wrap(i32(wrap(now + e.with[2])))).over(f.script.rate.times(f.script.seconds))
+          begin_wings(&f, e.with[0] & 0xFFFF, Singles.whole(wrap(i32(e.with[1]))), last)
+        }
+      }
+      ends_sound {
+        let place = e.with[0] & 3
+        if f.effects[place] {
+          f.effects[place] = false
+          noted(&s, .ends_ring, place, 0, 0, 0, 0)
+        }
+      }
+      sets_pace { f.cast.all[who].pace = Singles.whole(wrap(i32(e.with[1]))).over(ten) }
+      sets_loudness { noted(&s, .turns_to, all_music, 0, u8(e.with[0] & 255), 0, e.with[1] & 0xFFFF) }
+      builds { build(&b, &f, e.with[0], pad) }
+      smokes {
+        let m = &f.cast.all[who]
+        let on = stack(Poses.Pose(at = nowhere, ahead = nowhere, up = nowhere))
+        on.set_frame(m.world)
+        Casts.end_smoke(&s, &m)
+        m.spray = Actors.follow(&s.pool, FilmSmokes.send(&s, FilmSmokes.Kind(u8(e.with[1] & 255)) else .light, on))
+      }
+      sets_reach {
+        f.near = Singles.whole(wrap(i32(e.with[0])))
+        f.far = Singles.whole(wrap(i32(e.with[1])))
+      }
+      goes_straight { f.goes_straight = e.with[0] & 0xFFFF != 0 }
+      clears_shots { clear_shots(&s) }
+      breaks_turrets { s.breaks = e.with[0] & 0xFFFF != 0 }
+      shows_cockpit { f.shows_cockpit = e.with[0] != 0 }
+      is_own_craft { }
+    }
+    f.next = min(f.next + 1, FilmScripts.events_most)
+    if f.next == f.script.event_count { return }
+  }
+}
+// Ends all shots of the player's side.
+positional fn clear_shots(s: &Stages.Stage) {
+  let w = stack(Actors.Walk(now = nothing, next = nothing, last = nothing))
+  var id = Actors.first_of(s.pool, u16(Actors.List.shots), &w)
+  while id != nothing bound most else { } {
+    Stages.destroy(&s, id)
+    id = Actors.next_of(s.pool, &w)
+  }
+}
+
+// ---- What is built up in some films
+
+// Somebody who stands in the level with that model.
+positional fn stands(s: Stages.Stage, name: [u8]) -> u32 in 0..most? {
+  let w = stack(Actors.Walk(now = nothing, next = nothing, last = nothing))
+  var id = Actors.first_of(s.pool, u16(Actors.List.solid), &w)
+  while id != nothing bound most else { } {
+    if let slot = Stages.slot_of(s, id) {
+      let n = s.pool.actors[slot].model
+      if n < Rosters.models_most and is_called(s.library.names[n], name) { return slot }
+    }
+    id = Actors.next_of(s.pool, &w)
+  }
+  return none
+}
+positional fn is_called(own: [u8; 16], name: [u8]) -> bool {
+  for i in 0..16u32 {
+    let c = name[i] else 0
+    if own[i] != c { return false }
+    if c == 0 { return true }
+  }
+  return true
+}
+positional fn hit(b: &Battles.Battle, slot: u32 in 0..most, at: Frames.Point, part: [u8], pad: Pilots.Pad) {
+  let id = b.stage.pool.actors[slot].id
+  Battles.strike(
+    &b,
+    id,
+    Stages.Blow(
+      kind = .nothing,
+      harm = 10000,
+      has_place = true,
+      at = at,
+      normal = above,
+      room = ten,
+      part = Battles.part_of(b, id, part),
+    ),
+    pad,
+  )
+}
+positional fn add(f: &Film, o: Order) {
+  for i in 0..pieces_most {
+    let p = &f.pieces[i]
+    if p.kind != .nothing { continue }
+    p.kind = o.kind
+    p.at = o.at
+    p.left = o.left
+    p.step = o.step
+    p.spread = o.spread
+    p.size = o.size
+    p.size_varies = o.size_varies
+    p.time = zero
+    p.model = nothing
+    p.is_shown = false
+    return
+  }
+}
+positional fn lower(at: Frames.Point, by: [u8]) -> Frames.Point {
+  return Frames.Point(x = at.x, y = at.y.minus(Singles.of(by)), z = at.z)
+}
+positional fn point(x: [u8], y: [u8], z: [u8]) -> Frames.Point {
+  return Frames.Point(x = Singles.of(x), y = Singles.of(y), z = Singles.of(z))
+}
+
+const scale_at: u32 = 0x28
+positional fn factory_burns(b: &Battles.Battle, f: &Film) {
+  let s = &b.stage
+  let slot = stands(s, "b_fac_hi") else { return }
+  let n = min(s.pool.actors[slot].model, Rosters.models_most - 1)
+  let size = s.library.bodies[n].wide.root().times(quarter)
+  let scale = Cartridges.single_at(s.things[..], wrap(s.records[slot] + scale_at))
+  let p = stack(Order(kind = .blasts, at = s.pool.actors[slot].on.at, left = Singles.of("6")))
+  p.at.y = p.at.y.minus(size.times(half).times(scale))
+  p.size = size
+  p.size_varies = Singles.of("6")
+  p.step = 3
+  p.spread = point("4", "5", "4")
+  add(&f, p)
+}
+positional fn factory_bursts(b: &Battles.Battle, pad: Pilots.Pad) {
+  let s = &b.stage
+  let slot = stands(s, "b_fac_hi") else { return }
+  let at = lower(s.pool.actors[slot].on.at, "3")
+  three_waves(&s, at)
+  is_wave(&s, .fire, at, above, "0.5", Singles.of("12"), "0.75", "0.25")
+  hit(&b, slot, at, "", pad)
+}
+const d12: Doubles.Double = Doubles.of("12")
+const d1: Doubles.Double = Doubles.of("1")
+const d3: Doubles.Double = Doubles.of("3")
+const d6: Doubles.Double = Doubles.of("6")
+const d1_5: Doubles.Double = Doubles.of("1.5")
+const n_128th: Singles.Single = Singles.of("0.0078125")
+positional fn power_bursts(b: &Battles.Battle, pad: Pilots.Pad) {
+  let s = &b.stage
+  let slot = stands(s, "b_pwrtran_hi") else { return }
+  let at = lower(s.pool.actors[slot].on.at, "6")
+  three_waves(&s, at)
+  for _ in 0..12 {
+    let way = Stages.throw_way(&s, 0, 120, 0, 0)
+    let from = at.sum(way.scaled(Singles.of("1.5")))
+    let goes = Stages.throw_length(&s, way, two, Singles.of("4"))
+    let rate = Doubles.longer(Stages.around(&s).over(n12_8)).size_of().plus(d12).shorter()
+    let size = Doubles.longer(Stages.around(&s).times(n_128th)).size_of().plus(d1).times(d3).plus(d6).shorter()
+    let life = Doubles.longer(Stages.around(&s).over(n320)).size_of().plus(Doubles.longer(n0_6)).times(d1_5).shorter()
+    Blasts.debris(&s, from, goes, rate, size, life)
+  }
+  hit(&b, slot, at, "cb_trns8", pad)
+}
+positional fn sensor_bursts(b: &Battles.Battle, pad: Pilots.Pad) {
+  let s = &b.stage
+  let slot = stands(s, "b_20sb_hi") else { return }
+  let at = lower(s.pool.actors[slot].on.at, "7")
+  three_waves(&s, at)
+  is_wave(&s, .fire, at, above, "0.5", n8, "0.75", "0.35")
+  hit(&b, slot, at, "", pad)
+  for k in 0..4u32 {
+    let by = match k {
+      0 { point("-3.2", "4", "-1.2") }
+      1 { point("2.5", "4", "-0.8") }
+      2 { point("-1", "4", "1.2") }
+      else { point("2.8", "4", "1.7") }
+    }
+    let _ = FilmSmokes.send(&s, .large, Poses.Pose(at = at.sum(by), ahead = above, up = above))
+  }
+}
+const eighth: Singles.Single = Singles.of("0.125")
+const n11: Singles.Single = Singles.of("11")
+const n_256th: Singles.Single = Singles.of("0.00390625")
+const n1_25: Singles.Single = Singles.of("1.25")
+positional fn canyon_bursts(s: &Stages.Stage, f: &Film) {
+  let at = point("191.93", "4.04", "152.96").scaled(quarter)
+  var way = nowhere
+  for _ in 0..12 {
+    way = Stages.throw_length(&s, Stages.throw_way(&s, 0, 25, 96, -2), two, n8)
+    let rate = Stages.around(&s).times(eighth).plus(n11)
+    let size = Stages.around(&s).times(n_256th).plus(n1_25)
+    let life = Stages.around(&s).over(n320).plus(n0_6)
+    Blasts.debris(&s, at, way, rate, size, life)
+  }
+  is_wave(&s, .fire, at, way, "0.7", Singles.of("0.84000003"), "1", "0.55")
+  is_wave(&s, .fire, at, way, "0.5", Singles.of("1.26"), "1", "0.5")
+  is_wave(&s, .fire, at, way, "0.3", Singles.of("1.6800001"), "1", "0.45")
+  add(&f, Order(kind = .debris, at = at, left = Singles.of("3")))
+  let p = stack(Order(kind = .blasts, at = at, left = Singles.of("1.5")))
+  p.step = 1
+  p.size = Singles.of("1.7")
+  p.size_varies = n0_8
+  p.spread = point("0.4", "0.4", "0.4")
+  add(&f, p)
+}
+const hull: u32 = 36
+positional fn beside_hull(f: Film) -> Frames.Point {
+  let at = f.cast.all[hull].at
+  return Frames.Point(x = at.x.minus(n1_25), y = at.y, z = at.z.plus(half))
+}
+const n0_7077: Singles.Single = Singles.of("0.7077")
+positional fn hull_bursts(s: &Stages.Stage, f: &Film) {
+  let at = beside_hull(f)
+  add(&f, Order(kind = .row, at = at, left = Singles.of("3.5")))
+  let p = stack(Order(kind = .blasts, at = at, left = n2_5))
+  p.step = 2
+  p.size = Singles.of("5")
+  p.size_varies = two
+  p.spread = point("9", "0.01", "4.5")
+  add(&f, p)
+  p.left = two
+  p.step = 1
+  p.spread = p.spread.scaled(n0_7077)
+  add(&f, p)
+  let up = Frames.unit(Frames.Point(x = one, y = n0_1, z = n0_1))
+  is_wave(&s, .wave, at, up, "0.5", Singles.of("22"), "1.5", "1.2")
+  is_wave(&s, .wave, at, up, "0.5", Singles.of("21"), "1.5", "2.4")
+  is_wave(&s, .wave, at, up, "0.5", Singles.of("20"), "1.5", "3.6")
+  is_wave(&s, .wave, at, up, "0.5", Singles.of("19"), "1.5", "4.8")
+}
+const n2_9: Singles.Single = Singles.of("2.9")
+// Red, in the lowest byte, and dark.
+const ember: u32 = 0x401E1E8C
+positional fn hull_flashes(s: &Stages.Stage, f: Film) {
+  var at = beside_hull(f)
+  at.y = at.y.plus(n2_9)
+  Blasts.pulse(
+    &s,
+    at,
+    Blasts.Spread(
+      from = ten,
+      to = Singles.of("20"),
+      speed = one,
+      wide = Singles.of("3"),
+      high = two,
+      pull = Singles.of("0.45"),
+      fades = half,
+      life = Singles.of("0.2"),
+    ),
+  )
+  at.y = at.y.minus(n2_9)
+  let up = Frames.Point(x = one, y = n0_1, z = n0_1)
+  Blasts.ring_in(&s, ember, .second, false, at, up, half, Singles.of("6"), Singles.of("6.5"), Singles.of("1.5"))
+  Blasts.ring_in(&s, ember, .second, false, at, up, half, Singles.of("5"), Singles.of("5"), one)
+}
+positional fn rain(f: &Film, at: Frames.Point, spread: Frames.Point, left: [u8]) {
+  let p = stack(Order(kind = .rain, at = at, left = Singles.of(left)))
+  p.spread = spread
+  add(&f, p)
+}
+positional fn build(b: &Battles.Battle, f: &Film, which: u32, pad: Pilots.Pad) {
+  match which {
+    0 { factory_burns(&b, &f) }
+    1, 3, 4 {
+      if which == 1 { factory_bursts(&b, pad) }
+      if which != 4 { power_bursts(&b, pad) }
+      sensor_bursts(&b, pad)
+    }
+    5 { canyon_bursts(&b.stage, &f) }
+    6 { hull_bursts(&b.stage, &f) }
+    7 { hull_flashes(&b.stage, f) }
+    8 { rain(&f, point("82.5", "-1.6", "77.5"), point("1.6", "0.3", "1.6"), "6") }
+    9 { rain(&f, point("144.3", "-12.5", "73"), point("1.6", "0.8", "1.6"), "20") }
+    else { }
+  }
+}
+
+// ---- The pieces
+
+positional fn scattered(s: &Stages.Stage, p: Piece) -> Frames.Point {
+  let x = p.at.x.plus(Stages.around(&s).over(n64.over(p.spread.x)))
+  let y = p.at.y.plus(Stages.around(&s).over(n64.over(p.spread.y)))
+  return Frames.Point(x = x, y = y, z = p.at.z.plus(Stages.around(&s).over(n64.over(p.spread.z))))
+}
+const n128: Singles.Single = Singles.of("128")
+const n30: Singles.Single = Singles.of("30")
+const n42_666668: Singles.Single = Singles.of("42.666668")
+const n25_6: Singles.Single = Singles.of("25.6")
+const n28_444445: Singles.Single = Singles.of("28.444445")
+const n4: Singles.Single = Singles.of("4")
+const n3: Singles.Single = Singles.of("3")
+const n0_075: Singles.Single = Singles.of("0.075")
+const n1_5: Singles.Single = Singles.of("1.5")
+const n1_1: Singles.Single = Singles.of("1.1")
+const fifth: Singles.Single = Singles.of("0.2")
+const quarter_turn: Singles.Single = Singles.of("90")
+const half_pi: Singles.Single = Singles.of("1.5707964")
+const n99: Singles.Single = Singles.of("99")
+positional fn update_pieces(s: &Stages.Stage, f: &Film) {
+  for i in 0..pieces_most {
+    let p = &f.pieces[i]
+    p.is_shown = false
+    if p.kind != .nothing {
+      p.left = p.left.minus(s.time)
+      if p.left.less(zero) {
+        p.left = zero
+        p.kind = .nothing
+      }
+    }
+    match p.kind {
+      nothing { }
+      blasts {
+        if Stages.throw(&s) % max(i32(p.step & 0xFF), 1) == 0 {
+          let at = scattered(&s, p)
+          Blasts.explode(&s, at, p.size.plus(Stages.around(&s).over(n64.over(p.size_varies))))
+        }
+      }
+      debris {
+        for _ in 0..3 {
+          if Stages.throw(&s) & 1 == 0 { continue }
+          let by = if p.left.above(one) then one else p.left
+          let way = Stages.throw_length(&s, Stages.throw_way(&s, 0, 35, 96, -2), two, n8)
+          let rate = Stages.around(&s).over(n12_8).plus(n14)
+          let size = Stages.around(&s).over(n256).plus(n1_25).times(by)
+          let life = Stages.around(&s).over(n320).plus(n0_6)
+          Blasts.debris(&s, p.at, way, rate, size, life)
+        }
+      }
+      row {
+        p.spread.x = p.spread.x.plus(s.time)
+        if p.spread.x.above(n0_075) {
+          let at = Frames.Point(x = p.at.x, y = p.at.y, z = p.at.z.plus(Stages.around(&s).over(n128).times(n30)))
+          is_wave(&s, .fire, at, above, "0.5", n3, "1", "0.35")
+          for _ in 0..8 {
+            let x = at.x.plus(Stages.around(&s).over(n42_666668))
+            let z = at.z.plus(Stages.around(&s).over(n25_6))
+            Blasts.explode(&s, Frames.Point(x = x, y = at.y, z = z), Stages.around(&s).over(n28_444445).plus(n4))
+          }
+          p.spread.x = zero
+        }
+      }
+      missile { update_missile(&s, &p) }
+      rain {
+        p.time = p.time.plus(s.time)
+        if p.time.above(n0_3) {
+          add(&f, Order(kind = .missile, at = scattered(&s, p), left = n99))
+          p.time = zero
+        }
+      }
+    }
+  }
+}
+positional fn update_missile(s: &Stages.Stage, p: &Piece) {
+  if p.step == 2 {
+    p.time = p.time.plus(one)
+    if p.time.above(n3) { p.left = zero }
+    return
+  }
+  if p.step == 0 {
+    p.model = Rosters.find(s.library, "i_missile")
+    p.time = zero
+    p.step = 1
+    if Stages.throw(&s) & 1 == 0 {
+      let effect: u16 = if Stages.throw(&s) & 1 == 0 then 0x34 else 0x2F
+      Stages.sound_at(
+        &s,
+        Frames.Point(x = p.at.x, y = p.at.y.plus(n1_5), z = p.at.z),
+        nowhere,
+        n24,
+        fifth,
+        effect,
+        0x55,
+        0,
+      )
+    }
+  }
+  p.time = p.time.plus(s.time.times(n1_1))
+  let at = Frames.Point(
+    x = p.at.x,
+    y = p.at.y.plus(Waves.sine(one.minus(p.time).times(half_pi)).times(n1_5)),
+    z = p.at.z,
+  )
+  if p.time.above(one) {
+    let _ = FilmSmokes.send(&s, .firework, Poses.Pose(at = p.at, ahead = below, up = above))
+    if Stages.throw(&s) & 1 == 0 { Stages.sound_at(&s, at, nowhere, n24, fifth, 0x0B, 0x78, 0) }
+    p.time = zero
+    p.step = 2
+    return
+  }
+  Frames.set_scale(&p.on, n0_1, n0_1, n0_1)
+  Frames.turn_by(&p.on, .x, quarter_turn)
+  Crafts.move_by(&p.on, at)
+  p.is_shown = true
+}
+
+// ---- Each tick
+
+const last_time: Singles.Single = Singles.of("0.99995")
+const n480_dark: Singles.Single = Singles.of("480")
+const n180_dark: Singles.Single = Singles.of("180")
+// The dark grows. True once all has been dark for a while.
+positional fn darken(f: &Film, time: Singles.Single) -> bool {
+  if not f.is_ending { return false }
+  let to = f.darker.times(time).plus(Singles.whole(i32(f.dark & 255)))
+  if to.above(n255) {
+    f.dark = 255
+    f.dark_for = min(f.dark_for, 99) + 1
+    return f.dark_for > 6
+  }
+  f.dark = u32(to.cut() & 255)
+  return false
+}
+
+/// The film goes on by [time], up to where its cast stands and before those who belong to the level go on. [skips] is
+/// for a player who does not want to see it. False once it is over.
+export positional fn begin_tick(
+  rom: [u8],
+  f: &Film,
+  b: &Battles.Battle,
+  time: Singles.Single,
+  skips: bool,
+  pad: Pilots.Pad,
+) -> bool {
+  let s = &b.stage
+  Battles.begin_tick(&b, time)
+  s.ticks = wrap(s.ticks + 1)
+  s.clock = s.clock.plus(time)
+  if darken(&f, time) {
+    f.is_over = true
+    return false
+  }
+  f.now = f.now.plus(time.times(f.pace).over(f.script.seconds))
+  if not f.now.less(last_time) { f.now = last_time }
+  f.picture = f.now.times(f.script.rate).times(f.script.seconds).cut()
+  if is_for_medals(f) {
+    if (f.medal == .nothing or f.medal == .bronze) and f.picture >= 0x222 { f.is_asked_to_end = true }
+    if f.medal == .silver and f.picture >= 0x47F { f.is_asked_to_end = true }
+  }
+  if (wrap(u32(f.picture)) >= wrap(f.script.pictures - 10) or skips or f.is_asked_to_end) and not f.is_ending {
+    f.is_ending = true
+    f.dark = 0
+    f.dark_for = 0
+    f.darker = if is_for_medals(f) then n180_dark else n480_dark
+    noted(&s, .turns_to, all_music, 0, 0, 0, if is_for_medals(f) then 0x546 else 0x12C)
+    noted(&s, .turns_to, all_else, 0, 0, 0, 0x12C)
+  }
+  go_on(rom, &b, &f, pad)
+  look(&s, &f)
+  Casts.update(&s, &b.giants, f.script, &f.cast, f.now, f.goes_straight)
+  turn_wings(s, &f)
+  update_pieces(&s, &f)
+  Casts.move_smoke(&s, &f.cast)
+  return true
+}
+/// Those who belong to the level go on.
+export positional fn update(f: &Film, b: &Battles.Battle, pad: Pilots.Pad) {
+  Battles.update_film(&b, pad)
+  if f.kind != .special { return }
+  if f.level == logos { change_logos(&f) }
+  if f.level == corellia { change_medals(&f) }
+}
+const n19_75: Singles.Single = Singles.of("19.75")
+const n110: Singles.Single = Singles.of("110")
+positional fn change_logos(f: &Film) {
+  let n = f.picture
+  if n > 0x12C and n < 0x140 {
+    f.near = n19_75
+    f.far = n19_75
+  }
+  f.blank = 0
+  f.pace = one
+  if n < 0x50 { f.pace = two }
+  if n >= 0x6E and n <= 0x78 { f.pace = Singles.whole(n).minus(n110).over(ten).plus(one) }
+  if n > 0x78 and n < 0x302 { f.pace = two }
+}
+/// How much one sees of the medal, up to 255, and how much of the sign behind it.
+export positional fn medal_clear(f: Film) -> u32 in 0..=255 {
+  let n = clamp(f.picture, 0, 9999)
+  if n >= 170 and n <= 200 { return u32((n - 170) * 255 / 30) }
+  if n >= 390 and n <= 420 { return u32(255 - (n - 390) * 255 / 30) }
+  return if n > 420 then 0 else 255
+}
+export positional fn sign_clear(f: Film) -> u32 in 0..=255 {
+  let n = clamp(f.picture, 0, 9999)
+  return if f.medal != .nothing and n >= 170 and n <= 200 then u32(255 - (n - 170) * 255 / 30) else 255
+}
+const n1_34: Singles.Single = Singles.of("1.34")
+positional fn change_medals(f: &Film) {
+  f.cast.grows = n1_34
+  f.hides_first = f.picture < 0x1A4
+}
+/// Whoever is near the camera begins.
+export positional fn come_near(b: &Battles.Battle, pad: Pilots.Pad) { Battles.come_near(&b, pad) }
+/// Everybody is drawn. Those in the film are heard from where the camera is, but what is fired goes by where the player
+/// heard from last, for the original moves that place only in a level.
+export positional fn draw(f: &Film, b: &Battles.Battle, pad: Pilots.Pad) {
+  let s = &b.stage
+  Battles.draw_film(&b, pad, f.near, f.far)
+  Casts.move_sounds(&s, &f.cast)
+}

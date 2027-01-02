@@ -1,0 +1,269 @@
+/// The script of a film between two levels: where its cameras and all that is in it are at each moment, and what
+/// happens when. The original has this in `cutscenes.c`, and a file for each film.
+module FilmScripts
+import Cartridges
+import Frames
+import Levels
+import Rosters
+import Singles
+
+const zero = Singles.zero
+const one = Singles.one
+const n5e_5: Singles.Single = Singles.of("5.0e-5")
+const half: Singles.Single = Singles.of("0.5")
+const less_half: Singles.Single = Singles.of("-0.5")
+const n1_5: Singles.Single = Singles.of("1.5")
+const less1_5: Singles.Single = Singles.of("-1.5")
+const less2_5: Singles.Single = Singles.of("-2.5")
+
+/// Which film of a level it is: the one before it, the one after it, or one that stands for itself.
+export enum Kind: u8 { before = 0 after = 1 special = 2 }
+/// How many films have a file.
+export const levels_most = Levels.levels_most
+
+export const things_most: u32 = 60
+export const cameras_most: u32 = 6
+export const events_most: u32 = 200
+const keys_most: u32 = 12288
+
+/// A number that changes: what it is at [time], from 0 to 1, and how fast it goes on from there.
+export struct Key without == { value: Singles.Single slope: Singles.Single time: Singles.Single }
+/// Where the keys of each number of a camera begin.
+export struct Camera { place: [u32; 3] axis: [u32; 3] angle: u32 degrees: u32 }
+/// The same of a thing, or the numbers themselves if it stays as it is.
+export struct Thing {
+  name: [u8; 32]
+  name_length: u32 in 0..=31
+  is_model: bool
+  moves: bool
+  under: u32 in 0..things_most? = none
+  place: [u32; 3]
+  scale: u32
+  axis: [u32; 3]
+  angle: u32
+  pivot: [u32; 3]
+}
+export enum Does: u8 {
+  says = 0
+  begins_song = 1
+  ends_song = 2
+  sounds = 3
+  takes_camera = 4
+  bursts = 5
+  shows = 6
+  hides = 7
+  fires = 8
+  sets_fade = 9
+  ends = 10
+  turns_wings = 11
+  ends_sound = 12
+  sets_pace = 13
+  sets_loudness = 14
+  builds = 15
+  smokes = 16
+  sets_reach = 17
+  is_own_craft = 18
+  goes_straight = 19
+  clears_shots = 20
+  breaks_turrets = 21
+  shows_cockpit = 22
+}
+export struct Event { does: Does = .says picture: u32 = 0 with: [u32; 4] }
+
+export struct Script {
+  pictures: u32 = 0                           // How many it has, a little more than 20 in a second.
+  seconds: Singles.Single
+  rate: Singles.Single
+  cameras: [Camera; cameras_most]
+  things: [Thing; things_most]
+  thing_count: u32 in 0..=things_most = 0
+  events: [Event; events_most]
+  event_count: u32 in 0..=events_most = 0
+  keys: [Key; keys_most]
+  key_count: u32 in 0..=keys_most = 0
+}
+
+// Where the file has what.
+const pictures_at: u32 = 0x44
+const things_at: u32 = 0x4A
+const events_count_at: u32 = 0x4E
+const seconds_at: u32 = 0x50
+const events_at: u32 = 0x58
+const cameras_at: u32 = 0x1318
+const thing_at: u32 = 0x13D8
+const thing_size: u32 = 76
+const keys_at: u32 = 0x25AC
+
+const has_model: u32 = 0x80
+const has_keys: u32 = 0x40
+const no_one: u32 = 0x3F
+
+positional fn three(b: [u8], at: u32, to: &[u32; 3]) {
+  for i in 0..3u32 { to[i] = Cartridges.word_at(b, wrap(at + i * 4)) }
+}
+
+const endings: [[u8]; 3] = ["_intro", "_extro", "_special"]
+/// Reads the script of a film. False if there is none.
+export positional fn read(rom: [u8], level: u32, kind: Kind, w: &Rosters.Works, s: &Script) -> bool {
+  let path = stack([u8; 32])
+  let first: [u8] = "cuts/id"
+  for i in 0..7 { path[i] = first[i] }
+  var long: u32 in 0..32 = 7
+  let n = level % 100
+  if n >= 10 {
+    path[long] = u8('0' + n / 10)
+    long = 8
+  }
+  path[long] = u8('0' + n % 10)
+  long = min(long + 1, 9)
+  let last = endings[u8(kind)]
+  for i in 0..min(length(last), 8) { path[u64(long) + i] = last[i] }
+  let b = Levels.open(rom, path[0..u64(long) + min(length(last), 8)], &w.desk, &w.room[..])
+  if length(b) < keys_at { return false }
+  s.pictures = Cartridges.word_at(b, pictures_at)
+  s.seconds = Cartridges.single_at(b, seconds_at)
+  s.rate = Cartridges.single_at(b, seconds_at + 4)
+  s.thing_count = min(Cartridges.half_at(b, things_at), things_most)
+  s.event_count = min(Cartridges.half_at(b, events_count_at), events_most)
+  for i in 0..events_most {
+    let at = events_at + i * 24
+    let e = &s.events[i]
+    e.does = Does(u8(Cartridges.word_at(b, at) & 255)) else .ends
+    e.picture = Cartridges.word_at(b, at + 4)
+    for k in 0..4u32 { e.with[k] = Cartridges.word_at(b, at + 8 + k * 4) }
+  }
+  for i in 0..cameras_most {
+    let at = cameras_at + i * 32
+    let c = &s.cameras[i]
+    three(b, at, &c.place)
+    three(b, at + 12, &c.axis)
+    c.angle = Cartridges.word_at(b, at + 24)
+    c.degrees = Cartridges.word_at(b, at + 28)
+  }
+  for i in 0..things_most {
+    let at = thing_at + i * thing_size
+    let t = &s.things[i]
+    let name = Cartridges.name_at(b, at, 31)
+    for k in 0..32 { t.name[k] = name[k] else 0 }
+    t.name_length = u32(min(length(name), 31))
+    let marks = Cartridges.byte_at(b, at + 31)
+    t.is_model = marks & has_model != 0
+    t.moves = marks & has_keys != 0
+    let of = marks & no_one
+    t.under = if of < things_most then of else none
+    three(b, at + 32, &t.place)
+    t.scale = Cartridges.word_at(b, at + 44)
+    three(b, at + 48, &t.axis)
+    t.angle = Cartridges.word_at(b, at + 60)
+    three(b, at + 64, &t.pivot)
+  }
+  s.key_count = u32(min((length(b) - keys_at) / 12, keys_most))
+  for i in 0..s.key_count {
+    let at = keys_at + i * 12
+    s.keys[i] = Key(
+      value = Cartridges.single_at(b, at),
+      slope = Cartridges.single_at(b, at + 4),
+      time = Cartridges.single_at(b, at + 8),
+    )
+  }
+  sort(&s)
+  return true
+}
+
+// Has the events follow each other by their pictures, as the original swaps them.
+positional fn sort(s: &Script) {
+  for i in 0..s.event_count {
+    for k in 0..s.event_count { if k > i and s.events[i].picture > s.events[k].picture { swap(&s, i, k) } }
+  }
+}
+positional fn swap(s: &Script, a: u32 in 0..events_most, b: u32 in 0..events_most) {
+  let does = s.events[a].does
+  let picture = s.events[a].picture
+  s.events[a].does = s.events[b].does
+  s.events[a].picture = s.events[b].picture
+  s.events[b].does = does
+  s.events[b].picture = picture
+  for i in 0..4 {
+    let with = s.events[a].with[i]
+    s.events[a].with[i] = s.events[b].with[i]
+    s.events[b].with[i] = with
+  }
+}
+
+positional fn key_of(s: Script, n: u32) -> u32 in 0..keys_most { return min(n, keys_most - 1) }
+// A number at [time], in a straight line from the last key before it.
+positional fn straight_at(s: Script, first: u32, time: Singles.Single) -> Singles.Single {
+  var n = first
+  while n < s.key_count and s.keys[key_of(s, n)].time.at_most(time) bound keys_most else { } { n += 1 }
+  if n != first { wrap(n -= 1) }
+  let k = s.keys[key_of(s, n)]
+  return time.minus(k.time).times(k.slope).plus(k.value)
+}
+
+/// A number whose keys begin at [first], at [time]. It goes smoothly through what it is on each [by]th picture, unless
+/// the film goes [straight] there, which what [is_kept] never does.
+export positional fn value_at(
+  s: Script,
+  first: u32,
+  time: Singles.Single,
+  by: Singles.Single,
+  straight: bool,
+  is_kept: bool,
+) -> Singles.Single {
+  let parts = Singles.whole(wrap(i32(s.pictures))).over(by)
+  let n = time.times(parts).cut()
+  let when = stack([zero, zero, zero, zero])
+  for i in 0..4 { when[i] = Singles.whole(wrap(n - 1 + i)).over(parts) }
+  if when[0].less(zero) or when[2].above(one) or when[3].above(one) or (straight and not is_kept) {
+    return straight_at(s, first, time)
+  }
+  let v = stack([zero, zero, zero, zero])
+  for i in 0..4 { v[i] = straight_at(s, first, when[i]) }
+  var long = when[2].minus(when[1])
+  if long.less(n5e_5) { long = n5e_5 }
+  let u = time.minus(when[1]).over(long)
+  let second = u.times(u)
+  let third = second.times(u)
+  let w0 = third.times(less_half).plus(second).plus(u.times(less_half))
+  let w1 = third.times(n1_5).plus(second.times(less2_5)).plus(one)
+  let w2 = third.times(less1_5).plus(second.plus(second)).plus(u.times(half))
+  let w3 = third.times(half).plus(second.times(less_half))
+  return w0.times(v[0]).plus(w1.times(v[1])).plus(w2.times(v[2])).plus(w3.times(v[3]))
+}
+
+/// Three such numbers.
+export positional fn point_at(
+  s: Script,
+  first: [u32; 3],
+  time: Singles.Single,
+  by: Singles.Single,
+  straight: bool,
+  is_kept: bool,
+) -> Frames.Point {
+  return Frames.Point(
+    x = value_at(s, first[0], time, by, straight, is_kept),
+    y = value_at(s, first[1], time, by, straight, is_kept),
+    z = value_at(s, first[2], time, by, straight, is_kept),
+  )
+}
+/// Three numbers of a thing that stays as it is.
+export positional fn still(n: [u32; 3]) -> Frames.Point {
+  return Frames.Point(x = Singles.Single(bits = n[0]), y = Singles.Single(bits = n[1]), z = Singles.Single(bits = n[2]))
+}
+
+// ---- Songs
+
+const songs_at: u32 = 0x800A0794
+const songs_most: u32 = 94
+/// The song that an event names.
+export positional fn song_of(rom: [u8], n: u32) -> u32 {
+  return Cartridges.half_at(rom, wrap(Cartridges.film_table_at(songs_at) + (n & 0xFFFF) * 4))
+}
+/// The group that a song belongs to.
+export positional fn group_of(rom: [u8], song: u32) -> u32 {
+  for i in 0..songs_most {
+    let at = wrap(Cartridges.film_table_at(songs_at) + i * 4)
+    if Cartridges.half_at(rom, at) == song { return Cartridges.half_at(rom, wrap(at + 2)) }
+  }
+  return 0xFFFF
+}

@@ -1,0 +1,646 @@
+/// What the card does for a picture of a cave, as the graphics chip of the console does it: it lights each corner,
+/// makes places on pictures of it, and mixes the colour of each pixel in up to sixteen steps with whole numbers. What
+/// it reads is laid out by [Halls] as words, and behind those the frames of all joints that move.
+module Mixers
+import Halls
+import Models
+import Pictures
+
+// ---- Corners
+
+positional fn single(bits: u32) -> float32 { return float32_from_raw(bits) }
+positional fn dot3(a: float32x3, b: float32x3) -> float32 { return a.x * b.x + a.y * b.y + a.z * b.z }
+positional fn cross3(a: float32x3, b: float32x3) -> float32x3 {
+  return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+positional fn unit3(a: float32x3) -> float32x3 { return a / sqrt(max(dot3(a, a), 0.000001)) }
+// Turned by quarters, as the plan has it.
+positional fn turned(p: float32x3, quarters: u32) -> float32x3 {
+  return if quarters == 0 then p
+      else if quarters == 1 then (-p.z, p.y, p.x)
+      else if quarters == 2 then (-p.x, p.y, -p.z)
+      else (p.z, p.y, -p.x)
+}
+positional fn own_place(m: fn(at: u32) -> u32, c: u32) -> float32x3 {
+  let i = min(c, Models.corners_most - 1) * Halls.corner_words + Halls.corners_at
+  return (single(m(at = i + 0)), single(m(at = i + 1)), single(m(at = i + 2)))
+}
+positional fn own_normal(m: fn(at: u32) -> u32, c: u32) -> float32x3 {
+  let i = min(c, Models.corners_most - 1) * Halls.corner_words + Halls.corners_at
+  return (single(m(at = i + 3 + 0)), single(m(at = i + 3 + 1)), single(m(at = i + 3 + 2)))
+}
+positional fn own_on(m: fn(at: u32) -> u32, c: u32, n: u32) -> float32x2 {
+  let i = min(c, Models.corners_most - 1) * Halls.corner_words + Halls.corners_at
+  let k = min(n, 3)
+  return (single(m(at = i + 8 + k * 2 + 0)), single(m(at = i + 8 + k * 2 + 1)))
+}
+positional fn colour_of(w: u32) -> float32x4 {
+  return (float32(w & 255), float32((w >> 8) & 255), float32((w >> 16) & 255), float32(w >> 24)) / 255
+}
+/// What a stage takes out of the state, once.
+export struct View {
+  eye: float32x3
+  right: float32x3
+  up: float32x3
+  ahead: float32x3
+  above: float32x3
+  below: float32x3
+  cone_above: float32x3
+  cone_below: float32x3
+  inks: u32x4
+  open: float32                             // Half the height of the picture, as far away as 1.
+}
+/// Where a room stands. Of something that moves, [bones] is 1 and the place of its frames behind all other words.
+export struct Stand { at: float32x3 turn: u32 is_around: bool bones: u32 }
+// What the joints of a corner make of a place, or with [whole] 0 of a way, each as much as it has a share.
+positional fn carried(m: fn(at: u32) -> u32, c: u32, bones: u32, p: float32x3, whole: float32) -> float32x3 {
+  let i = min(c, Models.corners_most - 1) * Halls.corner_words + Halls.corners_at
+  let joints = m(at = i + 16)
+  let shares = m(at = i + 17)
+  var sum: float32x3 = (0, 0, 0)
+  for k in 0..4 {
+    let much = float32((shares >> u32(k * 8)) & 255) / 255
+    if much == 0 { continue }
+    let at = wrap(Halls.words_most + bones - 1 + ((joints >> u32(k * 8)) & 255) * 12)
+    sum = sum + (row_of(m, at, p, whole), row_of(m, wrap(at + 4), p, whole), row_of(m, wrap(at + 8), p, whole)) * much
+  }
+  return sum
+}
+positional fn row_of(m: fn(at: u32) -> u32, at: u32, p: float32x3, whole: float32) -> float32 {
+  return single(m(at = at)) * p.x
+      + single(m(at = wrap(at + 1))) * p.y
+      + single(m(at = wrap(at + 2))) * p.z
+      + single(m(at = wrap(at + 3))) * whole
+}
+positional fn in_world(m: fn(at: u32) -> u32, c: u32, room: Stand) -> float32x3 {
+  let p = own_place(m, c)
+  return if room.bones != 0 then carried(m, c, room.bones, p, 1) else turned(p, room.turn) + room.at
+}
+positional fn way_in_world(m: fn(at: u32) -> u32, c: u32, room: Stand) -> float32x3 {
+  let n = own_normal(m, c)
+  return if room.bones != 0 then unit3(carried(m, c, room.bones, n, 0)) else turned(n, room.turn)
+}
+
+// What one channel of light gives a corner, which `GXSetChanCtrl` sets up: the light around it and what each lamp adds.
+positional fn lit(
+  m: fn(at: u32) -> u32,
+  how: u32,
+  normal: float32x3,
+  at: float32x3,
+  v: View,
+  ambient: float32x4,
+) -> float32x4 {
+  var sum = ambient
+  let falls = (how >> 3) & 3
+  let lessens = (how >> 5) & 3
+  for i in 0..3 {
+    let bit = if i == 2 then 7 else i
+    if (how >> u32(8 + bit)) & 1 == 0 { continue }
+    let ink = colour_of((if i == 0 then v.inks.x else if i == 1 then v.inks.y else v.inks.z))
+    var much: float32 = 1
+    var toward: float32x3 = (0, 1, 0)
+    if i < 2 {
+      let lamp = (if i == 0 then v.above else v.below)
+      toward = unit3(lamp - at)
+      if lessens == 1 {
+        let cosine = max(if i == 0 then toward.y else -toward.y, 0)
+        let cone = (if i == 0 then v.cone_above else v.cone_below)
+        much = max(cone.x + cosine * (cone.y + cosine * cone.z), 0)
+      }
+    }
+    if lessens == 0 {
+      // Halfway between the light and the way to the camera, and the way it gets less by is that of the third light.
+      let half = unit3(toward - v.ahead)
+      let cosine = if dot3(normal, toward) >= 0 then max(dot3(normal, half), 0) else 0
+      much = cosine * cosine / (20 - 19 * cosine * cosine)
+    }
+    let faces = dot3(normal, toward)
+    let share = if falls == 0 then 1 else if falls == 1 then faces else max(faces, 0)
+    sum = sum + ink * (much * share)
+  }
+  return (clamp(sum.x, 0, 1), clamp(sum.y, 0, 1), clamp(sum.z, 0, 1), clamp(sum.w, 0, 1))
+}
+// The colour of a corner in one of the two channels, with its alpha by a rule of its own.
+positional fn ink_of(
+  m: fn(at: u32) -> u32,
+  look: u32,
+  channel: u32,
+  c: u32,
+  normal: float32x3,
+  at: float32x3,
+  v: View,
+) -> float32x4 {
+  let l = min(look, Models.looks_most - 1)
+  let k = min(channel, 1)
+  if k >= ((m(at = l * 256) >> 16) & 255) { return (0, 0, 0, 0) }
+  let own = colour_of(m(at = min(c, Models.corners_most - 1) * Halls.corner_words + Halls.corners_at + 6 + k))
+  let fixed = colour_of(m(at = l * 256 + 3 + k))
+  let around: float32x4 = if k == 0 then colour_of(v.inks.w) else (0, 0, 0, 0)
+  var out: float32x4 = (0, 0, 0, 0)
+  for part in 0..2 {
+    let how = m(at = l * 256 + 5 + min(k * 2 + u32(part), 3))
+    let material = if how & 2 != 0 then own else fixed
+    var sum: float32x4 = material
+    if how & 1 != 0 { sum = material * lit(m, how, normal, at, v, if how & 4 != 0 then own else around) }
+    out = if part == 0 then (sum.x, sum.y, sum.z, 0) else (out.x, out.y, out.z, sum.w)
+  }
+  return out
+}
+
+// What a place on a picture is made of. The ways 1, 6 and 7 look at the camera's side of things, and 3 and 9 with
+// where it stands too, and all others at the model or at nothing but the picture.
+positional fn source_of(m: fn(at: u32) -> u32, from: u32, kind: u32, c: u32, room: Stand, v: View) -> float32x4 {
+  if from >= 4 and from < 8 {
+    let p = own_on(m, c, from - 4)
+    return (p.x, p.y, 1, 1)
+  }
+  let is_way = from == 1
+  let p = if is_way then own_normal(m, c) else own_place(m, c)
+  if kind == 0 or kind == 4 { return (p, 1) }
+  let t = if room.bones != 0 then (if is_way then way_in_world(m, c, room) else in_world(m, c, room))
+      else turned(p, room.turn)
+  let stands: float32x3 = if room.bones != 0 then (0, 0, 0) else room.at
+  if kind == 1 or kind == 6 or kind == 7 { return (dot3(t, v.right), dot3(t, v.up), -dot3(t, v.ahead), 1) }
+  // A way isn't moved, but the chip multiplies it with four numbers all the same, and the last of them is 1.
+  if kind == 3 or kind == 9 {
+    let d = t + stands - v.eye
+    return (dot3(d, v.right), dot3(d, v.up), -dot3(d, v.ahead), 1)
+  }
+  return (t + stands, 1)
+}
+positional fn place_on(
+  m: fn(at: u32) -> u32,
+  look: u32,
+  n: u32,
+  c: u32,
+  room: Stand,
+  v: View,
+  inks: float32x4,
+) -> float32x3 {
+  let l = min(look, Models.looks_most - 1)
+  let k = min(n, 7)
+  if n >= ((m(at = l * 256) >> 8) & 255) { return (0, 0, 1) }
+  let how = m(at = l * 256 + 97 + k * 14)
+  if how & 255 == 10 { return (inks.x, inks.y, 1) }
+  let s = source_of(m, (how >> 8) & 255, (how >> 16) & 255, c, room, v)
+  if not (m(at = l * 256 + 98 + k * 14) & 1 != 0) { return (s.x, s.y, 1) }
+  let a = framed(m, l, k, 0, s)
+  let b = framed(m, l, k, 1, s)
+  return (a, b, if (m(at = l * 256 + 98 + k * 14) & 2 != 0) and how & 255 == 0 then framed(m, l, k, 2, s) else 1)
+}
+positional fn framed(
+  m: fn(at: u32) -> u32,
+  l: u32 in 0..Models.looks_most,
+  k: u32 in 0..8,
+  row: u32 in 0..3,
+  s: float32x4,
+) -> float32 {
+  return single(m(at = l * 256 + 99 + k * 14 + row * 4 + 0)) * s.x
+      + single(m(at = l * 256 + 99 + k * 14 + row * 4 + 1)) * s.y
+      + single(m(at = l * 256 + 99 + k * 14 + row * 4 + 2)) * s.z
+      + single(m(at = l * 256 + 99 + k * 14 + row * 4 + 3)) * s.w
+}
+// How much of a picture a unit of a triangle covers, over how far the camera is from its plane. With it a pixel knows
+// how fine the picture has to be there.
+positional fn fineness(
+  m: fn(at: u32) -> u32,
+  look: u32,
+  n: u32,
+  first: u32,
+  second: u32,
+  third: u32,
+  flat: float32,
+  size: float32,
+) -> float32 {
+  let l = min(look, Models.looks_most - 1)
+  let k = min(n, 7)
+  let how = m(at = l * 256 + 97 + k * 14)
+  let from = (how >> 8) & 255
+  if n >= ((m(at = l * 256) >> 8) & 255) or from < 4 or from > 7 { return 0 }
+  let a = own_on(m, first, from - 4)
+  let b = own_on(m, second, from - 4) - a
+  let c = own_on(m, third, from - 4) - a
+  var on = abs(b.x * c.y - b.y * c.x)
+  if (m(at = l * 256 + 98 + k * 14) & 1 != 0) {
+    let x = single(m(at = l * 256 + 99 + k * 14 + 0 * 4 + 0)) * single(m(at = l * 256 + 99 + k * 14 + 1 * 4 + 1))
+    let y = single(m(at = l * 256 + 99 + k * 14 + 0 * 4 + 1)) * single(m(at = l * 256 + 99 + k * 14 + 1 * 4 + 0))
+    on = on * abs(x - y)
+  }
+  return sqrt(on / max(size, 0.0001)) / max(flat, 0.01)
+}
+
+positional fn corner_of(m: fn(at: u32) -> u32, place: u32) -> u32 {
+  let at = min(place, Models.places_most - 1)
+  return (m(at = Halls.places_at + at / 2) >> (at % 2 * 16)) & 0xFFFF
+}
+
+export struct Seen {
+  at: float32x4
+  ink: float32x4
+  other: float32x4
+  place0: float32x4
+  place1: float32x4
+  place2: float32x4
+  place3: float32x4
+  from: float32x3
+}
+const nowhere: float32x4 = (2, 2, 0, 1)
+positional fn nothing() -> Seen {
+  let o: float32x4 = (0, 0, 0, 0)
+  return Seen(at = nowhere, ink = o, other = o, place0 = o, place1 = o, place2 = o, place3 = o, from = (0, 0, 0))
+}
+export positional fn see(
+  m: fn(at: u32) -> u32,
+  first: u32,
+  count: u32,
+  look: u32,
+  room: Stand,
+  v: View,
+  size_of_it: float32x2,
+  i: i32,
+) -> Seen {
+  let n = u32(max(i, 0))
+  if n >= count { return nothing() }
+  let c = corner_of(m, wrap(first + n))
+  let corner = corner_of(m, wrap(first + n / 3 * 3))
+  let second = corner_of(m, wrap(first + n / 3 * 3 + 1))
+  let third = corner_of(m, wrap(first + n / 3 * 3 + 2))
+  let a = in_world(m, corner, room)
+  let b = in_world(m, second, room) - a
+  let d = in_world(m, third, room) - a
+  let out = cross3(b, d)
+  let size = sqrt(dot3(out, out))
+  if size <= 0 { return nothing() }
+  let flat = dot3(out, a - v.eye) / size
+  // The chip takes a triangle for its front that goes round as a clock does. Then its way out points away from the
+  // camera here.
+  let hides = (m(at = min(look, Models.looks_most - 1) * 256) >> 24)
+  if (flat > 0 and hides & 1 != 0) or (flat <= 0 and hides & 2 != 0) { return nothing() }
+  let at = in_world(m, c, room)
+  let normal = way_in_world(m, c, room)
+  let p = at - v.eye
+  let x = dot3(p, v.right)
+  let y = dot3(p, v.up)
+  let w = dot3(p, v.ahead)
+  // Around the cave, what hides nothing is as far away as can be.
+  let is_far = room.is_around and m(at = min(look, Models.looks_most - 1) * 256 + 1) & 0x10000 != 0
+  let ink = ink_of(m, look, 0, c, normal, at, v)
+  let other = ink_of(m, look, 1, c, normal, at, v)
+  return Seen(
+    at = (x / v.open * size_of_it.y / size_of_it.x, -y / v.open, if is_far then w * 0.000001 else 2, w),
+    ink = ink,
+    other = other,
+    place0 = (place_on(m, look, 0, c, room, v, ink), fineness(m, look, 0, corner, second, third, abs(flat), size)),
+    place1 = (place_on(m, look, 1, c, room, v, ink), fineness(m, look, 1, corner, second, third, abs(flat), size)),
+    place2 = (place_on(m, look, 2, c, room, v, ink), fineness(m, look, 2, corner, second, third, abs(flat), size)),
+    place3 = (place_on(m, look, 3, c, room, v, ink), fineness(m, look, 3, corner, second, third, abs(flat), size)),
+    from = (x, y, w),
+  )
+}
+
+// ---- Pixels
+
+positional fn side_of(at: i32, size: i32 in 1..=1024, edge: u32) -> i32 {
+  let n = size
+  if edge == 0 { return clamp(at, 0, n - 1) }
+  // Every picture that repeats is a power of two wide.
+  let k = clamp(at & (n * 2 - 1), 0, 2047)
+  if edge == 2 and k >= n { return n * 2 - 1 - k }
+  return k & (n - 1)
+}
+positional fn texel(
+  m: fn(at: u32) -> u32,
+  first: u32,
+  p: u32 in 0..Pictures.pictures_most,
+  wide: i32 in 1..=1024,
+  x: i32,
+  y: i32,
+  form: Pictures.Form,
+) -> float32x4 {
+  let w = Pictures.texel(
+    (at) { m(at = Halls.texels_at + min(at / 4, Pictures.words_most - 1)) >> (at % 4 * 8) },
+    first,
+    form,
+    u32(wide),
+    u32(clamp(x, 0, 1023)),
+    u32(clamp(y, 0, 1023)),
+    m(at = Halls.pictures_at + p * 4 + 1),
+    (m(at = Halls.pictures_at + p * 4 + 3) >> 24) & 3,
+  )
+  return (float32(w & 255), float32((w >> 8) & 255), float32((w >> 16) & 255), float32(w >> 24))
+}
+positional fn level_at(
+  m: fn(at: u32) -> u32,
+  p: u32 in 0..Pictures.pictures_most,
+  level: u32,
+  on: float32x2,
+) -> float32x4 {
+  var first = m(at = Halls.pictures_at + p * 4)
+  let marks = m(at = Halls.pictures_at + p * 4 + 3)
+  let form: Pictures.Form = Pictures.form_of((marks >> 16) & 15) else .grey8
+  var wide = clamp(m(at = Halls.pictures_at + p * 4 + 2) & 0xFFFF, 1, 1024)
+  var high = clamp(m(at = Halls.pictures_at + p * 4 + 2) >> 16, 1, 1024)
+  for i in 0..10 {
+    if u32(i) >= level { break }
+    first = wrap(first + Pictures.bytes_of(form, wide, high))
+    wide = max(wide / 2, 1)
+    high = max(high / 2, 1)
+  }
+  let w = i32(clamp(wide, 1, 1024))
+  let h = i32(clamp(high, 1, 1024))
+  let across = (marks >> 8) & 3
+  let down = (marks >> 10) & 3
+  if marks & 0x1000 == 0 {
+    let x = clamp(i32(sat(floor(on.x * float32(w)))), -100000, 100000)
+    let y = clamp(i32(sat(floor(on.y * float32(h)))), -100000, 100000)
+    return texel(m, first, p, w, side_of(x, w, across), side_of(y, h, down), form)
+  }
+  let u = clamp(on.x * float32(w) - 0.5, -100000, 100000)
+  let v = clamp(on.y * float32(h) - 0.5, -100000, 100000)
+  let x = clamp(i32(sat(floor(u))), -100000, 100000)
+  let y = clamp(i32(sat(floor(v))), -100000, 100000)
+  let s = fract(u)
+  let t = fract(v)
+  let x0 = side_of(x, w, across)
+  let x1 = side_of(x + 1, w, across)
+  let y0 = side_of(y, h, down)
+  let y1 = side_of(y + 1, h, down)
+  return (texel(m, first, p, w, x0, y0, form) * (1 - s) + texel(m, first, p, w, x1, y0, form) * s) * (1 - t)
+      + (texel(m, first, p, w, x0, y1, form) * (1 - s) + texel(m, first, p, w, x1, y1, form) * s) * t
+}
+// The colour of a picture at a place, with its levels where it has some. [fine] is how much of it a pixel covers.
+positional fn picture_at(m: fn(at: u32) -> u32, n: u32, on: float32x2, fine: float32) -> i32x4 {
+  if n >= Pictures.pictures_most { return (255, 255, 255, 255) }
+  let p = min(n, Pictures.pictures_most - 1)
+  let levels = (m(at = Halls.pictures_at + p * 4 + 3) & 255)
+  let sides = m(at = Halls.pictures_at + p * 4 + 2)
+  let side = float32(max(sides & 0xFFFF, sides >> 16))
+  var c: float32x4 = (0, 0, 0, 0)
+  if levels <= 1 {
+    c = level_at(m, p, 0, on)
+  } else {
+    // The exponent says the level, and what stands behind it how far the next one is mixed in.
+    let bits = raw(clamp(fine * side, 1, 1024))
+    let low = min(sat((bits >> 23) - 127), levels - 1)
+    let part: float32 = if low == levels - 1 then 0 else float32(bits & 0x7FFFFF) / 8388608
+    c = level_at(m, p, low, on)
+    if part > 0.02 { c = c * (1 - part) + level_at(m, p, min(low + 1, levels - 1), on) * part }
+  }
+  return (i32(sat(round(c.x))), i32(sat(round(c.y))), i32(sat(round(c.z))), i32(sat(round(c.w))))
+}
+
+positional fn lane(c: i32x4, n: u32) -> i32 {
+  return if n == 0 then c.x else if n == 1 then c.y else if n == 2 then c.z else c.w
+}
+positional fn swapped(m: fn(at: u32) -> u32, c: i32x4, l: u32 in 0..Models.looks_most, table: u32) -> i32x4 {
+  let t = m(at = l * 256 + 9 + min(table, 3))
+  return (lane(c, t & 3), lane(c, (t >> 8) & 3), lane(c, (t >> 16) & 3), lane(c, (t >> 24) & 3))
+}
+positional fn whole4(w: u32) -> i32x4 { return (i32(w & 255), i32((w >> 8) & 255), i32((w >> 16) & 255), i32(w >> 24)) }
+// A steady colour of a step: eighths of white, one of the four that a material has, or one part of one of them.
+positional fn steady(m: fn(at: u32) -> u32, l: u32 in 0..Models.looks_most, which: u32) -> i32x4 {
+  if which < 8 {
+    let v = i32(255 * (8 - which) / 8)
+    return (v, v, v, v)
+  }
+  if which < 12 { return (0, 0, 0, 0) }
+  if which < 16 { return whole4(m(at = l * 256 + 13 + (which & 3))) }
+  let v = lane(whole4(m(at = l * 256 + 13 + (which & 3))), (which - 16) / 4)
+  return (v, v, v, v)
+}
+positional fn bounded(v: i32, is_cut: bool) -> i32 { return if is_cut then clamp(v, 0, 255) else clamp(v, -1024, 1023) }
+// One sum of the chip: [d] and, between [a] and [b], as far as [c] says.
+positional fn mixed(a: i32, b: i32, c: i32, d: i32, how: u32) -> i32 {
+  let bias = (how >> 20) & 3
+  let scale = (how >> 22) & 3
+  let is_less = (how >> 16) & 1 != 0
+  let is_cut = (how >> 24) & 1 != 0
+  let share = (c & 255) + ((c & 255) >> 7)
+  let shift = if scale == 3 then 0 else scale
+  var part = (a & 255) * (256 - share) + (b & 255) * share
+  part = part * (1 << shift)
+  part = (part + (if scale == 3 then 0 else if is_less then 127 else 128)) >> 8
+  let begin = (clamp(d, -1024, 1023) + (if bias == 1 then 128 else if bias == 2 then -128 else 0)) * (1 << shift)
+  part = clamp(part, 0, 2047)
+  let sum = if is_less then begin - part else begin + part
+  return bounded(if scale == 3 then sum >> 1 else sum, is_cut)
+}
+positional fn compared(a: i32, b: i32, c: i32, d: i32, x: i32, y: i32, is_equal: bool, is_cut: bool) -> i32 {
+  let holds = if is_equal then x == y else x > y
+  return bounded(clamp(d, -1024, 1023) + (if holds then c & 255 else 0), is_cut)
+}
+
+struct Colours { prev: i32x4 r0: i32x4 r1: i32x4 r2: i32x4 }
+positional fn register(r: Colours, n: u32) -> i32x4 {
+  return if n == 0 then r.prev else if n == 1 then r.r0 else if n == 2 then r.r1 else r.r2
+}
+positional fn colour_source(r: Colours, n: u32, picture: i32x4, light: i32x4, fixed: i32x4) -> i32x3 {
+  if n < 8 {
+    let c = register(r, n / 2)
+    return if n & 1 == 0 then (c.x, c.y, c.z) else (c.w, c.w, c.w)
+  }
+  return if n == 8 then (picture.x, picture.y, picture.z)
+      else if n == 9 then (picture.w, picture.w, picture.w)
+      else if n == 10 then (light.x, light.y, light.z)
+      else if n == 11 then (light.w, light.w, light.w)
+      else if n == 12 then (255, 255, 255)
+      else if n == 13 then (128, 128, 128)
+      else if n == 14 then (fixed.x, fixed.y, fixed.z)
+      else (0, 0, 0)
+}
+positional fn alpha_source(r: Colours, n: u32, picture: i32x4, light: i32x4, fixed: i32) -> i32 {
+  return if n < 4 then register(r, n).w
+      else if n == 4 then picture.w
+      else if n == 5 then light.w
+      else if n == 6 then fixed
+      else 0
+}
+positional fn together(c: i32x3, how: u32) -> i32 {
+  let r = c.x & 255
+  let g = c.y & 255
+  let b = c.z & 255
+  return if how == 0 then r else if how == 1 then (g << 8) | r else (b << 16) | (g << 8) | r
+}
+
+positional fn divided(p: float32x4) -> float32x2 { return if p.z == 1 then (p.x, p.y) else (p.x / p.z, p.y / p.z) }
+
+// All steps of a look at a pixel.
+export positional fn mix_all(
+  m: fn(at: u32) -> u32,
+  look: u32,
+  ink: float32x4,
+  other: float32x4,
+  p0: float32x4,
+  p1: float32x4,
+  p2: float32x4,
+  p3: float32x4,
+  from: float32x3,
+  high: float32,
+  open: float32,
+) -> i32x4 {
+  let l = min(look, Models.looks_most - 1)
+  let first: i32x4 = (0, 0, 0, 0)
+  var r = Colours(prev = saved(m, l, 3), r0 = saved(m, l, 0), r1 = saved(m, l, 1), r2 = saved(m, l, 2))
+  let light0: i32x4 = (
+    i32(sat(round(ink.x * 255))),
+    i32(sat(round(ink.y * 255))),
+    i32(sat(round(ink.z * 255))),
+    i32(sat(round(ink.w * 255)))
+  )
+  let light1: i32x4 = (
+    i32(sat(round(other.x * 255))),
+    i32(sat(round(other.y * 255))),
+    i32(sat(round(other.z * 255))),
+    i32(sat(round(other.w * 255)))
+  )
+  let reach = from.z * sqrt(dot3(from, from)) * open * 2 / high
+  let count = (m(at = l * 256) & 255)
+  for i in 0..16 {
+    if u32(i) >= count { break }
+    let order = m(at = l * 256 + 33 + u32(i) * 4)
+    let colour = m(at = l * 256 + 34 + u32(i) * 4)
+    let alpha = m(at = l * 256 + 35 + u32(i) * 4)
+    let fixed = m(at = l * 256 + 36 + u32(i) * 4)
+    let on = order & 255
+    let map = (order >> 8) & 255
+    let channel = (order >> 16) & 255
+    var picture: i32x4 = (255, 255, 255, 255)
+    if map < 8 and on < 8 {
+      let p = if on == 0 then p0 else if on == 1 then p1 else if on == 2 then p2 else p3
+      let n = m(at = l * 256 + 25 + (map & 7))
+      picture = swapped(m, picture_at(m, n, divided(p), p.w * reach), l, (order >> 28) & 3)
+    }
+    let plain = if channel == 4 or channel == 0 or channel == 2 then light0
+        else if channel == 5 or channel == 1 or channel == 3 then light1
+        else first
+    let light = swapped(m, plain, l, (order >> 24) & 3)
+    let fixed_ink = steady(m, l, fixed & 31)
+    let fixed_alpha = steady_alpha(m, l, (fixed >> 8) & 31)
+    let a = colour_source(r, colour & 15, picture, light, fixed_ink)
+    let b = colour_source(r, (colour >> 4) & 15, picture, light, fixed_ink)
+    let c = colour_source(r, (colour >> 8) & 15, picture, light, fixed_ink)
+    let d = colour_source(r, (colour >> 12) & 15, picture, light, fixed_ink)
+    let is_cut = (colour >> 24) & 1 != 0
+    let what = (colour >> 16) & 15
+    var x = 0
+    var y = 0
+    var z = 0
+    let fa = alpha_source(r, alpha & 15, picture, light, fixed_alpha)
+    let fb = alpha_source(r, (alpha >> 4) & 15, picture, light, fixed_alpha)
+    let fc = alpha_source(r, (alpha >> 8) & 15, picture, light, fixed_alpha)
+    let fd = alpha_source(r, (alpha >> 12) & 15, picture, light, fixed_alpha)
+    if what < 8 {
+      x = mixed(a.x, b.x, c.x, d.x, colour)
+      y = mixed(a.y, b.y, c.y, d.y, colour)
+      z = mixed(a.z, b.z, c.z, d.z, colour)
+    } else {
+      let is_equal = what & 1 != 0
+      let each = what >= 14
+      let way = (what - 8) / 2
+      x = compared(
+        a.x,
+        b.x,
+        c.x,
+        d.x,
+        if each then a.x & 255 else together(a, way),
+        if each then b.x & 255 else together(b, way),
+        is_equal,
+        is_cut,
+      )
+      y = compared(
+        a.y,
+        b.y,
+        c.y,
+        d.y,
+        if each then a.y & 255 else together(a, way),
+        if each then b.y & 255 else together(b, way),
+        is_equal,
+        is_cut,
+      )
+      z = compared(
+        a.z,
+        b.z,
+        c.z,
+        d.z,
+        if each then a.z & 255 else together(a, way),
+        if each then b.z & 255 else together(b, way),
+        is_equal,
+        is_cut,
+      )
+    }
+    let kind = (alpha >> 16) & 15
+    let w = if kind < 8 then mixed(fa, fb, fc, fd, alpha)
+        else compared(
+          fa,
+          fb,
+          fc,
+          fd,
+          if kind >= 14 then fa & 255 else together(a, (kind - 8) / 2),
+          if kind >= 14 then fb & 255 else together(b, (kind - 8) / 2),
+          kind & 1 != 0,
+          (alpha >> 24) & 1 != 0,
+        )
+    let to = (colour >> 25) & 3
+    let alpha_to = (alpha >> 25) & 3
+    r = Colours(
+      prev = put(r.prev, x, y, z, w, to == 0, alpha_to == 0),
+      r0 = put(r.r0, x, y, z, w, to == 1, alpha_to == 1),
+      r1 = put(r.r1, x, y, z, w, to == 2, alpha_to == 2),
+      r2 = put(r.r2, x, y, z, w, to == 3, alpha_to == 3),
+    )
+  }
+  return (r.prev.x & 255, r.prev.y & 255, r.prev.z & 255, r.prev.w & 255)
+}
+positional fn put(c: i32x4, x: i32, y: i32, z: i32, w: i32, has_colour: bool, has_alpha: bool) -> i32x4 {
+  return (
+    if has_colour then x else c.x,
+    if has_colour then y else c.y,
+    if has_colour then z else c.z,
+    if has_alpha then w else c.w
+  )
+}
+positional fn steady_alpha(m: fn(at: u32) -> u32, l: u32 in 0..Models.looks_most, which: u32) -> i32 {
+  return steady(m, l, which).w
+}
+positional fn half_of(w: u32, n: u32 in 0..2) -> i32 {
+  let v = (w >> (n * 16)) & 0xFFFF
+  return if v & 0x8000 != 0 then i32(v) - 65536 else i32(v)
+}
+positional fn saved(m: fn(at: u32) -> u32, l: u32 in 0..Models.looks_most, n: u32 in 0..4) -> i32x4 {
+  let a = m(at = l * 256 + 17 + n * 2)
+  let b = m(at = l * 256 + 18 + n * 2)
+  return (half_of(a, 0), half_of(a, 1), half_of(b, 0), half_of(b, 1))
+}
+positional fn passes(kind: u32, v: i32, number: i32) -> bool {
+  return if kind == 0 then false
+      else if kind == 1 then v < number
+      else if kind == 2 then v == number
+      else if kind == 3 then v <= number
+      else if kind == 4 then v > number
+      else if kind == 5 then v != number
+      else if kind == 6 then v >= number
+      else true
+}
+export positional fn is_kept(m: fn(at: u32) -> u32, look: u32, alpha: i32) -> bool {
+  let l = min(look, Models.looks_most - 1)
+  let t = m(at = l * 256 + 2)
+  let a = passes(t & 7, alpha, i32((t >> 8) & 255))
+  let b = passes((t >> 24) & 7, alpha, i32(((m(at = l * 256 + 1) >> 8) & 255)))
+  let way = (t >> 16) & 3
+  return if way == 0 then a and b else if way == 1 then a or b else if way == 2 then a != b else a == b
+}
+// The fog, in 255 parts, and the picture as light, since the card turns that into what a screen takes.
+positional fn light_of(v: float32) -> float32 {
+  return if v <= 0.04045 then v / 12.92 else pow((v + 0.055) / 1.055, 2.4)
+}
+export struct Haze { is_there: bool from: float32 to: float32 ink: u32 }
+export positional fn finished(c: i32x4, far: float32, haze: Haze) -> float32x3 {
+  var ink: float32x3 = (float32(c.x), float32(c.y), float32(c.z)) / 255
+  if haze.is_there {
+    let from = haze.from
+    let much = clamp((far - from) / max(haze.to - from, 1), 0, 1)
+    let fog = colour_of(haze.ink)
+    ink = ink + ((fog.x, fog.y, fog.z) - ink) * much
+  }
+  return (light_of(ink.x), light_of(ink.y), light_of(ink.z))
+}

@@ -1,0 +1,8 @@
+interface Gate {
+  struct Ticket { count: u32 }
+  fn take(ticket: Ticket) -> u32 pure
+}
+
+module Station implements Gate  // says T025
+export struct Ticket { count: u32 }
+export fn take(ticket: Ticket) -> u32 { return ticket.count }

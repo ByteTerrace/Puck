@@ -1,6 +1,7 @@
 /// The steps on one lane as WebAssembly: arithmetic, comparisons and conversions. What takes more than a few
 /// instructions is a helper ([WebHelps]).
 module WebNumbers
+import Bits
 import Kinds
 import Pir
 import WebDesk
@@ -113,12 +114,12 @@ export positional fn sum(
   }
   let fixed = kind.is_fixed()
   let stops = step.mode == .saturate or (fixed and step.mode == .proved)
-  let own = (w.value_type(w.operand(step, 0))).kind
+  let own = (w.body.type_of(w.operand(step, 0))).kind
   if fixed and step.op == .multiply {
     let shift = i64(if own != other then unit_fraction else i64(kind.fraction()))
     let is_known = x.low.known or y.low.known
     let factor = if x.low.known then x.low.number else y.low.number
-    if is_known and factor != 0 and factor < 1 << 63 and factor & (factor - 1) == 0 {
+    if is_known and factor < 1 << 63 and Bits.is_power_of_two(x = factor) {
       // Times a power of two.
       let more = i64(tzcnt(factor)) - shift
       w.get_long(if x.low.known then y.low else x.low, if x.low.known then other else own)
@@ -134,7 +135,7 @@ export positional fn sum(
     if kind == .fixed32 { hold(&w, kind) } else { above_least(&w, kind) }
     return
   }
-  if WebDesk.parts(kind) == 2 {
+  if kind.lane_words() == 2 {
     w.get_lane(x, kind)
     w.get_lane(y, kind)
     if stops {
@@ -196,7 +197,7 @@ export positional fn divide(w: &WebDesk.Work, step: Pir.Step, kind: Kinds.Kind, 
     w.long(kind.fraction())
     w.help("div_round")
     if kind == .fixed32 { hold(&w, kind) } else { above_least(&w, kind) }
-  } else if WebDesk.parts(kind) == 2 {
+  } else if kind.lane_words() == 2 {
     w.get_lane(x, kind)
     w.get_lane(y, kind)
     w.help(if signed then "div_s128" else "div_u128")
@@ -222,7 +223,7 @@ export positional fn divide(w: &WebDesk.Work, step: Pir.Step, kind: Kinds.Kind, 
 
 /// Whether [op], a comparison, holds, as an `i32`.
 export positional fn compare(w: &WebDesk.Work, op: Pir.Op, kind: Kinds.Kind, x: WebDesk.Lane, y: WebDesk.Lane) {
-  if WebDesk.parts(kind) == 2 {
+  if kind.lane_words() == 2 {
     if op == .equal or op == .unequal {
       w.get(x.low)
       w.get(y.low)
@@ -249,7 +250,7 @@ export positional fn compare(w: &WebDesk.Work, op: Pir.Op, kind: Kinds.Kind, x: 
 /// The smaller or the greater of two, of floating-point numbers the second where one is no number.
 export positional fn choose(w: &WebDesk.Work, op: Pir.Op, kind: Kinds.Kind, x: WebDesk.Lane, y: WebDesk.Lane) {
   let test: Pir.Op = if op == .least then .less else .greater
-  if WebDesk.parts(kind) == 1 {
+  if kind.lane_words() == 1 {
     w.get(x.low)
     w.get(y.low)
     compare(&w, test, kind, x, y)
@@ -268,7 +269,7 @@ export positional fn pick(w: &WebDesk.Work, kind: Kinds.Kind, x: WebDesk.Lane, y
   w.get(y.low)
   w.get(holds)
   w.op(.select)
-  if WebDesk.parts(kind) == 1 { return }
+  if kind.lane_words() == 1 { return }
   w.get(x.high)
   w.get(y.high)
   w.get(holds)
@@ -281,7 +282,7 @@ export positional fn combine(w: &WebDesk.Work, op: Pir.Op, kind: Kinds.Kind, x: 
   w.get(x.low)
   w.get(y.low)
   w.op(code)
-  if WebDesk.parts(kind) == 1 { return }
+  if kind.lane_words() == 1 { return }
   w.get(x.high)
   w.get(y.high)
   w.op(code)
@@ -289,7 +290,7 @@ export positional fn combine(w: &WebDesk.Work, op: Pir.Op, kind: Kinds.Kind, x: 
 
 export positional fn shift(w: &WebDesk.Work, step: Pir.Step, kind: Kinds.Kind, x: WebDesk.Lane, y: WebDesk.Lane) {
   let left = step.op == .shift_left
-  if WebDesk.parts(kind) == 2 {
+  if kind.lane_words() == 2 {
     // A product is mostly asked for its high word.
     if y.low.known and y.low.number == 64 {
       if left {
@@ -346,7 +347,7 @@ export positional fn alone(w: &WebDesk.Work, step: Pir.Step, kind: Kinds.Kind, x
       w.op(.f32_sqrt)
       return
     }
-    if WebDesk.parts(kind) == 2 {
+    if kind.lane_words() == 2 {
       w.get_lane(x, kind)
     } else {
       let more = i64(kind.fraction())
@@ -382,7 +383,7 @@ positional fn negate(w: &WebDesk.Work, is_size: bool, kind: Kinds.Kind, x: WebDe
   if kind == .float32 {
     w.get(x.low)
     w.op(if is_size then .f32_abs else .f32_neg)
-  } else if WebDesk.parts(kind) == 2 {
+  } else if kind.lane_words() == 2 {
     w.get_lane(x, kind)
     w.help(if is_size then "abs_128" else "neg_128")
   } else if WebDesk.type_of(kind) == .i64 {
@@ -421,7 +422,7 @@ positional fn minus(w: &WebDesk.Work, is_size: bool, x: WebDesk.Slot) {
 
 // Gets the lane [x] of [from], a whole number, as an `i64`, held to 64 bits with a sign if [signed], or else without.
 positional fn get_held(w: &WebDesk.Work, from: Kinds.Kind, x: WebDesk.Lane, signed: bool) {
-  if WebDesk.parts(from) == 2 {
+  if from.lane_words() == 2 {
     w.get_lane(x, from)
     let had = from.has_sign()
     w.help(if had then (if signed then "fit_ss" else "fit_su") else if signed then "fit_us" else "fit_uu")
@@ -440,7 +441,7 @@ positional fn get_held(w: &WebDesk.Work, from: Kinds.Kind, x: WebDesk.Lane, sign
 // Leaves [kind] of the number with a sign that is an `i64` on the stack, and fits.
 positional fn finish(w: &WebDesk.Work, kind: Kinds.Kind) {
   if WebDesk.type_of(kind) == .i32 { w.op(.i32_wrap_i64) }
-  if WebDesk.parts(kind) == 1 { return }
+  if kind.lane_words() == 1 { return }
   let low = w.scratch(.i64)
   w.set(low)
   w.get(low)
@@ -501,9 +502,9 @@ export positional fn convert(w: &WebDesk.Work, op: Pir.Op, from: Kinds.Kind, to:
   }
   if op != .narrow {
     // The low bits, and before them those of the sign.
-    if WebDesk.parts(to) == 2 {
+    if to.lane_words() == 2 {
       w.get_long(x.low, from)
-      if WebDesk.parts(from) == 2 {
+      if from.lane_words() == 2 {
         w.get(x.high)
       } else if from.has_sign() {
         w.get_long(x.low, from)
@@ -521,8 +522,8 @@ export positional fn convert(w: &WebDesk.Work, op: Pir.Op, from: Kinds.Kind, to:
     }
     return
   }
-  if WebDesk.parts(to) == 2 {
-    if WebDesk.parts(from) == 2 {
+  if to.lane_words() == 2 {
+    if from.lane_words() == 2 {
       w.get_lane(x, from)
       w.help(if to.has_sign() then "stop_us128" else "stop_su128")
     } else if from.has_sign() {
@@ -548,7 +549,7 @@ export positional fn convert(w: &WebDesk.Work, op: Pir.Op, from: Kinds.Kind, to:
 }
 
 positional fn to_real(w: &WebDesk.Work, from: Kinds.Kind, x: WebDesk.Lane) {
-  if WebDesk.parts(from) == 2 {
+  if from.lane_words() == 2 {
     w.get_lane(x, from)
     w.help(if from.has_sign() then "float_s128" else "float_u128")
     return

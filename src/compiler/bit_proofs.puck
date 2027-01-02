@@ -34,11 +34,12 @@ import Solver
 import Spans
 import Supplies
 import Unknowns
+import Views
 import Ways
 
 const nowhere: u32 = Pir.nowhere
 /// The [Walk.line_at] of a line that no input comes to.
-export const never: u32 = nowhere
+const never: u32 = nowhere
 
 /// How much [judge] may take.
 export struct Most {
@@ -255,7 +256,7 @@ positional fn watched(
   w.rows = rows
   let args = stack(Lists.List(Spans.Span))
   for k in 0..one.params.count {
-    let type = (body.values[k] else Pir.Value()).type
+    let type = body.type_of(k)
     let wide = type.kind.width()
     let word = Circuits.inputs(&w.c, wrap(wide * type.lanes))
     w.c.room.push(&args, word)
@@ -269,7 +270,7 @@ positional fn watched(
   // Lines that the walk did not come to are not proved.
   let all = count(for s in body.steps where ReportPlaces.place_of(&body, s) == ReportPlaces.used_at)
   let why = if w.c.is_full then Why.gates else if w.left == 0 then Why.turns else w.why
-  for _ in w.lines.count..all { w.c.room.push(&w.lines, Line(why = why)) }
+  w.c.room.extend_with(&w.lines, all, Line(why = why))
   // A test without a claim, whose condition is false for its types, was made for a version that is left out.
   if is_done and all == 0 and any(for asked in w.asks.used() { asked == Circuits.no }) {
     w.line_at = never
@@ -391,7 +392,7 @@ const nothing: Asked = Asked(answer = .unknown, steps = 0, size = 0)
 
 /// Whether [bit] can be set where all holds that does here. A proof that it cannot was read. What the parameters are
 /// then, or the word [also] alone, comes behind [Walk.numbers].
-export positional fn ask(w: &Walk, bit: u32, most: u64, also: Spans.Span) -> Asked {
+positional fn ask(w: &Walk, bit: u32, most: u64, also: Spans.Span) -> Asked {
   let roots = stack(Lists.List(u32))
   let room = &w.c.room
   room.push(&roots, bit)
@@ -1166,7 +1167,7 @@ positional fn call(
   f.at = w.values.count
   if one.takes.count != 0 or not Pir.show(of = &m, function = one, to = &f.body) { return give_up(&w, .outside) }
   w.c.room.push_all(&w.values, args)
-  for _ in length(args)..length(f.body.values) { w.c.room.push(&w.values, Spans.Span()) }
+  w.c.room.push_repeated(&w.values, Spans.Span(), sat(length(f.body.values) - length(args)))
   watch(what = .calls, a = row, b = 0)
   let is_done = region(&m, &w, &f, 0, watch) else give_up(&w, .outside)
   watch(what = .returns, a = 0, b = 0)
@@ -1188,12 +1189,10 @@ positional fn value(w: &Walk, f: &Frame, v: u32) -> Spans.Span {
 }
 
 positional fn set(w: &Walk, f: &Frame, v: u32, word: Spans.Span) {
-  let type = type_of(&f, v)
+  let type = f.body.type_of(v)
   if word.count != type.kind.width() * type.lanes { w.is_torn = true }
   let _ = w.values.set(index = u64(f.at) + v, item = word)
 }
-
-positional fn type_of(f: &Frame, v: u32) -> Pir.Type { return (f.body.values[v] else Pir.Value()).type }
 
 // Does the region [nth] for the inputs for which [bit] is set. A region that not every input comes to is done here and
 // nowhere else, so that nothing outside of it uses what is so only there.
@@ -1352,7 +1351,7 @@ positional fn switch(
   }
   let last = i64(regions.count) - 1 else { return false }
   let comes = stack(Lists.List(u32))
-  for _ in 0..regions.count { c.room.push(&comes, Circuits.no) }
+  c.room.push_repeated(&comes, Circuits.no, regions.count)
   var from: u64 = 0
   while from < length(list) bound nowhere {
     let which = u32(list[from]) else { return false }
@@ -1464,7 +1463,7 @@ positional fn leave_it(w: &Walk, f: &Frame, step: Pir.Step, code: Pir.Step, read
   let all = operands(&w, &f, reads, 1, 0)
   for k in 0..step.results.count {
     let v = wrap(step.results.at + k)
-    let type = type_of(&f, v)
+    let type = f.body.type_of(v)
     set(&w, &f, v, Unknowns.word(&w.unknowns, &w.c, code, k, all, type.kind, wrap(type.kind.width() * type.lanes)))
   }
 }
@@ -1507,15 +1506,10 @@ positional fn told_loop(m: &Pir.Module, w: &Walk, f: &Frame, step: Pir.Step, fro
       return none
     }
     for v in Pir.reads(of = &f.body, step = one) {
-      let is_there = any(for had in met.used() { had == v })
-      var nth: u32 = 0
-      if is_there {
-        while met.get(nth) != v bound nowhere { nth += 1 }
-      } else {
-        while nth < from.count and from.get(nth) != v bound nowhere { nth += 1 }
-        if nth == from.count { room.push(&from, v) }
-      }
-      room.push(&all, wrap(2 * nth + (if is_there then 1 else 0)))
+      let had: u32 = first_position(for seen in met.used() where seen == v) else nowhere
+      var nth = had
+      if had == nowhere { nth = room.place_of(&from, v) }
+      room.push(&all, wrap(2 * nth + (if had != nowhere then 1 else 0)))
     }
     for region in stack([one.region, one.other]) {
       if region == 0 { continue }
@@ -1532,7 +1526,7 @@ positional fn told_loop(m: &Pir.Module, w: &Walk, f: &Frame, step: Pir.Step, fro
 positional fn tell_new(w: &Walk, f: &Frame, new: Spans.Span, met: &Lists.List(u32), to: &Lists.List(u32)) {
   for k in 0..new.count {
     let v = wrap(new.at + k)
-    let type = type_of(&f, v)
+    let type = f.body.type_of(v)
     w.c.room.push(&met, v)
     w.c.room.push_all(&to, [u8(type.kind), u32(type.lanes)])
   }
@@ -1545,7 +1539,7 @@ positional fn is_silent(m: &Pir.Module, f: &Frame, step: Pir.Step) -> bool {
   if op == .branch or op == .switch or op == .loop or op == .yield or op == .next or op == .leave { return true }
   if op == .load { return spot_of(&m, &f, Pir.reads(of = &f.body, step = step)[0] else nowhere) != none }
   if op == .address or op == .index { return leads_to_table(&m, &f, step) }
-  return is_worked(op) and not any(for v in Pir.reads(of = &f.body, step = step) { type_of(&f, v).kind == .ptr })
+  return is_worked(op) and not any(for v in Pir.reads(of = &f.body, step = step) { f.body.type_of(v).kind == .ptr })
 }
 
 // Whether all steps of the function [symbol], and of all that it calls, are such, and it takes no address: then it gives
@@ -1556,14 +1550,13 @@ positional fn is_quiet(m: &Pir.Module, w: &Walk, symbol: u32) -> bool {
   w.c.room.push(&open, symbol)
   while open.count != 0 bound nowhere {
     let next = open.pop() else { return false }
-    if any(for had in met.used() { had == next }) or any(for had in w.quiet.used() { had == next }) { continue }
-    w.c.room.push(&met, next)
+    if any(for had in w.quiet.used() { had == next }) or not w.c.room.push_new(&met, next) { continue }
     let f = stack(Frame)
     let one = m.functions.get(i64(w.rows[next] else 0) - 1) else { return false }
     // One that counts its calls does that in memory.
     if one.takes.count != 0 or one.depth != 0 or one.calls != 0 { return false }
     if not Pir.show(of = &m, function = one, to = &f.body) { return false }
-    if any(for k in 0..one.params.count { type_of(&f, k).kind == .ptr }) { return false }
+    if any(for k in 0..one.params.count { f.body.type_of(k).kind == .ptr }) { return false }
     for step in f.body.steps {
       if step.op == .call and step.extra.count == 0 {
         w.c.room.push(&open, step.symbol)
@@ -1595,7 +1588,7 @@ positional fn loop(
   var turn: u32 = 0
   while done != Circuits.yes and (step.number == 0 or turn < step.number) bound nowhere {
     if is_indexed {
-      let counter = Circuits.number(&w.c, turn, type_of(&f, params.at).kind.width())
+      let counter = Circuits.number(&w.c, turn, f.body.type_of(params.at).kind.width())
       set(&w, &f, params.at, counter)
     }
     for k in 0..now.count { set(&w, &f, wrap(params.at + first + k), now.get(k) else Spans.Span()) }
@@ -1635,15 +1628,15 @@ positional fn lane_of(word: Spans.Span, type: Pir.Type, k: u32) -> Spans.Span {
 positional fn work(m: &Pir.Module, w: &Walk, f: &Frame, step: Pir.Step, reads: [u32]) -> bool {
   let c = &w.c
   let result = step.results.at
-  let type = type_of(&f, result)
+  let type = f.body.type_of(result)
   let wide = type.kind.width()
   if step.results.count == 0 or type.kind == .open or wide == 0 { return false }
   let a = value(&w, &f, reads[0] else nowhere)
   let b = value(&w, &f, reads[1] else nowhere)
   let d = value(&w, &f, reads[2] else nowhere)
-  let a_type = type_of(&f, reads[0] else nowhere)
-  let b_type = type_of(&f, reads[1] else nowhere)
-  let d_type = type_of(&f, reads[2] else nowhere)
+  let a_type = f.body.type_of(reads[0] else nowhere)
+  let b_type = f.body.type_of(reads[1] else nowhere)
+  let d_type = f.body.type_of(reads[2] else nowhere)
   let op = step.op
   if op == .prove or op == .reveal {
     set(&w, &f, result, a)
@@ -1713,7 +1706,7 @@ positional fn work(m: &Pir.Module, w: &Walk, f: &Frame, step: Pir.Step, reads: [
     // What works on all lanes at once.
     let all = operands(&w, &f, reads, 1, 0)
     for k in 0..step.results.count {
-      let own = type_of(&f, wrap(result + k))
+      let own = f.body.type_of(wrap(result + k))
       let word = Unknowns.word(&w.unknowns, &w.c, step, k, all, own.kind, wrap(own.kind.width() * own.lanes))
       set(&w, &f, wrap(result + k), word)
     }
@@ -1757,7 +1750,7 @@ positional fn evaluated(w: &Walk, f: &Frame, step: Pir.Step, reads: [u32], type:
   let lanes = stack([u128; 3 * Evaluator.most_lanes])
   let types = stack([Pir.Type; 3])
   for k in 0..length(reads) {
-    let own = type_of(&f, reads[k])
+    let own = f.body.type_of(reads[k])
     let word = value(&w, &f, reads[k])
     let wide = own.kind.width()
     if wide == 0 or wide > 128 or own.lanes > Evaluator.most_lanes { return none }
@@ -1794,7 +1787,7 @@ positional fn evaluated(w: &Walk, f: &Frame, step: Pir.Step, reads: [u32], type:
 positional fn operands(w: &Walk, f: &Frame, reads: [u32], lanes: u16, k: u32) -> [Unknowns.Operand] {
   let all = stack(Lists.List(Unknowns.Operand))
   for v in reads {
-    let type = type_of(&f, v)
+    let type = f.body.type_of(v)
     let word = value(&w, &f, v)
     let is_one = lanes > 1 and type.lanes == lanes
     w.c.room.push(&all, Unknowns.Operand(word = if is_one then lane_of(word, type, k) else word, kind = type.kind))
@@ -1840,7 +1833,7 @@ positional fn leads_to_table(m: &Pir.Module, f: &Frame, step: Pir.Step) -> bool 
 positional fn load_table(m: &Pir.Module, w: &Walk, f: &Frame, step: Pir.Step) -> bool {
   let spot = spot_of(&m, &f, Pir.reads(of = &f.body, step = step)[0] else nowhere) else { return false }
   let table = first(for it in m.tables.used() where it.name == spot.name { it }) else { return false }
-  let type = type_of(&f, step.results.at)
+  let type = f.body.type_of(step.results.at)
   if step.number != 0 or step.extra.count != 0 or type != table.type or i64(type.kind.bytes()) != spot.bytes {
     return false
   }
@@ -1862,11 +1855,7 @@ positional fn looked_up(m: &Pir.Module, w: &Walk, step: Pir.Step, at: Spans.Span
   var all = Circuits.number(&c, 0, wide)
   for k in 0..table.count {
     if let only = index { if only != k { continue } }
-    var bits: u256 = 0
-    for i in 0..bytes {
-      let byte = m.data.get(u64(table.at) + u64(k) * bytes + i) else 0
-      bits = bits | (u256(byte) << (8 * i))
-    }
+    let bits = Views.read_number(m.data.used(), u64(table.at) + u64(k) * bytes, bytes, 0u256)
     let is_it = Circuits.same(&c, at, Circuits.number(&c, k, at.count))
     all = Circuits.chosen(&c, is_it, Circuits.number(&c, bits, wide), all)
   }

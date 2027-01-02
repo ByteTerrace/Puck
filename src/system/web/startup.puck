@@ -1,43 +1,30 @@
-/// What a page of the web gives a program at its start, its clocks, chance and memory ([Services.Startup]). The folder
-/// that the program works in is what the page gives as the variable `PWD`, or else the root. The program lies in no
-/// file.
-raw module Startup
+/// What a page of the web gives a program at its start, its clocks, chance and memory ([Startup]). The folder that the
+/// program works in is what the page gives as the variable `PWD`, or else the root. The program lies in no file.
+module WebStartup implements Startup
 import Bytes
+import Integers
 import Pages
 import Paths
 import Services
 import Spaces
 
-foreign sysv "page" {
-  fn word_at(nth: u64, to: ptr, room: u64) -> i64
-  fn variable_at(name: ptr, count: u64, to: ptr, room: u64) -> i64
-  fn now_of_page() -> u64 as "now"
-  fn seconds_of_page() -> u64 as "seconds"
-  fn chance(to: ptr, count: u64)
-  // Where free memory begins. This module gives out all of it, also what `Os` of `src/host/web` is asked for.
-  fn heap_of_system() -> u64
-  fn grow_to(end: u64) -> u32
-  fn wait(at: ptr, expected: u32, time: u64) -> u32
+unsafe {
+  foreign sysv "page" {
+    fn word_at(nth: u64, to: ptr, room: u64) -> i64
+    fn variable_at(name: ptr, count: u64, to: ptr, room: u64) -> i64
+    fn now_of_page() -> u64 as "now"
+    fn seconds_of_page() -> u64 as "seconds"
+    fn chance(to: ptr, count: u64)
+    // Where free memory begins. This module gives out all of it, also what `Os` of `src/host/web` is asked for.
+    fn heap_of_system() -> u64
+    fn grow_to(end: u64) -> u32
+    fn wait(at: ptr, expected: u32, time: u64) -> u32
+  }
 }
-
-const holds: Services.Startup = Services.Startup(
-  rules = rules,
-  argument = argument,
-  variable = variable,
-  working_folder = working_folder,
-  own_path = own_path,
-  open_memory = open_memory,
-  random = random,
-  pause = pause,
-  now = now,
-  unix_nanoseconds = unix_nanoseconds,
-  minutes_ahead = minutes_ahead,
-)
 
 export fn rules() -> Paths.Rules { return .linux }
 
 // The numbers of Linux (errno.h) and of `VirtualAlloc` and `VirtualFree` (memoryapi.h).
-const eio = 5
 const not_supported: u32 = 95
 const mem_reserve = 0x2000
 const mem_release = 0x8000
@@ -45,62 +32,62 @@ const millisecond_ns = 1000000
 const second_ns = 1000000000
 const most_reserved = 1 << 40   // bytes, more than a page can have
 
-positional fn told(number: i64) -> Services.Answer {
-  if number >= 0 { return Services.Answer(value = u64(number)) }
-  return Services.Answer(code = u32(-number) else eio)
-}
-
-export fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word {
-  let own = told(word_at(nth = from, to = address(to), room = length(to)))
+export unsafe fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word {
+  let own = Services.page_answer(word_at(nth = from, to = address(to), room = length(to)))
   if own.code != 0 { return Services.Word() }
   return Services.Word(count = own.value, next = sat(from + 1))
 }
 
-export fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
-  return told(variable_at(name = address(name), count = length(name), to = address(to), room = length(to)))
+export unsafe fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
+  return Services.page_answer(variable_at(
+    name = address(name),
+    count = length(name),
+    to = address(to),
+    room = length(to),
+  ))
 }
 
-export fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
+export unsafe fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
   let own = variable(start = start, name = "PWD", to = &to)
   if own.code == 0 and own.value != 0 { return own }
   to[0] = '/' else { return Services.Answer(value = 1) }
   return Services.Answer(value = 1)
 }
 
-export fn own_path(start: ptr, to: &[u8]) -> Services.Answer { return Services.Answer(code = not_supported) }
+export unsafe fn own_path(start: ptr, to: &[u8]) -> Services.Answer { return Services.Answer(code = not_supported) }
 
 export fn random(to: &[u8]) -> u32 {
-  chance(to = address(to), count = length(to))
+  unsafe { chance(to = address(to), count = length(to)) }
   return 0
 }
 
-cell sleeping
+unsafe { cell sleeping }
 
 export fn pause(milliseconds: u32) {
-  let _ = wait(at = address(sleeping), expected = 0, time = u64(milliseconds) * millisecond_ns)
+  let _ = unsafe { wait(at = address(sleeping), expected = 0, time = u64(milliseconds) * millisecond_ns) }
 }
 
-export fn now() -> u64 { return now_of_page() }
+export fn now() -> u64 { return unsafe { now_of_page() } }
 
 // The page tells whole seconds.
-export fn unix_nanoseconds() -> u64 { return sat(seconds_of_page() * second_ns) }
+export fn unix_nanoseconds() -> u64 { return unsafe { sat(seconds_of_page() * second_ns) } }
 
 // ---- Memory
 
 // The pieces of the memory, which [Spaces] counts. Their rows lie at its beginning.
 struct Memory { space: Spaces.Space }
-cell memory
+unsafe { cell memory }
 
 const most_pieces: u32 = 1 << 16
 
 fn space() -> &[Memory] where length(result) == 1 {
-  let own = view_from_pointer(&[Memory], address(memory), 1)
+  let own = unsafe { view_from_pointer(&[Memory], address(memory), 1) }
   let s = &own[0].space
   if s.start != 0 { return own }
-  let from = wrap(heap_of_system() + (Spaces.step - 1)) / Spaces.step * Spaces.step
+  let from = unsafe { Integers.align_down(x = wrap(heap_of_system() + (Spaces.step - 1)), to = Spaces.step) }
   let start = wrap(from + u64(most_pieces) * size(Spaces.Piece))
-  if grow_to(end = start) != 0 {
-    s.rows = view_from_pointer(&[Spaces.Piece], ptr(from), most_pieces)
+  if unsafe { grow_to(end = start) != 0 } {
+    unsafe { s.rows = view_from_pointer(&[Spaces.Piece], ptr(from), most_pieces) }
     s.start = start
     s.end = start
   }
@@ -108,7 +95,7 @@ fn space() -> &[Memory] where length(result) == 1 {
 }
 
 /// Reserves [bytes] bytes, which can be used at once and are zero, or returns null. For the stacks of `Threads`.
-export fn reserve(bytes: u64) -> ptr {
+export unsafe fn reserve(bytes: u64) -> ptr {
   if bytes > most_reserved { return null }
   let got = space()[0].space.take(bytes = bytes, grow = (end) { grow_to(end = end) != 0 }) else { return null }
   Bytes.fill(to = ptr(got.at), value = 0, count = got.used)
@@ -116,25 +103,27 @@ export fn reserve(bytes: u64) -> ptr {
 }
 
 /// Gives back what [reserve] gave.
-export fn release(at: ptr) { let _ = space()[0].space.give_back(at = u64(at)) }
+export unsafe fn release(at: ptr) { let _ = space()[0].space.give_back(at = u64(at)) }
 
 // The two functions that give and take memory as `VirtualAlloc` and `VirtualFree` of Windows do. All that is reserved
 // can be used, and is zero where nobody wrote. [Pages.System.flat] says so to whoever would reserve much.
-foreign sysv {
-  fn allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr {
-    return if kind & mem_reserve != 0 then reserve(bytes = bytes) else at
-  }
-  fn free(at: ptr, bytes: u64, kind: u32) -> i32 {
-    if kind & mem_release != 0 {
-      release(at = at)
-    } else {
-      Bytes.fill(to = at, value = 0, count = bytes)
+unsafe {
+  foreign sysv {
+    fn allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr {
+      return if kind & mem_reserve != 0 then reserve(bytes = bytes) else at
     }
-    return 1
+    fn free(at: ptr, bytes: u64, kind: u32) -> i32 {
+      if kind & mem_release != 0 {
+        release(at = at)
+      } else {
+        Bytes.fill(to = at, value = 0, count = bytes)
+      }
+      return 1
+    }
   }
 }
 
-export fn open_memory(start: ptr, to: &Pages.System) {
+export unsafe fn open_memory(start: ptr, to: &Pages.System) {
   to.windows(virtual_alloc = address(allocate), virtual_free = address(free))
   to.flat = true
 }

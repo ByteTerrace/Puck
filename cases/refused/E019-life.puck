@@ -10,6 +10,6 @@ export fn stale() -> u8 {
   arena.reset(0)
   let second = alloc([u8; 16], &arena.source) else { return 0 }
   second[0] = 9
-  // says E019 "This view outlives the memory released by `arena.reset(0)`", "The memory ends here"
+  // says E019 "This view outlives the memory released by `arena.reset(0)`", "The memory becomes unavailable here"
   return first[0]
 }

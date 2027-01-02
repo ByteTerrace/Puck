@@ -8,6 +8,9 @@ import { dirname, join, resolve } from 'node:path';
 
 const sleep = time => new Promise(done => setTimeout(done, time));
 
+// The field of the page's editor, as code of the page, which is undefined until the editor is there.
+export const source = `document.querySelector('puck-editor')?.shadowRoot?.querySelector('textarea')`;
+
 // Has [puckc] serve the page in [folder] and starts [chrome] with an empty profile beside it. No step, and no command
 // to the browser, waits for longer than [most] milliseconds. The profile lies in [under], beside the page unless a visit
 // says where, Chrome also gets [flags], and [heard] gets each event of the protocol that the driver takes no note of.
@@ -64,6 +67,8 @@ export function browse({ puckc, folder, chrome, options, most, under = dirname(r
       else heard?.(method, params);
     };
     for (const part of ['Runtime', 'Page', 'Network', 'Inspector']) await command(`${part}.enable`);
+    // Else a field gets no event for its focus while another window of this machine has it.
+    await command('Emulation.setFocusEmulationEnabled', { enabled: true });
     await until('the server', async () => (await fetch(home, { signal: AbortSignal.timeout(most) })).ok);
   };
 

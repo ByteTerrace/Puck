@@ -44,11 +44,7 @@ positional fn keep(b: &Best, d: &Decisions.Decisions, size: u64) {
 
 positional fn others_in(all: [u32]) -> u32 { return clamp(count(for it in all where it != 0)) }
 
-positional fn sum_of(all: [u32]) -> u64 {
-  var sum: u64 = 0
-  for it in all { sum = (sum + it) }
-  return sum
-}
+positional fn sum_of(all: [u32]) -> u64 { return sum(for it in all { u64(it) }) }
 
 /// Whether the program of [d], which has [size] bytes, is smaller than the best one. If it is not, nobody needs to try
 /// it.

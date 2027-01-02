@@ -18,19 +18,23 @@
 /// The families: division and shifts, counts and turns of bits, numbers of 128 bits, `float32`, words that threads
 /// share, vectors of bytes, roots, numbers with a point, the routines for 128 bits, directions of vectors, narrowing,
 /// and of `src/std/maths` the angles, bits, whole numbers, powers, rotations and vectors.
-raw module ProcessorSums
+module ProcessorSums
 import Angles
 import Bits
 import Integers
+import Multipliers
 import Powers
 import Rotations
+import Texts
 import Utf16
 import Vectors
 
-foreign c {
-  fn call_1(a: ptr) -> u64
-  fn call_2(a: ptr, b: ptr) -> u64
-  fn call_4(a: ptr, b: ptr, c: ptr, d: ptr) -> u64
+unsafe {
+  foreign c {
+    fn call_1(a: ptr) -> u64
+    fn call_2(a: ptr, b: ptr) -> u64
+    fn call_4(a: ptr, b: ptr, c: ptr, d: ptr) -> u64
+  }
 }
 
 // Where the firmware has `Stall` and `ResetSystem` (UEFI 2.11 §4.4, §4.5), the reset that switches the machine off
@@ -40,10 +44,9 @@ const reset_system_at: u64 = 104
 const reset_shutdown: u64 = 2
 const shown_us: u64 = 5000000
 
-const golden: u64 = 0x9E3779B97F4A7C15
 const first: u64 = 0x123456789ABCDEF
 
-positional fn mix(h: u64, v: u64) -> u64 { return wrap(rotl(h ^ v, 13) * golden) }
+positional fn mix(h: u64, v: u64) -> u64 { return wrap(rotl(h ^ v, 13) * Multipliers.golden) }
 
 positional fn next(x: u64) -> u64 {
   let a = x ^ (x << 13)
@@ -57,7 +60,7 @@ positional fn divided(seed: u64) -> u64 {
   var x = seed
   for _ in 0..300 {
     x = next(x)
-    let y = next(x ^ golden)
+    let y = next(x ^ Multipliers.golden)
     let by = y >> (x & 63)
     h = mix(h, x / (by | 1))
     h = mix(h, x % (by | 1))
@@ -82,7 +85,7 @@ positional fn counted(seed: u64) -> u64 {
   var x = seed
   for _ in 0..300 {
     x = next(x)
-    let y = next(x ^ golden)
+    let y = next(x ^ Multipliers.golden)
     let few = x & y & next(y)
     h = mix(h, lzcnt(few))
     h = mix(h, tzcnt(few))
@@ -106,7 +109,7 @@ positional fn widened(seed: u64) -> u64 {
   var x = seed
   for _ in 0..300 {
     x = next(x)
-    let y = next(x ^ golden)
+    let y = next(x ^ Multipliers.golden)
     let wide: u128 = u128(x) * u128(y)
     h = mix(h, wrap(u64(wide >> 64)))
     let sum: u128 = wrap((wide << 3) + u128(y))
@@ -131,7 +134,7 @@ positional fn floated(seed: u64) -> u64 {
   var x = seed
   for _ in 0..300 {
     x = next(x)
-    let y = next(x ^ golden)
+    let y = next(x ^ Multipliers.golden)
     let a: float32 = float32(i32(x & 0xFFFFF)) - 500000.0
     let b: float32 = float32(i32(y & 0xFFF)) + 0.25
     h = mix(h, raw(a + b))
@@ -153,15 +156,15 @@ positional fn floated(seed: u64) -> u64 {
 positional fn shared(seed: u64) -> u64 {
   var h: u64 = 0
   var x = seed
-  let cell = stack(8)
-  store(u64, cell, seed)
+  let cell = unsafe { stack(8) }
+  unsafe { store(u64, cell, seed) }
   for _ in 0..300 {
     x = next(x)
-    h = mix(h, atomic_add(u64, cell, x))
-    h = mix(h, atomic_exchange(u64, cell, x ^ golden))
-    h = mix(h, atomic_compare_exchange(u64, at = cell, expected = x ^ golden, value = x))
-    h = mix(h, atomic_compare_exchange(u64, at = cell, expected = golden, value = 7))
-    h = mix(h, load(u64, cell))
+    unsafe { h = mix(h, atomic_add(u64, cell, x)) }
+    unsafe { h = mix(h, atomic_exchange(u64, cell, x ^ Multipliers.golden)) }
+    unsafe { h = mix(h, atomic_compare_exchange(u64, at = cell, expected = x ^ Multipliers.golden, value = x)) }
+    unsafe { h = mix(h, atomic_compare_exchange(u64, at = cell, expected = Multipliers.golden, value = 7)) }
+    unsafe { h = mix(h, load(u64, cell)) }
   }
   return h
 }
@@ -202,7 +205,7 @@ positional fn whole(seed: u64) -> u64 {
     let s = isqrt(n) & 0xFFFFFFFF
     h = mix(h, isqrt(s * s))
     h = mix(h, isqrt(sat(s * s - 1)))
-    h = mix(h, isqrt(u128(n) * u128(sized(next(x ^ golden)))))
+    h = mix(h, isqrt(u128(n) * u128(sized(next(x ^ Multipliers.golden)))))
   }
   h = mix(h, isqrt(0u64))
   h = mix(h, isqrt(greatest(u64)))
@@ -218,7 +221,7 @@ positional fn pointed(seed: u64) -> u64 {
     x = next(x)
     let a = from_raw(i64(sized(x) >> 1))
     h = mix(h, wrap(u64(raw(sqrt(a)))))
-    let y = next(x ^ golden)
+    let y = next(x ^ Multipliers.golden)
     let b = from_raw(wrap(i64(sized(y))))
     let c = from_raw(wrap(i64(sized(x))))
     h = mix(h, wrap(u64(raw(b * c))))
@@ -235,7 +238,7 @@ positional fn units(seed: u64) -> u64 {
   var x = seed
   for _ in 0..3000 {
     x = next(x)
-    let y = next(x ^ golden)
+    let y = next(x ^ Multipliers.golden)
     let b = unit_from_raw(wrap(i64(sized(y))))
     let c = unit_from_raw(wrap(i64(sized(x))))
     h = mix(h, wrap(u64(raw(b * c))))
@@ -251,9 +254,9 @@ positional fn wide(seed: u64) -> u64 {
   var x = seed
   for _ in 0..2000 {
     x = next(x)
-    let y = next(x ^ golden)
-    let z = next(y ^ golden)
-    let v = next(z ^ golden)
+    let y = next(x ^ Multipliers.golden)
+    let z = next(y ^ Multipliers.golden)
+    let v = next(z ^ Multipliers.golden)
     let a = (u128(sized(x)) << 64) | u128(sized(y))
     let b = (u128(sized(z) >> 1) << (v & 63)) | u128(sized(v))
     let q = a / b else 0
@@ -285,9 +288,9 @@ positional fn ways(seed: u64) -> u64 {
   var x = seed
   for _ in 0..1000 {
     x = next(x)
-    let y = next(x ^ golden)
-    let z = next(y ^ golden)
-    let v = next(z ^ golden)
+    let y = next(x ^ Multipliers.golden)
+    let z = next(y ^ Multipliers.golden)
+    let v = next(z ^ Multipliers.golden)
     let two: fixed64x2 = (lane(x), lane(y))
     let three: fixed64x3 = (lane(x), lane(z), lane(y))
     let four: fixed64x4 = (lane(v), lane(z), lane(y), lane(x))
@@ -318,7 +321,7 @@ positional fn turned(seed: u64) -> u64 {
   var x = seed
   for _ in 0..2000 {
     x = next(x)
-    let y = next(x ^ golden)
+    let y = next(x ^ Multipliers.golden)
     let a: u8 = wrap(u8(x & 0xFF))
     let b: u16 = wrap(u16((x >> 8) & 0xFFFF))
     let c: i8 = wrap(i8(y & 0xFF))
@@ -354,7 +357,7 @@ positional fn angles(seed: u64) -> u64 {
   var x = seed
   for _ in 0..500 {
     x = next(x)
-    let y = next(x ^ golden)
+    let y = next(x ^ Multipliers.golden)
     let both = Angles.sincos(turns = share(x))
     h = mix(h, wrap(u64(raw(both.x))))
     h = mix(h, wrap(u64(raw(both.y))))
@@ -373,7 +376,7 @@ positional fn wholes(seed: u64) -> u64 {
   var x = seed
   for _ in 0..500 {
     x = next(x)
-    let y = next(x ^ golden)
+    let y = next(x ^ Multipliers.golden)
     let low: u32 = wrap(u32(x & 0xFFFFFFFF))
     h = mix(h, Bits.spread2(x = low))
     h = mix(h, u64(Bits.gather2(x = y)))
@@ -400,7 +403,7 @@ positional fn powers(seed: u64) -> u64 {
   var x = seed
   for _ in 0..300 {
     x = next(x)
-    let y = next(x ^ golden)
+    let y = next(x ^ Multipliers.golden)
     let part: unit64 = unit_from_raw(wrap(i64((x >> 2) | 1)))
     let log = Powers.log2(x = part)
     h = mix(h, wrap(u64(log)))
@@ -418,10 +421,10 @@ positional fn rotations(seed: u64) -> u64 {
   var x = seed
   for _ in 0..300 {
     x = next(x)
-    let y = next(x ^ golden)
-    let z = next(y ^ golden)
+    let y = next(x ^ Multipliers.golden)
+    let z = next(y ^ Multipliers.golden)
     let axis: fixed64x3 = (small(x), small(y), small(z))
-    let other: fixed64x3 = (small(z ^ golden), small(x ^ golden), small(y ^ golden))
+    let other: fixed64x3 = (small(z ^ Multipliers.golden), small(x ^ Multipliers.golden), small(y ^ Multipliers.golden))
     let q = Rotations.from_axis_angle(axis = axis, turns = share(z)) else (0, 0, 0, 1)
     let p = Rotations.from_axis_angle(axis = other, turns = share(y)) else (0, 0, 0, 1)
     let both = Rotations.compose(a = q, b = p)
@@ -491,32 +494,19 @@ example { powers(first) == powers_known }
 
 example { rotations(first) == rotations_known }
 
-positional fn digit(x: u64, n: u32 in 0..16) -> u64 {
-  let d = (x >> (4 * n)) & 15
-  return if d < 10 then 48 + d else 55 + d
-}
-
-positional fn four(x: u64, n: u32 in 0..=12) -> u64 {
-  return digit(x, n + 3) | (digit(x, n + 2) << 16) | (digit(x, n + 1) << 32) | (digit(x, n) << 48)
-}
-
 // Writes a line: the letter of a sum, `=` if [x] is the [known] word and else `!`, and [x] with its 16 digits. Returns
 // 1 for another word.
-positional fn tell(out: ptr, letter: u64, x: u64, known: u64) -> u32 {
-  let text = stack(64)
-  let mark: u64 = if x == known then '=' else '!'
-  store(u64, text, letter | (0x20 << 16) | (mark << 32) | (0x20 << 48))
-  store(u64, text + 8, four(x, 12))
-  store(u64, text + 16, four(x, 8))
-  store(u64, text + 24, four(x, 4))
-  store(u64, text + 32, four(x, 0))
-  store(u64, text + 40, 0x000A000D)
-  let _ = call_2(at = load(ptr, out + 8), a = out, b = text)
+positional unsafe fn tell(out: ptr, letter: u8, x: u64, known: u64) -> u32 {
+  let line = stack(Texts.Writer(to = stack([u8; 63])))
+  line.write(stack([letter, ' ', if x == known then '=' else '!', ' ']))
+  line.write(Texts.hexadecimal(value = x, least = 16, capitals = true, to = stack([u8; Texts.longest_number])))
+  line.write("\r\n")
+  say(out, line.written() else "")
   return if x == known then 0 else 1
 }
 
 // Writes [line], of at most 63 words, by [out]. The console takes words of 16 bits with a NUL behind them (UEFI 2.11 §12.4).
-positional fn say(out: ptr, line: [u8]) {
+positional unsafe fn say(out: ptr, line: [u8]) {
   // The last word stays 0, which ends the text.
   let text = stack([u16; 64])
   let _ = Utf16.from_utf8(text = line, to = &text[0..63])
@@ -524,31 +514,35 @@ positional fn say(out: ptr, line: [u8]) {
 }
 
 entry(start: ptr) -> u32 {
-  let table = load(ptr, start + 8)
-  let out = load(ptr, table + 64)
+  let table = unsafe { load(ptr, start + 8) }
+  let out = unsafe { load(ptr, table + 64) }
   var others: u32 = 0
-  sat(others += tell(out, 'd', divided(first), divided_known))
-  sat(others += tell(out, 'c', counted(first), counted_known))
-  sat(others += tell(out, 'w', widened(first), widened_known))
-  sat(others += tell(out, 'f', floated(first), floated_known))
-  sat(others += tell(out, 's', shared(first), shared_known))
-  sat(others += tell(out, 'v', vectors(first), vectors_known))
-  sat(others += tell(out, 'r', whole(first), whole_known))
-  sat(others += tell(out, 'p', pointed(first), pointed_known))
-  sat(others += tell(out, 'u', units(first), units_known))
-  sat(others += tell(out, 'q', wide(first), wide_known))
-  sat(others += tell(out, 'y', ways(first), ways_known))
-  sat(others += tell(out, 'n', turned(first), turned_known))
-  sat(others += tell(out, 'a', angles(first), angles_known))
-  sat(others += tell(out, 'b', wholes(first), wholes_known))
-  sat(others += tell(out, 'g', powers(first), powers_known))
-  sat(others += tell(out, 'o', rotations(first), rotations_known))
-  let _ = tell(out, '#', u64(others), 0)
+  unsafe { sat(others += tell(out, 'd', divided(first), divided_known)) }
+  unsafe { sat(others += tell(out, 'c', counted(first), counted_known)) }
+  unsafe { sat(others += tell(out, 'w', widened(first), widened_known)) }
+  unsafe { sat(others += tell(out, 'f', floated(first), floated_known)) }
+  unsafe { sat(others += tell(out, 's', shared(first), shared_known)) }
+  unsafe { sat(others += tell(out, 'v', vectors(first), vectors_known)) }
+  unsafe { sat(others += tell(out, 'r', whole(first), whole_known)) }
+  unsafe { sat(others += tell(out, 'p', pointed(first), pointed_known)) }
+  unsafe { sat(others += tell(out, 'u', units(first), units_known)) }
+  unsafe { sat(others += tell(out, 'q', wide(first), wide_known)) }
+  unsafe { sat(others += tell(out, 'y', ways(first), ways_known)) }
+  unsafe { sat(others += tell(out, 'n', turned(first), turned_known)) }
+  unsafe { sat(others += tell(out, 'a', angles(first), angles_known)) }
+  unsafe { sat(others += tell(out, 'b', wholes(first), wholes_known)) }
+  unsafe { sat(others += tell(out, 'g', powers(first), powers_known)) }
+  unsafe { sat(others += tell(out, 'o', rotations(first), rotations_known)) }
+  let _ = unsafe { tell(out, '#', u64(others), 0) }
   // The verdict, in words that a script can look for.
-  say(out, if others == 0 then "puck: sums agree\r\n" else "puck: sums differ\r\n")
+  unsafe { say(out, if others == 0 then "puck: sums agree\r\n" else "puck: sums differ\r\n") }
   // The program ends the run itself, so that who runs it can tell this end from a machine that hangs.
-  let _ = call_1(at = load(ptr, load(ptr, table + 96) + stall_at), a = ptr(shown_us))
-  let runtime = load(ptr, table + 88)
-  let _ = call_4(at = load(ptr, runtime + reset_system_at), a = ptr(reset_shutdown), b = null, c = null, d = null)
+  let _ = unsafe { call_1(at = load(ptr, load(ptr, table + 96) + stall_at), a = ptr(shown_us)) }
+  let runtime = unsafe { load(ptr, table + 88) }
+  let _ = unsafe {
+    call_4(at = load(ptr, runtime + reset_system_at), a = ptr(reset_shutdown), b = null, c = null, d = null)
+  }
   return others
 }
+
+program ProcessorSums { entry ProcessorSums }

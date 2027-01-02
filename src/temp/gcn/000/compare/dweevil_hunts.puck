@@ -1,0 +1,473 @@
+/// What a dweevil does by itself: it looks for a treasure, puts it on its back and runs from whoever comes near, and
+/// one with a bomb rock runs after them. From `OtakaraBase.cpp`, `OtakaraBaseState.cpp` and the files of the five in
+/// the original.
+module DweevilHunts
+import Bombs
+import Captains
+import Casts
+import Dweevils
+import Falls
+import Foes
+import Frames
+import Gekkos
+import Hauls
+import Parts
+import Pikis
+import Points
+import Poses
+import Pyramids
+import Senses
+import Settings
+
+const no_way: Gekkos.Single = Gekkos.of("-1000")
+const ten: Gekkos.Single = Gekkos.of("10")
+const third: Gekkos.Single = Gekkos.of("1.0471976")
+positional fn setting(c: Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Settings.enemy_count) -> Gekkos.Single {
+  return Foes.set(c, f, n)
+}
+positional fn let_end(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, next: u32) {
+  c.foes[f].next = next
+  Foes.let_end(&c, f)
+}
+
+// ---- What it carries
+
+// How large its balls are: those of its own that stand for it and for its back.
+positional fn take_size(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  back: Gekkos.Single,
+  whole: Gekkos.Single,
+  high: Gekkos.Single,
+  cell: Gekkos.Single,
+) {
+  let t = c.bodies[Casts.foe_body(f)].tree
+  c.notes[f].n[Dweevils.held_high] = high
+  c.notes[f].n[Dweevils.cell] = cell
+  for i in 0..c.trees[t].count {
+    if c.trees[t].balls[i].id != Parts.letters("body") { continue }
+    c.trees[t].balls[i].radius = back
+    c.trees[t].balls[i].offset.y = high
+    break
+  }
+  c.trees[t].balls[0].radius = whole
+  c.trees[t].balls[0].offset.y = high
+}
+// `resetTreasure`.
+positional fn forget(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.notes[f].k[Dweevils.treasure] = 0
+  c.notes[f].n[Dweevils.treasure_health] = Gekkos.zero
+  take_size(&c, f, ten, Gekkos.of("20"), Gekkos.zero, setting(c, f, Settings.enemy_cell_radius))
+  Senses.shake_off_by(&c, f, Gekkos.one, Gekkos.zero, no_way)
+}
+/// `fallTreasure`: it lets go of its treasure, and that [jumps] off.
+export positional fn let_fall(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, jumps: bool) {
+  let k = Dweevils.treasure_of(c, f) else { return }
+  Hauls.jump_out(
+    &c,
+    k,
+    if jumps then Points.Point(x = Gekkos.zero, y = Gekkos.of("100"), z = Gekkos.zero)
+        else c.hauls[k].load.body.velocity,
+  )
+  forget(&c, f)
+}
+/// `updateCapture`: what it carries goes with it.
+export positional fn hold_up(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let k = Dweevils.treasure_of(c, f) else { return }
+  if not c.hauls[k].is_there or not c.bodies[Casts.load_body(k)].is_alive {
+    let_fall(&c, f, false)
+    return
+  }
+  let back = stack(Frames.Frame)
+  back.rows = c.stances[Casts.foe_body(f)].frames[Foes.joint(c, f, 0)].rows
+  Hauls.carry_along(&c, k, back, c.notes[f].n[Dweevils.held_high])
+}
+/// `initBombOtakara`: it has this bomb rock.
+export positional fn arm(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, k: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  c.foes[f].prey = Casts.foe_body(k)
+  Bombs.hold(&c, k, b, Foes.joint(c, f, 0))
+  c.notes[k].who[Bombs.carrier] = b
+  take_size(&c, f, Gekkos.of("15"), Gekkos.of("25"), ten, Gekkos.of("25"))
+}
+positional fn load_near(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> u32 in 0..Casts.loads_most? {
+  let who = c.foes[f].prey else { return none }
+  let k: u32 in 0..Casts.loads_most = Casts.load_of(who) else { return none }
+  let reach = Gekkos.of("20").plus(c.hauls[k].make.grip)
+  let least = Gekkos.of("50")
+  return if Points.distance(c.hauls[k].load.body.at, Senses.at_of(c, f)).less(if reach.less(least) then least
+      else reach) then k
+      else none
+}
+positional fn is_free(c: Casts.Cast, k: u32 in 0..Casts.loads_most) -> bool {
+  return c.hauls[k].is_there
+      and c.bodies[Casts.load_body(k)].is_alive
+      and not c.hauls[k].is_held
+      and c.hauls[k].state == .lies
+}
+// `takeTreasure`.
+positional fn take(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let k = load_near(c, f) else { return }
+  if not is_free(c, k) { return }
+  let grip = c.hauls[k].make.grip
+  c.notes[f].k[Dweevils.treasure] = i32(k) + 1
+  c.notes[f].n[Dweevils.treasure_health] = Foes.rest(c, f, Dweevils.treasure_life)
+  take_size(&c, f, grip, ten.plus(grip), Gekkos.half.times(c.hauls[k].make.height), grip.plus(ten))
+  let back = stack(Frames.Frame)
+  back.rows = c.stances[Casts.foe_body(f)].frames[Foes.joint(c, f, 0)].rows
+  Hauls.take_hold(&c, k, Frames.place_in(back))
+}
+
+// ---- Where it goes
+
+// `getNearestTreasure`.
+positional fn find_treasure(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> u32 in 0..Casts.loads_most? {
+  let sight = setting(c, f, Settings.enemy_sight_radius)
+  let ground = setting(c, f, Settings.enemy_territory_radius)
+  var least = sight.times(sight)
+  var best: u32 in 0..Casts.loads_most? = none
+  for k in 0..Casts.loads_most {
+    if not is_free(c, k) { continue }
+    let at = c.hauls[k].load.body.at
+    if not Points.ground_square(at, c.foes[f].home).less(ground.times(ground)) { continue }
+    let far = Points.ground_square(Senses.at_of(c, f), at)
+    if far.less(least) {
+      least = far
+      best = k
+    }
+  }
+  return best
+}
+// `getTargetPosition`: away from somebody, but not too far from home.
+positional fn away_from(c: Casts.Cast, f: u32 in 0..Casts.foes_most, who: u16 in 0..Casts.bodies_most) -> Points.Point {
+  let at = Senses.at_of(c, f)
+  let home = c.foes[f].home
+  let off = Points.minus(at, Casts.place_of(c, who))
+  let to = Points.plus(
+    Points.times(
+      Points.way_of(Points.Point(x = off.x, y = Gekkos.zero, z = off.z)),
+      setting(c, f, Settings.enemy_move_speed),
+    ),
+    at,
+  )
+  let ground = setting(c, f, Settings.enemy_territory_radius)
+  if not Points.ground_square(to, home).above(ground.times(ground)) { return to }
+  let way = Points.minus(to, home)
+  return Points.plus(Points.times(Points.way_of(Points.Point(x = way.x, y = Gekkos.zero, z = way.z)), ground), home)
+}
+// `isMovePositionSet`: whether it has somewhere to go.
+positional fn finds_way(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_laden: bool) -> bool {
+  if not is_laden and c.notes[f].n[Dweevils.search_time].above(Foes.rest(c, f, Dweevils.catch_time)) {
+    if let k = find_treasure(c, f) {
+      c.notes[f].p[Dweevils.goal] = c.hauls[k].load.body.at
+      c.foes[f].prey = Casts.load_body(k)
+      return true
+    }
+  } else {
+    c.notes[f].n[Dweevils.search_time] = c.notes[f].n[Dweevils.search_time].plus(c.world.time)
+  }
+  c.foes[f].prey = none
+  let mine: u16 in 0..Casts.bodies_most? = if let k = Dweevils.treasure_of(c, f) then Casts.load_body(k) else none
+  let who = Senses.nearest_but(
+    c,
+    f,
+    setting(c, f, Settings.enemy_view_angle),
+    setting(c, f, Settings.enemy_sight_radius),
+    Casts.foe_body(f),
+    mine,
+  ) else { return false }
+  c.notes[f].p[Dweevils.goal] = away_from(c, f, who)
+  return true
+}
+positional fn faces(c: Casts.Cast, f: u32 in 0..Casts.foes_most, at: Points.Point) -> bool {
+  return Gekkos.size_of(Senses.off_by(c, f, at)).at_most(third)
+}
+positional fn faces_goal(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return faces(c, f, c.notes[f].p[Dweevils.goal])
+}
+
+// ---- What it does
+
+positional fn is_done_for(c: Casts.Cast, f: u32 in 0..Casts.foes_most, is_laden: bool) -> bool {
+  return if is_laden then Dweevils.must_drop(c, f) else Foes.is_dead(c, f)
+}
+// What comes before all else: it strikes, its treasure falls, or it dies.
+positional fn look_out(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_laden: bool) {
+  if Senses.would_shake(c, f) {
+    Foes.stand_still(&c, f)
+    let_end(&c, f, if is_laden then Dweevils.attacks_laden else Dweevils.attacks)
+  }
+  if is_done_for(c, f, is_laden) {
+    Foes.stand_still(&c, f)
+    let_end(&c, f, if is_laden then Dweevils.drops else Dweevils.dies)
+  }
+}
+positional fn go_to_next(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].cue == Poses.ended { if let next = c.foes[f].next { Dweevils.change(&c, f, next) } }
+}
+positional fn reaches_treasure(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if load_near(c, f) == none { return }
+  Foes.stand_still(&c, f)
+  let_end(&c, f, Dweevils.takes)
+}
+positional fn wait(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_laden: bool) {
+  if finds_way(&c, f, is_laden) {
+    if faces_goal(c, f) {
+      let_end(&c, f, if is_laden then Dweevils.walks_laden else Dweevils.walks)
+      if not is_laden { reaches_treasure(&c, f) }
+    } else {
+      let_end(&c, f, if is_laden then Dweevils.turns_laden else Dweevils.turns)
+    }
+  }
+  look_out(&c, f, is_laden)
+  go_to_next(&c, f)
+}
+positional fn walk(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_laden: bool) {
+  if finds_way(&c, f, is_laden) {
+    if faces_goal(c, f) {
+      Senses.walk_to(&c, f, c.notes[f].p[Dweevils.goal])
+      if not is_laden { reaches_treasure(&c, f) }
+    } else {
+      Foes.stand_still(&c, f)
+      let_end(&c, f, if is_laden then Dweevils.turns_laden else Dweevils.turns)
+    }
+  } else {
+    Foes.stand_still(&c, f)
+    let_end(&c, f, if is_laden then Dweevils.waits_laden else Dweevils.waits)
+  }
+  look_out(&c, f, is_laden)
+  go_to_next(&c, f)
+}
+positional fn turn(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_laden: bool) {
+  if finds_way(&c, f, is_laden) {
+    if Gekkos.size_of(Senses.turn_to(&c, f, c.notes[f].p[Dweevils.goal])).at_most(third) {
+      let_end(&c, f, if is_laden then Dweevils.walks_laden else Dweevils.walks)
+      if not is_laden { reaches_treasure(&c, f) }
+    }
+  } else {
+    let_end(&c, f, if is_laden then Dweevils.waits_laden else Dweevils.waits)
+  }
+  look_out(&c, f, is_laden)
+  go_to_next(&c, f)
+}
+// Where it goes when it has done something.
+positional fn go_on(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_laden: bool) {
+  if not finds_way(&c, f, is_laden) {
+    Dweevils.change(&c, f, if is_laden then Dweevils.waits_laden else Dweevils.waits)
+    return
+  }
+  let to = if faces_goal(c, f) then Dweevils.walks else Dweevils.turns
+  Dweevils.change(&c, f, if is_laden then to + 4 else to)
+}
+positional fn attack(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_laden: bool) {
+  if c.notes[f].n[Dweevils.wait_time].above(Foes.rest(
+    c,
+    f,
+    if is_laden then Dweevils.laden_time else Dweevils.attack_time,
+  )) {
+    Foes.let_end(&c, f)
+  }
+  c.notes[f].n[Dweevils.wait_time] = c.notes[f].n[Dweevils.wait_time].plus(c.world.time)
+  let cue = c.foes[f].cue else { return }
+  match cue {
+    2 {
+      Senses.shake_off(&c, f, no_way)
+      c.foes[f].itch = Gekkos.zero
+    }
+    3 { c.notes[f].n[Dweevils.strike_time] = Gekkos.zero }
+    Poses.ended {
+      if is_done_for(c, f, is_laden) {
+        Dweevils.change(&c, f, if is_laden then Dweevils.drops else Dweevils.dies)
+      } else {
+        go_on(&c, f, is_laden)
+      }
+    }
+    else { }
+  }
+}
+positional fn take_up(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Senses.walk_to(&c, f, c.notes[f].p[Dweevils.goal])
+  let cue = c.foes[f].cue else { return }
+  if cue == 2 { take(&c, f) }
+  if cue != Poses.ended { return }
+  let is_lost = c.notes[f].k[Dweevils.treasure] == 0 or Dweevils.must_drop(c, f)
+  Dweevils.change(
+    &c,
+    f,
+    if is_lost then Dweevils.drops
+        else if Senses.would_shake(c, f) then Dweevils.attacks_laden
+        else Dweevils.walks_laden,
+  )
+}
+positional fn drop(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let cue = c.foes[f].cue else { return }
+  if cue == 2 { let_fall(&c, f, true) }
+  if cue != Poses.ended { return }
+  if Foes.is_dead(c, f) {
+    Dweevils.change(&c, f, Dweevils.dies)
+  } else if Senses.would_shake(c, f) {
+    Dweevils.change(&c, f, Dweevils.attacks)
+  } else {
+    go_on(&c, f, false)
+  }
+}
+/// `kill`: what it carries falls.
+export positional fn end(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Falls.shed(&c, Casts.foe_body(f))
+  let_fall(&c, f, true)
+  Falls.kill(&c, f)
+}
+
+// ---- With a bomb rock
+
+positional fn look(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> u16 in 0..Casts.bodies_most? {
+  return Senses.nearest(c, f, setting(c, f, Settings.enemy_view_angle), setting(c, f, Settings.enemy_sight_radius))
+}
+positional fn wait_armed(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let is_bothered = Foes.has(c, f, Casts.was_met | Casts.was_hurt) or c.foes[f].stuck != 0
+  if is_bothered
+      or Senses.nearest_captain(
+        c,
+        f,
+        setting(c, f, Settings.enemy_view_angle),
+        setting(c, f, Settings.enemy_sight_radius),
+      ) != none {
+    Foes.let_end(&c, f)
+  }
+  if c.foes[f].cue != Poses.ended { return }
+  let who = look(c, f) else {
+    Dweevils.change(&c, f, Dweevils.waits_armed)
+    return
+  }
+  Dweevils.change(&c, f, if faces(c, f, Casts.place_of(c, who)) then Dweevils.walks_armed else Dweevils.turns_armed)
+}
+positional fn hunt(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  // `stimulateBomb`.
+  c.notes[f].n[Dweevils.search_time] = c.notes[f].n[Dweevils.search_time].plus(c.world.time)
+  if let who = c.foes[f].prey {
+    if c.notes[f].n[Dweevils.search_time].above(Gekkos.of("1.5")) and c.bodies[who].is_alive {
+      Foes.clear(&c, f, Casts.may_sleep)
+      if let k = Casts.foe_of(who) { Bombs.set_off(&c, k) }
+    }
+  }
+  let walks = c.foes[f].state == Dweevils.walks_armed
+  if let who = look(c, f) {
+    let at = Casts.place_of(c, who)
+    if walks {
+      if faces(c, f, at) {
+        Senses.walk_to(&c, f, at)
+      } else {
+        Foes.stand_still(&c, f)
+        let_end(&c, f, Dweevils.turns_armed)
+      }
+    } else if Gekkos.size_of(Senses.turn_to(&c, f, at)).at_most(third) {
+      let_end(&c, f, Dweevils.walks_armed)
+    }
+  } else {
+    if walks { Foes.stand_still(&c, f) }
+    let_end(&c, f, Dweevils.waits_armed)
+  }
+  go_to_next(&c, f)
+}
+
+// ---- The tick
+
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let state = c.foes[f].state
+  if state >= Dweevils.waits_armed {
+    if c.foes[f].prey == none {
+      end(&c, f)
+    } else if state == Dweevils.waits_armed {
+      wait_armed(&c, f)
+    } else {
+      hunt(&c, f)
+    }
+    return
+  }
+  match state {
+    Dweevils.dies { if c.foes[f].cue == Poses.ended { end(&c, f) } }
+    Dweevils.attacks { attack(&c, f, false) }
+    Dweevils.waits { wait(&c, f, false) }
+    Dweevils.walks { walk(&c, f, false) }
+    Dweevils.turns { turn(&c, f, false) }
+    Dweevils.takes { take_up(&c, f) }
+    Dweevils.waits_laden { wait(&c, f, true) }
+    Dweevils.walks_laden { walk(&c, f, true) }
+    Dweevils.turns_laden { turn(&c, f, true) }
+    Dweevils.attacks_laden { attack(&c, f, true) }
+    Dweevils.drops { drop(&c, f) }
+  }
+}
+// `attackTarget`: everybody around it.
+positional fn strike(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let at = Senses.at_of(c, f)
+  let id = c.foes[f].id
+  let top = at.y.plus(setting(c, f, Settings.enemy_max_attack_range))
+  let low = at.y.minus(setting(c, f, Settings.enemy_max_attack_angle))
+  let radius = setting(c, f, Settings.enemy_attack_radius)
+  let harm = setting(c, f, Settings.enemy_attack_damage)
+  let s = stack(Pyramids.Search(at = at, radius = radius, in_squares = true))
+  Pyramids.begin(&s, &c.near)
+  for _ in 0..1000 {
+    let who = Pyramids.next_near(&s, c.near) else { break }
+    let _ = Casts.is_near(&c, s, who)
+    if who >= Casts.first_foe or not c.bodies[who].is_alive { continue }
+    let there = Casts.place_of(c, who)
+    if not top.above(there.y)
+        or not low.less(there.y)
+        or not Points.ground_square(at, there).less(radius.times(radius)) {
+      continue
+    }
+    if who < Casts.captains {
+      let n: u32 in 0..2 = min(u32(who), 1)
+      if id == Dweevils.fire or id == Dweevils.water {
+        Captains.hit(&c, n, harm)
+      } else if id == Dweevils.sparks {
+        let off = Points.minus(there, at)
+        let way = Points.way_of(Points.Point(x = off.x, y = Gekkos.zero, z = off.z))
+        let speed = setting(c, f, Settings.enemy_search_distance)
+        Captains.throw_back(
+          &c,
+          n,
+          Points.Point(x = way.x.times(speed), y = way.y, z = way.z.times(speed)),
+          harm,
+          Casts.foe_body(f),
+        )
+      }
+    } else if let i = Casts.piki_of(who) {
+      let _ = if id == Dweevils.sparks then Pikis.shock(&c, i)
+          else Pikis.scare(&c, i, if id == Dweevils.fire then .fire else if id == Dweevils.water then .water else .gas)
+    }
+  }
+}
+/// The rest of `doUpdateCommon`.
+export positional fn go_further(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if not c.foes[f].is_there { return }
+  if c.notes[f].n[Dweevils.strike_time].less(Gekkos.one) {
+    c.notes[f].n[Dweevils.strike_time] = c.notes[f].n[Dweevils.strike_time].plus(c.world.time)
+    strike(&c, f)
+  }
+  if c.foes[f].id != Dweevils.bomber { return }
+  let who = c.foes[f].prey else {
+    c.foes[f].health = Gekkos.zero
+    return
+  }
+  let is_eaten = c.bodies[who].stuck_to != none
+  if c.bodies[who].is_alive and not is_eaten { return }
+  if c.bodies[who].is_alive { if let k = Casts.foe_of(who) { Bombs.let_go(&c, k) } }
+  c.foes[f].prey = none
+  c.foes[f].health = Gekkos.zero
+}
+/// `onInit`. One with a bomb rock gets that from Hunts.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  forget(&c, f)
+  c.notes[f].n[Dweevils.strike_time] = Dweevils.long_ago
+  if c.foes[f].id == Dweevils.bomber {
+    Foes.clear(&c, f, Casts.shows_health | Casts.leaves_remains)
+    Dweevils.begin(&c, f, Dweevils.waits_armed)
+    return
+  }
+  c.notes[f].n[Dweevils.search_time] = Dweevils.long_ago
+  Dweevils.begin(&c, f, Dweevils.waits)
+}

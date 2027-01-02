@@ -43,7 +43,9 @@ export positional fn set(m: &Memory, mark: u32, to: u8) {
 
 /// How many kinds of records say how they begin: with the player near, at once, or never.
 export enum Begins: u8 { never = 0 near = 1 at_once = 2 }
-export positional fn begins(things: [u8], at: u32) -> Begins {
+export positional fn begins(things: [u8], at: u32, is_small: bool) -> Begins {
+  // Some are only there with the memory pack.
+  if is_small and Cartridges.byte_at(things, wrap(at + 3)) != 0 { return .never }
   let place: u32 = match Cartridges.half_at(things, at) {
     0x00, 0x14, 0x18, 0x4C, 0x52 { return .near }
     0x0C, 0x0D, 0x0E, 0x0F, 0x12, 0x13, 0x1E, 0x1F, 0x21, 0x24, 0x25, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E,
@@ -97,7 +99,7 @@ positional fn add_to_record(things: &[u8], at: u32, zone: u16) {
 }
 
 /// Has everybody know which zones look out for them: the player's go to [ours], those of others into their records.
-export positional fn link(things: &[u8], ours: &[u16; zones_most]) {
+export positional fn link(things: &[u8], ours: &[u16; zones_most], is_small: bool) {
   for i in 0..zones_most { ours[i] = nothing }
   for i in 0..Levels.count_of(things, .actor) {
     let at = Levels.record_at(things, .actor, i)
@@ -119,7 +121,7 @@ export positional fn link(things: &[u8], ours: &[u16; zones_most]) {
         Cartridges.put_word(&things, marks, Cartridges.word_at(things, marks) | only_generated)
       }
     }
-    if begins(things, zone) != .near { continue }
+    if begins(things, zone, is_small) != .near { continue }
     let id = u16(Cartridges.half_at(things, wrap(zone + 4))) | (if is_flat then flat else 0)
     // Names, with a line between them. The first letter doesn't count.
     let text = wrap(zone + Cartridges.word_at(things, wrap(zone + (if kind == trigger then 0x58 else 0x68))))

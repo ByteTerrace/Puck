@@ -1,40 +1,11 @@
-/// Files and folders in memory on UEFI firmware ([Services.Disk]), backed by [MemoryFiles]. Paths follow Linux rules
-/// (`/`) and Linux `errno` numbers. Files live only in RAM and do not outlast a loss of power, so [flush], [flush_at],
-/// and durable [move] (`lasts = true`) refuse with `not_supported` (`ENOTSUP`). There are no links, permissions, file
-/// locks or times of files.
-raw module Disk
+/// Files and folders in memory on UEFI firmware ([Disk]), backed by [MemoryFiles]. Paths follow Linux rules (`/`) and
+/// Linux `errno` numbers. Files live only in RAM and do not outlast a loss of power, so [flush], [flush_at], and
+/// durable [move] (`lasts = true`) refuse with `not_supported` (`ENOTSUP`). There are no links, permissions, file locks
+/// or times of files.
+module UefiDisk implements Disk
 import MemoryFiles
 import Services
-import Startup
-
-const holds: Services.Disk = Services.Disk(
-  kind_of = kind_of,
-  open = open,
-  create = create,
-  size_of = size_of,
-  read = read,
-  read_at = read_at,
-  write_at = write_at,
-  append = append,
-  flush = flush,
-  close = close,
-  flush_at = flush_at,
-  move = move,
-  remove = remove,
-  make_folder = make_folder,
-  remove_folder = remove_folder,
-  open_folder = open_folder,
-  next_in = next_in,
-  close_folder = close_folder,
-  may_run = may_run,
-  look = look_at,
-  make_link = make_link,
-  read_link = read_link,
-  let_run = let_run,
-  renew = renew,
-  lock = lock,
-  unlock = unlock,
-)
+import UefiStartup
 
 // Linux `errno.h` numbers.
 const no_entry: u32 = 2
@@ -55,7 +26,13 @@ const default_entries: u64 = 16384
 // Initializes [MemoryFiles] from the UEFI pool on first use if the caller (or a trial) has not begun it already.
 positional fn ready() -> bool {
   if MemoryFiles.is_begun() { return true }
-  return MemoryFiles.begin(take = address(Startup.pool_take), give = address(Startup.pool_give), most = default_entries)
+  return unsafe {
+    MemoryFiles.begin(
+      take = address(UefiStartup.pool_take),
+      give = address(UefiStartup.pool_give),
+      most = default_entries,
+    )
+  }
 }
 
 positional fn bad_path(path: [u8]) -> bool {

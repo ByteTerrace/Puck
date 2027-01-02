@@ -58,7 +58,7 @@ export struct Spot {
 }
 
 /// Which of the atoms of a value comes next.
-export struct Cursor { at: u32 = 0 }
+struct Cursor { at: u32 = 0 }
 
 /// A constant that stands at the beginning of the function.
 export struct Known { type: Pir.Type = Pir.Type() bits: u128 = 0 value: u32 = 0 }
@@ -157,7 +157,7 @@ export positional fn owes(l: &Lowered, values: [u32], types: [Pir.Type]) {
 }
 
 /// The same for the pieces of a value of [type].
-export positional fn owes_pieces(l: &Lowered, values: [u32], type: u32) {
+positional fn owes_pieces(l: &Lowered, values: [u32], type: u32) {
   let all = stack(Lists.List(Piece))
   l.pieces_of(type, 0, &all) else {
     l.lack(l.at)
@@ -363,9 +363,8 @@ positional fn folded(l: &Lowered, op: Pir.Op, mode: Pir.Mode, a: u32, b: u32) ->
 
 // The number whose bits are [bits] in a number of [kind].
 positional fn signed(bits: u128, kind: Kinds.Kind) -> Edges.End {
-  let size = 8 * u32(min(kind.bytes(), 16))
-  let is_below = kind.is_signed() and size > 0 and (bits >> (max(size, 1) - 1)) & 1 != 0
-  return if is_below then Edges.of(i256(bits)).minus(Edges.power(clamp(size, 0, 255))) else Edges.of(i256(bits))
+  if not kind.is_signed() { return Edges.of(i256(bits)) }
+  return Edges.of(i256(Bits.signed(bits, clamp(8 * u32(min(kind.bytes(), 16)), 1, 128))))
 }
 
 export positional fn of_one(l: &Lowered, op: Pir.Op, a: u32, type: Pir.Type) -> u32 {
@@ -402,14 +401,7 @@ export positional fn into(l: &Lowered, x: u32, to: Pir.Type) -> u32 {
 positional fn resized_whole(l: &Lowered, x: u32, to: Pir.Type) -> u32 {
   let from = l.c.type(x)
   if from == to or from.kind == .none or to.kind == .none or from.lanes != to.lanes { return x }
-  if to.lanes == 1 {
-    if let bits = l.known(x) {
-      let size = 8 * u32(min(from.kind.bytes(), 16))
-      let is_below = from.kind.is_signed() and size > 0 and size <= 128 and (bits >> (size - 1)) & 1 != 0
-      let whole = if is_below and size < 128 then bits | (greatest(u128) << size) else bits
-      return l.constant(to, whole & lane_mask(to.kind))
-    }
-  }
+  if to.lanes == 1 { if let bits = l.known(x) { return l.number(to, signed(bits, from.kind)) } }
   let is_wider = to.kind.bytes() > from.kind.bytes()
   let keeps = is_wider and (from.kind.is_signed() == to.kind.is_signed() or not from.kind.is_signed())
   return l.of_one(if keeps then .convert else .wrap, x, to)
@@ -504,7 +496,7 @@ export positional fn widened(l: &Lowered, x: u32, words: u32) -> [u32] {
   let zero = l.zero(word)
   if not is_signed and l.c.type(steps).kind.bytes() <= 8 {
     l.c.room.push(&to, l.into(steps, word))
-    for _ in 1..max(words, 1) { l.c.room.push(&to, zero) }
+    l.c.room.extend_with(&to, words, zero)
     return to.used()
   }
   let wide = l.into(steps, long)
@@ -512,7 +504,7 @@ export positional fn widened(l: &Lowered, x: u32, words: u32) -> [u32] {
   l.c.room.push(&to, l.of_one(.wrap, l.both(.shift_right, .proved, wide, l.constant(long, 64)), word))
   let sign = if is_signed then l.of_one(.wrap, l.both(.shift_right, .proved, wide, l.constant(long, 127)), word)
       else zero
-  for _ in 2..max(words, 2) { l.c.room.push(&to, sign) }
+  l.c.room.extend_with(&to, words, sign)
   return to.used()
 }
 
@@ -522,7 +514,7 @@ export positional fn extended(l: &Lowered, a: [u32], words: u32, is_signed: bool
   let to = stack(Lists.List(u32))
   l.c.room.push_all(&to, a)
   let fill = if is_signed then l.sign_of(a) else l.zero(Pir.single(kind = .u64))
-  while to.count < words bound greatest(u32) { l.c.room.push(&to, fill) }
+  l.c.room.extend_with(&to, words, fill)
   return to.used()
 }
 
@@ -619,7 +611,7 @@ export positional fn one(l: &Lowered, v: u32) -> u32 {
 }
 
 /// The pieces of [v] if it stands whole, or as several.
-export positional fn run_of(l: &Lowered, v: u32) -> [u32] {
+positional fn run_of(l: &Lowered, v: u32) -> [u32] {
   return (l.runs[v] else Spans.Span()).view(l.pieces.used()) else []
 }
 
@@ -756,7 +748,7 @@ export positional fn none_in(l: &Lowered, optional: u32, pattern: u128, type: Pi
 }
 
 /// The type of the one number that a value of [type] is, where that is an id type, and else [type].
-export positional fn counted_as(l: &Lowered, type: u32) -> u32 {
+positional fn counted_as(l: &Lowered, type: u32) -> u32 {
   let row = l.row(type)
   if not Types.is_declared_id(row) { return type }
   let types = &l.types[0] else { return type }
@@ -764,7 +756,7 @@ export positional fn counted_as(l: &Lowered, type: u32) -> u32 {
 }
 
 /// The type in the code of the one number that `T?` of the type [of] is, where it is one ([Types.Row.none]).
-export positional fn sole(l: &Lowered, of: u32) -> Pir.Type {
+positional fn sole(l: &Lowered, of: u32) -> Pir.Type {
   return l.carded(Pir.single(kind = l.sole_kind(of)))
 }
 
@@ -782,16 +774,13 @@ positional fn sole_kind(l: &Lowered, of: u32) -> Kinds.Kind {
 
 // The constant [pattern], a number of the width of [kind], in the type [type], which a card has wider.
 positional fn pattern_in(l: &Lowered, pattern: u128, kind: Kinds.Kind, type: Pir.Type) -> u32 {
-  let own = lane_mask(kind)
-  let is_below = kind.is_signed() and pattern > own >> 1
-  let whole = if is_below then pattern | (own ^ greatest(u128)) else pattern
-  return l.constant(type, whole & lane_mask(type.kind))
+  return l.number(type, signed(pattern, kind))
 }
 
 /// The number that `T?` of the type [of] is for whether it is there, the atom [flag], and what it is: the number
 /// [value] of the code, or the pattern of `none`. A value of the core is no such number, since what is held may be a
 /// `T?` that was put together here.
-export positional fn folds(l: &Lowered, type: u32, of: u32, flag: u32, value: u32) -> u32 {
+positional fn folds(l: &Lowered, type: u32, of: u32, flag: u32, value: u32) -> u32 {
   let pattern = l.row(type).none else { return nowhere }
   let sole = l.sole(of)
   let there = l.as_type(flag, Pir.single(kind = .bool))
@@ -874,7 +863,7 @@ positional fn bits_at(l: &Lowered, pieces: [u32], nth: u32, bits: u32, kind: Kin
 }
 
 /// The number of [kind] with the bits of [x], which has as many and no sign.
-export positional fn from_bits(l: &Lowered, x: u32, kind: Kinds.Kind) -> u32 {
+positional fn from_bits(l: &Lowered, x: u32, kind: Kinds.Kind) -> u32 {
   let type = Pir.single(kind = kind)
   if l.c.type(x) == type { return x }
   if kind == .bool { return l.both(.unequal, .proved, x, l.zero(l.c.type(x))) }
@@ -976,7 +965,7 @@ export positional fn laid(l: &Lowered, one: Piece, image: [u8], at: u32, lane: u
 }
 
 /// How many pieces a value of [type] has.
-export positional fn piece_count(l: &Lowered, type: u32) -> u32 {
+positional fn piece_count(l: &Lowered, type: u32) -> u32 {
   let all = stack(Lists.List(Piece))
   l.pieces_of(type, 0, &all) else { return 0 }
   return all.count
@@ -994,8 +983,7 @@ export positional fn spot(l: &Lowered, type: u32, nth: u32) -> Spot {
     let firsts = types.firsts(of)
     if is.form == .record {
       let parts = types.parts(is.parts)
-      var which: u64 = 0
-      for k in 0..min(length(parts), length(firsts)) { if firsts[k] <= left { which = k } }
+      let which = Spans.holding(starts = firsts[0..min(length(parts), length(firsts))], nth = left)
       let part = parts[which] else { return found }
       let at = types.types(row.offsets)[which] else 0
       if not found.in_words { for k in 0..which { found.piece = sat(found.piece + l.piece_count(parts[k].type)) } }
@@ -1038,8 +1026,7 @@ export positional fn spot(l: &Lowered, type: u32, nth: u32) -> Spot {
         return found
       }
       let parts = types.parts(is.parts)
-      var which: u64 = 0
-      for k in 0..min(length(parts), length(firsts)) { if firsts[k] <= left { which = k } }
+      let which = Spans.holding(starts = firsts[0..min(length(parts), length(firsts))], nth = left)
       moves(&found, row.room)
       left = sat(left - (firsts[which] else 0))
       of = (parts[which] else Types.Part()).type
@@ -1070,8 +1057,7 @@ export positional fn is_always(l: &Lowered, type: u32, nth: u32) -> bool {
     if is.form != .record { return is.form == .plain }
     let parts = types.parts(is.parts)
     let firsts = types.firsts(of)
-    var which: u64 = 0
-    for k in 0..min(length(parts), length(firsts)) { if firsts[k] <= left { which = k } }
+    let which = Spans.holding(starts = firsts[0..min(length(parts), length(firsts))], nth = left)
     let part = parts[which] else { return false }
     left = sat(left - (firsts[which] else 0))
     of = part.type

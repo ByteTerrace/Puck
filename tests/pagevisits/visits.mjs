@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { browse } from './chrome.mjs';
+import { browse, source as field } from './chrome.mjs';
 
 const [,, puckc, folder, ...options] = process.argv;
 // A first word that begins like an option is one, and Chrome is then where it usually is.
@@ -111,7 +111,7 @@ const network = async () => {
 const names = async () => {
   await visit('', 'tide');
   await until('a world', async () => (await log()).includes(' accepted '));
-  const source = await look(`document.querySelector('[aria-label=Source]').value`);
+  const source = await until('the source', () => look(`${field}?.value`));
   holds('the name of a world of a folder of several opens that folder, at the source that declares it',
     (await log()).includes('world tide ') && /^world tide\b/m.test(source));
   // The server says of each file what it is, or the browser takes no style from it.
@@ -147,12 +147,12 @@ const steps = async () => {
   }`);
   // An accepted plan can still be at the checkpoint from which it resumed.
   const dropped = await until('a step with a save', async () => {
-    const all = await look(`if (!dropped.length) dispatchEvent(new Event('pagehide')); dropped`);
+    const all = await look(`if (!dropped.length) dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })); dropped`);
     return all.length && all;
   });
-  await until('what the page says of it', async () => (await log()).includes('The browser kept no save'));
+  await until('what the page says of it', async () => (await log()).includes('The browser couldn’t save your changes'));
   await sleep(500);
-  await look(`dispatchEvent(new Event('pagehide'))`);
+  await look(`dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))`);
   await sleep(1500);
   const kept = await files_kept();
   const handed = await look(`[...handed].map(([path, bytes]) =>
@@ -181,7 +181,7 @@ const noted = bytes => {
 const data = async () => {
   for (const [what, bytes] of [['a file without a byte', ''], ['a file', '#..#']]) {
     const asked = await visit('', 'reader');
-    holds(`the page asks for data before ${what}`, asked.includes('reader takes these from you'));
+    holds(`the page asks for data before ${what}`, asked.includes('World data') && asked.includes('reader'));
     if (!asked) return;
     await look(`{
       const files = new DataTransfer();
@@ -216,13 +216,14 @@ const version = () => {
 const edits = async () => {
   await visit('');
   const before = await played();
+  await until('the editor', () => look(`Boolean(${field}?.value)`));
   // The world begins anew, and has no save yet when the edit comes.
   await look(`[...document.querySelectorAll('button')].find(one => one.textContent === 'Begin again').click()`);
   await until('another world', async () => (await log()).replaceAll(before.id, '').match(/world caller \w+: plan \w+ accepted 0/));
   for (const limit of [901, 902]) {
     const had = (await log()).length;
     await look(`{
-      const text = document.querySelector('[aria-label=Source]');
+      const text = ${field};
       text.value = text.value.replace(/const limit = \\d+/, 'const limit = ${limit}');
       if (${limit} === 902) text.value = text.value.replace('world caller {',
         'fn maximum() -> u32 { return limit }\\nexample { maximum() == 902 }\\n\\nworld caller {');
@@ -250,8 +251,9 @@ const edits = async () => {
 const other_file = async () => {
   await visit('');
   await played();
+  await until('the editor', () => look(`Boolean(${field}?.value)`));
   await look(`{
-    const text = document.querySelector('[aria-label=Source]'), world = document.querySelector('[aria-label=World]');
+    const text = ${field}, world = document.querySelector('[aria-label=World]');
     text.value += '// typed last\\n';
     text.dispatchEvent(new Event('input', { bubbles: true }));
     world.value = 'reader';
@@ -269,8 +271,9 @@ const blank = async () => {
   await visit('');
   await played();
   const path = '/worlds/caller/caller.puck';
+  await until('the editor', () => look(`Boolean(${field}?.value)`));
   await look(`{
-    const source = document.querySelector('[aria-label=Source]');
+    const source = ${field};
     source.value = '';
     source.dispatchEvent(new Event('input', { bubbles: true }));
   }`);

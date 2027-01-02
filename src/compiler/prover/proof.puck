@@ -25,8 +25,9 @@ import Relations
 import Spans
 import Supplies
 import Types
+import Views
 
-export const nowhere: u32 = Core.nowhere
+const nowhere: u32 = Core.nowhere
 
 // How many of these can be open at once. A loop takes seven for each turn that is walked, and the parser lets nothing
 // stand deeper than 100 in each other.
@@ -109,7 +110,7 @@ export positional fn push_taken(k: &Knowledge, row: Taken) {
   var made = row
   let v = row.value
   if v != nowhere {
-    for _ in k.taken_last.count..max(k.taken_last.count, (v + 1)) { k.room.push(&k.taken_last, nowhere) }
+    k.room.extend_with(&k.taken_last, v + 1, nowhere)
     made.before = k.taken_last.get(v) else nowhere
     let _ = k.taken_last.set(index = v, item = k.takens.count)
   }
@@ -344,15 +345,11 @@ export positional fn behind(k: &Knowledge, at: u32, own: Core.Step) -> u32 {
 }
 
 /// How many steps of the value [v] are the number 1.
-export positional fn unit_of(k: &Knowledge, v: u32) -> Edges.End {
-  let own = k.body.value(v)
-  return if own.unit != 0 then (k.body.numbers[own.unit] else Edges.of(1)) else step_of(&k, own.type)
-}
+export positional fn unit_of(k: &Knowledge, v: u32) -> Edges.End { return k.r.unit_of(v) }
 
 // How many steps of a number that is stored in [type] are the number 1.
 export positional fn step_of(k: &Knowledge, type: u32) -> Edges.End {
-  let kind = kind_of(&k, type)
-  return if kind.is_fixed() then Edges.power(clamp(kind.fraction(), 0, 255)) else Edges.of(1)
+  return Edges.one_of(kind_of(&k, type))
 }
 
 // Has the value [v] be the same number as [a].
@@ -434,8 +431,8 @@ export positional fn is_sure(k: &Knowledge) -> bool { return all(for one in k.tu
 // The atom that counts the turns of the loop [step], if that is walked.
 export positional fn turn_of(k: &Knowledge, step: u32) -> u32 {
   let all = k.turning.used()
-  return first(for n in 0..length(all) where all[length(all) - 1 - n].step == step { all[length(all) - 1 - n].turn })
-      else nowhere
+  let at = Views.last_position(items = all, matches = (it) { it.step == step }) else { return nowhere }
+  return all[at].turn
 }
 
 // Any number of turns.

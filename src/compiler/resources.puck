@@ -6,6 +6,7 @@
 module Resources
 import Arenas
 import Executables
+import Integers
 import Memory
 import Texts
 import Utf8
@@ -55,7 +56,7 @@ positional fn is_plain(of: [u8]) -> bool {
 }
 
 /// Returns the four numbers of a version in 16 bits each, the first highest, or `none` if [of] is not written as one.
-export fn numbers(of: [u8]) -> u64? {
+fn numbers(of: [u8]) -> u64? {
   let parts = stack(Texts.Cursor(rest = of))
   var all: u64 = 0
   for i in 0..4 {
@@ -151,7 +152,7 @@ const utf16: u32 = 0x04B0
 
 // Returns [file] without its extension.
 positional fn stem(file: [u8]) -> [u8] {
-  let end = max(for i in 0..length(file) where file[i] == '.') else length(file)
+  let end = Texts.last_position(file, '.') else length(file)
   return file[0..end] else file
 }
 
@@ -334,7 +335,7 @@ export fn read(section: [u8], who: &Identity, from: &Memory.Source) -> bool {
   let high = load(u32, section[file_version..]) else { return false }
   let low = load(u32, section[file_version + 4..]) else { return false }
   let version = alloc([u8; longest_version], &from) else { return false }
-  who.version = version_text(numbers = (u64(high) << 32) | low, to = version)
+  who.version = version_text(numbers = Integers.u64_of(high = high, low = low), to = version)
   let blocks = stack(Texts.Cursor)
   blocks.rest = section[first_text..] else { return false }
   who.company = next_text(&blocks, &from) else { return false }

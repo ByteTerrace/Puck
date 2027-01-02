@@ -6,6 +6,7 @@
 /// pixel. A rule asks [crossing] where a ray from a light goes through a layer, so that a shadow in the game and the
 /// shadow in the picture are the same one.
 module Layers
+import Vectors
 
 /// What looks at the layers.
 export struct View {
@@ -48,7 +49,7 @@ export fn crossing(
   light: fixed64x2 in -farthest..=farthest,
   share: fixed64 in 0..=1,
 ) -> fixed64x2 {
-  return at + (light - at) * share
+  return Vectors.lerp(a = at, b = light, t = share)
 }
 
 /// Where a place of the caster's layer throws its shadow onto the receiving layer.

@@ -1,11 +1,10 @@
 /// Writes `src/gpu/vulkan/vulkan.puck`: what the engine uses of Vulkan, by the list `engine.txt`, as the registry has
 /// it. The names lose their `Vk`, `vk` or `VK_`. Every member has a default, its zero or its prescribed `sType`, so a
 /// structure is written with only the members that matter, and a command takes the one structure that it reads by
-/// value. The module is raw because Program is.
-raw module Wrappers
+/// value.
+module Wrappers
 import Console
 import Lists
-import Paths
 import Phrases
 import Program
 import Registry
@@ -82,6 +81,7 @@ const reserved: [[u8]] = [
   "continue",
   "true",
   "false",
+  "unsafe",
   "null",
   "not",
   "and",
@@ -107,7 +107,7 @@ positional fn vendor(name: [u8]) -> [u8] {
 
 // `VK_PIPELINE_STAGE_2` for `VkPipelineStageFlagBits2`: how the names of the values of a type begin.
 positional fn prefix(m: &Program.Program, type: [u8]) -> [u8] {
-  let bare = type[0..sat(length(type) - length(vendor(type)))]
+  let bare = Texts.without_end(text = type, end = vendor(type)) else type
   let to = stack(Lists.List(u8))
   let middle = "FlagBits"
   var at: u64 = 0
@@ -118,11 +118,10 @@ positional fn prefix(m: &Program.Program, type: [u8]) -> [u8] {
       continue
     }
     let c = bare[at]
-    let is_capital = c >= 'A' and c <= 'Z'
-    if to.count > 0 and (is_capital or (Texts.is_digit(c = c) and not Texts.is_digit(c = last))) {
+    if to.count > 0 and (Texts.is_capital(c = c) or (Texts.is_digit(c = c) and not Texts.is_digit(c = last))) {
       m.room.push(&to, '_')
     }
-    m.room.push(&to, if c >= 'a' and c <= 'z' then c - ('a' - 'A') else c)
+    m.room.push(&to, Texts.uppercase(c = c))
     last = c
     at += 1
   }
@@ -137,30 +136,13 @@ positional fn value_name(m: &Program.Program, group: [u8], value: [u8]) -> [u8] 
   if let at = Texts.find(text = name, part = "_BIT_") {
     name = m.room.joined([name[0..at], name[at + length("_BIT")..]])
   }
-  if Texts.ends_with(text = name, end = "_BIT") { name = name[0..sat(length(name) - 4)] }
+  name = Texts.without_end(text = name, end = "_BIT") else name
   let maker = vendor(group)
-  if maker != "" and Texts.ends_with(text = name, end = m.room.joined(["_", maker])) {
-    name = name[0..sat(length(name) - 4)]
-  }
+  if maker != "" { name = Texts.without_end(text = name, end = m.room.joined(["_", maker])) else name }
   let long = m.room.joined([front, "_"])
-  var rest = name[if Texts.starts_with(text = name, front = long) then length(long) else 3..] else ""
-  if Texts.is_digit(c = rest[0] else 'x') { rest = m.room.joined([Paths.name_of(slashed(&m, front)), "_", rest]) }
-  let small: &[u8] = m.room.zeros(length(rest))
-  for i in 0..length(small) {
-    let c = rest[i] else 0
-    small[i] = if c >= 'A' and c <= 'Z' then c + ('a' - 'A') else c
-  }
-  return word(&m, small)
-}
-
-// [text] with `/` for each `_`, so that [Paths.name_of] finds its last word.
-positional fn slashed(m: &Program.Program, text: [u8]) -> [u8] {
-  let made: &[u8] = m.room.zeros(length(text))
-  for i in 0..length(made) {
-    let c = text[i] else { break }
-    made[i] = if c == '_' then '/' else c
-  }
-  return made
+  var rest = Texts.without_start(text = name, front = long) else (name[3..] else "")
+  if Texts.is_digit(c = rest[0] else 'x') { rest = m.room.joined([Texts.last_part(front, '_'), "_", rest]) }
+  return word(&m, m.room.lowercased(rest))
 }
 
 // ---- Types
@@ -306,15 +288,14 @@ export positional fn write(m: &Program.Program, r: &Registry.Registry, items: [I
   gather(&m, &b, &r)
   let s = stack(Lists.List(u8))
   if r.failed { return "" }
-  Phrases.add(
-    &m,
+  m.room.push_parts(
     &s,
     [
       "// Vulkan's names, as Khronos's registry has them. tools/bindings/vulkan writes this file from the registry of version ",
       r.version, " and the list in\n"
     ],
   )
-  for line in head { Phrases.add(&m, &s, [line, "\n"]) }
+  for line in head { m.room.push_parts(&s, [line, "\n"]) }
   constants(&m, &b, &r, &s)
   enums(&m, &b, &r, &s)
   structures(&m, &b, &r, &s)
@@ -334,7 +315,7 @@ const head: [[u8]] = [
   "// words of its size, named beside them. A union is the one member the engine uses, which has all of its size.",
   "//",
   "// A member that is left out is zero, and sType is the structure's own. A command takes the structure that it reads by value.",
-  "raw module Vk",
+  "module Vk",
   "",
 ]
 
@@ -347,7 +328,7 @@ positional fn constants(m: &Program.Program, b: &Bindings, r: &Registry.Registry
     let number = Registry.constant(&m, &r, one.text)
     let text = if number.number > 0xFFFFFF then Phrases.hexadecimal(&m, u128(number.number))
         else m.room.decimal(number.number)
-    Phrases.add(&m, &s, ["export const ", bare(one.text), ": u", m.room.decimal(number.bits), " = ", text, "\n"])
+    m.room.push_parts(&s, ["export const ", bare(one.text), ": u", m.room.decimal(number.bits), " = ", text, "\n"])
   }
 }
 
@@ -357,12 +338,11 @@ positional fn enums(m: &Program.Program, b: &Bindings, r: &Registry.Registry, s:
   for i in 0..=length(all) {
     let one = all[i] else Choice()
     if one.group != group {
-      if group != "" { Phrases.add(&m, &s, [" }\n"]) }
+      if group != "" { m.room.push_parts(&s, [" }\n"]) }
       group = one.group
       if group == "" { break }
       let is_set = r.is_bits(group)
-      Phrases.add(
-        &m,
+      m.room.push_parts(
         &s,
         [
           "\nexport ",
@@ -373,11 +353,11 @@ positional fn enums(m: &Program.Program, b: &Bindings, r: &Registry.Registry, s:
           " {"
         ],
       )
-      if is_set and one.number != 0 { Phrases.add(&m, &s, [" none = 0"]) }
+      if is_set and one.number != 0 { m.room.push_parts(&s, [" none = 0"]) }
     }
     let number = if one.number > 9 and r.is_bits(group) then Phrases.hexadecimal(&m, u128(one.number))
         else m.room.decimal(one.number)
-    Phrases.add(&m, &s, [" ", value_name(&m, group, one.name), " = ", number])
+    m.room.push_parts(&s, [" ", value_name(&m, group, one.name), " = ", number])
   }
 }
 
@@ -390,7 +370,7 @@ positional fn zero(
   one: Registry.Declared,
   type: [u8],
 ) -> [u8] {
-  if type == "ptr" { return " = null" }
+  if type == "ptr" { return " = unsafe { null }" }
   if one.count != 0 or not is_scalar(&r, one.type) { return "" }
   for it in b.choices.used() {
     if own(if r.is_bits(it.group) then r.flags(it.group) else it.group) != type { continue }
@@ -424,8 +404,7 @@ positional fn structures(m: &Program.Program, b: &Bindings, r: &Registry.Registr
       return
     }
     let type = member_type(&m, &b, &r, one)
-    Phrases.add(
-      &m,
+    m.room.push_parts(
       &s,
       ["\nexport struct ", own(name), " { ", word(&m, one.name), ": ", type, zero(&m, &b, &r, one, type), " }\n"],
     )
@@ -435,17 +414,16 @@ positional fn structures(m: &Program.Program, b: &Bindings, r: &Registry.Registr
 
 positional fn structure(m: &Program.Program, b: &Bindings, r: &Registry.Registry, s: &Lists.List(u8), name: [u8]) {
   let members = Registry.members(&m, &r, name)
-  Phrases.add(&m, &s, ["\n"])
+  m.room.push_parts(&s, ["\n"])
   var is_first = true
   for one in members {
     if not is_words(&b, &r, one) { continue }
-    Phrases.add(&m, &s, [if is_first then "// " else ", ", one.name, " is a ", r.settled(one.type)])
+    m.room.push_parts(&s, [if is_first then "// " else ", ", one.name, " is a ", r.settled(one.type)])
     is_first = false
   }
-  if not is_first { Phrases.add(&m, &s, [".\n"]) }
+  if not is_first { m.room.push_parts(&s, [".\n"]) }
   let value = type_value(&m, &r, name)
-  Phrases.add(
-    &m,
+  m.room.push_parts(
     &s,
     ["export ", if length(members) < 4 and value == "" then "positional " else "", "struct ", own(name), " {"],
   )
@@ -461,17 +439,17 @@ positional fn structure(m: &Program.Program, b: &Bindings, r: &Registry.Registry
     let type = if is_open then "i32" else member_type(&m, &b, &r, one)
     let first = if one.name == "sType" then m.room.joined([" = .", value_name(&m, "VkStructureType", value)])
         else zero(&m, &b, &r, one, type)
-    Phrases.add(&m, &s, [" ", word(&m, one.name), ": ", type, first])
+    m.room.push_parts(&s, [" ", word(&m, one.name), ": ", type, first])
   }
-  Phrases.add(&m, &s, [" }\n"])
+  m.room.push_parts(&s, [" }\n"])
 }
 
 positional fn extensions(m: &Program.Program, b: &Bindings, r: &Registry.Registry, s: &Lists.List(u8)) {
-  Phrases.add(&m, &s, ["\n// ---- extensions, by the names a driver has for them\n\n"])
+  m.room.push_parts(&s, ["\n// ---- extensions, by the names a driver has for them\n\n"])
   for one in b.items {
     if one.kind != "extensions" { continue }
     if not r.has_extension(one.name) { r.fail("the registry has no extension `", one.name, "`") }
-    Phrases.add(&m, &s, ["export fn ", bare(one.name), "() -> ptr { return \"", one.name, "\" }\n"])
+    m.room.push_parts(&s, ["export unsafe fn ", bare(one.name), "() -> ptr { return \"", one.name, "\" }\n"])
   }
 }
 
@@ -484,7 +462,7 @@ positional fn gives(m: &Program.Program, b: &Bindings, r: &Registry.Registry, re
 }
 
 const finding: [[u8]] = [
-  "}",
+  "} }",
   "",
   "// What a command gives. A number that has no name here is an error that nobody tells from the others.",
   "positional fn known(n: i32) -> Result { return Result(n) else .error_unknown }",
@@ -494,12 +472,12 @@ const finding: [[u8]] = [
   "",
   "// Each command of an instance is looked up as it is called: they run at open, at close and when a swapchain is built. Before there is an",
   "// instance its handle is null, as the commands that need none want it.",
-  "positional fn find(i: &Instance, name: ptr) -> ptr { return vkGetProcAddr(i.getInstanceProcAddr, i.handle, name) }",
+  "positional unsafe fn find(i: &Instance, name: ptr) -> ptr { return vkGetProcAddr(i.getInstanceProcAddr, i.handle, name) }",
   "",
 ]
 
 const loading: [[u8]] = [
-  "export positional fn loadDevice(d: &Device, i: &Instance, device: ptr) {",
+  "export positional unsafe fn loadDevice(d: &Device, i: &Instance, device: ptr) {",
   "  d.handle = device",
   "  let get = i.find(\"vkGetDeviceProcAddr\")",
   "  for c in 0..length(commands) { d.at[c] = vkGetProcAddr(get, device, address(commands[c])) }",
@@ -508,30 +486,28 @@ const loading: [[u8]] = [
 ]
 
 positional fn commands(m: &Program.Program, b: &Bindings, r: &Registry.Registry, s: &Lists.List(u8)) {
-  Phrases.add(&m, &s, [
-      "\n// ---- commands\n\n// The first argument of each is its address. No allocator is ever given.\nforeign c {\n",
+  m.room.push_parts(&s, [
+      "\n// ---- commands\n\n// The first argument of each is its address. No allocator is ever given.\nunsafe { foreign c {\n",
       "  positional fn vkGetProcAddr(scope: ptr, pName: ptr) -> ptr\n",
     ])
   foreign_commands(&m, &b, &r, &s, "instance")
   foreign_commands(&m, &b, &r, &s, "device")
-  for line in finding { Phrases.add(&m, &s, [line, "\n"]) }
+  for line in finding { m.room.push_parts(&s, [line, "\n"]) }
   for one in b.items {
     if one.kind != "instance" { continue }
     wrapper(&m, &b, &r, &s, one.name, true, m.room.joined(["i.find(\"", one.name, "\")"]))
   }
-  Phrases.add(
-    &m,
+  m.room.push_parts(
     &s,
     ["\n// The commands of a device: the place of each is its place in Device.at.\nconst commands = [",],
   )
   var number: u32 = 0
   for one in b.items {
     if one.kind != "device" { continue }
-    Phrases.add(&m, &s, [if number == 0 then "" else ", ", "\"", one.name, "\\0\""])
+    m.room.push_parts(&s, [if number == 0 then "" else ", ", "\"", one.name, "\\0\""])
     sat(number += 1)
   }
-  Phrases.add(
-    &m,
+  m.room.push_parts(
     &s,
     [
       "]\n\n/// A device and the addresses of its commands, which loadDevice looks up once.\n",
@@ -540,7 +516,7 @@ positional fn commands(m: &Program.Program, b: &Bindings, r: &Registry.Registry,
       "] }\n\n"
     ],
   )
-  for line in loading { Phrases.add(&m, &s, [line, "\n"]) }
+  for line in loading { m.room.push_parts(&s, [line, "\n"]) }
   number = 0
   for one in b.items {
     if one.kind != "device" { continue }
@@ -560,13 +536,13 @@ positional fn foreign_commands(
     if one.kind != kind { continue }
     let c = stack(Registry.Command)
     Registry.command(&m, &r, one.name, &c)
-    Phrases.add(&m, &s, ["  positional fn ", one.name, "("])
+    m.room.push_parts(&s, ["  positional fn ", one.name, "("])
     var is_first = true
     for p in c.parameters {
-      Phrases.add(&m, &s, [if is_first then "" else ", ", word(&m, p.name), ": ", parameter_type(&m, &b, &r, p)])
+      m.room.push_parts(&s, [if is_first then "" else ", ", word(&m, p.name), ": ", parameter_type(&m, &b, &r, p)])
       is_first = false
     }
-    Phrases.add(&m, &s, [")", if c.result == outcome then " -> i32" else gives(&m, &b, &r, c.result), "\n"])
+    m.room.push_parts(&s, [")", if c.result == outcome then " -> i32" else gives(&m, &b, &r, c.result), "\n"])
   }
 }
 
@@ -585,23 +561,22 @@ positional fn wrapper(
   let c = stack(Registry.Command)
   Registry.command(&m, &r, name, &c)
   let read = first(for p in c.parameters where p.is_constant and is_reference(&b, &r, p)) else Registry.Declared()
-  Phrases.add(
-    &m,
-    &s,
-    ["export positional fn ", small_first(&m, name), "(", if is_instance then "i: &Instance" else "d: &Device"],
-  )
+  let params = stack(Lists.List(u8))
+  let result = gives(&m, &b, &r, c.result)
+  var contract = result == " -> ptr"
   let call = stack(Lists.List(u8))
-  Phrases.add(&m, &call, [name, "(", from])
+  m.room.push_parts(&call, [name, "(", from])
   for p in c.parameters {
     let is_read = read.name != "" and p.name == read.name
     let is_owner = p.type == owner and p.pointers == 0
     let is_count = read.length != "" and p.name == read.length
     let type = parameter_type(&m, &b, &r, p)
     if p.type != "VkAllocationCallbacks" and not is_owner and not is_count {
-      Phrases.add(&m, &s, [", ", word(&m, p.name), ": ", if is_read then own(r.settled(p.type)) else type])
+      let said = if is_read then own(r.settled(p.type)) else type
+      if said == "ptr" { contract = true }
+      m.room.push_parts(&params, [", ", word(&m, p.name), ": ", said])
     }
-    Phrases.add(
-      &m,
+    m.room.push_parts(
       &call,
       [
         ", ",
@@ -614,12 +589,38 @@ positional fn wrapper(
       ],
     )
   }
-  Phrases.add(&m, &s, [")", gives(&m, &b, &r, c.result), " {\n"])
+  m.room.push_parts(
+    &s,
+    [
+      "export positional ",
+      if contract then "unsafe " else "",
+      "fn ",
+      small_first(&m, name),
+      "(",
+      if is_instance then "i: &Instance" else "d: &Device",
+      params.used(),
+      ")",
+      result,
+      " {\n"
+    ],
+  )
   if read.name != "" {
-    Phrases.add(&m, &s, ["  let own = stack(", word(&m, read.name), ")\n"])
+    m.room.push_parts(&s, ["  let own = stack(", word(&m, read.name), ")\n"])
   }
-  let front = if c.result == "void" then "" else if c.result == outcome then "return known(" else "return "
-  Phrases.add(&m, &s, ["  ", front, call.used(), ")", if c.result == outcome then ")" else "", "\n}\n"])
+  m.room.push_parts(
+    &s,
+    [
+      "  ",
+      if c.result == "void" then "" else "return ",
+      if contract then "" else "unsafe { ",
+      if c.result == outcome then "known(" else "",
+      call.used(),
+      ")",
+      if c.result == outcome then ")" else "",
+      if contract then "" else " }",
+      "\n}\n"
+    ],
+  )
 }
 
 // `createInstance` for `vkCreateInstance`.
@@ -627,6 +628,6 @@ positional fn small_first(m: &Program.Program, name: [u8]) -> [u8] {
   let made: &[u8] = m.room.zeros(sat(length(name) - 2))
   for i in 0..length(made) { made[i] = name[i + 2] else 0 }
   let first = made[0] else { return "" }
-  made[0] = if first >= 'A' and first <= 'Z' then first + ('a' - 'A') else first
+  made[0] = Texts.lowercase(c = first)
   return made
 }

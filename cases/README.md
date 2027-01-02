@@ -65,7 +65,7 @@ fn left(bag: u32, taken: u32) -> u32 {
   `// says` applies to the next line without one, or to end of file.
 - After the code, optionally specify `fix`, `suggestion`, `placeholder` or
   `no edit`, then quoted fragments of the problem, note, help or what is said
-  of another place. Separate multiple expectations with commas.
+  of another place, with or without commas between them. Separate multiple expectations with commas.
 - Where the check finds nothing wrong and another command does, that stands
   right behind the code: `// says W012 by compose fix` composes the worlds, and
   `// says X010 by measure` weighs the blocks of `workload` as `puckc measure`
@@ -85,7 +85,8 @@ first one, and so on.
 
 A line such as `// puckc rename Near.closer is_closer` makes that edit in a
 copy of `NAME.puck` in the folder of the run, without these lines. After all of
-them the copy has to be what `NAME.after.puck` says. `rename`, `move` and
+them the copy has to be what `NAME.after.puck` says, and without that file what it was before them. For a
+`check --fix` line the copy is also without what the case says is wrong with it, which `--fix` would keep. `rename`, `move` and
 `change` work, and `edit` with `--edits <file>`. Without that file any command that takes a path last does,
 such as `// puckc ask Boat.tick --code`: it has to end without an error and leave
 the program as it is.
@@ -142,7 +143,7 @@ well.
 ## Pages
 
 `puckc check --each <path>` checks fenced `puck` blocks in the named page
-or directory tree. In a `puck` fence, `module` or `raw module` after comments
+or directory tree. In a `puck` fence, `module` after comments
 starts a complete case. Otherwise each blank-line-separated paragraph
 must parse as module items, state or world members, or function statements.
 Use `...` for omitted code in fragments.

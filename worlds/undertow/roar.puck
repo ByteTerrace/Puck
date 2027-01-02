@@ -31,12 +31,6 @@ export state {
   beat_at: u32 = 0
 }
 
-// A soft bow in place of a sine, from -1024 to 1024.
-positional fn bow(phase: u32) -> i64 in -1024..=1024 {
-  let x = i64(phase >> 16) - 32768
-  return clamp(x * (32768 - abs(x)) * 4 / 1048576)
-}
-
 fn strike(own: &State, hertz_of: u32, level: i32) {
   own.ring[own.next % bells] = Bell(pace = wrap(hertz_of * hertz), level = level)
   wrap(own.next += 1)
@@ -82,7 +76,7 @@ tick {
   let want_silk: i64 = if phase == .haul then pull else 0
   let pitch: u32 = clamp(46 + pull * 70 / 1024)
   for i in 0..samples {
-    bits = wrap(1664525 * bits + 1013904223)
+    bits = Lcg32.next(bits)
     let air = i32(bits >> 18) - 8192
     water = clamp(water + (want_water * 256 - water) / (if is_still then 90 else 2400))
     silk = clamp(silk + (want_silk * 256 - silk) / 700)
@@ -95,13 +89,16 @@ tick {
       let up: u32 = if k == 0 then pitch else if k == 1 then pitch * 3 / 2 else if k == 2 then pitch * 2 else pitch * 7
       wrap(at[k] += wrap(up * hertz + k * 90000))
     }
-    let drone = bow(at[0]) + bow(at[1]) * 3 / 4 + bow(at[2]) / 2 + bow(at[3]) * pull * pull / 4194304
+    let drone = Synths.bow(at[0])
+        + Synths.bow(at[1]) * 3 / 4
+        + Synths.bow(at[2]) / 2
+        + Synths.bow(at[3]) * pull * pull / 4194304
     wrap(left += drone * silk / 100000)
-    wrap(right += (drone - bow(at[1]) / 2) * silk / 100000)
+    wrap(right += (drone - Synths.bow(at[1]) / 2) * silk / 100000)
     if blow > 200 {
       wrap(at[3] += thump)
-      wrap(left += bow(at[3]) * blow / 95000)
-      wrap(right += bow(at[3]) * blow / 95000)
+      wrap(left += Synths.bow(at[3]) * blow / 95000)
+      wrap(right += Synths.bow(at[3]) * blow / 95000)
       let burst = i64(low) * blow / 700000
       wrap(left += burst)
       wrap(right += burst)
@@ -110,7 +107,7 @@ tick {
     }
     for k in 0..bells {
       if ring[k].level < 4096 { continue }
-      let tone = (bow(ring[k].phase) + bow(wrap(ring[k].phase * 3)) / 5) * ring[k].level / 800000
+      let tone = (Synths.bow(ring[k].phase) + Synths.bow(wrap(ring[k].phase * 3)) / 5) * ring[k].level / 800000
       wrap(left += tone * (if k & 1 == 0 then 5 else 3) / 4)
       wrap(right += tone * (if k & 1 == 0 then 3 else 5) / 4)
       wrap(ring[k].phase += ring[k].pace)
@@ -121,5 +118,3 @@ tick {
     sound[i] = (i16(l), i16(r))
   }
 }
-
-example { bow(0) == 0 and bow(0x40000000) == -1024 and bow(0xc0000000) == 1024 }

@@ -1,6 +1,7 @@
 /// Chooses the instructions for whole and fixed-point numbers of up to 64 bits (`spec/arithmetic.md` §2 and §3): one
 /// leaf in, one leaf out. Each is a few instructions whose number does not hang on how much the function does.
 module IselWords
+import Bits
 import IselRanges
 import Kinds
 import Leaves
@@ -43,7 +44,7 @@ positional fn fixed_ends(s: &Leaves.Work, a: Lir.Arg, kind: Kinds.Kind) -> Lir.A
 // What the low bytes of [a] make of a whole number of [kind] that is narrower than the registers.
 positional fn narrowed(s: &Leaves.Work, a: Lir.Arg, kind: Kinds.Kind) -> Lir.Arg {
   if kind.bytes() >= 4 or kind == .bool { return a }
-  return s.extend(a, kind.bytes(), Leaves.has_sign(kind), 4)
+  return s.extend(a, kind.bytes(), kind.has_sign(), 4)
 }
 
 // The ends of whole numbers of [kind], which has less than 64 bits.
@@ -54,7 +55,7 @@ positional fn low_end(kind: Kinds.Kind) -> u64 {
 
 positional fn high_end(kind: Kinds.Kind) -> u64 {
   let bits = 8 * min(kind.bytes(), 8)
-  let all = greatest(u64) >> ((64 - bits) & 63)
+  let all: u64 = Bits.low_mask(count = bits)
   return if kind.is_signed() then all >> 1 else all
 }
 
@@ -149,8 +150,8 @@ positional fn size_of_most(range: IselRanges.Range) -> u64 {
 positional fn shift_of(range: IselRanges.Range) -> u32? {
   if range.low != range.high or range.low <= 0 { return none }
   let n: u64 = wrap(range.low)
-  if n & wrap(n - 1) != 0 { return none }
-  return popcount(wrap(n - 1))
+  if not Bits.is_power_of_two(x = n) { return none }
+  return tzcnt(n)
 }
 
 // [x], which lies in [range], times 2^[up] over 2^[down], as the nearest number of [kind], of two the even one.
@@ -316,7 +317,7 @@ positional fn left_by_constant(
   let own = Leaves.size_of(kind)
   let size: u8 = if not signed and high <= greatest(u32) then 4 else own
   let less = c - 1
-  if c & less == 0 {
+  if Bits.is_power_of_two(x = c) {
     if not signed {
       if less == greatest(u32) { return s.extend(x, 4, false, 8) }
       return s.alu(4, if less < greatest(u32) then 4 else size, x, Lir.number(less))
@@ -450,7 +451,7 @@ positional fn short_quotient(
 /// The number nearest to the root of the two words [low] and [high], which are at most [top], but at most that of an
 /// `i64`.
 export positional fn nearest_root(s: &Leaves.Work, low: Lir.Arg, high: Lir.Arg, top: u128) -> Lir.Arg {
-  let bits = IselRanges.bits_of(top)
+  let bits = Bits.bit_length(x = top)
   let way: Lir.Root = if bits <= Quotients.exact_root_bits then .short_nearest
       else if bits <= Quotients.near_root_bits then .middle_nearest
       else .nearest
@@ -519,7 +520,7 @@ export positional fn binary(
   reach: IselRanges.Reach,
 ) -> Lir.Arg {
   let size = Leaves.size_of(kind)
-  let signed = Leaves.has_sign(kind)
+  let signed = kind.has_sign()
   return match op {
     add { add_or_subtract(&s, 0, mode, kind, a, b, reach) }
     subtract { add_or_subtract(&s, 5, mode, kind, a, b, reach) }
@@ -586,7 +587,7 @@ export positional fn unary(
     return if kind.bytes() == 2 then s.shifted(1, 4, turned, Lir.number(16)) else turned
   }
   if op == .whole_root {
-    let bits = IselRanges.bits_of(IselRanges.far(range))
+    let bits = Bits.bit_length(x = IselRanges.far(range))
     let way: Lir.Root = if bits <= Quotients.exact_root_bits then .short_down else .down
     return s.make(Lir.Ins(op = .root, member = u8(way), number = bits), [a, Lir.number(0)])
   }

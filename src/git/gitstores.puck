@@ -13,9 +13,11 @@ import GitIds
 import GitObjects
 import GitPacks
 import GitTroubles
+import Indexes
 import Inflates
 import Lists
 import Memory
+import Sets
 import Supplies
 import SystemErrors
 import Texts
@@ -43,6 +45,11 @@ export struct Store {
   shallow: Lists.List(GitIds.Id)
   /// Whether [read] makes sure that the bytes are those that the name stands for, also of a pack.
   checks: bool = false
+  /// Whether an object may be missing that was promised ([is_promised]), as in a partial clone.
+  takes_promises: bool = false
+  // What the packs with a promise name, and how many packs were looked at for it.
+  promised: Sets.Set(GitIds.Id)
+  asked: u32 = 0
 }
 
 /// Opens the objects in [folder]. What the store needs comes from [from].
@@ -61,6 +68,8 @@ export positional fn open(
   s.fresh = Lists.List(memory = [])
   s.shallow = Lists.List(memory = [])
   s.packer = stack(Deflates.Packer)
+  s.promised = Sets.Set(keys = Lists.List(memory = []), index = Indexes.Index(slots = []))
+  s.asked = 0
   s.room.open(&from)
   s.packs.open(naming, &from)
   s.path = s.room.zeros(most_path)
@@ -157,6 +166,67 @@ export positional fn has(s: &Store, id: GitIds.Id) -> bool {
   return false
 }
 
+/// The end of the file beside a pack that came from a server which has all that the pack names, and may have left out
+/// some of it because nobody asked for that (`gitrepository-layout`).
+export const promise: [u8] = ".promisor"
+
+/// Returns whether [id] may be missing: a server that left it out has said that it has it, since an object of a pack
+/// with a [promise] names it. Without [Store.takes_promises] no object may. An object that is missing and that nobody
+/// promised is a loss, here as in every other repository.
+export positional fn is_promised(s: &Store, id: GitIds.Id) -> bool {
+  if not s.takes_promises or not s.read_promises() { return false }
+  return s.promised.contains(id)
+}
+
+// Gathers what the packs name that came since the last time. Returns `false` if one of them cannot be read.
+positional fn read_promises(s: &Store) -> bool {
+  let why = stack(GitTroubles.Trouble)
+  let text = stack(Lists.List(u8))
+  while s.asked < s.packs.packs.count bound greatest(u32) {
+    let path = (s.packs.packs.used()[s.asked..] else [])[0].path else ""
+    let search = stack(GitPacks.Search(pack = s.asked))
+    if FileSystem.is_file(s.room.joined(stack([path, promise]))) {
+      while s.packs.next(&search, &why) bound greatest(u32) {
+        let place = GitPacks.Place(pack = s.asked, at = search.at)
+        // A file names nothing, so its bytes need not be read.
+        if (s.packs.look(place, &why) else GitPacks.Head()).kind == .blob { continue }
+        let kind = s.packs.read(place, &text, &s.room, &why) else { return false }
+        if not s.note_promises(kind, text.used()) { return false }
+      }
+      if why.kind != .none or s.room.short { return false }
+    }
+    sat(s.asked += 1)
+  }
+  return true
+}
+
+// Notes what an object of this [kind] with this [text] names.
+positional fn note_promises(s: &Store, kind: GitIds.Kind, text: [u8]) -> bool {
+  match kind {
+    commit {
+      let c = stack(GitObjects.Commit)
+      if not c.parse(text, s.naming) { return false }
+      s.room.add_key(&s.promised, c.tree)
+      for i in 0..c.parents { s.room.add_key(&s.promised, c.parent(i)) }
+    }
+    tree {
+      let entries = stack(GitObjects.Entries(rest = text, naming = s.naming))
+      let one = stack(GitObjects.Entry)
+      while entries.next(&one) bound greatest(u32) {
+        if one.mode != .module { s.room.add_key(&s.promised, one.id) }
+      }
+      if entries.is_damaged { return false }
+    }
+    tag {
+      let t = stack(GitObjects.Tag)
+      if not t.parse_tag(text, s.naming) { return false }
+      s.room.add_key(&s.promised, t.target)
+    }
+    blob, none { }
+  }
+  return true
+}
+
 /// Returns what the object [id] is, or `none`. A pack says so in front of it, so little is read.
 export positional fn kind_of(s: &Store, id: GitIds.Id, why: &GitTroubles.Trouble) -> GitIds.Kind? {
   let own = stack(GitTroubles.Trouble)
@@ -218,6 +288,19 @@ export positional fn read_as(
 ) -> bool {
   let own = s.read(id, &to, &room, &why) else { return false }
   return own == kind or GitTroubles.refuse_id(&why, .damaged, "an object is not of the kind that names it:", id)
+}
+
+/// Reads the commit [id] into [c], whose texts lie in [to]. It refuses what is no commit.
+export positional fn read_commit(
+  s: &Store,
+  id: GitIds.Id,
+  c: &GitObjects.Commit,
+  to: &Lists.List(u8),
+  room: &Supplies.Supply,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  if not s.read_as(id, .commit, &to, &room, &why) { return false }
+  return c.parse(to.used(), s.naming) or GitTroubles.refuse_id(&why, .damaged, "this is no commit:", id)
 }
 
 positional fn is_own(
@@ -346,7 +429,7 @@ export positional fn write(s: &Store, kind: GitIds.Kind, bytes: [u8], why: &GitT
 /// Has all objects that [write] made lie on the disk.
 export positional fn flush(s: &Store, why: &GitTroubles.Trouble) -> bool {
   let disk = stack(SystemErrors.Failure)
-  if s.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if s.room.short { return GitTroubles.no_memory(&why) }
   for one in s.fresh.used() {
     let file = stack(FileSystem.File)
     // Another program can have packed it since, and taken its file away.

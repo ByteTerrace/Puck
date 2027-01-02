@@ -1,0 +1,295 @@
+/// The way out of Fest, with three walkers that were taken from the Empire.
+module MissionFest
+import Battles
+import Scripts
+import Singles
+
+// Numbers that the original writes out.
+const n0_3: Singles.Single = Singles.of("0.3")
+const n0_5: Singles.Single = Singles.of("0.5")
+const n2: Singles.Single = Singles.of("2")
+const n3: Singles.Single = Singles.of("3")
+const n6: Singles.Single = Singles.of("6")
+const n7: Singles.Single = Singles.of("7")
+const n7_5: Singles.Single = Singles.of("7.5")
+const n8: Singles.Single = Singles.of("8")
+const n9: Singles.Single = Singles.of("9")
+const n12: Singles.Single = Singles.of("12")
+const n16: Singles.Single = Singles.of("16")
+const zero = Singles.zero
+const one = Singles.one
+
+// What it keeps in mind.
+const shuttle_extracted_first: u32 = 0
+const facility_destroyed_first: u32 = 1
+const primary_obj_done: u32 = 2
+const facility_cam_done: u32 = 3
+const intro_brief_said: u32 = 4
+const atpt_spotted_said: u32 = 5
+const atpt_rescued_said: u32 = 6
+const escort_cue_said: u32 = 7
+const atpt_followup_said: u32 = 8
+const atpt_proximity_bonus: u32 = 9
+const hud_slot0_enabled: u32 = 10
+const hud_slot1_enabled: u32 = 11
+const dialogue_cooldown: u32 = 12
+const music_phase1_done: u32 = 13
+const music_phase2_state: u32 = 14
+const music_base_track: u32 = 15
+const music_cur_track: u32 = 16
+
+// What it measures.
+const music_combat_timer: u32 = 0
+
+/// What happens once, when its time has come.
+export enum Cue: u8 { convoy_alert = 0 atpt_squad_cleared = 1 facility_alert = 2 }
+
+/// What the mission knows when its level begins.
+export positional fn begin(b: &Battles.Battle) {
+  b.story.facts[shuttle_extracted_first] = 0
+  b.story.facts[facility_destroyed_first] = 0
+  b.story.facts[primary_obj_done] = 0
+  b.story.facts[facility_cam_done] = 0
+  b.story.facts[intro_brief_said] = 0
+  b.story.facts[atpt_spotted_said] = 0
+  b.story.facts[atpt_rescued_said] = 0
+  b.story.facts[escort_cue_said] = 0
+  b.story.facts[atpt_followup_said] = 0
+  b.story.facts[atpt_proximity_bonus] = 0
+  b.story.facts[hud_slot0_enabled] = 0
+  b.story.facts[hud_slot1_enabled] = 0
+  b.story.facts[dialogue_cooldown] = 0
+  b.story.facts[music_phase1_done] = 0
+  b.story.facts[music_phase2_state] = 0
+  b.story.facts[music_base_track] = 3
+  b.story.facts[music_cur_track] = 3
+  b.story.times[music_combat_timer] = zero
+  Scripts.set_goal(&b, 1, 2)
+  Scripts.set_sign(&b, 0, 0)
+  Scripts.set_sign(&b, 1, 0)
+  Scripts.mark(&b, 0xC, 1)
+  Scripts.set_reach(&b, n7_5)
+  Scripts.when(&b, u8(Cue.convoy_alert), 0x37, 1, 0, 0)
+  Scripts.when(&b, u8(Cue.atpt_squad_cleared), 0, 0, 0xB, 4)
+  Scripts.when(&b, u8(Cue.facility_alert), 0x5C, 1, 0, 0)
+}
+
+/// What it looks after in each tick.
+export positional fn update(b: &Battles.Battle, time: Singles.Single) {
+  if Scripts.counter(b, 0x56) >= 3 {
+    Scripts.fail(&b)
+    Scripts.say_after(&b, 0x16B, one)
+    return
+  }
+  if Scripts.counter(b, 0x57) == 1 {
+    Scripts.fail(&b)
+    Scripts.say_after(&b, 0x5D, one)
+    Scripts.say_after(&b, 0x55, n0_3)
+    return
+  }
+  if Scripts.mark_of(b, 0x16) == 1
+      and b.story.facts[primary_obj_done] == 1
+      and b.story.facts[facility_destroyed_first] == 1 {
+    Scripts.win(&b)
+    Scripts.play_short(&b, 0)
+    b.story.facts[music_phase2_state] = 1
+    Scripts.reward(&b, 1)
+    Scripts.reward(&b, 4)
+    Scripts.set_goal(&b, 0, 2)
+    Scripts.show(&b, "HeavyLifterShuttleCamera")
+    Scripts.say_after(&b, 0x24A, one)
+    return
+  }
+  if Scripts.mark_of(b, 0x7C) == 1
+      and b.story.facts[primary_obj_done] == 1
+      and b.story.facts[shuttle_extracted_first] == 1 {
+    Scripts.win(&b)
+    Scripts.set_goal(&b, 0, 2)
+    Scripts.reward(&b, 2)
+    Scripts.say_after(&b, 0x21E, one)
+    return
+  }
+  if Scripts.mark_of(b, 0x16) == 1 and Scripts.mark_of(b, 0x46) == 0 {
+    Scripts.mark(&b, 0x46, 1)
+    Scripts.mark(&b, 0x57, 1)
+    Scripts.mark(&b, 0x58, 1)
+    Scripts.mark(&b, 0x59, 1)
+  }
+  if Scripts.mark_of(b, 0x3D) == 0 {
+    Scripts.mark(&b, 0x3E, 0)
+  }
+  if Scripts.mark_of(b, 0x7B) == 1 and b.story.facts[hud_slot0_enabled] == 0 {
+    b.story.facts[hud_slot0_enabled] = 1
+    Scripts.set_sign(&b, 0, 1)
+  }
+  if Scripts.mark_of(b, 0x7D) == 1 and b.story.facts[hud_slot1_enabled] == 0 {
+    b.story.facts[hud_slot1_enabled] = 1
+    Scripts.set_sign(&b, 1, 1)
+  }
+  if Scripts.distance_to(b, "AT_PT_01").at_most(n16)
+      or Scripts.distance_to(b, "AT_PT_02").at_most(n16)
+      or Scripts.distance_to(b, "AT_PT_03").at_most(n16) {
+    if b.story.facts[atpt_proximity_bonus] == 0 {
+      b.story.facts[atpt_proximity_bonus] = 1
+      Scripts.reward(&b, 1)
+    }
+  }
+  if b.story.facts[dialogue_cooldown] == 1 {
+    if Scripts.timer(b, 7).at_least(n12) {
+      b.story.facts[dialogue_cooldown] = 0
+    }
+  }
+  if b.story.facts[dialogue_cooldown] == 0 {
+    if Scripts.mark_of(b, 0x16) == 1 and b.story.facts[primary_obj_done] == 0 {
+      b.story.facts[primary_obj_done] = 1
+      b.story.facts[shuttle_extracted_first] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.play_short(&b, 0)
+      b.story.facts[music_phase2_state] = 1
+      Scripts.reward(&b, 1)
+      Scripts.reward(&b, 4)
+      Scripts.set_goal(&b, 0, 2)
+      Scripts.show(&b, "HeavyLifterShuttleCamera")
+      Scripts.set_timer(&b, 7, zero)
+      Scripts.say_after(&b, 0x24A, one)
+      Scripts.say_after(&b, 0x16C, n0_3)
+      Scripts.mark(&b, 0x74, 1)
+      return
+    }
+    if Scripts.mark_of(b, 0x7C) == 1 and b.story.facts[primary_obj_done] == 0 {
+      b.story.facts[facility_destroyed_first] = 1
+      b.story.facts[primary_obj_done] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.set_goal(&b, 0, 2)
+      Scripts.reward(&b, 2)
+      Scripts.set_timer(&b, 7, n9)
+      Scripts.say_after(&b, 0x21E, one)
+      return
+    }
+    if Scripts.mark_of(b, 0x7D) == 1 and b.story.facts[facility_cam_done] == 0 {
+      b.story.facts[facility_cam_done] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.play_short(&b, 3)
+      Scripts.set_timer(&b, 7, n9)
+      Scripts.show(&b, "FacilityCamera")
+      Scripts.hush(&b)
+      Scripts.say_after(&b, 0x21D, one)
+      return
+    }
+    if b.story.facts[intro_brief_said] == 0 {
+      b.story.facts[intro_brief_said] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.set_timer(&b, 7, n6)
+      Scripts.say_after(&b, 0x108, n0_3)
+      Scripts.say_after(&b, 0x42, n0_3)
+      Scripts.say_after(&b, 0x9B, n0_3)
+      Scripts.say_after(&b, 0x25D, n0_3)
+      Scripts.say_after(&b, 0x2D, n0_3)
+      return
+    }
+    if Scripts.mark_of(b, 1) == 0 and Scripts.mark_of(b, 2) == 1 and b.story.facts[atpt_spotted_said] == 0 {
+      b.story.facts[atpt_spotted_said] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.reward(&b, 1)
+      Scripts.set_timer(&b, 7, n3)
+      Scripts.say_after(&b, 0x169, one)
+      return
+    }
+    if Scripts.mark_of(b, 1) == 1 and b.story.facts[atpt_rescued_said] == 0 {
+      b.story.facts[atpt_rescued_said] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.reward(&b, 3)
+      Scripts.set_timer(&b, 7, n8)
+      Scripts.say_after(&b, 0x248, n0_5)
+      Scripts.count(&b, 0x2C, 2)
+      return
+    }
+    if Scripts.counter(b, 0x2C) == 2 and b.story.facts[escort_cue_said] == 0 {
+      b.story.facts[escort_cue_said] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.set_timer(&b, 7, n7)
+      Scripts.say_after(&b, 0x16A, zero)
+      return
+    }
+    if b.story.facts[atpt_spotted_said] == 1 and b.story.facts[atpt_followup_said] == 0 {
+      b.story.facts[atpt_followup_said] = 1
+      b.story.facts[dialogue_cooldown] = 1
+      Scripts.set_timer(&b, 7, zero)
+      Scripts.say_after(&b, 0x92, n7)
+      Scripts.say_after(&b, 0x247, one)
+      return
+    }
+  }
+  update_music(&b, time)
+}
+
+/// How many were saved, once it is over.
+export positional fn end(b: &Battles.Battle) {
+  let atpt_lost = Scripts.counter(b, 0x56)
+  Scripts.set_saved(&b, wrap(7 - (atpt_lost + Scripts.counter(b, 0x58))))
+}
+
+/// Has one of these happen.
+export positional fn play(b: &Battles.Battle, cue: u8) {
+  let which = Cue(cue) else { return }
+  match which {
+    convoy_alert { convoy_alert(&b) }
+    atpt_squad_cleared { atpt_squad_cleared(&b) }
+    facility_alert { facility_alert(&b) }
+  }
+}
+
+positional fn update_music(b: &Battles.Battle, time: Singles.Single) {
+  if b.story.facts[music_phase1_done] == 0 and Scripts.mark_of(b, 1) == 1 {
+    if Scripts.mark_of(b, 0x64) == 0 or Scripts.mark_of(b, 0x7D) == 1 {
+      b.story.facts[music_base_track] = 0
+      b.story.facts[music_phase1_done] = 1
+      if b.story.facts[music_cur_track] != 2 {
+        b.story.facts[music_cur_track] = 0
+        Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 0)
+      }
+    }
+  }
+  if b.story.facts[music_phase2_state] == 1 {
+    b.story.facts[music_phase2_state] = 2
+    b.story.facts[music_base_track] = 1
+    if b.story.facts[music_cur_track] != 2 {
+      b.story.facts[music_cur_track] = 1
+      Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 1)
+    }
+  }
+  if Scripts.mark_of(b, 0x7C) == 0 and Scripts.mark_of(b, 0x7D) == 1 {
+    if Scripts.mark_of(b, 0x6F) != 0 {
+      if b.story.facts[music_cur_track] != 2 {
+        b.story.facts[music_cur_track] = 2
+        Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 2)
+      }
+      b.story.times[music_combat_timer] = n6
+      return
+    }
+    if b.story.facts[music_cur_track] == 2 {
+      b.story.times[music_combat_timer] = b.story.times[music_combat_timer].minus(time)
+      if b.story.times[music_combat_timer].at_most(zero) {
+        b.story.facts[music_cur_track] = b.story.facts[music_base_track]
+        Scripts.queue_song(&b, "MUSICRNG_LevelSettings", b.story.facts[music_base_track])
+      }
+    }
+  } else if b.story.facts[music_cur_track] == 2 {
+    b.story.facts[music_cur_track] = b.story.facts[music_base_track]
+    Scripts.queue_song(&b, "MUSICRNG_LevelSettings", b.story.facts[music_base_track])
+  }
+}
+
+positional fn convoy_alert(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0xAD, zero)
+  Scripts.say_after(&b, 0x11A, zero)
+}
+
+positional fn atpt_squad_cleared(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x1F8, zero)
+  Scripts.say_after(&b, 0x11B, zero)
+}
+
+positional fn facility_alert(b: &Battles.Battle) {
+  Scripts.say_after(&b, 0x2F2, n2)
+}

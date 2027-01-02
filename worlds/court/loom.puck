@@ -9,7 +9,9 @@
 /// so undoing its rotation recovers the original bit. Two changes either leave two primary bits or cancel there and
 /// leave a difference in the group. Three can look like one and four can vanish.
 module CourtLoom
+import BitWords
 import StateDiffs
+import Integers
 
 input court: Court
 
@@ -65,7 +67,6 @@ export state {
 }
 
 positional fn word(v: fixed64) -> u64 { return wrap(u64(raw(v))) }
-positional fn turned(word: u64, by: u32 in 0..64) -> u64 { return wrap(word << by) | (word >> ((64 - by) & 63)) }
 
 fn tag(to: &[u64; threads], group: u32, value: u64) {
   for b in 0..7 {
@@ -82,15 +83,15 @@ fn row_of(
   met: [u32; Court.bricks],
   gone: [u32; Court.bricks],
 ) {
-  for k in 0..threads { to[k] = 0 }
+  to = 0
   for i in 0..n {
     let k = 4 * (i % own_balls)
     let group = i / own_balls
-    let by = group % 64
-    let x = turned(word(at[i].x), by)
-    let y = turned(word(at[i].y), by)
-    let dx = turned(word(way[i].x), by)
-    let dy = turned(word(way[i].y), by)
+    let by = u64(group % 64)
+    let x = rotl(word(at[i].x), by)
+    let y = rotl(word(at[i].y), by)
+    let dx = rotl(word(way[i].x), by)
+    let dy = rotl(word(way[i].y), by)
     to[k] = to[k] ^ x
     to[k + 1] = to[k + 1] ^ y
     to[k + 2] = to[k + 2] ^ dx
@@ -100,7 +101,7 @@ fn row_of(
   for k in 0..Court.bricks {
     let r = panes_at + k / Court.columns
     let col = k % Court.columns
-    let value = turned(u64(gone[k]) | (u64(met[k]) << 32), col)
+    let value = rotl(Integers.u64_of(high = met[k], low = gone[k]), u64(col))
     to[r] = to[r] ^ value
     if value != 0 { tag(to = &to, group = col, value = value) }
   }
@@ -111,8 +112,7 @@ fn name(own: &State) {
   let snag = own.loom.mismatch else { return }
   let k = snag.place
   let row = &own.loom.rows[snag.step % rows]
-  var count: u32 = 0
-  for i in 0..tags { count += popcount(row[i]) }
+  var count = BitWords.count(of = row[0..tags])
   var group: u32 in 0..128 = 0
   for b in 0..7 {
     if row[tags + b] == 0 { continue }

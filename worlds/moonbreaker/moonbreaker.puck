@@ -7,6 +7,7 @@ module Moonbreaker
 import Bindings
 import Controls
 import GamepadModels
+import Random
 import Vectors
 
 const walk = 0
@@ -130,7 +131,7 @@ tick {
     let out: fixed64 = sum((lamp_v - her_v) * n)
     if out > 0 { lamp_v = clamp(lamp_v - n * out) }
     // What turns on a shorter chain turns faster.
-    let along: fixed64x2 = (-n.y, n.x)
+    let along: fixed64x2 = Vectors.quarter_turn(v = n)
     let around: fixed64 = sum(lamp_v * along)
     lamp_v = clamp(lamp_v + along * (around * clamp(was / rope - 1, -0.1, 0.1)))
   }
@@ -144,7 +145,7 @@ tick {
   }
   lamp = clamp(to)
   let speed = Vectors.magnitude(v = lamp_v)
-  for k in 0..trail - 1 { trace[trail - 1 - k] = trace[trail - 2 - k] }
+  Views.copy_within(items = &trace, to = 1, from = 0, count = trail - 1)
   trace[0] = lamp
 
   // ---- The moon
@@ -168,7 +169,7 @@ tick {
         lamp_v = clamp(lamp_v + n * (into * 1.7))
         moon = clamp(moon - n * 0.9)
         for k in 0..14 {
-          let out: fixed64x2 = (chance(draw = next_random(luck)), chance(draw = next_random(luck)))
+          let out: fixed64x2 = (Random.signed_fraction(next_random(luck)), Random.signed_fraction(next_random(luck)))
           state.add_burst(p = moon + n * moon_size, v = n * 12 + out * 11, kind = 1)
         }
         if hurt == strong {
@@ -197,10 +198,10 @@ tick {
       if comes == 0 { continue }
       comes -= 1
       let a = next_random(luck)
-      let up = chance(draw = next_random(luck))
+      let up = Random.signed_fraction(next_random(luck))
       let side: fixed64 = if a % 2 == 0 then -18 else 18
       // Out of the wound while there is one, and else from both sides.
-      moths[i] = if sore > 20 then Moth(p = moon, v = clamp((chance(draw = a) * 16, up * 16)), wing = a | 1)
+      moths[i] = if sore > 20 then Moth(p = moon, v = clamp((Random.signed_fraction(a) * 16, up * 16)), wing = a | 1)
           else Moth(p = clamp((side, 9 + up * 7)), v = clamp((-side / 3, up * 3)), wing = a | 1)
       continue
     }
@@ -240,9 +241,6 @@ fn flown(m: Moth, lamp: fixed64x2 in -64..=64, clock: u32, is_free: bool) -> fix
       else clamp(n * pull + around * (0.12 + own_way * 0.2) + flutter)
   return clamp((m.v + push) * 0.965)
 }
-
-// From -1 to 1.
-fn chance(draw: u32) -> fixed64 in -1..=1 { return clamp(fixed64(draw >> 16) / 32768 - 1) }
 
 // Goes from -1 to 1 and back in 512 ticks, softly.
 fn sin_like(at: u32) -> fixed64 in -1..=1 {

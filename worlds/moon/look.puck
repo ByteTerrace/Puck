@@ -2,6 +2,7 @@
 module Look
 import DotLetters
 import Orbit
+import Quads
 import Vectors
 input flight: Flight
 input pad_input: Gamepads.Gamepad
@@ -64,7 +65,7 @@ fn receive(own: &State, twin: Orbit.Verification?, time: u32, failed: bool) {
       own.linked = true
       if proof.age != own.received {
         if proof.age != own.received + 1 { own.filled = 0 }
-        for j in 0..9 { own.waves[j] = own.waves[j + 1] }
+        Views.copy_within(items = &own.waves, to = 0, from = 1, count = 9)
         own.waves[9] = proof.wave
         own.filled = min(own.filled + 1, 10)
         own.received = proof.age
@@ -168,7 +169,6 @@ example {
   not view.linked and view.is_apart
 }
 
-const quad: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
 const scale = 0.000016
 const ground = 0.64
 
@@ -192,7 +192,7 @@ fn ridge(x: float32) -> float32 {
 
 pass dusk: graphics(screen, clear = (0, 0, 0, 1)) {
   vertex(i: vertex_index) -> (position, p: float32x2) {
-    ((quad[i], 0, 1), quad[i] / fit(size = screen_size))
+    ((Quads.corner(i), 0, 1), Quads.corner(i) / fit(size = screen_size))
   }
   fragment(p: float32x2) -> color0 {
     let t = min(float32(shown(age)) / 800, 1.3)
@@ -226,7 +226,7 @@ pass dusk: graphics(screen, clear = (0, 0, 0, 1)) {
 // Bodies share one batch. In the sky the quads are tiny, down on the surface they hold crater rims.
 pass landscape: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, kind: u32, ink: float32x3) {
-    let q = quad[i]
+    let q = Quads.corner(i)
     let k = float32(n)
     let a = fract(k * 0.618034 + 0.24)
     let b = fract(k * k * 0.0371 + 0.13)
@@ -284,7 +284,7 @@ pass landscape: graphics(screen) {
 // The foot of the ship, the deck and the rescue marker all use the same projection.
 pass rendezvous: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, object: u32) {
-    let q = quad[i]
+    let q = Quads.corner(i)
     let ship = shown(flight.run.ship)
     var p = world(p = (ship.x.p, ship.y.p))
     var half: float32x2 = (0.123, 0.123)
@@ -379,7 +379,7 @@ const rows: [[u8; 6]; 3] = ["BEST  ", "COST/K", "WORK/K"]
 
 pass words: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, bits: u32, ink: float32x3) {
-    let c = quad[i]
+    let c = Quads.corner(i)
     let at = c * 0.5 + (0.5, 0.5)
     let k = u32(n)
     let which = u32(latest(mode))
@@ -415,7 +415,7 @@ pass words: graphics(screen) {
 // The thin hand beside the tank marks safe closing speed. A second hand tracks lateral speed.
 pass instruments: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
-    let q = quad[i]
+    let q = Quads.corner(i)
     let k = float32(n)
     let mode = u32(latest(mode))
     let ship = shown(flight.run.ship)
@@ -493,7 +493,7 @@ pass instruments: graphics(screen) {
 // at a white rivet only when both worlds agreed, including the carried bits.
 pass spans: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, wave: u32, lit: u32) {
-    let c = quad[i]
+    let c = Quads.corner(i)
     let x = u32(n)
     let p = (-0.715 + float32(n) * 0.15, 0.86) + c * (0.075, 0.084)
     (((p * fit(size = screen_size)), 0, 1), c, latest(waves[x]), if x + latest(filled) >= 10 then 1 else 0)
@@ -544,7 +544,7 @@ const radio: [[u8; 12]] = [
 
 pass radio_text: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, bits: u32, ink: float32x3) {
-    let c = quad[i]
+    let c = Quads.corner(i)
     let at = (c + (1, 1)) * 0.5
     let k = u32(n) / 12
     let x = u32(n) % 12

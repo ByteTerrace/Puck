@@ -1,10 +1,8 @@
-/// Streams made of memory ([Services.Streams]), for examples. The number of a stream is the address of a [Pipe]. None
-/// of them is there by itself.
-raw module Streams
+/// Streams made of memory ([Streams]), for examples. The number of a stream is the address of a [Pipe]. None of them is
+/// there by itself.
+module MemoryStreams implements Streams
 import Services
 import Views
-
-const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write, replace = replace)
 
 // By the names of `errno.h`.
 const no_file_open: u32 = 9
@@ -23,11 +21,13 @@ export struct Pipe {
 }
 
 /// The number of [pipe], which has to stay where it is.
-export positional fn number_of(pipe: &Pipe) -> u64 { return u64(address(pipe)) }
+export positional fn number_of(pipe: &Pipe) -> u64 { return unsafe { u64(address(pipe)) } }
 
 export fn standard(which: Services.Standard) -> u64 { return 0 }
 
-fn pipe_of(stream: u64) -> &[Pipe] { return view_from_pointer(&[Pipe], ptr(stream), if stream == 0 then 0 else 1) }
+fn pipe_of(stream: u64) -> &[Pipe] {
+  return unsafe { view_from_pointer(&[Pipe], ptr(stream), if stream == 0 then 0 else 1) }
+}
 
 fn met(pipe: &Pipe) -> u32 {
   sat(pipe.calls += 1)

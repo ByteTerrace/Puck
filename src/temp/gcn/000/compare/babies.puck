@@ -1,0 +1,81 @@
+/// The Bulborb larvae: how each goes from one thing that it does to the next, and that a step on it is its end. From
+/// `Baby.cpp` and its states of the original.
+module Babies
+import Casts
+import Floorplans
+import Foes
+import Gekkos
+import Honeys
+import Points
+
+export const id: u32 = 31
+/// What it is doing. The numbers are those of the original.
+export const dies: u32 = 0
+export const is_crushed: u32 = 1
+export const is_born: u32 = 2
+export const crawls: u32 = 3
+export const bites: u32 = 4
+const moves_fall: i32 = 0
+const moves_flat: i32 = 1
+const moves_crawl: i32 = 2
+const moves_bite: i32 = 3
+export const moves_miss: i32 = 4
+const moves_born: i32 = 5
+/// What its file has besides.
+export const poison_damage: u32 = 0
+const juice_chance: u32 = 1
+
+// `createHoney`.
+positional fn spill(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if not Floorplans.share(&c.dice, Gekkos.one).less(Foes.rest(c, f, juice_chance)) { return }
+  let _ = Honeys.drop(
+    &c,
+    Honeys.sweet,
+    c.bodies[Casts.foe_body(f)].w.at,
+    Points.Point(x = Gekkos.zero, y = Gekkos.of("250"), z = Gekkos.zero),
+  )
+}
+positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  c.foes[f].state = to
+  match to {
+    dies, is_crushed {
+      spill(&c, f)
+      if to == is_crushed { c.foes[f].health = Gekkos.zero }
+      Foes.die(&c, f)
+      Foes.stand_still(&c, f)
+      Foes.start_motion(&c, f, if to == dies then moves_fall else moves_flat)
+    }
+    is_born { Foes.start_motion(&c, f, moves_born) }
+    crawls {
+      c.foes[f].prey = none
+      Foes.start_motion(&c, f, moves_crawl)
+    }
+    bites {
+      Foes.stand_still(&c, f)
+      c.foes[f].is_excited = true
+      Foes.start_motion(&c, f, moves_bite)
+    }
+    else { }
+  }
+}
+/// `transit`.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  if c.foes[f].state == bites { c.foes[f].is_excited = false }
+  c.foes[f].before = c.foes[f].state
+  begin(&c, f, to)
+}
+/// `onInit`.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Foes.clear(&c, f, Casts.may_sleep | Casts.leaves_remains)
+  begin(&c, f, is_born)
+}
+/// `pressCallBack` and `hipdropCallBack`.
+export positional fn press(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if Foes.has(c, f, Casts.is_stone) or c.foes[f].state <= is_born { return false }
+  change(&c, f, is_crushed)
+  return true
+}
+/// `doFinishStoneState`.
+export positional fn wake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, was_stone: bool) {
+  if was_stone and c.foes[f].state == is_born { change(&c, f, crawls) }
+}

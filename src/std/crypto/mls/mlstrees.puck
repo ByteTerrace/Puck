@@ -1,10 +1,12 @@
 /// The ratchet tree of a group (RFC 9420 §4, §7): who is in it, with the public keys of the members and of the subtrees
 /// that they form. Leaf `i` is the node `2 × i`, and the parents stand between them.
 module MlsTrees
+import Bits
 import Hpke
 import MlsKeys
 import MlsWires
 import Sha256
+import Views
 
 /// The most members of a group here.
 export const leaves_most: u32 = 64
@@ -99,7 +101,7 @@ export positional fn read_leaf(r: &MlsWires.Reader, to: &Facts) -> [u8] {
       let hash = r.take_row()
       if length(hash) == 32 {
         to.has_hash = true
-        for i in 0..32 { to.hash[i] = hash[i] }
+        Views.copy(to = &to.hash, from = hash)
       } else if length(hash) != 0 {
         r.is_bad = true
       }
@@ -146,7 +148,7 @@ export positional fn is_leaf_signed(bytes: [u8], facts: Facts, group: [u8], plac
 export positional fn put_leaf(t: &Tree, place: u32, bytes: [u8]) {
   let own = &t.leaves[place] else { return }
   if length(bytes) > leaf_most { return }
-  for i in 0..length(bytes) { own.bytes[i] = bytes[i] }
+  Views.copy(to = &own.bytes, from = bytes)
   own.count = u32(length(bytes))
 }
 
@@ -206,7 +208,8 @@ export positional fn is_blank(t: Tree, node: u32) -> bool {
 /// Some nodes in their order.
 export struct Nodes { count: u32 in 0..=128 = 0 all: [u8; 128] }
 
-positional fn push(n: &Nodes, node: u32) {
+/// Puts [node] behind the others. A full row stays as it is.
+export positional fn push(n: &Nodes, node: u32) {
   if n.count >= 128 { return }
   n.all[n.count] = u8(node & 127)
   n.count = n.count + 1
@@ -224,7 +227,7 @@ export positional fn resolve(t: Tree, node: u32, to: &Nodes) {
       push(&to, one)
       if one & 1 == 1 {
         let late = t.parents[one / 2].unmerged else 0
-        for i in 0..leaves_most { if (late >> i) & 1 == 1 { push(&to, 2 * i) } }
+        Bits.each(of = late, do = (i) { push(&to, 2 * i) })
       }
     } else if one & 1 == 1 {
       // What is on the left comes first, so it goes in last.
@@ -272,13 +275,7 @@ export positional fn blank_path(t: &Tree, place: u32) {
 
 /// Puts the member [bytes] into the first free place, and returns it (§12.1.1). There is none if the group is full.
 export positional fn add(t: &Tree, bytes: [u8]) -> u32? {
-  var place: u32 in 0..=leaves_most = t.width
-  for i in 0..t.width {
-    if t.leaves[i].count == 0 {
-      place = i
-      break
-    }
-  }
+  let place: u32 in 0..=leaves_most = first(for i in 0..t.width where t.leaves[i].count == 0 { i }) else t.width
   if place >= leaves_most { return none }
   if place == t.width { t.width = if t.width < 32 then t.width * 2 else 64 }
   put_leaf(&t, place, bytes)
@@ -320,7 +317,7 @@ positional fn put_parent(w: &MlsWires.Writer, own: Parent, without: u64) {
   w.put_row(own.key)
   put_hash(&w, own)
   let from = w.at
-  for i in 0..leaves_most { if ((own.unmerged & ~without) >> i) & 1 == 1 { w.put32(i) } }
+  Bits.each(of = own.unmerged & ~without, do = (i) { w.put32(i) })
   w.end_row(from)
 }
 
@@ -549,7 +546,7 @@ export positional fn read_tree(bytes: [u8], t: &Tree) -> bool {
     let hash = r.take_row()
     if length(hash) == 32 {
       own.has_hash = true
-      for i in 0..32 { own.hash[i] = hash[i] }
+      Views.copy(to = &own.hash, from = hash)
     } else if length(hash) != 0 {
       return false
     }

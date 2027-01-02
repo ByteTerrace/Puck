@@ -1,6 +1,6 @@
 /// What a source says of the functions, structures and constants of an operating system. Every reader fills a [Model],
-/// and nothing behind it knows which one that was. The module is raw because Program is.
-raw module Models
+/// and nothing behind it knows which one that was.
+module Models
 import Console
 import Lists
 import Phrases
@@ -83,7 +83,7 @@ export positional fn number(text: [u8]) -> i128? {
 }
 
 /// The next term of a sum such as `MEM_COMMIT | sizeof(X) + X.member`, or an empty text behind the last.
-export positional fn next_term(rest: &[[u8]; 1]) -> [u8] {
+positional fn next_term(rest: &[[u8]; 1]) -> [u8] {
   while rest[0] != "" bound 256 {
     let all = rest[0]
     let end = first_position(for c in all where c == '|' or c == '+') else {
@@ -163,15 +163,15 @@ positional fn worth_of(s: &Model, term: [u8]) -> i128? {
   return one.number
 }
 
-/// How messages name a type of this [shape], as many [bytes], a sign if it is [signed], and this [name].
-export positional fn shown(m: &Program.Program, shape: Shape, bytes: u32, signed: bool, name: [u8]) -> [u8] {
-  let bits = m.room.decimal(i128(bytes) * 8)
-  let form = match shape {
+/// How messages name the type [k].
+export positional fn shown(m: &Program.Program, k: Kind) -> [u8] {
+  let bits = m.room.decimal(i128(k.bytes) * 8)
+  let form = match k.shape {
     nothing { "nothing" }
-    integer { m.room.joined([if signed then "i" else "u", bits]) }
+    integer { m.room.joined([if k.signed then "i" else "u", bits]) }
     real { m.room.joined(["float", bits]) }
     pointer { "ptr" }
-    record { m.room.joined([m.room.decimal(bytes), " bytes"]) }
+    record { m.room.joined([m.room.decimal(k.bytes), " bytes"]) }
   }
-  return if name == "" or name == form then form else m.room.joined([form, " (", name, ")"])
+  return if k.name == "" or k.name == form then form else m.room.joined([form, " (", k.name, ")"])
 }

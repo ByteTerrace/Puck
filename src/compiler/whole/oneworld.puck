@@ -2,7 +2,7 @@
 /// after each tick whatever its code was made for, a save that another code goes on from, a world that is what it was
 /// once an edit is undone, and another plan only after an edit that changes what it does. `puckc states` asks this.
 /// Everything runs on this machine: the code of a page goes through WebAssembly and back ([Worldmaking.Through]).
-raw module OneWorld
+module OneWorld
 import Apart
 import Arenas
 import Blueprints
@@ -67,7 +67,7 @@ export enum Reach: u8 { these = 0 all = 1 }
 export struct Asked { reach: Reach = .these names: [Shell.Path] = [] }
 
 /// Returns whether the world [name] is among those of [asked].
-export positional fn is_asked(asked: Asked, name: [u8]) -> bool {
+positional fn is_asked(asked: Asked, name: [u8]) -> bool {
   return asked.reach == .all or any(for one in asked.names { one.text == name })
 }
 
@@ -82,6 +82,62 @@ example {
 /// differs, and returns whether nothing is. [holds] needs what this makes.
 export positional fn has_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], asked: Asked) -> bool {
   return same_plans(&m, &wrong, home, m.room.joined([home, "/out/one"]), asked)
+}
+
+/// Puts behind [to] the folders below `out/one` of the checkout at [home] that [has_plans] and [holds] take files away
+/// in for [asked]. Whoever adds such a folder adds it here, so that `puckc states` can look at it before it begins.
+export positional fn taken_from(m: &Shell.Shell, home: [u8], asked: Asked, to: &Lists.List(Shell.Path)) -> bool {
+  let files = stack(Lists.List(Shell.Path))
+  if not m.list_all(m.room.joined([home, "/worlds"]), replay_end, &files) { return false }
+  let parts = stack(Lists.List(Shell.Path))
+  let _ = parts_of(&m, home, asked, files.used(), &parts, stack(Lists.List(u8)))
+  folders_of(&m, home, parts.used(), &to)
+  return true
+}
+
+// [taken_from] for the [parts] that are tried.
+positional fn folders_of(m: &Shell.Shell, home: [u8], parts: [Shell.Path], to: &Lists.List(Shell.Path)) {
+  let out = m.room.joined([home, "/out/one"])
+  for system in systems { m.room.push(&to, Shell.Path(text = m.room.joined([out, "/", system.word, "/w"]))) }
+  for one in parts {
+    let part = one.text
+    if part == table_part {
+      m.room.push(&to, Shell.Path(text = m.room.joined([out, "/afloat/made"])))
+      m.room.push(&to, Shell.Path(text = m.room.joined([out, "/soundings"])))
+      m.room.push(&to, Shell.Path(text = m.room.joined([out, "/apart"])))
+    } else if part == edits_part {
+      m.room.push(&to, Shell.Path(text = m.room.joined([out, "/edits/plans/w"])))
+    } else if part == wakes_part {
+      m.room.push(&to, Shell.Path(text = m.room.joined([out, "/asleep/run"])))
+    } else if part == undone_part {
+      m.room.push(&to, Shell.Path(text = m.room.joined([out, "/undone/run"])))
+    } else if Texts.ends_with(text = part, end = replay_end) {
+      m.room.push(&to, Shell.Path(text = m.room.joined([out, "/", part_name(&m, home, part)])))
+    } else if Texts.starts_with(text = part, front = worlds_below) {
+      let world = m.room.joined([out, "/", Paths.name_of(part)])
+      for k in 0..length(forms) {
+        let own = if k == 0 then "own" else forms[k].word
+        m.room.push(&to, Shell.Path(text = m.room.joined([world, "/", own, "/run"])))
+      }
+    }
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  let parts: [Shell.Path] = [
+    Shell.Path(text = "worlds/harbor"),
+    Shell.Path(text = "h/worlds/marks/night.replay"),
+    Shell.Path(text = undone_part)
+  ]
+  let to = stack(Lists.List(Shell.Path))
+  folders_of(&m, "h", parts, &to)
+  to.count == length(systems) + length(forms) + 2
+  (to.used()[length(systems)] else Shell.Path()).text == "h/out/one/harbor/own/run"
+  (to.used()[to.count - 2] else Shell.Path()).text == "h/out/one/tapes/marks/night.replay"
 }
 
 // The parts of what [holds] tries, of which none needs another. Each of the worlds that are [played] is one as
@@ -187,13 +243,13 @@ example {
   let unrun = stack(Lists.List(u8))
   parts_of(&m, "h", Asked(names = marks), files, &own, &unrun) == 1
   (own.used()[0] else Shell.Path()).text == "h/worlds/marks/night.replay"
-  Texts.find(text = unrun.used(), part = "marks: a save that other code goes on from") != none
-  Texts.find(text = unrun.used(), part = "marks: no replay") == none
+  Texts.contains(text = unrun.used(), part = "marks: a save that other code goes on from")
+  not Texts.contains(text = unrun.used(), part = "marks: no replay")
   let other: [Shell.Path] = [Shell.Path(text = "wolf")]
   let nothing = stack(Lists.List(Shell.Path))
   let why = stack(Lists.List(u8))
   parts_of(&m, "h", Asked(names = other), files, &nothing, &why) == 0
-  Texts.find(text = why.used(), part = "wolf: no replay lies beside it") != none
+  Texts.contains(text = why.used(), part = "wolf: no replay lies beside it")
   let stroll: [Shell.Path] = [Shell.Path(text = "stroll")]
   let its = stack(Lists.List(Shell.Path))
   parts_of(&m, "h", Asked(names = stroll), files, &its, &why) == 4
@@ -277,7 +333,8 @@ positional fn wrong_file(m: &Shell.Shell, home: [u8], name: [u8]) -> [u8] {
 export positional fn try_part(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], name: [u8]) -> u32 {
   let out = m.room.joined([home, "/out/one"])
   let is_good = if name == refusals_part then same_refusals(&m, &wrong, home, out)
-      else if name == table_part then has_page_table(&m, &wrong, out) and same_after_edits(&m, &wrong, out)
+      else if name == table_part
+      then has_page_table(&m, &wrong, out) and same_after_edits(&m, &wrong, out) and has_room_for_both(&m, &wrong, out)
       else if name == edits_part then are_told_apart(&m, &wrong, home, m.room.joined([out, "/edits"]))
       else if name == wakes_part then wakes(&m, &wrong, home, out)
       else if name == undone_part then undone(&m, &wrong, home, out)
@@ -286,8 +343,22 @@ export positional fn try_part(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8],
       else if Texts.starts_with(text = name, front = worlds_below)
       then plays(&m, &wrong, m.room.joined([home, "/", name]), m.room.joined([out, "/", Paths.name_of(name)]))
       else wrong.add(&m, ["`", name, "` is no part of `puckc states`\n"])
+  let are_marked = leaves_marked(&m, &wrong, home, name)
   let is_written = wrong.write_to(&m, wrong_file(&m, home, name))
-  return if is_good and is_written then 0 else CommandLine.failed
+  return if is_good and are_marked and is_written then 0 else CommandLine.failed
+}
+
+// Whether the part [name] marked each folder that it takes files away in. The next `puckc states` stops at one that it
+// did not, before it plays anything.
+positional fn leaves_marked(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], name: [u8]) -> bool {
+  let folders = stack(Lists.List(Shell.Path))
+  folders_of(&m, home, [Shell.Path(text = name)], &folders)
+  var are_marked = true
+  for one in folders.used() {
+    if not m.is_unmarked(one.text) { continue }
+    are_marked = wrong.add(&m, ["`", name, "` left ", one.text, " without `", Shell.made_file, "`\n"])
+  }
+  return are_marked
 }
 
 // Says what is well, or what cannot be known here.
@@ -411,7 +482,8 @@ tick {
 
 world afloat {
   rate 60
-  Sea()
+  depth = image Sea()
+  bind Depths = depth
   Boat()
   budget { cpu 32 KiB, gpu 1 MiB }
 }
@@ -499,7 +571,8 @@ tick { last = Sounding.read(n = last) }
 
 world sounding {
   rate 60
-  Deep()
+  depth = image Deep()
+  bind Sounding = depth
   Boat()
   budget { cpu 32 KiB, gpu 0 }
 }
@@ -528,9 +601,9 @@ positional fn same_after_edits(m: &Shell.Shell, wrong: &Wrongs.Wrong, out: [u8])
   Shell.make_folders(path)
   let _ = m.mark_made(folder)
   let hot = m.room.joined([folder, "/hot"])
-  let buffer = replaced(&m, sounding, "2048", "3072")
-  let depth = replaced(&m, buffer, "depth 4", "depth 8")
-  let binding = replaced(&m, depth, "Deep()", "Shoal()")
+  let buffer = m.room.replaced(sounding, "2048", "3072")
+  let depth = m.room.replaced(buffer, "depth 4", "depth 8")
+  let binding = m.room.replaced(depth, "Deep()", "Shoal()")
   let versions: [[u8]] = [sounding, buffer, depth, binding]
   var last: [u8] = ""
   for k in 0..length(versions) {
@@ -549,6 +622,74 @@ positional fn same_after_edits(m: &Shell.Shell, wrong: &Wrongs.Wrong, out: [u8])
   return true
 }
 
+// A world whose one function takes most of the one stack of a page and whose other one, called after it, most of the
+// other. Machine code takes the larger of the two. That of a page read back lays one on the other, which is more than
+// either may have.
+const twofold = """
+module Well
+state { last: u32 = 1 }
+fn broad(of: u32) -> u32 {
+  let words = stack([u32; 120000])
+  for i in 0..length(words) { words[i] = wrap(of + i) }
+  return words[of % 120000]
+}
+fn deep(n: u32, x: u32) -> u32 depth 2200 bound 4096 {
+  if n == 0 { return x }
+  let below = deep(n = n - 1, x = wrap(x * 31 + n))
+  return wrap(below * 33) ^ n ^ x
+}
+tick { last = deep(n = 2199, x = broad(of = last)) }
+
+world apart {
+  rate 60
+  Well()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+"""
+
+// Runs [twofold] as machine code and as that of a page, and holds that it is the same and that it took more in the page's
+// code than one stack may have.
+positional fn has_room_for_both(m: &Shell.Shell, wrong: &Wrongs.Wrong, out: [u8]) -> bool {
+  let folder = m.room.joined([out, "/apart"])
+  if Shell.is_folder(folder) and not m.remove_all(folder) { return wrong.add(&m, ["cannot empty ", folder, "\n"]) }
+  let path = m.room.joined([folder, "/apart.puck"])
+  Shell.make_folders(path)
+  let _ = m.mark_made(folder)
+  if not m.write(path, twofold, false) { return wrong.add(&m, ["cannot write ", path, "\n"]) }
+  var first: [u8] = ""
+  for word in stack(["own", "web"]) {
+    let run = m.room.joined([folder, "/", word])
+    let said = m.room.joined([run, ".txt"])
+    let words = stack(Lists.List([u8]))
+    m.room.push_all(&words, ["run", path, "--ticks", "10", "--seed", "7", "--headless", "--fresh", "--out", run])
+    m.room.push_all(&words, form_words(&m, if word == "web" then word else ""))
+    let ended = Apart.run_puckc(&m, words.used(), said)
+    let text = m.read(said) else ""
+    let at = Texts.find(text = text, part = ", holds ") else {
+      return wrong.add(&m, ["`apart` does not run as `", word, "`, though each stack has room\n", text])
+    }
+    let held = (text[at..] else "")[0..40] else ""
+    if ended != 0 or held == "" or (first != "" and held != first) {
+      return wrong.add(&m, ["`apart` comes to something else as `", word, "`", held, ", and not", first, "\n"])
+    }
+    first = held
+  }
+  let files = stack(Lists.List(Shell.Path))
+  if not m.list(m.room.joined([folder, "/web/run/apart/objects"]), false, &files) { return false }
+  var most: u64 = 0
+  for file in files.used() {
+    let table = stack(CodeTables.Table)
+    let pen = stack(Pens.Pen)
+    pen.read(m.read(file.text) else "", &m.room.from)
+    if CodeTables.pass(&pen, &table) { most = max(most, table.stack) }
+  }
+  if most <= Processors.stack_most {
+    return wrong.add(&m, ["the code of `apart` takes ", m.room.decimal(most), " bytes of stack, so it shows nothing\n"])
+  }
+  tell(&m, ["a page's two stacks have room on one thread, where its code becomes machine code again\n"])
+  return true
+}
+
 // A world that is too much for one processor is so for each, by the same code.
 positional fn same_refusals(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out: [u8]) -> bool {
   var is_good = true
@@ -558,7 +699,7 @@ positional fn same_refusals(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], o
       let path = m.room.joined([home, "/explain/", code, ".puck"])
       let folder = m.room.joined([out, "/refused"])
       let ended = Apart.run_puckc(&m, ["compose", path, "--platform", system.word, "--out", folder], said)
-      let is_told = Texts.find(text = m.read(said) else "", part = m.room.joined([": error ", code, ": "])) != none
+      let is_told = Texts.contains(text = m.read(said) else "", part = m.room.joined([": error ", code, ": "]))
       if ended == 1 and is_told { continue }
       is_good = wrong.add(&m, ["explain/", code, ".puck is not refused for ", system.word, " as `", code, "`\n"])
     }
@@ -585,10 +726,10 @@ positional fn rules_in(m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8] {
 
 // ---- What of a source counts
 
-// A world with something of each that a name can stand for, two modules that have the same functions, and a raw one
+// A world with something of each that a name can stand for, two modules that have the same functions, and one
 // that only a constant runs.
 const walk = """
-raw module Cast
+module Cast
 export fn reach() -> u32 { return 40 }
 module Walk
 import Cast
@@ -735,7 +876,7 @@ const edits: [Edit] = [
   ),
   Edit(what = "a number one greater", leaves = .nothing, was = "+ 16", now = "+ 17"),
   Edit(
-    what = "a number of a raw module that only a constant runs",
+    what = "a number of a module that only a constant runs",
     leaves = .nothing,
     was = "return 40",
     now = "return 41",
@@ -937,10 +1078,10 @@ positional fn made_with(m: &Shell.Shell, out: [u8], name: [u8], files: [Text], e
   var is_changed = edit.was == ""
   for file in files {
     // No text has this byte.
-    let aside = if edit.swaps then replaced(&m, file.bytes, edit.now, "\0") else file.bytes
-    let once = replaced(&m, aside, edit.was, edit.now)
-    let whole = if edit.swaps then replaced(&m, once, "\0", edit.was) else once
-    let bytes = replaced(&m, whole, edit.next, edit.last)
+    let aside = if edit.swaps then m.room.replaced(file.bytes, edit.now, "\0") else file.bytes
+    let once = m.room.replaced(aside, edit.was, edit.now)
+    let whole = if edit.swaps then m.room.replaced(once, "\0", edit.was) else once
+    let bytes = m.room.replaced(whole, edit.next, edit.last)
     if bytes != file.bytes { is_changed = true }
     let path = m.room.joined([folder, file.path])
     Shell.make_folders(path)
@@ -950,21 +1091,6 @@ positional fn made_with(m: &Shell.Shell, out: [u8], name: [u8], files: [Text], e
   let ended = Apart.run_puckc(&m, words, m.room.joined([out, "/said.txt"]))
   if ended != 0 or not is_changed { return Made() }
   return Made(plan = m.read(m.room.joined([plans, "/w/", name])) else "", rules = rules_in(&m, plans, name))
-}
-
-// [text] with [other] wherever [part] stands in it.
-positional fn replaced(m: &Shell.Shell, text: [u8], part: [u8], other: [u8]) -> [u8] {
-  if part == "" { return text }
-  let made = stack(Lists.List(u8))
-  var rest = text
-  while true bound greatest(u32) {
-    let at = Texts.find(text = rest, part = part) else { break }
-    m.room.push_all(&made, rest[0..at])
-    m.room.push_all(&made, other)
-    rest = rest[at + length(part)..]
-  }
-  m.room.push_all(&made, rest)
-  return made.used()
 }
 
 // ---- The ticks
@@ -1061,7 +1187,7 @@ positional fn replay_each(m: &Shell.Shell, store: [u8], from: [u8], recorded: [S
   let lines = stack(Texts.Cursor(rest = m.read(said) else ""))
   while length(lines.rest) > 0 bound greatest(u32) {
     let line = lines.read_part('\n')
-    if Texts.find(text = line, part = " chain ") != none { m.room.push(&all, Shell.Path(text = line)) }
+    if Texts.contains(text = line, part = " chain ") { m.room.push(&all, Shell.Path(text = line)) }
   }
   m.sort_paths(&all.used())
   let text = stack(Lists.List(u8))
@@ -1093,7 +1219,7 @@ positional fn line_apart(text: [u8], other: [u8]) -> [u8] {
   let lines = stack(Texts.Cursor(rest = text))
   while length(lines.rest) > 0 bound greatest(u32) {
     let line = lines.read_part('\n')
-    if Texts.find(text = other, part = line) == none { return line }
+    if not Texts.contains(text = other, part = line) { return line }
   }
   return "a world is missing"
 }
@@ -1155,7 +1281,7 @@ positional fn lacks_room(m: &Shell.Shell, store: [u8]) -> bool {
   let lines = stack(Texts.Cursor(rest = Saves.records_of(&m, store)))
   while length(lines.rest) > 0 bound greatest(u32) {
     let record = RunRecords.read_logged(lines.read_part('\n')) else { continue }
-    if record.kind == .unrecorded and Texts.find(text = record.why, part = "has no room for a replay") != none {
+    if record.kind == .unrecorded and Texts.contains(text = record.why, part = "has no room for a replay") {
       return true
     }
   }
@@ -1219,7 +1345,7 @@ positional fn cut_off(m: &Shell.Shell, tape: [u8], last: u64) -> [u8] {
     // `60+8000` is a time within the tick 60.
     let when = Texts.nth_part(words.read_part(' '), '+', 0)
     if let tick = Texts.parse_u64(text = when) {
-      while Texts.starts_with(text = words.rest, front = " ") bound greatest(u32) { let _ = words.read_part(' ') }
+      words.rest = Texts.trimmed_start_where(words.rest, (c) { c == ' ' })
       let act = Texts.nth_part(words.rest, ' ', 0)
       if tick > last or act == "holds" or act == "end" { continue }
     }
@@ -1367,15 +1493,13 @@ positional fn copied(m: &Shell.Shell, folder: [u8], to: [u8]) -> Text {
   var found = Text()
   let files = stack(Lists.List(Shell.Path))
   if not m.list(folder, false, &files) { return Text() }
-  // Each system lists a folder in its own order. The last file with a tick is edited, so its world has to tick at the edit:
-  // [reaches] says if it does not.
-  m.sort_paths(&files.used())
+  // The last file with a tick is edited, so its world has to tick at the edit: [reaches] says if it does not.
   for one in files.used() {
     let bytes = m.read(one.text) else ""
     let path = m.room.joined([to, "/", Paths.name_of(one.text)])
     Shell.make_folders(path)
     if not m.write(path, bytes, false) { return Text() }
-    if Texts.find(text = bytes, part = "\ntick {\n") == none { continue }
+    if not Texts.contains(text = bytes, part = "\ntick {\n") { continue }
     found = Text(path = path, bytes = bytes)
   }
   return found
@@ -1496,10 +1620,10 @@ positional fn wakes(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out: [u8]
   if not m.write(path, changed, false) { return wrong.add(&m, ["cannot write `", path, "`\n"]) }
   let goes_on = begun and run_to(&m, folder, own, forms[0], ticks, [])
   let log = m.read(m.room.joined([store_in(&m, own), "/log.txt"])) else ""
-  if not goes_on or Texts.find(text = log, part = ": resumes after tick ") == none {
+  if not goes_on or not Texts.contains(text = log, part = ": resumes after tick ") {
     return wrong.add(&m, [asleep, " does not go on after an edit between two runs\n"])
   }
-  if Texts.find(text = log, part = " refused prepare ") != none {
+  if Texts.contains(text = log, part = " refused prepare ") {
     return wrong.add(&m, [asleep, " has worlds that do not take an edit over when a question wakes them\n"])
   }
   tell(&m, ["the worlds of ", asleep, " that a question wakes take over an edit between two runs\n"])
@@ -1514,6 +1638,7 @@ positional fn undone(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out: [u8
   let folder = m.room.joined([out, "/worlds/", edited])
   let path = m.room.joined([folder, source])
   let own = m.room.joined([out, "/undone"])
+  if not m.clear(m.room.joined([own, "/run"])) { return false }
   Shell.make_folders(path)
   if not m.write(path, text, false) { return wrong.add(&m, ["cannot write `", path, "`\n"]) }
   let fresh = run(&m, folder, own, forms[0], ticks, ["--fresh"])

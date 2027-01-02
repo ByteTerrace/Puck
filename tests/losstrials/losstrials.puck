@@ -17,7 +17,7 @@
 /// Linux with `src/host/linux` and `--platform linux`:
 ///
 ///     puckc link tests/losstrials src/puckc/httpconnections.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/losstrials.exe
-raw module LossTrials takes Arenas, Bytes, Children, Console, Cpu, Disk, Environment, Faults, Gates, HttpConnections, LossTrials, Memory, Os, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
+module LossTrials
 import Children
 import Console
 import Durations
@@ -29,21 +29,21 @@ import Program
 import SystemErrors
 import Texts
 import Time
+import TrialTallies
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 26) }
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 26) } }
 
 struct Run {
   program: Program.Program
   puckc: [u8]
   channel: [u8]
   folder: [u8]
-  good: u32
-  bad: u32
+  tally: TrialTallies.Tally
   why: SystemErrors.Failure
 }
 
 positional fn hold(r: &Run, what: [u8], is_good: bool, said: [u8]) {
-  if is_good { r.good = sat(r.good + 1) } else { r.bad = sat(r.bad + 1) }
+  r.tally.hold(is_good)
   Console.write(if is_good then "ok   " else "FAIL ")
   Console.write(what)
   Console.write("\n")
@@ -52,7 +52,7 @@ positional fn hold(r: &Run, what: [u8], is_good: bool, said: [u8]) {
 
 positional fn path(r: &Run, name: [u8]) -> [u8] { return r.program.room.joined([r.folder, "/", name]) }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let r = stack(Run)
   let m = &r.program
   if not m.open(start, &r.why) { return m.end(1) }
@@ -73,16 +73,12 @@ fn command(start: ptr) -> u32 {
   try_entries(&r)
   try_key(&r)
   try_channel(&r)
-  Console.write_number(r.good)
-  Console.write(" held, ")
-  Console.write_number(r.bad)
-  Console.write(" did not.\n")
-  return m.end(if r.bad == 0 then 0 else 1)
+  Console.write(r.tally.summary(stack([u8; TrialTallies.summary_bytes])))
+  return m.end(if r.tally.failed == 0 then 0 else 1)
 }
 
 positional fn whole(r: &Run, nth: u32, words: [Environment.Argument]) -> [u8] {
-  let word = (words[nth] else Environment.Argument()).text
-  return r.program.environment.whole_path(word, &r.program.room, &r.why) else ""
+  return r.program.environment.whole_path(Environment.word(words, nth), &r.program.room, &r.why) else ""
 }
 
 // Takes all away that lies in the folder of the run, and makes it anew. It goes into no link.
@@ -109,12 +105,10 @@ struct Ended { code: u32 = greatest(u32) said: [u8] = "" }
 // Runs [program] with [words], and returns what it ended with and all that it said.
 positional fn run(r: &Run, program: [u8], words: [[u8]]) -> Ended {
   let m = &r.program
-  let said = stack(Lists.List(u8))
   let order = Children.Order(path = program, output = .pipe, errors = .pipe)
-  let end = Children.run(order, words, Children.Within(), &m.room, &said, &r.why) else {
-    return Ended(said = m.reason(&r.why))
-  }
-  return Ended(code = end.code, said = said.used())
+  let got = Children.output(order, words, Children.Within(), &m.room, &r.why)
+  let end = got.end else { return Ended(said = m.reason(&r.why)) }
+  return Ended(code = end.code, said = got.text)
 }
 
 // Has nobody read the file or list the folder at [path], who can still write to it, or lets them again.
@@ -191,7 +185,7 @@ positional fn try_fresh(r: &Run) {
     (FileSystem.read_whole(path(&r, "outside/precious.txt"), &r.program.room, &r.why) else "") == "precious",
     "",
   )
-  hold(&r, "and says that it met it", Texts.find(text = fresh.said, part = "/worlds/away`") != none, fresh.said)
+  hold(&r, "and says that it met it", Texts.contains(text = fresh.said, part = "/worlds/away`"), fresh.said)
 
   let closed = path(&r, m.room.joined([store, "/worlds/closed"]))
   write(&r, m.room.joined([closed, "/own.txt"]), "own")
@@ -248,7 +242,7 @@ positional fn try_key(r: &Run) {
   if Environment.is_windows() {
     // An entry that comes from the folder has this mark.
     let who = run(&r, m.room.joined([system_root(&r), "/System32/icacls.exe"]), [file])
-    hold(&r, "which takes no rights from its folder", Texts.find(text = who.said, part = "(I)") == none, who.said)
+    hold(&r, "which takes no rights from its folder", not Texts.contains(text = who.said, part = "(I)"), who.said)
   } else {
     let mode = run(&r, "/usr/bin/stat", ["-c", "%a", file])
     hold(&r, "which is for its owner alone", mode.said == "600\n", mode.said)
@@ -396,3 +390,5 @@ positional fn try_reports(r: &Run) {
     "",
   )
 }
+
+program LossTrials { entry LossTrials }

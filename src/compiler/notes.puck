@@ -3,6 +3,7 @@
 module Notes
 import Assembler
 import Instructions
+import Integers
 import Lists
 import Supplies
 
@@ -86,40 +87,35 @@ export struct Notes {
   has_copies: bool     /// Whether [ThreadedJumps] made some.
 }
 
-positional fn named(name: [u8]) -> Instructions.Named {
-  return Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)
-}
-
 /// The instructions that code asks for by itself.
-export const mov: u16 = named("mov").row
-const lea: u16 = named("lea").row
-const movd: u16 = named("movd").row
-const movss: u16 = named("movss").row
-const movups: u16 = named("movups").row
-const movupd: u16 = named("movupd").row
-const movaps: u16 = named("movaps").row
-const movdqa: u16 = named("movdqa").row
-const movdqa64: u16 = named("movdqa64").row
-const movdqu64: u16 = named("movdqu64").row
-const kmovq: u16 = named("kmovq").row
-const movzx: u16 = named("movzx").row
-const movsx: u16 = named("movsx").row
-const movsxd: u16 = named("movsxd").row
-const call_near: u16 = named("call").row
-const xchg: u16 = named("xchg").row
+export const mov: u16 = Instructions.row_of("mov")
+const lea: u16 = Instructions.row_of("lea")
+const movd: u16 = Instructions.row_of("movd")
+const movss: u16 = Instructions.row_of("movss")
+const movups: u16 = Instructions.row_of("movups")
+const movupd: u16 = Instructions.row_of("movupd")
+const movaps: u16 = Instructions.row_of("movaps")
+const movdqa: u16 = Instructions.row_of("movdqa")
+const movdqa64: u16 = Instructions.row_of("movdqa64")
+const movdqu64: u16 = Instructions.row_of("movdqu64")
+const kmovq: u16 = Instructions.row_of("kmovq")
+const movzx: u16 = Instructions.row_of("movzx")
+const movsx: u16 = Instructions.row_of("movsx")
+const movsxd: u16 = Instructions.row_of("movsxd")
+const call_near: u16 = Instructions.row_of("call")
+const xchg: u16 = Instructions.row_of("xchg")
 /// What [exchange] has in a function with secrets beside `mov`.
-export const push: u16 = named("push").row
-export const pop: u16 = named("pop").row
-export const jump_always: u16 = named("jmp").row
-const jump_if: u16 = named("jo").row
-/// Stands for no instruction: the jump through a table in front of it can go to the label ([Operations.Code.way]). The
-/// low half of its number is the place of that among the ways, the high one how often it does so
-/// ([Operations.Operation.share]), its offset the table, and its member 1 for the last of them.
+export const push: u16 = Instructions.row_of("push")
+export const pop: u16 = Instructions.row_of("pop")
+export const jump_always: u16 = Instructions.row_of("jmp")
+const jump_if: u16 = Instructions.row_of("jo")
+/// Stands for no instruction. A jump through the table at its offset can go to its label. The low half of the number is
+/// its place among the ways, the high half how often the jump goes there, in parts of 2^31. The last way has member 1.
 export const table_way: u16 = Instructions.no_row
 /// Goes on if rcx is 0, whatever the flags say. It has the short form alone, so its label has to be near.
-export const jump_near: u16 = named("jrcxz").row
-const ret: u16 = named("ret").row
-const undefined: u16 = named("ud1").row
+export const jump_near: u16 = Instructions.row_of("jrcxz")
+const ret: u16 = Instructions.row_of("ret")
+const undefined: u16 = Instructions.row_of("ud1")
 
 /// Whether what follows [n] can run behind it.
 export positional fn goes_on(n: Assembler.Note) -> bool {
@@ -133,6 +129,13 @@ export fn here(of: &Notes) -> u32 { return if of.aside then of.cold.count | behi
 /// Adds a note.
 export positional fn add(w: &Notes, note: Assembler.Note) {
   if w.aside { w.supply.push(&w.cold, note) } else { w.supply.push(&w.body, note) }
+}
+
+/// A note of the instruction [name] that works on the registers [a] and [b], 8 bytes of each. A name that the table
+/// does not have gives a note of no instruction.
+export positional fn on_two(name: [u8], a: u8, b: u8) -> Assembler.Note {
+  let own = Instructions.named(name)
+  return Assembler.Note(row = own.row, member = own.member, size = 8, a = a, b = b, count = 2)
 }
 
 /// The notes of the part that the next one goes to.
@@ -158,7 +161,7 @@ export positional fn reach_table(w: &Notes, number: u32) {
 /// Notes that the jump through the table [table] in front of it can go to [label], as its way [nth].
 export positional fn may_go(w: &Notes, label: u32, table: u32, nth: u32, share: u32, is_last: bool) {
   w.add(Assembler.Note(
-    number = wrap((u64(share) << 32) | nth),
+    number = wrap(Integers.u64_of(high = share, low = nth)),
     disp = wrap(i32(table)),
     label = label,
     what = .jump,
@@ -237,29 +240,16 @@ export positional fn rearrange(w: &Notes, gone: [bool], ahead: [u32], binds: [u3
   next[count] = made.count else { return }
   if w.supply.short { return }
   // What is said of an instruction goes with it, and what is said of a label stays.
-  let marks = w.marks.used()
-  var kept: u32 = 0
-  for k in 0..length(marks) {
-    var one = marks[k]
+  let _ = w.marks.remove_where((one) {
     let is_gone = gone[one.note] else false
     let is_label = (notes[one.note] else Assembler.Note()).what == .bind
-    if is_gone and not is_label and one.mark != .begin and one.mark != .end { continue }
-    one.note = next[one.note] else made.count
-    marks[kept] = one else { break }
-    kept += 1
-  }
-  w.marks.truncate(kept)
+    is_gone and not is_label and one.mark != .begin and one.mark != .end
+  })
+  let marks = w.marks.used()
+  for k in 0..length(marks) { marks[k].note = next[marks[k].note] else made.count }
+  let _ = w.outside.remove_where((one) { gone[one.note] else false })
   let outside = w.outside.used()
-  var left: u32 = 0
-  for k in 0..length(outside) {
-    var one = outside[k]
-    let is_gone = gone[one.note] else false
-    if is_gone { continue }
-    one.note = now[one.note] else made.count
-    outside[left] = one else { break }
-    left += 1
-  }
-  w.outside.truncate(left)
+  for k in 0..length(outside) { outside[k].note = now[outside[k].note] else made.count }
   w.split = next[w.split] else made.count
   w.body = made
 }
@@ -330,7 +320,7 @@ export positional fn same(a: Spot, b: Spot) -> bool {
 export positional fn is_vector(s: Spot) -> bool { return s.at == .register and Assembler.is_vector(s.register) }
 
 /// Whether it is a mask.
-export positional fn is_mask(s: Spot) -> bool { return s.at == .register and Assembler.is_mask(s.register) }
+positional fn is_mask(s: Spot) -> bool { return s.at == .register and Assembler.is_mask(s.register) }
 
 /// Whether it is a general register.
 export positional fn is_general(s: Spot) -> bool { return s.at == .register and Assembler.is_general(s.register) }

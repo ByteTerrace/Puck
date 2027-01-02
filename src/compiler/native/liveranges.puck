@@ -9,6 +9,14 @@
 /// For each value one walk goes back from the blocks that read it first to those that write it, so the whole costs what
 /// the stretches cover (Boissinot, Brandner and others, A Non-iterative Data-Flow Algorithm for Computing Liveness
 /// Sets, 2011).
+///
+/// What a value would cost in the frame counts each instruction that names it by how often it runs: ten times as much
+/// for each loop around it, and of that the share of its way. The function's first instruction runs once. A branch or a
+/// table hands its share on: as counted where a `workload` counted ([Lir.Ins.told], [Lir.Code.often]), and else each
+/// place as often as the others, the range check in front of a table with the table's places. A way out of a loop takes
+/// the share of the loop's head, as it is taken once for all turns, and leaves the way that stays the whole share; so
+/// does a way that is laid behind the body. Where ways meet, their shares are added. So what every turn carries
+/// outranks what one arm of many reads.
 module LiveRanges
 import Arenas
 import BitWords
@@ -16,6 +24,7 @@ import Chips
 import Lir
 import IdMaps
 import Lists
+import Operations
 import Supplies
 
 /// How many points an instruction has.
@@ -31,8 +40,8 @@ export struct Lost { from: u32 = 0 to: u32 = 0 registers: u64 = 0 seldom: bool =
 export struct Lives {
   first: IdMaps.IdMap(Lir.RegId, u32)          // By value its first stretch in [segments] and 1, or 0 for one that nobody names,
   last: IdMaps.IdMap(Lir.RegId, u32)           // and its last one.
-  weight: IdMaps.IdMap(Lir.RegId, u32)         // By value what it would cost to keep it in the frame: its uses, ten times as many for each loop.
-  depth: &[u32]          // By instruction how many loops it stands in.
+  weight: IdMaps.IdMap(Lir.RegId, u32)         // By value what it would cost to keep it in the frame: the costs of its uses.
+  heat: &[u32]           // By instruction what it counts, in 64ths of one that runs once.
   segments: Lists.List(Segment)
   lost: Lists.List(Lost)
   deepest: u32           /// The most loops that an instruction stands in.
@@ -44,8 +53,8 @@ export struct Lives {
   seldom: Lists.List(u32)
 }
 
-/// How much an instruction counts by the loops around the one at [n].
-export positional fn cost_at(l: &Lives, n: u32) -> u32 { return costs[min(l.depth[n] else 0, 3)] }
+/// How much the instruction at [n] counts, by the loops around it and the share of its way.
+export positional fn cost_at(l: &Lives, n: u32) -> u32 { return l.heat[n] else 0 }
 
 /// Whether something still needs the value [v] at [point].
 export positional fn is_live(l: &Lives, v: Lir.RegId, point: u32) -> bool {
@@ -293,30 +302,199 @@ positional fn follow(
   }
 }
 
+// The share of a way that runs each time, in the parts that [shares] counts in.
+const whole: u32 = 1 << 16
+
+// What [shares] notes of the loops and the blocks of a function.
+struct Flow {
+  loop: &[Lir.LoopId?]   // By instruction the innermost loop that holds it, if any.
+  share: &[u32]          // By block how often it runs for once that the function does, in parts of [whole].
+  due: &[u32]            // By block how many ways into it have not been followed.
+  ready: &[u32]          // The blocks to look at, in the order in which they became so.
+  count: u32
+  stamp: &[u32]          // By block the one with a table that counted it last, and 1.
+}
+
+// Whether the way from the block [b] to the block [to] goes back to the head of a loop around it.
+positional fn goes_round(f: &Flow, c: &Lir.Code, g: &Graph, b: u32, to: u32) -> bool {
+  let first = g.head[to] else { return false }
+  let end = g.head[u64(to) + 1] else { return false }
+  var around = f.loop[sat((g.head[u64(b) + 1] else 1) - 1)] else { return false }
+  while true bound greatest(u32) {
+    let one = around
+    let loop = c.loop_of(one)
+    if loop.head >= first and loop.head < end { return true }
+    around = loop.parent else { return false }
+  }
+  return false
+}
+
+// Whether the block [to] is laid behind the body, or lies behind the innermost loop around the end of the block [b].
+positional fn leaves_for(f: &Flow, c: &Lir.Code, g: &Graph, b: u32, to: u32) -> bool {
+  let first = g.head[to] else { return false }
+  if (c.ins.used()[first] else Lir.Ins()).cold { return true }
+  let one = f.loop[sat((g.head[u64(b) + 1] else 1) - 1)] else { return false }
+  let loop = c.loop_of(one)
+  return first < loop.head or first > loop.end
+}
+
+// Brings [share] along the way from the block [b] to the block [to], if that does not go round.
+positional fn brings(f: &Flow, c: &Lir.Code, g: &Graph, b: u32, to: u32, share: u32) {
+  if f.goes_round(&c, &g, b, to) { return }
+  if let had = &f.share[to] { had = min(sat(had + share), whole) }
+  let due = f.due[to] else { return }
+  if due == 0 { return }
+  f.due[to] = due - 1 else { return }
+  if due == 1 {
+    f.ready[f.count] = to else { return }
+    f.count = sat(f.count + 1)
+  }
+}
+
+// The share that the way out of a loop from the block [b] takes: it is taken once for each time that the loop is
+// entered, so as often as the loop's head is come to from in front, which is [share] where that is not known.
+positional fn once(f: &Flow, c: &Lir.Code, g: &Graph, b: u32, share: u32) -> u32 {
+  let one = f.loop[sat((g.head[u64(b) + 1] else 1) - 1)] else { return share }
+  let head = g.of[c.loop_of(one).head] else { return share }
+  return f.share[head] else share
+}
+
+// How many places the table that ends the block [b] leads to, each counted once. Marks them with [b].
+positional fn places_of(f: &Flow, c: &Lir.Code, g: &Graph, b: u32) -> u32 {
+  var count: u32 = 0
+  for k in 0..exits(&c, &g, b) {
+    let to = exit(&c, &g, b, k)
+    if to == 0 or (f.stamp[to - 1] else 0) == sat(b + 1) { continue }
+    f.stamp[to - 1] = sat(b + 1) else { continue }
+    count = sat(count + 1)
+  }
+  return count
+}
+
+// Hands on the share of the block [b] to where the code goes from it.
+positional fn hands_on(f: &Flow, c: &Lir.Code, g: &Graph, b: u32) {
+  let share = f.share[b] else { return }
+  let i = last_of(&c, &g, b)
+  if i.op == .table {
+    // As counted, or else each place as often as the others.
+    var is_counted = true
+    for k in 0..exits(&c, &g, b) {
+      if (c.often.get(i64(i.disp) + k) else Operations.unknown) == Operations.unknown { is_counted = false }
+    }
+    let places = max(f.places_of(&c, &g, b), 1)
+    // The stamps tell the first of the entries that lead to a place, where the shares are even.
+    for k in 0..exits(&c, &g, b) {
+      let to = exit(&c, &g, b, k)
+      if to == 0 { continue }
+      var part: u32 = 0
+      if is_counted {
+        let often = c.often.get(i64(i.disp) + k) else 0
+        part = u32(min((u64(share) * often) >> 31, whole))
+      } else if (f.stamp[to - 1] else 0) == sat(b + 1) {
+        part = max(share / places, 1)
+        f.stamp[to - 1] = 0 else { continue }
+      }
+      f.brings(&c, &g, b, to - 1, part)
+    }
+    return
+  }
+  if i.op != .jcc {
+    let to = exit(&c, &g, b, 0)
+    if to != 0 { f.brings(&c, &g, b, to - 1, share) }
+    return
+  }
+  let taken = exit(&c, &g, b, 0)
+  let fall = exit(&c, &g, b, 1)
+  if taken == 0 or fall == 0 { return }
+  let leaves = f.leaves_for(&c, &g, b, taken - 1)
+  let falls_out = f.leaves_for(&c, &g, b, fall - 1)
+  var goes: u32 = share / 2
+  var stays: u32 = sat(share - goes)
+  if leaves != falls_out {
+    goes = if leaves then f.once(&c, &g, b, share) else share
+    stays = if falls_out then f.once(&c, &g, b, share) else share
+  } else if i.told != Lir.uncounted {
+    goes = u32(min((u64(share) * (i.told & 0xFFFFFFFF)) >> 31, share))
+    stays = sat(share - goes)
+  } else {
+    // The check in front of a table leads to one more of its places.
+    let next = last_of(&c, &g, fall - 1)
+    if next.op == .table {
+      goes = share / sat(f.places_of(&c, &g, fall - 1) + 1)
+      stays = sat(share - goes)
+    }
+  }
+  f.brings(&c, &g, b, taken - 1, max(goes, 1))
+  f.brings(&c, &g, b, fall - 1, max(stays, 1))
+}
+
+// By block how often it runs, for each of the [blocks] of [g].
+positional fn shares(c: &Lir.Code, room: &Supplies.Supply, g: &Graph, blocks: u32) -> &[u32] {
+  let f = stack(Flow)
+  f.loop = room.zeros(c.ins.count)
+  f.share = room.zeros(blocks)
+  f.due = room.zeros(blocks)
+  f.ready = room.zeros(blocks)
+  f.stamp = room.zeros(blocks)
+  if room.short { return f.share }
+  c.innermost_loops(f.loop)
+  for b in 0..blocks {
+    for k in 0..exits(&c, &g, b) {
+      let to = exit(&c, &g, b, k)
+      if to == 0 or f.goes_round(&c, &g, b, to - 1) { continue }
+      if let due = &f.due[to - 1] { due = sat(due + 1) }
+    }
+  }
+  for b in 0..blocks {
+    if (f.due[b] else 1) != 0 { continue }
+    // Where no way leads, the function begins, or nothing ever comes.
+    f.share[b] = whole else { break }
+    f.ready[f.count] = b else { break }
+    f.count = sat(f.count + 1)
+  }
+  var at: u32 = 0
+  while at < f.count bound greatest(u32) {
+    let b = f.ready[at] else { break }
+    f.hands_on(&c, &g, b)
+    at = sat(at + 1)
+  }
+  return f.share
+}
+
 /// Finds where all values of [c], which is code for [chip], are needed, into [to].
 export positional fn find(c: &Lir.Code, chip: Chips.Chip, room: &Supplies.Supply, to: &Lives) {
   let changed = Chips.row(chip).changed
   room.follow(&to.first, &c.regs)
   room.follow(&to.last, &c.regs)
   room.follow(&to.weight, &c.regs)
-  to.depth = room.zeros(c.ins.count)
+  to.heat = room.zeros(c.ins.count)
+  let depths: &[u32] = room.zeros(c.ins.count)
   let heads = stack(IdMaps.IdMap(Lir.RegId, u32))
   room.follow(&heads, &c.regs)
   let refs: &[Ref] = room.zeros(c.args.count)
   if room.short { return }
   c.loops.each(do = (_, one) {
     for i in one.head..=min(one.end, sat(c.ins.count - 1)) {
-      let d = to.depth[i] else { break }
-      to.depth[i] = sat(d + 1) else { break }
+      let d = depths[i] else { break }
+      depths[i] = sat(d + 1) else { break }
     }
   })
+  let g = stack(Graph)
+  let blocks = cut(&c, &room, &g)
+  if room.short { return }
+  let share = shares(&c, &room, &g, blocks)
+  if room.short { return }
   // Backwards, each operand in front of those of its value: what an instruction reads before what it writes.
   var made: u32 = 0
   for j in 0..c.ins.count {
     let n: u32 = sat(sat(c.ins.count - 1) - j)
     let i = c.ins.used()[n] else { break }
-    let depth = to.depth[n] else 0
-    let cost: u32 = if i.cold then 0 else costs[min(depth, 3)]
+    let depth = depths[n] else 0
+    let block = g.of[n] else { break }
+    let way = share[block] else { break }
+    let heat = max(u32((u64(costs[min(depth, 3)]) * way) >> 10), 1)
+    to.heat[n] = heat else { break }
+    let cost: u32 = if i.cold then 0 else heat
     to.deepest = max(to.deepest, depth)
     if i.op == .moves { room.push(&to.moves[min(depth, 3)], n) }
     if i.op == .call or i.op == .params or i.op == .leave { room.push(&to.agreed, n) }
@@ -343,9 +521,6 @@ export positional fn find(c: &Lir.Code, chip: Chips.Chip, room: &Supplies.Supply
       room.push(&to.lost, Lost(from = from, to = until, registers = written, seldom = i.cold and i.op == .call))
     }
   }
-  let g = stack(Graph)
-  let blocks = cut(&c, &room, &g)
-  if room.short { return }
   let m = stack(Marks)
   m.enters = room.zeros(blocks)
   m.leaves = room.zeros(blocks)

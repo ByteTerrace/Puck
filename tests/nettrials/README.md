@@ -1,10 +1,11 @@
 # Trials of the sign-ins and the storage clients
 
 A program with stand-ins for the services, which check what they get with [arithmetic of their own](judges.puck). All keys
-and tokens in it are made up.
+and tokens in it are made up. A stand-in takes only [requests of its own run](stands.puck), since other programs of the
+machine knock at ports too.
 
 ```
-puckc link src/azure src/git src/github tools/git/gitcommands.puck tests/nettrials src/net/native src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/nettrials.exe
+puckc link src/azure src/git src/github tools/git/gitcommands.puck src/site/site_git.puck src/site/site_git_lines.puck src/site/site_repositories.puck src/site/site_looks.puck tests/nettrials src/net/native src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/nettrials.exe
 out/nettrials.exe out/trial
 ```
 
@@ -14,6 +15,11 @@ sends one commit with something wrong in it, and a copy or a fetch has to refuse
 a history that it ends or goes on where it does not, has names that cannot be beside each other, and does not say what
 became of a push. What [the tool of Git](../../tools/git/gitcommands.puck) does with its user's sign-in from one start to
 the next is in [`git_tool_trials.puck`](git_tool_trials.puck). On Linux take `src/host/linux` and `--platform linux`.
+
+For the REST API of GitHub the [stand-in](github_rest_stand.puck) keeps bare repositories of Git in `out/trial/github`,
+and the copies of them lie in `out/trial/rest`. Behind a run Git itself can judge both, with
+`git -C out/trial/github/somebody/garden.git fsck --strict`. [`SiteGitTrials`](site_git_trials.puck) goes through all that
+the [workshop](../../src/site/README.md#worlds-on-github) does there, with two browsers in `out/trial/site`.
 
 `out/nettrials.exe live out/trial` goes to real accounts, by the variables that [`LiveTrials`](live_trials.puck) lists.
 
@@ -32,6 +38,6 @@ with the page, with 0 if all held, 1 if something did not, and 3 after 5 minutes
 paths of the link too, and `src/system/*.puck` with `src/system/web` besides.
 
 [PageGitTrials](../pagegittrials/page_git_trials.puck) does the trials of `src/git` and `src/github` in the same way. It is
-linked with `src/git`, `src/github` and `src/voice/ways/web/native.puck` besides, with all of these trials but `NetTrials`,
+linked with `src/git` and `src/github` besides, with all of these trials but `NetTrials`,
 `LiveTrials`, `WireTrials`, `JobTrials` and `GitToolTrials`, and takes the six addresses as its words. GitHub signs nobody
 in from a page, so the trials of that are refused there.

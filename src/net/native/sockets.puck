@@ -1,20 +1,28 @@
-/// Connections to a host by its name, over IPv4 and IPv6, with a time after which nobody waits any more. The module is
-/// raw because sockets take addresses. A page has none of these.
-raw module Sockets
+/// Connections to a host by its name, over IPv4 and IPv6, with a time after which nobody waits any more. A page has
+/// none of these.
+module Sockets
 import Durations
 import Os
 import Texts
 import Timers
 
-foreign c {
-  fn look_up(name: ptr, service: ptr, wants: ptr, to: ptr) -> i32
-  fn give_back(first: ptr)
-  fn make_socket(family: i32, kind: i32, protocol: i32) -> u64
-  fn control(s: u64, command: u32, value: ptr) -> i32
-  fn connect_to(s: u64, to: ptr, length: i32) -> i32
+unsafe {
+  foreign c {
+    fn look_up(name: ptr, service: ptr, wants: ptr, to: ptr) -> i32
+    fn give_back(first: ptr)
+    fn make_socket(family: i32, kind: i32, protocol: i32) -> u64
+    fn control(s: u64, command: u32, value: ptr) -> i32
+    fn connect_to(s: u64, to: ptr, length: i32) -> i32
+  }
 }
 
-fn library() -> ptr { return if Os.system == "win" then "ws2_32.dll" else "libc.so.6" }
+unsafe fn library() -> ptr { return if Os.system == "win" then "ws2_32.dll" else "libc.so.6" }
+
+/// The function [name] of the library of the system that has its sockets, or null.
+export unsafe fn net(name: ptr) -> ptr { return Os.symbol(library = library(), name = name) }
+
+/// The number by which that library knows the socket [s] of [Os]: on Linux a handle is one more than the descriptor.
+export positional fn own(s: u64) -> u64 { return if Os.system == "win" then s else wrap(s - 1) }
 
 // The most milliseconds of one look at a socket, behind which the clock is read again.
 const slice_most = 200
@@ -94,28 +102,28 @@ export enum Met { there unknown_name nobody }
 
 // A socket for IPv6 with the number that [Os] would give it.
 fn socket_v6() -> u64 {
-  let makes = Os.symbol(library = library(), name = "socket")
-  if makes == null { return 0 }
+  let makes = unsafe { net(name = "socket") }
+  if unsafe { makes == null } { return 0 }
   if Os.system == "win" {
-    let s = make_socket(at = makes, family = windows_v6, kind = stream, protocol = tcp)
+    let s = unsafe { make_socket(at = makes, family = windows_v6, kind = stream, protocol = tcp) }
     if s == greatest(u64) { return 0 }
-    let yes = stack(8)
-    store(u32, yes, 1)
-    let controls = Os.symbol(library = library(), name = "ioctlsocket")
-    if controls != null and control(at = controls, s = s, command = set_nonblocking, value = yes) == 0 { return s }
+    let yes = unsafe { stack(8) }
+    unsafe { store(u32, yes, 1) }
+    let controls = unsafe { net(name = "ioctlsocket") }
+    if unsafe { controls != null and control(at = controls, s = s, command = set_nonblocking, value = yes) == 0 } {
+      return s
+    }
     Os.close_socket(s = s)
     return 0
   }
-  // SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC. A handle of [Os] is one more than the descriptor.
-  let s = make_socket(at = makes, family = linux_v6, kind = linux_stream, protocol = tcp) & 0xFFFFFFFF
+  // SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC. A handle of [Os] is one more than the descriptor ([own]).
+  let s = unsafe { make_socket(at = makes, family = linux_v6, kind = linux_stream, protocol = tcp) & 0xFFFFFFFF }
   return if s > 0x7FFFFFFF then 0 else s + 1
 }
 
-positional fn connect_v6(s: u64, to: ptr) -> bool {
-  let connects = Os.symbol(library = library(), name = "connect")
-  if connects == null { return false }
-  let own: u64 = if Os.system == "win" then s else wrap(s - 1)
-  return connect_to(at = connects, s = own, to = to, length = address_v6_bytes) == 0
+positional unsafe fn connect_v6(s: u64, to: ptr) -> bool {
+  let connects = net(name = "connect")
+  return connects != null and connect_to(at = connects, s = own(s), to = to, length = address_v6_bytes) == 0
 }
 
 /// Connects to [port] of [host], a name or an address, and tries up to 16 of the addresses that a name has. Writes the
@@ -127,9 +135,9 @@ export fn connect(host: [u8], port: u32 in 1..=greatest(u16), until: Timers.Read
   // Winsock starts with the first socket of [Os].
   let first = Os.open_socket()
   if first != 0 { Os.close_socket(s = first) }
-  let looks = Os.symbol(library = library(), name = "getaddrinfo")
-  let gives = Os.symbol(library = library(), name = "freeaddrinfo")
-  if looks == null or gives == null { return .unknown_name }
+  let looks = unsafe { net(name = "getaddrinfo") }
+  let gives = unsafe { net(name = "freeaddrinfo") }
+  if unsafe { looks == null or gives == null } { return .unknown_name }
   let name = stack(Texts.Writer(to = stack([u8; name_room])))
   name.write(host)
   name.write("\0")
@@ -137,24 +145,26 @@ export fn connect(host: [u8], port: u32 in 1..=greatest(u16), until: Timers.Read
   let service = stack(Texts.Writer(to = stack([u8; port_room])))
   service.write_number(port)
   service.write("\0")
-  let wants = stack(addrinfo_bytes)       // SOCK_STREAM and TCP.
-  store(i32, wants + kind_at, stream)
-  store(i32, wants + protocol_at, tcp)
-  let found = stack(8)
-  if look_up(at = looks, name = address(name.to), service = address(service.to), wants = wants, to = found) != 0 {
+  let wants = unsafe { stack(addrinfo_bytes) }       // SOCK_STREAM and TCP.
+  unsafe { store(i32, wants + kind_at, stream) }
+  unsafe { store(i32, wants + protocol_at, tcp) }
+  let found = unsafe { stack(8) }
+  if unsafe {
+    look_up(at = looks, name = address(name.to), service = address(service.to), wants = wants, to = found) != 0
+  } {
     return .unknown_name
   }
-  let all = load(ptr, found)
-  var one = all
+  let all = unsafe { load(ptr, found) }
+  var one = unsafe { all }
   for _ in 0..addresses_most {
-    if one == null or to[0] != 0 or not Os.timer().is_before(until) { break }
-    let family = load(i32, one + family_at)
+    if unsafe { one == null or to[0] != 0 or not Os.timer().is_before(until) } { break }
+    let family = unsafe { load(i32, one + family_at) }
     // The two systems have the name and the address in another order.
-    let at = load(ptr, one + (if Os.system == "win" then windows_address_at else linux_address_at))
+    let at = unsafe { load(ptr, one + (if Os.system == "win" then windows_address_at else linux_address_at)) }
     let is_v4 = family == family_v4
     let s = if is_v4 then Os.open_socket() else socket_v6()
     if s != 0 {
-      let is_met = if is_v4 then Os.connect(s = s, to = at) else connect_v6(s, at)
+      let is_met = unsafe { if is_v4 then Os.connect(s = s, to = at) else connect_v6(s, at) }
       if is_met or (Os.unfinished() and ready(s = s, sends = true, until = until) and Os.connected(s = s)) {
         Os.send_at_once(s = s)
         to[0] = s
@@ -162,8 +172,8 @@ export fn connect(host: [u8], port: u32 in 1..=greatest(u16), until: Timers.Read
         Os.close_socket(s = s)
       }
     }
-    one = load(ptr, one + next_at)
+    unsafe { one = load(ptr, one + next_at) }
   }
-  give_back(at = gives, first = all)
+  unsafe { give_back(at = gives, first = all) }
   return if to[0] != 0 then .there else .nobody
 }

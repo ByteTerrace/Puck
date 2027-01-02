@@ -1,0 +1,6 @@
+src/host/web/panel
+src/host/web/editor
+src/editor
+examples/guide/interface
+examples/guide/page/upload_form.puck
+src/std

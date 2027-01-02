@@ -1,9 +1,10 @@
 /// Has a `puckc` check drawn programs, and reads what it said. The compiler is another process, and any one: so it can
 /// end by a fault or for want of memory without an end to the trial.
-raw module Verdicts
+module Verdicts
 import Children
 import FileSystem
 import Lists
+import Paths
 import Program
 import SystemErrors
 import Texts
@@ -12,7 +13,7 @@ import Texts
 export struct Verdict {
   code: u32 = 0      /// The code that it ended with, or [broken].
   word: [u8] = ""    /// The code of the first message, such as `X004`.
-  line: [u8] = ""    /// The line with that message.
+  line: [u8] = ""    /// The line with that message, or else what else is wrong.
   said: [u8] = ""    /// All that it said.
 }
 
@@ -53,6 +54,9 @@ export positional fn check(m: &Program.Program, puckc: [u8], words: [[u8]], path
   to.code = end.code
   to.line = first_error(to.said)
   to.word = word_of(to.line)
+  // A note that a program does not foresee fails it too, and so does an error that it foresees and nobody tells.
+  if to.line == "" { to.line = first_with(to.said, note) }
+  if to.line == "" { to.line = first_with(to.said, lack) }
   return is_right(&to)
 }
 
@@ -60,19 +64,23 @@ const other_way: [u8] = "// Right as well: "
 
 /// Whether the drawn program [text] says of itself that the compiler may refuse it with [word].
 export positional fn may_say(text: [u8], word: [u8]) -> bool {
-  if word == "" or not Texts.starts_with(text = text, front = other_way) { return false }
-  let rest = stack(Texts.Cursor(rest = text[length(other_way)..] else ""))
-  return Texts.trimmed(rest.read_part('\n')) == word
+  let said = Texts.without_start(text = text, front = other_way) else { return false }
+  return word != "" and Texts.trimmed(Texts.nth_part(said, '\n', 0)) == word
 }
 
 const mark: [u8] = "error "
+const note: [u8] = ": info "
+const lack: [u8] = ": missing expected diagnostic "
 
 /// The first line of [text] that tells an error, or nothing.
-export positional fn first_error(text: [u8]) -> [u8] {
+export positional fn first_error(text: [u8]) -> [u8] { return first_with(text, mark) }
+
+// The first line of [text] that has [part] in it, or nothing.
+positional fn first_with(text: [u8], part: [u8]) -> [u8] {
   let lines = stack(Texts.Cursor(rest = text))
   while lines.rest != "" bound greatest(u32) {
     let line = Texts.trimmed(lines.read_part('\n'))
-    if Texts.find(text = line, part = mark) != none { return line }
+    if Texts.contains(text = line, part = part) { return line }
   }
   return ""
 }
@@ -95,12 +103,14 @@ export positional fn told(m: &Program.Program, text: [u8], to: &Lists.List(Told)
   }
 }
 
-/// The first line that `check --each` told of [file], as [text] says, or nothing.
+/// The first line that `check --each` told of [file], as [text] says, or nothing. The folder does not count, since
+/// `check` writes a path without the `..` that it was given.
 export positional fn told_of(text: [u8], file: [u8]) -> [u8] {
   let lines = stack(Texts.Cursor(rest = text))
   while lines.rest != "" bound greatest(u32) {
     let line = lines.read_part('\n')
-    if length(line) == length(file) + 1 and Texts.starts_with(text = line, front = file) {
+    if Texts.starts_with(text = line, front = " ") or not Texts.ends_with(text = line, end = ":") { continue }
+    if Paths.name_of(line[0..sat(length(line) - 1)]) == Paths.name_of(file) {
       return Texts.trimmed(lines.read_part('\n'))
     }
   }
@@ -111,6 +121,10 @@ example {
   let line = first_error("a.puck:\n  a.puck:3:1: error X004: Example failed\n")
   line == "a.puck:3:1: error X004: Example failed" and word_of(line) == "X004"
   told_of("a.puck:\n  one\nb.puck:\n  two\n  three\n", "b.puck") == "two" and told_of("a.puck:\n", "b.puck") == ""
+  told_of("/out/ba.puck:\n  one\n/out/a.puck:\n  two\n", "../out/a.puck") == "two"
+  first_with("a.puck:3: unexpected diagnostic:\na.puck:3:7: info T032: One\n", note) == "a.puck:3:7: info T032: One"
+  let lacks = "a.puck:26: missing expected diagnostic E019 on this line"
+  first_with(lacks, lack) == lacks and first_error(lacks) == ""
   first_error("All checks passed.\n") == "" and word_of("") == ""
   may_say("// Right as well: R007\nmodule Made\n", "R007") and not may_say("// Right as well: R007\n", "X004")
   not may_say("module Made\n", "R007") and not may_say("// Right as well: \n", "")

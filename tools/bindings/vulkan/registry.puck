@@ -1,7 +1,6 @@
 /// What Khronos's registry of Vulkan (`vk.xml`) says of the types, values, constants, extensions and commands of a
-/// 64-bit desktop. The first thing that is missing or unknown is told, and [Registry.failed] says so from then on. The
-/// module is raw because Program is.
-raw module Registry
+/// 64-bit desktop. The first thing that is missing or unknown is told, and [Registry.failed] says so from then on.
+module Registry
 import Console
 import Integers
 import Lists
@@ -60,10 +59,7 @@ export positional fn fail(r: &Registry, first: [u8], name: [u8], second: [u8]) {
 // Whether a list of APIs with commas has Vulkan, and not only its safety critical sister.
 positional fn has_vulkan(list: [u8]) -> bool {
   let r = stack(Texts.Cursor(rest = list))
-  while true bound 64 {
-    let one = r.read_until(',') else { return r.rest == "vulkan" }
-    if one == "vulkan" { return true }
-  }
+  while r.rest != "" bound 64 { if r.read_part(',') == "vulkan" { return true } }
   return false
 }
 
@@ -239,8 +235,7 @@ export positional fn value(r: &Registry, name: [u8], to: &Value) {
 
 /// The first name of [number] in [group], or an empty text.
 export positional fn named(r: &Registry, group: [u8], number: i128) -> [u8] {
-  for one in r.values.used() { if one.group == group and one.number == number { return one.name } }
-  return ""
+  return first(for one in r.values.used() where one.group == group and one.number == number { one.name }) else ""
 }
 
 // The next number in `( 0 , 1 , 3 , 0 )`, whose last word can be a name.
@@ -432,7 +427,7 @@ positional fn declared(m: &Program.Program, r: &Registry, node: u32) -> Declared
   var at = sat(node + 1)
   while at < r.end(node) bound greatest(u32) {
     let text = if r.tree.name_of(at) == "comment" then "" else (r.tree.text_in(at, &m.room) else "")
-    if at < type and Texts.find(text = text, part = "const") != none { made.is_constant = true }
+    if at < type and Texts.contains(text = text, part = "const") { made.is_constant = true }
     if at > type and at < name {
       made.pointers = sat(made.pointers + u32(count(for c in text where c == '*')))
     }
@@ -479,12 +474,9 @@ export positional fn layout(m: &Program.Program, r: &Registry, name: [u8]) -> Si
     let part = if one.pointers > 0 then Size(bytes = 8, align = 8) else layout(&m, &r, one.type)
     let bytes = sat(part.bytes * max(one.count, 1))
     made.align = max(made.align, part.align)
-    made.bytes = if kind == "union" then max(made.bytes, bytes) else sat(rounded(made.bytes, part.align) + bytes)
+    made.bytes = if kind == "union" then max(made.bytes, bytes)
+        else sat(Integers.align_up_sat(x = made.bytes, to = part.align) + bytes)
   }
-  made.bytes = rounded(made.bytes, made.align)
+  made.bytes = Integers.align_up_sat(x = made.bytes, to = made.align)
   return made
-}
-
-positional fn rounded(n: u32, to: u32) -> u32 {
-  return Integers.align_up(x = n, to = max(to, 1)) else greatest(u32)
 }

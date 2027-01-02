@@ -1,0 +1,8 @@
+src/launcher
+src/host/gates.puck
+src/host/faults.puck
+src/host/store
+src/host/channeldownloads.puck
+src/host/storedhosts.puck
+src/host/installs.puck
+src/host/terminal.puck

@@ -9,7 +9,7 @@
 /// The functions of the system that the program imports are not bound: a call of one faults, and that is told.
 ///
 /// The cost is one copy of the program, and for each call that of clearing its cells.
-raw module Hosting
+module Hosting
 import Binaries
 import Bytes
 import Effort
@@ -69,17 +69,19 @@ export struct Host {
   windows: bool
   /// `fn(seat: u32, slot: u32, from: ptr, bytes: u64)`, for a host that holds code to the memory that it was given: the
   /// calls of the seat may use these bytes too, until other bytes take the same slot. Null for one that does not.
-  lend: ptr = null
+  lend: ptr = unsafe { null }
   /// Whether a browser runs the code, as a module of WebAssembly that is not laid by [lay] ([Trapping.lay_page]).
   in_page: bool = false
 }
 
-foreign puck {
-  fn place(bytes: ptr, count: u64, executable: u64) -> ptr
-  fn release(copy: ptr)
-  fn call(target: ptr, frame: ptr, ended: ptr) -> u32
-  fn enter(seat: u32)
-  fn give(seat: u32, slot: u32, from: ptr, bytes: u64)
+unsafe {
+  foreign puck {
+    fn place(bytes: ptr, count: u64, executable: u64) -> ptr
+    fn release(copy: ptr)
+    fn call(target: ptr, frame: ptr, ended: ptr) -> u32
+    fn enter(seat: u32)
+    fn give(seat: u32, slot: u32, from: ptr, bytes: u64)
+  }
 }
 
 /// A program that lies where it can run.
@@ -92,11 +94,7 @@ export struct Spot {
 }
 
 /// Whether [host] can run code.
-export positional fn is_there(host: Host) -> bool { return host.call != null }
-
-positional fn rounded(of: u64 in 0..=1 << 40, to: u64 in 1..=1 << 20) -> u64 {
-  return Integers.align_down(x = of + (to - 1), to = to)
-}
+export positional fn is_there(host: Host) -> bool { return unsafe { host.call != null } }
 
 /// Lays [image] into memory that can run. Returns `none`, and tells why in [told], where that cannot be.
 export positional fn lay(host: Host, image: &Binaries.Image, room: &Supplies.Supply, told: &Texts.Writer) -> Spot? {
@@ -104,9 +102,9 @@ export positional fn lay(host: Host, image: &Binaries.Image, room: &Supplies.Sup
   if not Binaries.bind(to = &slots, image = &image, folded = host.windows, from = &room.from, told = &told) {
     return none
   }
-  let code: u64 = rounded(min(length(image.code), 1 << 32), page)
-  let data: u64 = rounded(min(sat(code + length(image.constants)), 1 << 33), page)
-  let imports: u64 = rounded(min(sat(data + u64(image.data)), 1 << 34), align)
+  let code: u64 = Integers.round_up(x = min(length(image.code), 1 << 32), to = page)
+  let data: u64 = Integers.round_up(x = min(sat(code + length(image.constants)), 1 << 33), to = page)
+  let imports: u64 = Integers.round_up(x = min(sat(data + u64(image.data)), 1 << 34), to = align)
   let total: u64 = sat(imports + 8 * u64(length(slots.places)))
   if total > Binaries.most_bytes {
     Binaries.too_large(told = &told)
@@ -117,60 +115,60 @@ export positional fn lay(host: Host, image: &Binaries.Image, room: &Supplies.Sup
     told.write("out of memory running the program")
     return none
   }
-  Bytes.copy(to = address(all), from = address(image.code), count = length(image.code))
-  Bytes.copy(to = address(all) + code, from = address(image.constants), count = length(image.constants))
+  unsafe { Bytes.copy(to = address(all), from = address(image.code), count = length(image.code)) }
+  unsafe { Bytes.copy(to = address(all) + code, from = address(image.constants), count = length(image.constants)) }
   for k in 0..length(slots.places) {
     slots.places[k] = imports + 8 * u64(k) else { break }
   }
   let written = &all[0..length(image.code)] else { return none }
   let places = Binaries.Places(code = 0, constants = code, data = data)
   if not Binaries.settle(image = &image, code = written, at = places, slots = &slots, told = &told) { return none }
-  let at = place(at = host.place, bytes = address(all), count = total + 1, executable = code)
-  if at == null {
+  let at = unsafe { place(at = host.place, bytes = address(all), count = total + 1, executable = code) }
+  if unsafe { at == null } {
     told.write("cannot allocate executable memory")
     return none
   }
-  enter(at = host.enter, seat = 0)
-  return Spot(
-    at = at,
-    data = data,
-    bytes = min(u64(image.data), 2147479551),
-    constants = code,
-    length = min(length(image.constants), 2147479551),
-  )
+  unsafe { enter(at = host.enter, seat = 0) }
+  return unsafe {
+    Spot(
+      at = at,
+      data = data,
+      bytes = min(u64(image.data), 2147479551),
+      constants = code,
+      length = min(length(image.constants), 2147479551),
+    )
+  }
 }
 
 /// Has the thread that calls this make the calls of the seat [seat] from here on ([Ended.seat]).
-export positional fn enter_seat(host: Host, seat: u32) { enter(at = host.enter, seat = seat) }
+export positional fn enter_seat(host: Host, seat: u32) { unsafe { enter(at = host.enter, seat = seat) } }
 
 /// Says to [host] that the calls of the seat [seat] may use the [bytes] bytes at [from], in slot [slot] of those that
 /// it lends: [run] takes slot 0 for its frame, and the others are for who calls.
-export positional fn lend(host: Host, seat: u32, slot: u32, from: ptr, bytes: u64) {
+export positional unsafe fn lend(host: Host, seat: u32, slot: u32, from: ptr, bytes: u64) {
   if host.lend != null { give(at = host.lend, seat = seat, slot = slot, from = from, bytes = bytes) }
 }
 
 /// The cells of the program, as they are now.
 export positional fn cells(spot: Spot) -> &[u8] {
-  return view_from_pointer(&[u8], spot.at + spot.data, spot.bytes)
+  return unsafe { view_from_pointer(&[u8], spot.at + spot.data, spot.bytes) }
 }
 
 /// The constants of the program, among which those of a module of WebAssembly has its cells.
 export positional fn constants(spot: Spot) -> &[u8] {
-  return view_from_pointer(&[u8], spot.at + spot.constants, spot.length)
+  return unsafe { view_from_pointer(&[u8], spot.at + spot.constants, spot.length) }
 }
 
 /// Puts zeros into all cells.
-export positional fn clear(spot: Spot) { Bytes.fill(to = spot.at + spot.data, value = 0, count = spot.bytes) }
+export positional fn clear(spot: Spot) {
+  unsafe { Bytes.fill(to = spot.at + spot.data, value = 0, count = spot.bytes) }
+}
 
 /// Calls the function that begins [offset] bytes into the code with [frame], on a stack of its own, and says in [ended]
 /// how that ended. [ended] keeps its room for words.
 export positional fn run(host: Host, spot: Spot, offset: u32, frame: &[u8], ended: &Ended) {
-  ended.way = .returned
-  ended.count = 0
-  ended.address = 0
   ended.is_first = true
-  lend(host, ended.seat, 0, address(frame), length(frame))
-  ended.line = call(at = host.call, target = spot.at + u64(offset), frame = address(frame), ended = address(ended))
+  run_again(host, spot, offset, frame, &ended)
 }
 
 /// Does what [run] does for a call behind one of [run] of the same function, on the stack that is there.
@@ -178,8 +176,10 @@ export positional fn run_again(host: Host, spot: Spot, offset: u32, frame: &[u8]
   ended.way = .returned
   ended.count = 0
   ended.address = 0
-  lend(host, ended.seat, 0, address(frame), length(frame))
-  ended.line = call(at = host.call, target = spot.at + u64(offset), frame = address(frame), ended = address(ended))
+  unsafe { lend(host, ended.seat, 0, address(frame), length(frame)) }
+  unsafe {
+    ended.line = call(at = host.call, target = spot.at + u64(offset), frame = address(frame), ended = address(ended))
+  }
 }
 
-export positional fn close(host: Host, spot: Spot) { release(at = host.release, copy = spot.at) }
+export positional fn close(host: Host, spot: Spot) { unsafe { release(at = host.release, copy = spot.at) } }

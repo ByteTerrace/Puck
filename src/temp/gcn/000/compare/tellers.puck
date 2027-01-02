@@ -1,0 +1,31 @@
+/// Writes down what a tick comes to as `reference/outing/lines.h` does: a line for each thing, with a name, a number
+/// and its words in hexadecimal.
+module Tellers
+import Frames
+import Gekkos
+import Points
+import Texts
+
+const digits = "0123456789abcdef"
+export positional fn line(w: &Texts.Writer, name: [u8], n: u32) {
+  w.write("\n")
+  w.write(name)
+  w.write_number(n)
+}
+export positional fn word(w: &Texts.Writer, x: u32) {
+  let t = stack([u8; 9])
+  t[0] = ' '
+  for i in 0..8 { t[i + 1] = digits[(x >> (28 - i * 4)) & 15] }
+  w.write(t)
+}
+export positional fn whole(w: &Texts.Writer, x: i32) { word(&w, wrap(u32(x))) }
+export positional fn flag(w: &Texts.Writer, is: bool) { word(&w, if is then 1 else 0) }
+export positional fn single(w: &Texts.Writer, x: Gekkos.Single) { word(&w, x.bits) }
+export positional fn point(w: &Texts.Writer, p: Points.Point) {
+  word(&w, p.x.bits)
+  word(&w, p.y.bits)
+  word(&w, p.z.bits)
+}
+export positional fn frame(w: &Texts.Writer, f: Frames.Frame) {
+  for i in 0..3 { for k in 0..4 { word(&w, f.rows[i][k].bits) } }
+}

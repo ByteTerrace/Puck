@@ -1,18 +1,18 @@
 /// Makes a file or a folder one that cannot be read or written, and one that can be again, as the system does it: with
 /// a refusal for everybody on Windows, and with the modes on Linux. For trials of what a program does then. The root of
 /// a Linux is refused nothing, so [is_shut] has to be asked before a trial counts.
-// Raw: runs programs of the system.
-raw module Blocks
+module Blocks
 import Arenas
 import Children
 import FileSystem
-import Lists
 import Os
 import Pages
+import Sha256
 import Supplies
 import Surroundings
 import SystemErrors
 import Texts
+import Views
 import WholeFiles
 
 /// Runs the program at [path] with [arguments], for 20 seconds at most. The front of what it said goes to [to] and its
@@ -25,16 +25,16 @@ export positional fn run(path: [u8], arguments: [[u8]], to: &[u8], count: &[u64;
   if not arena.open(by = &system, first = 1 << 22) { return none }
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
-  let said = stack(Lists.List(u8))
   let order = Children.Order(path = path, output = .pipe)
   let why = stack(SystemErrors.Failure)
   let within = Children.Within(milliseconds = 20000, bytes = 1 << 20)
-  let end: Children.End? = Children.run(order, arguments, within, &room, &said, &why)
-  let some = said.used()
-  count[0] = min(length(some), length(to))
-  for i in 0..min(length(some), length(to)) { to[i] = some[i] }
+  let got = Children.output(order, arguments, within, &room, &why)
+  let some = got.text
+  let kept = min(length(some), length(to))
+  Views.copy(to = &to[0..kept], from = some[0..kept])
+  count[0] = kept
   arena.close()
-  let own = end else { return none }
+  let own = got.end else { return none }
   return own.code
 }
 
@@ -58,8 +58,8 @@ positional fn tool(name: [u8], arguments: [[u8]]) {
 }
 
 /// Writes a path as the shell of the system takes it: that of Windows reads what follows a / as a wish.
-export positional fn write_path(w: &Texts.Writer, path: [u8]) {
-  for c in path { w.write([if is_windows and c == '/' then '\\' else c]) }
+positional fn write_path(w: &Texts.Writer, path: [u8]) {
+  if is_windows { w.write_replaced(text = path, part = "/", with = "\\") } else { w.write(path) }
 }
 
 const is_windows: bool = Os.system == "win"
@@ -96,13 +96,30 @@ export positional fn shut_folder(path: [u8], yes: bool) {
   }
 }
 
-foreign c { fn own_number() -> u32 }
+unsafe { foreign c { fn own_number() -> u32 } }
 
 /// Ends this program at once, as when somebody pulls the plug on it: nothing is written to its end and nothing let go.
 export positional fn die() {
-  let asks = if is_windows then Os.symbol(library = "kernel32.dll", name = "GetCurrentProcessId")
-      else Os.symbol(library = "libc.so.6", name = "getpid")
-  if asks != null { Os.end_process(process = own_number(at = asks)) }
+  let asks = unsafe {
+    if is_windows then Os.symbol(library = "kernel32.dll", name = "GetCurrentProcessId")
+        else Os.symbol(library = "libc.so.6", name = "getpid")
+  }
+  if unsafe { asks != null } { unsafe { Os.end_process(process = own_number(at = asks)) } }
+}
+
+/// What stands for the bytes of a file, for a trial that holds it against itself later: whether it was read, how many
+/// bytes there are, and the first half of their digest.
+export struct Mark { is_there: bool = false count: u64 = 0 one: u64 = 0 two: u64 = 0 }
+
+/// The mark of the file at [path], with a NUL behind it, which is read into [room]. A file that cannot be read whole
+/// has the mark of none.
+export positional fn mark_of(path: [u8], room: &[u8]) -> Mark {
+  let got = WholeFiles.read(path, &room)
+  if got.found != .there { return Mark() }
+  let digest = stack([u8; 32])
+  Sha256.hash(data = room[0..got.count] else "", out = digest)
+  let at = unsafe { address(digest) }
+  return unsafe { Mark(is_there = true, count = got.count, one = load(u64, at), two = load(u64, at + 8)) }
 }
 
 /// Whether the file at [path], with a NUL behind it, is really one that this program cannot read.

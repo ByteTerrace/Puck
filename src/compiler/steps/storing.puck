@@ -47,7 +47,7 @@ export positional fn copies(l: &Lowered.Lowered, to: Lowered.Place, from: Lowere
 }
 
 /// Writes zeros over [bytes] bytes at [to].
-export positional fn clears(l: &Lowered.Lowered, to: Lowered.Place, bytes: u32) {
+positional fn clears(l: &Lowered.Lowered, to: Lowered.Place, bytes: u32) {
   let quad = Pir.vector(kind = .u32, lanes = 4)
   if bytes <= most_plain {
     pieces(&l, bytes, (type, at) { l.write(l.zero(type), Lowered.behind(to, at), .none) })
@@ -61,7 +61,6 @@ export positional fn clears(l: &Lowered.Lowered, to: Lowered.Place, bytes: u32) 
 // Shows how [bytes] bytes are cut: as many of 16 as there are, and then shorter ones.
 positional fn pieces(l: &Lowered.Lowered, bytes: u32, do: fn(type: Pir.Type, at: u32)) {
   var at: u32 = 0
-  let _ = l.region
   while at < bytes bound most_pieces {
     let left = bytes - at
     let size: u32 = if left >= 16 then 16
@@ -77,16 +76,16 @@ positional fn pieces(l: &Lowered.Lowered, bytes: u32, do: fn(type: Pir.Type, at:
 }
 
 /// The place [k] times [bytes] behind [from].
-export positional fn step(l: &Lowered.Lowered, from: Lowered.Place, k: u32, bytes: u32) -> Lowered.Place {
+positional fn step(l: &Lowered.Lowered, from: Lowered.Place, k: u32, bytes: u32) -> Lowered.Place {
   let made = l.give(Pir.Step(op = .index, number = max(bytes, 1)), stack([from.base, k]), Pir.single(kind = .ptr))
   return Lowered.Place(base = made, at = from.at)
 }
 
 /// A loop whose turn is written: its step, the number of the turn, the number of turns and the region around it.
-export struct Turning { row: u32 = 0 k: u32 = 0 count: u32 = 0 around: u32 = 0 }
+struct Turning { row: u32 = 0 k: u32 = 0 count: u32 = 0 around: u32 = 0 }
 
 /// Begins a loop of [count] turns, one at least, and writes into it until [ends].
-export positional fn begin(l: &Lowered.Lowered, count: u32) -> Turning {
+positional fn begin(l: &Lowered.Lowered, count: u32) -> Turning {
   return counted(&l, l.constant(Pir.single(kind = .u32), u128(count)), count)
 }
 
@@ -106,7 +105,7 @@ positional fn counted(l: &Lowered.Lowered, count: u32, most: i64) -> Turning {
   return Turning(row = row, k = k, count = count, around = around)
 }
 
-export positional fn ends(l: &Lowered.Lowered, one: Turning) {
+positional fn ends(l: &Lowered.Lowered, one: Turning) {
   let word = l.c.type(one.k)
   let next = l.both(.add, .proved, one.k, l.constant(word, 1))
   let _ = l.put(Pir.Step(op = .next, traits = .optional), stack([next, l.both(.less, .proved, next, one.count)]))
@@ -383,9 +382,7 @@ positional fn numbers_in(l: &Lowered.Lowered, type: u32) -> u64 depth Types.most
   let types = &l.types[0] else { return 1 }
   let is = types.row(type).is
   if is.form == .array { return sat((numbers_in(&l, is.of) else 1) * is.count) }
-  var all: u64 = 0
-  for one in types.atoms(type) { all = (all + max(l.plain(one).lanes, 1)) }
-  return all
+  return sum(for one in types.atoms(type) { u64(max(l.plain(one).lanes, 1)) })
 }
 
 // Writes the numbers of [run] as a value of [type], or as an array of such: a number for each place, or those of one

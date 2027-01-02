@@ -6,9 +6,12 @@ cellar tick 11653 holds 058e5b3718cdabc7b0ecd23729a7070d over 8 worlds
 cells tick 36000 holds 0eae6642127fb62f71cb6a6aa298802f
 clearing tick 36000 holds aa90021feb4680d8a958741df5e657fb
 court tick 36000 holds 48dc4a566bfdcd42defc36bc69cc464e
+doom tick 36000 holds 4417cdba37e7120343566a7132aecb9d
 east tick 36000 holds 203fe19e46d72cd122e15c3109b50838
 fell tick 12000 holds 24920a69a959df3efa6e876cb8e4a4bf
 gloves tick 36000 holds a4f547b306dab447723fc5cb01674f5d
+humblegamingbrick tick 36000 holds cf859d9b11b96d56a0d9de60a8cf3501
+humblegamingdeck tick 36000 holds 6e505d5a875e5d9385379a021e2e433e
 marks tick 36000 holds bd615bf46b870a7702a31f36d4a1ab83
 millipede tick 36000 holds 941c417b114e43371db6f065c312b91c
 moon tick 9000 holds 7d68e09d99767e4a3c95fdeaf4bfe3d9
@@ -16,9 +19,10 @@ moonbreaker tick 36000 holds 886d6ac3a24434142c5f88e22ebf5013
 moor tick 18000 holds efdc58bb4d3f3f650671cf8c1bfcc1de
 nightshift tick 36000 holds a05f0e24654b29a60ce5f67d5d99198c
 overland tick 36000 holds a196f37d463b9e824912474abd8c7038
-pinball tick 36000 holds 60e5e52fc5879462cf24318bb113e6ec
+pinball tick 36000 holds a8d0d02287362c941b5a21dcd7200bd7
 rustler tick 1200 holds d4b11c056e95ad3f6304897d3856603f
 scales tick 6000 holds c30cb6a2450a0e050d542093aca5269f
+selfmade tick 36000 holds 51585d17fee3dc941516114203aad6a6
 shoal tick 36000 holds c464b70990c84c50c7c6a4a6c3aadad5
 slice tick 36000 holds dbafbcd6d1d91ff560f3b4795ea2f3d6
 snowglobe tick 36000 holds 50c9a937dfc588992019dc5d1ff5cd63

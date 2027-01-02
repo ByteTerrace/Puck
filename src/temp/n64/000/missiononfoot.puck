@@ -1,0 +1,67 @@
+/// The last one, in which the player walks.
+module MissionOnFoot
+import Battles
+import Scripts
+import Singles
+
+// Numbers that the original writes out.
+const n4_5: Singles.Single = Singles.of("4.5")
+const n5_5: Singles.Single = Singles.of("5.5")
+
+// What it keeps in mind.
+const mission_ended: u32 = 0
+
+/// What happens once, when its time has come.
+export enum Cue: u8 { win = 0 fail = 1 enable_targets = 2 }
+
+/// What the mission knows when its level begins.
+export positional fn begin(b: &Battles.Battle) {
+  Scripts.when(&b, u8(Cue.enable_targets), 1, 1, 0, 0)
+  b.story.facts[mission_ended] = 0
+}
+
+/// What it looks after in each tick.
+export positional fn update(b: &Battles.Battle) {
+  if b.story.facts[mission_ended] == 0 {
+    if Scripts.counter(b, 1) == 0x25 and Scripts.counter(b, 2) == 0xF {
+      b.story.facts[mission_ended] = 1
+      Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 0)
+      Scripts.play_short(&b, 0)
+      Scripts.after(&b, u8(Cue.win), n5_5)
+    } else if Scripts.counter(b, 1) == 0x25 and Scripts.mark_of(b, 4) == 1 {
+      b.story.facts[mission_ended] = 1
+      Scripts.queue_song(&b, "MUSICRNG_LevelSettings", 0)
+      Scripts.play_short(&b, 1)
+      Scripts.after(&b, u8(Cue.fail), n4_5)
+    }
+    if Scripts.mark_of(b, 3) == 0 and Scripts.counter(b, 3) > 0 {
+      if Scripts.counter(b, 3) == wrap(0xF - Scripts.counter(b, 2)) {
+        Scripts.mark(&b, 3, 1)
+      }
+    }
+  }
+}
+
+/// Has one of these happen.
+export positional fn play(b: &Battles.Battle, cue: u8) {
+  let which = Cue(cue) else { return }
+  match which {
+    win { win(&b) }
+    fail { fail(&b) }
+    enable_targets { enable_targets(&b) }
+  }
+}
+
+positional fn win(b: &Battles.Battle) {
+  Scripts.win(&b)
+}
+
+positional fn fail(b: &Battles.Battle) {
+  Scripts.fail(&b)
+}
+
+positional fn enable_targets(b: &Battles.Battle) {
+  for i in 0xA..0x19 {
+    Scripts.mark(&b, i, 1)
+  }
+}

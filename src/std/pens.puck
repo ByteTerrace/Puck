@@ -83,6 +83,60 @@ workload(n: u32, had: u32 in 1..=64) {
 }
 export positional fn long(p: &Pen, n: u64) -> u64 { return p.number(n, 8) }
 
+/// Passes a number in as few bytes as it takes, seven bits in each, as [Readers.leb] reads it.
+export positional fn leb(p: &Pen, n: u64) -> u64 {
+  if not p.writes { return p.bytes.leb(64) }
+  let room = stack([u8; 10])
+  var rest = n
+  var count: u32 in 0..=10 = 0
+  while count < 10 bound 11 {
+    let low: u8 = wrap(rest & 127)
+    rest = rest >> 7
+    room[count] = if rest == 0 then low else low | 128
+    count += 1
+    if rest == 0 { break }
+  }
+  let _ = p.raw_bytes(room[0..count])
+  return n
+}
+
+/// Passes a number of 32 bits as [leb] does. One that is read and has more is refused.
+export positional fn leb_word(p: &Pen, n: u32) -> u32 {
+  if p.writes {
+    let _ = p.leb(n)
+    return n
+  }
+  return wrap(u32(p.bytes.leb(32)))
+}
+
+property(n: u64, shift: u32 in 0..64) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let p = stack(Pen)
+  let one = n >> shift
+  p.write(&arena.source)
+  let _ = p.leb(one)
+  let _ = p.leb_word(wrap(one))
+  let text = p.text.used()
+  // Seven bits in each byte, and one byte for 0.
+  let size = (bits(u64) - min(lzcnt(one), bits(u64) - 1) + 6) / 7
+  length(text) > size
+  p.read(text, &arena.source)
+  p.leb(0) == one
+  length(text) - length(p.bytes.rest) == size
+  p.leb_word(0) == wrap(u32(one & greatest(u32)))
+  p.is_whole() and length(p.bytes.rest) == 0
+}
+
+workload(n: u32 in 0..=5000, had: u32 in 1..=64) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let p = stack(Pen)
+  p.write(&arena.source)
+  let _ = p.raw_bytes(stack([u8; 64])[0..had])
+  p.leb_word(n)
+}
+
 /// Passes whether something is so, in 8 bits: 1 or 0. Any other byte is refused as if the text ended there, so what is
 /// read has one spelling.
 export positional fn flag(p: &Pen, is: bool) -> bool {
@@ -189,6 +243,23 @@ workload(had: u32 in 1..=64) {
   p.write(&arena.source)
   let _ = p.raw_bytes(stack([u8; 64])[0..had])
   p.digest(stack([u8; digest_bytes]))
+}
+
+/// Returns a list of [item] alone, in room that [p] has, or an empty one if there is none: for a list of a record that
+/// is to be written.
+export positional fn one(p: &Pen, item: T) -> [T] where T in zeroed {
+  let made = alloc([T; 1], &p.from) else { return [] }
+  made[0] = item
+  return made
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let p = stack(Pen)
+  p.write(&arena.source)
+  let alone = one(&p, 7u32)
+  length(alone) == 1 and alone[0] == 7
 }
 
 /// Passes how many [items] there are, in 32 bits, and each of them by [each].

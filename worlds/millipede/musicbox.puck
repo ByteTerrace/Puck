@@ -4,7 +4,9 @@
 /// is that of everybody who was woken. A tick is 400 pairs of samples at 24 kHz.
 module Musicbox
 import Cars
+import Lcg32
 import Tune
+import Synths
 
 input game: Millipede
 
@@ -69,17 +71,10 @@ positional fn held(x: i32 in -400000..=400000) -> i16 {
   return clamp(if x < 0 then -soft else soft)
 }
 
-// A wave without corners, from -4096 to 4096, once in 2^32.
-positional fn wave(phase: u32) -> i32 in -4096..=4096 {
-  let x: i32 in -128..=127 = clamp(i32(phase >> 24) - 128)
-  let y = x * (128 - abs(x))
-  return clamp(y)
-}
-
 // Two or three octaves below what the car sings, about 60 to 200 hertz.
 positional fn low_note(kind: Cars.Kind, chord: u32) -> u32 in 1..=4000 {
   let four = tunes[u32(kind)]
-  var pitch: u32 = match chord { 0 { four.x } 1 { four.y } 2 { four.z } else { four.w } }
+  var pitch = four[min(chord, 3)]
   for _ in 0..5 { if pitch > 230 { pitch /= 2 } }
   return clamp(pitch, 1, 4000)
 }
@@ -116,7 +111,7 @@ fn accompany(own: &State, game: Millipede.State) {
   }
   if awake >= 4 and at % 3 == 1 {
     let four = tunes[1 + at % 8]
-    let pitch = match chord { 0 { four.x } 1 { four.y } 2 { four.z } else { four.w } }
+    let pitch = four[chord]
     strike(
       own = &own,
       pitch = clamp(pitch * 2, 400, 3200),
@@ -234,7 +229,7 @@ tick {
   let chord = game.tune.notes / 16 % 4
   if let kind = game.tune.sung {
     let four = tunes[u32(kind)]
-    let pitch: u32 in 1..=4000 = clamp(match chord { 0 { four.x } 1 { four.y } 2 { four.z } else { four.w } }, 1, 4000)
+    let pitch: u32 in 1..=4000 = clamp(four[chord], 1, 4000)
     // The cars stand from left to right as they do on the screen.
     let bar = max(game.train.count, 1)
     let pan: i32 in -16..=16 = clamp(12 - i32(game.tune.note * 24 / bar))
@@ -304,8 +299,7 @@ tick {
   if let note = game.land.sung {
     // A sleeper sings: two hollow tones under what the car has, long enough to run into the next one.
     let four = tunes[note.kind]
-    let own_pitch: u32 = match note.step { 0 { four.x } 1 { four.y } 2 { four.z } else { four.w } }
-    var pitch: u32 in 1..=4000 = clamp(own_pitch, 1, 4000)
+    var pitch: u32 in 1..=4000 = clamp(four[note.step], 1, 4000)
     for _ in 0..4 { if pitch > 420 { pitch = max(pitch / 2, 1) } }
     strike(own = &state, pitch = pitch, level = 2600, dies = 520, second = 2600, times = 3, bend = 0, pan = 8)
     strike(own = &state, pitch = pitch * 2, level = 900, dies = 300, second = 0, times = 2, bend = 6, pan = 8)
@@ -313,7 +307,7 @@ tick {
   if let kind = game.land.rings {
     // A reed: a soft bell, high above.
     let four = tunes[u32(kind)]
-    let pitch = match chord { 0 { four.x } 1 { four.y } 2 { four.z } else { four.w } }
+    let pitch = four[chord]
     strike(
       own = &state,
       pitch = clamp(pitch * 2, 400, 3200),
@@ -389,11 +383,11 @@ tick {
   let kettles = count(for i in 0..game.train.count where game.train.cars[game.train.order[i]].kind == .kettle)
   // The motors hum the ground note of the chord, or its fifth, or its octave: they have three gears.
   let four = tunes[0]
-  let ground = (match chord { 0 { four.x } 1 { four.y } 2 { four.z } else { four.w } }) * hertz / 2
+  let ground = four[chord] * hertz / 2
   let wants_drone: u32 = if pace < 4 then ground else if pace < 11 then ground / 2 * 3 else ground * 2
   drone = wrap(drone + wants_drone / 24 - drone / 24)
   for i in 0..samples {
-    bits = wrap(bits * 1664525 + 1013904223)
+    bits = Lcg32.next(bits)
     let noise = i32(bits >> 19) - 4096
     slow = clamp(slow + (noise * 8 - slow) / 20)
     hum = wrap(hum + drone)
@@ -405,7 +399,7 @@ tick {
       let voice = &played[v]
       if voice.level == 0 { continue }
       voice.phase = wrap(voice.phase + voice.step)
-      let tone = wave(voice.phase) + wave(wrap(voice.phase * voice.times)) * voice.second / 4096
+      let tone = Synths.wave(voice.phase) + Synths.wave(wrap(voice.phase * voice.times)) * voice.second / 4096
       let loud = tone * voice.level / 4096
       left = clamp(left + loud * (20 - voice.pan) / 20)
       right = clamp(right + loud * (20 + voice.pan) / 20)
@@ -415,10 +409,12 @@ tick {
       }
     }
     // The motors hum, louder the more is asked of them, and the wheels grind.
-    let motor = (wave(hum) + wave(wrap(hum * 3)) / 3) * (260 + revs / 9 + i32(min(kettles, 4)) * 60) / 4096
-        + wave(whine) * revs / 60000
+    let motor = (Synths.wave(hum) + Synths.wave(wrap(hum * 3)) / 3)
+        * (260 + revs / 9 + i32(min(kettles, 4)) * 60)
+        / 4096
+        + Synths.wave(whine) * revs / 60000
     let sand = slow * pace / 260
-    let ring = (wave(metal) + wave(wrap(metal * 3 / 2 + metal / 7))) * clank / 12000
+    let ring = (Synths.wave(metal) + Synths.wave(wrap(metal * 3 / 2 + metal / 7))) * clank / 12000
     let knock = slow * thud / 9000
     let air = noise * hiss / 14000
     let sticks = (noise - slow / 8) * shaker / 13000 + slow * snare / 11000 + noise * snare / 20000

@@ -185,10 +185,38 @@ positional fn fir5(x: &[i16], num: [i16], n: i32) {
   }
 }
 
+/// Gives the autocorrelations [ac] of the lags up to [order] a noise floor at -40 dB and tapers them with a bell curve
+/// over the lags, which keeps the recursion of [celt_lpc] stable.
+export positional fn lag_window(ac: &[i32], order: i32) {
+  ac[0] = wrap(ac[0] + (ac[0] >> 13)) else { return }
+  for i in 1..=order {
+    // ac(i) *= exp(-.5*(2*M_PI*.002*i)*(2*M_PI*.002*i));
+    ac[i] = wrap(ac[i] - OpusMaths.mult16_32_q15(wrap(2 * i * i), ac[i])) else { return }
+  }
+}
+
+/// Widens the peaks of the predictor [lpc]: its factor at each place is multiplied by [by], in Q15, to the power of
+/// that place counted from 1.
+export positional fn widen_lpc(lpc: &[i16], by: i16) {
+  var power: i16 = 32767
+  for i in 0..length(lpc) {
+    power = wrap(OpusMaths.mult16_16_q15(by, power))
+    lpc[i] = wrap(OpusMaths.mult16_16_q15(lpc[i], power))
+  }
+}
+
+// Where the top of a parabola through three correlations a step apart leans: -1 towards [before], 1 towards [after],
+// or 0.
+positional fn lean(before: i32, at: i32, after: i32) -> i32 {
+  // 22938 is 0.7 in Q15
+  if after - before > OpusMaths.mult16_32_q15(22938, wrap(at - before)) { return 1 }
+  if before - after > OpusMaths.mult16_32_q15(22938, wrap(at - after)) { return -1 }
+  return 0
+}
+
 /// See `pitch_downsample` of the reference.
 export positional fn pitch_downsample(x0: [i32], x1: [i32], x_lp: &[i16], len: i32, c: i32) {
   let ac = stack([i32; 5])
-  var tmp: i16 = 32767
   let lpc = stack([i16; 4])
   let lpc2 = stack([i16; 5])
   let c1: i16 = 26214        // 26214 is 0.8 in Q15
@@ -223,18 +251,9 @@ export positional fn pitch_downsample(x0: [i32], x1: [i32], x_lp: &[i16], len: i
     x_lp[0] = wrap(x_lp[0] + ((x1[1] >> wrap(shift + 2)) + (x1[0] >> wrap(shift + 1)))) else { return }
   }
   let _ = celt_autocorr(x_lp, &ac, [], 0, 4, len >> 1)
-  // Noise floor -40 dB
-  ac[0] = wrap(ac[0] + (ac[0] >> 13))
-  // Lag windowing
-  for i in 1..=4 {
-    // ac(i) *= exp(-.5*(2*M_PI*.002*i)*(2*M_PI*.002*i));
-    ac[i] = wrap(ac[i] - OpusMaths.mult16_32_q15(wrap(2 * i * i), ac[i]))
-  }
+  lag_window(&ac, 4)
   celt_lpc(&lpc, ac, 4)
-  for i in 0..4 {
-    tmp = wrap(OpusMaths.mult16_16_q15(29491, tmp))        // 29491 is 0.9 in Q15
-    lpc[i] = wrap(OpusMaths.mult16_16_q15(lpc[i], tmp))
-  }
+  widen_lpc(&lpc, 29491)        // 29491 is 0.9 in Q15
   // Add a zero
   lpc2[0] = wrap(i32(lpc[0]) + 3277)        // 3277 is 0.8 in Q12
   lpc2[1] = wrap(lpc[1] + OpusMaths.mult16_16_q15(c1, lpc[0]))
@@ -328,25 +347,13 @@ export positional fn pitch_search(x_lp: [i16], y: &[i16], len: i32, max_pitch: i
     maxcorr = max(maxcorr, sum_)
   }
   find_best_pitch(&xcorr, &y, len >> 1, max_pitch >> 1, &best_pitch, wrap(shift + 1), maxcorr)
-  var offset: i32
+  var offset: i32 = 0
   // Refine by pseudo-interpolation
   if best_pitch[0] > 0 and best_pitch[0] < (max_pitch >> 1) - 1 {
     let a_: i32 = xcorr[best_pitch[0] - 1] else 0
     let b_: i32 = xcorr[best_pitch[0]] else 0
     let c: i32 = xcorr[best_pitch[0] + 1] else 0
-    // 22938 is 0.7 in Q15
-    if c - a_ > OpusMaths.mult16_32_q15(22938, wrap(b_ - a_)) {
-      offset = 1
-    } else {
-      // 22938 is 0.7 in Q15
-      if a_ - c > OpusMaths.mult16_32_q15(22938, wrap(b_ - c)) {
-        offset = -1
-      } else {
-        offset = 0
-      }
-    }
-  } else {
-    offset = 0
+    offset = lean(a_, b_, c)
   }
   pitch[0] = wrap(2 * best_pitch[0] - offset) else { return }
 }
@@ -493,18 +500,7 @@ export positional fn remove_doubling(
     let x_8 = x[x_at - (t + k - 1)..] else { return 0 }
     xcorr[k] = inner_prod(x_7, x_8, n)
   }
-  var offset: i32
-  // 22938 is 0.7 in Q15
-  if xcorr[2] - xcorr[0] > OpusMaths.mult16_32_q15(22938, wrap(xcorr[1] - xcorr[0])) {
-    offset = 1
-  } else {
-    // 22938 is 0.7 in Q15
-    if xcorr[0] - xcorr[2] > OpusMaths.mult16_32_q15(22938, wrap(xcorr[1] - xcorr[2])) {
-      offset = -1
-    } else {
-      offset = 0
-    }
-  }
+  let offset = lean(xcorr[0], xcorr[1], xcorr[2])
   if pg > g {
     pg = g
   }

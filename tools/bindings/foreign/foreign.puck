@@ -4,7 +4,7 @@
 /// and the results that we do not take. Returns 1 if something differs, and 2 if it could not compare.
 ///
 /// The sources are what is installed here: NuGet's cache, clang and the SDK of Vulkan. The tool fetches nothing.
-raw module Foreign takes Arenas, Bytes, Children, Console, Disk, Environment, Headers, Memory, Metadata, Models, Ours, Pages, Pairs, Phrases, Processes, Program, Services, Startup, Streams, Threads
+module Foreign
 import Console
 import Environment
 import FileSystem
@@ -20,7 +20,7 @@ import Program
 import SystemErrors
 import Texts
 
-entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 28) }
+entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 28) } }
 
 // How much a finding matters, in the order that they are printed in: the two do not agree; they have the same bits, which
 // one calls signed and the other not; no source has it, or `pairs.txt` says why it is left out; they are the same to a
@@ -50,7 +50,7 @@ positional fn leave(m: &Program.Program, w: &Work, at: [u8], what: [u8], why: [u
   find(&m, &w, .open, at, [what, ": ", why])
 }
 
-fn command(start: ptr) -> u32 {
+unsafe fn command(start: ptr) -> u32 {
   let m = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
   if not m.open(start, &why) { return m.end(2) }
@@ -73,7 +73,7 @@ positional fn compared(m: &Program.Program, why: &SystemErrors.Failure) -> u32 {
   let words = given.used()
   for i in 0..length(words) {
     if words[i].text == "--all" { is_all = true }
-    if words[i].text == "--linux" { linux = (words[i + 1] else Environment.Argument()).text }
+    if words[i].text == "--linux" { linux = Environment.word(words, i + 1) }
   }
   for headers in w.pairs.headers.used() {
     if not compare_system(&m, &w, home, headers, linux, is_all) { return 2 }
@@ -276,12 +276,12 @@ positional fn read_headers(
   while rest.rest != "" bound 1024 {
     let one = Pairs.cut(&rest, ' ')
     if not Texts.starts_with(text = one, front = "-") {
-      Phrases.add(&m, &before, ["#include <", one, ">\n"])
+      m.room.push_parts(&before, ["#include <", one, ">\n"])
       continue
     }
     let value = stack(Texts.Cursor(rest = one[1..] else ""))
     let name = Pairs.cut(&value, '=')
-    Phrases.add(&m, &before, ["#define ", name, " ", value.rest, "\n"])
+    m.room.push_parts(&before, ["#define ", name, " ", value.rest, "\n"])
   }
   s.source = "headers"
   return Headers.read(&m, &c, before.used(), &wanted, &s)
@@ -405,25 +405,18 @@ positional fn has_pair(members: [u8], name: [u8]) -> bool {
 
 // The name of a library without its `.dll`, compared without regard to capitals.
 positional fn is_same_file(a: [u8], b: [u8]) -> bool {
-  let first = bare(a)
-  let second = bare(b)
-  return length(first) == length(second) and all(for i in 0..length(first) { first[i] | 0x20 == second[i] | 0x20 })
+  return Texts.is_same_word(a = bare(a), b = bare(b))
 }
 
 positional fn bare(library: [u8]) -> [u8] {
-  let front = library[0..sat(length(library) - 4)]
-  let end = library[length(front)..]
-  return if end == ".dll" or end == ".DLL" then front else library
+  return Texts.without_end(text = library, end = ".dll")
+      else (Texts.without_end(text = library, end = ".DLL") else library)
 }
 
 positional fn is_right(a: Models.Kind, b: Models.Kind) -> bool {
   if a.shape != b.shape { return false }
   if a.shape == .nothing or a.shape == .pointer { return true }
   return a.bytes == b.bytes and (a.signed == b.signed or a.shape != .integer)
-}
-
-positional fn shown(m: &Program.Program, k: Models.Kind) -> [u8] {
-  return Models.shown(&m, k.shape, k.bytes, k.signed, k.name)
 }
 
 // How much it matters that two types are not the same.
@@ -490,18 +483,27 @@ positional fn compare_function(
       &w,
       weigh(a.type, b.type),
       at,
-      ["argument ", a.name, ": ours is ", shown(&m, a.type), ", theirs ", b.name, " is ", shown(&m, b.type)],
+      [
+        "argument ",
+        a.name,
+        ": ours is ",
+        Models.shown(&m, a.type),
+        ", theirs ",
+        b.name,
+        " is ",
+        Models.shown(&m, b.type)
+      ],
     )
   }
   if mine.result.shape == .nothing and theirs.result.shape != .nothing {
-    find(&m, &w, if f.called then .differs else .ignored, at, ["it returns ", shown(&m, theirs.result)])
+    find(&m, &w, if f.called then .differs else .ignored, at, ["it returns ", Models.shown(&m, theirs.result)])
   } else if not is_right(mine.result, theirs.result) {
     find(
       &m,
       &w,
       weigh(mine.result, theirs.result),
       at,
-      ["result: ours is ", shown(&m, mine.result), ", theirs ", shown(&m, theirs.result)],
+      ["result: ours is ", Models.shown(&m, mine.result), ", theirs ", Models.shown(&m, theirs.result)],
     )
   }
   return true
@@ -612,3 +614,5 @@ positional fn compare_worth(
   }
   return true
 }
+
+program Foreign { entry Foreign }

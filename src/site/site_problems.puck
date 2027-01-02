@@ -1,0 +1,38 @@
+/// The problems that the compiler tells in its text, one in a line: `/worlds/ice/ice.puck:12:5: error T011: Too long`.
+module SiteProblems
+import Texts
+
+export enum Weight: u8 { error = 0 warning = 1 hint = 2 }
+
+/// A problem. The texts are those of the line that it came from.
+export struct Problem {
+  file: [u8] = ""
+  line: u32 = 0
+  weight: Weight = .error
+  code: [u8] = ""
+  text: [u8] = ""
+}
+
+/// Reads a line, or returns `none` for one that tells no problem.
+export positional fn read(line: [u8]) -> Problem? {
+  let path_end = Texts.find(text = line, part = ".puck:") else { return none }
+  let file = line[0..path_end + length(".puck")] else { return none }
+  let r = stack(Texts.Cursor(rest = line[path_end + length(".puck:")..]))
+  let at = Texts.parse_u64(text = r.read_until(':') else "") else { return none }
+  let _ = Texts.parse_u64(text = r.read_until(':') else "") else { return none }
+  if at > greatest(u32) or not r.consume_prefix(" ") { return none }
+  let is_error = r.consume_prefix("error ")
+  let is_warning = not is_error and r.consume_prefix("warning ")
+  if not is_error and not is_warning and not r.consume_prefix("info ") { return none }
+  let weight: Weight = if is_error then .error else if is_warning then .warning else .hint
+  let code = r.read_until(':') else { return none }
+  return Problem(file = file, line = u32(at), weight = weight, code = code, text = Texts.trimmed(r.rest))
+}
+
+example {
+  let one = read("/worlds/ice/ice.puck:12:5: error T011: Too long\n") else Problem()
+  one.file == "/worlds/ice/ice.puck" and one.line == 12 and one.weight == .error and one.code == "T011"
+  one.text == "Too long"
+  read("  12 | let a = b.puck:1") == none and read("") == none and read("a.puck:x:1: error A: b") == none
+  read("a.puck:1:1: note: b") == none and (read("a.puck:1:1: info T019: b") else one).weight == .hint
+}

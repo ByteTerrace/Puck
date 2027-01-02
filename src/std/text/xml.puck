@@ -118,11 +118,11 @@ positional fn decoded(text: [u8], room: &Supplies.Supply) -> [u8]? {
 
 positional fn number_of(name: [u8]) -> u32 {
   if length(name) > 9 { return 0 }
-  if Texts.starts_with(text = name, front = "#x") {
-    return u32(Texts.parse_hexadecimal(text = name[2..] else "") else 0) else 0
+  if let digits = Texts.without_start(text = name, front = "#x") {
+    return u32(Texts.parse_hexadecimal(text = digits) else 0) else 0
   }
-  if Texts.starts_with(text = name, front = "#") {
-    return u32(Texts.parse_digits(text = name[1..] else "") else 0) else 0
+  if let digits = Texts.without_start(text = name, front = "#") {
+    return u32(Texts.parse_digits(text = digits) else 0) else 0
   }
   return 0
 }
@@ -130,13 +130,6 @@ positional fn number_of(name: [u8]) -> u32 {
 positional fn bare(name: [u8]) -> [u8] {
   let at = first_position(for c in name where c == ':') else { return name }
   return name[at + 1..]
-}
-
-// Moves [r] behind the next [end], or returns false.
-positional fn pass(r: &Texts.Cursor, end: [u8]) -> bool {
-  let at = Texts.find(text = r.rest, part = end) else { return false }
-  r.rest = r.rest[at + length(end)..]
-  return true
 }
 
 /// Reads [text] into [d]. Returns `false` if it is not well formed as far as this looks, has a document type, or has
@@ -163,19 +156,17 @@ export positional fn read(d: &Document, text: [u8], supply: &Supplies.Supply) ->
     }
     if r.rest == "" { break }
     if r.consume_prefix("<!--") {
-      if not pass(&r, "-->") { return false }
+      if r.read_until_text("-->") == none { return false }
       continue
     }
     if r.consume_prefix("<?") {
-      if not pass(&r, "?>") { return false }
+      if r.read_until_text("?>") == none { return false }
       continue
     }
     if r.consume_prefix("<![CDATA[") {
-      let rest = r.rest
-      let end = Texts.find(text = rest, part = "]]>") else { return false }
+      let piece = r.read_until_text("]]>") else { return false }
       if depth == 0 { return false }
-      add(&pending, rest[0..end], &supply)
-      r.rest = rest[end + 3..]
+      add(&pending, piece, &supply)
       continue
     }
     if r.consume_prefix("<!") { return false }

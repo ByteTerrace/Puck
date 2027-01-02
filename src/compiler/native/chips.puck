@@ -116,7 +116,7 @@ export positional fn set_of(of: [u8]) -> u64 {
 /// How the words of a call go to their places: the general registers in their order, those of the results, and how many
 /// vector registers from [Row.vector_base] on take and give `float32`. With [positional] every word has a position,
 /// which names its register of either sort or its slot, as Windows has it (`spec/abi.md` §2).
-export struct Passing {
+struct Passing {
   arguments: [u8] = []
   results: [u8] = []
   vectors: u8 = 8
@@ -124,10 +124,10 @@ export struct Passing {
 }
 
 /// The conventions of a foreign system that pass words otherwise than the processor's row says.
-export struct Foreign { chip: Chip = .x64 convention: Pir.Convention = .puck passing: Passing = Passing() }
+struct Foreign { chip: Chip = .x64 convention: Pir.Convention = .puck passing: Passing = Passing() }
 
 /// The rows of those. Its results lie as this language has them, since the thunk moves the one there is.
-export const foreign: [Foreign] = [
+const foreign: [Foreign] = [
   Foreign(
     chip = .x64,
     convention = .win64,
@@ -136,7 +136,7 @@ export const foreign: [Foreign] = [
 ]
 
 /// How a function of [convention] on [chip] takes and gives words.
-export positional fn passing(chip: Chip, convention: Pir.Convention) -> Passing {
+positional fn passing(chip: Chip, convention: Pir.Convention) -> Passing {
   for one in foreign { if one.chip == chip and one.convention == convention { return one.passing } }
   let own = row(chip)
   return Passing(arguments = own.arguments, results = own.gives, vectors = own.vector_arguments)
@@ -201,7 +201,7 @@ positional fn next(l: &Locator, by: Passing, generals: [u8], kind: Kinds.Kind) -
 
 /// Registers that instructions of one sort write by themselves: those of [op] whose member is from [from] to [to],
 /// whose numbers have the sign that [sign] says, and, with [unused], whose number is 0.
-export struct Own {
+struct Own {
   chip: Chip = .x64
   op: Lir.Op = .nothing
   from: u8 = 0
@@ -212,7 +212,7 @@ export struct Own {
 }
 
 /// Which signs a row of [Own] holds for.
-export enum Sign: u8 { either = 0 signed = 1 unsigned = 2 }
+enum Sign: u8 { either = 0 signed = 1 unsigned = 2 }
 
 // x0 to x12, which the sequences of ARM64 that are longer than its own scratch registers serve take (`ArmEncode`).
 const long_sequences: u64 = 0x1FFF
@@ -223,7 +223,7 @@ const r10_and_r11: u64 = 0xC00
 /// The rows of both processors. On x86-64 some instructions have their registers fixed (Intel SDM Vol. 2): DIV and MUL
 /// rax and rdx, CMPXCHG rax, CPUID the four of rax to rbx, and SHA256RNDS2 takes the words of its two rounds in xmm0,
 /// which is named nowhere.
-export const by_themselves: [Own] = [
+const by_themselves: [Own] = [
   Own(op = .divide, registers = 5),
   Own(op = .wide, sign = .signed, registers = 5),
   Own(op = .wide, sign = .unsigned, registers = 4),

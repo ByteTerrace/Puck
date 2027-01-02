@@ -1,0 +1,426 @@
+/// Puts a whole floor of a cave together to be drawn: the cave maker says where each part stands and how it is turned,
+/// and the copy of the game has a model for each part, as `RoomMapMgr::makeOneRoom` of the original takes them. What
+/// comes out is a list of pieces of models for the graphics card.
+module Halls
+import Cavefiles
+import Caverns
+import Discs
+import Floorplans
+import Gekkos
+import Harvests
+import Lamps
+import Models
+import Pictures
+import Points
+import Scripts
+import Texts
+
+export const rooms_most: u32 = 256
+export const triangles: u32 = 64            // Of a piece at most.
+export const solid_most: u32 = 8192
+export const clear_most: u32 = 2048
+const square: Gekkos.Single = Gekkos.of("170")
+
+// Where things lie in the words that the card reads, and how many each has.
+const look_words: u32 = 256
+export const corner_words: u32 = 18
+const picture_words: u32 = 4
+export const pictures_at: u32 = Models.looks_most * look_words
+export const corners_at: u32 = pictures_at + Pictures.pictures_most * picture_words
+export const places_at: u32 = corners_at + Models.corners_most * corner_words
+export const texels_at: u32 = places_at + Models.places_most / 2
+export const words_most: u32 = texels_at + Pictures.words_most
+
+export struct Room {
+  x: fixed64 = 0
+  z: fixed64 = 0
+  turn: u32 in 0..4 = 0                     // Quarters, as the plan counts them.
+  model: u32 in 0..Models.models_most = 0
+  wide: fixed64 = 0                         // How far its model goes from its middle.
+}
+export struct Piece { first: u32 = 0 count: u32 = 0 look: u32 = 0 room: u32 in 0..rooms_most = 0 }
+
+export enum Step: u8 { reading = 0 finding = 1 models = 2 pieces = 3 ready = 4 no_copy = 5 no_cave = 6 no_floor = 7 }
+export struct Found { at: u64 = 0 size: u32 = 0 }
+
+export struct Hall without == {
+  step: Step = .reading
+  name: [u8; 64]                            // Of the cave file.
+  name_length: u32 in 0..=64 = 0
+  floor: Floorplans.Floor
+  maker: Caverns.Maker
+  memory: [u32; words_most]                 // All that the card reads of models and pictures.
+  models: Models.Store
+  pictures: Pictures.Store
+  lights: Lamps.Lights
+  rooms: [Room; rooms_most]
+  room_count: u32 in 0..=rooms_most = 0
+  has_around: bool = false                  // What lies around a cave stands behind the last room: `CaveVRBox`.
+  around: u32 in 0..Models.models_most = 0
+  solids: [Piece; solid_most]
+  solid_count: u32 in 0..=solid_most = 0
+  clears: [Piece; clear_most]
+  clear_count: u32 in 0..=clear_most = 0
+  parts: [u32 in 0..Models.models_most; Floorplans.parts_most]
+  has_model: [bool; Floorplans.parts_most]
+  next_part: u32 = 0
+  missing: u32 = 0                          // Parts without a model that could be read.
+  faults: Models.Fault = .none
+  lights_found: bool = false
+  least_x: fixed64 = 0
+  least_z: fixed64 = 0
+  most_x: fixed64 = 0
+  most_z: fixed64 = 0
+}
+/// What is only needed until the floor is there.
+export struct Bench without == {
+  harvest: Harvests.Harvest
+  record: [u8; Harvests.record_most]
+  found: [Found; Floorplans.parts_most]
+  lights: Found = Found()
+  around: Found = Found()
+}
+
+/// As a number that a card can take.
+export positional fn plain(x: Gekkos.Single) -> fixed64 { return fixed64(x.times(Gekkos.of("65536")).cut()) / 65536 }
+
+/// One step on the way to the floor [n] of [cave], made from [seed]. It is there once [h.step] says ready.
+export positional fn advance(
+  h: &Hall,
+  b: &Bench,
+  copy: [u8],
+  names: [u8],
+  cave: [u8],
+  n: u32,
+  seed: u32,
+  has_lamp: bool,
+) {
+  match h.step {
+    reading {
+      Harvests.gather(&b.harvest, &b.record, copy, names)
+      if b.harvest.shape == .none_known {
+        h.step = .no_copy
+        return
+      }
+      let disc = b.record[0..b.harvest.used]
+      // A number stands for the cave file at that place.
+      var name = cave
+      if let place = Texts.parse_u64(text = if cave == "" then "0" else cave) {
+        name = Cavefiles.cave_at(disc, u32(min(place, 1000000))) else {
+          h.step = .no_cave
+          return
+        }
+      }
+      h.name_length = u32(min(length(name), length(h.name)))
+      for i in 0..h.name_length { h.name[i] = name[i] else 0 }
+      let text = Cavefiles.find(disc, "cave", name) else {
+        h.step = .no_cave
+        return
+      }
+      if Cavefiles.read_floor(&h.floor, disc, text, n) != .there {
+        h.step = .no_floor
+        return
+      }
+      h.floor.dice.seed = seed
+      if not Caverns.make(&h.floor, &h.maker, false) {
+        h.step = .no_floor
+        return
+      }
+      place_rooms(&h)
+      h.step = .finding
+    }
+    finding {
+      let own = h.name[0..h.name_length]
+      let record = b.record[0..b.harvest.used]
+      find_files(
+        h,
+        &b,
+        copy,
+        Cavefiles.setting_of(record, own, n, "f009"),
+        Cavefiles.setting_of(record, own, n, "f00A"),
+      )
+      let size = b.lights.size
+      if size > 0 and size <= Harvests.packed_most {
+        Discs.read(copy, b.harvest.shape, b.lights.at, &b.harvest.packed[0..size])
+        Lamps.read(&h.lights, b.harvest.packed[0..size], has_lamp)
+        h.lights_found = h.lights.is_cave
+      } else {
+        Lamps.read(&h.lights, "", has_lamp)
+      }
+      h.step = .models
+    }
+    models {
+      if h.next_part >= h.floor.part_count {
+        if b.around.size > 0 {
+          if let m = take_model(&h, &b, copy, b.around, "model.bmd") {
+            h.around = m
+            h.has_around = true
+          }
+        }
+        h.step = .pieces
+        return
+      }
+      let p = min(h.next_part, Floorplans.parts_most - 1)
+      h.next_part = p + 1
+      if not any(for r in h.floor.stands.items[0..h.floor.stands.count] {
+        h.floor.tiles[Floorplans.at(r)].shape.part == p
+      }) {
+        return
+      }
+      let m = take_model(&h, &b, copy, b.found[p], "view.bmd") else {
+        wrap(h.missing += 1)
+        return
+      }
+      h.parts[p] = m
+      h.has_model[p] = true
+    }
+    pieces {
+      cut_up(&h)
+      lay_out(&h)
+      h.step = .ready
+    }
+    else { }
+  }
+}
+
+// The model [name] out of a packed file of the copy.
+positional fn take_model(h: &Hall, b: &Bench, copy: [u8], file: Found, name: [u8]) -> u32 in 0..Models.models_most? {
+  let size = file.size
+  if size == 0 or size > Harvests.packed_most { return none }
+  Discs.read(copy, b.harvest.shape, file.at, &b.harvest.packed[0..size])
+  let large = Discs.unpack(b.harvest.packed[0..size], &b.harvest.unpacked) else { return none }
+  let text = Discs.member(b.harvest.unpacked[0..large] else "", name) else { return none }
+  let m = Models.take_in(&h.models, &h.pictures, text, false) else { return none }
+  let own = min(m, Models.models_most - 1)
+  h.faults = h.faults | h.models.models[own].faults
+  return own
+}
+
+/// One model alone in the middle, to look at it.
+export positional fn stand_alone(h: &Hall, model: [u8], lights: [u8]) {
+  Lamps.read(&h.lights, lights, true)
+  let m = Models.take_in(&h.models, &h.pictures, model, false) else { return }
+  let own = min(m, Models.models_most - 1)
+  h.faults = h.models.models[own].faults
+  h.parts[0] = own
+  h.has_model[0] = true
+  h.rooms[0] = Room()
+  h.room_count = 1
+  h.least_x = plain(h.models.models[own].least.x)
+  h.least_z = plain(h.models.models[own].least.z)
+  h.most_x = plain(h.models.models[own].most.x)
+  h.most_z = plain(h.models.models[own].most.z)
+  h.rooms[0].wide = max(h.most_x - h.least_x, h.most_z - h.least_z)
+  cut_up(&h)
+  lay_out(&h)
+  h.step = .ready
+}
+
+// `RandMapMgr` gives each part the middle of its squares and how often it is turned.
+positional fn place_rooms(h: &Hall) {
+  h.room_count = 0
+  for i in 0..min(h.floor.stands.count, rooms_most) {
+    let t = Floorplans.try_of(h.floor, Floorplans.standing(h.floor, i))
+    let m = Floorplans.middle_of(h.floor, t)
+    let r = &h.rooms[i]
+    r.x = plain(m.x.times(square))
+    r.z = plain(m.y.times(square))
+    r.turn = t.shape.turn
+    // The number of the part until its model is there.
+    r.model = t.shape.part
+    let half_wide = fixed64(Floorplans.wide_of(h.floor, t.shape)) * 85
+    let half_deep = fixed64(Floorplans.deep_of(h.floor, t.shape)) * 85
+    r.wide = max(half_wide, half_deep) * 1.5 + 60
+    if i == 0 or r.x - half_wide < h.least_x { h.least_x = r.x - half_wide }
+    if i == 0 or r.z - half_deep < h.least_z { h.least_z = r.z - half_deep }
+    if i == 0 or r.x + half_wide > h.most_x { h.most_x = r.x + half_wide }
+    if i == 0 or r.z + half_deep > h.most_z { h.most_z = r.z + half_deep }
+    h.room_count = i + 1
+  }
+}
+positional fn cut_up(h: &Hall) {
+  for i in 0..h.room_count {
+    let p = h.rooms[i].model
+    if p >= Floorplans.parts_most { continue }
+    if not h.has_model[p] { continue }
+    h.rooms[i].model = h.parts[p]
+    cut(&h, i, h.parts[p])
+  }
+  // It stands in the middle of the whole floor, at the height of the ground.
+  let last = h.room_count
+  if h.has_around and last < rooms_most {
+    h.rooms[last] = Room(x = (h.least_x + h.most_x) / 2, z = (h.least_z + h.most_z) / 2, model = h.around)
+    cut(&h, last, h.around)
+  }
+}
+positional fn cut(h: &Hall, i: u32 in 0..rooms_most, model: u32 in 0..Models.models_most) {
+  let m = &h.models.models[model]
+  for k in 0..m.run_count {
+    let run = h.models.runs[min(m.first_run + k, Models.runs_most - 1)]
+    let lie = h.models.looks[min(run.look, Models.looks_most - 1)].lie
+    let is_clear = lie == .clear or lie == .added
+    for n in 0..(run.count / 3 + triangles - 1) / triangles {
+      let first = n * triangles * 3
+      let piece = Piece(
+        first = wrap(run.first + first),
+        count = min(sat(run.count - first), triangles * 3),
+        look = run.look,
+        room = i,
+      )
+      if is_clear {
+        if h.clear_count < clear_most {
+          h.clears[h.clear_count] = piece
+          h.clear_count += 1
+        }
+      } else if h.solid_count < solid_most {
+        h.solids[h.solid_count] = piece
+        h.solid_count += 1
+      }
+    }
+  }
+}
+
+positional fn pair(a: i16, b: i16) -> u32 { return (u32(i32(a) & 0xFFFF) | (u32(i32(b) & 0xFFFF) << 16)) }
+// Writes models and pictures down for the card.
+export positional fn lay_out(h: &Hall) {
+  for n in 0..h.models.look_count {
+    let l = &h.models.looks[n]
+    let at = n * look_words
+    let w = &h.memory[at..at + look_words]
+    w[0] = l.stage_count | (l.place_count << 8) | (l.light_count << 16) | (u32(l.hides) << 24)
+    w[1] = u32(l.lie) | (u32(l.test_number) << 8) | (if l.is_deep then 0 else 0x10000)
+    w[2] = l.test
+    for i in 0..2 { w[3 + i] = l.inks[i] }
+    for i in 0..4 {
+      w[5 + i] = l.lights[i]
+      w[9 + i] = l.swaps[i]
+      w[13 + i] = l.steadies[i]
+      w[17 + i * 2] = pair(l.registers[i][0], l.registers[i][1])
+      w[18 + i * 2] = pair(l.registers[i][2], l.registers[i][3])
+    }
+    for i in 0..8 {
+      let p = &l.places[i]
+      w[25 + i] = l.pictures[i]
+      w[97 + i * 14] = p.kind
+      w[98 + i * 14] = 0
+      if let own = Models.frame_of(l, p) {
+        let f = &l.frames[own]
+        w[97 + i * 14] = p.kind | (f.kind << 16)
+        w[98 + i * 14] = if f.is_projected then 3 else 1
+        for r in 0..3 { for c in 0..4 { w[99 + i * 14 + r * 4 + c] = f.rows[r][c] } }
+      }
+    }
+    for i in 0..16 {
+      w[33 + i * 4] = l.stages[i].order
+      w[34 + i * 4] = l.stages[i].colour
+      w[35 + i * 4] = l.stages[i].alpha
+      w[36 + i * 4] = l.stages[i].fixed
+    }
+  }
+  for n in 0..h.pictures.count {
+    let p = h.pictures.pictures[n]
+    let at = pictures_at + n * picture_words
+    h.memory[at] = p.first
+    h.memory[at + 1] = p.palette
+    h.memory[at + 2] = (p.wide & 0xFFFF) | (p.high << 16)
+    h.memory[at + 3] = (p.levels & 255)
+        | (u32(p.across) << 8)
+        | (u32(p.down) << 10)
+        | (if p.is_smooth then 0x1000 else 0)
+        | (u32(p.form) << 16)
+        | ((p.palette_form & 3) << 24)
+  }
+  for n in 0..h.models.used {
+    let c = &h.models.corners[n]
+    let at = corners_at + n * corner_words
+    for i in 0..3 {
+      h.memory[at + i] = c.at[i]
+      h.memory[at + 3 + i] = c.normal[i]
+    }
+    for i in 0..2 { h.memory[at + 6 + i] = c.inks[i] }
+    for i in 0..4 {
+      h.memory[at + 8 + i * 2] = c.on[i][0]
+      h.memory[at + 9 + i * 2] = c.on[i][1]
+    }
+    h.memory[at + 16] = c.joints
+    h.memory[at + 17] = c.shares
+  }
+  for n in 0..(h.models.place_count + 1) / 2 {
+    h.memory[places_at + n] = u32(h.models.places[min(n * 2, Models.places_most - 1)])
+        | (u32(h.models.places[min(n * 2 + 1, Models.places_most - 1)]) << 16)
+  }
+  for n in 0..h.pictures.used { h.memory[texels_at + n] = h.pictures.words[n] }
+}
+
+/// Writes down how far a hall is and what it has: counts and the names of steps, and nothing else of the game.
+export positional fn tell(h: Hall, to: &[u8]) {
+  for i in 0..length(to) { to[i] = 0 }
+  let w = stack(Texts.Writer(to = &to))
+  w.write(match h.step {
+    reading { "reading the copy" }
+    finding { "looking for the files" }
+    models { "reading the models" }
+    pieces { "putting it together" }
+    ready { "ready" }
+    no_copy { "this is no copy of a disc" }
+    no_cave { "no cave has this name" }
+    no_floor { "the cave has no such floor" }
+  })
+  w.write("\ncave: ")
+  w.write(h.name[0..h.name_length])
+  line(&w, "rooms", h.room_count)
+  line(&w, "models", h.models.model_count)
+  line(&w, "parts without a model", h.missing)
+  line(&w, "corners", h.models.used)
+  line(&w, "triangles of all models", h.models.place_count / 3)
+  line(&w, "pieces to draw", h.solid_count)
+  line(&w, "pieces to see through", h.clear_count)
+  line(&w, "materials", h.models.look_count)
+  line(&w, "pictures", h.pictures.count)
+  line(&w, "quarters of a KiB of pictures", h.pictures.used / 64)
+  line(&w, "pictures that could not be read", h.pictures.unread)
+  line(&w, "has what lies around it", if h.has_around then 1 else 0)
+  line(&w, "has lights", if h.lights_found then 1 else 0)
+  line(&w, "marks of what is not drawn right", u32(h.faults))
+  w.write("\n")
+}
+positional fn line(w: &Texts.Writer, name: [u8], n: u32) {
+  w.write("\n")
+  w.write(name)
+  w.write(": ")
+  w.write_number(n)
+}
+
+positional fn is_word(a: [u8], b: [u8]) -> bool { return Texts.is_same_word(a = a, b = b) }
+// Walks through the whole disc once and notes where the models of the parts and the lights are.
+positional fn find_files(h: Hall, b: &Bench, copy: [u8], lights: [u8], around: [u8]) {
+  let w = &b.harvest.walk
+  if not Discs.read_list(copy, b.harvest.shape, &b.harvest.list, &w) { return }
+  while Discs.next_file(&w, b.harvest.list) bound 1000000 {
+    let path = w.path[0..w.path_length]
+    if not is_word(Texts.nth_part(path, '/', 0), "user") { continue }
+    let maker = Texts.nth_part(path, '/', 1)
+    if is_word(maker, "Abe")
+        and is_word(Texts.nth_part(path, '/', 2), "cave")
+        and is_word(Texts.nth_part(path, '/', 3), lights) {
+      b.lights = Found(at = w.at, size = w.size)
+    }
+    if is_word(maker, "Kando")
+        and is_word(Texts.nth_part(path, '/', 2), "map")
+        and is_word(Texts.nth_part(path, '/', 3), "vrbox") {
+      let file = Texts.nth_part(path, '/', 4)
+      let size = length(file)
+      if size > 4 and is_word(file[size - 4..] else "", ".szs") and is_word(file[0..size - 4] else "", around) {
+        b.around = Found(at = w.at, size = w.size)
+      }
+    }
+    if not is_word(maker, "Mukki") or not is_word(Texts.nth_part(path, '/', 3), "arc") { continue }
+    if not is_word(Texts.nth_part(path, '/', 5), "arc.szs") { continue }
+    let name = Texts.nth_part(path, '/', 4)
+    for p in 0..h.floor.part_count {
+      if is_word(name, h.floor.parts[p].name[0..h.floor.parts[p].name_length]) {
+        b.found[p] = Found(at = w.at, size = w.size)
+      }
+    }
+  }
+}

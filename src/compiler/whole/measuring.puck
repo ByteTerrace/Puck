@@ -22,7 +22,7 @@
 /// timed ([Pricing]) and the model's price of that code stands below the row, with the clock by it. So the model is
 /// held against every machine that measures. With several rows the code is that of a build, on which no case has a say:
 /// two blocks would count into the same code.
-raw module Measuring
+module Measuring
 import CommandLines
 import Arenas
 import Assembling
@@ -34,13 +34,12 @@ import CommandLine
 import Commands
 import Cores
 import Cpu
-import Domains
 import Durations
-import Enrolling
 import Examining
 import Excerpts
 import Guarding
 import Hosting
+import Integers
 import Json
 import JsonSupplies
 import Lists
@@ -126,7 +125,7 @@ const told_events: [Event; Probing.most_events] = [
 // `rdpmc` gives so many bits.
 const event_bits: u64 = (1 << 48) - 1
 
-foreign puck { fn timed(frame: ptr) -> u32 }
+unsafe { foreign puck { fn timed(frame: ptr) -> u32 } }
 
 // Why a sample was thrown away.
 enum Why: u8 {
@@ -407,13 +406,13 @@ positional fn timed_all(
   }
   if not code_of(&w, &m, &h, order, rows.used()) { return CommandLine.failed }
   let clock: &[u8] = m.room.zeros(Probing.frame_bytes)
-  w.clock = u64(address(clock))
+  unsafe { w.clock = u64(address(clock)) }
   let frame: &[u8] = m.room.zeros(Probing.frame_bytes)
-  w.frame = u64(address(frame))
+  unsafe { w.frame = u64(address(frame)) }
   let p = stack(Excerpts.Page)
   if not p.open(&m.system) { return CommandLine.failed }
   for at in rows.used() {
-    let one = &planned_at(at)[0]
+    let one = unsafe { &planned_at(at)[0] }
     let mark = m.arena.mark()
     if one.row.why == "" {
       let told = stack(Texts.Writer(to = m.room.zeros(1024)))
@@ -430,20 +429,18 @@ positional fn timed_all(
   return if w.rows == 0 or not is_found then CommandLine.failed else CommandLine.success
 }
 
-positional fn planned_at(at: u64) -> &[Planned] where length(result) == 1 {
+positional unsafe fn planned_at(at: u64) -> &[Planned] where length(result) == 1 {
   return view_from_pointer(&[Planned], ptr(at), 1)
 }
 
 positional fn steps_at(w: &Work) -> &[Pir.Module] where length(result) == 1 {
-  return view_from_pointer(&[Pir.Module], w.m, 1)
+  return unsafe { view_from_pointer(&[Pir.Module], w.m, 1) }
 }
 
 positional fn laid_at(w: &Work, place: u32) -> &[Probing.Laid] {
-  return view_from_pointer(
-    &[Probing.Laid],
-    w.laid + u64(place) * size(Probing.Laid),
-    if place <= w.places then 1 else 0,
-  )
+  return unsafe {
+    view_from_pointer(&[Probing.Laid], w.laid + u64(place) * size(Probing.Laid), if place <= w.places then 1 else 0)
+  }
 }
 
 // ---- What is timed
@@ -487,13 +484,13 @@ positional fn plan(w: &Work, m: &Shell.Shell, h: &Making.Making, ask: Ask, again
       if ask.function != "" and function != plain(ask.function) { continue }
       let made: &[u64] = m.room.zeros(size(Planned) / 8 + 1)
       if length(made) == 0 { return }
-      let one = &planned_at(u64(address(made)))[0]
-      m.room.push(&rows, u64(address(made)))
-      let block = block_of(&h, k, test)
+      let one = unsafe { &planned_at(u64(address(made)))[0] }
+      unsafe { m.room.push(&rows, u64(address(made))) }
+      let block = Pricing.block_name(&h, k, test)
       one.row = Row()
       one.row.name = m.room.joined([name, ".", function, " usual", if block == "" then "" else " ", block])
       one.row.first.name = one.row.name
-      one.bench.room = address(m.room)
+      unsafe { one.bench.room = address(m.room) }
       var other: [u8] = ""
       if against != "" {
         let dot = first_position(for it in against where it == '.') else length(against)
@@ -510,14 +507,6 @@ positional fn plan(w: &Work, m: &Shell.Shell, h: &Making.Making, ask: Ask, again
   }
 }
 
-// The name of the block [test] of the unit [k], or nothing.
-positional fn block_of(h: &Making.Making, k: u32, test: Modules.Test) -> [u8] {
-  let unit = h.program.units.get(k) else { return "" }
-  let tree = &Sourcing.tree_of(unit)[0]
-  let word = tree.own_name(test.node, 1)
-  return word
-}
-
 // Draws the cases of the `workload` [test] of the unit [k], and with [other] has that function of the module be the
 // second side.
 positional fn draws(
@@ -529,27 +518,14 @@ positional fn draws(
   other: [u8],
   to: &Planned,
 ) {
-  let v = &h.versions
-  let version = first(for one in v.all.used() where one.home == k and one.function == test.function { one }) else {
-    to.row.why = "its block has no code"
+  let at = Pricing.called_by(&h, k, test)
+  if not at.found {
+    to.row.why = at.why
     return
   }
   let steps = &h.steps
-  let f = v.row_of(version.symbol) else {
-    to.row.why = "its block has no code"
-    return
-  }
-  // The last call of the block is what is timed.
-  let body = stack(Pir.Body)
-  if not Pir.show(of = &steps, function = steps.functions.get(f) else Pir.Function(), to = &body) { return }
-  var callee: u32 = 0
-  for step in body.steps { if step.op == .call { callee = step.symbol } }
-  let copy = v.row_of(callee) else {
-    to.row.why = "its last line calls nothing that has code of its own"
-    return
-  }
   let names = stack(Lists.List([u8]))
-  let own = m.room.copy(Pir.text(of = &steps, symbol = callee))
+  let own = m.room.copy(Pir.text(of = &steps, symbol = at.callee))
   m.room.push(&names, own)
   if other != "" {
     let module = of_name(own)
@@ -562,16 +538,9 @@ positional fn draws(
     m.room.push(&names, there)
   }
   to.names = names.used()
-  let i = stack(Domains.Inputs)
-  let of = &(h.program.shown.get(k) else Modules.Shown(name = 0)).module[0] else { return }
-  let why = Enrolling.list(&i, &m.room, Sourcing.table(&h.program), &of, test.function, [])
+  let why = Pricing.gathered(&m.room, &h, k, test, at, pool, w.seed, true, &to.cases) else { return }
   if why != "" {
     to.row.why = why
-    return
-  }
-  let name = m.room.copy(Pir.text(of = &steps, symbol = version.symbol))
-  if not Workloading.gather(&i, &steps, &m.room, f, copy, name, pool, w.seed, true, &to.cases) {
-    to.row.why = "the system gives no memory to draw the cases"
     return
   }
   let cases = &to.cases
@@ -601,7 +570,7 @@ positional fn draws(
   }
   if to.row.why != "" { return }
   to.took = m.room.zeros(cases.stacks.count)
-  let broken = Workloading.measure(&steps, &m.room, copy, &cases, &to.took) else {
+  let broken = Workloading.measure(&steps, &m.room, at.copy, &cases, &to.took) else {
     to.row.why = "the system gives no memory to run the cases"
     return
   }
@@ -619,11 +588,9 @@ positional fn draws(
 
 // What stands in front of the last name of a function: `Module.` of `Module.name`, or nothing.
 positional fn of_name(name: [u8]) -> [u8] {
-  let end = first_position(for c in name where c == '\'') else length(name)
-  let front = name[0..end] else name
-  var at: u64 = 0
-  for k in 0..length(front) { if front[k] == '.' { at = k + 1 } }
-  return front[0..at] else ""
+  let front = plain(name)
+  let dot = Texts.last_position(front, '.') else { return "" }
+  return front[0..dot + 1] else ""
 }
 
 example { of_name("Lists.push'c7.d") == "Lists." and of_name("push") == "" }
@@ -637,7 +604,7 @@ positional fn code_of(w: &Work, m: &Shell.Shell, h: &Making.Making, order: Makin
   let data: [u8] = m.room.copy(h.steps.data.used())
   let keep = stack(Lists.List([u8]))
   for at in rows {
-    let one = &planned_at(at)[0]
+    let one = unsafe { &planned_at(at)[0] }
     if one.row.why != "" { continue }
     m.room.push_all(&keep, one.names)
     for name in one.cases.functions.used() { m.room.push(&keep, name) }
@@ -650,7 +617,7 @@ positional fn code_of(w: &Work, m: &Shell.Shell, h: &Making.Making, order: Makin
   // The counts of the one block go into the code that is timed and priced.
   var is_modelled_row = false
   if length(rows) == 1 and is_modelled(amd(), w.is_upper) {
-    let one = &planned_at(rows[0])[0]
+    let one = unsafe { &planned_at(rows[0])[0] }
     let seen = Pricing.counts(&m, &h)
     is_modelled_row = one.row.why == ""
     for name in one.names {
@@ -667,7 +634,7 @@ positional fn code_of(w: &Work, m: &Shell.Shell, h: &Making.Making, order: Makin
   for k in 0..Probing.most_events { w.numbers[k] = counter_at(w.pages[k]) }
   var is_first = true
   for nth in 0..length(rows) {
-    let one = &planned_at(rows[nth])[0]
+    let one = unsafe { &planned_at(rows[nth])[0] }
     if one.row.why != "" { continue }
     let b = &one.bench
     b.is_counted = w.counts
@@ -703,9 +670,9 @@ positional fn code_of(w: &Work, m: &Shell.Shell, h: &Making.Making, order: Makin
     Shell.say(h.program.messages.used())
     return false
   }
-  w.m = address(h.linked)
+  unsafe { w.m = address(h.linked) }
   let shelf: &[u64] = m.room.zeros((u64(w.places) + 1) * size(Probing.Laid) / 8 + 1)
-  w.laid = address(shelf)
+  unsafe { w.laid = address(shelf) }
   for k in 0..=min(w.places, most_places) {
     let told = stack(Texts.Writer(to = m.room.zeros(1024)))
     let laid = &laid_at(&w, k)[0] else { return false }
@@ -715,13 +682,13 @@ positional fn code_of(w: &Work, m: &Shell.Shell, h: &Making.Making, order: Makin
     return Checkouts.refuse(first = told.shortened(), second = "", third = "") == 0
   }
   if is_modelled_row {
-    let one = &planned_at(rows[0])[0]
+    let one = unsafe { &planned_at(rows[0])[0] }
     let core = if w.is_upper then Cores.high else Cores.low
     one.row.first.model = Pricing.price(&m, &h, one.names[0] else "", core)
     if length(one.names) > 1 { one.row.second.model = Pricing.price(&m, &h, one.names[1] else "", core) }
   }
   for at in rows {
-    let one = &planned_at(at)[0]
+    let one = unsafe { &planned_at(at)[0] }
     if one.row.why != "" { continue }
     for k in 0..one.bench.sides.count {
       let side = &one.bench.sides.used()[k] else { break }
@@ -783,17 +750,13 @@ positional fn brand(r: &Supplies.Supply) -> [u8] {
 }
 
 // [name] without what says which version of a function it is.
-positional fn plain(name: [u8]) -> [u8] {
-  let end = first_position(for it in name where it == '\'') else length(name)
-  return name[0..end] else name
-}
+positional fn plain(name: [u8]) -> [u8] { return Texts.nth_part(name, '\'', 0) }
 
 positional fn find(probes: &Lists.List(Probe), side: u32, chains: bool, longest: bool) -> u32 {
-  for k in 0..probes.count {
-    let one = probes.get(k) else { break }
-    if one.side == side and one.chains == chains and one.longest == longest { return k }
-  }
-  return nowhere
+  return first_position(for one in probes.used() where one.side == side
+      and one.chains == chains
+      and one.longest == longest)
+      else nowhere
 }
 
 // Runs the loops of the bench round after round, and says in [row] what they took. [took] has the steps of each case.
@@ -806,13 +769,12 @@ positional fn rounds(w: &Work, b: &Probing.Bench, r: &Supplies.Supply, took: [u6
   w.witness = Probing.address_of(&first, &steps, Probing.witness)
   w.calm = greatest(u64)
   // The cases that take the most steps are the longest.
-  var most: u64 = 0
-  for one in took { most = max(most, one) }
+  let most = max(for one in took { one }) else 0
   let longest = stack(Lists.List(u32))
   for k in 0..length(took) { if took[k] == most { r.push(&longest, wrap(u32(k))) } }
   let apart = longest.count < b.cases
   let places = stack(Lists.List(Place))
-  for _ in 0..w.places { r.push(&places, Place()) }
+  r.push_repeated(&places, Place(), w.places)
   row.cases = b.cases
   row.longest = longest.count
   let probes = stack(Lists.List(Probe))
@@ -859,7 +821,7 @@ positional fn rounds(w: &Work, b: &Probing.Bench, r: &Supplies.Supply, took: [u6
     one.longest = sat(sat(begins + room) + 64 * part_of_page(w.seed, k, places.count, 2, 5))
     one.deep = part_of_page(w.seed, k, places.count, 3, 3)
   }
-  let usual = bytes_at(memory, bytes)
+  let usual = unsafe { bytes_at(memory, bytes) }
   let order: &[u32] = r.zeros(fits)
   let long_order: &[u32] = r.zeros(fits)
   // Each case once in each loop, in a call that a fault only ends.
@@ -878,9 +840,9 @@ positional fn rounds(w: &Work, b: &Probing.Bench, r: &Supplies.Supply, took: [u6
     for k in 0..probes.count {
       let one = probes.get(k) else { break }
       Probing.fill(&b, order[0..count] else [], &usual)
-      begun(w.frame, u64(address(usual)), count)
+      unsafe { begun(w.frame, u64(address(usual)), count) }
       let there = Probing.address_of(&first, &steps, one.name)
-      Hosting.run(w.host, first.spot, clamp(sat(there - u64(first.spot.at))), frame_at(w.frame), &ended)
+      unsafe { Hosting.run(w.host, first.spot, clamp(sat(there - u64(first.spot.at))), frame_at(w.frame), &ended) }
       if ended.way != .returned {
         told.write("a call of the machine code did not come back: ")
         told.write(ended.text[0..ended.count] else "")
@@ -898,7 +860,7 @@ positional fn rounds(w: &Work, b: &Probing.Bench, r: &Supplies.Supply, took: [u6
     let one = probes.get(k) else { break }
     if one.side >= b.asked { continue }
     Probing.fill(&b, order[0..few] else [], &usual)
-    let run = clocked(w.now, w.clock, w.frame, codes[k] else 0, u64(address(usual)), few, w.counts, 0)
+    let run = unsafe { clocked(w.now, w.clock, w.frame, codes[k] else 0, u64(address(usual)), few, w.counts, 0) }
     slow = max(slow, run.cycles / max(few, 1))
   }
   let whole = max(min(aim / 2 / max(slow, 1), fits / 3), least_batch)
@@ -918,7 +880,7 @@ positional fn rounds(w: &Work, b: &Probing.Bench, r: &Supplies.Supply, took: [u6
   let loops: &[u64x4] = r.zeros(slots)
   let turn: &[u32] = r.zeros(columns)
   let middles: &[i64] = r.zeros(u64(most_places) * columns)
-  for k in 0..length(middles) { middles[k] = nothing }
+  Views.fill(to = middles, value = nothing)
   var all = Taken(
     cycles = cycles,
     ticks = ticks,
@@ -937,8 +899,8 @@ positional fn rounds(w: &Work, b: &Probing.Bench, r: &Supplies.Supply, took: [u6
     let laid = &laid_at(&w, k)[0] else { break }
     let _ = Probing.lead(&b, &laid, &steps)
     let here = codes[u64(k) * columns..((u64(k) + 1) * columns)] else []
-    let usual_here = bytes_at(place.usual, bytes)
-    let longest_here = bytes_at(place.longest, bytes)
+    let usual_here = unsafe { bytes_at(place.usual, bytes) }
+    let longest_here = unsafe { bytes_at(place.longest, bytes) }
     for count in 0..=most_rounds / max(parts, 1) {
       let since = Os.timer()
       for pass in 0..2u32 {
@@ -1042,56 +1004,57 @@ positional fn draw(w: &Work) -> u64 {
 // What follows takes and gives addresses as numbers alone. A function that handles an address counts as keeping all
 // that it is handed, so none of these is handed a view.
 
-positional fn frame_at(at: u64) -> &[u8] { return bytes_at(at, Probing.frame_bytes) }
+positional unsafe fn frame_at(at: u64) -> &[u8] { return bytes_at(at, Probing.frame_bytes) }
 
-positional fn bytes_at(at: u64, count: u64 in 0..=1 << 30) -> &[u8] {
+positional unsafe fn bytes_at(at: u64, count: u64 in 0..=1 << 30) -> &[u8] {
   return view_from_pointer(&[u8], ptr(at), count)
 }
 
 // The address of so many bytes of zeros from the system, or 0.
-positional fn reserved(bytes: u64) -> u64 { return u64(Os.reserve(bytes = bytes)) }
+positional fn reserved(bytes: u64) -> u64 { return unsafe { u64(Os.reserve(bytes = bytes)) } }
 
-positional fn released(at: u64) { Os.release(at = ptr(at)) }
+positional fn released(at: u64) { unsafe { Os.release(at = ptr(at)) } }
 
 // What says the counter of an event ([Os.open_counter]), and the number of that.
-positional fn opened(kind: u32, code: u64) -> u64 { return u64(Os.open_counter(kind = kind, event = code)) }
+positional fn opened(kind: u32, code: u64) -> u64 { return unsafe { u64(Os.open_counter(kind = kind, event = code)) } }
 
-positional fn counter_at(page: u64) -> u64 { return Os.counter_number(page = ptr(page)) }
+positional fn counter_at(page: u64) -> u64 { return unsafe { Os.counter_number(page = ptr(page)) } }
 
 // Says in the frame at [frame] which records the next loop takes.
 positional fn begun(frame: u64, records: u64, count: u64) {
-  let to = ptr(frame)
-  store(u64, to + Probing.cases_at, records)
-  store(u64, to + Probing.count_at, count)
-  store(u64, to + Probing.mask_at, 0)
+  let to = unsafe { ptr(frame) }
+  unsafe { store(u64, to + Probing.cases_at, records) }
+  unsafe { store(u64, to + Probing.count_at, count) }
+  unsafe { store(u64, to + Probing.mask_at, 0) }
 }
 
 // Has the core work until its frequency has settled, with the code at [now] that reads the time into the frame at
 // [clock]. Returns what the time-stamp counter counts in a second.
 positional fn spun(now: u64, clock: u64) -> u64 {
-  let frame = ptr(clock)
+  let frame = unsafe { ptr(clock) }
   let from = Os.timer()
-  let _ = timed(at = ptr(now), frame = frame)
-  let first = load(u64, frame + (Probing.before_at + 16))
+  let _ = unsafe { timed(at = ptr(now), frame = frame) }
+  let first = unsafe { load(u64, frame + (Probing.before_at + 16)) }
   var last = from
   while last.since(from).is_shorter(spin) unbounded {
-    for _ in 0..1000 { let _ = timed(at = ptr(now), frame = frame) }
+    for _ in 0..1000 { let _ = unsafe { timed(at = ptr(now), frame = frame) } }
     last = Os.timer()
   }
-  let ticks = wrap(load(u64, frame + (Probing.before_at + 16)) - first)
+  let ticks = unsafe { wrap(load(u64, frame + (Probing.before_at + 16)) - first) }
   let spent = max(last.since(from).nanoseconds, 1)
-  return max(wrap(u64(u128(ticks) * TimesOfDay.nanoseconds_of_second / spent)), 1)
+  return max(Integers.scale(x = ticks, by = TimesOfDay.nanoseconds_of_second, over = spent), 1)
 }
 
 // How many of the event [k] the loop had that wrote into the frame at [frame].
 positional fn counted(frame: u64, k: u32 in 0..Probing.most_events) -> i64 {
-  let from = ptr(frame) + 8 * k
-  return wrap(i64(wrap(load(u64, from + Probing.events_after_at) - load(u64, from + Probing.events_before_at))
-      & event_bits))
+  let from = unsafe { ptr(frame) + 8 * k }
+  return unsafe {
+    wrap(i64(wrap(load(u64, from + Probing.events_after_at) - load(u64, from + Probing.events_before_at)) & event_bits))
+  }
 }
 
 // Calls the code at [at] from [deep] calls further down, so that its stack lies lower.
-positional fn below(at: ptr, frame: ptr, deep: u32) -> u32 depth 65 bound 65 {
+positional unsafe fn below(at: ptr, frame: ptr, deep: u32) -> u32 depth 65 bound 65 {
   if deep == 0 or deep > most_deep { return timed(at = at, frame = frame) }
   return wrap(below(at, frame, deep - 1) + deep)
 }
@@ -1109,21 +1072,21 @@ positional fn clocked(
   counts: bool,
   deep: u32,
 ) -> Run {
-  let to = ptr(frame)
-  let around = ptr(clock)
+  let to = unsafe { ptr(frame) }
+  let around = unsafe { ptr(clock) }
   begun(frame, records, count)
   let ran = Os.thread_cycles()
   let moved = Os.thread_moves()
-  let _ = timed(at = ptr(now), frame = around)
-  let began = load(u64, around + (Probing.before_at + 16))
-  let _ = below(ptr(code), to, deep)
-  let _ = timed(at = ptr(now), frame = around)
-  let ended = load(u64, around + (Probing.before_at + 16))
+  let _ = unsafe { timed(at = ptr(now), frame = around) }
+  let began = unsafe { load(u64, around + (Probing.before_at + 16)) }
+  let _ = unsafe { below(ptr(code), to, deep) }
+  let _ = unsafe { timed(at = ptr(now), frame = around) }
+  let ended = unsafe { load(u64, around + (Probing.before_at + 16)) }
   let own = wrap(Os.thread_cycles() - ran)
   let moves = wrap(Os.thread_moves() - moved)
-  let ticks: u64 = wrap(load(u64, to + Probing.after_at) - load(u64, to + (Probing.before_at + 16)))
-  let cycles: u64 = wrap(load(u64, to + (Probing.after_at + 8)) - load(u64, to + (Probing.before_at + 8)))
-  let other: u64 = wrap(load(u64, to + (Probing.after_at + 16)) - load(u64, to + Probing.before_at))
+  let ticks: u64 = unsafe { wrap(load(u64, to + Probing.after_at) - load(u64, to + (Probing.before_at + 16))) }
+  let cycles: u64 = unsafe { wrap(load(u64, to + (Probing.after_at + 8)) - load(u64, to + (Probing.before_at + 8))) }
+  let other: u64 = unsafe { wrap(load(u64, to + (Probing.after_at + 16)) - load(u64, to + Probing.before_at)) }
   let events = Events(
     four = (counted(frame, 0), counted(frame, 1), counted(frame, 2), counted(frame, 3)),
     last = counted(frame, 4),
@@ -1154,7 +1117,7 @@ positional fn judged(run: Run) -> Why {
 // counts neither.
 positional fn pace(run: Run) -> u64 {
   if run.other == 0 { return 0 }
-  return wrap(u64(min(u128(run.cycles) * 1000000 / run.other, 1 << 40)))
+  return min(Integers.scale(x = run.cycles, by = 1000000, over = run.other), 1 << 40)
 }
 
 // What a call took in a sample, in thousandths of a cycle and of a tick, or [nothing] twice, and what its two loops
@@ -1240,10 +1203,10 @@ positional fn sample(w: &Work, b: &Probing.Bench, code: u64, order: [u32], room:
     let from: u64 = sat(sat(3 * n) * turn)
     Probing.fill(&b, order[from..sat(from + n)] else [], &small)
     w.seen = wrap(w.seen + warmed(small))
-    let shorter = clocked(w.now, w.clock, w.frame, code, u64(address(small)), n, w.counts, deep)
+    let shorter = unsafe { clocked(w.now, w.clock, w.frame, code, u64(address(small)), n, w.counts, deep) }
     Probing.fill(&b, order[sat(from + n)..sat(from + sat(3 * n))] else [], &large)
     w.seen = wrap(w.seen + warmed(large))
-    let longer = clocked(w.now, w.clock, w.frame, code, u64(address(large)), sat(2 * n), w.counts, deep)
+    let longer = unsafe { clocked(w.now, w.clock, w.frame, code, u64(address(large)), sat(2 * n), w.counts, deep) }
     if why == .none { why = judged(shorter) }
     if why == .none { why = judged(longer) }
     one = added(one, shorter)
@@ -1278,8 +1241,8 @@ positional fn sample(w: &Work, b: &Probing.Bench, code: u64, order: [u32], room:
     last = w.more_of(one, two, calls, 4),
   )
   return Call(
-    cycles = wrap(i64(min(u128(sat(two.cycles - one.cycles)) * 1000 / max(calls, 1), 1 << 62))),
-    ticks = wrap(i64(min(u128(sat(two.ticks - one.ticks)) * 1000 / max(calls, 1), 1 << 62))),
+    cycles = wrap(i64(min(Integers.scale(x = sat(two.cycles - one.cycles), by = 1000, over = max(calls, 1)), 1 << 62))),
+    ticks = wrap(i64(min(Integers.scale(x = sat(two.ticks - one.ticks), by = 1000, over = max(calls, 1)), 1 << 62))),
     loops = (one.cycles, two.cycles, one.ticks, two.ticks),
     beside = max(before, after),
     events = more,
@@ -1463,7 +1426,7 @@ positional fn loop_of(r: &Supplies.Supply, t: Taken, k: u32, beside: i64, middle
     // the core only makes a loop longer.
     let low = lows_of(t, k, place)
     // Where the core changed its frequency from one to the other, that can be more than what a call usually took.
-    let own: i64 = wrap(i64(min(u128(sat(low.y - low.x)) * 1000 / max(t.batch, 1), 1 << 62)))
+    let own: i64 = wrap(i64(min(Integers.scale(x = sat(low.y - low.x), by = 1000, over = max(t.batch, 1)), 1 << 62)))
     if is_uneven(own, middle, beside) {
       uneven = true
       continue
@@ -1473,7 +1436,7 @@ positional fn loop_of(r: &Supplies.Supply, t: Taken, k: u32, beside: i64, middle
     least_ticks = min(
       least_ticks,
       middle_ticks,
-      wrap(i64(min(u128(sat(low.w - low.z)) * 1000 / max(t.batch, 1), 1 << 62))),
+      wrap(i64(min(Integers.scale(x = sat(low.w - low.z), by = 1000, over = max(t.batch, 1)), 1 << 62))),
     )
     let _ = all.set(index = nth, item = middle)
     let _ = ticks.set(index = nth, item = middle_ticks)
@@ -1843,7 +1806,8 @@ positional fn cycles_of(picoseconds: u64, core: Cores.Core) -> i64 {
 positional fn say_model(w: &Work, p: &Excerpts.Page, row: &Row, side: &Side) {
   let r = &p.room
   let of = side.model
-  if of.mark == .no_time or of.mark == .depth { return }
+  if of.mark == .no_memory { p.write("  model: out of memory asking it\n") }
+  if not Pricing.is_timed(of) or of.mark == .depth { return }
   let core = if w.is_upper then Cores.high else Cores.low
   let usual = cycles_of(of.usual, core)
   let longest = cycles_of(of.longest, core)
@@ -2194,7 +2158,7 @@ struct NotTold { name: [u8] why: [u8] }
 positional fn told_number(thousandths: i64) -> fixed64? {
   if thousandths == nothing { return none }
   let steps = i128(thousandths) * raw(fixed64(1))
-  let nearest = (if steps < 0 then steps - 500 else steps + 500) / 1000
+  let nearest = Integers.nearest_divide(a = steps, b = 1000)
   return from_raw(i64(clamp(nearest, least(i64), greatest(i64))))
 }
 

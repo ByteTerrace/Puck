@@ -1,0 +1,1453 @@
+/// The screen over the floor while it is played: the captains' life, who would be thrown and how many there are, the
+/// sprays, the sun, the money and the gauge for treasures. From `ogObjCave.cpp`, `ogObjGround.cpp` and the rest of the
+/// original's `plugProjectOgawaU`. It is told a [Readings.Reading] in each tick, moves its six flat screens by it, and
+/// says which sounds and effects it asks for.
+module Gauges
+import Bearings
+import Floorplans
+import Frames
+import Gekkos
+import Layouts
+import Points
+import Readings
+import Sheets
+
+const zero: Gekkos.Single = Gekkos.zero
+const one: Gekkos.Single = Gekkos.one
+const two: Gekkos.Single = Gekkos.of("2")
+const part30: Gekkos.Single = Gekkos.of("0.033333335")
+const tau: Gekkos.Single = Gekkos.of("6.2831855")
+const pi: Gekkos.Single = Gekkos.of("3.1415927")
+const quarter_turn: Gekkos.Single = Gekkos.of("1.5707964")
+const n30: Gekkos.Single = Gekkos.of("30")
+const n90: Gekkos.Single = Gekkos.of("90")
+const n255: Gekkos.Single = Gekkos.of("255")
+const n180: Gekkos.Single = Gekkos.of("180")
+const twenty: Gekkos.Single = Gekkos.of("20")
+const tenth: Gekkos.Single = Gekkos.of("0.1")
+
+/// The name of a pane as a number.
+positional fn named(text: [u8]) -> u64 {
+  var n: u64 = 0
+  for c in text { n = (n << 8) | c }
+  return n
+}
+
+// ---- What moves by itself
+
+/// `ScaleMgr`: something grows or shrinks at once and trembles back to its size.
+export struct Swell {
+  state: u32 in 0..4 = 0                    // It rests, grows, shrinks or waits to grow.
+  time: Gekkos.Single = Gekkos.zero
+  strength: Gekkos.Single = Gekkos.one
+  pace: Gekkos.Single = Gekkos.one
+  longest: Gekkos.Single = Gekkos.one
+  wait: Gekkos.Single = Gekkos.zero
+}
+positional fn grow(
+  s: &Swell,
+  strength: Gekkos.Single,
+  pace: Gekkos.Single,
+  longest: Gekkos.Single,
+  wait: Gekkos.Single,
+) {
+  s = Swell(
+    state = if wait.less(Gekkos.of("0.01")) then 1 else 3,
+    strength = strength,
+    pace = pace,
+    longest = longest,
+    wait = wait,
+  )
+}
+positional fn grow_plainly(s: &Swell, wait: Gekkos.Single) { grow(&s, Gekkos.half, n30, Gekkos.of("0.8"), wait) }
+positional fn shrink(s: &Swell) {
+  s = Swell(state = 2, strength = Gekkos.of("0.25"), pace = Gekkos.of("35"), longest = Gekkos.of("0.8"))
+}
+/// How large it is in this tick.
+export positional fn breathe(s: &Swell) -> Gekkos.Single {
+  if s.state == 0 { return one }
+  if s.state == 3 {
+    s.wait = s.wait.minus(part30)
+    if s.wait.less(zero) {
+      s.state = 1
+      s.wait = zero
+    }
+    return one
+  }
+  s.time = s.time.plus(part30)
+  if s.time.above(s.longest) {
+    s.state = 0
+    s.time = zero
+    return one
+  }
+  let by = Gekkos.fused(s.strength, Bearings.sine(s.time.times(s.pace)), s.strength)
+  let left = s.longest.minus(s.time)
+  return if s.state == 1 then Gekkos.fused(left, by, one) else Gekkos.less_fused(one, left, by)
+}
+/// `AngleMgr`: an angle swings to where it should be.
+export struct Swing {
+  state: u32 in 0..3 = 0                    // It hasn't begun, swings, or is there.
+  angle: Gekkos.Single = Gekkos.zero
+  step: Gekkos.Single = Gekkos.zero
+  goal: Gekkos.Single = Gekkos.zero
+  keeps: Gekkos.Single = Gekkos.of("0.3")   // How much of its speed it keeps when it turns back.
+  slack: Gekkos.Single = Gekkos.one
+}
+positional fn chase(s: &Swing, goal: Gekkos.Single, step: Gekkos.Single) {
+  s.goal = goal
+  s.step = if step.above(quarter_turn) then quarter_turn
+      else if step.less(quarter_turn.negated()) then quarter_turn.negated()
+      else step
+  s.state = 1
+}
+positional fn swing(s: &Swing) -> Gekkos.Single {
+  if s.state != 1 { return s.angle }
+  s.angle = s.angle.plus(s.step)
+  if s.angle.less(zero) { s.angle = s.angle.plus(tau) } else if s.angle.at_least(tau) { s.angle = s.angle.minus(tau) }
+  let off = s.goal.minus(s.angle)
+  let far = Gekkos.size_of(off)
+  let is_round = far.above(pi)
+  let rest = if is_round then tau.minus(far) else far
+  let is_wrong = if off.above(zero) == is_round then s.step.above(zero) else s.step.less(zero)
+  if is_wrong and rest.above(Gekkos.size_of(s.step.times(s.slack))) { s.step = s.step.negated().times(s.keeps) }
+  if Gekkos.size_of(s.step).less(Gekkos.of("0.001")) {
+    s.state = 2
+    s.angle = s.goal
+    s.step = zero
+  }
+  return s.angle
+}
+
+// ---- What it asks for
+
+/// A sound or an effect that is asked for, with the numbers that the original gives it.
+export enum AskKind: u8 { sound = 0 noise = 1 blip = 2 effect = 3 noon = 4 pollution = 5 }
+export struct Ask { kind: AskKind = .sound n: u32 = 0 x: Gekkos.Single = Gekkos.zero y: Gekkos.Single = Gekkos.zero }
+export const asks_most: u32 = 64
+const sound_danger: u32 = 0x1819
+const sound_noon: u32 = 0x1816
+const sound_chime: u32 = 0x1815
+const sound_more: u32 = 0x1828
+const sound_fewer: u32 = 0x182A
+const sound_drawer: u32 = 0x1813
+const sound_receipt: u32 = 0x181D
+const sound_sum: u32 = 0x1814
+const sound_spray: u32 = 0x1832
+const sound_radar: u32 = 0x187E
+const sound_floor_done: u32 = 0x1886
+const sound_gray: u32 = 0x1881
+const sound_first_spray: u32 = 0x1880
+const effect_extract: u32 = 0x09
+const effect_act: u32 = 0x18
+const effect_get: u32 = 0x1A
+const effect_spray: u32 = 0x22
+const effect_done: u32 = 0x24
+positional fn ask(g: &Board, a: Ask) {
+  if g.ask_count >= asks_most { return }
+  g.asks[g.ask_count] = a
+  g.ask_count += 1
+}
+positional fn sound(g: &Board, n: u32) { ask(&g, Ask(n = n)) }
+positional fn effects(g: &Board, first: u32 in 0..=255, count: u32 in 0..=4, x: Gekkos.Single, y: Gekkos.Single) {
+  for i in 0..count { ask(&g, Ask(kind = .effect, n = first + i, x = x, y = y)) }
+}
+
+// ---- The whole of it
+
+/// A number on a screen: `CallBack_CounterRV`, and where it has a day's picture `CallBack_CounterDay`.
+export const digits_most: u32 = 10
+export struct Counter without == {
+  value: u32 in 0..values = 0               // Of which of the board's numbers,
+  now: u32 = 0                              // what it was told last, and before that.
+  before: u32 = 0
+  digit_count: u32 in 0..=10 = 0
+  most: u32 in 2..=digits_most = 2
+  least: u32 in 0..=10 = 1
+  first: u32 in 0..Layouts.panes_most = 0
+  digits: [u32 in 0..Layouts.panes_most; digits_most]
+  swells: [Swell; digits_most]
+  size_x: [Gekkos.Single; digits_most]
+  size_y: [Gekkos.Single; digits_most]
+  day: u32 in 0..Layouts.panes_most? = none  // The picture for a number with one digit.
+  manner: u32 in 0..3 = 0                   // To the right, in the middle, or to the left.
+  is_new: bool = true
+  swells_up: bool = false
+  clear: u32 in 0..=255 = 0                 // The alpha of leading nothings.
+  more: u32 = 0                             // The sounds for more and for fewer.
+  fewer: u32 = 0
+  high_by: Gekkos.Single
+  wide: Gekkos.Single
+  high: Gekkos.Single
+  base: u32 in 0..9 = 0
+  alpha: u32 in 0..=255 = 0
+  apart: Gekkos.Single
+  room: Gekkos.Single
+}
+const values: u32 = 8
+const v_hot: u32 = 0
+const v_bitter: u32 = 1
+const v_next: u32 = 2
+const v_followers: u32 = 3
+const v_day: u32 = 4
+const v_out: u32 = 5
+const v_all: u32 = 6
+const v_money: u32 = 7
+export struct Life without == {
+  ratio: Gekkos.Single
+  parts: u32 in 0..=255 = 128               // How many of 128 parts of the circle are drawn,
+  parts_time: Gekkos.Single
+  ink: u32 = 0                              // and in which ink.
+  x: Gekkos.Single
+  y: Gekkos.Single
+  face: Points.Point                        // Where the two halves stood first.
+  heart: Points.Point
+  swing: Swing
+  swell: Swell
+  leads: bool = true
+  was_told: bool = false
+  wait: Gekkos.Single
+  danger: Gekkos.Single
+  pin1: u32 in 0..Layouts.panes_most = 0
+  pin2: u32 in 0..Layouts.panes_most = 0
+  face_pane: u32 in 0..Layouts.panes_most = 0
+  heart_pane: u32 in 0..Layouts.panes_most = 0
+  pane: u32 in 0..Layouts.panes_most = 0
+  rim: u32 in 0..Layouts.panes_most = 0     // What is drawn after all the rest, and its copy.
+  rim_copy: u32 in 0..Layouts.panes_most = 0
+  shows_rim: bool = true
+  icons: [u32 in 0..Layouts.panes_most; 3]
+  borders: [u32 in 0..Layouts.panes_most; 3]
+}
+export const counters_most: u32 = 5
+export const tree_most: u32 = 30
+export const screens: u32 = 6
+export struct Board without == {
+  is_cave: bool = true
+  layouts: [Layouts.Layout; screens]
+  n_sun: u32 in 0..screens = 0
+  n_spray: u32 in 0..screens = 0
+  n_life: u32 in 0..5 = 1
+  n_count: u32 in 0..screens = 3
+  n_money: u32 in 0..screens = 4
+  n_radar: u32 in 0..screens = 5
+  values: [u32; values]
+  asks: [Ask; asks_most]
+  ask_count: u32 in 0..=asks_most = 0
+  is_filming: bool = false
+  numbers: [u32 in 0..Layouts.shelf_most; 11]
+  icons: [u32 in 0..Layouts.shelf_most; 19]
+  fade: Gekkos.Single
+  part: Gekkos.Single                       // How far it has come in, of 1.
+  counters: [[Counter; counters_most]; screens]
+  counter_counts: [u32 in 0..=counters_most; screens]
+  next_pane: u32 in 0..Layouts.panes_most = 0
+  next_shown: u32 = 0
+  next_swell: Swell
+  day_pane: u32 in 0..Layouts.panes_most? = none
+  day_from: Points.Point
+  day_x: Gekkos.Single
+  day_swell: Swell
+  lives: [Life; 2]
+  // The sprays: first the hot ones.
+  spray_all: u32 in 0..Layouts.panes_most = 0
+  spray_from: Points.Point
+  spray_panes: [u32 in 0..Layouts.panes_most; 3]   // With the cross of the controls last.
+  spray_bottles: [u32 in 0..Layouts.panes_most; 2]
+  spray_marks: [u32 in 0..Layouts.panes_most; 2]
+  spray_on: [bool; 2]
+  spray_got: [bool; 3]
+  spray_part: [Gekkos.Single; 3]
+  spray_swells: [Swell; 3]
+  spray_was: [u32; 2]
+  spray_is_new: bool = true
+  spray_off: Gekkos.Single
+  // The sun.
+  sun_panes: [u32 in 0..Layouts.panes_most; 5]
+  sun_time: Gekkos.Single
+  sun_at: Gekkos.Single
+  sun_chimed: [bool; 3]
+  sun_swell: Swell
+  // The money.
+  money_pane: u32 in 0..Layouts.panes_most = 0
+  money_from: Points.Point
+  money_y: Gekkos.Single
+  money_time: Gekkos.Single
+  money_is_open: bool = false
+  money_adds: bool = false
+  money_now: u32 = 2469
+  money_before: u32 = 2469
+  money_swell: Swell
+  money_shown: u32 = 0
+  money_active: bool = false
+  money_wait: Gekkos.Single
+  last_pane: u32 in 0..Layouts.panes_most = 0
+  floor_pane: u32 in 0..Layouts.panes_most = 0
+  // The gauge for treasures.
+  hand: u32 in 0..Layouts.panes_most = 0
+  radar: u32 in 0..Layouts.panes_most = 0
+  radar_from: Points.Point
+  tree: [u32 in 0..Layouts.panes_most; tree_most]
+  tree_tones: [Layouts.Tones; tree_most]
+  tree_count: u32 in 0..=tree_most = 0
+  state: u32 = 1
+  level: Gekkos.Single
+  hand_level: Gekkos.Single
+  hand_angle: Gekkos.Single
+  blip_wait: Gekkos.Single
+  is_trembling: bool = false
+  tremble: Gekkos.Single = Gekkos.of("3")
+  tremble_by: Gekkos.Single = Gekkos.of("0.3")
+  tremble_now: Gekkos.Single
+  radar_size: Gekkos.Single = Gekkos.one
+  radar_swell: Swell
+  radar_swing: Swing
+  comes: bool = false
+  come_wait: Gekkos.Single
+  is_coming: bool = false
+  come_time: Gekkos.Single
+  quiet_time: Gekkos.Single
+  is_whistled: bool = false
+  wild_angle: Gekkos.Single
+  is_dark: bool = false
+  is_done: bool = true
+  gets_noisy: bool = false
+  has_begun: bool = false
+  noise: Gekkos.Single
+  goes_off: bool = false
+  off_time: Gekkos.Single = Gekkos.of("3.2")
+  noise_time: Gekkos.Single
+  was_noisy: bool = false
+  is_off: bool = false
+  gray_time: Gekkos.Single
+  may_come: bool = true
+  come_y: Gekkos.Single                     // How far from the hand's middle the effects are.
+  done_y: Gekkos.Single
+  size: Gekkos.Single = Gekkos.one          // Of all screens, while they come and go.
+}
+
+// ---- Numbers
+
+positional fn pane_of(g: Board, s: u32 in 0..screens, name: [u8]) -> u32 in 0..Layouts.panes_most {
+  return Layouts.find(g.layouts[s], named(name)) else 0
+}
+positional fn show(g: &Board, s: u32 in 0..screens, n: u32 in 0..Layouts.panes_most, is: bool) {
+  g.layouts[s].panes[n].is_shown = is
+}
+// Turns a pane by [angle] round its middle from now on.
+positional fn round_middle(l: &Layouts.Layout, n: u32 in 0..Layouts.panes_most, angle: Gekkos.Single) {
+  let b = l.panes[n].box
+  Layouts.turn_round(&l.panes[n], Layouts.halved(Layouts.wide(b)), Layouts.halved(Layouts.high(b)), 2, angle)
+}
+const ten_to: [u32; 10] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000]
+positional fn digits_of(x: u32) -> u32 in 1..=10 {
+  var n: u32 in 1..=10 = 1
+  for i in 1..10u32 { if x >= ten_to[i] { n = i + 1 } else { break } }
+  return n
+}
+// `init`, with the first picture, the one beside it and the last one that there is room for.
+positional fn begin_counter(
+  g: &Board,
+  b: [u8],
+  s: Layouts.Shelf,
+  at: u32 in 0..screens,
+  a: [u8],
+  beside: [u8],
+  last: [u8],
+  value: u32 in 0..values,
+  most: u32,
+  least: u32 in 0..=10,
+) -> u32 in 0..counters_most {
+  let nth = min(g.counter_counts[at], counters_most - 1)
+  g.counter_counts[at] = min(nth + 1, counters_most)
+  let l = &g.layouts[at]
+  let c = &g.counters[at][nth]
+  c = Counter()
+  let first = Layouts.find(l, named(a)) else 0
+  let second = Layouts.find(l, named(beside)) else 0
+  let third = Layouts.find(l, named(last)) else 0
+  Layouts.set_base(&l.panes[first], 4)
+  Layouts.set_base(&l.panes[second], 4)
+  c.value = value
+  c.most = max(min(most, digits_most), 2)
+  c.least = least
+  c.first = first
+  c.now = g.values[value]
+  c.before = c.now
+  c.high_by = l.panes[first].size_y
+  let x = l.panes[first].x
+  let y = l.panes[first].y
+  c.wide = Layouts.wide(l.panes[first].box)
+  c.high = Layouts.high(l.panes[first].box)
+  c.base = l.panes[first].base
+  c.alpha = l.panes[first].alpha
+  let takes = l.panes[first].takes_alpha
+  c.apart = Gekkos.size_of(x.minus(l.panes[second].x))
+  c.room = c.wide.plus(Gekkos.size_of(x.minus(l.panes[third].x)))
+  l.panes[first].is_shown = false
+  l.panes[second].is_shown = false
+  l.panes[third].is_shown = false
+  let mother = Layouts.add_pane(&l, 0) else { return nth }
+  Layouts.hang(&l, mother, l.panes[first].parent)
+  for i in 0..c.most {
+    c.size_x[i] = one
+    c.size_y[i] = one
+    let n = Layouts.copy_picture(&l, b, s, first, named("ogPic_0") + i, x, y, mother) else { break }
+    c.digits[i] = n
+    l.panes[n].takes_alpha = takes
+  }
+  write_number(&g, b, s, at, nth, false, false)
+  return nth
+}
+// `setValue`.
+positional fn write_number(
+  g: &Board,
+  b: [u8],
+  s: Layouts.Shelf,
+  at: u32 in 0..screens,
+  nth: u32 in 0..counters_most,
+  is_up: bool,
+  is_down: bool,
+) {
+  let c = &g.counters[at][nth]
+  let l = &g.layouts[at]
+  c.digit_count = digits_of(c.now)
+  let shown = max(c.digit_count, c.least)
+  for i in 0..c.most {
+    let n = c.digits[i]
+    Layouts.set_picture(&l, n, g.numbers[c.now / ten_to[i] % 10])
+    l.panes[n].is_shown = i < shown
+    if i >= shown { continue }
+    Layouts.set_alpha(&l, n, if i + 1 > c.digit_count then c.clear else c.alpha)
+    if i + 1 <= c.digit_count {
+      if is_up {
+        grow_plainly(&c.swells[i], Gekkos.of("0.025").times(Gekkos.whole(i32(i))))
+        if c.more != 0 { sound(&g, c.more) }
+      } else if is_down {
+        shrink(&c.swells[i])
+        if c.fewer != 0 { sound(&g, c.fewer) }
+      }
+    }
+    swell_digit(&l, &c, i)
+  }
+  // However many there are, they have as much room as the file gives.
+  let count = min(shown, c.most)
+  var off = zero
+  var size = one
+  if count >= 2 {
+    let all = Gekkos.fused(c.apart, Gekkos.whole(i32(count) - 1), c.wide)
+    if all.above(c.room) {
+      size = c.room.over(all)
+      off = Layouts.halved(c.wide).times(one.minus(size))
+    }
+  }
+  let first = c.first
+  let turn_x = l.panes[first].turns[0]
+  let turn_y = l.panes[first].turns[1]
+  let turn_z = l.panes[first].turns[2]
+  let tones = Layouts.tones_of(l, first)
+  let box = Layouts.bounds_of(l, first)
+  var aside = zero
+  if c.manner != 0 {
+    let fewer = i32(c.least) - i32(c.digit_count)
+    if fewer > 0 { aside = size.times(c.apart.times(Gekkos.whole(-fewer))) }
+    if c.manner == 1 and fewer > 0 { aside = Layouts.halved(size.times(c.apart.times(Gekkos.whole(fewer))).negated()) }
+    c.clear = 0
+  }
+  for i in 0..c.most {
+    let n = c.digits[i]
+    let x = off.plus(Gekkos.fused(Gekkos.whole(i32(i)), c.apart.negated().times(size), aside))
+    Layouts.place(
+      &l,
+      n,
+      Layouts.Box(
+        left = box.left.plus(x),
+        top = box.top,
+        right = x.plus(box.left.plus(c.wide)),
+        bottom = box.top.plus(c.high),
+      ),
+    )
+    if c.swells_up {
+      Layouts.set_base(&l.panes[n], 4)
+      c.size_x[i] = size
+      c.size_y[i] = c.high_by
+    } else {
+      Layouts.set_base(&l.panes[n], c.base)
+      Layouts.set_size(&l.panes[n], size, c.high_by)
+    }
+    l.panes[n].turns[0] = turn_x
+    l.panes[n].turns[1] = turn_y
+    l.panes[n].turns[2] = turn_z
+    Layouts.settle(&l.panes[n])
+    Layouts.set_black_white(&l, b, s, n, Layouts.tones_of(l, n).black, tones.white)
+    Layouts.set_black_white(&l, b, s, n, tones.black, Layouts.tones_of(l, n).white)
+  }
+  let day = c.day else { return }
+  let unit = c.digits[0]
+  if let look = l.panes[unit].look { if let k = l.looks[look].pictures[0] { Layouts.set_picture(&l, day, k) } }
+  l.panes[day].is_shown = c.now < 10
+  l.panes[unit].is_shown = c.now >= 10
+  if c.now >= 10 { return }
+  Layouts.set_base(&l.panes[day], 4)
+  Layouts.set_size(&l.panes[day], l.panes[unit].size_x, l.panes[unit].size_y)
+}
+// `calcScale`.
+positional fn swell_digit(l: &Layouts.Layout, c: &Counter, i: u32 in 0..digits_most) {
+  let by = breathe(&c.swells[i])
+  let n = c.digits[i]
+  Layouts.set_base(&l.panes[n], 4)
+  Layouts.set_size(&l.panes[n], c.size_x[i].times(by), c.size_y[i].times(by))
+}
+positional fn begin_day(
+  g: &Board,
+  b: [u8],
+  s: Layouts.Shelf,
+  at: u32 in 0..screens,
+  a: [u8],
+  beside: [u8],
+  alone: [u8],
+  most: u32,
+) {
+  let day = pane_of(g, at, alone)
+  show(&g, at, day, false)
+  Layouts.set_base(&g.layouts[at].panes[day], 4)
+  let nth = begin_counter(&g, b, s, at, a, beside, beside, v_day, most, 2)
+  g.counters[at][nth].day = day
+  g.counters[at][nth].manner = 1
+  write_number(&g, b, s, at, nth, false, false)
+  show(&g, at, pane_of(g, at, beside), false)
+  show(&g, at, pane_of(g, at, a), false)
+}
+// `CallBack_CounterRV::update`, for all numbers of a screen.
+positional fn count_on(g: &Board, b: [u8], s: Layouts.Shelf, at: u32 in 0..screens) {
+  for nth in 0..g.counter_counts[at] {
+    let c = &g.counters[at][nth]
+    let value = g.values[c.value]
+    let is_first = c.is_new and c.day == none
+    c.is_new = false
+    c.before = if is_first then value else c.now
+    c.now = value
+    let counts = c.day == none
+    write_number(&g, b, s, at, nth, counts and c.now > c.before, counts and c.now < c.before)
+  }
+}
+
+// ---- The sprays
+
+positional fn begin_sprays(g: &Board, b: [u8], s: Layouts.Shelf) {
+  let at = g.n_spray
+  g.spray_all = pane_of(g, at, "Nall")
+  g.spray_marks = [pane_of(g, at, "toyo_13"), pane_of(g, at, "toyo_12")]
+  g.spray_bottles = [pane_of(g, at, "jb_r"), pane_of(g, at, "jb_y")]
+  take_all_alpha(&g.layouts[at])
+  g.values[v_hot] = 10
+  g.values[v_bitter] = 10
+  let hot = begin_counter(&g, b, s, at, "dr_r", "dr_l", "dr_l", v_hot, 3, 2)
+  let bitter = begin_counter(&g, b, s, at, "dy_r", "dy_l", "dy_l", v_bitter, 3, 2)
+  g.counters[at][hot].swells_up = true
+  g.counters[at][hot].manner = 2
+  g.counters[at][bitter].swells_up = true
+  g.counters[at][bitter].manner = 2
+  drop_pane(&g.layouts[at], "dr_c")
+  drop_pane(&g.layouts[at], "dy_c")
+  g.spray_panes = [pane_of(g, at, "Nspray0"), pane_of(g, at, "Nspray1"), pane_of(g, at, "Njujikey")]
+  for i in 0..3 {
+    Layouts.set_base(&g.layouts[at].panes[g.spray_panes[i]], 4)
+    g.spray_got[i] = false
+    g.spray_part[i] = zero
+    g.spray_swells[i] = Swell()
+  }
+  g.spray_from = Points.Point(x = g.layouts[at].panes[g.spray_all].x, y = g.layouts[at].panes[g.spray_all].y, z = zero)
+  g.spray_is_new = true
+}
+positional fn drop_pane(l: &Layouts.Layout, name: [u8]) {
+  if let n = Layouts.find(l, named(name)) { if n != 0 { Layouts.take_off(&l, n) } }
+}
+// `setAlphaScreen`.
+positional fn take_all_alpha(l: &Layouts.Layout) { for k in 0..l.standing { l.panes[l.order[k]].takes_alpha = true } }
+positional fn allow_sprays(g: &Board, hot: bool, bitter: bool) {
+  g.spray_on = [hot, bitter]
+  if hot { g.spray_part[0] = one }
+  if bitter { g.spray_part[1] = one }
+  if hot or bitter { g.spray_part[2] = one }
+}
+const spray_y: Gekkos.Single = Gekkos.of("-30")
+positional fn move_sprays(g: &Board, b: [u8], s: Layouts.Shelf) {
+  let at = g.n_spray
+  count_on(&g, b, s, at)
+  show(&g, at, g.spray_panes[2], g.spray_on[0] or g.spray_on[1])
+  for i in 0..2 {
+    show(&g, at, g.spray_panes[i], g.spray_on[i])
+    show(&g, at, g.spray_bottles[i], g.spray_on[i])
+  }
+  // `DopingCheck::update`.
+  for i in 0..2 {
+    let now = g.values[i]
+    if not g.spray_is_new and not g.is_filming and wrap(i32(now)) > wrap(i32(g.spray_was[i])) {
+      let m = Layouts.middle_of(g.layouts[at].panes[g.spray_marks[i]])
+      effects(&g, effect_extract, 1, m.x, m.y)
+      sound(&g, sound_spray)
+      grow(&g.spray_swells[i], Gekkos.of("0.2"), n30, Gekkos.of("0.8"), zero)
+    }
+    g.spray_was[i] = now
+  }
+  g.spray_is_new = false
+  let l = &g.layouts[at]
+  Layouts.set_place(&l.panes[g.spray_all], g.spray_from.x.plus(zero), g.spray_from.y.plus(g.spray_off))
+  for i in 0..3 {
+    if not g.spray_got[i] or not g.spray_part[i].less(one) { continue }
+    g.spray_part[i] = g.spray_part[i].plus(tenth)
+    if not g.spray_part[i].at_least(one) { continue }
+    grow_plainly(&g.spray_swells[i], zero)
+    if i == 2 { continue }
+    let m = Layouts.middle_of(g.layouts[at].panes[g.spray_marks[i]])
+    effects(&g, effect_spray, 2, m.x.plus(twenty), m.y)
+    sound(&g, sound_first_spray)
+  }
+  for i in 0..3 {
+    let by = g.spray_part[i].times(breathe(&g.spray_swells[i]))
+    Layouts.set_size(&g.layouts[at].panes[g.spray_panes[i]], by, by)
+  }
+}
+
+// ---- Life
+
+positional fn begin_life(
+  g: &Board,
+  b: [u8],
+  s: Layouts.Shelf,
+  i: u32 in 0..2,
+  p: Readings.Person,
+  is_second: bool,
+  is_paid: bool,
+) {
+  let at = g.n_life + i
+  let f = &g.lives[i]
+  f = Life()
+  take_all_alpha(&g.layouts[at])
+  f.ratio = p.life
+  f.parts = to_byte(Gekkos.of("128").times(p.life))
+  f.pin1 = pane_of(g, at, "pin1")
+  f.pin2 = pane_of(g, at, "pin2")
+  f.face_pane = pane_of(g, at, "na_i")
+  f.heart_pane = pane_of(g, at, "li_i")
+  f.pane = pane_of(g, at, "life")
+  f.icons = [pane_of(g, at, "navi_i"), pane_of(g, at, "navi2_i"), pane_of(g, at, "navi3_i")]
+  f.borders = [pane_of(g, at, "navi"), pane_of(g, at, "navi2"), pane_of(g, at, "navi3")]
+  let l = &g.layouts[at]
+  f.face = Points.Point(x = l.panes[f.face_pane].x, y = l.panes[f.face_pane].y, z = zero)
+  f.heart = Points.Point(x = l.panes[f.heart_pane].x, y = l.panes[f.heart_pane].y, z = zero)
+  l.panes[f.pin1].is_shown = false
+  l.panes[f.pin2].is_shown = false
+  l.panes[f.borders[1]].is_shown = false
+  l.panes[f.borders[2]].is_shown = false
+  if is_second { dress_as(&l, b, s, f.icons, f.borders, if is_paid then 2 else 1) }
+  f.leads = p.leads
+  f.swing = Swing(angle = if p.leads then zero else pi, keeps = Gekkos.of("0.3"), slack = Gekkos.of("0.4"))
+  f.x = Layouts.halved(Layouts.wide(l.panes[f.pane].box)).plus(zero)
+  f.y = Layouts.halved(Layouts.high(l.panes[f.pane].box)).plus(zero)
+  f.rim = Layouts.find(l, named("mete")) else 0
+  f.rim_copy = Layouts.copy_picture(&l, b, s, f.rim, named("ogDAcopy"), zero, zero, none) else 0
+  l.panes[f.rim].is_shown = false
+}
+// `setType`: the other captain is Louie or the president.
+positional fn dress_as(
+  l: &Layouts.Layout,
+  b: [u8],
+  s: Layouts.Shelf,
+  icons: [u32 in 0..Layouts.panes_most; 3],
+  borders: [u32 in 0..Layouts.panes_most; 3],
+  who: u32 in 1..3,
+) {
+  if let look = l.panes[icons[who]].look {
+    if let k = l.looks[look].pictures[0] { Layouts.set_picture(&l, icons[0], k) }
+  }
+  let to = borders[0]
+  let from = Layouts.tones_of(l, borders[who])
+  Layouts.set_black_white(&l, b, s, to, Layouts.tones_of(l, to).black, from.white)
+  Layouts.set_black_white(&l, b, s, to, from.black, Layouts.tones_of(l, to).white)
+  l.panes[to].inks = l.panes[borders[who]].inks
+}
+positional fn to_byte(x: Gekkos.Single) -> u32 in 0..=255 { return wrap(u32(x.cut())) & 255 }
+const fifty: Gekkos.Single = Gekkos.of("50")
+positional fn move_life(g: &Board, i: u32 in 0..2, p: Readings.Person) {
+  let at = g.n_life + i
+  let f = &g.lives[i]
+  let l = &g.layouts[at]
+  f.shows_rim = p.life.above(zero)
+  if g.is_filming { return }
+  // `moveIcon`: who leads stands lower, and comes there in a bow.
+  let did = f.leads
+  f.leads = p.leads
+  if f.leads != did {
+    f.swing = Swing(angle = f.swing.angle, keeps = Gekkos.of("0.3"), slack = Gekkos.of("0.4"))
+    chase(&f.swing, if f.leads then zero else pi, Gekkos.of("0.6"))
+    if f.leads {
+      f.was_told = true
+      f.wait = Gekkos.of("0.4")
+    }
+  } else if f.leads and f.was_told {
+    f.wait = f.wait.minus(part30)
+    if f.wait.less(zero) {
+      f.was_told = false
+      grow(&f.swell, Gekkos.of("0.4"), n30, Gekkos.of("0.6"), zero)
+    }
+  }
+  let angle = swing(&f.swing)
+  let x = Bearings.sine(angle).times(fifty)
+  let y = Bearings.cosine(angle).times(n30)
+  let near = Layouts.halved(Bearings.cosine(angle).plus(one))
+  let size = Gekkos.fused(one.minus(near), Gekkos.of("0.7"), near).times(breathe(&f.swell))
+  Layouts.move_to(&l, f.face_pane, f.face.x.minus(x), f.face.y.minus(n30).plus(y))
+  Layouts.move_to(
+    &l,
+    f.heart_pane,
+    Gekkos.fused(size, f.heart.x.minus(f.face.x), f.face.x.minus(x)),
+    f.heart.y.minus(n30).plus(y),
+  )
+  Layouts.set_size(&l.panes[f.face_pane], size, size)
+  Layouts.set_size(&l.panes[f.heart_pane], size, size)
+  f.ratio = p.life
+  // `LifeGauge::update`: the circle follows, by at least 0.4 of a part in a tick.
+  let to = to_byte(Gekkos.fused(Gekkos.of("128"), p.life, Gekkos.half))
+  if f.parts != to {
+    let by = Gekkos.size_of(Gekkos.whole(i32(to)
+        - i32(f.parts)).over(Gekkos.of("128"))).times(part30.times(Gekkos.of("150")))
+    f.parts_time = f.parts_time.plus(if by.less(Gekkos.of("0.4")) then Gekkos.of("0.4") else by)
+    if f.parts_time.above(one) {
+      let n = to_byte(f.parts_time)
+      f.parts = (if to > f.parts then f.parts + n else f.parts + 256 - n) % 256
+      f.parts_time = f.parts_time.minus(Gekkos.whole(i32(n)))
+    }
+    if f.parts == 0 and p.life.above(zero) { f.parts = 1 }
+  }
+  f.ink = if p.life.less(Gekkos.of("0.2")) then 0xFF0000FF
+      else if p.life.less(Gekkos.half) then 0xFFFF00FF
+      else 0x00FF00FF
+  let is_low = p.life.less(Gekkos.half)
+  l.panes[f.pin1].is_shown = is_low
+  l.panes[f.pin2].is_shown = is_low
+  if not is_low { return }
+  f.danger = f.danger.plus(part30)
+  if f.danger.at_least(one) {
+    f.danger = zero
+    if p.life.above(zero) and f.leads { sound(&g, sound_danger) }
+  }
+  ring(&g.layouts[at], f.pin1, f.danger)
+  var late = Gekkos.fused_less(one, Gekkos.of("0.3"), f.danger).negated()
+  if late.less(zero) { late = late.plus(one) }
+  ring(&g.layouts[at], f.pin2, late)
+  show(&g, at, f.face_pane, p.life.above(zero))
+  show(&g, at, f.heart_pane, p.life.above(zero))
+}
+// A ring that grows and gets clearer.
+positional fn ring(l: &Layouts.Layout, n: u32 in 0..Layouts.panes_most, time: Gekkos.Single) {
+  round_middle(&l, n, zero)
+  let size = Layouts.halved(time).plus(one)
+  Layouts.set_size(&l.panes[n], size, size)
+  Layouts.set_alpha(&l, n, to_byte(Gekkos.fused_less(time, n255, n255).negated()))
+}
+
+// ---- The Pikmin and the floor
+
+positional fn begin_counts(g: &Board, b: [u8], s: Layouts.Shelf) {
+  let at = g.n_count
+  take_all_alpha(&g.layouts[at])
+  g.next_pane = pane_of(g, at, "piki")
+  g.next_shown = g.values[v_next]
+  g.next_swell = Swell()
+  Layouts.set_picture(&g.layouts[at], g.next_pane, g.icons[min(g.next_shown, 18)])
+  move_next(&g)
+  let followers = begin_counter(&g, b, s, at, "c_mr", "c_mc", "c_ml", v_followers, 4, 3)
+  g.counters[at][followers].swells_up = true
+  g.day_pane = none
+  if g.is_cave {
+    let day = pane_of(g, at, "Ndayicon")
+    g.day_pane = day
+    g.day_from = Points.Point(x = g.layouts[at].panes[day].x, y = g.layouts[at].panes[day].y, z = zero)
+    g.day_x = g.day_from.x
+    g.day_swell = Swell()
+    Layouts.settle(&g.layouts[at].panes[day])
+    begin_day(&g, b, s, at, "dc_r", "dc_l", "dc_c", 4)
+    begin_day(&g, b, s, at, "dcsr", "dcsl", "dcsc", 4)
+  } else {
+    begin_day(&g, b, s, at, "dcsr", "dcsl", "dcsc", 10)
+    begin_day(&g, b, s, at, "dc_r", "dc_l", "dc_c", 10)
+  }
+  var counted = begin_counter(&g, b, s, at, "c_lr", "c_lc", "c_ll", v_out, 10, 3)
+  g.counters[at][counted].swells_up = true
+  if not g.is_cave {
+    counted = begin_counter(&g, b, s, at, "c_s1", "c_sr", "c_sl", v_all, 10, 4)
+    g.counters[at][counted].swells_up = true
+  }
+  g.counters[at][counted].more = sound_more
+  g.counters[at][counted].fewer = sound_fewer
+  if not g.is_cave { drop_pane(&g.layouts[at], "c_sc") }
+}
+// `CallBack_CatchPiki::update`.
+positional fn move_next(g: &Board) {
+  let l = &g.layouts[g.n_count]
+  let next = g.values[v_next]
+  if next != g.next_shown and next < 19 {
+    Layouts.set_picture(&l, g.next_pane, g.icons[next])
+    grow(&g.next_swell, Gekkos.of("0.4"), n30, Gekkos.of("0.7"), zero)
+    g.next_shown = next
+  }
+  let by = breathe(&g.next_swell)
+  round_middle(&l, g.next_pane, zero)
+  Layouts.set_size(&l.panes[g.next_pane], by, by)
+}
+positional fn move_counts(g: &Board, b: [u8], s: Layouts.Shelf) {
+  // The floor's number makes room for the money.
+  if let n = g.day_pane {
+    if g.money_active {
+      if g.day_x.less(Gekkos.of("700")) { g.day_x = g.day_x.plus(twenty) }
+    } else if g.day_x.above(g.day_from.x) {
+      g.day_x = g.day_x.minus(twenty)
+      if g.day_x.at_most(g.day_from.x) {
+        g.day_x = g.day_from.x
+        grow(&g.day_swell, Gekkos.of("0.2"), twenty, Gekkos.half, zero)
+      }
+    }
+    let by = breathe(&g.day_swell)
+    Layouts.set_place(&g.layouts[g.n_count].panes[n], g.day_x, g.day_from.y)
+    Layouts.set_size(&g.layouts[g.n_count].panes[n], by, by)
+  }
+  move_next(&g)
+  count_on(&g, b, s, g.n_count)
+}
+
+// ---- The sun
+
+positional fn begin_sun(g: &Board) {
+  let at = g.n_sun
+  take_all_alpha(&g.layouts[at])
+  g.sun_panes = [
+    pane_of(g, at, "stat"),
+    pane_of(g, at, "goal"),
+    pane_of(g, at, "suni"),
+    pane_of(g, at, "sun1"),
+    pane_of(g, at, "sun2")
+  ]
+  Layouts.set_base(&g.layouts[at].panes[g.sun_panes[2]], 4)
+  g.sun_time = zero
+  g.sun_at = zero
+  g.sun_chimed = [false, false, false]
+  g.sun_swell = Swell()
+}
+const chimes: [Gekkos.Single; 3] = [Gekkos.of("0.297"), Gekkos.of("0.497"), Gekkos.of("0.697")]
+const chimes_end: [Gekkos.Single; 3] = [Gekkos.of("0.3"), Gekkos.of("0.5"), Gekkos.of("0.7")]
+positional fn move_sun(g: &Board) {
+  let now = g.sun_at
+  for i in 0..3 {
+    if not chimes[i].less(now) or not now.less(chimes_end[i]) or g.sun_chimed[i] { continue }
+    g.sun_chimed[i] = true
+    sound(&g, if i == 1 then sound_noon else sound_chime)
+    if i == 1 { ask(&g, Ask(kind = .noon)) }
+    grow(&g.sun_swell, Gekkos.of("0.3"), n30, Gekkos.of("0.7"), zero)
+  }
+  g.sun_time = g.sun_time.plus(one)
+  let l = &g.layouts[g.n_sun]
+  let from = Layouts.bounds_of(l, g.sun_panes[0]).left
+  let to = Layouts.bounds_of(l, g.sun_panes[1]).left
+  let y = Layouts.bounds_of(l, g.sun_panes[2]).top
+  Layouts.move_to(&l, g.sun_panes[2], Gekkos.fused(now, to.minus(from), from), y)
+  round_middle(&l, g.sun_panes[3], g.sun_time.negated())
+  let wave = Bearings.any_sine(g.sun_time.negated().times(Gekkos.of("0.0055555557")).times(pi).times(two))
+  Layouts.set_alpha(
+    &l,
+    g.sun_panes[3],
+    to_byte(Gekkos.half.plus(Gekkos.fused(wave, Gekkos.of("64"), Gekkos.of("191")))),
+  )
+  let by = breathe(&g.sun_swell)
+  Layouts.set_size(&l.panes[g.sun_panes[2]], by, by)
+}
+
+// ---- The money
+
+positional fn begin_money(g: &Board, b: [u8], s: Layouts.Shelf, money: u32) {
+  let at = g.n_money
+  g.money_now = 2469
+  g.values[v_money] = 2469
+  let name = stack([u8; 7])
+  for i in 0..6 { name[i] = "Ppoko0"[i] }
+  // As many digits as there are panes for, but one alone where there is one for each of ten.
+  var least: u32 in 0..=10 = 1
+  var last: u8 = '2'
+  for i in 3..=10u8 {
+    name[6] = if i < 10 then '0' + i else 'A'
+    let n = Layouts.find(g.layouts[at], named(name)) else {
+      least = u32(i) - 1
+      break
+    }
+    last = name[6]
+    show(&g, at, n, false)
+  }
+  name[6] = last
+  let _ = begin_counter(&g, b, s, at, "Ppoko01", "Ppoko02", name, v_money, 10, least)
+  g.money_pane = pane_of(g, at, "Npoko")
+  let l = &g.layouts[at]
+  g.money_from = Points.Point(
+    x = Gekkos.of("-50").plus(l.panes[g.money_pane].x),
+    y = zero.plus(l.panes[g.money_pane].y),
+    z = zero,
+  )
+  g.money_y = g.money_from.y
+  Layouts.move_to(&l, g.money_pane, g.money_from.x, g.money_y)
+  Layouts.set_size(&l.panes[g.money_pane], one, one)
+  g.money_time = zero
+  g.money_adds = false
+  g.money_is_open = false
+  g.money_active = false
+  g.money_swell = Swell()
+  g.money_shown = money
+  take_money(&g, money)
+  g.money_wait = zero
+  show(&g, at, g.money_pane, false)
+}
+// `setTotalPoko`.
+positional fn take_money(g: &Board, money: u32) {
+  g.money_before = g.money_now
+  g.money_now = money
+  if not g.money_is_open or not g.money_time.at_most(zero) or g.money_adds { return }
+  g.money_adds = true
+  if not g.is_filming { sound(&g, sound_sum) }
+}
+positional fn move_money(g: &Board, b: [u8], s: Layouts.Shelf) {
+  let at = g.n_money
+  count_on(&g, b, s, at)
+  if g.money_is_open {
+    g.money_time = g.money_time.minus(part30)
+    if g.money_y.less(g.money_from.y) {
+      g.money_y = g.money_y.plus(twenty)
+      if g.money_y.at_least(g.money_from.y) {
+        g.money_y = g.money_from.y
+        grow(&g.money_swell, Gekkos.of("0.3"), twenty, Gekkos.half, zero)
+      }
+    }
+    if g.money_time.less(zero) {
+      g.money_time = zero
+      if g.money_adds {
+        g.values[v_money] = g.money_now
+        let c = &g.counters[at][0]
+        c.swells_up = true
+        for i in 0..min(c.digit_count, c.most) {
+          grow_plainly(&c.swells[i], Gekkos.of("0.025").times(Gekkos.whole(i32(i))).times(twenty))
+        }
+        if not g.is_filming { sound(&g, sound_sum) }
+        g.money_adds = false
+      }
+    }
+  } else if g.money_y.above(Gekkos.of("-80")) {
+    g.money_y = g.money_y.minus(twenty)
+  }
+  let by = breathe(&g.money_swell)
+  let l = &g.layouts[at]
+  Layouts.set_size(&l.panes[g.money_pane], by, by)
+  Layouts.move_to(&l, g.money_pane, g.money_from.x, g.money_y)
+}
+
+// ---- The gauge for treasures
+
+positional fn begin_radar(g: &Board, state: u32) {
+  let at = g.n_radar
+  g.hand = pane_of(g, at, "Nhari")
+  g.radar = pane_of(g, at, "Nsensor")
+  let l = &g.layouts[at]
+  g.radar_from = Points.Point(x = l.panes[g.radar].x, y = l.panes[g.radar].y, z = zero)
+  g.tree_count = 0
+  var is_in = false
+  for k in 0..l.standing {
+    let i = l.order[k]
+    if i == g.radar { is_in = true } else if is_in and (i == 0 or l.panes[i].depth <= l.panes[g.radar].depth) { break }
+    if not is_in or l.panes[i].kind != .picture or g.tree_count >= tree_most { continue }
+    g.tree[g.tree_count] = i
+    g.tree_tones[g.tree_count] = Layouts.tones_of(l, i)
+    g.tree_count += 1
+  }
+  g.state = state
+  g.level = zero
+  g.hand_level = zero
+  g.hand_angle = zero
+  g.blip_wait = zero
+  g.tremble_now = zero
+  g.radar_size = one
+  g.radar_swell = Swell()
+  g.radar_swing = Swing(slack = zero)
+  g.comes = false
+  g.come_wait = zero
+  g.is_coming = false
+  g.come_time = zero
+  g.quiet_time = zero
+  g.wild_angle = zero
+  g.gets_noisy = false
+  g.has_begun = false
+  g.noise = zero
+  g.goes_off = false
+  g.off_time = Gekkos.of("3.2")
+  g.noise_time = zero
+  g.was_noisy = false
+  g.is_off = false
+  g.gray_time = zero
+  g.may_come = true
+}
+positional fn any_angle(d: &Floorplans.Dice) -> Gekkos.Single {
+  return Gekkos.fused_less(Floorplans.part(&d), n180, n90)
+}
+positional fn tell_radar(g: &Board, d: &Floorplans.Dice, r: Readings.Reading) {
+  let was = g.state
+  g.is_whistled = false
+  g.is_dark = r.is_dark
+  g.is_done = r.is_done
+  g.state = r.radar
+  g.is_trembling = r.radar != 0
+  g.tremble = Gekkos.of(if r.radar == 0 then "0" else if r.radar == 3 or r.radar == 4 then "100" else "12")
+  g.tremble_by = if r.radar == 1 or r.radar == 2 then one
+      else if r.radar == 3 or r.radar == 4 then Gekkos.of("0.4")
+      else Gekkos.of("0.3")
+  if r.radar == 4 {
+    g.is_whistled = true
+    if was != 4 { g.wild_angle = any_angle(&d) }
+  }
+  var level = zero
+  if r.radar != 0 {
+    level = one.minus(r.far.over(Gekkos.of("900")))
+    if level.less(zero) { level = zero } else if level.above(one) { level = one }
+    level = level.times(level)
+    level = level.times(Gekkos.of("0.95"))
+    level = level.plus(Gekkos.of("0.05"))
+  }
+  g.level = level
+}
+positional fn first_noise(g: &Board) {
+  if g.has_begun { return }
+  g.has_begun = true
+  if not g.is_dark or g.state != 0 { return }
+  g.gets_noisy = true
+  if g.is_done {
+    g.noise = zero
+    g.goes_off = true
+    ask(&g, Ask(kind = .pollution))
+  } else {
+    g.noise = one
+  }
+}
+positional fn move_radar(g: &Board, d: &Floorplans.Dice, b: [u8], s: Layouts.Shelf) {
+  if g.quiet_time.above(zero) { g.quiet_time = g.quiet_time.minus(part30) }
+  come_in(&g)
+  tint(&g, b, s)
+  if g.state != 5 { turn_hand(&g, &d) }
+  blip(&g)
+  ask(&g, Ask(kind = .noise, n = g.state & 255, x = g.noise, y = g.level))
+}
+// `calcAppear`.
+positional fn come_in(g: &Board) {
+  if g.comes and g.come_wait.above(zero) {
+    g.come_wait = g.come_wait.minus(part30)
+    if g.come_wait.less(zero) {
+      chase(&g.radar_swing, quarter_turn, Gekkos.of("0.2"))
+      g.is_coming = true
+      g.come_time = Gekkos.of(if g.is_cave then "0.25" else "0.25")
+    }
+  }
+  if not g.is_coming or not g.come_time.above(zero) { return }
+  g.come_time = g.come_time.minus(part30)
+  if not g.come_time.at_most(zero) { return }
+  grow(&g.radar_swell, Gekkos.of("0.7"), Gekkos.of("40"), Gekkos.half, zero)
+  g.quiet_time = Gekkos.of("3")
+  let m = Layouts.middle_of(g.layouts[g.n_radar].panes[g.hand])
+  effects(&g, effect_get, 3, m.x.plus(zero), m.y.plus(g.come_y))
+  sound(&g, sound_radar)
+}
+positional fn mixed(a: u32, c: u32, part: Gekkos.Single) -> u32 {
+  let t = if part.less(zero) then zero else if part.above(one) then one else part
+  let rest = one.minus(t)
+  var to: u32 = 0
+  for i in 0..4u32 {
+    let x = Gekkos.whole(i32((a >> (24 - i * 8)) & 255))
+    let y = Gekkos.whole(i32((c >> (24 - i * 8)) & 255))
+    to = to | (u32(to_byte(Gekkos.fused(x, rest, y.times(t)))) << (24 - i * 8))
+  }
+  return to
+}
+// `calcGrayColor`.
+positional fn tint(g: &Board, b: [u8], s: Layouts.Shelf) {
+  if g.state == 5 { return }
+  if g.goes_off {
+    if g.off_time.above(zero) {
+      g.off_time = g.off_time.minus(part30)
+    } else {
+      g.goes_off = false
+      g.gets_noisy = true
+      sound(&g, sound_floor_done)
+      g.is_off = true
+      g.gray_time = Gekkos.of("1.5")
+    }
+  } else if g.gets_noisy {
+    g.noise = g.noise.plus(Gekkos.of("0.05"))
+    if g.noise.above(one) { g.noise = one }
+    if g.state != 0 { g.gets_noisy = false }
+  } else {
+    g.noise = g.noise.minus(Gekkos.of("0.05"))
+    if g.noise.less(zero) { g.noise = zero }
+  }
+  if g.is_off and g.gray_time.above(zero) {
+    g.gray_time = g.gray_time.minus(part30)
+    if g.gray_time.less(zero) {
+      sound(&g, sound_gray)
+      let m = Layouts.middle_of(g.layouts[g.n_radar].panes[g.hand])
+      effects(&g, effect_done, 2, m.x.plus(zero), m.y.plus(g.done_y))
+    }
+  }
+  var ink: u32 = 0xFFFFFFFF
+  if g.state == 3 or g.state == 4 {
+    ink = 0xFF00C8FF
+    let step = part30.times(tau)
+    g.noise_time = if g.state == 3 then Gekkos.fused(step, Gekkos.of("2.5"), g.noise_time)
+        else Gekkos.fused(Gekkos.of("5"), step, g.noise_time)
+    if g.noise_time.above(tau) { g.noise_time = g.noise_time.minus(tau) }
+    g.noise = Layouts.halved(Bearings.sine(g.noise_time).plus(one).times(Gekkos.of(if g.state == 3 then "0.3"
+        else "0.4")))
+    g.was_noisy = true
+  } else if g.was_noisy and g.state == 0 {
+    g.was_noisy = false
+    g.gets_noisy = true
+  }
+  for i in 0..g.tree_count {
+    let l = &g.layouts[g.n_radar]
+    let n = g.tree[i]
+    Layouts.set_black_white(&l, b, s, n, Layouts.tones_of(l, n).black, mixed(g.tree_tones[i].white, ink, g.noise))
+    Layouts.set_black_white(&l, b, s, n, mixed(g.tree_tones[i].black, 0, g.noise), Layouts.tones_of(l, n).white)
+  }
+}
+// `calcAngle`.
+positional fn turn_hand(g: &Board, d: &Floorplans.Dice) {
+  let last = n90.negated()
+  g.hand_level = g.hand_level.plus(g.level.minus(g.hand_level).over(Gekkos.of("10")))
+  var angle = Gekkos.fused_less(g.hand_level, n180, n90).negated()
+  if g.is_whistled { angle = g.hand_angle }
+  var to = zero
+  if g.is_trembling {
+    var off = zero
+    let half_way = Layouts.halved(g.tremble)
+    if angle.minus(half_way).less(last) {
+      off = last.minus(angle.minus(half_way))
+    } else if angle.plus(half_way).above(n90) {
+      off = n90.minus(angle.plus(half_way))
+    }
+    to = Gekkos.fused(half_way, Gekkos.fused_less(Floorplans.part(&d), two, one), off)
+  }
+  g.tremble_now = Gekkos.fused(g.tremble_by, to.minus(g.tremble_now), g.tremble_now)
+  if g.is_whistled {
+    var by = g.wild_angle.minus(g.hand_angle)
+    if Gekkos.size_of(by).less(Gekkos.of("15")) {
+      g.wild_angle = any_angle(&d)
+      by = g.wild_angle.minus(g.hand_angle)
+    }
+    by = by.times(Gekkos.half)
+    if by.less(n30.negated()) { by = n30.negated() }
+    if by.above(n30) { by = n30 }
+    g.hand_angle = g.hand_angle.plus(by)
+    angle = g.hand_angle
+  }
+  g.hand_angle = angle
+  if not g.gets_noisy { angle = angle.plus(g.tremble_now) }
+  if angle.less(last) { angle = last }
+  if angle.above(n90) { angle = n90 }
+  let p = &g.layouts[g.n_radar].panes[g.hand]
+  p.turns[p.axis] = angle
+  Layouts.settle(&p)
+}
+// `calcReaction`.
+positional fn blip(g: &Board) {
+  if g.blip_wait.above(zero) {
+    g.blip_wait = g.blip_wait.minus(part30)
+    if g.blip_wait.less(zero) {
+      g.blip_wait = zero
+      if not g.is_filming {
+        ask(&g, Ask(kind = .blip, x = g.level))
+        if g.quiet_time.at_most(zero) {
+          grow(&g.radar_swell, g.level.times(tenth), n30, Gekkos.of("0.8"), zero)
+          let m = Layouts.middle_of(g.layouts[g.n_radar].panes[g.hand])
+          effects(&g, effect_act, 2, m.x.plus(zero), m.y.plus(g.done_y))
+        }
+      }
+    }
+  } else if g.level.above(Gekkos.of("0.3")) {
+    g.blip_wait = Gekkos.fused(one.minus(g.level), two, Gekkos.of("0.4"))
+  }
+  let by = g.radar_size.times(breathe(&g.radar_swell))
+  Layouts.set_size(&g.layouts[g.n_radar].panes[g.radar], by, by)
+}
+
+// ---- All together
+
+/// `doCreate`: [shelf] says where its files stand in the folder [b]. False where one of the screens is missing.
+export positional fn begin(g: &Board, b: [u8], shelf: Layouts.Shelf, is_cave: bool, r: Readings.Reading) -> bool {
+  g.is_cave = is_cave
+  g.ask_count = 0
+  g.is_filming = false
+  g.n_sun = 0
+  g.n_spray = if is_cave then 0 else 1
+  g.n_life = if is_cave then 1 else 2
+  g.n_count = if is_cave then 3 else 4
+  g.n_money = 4
+  g.spray_off = zero
+  g.come_y = zero
+  g.done_y = zero
+  for i in 0..11 { g.numbers[i] = Layouts.on_shelf(shelf, number_names[i]) else { return false } }
+  for i in 0..19 { g.icons[i] = Layouts.on_shelf(shelf, icon_names[i]) else { return false } }
+  for i in 0..screens {
+    let name = if is_cave then cave_files[i] else ground_files[i]
+    let k = Layouts.on_shelf(shelf, name) else { return false }
+    Layouts.read(&g.layouts[i], b, shelf, shelf.at[k], 4)
+    take_all_alpha(&g.layouts[i])
+    g.counter_counts[i] = 0
+  }
+  let first = stack(Readings.Reading())
+  g.values[v_next] = first.people[0].next
+  g.values[v_followers] = first.people[0].followers
+  g.values[v_day] = 0
+  g.values[v_out] = first.out
+  g.values[v_all] = first.all
+  if not is_cave { begin_sun(&g) }
+  begin_sprays(&g, b, shelf)
+  begin_life(&g, b, shelf, 0, r.people[0], false, false)
+  begin_life(&g, b, shelf, 1, r.people[1], true, r.is_paid)
+  begin_counts(&g, b, shelf)
+  if is_cave {
+    begin_money(&g, b, shelf, r.money)
+    g.last_pane = pane_of(g, g.n_count, "Nfinalf")
+    g.floor_pane = pane_of(g, g.n_count, "Pchika")
+    show_floor(&g, r.is_last)
+  }
+  begin_radar(&g, r.radar)
+  allow_sprays(&g, r.has_bitter, r.has_hot)
+  g.fade = zero
+  g.part = zero
+  return true
+}
+const cave_files: [[u8]; 6] = [
+  "doping.blo",
+  "orima.blo",
+  "orima.blo",
+  "cave_pikmin.blo",
+  "grand_cave_poko.blo",
+  "sensor.blo",
+]
+const ground_files: [[u8]; 6] = ["sun_meter.blo", "doping.blo", "orima.blo", "orima.blo", "gr_pikmin.blo", "sensor.blo"]
+const number_names: [[u8]; 11] = [
+  "0_32.bti",
+  "1_32.bti",
+  "2_32.bti",
+  "3_32.bti",
+  "4_32.bti",
+  "5_32.bti",
+  "6_32.bti",
+  "7_32.bti",
+  "8_32.bti",
+  "9_32.bti",
+  "h_32.bti",
+]
+const icon_names: [[u8]; 19] = [
+  "toumei_piki.bti",
+  "bp_l64.bti",
+  "bp_b64.bti",
+  "bp_f64.bti",
+  "rp_l64.bti",
+  "rp_b64.bti",
+  "rp_f64.bti",
+  "yp_l64.bti",
+  "yp_b64.bti",
+  "yp_f64.bti",
+  "blp_l64.bti",
+  "blp_b64.bti",
+  "blp_f64.bti",
+  "wp_l64.bti",
+  "wp_b64.bti",
+  "wp_f64.bti",
+  "cha_l.bti",
+  "cha_b.bti",
+  "cha_f.bti",
+]
+positional fn show_floor(g: &Board, is_last: bool) {
+  show(&g, g.n_count, g.floor_pane, not is_last)
+  show(&g, g.n_count, g.last_pane, is_last)
+}
+export enum Way: u8 { stays = 0 comes = 1 goes = 2 }
+/// `doUpdate`, `doUpdateFadein` and `doUpdateFadeout`: one tick, with what the floor tells. True where it has come or
+/// gone in it.
+export positional fn go_on(
+  g: &Board,
+  d: &Floorplans.Dice,
+  b: [u8],
+  s: Layouts.Shelf,
+  r: Readings.Reading,
+  way: Way,
+  is_filming: bool,
+) -> bool {
+  g.ask_count = 0
+  g.is_filming = is_filming
+  var is_over = false
+  if way != .stays {
+    let most = Gekkos.of(if way == .comes then "0.3" else "0.1")
+    g.fade = g.fade.plus(part30)
+    if g.fade.above(most) {
+      g.fade = most
+      is_over = true
+    }
+    g.part = if way == .comes then g.fade.over(most) else one.minus(g.fade.over(most))
+  }
+  if g.is_cave { take_cave(&g, b, s, r) } else if not is_filming { take_ground(&g, b, s, r) }
+  let wave = Bearings.cosine(Layouts.halved(g.part.plus(one).times(pi))).negated()
+  g.size = Gekkos.fused(one.minus(wave), Gekkos.of("0.4"), one)
+  if not g.is_cave { move_sun(&g) }
+  move_sprays(&g, b, s)
+  for i in 0..2u32 { move_life(&g, i, r.people[i]) }
+  move_counts(&g, b, s)
+  if g.is_cave { move_money(&g, b, s) }
+  if g.is_cave and r.has_radar and g.may_come and r.radar_comes {
+    g.comes = true
+    g.come_wait = Gekkos.of("0.3")
+    g.may_come = false
+  }
+  tell_radar(&g, &d, r)
+  first_noise(&g)
+  show(&g, g.n_radar, g.radar, r.has_radar)
+  if r.has_radar {
+    move_radar(&g, &d, b, s)
+    let down = if g.comes then Bearings.cosine(swing(&g.radar_swing)).times(Gekkos.of("100")) else zero
+    Layouts.set_place(
+      &g.layouts[g.n_radar].panes[g.radar],
+      g.radar_from.x.plus(Gekkos.of(if g.is_cave then "0" else "10")),
+      g.radar_from.y.plus(Gekkos.of(if g.is_cave then "2" else "-40")).plus(down),
+    )
+    g.radar_size = Gekkos.of("0.9")
+    g.done_y = Gekkos.of("-15")
+    g.come_y = Gekkos.of("-32")
+  }
+  if g.is_cave {
+    allow_sprays(&g, r.has_bitter, r.has_hot)
+  } else {
+    for i in 0..2 {
+      if not (if i == 0 then r.bitter_comes else r.hot_comes) { continue }
+      g.spray_got[i] = true
+      g.spray_on[i] = true
+      g.spray_got[2] = true
+    }
+  }
+  g.spray_off = spray_y
+  return is_over
+}
+positional fn take_person(g: &Board, p: Readings.Person, r: Readings.Reading) {
+  g.values[v_next] = p.next
+  g.values[v_followers] = p.followers
+  g.values[v_day] = if g.is_cave then r.floor else r.day
+  g.values[v_out] = r.out
+  g.values[v_all] = r.all
+}
+positional fn take_sprays(g: &Board, p: Readings.Person) {
+  g.values[v_hot] = p.bitter
+  g.values[v_bitter] = p.hot
+}
+positional fn dress_second(g: &Board, b: [u8], s: Layouts.Shelf, is_paid: bool) {
+  dress_as(&g.layouts[g.n_life + 1], b, s, g.lives[1].icons, g.lives[1].borders, if is_paid then 2 else 1)
+}
+positional fn take_cave(g: &Board, b: [u8], s: Layouts.Shelf, r: Readings.Reading) {
+  show_floor(&g, r.is_last)
+  take_sprays(&g, r.people[0])
+  take_person(&g, if r.people[0].leads then r.people[0] else r.people[1], r)
+  if g.money_active {
+    g.money_wait = g.money_wait.plus(part30)
+    if g.money_wait.above(two) { g.money_active = false }
+    if r.money != g.money_shown {
+      g.money_shown = r.money
+      take_money(&g, r.money)
+      g.money_wait = zero
+    }
+  } else if r.money != g.money_shown {
+    g.money_active = true
+    g.money_shown = r.money
+    take_money(&g, r.money)
+    g.money_wait = zero
+  }
+  if g.money_active {
+    if not g.money_is_open {
+      g.money_is_open = true
+      g.money_time = Gekkos.of("0.8")
+      g.money_adds = true
+      if not g.is_filming { sound(&g, sound_drawer) }
+      g.values[v_money] = g.money_before
+      show(&g, g.n_money, g.money_pane, true)
+    }
+  } else if g.money_is_open {
+    sound(&g, sound_receipt)
+    g.money_is_open = false
+  }
+  dress_second(&g, b, s, r.is_paid)
+}
+positional fn take_ground(g: &Board, b: [u8], s: Layouts.Shelf, r: Readings.Reading) {
+  g.sun_at = r.sun
+  let p = if r.people[0].leads then r.people[0] else r.people[1]
+  take_sprays(&g, p)
+  take_person(&g, p, r)
+  dress_second(&g, b, s, r.is_paid)
+}
+
+// ---- To be drawn
+
+const middle_x: Gekkos.Single = Gekkos.of("304")
+const middle_y: Gekkos.Single = Gekkos.of("224")
+const small: Gekkos.Single = Gekkos.of("0.95")
+const corner_at: Gekkos.Single = Gekkos.of("-15.2")
+/// Where in the drawing of a screen the circle of a captain's life comes, if it does: behind so many quads.
+export struct Arc { at: u32 = 0 parts: u32 = 0 ink: u32 = 0 alpha: u32 = 0 }
+/// Draws the screen [n] of the board.
+export positional fn draw(g: &Board, n: u32 in 0..screens, to: &Sheets.Sheet, b: [u8], s: Layouts.Shelf) -> Arc {
+  let l = &g.layouts[n]
+  let root = &l.panes[0]
+  Layouts.turn_round(&root, middle_x, middle_y, 2, zero)
+  Layouts.set_size(&root, g.size.times(small), g.size.times(small))
+  Layouts.set_place(&root, corner_at, corner_at)
+  Sheets.draw(&to, &l, b, s, zero, zero)
+  var arc = Arc(at = to.count, alpha = to.alpha)
+  if n < g.n_life or n > g.n_life + 1 { return arc }
+  let i: u32 in 0..2 = if n == g.n_life then 0 else 1
+  let f = &g.lives[i]
+  if f.ratio.above(zero) {
+    arc.parts = f.parts
+    arc.ink = f.ink
+    if f.ratio.less(Gekkos.half) {
+      if let look = l.panes[f.pin2].look {
+        if let k = l.looks[look].pictures[0] {
+          let size = Layouts.picture_size(b, s, k)
+          Sheets.draw_alone(&to, &l, f.pin2, f.x, f.y, Gekkos.whole(i32(size.wide)), Gekkos.whole(i32(size.high)))
+        }
+      }
+    }
+  }
+  if not f.shows_rim { return arc }
+  let from = Layouts.corner(l.panes[f.rim], 0)
+  let end = Layouts.corner(l.panes[f.rim], 3)
+  Sheets.draw_alone(&to, &l, f.rim_copy, from.x, from.y, end.x.minus(from.x), end.y.minus(from.y))
+  return arc
+}
+/// The corners of part [k] of that circle, in the frame of the pane [pane_of_arc].
+export positional fn spoke(g: Board, n: u32 in 0..screens, k: u32, to: &[Points.Point; 3]) {
+  let i: u32 in 0..2 = if n == g.n_life then 0 else 1
+  let middle = Points.Point(x = g.lives[i].x, y = g.lives[i].y, z = zero)
+  to[0] = middle
+  to[1] = on_arc(middle, k)
+  to[2] = on_arc(middle, sat(k + 1))
+}
+positional fn on_arc(middle: Points.Point, k: u32) -> Points.Point {
+  let angle = Gekkos.less_fused(quarter_turn.negated(), tau, Gekkos.whole(i32(min(k, 65536))).over(Gekkos.of("128")))
+  let far = Gekkos.of("17")
+  return Points.Point(
+    x = Gekkos.fused(far, Bearings.any_cosine(angle), middle.x),
+    y = Gekkos.fused(far, Bearings.any_sine(angle), middle.y),
+    z = zero,
+  )
+}
+export positional fn pane_of_arc(g: Board, n: u32 in 0..screens) -> u32 in 0..Layouts.panes_most {
+  return g.lives[if n == g.n_life then 0 else 1].pane
+}

@@ -2,7 +2,7 @@
 ///
 /// It is a module of its own since the parts of `puckc states` that find something lie below the one that ends the run,
 /// and none of them can import that one. Their lines have to outlive what each part gives back of its memory.
-raw module Wrongs
+module Wrongs
 import Lists
 import Arenas
 import Shell
@@ -33,14 +33,13 @@ export positional fn differs(w: &Wrong, m: &Shell.Shell, parts: [[u8]]) {
 }
 
 /// Keeps [line], which another process said already, for the end.
-export positional fn keep(w: &Wrong, line: [u8]) { w.kept.push(&w.all, Shell.Path(text = w.kept.copy(line))) }
+positional fn keep(w: &Wrong, line: [u8]) { w.kept.push(&w.all, Shell.Path(text = w.kept.copy(line))) }
 
 // The lines of [w], each with a NUL behind it, since one can have line breaks of its own.
 positional fn joined(w: &Wrong) -> [u8] {
   let all = stack(Lists.List(u8))
   for one in w.all.used() {
-    w.kept.push_all(&all, one.text)
-    w.kept.push(&all, '\0')
+    w.kept.push_terminated(&all, one.text)
   }
   return all.used()
 }

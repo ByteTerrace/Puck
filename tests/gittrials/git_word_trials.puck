@@ -2,7 +2,7 @@
 /// too many and one that is misspelled. None of those may do anything, and what loses something has to say what it was.
 ///
 /// The server that they name takes no connection, so a word that is judged only behind that shows by another refusal.
-raw module GitWordTrials
+module GitWordTrials
 import Environment
 import Git
 import GitCommands
@@ -108,7 +108,7 @@ positional fn are_refused(t: &GitRuns.Run, p: &Program.Program, lines: [[u8]], w
     }
     let why = stack(GitTroubles.Trouble)
     let is_done = says(&t, &p, words.used(), &from, &why)
-    let is_right = not is_done and why.kind == .refused and Texts.find(text = why.what, part = what) != none
+    let is_right = not is_done and why.kind == .refused and Texts.contains(text = why.what, part = what)
     t.holds(t.room.joined(stack(["refused: ", line, " (", why.what, ")"])), is_right)
   }
   t.holds("no reference has moved", all_of(&t) == before and head(&t).number == stood.number)
@@ -203,7 +203,7 @@ positional fn branches(t: &GitRuns.Run, p: &Program.Program, first: GitIds.Id, f
 // Whether the tool wrote [front] and then [id].
 positional fn has_id(t: &GitRuns.Run, front: [u8], id: GitIds.Id) -> bool {
   let digits = GitIds.digits(id, t.r.naming, stack([u8; GitIds.most_digits]))
-  return Texts.find(text = t.text, part = t.room.joined(stack([front, digits]))) != none
+  return Texts.contains(text = t.text, part = t.room.joined(stack([front, digits])))
 }
 
 // What goes to a server. A variable that nobody set must not take a branch away.
@@ -327,9 +327,9 @@ positional fn folders(t: &GitRuns.Run, p: &Program.Program, from: &Memory.Source
   t.put("words/x.bin", "1\n")
   t.goes("files", says(&t, &p, stack(["status"]), &from, &why), &why)
   let names = "?? \".gitattributes\"\n"
-  t.holds("a plain name is plain", Texts.find(text = t.text, part = names) == none)
-  t.holds("a blank has quotes", Texts.find(text = t.text, part = "?? \"a b\"\n") != none)
-  t.holds("and an odd letter its number", Texts.find(text = t.text, part = "?? \"\\303\\251\"\n") != none)
+  t.holds("a plain name is plain", not Texts.contains(text = t.text, part = names))
+  t.holds("a blank has quotes", Texts.contains(text = t.text, part = "?? \"a b\"\n"))
+  t.holds("and an odd letter its number", Texts.contains(text = t.text, part = "?? \"\\303\\251\"\n"))
   t.goes("are added", says(&t, &p, stack(["add"]), &from, &why), &why)
   t.goes("and committed", says(&t, &p, stack(["commit", "deep"]), &from, &why), &why)
   let deep = head(&t)
@@ -340,11 +340,11 @@ positional fn folders(t: &GitRuns.Run, p: &Program.Program, from: &Memory.Source
   t.put("words/.git/config", t.room.joined(stack([config, filter])))
   t.goes("with a filter", says(&t, &p, stack(["checkout", "deep"]), &from, &why), &why)
   t.holds("a setting in large letters counts", t.text_of("words/w.t") == "1\r\n")
-  t.holds("a file without it is named", Texts.find(text = t.text, part = "are not made here: x.bin\n") != none)
+  t.holds("a file without it is named", Texts.contains(text = t.text, part = "are not made here: x.bin\n"))
 
   let far = GitIds.digits(deep, t.r.naming, stack([u8; GitIds.most_digits]))
   t.goes("a worktree", says(&t, &p, stack(["worktree", "detach", "../side", far]), &from, &why), &why)
-  t.holds("names it too", Texts.find(text = t.text, part = "are not made here: x.bin\n") != none)
+  t.holds("names it too", Texts.contains(text = t.text, part = "are not made here: x.bin\n"))
   let is_left = says_in(&t, &p, "side/d", stack(["worktree", "remove", ".."]), &from, &why)
   t.is_refused("who stands in it does not take it away", is_left, .refused, &why)
   t.holds("it is there", t.text_of("side/d/e/x") == "1\n")

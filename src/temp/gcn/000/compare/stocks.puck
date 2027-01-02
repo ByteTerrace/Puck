@@ -1,0 +1,274 @@
+/// The files that a floor in play needs, taken out of a copy of the game and unpacked. They are parts of the game, so
+/// they belong to the copy and into no repository.
+module Stocks
+import Breeds
+import Discs
+import Floorplans
+import Harvests
+import Herbals
+import Texts
+
+const store_most: u32 = 33554432
+export const files_most: u32 = 192
+
+export struct File { path: [u8; 96] length: u32 in 0..=96 = 0 first: u32 = 0 size: u32 = 0 }
+export struct Stock {
+  store: [u8; store_most]
+  used: u32 in 0..=store_most = 0
+  files: [File; files_most]
+  count: u32 in 0..=files_most = 0
+  walk: Discs.Walk
+  left_out: u32 = 0
+}
+
+const wanted: [[u8]; 26] = [
+  "user/Abe/item/treasureParms.txt",
+  "user/Kando/aiConstants.txt",
+  "user/Kando/piki/pikis.szs",
+  "user/Kando/piki/texts.szs",
+  "user/Abe/piki/naviParms.txt",
+  "user/Abe/piki/pikiParms.txt",
+  "user/Nishimura/Camera/caveCameraParms.txt",
+  "user/Kando/objects/dungeon_hole/arc.szs",
+  "user/Kando/objects/dungeon_hole/texts.szs",
+  "user/Kando/objects/kanketusen/arc.szs",
+  "user/Kando/objects/kanketusen/texts.szs",
+  "user/Kando/pod/arc.szs",
+  "user/Kando/pod/texts.szs",
+  "enemy/parm/enemyParms.szs",
+  "user/Abe/Pellet/us/pelletlist_us.szs",
+  "user/Abe/Pellet/us/otakara_texts.szs",
+  "user/Abe/Pellet/us/item_texts.szs",
+  "user/Kando/objects/gates/gate-arc.szs",
+  "user/Kando/objects/gates/gate-texts.szs",
+  "user/Kando/objects/honey/arc.szs",
+  "user/Kando/objects/honey/texts.szs",
+  "user/Kando/objects/barrel/arc.szs",
+  "user/Kando/objects/barrel/texts.szs",
+  "user/Abe/item/barrelParms.txt",
+  "user/Kando/objects/pikihead/arc.szs",
+  "user/Kando/objects/pikihead/texts.szs",
+]
+const units = "user/Mukki/mapunits/arc/"
+
+positional fn is_wanted(f: Floorplans.Floor, path: [u8]) -> bool {
+  if any(for w in wanted { Texts.is_same_word(a = w, b = path) }) { return true }
+  if Texts.is_same_word(a = Texts.nth_part(path, '/', 2), b = "Pellet")
+      and Texts.is_same_word(a = Texts.nth_part(path, '/', 5), b = "arc.szs") {
+    let whose = Texts.nth_part(path, '/', 4)
+    if any(for n in 1..=f.wishes.gift_count { Texts.is_same_word(a = Floorplans.gift_name(f, n), b = whose) }) {
+      return true
+    }
+    for l in f.creatures[0..f.creature_count] {
+      let kind = Floorplans.kind_of(f, l) else { continue }
+      if let row = Breeds.row_of(kind.id) {
+        if any(for i in 0..5u32 {
+          Texts.nth_part(Breeds.rows[row].holds, ' ', i) != ""
+              and Texts.is_same_word(a = Texts.nth_part(Breeds.rows[row].holds, ' ', i), b = whose)
+        }) {
+          return true
+        }
+      }
+    }
+    return any(for t in f.treasures[0..f.treasure_count] {
+      Texts.is_same_word(a = Floorplans.treasure_name(f, t.what), b = whose)
+    })
+  }
+  for l in f.creatures[0..f.creature_count] {
+    let kind = Floorplans.kind_of(f, l) else { continue }
+    if Herbals.is_file_of(kind.id, path) { return true }
+    if let row = Breeds.row_of(kind.id) {
+      if Breeds.is_file_of(row, path) or Breeds.is_file_besides(row, path) { return true }
+      // Those that it brings along, and those that these bring.
+      if Breeds.rows[row].kids != 0 {
+        if let kid = Breeds.row_of(Breeds.rows[row].kid) {
+          if Breeds.is_file_of(kid, path) { return true }
+          if Breeds.rows[kid].kids != 0 {
+            if let last = Breeds.row_of(Breeds.rows[kid].kid) { if Breeds.is_file_of(last, path) { return true } }
+          }
+        }
+      }
+    }
+  }
+  let front = path[0..length(units)] else { return false }
+  if not Texts.is_same_word(a = front, b = units)
+      or not Texts.is_same_word(a = Texts.nth_part(path, '/', 5), b = "texts.szs") {
+    return false
+  }
+  let name = Texts.nth_part(path, '/', 4)
+  return any(for p in 0..f.part_count { Texts.is_same_word(a = f.parts[p].name[0..f.parts[p].name_length], b = name) })
+}
+/// What a ground level needs, asked for in three rounds: the list of levels, all that is in its two folders, and then
+/// what lives and lies there.
+export struct Order without == {
+  round: u32 = 0
+  ground: [u8; 64]
+  ground_length: u32 in 0..=64 = 0
+  lists: [u8; 64]
+  lists_length: u32 in 0..=64 = 0
+  kinds: [bool; 128]
+  names: [[u8; 32]; 64]
+  name_lengths: [u32 in 0..=32; 64]
+  name_count: u32 in 0..=64 = 0
+}
+const outside: [[u8]; 32] = [
+  "user/Nishimura/Camera/groundCameraParms.txt",
+  "user/Abe/time/time.ini",
+  "user/Kando/onyon/arc.szs",
+  "user/Kando/onyon/texts.szs",
+  "user/Kando/ufo/arc.szs",
+  "user/Kando/ufo/texts.szs",
+  "user/Abe/Pellet/us/pellet_texts.szs",
+  "user/Abe/Pellet/us/fruit_texts.szs",
+  "user/Abe/item/bridgeParms.txt",
+  "user/Abe/item/rockParms.txt",
+  "user/Abe/item/plantParms.txt",
+  "user/Abe/item/barrelParms.txt",
+  "user/Kando/bridge/s_bridge/arc.szs",
+  "user/Kando/bridge/s_bridge/texts.szs",
+  "user/Kando/bridge/slope_u/arc.szs",
+  "user/Kando/bridge/slope_u/texts.szs",
+  "user/Kando/bridge/l_bridge/arc.szs",
+  "user/Kando/bridge/l_bridge/texts.szs",
+  "user/Kando/objects/ojamarock/arc.szs",
+  "user/Kando/objects/ojamarock/texts.szs",
+  "user/Kando/objects/plants/arc.szs",
+  "user/Kando/objects/plants/texts.szs",
+  "user/Kando/objects/weed/arc.szs",
+  "user/Kando/objects/ujamushi/arc.szs",
+  "user/Kando/objects/ujamushi/texts.szs",
+  "user/Kando/objects/downfloor/arc.szs",
+  "user/Kando/objects/downfloor/texts.szs",
+  "user/Kando/objects/gates/e-gate-arc.szs",
+  "user/Kando/objects/gates/e-gate-texts.szs",
+  "user/Kando/objects/barrel/arc.szs",
+  "user/Kando/objects/barrel/texts.szs",
+  "user/Abe/Pellet/us/carcass_texts.szs",
+]
+/// Wishes for one more treasure, or another thing with a model of its own.
+export positional fn ask_for(o: &Order, name: [u8]) {
+  let n = o.name_count
+  if n >= 64 or length(name) > 32 { return }
+  for i in 0..n { if Texts.is_same_word(a = o.names[i][0..o.name_lengths[i]], b = name) { return } }
+  for i in 0..32 { if i < length(name) { o.names[n][i] = name[i] else 0 } }
+  o.name_lengths[n] = length(name)
+  o.name_count = n + 1
+}
+positional fn is_in(path: [u8], folder: [u8]) -> bool {
+  let front = path[0..length(folder)] else { return false }
+  return folder != "" and Texts.is_same_word(a = front, b = folder) and (path[length(folder)] else 0) == '/'
+}
+positional fn is_file_of_kind(id: u32, path: [u8]) -> bool {
+  if Herbals.is_file_of(id, path) { return true }
+  let row = Breeds.row_of(id) else { return false }
+  if Breeds.is_file_of(row, path) or Breeds.is_file_besides(row, path) { return true }
+  if Breeds.rows[row].kids == 0 { return false }
+  let kid = Breeds.row_of(Breeds.rows[row].kid) else { return false }
+  if Breeds.is_file_of(kid, path) { return true }
+  if Breeds.rows[kid].kids != 0 {
+    if let last = Breeds.row_of(Breeds.rows[kid].kid) { return Breeds.is_file_of(last, path) }
+  }
+  return false
+}
+positional fn is_ordered(o: Order, path: [u8]) -> bool {
+  if o.round == 0 {
+    return Texts.is_same_word(a = path, b = "user/Abe/stages.txt")
+        or Texts.is_same_word(a = path, b = "user/Abe/Pellet/us/pelletlist_us.szs")
+  }
+  if o.round == 1 {
+    if Texts.is_same_word(a = path[max(length(path), 7) - 7..] else "", b = "arc.szs") { return false }
+    return is_in(path, o.ground[0..o.ground_length]) or is_in(path, o.lists[0..o.lists_length])
+  }
+  if Texts.is_same_word(a = path, b = "user/Abe/Pellet/us/pelletlist_us.szs") { return false }
+  if any(for w in wanted { Texts.is_same_word(a = w, b = path) })
+      or any(for w in outside { Texts.is_same_word(a = w, b = path) }) {
+    return true
+  }
+  if Texts.is_same_word(a = Texts.nth_part(path, '/', 2), b = "Pellet")
+      and Texts.is_same_word(a = Texts.nth_part(path, '/', 5), b = "arc.szs") {
+    let whose = Texts.nth_part(path, '/', 4)
+    return any(for i in 0..o.name_count { Texts.is_same_word(a = o.names[i][0..o.name_lengths[i]], b = whose) })
+  }
+  return any(for id in 0..128u32 where o.kinds[id] { is_file_of_kind(id, path) })
+}
+/// Takes what the round of [o] asks for. [nothing] is a floor that isn't made yet.
+export positional fn gather_for(
+  s: &Stock,
+  b: &Harvests.Harvest,
+  copy: [u8],
+  o: Order,
+  nothing: Floorplans.Floor,
+) -> bool {
+  return gather_all(&s, &b, copy, nothing, o, true)
+}
+/// Takes what is wanted for the parts of [f]. False where the copy has no list of files.
+export positional fn gather(s: &Stock, b: &Harvests.Harvest, copy: [u8], f: Floorplans.Floor) -> bool {
+  let no_order = stack(Order)
+  return gather_all(&s, &b, copy, f, no_order, false)
+}
+positional fn gather_all(
+  s: &Stock,
+  b: &Harvests.Harvest,
+  copy: [u8],
+  f: Floorplans.Floor,
+  o: Order,
+  by_order: bool,
+) -> bool {
+  let shape = Discs.shape_of(copy)
+  if shape == .none_known { return false }
+  if not Discs.read_list(copy, shape, &b.list, &s.walk) { return false }
+  while Discs.next_file(&s.walk, b.list) bound 1000000 {
+    let long = s.walk.path_length
+    let path = s.walk.path[0..long]
+    if by_order { if not is_ordered(o, path) { continue } } else if not is_wanted(f, path) { continue }
+    let size = s.walk.size
+    let n = s.count
+    if size > Harvests.packed_most or long > 96 or n >= files_most {
+      wrap(s.left_out += 1)
+      continue
+    }
+    Discs.read(copy, shape, s.walk.at, &b.packed[0..size])
+    let from = s.used
+    var large: u32 = 0
+    if let whole = Discs.unpack(b.packed[0..size], &s.store[from..]) {
+      large = whole
+    } else if size <= store_most - from {
+      for i in 0..size { s.store[from + i] = b.packed[i] }
+      large = size
+    }
+    for i in 0..long { s.files[n].path[i] = path[i] }
+    s.files[n].length = long
+    s.files[n].first = from
+    s.files[n].size = large
+    s.used = min((from + large + 31) & ~u32(31), store_most)
+    s.count = n + 1
+  }
+  return true
+}
+positional fn path_of(s: Stock, i: u32 in 0..files_most) -> [u8] { return s.files[i].path[0..s.files[i].length] }
+/// A whole file, unpacked, or nothing.
+export positional fn file(s: Stock, path: [u8]) -> [u8] {
+  for i in 0..s.count {
+    if Texts.is_same_word(a = path_of(s, i), b = path) {
+      return s.store[s.files[i].first..][0..s.files[i].size] else ""
+    }
+  }
+  return ""
+}
+/// A file of an archive.
+export positional fn member(s: Stock, path: [u8], name: [u8]) -> [u8] {
+  return Discs.member(file(s, path), name) else ""
+}
+/// A text file of a part of the floor.
+export positional fn part_file(s: Stock, part: [u8], name: [u8]) -> [u8] {
+  for i in 0..s.count {
+    let path = path_of(s, i)
+    if not Texts.is_same_word(a = Texts.nth_part(path, '/', 3), b = "arc") or Texts.nth_part(path, '/', 1) != "Mukki" {
+      continue
+    }
+    if Texts.is_same_word(a = Texts.nth_part(path, '/', 4), b = part) {
+      return Discs.member(s.store[s.files[i].first..][0..s.files[i].size] else "", name) else ""
+    }
+  }
+  return ""
+}

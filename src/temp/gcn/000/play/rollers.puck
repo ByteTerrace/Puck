@@ -1,0 +1,101 @@
+/// The two rollers of the Waterwraith: a creature of its own that it rides, `tyre.cpp` and `tyreState.cpp` of the
+/// original.
+module Rollers
+import Casts
+import Foes
+import Gekkos
+import Parts
+import Points
+
+export const id: u32 = 98
+/// What they are doing. The numbers are those of the original.
+export const rolls: u32 = 0
+export const falls: u32 = 1
+export const stands: u32 = 2
+export const dies: u32 = 3
+
+/// What they note: how far they are turned round and to the side, by how much they went on, and how high the rear one
+/// is.
+export const spin: u32 = 0
+export const spin_step: u32 = 1
+export const bend: u32 = 2
+export const rear: u32 = 3
+export const rolled: u32 = 4
+export const old_facing: u32 = 5
+export const lift: u32 = 6
+export const is_held: u32 = 0
+export const has_moved: u32 = 1
+export const has_load: u32 = 2
+export const lift_ticks: u32 = 3
+export const held_at: u32 = 0
+export const rider_at: u32 = 1
+export const rider: u32 = 0
+
+/// `isFreeze`.
+export positional fn is_still(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool { return c.foes[f].state >= stands }
+/// `collisionStOn` and `collisionStOff`: whether Pikmin can hang on them.
+export positional fn open(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, is_open: bool) {
+  let t = c.bodies[Casts.foe_body(f)].tree
+  for i in 0..c.trees[t].count {
+    if c.trees[t].balls[i].id >> 8 == tyr {
+      c.trees[t].balls[i].other = Parts.letters(if is_open then "st__" else "____")
+    }
+  }
+}
+const tyr: u32 = 0x747972
+positional fn stop(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.bodies[Casts.foe_body(f)].w.velocity = Points.nowhere
+  c.bodies[Casts.foe_body(f)].w.target = Points.nowhere
+}
+/// What begins. Who hung on them when they began to roll is for RollerHunts to shake off.
+export positional fn change(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: u32) {
+  c.foes[f].before = c.foes[f].state
+  c.foes[f].state = to
+  match to {
+    rolls {
+      Foes.start_motion(&c, f, 0)
+      open(&c, f, false)
+    }
+    falls { Foes.start_motion(&c, f, 0) }
+    stands {
+      Foes.halt(&c, f)
+      stop(&c, f)
+      Foes.mark(&c, f, Casts.stands_fast)
+      open(&c, f, true)
+    }
+    else {
+      Foes.start_motion(&c, f, 1)
+      Foes.die(&c, f)
+    }
+  }
+}
+/// `onInit`.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  Foes.clear(&c, f, Casts.leaves_remains | Casts.shows_hurt | Casts.ends_loudly | Casts.may_sleep)
+  c.foes[f].is_calm = true
+  Foes.fix(&c, f)
+  c.notes[f] = Casts.Notes()
+  c.foes[f].is_hidden = true
+  open(&c, f, false)
+  change(&c, f, falls)
+  c.notes[f].n[old_facing] = c.bodies[Casts.foe_body(f)].w.facing
+  c.notes[f].n[rear] = c.bodies[Casts.foe_body(f)].w.at.y
+}
+/// `earthquakeCallBack`: they stand still.
+export positional fn quake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.foes[f].state == rolls { change(&c, f, stands) }
+}
+/// `damageCallBack`.
+export positional fn hurt(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, by: Gekkos.Single) -> bool {
+  if Foes.has(c, f, Casts.is_stone) or not is_still(c, f) or c.notes[f].k[has_moved] == 0 { return false }
+  Foes.hurt(&c, f, by, Gekkos.one)
+  return true
+}
+/// `doStartStoneState`.
+export positional fn stiffen(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  stop(&c, f)
+  c.notes[f].n[rolled] = Gekkos.zero
+  c.bodies[Casts.foe_body(f)].w.push = Points.nowhere
+  Foes.clear(&c, f, Casts.is_up)
+  open(&c, f, true)
+}

@@ -1,0 +1,1270 @@
+/// Turns what a screen of the menus shows into surfaces for the card, in the order in which the console draws them:
+/// large pictures behind, models and what they stand in, pictures before them, and texts over all. The original has
+/// this in `dl_renderer.c`.
+module Easels
+import Backdrops
+import Bays
+import Beacons
+import Bridges
+import Cartridges
+import Concerts
+import Crafts
+import Crawls
+import Diagrams
+import Displays
+import Flames
+import Frames
+import Jpegs
+import Lenses
+import Letters
+import Levels
+import Lobbies
+import Looks
+import Menus
+import ModelFiles
+import Poses
+import Rosters
+import Rounds
+import Scenes
+import Seats
+import Sheets
+import Shines
+import Singles
+import Textures
+import Waves
+import Wheels
+import Wipes
+
+// Numbers that the original writes out.
+const n16: Singles.Single = Singles.of("16")
+const n640: Singles.Single = Singles.of("640")
+const n45: Singles.Single = Singles.of("45")
+const n0_1171875: Singles.Single = Singles.of("0.1171875")
+const n93_75: Singles.Single = Singles.of("93.75")
+const n256: Singles.Single = Singles.of("256")
+const n0_5: Singles.Single = Singles.of("0.5")
+const n2_5: Singles.Single = Singles.of("2.5")
+const n1_1: Singles.Single = Singles.of("1.1")
+const n1_3: Singles.Single = Singles.of("1.3")
+const n180: Singles.Single = Singles.of("180")
+const pi: Singles.Single = Singles.of("3.1415927")
+
+const zero = Singles.zero
+const one = Singles.one
+const nowhere: Frames.Point = Frames.Point(x = Singles.zero, y = Singles.zero, z = Singles.zero)
+
+export const colours_most: u32 = 2097152
+export const shapes_most: u32 = 4096
+export const frames_most: u32 = 1024
+export const layers_most: u32 = 32
+
+/// A thing to draw, with all that the card needs to know of it.
+export struct Shape {
+  count: u32                                  // Its corners, or 1 for a picture around a spot. 0 is nothing.
+  frame: u32
+  marks: Marks = .none
+  wide: u32
+  high: u32
+  ink: u32
+  x: [u32; 4]                                 // Two numbers of 16 bits: x and y,
+  z: [u32; 4]                                 // z,
+  on: [u32; 4]                                // and the place on the texture.
+  inks: [u32; 4]
+  first: u32                                  // Where its texture begins among the colours,
+  size: u32                                   // how wide and how high it is,
+  layer: u32                                  // and what it lies over.
+}
+export flags Marks: u32 {
+  none = 0
+  two_sided = 1
+  has_places = 2
+  has_haze = 4
+  is_picture = 8
+  is_cut = 16
+  is_flat = 32                                // It has no depth, but lies over all that came before it.
+  is_sheet = 64                               // Its corners are points of the picture, of which 480 are its height,
+  is_solid = 128                              // and nothing is seen through it.
+  mirrors_down = 0x1000
+  mirrors_across = 0x2000
+  repeats_down = 0x4000
+  repeats_across = 0x8000
+}
+
+// A picture that belongs to a sheet, cut into tiles that lie one after the other.
+export struct Region { first: u32 = 0 count: u32 = 0 wide: u32 = 0 high: u32 = 0 }
+export struct Strip { solid: u32 = 0 clear: u32 = 0 wide: u32 = 0 high: u32 = 0 count: u32 = 0 }
+export struct Drawing { name: u32 = 0 region: Region }
+
+export struct Easel without == {
+  colours: [u32; colours_most]
+  used: u32 in 0..=colours_most = 0
+  regions: [Region; 256]                      // The large pictures, by their number.
+  letters: [Strip; Letters.sets]
+  drawings: [Drawing; 12]
+  drawing_count: u32 in 0..12 = 0
+  marks: [Region; 6]                          // The pictures of buttons and medals.
+  spark: Region
+  sign_was: Frames.Frame                      // Where the sign of the rebels stood before, from which it shows the world.
+  gradients: [Region; 2]
+  places: [u32; Textures.textures_most]       // Where the textures of the models begin.
+  casts: [u16; 16]                            // The shadows of the crafts,
+  grains: [u16; 32]                           // and small spots of light.
+  mirror: [u16; 1]
+  beacons: Beacons.Lights
+  helmet: u32 = Rosters.models_most
+  pad: u32 = Rosters.models_most
+  sign: u32 = Rosters.models_most
+  bridge: [u32; 4]
+  shelf: ModelFiles.Shelf                     // How much belongs to the screen, and not to one picture alone.
+  textures: u32 in 0..=Textures.textures_most = 0
+  now: ModelFiles.Shelf
+  borrowed: u32 = 0
+  picture: Scenes.Picture
+  shapes: [Shape; shapes_most]
+  count: u32 in 0..=shapes_most = 0
+  frames: [Frames.Frame; frames_most]
+  frame_count: u32 in 0..=frames_most = 0
+  layer: u32 in 0..layers_most = 0
+  was_flat: bool = false
+  part_wide: u32 = 0
+  part_high: u32 = 480
+  points: [u16; Jpegs.points_most]
+  failed: u32 = 0
+}
+
+// ---- Reading
+
+positional fn room(e: &Easel, count: u32, wide: u32, high: u32) -> Region {
+  let all = wrap(min(count, 65536) * min(wide, 1024) * min(high, 1024))
+  let first = e.used
+  if all > colours_most - first {
+    e.failed = e.failed | 1
+    return Region()
+  }
+  e.used = min(first + all, colours_most)
+  return Region(first = first, count = count, wide = wide, high = high)
+}
+positional fn put_colour(e: &Easel, at: u32, c: u32) { if at < colours_most { e.colours[at] = c } }
+
+// The letters of a set, twice: with one colour that isn't there, and as clear as each point is dark.
+positional fn read_letters(e: &Easel, rom: [u8], f: Letters.Set, w: &Rosters.Works) {
+  let path = stack([u8; 24])
+  let b = Levels.open(rom, path[0..Letters.path_of(rom, f, &path)], &w.desk, &w.room)
+  let row = (u32(f.wide) + 1) / 2
+  let all = row * u32(f.high)
+  let wide = u32(f.wide)
+  let solid = room(&e, f.count, wide, f.rows)
+  let clear = room(&e, f.count, wide, f.rows)
+  if solid.count == 0 or clear.count == 0 { return }
+  e.letters[f.n] = Strip(solid = solid.first, clear = clear.first, wide = wide, high = f.rows, count = f.count)
+  let key = u32(b[8] else 0) >> 4
+  for n in 0..f.count {
+    for y in 0..f.rows {
+      for x in 0..wide {
+        let byte = b[12 + n * all + y * row + x / 2] else 0
+        let half = u32(if x & 1 == 0 then byte >> 4 else byte & 15)
+        let at = (n * f.rows + y) * wide + x
+        put_colour(&e, wrap(solid.first + at), (half * 0x111111) | (if half != key then 0xFF000000 else 0))
+        put_colour(&e, wrap(clear.first + at), half * 0x11111111)
+      }
+    }
+  }
+}
+// The picture of a material, cut into tiles. The one in a column and a row goes where [to] says.
+positional fn cut(e: &Easel, w: Rosters.Works, material: u16, r: Region, column: u32, row: u32, to: u32) {
+  let t = if material < Looks.materials_most then w.scene.materials[material].texture else Textures.nothing
+  if t >= Textures.textures_most { return }
+  let wide = min(w.store.textures[t].wide, 1024)
+  let deep = min(w.store.textures[t].deep, 1024)
+  for y in 0..min(r.high, 1024) {
+    for x in 0..min(r.wide, 1024) {
+      let from_x = wrap(column * r.wide + x)
+      let from_y = wrap(row * r.high + y)
+      let c = if from_x < wide and from_y < deep
+          then Textures.ink_at(w.store, w.store.textures[t], min(from_x, 1023), min(from_y, 1023))
+          else 0
+      put_colour(&e, wrap(to + y * r.wide + x), c)
+    }
+  }
+}
+positional fn whole_of(e: &Easel, w: Rosters.Works, b: Backdrops.Backdrop) -> Region {
+  if b.material == Scenes.nothing { return Region() }
+  let r = room(&e, 1, b.wide, b.high)
+  if r.count != 0 { cut(&e, w, b.material, r, 0, 0, r.first) }
+  return r
+}
+const mark_names_at: u32 = 0x80094150
+// The two strips that a sheet throws beside and below itself get darker toward it.
+positional fn make_gradients(e: &Easel) {
+  for i in 0..2u32 {
+    let r = if i == 0 then room(&e, 1, 64, 8) else room(&e, 1, 8, 64)
+    e.gradients[i] = r
+    for k in 0..512u32 {
+      let along = if i == 0 then k % 64 else k / 8
+      let much = Lobbies.ease(Singles.whole(i32(along)).over(Singles.of("64"))).times(Singles.of("1746"))
+      let clear = u32((if much.above(Singles.of("150")) then Singles.of("150") else much).cut() & 255)
+      put_colour(&e, wrap(r.first + k), 0xFFFFFF | (clear << 24))
+    }
+  }
+}
+
+/// Gets ready for a screen that has just begun.
+export positional fn begin(rom: [u8], e: &Easel, l: Lobbies.Lobby, r: &Rounds.Round, w: &Rosters.Works) {
+  e.used = 0
+  e.failed = 0
+  e.drawing_count = 0
+  for i in 0..256 { e.regions[i] = Region() }
+  for i in 0..Letters.sets {
+    e.letters[i] = Strip()
+    if l.board.hands[i].count != 0 { read_letters(&e, rom, l.board.hands[i].letters, &w) }
+  }
+  for i in 0..6u32 {
+    let name = Cartridges.name_at(
+      rom,
+      Cartridges.table_at(Cartridges.word_at(rom, wrap(Cartridges.table_at(mark_names_at) + i * 4))),
+      16,
+    )
+    let t = stack(Lobbies.Line())
+    Lobbies.add_text(&t, "fonts/")
+    Lobbies.add_text(&t, name)
+    e.marks[i] = whole_of(&e, w, Backdrops.read_file(rom, Lobbies.line_of(t), .has_key, &w))
+  }
+  make_gradients(&e)
+  let hand: u32 in 0..Letters.sets = if r.screen == .bridge then 6 else 8
+  e.spark = room(&e, 1, u32(l.board.hands[hand].letters.wide), l.board.hands[hand].letters.rows)
+  for i in 0..min(e.spark.wide * e.spark.high, 65536) { put_colour(&e, wrap(e.spark.first + i), 0xFFFFFFFF) }
+  read_models(rom, &e, &r, &w)
+  for i in 0..w.store.count {
+    let t = &w.store.textures[i]
+    let to = room(&e, 1, t.wide, t.deep)
+    e.places[i] = to.first
+    if to.count == 0 { continue }
+    for y in 0..min(t.deep, 1024) {
+      for x in 0..min(t.wide, 1024) {
+        put_colour(&e, wrap(to.first + y * t.wide + x), Textures.ink_at(w.store, t, x, y))
+      }
+    }
+  }
+  e.shelf = w.shelf
+  e.textures = w.store.count
+}
+// Gives a model the colour of the text.
+positional fn gild(s: &Scenes.Scene, l: Rosters.Library, model: u32, ink: u32) {
+  if model >= Rosters.models_most { return }
+  let by = Frames.Point(x = part_of_ink(ink), y = part_of_ink(ink >> 8), z = part_of_ink(ink >> 16))
+  let mesh = l.models[model].levels[0].meshes[0]
+  if mesh >= Scenes.meshes_most { return }
+  for i in 0..s.meshes[mesh].face_count {
+    let f = &s.faces[s.meshes[mesh].faces + i] else { return }
+    for c in 0..4 { f.corners[c].ink = Crafts.scaled_ink(f.corners[c].ink, by) }
+  }
+}
+positional fn part_of_ink(n: u32) -> Singles.Single { return Singles.whole(i32(n & 255)).over(Singles.of("256")) }
+positional fn paint(s: &Scenes.Scene, mesh: u32, material: u16) {
+  if mesh >= Scenes.meshes_most or material == Scenes.nothing { return }
+  for i in 0..s.meshes[mesh].face_count { if let f = &s.faces[s.meshes[mesh].faces + i] { f.material = material } }
+}
+const bridge_names: [[u8]; 4] = ["bridge", "console", "steps", "lights"]
+positional fn read_models(rom: [u8], e: &Easel, r: &Rounds.Round, w: &Rosters.Works) {
+  let l = &r.library
+  let plain = Rosters.usual_finish()
+  e.mirror[0] = Scenes.nothing
+  Frames.set_scale(&e.sign_was, one, one, one)
+  match r.screen {
+    title {
+      let _ = Rosters.read_pair(rom, "frontend/controller/controller", plain, &w, &l)
+      let _ = Rosters.read_pair(rom, "frontend/helmet/helmet", plain, &w, &l)
+      let _ = Rosters.read_pair(rom, "gnrc_stuff/r_logo_ref", plain, &w, &l)
+      e.pad = Rosters.find(l, "controller")
+      e.helmet = Rosters.find(l, "helmet")
+      e.sign = Rosters.find(l, "r_logo_ref")
+      for model in stack([e.pad, e.helmet, e.sign]) { Displays.rule(&w.scene, l, model, 0x60000, 0) }
+    }
+    bridge {
+      let _ = Rosters.read_pair(rom, "frontend/bridge/bridge", plain, &w, &l)
+      for i in 0..4 {
+        e.bridge[i] = Rosters.find(l, bridge_names[i])
+        Displays.rule(&w.scene, l, e.bridge[i], if i == 0 then 0x40000 else 0, 0x100000)
+      }
+    }
+    hangar {
+      for i in 0..r.bay.count { Displays.rule(&w.scene, l, r.bay.objects[i].model, Bays.rules_of(i), 0) }
+      let _ = ModelFiles.read_pictures(
+        Levels.open(rom, "pl_crafts/shadows_TM", &w.desk, &w.room),
+        Textures.Marks(0x2000),
+        &w.scene,
+        &w.store,
+        &w.shelf,
+        &e.casts,
+      )
+    }
+    story {
+      Displays.rule(&w.scene, l, r.crawl.stars.model, 0x60000, 0)
+      Displays.rule(&w.scene, l, r.crawl.name.model, 0x60000, 0)
+      gild(&w.scene, l, r.crawl.name.model, r.crawl.ink)
+    }
+    tally {
+      let _ = ModelFiles.read_pictures(
+        Levels.open(rom, "frontend/gold_TM", &w.desk, &w.room),
+        .repeats_down | .repeats_across,
+        &w.scene,
+        &w.store,
+        &w.shelf,
+        &e.mirror,
+      )
+      let medal = Rosters.find(l, "medal")
+      e.sign = Rosters.find(l, "r_logo_ref")
+      e.helmet = medal
+      Displays.rule(&w.scene, l, medal, 0x60000, 0x100000)
+      Displays.rule(&w.scene, l, e.sign, 0x60000, 0x100000)
+      if medal < Rosters.models_most {
+        for i in 0..Crafts.lists_most { paint(&w.scene, l.models[medal].levels[0].meshes[i], e.mirror[0]) }
+      }
+      if e.sign < Rosters.models_most {
+        if let mesh = Seats.tagged(l.models[e.sign], "wnd_a") { paint(&w.scene, mesh, e.mirror[0]) }
+      }
+    }
+    concert {
+      let _ = ModelFiles.read_pictures(
+        Levels.open(rom, "part_spr", &w.desk, &w.room),
+        .none,
+        &w.scene,
+        &w.store,
+        &w.shelf,
+        &e.grains,
+      )
+      Beacons.begin(rom, &e.beacons, l, false)
+    }
+    else { }
+  }
+  let path: [u8] = match r.screen { hangar, story { "frontend/ref_TM" } concert { "level/lv_5/ref_TM" } else { "" } }
+  if length(path) != 0 {
+    let _ = ModelFiles.read_pictures(
+      Levels.open(rom, path, &w.desk, &w.room),
+      .repeats_down | .repeats_across,
+      &w.scene,
+      &w.store,
+      &w.shelf,
+      &e.mirror,
+    )
+    for i in 0..Rosters.models_most { if i < l.count { Displays.put_in_glass(&w.scene, l.models[i], e.mirror[0]) } }
+  }
+}
+
+/// Unpacks the pictures that have been asked for. Those that the menus wait for are told of in the news.
+export positional fn take_orders(rom: [u8], e: &Easel, l: &Lobbies.Lobby, w: &Rosters.Works, desk: &Jpegs.Desk) {
+  for i in 0..Lobbies.orders_most {
+    if i >= l.order_count { break }
+    let o = &l.orders[i]
+    unpack(rom, &e, l.board, o, &w, &desk)
+    if o.key != 0 and l.news.picture_count < 8 {
+      l.news.pictures[l.news.picture_count] = o.key
+      l.news.picture_count = l.news.picture_count + 1
+    }
+  }
+  l.order_count = 0
+}
+positional fn name_of(name: [u8; 32], folder: [u8], more: [u8], to: &Lobbies.Line) {
+  Lobbies.add_text(&to, folder)
+  Lobbies.add_text(&to, name[..])
+  Lobbies.add_text(&to, more)
+}
+// Where a tile lies among the colours. A picture that hasn't been seen before gets its room.
+positional fn tile_room(e: &Easel, tile: u32, o: Lobbies.Order) -> u32 {
+  if tile >> 24 != 0x50 { return greatest(u32) }
+  let id = (tile >> 16) & 255
+  let n = tile & 0xFFFF
+  if e.regions[id].count == 0 { e.regions[id] = room(&e, o.count, o.tile_wide, o.tile_high) }
+  let r = e.regions[id]
+  if n >= r.count { return greatest(u32) }
+  return wrap(r.first + n * r.wide * r.high)
+}
+positional fn wider(five: u32) -> u32 { return ((five & 31) << 3) | ((five & 31) >> 2) }
+positional fn unpack(rom: [u8], e: &Easel, b: Sheets.Board, o: Lobbies.Order, w: &Rosters.Works, desk: &Jpegs.Desk) {
+  let t = stack(Lobbies.Line())
+  let tile_wide = clamp(o.tile_wide, 8, 64)
+  let tile_high = clamp(o.tile_high, 8, 64)
+  match o.kind {
+    white {
+      let to = tile_room(&e, Sheets.tile_at(b, o.cells), o)
+      for i in 0..min(o.tile_wide * o.tile_high, 65536) { put_colour(&e, wrap(to + i), 0xFFFFFFFF) }
+    }
+    plain {
+      let shelf = w.shelf
+      let count = w.store.count
+      let used = w.store.used
+      let inked = w.store.inked
+      name_of(o.name, "backdrop/", "", &t)
+      let p = Backdrops.read_file(rom, Lobbies.line_of(t), if o.is_edged then .is_clear else .none, &w)
+      let across = max(p.wide / max(o.tile_wide, 1), 1)
+      for i in 0..min(o.count, 4096) {
+        let to = tile_room(&e, Sheets.tile_at(b, wrap(o.cells + i)), o)
+        if to < colours_most {
+          cut(&e, w, p.material, Region(wide = o.tile_wide, high = o.tile_high), i % across, i / across, to)
+        }
+      }
+      w.shelf = shelf
+      w.store.count = count
+      w.store.used = used
+      w.store.inked = inked
+    }
+    packed {
+      name_of(o.name, "backdrop/", "", &t)
+      let _ = Jpegs.read(rom, Levels.open(rom, Lobbies.line_of(t), &w.desk, &w.room[..]), &desk)
+      let wide = if o.wide != 0 then min(o.wide, 640) else desk.wide
+      let high = if o.high != 0 then min(o.high, 512) else desk.high
+      Jpegs.write(&desk, tile_wide, tile_high, wide, high, &e.points)
+      let across = max(wide / tile_wide, 1)
+      for i in 0..min(o.count, 4096) {
+        let to = tile_room(&e, Sheets.tile_at(b, wrap(o.cells + i)), o)
+        if to >= colours_most { continue }
+        for y in 0..tile_high {
+          for x in 0..tile_wide {
+            let from = wrap(((i / across) * tile_high + y) * wide + (i % across) * tile_wide + x)
+            let c = u32(e.points[from] else 0)
+            put_colour(
+              &e,
+              wrap(to + y * tile_wide + x),
+              wider(c >> 10) | (wider(c >> 5) << 8) | (wider(c) << 16) | 0xFF000000,
+            )
+          }
+        }
+      }
+      if o.has_clear { unpack_clear(rom, &e, b, o, &w, &desk, wide, high) }
+    }
+    drawing {
+      if e.drawing_count >= 11 { return }
+      name_of(o.name, "blueprints/", "", &t)
+      let made = stack([u16; 1])
+      let _ = ModelFiles.read_pictures(
+        Levels.open(rom, Lobbies.line_of(t), &w.desk, &w.room),
+        Textures.Marks(0x2000),
+        &w.scene,
+        &w.store,
+        &w.shelf,
+        &made,
+      )
+      let texture = w.scene.materials[min(made[0], Looks.materials_most - 1)].texture
+      if texture >= Textures.textures_most { return }
+      let of = Backdrops.Backdrop(
+        material = made[0],
+        wide = w.store.textures[texture].wide,
+        high = w.store.textures[texture].deep,
+      )
+      e.drawings[e.drawing_count] = Drawing(name = Sheets.tile_at(b, o.cells), region = whole_of(&e, w, of))
+      e.drawing_count = min(e.drawing_count + 1, 11)
+    }
+  }
+}
+// Another picture, half as large, says how much one sees through the first.
+positional fn unpack_clear(
+  rom: [u8],
+  e: &Easel,
+  b: Sheets.Board,
+  o: Lobbies.Order,
+  w: &Rosters.Works,
+  desk: &Jpegs.Desk,
+  wide: u32,
+  high: u32,
+) {
+  let t = stack(Lobbies.Line())
+  name_of(o.name, "backdrop/", "alpha", &t)
+  let _ = Jpegs.read(rom, Levels.open(rom, Lobbies.line_of(t), &w.desk, &w.room[..]), &desk)
+  let across = max(wide / max(o.tile_wide, 1), 1)
+  for i in 0..min(o.count, 4096) {
+    let to = tile_room(&e, Sheets.tile_at(b, wrap(o.cells + i)), o)
+    if to >= colours_most { continue }
+    for y in 0..min(o.tile_high, 64) {
+      for x in 0..min(o.tile_wide, 64) {
+        let from_x = ((i % across) * min(o.tile_wide, 64) + x) * desk.wide / max(min(wide, 640), 1)
+        let from_y = ((i / across) * min(o.tile_high, 64) + y) * desk.high / max(min(high, 512), 1)
+        let clear = u32(desk.bright[wrap(from_y * desk.wide + from_x)] else 255)
+        let at = wrap(to + y * o.tile_wide + x)
+        if at < colours_most { e.colours[at] = (e.colours[at] & 0xFFFFFF) | (clear << 24) }
+      }
+    }
+  }
+}
+
+// ---- The picture
+
+positional fn pair(a: i32, b: i32) -> u32 {
+  return (u32(clamp(a, -32768, 32767) & 0xFFFF)) | (u32(clamp(b, -32768, 32767) & 0xFFFF) << 16)
+}
+struct Tile { first: u32 = greatest(u32) wide: u32 = 0 high: u32 = 0 is_cut: bool = false }
+positional fn tile_of(r: Region, n: u32, is_cut: bool) -> Tile {
+  if n >= r.count { return Tile() }
+  return Tile(first = wrap(r.first + n * r.wide * r.high), wide = r.wide, high = r.high, is_cut = is_cut)
+}
+// What a tile of a sheet shows.
+positional fn find(e: Easel, b: Sheets.Board, tile: u32) -> Tile {
+  let first = tile >> 24
+  let code = (tile >> 16) & 255
+  if first == 0x50 { return tile_of(e.regions[code], tile & 0xFFFF, false) }
+  if (tile >> 16) == 0x4752 and (tile & 0xFF00) < 0x4000 {
+    return tile_of(e.gradients[1 - ((tile >> 8) & 1)], 0, false)
+  }
+  if first == 0x5A { return tile_of(e.spark, 0, false) }
+  if first == 0x58 { return tile_of(e.marks[(code & 7) % 6], 0, true) }
+  for i in 0..e.drawing_count { if e.drawings[i].name == tile { return tile_of(e.drawings[i].region, 0, false) } }
+  if first >= 65 and first < 65 + Letters.sets {
+    let h = e.letters[first - 65]
+    let is_cut = (tile & 0xFF00) == 0x5300
+    for i in 0..Letters.letters_most {
+      if i >= h.count { break }
+      if u32(b.hands[first - 65].letters.codes[i]) == code {
+        return tile_of(
+          Region(first = if is_cut then h.solid else h.clear, count = h.count, wide = h.wide, high = h.high),
+          i,
+          is_cut,
+        )
+      }
+    }
+  }
+  return Tile()
+}
+positional fn add(e: &Easel) -> u32 in 0..shapes_most? {
+  let n = e.count
+  if n >= shapes_most {
+    e.failed = e.failed | 2
+    return none
+  }
+  e.count = n + 1
+  return n
+}
+// Lays the tiles of a sheet into the picture. Each is as large as the sheet is scaled.
+positional fn lay(e: &Easel, b: Sheets.Board, c: Lobbies.Canvas, p: Sheets.Pane) {
+  let is_solid = (p.look & .clear) == .none
+  let ink = if (p.look & .tinted) != .none then p.ink else 0xFFFFFFFF
+  // The picture is 640 points wide for the card, however many the screen has.
+  let by = n640.over(Singles.whole(i32(clamp(e.part_wide, 1, 4096)))).times(n16)
+  for i in 0..p.across * p.down bound 65536 {
+    let at = wrap(p.tiles + i)
+    if at >= Lobbies.shown_tiles_most { return }
+    let t = find(e, b, c.tiles[at])
+    if t.first >= colours_most { continue }
+    var x: i32 = 0
+    var y: i32 = 0
+    if p.places == Sheets.in_rows {
+      x = i32(((i % max(p.across, 1)) * t.wide) & 0xFFFFF)
+      y = i32(((i / max(p.across, 1)) * t.high) & 0xFFFFF)
+    } else {
+      let place = c.places[wrap(p.places + i)] else { return }
+      x = i32(place.x)
+      y = i32(place.y)
+    }
+    let left = p.x.plus(Singles.whole(x).times(p.wide)).times(by).cut()
+    let right = p.x.plus(Singles.whole(wrap(x + i32(t.wide & 0xFFFF))).times(p.wide)).times(by).cut()
+    let top = p.y.plus(Singles.whole(y).times(p.high)).times(n16).cut()
+    let low = p.y.plus(Singles.whole(wrap(y + i32(t.high & 0xFFFF))).times(p.high)).times(n16).cut()
+    let n = add(&e) else { return }
+    let s = &e.shapes[n]
+    s.count = 4
+    s.frame = frames_most
+    s.marks = .two_sided
+        | .has_places
+        | .is_flat
+        | .is_sheet
+        | (if t.is_cut then .is_cut else .none)
+        | (if is_solid then .is_solid else .none)
+    s.wide = 0
+    s.high = 0
+    s.ink = 0
+    s.x = [pair(left, top), pair(right, top), pair(right, low), pair(left, low)]
+    s.on = [
+      0,
+      pair(i32((t.wide * 16) & 0xFFFF), 0),
+      pair(i32((t.wide * 16) & 0xFFFF), i32((t.high * 16) & 0xFFFF)),
+      pair(0, i32((t.high * 16) & 0xFFFF))
+    ]
+    for k in 0..4 {
+      s.z[k] = 0
+      s.inks[k] = if is_solid then ink | 0xFF000000 else ink
+    }
+    s.first = t.first
+    s.size = (t.wide & 0xFFFF) | (t.high << 16)
+    s.layer = e.layer
+  }
+}
+positional fn next_layer(e: &Easel) { e.layer = min(e.layer + 1, layers_most - 1) }
+
+// What has depth lies over all that hadn't, and the other way round.
+positional fn write_shape(e: &Easel, d: u32 in 0..Scenes.drawn_most, frame: u32, s: Textures.Store) {
+  let from = &e.picture.drawn[d]
+  let look = &e.picture.looks[min(from.look, Scenes.looks_most - 1)]
+  let is_flat = look.blends & 3 == 3
+  if (is_flat or look.blends & 2 != 0) and not e.was_flat { next_layer(&e) }
+  if not is_flat and e.was_flat { next_layer(&e) }
+  e.was_flat = is_flat or (look.blends & 2 != 0 and e.was_flat)
+  let n = add(&e) else { return }
+  let to = &e.shapes[n]
+  to.count = from.count
+  to.frame = if frame == Scenes.no_frame then frames_most else min(frame, frames_most)
+  let t = look.texture
+  let marks = if t < Textures.textures_most then s.textures[t].marks else Textures.Marks.none
+  to.marks = (if from.is_two_sided then .two_sided else .none)
+      | (if t < Textures.textures_most then .has_places else .none)
+      | (if look.has_fog then .has_haze else .none)
+      | (if look.is_cut then .is_cut else .none)
+      | (if look.is_seen_through then .none else .is_solid)
+      | (if is_flat then .is_flat else .none)
+      | (if from.count == 1 then .is_picture else .none)
+      | Marks((u32(from.mirrors) << 8) | ((u32(marks) & 0x3C0) << 6))
+  to.wide = from.wide
+  to.high = from.high
+  to.ink = from.ink
+  for k in 0..4 {
+    to.x[k] = pair(i32(from.spots[k].at[0]), i32(from.spots[k].at[1]))
+    to.z[k] = pair(i32(from.spots[k].at[2]), 0)
+    to.on[k] = pair(i32(from.spots[k].across), i32(from.spots[k].down))
+    to.inks[k] = Scenes.ink_at(from, k)
+  }
+  to.first = 0
+  to.size = 0
+  if t < Textures.textures_most {
+    to.first = e.places[t]
+    to.size = (s.textures[t].wide & 0xFFFF) | (s.textures[t].deep << 16)
+  }
+  to.layer = e.layer
+}
+
+positional fn add_node(s: &Scenes.Scene, u: &Crafts.Used, frame: Frames.Frame, what: Scenes.What, meshes: [u16]) {
+  let n = u.nodes
+  if n >= Scenes.nodes_most { return }
+  s.nodes[n].frame = frame
+  s.nodes[n].child = Scenes.nothing
+  s.nodes[n].next = s.root
+  s.nodes[n].things = Scenes.nothing
+  var last = Scenes.nothing
+  for m in meshes {
+    if m == Scenes.nothing { break }
+    let t = u.things
+    if t >= Scenes.things_most { break }
+    s.things[t] = Scenes.Thing(what = what, of = m, next = Scenes.nothing)
+    if let before = &s.things[last] { before.next = u16(t) } else { s.nodes[n].things = u16(t) }
+    last = u16(t)
+    u.things = t + 1
+  }
+  s.root = u16(n)
+  u.nodes = n + 1
+}
+positional fn put_model(s: &Scenes.Scene, u: &Crafts.Used, l: Rosters.Library, model: u32, frame: Frames.Frame) {
+  if model >= Rosters.models_most { return }
+  let c = stack(Crafts.Craft)
+  Crafts.begin(&c, l.models[model])
+  let _ = Crafts.put_at(&s, &u, c, l.models[model], frame)
+}
+const layer_names: [[u8]; 5] = ["layer_0", "layer_1", "layer_2", "layer_3", "layer_4"]
+// The meshes of the part [n] of a model that is made of layers.
+positional fn part_of(m: Crafts.Model, n: u32) -> u32 {
+  for i in 0..Crafts.parts_most {
+    var is = n < 5
+    for k in 0..7u32 { if m.names[i][k] != (layer_names[n % 5][k] else 0) { is = false } }
+    if not is { continue }
+    var at: u32 = 0
+    for _ in 0..i {
+      while (m.levels[0].meshes[at] else Scenes.nothing) != Scenes.nothing bound Crafts.lists_most else { } {
+        wrap(at += 1)
+      }
+      wrap(at += 1)
+    }
+    return at
+  }
+  return Crafts.lists_most
+}
+positional fn put_layer(
+  s: &Scenes.Scene,
+  u: &Crafts.Used,
+  l: Rosters.Library,
+  model: u32,
+  n: u32,
+  frame: Frames.Frame,
+) {
+  if model >= Rosters.models_most { return }
+  let at = part_of(l.models[model], n)
+  if at < Crafts.lists_most { add_node(&s, &u, frame, .mesh, l.models[model].levels[0].meshes[at..]) }
+}
+
+// A mesh for this picture alone.
+positional fn add_mesh(
+  e: &Easel,
+  s: &Scenes.Scene,
+  faces: u32,
+  points: u32,
+  rules: Looks.Rules,
+) -> u32 in 0..Scenes.meshes_most? {
+  let n = e.now.meshes
+  let first = e.now.faces
+  let point = e.now.points
+  if n >= Scenes.meshes_most or first >= Scenes.faces_most or point >= Scenes.points_most { return none }
+  if first + faces > Scenes.faces_most or point + points > Scenes.points_most { return none }
+  let m = &s.meshes[n]
+  m.rules = rules
+  m.far = zero
+  m.faces = first
+  m.face_count = min(faces, Scenes.faces_most)
+  m.points = point
+  m.normals = min(e.now.normals, Scenes.points_most - 1)
+  m.lamps = 0
+  m.lamp_count = 0
+  e.now.meshes = n + 1
+  e.now.faces = min(first + faces, Scenes.faces_most)
+  e.now.points = min(point + points, Scenes.points_most)
+  return n
+}
+// A material that shows a tile of a sheet, for this picture alone.
+positional fn borrow(e: &Easel, w: &Rosters.Works, b: Sheets.Board, tile: u32) -> u16 {
+  let t = find(e, b, tile)
+  let own = wrap(e.textures + e.borrowed)
+  let m = e.now.materials
+  if t.first >= colours_most or own >= Textures.textures_most or m >= Looks.materials_most { return Scenes.nothing }
+  wrap(e.borrowed += 1)
+  e.now.materials = m + 1
+  let of = &w.store.textures[own]
+  of.form = .colour16
+  of.marks = .none
+  of.wide = t.wide
+  of.deep = t.high
+  of.count = 1
+  e.places[own] = t.first
+  w.scene.materials[m] = Looks.Material(texture = u16(own), soft = one.bits, lit = one.bits, shine = 0, sharp = 0)
+  return u16(m)
+}
+positional fn set_point(s: &Scenes.Scene, mesh: u32 in 0..Scenes.meshes_most, n: u32, to: Frames.Point) {
+  if let p = &s.points[wrap(s.meshes[mesh].points + n)] { p = to }
+}
+// A flat piece: its corners, the part of its tile, and its colors.
+positional fn set_face(
+  s: &Scenes.Scene,
+  mesh: u32 in 0..Scenes.meshes_most,
+  n: u32,
+  side: Scenes.Side,
+  material: u16,
+  points: [u16; 4],
+  on: [[i16; 2]; 4],
+  inks: [u32; 4],
+) {
+  let f = &s.faces[wrap(s.meshes[mesh].faces + n)] else { return }
+  f.side = side
+  f.material = material
+  for i in 0..4 {
+    f.corners[i] = Scenes.Corner(
+      point = points[i],
+      normal = u16(n & 0xFFFF),
+      ink = inks[i],
+      across = on[i][0],
+      down = on[i][1],
+    )
+  }
+}
+const all_over: [[i16; 2]; 4] = [[0, 0], [0x1000, 0], [0x1000, 0x1000], [0, 0x1000]]
+// A flat piece whose corners begin with [first]: left and right above, and the same below.
+positional fn set_flat(
+  s: &Scenes.Scene,
+  mesh: u32 in 0..Scenes.meshes_most,
+  n: u32,
+  side: u16,
+  material: u16,
+  first: u32,
+  on: [[i16; 2]; 4],
+  inks: [u32; 4],
+) {
+  let at = first & 0xFFFF
+  set_face(
+    &s,
+    mesh,
+    n,
+    Scenes.Side(side),
+    material,
+    [u16(at & 0xFFFF), u16((at + 1) & 0xFFFF), u16((at + 3) & 0xFFFF), u16((at + 2) & 0xFFFF)],
+    on,
+    inks,
+  )
+}
+
+positional fn put_wipe(
+  e: &Easel,
+  w: &Rosters.Works,
+  u: &Crafts.Used,
+  b: Sheets.Board,
+  of: Wipes.Wipe,
+  ink: u32,
+  frame: Frames.Frame,
+) {
+  let white = ink & 0xFFFFFF
+  let mesh = add_mesh(&e, &w.scene, of.count, of.count * 4, Looks.Rules(0x160000)) else { return }
+  for i in 0..of.count {
+    let low = of.strips[i].low
+    let high = low.plus(one)
+    for k in 0..4u32 {
+      set_point(
+        &w.scene,
+        mesh,
+        i * 4 + k,
+        Frames.Point(
+          x = if k % 2 == 0 then of.strips[i].left else of.strips[i].right,
+          y = if k < 2 then low else high,
+          z = zero,
+        ),
+      )
+    }
+    let left = white | (u32(of.strips[i].left_clear) << 24)
+    let right = white | (u32(of.strips[i].right_clear) << 24)
+    let from = i16(of.strips[i].left_u & 0x1FFF)
+    let to = i16(of.strips[i].right_u & 0x1FFF)
+    set_flat(
+      &w.scene,
+      mesh,
+      i,
+      0x9E,
+      borrow(&e, &w, b, of.strips[i].tile),
+      i * 4,
+      [[from, 0], [to, 0], [to, 0x1000], [from, 0x1000]],
+      [left, right, right, left],
+    )
+  }
+  add_node(&w.scene, &u, frame, .mesh, stack([u16(mesh)]))
+}
+// The letters that stand in a ring. Those at its back are seen from behind, and dark.
+positional fn put_wheel(
+  e: &Easel,
+  w: &Rosters.Works,
+  u: &Crafts.Used,
+  b: Sheets.Board,
+  of: Wheels.Wheel,
+  inks: Menus.Inks,
+  t: Lobbies.Thing,
+) {
+  let is_front = t.shape == .wheel
+  let mesh = add_mesh(&e, &w.scene, 29, 116, Looks.Rules(0x60000)) else { return }
+  for i in 0..29u32 {
+    for k in 0..4u32 {
+      set_point(
+        &w.scene,
+        mesh,
+        i * 4 + k,
+        if t.shape == .wheel_shade and t.n == 1 then of.before[i * 4 + k] else of.corners[i * 4 + k],
+      )
+    }
+    if let n = &w.scene.normals[wrap(w.scene.meshes[mesh].normals + i)] { n = of.ahead[i] }
+    let f = i * 4
+    var ink = stack([u32; 4])
+    for k in 0..4 {
+      let c = if is_front then (if k == 0 or k == 3 then inks.light_blue else inks.blue) else inks.black
+      ink[k] = if of.clear == 255 then c else (c & 0xFFFFFF) | (of.clear << 24)
+    }
+    let material = borrow(&e, &w, b, ((65 + Menus.large) << 24) | (u32(of.letters[i]) << 16) | 0x4100)
+    if is_front {
+      set_face(
+        &w.scene,
+        mesh,
+        i,
+        Scenes.Side(0x5E),
+        material,
+        [u16(f), u16(f + 2), u16(f + 3), u16(f + 1)],
+        [[0, 0], [0, 0x1000], [0x1000, 0x1000], [0x1000, 0]],
+        ink,
+      )
+    } else {
+      set_flat(&w.scene, mesh, i, 0x1E, material, f, all_over, ink)
+    }
+  }
+  e.now.normals = min(e.now.normals + 29, Scenes.points_most)
+  add_node(&w.scene, &u, t.frame, .mesh, stack([u16(mesh)]))
+}
+positional fn put_box(e: &Easel, w: &Rosters.Works, u: &Crafts.Used, d: Diagrams.Diagram, pale: u32, t: Lobbies.Thing) {
+  let mesh = add_mesh(&e, &w.scene, 2, 8, Looks.Rules(0x160000)) else { return }
+  for k in 0..4u32 {
+    set_point(&w.scene, mesh, k, d.keys[t.n % 14].box[k])
+    set_point(&w.scene, mesh, 4 + k, d.keys[t.n % 14].line[k])
+  }
+  for k in 0..2u32 {
+    let ink = (pale & 0xFFFFFF) | ((if k == 0 then d.box_clear else d.line_clear) << 24)
+    set_flat(&w.scene, mesh, k, 0x8A, Scenes.nothing, k * 4, all_over, [ink, ink, ink, ink])
+  }
+  add_node(&w.scene, &u, t.frame, .mesh, stack([u16(mesh)]))
+}
+positional fn put_beam(e: &Easel, w: &Rosters.Works, u: &Crafts.Used, t: Lobbies.Thing) {
+  let mesh = add_mesh(&e, &w.scene, 1, 3, Looks.Rules(0x100000)) else { return }
+  let low = Singles.whole(-2)
+  set_point(&w.scene, mesh, 0, Frames.Point(x = one, y = low, z = zero))
+  set_point(&w.scene, mesh, 1, Frames.Point(x = one.negated(), y = low, z = zero))
+  set_point(&w.scene, mesh, 2, nowhere)
+  let edge: u32 = if t.n == 0 then 0xF5B4B4 else if t.n < 4 then 0xFFFFFF else 0x370000
+  let tip: u32 = if t.n == 0 then 0xA00000 else if t.n < 4 then 0xFF5050 else 0xE11E1E
+  set_face(
+    &w.scene,
+    mesh,
+    0,
+    Scenes.Side(0x92),
+    Scenes.nothing,
+    [0, 1, 2, 2],
+    all_over,
+    [edge, edge, tip | (t.clear << 24), 0],
+  )
+  add_node(&w.scene, &u, t.frame, .mesh, stack([u16(mesh)]))
+}
+const shadow_faces_at: u32 = 0x800BD988
+positional fn put_shadow(rom: [u8], e: &Easel, w: &Rosters.Works, u: &Crafts.Used, t: Lobbies.Thing) {
+  let mesh = add_mesh(&e, &w.scene, 4, 9, Looks.Rules(0x160000)) else { return }
+  for i in 0..9u32 {
+    set_point(
+      &w.scene,
+      mesh,
+      i,
+      Frames.Point(
+        x = Singles.whole(i32(i % 3) - 1).times(n0_5),
+        y = zero,
+        z = Singles.whole(i32(i / 3) - 1).times(n0_5),
+      ),
+    )
+  }
+  // The pictures of these two are twice as wide.
+  let is_wide = t.n == 5 or t.n == 12
+  for i in 0..4u32 {
+    let at = wrap(Cartridges.menu_table_at(shadow_faces_at) + i * 40)
+    var points = stack([u16; 4])
+    var on = stack([[i16; 2]; 4])
+    for k in 0..4u32 {
+      points[k] = u16(Cartridges.half_at(rom, wrap(at + 12 + k * 2)))
+      on[k][0] = i16(Cartridges.signed_half_at(rom, wrap(at + 20 + k * 4)))
+      on[k][1] = i16(Cartridges.signed_half_at(rom, wrap(at + 22 + k * 4)))
+      if is_wide {
+        if i % 2 == 0 { if k >= 2 { on[k][0] = 0x800 } } else { on[k][0] = if k >= 2 then 0x1000 else 0x800 }
+      }
+    }
+    let ink = t.clear << 24
+    set_face(
+      &w.scene,
+      mesh,
+      i,
+      Scenes.Side(u16(Cartridges.word_at(rom, at) & 0x1FF)),
+      e.casts[t.n % 16],
+      points,
+      on,
+      [ink, ink, ink, ink],
+    )
+  }
+  add_node(&w.scene, &u, t.frame, .mesh, stack([u16(mesh)]))
+}
+const crawl_hand: u32 = 3
+positional fn put_crawl(
+  e: &Easel,
+  w: &Rosters.Works,
+  u: &Crafts.Used,
+  l: Lobbies.Lobby,
+  c: Crawls.Crawl,
+  frame: Frames.Frame,
+) {
+  let materials = stack([u16; 256])
+  for i in 0..256 { materials[i] = 0xFFFE }
+  for n in 0..c.line_count {
+    let line = c.lines[n]
+    let mesh = add_mesh(&e, &w.scene, line.count, line.count * 4, Looks.Rules(0x100000)) else { return }
+    for i in 0..line.count bound Crawls.letters_most {
+      for k in 0..4u32 { set_point(&w.scene, mesh, i * 4 + k, c.corners[wrap((line.first + i) * 4 + k)] else nowhere) }
+      let what = c.letters[wrap(line.first + i)] else 0
+      if materials[what] == 0xFFFE {
+        materials[what] = borrow(
+          &e,
+          &w,
+          l.board,
+          0x44000000 | (u32(what) << 16) | (if l.board.hands[crawl_hand].letters.is_clear then 0x4100u32 else 0x5300),
+        )
+      }
+      set_flat(
+        &w.scene,
+        mesh,
+        i,
+        0x8E,
+        materials[what],
+        i * 4,
+        [[0, 0], [0xFC0, 0], [0xFC0, 0xFC0], [0, 0xFC0]],
+        [c.ink, c.ink, c.ink, c.ink],
+      )
+    }
+    add_node(&w.scene, &u, frame, .mesh, stack([u16(mesh)]))
+  }
+}
+// The flames of a craft are as long as chance has made them, and its glass shows the sky.
+positional fn light_up(
+  w: &Rosters.Works,
+  l: Rosters.Library,
+  model: u32,
+  flames: [Flames.Flame; 2],
+  frame: Frames.Frame,
+  eye: Frames.Point,
+) {
+  for k in 0..2 {
+    let mesh = flames[k].mesh
+    if mesh >= Scenes.meshes_most { continue }
+    for n in 0..flames[k].count {
+      if let p = &w.scene.points[wrap(w.scene.meshes[mesh].points + n)] {
+        p.z = Singles.whole(flames[k].now[n]).over(n256)
+      }
+    }
+  }
+  if model >= Rosters.models_most { return }
+  if let mesh = Seats.tagged(l.models[model], "wnd_a") { Shines.map_canopy(&w.scene, mesh, frame, eye) }
+  if let mesh = Seats.tagged(l.models[model], "crm_a") { Shines.map_chrome(&w.scene, mesh, frame, eye) }
+  if let mesh = Seats.tagged(l.models[model], "crm_b") { Shines.map_chrome(&w.scene, mesh, frame, eye) }
+}
+// A spot that goes around in front of what shines.
+positional fn round(clock: Singles.Single, wide: [u8], high: [u8], deep: [u8], far: [u8]) -> Frames.Point {
+  return Frames.Point(
+    x = Waves.cosine(clock.times(n1_1).times(pi).over(n180)).times(Singles.of(wide)),
+    y = Waves.sine(clock.times(n1_3).times(pi).over(n180)).times(Singles.of(high)),
+    z = Waves.sine(clock.times(pi).over(n180)).times(Singles.of(deep)).plus(Singles.of(far)),
+  )
+}
+const glint: u32 = 9
+// The small lights of the ship that the hall of music shows.
+positional fn put_lights(
+  e: &Easel,
+  w: &Rosters.Works,
+  u: &Crafts.Used,
+  library: Rosters.Library,
+  s: Concerts.Ship,
+  frame: Frames.Frame,
+) {
+  let model = s.model
+  if model >= Rosters.models_most { return }
+  let list = stack([Beacons.Beacon; Beacons.beacons_most])
+  if s.show != .stays { return }
+  let count = Beacons.list(e.beacons, library, u16(model), &list)
+  let c = stack(Crafts.Craft)
+  Crafts.begin(&c, library.models[model])
+  for i in 0..12 { c.frames[0].m[i] = frame.m[i] }
+  var used: u32 in 0..=Beacons.beacons_most = 0
+  for i in 0..count {
+    let b = list[i]
+    let blink = e.beacons.cast[0][b.kind]
+    let flare = Shines.Flare(
+      ink = e.beacons.inks[b.kind],
+      is_wide = b.is_wide,
+      before = e.beacons.before[b.kind],
+      phase = blink.phase,
+      steps = blink.steps,
+    )
+    if used >= Beacons.beacons_most { break }
+    let to = &w.scene.sprites[used]
+    if not Shines.look_at(
+      flare,
+      Crafts.mounted(c, library.models[model], b.mount),
+      nowhere,
+      Frames.Point(x = zero, y = zero, z = one),
+      &to,
+    ) {
+      continue
+    }
+    to.ahead = [0, 0, 0]
+    to.turn = .turned | .see_through | .tinted
+    to.material = e.grains[glint]
+    to.wide = e.beacons.sizes[b.kind]
+    to.high = e.beacons.sizes[b.kind]
+    to.middle_x = 0
+    to.middle_y = 0
+    used = used + 1
+  }
+  w.scene.flocks[0] = Scenes.Flock(rules = Looks.Rules(0x40000), first = 0, count = used)
+  let still = stack(Frames.Frame())
+  Frames.set_scale(&still, one, one, one)
+  add_node(&w.scene, &u, still, .flock, stack([0u16]))
+}
+
+positional fn put_thing(
+  rom: [u8],
+  e: &Easel,
+  w: &Rosters.Works,
+  u: &Crafts.Used,
+  l: Lobbies.Lobby,
+  r: &Rounds.Round,
+  t: Lobbies.Thing,
+) {
+  let all = &r.library
+  match t.shape {
+    wipe { put_wipe(&e, &w, &u, l.board, r.title.wipe, r.title.menu.inks.white, t.frame) }
+    wheel, wheel_shade { put_wheel(&e, &w, &u, l.board, r.title.wheel, r.title.menu.inks, t) }
+    box { put_box(&e, &w, &u, r.title.diagram, r.title.menu.inks.pale, t) }
+    beam { put_beam(&e, &w, &u, t) }
+    shadow { put_shadow(rom, &e, &w, &u, t) }
+    crawl { put_crawl(&e, &w, &u, l, r.crawl, t.frame) }
+    sign { put_model(&w.scene, &u, all, e.sign, t.frame) }
+    nothing { put_lights(&e, &w, &u, r.library, r.concert.ship, r.concert.ship.stand) }
+    model {
+      match r.screen {
+        title { put_layer(&w.scene, &u, all, if t.n == Wheels.helmet then e.helmet else e.pad, t.node, t.frame) }
+        bridge { put_model(&w.scene, &u, all, e.bridge[t.node % 4], t.frame) }
+        hangar {
+          let i = if t.n >= 16 then t.n - 16 else 0
+          if i >= Bays.things_most { return }
+          let model = r.bay.objects[i].model
+          if i >= 1 and i < Bays.berths_most {
+            light_up(
+              &w,
+              all,
+              model,
+              r.bay.flames[i],
+              t.frame,
+              Frames.Point(x = r.bay.ears.m[9], y = r.bay.ears.m[10], z = r.bay.ears.m[11]),
+            )
+          }
+          put_model(&w.scene, &u, all, model, t.frame)
+        }
+        story {
+          if t.n == 0 { put_model(&w.scene, &u, all, r.crawl.stars.model, t.frame) }
+          if t.n == 1 { put_model(&w.scene, &u, all, r.crawl.name.model, t.frame) }
+          if t.n >= 2 and t.n < 6 {
+            let f = &r.crawl.flyers[t.n - 2]
+            light_up(&w, all, f.model, f.flames, t.frame, nowhere)
+            if f.model < Rosters.models_most {
+              let _ = Crafts.put_at(&w.scene, &u, f.body, all.models[f.model], t.frame)
+            }
+          }
+        }
+        tally {
+          let clock = r.tally.clock
+          if t.n < 3 and e.helmet < Rosters.models_most {
+            let at = part_of(all.models[e.helmet], t.n)
+            let by = match t.n { 0 { n0_5 } 1 { n2_5 } else { one } }
+            if at < Crafts.lists_most {
+              let mesh = all.models[e.helmet].levels[0].meshes[at]
+              if mesh < Scenes.meshes_most {
+                // What it throws back comes from the model as it was made, and not as it turns.
+                let still = stack(Frames.Frame)
+                Frames.set_scale(&still, one, one, one)
+                Shines.map_medal(&w.scene, mesh, still, round(clock, "0.9", "0.8", "0.5", "6"), by)
+              }
+            }
+            put_layer(&w.scene, &u, all, e.helmet, t.n, t.frame)
+          }
+          if t.n == 3 and e.sign < Rosters.models_most {
+            if let mesh = Seats.tagged(all.models[e.sign], "wnd_a") {
+              Shines.map_canopy(&w.scene, mesh, e.sign_was, round(clock, "0.4", "0.4", "0.1", "8"))
+            }
+            put_model(&w.scene, &u, all, e.sign, t.frame)
+            e.sign_was = t.frame
+          }
+        }
+        concert {
+          light_up(
+            &w,
+            all,
+            r.concert.ship.model,
+            r.concert.ship.flames,
+            t.frame,
+            round(r.concert.clock, "0.4", "0.4", "0.1", "8"),
+          )
+          put_model(&w.scene, &u, all, r.concert.ship.model, t.frame)
+        }
+        else { put_model(&w.scene, &u, all, 0, t.frame) }
+      }
+    }
+  }
+}
+
+/// Lets what only the picture has go on by a tick.
+export positional fn go_on(e: &Easel, l: Lobbies.Lobby, r: Rounds.Round) {
+  if r.screen != .concert { return }
+  if r.concert.ship.is_new { Beacons.begin_cast(&e.beacons, 0, r.concert.ship.lamps) }
+  if r.concert.ship.show == .stays { Beacons.blink_cast(&e.beacons, 0, l.time) }
+}
+/// Makes the surfaces of the picture that the menus have shown in this tick.
+export positional fn draw(rom: [u8], e: &Easel, l: Lobbies.Lobby, r: &Rounds.Round, w: &Rosters.Works) {
+  e.count = 0
+  e.frame_count = 0
+  e.layer = 0
+  e.was_flat = false
+  e.now = e.shelf
+  e.borrowed = 0
+  var pane: u32 = 0
+  var thing: u32 = 0
+  var light: u32 = 0
+  for i in 0..l.canvas.part_count {
+    e.part_wide = l.canvas.parts[i].wide
+    e.part_high = l.canvas.parts[i].high
+    // What nothing is seen through comes first: what is behind, the things, and what is before them.
+    for k in 0..l.canvas.parts[i].behind bound 256 {
+      if let of = l.canvas.panes[wrap(pane + k)] { if (of.look & .clear) == .none { lay(&e, l.board, l.canvas, of) } }
+    }
+    if l.canvas.parts[i].things != 0 { draw_things(rom, &e, l, &r, &w, i, thing, light) }
+    next_layer(&e)
+    for k in 0..l.canvas.parts[i].before bound 256 {
+      if let of = l.canvas.panes[wrap(pane + l.canvas.parts[i].behind + k)] {
+        if (of.look & .clear) == .none { lay(&e, l.board, l.canvas, of) }
+      }
+    }
+    // The clear ones lie over all of it, the last one lowest.
+    let all = wrap(l.canvas.parts[i].behind + l.canvas.parts[i].before)
+    for k in 0..all bound 256 {
+      if let of = l.canvas.panes[wrap(pane + all - 1 - k)] {
+        if (of.look & .clear) != .none { lay(&e, l.board, l.canvas, of) }
+      }
+    }
+    next_layer(&e)
+    e.was_flat = false
+    wrap(pane += all)
+    wrap(thing += l.canvas.parts[i].things)
+    wrap(light += l.canvas.parts[i].lights)
+  }
+}
+positional fn draw_things(
+  rom: [u8],
+  e: &Easel,
+  l: Lobbies.Lobby,
+  r: &Rounds.Round,
+  w: &Rosters.Works,
+  i: u32 in 0..Lobbies.parts_most,
+  first: u32,
+  light: u32,
+) {
+  let s = &w.scene
+  next_layer(&e)
+  e.was_flat = true
+  s.root = Scenes.nothing
+  s.first_lamp = 0
+  s.lamp_count = min(l.canvas.parts[i].lights, 32)
+  for k in 0..32 {
+    if k >= l.canvas.parts[i].lights { break }
+    let of = l.canvas.lights[wrap(light + k)] else { break }
+    let to = &s.lamps[k]
+    to.kind = match of.kind { 0 { .all } 1 { .way } else { .point } }
+    to.at = of.at
+    to.ahead = of.ahead
+    to.colour = of.ink
+    to.wide = of.far
+  }
+  let u = stack(Crafts.Used(nodes = 0, things = 0))
+  // The last one that is put there is drawn first.
+  for k in 0..l.canvas.parts[i].things bound 192 {
+    let n = wrap(first + l.canvas.parts[i].things - 1 - k)
+    if n < 192 { put_thing(rom, &e, &w, &u, l, &r, l.canvas.things[n]) }
+  }
+  let v = stack(Scenes.View)
+  for k in 0..12 { v.lens.eye.m[k] = l.canvas.parts[i].camera.m[k] }
+  v.lens.degrees = n45
+  v.lens.near = n0_1171875
+  v.lens.far = n93_75
+  v.lens.wide = n640.over(Singles.whole(i32(clamp(l.canvas.parts[i].high, 1, 4096))))
+  v.projection = Lenses.projection_of(v.lens)
+  let air = stack(Looks.Air)
+  air.has_fog = r.screen == .story
+  air.edges = 1
+  Scenes.draw(&e.picture, s, w.store, air, v)
+  let base = e.frame_count
+  for k in 0..e.picture.frame_count {
+    if base + k >= frames_most { break }
+    for n in 0..12 { e.frames[base + k].m[n] = e.picture.frames[k].m[n] }
+    e.frame_count = min(base + k + 1, frames_most)
+  }
+  for k in 0..e.picture.pass_count {
+    let from = e.picture.passes[k].first
+    let frame = u32(e.picture.passes[k].frame)
+    for n in 0..e.picture.passes[k].count {
+      let d = from + n
+      if d >= Scenes.drawn_most { break }
+      if e.picture.drawn[d].look >= Scenes.looks_most { continue }
+      write_shape(&e, d, if frame == Scenes.no_frame then frame else frame + base, w.store)
+    }
+  }
+}

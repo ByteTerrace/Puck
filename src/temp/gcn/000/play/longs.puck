@@ -1,0 +1,252 @@
+/// The longer numbers that the game makes its tables with: IEEE 754 in 64 bits, as [Gekkos] has those in 32. Taken from
+/// `src/rogue/doubles.puck` of the Rogue Squadron port.
+module Longs
+import Decimals
+import Gekkos
+
+/// A `double`. Its `==` is left out for the reasons of [Gekkos.Single].
+export struct Long without == { bits: u64 = 0 }
+
+const sign: u64 = 0x8000000000000000
+const infinite: u64 = 0x7FF0000000000000
+/// What is no number.
+export const nothing: Long = Long(bits = 0x7FF8000000000000)
+export const zero: Long = Long(bits = 0)
+export const one: Long = Long(bits = 0x3FF0000000000000)
+
+/// Reads a constant of the source, such as `Longs.of("0.00001")`.
+export positional fn of(text: [u8]) -> Long {
+  let d = Decimals.read(text, 0)
+  return Long(bits = Decimals.bits_of(text, d, .double) else fault("this is no number"))
+}
+
+// Puts `m * 2^power` into a number, with the sign [minus] as its highest bit. The lowest bit of [m] may stand for all
+// that was cut below it.
+positional fn packed(minus: u64, power: i32 in -8000..=8000, m: u64) -> Long {
+  if m == 0 { return Long(bits = minus) }
+  let empty = lzcnt(m)
+  let whole = m << empty
+  let e = power - i32(empty) + 1086
+  if e >= 2047 { return Long(bits = minus | infinite) }
+  if e > 0 { return Long(bits = minus | wrap(((u64(e) - 1) << 52) + rounded(whole))) }
+  let down = 1 - e
+  if down >= 64 { return Long(bits = minus) }
+  let lost: u64 = if whole << (64 - down) != 0 then 1 else 0
+  return Long(bits = minus | rounded((whole >> down) | lost))
+}
+
+// The highest 53 bits of [m], and one more if the rest is more than half of that, or half and they are odd.
+positional fn rounded(m: u64) -> u64 in 0..=0x20000000000000 {
+  let high = m >> 11
+  let rest = m & 0x7FF
+  let up = rest > 0x400 or (rest == 0x400 and high & 1 != 0)
+  return high + (if up then 1 else 0)
+}
+
+// The digits of a finite number and the power of two that goes with their lowest.
+positional struct Parts { digits: u64 in 0..=0x1FFFFFFFFFFFFF power: i32 in -1074..=972 }
+positional fn parts(bits: u64) -> Parts {
+  let e = i32((bits >> 52) & 2047)
+  let low = bits & 0xFFFFFFFFFFFFF
+  if e == 0 { return (low, -1074) }
+  return (low | 0x10000000000000, e - 1075)
+}
+
+positional fn is_nothing(bits: u64) -> bool { return bits & ~sign > infinite }
+
+// As in [Gekkos], what is normal goes a short way, and [sum] and [product] take any.
+const first_normal: u64 = 0x10000000000000
+const low_bits: u64 = 0xFFFFFFFFFFFFF
+
+export positional fn plus(a: Long, b: Long) -> Long {
+  let x = a.bits & ~sign
+  let y = b.bits & ~sign
+  // The larger one first: its sign is that of the sum.
+  let large = max(x, y)
+  let small = min(x, y)
+  let minus = (if x >= y then a.bits else b.bits) & sign
+  if large < infinite and small >= first_normal {
+    let apart = (large >> 52) - (small >> 52)
+    // What is so much smaller than the other is less than half a step of it.
+    if apart > 54 { return Long(bits = minus | large) }
+    let high = ((large & low_bits) | first_normal) << 9
+    let all = ((small & low_bits) | first_normal) << 9
+    let lost: u64 = if (all << (63 - apart)) << 1 != 0 then 1 else 0
+    let low = (all >> apart) | lost
+    let m: u64 = if (a.bits ^ b.bits) & sign != 0 then wrap(high - low) else high + low
+    if m == 0 { return zero }
+    let empty = lzcnt(m)
+    let up = i32(large >> 52) + 2 - i32(empty)
+    if up >= 1 and up <= 2046 and empty >= 1 {
+      let whole = m << (empty - 1)
+      let digits = wrap(whole + 0x1FF + ((whole >> 10) & 1)) >> 10
+      return Long(bits = minus | wrap((u64(up - 1) << 52) + digits))
+    }
+  }
+  return sum(a, b)
+}
+property(a: u64, b: u64) { plus(Long(bits = a), Long(bits = b)).bits == sum(Long(bits = a), Long(bits = b)).bits }
+// The same of two that lie near one another.
+property(a: u64, far: i64 in -0x0400000000000000..=0x0400000000000000, is_less: bool) {
+  let b = wrap(a + wrap(u64(far))) ^ (if is_less then sign else 0)
+  plus(Long(bits = a), Long(bits = b)).bits == sum(Long(bits = a), Long(bits = b)).bits
+}
+workload(a: u64 in 0x3FC0000000000000..=0x4080000000000000, b: u64 in 0x3FC0000000000000..=0x4080000000000000) {
+  plus(Long(bits = a), Long(bits = b))
+}
+
+// The sum of any two numbers.
+positional fn sum(a: Long, b: Long) -> Long {
+  let x = a.bits & ~sign
+  let y = b.bits & ~sign
+  if x >= infinite or y >= infinite {
+    if x > infinite or y > infinite { return nothing }
+    if x == infinite and y == infinite and a.bits != b.bits { return nothing }
+    return if x == infinite then a else b
+  }
+  // The larger one first: its sign is that of the sum.
+  let large = if x >= y then a.bits else b.bits
+  let small = if x >= y then b.bits else a.bits
+  let p = parts(large)
+  let q = parts(small)
+  let apart = min(p.power - q.power, 63)
+  let high = p.digits << 10
+  let all = q.digits << 10
+  let low = if apart <= 0 then all else (all >> apart) | (if all << (64 - apart) != 0 then 1 else 0)
+  if (large ^ small) & sign == 0 { return packed(large & sign, p.power - 10, wrap(high + low)) }
+  if high == low { return zero }
+  return packed(large & sign, p.power - 10, wrap(high - low))
+}
+
+export positional fn minus(a: Long, b: Long) -> Long { return plus(a, negated(b)) }
+
+export positional fn times(a: Long, b: Long) -> Long {
+  let e = (a.bits >> 52) & 2047
+  let f = (b.bits >> 52) & 2047
+  if e != 0 and f != 0 and e != 2047 and f != 2047 {
+    let m = mul_wide(((a.bits & low_bits) | first_normal) << 11, ((b.bits & low_bits) | first_normal) << 10)
+    let high = u64(m >> 64)
+    let low: u64 = wrap(m)
+    let top = u32((high >> 62) & 1)
+    let up = i32(e) + i32(f) + i32(top) - 1023
+    if up >= 1 and up <= 2046 {
+      let whole = (high << (1 - top)) | (if low != 0 then 1 else 0)
+      let digits = wrap(whole + 0x1FF + ((whole >> 10) & 1)) >> 10
+      return Long(bits = ((a.bits ^ b.bits) & sign) | wrap((u64(up - 1) << 52) + digits))
+    }
+  }
+  return product(a, b)
+}
+property(a: u64, b: u64) {
+  times(Long(bits = a), Long(bits = b)).bits == product(Long(bits = a), Long(bits = b)).bits
+}
+workload(a: u64 in 0x3FC0000000000000..=0x4080000000000000, b: u64 in 0x3FC0000000000000..=0x4080000000000000) {
+  times(Long(bits = a), Long(bits = b))
+}
+
+// The product of any two numbers.
+positional fn product(a: Long, b: Long) -> Long {
+  let minus = (a.bits ^ b.bits) & sign
+  let x = a.bits & ~sign
+  let y = b.bits & ~sign
+  if x >= infinite or y >= infinite {
+    if x > infinite or y > infinite or x == 0 or y == 0 { return nothing }
+    return Long(bits = minus | infinite)
+  }
+  let p = parts(x)
+  let q = parts(y)
+  let product = mul_wide(p.digits, q.digits)
+  let high = u64(product >> 64)
+  if high == 0 { return packed(minus, p.power + q.power, wrap(product)) }
+  let cut = 64 - lzcnt(high)
+  let low: u64 = wrap(product)
+  let lost: u64 = if low << (64 - cut) != 0 then 1 else 0
+  let kept: u64 = wrap(product >> cut)
+  return packed(minus, p.power + q.power + i32(cut), kept | lost)
+}
+
+export positional fn over(a: Long, b: Long) -> Long {
+  let minus = (a.bits ^ b.bits) & sign
+  let x = a.bits & ~sign
+  let y = b.bits & ~sign
+  if x > infinite or y > infinite or (x == infinite and y == infinite) or (x == 0 and y == 0) { return nothing }
+  if x == infinite or y == 0 { return Long(bits = minus | infinite) }
+  if y == infinite or x == 0 { return Long(bits = minus) }
+  let p = parts(x)
+  let q = parts(y)
+  let empty = min(lzcnt(p.digits), 63)
+  let free = min(lzcnt(q.digits), 63)
+  let top = u128(p.digits << empty) << 62
+  let by: u64 = q.digits << free
+  let whole: u64 = top / by else 0
+  let rest = top % by else 0
+  let power = p.power - i32(empty) - 62 - (q.power - i32(free))
+  return packed(minus, power, whole | (if rest != 0 then 1 else 0))
+}
+
+export positional fn negated(a: Long) -> Long { return Long(bits = a.bits ^ sign) }
+/// The size, without the sign.
+export positional fn size_of(a: Long) -> Long { return Long(bits = a.bits & ~sign) }
+
+// A whole number in the order of the numbers, where 0 and -0 are one.
+positional fn place(bits: u64) -> i128 {
+  let size = i128(bits & ~sign)
+  return if bits & sign != 0 then -size else size
+}
+
+export positional fn less(a: Long, b: Long) -> bool {
+  return not is_nothing(a.bits) and not is_nothing(b.bits) and place(a.bits) < place(b.bits)
+}
+export positional fn above(a: Long, b: Long) -> bool { return less(b, a) }
+
+/// The nearest number to a whole one, as `(double)n`.
+export positional fn whole(n: i32) -> Long {
+  return packed(if n < 0 then sign else 0, 0, u64(abs(i64(n))))
+}
+
+/// What is left of [a] without what stands behind the point, as `(int)a`. What does not fit gives the least number, as
+/// a processor of today does.
+export positional fn cut(a: Long) -> i32 {
+  let e = (a.bits >> 52) & 2047
+  if e < 1023 { return 0 }
+  if e >= 1055 { return least(i32) }
+  let p = parts(a.bits)
+  let size = i64(p.digits >> clamp(-p.power, 0, 63))
+  let all = if a.bits & sign != 0 then -size else size
+  return i32(all) else least(i32)
+}
+
+/// The same number, longer.
+export positional fn longer(a: Gekkos.Single) -> Long {
+  let minus = u64(a.bits & 0x80000000) << 32
+  let e = (a.bits >> 23) & 255
+  let low = a.bits & 0x7FFFFF
+  if e == 255 { return if low != 0 then nothing else Long(bits = minus | infinite) }
+  if e == 0 { return packed(minus, -149, low) }
+  return Long(bits = minus | (u64(e + 896) << 52) | (u64(low) << 29))
+}
+
+/// The nearest `float`.
+export positional fn shorter(a: Long) -> Gekkos.Single {
+  let x = a.bits & ~sign
+  let minus = u32(a.bits >> 63) << 31
+  if x > infinite { return Gekkos.nothing }
+  if x == infinite { return Gekkos.Single(bits = minus | 0x7F800000) }
+  // What lies below the least normal number is 0, before it is rounded.
+  if x < 0x3810000000000000 { return Gekkos.Single(bits = minus) }
+  let e = i32(x >> 52) - 896
+  if e > 254 { return Gekkos.Single(bits = minus | 0x7F800000) }
+  let digits = x & low_bits
+  let up: u64 = if digits & 0x1FFFFFFF > 0x10000000 or (digits & 0x3FFFFFFF) == 0x30000000 then 1 else 0
+  return Gekkos.Single(bits = minus | wrap((u32(e) << 23) + u32((digits >> 29) + up)))
+}
+
+example {
+  of("0.1").plus(of("0.2")).bits == 0x3FD3333333333334
+  one.over(of("3")).bits == 0x3FD5555555555555
+  of("0.1").times(of("0.1")).bits == 0x3F847AE147AE147C
+  longer(Gekkos.of("0.1")).bits == 0x3FB99999A0000000 and shorter(of("0.1")).bits == 0x3DCCCCCD
+  shorter(of("1e-46")).bits == 0 and shorter(of("1e300")).bits == 0x7F800000
+  whole(-3).bits == of("-3").bits and cut(of("-2147483648.5")) == least(i32) and cut(of("-7.9")) == -7
+  of("1.5").less(of("1.6")) and one.minus(of("1")).bits == 0
+}

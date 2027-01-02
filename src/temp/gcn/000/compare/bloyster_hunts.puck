@@ -1,0 +1,523 @@
+/// What a Bloyster does by itself: it walks about, the Ranging one goes after the captain who leads, and both catch
+/// with a long tongue who is before them. From `umiMushi.cpp` and `umiMushiState.cpp` of the original.
+module BloysterHunts
+import Bearings
+import Bloysters
+import Captains
+import Casts
+import Falls
+import Foes
+import Frames
+import Gekkos
+import Parts
+import Points
+import Poses
+import Senses
+import Settings
+
+const backward: Gekkos.Single = Gekkos.of("-1000")
+const half: Gekkos.Single = Gekkos.half
+const weak_size: Gekkos.Single = Gekkos.of("1.4")
+positional fn setting(c: Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Settings.enemy_count) -> Gekkos.Single {
+  return Foes.set(c, f, n)
+}
+positional fn is_toady(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool { return c.foes[f].id == Bloysters.toady }
+positional fn squared(a: Gekkos.Single) -> Gekkos.Single { return a.times(a) }
+
+/// `setParameters` and `onInit`.
+export positional fn come(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let size = if is_toady(c, f) then half else Gekkos.one
+  c.foes[f].size = size
+  c.foes[f].scale = Points.Point(x = size, y = size, z = size)
+  scale_balls(&c, f, size)
+  // The Toady one is asked twice what it is like, and the second time its first ball is small already.
+  c.bodies[b].w.radius = c.trees[c.bodies[b].tree].balls[0].radius
+  if is_toady(c, f) {
+    // Both kinds share what their file says, so this holds for all from now on.
+    c.breeds[c.foes[f].breed].set[Settings.enemy_height_offset_from_floor] = Gekkos.of("50")
+    c.foes[f].health = Foes.rest(c, f, Bloysters.toady_health)
+    c.foes[f].health_most = c.foes[f].health
+  }
+  Foes.clear(&c, f, Casts.ends_loudly)
+  c.bodies[b].w.is_firm = true
+  c.notes[f].p[Bloysters.goal] = c.foes[f].home
+  c.notes[f].p[Bloysters.old_place] = c.foes[f].home
+  c.foes[f].drop = 0
+  Bloysters.begin(&c, f, Bloysters.walks)
+}
+// `setScale` of all of it, and then of the bulb on its tail with what comes after that.
+positional fn scale_balls(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, size: Gekkos.Single) {
+  let t = c.bodies[Casts.foe_body(f)].tree
+  let from = c.breeds[c.foes[f].breed].tree
+  if t == from { return }
+  let is_weak = stack([bool; Parts.balls_most])
+  for i in 0..c.trees[t].count {
+    if c.trees[t].balls[i].id == Parts.letters("weak") {
+      is_weak[i] = true
+      break
+    }
+  }
+  for i in 0..c.trees[t].count {
+    c.trees[t].balls[i].radius = c.trees[from].balls[i].radius.times(if is_weak[i] then weak_size else size)
+    if not is_weak[i] { continue }
+    if let k = u32(c.trees[t].balls[i].child) { is_weak[k] = true }
+    if let k = u32(c.trees[t].balls[i].next) { is_weak[k] = true }
+  }
+}
+/// `doSimulation`, before what all do there.
+export positional fn rest(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.notes[f].k[Bloysters.blind_ticks] = max(wrap(c.notes[f].k[Bloysters.blind_ticks] - 1), 0)
+}
+/// `doFinishStoneState`, and what begins with it.
+export positional fn wake(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, was_stone: bool) {
+  if not was_stone { return }
+  Bloysters.roughen(&c, f, false)
+  Senses.shake_off(&c, f, backward)
+  c.foes[f].itch = Gekkos.zero
+}
+/// What `doAnimationCullingOff` and the joints of the Toady one do besides.
+export positional fn stand(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if not is_toady(c, f) { return }
+  let b = Casts.foe_body(f)
+  let p = &c.stances[b]
+  let w = &p.frames[Foes.joint(c, f, Bloysters.weak)]
+  for i in 0..3u32 {
+    let way = Points.times(Points.way_of(Points.Point(x = w.rows[0][i], y = w.rows[1][i], z = w.rows[2][i])), weak_size)
+    w.rows[0][i] = way.x
+    w.rows[1][i] = way.y
+    w.rows[2][i] = way.z
+  }
+  Parts.update(c.trees[c.bodies[b].tree], p, &c.bodies[b].balls)
+  let own = &c.breeds[c.foes[f].breed]
+  for m in 0..own.mouth_count {
+    if c.notes[f].mouths[m] == none { continue }
+    let j = &p.frames[own.mouths[m].joint]
+    let up = Points.Point(x = j.rows[0][1], y = j.rows[1][1], z = j.rows[2][1])
+    let long = Points.length_of(up).times(Gekkos.of("2"))
+    let size = if long.above(Gekkos.of("2")) then Gekkos.of("2") else long
+    let y = Points.way_of(up)
+    let x = Points.way_of(Points.cross_paired(y, Points.Point(x = j.rows[0][2], y = j.rows[1][2], z = j.rows[2][2])))
+    let z = Points.way_of(Points.cross_paired(x, y))
+    j.rows[0] = [x.x.times(size), y.x.times(size), z.x.times(size), j.rows[0][3]]
+    j.rows[1] = [x.y.times(size), y.y.times(size), z.y.times(size), j.rows[1][3]]
+    j.rows[2] = [x.z.times(size), y.z.times(size), z.z.times(size), j.rows[2][3]]
+  }
+}
+
+// ---- Whom it goes after
+
+positional fn chased_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> u32 in 0..2? {
+  let n: u32 in 0..2 = u32(wrap(c.notes[f].k[Bloysters.chased] - 1)) else { return none }
+  return n
+}
+// `isChangeNavi`.
+positional fn looks_elsewhere(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  if is_toady(c, f) { return false }
+  if not c.captains[0].leads and not c.captains[1].leads { return false }
+  let n: u32 in 0..2 = if c.captains[0].leads then 0 else 1
+  let now: u32 in 0..2? = chased_of(c, f)
+  let far = setting(c, f, Settings.enemy_search_distance)
+  let most = squared(if now != none then far.times(Gekkos.of("1.2")) else far)
+  if c.bodies[n].is_alive and Senses.square(Senses.at_of(c, f), Casts.place_of(c, u16(n))).less(most) {
+    if now == n { return false }
+    c.notes[f].k[Bloysters.chased] = i32(n) + 1
+    c.foes[f].prey = u16(n)
+    c.notes[f].p[Bloysters.goal] = Casts.place_of(c, u16(n))
+    return true
+  }
+  if now == none { return false }
+  c.notes[f].k[Bloysters.chased] = 0
+  return true
+}
+// `isFindTarget`.
+positional fn looks_about(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  c.foes[f].prey = none
+  if c.notes[f].k[Bloysters.blind_ticks] > 0 { return false }
+  let far = setting(c, f, Settings.enemy_search_distance)
+  if let n = chased_of(c, f) {
+    if Points.ground_square(Casts.place_of(c, u16(n)), Senses.at_of(c, f)).less(squared(far)) {
+      c.foes[f].prey = u16(n)
+    }
+  }
+  if c.foes[f].prey == none { c.foes[f].prey = Senses.nearest(c, f, setting(c, f, Settings.enemy_search_angle), far) }
+  let prey = c.foes[f].prey else { return false }
+  c.notes[f].p[Bloysters.goal] = Casts.place_of(c, prey)
+  return true
+}
+// `isAttackStart`. It takes an angle that is in radians already for one in degrees where it looks for Pikmin.
+positional fn can_bite(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let far = setting(c, f, Settings.enemy_attack_radius)
+  let degrees = setting(c, f, Settings.enemy_attack_hit_angle)
+  let at = Senses.at_of(c, f)
+  if let n = chased_of(c, f) {
+    if c.bodies[n].is_alive {
+      let there = Casts.place_of(c, u16(n))
+      if Senses.is_within(Senses.off_by(c, f, there), degrees) and Points.ground_square(there, at).less(squared(far)) {
+        return true
+      }
+    }
+  }
+  let narrow = Senses.radians(degrees)
+  var least = squared(far)
+  var best: u16 in 0..Casts.bodies_most? = none
+  for b in Casts.first_piki..Casts.first_foe {
+    if not Senses.can_be_seen(c, u16(b)) or not Senses.is_within(Senses.off_by(c, f, c.bodies[b].w.at), narrow) {
+      continue
+    }
+    let near = Points.ground_square(c.bodies[b].w.at, at)
+    if near.less(least) {
+      least = near
+      best = u16(b)
+    }
+  }
+  if best != none {
+    c.foes[f].prey = best
+    return true
+  }
+  return is_toady(c, f) and Senses.nearest_captain(c, f, narrow, far) != none
+}
+// `isNeedTurn`.
+positional fn must_turn(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let most = Foes.rest(c, f, Bloysters.turn_from)
+  if not Senses.is_within(Senses.off_by(c, f, c.notes[f].p[Bloysters.goal]), most) { return true }
+  let n = chased_of(c, f) else { return false }
+  return not Senses.is_within(Senses.off_by(c, f, Casts.place_of(c, u16(n))), most)
+}
+positional fn reach_of(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> Gekkos.Single {
+  return Foes.rest(c, f, Bloysters.territory)
+}
+positional fn is_away(c: Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  return Points.ground_square(c.foes[f].home, Senses.at_of(c, f)).above(squared(reach_of(c, f)))
+}
+
+// ---- Where it goes
+
+// `setNextGoal`.
+positional fn choose_goal(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let far = reach_of(c, f)
+  let way = Bearings.turn.times(Casts.chance(&c))
+  let home = c.foes[f].home
+  c.notes[f].p[Bloysters.goal] = Points.Point(
+    x = Gekkos.fused(far, Bearings.sine(way), home.x),
+    y = home.y,
+    z = Gekkos.fused(far, Bearings.cosine(way), home.z),
+  )
+}
+// `walkFunc`: it winds along.
+positional fn walk(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let speed = setting(c, f, Settings.enemy_move_speed)
+  let swing = c.notes[f].n[Bloysters.swing].plus(Gekkos.of("0.05"))
+  c.notes[f].n[Bloysters.swing] = if swing.above(Gekkos.of("360")) then swing.minus(Gekkos.of("360")) else swing
+  let round = Senses.radians(Gekkos.of("10").times(Bearings.true_sine(c.notes[f].n[Bloysters.swing])))
+  c.bodies[b].w.facing = c.notes[f].n[Bloysters.faced]
+  let _ = Senses.turn_to(&c, f, c.notes[f].p[Bloysters.goal])
+  let way = c.bodies[b].w.facing
+  let to = way.plus(round)
+  c.notes[f].n[Bloysters.faced] = way
+  c.bodies[b].w.facing = way.plus(Bearings.rounded(round))
+  c.bodies[b].w.target = Points.Point(
+    x = Bearings.sine(to).times(speed),
+    y = c.bodies[b].w.target.y,
+    z = speed.times(Bearings.cosine(to)),
+  )
+  c.notes[f].k[Bloysters.check_ticks] = wrap(c.notes[f].k[Bloysters.check_ticks] + 1)
+  if c.notes[f].k[Bloysters.check_ticks] <= 120 { return }
+  let at = c.bodies[b].w.at
+  if Points.ground_square(at, c.notes[f].p[Bloysters.old_place]).less(Gekkos.of("900")) {
+    c.notes[f].k[Bloysters.blind_ticks] = 120
+    c.foes[f].prey = none
+    c.notes[f].p[Bloysters.goal] = c.foes[f].home
+  }
+  c.notes[f].p[Bloysters.old_place] = at
+  c.notes[f].k[Bloysters.check_ticks] = 0
+}
+// `turnFunc`.
+positional fn turn(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> Gekkos.Single {
+  if let n = chased_of(c, f) { c.notes[f].p[Bloysters.goal] = Casts.place_of(c, u16(n)) }
+  let part = if is_toady(c, f) then Gekkos.of("0.3") else Gekkos.one
+  return Gekkos.size_of(Senses.turn_within(
+    &c,
+    f,
+    c.notes[f].p[Bloysters.goal],
+    part.times(Foes.rest(c, f, Bloysters.turn_part)),
+    part.times(Foes.rest(c, f, Bloysters.turn_most)),
+  ))
+}
+positional fn turn_slowly(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, to: Points.Point) {
+  let _ = Senses.turn_within(
+    &c,
+    f,
+    to,
+    half.times(Foes.rest(c, f, Bloysters.turn_part)),
+    half.times(Foes.rest(c, f, Bloysters.turn_most)),
+  )
+}
+// `canMove`.
+positional fn can_go(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let n = chased_of(c, f) else { return true }
+  if not is_away(c, f) { return true }
+  let there = Casts.place_of(c, u16(n))
+  c.notes[f].p[Bloysters.goal] = there
+  c.foes[f].prey = u16(n)
+  if not Points.ground_square(c.foes[f].home, there).above(squared(reach_of(c, f))) { return true }
+  Foes.stand_still(&c, f)
+  return false
+}
+// `outMove`: along the edge of where it goes, as near as it gets.
+positional fn go_round(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> bool {
+  let b = Casts.foe_body(f)
+  let n = chased_of(c, f) else { return false }
+  let there = Casts.place_of(c, u16(n))
+  let home = c.foes[f].home
+  let at = c.bodies[b].w.at
+  let way = Points.way_of(Points.Point(x = there.x.minus(home.x), y = Gekkos.zero, z = there.z.minus(home.z)))
+  let speed = half.times(Foes.rest(c, f, Bloysters.seek_speed))
+  let edge = Points.plus(home, Points.times(way, Gekkos.of("1.5").times(reach_of(c, f))))
+  let to_edge = Bearings.rounded(Bearings.angle(edge.x.minus(at.x), edge.z.minus(at.z)))
+  let to_prey = Bearings.rounded(Bearings.angle(there.x.minus(at.x), there.z.minus(at.z)))
+  if not Gekkos.size_of(Bearings.between(to_prey, to_edge)).less(Gekkos.one) {
+    turn_slowly(&c, f, there)
+    return false
+  }
+  if Points.ground_square(at, edge).less(Gekkos.of("100")) {
+    Foes.stand_still(&c, f)
+    return true
+  }
+  let on = Points.times(
+    Points.way_of(Points.Point(x = edge.x.minus(at.x), y = Gekkos.zero, z = edge.z.minus(at.z))),
+    speed,
+  )
+  turn_slowly(&c, f, edge)
+  c.bodies[b].w.target = Points.Point(x = on.x, y = c.bodies[b].w.target.y, z = on.z)
+  return false
+}
+
+// ---- What it does
+
+positional fn end_with(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, next: u32) {
+  Foes.let_end(&c, f)
+  c.foes[f].next = next
+}
+positional fn stop_with(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, next: u32) {
+  end_with(&c, f, next)
+  Foes.stand_still(&c, f)
+}
+// The next thing that it does, and what comes after it has shaken itself.
+positional fn go_to_next(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, after: u32) {
+  let next = c.foes[f].next else { return }
+  Bloysters.change(&c, f, next)
+  if c.foes[f].next == Bloysters.shakes { c.foes[f].next = after }
+}
+positional fn stop_short(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  c.bodies[Casts.foe_body(f)].w.velocity = Points.nowhere
+}
+positional fn strike(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let far = setting(c, f, Settings.enemy_shake_range)
+  let knock = setting(c, f, Settings.enemy_shake_knockback)
+  Senses.shake_pikmin(&c, f, far, knock, backward)
+  Senses.shake_off(&c, f, backward)
+  Senses.shake_captains(&c, f, far, knock, setting(c, f, Settings.enemy_shake_damage), backward)
+  c.foes[f].itch = Gekkos.zero
+}
+/// `doUpdate`.
+export positional fn think(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  let cue: u32? = c.foes[f].cue
+  let is_over = cue == Poses.ended
+  let is_dead = Foes.is_dead(c, f)
+  match c.foes[f].state {
+    Bloysters.waits { wait(&c, f) }
+    Bloysters.walks {
+      go_walking(&c, f)
+      if is_over {
+        stop_short(&c, f)
+        go_to_next(&c, f, Bloysters.walks)
+      }
+    }
+    Bloysters.finds {
+      c.notes[f].k[Bloysters.is_dyed] = 1
+      if is_over {
+        Bloysters.change(
+          &c,
+          f,
+          if is_dead then Bloysters.dies
+              else if must_turn(c, f) then Bloysters.turns
+              else if can_bite(&c, f) then Bloysters.bites
+              else Bloysters.seeks,
+        )
+      }
+    }
+    Bloysters.seeks {
+      seek(&c, f)
+      if is_over {
+        stop_short(&c, f)
+        go_to_next(&c, f, Bloysters.seeks)
+      }
+    }
+    Bloysters.turns {
+      go_turning(&c, f)
+      if is_over { go_to_next(&c, f, Bloysters.turns) }
+    }
+    Bloysters.shakes {
+      if cue == 2 {
+        strike(&c, f)
+      } else if is_over {
+        let next = c.foes[f].next else Bloysters.walks
+        Bloysters.change(
+          &c,
+          f,
+          if is_dead then Bloysters.dies else if looks_elsewhere(&c, f) then Bloysters.finds else next,
+        )
+      }
+    }
+    Bloysters.bites { bite(&c, f, cue) }
+    Bloysters.eats {
+      if is_over {
+        Senses.swallow(&c, f, Foes.rest(c, f, Bloysters.poison_damage))
+        Bloysters.change(&c, f, if Foes.is_dead(c, f) then Bloysters.dies else Bloysters.waits)
+      }
+    }
+    Bloysters.dies { if is_over { Falls.kill(&c, f) } }
+    Bloysters.loses {
+      if is_over {
+        c.notes[f].k[Bloysters.is_dyed] = 0
+        c.notes[f].p[Bloysters.goal] = c.foes[f].home
+        Bloysters.change(&c, f, Bloysters.walks)
+      }
+    }
+    else { }
+  }
+}
+positional fn wait(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if not Foes.ends(c, f) {
+    c.notes[f].k[Bloysters.waited] = wrap(c.notes[f].k[Bloysters.waited] + 1)
+    if c.notes[f].k[Bloysters.waited] > Foes.rest(c, f, Bloysters.wait_ticks).cut() { Foes.let_end(&c, f) }
+  }
+  if Foes.is_dead(c, f) { end_with(&c, f, Bloysters.dies) }
+  if let next = c.foes[f].next {
+    Bloysters.change(&c, f, next)
+    return
+  }
+  if Senses.would_shake(c, f) {
+    Bloysters.change(&c, f, Bloysters.shakes)
+    c.foes[f].next = Bloysters.seeks
+    return
+  }
+  Bloysters.change(
+    &c,
+    f,
+    if looks_elsewhere(&c, f) then Bloysters.finds
+        else if can_bite(&c, f) then Bloysters.bites
+        else if c.notes[f].k[Bloysters.chased] == 0 then Bloysters.walks
+        else if must_turn(c, f) then Bloysters.turns
+        else Bloysters.seeks,
+  )
+}
+positional fn go_walking(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  // `isReachToGoal`.
+  c.notes[f].k[Bloysters.reach_ticks] = wrap(c.notes[f].k[Bloysters.reach_ticks] + 1)
+  let is_late = c.notes[f].k[Bloysters.reach_ticks] > 800
+  if is_late { c.notes[f].k[Bloysters.reach_ticks] = 0 }
+  if is_late or Points.ground_square(Senses.at_of(c, f), c.notes[f].p[Bloysters.goal]).less(Gekkos.of("2500")) {
+    if is_away(c, f) or not looks_about(&c, f) { choose_goal(&c, f) }
+  }
+  if Foes.is_dead(c, f) {
+    stop_with(&c, f, Bloysters.dies)
+    return
+  }
+  if c.foes[f].next != none { return }
+  if not is_toady(c, f) {
+    walk(&c, f)
+  } else if c.notes[f].k[Bloysters.rested] > 0 {
+    Foes.stand_still(&c, f)
+    c.notes[f].k[Bloysters.rested] = wrap(c.notes[f].k[Bloysters.rested] + 1)
+    if Gekkos.whole(c.notes[f].k[Bloysters.rested]).above(Foes.rest(c, f, Bloysters.rest_ticks)) {
+      c.notes[f].k[Bloysters.rested] = 0
+      c.notes[f].k[Bloysters.gone] = 0
+    }
+  } else {
+    c.notes[f].k[Bloysters.gone] = wrap(c.notes[f].k[Bloysters.gone] + 1)
+    walk(&c, f)
+    if Gekkos.whole(c.notes[f].k[Bloysters.gone]).above(Foes.rest(c, f, Bloysters.go_ticks)) {
+      c.notes[f].k[Bloysters.gone] = 0
+      c.notes[f].k[Bloysters.rested] = 1
+    }
+  }
+  if Senses.would_shake(c, f) {
+    stop_with(&c, f, Bloysters.shakes)
+  } else if can_bite(&c, f) {
+    stop_with(&c, f, Bloysters.bites)
+  } else if looks_elsewhere(&c, f) {
+    Foes.stand_still(&c, f)
+    stop_short(&c, f)
+    Bloysters.change(&c, f, Bloysters.finds)
+  }
+}
+positional fn seek(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let b = Casts.foe_body(f)
+  if Foes.is_dead(c, f) {
+    stop_with(&c, f, Bloysters.dies)
+    return
+  }
+  if c.foes[f].next != none { return }
+  var may_turn = true
+  if can_go(&c, f) { Senses.go_ahead(&c, f, Foes.rest(c, f, Bloysters.seek_speed)) } else { may_turn = go_round(&c, f) }
+  if Senses.would_shake(c, f) {
+    stop_with(&c, f, Bloysters.shakes)
+  } else if looks_elsewhere(&c, f) {
+    stop_with(&c, f, Bloysters.finds)
+  } else if can_bite(&c, f) {
+    stop_with(&c, f, Bloysters.bites)
+  } else if may_turn and must_turn(c, f) {
+    stop_with(&c, f, Bloysters.turns)
+  }
+}
+positional fn go_turning(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if Foes.is_dead(c, f) {
+    end_with(&c, f, Bloysters.dies)
+    return
+  }
+  if let next = c.foes[f].next {
+    if next != Bloysters.finds and next != Bloysters.shakes {
+      let _ = turn(&c, f)
+      if looks_elsewhere(&c, f) { c.foes[f].next = Bloysters.finds }
+    }
+    if c.foes[f].next == Bloysters.bites and not c.captains[0].leads and not c.captains[1].leads {
+      c.foes[f].next = Bloysters.turns
+    }
+    return
+  }
+  if Senses.would_shake(c, f) {
+    end_with(&c, f, Bloysters.shakes)
+  } else if looks_elsewhere(&c, f) {
+    end_with(&c, f, Bloysters.finds)
+  } else if turn(&c, f).less(Senses.radians(Foes.rest(c, f, Bloysters.turn_to))) {
+    end_with(&c, f, if can_bite(&c, f) then Bloysters.bites else Bloysters.seeks)
+  }
+}
+positional fn bite(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, cue: u32?) {
+  let b = Casts.foe_body(f)
+  if c.notes[f].k[Bloysters.tongue] != 0 and Senses.eat(&c, f) > 0 { c.notes[f].k[Bloysters.caught] = 1 }
+  if cue == 3 {
+    c.notes[f].k[Bloysters.tongue] = 1
+  } else if cue == 5 {
+    let own = &c.breeds[c.foes[f].breed]
+    for n in 0..2u32 {
+      for i in 0..own.mouth_count {
+        if Points.distance(
+          Frames.place_in(c.stances[b].frames[own.mouths[i].joint]),
+          Casts.place_of(c, u16(n)),
+        ).less(Senses.mouth_reach(c, f, i)) {
+          Captains.hit(&c, n, setting(c, f, Settings.enemy_attack_damage))
+        }
+      }
+    }
+  } else if cue == 6 {
+    strike(&c, f)
+    c.notes[f].k[Bloysters.tongue] = 0
+  } else if cue == Poses.ended {
+    Bloysters.change(&c, f, if c.notes[f].k[Bloysters.caught] != 0 then Bloysters.eats else Bloysters.waits)
+  }
+}

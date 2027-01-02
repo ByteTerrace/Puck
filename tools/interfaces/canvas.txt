@@ -1,9 +1,10 @@
 /// Shows [{Name}] on a `<canvas>`: the same view, styles and events as the page, with layout and painting done entirely
 /// by this program. The canvas also contains the page itself as invisible elements, for screen readers and for the
 /// keyboard (`canvas.js`).
-raw module {Name}Canvas takes Arenas, {Name}Canvas, {Name}Steps
+module {Name}Canvas
 import Arenas
 import Drawings
+import FontInks
 import Gestures
 import HtmlTexts
 import Memory
@@ -19,7 +20,7 @@ import {Letters}
 import {Name}Steps
 import Styles
 
-foreign sysv "ui" {
+unsafe { foreign sysv "ui" {
   /// Reports once the address of the live part, through which the page passes its input, and that of the part
   /// positions.
   fn placed(live: ptr, places: ptr)
@@ -31,7 +32,7 @@ foreign sysv "ui" {
   fn pick(way: ptr, count: u64)
   /// Reports that the drawn interface moved the focus to the part at the path [way].
   fn focus(way: ptr, count: u64)
-}
+} }
 
 const parts: u32 = {parts}
 const words: u32 = {words}
@@ -51,8 +52,9 @@ positional fn faces() -> Screens.Faces {
 }
 
 positional fn texel(n: u32) -> u32 {
-%bold_font:  return if n < reg_texels then {Letters}.texel(n) else {BoldLetters}.texel(n - reg_texels)
-%!bold_font:  return {Letters}.texel(n)
+%bold_font:  let word = if n < reg_texels then ({Letters}.ink[n >> 2] else 0) else ({BoldLetters}.ink[(n - reg_texels) >> 2] else 0)
+%!bold_font:  let word = {Letters}.ink[n >> 2] else 0
+  return FontInks.from_word(word, n)
 }
 // The start of the byte array can be unaligned.
 const screen_bytes: u64 = ScreenRooms.bytes_needed(parts, words, lanes) + Memory.aligned - 1
@@ -81,7 +83,7 @@ struct Shown {
   told: Told
   is_open: bool
   live: {Name}Steps.Live
-  value: Gestures.Value
+  value: Parts.Written(65536)
   touched: Drawings.Touched
   moods: Drawings.Moods
   way: [u32; Parts.deepest]
@@ -125,11 +127,11 @@ fn show(
 /// For a picture, returns a combination of bits: 1 if a transition is still running, so the page must request another
 /// picture, 2 if a field or area has the focus, and 4 if the input had an effect.
 entry(start: ptr) -> u32 {
-  if start == null { return u32(size(Shown)) }
-  let s = &Shown(start)
+  if unsafe { start == null } { return u32(size(Shown)) }
+  let s = unsafe { &Shown(start) }
   if not s.is_open {
     s.is_open = true
-    placed(live = address(s.live), places = address(s.room))
+    unsafe { placed(live = address(s.live), places = address(s.room)) }
   }
   if s.live.page.told.act != .draw { return {Name}Steps.step(&s.live) }
   // These are needed only for one picture, but live in caller-provided linear memory instead of the stack.
@@ -178,24 +180,24 @@ fn draw_frame(s: &Shown, screen: &Screens.Screen) -> u32 {
   )
   if done.copies.bytes > 0 {
     let text = ui.text_of(done.copies)
-    copy(text = address(text), count = length(text))
+    unsafe { copy(text = address(text), count = length(text)) }
   }
   if let link = done.follows {
     let text = ui.text_of(ui.parts[link % parts].link)
     // An unsafe address is passed on as an empty one.
-    follow(link = address(text), count = if HtmlTexts.is_safe(text) then length(text) else 0)
+    unsafe { follow(link = address(text), count = if HtmlTexts.is_safe(text) then length(text) else 0) }
   }
   if let part = done.picks {
     let many = screen.way_of(part % parts, &s.way)
-    pick(way = address(s.way), count = many)
+    unsafe { pick(way = address(s.way), count = many) }
   }
-%live:  if let event = done.event { {Name}Steps.happen(&s.live, event, Gestures.text_of(&s.value)) }
+%live:  if let event = done.event { {Name}Steps.happen(&s.live, event, s.value.shown()) }
   let was_used = done.is_changed or done.event != none
   if done.is_changed { show(s = &s, ui = &ui, screen = &screen, window = window) }
   if s.touched.focused != had and s.touched.focused != 0 {
     if let part = Gestures.find(&ui, &screen, s.touched.focused) {
       let many = screen.way_of(part % parts, &s.way)
-      focus(way = address(s.way), count = many)
+      unsafe { focus(way = address(s.way), count = many) }
     }
   }
 %theme:  let theme = {Name}.theme

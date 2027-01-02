@@ -10,7 +10,7 @@
 /// Where the sources that lead to a plan, the plan before it and the compiler are as they were, all of it is taken from
 /// the cache folder and no source is read ([Performing.planned]). Else each world is made by itself
 /// ([Assembling.made]), out of the sources that something in it leads to ([Narrowing]).
-raw module Planmaking
+module Planmaking
 import Assembling
 import Checkouts
 import CommandLines
@@ -47,13 +47,13 @@ export positional fn compose(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u3
 positional fn composed(m: &Shell.Shell, s: &Standing.Store, n: &Narrowing.Narrowed, asked: &Assembling.Asked) -> u32 {
   let names = stack(Lists.List(Assembling.Named))
   if not Performing.declared(&m, &s, &n, &names) {
-    return Assembling.refuse("out of memory reading world declarations", "", 1)
+    return Checkouts.refuse(first = "out of memory reading world declarations", second = "", third = "")
   }
   if names.count == 0 {
-    return Assembling.refuse(
-      "no world or node declared in these paths, and `compose` makes the plan of one. `link` makes a program from an ",
-      "`entry`",
-      1,
+    return Checkouts.refuse(
+      first = "no world or node declared in these paths, and `compose` makes the plan of one. `link` makes a program ",
+      second = "from an `entry`",
+      third = "",
     )
   }
   let folder = m.room.joined([asked.out, "/o"])

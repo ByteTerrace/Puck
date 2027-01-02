@@ -1,0 +1,101 @@
+/// The game's text files, as the text half of `stream.cpp` of the original reads them: words with blanks between them,
+/// where a `{`, a `}` and all from a `#` to the end of its line are blanks too.
+module Scripts
+import Decimals
+import Gekkos
+import Texts
+
+export struct Script { text: [u8] at: u32 = 0 }
+
+positional fn byte_at(s: Script) -> u8 { return s.text[s.at] else 0 }
+positional fn is_blank(c: u8) -> bool {
+  return c == '\r' or c == ' ' or c == '\n' or c == '\t' or c == '#' or c == '{' or c == '}'
+}
+/// Whether nothing but blanks is left.
+export positional fn is_over(s: &Script) -> bool {
+  skip_blanks(&s)
+  return s.at >= length(s.text)
+}
+positional fn skip_blanks(s: &Script) {
+  while s.at < length(s.text) bound 100000000 {
+    let c = byte_at(s)
+    if c == '#' { skip_line(&s) } else if is_blank(c) { wrap(s.at += 1) } else { return }
+  }
+}
+/// `skipReading`: to behind the next end of a line.
+export positional fn skip_line(s: &Script) {
+  while s.at < length(s.text) bound 100000000 {
+    let c = byte_at(s)
+    wrap(s.at += 1)
+    if c == '\r' or c == '\n' { return }
+  }
+}
+/// `getNextToken`: the next word. The blank behind it is read with it.
+export positional fn word(s: &Script) -> [u8] {
+  skip_blanks(&s)
+  let from = s.at
+  while s.at < length(s.text) bound 100000000 {
+    if is_blank(byte_at(s)) or byte_at(s) == 0 { break }
+    wrap(s.at += 1)
+  }
+  let to = s.at
+  if byte_at(s) == '#' { skip_line(&s) } else { wrap(s.at += 1) }
+  return s.text[from..to] else ""
+}
+/// `readInt`: what `%d` makes of the next word, so a point and all behind it don't count.
+export positional fn whole(s: &Script) -> i32 {
+  let t = word(&s)
+  let is_minus = (t[0] else 0) == '-'
+  var n: u32 = 0
+  let digits = if is_minus or (t[0] else 0) == '+' then (t[1..] else "") else t
+  for c in digits {
+    if c < '0' or c > '9' { break }
+    n = wrap(n * 10 + (c - '0'))
+  }
+  return if is_minus then wrap(-i32(n & 0x7FFFFFFF)) else i32(n & 0x7FFFFFFF)
+}
+/// `readFloat`: what `%f` makes of the next word.
+export positional fn single(s: &Script) -> Gekkos.Single {
+  let t = word(&s)
+  // The digits without the point, and how many of them stood behind it: a shape that the library reads. The game's files
+  // write 5. and .5 too, which it doesn't.
+  let plain = stack([u8; 64])
+  var count: u32 in 0..=60 = 0
+  var behind: u32 in 0..=60 = 0
+  var is_behind = false
+  for c in t {
+    if c == '-' or c == '+' { continue }
+    if c == '.' and not is_behind {
+      is_behind = true
+      continue
+    }
+    if c < '0' or c > '9' or count >= 40 { break }
+    // No zeros in front.
+    if count == 1 and plain[0] == '0' { count = 0 }
+    plain[count] = c
+    count += 1
+    if is_behind and behind < 60 { behind += 1 }
+  }
+  if count == 0 { return Gekkos.zero }
+  plain[count] = 'e'
+  plain[count + 1] = '-'
+  plain[count + 2] = u8('0' + (behind / 10))
+  plain[count + 3] = u8('0' + (behind % 10))
+  let text = plain[0..count + 4]
+  let bits = u32(Decimals.bits_of(text, Decimals.read(text, 0), .single) else 0) else 0
+  return Gekkos.Single(bits = if (t[0] else 0) == '-' then bits | 0x80000000 else bits)
+}
+
+example {
+  let s = stack(Script(text = "# a cave\r\n{\r\n\t{f000} 4 -12 \t# first\r\n\t{f006} 4 0.700000 # share\r\n} 5. .25 x"))
+  word(&s) == "f000"
+      and whole(&s) == 4
+      and whole(&s) == -12
+      and word(&s) == "f006"
+      and whole(&s) == 4
+      and single(&s).bits == 0x3F333333
+      and single(&s).bits == 0x40A00000
+      and single(&s).bits == 0x3E800000
+      and word(&s) == "x"
+      and is_over(&s)
+}

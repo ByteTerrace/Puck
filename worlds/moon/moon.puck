@@ -245,7 +245,7 @@ fn rewind(own: &State) {
   own.run = Run()
   wrap(own.era += 1)
   for i in 0..end { own.advance(command = own.tape[i]) }
-  for i in end..Orbit.duration { own.tape[i] = 0 }
+  Views.clear(of = &own.tape[end..])
 }
 
 fn predict(own: &State) {

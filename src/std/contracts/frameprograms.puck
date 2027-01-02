@@ -1,6 +1,6 @@
 /// The frame program of a world as a node reads it (`spec/frame.md` §4): the composer writes one, and the threads that
-/// draw go over its bytes where they lie. The module is raw because of that.
-raw module FramePrograms
+/// draw go over its bytes where they lie.
+module FramePrograms
 import Processors
 
 const magic_puck: u32 = 0x4B435550      // PUCK
@@ -69,7 +69,7 @@ export struct Outputs { count: u32 flat: u32 }
 /// The processor that the machine code of the program at [program] is for, which is one for [Target.processor]: the
 /// number that the code table which names the program has for it (`spec/plan.md` §3). The launcher maps no program for
 /// another processor than its own.
-export fn processor_of(program: ptr) -> u32 {
+export unsafe fn processor_of(program: ptr) -> u32 {
   return load(u32, program + size(Program) + u64(Program(program).passes) * size(Pass))
 }
 
@@ -79,7 +79,7 @@ export const most_outputs: u32 = 8
 const image_bytes: u64 = 36
 
 /// The [Outputs] of the pass [i] of [program], which is one for [Target.processor], as their address.
-export fn outputs_at(program: ptr, i: u32) -> ptr {
+export unsafe fn outputs_at(program: ptr, i: u32) -> ptr {
   let passes = Program(program).passes
   return program + size(Program) + u64(passes) * size(Pass) + 4 + u64(i) * size(Outputs)
 }
@@ -87,7 +87,7 @@ export fn outputs_at(program: ptr, i: u32) -> ptr {
 /// The row of the code table of such a program that has the first stage of its pass [i]: the vertex, with the fragment
 /// in the row behind it, or the kernel. The table has a row for each stage in the order of the passes, in the bytes
 /// that a plan has them in (`spec/plan.md` §2), and `host.export` takes this number as the block.
-export fn stage_of(program: ptr, i: u32) -> u32 {
+export unsafe fn stage_of(program: ptr, i: u32) -> u32 {
   var row: u32 = 0
   for k in 0..min(i, most_passes) {
     row += if Pass(pass_at(program = program, i = k)).mode == is_kernel then 1 else 2
@@ -97,7 +97,7 @@ export fn stage_of(program: ptr, i: u32) -> u32 {
 
 // Looks at what a program for [Target.processor] of [passes] passes has behind them, the [length] bytes at [rest]:
 // the processor, what the vertex of each pass gives, and the code table.
-fn check_images(program: ptr, passes: u32 in 0..=most_passes, rest: ptr, length: u64) -> Fault {
+unsafe fn check_images(program: ptr, passes: u32 in 0..=most_passes, rest: ptr, length: u64) -> Fault {
   let head = 4 + u64(passes) * size(Outputs) + 4
   if length < head { return .truncated }
   // Machine code is for one of the processors that have any: a page of the web has none.
@@ -128,7 +128,7 @@ fn check_images(program: ptr, passes: u32 in 0..=most_passes, rest: ptr, length:
 }
 
 /// Whether the [length] bytes at [program] begin as a frame program does, whatever its target.
-export fn is_program(program: ptr, length: u64) -> bool {
+export unsafe fn is_program(program: ptr, length: u64) -> bool {
   if length < size(Program) { return false }
   let head = &Program(program)
   return head.puck == magic_puck and head.frame == magic_frame
@@ -136,18 +136,18 @@ export fn is_program(program: ptr, length: u64) -> bool {
 
 /// Where the rows of the code table begin in a program for [Target.processor], behind their number: after the head, the
 /// passes, the processor and what the vertex of each pass gives.
-export fn rows_at(program: ptr) -> u64 {
+export unsafe fn rows_at(program: ptr) -> u64 {
   let passes = min(Program(program).passes, most_passes)
   return size(Program) + u64(passes) * size(Pass) + 4 + u64(passes) * size(Outputs) + 4
 }
 
 /// The pass [i] of [program], as the address of a [Pass].
-export fn pass_at(program: ptr, i: u32) -> ptr { return program + size(Program) + u64(i) * size(Pass) }
+export unsafe fn pass_at(program: ptr, i: u32) -> ptr { return program + size(Program) + u64(i) * size(Pass) }
 
 /// The digest of the image [nth] that the program of [length] bytes at [program] names in the rows of its code table,
 /// as its address, or null behind the last. Only a program for [Target.processor] has such rows, in which its stages
 /// are. Whoever copies a program to another store copies these with it, and the two digests of each pass.
-export fn image_at(program: ptr, length: u64, nth: u32) -> ptr {
+export unsafe fn image_at(program: ptr, length: u64, nth: u32) -> ptr {
   if length < size(Program) { return null }
   let head = &Program(program)
   let passes = min(head.passes, most_passes)
@@ -173,7 +173,7 @@ export fn image_at(program: ptr, length: u64, nth: u32) -> ptr {
 
 /// Looks at the [length] bytes at [program], which is to be one for [target] and a world that shows [fields] bytes, and
 /// tells in [to] what it needs.
-export fn check(program: ptr, length: u64, target: Target, fields: u32, to: &Needs) -> Fault {
+export unsafe fn check(program: ptr, length: u64, target: Target, fields: u32, to: &Needs) -> Fault {
   to = Needs()
   if length < size(Program) { return .truncated }
   let head = &Program(program)
@@ -216,70 +216,73 @@ export fn check(program: ptr, length: u64, target: Target, fields: u32, to: &Nee
 // A program of one kernel and one pass that tests depth, and what is wrong with others.
 example {
   let bytes = stack([u8; 512])
-  let at = address(bytes)
+  let at = unsafe { address(bytes) }
   let whole = size(Program) + 2 * size(Pass)
-  let head = &Program(at)
+  let head = unsafe { &Program(at) }
   head.puck = magic_puck
   head.frame = magic_frame
   head.target = 2
   head.passes = 2
-  let first = &Pass(pass_at(program = at, i = 0))
+  let first = unsafe { &Pass(pass_at(program = at, i = 0)) }
   first.vertices = 100
   first.instances = 3
   first.shown = nothing
   first.mode = is_kernel
-  let second = &Pass(pass_at(program = at, i = 1))
+  let second = unsafe { &Pass(pass_at(program = at, i = 1)) }
   second.vertices = 3
   second.instances = 1
   second.shown = 16
   second.mode = tests_depth
   let needs = stack(Needs)
-  check(program = at, length = whole, target = .web, fields = 32, to = &needs) == .none
+  unsafe { check(program = at, length = whole, target = .web, fields = 32, to = &needs) == .none }
   needs == Needs(words = 300, depth = true)
-  check(program = at, length = whole - 1, target = .web, fields = 32, to = &needs) == .truncated
-  check(program = at, length = whole, target = .vulkan, fields = 32, to = &needs) == .not_a_program
-  check(program = at, length = whole, target = .web, fields = 16, to = &needs) == .not_a_program
+  unsafe { check(program = at, length = whole - 1, target = .web, fields = 32, to = &needs) == .truncated }
+  unsafe { check(program = at, length = whole, target = .vulkan, fields = 32, to = &needs) == .not_a_program }
+  unsafe { check(program = at, length = whole, target = .web, fields = 16, to = &needs) == .not_a_program }
   first.instances = 5
-  check(program = at, length = whole, target = .web, fields = 32, to = &needs) == .not_a_program
+  unsafe { check(program = at, length = whole, target = .web, fields = 32, to = &needs) == .not_a_program }
   head.passes = most_passes + 1
-  check(program = at, length = whole, target = .web, fields = 32, to = &needs) == .unsupported
+  unsafe { check(program = at, length = whole, target = .web, fields = 32, to = &needs) == .unsupported }
   // The same for a processor: what the vertex of the second pass gives, and a row for each of the three stages, of
   // which the last has an image for each level.
   head.passes = 2
   head.target = 3
   first.instances = 3
-  store(u32, at + whole, u32(Processors.Processor.x86_64))
-  let outputs = &Outputs(outputs_at(program = at, i = 1))
+  unsafe { store(u32, at + whole, u32(Processors.Processor.x86_64)) }
+  let outputs = unsafe { &Outputs(outputs_at(program = at, i = 1)) }
   outputs.count = 2
   outputs.flat = 2
-  let table = at + whole + 4 + 2 * size(Outputs)
-  store(u32, table, 3)
-  store(u32, table + 4, 1)
-  store(u32, table + 8, 1)
-  store(u32, table + 48, 1)
-  store(u32, table + 52, 1)
-  store(u32, table + 92, 2)
-  store(u32, table + 96, 1)
-  store(u32, table + 132, 2)
+  let table = unsafe { at + whole + 4 + 2 * size(Outputs) }
+  unsafe { store(u32, table, 3) }
+  unsafe { store(u32, table + 4, 1) }
+  unsafe { store(u32, table + 8, 1) }
+  unsafe { store(u32, table + 48, 1) }
+  unsafe { store(u32, table + 52, 1) }
+  unsafe { store(u32, table + 92, 2) }
+  unsafe { store(u32, table + 96, 1) }
+  unsafe { store(u32, table + 132, 2) }
   let all = whole + 4 + 2 * size(Outputs) + 172
-  stage_of(program = at, i = 1) == 1 and stage_of(program = at, i = 2) == 3
-  check(program = at, length = all, target = .processor, fields = 32, to = &needs) == .none
+  unsafe { stage_of(program = at, i = 1) == 1 and stage_of(program = at, i = 2) == 3 }
+  unsafe { check(program = at, length = all, target = .processor, fields = 32, to = &needs) == .none }
   needs == Needs(words = 300, depth = true)
-  check(program = at, length = all - 1, target = .processor, fields = 32, to = &needs) == .truncated
-  check(program = at, length = all + 1, target = .processor, fields = 32, to = &needs) == .not_a_program
-  check(program = at, length = all, target = .vulkan, fields = 32, to = &needs) == .not_a_program
+  unsafe { check(program = at, length = all - 1, target = .processor, fields = 32, to = &needs) == .truncated }
+  unsafe { check(program = at, length = all + 1, target = .processor, fields = 32, to = &needs) == .not_a_program }
+  unsafe { check(program = at, length = all, target = .vulkan, fields = 32, to = &needs) == .not_a_program }
   outputs.flat = 4
-  check(program = at, length = all, target = .processor, fields = 32, to = &needs) == .not_a_program
+  unsafe { check(program = at, length = all, target = .processor, fields = 32, to = &needs) == .not_a_program }
   outputs.flat = 2
   // The images of its rows: that of the first stage, then the two of the others. A program of shaders has none.
-  image_at(program = at, length = all, nth = 0) == table + 12 and image_at(program = at, length = all, nth = 4) == null
-  image_at(program = at, length = all, nth = 3) == table + 136
+  unsafe {
+    image_at(program = at, length = all, nth = 0) == table + 12
+        and image_at(program = at, length = all, nth = 4) == null
+  }
+  unsafe { image_at(program = at, length = all, nth = 3) == table + 136 }
   // It says whom its machine code is for, and that is a processor which has some.
-  store(u32, at + whole, u32(Processors.Processor.arm64))
-  processor_of(program = at) == u32(Processors.Processor.arm64)
-  check(program = at, length = all, target = .processor, fields = 32, to = &needs) == .none
-  store(u32, at + whole, u32(Processors.Processor.web))
-  check(program = at, length = all, target = .processor, fields = 32, to = &needs) == .not_a_program
+  unsafe { store(u32, at + whole, u32(Processors.Processor.arm64)) }
+  unsafe { processor_of(program = at) == u32(Processors.Processor.arm64) }
+  unsafe { check(program = at, length = all, target = .processor, fields = 32, to = &needs) == .none }
+  unsafe { store(u32, at + whole, u32(Processors.Processor.web)) }
+  unsafe { check(program = at, length = all, target = .processor, fields = 32, to = &needs) == .not_a_program }
   head.target = 1
-  image_at(program = at, length = whole, nth = 0) == null
+  unsafe { image_at(program = at, length = whole, nth = 0) == null }
 }

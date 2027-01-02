@@ -338,7 +338,7 @@ export positional fn burg_modified(
         x_ptr_at = wrap(s_ * subfr_length)
         let x_7 = x[x_ptr_at..] else { return }
         let x_8 = x[x_ptr_at..] else { return }
-        c0 = wrap(c0 - (SilkMaths.inner_prod_aligned(x_7, x_8, d) << wrap(-rshifts)))
+        c0 = wrap(c0 - (OpusPitches.inner_prod(x_7, x_8, d) << wrap(-rshifts)))
       }
     }
     // Approximate residual energy
@@ -636,7 +636,7 @@ export positional fn corr_vector(x: [i16], t: [i16], l: i32, order: i32, xt: &[i
       // X(:,lag)'*t
       let x_1 = x[ptr1_at..] else { return }
       let t_2 = t[ptr2_at..]
-      xt[lag] = SilkMaths.inner_prod_aligned(x_1, t_2, l) else { return }
+      xt[lag] = OpusPitches.inner_prod(x_1, t_2, l) else { return }
       // Go to next column of X
       wrap(ptr1_at -= 1)
     }
@@ -693,7 +693,7 @@ export positional fn corr_matrix(x: [i16], l: i32, order: i32, xx: &[i32], nrg: 
       // Inner product of column 0 and column lag: X(:,0)'*X(:,lag)
       let x_2 = x[ptr1_at..] else { return }
       let x_3 = x[ptr2_at..] else { return }
-      energy = SilkMaths.inner_prod_aligned(x_2, x_3, l)
+      energy = OpusPitches.inner_prod(x_2, x_3, l)
       xx[lag * order + 0] = energy else { return }
       xx[0 * order + lag] = energy else { return }
       // Calculate remaining off diagonal: X(:,j)'*X(:,j + lag)
@@ -707,67 +707,6 @@ export positional fn corr_matrix(x: [i16], l: i32, order: i32, xx: &[i32], nrg: 
       wrap(ptr2_at -= 1)
     }
   }
-}
-
-// Add noise to matrix diagonal
-positional fn regularize_correlations(xx: &[i32], xx_2: &[i32], noise: i32, d: i32) {
-  for i in 0..d {
-    xx[0 + (i * d + i)] = wrap(xx[0 + (i * d + i)] + noise) else { return }
-  }
-  xx_2[0] = wrap(xx_2[0] + noise) else { return }
-}
-
-// Residual energy: nrg = wxx - 2 * wXx * c + c' * wXX * c
-positional fn residual_energy16_covar(c: [i16], w_xx: [i32], w_xx_2: [i32], wxx: i32, d: i32, c_q: i32) -> i32 {
-  let cn = stack([i32; OpusSizes.max_lpc_order])
-  // Safety checks
-  var lshifts: i32 = wrap(16 - c_q)
-  var qxtra: i32 = lshifts
-  var c_max: i32 = 0
-  for i in 0..d {
-    c_max = max(c_max, wrap(abs(i32(c[i])))) else 0
-  }
-  qxtra = min(qxtra, wrap(OpusMaths.clz32(c_max) - 17))
-  let w_max: i32 = max(w_xx[0], w_xx[d * d - 1]) else 0
-  qxtra = min(qxtra, wrap(OpusMaths.clz32(wrap(d * (OpusMaths.smulwb(w_max, c_max) >> 4))) - 5))
-  qxtra = max(qxtra, 0)
-  for i in 0..d {
-    cn[i] = wrap(i32(c[i]) << qxtra) else { return 0 }
-  }
-  // Check that silk_SMLAWB can be used
-  lshifts = wrap(lshifts - qxtra)
-  // Compute wxx - 2 * wXx * c
-  var tmp: i32 = 0
-  for i in 0..d {
-    tmp = OpusMaths.smlawb(tmp, w_xx_2[i], cn[i]) else 0
-  }
-  // Q: -lshifts - 1
-  var nrg: i32 = wrap((wxx >> (wrap(1 + lshifts) & 31)) - tmp)
-  // Add c' * wXX * c, assuming wXX is symmetric
-  var tmp2: i32 = 0
-  for i in 0..d {
-    tmp = 0
-    let p_row_at: i32 = wrap(i * d)
-    for j in wrap(i + 1)..d {
-      tmp = OpusMaths.smlawb(tmp, w_xx[p_row_at + j], cn[j]) else 0
-    }
-    tmp = OpusMaths.smlawb(tmp, w_xx[p_row_at + i] >> 1, cn[i]) else 0
-    tmp2 = OpusMaths.smlawb(tmp2, tmp, cn[i]) else 0
-  }
-  // Q: -lshifts - 1
-  nrg = wrap(nrg + (tmp2 << (lshifts & 31)))
-  // Keep one bit free always, because we add them for LSF interpolation
-  if nrg < 1 {
-    nrg = 1
-  } else {
-    if nrg > i32(2147483647) >> (wrap(lshifts + 2) & 31) {
-      nrg = 1073741823
-    } else {
-      // Q0
-      nrg = wrap(nrg << (wrap(lshifts + 1) & 31))
-    }
-  }
-  return nrg
 }
 
 /// Calculates residual energies of input subframes where all subframes have `LPC_order` of preceding samples

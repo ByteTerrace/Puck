@@ -1,6 +1,8 @@
 /// An independent check of one seat from its samples alone. No device, binding or replay state enters the ledger.
 module Ledger
 import Controls
+import Devices
+import SplitMix64
 import Gamepads
 import PlayerDevices
 import TextInput
@@ -86,6 +88,8 @@ fn contacts(book: &Book, now: PlayerDevices.State) -> Fault {
   book.active = fresh
   return Fault()
 }
+
+enum Stream { few hundreds overflow }
 
 export fn read(book: &Book, now: PlayerDevices.State) -> Fault {
   let pad = now.gamepad
@@ -216,4 +220,108 @@ example {
   b.read(now = PlayerDevices.State()) == Fault()
   b.read(now = PlayerDevices.State(gamepad = tap, presses = (256, 0, 0, 0))) == Fault()
   b.read(now = held).rule == .edge
+}
+
+// Every stream starts with a fresh connection and four empty books. Try a few events,
+// hundreds, and more than a ring holds, in the order the devices give them.
+property(seed: u64, stream: Stream) {
+  let ticks = if stream == .few then 24u32 else if stream == .hundreds then 8 else 3
+  let most = if stream == .few then 12u32 else if stream == .hundreds then 200 else 4096
+  let ring = stack(Devices.Ring)
+  let connected = stack(Devices.Connected)
+  let books = stack([Book; 4])
+  ring.open(0)
+  let _ = ring.put(kind = .window, code = 1, device = 0, value = (1280 << 16) | 720, time = 0)
+  let numbers = stack(SplitMix64.Stream(seed = seed))
+  for tick in 0..ticks {
+    let count = u32(numbers.next() % most)
+    for i in 0..count {
+      let r = numbers.next()
+      let time = tick * 16667 + u32((r >> 40) % 16667)
+      let device = 1 + u32((r >> 8) % 5)
+      let pick = u32((r >> 12) % 64)
+      let on = i32((r >> 20) & 1)
+      let big = i32((r >> 24) & 0xFFFF)
+      match u32(r % 16) {
+        0 {
+          let _ = ring.put(
+            kind = .gamepad,
+            code = 5,
+            device = device,
+            value = if (r >> 21) & 3 == 0 then 0 else 1,
+            time = time,
+          )
+        }
+        1, 2, 3 { let _ = ring.put(kind = .button, code = u16(pick % 32), device = device, value = on, time = time) }
+        4 {
+          let _ = ring.put(
+            kind = .axis,
+            code = u16(pick % 6),
+            device = device,
+            value = if pick % 6 == 2 or pick % 6 == 5 then big / 2 else big - 32768,
+            time = time,
+          )
+        }
+        5, 6 { let _ = ring.put(kind = .key, code = u16(1 + pick), device = 0, value = on, time = time) }
+        7 { let _ = ring.put(kind = .pointer_button, code = u16(1 + pick % 5), device = 0, value = on, time = time) }
+        8, 9, 10 {
+          let _ = ring.put(
+            kind = .contact,
+            code = Devices.contact_code(
+              sort = if pick % 5 == 0 then .pen else .finger,
+              id = pick % 4,
+              phase = Devices.Phase(u16((r >> 20) & 3)),
+            ),
+            device = 0,
+            value = big,
+            time = time,
+          )
+        }
+        11, 12 {
+          let _ = ring.put(
+            kind = .contact,
+            code = Devices.contact_code(
+              sort = if on == 1 then .right_touchpad else .left_touchpad,
+              id = pick % 3,
+              phase = Devices.Phase(u16((r >> 21) & 3)),
+            ),
+            device = device,
+            value = big,
+            time = time,
+          )
+        }
+        13 {
+          let _ = ring.put(
+            kind = .window,
+            code = if on == 1 then 4 else 1,
+            device = 0,
+            value = if on == 1 then 0 else (i32(320 + pick * 10) << 16) | 480,
+            time = time,
+          )
+        }
+        14 { let _ = ring.put_scalar(kind = .text, scalar = 0x1F41F, time = time) }
+        else { let _ = ring.put(kind = .pointer, code = u16(pick % 4), device = 0, value = big, time = time) }
+      }
+    }
+    let _ = ring.take(&connected)
+    let now = (tick + 1) * 16667
+    for k in 0..4 {
+      if connected.has(player = k) {
+        let d = connected.devices_of(player = k, now = now, moves = true)
+        var found = books[k].read(now = d)
+        if found.rule != .none {
+          found.player = k
+          found.tick = tick
+          found == Fault()
+        }
+      } else {
+        books[k] = Book()
+      }
+      connected.rest(player = k, now = now)
+    }
+    let own = stack(TextInput.Text)
+    connected.words_of(words = &own)
+    let said = writing(words = own, on = true)
+    said == Fault()
+  }
 }

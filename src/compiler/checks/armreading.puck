@@ -294,7 +294,7 @@ positional fn scale(token: [u8]) -> i64 {
   for c in token {
     if c == '*' {
       is_behind = true
-    } else if is_behind and c >= '0' and c <= '9' {
+    } else if is_behind and Texts.is_digit(c = c) {
       made = sat(sat(made * 10) + i64(c - '0'))
     }
   }
@@ -321,13 +321,8 @@ positional fn memory(row: u16, word: u32, token: [u8], to: &Lastcheck.Seen) {
     return
   }
   // `[n+U*8]`, `[n+I*1]`, `[n+I*1]!` and `[n]+I*1`.
-  var is_signed = false
-  var has_number = false
-  for c in token {
-    if c == 'I' { is_signed = true }
-    if c == 'I' or c == 'U' { has_number = true }
-  }
-  if not has_number { return }
+  if not any(for c in token { c == 'I' or c == 'U' }) { return }
+  let is_signed = any(for c in token { c == 'I' })
   let raw: i64 = if is_signed then Arm64Instructions.signed_field(row, word, 'i')
       else i64(Arm64Instructions.field(row, word, 'i'))
   let by = sat(raw * scale(token))

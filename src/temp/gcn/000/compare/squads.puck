@@ -1,0 +1,219 @@
+/// The places in which the Pikmin behind a captain walk: `gameCPlate.cpp` of the original.
+module Squads
+import Bearings
+import Frames
+import Gekkos
+import Points
+
+export const slots_most: u32 = 101
+export const colors: u32 = 7
+export const leaves: u32 = 3          // Leaf, bud and flower.
+
+/// What the plate asks of a Pikmin. The caller keeps them, and [Slot.who] is a place among them.
+export struct Member without == {
+  color: u32 in 0..colors = 0
+  leaf: u32 in 0..leaves = 0
+  at: Points.Point
+  is_hot: bool = false  // From a spray.
+  slot: i32 = -1       // Which slot it was last told that it has.
+}
+export struct Slot without == { beside: Points.Point at: Points.Point who: u8 = 0 }
+
+export struct Squad without == {
+  slots: [Slot; slots_most]
+  count: i32 = 0
+  active: i32 = 0
+  leaf_counts: [i32; leaves]
+  at: Points.Point
+  center: Points.Point         // `mBasePositionOffset`: what the slots stand around.
+  furthest: Points.Point
+  velocity: Points.Point
+  angle: Gekkos.Single
+  long: Gekkos.Single = Gekkos.of("10")
+  wide: Gekkos.Single = Gekkos.of("10")
+  greatest: Gekkos.Single
+  shrinks: u8 = 0
+}
+
+// `CPlate::Parms`.
+const ahead: Gekkos.Single = Gekkos.of("17.5")
+const longest: Gekkos.Single = Gekkos.of("130")
+const room: Gekkos.Single = Gekkos.of("6")
+
+const n2: Gekkos.Single = Gekkos.of("2")
+const n4: Gekkos.Single = Gekkos.of("4")
+const n5: Gekkos.Single = Gekkos.of("5")
+const n10: Gekkos.Single = Gekkos.of("10")
+const tenth: Gekkos.Single = Gekkos.of("0.1")
+const much: Gekkos.Single = Gekkos.of("2.1")
+const little: Gekkos.Single = Gekkos.of("1.9")
+
+export positional fn shrink(s: &Squad) { s.shrinks = 10 }
+export positional fn update(s: &Squad) { s.shrinks = max(s.shrinks, 1) - 1 }
+
+positional fn toward(angle: Gekkos.Single, far: Gekkos.Single) -> Points.Point {
+  return Points.Point(x = far.times(Bearings.sine(angle)), y = Gekkos.zero, z = far.times(Bearings.cosine(angle)))
+}
+/// `setPos`, and `setPosGray` where the squad [keeps_way].
+export positional fn move(
+  s: &Squad,
+  at: Points.Point,
+  angle: Gekkos.Single,
+  velocity: Points.Point,
+  scale: Gekkos.Single,
+  keeps_way: bool,
+) {
+  var offset = ahead.times(scale)
+  if Points.ground_length(s.velocity).above(n5) { offset = Gekkos.zero }
+  let far = s.long.plus(offset)
+  if not keeps_way { s.angle = angle }
+  s.at = at
+  s.center = Points.plus(at, toward(angle, far))
+  s.velocity = velocity
+  s.furthest = Points.plus(at, toward(angle, s.greatest))
+}
+
+/// `getSlot`: a new one at the end. The caller sees to it that there is room.
+export positional fn join(s: &Squad, all: &[Member], who: u8) {
+  let slot: u32 in 0..slots_most = u32(s.count) else { return }
+  let m = &all[who] else { return }
+  s.leaf_counts[m.leaf] = wrap(s.leaf_counts[m.leaf] + 1)
+  s.slots[slot].who = who
+  m.slot = i32(slot)
+  s.count = i32(slot) + 1
+}
+/// `changeFlower`, after the leaf of [who] has grown.
+export positional fn grow(s: &Squad, all: [Member], who: u8) {
+  let m = all[who].leaf else { return }
+  s.leaf_counts[m] = wrap(s.leaf_counts[m] + 1)
+  let before = (m + leaves - 1) % leaves
+  s.leaf_counts[before] = wrap(s.leaf_counts[before] - 1)
+}
+/// `releaseSlot`: all behind it move up.
+export positional fn leave(s: &Squad, all: &[Member], slot: u32 in 0..slots_most) {
+  let leaf = all[s.slots[slot].who].leaf else { return }
+  s.leaf_counts[leaf] = wrap(s.leaf_counts[leaf] - 1)
+  s.count = wrap(s.count - 1)
+  s.active = wrap(s.active - 1)
+  for i in slot..slots_most - 1 {
+    if i32(i) >= s.count { break }
+    s.slots[i].who = s.slots[i + 1].who
+    inform(s, &all, i)
+  }
+}
+positional fn inform(s: Squad, all: &[Member], slot: u32 in 0..slots_most) {
+  let m = &all[s.slots[slot].who] else { return }
+  m.slot = i32(slot)
+}
+positional fn swap(s: &Squad, all: &[Member], a: u32 in 0..slots_most, b: u32 in 0..slots_most) {
+  let who = s.slots[a].who
+  s.slots[a].who = s.slots[b].who
+  inform(s, &all, a)
+  s.slots[b].who = who
+  inform(s, &all, b)
+}
+
+/// `sortByColor`: those like [first] in front, and behind them the next colors. Within a color those with the leaf of
+/// [first] come first, or with a [leaf] that one and then the next ones.
+export positional fn sort(s: &Squad, all: &[Member], first: u8, leaf: u32 in 0..leaves?) {
+  let color = all[first].color else { return }
+  let like = all[first].leaf else { return }
+  let count = min(u32(max(s.count, 0)) else 0, slots_most)
+  for i in 0..count {
+    for j in 0..count {
+      let a = all[s.slots[i].who] else { return }
+      let b = all[s.slots[j].who] else { return }
+      var rank_a: u32 = 0
+      var rank_b: u32 = 0
+      if a.color != b.color {
+        rank_a = (a.color + colors - color) % colors
+        rank_b = (b.color + colors - color) % colors
+      } else if let begin = leaf {
+        rank_a = (a.leaf + leaves - begin) % leaves
+        rank_b = (b.leaf + leaves - begin) % leaves
+      } else {
+        rank_a = if a.leaf != like then 1 else 0
+        rank_b = if b.leaf != like then 1 else 0
+      }
+      if j > i and rank_b < rank_a { swap(&s, &all, j, i) }
+    }
+  }
+}
+/// `rearrangeSlot`: those nearer to [to] move to the front.
+export positional fn rearrange(s: &Squad, all: &[Member], to: Points.Point) {
+  let count = min(u32(max(s.count, 0)) else 0, slots_most)
+  for down in 1..count {
+    let i = count - down
+    for k in 0..i {
+      let j = i - k
+      let mine = all[s.slots[j].who].at else { return }
+      let other = all[s.slots[j - 1].who].at else { return }
+      if Points.distance(to, mine).less(Points.distance(to, other)) { swap(&s, &all, j, j - 1) }
+    }
+  }
+}
+
+/// `getSlotPosition`.
+export positional fn place(s: Squad, slot: u32 in 0..slots_most) -> Points.Point {
+  return Points.plus(s.slots[slot].at, s.center)
+}
+
+positional fn rows_of(count: i32, size: Gekkos.Single) -> Gekkos.Single {
+  return size.times(n4.times(Gekkos.whole(count)).times(size))
+}
+/// `refresh`: how wide and how long the squad is for [count] of them, and with it every slot. With a [strength] of 1 it
+/// is as slim as it gets.
+export positional fn refresh(s: &Squad, count: i32 in 0..=101, strength: Gekkos.Single) {
+  let push = if strength.above(Gekkos.one) then Gekkos.one
+      else if strength.less(Gekkos.zero) then Gekkos.zero
+      else strength
+  if count < s.active { s.count = wrap(s.count - (s.active - count)) }
+  s.active = count
+  let size = room.times(if s.shrinks != 0 then Gekkos.half else Gekkos.one)
+  let round = Gekkos.whole(count).over(Bearings.half_turn)
+  let radius = if round.above(Gekkos.zero) then round.root() else Gekkos.zero
+  s.greatest = much.times(size).times(radius)
+  let least = little.times(size)
+  let large = if least.above(s.greatest) then least else s.greatest
+  let small = if least.above(s.greatest) then s.greatest else least
+  s.wide = Gekkos.fused(push, large.minus(small).negated(), large)
+  s.long = if Gekkos.same(s.wide, Gekkos.zero) then n10 else rows_of(count, size).over(Bearings.half_turn.times(s.wide))
+  if s.long.above(longest) {
+    s.long = longest
+    s.wide = rows_of(count, size).over(Bearings.half_turn.times(s.long))
+  }
+  fill(&s, push, size)
+}
+// `refreshSlot`: rows from the front to the back of an oval, each from the other side than the one before.
+positional fn fill(s: &Squad, push: Gekkos.Single, size: Gekkos.Single) {
+  let turned = stack(Frames.Frame)
+  Frames.scale_and_turn(
+    &turned,
+    Points.Point(x = Gekkos.one, y = Gekkos.one, z = Gekkos.one),
+    Points.Point(x = Gekkos.zero, y = s.angle, z = Gekkos.zero),
+  )
+  let count = min(u32(max(s.active, 0)) else 0, slots_most)
+  var row = s.long.negated()
+  var side = Gekkos.one
+  var n: u32 in 0..=slots_most = 0
+  while n < count bound slots_most {
+    let squares = s.long.times(s.long).minus(row.times(row))
+    let reach = if squares.above(Gekkos.zero) then root_of(Gekkos.fused_less(s.long, s.long, row.times(row)))
+        else Gekkos.zero
+    var half = max(s.wide.times(reach).over(s.long).over(n2.times(size)).cut(), 0)
+    if push.less(tenth) and half == 0 and count - n > 1 { half = 1 }
+    var x = side.times(Gekkos.whole(half).times(size).times(n2))
+    let step = side.times(size).times(n2)
+    for _ in 0..min(half, 1000) * 2 + 1 {
+      if n < count {
+        s.slots[n].beside = Points.Point(x = x, y = Gekkos.zero, z = row)
+        s.slots[n].at = Frames.placed(turned, s.slots[n].beside)
+        n += 1
+      }
+      x = x.minus(step)
+    }
+    row = row.plus(size.times(n2))
+    side = side.negated()
+  }
+}
+positional fn root_of(a: Gekkos.Single) -> Gekkos.Single { return if a.above(Gekkos.zero) then a.root() else a }

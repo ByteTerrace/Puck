@@ -1,0 +1,76 @@
+// A loop that hands a number which it read to the next turn goes in lanes: each turn but the first reads the element
+// before its own again. What is handed on behind the loop is the last one still. `chained` hands on what it made of what
+// it was handed, and `marked` writes in between, so these two stay as they were.
+// puckc check --passes
+// puckc ask WhatATurnHasFromTheOneBefore.falls --code --isa upper prints "zmm"
+// puckc ask WhatATurnHasFromTheOneBefore.furthest --code --isa upper prints "zmm"
+// puckc ask WhatATurnHasFromTheOneBefore.chained --code --isa upper lacks "zmm"
+module WhatATurnHasFromTheOneBefore
+
+struct Falls { down: u64 last: u64 }
+
+// How many of [of] are less than the one before them, the first against [start], and the last of them.
+fn falls(of: [u64], start: u64) -> Falls {
+  var down: u64 = 0
+  var last = start
+  for one in of {
+    wrap(down += (if one < last then 1 else 0))
+    last = one
+  }
+  return Falls(down = down, last = last)
+}
+
+// The sum of how far each lies from the one before, where what is handed on is worked out of what was read.
+fn furthest(of: [u64]) -> u64 {
+  var all: u64 = 0
+  var last: u64 = 7
+  for one in of {
+    let own = (one >> 3) ^ 5
+    wrap(all += own ^ last)
+    last = own
+  }
+  return all
+}
+
+fn chained(of: [u64]) -> u64 {
+  var last: u64 = 1
+  for one in of { last = wrap(last * 31 + one) }
+  return last
+}
+
+// Writes over what the next turn is handed, which is what was there before.
+fn marked(of: &[u64]) -> u64 {
+  var all: u64 = 0
+  var last: u64 = 0
+  for i in 0..length(of) {
+    let one = of[i]
+    wrap(all += one ^ last)
+    last = one
+    of[i] = 0
+  }
+  return all
+}
+
+property(seed: u64, n: u32 in 0..=70, start: u64, is_small: bool) {
+  let all = stack([u64; 70])
+  var x = seed
+  for i in 0..70 {
+    x = wrap(x * 6364136223846793005 + 1442695040888963407)
+    all[i] = if is_small then x >> 62 else x
+  }
+  let of = all[0..n]
+  // The same with what stands before each element looked up, and nothing handed on.
+  var down: u64 = 0
+  var far: u64 = 0
+  var apart: u64 = 0
+  for i in 0..n {
+    let before = if i == 0 then start else of[i - 1]
+    wrap(down += (if of[i] < before then 1 else 0))
+    let early = if i == 0 then 7 else (of[i - 1] >> 3) ^ 5
+    wrap(far += ((of[i] >> 3) ^ 5) ^ early)
+    wrap(apart += of[i] ^ (if i == 0 then 0 else of[i - 1]))
+  }
+  falls(of = of, start = start) == Falls(down = down, last = if n == 0 then start else of[n - 1])
+  furthest(of = of) == far
+  marked(of = all[0..n]) == apart
+}

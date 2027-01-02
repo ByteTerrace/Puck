@@ -55,7 +55,7 @@ positional fn write(k: &Keys, m: &Pir.Module, f: Pir.Function) -> Code {
 }
 
 /// The digest of [text], in the room of [k].
-export positional fn digest_of(k: &Keys, text: [u8]) -> [u8] {
+positional fn digest_of(k: &Keys, text: [u8]) -> [u8] {
   return if k.room.short then "" else CacheDigests.digest(&k.room, text)
 }
 

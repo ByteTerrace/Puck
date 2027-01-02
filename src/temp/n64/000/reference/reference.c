@@ -596,6 +596,7 @@ static void lights(void) {
 #include "filming.h"
 #include "aiming.h"
 #include "following.h"
+#include "shaking.h"
 
 typedef struct { const char *name; void (*run)(void); uint32_t cases; } Group;
 static const Group groups[] = {
@@ -614,6 +615,7 @@ static const Group groups[] = {
     { "paths", paths, 64 },
     { "strolls", strolls, 64 },
     { "chases", chases, 64 },
+    { "shakes", shakes, 64 },
 };
 
 static void prepare(uint32_t group) {

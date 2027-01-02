@@ -49,6 +49,7 @@ A line of output is `<workload> <size> <least> <median> <digest>`, with the two 
 | `big_product_textbook`, `big_divide_textbook`, `big_to_text_textbook`, `big_from_text_textbook` | as above | as above | C++ alone, **written here**: schoolbook, algorithm D with a division for each word, and 19 digits at a time, quadratic. The digests are those of the rows above. |
 | `sort_u32_*`, `sort_u64_*` | 16KiB, 1MiB, 64MiB of keys | a key | `random`, `sorted`, and `equal` with 16 values. `Sorts.sort` is stable, sorts numbers by their digits, and takes a second buffer in each call and gives it back. `std::stable_sort` is stable and takes its own. `Span.Sort` is not stable and sorts in place. With keys that are only numbers no result shows the difference. |
 | `list_append`, `list_sum`, `list_pop` | 16KiB, 1MiB, 64MiB of `u64` | an element | `Lists.List` that grows through `Growable.push` from a heap, `std::vector`, `List<ulong>`. `list_append` begins with an empty list. Puck and C++ give the one of the call before back in the timed part; C# leaves it to the collector, which runs in later calls. `list_pop` reads and removes the last element. |
+| `list_first` | 8B | an element | `list_append` with a list of one value, so its only push has to get room first. A compiler that takes growing for rare in a loop pays for that guess here. The call of the row is in the number. The first room is for 8 elements in Puck, one in libstdc++ and 4 in C#. |
 | `map_insert`, `map_find`, `map_miss` | 512, 32768, 2097152 entries | a key | `map_insert` begins with an empty map, as `list_append` does. `map_find` asks in another order than the keys went in. `Maps.Map` keeps its entries in a list, in order, beside an index with open addressing, and hashes with a number that each process draws. `std::unordered_map` chains a node for each entry, and `std::hash` of a number is believed to be the number. `Dictionary` is believed to chain within arrays. The keys are drawn at random. |
 | `map_remove` | the same | one removal | Removes half of the keys. `Maps.swap_remove`, which moves the last entry into the gap: `Maps.remove` keeps the order, which the other two do not promise. |
 
@@ -61,7 +62,7 @@ All three do the same. A row first runs for 0.2 s, and once at least, for nothin
 has replaced its first code. Then come 7 repeats of 0.2 s at least. A row whose operation changes its input (the sorts,
 `list_pop`, `map_remove`) restores it outside the timed part and takes the clock around each call, whose cost is in the
 number. The others take it around chunks of calls of about a millisecond. Every call goes through a pointer or a
-delegate. C# collects garbage before each row.
+delegate, but in C++ to a lambda that the compiler may inline. C# collects garbage before each row.
 
 Inputs come from SplitMix64, written the same in the three. The state before the first draw is the number of the stream:
 1 for SHA-256, 2 for CRC-32, 3 and 4 for the text and its pattern, 100 and 200 plus the number of words for the big
@@ -109,6 +110,8 @@ To check the Puck program without linking it, on Windows, in a shell that expand
 ## Run
 
 Every program takes `--quick`, which runs each operation once, for the digests alone, and `--only <start of a name>`.
+With `--clock` a row that takes the clock around each call has a second line, with `_clock` behind its name: the same
+number of calls with nothing between the two readings, by the same measure. That much of the row is the clock's.
 The rows of 64 MiB take several times that in memory.
 
 Pin Puck, C++ and Native AOT to one fast core, and leave the other thread of that core and the machine idle. On the Steam

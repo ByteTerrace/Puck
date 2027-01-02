@@ -1,0 +1,1029 @@
+/// The board of a cartridge: which bytes of its chips the processor and the picture unit see, and the chips that change
+/// this while a game runs. [DeckCartridges.Board] lists the boards.
+///
+/// Another board is a variant of [DeckCartridges.Board], an arm in [begin], [write] and [map], and members of [Board]
+/// for its registers. MMC5 also sees individual picture fetches and can map RAM into the program windows.
+module DeckBoards
+import DeckCartridges
+import DeckSounds
+import Views
+
+/// The bytes that a machine works on and does not hold itself.
+export struct Chips {
+  image: [u8]          /// the file of the cartridge
+  memory: &[u8]        /// the memory of its board, as long as [DeckCartridges.memory_of] says
+  /// Optional probe of writes the cartridge RAM did not take, indexed from $6000. It never answers a read.
+  unclaimed: &[u8] = []
+}
+
+/// Bytes of a window of the processor, and of one of the picture unit.
+export const program_window: u32 = 8192
+export const pattern_window: u32 = 1024
+
+const window_most: u32 = DeckCartridges.file_most + DeckCartridges.chip_most
+
+/// The MMC5 stores the high pattern bits at bank write time. Its ExRAM lives after the processor RAM in [Chips.memory].
+export struct Five {
+  audio: DeckSounds.Expansion
+  program_mode: u8 = 3
+  pattern_mode: u8 = 0
+  extra_mode: u8 = 0
+  unlock_a: bool = false
+  unlock_b: bool = false
+  work_bank: u8 = 0
+  banks: [u8; 4]
+  uses_ram: [bool; 4]
+  tiles: [u16; 12]
+  background: [u32; 8]
+  upper: u8 = 0
+  last_background: bool = false
+  fill_name: u8 = 0
+  fill_attribute: u8 = 0
+  factor_a: u8 = 0
+  factor_b: u8 = 0
+  split_mode: u8 = 0
+  split_scroll: u8 = 0
+  split_bank: u8 = 0
+  split_y: u8 = 0
+  split_fine: bool = false
+  in_frame: bool = false
+  pending: bool = false
+  repeated: u8 in 0..=3 = 0
+  previous: u16 = 0
+  idle: u8 = 0
+  attribute: u8 = 0
+}
+
+/// What a board has in its registers, and what follows from them.
+export struct Board {
+  is_pal: bool = false
+  kind: DeckCartridges.Board = .plain
+  chip: DeckCartridges.Mapper4 = .standard
+  conflicts: bool = false
+  guards: bool = false
+  is_whole: bool = false
+  wiring: DeckCartridges.Wiring = .horizontal
+  programs_at: u32 in 0..=DeckCartridges.file_most = 0
+  programs: u32 in 0..=DeckCartridges.chip_most = 0
+  patterns_at: u32 in 0..=DeckCartridges.file_most = 0
+  patterns: u32 in 0..=DeckCartridges.chip_most = 0
+  patterns_kept: u32 in 0..=DeckCartridges.ram_most = 0              // The last of them, which lie in front of the others.
+  ram: u32 in 0..=2 * DeckCartridges.ram_most = 0                    // Bytes of memory for the processor.
+  /// Whether the patterns lie in [Chips.memory] and not in [Chips.image].
+  draws: bool = false
+  /// Where each window from $8000 on begins in [Chips.image], or [Chips.memory] for MMC5 RAM.
+  program_windows: [u32; 4]
+  /// Where each window of the picture unit begins, in the image or in the memory as [draws] says.
+  pattern_windows: [u32; 8]
+  /// Which page of picture memory answers for each of the four.
+  pages: [u32 in 0..4; 4]
+  registers: [u8; 8]              // Those of an MMC3, of an MMC1 the first four, and the latch of a board as the first.
+  shift: u8 = shift_empty         // What came through the port of an MMC1.
+  wrote_at: u64 = 0               // the cycle of the last write to it
+  select: u8 = 0                  // Which register of an MMC3 the next bank goes to.
+  protects: u8 = 0x80
+  latch: u8 = 0
+  counter: u8 = 0
+  reloads: bool = false
+  counts: bool = false            // whether the counter asks for an interrupt
+  /// Whether it asks for one now.
+  irq: bool = false
+  /// Line 12 of the picture unit, which chooses the half of the patterns, and since when it is low.
+  line: bool = false
+  low_since: u64 = 0
+  five: Five
+}
+
+const shift_empty: u8 = 0x10
+// Of an MMC1, by the address that they are written at.
+const control: u32 = 0
+const patterns_low: u32 = 1
+const patterns_high: u32 = 2
+const program: u32 = 3
+
+/// Whether [of] has a chip that watches the addresses of the picture unit. The others need not be told of them.
+export fn watches(of: Board) -> bool { return of.kind == .mmc3 or follows_line(of = of) }
+
+/// Sets [of] as it is at power on, with the board that [cartridge] has.
+export positional fn begin(of: &Board, cartridge: DeckCartridges.Cartridge) {
+  of = Board(
+    kind = cartridge.board,
+    chip = cartridge.chip,
+    conflicts = cartridge.conflicts,
+    guards = cartridge.guards,
+    is_whole = cartridge.is_whole,
+    wiring = cartridge.wiring,
+    programs_at = cartridge.programs_at,
+    programs = cartridge.programs,
+    patterns_at = if cartridge.patterns == 0 then cartridge.work + cartridge.kept else cartridge.patterns_at,
+    patterns = if cartridge.patterns == 0 then cartridge.drawn else cartridge.patterns,
+    patterns_kept = cartridge.drawn_kept,
+    ram = cartridge.work + cartridge.kept,
+    draws = cartridge.patterns == 0,
+  )
+  match of.kind {
+    plain, uxrom, cnrom, axrom, dreams, bnrom { }
+    action53 { of.registers[3] = 0xFF }
+    vrc2a { of.protects = 1 }
+    mmc1 { of.registers[control] = 0x0C }
+    mmc5 {
+      for i in 0..4 { of.five.banks[i] = 0x80 | u8(i) }
+      of.five.banks[3] = 0xFF
+    }
+    mmc3 {
+      if of.chip == .mmc6 { of.protects = 0 }
+      of.registers = [0, 2, 4, 5, 6, 7, 0, 1]
+    }
+  }
+  map(&of)
+}
+
+// Bank [bank] of the program chip in units of [size], which a chip that is smaller has over and over.
+positional fn program_at(of: Board, bank: u32 in 0..=0xFFFF, size: u32 in 1..=32768) -> u32 in 0..=window_most {
+  return of.programs_at + bank * size % max(of.programs, 1)
+}
+
+positional fn set_patterns(of: &Board, first: u32 in 0..8, count: u32 in 1..=8, at: u32 in 0..=1 << 20) {
+  for i in 0..count {
+    of.pattern_windows[(first + i) & 7] = of.patterns_at
+        + (at + i * pattern_window + of.patterns_kept) % max(of.patterns, 1)
+  }
+}
+
+// Sets the windows from the registers.
+positional fn map(of: &Board) {
+  match of.kind {
+    plain {
+      let first: u32 = if of.programs == DeckCartridges.nrom368 then 2 else 0
+      for i in 0..4 { of.program_windows[i] = program_at(of, first + i, program_window) }
+      set_patterns(&of, 0, 8, 0)
+    }
+    action53 {
+      let mode = of.registers[2]
+      of.wiring = match mode & 3 { 0 { .low } 1 { .high } 2 { .vertical } else { .horizontal } }
+      let base = u32(of.registers[3]) * 2
+      let inner = u32(of.registers[1] & 15)
+      let mask = (2u32 << ((mode >> 4) & 3)) - 1
+      for half in 0..2u32 {
+        // A fixed half uses only the outer bank and CPU A14.
+        let fixed = mode & 8 != 0 and half == ((mode >> 2) & 1)
+        let bank = if mode & 8 == 0 then inner * 2 + half else inner
+        let number = if fixed then base + half else (base & ~mask) | (bank & mask)
+        for i in 0..2 { of.program_windows[2 * half + i] = program_at(of, number, 16384) + i * program_window }
+      }
+      set_patterns(&of, 0, 8, u32(of.registers[0] & 3) * 8192)
+    }
+    vrc2a {
+      let last = max(of.programs / program_window, 2)
+      of.program_windows[0] = program_at(of, of.select, program_window)
+      of.program_windows[1] = program_at(of, of.protects, program_window)
+      for i in 0..2 { of.program_windows[2 + i] = program_at(of, (last - 2 + i) & 31, program_window) }
+      for i in 0..8 { set_patterns(&of, i, 1, u32(of.registers[i] >> 1) * pattern_window) }
+    }
+    mmc1 {
+      map_serial_programs(&of)
+      let set = of.registers[control]
+      of.wiring = match set & 3 { 0 { .low } 1 { .high } 2 { .vertical } else { .horizontal } }
+      if set & 0x10 == 0 {
+        set_patterns(&of, 0, 8, (u32(of.registers[patterns_low]) >> 1) * 8192)
+      } else {
+        set_patterns(&of, 0, 4, u32(of.registers[patterns_low]) * 4096)
+        set_patterns(&of, 4, 4, u32(of.registers[patterns_high]) * 4096)
+      }
+    }
+    mmc5 {
+      // Each group takes its last register. $5117 always selects ROM, even with bit 7 clear.
+      let mode = of.five.program_mode
+      for i in 0..4u32 {
+        let mask: u32 = if mode == 0 then 3 else if mode == 1 or (mode == 2 and i < 2) then 1 else 0
+        let last = i | mask
+        let value = of.five.banks[last]
+        let number = (u32(value & 0x7F) & ~mask) | (i & mask)
+        of.five.uses_ram[i] = last != 3 and value & 0x80 == 0
+        of.program_windows[i] = if of.five.uses_ram[i] then (number & 7) * program_window
+            else program_at(of, number, program_window)
+      }
+      let mask = (8u32 >> (of.five.pattern_mode & 3)) - 1
+      for slot in 0..8u32 {
+        let last = slot | mask
+        let sprite = (u32(of.five.tiles[last]) & ~mask) | (slot & mask)
+        let tile = (u32(of.five.tiles[8 + (last & 3)]) & ~mask) | (slot & mask)
+        of.pattern_windows[slot] = of.patterns_at + sprite * pattern_window % max(of.patterns, 1)
+        of.five.background[slot] = of.patterns_at + tile * pattern_window % max(of.patterns, 1)
+      }
+      return
+    }
+    mmc3 {
+      let last = max(of.programs / program_window, 2)
+      let swaps = of.select & 0x40 != 0
+      let first: u32 = of.registers[6] & 0x3F
+      of.program_windows[0] = program_at(of, if swaps then (last - 2) & 0xFF else first, program_window)
+      of.program_windows[1] = program_at(of, of.registers[7] & 0x3F, program_window)
+      of.program_windows[2] = program_at(of, if swaps then first else (last - 2) & 0xFF, program_window)
+      of.program_windows[3] = program_at(of, (last - 1) & 0xFF, program_window)
+      let turned: u32 = if of.select & 0x80 != 0 then 4 else 0
+      set_patterns(&of, turned, 2, (u32(of.registers[0]) >> 1) * 2048)
+      set_patterns(&of, turned + 2, 2, (u32(of.registers[1]) >> 1) * 2048)
+      for i in 0..4 { set_patterns(&of, (turned ^ 4) | i, 1, u32(of.registers[2 + i]) * pattern_window) }
+    }
+    uxrom {
+      let last = of.programs / 16384
+      for i in 0..2 {
+        of.program_windows[i] = program_at(of, of.registers[0], 16384) + i * program_window
+        of.program_windows[2 + i] = program_at(of, sat(last - 1) & 0xFF, 16384) + i * program_window
+      }
+      set_patterns(&of, 0, 8, 0)
+    }
+    cnrom {
+      for i in 0..4 { of.program_windows[i] = program_at(of, i, program_window) }
+      set_patterns(&of, 0, 8, u32(of.registers[0] & 0x0F) * 8192)
+    }
+    axrom, dreams, bnrom {
+      let value = of.registers[0]
+      let bank: u32 = if of.kind == .dreams then value & 3 else if of.kind == .axrom then value & 15 else value
+      for i in 0..4 { of.program_windows[i] = program_at(of, bank * 4 + i, program_window) }
+      if of.kind == .axrom { of.wiring = if value & 0x10 != 0 then .high else .low }
+      set_patterns(&of, 0, 8, if of.kind == .dreams then u32(value >> 4) * 8192 else 0)
+    }
+  }
+  for i in 0..4 {
+    of.pages[i] = match of.wiring {
+      low { 0 }
+      high { 1 }
+      vertical { i & 1 }
+      horizontal { i >> 1 }
+      four { i }
+    }
+  }
+}
+
+// 240pee-bnrom switches the whole program without switching the nametable.
+example {
+  let image = stack([u8; 16 + 65536])
+  Views.copy(to = &image, from = [0x4Eu8, 0x45, 0x53, 0x1A, 4, 0, 0x21, 0x20])
+  let c = stack(DeckCartridges.Cartridge)
+  DeckCartridges.read(image, &c, none) == none and c.board == .bnrom
+  let b = stack(Board)
+  b.begin(c)
+  let chips = Chips(image = image, memory = [])
+  image[16] = 0xFF
+  b.write(chips, 0x8000, 0x11, 1)
+  b.program_windows[0] == 32784 and b.program_windows[3] == 57360 and b.wiring == .vertical
+  b.write(chips, 0x8000, 1, 2)
+  b.program_windows[0] == 16
+  image[7] = 0x28
+  image[8] = 0x10
+  DeckCartridges.read(image, &c, none) == DeckCartridges.Refusal.board
+}
+
+// The four Color Dreams images use the same sixteen latch values, one per program and pattern pair.
+example {
+  let image = stack([u8; 16 + 131072])
+  Views.copy(to = &image, from = [0x4Eu8, 0x45, 0x53, 0x1A, 4, 8, 0xB1])
+  let c = stack(DeckCartridges.Cartridge)
+  DeckCartridges.read(image, &c, none) == none and c.board == .dreams and c.work == 0
+  let b = stack(Board)
+  b.begin(c)
+  let chips = Chips(image = image, memory = [])
+  for i in 0..16u16 {
+    let value = u8((i >> 3) | ((i & 7) << 4))
+    image[16 + 32746 + i] = value
+    image[16 + 65514 + i] = value
+    b.write(chips, 0xFFEA + i, 0xFF, i)
+    b.program_windows[0] == 16 + (u32(i) >> 3) * 32768
+    b.pattern_windows[0] == 65552 + (u32(i) & 7) * 8192 and b.wiring == .vertical
+  }
+}
+
+// Streemerz_bundle boots in the last bank and can choose a 32 KiB pair and a CHR RAM page.
+example {
+  let b = stack(Board)
+  let chips = Chips(image = [], memory = [])
+  b.begin(DeckCartridges.Cartridge(board = .action53, programs = 524288, drawn = 32768))
+  b.program_windows[2] == 31 * 16384
+  b.write(chips, 0x5000, 0x81, 0)
+  b.write(chips, 0x8000, 5, 0)
+  b.write(chips, 0x5000, 0, 0)
+  b.write(chips, 0xFFFF, 0x13, 0)
+  b.program_windows[0] == 5 * 32768 and b.wiring == .high and b.pattern_windows[0] == 3 * 8192
+}
+
+// test28 switches each 16 KiB half independently, keeping the other at the outer bank.
+example {
+  let b = stack(Board)
+  let chips = Chips(image = [], memory = [])
+  b.begin(DeckCartridges.Cartridge(board = .action53, programs = 524288, drawn = 32768))
+  b.write(chips, 0x5FFF, 0x80, 0)
+  b.write(chips, 0x8000, 0x3E, 0)
+  b.write(chips, 0x5000, 1, 0)
+  b.write(chips, 0x8000, 0x13, 0)
+  b.program_windows[0] == 19 * 16384 and b.program_windows[2] == 31 * 16384 and b.wiring == .vertical
+  b.write(chips, 0x5000, 0x80, 0)
+  b.write(chips, 0x8000, 0x3B, 0)
+  b.program_windows[0] == 30 * 16384 and b.program_windows[2] == 19 * 16384 and b.wiring == .horizontal
+}
+
+// An MMC1 with more than 256 KiB of programs has the last line of its pattern banks choose the half, so where the two
+// halves of the patterns have their own banks the programs follow line 12 of the picture unit.
+positional fn outer(of: Board) -> u8 {
+  return if of.registers[control] & 0x10 != 0 and of.line then of.registers[patterns_high]
+      else of.registers[patterns_low]
+}
+
+positional fn map_serial_programs(of: &Board) {
+  if of.is_whole {
+    for i in 0..4 { of.program_windows[i] = program_at(of, i, program_window) }
+    return
+  }
+  let bank: u32 = of.registers[program] & 0x0F
+  let half: u32 = if of.programs > 1 << 18 then outer(of) & 0x10 else 0
+  let mode = (of.registers[control] >> 2) & 3
+  let low = if mode < 2 then bank & 0x0E else if mode == 2 then 0 else bank
+  let high = if mode < 2 then bank | 1 else if mode == 2 then bank else 0x0F
+  for i in 0..2 {
+    of.program_windows[i] = program_at(of, low | half, 16384) + i * program_window
+    of.program_windows[2 + i] = program_at(of, high | half, 16384) + i * program_window
+  }
+}
+
+/// Whether what the processor sees changes with line 12 of the picture unit: where the two halves of the patterns have
+/// their own banks, and these say different things of what else they choose.
+export fn follows_line(of: Board) -> bool {
+  if of.kind != .mmc1 or of.registers[control] & 0x10 == 0 { return false }
+  let others: u8 = (if of.programs > 1 << 18 or of.guards then 0x10 else 0)
+      | (if of.ram == 16384 then 0x08 else if of.ram == 32768 then 0x0C else 0)
+  return (of.registers[patterns_low] ^ of.registers[patterns_high]) & others != 0
+}
+
+// Where [address] from $6000 on lies in the memory, or `none` where nothing answers.
+positional fn ram_at(of: Board, address: u16, writes: bool) -> u32? {
+  if address < 0x6000 or of.ram == 0 { return none }
+  let inside: u32 = address & 0x1FFF
+  match of.kind {
+    plain, uxrom, cnrom, axrom, dreams, bnrom, vrc2a, action53 { }
+    mmc5 {
+      if writes and not (of.five.unlock_a and of.five.unlock_b) { return none }
+      var base = u32(of.five.work_bank & 7) * program_window
+      if address >= 0x8000 {
+        let slot = (address >> 13) & 3
+        if not of.five.uses_ram[slot] { return none }
+        base = of.program_windows[slot]
+      }
+      return (base | inside) & (of.ram - 1)
+    }
+    mmc1 {
+      if of.registers[program] & 0x10 != 0 or (of.guards and outer(of) & 0x10 != 0) { return none }
+      let bank: u32 = if of.ram == 16384 then (outer(of) >> 3) & 1
+          else if of.ram == 32768 then (outer(of) >> 2) & 3
+          else 0
+      return ((bank << 13) | inside) & (of.ram - 1)
+    }
+    mmc3 {
+      if of.chip == .mmc6 {
+        if address < 0x7000 { return none }
+        // Each half has its own read bit. Writing takes both bits of that pair.
+        let pair = if address & 0x0200 == 0 then of.protects >> 4 else of.protects >> 6
+        if pair & 2 == 0 or (writes and pair & 1 == 0) { return none }
+      } else if of.protects & 0x80 == 0 or (writes and of.protects & 0x40 != 0) {
+        return none
+      }
+    }
+  }
+  return inside & (of.ram - 1)
+}
+
+/// Where the byte that the processor finds at $6000 lies in [Chips.memory], if 8 KiB follow there that it can read and
+/// write without the board doing anything else.
+export positional fn plain_ram(of: Board) -> u32? {
+  if of.ram < 8192 { return none }
+  let _ = ram_at(of, 0x6000, true) else { return none }
+  return ram_at(of, 0x6000, false)
+}
+
+/// Whether a write to the program chip changes what the picture unit reads, or has to do with counting its lines.
+export positional fn shows(of: Board, address: u16, value: u8) -> bool {
+  match of.kind {
+    plain { return false }
+    action53, mmc5 { return true }
+    vrc2a { return address >= 0x9000 and address < 0xF000 and address >> 12 != 10 }
+    mmc1 { return (address >> 13) & 3 != program or follows_line(of = of) }
+    mmc3 {
+      if address >= 0xC000 { return true }
+      if address & 1 == 0 { return address >= 0xA000 or (of.select ^ value) & 0x80 != 0 }
+      return address < 0xA000 and of.select & 7 < 6
+    }
+    uxrom, bnrom { return false }
+    cnrom, dreams { return of.conflicts or value != of.registers[0] }
+    axrom { return of.conflicts or (value ^ of.registers[0]) & 0x10 != 0 }
+  }
+}
+
+/// Returns the byte at [address] from $4020 on, or [open] where the board leaves the bus alone.
+export positional fn read(of: Board, chips: Chips, address: u16, open: u8) -> u8 {
+  if of.kind == .mmc5 {
+    // MMC5A reports revision one in bit zero, independently of the PCM read mode.
+    if address == 0x5010 { return if of.five.audio.pcm_irq() then 0x81 else 1 }
+    if address == 0x5015 { return of.five.audio.pulse_status() }
+    if address == 0x5204 {
+      return (if of.five.pending then 0x80 else 0) | (if of.five.in_frame then 0x40 else 0)
+    }
+    let product = u16(of.five.factor_a) * of.five.factor_b
+    if address == 0x5205 { return u8(product & 255) }
+    if address == 0x5206 { return u8(product >> 8) }
+    if address >= 0x5C00 and address < 0x6000 and of.five.extra_mode >= 2 {
+      return chips.memory[of.ram + (address & 1023)] else open
+    }
+    if address >= 0x8000 and of.five.uses_ram[(address >> 13) & 3] {
+      let at = ram_at(of, address, false) else { return open }
+      return chips.memory[at] else open
+    }
+  }
+  if address >= 0x8000 {
+    return chips.image[u64(of.program_windows[(address >> 13) & 3]) + (address & 0x1FFF)] else open
+  }
+  if of.kind == .plain and of.programs == DeckCartridges.nrom368 and address >= 0x4800 {
+    return chips.image[u64(of.programs_at) + (address - 0x4000)] else open
+  }
+  if of.kind == .vrc2a and address >= 0x6000 and address < 0x7000 { return (open & 0xFE) | (of.latch & 1) }
+  let at = ram_at(of, address, false) else {
+    // If either half drives the bus, the other one reads as zero when disabled.
+    if of.chip == .mmc6 and address >= 0x7000 and of.protects & 0xA0 != 0 { return 0 }
+    return open
+  }
+  return chips.memory[at] else open
+}
+
+// nrom368/test1 starts at $4800, with no RAM over the second program window.
+example {
+  let image = stack([u8; 16 + 49152 + 8192])
+  Views.copy(to = &image, from = [0x4Eu8, 0x45, 0x53, 0x1A, 3, 1])
+  let c = stack(DeckCartridges.Cartridge)
+  DeckCartridges.read(image, &c, none) == none and c.work == 0
+  let b = stack(Board)
+  b.begin(c)
+  image[16 + 2048] = 1
+  image[16 + 8192] = 2
+  image[16 + 16384] = 3
+  image[16 + 49151] = 4
+  let chips = Chips(image = image, memory = [])
+  b.read(chips, 0x47FF, 5) == 5
+  b.read(chips, 0x4800, 0) == 1
+  b.write(chips, 0x6000, 42, 1)
+  b.read(chips, 0x6000, 0) == 2 and b.read(chips, 0x8000, 0) == 3 and b.read(chips, 0xFFFF, 0) == 4
+  image[6] = 2
+  DeckCartridges.read(image, &c, none) == DeckCartridges.Refusal.memory
+}
+
+/// Writes [value] at [address] from $4020 on. The number of the [cycle] is for a port that takes one write of two in a
+/// row.
+export positional fn write(of: &Board, chips: Chips, address: u16, value: u8, cycle: u64) {
+  if of.kind == .mmc5 and address < 0x6000 {
+    write_five(&of, chips, address, value)
+    return
+  }
+  if address < 0x8000 or of.kind == .mmc5 {
+    if of.kind == .action53 and address >= 0x5000 and address < 0x6000 {
+      of.select = ((value >> 6) & 2) | (value & 1)
+      return
+    }
+    if of.kind == .vrc2a and address >= 0x6000 and address < 0x7000 { of.latch = value & 1 return }
+    let at = ram_at(of, address, true) else {
+      if address >= 0x6000 { chips.unclaimed[address - 0x6000] = value else { return } }
+      return
+    }
+    chips.memory[at] = value else { return }
+    return
+  }
+  match of.kind {
+    plain, mmc5 { }
+    action53 {
+      of.registers[of.select & 3] = value
+      if of.select < 2 and of.registers[2] & 2 == 0 {
+        of.registers[2] = (of.registers[2] & 0xFE) | ((value >> 4) & 1)
+      }
+      map(&of)
+    }
+    vrc2a {
+      let port = address >> 12
+      if port == 8 {
+        of.select = value & 31
+      } else if port == 9 {
+        of.wiring = if value & 1 == 0 then .vertical else .horizontal
+      } else if port == 10 {
+        of.protects = value & 31
+      } else if port >= 11 and port <= 14 {
+        // A0 chooses the bank of the pair. A1 chooses its nibble. CHR ignores bit zero of the assembled byte.
+        let i = ((port - 11) << 1) | (address & 1)
+        let previous = of.registers[i]
+        of.registers[i] = if address & 2 == 0 then (previous & 0xF0) | (value & 15) else (previous & 15) | (value << 4)
+      } else {
+        return
+      }
+      map(&of)
+    }
+    mmc1 { write_serial(&of, address, value, cycle) }
+    mmc3 { write_lines(&of, address, value) }
+    uxrom, cnrom, axrom, dreams, bnrom {
+      of.registers[0] = if of.conflicts then value & read(of, chips, address, 0xFF) else value
+      map(&of)
+    }
+  }
+}
+
+// m22chrbankingtest/0-127 writes every nibble pair to the second CHR register.
+example {
+  let b = stack(Board)
+  let chips = Chips(image = [], memory = [])
+  b.begin(DeckCartridges.Cartridge(board = .vrc2a, programs = 16384, patterns = 131072))
+  for high in 0..16u8 {
+    b.write(chips, 0xB003, high, 0)
+    for low in 0..16u8 {
+      b.write(chips, 0xB001, low, 0)
+      b.pattern_windows[1] == (u32(high) * 8 + (low >> 1)) * 1024 and b.pattern_windows[0] == 0
+    }
+  }
+  b.write(chips, 0x6000, 1, 0)
+  b.read(chips, 0x6FFF, 0xAA) == 0xAB and b.read(chips, 0x7000, 0xAA) == 0xAA
+}
+
+positional fn write_five(of: &Board, chips: Chips, address: u16, value: u8) {
+  if address <= 0x5015 {
+    of.five.audio.write_audio(address, value)
+    update_irq(&of)
+    return
+  }
+  if address >= 0x5C00 {
+    let mode = of.five.extra_mode
+    if mode == 3 { return }
+    chips.memory[of.ram + (address & 1023)] = if mode == 2 or of.five.in_frame then value else 0 else { return }
+    return
+  }
+  if address >= 0x5114 and address <= 0x5117 {
+    of.five.banks[address & 3] = value
+    map(&of)
+    return
+  }
+  if address >= 0x5120 and address <= 0x512B {
+    let shift = 3 - (of.five.pattern_mode & 3)
+    of.five.tiles[address - 0x5120] = (((u16(of.five.upper) << 8) | value) << shift) & 1023
+    of.five.last_background = address >= 0x5128
+    map(&of)
+    return
+  }
+  match address {
+    0x5100 { of.five.program_mode = value & 3 map(&of) }
+    0x5101 { of.five.pattern_mode = value & 3 map(&of) }
+    0x5102 { of.five.unlock_a = value & 3 == 2 }
+    0x5103 { of.five.unlock_b = value & 3 == 1 }
+    0x5104 { of.five.extra_mode = value & 3 }
+    0x5105 { for i in 0..4 { of.pages[i] = (value >> (2 * i)) & 3 } }
+    0x5106 { of.five.fill_name = value }
+    0x5107 { of.five.fill_attribute = (value & 3) * 0x55 }
+    0x5113 { of.five.work_bank = value & 7 }
+    0x5130 { of.five.upper = value & 3 }
+    0x5200 { of.five.split_mode = value & 0xDF }
+    0x5201 { of.five.split_scroll = value }
+    0x5202 { of.five.split_bank = value }
+    0x5203 { of.latch = value }
+    0x5204 { of.counts = value & 0x80 != 0 update_irq(&of) }
+    0x5205 { of.five.factor_a = value }
+    0x5206 { of.five.factor_b = value }
+    else { }
+  }
+}
+
+// mmc5exram copies executable code into mode 2, then jumps there. Mode 3 protects that same memory.
+example {
+  let b = stack(Board)
+  let chips = Chips(image = [], memory = stack([u8; 8192 + 1024]))
+  b.begin(DeckCartridges.Cartridge(board = .mmc5, programs = 16384, patterns = 8192, work = 8192))
+  b.write(chips, 0x5104, 2, 0)
+  b.write(chips, 0x5C00, 0xA9, 0)
+  b.write(chips, 0x5FFF, 0x60, 0)
+  b.write(chips, 0x5104, 3, 0)
+  b.write(chips, 0x5C00, 0, 0)
+  b.read(chips, 0x5C00, 0) == 0xA9 and b.read(chips, 0x5FFF, 0) == 0x60
+  b.write(chips, 0x5104, 1, 0)
+  b.read(chips, 0x5C00, 0x55) == 0x55
+}
+
+example {
+  let b = stack(Board)
+  let chips = Chips(image = [], memory = stack([u8; 16384 + 1024]))
+  b.begin(DeckCartridges.Cartridge(board = .mmc5, programs = 131072, patterns = 8192, work = 16384))
+  b.program_windows[3] == 15 * 8192
+  b.write(chips, 0x5114, 1, 0)
+  b.write(chips, 0x8000, 47, 0)
+  b.read(chips, 0x8000, 0xFF) == 0
+  b.write(chips, 0x5102, 2, 0)
+  b.write(chips, 0x5103, 1, 0)
+  b.write(chips, 0x8000, 42, 0)
+  b.write(chips, 0x5113, 1, 0)
+  b.read(chips, 0x6000, 0) == 42
+  b.write(chips, 0x5100, 0, 0)
+  b.write(chips, 0x5117, 7, 0)
+  b.program_windows[0] == 32768 and b.program_windows[3] == 7 * 8192 and not b.five.uses_ram[0]
+  b.write(chips, 0x5205, 255, 0)
+  b.write(chips, 0x5206, 255, 0)
+  b.read(chips, 0x5205, 0) == 1 and b.read(chips, 0x5206, 0) == 254
+}
+
+/// The MMC5 recognizes the first attribute fetch after three equal nametable reads, including two dummy reads.
+export positional fn fetched(of: &Board, address: u16) {
+  let f = &of.five
+  f.idle = 0
+  if f.repeated == 3 {
+    f.repeated = 0
+    if not f.in_frame {
+      f.in_frame = true
+      of.counter = 0
+    } else {
+      wrap(of.counter += 1)
+      if of.counter == of.latch and of.latch != 0 {
+        f.pending = true
+        update_irq(&of)
+      }
+    }
+  }
+  if address & 0x3000 == 0x2000 {
+    f.repeated = if address == f.previous and f.repeated < 3 then f.repeated + 1 else 1
+    f.previous = address
+  } else {
+    f.repeated = 0
+  }
+}
+
+positional fn update_irq(of: &Board) {
+  of.irq = (of.counts and of.five.pending) or of.five.audio.pcm_irq()
+}
+
+/// All reads on the lower two program windows feed the PCM DAC in read mode, including DMA.
+export positional fn listen(of: &Board, address: u16, value: u8) {
+  if address >= 0x8000 and address < 0xC000 and of.five.audio.reads {
+    of.five.audio.sample_byte(value)
+    update_irq(&of)
+  }
+}
+
+// Each IRQ source stays asserted until its own register is read.
+example {
+  let b = stack(Board(kind = .mmc5))
+  let chips = Chips(image = [], memory = [])
+  b.write(chips, 0x5011, 0x5A, 0)
+  b.write(chips, 0x5011, 0, 1)
+  not b.irq and b.five.audio.dac == 0x5A
+  b.write(chips, 0x5010, 0x80, 2)
+  b.irq and b.read(chips, 0x5010, 0) == 0x81
+  b.five.pending = true
+  b.write(chips, 0x5204, 0x80, 3)
+  b.acknowledge(0x5010)
+  b.irq and b.read(chips, 0x5010, 0) == 1
+  b.write(chips, 0x5011, 0, 4)
+  b.acknowledge(0x5204)
+  b.irq and b.read(chips, 0x5204, 0) == 0
+  b.write(chips, 0x5011, 55, 5)
+  not b.irq and b.five.audio.dac == 55
+}
+
+/// A debugger peek leaves the IRQ pending. Only the processor acknowledges it.
+export positional fn acknowledge(of: &Board, address: u16) {
+  if address == 0x5010 {
+    of.five.audio.zero = false
+    update_irq(&of)
+    return
+  }
+  if address == 0xFFFA or address == 0xFFFB {
+    of.five.in_frame = false
+    of.five.repeated = 0
+    of.counter = 0
+  } else if address != 0x5204 {
+    return
+  }
+  of.five.pending = false
+  update_irq(&of)
+}
+
+// Firefly acknowledges a scanline IRQ, arms the next one and checks the status again.
+example {
+  let b = stack(Board(kind = .mmc5))
+  let chips = Chips(image = [], memory = [])
+  b.write(chips, 0x5203, 1, 0)
+  b.write(chips, 0x5204, 0x80, 0)
+  for line in 0..3u8 {
+    for i in 0..3 { b.fetched(0x2000) }
+    not b.irq
+    b.fetched(0x23C0)
+    if line == 0 {
+      not b.irq and b.read(chips, 0x5204, 0) == 0x40
+    } else {
+      b.irq and b.read(chips, 0x5204, 0) == 0xC0
+      b.acknowledge(0x5204)
+      not b.irq and b.read(chips, 0x5204, 0) == 0x40
+      b.write(chips, 0x5203, line + 1, 0)
+    }
+  }
+  b.acknowledge(0xFFFA)
+  b.read(chips, 0x5204, 0) == 0
+}
+
+positional fn write_serial(of: &Board, address: u16, value: u8, cycle: u64) {
+  let follows = cycle < 2 + of.wrote_at
+  of.wrote_at = cycle
+  // An instruction that changes a byte writes twice in a row. The bit that empties the port counts in both of them.
+  if value & 0x80 != 0 {
+    of.shift = shift_empty
+    of.registers[control] = of.registers[control] | 0x0C
+    map(&of)
+    return
+  }
+  if follows { return }
+  let is_full = of.shift & 1 != 0
+  of.shift = (of.shift >> 1) | ((value & 1) << 4)
+  if not is_full { return }
+  of.registers[(address >> 13) & 3] = of.shift
+  of.shift = shift_empty
+  map(&of)
+}
+
+positional fn write_lines(of: &Board, address: u16, value: u8) {
+  let is_odd = address & 1 != 0
+  match (address >> 13) & 3 {
+    0 {
+      if is_odd {
+        of.registers[of.select & 7] = value
+      } else {
+        of.select = value
+        if of.chip == .mmc6 and value & 0x20 == 0 { of.protects = 0 }
+      }
+      map(&of)
+    }
+    1 {
+      if is_odd {
+        if of.chip != .mmc6 or of.select & 0x20 != 0 { of.protects = value }
+      } else if of.wiring != .four {
+        of.wiring = if value & 1 != 0 then .horizontal else .vertical
+        map(&of)
+      }
+    }
+    2 {
+      if is_odd {
+        of.counter = 0
+        of.reloads = true
+      } else {
+        of.latch = value
+      }
+    }
+    else {
+      of.counts = is_odd
+      if not is_odd { of.irq = false }
+    }
+  }
+}
+
+example {
+  let b = stack(Board)
+  let chips = Chips(image = [], memory = &stack([u8; 1024]))
+  b.begin(DeckCartridges.Cartridge(board = .mmc3, chip = .mmc6, kept = 1024))
+  plain_ram(b) == none
+  b.write(chips, 0xA001, 0xF0, 0)
+  b.write(chips, 0x8000, 0x20, 1)
+  b.read(chips, 0x7000, 0xAB) == 0xAB
+  b.write(chips, 0xA001, 0x30, 2)
+  b.write(chips, 0x7000, 42, 3)
+  b.write(chips, 0x7200, 99, 4)
+  b.read(chips, 0x7400, 0xAB) == 42 and b.read(chips, 0x7200, 0xAB) == 0
+  b.read(chips, 0x6000, 0xAB) == 0xAB
+  b.write(chips, 0xA001, 0xE0, 5)
+  b.write(chips, 0x7000, 11, 6)
+  b.read(chips, 0x7000, 0xAB) == 42 and b.read(chips, 0x7200, 0xAB) == 0
+  b.write(chips, 0x7E00, 77, 7)
+  b.write(chips, 0xA001, 0x90, 8)
+  b.write(chips, 0x7000, 15, 9)
+  b.write(chips, 0x7200, 16, 10)
+  b.read(chips, 0x7000, 0xAB) == 0 and b.read(chips, 0x7200, 0xAB) == 77
+  b.write(chips, 0x8000, 0, 11)
+  b.write(chips, 0x8000, 0x20, 12)
+  b.read(chips, 0x7200, 0xAB) == 0xAB
+  b.write(chips, 0xA001, 0xA0, 13)
+  b.read(chips, 0x7000, 0) == 42 and b.read(chips, 0x7200, 0) == 77
+}
+
+/// Where a byte of the patterns lies, in [Chips.memory] or in [Chips.image] as [Board.draws] says.
+export positional fn pattern_at(of: Board, address: u16) -> u32 {
+  return wrap(of.pattern_windows[(address >> 10) & 7] + (address & 0x3FF))
+}
+
+/// Returns the byte of the patterns that lies at [at], a place that [pattern_at] gave, or 0 where none does.
+export positional fn pattern_byte(of: Board, chips: Chips, at: u32) -> u8 {
+  return if of.draws then (chips.memory[at] else 0) else (chips.image[at] else 0)
+}
+
+/// Returns a byte of the patterns.
+export positional fn read_pattern(of: Board, chips: Chips, address: u16) -> u8 {
+  return pattern_byte(of, chips, pattern_at(of, address))
+}
+
+/// Writes a byte of the patterns, where they are drawn.
+export positional fn write_pattern(of: Board, chips: Chips, address: u16, value: u8) {
+  if not of.draws { return }
+  chips.memory[pattern_at(of, address)] = value else { return }
+}
+
+// oam3 declares a single KiB of CHR RAM on AxROM. All eight windows see the same byte.
+example {
+  let image = stack([u8; 16 + 16384])
+  Views.copy(to = &image, from = [0x4Eu8, 0x45, 0x53, 0x1A, 1, 0, 0x70, 8, 0, 0, 0, 4])
+  let c = stack(DeckCartridges.Cartridge)
+  DeckCartridges.read(image, &c, none) == none and c.drawn == 1024
+  let b = stack(Board)
+  b.begin(c)
+  let chips = Chips(image = image, memory = stack([u8; 1024]))
+  b.write_pattern(chips, 0x1FFF, 0x55)
+  for i in 0..8u16 { b.read_pattern(chips, i * 1024 + 1023) == 0x55 }
+  image[11] = 3
+  DeckCartridges.read(image, &c, none) == DeckCartridges.Refusal.memory
+}
+
+// Half ticks of the clock in a cycle of the processor, and that at which its line M2 rises.
+const cycle_half_ticks: u64 = 24
+const rise: u64 = 9
+// An MMC3 takes a rise of line 12 for a new line of the picture where M2 has fallen three times since line 12 fell.
+const falls_least: u64 = 3
+
+/// Tells the board which address the picture unit has on its lines now, at the tick [now] of the clock.
+export positional fn see(of: &Board, address: u16, now: u64) {
+  let line = address & 0x1000 != 0
+  if line == of.line { return }
+  let since = of.low_since
+  of.line = line
+  of.low_since = if line then 0 else now
+  match of.kind {
+    plain, uxrom, cnrom, axrom, dreams, bnrom, vrc2a, action53, mmc5 { }
+    mmc1 { if of.programs > 1 << 18 { map_serial_programs(&of) } }
+    mmc3 { if line and falls_between(since, now, of.is_pal) >= falls_least { count_line(&of) } }
+  }
+}
+
+// How often M2 has fallen between two ticks, counting only falls whose rise was in there too.
+positional fn falls_between(from: u64, to: u64, pal: bool) -> u64 {
+  if from > 1 << 62 or to > 1 << 62 { return falls_least }
+  // The first cycle whose rise is not before [from], and the cycle that [to] lies in.
+  // On the 2A07 M2 stays high for 19 half ticks out of 32.
+  let span = if pal then 32u64 else cycle_half_ticks
+  let rises = if pal then 13u64 else rise
+  let first = (2 * from + span - 1 - rises) / span
+  let last = max(2 * to, 1) - 1
+  return sat(last / span - first)
+}
+
+example {
+  // Ticks 0 to 12 are a cycle that rises at 4.5 and falls at 12. The fall on the last tick itself is not over.
+  falls_between(0, 12, false) == 0
+      and falls_between(0, 13, false) == 1
+      and falls_between(4, 13, false) == 1
+      and falls_between(5, 13, false) == 0
+  falls_between(5, 25, false) == 1 and falls_between(0, 37, false) == 3
+}
+
+example {
+  falls_between(0, 48, true) == 2 and falls_between(0, 49, true) == 3
+  falls_between(6, 17, true) == 1 and falls_between(7, 17, true) == 0
+}
+
+positional fn count_line(of: &Board) {
+  let before = of.counter
+  if before == 0 or of.reloads { of.counter = of.latch } else { of.counter = before - 1 }
+  // The alternate MMC3 or MMC6 asks only where the counter came down to 0, or was told to load one.
+  if of.counter == 0 and of.counts and (of.chip == .standard or before != 0 or of.reloads) { of.irq = true }
+  of.reloads = false
+}
+
+// A qualified A12 rise after a forced reload can interrupt on every chip. A natural zero-to-zero reload differs.
+example {
+  for chip in stack([DeckCartridges.Mapper4.standard, DeckCartridges.Mapper4.alternate, DeckCartridges.Mapper4.mmc6]) {
+    let b = stack(Board)
+    b.begin(DeckCartridges.Cartridge(board = .mmc3, chip = chip))
+    write_lines(&b, 0xC000, 1)
+    write_lines(&b, 0xC001, 0)
+    write_lines(&b, 0xE001, 0)
+    b.see(0x1000, 48)
+    b.counter == 1 and not b.irq
+    write_lines(&b, 0xC000, 0)
+    b.see(0, 60)
+    b.see(0x1000, 108)
+    b.counter == 0 and b.irq
+    for i in 0..4u64 {
+      write_lines(&b, 0xE000, 0)
+      write_lines(&b, 0xE001, 0)
+      b.see(0, 120 + 60 * i)
+      b.see(0x1000, 168 + 60 * i)
+      b.irq == (chip == .standard)
+    }
+    write_lines(&b, 0xE000, 0)
+    write_lines(&b, 0xE001, 0)
+    write_lines(&b, 0xC001, 0)
+    not b.irq
+    b.see(0, 360)
+    b.see(0x1000, 408)
+    b.irq and not b.reloads
+  }
+}
+
+// What a board with a latch shows after a write, in a cartridge whose every 8 KiB begin with their own number.
+positional fn shown(
+  kind: DeckCartridges.Board,
+  programs: u32 in 1..=64,
+  conflicts: bool,
+  writes: [u8],
+  is: [u8],
+) -> bool {
+  let image = stack([u8; 1 << 19])
+  for i in 0..64u32 { image[i * program_window] = u8(i) }
+  let of = stack(Board)
+  let chips = Chips(image = image, memory = &stack([u8; 8192]))
+  of.begin(DeckCartridges.Cartridge(
+    board = kind,
+    conflicts = conflicts,
+    programs = programs * program_window,
+    patterns_at = 1 << 18,
+    patterns = if kind == .cnrom then 1 << 15 else 8192,
+  ))
+  for value in writes { write(&of, chips, 0x8000, value, 0) }
+  let to = stack([u8; 6])
+  for i in 0..4u16 { to[i] = read(of, chips, 0x8000 + 0x2000 * i, 0xFF) }
+  to[4] = read_pattern(of, chips, 0)
+  to[5] = u8(of.pages[3])
+  return to == is
+}
+
+example {
+  // The last 16 KiB stay, whatever the latch says, and a number past the end comes round.
+  shown(.uxrom, 16, false, [], [0, 1, 14, 15, 32, 1])
+  shown(.uxrom, 16, false, [5], [10, 11, 14, 15, 32, 1])
+  shown(.uxrom, 16, false, [9], [2, 3, 14, 15, 32, 1])
+  // The patterns, which lie behind the first 32 numbers.
+  shown(.cnrom, 4, false, [2], [0, 1, 2, 3, 34, 1])
+  shown(.cnrom, 2, false, [0x33], [0, 1, 0, 1, 35, 1])
+  // All 32 KiB at once, and the page of picture memory.
+  shown(.axrom, 32, false, [3], [12, 13, 14, 15, 32, 0])
+  shown(.axrom, 32, false, [0x11], [4, 5, 6, 7, 32, 1])
+  // The first byte of the chip is 0 here, so nothing gets past it. Behind bank 1 there is a 2.
+  shown(.uxrom, 16, true, [5], [0, 1, 14, 15, 32, 1])
+  shown(.uxrom, 16, false, [1], [2, 3, 14, 15, 32, 1])
+}
+
+// Has an MMC1 take a [value] for the register that [address] stands for, a bit with each write.
+positional fn load_serial(of: &Board, chips: Chips, address: u16, value: u8, cycle: u64) {
+  for i in 0..5u32 { write(&of, chips, address, value >> i, wrap(cycle + 4 * i)) }
+}
+
+example {
+  let image = stack([u8; 1 << 17])
+  for i in 0..16u32 { image[i * program_window] = u8(i) }
+  let chips = Chips(image = image, memory = &stack([u8; 16384]))
+  let of = stack(Board)
+  let cartridge = stack(DeckCartridges.Cartridge)
+  cartridge.board = .mmc1
+  cartridge.programs = 1 << 17
+  cartridge.drawn = 8192
+  cartridge.kept = 8192
+  cartridge.guards = true
+  of.begin(cartridge)
+  load_serial(&of, chips, 0xE000, 3, 100)
+  read(of, chips, 0x8000, 0xFF) == 6 and read(of, chips, 0xC000, 0xFF) == 14
+  // The second of two writes in a row does nothing, and the port has one bit of five.
+  write(&of, chips, 0xE000, 1, 200)
+  write(&of, chips, 0xE000, 1, 201)
+  of.shift == 0x18
+  // But if it empties the port, it does that.
+  write(&of, chips, 0xE000, 0, 210)
+  write(&of, chips, 0xE000, 0x80, 211)
+  of.shift == shift_empty
+  // The memory answers until a bank of patterns turns it off.
+  write(&of, chips, 0x6000, 42, 220)
+  read(of, chips, 0x6000, 0xFF) == 42 and plain_ram(of) == 0
+  load_serial(&of, chips, 0xA000, 0x10, 300)
+  write(&of, chips, 0x6000, 7, 330)
+  read(of, chips, 0x6000, 0xFF) == 0xFF and plain_ram(of) == none
+  // With two banks that say different things it hangs on the half that the picture unit reads.
+  load_serial(&of, chips, 0x8000, 0x1C, 400)
+  of.follows_line() and of.watches()
+  see(&of, 0x1000, 0)
+  read(of, chips, 0x6000, 0xFF) == 42
+  load_serial(&of, chips, 0xC000, 0x10, 500)
+  not of.follows_line() and read(of, chips, 0x6000, 0xFF) == 0xFF
+  load_serial(&of, chips, 0xA000, 0, 600)
+  load_serial(&of, chips, 0xC000, 0, 700)
+  read(of, chips, 0x6000, 0xFF) == 42
+  // A cartridge that does not say how much memory it has keeps it.
+  cartridge.guards = false
+  of.begin(cartridge)
+  load_serial(&of, chips, 0xA000, 0x10, 800)
+  read(of, chips, 0x6000, 0xFF) == 42
+  // Where the chip does not choose the programs they stay.
+  cartridge.is_whole = true
+  cartridge.programs = 32768
+  of.begin(cartridge)
+  load_serial(&of, chips, 0xE000, 1, 900)
+  all(for i in 0..4u16 { read(of, chips, 0x8000 + 0x2000 * i, 0xFF) == i })
+}

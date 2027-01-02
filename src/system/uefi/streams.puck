@@ -1,12 +1,10 @@
-/// Standard output and error on UEFI firmware ([Services.Streams]), written through
+/// Standard output and error on UEFI firmware ([Streams]), written through
 /// `EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL->OutputString` (UEFI §12.4) as UCS-2 with `\r\n` line endings. Standard input reads
 /// nothing.
-raw module Streams
+module UefiStreams implements Streams
 import Firmware
 import Services
-import Startup
-
-const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write, replace = replace)
+import UefiStartup
 
 // Linux `errno.h` numbers.
 const no_file_open: u32 = 9
@@ -22,9 +20,9 @@ const io_error: u32 = 5
 
 export fn write(stream: u64, bytes: [u8]) -> Services.Answer {
   if stream != 1 and stream != 2 { return Services.Answer(code = no_file_open) }
-  let out = Startup.console_out()
-  if out == null { return Services.Answer(code = no_file_open) }
-  if not Firmware.print(out, bytes) { return Services.Answer(code = io_error) }
+  let out = unsafe { UefiStartup.console_out() }
+  if unsafe { out == null } { return Services.Answer(code = no_file_open) }
+  if unsafe { not Firmware.print(out, bytes) } { return Services.Answer(code = io_error) }
   return Services.Answer(value = length(bytes))
 }
 

@@ -13,7 +13,7 @@
 /// It takes minutes and says much, so what was wrong stands once more at its end, with whether `spec/states.txt` was
 /// written. That all worlds can be composed together is asked first, since the rest would be played for nothing. `puckc
 /// states pinball` plays that world and its replays alone.
-raw module Witnessing
+module Witnessing
 import Apart
 import CommandLine
 import CommandLines
@@ -68,6 +68,45 @@ positional fn stopped(m: &Shell.Shell) -> u32 {
   return ended()
 }
 
+// The folders of `out` below which `puckc states` keeps stores.
+const kept_below: [[u8]] = ["/out/states", "/out/one", "/out/watched", "/out/saves"]
+
+// Whether a run for [asked] in the checkout at [home] may take files away everywhere that it does. Else this names each
+// folder that holds files and no marker: one of those that it takes files from, or a store of a run before.
+positional fn can_take(m: &Shell.Shell, home: [u8], asked: OneWorld.Asked) -> bool {
+  let folders = stack(Lists.List(Shell.Path))
+  m.room.push(&folders, Shell.Path(text = Apart.said_folder(&m, home)))
+  m.room.push(&folders, Shell.Path(text = m.room.joined([home, "/out/states/cache"])))
+  if not OneWorld.taken_from(&m, home, asked, &folders) { return false }
+  let stopped = stack(Lists.List(Shell.Path))
+  for one in folders.used() { if m.is_unmarked(one.text) { m.room.push(&stopped, one) } }
+  for below in kept_below {
+    let open = stack(Lists.List(Shell.Path))
+    m.room.push(&open, Shell.Path(text = m.room.joined([home, below])))
+    var next: u32 = 0
+    while next < open.count bound greatest(u32) {
+      let one = open.used()[next] else { break }
+      next += 1
+      let inside = stack(Lists.List(Shell.Path))
+      if not m.list(one.text, true, &inside) { return false }
+      // A store is the folder that holds `objects`. What lies in that is not looked at.
+      if any(for folder in inside.used() { Paths.name_of(folder.text) == "objects" }) {
+        if m.is_unmarked(one.text) { m.room.push(&stopped, one) }
+        continue
+      }
+      for folder in inside.used() { m.room.push(&open, folder) }
+    }
+  }
+  if stopped.count == 0 { return true }
+  Shell.warn("puckc: `states` takes files away in these folders, which hold files and no `")
+  Shell.warn(Shell.made_file)
+  Shell.warn("`, so it would stop at each. Nothing was touched and nothing was played:\n")
+  for one in stopped.used() { Shell.warn(m.room.joined(["  ", m.shown(one.text), "\n"])) }
+  Shell.warn("Do one of these two with each:\n1. If `puckc` made it and you put nothing of your own into it: put an ")
+  Shell.warn("empty file named `puck-made` into it.\n2. Else move it away, or remove it yourself.\n")
+  return false
+}
+
 // All of `puckc states`. Returns the exit code.
 positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let keep = CommandLines.given(&typed, CommandLine.opt_keep)
@@ -93,6 +132,9 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   if let part = CommandLines.value(&typed, CommandLine.opt_states_part) {
     return OneWorld.try_part(&m, &wrong, home, part)
   }
+  // What would stop the run much later is looked at now, all of it.
+  let asked_for = OneWorld.Asked(reach = if names.count == 0 then OneWorld.Reach.all else .these, names = names.used())
+  if not on_uefi and not can_take(&m, home, asked_for) { return CommandLine.failed }
   // Before anything is composed or played, what the runs of the last time said goes.
   let said = Apart.said_folder(&m, home)
   if not m.clear(said) { return 1 }
@@ -106,7 +148,6 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let folders = stack(Lists.List(Shell.Path))
   let there = stack(Lists.List(Shell.Path))
   if not m.list(m.room.joined([home, "/worlds"]), true, &there) { return 1 }
-  m.sort_paths(&there.used())
   for folder in there.used() {
     let name = Paths.name_of(folder.text)
     if names.count != 0 and not any(for one in names.used() { one.text == name }) { continue }
@@ -167,11 +208,7 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   m.sort_paths(&now.used())
   let file = m.room.joined([home, "/spec/states.txt"])
   let was = stack(Lists.List(Shell.Path))
-  let rest = stack(Texts.Cursor(rest = m.read(file) else ""))
-  while length(rest.rest) > 0 bound greatest(u32) {
-    let line = rest.read_part('\n')
-    if line != "" and (line[0] else '#') != '#' { m.room.push(&was, Shell.Path(text = line)) }
-  }
+  states_in(&m, m.read(file) else "", &was)
   for one in now.used() {
     let before = Stores.found(was.used(), Stores.world_of(one.text))
     if before == one.text { continue }
@@ -261,6 +298,27 @@ positional fn compared(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   Shell.say(if whole then " worlds end in" else " asked for, and each ends in")
   Shell.say(" the state that spec/states.txt says, as machine code, as both forms of WebAssembly, and with each tick played twice\n")
   return 0
+}
+
+// Puts the lines of [text], which is `spec/states.txt`, that say a state behind [to].
+positional fn states_in(m: &Shell.Shell, text: [u8], to: &Lists.List(Shell.Path)) {
+  let rest = stack(Texts.Cursor(rest = text))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = rest.read_line()
+    if line != "" and (line[0] else '#') != '#' { m.room.push(&to, Shell.Path(text = line)) }
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  let all = stack(Lists.List(Shell.Path))
+  states_in(&m, "# head\r\n\r\na tick 1 holds abc\r\nb tick 1 holds def\n", &all)
+  all.count == 2
+  let first = all.get(0) else { return false }
+  first.text == "a tick 1 holds abc"
 }
 
 // A replay, and the folder of the worlds that it plays.
@@ -370,12 +428,7 @@ example {
 // replay says.
 positional fn unplayed(code: u32, held: [u8], told: [u8]) -> [u8] {
   if code == 0 or held != "" { return "" }
-  let rest = stack(Texts.Cursor(rest = told))
-  var last: [u8] = ""
-  while length(rest.rest) > 0 bound greatest(u32) {
-    let line = Texts.trimmed(rest.read_part('\n'))
-    if line != "" { last = line }
-  }
+  let last = Texts.trimmed(Texts.last_part(Texts.trimmed(told), '\n'))
   if last == "" { return "the run ended and said nothing" }
   return if Texts.starts_with(text = last, front = "puckc: ") then (last[7..] else "") else last
 }
@@ -546,7 +599,7 @@ positional fn compare_on_uefi(
     m.room.push(&words, Shell.Path(text = out))
     for word in more { m.room.push(&words, Shell.Path(text = word)) }
     let told = stack(Lists.List(u8))
-    let code = Performing.play_watched(&m, words.used(), &told, null)
+    let code = unsafe { Performing.play_watched(&m, words.used(), &told, null) }
     if Os.times_asked() != 0 { return ended() }
     // The first boot that fails ends all of them: it can be the machine that fails, and then each further one is more
     // load on it.
@@ -570,11 +623,7 @@ positional fn compare_on_uefi(
   let file = m.room.joined([home, "/spec/states.txt"])
   let text = m.read(file) else { return Checkouts.cannot(&m, "read", file) }
   let was = stack(Lists.List(Shell.Path))
-  let rest = stack(Texts.Cursor(rest = text))
-  while length(rest.rest) > 0 bound greatest(u32) {
-    let line = rest.read_line()
-    if line != "" and (line[0] else '#') != '#' { m.room.push(&was, Shell.Path(text = line)) }
-  }
+  states_in(&m, text, &was)
   m.sort_paths(&was.used())
   m.sort_paths(&now.used())
   if not matches(was.used(), now.used(), whole) {
@@ -689,7 +738,7 @@ positional fn held_uefi(
   for word in more { m.room.push(&all, Shell.Path(text = word)) }
   let told = stack(Lists.List(u8))
   let lines = stack(Lists.List(Shell.Path))
-  if Performing.play_watched(&m, all.used(), &told, null) == 0 {
+  if unsafe { Performing.play_watched(&m, all.used(), &told, null) == 0 } {
     keep_ends(&m, told.used(), &wrong, &lines)
     m.sort_paths(&lines.used())
   }

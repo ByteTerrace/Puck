@@ -34,6 +34,7 @@ import IselRanges
 import Kinds
 import Lanewise
 import Lists
+import OwnCode
 import Pir
 import Spans
 import Supplies
@@ -241,7 +242,7 @@ positional fn gathers(c: &Edited.Code, w: &Work) -> bool {
   let params = c.carried(at)
   // By carried value the word that its marks make.
   let words = stack(Lists.List(u32))
-  for _ in 0..count { c.room.push(&words, nowhere) }
+  c.room.push_repeated(&words, nowhere, u64(count))
   while w.here < w.turns bound 64 {
     w.read.count = 0
     if not turn(&c, &w) { return false }
@@ -851,6 +852,7 @@ positional fn looked_up(
   asked: bool,
 ) -> Seen {
   if w.lane != 1 or w.element != 1 or table.type.kind.bytes() != 1 or kind.bytes() != 1 { return Seen() }
+  if OwnCode.is_unwritten(table, w.data) { return Seen() }
   let own = exact(&c, &w, index)
   if own.is != .number or own.fixed or own.low < 0 or own.high > 15 or own.high >= table.count { return Seen() }
   let top: u32 = clamp(own.high)
@@ -1222,16 +1224,20 @@ positional fn tried(turn: [u8], masks: bool, b: u32) -> Lanewise.Trial {
   let room = stack(Supplies.Supply)
   room.open(&from.source)
   let source = room.joined([
-    "module m\n\ntable @t u8 [0, 17, 34, 200, 68, 85, 102, 119, 136, 153, 170, 187]\n\n",
-    "fn @main(%a: ptr, %b: ptr, %n: u64, %x: u64) -> (u64, u64) effect sim {\n",
+    "module m\n\ntable @t u8 [0, 17, 34, 200, 68, 85, 102, 119, 136, 153, 170, 187]\n",
+    OwnCode.place_line(&room, "waits", "x"),
+    OwnCode.place_line(&room, "stays", ""),
+    "\nfn @main(%a: ptr, %b: ptr, %n: u64, %x: u64) -> (u64, u64) effect sim {\n",
     "  %zero = const u64 0\n  %none = const u32 0\n  %one = const u64 1\n  %bit = const u32 1\n",
     "  %end = const u64 32\n  %nil = const u8 0\n  %low = const u8 7\n",
     "  %less = const i32 -112\n  %naught = const i32 0\n",
     "  %last, %all = loop bound 32 ends carry(%i: u64 = %zero, %s: u32 = %none) -> (u64, u32) {\n",
     "    %p = index %b, %i, 1\n    %v = load u8, %p + 0\n    %w = load u8, %p + 1\n",
-    "    %next = add %i, %one\n    %more = lt %next, %end\n", turn,
+    "    %next = add %i, %one\n    %more = lt %next, %end\n",
+    turn,
     "    %r = if %c -> (u32) {\n      %h = wrap u32, %i\n      %j = prove %h, 0, 31\n      %k = shl.wrap %bit, %j\n      %o = or %s, %k\n",
-    "      yield %o\n    } else {\n      yield %s\n    }\n", "    next %next, %r while %more\n  }\n",
+    "      yield %o\n    } else {\n      yield %s\n    }\n",
+    "    next %next, %r while %more\n  }\n",
     "  %word = convert u64, %all\n  return %word, %last\n}\n"
   ])
   let t = stack(Lanewise.Trying)
@@ -1253,6 +1259,15 @@ const turns_with: [[u8]] = [
 // What the pass makes is right code, and gives what the loop gave.
 // They are so few that the interpreter comes to the end of all.
 property(how: u32 in 0..5, masks: bool) { tried(turns_with[how], masks, 37 * how + 1) == .same }
+
+// The bytes of a table that the linker still writes are not taken for what the program looks up.
+const looks_up_what_stays: [u8] = "    %y = and %v, %low\n    %z = prove %y, 0, 7\n    %u = lookup u8, @stays, %z\n    %c = ne %u, %nil\n"
+const looks_up_what_waits: [u8] = "    %y = and %v, %low\n    %z = prove %y, 0, 7\n    %u = lookup u8, @waits, %z\n    %c = ne %u, %nil\n"
+
+example {
+  tried(looks_up_what_stays, false, 3) == .same
+  tried(looks_up_what_waits, false, 3) == .refused
+}
 
 // The number of a turn is no number of a lane.
 example { tried("    %y = and %i, %one\n    %c = eq %y, %one\n", false, 0) == .refused }

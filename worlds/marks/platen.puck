@@ -20,7 +20,7 @@ fn strike(own: &State, seed: u32, at: u32 in 0..64, stamp: bool, melt: bool, fee
   var wood: i32 = 0
   let pan = i32(at) - 32
   for i in 0..samples {
-    bits = wrap(1664525 * bits + 1013904223)
+    bits = Lcg32.next(bits)
     let air = i32(bits >> 18) - 8192
     wood = sat(wood + sat(air - wood) / 6)
     let beat = i32(i)

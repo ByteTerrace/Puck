@@ -1,0 +1,58 @@
+/// What the game writes on the screen, in five languages: its own texts, and the words of everything that is said. Each
+/// letter is hidden behind all letters before it. The original has this in `string_table.c`.
+module Phrases
+import Cartridges
+import Levels
+
+export enum Language: u8 { english = 0 second = 1 third = 2 fourth = 3 fifth = 4 }
+/// Room for the texts of a file in one language.
+export const room: u32 = 16384
+/// The texts of a file, which all end with a 0.
+export struct Book without == {
+  count: u32 = 0
+  bytes: [u8; room]
+}
+const first_key: u8 = 0xF5
+
+positional fn start_of(file: [u8], language: Language) -> u32 {
+  return Cartridges.word_at(file, 4 + u32(u8(language)) * 4)
+}
+
+/// Reads the texts of a file, like `game_TXT`. False if they aren't there.
+export positional fn read(rom: [u8], path: [u8], language: Language, b: &Book) -> bool {
+  let file = Levels.file_of(rom, path)
+  let from = start_of(file, language)
+  b.count = Cartridges.half_at(file, 2)
+  let places = b.count * 2
+  var key = first_key
+  for i in 0..length(b.bytes) {
+    var c = file[wrap(from + i)] else 0
+    if i >= places {
+      c = c ^ key
+      key = key ^ c
+    }
+    b.bytes[i] = c
+  }
+  return length(file) != 0
+}
+/// The text [n] of them, without the 0.
+export positional fn text_of(b: Book, n: u32) -> [u8] {
+  if n >= b.count { return "" }
+  return Cartridges.name_at(b.bytes[..], Cartridges.half_at(b.bytes[..], wrap(n * 2)), 1024)
+}
+
+/// Writes the words of what is said, in capitals, and gives how many letters they have.
+export positional fn words_of(rom: [u8], n: u32, language: Language, to: &[u8]) -> u32 {
+  let file = Levels.file_of(rom, "voice_TXT")
+  let from = start_of(file, language)
+  if n >= Cartridges.half_at(file, 2) { return 0 }
+  let at = wrap(from + Cartridges.half_at(file, wrap(from + n * 2)))
+  var key = first_key
+  for i in 0..length(to) {
+    let c = (file[wrap(at + u32(i & 0xFFFF))] else 0) ^ key
+    if c == 0 { return u32(i & 0xFFFF) }
+    key = key ^ c
+    to[i] = if c >= 'a' and c <= 'z' then c - 32 else c
+  }
+  return u32(length(to) & 0xFFFF)
+}

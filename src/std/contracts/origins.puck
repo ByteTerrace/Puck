@@ -38,16 +38,12 @@ fn through(h: &Sha256.Hasher(u8), key: [u8]) { add_text(h = &h, text = key) }
 
 // Adds an element of an array to the way to a population.
 fn past(h: &Sha256.Hasher(u8), index: u32) {
-  let place = stack([u8; 4])
-  store(u32, place, index)
-  h.update(place)
+  h.update_number(index)
 }
 
 // Writes the number of a population that begins at [tick] to [out].
 fn numbered(h: &Sha256.Hasher(u8), tick: u64, out: &[u8; 4]) {
-  let when = stack([u8; 8])
-  store(u64, when, tick)
-  h.update(when)
+  h.update_number(tick)
   finish(h = &h, out = out)
 }
 
@@ -59,9 +55,8 @@ fn finish(h: &Sha256.Hasher(u8), out: &[u8]) {
 }
 
 fn add_text(h: &Sha256.Hasher(u8), text: [u8]) {
-  let count = stack([u8; 2])
-  store(u16, count, wrap(length(text)))
-  h.update(count)
+  let count: u16 = wrap(length(text))
+  h.update_number(count)
   h.update(text)
 }
 

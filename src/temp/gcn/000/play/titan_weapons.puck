@@ -1,0 +1,466 @@
+/// The four weapons of the Titan Dweevil, and what they send out. From `BigTreasureAttack.cpp` of the original.
+module TitanWeapons
+import Bearings
+import Captains
+import Casts
+import Foes
+import Frames
+import Gekkos
+import Pikis
+import Points
+import Pyramids
+import Senses
+import Settings
+import Sites
+import Terrains
+import Titans
+
+const zero: Gekkos.Single = Gekkos.zero
+const one: Gekkos.Single = Gekkos.one
+const two: Gekkos.Single = Gekkos.of("2")
+const n20: Gekkos.Single = Gekkos.of("20")
+const n150: Gekkos.Single = Gekkos.of("150")
+const tenth: Gekkos.Single = Gekkos.of("0.1")
+const backward: Gekkos.Single = Gekkos.of("-1000")
+const blue: u32 = 0
+positional fn chance_of(c: &Casts.Cast, much: Gekkos.Single) -> Gekkos.Single { return much.times(Casts.chance(&c)) }
+positional fn joint_at(c: Casts.Cast, f: u32 in 0..Casts.foes_most, w: u32 in 0..4) -> Points.Point {
+  return Frames.place_in(c.stances[Casts.foe_body(f)].frames[Foes.joint(c, f, 18 + w)])
+}
+
+// ---- What is out
+
+// Two of them may be on a floor.
+positional fn bag(c: Casts.Cast, f: u32 in 0..Casts.foes_most, w: u32 in 0..4) -> u32 in 0..8 {
+  return min(4 * (f % 2) + w, 7)
+}
+positional fn add(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  w: u32 in 0..4,
+  at: Points.Point,
+  way: Points.Point,
+  is_loose: bool,
+) {
+  let n: u32 in 0..Casts.flames_most = c.flames[bag(c, f, w)].count else { return }
+  c.flames[bag(c, f, w)].list[n] = Casts.Flame(at = at, way = way, part = zero, is_loose = is_loose, is_tied = false)
+  c.flames[bag(c, f, w)].count = n + 1
+}
+// One of them hits somebody, who flies off the [way] if it sparks. Captains whom it doesn't hurt are thrown back or stand.
+positional fn hit(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  w: u32 in 0..4,
+  who: u16 in 0..Casts.bodies_most,
+  way: Points.Point,
+) {
+  let harm = Foes.set(c, f, Settings.enemy_attack_damage)
+  if let i = Casts.piki_of(who) {
+    let _ = match w {
+      Titans.sparks { Pikis.shock(&c, i) }
+      Titans.fire { Pikis.scare(&c, i, .fire) }
+      Titans.gas { Pikis.scare(&c, i, .gas) }
+      Titans.water { Pikis.scare(&c, i, .water) }
+    }
+    return
+  }
+  let n: u32 in 0..2 = u32(who) else { return }
+  if w == Titans.sparks {
+    Captains.throw_back(&c, n, way, harm, Casts.foe_body(f))
+    return
+  }
+  if w != Titans.gas and Captains.can_be_hit(c, n) {
+    Captains.hit(&c, n, if w == Titans.fire then harm else zero)
+    return
+  }
+  if Casts.chance(&c).less(match w {
+    Titans.fire { Gekkos.of("0.33") }
+    Titans.gas { Gekkos.of("0.67") }
+    else { one }
+  }) {
+    Captains.fling(&c, n, zero, backward, zero, Casts.foe_body(f))
+  } else {
+    Captains.hit(&c, n, zero)
+  }
+}
+// `BigTreasureFireAttack::update`, and that of the gas: whether it is over.
+positional fn spread(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  w: u32 in 0..4,
+  n: u32 in 0..Casts.flames_most,
+) -> bool {
+  let is_fire = w == Titans.fire
+  var part = c.flames[bag(c, f, w)].list[n].part
+  if part.less(one) {
+    part = Gekkos.fused(if is_fire then Gekkos.of("3") else Gekkos.of("0.27"), c.world.time, part)
+    if part.above(one) { part = one }
+  }
+  c.flames[bag(c, f, w)].list[n].part = part
+  let scale = c.notes[f].n[Titans.scale]
+  let far = if is_fire then part.times(scale.times(Gekkos.of("200"))) else Gekkos.of("480").times(part)
+  let high = if is_fire then Gekkos.of("40").times(scale) else Gekkos.of("30")
+  let wide = if is_fire then Gekkos.of("25").times(scale)
+      else if part.above(Gekkos.half) then Gekkos.of("15")
+      else Gekkos.of("10")
+  let at = Points.plus(Points.times(c.flames[bag(c, f, w)].list[n].way, far), c.flames[bag(c, f, w)].list[n].at)
+  let s = stack(Pyramids.Search(
+    at = at,
+    radius = if is_fire then Gekkos.of("25") else Gekkos.of("15"),
+    in_squares = true,
+  ))
+  Pyramids.begin(&s, &c.near)
+  for _ in 0..1000 {
+    let who = Pyramids.next_near(&s, c.near) else { break }
+    let _ = Casts.is_near(&c, s, who)
+    if who >= Casts.first_foe or not c.bodies[who].is_alive { continue }
+    let there = Casts.place_of(c, who)
+    if not Gekkos.size_of(at.y.minus(there.y)).less(high)
+        or not Points.ground_square(at, there).less(wide.times(wide)) {
+      continue
+    }
+    hit(&c, f, w, who, Points.nowhere)
+  }
+  return not part.less(one)
+}
+// `BigTreasureWaterAttack::update`: whether it has burst.
+positional fn fall(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Casts.flames_most) -> bool {
+  let drop = &c.flames[bag(c, f, Titans.water)].list[n]
+  let time = c.world.time
+  drop.at = Points.Point(
+    x = Gekkos.fused(drop.way.x, time, drop.at.x),
+    y = Gekkos.fused(drop.way.y, time, drop.at.y),
+    z = Gekkos.fused(drop.way.z, time, drop.at.z),
+  )
+  drop.way.y = drop.way.y.minus(n20)
+  var at = drop.at
+  var wide = n20
+  let low = Sites.ground_at(c.site, at)
+  let bursts = at.y.less(low)
+  if bursts {
+    at.y = low
+    wide = Gekkos.of("30")
+  }
+  c.flames[bag(c, f, Titans.water)].list[n].at = at
+  let s = stack(Pyramids.Search(at = at, radius = Gekkos.of("30"), in_squares = true))
+  Pyramids.begin(&s, &c.near)
+  for _ in 0..1000 {
+    let who = Pyramids.next_near(&s, c.near) else { break }
+    let _ = Casts.is_near(&c, s, who)
+    if who >= Casts.first_foe or not c.bodies[who].is_alive { continue }
+    if Senses.square(at, Casts.place_of(c, who)).less(wide.times(wide)) {
+      hit(&c, f, Titans.water, who, Points.nowhere)
+    }
+  }
+  return bursts
+}
+// `BigTreasureElecAttack::update`.
+positional fn spark(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, n: u32 in 0..Casts.flames_most) {
+  let time = c.world.time
+  if c.flames[bag(c, f, Titans.sparks)].list[n].is_loose {
+    let from = c.flames[bag(c, f, Titans.sparks)].list[n].at
+    let m = stack(Terrains.Move(
+      at = Points.Point(x = from.x, y = from.y.plus(n20), z = from.z),
+      radius = n20,
+      velocity = c.flames[bag(c, f, Titans.sparks)].list[n].way,
+      bounce = c.notes[f].n[Titans.bounce],
+    ))
+    Terrains.trace(&m, c.site.ground, time)
+    let one_ball = &c.flames[bag(c, f, Titans.sparks)].list[n]
+    one_ball.at = Points.Point(x = m.at.x, y = m.at.y.minus(n20), z = m.at.z)
+    one_ball.way = m.velocity
+    if m.floor != Terrains.no_face {
+      let rub = c.notes[f].n[Titans.bounce + 1]
+      one_ball.way.x = one_ball.way.x.times(rub)
+      one_ball.way.z = one_ball.way.z.times(rub)
+    }
+    one_ball.way.y = one_ball.way.y.minus(n20)
+  } else {
+    c.flames[bag(c, f, Titans.sparks)].list[n].at = joint_at(c, f, Titans.sparks)
+  }
+  let next: u32 in 0..Casts.flames_most = n + 1 else { return }
+  if not c.flames[bag(c, f, Titans.sparks)].list[n].is_tied { return }
+  let at = c.flames[bag(c, f, Titans.sparks)].list[n].at
+  let off = Points.minus(c.flames[bag(c, f, Titans.sparks)].list[next].at, at)
+  let far = Points.length_of(off)
+  let along = Points.way_of(off)
+  let aside = Points.way_of(Points.cross(along, Points.Point(x = zero, y = one, z = zero)))
+  let above = Points.way_of(Points.cross(aside, along))
+  let half = Gekkos.half.times(far)
+  let s = stack(Pyramids.Search(
+    at = Points.plus(Points.times(along, half), at),
+    radius = Gekkos.of("15").plus(half),
+    in_squares = true,
+  ))
+  Pyramids.begin(&s, &c.near)
+  for _ in 0..1000 {
+    let who = Pyramids.next_near(&s, c.near) else { break }
+    let _ = Casts.is_near(&c, s, who)
+    if who >= Casts.first_foe or not c.bodies[who].is_alive { continue }
+    let there = Points.minus(Casts.place_of(c, who), at)
+    let side = Points.dot(aside, there)
+    if not Gekkos.size_of(side).less(Gekkos.of("10")) or not Gekkos.size_of(Points.dot(above, there)).less(n20) {
+      continue
+    }
+    let long = Points.dot(along, there)
+    if not long.above(zero) or not long.less(far) { continue }
+    let way = Points.way_of(Points.Point(x = side.times(aside.x), y = zero, z = side.times(aside.z)))
+    hit(&c, f, Titans.sparks, who, Points.Point(x = way.x.times(n150), y = n150, z = way.z.times(n150)))
+  }
+}
+positional fn run_all(c: &Casts.Cast, f: u32 in 0..Casts.foes_most, w: u32 in 0..4) {
+  var left: u32 in 0..=Casts.flames_most = 0
+  for n in 0..Casts.flames_most {
+    if n >= c.flames[bag(c, f, w)].count { break }
+    let is_over = match w {
+      Titans.sparks {
+        spark(&c, f, n)
+        false
+      }
+      Titans.water { fall(&c, f, n) }
+      else { spread(&c, f, w, n) }
+    }
+    if is_over { continue }
+    let kept = c.flames[bag(c, f, w)].list[n]
+    if left < Casts.flames_most {
+      c.flames[bag(c, f, w)].list[left] = Casts.Flame(
+        at = kept.at,
+        way = kept.way,
+        part = kept.part,
+        is_loose = kept.is_loose,
+        is_tied = kept.is_tied,
+      )
+      left += 1
+    }
+  }
+  c.flames[bag(c, f, w)].count = left
+}
+
+// ---- What sends it out
+
+// `updateFireEmitPosition` and `startNewFireList`.
+positional fn look_along(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let muzzle = &c.stances[Casts.foe_body(f)].frames[Foes.joint(c, f, 18 + Titans.fire)]
+  c.notes[f].p[Titans.fire_way] = Points.Point(x = muzzle.rows[0][0], y = muzzle.rows[1][0], z = muzzle.rows[2][0])
+  c.notes[f].p[Titans.fire_at] = Frames.place_in(muzzle)
+}
+positional fn blaze(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  var at = c.notes[f].p[Titans.fire_at]
+  at.y = at.y.minus(Gekkos.of("25"))
+  add(&c, f, Titans.fire, at, c.notes[f].p[Titans.fire_way], true)
+}
+// `startNewGasList`: one for each of its arms.
+positional fn puff(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  var at = c.notes[f].p[Titans.gas_at]
+  at.y = at.y.minus(Gekkos.of("15"))
+  for i in 0..4u32 {
+    if i32(i) >= c.notes[f].k[Titans.arms] { break }
+    let way = c.notes[f].n[Titans.arm + i]
+    add(&c, f, Titans.gas, at, Points.Point(x = Bearings.sine(way), y = zero, z = Bearings.cosine(way)), true)
+  }
+}
+// `getWaterTargetCreature`.
+positional fn choose_wet(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) -> u16 in 0..Casts.bodies_most? {
+  let all = stack([u32; Casts.pikis_most])
+  var many: u32 in 0..=Casts.pikis_most = 0
+  for i in 0..Casts.pikis_most {
+    if not c.pikis[i].is_there
+        or not c.bodies[Casts.body_of(i)].is_alive
+        or c.pikis[i].act == Casts.goes_after
+        or c.members[i].color == blue {
+      continue
+    }
+    if many < Casts.pikis_most {
+      all[many] = i
+      many += 1
+    }
+  }
+  if many == 0 { return Senses.nearest_captain(c, f, Gekkos.of("180"), Gekkos.of("1280")) }
+  let n: u32 in 0..Casts.pikis_most = u32(Gekkos.whole(i32(many)).times(Casts.chance(&c)).cut()) else { return none }
+  let i: u32 in 0..Casts.pikis_most = all[n] else { return none }
+  return Casts.body_of(i)
+}
+// `startNewWaterList`.
+positional fn throw_drop(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  if c.flames[bag(c, f, Titans.water)].count >= 16 { return }
+  let from = c.notes[f].p[Titans.water_at]
+  var to = Senses.at_of(c, f)
+  if let who = choose_wet(&c, f) {
+    to = Casts.place_of(c, who)
+  } else {
+    let far = chance_of(&c, Gekkos.of("500"))
+    let way = chance_of(&c, Bearings.turn)
+    to.x = Gekkos.fused(far, Bearings.sine(way), to.x)
+    to.z = Gekkos.fused(far, Bearings.cosine(way), to.z)
+  }
+  let most = c.notes[f].n[Titans.water_far]
+  var far = Points.ground_length(Points.minus(to, from)).plus(chance_of(&c, two.times(most)).minus(most))
+  if far.less(one) { far = one }
+  let time = c.world.time
+  let up = Gekkos.of("350").over(time).over(n20)
+  let speed = Gekkos.half.times(far).over(up.over(n20)).over(time)
+  let off = c.notes[f].n[Titans.water_angle]
+  let way = Bearings.angle(to.x.minus(from.x), to.z.minus(from.z)).plus(chance_of(&c, two.times(off)).minus(off))
+  add(
+    &c,
+    f,
+    Titans.water,
+    from,
+    Points.Point(x = speed.times(Bearings.sine(way)), y = up, z = speed.times(Bearings.cosine(way))),
+    true,
+  )
+}
+// `startNewElecList`: one more of them sparks over to the next.
+positional fn tie(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let many = c.flames[bag(c, f, Titans.sparks)].count
+  for n in 0..Casts.flames_most {
+    if i32(n) > c.notes[f].k[Titans.tied] or n + 1 >= many { break }
+    c.flames[bag(c, f, Titans.sparks)].list[n].is_tied = true
+  }
+  c.notes[f].n[Titans.second_timer] = zero
+  wrap(c.notes[f].k[Titans.tied] += 1)
+}
+positional fn take(
+  c: &Casts.Cast,
+  f: u32 in 0..Casts.foes_most,
+  n: u32 in 0..Casts.notes_most,
+  from: u32 in 0..Casts.rest_most,
+) { c.notes[f].n[n] = Foes.rest(c, f, from) }
+/// `startAttack`.
+export positional fn begin(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let w: u32 in 0..4 = c.notes[f].k[Titans.attack] else { return }
+  if c.notes[f].k[Titans.is_on + w] != 0 { return }
+  c.notes[f].k[Titans.is_on + w] = 1
+  c.notes[f].n[Titans.first_timer] = zero
+  c.notes[f].n[Titans.second_timer] = zero
+  let is_calm = Titans.is_calm(c, f, w)
+  match w {
+    Titans.fire {
+      take(&c, f, Titans.scale, if is_calm then 51 else 52)
+      look_along(&c, f)
+      blaze(&c, f)
+    }
+    Titans.gas {
+      if is_calm {
+        c.notes[f].k[Titans.arms] = 3
+        take(&c, f, Titans.gas_speed, 53)
+        c.notes[f].n[Titans.gas_turn] = Gekkos.of("30")
+      } else {
+        let turns_late = Casts.chance(&c).less(Gekkos.half)
+        c.notes[f].k[Titans.arms] = 4
+        take(&c, f, Titans.gas_speed, 54)
+        take(&c, f, Titans.gas_turn, if turns_late then 55 else 56)
+      }
+      c.notes[f].k[Titans.is_clockwise] = if Casts.chance(&c).less(Gekkos.half) then 1 else 0
+      c.notes[f].p[Titans.gas_at] = joint_at(c, f, w)
+      let way = chance_of(&c, Bearings.turn)
+      let many = c.notes[f].k[Titans.arms]
+      let wide = Bearings.turn.over(Gekkos.whole(many))
+      for i in 0..4u32 {
+        if i32(i) < many { c.notes[f].n[Titans.arm + i] = Gekkos.fused(wide, Gekkos.whole(i32(i)), way) }
+      }
+      puff(&c, f)
+    }
+    Titans.water {
+      let from: u32 in 57..=60 = if is_calm then 57 else 60
+      take(&c, f, Titans.water_wait, from)
+      take(&c, f, Titans.water_angle, from + 1)
+      take(&c, f, Titans.water_far, from + 2)
+      c.notes[f].p[Titans.water_at] = joint_at(c, f, w)
+      throw_drop(&c, f)
+    }
+    Titans.sparks {
+      let is_first = Casts.chance(&c).less(Gekkos.half)
+      let from: u32 in 15..=42 = if is_calm then (if is_first then 15 else 24) else (if is_first then 33 else 42)
+      for i in 0..8u32 { take(&c, f, Titans.bounce + i, from + i) }
+      let most = Foes.rest(c, f, from + 8).cut()
+      c.notes[f].k[Titans.most_balls] = most
+      c.notes[f].k[Titans.tied] = if c.notes[f].n[Titans.each].same(zero) then most else 0
+      let at = joint_at(c, f, w)
+      add(&c, f, w, at, Points.nowhere, false)
+      var way = chance_of(&c, Bearings.turn)
+      let wide = Bearings.turn.over(Gekkos.whole(most))
+      for i in 0..16i32 {
+        if i >= most { break }
+        let angle = way.plus(chance_of(&c, Gekkos.of("0.2")).minus(tenth))
+        let fast = c.notes[f].n[Titans.bounce + 2].plus(chance_of(&c, c.notes[f].n[Titans.bounce + 3]))
+        let up = c.notes[f].n[Titans.bounce + 4].plus(chance_of(&c, c.notes[f].n[Titans.bounce + 5]))
+        way = way.plus(wide)
+        add(
+          &c,
+          f,
+          w,
+          at,
+          Points.Point(x = fast.times(Bearings.sine(angle)), y = up, z = fast.times(Bearings.cosine(angle))),
+          true,
+        )
+      }
+    }
+  }
+}
+/// `finishAttack`. What burns, drifts or falls goes on until it is over.
+export positional fn end(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  for w in 0..4u32 { c.notes[f].k[Titans.is_on + w] = 0 }
+  c.flames[bag(c, f, Titans.sparks)].count = 0
+}
+/// `BigTreasureAttackMgr::update`.
+export positional fn go_on(c: &Casts.Cast, f: u32 in 0..Casts.foes_most) {
+  let is_stone = Foes.has(c, f, Casts.is_stone)
+  run_all(&c, f, Titans.fire)
+  if c.notes[f].k[Titans.is_on + Titans.fire] != 0 {
+    look_along(&c, f)
+    if c.notes[f].n[Titans.first_timer].above(tenth) {
+      c.notes[f].n[Titans.first_timer] = zero
+      if c.flames[bag(c, f, Titans.fire)].count < 8 { blaze(&c, f) }
+    }
+  }
+  run_all(&c, f, Titans.gas)
+  if c.notes[f].k[Titans.is_on + Titans.gas] != 0 {
+    c.notes[f].p[Titans.gas_at] = joint_at(c, f, Titans.gas)
+    for i in 0..4u32 {
+      if is_stone or i32(i) >= c.notes[f].k[Titans.arms] { break }
+      let now = c.notes[f].n[Titans.arm + i]
+      if c.notes[f].k[Titans.is_clockwise] != 0 {
+        let way = now.plus(c.notes[f].n[Titans.gas_speed])
+        c.notes[f].n[Titans.arm + i] = if way.above(Bearings.turn) then way.minus(Bearings.turn) else way
+      } else {
+        let way = now.minus(c.notes[f].n[Titans.gas_speed])
+        c.notes[f].n[Titans.arm + i] = if way.less(zero) then way.plus(Bearings.turn) else way
+      }
+    }
+    if c.notes[f].n[Titans.first_timer].above(tenth) {
+      c.notes[f].n[Titans.first_timer] = zero
+      puff(&c, f)
+    }
+    if c.notes[f].n[Titans.second_timer].above(c.notes[f].n[Titans.gas_turn]) {
+      c.notes[f].k[Titans.is_clockwise] = 1 - clamp(c.notes[f].k[Titans.is_clockwise], 0, 1)
+      c.notes[f].n[Titans.second_timer] = zero
+    }
+  }
+  run_all(&c, f, Titans.water)
+  if c.notes[f].k[Titans.is_on + Titans.water] != 0 {
+    c.notes[f].p[Titans.water_at] = joint_at(c, f, Titans.water)
+    if c.notes[f].n[Titans.first_timer].above(c.notes[f].n[Titans.water_wait]) {
+      c.notes[f].n[Titans.first_timer] = zero
+      throw_drop(&c, f)
+    }
+  }
+  run_all(&c, f, Titans.sparks)
+  if c.notes[f].k[Titans.is_on + Titans.sparks] != 0 {
+    if c.notes[f].n[Titans.first_timer].above(c.notes[f].n[Titans.begins])
+        and c.notes[f].n[Titans.second_timer].above(c.notes[f].n[Titans.each])
+        and c.notes[f].k[Titans.tied] <= c.notes[f].k[Titans.most_balls] {
+      tie(&c, f)
+    }
+  }
+  var was_on = false
+  for w in 0..4u32 {
+    if c.notes[f].k[Titans.is_on + w] == 0 { continue }
+    was_on = true
+    if is_stone and not Titans.has(c, f, w) { end(&c, f) }
+  }
+  if was_on {
+    c.notes[f].n[Titans.first_timer] = c.notes[f].n[Titans.first_timer].plus(c.world.time)
+    c.notes[f].n[Titans.second_timer] = c.notes[f].n[Titans.second_timer].plus(c.world.time)
+  }
+}

@@ -37,14 +37,19 @@
 module Supplies
 import Arenas
 import AsciiWords
+import Base64
 import Growable
+import IdLists
+import IdMaps
 import Lists
+import Maps
 import Memory
+import Readers
+import Sets
+import Sha256
 import Shortages
 import Sorts
 import Spans
-import IdLists
-import IdMaps
 import Texts
 import Views
 
@@ -148,6 +153,39 @@ positional fn push_all_grown(of: &Supply, to: &Lists.List(T), items: [T]) where 
   of.mark_short()
 }
 
+/// Appends each of [parts] to [to] in order, as [push_all] for one after the other does, so nothing is joined first. In
+/// a shortage the parts that went in before stay, and a later one that fits the room still goes in. No part may be a
+/// view of [to]: an earlier one can move the list.
+export positional fn push_parts(of: &Supply, to: &Lists.List(T), parts: [[T]]) where T in zeroed {
+  for part in parts { of.push_all(&to, part) }
+}
+
+// No parts and empty parts append nothing. What fits behind a shortage still goes in.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let text = stack(Lists.List(u8))
+  desk.push_parts(&text, [])
+  desk.push_parts(&text, ["", ""])
+  text.count == 0 and arena.in_use() == 0
+  desk.push_parts(&text, ["ab", "", "cd"])
+  text.used() == "abcd" and not desk.short
+  desk.push_parts(&text, ["efghijklmnopqrstuvwxyz", "e"])
+  desk.short and text.used() == "abcde"
+}
+
+// The pieces of one line, into room.
+workload(count: u32 in 1..=4, n: u32 in 1..=12) {
+  let desk = stack(Supply)
+  let text = stack(Lists.List(memory = stack([u8; 64])))
+  let word = stack([u8; 12])
+  let parts = stack([[u8]; 4])
+  for k in 0..4 { parts[k] = word[0..n] }
+  desk.push_parts(&text, parts[0..count])
+}
+
 /// The failure result of [put], outside the range of valid list indices.
 export const nowhere: u32 = greatest(u32)
 
@@ -164,6 +202,58 @@ workload(had: u32 in 0..32, item: u32) {
   let desk = stack(Supply)
   let list = stack(Lists.List(memory = stack([u32; 32]), count = had))
   desk.put(&list, item)
+}
+
+/// Appends [item] to [to] unless the list already holds an equal element, as [Lists.push_new] does for a list that does
+/// not grow. Returns whether the element was absent, **also when the push then ran short**: ask the supply whether it
+/// went in. It looks at each element, by `==`, which the elements must support in generic code: views, such as texts,
+/// do not.
+export positional fn push_new(of: &Supply, to: &Lists.List(T), item: T) -> bool extra where T in zeroed {
+  if any(for had in to.used() { had == item }) { return false }
+  of.push(&to, item)
+  return true
+}
+
+/// Returns the index of the first element of [to] that equals [item], and appends [item] if there is none: the number
+/// of a thing by first appearance. It looks at each element, by `==`, as [push_new] does. If [item] is absent and the
+/// list cannot grow, the result is the count that the list had, which is no element's index: [of] is then short. This
+/// differs from [put], which gives [nowhere].
+export positional fn place_of(of: &Supply, to: &Lists.List(T), item: T) -> u32 where T in zeroed {
+  let at = to.count
+  if let found = first_position(for had in to.used() where had == item) { return u32(found) }
+  of.push(&to, item)
+  return at
+}
+
+// A small set in the order of first appearance, and what a shortage leaves of it.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let list = stack(Lists.List(u32))
+  desk.place_of(&list, 7) == 0 and desk.place_of(&list, 9) == 1 and desk.place_of(&list, 7) == 0
+  not desk.push_new(&list, 9) and desk.push_new(&list, 8) and list.used() == stack([7u32, 9, 8])
+  desk.place_of(&list, 8) == 2 and not desk.short
+  let spent = stack(Arenas.Arena)
+  spent.over(stack([u8; 1]))
+  desk.open(&spent.source)
+  let full = stack(Lists.List(memory = stack([5u32, 6]), count = 2))
+  not desk.push_new(&full, 6) and desk.place_of(&full, 6) == 1 and not desk.short
+  desk.push_new(&full, 4) and desk.short and full.count == 2
+  desk.place_of(&full, 4) == 2 and full.used() == stack([5u32, 6])
+}
+
+// A handful of names or numbers, some of them already there.
+workload(used: u32 in 0..=16, item: u32 in 0..24, place: bool) {
+  let desk = stack(Supply)
+  let list = stack(Lists.List(memory = stack([u32; 24]), count = used))
+  for i in 0..used { list.set(index = i, item = i) }
+  if place {
+    desk.place_of(&list, item)
+  } else {
+    desk.push_new(&list, item)
+  }
 }
 
 id Small: u8 with IdLists
@@ -193,6 +283,55 @@ example {
   room.open(&arena.source)
   room.follow(&map, &rows)
   not room.short and map.get(id) == 0
+}
+
+/// Stores [value] under [key] as [Growable.put] does, with the supply's source: a key that is there gets the new value.
+/// A shortage leaves the map unchanged and marks [of] short. As [grow], this faults outside [open] or [run] and leaves
+/// the map alone if [of] is already short.
+export positional fn put_key(of: &Supply, map: &Maps.Map(K, V), key: K, value: V) where K in zeroed, V in zeroed {
+  if not gives(&of) or not Growable.put(into = &map, key = key, value = value, from = &of.from) { of.mark_short() }
+}
+
+/// Adds [key] to [set] as [Growable.add] does, with the supply's source: a key that is there stays as it is. A shortage
+/// leaves the set unchanged and marks [of] short. As [grow], this faults outside [open] or [run] and leaves the set
+/// alone if [of] is already short.
+export positional fn add_key(of: &Supply, set: &Sets.Set(K), key: K) where K in zeroed {
+  if not gives(&of) or Growable.add(to = &set, key = key, from = &of.from) == none { of.mark_short() }
+}
+
+// A key twice, and neither a map nor a set that a shortage changes.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2048]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let map = stack(Maps.Map(u32, u32))
+  let set = stack(Sets.Set(u32))
+  desk.put_key(&map, 7, 1)
+  desk.put_key(&map, 7, 2)
+  desk.add_key(&set, 7)
+  desk.add_key(&set, 7)
+  map.count() == 1 and map.get(7) == 2 and set.count() == 1 and set.contains(7) and not desk.short
+  desk.mark_short()
+  desk.put_key(&map, 7, 3)
+  desk.add_key(&set, 8)
+  map.get(7) == 2 and set.count() == 1
+}
+
+// A key that is new or held, in a map and a set with room for it.
+workload(held: u32 in 1..=8, pick: u32 in 0..16) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 2048]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let map = stack(Maps.Map(u32, u32))
+  let set = stack(Sets.Set(u32))
+  for k in 0..held {
+    desk.put_key(&map, k, k)
+    desk.add_key(&set, k)
+  }
+  desk.put_key(&map, pick, 1)
+  desk.add_key(&set, pick)
 }
 
 /// Appends [item] as in [IdLists.push]. Only a shortage marks [of] short. Like [grow], this faults outside [open] or
@@ -333,6 +472,81 @@ workload(had: u32 in 0..=32, more: u32 in 1..=16) {
   let desk = stack(Supply)
   let list = stack(Lists.List(memory = stack([u32; 64]), count = had))
   desk.extend_zeroed(&list, had + more)
+}
+
+/// Appends [item] to [to] [times] over, or records a shortage and appends none. Where the list has the room, no memory
+/// is asked for, also in a short supply or one that was never opened, and no times changes nothing. Growth follows
+/// [Growable.reserve].
+export positional fn push_repeated(of: &Supply, to: &Lists.List(T), item: T, times: u64) where T in zeroed {
+  of.reserve(&to, sat(to.count + times))
+  let own = to
+  // Without the room a shortage is on record.
+  if times > length(own.memory) - own.count { return }
+  let free = own.memory[own.count..own.count + times] else { return }
+  let count = own.count + u32(times) else { return }
+  if count > length(own.memory) { return }
+  to = Lists.List(memory = own.memory, count = count)
+  Views.fill(to = free, value = item)
+}
+
+// Pushing one at a time is the plain form.
+property(had: u32 in 0..=20, times: u32 in 0..=40, item: u16) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let made = stack(Lists.List(u16))
+  let want = stack(Lists.List(memory = stack([u16; 64])))
+  for k in 0..had {
+    desk.push(&made, u16(k + 1))
+    let _ = want.push(u16(k + 1))
+  }
+  desk.push_repeated(&made, item, times)
+  for _ in 0..times { let _ = want.push(item) }
+  made.used() == want.used() and not desk.short
+}
+
+// A few elements into room, as rows of "none" and the indent of a line are.
+workload(had: u32 in 0..=32, times: u32 in 0..=16) {
+  let desk = stack(Supply)
+  let list = stack(Lists.List(memory = stack([u32; 64]), count = had))
+  desk.push_repeated(&list, nowhere, times)
+}
+
+/// Lengthens [to] to [count] elements, each new one [item]. A list with as many elements is not changed. If it cannot
+/// grow, it stays as it was and [of] is marked short. Use this for elements whose default is not zero, where
+/// [extend_zeroed] would give the wrong one, and to fill with a value such as [nowhere].
+export positional fn extend_with(of: &Supply, to: &Lists.List(T), count: u64, item: T) where T in zeroed {
+  if count > to.count { of.push_repeated(&to, item, count - to.count) }
+}
+
+// No elements, all that fit, one more than fit, and more than any list holds.
+example {
+  let desk = stack(Supply)
+  let list = stack(Lists.List(memory = stack([u32; 4]), count = 1))
+  desk.push_repeated(&list, 9, 0)
+  desk.push_repeated(&list, 7, 2)
+  desk.extend_with(&list, 2, 5)
+  desk.extend_with(&list, 4, 8)
+  list.used() == stack([0u32, 7, 7, 8]) and not desk.short
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  desk.open(&arena.source)
+  let grown = stack(Lists.List(u32))
+  desk.extend_with(&grown, 16, nowhere)
+  grown.count == 16 and grown.get(0) == nowhere and grown.get(15) == nowhere and not desk.short
+  desk.push_repeated(&grown, 1, 1)
+  grown.count == 16 and desk.short
+  desk.open(&arena.source)
+  desk.push_repeated(&list, 1, greatest(u64))
+  list.count == 4 and desk.short
+}
+
+// A table that is a few elements short.
+workload(had: u32 in 0..=32, more: u32 in 1..=16) {
+  let desk = stack(Supply)
+  let list = stack(Lists.List(memory = stack([u32; 64]), count = had))
+  desk.extend_with(&list, had + more, nowhere)
 }
 
 /// Runs [work] with the supply's source and records a shortage where it returns `false`, for what grows from a source
@@ -570,6 +784,88 @@ workload(count: u32 in 2..=5, n: u32 in 1..=31, m: u32 in 1..=8) {
   desk.joined(parts[0..count])
 }
 
+/// Returns [parts] in order with [between] from one to the next, in one block of supply memory, or an empty string on
+/// failure. No parts give an empty string, one part gives its copy, and an empty part keeps its separators.
+export positional fn joined_with(of: &Supply, parts: [[u8]], between: [u8]) -> [u8] {
+  var count: u64 = 0
+  for k in 0..length(parts) {
+    if k > 0 { count += length(between) }
+    count += length(parts[k])
+  }
+  let all: &[u8] = of.zeros(count)
+  var at: u64 = 0
+  for k in 0..length(parts) {
+    if k > 0 {
+      let to = &all[at..] else { return [] }
+      Views.copy(to = to, from = between) else { return [] }
+      at += length(between)
+    }
+    let to = &all[at..] else { return [] }
+    Views.copy(to = to, from = parts[k]) else { return [] }
+    at += length(parts[k])
+  }
+  return all
+}
+
+// No part, one, empty ones, an empty separator, and no room.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  desk.joined_with([], ", ") == "" and arena.in_use() == 0
+  desk.joined_with(["a"], ", ") == "a" and desk.joined_with(["a", "bc"], ", ") == "a, bc"
+  desk.joined_with(["", "", ""], "-") == "--" and desk.joined_with(["a", "b", "c"], "") == "abc"
+  not desk.short
+  desk.joined_with(["a", "b"], stack([u8; 64])) == "" and desk.short
+}
+
+// A few names in a sentence.
+workload(count: u32 in 2..=5, n: u32 in 1..=31) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let word = stack([u8; 31])
+  let parts = stack([[u8]; 5])
+  for k in 0..5 { parts[k] = word[0..n] }
+  desk.joined_with(parts[0..count], ", ")
+}
+
+/// Appends [parts] to [to] with [between] from one to the next, none in front and none behind, so no parts append
+/// nothing. In a shortage the pieces that went in before stay, and a later one that fits the room still goes in. No
+/// piece may be a view of [to]: an earlier one can move the list.
+export positional fn push_joined(of: &Supply, to: &Lists.List(u8), parts: [[u8]], between: [u8]) {
+  for k in 0..length(parts) {
+    if k > 0 { of.push_all(&to, between) }
+    of.push_all(&to, parts[k])
+  }
+}
+
+// Behind what is there, with no part, one and an empty one.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let text = stack(Lists.List(u8))
+  desk.push_joined(&text, [], ", ")
+  text.count == 0 and arena.in_use() == 0
+  desk.push_joined(&text, ["x"], ", ")
+  desk.push_joined(&text, ["a", "", "b"], ", ")
+  text.used() == "xa, , b" and not desk.short
+}
+
+// The names of a list, into room.
+workload(count: u32 in 1..=4, n: u32 in 1..=12) {
+  let desk = stack(Supply)
+  let text = stack(Lists.List(memory = stack([u8; 64])))
+  let word = stack([u8; 12])
+  let parts = stack([[u8]; 4])
+  for k in 0..4 { parts[k] = word[0..n] }
+  desk.push_joined(&text, parts[0..count], ", ")
+}
+
 /// Appends [number] to [to] as decimal text, including a minus sign for negative values. Failed growth records a
 /// shortage without appending digits.
 export positional fn push_number(of: &Supply, to: &Lists.List(u8), number: T) where T in integer {
@@ -720,6 +1016,39 @@ workload(had: u32 in 0..=60, item: u32) {
   desk.push_bytes(&text, item)
 }
 
+/// Puts all bytes of each of [items] behind [to] in order, the lowest byte of each first, as [push_bytes] does for one.
+/// In a shortage the items that went in before stay, each whole, and a later one that fits the room still goes in.
+export positional fn push_each_bytes(
+  of: &Supply,
+  to: &Lists.List(u8),
+  items: [T],
+) where T in u16, u32, u64, u128, u256 {
+  for one in items { of.push_bytes(&to, one) }
+}
+
+// No item appends nothing, and no half of an item goes in.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let text = stack(Lists.List(u8))
+  let nothing: [u16] = []
+  desk.push_each_bytes(&text, nothing)
+  text.count == 0 and arena.in_use() == 0
+  desk.push_each_bytes(&text, stack([0x0201u32, 0x0403, 0x0605]))
+  desk.short and text.used() == stack([1u8, 2, 0, 0, 3, 4, 0, 0])
+}
+
+// A handful of words, into room.
+workload(n: u32 in 0..=8, item: u32) {
+  let desk = stack(Supply)
+  let text = stack(Lists.List(memory = stack([u8; 64])))
+  let items = stack([u32; 8])
+  for k in 0..8 { items[k] = wrap(item + k) }
+  desk.push_each_bytes(&text, items[0..n])
+}
+
 /// Puts the lowest [count] bytes of [item] behind [to], the lowest first, for a count that is known only as the program
 /// runs: a number that takes [count] bytes. [push_bytes] puts all of one. A shortage appends none of them.
 export positional fn push_low_bytes(
@@ -772,6 +1101,59 @@ example {
       and text.count == 35
       and said[0..min(length(said), 4)] == "\u{1}\u{2}\u{3}\0"
       and (said[34] else 0) == 1
+}
+
+/// Puts the lowest [count] bytes of [number] behind [to], **the highest first**, as network formats and font files have
+/// them: [push_low_bytes] turned around. A count of 0 appends nothing, and a shortage appends none.
+export positional fn push_big_number(
+  of: &Supply,
+  to: &Lists.List(u8),
+  number: T,
+  count: u32 in 0..=size(T),
+) where T in u16, u32, u64 {
+  if count == 0 { return }
+  if count == size(T) {
+    of.push_bytes(&to, bswap(number))
+    return
+  }
+  of.push_low_bytes(&to, bswap(number) >> (8 * (size(T) - count)), count)
+}
+
+// Each count of bytes of each width, and a number that does not fit.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let text = stack(Lists.List(u8))
+  desk.push_big_number(&text, 0x0102u16, 2)
+  desk.push_big_number(&text, 0x01020304u32, 3)
+  desk.push_big_number(&text, 0x01020304u32, 0)
+  desk.push_big_number(&text, 0x0102030405060708u64, 1)
+  desk.push_big_number(&text, 0x0102030405060708u64, 8)
+  text.used() == stack([1u8, 2, 2, 3, 4, 8, 1, 2, 3, 4, 5, 6, 7, 8]) and not desk.short
+  desk.open(&arena.source)
+  let full = stack(Lists.List(memory = stack([u8; 3]), count = 2))
+  desk.extend_zeroed(&full, 3)
+  desk.mark_short()
+  desk.push_big_number(&full, 0x0102u16, 2)
+  full.count == 3
+}
+
+// Byte by byte is the plain form.
+property(number: u64, count: u32 in 0..=bits(u64) / 8) {
+  let desk = stack(Supply)
+  let text = stack(Lists.List(memory = stack([u8; 16])))
+  desk.push_big_number(&text, number, count)
+  text.count == count
+      and all(for k in 0..count { (text.used()[k] else 0) == wrap(u8(number >> (8 * (count - 1 - k)))) })
+}
+
+// A length or a tag of a network format, into room.
+workload(number: u32, count: u32 in 1..=4) {
+  let desk = stack(Supply)
+  let text = stack(Lists.List(memory = stack([u8; 16])))
+  desk.push_big_number(&text, number, count)
 }
 
 /// Puts so many of [with] behind [to] that its length is a multiple of [step]. A shortage appends none of them.
@@ -886,6 +1268,62 @@ workload(value: u64, shift: u32 in 0..64) {
   desk.push_leb(&text, value >> shift)
 }
 
+/// Appends the length of [bytes] as [push_leb] writes it and then the bytes, which `Readers.leb` and `Readers.take`
+/// read back. No bytes give one zero byte. In a shortage either of the two can be missing. [bytes] may be no view of
+/// [to]: the length can move the list.
+export positional fn push_counted(of: &Supply, to: &Lists.List(u8), bytes: [u8]) {
+  of.push_leb(&to, length(bytes))
+  of.push_all(&to, bytes)
+}
+
+// Nothing, and a length of two bytes.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let text = stack(Lists.List(u8))
+  desk.push_counted(&text, "")
+  desk.push_counted(&text, "ab")
+  desk.push_counted(&text, stack([u8; 200]))
+  let r = stack(Readers.Reader(rest = text.used()))
+  r.take(r.leb(32)) == "" and r.take(r.leb(32)) == "ab" and length(r.take(r.leb(32))) == 200
+  r.rest == "" and not r.cut and not desk.short
+}
+
+// A name, into room.
+workload(n: u32 in 0..=32) {
+  let desk = stack(Supply)
+  let text = stack(Lists.List(memory = stack([u8; 64])))
+  desk.push_counted(&text, stack([u8; 32])[0..n])
+}
+
+/// Appends [word] and a zero byte behind it, as a system takes a block of words. In a shortage either of the two can be
+/// missing. [word] may be a view of [to] only where the list keeps what it moves, as it does in an arena.
+export positional fn push_terminated(of: &Supply, to: &Lists.List(u8), word: [u8]) {
+  of.push_all(&to, word)
+  of.push(&to, 0)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let text = stack(Lists.List(u8))
+  desk.push_terminated(&text, "ab")
+  desk.push_terminated(&text, "")
+  desk.push_terminated(&text, "c")
+  text.used() == "ab\0\0c\0" and not desk.short
+}
+
+// A word of a command, into room.
+workload(n: u32 in 0..=32) {
+  let desk = stack(Supply)
+  let text = stack(Lists.List(memory = stack([u8; 64])))
+  desk.push_terminated(&text, stack([u8; 32])[0..n])
+}
+
 /// Appends [number] to [to] in minimal signed LEB128 encoding for [Readers.signed_leb]. The final seven-bit group
 /// includes the sign. A shortage appends none of the bytes.
 export positional fn push_signed_leb(of: &Supply, to: &Lists.List(u8), number: i64) {
@@ -988,14 +1426,135 @@ workload(whole: bool) {
   desk.hex(stack([u8; 32])[0..if whole then 32 else 8])
 }
 
+/// Returns a writable copy of [text] with `A` to `Z` as small letters, as [Texts.lowercase] gives each, and every other
+/// byte as it is, or an empty view on allocation failure.
+export positional fn lowercased(of: &Supply, text: [u8]) -> &[u8] {
+  let made = of.copy(text)
+  for i in 0..length(made) { made[i] = Texts.lowercase(c = made[i]) }
+  return made
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  desk.lowercased("AbZ@[9 é") == "abz@[9 é" and desk.lowercased("") == "" and not desk.short
+  desk.lowercased(stack([u8; 64])) == "" and desk.short
+}
+
+// Names of files and settings.
+workload(n: u32 in 1..=64) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let text = stack([u8; 64])
+  for i in 0..64 { text[i] = 'A' + u8(i % 26) }
+  desk.lowercased(text[0..n])
+}
+
+/// Returns [text] with [with] in place of each [part] of it, the ones that [Texts.count_of] counts: from the start and
+/// without overlaps, and what was put in is not searched again. An empty [part] stands nowhere, so the result is a copy
+/// of [text]. The result is in supply memory, in one block of its length, or empty on allocation failure.
+export positional fn replaced(of: &Supply, text: [u8], part: [u8], with: [u8]) -> [u8] {
+  let count = Texts.count_of(text, part)
+  // Each part that is counted lies in the text, so the parts that go are no longer than it.
+  let most = sat(length(text) + sat(count * length(with)))
+  let made = stack(Texts.Writer(to = of.zeros(sat(most - sat(count * length(part))))))
+  made.write_replaced(text = text, part = part, with = with)
+  return made.written() else ""
+}
+
+// More, fewer and as many bytes, no part, and no room.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  desk.replaced("a-b-c", "-", "::") == "a::b::c" and arena.in_use() == 7
+  desk.replaced("aaaaa", "aa", "b") == "bba" and desk.replaced("abab", "ab", "") == ""
+  desk.replaced("abc", "", "x") == "abc" and desk.replaced("", "a", "b") == ""
+  desk.replaced("{ ... } x", "{ ... }", "{ }") == "{ } x" and not desk.short
+  desk.replaced("aaaa", "a", stack([u8; 64])) == "" and desk.short
+}
+
+// A mark or two in a line.
+workload(n: u32 in 0..=64) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let text = stack([u8; 64])
+  for i in 0..64 { text[i] = if i % 20 == 7 then '#' else 'a' }
+  desk.replaced(text[0..n], "#", "12")
+}
+
+/// Returns [bytes] as Base64 text of the alphabet [form] in supply memory, or an empty string on allocation failure, as
+/// [Base64.encode] writes it. It stops where it meets the memory of a secret by its type: for such bytes take
+/// [Base64.encode_secret].
+export positional fn base64(of: &Supply, bytes: [u8], form: Base64.Form) -> [u8] {
+  let room: &[u8] = of.zeros(Base64.encoded_length(length(bytes), form))
+  return Base64.encode(bytes = bytes, to = room, form = form) else ""
+}
+
+// The vectors of RFC 4648, section 10, in both forms.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  desk.base64("", .plain) == "" and arena.in_use() == 0
+  desk.base64("f", .plain) == "Zg==" and desk.base64("foobar", .plain) == "Zm9vYmFy"
+  desk.base64("f", .url) == "Zg" and not desk.short
+  desk.base64(stack([u8; 60]), .plain) == "" and desk.short
+}
+
+// A digest, a name or a token.
+workload(n: u32 in 20..=60) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  desk.base64(stack([u8; 60])[0..n], .plain)
+}
+
+/// Returns the [Sha256.digest_bytes] bytes of the SHA-256 digest of [bytes] in supply memory, or an empty view on
+/// allocation failure. [hex] gives them as text.
+export positional fn sha256(of: &Supply, bytes: [u8]) -> [u8] {
+  let made: &[u8] = of.zeros(Sha256.digest_bytes)
+  if let out = &made[0..Sha256.digest_bytes] { Sha256.hash(data = bytes, out = out) }
+  return made
+}
+
+// The example "abc" of FIPS 180-2, appendix B.1.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 160]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  desk.hex(desk.sha256("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  not desk.short
+  desk.sha256("abc") == desk.sha256("abc") and desk.sha256("abc") == "" and desk.short
+}
+
+// A verifier of a sign-in, and a file.
+workload(n: u32 in 20..=1500) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  desk.sha256(stack([u8; 1500])[0..n])
+}
+
 // A generated job has at most 40 steps. Its lists take under 1,024 bytes even where each growth moves them and leaves
 // the old block behind, and a property requires every job to fit in so many. More would leave fewer of the drawn sizes
 // short.
 const plenty: u32 = 1 << 10
 
 /// Returns zero-based byte offsets of line starts in [text], or an empty view on allocation failure. The first offset
-/// is zero and each newline adds another, even at the end. To get the one-based line number as in [Texts.line_of], use
-/// `Views.partition_point(items = starts, before = (it) { it <= at })`.
+/// is zero and each newline adds another, even at the end. [Texts.line_at] gives from these the one-based line number
+/// of a place, as [Texts.line_of] counts it.
 export positional fn line_starts(of: &Supply, text: [u8]) -> [u32] {
   let starts: &[u32] = of.zeros(Texts.line_of(text, length(text)))
   // Each text has a line, so only a shortage gives no room.

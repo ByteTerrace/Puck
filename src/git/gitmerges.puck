@@ -64,7 +64,7 @@ struct Plan {
 }
 
 positional fn enough(r: &Git.Repository, why: &GitTroubles.Trouble) -> bool {
-  return not r.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+  return not r.room.short or GitTroubles.no_memory(&why)
 }
 
 /// Merges [m] into HEAD, taking and releasing the index lock. Returns [Outcome.conflicted] for a merge that needs
@@ -311,7 +311,7 @@ positional fn combine(
   }
   if not enough(&r, &why) or not m.folders(&p, &r, &ours, &why) { return false }
   p.stages.sort()
-  if p.stages.room.short or p.result.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if p.stages.room.short or p.result.room.short { return GitTroubles.no_memory(&why) }
   var last: [u8] = ""
   for stage in p.stages.entries.used() {
     if stage.path == last { continue }

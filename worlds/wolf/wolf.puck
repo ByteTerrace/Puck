@@ -9,7 +9,9 @@
 module Wolf
 import Gamepads
 import Headings
+import Multipliers
 import Random
+import Vectors
 
 export const herd: u32 = 640
 export const marks_most: u32 = 48
@@ -83,12 +85,16 @@ export state {
   next: u32 = 0
 }
 
-positional fn luck(n: u32) -> fixed64 in 0..1 {
-  var x = wrap(n * 0x9e3779b1 + 0x7f4a7c15)
-  x = wrap((x ^ (x >> 15)) * 0x85ebca6b)
-  return Random.fraction(x ^ (x >> 13))
+/// The last steps of a hash, which spread each bit of [x] over the bits of the result.
+export positional fn mixed(x: u32) -> u32 {
+  let y = wrap((x ^ (x >> 15)) * Multipliers.murmur)
+  return y ^ (y >> 13)
 }
 
+positional fn luck(n: u32) -> fixed64 in 0..1 {
+  return Random.fraction(mixed(wrap(n * Multipliers.golden_prime + 0x7f4a7c15)))
+}
+// The length of a short vector, which takes no more than 64 bits on the way, unlike that of any vector.
 positional fn long(v: fixed64x2 in -128..=128) -> fixed64 { return sqrt(v.x * v.x + v.y * v.y) }
 
 positional fn unit(v: fixed64x2 in -128..=128) -> fixed64x2 in -2..=2 {
@@ -173,7 +179,7 @@ tick {
   let ahead = unit(aim)
   let wish = clamp((ahead * -hand.push.y + (ahead.y, -ahead.x) * hand.push.x) * 7.5, -30, 30)
   let grip: fixed64 = if up > 0 then 0.03 else 0.16
-  way = clamp(way + (wish - way) * grip, -30, 30)
+  way = clamp(Vectors.lerp(a = way, b = wish, t = grip), -30, 30)
   at = clamp(at + way * step, -40, 40)
   if hand.leaps and up == 0 {
     rise = 7
@@ -181,7 +187,7 @@ tick {
   }
   up = clamp(up + rise * step, 0, 20)
   rise = if up == 0 then 0 else clamp(rise - pull * step, -30, 30)
-  for k in 0..19 { tail[19 - k] = tail[18 - k] }
+  Views.copy_within(items = &tail, to = 1, from = 0, count = 19)
   tail[0] = (at.x, at.y, up + 0.72)
 
   // ---- The flock
@@ -254,7 +260,7 @@ tick {
           chest.z + (luck(i + 12) - 0.5) * spread
         )
         let off = clamp(goal - p, -128, 128)
-        let far = sqrt(off.x * off.x + off.y * off.y + off.z * off.z)
+        let far = Vectors.magnitude(v = off)
         let pull_in = min(0.05 + since[i] * 0.008, 0.6)
         v = clamp(v + (off / max(far, nearest) * 34 - v) * pull_in, -60, 60)
         if far < 0.8 and mood != .gone {
@@ -303,8 +309,8 @@ tick {
   if mood != .hidden and mood != .gone and mood != .dies {
     let quick: fixed64 = if mood == .leaps then 0.01 else 0.07
     // It howls in profile, before the moon.
-    let faces: fixed64x2 = if mood == .howls and timer < 80 then (-to_us.y, to_us.x) else to_us
-    look = clamp(look + (faces - look) * quick, -2, 2)
+    let faces: fixed64x2 = if mood == .howls and timer < 80 then Vectors.quarter_turn(v = to_us) else to_us
+    look = clamp(Vectors.lerp(a = look, b = faces, t = quick), -2, 2)
   }
   if struck > 0 {
     sat(blow += struck)
@@ -371,7 +377,7 @@ tick {
       if timer > 96 { turn_to(&state, .stalks) }
     }
     stalks {
-      let round: fixed64x2 = if turnings % 2 == 0 then (to_us.y, -to_us.x) else (-to_us.y, to_us.x)
+      let round: fixed64x2 = if turnings % 2 == 0 then (to_us.y, -to_us.x) else Vectors.quarter_turn(v = to_us)
       run = clamp(run + (round * 5.5 + to_us * (far - 12.5) * 1.4 - run) * 0.05, -30, 30)
       want_low = 0.25
       if timer > 80 + turnings * 37 % 60 { turn_to(&state, .crouches) }

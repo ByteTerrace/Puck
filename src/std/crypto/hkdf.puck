@@ -1,6 +1,8 @@
 /// Keys from keys: HKDF with SHA-256 (RFC 5869). Each HMAC is [Hmac].
 module Hkdf
 import Hmac
+import Secrets
+import Views
 
 /// The most bytes that [expand] can put into a key, and how many it can give.
 export const info_most: u32 = 1200
@@ -21,15 +23,13 @@ export positional fn expand(from: [u8; 32], info: [u8], to: &[u8]) -> bool {
   var done: u64 = 0
   for round in 1..=8u8 {
     if done >= length(to) { break }
-    for i in 0..before { text[i] = last[i] }
-    for i in 0..length(info) { text[before + i] = info[i] }
+    Views.copy(to = text, from = last[0..before])
+    Views.copy(to = text[before..], from = info)
     text[before + length(info)] = round
     Hmac.mac_revealed(from, text[0..before + length(info) + 1], &last)
-    for i in 0..32 {
-      if done >= length(to) { break }
-      to[done] = last[i]
-      done = done + 1
-    }
+    let count = min(length(to) - done, 32)
+    Views.copy(to = &to[done..done + count], from = last[0..count])
+    done += count
     before = 32
   }
   // What they have of the key goes as well.
@@ -42,14 +42,8 @@ export positional fn expand(from: [u8; 32], info: [u8], to: &[u8]) -> bool {
 export positional fn is_proof_of(key: [u8; 32], message: [u8], proof: [u8]) -> bool {
   let own = stack([u8; Hmac.mac_bytes])
   Hmac.mac_revealed(key, message, &own)
-  return is_same(own, proof)
+  return Secrets.same(own, proof)
 }
-
-// The compiler holds the compare of secrets to a time that depends on the lengths alone, as in `Secrets.same`, whose
-// module is raw.
-positional fn is_same(a: [secret u8], b: [secret u8]) -> bool { return reveal(a == b) }
-
-property(a: [u8], b: [u8]) { is_same(a, b) == (a == b) and is_same(a, a) }
 
 example {
   let key = stack([u8; 32])

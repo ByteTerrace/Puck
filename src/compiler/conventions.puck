@@ -1,17 +1,15 @@
-/// Where a convention of calls has each argument and result (`spec/abi.md` §2), and the text that names a signature
-/// (§4). The code of a function, the thunks between conventions and the hashes of images all go by this one table.
+/// The text that names a signature (`spec/abi.md` §4), and what its hash is of, which says where the arguments and
+/// results lie (§2), as [Chips.Locator] has them.
 module Conventions
 import Arenas
+import Chips
 import Kinds
 import Lists
 import Operations
 import Pir
 import Supplies
 
-// General registers by their numbers, in the order in which values take them.
-const puck_takes: [u8; 6] = [7, 6, 2, 1, 8, 9]
-const puck_gives: [u8; 7] = [0, 2, 1, 6, 7, 8, 9]
-const win64_takes: [u8; 4] = [1, 2, 8, 9]
+// The most vector registers that the arguments of a call for Linux take.
 const most_vectors: u32 = 8
 
 const registers: [[u8]] = [
@@ -34,51 +32,7 @@ const registers: [[u8]] = [
 ]
 
 /// The registers that a function of this language gives back as it found them, as text.
-export const preserved: [u8] = "rbx rbp r12 r13 r14 r15"
-
-/// Gives one value after another its place. It begins with zeros, takes all arguments of a call and, after
-/// [begin_results], all results, whose places on the stack lie behind those of the arguments.
-export struct Locator {
-  general: u32         // How many general registers are taken, or for Windows how many arguments there were.
-  vectors: u32         // How many vector registers.
-  stacked: u32         /// How many slots of 8 bytes on the stack.
-}
-
-/// The place of the next argument, which is of [kind].
-export positional fn take(l: &Locator, convention: Pir.Convention, kind: Kinds.Kind) -> Operations.Place {
-  if convention != .win64 { return l.next(kind, puck_takes) }
-  // Here each argument has a register of either sort, or a slot behind the four that the callee may fill with them.
-  let at = l.general
-  wrap(l.general += 1)
-  let general = win64_takes[at] else {
-    l.stacked = l.general
-    return Operations.Place(number = at, in_register = false)
-  }
-  return Operations.Place(number = if kind == .float32 then wrap(16 + at) else u32(general), in_register = true)
-}
-
-/// Has [give] begin with the first result.
-export positional fn begin_results(l: &Locator) {
-  l.general = 0
-  l.vectors = 0
-}
-
-/// The place of the next result, which is of [kind].
-export positional fn give(l: &Locator, kind: Kinds.Kind) -> Operations.Place { return l.next(kind, puck_gives) }
-
-positional fn next(l: &Locator, kind: Kinds.Kind, list: [u8]) -> Operations.Place {
-  if kind == .float32 {
-    if l.vectors < most_vectors {
-      l.vectors += 1
-      return Operations.Place(number = wrap(15 + l.vectors), in_register = true)
-    }
-  } else if let register = list[l.general] {
-    wrap(l.general += 1)
-    return Operations.Place(number = register, in_register = true)
-  }
-  wrap(l.stacked += 1)
-  return Operations.Place(number = wrap(l.stacked - 1), in_register = false)
-}
+const preserved: [u8] = "rbx rbp r12 r13 r14 r15"
 
 /// What a function takes and gives, one kind for each word.
 export struct Signature {
@@ -114,7 +68,8 @@ export fn write(r: &Supplies.Supply, to: &Lists.List(u8), s: &Signature, as_conv
 export fn write_hashed(r: &Supplies.Supply, to: &Lists.List(u8), s: &Signature) {
   write(r = &r, to = &to, s = &s, as_convention = s.convention)
   if s.convention != .puck { return }
-  let l = stack(Locator)
+  // The places are those of x86-64 on both processors, so that a hash does not hang on which one it is for.
+  let l = stack(Chips.locator(.x64))
   let takes = s.takes
   let gives = s.gives
   r.push_all(&to, " = ")
@@ -151,9 +106,7 @@ positional fn write_place(r: &Supplies.Supply, to: &Lists.List(u8), place: Opera
 /// How many vector registers the arguments of a call with [takes] have, which a function for Linux with any number of
 /// arguments is told.
 export fn vector_registers(takes: [Kinds.Kind]) -> u32 in 0..=most_vectors {
-  var count: u32 in 0..=most_vectors = 0
-  for kind in takes { if kind == .float32 and count < most_vectors { count += 1 } }
-  return count
+  return clamp(count(for kind in takes where kind == .float32))
 }
 
 fn is_written(s: &Signature, hashed: bool, text: [u8]) -> bool {

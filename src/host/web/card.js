@@ -121,6 +121,26 @@ export class Card {
   // Waits for the display and writes when it is and how large, or returns 0 once the card is lost.
   async next(program, to) {
     if (this.lost) return 0;
+    // A held clock can still need its first picture, a new pipeline or a resize.
+    // After drawing it, park the frame thread until something actually changes.
+    if (program.held !== undefined && program.drawnAt === program.clock()) {
+      const { canvas } = this;
+      const width = canvas.clientWidth, height = canvas.clientHeight;
+      await new Promise(done => {
+        const resize = new ResizeObserver(() => {
+          if (canvas.clientWidth !== width || canvas.clientHeight !== height) wake();
+        });
+        const wake = () => {
+          resize.disconnect();
+          program.redraw = undefined;
+          this.wanted = undefined;
+          done();
+        };
+        this.wanted = program.redraw = wake;
+        resize.observe(canvas);
+      });
+      if (this.lost) return 0;
+    }
     const time = await new Promise(done => {
       this.wanted = done;
       requestAnimationFrame(now => { program.pass(); done(now); });
@@ -130,15 +150,16 @@ export class Card {
     const { canvas } = this, of = side => Math.max(1, Math.round(side * devicePixelRatio));
     const width = of(canvas.clientWidth), height = of(canvas.clientHeight), data = program.data();
     if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
-    data.setBigUint64(Number(to), BigInt(Math.round((time ?? performance.now()) * 1e6)), true);
+    data.setBigUint64(Number(to), BigInt(Math.round(program.clock(time ?? performance.now()) * 1e6)), true);
     data.setUint32(Number(to) + 8, width, true);
     data.setUint32(Number(to) + 12, height, true);
     return 1;
   }
 
-  // What the program that [of] gives calls.
-  calls(of) {
+  // A paused preview needs its first step after the pipelines are ready.
+  calls(of, preview, painted) {
     const waits = work => new WebAssembly.Suspending(work);
+    let ready = preview;
     return {
       begin: () => 1,
       program: (which, shown, work) => this.begin_program(which, shown, work),
@@ -149,13 +170,29 @@ export class Card {
       },
       made: waits(async which => {
         const own = this.programs[which];
-        try { own.pipelines = await Promise.all(own.made); return 1; } catch (error) {
+        try { own.pipelines = await Promise.all(own.made); } catch (error) {
           this.say(2, `${error.message}\n`);
           return 0;
         }
+        ready?.();
+        ready = undefined;
+        of().drawnAt = undefined;
+        of().redraw?.();
+        return 1;
       }),
       next: waits(to => this.next(of(), to)),
-      draw: frame => this.draw(of(), Number(frame)),
+      draw: frame => {
+        const program = of();
+        const complete = this.draw(program, Number(frame));
+        program.drawnAt = program.held === undefined ? undefined : program.clock();
+        if (!complete) {
+          preview?.();
+          return;
+        }
+        preview = undefined;
+        painted?.();
+        painted = undefined;
+      },
       release: () => this.release(),
     };
   }
@@ -193,6 +230,9 @@ export class Card {
     if (!this.immediate) device.queue.writeBuffer(this.pushed, 0, this.pushes, 0, stride * Math.max(count, 1));
     device.queue.submit([encoder.finish()]);
     this.frames++;
+    // WebCard.draw omits passes that need a slot the world hasn't published yet.
+    // Even a clear-only frame submits work to the GPU.
+    return count === own.pipelines.length;
   }
 
   // The canvas as what a pass draws to, with a depth of its size if the program is [deep].

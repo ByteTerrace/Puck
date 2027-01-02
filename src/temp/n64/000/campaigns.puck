@@ -1,0 +1,294 @@
+/// The course of the whole game: from the makers' logos to the title, and then from one level to the next, with a film
+/// before and after each one, until all is won or lost. It says which part comes next. The parts themselves tell it how
+/// they ended. The original has this in `game_loop.c`.
+module Campaigns
+import Cartridges
+import FilmScripts
+import Rounds
+import Saves
+
+/// What goes on.
+export enum Part: u8 { nothing = 0 menus = 1 film = 2 flight = 3 }
+/// How a flight ends, as the original numbers it.
+export enum Ending: u8 { lost = 0 won = 1 again = 2 over = 3 left = 4 left_by_key = 5 }
+
+/// What comes once the part is over.
+export enum Next: u8 {
+  begins = 0
+  logos = 1
+  menus = 2
+  chosen = 3
+  all_films = 4
+  walked = 5
+  before = 6
+  flight = 7
+  flown = 8
+  won = 9
+  won_told = 10
+  medals_given = 11
+  ended = 12
+  given_up = 13
+}
+
+export struct Campaign without == {
+  part: Part = .nothing
+  turn: u32 = 0                               // How many parts have begun.
+  screen: Rounds.Screen = .title              // The first of the menus, and with what it begins.
+  told: u32 = 0
+  level: u32 = 0                              // Of the film or the flight.
+  kind: FilmScripts.Kind = .before
+  is_shown: bool = false                      // The flight is one that the title shows, and nobody flies it.
+  is_again: bool = true                       // The player tries a level once more, and has heard what is said at its start.
+  next: Next = .begins
+  reel: u32 = 0                               // Which of all films comes next.
+  former: u8 = 0                              // How many levels were won before the last one.
+}
+const usual_crafts_at: u32 = 0x80092D20
+const logos: u32 = 19
+const medals: u32 = 3
+const on_foot: u32 = 20
+const films_most: u32 = 32
+
+positional fn show(c: &Campaign, screen: Rounds.Screen, told: u32) {
+  c.part = .menus
+  c.screen = screen
+  c.told = told
+}
+positional fn play(c: &Campaign, k: &Saves.Keeper, level: u32 in 0..32, kind: FilmScripts.Kind) {
+  c.part = .film
+  c.level = level
+  c.kind = kind
+  k.player.level = u8(level)
+}
+// Only the sixteen levels of the story have films of their own.
+positional fn has_films(level: u32) -> bool { return level < 16 }
+
+/// What the film with the medals hands out: each of the sixteen levels has to have one as good.
+export positional fn medal_of(k: Saves.Keeper) -> u32 in 0..4 {
+  var least: u32 in 0..4 = 3
+  for i in 0..16 { least = min(least, u32(k.career.medals[i])) }
+  return least
+}
+
+positional fn give_up(c: &Campaign, k: &Saves.Keeper) {
+  k.career.is_new = 0
+  k.career.status = u8(Ending.over)
+  c.next = .given_up
+  show(&c, .tally, 3)
+}
+
+// Goes a step on. True if a part begins by that.
+positional fn step(c: &Campaign, k: &Saves.Keeper, rom: [u8]) -> bool {
+  let status = k.career.status
+  match c.next {
+    begins {
+      k.player.wishes = k.player.wishes & ~(Saves.Wish.shows_flight | .hears_music | .sees_films)
+      k.player.codes = k.player.codes & ~Saves.code_music
+      c.next = .logos
+      if k.career.from_start == 0 { return false }
+      show(&c, .legal, 0)
+      return true
+    }
+    logos {
+      c.next = .menus
+      if k.career.is_new != 0 or status == 5 or status == 3 { return false }
+      play(&c, &k, logos, .special)
+      return true
+    }
+    menus {
+      c.next = .chosen
+      show(&c, if k.career.is_new == 1 then .bridge else .title, if k.career.had_bridge != 0 then 4 else 0)
+      return true
+    }
+    chosen {
+      if (k.player.wishes & .sees_films) != .none {
+        k.player.wishes = k.player.wishes & ~Saves.Wish.leaves_films
+        c.reel = 0
+        c.next = .all_films
+        return false
+      }
+      if (k.player.codes & Saves.code_on_foot) != 0 {
+        k.player.codes = k.player.codes & ~Saves.code_on_foot
+        k.player.craft = 0
+        k.player.level = u8(on_foot)
+        k.player.difficulty = 0
+        k.career.lives = 1
+        c.next = .walked
+        fly(&c, &k)
+        return true
+      }
+      c.is_again = false
+      c.next = .before
+      return false
+    }
+    all_films {
+      let level = c.reel / 2
+      if (k.player.wishes & .leaves_films) != .none or c.reel >= films_most {
+        k.player.level = 0
+        k.career.is_new = 0
+        k.player.wishes = k.player.wishes & ~(Saves.Wish.leaves_films | .sees_films)
+        c.next = .menus
+        return false
+      }
+      k.player.craft = u8(Cartridges.word_at(rom, wrap(Cartridges.table_at(usual_crafts_at) + level * 4)) & 31)
+      play(&c, &k, level & 31, if c.reel % 2 == 0 then .before else .after)
+      wrap(c.reel += 1)
+      return true
+    }
+    walked {
+      k.career.is_new = 0
+      k.player.level = 0
+      c.next = .menus
+      return false
+    }
+    before {
+      c.next = .flight
+      if not has_films(u32(k.player.level)) { return false }
+      play(&c, &k, u32(k.player.level & 15), .before)
+      return true
+    }
+    flight {
+      if (k.player.wishes & .shows_flight) != .none and (k.player.wishes & .leaves_films) != .none {
+        k.player.wishes = k.player.wishes & ~(Saves.Wish.leaves_films | .shows_flight)
+        k.career.is_new = 0
+        Saves.show_next(&k)
+        c.next = .menus
+        return false
+      }
+      c.next = .flown
+      fly(&c, &k)
+      return true
+    }
+    flown { return end_flight(&c, &k, status) }
+    won {
+      let level = k.player.level
+      c.former = k.career.highest
+      k.career.lives = 3
+      k.career.highest = max(k.career.highest, u8((u32(level) + 1) & 255))
+      if level >= 5 { Saves.mark_seen(&k, 0x26) }
+      c.next = .won_told
+      show(&c, .tally, 0)
+      return true
+    }
+    won_told {
+      c.next = .begins
+      let level = k.player.level
+      if level >= 16 { return false }
+      if (level == 15 and c.former < 16) or k.career.has_opened {
+        c.next = .medals_given
+        play(&c, &k, medals, .special)
+        return true
+      }
+      k.player.level = level + 1
+      return false
+    }
+    medals_given {
+      c.next = .ended
+      show(&c, .credits, 0)
+      return true
+    }
+    ended {
+      k.career.had_bridge = 1
+      k.career.is_new = 0
+      k.career.status = u8(Ending.over)
+      c.next = .begins
+      return false
+    }
+    given_up {
+      k.career.had_bridge = 1
+      c.next = .begins
+      return false
+    }
+  }
+}
+positional fn fly(c: &Campaign, k: &Saves.Keeper) {
+  c.part = .flight
+  c.level = u32(k.player.level)
+  c.is_shown = (k.player.wishes & .shows_flight) != .none
+  k.last_marks = k.player.marks & Saves.upgrades
+}
+positional fn end_flight(c: &Campaign, k: &Saves.Keeper, status: u8) -> bool {
+  // What one has found in a flight one keeps only if that is won.
+  if status != 4 and status != 5 and status != 1 {
+    k.player.marks = (k.player.marks & Saves.upgrades & k.last_marks) | (k.player.marks & ~Saves.upgrades)
+  }
+  match status {
+    1 {
+      c.next = .won
+      if not has_films(u32(k.player.level)) { return false }
+      play(&c, &k, u32(k.player.level & 15), .after)
+      return true
+    }
+    0, 2 {
+      if status == 2 { c.is_again = true }
+      wrap(k.career.lives -= 1)
+      if k.career.lives <= 0 {
+        give_up(&c, &k)
+        return true
+      }
+      // Somebody who wants to try again sees the film before the level once more, and others choose anew.
+      c.next = if status == 2 then .before else .begins
+      show(&c, .tally, if status == 2 then 1 else 2)
+      return true
+    }
+    3 {
+      give_up(&c, &k)
+      return true
+    }
+    4, 5 {
+      k.career.is_new = 0
+      Saves.show_next(&k)
+      c.next = .begins
+      return false
+    }
+    else {
+      c.next = .before
+      return false
+    }
+  }
+}
+
+/// Begins the game as the console does when it is switched on.
+export positional fn begin(c: &Campaign, k: &Saves.Keeper, rom: [u8]) {
+  c.next = .begins
+  k.career.from_start = 1
+  k.career.is_new = 0
+  go_on(&c, &k, rom)
+}
+/// Begins with one of the menus instead.
+export positional fn begin_at(c: &Campaign, screen: Rounds.Screen, told: u32) {
+  c.next = match screen {
+    legal { .logos }
+    tally, credits { .begins }
+    else { .chosen }
+  }
+  show(&c, screen, told)
+  wrap(c.turn += 1)
+}
+/// Goes on to the next part, now that the last one is over.
+export positional fn go_on(c: &Campaign, k: &Saves.Keeper, rom: [u8]) {
+  c.part = .nothing
+  for _ in 0..16 { if step(&c, &k, rom) { break } }
+  wrap(c.turn += 1)
+}
+/// Notes that a film was left by a key, which ends all of them at once.
+export positional fn leave_films(k: &Saves.Keeper) {
+  if (k.player.wishes & (Saves.Wish.sees_films | .shows_flight)) != .none {
+    k.player.wishes = k.player.wishes | .leaves_films
+  }
+}
+/// Whether the player may leave the film. One has to see it to its end once.
+export positional fn may_leave(c: Campaign, k: Saves.Keeper, picture: u32) -> bool {
+  if (k.player.wishes & (Saves.Wish.sees_films | .shows_flight)) != .none { return true }
+  if c.kind != .special { return Saves.has_seen(k, seen_by(c)) }
+  return c.level == logos and picture >= 0x5F and Saves.has_seen(k, 0)
+}
+/// Notes that the film was seen.
+export positional fn note_seen(c: Campaign, k: &Saves.Keeper) {
+  if c.kind == .special {
+    if c.level == logos { Saves.mark_seen(&k, 0) }
+  } else if (k.player.wishes & .shows_flight) == .none {
+    Saves.mark_seen(&k, seen_by(c))
+  }
+}
+positional fn seen_by(c: Campaign) -> u32 in 0..40 { return min(c.level, 15) + (if c.kind == .before then 6 else 0x16) }

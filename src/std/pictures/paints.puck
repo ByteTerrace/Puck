@@ -1,4 +1,4 @@
-/// Daylight gouache in linear RGB. Mix these before the screen transfer.
+/// Daylight gouache in linear RGB, and the ways to a colour of it. Mix these before the screen transfer.
 module Paints
 
 /// Blue plum at the edge of a shape keeps a dark line warm beside sky and legible across red.
@@ -11,3 +11,53 @@ export const cream: float32x3 = (0.87, 0.739, 0.51)
 export const teal: float32x3 = (0.019, 0.133, 0.151)
 /// Yellow metal marks the edges a hand or an eye should find.
 export const brass: float32x3 = (0.73, 0.375, 0.054)
+
+// One step of a byte from 0 to 1. This is one step of a `float32` below 1.0 / 255.
+const byte_step: float32 = 0.00392156862
+
+/// About the linear light of a colour of three sRGB bytes, red lowest, as a pixel of a picture has them; the highest
+/// byte is not looked at. It is a cubic without `pow`, for a pass that reads many pixels, within 0.003 of the exact
+/// curve.
+export positional fn light_of(color: u32) -> float32x3 {
+  let c: float32x3 = byte_step * (float32(color & 255), float32((color >> 8) & 255), float32((color >> 16) & 255))
+  return c * c * (c * 0.28 + 0.72)
+}
+
+/// The linear light of one sRGB channel [n] from 0 to 1. In fixed point, which a tick can ask, the curve above 0.04045
+/// is a cubic within 0.002 of the exact one, and a shader has the exact curve. Outside 0..1 the two formulas go on.
+export positional fn linear_of(n: fixed64) -> fixed64 {
+  if n <= 0.04045 { return n / 12.92 }
+  return n * (n * (n * 0.305306011 + 0.682171111) + 0.012522878)
+}
+export positional fn linear_of(n: float32) -> float32 {
+  return if n <= 0.04045 then n / 12.92 else pow((n + 0.055) / 1.055, 2.4)
+}
+
+/// A colour that goes round as [turns] goes on, once in a turn: [middle] in each channel, and a cosine that swings by
+/// [swing] to both sides of it. Red is at its most at 0, green about a third of a turn on and blue about two thirds.
+export positional fn wheel(turns: float32, middle: float32, swing: float32) -> float32x3 {
+  return float32x3(middle) + float32x3(swing) * cos_turns((turns, turns + 0.67, turns + 0.33))
+}
+
+/// The fullest colour at [turns] of the colour wheel, once in a turn: red at 0, yellow at a sixth, green at a third,
+/// cyan at a half, blue at two thirds and magenta at five sixths, with straight lines between them.
+export positional fn hue(turns: float32) -> float32x3 {
+  let x = fract(turns) * 6
+  return (clamp(abs(x - 3) - 1, 0, 1), clamp(2 - abs(x - 2), 0, 1), clamp(2 - abs(x - 4), 0, 1))
+}
+
+example {
+  light_of(0) == float32x3(0) and light_of(0xff000000) == float32x3(0)
+  let red = light_of(0x0000ff)
+  abs(red.x - 1) < 0.00001 and red.y == 0 and red.z == 0
+  light_of(0x00ff00).y == red.x and light_of(0xff0000).z == red.x
+}
+
+example {
+  linear_of(fixed64(0)) == 0 and linear_of(fixed64(1)) >= 0.999 and linear_of(fixed64(1)) <= 1.001
+  linear_of(fixed64(10) / 255) > 0.003 and linear_of(fixed64(10) / 255) < 0.0031
+  // Both ways to linear light say about the same of each byte.
+  for byte in 0..256u32 {
+    abs(light_of(byte).x - float32(linear_of(fixed64(byte) / 255))) < 0.005
+  }
+}

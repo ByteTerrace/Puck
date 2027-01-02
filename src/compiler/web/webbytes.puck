@@ -63,16 +63,10 @@ export const fault_function: u8 = 0
 
 // ---- Writing
 
-/// Puts [text] behind [to], with its length before it.
-export positional fn text(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) {
-  room.push_leb(&to, length(text))
-  room.push_all(&to, text)
-}
-
 /// Puts the section [id] with [content] behind [to].
 export positional fn section(room: &Supplies.Supply, to: &Lists.List(u8), id: Section, content: [u8]) {
   room.push(&to, u8(id))
-  text(&room, &to, content)
+  room.push_counted(&to, content)
 }
 
 // ---- Reading

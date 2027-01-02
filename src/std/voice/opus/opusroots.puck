@@ -100,29 +100,6 @@ export positional fn atan2p(y: i16, x: i16) -> i16 {
   }
 }
 
-/// See `isqrt32` of the reference.
-export positional fn isqrt32(given_val: u32) -> u32 {
-  var val = given_val
-  // Uses the second method from
-  // http://www.azillionmonkeys.com/qed/sqroot.html
-  // The main idea is to search for the largest binary digit b such that
-  // (g+b)*(g+b) <= _val, and add it to the solution g.
-  var g: u32 = 0
-  var bshift: i32 = wrap(OpusMaths.ilog(val) - 1) >> 1
-  var b_: u32 = wrap(i32(1) << (bshift & 31))
-  while true bound 65536 else { return 0 } {
-    let t: u32 = wrap(wrap((g << 1) + b_) << (bshift & 31))
-    if t <= val {
-      g = wrap(g + b_)
-      val = wrap(val - t)
-    }
-    b_ = b_ >> 1
-    wrap(bshift -= 1)
-    if bshift < 0 { break }
-  }
-  return g
-}
-
 /// See `frac_div32` of the reference.
 export positional fn frac_div32(given_a_: i32, given_b_: i32) -> i32 {
   var a_ = given_a_
