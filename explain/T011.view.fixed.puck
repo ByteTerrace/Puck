@@ -1,0 +1,6 @@
+module M
+fn f(v: [u32]) -> u32 {
+  let room = stack([u32; 16])
+  Views.copy_items(to = &room, from = v) else { return 0 }
+  return room[0]
+}

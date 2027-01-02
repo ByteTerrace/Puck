@@ -1,0 +1,18 @@
+// Only `migrate` copies a population: its members have their names in the one place where they live. An array of structs
+// that hold one is refused as one such struct is, by each way to assign it.
+module Copied
+struct Unit { hp: u32 = 1 }
+struct Camp { gold: u32 = 0 army: [Unit; ..=8] }
+struct Realm { camps: [Camp; 2] count: u32 = 0 }
+state { camps: [Camp; 2] others: [Camp; 2] realm: Realm }
+fn views(to: &[Camp; 2], from: &[Camp; 2]) { to = from }  // says T048
+fn member(to: &Realm, from: &[Camp; 2]) { to.camps = from }  // says T048
+fn made(from: &[Camp; 2]) -> u32 {
+  let own = stack(Realm(camps = from))  // says T048
+  return own.count
+}
+tick {
+  camps = others  // says T048 "A value containing a population cannot be copied"
+  realm.camps = others  // says T048
+  camps[0] = others[1]  // says T048
+}

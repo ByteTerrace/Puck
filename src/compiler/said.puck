@@ -665,6 +665,7 @@ const rules: [[u8]; Code] = [
   table: Read a table element by index.
   result: Return one element or fill a caller's buffer.
   copy: Read array elements in place.
+  view: `stack(x)` copies an array whose length is known. For a view of any length, make the room and copy into it.
   zeroed: An optional can fill an open type. For `zeroed`, every layer must represent `none` with zero bytes.
   equality: A struct declared with `without ==` rules out equality and hashing of any value containing it.
   """,
