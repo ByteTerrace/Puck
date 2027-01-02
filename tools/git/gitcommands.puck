@@ -871,12 +871,12 @@ positional fn take_most(p: &Program.Program, t: &Tool, why: &GitTroubles.Trouble
     c.open(&p.arena.source)
     c.room.push(&c.settings, GitConfigs.Setting(name = front, value = r.rest))
     let own = c.number(front) else 0
-    if own == 0 {
+    if own <= 0 {
       let _ = GitTroubles.refuse(&why, .refused, "this is no number of bytes", word(&t, i))
       return none
     }
     let _ = t.words.remove(index = i)
-    return own
+    return u64(own)
   }
   return 0
 }
