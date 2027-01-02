@@ -16,9 +16,11 @@ unsafe {
     fn j_new(environment: ptr, class: ptr, method: ptr, values: ptr) -> ptr
     fn j_call(environment: ptr, object: ptr, method: ptr, values: ptr) -> ptr
     fn j_do(environment: ptr, object: ptr, method: ptr, values: ptr)
+    fn j_truth(environment: ptr, object: ptr, method: ptr, values: ptr) -> u8
     fn j_number(environment: ptr, object: ptr, method: ptr, values: ptr) -> i32
     fn j_text(environment: ptr, text: ptr) -> ptr
     fn j_bytes(environment: ptr, text: ptr, is_copy: ptr) -> ptr
+    fn j_natives(environment: ptr, class: ptr, all: ptr, count: i32) -> i32
     fn j_end_bytes(environment: ptr, text: ptr, bytes: ptr)
     fn j_frame(environment: ptr, room: i32) -> i32
     fn j_end_frame(environment: ptr, result: ptr) -> ptr
@@ -35,6 +37,7 @@ const new_at = 30
 const class_of_at = 31
 const method_at = 33
 const call_at = 36
+const truth_at = 39
 const number_at = 51
 const do_at = 63
 const static_method_at = 113
@@ -42,6 +45,7 @@ const static_call_at = 116
 const new_text_at = 167
 const bytes_at = 169
 const end_bytes_at = 170
+const natives_at = 215
 const wrong_at = 228
 
 positional unsafe fn function(table: ptr, nth: u64) -> ptr { return load(ptr, load(ptr, table) + 8 * nth) }
@@ -115,10 +119,10 @@ positional unsafe fn object_of_class(java: ptr, class: [u8], name: [u8], form: [
 }
 
 /// The character that the key with the code [code] of the keyboard [device] writes while the keys of [held] are down,
-/// both as the system numbers them, or 0 for none.
-export positional unsafe fn letter_of(activity: ptr, device: i32, code: i32, held: i32) -> u32 {
+/// both as the system numbers them, or 0. It is `none` where there is no Java to ask.
+export positional unsafe fn letter_of(activity: ptr, device: i32, code: i32, held: i32) -> u32? {
   let letter = stack([0u32])
-  let _ = with_java(activity, (java, object) {
+  let is_asked = with_java(activity, (java, object) {
     // `KeyCharacterMap.load(device).get(code, held)`
     let values = stack([u64(0), 0])
     values[0] = wrap(u32(device))
@@ -146,7 +150,7 @@ export positional unsafe fn letter_of(activity: ptr, device: i32, code: i32, hel
       }
     }
   })
-  return letter[0]
+  return if is_asked then letter[0] else none
 }
 
 // `activity.getSystemService("clipboard")`.
@@ -207,6 +211,163 @@ export positional unsafe fn paste(activity: ptr, does: fn(text: [u8])) {
   })
 }
 const longest_paste: u64 = 1 << 18
+
+/// Has [hears] called for what the user did in the dialog of another app. It is a function of C with the environment of
+/// Java, the activity, the number of the question, whether there is an answer, and the answer, an intent. It works where
+/// the activity is the class that the app brings (`tools/android/androidclasses.puck`).
+export positional unsafe fn hear_results(activity: ptr, hears: ptr) -> bool {
+  let is_heard = stack([false])
+  let _ = with_java(activity, (java, object) {
+    let methods = stack([address("onActivityResult\0"), address("(IILandroid/content/Intent;)V\0"), hears])
+    let class = j_class_of(at = function(java, class_of_at), environment = java, object = object)
+    let code = j_natives(
+      at = function(java, natives_at),
+      environment = java,
+      class = class,
+      all = address(methods),
+      count = 1,
+    )
+    is_heard[0] = not threw(java) and code == 0
+  })
+  return is_heard[0]
+}
+
+/// Asks the user for a file with the dialog of the system: for one that is there, or with a [name] for a new one. What
+/// comes of it goes to the function of [hear_results] with the number [request].
+export positional unsafe fn ask_file(activity: ptr, request: i32, name: [u8]) -> bool {
+  let is_asked = stack([false])
+  let _ = with_java(activity, (java, object) { is_asked[0] = asked_file(java, object, request, name) })
+  return is_asked[0]
+}
+
+// `activity.startActivityForResult(intent, request)`, with what the dialog needs to know in the intent.
+positional unsafe fn asked_file(java: ptr, activity: ptr, request: i32, name: [u8]) -> bool {
+  let intents = j_class(at = function(java, class_at), environment = java, name = "android/content/Intent\0")
+  if threw(java) or intents == null { return false }
+  let begin = j_method(
+    at = function(java, method_at),
+    environment = java,
+    class = intents,
+    name = "<init>\0",
+    form = "(Ljava/lang/String;)V\0",
+  )
+  if threw(java) or begin == null { return false }
+  let text = function(java, new_text_at)
+  let values = stack([ptr; 2])
+  values[0] = j_text(
+    at = text,
+    environment = java,
+    text = if name == "" then "android.intent.action.OPEN_DOCUMENT\0" else "android.intent.action.CREATE_DOCUMENT\0",
+  )
+  let intent = j_new(
+    at = function(java, new_at),
+    environment = java,
+    class = intents,
+    method = begin,
+    values = address(values),
+  )
+  if threw(java) or intent == null { return false }
+  let one_word = "(Ljava/lang/String;)Landroid/content/Intent;\0"
+  values[0] = j_text(at = text, environment = java, text = "android.intent.category.OPENABLE\0")
+  let _ = object_by(java, intent, "addCategory\0", one_word, address(values))
+  values[0] = j_text(at = text, environment = java, text = if name == "" then "*/*\0" else "application/octet-stream\0")
+  let _ = object_by(java, intent, "setType\0", one_word, address(values))
+  if name != "" {
+    values[0] = j_text(at = text, environment = java, text = "android.intent.extra.TITLE\0")
+    values[1] = j_text(at = text, environment = java, text = address(name))
+    let two_words = "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;\0"
+    let _ = object_by(java, intent, "putExtra\0", two_words, address(values))
+  }
+  let start = method_of(java, activity, "startActivityForResult\0", "(Landroid/content/Intent;I)V\0")
+  if start == null { return false }
+  values[0] = intent
+  values[1] = null + wrap(u32(request))
+  j_do(at = function(java, do_at), environment = java, object = activity, method = start, values = address(values))
+  return not threw(java)
+}
+
+/// Opens the file that [intent] is the answer with, and returns its number for the system, or -1. [is_new] is for one
+/// that is to be written. Writes its name into [name], with a NUL behind it. It is for the function of [hear_results].
+export positional unsafe fn open_chosen(java: ptr, activity: ptr, intent: ptr, is_new: bool, name: &[u8]) -> i32 {
+  if intent == null or j_frame(at = function(java, frame_at), environment = java, room = 32) != 0 { return -1 }
+  let values = stack([ptr; 5])
+  let uri = object_by(java, intent, "getData\0", "()Landroid/net/Uri;\0", address(values))
+  let resolver = object_by(java, activity, "getContentResolver\0", "()Landroid/content/ContentResolver;\0", address(values))
+  var file: i32 = -1
+  if uri != null and resolver != null {
+    read_name(java, resolver, uri, &name)
+    values[0] = uri
+    values[1] = j_text(at = function(java, new_text_at), environment = java, text = if is_new then "w\0" else "r\0")
+    let opened = object_by(
+      java,
+      resolver,
+      "openFileDescriptor\0",
+      "(Landroid/net/Uri;Ljava/lang/String;)Landroid/os/ParcelFileDescriptor;\0",
+      address(values),
+    )
+    // From here on it is the app that closes it.
+    file = number_by(java, opened, "detachFd\0", "()I\0", address(values)) else -1
+  }
+  let _ = j_end_frame(at = function(java, end_frame_at), environment = java, result = null)
+  return file
+}
+
+// Calls the method [name] of [object], which gives a number.
+positional unsafe fn number_by(java: ptr, object: ptr, name: [u8], form: [u8], values: ptr) -> i32? {
+  if object == null { return none }
+  let method = method_of(java, object, name, form)
+  if method == null { return none }
+  let n = j_number(at = function(java, number_at), environment = java, object = object, method = method, values = values)
+  return if threw(java) then none else n
+}
+
+// `resolver.query(uri, null, null, null, null)`, whose first row has the name in the column `_display_name`.
+positional unsafe fn read_name(java: ptr, resolver: ptr, uri: ptr, name: &[u8]) {
+  let values = stack([ptr; 5])
+  values[0] = uri
+  for k in 1..5 { values[k] = null }
+  let rows = object_by(
+    java,
+    resolver,
+    "query\0",
+    "(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor;\0",
+    address(values),
+  )
+  if rows == null { return }
+  values[0] = j_text(at = function(java, new_text_at), environment = java, text = "_display_name\0")
+  let column = number_by(java, rows, "getColumnIndex\0", "(Ljava/lang/String;)I\0", address(values)) else -1
+  let first = method_of(java, rows, "moveToFirst\0", "()Z\0")
+  if column >= 0 and first != null {
+    let has_row = j_truth(
+      at = function(java, truth_at),
+      environment = java,
+      object = rows,
+      method = first,
+      values = address(values),
+    )
+    if not threw(java) and has_row & 1 != 0 {
+      values[0] = null + wrap(u32(column))
+      let text = object_by(java, rows, "getString\0", "(I)Ljava/lang/String;\0", address(values))
+      if text != null { copy_text(java, text, &name) }
+    }
+  }
+  let close = method_of(java, rows, "close\0", "()V\0")
+  if close != null {
+    j_do(at = function(java, do_at), environment = java, object = rows, method = close, values = address(values))
+  }
+  let _ = threw(java)
+}
+
+// Copies a string of Java into [to], cut at the end if it is longer, with a NUL behind it.
+positional unsafe fn copy_text(java: ptr, text: ptr, to: &[u8]) {
+  let bytes = j_bytes(at = function(java, bytes_at), environment = java, text = text, is_copy = null)
+  if bytes == null { return }
+  for k in 0..length(to) {
+    to[k] = if k + 1 < length(to) then load(u8, bytes + k) else 0
+    if to[k] == 0 { break }
+  }
+  j_end_bytes(at = function(java, end_bytes_at), environment = java, text = text, bytes = bytes)
+}
 
 /// Has another app open the web address [link], which ends in a NUL: the browser of the user, or whoever is there for
 /// it. Returns `false` if nobody is.

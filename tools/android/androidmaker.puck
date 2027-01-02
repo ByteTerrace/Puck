@@ -5,6 +5,7 @@
 /// pictures of the site, and signs that. Nothing of the tools of Android takes part, and there is no Java in the
 /// package: Android's own `NativeActivity` loads the library.
 module AndroidMaker
+import AndroidClasses
 import AndroidResources
 import AndroidSignatures
 import Arenas
@@ -196,6 +197,7 @@ positional fn packs(w: &Work) -> bool {
   let icon = FileSystem.read("editors/vscode/icon.png", most_file, &room, &w.why) else { return false }
   let z = stack(SiteZips.Making)
   put(&w, &z, "AndroidManifest.xml", manifest(&room, number, w.version), true, 4)
+  put(&w, &z, "classes.dex", AndroidClasses.activity(&room, own_class), true, 4)
   put(&w, &z, "resources.arsc", resources(&room), false, 4)
   put(&w, &z, "res/icon.xml", icon_of(&room), true, 4)
   put(&w, &z, "res/front.xml", front_of(&room), true, 4)
@@ -242,6 +244,10 @@ positional fn packs(w: &Work) -> bool {
   return not room.short
       and FileSystem.write(room.joined([w.out, "/puck.apk"]), signed, .stored, FileSystem.How(), &w.why)
 }
+
+// The window of the app, which hears what the user chose in a dialog of the system.
+const own_class: [u8] = "Lcom/byteterrace/puck/Activity;"
+const own_activity: [u8] = "com.byteterrace.puck.Activity"
 
 struct Part { name: [u8] path: [u8] }
 
@@ -328,12 +334,12 @@ positional fn manifest(room: &Supplies.Supply, number: u32, version: [u8]) -> [u
         ("theme", AndroidResources.reference(AndroidResources.own(of_style, 0))),
         ("label", AndroidResources.text("Puck")),
         ("icon", AndroidResources.reference(AndroidResources.own(of_mipmap, 0))),
-        ("hasCode", AndroidResources.flag(false)),
+        ("hasCode", AndroidResources.flag(true)),
         ("allowBackup", AndroidResources.flag(false)),
         ("extractNativeLibs", AndroidResources.flag(true))
       ], () {
         AndroidResources.element(&room, &x, "activity", [
-            ("name", AndroidResources.text("android.app.NativeActivity")),
+            ("name", AndroidResources.text(own_activity)),
             ("exported", AndroidResources.flag(true)),
             ("launchMode", AndroidResources.number(only_one)),
             ("configChanges", AndroidResources.bits(all_changes)),

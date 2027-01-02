@@ -5,6 +5,7 @@ module Benches
 import BenchFiles
 import Drawings
 import Editor
+import FileSystem
 import Fingers
 import Gestures
 import HtmlTexts
@@ -12,11 +13,13 @@ import Keymaps
 import Panels
 import Panes
 import Parts
+import Paths
 import Requests
 import Screens
 import Servers
 import Lists
 import Shelves
+import SiteData
 import SiteNames
 import SiteSources
 import SiteWorkshop
@@ -110,6 +113,11 @@ export struct Bench {
   step: Step
   // Whether a file waits for the compiler to give its module the new name.
   renames: bool
+  // Which row of the data waits for a file, from 1 on, and whether the world gets what changed when it begins.
+  chooses: u32
+  gives: bool
+  // Whether the world was looked at for what it takes since somebody turned to it.
+  has_asked: bool
   // The world that the last step changed, which [BenchFiles.bring_back] has as it was, and the file to show then.
   back: Parts.Written(64)
   back_file: Parts.Written(256)
@@ -156,6 +164,18 @@ export fn open(b: &Bench, app: &Stages.App, home: [u8], compiler: [u8], plays: [
   b.is_open = true
   b.ears = .editor
   go(&b, if is_there then asked.shown() else Texts.nth_part(b.model.panel.worlds.shown(), '\n', 0), now)
+}
+
+/// The user chose a file, or none.
+export positional fn hear_file(b: &Bench, file: Stages.File, now: i64) {
+  b.needs_lay = true
+  let row = b.chooses
+  b.chooses = 0
+  if row == 0 { return }
+  if file.is_there { SiteData.hear_picked(&b.model.data, row - 1, file.name[0..file.count], file.bytes) return }
+  if file.has_failed {
+    SiteWorkshop.hear_notice(model = &b.model, text = "That file could not be read.", can_undo = false, stays = false)
+  }
 }
 
 /// Asks for the name of a new world.
@@ -259,6 +279,9 @@ positional fn go(b: &Bench, name: [u8], now: i64) {
   own.set(name)
   b.name.set(own.shown())
   b.file.set("")
+  b.has_asked = false
+  b.model.data.is_open = false
+  SiteWorkshop.hear_data(model = &b.model, has = false)
   SiteWorkshop.hear_world(model = &b.model, name = own.shown())
   tell_sources(&b)
   BenchFiles.with_room(&b.start, (room) {
@@ -312,24 +335,53 @@ positional fn begin_world(b: &Bench, fresh: bool, now: i64) {
   b.is_due = true
 }
 
+/// The most words that the compiler is called with.
+export const most_words: u64 = 5 + 2 * SiteData.most_rows
+
+// Where the compiler puts what it makes for the world of the page.
+positional fn out_of(b: &Bench, room: &Supplies.Supply) -> [u8] {
+  let is_there = Shelves.place_of(b.plays.shown(), b.name.shown()) != none
+  return if is_there then room.joined([b.home.shown(), "/out"]) else room.joined([b.home.shown(), "/out/own/", b.name.shown()])
+}
+
+// Where the file lies that the user chose for the row [n], without a NUL.
+positional fn given_path(b: &Bench, n: u32, room: &Supplies.Supply) -> [u8] {
+  return room.joined([b.home.shown(), "/out/given-", room.decimal(n)])
+}
+
 /// What the compiler is called with for the world of the page, each word with a NUL behind it: the folder, and the one
 /// for what is built.
-export positional fn words_of(b: &Bench, room: &Supplies.Supply, to: &[[u8]; 6]) -> [[u8]] {
+export positional fn words_of(b: &Bench, room: &Supplies.Supply, to: &[[u8]; most_words]) -> [[u8]] {
   let place: Shelves.Place? = Shelves.place_of(b.plays.shown(), b.name.shown())
   let folder = if let p = place then p.folder else b.name.shown()
   let home = b.home.shown()
   to[0] = "run\0"
   to[1] = room.joined([home, "/tree/worlds/", folder, "\0"])
   to[2] = "--out\0"
-  to[3] = if place != none then room.joined([home, "/out\0"]) else room.joined([home, "/out/own/", folder, "\0"])
-  to[4] = "--fresh\0"
-  return to[0..if b.is_fresh then 5 else 4]
+  to[3] = room.joined([out_of(&b, &room), "\0"])
+  var count: u64 = 4
+  if b.is_fresh { to[count] = "--fresh\0" count += 1 }
+  // What the store of the world keeps from here on, so it goes along only once.
+  let data = &b.model.data
+  if b.gives {
+    for n in 0..data.count {
+      if count + 2 > most_words or not SiteData.is_changed(data, n) { continue }
+      let key = data.rows[n].key.shown()
+      let is_file = data.rows[n].is_picked
+      to[count] = if is_file then "--data\0" else "--text\0"
+      let given = if is_file then given_path(&b, n, &room) else SiteData.given_of(data, n)
+      to[count + 1] = room.joined([key, "=", given, "\0"])
+      count += 2
+    }
+  }
+  return to[0..count]
 }
 
 /// The world of the page runs from here on, or does not.
 export positional fn hear_begun(b: &Bench, is_begun: bool) {
   b.wants_world = false
   b.is_fresh = false
+  b.gives = false
   b.changes_pace = true
   for k in 0..2 { b.lines[k].count = 0 }
   b.lines[1].kind = .wrong
@@ -385,13 +437,14 @@ positional fn hear_whole(b: &Bench, own: &Line) {
     // One that is held shows how it begins, which its first steps draw.
     if b.model.is_held and not b.model.has_begun { b.changes_pace = true b.steps = 2 }
     SiteWorkshop.hear_began(model = &b.model)
+    look_for_data(&b)
   }
   if Texts.find(text = text, part = "edit applied") != none { SiteWorkshop.hear_rested(model = &b.model) }
 }
 
 /// The compiler ended, with [code], and the world with it.
 export positional fn hear_over(b: &Bench, code: u32) {
-  if b.model.has_begun and not b.model.has_fallen { SiteWorkshop.hear_fell(model = &b.model, code = code) }
+  if (b.model.has_begun or code != 0) and not b.model.has_fallen { SiteWorkshop.hear_fell(model = &b.model, code = code) }
   if b.model.is_building { SiteWorkshop.hear_built(model = &b.model, code = code) }
   if b.ears == .world { listen(&b, .editor) }
   b.needs_lay = true
@@ -695,7 +748,11 @@ positional fn send_shop(b: &Bench, event: SiteWorkshop.Event, value: [u8], now: 
       }
       exports { SiteWorkshop.hear_export_error(model = &b.model, why = "The app cannot export yet.") }
       github { tell_missing(&b, "The app cannot reach GitHub yet.") }
-      data, words, answer { tell_missing(&b, "The app cannot give a world a file yet.") }
+      data { open_data(&b) }
+      words, answer { }
+      chooses { choose_file(&b, one.line) }
+      gives { give_data(&b) }
+      looks { take_look(&b, one.text) }
       downloads, cancels_export, forgets_export, forgets { }
     }
   })
@@ -703,6 +760,120 @@ positional fn send_shop(b: &Bench, event: SiteWorkshop.Event, value: [u8], now: 
 
 positional fn tell_missing(b: &Bench, text: [u8]) {
   SiteWorkshop.hear_notice(model = &b.model, text = text, can_undo = false, stays = false)
+}
+
+// ---- What a world takes beside its sources
+
+// Calls [does] with what the store of the world has for each name that it takes: a line for each, with the digest of the
+// bytes behind a blank, or nothing there.
+positional fn with_data(b: &Bench, does: fn(all: [u8], objects: [u8], room: &Supplies.Supply)) {
+  BenchFiles.with_room(&b.start, (room) {
+    let why = stack(SystemErrors.Failure)
+    let runs = room.joined([out_of(&b, &room), "/run"])
+    let stores = stack(Lists.List(FileSystem.Entry))
+    let _ = FileSystem.list(runs, &room, &stores, &why)
+    for one in stores.used() {
+      let name = Paths.name_of(one.path)
+      if name != b.name.shown() and stores.count > 1 { continue }
+      let path = room.joined([runs, "/", name])
+      let all = FileSystem.read(room.joined([path, "/data"]), 1 << 16, &room, &why) else { continue }
+      does(all = all, objects = room.joined([path, "/objects/"]), room = &room)
+      break
+    }
+  })
+}
+
+// The world began: whether it takes something, and whether it has what it is there for. A machine without a cartridge
+// asks for one.
+positional fn look_for_data(b: &Bench) {
+  if b.has_asked { return }
+  b.has_asked = true
+  with_data(&b, (all, objects, room) { SiteWorkshop.hear_data(model = &b.model, has = all != "") })
+  if not b.model.panel.has_data or b.model.data.is_open { return }
+  fill_data(&b)
+  if let n = SiteData.first_of(b.model.data) { b.model.data.is_open = not b.model.data.rows[n % SiteData.most_rows].is_saved }
+}
+
+positional fn open_data(b: &Bench) { fill_data(&b) b.needs_lay = true }
+
+positional fn fill_data(b: &Bench) {
+  let data = &b.model.data
+  SiteData.open(&data, b.name.shown(), SiteNames.title_of(b.name.shown()), b.model.has_begun)
+  with_data(&b, (all, objects, room) {
+    let r = stack(Texts.Cursor(rest = all))
+    while r.rest != "" bound 256 {
+      let line = stack(Texts.Cursor(rest = r.read_part('\n')))
+      let key = line.read_part(' ')
+      if key == "" { continue }
+      let path = room.joined([objects, line.rest])
+      let why = stack(SystemErrors.Failure)
+      let saved = if line.rest == "" then "" else (FileSystem.read(path, BenchFiles.most_bytes, &room, &why) else "")
+      SiteData.hear_row(&data, key, line.rest != "", saved)
+    }
+  })
+}
+
+positional fn choose_file(b: &Bench, n: u32) {
+  BenchFiles.with_room(&b.start, (room) {
+    let to = room.joined([given_path(&b, n, &room), "\0"])
+    b.chooses = clamp(u64(n) + 1)
+    if not Stage.choose_file(unsafe { &Stages.App(b.app) }, to) {
+      list_folder(&b, Stage.user_folder(unsafe { &Stages.App(b.app) }, &room), &room)
+    }
+  })
+}
+
+const most_listed: u32 = 900
+
+// Shows what is in the folder [path], without what is hidden.
+positional fn list_folder(b: &Bench, path: [u8], room: &Supplies.Supply) {
+  let all = stack(Lists.List(FileSystem.Entry))
+  let why = stack(SystemErrors.Failure)
+  let looks = &b.model.looks
+  if not FileSystem.list(path, &room, &all, &why) { tell_missing(&b, "That folder could not be read.") return }
+  let w = stack(Texts.Writer(to = room.zeros(32768)))
+  for has_folders in stack([true, false]) {
+    for one in all.used() {
+      let name = Paths.name_of(one.path)
+      let is_folder = one.kind == .folder
+      if is_folder != has_folders or (name[0] else '.') == '.' or w.used + length(name) + 2 > 32768 { continue }
+      if w.used > 0 { w.write("\n") }
+      w.write(name)
+      if is_folder { w.write("/") }
+    }
+  }
+  looks.path.set(path)
+  looks.names.set(w.shortened())
+  looks.is_open = true
+}
+
+positional fn take_look(b: &Bench, path: [u8]) {
+  b.needs_lay = true
+  BenchFiles.with_room(&b.start, (room) {
+    if Texts.ends_with(text = path, end = "/") {
+      let whole = path[0..sat(length(path) - 1)]
+      list_folder(&b, if whole == "" then "/" else whole, &room)
+    } else {
+      b.model.looks.is_open = false
+      let n: u32 = sat(b.chooses - 1)
+      b.chooses = 0
+      let why = stack(SystemErrors.Failure)
+      let bytes = FileSystem.read(path, BenchFiles.most_bytes, &room, &why) else ""
+      if bytes != "" and FileSystem.write(given_path(&b, n, &room), bytes, .stored, FileSystem.How(), &why) {
+        SiteData.hear_picked(&b.model.data, n, Paths.name_of(path), length(bytes))
+      } else {
+        tell_missing(&b, "That file could not be read.")
+      }
+    }
+  })
+}
+
+// The world begins anew with what changed.
+positional fn give_data(b: &Bench) {
+  b.model.data.is_open = false
+  b.gives = true
+  begin_world(&b, false, 0)
+  b.needs_lay = true
 }
 
 positional fn tell_about(b: &Bench) {
@@ -1233,6 +1404,8 @@ positional fn take_editor(b: &Bench, done: &Gestures.Done(Editor.Event), now: i6
 positional fn take_shop(b: &Bench, done: &Gestures.Done(SiteWorkshop.Event), now: i64) {
   if done.copies.bytes > 0 { copy(&b, b.shop.ui.text_of(done.copies)) }
   if let link = done.follows { b.link.set(b.shop.ui.text_of(b.shop.ui.parts[link % shop_parts].link)) }
+  // Where the page wants a file, the event of that part says for what.
+  if let n = done.picks { if let event = b.shop.ui.event_of(n % shop_parts) { send_shop(&b, event, "", now) } }
   if let event = done.event { send_shop(&b, event, b.value.text_of(), now) serve(&b, now) }
 }
 positional fn copy(b: &Bench, text: [u8]) {

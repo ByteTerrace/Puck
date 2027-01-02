@@ -13,6 +13,7 @@
 module Activities implements Stage
 import Float32
 import Javas
+import Keymaps
 import Stages
 import Startup
 import Supplies
@@ -71,6 +72,10 @@ unsafe {
 unsafe {
   foreign sysv "libc.so.6" {
     fn c_exit_now(code: i32) as "_exit" version "GLIBC_2.2.5"
+    fn c_open(path: ptr, flags: i32, mode: u32) -> i32 as "open" version "GLIBC_2.2.5"
+    fn c_read(file: i32, to: ptr, bytes: u64) -> i64 as "read" version "GLIBC_2.2.5"
+    fn c_write(file: i32, from: ptr, bytes: u64) -> i64 as "write" version "GLIBC_2.2.5"
+    fn c_close(file: i32) -> i32 as "close" version "GLIBC_2.2.5"
     fn c_where(at: ptr, to: ptr) -> i32 as "dladdr" version "GLIBC_2.34"
   }
 }
@@ -113,7 +118,7 @@ struct Note { what: What at: ptr = unsafe { null } box: Stages.Box = Stages.Box(
 enum What: u32 {
   none = 0 window = 1 no_window = 2 content = 3 redraw = 4 settings = 5 resumed = 6 paused = 7 end = 8 touch = 9
   key = 10
-  queue = 11 no_queue = 12 started = 13 stopped = 14
+  queue = 11 no_queue = 12 started = 13 stopped = 14 file = 15
 }
 
 const notes: u32 = 64
@@ -146,7 +151,16 @@ struct App {
   // The thread that embarks waits for [looper], and the one that ends for this.
   is_open: u32
   is_over: u32
+  // The question for a file that waits for its answer: what it is, the path that is meant, and the name of the file that
+  // the user chose, which only the thread of the system writes until its note lies there.
+  asks: Ask
+  path: [u8; most_path]
+  name: [u8; 200]
 }
+
+const most_path: u64 = 1024
+// The questions, by the numbers that the system gives back.
+enum Ask: u32 { none = 0 open = 1 save = 2 }
 
 unsafe { cell own }
 unsafe { foreign puck { fn work_of(app: ptr) } }
@@ -179,6 +193,7 @@ export unsafe fn embark(start: ptr, memory: ptr, work: ptr, stack: u64) -> u32 {
   store(ptr, calls + 8 * u32(Call.queue_taken), address(on_no_queue))
   store(ptr, calls + 8 * u32(Call.content_moved), address(on_content))
   store(ptr, calls + 8 * u32(Call.settings_changed), address(on_settings))
+  if not Javas.hear_results(activity, address(on_result)) { log("no dialog of the system can answer\0") }
   let code = Threads.start(work = address(run), given = address(app), stack = stack)
   if code != 0 {
     log("the system gives no thread\0")
@@ -279,6 +294,12 @@ unsafe {
       )
       lay(activity, Note(what = .content, box = at), false)
     }
+    fn on_result(java: ptr, object: ptr, request: i32, result: i32, data: ptr) {
+      let app = &App(own_app())
+      let is_chosen = result == -1
+      let file = if is_chosen then Javas.open_chosen(java, object, data, request == i32(u32(Ask.save)), app.name) else -1
+      lay(app.activity, Note(what = .file, box = Stages.Box(left = file, top = if is_chosen then 1 else 0)), false)
+    }
     // Once this returns nothing of the activity is there any more, and the library stays loaded for the next one with
     // all that this one left in its memory. So the process ends here, and the next one begins anew.
     fn on_destroyed(activity: ptr) {
@@ -353,12 +374,64 @@ positional unsafe fn looked(app: &App) -> What {
       content { app.content = note.box }
       settings { read_settings(&app) }
       end { app.is_ending = true }
+      file { take_file(&app, note.box.left, note.box.top != 0) }
       else { }
     }
     app.is_told = true
     return note.what
   }
   return if app.queue == null then .none else heard(&app)
+}
+
+// Copies between the file that the system opened and the one of the app, and tells how it went.
+positional unsafe fn take_file(app: &App, file: i32, is_chosen: bool) {
+  let to_front = &Stages.App(app.front).file
+  to_front.is_there = false
+  to_front.has_failed = is_chosen
+  to_front.bytes = 0
+  to_front.count = 0
+  for c in app.name {
+    if c == 0 { break }
+    to_front.name[min(to_front.count, 199)] = c
+    to_front.count = clamp(to_front.count + 1)
+  }
+  let asks = app.asks
+  app.asks = .none
+  if file < 0 or asks == .none { return }
+  let only_owner = 0x180
+  // For reading, or for writing a file that is made and emptied.
+  let ours = c_open(path = address(app.path), flags = if asks == .save then 0 else 0x241, mode = only_owner)
+  if ours >= 0 {
+    let from = if asks == .save then ours else file
+    let to = if asks == .save then file else ours
+    let part = stack([u8; 65536])
+    while true unbounded {
+      let got = c_read(file = from, to = address(part), bytes = length(part))
+      if got <= 0 { to_front.is_there = got == 0 break }
+      var done: u64 = 0
+      while done < u64(got) bound 65536 {
+        let wrote = c_write(file = to, from = address(part) + done, bytes = sat(u64(got) - done))
+        if wrote <= 0 { break }
+        done += u64(wrote)
+      }
+      if done < u64(got) { break }
+      to_front.bytes = sat(to_front.bytes + done)
+    }
+    let _ = c_close(file = ours)
+  }
+  if c_close(file = file) != 0 { to_front.is_there = false }
+  to_front.has_failed = not to_front.is_there
+}
+
+// Asks with the system's own dialog. Only one question waits at a time.
+positional unsafe fn ask(app: &App, ask: Ask, path: [u8], name: [u8]) -> bool {
+  if length(path) > most_path { return false }
+  for k in 0..length(path) { app.path[k] = path[k] }
+  for k in 0..length(app.name) { app.name[k] = 0 }
+  app.asks = ask
+  let is_asked = Javas.ask_file(app.activity, i32(u32(ask)), name)
+  if not is_asked { app.asks = .none }
+  return is_asked
 }
 
 // The numbers of `android/input.h` and `android/keycodes.h`.
@@ -406,6 +479,7 @@ positional unsafe fn heard(app: &App) -> What {
         let is_command = app.key.held & (.control | .super) != .none
         if app.key.is_down and not is_command {
           app.letter = Javas.letter_of(app.activity, a_event_device(event = event), code, meta)
+              else Keymaps.written_at(app.key.place, app.key.held & .shift != .none)
         }
       }
       a_queue_done(queue = app.queue, event = event, handled = if is_ours then 1 else 0)
@@ -598,6 +672,8 @@ export positional fn next(app: &Stages.App, milliseconds: i32) -> Stages.What {
     key { .key }
     started { .started }
     stopped { .stopped }
+    // What came of it is in the app already.
+    file { .file }
   }
 }
 export positional fn wake(app: &Stages.App) { unsafe { a_looper_wake(looper = App(own_of(&app)).looper) } }
@@ -618,6 +694,14 @@ export positional fn program(app: &Stages.App, name: [u8], room: &Supplies.Suppl
 }
 export positional fn asset(app: &Stages.App, name: [u8], room: &Supplies.Supply) -> [u8]? {
   return asset_of(unsafe { &App(own_of(&app)) }, name, &room)
+}
+export positional fn choose_file(app: &Stages.App, to: [u8]) -> bool {
+  return unsafe { ask(&App(own_of(&app)), .open, to, "") }
+}
+// Its files belong to other apps, and only the dialog of the system reaches them.
+export positional fn user_folder(app: &Stages.App, room: &Supplies.Supply) -> [u8] { return "" }
+export positional fn save_file(app: &Stages.App, from: [u8], name: [u8]) -> bool {
+  return unsafe { ask(&App(own_of(&app)), .save, from, name) }
 }
 export positional fn open_link(app: &Stages.App, link: [u8]) -> bool {
   return unsafe { Javas.open_link(App(own_of(&app)).activity, link) }

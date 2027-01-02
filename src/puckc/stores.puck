@@ -65,6 +65,7 @@ export positional fn head(m: &Shell.Shell, out: [u8], world: [u8], digest: [u8])
 }
 import CommandLines
 import ContentStore
+import Cpu
 import Durations
 import StorePaths
 import Arenas
@@ -1090,6 +1091,8 @@ export positional fn read_options(
   } else if platform == "web" {
     to.through = if is_upper then .wide else .web
   } else {
+    // The host that this one starts is for the processor that it runs on itself.
+    if not Cpu.is_there() { to.arch = .arm64 }
     to.low = (CommandLines.value(&typed, CommandLine.opt_isa) else "") == "baseline"
   }
   for k in 0..typed.operands {

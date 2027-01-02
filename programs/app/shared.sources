@@ -6,6 +6,7 @@ src/os/paneears.puck
 src/os/web/webinput.puck
 src/site/site_game.puck
 src/site/site_home.puck
+src/site/site_data.puck
 src/site/site_looks.puck
 src/host/gates.puck
 src/host/faults.puck

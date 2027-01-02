@@ -19,6 +19,20 @@ export enum What: u32 {
   started = 13
   /// or not any more. What goes on meanwhile costs the user's battery, and the system can end the process.
   stopped = 14
+  /// The user chose a file, or wants none after all ([App.file]).
+  file = 15
+}
+
+/// What came of a question for a file ([Stage.choose_file] and [Stage.save_file]).
+export struct File {
+  /// Whether it lies where it was wanted. It does not if the user went back, or if it cannot be read or written.
+  is_there: bool = false
+  /// Why not, where the user did not go back.
+  has_failed: bool = false
+  bytes: u64 = 0
+  /// The name that the user knows it by, cut at the end if it is longer.
+  name: [u8; 200]
+  count: u32 in 0..=200 = 0
 }
 
 /// What a finger does, or the mouse.
@@ -66,6 +80,7 @@ export struct App {
   touch: Touch
   key: Key
   letter: u32
+  file: File
   /// What the system needs beside that, which only its own module reads.
   own: [u64; 16384]
 }

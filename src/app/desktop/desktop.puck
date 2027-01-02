@@ -242,6 +242,17 @@ export positional fn asset(app: &Stages.App, name: [u8], room: &Supplies.Supply)
   return FileSystem.read(path, most_file, &room, &why)
 }
 
+// The page lists the folders itself.
+export positional fn choose_file(app: &Stages.App, to: [u8]) -> bool { return false }
+export positional fn user_folder(app: &Stages.App, room: &Supplies.Supply) -> [u8] {
+  let own = unsafe { Own(address(app.own)) }
+  for name in stack(["HOME", "USERPROFILE"]) {
+    let at = variable(own, name, &room)
+    if at != "" { return at }
+  }
+  return "/"
+}
+export positional fn save_file(app: &Stages.App, from: [u8], name: [u8]) -> bool { return false }
 export positional fn open_link(app: &Stages.App, link: [u8]) -> bool {
   return Faces.open_link(link[0..sat(length(link) - 1)])
 }

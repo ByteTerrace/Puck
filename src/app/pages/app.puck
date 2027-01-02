@@ -147,6 +147,7 @@ positional fn run(s: &Shell, h: &Held) {
       touch { touched(&s, &h) continue }
       key { pressed(&s, &h) continue }
       letter { wrote(&s, &h) continue }
+      file { Benches.hear_file(&s.bench, s.app.file, clock()) continue }
       none { }
     }
     end_slowly(&s, 0)
@@ -183,6 +184,13 @@ positional fn free_part(s: &Shell) -> Stages.Box {
 positional fn around(s: &Shell) -> Panels.Around {
   let faces = Letters.faces(s.page == .home)
   return Panels.Around(window = s.window, faces = faces, scale = s.scale, is_dark = s.is_dark, now = s.now)
+}
+
+// Lays out the page if something changed since. Each thing that the user does needs that, also where several come before
+// the next picture: what a key writes goes into the text that the page has.
+positional fn lay_late(s: &Shell, h: &Held) {
+  if s.page == .bench and s.bench.needs_lay { s.is_laid = false s.has_to_draw = true }
+  if not s.is_laid { lay(&s, &h) }
 }
 
 positional fn lay(s: &Shell, h: &Held) {
@@ -455,7 +463,7 @@ positional fn tend_bench(s: &Shell, h: &Held) {
 positional fn begin_bench(s: &Shell) {
   BenchFiles.with_room(&s.bench.start, (room) {
     let program = Stage.program(&s.app, "puckc", &room)
-    let words = Benches.words_of(&s.bench, &room, stack([[u8]; 6]))
+    let words = Benches.words_of(&s.bench, &room, stack([[u8]; Benches.most_words]))
     let folder = room.joined([Stage.own_folder(&s.app, &room), "/tree\0"])
     let is_begun = unsafe { Panes.begin(&s.pane, &s.app, program, words, folder, PlayerHands.size_for(bench_box(&s))) }
     Benches.hear_begun(&s.bench, is_begun)
@@ -489,7 +497,7 @@ positional fn place_bench(s: &Shell) {
 
 positional fn wrote(s: &Shell, h: &Held) {
   if s.page != .bench { return }
-  if not s.is_laid { lay(&s, &h) }
+  lay_late(&s, &h)
   s.now = clock()
   if Benches.plays(&s.bench) { PlayerHands.letter(&s.pane, s.app.letter) return }
   Benches.wrote(b = &s.bench, screen = &h.screen, inner = &h.inner, around = around(&s), letter = s.app.letter)
@@ -548,7 +556,7 @@ positional fn follow(s: &Shell, link: [u8]) {
 }
 
 positional fn touched(s: &Shell, h: &Held) {
-  if not s.is_laid { lay(&s, &h) }
+  lay_late(&s, &h)
   if s.page == .play { PlayerHands.touch(&s.pane, free_part(&s), s.app.touch) return }
   let box = free_part(&s)
   let touch = s.app.touch
@@ -583,7 +591,7 @@ positional fn pressed(s: &Shell, h: &Held) {
     return
   }
   if s.page == .bench {
-    if not s.is_laid { lay(&s, &h) }
+    lay_late(&s, &h)
     s.now = clock()
     if Benches.plays(&s.bench) and key.place != key_f6 { PlayerHands.key(&s.pane, key) return }
     Benches.pressed(b = &s.bench, screen = &h.screen, inner = &h.inner, around = around(&s), key = key)
@@ -599,7 +607,7 @@ positional fn theme_of(page: Page) -> Styles.Theme {
 
 // Draws the page where it is another than on the screen. Returns whether it was.
 positional fn draw(s: &Shell, h: &Held) -> bool {
-  if not s.is_laid { lay(&s, &h) }
+  lay_late(&s, &h)
   s.now = clock()
   let theme = theme_of(s.page)
   s.drawing.count = 0
