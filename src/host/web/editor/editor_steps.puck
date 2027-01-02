@@ -28,6 +28,7 @@ const saying_names: [[u8]; Editor.Saying] = [
   shows = "shows",
   gathers = "gathers",
   sets = "sets",
+  diagnostics = "diagnostics",
 ]
 
 positional fn send_text(name: [u8], text: [u8]) {

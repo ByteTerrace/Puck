@@ -467,6 +467,7 @@ positional fn take_problems(desk: &EditorDesks.Desk, params: Json.Value, name: [
     let end = one.member("range").member("end")
     let words = one.member("message").text_of(&room) else "This message is too long to show"
     let grade = number_of(one, "severity")
+    let before = desk.problem_count
     desk.add_problem(
       path,
       words,
@@ -479,6 +480,9 @@ positional fn take_problems(desk: &EditorDesks.Desk, params: Json.Value, name: [
         is_trial = is_trial,
       ),
     )
+    if before < desk.problem_count and before < EditorDesks.most_problems {
+      desk.problem_codes[before].set(one.member("code").text_of(stack([u8; 16])) else "LSP")
+    }
   }
 }
 
@@ -723,6 +727,7 @@ export positional fn list_problems(desk: &EditorDesks.Desk, aids: &Aids) {
   aids.query.set("")
   for k in 0..desk.problem_count {
     let one = desk.problems[k]
+    if not desk.shows_problem(one) { continue }
     // The text may have moved the problem since it was told.
     var line = one.line
     var unit = one.unit

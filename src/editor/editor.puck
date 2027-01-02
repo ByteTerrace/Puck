@@ -701,7 +701,8 @@ export struct Motion { how: EditorMoves.Move = .left selects: bool = false }
 ///   begins again when it hears this once more.
 /// - `sets`: the user changed the settings, which are `text` now. [hear_settings] takes them back another day.
 /// - `shows`: the editor shows this `file` now, since the user went there.
-export enum Saying { starts server edited saved wants shows gathers sets }
+/// - `diagnostics`: the current problems in compiler text format, including an empty list after a correction.
+export enum Saying { starts server edited saved wants shows gathers sets diagnostics }
 export struct Said { what: Saying file: [u8] = "" text: [u8] = "" }
 
 // ---- What the page tells
@@ -718,6 +719,7 @@ positional fn open_event(model: &Model) {
   model.sets = false
   model.wants.set("")
   model.tells = 0
+  model.desk.problems_changed = false
 }
 
 // Has an event come for what the page told.
@@ -737,6 +739,7 @@ export fn hear_show(model: &Model, file: [u8], text: [u8], fixed: bool, do: &Req
   }
   model.desk.documents[n].is_edited = false
   if n != model.desk.now or model.shows == 0 { show(&model, n) }
+  model.desk.problems_changed = true
   seek(&model, false)
   model.aids.is_stale = true
   go_on(&model, &do)
@@ -2143,6 +2146,26 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
   if model.saves { say(said = Said(what = .saved, file = path)) }
   if model.gathers { say(said = Said(what = .gathers)) }
   if model.shows_file { say(said = Said(what = .shows, file = path)) }
+  if model.desk.problems_changed or model.shows_file {
+    let issues = stack(Texts.Writer(to = stack([u8; 65536])))
+    for k in 0..model.desk.problem_count {
+      let one = model.desk.problems[k]
+      if not model.desk.shows_problem(one) { continue }
+      issues.write(model.desk.path_of(one))
+      issues.write(":")
+      issues.write_number(u64(one.line) + 1)
+      issues.write(":")
+      issues.write_number(u64(one.unit) + 1)
+      issues.write(":")
+      issues.write(match one.grade { wrong { " error " } warning { " warning " } remark { " info " } })
+      issues.write(model.desk.problem_codes[k].shown())
+      issues.write(": ")
+      let words = model.desk.words_of(one)
+      issues.write(words[0..Texts.end_of_part(words, '\n')])
+      issues.write("\n")
+    }
+    say(said = Said(what = .diagnostics, file = path, text = issues.shortened()))
+  }
   if model.sets {
     let w = stack(Texts.Writer(to = stack([u8; 8192])))
     w.write(if model.desk.tries_on_save then "tries yes\n" else "tries no\n")
@@ -2412,7 +2435,11 @@ positional fn show_area(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model,
   )
   if model.desk.documents[n].folds.count == 0 {
     let all = model.desk.documents[n].text.shown()
-    ui.area(.area, .typed, Parts.Field(value = all, entry = .code, label = label.shortened(), selection = now))
+    ui.area(
+      .area,
+      .typed,
+      Parts.Field(value = all, entry = .code, name = "source", label = label.shortened(), selection = now),
+    )
   } else {
     show_folded(&ui, model, n, label.shortened(), now)
   }
@@ -2475,7 +2502,7 @@ positional fn show_folded(
 ) {
   let room = stack([u8; EditorTexts.most_bytes])
   let all = EditorFolds.write(model.desk.documents[n].folds, model.desk.documents[n].text, &room)
-  ui.area(.area, .typed, Parts.Field(value = all, entry = .code, label = label, selection = now))
+  ui.area(.area, .typed, Parts.Field(value = all, entry = .code, name = "source", label = label, selection = now))
 }
 
 // ---- The picture of the whole text
@@ -3123,6 +3150,7 @@ positional fn show_foot(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model)
     var wrong: u32 = 0
     var others: u32 = 0
     for k in 0..model.desk.problem_count {
+      if not model.desk.shows_problem(model.desk.problems[k]) { continue }
       if model.desk.problems[k].grade == .wrong { wrong += 1 } else { others += 1 }
     }
     w.clear()

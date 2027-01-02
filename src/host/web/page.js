@@ -32,7 +32,8 @@ const say = (kind, text) => page.tell('line', kind, text);
 const has_sources = !('alone' in document.body.dataset);
 // What only the panel of a studio hears (`studio`).
 const note = (name, ...values) => { if (studio && !only) page.tell(name, ...values); };
-const say_error = error => say(wrong, `${error?.stack ?? error}\n`);
+const finish_loading = () => { if (only) page.tell('frames', 'done'); };
+const say_error = error => { finish_loading(); say(wrong, `${error?.stack ?? error}\n`); };
 
 // ---- What stays in the browser
 
@@ -149,6 +150,7 @@ new ResizeObserver(tell_size).observe(canvas);
 // What is written goes through a field that nobody sees, so that a phone shows its keyboard, and an input method shows its
 // choices beside the caret of the world.
 const writer = document.createElement('textarea');
+writer.name = 'world-input';
 Object.assign(writer, { tabIndex: -1, autocapitalize: 'sentences', autocomplete: 'off', spellcheck: false });
 writer.setAttribute('aria-label', 'What is written in the world');
 writer.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1em;opacity:0;border:0;padding:0;resize:none;pointer-events:none';
@@ -500,7 +502,7 @@ class Player {
       say, most: 4096, shared: isolated && !asks.has('alone'), low: asks.has('low'),
       events: this.shows ? events : undefined, keys: use_keys, write_at, shake, sound: this.shows ? speaker : undefined,
       datagrams: is_networked() ? datagrams : undefined,
-      imports: { gpu: drawn ? drawn.calls(() => program, preview) : no_picture },
+      imports: { gpu: drawn ? drawn.calls(() => program, preview, only ? finish_loading : undefined) : no_picture },
     });
     if (this.shows) {
       // The name of a world of one's own is that of its store, and the author can change it.
@@ -512,6 +514,7 @@ class Player {
     this.ended = host_bytes().then(bytes => program.run(bytes)).catch(error => { say_error(error); return 1; });
     this.ended.then(code => {
       this.over = true;
+      if (this.shows && !this.stopped) finish_loading();
       if (code !== 0) {
         say(wrong, `the world ended with ${code}\n`);
         if (this.shows && !this.stopped) note('fell', code);
@@ -706,6 +709,7 @@ async function start() {
     try { card = await Card.open(canvas, say); } catch (error) {
       card = undefined;
       picture_fault = error.message;
+      finish_loading();
       say(wrong, `${error.message}. The worlds go on without a picture.\n`);
       return;
     }
@@ -735,7 +739,17 @@ async function start() {
     const how = [...(is_networked() ? ['--network'] : []), ...(card ? [] : ['--headless'])];
     const out = worlds.get(world).own ? ['/out/own/' + folder, '--cache-at', '/out/cache'] : ['/out'];
     const words = ['run', '/worlds/' + folder, '--out', ...out, ...more, ...how];
+    // The compiler writes hints and errors to the same stream. In the player only
+    // surface the diagnostic tail if the build exits or goes idle without a game.
+    let diagnostics = '', reported = false;
+    const failed = () => {
+      if (reported || !only || own.program || mine !== turn || one !== tries) return;
+      reported = true;
+      finish_loading();
+      say(wrong, diagnostics.trim() || 'The game could not be built.');
+    };
     const made = await puckc(words, all, own, changed => {
+      if (mine !== turn || one !== tries) return;
       const of_store = changed.filter(([path]) => path.startsWith(own.root));
       own.files.take(of_store);
       if (!build) kept.write(changed.filter(([path]) => path.startsWith('/out/cache/')));
@@ -746,7 +760,12 @@ async function start() {
       if (mine !== turn || one !== tries) return;
       if (!build) kept.write([['/settings/rebuild/' + world, null]]);
       note('rested');
-    }, build);
+      failed();
+    }, build, (kind, text) => {
+      if (mine !== turn || one !== tries) return;
+      if (!only) say(kind, text);
+      else if (kind === wrong) diagnostics = (diagnostics + text).slice(-4096);
+    });
     if (mine !== turn || one !== tries) { made.worker.terminate(); return; }
     session = made;
     const forward = all => { if (session === made) made.worker.postMessage({ files: all }); };
@@ -755,8 +774,9 @@ async function start() {
     made.stop = () => { detach(); made.worker.terminate(); };
     made.done.then(code => {
       detach();
-      if (session !== made) return;
+      if (session !== made || mine !== turn || one !== tries) return;
       session = undefined;
+      if (code) failed();
       note('built', code);
     });
   };
@@ -862,7 +882,7 @@ async function start() {
       before = now;
       setTimeout(count, 1000);
     };
-    count();
+    if (!only) count();
   };
 
   // A page that is left has only what waits already: the world saves on hearing it, and each file goes to the browser
@@ -884,6 +904,7 @@ async function start() {
   const last = studio && decode(recent[0]?.[1] ?? new Uint8Array());
   const first = wanted && is_known ? wanted : worlds.has(last) ? last : [...worlds.keys()][0];
   if (!is_known) {
+    if (!studio) finish_loading();
     say(wrong, `This page has no world ${JSON.stringify(wanted)}.${studio ? '' : ` It has ${[...worlds.keys()].join(', ')}.`}\n`);
     if (!studio) return;
   }
@@ -971,9 +992,10 @@ async function start() {
       page.tell('file', file);
       tools?.selected(file);
     };
-    const show = () => {
+    const show = preferred => {
       const declares = new RegExp(`^(export )?world ${picked}\\b`, 'm'), own = own_sources();
-      file = own.find(path => declares.test(decode(files.get(path)))) ?? own[0] ?? '';
+      file = own.find(path => preferred && path.endsWith('/' + preferred))
+        ?? own.find(path => declares.test(decode(files.get(path)))) ?? own[0] ?? '';
       list();
       if (file) give_editor('show', file, files.get(file));
     };
@@ -1030,6 +1052,7 @@ async function start() {
         editor.tell('down', why);
       };
       mine.onmessage = ({ data }) => {
+        if (server !== mine) return;
         if (data.kind === report) editor.tell('server', data.text);
         else if (data.text !== undefined) say(data.kind, data.text);
         else if (data.is_deep) over('The code is nested too deep for the language server in a browser');
@@ -1079,6 +1102,11 @@ async function start() {
       editor.tell('gathered');
     });
     on('shows', shown => { file = shown.file; list(); });
+    on('diagnostics', shown => {
+      if (shown.file !== file) return;
+      const root = '/worlds/' + worlds.get(picked).folder + '/';
+      note('diagnostics', file.startsWith(root) ? shown.text : '');
+    });
     const save_settings = text => { settings = text; kept.write([['/settings/editor', encode(text)]]); };
     const has_map = () => !/^map no$/m.test(settings);
     on('sets', ({ text }) => save_settings(text));
@@ -1088,6 +1116,7 @@ async function start() {
     // A command of `puckc`. What it changes in the sources counts as an edit, and what it writes under /out stays for
     // the next one. A run plays without a picture.
     const command = async line => {
+      const mine = turn;
       // What somebody types while it runs is newer than what it writes.
       const stamp_of = path => files.all.get(path)?.stamp, before = new Map([...files.all.keys()].map(path => [path, stamp_of(path)]));
       say(own_word, `puckc ${line}\n`);
@@ -1120,7 +1149,9 @@ async function start() {
             before.set(path, stamp_of(path));
           } else say(own_word, `${path} has a newer text, which stays\n`);
         }
-      }, undefined, tools?.active);
+      }, undefined, tools?.active, (kind, text) => {
+        if (mine === turn) say(kind, text);
+      });
       own.files.listeners.push(changed => made.worker.postMessage({ files: changed }));
       const code = await made.done;
       made_there.take(own.files.list());
@@ -1136,11 +1167,11 @@ async function start() {
       history.replaceState(null, '', `?${asks}`);
     };
     let switching = 0;
-    const go = (name, anew = false) => {
+    const go = (name, anew = false, preferred) => {
       const request = ++switching, folder = worlds.get(name).folder;
       if (split_sources && folders.has(folder) && !loaded.has(folder)) {
         prepare(folder).then(() => {
-          if (request === switching) go(name, anew);
+          if (request === switching) go(name, anew, preferred);
         }).catch(error => {
           if (request !== switching) return;
           page.tell('world', picked);
@@ -1154,7 +1185,7 @@ async function start() {
       page.tell('world', name);
       tools?.world();
       tell_edited();
-      show();
+      show(preferred);
       open_world(name, false, anew).catch(say_error);
     };
     hear('plays', ({ text }) => go(text));

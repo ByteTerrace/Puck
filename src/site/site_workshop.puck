@@ -630,6 +630,8 @@ export struct Problem {
   weight: SiteProblems.Weight = .error
   code: Parts.Written(16)
   text: Parts.Written(256)
+  from_editor: bool = false
+  from_build: bool = false
   has_fix: bool = false
 }
 
@@ -663,8 +665,7 @@ export struct Model {
   is_stale: bool = false
   problems: [Problem; most_problems]
   problem_count: u32 in 0..=most_problems = 0
-  told_last: u32 in 0..=most_problems = 0    /// The problem that the compiler tells more of.
-  fix_count: u32 = 0                   /// How many edits the compiler offers for them.
+  told_last: u32 in 0..=most_problems = most_problems    /// The problem that the compiler tells more of.
   is_played: bool = false              /// Whether the keys go to the world.
   notice: Parts.Written(256)           /// What happened last.
   can_undo: bool = false
@@ -721,6 +722,7 @@ export fn hear_world(model: &Model, name: [u8]) {
   model.filter.set("")
   model.has_begun = false
   model.problem_count = 0
+  model.told_last = most_problems
   model.is_stale = false
   model.is_building = true
 }
@@ -899,11 +901,12 @@ export fn hear_line(model: &Model, kind: u32, text: [u8]) {
   let r = stack(Texts.Cursor(rest = text))
   while r.rest != "" bound greatest(u32) {
     let line = r.read_line()
-    if model.problem_count > 0 and Texts.starts_with(text = line, front = "  fix:") {
-      model.fix_count = sat(model.fix_count + 1)
-      if model.told_last < most_problems { model.problems[model.told_last].has_fix = true }
+    if model.told_last < model.problem_count
+        and model.told_last < most_problems
+        and Texts.starts_with(text = line, front = "  fix:") {
+      model.problems[model.told_last].has_fix = true
     }
-    if let problem = SiteProblems.read(line) { take_problem(&model, problem) }
+    if let problem = SiteProblems.read(line) { take_problem(&model, problem, false) }
     // The store that plays has no place for another world, or for one of another name.
     if kind != 3 and has(line, "NOD35") { model.needs_restart = true }
     // The world took the edit, or began.
@@ -917,6 +920,25 @@ export fn hear_line(model: &Model, kind: u32, text: [u8]) {
   }
 }
 
+example {
+  let model = stack(Model)
+  let hint = "/worlds/ice/ice.puck:4:1: info T019: So\n  fix: edit\n"
+  hear_line(model = &model, kind = 2, text = hint)
+  hear_line(model = &model, kind = 2, text = hint)
+  model.problem_count == 1 and fix_count(model) == 1
+  hear_diagnostics(model = &model, text = hint)
+  model.problem_count == 1 and fix_count(model) == 1
+  hear_builds(model = &model)
+  hear_rested(model = &model)
+  model.problem_count == 1 and fix_count(model) == 0
+  hear_diagnostics(model = &model, text = "")
+  model.problem_count == 0
+  hear_line(model = &model, kind = 2, text = hint)
+  hear_world(model = &model, name = "copy")
+  hear_line(model = &model, kind = 2, text = "  fix: stale\n")
+  model.problem_count == 0 and fix_count(model) == 0
+}
+
 positional fn clear_notice(model: &Model) {
   model.notice.set("")
   model.can_undo = false
@@ -926,22 +948,53 @@ positional fn clear_notice(model: &Model) {
 positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
 
 positional fn forget_stale(model: &Model) {
-  if model.is_stale { model.problem_count = 0 model.fix_count = 0 }
+  if model.is_stale { forget_problems(&model, false) }
   model.is_stale = false
 }
 
-positional fn take_problem(model: &Model, told: SiteProblems.Problem) {
-  forget_stale(&model)
-  if told.weight == .error { model.is_building = false }
+// Build output and the language server can report the same problem at different times.
+// Replace only the incoming set. Only the build tells which fixes can be applied.
+positional fn forget_problems(model: &Model, editor: bool) {
+  var left: u32 in 0..=most_problems = 0
+  let last = model.told_last
+  model.told_last = most_problems
+  for k in 0..model.problem_count {
+    let one = &model.problems[k]
+    if editor { one.from_editor = false } else { one.from_build = false one.has_fix = false }
+    if not one.from_editor and not one.from_build { continue }
+    if last == k and editor { model.told_last = left }
+    if left < k and left < most_problems { model.problems[left] = model.problems[k] }
+    left = min(left + 1, most_problems)
+  }
+  model.problem_count = left
+}
+
+export fn hear_diagnostics(model: &Model, text: [u8]) {
+  forget_problems(&model, true)
+  let r = stack(Texts.Cursor(rest = text))
+  while r.rest != "" bound greatest(u32) {
+    if let problem = SiteProblems.read(r.read_line()) { take_problem(&model, problem, true) }
+  }
+}
+
+positional fn fix_count(model: Model) -> u32 {
+  return count(for k in 0..model.problem_count where model.problems[k].has_fix)
+}
+
+positional fn take_problem(model: &Model, told: SiteProblems.Problem, editor: bool) {
+  if not editor {
+    forget_stale(&model)
+    if told.weight == .error { model.is_building = false }
+  }
   // A check and the build tell the same one.
   for n in 0..model.problem_count {
     let other = &model.problems[n]
     if other.line == told.line and other.code.shown() == told.code and other.file.shown() == told.file {
-      model.told_last = n
+      if editor { other.from_editor = true } else { other.from_build = true model.told_last = n }
       return
     }
   }
-  if model.problem_count >= most_problems { return }
+  if model.problem_count >= most_problems { if not editor { model.told_last = most_problems } return }
   let one = &model.problems[model.problem_count]
   one.file.set(told.file)
   one.line = told.line
@@ -949,7 +1002,9 @@ positional fn take_problem(model: &Model, told: SiteProblems.Problem) {
   one.code.set(told.code)
   one.text.set(told.text)
   one.has_fix = false
-  model.told_last = model.problem_count
+  one.from_editor = editor
+  one.from_build = not editor
+  if not editor { model.told_last = model.problem_count }
   model.problem_count += 1
 }
 
@@ -1452,7 +1507,9 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
       if model.is_sent {
         let name = model.name.shown()
         say(said = match model.dialog {
-          create, copy { Said(what = .makes, file = name, text = model.from.shown()) }
+          create, copy {
+            Said(what = .makes, file = name, text = model.from.shown(), was = model.rename_after_copy.shown())
+          }
           name_world {
             if is_own(model) then Said(what = .names, text = name)
                 else Said(what = .makes, file = name, text = model.panel.world.shown())
@@ -1589,7 +1646,7 @@ positional fn bar_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
 positional fn files_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
   let scope = model.scope.shown()
   ui.group(.strip, () {
-    ui.pick(.scope, .browse, "", "Source files", () {
+    ui.pick(.scope, .browse, "source-scope", "Source files", () {
       ui.option("Compiler", "compiler", scope == "compiler")
       ui.option("Standard library", "std", scope == "std")
       ui.option("World files", "world", scope == "")
@@ -1602,7 +1659,13 @@ positional fn files_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
     ui.field(
       .filter,
       .filter,
-      Parts.Field(value = model.filter.shown(), entry = .search, hint = "Filter files", label = "Filter files"),
+      Parts.Field(
+        value = model.filter.shown(),
+        entry = .search,
+        name = "filter",
+        hint = "Filter files",
+        label = "Filter files",
+      ),
     )
   })
   ui.place(.build, "source-status")
@@ -1808,7 +1871,8 @@ example {
 }
 
 positional fn talk_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
-  let has_fixes = model.fix_count > 0 and not model.shows_log
+  let fixes = fix_count(model)
+  let has_fixes = fixes > 0 and not model.shows_log
   // A narrow screen has these two in its switch.
   ui.controls(if has_fixes then Class.strip else Class.strip_game, "What the compiler says", () {
     ui.place(.side, "move-output")
@@ -1822,8 +1886,8 @@ positional fn talk_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
     if has_fixes {
       let title = stack(Texts.Writer(to = stack([u8; 32])))
       title.write("Apply ")
-      title.write_number(model.fix_count)
-      title.write(if model.fix_count == 1 then " fix" else " fixes")
+      title.write_number(fixes)
+      title.write(if fixes == 1 then " fix" else " fixes")
       ui.press_button(.act, title.shortened(), .fix, Parts.Press(tip = "The edits that the compiler is sure of"))
     }
   })
@@ -1832,6 +1896,7 @@ positional fn talk_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
     let how = Parts.Field(
       value = model.panel.command.shown(),
       entry = .code,
+      name = "command",
       hint = "Type a command, such as help or check",
       label = "A command of the compiler",
     )
@@ -2296,6 +2361,8 @@ positional fn name_form(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model,
       ui.label(.label, () {
         ui.text(none, "Name")
         ui.field(.field, .name, how)
+        // Copy and rename can share the same open dialog, so autofocus alone misses the transition.
+        if model.dialog == .name_file { ui.focus_by(1) }
       })
       if let wrong = model.wrong { ui.status(.wrong, SiteNames.told(wrong)) }
       news_of(&ui, model, "One moment\u{2026}")
