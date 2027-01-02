@@ -137,4 +137,16 @@ try {
   await until('build cancelled', () => look(`${build}.textContent === 'Build' && ${build}.title.includes('Build cancelled')`));
   assert.equal(await look(`document.querySelector('.compiler-tools button').hidden`), true);
   console.log('Cancelling a compiler build leaves the bundled compiler active');
+
+  // The window of a phone has no whole number of pixels, and the canvas has. The place must not follow the canvas.
+  await command('Emulation.setDeviceMetricsOverride', { width: 411, height: 754, deviceScaleFactor: 2.625, mobile: true });
+  await command('Page.navigate', { url: new URL('/play.html?play=court', home).href });
+  await until('a picture', () => look(`document.querySelector('canvas')?.width > 411`));
+  await look(`document.body.style.cssText = 'width:411.43px;height:753.52px'`);
+  const high = `document.querySelector('canvas').getBoundingClientRect().height`;
+  await until('the height of the page', () => look(`Math.abs(${high} - 753.52) < 1`));
+  await look(`new Promise(done => { let n = 0; const next = () => ++n < 60 ? requestAnimationFrame(next) : done(); next(); })`);
+  const grown = await look(high);
+  assert.ok(Math.abs(grown - 753.52) < 1, `the canvas stays as high as its page, and is ${grown}`);
+  console.log('The canvas of a game keeps the size of its page');
 } finally { await close(); }
