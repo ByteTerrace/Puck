@@ -111,25 +111,16 @@ export const styles: [Styles.Style; Class] = [
   cannot = Styles.Style(weight = .semibold, color = .danger)
 ]
 
-/// A sample world. The workshop finds it by its source name.
-export positional struct Card { name: [u8] title: [u8] says: [u8] }
+/// A world of the website, by its source name, and what it is.
+export positional struct Card { name: [u8] says: [u8] }
 
-/// Sample descriptions for the workshop's list of worlds.
+/// The worlds that the website has, in the order of the workshop's list. The maker of the site leaves all others of the
+/// checkout out.
 export const cards: [Card] = [
-  ("overland", "Overland", "Drive and jump over the dunes, or stop, open the door and use the car's own furniture."),
-  ("wolf", "Wolf", "One sheep of the flock throws the wrong shadow. Find it before the shadow stands up."),
-  ("stroll", "Stroll", "The table shows this floor as it was a moment ago. Step onto it and walk beside yourself."),
-  ("court", "Court", "Break 32 panes of glass in 20 seconds. Hold Shift or a shoulder button to wind time back."),
-  ("slice", "Slice", "Draw a line, and the glass parts along it. Cut it into equal shares, with up to four players."),
-  ("cells", "Cells", "Three colors hunt one another, and a cell that is caught takes the color of its hunter.")
+  ("pinball", "Eclipse: wake two sleeping suns, and sink the ball into a black hole."),
+  ("humblegamingbrick", "A portable machine that plays the cartridge you give it."),
+  ("humblegamingdeck", "A console that plays the cartridge you give it.")
 ]
-
-/// The world of the large picture.
-export const first: Card = (
-  "pinball",
-  "Pinball",
-  "Eclipse: wake two sleeping suns, and sink the ball into a black hole."
-)
 const picture_wide: u32 = 640
 const picture_high: u32 = 360
 

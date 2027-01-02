@@ -21,6 +21,7 @@ import Reference
 import Services
 import SiteHome
 import SiteLooks
+import Supplies
 import SystemErrors
 import Texts
 
@@ -185,6 +186,7 @@ positional fn makes(w: &Work) -> bool {
           "diff.js",
           "github.js",
           "git_worker.js",
+          "names.js",
         ])
       and copies_all(&w, "src/site/pictures", "", [])
       and copies_all(&w, "src/site/fonts", "", ["LICENSE.txt"])
@@ -423,14 +425,20 @@ positional fn copies_page(w: &Work, page: [u8]) -> bool {
     Console.write_error("cannot split the world source bundle by folder\n")
     return false
   }
-  let paths = room.joined([w.out, "/code/files"])
-  if not FileSystem.write(paths, all.paths.used(), .stored, FileSystem.How(), &w.why) { return false }
+  let paths = offered_lines(&room, all.paths.used(), '/', 2)
+  if not FileSystem.write(room.joined([w.out, "/code/files"]), paths, .stored, FileSystem.How(), &w.why) {
+    return false
+  }
+  let plays = FileSystem.read(room.joined([page, "/plays"]), most_file, &room, &w.why) else { return false }
+  let offered = offered_lines(&room, plays, ' ', 0)
+  if not FileSystem.write(room.joined([w.out, "/plays"]), offered, .stored, FileSystem.How(), &w.why) { return false }
   let packer = stack(Deflates.Packer)
   packer.open(&room)
   let packed = stack(Lists.List(u8))
   let names = all.folders.used()
   for i in 0..length(names) {
     let name = names[i]
+    if not is_offered(name) { continue }
     let sources = &all.groups.used()[i] else { return false }
     let game = FileSystem.read(room.joined([page, "/play/", name]), most_file, &room, &w.why) else { return false }
     for kind in stack(["code", "play"]) {
@@ -441,7 +449,33 @@ positional fn copies_page(w: &Work, page: [u8]) -> bool {
       if not FileSystem.write(to, packed.used(), .stored, FileSystem.How(), &w.why) { return false }
     }
   }
-  return copies_all(&w, page, "", ["index.html", "panel.css", "panel.js", "panel.wasm", "worlds"])
+  return copies_all(&w, page, "", ["index.html", "panel.css", "panel.js", "panel.wasm", "plays", "worlds"])
+}
+
+// Whether the website has the worlds of this [folder].
+positional fn is_offered(folder: [u8]) -> bool { return any(for card in SiteHome.cards { card.name == folder }) }
+
+// The lines of [text] whose part [nth] between the letters [mark] is a folder that the website has.
+positional fn offered_lines(room: &Supplies.Supply, text: [u8], mark: u8, nth: u32) -> [u8] {
+  let to = stack(Lists.List(u8))
+  let r = stack(Texts.Cursor(rest = text))
+  while r.rest != "" bound greatest(u32) {
+    let line = r.read_part('\n')
+    if not is_offered(Texts.nth_part(line, mark, nth)) { continue }
+    room.push_all(&to, line)
+    room.push(&to, '\n')
+  }
+  return to.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  offered_lines(&room, "pinball pinball pinball\ncells cells cells\n", ' ', 0) == "pinball pinball pinball\n"
+  offered_lines(&room, "/worlds/cells/pinball.puck\n/worlds/pinball/a.puck\n", '/', 2) == "/worlds/pinball/a.puck\n"
+  offered_lines(&room, "", ' ', 0) == ""
 }
 
 // The native backends share the page's library. Only an author exporting a game for a system or for UEFI needs
@@ -501,7 +535,7 @@ positional fn has_the_cards(w: &Work, folder: [u8]) -> bool {
   let plays = FileSystem.read(w.p.room.joined([folder, "/plays"]), most_file, &w.p.room, &w.why) else { return false }
   for card in SiteHome.cards {
     if plays_world(plays, card.name) { continue }
-    for part in stack(["the first page shows the world `", card.name, "`, which is not among the worlds\n"]) {
+    for part in stack(["the website has the world `", card.name, "`, which is not among the worlds\n"]) {
       Console.write_error(part)
     }
     return false

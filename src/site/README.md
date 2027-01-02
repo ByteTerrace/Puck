@@ -9,6 +9,7 @@ run in the browser, and the sign-in with the setup of an account. All pages are
 | [`SiteHome`](site_home.puck) | the first page, which has no program of its own, and its [pictures](pictures) |
 | [Language reference](../../tools/site/reference.puck) | builds `reference.html` from [the language rules](../../spec/lang.md) with a section index. The text and links work without JavaScript. |
 | [`SiteWorkshop`](site_workshop.puck) | the view of the workshop, over the model of the [panel](../host/web/panel/panel.puck) of `puckc page` |
+| [`names.js`](names.js) | how the scripts write the name of a world, as `SiteNames` does |
 | [`SiteNames`](site_names.puck) [`SiteProblems`](site_problems.puck) | which names worlds and files can have, and how to read what the compiler tells |
 | [`SiteFiles`](site_files.puck) [`SiteZips`](site_zips.puck) | the program that makes, copies, packs and unpacks worlds |
 | [`starter.puck`](starter/starter.puck) | the world that a new one begins as |
@@ -36,7 +37,9 @@ puckc page --serve-existing --out out/site --port 8080
 On Windows the platform is `windows` and the program `out/sitemaker.exe`. `--puckc` names another compiler than that of
 the seed. Everything in `out/site` but the folder `made` is the website.
 
-Each world has two addresses: `workshop.html?world=cells` opens its source beside it, and `play.html?play=cells` plays it
+The website has the worlds that `SiteHome.cards` names, in that order, and none of the others of the checkout.
+
+Each world has two addresses: `workshop.html?world=pinball` opens its source beside it, and `play.html?play=pinball` plays it
 alone. Without a name the workshop goes on with the world that it had last. `?new` asks for the name of a new world, and
 `?worlds` shows all of them.
 

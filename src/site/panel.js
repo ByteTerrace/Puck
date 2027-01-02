@@ -1,3 +1,5 @@
+import { titleOf } from './names.js';
+
 // What `page.js` takes for its panel: the workshop where there is a place for the editor, and else the page that only plays.
 export const { page, studio } = await import(document.getElementById('editor') ? './studio.js' : './site_game.js');
 
@@ -39,7 +41,7 @@ export function prepareData(form, world, inputs, stays) {
   const cartridge = hardware && rows.find(row => row.querySelector('input[name=cartridge]'));
   const actions = form.querySelector('.buttons'), apply = actions.querySelector('.first');
   const presets = new Map(), pending = new Set();
-  add(form.querySelector('h2'), 'code', 'data-world', world);
+  add(form.querySelector('h2'), 'code', 'data-world', titleOf(world));
   add(actions, 'span', 'data-local', stays);
   actions.append(apply);
   const body = add(form, 'div', 'data-inputs');

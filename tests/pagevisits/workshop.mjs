@@ -143,7 +143,7 @@ try {
     await command('Emulation.setDeviceMetricsOverride', { width, height: 740, deviceScaleFactor: 1, mobile: false });
     await command('Page.navigate', { url: new URL('/workshop.html?world=' + world, home).href });
     await until(world + ' data', () => look(`${data}?.querySelectorAll('input[type=file]').length === 4`));
-    assert.equal(await look(`${data}.querySelector('h2 code').textContent`), world);
+    assert.equal(await look(`${data}.querySelector('h2 code').textContent`), world.replace('gaming', '-gaming-'));
     assert.equal(await look(`${data}.querySelector('input[type=file]').name`), 'cartridge');
     assert.equal(await look(`${data}.querySelector('.first').disabled`), true);
     assert.equal(await look(`${data}.querySelector('details').open`), false);
@@ -220,7 +220,7 @@ try {
   }
   // The window of a phone has no whole number of pixels, and the canvas has. The place must not follow the canvas.
   await command('Emulation.setDeviceMetricsOverride', { width: 411, height: 754, deviceScaleFactor: 2.625, mobile: true });
-  await command('Page.navigate', { url: new URL('/play.html?play=court', home).href });
+  await command('Page.navigate', { url: new URL('/play.html?play=pinball', home).href });
   await until('a picture', () => look(`document.querySelector('canvas')?.width > 411`));
   await look(`document.body.style.cssText = 'width:411.43px;height:753.52px'`);
   const high = `document.querySelector('canvas').getBoundingClientRect().height`;
@@ -229,4 +229,12 @@ try {
   const grown = await look(high);
   assert.ok(Math.abs(grown - 753.52) < 1, `the canvas stays as high as its page, and is ${grown}`);
   console.log('The canvas of a game keeps the size of its page');
+
+  await command('Emulation.setDeviceMetricsOverride', { width: 1641, height: 900, deviceScaleFactor: 1, mobile: false });
+  await command('Page.navigate', { url: new URL('/workshop.html?world=pinball', home).href });
+  await until('the list of worlds', () => look(`document.querySelector('.world-button')?.click() ||
+    Boolean(document.querySelector('#workshop-menu button.world'))`));
+  assert.deepEqual(await look(`[...document.querySelectorAll('#workshop-menu button.world')].map(one => one.textContent)`),
+    ['pinball', 'humble-gaming-brick', 'humble-gaming-deck']);
+  console.log('The website offers its three worlds');
 } finally { await close(); }

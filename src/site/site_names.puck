@@ -9,6 +9,18 @@ export const longest: u32 = 40
 /// Why a name does not do. `taken` is for whoever knows the other names.
 export enum Wrong: u8 { empty = 1 too_long = 2 first = 3 letters = 4 taken = 5 }
 
+/// Returns how the website writes the world [name]. The name of a world has no `-`. `names.js` has the same for the
+/// scripts.
+export positional fn title_of(name: [u8]) -> [u8] {
+  if name == "humblegamingbrick" { return "humble-gaming-brick" }
+  if name == "humblegamingdeck" { return "humble-gaming-deck" }
+  return name
+}
+
+example {
+  title_of("humblegamingdeck") == "humble-gaming-deck" and title_of("humblegamingdeck_2") == "humblegamingdeck_2"
+}
+
 /// Returns what is wrong with [name] for a world or for a file without `.puck`, or `none`. Names are those of modules
 /// in small letters, so that `ice_hockey.puck` has the module `IceHockey`.
 export positional fn wrong_in(name: [u8]) -> Wrong? {

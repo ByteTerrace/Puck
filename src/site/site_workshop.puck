@@ -1622,10 +1622,12 @@ positional fn bar_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
   ui.heading(.headline_side, 1, "Workshop")
   ui.group(.title, () {
     let title = stack(Texts.Writer(to = stack([u8; 80])))
-    title.write(model.panel.world.shown())
+    title.write(SiteNames.title_of(model.panel.world.shown()))
     title.write(" \u{25BE}")
     let label = stack(Texts.Writer(to = stack([u8; 96])))
-    for part in stack(["Switch world, current world ", model.panel.world.shown()]) { label.write(part) }
+    for part in stack(["Switch world, current world ", SiteNames.title_of(model.panel.world.shown())]) {
+      label.write(part)
+    }
     ui.press_button(
       .world_button,
       title.shortened(),
@@ -2048,7 +2050,7 @@ positional fn worlds_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
     ui.group(.part, () {
       let title = stack(Texts.Writer(to = stack([u8; 96])))
       title.write("THIS WORLD: ")
-      title.write(model.panel.world.shown())
+      title.write(SiteNames.title_of(model.panel.world.shown()))
       ui.text(.kicker, title.shortened())
       ui.paragraph(.quiet, kept_in(model))
       ui.group(.buttons, () {
@@ -2084,7 +2086,12 @@ positional fn worlds_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
 
 positional fn world_row(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model, name: [u8], event: Event) {
   ui.item(.world_line, 0, () {
-    ui.press_button(.world_row, name, event, Parts.Press(is_chosen = name == model.panel.world.shown()))
+    ui.press_button(
+      .world_row,
+      SiteNames.title_of(name),
+      event,
+      Parts.Press(is_chosen = name == model.panel.world.shown()),
+    )
     ui.text(.world_says, said_of(model.about.shown(), name))
   })
 }
@@ -2117,7 +2124,8 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
     ui.heading(.headline, 2, "Export")
     ui.text(
       .export_world,
-      if running or model.download.count > 0 then model.export_world.shown() else model.panel.world.shown(),
+      SiteNames.title_of(if running or model.download.count > 0 then model.export_world.shown()
+          else model.panel.world.shown()),
     )
     ui.button(.sheet_close, "Close", .close_sheet)
   })
