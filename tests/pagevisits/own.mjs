@@ -118,7 +118,7 @@ async function compiler_visit() {
     await until('the console', () => look(`!!document.querySelector('[aria-label="Compiler command"]')`));
     await look(`(() => {
       const field = document.querySelector('[aria-label="Compiler command"]');
-      field.value = 'help';
+      field.value = 'help help';
       field.dispatchEvent(new Event('input', { bubbles: true }));
       field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     })()`);
@@ -137,7 +137,10 @@ async function compiler_visit() {
   await holds('The first one');
   await type('The first one', 'The second one');
   await build();
-  await until('the second', async () => !(await look(`document.querySelector('#build > button').textContent === 'Cancel'`)));
+  await until('the next compiler', async () => {
+    assert.notEqual(await look(`document.querySelector('#build > button').dataset.state`), 'failed');
+    return (await kept()).includes('/own/2/mine/compiler.wasm') && look(`document.querySelector('#build > button').textContent === 'Build'`);
+  });
   await helps('The second one lists commands.');
   says('It built the next compiler');
 }
