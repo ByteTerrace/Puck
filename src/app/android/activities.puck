@@ -1,0 +1,721 @@
+/// The app of Android that this program is: its window, its touches and keys, and what the system says of it.
+///
+/// Android makes a process for the app, loads the program into it and calls `entry` on the thread of the window
+/// (`android/native_activity.h`). That thread belongs to the system, which takes an app that does not return within a
+/// few seconds for one that hangs. So `entry` only calls [embark], which starts a thread for all the work and returns:
+///
+///     entry(start: ptr) -> u32 { return Activities.embark(start, work = address(run), stack = 64 << 20) }
+///
+/// The thread of the work asks [next] for what came. What the system says to its own thread is laid into a ring that
+/// both share, and the system goes on. Three messages take something away: the window, the queue of touches, and the
+/// app itself. The system wants it back when its call returns, so for these its thread waits until the one of the work
+/// has let go of it, which [next] does before it gives the message.
+module Activities implements Stage
+import Float32
+import Javas
+import Keymaps
+import Stages
+import Startup
+import Supplies
+import Texts
+import Threads
+
+unsafe {
+  foreign sysv "libandroid.so" {
+    fn a_looper_prepare(options: i32) -> ptr as "ALooper_prepare"
+    fn a_looper_wake(looper: ptr) as "ALooper_wake"
+    fn a_looper_poll(timeout: i32, fd: ptr, events: ptr, data: ptr) -> i32 as "ALooper_pollOnce"
+    fn a_queue_attach(queue: ptr, looper: ptr, ident: i32, callback: ptr, data: ptr) as "AInputQueue_attachLooper"
+    fn a_queue_detach(queue: ptr) as "AInputQueue_detachLooper"
+    fn a_queue_event(queue: ptr, event: ptr) -> i32 as "AInputQueue_getEvent"
+    fn a_queue_first(queue: ptr, event: ptr) -> i32 as "AInputQueue_preDispatchEvent"
+    fn a_queue_done(queue: ptr, event: ptr, handled: i32) as "AInputQueue_finishEvent"
+    fn a_event_type(event: ptr) -> i32 as "AInputEvent_getType"
+    fn a_event_source(event: ptr) -> i32 as "AInputEvent_getSource"
+    fn a_key_action(event: ptr) -> i32 as "AKeyEvent_getAction"
+    fn a_key_code(event: ptr) -> i32 as "AKeyEvent_getKeyCode"
+    fn a_key_scan(event: ptr) -> i32 as "AKeyEvent_getScanCode"
+    fn a_event_device(event: ptr) -> i32 as "AInputEvent_getDeviceId"
+    fn a_key_meta(event: ptr) -> i32 as "AKeyEvent_getMetaState"
+    fn a_motion_action(event: ptr) -> i32 as "AMotionEvent_getAction"
+    fn a_motion_count(event: ptr) -> u64 as "AMotionEvent_getPointerCount"
+    fn a_motion_finger(event: ptr, nth: u64) -> i32 as "AMotionEvent_getPointerId"
+    fn a_motion_x(event: ptr, nth: u64) -> float32 as "AMotionEvent_getX"
+    fn a_motion_y(event: ptr, nth: u64) -> float32 as "AMotionEvent_getY"
+    fn a_motion_axis(event: ptr, axis: i32, nth: u64) -> float32 as "AMotionEvent_getAxisValue"
+    fn a_motion_time(event: ptr) -> i64 as "AMotionEvent_getEventTime"
+    fn a_motion_old(event: ptr) -> u64 as "AMotionEvent_getHistorySize"
+    fn a_window_hold(window: ptr) as "ANativeWindow_acquire"
+    fn a_window_leave(window: ptr) as "ANativeWindow_release"
+    fn a_window_wide(window: ptr) -> i32 as "ANativeWindow_getWidth"
+    fn a_window_high(window: ptr) -> i32 as "ANativeWindow_getHeight"
+    fn a_settings_new() -> ptr as "AConfiguration_new"
+    fn a_settings_read(settings: ptr, assets: ptr) as "AConfiguration_fromAssetManager"
+    fn a_settings_density(settings: ptr) -> i32 as "AConfiguration_getDensity"
+    fn a_settings_night(settings: ptr) -> i32 as "AConfiguration_getUiModeNight"
+    fn a_settings_drop(settings: ptr) as "AConfiguration_delete"
+    fn a_file_open(assets: ptr, name: ptr, mode: i32) -> ptr as "AAssetManager_open"
+    fn a_file_size(file: ptr) -> i64 as "AAsset_getLength64"
+    fn a_file_read(file: ptr, to: ptr, bytes: u64) -> i32 as "AAsset_read"
+    fn a_file_close(file: ptr) as "AAsset_close"
+    fn a_window_format(window: ptr, wide: i32, high: i32, format: i32) -> i32 as "ANativeWindow_setBuffersGeometry"
+    fn a_window_lock(window: ptr, to: ptr, dirty: ptr) -> i32 as "ANativeWindow_lock"
+    fn a_window_post(window: ptr) -> i32 as "ANativeWindow_unlockAndPost"
+    fn a_finish(activity: ptr) as "ANativeActivity_finish"
+    fn a_keyboard(activity: ptr, flags: u32) as "ANativeActivity_showSoftInput"
+    fn a_no_keyboard(activity: ptr, flags: u32) as "ANativeActivity_hideSoftInput"
+  }
+}
+unsafe {
+  foreign sysv "liblog.so" { fn a_log(level: i32, tag: ptr, text: ptr) -> i32 as "__android_log_write" }
+}
+unsafe {
+  foreign sysv "libc.so.6" {
+    fn c_exit_now(code: i32) as "_exit" version "GLIBC_2.2.5"
+    fn c_open(path: ptr, flags: i32, mode: u32) -> i32 as "open" version "GLIBC_2.2.5"
+    fn c_read(file: i32, to: ptr, bytes: u64) -> i64 as "read" version "GLIBC_2.2.5"
+    fn c_write(file: i32, from: ptr, bytes: u64) -> i64 as "write" version "GLIBC_2.2.5"
+    fn c_close(file: i32) -> i32 as "close" version "GLIBC_2.2.5"
+    fn c_where(at: ptr, to: ptr) -> i32 as "dladdr" version "GLIBC_2.34"
+  }
+}
+
+// ---- What the system has of the app
+
+// The places in `ANativeActivity` (android/native_activity.h), on a processor with addresses of 64 bits.
+const callbacks_at = 0
+// Those of the machine for Java, of its environment on the thread of the system, and of the activity as Java has it.
+const own_folder_at = 32
+const instance_at = 56
+const assets_at = 64
+
+// The places of its callbacks, each an address, in the order of `ANativeActivityCallbacks`.
+enum Call: u32 {
+  started = 0
+  resumed = 1
+  kept = 2
+  paused = 3
+  stopped = 4
+  destroyed = 5
+  focused = 6
+  window_made = 7
+  window_sized = 8
+  window_asked = 9
+  window_taken = 10
+  queue_made = 11
+  queue_taken = 12
+  content_moved = 13
+  settings_changed = 14
+  memory_low = 15
+}
+
+// ---- What the work hears
+
+// What the thread of the system lays down for that of the work.
+struct Note { what: What at: ptr = unsafe { null } box: Stages.Box = Stages.Box() }
+
+// What the system tells, by number: what [Stages.What] has, and these beside it.
+enum What: u32 {
+  none = 0 window = 1 no_window = 2 content = 3 redraw = 4 settings = 5 resumed = 6 paused = 7 end = 8 touch = 9
+  key = 10
+  queue = 11 no_queue = 12 started = 13 stopped = 14 file = 15
+}
+
+const notes: u32 = 64
+
+// The app, which lasts as long as the process.
+struct App {
+  front: ptr                 // The [Stages.App] that this is a part of.
+  activity: ptr              // Its `ANativeActivity`.
+  work: ptr
+  looper: ptr
+  // The ring: how many notes were laid and how many were taken, as words that both threads read.
+  laid: u32
+  taken: u32
+  all: [Note; notes]
+  // Only the thread of the work uses what stands from here on.
+  window: ptr                // The `ANativeWindow`, or `null`.
+  queue: ptr
+  formatted: ptr             // The window that has the form of the pixels of [paint].
+  content: Stages.Box        // What is free of it, and no area before the system has said so.
+  density: u32               // The dots of an inch, 160 for one pixel of a page.
+  is_night: bool             // Whether the user has dark colors on.
+  touch: Stages.Touch
+  key: Stages.Key
+  letter: u32                // What the key wrote, until it is told, or 0.
+  // The fingers of an event that are not told yet.
+  event: ptr
+  nth: u64
+  is_told: bool              // Whether the oldest note is told, and goes once the work asks again.
+  is_ending: bool
+  // The thread that embarks waits for [looper], and the one that ends for this.
+  is_open: u32
+  is_over: u32
+  // The question for a file that waits for its answer: what it is, the path that is meant, and the name of the file that
+  // the user chose, which only the thread of the system writes until its note lies there.
+  asks: Ask
+  path: [u8; most_path]
+  name: [u8; 200]
+}
+
+const most_path: u64 = 1024
+// The questions, by the numbers that the system gives back.
+enum Ask: u32 { none = 0 open = 1 save = 2 }
+
+unsafe { cell own }
+unsafe { foreign puck { fn work_of(app: ptr) } }
+
+// The app of this process, or `null` before [embark].
+unsafe fn own_app() -> ptr { return load(ptr, address(own)) }
+
+/// Starts [work] on a thread for the app that the system began with [start]. When it returns the app goes from the
+/// screen, and the process ends. Returns what `entry` is to return.
+export unsafe fn embark(start: ptr, memory: ptr, work: ptr, stack: u64) -> u32 {
+  let activity = load(ptr, start)
+  let app = &App(address(Stages.App(memory).own))
+  if size(App) > size([u64; 16384]) { return 1 }
+  app.front = memory
+  app.activity = activity
+  app.work = work
+  store(ptr, address(own), address(app))
+  store(ptr, activity + instance_at, address(app))
+  let calls = load(ptr, activity + callbacks_at)
+  store(ptr, calls + 8 * u32(Call.started), address(on_started))
+  store(ptr, calls + 8 * u32(Call.stopped), address(on_stopped))
+  store(ptr, calls + 8 * u32(Call.resumed), address(on_resumed))
+  store(ptr, calls + 8 * u32(Call.paused), address(on_paused))
+  store(ptr, calls + 8 * u32(Call.destroyed), address(on_destroyed))
+  store(ptr, calls + 8 * u32(Call.window_made), address(on_window))
+  store(ptr, calls + 8 * u32(Call.window_sized), address(on_window))
+  store(ptr, calls + 8 * u32(Call.window_asked), address(on_asked))
+  store(ptr, calls + 8 * u32(Call.window_taken), address(on_no_window))
+  store(ptr, calls + 8 * u32(Call.queue_made), address(on_queue))
+  store(ptr, calls + 8 * u32(Call.queue_taken), address(on_no_queue))
+  store(ptr, calls + 8 * u32(Call.content_moved), address(on_content))
+  store(ptr, calls + 8 * u32(Call.settings_changed), address(on_settings))
+  if not Javas.hear_results(activity, address(on_result)) { log("no dialog of the system can answer\0") }
+  let code = Threads.start(work = address(run), given = address(app), stack = stack)
+  if code != 0 {
+    log("the system gives no thread\0")
+    a_finish(activity = activity)
+    return 1
+  }
+  wait_for(address(app.is_open))
+  return 0
+}
+
+/// `adb logcat -s puck` shows what this writes.
+export positional fn log(text: [u8]) {
+  let level_info = 4
+  let _ = unsafe { a_log(level = level_info, tag = "puck\0", text = address(text)) }
+}
+
+positional unsafe fn wait_for(word: ptr) {
+  while load_acquire(u32, word) == 0 unbounded {
+    let _ = Threads.wait(at = word, expected = 0, time = greatest(u64))
+  }
+}
+
+positional unsafe fn say_so(word: ptr) {
+  store_release(u32, word, 1)
+  Threads.wake(at = word, count = 1)
+}
+
+// The thread of the work from its first step to its last.
+unsafe fn run(given: ptr) -> u32 {
+  let app = &App(given)
+  let allow_non_callbacks = 1
+  app.looper = a_looper_prepare(options = allow_non_callbacks)
+  read_settings(&app)
+  say_so(address(app.is_open))
+  work_of(at = app.work, app = app.front)
+  let_go_of_queue(&app)
+  let_go_of_window(&app)
+  if not app.is_ending {
+    // The system answers with the end. What it says on the way there is taken and not told.
+    a_finish(activity = app.activity)
+    while not app.is_ending unbounded { let _ = awaited(&app, -1) }
+  }
+  say_so(address(app.is_over))
+  return 0
+}
+
+positional unsafe fn read_settings(app: &App) {
+  let settings = a_settings_new()
+  a_settings_read(settings = settings, assets = load(ptr, app.activity + assets_at))
+  let density = a_settings_density(settings = settings)
+  // 0xFFFE and 0xFFFF stand for any and for none.
+  app.density = if density < 72 or density > 2000 then 160 else u32(density)
+  let night = 2
+  app.is_night = a_settings_night(settings = settings) == night
+  a_settings_drop(settings = settings)
+}
+
+// ---- On the thread of the system
+
+// Lays [note] down and wakes the work. With [waits] it comes back once the work took it.
+positional unsafe fn lay(activity: ptr, note: Note, waits: bool) {
+  let app = &App(load(ptr, activity + instance_at))
+  let at = app.laid
+  // There is always room in the end, since the work takes all it finds.
+  while true unbounded {
+    let taken = load_acquire(u32, address(app.taken))
+    if wrap(at - taken) < notes { break }
+    let _ = Threads.wait(at = address(app.taken), expected = taken, time = greatest(u64))
+  }
+  app.all[at % notes] = note
+  store_release(u32, address(app.laid), wrap(at + 1))
+  a_looper_wake(looper = app.looper)
+  while waits unbounded {
+    let taken = load_acquire(u32, address(app.taken))
+    if wrap(i32(wrap(taken - at))) > 0 { break }
+    let _ = Threads.wait(at = address(app.taken), expected = taken, time = greatest(u64))
+  }
+}
+
+unsafe {
+  foreign sysv {
+    fn on_resumed(activity: ptr) { lay(activity, Note(what = .resumed), false) }
+    fn on_started(activity: ptr) { lay(activity, Note(what = .started), false) }
+    fn on_stopped(activity: ptr) { lay(activity, Note(what = .stopped), true) }
+    fn on_paused(activity: ptr) { lay(activity, Note(what = .paused), false) }
+    fn on_window(activity: ptr, window: ptr) { lay(activity, Note(what = .window, at = window), false) }
+    fn on_asked(activity: ptr, window: ptr) { lay(activity, Note(what = .redraw), false) }
+    fn on_no_window(activity: ptr, window: ptr) { lay(activity, Note(what = .no_window), true) }
+    fn on_queue(activity: ptr, queue: ptr) { lay(activity, Note(what = .queue, at = queue), false) }
+    fn on_no_queue(activity: ptr, queue: ptr) { lay(activity, Note(what = .no_queue), true) }
+    fn on_settings(activity: ptr) { lay(activity, Note(what = .settings), false) }
+    fn on_content(activity: ptr, box: ptr) {
+      let at = Stages.Box(
+        left = load(i32, box),
+        top = load(i32, box + 4),
+        past = load(i32, box + 8),
+        below = load(i32, box + 12),
+      )
+      lay(activity, Note(what = .content, box = at), false)
+    }
+    fn on_result(java: ptr, object: ptr, request: i32, result: i32, data: ptr) {
+      let app = &App(own_app())
+      let is_chosen = result == -1
+      let file = if is_chosen then Javas.open_chosen(java, object, data, request == i32(u32(Ask.save)), app.name)
+          else -1
+      lay(app.activity, Note(what = .file, box = Stages.Box(left = file, top = if is_chosen then 1 else 0)), false)
+    }
+    // Once this returns nothing of the activity is there any more, and the library stays loaded for the next one with
+    // all that this one left in its memory. So the process ends here, and the next one begins anew.
+    fn on_destroyed(activity: ptr) {
+      let app = &App(load(ptr, activity + instance_at))
+      lay(activity, Note(what = .end), false)
+      wait_for(address(app.is_over))
+      c_exit_now(code = 0)
+    }
+  }
+}
+
+// ---- On the thread of the work
+
+positional unsafe fn let_go_of_window(app: &App) {
+  if app.window != null { a_window_leave(window = app.window) }
+  app.window = null
+  app.formatted = null
+}
+
+positional unsafe fn let_go_of_queue(app: &App) {
+  if app.event != null { a_queue_done(queue = app.queue, event = app.event, handled = 1) }
+  app.event = null
+  if app.queue != null { a_queue_detach(queue = app.queue) }
+  app.queue = null
+}
+
+// At [What.no_window] the work has until it asks again to let go of all that it made for the window, such as a surface
+// of Vulkan: the system takes the window back then.
+positional fn awaited(app: &App, milliseconds: i32) -> What {
+  unsafe {
+    if app.is_told { settle(&app) }
+    let first = looked(&app)
+    if first != .none or milliseconds == 0 { return first }
+    let _ = a_looper_poll(timeout = milliseconds, fd = null, events = null, data = null)
+    return looked(&app)
+  }
+}
+
+// Gives back what the oldest note told of, and lets the system go on.
+positional unsafe fn settle(app: &App) {
+  app.is_told = false
+  if app.all[app.taken % notes].what == .no_window { let_go_of_window(&app) }
+  take_note(&app)
+}
+
+positional unsafe fn take_note(app: &App) {
+  store_release(u32, address(app.taken), wrap(app.taken + 1))
+  Threads.wake(at = address(app.taken), count = 1)
+}
+
+// What there is without waiting: first what the system laid down, then touches and keys.
+positional unsafe fn looked(app: &App) -> What {
+  while app.taken != load_acquire(u32, address(app.laid)) unbounded {
+    let note = app.all[app.taken % notes]
+    match note.what {
+      window {
+        if app.window != note.at {
+          let_go_of_window(&app)
+          app.window = note.at
+          a_window_hold(window = app.window)
+        }
+      }
+      queue {
+        let_go_of_queue(&app)
+        app.queue = note.at
+        let input = 2
+        a_queue_attach(queue = app.queue, looper = app.looper, ident = input, callback = null, data = null)
+        take_note(&app)
+        continue
+      }
+      no_queue { let_go_of_queue(&app) take_note(&app) continue }
+      content { app.content = note.box }
+      settings { read_settings(&app) }
+      end { app.is_ending = true }
+      file { take_file(&app, note.box.left, note.box.top != 0) }
+      else { }
+    }
+    app.is_told = true
+    return note.what
+  }
+  return if app.queue == null then .none else heard(&app)
+}
+
+// Copies between the file that the system opened and the one of the app, and tells how it went.
+positional unsafe fn take_file(app: &App, file: i32, is_chosen: bool) {
+  let to_front = &Stages.App(app.front).file
+  to_front.is_there = false
+  to_front.has_failed = is_chosen
+  to_front.bytes = 0
+  to_front.count = 0
+  for c in app.name {
+    if c == 0 { break }
+    to_front.name[min(to_front.count, 199)] = c
+    to_front.count = clamp(to_front.count + 1)
+  }
+  let asks = app.asks
+  app.asks = .none
+  if file < 0 or asks == .none { return }
+  let only_owner = 0x180
+  // For reading, or for writing a file that is made and emptied.
+  let ours = c_open(path = address(app.path), flags = if asks == .save then 0 else 0x241, mode = only_owner)
+  if ours >= 0 {
+    let from = if asks == .save then ours else file
+    let to = if asks == .save then file else ours
+    let part = stack([u8; 65536])
+    while true unbounded {
+      let got = c_read(file = from, to = address(part), bytes = length(part))
+      if got <= 0 { to_front.is_there = got == 0 break }
+      var done: u64 = 0
+      while done < u64(got) bound 65536 {
+        let wrote = c_write(file = to, from = address(part) + done, bytes = sat(u64(got) - done))
+        if wrote <= 0 { break }
+        done += u64(wrote)
+      }
+      if done < u64(got) { break }
+      to_front.bytes = sat(to_front.bytes + done)
+    }
+    let _ = c_close(file = ours)
+  }
+  if c_close(file = file) != 0 { to_front.is_there = false }
+  to_front.has_failed = not to_front.is_there
+}
+
+// Asks with the system's own dialog. Only one question waits at a time.
+positional unsafe fn ask(app: &App, ask: Ask, path: [u8], name: [u8]) -> bool {
+  if length(path) > most_path { return false }
+  for k in 0..length(path) { app.path[k] = path[k] }
+  for k in 0..length(app.name) { app.name[k] = 0 }
+  app.asks = ask
+  let is_asked = Javas.ask_file(app.activity, i32(u32(ask)), name)
+  if not is_asked { app.asks = .none }
+  return is_asked
+}
+
+// The numbers of `android/input.h` and `android/keycodes.h`.
+const of_key = 1
+const of_motion = 2
+const action_bits = 0xFF
+const finger_down = 5
+const finger_up = 6
+const wheel_axis = 9
+const key_back = 4
+// The bits of the keys that are held, as the system has them (`AMETA_SHIFT_ON` and the others).
+positional fn held_of(bits: u32) -> Stages.Held {
+  return (if bits & 1 != 0 then Stages.Held.shift else .none)
+      | (if bits & 2 != 0 then .alt else .none)
+      | (if bits & 0x1000 != 0 then .control else .none)
+      | (if bits & 0x10000 != 0 then .super else .none)
+}
+
+// What goes to the system, which shows how loud it is.
+const volume_keys: [i32] = [24, 25, 164]
+
+positional unsafe fn heard(app: &App) -> What {
+  while true unbounded {
+    if app.event == null {
+      let place = stack([0u64])
+      if a_queue_event(queue = app.queue, event = address(place)) < 0 { return .none }
+      let event = ptr(place[0])
+      // The keyboard on the screen looks at each first and gives back what it leaves.
+      if a_queue_first(queue = app.queue, event = event) != 0 { continue }
+      let sort = a_event_type(event = event)
+      if sort == of_motion { app.event = event app.nth = 0 continue }
+      let code = a_key_code(event = event)
+      let is_ours = sort == of_key and not any(for one in volume_keys { one == code })
+      if is_ours {
+        // A key that stays down comes again and again with the same action.
+        let scan: u32 = wrap(u32(a_key_scan(event = event)))
+        let meta = a_key_meta(event = event)
+        app.key = Stages.Key(
+          is_down = a_key_action(event = event) == 0,
+          // The keyboard of the screen has no keys, so what it writes has no place.
+          place = if scan != 0 then scan else place_of(code),
+          held = held_of(wrap(u32(meta))),
+          is_back = code == key_back,
+        )
+        let is_command = app.key.held & (.control | .super) != .none
+        if app.key.is_down and not is_command {
+          app.letter = Javas.letter_of(app.activity, a_event_device(event = event), code, meta)
+              else Keymaps.written_at(app.key.place, app.key.held & .shift != .none)
+        }
+      }
+      a_queue_done(queue = app.queue, event = event, handled = if is_ours then 1 else 0)
+      if is_ours { return .key }
+      continue
+    }
+    if touched(&app) { return .touch }
+    a_queue_done(queue = app.queue, event = app.event, handled = 1)
+    app.event = null
+  }
+  return .none
+}
+
+positional struct Places { first: i32 places: [u8] }
+// Where the keys lie by the codes of the system, from the first of each line on (`android/keycodes.h`).
+const places: [Places] = [
+  (7, [11, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+  (19, [103, 108, 105, 106]),
+  (29, [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44]),
+  (55, [51, 52, 56, 100, 42, 54, 15, 57]),
+  (66, [28, 14, 41, 12, 13, 26, 27, 43, 39, 40, 53]),
+  (92, [104, 109]),
+  (111, [1, 111, 29, 97]),
+  (122, [102, 107]),
+  (131, [59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 87, 88])
+]
+
+positional fn place_of(code: i32) -> u32 {
+  for line in places {
+    if code < line.first { continue }
+    if let place = line.places[i64(code) - line.first] { return place }
+  }
+  return 0
+}
+
+example {
+  place_of(29) == 30 and place_of(54) == 44 and place_of(67) == 14 and place_of(66) == 28
+  place_of(0) == 0 and place_of(4) == 0 and place_of(142) == 88
+}
+
+// Takes the next finger of the event into [App.touch]. Returns `false` behind the last one.
+positional unsafe fn touched(app: &App) -> bool {
+  let event = app.event
+  let many = a_motion_count(event = event)
+  let action = a_motion_action(event = event)
+  let does = action & action_bits
+  let is_one = does == finger_down or does == finger_up
+  // One finger comes or goes, and the action says which. Else each of them is told.
+  let nth: u64 = if is_one then wrap(u64(wrap(u32(action)) >> 8)) else app.nth
+  if app.nth >= (if is_one then 1 else many) or nth >= many { return false }
+  app.nth += 1 else { return false }
+  app.touch = Stages.Touch(
+    does = match does {
+      0, finger_down { .down }
+      1, finger_up { .up }
+      3 { .cancelled }
+      7 { .hovers }
+      8 { .wheel }
+      else { .moves }
+    },
+    finger = a_motion_finger(event = event, nth = nth),
+    x = pixels(a_motion_x(event = event, nth = nth)),
+    y = pixels(a_motion_y(event = event, nth = nth)),
+    at = a_motion_time(event = event),
+    turned = if does == 8 then pixels(a_motion_axis(event = event, axis = wheel_axis, nth = nth)) else 0,
+  )
+  return true
+}
+
+// In steps of 1/256, which is finer than a screen tells fingers apart.
+positional fn pixels(n: float32) -> fixed64 {
+  let steps = clamp(Float32.floor_i32(n * 256.0), -(1 << 24), 1 << 24)
+  return fixed64(steps) / 256
+}
+
+positional fn size_of(app: &App) -> i32x2 {
+  if unsafe { app.window == null } { return i32x2(0) }
+  return unsafe { (a_window_wide(window = app.window), a_window_high(window = app.window)) }
+}
+
+positional fn set_keyboard(app: &App, is_shown: bool) {
+  unsafe {
+    if is_shown {
+      a_keyboard(activity = app.activity, flags = 0)
+    } else {
+      a_no_keyboard(activity = app.activity, flags = 0)
+    }
+  }
+}
+
+// Nobody else can read what lies there, and it goes when the app is uninstalled.
+positional fn files_of(app: &App) -> [u8] {
+  return unsafe { text_at(load(ptr, app.activity + own_folder_at)) }
+}
+
+// The folder of the programs that came with the package, which the system lays out when it installs the app. Only from
+// there an app may start a program of its own.
+positional fn library_folder(app: &App) -> [u8] {
+  // `Dl_info`, whose first word is the path of the file that the function came from.
+  let found = stack([ptr; 4])
+  if unsafe { c_where(at = address(on_resumed), to = address(found)) == 0 } { return "" }
+  let path = unsafe { text_at(found[0]) }
+  return path[0..(Texts.last_position(path, '/') else 0)]
+}
+
+positional fn asset_of(app: &App, name: [u8], room: &Supplies.Supply) -> [u8]? {
+  unsafe {
+    let at_once = 3
+    let file = a_file_open(assets = load(ptr, app.activity + assets_at), name = address(name), mode = at_once)
+    if file == null { return none }
+    let size = u64(clamp(a_file_size(file = file), 0, 1 << 30))
+    let to: &[u8] = room.zeros(size)
+    var done: u64 = 0
+    while done < length(to) bound 1 << 20 {
+      let rest = &to[done..]
+      let got = a_file_read(file = file, to = address(rest), bytes = length(rest))
+      if got <= 0 { break }
+      done += u32(got) else { break }
+    }
+    a_file_close(file = file)
+    return if length(to) == size and done == size then to else none
+  }
+}
+
+// ---- Drawing with the processor
+
+// `ANativeWindow_Buffer` (android/native_window.h).
+struct Buffer { wide: i32 high: i32 row: i32 format: i32 bits: ptr rest: [u32; 6] }
+
+positional fn painted(
+  app: &App,
+  dirty: Stages.Box,
+  draw: fn(pixels: &[u32], row: u32, size: i32x2, area: Stages.Box),
+) -> bool {
+  if unsafe { app.window == null } { return false }
+  let buffer = stack(Buffer)
+  let area = stack(dirty)
+  let rgba = 1
+  unsafe {
+    if app.formatted != app.window {
+      let _ = a_window_format(window = app.window, wide = 0, high = 0, format = rgba)
+      app.formatted = app.window
+    }
+    if a_window_lock(window = app.window, to = address(buffer), dirty = address(area)) != 0 { return false }
+    let row = u32(clamp(buffer.row, 1, 16384))
+    let high = u32(clamp(buffer.high, 0, 16384))
+    let pixels = view_from_pointer(&[u32], buffer.bits, u64(row) * high)
+    draw(pixels = &pixels, row = row, size = (min(buffer.wide, buffer.row), i32(high)), area = area)
+    return a_window_post(window = app.window) == 0
+  }
+}
+
+const longest_path = 4096
+
+positional unsafe fn text_at(at: ptr) -> [u8] {
+  if at == null { return "" }
+  var count: u64 = 0
+  while load(u8, at + count) != 0 bound longest_path { count += 1 }
+  return view_from_pointer([u8], at, count)
+}
+
+// ---- The stage
+
+positional unsafe fn own_of(app: &Stages.App) -> ptr { return address(app.own) }
+
+export positional fn next(app: &Stages.App, milliseconds: i32) -> Stages.What {
+  let a = unsafe { &App(own_of(&app)) }
+  if a.letter != 0 {
+    app.letter = a.letter
+    a.letter = 0
+    return .letter
+  }
+  let what = awaited(&a, milliseconds)
+  app.has_window = unsafe { a.window != null }
+  app.size = size_of(&a)
+  app.content = a.content
+  app.density = a.density
+  app.is_night = a.is_night
+  app.touch = a.touch
+  app.key = a.key
+  return match what {
+    none, resumed, paused, queue, no_queue { .none }
+    window { .window }
+    no_window { .no_window }
+    content { .content }
+    redraw { .redraw }
+    settings { .settings }
+    end { .end }
+    touch { .touch }
+    key { .key }
+    started { .started }
+    stopped { .stopped }
+    // What came of it is in the app already.
+    file { .file }
+  }
+}
+export positional fn wake(app: &Stages.App) { unsafe { a_looper_wake(looper = App(own_of(&app)).looper) } }
+export positional fn show_keyboard(app: &Stages.App, is_shown: bool) {
+  set_keyboard(unsafe { &App(own_of(&app)) }, is_shown)
+}
+export positional fn copy(app: &Stages.App, text: [u8]) {
+  unsafe { Javas.copy(App(own_of(&app)).activity, text) }
+}
+export positional fn paste(app: &Stages.App, does: fn(text: [u8])) {
+  unsafe { Javas.paste(App(own_of(&app)).activity, (text) { does(text = text) }) }
+}
+export positional fn own_folder(app: &Stages.App, room: &Supplies.Supply) -> [u8] {
+  return files_of(unsafe { &App(own_of(&app)) })
+}
+export positional fn program(app: &Stages.App, name: [u8], room: &Supplies.Supply) -> [u8] {
+  return room.joined([library_folder(unsafe { &App(own_of(&app)) }), "/lib", name, ".so\0"])
+}
+export positional fn asset(app: &Stages.App, name: [u8], room: &Supplies.Supply) -> [u8]? {
+  return asset_of(unsafe { &App(own_of(&app)) }, name, &room)
+}
+export positional fn choose_file(app: &Stages.App, to: [u8]) -> bool {
+  return unsafe { ask(&App(own_of(&app)), .open, to, "") }
+}
+// Its files belong to other apps, and only the dialog of the system reaches them.
+export positional fn user_folder(app: &Stages.App, room: &Supplies.Supply) -> [u8] { return "" }
+export positional fn save_file(app: &Stages.App, from: [u8], name: [u8]) -> bool {
+  return unsafe { ask(&App(own_of(&app)), .save, from, name) }
+}
+export positional fn open_link(app: &Stages.App, link: [u8]) -> bool {
+  return unsafe { Javas.open_link(App(own_of(&app)).activity, link) }
+}
+export positional fn paint(
+  app: &Stages.App,
+  dirty: Stages.Box,
+  draw: fn(pixels: &[u32], row: u32, size: i32x2, area: Stages.Box),
+) -> bool {
+  return painted(unsafe { &App(own_of(&app)) }, dirty, (pixels, row, size, area) {
+    draw(pixels = &pixels, row = row, size = size, area = area)
+  })
+}
+
+/// The `ANativeWindow` of the app, or `null`.
+export positional unsafe fn window_of(app: &Stages.App) -> ptr { return App(own_of(&app)).window }

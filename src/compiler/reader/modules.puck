@@ -129,6 +129,8 @@ export flags Marks: u32 {
   discrete = 131072
   /// Calling it requires an unsafe scope, even when the body happens to do nothing.
   unsafe_call = 262144
+  /// Neither it nor anything it calls writes to memory. The effect analysis sets this only when it is certain.
+  writes_nothing = 524288
 }
 
 /// A function.

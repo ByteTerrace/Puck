@@ -10,6 +10,7 @@
 ///
 /// [fill] takes what was linked into this shape, with one look at each function and place.
 module Binaries
+import Bionic
 import Chips
 import Frametables
 import Growable
@@ -310,7 +311,7 @@ export positional fn fill(
     )
     for c in Pir.text(of = &m, symbol = one.piece.name) { room.push(&names, if c == ' ' then ':' else c) }
     room.push(&names, 0)
-    if system == .linux {
+    if system == .linux or system == .android {
       Frametables.dwarf(chip, &room, &frames, &one.piece)
       row.frames.count = sat(frames.count - row.frames.at)
     } else if system == .windows {
@@ -336,9 +337,13 @@ export positional fn fill(
   for one in m.externals.used() {
     if one.convention == .puck or one.convention == .c { continue }
     slots[one.name] = (imports.count + 1) else { continue }
-    let library = room.put_all(&texts, Pir.text(of = &m, symbol = one.library))
-    let symbol = room.put_all(&texts, Pir.text(of = &m, symbol = one.symbol))
-    let version = room.put_all(&texts, if one.versioned then Pir.text(of = &m, symbol = one.version) else "")
+    let from = Pir.text(of = &m, symbol = one.library)
+    let called = Pir.text(of = &m, symbol = one.symbol)
+    let stands_in = system == .android and Bionic.stands_in(from)
+    let library = room.put_all(&texts, if stands_in then Bionic.library_of(called) else from)
+    let symbol = room.put_all(&texts, if stands_in then Bionic.name_of(called) else called)
+    let asked = one.versioned and not stands_in
+    let version = room.put_all(&texts, if asked then Pir.text(of = &m, symbol = one.version) else "")
     room.push(&imports, Import(library = library, symbol = symbol, version = version))
   }
   let fixups = stack(Lists.List(Fixup))

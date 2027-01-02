@@ -30,6 +30,8 @@ const zero_at = 88
 
 const page_bytes = 4096
 const highest_isa = 2
+const node_flag: u32 = 1
+const arm64_flag: u32 = 2
 const most_slots = 268435456
 const most_extent = 2147479552               // What an image maps to is smaller.
 const code_align = 16
@@ -53,6 +55,7 @@ export struct Image {
   unwind_at: u32
   unwind: u32          /// count of 12-byte unwind rows
   isa: u32             /// instruction set that the code uses: 1 or 2 (`spec/abi.md` §1)
+  arm64: bool          /// whether the code is for ARM64, and not for x86-64
   needs_node: bool     /// An entry has effect node.
 }
 
@@ -94,10 +97,12 @@ export fn read(file: [u8], image: &Image) -> HostTables.Refusal {
   let magic = load(u64, file) else { return .short }
   if magic != magic_word { return .magic }
   let head = file[0..header_bytes] else { return .short }
-  image.needs_node = word(head, flags_at) == 1
+  let flags = word(head, flags_at)
+  image.needs_node = flags & node_flag != 0
+  image.arm64 = flags & arm64_flag != 0
   image.isa = word(head, isa_at)
   if word(head, size_at) != header_bytes
-      or word(head, flags_at) > 1
+      or flags & ~(node_flag | arm64_flag) != 0
       or image.isa == 0
       or image.isa > highest_isa
       or word(head, page_size_at) != page_bytes {
@@ -177,7 +182,8 @@ fn tables(image: &Image, text: u32) -> HostTables.Refusal {
   return .none
 }
 
-// Validates Windows unwind rows: sorted, non-overlapping ranges inside text referencing 4-byte-aligned constants.
+// Validates Windows unwind rows: sorted, non-overlapping ranges inside text referencing 4-byte-aligned constants. Those
+// of ARM64 name no end, which their data has, and that stands in the row itself where its lowest bits are not zero.
 fn unwinds(image: &Image) -> bool {
   let first = image.constants_at
   let at = image.unwind_at
@@ -186,11 +192,15 @@ fn unwinds(image: &Image) -> bool {
   let r = stack(Readers.Reader)
   r.rest = image.constants
   r.skip(at - first)
-  var previous: u32 = 0
+  var previous: u64 = 0
   for i in 0..image.unwind {
     let begin = r.word()
-    let end = r.word()
+    let end: u64 = if image.arm64 then u64(begin) + unwind_align else r.word()
     let frame = r.word()
+    if image.arm64 and frame % unwind_align != 0 and not r.cut and begin >= previous and end <= length(image.text) {
+      previous = end
+      continue
+    }
     if r.cut
         or begin >= end
         or end > length(image.text)

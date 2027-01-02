@@ -212,6 +212,7 @@ positional fn walk_one(
   var lack: Lack = .nothing
   var mark: u32 = 0
   var reads_table: u32? = none
+  var writes_nothing = true
   let supply = stack(Supplies.Supply)
   supply.open(&from)
   let in_table: &[bool] = supply.zeros(length(body.values))
@@ -240,12 +241,20 @@ positional fn walk_one(
       effect = .node
     }
     if is_beyond_tests(step) { is_beyond = true }
+    // The loop below checks the callees of a direct call.
+    if step.op != .call and Core.may_write(step.op) { writes_nothing = false }
     if reads_table == none and (step.op == .table or step.op == .look_up) { reads_table = step.node }
     var why = lacking(&types, &body, step)
     for nth in 0..Callorder.runs(&types, &m, step) {
       let number = Callorder.run_by(&body, step, nth) else { continue }
-      let to = m.functions.get(number) else { continue }
+      let to = m.functions.get(number) else {
+        // Nothing is known of this callee, so it can write.
+        writes_nothing = false
+        continue
+      }
       effect = joined(effect, to.effect)
+      // A member of the same cycle can still lack its mark here, so the analysis assumes that it writes.
+      if to.marks & .writes_nothing == .none { writes_nothing = false }
       is_shaded = is_shaded or to.effect == .gpu or (e.shades[number] else false)
       is_endless = is_endless or (e.endless[number] else false)
       is_beyond = is_beyond or (e.beyond[number] else false)
@@ -275,6 +284,7 @@ positional fn walk_one(
     effect = .node
   }
   f.effect = effect
+  if writes_nothing and u8(effect) < u8(Pir.Effect.node) { f.marks = f.marks | .writes_nothing }
   if lack != .nothing { f.marks = f.marks | .unshaded }
   e.shades[at] = is_shaded else { return false }
   e.endless[at] = is_endless else { return false }

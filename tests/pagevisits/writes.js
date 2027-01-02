@@ -129,7 +129,16 @@ async function steps(editor, hold, { path = '/worlds/trial/trial.puck', most }) 
   // ---- A new name
   at = text.indexOf('other');
   await choose(at + 2);
-  editor.tell('symbol', 'rename', '8 0 1 1');
+  const walk = document.createTreeWalker(every('.row').find(row => row.textContent.includes('Trial')), NodeFilter.SHOW_TEXT), range = new Range();
+  while (walk.nextNode() && !walk.currentNode.data.includes('Trial')) { /* the name in `module Trial` comes first */ }
+  range.setStart(walk.currentNode, walk.currentNode.data.indexOf('Trial'));
+  range.setEnd(walk.currentNode, walk.currentNode.data.indexOf('Trial') + 5);
+  const title = range.getBoundingClientRect();
+  area().dispatchEvent(new MouseEvent('contextmenu', {
+    bubbles: true, composed: true, cancelable: true, button: 2, clientX: title.left + 4, clientY: title.top + title.height / 2,
+  }));
+  await comes('a right click brings what can be done with a name', () => one('.menu'));
+  press(every('.menu button').find(button => button.textContent.startsWith('Rename')));
   if (await comes('the menu can rename a module away from the caret', rename)) {
     holds('the pointer chooses the module', rename().value, 'Trial');
     holds('Rename leaves the page accessible', !one('dialog[open]') && rename().matches(':focus'), true);

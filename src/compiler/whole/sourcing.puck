@@ -692,6 +692,11 @@ positional fn target_fields(p: &Program, c: &Composition) {
   let entry = field(&p, &c, "entry")
   let x64 = chip == "x86_64" and (isa == "baseline" or isa == "upper")
   let elf = abi == "sysv" and format == "elf" and entry == "exit"
+  // Android starts programs as Linux does, and loads an app into a process of its own, where `entry` is an event.
+  let android = chip == "arm64"
+      and isa == "baseline"
+      and abi == "sysv"
+      and ((format == "elf_android" and entry == "exit") or (format == "elf_app" and entry == "return"))
   let pe = abi == "win64" and (format == "pe_console" or format == "pe_gui") and entry == "exit"
   let web = chip == "wasm32" and abi == "web" and format == "wasm" and entry == "return" and isa == "baseline"
   let firmware = (chip == "x86_64" or chip == "arm64")
@@ -699,7 +704,7 @@ positional fn target_fields(p: &Program, c: &Composition) {
       and abi == "win64"
       and format == "pe_efi"
       and entry == "return"
-  if (x64 and (elf or pe)) or web or firmware { return }
+  if (x64 and (elf or pe)) or web or firmware or android { return }
   let why = p.room.joined([
     "Unsupported target combination for ", c.name, ": ", chip, " ", isa, " ", abi, " ", format, " ", entry
   ])

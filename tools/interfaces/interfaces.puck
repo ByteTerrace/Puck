@@ -579,6 +579,8 @@ positional fn value_of(w: &Work, word: [u8], font: [u8]) -> [u8]? {
   if word == "source" { return w.source }
   if word == "index" { return if w.tag == "" then "index.html" else "part.html" }
   if word == "tag" { return w.tag }
+  // With more than 256 classes the number of one needs two bytes.
+  if word == "class_size" { return if Texts.contains(text = w.text, part = "enum Class: u16") then "u16" else "u8" }
   if word == "font" { return font }
   return event_code(&w, word)
 }

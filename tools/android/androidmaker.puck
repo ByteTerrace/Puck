@@ -1,0 +1,487 @@
+/// Makes the website into an app for Android: `androidmaker [--out <folder>]` writes `puck.apk` there.
+///
+/// The compiler makes itself, and then the app and a compiler for the phone, and packs what that one builds with and
+/// the worlds as a page has them (`puckc page --platform android`). This program puts all of it into a package with the
+/// pictures of the site, and signs that. Nothing of the tools of Android takes part, and there is no Java in the
+/// package: Android's own `NativeActivity` loads the library.
+module AndroidMaker
+import AndroidClasses
+import AndroidResources
+import AndroidSignatures
+import Arenas
+import Children
+import CommandLines
+import Console
+import Environment
+import FileSystem
+import Lists
+import Paths
+import Program
+import RuntimeSources
+import SiteHome
+import SiteLooks
+import SiteZips
+import SystemErrors
+import Supplies
+import Texts
+
+struct Work {
+  p: Program.Program
+  why: SystemErrors.Failure
+  out: [u8]
+  site: [u8]
+  made: [u8]
+  puckc: [u8]
+  key: [u8]
+  version: [u8]
+  more: Lists.List([u8])           // The options that go to each call of the compiler.
+}
+
+const most_file: u64 = 1 << 28
+const most_ms: u32 = 30 * 60 * 1000
+// By this name the phone knows the app, as long as it is there.
+const package: [u8] = "com.byteterrace.puck"
+// The system that is the oldest to run it, Android 11, and the one that it was made for, Android 14.
+const least_system: u32 = 30
+const meant_system: u32 = 34
+
+entry(start: ptr) -> u32 {
+  let w = stack(Work)
+  if unsafe { not w.p.open(start, &w.why) } { return w.p.end(1) }
+  let words = stack(Lists.List(Environment.Argument))
+  if not w.p.environment.arguments(&w.p.room, &words, &w.why) { return w.p.end(2) }
+  let given = stack(Lists.List([u8]))
+  for word in words.used() { w.p.room.push(&given, word.text) }
+  w.out = "out/android"
+  w.site = "out/site"
+  w.version = "1"
+  w.puckc = if Environment.is_windows() then "bootstrap/seed/puckc.exe" else "bootstrap/seed/puckc"
+  let command = stack(CommandLines.Command(
+    operands = "",
+    summary = "Make the website into an app for Android.",
+    most = 0,
+    options = [
+      CommandLines.Option(name = "--out", value = "<folder>", kind = .text, says = "Write puck.apk here."),
+      CommandLines.Option(
+        name = "--site",
+        value = "<folder>",
+        kind = .text,
+        says = "Take what a web game needs from the website that lies here. Without it that is out/site.",
+      ),
+      CommandLines.Option(
+        name = "--key",
+        value = "<file>",
+        kind = .text,
+        says = "Sign with the key and its certificate in this file. Without the file, a new one is written there. A phone takes a new version only with the same certificate.",
+      ),
+      CommandLines.Option(
+        name = "--version",
+        value = "<number>",
+        kind = .text,
+        says = "The number of this version. A phone takes no lower one than it has.",
+      ),
+      CommandLines.Option(name = "--puckc", value = "<compiler>", kind = .text, says = "Use this compiler."),
+      CommandLines.Option(
+        name = "--cores",
+        value = "<count>",
+        kind = .text,
+        says = "Pass the thread count to the compiler.",
+      ),
+      CommandLines.Option(name = "--cache-at", value = "<folder>", kind = .text, says = "Use this compiler cache.")
+    ],
+  ))
+  let parsed = stack(CommandLines.Parsed)
+  let problem = stack(CommandLines.Problem)
+  let text = stack(Texts.Writer(to = stack([u8; 4096])))
+  match CommandLines.parse(command, [], given.used(), &parsed, &problem) {
+    help {
+      CommandLines.write_help("androidmaker", command, [], &text)
+      Console.write(text.shortened())
+      return w.p.end(0)
+    }
+    refused {
+      CommandLines.say(problem, &text)
+      Console.write_error(text.shortened())
+      Console.write_error("\n")
+      return w.p.end(2)
+    }
+    read { }
+  }
+  let it = stack(CommandLines.items(&parsed))
+  while it.next() bound CommandLines.most_words {
+    if it.name == "--out" {
+      w.out = it.value
+    } else if it.name == "--puckc" {
+      w.puckc = it.value
+    } else if it.name == "--site" {
+      w.site = it.value
+    } else if it.name == "--key" {
+      w.key = it.value
+    } else if it.name == "--version" {
+      w.version = it.value
+    } else {
+      w.p.room.push(&w.more, it.name)
+      w.p.room.push(&w.more, it.value)
+    }
+  }
+  if w.key == "" { w.key = w.p.room.joined([w.out, "/signing.key"]) }
+  if makes(&w) { return w.p.end(0) }
+  if w.why.path != "" {
+    for part in stack([w.why.path, ": ", w.p.reason(&w.why), "\n"]) { Console.write_error(part) }
+  }
+  return w.p.end(1)
+}
+
+positional fn makes(w: &Work) -> bool {
+  let room = &w.p.room
+  w.made = room.joined([w.out, "/made"])
+  if not FileSystem.create_folders(w.made, .stored, &w.why) { return false }
+  // A seed can be older than the sources that it stands with.
+  let here: [u8] = if Environment.is_windows() then "windows" else "linux"
+  let today = room.joined([w.made, "/puckc", Environment.program_end()])
+  let lists: [u8] = if Environment.is_windows() then "Windows" else "Linux"
+  if not links(
+    &w,
+    [room.joined(["compiler/", lists]), room.joined(["providers/", lists])],
+    ["--platform", here, "--out-file", today],
+  ) {
+    return false
+  }
+  w.puckc = today
+  return links(&w, ["app-android"], ["--platform", "android", "--out-file", room.joined([w.made, "/libpuck.so"])])
+      and links(
+        &w,
+        ["compiler/Android", "providers/Android"],
+        ["--target", "AndroidProgram", "--out-file", room.joined([w.made, "/libpuckc.so"])],
+      )
+      and compiles(&w, ["page", "--platform", "android", "--out", room.joined([w.made, "/page"])])
+      and packs(&w)
+}
+
+// Links the files of the [lists], each `programs/<list>.sources`, with the options [how].
+positional fn links(w: &Work, lists: [[u8]], how: [[u8]]) -> bool {
+  let words = stack(Lists.List([u8]))
+  w.p.room.push(&words, "link")
+  for list in lists { if not add_list(&w, list, &words) { return false } }
+  w.p.room.push_all(&words, how)
+  return compiles(&w, words.used())
+}
+
+// A line of a list is a file or a folder, or another list behind `@`. The target is the word of an option.
+positional fn add_list(w: &Work, list: [u8], to: &Lists.List([u8])) -> bool {
+  let names = stack(Lists.List([u8]))
+  w.p.room.push(&names, list)
+  var at: u32 = 0
+  while at < names.count bound 64 {
+    let path = w.p.room.joined(["programs/", (names.get(at) else ""), ".sources"])
+    at += 1
+    let text = FileSystem.read(path, most_file, &w.p.room, &w.why) else { return false }
+    let lines = stack(Texts.Cursor(rest = text))
+    while lines.rest != "" bound 1 << 16 {
+      let line = Texts.trimmed(lines.read_part('\n'))
+      let other = stack(Texts.Cursor(rest = line))
+      if other.consume_prefix("@") {
+        w.p.room.push(&names, other.rest)
+      } else if line != "" and not Texts.starts_with(text = line, front = "targets/") {
+        if not any(for had in to.used() { had == line }) { w.p.room.push(&to, line) }
+      }
+    }
+  }
+  return true
+}
+
+// ---- The package
+
+// The types of the resources, in the order of [resources].
+const of_mipmap = 1
+const of_drawable = 2
+const of_color = 3
+const of_style = 4
+// `android:Theme.Material.NoActionBar` and the one for the day. The bars of the system get the color of the page.
+const dark_theme: u32 = 0x0103022E
+const light_theme: u32 = 0x01030241
+
+positional fn packs(w: &Work) -> bool {
+  let room = &w.p.room
+  let number = u32(clamp(Texts.parse_u64(text = w.version) else 0, 0, 2100000000))
+  if number == 0 { Console.write_error("the version is not a number above 0\n") return false }
+  let icon = FileSystem.read("editors/vscode/icon.png", most_file, &room, &w.why) else { return false }
+  let z = stack(SiteZips.Making)
+  put(&w, &z, "AndroidManifest.xml", manifest(&room, number, w.version), true, 4)
+  put(&w, &z, "classes.dex", AndroidClasses.activity(&room, own_class), true, 4)
+  put(&w, &z, "resources.arsc", resources(&room), false, 4)
+  put(&w, &z, "res/icon.xml", icon_of(&room), true, 4)
+  put(&w, &z, "res/front.xml", front_of(&room), true, 4)
+  put(&w, &z, "res/puck.png", icon, false, 4)
+  // The host and the compiler are programs, and only what has the name of a library gets a place where it may run.
+  let page = room.joined([w.made, "/page"])
+  for one in stack([
+    Part(name = "lib/arm64-v8a/libpuck.so", path = "/libpuck.so"),
+    Part(name = "lib/arm64-v8a/libpuckhost.so", path = "/page/host.so"),
+    Part(name = "lib/arm64-v8a/libpuckc.so", path = "/libpuckc.so"),
+    Part(name = "assets/sources", path = "/page/sources"),
+    Part(name = "assets/plays", path = "/page/plays"),
+    Part(name = "assets/version", path = "/page/version")
+  ]) {
+    if not put_file(&w, &z, one.name, room.joined([w.made, one.path])) { return false }
+  }
+  let worlds = FileSystem.read(room.joined([page, "/worlds"]), most_file, &room, &w.why) else { return false }
+  put(&w, &z, "assets/worlds", offered_sources(&room, worlds), true, 4)
+  let others = stack(Lists.List(u8))
+  if not RuntimeSources.gather(&others, &room, &w.why) { return false }
+  put(&w, &z, "assets/desktop", others.used(), true, 4)
+  if not put_file(&w, &z, "assets/game", room.joined([w.site, "/game"])) { return false }
+  let first = FileSystem.read(starter, most_file, &room, &w.why) else { return false }
+  put(&w, &z, "assets/starter", first, true, 4)
+  if not put_file(&w, &z, "assets/reference", "spec/lang.md") { return false }
+  let plays = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list(room.joined([page, "/play"]), &room, &plays, &w.why) { return false }
+  for one in plays.used() {
+    if not SiteHome.has(Paths.name_of(one.path)) { continue }
+    if not put_file(&w, &z, room.joined(["assets/play/", Paths.name_of(one.path)]), one.path) { return false }
+  }
+  let pictures = stack(Lists.List(FileSystem.Entry))
+  let folder = "src/site/pictures"
+  if not FileSystem.list(folder, &room, &pictures, &w.why) { return false }
+  for one in pictures.used() {
+    let bytes = FileSystem.read(one.path, most_file, &room, &w.why) else { return false }
+    put(&w, &z, room.joined(["assets/", Paths.name_of(one.path)]), bytes, false, 4)
+  }
+  // The licence of the fonts goes where the fonts go.
+  let licence = FileSystem.read("src/app/fonts/LICENSE.txt", most_file, &room, &w.why) else { return false }
+  put(&w, &z, "assets/fonts_license.txt", licence, true, 4)
+  let key = stack([u8; AndroidSignatures.key_bytes])
+  let certified = certificate_of(&w, key) else { return false }
+  let zip = SiteZips.end(z = &z, room = &room)
+  let signed = AndroidSignatures.sign(room = &room, zip = zip, key = key, certified = certified) else {
+    Console.write_error("the package could not be signed: the certificate is not of this key, or the system has no libcrypto\n")
+    return false
+  }
+  return not room.short
+      and FileSystem.write(room.joined([w.out, "/puck.apk"]), signed, .stored, FileSystem.How(), &w.why)
+}
+
+// The window of the app, which hears what the user chose in a dialog of the system.
+const own_class: [u8] = "Lcom/byteterrace/puck/Activity;"
+const own_activity: [u8] = "com.byteterrace.puck.Activity"
+
+struct Part { name: [u8] path: [u8] }
+
+// What a new world begins with.
+const starter: [u8] = "src/site/starter/starter.puck"
+
+// The sources in [all], a file of `puckc page`, of the worlds that the website has.
+positional fn offered_sources(room: &Supplies.Supply, all: [u8]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  let r = stack(Texts.Cursor(rest = all))
+  while r.rest != "" bound 1 << 20 {
+    let line = r.read_part('\n')
+    let count = Texts.parse_u64(text = Texts.last_part(line, ' ')) else { return "" }
+    let bytes = r.rest[0..count] else { return "" }
+    r.rest = r.rest[count..] else ""
+    if not SiteHome.has(Texts.nth_part(line, '/', 2)) { continue }
+    for part in stack([line, "\n", bytes]) { room.push_all(&to, part) }
+  }
+  return to.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  offered_sources(&room, "/worlds/cells/a.puck 3\nabc/worlds/pinball/a.puck 2\nde") == "/worlds/pinball/a.puck 2\nde"
+}
+
+positional fn put_file(w: &Work, z: &SiteZips.Making, name: [u8], path: [u8]) -> bool {
+  let bytes = FileSystem.read(path, most_file, &w.p.room, &w.why) else { return false }
+  put(&w, &z, name, bytes, true, 4)
+  return true
+}
+
+positional fn put(w: &Work, z: &SiteZips.Making, name: [u8], bytes: [u8], is_packed: bool, step: u32 in 1..=32768) {
+  SiteZips.add_at(
+    z = &z,
+    room = &w.p.room,
+    name = name,
+    bytes = bytes,
+    is_packed = is_packed,
+    is_executable = false,
+    step = step,
+  )
+}
+
+// Reads the key and returns its certificate, which stands behind it in the file, or makes both.
+positional fn certificate_of(w: &Work, key: &[u8; AndroidSignatures.key_bytes]) -> [u8]? {
+  let why = stack(SystemErrors.Failure)
+  if let bytes = FileSystem.read(w.key, most_file, &w.p.room, &why) {
+    for i in 0..length(key) { key[i] = bytes[i] else 0 }
+    let certified = bytes[length(key)..] else ""
+    if certified == "" { Console.write_error("the file of the key has no key with a certificate\n") return none }
+    return certified
+  }
+  if not Environment.random(key, &w.why) { return none }
+  let by = AndroidSignatures.Issuer(name = "Puck", from = "20260101000000Z", until = "20560101000000Z")
+  let certified = AndroidSignatures.certificate(&w.p.room, key, by) else {
+    Console.write_error("the system has no libcrypto to make a certificate\n")
+    return none
+  }
+  let is_kept = FileSystem.write(w.key, w.p.room.joined([key, certified]), .stored, FileSystem.How(), &w.why)
+  return if is_kept then certified else none
+}
+
+// What the phone reads of the app before it starts it.
+positional fn manifest(room: &Supplies.Supply, number: u32, version: [u8]) -> [u8] {
+  // The system tells the app of every change and does not make its window anew.
+  let all_changes: u32 = 0x5000FFFF
+  let only_one = 2
+  let makes_room_for_keys = 0x10
+  return AndroidResources.xml(&room, (x) {
+    AndroidResources.element(&room, &x, "manifest", [
+      ("versionCode", AndroidResources.number(number)),
+      ("versionName", AndroidResources.text(version)),
+      ("package", AndroidResources.text(package))
+    ], () {
+      AndroidResources.element(&room, &x, "uses-sdk", [
+          ("minSdkVersion", AndroidResources.number(least_system)),
+          ("targetSdkVersion", AndroidResources.number(meant_system))
+        ], () { })
+      AndroidResources.element(&room, &x, "application", [
+        ("theme", AndroidResources.reference(AndroidResources.own(of_style, 0))),
+        ("label", AndroidResources.text("Puck")),
+        ("icon", AndroidResources.reference(AndroidResources.own(of_mipmap, 0))),
+        ("hasCode", AndroidResources.flag(true)),
+        ("allowBackup", AndroidResources.flag(false)),
+        ("extractNativeLibs", AndroidResources.flag(true))
+      ], () {
+        AndroidResources.element(&room, &x, "activity", [
+            ("name", AndroidResources.text(own_activity)),
+            ("exported", AndroidResources.flag(true)),
+            ("launchMode", AndroidResources.number(only_one)),
+            ("configChanges", AndroidResources.bits(all_changes)),
+            ("windowSoftInputMode", AndroidResources.bits(makes_room_for_keys))
+          ], () { activity(&room, &x) })
+      })
+    })
+  })
+}
+
+positional fn activity(room: &Supplies.Supply, x: &AndroidResources.Xml) {
+  let library: [AndroidResources.Attribute] = [
+    ("name", AndroidResources.text("android.app.lib_name")), ("value", AndroidResources.text("puck"))
+  ]
+  AndroidResources.element(&room, &x, "meta-data", library, () { })
+  AndroidResources.element(&room, &x, "intent-filter", [], () {
+    AndroidResources.element(
+      &room,
+      &x,
+      "action",
+      [("name", AndroidResources.text("android.intent.action.MAIN"))],
+      () { },
+    )
+    AndroidResources.element(
+      &room,
+      &x,
+      "category",
+      [("name", AndroidResources.text("android.intent.category.LAUNCHER"))],
+      () { },
+    )
+  })
+}
+
+// The icon in two layers, which the phone cuts to the shape that it has for all.
+positional fn icon_of(room: &Supplies.Supply) -> [u8] {
+  return AndroidResources.xml(&room, (x) {
+    AndroidResources.element(&room, &x, "adaptive-icon", [], () {
+      let back = AndroidResources.reference(AndroidResources.own(of_color, 1))
+      AndroidResources.element(&room, &x, "background", [("drawable", back)], () { })
+      let front = AndroidResources.reference(AndroidResources.own(of_drawable, 0))
+      AndroidResources.element(&room, &x, "foreground", [("drawable", front)], () { })
+    })
+  })
+}
+
+// The puck, inside what every shape leaves of the 108 dp of a layer.
+positional fn front_of(room: &Supplies.Supply) -> [u8] {
+  return AndroidResources.xml(&room, (x) {
+    let puck = AndroidResources.reference(AndroidResources.own(of_drawable, 1))
+    AndroidResources.element(&room, &x, "inset", [("drawable", puck), ("inset", AndroidResources.dp(21))], () { })
+  })
+}
+
+positional fn resources(room: &Supplies.Supply) -> [u8] {
+  let full: u32 = 0xFF000000
+  let page_color = AndroidResources.reference(AndroidResources.own(of_color, 0))
+  // In the order of the numbers of the attributes.
+  let day: [AndroidResources.Row] = [
+    (AndroidResources.window_background, page_color),
+    (AndroidResources.status_bar_color, page_color),
+    (AndroidResources.navigation_bar_color, page_color),
+    (AndroidResources.window_light_status_bar, AndroidResources.flag(true)),
+    (AndroidResources.window_light_navigation_bar, AndroidResources.flag(true))
+  ]
+  let night: [AndroidResources.Row] = [
+    (AndroidResources.window_background, page_color),
+    (AndroidResources.status_bar_color, page_color),
+    (AndroidResources.navigation_bar_color, page_color),
+    (AndroidResources.window_light_status_bar, AndroidResources.flag(false)),
+    (AndroidResources.window_light_navigation_bar, AndroidResources.flag(false))
+  ]
+  let theme = SiteLooks.theme
+  return AndroidResources.table(
+    room = &room,
+    package = package,
+    types = ["mipmap", "drawable", "color", "style"],
+    all = [
+      AndroidResources.Resource(type_number = of_mipmap, name = "app", is = AndroidResources.text("res/icon.xml")),
+      AndroidResources.Resource(type_number = of_drawable, name = "front", is = AndroidResources.text("res/front.xml")),
+      AndroidResources.Resource(
+        type_number = of_drawable,
+        nth = 1,
+        name = "puck",
+        is = AndroidResources.text("res/puck.png"),
+      ),
+      AndroidResources.Resource(
+        type_number = of_color,
+        name = "page",
+        is = AndroidResources.color(full | theme.page.light),
+      ),
+      AndroidResources.Resource(
+        type_number = of_color,
+        nth = 1,
+        name = "back",
+        is = AndroidResources.color(full | theme.surface.dark),
+      ),
+      AndroidResources.Resource(
+        type_number = of_color,
+        name = "page",
+        when = .night,
+        is = AndroidResources.color(full | theme.page.dark),
+      ),
+      AndroidResources.Resource(type_number = of_style, name = "app", parent = light_theme, rows = day),
+      AndroidResources.Resource(type_number = of_style, name = "app", when = .night, parent = dark_theme, rows = night)
+    ],
+  )
+}
+
+// ---- The programs
+
+positional fn compiles(w: &Work, words: [[u8]]) -> bool {
+  let all = stack(Lists.List([u8]))
+  for word in words { w.p.room.push(&all, word) }
+  for word in w.more.used() { w.p.room.push(&all, word) }
+  return runs(&w, w.puckc, all.used())
+}
+
+// Runs a program and shows what it says only if it fails.
+positional fn runs(w: &Work, path: [u8], words: [[u8]]) -> bool {
+  if w.p.room.short { Console.write_error("not enough memory for a command\n") return false }
+  let said = stack(Lists.List(u8))
+  let order = Children.Order(path = path, output = .pipe, errors = .pipe)
+  let end = Children.run(order, words, Children.Within(milliseconds = most_ms), &w.p.room, &said, &w.why) else {
+    return false
+  }
+  if end.code == 0 and end.signal == 0 { return true }
+  Console.write_error(said.used())
+  return false
+}
