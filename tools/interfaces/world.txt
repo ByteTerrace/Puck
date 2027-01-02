@@ -45,7 +45,7 @@ export struct Session {
 %live:  model: {Name}.Model
 %effects:  later: Requests.Later({Name}.Event)
   touched: Drawings.Touched
-  value: Gestures.Value
+  value: Gestures.Value(65536)
 }
 
 export state {

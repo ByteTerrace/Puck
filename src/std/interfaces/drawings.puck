@@ -72,7 +72,17 @@ export struct Drawing {
 } where M in 1..=65536
 
 /// The scroll offset of a part, which is identified by its [Screens.Worn.id].
-export struct Scrolled { id: u64 = 0 by: i32 in 0..=Placements.farthest = 0 }
+export struct Scrolled {
+  id: u64 = 0
+  by: i32 in 0..=Placements.farthest = 0
+  across: i32 in 0..=Placements.farthest = 0      /// To the right, in a part that is [Styles.Overflow.panned].
+}
+
+/// What a part wanted or told last, so that each is done once: the numbers of [Parts.show_by] and [Parts.focus_by], and
+/// the cells of [Parts.Telling.scroll].
+export struct Noted { id: u64 = 0 shows: u32 = 0 focuses: u32 = 0 cells: i32x4 = i32x4(-1) }
+/// How many parts of a tree can want or tell such a thing.
+export const most_noted: u32 = 32
 
 /// The state of the user's interaction, as far as it is visible. [Gestures] updates it.
 export struct Touched {
@@ -91,6 +101,15 @@ export struct Touched {
   dialog: u64 = 0               /// The open dialog, and the part that had the focus before it.
   before: u64 = 0
   has_begun: bool = false       /// Whether the part that requests the initial focus was looked for.
+  /// What is selected in the focused field by what the program said last, and what the field told.
+  known: Parts.Selection
+  told: Parts.Selection
+  told_by: u64 = 0
+  hit: u64 = 0                  /// The part that hears each place that the pointer goes through, until it is let go.
+  /// The part on which the pointer rested last, and one that it left and that hears it yet.
+  pointed: u64 = 0
+  left: u64 = 0
+  noted: [Noted; most_noted]
 }
 
 /// A color transition of a part.
@@ -142,7 +161,15 @@ positional fn faded(color: u32, opacity: fixed64) -> u32 {
 
 // ---- The list
 
-struct Pen { x: i32 = 0 y: i32 = 0 clip: i32x4 = i32x4(0) opacity: fixed64 = 1 lift: fixed64 = 0 past: u32 = 0 }
+struct Pen {
+  x: i32 = 0
+  y: i32 = 0
+  aside: i32 = 0      // How far to the left the nearest box that scrolls has moved it, which a part that sticks takes back.
+  clip: i32x4 = i32x4(0)
+  opacity: fixed64 = 1
+  lift: fixed64 = 0
+  past: u32 = 0
+}
 
 /// Writes the marks of [screen] to [to] and returns whether a transition is still running, so that a later picture
 /// differs. The blinking caret does not count. Sets [Drawing.short] if not all marks fit.
@@ -249,7 +276,8 @@ positional fn branch(
     let high = pen.lift + fixed64(paints.w) / 256 - 64
     let seen = clamp(pen.opacity * clamp(opacity, 0, 1), 0, 1)
     // ---- Its position
-    let x = sat(at_all[i].x + pen.x)
+    let aside = if worn.style.sticks then 0 else pen.aside
+    let x = sat(sat(at_all[i].x + pen.x) + (pen.aside - aside))
     let y = sat(sat(at_all[i].y + pen.y) - floor_steps(high))
     let box: i32x4 = (px(x, how), px(y, how), px(sat(x + it.size.x), how), px(sat(y + it.size.y), how))
     let round = px_of(Screens.steps_of(worn.style.round, screen.window) else 0, how)
@@ -317,6 +345,8 @@ positional fn branch(
           ),
         )
       }
+    } else if part.shape.bytes != 0 {
+      draw_shape(&ui, i, worn, x, y, pen.clip, faded(paints.y, seen), how, faces, &to)
     } else if paints.y >> 24 != 0 or (thick > 0 and paints.z >> 24 != 0) {
       let own_round = if part.kind == .choice then px(it.size.x / 2, how)
           else if part.kind == .progress then px(it.size.y / 2, how)
@@ -394,22 +424,26 @@ positional fn branch(
         )
       }
     }
-    if it.flow == .text {
+    if it.flow == .text or worn.style.is_overlaid {
       let ink = if (part.kind == .field or part.kind == .area) and part.text.bytes == 0 then paint_of(how, .quiet)
           else paints.x
       write(&ui, &screen, i, &touched, x, y, clip, ink, underlined, seen, how, faces, &to)
       i = max(part.end, i + 1)
     } else {
       var next = Pen(
-        x = pen.x,
+        x = sat(pen.x + (pen.aside - aside)),
         y = sat(pen.y - floor_steps(high - pen.lift)),
+        aside = aside,
         clip = clip,
         opacity = seen,
         lift = 0,
         past = part.end,
       )
       if Styles.scrolls(worn.style.overflow) or i == 0 {
-        next.y = sat(next.y - scrolled_by(&ui, &screen, &touched, i))
+        let by = scrolled_by(&ui, &screen, &touched, i)
+        next.x = sat(next.x - by.x)
+        next.y = sat(next.y - by.y)
+        next.aside = by.x
       }
       if depth < Parts.deepest {
         depth += 1
@@ -434,36 +468,70 @@ positional fn branch(
   return is_moving
 }
 
-/// Returns the scroll offset of the part [i] in steps. For a [Parts.log] the stored offset counts from the end, so the
-/// log shows its last line unless the user scrolls back.
+// Draws the rectangles of [Parts.shape_by] from the corner of a part at [x] and [y].
+positional fn draw_shape(
+  ui: &Parts.Ui(C, E, N, B),
+  i: u32 in 0..N,
+  worn: Screens.Worn,
+  x: i32,
+  y: i32,
+  clip: i32x4,
+  fill: u32,
+  how: How,
+  faces: Screens.Faces,
+  to: &Drawing(M),
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, M in 1..=65536 {
+  let per = i32(max(ui.parts[i].cells.per, 1))
+  let r = stack(Texts.Cursor(rest = ui.text_of(ui.parts[i].shape)))
+  while r.rest != "" bound 65536 {
+    let four = stack([i64(0), 0, 0, 0])
+    for k in 0..4 { four[k] = i64(min(Texts.parse_u64(text = r.read_part(' ')) else 0, 1 << 24)) }
+    let low = Screens.on_the_grid(four[0], four[1], worn, faces) / per
+    let high = Screens.on_the_grid(sat(four[0] + four[2]), sat(four[1] + four[3]), worn, faces) / per
+    put(
+      &to,
+      Mark(
+        at = (px(sat(x + low.x), how), px(sat(y + low.y), how), px(sat(x + high.x), how), px(sat(y + high.y), how)),
+        clip = clip,
+        fill = fill,
+      ),
+    )
+  }
+}
+
+/// Returns how far the content of the part [i] is scrolled to the left and up, in steps. For a [Parts.log] the stored
+/// offset counts from the end, so the log shows its last line unless the user scrolls back.
 export positional fn scrolled_by(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen,
   touched: &Touched,
   i: u32 in 0..N,
-) -> i32 in 0..=Placements.farthest where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+) -> i32x2 in 0..=Placements.farthest where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let most = reach_of(&ui, &screen, i)
   let id = (screen.worn[i] else Screens.Worn()).id
-  var by: i32 = 0
-  for one in touched.scrolled { if one.id == id and id != 0 { by = one.by } }
-  return clamp(if ui.parts[i].kind == .log then most - min(by, most) else min(by, most))
+  var by = i32x2(0)
+  for one in touched.scrolled { if one.id == id and id != 0 { by = (one.across, one.by) } }
+  let on = min(by, most)
+  return clamp((on.x, if ui.parts[i].kind == .log then most.y - on.y else on.y))
 }
 
-/// Returns the largest scroll offset of the part [i], in steps. For part 0 this is that of the whole page.
+/// Returns the largest scroll offsets of the part [i], in steps. For part 0 this is that of the whole page.
 export positional fn reach_of(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen,
   i: u32 in 0..N,
-) -> i32 in 0..=Placements.farthest where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
-  let it = screen.page.items[i] else { return 0 }
-  if i == 0 { return clamp(i64(it.size.y) - i64(screen.window.high) * Placements.step) }
+) -> i32x2 in 0..=Placements.farthest where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let it = screen.page.items[i] else { return i32x2(0) }
+  if i == 0 { return (0, clamp(i64(it.size.y) - i64(screen.window.high) * Placements.step)) }
   if it.flow == .text {
     let last = min(it.past_words, u32(min(length(screen.said), Placements.most_words)))
     let lines: i64 = if last > it.words then i64((screen.said[last - 1] else Screens.Said()).line) + 1 else 1
-    return clamp(lines * it.line_height - Screens.inside(it).high)
+    return (0, clamp(lines * it.line_height - Screens.inside(it).high))
   }
   // The padding scrolls with the content.
-  return clamp(i64(it.inside.y) - Screens.inside(it).high)
+  let is_panned = (screen.worn[i] else Screens.Worn()).style.overflow == .panned
+  let across = if is_panned then i64(it.inside.x) - Screens.inside(it).wide else 0
+  return (clamp(across), clamp(i64(it.inside.y) - Screens.inside(it).high))
 }
 
 // ---- The open list of a pick
@@ -499,7 +567,7 @@ export positional fn popup(
     let many = u32(min(sat(ui.parts[i].end - i - 1), 65535))
     let row: i32 in 1..=Placements.farthest = clamp(i64(worn_all[i].line) + 8 * Placements.step)
     let high = i64(screen.window.high) * Placements.step
-    let top = i64(at_all[i].y) - scroll_around(&ui, &screen, &touched, i)
+    let top = i64(at_all[i].y) - scroll_around(&ui, &screen, &touched, i).y
     let below = high - (top + it.size.y) - 2 * popup_edge
     let above = top - 2 * popup_edge
     // Open the list on the side with more space, unless all options fit below.
@@ -522,20 +590,25 @@ export positional fn popup(
   return none
 }
 
-/// Returns by how many steps the scrolling of its ancestors moves the part [i] up in the window.
+/// Returns by how many steps the scrolling of its ancestors moves the part [i] to the left and up in the window.
 export positional fn scroll_around(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen,
   touched: &Touched,
   i: u32 in 0..N,
-) -> i32 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+) -> i32x2 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let worn_all = screen.worn
-  var sum: i32 = 0
+  var sum = i32x2(0)
   var at: u32 in 0..N = i
+  var sticks = false
   while at != 0 and ui.parts[at].kind != .dialog bound Parts.deepest {
-    at = (worn_all[at] else Screens.Worn()).parent % N
+    let worn = worn_all[at] else Screens.Worn()
+    if worn.style.sticks { sticks = true }
+    at = worn.parent % N
     if at == 0 or Styles.scrolls((worn_all[at] else Screens.Worn()).style.overflow) {
-      sum = sat(sum + scrolled_by(&ui, &screen, &touched, at))
+      let by = scrolled_by(&ui, &screen, &touched, at)
+      sum = sat(sum + (if sticks then 0 else by.x, by.y))
+      sticks = false
     }
   }
   return sum
@@ -830,7 +903,7 @@ positional fn write(
   // The text of buttons and fields is centered vertically.
   let is_middle = part.kind == .button or part.kind == .field or part.kind == .pick or part.kind == .file
   let spare: i32 = (if is_middle then max(sat(inside.high - tall), 0) / 2 else 0)
-  let rolled = if part.kind == .area then scrolled_by(&ui, &screen, &touched, i) else 0
+  let rolled = if part.kind == .area then scrolled_by(&ui, &screen, &touched, i).y else 0
   let top: i32 = sat(sat(sat(y + inside.y) + spare) - rolled)
   let left = sat(x + inside.x)
   let has_caret = touched.focused == worn.id and worn.id != 0 and (part.kind == .field or part.kind == .area)
@@ -861,7 +934,8 @@ positional fn write(
             px(sat(y_of + worn.line), how)
           ),
           clip = clip,
-          fill = paint_of(how, .soft),
+          // What an overlaid area has selected lies over the picture of its text.
+          fill = if worn.style.is_overlaid then faded(paint_of(how, .accent), 0.3) else paint_of(how, .soft),
         ),
       )
     }

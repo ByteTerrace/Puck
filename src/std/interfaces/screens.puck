@@ -123,6 +123,7 @@ export struct Coat {
   shadow: Styles.Shadow = .none
   wave: Styles.Paint? = none
   is_overlaid: bool = false
+  sticks: bool = false
   hover: Styles.Look? = none
   pressed: Styles.Look? = none
   chosen: Styles.Look? = none
@@ -141,6 +142,7 @@ positional fn coat_of(s: Styles.Style) -> Coat {
     shadow = s.shadow,
     wave = s.wave,
     is_overlaid = s.is_overlaid,
+    sticks = s.sticks,
     hover = s.hover,
     pressed = s.pressed,
     chosen = s.chosen,
@@ -497,6 +499,53 @@ export positional fn on_the_grid(column: i64, line: i64, worn: Worn, faces: Face
   return (i32(clamp(across, -far, far)), i32(clamp(clamp(line, -far, far) * worn.line, -far, far)))
 }
 
+/// Returns the column and the line of the byte [at] of [text] on the grid of characters. A tab leads to the next column
+/// that 8 divides, as in a browser.
+export positional fn cell_of(text: [u8], at: u32) -> i32x2 {
+  let past = min(at, length(text))
+  var line: i32 = 0
+  var from: u64 = 0
+  for k in 0..past { if text[k] == '\n' { line = sat(line + 1) from = k + 1 } }
+  var column: i32 = 0
+  for k in from..past { column = after(column, text[k]) }
+  return (column, line)
+}
+// The column behind the character that begins with [c]. What follows its first byte takes no more room.
+positional fn after(column: i32, c: u8) -> i32 {
+  return if c == '\t' then sat((column / 8 + 1) * 8) else if Utf8.is_tail(c) then column else sat(column + 1)
+}
+
+/// Returns the byte of [text] before which the place [column] on the line [line] of the grid of characters is. Behind
+/// the end of a line that is its end, and behind the last line the end of the text.
+export positional fn byte_of(text: [u8], column: i32, line: i32) -> u32 {
+  if line < 0 { return 0 }
+  var at: u64 = 0
+  var left = line
+  while left > 0 bound longest_text * 16 {
+    while at < length(text) and text[at] != '\n' bound longest_text * 16 { at += 1 }
+    if at >= length(text) { return sat(u32(at)) }
+    at += 1
+    left -= 1
+  }
+  var here: i32 = 0
+  while at < length(text) and text[at] != '\n' bound longest_text * 16 {
+    let next = after(here, text[at])
+    if next > column and here >= column { break }
+    // A tab is as near as its middle.
+    if next > sat(here + 1) and i64(here) + next > 2 * i64(column) { break }
+    at += 1
+    while at < length(text) and Utf8.is_tail(text[at]) bound Utf8.longest { at += 1 }
+    here = next
+  }
+  return sat(u32(at))
+}
+
+example {
+  cell_of("ab\nc\u{E9}d", 6) == (2, 1) and cell_of("a\tb", 2) == (8, 0) and cell_of("", 4) == (0, 0)
+  byte_of("ab\nc\u{E9}d", 2, 1) == 6 and byte_of("ab\ncd", 9, 0) == 2 and byte_of("ab\ncd", 1, 7) == 5
+  byte_of("a\tb", 2, 0) == 1 and byte_of("a\tb", 7, 0) == 2 and byte_of("ab", 1, -1) == 0
+}
+
 // Gives a part the size that it has on the grid of characters.
 positional fn size_by_cells(it: &Placements.Item, part: Parts.Part, worn: Worn, faces: Faces) {
   let size: i32x2 in 0..=Placements.farthest = clamp(
@@ -574,7 +623,6 @@ positional fn item_of(
   if worn[up].style.flow == .layers { it.column = 1 it.line = 1 }
   // A part centered with automatic margins is only as wide as its content requires.
   if s.is_centered and worn[up].style.flow == .column { it.own = .center }
-  if part.shape.bytes != 0 { it.flow = .gone }
   if around.kind == .details and not worn[up].is_open and part.kind != .summary { it.flow = .gone }
   if part.kind == .option { it.flow = .gone }
   // An empty field is as high as one with text.
@@ -865,6 +913,10 @@ export positional fn spot_of(
 ) -> Spot where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let it = screen.page.items[i] else { return Spot() }
   let worn = screen.worn[i] else { return Spot() }
+  if worn.style.is_overlaid {
+    let cell = cell_of(ui.text_of(ui.parts[i].text), at)
+    return Spot(x = on_the_grid(cell.x, 0, worn, faces).x, line = clamp(cell.y))
+  }
   let cap = word_room(&screen)
   let said_all = screen.said
   let page_words = screen.page.words
@@ -904,6 +956,11 @@ export positional fn byte_at(
 ) -> u32 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let it = screen.page.items[i] else { return 0 }
   let worn = screen.worn[i] else { return 0 }
+  if worn.style.is_overlaid {
+    let wide = max(on_the_grid(1, 0, worn, faces).x, 1)
+    let column = (i64(max(x, 0)) + wide / 2) / wide
+    return byte_of(ui.text_of(ui.parts[i].text), clamp(column), clamp(line))
+  }
   let cap = word_room(&screen)
   let said_all = screen.said
   let page_words = screen.page.words

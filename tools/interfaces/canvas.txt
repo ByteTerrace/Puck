@@ -83,7 +83,7 @@ struct Shown {
   told: Told
   is_open: bool
   live: {Name}Steps.Live
-  value: Gestures.Value
+  value: Gestures.Value(65536)
   touched: Drawings.Touched
   moods: Drawings.Moods
   way: [u32; Parts.deepest]
