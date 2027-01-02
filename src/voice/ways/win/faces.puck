@@ -907,36 +907,89 @@ export positional fn put_caret(f: &Face, x: i32, y: i32) {
   }
 }
 
+// Whether [url] says that it is an address of the web.
+positional fn is_web(url: [u8]) -> bool {
+  return Texts.starts_with(text = url, front = "https://") or Texts.starts_with(text = url, front = "http://")
+}
+
+// A scheme with nothing behind it is one too, as `Sights` draws it.
+example { is_web("http://") and is_web("http://a") and is_web("https://") and is_web("https://a.b/c") }
+example { not is_web("http:/") and not is_web("ftp://a.example") and not is_web("") }
+
 /// Opens an address of the web in the browser. Anything else is refused, since it comes from somebody else's words.
 export positional fn open_link(url: [u8]) -> bool {
-  let is_web = url[0..8] == "https://" or url[0..7] == "http://" else false
-  if not is_web or length(url) > 1000 { return false }
-  let text = stack([u16; 1024])
-  let _ = wide_text(url, &text[0..1023])
+  if not is_web(url) or length(url) > 1000 { return false }
+  // One that is no text is refused, since the system would be asked to open nothing at all.
+  let text = Utf16.terminated(text = url, to = stack([u16; 1024])) else { return false }
   let opens = unsafe { Os.symbol(library = "shell32.dll", name = "ShellExecuteW") }
   return unsafe {
     open_shell(at = opens, window = null, what = null, file = address(text), with = null, folder = null, how = 1) > 32
   }
 }
 
-/// Puts [text] where another program can paste it from.
+// How many units a text for the clipboard can have, its NUL among them.
+const clip_units: u32 = 8192
+
+// Writes [text] to [to] as the clipboard takes it, with a NUL behind it. None if it is no text or longer than [to] holds.
+positional fn clip_text(text: [u8], to: &[u16; clip_units]) -> [u16]? {
+  return Utf16.terminated(text = text, to = &to)
+}
+
+// The longest that a field of the app holds, whole, also where its 4000th byte is within a letter.
+example {
+  let text = stack([u8; 8000])
+  for i in 0..8000 { text[i] = if i < 3999 then 'a' else if i == 3999 then 0xC3 else if i == 4000 then 0xA9 else 'b' }
+  let units = clip_text(text, &stack([u16; clip_units])) else { return false }
+  length(units) == 8000 and units[3999] == 0xE9 and units[7998] == 'b' and units[7999] == 0
+}
+// Too long or no text is nothing, not a part of it.
+example {
+  let text = stack([u8; 8192])
+  for i in 0..8192 { text[i] = 'a' }
+  clip_text(text, &stack([u16; clip_units])) == none and clip_text([0x61, 0xFF], &stack([u16; clip_units])) == none
+}
+
+/// Puts [text] where another program can paste it from, whole. One that is no text, or of more than 8191 units of
+/// UTF-16, leaves what was copied before.
 export positional fn copy(f: &Face, text: [u8]) {
-  let units = stack([u16; 8192])
-  let count = wide_text(text[0..4000] else text, &units[0..8191])
+  let units = clip_text(text, &stack([u16; clip_units])) else { return }
+  let bytes = 2 * length(units)
   if unsafe { clip_open(at = user("OpenClipboard"), window = f.window) == 0 } { return }
   let _ = unsafe { clip_none(at = user("EmptyClipboard")) }
-  let own = unsafe { memory(at = kernel("GlobalAlloc"), flags = 2, bytes = u64(count) * 2 + 2) }
+  let own = unsafe { memory(at = kernel("GlobalAlloc"), flags = 2, bytes = bytes) }
   let at_place = unsafe { p1(at = kernel("GlobalLock"), a = own) }
   if unsafe { at_place != null } {
-    for i in 0..count { unsafe { store(u16, at_place + 2 * u64(i), units[i]) } }
-    unsafe { store(u16, at_place + 2 * u64(count), 0) }
+    for i in 0..length(units) { unsafe { store(u16, at_place + 2 * u64(i), units[i]) } }
     let _ = unsafe { u1(at = kernel("GlobalUnlock"), a = own) }
     let _ = unsafe { clip_put(at = user("SetClipboardData"), format = 13, data = own) }
   }
   let _ = unsafe { clip_none(at = user("CloseClipboard")) }
 }
 
-/// Writes what another program has copied to [to] and returns its bytes.
+// Writes the text at the front of [held], which a NUL ends, to [to] and returns its bytes. One that is longer than [to]
+// holds, or is no text, has none.
+positional fn take_text(held: [u16], to: &[u8]) -> u64 {
+  var end: u64 = 0
+  while end < length(held) and held[end] != 0 bound Views.most { end += 1 }
+  let made = Utf16.to_utf8(units = held[0..end] else [], to = &to) else { return 0 }
+  return length(made)
+}
+
+// A text of any length comes whole, also with a letter of two units where the 8000th unit is.
+example {
+  let held = stack([u16; 9001])
+  for i in 0..9000 { held[i] = 'a' }
+  held[7999] = 0xD83D
+  held[8000] = 0xDE00
+  take_text(held, &stack([u8; 65536])) == 9002
+}
+// One that does not fit is nothing.
+example {
+  take_text(['a', 'b', 'c', 'd', 0], &stack([u8; 4])) == 4
+      and take_text(['a', 'b', 'c', 'd', 'e'], &stack([u8; 4])) == 0
+}
+
+/// Writes what another program has copied to [to] and returns its bytes, whole: one that does not fit in [to] gives 0.
 export positional fn paste(f: &Face, to: &[u8]) -> u64 {
   if unsafe { clip_open(at = user("OpenClipboard"), window = f.window) == 0 } { return 0 }
   let own = unsafe { clip_get(at = user("GetClipboardData"), format = 13) }
@@ -944,13 +997,8 @@ export positional fn paste(f: &Face, to: &[u8]) -> u64 {
   if unsafe { own != null } {
     let at_place = unsafe { p1(at = kernel("GlobalLock"), a = own) }
     if unsafe { at_place != null } {
-      var units: u64 = 0
-      for i in 0..8000u64 {
-        if unsafe { load(u16, at_place + 2 * i) == 0 } { break }
-        units = i + 1
-      }
-      let made = unsafe { Utf16.to_utf8(units = view_from_pointer([u16], at_place, units), to = &to) else "" }
-      count = length(made)
+      // One unit more than [to] has bytes is enough to tell that a text does not fit.
+      count = unsafe { take_text(view_from_pointer([u16], at_place, min(length(to), 1 << 30) + 1), &to) }
       let _ = unsafe { u1(at = kernel("GlobalUnlock"), a = own) }
     }
   }

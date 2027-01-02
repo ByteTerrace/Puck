@@ -1,11 +1,13 @@
 /// What one `.puck` file declares for calls of an operating system, read with the parser of the compiler.
 module Ours
+import Arenas
 import Grammar
 import Integers
 import Lists
 import Models
 import Phrases
 import Program
+import Supplies
 import SystemErrors
 import Texts
 import Words
@@ -60,14 +62,22 @@ positional fn quoted(o: &Ours, node: u32) -> [u8] {
   return Texts.nth_part(o.parsed.tree.tokens.value(at), 0, 0)
 }
 
-// The name that a function, a struct or another item declares: the first word behind those that say what it is.
-positional fn declared(o: &Ours, node: u32) -> [u8] {
-  for nth in 0..8 {
-    let one = o.parsed.tree.own_name(node, nth)
-    if one == "" { return "" }
-    if one != "export" and one != "positional" and one != "fn" and one != "struct" and one != "enum" { return one }
-  }
-  return ""
+// The name that a function, a struct or another item declares.
+positional fn declared(o: &Ours, node: u32) -> [u8] { return o.parsed.tree.declared(node) }
+
+// Words in front of `fn` are not the name: gathering goes by names, so each function needs its own.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&arena.source)
+  let o = stack(Ours)
+  o.source = "module M\nunsafe fn f() {}\nexport positional unsafe fn g(a: u32) {}\nstruct S { a: u32 }\n"
+  Grammar.read(source = o.source, to = &o.parsed, from = &supply.from)
+  let module = o.parsed.tree.child(0, .Module)
+  let first = o.part(module, module)
+  let second = o.part(module, first)
+  o.declared(first) == "f" and o.declared(second) == "g" and o.declared(o.part(module, second)) == "S"
 }
 
 positional fn line(o: &Ours, node: u32) -> u32 {

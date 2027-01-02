@@ -1907,13 +1907,12 @@ export fn written(w: &Writer) -> [u8]? {
 
 /// Returns what was written, for a reader who is served by its beginning too, such as that of a log. If anything did
 /// not fit, the text ends with `...`, which stands in the room in place of its last bytes, and never cuts a letter of
-/// UTF-8 in two. In a room of fewer than 3 bytes there are as many dots. [written] is `none` afterwards as it was
-/// before.
+/// UTF-8 in two ([Utf8.start_at], which says where ill-formed text is cut). In a room of fewer than 3 bytes there are
+/// as many dots. [written] is `none` afterwards as it was before.
 export fn shortened(w: &Writer) -> [u8] {
   let own = w
   if own.missed == 0 { return own.to[0..own.used] }
-  var at = min(own.used, sat(length(own.to) - 3))
-  while at > 0 and at < length(own.to) and Utf8.is_tail(own.to[at]) bound 4 { at -= 1 }
+  let at = Utf8.start_at(own.to[0..own.used], sat(length(own.to) - 3))
   let end = min(at + 3, length(own.to))
   for i in at..end { own.to[i] = '.' }
   return own.to[0..end]
@@ -2015,6 +2014,14 @@ example {
   w.clear()
   w.write("size=")
   w.written() == "size=" and w.shortened() == "size="
+}
+
+// A writer takes any bytes. A row of tails longer than a letter has is no letter, and is cut within.
+example {
+  let w = stack(Writer(to = stack([u8; 8])))
+  w.write_repeated(byte = 0x80, count = 10)
+  let short = w.shortened()
+  length(short) == 5 and short[2..] == "..." and short[1] == 0x80
 }
 
 // Each tick seals an input by [write_value]: tick (8 bytes), plan-switch flag (1), empty plan (0), and the counts of

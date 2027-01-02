@@ -814,10 +814,11 @@ positional fn form_of(
   return none
 }
 
+// Puts [text] behind what [v] holds, as much of it as fits in whole letters.
 positional fn say(v: &Parts.Written(65536), text: [u8]) {
-  let many = min(length(text), 65536 - v.count)
-  Views.copy(to = v.bytes[v.count..], from = text[0..many]) else { return }
-  v.count = clamp(v.count + many)
+  let kept = Utf8.front(text, 65536 - v.count)
+  Views.copy(to = v.bytes[v.count..], from = kept) else { return }
+  v.count = clamp(v.count + length(kept))
 }
 
 // Returns the position of the next code point in [text], or of the previous one.
@@ -875,9 +876,8 @@ positional fn edit(
   }
   var low = min(caret, anchor)
   var high = max(caret, anchor)
-  if low != high and given.keys & (.copy | .cut) != .none and ui.parts[i].entry != .password {
-    done.copies = Parts.Span(from = sat(ui.parts[i].text.from + low), bytes = high - low)
-  }
+  // What is selected, which a backspace or a delete without a selection does not widen.
+  let (first, last) = (low, high)
   let cuts = given.keys & (.backspace | .delete) != .none or (given.keys & .cut != .none and low != high)
   if cuts and low == high {
     if given.keys & .backspace != .none {
@@ -889,21 +889,30 @@ positional fn edit(
   // Typed text can also contain line breaks and tabs, which the keys already cover.
   let breaks = is_area and given.keys & .enter != .none
   let indents = ui.parts[i].indents and not touched.leaves and given.keys & .tab != .none and not shift
-  var typed: u32 = if breaks then 1 else if indents then 2 else 0
+  var typed: u32 = (if breaks then 1 else 0) + (if indents then 2 else 0)
   for c in given.typed { if (c >= ' ' and c != 127) or (is_area and not breaks and c == '\n') { sat(typed += 1) } }
-  if (cuts and low != high) or typed > 0 {
+  var edits = (cuts and low != high) or typed > 0
+  // A caret and an anchor reach no farther than 65535, so an edit that would leave a longer text is refused whole.
+  let refused = edits and u64(low) + typed + (length(text) - high) > 65535
+  if refused { edits = false }
+  if first != last and given.keys & (.copy | .cut) != .none and ui.parts[i].entry != .password {
+    if not refused or given.keys & .cut == .none {
+      done.copies = Parts.Span(from = sat(ui.parts[i].text.from + first), bytes = last - first)
+    }
+  }
+  if edits {
     say(&value, text[0..low] else "")
     if breaks { say(&value, "\n") }
     if indents { say(&value, "  ") }
     for c in given.typed {
       if (c >= ' ' and c != 127) or (is_area and not breaks and c == '\n') { say(&value, [c]) }
     }
-    say(&value, text[high..end] else "")
+    say(&value, text[high..] else "")
     caret = u32(min(u64(low) + typed, 65535))
     anchor = caret
     done.event = ui.event_of(i)
   }
-  if was != i64(caret) * 65536 + anchor or typed > 0 or cuts { done.is_changed = true }
+  if was != i64(caret) * 65536 + anchor or (not refused and (typed > 0 or cuts)) { done.is_changed = true }
   touched.caret = caret
   touched.anchor = anchor
 }
@@ -1233,4 +1242,100 @@ example {
     faces = Screens.single(DotFont.metrics, DotFont.font),
   )
   Drawings.reach_of(&ui, &screen, 1) == 130 * Placements.step
+}
+
+// A value with no more room for a letter ends in front of it.
+example {
+  let v = stack(Parts.Written(65536))
+  v.count = 65535
+  say(&v, "é")
+  v.count == 65535
+  say(&v, "a")
+  v.count == 65536
+}
+
+// A form with one field or area, which holds more than a caret reaches.
+struct Long {
+  ui: Parts.Ui(Class, Event, 4, 131072)
+  room: Screens.Room(4, 64, 32)
+  touched: Drawings.Touched
+  done: Done(Event)
+  value: Parts.Written(65536)
+  text: [u8; 65537]
+}
+
+// Gives the field or area the first [length] bytes of the text, and applies [given].
+fn edits(t: &Long, screen: &Screens.Screen, is_area: bool, length: u32 in 0..=65537, given: Given) {
+  t.ui.clear()
+  t.ui.page(.page, () {
+    let how = Parts.Field(value = t.text[0..length], label = "Text", indents = is_area)
+    if is_area { t.ui.area(.field, .typed, how) } else { t.ui.field(.field, .typed, how) }
+  })
+  let faces = Screens.single(DotFont.metrics, DotFont.font)
+  Screens.lay(
+    ui = &t.ui,
+    screen = &screen,
+    window = Screens.Window(wide = 600, high = 100),
+    style = (class) { style(class = class) },
+    turned = t.touched.turned,
+    faces = faces,
+  )
+  take(
+    ui = &t.ui,
+    screen = &screen,
+    touched = &t.touched,
+    given = given,
+    faces = faces,
+    value = &t.value,
+    done = &t.done,
+  )
+}
+
+// An edit whose result is longer than a caret reaches is refused whole.
+example {
+  let t = stack(Long)
+  let screen = stack(Screens.over(&t.room))
+  for i in 0..65537 { t.text[i] = 'a' }
+  edits(t = &t, screen = &screen, is_area = false, length = 65534, given = Given(keys = .tab))
+  edits(t = &t, screen = &screen, is_area = false, length = 65534, given = Given(keys = .end))
+  // Two bytes of a letter with room for one.
+  edits(t = &t, screen = &screen, is_area = false, length = 65534, given = Given(typed = "é"))
+  t.done.event == none and not t.done.is_changed and t.touched.caret == 65534 and t.touched.anchor == 65534
+  // One byte fits.
+  edits(t = &t, screen = &screen, is_area = false, length = 65534, given = Given(typed = "x"))
+  t.done.event == .typed and length(t.value.shown()) == 65535 and t.touched.caret == 65535
+}
+
+// A letter at the front of a full field would push out its end.
+example {
+  let t = stack(Long)
+  let screen = stack(Screens.over(&t.room))
+  for i in 0..65537 { t.text[i] = 'a' }
+  edits(t = &t, screen = &screen, is_area = false, length = 65535, given = Given(keys = .tab))
+  edits(t = &t, screen = &screen, is_area = false, length = 65535, given = Given(keys = .home))
+  edits(t = &t, screen = &screen, is_area = false, length = 65535, given = Given(typed = "x"))
+  t.done.event == none and t.touched.caret == 0 and t.touched.anchor == 0
+}
+
+// What lies behind the last place of the caret stays when an edit brings the text within reach.
+example {
+  let t = stack(Long)
+  let screen = stack(Screens.over(&t.room))
+  for i in 0..65537 { t.text[i] = 'a' }
+  t.text[65535] = 'z'
+  edits(t = &t, screen = &screen, is_area = false, length = 65536, given = Given(keys = .tab))
+  edits(t = &t, screen = &screen, is_area = false, length = 65536, given = Given(keys = .end))
+  edits(t = &t, screen = &screen, is_area = false, length = 65536, given = Given(keys = .backspace))
+  t.done.event == .typed and length(t.value.shown()) == 65535 and (t.value.shown()[65534] else 0) == 'z'
+}
+
+// A line break and an indent in one call both count for the caret.
+example {
+  let t = stack(Long)
+  let screen = stack(Screens.over(&t.room))
+  t.text[0] = 'a'
+  edits(t = &t, screen = &screen, is_area = true, length = 1, given = Given(keys = .tab))
+  edits(t = &t, screen = &screen, is_area = true, length = 1, given = Given(keys = .end))
+  edits(t = &t, screen = &screen, is_area = true, length = 1, given = Given(keys = .enter | .tab))
+  t.value.shown() == "a\n  " and t.touched.caret == 4
 }

@@ -921,7 +921,7 @@ fn find_boot_address() {
       if kind == Firmware.mac_node or kind == Firmware.ipv4_node or kind == Firmware.ipv6_node { s.from_network = 1 }
       if kind == Firmware.uri_node {
         s.from_network = 1
-        unsafe { read_address(view_from_pointer([u8], node + 4, min(bytes - 4, 1024))) }
+        unsafe { read_address(view_from_pointer([u8], node + 4, bytes - 4)) }
       }
     }
     unsafe { node = node + bytes }
@@ -939,38 +939,66 @@ fn find_boot_address() {
   unsafe { Bytes.copy(to = address(s.boot_folder), from = address(folder), count = length(folder)) }
 }
 
-// Takes the machine, the port and the folder of the address [text], which is `http://a.b.c.d[:port]/path`. Of another
-// one nothing is taken: the launcher asks no name server and speaks no TLS.
+// Takes the machine, the port and the folder of the address [text], as [origin_of] reads them.
 positional fn read_address(text: [u8]) {
   let s = unsafe { &Machine(m()) }
-  let front = "http://"
-  if length(text) < length(front) or text[0..length(front)] != front { return }
-  var at: u64 = length(front)
   let address = stack([u8; 4])
-  for part in 0..4 {
-    let from = at
-    while at < length(text) and Texts.is_digit(c = text[at]) bound 4 { at += 1 }
-    let number = Texts.parse_u64(text = text[from..at] else "") else 0
-    if at == from or number > 255 or (part < 3 and (text[at] else 0) != '.') { return }
-    address[part] = wrap(u8(number))
-    if part < 3 { at += 1 }
-  }
-  var port: u64 = 80
-  if (text[at] else 0) == ':' {
-    at += 1
-    let from = at
-    while at < length(text) and Texts.is_digit(c = text[at]) bound 6 { at += 1 }
-    port = Texts.parse_u64(text = text[from..at]) else 0
-    if at == from or port == 0 or port > 65535 { return }
-  }
-  if (text[at] else 0) != '/' { return }
-  // The folder is the path up to its last `/`.
-  let path = Texts.nth_part(text[min(at, length(text))..], '\0', 0)
-  let folder: [u8] = path[0..(Texts.last_position(path, '/') else 0) + 1] else ""
+  let origin = origin_of(text, &address) else { return }
+  let folder = origin.folder
   if length(folder) > 255 { return }
   unsafe { Bytes.copy(to = address(s.boot_folder), from = address(folder), count = length(folder)) }
   s.boot_address = address
-  s.boot_port = wrap(u32(port))
+  s.boot_port = origin.port
+}
+
+// The port and the folder that an address of the web names.
+struct Origin { port: u32 = 0 folder: [u8] = "" }
+
+// Reads the address [text], which is `http://a.b.c.d[:port]/path`, and writes its machine to [address]. Another one
+// gives `none`, and then [address] says nothing: the launcher asks no name server and speaks no TLS. The machine and the
+// port are as strict as [Addresses.ipv4_with_port].
+positional fn origin_of(text: [u8], address: &[u8; 4]) -> Origin? {
+  let rest = Texts.without_start(text = text, front = "http://") else { return none }
+  let slash = first_position(for c in rest where c == '/') else { return none }
+  let place = rest[0..slash]
+  var ip: u32 = 0
+  var port: u32 = 80
+  if first_position(for c in place where c == ':') == none {
+    ip = Addresses.ipv4(place) else { return none }
+  } else {
+    let end = Addresses.ipv4_with_port(place) else { return none }
+    ip = end.ipv4
+    port = end.port
+  }
+  for i in 0..4 { address[i] = wrap(u8(ip >> (24 - 8 * i))) }
+  // The folder is the path up to its last `/`.
+  let path = Texts.nth_part(rest[slash..], '\0', 0)
+  let folder: [u8] = path[0..(Texts.last_position(path, '/') else 0) + 1] else ""
+  return Origin(port = port, folder = folder)
+}
+
+// Only an address that is read whole is taken: no number that is cut, too long or has a zero in front.
+example {
+  let to = stack([u8; 4])
+  let good = origin_of("http://10.0.2.255:8080/EFI/BOOT/puck.efi", &to) else { return false }
+  to[0] == 10 and to[1] == 0 and to[2] == 2 and to[3] == 255 and good.port == 8080 and good.folder == "/EFI/BOOT/"
+  (origin_of("http://1.2.3.4/a\0b/c", &to) else Origin()).folder == "/"
+  let wrong = stack([
+    "",
+    "https://1.2.3.4/a",
+    "http://1.2.3/a",
+    "http://1.2.3.256/a",
+    "http://1.2.3.4",
+    "http://1.2.3.4:0/a",
+    "http://1.2.3.4:65536/a",
+    "http://1.2.3.4:/a",
+    "http://10000.2.3.4/a",
+    "http://1.2.3.00004/a",
+    "http://1.010.3.4/a",
+    "http://1.2.3.4:1000000/a",
+    "http://1.2.3.4:00000080/a",
+  ])
+  all(for text in wrong { origin_of(text, &to) == none })
 }
 
 // Writes the machine that the image came from as `a.b.c.d:port` to [to], and returns it.

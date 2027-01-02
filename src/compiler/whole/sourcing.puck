@@ -165,6 +165,9 @@ export struct Program {
   /// Whether somebody asks what the names of the asked modules stand for ([Unit.names]), and nothing else: then nothing
   /// is proved and no checks are run. Said before [read].
   skims: bool
+  /// Whether nobody links this, so that sources with several programs are read as one, as their tests are. Said before
+  /// [read].
+  links_none: bool
   /// Whether the lines with `=>` of all modules are read, also of those that are only named, for who makes a program
   /// that uses them. Said before [read].
   lines: bool
@@ -974,7 +977,7 @@ positional fn base_node(p: &Program, start: u32) -> u32? {
 
 positional fn compose(p: &Program, names: &Names, tests: bool) {
   // Programs with no private choices can share one reading of their target. A link still needs a single entry.
-  var together = tests
+  var together = tests or p.links_none
   for k in 0..p.compositions.count {
     let c = &p.compositions.used()[k] else { break }
     if c.tree.kind(c.node) != .Program { continue }

@@ -792,10 +792,18 @@ export positional fn byte_at(f: &Face, text: [u8], x: i32, size: u32, bold: bool
 /// The list of an input method stands where that puts it.
 export positional fn put_caret(f: &Face, x: i32, y: i32) { }
 
+// Whether [url] says that it is an address of the web.
+positional fn is_web(url: [u8]) -> bool {
+  return Texts.starts_with(text = url, front = "https://") or Texts.starts_with(text = url, front = "http://")
+}
+
+// A scheme with nothing behind it is one too, as `Sights` draws it.
+example { is_web("http://") and is_web("http://a") and is_web("https://") and is_web("https://a.b/c") }
+example { not is_web("http:/") and not is_web("ftp://a.example") and not is_web("") }
+
 /// Opens an address of the web in the browser. Anything else is refused, since it comes from somebody else's words.
 export positional fn open_link(url: [u8]) -> bool {
-  let is_web = url[0..8] == "https://" or url[0..7] == "http://" else false
-  if not is_web or length(url) > 1000 { return false }
+  if not is_web(url) or length(url) > 1000 { return false }
   for c in url { if c <= 32 or c == 127 { return false } }
   let own = stack([u8; 1024])
   Views.copy(to = &own, from = url)
@@ -803,16 +811,33 @@ export positional fn open_link(url: [u8]) -> bool {
   return unsafe { Os.run_program(path = "/usr/bin/xdg-open", arguments = own[0..length(url) + 1]) == 0 }
 }
 
-/// Puts [text] where another program can paste it from. This program gives it to who asks, as long as it runs.
+// Keeps [text] whole as what was copied here. Returns `false`, and keeps what there was, if it has no room.
+positional fn keep(f: &Face, text: [u8]) -> bool {
+  if length(text) > copied_most { return false }
+  Views.copy(to = &f.copied, from = text)
+  f.copied_count = u32(length(text))
+  return true
+}
+
+/// Puts [text] where another program can paste it from. This program gives it to who asks, as long as it runs. One of
+/// more than [copied_most] bytes leaves what was copied before.
 export positional fn copy(f: &Face, text: [u8]) {
-  let count = min(length(text), copied_most)
-  Views.copy(to = &f.copied, from = text[0..count])
-  f.copied_count = u32(count)
+  if not keep(&f, text) { return }
   if unsafe { f.display != null } {
     let _ = unsafe {
       own_selection(at = x11("XSetSelectionOwner"), d = f.display, what = f.clipboard, w = f.own, time = 0)
     }
   }
+}
+
+// A text that has no room leaves what was copied before.
+example {
+  let f = stack(Face)
+  let _ = keep(&f, "kept")
+  let long = stack([u8; copied_most + 1])
+  long = 'a'
+  not keep(&f, long) and f.copied_count == 4 and f.copied[0..4] == "kept"
+  keep(&f, long[0..copied_most]) and f.copied_count == copied_most
 }
 
 // Answers a program that asks for what was copied here.
@@ -865,15 +890,27 @@ positional unsafe fn give(f: &Face, e: ptr) {
   let _ = i1(at = x11("XFlush"), a = f.display)
 }
 
-/// Writes what another program has copied to [to] and returns its bytes. A program that does not answer in 300 ms has
-/// nothing.
+// How many bytes of an answer to a paste are taken: [count] of them came in units of [format] bits, [rest] stayed
+// behind, and [room] is where they go.
+positional fn whole_paste(format: u64, count: u64, rest: u64, room: u64) -> u64 where result <= 16384 {
+  if format != 8 or rest != 0 or count > min(room, 16384) { return 0 }
+  return count
+}
+
+// All of it or nothing: one of which the system holds some back, or that has no room, is not cut.
+example { whole_paste(8, 5, 0, 5) == 5 and whole_paste(8, 16384, 0, 65536) == 16384 }
+example { whole_paste(8, 16384, 1, 65536) == 0 and whole_paste(8, 6, 0, 5) == 0 and whole_paste(32, 5, 0, 5) == 0 }
+
+/// Writes what another program has copied to [to] and returns its bytes, whole: one of more than 16384 bytes, or more
+/// than [to] holds, gives 0. A program that does not answer in 300 ms has nothing.
 export positional fn paste(f: &Face, to: &[u8]) -> u64 {
   let d = unsafe { f.display }
   if unsafe { d == null } { return 0 }
   let owner = unsafe { owner_of(at = x11("XGetSelectionOwner"), d = d, what = f.clipboard) }
   if owner == 0 { return 0 }
   if owner == f.own {
-    let count = min(u64(f.copied_count), length(to))
+    let count = u64(f.copied_count)
+    if count > length(to) { return 0 }
     Views.copy(to = to, from = f.copied[0..count])
     return count
   }
@@ -921,7 +958,7 @@ export positional fn paste(f: &Face, to: &[u8]) -> u64 {
   }
   let from = unsafe { ptr(told[4]) }
   if unsafe { status != 0 or from == null } { return 0 }
-  let count = min(if told[1] & 0xFFFFFFFF == 8 then told[2] else 0, length(to), 16384)
+  let count = whole_paste(told[1] & 0xFFFFFFFF, told[2], told[3], length(to))
   for i in 0..count { unsafe { to[i] = load(u8, from + i) else { break } } }
   let _ = unsafe { i1(at = x11("XFree"), a = from) }
   return count

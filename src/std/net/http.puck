@@ -9,6 +9,7 @@
 /// What comes is taken as from a stranger. A head has at most [most_head] bytes, and [HttpMessages] reads it, which
 /// refuses all that others could read differently. A redirect is a response like any other, and nobody follows it here.
 module Http
+import Arenas
 import Bytes
 import Durations
 import HttpMessages
@@ -100,6 +101,10 @@ export const most_head: u64 = 65536
 const longest_size = 4096
 const longest_line = 8192
 const sent_along = 16384
+// The bytes of a head that are not the request's own: what stands between its parts, and the digits of a length. And
+// those around a field.
+const head_words = 64
+const field_marks = 4
 const capacity: u64 = 131072
 const origin_bytes: u32 = 320
 
@@ -147,7 +152,7 @@ export positional fn close(c: &Connection) {
   c.at = 0
   c.filled = 0
   c.is_persistent = false
-  unsafe { Bytes.fill(to = address(c.buffer), value = 0, count = length(c.buffer)) }
+  erase(&c.buffer)
 }
 
 // Returns when [milliseconds] are over, or all the time of the request if that is sooner.
@@ -240,8 +245,50 @@ positional fn is_same(c: &Connection, origin: [u8]) -> bool {
       and Surroundings.is_calm(c.link)
 }
 
-/// Sends [request], over the connection of the request before if that goes to the same place and was kept.
+/// Sends [request], over the connection of the request before if that goes to the same place and was kept. What is made
+/// of its head in [supply] is erased, since a token can stand in it.
 export positional fn send_request(c: &Connection, request: &Request, supply: &Supplies.Supply) -> bool {
+  let head = stack(Lists.List(u8))
+  let is_sent = send_with(&c, &request, &supply, &head)
+  erase(&head.memory)
+  return is_sent
+}
+
+// The most bytes that the head of [request] takes, for the host [shown], with a body that goes along.
+positional fn head_room(request: &Request, shown: [u8]) -> u64 {
+  var room = length(request.method) + length(request.url) + length(shown) + head_words
+  for one in request.headers { room += length(one.name) + length(one.value) + field_marks }
+  return room + (if length(request.body) <= sent_along then length(request.body) else 0)
+}
+
+// Writes the head of [request] to [head], for the host [shown]. Its room is taken all at once: a list that grows leaves
+// what it had behind, where nobody would erase it.
+positional fn write_head(
+  request: &Request,
+  path: [u8],
+  query: [u8],
+  shown: [u8],
+  supply: &Supplies.Supply,
+  head: &Lists.List(u8),
+) {
+  supply.reserve(&head, head_room(&request, shown))
+  supply.push_parts(&head, stack([request.method, " ", if path == "" then "/" else path]))
+  if query != "" {
+    supply.push(&head, '?')
+    supply.push_all(&head, query)
+  }
+  supply.push_all(&head, " HTTP/1.1\r\nHost: ")
+  supply.push_all(&head, shown)
+  if length(request.body) != 0 or request.sends_zero_length {
+    supply.push_all(&head, "\r\nContent-Length: ")
+    supply.push_number(&head, length(request.body))
+  }
+  for one in request.headers { supply.push_parts(&head, stack(["\r\n", one.name, ": ", one.value])) }
+  supply.push_all(&head, "\r\n\r\n")
+}
+
+// Does [send_request], and makes the head in [head].
+positional fn send_with(c: &Connection, request: &Request, supply: &Supplies.Supply, head: &Lists.List(u8)) -> bool {
   c.error = .none
   c.status = 0
   c.headers = Lists.List(memory = [])
@@ -254,25 +301,12 @@ export positional fn send_request(c: &Connection, request: &Request, supply: &Su
   for one in request.headers {
     if not HttpMessages.is_token(one.name) or not HttpMessages.is_line_text(one.value) { return fail(&c, .bad_header) }
   }
-  if Surroundings.is_page() { return send_fetch(&c, &request, &supply) }
+  if Surroundings.is_page() { return send_fetch(&c, &request, &supply, &head) }
   let is_secret = Urls.has_scheme(url = &url, scheme = "https")
   let host = if url.is_v6 then supply.joined(["[", url.host, "]"]) else url.host
   let whole = supply.joined([host, ":", supply.decimal(url.port)])
   let shown = if url.port == (if is_secret then Urls.https_port else Urls.http_port) then host else whole
-  let head = stack(Lists.List(u8))
-  supply.push_parts(&head, stack([request.method, " ", if url.path == "" then "/" else url.path]))
-  if url.query != "" {
-    supply.push(&head, '?')
-    supply.push_all(&head, url.query)
-  }
-  supply.push_all(&head, " HTTP/1.1\r\nHost: ")
-  supply.push_all(&head, shown)
-  if length(request.body) != 0 or request.sends_zero_length {
-    supply.push_all(&head, "\r\nContent-Length: ")
-    supply.push_number(&head, length(request.body))
-  }
-  for one in request.headers { supply.push_parts(&head, stack(["\r\n", one.name, ": ", one.value])) }
-  supply.push_all(&head, "\r\n\r\n")
+  write_head(&request, url.path, url.query, shown, &supply, &head)
   let origin = supply.joined([if is_secret then "s" else "p", shown, "/", supply.hex(request.pin), "/", request.proxy])
   if supply.short { return fail(&c, .out_of_memory) }
   if not is_same(&c, origin) {
@@ -305,9 +339,9 @@ export positional fn send_request(c: &Connection, request: &Request, supply: &Su
   return send(&c, head.used()) and send(&c, request.body)
 }
 
-positional fn send_fetch(c: &Connection, request: &Request, room: &Supplies.Supply) -> bool {
+positional fn send_fetch(c: &Connection, request: &Request, room: &Supplies.Supply, head: &Lists.List(u8)) -> bool {
   close(&c)
-  let head = stack(Lists.List(u8))
+  room.reserve(&head, head_room(&request, ""))
   room.push_parts(&head, stack([request.method, " ", request.url]))
   for one in request.headers { room.push_parts(&head, stack(["\n", one.name, ": ", one.value])) }
   if room.short { return fail(&c, .out_of_memory) }
@@ -502,4 +536,22 @@ example {
   ]
   header_of(head, "content-type") == "text/plain" and header_of(head, "VIA") == "a" and header_of(head, "Host") == ""
   describe(.none) == "nothing is wrong" and describe(.head_too_long) == "the head of the response is too long"
+}
+
+// A head has all its room from the start, so erasing that erases every copy of a token.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&arena.source)
+  let request = stack(Request(
+    method = "POST",
+    url = "https://example.com/a?b=c",
+    headers = [Header(name = "Authorization", value = "Bearer s3cret"), Header(name = "A", value = "")],
+    body = "token=s3cret",
+  ))
+  let head = stack(Lists.List(u8))
+  write_head(&request, "/a", "b=c", "example.com", &supply, &head)
+  head.used() == "POST /a?b=c HTTP/1.1\r\nHost: example.com\r\nContent-Length: 12\r\nAuthorization: Bearer s3cret\r\nA: \r\n\r\n"
+  u64(head.capacity()) == head_room(&request, "example.com")
 }

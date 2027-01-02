@@ -20,7 +20,7 @@ export enum Board: u8 {
 export enum Refusal: u8 {
   length = 0           /// It ends before its own description does.
   header = 1           /// The sum of its description is not the one that stands there.
-  board = 2            /// It has a board that the machine does not have.
+  board = 2            /// It has a board that the machine does not have, or more chips than its board can reach.
 }
 
 /// Bytes up to the end of the description.
@@ -44,6 +44,12 @@ export const clock_most: u32 = 48
 /// Bytes of a bank of programs, and of one of memory.
 export const program_bank: u32 = 0x4000
 export const ram_bank: u32 = 0x2000
+
+/// The most memory and programs of an MBC3, and of the MBC30, the larger one of its kind.
+export const mbc3_ram_most: u32 = 4 * ram_bank
+export const mbc3_programs_most: u32 = 128 * program_bank
+export const mbc30_ram_most: u32 = 8 * ram_bank
+export const mbc30_programs_most: u32 = 256 * program_bank
 
 /// The picture of the house, which Puck's own cartridges carry in that place.
 export const house_mark: [u8; mark_size] = [
@@ -97,7 +103,11 @@ export positional fn read(image: [u8], to: &Cartridge) -> Refusal? {
   if length(image) < header_end { return .length }
   describe(image, &to)
   if image[sum_at] != sum_of(image) { return .header }
-  return if set_board(&to, image[board_at]) then none else .board
+  if not set_board(&to, image[board_at]) { return .board }
+  if to.board == .mbc3 and (length(image) > mbc30_programs_most or (to.has_ram and to.ram > mbc30_ram_most)) {
+    return .board
+  }
+  return none
 }
 
 // What stands there beside the board.
@@ -165,6 +175,13 @@ example {
   read(image, &c) == none
   c.board == .mbc3 and kept_of(c) == 0x8000 + 48 and c.has_color and not c.needs_color and c.is_first_party
   c.title_sum == 0x80
+  // The larger MBC3 has 64 KiB of memory, and none has 128.
+  image[memory_at] = 5
+  image[sum_at] = sum_of(image)
+  read(image, &c) == none and memory_of(c) == mbc30_ram_most
+  image[memory_at] = 4
+  image[sum_at] = sum_of(image)
+  read(image, &c) == Refusal.board
   image[board_at] = 0x04
   image[sum_at] = sum_of(image)
   read(image, &c) == Refusal.board

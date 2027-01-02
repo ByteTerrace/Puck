@@ -800,12 +800,10 @@ positional fn shift(l: &Lowered.Lowered, op: Pir.Op, x: u32, b: u32, type: Pir.T
   let count = broad(&l, b, type)
   if by.high.near() < width { return l.both(op, mode, x, proved(&l, l.as_type(b, count), by)) }
   // Behind the last bit there are zeros, or the sign.
-  let last = l.constant(count, u128(clamp(width - 1, 0, 255)))
   let wide = holding(&l, by, b)
   let near = l.both(.least, .proved, l.as_type(b, wide), l.constant(wide, u128(clamp(width - 1, 0, 255))))
   let moved = l.both(op, mode, x, proved(&l, l.into(near, count), Bounds.between(0, width - 1)))
   if op == .shift_right and type.kind.is_signed() { return moved }
-  let _ = last
   let is_near = l.both(.less, .proved, l.as_type(b, wide), l.constant(wide, u128(clamp(width, 0, 256))))
   return l.chosen(is_near, moved, l.zero(type))
 }

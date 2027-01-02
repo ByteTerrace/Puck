@@ -770,19 +770,37 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], marked
   }
 }
 
-// The words of [line] as a program takes them, with a zero behind each. One in double quotes can have spaces.
+// The words of [line] as a program takes them, with a zero behind each. One in double quotes can have spaces, and
+// any number of spaces stand between two.
 positional fn split(m: &Shell.Shell, line: [u8]) -> [u8] {
   let made = stack(Lists.List(u8))
   var is_quoted = false
+  var is_word = false
   for c in line {
     if c == '"' {
       is_quoted = not is_quoted
-    } else {
-      m.room.push(&made, if c == ' ' and not is_quoted then 0 else c)
+      is_word = true
+    } else if c != ' ' or is_quoted {
+      m.room.push(&made, c)
+      is_word = true
+    } else if is_word {
+      m.room.push(&made, 0)
+      is_word = false
     }
   }
-  m.room.push(&made, 0)
+  if is_word { m.room.push(&made, 0) }
   return made.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  split(&m, "ask  a.b   --code ") == "ask\0a.b\0--code\0"
+  split(&m, "prints \"a  b\"") == "prints\0a  b\0"
+  // Quotes with nothing between them are a word.
+  split(&m, "a \"\" b") == "a\0\0b\0" and split(&m, "a \"\"") == "a\0\0"
 }
 
 // ---- Pages

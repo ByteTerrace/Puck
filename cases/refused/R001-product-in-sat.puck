@@ -3,7 +3,7 @@
 // with its own range.
 module Main
 fn sum(h: u32, t: u32) -> u32 {
-  return sat(h + t * 3)  // says R001 placeholder "`t * 3` may fall outside the range of `u32`", placeholder "`0..=12884901885`"
+  return sat(h + t * 3)  // says R001 placeholder "`t * 3` may fall outside the range of `u32`", "`0..=12884901885`"
 }
 fn signed(h: i32, t: i32) -> i32 {
   return sat(h - t * 3)  // says R001 placeholder "`t * 3` may fall outside the range of `i32`"

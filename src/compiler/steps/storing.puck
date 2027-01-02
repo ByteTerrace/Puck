@@ -61,7 +61,6 @@ positional fn clears(l: &Lowered.Lowered, to: Lowered.Place, bytes: u32) {
 // Shows how [bytes] bytes are cut: as many of 16 as there are, and then shorter ones.
 positional fn pieces(l: &Lowered.Lowered, bytes: u32, do: fn(type: Pir.Type, at: u32)) {
   var at: u32 = 0
-  let _ = l.region
   while at < bytes bound most_pieces {
     let left = bytes - at
     let size: u32 = if left >= 16 then 16

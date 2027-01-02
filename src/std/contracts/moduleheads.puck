@@ -1,6 +1,7 @@
 /// What the first section of a module of WebAssembly says of it (`spec/web.md` §4). The compiler writes that and reads
 /// it back, and the host of a page places the module by it.
 module ModuleHeads
+import Readers
 
 /// The name of that section, which is a custom one.
 export const name: [u8] = "puck"
@@ -24,20 +25,14 @@ export const align: u32 = 64
 // A module begins with these bytes: that it is one, its version, and the number of a custom section.
 const front: [u8] = "\0asm\u{1}\0\0\0\0"
 
-// A length stands in groups of seven bits, the lowest first: this bit says that another follows, and so many there are
-// at most.
-const goes_on = 0x80
-const most_groups = 5
-
 /// Returns where in [file] the numbers of its [Head] begin, or `none` for another module and other bytes.
 export fn place(file: [u8]) -> u64? {
   if (file[0..length(front)] else "") != front { return none }
-  // The length of the section, in groups of seven bits.
-  var at = length(front)
-  while (file[at] else 0) >= goes_on bound most_groups { at += 1 }
-  let from = at + 1
-  if (file[from] else 0) != length(name) or (file[from + 1..from + 1 + length(name)] else "") != name { return none }
-  return from + 1 + length(name)
+  let r = stack(Readers.Reader(rest = file[length(front)..] else ""))
+  // The length of the section, which nothing here needs.
+  let _ = r.leb(bits(u32))
+  if r.byte() != length(name) or r.take(length(name)) != name or r.cut { return none }
+  return length(file) - min(length(r.rest), length(file))
 }
 
 /// Returns what the module [file] says of itself, or `none` for another one and other bytes.
@@ -75,4 +70,7 @@ property(head: Head) {
 example {
   read(file = "") == none and read(file = "\0asm\u{1}\0\0\0\0\u{5}\u{4}puck") == none
   read(file = "\0asm\u{1}\0\0\0\u{1}\u{19}\u{4}puck12345678901234567890") == none
+  // A length that goes on behind the groups of a number of 32 bits.
+  let endless: [u8] = [0, 'a', 's', 'm', 1, 0, 0, 0, 0, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80]
+  read(file = endless) == none and place(file = endless) == none
 }

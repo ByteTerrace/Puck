@@ -1146,14 +1146,39 @@ positional fn write_key(own: &Room, code: u16) -> bool {
       if code == 47 {
         // Words first. Where there are none, a file or a picture goes right into the room.
         let count = Faces.paste(&own.face, &own.bytes)
-        if count > 0 or v.field != 1 or not Faces.paste_files(&own.face) {
-          Sights.type_words(&x, own.bytes[0..count] else "")
+        if count > 0 {
+          put_pasted(&x, own.bytes[0..count] else "")
+        } else if v.field == 1 {
+          let _ = Faces.paste_files(&own.face)
         }
       }
     }
     else { return false }
   }
   return true
+}
+
+// Puts what was pasted over what is chosen in [x], whole. Nothing, or a text that has no room, leaves [x] as it is.
+positional fn put_pasted(x: &Sights.Field, text: [u8]) {
+  // [Sights.type_words] would take the front of one that is longer than any field.
+  if length(text) == 0 or length(text) > Sights.field_most { return }
+  Sights.type_words(&x, text)
+}
+
+// A paste that brings nothing leaves the text and what is chosen, and so does one that has no room, whole.
+example {
+  let x = stack(Sights.Field)
+  Sights.put_words(&x, "kept")
+  x.anchor = 1
+  put_pasted(&x, "")
+  x.bytes[0..x.count] == "kept" and x.anchor == 1 and x.caret == 4
+  let long = stack([u8; Sights.field_most + 1])
+  long = 'a'
+  x.anchor = 0
+  put_pasted(&x, long)
+  x.bytes[0..x.count] == "kept" and x.anchor == 0 and x.caret == 4
+  put_pasted(&x, "new")
+  x.bytes[0..x.count] == "new"
 }
 
 positional fn word_back(x: Sights.Field, from: u32) -> u32 in 0..=Sights.field_most {

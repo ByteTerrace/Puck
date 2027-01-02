@@ -272,12 +272,6 @@ example {
   not begins_item("state == 1") and not begins_item("a == 1") and begins_item("/// Doc") and begins_item("example {")
 }
 
-/// Has the program know that there is a module or an interface [name] somewhere, which nothing in it leads to: a
-/// message can propose it, and [parts] has it.
-export positional fn add_name(h: &Held, name: [u8], is_interface: bool) {
-  Sourcing.add_name(&h.program, name, is_interface)
-}
-
 /// Lists behind [to] the names of the files that the source at [path] takes with `file("..")`, which lie beside it.
 /// Whoever has them hands each to [put_beside] before [hold].
 export positional fn beside_names(h: &Held, path: [u8], to: &Lists.List([u8])) {

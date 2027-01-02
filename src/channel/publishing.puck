@@ -22,7 +22,7 @@ import Views
 // certificate, the third with what else the server lacks.
 const head_rounds = 8
 const head_tries = 3
-// More objects than a server can lack: the loop over its lines ends here.
+// More objects than a server can lack: an answer with more lines is refused.
 const lines_most = 1 << 20
 
 /// A file of a release: the [kind] `host`, `node`, `world`, `code` or `object`. The [name] of code is the processor
@@ -181,7 +181,7 @@ export positional fn publish(p: &Publisher, m: &Program.Program, products: &[Pro
 // Gives the server what the lines of [missing] name, of [products] and the certificate, whose hash is [signer].
 positional fn supply(p: &Publisher, m: &Program.Program, products: &[Product], signer: [u8], missing: [u8]) -> bool {
   let r = stack(Texts.Cursor(rest = missing))
-  while length(r.rest) > 0 bound lines_most {
+  while length(r.rest) > 0 bound lines_most else { return refused("the server names more objects than it can lack") } {
     let digits = r.read_part('\n')
     var bytes = if digits == signer then p.certificate else ""
     for i in 0..length(products) { if products[i].digits == digits { bytes = products[i].bytes } }

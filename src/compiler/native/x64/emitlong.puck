@@ -503,8 +503,7 @@ positional fn zero_buffer(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
   }
 }
 
-// Zeros over the bytes, 8 at a time, from the end down. How many is no secret.
-// The same 64 bytes at a time. `vpxorq` of 16 bytes is written with EVEX, which clears all of the register above them
+// Zeros over [bytes] bytes from [m] on, 64 at a time, from the front up, and what is left behind that. `vpxorq` of 16 bytes is written with EVEX, which clears all of the register above them
 // (Intel SDM Vol. 1 §15.5). `xorps` would do that only with VEX: in a function without vectors of 32 bytes it is written
 // the old way and keeps what lies above, which the loop would then store.
 positional fn zero_wide(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
@@ -538,6 +537,8 @@ positional fn zero_wide(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
   }
 }
 
+// Zeros over the bytes of [i]. A count that no loop is needed for, or that goes to a buffer, is written as such. Any other
+// takes 8 bytes at a time, from the end down. How many is no secret.
 positional fn zero(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let uses = c.used(i)
   let from = uses[0] else { return }

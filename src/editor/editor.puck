@@ -650,6 +650,8 @@ export struct Gatherer {
   own_places: u32 = 0
   own_files: u32 = 0
   own: Parts.Written(65536)
+  /// Whether a path did not fit [own], so that not all of the files can be changed.
+  own_is_short: bool = false
 }
 
 /// Whether the page has to bring a language server.
@@ -739,7 +741,8 @@ export struct Motion { how: EditorMoves.Move = .left selects: bool = false }
 ///   begins again when it hears this once more.
 /// - `sets`: the user changed the settings, which are `text` now. [hear_settings] takes them back another day.
 /// - `shows`: the editor shows this `file` now, since the user went there.
-/// - `diagnostics`: the current problems in compiler text format, including an empty list after a correction.
+/// - `diagnostics`: the current problems in compiler text format, including an empty list after a correction. Each is
+///   there whole or not at all, and where not all have room, a last line says how many are not listed.
 /// - `commands`: each matching command and shortcut, separated by a tab, one pair per line.
 export enum Saying { starts server edited saved wants shows gathers sets diagnostics commands }
 export struct Said { what: Saying file: [u8] = "" text: [u8] = "" }
@@ -851,7 +854,13 @@ export fn hear_gathered(model: &Model, do: &Requests.Wants(Event)) {
 }
 
 /// Takes the paths of all files that the page can open, one on a line.
-export fn hear_files(model: &Model, all: [u8]) { model.files.set(all) }
+export fn hear_files(model: &Model, all: [u8]) {
+  if model.files.set(all) { return }
+  // The last path is cut, and would name another file.
+  let end = if let at = Texts.last_position(model.files.shown(), '\n') then at + 1 else 0
+  model.files.count = u32(min(end, u64(model.files.count)))
+  model.aids.say("There are too many files to list all")
+}
 
 /// Says that a language server runs, which has heard nothing yet.
 export fn hear_up(model: &Model, do: &Requests.Wants(Event)) {
@@ -942,7 +951,8 @@ export fn hear_settings(model: &Model, all: [u8]) {
   model.desk.programs.set("")
   let programs = stack(Texts.Writer(to = stack([u8; 4096])))
   let lines = stack(Texts.Cursor(rest = all))
-  while lines.rest != "" bound 1024 {
+  var is_too_long = false
+  while lines.rest != "" bound greatest(u32) {
     let line = lines.read_part('\n')
     let name = line[0..Texts.end_of_part(line, ' ')]
     let value = line[length(name) + 1..] else ""
@@ -952,9 +962,18 @@ export fn hear_settings(model: &Model, all: [u8]) {
     }
     if name == "map" { model.has_map = value != "no" }
     if name == "tries" { model.desk.tries_on_save = value != "no" }
-    if name == "program" { programs.write(value) programs.write("\n") }
+    // Each is kept whole or not at all: a path that is cut names another folder.
+    if name == "program" and value != "" {
+      if u64(programs.used) + length(value) < length(programs.to) {
+        programs.write(value)
+        programs.write("\n")
+      } else {
+        is_too_long = true
+      }
+    }
   }
   model.desk.programs.set(programs.shortened())
+  if is_too_long { model.aids.say("The list of programs is too long") }
 }
 
 /// Goes to a line and a column of a file, both from 1, such as those of a message of the compiler.
@@ -1677,7 +1696,7 @@ positional fn act(model: &Model, what: Command, do: &Requests.Wants(Event)) {
     aids.rows.clear()
     aids.query.set("")
     let paths = stack(Texts.Cursor(rest = model.files.shown()))
-    while paths.rest != "" bound EditorAids.most_rows {
+    while paths.rest != "" bound greatest(u32) {
       let path = paths.read_part('\n')
       if path != "" { aids.rows.add(Texts.last_part(path, '/'), path, path, EditorLists.Row()) }
     }
@@ -2089,6 +2108,7 @@ positional fn begin_gathering(model: &Model) {
   of.own_places = 0
   of.own_files = 0
   of.own.set("")
+  of.own_is_short = false
   // What is no pattern shows at once.
   let _ = EditorSeeks.find(model.finder.query, &model.finder.room, "", &model.finder.found)
   of.is_on = model.finder.query.text.count > 0 and model.finder.room.fault.count == 0
@@ -2104,8 +2124,7 @@ positional fn gather(model: &Model, path: [u8], text: [u8], is_fixed: bool, span
   if not is_fixed {
     sat(of.own_places += many)
     sat(of.own_files += 1)
-    append(&of.own, path)
-    append(&of.own, "\n")
+    if not append(&of.own, path) or not append(&of.own, "\n") { of.own_is_short = true }
   }
   let rows = &model.aids.rows
   let kept = rows.keep(path)
@@ -2117,7 +2136,7 @@ positional fn gather(model: &Model, path: [u8], text: [u8], is_fixed: bool, span
   var from: u64 = 0
   for it in spans {
     // The matches come in order, so each goes on from the one before it.
-    while true bound EditorTexts.most_lines {
+    while true bound greatest(u32) {
       let end = Texts.line_end(text, from)
       if it.from <= end or end >= length(text) { break }
       from = end + 1
@@ -2127,9 +2146,9 @@ positional fn gather(model: &Model, path: [u8], text: [u8], is_fixed: bool, span
     let at = sat(u32(it.from - i64(from)))
     let blanks = u32(first_position(for c in own where not Texts.is_blank(c = c)) else 0)
     var start = min(if at > row_front + blanks then at - row_front else blanks, at)
-    while start < at and Utf8.is_tail(own[start] else 0) bound 4 { start += 1 }
+    if start < at and Utf8.is_tail(own[start] else 0) { start = u32(min(Utf8.next_start(own, start), at)) }
     var end = min(u64(start) + row_bytes, length(own))
-    while end < length(own) and end > start and Utf8.is_tail(own[end]) bound 4 { end -= 1 }
+    end = max(Utf8.start_at(own, end), start)
     let words = own[start..end] else ""
     let w = stack(Texts.Writer(to = stack([u8; 300])))
     w.write(Texts.last_part(path, '/'))
@@ -2151,23 +2170,31 @@ positional fn gather(model: &Model, path: [u8], text: [u8], is_fixed: bool, span
   }
 }
 
-positional fn append(to: &Parts.Written(65536), text: [u8]) {
+// Puts [text] behind [to], or returns `false` and leaves [to] as it was where that has no room.
+positional fn append(to: &Parts.Written(65536), text: [u8]) -> bool {
   let from = to.count
   let end = from + length(text)
-  if end > 65536 { return }
-  Views.copy(to = &to.bytes[from..end], from = text) else { return }
+  if end > 65536 { return false }
+  Views.copy(to = &to.bytes[from..end], from = text) else { return false }
   to.count = clamp(end)
+  return true
 }
 
 // Puts something else for all matches in the files that can be edited.
 positional fn change_files(model: &Model) {
   let aids = &model.aids
   if model.gatherer.own_files == 0 or aids.rework.is_on { return }
+  // To change some of the files that are shown and leave others is what nobody asked for.
+  if model.gatherer.own_is_short {
+    aids.say("Too many files have a match to change them all, so none was changed")
+    return
+  }
   aids.pick = .none
   model.focuses = wrap(model.focuses + 1)
   aids.rework.changes.set(model.gatherer.own.shown())
   aids.rework.done = 0
   aids.rework.edits = 0
+  aids.rework.left = 0
   aids.rework.is_asked = false
   aids.rework.is_found = true
   aids.rework.is_on = true
@@ -2189,7 +2216,9 @@ positional fn change_next_file(model: &Model, room: &[u8; EditorDesks.most_path]
       w.write(path)
       return w.written() else ""
     }
-    sat(of.edits += change_all_in(&model, n))
+    let came = change_all_in(&model, n)
+    sat(of.edits += came.places)
+    if came.has_more or came.is_unfit { sat(of.left += 1) }
     of.done = nth
     of.is_asked = false
   }
@@ -2197,26 +2226,31 @@ positional fn change_next_file(model: &Model, room: &[u8; EditorDesks.most_path]
   return ""
 }
 
+// What a change of all matches in one text came to: how many were changed, whether there are more than a search
+// returns, and whether what was to replace one did not fit.
+struct Changed { places: u32 = 0 has_more: bool = false is_unfit: bool = false }
+
 // Puts something else for all matches in the text [n], from the end to the front, so that the places of the others stay.
-// Returns how many there were.
-positional fn change_all_in(model: &Model, n: u32 in 0..EditorDesks.most_documents) -> u32 {
+positional fn change_all_in(model: &Model, n: u32 in 0..EditorDesks.most_documents) -> Changed {
   let of = &model.finder
   let one = &model.desk.documents[n]
-  if one.is_fixed { return 0 }
+  if one.is_fixed { return Changed() }
   let found = EditorSeeks.find(of.query, &of.room, one.text.shown(), &of.found)
   let count = min(found.count, most_found)
   of.count = 0
   one.text.begin()
   let was = one.text.selection
   var by = was
+  var came = Changed(has_more = found.is_more)
   for i in 0..count {
     let it = of.found[(count - 1 - i) % most_found]
-    let change = put_instead(&model, n, it) else { continue }
+    let change = put_instead(&model, n, it) else { came.is_unfit = true continue }
+    came.places += 1
     by = Parts.Selection(anchor = EditorTexts.moved(change, by.anchor), caret = EditorTexts.moved(change, by.caret))
   }
   one.text.select(by.anchor, by.caret)
-  if count > 0 { one.text.note_selection() }
-  return count
+  if came.places > 0 { one.text.note_selection() }
+  return came
 }
 
 // Puts what the user wants for one match.
@@ -2268,12 +2302,12 @@ positional fn change_found(model: &Model, is_all: bool) {
     return
   }
   EditorCarets.drop(&model.desk)
-  let is_more = of.is_more
-  let count = change_all_in(&model, model.desk.now % EditorDesks.most_documents)
+  let came = change_all_in(&model, model.desk.now % EditorDesks.most_documents)
   let w = stack(Texts.Writer(to = stack([u8; 128])))
-  w.write_number(count)
-  w.write(if count == 1 then " place changed" else " places changed")
-  if is_more { w.write(". There are more: change all again") }
+  w.write_number(came.places)
+  w.write(if came.places == 1 then " place changed" else " places changed")
+  if came.has_more { w.write(". There are more: change all again") }
+  if came.is_unfit { w.write(". Not all fit, and those are unchanged") }
   model.aids.say(w.shortened())
   seek(&model, false)
 }
@@ -2307,9 +2341,11 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
   if model.shows_file { say(said = Said(what = .shows, file = path)) }
   if model.desk.problems_changed or model.shows_file {
     let issues = stack(Texts.Writer(to = stack([u8; 65536])))
+    var left_out: u32 = 0
     for k in 0..model.desk.problem_count {
       let one = model.desk.problems[k]
       if not model.desk.shows_problem(one) { continue }
+      let before = issues.used
       issues.write(model.desk.path_of(one))
       issues.write(":")
       issues.write_number(u64(one.line) + 1)
@@ -2322,15 +2358,26 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
       let words = model.desk.words_of(one)
       issues.write(words[0..Texts.end_of_part(words, '\n')])
       issues.write("\n")
+      // The page reads each line as a problem, so no part of one stays. The last line has its room too.
+      if issues.missed != 0 or issues.used > length(issues.to) - 64 {
+        issues.used = min(before, length(issues.to))
+        issues.missed = 0
+        left_out += 1
+      }
+    }
+    if left_out > 0 {
+      issues.write_number(left_out)
+      issues.write(" more problems are not listed\n")
     }
     say(said = Said(what = .diagnostics, file = path, text = issues.shortened()))
   }
   if model.sets {
-    let w = stack(Texts.Writer(to = stack([u8; 8192])))
+    // Room for all programs, each of which takes "program " beside its two bytes or more.
+    let w = stack(Texts.Writer(to = stack([u8; 65536])))
     w.write(if model.desk.tries_on_save then "tries yes\n" else "tries no\n")
     w.write(if model.has_map then "map yes\n" else "map no\n")
     let lines = stack(Texts.Cursor(rest = model.desk.programs.shown()))
-    while lines.rest != "" bound 1024 { w.write("program ") w.write(lines.read_part('\n')) w.write("\n") }
+    while lines.rest != "" bound greatest(u32) { w.write("program ") w.write(lines.read_part('\n')) w.write("\n") }
     say(said = Said(what = .sets, text = w.shortened()))
   }
   if model.wants.count > 0 { say(said = Said(what = .wants, file = model.wants.shown())) }
@@ -2779,10 +2826,13 @@ positional fn add_bars(
   var class = Class.bar_plain
   let after = EditorPictures.colors(model.desk, line, start, (text, tint) {
     let own = tint_bars[tint]
-    for c in text {
+    for at in 0..u32(length(text)) {
+      let c = text[at]
       if Utf8.is_tail(c) { continue }
       let here = column
-      column = if c == '\t' then sat((column / EditorPictures.tab + 1) * EditorPictures.tab) else sat(column + 1)
+      // A wide character takes two columns, as in the text.
+      let across = if c < 0x80 then 1 else EditorPictures.columns_of(text[at..Utf8.next_start(text, at)] else "")
+      column = if c == '\t' then sat((column / EditorPictures.tab + 1) * EditorPictures.tab) else sat(column + across)
       if Texts.is_blank(c = c) or here >= most { continue }
       if end > from and (own != class or here > end + 1) {
         add_bar(&to, class, from, row, end - from)
@@ -2791,7 +2841,7 @@ positional fn add_bars(
         from = here
       }
       class = own
-      end = here + 1
+      end = min(column, most)
     }
   })
   if end > from { add_bar(&to, class, from, row, end - from) }
@@ -3152,7 +3202,7 @@ positional fn widest_line(all: [[u8]]) -> u32 {
   var most: u32 = 16
   for words in all {
     let lines = stack(Texts.Cursor(rest = words))
-    while lines.rest != "" bound 4096 { most = max(most, EditorPictures.columns_of(lines.read_part('\n'))) }
+    while lines.rest != "" bound greatest(u32) { most = max(most, EditorPictures.columns_of(lines.read_part('\n'))) }
   }
   return sat(most + 3)
 }
@@ -3205,7 +3255,7 @@ positional fn show_offers(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Mode
 positional fn show_says(ui: &Parts.Ui(Class, Event, nodes, bytes), text: [u8]) {
   var rest = text
   var is_code = false
-  while rest != "" bound 4096 {
+  while rest != "" bound greatest(u32) {
     let end = Texts.find(text = rest, part = "```") else u32(min(length(rest), greatest(u32)))
     let piece = Texts.trimmed(rest[0..end])
     rest = rest[u64(end) + 3..] else ""
@@ -3224,7 +3274,7 @@ positional fn show_words(ui: &Parts.Ui(Class, Event, nodes, bytes), text: [u8]) 
   ui.passage(.card_text, () {
     let parts = stack(Texts.Cursor(rest = text))
     var is_code = false
-    while parts.rest != "" bound 4096 {
+    while parts.rest != "" bound greatest(u32) {
       let piece = parts.read_part('`')
       if piece != "" { if is_code { ui.text(.info_word, piece) } else { ui.words(piece) } }
       is_code = not is_code
@@ -3914,4 +3964,177 @@ positional fn is_told_for(model: Model, path: [u8], text: [u8]) -> bool {
     if said.what == .edited and said.file == path and (text == "" or said.text == text) { found = true }
   })
   return found
+}
+
+// More files than the list has rows: the first ones, and the list says that it is short.
+example {
+  let model = stack(Model)
+  let paths = stack([u8; 10000])
+  for k in 0..10000 { paths[k] = if k % 2 == 0 then 'a' else '\n' }
+  hear_files(model = &model, all = paths)
+  hear_picker(model = &model, list = "files", do = stack(Requests.Wants(Event)))
+  model.aids.rows.count == EditorAids.most_rows and model.aids.rows.is_short
+}
+
+// Settings of any number of lines, and more programs than there is room for: none is cut.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  let blank = stack([u8; 2000])
+  for k in 0..2000 { blank[k] = '\n' }
+  hear_settings(model = &model, all = blank)
+  let many = stack([u8; 16000])
+  for k in 0..16000 { many[k] = "program ab\n   "[k % 11] }
+  hear_settings(model = &model, all = many[0..11 * 1200])
+  length(model.desk.programs.shown()) == 3600
+  does(&model, .act(.tries), "")
+  is_said(model, .sets, "program ab\nprogram ab\n") and not is_said(model, .sets, "...")
+  hear_up(model = &model, do = &do)
+  hear_show(model = &model, file = "/a.puck", text = "a", fixed = true, do = &do)
+  model.desk.server == .starts
+  hear_settings(model = &model, all = many[0..11 * 1400])
+  length(model.desk.programs.shown()) == 4095 and model.aids.note.shown() == "The list of programs is too long"
+  hear_settings(model = &model, all = many[0..11 * 1200])
+  length(model.desk.programs.shown()) == 3600
+}
+
+// Words of the server with any number of lines, fences and marks of code.
+example {
+  let words = stack([u8; 16384])
+  for k in 0..16384 { words[k] = '\n' }
+  widest_line([words]) == 19
+  for k in 0..16384 { words[k] = '`' }
+  let ui = stack(Parts.Ui(Class, Event, nodes, bytes))
+  show_says(&ui, words)
+  show_words(&ui, words)
+  not ui.misplaced
+}
+
+// A wide character takes two columns of the small picture, as in the text.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_show(model = &model, file = "/a.puck", text = "\u{4E2D}\u{4E2D} ab", fixed = false, do = &do)
+  let bars = stack(Bars)
+  let _ = add_bars(&bars, model, 0, 0, EditorPictures.Start())
+  bars.count == 1 and bars.all[0].column == 0 and u32(bars.all[0].columns) == 7
+}
+
+// A match far down a file that the page brings, and one behind bytes that are no UTF-8.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_show(model = &model, file = "/a.puck", text = "a", fixed = false, do = &do)
+  does(&model, .act(.find_all), "")
+  does(&model, .query, "cat")
+  does(&model, .gather(model.gatherer.nth), "")
+  let far = stack([u8; 70003])
+  for k in 0..70000 { far[k] = '\n' }
+  Views.copy(to = far[70000..70003], from = "cat") else { return false }
+  hear_texts(model = &model, files = "/b.puck", texts = far, fixed = false, do = &do)
+  (model.aids.rows.shown_row(0) else EditorLists.Row()).line == 70000
+  let torn = stack([u8; 400])
+  for k in 0..400 { torn[k] = 0x80 }
+  Views.copy(to = torn[0..10], from = "xxxxxxxxxx") else { return false }
+  Views.copy(to = torn[110..113], from = "cat") else { return false }
+  hear_texts(model = &model, files = "/c.puck", texts = torn, fixed = false, do = &do)
+  model.gatherer.places == 2
+}
+
+// More paths than there is room for: whole ones only are listed, and the editor says so.
+example {
+  let model = stack(Model)
+  let paths = stack([u8; 70000])
+  for k in 0..70000 { paths[k] = "/abcd\n"[k % 6] }
+  hear_files(model = &model, all = paths)
+  model.files.count == 65532 and model.aids.note.shown() == "There are too many files to list all"
+}
+
+// More files with a match than their paths have room: none is changed, and the editor says so.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_show(model = &model, file = "/a.puck", text = "cat", fixed = false, do = &do)
+  does(&model, .act(.find_all), "")
+  does(&model, .query, "cat")
+  does(&model, .gather(model.gatherer.nth), "")
+  let paths = stack([u8; 70000])
+  for k in 0..70000 { paths[k] = if k % 100 == 99 then '\n' else if k % 100 == 0 then '/' else 'x' }
+  let texts = stack([u8; 2800])
+  for k in 0..2800 { texts[k] = "cat\0"[k % 4] }
+  hear_texts(model = &model, files = paths, texts = texts, fixed = false, do = &do)
+  hear_gathered(model = &model, do = &do)
+  model.gatherer.own_files == 700
+  does(&model, .seek_with, "cow")
+  does(&model, .change_files, "")
+  not model.aids.rework.is_on and model.desk.documents[0].text.shown() == "cat"
+  model.aids.note.shown() == "Too many files have a match to change them all, so none was changed"
+}
+
+// More problems than the text for the page has room for: whole ones only, and how many are left out.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_show(model = &model, file = "/a.puck", text = "a", fixed = false, do = &do)
+  let words = stack([u8; 100])
+  for k in 0..100 { words[k] = if k == 99 then '!' else 'w' }
+  for _ in 0..EditorDesks.most_problems { model.desk.add_problem("/a.puck", words, EditorDesks.Problem()) }
+  var whole: u32 = 0
+  var ends = false
+  says(event = .go_on, model = model, say = (said) {
+    if said.what == .diagnostics {
+      whole = sat(u32(Texts.count_of(said.text, "w!\n")))
+      let left = stack(Texts.Writer(to = stack([u8; 64])))
+      left.write("\n")
+      left.write_number(sat(EditorDesks.most_problems - whole))
+      left.write(" more problems are not listed\n")
+      ends = Texts.ends_with(text = said.text, end = left.shortened())
+    }
+  })
+  whole > 400 and whole < EditorDesks.most_problems and ends
+}
+
+// A change of all that leaves matches says in how many files: one has more than a search returns, and one has no room
+// for what is put there. The third is changed whole.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_show(model = &model, file = "/a.puck", text = "x", fixed = false, do = &do)
+  does(&model, .act(.find_all), "")
+  does(&model, .query, "a")
+  does(&model, .gather(model.gatherer.nth), "")
+  let many = stack([u8; 8200])
+  for k in 0..8200 { many[k] = 'a' }
+  let full = stack([u8; EditorTexts.most_bytes])
+  for k in 0..EditorTexts.most_bytes { full[k] = 'x' }
+  full[0] = 'a'
+  hear_texts(model = &model, files = "/b.puck", texts = many, fixed = false, do = &do)
+  hear_texts(model = &model, files = "/c.puck", texts = full, fixed = false, do = &do)
+  hear_texts(model = &model, files = "/d.puck", texts = "a", fixed = false, do = &do)
+  hear_gathered(model = &model, do = &do)
+  does(&model, .seek_with, "bb")
+  does(&model, .change_files, "")
+  hear_file(model = &model, file = "/b.puck", text = many, fixed = false, do = &do)
+  goes_on(&model)
+  hear_file(model = &model, file = "/c.puck", text = full, fixed = false, do = &do)
+  goes_on(&model)
+  hear_file(model = &model, file = "/d.puck", text = "a", fixed = false, do = &do)
+  goes_on(&model)
+  not model.aids.rework.is_on and model.desk.documents[3].text.shown() == "bb"
+  model.aids.note.shown() == "8193 edits in 3 files. Matches are left unchanged in 2 files"
+}
+
+// The same in the text that is shown alone.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  let full = stack([u8; EditorTexts.most_bytes])
+  for k in 0..EditorTexts.most_bytes { full[k] = 'x' }
+  full[0] = 'a'
+  hear_show(model = &model, file = "/c.puck", text = full, fixed = false, do = &do)
+  does(&model, .act(.replace), "")
+  does(&model, .seek, "a")
+  does(&model, .seek_with, "bb")
+  does(&model, .change_all, "")
+  model.aids.note.shown() == "0 places changed. Not all fit, and those are unchanged"
 }

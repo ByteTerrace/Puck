@@ -30,6 +30,7 @@ import GamepadSources
 import Os
 import Bytes
 import Installs
+import Paths
 import StoreLocks
 import StorePaths
 import StoredHosts
@@ -284,12 +285,23 @@ fn usage() -> u32 {
 // Writes the directory containing this executable as a NUL-terminated path into [to].
 fn own_directory(to: &[u8; path_room]) -> [u8]? {
   let own = Os.own_path(to = &to) else { return none }
-  // A separator that begins the path does not count.
-  let behind = own[1..] else { return none }
-  let last = Views.last_position(items = behind, matches = (c) { c == '/' or c == '\\' }) else { return none }
-  let at = last + 1
-  to[at] = '\0' else { return none }
-  return to[0..at]
+  let count = folder_length(own) else { return none }
+  to[count] = '\0' else { return none }
+  return to[0..count]
+}
+
+// How many bytes of [path], that of a program, name its directory, or `none` if it names none.
+positional fn folder_length(path: [u8]) -> u64? {
+  let count = length(Paths.folder_of(path))
+  return if count == 0 then none else count
+}
+
+// The directory of a program at the root is the root.
+example {
+  folder_length("/a/b/launcher") == 4 and folder_length("/launcher") == 1
+  folder_length("C:\\a\\launcher.exe") == 4 and folder_length("C:\\launcher.exe") == 3
+  folder_length("\\\\server\\share\\launcher.exe") == 14
+  folder_length("launcher") == none and folder_length("/") == none and folder_length("") == none
 }
 
 // Copies this executable into the store as launcher (Linux) or launcher.exe (Windows).

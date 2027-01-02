@@ -70,7 +70,7 @@ export positional fn user_of(e: &Environment.Environment, room: &Supplies.Supply
 positional fn given_by(e: &Environment.Environment, room: &Supplies.Supply) -> [Git.Given] {
   let text = e.variable_or_empty("GIT_CONFIG_COUNT", &room)
   if text == "" { return [] }
-  let count = Texts.parse_u64(text = text) else greatest(u64)
+  let count = count_of(text) else greatest(u64)
   if count > most_given { return room.copy(stack([Git.Given()])) }
   let all = stack(Lists.List(Git.Given))
   for i in 0..count {
@@ -87,6 +87,25 @@ positional fn given_by(e: &Environment.Environment, room: &Supplies.Supply) -> [
 }
 
 const most_given: u64 = 1 << 12
+
+// The number that [text] is as Git reads `GIT_CONFIG_COUNT` (`strtoul` in decimal): blanks, a sign, and digits with any
+// zeros in front. `none` if it is no such number, and of those below 0 only `-0` is one.
+positional fn count_of(text: [u8]) -> u64? {
+  let r = stack(Texts.Cursor(rest = Texts.trimmed_start(text)))
+  let is_below = r.consume_prefix("-")
+  if not is_below { let _ = r.consume_prefix("+") }
+  let digits = Texts.parse_digits(text = r.rest) else { return none }
+  if is_below and digits != 0 { return none }
+  let count: u64 = digits else { return none }
+  return count
+}
+
+// What `git` says of each.
+example {
+  count_of("007") == 7 and count_of(" 7") == 7 and count_of("+1") == 1 and count_of("010") == 10
+  count_of("-0") == 0 and count_of("-1") == none and count_of("1 ") == none and count_of(" ") == none
+  count_of("0x1") == none and count_of("99999999999999999999") == none
+}
 
 // Whether [text] says yes, as a setting does.
 positional fn is_yes(text: [u8]) -> bool {

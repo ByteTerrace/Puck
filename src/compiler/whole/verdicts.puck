@@ -1286,16 +1286,29 @@ positional fn moved(m: &Shell.Shell, from: [u8], run: Said.Run, to: &Lists.List(
   return Said.Run(start, sat(to.count - start))
 }
 
+// Whether [a] and [b] hold the same remarks, in any order. Two can start at one place with one code.
 positional fn are_same(a: [Remark], b: [Remark]) -> bool {
   if length(a) != length(b) { return false }
   for one in a {
-    let there = first(for other in b where other.said.start == one.said.start
-        and other.said.code == one.said.code) else {
+    if count(for other in a where is_alike(other, one)) != count(for other in b where is_alike(other, one)) {
       return false
     }
-    if there.words != one.words { return false }
   }
   return true
+}
+
+positional fn is_alike(a: Remark, b: Remark) -> bool {
+  return a.said.start == b.said.start and a.said.code == b.said.code and a.words == b.words
+}
+
+example {
+  let at = Said.Mistake(start = 3, end = 4, code = .S001)
+  let one = Remark(said = at, words = "a")
+  let other = Remark(said = at, words = "b")
+  let both = stack([one, other])
+  are_same(both, both) and are_same(both, stack([other, one]))
+  not are_same(both, stack([one, one])) and not are_same(stack([one, one]), both)
+  not are_same(both, both[0..1])
 }
 
 // Whether [a] and [b] say the same of the blocks of one source, wherever that stands.

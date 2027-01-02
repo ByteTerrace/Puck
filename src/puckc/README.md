@@ -88,7 +88,8 @@ sources. Since future commands are unknown, the check counts every export of tho
 sources as reached, including exports of helper modules. The standard library added
 to a program gets no such exemption. A call through a contract reaches the matching exports of its
 implementations in that program. The tick and shader
-bodies of an overload share a name. Unlisted source folders have their own scope. In interface
+bodies of an overload share a name. Unlisted source folders have their own scope. What one takes from
+other folders stands in its file `beside.sources`, a path from the root of the checkout on each line. In interface
 templates the check includes generated `hear_` calls and the capacities read from `view`,
 resolves qualified names of imports and binds
 `{Name}` to the interface modules. It considers every conditional branch of a template.

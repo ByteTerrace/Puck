@@ -302,7 +302,25 @@ positional fn is_meant(w: &Refactors.Work, n: Symbols.Name, asked: [u8]) -> bool
 enum Answer { done failed present }
 
 // A place that the author names as `File.puck:12:7`.
-struct Spot { page: u32 = nowhere at: u32 = 0 word: [u8] = "" }
+struct Spot {
+  page: u32 = nowhere
+  at: u32 = 0
+  word: [u8] = ""
+  path: [u8] = ""      // The source of [page],
+  other: [u8] = ""     // and a second one that the place names too, which makes it unclear.
+}
+
+// Whether [asked], a path as an author writes it, names the source at [path]: it is the whole of it, or its last parts.
+positional fn is_path_of(asked: [u8], path: [u8]) -> bool {
+  let front = Texts.without_end(text = path, end = asked) else { return false }
+  return front == "" or (front[sat(length(front) - 1)] else 0) == '/'
+}
+
+example {
+  is_path_of("data.puck", "C:/a/data.puck") and is_path_of("a/data.puck", "C:/a/data.puck")
+  is_path_of("C:/a/data.puck", "C:/a/data.puck") and is_path_of("/a/data.puck", "/a/data.puck")
+  not is_path_of("ta.puck", "C:/a/data.puck") and not is_path_of("ta/data.puck", "C:/a/data.puck")
+}
 
 // The place that [asked] names, if it is one.
 positional fn spot(w: &Refactors.Work, asked: [u8]) -> Spot {
@@ -314,9 +332,10 @@ positional fn spot(w: &Refactors.Work, asked: [u8]) -> Spot {
   let column = Texts.parse_u64(text = asked[second + 1..]) else 0
   let path = w.names.now.table.room.copy(file)
   Views.replace(items = path, value = '\\', with = '/')
+  var found = Spot()
   for k in 0..w.names.now.table.pages.count {
     let source = w.names.now.table.sources.get(Refactors.page(&w, k).source) else { continue }
-    if not Texts.ends_with(text = source.path, end = path) { continue }
+    if not is_path_of(path, source.path) or source.path == found.path { continue }
     let tree = &w.tree(k)[0].tree
     let node = tree.node(Refactors.page(&w, k).node)
     for i in node.first..max(node.first, node.end) {
@@ -324,12 +343,17 @@ positional fn spot(w: &Refactors.Work, asked: [u8]) -> Spot {
       if one.kind != .Name { continue }
       let place = Texts.position(source.text, one.start)
       if place.line == line and place.column == column {
-        return Spot(page = k, at = one.start, word = tree.tokens.text(i))
+        if found.page != nowhere {
+          found.other = source.path
+          return found
+        }
+        found = Spot(page = k, at = one.start, word = tree.tokens.text(i), path = source.path)
+        break
       }
       if place.line > line { break }
     }
   }
-  return Spot()
+  return found
 }
 
 // The bytes of the name of [n] where it is declared.
@@ -474,6 +498,10 @@ positional fn prepare(
   let near = stack(Lists.List(Symbols.Name))
   let last = Texts.last_part(asked.name, '.')
   for n in every { if last_of(&w, n) == last { room.push(&near, n) } }
+  if there.other != "" {
+    Refactors.say("`", asked.name, room.joined(["` names a place in `", there.path, "` and in `", there.other, "`"]))
+    return .failed
+  }
   if there.page != nowhere {
     if not w.names.gather_all(&m, stack([there.page]), stack([there.word])) { return .failed }
     find_spot(&w, every, there, &found)

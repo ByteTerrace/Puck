@@ -391,12 +391,35 @@ export positional fn ask_again(t: &Talk, a: Ask, to: &[u8; frame_bytes_most]) ->
 positional fn take_ask(t: &Talk, r: &MlsWires.Reader) {
   let who = r.take8()
   if who != t.own or wrap(t.asks_put - t.asks_taken) >= 16 { return }
-  let to = &t.asks[t.asks_put % 16]
+  if read_ask(&r, who, &t.asks[t.asks_put % 16]) { t.asks_put = wrap(t.asks_put + 1) }
+}
+
+// The question for pieces behind the place [who] of the one who is asked. One for more than a question holds is damaged.
+positional fn read_ask(r: &MlsWires.Reader, who: u8, to: &Ask) -> bool {
   to.who = who & 63
   to.number = r.take32()
-  to.count = min(r.take16(), asks_most)
+  let count = r.take16()
+  if count > asks_most { return false }
+  to.count = count
   for i in 0..to.count { to.all[i] = r.take16() }
-  if not r.is_bad { t.asks_put = wrap(t.asks_put + 1) }
+  return not r.is_bad
+}
+
+example {
+  let w = stack(MlsWires.Writer(to = stack([u8; 8 + 2 * (asks_most + 1)])))
+  w.put32(7)
+  w.put16(u16(asks_most + 1))
+  w.put(stack([u8; 2 * (asks_most + 1)]))
+  not read_ask(&stack(MlsWires.Reader(rest = w.written())), 3, &stack(Ask))
+  w = MlsWires.Writer(to = w.to)
+  w.put32(7)
+  w.put16(u16(asks_most))
+  w.put(stack([u8; 2 * asks_most]))
+  let to = stack(Ask)
+  read_ask(&stack(MlsWires.Reader(rest = w.written())), 3, &to)
+      and to.count == asks_most
+      and to.number == 7
+      and to.who == 3
 }
 
 // Keeps a piece of a picture if it is from who is watched.
@@ -426,22 +449,28 @@ positional fn put(t: &Talk, i: u32 in 0..voices_most, bytes: [u8]) {
     if what & 2 != 0 { take_ask(&t, &r) } else { take_piece(&t, v.who, &r, what & 1 != 0) }
     return
   }
+  hear_frame(&v, t.clock, what, &r)
+}
+
+// A frame with sound, or one that only says where somebody stands, behind its first byte [what].
+positional fn hear_frame(v: &Voice, clock: u64, what: u8, r: &MlsWires.Reader) {
   let time = r.take32()
   let level = r.take8()
   let has_position = what & 2 != 0
   if has_position { for k in 0..4 { v.position[k] = wrap(i16(r.take16())) } }
   let packet = r.take(r.take16())
-  if r.is_bad { return }
+  // Also a frame with a longer packet than one holds is damaged.
+  if r.is_bad or length(packet) > frame_bytes { return }
   v.has_position = has_position
-  v.heard = t.clock
+  v.heard = clock
   v.marks = what & (records | muted | deaf | shows)
-  v.marked = t.clock
+  v.marked = clock
   if what & 4 != 0 {
     v.watches = r.take16()
     return
   }
   v.level = max(v.level, float32(level) * 0.0039)
-  measure(&v, t.clock, time)
+  measure(&v, clock, time)
   if what & 1 != 0 {
     v.has_end = true
     v.ends_at = time
@@ -453,8 +482,8 @@ positional fn put(t: &Talk, i: u32 in 0..voices_most, bytes: [u8]) {
   let p = &v.packets[(time / frame) % packets_most]
   p.is_there = true
   p.time = time
-  p.count = u32(min(length(packet), frame_bytes))
-  for k in 0..length(packet) { p.bytes[k] = packet[k] else { return } }
+  p.count = u32(length(packet))
+  Views.copy(to = &p.bytes[0..length(packet)], from = packet)
   if not v.plays {
     v.plays = true
     v.next = time
@@ -462,6 +491,27 @@ positional fn put(t: &Talk, i: u32 in 0..voices_most, bytes: [u8]) {
     v.first = v.last
     v.part = 0.0
   }
+}
+
+// A frame with a longer packet than one holds is damaged: nothing of it is kept, and it starts no voice.
+example {
+  let v = stack(Voice)
+  let w = stack(MlsWires.Writer(to = stack([u8; frame_bytes_most])))
+  w.put32(0)
+  w.put8(0)
+  w.put16(u16(frame_bytes + 1))
+  w.put(stack([u8; frame_bytes + 1]))
+  let long = w.written()
+  hear_frame(&v, 48000, 0, &stack(MlsWires.Reader(rest = long)))
+  not v.plays and not v.packets[0].is_there and v.heard == 0
+  // The longest one that fits is taken whole.
+  w = MlsWires.Writer(to = w.to)
+  w.put32(0)
+  w.put8(0)
+  w.put16(u16(frame_bytes))
+  w.put(stack([u8; frame_bytes]))
+  hear_frame(&v, 48000, 0, &stack(MlsWires.Reader(rest = w.written())))
+  v.plays and v.packets[0].is_there and v.packets[0].count == frame_bytes
 }
 
 // How much later [a] is than [b] on a clock that begins anew after 2^32.

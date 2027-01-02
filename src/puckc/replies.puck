@@ -11,7 +11,7 @@ import Pages
 import Shell
 import Supplies
 import Texts
-import Utf8
+import Utf16
 
 /// The message that is written, and those that wait for it: one may begin while another is under way, and that one goes
 /// on once this one is sent. All of them lie in one text, one behind the other, so that no message is one of several by
@@ -191,15 +191,9 @@ export positional fn byte_at(text: [u8], line: u32, column: u32) -> u32 {
     at = sat(Texts.line_end(text, at) + 1)
     left -= 1
   }
-  var units = column
-  while units > 0 and at < length(text) bound greatest(u32) {
-    let c = text[at]
-    if c == '\n' { break }
-    let bytes: u32 = if c < 0x80 then 1 else if c < 0xE0 then 2 else if c < Utf8.lead_of_four then 3 else 4
-    sat(units -= if bytes == 4 then 2 else 1)
-    at = sat(at + bytes)
-  }
-  return sat(u32(min(at, length(text))))
+  let start = min(at, length(text))
+  let end = Texts.line_end(text, start)
+  return sat(u32(start + Utf16.byte_of(text[start..end] else "", column)))
 }
 
 example {
@@ -207,4 +201,9 @@ example {
   byte_at(text, 0, 1) == 2 and byte_at(text, 1, 2) == 11
   // Behind the end of a line and of the text one gets these ends.
   byte_at(text, 0, 99) == 6 and byte_at(text, 9, 0) == 16
+  // Bytes that are no UTF-8 count as [units] has them, and no step leaves the line.
+  let stray = stack([u8('a'), 0x80, '\n', 'b'])
+  byte_at(stray, 0, 2) == 2 and byte_at(stray, 0, 1) == 2
+  let cut = stack([u8(0xE0), '\n', 'b'])
+  byte_at(cut, 0, 1) == 1 and byte_at(cut, 0, 2) == 1
 }

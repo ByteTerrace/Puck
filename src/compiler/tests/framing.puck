@@ -82,8 +82,8 @@ example {
 positional fn read_number(frame: [u8], at: u32, kind: Kinds.Kind) -> u256 {
   let bytes = kind.bytes()
   let made = Views.read_number(frame, at, bytes, 0u256)
-  // The sign goes on in the higher bits.
-  let has_sign = kind.is_signed() or kind == .fixed64 or kind == .fixed32 or kind == .snorm16
+  // The sign goes on in the higher bits, as it does in the ends of what an item allows. All fixed-point kinds have one.
+  let has_sign = kind.is_signed() or kind.is_fixed() or kind == .snorm16
   if has_sign and bytes > 0 { return wrap(u256(Bits.signed(made, 8 * bytes))) }
   return made
 }
@@ -95,6 +95,8 @@ example {
   bytes[31] = 0x80
   read_number(bytes, 0, .i256) == 1u256 << 255
   ~read_number(bytes, 31, .i8) == 127
+  // A `unit64` goes from -2 on, and the one with its top bit alone is that.
+  read_number(bytes, 24, .unit64) == wrap(0u256 - (1u256 << 63))
 }
 
 // The number of the item [nth] of [all], which lies so many bytes behind [from] of [frame]. Of whether a `T?` that is

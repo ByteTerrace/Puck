@@ -1,7 +1,9 @@
 /// Makes ECDSA signatures on the curve P-384 with SHA-384. The cryptography of the system does what takes a private
 /// key, in a time that does not depend on that key: Windows has CNG, and Linux libcrypto. [P384] only checks.
+///
+/// A private key stays where the caller has it, and the caller erases it there. What is made of it here is erased or
+/// given back to the system to clear.
 module Keys
-import Bytes
 import Os
 import P384
 import Sha384
@@ -77,7 +79,7 @@ fn with_cng(secret: [u8; secret_bytes], does: fn(key: ptr) -> bool) -> bool {
     unsafe { is_done = does(key = load(ptr, key)) }
     let _ = unsafe { destroy_key(at = destroys, key = load(ptr, key)) }
   }
-  unsafe { Bytes.fill(to = address(blob), value = 0, count = size(Blob)) }
+  erase(&blob)
   let _ = unsafe { close_provider(at = closes, provider = load(ptr, provider), flags = 0) }
   return is_done
 }
