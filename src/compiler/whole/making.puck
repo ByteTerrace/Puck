@@ -1514,9 +1514,10 @@ export positional fn reveals(h: &Making) -> [u8] {
   return h.press.linked.reveals.used()
 }
 
-/// How many functions of unit [n] the check of lifetimes did not judge whole, each listed behind [names].
-export positional fn halves_of(h: &Making, n: u32, names: &Lists.List(u8)) -> u32 {
-  return Sourcing.halves_of(&h.program, n, &h.room, &names)
+/// Does [Sourcing.doubts_of] for the program of [h]: the functions of the unit [n] that the check of lifetimes did not
+/// judge whole, and those that rest on them.
+export positional fn doubts_of(h: &Making, n: u32, to: &Sourcing.Doubts) {
+  Sourcing.doubts_of(&h.program, n, &h.room, &to)
 }
 
 /// Gives back all memory, and with that all that was made.

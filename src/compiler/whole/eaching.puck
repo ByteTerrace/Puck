@@ -171,6 +171,8 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
   // The wishes that passed, which are refused and so are no programs that work.
   var wishes: u32 = 0
   var halves: u32 = 0
+  // Those programs by name, a line each: in such a function a program tests nothing for memory.
+  let doubted = stack(Lists.List(u8))
   var untried: u32 = 0
   var unended: u32 = 0
   var unpaired: u32 = 0
@@ -242,7 +244,11 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
         wrap(wrong += 1)
         continue
       }
-      if Texts.contains(text = said, part = Sourcing.untold) { wrap(halves += 1) }
+      if Texts.contains(text = said, part = Sourcing.untold) {
+        wrap(halves += 1)
+        let path = m.shown((own.used()[k] else Shell.Path()).text)
+        m.room.push_all(&doubted, m.room.joined(["  ", path, "\n"]))
+      }
       if Texts.contains(text = said, part = Examining.untried_here) { wrap(untried += 1) }
       if Texts.contains(text = said, part = Examining.unended_here) { wrap(unended += 1) }
       if Texts.contains(text = said, part = Examining.unpaired_here) { wrap(unpaired += 1) }
@@ -338,7 +344,8 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       " functions that were",
       Sourcing.untold,
       ". `puckc check <file>` says why, and ",
-      "`--unjudged` which they are.\n"
+      "`--unjudged` which they are. The programs:\n",
+      doubted.used()
     ])
     if json { Shell.warn(what) } else { Shell.say(what) }
   }

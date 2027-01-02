@@ -715,14 +715,15 @@ example {
 
 // ---- What a check says
 
-/// The line of [said], what `check` said, with which it reports that nothing failed: that all passed, or that some
-/// blocks did not run both ways. Nothing where it says neither.
+/// The line of [said], what `check` said, with which it reports that nothing failed: that all passed, that some blocks
+/// did not run both ways, or that some functions were not judged for memory. Nothing where it says none of these.
 export positional fn report_of(said: [u8]) -> [u8] {
   let r = stack(Texts.Cursor(rest = said))
   while r.rest != "" bound greatest(u32) {
     let line = Texts.trimmed(r.read_part('\n'))
     if Texts.starts_with(text = line, front = Reviewing.all_passed)
-        or Texts.starts_with(text = line, front = Reviewing.not_every_way) {
+        or Texts.starts_with(text = line, front = Reviewing.not_every_way)
+        or Texts.starts_with(text = line, front = Sourcing.not_every_function) {
       return line
     }
   }
@@ -786,6 +787,8 @@ example {
   let some = "No check failed, but not every block ran every way. Ran 2 examples, and as WebAssembly. 1 block was\n"
   let listed = room.joined([some, "one way: As native code: a.puck f example for its steps\n"])
   not_passed(&room, all, "") == "" and not_passed(&room, all, "as WebAssembly") == ""
+  let doubted = room.joined([Sourcing.not_every_function, " Ran 1 example. 2 functions were not judged whole.\n"])
+  not_passed(&room, doubted, "") == ""
   not_passed(&room, listed, "as WebAssembly") == ""
   not_passed(&room, some, "") == "says that blocks did not run both ways, and lists none"
   not_passed(&room, all, "for ISA 2 too") == "does not say `for ISA 2 too`"

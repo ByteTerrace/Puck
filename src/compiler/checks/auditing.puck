@@ -1188,7 +1188,45 @@ positional fn worked_out(
   seen.questions = answers
   if g.has_instances and not check_instances(tables, &m, 0, &tree, &book, &work) { return false }
   effects.check(&types, &m, others, &tree, &book)
+  mark_resting(&m, others, &order)
   return not keep.short and not rows.short
+}
+
+// Whether the function [at] of [m], its own or an imported one, was not judged whole.
+positional fn is_unjudged(m: &Modules.Module, others: &[Modules.Shown], at: u32) -> bool {
+  return Summaries.gaps(Summaries.rows(&m, others, at)) != .none
+}
+
+// Has the summary of the function [at] of [m] say [how] it rests on one that was not judged whole.
+positional fn note_resting(m: &Modules.Module, at: u32, how: Summaries.Resting) {
+  let f = m.functions.get(at) else { return }
+  if f.marks & .imported != .none { return }
+  for k in f.keeps.at..sat(f.keeps.at + f.keeps.count) {
+    if let row = &m.kept.used()[k] { row = Summaries.with_resting(row, how) }
+  }
+}
+
+// Marks each function of [m] that rests on one that was not judged whole ([Summaries.Resting]). The groups of [order]
+// stand behind what they call, so one walk over the calls does it: those of one group call each other, so where one of
+// them rests on such a function all do. An imported function says it of itself in its own module, and a call through a
+// table has no callee in [order].
+positional fn mark_resting(m: &Modules.Module, others: &[Modules.Shown], order: &Callorder.Order) {
+  // A summary that was kept has what an earlier check found, which is found anew.
+  for at in 0..m.functions.count { note_resting(&m, at, .none) }
+  for number in 0..order.count {
+    let group = order.group(number)
+    let rests = any(for at in group {
+      is_unjudged(&m, others, at) or any(for to in order.callees(at) {
+            is_unjudged(&m, others, to) or Summaries.resting(Summaries.rows(&m, others, to)) != .none
+          })
+    })
+    if not rests { continue }
+    for at in group {
+      if not Callorder.has_code(&m, at) or is_unjudged(&m, others, at) { continue }
+      let calls = any(for to in order.callees(at) { is_unjudged(&m, others, to) })
+      note_resting(&m, at, if calls then .calls else .above)
+    }
+  }
 }
 
 /// Checks enum sizes at calls in the functions of [m] from [first] on, once the summaries are known. Returns false if a
