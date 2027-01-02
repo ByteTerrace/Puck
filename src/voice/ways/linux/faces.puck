@@ -811,16 +811,33 @@ export positional fn open_link(url: [u8]) -> bool {
   return unsafe { Os.run_program(path = "/usr/bin/xdg-open", arguments = own[0..length(url) + 1]) == 0 }
 }
 
-/// Puts [text] where another program can paste it from. This program gives it to who asks, as long as it runs.
+// Keeps [text] whole as what was copied here. Returns `false`, and keeps what there was, if it has no room.
+positional fn keep(f: &Face, text: [u8]) -> bool {
+  if length(text) > copied_most { return false }
+  Views.copy(to = &f.copied, from = text)
+  f.copied_count = u32(length(text))
+  return true
+}
+
+/// Puts [text] where another program can paste it from. This program gives it to who asks, as long as it runs. One of
+/// more than [copied_most] bytes leaves what was copied before.
 export positional fn copy(f: &Face, text: [u8]) {
-  let count = min(length(text), copied_most)
-  Views.copy(to = &f.copied, from = text[0..count])
-  f.copied_count = u32(count)
+  if not keep(&f, text) { return }
   if unsafe { f.display != null } {
     let _ = unsafe {
       own_selection(at = x11("XSetSelectionOwner"), d = f.display, what = f.clipboard, w = f.own, time = 0)
     }
   }
+}
+
+// A text that has no room leaves what was copied before.
+example {
+  let f = stack(Face)
+  let _ = keep(&f, "kept")
+  let long = stack([u8; copied_most + 1])
+  long = 'a'
+  not keep(&f, long) and f.copied_count == 4 and f.copied[0..4] == "kept"
+  keep(&f, long[0..copied_most]) and f.copied_count == copied_most
 }
 
 // Answers a program that asks for what was copied here.
