@@ -13,8 +13,11 @@ positional fn called(types: &Types.Table, m: &Modules.Module, at: u32) -> [u8] {
   return types.run(f.name)
 }
 
+// The name of the parameter [nth] of the function [at] of [m], or nothing where it has none such, as for
+// [Lifetimes.no_param].
 positional fn parameter(types: &Types.Table, m: &Modules.Module, at: u32, nth: u32) -> [u8] {
   let f = m.functions.get(at) else { return "" }
+  if nth >= f.params.count { return "" }
   let one = m.params.get((i64(f.params.at) + nth)) else { return "" }
   return types.run(one.name)
 }
@@ -129,17 +132,19 @@ export positional fn tell(
     let end = tree.span(if by == 0 then node else by)
     book.c = tree.text_of(if by == 0 then node else by)
     let is_inside = one.why == .inside
+    let through = if is_inside then parameter(&types, &m, one.callee, one.param) else ""
     book.tell(
       .E019,
       at.start,
       at.end,
-      if is_inside then "`{a}` reads through `{b}` after `{c}` released the memory"
+      if is_inside and through == "" then "`{a}` reads memory after `{c}` released it"
+          else if is_inside then "`{a}` reads through `{b}` after `{c}` released the memory"
           else if one.why == .given and name == "" then "This view refers to memory released by `{c}`"
           else if one.why == .given then "`{a}` refers to memory released by `{c}`"
           else if name == "" then "This view outlives the memory released by `{c}`"
           else "`{a}` outlives the memory released by `{c}`",
       if is_inside then called(&types, &m, one.callee) else name,
-      if is_inside then parameter(&types, &m, one.callee, one.param) else "",
+      through,
     )
     book.more(0, 0, "\nhelp: Copy the elements you need before releasing the memory.")
     book.more(end.start, end.end, "\nplace: The memory becomes unavailable here")

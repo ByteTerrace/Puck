@@ -233,7 +233,7 @@ export positional fn add(w: &Maker, path: [u8], text: [u8], is_asked: bool) {
 /// Does [add] for a file whose [text] was read into the [Files.File] at the address [at], which goes with [w] from here
 /// on.
 export positional fn add_read(w: &Maker, path: [u8], text: [u8], at: u64, is_asked: bool) {
-  Sourcing.add_read(&w.program, path, at, is_asked)
+  Sourcing.add_read(&w.program, path, at, is_asked, is_asked)
   w.room.push(&w.added, Added(path = path, text = text, is_asked = is_asked))
   if at == 0 { return }
   // The modules of a file are all that `Sourcing` keeps, so what else it declares is found here.
@@ -1644,9 +1644,9 @@ positional fn code(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
 positional fn relocate(w: &Maker, m: &Pir.Module, room: &Supplies.Supply, offsets: [u32]) -> bool {
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { return false }
-    if f.stage == .none { continue }
     let b = stack(Pir.Body)
     if not Pir.show(of = &m, function = f, to = &b) { return false }
+    // Not only a stage: one that a stage calls reads too, where the stage handed it a block.
     if not any(for step in b.steps { step.op == .shown }) { continue }
     let c = stack(Edited.Code)
     c.room.open(&w.kept.source)

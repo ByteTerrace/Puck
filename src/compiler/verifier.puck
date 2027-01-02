@@ -2370,18 +2370,46 @@ positional fn check_apart(c: &Check, by: &Pages.System, crew: Crews.Crew) -> boo
   }
   if c.supply.short { return false }
   unsafe { Crews.try_run(crew, address(check_some), all.used()) }
-  var first: u32 = 0
-  for k in 0..length(rows) {
-    let hand = &rows[k]
-    // One without memory took functions that it did not check.
+  return report(&c, &rows)
+}
+
+// A worker that ran short may have taken an earlier function. Leave the writer empty for the serial retry.
+positional fn report(c: &Check, rows: &[Hand]) -> bool {
+  var first: Hand? = none
+  for hand in rows {
     if hand.is_short or not hand.is_done { return false }
-    if hand.wrong == 0 or (first != 0 and hand.wrong >= first) { continue }
-    first = hand.wrong
+    if hand.wrong == 0 { continue }
+    if let earlier = first { if earlier.wrong <= hand.wrong { continue } }
+    first = hand
+  }
+  if let hand = first {
+    let words = hand.told[0..hand.used] else { return false }
     c.told.clear()
-    c.told.write(hand.told[0..hand.used] else "")
+    c.told.write(words)
     c.told.missed = hand.missed
   }
   return true
+}
+
+example {
+  let c = stack(Check)
+  c.told = Texts.Writer(to = stack([u8; 8]))
+  let rows = stack([Hand; 2])
+  rows[0].is_done = true
+  rows[0].wrong = 33
+  rows[0].told = stack(['b'])
+  rows[0].used = 1
+  rows[1].is_done = true
+  rows[1].is_short = true
+  not report(&c, &rows) and c.told.used == 0
+  rows[1].is_short = false
+  rows[1].is_done = false
+  not report(&c, &rows) and c.told.used == 0
+  rows[1].is_done = true
+  rows[1].wrong = 1
+  rows[1].told = stack(['a'])
+  rows[1].used = 1
+  report(&c, &rows) and c.told.written() == "a"
 }
 
 unsafe fn check_some(given: ptr) -> u32 {

@@ -7,8 +7,9 @@
 /// the summaries say of them, and the stamps of the modules that it imports. So a change in a body proves and checks
 /// that function again, one in a declaration all of its module and of those that import it, and one in a comment
 /// outside of the functions none. The memory check can read a few bodies beside that of the function, which its key has
-/// too ([put_joined]). The stamp has the bodies of the functions, wherever they stand, that a constant of the module
-/// ran, and of its functions whose result a type can take, since declarations hang on them.
+/// too ([put_joined]), with the types that they name ([put_joined_check]). The stamp has the bodies of the functions,
+/// wherever they stand, that a constant of the module ran, and of its functions whose result a type can take, since
+/// declarations hang on them.
 ///
 /// A text does not say what a function is: the stages of two passes, a function and the one that answers for it, the
 /// functions that the elements of one table choose and a `tick` beside the script that it was written from can each
@@ -80,24 +81,35 @@ export struct Ran { home: u32 = nowhere function: u32 = nowhere }
 /// Where the text of a module stands: its node [node] of [tree], or nothing for a module that this one does not see.
 export struct Text { tree: &[Grammar.Tree] = [] node: u32 = 0 }
 
-/// The stamp of the module that [c] has read, whose node is [node]. [imported] has the stamps of the modules that it
-/// imports, one behind the other, [compiler] names the build, and [ran] has all functions that its constants could
-/// reach, each itself and not only by who calls it. [texts] has the text of each module by its number. Nothing where a
-/// text is missing: then no result of this module is kept, nor of one that imports it.
-export positional fn stamp(
+/// What both the summaries and the stamp depend on besides the module's own text. A constant can choose an element
+/// whose memory a function returns. Its value can change with a file or with a body left out of an imported stamp.
+/// Without the text of every function it could run there is no key.
+export positional fn inputs(
   c: &Writing.Writer,
-  node: u32,
   imported: [u8],
-  compiler: [u8],
   ran: [Ran],
   texts: [Text],
+  beside: [Subjects.Beside],
 ) -> [u8] {
+  let room = &c.s.work
+  let all = stack(Lists.List(u8))
+  put_text(&room, &all, imported)
+  if not put_ran(&c, &room, &all, ran, texts) { return "" }
+  for one in beside {
+    put_text(&room, &all, one.name)
+    room.push(&all, if one.is_there then 1 else 0)
+    digest(&room, &all, one.text)
+  }
+  return if room.short or c.s.kept.short then "" else all.used()
+}
+
+/// The stamp of the module at [node], with [inputs] from its imports and constants, and [compiler] naming the build.
+export positional fn stamp(c: &Writing.Writer, node: u32, inputs: [u8], compiler: [u8]) -> [u8] {
   // All but the stamp itself goes with the item under way: it is as much as the module and all that its summaries say.
   let room = &c.s.work
   let all = stack(Lists.List(u8))
   room.push_all(&all, compiler)
-  room.push_all(&all, imported)
-  if not put_ran(&c, &room, &all, ran, texts) { return "" }
+  room.push_all(&all, inputs)
   // The tokens of the module, around the bodies that nothing outside of them hangs on. Those that a constant ran are
   // in [put_ran].
   let bodies = stack(Lists.List(u32))
@@ -115,7 +127,7 @@ export positional fn stamp(
   read.room.open(&c.s.work.from)
   for f in c.s.m.functions.used() {
     put(&room, &said, u64(u8(f.effect)))
-    put(&room, &said, u64(u32(f.marks & (.unsafe_call | .stays))))
+    put(&room, &said, u64(u32(f.marks & (.unsafe_call | .stays | .writes_nothing))))
     put(&room, &said, f.compares)
     put(&room, &said, f.ranks)
     put_converts(&c, &room, &said, f.converts)
@@ -133,9 +145,22 @@ export positional fn stamp(
     for n in 0..rows.count { put_kept(&room, &said, Modules.sentence(rows, n)) }
   }
   digest(&room, &all, said.used())
+  if room.short or read.room.short or c.s.kept.short or c.s.m.stops != 0 { return "" }
   let made = stack(Lists.List(u8))
   digest(&c.s.kept, &made, all.used())
   return made.used()
+}
+
+// The digest of the part that fit is not the stamp.
+example {
+  let c = stack(Writing.Writer)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  c.s.kept.open(&arena.source)
+  let work = stack(Arenas.Arena)
+  work.over(stack([u8; 1]))
+  c.s.work.open(&work.source)
+  stamp(&c, 0, "inputs", "compiler") == "" and c.s.work.short
 }
 
 // Puts behind [to] the texts of the functions [ran], with their bodies and each with the name of its module, in an order
@@ -286,8 +311,8 @@ export struct Read {
   digests: Lists.List(u8)
   /// What is known of where views lie, one or none for who does not ask it. A digest takes in what that says of its
   /// type and of all types in it, and nobody asks it of another one: a check comes to a type only from one that the
-  /// function names. So what is learned of a type leaves the checks of those that do not reach it. Set before the first
-  /// digest.
+  /// function names, or that a body names which it walks beside its own ([put_joined_check]). So what is learned of a
+  /// type leaves the checks of those that do not reach it. Set before the first digest.
   shapes: &[Summaries.Shapes] = []
 }
 
@@ -302,8 +327,10 @@ export positional fn begin(k: &Keys, by: &Pages.System) -> bool {
 export positional fn end(k: &Keys) { k.arena.close() }
 
 /// What [put_joined] found of each function that is called, by the number of the module that calls it and its own
-/// there, for all the keys that are made while the modules stay as they are: nearly all call the same ones.
-export struct Joins { callees: Maps.Map(u64, Ran) }
+/// there, for all the keys that are made while the modules stay as they are: nearly all call the same ones. And of each
+/// function whose body a check can read, by its module and its number, where the digest of the types that it names
+/// begins in [digests] ([put_joined_check]).
+export struct Joins { callees: Maps.Map(u64, Ran) named: Maps.Map(u64, u32) digests: Lists.List(u8) }
 
 /// Puts behind [to] the texts of the functions whose bodies the memory check of the functions from [first] to [end] can
 /// read beside their own: where a call hands over one place twice, it walks what is called with the two as one place
@@ -322,6 +349,39 @@ export positional fn put_joined(
   texts: [Text],
 ) -> bool {
   let met = stack(Sets.Set(Ran))
+  meets_joined(&c, &room, &joins, first, end, &met)
+  return put_ran(&c, &room, &to, met.used(), texts) and not room.short
+}
+
+/// The same for the key of a check, with the digests of the types that those functions name behind their texts. The
+/// walk of such a body asks what is known of where views lie in the types of that body when the check is made
+/// ([Read.shapes] of [r]), which another module can have said since and which no text and no stamp has. The function
+/// that the key is of has the digests of the types that it names itself, and need not name these.
+export positional fn put_joined_check(
+  c: &Writing.Writer,
+  r: &Read,
+  to: &Lists.List(u8),
+  joins: &Joins,
+  first: u32,
+  end: u32,
+  texts: [Text],
+) -> bool {
+  let met = stack(Sets.Set(Ran))
+  meets_joined(&c, &r.room, &joins, first, end, &met)
+  if not put_ran(&c, &r.room, &to, met.used(), texts) { return false }
+  put_named_types(&c, &r, &to, &joins, met.used())
+  return not r.room.short
+}
+
+// Puts into [met] the functions whose bodies [put_joined] is for.
+positional fn meets_joined(
+  c: &Writing.Writer,
+  room: &Supplies.Supply,
+  joins: &Joins,
+  first: u32,
+  end: u32,
+  met: &Sets.Set(Ran),
+) {
   for at in first..max(first, end) { note_joined(&c.s.m, c.s.here, c.s.others, at, &joins, &room, &met) }
   var from: u32 = 0
   for _ in 1..Twins.most_within {
@@ -338,7 +398,60 @@ export positional fn put_joined(
     }
     from = last
   }
-  return put_ran(&c, &room, &to, met.used(), texts) and not room.short
+}
+
+// Puts behind [to] one digest for each of the functions [ran], of the types that it names, in an order that hangs on
+// the digests alone. Each is made once for all keys of [joins].
+positional fn put_named_types(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), joins: &Joins, ran: [Ran]) {
+  for one in ran {
+    let place = Integers.u64_of(high = one.home, low = one.function)
+    if joins.named.get(place) != none { continue }
+    let at = joins.digests.count
+    let named = named_types(&c, &r, one)
+    digest(&r.room, &joins.digests, named)
+    r.room.put_key(&joins.named, place, at)
+  }
+  // No digest is made from here on, so they stay where they lie.
+  let all = stack(Lists.List([u8]))
+  for one in ran {
+    let at = joins.named.get(Integers.u64_of(high = one.home, low = one.function)) else {
+      r.room.mark_short()
+      return
+    }
+    r.room.push(&all, joins.digests.used()[at..sat(at + Pens.digest_bytes)] else "")
+  }
+  r.room.sort(items = &all.used(), less = (a, b) { Views.is_less(a = a, b = b) })
+  put(&r.room, &to, all.count)
+  for one in all.used() { r.room.push_all(&to, one) }
+}
+
+// The digests of the types that the function [one] names, each once: those of its parameters, of what it gives and of
+// the values of its code, which are all that a walk of it can come to. They stand in the order of the digests, since a
+// type has another number in each run.
+positional fn named_types(c: &Writing.Writer, r: &Read, one: Ran) -> [u8] {
+  let types = stack(Sets.Set(u32))
+  if one.home == c.s.here {
+    note_types(&c.s.m, one.function, &r.room, &types)
+  } else if let shown = &c.s.others[one.home] {
+    if let m = &shown.module[0] { note_types(&m, one.function, &r.room, &types) }
+  }
+  let digests = stack(Lists.List([u8]))
+  // A digest lies in a list that the next one can move.
+  for type in types.used() { r.room.push(&digests, r.room.copy(digest_of(&c, &r, type))) }
+  r.room.sort(items = &digests.used(), less = (a, b) { Views.is_less(a = a, b = b) })
+  let said = stack(Lists.List(u8))
+  for each in digests.used() { put_text(&r.room, &said, each) }
+  return said.used()
+}
+
+// Puts into [to] the types that the function [at] of [m] names.
+positional fn note_types(m: &Modules.Module, at: u32, room: &Supplies.Supply, to: &Sets.Set(u32)) {
+  let f = m.functions.get(at) else { return }
+  room.add_key(&to, f.gives)
+  for param in (f.params.view(m.params.used()) else []) { room.add_key(&to, param.type) }
+  let body = stack(Core.Body)
+  if f.code.steps.count == 0 or not m.core.show(f.code, &body) { return }
+  for value in body.values { room.add_key(&to, value.type) }
 }
 
 // Puts into [met] the functions that the function [at] of [m], which is the module number [home], calls where two
@@ -828,20 +941,32 @@ positional fn put_body(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), f: Mod
   }
 }
 
+const proof_end: u64 = 2u64 << 32
+
+const cut_bits: u64 = 0x100 | 0x200 | 0x400
+
 /// Keeps under [name], the [key] of the function [at], what its walk left behind: how often its loops turn, and the
 /// calls that it noted in [Writing.Writer.loose] from [from] on.
 export positional fn keep_proof(c: &Writing.Writer, cache: &BuildCaches.Cache, name: [u8], at: u32, from: u32) {
   let f = c.s.m.functions.get(at) else { return }
-  if length(name) == 0 { return }
+  if length(name) == 0
+      or c.s.m.stops != 0
+      or c.s.book.supply.short
+      or c.work.short
+      or c.s.work.short
+      or c.s.code.short
+      or c.s.desk.room.short {
+    return
+  }
   let made = stack(Lists.List(u8))
   let steps = f.code.steps
   for k in 0..steps.count {
-    let step = c.s.m.core.steps.used()[u64(steps.at) + k] else { break }
+    let step = c.s.m.core.steps.used()[u64(steps.at) + k] else { return }
     if step.op == .loop { put(&c.s.kept, &made, step.other) }
     // What cards may do differently is noted in the step and nowhere else, so such a function is proved each time.
     if (step.op == .divide or step.op == .remainder) and step.sort != 0 { return }
   }
-  let noted = c.loose.used()[u64(from)..] else []
+  let noted = c.loose.used()[u64(from)..] else { return }
   // Above the step stand a 1, which says that a call follows, and the limits that the search for its depth stopped at.
   for one in noted {
     var tag: u32 = 1
@@ -851,8 +976,8 @@ export positional fn keep_proof(c: &Writing.Writer, cache: &BuildCaches.Cache, n
     put(&c.s.kept, &made, Integers.u64_of(high = tag, low = one.step))
   }
   // A result with nothing in it is still one.
-  put(&c.s.kept, &made, 2u64 << 32)
-  cache.put(name, made.used())
+  put(&c.s.kept, &made, proof_end)
+  if not c.s.kept.short { cache.put(name, made.used()) }
 }
 
 /// Does what the walk of the function [at], whose [key] is [name], would leave behind, if the store has that. Returns
@@ -862,29 +987,77 @@ export positional fn proof(c: &Writing.Writer, cache: &BuildCaches.Cache, name: 
   if cache.verifies or length(name) == 0 { return false }
   let f = c.s.m.functions.get(at) else { return false }
   let had = cache.find(name)
-  if length(had) == 0 { return false }
+  // Validate the complete record before replacing even the first loop bound.
+  let end = length(had) - 8 else { return false }
+  if end % 8 != 0 or Views.read_number(had, end, 8, 0u64) != proof_end { return false }
   let steps = f.code.steps
-  var from: u32 = 0
+  let body = steps.view(c.s.m.core.steps.used()) else { return false }
+  let loops = count(for step in body where step.op == .loop)
+  if loops > end / 8 { return false }
+  for k in 0..end / 8 {
+    let word = Views.read_number(had, k * 8, 8, 0u64)
+    let tag = word >> 32
+    if k < loops {
+      if tag != 0 { return false }
+    } else if tag & ~cut_bits != 1 or (word & greatest(u32)) >= steps.count {
+      return false
+    }
+  }
+  c.s.kept.reserve(&c.loose, u64(c.loose.count) + end / 8 - loops)
+  if c.s.kept.short { return false }
+  var from: u64 = 0
   for k in 0..steps.count {
     let nth = u64(steps.at) + k
     let step = c.s.m.core.steps.used()[nth] else { break }
     if step.op != .loop { continue }
     let turns: u64 = Views.read_number(had, from, 8, 0u64)
     if let own = &c.s.m.core.steps.used()[nth] { own.other = wrap(u32(turns & 0xFFFFFFFF)) }
-    from = (from + 8)
+    from = from + 8
   }
-  while u64(from) + 8 <= length(had) bound nowhere {
+  while from < end bound nowhere {
     let one: u64 = Views.read_number(had, from, 8, 0u64)
     let tag = one >> 32
-    if tag & 0xFF != 1 { break }
     var cuts: Proven.Cuts = .none
     if tag & 0x100 != 0 { cuts = cuts | .joined }
     if tag & 0x200 != 0 { cuts = cuts | .spent }
     if tag & 0x400 != 0 { cuts = cuts | .choices }
     c.s.kept.push(&c.loose, Writing.Loose(function = at, step = wrap(u32(one & 0xFFFFFFFF)), cuts = cuts))
-    from = (from + 8)
+    from = from + 8
   }
-  return true
+  return not c.s.kept.short
+}
+
+// A proof cut behind a loop count must leave the loop alone. A shortage when saving the same proof must leave no entry.
+example {
+  let cache = stack(BuildCaches.Cache)
+  cache.over(stack([u8; 8192]))
+  cache.begin("proof")
+  let c = stack(Writing.Writer)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  c.s.kept.open(&arena.source)
+  let f = Modules.Function(code = Core.Code(steps = Spans.Span(count = 1)))
+  let steps = stack([Core.Step(op = .loop, other = 17)])
+  c.s.m.functions = Lists.List(memory = stack([f]), count = 1)
+  c.s.m.core.steps = Lists.List(memory = steps, count = 1)
+  let name = hashed(&c, "whole")
+  keep_proof(&c, &cache, name, 0, 0)
+  let bytes = cache.find(name)
+  length(bytes) == 16
+  steps[0].other = 5
+  let cut = hashed(&c, "cut")
+  cache.put(cut, bytes[0..8])
+  not proof(&c, &cache, cut, 0) and steps[0].other == 5
+  proof(&c, &cache, name, 0) and steps[0].other == 17
+  let short = hashed(&c, "short")
+  let before = cache.made
+  c.s.m.stops = 1
+  keep_proof(&c, &cache, short, 0, 0)
+  cache.made == before
+  c.s.m.stops = 0
+  c.s.kept.mark_short()
+  keep_proof(&c, &cache, short, 0, 0)
+  cache.made == before
 }
 
 // A run has a different number in another process. Its length and the digests of the types identify it there too.

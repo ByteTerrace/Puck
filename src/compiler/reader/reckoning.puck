@@ -469,7 +469,7 @@ export positional fn has_numbers(c: &Writing.Writer, type: u32) -> bool {
     if c.s.row(of).is.marks & .sized == .none { return false }
     of = c.s.row(of).is.of
   }
-  while c.s.row(of).is.form == .array bound Desks.most_nested { of = c.s.row(of).is.of }
+  of = c.s.cell_of(of)
   return all(for one in c.draft.atoms_of(of) { is_number(c.s.row(one).is.form) })
 }
 

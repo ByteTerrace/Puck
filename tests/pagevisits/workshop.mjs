@@ -41,28 +41,28 @@ try {
   await command('Emulation.setDeviceMetricsOverride', { width: 1641, height: 1261, deviceScaleFactor: 1, mobile: false });
   await command('Page.navigate', { url: new URL('/workshop.html?world=pinball', home).href });
   await until('the file browser', () => look(`Boolean(${source}?.value && document.querySelector('button.source[title$="/field.puck"]'))`));
-  const trigger = id => `document.querySelector('#${id} > button')`;
-  const build = trigger('build'), feedback = "document.querySelector('#build [role=status]')";
+  const build = "document.querySelector('.build-button')";
+  const feedback = "document.querySelector('.written :is(.build-says, .build-runs, .build-good, .build-bad)')";
   const buildBox = `${build}.getBoundingClientRect().toJSON()`;
   const resting = await look(buildBox);
-  assert.equal(await look(`document.querySelector('.written #build > button')?.textContent`), 'Build');
+  assert.equal(await look(`document.querySelector('.written .build-button')?.textContent`), 'Build');
   assert.equal(await look(`${build}.click(); ${feedback}.innerText`), 'Building…');
   await until('world build progress', () => look(`${build}.disabled && ${build}.textContent === 'Build' &&
-    getComputedStyle(${feedback}, '::after').height === '2px' && ${feedback}.offsetWidth > 40`));
+    getComputedStyle(${feedback}, '::before').animationName === 'sign-turns' && ${feedback}.offsetWidth > 40`));
   assert.deepEqual(await look(buildBox), resting);
-  await until('world build finished', () => look(`${build}.dataset.state === 'ready' && !${build}.disabled &&
+  await until('world build finished', () => look(`!${build}.disabled &&
     ${feedback}.innerText === 'Succeeded' && ${feedback}.offsetWidth > 0 &&
-    getComputedStyle(${feedback}, '::before').content.includes('✓')`));
+    getComputedStyle(${feedback}, '::before').maskImage.startsWith('url')`));
   assert.deepEqual(await look(buildBox), resting);
   assert.equal(await look("!!document.querySelector('button.step')"), true);
   console.log('Build shows progress and confirms a paused world started');
-  const commands = "document.querySelector('#commands input[role=combobox]')";
-  const results = "document.querySelector('#command-results:popover-open')";
-  await look(`${commands}.focus()`);
-  await until('commands below the header field', () => look(`(() => {
-    const field = ${commands}.getBoundingClientRect(), box = ${results}?.getBoundingClientRect();
-    return ${commands}.matches(':focus') && ${results}?.querySelector('[role=option]') &&
-      box.top >= field.bottom && box.top < field.bottom + 10 && Math.abs(box.left - field.left) < 1;
+  const commands = "document.querySelector('.palette-find')", results = "document.querySelector('.palette-rows')";
+  await look(`document.querySelector('button.commands').click()`);
+  await until('commands over the button in the header', () => look(`(() => {
+    const over = document.querySelector('.palette')?.getBoundingClientRect();
+    const button = document.querySelector('button.commands').getBoundingClientRect();
+    return ${commands}?.matches(':focus') && ${results}?.querySelector('[role=option]') &&
+      Math.abs(over.top - button.top) < 12 && Math.abs(over.left + over.right - button.left - button.right) < 2;
   })()`));
   await command('Input.insertText', { text: 'go to file' });
   await until('filtered commands', () => look(`${results}?.querySelectorAll('[role=option]').length === 2 &&
@@ -77,36 +77,39 @@ try {
   })()`));
   await look(`${files}.querySelector('.pick-close').click()`);
   console.log('The header filters commands and hands focus to Go to file');
-  assert.deepEqual(await look(`[...document.querySelectorAll('.bar > div[id]')].map(e => e.id).slice(-4)`),
-    ['export', 'layout', 'settings', 'help']);
-  for (const id of ['export', 'layout', 'settings', 'help']) {
-    const button = trigger(id), menu = `${button}.popoverTargetElement`;
+  const tools = ['exports', 'layouts', 'settings', 'helps'];
+  assert.deepEqual(await look(`[...document.querySelectorAll('.bar button')].map(e => e.className).slice(-4)`), tools);
+  for (const [id, title] of [['exports', 'Export'], ['layouts', 'Layout'], ['settings', 'Settings'], ['helps', 'Help']]) {
+    const button = `document.querySelector('.bar button.${id}')`, menu = "document.querySelector('.bar [role=dialog], .bar dialog')";
     assert.equal(await look(`getComputedStyle(${button}).backgroundColor`),
-      await look(`getComputedStyle(${trigger('layout')}).backgroundColor`), id + ' has the same resting state as Layout');
+      await look(`getComputedStyle(document.querySelector('.layouts')).backgroundColor`), id + ' has the same resting state as Layout');
     await look(`${button}.click()`);
-    await until(id + ' panel', () => look(`${menu}.matches(':popover-open') && ${menu}.querySelector('h2')?.textContent.toLowerCase() === '${id}'`));
-    if (id === 'export') {
+    await until(id + ' panel', () => look(`${menu}?.querySelector('h2')?.textContent === '${title}'`));
+    if (id === 'exports') {
       assert.deepEqual(await look(`[...${menu}.querySelectorAll('.export-targets button')].map(b => b.textContent)`),
         ['Source', 'Linux', 'UEFI', 'Web', 'Windows']);
       assert.equal(await look(`${menu}.querySelector('.export-targets [aria-pressed=true]').textContent`), 'Source');
-      assert.equal(await look(`${menu}.querySelector('.first').textContent`), 'Download source ZIP');
+      assert.equal(await look(`${menu}.querySelector('.export-go').textContent`), 'Download source ZIP');
       assert.equal(await look(`${menu}.textContent.includes('Save ZIP')`), false);
       await look(`${menu}.querySelector('.for-web').click()`);
-      assert.equal(await look(`${menu}.querySelector('.first').textContent`), 'Build web ZIP');
+      assert.equal(await look(`${menu}.querySelector('.export-go').textContent`), 'Build web ZIP');
       await look(`${menu}.querySelector('.for-windows').click()`);
-      assert.equal(await look(`${menu}.querySelector('.first').textContent`), 'Build Windows ZIP');
+      assert.equal(await look(`${menu}.querySelector('.export-go').textContent`), 'Build Windows ZIP');
     }
     await look(`${menu}.querySelector('.sheet-close').click()`);
-    await until(id + ' closed', () => look(`!${menu}.matches(':popover-open')`));
+    await until(id + ' closed', () => look(`!${menu}`));
   }
   console.log('Each toolbar button opens a named panel with a working close control');
-  const speed = trigger('speed');
-  await look(`${speed}.click(); document.querySelector('#speed [popover] button').click()`);
-  assert.equal(await look(`${speed}.textContent`), '0.25×');
-  await look(`${speed}.click(); document.querySelector('#custom-rate').value = '0'; document.querySelector('#speed form').requestSubmit()`);
-  assert.equal(await look(`${speed}.textContent`), '0.25×');
-  await look(`document.querySelector('#custom-rate').value = '0.75'; document.querySelector('#speed form').requestSubmit()`);
-  assert.equal(await look(`${speed}.textContent`), '0.75×');
+  const speed = "document.querySelector('button.pace')", rate = "document.querySelector('input[name=custom-rate]')";
+  const own = text => look(`${rate}.value = '${text}'; ${rate}.dispatchEvent(new Event('input', { bubbles: true })); ${rate}.form.requestSubmit()`);
+  await look(`${speed}.click()`);
+  await look(`[...document.querySelectorAll('.menu button')].find(one => one.textContent === '0.25×').click()`);
+  assert.equal(await look(`${speed}.textContent`), '0.25× ▾');
+  await look(`${speed}.click()`);
+  await own('0');
+  assert.equal(await look(`${speed}.textContent`), '0.25× ▾');
+  await own('0.75');
+  assert.equal(await look(`${speed}.textContent`), '0.75× ▾');
   assert.equal(await look(`Boolean(document.querySelector('button.step'))`), true);
   console.log('Preset and custom speeds leave Step available and reject zero');
   const map = `${root}.querySelector('.map-sheet')`;
@@ -167,29 +170,39 @@ try {
     scope.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
   await until('standard library', () => look(`Boolean(document.querySelector('.files button.source[title*="/src/std/"]'))`));
+  // Only an edit gives Build something to do there. It goes again at the end.
+  const library = '/src/std/hashing/fnv.puck';
+  await look(`document.querySelector('.files button.source[title="${library}"]').click()`);
+  await until(library, () => look(`document.querySelector('.desk .current').textContent.includes('fnv') && ${source}.value.includes('module Fnv')`));
+  await look(`${source}.focus(); ${source}.setSelectionRange(0, 0); document.dispatchEvent(new Event('selectionchange'))`);
+  await command('Input.insertText', { text: ' ' });
+  await until('an edit', () => look(`${source}.value.startsWith(' ')`));
   await look(`${build}.click()`);
-  await until('compiler worker', () => look(`${build}.dataset.state === 'building' && ${build}.textContent === 'Cancel'`));
-  assert.equal(await look(`getComputedStyle(${feedback}, '::after').height`), '2px');
+  await until('a build', () => look(`${build}.textContent === 'Cancel'`));
+  assert.equal(await look(`${feedback}.innerText`), 'Building…');
   await look(`${build}.click()`);
   await until('build cancelled', () => look(`${build}.textContent === 'Build' && ${build}.title.includes('Build cancelled')`));
   assert.equal(await look(`${feedback}.innerText`), 'Cancelled');
-  assert.equal(await look(`document.querySelector('.compiler-tools button').hidden`), true);
-  console.log('Cancelling a compiler build leaves the bundled compiler active');
+  assert.equal(await look(`!!document.querySelector('.build-custom')`), false);
+  console.log('Cancelling a build leaves the workshop as it is');
+  await look(`${source}.focus(); ${source}.setSelectionRange(1, 1); document.dispatchEvent(new Event('selectionchange'))`);
+  for (const type of ['keyDown', 'keyUp']) await command('Input.dispatchKeyEvent', { type, key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+  await until('no edit', () => look(`!${source}.value.startsWith(' ')`));
 
   const data = "document.querySelector('dialog[open]')";
   await command('Page.navigate', { url: new URL('/workshop.html?world=doom', home).href });
-  await until('Doom data', () => look(`${data}?.querySelector('h2 code')?.textContent === 'doom'`));
+  await until('Doom data', () => look(`${data}?.querySelector('.data-world')?.textContent === 'doom'`));
   await until('Doom source', () => look(`!!document.querySelector('button.source[title="/worlds/doom/doom.puck"]')`));
   assert.equal(await look(`${data}.querySelector('input[type=file]').name`), 'wad');
-  assert.equal(await look(`${data}.querySelector('details').open`), false);
-  assert.equal(await look(`${data}.querySelector('.first').disabled`), true);
-  assert.equal(await look(`${data}.querySelector('input[aria-label="Launch options text"]').hidden`), false);
+  assert.equal(await look(`${data}.querySelector('.data-more').getAttribute('aria-pressed')`), 'false');
+  assert.equal(await look(`${data}.querySelector('.data-apply').disabled`), true);
+  await look(`${data}.querySelector('.data-more').click()`);
   await look(`(() => {
-    const input = ${data}.querySelector('input[aria-label="Launch options text"]');
+    const input = ${data}.querySelector('input[aria-label="Launch options"]');
     input.value = '-warp 1 3';
     input.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
-  assert.equal(await look(`${data}.querySelector('.first').disabled`), true, 'launch options alone need a WAD');
+  assert.equal(await look(`${data}.querySelector('.data-apply').disabled`), true, 'launch options alone need a WAD');
   // Even without a WAD, Doom draws instructions at 35 Hz. A clear-only
   // submission at the first 60 Hz display step used to park it on black.
   await look(`(() => {
@@ -199,45 +212,46 @@ try {
       window.drewScene = true;
       return draw.apply(this, args);
     };
-    document.querySelector('dialog[open] button.second').click();
+    document.querySelector('dialog[open] .data-no').click();
   })()`);
   await until('paused Doom picture', () => look(`window.drewScene && !!document.querySelector('button.step') &&
-    !!document.querySelector('#world .preview-status:empty')`));
+    !document.querySelector('.stage .loading')`));
   console.log('Doom draws its first scene without a manual step');
   for (const [world, width] of [['humblegamingbrick', 1641], ['humblegamingdeck', 390]]) {
     await command('Emulation.setDeviceMetricsOverride', { width, height: 740, deviceScaleFactor: 1, mobile: false });
     await command('Page.navigate', { url: new URL('/workshop.html?world=' + world, home).href });
-    await until(world + ' data', () => look(`${data}?.querySelectorAll('input[type=file]').length === 4`));
-    assert.equal(await look(`${data}.querySelector('h2 code').textContent`), world.replace('gaming', '-gaming-'));
+    await until(world + ' data', () => look(`${data}?.querySelectorAll('input[type=file]').length === 1`));
+    assert.equal(await look(`${data}.querySelector('.data-world').textContent`), world.replace('gaming', '-gaming-'));
     assert.equal(await look(`${data}.querySelector('input[type=file]').name`), 'cartridge');
-    assert.equal(await look(`${data}.querySelector('.first').disabled`), true);
-    assert.equal(await look(`${data}.querySelector('details').open`), false);
+    assert.equal(await look(`${data}.querySelector('.data-apply').disabled`), true);
+    assert.equal(await look(`${data}.querySelector('.data-more').getAttribute('aria-pressed')`), 'false');
+    await look(`${data}.querySelector('.data-more').click()`);
+    assert.equal(await look(`${data}.querySelectorAll('.data-row').length`), 4);
     assert.equal(await look(`${data}.scrollWidth <= ${data}.clientWidth && ${data}.offsetWidth < innerWidth`), true);
     await look(`(() => {
-      const row = ${data}.querySelector('input[name=cartridge]').closest('.row');
+      const row = ${data}.querySelector('input[name=cartridge]').closest('.data-row');
       const items = new DataTransfer();
       items.items.add(new File(['test'], 'cartridge.bin'));
       row.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: items }));
     })()`);
-    assert.equal(await look(`${data}.querySelector('input[name=cartridge]').files[0].name`), 'cartridge.bin');
-    assert.equal(await look(`${data}.querySelector('input[name=battery]').files.length`), 0);
-    assert.equal(await look(`${data}.querySelector('.first').disabled`), false);
     assert.equal(await look(`${data}.querySelector('.data-file').textContent`), 'cartridge.bin');
+    assert.equal(await look(`${data}.querySelectorAll('.data-pending').length`), 1);
+    assert.equal(await look(`${data}.querySelector('.data-apply').disabled`), false);
     await look(`(() => {
-      const row = ${data}.querySelector('input[name=cartridge]').closest('.row');
+      const row = ${data}.querySelector('input[name=cartridge]').closest('.data-row');
       row.querySelector('.data-undo').click();
       const mode = row.querySelector('select');
-      mode.value = 'text';
+      mode.value = [...mode.options].find(one => one.text === 'Text').value;
       mode.dispatchEvent(new Event('change', { bubbles: true }));
-      const input = row.querySelector('input[type=text]');
-      if (!input.clientWidth) throw new Error('Missing text input');
-      if (row.querySelector('.data-drop').clientWidth) throw new Error('File and text controls overlap');
+      const input = row.querySelector('input.data-text');
+      if (!input?.clientWidth) throw new Error('Missing text input');
+      if (row.querySelector('.data-drop')) throw new Error('File and text controls overlap');
       input.value = 'discard me';
       input.dispatchEvent(new Event('input', { bubbles: true }));
       window.answers = [];
-      document.addEventListener('answer', event => window.answers.push(event.detail.is_yes));
+      document.addEventListener('gives', event => window.answers.push(event.detail.is_yes));
     })()`);
-    assert.equal(await look(`${data}.querySelector('input[name=cartridge]').files.length`), 0);
+    assert.equal(await look(`${data}.querySelector('input[name=cartridge]')`), null);
     if (world === 'humblegamingbrick') {
       for (const type of ['mousePressed', 'mouseReleased']) {
         await command('Input.dispatchMouseEvent', { type, x: 4, y: 4, button: 'left', clickCount: 1 });
@@ -248,7 +262,7 @@ try {
       }
     }
     await until('the data prompt to close', () => look(`!${data} && Boolean(document.querySelector('button.data'))`));
-    for (const close of ['button[aria-label="Close"]', 'button.second']) {
+    for (const close of ['button[aria-label="Close"]', 'button.data-no']) {
       await look(`document.querySelector('button.data').click()`);
       await until('data reopened', () => look(`Boolean(${data}?.querySelector('input[name=cartridge]'))`));
       assert.equal(await look(`[...${data}.querySelectorAll('input')].every(input => !input.value)`), true);
@@ -258,12 +272,13 @@ try {
     assert.deepEqual(await look('window.answers'), [false, false, false]);
     console.log(world + ' dismisses and reopens World data without keeping unsubmitted inputs');
     const [field, value] = world === 'humblegamingbrick' ? ['model', 'dmg-b'] : ['region', 'pal'];
-    const mode = `${data}.querySelector('input[name=${field}]').closest('.row').querySelector('select')`;
-    await look(`document.querySelector('button.data').click(); ${data}.querySelector('summary').click()`);
-    assert.equal(await look(`${mode}.closest('.row').querySelector('.data-drop').clientWidth`), 0);
-    await look(`${mode}.value = '${value}'; ${mode}.dispatchEvent(new Event('change', { bubbles: true }))`);
+    const title = field[0].toUpperCase() + field.slice(1);
+    const mode = `${data}.querySelector('select[aria-label=${title}]')`;
+    await look(`document.querySelector('button.data').click(); ${data}.querySelector('.data-more').click()`);
+    assert.equal(await look(`${mode}.closest('.data-row').querySelector('input[type=file]')`), null);
+    await look(`${mode}.value = [...${mode}.options].find(one => one.text === '${value.toUpperCase()}').value; ${mode}.dispatchEvent(new Event('change', { bubbles: true }))`);
     assert.equal(await look(`${data}.querySelector('.data-count').textContent`), '1 pending');
-    await look(`${data}.querySelector('.first').click()`);
+    await look(`${data}.querySelector('.data-apply').click()`);
     // Check the value after a reload so an update to just the control cannot pass.
     await until('stored ' + field, () => look(`new Promise(resolve => {
       const open = indexedDB.open('puck', 1);
@@ -277,10 +292,10 @@ try {
     })`));
     await command('Page.reload');
     await until('reloaded ' + world, () => look(`!window.answers && Boolean(document.querySelector('button.data'))`));
-    await look(`document.querySelector('button.data').click()`);
-    assert.equal(await look(`${mode}.value`), value);
-    assert.equal(await look(`${mode}.closest('.row').querySelector('.data-status').textContent`), 'Saved');
-    await look(`${data}.querySelector('.second').click()`);
+    await look(`document.querySelector('button.data').click(); ${data}.querySelector('.data-more').click()`);
+    assert.equal(await look(`${mode}.selectedOptions[0].text`), value.toUpperCase());
+    assert.equal(await look(`${mode}.closest('.data-row').querySelector('.data-saved').textContent`), 'Saved');
+    await look(`${data}.querySelector('.data-no').click()`);
     console.log(world + ' remembers the applied ' + field);
   }
   // The window of a phone has no whole number of pixels, and the canvas has. The place must not follow the canvas.
@@ -297,7 +312,7 @@ try {
 
   await command('Emulation.setTouchEmulationEnabled', { enabled: true });
   await command('Page.navigate', { url: new URL('/?world=pinball', home).href });
-  const editCode = "document.querySelector('#editing button')";
+  const editCode = "document.querySelector('.edit, .edit-done')";
   const reading = `${source}?.readOnly && ${source}.inputMode === 'none' && ${editCode}?.textContent === 'Edit'`;
   await until('touch browsing', () => look(`location.pathname === '/' && ${reading} && ${editCode}.offsetWidth`));
   const tap = await look(`(() => {
@@ -320,11 +335,12 @@ try {
 
   await command('Emulation.setDeviceMetricsOverride', { width: 1641, height: 900, deviceScaleFactor: 1, mobile: false });
   await command('Page.navigate', { url: new URL('/workshop.html?world=pinball', home).href });
-  await until('the list of worlds', () => look(`document.querySelector('.world-button')?.click() ||
-    Boolean(document.querySelector('#workshop-menu button.world'))`));
-  assert.deepEqual(await look(`[...document.querySelectorAll('#workshop-menu button.world')].map(one => one.textContent)`),
+  await until('the button of the worlds', () => look(`document.querySelector('.world-button')?.textContent.includes('pinball')`));
+  await look(`document.querySelector('.world-button').click()`);
+  await until('the list of worlds', () => look(`Boolean(document.querySelector('.menu-wide .menu-title:last-of-type ~ button'))`));
+  assert.deepEqual(await look(`[...document.querySelectorAll('.menu-wide .menu-title:last-of-type ~ button')].map(one => one.textContent)`),
     ['doom', 'humble-gaming-brick', 'humble-gaming-deck', 'pinball']);
-  assert.equal(await look("document.querySelector('#workshop-menu button.world[aria-current]')?.textContent"), 'pinball');
+  assert.equal(await look("document.querySelector('button.menu-current')?.textContent"), 'pinball');
   console.log('The picker sorts world titles alphabetically and marks the current world');
   // Reproduce a file restored by Undo alongside a real edit. Only the duplicate
   // should disappear after the saved program and the sources agree again.
@@ -352,8 +368,8 @@ try {
   })()`);
   assert.deepEqual(await records(true), [true, true]);
   await command('Page.reload');
-  await until('Pinball rebuild', () => look("document.querySelector('#world .preview-status')?.innerText === 'Building game…'"));
-  await until('Pinball picture', () => look("!!document.querySelector('#world .preview-status:empty')"));
+  await until('Pinball rebuild', () => look("document.querySelector('.stage .loading')?.innerText === 'Building game…'"));
+  await until('Pinball picture', () => look("!document.querySelector('.stage .loading')"));
   await until('duplicate retired', async () => !(await records(false))[0]);
   assert.deepEqual(await records(false), [false, true]);
   console.log('Pinball keeps the changed file and drops the duplicate after rebuilding');
@@ -369,8 +385,8 @@ try {
         throw new RangeError('WebAssembly.Memory(): could not allocate memory');
       }
     };
-    document.querySelector('dialog[open] button.second').click();
+    document.querySelector('dialog[open] .data-no').click();
   })()`);
   await until('memory recovery instructions', () => look(
-    "document.querySelector('#world .preview-status')?.innerText.includes('reopen the game in a new tab')"));
+    "document.querySelector('.stage .loading')?.innerText.includes('reopen the game in a new tab')"));
 } finally { await close(); }

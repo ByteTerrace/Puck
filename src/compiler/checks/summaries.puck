@@ -322,6 +322,55 @@ export positional fn gaps(all: Modules.Sentences) -> Gaps {
   return made
 }
 
+/// How a function that was judged whole rests on one that was not ([Gaps]), by what it calls. One that is not judged
+/// itself rests on nothing here, and a call through a table is not followed, since nobody knows what it calls.
+export enum Resting: u8 {
+  none = 0    /// No function that it calls, itself or through others, was left unjudged.
+  calls = 1   /// It calls such a function.
+  above = 2   /// It calls one that calls one, or that does so through others.
+}
+
+// Of the second entry of [Verb.read] too, outside the byte of the [Gaps]: [runs_again] and [runs_always] take any bit of
+// that byte for a part of the code that is not known, and what a function rests on says nothing of that.
+const rests_calls: u64 = 0x400
+const rests_above: u64 = 0x800
+
+/// How the function that says [all] rests on one that was not judged whole.
+export positional fn resting(all: Modules.Sentences) -> Resting {
+  for one in 0..all.count {
+    let row = said(all, one)
+    if verb(row.what) != u32(Verb.read) { continue }
+    if row.by.rest & rests_calls != 0 { return .calls }
+    if row.by.rest & rests_above != 0 { return .above }
+  }
+  return .none
+}
+
+/// [row] with [how] its function rests on one that was not judged whole, where it is the sentence that its code was
+/// read, and unchanged else. Whoever imports the module reads it there.
+export positional fn with_resting(row: Modules.Kept, how: Resting) -> Modules.Kept {
+  let what = Entry(rest = row.words.y)
+  if verb(what) != u32(Verb.read) { return row }
+  let bits = if how == .calls then rests_calls else if how == .above then rests_above else 0u64
+  var made = row
+  let words: u64x4 = (row.words.x, row.words.y, row.words.z, (row.words.w & ~(rests_calls | rests_above)) | bits)
+  made.words = words
+  return made
+}
+
+example {
+  let row = read_row(.work, true, true)
+  let rows = stack([with_resting(row, .above)])
+  resting(Modules.direct(&rows)) == .above and gaps(Modules.direct(&rows)) == .work
+  runs_again(Modules.direct(&rows))
+  rows[0] = with_resting(rows[0], .calls)
+  resting(Modules.direct(&rows)) == .calls
+  rows[0] = with_resting(rows[0], .none)
+  resting(Modules.direct(&rows)) == .none and rows[0].words.w == row.words.w
+  rows[0] = with_resting(read_row(.none, false, true), .calls)
+  runs_always(Modules.direct(&rows)) and not runs_again(Modules.direct(&rows))
+}
+
 /// Whether nobody can say what the function that says [all] does ([Gaps.unread]). Whoever rests something on that says
 /// nothing of it.
 export positional fn is_lost(all: Modules.Sentences) -> bool { return gaps(all) & .unread != .none }

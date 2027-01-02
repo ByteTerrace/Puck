@@ -1,0 +1,181 @@
+/// Signs a package for Android with the second form of its signature ([APK Signature Scheme v2](
+/// https://source.android.com/docs/security/features/apksigning/v2)), which every system from Android 7 on checks. It
+/// covers every byte of the file but its own block, which stands before the list of the files.
+///
+/// The key is a number on P-256, and the certificate that the system wants is made of it here and signs itself: Android
+/// asks nobody who made an app, only that the next version has the same certificate. A signature has chance in it, so
+/// another certificate of the same key has other bytes, and a phone refuses it. Whoever makes one has to keep it.
+module AndroidSignatures
+import Lists
+import NetCurves
+import Sha256
+import Supplies
+import Texts
+
+export const key_bytes: u64 = 32
+const public_bytes: u64 = 65
+const chunk_bytes: u64 = 1 << 20
+const ecdsa_with_sha256: u32 = 0x0201
+const scheme: u32 = 0x7109871A
+const magic: [u8] = "APK Sig Block 42"
+const end_sign: u32 = 0x06054B50
+const end_bytes: u64 = 22
+// Where the last record of a ZIP file says at which byte its list begins.
+const list_at: u64 = 16
+
+/// What a certificate says of its key.
+export struct Issuer { name: [u8] from: [u8] until: [u8] }
+
+// ---- The certificate (RFC 5280, in the DER of X.690)
+
+const ec_public_key: [u8] = "\x06\x07\x2A\x86\x48\xCE\x3D\x02\x01"
+const prime256v1: [u8] = "\x06\x08\x2A\x86\x48\xCE\x3D\x03\x01\x07"
+const signed_with: [u8] = "\x06\x08\x2A\x86\x48\xCE\x3D\x04\x03\x02"
+const common_name: [u8] = "\x06\x03\x55\x04\x03"
+
+const of_number = 0x02
+const of_bits = 0x03
+const of_utf8 = 0x0C
+const of_time = 0x18
+const of_list = 0x30
+const of_set = 0x31
+
+// Returns [bytes] with their tag and length in front.
+positional fn der(room: &Supplies.Supply, tag: u8, bytes: [u8]) -> [u8] {
+  let n = length(bytes)
+  let head = stack(Lists.List(u8))
+  room.push(&head, tag)
+  if n < 0x80 {
+    room.push(&head, u8(clamp(n)))
+  } else if n < 0x100 {
+    room.push_all(&head, [0x81u8, u8(clamp(n))])
+  } else {
+    room.push_all(&head, [0x82u8, u8((n >> 8) & 255), u8(n & 255)])
+  }
+  return room.joined([head.used(), bytes])
+}
+
+// A number that is not negative, with the highest byte first. A zero goes before a byte that would read as a sign.
+positional fn der_number(room: &Supplies.Supply, bytes: [u8]) -> [u8] {
+  var rest = bytes
+  while length(rest) > 1 and (rest[0] else 1) == 0 bound 64 { rest = rest[1..] else "" }
+  return der(&room, of_number, if (rest[0] else 0) >= 0x80 then room.joined(["\0", rest]) else rest)
+}
+
+positional fn bit_string(room: &Supplies.Supply, bytes: [u8]) -> [u8] {
+  return der(&room, of_bits, room.joined(["\0", bytes]))
+}
+
+positional fn public_info(room: &Supplies.Supply, public: [u8; public_bytes]) -> [u8] {
+  let kind = der(&room, of_list, room.joined([ec_public_key, prime256v1]))
+  return der(&room, of_list, room.joined([kind, bit_string(&room, public)]))
+}
+
+// Signs [bytes] in the form of a certificate: both numbers of the signature in one list.
+positional fn signed(room: &Supplies.Supply, key: [u8; key_bytes], public: [u8; public_bytes], bytes: [u8]) -> [u8]? {
+  let digest = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = bytes, out = digest)
+  let both = stack([u8; 64])
+  if not NetCurves.sign(key, public, digest, both) { return none }
+  return der(&room, of_list, room.joined([der_number(&room, both[0..32]), der_number(&room, both[32..64])]))
+}
+
+/// Makes a certificate of [key], other bytes each time. Returns `none` if the key is none, or if the system does not
+/// sign.
+export positional fn certificate(room: &Supplies.Supply, key: [u8; key_bytes], by: Issuer) -> [u8]? {
+  let public = stack([u8; public_bytes])
+  if not NetCurves.public_of(key, public) { return none }
+  let how = der(&room, of_list, signed_with)
+  let named = der(&room, of_list, room.joined([common_name, der(&room, of_utf8, by.name)]))
+  let name = der(&room, of_list, der(&room, of_set, named))
+  let time = der(&room, of_list, room.joined([der(&room, of_time, by.from), der(&room, of_time, by.until)]))
+  let body = der(
+    &room,
+    of_list,
+    room.joined([der_number(&room, "\x01"), how, name, time, name, public_info(&room, public)]),
+  )
+  let signature = signed(&room, key, public, body) else { return none }
+  return der(&room, of_list, room.joined([body, how, bit_string(&room, signature)]))
+}
+
+// ---- The block
+
+// Returns [bytes] with their number in front, as the scheme has every part.
+positional fn counted(room: &Supplies.Supply, bytes: [u8]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  room.push_bytes(&to, u32(clamp(length(bytes), 0, 1 << 30)))
+  room.push_all(&to, bytes)
+  return to.used()
+}
+
+positional fn numbered(room: &Supplies.Supply, number: u32, bytes: [u8]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  room.push_bytes(&to, number)
+  room.push_all(&to, bytes)
+  return to.used()
+}
+
+// The digest of all parts of the file: of each piece of a MiB on its own, and then of those digests.
+positional fn digest_of(room: &Supplies.Supply, parts: [[u8]], to: &[u8; Sha256.digest_bytes]) {
+  let all = stack(Lists.List(u8))
+  var count: u32 = 0
+  for part in parts {
+    var rest = part
+    while length(rest) > 0 bound 1 << 20 {
+      let piece = rest[0..min(length(rest), chunk_bytes)]
+      let h = stack(Sha256.Hasher(u8))
+      Sha256.begin(h = &h)
+      Sha256.update(h = &h, data = "\xA5")
+      Sha256.update(h = &h, data = numbered(&room, u32(clamp(length(piece))), ""))
+      Sha256.update(h = &h, data = piece)
+      let digest = stack([u8; Sha256.digest_bytes])
+      Sha256.finish(h = &h, out = digest)
+      room.push_all(&all, digest)
+      wrap(count += 1)
+      rest = rest[length(piece)..]
+    }
+  }
+  Sha256.hash(data = room.joined(["\x5A", numbered(&room, count, all.used())]), out = to)
+}
+
+/// Returns the ZIP file [zip], which has no note at its end, signed with the private [key], which [certified] is a
+/// certificate of. Returns `none` if it is no such file, if the certificate is of another key, or if the system does
+/// not sign.
+export fn sign(room: &Supplies.Supply, zip: [u8], key: [u8; key_bytes], certified: [u8]) -> [u8]? {
+  let public = stack([u8; public_bytes])
+  if length(zip) < end_bytes or not NetCurves.public_of(key, public) { return none }
+  if Texts.find(text = certified, part = public_info(&room, public)) == none { return none }
+  let end_at = length(zip) - end_bytes
+  let end = zip[end_at..]
+  if (load(u32, end[0..4] else stack([u8; 4]))) != end_sign { return none }
+  let list_from: u64 = load(u32, end[list_at..list_at + 4] else stack([u8; 4]))
+  let files = zip[0..list_from] else { return none }
+  let list = zip[list_from..end_at] else { return none }
+  // The record at the end is taken as it is without the block, so the block need not know how long it is itself.
+  let digest = stack([u8; Sha256.digest_bytes])
+  digest_of(&room, [files, list, end], digest)
+  let data = room.joined([
+    counted(&room, counted(&room, numbered(&room, ecdsa_with_sha256, counted(&room, digest)))),
+    counted(&room, counted(&room, certified)),
+    counted(&room, "")
+  ])
+  let signature = signed(&room, key, public, data) else { return none }
+  let signer = room.joined([
+    counted(&room, data),
+    counted(&room, counted(&room, numbered(&room, ecdsa_with_sha256, counted(&room, signature)))),
+    counted(&room, public_info(&room, public))
+  ])
+  let pair = numbered(&room, scheme, counted(&room, counted(&room, signer)))
+  let block = stack(Lists.List(u8))
+  let most = 1 << 20
+  let size = u64(clamp(8 + length(pair) + 8 + length(magic), 0, most))
+  room.push_bytes(&block, size)
+  room.push_bytes(&block, u64(clamp(length(pair), 0, most)))
+  room.push_all(&block, pair)
+  room.push_bytes(&block, size)
+  room.push_all(&block, magic)
+  let moved = stack(Lists.List(u8))
+  room.push_bytes(&moved, u32(clamp(list_from + block.count)))
+  let to = room.joined([files, block.used(), list, end[0..list_at], moved.used(), end[list_at + 4..]])
+  return if room.short then none else to
+}

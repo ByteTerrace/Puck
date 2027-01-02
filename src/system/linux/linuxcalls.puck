@@ -1,0 +1,10 @@
+/// The numbers of the calls of Linux that go past the C library, which has no name for them or not everywhere, and the
+/// flag of `open` whose bit is another one. They differ from one processor to the other, so the target of a program
+/// binds them.
+interface LinuxCalls {
+  fn futex() -> i64
+  /// Reads the names in a folder. The C library of Android has it under no name.
+  fn getdents64() -> i64
+  /// `O_DIRECTORY`.
+  fn directory_only() -> i32
+}

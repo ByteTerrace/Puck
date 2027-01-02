@@ -335,12 +335,7 @@ fn forks(room: &Supplies.Supply, m: &Pir.Module, body: &Pir.Body) -> bool {
   let is_other = Forks.run(&f, &m, body, &to)
   if f.room.short { room.mark_short() }
   if not is_other { return false }
-  body.steps = to.steps.used()
-  body.values = to.values.used()
-  body.regions = to.regions.used()
-  body.operands = to.operands.used()
-  body.numbers = to.numbers.used()
-  body.names = to.names.used()
+  to.show_in(&body)
   return true
 }
 

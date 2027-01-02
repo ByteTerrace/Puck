@@ -42,6 +42,7 @@ export positional fn key_of(
     u32(u8(goal.platform)),
     if goal.executable then 1 else 0,
     if goal.returns then 1 else 0,
+    if goal.embarks then 1 else 0,
     if goal.wider then 1 else 0
   ])
   let shape = keys.key_of(&m, names, f, target)
@@ -50,7 +51,7 @@ export positional fn key_of(
   room.push_all(&all, shape)
   named(&m, f.name, &all, &room)
   for symbol in keys.steps.names.met.used() { named(&m, symbol, &all, &room) }
-  return CacheDigests.digest(&room, all.used())
+  return if room.short then "" else CacheDigests.digest(&room, all.used())
 }
 
 // Puts the name of [symbol] behind [to], with its length in front.
@@ -65,7 +66,8 @@ positional fn named(m: &Pir.Module, symbol: u32, to: &Lists.List(u8), room: &Sup
 positional fn pass(p: &Pens.Pen, it: &Linked.Fresh) {
   it.bytes = p.long_text(it.bytes)
   it.steps = p.list(items = it.steps, each = (one) {
-    let does = Unwinding.Does(p.byte(u8(one.does))) else .saves
+    var does = Unwinding.Does.saves
+    if let got = Unwinding.Does(p.byte(u8(one.does))) { does = got } else { p.short = true }
     let register = u8(p.byte(one.register) & 0xFF)
     let part = u8(p.byte(one.part) & 0xFF)
     Unwinding.Step(does = does, register = register, part = part, bytes = p.word(one.bytes))
@@ -82,7 +84,7 @@ positional fn pass(p: &Pens.Pen, it: &Linked.Fresh) {
     link.at = p.word(one.at)
     link.next = p.word(one.next)
     link.past = wrap(i32(p.word(wrap(u32(one.past)))))
-    link.sort = CodeNames.Sort(p.byte(u8(one.sort))) else .function
+    if let got = CodeNames.Sort(p.byte(u8(one.sort))) { link.sort = got } else { p.short = true }
     link.called = p.flag(one.called)
     link.kind = u8(p.byte(one.kind) & 0xFF)
     link.name = p.string(one.name)
@@ -94,7 +96,8 @@ positional fn pass(p: &Pens.Pen, it: &Linked.Fresh) {
   })
   it.told = p.list(items = it.told, each = (one) {
     let at = p.word(one.at)
-    let mark = Notes.Mark(p.word(u32(one.mark))) else .end
+    var mark = Notes.Mark.end
+    if let got = Notes.Mark(p.word(u32(one.mark))) { mark = got } else { p.short = true }
     Emitted.Told(at = at, mark = mark, number = p.long(one.number))
   })
   it.line = p.word(it.line)
@@ -121,7 +124,7 @@ export positional fn read(room: &Supplies.Supply, text: [u8], made: &Linked.Fres
   let p = stack(Pens.Pen)
   p.read(text, &room.from)
   pass(&p, &made)
-  return p.is_whole()
+  return p.is_whole() and length(p.bytes.rest) == 0
 }
 
 // Two callers with the same steps, which call two functions that are alike.
@@ -167,4 +170,27 @@ example {
   room.open(&arena.source)
   let first = key_in_twins(&room, 2)
   first != "" and first != key_in_twins(&room, 3)
+  // A short room gives no key, and trailing bytes or unknown tags are refused on read.
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = twins, to = &m, told = &told, from = &room.from)
+  let keys = stack(CachedCode.Keys)
+  keys.begin(&m, &room)
+  let names = CodeNames.index(&room, &m)
+  let f = m.functions.get(2) else { return false }
+  let short = stack(Supplies.Supply)
+  short.open(&arena.source)
+  short.mark_short()
+  key_of(&keys, &m, names, f, Linked.Goal(), .x64, &short) == ""
+  let fresh = stack(Linked.Fresh)
+  fresh.steps = stack([Unwinding.Step(does = .saves)])
+  let raw = written(&room, &fresh)
+  length(raw) != 0
+  let back = stack(Linked.Fresh)
+  read(&room, raw, &back)
+  not read(&room, room.joined([raw, "x"]), &back)
+  let bad = room.copy(raw)
+  // Right after the empty bytes length (4) and step list count (4) stands `Unwinding.Does`.
+  bad[8] = 99 else { return false }
+  not read(&room, bad, &back)
 }

@@ -1,34 +1,138 @@
-/// A page of the web starts no program ([Processes]), and says so each time.
+/// Other programs in a page of the web ([Processes]). A program there is a WebAssembly module in a file, and the page
+/// runs it over the files of this one, in turns with it and with memory of its own. Only a page that lets its programs
+/// start others does that, as for a command that builds (`spec/web.md` §5). Any other one refuses each start with the
+/// number for `not_supported`.
+///
+/// A program there reads nothing (`streams.puck`), so an input is refused, and so are the number of a file as a stream
+/// and a program that outlives this one.
 module WebProcesses implements Processes
 import Services
 
+unsafe {
+  foreign sysv "page" {
+    fn child_word(text: ptr, count: u64)
+    fn child_start(path: ptr, count: u64, folder: ptr, folder_count: u64, streams: u32) -> i64
+    fn child_wait(child: u32, time: u64) -> i64
+    fn child_end(child: u32)
+    fn child_forget(child: u32)
+    fn child_ready(child: u32, time: u64) -> u32
+    fn child_read(child: u64, to: ptr, room: u64) -> i64
+  }
+}
+
+// The numbers of Linux (errno.h).
+const eio: u32 = 5
 const not_supported: u32 = 95
+const millisecond_ns = 1000000
+const never: u64 = greatest(u64)
+
+// What [child_start] gets for the streams: which of them are pipes, and which go where those of this program go.
+const pipes_output = 1
+const pipes_errors = 2
+const owns_output = 4
+const owns_errors = 8
 
 fn refused() -> Services.Answer { return Services.Answer(code = not_supported) }
 
-export fn start(what: &Services.Launch, to: &Services.Running) -> u32 { return not_supported }
-
-export fn wait(running: &Services.Running, milliseconds: u32) -> Services.Ended {
-  return Services.Ended(is_over = true, code = not_supported)
+positional fn told(number: i64) -> Services.Answer {
+  if number >= 0 { return Services.Answer(value = u64(number)) }
+  return Services.Answer(code = u32(-number) else eio)
 }
 
-export fn end_all(running: &Services.Running) -> u32 { return not_supported }
+// The page has nanoseconds, and the greatest number stands for no limit in both.
+positional fn time_of(milliseconds: u32) -> u64 {
+  return if milliseconds == greatest(u32) then never else u64(milliseconds) * millisecond_ns
+}
 
-export fn let_go(running: &Services.Running) { }
+example {
+  time_of(3) == 3000000 and time_of(greatest(u32)) == never
+}
+
+// Returns what [child_start] gets for the streams of [what], or `none` for an input and for one that leads to a file.
+positional fn streams_of(what: Services.Launch) -> u32? {
+  let own_output = u64(Services.Standard.output)
+  let own_errors = u64(Services.Standard.error)
+  var all: u32 = 0
+  if what.input != 0 { return none }
+  if what.output == Services.piped {
+    all = all | pipes_output
+  } else if what.output == own_output {
+    all = all | owns_output
+  } else if what.output != 0 {
+    return none
+  }
+  if what.errors == Services.piped {
+    all = all | pipes_errors
+  } else if what.errors == own_errors {
+    all = all | owns_errors
+  } else if what.errors != 0 {
+    return none
+  }
+  return all
+}
+
+example {
+  let what = stack(Services.Launch(output = Services.piped, errors = u64(Services.Standard.error)))
+  streams_of(what) == pipes_output | owns_errors
+  what.errors = 7
+  streams_of(what) == none
+  what.errors = 0
+  what.input = Services.piped
+  streams_of(what) == none
+}
+
+export fn start(what: &Services.Launch, to: &Services.Running) -> u32 {
+  let streams = streams_of(what) else { return not_supported }
+  unsafe {
+    for word in what.words { child_word(text = address(word), count = length(word)) }
+    let made = told(child_start(
+      path = address(what.path),
+      count = length(what.path),
+      folder = address(what.folder),
+      folder_count = length(what.folder),
+      streams = streams,
+    ))
+    if made.code != 0 { return made.code }
+    let child = u32(made.value) else { return eio }
+    // The pipe goes by the number of its program.
+    let has_pipe = streams & (pipes_output | pipes_errors) != 0
+    to = Services.Running(process = child, output = if has_pipe then made.value else 0)
+  }
+  return 0
+}
+
+export fn wait(running: &Services.Running, milliseconds: u32) -> Services.Ended {
+  let code = unsafe { child_wait(child = running.process, time = time_of(milliseconds)) }
+  if code < 0 { return Services.Ended() }
+  // The signal stands above the code.
+  return Services.Ended(is_over = true, code = u32(code & greatest(u32)), signal = u32(code >> 32))
+}
+
+export fn end_all(running: &Services.Running) -> u32 {
+  unsafe { child_end(child = running.process) }
+  return 0
+}
+
+export fn let_go(running: &Services.Running) { unsafe { child_forget(child = running.process) } }
 
 export fn detach(what: &Services.Launch, to: &Services.Running) -> Services.Answer { return refused() }
 
-/// It has no number either.
+/// It has no number.
 export fn own() -> u32 { return 0 }
 
 export fn began(process: u32) -> Services.Answer { return refused() }
 
 export fn end_one(process: u32, began: u64) -> u32 { return not_supported }
 
-export fn ready(running: &Services.Running, milliseconds: u32) -> Services.Answer { return refused() }
+export fn ready(running: &Services.Running, milliseconds: u32) -> Services.Answer {
+  return Services.Answer(value = unsafe { u64(child_ready(child = running.process, time = time_of(milliseconds))) })
+}
 
-export fn read(pipe: u64, to: &[u8]) -> Services.Answer { return refused() }
+export fn read(pipe: u64, to: &[u8]) -> Services.Answer {
+  return unsafe { told(child_read(child = pipe, to = address(to), room = length(to))) }
+}
 
 export fn write(pipe: u64, bytes: [u8]) -> Services.Answer { return refused() }
 
+/// What the program said is kept until [let_go].
 export fn close(pipe: u64) { }
