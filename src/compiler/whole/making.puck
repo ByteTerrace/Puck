@@ -622,6 +622,8 @@ positional fn made(h: &Making, order: Order) -> bool {
       return said(&h, "puckc bug reading generated tests. Report with the smallest failing program. ", &told)
     }
   }
+  // The lines with `=>` are decided from the tests of the modules, and a wrong one is told with its source.
+  if not lines_hold(&h, order.crew) { return false }
   // All steps are made: a program that runs no examples asks no body again, and none of its sources unless its steps
   // say where they come from. So the front goes before the back takes memory of its own.
   if not order.examples { Sourcing.bare(&h.program, order.tells) }
@@ -651,7 +653,6 @@ positional fn made(h: &Making, order: Order) -> bool {
     cache = kept_in(&h),
   )
   let before = census(&h.steps)
-  if not lines_hold(&h, order.crew) { return false }
   // The passes write over the code that the versions share. So those have none from here on, in front of that: who asks
   // them for some finds nothing, and never what came in its place.
   Polishing.forgets_code(&h.versions.o.m)

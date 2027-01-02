@@ -2522,6 +2522,7 @@ positional fn try_names(r: &Run) {
   try_open_types(&r)
   try_choices(&r)
   try_chosen(&r)
+  try_linked_lines(&r)
   try_faces(&r)
 }
 
@@ -2785,6 +2786,26 @@ positional fn try_faces(r: &Run) {
     false,
     "LAY09: This function cannot be part of the interface",
   )
+}
+
+// A program uses the lines with `=>` of its functions, so `link` refuses one that is wrong.
+positional fn try_linked_lines(r: &Run) {
+  let room = &r.program.room
+  let front: [u8] = "module Main\nexport fn twice(x: u32) -> u32 { return wrap(x * 2) }\nidentity(x: u32) { twice(x = x) => "
+  let end: [u8] = " }\nentry(start: ptr) -> u32 { return twice(x = unsafe { wrap(u32(u64(start))) }) }\n"
+  let words = stack([
+    "link",
+    path(&r, "lines/main.puck"),
+    "--platform",
+    "windows",
+    "--out-file",
+    path(&r, "lines/main.exe")
+  ])
+  write(&r, "lines/main.puck", room.joined([front, "x << 1", end]))
+  says(&r, "a program is linked with a line that holds", words, true, "")
+  write(&r, "lines/main.puck", room.joined([front, "x << 2", end]))
+  says(&r, "link tells of a line that does not hold", words, false, "X004")
+  says(&r, "and does so again", words, false, "X004")
 }
 
 // A file that chooses for all others, as it is right and as an edit makes it, and what a check says of that then.
