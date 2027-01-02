@@ -136,6 +136,7 @@ export positional fn both(p: &Pool, a: u32, b: u32) -> u32 {
   let at = p.members.count
   let many = size(&p, x)
   let more = size(&p, y)
+  var made = empty
   var i: u32 = 0
   var j: u32 = 0
   while i < many or j < more bound greatest(u32) {
@@ -145,7 +146,16 @@ export positional fn both(p: &Pool, a: u32, b: u32) -> u32 {
     if right <= left { j = (j + 1) }
     p.room.push(&p.members, min(left, right))
   }
-  let made = settle(&p, at)
+  // A set that has all of the other one is the answer, and most questions are of that kind: nothing is looked up then.
+  let count = p.members.count - at else 0
+  if count == more {
+    made = y
+  } else if count == many {
+    made = x
+  } else {
+    made = settle(&p, at)
+  }
+  if made == x or made == y { p.members.truncate(at) }
   if let to = &p.answers[slot] { to = Answer(a = x, b = y, made = made) }
   return made
 }
@@ -236,4 +246,7 @@ example {
   let c = with(&p, a, 5)
   size(&p, c) == 3 and common(&p, c, a) == a and swapped(&p, c, 5, 3) == a
   those(&p, c, (k) { k > 3 }) == both(&p, one(5), one(9))
+  // What has all of the other one is the answer, and leaves nothing behind.
+  let held = p.members.count
+  both(&p, c, a) == c and both(&p, c, one(5)) == c and both(&p, a, one(9)) == a and p.members.count == held
 }
