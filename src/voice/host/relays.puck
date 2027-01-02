@@ -79,8 +79,9 @@ export struct Host {
   sessions: &[Session]
   circles: &[CircleFolders.Circle]
   places: &[Place]                             /// For each of [circles], what it takes to find it.
-  touched: &[u32]
-  touched_count: u32 = 0
+  touched: &[u32]                              /// The sessions that have something new, as a ring: each stands in it once,
+  touched_first: u32 = 0                       /// from here on,
+  touched_count: u32 = 0                       /// so many.
   calls: Calls.Calls                           /// The sound, which can have a thread of its own.
   salt: u32 = 0
   trouble: WholeFiles.Trouble                  /// Why the host could not be opened.
@@ -245,29 +246,23 @@ positional fn unbind(h: &Host, s: u32) {
 
 /// Calls [f] with each session that has something new to send or is over, and forgets them.
 export fn take_touched(h: &Host, f: fn(s: u32)) {
-  // What [f] does can touch others, which come behind.
-  var k: u32 = 0
-  while k < h.touched_count unbounded {
-    let s = h.touched[k] else { break }
-    k = sat(k + 1)
+  // What [f] does can touch others, and one that had its turn, which come behind.
+  let room = u32(length(h.touched))
+  while h.touched_count > 0 and room > 0 unbounded {
+    let s = h.touched[h.touched_first % room] else { break }
+    h.touched_first = (h.touched_first % room + 1) % room
+    h.touched_count = h.touched_count - 1
     if let one = &h.sessions[s] { one.is_touched = false }
     f(s = s)
-    if k >= 1024 {
-      // Those that are left come to the front, so that there is always room.
-      let left = h.touched_count - k else 0
-      for i in 0..left { h.touched[i] = h.touched[i + k] else { break } }
-      h.touched_count = left
-      k = 0
-    }
   }
-  h.touched_count = 0
 }
 
 positional fn touch(h: &Host, s: u32) {
   let one = &h.sessions[s] else { return }
-  if one.is_touched { return }
+  let room = u32(length(h.touched))
+  if one.is_touched or room == 0 { return }
+  h.touched[(h.touched_first % room + h.touched_count) % room] = s else { return }
   one.is_touched = true
-  h.touched[h.touched_count] = s else { return }
   h.touched_count = sat(h.touched_count + 1)
 }
 
