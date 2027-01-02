@@ -282,9 +282,22 @@ positional fn hear_whole(b: &Bench, own: &Line) {
   w.write_replaced(text = line, part = tree.shortened(), with = "/")
   let text = w.shortened()
   b.needs_lay = true
+  // What a world says of its pictures every few seconds is for a log, and the page wants one number of it.
   if Texts.starts_with(text = text, front = "frames: ") {
-    SiteWorkshop.hear_frames(model = &b.model, text = text)
+    let r = stack(Texts.Cursor(rest = text[8..] else ""))
+    let count = Texts.parse_u64(text = r.read_part(' ')) else 0
+    let _ = r.consume_prefix("in ")
+    let time = Texts.parse_u64(text = r.read_part(' ')) else 0
+    w.clear()
+    w.write(b.name.shown())
+    w.write(": ")
+    w.write_number(min(count, 100000) * 1000 / max(time, 1))
+    w.write(" frames a second")
+    SiteWorkshop.hear_frames(model = &b.model, text = w.shortened())
     return
+  }
+  for front in stack(["the display: ", "passes: "]) {
+    if Texts.starts_with(text = text, front = front) { return }
   }
   SiteWorkshop.hear_line(model = &b.model, kind = u32(own.kind), text = text)
   if Texts.starts_with(text = text, front = "world ") and Texts.find(text = text, part = " accepted ") != none {

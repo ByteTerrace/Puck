@@ -220,7 +220,8 @@ sources as they are named from there are part of what is compared. Any number of
 
 What a command is told it is told by its arguments, not by the environment. A variable whose name begins with `PUCK_`
 and that nothing reads is refused before any command begins, with its name. Those that are read are `PUCK_LIVE_*` of
-the live trials, whose values are credentials and are never shown, and
+the live trials, whose values are credentials and are never shown, `PUCK_HOME`, `PUCK_PANE` and `PUCK_PARENT` of the
+[app](../app/README.md), which builds worlds with `puckc` and has them play in its pages, and
 `PUCK_ALLOW_MAIN_PUSH` and `PUCK_ALLOW_FORCE_PUSH` of the [push hook](../../.githooks/pre-push).
 
 A command works on one thread for each core of the machine, or on as many as `--cores` says, up to all threads of the
