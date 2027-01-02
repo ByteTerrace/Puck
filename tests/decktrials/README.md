@@ -39,10 +39,13 @@ No cartridge of anybody is in the checkout. The program takes them by path:
 | `log <nestest.nes> <nestest.log>` | compares each line | `nestest` |
 | `verdicts <phase> [option] <cartridge>...` | reads a signed report at `$6000` or a known cartridge's own result | blargg and `nestest` |
 | `verdicts <phase> --probe <cartridge>...` | runs the specific checks below for programs that need input or inspection | each named image must have a probe and match |
+| `verdicts <phase> --corrected <cartridge>...` | runs the corrected diagnostics below on private copies | each named image must have a correction and pass |
 | `pal-apu <phase> <ten cartridges>` | checks the ten distinct titles, the result at `$F8` and the final word on screen | `pal_apu_tests` |
 | `coin <phase> <AccuracyCoin.nes>` | runs all of its tests and names what fails | [AccuracyCoin](https://github.com/100thCoin/AccuracyCoin) (MIT) |
 | `verdicts-plain`, `pal-apu-plain`, `coin-plain` | the same, tick by tick | |
 | `boards`, `boards-plain` | compare the startup and state of 15 cartridges, by relative path | run from the collection directory |
+| `reference <phase>`, `reference-plain <phase>` | compare four original cartridges with the recorded ares v148 results | run from the collection directory |
+| `compare`, `compare-plain` | compare 71 frames of video, CIRAM and audio register state for each of the 102 images without a verdict | run from the collection directory |
 | `lockstep <seed> <pictures> [--pal] <cartridge>...` | runs both ways beside each other with buttons by chance, or with only Start for the seed 0 | any |
 | `wild <first seed> <count> <pictures> [--pal]` | the same with cartridges by chance | nothing |
 | `speed <pictures> <cartridge>...`, `speed-heard` | pictures a second on one core, without and with the samples | any |
@@ -108,7 +111,7 @@ Other images without a recognized report get a best-effort dump of the first nam
 - `other/test28.nes` can stop before it accepts input. Require the terminal loop, the encoded failure title
   and the bus conflict code at `$FB`. Other outcomes stay unresolved.
 - `scanline/scanline.nes` and `scanline-a1/scanline.nes` have the same contents. Their name tables always
-  contain stars. The test says visible stars indicate errors. Check the six star columns on three consecutive
+  contain stars. The test says visible stars indicate errors. Check the six star columns on four consecutive
   pictures in each of the three bands. Require the header and the adjacent rendered text as well.
 - `other/2003-test.nes` shows a measurement after rendering. The number must agree with `$02`. The word
   `READY` gives no criterion for accepting that number.
@@ -127,9 +130,117 @@ controller probe is separate from its scored tests.
 | `mmc5test/mmc5test.nes`, `mmc5test_v2/mmc5test.nes` | Scrolling and reversal in the first, bank order, pattern tables, sprite size, ExRAM and fill selection in the second |
 | `other/oam3.nes`, `other/TEST.NES` | Directional input changes the selection and returns it to its original value |
 | `PaddleTest3/PaddleTest.nes`, `vaus-test/vaus-test.nes` | Three dial positions, button input and on-screen indicators on ports 1 and 2 respectively |
+| `scrolltest/scroll.nes` | With independent picture reset, check interrupts, rendering, position and speed after Right, Down, Left and Up. Its first write to PPUCTRL comes during NES warmup and it then waits for an interrupt forever on a cold NES |
 | `soundtest/SNDTEST.NES`, `volume_tests/volumes.nes` | Register editing and channel selection in the first, the three DAC baselines and peaks after pressing A in the second |
 | `stress/NEStress.NES` | The I/O page shows A and Right pressed together and released |
 | `tvpassfail/tv.nes` | Start and A cycle through the display tests. The viewer still judges the display |
+
+### Reference comparisons
+
+Run the following from the collection directory, repeating for phases 1, 2 and 3. Each command requires
+all four original files and fails on a missing, refused, unrecognized or mismatched image. The reference
+commands read the same unmodified bytes as the normal verdicts command. A match means the emulators
+agree, even when both display a failure.
+
+    decktrials reference 0
+    decktrials reference-plain 0
+
+The recorded values come from ares v148, NTSC-U. To reproduce them, use the Action 53 board for
+`other/test28.nes` and vertical NROM for the other three. Begin at power-on with a gamepad on port 1.
+Count frames from 1. For each capture, compute IEEE CRC-32 over the 256 by 240 visible palette indices
+in raster order, two little-endian bytes per pixel, before conversion to RGB. In the ares framebuffer
+these are columns 16 through 271 on rows 0 through 239.
+
+| Original cartridge | Reference observation |
+|---|---|
+| `other/test28.nes` | Frame 90 shows the failure title and code 2 at `$FB`. The processor is in the loop at `$C31D`. Check the screen and the bytes at `$BFF8`, `$FFF7` and `$FFF8` together. |
+| `scanline/scanline.nes` and `scanline-a1/scanline.nes` | Frames 91–102 repeat a four-frame sequence. One picture per period shows two star pixels at (200, 59) and (200, 83). Allow a cyclic shift of the starting frame and require all twelve full pictures in order. |
+| `stress/NEStress.NES` | Frames 228, 334, 440, 546, 758, 864 and 970 show cumulative scores 15, 29, 42, 48, 11, 11 and 12. Check the seven pictures, titles, denominators and scores in RAM. |
+
+For NEStress, wait 90 frames, tap Select twice, then tap Start and wait 90 frames for each page.
+Between CPU and PPU, tap Start and wait 90 more frames to return to the menu. Each tap holds the
+button for four frames and releases it for twelve.
+
+### Comparing the 102 cartridges without a verdict
+
+Run these in the collection directory. Each command checks the entire list in `DeckTrials.captures`.
+A different file, a refusal, or any difference in the three traces fails the command. A missing file
+stops it. The output names every differing trace and gives its observed CRC in decimal. A match is
+an observation over a particular interval and input sequence. These commands leave `verdicts` unchanged.
+
+    decktrials compare
+    decktrials compare-plain
+
+The references come from the Famicom core of ares v148. Use a fresh machine, two gamepads,
+phase zero in Puck, early video writes enabled and CPU RAM, CIRAM and sprite RAM filled with
+`$FF`. Use PAL for the five rows marked `pal`, NTSC-U for the rest. Select the iNES mapper,
+with SNROM for `MMC1_A12` and EWROM for MMC5 in ares. For the 48 KiB NROM image, the capture
+host maps `$4800–$FFFF` to program offsets `$0800–$BFFF` because stock HVC-NROM lacks this window.
+That case compares the CPU and PPU with the supplied wiring. It cannot verify the wiring independently.
+
+Number frames from 1. Press Start on port 1 during frames 98–101 and A during 122–125.
+Release everything else. At the end of every frame from 80 through 150 inclusive, record
+
+- The picture CRC as above. For PAL take columns 18 through 273, exchange emphasis bits 6 and 7,
+  and use palette index `$0F` for the blank top row and outer two columns on both sides.
+- The CRC of the first 2048 bytes of physical nametable RAM (CIRAM).
+- The two pulse timer periods after sweep, triangle period, noise period in CPU cycles, DMC period
+  in CPU cycles and DMC output level, in that order. These samples do not compare audio waveforms.
+
+For each stream compute IEEE CRC-32 over all values in order as unsigned little-endian 32-bit words.
+Each row contains the CRC of the original file including its header, then the three stream CRCs.
+Do not shift animations or ignore changed pixels. Different reset timing, sampling instants or
+board models can give different traces even when the software reaches the same result.
+
+The MMC5 bank probe checks the [hardware results for 8×8 sprites](https://sourceforge.net/p/fceultra/bugs/787/)
+separately. After Start, reads through `$2007` should show banks 0 through 7. ares v148 instead
+reports 8 through 11 twice. The comparison retains that difference.
+
+### Comparing the 74 cartridges accepted by both Puck loaders
+
+    decktrials port
+    decktrials port-plain
+
+Run these from the same directory. Each command compares the recorded C# Puck traces and a fresh
+vNext run with ares v148. Each row with a `previous` triple in `DeckTrials.captures` belongs to this
+set. The three numbers are the old video, CIRAM and sound CRCs in the order described above.
+The command reports each emulator's differences independently and fails unless vNext matches
+all three traces on all 74 original images.
+
+Use the same power-on fills, gamepad inputs and sample frames as for `compare`. Start all three
+machines with dot zero of the first even frame next, and end each frame immediately before
+the next line zero. The C# core counts the next dot and vNext counts the last completed dot.
+Keep the usual power-on position for `compare` and for play.
+
+The C# core runs NTSC only. Use NTSC-U throughout this comparison, including the four PAL files.
+For those rows `ntsc` is the ares control and `expected` remains the PAL reference for `compare`.
+Matching a stalled program counts as a trace match. For example, check MMC1 A12 separately
+with the delay probe to see whether the display responds to the pad.
+
+### Corrected diagnostics
+
+From the collection directory, run each command at phases 0 through 3, then repeat with `verdicts-plain`.
+The first command preserves the failures of the original images. The second runs modified copies in memory
+and labels their results separately. It rejects unknown images. No file is written back. The scroll probe
+uses the original program and selects the equivalent of `--text region=famicom` in the world.
+
+    decktrials verdicts 0 other/test28.nes scanline/scanline.nes scanline-a1/scanline.nes stress/NEStress.NES
+    decktrials verdicts 0 --corrected other/test28.nes scanline/scanline.nes scanline-a1/scanline.nes stress/NEStress.NES
+    decktrials verdicts 0 --probe scrolltest/scroll.nes
+
+- In `test28`, the routine at `$041A` expects bank 0 at `$8000` while only bank 31 at `$C000`
+  supplies the next required `$FF` byte. Mode zero selects adjacent banks. The replacement selects 0/1,
+  writes `$FF` against ROM `$00` to get 30/31, then writes `$00` against ROM `$FF` to get 0/1 again.
+  After this check the probe drives the menu and compares both halves for all 32 inner register writes
+  at each selection. It does not judge the manual reset test.
+- Both copies of `scanline` budget 512 cycles for OAM DMA. The halt and possible alignment consume another
+  one or two cycles. Moving the first loop's two-cycle NOP across the background-disable write gives it six
+  more dots of margin. The re-enable time, subsequent bands and pixel checks stay the same.
+- In `NEStress`, the first sprite overlaps the score at Y = 200. The negative collision test uses blank
+  space at Y = 176 so the later test can move the sprite to Y = 80 and the overflow test can use nine sprites.
+  All three readback loops select each OAM address explicitly, with wrap for the displaced DMA. Only the
+  expected attribute bytes have bits 2 through 4 cleared. The cumulative maxima include all five checks,
+  so the PPU pages must score 11/11, 16/16 and 17/17.
 
 An empty comparison, a refusal, a missing verdict or an unfinished AccuracyCoin run fails the command. The
 AccuracyCoin table must have 144 distinct results. `log` compares the line and dot of the next PPU access as well as

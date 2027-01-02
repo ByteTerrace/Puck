@@ -3,18 +3,35 @@ const search = topics.querySelector('input');
 const links = [...topics.querySelectorAll('.sections a')];
 const headings = links.map(link => document.getElementById(link.hash.slice(1)));
 const status = topics.querySelector('[role=status]');
+// The generator writes the article as siblings. Stop at the next heading so
+// a match in a subsection takes the reader there, not to its parent chapter.
+const sections = links.map((link, i) => {
+  const title = link.textContent.toLowerCase();
+  let body = '';
+  for (let node = headings[i].nextElementSibling; node && !/^H[1-6]$/.test(node.tagName); node = node.nextElementSibling) {
+    body += ' ' + node.textContent;
+  }
+  return { link, title, text: title + body.toLowerCase() };
+});
+const list = topics.querySelector('.sections');
 search.hidden = false;
 search.addEventListener('input', () => {
   const words = search.value.toLowerCase().trim().split(/\s+/);
-  for (const link of links) {
-    const label = link.textContent.toLowerCase();
-    link.hidden = !words.every(word => label.includes(word));
+  const titles = [], bodies = [];
+  for (const { link, title, text } of sections) {
+    if (words.every(word => title.includes(word))) titles.push(link);
+    else if (words.every(word => text.includes(word))) bodies.push(link);
   }
-  status.hidden = links.some(link => !link.hidden);
+  // Keep links and headings in document order for scroll tracking.
+  list.replaceChildren(...titles, ...bodies);
+  status.hidden = !!list.firstElementChild;
   topics.scrollTop = 0;
 });
 search.addEventListener('keydown', event => {
-  if (event.key === 'Enter') links.find(link => !link.hidden)?.click();
+  if (event.key === 'Enter' && !event.isComposing) {
+    event.preventDefault();
+    list.firstElementChild?.click();
+  }
 });
 
 // Track the chapter while reading without moving the document or disturbing a search.

@@ -11,7 +11,7 @@ export enum Kind: u8 {
   nestest = 10 measurement = 11
   delay = 12 scroll = 13 banks = 14 object_read = 15 objects = 16 menu = 17 action = 18 dial = 19 stars = 20 stress = 21
   television = 22 vaus = 23
-  card = 24 copper = 25 patterns = 26 sound = 27 volumes = 28
+  card = 24 copper = 25 patterns = 26 sound = 27 volumes = 28 scroll_demo = 29
 }
 
 export struct Report { kind: Kind title: [u8] = "" }
@@ -99,6 +99,7 @@ positional fn protocol(key: u64) -> Report {
     9738404233061133114 { Report(kind = .object_read) }
     13648867960349174793 { Report(kind = .objects) }
     16470620080327790998 { Report(kind = .menu) }
+    4014743834223896541 { Report(kind = .scroll_demo) }
     2690693407539720281 { Report(kind = .action) }
     16398391505687570344 { Report(kind = .dial) }
     8875058045365008073 { Report(kind = .stars) }
@@ -127,6 +128,7 @@ example {
   protocol(9738404233061133114).kind == .object_read
   protocol(13648867960349174793).kind == .objects
   protocol(16470620080327790998).kind == .menu
+  protocol(4014743834223896541).kind == .scroll_demo
   protocol(2690693407539720281).kind == .action
   protocol(16398391505687570344).kind == .dial
   protocol(8875058045365008073).kind == .stars

@@ -46,7 +46,17 @@ export enum Class: u8 {
 
 export const styles: [Styles.Style; Class] = [
   page = Styles.Style(flow = .column, least_height = .window(100)),
-  bar = SiteLooks.bar,
+  bar = Styles.Style(
+    flow = .row,
+    align = .center,
+    gap = .rem(0.75),
+    is_rigid = true,
+    is_centered = true,
+    width = .percent(100),
+    most_width = .rem(72),
+    least_height = SiteLooks.bar_high,
+    padding = Styles.sides(.rem(0.375), .rem(1.25)),
+  ),
   brand = SiteLooks.brand,
   way = Styles.Style(is_rigid = true, weight = .medium, color = .text, hover = Styles.Look(color = .accent)),
   account = SiteLooks.account,
@@ -175,7 +185,7 @@ export fn view(ui: &Parts.Ui(Class, bool, 160, 8192)) {
           fact_of(
             &ui,
             "Share a playable build",
-            "Send a link or export a web game or a native Windows or Linux build for x86-64. Download the source to keep a backup.",
+            "Share a link, export a web game, or build for Windows, Linux or UEFI on x86-64. Download the source to keep a backup.",
           )
         })
       })
