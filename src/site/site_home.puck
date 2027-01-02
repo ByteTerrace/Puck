@@ -112,31 +112,15 @@ export const styles: [Styles.Style; Class] = [
 ]
 
 /// A world of the website, by its source name, and what it is.
-export struct Card {
-  name: [u8]
-  says: [u8]
-  source: [u8]  /// The folder of the world in the checkout.
-}
+export positional struct Card { name: [u8] says: [u8] }
 
 /// The worlds that the website has, with the default world first. The maker of the site leaves all others of the
 /// checkout out.
 export const cards: [Card] = [
-  Card(
-    name = "pinball",
-    says = "Eclipse: wake two sleeping suns, and sink the ball into a black hole.",
-    source = "worlds/pinball",
-  ),
-  Card(
-    name = "humblegamingbrick",
-    says = "Play a Game Boy or Game Boy Color cartridge file.",
-    source = "worlds/humblegamingbrick",
-  ),
-  Card(
-    name = "humblegamingdeck",
-    says = "Play an NES cartridge file in iNES or NES 2.0 format.",
-    source = "worlds/humblegamingdeck",
-  ),
-  Card(name = "doom", says = "Play Doom with your own WAD file.", source = "src/temp/pc/000")
+  ("pinball", "Eclipse: wake two sleeping suns, and sink the ball into a black hole."),
+  ("humblegamingbrick", "Play a Game Boy or Game Boy Color cartridge file."),
+  ("humblegamingdeck", "Play an NES cartridge file in iNES or NES 2.0 format."),
+  ("doom", "Play Doom with your own WAD file.")
 ]
 const picture_wide: u32 = 640
 const picture_high: u32 = 360
