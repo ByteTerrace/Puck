@@ -150,7 +150,7 @@ export positional fn key_of(
   at: u32,
 ) -> [u8] {
   if length(cache) == 0 or length(of) == 0 or not is_proved(&c, at) { return "" }
-  return Recalling.key(&c, &keys, "proof", of, at)
+  return Recalling.key(&c, &keys, "proof", of, at, "")
 }
 
 /// Does for the function [at], whose [key_of] is [name], what its proof would, if the store has that.

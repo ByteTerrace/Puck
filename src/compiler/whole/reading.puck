@@ -80,8 +80,6 @@ export struct Read {
   /// What the results of an earlier build hang on beside the text of a function ([Recalling]), or nothing without a
   /// store.
   stamp: [u8] = ""
-  /// The digest of the whole text of the module and of all that it imports, or nothing without a store of summaries.
-  whole: [u8] = ""
   /// What this reading sees and learns of where views lie. Its rows lie in [kept], so they go with it.
   lies: Summaries.Shapes
   seen_lies: u32             // How many of its rows came from other modules.
@@ -123,7 +121,6 @@ export struct Given {
   stamps: bool = false              /// Whether somebody keeps results by the stamp of the module ([Read.stamp]),
   compiler: [u8] = ""               /// and the digest of whoever makes them, or nothing.
   imported: [u8] = ""               /// The stamps of the modules that it imports, one behind the other.
-  imported_whole: [u8] = ""         /// Their [Read.whole], the same way.
   texts: [Recalling.Text] = []      /// With [stamps], where the text of each of [others] stands that this one sees.
   /// Room for the digits of the numbers without a type, [Spreading.exact_words] of them, whatever they hold. The module
   /// has its own once it is read, so the next one can take the same room.
@@ -212,13 +209,11 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
     var key: [u8] = ""
     var had: [Auditing.Found] = []
     if let cache = &store[0] {
-      if cache.is_open {
+      if cache.is_open and given.stamps {
         let rests = KeptSummaries.Rests(
           compiler = cache.compiler,
           imported = given.imported,
-          // All of it, whatever ran: for a call that can hand over one place twice the walk reads the body of the
-          // callee, also one of another module, and the stamps of the imports leave bodies out.
-          imported_whole = given.imported_whole,
+          texts = given.texts,
           lies = given.lies,
           beside = given.beside,
           effort = given.effort,
@@ -261,8 +256,6 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
     }
     to.stamp = Recalling.stamp(&c, node, given.imported, given.compiler, ran.used(), given.texts)
   }
-  // The summaries are kept by the whole texts ([KeptSummaries]), which the stamps leave the bodies out of.
-  if any(for cache in given.cache { cache.is_open }) { to.whole = Recalling.whole(&c, node, given.imported_whole) }
   Cycles.number(&c)
   // Loops and calls are counted by what was proved of them.
   if given.proves and cores > 1 {
@@ -554,7 +547,6 @@ export positional fn heads_only(to: &Read, room: &Supplies.Supply) -> bool {
   m.bytes = Lists.List(memory = [])
   m.exacts.pool = BigIntegers.Pool(words = [])
   to.stamp = ""
-  to.whole = ""
   let lies = stack(Summaries.Shapes)
   to.lies = lies
   to.seen_lies = 0

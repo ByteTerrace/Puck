@@ -32,6 +32,8 @@
 ///   another folder takes the plans of the run before. With `--cache-verify` both make all again and agree, and with
 ///   `--cache-fault` the changed byte is found. Where nothing can be written into the cache folder, `link` says so.
 /// - Whether a program for the web has no function that nothing calls once its only call has its lines instead.
+/// - Whether a call that hands over one place twice is judged again once the body of the callee, or of what that calls
+///   in turn, is another one, and whether what is known of its module stays where any other body changes.
 /// - Whether `link` proves a caller again where only what its callee says changed, and makes its code again where only
 ///   what is written into it did.
 /// - Whether two files that declare one module are refused with both paths, with and without kept verdicts, and whether
@@ -151,6 +153,8 @@ unsafe fn command(start: ptr) -> u32 {
   try_recall(&r)
   try_joined(&r)
   try_joined_through(&r)
+  try_joined_below(&r)
+  try_joined_beside(&r)
   try_run(&r)
   try_names(&r)
   try_damage(&r)
@@ -1927,6 +1931,101 @@ positional fn try_joined(r: &Run) {
   let anew = path(&r, "joined/anew")
   let cold = said_of(&r, ["link", above, below, "--platform", system, "--out-file", out, "--cache-at", anew])
   hold(&r, "  in the words of a link with nothing cached", cold.code == warm.code and cold.text == warm.text, cold.text)
+}
+
+// That body alone is in the key: another one of the same module leaves the summaries of the middle one known.
+positional fn try_joined_beside(r: &Run) {
+  let system: [u8] = if Environment.is_windows() then "windows" else "linux"
+  let above = stack([path(&r, "beside/top.puck"), path(&r, "beside/middle.puck")])
+  let below = path(&r, "beside/lower.puck")
+  let traced = path(&r, "beside/trace.json")
+  let plain = r.program.room.joined([joined_below, "export fn beside(n: u8) -> u8 { return n & 3 }\n"])
+  write(&r, "beside/top.puck", joined_top)
+  write(&r, "beside/middle.puck", joined_between)
+  write(&r, "beside/lower.puck", plain)
+  let words = stack([
+    "link",
+    above[0],
+    above[1],
+    below,
+    "--platform",
+    system,
+    "--out-file",
+    path(&r, "beside/built.exe"),
+    "--cache-at",
+    path(&r, "beside/kept"),
+    "--trace",
+    traced
+  ])
+  let is_known: [u8] = "\"name\":\"Middle\",\"args\":{\"kept\":true}"
+  says(&r, "a module that hands a place over twice is linked", words, true, "")
+  hold(&r, "  and nothing was known of it", not has(text_of(&r, "beside/trace.json"), is_known), "")
+  write(&r, "beside/lower.puck", edited(&r, plain, "n & 3", "n & 7"))
+  says(&r, "  and again with another body beside the one that it reads", words, true, "")
+  hold(&r, "  and then its summaries are known", has(text_of(&r, "beside/trace.json"), is_known), "")
+}
+
+const joined_deep: [u8] = """
+module Deep
+import Arenas
+export struct Pair { x: [u8] y: [u8] }
+fn took(of: &Arenas.Arena, n: u8) -> [u8] {
+  let own = alloc([u8; 4], &of.source) else { return "" }
+  own[0] = n
+  return own
+}
+export fn first(p: &Pair, q: &Pair, a: &Arenas.Arena) -> [u8] {
+  let had = p.x
+  q.x = took(of = &a, n = 1)
+  return had
+}
+
+"""
+
+const joined_onto: [u8] = """
+module Onto
+import Arenas
+import Deep
+export fn first(p: &Deep.Pair, q: &Deep.Pair, a: &Arenas.Arena) -> [u8] { return Deep.first(p = &p, q = &q, a = &a) }
+
+"""
+
+const joined_upon: [u8] = """
+module Upper
+import Arenas
+import Deep
+import Onto
+struct Desk { a: Arenas.Arena p: Deep.Pair }
+fn last(d: &Desk) -> u8 {
+  d.p = Deep.Pair(x = "", y = "")
+  let v = Onto.first(p = &d.p, q = &d.p, a = &d.a)
+  d.a.reset(0)
+  return v[0] else 0
+}
+entry(start: ptr) -> u32 {
+  let d = stack(Desk)
+  return unsafe { if start == null then last(d = &d) else 1 }
+}
+
+"""
+
+// The walk of the callee walks what that calls in turn, so the body that matters is two calls below the one that hands
+// the place over twice, and the one between stays as it is.
+positional fn try_joined_below(r: &Run) {
+  let system: [u8] = if Environment.is_windows() then "windows" else "linux"
+  let above = path(&r, "deep/upper.puck")
+  let between = path(&r, "deep/onto.puck")
+  let below = path(&r, "deep/deep.puck")
+  let out = path(&r, "deep/built.exe")
+  let kept = path(&r, "deep/kept")
+  write(&r, "deep/upper.puck", joined_upon)
+  write(&r, "deep/onto.puck", joined_onto)
+  write(&r, "deep/deep.puck", joined_deep)
+  let words = stack(["link", above, between, below, "--platform", system, "--out-file", out, "--cache-at", kept])
+  says(&r, "a place that is handed over twice and then on is linked", words, true, "")
+  let late = edited(&r, edited(&r, joined_deep, "  let had = p.x\n", ""), "return had", "return p.x")
+  write(&r, "deep/deep.puck", late)
+  says(&r, "  and refused once the function below reads it behind what it puts there", words, false, "error E019")
 }
 
 const joined_between: [u8] = """

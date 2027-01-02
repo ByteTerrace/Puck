@@ -108,7 +108,6 @@ export struct Unit {
   secret: &[bool] = []
   selection: [u8] = ""    /// Binding identities that an unordered set of imported stamps would lose.
   stamp: [u8] = ""        /// [Reading.Read.stamp].
-  whole: [u8] = ""        /// [Reading.Read.whole].
   names: [u8] = ""        /// What its names stand for, as [NameTable.write] says it, where [Program.skims] asks that,
   wrote: [u8] = ""        /// and what was written behind it for its types ([JsonCode]).
   // What was written behind the module so far: the functions, the types that they name, and the constants of those
@@ -1906,7 +1905,6 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
   // The stamps of all that it imports, which its own takes in. Many names stand for one module, whose stamp is taken in
   // once.
   let imported = stack(Lists.List(u8))
-  let imported_whole = stack(Lists.List(u8))
   var stamps = keeps_results(&p)
   for n in 0..u32(min(length(job.needs), nowhere)) {
     let need = job.needs[n] else { break }
@@ -1914,11 +1912,8 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
     let other = if let one = p.units.get(need) then one.stamp else "none"
     if other == "" { stamps = false }
     if n < job.relied or not contains(imported.used(), other) { reader.scratch.push_all(&imported, other) }
-    let whole = (p.units.get(need) else Unit()).whole
-    if not contains(imported_whole.used(), whole) { reader.scratch.push_all(&imported_whole, whole) }
   }
   reader.scratch.push_all(&imported, unit.selection)
-  reader.scratch.push_all(&imported_whole, unit.selection)
   // What is found of a module with a `migrate` hangs on the state before as well, so its stamp takes that in.
   let before = before_of(&p, unit.name)
   if length(before) > 0 {
@@ -1996,7 +1991,6 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
           compiler = compiler_of(&p),
           turn = Recalling.Turn(crew = wave.crew, gate = view_from_pointer(&[Crews.Gate], address(wave.store), 1)),
           imported = imported.used(),
-          imported_whole = imported_whole.used(),
           texts = texts,
           before = before,
           digits = reader.digits,
@@ -2017,7 +2011,6 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
     }
     unsafe { unit.read = u64(place + read_at) }
     unit.stamp = to.stamp
-    unit.whole = to.whole
     unit.told = reader.room.copy(Reading.learned(&to))
     if let slot = &p.shown.used()[k] { shows(&slot, &to) }
     if not is_whole { without_memory(&p, &wave, unit.path) }
@@ -2111,7 +2104,6 @@ positional fn forget(p: &Program, takes: [bool]) {
     drop_read(unit.read)
     unit.read = 0
     unit.stamp = ""
-    unit.whole = ""
     unit.secret = []
     if let own = &p.shown.used()[k] { own.module = [] }
     // One that names itself, or of which nobody has the file, has no job and stays unread.
@@ -2302,11 +2294,18 @@ positional fn take_known(
   let made = stack(Recalling.Keys)
   let has_keys = length(of) != 0 and made.begin(&by)
   made.read.shapes = unsafe { view_from_pointer(&[Summaries.Shapes], address(p.lies), 1) }
+  var texts: &[Recalling.Text] = []
+  // Without a stamp nobody opened the memory of the keys.
+  if has_keys { texts = made.read.room.zeros(p.units.count) }
+  for j in 0..length(texts) {
+    let one = &p.units.used()[j] else { break }
+    if one.file != 0 { texts[j] = Recalling.Text(tree = tree_of(one), node = one.node) }
+  }
   for n in 0..count {
-    // Where a call can hand over one place twice the memory check walks the body of the callee for it, and no key has a
-    // body of another function. So such a function is checked each time.
-    let is_kept = has_keys and not Recalling.can_join(&c, n)
-    let key: [u8] = if is_kept then Recalling.key(&c, &made, "check", of, n) else ""
+    // Where a call can hand over one place twice the memory check walks the body of the callee for it.
+    let bodies = stack(Lists.List(u8))
+    let is_kept = has_keys and Recalling.put_joined(&c, &made.read.room, &bodies, n, n + 1, texts)
+    let key: [u8] = if is_kept then Recalling.key(&c, &made, "check", of, n, bodies.used()) else ""
     p.room.push(&to.all_keys, key)
     if let store = &p.cache[0] {
       let begun = Traces.begin(crew.trace)
@@ -2848,7 +2847,6 @@ export positional fn bare(p: &Program, keeps_sources: bool) {
     // These showed what was kept of the module and by its thread.
     if let unit = &p.units.used()[k] {
       unit.stamp = ""
-      unit.whole = ""
       unit.told = []
     }
   }

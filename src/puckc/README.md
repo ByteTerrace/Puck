@@ -1037,8 +1037,8 @@ other world of the command. What the check really looked into is held against th
 cached and `check` says so.
 
 A file that has to be read again because a body below it changed is seldom one whose functions have to be checked for
-memory and secrets again: that hangs on what they can see of the others, which are the heads, the summaries, and the bodies
-that a constant ran. So `verdicts` also has for each module that nothing was said of its functions, by a
+memory and secrets again: that hangs on what they can see of the others, which are the heads, the summaries, the bodies
+that a constant ran, and the body of a function that a call hands one place to twice. So `verdicts` also has for each module that nothing was said of its functions, by a
 [key](../compiler/whole/recalling.puck) of just that.
 
 A module can put into a struct of another module what ends with a part of that struct. So a new line there can make a

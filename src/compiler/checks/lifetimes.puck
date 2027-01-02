@@ -5539,9 +5539,6 @@ positional fn shown_to_call(
   l.now = left
 }
 
-// How many calls that hand one place to two parameters are followed into each other.
-const most_within: u32 = 3
-
 // What the callee [f] of the call [step] at [at] says to it. Where that hands one place to two parameters, and what is
 // done by one of them makes a difference for the other one, it is what a walk finds that has them as one place, and a
 // use after a release in that is one of this call.
@@ -5598,7 +5595,7 @@ positional fn walk_joined(
   let own = home.functions.get(nth) else { return made }
   let body = stack(Core.Body)
   let is_there = own.code.regions.count > 0 and Core.show(&home.core, own.code, &body)
-  if not is_there or l.within_calls >= most_within {
+  if not is_there or l.within_calls >= Twins.most_within {
     l.gaps = l.gaps | .deep
     l.room.push(&l.joined, made)
     return made
