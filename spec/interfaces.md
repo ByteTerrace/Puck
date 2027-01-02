@@ -299,7 +299,8 @@ tracks that add up to less than 1 beside a track that the item does not span.
 - **Drawn list markers:** pages hide theirs too, so that both agree. An author writes numbers as text.
 - **Worlds:** on Linux without a desktop that answers for its settings, no system says whether the player wants light or dark colors, so they are those of the night there.
   A world cannot open a link or load an address: `do.load` fails there at once. The GPU blends in linear
-  light and a browser in sRGB, so the edges of letters differ slightly. A shader reads no constant table of more than 256 numbers, so the font data lies
+  light and a browser in sRGB. Each mark knows the color under it ([`ink`](../src/std/interfaces/drawings.puck)), so text and what is see-through look as on a page, but
+  not where that is no single color, as over the picture of a game. A shader reads no constant table of more than 256 numbers, so the font data lies
   in the state of the world and each pass that reads it needs snapshots.
 - **Fields that are drawn:** a password shows a star for each byte. No input method on a canvas.
 - **Controls:** no date or color field.
