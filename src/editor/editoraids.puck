@@ -677,9 +677,10 @@ positional fn take_places(desk: &EditorDesks.Desk, aids: &Aids, asked: EditorWir
   if asked.what == .definition {
     let one = if is_list then result.element(0) else result
     let uri = one.member("uri").text_of(stack([u8; 1024])) else ""
-    if uri == "" { say(&aids, "Nothing is known of this name") return }
+    let file = EditorWires.path_of(uri, &path)
+    if file == "" { say(&aids, "Nothing is known of this name") return }
     let start = one.member("range").member("start")
-    go_to(&aids, EditorWires.path_of(uri, &path), number_of(start, "line"), number_of(start, "character"))
+    go_to(&aids, file, number_of(start, "line"), number_of(start, "character"))
     return
   }
   let is_symbols = asked.what == .symbols
@@ -888,6 +889,12 @@ export positional fn step(desk: &EditorDesks.Desk, aids: &Aids, room: &[u8; Edit
     nth += 1
     if nth <= of.done { continue }
     let path = EditorWires.path_of(all.name, &room)
+    if path == "" {
+      // "" says that all is done, which it is not.
+      of.is_on = false
+      say(&aids, "An edit names no file, so not all were made")
+      return ""
+    }
     let n = desk.find(path)
     if n >= EditorDesks.most_documents { return path }
     sat(of.edits += put_edits(&desk, &aids, n, all.value))

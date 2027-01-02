@@ -268,21 +268,11 @@ export positional fn byte_at(text: EditorTexts.Text, line: u32, unit: u32) -> u3
 export positional fn path_of(uri: [u8], to: &[u8]) -> [u8] {
   let front: [u8] = "file://"
   if not Texts.starts_with(text = uri, front = front) { return "" }
-  let w = stack(Texts.Writer(to = to))
   var k = length(front)
   // The server writes a path of the library of the page with one slash more.
-  while (uri[k] else 0) == '/' and (uri[k + 1] else 0) == '/' bound 8 { k += 1 }
-  while k < length(uri) bound 65536 {
-    let c = uri[k]
-    if c == '%' {
-      w.write([wrap(u8(Texts.parse_hexadecimal(text = uri[k + 1..k + 3] else "") else '?'))])
-      k += 3
-      continue
-    }
-    w.write([c])
-    k += 1
-  }
-  return w.written() else ""
+  while (uri[k] else 0) == '/' and (uri[k + 1] else 0) == '/' bound greatest(u32) { k += 1 }
+  // A `%` without its two digits names no file, and neither does a path that does not fit.
+  return Urls.decode(text = uri[k..] else "", form = false, to = &to) else ""
 }
 
 /// Writes the URI of a path.
@@ -359,4 +349,15 @@ example {
   let wire = stack(Wire)
   wire.tell("a", (w) { raw(&w, stack([u8; most_written])) })
   wire.sent() == "" and wire.is_torn
+}
+
+// An escape that is none names no file, and a URI of any length is read or names none.
+example {
+  let to = stack([u8; 64])
+  path_of("file:///a%zz", &to) == "" and path_of("file:///a%4", &to) == "" and path_of("file:///a%", &to) == ""
+  path_of("file:////////////a", &to) == "/a"
+  let long = stack([u8; 70000])
+  for k in 0..70000 { long[k] = 'a' }
+  Views.copy(to = long[0..8], from = "file:///") else { return false }
+  path_of(long, &to) == ""
 }
