@@ -28,6 +28,7 @@ import SiteBook
 import SiteGame
 import SiteHome
 import SiteLooks
+import SitePads
 import Stage
 import Stages
 import Startup
@@ -80,6 +81,10 @@ export struct Shell {
   read: SiteBook.Model
   bench: Benches.Bench
   value: Gestures.Value(65536)
+  pads: Panels.Panel(SitePads.Class, SitePads.Button, SitePads.parts, SitePads.bytes)
+  pads_shown: Drawings.Drawing(Panels.most_marks)
+  holds: [Hold; most_fingers]
+  held: u32                    // The buttons that go down, a bit for each.
   // The picture on the screen, and the one that is made.
   shown: Drawings.Drawing(Panels.most_marks)
   drawing: Drawings.Drawing(Panels.most_marks)
@@ -92,8 +97,12 @@ export struct Shell {
   is_moving: bool
 }
 
+const most_fingers: u32 = 10
+/// A finger that began on the buttons of a world, and which of them it holds.
+export struct Hold { is_there: bool finger: i32 down: u32 }
+
 /// What the work holds besides, which has views of memory that it took.
-export struct Held without == { screen: Screens.Screen inner: Screens.Screen pictures: Pictures.Set text: [u8] }
+export struct Held without == { screen: Screens.Screen inner: Screens.Screen small: Screens.Screen pictures: Pictures.Set text: [u8] }
 
 entry(start: ptr) -> u32 {
   let system = stack(Pages.System)
@@ -129,6 +138,14 @@ export unsafe fn work(given: ptr) {
     )
     if missing != none { fault("the system gives no memory to lay out pages") }
   }
+  let missing: ScreenRooms.Refusal? = ScreenRooms.open(
+    screen = &h.small,
+    parts = SitePads.parts,
+    words = 256,
+    lanes = 256,
+    from = &arena.source,
+  )
+  if missing != none { fault("the system gives no memory to lay out pages") }
   Pictures.load(&h.pictures, &room, (name) { Stage.asset(&s.app, name, &room) })
   h.text = Stage.asset(&s.app, "reference\0", &room) else ""
   run(&s, &h)
@@ -253,27 +270,168 @@ positional fn lay(s: &Shell, h: &Held) {
       place_bench(&s)
     }
   }
+  if s.page == .play or s.page == .bench { lay_pads(&s, &h) }
   s.is_laid = true
+}
+
+// ---- The buttons of a world on a screen for fingers
+
+// The world that shows, as [SitePads.kind_of] knows it. A mouse comes with a keyboard.
+positional fn pads_of(s: &Shell) -> SitePads.Kind {
+  if s.app.has_mouse { return .none }
+  return match s.page {
+    play { SitePads.kind_of(s.world[0..Texts.end_of_part(s.world, 0)]) }
+    bench { if Benches.shows_world(&s.bench) then SitePads.kind_of(s.bench.name.shown()) else .none }
+    home, book { .none }
+  }
+}
+
+// The part of the page that a world has with its buttons, in pixels of the window.
+positional fn whole_of(s: &Shell) -> Stages.Box { return if s.page == .play then free_part(&s) else bench_part(&s) }
+
+positional fn is_beside(box: Stages.Box) -> bool { return i64(box.past) - box.left > i64(box.below) - box.top }
+
+// What the buttons leave of [box] for the world.
+positional fn without_pads(s: &Shell, box: Stages.Box) -> Stages.Box {
+  let room = i32(clamp(floor(fixed64(SitePads.room_of(pads_of(&s), is_beside(box))) * s.scale), 0, 4096))
+  var own = box
+  if is_beside(box) {
+    own.left = min(sat(box.left + room), box.past)
+    own.past = max(sat(box.past - room), own.left)
+  } else {
+    own.below = max(sat(box.below - room), box.top)
+  }
+  return own
+}
+
+// Where the buttons are in the page, in its pixels: below the world, or around it.
+positional fn pads_at(s: &Shell) -> Panels.Box {
+  let free = free_part(&s)
+  let box = whole_of(&s)
+  let top = if is_beside(box) then box.top else without_pads(&s, box).below
+  return Panels.Box(
+    x = paged(s, sat(box.left - free.left)),
+    y = paged(s, sat(top - free.top)),
+    wide = clamp(paged(s, sat(box.past - box.left))),
+    high = clamp(paged(s, sat(box.below - top))),
+  )
+}
+positional fn paged(s: Shell, n: i32) -> i32 { return i32(clamp(floor(clamp(n, 0, 16384) / s.scale), 0, 16384)) }
+
+positional fn around_pads(s: &Shell) -> Panels.Around {
+  var around = around(&s)
+  let at = pads_at(&s)
+  around.faces = Letters.faces(false)
+  around.window = Screens.Window(wide = max(at.wide, 1), high = max(at.high, 1), has_mouse = false)
+  return around
+}
+
+positional fn lay_pads(s: &Shell, h: &Held) {
+  if pads_of(&s) == .none { let_go_of_pads(&s) return }
+  let kind = pads_of(&s)
+  let beside = is_beside(whole_of(&s))
+  Panels.lay(
+    panel = &s.pads,
+    screen = &h.small,
+    around = around_pads(&s),
+    view = (ui) { SitePads.view(ui = &ui, kind = kind, is_beside = beside, down = s.held) },
+    style = (class) { SitePads.styles[class] },
+  )
+}
+
+// Which buttons a finger holds [at] a place of the page, and whether it is where they are.
+positional fn pads_under(s: &Shell, h: &Held, at: fixed64x2) -> u32? {
+  let box = pads_at(&s)
+  if not Panels.holds(box, at) { return none }
+  let own: fixed64x2 = (at.x - box.x, at.y - box.y)
+  var down: u32 = 0
+  var is_near = false
+  for k in 0..min(s.pads.ui.count, SitePads.parts) {
+    let class = s.pads.ui.classes[k]
+    if class == .key or (class != .cross and not s.pads.ui.parts[k].has_event) { continue }
+    let corner = h.small.at[k] else { continue }
+    let size = (h.small.page.items[k] else Placements.Item()).size
+    let half: fixed64x2 = (fixed64(clamp(size.x, 0, 1 << 20)) / 128, fixed64(clamp(size.y, 0, 1 << 20)) / 128)
+    let middle: fixed64x2 = (
+      fixed64(clamp(corner.x, 0, 1 << 20)) / Placements.step + half.x,
+      fixed64(clamp(corner.y, 0, 1 << 20)) / Placements.step + half.y
+    )
+    let off = own - middle
+    // A thumb that covers the edge means the button.
+    if abs(off.x) > half.x + 10 or abs(off.y) > half.y + 10 { continue }
+    is_near = true
+    if class == .cross { down = down | SitePads.arms_at(clamp(off), clamp(half.x)) } else {
+      if let button = s.pads.ui.event_of(k) { down = down | SitePads.bit(button) }
+    }
+  }
+  // Beside the world the rest belongs to the world.
+  return if is_near or not is_beside(whole_of(&s)) then down else none
+}
+
+// Takes a finger for the buttons. Returns `false` if it is none of theirs.
+positional fn touched_pads(s: &Shell, h: &Held, touch: Stages.Touch, at: fixed64x2) -> bool {
+  if touch.is_mouse or pads_of(&s) == .none { return false }
+  var nth = most_fingers
+  for k in 0..most_fingers { if s.holds[k].is_there and s.holds[k].finger == touch.finger { nth = k } }
+  if touch.does == .down {
+    let down = pads_under(&s, &h, at) else { return false }
+    for k in 0..most_fingers { if nth == most_fingers and not s.holds[k].is_there { nth = k } }
+    if nth < most_fingers { s.holds[nth] = Hold(is_there = true, finger = touch.finger, down = down) }
+  } else if nth == most_fingers {
+    return false
+  } else if touch.does == .moves {
+    s.holds[nth].down = pads_under(&s, &h, at) else 0
+  } else {
+    s.holds[nth].is_there = false
+  }
+  tell_pads(&s)
+  return true
+}
+
+// Tells the world what went down or up since.
+positional fn tell_pads(s: &Shell) {
+  var down: u32 = 0
+  for one in s.holds { if one.is_there { down = down | one.down } }
+  let changed = down ^ s.held
+  s.held = down
+  if changed == 0 { return }
+  for k in 0..SitePads.buttons {
+    if (changed >> k) & 1 == 0 { continue }
+    PlayerHands.key(&s.pane, Stages.Key(is_down = (down >> k) & 1 != 0, place = SitePads.keys[k]))
+  }
+  s.is_laid = false
+  s.has_to_draw = true
+}
+
+positional fn let_go_of_pads(s: &Shell) {
+  for k in 0..most_fingers { s.holds[k].is_there = false }
+  if s.held != 0 { tell_pads(&s) }
 }
 
 // ---- A world that plays
 
 positional fn place_world(s: &Shell, h: &Held) {
   if not s.app.has_window { return }
-  let box = free_part(&s)
+  let box = without_pads(&s, free_part(&s))
   // The system has the world over the page, so it leaves out what the page has there.
   var free = box
   for k in 0..s.game.ui.count {
     let class = s.game.ui.classes[k] else { break }
     if class != .over and class != .dialog { continue }
     let at = h.screen.at[k] else { continue }
-    free.below = min(
-      free.below,
-      i32(clamp(box.top + floor(fixed64(clamp(at.y, 0, 1 << 20)) / Placements.step * s.scale), 0, 16384)),
-    )
+    let end = sat(at.y + (h.screen.page.items[k] else Placements.Item()).size.y)
+    // What is said stands at the top, and a dialog in the middle.
+    if class == .over { free.top = max(free.top, in_window(s, box, end)) } else {
+      free.below = min(free.below, in_window(s, box, at.y))
+    }
   }
   unsafe { Panes.show(&s.pane, &s.app, box, free) }
   Panes.resize(&s.pane, PlayerHands.size_for(box))
+}
+
+// The height [y] of a page that lies at [box], in pixels of the window.
+positional fn in_window(s: Shell, box: Stages.Box, y: i32) -> i32 {
+  return i32(clamp(box.top + floor(fixed64(clamp(y, 0, 1 << 20)) / Placements.step * s.scale), 0, 16384))
 }
 
 // Takes what the world says.
@@ -488,7 +646,10 @@ positional fn begin_bench(s: &Shell) {
 }
 
 // Where the world of the workshop is, in pixels of the window.
-positional fn bench_box(s: &Shell) -> Stages.Box {
+positional fn bench_box(s: &Shell) -> Stages.Box { return without_pads(&s, bench_part(&s)) }
+
+// The same with its buttons.
+positional fn bench_part(s: &Shell) -> Stages.Box {
   let box = free_part(&s)
   let at = s.bench.stage
   return Stages.Box(
@@ -639,10 +800,11 @@ positional fn follow(s: &Shell, text: [u8], link: [u8]) {
 
 positional fn touched(s: &Shell, h: &Held) {
   lay_late(&s, &h)
-  if s.page == .play { PlayerHands.touch(&s.pane, free_part(&s), s.app.touch) return }
   let box = free_part(&s)
   let touch = s.app.touch
   let at: fixed64x2 = ((touch.x - clamp(box.left, 0, 16384)) / s.scale, (touch.y - clamp(box.top, 0, 16384)) / s.scale)
+  if touched_pads(&s, &h, touch, at) { return }
+  if s.page == .play { PlayerHands.touch(&s.pane, without_pads(&s, box), touch) return }
   if s.page == .bench {
     s.now = clock()
     let is_world = Benches.touched(
@@ -741,6 +903,19 @@ positional fn draw(s: &Shell, h: &Held) -> bool {
         to = &s.drawing,
       )
     }
+  }
+  if pads_of(&s) != .none {
+    s.pads_shown.count = 0
+    s.pads_shown.short = false
+    let _ = Panels.draw(
+      panel = &s.pads,
+      screen = &h.small,
+      around = around_pads(&s),
+      theme = SitePads.theme,
+      pictures = [],
+      to = &s.pads_shown,
+    )
+    Panels.lay_in(&s.drawing, &s.pads_shown, pads_at(&s), s.scale)
   }
   if s.drawing.short { fault("the picture of a page ran out of marks") }
   // Behind a world it is dark, whatever the page has.

@@ -170,7 +170,7 @@ export positional fn sections(text: [u8], does: fn(n: u32, depth: u32, name: [u8
 // How many `#` a heading has, or 0 for another line.
 positional fn depth_of(line: [u8]) -> u32 {
   let count = Texts.end_of_part(line, ' ')
-  let marks = line[0..count] else ""
+  let marks = line[0..count]
   if count == 0 or count > 6 or not all(for c in marks { c == '#' }) { return 0 }
   return u32(count)
 }
@@ -230,6 +230,7 @@ export fn view(ui: &Parts.Ui(Class, Event, parts, bytes), model: Model, title: [
           if n == model.section { lines_of(&ui, lines) }
           true
         })
+        parts_of(&ui, model, text)
         ui.group(.steps, () {
           ui.button(.second, "All sections", .contents)
           if model.section < count[0] { ui.button(.second, "Next section", .section(model.section + 1)) }
@@ -237,6 +238,23 @@ export fn view(ui: &Parts.Ui(Class, Event, parts, bytes), model: Model, title: [
       }
     })
   })
+}
+
+// A chapter ends with the list of its sections.
+positional fn parts_of(ui: &Parts.Ui(Class, Event, parts, bytes), model: Model, text: [u8]) {
+  let is_in = stack([false])
+  sections(text, (n, depth, name, lines) {
+    if n > model.section and depth == 2 { is_in[0] = false }
+    if n > model.section and is_in[0] { row_for(&ui, .row, n, name) }
+    if n == model.section { is_in[0] = depth == 2 }
+    n <= model.section or is_in[0]
+  })
+}
+
+positional fn row_for(ui: &Parts.Ui(Class, Event, parts, bytes), class: Class, n: u32, name: [u8]) {
+  let w = stack(Texts.Writer(to = stack([u8; 256])))
+  write_plain(&w, name)
+  ui.button(class, w.shortened(), .section(n))
 }
 
 positional fn contents_of(ui: &Parts.Ui(Class, Event, parts, bytes), model: Model, title: [u8], text: [u8]) {
@@ -249,9 +267,7 @@ positional fn contents_of(ui: &Parts.Ui(Class, Event, parts, bytes), model: Mode
     sections(text, (n, depth, name, lines) {
       if has_part(name, part) {
         has_any[0] = true
-        let w = stack(Texts.Writer(to = stack([u8; 256])))
-        write_plain(&w, name)
-        ui.button(if depth == 2 then Class.row else .row_in, w.shortened(), .section(n))
+        row_for(&ui, if depth == 2 then .row else .row_in, n, name)
       }
       true
     })
