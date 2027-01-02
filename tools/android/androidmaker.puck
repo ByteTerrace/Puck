@@ -72,7 +72,7 @@ entry(start: ptr) -> u32 {
         name = "--key",
         value = "<file>",
         kind = .text,
-        says = "Sign with the key and its certificate in this file. Without the file, a new one is written there. A phone takes a new version only with the same certificate.",
+        says = "Sign with the key and its certificate in this file. Without the file, a new one is written there, and said. A phone takes a new version only with the same certificate.",
       ),
       CommandLines.Option(
         name = "--version",
@@ -320,14 +320,28 @@ positional fn certificate_of(w: &Work, key: &[u8; AndroidSignatures.key_bytes]) 
     if certified == "" { Console.write_error("the file of the key has no key with a certificate\n") return none }
     return certified
   }
+  // A key that is there and cannot be read stays: a phone takes a new version only with the same one.
+  if why.kind != .absent {
+    w.why = why
+    return none
+  }
   if not Environment.random(key, &w.why) { return none }
   let by = AndroidSignatures.Issuer(name = "Puck", from = "20260101000000Z", until = "20560101000000Z")
   let certified = AndroidSignatures.certificate(&w.p.room, key, by) else {
     Console.write_error("the system has no libcrypto to make a certificate\n")
     return none
   }
-  let is_kept = FileSystem.write(w.key, w.p.room.joined([key, certified]), .stored, FileSystem.How(), &w.why)
-  return if is_kept then certified else none
+  let both = w.p.room.joined([key, certified])
+  let secret = FileSystem.How(over = .nothing, rights = .private)
+  var is_kept = FileSystem.write(w.key, both, .stored, secret, &w.why)
+  // Not every disk keeps rights, and one that does not refuses a private file.
+  if not is_kept and w.why.kind == .not_supported {
+    is_kept = FileSystem.write(w.key, both, .stored, FileSystem.How(over = .nothing), &w.why)
+  }
+  if not is_kept { return none }
+  let said = stack(["Made a new key at ", w.key, ". Keep it: a phone takes a new version only with the same key.\n"])
+  for part in said { Console.write(part) }
+  return certified
 }
 
 // What the phone reads of the app before it starts it.
