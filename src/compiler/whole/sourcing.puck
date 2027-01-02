@@ -1192,11 +1192,9 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
   // The checks go the way of the reading, which worked out the summaries.
   let none = stack(Unjudged)
   p.unjudged = none
-  for n in 0..p.order.count {
-    if not check(&p, p.order.get(n) else nowhere, crew, &by) {
-      complain(&p, "puckc", "the system gives no memory for the checks")
-      return false
-    }
+  if not vets(&p, crew, &by) {
+    complain(&p, "puckc", "the system gives no memory for the checks")
+    return false
   }
   // `check` judges the comments. A command that only makes a program says nothing of their links.
   if tests and not p.skims { comments(&p) }
@@ -2245,7 +2243,7 @@ positional fn is_marked(marks: [u32], n: u32) -> bool {
 positional fn keep_vetted(p: &Program, key: [u8], had: [u32], secret: [bool], keys: [[u8]], is_silent: bool) -> bool {
   let store = &p.vetted[0] else { return true }
   if key == "" { return true }
-  let count = u32(min(length(secret), Vetting.most))
+  let count = u32(min(length(secret), Vetting.most_of_one))
   let marks: &[u32] = p.room.zeros(length_of_marks(count))
   marks[0] = count else { return true }
   for n in 0..count {
@@ -2260,11 +2258,25 @@ positional fn keep_vetted(p: &Program, key: [u8], had: [u32], secret: [bool], ke
   return is_same
 }
 
-// The functions of a module that [vets] has to check, and the keys under which the store has or gets what was found.
+// What [vets] has of a unit: the functions to check, and the keys under which the store has or gets what was found.
 struct Vetted {
-  todo: Lists.List(u32)       // The functions to check,
-  keys: Lists.List([u8])      // the key of each of these, or nothing,
-  all_keys: Lists.List([u8])  // and that of each function of the module.
+  unit: u32 = 0
+  of: [u8] = ""               // That of [vetting_stamp].
+  all_keys: &[[u8]] = []      // The key of each function of the module, or nothing.
+  todo: Lists.List(u32)       // The functions to check.
+  from: u32 = 0               // The place of the first of these among all that are checked.
+  key: [u8] = ""              // That of [vetted_key],
+  had: [u32] = []             // and what was there ([vetted_of]).
+}
+
+// What the threads that make keys share. Each takes one unit after the other.
+struct Keying {
+  program: ptr
+  crew: Crews.Crew
+  by: ptr
+  all: ptr
+  count: u32
+  next: u32
 }
 
 // What the keys of the functions of [unit] begin with, or nothing if none has a key. What an earlier build found hangs
@@ -2278,70 +2290,84 @@ positional fn vetting_stamp(p: &Program, unit: &Unit, c: &Writing.Writer) -> [u8
   return Recalling.hashed(&c, all.used())
 }
 
-// Makes the keys of the first [count] functions of the unit [k], and takes from the store what it has by them. The
-// others are left in [to]. [of] is that of [vetting_stamp]. Without memory for the keys no function has one.
-positional fn take_known(
-  p: &Program,
-  k: u32,
-  c: &Writing.Writer,
-  of: [u8],
-  count: u32,
-  crew: Crews.Crew,
-  to: &Vetted,
-  by: &Pages.System,
-) {
-  let unit = &p.units.used()[k] else { return }
+// Makes the keys of the functions of one unit after the other, until all have theirs.
+unsafe fn key_some(given: ptr) -> u32 {
+  let s = &view_from_pointer(&[Keying], given, 1)[0]
+  let p = &view_from_pointer(&[Program], s.program, 1)[0]
+  let by = &view_from_pointer(&[Pages.System], s.by, 1)[0]
+  let all = view_from_pointer(&[Vetted], s.all, min(s.count, Vetting.most_of_one))
+  while true bound greatest(u32) {
+    if not Crews.goes_on(s.crew) { break }
+    let one = &all[atomic_add(u32, address(s.next), 1)] else { break }
+    make_keys(&p, &one, &by)
+  }
+  return 0
+}
+
+// Makes the keys of the functions of the unit of [to]. All that they hang on stands by now, and nobody else writes
+// what its module keeps. Without memory for the keys no function has one.
+positional fn make_keys(p: &Program, to: &Vetted, by: &Pages.System) {
+  let unit = p.units.get(to.unit) else { return }
+  if length(to.of) == 0 { return }
+  let read = &read_of(&p, to.unit)[0] else { return }
+  let c = &read.writer
   let made = stack(Recalling.Keys)
-  let has_keys = length(of) != 0 and made.begin(&by)
+  if not made.begin(&by) { return }
   made.read.shapes = unsafe { view_from_pointer(&[Summaries.Shapes], address(p.lies), 1) }
-  var texts: &[Recalling.Text] = []
-  // Without a stamp nobody opened the memory of the keys.
-  if has_keys { texts = made.read.room.zeros(p.units.count) }
+  let room = &made.read.room
+  let texts: &[Recalling.Text] = room.zeros(p.units.count)
   for j in 0..length(texts) {
     let one = &p.units.used()[j] else { break }
     if one.file != 0 { texts[j] = Recalling.Text(tree = tree_of(one), node = one.node) }
   }
-  for n in 0..count {
+  for n in 0..length(to.all_keys) {
     // Where a call can hand over one place twice the memory check walks the body of the callee for it.
     let bodies = stack(Lists.List(u8))
-    let is_kept = has_keys and Recalling.put_joined(&c, &made.read.room, &bodies, n, n + 1, texts)
-    let key: [u8] = if is_kept then Recalling.key(&c, &made, "check", of, n, bodies.used()) else ""
-    p.room.push(&to.all_keys, key)
+    if not Recalling.put_joined(&c, &room, &bodies, u32(n), u32(n) + 1, texts) { continue }
+    let key = Recalling.key(&c, &made, "check", to.of, u32(n), bodies.used())
+    to.all_keys[n] = key else { break }
+  }
+  made.end()
+}
+
+// Takes from the store what it has of the functions of the unit of [to] by their keys. The others are left in
+// [Vetted.todo].
+positional fn take_known(p: &Program, to: &Vetted, crew: Crews.Crew) {
+  let unit = &p.units.used()[to.unit] else { return }
+  let m = &(p.shown.get(to.unit) else Modules.Shown(name = 0)).module[0] else { return }
+  let types = &table(&p)[0] else { return }
+  if length(to.had) != 0 and not rechecks(&p) {
+    // All at once. Those without a key were not kept with the others.
+    for n in 0..length(to.all_keys) {
+      let key = to.all_keys[n] else { break }
+      if length(key) == 0 {
+        p.room.push(&to.todo, u32(n))
+      } else {
+        unit.secret[n] = is_marked(to.had, u32(n)) else { break }
+      }
+    }
+    let piece = Traces.Piece(stage = .check, name = name_of(&p, to.unit), is_kept = true)
+    Traces.end(crew.trace, Traces.begin(crew.trace), piece)
+    return
+  }
+  for n in 0..length(to.all_keys) {
+    let key = to.all_keys[n] else { break }
     if let store = &p.cache[0] {
       let begun = Traces.begin(crew.trace)
       let had = if length(key) == 0 or store.verifies then "" else store.find(key)
       if length(had) == 1 {
-        let name = (c.s.m.functions.get(n) else Modules.Function()).name
+        let name = types.run((m.functions.get(n) else Modules.Function()).name)
         Traces.end(
           crew.trace,
           begun,
-          Traces.Piece(stage = .check, home = name_of(&p, k), name = c.s.text(name), is_kept = true),
+          Traces.Piece(stage = .check, home = name_of(&p, to.unit), name = name, is_kept = true),
         )
         if had == "\u{1}" { unit.secret[n] = true else { break } }
         continue
       }
     }
-    p.room.push(&to.todo, n)
-    p.room.push(&to.keys, key)
+    p.room.push(&to.todo, u32(n))
   }
-  if has_keys { made.end() }
-}
-
-// Takes [vetted], what the store has of all functions of the unit [k] at once. Only those without a key are left in
-// [to], since they were not kept with the others.
-positional fn take_vetted(p: &Program, k: u32, vetted: [u32], crew: Crews.Crew, to: &Vetted) {
-  let unit = &p.units.used()[k] else { return }
-  to.todo.truncate(0)
-  to.keys.truncate(0)
-  for n in 0..to.all_keys.count {
-    if length(to.all_keys.get(n) else "") == 0 {
-      p.room.push(&to.todo, n)
-      p.room.push(&to.keys, "")
-    } else {
-      unit.secret[n] = is_marked(vetted, n) else { break }
-    }
-  }
-  Traces.end(crew.trace, Traces.begin(crew.trace), Traces.Piece(stage = .check, name = name_of(&p, k), is_kept = true))
 }
 
 // Tells what was [found] of the functions of [of], and keeps what is new and silent. Returns whether nothing was told of
@@ -2355,7 +2381,7 @@ positional fn take_found(p: &Program, unit: &Unit, c: &Writing.Writer, of: &Vett
     Made.mistakes(&c, one.mistakes, one.edits, one.words)
     let is_test = any(for test in c.s.m.tests.used() { test.function == n and test.line == nowhere })
     if not is_test and any(for told in one.mistakes { not is_remark(told) }) { unit.breaks = true }
-    let key = of.keys.get(nth) else { break }
+    let key = of.all_keys[n] else { break }
     if length(key) == 0 { continue }
     if length(one.mistakes) != 0 {
       is_silent = false
@@ -2366,45 +2392,69 @@ positional fn take_found(p: &Program, unit: &Unit, c: &Writing.Writer, of: &Vett
   return is_silent
 }
 
-// Checks the functions of the unit [k] of which no earlier build has the result, and keeps what is new and silent.
-positional fn vets(p: &Program, k: u32, crew: Crews.Crew, by: &Pages.System) -> bool {
-  let unit = &p.units.used()[k] else { return true }
-  let to = unsafe { &view_from_pointer(&[Reading.Read], ptr(unit.read), 1)[0] }
-  let c = &to.writer
-  let m = &c.s.m
-  let count = min(m.functions.count, Vetting.most)
-  if m.functions.count > Vetting.most {
-    complain(&p, unit.path, "this module exceeds the function limit")
-    return true
+// Holds the functions of all units that are asked for to the rules for lifetimes and secrets, on the cores of [crew],
+// notes which of them have a secret in their code, and tells all that was found in the order of the reading. Those of
+// which an earlier build has the result are not checked again, and what is new and silent is kept.
+//
+// One crew makes all keys, and one checks what is left of all units together. So neither waits for the longest one of
+// each unit.
+positional fn vets(p: &Program, crew: Crews.Crew, by: &Pages.System) -> bool {
+  let many = p.order.count
+  let all: &[Vetted] = p.room.zeros(many)
+  // By the place in the order of the reading where the unit stands in [all], from 1.
+  let places: &[u32] = p.room.zeros(many)
+  if p.room.short { return false }
+  var count: u32 = 0
+  for n in 0..many {
+    let k = p.order.get(n) else { break }
+    let unit = &p.units.used()[k] else { continue }
+    if unit.read == 0 or unit.is_lent or not unit.is_asked or p.skims { continue }
+    let read = &read_of(&p, k)[0] else { continue }
+    let m = &read.writer.s.m
+    if m.is_broken or m.stops != 0 { continue }
+    if m.functions.count > Vetting.most_of_one { continue }
+    unit.secret = p.room.zeros(m.functions.count)
+    let to = &all[count] else { break }
+    to.unit = k
+    to.of = vetting_stamp(&p, &unit, &read.writer)
+    to.all_keys = p.room.zeros(m.functions.count)
+    count = sat(count + 1)
+    places[n] = count else { break }
   }
-  unit.secret = p.room.zeros(count)
-  let of = vetting_stamp(&p, &unit, &c)
-  let left = stack(Vetted)
-  take_known(&p, k, &c, of, count, crew, &left, &by)
-  let module_key = if length(of) == 0 then "" else vetted_key(&p, &c, left.all_keys.used())
-  let vetted = vetted_of(&p, module_key, count)
-  if length(vetted) != 0 and not rechecks(&p) { take_vetted(&p, k, vetted, crew, &left) }
+  if p.room.short or not keys_of(&p, all[0..count] else all, crew, &by) { return false }
+  let parts = stack(Lists.List(Vetting.Part))
+  let items = stack(Lists.List(Vetting.Item))
+  for nth in 0..count {
+    let one = &all[nth] else { break }
+    let unit = p.units.get(one.unit) else { break }
+    let read = &read_of(&p, one.unit)[0] else { break }
+    one.key = if length(one.of) == 0 then "" else vetted_key(&p, &read.writer, one.all_keys)
+    one.had = vetted_of(&p, one.key, u32(length(one.all_keys)))
+    take_known(&p, &one, crew)
+    one.from = items.count
+    unsafe {
+      p.room.push(&parts, Vetting.Part(m = u64(address(read.writer.s.m)), tree = u64(address(tree_of(unit)[0]))))
+    }
+    for at in one.todo.used() { p.room.push(&items, Vetting.Item(part = nth, at = at)) }
+  }
   let asked = unsafe {
     stack(Vetting.Asked(
       effort = p.effort,
       types = p.types,
-      m = address(m),
       others = p.shown.used(),
-      tree = address(tree_of(unit)[0]),
       facts = address(p.lies),
-      todo = left.todo.used(),
+      parts = parts.used(),
+      todo = items.used(),
     ))
   }
-  let found: &[Vetting.Found] = p.room.zeros(left.todo.count)
+  let found: &[Vetting.Found] = p.room.zeros(items.count)
   let hands = Spreading.hands(&p.room, max(crew.cores, 1))
-  let is_whole = Vetting.all(&asked, crew, hands, found, &p.room, &by)
-  if is_whole {
-    let is_silent = take_found(&p, &unit, &c, &left, found)
-    if length(vetted) == 0 or rechecks(&p) {
-      if not keep_vetted(&p, module_key, vetted, unit.secret, left.all_keys.used(), is_silent) {
-        p.room.push(&p.vetted_differ, unit.path)
-      }
-    }
+  var is_whole = not p.room.short and Vetting.all(&asked, crew, hands, found, &p.room, &by)
+  for n in 0..many {
+    let k = p.order.get(n) else { break }
+    let place = places[n] else { break }
+    let one: &[Vetted] = if place == 0 then [] else (&all[place - 1..][0..1] else [])
+    if is_whole { tells_unit(&p, k, one, found) }
   }
   for n in 0..length(hands) {
     let hand = &hands[n]
@@ -2413,21 +2463,44 @@ positional fn vets(p: &Program, k: u32, crew: Crews.Crew, by: &Pages.System) -> 
   return is_whole
 }
 
-// Holds each function of the module [k] to the rules for lifetimes and secrets, on the cores of [crew], notes which of
-// them have a secret in their code, and tells all that was found of it.
-positional fn check(p: &Program, k: u32, crew: Crews.Crew, by: &Pages.System) -> bool {
-  let unit = &p.units.used()[k] else { return true }
-  if unit.read == 0 or unit.is_lent { return true }
+// Has the keys of all functions of [all] made on the cores of [crew].
+positional fn keys_of(p: &Program, all: &[Vetted], crew: Crews.Crew, by: &Pages.System) -> bool {
+  if length(all) == 0 or not keeps_results(&p) { return true }
+  let words: &[u64] = p.room.zeros(size(Keying) / 8 + 1)
+  if length(words) == 0 { return false }
+  let s = unsafe { &view_from_pointer(&[Keying], address(words), 1)[0] }
+  unsafe { s.program = address(p) }
+  s.crew = crew
+  unsafe { s.by = address(by) }
+  unsafe { s.all = address(all) }
+  s.count = u32(length(all))
+  let cores = stack(Lists.List(u64))
+  for _ in 0..min(max(crew.cores, 1), s.count) { unsafe { p.room.push(&cores, u64(address(s))) } }
+  unsafe { Crews.try_run(crew, address(key_some), cores.used()) }
+  return true
+}
+
+// Tells what is wrong in the unit [k], with what was [found] of its functions if [of] has it.
+positional fn tells_unit(p: &Program, k: u32, of: &[Vetted], found: [Vetting.Found]) {
+  let unit = &p.units.used()[k] else { return }
+  if unit.read == 0 or unit.is_lent { return }
   let tree = &tree_of(unit)[0]
   let to = unsafe { &view_from_pointer(&[Reading.Read], ptr(unit.read), 1)[0] }
   let c = &to.writer
-  let t = &table(&p)[0] else { return false }
+  let t = &table(&p)[0] else { return }
   let m = &c.s.m
-  var is_whole = true
-  if unit.is_asked and not p.skims and not m.is_broken and m.stops == 0 {
-    // Ahead of the checks, since a mistake that these find in this module is not one that hid anything from them.
+  if unit.is_asked and not p.skims and m.functions.count > Vetting.most_of_one {
+    complain(&p, unit.path, "this module exceeds the function limit")
+  }
+  if let one = &of[0] {
+    // Ahead of what was found, since a mistake in this module is not one that hid anything from its checks.
     notes_unjudged(&p, k, &m)
-    is_whole = vets(&p, k, crew, &by)
+    let is_silent = take_found(&p, &unit, &c, &one, found[one.from..] else [])
+    if length(one.had) == 0 or rechecks(&p) {
+      if not keep_vetted(&p, one.key, one.had, unit.secret, one.all_keys, is_silent) {
+        p.room.push(&p.vetted_differ, unit.path)
+      }
+    }
   }
   let book = &c.s.book
   for nth in 0..book.mistakes.count {
@@ -2436,26 +2509,24 @@ positional fn check(p: &Program, k: u32, crew: Crews.Crew, by: &Pages.System) ->
     say_of(&p, unit.path, tree.tokens.source, one, book.edits.used(), book.words.used(), is_own)
     if not is_own and not is_remark(one) { m.is_broken = true }
   }
-  if m.stops != 0 {
-    let at = tree.span(m.stops_at)
-    let place = Texts.position(tree.tokens.source, at.start)
-    p.puts(
-      stack([
-        unit.path,
-        ":",
-        Texts.decimal(place.line, stack([u8; Texts.longest_number])),
-        ":",
-        Texts.decimal(place.column, stack([u8; Texts.longest_number])),
-        ": STOP: Report this puckc bug with the smallest failing program. ",
-        t.run(m.stops),
-        "\n"
-      ]),
-      spare_bytes,
-    )
-    p.wrong = sat(p.wrong + 1)
-    p.room.push(&p.faulty, Faulty(path = unit.path))
-  }
-  return is_whole
+  if m.stops == 0 { return }
+  let at = tree.span(m.stops_at)
+  let place = Texts.position(tree.tokens.source, at.start)
+  p.puts(
+    stack([
+      unit.path,
+      ":",
+      Texts.decimal(place.line, stack([u8; Texts.longest_number])),
+      ":",
+      Texts.decimal(place.column, stack([u8; Texts.longest_number])),
+      ": STOP: Report this puckc bug with the smallest failing program. ",
+      t.run(m.stops),
+      "\n"
+    ]),
+    spare_bytes,
+  )
+  p.wrong = sat(p.wrong + 1)
+  p.room.push(&p.faulty, Faulty(path = unit.path))
 }
 
 positional fn words_of(words: [u8], run: Said.Run) -> [u8] {

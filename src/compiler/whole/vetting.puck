@@ -1,9 +1,10 @@
-/// Holds the functions of a module to the rules for lifetimes and secrets ([Auditing.function]) on as many cores as a
-/// crew lends. The summaries of the module stand before this, so each function stands alone: a core reads the module,
+/// Holds the functions of a program to the rules for lifetimes and secrets ([Auditing.function]) on as many cores as a
+/// crew lends. The summaries of all modules stand before this, so each function stands alone: a core reads the modules,
 /// which none of them writes, and writes into a book and arenas of its own. Whoever asks puts what was told together in
 /// the order of the source, so any number of cores says the same.
 ///
-/// One walk for each function, and a copy of the facts about views for each core.
+/// The functions of all modules go through one crew, so no core waits for the longest one of each module. One walk for
+/// each function, and a copy of the facts about views for each core.
 module Vetting
 import Callorder
 import Traces
@@ -21,8 +22,11 @@ import Summaries
 import Supplies
 import Types
 
-// The most functions of a module that are checked at once, and the most cores.
-export const most: u32 = 1 << 20
+/// The most functions of one module.
+export const most_of_one: u32 = 1 << 20
+
+// The most functions that are checked at once, and the most cores.
+const most: u32 = 1 << 24
 const most_hands: u32 = Crews.most_hands
 
 /// What the check of one function found.
@@ -34,14 +38,20 @@ export struct Found {
   words: [u8] = []
 }
 
-/// What is checked: the functions [todo] of the module [m], whose [tree] has the source.
+/// A module whose functions are checked: the address of its [Modules.Module], and of the [Grammar.Tree] that has its
+/// source.
+export struct Part { m: u64 tree: u64 }
+
+/// The function [at] of the [part]th one of [Asked.parts].
+export struct Item { part: u32 = 0 at: u32 = 0 }
+
+/// What is checked: the functions [todo] of the modules [parts].
 export struct Asked {
   types: ptr
-  m: ptr
   others: &[Modules.Shown]
-  tree: ptr
   facts: ptr
-  todo: [u32] = []
+  parts: [Part]
+  todo: [Item] = []
   effort: Effort.Effort = Effort.Effort()
 }
 
@@ -60,8 +70,6 @@ unsafe fn check_some(given: ptr) -> u32 {
   let asked = &s.asked
   let by = &view_from_pointer(&[Pages.System], s.by, 1)[0]
   let types = &view_from_pointer(&[Types.Table], asked.types, 1)[0]
-  let m = &view_from_pointer(&[Modules.Module], asked.m, 1)[0]
-  let tree = &view_from_pointer(&[Grammar.Tree], asked.tree, 1)[0]
   let found = view_from_pointer(&[Found], s.found, min(s.count, most))
   let first_bytes: u64 = 1 << 24
   if not hand.kept.open(by = &by, first = first_bytes) or not hand.work.open(by = &by, first = first_bytes) {
@@ -75,7 +83,6 @@ unsafe fn check_some(given: ptr) -> u32 {
   let facts = stack(Summaries.Shapes)
   facts.copy(&told, &keep)
   let book = stack(Said.Book)
-  book.source = tree.tokens.source
   book.supply.open(&hand.kept.source)
   let clean = book.mark()
   while true bound most {
@@ -83,7 +90,12 @@ unsafe fn check_some(given: ptr) -> u32 {
     if not Crews.goes_on(s.crew) { break }
     let nth = atomic_add(u32, address(s.next), 1)
     if nth >= s.count { break }
-    let at = asked.todo[nth] else { break }
+    let item = asked.todo[nth] else { break }
+    let part = asked.parts[item.part] else { break }
+    let m = &view_from_pointer(&[Modules.Module], ptr(part.m), 1)[0]
+    let tree = &view_from_pointer(&[Grammar.Tree], ptr(part.tree), 1)[0]
+    let at = item.at
+    book.source = tree.tokens.source
     hand.work.reset(0)
     let is_secret = stack([bool; 1])
     let from = &hand.work.source
