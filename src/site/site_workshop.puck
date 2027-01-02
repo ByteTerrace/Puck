@@ -222,6 +222,7 @@ export enum Class: u8 {
   world_actions = 191
   file_row_shown = 192
   menu_gap = 193
+  export_news = 194
 }
 
 // From here on the sources stand beside the world. On a narrower screen one area has the room, and a switch chooses it.
@@ -963,7 +964,12 @@ export const styles: [Styles.Style; Class] = [
     background = .soft,
     round = SiteLooks.round,
   ),
-  menu_gap = Styles.Style(is_rigid = true, padding = Styles.Edges(top = .rem(0.25), bottom = .rem(0.25)))
+  menu_gap = Styles.Style(is_rigid = true, padding = Styles.Edges(top = .rem(0.25), bottom = .rem(0.25))),
+  export_news = Styles.Style(
+    flow = .column,
+    is_rigid = true,
+    padding = Styles.Edges(right = .rem(1), bottom = .rem(1.25), left = .rem(1)),
+  )
 ]
 // The button for what can be done with a row.
 const more_style: Styles.Style = Styles.Style(
@@ -2239,7 +2245,7 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
           windows { say(said = Said(what = .exports, text = "windows")) }
           linux { say(said = Said(what = .exports, text = "linux")) }
           uefi { say(said = Said(what = .exports, text = "uefi")) }
-          web { say(said = Said(what = .exports, text = "")) }
+          web { say(said = Said(what = .exports, text = "web")) }
           source { }
         }
       }
@@ -3243,8 +3249,7 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
   })
   // The app has no links and no GitHub yet.
   if model.has_menus {
-    if model.export_error.count > 0 { ui.status(.wrong, model.export_error.shown()) }
-    news_of(&ui, model, "Preparing export\u{2026}")
+    export_news(&ui, model)
     return
   }
   ui.group(.menu_line, () { })
@@ -3269,8 +3274,7 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
     })
     ui.press_button(.export_button, if model.connected then "Sync\u{2026}" else "Publish\u{2026}", .github_out, how)
   })
-  if model.export_error.count > 0 { ui.status(.wrong, model.export_error.shown()) }
-  if not running { news_of(&ui, model, "Preparing export\u{2026}") }
+  export_news(&ui, model)
 }
 
 example {
@@ -3374,6 +3378,14 @@ positional fn title_of(front: [u8], model: Model, to: &Parts.Written(96)) -> [u8
   text.write(Texts.last_part(model.from.shown(), '/'))
   to.set(text.shortened())
   return to.shown()
+}
+
+positional fn export_news(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+  if model.export_error.count == 0 and not model.is_busy and model.failed.shown() == "" { return }
+  ui.group(.export_news, () {
+    if model.export_error.count > 0 { ui.status(.wrong, model.export_error.shown()) }
+    news_of(&ui, model, "Preparing export\u{2026}")
+  })
 }
 
 positional fn news_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model, busy: [u8]) {

@@ -9,6 +9,7 @@ import Servers
 import SiteExports
 import SiteWorkshop
 import Stages
+import Supplies
 import SystemErrors
 import Texts
 
@@ -87,11 +88,13 @@ export fn begin(
 /// Ends a build that is at work, and takes back what it made.
 export positional fn end(e: &Exporter) { Servers.end(&e.compiler) e.is_at_work = false }
 
-/// Does what is due, and tells [model] of it. Returns whether there was anything.
+/// Does what is due, and tells [model] of it. [parts] gives [SiteExports.game_parts] in one file. Returns whether there
+/// was anything.
 export positional fn tend(
   e: &Exporter,
   start: &BenchFiles.Start,
   home: [u8],
+  parts: fn(room: &Supplies.Supply) -> [u8],
   model: &SiteWorkshop.Model,
   now: i64,
 ) -> bool {
@@ -124,12 +127,14 @@ export positional fn tend(
     let made = room.joined([home, made_name])
     var zip: [u8]? = none
     if e.error.count > 0 {
-      said.write(e.error.shown())
+      // A path begins where that of the site does.
+      said.write_replaced(text = e.error.shown(), part = room.joined([home, "/tree/"]), with = "/")
     } else {
       zip = SiteExports.packs(
         folder = made,
         name = e.name.shown(),
         target = e.target,
+        parts = if e.target == .web then parts(room = &room) else "",
         room = &room,
         why = &why,
         said = &said,
@@ -143,7 +148,7 @@ export positional fn tend(
     }
     if zip == none {
       if said.used == 0 { said.write("The build failed. See Console.") }
-      SiteWorkshop.hear_line(model = &model, kind = 2, text = e.log.shown())
+      SiteWorkshop.hear_tool_log(model = &model, kind = 2, text = e.log.shown())
       SiteWorkshop.hear_export_error(model = &model, why = room.joined([e.name.shown(), " \u{B7} ", said.shortened()]))
     } else {
       SiteWorkshop.hear_download(model = &model, file = saved_name(&e, &said))
@@ -155,7 +160,12 @@ export positional fn tend(
 
 /// Writes the name that the file gets for the user, and returns it.
 export positional fn saved_name(e: &Exporter, to: &Texts.Writer) -> [u8] {
-  for part in stack([e.name.shown(), "_", SiteExports.names[e.target], "_x86-64.zip"]) { to.write(part) }
+  for part in stack([
+    e.name.shown(),
+    "_",
+    SiteExports.names[e.target],
+    if e.target == .web then ".zip" else "_x86-64.zip"
+  ]) { to.write(part) }
   return to.shortened()
 }
 

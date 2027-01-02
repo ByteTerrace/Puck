@@ -1,5 +1,6 @@
 /// What the compiler builds a game for another machine with (`puckc package`), beside the library that it always has:
-/// the nodes, the hosts and the launcher with their lists. The website and the app each bring it along.
+/// the nodes, the hosts and the launcher with their lists. The website and the app each bring it along, and the app
+/// needs the host of a page too.
 module RuntimeSources
 import FileSystem
 import Interners
@@ -9,14 +10,16 @@ import SystemErrors
 import Texts
 
 const most_file: u64 = 1 << 28
-const lists: [[u8]; 8] = [
+const lists: [[u8]; 10] = [
   "runtime",
   "host/Windows",
   "host/Linux",
   "host/Uefi",
+  "host/Web",
   "targets/Windows",
   "targets/Linux",
   "targets/Uefi",
+  "targets/Web",
   "launcher/shared",
 ]
 

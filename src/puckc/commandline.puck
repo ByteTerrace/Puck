@@ -916,9 +916,9 @@ export const opt_platform_page: CommandLines.Option = CommandLines.Option(
 )
 const opt_platform_package: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
-  value = "windows|linux|android|uefi",
+  value = "windows|linux|android|uefi|web",
   kind = .choice,
-  says = "Build a portable game for this system, or for a machine that starts it with no system.",
+  says = "Build a portable game for this system, for a machine that starts it with no system, or for a page.",
 )
 
 /// The names of the commands, in the order of the general and compiler help pages.
@@ -1123,7 +1123,7 @@ export positional fn with_command(
       name = verb_package,
       operands = "<folder>",
       summary = "Build a game that runs without puckc, and start nothing.",
-      details = "Give --platform and a new --out directory. The portable store is under run in that directory, with its launcher. For UEFI the folder there that ends in -uefi holds what goes onto a FAT32 drive. For Android the store has no launcher, because an app starts its host.",
+      details = "Give --platform and a new --out directory. The portable store is under run in that directory, with its launcher. For UEFI the folder there that ends in -uefi holds what goes onto a FAT32 drive. For Android the store has no launcher, because an app starts its host. For a page it writes only play and plays, which a page with this game alone has beside what every page has.",
       least = 1,
       most = 1,
       options = [opt_platform_package, opt_out],
@@ -1839,7 +1839,7 @@ example {
   accepts("package", ["game", "--platform", "windows", "--out", "win"])
   accepts("package", ["game", "--platform", "linux", "--out", "linux"])
   accepts("package", ["game", "--platform", "uefi", "--out", "uefi"])
-  not accepts("package", ["game", "--platform", "web", "--out", "web"])
+  accepts("package", ["game", "--platform", "web", "--out", "web"])
   not accepts("package", ["game", "--out", "win"])
   not accepts("package", ["game", "--platform", "linux"])
   accepts("run", ["a", "--platform", "web", "--isa", "upper", "--ticks", "3"])

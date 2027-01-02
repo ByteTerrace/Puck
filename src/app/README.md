@@ -29,11 +29,12 @@ version. Everything else can be made anew.
 
 ```
 puckc link tools/android tools/site/runtimesources.puck src/site/site_home.puck src/site/site_zips.puck src/site/site_looks.puck src/net/native/curves.puck src/host/linux src/host/gates.puck src/host/faults.puck --platform linux --out-file out/androidmaker
-out/androidmaker --key <file> --version <number>
+out/androidmaker --site out/site --key <file> --version <number>
 ```
 
 [`androidmaker`](../../tools/android/androidmaker.puck) builds the compiler, the host and the app for ARM64, packs the
-worlds with them and signs `puck.apk`. No tool of Android takes part. The file of the key is made if it is not there. A
+worlds with them and signs `puck.apk`. What a game for the web needs comes from the [website](../site/README.md),
+which is made first. No tool of Android takes part. The file of the key is made if it is not there. A
 phone takes the next version only with the same key, so keep it, and keep it out of the repository.
 
 One thing needs a class of Java's machine: Android gives what a user chose in a dialog only to a method of a class. The

@@ -6,8 +6,7 @@
 /// | `copy <from> <to>` | Copies the sources of the world `<from>` into a folder of its own. |
 /// | `file <path>` | Writes a new source with its module. |
 /// | `module <path>` | Says the name of the module in that source. |
-/// | `game <name> <store>` | Puts the store under `/store` into `/pack`, as `puckc page` has the worlds of a page. |
-/// | `export <name> <platform>` | Makes `/out/packed.zip` of the game that the compiler left under `/made`. |
+/// | `export <name> <platform>` | Makes `/out/packed.zip` of the game that the compiler left under `/made`. For the web it takes what every such page has from `/game`. |
 /// | `pack` | Makes `/out/packed.zip` of everything under `/pack`. |
 /// | `unpack <name>` | Takes the sources out of `/given.zip` into the folder of a new world. |
 /// | `single <name>` | Takes `/given.puck` in as such a folder. |
@@ -41,7 +40,6 @@ entry(start: ptr) -> u32 {
       else if first == "copy" then SiteSources.copies("", "", a, b, &w.p.room, &w.why)
       else if first == "file" then writes_file(&w, a)
       else if first == "module" then says_module(&w, a)
-      else if first == "game" then puts_game(&w, a, b)
       else if first == "export" then exports(&w, a, b)
       else if first == "pack" then packs(&w)
       else if first == "unpack" then unpacks(&w, a)
@@ -77,25 +75,6 @@ positional fn says_module(w: &Work, path: [u8]) -> bool {
 
 // ---- What goes out and comes in
 
-// A bundle has for each file a line with its path and its size, and then its bytes (`spec/web.md` §1).
-positional fn puts_game(w: &Work, name: [u8], store: [u8]) -> bool {
-  let room = &w.p.room
-  let all = stack(Lists.List(FileSystem.Entry))
-  if not FileSystem.list_all("/store", &room, &all, &w.why) { return false }
-  let to = stack(Lists.List(u8))
-  for one in all.used() {
-    if one.kind != .file { continue }
-    let bytes = FileSystem.read(one.path, most_file, &room, &w.why) else { return false }
-    let path = one.path[length("/store")..] else { continue }
-    for part in stack(["/out/run/", store, path, " ", room.decimal(length(bytes)), "\n", bytes]) {
-      room.push_all(&to, part)
-    }
-  }
-  return FileSystem.create_folders("/pack/play", .visible, &w.why)
-      and writes(&w, room.joined(["/pack/play/", name]), to.used())
-      and writes(&w, "/pack/plays", room.joined([name, " ", store, " ", name, "\n"]))
-}
-
 positional fn exports(w: &Work, name: [u8], platform: [u8]) -> bool {
   let target = SiteExports.target_of(platform) else { return false }
   let said = stack(Texts.Writer(to = stack([u8; 400])))
@@ -103,6 +82,7 @@ positional fn exports(w: &Work, name: [u8], platform: [u8]) -> bool {
     folder = "/made",
     name = name,
     target = target,
+    parts = FileSystem.read("/game", most_file, &w.p.room, stack(SystemErrors.Failure)) else "",
     room = &w.p.room,
     why = &w.why,
     said = &said,

@@ -11,12 +11,6 @@ import { titleOf } from './names.js';
 export { page } from './site_workshop.js';
 
 const encode = text => new TextEncoder().encode(text), decode = bytes => new TextDecoder().decode(bytes);
-// What a page needs that only plays. The program of it is `site_game.puck`.
-const game_parts = [
-  'page.js', 'system.js', 'card.js', 'interface.js', 'host.wasm', 'panel.js', 'site_game.js', 'site_game.css',
-  'site_game.wasm', 'puck-32.png',
-];
-
 const is_new = new URLSearchParams(location.search).has('new');
 const shows_all = new URLSearchParams(location.search).has('worlds');
 // A world in the address: `#world=<name>.<its sources as a ZIP, in base64url>`. It is read before the address changes.
@@ -526,8 +520,6 @@ function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
   return { fileMenu, exportButton: document.querySelector('#export > button') };
 }
 
-const sha256 = async bytes => new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-
 export async function studio(at) {
   const { page, hear, say, worlds, kept } = at;
   const native = settings(at);
@@ -753,20 +745,6 @@ export async function studio(at) {
       return packed(files, task);
     };
     try {
-      if (!platform) {
-        status('Building the web game…');
-        const store = await at.store_of(folder, sources, build, task);
-        if (!store) throw new Failed('The web build failed. See Console for details.');
-        const { written: made } = await work(['game', name, last(store.path)],
-          store.files.map(([path, bytes]) => ['/store' + path.slice(store.path.length), bytes]), task);
-        const parts = await wait(Promise.all(game_parts.map(async path => [`/pack/${path}`, await at.load(path)])));
-        // Another export is another release, for whoever played the one before.
-        const digest = await wait(sha256(made.find(([path]) => path === `/pack/play/${name}`)[1]));
-        const release = [['/pack/version', encode([...digest].map(one => one.toString(16).padStart(2, '0')).join(''))]];
-        const title = decode(await wait(at.load('play.html'))).replace(/<title>[^<]*/, () => `<title>${name}`).replace('<body', '<body data-alone');
-        ready(`${name}_web.zip`, await pack([...made, ...parts, ...release, ['/pack/index.html', encode(title)]]));
-        return;
-      }
       status('Loading runtime sources…');
       const [base, extra] = await wait(Promise.all([at.author_parts(), at.load('desktop').then(bytes => unpack(bytes))]))
         .catch(error => { throw error instanceof Failed ? error : new Failed('Could not load the runtime sources. Retry or reload the page.'); });
@@ -776,7 +754,7 @@ export async function studio(at) {
       const args = ['package', folder, '--platform', platform, '--out', out, '--cache-read-only'];
       status('Starting the compiler…');
       job = at.compile(build ?? base, args, [...library, ...extra.list(), ...sources], changes => {
-        output.take(changes.filter(([path]) => path.startsWith(out + '/run/')));
+        output.take(changes.filter(([path]) => /^\/out\/package\/(run\/|play)/.test(path)));
       }, (kind, text) => {
         transcript += text;
         if (/^Building the (game|runtime node|native host|launcher)$/.test(text.trim())) status(text.trim() + '…');
@@ -796,10 +774,11 @@ export async function studio(at) {
       }
       status('Packing the ZIP…');
       const made = output.list().map(([path, bytes]) => ['/made' + path.slice(out.length), bytes]);
+      if (platform === 'web') made.push(['/game', await wait(at.load('game'))]);
       const { written } = await work(['export', name, platform], made, task);
       const bytes = written.find(([path]) => path === '/out/packed.zip')?.[1];
       if (!bytes?.length) throw new Failed('Could not pack the game files.');
-      ready(`${name}_${platform}_x86-64.zip`, bytes);
+      ready(platform === 'web' ? `${name}_web.zip` : `${name}_${platform}_x86-64.zip`, bytes);
       page.tell('tool_log', at.own_word, `Packed the game for ${platform} (${bytes.length} bytes).\n`);
     } catch (error) {
       const why = error instanceof Failed ? error.message : 'Export failed. See Console for details.';

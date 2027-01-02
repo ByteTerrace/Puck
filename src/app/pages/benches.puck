@@ -664,7 +664,15 @@ export positional fn tend(b: &Bench, screen: &Screens.Screen, inner: &Screens.Sc
     }
     has_done = true
   }
-  if Exporters.tend(&b.exporter, &b.start, b.home.shown(), &b.model, now) {
+  let has_exported = Exporters.tend(
+    &b.exporter,
+    &b.start,
+    b.home.shown(),
+    (room) { Stage.asset(unsafe { &Stages.App(b.app) }, "game\0", &room) else "" },
+    &b.model,
+    now,
+  )
+  if has_exported {
     b.needs_lay = true
     has_done = true
   }
@@ -945,7 +953,7 @@ positional fn tell_about(b: &Bench) {
 
 positional fn export_game(b: &Bench, platform: [u8], now: i64) {
   let target = SiteExports.target_of(platform) else {
-    SiteWorkshop.hear_export_error(model = &b.model, why = "The app cannot make a website yet.")
+    SiteWorkshop.hear_export_error(model = &b.model, why = "The app knows no such machine.")
     return
   }
   let compiler = b.compiler.shown()

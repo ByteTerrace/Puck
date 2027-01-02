@@ -86,8 +86,8 @@ export positional fn page(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
       else 0
 }
 
-/// Makes the game in a new output directory: for a system its portable store with the launcher in it, and for UEFI the
-/// folder that a boot medium holds. No host is started.
+/// Makes the game in a new output directory: for a system its portable store with the launcher in it, for UEFI the
+/// folder that a boot medium holds, and for a page the files `play` and `plays` of it. No host is started.
 export positional fn package(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let target = CommandLines.value(&typed, CommandLine.opt_platform) else { return CommandLine.invalid }
   let system = Systems.named(target) else { return CommandLine.invalid }
@@ -103,6 +103,17 @@ export positional fn package(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u3
   Shell.say("Building the game\n")
   let root = Performing.prepare(&m, folder, out, system) else { return 1 }
   if system == .uefi { return lays_out(&m, root) }
+  if system == .web {
+    // What a page with this game alone has of it. The rest of such a page is the same for every game.
+    let name = Paths.name_of(folder)
+    let bundle = stack(Lists.List(u8))
+    if not add_store(&m, root, folder, out, system, &bundle) { return 1 }
+    let path = m.room.joined([out, "/play/", name])
+    let line = m.room.joined([name, " ", Paths.name_of(root), " ", name, "\n"])
+    if not put(&m, path, bundle.used()) or not put(&m, m.room.joined([out, "/plays"]), line) { return 1 }
+    Shell.say(m.room.joined([path, "\n"]))
+    return 0
+  }
   if system == .android {
     Shell.say(m.room.joined([root, "\n"]))
     return 0
@@ -325,28 +336,8 @@ positional fn plays(
     }
     m.room.push(&folder_names, Shell.Path(text = folder_name))
     let root = Performing.prepare(&m, one.text, work, system) else { return 1 }
-    let own = stack(Lists.List(Shell.Path))
-    if not m.list_all(root, "", &own) { return 1 }
     let bundle = stack(Lists.List(u8))
-    let folder = m.room.joined(["/out/run/", Paths.name_of(root)])
-    for file in own.used() {
-      let rest = file.text[length(root)..] else ""
-      if not any(for name in of_store { Texts.starts_with(text = rest, front = name) }) { continue }
-      // The node comes along once, and not with each store.
-      let is_object = Texts.starts_with(text = rest, front = "/objects/")
-      if system != .web and is_object and Shell.is_file(m.room.joined([work, "/node/", Paths.name_of(rest)])) {
-        continue
-      }
-      let text = m.read(file.text) else { return Checkouts.cannot(&m, "read", file.text) }
-      add(&m.room, &bundle, m.room.joined([folder, rest]), text)
-    }
-    // The replays of the worlds lie beside their store, by their names.
-    let replays = stack(Lists.List(Shell.Path))
-    if not m.list_all(one.text, ".replay", &replays) { return 1 }
-    for file in replays.used() {
-      let text = m.read(file.text) else { return Checkouts.cannot(&m, "read", file.text) }
-      add(&m.room, &bundle, m.room.joined([folder, "/replays/", Paths.name_of(file.text)]), text)
-    }
+    if not add_store(&m, root, one.text, work, system, &bundle) { return 1 }
     if not put(&m, m.room.joined([out, "/play/", folder_name]), bundle.used()) { return 1 }
     for text in stack([folder_name, " ", Paths.name_of(root)]) { m.room.push_all(&plays, text) }
     // The file `edit` of a store has a line for each of its worlds, which begins with the name.
@@ -365,6 +356,45 @@ positional fn plays(
     m.room.push(&plays, '\n')
   }
   return if put(&m, m.room.joined([out, "/plays"]), plays.used()) then 0 else 1
+}
+
+// Puts the store at [root] of the worlds in the folder [worlds] behind [to], as a host takes it from a page. Returns
+// `false`, and says so, if something cannot be read.
+positional fn add_store(
+  m: &Shell.Shell,
+  root: [u8],
+  worlds: [u8],
+  work: [u8],
+  system: Systems.System,
+  to: &Lists.List(u8),
+) -> bool {
+  let own = stack(Lists.List(Shell.Path))
+  if not m.list_all(root, "", &own) { return false }
+  let folder = m.room.joined(["/out/run/", Paths.name_of(root)])
+  for file in own.used() {
+    let rest = file.text[length(root)..] else ""
+    if not any(for name in of_store { Texts.starts_with(text = rest, front = name) }) { continue }
+    // The node comes along once, and not with each store.
+    let is_object = Texts.starts_with(text = rest, front = "/objects/")
+    if system != .web and is_object and Shell.is_file(m.room.joined([work, "/node/", Paths.name_of(rest)])) {
+      continue
+    }
+    let text = m.read(file.text) else { return not_read(&m, file.text) }
+    add(&m.room, &to, m.room.joined([folder, rest]), text)
+  }
+  // The replays of the worlds lie beside their store, by their names.
+  let replays = stack(Lists.List(Shell.Path))
+  if not m.list_all(worlds, ".replay", &replays) { return false }
+  for file in replays.used() {
+    let text = m.read(file.text) else { return not_read(&m, file.text) }
+    add(&m.room, &to, m.room.joined([folder, "/replays/", Paths.name_of(file.text)]), text)
+  }
+  return true
+}
+
+positional fn not_read(m: &Shell.Shell, path: [u8]) -> bool {
+  let _ = Checkouts.cannot(&m, "read", path)
+  return false
 }
 
 // Puts what the worlds in [folder] are made of behind [to], as the files of the folder [name]: their sources, the files

@@ -33,7 +33,7 @@ run in the browser, and the sign-in with the setup of an account. All pages are
 ## Building it
 
 ```
-puckc link tools/site src/site/site_home.puck src/site/site_looks.puck --platform linux --out-file out/sitemaker
+puckc link tools/site src/site/site_home.puck src/site/site_looks.puck src/site/site_exports.puck src/site/site_zips.puck --platform linux --out-file out/sitemaker
 out/sitemaker --out out/site
 puckc page --serve-existing --out out/site --port 8080
 ```

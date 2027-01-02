@@ -77,7 +77,11 @@ export fn lay_out_tree(
   let tree = room.joined([home, "/tree"])
   let mark = room.joined([tree, mark_name])
   let no = stack(SystemErrors.Failure)
-  if let had = FileSystem.read(mark, 256, &room, &no) { if had == version { return true } }
+  // An app can bring more along with the same sources.
+  let own = stack(Lists.List(u8))
+  room.push_all(&own, version)
+  for part in parts { for text in stack([" ", room.decimal(length(part))]) { room.push_all(&own, text) } }
+  if let had = FileSystem.read(mark, 256, &room, &no) { if had == own.used() { return true } }
   if FileSystem.is_folder(tree) and not FileSystem.remove_all(tree, &room, &why) { return false }
   // A folder is asked for once.
   var last: [u8] = ""
@@ -95,7 +99,7 @@ export fn lay_out_tree(
   let name = Texts.last_part(host, '/')
   let own_host = room.joined([tree, "/along/host", name[(Texts.last_position(name, '.') else length(name))..]])
   if not FileSystem.make_link(own_host, host, &why) { return false }
-  return FileSystem.write(mark, version, .stored, FileSystem.How(), &why)
+  return FileSystem.write(mark, own.used(), .stored, FileSystem.How(), &why)
 }
 
 // The user's files go over those of the release, and a file that the user took away goes.
