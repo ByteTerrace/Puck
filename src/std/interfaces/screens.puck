@@ -31,12 +31,77 @@ export struct Window {
 /// The baked fonts used to measure and draw text. When [bold_font] is supplied, parts with weight >= 600 use [bold] and
 /// [bold_font], with [bold_offset] texels ahead of the bold glyphs in the shared texel buffer. Otherwise drawn targets
 /// thicken [regular] synthetically.
+///
+/// A program that draws code in a font of its own supplies [code_font], and [code_strong_font] for a weight of 500 and
+/// more. Without them code is drawn in the letters of the text.
 export struct Faces {
   regular: [u32] = []
   font: Fonts.Font
   bold: [u32] = []
   bold_font: Fonts.Font? = none
   bold_offset: u32 = 0
+  code: [u32] = []
+  code_font: Fonts.Font? = none
+  code_offset: u32 = 0
+  code_strong: [u32] = []
+  code_strong_font: Fonts.Font? = none
+  code_strong_offset: u32 = 0
+}
+
+/// The letters that a part is drawn in: the metrics, the first of their texels in the shared buffer, and whether they
+/// are [thickened], since no cut of the font is as heavy as the part asks for.
+export struct Cut {
+  letters: [u32]
+  font: Fonts.Font
+  offset: u32 = 0
+  thickened: bool = false
+}
+
+/// Returns the letters of [faces] for the text of a part that wears [worn], as a browser chooses among the fonts of a
+/// page (CSS Fonts 4, §5.2): a weight of 500 takes the regular cut of the text, and the medium one of code.
+export positional fn cut_of(worn: Worn, faces: Faces) -> Cut {
+  let weight = u16(worn.weight else .regular)
+  if worn.face == .code {
+    if weight >= 500 {
+      if let strong = faces.code_strong_font {
+        return Cut(
+          letters = faces.code_strong,
+          font = strong,
+          offset = faces.code_strong_offset,
+          thickened = is_bold(worn),
+        )
+      }
+    }
+    if let code = faces.code_font {
+      return Cut(letters = faces.code, font = code, offset = faces.code_offset, thickened = is_bold(worn))
+    }
+  }
+  if is_bold(worn) {
+    if let bold = faces.bold_font { return Cut(letters = faces.bold, font = bold, offset = faces.bold_offset) }
+  }
+  return Cut(letters = faces.regular, font = faces.font, thickened = is_bold(worn))
+}
+
+example {
+  let plain = DotFont.font
+  let other = Faces(
+    font = plain,
+    bold_font = plain,
+    bold_offset = 1,
+    code_font = plain,
+    code_offset = 2,
+    code_strong_font = plain,
+    code_strong_offset = 3,
+  )
+  cut_of(Worn(), other).offset == 0
+  cut_of(Worn(weight = .medium), other).offset == 0
+  cut_of(Worn(weight = .bold), other).offset == 1 and not cut_of(Worn(weight = .bold), other).thickened
+  cut_of(Worn(face = .code), other).offset == 2
+  cut_of(Worn(face = .code, weight = .medium), other).offset == 3
+  cut_of(Worn(face = .code, weight = .bold), other).offset == 3
+  cut_of(Worn(face = .code, weight = .bold), other).thickened
+  cut_of(Worn(face = .code, weight = .bold), Faces(font = plain)).offset == 0
+  cut_of(Worn(face = .code, weight = .bold), Faces(font = plain)).thickened
 }
 
 /// Wraps a single regular font as [Faces] without a separate bold cut.
@@ -544,12 +609,11 @@ positional fn between(worn: Worn) -> i64 {
   return clamp(floor(clamp(worn.tracking, -4, 4) * fixed64(min(worn.size, 65535)) * Placements.grain + 0.5))
 }
 
-/// Returns the width of [text] in units of [Placements.grain], using the bold cut of [faces] when present for bold
-/// text.
+/// Returns the width of [text] in units of [Placements.grain], in the letters that [cut_of] chooses.
 export positional fn width_of(text: [u8], worn: Worn, faces: Faces) -> i32 {
-  let use_bold = is_bold(worn) and faces.bold_font != none
-  let letters = if use_bold then faces.bold else faces.regular
-  let font = if use_bold then (faces.bold_font else faces.font) else faces.font
+  let cut = cut_of(worn, faces)
+  let letters = cut.letters
+  let font = cut.font
   var units: u64 in 0..=1 << 32 = 0
   var many: i64 = 0
   var at: u32 = 0

@@ -9,5 +9,6 @@ target AndroidProgram {
   bind Processes = LinuxProcesses
   bind Streams = LinuxStreams
   bind Threads = LinuxThreads
+  bind LinuxCalls = LinuxCallsArm64
   bind Network = Native
 }

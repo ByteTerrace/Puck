@@ -621,9 +621,8 @@ positional fn write_plain(
   color: u32,
   how: How,
 ) where M in 1..=65536 {
-  let bold = Screens.is_bold(worn)
-  let active_font = if bold then (faces.bold_font else faces.font) else faces.font
-  let base = sat(y + baseline(worn, worn.line, active_font))
+  let cut = Screens.cut_of(worn, faces)
+  let base = sat(y + baseline(worn, worn.line, cut.font))
   let from = i64(x) * Placements.grain
   var pen = from
   var at: u32 = 0
@@ -632,12 +631,11 @@ positional fn write_plain(
     let next = u32(min(u64(at) + max(one.length, 1), length(text)))
     letter(
       &to,
-      faces,
+      cut,
       one.scalar,
       clamp(pen / Placements.grain),
       base,
       worn.size,
-      bold,
       worn.is_slanted,
       clip,
       color,
@@ -768,20 +766,18 @@ positional fn on_the_way(from: u32x4, to: u32x4, gone: i64 in 0..=65535, time: u
 
 positional fn letter(
   to: &Drawing(M),
-  faces: Screens.Faces,
+  cut: Screens.Cut,
   scalar: u32,
   x: i32,
   y: i32,
   size: i32,
-  is_bold: bool,
   is_slanted: bool,
   clip: i32x4,
   color: u32,
   how: How,
 ) where M in 1..=65536 {
-  let has_bold_cut = is_bold and faces.bold_font != none
-  let letters = if has_bold_cut then faces.bold else faces.regular
-  let font = if has_bold_cut then (faces.bold_font else faces.font) else faces.font
+  let letters = cut.letters
+  let font = cut.font
   let at = Fonts.glyph_of(words = letters, font = font, scalar = scalar) else 0
   let glyph = Fonts.glyph(words = letters, font = font, at = at) else { return }
   if glyph.wide == 0 or glyph.high == 0 { return }
@@ -807,9 +803,9 @@ positional fn letter(
       fill = color,
       edge = if is_slanted then left_more | (below << 8) else 0,
       sort = .letter,
-      // When a true bold cut is supplied, render it unmodified; otherwise thicken by 1/24 of the font size.
-      border = if is_bold and not has_bold_cut then font.texels * 256 / 48 else 0,
-      ink = if has_bold_cut then sat(faces.bold_offset + glyph.ink) else glyph.ink,
+      // A cut of the right weight is drawn as it is, and another one thickened by 1/24 of the font size.
+      border = if cut.thickened then font.texels * 256 / 48 else 0,
+      ink = sat(cut.offset + glyph.ink),
       wide = glyph.wide,
       high = glyph.high,
     ),
@@ -905,8 +901,8 @@ positional fn write(
     let color = if is_own then ink else paint_of(how, of.color)
     let down: i32 = clamp(i64(said.line) * worn.line, 0, Placements.farthest)
     let line = sat(top + down)
-    let bold = Screens.is_bold(of)
-    let active_font = if bold then (faces.bold_font else faces.font) else faces.font
+    let cut = Screens.cut_of(of, faces)
+    let active_font = cut.font
     let base = baseline(of, worn.line, active_font)
     var pen = i64(sat(left + said.x - shift)) * Placements.grain
     let text = ui.text_of(Parts.Span(from = said.from, bytes = said.bytes))
@@ -917,12 +913,11 @@ positional fn write(
       let next = u32(min(u64(at) + max(one.length, 1), length(text)))
       letter(
         &to,
-        faces,
+        cut,
         one.scalar,
         clamp(pen / Placements.grain),
         sat(line + base),
         of.size,
-        bold,
         of.is_slanted,
         clip,
         faded(color, seen),

@@ -1,0 +1,40 @@
+module First
+import Activities
+import Startup
+import Pages
+
+struct Buffer { wide: i32 high: i32 row: i32 format: i32 bits: ptr rest: [u32; 6] }
+unsafe { foreign sysv "libandroid.so" {
+  fn a_format(window: ptr, wide: i32, high: i32, format: i32) -> i32 as "ANativeWindow_setBuffersGeometry"
+  fn a_lock(window: ptr, to: ptr, dirty: ptr) -> i32 as "ANativeWindow_lock"
+  fn a_post(window: ptr) -> i32 as "ANativeWindow_unlockAndPost"
+} }
+
+entry(start: ptr) -> u32 {
+  let system = stack(Pages.System)
+  unsafe {
+    Startup.open_memory(start = start, to = &system)
+    let at = system.reserve(1 << 20)
+    if at == null or not system.commit(at = at, bytes = 1 << 16) { return 1 }
+    return Activities.embark(start = start, memory = at, work = address(work), stack = 1 << 20)
+  }
+}
+
+export unsafe fn work(given: ptr) {
+  let app = &Activities.App(given)
+  var turn: u32 = 0
+  while true unbounded {
+    let what = Activities.next(&app, -1)
+    if what == .end { return }
+    if what == .window or what == .touch {
+      wrap(turn += 1)
+      if app.window == null { continue }
+      let b = stack(Buffer)
+      let _ = a_format(window = app.window, wide = 0, high = 0, format = 1)
+      if a_lock(window = app.window, to = address(b), dirty = null) != 0 { continue }
+      let all = view_from_pointer(&[u32], b.bits, u64(clamp(b.row * i64(b.high), 0, 1 << 26)))
+      for i in 0..length(all) { all[i] = wrap(0xFF000000 | (u32(i % 251) + turn * 64)) }
+      let _ = a_post(window = app.window)
+    }
+  }
+}

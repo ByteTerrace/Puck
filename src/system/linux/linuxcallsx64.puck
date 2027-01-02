@@ -1,0 +1,4 @@
+/// The calls of Linux on x86-64 (`asm/unistd_64.h`).
+module LinuxCallsX64 implements LinuxCalls
+
+export fn futex() -> i64 { return 202 }
