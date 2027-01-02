@@ -1202,7 +1202,7 @@ export positional fn shown_number(s: &Subjects.Subject, kind: Kinds.Kind, end: E
 }
 
 // The number of [steps], of which 2 to the power of [bits] are 1, with a point. It has as few digits as read back as
-// the same step, as [Literals] writes it. One that lies beyond `i64`, as no fixed-point kind does, has all of its digits.
+// the same step, as `Literals` writes it. One that lies beyond `i64`, as no fixed-point kind does, has all of its digits.
 positional fn decimal(s: &Subjects.Subject, steps: Edges.End, bits: u32) -> [u8] {
   if let own = steps.held() {
     if own >= least(i64) and own <= greatest(i64) {
