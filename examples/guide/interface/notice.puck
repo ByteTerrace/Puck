@@ -1,0 +1,109 @@
+/// A page that says what it did, in a notice that comes in from below, stays for a while and leaves again.
+///
+/// A part comes with an animation because its class has one. It cannot leave by itself, since a part that the view does
+/// not build any more is gone at once. So the model knows that the notice is leaving, and a timer takes it out when its
+/// animation is over. Who asked the system for less motion sees it appear and go without one.
+module Notice
+import HtmlTexts
+import Parts
+import Requests
+import Styles
+
+export const page = HtmlTexts.Document(title = "Garden notes", language = "en")
+
+const comes: u8 = 1
+const leaves: u8 = 2
+const beats: u8 = 3
+const leaves_in: u32 = 200
+
+export const keyframes: [Styles.Keyframe] = [
+  Styles.Keyframe(name = comes, at = 0, opacity = 0, y = 24, scale = 0.96),
+  Styles.Keyframe(name = leaves, at = 100, opacity = 0, y = 8),
+  Styles.Keyframe(name = beats, at = 50, background = .accent_strong, scale = 1.5)
+]
+
+export enum Class: u8 { page = 0 save = 1 notice = 2 leaving = 3 dot = 4 }
+positional fn notice(animation: Styles.Animation) -> Styles.Style {
+  return Styles.Style(
+    flow = .row,
+    align = .center,
+    gap = .rem(0.75),
+    own = .start,
+    padding = Styles.sides(.rem(0.75), .rem(1.25)),
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = .rem(0.75),
+    shadow = .high,
+    animation = animation,
+  )
+}
+export const styles: [Styles.Style; Class] = [
+  page = Styles.Style(flow = .column, gap = .rem(1.5), padding = Styles.all(.rem(2))),
+  save = Styles.Style(
+    own = .start,
+    padding = Styles.sides(.rem(0.625), .rem(1.25)),
+    color = .on_accent,
+    background = .accent,
+    round = .rem(0.5),
+    hover = Styles.Look(background = .accent_strong, lift = 1),
+    motion = .quick,
+  ),
+  notice = notice(Styles.Animation(name = comes, duration = 320, ease = .cubic_bezier((0.2, 0.9, 0.3, 1.2)))),
+  leaving = notice(Styles.Animation(name = leaves, duration = leaves_in, ease = .ease_in, fill = .forwards)),
+  dot = Styles.Style(
+    width = .rem(0.5),
+    height = .rem(0.5),
+    background = .accent,
+    round = .rem(0.25),
+    animation = Styles.Animation(name = beats, duration = 900, ease = .ease_in_out, count = 0),
+  )
+]
+
+export enum Event: u8 { save = 0 rests = 1 gone = 2 }
+export enum Shown: u8 { nothing = 0 said = 1 leaving = 2 }
+export struct Model { shown: Shown = .nothing count: u32 in 0..=1000 = 0 }
+
+export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(Event)) {
+  let _ = value
+  match event {
+    save {
+      // A timer cannot be taken back, so there is only one notice at a time.
+      if model.shown != .nothing { return }
+      model.shown = .said
+      model.count = min(model.count + 1, 1000)
+      do.after(2500, .rests)
+    }
+    rests {
+      model.shown = .leaving
+      do.after(leaves_in, .gone)
+    }
+    gone { model.shown = .nothing }
+  }
+}
+
+export fn view(ui: &Parts.Ui(Class, Event, 16, 256), model: Model) {
+  ui.page(none, () {
+    ui.main(.page, () {
+      ui.heading(none, 1, "Garden notes")
+      ui.button(.save, "Save", .save)
+      if model.shown != .nothing {
+        ui.group(if model.shown == .said then Class.notice else .leaving, () {
+          ui.group(.dot, () { })
+          ui.status(none, "Your notes are saved.")
+        })
+      }
+    })
+  })
+}
+
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  update(model = &model, event = .save, value = "", do = &do)
+  model.shown == .said and do.count == 1 and do.comes[0] == .rests
+  update(model = &model, event = .rests, value = "", do = &do)
+  model.shown == .leaving and do.all[1].milliseconds == leaves_in
+  update(model = &model, event = .gone, value = "", do = &do)
+  model == Model(count = 1)
+}

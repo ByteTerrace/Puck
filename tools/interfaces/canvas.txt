@@ -186,6 +186,8 @@ fn draw_frame(s: &Shown, screen: &Screens.Screen) -> u32 {
 %!theme:  let theme = Styles.Theme()
 %pictures:  let pics = stack([Drawings.Picture; {Pictures}.count])
 %pictures:  {Pictures}.pictures(&pics)
+%keyframes:  let moments = stack([Styles.Keyframe; length({Name}.keyframes)])
+%keyframes:  for k in 0..length(moments) { moments[k] = {Name}.keyframes[k] }
   let fits = DrawnPages.turn(
     page = &s.page,
     ui = &ui,
@@ -195,6 +197,8 @@ fn draw_frame(s: &Shown, screen: &Screens.Screen) -> u32 {
     faces = faces(),
 %pictures:    pictures = pics,
 %!pictures:    pictures = [],
+%keyframes:    keyframes = moments,
+%!keyframes:    keyframes = [],
     now = told.now,
 %live:    view = (tree) { {Name}.view(ui = &tree, model = s.live.model) },
 %!live:    view = (tree) { {Name}.view(ui = &tree) },

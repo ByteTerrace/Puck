@@ -8,7 +8,7 @@
 ///     if DrawnPages.rests(page = page, given = given, now = now) { return }
 ///     DrawnPages.turn(
 ///       page = &page, ui = &ui, screen = &screen, given = given, theme = theme, faces = faces, pictures = [],
-///       now = now,
+///       keyframes = [], now = now,
 ///       view = (ui) { view(ui = &ui, model = model) },
 ///       style = (class) { styles[class] },
 ///       answer = (done, value) { if let event = done.event { update(model = &model, event = event, value = value) } },
@@ -237,6 +237,7 @@ export fn turn(
   theme: Styles.Theme,
   faces: Screens.Faces,
   pictures: [Drawings.Picture],
+  keyframes: [Styles.Keyframe],
   now: i64,
   view: fn(ui: &Parts.Ui(C, E, N, B)),
   style: fn(class: C) -> Styles.Style,
@@ -305,12 +306,14 @@ export fn turn(
       touched.hovered = (screen.worn[i] else Screens.Worn()).id
     }
   }
+  let how = stack(how_of(v = page.window, theme = theme, now = now))
+  how.keyframes = keyframes
   page.is_moving = Drawings.draw(
     ui = &ui,
     screen = &screen,
     touched = &touched,
     moods = &page.moods,
-    how = how_of(v = page.window, theme = theme, now = now),
+    how = how,
     faces = faces,
     pictures = pictures,
     to = &to,
@@ -425,6 +428,7 @@ fn plays(t: &Trial, window: Viewports.Viewport, now: i64) -> bool {
     theme = Styles.Theme(),
     faces = Screens.single(DotFont.metrics, DotFont.font),
     pictures = [],
+    keyframes = [],
     now = now,
     view = (ui) { view(ui = &ui, count = t.count) },
     style = (class) { styles[class] },
@@ -533,6 +537,7 @@ fn acts(t: &Menus, window: Viewports.Viewport, now: i64) -> bool {
     theme = Styles.Theme(),
     faces = Screens.single(DotFont.metrics, DotFont.font),
     pictures = [],
+    keyframes = [],
     now = now,
     view = (ui) { menu_view(ui = &ui, model = t.model) },
     style = (class) { styles[class] },
@@ -583,4 +588,58 @@ example {
   touches(t = &t, began = false, ended = true, y = 15000)
   let _ = acts(t = &t, window = window, now = 1516)
   t.model.has_menu and t.model.count == 1
+}
+
+// A part comes with its animation when the view begins to build it. The picture then changes by itself until that is
+// over, and a page that rests is not drawn again.
+struct Coming {
+  page: Page
+  ui: Parts.Ui(Class, Act, 8, 256)
+  room: Screens.Room(8, 32, 32)
+  drawing: Drawings.Drawing(64)
+}
+fn comes(t: &Coming, media: Viewports.Media, is_there: bool, now: i64) -> bool {
+  let window = Viewports.Viewport(wide = 400, high = 300, media = media)
+  let given = given_of(page = &t.page, window = window, devices = PlayerDevices.State(), typed = "", now = now)
+  let screen = stack(Screens.over(&t.room))
+  return turn(
+    page = &t.page,
+    ui = &t.ui,
+    screen = &screen,
+    given = given,
+    theme = Styles.Theme(),
+    faces = Screens.single(DotFont.metrics, DotFont.font),
+    pictures = [],
+    keyframes = [Styles.Keyframe(name = 1, opacity = 0, x = 10)],
+    now = now,
+    view = (ui) { ui.page(.page, () { if is_there { ui.button(.button, "", .nothing) } }) },
+    style = (class) {
+      Styles.Style(
+        width = .px(50),
+        height = .px(50),
+        background = .accent,
+        animation = if class == .button then Styles.Animation(name = 1, duration = 200, ease = .linear) else none,
+      )
+    },
+    answer = (_, _) { },
+    to = &t.drawing,
+  )
+}
+example {
+  let t = stack(Coming)
+  comes(t = &t, media = .light, is_there = false, now = 1000) and not t.page.is_moving
+  comes(t = &t, media = .light, is_there = true, now = 2000) and t.page.is_moving
+  let drawn = t.drawing.count
+  let last = t.drawing.marks[(drawn + 63) % 64]
+  last.fill >> 24 == 0 and last.at.x == 10 * Drawings.fine
+  comes(t = &t, media = .light, is_there = true, now = 2100)
+  t.drawing.marks[(drawn + 63) % 64].at.x == 5 * Drawings.fine and t.page.is_moving
+  comes(t = &t, media = .light, is_there = true, now = 2200)
+  t.drawing.marks[(drawn + 63) % 64].at.x == 0 and not t.page.is_moving
+  // It comes anew after it was gone, and without a way if the player wants less motion.
+  comes(t = &t, media = .light, is_there = false, now = 2300)
+  comes(t = &t, media = .light, is_there = true, now = 2400) and t.page.is_moving
+  comes(t = &t, media = .light, is_there = false, now = 2500)
+  comes(t = &t, media = .light | .still, is_there = true, now = 2600) and not t.page.is_moving
+  t.drawing.marks[(drawn + 63) % 64].fill >> 24 == 255
 }

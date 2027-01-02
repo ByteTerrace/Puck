@@ -6,6 +6,7 @@
 /// parts that the interface has. It uses CSS that current browsers support: nested rules, `light-dark()` and range
 /// syntax in media queries.
 module StyleSheets
+import Easings
 import Parts
 import Signs
 import Styles
@@ -25,6 +26,8 @@ export struct Sheet {
   text_file: [u8] = ""
   bold_text_file: [u8] = ""
   code_file: [u8] = ""
+  /// The moments of all animations.
+  keyframes: [Styles.Keyframe] = []
 }
 
 /// All kinds of parts, for the sheet of a live interface, which can add any kind later.
@@ -57,6 +60,7 @@ export fn write(
   var paints: u64 = 0
   var shadows: u32 = 0
   var turns = false
+  let used = stack([bool; 256])
   // The colors that the base rules use.
   paints = mark(mark(paints, .page), .text)
   if has(sheet.kinds, .field) or has(sheet.kinds, .area) { paints = mark(paints, .quiet) }
@@ -70,12 +74,18 @@ export fn write(
     paints = mark(mark(mark(mark(paints, s.color else .clear), s.background), s.border), s.sign_color else .clear)
     paints = mark(paints, s.ruled)
     if s.is_sign_turning { turns = true }
+    if let a = s.animation { used[a.name] = true }
     shadows = shadows | (1u32 << (u8(s.shadow) & 3))
     paints = mark_look(paints, s.hover)
     paints = mark_look(paints, s.pressed)
     paints = mark_look(paints, s.chosen)
     paints = mark_look(paints, s.disabled)
     shadows = shadows | shadow_bit(s.hover) | shadow_bit(s.pressed) | shadow_bit(s.chosen) | shadow_bit(s.disabled)
+  }
+  for one in sheet.keyframes {
+    if used[one.name] {
+      paints = mark(mark(mark(paints, one.color else .clear), one.background else .clear), one.border else .clear)
+    }
   }
   let fonts = stack(sheet)
   if fonts.theme.text_font == "" and fonts.text_file != "" { fonts.theme.text_font = "InterfaceText, sans-serif" }
@@ -85,6 +95,7 @@ export fn write(
   root(&to, fonts, paints, shadows)
   base(&to, fonts)
   if turns { to.write("\n@keyframes sign-turns {\n  to {\n    rotate: 1turn;\n  }\n}\n") }
+  for n in 1..256u32 { if used[n] { keyframes_of(&to, sheet, u8(n)) } }
   for n in 0..fonts.classes bound 65536 {
     let s = style(n = n)
     // A class with the default style gets no rule.
@@ -583,8 +594,11 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
       w.write("  }\n")
     }
   }
-  if s.motion != .none and moves(s, (l) { l != Styles.Look() }) {
-    w.write("\n  @media (prefers-reduced-motion: no-preference) {\n    transition: ")
+  let is_changing = s.motion != .none and moves(s, (l) { l != Styles.Look() })
+  if is_changing or s.animation != none { w.write("\n  @media (prefers-reduced-motion: no-preference) {\n") }
+  if let a = s.animation { says(&w, 2, "animation", () { animation(&w, a) }) }
+  if is_changing {
+    w.write("    transition: ")
     w.write_number(u16(s.motion))
     w.write("ms ease-out;\n    transition-property: ")
     w.write_joined(
@@ -598,8 +612,9 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
       ]),
       between = ", ",
     )
-    w.write(";\n  }\n")
+    w.write(";\n")
   }
+  if is_changing or s.animation != none { w.write("  }\n") }
   if let look = s.hover {
     w.write("\n  @media (hover: hover) {\n    &:hover {\n")
     look_of(&w, 3, look, is_part)
@@ -630,6 +645,85 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
   state(&w, "&:disabled", s.disabled, is_part)
   change(&w, s, s.wide, is_part, sheet.kinds & shows_keys != 0)
   change(&w, s, s.wider, is_part, sheet.kinds & shows_keys != 0)
+}
+
+// Writes what is not as CSS has it anyway, in the order that CSS reads.
+positional fn animation(w: &Texts.Writer, a: Styles.Animation) {
+  w.write("moves-")
+  w.write_number(a.name)
+  w.write(" ")
+  w.write_number(a.duration)
+  w.write("ms")
+  if a.ease != .ease { w.write(" ") Easings.write(&w, a.ease) }
+  if a.delay != 0 {
+    w.write(if a.delay < 0 then " -" else " ")
+    w.write_number(u32(abs(a.delay)))
+    w.write("ms")
+  }
+  if a.count == 0 { w.write(" infinite") } else if a.count != 1 { w.write(" ") w.write_number(a.count) }
+  w.write(match a.direction {
+    normal { "" }
+    reverse { " reverse" }
+    alternate { " alternate" }
+    alternate_reverse { " alternate-reverse" }
+  })
+  w.write(match a.fill { none { "" } forwards { " forwards" } backwards { " backwards" } both { " both" } })
+}
+
+// Writes the `@keyframes` of the animation [name].
+positional fn keyframes_of(w: &Texts.Writer, sheet: Sheet, name: u8) {
+  // Each of its rules has the same functions, so that a browser goes from one to the next by each of them.
+  let goes = any(for f in sheet.keyframes where f.name == name { f.x != none or f.y != none })
+  let grows = any(for f in sheet.keyframes where f.name == name { f.scale != none })
+  let turns = any(for f in sheet.keyframes where f.name == name { f.turn != none })
+  w.write("\n@keyframes moves-")
+  w.write_number(name)
+  w.write(" {\n")
+  for f in sheet.keyframes {
+    if f.name != name { continue }
+    w.write("  ")
+    if f.at == 0 {
+      w.write("from")
+    } else if f.at == 100 {
+      w.write("to")
+    } else {
+      Texts.write_fixed64(w = &w, value = f.at)
+      w.write("%")
+    }
+    w.write(" {\n")
+    if let ease = f.ease { says(&w, 2, "animation-timing-function", () { Easings.write(&w, ease) }) }
+    if let c = f.border { says(&w, 2, "border-color", () { paint(&w, c, sheet.is_part) }) }
+    if let c = f.background { says(&w, 2, "background-color", () { paint(&w, c, sheet.is_part) }) }
+    if let c = f.color { says(&w, 2, "color", () { paint(&w, c, sheet.is_part) }) }
+    if let o = f.opacity { says(&w, 2, "opacity", () { Texts.write_fixed64(w = &w, value = o) }) }
+    if Styles.is_placed(f) {
+      says(&w, 2, "transform", () {
+        if goes {
+          w.write("translate(")
+          pixels(&w, f.x else 0)
+          w.write(", ")
+          pixels(&w, f.y else 0)
+          w.write(")")
+        }
+        if grows {
+          w.write(if goes then " scale(" else "scale(")
+          Texts.write_fixed64(w = &w, value = f.scale else 1)
+          w.write(")")
+        }
+        if turns {
+          w.write(if goes or grows then " rotate(" else "rotate(")
+          Texts.write_fixed64(w = &w, value = f.turn else 0)
+          w.write("turn)")
+        }
+      })
+    }
+    w.write("  }\n")
+  }
+  w.write("}\n")
+}
+positional fn pixels(w: &Texts.Writer, n: fixed64) {
+  Texts.write_fixed64(w = &w, value = n)
+  if n != 0 { w.write("px") }
 }
 
 // Writes how the parts in such a box lie, which a wide window can also bring.
@@ -892,4 +986,27 @@ example {
   Texts.find(text = all, part = "stroke='%239e96ad'") != none
       and Texts.find(text = all, part = "0.25rem center;\n") != none
   Texts.find(text = all, part = "box-shadow: inset 0 -1px var(--line);\n") != none
+}
+
+// An animation as an author would write it. What is as CSS has it anyway is left out, and so is what no class uses.
+const frames: [Styles.Keyframe] = [
+  Styles.Keyframe(name = 1, at = 0, ease = .ease_in, opacity = 0, y = 12),
+  Styles.Keyframe(name = 1, at = 62.5, background = .danger, scale = 1.25),
+  Styles.Keyframe(name = 2, at = 100, background = .good)
+]
+example {
+  let to = stack(Texts.Writer(to = stack([u8; 4096])))
+  let all = stack([Styles.Keyframe; length(frames)])
+  for k in 0..length(frames) { all[k] = frames[k] }
+  let a = Styles.Animation(name = 1, duration = 200, ease = .steps(3), delay = -50, count = 0, fill = .both)
+  write(
+    to = &to,
+    sheet = Sheet(theme = Styles.Theme(), classes = 1, kinds = 0, keyframes = all),
+    style = (_) { Styles.Style(animation = a) },
+    name = (w, _) { w.write("card") },
+  )
+  let sheet = to.written() else ""
+  let from = Texts.find(text = sheet, part = "\n@keyframes") else 0
+  sheet[from..] == "\n@keyframes moves-1 {\n  from {\n    animation-timing-function: ease-in;\n    opacity: 0;\n    transform: translate(0, 12px) scale(1);\n  }\n  62.5% {\n    background-color: var(--danger);\n    transform: translate(0, 0) scale(1.25);\n  }\n}\n\n.card {\n\n  @media (prefers-reduced-motion: no-preference) {\n    animation: moves-1 200ms steps(3) -50ms infinite both;\n  }\n}\n"
+  Texts.contains(text = sheet, part = "--danger:") and not Texts.contains(text = sheet, part = "--good:")
 }

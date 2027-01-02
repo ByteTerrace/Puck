@@ -189,6 +189,53 @@ export struct Look {
 /// reduced motion.
 export enum Motion: u16 { none = 0 quick = 120 calm = 240 slow = 480 }
 
+/// A moment of an animation, as a rule in the `@keyframes` of CSS is. An interface has those of all its animations in
+/// one list, `export const keyframes: [Styles.Keyframe]`:
+///
+///     const rises: u8 = 1
+///     export const keyframes: [Styles.Keyframe] = [
+///       Styles.Keyframe(name = rises, at = 0, opacity = 0, y = 12),
+///       Styles.Keyframe(name = rises, at = 100, opacity = 1, y = 0)
+///     ]
+///
+/// Between two moments that have a member it goes from one value to the other, and where the first or the last one is
+/// missing, it goes from or to what the style says. Nothing here has a size, so an animation never lays anything out.
+export struct Keyframe {
+  name: u8 = 0                     /// The number of its animation, from 1 on, for [Animation.name].
+  at: fixed64 in 0..=100 = 0       /// When in the animation, in percent.
+  ease: Easings.Ease? = none       /// How it goes on from here, if not as [Animation.ease] says.
+  color: Paint? = none
+  background: Paint? = none
+  border: Paint? = none
+  opacity: fixed64? = none         /// From 0, invisible, to 1, opaque.
+  // Where the part is drawn with all that is in it. One that gives any of these has all four.
+  x: fixed64? = none               /// How many pixels further to the right, 0 if it is left out,
+  y: fixed64? = none               /// and how many further down.
+  scale: fixed64? = none           /// How many times as large, around its middle, 1 if it is left out.
+  turn: fixed64? = none            /// How far it is turned clockwise around its middle, 1 for a whole turn.
+}
+/// Returns whether [frame] says where the part is drawn.
+export positional fn is_placed(frame: Keyframe) -> bool {
+  return frame.x != none or frame.y != none or frame.scale != none or frame.turn != none
+}
+
+/// In which direction an animation goes through its moments, and whether it turns around each time.
+export enum Direction: u8 { normal = 0 reverse = 1 alternate = 2 alternate_reverse = 3 }
+/// Whether the first moment counts before the animation begins, and the last one when it is over.
+export enum Fill: u8 { none = 0 forwards = 1 backwards = 2 both = 3 }
+
+/// An animation of a part, which begins when the part appears. The members are those of `animation` in CSS. Nothing
+/// moves if the user asked the system for reduced motion, so the style has to be right without it.
+export struct Animation {
+  name: u8 in 1..=255              /// That of its [Keyframe]s.
+  duration: u32 in 1..=3600000     /// Of one time through, in milliseconds.
+  ease: Easings.Ease = .ease       /// How it goes from one moment to the next.
+  delay: i32 in -3600000..=3600000 = 0     /// In milliseconds. One below 0 begins in the middle.
+  count: u16 = 1                   /// How many times it goes through, or 0 for ever.
+  direction: Direction = .normal
+  fill: Fill = .none
+}
+
 /// The padding on the four sides of a box.
 export struct Edges { top: Length = .px(0) right: Length = .px(0) bottom: Length = .px(0) left: Length = .px(0) }
 /// Returns whether all parts in such a box begin in the same place.
@@ -302,6 +349,7 @@ export struct Style {
   chosen: Look? = none                    /// Checked, open, pressed, the current page, or the title of open details.
   disabled: Look? = none
   motion: Motion = .none
+  animation: Animation? = none            /// What it does by itself from when it appears.
   // What changes with the width of the interface, and for somebody with a mouse.
   wide: Change? = none
   wider: Change? = none

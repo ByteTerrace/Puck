@@ -84,6 +84,8 @@ fn turn(
   let screen = stack(Screens.over(&room))
 %pictures:  let pics = stack([Drawings.Picture; {Pictures}.count])
 %pictures:  {Pictures}.pictures(&pics)
+%keyframes:  let moments = stack([Styles.Keyframe; length({Name}.keyframes)])
+%keyframes:  for k in 0..length(moments) { moments[k] = {Name}.keyframes[k] }
   let fits = DrawnPages.turn(
     page = &session.page,
     ui = &ui,
@@ -93,6 +95,8 @@ fn turn(
     faces = faces(),
 %pictures:    pictures = pics,
 %!pictures:    pictures = [],
+%keyframes:    keyframes = moments,
+%!keyframes:    keyframes = [],
     now = now,
 %live:    view = (tree) { {Name}.view(ui = &tree, model = session.model) },
 %!live:    view = (tree) { {Name}.view(ui = &tree) },

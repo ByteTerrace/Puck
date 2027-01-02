@@ -145,6 +145,7 @@ export struct Coat {
   chosen: Styles.Look? = none
   disabled: Styles.Look? = none
   motion: Styles.Motion = .none
+  animation: Styles.Animation? = none
 }
 
 /// How much room a sign above a text takes from it, in steps.
@@ -183,6 +184,7 @@ positional fn coat_of(s: Styles.Style, window: Window) -> Coat {
     chosen = s.chosen,
     disabled = s.disabled,
     motion = s.motion,
+    animation = s.animation,
   )
 }
 
@@ -198,6 +200,7 @@ export struct Worn {
   blanks: Styles.Blanks = .joined
   tracking: fixed64 = 0
   color: Styles.Paint = .text
+  has_color: bool = false            /// Whether [color] is its own and not that of the parts around it.
   is_underlined: bool = false
   is_slanted: bool = false
   is_open: bool = false              /// Whether [Parts.details] show their content.
@@ -476,6 +479,7 @@ export fn lay(
           },
       tracking = s.tracking else from.tracking,
       color = s.color else from.color,
+      has_color = s.color != none,
       is_underlined = s.underlined else (is_inline(part.kind) and from.is_underlined),
       is_slanted = from.is_slanted or part.kind == .emphasis,
       is_open = part.kind == .details and part.is_chosen != any(for one in turned { one == id }),

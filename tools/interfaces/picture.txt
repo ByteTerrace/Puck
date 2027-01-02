@@ -94,7 +94,10 @@ entry(start: ptr) -> u32 {
 %!theme:  let theme = Styles.Theme()
   let page = &rest.page
   page.window = Viewports.of(wide = wide, high = high, per = 0, ratio = 0)
-  page.window.media = if is_dark then .dark else .light
+  // It shows what the styles say, and not how an animation begins.
+  page.window.media = (if is_dark then Viewports.Media.dark else .light) | .still
+%keyframes:  let moments = stack([Styles.Keyframe; length({Name}.keyframes)])
+%keyframes:  for k in 0..length(moments) { moments[k] = {Name}.keyframes[k] }
   let fits = DrawnPages.turn(
     page = &page,
     ui = &ui,
@@ -104,6 +107,8 @@ entry(start: ptr) -> u32 {
     faces = faces(),
 %pictures:    pictures = pics,
 %!pictures:    pictures = [],
+%keyframes:    keyframes = moments,
+%!keyframes:    keyframes = [],
     now = 0,
 %live:    view = (tree) { {Name}.view(ui = &tree, model = model) },
 %!live:    view = (tree) { {Name}.view(ui = &tree) },

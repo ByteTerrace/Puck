@@ -7,7 +7,8 @@ source of its own.
 - Examples: [the shelf](../examples/guide/interface/shelf.puck), a live page, and
   [settings](../examples/guide/interface/settings.puck), one with every kind of control.
   [About](../examples/guide/interface/about.puck) is a page without a program, and
-  [Amount](../examples/guide/interface/amount.puck) a web component.
+  [Amount](../examples/guide/interface/amount.puck) a web component. [Notice](../examples/guide/interface/notice.puck)
+  has something come and go with an animation.
 - In use: the [page of the web player](../src/host/web/panel/panel.puck), the
   [upload form](../examples/guide/page/upload_form.puck), the [code editor](../src/editor/README.md), and the
   [signs](../worlds/gloves/signs.puck) of the world `gloves`.
@@ -24,6 +25,7 @@ source of its own.
 | `enum Event` and `fn update(model, event, value)` | Everything that can happen, and what it does. `value` is the text of the field, or `on` for a checked box. | live interfaces |
 | `const page: HtmlTexts.Document` | Title, language and description of the page, its icon, and its own script if it has one. | pages |
 | `const theme: Styles.Theme` | Colors by day and by night, and the font families. | optional |
+| `const keyframes: [Styles.Keyframe]` | The moments of its animations, which a style names by their numbers ([`Keyframe`](../src/std/interfaces/styles.puck)). | optional |
 | `fn begin(model)` | Runs once, before the first tree. | optional |
 | a parameter `do: &Requests.Wants(Event)` of `update` and `begin` | What takes time: `do.after(2000, .hide)` and `do.load("prices.txt", .came, .failed)`. The answer is an event like any other. | timers and loading |
 | `fn hear_<name>(model, …)` | What the surrounding page can tell the program: `page.tell('<name>', …)`. With a parameter `do` like that of `update` it can request an event. | optional |
@@ -196,7 +198,8 @@ The layout model is a subset of CSS, chosen so that every feature has one exact 
 | `arrow_from` of a `summary` | two pictures in the background, whose gray suits light and dark | the same arrow in the quiet color |
 | `ruled` | `box-shadow: inset` | a line of one pixel along the bottom edge, which takes no room |
 | a height in percent of the outermost part | the height of the window | the same |
-| `motion` | `transition`, only without `prefers-reduced-motion` | the same duration and condition |
+| `motion` | `transition`, only without `prefers-reduced-motion` | the same curve, duration and condition, and as in [CSS Transitions 1](https://www.w3.org/TR/css-transitions-1/#reversing) a change that turns around takes only as long back as it came |
+| `animation` with `keyframes` | `animation` and `@keyframes`, under the same condition. `x`, `y`, `scale` and `turn` become one `transform`. | [CSS Animations 1](https://www.w3.org/TR/css-animations-1/), for the part with all that is in it |
 | `wide` `wider` | `@media (width >= …)`, `@container` in a component | the width of the window |
 | `with_mouse` of `wide` and `wider` | `@media (pointer: fine)` | the same, as the window tells it |
 | colors | custom properties with `light-dark()` | the theme; `Styles.within` gives a component the colors around it, as custom properties do by themselves |
@@ -245,7 +248,8 @@ a size, a value outside its range, and similar mistakes. [`Reviews`](../src/std/
 |---|---|---|
 | Puck's layout is the browser's | 565 layouts measured in Chrome, from the test data of [Taffy](https://github.com/DioxusLabs/taffy), that use only features listed above. They stay outside the repository. | 563 agree. The other two are named in §9. |
 | Lines break where a browser breaks them | ICU 74 on 2,704 lines of prose and 20,000 random lines of difficult characters | prose: all agree; random: 3 differ, where a currency sign stands before a bracket with a point in it |
-| A world shows what the page shows | the settings example in a window of Linux with a card in software, and its page in Chromium 158: at rest, under the mouse and typed into, at 1, 1.5 and 2 pixels for each of CSS | at most 1 % of the pixels differ by more than 32 of 255, at the edges of letters and in the controls that a browser draws by itself |
+| An animation is where a browser has it | a trial whose seven animations stand at some place of an hour, as a world, a canvas and a page in Chromium 158, and seven timing functions at five times each | 0.15 % of the pixels differ by more than 32 of 255, and the functions by less than 0.0001 |
+| A world shows what the page shows | the settings example in a window of Linux with a card in software, and its page in Chromium 158: at rest, under the mouse and typed into, at 1, 1.5 and 2 pixels for each of CSS | at most 1 % of the pixels differ by more than 32 of 255, and 0.2 % at 1 and at rest: at the edges of letters and in the controls that a browser draws by itself |
 | Native and WebAssembly draw the same | the world with both kinds of ticks, and the canvas program against the native painter | every pixel is the same |
 | A whole page agrees with the reader's own browser | the comparison page: every part of two pages at 25 widths | runs in the browser that opens it |
 | The layout stays as it was when it agreed with Chrome | 240 generated pages with a recorded sum of all places | all pass |
@@ -302,6 +306,8 @@ tracks that add up to less than 1 beside a track that the item does not span.
   light and a browser in sRGB. Each mark knows the color under it ([`ink`](../src/std/interfaces/drawings.puck)), so text and what is see-through look as on a page, but
   not where that is no single color, as over the picture of a game. A shader reads no constant table of more than 256 numbers, so the font data lies
   in the state of the world and each pass that reads it needs snapshots.
+- **Animations:** a press counts where the part has its place and not where it is drawn on its way. A browser moves both.
+  The shadow and the sizes of a part have no keyframes.
 - **Fields that are drawn:** a password shows a star for each byte. No input method on a canvas.
 - **Controls:** no date or color field.
 - **Numbers:** a `u64` or `i64` beyond 2⁵³ is rounded in an event of the page.
