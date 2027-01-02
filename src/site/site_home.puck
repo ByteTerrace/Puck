@@ -128,15 +128,10 @@ export positional fn has(folder: [u8]) -> bool { return any(for card in cards { 
 example {
   has("pinball") and not has("cells")
 }
-
 const picture_wide: u32 = 640
 const picture_high: u32 = 360
 
-/// The page as the website has it.
-export fn view(ui: &Parts.Ui(Class, bool, 160, 8192)) { view_in(&ui, false) }
-
-/// The page of the website, or of the app, which has the compiler with it and no browser.
-export positional fn view_in(ui: &Parts.Ui(Class, bool, 160, 8192), is_app: bool) {
+export fn view(ui: &Parts.Ui(Class, bool, 160, 8192)) {
   ui.page(.page, () {
     ui.header(.bar, () {
       ui.image(.mark, "puck-48.png", "", 48, 48)
@@ -155,15 +150,13 @@ export positional fn view_in(ui: &Parts.Ui(Class, bool, 160, 8192), is_app: bool
           ui.heading(.title, 1, "Edit your game while it runs.")
           ui.paragraph(
             .lead,
-            if is_app
-                then "The Workshop shows your code beside the game. Puck compiles each change on your device, without a network."
-                else "The Workshop shows your code beside the game. Puck compiles each change in your browser, so there’s nothing to install.",
+            "The Workshop shows your code beside the game. Puck compiles each change in your browser, so there’s nothing to install.",
           )
           ui.group(.buttons, () {
             ui.link(.first, "Make a world", "workshop.html?new", false)
             ui.link(.second, "Play pinball", "play.html?play=pinball", false)
           })
-          if not is_app { ui.paragraph(.needs, "Requires WebGPU and Chrome 137+, Edge 137+, or Firefox 153+.") }
+          ui.paragraph(.needs, "Requires WebGPU and Chrome 137+, Edge 137+, or Firefox 153+.")
           ui.place(.cannot, "cannot")
         })
         ui.image(
@@ -179,9 +172,8 @@ export positional fn view_in(ui: &Parts.Ui(Class, bool, 160, 8192), is_app: bool
         ui.group(.facts, () {
           fact_of(
             &ui,
-            if is_app then "Build on your device" else "Build in your browser",
-            if is_app then "Your code stays on your device, and every world is built there from its sources."
-                else "Your code stays on your machine. You can edit and rebuild the Puck compiler and standard library in the Workshop.",
+            "Build in your browser",
+            "Your code stays on your machine. You can edit and rebuild the Puck compiler and standard library in the Workshop.",
           )
           fact_of(
             &ui,
@@ -191,9 +183,7 @@ export positional fn view_in(ui: &Parts.Ui(Class, bool, 160, 8192), is_app: bool
           fact_of(
             &ui,
             "Share your game",
-            if is_app
-                then "Export a web game, or build for Windows, Linux or UEFI on x86-64. Download the source as a ZIP for backup."
-                else "Send a link to an editable copy, export a web game, or build for Windows, Linux or UEFI on x86-64. Download the source as a ZIP for backup.",
+            "Send a link to an editable copy, export a web game, or build for Windows, Linux or UEFI on x86-64. Download the source as a ZIP for backup.",
           )
         })
       })

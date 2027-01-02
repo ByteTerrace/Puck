@@ -63,6 +63,7 @@ export fn take(
   done.picks = none
   done.copies = Parts.Span()
   done.is_changed = false
+  done.goes_on = false
   match step {
     none { return false }
     lets_go {
@@ -74,6 +75,10 @@ export fn take(
     scrolls(by) {
       let at = Gestures.Given(x = by.at.x, y = by.at.y, is_there = true)
       return Gestures.roll(&panel.ui, &screen, &panel.touched, at, by.steps)
+    }
+    asks(at) {
+      let given = Gestures.Given(x = at.x, y = at.y, is_there = true, asks = true)
+      return give(panel = &panel, screen = &screen, around = around, given = given, value = &value, done = &done)
     }
     does(press) {
       let given = Gestures.Given(
@@ -107,6 +112,7 @@ export positional fn is_writing(
     screen.worn[i].id == own
         and (panel.ui.parts[i].kind == .field or panel.ui.parts[i].kind == .area)
         and not panel.ui.parts[i].is_disabled
+        and not panel.ui.parts[i].is_read
   })
 }
 
@@ -157,24 +163,59 @@ export positional fn place_of(
 ) -> Box where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   for i in 0..panel.ui.count {
     let part = panel.ui.parts[i]
-    if part.kind != .place or panel.ui.text_of(part.name) != name { continue }
-    var at = i
-    while true bound Parts.deepest + 1 {
-      if (screen.page.items[at] else Placements.Item(flow = .gone)).flow == .gone { return Box() }
-      if at == 0 { break }
-      at = (screen.worn[at] else Screens.Worn()).parent % N
-    }
-    let pos = sat((screen.at[i] else i32x2(0)) - Drawings.scroll_around(&panel.ui, &screen, &panel.touched, i))
-    let size = (screen.page.items[i] else Placements.Item()).size
-    let low: i32x2 = (pos.x / Placements.step, pos.y / Placements.step)
-    return Box(
-      x = low.x,
-      y = low.y,
-      wide = clamp((i64(pos.x) + size.x) / Placements.step - low.x),
-      high = clamp((i64(pos.y) + size.y) / Placements.step - low.y),
-    )
+    if part.kind == .place and panel.ui.text_of(part.name) == name { return box_of(&panel, &screen, i) }
   }
   return Box()
+}
+
+/// Where the part [i] is, in whole pixels. One that does not show has no size.
+export positional fn box_of(
+  panel: &Panel(C, E, N, B),
+  screen: &Screens.Screen,
+  i: u32,
+) -> Box where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  if i >= N { return Box() }
+  var at = i
+  while true bound Parts.deepest + 1 {
+    if (screen.page.items[at] else Placements.Item(flow = .gone)).flow == .gone { return Box() }
+    if at == 0 { break }
+    at = (screen.worn[at] else Screens.Worn()).parent % N
+  }
+  let pos = sat((screen.at[i] else i32x2(0)) - Drawings.scroll_around(&panel.ui, &screen, &panel.touched, i))
+  let size = (screen.page.items[i] else Placements.Item()).size
+  let low: i32x2 = (pos.x / Placements.step, pos.y / Placements.step)
+  return Box(
+    x = low.x,
+    y = low.y,
+    wide = clamp((i64(pos.x) + size.x) / Placements.step - low.x),
+    high = clamp((i64(pos.y) + size.y) / Placements.step - low.y),
+  )
+}
+
+/// The largest part of [box] above, below, left or right of [cut], or all of it if the two do not meet.
+export fn without(box: Box, cut: Box) -> Box {
+  let past: i32x2 = (sat(box.x + box.wide), sat(box.y + box.high))
+  let end: i32x2 = (sat(cut.x + cut.wide), sat(cut.y + cut.high))
+  if cut.x >= past.x or cut.y >= past.y or end.x <= box.x or end.y <= box.y { return box }
+  var best = Box()
+  let rows = stack([(box.y, cut.y), (end.y, past.y)])
+  for row in rows {
+    let high: i32 in 0..=16384 = clamp(row.y - row.x)
+    if high * box.wide > best.high * best.wide { best = Box(x = box.x, y = row.x, wide = box.wide, high = high) }
+  }
+  let columns = stack([(box.x, cut.x), (end.x, past.x)])
+  for column in columns {
+    let wide: i32 in 0..=16384 = clamp(column.y - column.x)
+    if wide * box.high > best.high * best.wide { best = Box(x = column.x, y = box.y, wide = wide, high = box.high) }
+  }
+  return best
+}
+
+example {
+  let box = Box(x = 10, y = 10, wide = 100, high = 200)
+  without(box = box, cut = Box(x = 0, y = 0, wide = 10, high = 300)) == box
+  without(box = box, cut = Box(x = 20, y = 0, wide = 40, high = 60)) == Box(x = 10, y = 60, wide = 100, high = 150)
+  without(box = box, cut = Box(x = 0, y = 0, wide = 300, high = 300)) == Box()
 }
 
 /// Puts the picture [one] of a page that lies at [box] into [to], under the open dialogs of that.
@@ -228,57 +269,4 @@ export fn draw(
     pictures = pictures,
     to = &to,
   )
-}
-
-enum Trial: u8 { some = 0 }
-
-/// Puts the part [late] and all in it before the part [early], which has the same parent and comes earlier. The sheet
-/// of a page can place a part anywhere, and a drawn one stands where it is in the tree.
-export positional fn bring_before(
-  ui: &Parts.Ui(C, E, N, B),
-  late: u32,
-  early: u32,
-) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
-  let past = min(ui.parts[late % N].end, ui.count, N)
-  if early >= late or late >= past { return }
-  let many = past - late
-  let over = late - early
-  for k in 0..many {
-    let from: u32 in 0..N = min(late + k, N - 1)
-    var part = ui.parts[from]
-    let class = ui.classes[from]
-    let event = ui.events[from]
-    part.end = sat(part.end - over)
-    var at = from
-    while at > early + k and at > 0 bound Parts.most_nodes {
-      ui.parts[at] = ui.parts[at - 1]
-      ui.parts[at].end = wrap(ui.parts[at].end + 1)
-      ui.classes[at] = ui.classes[at - 1]
-      ui.events[at] = ui.events[at - 1]
-      at -= 1
-    }
-    ui.parts[at] = part
-    ui.classes[at] = class
-    ui.events[at] = event
-  }
-  for k in 0..ui.heard_count {
-    let on = ui.heard[k].part
-    if on >= early and on < past { ui.heard[k].part = if on < late then wrap(on + many) else wrap(on - over) }
-  }
-}
-
-example {
-  let ui = stack(Parts.Ui(Trial, bool, 16, 256))
-  ui.page(none, () {
-    ui.nav(none, "a", () {
-      ui.paragraph(none, "one")
-      ui.paragraph(none, "two")
-    })
-    ui.group(none, () { ui.paragraph(none, "three") })
-    ui.paragraph(none, "four")
-  })
-  bring_before(&ui, 4, 1)
-  ui.parts[1].kind == .group and ui.parts[1].end == 3 and ui.text_of(ui.parts[2].text) == "three"
-  ui.parts[3].kind == .nav and ui.parts[3].end == 6 and ui.text_of(ui.parts[5].text) == "two"
-  ui.parts[0].end == 7 and ui.text_of(ui.parts[6].text) == "four"
 }

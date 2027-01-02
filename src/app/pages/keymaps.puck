@@ -11,7 +11,7 @@ const rows: [Row] = [
   (96, .enter, .enter), (102, .home, .home), (103, .up, .up), (104, .page_up, .page_up), (105, .left, .left),
   (106, .right, .right), (107, .end, .end), (108, .down, .down), (109, .page_down, .page_down), (111, .none, .delete),
   (59, .f1, .f1), (60, .f2, .f2), (61, .f3, .f3), (62, .f4, .f4), (63, .f5, .f5), (64, .f6, .f6), (65, .f7, .f7),
-  (66, .f8, .f8), (67, .f9, .f9), (68, .f10, .f10), (87, .f11, .f11), (88, .f12, .f12)
+  (66, .f8, .f8), (67, .f9, .f9), (68, .f10, .f10), (87, .f11, .f11), (88, .f12, .f12), (127, .none, .menu)
 ]
 
 positional struct Line { first: u32 letters: [u8] }

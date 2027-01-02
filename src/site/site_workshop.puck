@@ -2016,8 +2016,17 @@ export fn hear_about(model: &Model, all: [u8]) { model.about.set(all) }
 /// Somebody came to see all worlds.
 export fn hear_all(model: &Model) { open(&model, .worlds) }
 
-/// This is the app. It says so of itself, and has no links and no GitHub yet.
-export fn hear_app(model: &Model) { model.is_app = true }
+/// This is the app. It says so of itself, and has no links and no GitHub yet. Its model begins as zeros, so what begins
+/// otherwise comes here.
+export fn hear_app(model: &Model) {
+  model.is_app = true
+  model.area = .code
+  model.kept = .saved
+  model.target = .source
+  model.told_last = most_problems
+  model.pace = normal_pace
+  model.docks = SiteDocks.Docks()
+}
 /// What is to come before the world shows, or why it does not, or "" once it does.
 export fn hear_loading(model: &Model, text: [u8]) { model.loading.set(text) }
 /// How the panes stand, as [Saying.arranges] said it another day.
@@ -2691,7 +2700,7 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
       model.from.set(model.diff.path.shown())
       if own == .revert { open(&model, .revert) return }
       if own == .open_file { model.line = SiteDiffs.line_now(model.diff) SiteDiffs.close(&model.diff) return }
-      SiteDiffs.update(&model.diff, own)
+      SiteDiffs.update(&model.diff, own, value)
     }
     set(what) { model.sets[what] = not model.sets[what] }
     reset_sets { hear_sets(model = &model, expands = true, maps = true, waits = true, native = false) }
@@ -2934,7 +2943,7 @@ example {
 }
 
 // Whether the title [a] comes before [b]: as in a dictionary, with the numbers in them by their size.
-positional fn comes_before(a: [u8], b: [u8]) -> bool {
+export positional fn comes_before(a: [u8], b: [u8]) -> bool {
   let x = stack(Texts.Cursor(rest = a))
   let y = stack(Texts.Cursor(rest = b))
   while x.rest != "" and y.rest != "" bound greatest(u32) {

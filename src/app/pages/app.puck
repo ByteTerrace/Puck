@@ -2,7 +2,6 @@
 /// the site, and no browser takes part.
 module App
 import Arenas
-import Bars
 import BenchFiles
 import Benches
 import Drawings
@@ -41,14 +40,13 @@ import Utf8
 
 /// The pages of the site that the app has.
 export enum Page: u8 {
-  home = 0
+  bench = 0            /// The workshop, where the app opens as the site does
   play = 1             /// A world and nothing else ([Shell.world])
-  bench = 2            /// The workshop
-  book = 3             /// The language reference
+  book = 2             /// The language reference
 }
 
 // The most that a page of the site can have.
-const most_parts: u32 = 4096
+const most_parts: u32 = SiteWorkshop.most_parts
 const most_words: u32 = 65536
 const most_lanes: u32 = 4096
 const work_stack: u64 = 64 << 20
@@ -74,7 +72,6 @@ export struct Shell {
   scale: fixed64 in 0.25..=8
   is_dark: bool
   now: i64
-  home: Panels.Panel(SiteHome.Class, bool, 160, 8192)
   game: Panels.Panel(SiteGame.Class, SiteGame.Event, 2100, 393216)
   said: SiteGame.Model
   book: Panels.Panel(SiteBook.Class, SiteBook.Event, SiteBook.parts, SiteBook.bytes)
@@ -150,6 +147,7 @@ export unsafe fn work(given: ptr) {
   if missing != none { fault("the system gives no memory to lay out pages") }
   Pictures.load(&h.pictures, &room, (name) { Stage.asset(&s.app, name, &room) })
   h.text = Stage.asset(&s.app, "reference\0", &room) else ""
+  open_bench(&s, "")
   run(&s, &h)
 }
 
@@ -209,7 +207,7 @@ positional fn free_part(s: &Shell) -> Stages.Box {
 }
 
 positional fn around(s: &Shell) -> Panels.Around {
-  let faces = Letters.faces(s.page == .home or s.page == .book)
+  let faces = Letters.faces(s.page == .book)
   return Panels.Around(window = s.window, faces = faces, scale = s.scale, is_dark = s.is_dark, now = s.now)
 }
 
@@ -227,27 +225,7 @@ positional fn lay(s: &Shell, h: &Held) {
   s.window.wide = clamp(floor(fixed64(clamp(i64(box.past) - box.left, 0, 16384)) / s.scale))
   s.window.high = clamp(floor(fixed64(clamp(i64(box.below) - box.top, 0, 16384)) / s.scale))
   s.window.has_mouse = s.app.has_mouse
-  let is_narrow = s.window.wide < Bars.narrow_below
   match s.page {
-    home {
-      Panels.lay(
-        panel = &s.home,
-        screen = &h.screen,
-        around = around(&s),
-        view = (ui) {
-          SiteHome.view_in(&ui, true)
-          if is_narrow { Bars.reorder(&ui) }
-        },
-        style = (class) {
-          let own = SiteHome.styles[class]
-          if not is_narrow {
-            own
-          } else {
-            match class { bar { Bars.bar(own) } brand { Bars.brand(own) } links { Bars.links(own) } else { own } }
-          }
-        },
-      )
-    }
     play {
       Panels.lay(
         panel = &s.game,
@@ -284,7 +262,7 @@ positional fn pads_of(s: &Shell) -> SitePads.Kind {
   return match s.page {
     play { SitePads.kind_of(s.world[0..Texts.end_of_part(s.world, 0)]) }
     bench { if Benches.shows_world(&s.bench) then SitePads.kind_of(s.bench.name.shown()) else .none }
-    home, book { .none }
+    book { .none }
   }
 }
 
@@ -633,6 +611,10 @@ positional fn tend_bench(s: &Shell, h: &Held) {
   if not s.is_away and Benches.needs_world(&b, is_over, clock()) {
     if is_over { begin_bench(&s) } else if not s.is_ending { stop_world(&s, 0) }
   }
+  if b.wants_keyboard and not b.needs_lay {
+    b.wants_keyboard = false
+    Stage.show_keyboard(&s.app, Benches.writes(&b, &h.screen, &h.inner))
+  }
   if let pace = Benches.take_pace(&b) { Panes.pace(&s.pane, pace.rate, pace.more) }
   if b.link.count > 0 {
     let link = stack(Parts.Written(2048))
@@ -657,9 +639,11 @@ positional fn begin_bench(s: &Shell) {
 positional fn bench_box(s: &Shell) -> Stages.Box { return without_pads(&s, bench_part(&s)) }
 
 // The same with its buttons.
-positional fn bench_part(s: &Shell) -> Stages.Box {
+positional fn bench_part(s: &Shell) -> Stages.Box { return on_bench(&s, s.bench.stage) }
+
+// What [at] of the workshop is in pixels of the window.
+positional fn on_bench(s: &Shell, at: Panels.Box) -> Stages.Box {
   let box = free_part(&s)
-  let at = s.bench.stage
   return Stages.Box(
     left = scaled(s, box.left, at.x),
     top = scaled(s, box.top, at.y),
@@ -676,7 +660,12 @@ positional fn place_bench(s: &Shell) {
   let box = bench_box(&s)
   let shows = Benches.shows_world(&s.bench)
   unsafe {
-    Panes.show(&s.pane, &s.app, if shows then box else Stages.Box(), if shows then free_part(&s) else Stages.Box())
+    Panes.show(
+      &s.pane,
+      &s.app,
+      if shows then box else Stages.Box(),
+      if shows then on_bench(&s, s.bench.open) else Stages.Box(),
+    )
   }
   if shows { Panes.resize(&s.pane, PlayerHands.size_for(box)) }
 }
@@ -724,19 +713,6 @@ positional fn took(s: &Shell, h: &Held, step: Fingers.Step) -> bool {
   if step == .none { return false }
   var has_changed = false
   match s.page {
-    home {
-      let done = stack(Gestures.Done(bool))
-      has_changed = Panels.take(
-        panel = &s.home,
-        screen = &h.screen,
-        around = around(&s),
-        step = step,
-        value = &s.value,
-        done = &done,
-      )
-      if let link = done.follows { follow(&s, h.text, s.home.ui.text_of(s.home.ui.parts[link % 160].link)) }
-      if done.is_changed { s.is_laid = false }
-    }
     book {
       let done = stack(Gestures.Done(SiteBook.Event))
       has_changed = Panels.take(
@@ -781,7 +757,7 @@ positional fn take_book(s: &Shell, text: [u8], done: &Gestures.Done(SiteBook.Eve
 positional fn follow(s: &Shell, text: [u8], link: [u8]) {
   if not HtmlTexts.is_safe(link) { return }
   if Texts.starts_with(text = link, front = play_link) { open_play(&s, link[length(play_link)..] else "") return }
-  if link == "./" { turn_to(&s, .home) return }
+  if link == "./" { if s.page != .bench { open_bench(&s, "") } return }
   let is_reference = Texts.starts_with(text = link, front = SiteLooks.language)
   if is_reference or (link[0] else 0) == '#' {
     let cut = Texts.end_of_part(link, '#')
@@ -841,9 +817,9 @@ positional fn pressed(s: &Shell, h: &Held) {
   if key.is_back {
     // As a browser does it: a page back, and from the first one out of the app.
     if key.is_down { return }
-    if s.page == .home { s.is_leaving = true return }
     if s.page == .book and s.read.section > 0 { read_from(&s, 0) return }
-    if s.page != .bench or not Benches.went_back(&s.bench, &h.screen, &h.inner, around(&s)) { turn_to(&s, .home) }
+    if s.page != .bench { open_bench(&s, "") return }
+    if not Benches.went_back(&s.bench, &h.screen, &h.inner, around(&s)) { s.is_leaving = true }
     return
   }
   if s.page == .bench {
@@ -860,7 +836,6 @@ positional fn pressed(s: &Shell, h: &Held) {
 
 positional fn theme_of(page: Page) -> Styles.Theme {
   return match page {
-    home { SiteHome.theme }
     play { SiteGame.theme }
     book { SiteBook.theme }
     bench { SiteWorkshop.theme }
@@ -876,16 +851,6 @@ positional fn draw(s: &Shell, h: &Held) -> bool {
   s.drawing.short = false
   let held = h.pictures.all[0..h.pictures.count]
   s.is_moving = match s.page {
-    home {
-      Panels.draw(
-        panel = &s.home,
-        screen = &h.screen,
-        around = around(&s),
-        theme = theme,
-        pictures = held,
-        to = &s.drawing,
-      )
-    }
     play {
       Panels.draw(
         panel = &s.game,

@@ -16,6 +16,8 @@ const ns_in_ms: i64 = 1000000
 const horizon: i64 = 100
 // A finger that rests this long before it goes stands still (`ASSUME_POINTER_STOPPED_TIME`).
 const rest: i64 = 40
+// How long a finger stays at a place to ask what can be done there (`DEFAULT_LONG_PRESS_TIMEOUT`).
+const long: i64 = 400
 const places: u32 = 16
 
 /// Where the finger was.
@@ -26,6 +28,7 @@ export enum State: u8 {
   waits = 1            /// It is down and has not moved.
   scrolls = 2
   holds = 3            /// It moves what it came down on, such as the knob of a range.
+  asked = 4            /// It stayed so long that it asked what can be done there, and presses nothing any more.
 }
 
 /// The finger that the page follows, and the glide after the last one.
@@ -33,6 +36,7 @@ export struct Finger {
   state: State
   id: i32
   from: fixed64x2
+  since: i64                   /// When it came down, by the clock of [glide].
   last: fixed64x2
   /// What the page has not moved by yet, less than a step, and in which ways it goes at all.
   left: fixed64x2
@@ -58,6 +62,7 @@ export enum Step {
   lets_go                      /// What looked pressed is not.
   scrolls(Roll)
   does(Press)
+  asks(fixed64x2)              /// What can be done with what is there.
 }
 
 positional fn given(at: fixed64x2, down: bool, up: bool) -> Press { return Press(at = at, down = down, up = up) }
@@ -74,6 +79,7 @@ export fn hear(f: &Finger, touch: Stages.Touch, at: fixed64x2, holds: bool, cloc
       f.glides = false
       f.id = touch.finger
       f.from = at
+      f.since = clock
       f.last = at
       f.left = fixed64x2(0)
       f.count = 0
@@ -204,6 +210,16 @@ export fn glide(f: &Finger, now: i64) -> Step {
   return rolled(&f, (0, by))
 }
 
+/// When [rest_of] has something to say, or `none`.
+export fn asks_at(f: Finger) -> i64? { return if f.state == .waits then sat(f.since + long) else none }
+
+/// Has a finger that has stayed at its place for long ask what can be done there, once.
+export fn rest_of(f: &Finger, now: i64) -> Step {
+  if f.state != .waits or now < sat(f.since + long) { return .none }
+  f.state = .asked
+  return .asks(f.from)
+}
+
 /// Ends the glide, when the page cannot go further.
 export fn stop(f: &Finger) { f.glides = false }
 
@@ -236,4 +252,9 @@ example {
   f.glides and f.far > 300 and f.far < 1500 and f.lasts > 600 and f.lasts < 2500
   let _ = glide(f = &f, now = 25 + f.lasts)
   not f.glides
+  // One that stays asks once, and presses nothing when it goes up.
+  hear(f = &f, touch = down, at = (10, 100), holds = false, clock = 3000) == .none
+  asks_at(f = f) == 3000 + long and rest_of(f = &f, now = 3000) == .none
+  rest_of(f = &f, now = 3000 + long) == .asks((10, 100)) and rest_of(f = &f, now = 9000) == .none
+  hear(f = &f, touch = up, at = (10, 100), holds = false, clock = 9000) == .none and f.state == .none
 }

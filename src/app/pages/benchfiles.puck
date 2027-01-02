@@ -122,8 +122,9 @@ positional fn clear(folder: [u8], room: &Supplies.Supply, why: &SystemErrors.Fai
   return not FileSystem.is_folder(folder) or FileSystem.remove_all(folder, &room, &why)
 }
 
-// What a folder of a world is made of: what the user wrote, what the compiler takes, and what it built with the saves.
-const halves: [[u8]] = ["/mine/worlds/", "/tree/worlds/", "/out/own/"]
+// What a folder of a world is made of: what the user wrote, what the compiler takes, what it built with the saves, and
+// the sources of a world of the user as they began ([begin_was]).
+const halves: [[u8]] = ["/mine/worlds/", "/tree/worlds/", "/out/own/", "/was/worlds/"]
 
 /// Keeps how the world in [folder] is now, in place of what was kept before, so that [bring_back] has it like that
 /// again.
@@ -162,6 +163,23 @@ export positional fn move_world(
     if not copy_all(was, room.joined([home, half, to]), &room, &why) { return false }
   }
   return drop_world(home, from, &room, &why)
+}
+/// Keeps the sources of the user's world in [folder] as they are now, if nothing is kept of them yet: what they change
+/// from here on is held against that.
+export positional fn begin_was(home: [u8], folder: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> bool {
+  let was = room.joined([home, "/was/worlds/", folder])
+  return FileSystem.is_folder(was) or copy_all(room.joined([home, "/tree/worlds/", folder]), was, &room, &why)
+}
+/// Gives each source that [begin_was] kept of [folder] to [does], by its path.
+export positional fn each_was(home: [u8], folder: [u8], room: &Supplies.Supply, does: fn(path: [u8], bytes: [u8])) {
+  let was = room.joined([home, "/was"])
+  let files = stack(Lists.List(FileSystem.Entry))
+  let why = stack(SystemErrors.Failure)
+  if not FileSystem.list_all(room.joined([was, "/worlds/", folder]), &room, &files, &why) { return }
+  for one in files.used() {
+    if one.kind != .file or not Texts.ends_with(text = one.path, end = ".puck") { continue }
+    does(path = one.path[length(was)..] else "", bytes = FileSystem.read(one.path, most_bytes, &room, &why) else "")
+  }
 }
 /// Takes the file [path] away.
 export positional fn drop_file(home: [u8], path: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> bool {

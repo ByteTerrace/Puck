@@ -839,6 +839,9 @@ positional fn speak(
     )
     if start < length(screen.said) { screen.said[start].is_sign = true }
     if coat.is_sign_alone { items[i].past_words = screen.words return }
+  } else if coat.sign != 0 and coat.is_sign_alone {
+    items[i].past_words = screen.words
+    return
   } else if part.kind == .summary {
     let up = min(worn_all[i].parent, limit - 1)
     let is_open = worn_all[up].is_open

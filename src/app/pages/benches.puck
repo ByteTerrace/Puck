@@ -20,6 +20,7 @@ import Screens
 import Servers
 import Lists
 import Shelves
+import Sorts
 import SiteData
 import SiteExports
 import SiteNames
@@ -35,7 +36,7 @@ import Texts
 import Utf8
 
 /// The parts that the page and the editor in it can have.
-export const shop_parts: u32 = 3000
+export const shop_parts: u32 = SiteWorkshop.most_parts
 const shop_bytes: u32 = 458752
 const most_value: u32 = 1 << 19
 const most_line: u32 = 16384
@@ -73,6 +74,8 @@ export struct Bench {
   editor: Editor.Model
   later: Requests.Later(Editor.Event)
   do: Requests.Wants(Editor.Event)
+  page_later: Requests.Later(SiteWorkshop.Event)
+  page_do: Requests.Wants(SiteWorkshop.Event)
   value: Gestures.Value(most_value)
   shown: Drawings.Drawing(Panels.most_marks)    // The picture of the editor.
   finger: Fingers.Finger
@@ -84,8 +87,15 @@ export struct Bench {
   /// Where the editor and the world are, in pixels of the page.
   place: Panels.Box
   stage: Panels.Box
+  /// What of it no menu and no dialog of the page covers: the system has the world over the page.
+  open: Panels.Box
   // The world is to go on otherwise than until now, or its time by some steps.
   changes_pace: bool
+  builds: bool                              // The user asked for a build, and waits for what comes of it.
+  goes_on: bool                             // A press closed a menu and is also for what lies under it.
+  /// A finger wants the keyboard of the screen, for the editor that gets the focus.
+  wants_keyboard: bool
+  compares_at: i64                          // When to look again for what the user changed, or 0.
   steps: u32
   is_filled: bool                           // The world has the whole page.
   held_by: Ears                             // Who has the pointer until it is let go.
@@ -152,14 +162,14 @@ export fn open(b: &Bench, app: &Stages.App, home: [u8], compiler: [u8], plays: [
   SiteWorkshop.hear_worlds(model = &b.model, all = worlds.shortened())
   SiteWorkshop.hear_folders(model = &b.model, all = folders.shortened())
   SiteWorkshop.hear_held(model = &b.model, is = false)
-  SiteWorkshop.hear_own_menus(model = &b.model)
-  // The room of a page begins with zeros.
-  b.model.pace = SiteWorkshop.normal_pace
+  SiteWorkshop.hear_app(model = &b.model)
+  Editor.hear_picker(model = &b.editor, list = "header", do = &b.do)
   let asked = stack(Parts.Written(64))
   asked.set(name)
   BenchFiles.with_room(&b.start, (room) {
     tell_worlds(&b, &room)
     b.settings.set(setting(&b, "editor", &room))
+    SiteWorkshop.hear_docks(model = &b.model, text = setting(&b, "docks", &room))
     if name == "" { asked.set(setting(&b, "world", &room)) }
   })
   tell_settings(&b)
@@ -208,7 +218,7 @@ positional fn setting(b: &Bench, name: [u8], room: &Supplies.Supply) -> [u8] {
 // Tells the editor the settings and where the files are.
 positional fn tell_settings(b: &Bench) {
   let w = stack(Texts.Writer(to = stack([u8; 16384])))
-  for part in stack([b.settings.shown(), "\nroot ", b.home.shown(), "/tree\n"]) { w.write(part) }
+  for part in stack([b.settings.shown(), "\nroot ", b.home.shown(), "/tree\nmenu yes\n"]) { w.write(part) }
   Editor.hear_settings(model = &b.editor, all = w.shortened())
   show_settings(&b)
 }
@@ -299,6 +309,7 @@ positional fn go(b: &Bench, name: [u8], now: i64) {
   b.name.set(own.shown())
   b.file.set("")
   b.has_asked = false
+  b.compares_at = now
   b.model.data.is_open = false
   SiteWorkshop.hear_data(model = &b.model, has = false)
   SiteWorkshop.hear_world(model = &b.model, name = own.shown())
@@ -326,6 +337,8 @@ positional fn show_file(b: &Bench, path: [u8], now: i64) {
   BenchFiles.with_room(&b.start, (room) {
     if let text = BenchFiles.read(b.home.shown(), path, &room) {
       b.file.set(path)
+      SiteWorkshop.hear_editable(model = &b.model, is = BenchFiles.is_editable(path))
+      Editor.hear_reading(model = &b.editor, is = b.model.has_fingers)
       Editor.hear_show(
         model = &b.editor,
         file = path,
@@ -348,6 +361,7 @@ positional fn begin_world(b: &Bench, fresh: bool, now: i64) {
   b.model.is_building = true
   b.model.has_begun = false
   b.model.has_fallen = false
+  SiteWorkshop.hear_loading(model = &b.model, text = "Building game\u{2026}")
   b.wants_world = true
   b.is_fresh = fresh
   b.begins_at = now
@@ -457,6 +471,8 @@ positional fn hear_whole(b: &Bench, own: &Line) {
     // One that is held shows how it begins, which its first steps draw.
     if b.model.is_held and not b.model.has_begun { b.changes_pace = true b.steps = 2 }
     SiteWorkshop.hear_began(model = &b.model)
+    SiteWorkshop.hear_loading(model = &b.model, text = "")
+    end_build(&b, "ready")
     look_for_data(&b)
   }
   if Texts.find(text = text, part = "edit applied") != none { SiteWorkshop.hear_rested(model = &b.model) }
@@ -468,8 +484,22 @@ export positional fn hear_over(b: &Bench, code: u32) {
     SiteWorkshop.hear_fell(model = &b.model, code = code)
   }
   if b.model.is_building { SiteWorkshop.hear_built(model = &b.model, code = code) }
+  let why = if not b.model.has_begun then "Build failed. See Problems for details."
+      else "Game stopped. See Console for details."
+  if not b.wants_world {
+    SiteWorkshop.hear_loading(model = &b.model, text = if code == 0 and b.model.has_begun then "" else why)
+    end_build(&b, if b.model.has_begun then "ready" else "failed")
+  }
   if b.ears == .world { listen(&b, .editor) }
   b.needs_lay = true
+}
+
+// What came of a build that the user asked for.
+positional fn end_build(b: &Bench, how: [u8]) {
+  if not b.builds { return }
+  b.builds = false
+  SiteWorkshop.hear_build(model = &b.model, state = how, do = &b.page_do)
+  if how == "failed" { SiteWorkshop.hear_output(model = &b.model) }
 }
 
 // ---- What the editor says
@@ -487,8 +517,7 @@ positional fn send_editor(b: &Bench, event: Editor.Event, value: [u8], now: i64)
       wants { b.wants.set(one.file) }
       shows { b.file.set(one.file) tell_sources(&b) }
       gathers { b.gathers = true }
-      // The app lets the editor show its own list of commands.
-      commands { }
+      commands { SiteWorkshop.hear_commands(model = &b.model, all = one.text) listen(&b, .shop) }
       sets {
         // The editor does not know that one, which is of the page.
         let waits = b.model.sets[.waits]
@@ -523,6 +552,7 @@ positional fn keep(b: &Bench, path: [u8], text: [u8], now: i64) {
     SiteWorkshop.hear_kept(model = &b.model, how = if is_kept then "saved" else "lost")
     SiteWorkshop.hear_edited(model = &b.model, is = true)
   })
+  b.compares_at = sat(now + late)
   // A compiler that is over begins anew a moment after the last key ([needs_world]).
   b.begins_at = sat(now + late)
   b.is_due = true
@@ -631,6 +661,22 @@ export positional fn tend(b: &Bench, screen: &Screens.Screen, inner: &Screens.Sc
     serve(&b, now)
     has_done = true
   }
+  let _ = b.page_later.take_all(&b.page_do, now)
+  for _ in 0..16u32 {
+    let event = b.page_later.next(now) else { break }
+    send_shop(&b, event, "", now)
+    has_done = true
+  }
+  if b.compares_at != 0 and now >= b.compares_at {
+    b.compares_at = 0
+    tell_changes(&b)
+    has_done = true
+  }
+  let asks = Fingers.rest_of(f = &b.finger, now = now)
+  if asks != .none {
+    let _ = hear_step(&b, &screen, &inner, around, b.held_by, asks)
+    has_done = true
+  }
   let piece = stack([u8; 65536])
   for _ in 0..16u32 {
     let count = Servers.take(&b.server, piece)
@@ -694,6 +740,10 @@ export positional fn due(b: &Bench) -> i64? {
   var first: i64? = b.later.first_due()
   if b.needs_lay or b.link.count > 0 or b.step.is_there or b.changes_pace { return 0 }
   if b.rests_at != 0 { first = min(first else b.rests_at, b.rests_at) }
+  if let at = b.page_later.first_due() { first = min(first else at, at) }
+  if b.page_do.count > 0 { return 0 }
+  if b.compares_at != 0 { first = min(first else b.compares_at, b.compares_at) }
+  if let at = Fingers.asks_at(f = b.finger) { first = min(first else at, at) }
   if let at = Exporters.due(&b.exporter) { first = min(first else at, at) }
   if b.is_due { first = min(first else b.begins_at, b.begins_at) }
   return first
@@ -733,7 +783,7 @@ positional fn hear_changes(b: &Bench, now: i64) {
 // ---- What the page says
 
 positional fn send_shop(b: &Bench, event: SiteWorkshop.Event, value: [u8], now: i64) {
-  SiteWorkshop.update(model = &b.model, event = event, value = value)
+  SiteWorkshop.update(model = &b.model, event = event, value = value, do = &b.page_do)
   b.needs_lay = true
   SiteWorkshop.says(event = event, model = b.model, say = (one) {
     match one.what {
@@ -758,12 +808,46 @@ positional fn send_shop(b: &Bench, event: SiteWorkshop.Event, value: [u8], now: 
       }
       commands {
         Editor.hear_picker(model = &b.editor, list = "commands", do = &b.do)
-        take_wants(&b, now)
-        listen(&b, .editor)
+        told(&b, now)
       }
       copies {
         copy(&b, one.text)
-        SiteWorkshop.hear_notice(model = &b.model, text = "Copied the path.", can_undo = false, stays = false)
+        BenchFiles.with_room(&b.start, (room) { tell_missing(&b, room.joined(["Copied ", one.text])) })
+      }
+      filters { Editor.hear_command(model = &b.editor, action = "filter", value = one.text, do = &b.do) told(&b, now) }
+      takes_command {
+        let w = stack(Texts.Writer(to = stack([u8; 16])))
+        w.write_number(one.line)
+        listen(&b, .editor)
+        Editor.hear_command(model = &b.editor, action = "take", value = w.shortened(), do = &b.do)
+        told(&b, now)
+      }
+      leaves_commands {
+        Editor.hear_picker(model = &b.editor, list = "dismiss", do = &b.do)
+        listen(&b, .editor)
+        told(&b, now)
+      }
+      saves { save_file(&b, one.file) }
+      compares { compare(&b, one.file) }
+      reverts { revert(&b, one.file, now) }
+      arranges {
+        BenchFiles.with_room(
+          &b.start,
+          (room) { let _ = BenchFiles.write_setting(b.home.shown(), "docks", one.text, &room) },
+        )
+      }
+      builds {
+        b.builds = true
+        SiteWorkshop.hear_build(model = &b.model, state = "building", do = &b.page_do)
+        begin_world(&b, false, now)
+      }
+      // The app has one compiler, which nobody changes.
+      ends_build, bundled, saves_compiler, saves_log, shares { }
+      edits {
+        Editor.hear_reading(model = &b.editor, is = b.model.has_fingers and not one.is_yes)
+        b.wants_keyboard = one.is_yes
+        listen(&b, if one.is_yes then .editor else .shop)
+        if one.is_yes { Editor.hear_focus(model = &b.editor) }
       }
       lists { tell_about(&b) }
       makes, names, deletes, restores, adds, moves, drops, undoes, takes {
@@ -775,7 +859,6 @@ positional fn send_shop(b: &Bench, event: SiteWorkshop.Event, value: [u8], now: 
         b.step.name.set(one.name)
       }
       fills { b.is_filled = true listen(&b, .world) }
-      menu { }
       holds {
         b.changes_pace = true
         if one.is_yes { listen(&b, .editor) }
@@ -808,6 +891,132 @@ positional fn send_shop(b: &Bench, event: SiteWorkshop.Event, value: [u8], now: 
 
 positional fn tell_missing(b: &Bench, text: [u8]) {
   SiteWorkshop.hear_notice(model = &b.model, text = text, can_undo = false, stays = false)
+}
+
+// The editor got something from the page, which can have it say or do something by itself.
+positional fn told(b: &Bench, now: i64) {
+  take_wants(&b, now)
+  b.needs_lay = true
+}
+
+// ---- What the user changed
+
+// Gives each source of the world of the page as it came, or as it was when the user made the world, to [does].
+positional fn each_original(b: &Bench, room: &Supplies.Supply, does: fn(path: [u8], bytes: [u8])) {
+  let folder = folder_of(&b, b.name.shown())
+  if Shelves.place_of(b.plays.shown(), b.name.shown()) == none {
+    let _ = BenchFiles.begin_was(b.home.shown(), folder, &room, stack(SystemErrors.Failure))
+    BenchFiles.each_was(b.home.shown(), folder, &room, (path, bytes) { does(path = path, bytes = bytes) })
+    return
+  }
+  let front = room.joined(["/worlds/", folder, "/"])
+  let all = Stage.asset(unsafe { &Stages.App(b.app) }, "worlds\0", &room) else { return }
+  let _ = Shelves.each(all = all, does = (path, bytes) {
+    if Texts.starts_with(text = path, front = front) { does(path = path, bytes = bytes) }
+    true
+  })
+}
+
+// Tells the page which sources are others than they were: one that somebody added, one that they changed, and one that
+// is gone.
+positional fn tell_changes(b: &Bench) {
+  b.needs_lay = true
+  if b.model.scope.count > 0 { return }
+  BenchFiles.with_room(&b.start, (room) {
+    let lines = stack(Lists.List([u8]))
+    let known = stack(Lists.List([u8]))
+    each_original(&b, &room, (path, bytes) {
+      room.push(&known, path)
+      let now: [u8]? = BenchFiles.read(b.home.shown(), path, &room)
+      if let text = now { if text != bytes { room.push(&lines, room.joined(["M ", path])) } }
+      if now == none { room.push(&lines, room.joined(["D ", path])) }
+    })
+    let front = room.joined(["/worlds/", folder_of(&b, b.name.shown()), "/"])
+    let all = stack(Texts.Cursor(rest = b.files.shown()))
+    while all.rest != "" bound 1 << 16 {
+      let path = all.read_part('\n')
+      if not Texts.starts_with(text = path, front = front) { continue }
+      if not any(for one in known.used() { one == path }) { room.push(&lines, room.joined(["A ", path])) }
+    }
+    let scratch = alloc([[u8]; lines.count], &room.from) else { fault("the system gives no memory") }
+    Sorts.sort(
+      items = lines.used(),
+      scratch = scratch,
+      less = (one, other) { SiteWorkshop.comes_before(one[2..] else "", other[2..] else "") },
+    ) else { }
+    let w = stack(Texts.Writer(to = room.zeros(65536)))
+    for n in 0..lines.count { if n > 0 { w.write("\n") } w.write(lines.used()[n] else "") }
+    SiteWorkshop.hear_changes(model = &b.model, all = w.shortened())
+  })
+  if b.model.diff.is_open { compare(&b, b.model.diff.path.shown()) }
+}
+
+positional fn compare(b: &Bench, path: [u8]) {
+  let file = stack(Parts.Written(256))
+  file.set(path)
+  BenchFiles.with_room(&b.start, (room) {
+    var was: [u8]? = none
+    each_original(&b, &room, (one, bytes) { if one == file.shown() { was = bytes } })
+    let now: [u8]? = BenchFiles.read(b.home.shown(), file.shown(), &room)
+    let is_own = Shelves.place_of(b.plays.shown(), b.name.shown()) == none
+    SiteWorkshop.hear_compared(
+      model = &b.model,
+      path = file.shown(),
+      label = if is_own then "Original" else "Built-in",
+      was_there = was != none,
+      before = was else "",
+      is_there = now != none,
+      after = now else "",
+    )
+  })
+  b.needs_lay = true
+}
+
+// Has the file [path] be as it was. One that was not there goes, and the user can take that back.
+positional fn revert(b: &Bench, path: [u8], now: i64) {
+  var is_back = false
+  BenchFiles.with_room(&b.start, (room) {
+    let home = b.home.shown()
+    let why = stack(SystemErrors.Failure)
+    var was: [u8]? = none
+    each_original(&b, &room, (one, bytes) { if one == path { was = bytes } })
+    is_back = was != none
+    let text = was else ""
+    let is_of_app = Shelves.place_of(b.plays.shown(), b.name.shown()) != none
+    let is_written = if not is_back then false
+        else if is_of_app
+        then BenchFiles.drop_file(home, path, &room, &why) and BenchFiles.write_tree(home, path, text, &room, &why)
+        else BenchFiles.write(home, path, text, &room, &why)
+    if is_back and not is_written { tell_missing(&b, "The file could not be written.") }
+    if is_written {
+      tell_worlds(&b, &room)
+      tell_sources(&b)
+      Editor.hear_file(model = &b.editor, file = path, text = text, fixed = false, do = &b.do)
+      take_wants(&b, now)
+      SiteWorkshop.hear_builds(model = &b.model)
+      tell_missing(&b, room.joined(["Reverted ", Texts.last_part(path, '/'), "."]))
+    }
+  })
+  SiteWorkshop.hear_done(model = &b.model, name = "reverts")
+  if is_back {
+    b.begins_at = sat(now + late)
+    b.is_due = true
+    b.compares_at = now
+    b.needs_lay = true
+    return
+  }
+  b.step.is_there = true
+  b.step.what = .drops
+  b.step.file.set(path)
+}
+
+// Gives the user the file [path].
+positional fn save_file(b: &Bench, path: [u8]) {
+  let name = stack(Parts.Written(256))
+  name.set(path)
+  BenchFiles.with_room(&b.start, (room) {
+    save(&b, room.joined(["/tree", name.shown()]), Texts.last_part(name.shown(), '/'), "the file", &room)
+  })
 }
 
 // ---- What a world takes beside its sources
@@ -1033,8 +1242,7 @@ export positional fn take_pace(b: &Bench) -> Pace? {
   b.changes_pace = false
   let more = u64(b.steps) * 1000000000 / 60
   b.steps = 0
-  let pace = SiteWorkshop.paces[b.model.pace % length(SiteWorkshop.paces)].hundredths
-  return Pace(rate = if b.model.is_held then 0 else clamp(fixed64(pace) / 100, 0, 16), more = more)
+  return Pace(rate = if b.model.is_held then 0 else clamp(fixed64(b.model.pace) / 100, 0, 16), more = more)
 }
 
 /// Whether something has to be done on the disk.
@@ -1069,6 +1277,7 @@ export positional fn take_step(b: &Bench, worlds: [u8], starter: [u8], now: i64)
     }
   })
   if not b.renames { SiteWorkshop.hear_done(model = &b.model, name = says_step(&b)) }
+  b.compares_at = now
 }
 
 positional fn do_step(
@@ -1309,7 +1518,8 @@ positional fn command(b: &Bench, line: [u8], now: i64) {
 }
 
 positional fn browse(b: &Bench, scope: [u8]) {
-  if scope == "" { tell_sources(&b) return }
+  if scope == "" { tell_sources(&b) tell_changes(&b) return }
+  SiteWorkshop.hear_changes(model = &b.model, all = "")
   let w = stack(Texts.Writer(to = stack([u8; 65536])))
   let all = stack(Texts.Cursor(rest = b.files.shown()))
   while all.rest != "" bound 1 << 16 {
@@ -1335,6 +1545,9 @@ positional fn editor_around(b: &Bench, around: Panels.Around) -> Panels.Around {
 export positional fn lay(b: &Bench, screen: &Screens.Screen, inner: &Screens.Screen, around: Panels.Around) {
   for _ in 0..8u32 {
     lay_once(&b, &screen, &inner, around)
+    let own = stack(Gestures.Done(SiteWorkshop.Event))
+    let _ = Panels.tell(panel = &b.shop, screen = &screen, around = around, value = &b.value, done = &own)
+    if let event = own.event { send_shop(&b, event, b.value.text_of(), around.now) continue }
     // What the editor is told of its own picture can change it once more.
     let done = stack(Gestures.Done(Editor.Event))
     if b.place.wide == 0 { break }
@@ -1352,6 +1565,10 @@ export positional fn lay(b: &Bench, screen: &Screens.Screen, inner: &Screens.Scr
 }
 
 positional fn lay_once(b: &Bench, screen: &Screens.Screen, inner: &Screens.Screen, around: Panels.Around) {
+  if b.model.has_fingers == around.window.has_mouse {
+    SiteWorkshop.hear_fingers(model = &b.model, has = not around.window.has_mouse)
+    Editor.hear_reading(model = &b.editor, is = b.model.has_fingers and not b.model.is_editing)
+  }
   Panels.lay(
     panel = &b.shop,
     screen = &screen,
@@ -1359,9 +1576,17 @@ positional fn lay_once(b: &Bench, screen: &Screens.Screen, inner: &Screens.Scree
     view = (ui) { SiteWorkshop.view(ui = &ui, model = b.model) },
     style = (class) { SiteWorkshop.styles[class] },
   )
-  b.place = Panels.place_of(&b.shop, &screen, "editor")
+  // What compares a file lies over the editor.
+  b.place = if b.model.diff.is_open then Panels.Box() else Panels.place_of(&b.shop, &screen, "editor")
   b.stage = Panels.place_of(&b.shop, &screen, "world")
   if b.is_filled { b.stage = Panels.Box(wide = around.window.wide, high = around.window.high) }
+  b.open = if b.shop.touched.opened != 0 then Panels.Box() else b.stage
+  for i in 0..b.shop.ui.count {
+    let part = b.shop.ui.parts[i]
+    if part.kind != .dialog { continue }
+    let box = Panels.box_of(&b.shop, &screen, i)
+    b.open = if part.is_beside then Panels.without(box = b.open, cut = box) else Panels.Box()
+  }
   if b.place.wide == 0 or b.place.high == 0 { return }
   Panels.lay(
     panel = &b.desk,
@@ -1379,13 +1604,18 @@ positional fn is_covered(b: &Bench) -> bool {
 
 /// Whether the world shows, and is not under a dialog of the page.
 export positional fn shows_world(b: &Bench) -> bool {
-  return b.stage.wide > 0 and b.stage.high > 0 and not is_covered(&b)
+  return b.stage.wide > 0 and b.stage.high > 0 and b.open.wide > 0 and b.open.high > 0 and not b.model.is_docking
 }
 
 positional fn owner_at(b: &Bench, at: fixed64x2) -> Ears {
   if is_covered(&b) { return .shop }
-  if Panels.holds(b.stage, at) { return .world }
-  return if Panels.holds(b.place, at) then .editor else .shop
+  // A mouse takes the lines between the panes, which lie over the edges of what stands beside them.
+  let edge: i32 = if b.is_filled or b.model.has_fingers then 0 else 3
+  if Panels.holds(within(b.stage, edge), at) { return .world }
+  return if Panels.holds(within(b.place, edge), at) then .editor else .shop
+}
+positional fn within(box: Panels.Box, by: i32 in 0..=8) -> Panels.Box {
+  return Panels.Box(x = sat(box.x + by), y = box.y, wide = clamp(box.wide - 2 * by), high = clamp(box.high - by))
 }
 
 // Gives the keys to [who].
@@ -1407,6 +1637,7 @@ positional fn unfill(b: &Bench) {
 
 /// Whether the user is in a text of the page or of the editor, and not only came by.
 export positional fn writes(b: &Bench, screen: &Screens.Screen, inner: &Screens.Screen) -> bool {
+  if b.wants_keyboard { return true }
   return match b.ears {
     world { false }
     editor { Panels.is_writing(&b.desk, &inner) }
@@ -1453,16 +1684,53 @@ export fn touched(
       is_there = touch.does != .leaves and touch.does != .cancelled,
       went_down = touch.does == .down and touch.button == 0,
       went_up = touch.does == .up and touch.button == 0,
+      asks = touch.does == .down and touch.button == 2,
       held = b.holds,
     )
     hear_given(&b, &screen, &inner, around, owner, given)
+    if not goes_under(&b, &screen, &inner, around) { return false }
+    // The press closed a menu, and is also for what lies under it.
+    let next = owner_at(&b, at)
+    b.held_by = next
+    listen(&b, next)
+    if next == .world { return true }
+    let there = at - corner_of(&b, next)
+    hear_given(
+      &b,
+      &screen,
+      &inner,
+      around,
+      next,
+      Gestures.Given(
+        x = there.x,
+        y = there.y,
+        is_there = true,
+        went_down = given.went_down,
+        asks = given.asks,
+        held = b.holds,
+      ),
+    )
     return false
   }
   if touch.does == .wheel { b.finger.from = from }
   let step = Fingers.hear(f = &b.finger, touch = touch, at = from, holds = false, clock = around.now)
   b.glides_in = owner
   let _ = hear_step(&b, &screen, &inner, around, owner, step)
+  if not goes_under(&b, &screen, &inner, around) { return false }
+  let next = owner_at(&b, at)
+  if next == .world { listen(&b, .world) return false }
+  let there = at - corner_of(&b, next)
+  let again = Fingers.Press(at = there, down = true, up = true)
+  let _ = hear_step(&b, &screen, &inner, around, next, .does(again))
   return false
+}
+
+// Whether the last press closed a menu and goes on to what lies under it, which the page then shows.
+positional fn goes_under(b: &Bench, screen: &Screens.Screen, inner: &Screens.Screen, around: Panels.Around) -> bool {
+  if not b.goes_on { return false }
+  b.goes_on = false
+  lay(&b, &screen, &inner, around)
+  return true
 }
 
 positional fn corner_of(b: &Bench, owner: Ears) -> fixed64x2 {
@@ -1556,6 +1824,7 @@ positional fn hear_given(
 positional fn take_editor(b: &Bench, done: &Gestures.Done(Editor.Event), now: i64) {
   if done.copies.bytes > 0 { copy(&b, b.desk.ui.text_of(done.copies)) }
   if let link = done.follows { b.link.set(b.desk.ui.text_of(b.desk.ui.parts[link % Editor.nodes].link)) }
+  b.goes_on = done.goes_on
   if let event = done.event { send_editor(&b, event, b.value.text_of(), now) serve(&b, now) }
 }
 positional fn take_shop(b: &Bench, done: &Gestures.Done(SiteWorkshop.Event), now: i64) {
@@ -1563,6 +1832,7 @@ positional fn take_shop(b: &Bench, done: &Gestures.Done(SiteWorkshop.Event), now
   if let link = done.follows { b.link.set(b.shop.ui.text_of(b.shop.ui.parts[link % shop_parts].link)) }
   // Where the page wants a file, the event of that part says for what.
   if let n = done.picks { if let event = b.shop.ui.event_of(n % shop_parts) { send_shop(&b, event, "", now) } }
+  b.goes_on = done.goes_on
   if let event = done.event { send_shop(&b, event, b.value.text_of(), now) serve(&b, now) }
 }
 positional fn copy(b: &Bench, text: [u8]) {

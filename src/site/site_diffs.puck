@@ -21,6 +21,8 @@ export enum Look: u8 {
 /// The longest text of a file that can be compared, and how many changes are told apart.
 export const most_text: u32 = 262144
 export const most_blocks: u32 = 2048
+// With fewer characters beside each other, the two texts stand in one column.
+const least_columns: u32 = 92
 // How many lines without a change stand around one.
 const around: u32 = 3
 // How many rows show at first, and how many at most.
@@ -52,11 +54,13 @@ export struct Model {
   from: u32 = 0
   rows: u32 = first_rows
   is_inline: bool = false
+  /// Whether two texts have no room beside each other, which the view tells of itself.
+  is_narrow: bool = false
   shows: u32 = 0
   room: [u8; room_bytes]
 }
 
-export enum Event { next last mode unfold(u32) earlier more close open_file revert }
+export enum Event { next last mode unfold(u32) earlier more close open_file revert seen }
 
 /// Opens the comparison of the file [path]. A text that is missing is that of a file which was added or deleted.
 export fn open(m: &Model, path: [u8], label: [u8], has_before: bool, before: [u8], has_after: bool, after: [u8]) {
@@ -118,7 +122,7 @@ positional fn line_count(text: [u8]) -> u32 {
 }
 
 /// Takes an event of the view. To open the file and to take its changes back is for the page around it.
-export positional fn update(m: &Model, event: Event) {
+export positional fn update(m: &Model, event: Event, value: [u8]) {
   match event {
     next { go(&m, if m.now + 1 >= m.count then 0 else m.now + 1) }
     last { go(&m, if m.now == 0 then sat(m.count - 1) else m.now - 1) }
@@ -127,9 +131,12 @@ export positional fn update(m: &Model, event: Event) {
     earlier { m.from = sat(m.from - 8) }
     more { m.rows = min(m.rows + first_rows, most_rows) }
     close { m.is_open = false }
+    seen { if let all = Parts.cells_of(value) { m.is_narrow = all.columns < least_columns } }
     open_file, revert { }
   }
 }
+// Whether the lines that are gone stand before the new ones, in one column.
+positional fn is_one(m: Model) -> bool { return m.is_inline or m.is_narrow }
 positional fn go(m: &Model, n: u32) {
   if m.count == 0 { return }
   m.now = min(n, m.count - 1)
@@ -150,7 +157,7 @@ positional fn height_of(one: Block, is_inline: bool) -> u32 {
 positional fn past_shown(m: Model) -> u32 {
   var sum: u32 = 0
   for n in m.from..m.count {
-    sum = sat(sum + height_of(m.blocks[n], m.is_inline) + 2 * around)
+    sum = sat(sum + height_of(m.blocks[n], is_one(m)) + 2 * around)
     if sum > m.rows { return n }
   }
   return m.count
@@ -355,7 +362,10 @@ export positional fn view(
           let next = Parts.Press(label = "Next change", tip = "Next change (F7)")
           ui.press_button(class(look = .down), "Next change", hears(event = .next), next)
         }
-        ui.button(class(look = .tool), if m.is_inline then "Side by side" else "Inline", hears(event = .mode))
+        if not m.is_narrow {
+          let other: [u8] = if m.is_inline then "Side by side" else "Inline"
+          ui.button(class(look = .tool), other, hears(event = .mode))
+        }
         if m.has_after { ui.button(class(look = .tool), "Open file", hears(event = .open_file)) }
         ui.button(class(look = .strong_tool), "Revert\u{2026}", hears(event = .revert))
         let close = Parts.Press(label = "Close diff", tip = "Close diff (Esc)")
@@ -380,6 +390,7 @@ export positional fn view(
         rows_of(&ui, m, class, hears)
       }
     })
+    ui.on(.scroll, hears(event = .seen))
   })
 }
 
@@ -400,11 +411,11 @@ positional fn rows_of(
   for n in m.from..m.count {
     let one = m.blocks[n]
     gap_of(&ui, m, &at, n, class, hears)
-    let high = height_of(one, m.is_inline)
+    let high = height_of(one, is_one(m))
     let many = min(high, at.left)
     at.left = sat(at.left - many)
     ui.group(class(look = if n == m.now then .block_now else .block), () {
-      if m.is_inline {
+      if is_one(m) {
         let removes = sat(one.end_a - one.a)
         for k in 0..min(removes, many) {
           side_of_line(&ui, line_at(&at.before, sat(one.a + k)), "", false, sat(one.a + k), .removed, class)
@@ -481,7 +492,7 @@ positional fn gap_of(
     let line = line_at(&at.before, sat(was.end_a + k))
     let a = sat(was.end_a + k)
     let b = sat(was.end_b + k)
-    if m.is_inline {
+    if is_one(m) {
       side_of_line(&ui, line, "", false, b, .same, class)
     } else {
       ui.group(class(look = .row), () {
@@ -546,9 +557,9 @@ example {
     after = "ONE\ntwo\nTHREE\n",
   )
   m.count == 2 and m.added == 2 and m.removed == 2 and not m.is_coarse and line_now(m) == 1
-  update(&m, .next)
+  update(&m, .next, "")
   m.now == 1 and line_now(m) == 3
-  update(&m, .next)
+  update(&m, .next, "")
   m.now == 0
   open(m = &m, path = "/b.puck", label = "Original", has_before = false, before = "", has_after = true, after = "a\nb")
   m.count == 1 and m.added == 2 and m.removed == 0 and not m.has_before
@@ -602,7 +613,7 @@ example {
   not ui.short and not ui.misplaced
   count(for i in 0..ui.count where ui.classes[i] == .row) == 7
   count(for i in 0..ui.count where ui.classes[i] == .fold) == 2
-  update(&m, .unfold(0))
+  update(&m, .unfold(0), "")
   let more = stack(Parts.Ui(Look, Event, 8000, 65536))
   more.page(none, () { view(&more, m, (look) { look }, (event) { event }) })
   not more.short and not more.misplaced and count(for i in 0..more.count where more.classes[i] == .row) == 154

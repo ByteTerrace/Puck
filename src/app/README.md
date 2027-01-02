@@ -1,7 +1,8 @@
 # The app
 
-Puck as an app: the [website](../site/README.md) without a browser. It has the first page, the workshop with the editor
-and the compiler, and the worlds, all drawn by Puck. The same pages run on Android, and in a window on Linux and Windows.
+Puck as an app: the [website](../site/README.md) without a browser. Like it, it opens in the workshop, with the editor,
+the compiler and the worlds, and has the language reference, all drawn by Puck. The same pages run on Android, and in a
+window on Linux and Windows.
 
 The views, their texts and what they decide are those of the website (`src/site`, [`src/editor`](../editor)). What a
 browser does for them there is done here: [`Gestures`](../std/interfaces/gestures.puck) hears fingers and keys,
@@ -45,7 +46,9 @@ The app of a desktop is the program of `programs/app-linux.sources`. It looks fo
 
 ## What is not there
 
-- The pages for the account and GitHub, links to worlds, and exports other than the sources.
+- The pages for the account and GitHub, and links that share a world.
+- A world under a menu. The system has the world over the page, so the app leaves out the part of it beside a menu that
+  lies over it.
 - Gamepads on Android. Fingers have buttons for the worlds that `SitePads` in `src/site` knows.
 - A screen reader.
 - Windows: the pages are the same, and nobody has built or tried it.

@@ -169,6 +169,7 @@ export const styles: [Styles.Style; Class] = [
     most_width = .window(96),
     padding = Styles.all(.rem(0.25)),
     size = .rem(0.875),
+    face = .text,
     background = .raised,
     border = .line,
     border_width = 1,

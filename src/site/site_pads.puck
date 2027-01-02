@@ -1,5 +1,6 @@
 /// The buttons of a world on a screen for fingers, which has no keys: the cross and the buttons of the two consoles,
-/// and the flippers and the plunger of the pinball table. Each stands for a key that the world knows.
+/// the flippers and the plunger of the pinball table, and what Doom needs to walk, fire and open doors. Each stands for
+/// a key that the world knows.
 ///
 /// A world of somebody's own has none. Its finger stands for a gamepad already, or it hears touches itself.
 module SitePads
@@ -10,21 +11,22 @@ import Styles
 export const parts: u32 = 48
 export const bytes: u32 = 1024
 
-export enum Kind: u8 { none = 0 console = 1 flippers = 2 }
+export enum Kind: u8 { none = 0 console = 1 flippers = 2 shooter = 3 }
 
 /// What the world [name] has.
 export positional fn kind_of(name: [u8]) -> Kind {
   if name == "humblegamingbrick" or name == "humblegamingdeck" { return .console }
-  return if name == "pinball" then .flippers else .none
+  return if name == "pinball" then .flippers else if name == "doom" then .shooter else .none
 }
 
 /// A button, which is a bit of what somebody holds.
 export enum Button: u8 {
   up = 0 down = 1 left = 2 right = 3 first = 4 second = 5 start = 6 select = 7 plunger = 8
+  fire = 9 menu = 10 map = 11
 }
-export const buttons: u32 = 9
+export const buttons: u32 = 12
 /// The key that each stands for, by the numbers of Linux (`input-event-codes.h`).
-export const keys: [u32; buttons] = [103, 108, 105, 106, 45, 44, 28, 14, 57]
+export const keys: [u32; buttons] = [103, 108, 105, 106, 45, 44, 28, 14, 57, 29, 1, 15]
 
 export enum Class: u8 {
   page = 0
@@ -110,7 +112,7 @@ export const theme = SiteLooks.theme
 export positional fn room_of(kind: Kind, is_beside: bool) -> u32 {
   return match kind {
     none { 0 }
-    console { if is_beside then 184 else 252 }
+    console, shooter { if is_beside then 184 else 252 }
     flippers { if is_beside then 144 else 128 }
   }
 }
@@ -141,6 +143,33 @@ export fn view(ui: &Parts.Ui(Class, Button, parts, bytes), kind: Kind, is_beside
               key(&ui, .round, "A", .first, down)
             })
             if is_beside { key(&ui, .small, "Start", .start, down) }
+          })
+        }
+        shooter {
+          ui.group(.side, () {
+            cross_of(&ui, down)
+            if is_beside { ui.group(.smalls, () { key(&ui, .small, "Menu", .menu, down) }) }
+          })
+          if is_beside {
+            ui.group(.middle, () { })
+          } else {
+            ui.group(.side, () {
+              key(&ui, .small, "Menu", .menu, down)
+              key(&ui, .small, "Map", .map, down)
+              key(&ui, .small, "Enter", .start, down)
+            })
+          }
+          ui.group(.side, () {
+            ui.group(.pair, () {
+              ui.group(.round_low, () { key(&ui, .round, "Use", .plunger, down) })
+              key(&ui, .round, "Fire", .fire, down)
+            })
+            if is_beside {
+              ui.group(.smalls, () {
+                key(&ui, .small, "Map", .map, down)
+                key(&ui, .small, "Enter", .start, down)
+              })
+            }
           })
         }
         flippers {
@@ -195,13 +224,13 @@ export positional fn bit(button: Button) -> u32 { return 1u32 << u32(button) }
 example {
   arms_at((0, 0), 76) == 0 and arms_at((-60, 3), 76) == bit(.left) and arms_at((50, -50), 76) == bit(.right) | bit(.up)
   let ui = stack(Parts.Ui(Class, Button, parts, bytes))
-  for kind in stack([Kind.none, .console, .flippers]) {
+  for kind in stack([Kind.none, .console, .flippers, .shooter]) {
     for is_beside in stack([false, true]) {
       ui.clear()
       view(ui = &ui, kind = kind, is_beside = is_beside, down = bit(.left))
       not ui.short and not ui.misplaced
       let many = count(for k in 0..ui.count where ui.parts[k].has_event)
-      many == (match kind { none { 0 } console { 8 } flippers { 3 } })
+      many == (match kind { none { 0 } console { 8 } flippers { 3 } shooter { 9 } })
       count(for k in 0..ui.count where ui.parts[k].is_chosen) == (if kind == .none then 0 else 1)
     }
   }
