@@ -559,8 +559,15 @@ positional fn fills(
   let goes = Turnings.Range(from = first, until = end, type = over.type, is_right = true)
   let turns = stack(Turnings.For)
   let changed = Turnings.assigned(&c, node)
+  let around = c.around.count
   Turnings.each_opens(&c, goes, parts, node, Turnings.Limit(), Turnings.Past(), changed, &turns)
+  // The source has no loop here but one element for each turn, so a `break` or a `continue` finds none to leave: it
+  // would keep an element from being there.
+  let own = c.around.last() else Writing.Around()
+  let is_open = c.around.count > around
+  if is_open { let _ = c.around.pop() }
   let value = turn_of(&c, last, of)
+  if is_open { d.room.push(&c.around, own) }
   if value != nowhere {
     let nth = d.subtract(turns.i, first, over.type)
     let at = d.pure(Core.Step(op = .element, type = d.place_type(of, true)), stack([room, nth]))
