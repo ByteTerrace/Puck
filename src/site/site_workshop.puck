@@ -1811,7 +1811,9 @@ positional fn kept_in(model: Model) -> [u8] {
     saving { "Saving\u{2026}" }
     lost { "Not saved" }
     saved {
-      if is_own(model) or model.is_edited then "Saved in this browser"
+      if is_own(model) or model.is_edited then
+          if model.has_menus then "Saved on this device" else "Saved in this browser"
+          else if model.has_menus then "Built-in world. Edits are saved on this device."
           else "Built-in world. Edits are saved in this browser."
     }
   }
@@ -1830,7 +1832,9 @@ positional fn notice_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
       .notice_text,
       if is_told then model.notice.shown()
           else if is_lost
-          then "Your changes are not saved: another tab has the workshop open, or this browser keeps nothing."
+          then
+          if model.has_menus then "Your changes are not saved. Is the storage full?"
+              else "Your changes are not saved: another tab has the workshop open, or this browser keeps nothing."
           else "",
     )
     if is_told {

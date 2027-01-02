@@ -78,6 +78,7 @@ export struct Bench {
   /// Where the editor and the world are, in pixels of the page.
   place: Panels.Box
   stage: Panels.Box
+  is_filled: bool                           // The world has the whole page.
   held_by: Ears                             // Who has the pointer until it is let go.
   is_held: bool
   pointer: fixed64x2
@@ -653,11 +654,30 @@ positional fn send_shop(b: &Bench, event: SiteWorkshop.Event, value: [u8], now: 
         b.step.was.set(one.was)
         b.step.name.set(one.name)
       }
-      else {
-        SiteWorkshop.hear_notice(model = &b.model, text = "The app has not this yet.", can_undo = false, stays = false)
+      fills { b.is_filled = true listen(&b, .world) }
+      menu, steps { }
+      holds {
+        SiteWorkshop.hear_held(model = &b.model, is = false)
+        tell_missing(&b, "The app cannot pause a world yet.")
       }
+      takes, brings {
+        SiteWorkshop.hear_failed(model = &b.model, why = "The app cannot open files yet.")
+        SiteWorkshop.hear_done(model = &b.model, name = "takes")
+      }
+      packs, links {
+        SiteWorkshop.hear_failed(model = &b.model, why = "The app cannot export or share yet.")
+        SiteWorkshop.hear_done(model = &b.model, name = "packs")
+      }
+      exports { SiteWorkshop.hear_export_error(model = &b.model, why = "The app cannot export yet.") }
+      github { tell_missing(&b, "The app cannot reach GitHub yet.") }
+      data, words, answer { tell_missing(&b, "The app cannot give a world a file yet.") }
+      downloads, cancels_export, forgets_export, forgets { }
     }
   })
+}
+
+positional fn tell_missing(b: &Bench, text: [u8]) {
+  SiteWorkshop.hear_notice(model = &b.model, text = text, can_undo = false, stays = false)
 }
 
 positional fn tell_about(b: &Bench) {
@@ -975,6 +995,7 @@ positional fn lay_once(b: &Bench, screen: &Screens.Screen, inner: &Screens.Scree
   )
   b.place = Panels.place_of(&b.shop, &screen, "editor")
   b.stage = Panels.place_of(&b.shop, &screen, "world")
+  if b.is_filled { b.stage = Panels.Box(wide = around.window.wide, high = around.window.high) }
   if b.place.wide == 0 or b.place.high == 0 { return }
   Panels.lay(
     panel = &b.desk,
@@ -1011,6 +1032,11 @@ positional fn listen(b: &Bench, who: Ears) {
   if who != .editor { b.desk.touched.focused = 0 }
   if who == .world or was == .world { SiteWorkshop.hear_played(model = &b.model, is = who == .world) }
   if who == .editor { Editor.hear_focus(model = &b.editor) }
+}
+
+positional fn unfill(b: &Bench) {
+  b.is_filled = false
+  b.needs_lay = true
 }
 
 /// Whether the keys go to the world.
@@ -1172,6 +1198,7 @@ export fn pressed(b: &Bench, screen: &Screens.Screen, inner: &Screens.Screen, ar
   var given = Keymaps.given_of(key)
   let is_paste = given.chord.character == 'v' and given.chord.held == Parts.Held.command
   if is_paste { given = Gestures.Given(typed = b.copied.shown()) }
+  if b.is_filled and given.chord.key == .f6 { unfill(&b) listen(&b, .editor) return }
   let owner: Ears = if is_covered(&b) or b.ears == .shop or given.chord.key == .f6 then .shop else .editor
   hear_given(&b, &screen, &inner, around, owner, given)
 }
@@ -1183,7 +1210,7 @@ export positional fn went_back(
   inner: &Screens.Screen,
   around: Panels.Around,
 ) -> bool {
-  if b.ears == .world { listen(&b, .editor) return true }
+  if b.is_filled or b.ears == .world { unfill(&b) listen(&b, .editor) return true }
   if not is_covered(&b) { return false }
   hear_given(&b, &screen, &inner, around, .shop, Gestures.Given(chord = Parts.Chord(key = .escape), keys = .escape))
   return true
