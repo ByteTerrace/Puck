@@ -1,0 +1,83 @@
+/// A call to a function that writes no memory keeps the known facts, also when it receives a writable view.
+module ACallThatWritesNothingKeepsWhatIsKnown
+import Lists
+import Supplies
+
+struct H { memory: &[u32] count: u32 = 0 } where count <= length(memory)
+
+positional fn n(of: H) -> u32 where result <= length(of.memory) { return of.count }
+
+positional fn sum(l: &H) -> u32 {
+  var s: u32 = 0
+  for i in 0..n(l) { s = wrap(s + l.memory[i]) }
+  return s
+}
+
+// The same with a generic struct from the library.
+positional fn held(of: Lists.List(u32)) -> u32 where result <= length(of.memory) { return of.count }
+
+positional fn sum_of_list(l: &Lists.List(u32)) -> u32 {
+  var s: u32 = 0
+  for i in 0..held(l) { s = wrap(s + l.memory[i]) }
+  return s
+}
+
+// The callee reads the elements through the view.
+positional fn total(of: H) -> u32 {
+  var s: u32 = 0
+  for i in 0..of.count { s = wrap(s + of.memory[i]) }
+  return s
+}
+
+positional fn shifted(l: &H) -> u32 {
+  var s: u32 = 0
+  for i in 0..n(l) { s = wrap(s + l.memory[i] + total(l)) }
+  return s
+}
+
+// The callee calls another function that writes nothing.
+positional fn through(of: H) -> u32 where result <= length(of.memory) { return n(of) }
+
+positional fn sum_through(l: &H) -> u32 {
+  var s: u32 = 0
+  for i in 0..through(l) { s = wrap(s + l.memory[i]) }
+  return s
+}
+
+// A local keeps the count across the call and then bounds the index.
+positional fn last(l: &H) -> u32 {
+  let count = l.count
+  if count == 0 { return 0 }
+  let all = total(l)
+  return wrap(all + l.memory[count - 1])
+}
+
+// Knowing more memory removes no guess between two variables of a loop. The proof of `count + 1` needs the guess that
+// `count` stays at most `next`. The calls of `used` write nothing, so the prover follows more than six numbers here.
+positional fn tally(room: &Supplies.Supply, takes: u32, locals: &Lists.List(u8)) -> u32 {
+  let all = stack(Lists.List(u32))
+  let short = min(sat(128 - sat(takes + locals.count)), all.count)
+  let runs = stack(Lists.List(u8))
+  var next: u32 = sat(takes + locals.count)
+  var count = locals.count
+  for type in locals.used() { }
+  for is_long in stack([false, true]) {
+    for type in stack([u8(1), 2, 3, 4]) {
+      let first = next
+      for k in all.used() { next = sat(next + 1) }
+      if next == first { continue }
+      room.push(&runs, type)
+      count = (count + 1)
+    }
+  }
+  return wrap(count + short)
+}
+
+example {
+  let h = stack(H(memory = stack([u32(1), 2, 3]), count = 2))
+  sum(&h) == 3 and shifted(&h) == 9 and sum_through(&h) == 3 and last(&h) == 5
+}
+example {
+  let list = stack(Lists.List(memory = stack([u32(4), 5, 6]), count = 3))
+  sum_of_list(&list) == 15
+}

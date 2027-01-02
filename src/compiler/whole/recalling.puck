@@ -127,7 +127,7 @@ export positional fn stamp(c: &Writing.Writer, node: u32, inputs: [u8], compiler
   read.room.open(&c.s.work.from)
   for f in c.s.m.functions.used() {
     put(&room, &said, u64(u8(f.effect)))
-    put(&room, &said, u64(u32(f.marks & (.unsafe_call | .stays))))
+    put(&room, &said, u64(u32(f.marks & (.unsafe_call | .stays | .writes_nothing))))
     put(&room, &said, f.compares)
     put(&room, &said, f.ranks)
     put_converts(&c, &room, &said, f.converts)
