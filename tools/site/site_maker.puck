@@ -118,8 +118,9 @@ positional fn makes(w: &Work) -> bool {
         &w,
         "site_workshop",
         [
-          "--with", panel, "--with", "src/site/site_data.puck", "--with", "src/site/site_data_sheet.puck", "--with",
-          "src/site/site_names.puck", "--with", "src/site/site_problems.puck"
+          "--with", "src/site/site_diffs.puck", "--with", "src/site/site_docks.puck", "--with", panel, "--with",
+          "src/site/site_data.puck", "--with", "src/site/site_data_sheet.puck", "--with", "src/site/site_names.puck",
+          "--with", "src/site/site_problems.puck"
         ],
       )
       and draws(
@@ -195,9 +196,7 @@ positional fn makes(w: &Work) -> bool {
           "workshop.js",
           "panel.js",
           "studio.js",
-          "desk.js",
           "toolchain.js",
-          "diff.js",
           "github.js",
           "git_worker.js",
           "names.js",
@@ -275,7 +274,7 @@ positional fn with_startup(html: [u8], w: &Work) -> [u8]? {
   let room = &w.p.room
   let parts = stack(Lists.List([u8]))
   room.push(&parts, html[0..at])
-  for file in stack(["desk.js", "page.js", "panel.js", "studio.js", "editor.js", "interface.js", "system.js"]) {
+  for file in stack(["page.js", "panel.js", "studio.js", "editor.js", "interface.js", "system.js"]) {
     room.push(&parts, room.joined(["<link rel=\"modulepreload\" href=\"", file, "\">\n  "]))
   }
   room.push(&parts, "<link rel=\"preload\" as=\"font\" crossorigin href=\"jetbrains-mono-400.woff2\">\n  ")

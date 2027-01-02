@@ -354,12 +354,13 @@ The page calls `editor.tell(name, …)`:
 | `go` with file, line and column from 1 | goes to the place of a message |
 | `settings` with the stored text | gives the settings back |
 | `picker` with `commands` or `files` | opens the command palette or the file list |
-| `symbol` with `definition`, `references` or `rename` and a cell | acts at the text cell returned by `cell_at`, or at the caret for an empty string |
+| `reading` with a bool | whether the user only reads: then the text takes no letters, a phone shows no keyboard, and the buttons that change it are gone |
 | `focus` | moves the focus into the text |
 
 **Settings** are lines of a name, a space and a value: `tries yes` or `tries no` states whether saving runs the tests of
 the file, and `map yes` or `map no` whether a picture of the whole text shows beside it. `hover expanded` (the default)
-or `hover compact` determines how each new hover card opens. Each `program <path>` names a folder or file of the program
+or `hover compact` determines how each new hover card opens. `menu yes` (the default) has a right click and a long
+press bring the editor's menu for the name there, and `menu no` leaves them to the browser. Each `program <path>` names a folder or file of the program
 to check, as the arguments of `puckc check` do.
 
 **What later versions keep.** These names and their meanings stay. New events, calls and settings can be added. The page
@@ -406,6 +407,7 @@ at these other exports and page properties.
 | `builds`, `rested` | An edit went to the compiler, and nothing more comes of it. A worker says that once the compiler has slept 1.5 seconds since its last files, because it prints nothing for an edit that leaves the world as it was. |
 | `built` with an exit code | the compiler ended |
 | `began`, `fell` with an exit code | a world plays, or ended by a mistake |
+| `loading` with a text | what stands in the place of the game until it shows, or "" once it does |
 
 `Program.hold(is)` stops the clock of a program, and `step(ms)` moves it. The program still hears the page meanwhile, and its
 worlds take an edit with the next step or once they go on.

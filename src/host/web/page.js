@@ -32,22 +32,19 @@ const say = (kind, text) => page.tell('line', kind, text);
 const has_sources = !('alone' in document.body.dataset);
 // What only the panel of a studio hears (`studio`).
 const note = (name, ...values) => { if (studio && !only) page.tell(name, ...values); };
-const loading = document.createElement('div');
-if (studio && !only) {
-  loading.className = 'preview-status';
-  loading.setAttribute('role', 'status');
-  loading.textContent = 'Loading game…';
-  canvas.after(loading);
-}
+// What is to come before the world shows, or why it does not.
+let loading = '';
+const show_loading = text => { loading = text; note('loading', text); };
+show_loading('Loading game…');
 const finish_loading = (message = '') => {
   if (only) page.tell('frames', 'done');
-  else loading.textContent = message;
+  else show_loading(message);
 };
 const say_error = error => {
   const memory = error instanceof RangeError && /WebAssembly\.Memory|allocate memory/i.test(error.message);
   const message = memory ? 'This tab ran out of memory. Close it and reopen the game in a new tab.'
     : 'Couldn’t load the game. See Console for details.';
-  if (only || loading.textContent) finish_loading(message);
+  if (only || loading) finish_loading(message);
   say(wrong, only && memory ? message + '\n' : `${error?.stack ?? error}\n`);
 };
 
@@ -530,7 +527,7 @@ class Player {
       }) : no_picture },
     });
     if (this.shows) {
-      if (drawn) loading.textContent = 'Starting game…';
+      if (drawn) show_loading('Starting game…');
       // The name of a world of one's own is that of its store, and the author can change it.
       if (this.root.startsWith('/out/own/') && words[1]?.startsWith(this.root + '/')) kept.write([[store_path(this.root), encode(words[1])]]);
       program.speed(previewRate);
@@ -937,7 +934,7 @@ async function start() {
       if (!chosen || previous !== turn) return;
     }
     const mine = ++turn;
-    loading.textContent = 'Loading game…';
+    show_loading('Loading game…');
     if (!onBuild) tools?.clearBuild?.();
     // One that was asked for before, and did not come to its end, counts too.
     const rebuilds = '/settings/rebuild/' + next;
@@ -952,7 +949,7 @@ async function start() {
     const { store: name, own: is_own } = worlds.get(world), front = is_own ? own_root(folder) : `/out/run/${name}/`;
     const [bundle, was_there] = await Promise.all([is_own ? null : load_bundle(`play/${folder}`), kept.read(front), graphics]);
     if (mine !== turn) return;
-    if (!card) loading.textContent = picture_fault;
+    if (!card) show_loading(picture_fault);
     const files = is_own ? new Files() : unpack(bundle);
     // The compiler names the store of a world that was built here after what is in it.
     const last_store = is_own ? decode((await kept.read(store_path(front.slice(0, -1))))[0]?.[1] ?? new Uint8Array()) + '/' : '';
@@ -1013,7 +1010,7 @@ async function start() {
     // A save of an older release goes over to this one by way of its sources, and so does one that an author changed.
     // A replay plays apart from the world that the browser keeps, and leaves that as it is.
     if (seed || (!replay && has_sources && (is_own || anew || (saved.length && is_new) || has_edits(folder)))) {
-      if (card) loading.textContent = 'Building game…';
+      if (card) show_loading('Building game…');
       if (seed) await author('--seed', seed);
       else await author();
     } else {
@@ -1431,12 +1428,13 @@ async function start() {
       author_parts, tree_parts, version, keep, run_command, bytes_of,
       // Keep the minimap in the editor's own preferences. Its command and the switch share one value.
       has_map,
-      defaults: ({ pauseOnLoad, expandHovers, minimap }) => {
+      defaults: ({ pauseOnLoad, expandHovers, browserMenu, minimap }) => {
         pause_on_load = pauseOnLoad;
         if (minimap !== has_map()) {
           save_settings('map ' + (minimap ? 'yes' : 'no') + '\n' + settings.replace(/^map .*\n?/gm, ''));
         }
-        editor.tell('settings', settings + '\nhover ' + (expandHovers ? 'expanded' : 'compact') + '\n');
+        editor.tell('settings', settings + '\nhover ' + (expandHovers ? 'expanded' : 'compact') +
+          '\nmenu ' + (browserMenu ? 'no' : 'yes') + '\n');
       },
       compile,
       rebuild: onBuild => {

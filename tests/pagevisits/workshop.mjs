@@ -41,28 +41,28 @@ try {
   await command('Emulation.setDeviceMetricsOverride', { width: 1641, height: 1261, deviceScaleFactor: 1, mobile: false });
   await command('Page.navigate', { url: new URL('/workshop.html?world=pinball', home).href });
   await until('the file browser', () => look(`Boolean(${source}?.value && document.querySelector('button.source[title$="/field.puck"]'))`));
-  const trigger = id => `document.querySelector('#${id} > button')`;
-  const build = trigger('build'), feedback = "document.querySelector('#build [role=status]')";
+  const build = "document.querySelector('.build-button')";
+  const feedback = "document.querySelector('.written :is(.build-says, .build-runs, .build-good, .build-bad)')";
   const buildBox = `${build}.getBoundingClientRect().toJSON()`;
   const resting = await look(buildBox);
-  assert.equal(await look(`document.querySelector('.written #build > button')?.textContent`), 'Build');
+  assert.equal(await look(`document.querySelector('.written .build-button')?.textContent`), 'Build');
   assert.equal(await look(`${build}.click(); ${feedback}.innerText`), 'Building…');
   await until('world build progress', () => look(`${build}.disabled && ${build}.textContent === 'Build' &&
-    getComputedStyle(${feedback}, '::after').height === '2px' && ${feedback}.offsetWidth > 40`));
+    getComputedStyle(${feedback}, '::before').animationName === 'sign-turns' && ${feedback}.offsetWidth > 40`));
   assert.deepEqual(await look(buildBox), resting);
-  await until('world build finished', () => look(`${build}.dataset.state === 'ready' && !${build}.disabled &&
+  await until('world build finished', () => look(`!${build}.disabled &&
     ${feedback}.innerText === 'Succeeded' && ${feedback}.offsetWidth > 0 &&
-    getComputedStyle(${feedback}, '::before').content.includes('✓')`));
+    getComputedStyle(${feedback}, '::before').maskImage.startsWith('url')`));
   assert.deepEqual(await look(buildBox), resting);
   assert.equal(await look("!!document.querySelector('button.step')"), true);
   console.log('Build shows progress and confirms a paused world started');
-  const commands = "document.querySelector('#commands input[role=combobox]')";
-  const results = "document.querySelector('#command-results:popover-open')";
-  await look(`${commands}.focus()`);
-  await until('commands below the header field', () => look(`(() => {
-    const field = ${commands}.getBoundingClientRect(), box = ${results}?.getBoundingClientRect();
-    return ${commands}.matches(':focus') && ${results}?.querySelector('[role=option]') &&
-      box.top >= field.bottom && box.top < field.bottom + 10 && Math.abs(box.left - field.left) < 1;
+  const commands = "document.querySelector('.palette-find')", results = "document.querySelector('.palette-rows')";
+  await look(`document.querySelector('button.commands').click()`);
+  await until('commands over the button in the header', () => look(`(() => {
+    const over = document.querySelector('.palette')?.getBoundingClientRect();
+    const button = document.querySelector('button.commands').getBoundingClientRect();
+    return ${commands}?.matches(':focus') && ${results}?.querySelector('[role=option]') &&
+      Math.abs(over.top - button.top) < 12 && Math.abs(over.left + over.right - button.left - button.right) < 2;
   })()`));
   await command('Input.insertText', { text: 'go to file' });
   await until('filtered commands', () => look(`${results}?.querySelectorAll('[role=option]').length === 2 &&
@@ -77,15 +77,15 @@ try {
   })()`));
   await look(`${files}.querySelector('.pick-close').click()`);
   console.log('The header filters commands and hands focus to Go to file');
-  assert.deepEqual(await look(`[...document.querySelectorAll('.bar > div[id]')].map(e => e.id).slice(-4)`),
-    ['export', 'layout', 'settings', 'help']);
-  for (const id of ['export', 'layout', 'settings', 'help']) {
-    const button = trigger(id), menu = `${button}.popoverTargetElement`;
+  const tools = ['exports', 'layouts', 'settings', 'helps'];
+  assert.deepEqual(await look(`[...document.querySelectorAll('.bar button')].map(e => e.className).slice(-4)`), tools);
+  for (const [id, title] of [['exports', 'Export'], ['layouts', 'Layout'], ['settings', 'Settings'], ['helps', 'Help']]) {
+    const button = `document.querySelector('.bar button.${id}')`, menu = "document.querySelector('.bar [role=dialog], .bar dialog')";
     assert.equal(await look(`getComputedStyle(${button}).backgroundColor`),
-      await look(`getComputedStyle(${trigger('layout')}).backgroundColor`), id + ' has the same resting state as Layout');
+      await look(`getComputedStyle(document.querySelector('.layouts')).backgroundColor`), id + ' has the same resting state as Layout');
     await look(`${button}.click()`);
-    await until(id + ' panel', () => look(`${menu}.matches(':popover-open') && ${menu}.querySelector('h2')?.textContent.toLowerCase() === '${id}'`));
-    if (id === 'export') {
+    await until(id + ' panel', () => look(`${menu}?.querySelector('h2')?.textContent === '${title}'`));
+    if (id === 'exports') {
       assert.deepEqual(await look(`[...${menu}.querySelectorAll('.export-targets button')].map(b => b.textContent)`),
         ['Source', 'Linux', 'UEFI', 'Web', 'Windows']);
       assert.equal(await look(`${menu}.querySelector('.export-targets [aria-pressed=true]').textContent`), 'Source');
@@ -97,16 +97,19 @@ try {
       assert.equal(await look(`${menu}.querySelector('.export-go').textContent`), 'Build Windows ZIP');
     }
     await look(`${menu}.querySelector('.sheet-close').click()`);
-    await until(id + ' closed', () => look(`!${menu}.matches(':popover-open')`));
+    await until(id + ' closed', () => look(`!${menu}`));
   }
   console.log('Each toolbar button opens a named panel with a working close control');
-  const speed = trigger('speed');
-  await look(`${speed}.click(); document.querySelector('#speed [popover] button').click()`);
-  assert.equal(await look(`${speed}.textContent`), '0.25×');
-  await look(`${speed}.click(); document.querySelector('#custom-rate').value = '0'; document.querySelector('#speed form').requestSubmit()`);
-  assert.equal(await look(`${speed}.textContent`), '0.25×');
-  await look(`document.querySelector('#custom-rate').value = '0.75'; document.querySelector('#speed form').requestSubmit()`);
-  assert.equal(await look(`${speed}.textContent`), '0.75×');
+  const speed = "document.querySelector('button.pace')", rate = "document.querySelector('input[name=custom-rate]')";
+  const own = text => look(`${rate}.value = '${text}'; ${rate}.dispatchEvent(new Event('input', { bubbles: true })); ${rate}.form.requestSubmit()`);
+  await look(`${speed}.click()`);
+  await look(`[...document.querySelectorAll('.menu button')].find(one => one.textContent === '0.25×').click()`);
+  assert.equal(await look(`${speed}.textContent`), '0.25× ▾');
+  await look(`${speed}.click()`);
+  await own('0');
+  assert.equal(await look(`${speed}.textContent`), '0.25× ▾');
+  await own('0.75');
+  assert.equal(await look(`${speed}.textContent`), '0.75× ▾');
   assert.equal(await look(`Boolean(document.querySelector('button.step'))`), true);
   console.log('Preset and custom speeds leave Step available and reject zero');
   const map = `${root}.querySelector('.map-sheet')`;
@@ -168,28 +171,28 @@ try {
   })()`);
   await until('standard library', () => look(`Boolean(document.querySelector('.files button.source[title*="/src/std/"]'))`));
   await look(`${build}.click()`);
-  await until('compiler worker', () => look(`${build}.dataset.state === 'building' && ${build}.textContent === 'Cancel'`));
-  assert.equal(await look(`getComputedStyle(${feedback}, '::after').height`), '2px');
+  await until('compiler worker', () => look(`${build}.textContent === 'Cancel'`));
+  assert.equal(await look(`${feedback}.innerText`), 'Building…');
   await look(`${build}.click()`);
   await until('build cancelled', () => look(`${build}.textContent === 'Build' && ${build}.title.includes('Build cancelled')`));
   assert.equal(await look(`${feedback}.innerText`), 'Cancelled');
-  assert.equal(await look(`document.querySelector('.compiler-tools button').hidden`), true);
+  assert.equal(await look(`!!document.querySelector('.build-custom')`), false);
   console.log('Cancelling a compiler build leaves the bundled compiler active');
 
   const data = "document.querySelector('dialog[open]')";
   await command('Page.navigate', { url: new URL('/workshop.html?world=doom', home).href });
-  await until('Doom data', () => look(`${data}?.querySelector('h2 code')?.textContent === 'doom'`));
+  await until('Doom data', () => look(`${data}?.querySelector('.data-world')?.textContent === 'doom'`));
   await until('Doom source', () => look(`!!document.querySelector('button.source[title="/worlds/doom/doom.puck"]')`));
   assert.equal(await look(`${data}.querySelector('input[type=file]').name`), 'wad');
-  assert.equal(await look(`${data}.querySelector('details').open`), false);
-  assert.equal(await look(`${data}.querySelector('.first').disabled`), true);
-  assert.equal(await look(`${data}.querySelector('input[aria-label="Launch options text"]').hidden`), false);
+  assert.equal(await look(`${data}.querySelector('.data-more').getAttribute('aria-pressed')`), 'false');
+  assert.equal(await look(`${data}.querySelector('.data-apply').disabled`), true);
+  await look(`${data}.querySelector('.data-more').click()`);
   await look(`(() => {
-    const input = ${data}.querySelector('input[aria-label="Launch options text"]');
+    const input = ${data}.querySelector('input[aria-label="Launch options"]');
     input.value = '-warp 1 3';
     input.dispatchEvent(new Event('input', { bubbles: true }));
   })()`);
-  assert.equal(await look(`${data}.querySelector('.first').disabled`), true, 'launch options alone need a WAD');
+  assert.equal(await look(`${data}.querySelector('.data-apply').disabled`), true, 'launch options alone need a WAD');
   // Even without a WAD, Doom draws instructions at 35 Hz. A clear-only
   // submission at the first 60 Hz display step used to park it on black.
   await look(`(() => {
@@ -199,10 +202,10 @@ try {
       window.drewScene = true;
       return draw.apply(this, args);
     };
-    document.querySelector('dialog[open] button.second').click();
+    document.querySelector('dialog[open] .data-no').click();
   })()`);
   await until('paused Doom picture', () => look(`window.drewScene && !!document.querySelector('button.step') &&
-    !!document.querySelector('#world .preview-status:empty')`));
+    !document.querySelector('.stage .loading')`));
   console.log('Doom draws its first scene without a manual step');
   for (const [world, width] of [['humblegamingbrick', 1641], ['humblegamingdeck', 390]]) {
     await command('Emulation.setDeviceMetricsOverride', { width, height: 740, deviceScaleFactor: 1, mobile: false });
@@ -299,7 +302,7 @@ try {
 
   await command('Emulation.setTouchEmulationEnabled', { enabled: true });
   await command('Page.navigate', { url: new URL('/?world=pinball', home).href });
-  const editCode = "document.querySelector('#editing button')";
+  const editCode = "document.querySelector('.edit, .edit-done')";
   const reading = `${source}?.readOnly && ${source}.inputMode === 'none' && ${editCode}?.textContent === 'Edit'`;
   await until('touch browsing', () => look(`location.pathname === '/' && ${reading} && ${editCode}.offsetWidth`));
   const tap = await look(`(() => {
@@ -323,10 +326,10 @@ try {
   await command('Emulation.setDeviceMetricsOverride', { width: 1641, height: 900, deviceScaleFactor: 1, mobile: false });
   await command('Page.navigate', { url: new URL('/workshop.html?world=pinball', home).href });
   await until('the list of worlds', () => look(`document.querySelector('.world-button')?.click() ||
-    Boolean(document.querySelector('#workshop-menu button.world'))`));
-  assert.deepEqual(await look(`[...document.querySelectorAll('#workshop-menu button.world')].map(one => one.textContent)`),
+    Boolean(document.querySelector('.menu-wide button'))`));
+  assert.deepEqual(await look(`[...document.querySelectorAll('.menu-wide .menu-title:last-of-type ~ button')].map(one => one.textContent)`),
     ['doom', 'humble-gaming-brick', 'humble-gaming-deck', 'pinball']);
-  assert.equal(await look("document.querySelector('#workshop-menu button.world[aria-current]')?.textContent"), 'pinball');
+  assert.equal(await look("document.querySelector('button.menu-current')?.textContent"), 'pinball');
   console.log('The picker sorts world titles alphabetically and marks the current world');
   // Reproduce a file restored by Undo alongside a real edit. Only the duplicate
   // should disappear after the saved program and the sources agree again.
@@ -354,8 +357,8 @@ try {
   })()`);
   assert.deepEqual(await records(true), [true, true]);
   await command('Page.reload');
-  await until('Pinball rebuild', () => look("document.querySelector('#world .preview-status')?.innerText === 'Building game…'"));
-  await until('Pinball picture', () => look("!!document.querySelector('#world .preview-status:empty')"));
+  await until('Pinball rebuild', () => look("document.querySelector('.stage .loading')?.innerText === 'Building game…'"));
+  await until('Pinball picture', () => look("!document.querySelector('.stage .loading')"));
   await until('duplicate retired', async () => !(await records(false))[0]);
   assert.deepEqual(await records(false), [false, true]);
   console.log('Pinball keeps the changed file and drops the duplicate after rebuilding');
@@ -371,8 +374,8 @@ try {
         throw new RangeError('WebAssembly.Memory(): could not allocate memory');
       }
     };
-    document.querySelector('dialog[open] button.second').click();
+    document.querySelector('dialog[open] .data-no').click();
   })()`);
   await until('memory recovery instructions', () => look(
-    "document.querySelector('#world .preview-status')?.innerText.includes('reopen the game in a new tab')"));
+    "document.querySelector('.stage .loading')?.innerText.includes('reopen the game in a new tab')"));
 } finally { await close(); }

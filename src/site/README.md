@@ -9,6 +9,8 @@ run in the browser. The site also handles sign-in and account setup. All pages a
 | [`SiteHome`](site_home.puck) | the world catalog and the stylesheet used by the reference page |
 | [Language reference](../../tools/site/reference.puck) | builds `reference.html` from [the language rules](../../spec/lang.md) with a section index. The text and links work without JavaScript. |
 | [`SiteWorkshop`](site_workshop.puck) | the view of the workshop, over the model of the [panel](../host/web/panel/panel.puck) of `puckc page` |
+| [`SiteDocks`](site_docks.puck) | where the panes of the workshop stand, and how dragging moves them |
+| [`SiteDiffs`](site_diffs.puck) | the comparison of a file with what it was |
 | [`SiteBook`](site_book.puck) | the language reference as pages of the app, a section at a time |
 | [`SitePads`](site_pads.puck) | the buttons of a world on a screen for fingers, which the app shows |
 | [`SiteData`](site_data.puck) | what a world takes beside its sources: the rows of the dialog for it, and what changed in them |
@@ -27,7 +29,8 @@ run in the browser. The site also handles sign-in and account setup. All pages a
 | [`github.js`](github.js) [`git_worker.js`](git_worker.js) | put the element into the workshop, and run its program in a worker that alone has the key |
 | [`SiteLooks`](site_looks.puck) | the looks that the pages share |
 | [`account.js`](account.js) [`workshop.js`](workshop.js) [`panel.js`](panel.js) | start the program, load the workshop, and give [`page.js`](../host/web/page.js) its view |
-| [`studio.js`](studio.js) | does what the workshop asks for beside that ([a studio](../../spec/web.md#14-a-panel-of-ones-own)) |
+| [`studio.js`](studio.js) | does what the workshop asks for beside that ([a studio](../../spec/web.md#14-a-panel-of-ones-own)). It draws nothing. |
+| [`toolchain.js`](toolchain.js) | builds a compiler from edited sources in a worker, and tells the workshop how that goes |
 | [`base.css`](base.css) [fonts](fonts/LICENSE.txt) | the web fonts, which an interface can name and not bring |
 
 ## Building it

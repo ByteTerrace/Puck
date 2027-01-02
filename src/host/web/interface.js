@@ -91,7 +91,7 @@ function dress(element, other, flags) {
 const unfolded = new WeakMap();
 // Gives a part its place on the grid of characters (`Parts.Cells`), or takes it away. A policy for the page can forbid
 // styles in HTML but not these.
-function set_on_grid(element) {
+export function set_on_grid(element) {
   cut_out(element);
   if (element.dataset?.tells?.includes('hit')) element.style.cursor = 'pointer';
   else if (element.style?.cursor === 'pointer') element.style.cursor = '';

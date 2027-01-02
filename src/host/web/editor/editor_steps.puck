@@ -157,6 +157,11 @@ const class_names: [[u8]; Editor.Class] = [
   jump_panel = "jump-panel",
   find_row = "find-row",
   tools = "tools",
+  menu = "menu",
+  menu_row = "menu-row",
+  menu_line = "menu-line",
+  anchor = "anchor",
+  touch_button = "touch-button",
 ]
 
 export struct Live { page: LivePages.Page(Editor.Class, Editor.Event, 12288, 1048576) model: Editor.Model }
@@ -257,6 +262,10 @@ export positional fn step(live: &Live) -> u32 {
         do = &do,
       )
     }
+    if name == "reading" {
+      is_known = true
+      Editor.hear_reading(model = &live.model, is = (LivePages.piece(handed, 1) else "") == "true")
+    }
     if name == "focus" {
       is_known = true
       Editor.hear_focus(model = &live.model)
@@ -271,15 +280,6 @@ export positional fn step(live: &Live) -> u32 {
         model = &live.model,
         action = LivePages.piece(handed, 1) else "",
         value = LivePages.piece(handed, 2) else "",
-        do = &do,
-      )
-    }
-    if name == "symbol" {
-      is_known = true
-      Editor.hear_symbol(
-        model = &live.model,
-        command = LivePages.piece(handed, 1) else "",
-        cell = LivePages.piece(handed, 2) else "",
         do = &do,
       )
     }

@@ -54,7 +54,8 @@ export enum Class: u8 {
   status_action = 93 palette = 94 prompt = 95 choice = 96 shortcut = 97 pick_head = 98 guidance = 99 ready = 100
   pick_close = 101 pick_foot = 102 issue_rows = 103 issue = 104 issue_error = 105 issue_warning = 106 issue_note = 107
   issue_location = 108 submit = 109 invalid = 110 issue_meta = 111
-  workspace = 112 jump_panel = 113 find_row = 114 tools = 115
+  workspace = 112 jump_panel = 113 find_row = 114 tools = 115 menu = 116 menu_row = 117 menu_line = 118 anchor = 119
+  touch_button = 120
 }
 
 // A card with words that is at most so high.
@@ -161,6 +162,32 @@ positional fn test_mark(fill: Styles.Paint, ink: Styles.Paint) -> Styles.Style {
 export const styles: [Styles.Style; Class] = [
   frame = Styles.Style(flow = .column, height = .percent(100), size = small_size, color = .text, background = .surface),
   workspace = Styles.Style(flow = .layers, grows = 1, height = .px(0)),
+  // What hangs where the user asked what can be done with a name.
+  menu = Styles.Style(
+    flow = .column,
+    width = .rem(17),
+    most_width = .window(96),
+    padding = Styles.all(.rem(0.25)),
+    size = .rem(0.875),
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = .px(8),
+    shadow = .high,
+  ),
+  menu_row = Styles.Style(
+    is_rigid = true,
+    height = .rem(2.75),
+    padding = Styles.sides(.rem(0.25), .rem(0.75)),
+    lean = .start,
+    blanks = .whole,
+    color = .text,
+    round = .px(4),
+    hover = Styles.Look(background = .soft),
+    wide = Styles.Change(with_mouse = true, height = .rem(1.875)),
+  ),
+  menu_line = Styles.Style(is_rigid = true, height = .px(1), background = .line),
+  anchor = Styles.Style(width = .px(1)),
   tools = floating_panel(.rem(38), .start),
   bar = Styles.Style(flow = .column, gap = .rem(0.5)),
   find_row = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.375)),
@@ -232,8 +259,21 @@ export const styles: [Styles.Style; Class] = [
     gap = .rem(0.25),
     is_rigid = true,
     padding = Styles.all(.rem(0.25)),
+    overflow = .panned,
     background = .page,
     wide = Styles.Change(with_mouse = true, flow = .gone),
+  ),
+  touch_button = Styles.Style(
+    grows = 1,
+    is_rigid = true,
+    least_width = .rem(2.25),
+    least_height = .rem(2.75),
+    padding = Styles.sides(.rem(0.25), .rem(0.5)),
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = .px(4),
+    hover = Styles.Look(background = .soft),
   ),
   button = Styles.Style(
     is_rigid = true,
@@ -694,6 +734,12 @@ export struct Model {
   is_on_card: bool = false
   /// How often the language server ended in the last minutes. It starts again with an edit, but not for ever.
   downs: u32 in 0..=most_downs = 0
+  /// Whether a right click and a long press bring a menu of the editor, and whether that is open, at this cell.
+  has_menu: bool = true
+  is_menu_open: bool = false
+  menu_cell: Parts.Written(64)
+  /// Whether the user only reads, as on a phone until they want the keyboard.
+  is_reading: bool = false
   header_commands: bool = false       /// The page has its own field for the command palette.
   // What the page hears after this event.
   sends_commands: bool = false
@@ -721,7 +767,10 @@ export enum Event {
   card_rested card_more card_go(EditorWires.What)
   map_seen map_hit
   added copied drop_carets motion(Motion)
+  asked menu_close symbol(Symbol)
 }
+/// What can be done with the name where the user asked for it.
+export enum Symbol: u8 { definition = 0 references = 1 rename = 2 }
 
 /// A key that moves all carets while there are several.
 export struct Motion { how: EditorMoves.Move = .left selects: bool = false }
@@ -931,6 +980,7 @@ positional fn turned(model: &Model, at: u32) {
 ///
 /// - `tries yes` or `tries no`: whether saving a file runs its tests.
 /// - `hover expanded` or `hover compact`: how a declaration opens. The page keeps this preference.
+/// - `menu yes` or `menu no`: whether a right click brings the menu of the editor, or that of the browser.
 /// - `map yes` or `map no`: whether a picture of the whole text is beside it.
 /// - `program <path>`: a folder or file of the program that the files belong to, as `puckc check` takes it. May repeat.
 ///   The next server hears of it.
@@ -950,6 +1000,7 @@ export fn hear_settings(model: &Model, all: [u8]) {
       model.aids.compact_cards = value == "compact"
       model.aids.card_open = not model.aids.compact_cards
     }
+    if name == "menu" { model.has_menu = value != "no" }
     if name == "map" { model.has_map = value != "no" }
     if name == "tries" { model.desk.tries_on_save = value != "no" }
     if name == "root" { model.desk.root.set(value) }
@@ -964,6 +1015,10 @@ export fn hear_go(model: &Model, file: [u8], line: u32, column: u32, do: &Reques
   EditorAids.go_to(&model.aids, file, sat(line - 1), sat(column - 1))
   go_on(&model, &do)
 }
+
+/// Whether the user only reads the code now. Then it takes no letters, a phone shows no keyboard for it, and the
+/// buttons that change it are gone.
+export fn hear_reading(model: &Model, is: bool) { model.is_reading = is }
 
 /// Gives the text the focus.
 export fn hear_focus(model: &Model) { model.focuses = wrap(model.focuses + 1) }
@@ -1059,31 +1114,28 @@ example {
   model.aids.pick == .none and not model.has_map
 }
 
-/// Runs a symbol command where the user opened a menu. With a keyboard menu the [cell] is empty and the caret decides.
-/// A pointer can be inside a selection, far from either of its ends.
-export fn hear_symbol(model: &Model, command: [u8], cell: [u8], do: &Requests.Wants(Event)) {
-  open_event(&model)
+// Does what the user chose for the name where they asked. With the key for the menu the cell is empty and the caret
+// decides. A pointer can be inside a selection, far from either of its ends.
+positional fn run_symbol(model: &Model, what: Symbol) {
   let one = &shown(&model)[0] else { return }
   model.aids.close_cards()
   var at = one.text.selection.caret
-  if cell != "" {
-    let place = place_at(&model, cell) else {
+  if model.menu_cell.count > 0 {
+    let cell = stack(Parts.Written(64))
+    cell.set(model.menu_cell.shown())
+    at = place_at(&model, cell.shown()) else {
       model.aids.say("There is no name here")
       return
     }
-    at = place
   }
-  if command == "rename" {
-    if one.is_fixed { model.aids.say("This file can only be read") return }
-    ask_place(&model, .prepare, at)
-  } else if command == "definition" {
-    ask_place(&model, .definition, at)
-  } else if command == "references" {
-    ask_place(&model, .references, at)
-  } else {
-    return
+  match what {
+    rename {
+      if one.is_fixed or model.is_reading { model.aids.say("This file can only be read") return }
+      ask_place(&model, .prepare, at)
+    }
+    definition { ask_place(&model, .definition, at) }
+    references { ask_place(&model, .references, at) }
   }
-  go_on(&model, &do)
 }
 
 example {
@@ -1096,13 +1148,16 @@ example {
   goes_on(&model)
   hear_body(&model, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"capabilities\":{}}}", &do)
   goes_on(&model)
-  hear_symbol(model = &model, command = "rename", cell = "4 1 1 1", do = &do)
-  goes_on(&model)
+  does(&model, .asked, "4 1 1 1")
+  model.is_menu_open
+  does(&model, .symbol(.rename), "")
+  not model.is_menu_open
   is_said(model, .server, "textDocument/prepareRename") and is_said(model, .server, "\"line\":1,\"character\":4")
-  hear_symbol(model = &model, command = "rename", cell = "", do = &do)
-  goes_on(&model)
+  does(&model, .asked, "")
+  does(&model, .symbol(.rename), "")
   is_said(model, .server, "\"line\":0,\"character\":7")
-  hear_symbol(model = &model, command = "rename", cell = "80 0 1 1", do = &do)
+  does(&model, .asked, "80 0 1 1")
+  does(&model, .symbol(.rename), "")
   not is_said(model, .server, "textDocument/prepareRename")
 }
 
@@ -1206,7 +1261,10 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
     copied { copied(&model, value == "cut") }
     drop_carets { EditorCarets.drop(&model.desk) }
     motion(it) { EditorMoves.move(&model.desk, it.how, it.selects) model.aids.close_cards() reveal(&model, 1) }
-    act(what) { act(&model, what, &do) }
+    act(what) { model.is_menu_open = false act(&model, what, &do) }
+    asked { model.aids.close_cards() model.is_menu_open = true model.menu_cell.set(value) }
+    menu_close { model.is_menu_open = false }
+    symbol(what) { model.is_menu_open = false run_symbol(&model, what) }
     offer(k) { model.aids.offers.chosen = k take_offer(&model) }
     offer_up { model.aids.offers.move(-1) EditorAids.ask_offer_says(&model.desk, &model.aids) }
     offer_down { model.aids.offers.move(1) EditorAids.ask_offer_says(&model.desk, &model.aids) }
@@ -2426,10 +2484,12 @@ export fn view(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model) {
       }
     })
     ui.group(.touch, () {
-      touch_button(&ui, "Undo", .undo)
-      touch_button(&ui, "Redo", .redo)
-      touch_button(&ui, "Tab", .tab)
-      touch_button(&ui, "Complete", .offers)
+      if not model.is_reading {
+        touch_button(&ui, "Undo", .undo)
+        touch_button(&ui, "Redo", .redo)
+        touch_button(&ui, "Tab", .tab)
+        touch_button(&ui, "Complete", .offers)
+      }
       touch_button(&ui, "Find", .find)
       touch_button(&ui, "More", .commands)
     })
@@ -2456,7 +2516,7 @@ positional fn is_of_text(what: Command) -> bool {
 }
 
 positional fn touch_button(ui: &Parts.Ui(Class, Event, nodes, bytes), text: [u8], what: Command) {
-  ui.button(.button, text, .act(what))
+  ui.button(.touch_button, text, .act(what))
 }
 
 // Returns a number of columns that every line of the text [n] fits in. A character has at least as many bytes as columns,
@@ -2529,8 +2589,26 @@ positional fn show_sheet(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model
   ui.place_on(.large, Parts.Cells(columns = 1, lines = of.rows))
   ui.decoration(none, () { show_carets(&ui, model, of) })
   show_area(&ui, model, of)
+  if model.is_menu_open { show_menu(&ui, model, of) }
   show_gutter(&ui, model, of)
   show_popups(&ui, model, of, here)
+}
+
+// What can be done with a name. It stands where the user asked, or at the caret for the key.
+positional fn show_menu(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, of: Sheet) {
+  let caret = cell_of(model, of, model.desk.documents[of.n].text.selection.caret)
+  ui.group(.anchor, () { })
+  ui.place_on(.at, Parts.Cells(column = caret.column, line = caret.line, lines = 1))
+  ui.menu(.menu, "Symbol actions", .menu_close, () {
+    ui.press_button(.menu_row, "Go to definition", .symbol(.definition), Parts.Press(keys = "F12"))
+    ui.press_button(.menu_row, "Find all references", .symbol(.references), Parts.Press(keys = "Shift+F12"))
+    if not model.desk.documents[of.n].is_fixed and not model.is_reading {
+      ui.group(.menu_line, () { })
+      ui.press_button(.menu_row, "Rename symbol\u{2026}", .symbol(.rename), Parts.Press(keys = "F2"))
+    }
+    ui.group(.menu_line, () { })
+    ui.press_button(.menu_row, "Command palette\u{2026}", .act(.commands), Parts.Press(keys = "F1"))
+  })
 }
 
 // The browser shows the caret of the field, and the others are here.
@@ -2619,7 +2697,14 @@ positional fn show_area(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model,
     ui.area(
       .area,
       .typed,
-      Parts.Field(value = all, entry = .code, name = "source", label = label.shortened(), selection = now),
+      Parts.Field(
+        value = all,
+        entry = .code,
+        name = "source",
+        label = label.shortened(),
+        is_read = model.is_reading,
+        selection = now,
+      ),
     )
   } else {
     show_folded(&ui, model, n, label.shortened(), now)
@@ -2631,6 +2716,7 @@ positional fn show_area(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model,
   ui.on(.follow, .followed)
   ui.on(.compose, .composed)
   ui.on(.add, .added)
+  if model.has_menu { ui.on(.options, .asked) }
   ui.copies(copied_text(model, stack([u8; 65536])), .copied)
   if model.desk.other_count > 0 {
     for it in motions {
@@ -2683,7 +2769,15 @@ positional fn show_folded(
 ) {
   let room = stack([u8; EditorTexts.most_bytes])
   let all = EditorFolds.write(model.desk.documents[n].folds, model.desk.documents[n].text, &room)
-  ui.area(.area, .typed, Parts.Field(value = all, entry = .code, name = "source", label = label, selection = now))
+  let how = Parts.Field(
+    value = all,
+    entry = .code,
+    name = "source",
+    label = label,
+    is_read = model.is_reading,
+    selection = now,
+  )
+  ui.area(.area, .typed, how)
 }
 
 // ---- The picture of the whole text
@@ -3324,7 +3418,7 @@ positional fn show_foot(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model)
         w.write(" carets")
       }
       ui.press_button(.status_action, w.shortened(), .act(.line), Parts.Press(tip = "Go to a line"))
-      if not model.desk.documents[n].is_fixed {
+      if not model.desk.documents[n].is_fixed and not model.is_reading {
         ui.press_button(
           .status_action,
           "Format",

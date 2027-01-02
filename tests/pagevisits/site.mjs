@@ -20,7 +20,7 @@ try {
   await command('Page.navigate', { url: new URL('/', home).href });
   await until('Workshop at the site root', () => look(`location.pathname === '/' && ${source}?.value &&
     !!document.querySelector('#world canvas')`));
-  assert.equal(await look(`${source}.readOnly || !!document.querySelector('#editing button')?.offsetWidth`), false);
+  assert.equal(await look(`${source}.readOnly || !!document.querySelector('.edit')?.offsetWidth`), false);
   await visit('reference.html');
   await named();
   for (const word of ['unsafe', 'tick', 'pass', 'world', 'state']) {
@@ -64,19 +64,19 @@ try {
   await still();
   console.log('Paused preview sleeps between steps and resizes');
 
-  const button = "document.querySelector('#export > button')";
-  await look(`${button}.click(); ${button}.popoverTargetElement.querySelector('.for-web').click();
-    ${button}.popoverTargetElement.querySelector('.export-go').click()`);
-  await until('building', () => look(`${button}.dataset.state === 'building' && ${button}.textContent === 'Building'`));
-  await until('ZIP ready', () => look(`${button}.dataset.state === 'ready' && ${button}.textContent === 'Ready'`));
+  await look(`document.querySelector('.exports').click()`);
+  await look(`document.querySelector('.export-sheet .for-web').click()`);
+  await look(`document.querySelector('.export-sheet .export-go').click()`);
+  await until('building', () => look(`document.querySelector('.exports-busy')?.textContent === 'Building'`));
+  await until('ZIP ready', () => look(`document.querySelector('.exports-ready')?.textContent === 'Ready'`));
   console.log('Background export announces the ready ZIP');
 
   await look(`document.querySelector('button.source[title$="/field.puck"]').dispatchEvent(
     new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
-  const fileActions = await look(`[...document.querySelectorAll('#workshop-menu button')].map(b => b.textContent)`);
+  const fileActions = await look(`[...document.querySelectorAll('.menu button')].map(b => b.textContent)`);
   assert.ok(fileActions.includes('Copy path') && fileActions.includes('Rename…'));
   assert.ok(!fileActions.some(action => /world/i.test(action)), 'file actions only affect files');
-  await look(`[...document.querySelectorAll('#workshop-menu button')].find(b => b.textContent.startsWith('Rename')).click()`);
+  await look(`[...document.querySelectorAll('.menu button')].find(b => b.textContent.startsWith('Rename')).click()`);
   const field = "document.querySelector('dialog[open] input[name=name]')";
   await until('copy', () => look(`Boolean(${field})`));
   await look(`${field}.value = 'my_copy'; ${field}.dispatchEvent(new Event('input', { bubbles: true })); ${field}.form.requestSubmit()`);
@@ -87,7 +87,7 @@ try {
   await look(`${field}.form.querySelector('button.second').click()`);
   const switchTo = async name => {
     await look("document.querySelector('.world-button').click()");
-    await look(`[...document.querySelectorAll('#workshop-menu button.world')].find(b => b.textContent === '${name}').click()`);
+    await look(`[...document.querySelectorAll('.menu-wide button')].find(b => b.textContent === '${name}').click()`);
     await until(name, () => look(`document.querySelector('button.source[title^="/worlds/${name}/"]') !== null`));
   };
   await switchTo('pinball');
@@ -128,11 +128,10 @@ try {
   await look(`${source}.focus(); ${source}.setSelectionRange(0, 0)`);
   await command('Input.insertText', { text: 'module {\n' });
   await until('syntax error', () => look(`!!document.querySelector('.problem-row')`));
-  const build = "document.querySelector('#build > button')";
+  const build = "document.querySelector('.build-button, .build-failed')";
   await look(`${build}.click()`);
-  await until('failed world build', () => look(`${build}.dataset.state === 'failed' && !${build}.disabled &&
-    document.querySelector('#build [role=status]').innerText === 'Build failed' &&
-    getComputedStyle(document.querySelector('#build [role=status]'), '::before').content.includes('!')`));
+  await until('failed world build', () => look(`!${build}.disabled &&
+    document.querySelector('.build-bad')?.innerText === 'Build failed'`));
   console.log('Build reports a failed world and allows retry');
 
   await visit('play.html?play=unknown_world');
