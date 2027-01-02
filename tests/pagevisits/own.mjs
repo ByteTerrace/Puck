@@ -41,7 +41,7 @@ const type = async (was, now) => {
   await pause(500);
 };
 // The button has another class with each state.
-const builder = `[...document.querySelectorAll('.written button')].find(one => /^(Build|Cancel)$/.test(one.textContent))`;
+const builder = `[...document.querySelectorAll(':is(.written, .written-off) button')].find(one => /^(Build|Cancel)$/.test(one.textContent))`;
 const build = () => look(`${builder}.click()`);
 
 // What leads back has a closed tree of its own, so that no script of the workshop reaches it. The browser shows it.
