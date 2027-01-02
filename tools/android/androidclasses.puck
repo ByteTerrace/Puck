@@ -61,7 +61,7 @@ export positional fn activity(room: &Supplies.Supply, name: [u8]) -> [u8] {
   let code_at = classes_at + 32
   let list_at = code_at + 24
 
-  // What the tables point to, from [code_at] on.
+  // What the tables point to, from `code_at` on.
   let data = stack(Lists.List(u8))
   // The constructor calls the one of the parent: one register, which has the object, and four words of code.
   for n in stack([u16(1), 1, 1, 0, 0, 0, 4, 0, 0x1070, u16(u32(Method.parent_constructor)), 0, 0x000E]) {
