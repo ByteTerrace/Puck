@@ -650,6 +650,8 @@ export struct Gatherer {
   own_places: u32 = 0
   own_files: u32 = 0
   own: Parts.Written(65536)
+  /// Whether a path did not fit [own], so that not all of the files can be changed.
+  own_is_short: bool = false
 }
 
 /// Whether the page has to bring a language server.
@@ -2105,6 +2107,7 @@ positional fn begin_gathering(model: &Model) {
   of.own_places = 0
   of.own_files = 0
   of.own.set("")
+  of.own_is_short = false
   // What is no pattern shows at once.
   let _ = EditorSeeks.find(model.finder.query, &model.finder.room, "", &model.finder.found)
   of.is_on = model.finder.query.text.count > 0 and model.finder.room.fault.count == 0
@@ -2120,8 +2123,7 @@ positional fn gather(model: &Model, path: [u8], text: [u8], is_fixed: bool, span
   if not is_fixed {
     sat(of.own_places += many)
     sat(of.own_files += 1)
-    append(&of.own, path)
-    append(&of.own, "\n")
+    if not append(&of.own, path) or not append(&of.own, "\n") { of.own_is_short = true }
   }
   let rows = &model.aids.rows
   let kept = rows.keep(path)
@@ -2167,18 +2169,25 @@ positional fn gather(model: &Model, path: [u8], text: [u8], is_fixed: bool, span
   }
 }
 
-positional fn append(to: &Parts.Written(65536), text: [u8]) {
+// Puts [text] behind [to], or returns `false` and leaves [to] as it was where that has no room.
+positional fn append(to: &Parts.Written(65536), text: [u8]) -> bool {
   let from = to.count
   let end = from + length(text)
-  if end > 65536 { return }
-  Views.copy(to = &to.bytes[from..end], from = text) else { return }
+  if end > 65536 { return false }
+  Views.copy(to = &to.bytes[from..end], from = text) else { return false }
   to.count = clamp(end)
+  return true
 }
 
 // Puts something else for all matches in the files that can be edited.
 positional fn change_files(model: &Model) {
   let aids = &model.aids
   if model.gatherer.own_files == 0 or aids.rework.is_on { return }
+  // To change some of the files that are shown and leave others is what nobody asked for.
+  if model.gatherer.own_is_short {
+    aids.say("Too many files have a match to change them all, so none was changed")
+    return
+  }
   aids.pick = .none
   model.focuses = wrap(model.focuses + 1)
   aids.rework.changes.set(model.gatherer.own.shown())
@@ -4018,4 +4027,25 @@ example {
   for k in 0..70000 { paths[k] = "/abcd\n"[k % 6] }
   hear_files(model = &model, all = paths)
   model.files.count == 65532 and model.aids.note.shown() == "There are too many files to list all"
+}
+
+// More files with a match than their paths have room: none is changed, and the editor says so.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_show(model = &model, file = "/a.puck", text = "cat", fixed = false, do = &do)
+  does(&model, .act(.find_all), "")
+  does(&model, .query, "cat")
+  does(&model, .gather(model.gatherer.nth), "")
+  let paths = stack([u8; 70000])
+  for k in 0..70000 { paths[k] = if k % 100 == 99 then '\n' else if k % 100 == 0 then '/' else 'x' }
+  let texts = stack([u8; 2800])
+  for k in 0..2800 { texts[k] = "cat\0"[k % 4] }
+  hear_texts(model = &model, files = paths, texts = texts, fixed = false, do = &do)
+  hear_gathered(model = &model, do = &do)
+  model.gatherer.own_files == 700
+  does(&model, .seek_with, "cow")
+  does(&model, .change_files, "")
+  not model.aids.rework.is_on and model.desk.documents[0].text.shown() == "cat"
+  model.aids.note.shown() == "Too many files have a match to change them all, so none was changed"
 }
