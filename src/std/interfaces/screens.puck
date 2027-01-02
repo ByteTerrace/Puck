@@ -123,6 +123,7 @@ export struct Coat {
   border_width: fixed64 = 0
   round: Styles.Length = .px(0)
   shadow: Styles.Shadow = .none
+  ruled: Styles.Paint = .clear
   wave: Styles.Paint? = none
   is_overlaid: bool = false
   sticks: bool = false
@@ -130,14 +131,23 @@ export struct Coat {
   chosen_sign: u8 = 0
   sign_side: i32 = 0                 /// The side of its square and its place from the left edge, in steps.
   sign_from: i32 = 0
+  sign_to: i32? = none               /// Or from the right one.
+  is_sign_over: bool = false         /// Whether it lies over the text, and takes no room.
   sign_gap: i32 = 0
   sign_color: Styles.Paint? = none
   is_sign_alone: bool = false
+  is_sign_above: bool = false
   hover: Styles.Look? = none
   pressed: Styles.Look? = none
   chosen: Styles.Look? = none
   disabled: Styles.Look? = none
   motion: Styles.Motion = .none
+}
+
+/// How much room a sign above a text takes from it, in steps.
+export positional fn room_above(coat: Coat) -> i32 in 0..=Placements.farthest {
+  if coat.sign == 0 or not coat.is_sign_above { return 0 }
+  return clamp(i64(coat.sign_side) + coat.sign_gap)
 }
 
 positional fn coat_of(s: Styles.Style, window: Window) -> Coat {
@@ -149,6 +159,7 @@ positional fn coat_of(s: Styles.Style, window: Window) -> Coat {
     border_width = s.border_width,
     round = s.round,
     shadow = s.shadow,
+    ruled = s.ruled,
     wave = s.wave,
     is_overlaid = s.is_overlaid,
     sticks = s.sticks,
@@ -156,9 +167,12 @@ positional fn coat_of(s: Styles.Style, window: Window) -> Coat {
     chosen_sign = s.chosen_sign,
     sign_side = steps_of(s.sign_size, window) else 0,
     sign_from = steps_of(s.sign_from, window) else 0,
+    sign_to = if s.sign_to != .auto then steps_of(s.sign_to, window) else none,
+    is_sign_over = s.sign_from != .auto or s.sign_to != .auto,
     sign_gap = steps_of(s.sign_gap, window) else 0,
     sign_color = s.sign_color,
     is_sign_alone = s.is_sign_alone,
+    is_sign_above = s.is_sign_above,
     hover = s.hover,
     pressed = s.pressed,
     chosen = s.chosen,
@@ -314,17 +328,17 @@ example {
 }
 
 // Applies the base rules of the style sheet for a kind of part, which come before all classes.
-positional fn by_kind(kind: Parts.Kind, given: Styles.Style) -> Styles.Style {
+positional fn by_kind(part: Parts.Part, given: Styles.Style) -> Styles.Style {
   var s = given
-  match kind {
+  match part.kind {
     field { if s.width == .auto { s.width = .percent(100) } }
     area {
       if s.width == .auto { s.width = .percent(100) }
       if s.height == .auto { s.height = .rem(6) }
     }
     check, choice {
-      if s.width == .auto { s.width = .rem(1.25) }
-      if s.height == .auto { s.height = .rem(1.25) }
+      if s.width == .auto { s.width = if part.is_switch then .rem(2.375) else .rem(1.25) }
+      if s.height == .auto { s.height = if part.is_switch then .rem(1.375) else .rem(1.25) }
       s.is_rigid = true
     }
     pick, file { if s.width == .auto { s.width = .percent(100) } }
@@ -430,7 +444,7 @@ export fn lay(
     let up: u32 in 0..N = if i == 0 then 0 else min(around[depth], count - 1)
     let part = ui.parts[i]
     let given = if part.has_class then style(class = ui.classes[i]) else Styles.Style()
-    let s = by_kind(part.kind, changed(changed(given, given.wide, window), given.wider, window))
+    let s = by_kind(part, changed(changed(given, given.wide, window), given.wider, window))
     let from = if i == 0 then Worn() else worn_all[up]
     let size: i32 in 0..=Placements.farthest = if let want = s.size then clamp(steps_of(want, window) else from.size)
         else from.size
@@ -632,7 +646,8 @@ positional fn item_of(
     grows = s.grows,
     shrinks = if s.is_rigid then 0 else 1,
     padding = Placements.Sides(
-      edge(s.padding.top, window),
+      // A sign above the text takes its room from there.
+      clamp(i64(edge(s.padding.top, window)) + room_above(worn[i].style)),
       edge(s.padding.right, window),
       edge(s.padding.bottom, window),
       edge(s.padding.left, window),
@@ -744,7 +759,7 @@ positional fn speak(
     return
   }
   let coat = worn_all[i].style
-  if coat.sign != 0 {
+  if coat.sign != 0 and not coat.is_sign_above and not coat.is_sign_over {
     put(
       &ui,
       &screen,

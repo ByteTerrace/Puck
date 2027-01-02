@@ -323,7 +323,8 @@ positional fn branch(
         ),
       )
     }
-    let is_box = part.kind == .check or part.kind == .choice
+    let is_box = (part.kind == .check and not part.is_switch) or part.kind == .choice
+    if part.is_switch { draw_switch(box, part.is_chosen, pen.clip, seen, how, &to) }
     if is_box and part.is_chosen { paints.y = paint_of(how, .accent) }
     if is_box and paints.z >> 24 == 0 { paints.z = paint_of(how, if part.is_chosen then .accent else .quiet) }
     let thick = if is_box and worn.style.border_width == 0 then 1 else worn.style.border_width
@@ -413,9 +414,19 @@ positional fn branch(
           ),
         )
       }
-      if part.kind == .check and part.is_chosen {
+      if part.kind == .check and part.is_chosen and not part.is_switch {
         put(&to, Mark(at = box, clip = pen.clip, fill = faded(paint_of(how, .on_accent), seen), sort = .tick))
       }
+    }
+    if worn.style.ruled != .clear {
+      put(
+        &to,
+        Mark(
+          at = (box.x, sat(box.w - px(Placements.step, how)), box.z, box.w),
+          clip = pen.clip,
+          fill = faded(paint_of(how, worn.style.ruled), seen),
+        ),
+      )
     }
     // ---- Its content
     var clip = pen.clip
@@ -449,10 +460,22 @@ positional fn branch(
         )
       }
     }
-    let sign_ink = if let own = worn.style.sign_color then paint_of(how, own) else paints.x
+    let has_own = part.is_chosen and (worn.style.chosen else Styles.Look()).color != none
+    let sign_ink = if has_own then paints.x
+        else if let own = worn.style.sign_color then paint_of(how, own)
+        else paints.x
     if it.flow == .text or worn.style.is_overlaid {
       let ink = if (part.kind == .field or part.kind == .area) and part.text.bytes == 0 then paint_of(how, .quiet)
           else paints.x
+      if sign.path != "" and worn.style.is_sign_over {
+        let at = sign_over(worn.style, x, y, it.size)
+        draw_sign(&to, sign, at.x, at.y, worn.style.sign_side, clip, faded(sign_ink, seen), how)
+      } else if sign.path != "" and worn.style.is_sign_above {
+        let side = worn.style.sign_side
+        let all = sat(side + worn.style.sign_gap + worn.line)
+        let sign_x = sat(x + sat(it.size.x - side) / 2)
+        draw_sign(&to, sign, sign_x, sat(y + sat(it.size.y - all) / 2), side, clip, faded(sign_ink, seen), how)
+      }
       write(&ui, &screen, i, &touched, x, y, clip, ink, underlined, seen, how, faces, sign, sign_ink, &to)
       i = max(part.end, i + 1)
     } else {
@@ -466,7 +489,7 @@ positional fn branch(
         lift = 0,
         past = part.end,
         sign = sign,
-        sign_at = (sat(x + worn.style.sign_from), sat(y + max(sat(it.size.y - side), 0) / 2)),
+        sign_at = sign_over(worn.style, x, y, it.size),
         sign_side = side,
         sign_ink = faded(sign_ink, seen),
       )
@@ -962,6 +985,50 @@ positional fn letter(
   )
 }
 
+// Where a sign lies over a part at [x] and [y] with [size].
+positional fn sign_over(style: Screens.Coat, x: i32, y: i32, size: i32x2) -> i32x2 {
+  let side = style.sign_side
+  let left = if let to = style.sign_to then sat(size.x - side - to) else style.sign_from
+  return (sat(x + left), sat(y + max(sat(size.y - side), 0) / 2))
+}
+
+// A track with a knob, which is at its end when it is on.
+positional fn draw_switch(
+  box: i32x4,
+  is_on: bool,
+  clip: i32x4,
+  seen: fixed64,
+  how: How,
+  to: &Drawing(M),
+) where M in 1..=65536 {
+  let high = sat(box.w - box.y)
+  let line = px(Placements.step, how)
+  put(
+    &to,
+    Mark(
+      at = box,
+      clip = clip,
+      fill = faded(if is_on then paint_of(how, .accent) else 0, seen),
+      edge = faded(paint_of(how, if is_on then .accent else .quiet), seen),
+      sort = .box,
+      round = clamp(high / 2),
+      border = clamp(line),
+    ),
+  )
+  let inside = sat(high * 2 / 11)
+  let side = sat(high - 2 * inside)
+  let left = if is_on then sat(box.z - inside - side) else sat(box.x + inside)
+  put(
+    &to,
+    Mark(
+      at = (left, sat(box.y + inside), sat(left + side), sat(box.y + inside + side)),
+      clip = clip,
+      fill = faded(paint_of(how, if is_on then .on_accent else .quiet), seen),
+      round = clamp(side / 2),
+    ),
+  )
+}
+
 positional fn draw_own_sign(to: &Drawing(M), pen: Pen, how: How) where M in 1..=65536 {
   if pen.sign.path == "" { return }
   draw_sign(&to, pen.sign, pen.sign_at.x, pen.sign_at.y, pen.sign_side, pen.clip, pen.sign_ink, how)
@@ -985,7 +1052,9 @@ positional fn draw_sign(
   let _ = Signs.each(sign.path, (line) {
     let a = corner + line.from * scale
     let b = corner + line.to * scale
-    if sign.is_filled and not line.begins {
+    // One without an area would cover a strip along its line, past both ends.
+    let has_area = not line.begins and any(line.from != line.first) and any(line.to != line.first)
+    if sign.is_filled and has_area {
       put_corners(&to, .wedge, corner + line.first * scale, a, b, thick, clip, color)
     }
   })
@@ -1067,8 +1136,12 @@ positional fn write(
   let last = min(it.past_words, word_cap)
   let lines: i32 = if last > it.words then i32(min((said_all[last - 1] else Screens.Said()).line, 65535)) + 1 else 1
   let tall: i32 = clamp(i64(lines) * worn.line, 0, Placements.farthest)
-  // The text of buttons and fields is centered vertically.
-  let is_middle = part.kind == .button or part.kind == .field or part.kind == .pick or part.kind == .file
+  // The text of buttons and fields is centered vertically, and so is one that its sign lies over.
+  let is_middle = part.kind == .button
+      or part.kind == .field
+      or part.kind == .pick
+      or part.kind == .file
+      or worn.style.is_sign_over
   let spare: i32 = (if is_middle then max(sat(inside.high - tall), 0) / 2 else 0)
   let rolled = if part.kind == .area then scrolled_by(&ui, &screen, &touched, i).y else 0
   let top: i32 = sat(sat(sat(y + inside.y) + spare) - rolled)
@@ -1621,6 +1694,13 @@ example {
   draw_sign(&drawing, box, 0, 0, 16 * Placements.step, clip, red, how)
   paint(drawing = &drawing, to = &pixels, wide = 16, scale = 1, read = (_) { 0 }, read_image = (_) { 0 })
   all(for i in 0..256 where i % 16 >= 2 and i % 16 < 14 and i / 16 >= 2 and i / 16 < 14 { pixels[i] == red })
+  // And a pointed one goes no further than its points.
+  for i in 0..256 { pixels[i] = 0 }
+  drawing.count = 0
+  let arrow = Signs.Sign(path = "M3 4h10l-5 7Z", thick = 1, is_filled = true, side = 16)
+  draw_sign(&drawing, arrow, 0, 0, 16 * Placements.step, clip, red, how)
+  paint(drawing = &drawing, to = &pixels, wide = 16, scale = 1, read = (_) { 0 }, read_image = (_) { 0 })
+  pixels[16 * 7 + 8] == red and pixels[16 * 2 + 1] == 0 and pixels[16 * 12 + 9] == 0 and pixels[16 * 13 + 9] == 0
 }
 
 // Some mark within or across the edges of 40 x 40 pixels.

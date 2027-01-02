@@ -278,6 +278,7 @@ export fn write_tag(
     }
     check, choice {
       attribute(&to, "type", if part.kind == .check then "checkbox" else "radio")
+      if part.is_switch { to.write(" role=\"switch\"") }
       if part.kind == .choice { attribute(&to, "value", ui.text_of(part.text)) }
       if part.is_chosen { to.write(" checked") }
     }

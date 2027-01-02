@@ -159,6 +159,16 @@ export struct Theme {
   signs: [u8] = ""
 }
 
+/// Returns the theme [own] as it is inside of a page with the theme [around]: the colors are those of the page, and the
+/// fonts and signs its own. In a browser a component takes them over by itself.
+export positional fn within(own: Theme, around: Theme) -> Theme {
+  let all = stack(around)
+  all.text_font = own.text_font
+  all.code_font = own.code_font
+  all.signs = own.signs
+  return all
+}
+
 /// The size of the shadow under a part, which makes it look raised.
 export enum Shadow: u8 { none = 0 low = 1 high = 2 }
 
@@ -251,6 +261,8 @@ export struct Style {
   border_width: fixed64 in 0..=64 = 0     /// In pixels, on all sides, even if [border] is clear.
   round: Length = .px(0)                  /// The corner radius.
   shadow: Shadow = .none
+  /// A line of a pixel along the inside of its bottom edge, which takes no room from what it holds.
+  ruled: Paint = .clear
   underlined: bool? = none
   /// The color of a wavy line under its text, as under a mistake.
   wave: Paint? = none
@@ -261,15 +273,20 @@ export struct Style {
   sticks: bool = false
   // Its sign.
   /// A sign in front of its text. In the title of [Parts.details] it stands for their arrow. In a box with other parts
-  /// it takes no room, and lies [sign_from] from the left edge in the middle of the height.
+  /// it takes no room, and lies [sign_from] from the left edge in the middle of the height. With one of the two lengths
+  /// it lies over a text in the same way.
   sign: u8 = 0                                /// Its number in [Theme.signs], from 1 on, or 0 for none.
   chosen_sign: u8 = 0                         /// The one in its place while the part is [chosen], if that is one.
   sign_size: Length = .rem(1)                 /// The side of its square, in `rem` or `px`.
   sign_gap: Length = .rem(0.5)                /// The space between it and the text.
   sign_from: Length = .auto
-  sign_color: Paint? = none                   /// Its color, if it is not that of the text.
+  sign_to: Length = .auto                     /// How far it is from the right edge, instead of the left one.
+  /// Its color, if it is not that of the text. A part that is [chosen] with a color of its own has it for both.
+  sign_color: Paint? = none
   /// Whether the sign shows in place of the text, which screen readers still read.
   is_sign_alone: bool = false
+  /// Whether the sign stands above the middle of a short text, as in a tile.
+  is_sign_above: bool = false
   // What changes in each state. Later states override earlier ones.
   hover: Look? = none
   pressed: Look? = none
