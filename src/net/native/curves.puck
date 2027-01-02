@@ -5,6 +5,7 @@
 module NetCurves
 import Bytes
 import Os
+import Symbols
 import Utf16
 
 unsafe {
@@ -40,7 +41,7 @@ unsafe {
   }
 }
 
-unsafe fn bcrypt(name: ptr) -> ptr { return Os.symbol(library = "bcrypt.dll", name = name) }
+unsafe fn bcrypt(name: ptr) -> ptr { return Symbols.find("bcrypt.dll", name) }
 
 // Handles of bcrypt.h that are always there.
 const aes_gcm: u64 = 0x1E1
@@ -129,7 +130,7 @@ unsafe {
 }
 
 /// The function [name] of libcrypto (OpenSSL 3), or `null` where the machine has no such library or function.
-export unsafe fn crypto(name: ptr) -> ptr { return Os.symbol(library = "libcrypto.so.3", name = name) }
+export unsafe fn crypto(name: ptr) -> ptr { return Symbols.find("libcrypto.so.3", name) }
 
 positional unsafe fn let_go(name: ptr, object: ptr) {
   let frees = crypto(name = name)
@@ -486,6 +487,12 @@ positional unsafe fn seal_windows(
   return status == 0
 }
 
+// What libcrypto works with for one key of 16 bytes at a time, one to seal and one to open, until somebody needs it. To
+// look for the cipher and make this anew takes longer than sealing what somebody says. A thread that finds none makes
+// its own.
+unsafe { cell sealer }
+unsafe { cell opener }
+
 /// Does what [seal] does by libcrypto, with the 16 bytes of the proof apart, at [proof]. The [count] bytes at [from] go
 /// to [to], and nothing is wiped if the proof is wrong. [key] has 16 or 32 bytes and [nonce] has 12.
 export positional unsafe fn seal_linux(
@@ -507,7 +514,10 @@ export positional unsafe fn seal_linux(
   if contexts == null or kinds == null or begins == null or goes == null or ends == null or controls == null {
     return false
   }
-  let own = make_new(at = contexts)
+  let spare = if opens then address(opener) else address(sealer)
+  let is_short = length(key) == 16
+  let kept = if is_short then ptr(atomic_exchange(u64, spare, 0)) else null
+  let own = if kept != null then kept else make_new(at = contexts)
   if own == null { return false }
   let done = stack(8)
   let rest = stack(32)
@@ -515,7 +525,7 @@ export positional unsafe fn seal_linux(
   let is_made = begin_cipher(
     at = begins,
     context = own,
-    cipher = make_new(at = kinds),
+    cipher = if kept != null then null else make_new(at = kinds),
     engine = null,
     key = address(key),
     start = address(nonce),
@@ -533,6 +543,8 @@ export positional unsafe fn seal_linux(
       and (not opens or control_cipher(at = controls, context = own, what = 0x11, count = 16, with = proof) == 1)
       and end_cipher(at = ends, context = own, to = rest, done = done) == 1
       and (opens or control_cipher(at = controls, context = own, what = 0x10, count = 16, with = proof) == 1)
-  let_go("EVP_CIPHER_CTX_free", own)
+  // One that failed can be in the middle of something.
+  let surplus = if is_short and is_made then ptr(atomic_exchange(u64, spare, u64(own))) else own
+  let_go("EVP_CIPHER_CTX_free", surplus)
   return is_made
 }
