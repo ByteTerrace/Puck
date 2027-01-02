@@ -137,6 +137,7 @@ Each part becomes exactly one element. There are no wrappers.
 | `decoration` | `div aria-hidden="true"` | for what another part says already, such as colors behind a text field |
 | `field` `area` | `input`, `textarea` | text, search, email, password, number, phone, address or code; an area of code can take Tab |
 | `check` `choice` | `input type=checkbox/radio` | |
+| `toggle` | `input type=checkbox role="switch"` | a track with a knob, for what takes effect at once |
 | `pick` `option` | `select`, `option` | |
 | `range` `file` | `input type=range/file` | the program gets the name of a file, and the page the file |
 | `heading` | `h1` to `h6` | the level is an argument |
@@ -168,11 +169,15 @@ The layout model is a subset of CSS, chosen so that every feature has one exact 
 | `place_on` with `Cells` | `position: absolute`, or a least size, in units of `ch` and `lh` | the same grid |
 | `is_overlaid` `sticks` `wave` | invisible text over its picture, `position: sticky`, `text-decoration: wavy` | the same |
 | `sign` `chosen_sign` of a [theme](../src/std/interfaces/signs.puck) | a mask over the color of the text | its lines and areas, sharp at every size |
+| `sign_from` `sign_to` `is_sign_above` | `position: absolute`, a column | the sign lies over an end of the text, or stands above its middle |
+| `sign_color`, and `sign` of a state | the background of the mask | the same |
+| `arrow_from` of a `summary` | two pictures in the background, whose gray suits light and dark | the same arrow in the quiet color |
+| `ruled` | `box-shadow: inset` | a line of one pixel along the bottom edge, which takes no room |
 | a height in percent of the outermost part | the height of the window | the same |
 | `motion` | `transition`, only without `prefers-reduced-motion` | the same duration |
 | `wide` `wider` | `@media (width >= …)`, `@container` in a component | the width of the window |
 | `with_mouse` of `wide` and `wider` | `@media (pointer: fine)` | `has_mouse` of the window |
-| colors | custom properties with `light-dark()` | the theme |
+| colors | custom properties with `light-dark()` | the theme; `Styles.within` gives a component the colors around it, as custom properties do by themselves |
 
 All boxes include their padding and border (`border-box`). Lengths are rounded to 1/64 pixel, the unit that Chrome uses.
 

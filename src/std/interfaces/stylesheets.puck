@@ -787,3 +787,26 @@ example {
   Texts.find(text = all, part = "fill='black'%3E%3Cpath d='M1 1h2v2Z'") != none
   Texts.find(text = all, part = "--quiet:") != none
 }
+
+// A tile with its sign above its text, whose state has a color for it, and a folder with an arrow, a sign at its right
+// edge and a line along its bottom.
+example {
+  let to = stack(Texts.Writer(to = stack([u8; 8192])))
+  write(
+    to = &to,
+    sheet = Sheet(theme = Styles.Theme(signs = "1.75 M12 5v14"), classes = 2, kinds = 1u64 << u8(Parts.Kind.button)),
+    style = (n) {
+      if n == 0 then Styles.Style(sign = 1, is_sign_above = true, chosen = Styles.Look(sign = .accent))
+          else Styles.Style(height = .rem(2), ruled = .line, sign = 1, sign_to = .rem(1), arrow_from = .rem(0.25))
+    },
+    name = (w, n) { w.write_number(n) },
+  )
+  let all = to.written() else { return false }
+  Texts.find(text = all, part = "  flex-direction: column;\n") != none
+  Texts.find(text = all, part = "    &::before {\n      background: var(--accent);\n    }\n") != none
+  Texts.find(text = all, part = "    right: 1rem;\n") != none
+      and Texts.find(text = all, part = "  align-content: center;\n") != none
+  Texts.find(text = all, part = "stroke='%239e96ad'") != none
+      and Texts.find(text = all, part = "0.25rem center;\n") != none
+  Texts.find(text = all, part = "box-shadow: inset 0 -1px var(--line);\n") != none
+}

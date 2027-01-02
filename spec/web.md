@@ -384,12 +384,17 @@ at these other exports and page properties.
   from `worlds`. `code/files` lists every original path, one per line, so file search works before
   all folders are loaded. Worlds in a shared folder use the same bundle.
   Without it, and for a game exported with `data-alone`, the page fetches the original path directly.
+- **A dialog for the data of a world.** With `has_data_sheet` set, the page asks for [what a player gives](#9-what-a-player-gives)
+  in the view of the panel and not in a dialog of its own. The panel then hears `takes` with the name of the world and the
+  words on the dialog, and `row` for each input: its name, whether there is something, how many bytes, its text, and a
+  text from the link. It says `chooses` for a file, `given` and `gives`. [`SiteData`](../src/site/site_data.puck)
+  has the rules.
 - **A page that only plays.** If nothing in it has the id `editor`, the page plays one world and loads no editor, as with
   `play=`. With the attribute `data-alone` on `body` it also has no compiler: an author took the world out. Then `seed`
   says nothing, a page with another `version` begins the world anew, and the database and the lock of §11 are
   `puck <path>`, since such pages can stand side by side at one address.
 - **A studio.** If `panel.js` exports the function `studio` too, the page calls it once the editor is there, with functions
-  that change the sources, build a store and play a world ([`studio.js`](../src/site/studio.js) uses all of them). The
+  that change the sources, run the compiler and play a world ([`studio.js`](../src/site/studio.js) uses all of them). The
   panel then hears this too:
 
 | Call | Meaning |
