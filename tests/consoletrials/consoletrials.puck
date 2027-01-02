@@ -606,13 +606,20 @@ positional fn try_edits(m: &Program.Program, b: &Bench) {
     let path = m.room.joined([folder, "/", one.file])
     let text = FileSystem.read_whole(path, &m.room, &b.why) else ""
     let front = m.room.joined(["const mark: u32 = ", one.was])
-    let at = Texts.find(text = text, part = front) else 0
-    let before: [u8] = text[0..at] else ""
-    let after: [u8] = text[sat(at + length(front))..] else ""
-    if not write(&b, path, m.room.joined([before, "const mark: u32 = ", one.new, after])) { is_there = false }
-    let began = Time.timer()
     var said: [u8] = ""
-    while member(said, "/lines/0/value") != one.new and Time.timer().since(began).whole_seconds() < 10 bound 2000 {
+    // A source without the mark is left as it is, and the case says which text was missing.
+    if let at = Texts.find(text = text, part = front) {
+      let after = text[at + length(front)..]
+      let edited = m.room.joined([text[0..at], "const mark: u32 = ", one.new, after])
+      if not write(&b, path, edited) { is_there = false }
+    } else {
+      is_there = false
+      said = m.room.joined(["the text to change is not there: ", front])
+    }
+    let began = Time.timer()
+    while is_there
+        and member(said, "/lines/0/value") != one.new
+        and Time.timer().since(began).whole_seconds() < 10 bound 2000 {
       Time.pause(Durations.milliseconds(50))
       put(&m, &t, one.shown)
       said = line_of(&m, &t)
