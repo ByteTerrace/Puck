@@ -348,7 +348,7 @@ positional fn pads_under(s: &Shell, h: &Held, at: fixed64x2) -> u32? {
   var is_near = false
   for k in 0..min(s.pads.ui.count, SitePads.parts) {
     let class = s.pads.ui.classes[k]
-    if class == .key or (class != .cross and not s.pads.ui.parts[k].has_event) { continue }
+    if SitePads.is_arm(class) or (class != .cross and not s.pads.ui.parts[k].has_event) { continue }
     let corner = h.small.at[k] else { continue }
     let size = (h.small.page.items[k] else Placements.Item()).size
     let half: fixed64x2 = (fixed64(clamp(size.x, 0, 1 << 20)) / 128, fixed64(clamp(size.y, 0, 1 << 20)) / 128)

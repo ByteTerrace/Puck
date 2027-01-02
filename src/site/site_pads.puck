@@ -32,7 +32,7 @@ export enum Class: u8 {
   side = 2
   middle = 3
   cross = 4
-  key = 5
+  key_up = 5
   gap = 6
   round = 7
   round_low = 8
@@ -42,6 +42,9 @@ export enum Class: u8 {
   bat = 12
   plunger = 13
   bats = 14
+  key_down = 15
+  key_left = 16
+  key_right = 17
 }
 
 const held: Styles.Look = Styles.Look(color = .on_accent, background = .accent, border = .accent)
@@ -75,17 +78,27 @@ export const styles: [Styles.Style; Class] = [
   side = Styles.Style(flow = .column, align = .center, gap = .rem(1.25), is_rigid = true),
   middle = Styles.Style(grows = 1, width = .px(0), least_width = .px(0)),
   cross = Styles.Style(flow = .grid, columns = .equal(3), is_rigid = true, width = .rem(9.5), height = .rem(9.5)),
-  key = key_of(.rem(3.16), .rem(3.16), .px(10), .rem(1.125)),
+  key_up = arm_of(.up),
   gap = Styles.Style(is_rigid = true, width = .rem(3.16), height = .rem(3.16)),
-  round = key_of(.rem(4.25), .rem(4.25), .rem(3), .rem(1.25)),
+  round = key_of(.rem(4), .rem(4), .rem(3), .rem(1.25)),
   round_low = Styles.Style(is_rigid = true, padding = Styles.Edges(top = .rem(3))),
   pair = Styles.Style(flow = .row, gap = .rem(0.75), is_rigid = true),
-  small = key_of(.rem(4.25), .rem(2.25), .rem(1.25), .rem(0.8125)),
+  small = key_of(.rem(3.75), .rem(2.25), .rem(1.25), .rem(0.8125)),
   smalls = Styles.Style(flow = .row, gap = .rem(0.75), is_rigid = true),
   bat = key_of(.rem(7), .rem(6), .px(18), .rem(1)),
   plunger = key_of(.rem(6), .rem(4.5), .px(18), .rem(1)),
-  bats = Styles.Style(flow = .column, align = .center, gap = .rem(0.75), is_rigid = true)
+  bats = Styles.Style(flow = .column, align = .center, gap = .rem(0.75), is_rigid = true),
+  key_down = arm_of(.down),
+  key_left = arm_of(.left),
+  key_right = arm_of(.right)
 ]
+
+positional fn arm_of(sign: SiteLooks.Sign) -> Styles.Style {
+  var s = key_of(.rem(3.16), .rem(3.16), .px(10), .rem(1))
+  s.sign = u8(sign)
+  s.sign_size = .rem(1.5)
+  return s
+}
 export const theme = SiteLooks.theme
 
 /// How high the buttons are below a world, or how wide on each side of it, in pixels of a page.
@@ -135,20 +148,26 @@ export fn view(ui: &Parts.Ui(Class, Button, parts, bytes), kind: Kind, is_beside
 positional fn cross_of(ui: &Parts.Ui(Class, Button, parts, bytes), down: u32) {
   ui.group(.cross, () {
     ui.group(.gap, () { })
-    key(&ui, .key, "\u{2191}", .up, down)
+    key(&ui, .key_up, "Up", .up, down)
     ui.group(.gap, () { })
-    key(&ui, .key, "\u{2190}", .left, down)
+    key(&ui, .key_left, "Left", .left, down)
     ui.group(.gap, () { })
-    key(&ui, .key, "\u{2192}", .right, down)
+    key(&ui, .key_right, "Right", .right, down)
     ui.group(.gap, () { })
-    key(&ui, .key, "\u{2193}", .down, down)
+    key(&ui, .key_down, "Down", .down, down)
     ui.group(.gap, () { })
   })
 }
 
 positional fn key(ui: &Parts.Ui(Class, Button, parts, bytes), class: Class, text: [u8], button: Button, down: u32) {
-  let name = match button { up { "Up" } down { "Down" } left { "Left" } right { "Right" } else { text } }
-  ui.press_button(class, text, button, Parts.Press(is_chosen = (down >> u32(button)) & 1 != 0, label = name))
+  let is_down = (down >> u32(button)) & 1 != 0
+  // The sign of an arm says it.
+  ui.press_button(class, if is_arm(class) then "" else text, button, Parts.Press(is_chosen = is_down, label = text))
+}
+
+/// Whether the button is a part of the cross, which takes a finger as a whole ([arms_at]).
+export positional fn is_arm(class: Class) -> bool {
+  return class == .key_up or class == .key_down or class == .key_left or class == .key_right
 }
 
 /// What a finger holds that is [at] from the middle of the cross, which has half a side of [half]: one arm of it, or two
