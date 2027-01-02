@@ -53,6 +53,7 @@ struct Work {
   tag: [u8]
   letters: [u8]
   bold_letters: [u8]
+  texels: [u8]
   module_name: [u8]
   name: [u8]
   source_dir: [u8]
@@ -90,6 +91,14 @@ positional fn read_command(w: &Work, words: [[u8]], text: &Texts.Writer) -> Comm
       ),
       CommandLines.Option(name = "--bold-letters", value = "<font.ttf>", kind = .text, says = "Bake a bold face too."),
       CommandLines.Option(
+        name = "--texels",
+        value = "<count>",
+        kind = .number,
+        low = 16,
+        high = 128,
+        says = "Bake letters this fine to an em. 48 if it is left out.",
+      ),
+      CommandLines.Option(
         name = "--image",
         value = "<path.png>",
         kind = .text,
@@ -122,6 +131,7 @@ positional fn read_command(w: &Work, words: [[u8]], text: &Texts.Writer) -> Comm
     ],
     rules = [
       CommandLines.Rule(option = "--bold-letters", other = "--letters"),
+      CommandLines.Rule(option = "--texels", other = "--letters"),
       CommandLines.Rule(option = "--image", other = "--letters")
     ],
   ))
@@ -145,6 +155,8 @@ positional fn read_command(w: &Work, words: [[u8]], text: &Texts.Writer) -> Comm
       w.letters = it.value
     } else if it.name == "--bold-letters" {
       w.bold_letters = it.value
+    } else if it.name == "--texels" {
+      w.texels = it.value
     } else if it.name == "--tag" {
       w.tag = it.value
     } else if it.name == "--puckc" {
@@ -237,16 +249,19 @@ positional fn made(w: &Work) -> bool {
   let letters = w.p.room.joined([w.made, "/", w.name, "_letters.puck"])
   let font_name = Paths.name_of(w.letters)
   if w.letters != "" {
+    let texels = if w.texels == "" then "48" else w.texels
     let baker = w.p.room.joined([w.made, "/letters", Environment.program_end()])
     if not linked(&w, "tools/letters/letterbaker.puck", false, baker) { return false }
-    if not run(&w, baker, [w.letters, letters, w.p.room.joined([w.module_name, "Letters"]), "24", "3"]) { return false }
+    if not run(&w, baker, [w.letters, letters, w.p.room.joined([w.module_name, "Letters"]), texels, "4"]) {
+      return false
+    }
     if not copied(&w, w.letters, font_name) { return false }
     if w.bold_letters != "" {
       let bold_letters = w.p.room.joined([w.made, "/", w.name, "_bold_letters.puck"])
       if not run(
         &w,
         baker,
-        [w.bold_letters, bold_letters, w.p.room.joined([w.module_name, "BoldLetters"]), "24", "3"],
+        [w.bold_letters, bold_letters, w.p.room.joined([w.module_name, "BoldLetters"]), texels, "4"],
       ) {
         return false
       }

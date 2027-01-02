@@ -214,8 +214,9 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
     w.write(font_of(sheet.theme, .text))
   }
   w.write(";\n  overflow-wrap: break-word;\n")
-  // Without kerning and ligatures, characters have the same positions as in drawn targets that use the same font file.
-  if sheet.text_file != "" { w.write("  font-kerning: none;\n  font-variant-ligatures: none;\n") }
+  // Without ligatures, characters have the same positions as in drawn targets that use the same font file. A browser kerns
+  // small text only if it is asked to.
+  if sheet.text_file != "" { w.write("  font-kerning: normal;\n  font-variant-ligatures: none;\n") }
   w.write("}\n")
   if has(k, .heading) { w.write("\nh1, h2, h3, h4, h5, h6 {\n  font: inherit;\n}\n") }
   if has(k, .list) or has(k, .steps) {

@@ -62,8 +62,8 @@ export struct Mark {
   /// left, and the next bits are the number of texels below the baseline.
   edge: u32 = 0
   sort: Sort = .box
-  /// The corner radius of a box, the blur radius of a shadow, half the thickness of a stroke, or how far a wedge goes
-  /// over its edges.
+  /// The corner radius of a box, the blur radius of a shadow, half the thickness of a stroke, how far a wedge goes over
+  /// its edges, or how many texels of distance lie around a glyph ([Fonts.Font.band]).
   round: u32 = 0
   /// The width of the border, the corner radius of the box that casts a shadow, or the additional thickness of a glyph
   /// in 1/256 texels.
@@ -513,22 +513,22 @@ positional fn branch(
       )
     }
     if part.kind == .pick {
-      // Draw the arrow with a few bars that get shorter toward the bottom.
-      let half = px(3 * Placements.step, how)
-      let x_of = sat(box.z - px(12 * Placements.step, how))
-      let y_of = sat(box.y + (sat(box.w - box.y) / 2) - half / 2)
-      for k in 0..4i32 {
-        let by = sat(half - half * k / 4)
-        let down = sat(y_of + half * k / 4)
-        put(
-          &to,
-          Mark(
-            at = (sat(x_of - by), down, sat(x_of + by), sat(down + max(half / 4, fine))),
-            clip = pen.clip,
-            fill = faded(paints.x, seen),
-          ),
-        )
-      }
+      // An arrow that points down, 13 pixels from the edge, for which the padding leaves room.
+      let middle: fixed64x2 = (
+        fixed64(sat(box.z - px(13 * Placements.step, how))),
+        fixed64(sat(box.y + sat(box.w - box.y) / 2))
+      )
+      let half = fixed64(px(11 * Placements.step / 2, how))
+      put_corners(
+        &to,
+        .wedge,
+        middle + (-half, -half / 2),
+        middle + (half, -half / 2),
+        middle + (0, half / 2),
+        0,
+        pen.clip,
+        faded(paints.x, seen),
+      )
     }
     let sign_ink = if let own = sign_color then paint_of(how, own) else paints.x
     if it.flow == .text or worn.style.is_overlaid {
@@ -681,8 +681,10 @@ positional fn shift(to: &Drawing(M), s: Shift, whole: i32x4) where M in 1..=6553
       m.clip = s.clip
     }
     if s.scale != 1 {
-      m.round = scaled(m.round, s.scale)
-      if m.sort != .letter { m.border = scaled(m.border, s.scale) }
+      if m.sort != .letter {
+        m.round = scaled(m.round, s.scale)
+        m.border = scaled(m.border, s.scale)
+      }
       if m.sort == .stroke or m.sort == .wedge {
         m.ink = scaled(m.ink & 65535, s.scale) | (scaled(m.ink >> 16, s.scale) << 16)
         m.wide = scaled(m.wide & 65535, s.scale) | (scaled(m.wide >> 16, s.scale) << 16)
@@ -1029,15 +1031,12 @@ positional fn write_run(
 ) -> i64 where M in 1..=65536 {
   let cut = Screens.cut_of(worn, faces)
   var pen = from
-  var at: u32 = 0
-  while at < length(text) bound Screens.longest_text {
-    let one = Utf8.decode(bytes = text, at = at)
-    let next = u32(min(u64(at) + max(one.length, 1), length(text)))
-    letter(&to, cut, one.scalar, clamp(pen / Placements.grain), base, worn.size, worn.is_slanted, clip, color, how)
-    // Measure the text from its start up to each character, so rounding errors do not add up.
-    pen = sat(from + Screens.width_of(text[0..next], worn, faces))
-    at = max(next, at + 1)
-  }
+  Screens.each_letter(text = text, worn = worn, faces = faces, does = (one) {
+    let x: i32 = clamp(sat(from + one.x) / Placements.grain)
+    letter(&to, cut, one.scalar, x, base, worn.size, worn.is_slanted, clip, color, how)
+    pen = sat(from + one.past)
+    true
+  })
   return pen
 }
 
@@ -1242,6 +1241,7 @@ positional fn letter(
       fill = color,
       edge = if is_slanted then left_more | (below << 8) else 0,
       sort = .letter,
+      round = font.band,
       // A cut of the right weight is drawn as it is, and another one thickened by 1/24 of the font size.
       border = if cut.thickened then font.texels * 256 / 48 else 0,
       ink = sat(cut.offset + glyph.ink),
@@ -1581,7 +1581,7 @@ fn cover_flat(at: Tx2, pixel: T, mark: Mark, read: fn(n: u32) -> u32) -> Tx2 whe
     let lean = if mark.edge == 0 then T(0) else (place.y - T(mark.edge >> 8)) / 4 + T(mark.edge & 255)
     let found = FontInks.distance(
       at = (place.x - lean, place.y),
-      cell = (mark.ink, mark.wide, mark.high, 3),
+      cell = (mark.ink, mark.wide, mark.high, max(mark.round, 1)),
       read = read,
     )
     return (clamp((found.y + T(mark.border) / 256) / max(scale * one, T(0.0009765625)) + 0.5, 0, 1), 0)

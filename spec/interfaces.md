@@ -249,6 +249,7 @@ a size, a value outside its range, and similar mistakes. [`Reviews`](../src/std/
 | Puck's layout is the browser's | 565 layouts measured in Chrome, from the test data of [Taffy](https://github.com/DioxusLabs/taffy), that use only features listed above. They stay outside the repository. | 563 agree. The other two are named in §9. |
 | Lines break where a browser breaks them | ICU 74 on 2,704 lines of prose and 20,000 random lines of difficult characters | prose: all agree; random: 3 differ, where a currency sign stands before a bracket with a point in it |
 | An animation is where a browser has it | a trial whose seven animations stand at some place of an hour, as a world, a canvas and a page in Chromium 158, and seven timing functions at five times each | 0.15 % of the pixels differ by more than 32 of 255, and the functions by less than 0.0001 |
+| Texts are as on the page | six texts in Inter with many pairs that it kerns, from 12 to 48 pixels high, wrapped and in a field, as a world and as a page in Chromium 158; and the distance of every pair of the 222 characters | 0.11 % of the pixels differ by more than 32 of 255; 49,168 of 49,284 pairs are the same, and the others have a dagger |
 | A world shows what the page shows | the settings example in a window of Linux with a card in software, and its page in Chromium 158: at rest, under the mouse and typed into, at 1, 1.5 and 2 pixels for each of CSS | at most 1 % of the pixels differ by more than 32 of 255, and 0.2 % at 1 and at rest: at the edges of letters and in the controls that a browser draws by itself |
 | Native and WebAssembly draw the same | the world with both kinds of ticks, and the canvas program against the native painter | every pixel is the same |
 | A whole page agrees with the reader's own browser | the comparison page: every part of two pages at 25 widths | runs in the browser that opens it |
@@ -294,7 +295,7 @@ Two layouts of 565 differ: the width that a wrapping row with several items asks
 tracks that add up to less than 1 beside a track that the item does not span.
 
 - **Drawn text:** regular and optional bold baked fonts (`--letters` and `--bold-letters`); without a bold cut, bold is
-  thickened synthetically, and emphasis is slanted by the painter. No kerning, ligatures, right-to-left text, combining
+  thickened synthetically, and emphasis is slanted by the painter. Letters are kerned as the font says, as the page with the same file kerns them. No ligatures, right-to-left text, combining
   marks, Thai, or Chinese and Japanese fonts. Pages have all of these.
 - **Drawn images:** PNG images (`Pngs.read`) are drawn with bilinear sampling, rounded corners, borders and opacity
   (`Drawings.Sort.picture`). The three drawn targets use the same baked pixels. The tool reads the first view

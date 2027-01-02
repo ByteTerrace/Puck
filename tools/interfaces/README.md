@@ -14,6 +14,7 @@ out/interfaces examples/guide/interface/amount.puck --out out/amount --tag puck-
 | `--out <folder>` | where the files go |
 | `--letters <font.ttf>` | bakes this font and makes the drawn targets too. The page loads the same file. |
 | `--bold-letters <font.ttf>` | bakes the bold face alongside `--letters` and uses it for weights of 600 and above |
+| `--texels <count>` | how fine the letters are baked, 48 texels to an em if it is left out. Corners are as round as a texel: fewer take less room, and more suit large titles. |
 | `--image <file.png>` | adds a PNG that a later view can show. Repeat the option for more images. |
 | `--with <path>` | a file or a folder with modules that the interface imports. Repeat the option for more. |
 | `--tag <name>` | makes a web component with this name in place of a page |

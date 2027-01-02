@@ -148,6 +148,161 @@ export positional fn advance(f: Face, glyph: u32) -> u32 in 0..=65535 {
   return f.half(f.widths + u64(min(glyph, f.metrics - 1)) * 4)
 }
 
+// ---- Kerning
+
+/// How many lookups of a font can kern.
+export const most_lookups: u32 = 64
+
+/// Where a font says how far two glyphs stand from each other: the lookups of `GPOS` for Latin letters, or the table
+/// `kern` of an old font.
+export struct Kerns {
+  count: u32 in 0..=most_lookups = 0
+  lookups: [u64; most_lookups]
+  pairs: u64 in 0..=far = 0              // The pairs of `kern`, and how many there are.
+  many: u32 = 0
+  /// Whether the font also moves glyphs in a way that [kerning] passes over, or has too many lookups.
+  has_more: bool = false
+}
+
+// Where the script [name] begins in the list of them at [at], or 0.
+positional fn script_of(f: Face, at: u64 in 0..=far, name: [u8]) -> u64 in 0..=far {
+  for i in 0..f.half(at) {
+    let row = at + 2 + u64(i) * 6
+    let here = f.bytes[row..][0..4] else ""
+    if here == name { return min(at + f.half(row + 4), far) }
+  }
+  return 0
+}
+
+/// Finds what [kerning] goes by, as a browser does for a text in Latin letters.
+export positional fn find_kerns(f: Face, to: &Kerns) {
+  let all = f.table("GPOS")
+  if all != 0 {
+    let scripts = all + f.half(all + 4)
+    let features = all + f.half(all + 6)
+    let lookups = all + f.half(all + 8)
+    let latin = script_of(f, scripts, "latn")
+    let script = if latin != 0 then latin else script_of(f, scripts, "DFLT")
+    let offset = if script == 0 then 0 else f.half(script)
+    if offset != 0 {
+      let system = script + offset
+      for i in 0..f.half(system + 4) {
+        let row = features + 2 + u64(f.half(system + 6 + 2 * u64(i))) * 6
+        let name = f.bytes[row..][0..4] else ""
+        if name != "kern" { continue }
+        let feature = features + f.half(row + 4)
+        for k in 0..f.half(feature + 2) {
+          let nth = f.half(feature + 4 + 2 * u64(k))
+          let here = lookups + f.half(lookups + 2 + 2 * u64(nth))
+          if any(for one in to.lookups[0..to.count] { one == here }) { continue }
+          if to.count >= most_lookups { to.has_more = true break }
+          to.lookups[to.count] = here
+          to.count += 1
+        }
+      }
+      if to.count > 0 { return }
+    }
+  }
+  let old_one = f.table("kern")
+  // Only the first table, which has the pairs of horizontal text in a list, as the fonts of its time have it.
+  if old_one == 0 or f.half(old_one) != 0 or f.half(old_one + 2) == 0 { return }
+  if f.half(old_one + 8) & 0xFF07 != 1 { to.has_more = true return }
+  to.pairs = old_one + 18
+  to.many = f.half(old_one + 10)
+}
+
+// The place of [glyph] in a list of glyphs or of ranges of them, or `none`.
+positional fn covered(f: Face, at: u64 in 0..=far, glyph: u32) -> u32? {
+  let is_list = f.half(at) == 1
+  let wide: u64 = if is_list then 2 else 6
+  var low: u32 = 0
+  var high: u32 = f.half(at + 2)
+  while low < high bound 17 {
+    let middle = low + (high - low) / 2
+    let row = at + 4 + middle * wide
+    let first = f.half(row)
+    let last = if is_list then first else f.half(row + 2)
+    if glyph < first {
+      high = middle
+    } else if glyph > last {
+      low = middle + 1
+    } else {
+      return if is_list then middle else f.half(row + 4) + (glyph - first)
+    }
+  }
+  return none
+}
+positional fn class_in(f: Face, at: u64 in 0..=far, glyph: u32) -> u32 {
+  if f.half(at) == 1 {
+    let first = f.half(at + 2)
+    if glyph < first or glyph - first >= f.half(at + 4) { return 0 }
+    return f.half(at + 6 + 2 * u64(glyph - first))
+  }
+  for i in 0..f.half(at + 2) {
+    let row = at + 4 + u64(i) * 6
+    if glyph >= f.half(row) and glyph <= f.half(row + 2) { return f.half(row + 4) }
+  }
+  return 0
+}
+
+/// Returns by how many units the glyph [right] stands further from [left] than the advance says. What does more than
+/// that, as moving one of them upward, is passed over and noted in [Kerns.has_more].
+export positional fn kerning(f: Face, kerns: &Kerns, left: u32, right: u32) -> i32 {
+  if kerns.pairs != 0 {
+    for i in 0..kerns.many {
+      let row = min(kerns.pairs + u64(i) * 6, far)
+      if f.half(row) == left and f.half(row + 2) == right { return f.signed(row + 4) }
+    }
+    return 0
+  }
+  var sum: i32 = 0
+  for n in 0..kerns.count {
+    let lookup = min(kerns.lookups[n], far)
+    for k in 0..f.half(lookup + 4) {
+      var at: u64 in 0..=far = min(lookup + f.half(lookup + 6 + 2 * u64(k)), far)
+      var kind = f.half(lookup)
+      if kind == 9 {
+        kind = f.half(at + 2)
+        at = min(at + f.word(at + 4), far)
+      }
+      if kind != 2 { kerns.has_more = true continue }
+      // The first table of a lookup that has the pair decides, and every lookup adds to it.
+      let place = covered(f, min(at + f.half(at + 2), far), left) else { continue }
+      let first = f.half(at + 4)
+      let second = f.half(at + 6)
+      if first & 0xFFFB != 0 or second != 0 { kerns.has_more = true }
+      let wide = 2 * (u64(popcount(first)) + popcount(second))
+      // The advance stands behind what moves it sideways and up.
+      let within = 2 * u64(popcount(first & 3))
+      let moves = first & 4 != 0
+      if f.half(at) == 1 {
+        if place >= f.half(at + 8) { continue }
+        let set = min(at + f.half(at + 10 + 2 * u64(place)), far)
+        var low: u32 = 0
+        var high: u32 = f.half(set)
+        var found: u64 = 0
+        while low < high bound 17 {
+          let middle = low + (high - low) / 2
+          let row = set + 2 + middle * (wide + 2)
+          let glyph = f.half(row)
+          if glyph == right { found = row + 2 break }
+          if right < glyph { high = middle } else { low = middle + 1 }
+        }
+        if found == 0 { continue }
+        if moves { sum = sat(sum + f.signed(min(found + within, far))) }
+        break
+      }
+      let row = class_in(f, min(at + f.half(at + 8), far), left)
+      let column = class_in(f, min(at + f.half(at + 10), far), right)
+      if row >= f.half(at + 12) or column >= f.half(at + 14) { continue }
+      let value = at + 16 + (u64(row) * f.half(at + 14) + column) * wide
+      if moves { sum = sat(sum + f.signed(min(value + within, far))) }
+      break
+    }
+  }
+  return sum
+}
+
 positional fn put(to: &Outline, from: i32x2, until: i32x2) {
   if from == until { return }
   if to.count >= most_lines { to.short = true return }
@@ -440,4 +595,58 @@ property(at: u32 in 0..length(small), by: u8, many: u32 in 0..=length(small)) {
     f.advance(f.glyph_of(66)) <= 65535
   }
   to.count <= most_lines
+}
+
+// A `GPOS` for Latin letters with a lookup of pairs in two tables and one by classes behind an extension, and with one
+// that is not for kerning.
+const spaced: [u8; 218] = [
+  0, 1, 0, 0, 0, 10, 0, 40, 0, 66, 0, 2, 68, 70, 76, 84, 0, 14, 108, 97, 116, 110, 0, 16, 0, 0, 0, 4, 0, 0, 0, 0, 255,
+  255, 0, 2, 0, 0, 0, 1, 0, 2, 99, 112, 115, 112, 0, 14, 107, 101, 114, 110, 0, 18, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1,
+  0, 2, 0, 6, 0, 74, 0, 2, 0, 0, 0, 2, 0, 10, 0, 34, 0, 1, 0, 18, 0, 4, 0, 0, 0, 1, 0, 12, 0, 1, 0, 2, 255, 226, 0, 1,
+  0, 1, 0, 1, 0, 1, 0, 26, 0, 4, 0, 0, 0, 2, 0, 14, 0, 20, 0, 1, 0, 2, 255, 157, 0, 1, 0, 1, 255, 249, 0, 1, 0, 2, 0, 1,
+  0, 2, 0, 9, 0, 0, 0, 1, 0, 8, 0, 1, 0, 2, 0, 0, 0, 8, 0, 2, 0, 52, 0, 5, 0, 0, 0, 32, 0, 42, 0, 2, 0, 2, 0, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 255, 245, 0, 2, 0, 1, 0, 2, 0, 2, 0, 1, 0, 1, 0, 1, 0, 2, 0, 1, 0, 0, 0, 2, 0, 1, 0, 1,
+  0, 2, 0, 0
+]
+// A font file of that one table, or of the same bytes under another name.
+fn kerned(name: [u8], table: [u8], to: &[u8; 300]) -> Face {
+  Views.copy(to = to, from = stack([u8(0), 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]))
+  for k in 0..4 { to[12 + k] = name[k] else 0 }
+  to[23] = 28
+  for k in 0..272 { to[28 + k] = table[k] else 0 }
+  return Face(bytes = to)
+}
+example {
+  let bytes = stack([u8; 300])
+  let f = kerned(name = "GPOS", table = spaced, to = &bytes)
+  let kerns = stack(Kerns)
+  find_kerns(f, &kerns)
+  kerns.count == 2 and not kerns.has_more
+  // The first table with the pair counts, and no later one.
+  f.kerning(&kerns, 1, 2) == -30
+  // Both lookups count, and the second one also moves the glyph aside.
+  f.kerning(&kerns, 2, 1) == -18 and kerns.has_more
+  f.kerning(&kerns, 1, 1) == 0 and f.kerning(&kerns, 3, 1) == 0
+}
+
+// The table of an old font has its pairs in a list.
+example {
+  let bytes = stack([u8; 300])
+  let pairs = stack([0u8, 0, 0, 1, 0, 0, 0, 26, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 255, 246, 0, 2, 0, 1, 0, 5])
+  let f = kerned(name = "kern", table = pairs, to = &bytes)
+  let kerns = stack(Kerns)
+  find_kerns(f, &kerns)
+  kerns.many == 2 and f.kerning(&kerns, 1, 2) == -10 and f.kerning(&kerns, 2, 1) == 5 and f.kerning(&kerns, 2, 2) == 0
+}
+
+// Whatever is wrong in it, it is read to an end.
+property(at: u32 in 0..length(spaced), by: u8, left: u32 in 0..4, right: u32 in 0..4) {
+  let table = stack([u8; length(spaced)])
+  Views.copy(to = table, from = spaced)
+  table[at] = by
+  let bytes = stack([u8; 300])
+  let f = kerned(name = "GPOS", table = table, to = &bytes)
+  let kerns = stack(Kerns)
+  find_kerns(f, &kerns)
+  abs(f.kerning(&kerns, left, right)) <= 64 * 32768
 }
