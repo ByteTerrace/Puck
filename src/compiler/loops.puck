@@ -5,11 +5,16 @@
 /// buffer or `switch`. Where no turn is left to count, an index is a constant that later passes see, and carries can
 /// stay in the flags.
 module Loops
+import Arenas
 import Edited
 import Lists
 import Pairing
 import Pir
+import PirText
 import Spans
+import Supplies
+import Texts
+import Verifier
 
 const nowhere: u32 = Pir.nowhere
 
@@ -27,6 +32,8 @@ export positional fn unroll(c: &Edited.Code) {
     let step = c.step(at)
     if step.op != .loop or c.step(c.ends(step.region).last).traits & .optional == .optional { continue }
     let turns = min(u64(max(step.number, 0)), nowhere)
+    // A copy of a step takes the first and the last region of a `switch` alone, so a turn with one is not written out.
+    if any(for one in c.order(step.region) { c.step(one).op == .switch }) { continue }
     if turns == 1 {
       Pairing.write_out(&c, at, 1)
       continue
@@ -39,6 +46,53 @@ export positional fn unroll(c: &Edited.Code) {
       if cost * turns <= (if looks then most_with_lookup else most_written) { Pairing.write_out(&c, at, u32(turns)) }
     }
   }
+}
+
+// A turn that hands on one of three numbers by a `switch`, in a loop that has one turn.
+const one_turn_of_a_switch: [u8] = """
+module m
+
+fn @main(%a: ptr, %x: u32) -> (u32) effect sim {
+  %all = loop %i bound 1 carry(%s: u32 = %x) -> (u32) {
+    %k = const u32 1
+    %t = switch %k, [0, 1, 2] -> (u32) {
+      %p = add.wrap %s, %i
+      yield %p
+    } or {
+      %q = add.wrap %s, %s
+      yield %q
+    } or {
+      %r = xor %s, %i
+      yield %r
+    }
+    next %t
+  }
+  return %all
+}
+"""
+
+// A copy of a step takes the first and the last region of a `switch` alone, so a turn with one is never written out.
+example {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 19]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = one_turn_of_a_switch, to = &m, told = &told, from = &from.source) { return false }
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 18]))
+  c.room.open(&c.arena.source)
+  let body = stack(Pir.Body)
+  let f = m.functions.get(0) else { return false }
+  if not Pir.show(of = &m, function = f, to = &body) { return false }
+  c.read(&body)
+  unroll(&c)
+  let written = stack(Edited.Written)
+  if not c.write(0, &written) or c.is_short() { return false }
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  written.replace_code(&m, 0, &c, &room)
+  if room.short or not Verifier.verify(of = &m, told = &told, from = &from.source) { return false }
+  Pairing.gave(&m, stack([u8; 4]), 5, &from) == 10
 }
 
 // ---- Answers

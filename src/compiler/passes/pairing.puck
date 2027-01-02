@@ -326,8 +326,8 @@ const trial_base: u64 = 4096
 // A turn whose order counts, so that a turn taken twice or left out shows.
 const chain: [u8] = "    %d = add.wrap %s, %s\n    %t = xor %d, %v\n"
 
-// What the first function of [m] gives for the address of [memory] and [x].
-positional fn gave(m: &Pir.Module, memory: &[u8], x: u64, from: &Arenas.Arena) -> u128? {
+/// For the trials of what writes loops out: what the first function of [m] gives for the address of [memory] and [x].
+export positional fn gave(m: &Pir.Module, memory: &[u8], x: u64, from: &Arenas.Arena) -> u128? {
   let r = stack(Interpreter.Run)
   r.module = m
   r.memory = memory
