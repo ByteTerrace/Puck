@@ -50,29 +50,8 @@ export positional fn read(m: &Program.Program, path: [u8], to: &Settings) -> boo
   let text = FileSystem.read(path, settings_most, &m.room, &why) else {
     return bad(path, "the file cannot be read: ", m.reason(&why))
   }
-  let r = stack(Texts.Cursor(rest = text))
-  var has_title = false
-  while length(r.rest) > 0 bound settings_lines {
-    let line = r.read_line()
-    if line == "" or (line[0] else 0) == '#' { continue }
-    if not has_title {
-      if line != "puck-signing 1" { return bad(path, "the first line has to be `puck-signing 1`", "") }
-      has_title = true
-      continue
-    }
-    let words = stack(Texts.Cursor(rest = line))
-    let key = words.read_until(' ') else { return bad(path, "a line without a value: ", line) }
-    let value = expanded(&m, words.rest)
-    if any(for c in value { c == '%' }) { return bad(path, "an unknown variable: ", line) }
-    let is_known = key == "tool"
-        or key == "library"
-        or key == "metadata"
-        or key == "thumbprint"
-        or key == "certificate"
-        or key == "timestamp"
-    if not is_known { return bad(path, "an unknown setting: ", line) }
-    if to.of(key) != "" { return bad(path, "a setting is there twice: ", line) }
-    to.set(key, value)
+  if let wrong = take_lines(&m.room, text, &to, (name) { m.environment.variable_or_empty(name, &m.room) }) {
+    return bad(path, wrong.why, wrong.what)
   }
   if to.tool == "" { return bad(path, "`tool`, the path of `signtool.exe`, is missing", "") }
   if (to.library == "") != (to.metadata == "") { return bad(path, "`library` and `metadata` belong together", "") }
@@ -97,6 +76,67 @@ export positional fn read(m: &Program.Program, path: [u8], to: &Settings) -> boo
   return true
 }
 
+// What is wrong with a line, and what of it to say.
+struct Wrong { why: [u8] what: [u8] = "" }
+
+// Reads the lines of the settings file [text] to [to], with the values of the variables that [value_of] gives.
+positional fn take_lines(
+  room: &Supplies.Supply,
+  text: [u8],
+  to: &Settings,
+  value_of: fn(name: [u8]) -> [u8],
+) -> Wrong? {
+  let r = stack(Texts.Cursor(rest = text))
+  var has_title = false
+  while length(r.rest) > 0 bound settings_lines else { return Wrong(why = "it has more than 65536 lines") } {
+    let line = r.read_line()
+    if line == "" or (line[0] else 0) == '#' { continue }
+    if not has_title {
+      if line != "puck-signing 1" { return Wrong(why = "the first line has to be `puck-signing 1`") }
+      has_title = true
+      continue
+    }
+    let words = stack(Texts.Cursor(rest = line))
+    let key = words.read_until(' ') else { return Wrong(why = "a line without a value: ", what = line) }
+    let value = expanded(&room, words.rest, value_of) else {
+      return Wrong(why = "a value names more than 1024 variables: ", what = key)
+    }
+    if any(for c in value { c == '%' }) { return Wrong(why = "an unknown variable: ", what = line) }
+    let is_known = key == "tool"
+        or key == "library"
+        or key == "metadata"
+        or key == "thumbprint"
+        or key == "certificate"
+        or key == "timestamp"
+    if not is_known { return Wrong(why = "an unknown setting: ", what = line) }
+    if to.of(key) != "" { return Wrong(why = "a setting is there twice: ", what = line) }
+    to.set(key, value)
+  }
+  return none
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  // As many lines as a file may have, and one more.
+  let lines = stack([u8; settings_lines + 1])
+  for i in 0..=settings_lines { lines[i] = '\n' }
+  take_lines(&room, lines[0..settings_lines], &stack(Settings), (name) { name }) == none
+  take_lines(&room, lines, &stack(Settings), (name) { name }) != none
+  // As many variables as a value may name, and one more.
+  let front: [u8] = "puck-signing 1\ntool "
+  let text = stack([u8; 3096])
+  let w = stack(Texts.Writer(to = text))
+  w.write(front)
+  for _ in 0..names_most { w.write("%a%") }
+  let to = stack(Settings)
+  take_lines(&room, w.written() else "", &to, (_) { "x" }) == none and length(to.tool) == names_most
+  w.write("%a%")
+  take_lines(&room, w.written() else "", &stack(Settings), (_) { "x" }) != none
+}
+
 positional fn of(s: &Settings, key: [u8]) -> [u8] {
   return if key == "tool" then s.tool
       else if key == "library" then s.library
@@ -115,29 +155,33 @@ positional fn set(s: &Settings, key: [u8], value: [u8]) {
   if key == "timestamp" { s.timestamp = value }
 }
 
-// [text] with the values of the variables that it names as `%NAME%`. An unknown one stays as it is.
-positional fn expanded(m: &Program.Program, text: [u8]) -> [u8] {
+// [text] with the values of the variables that it names as `%NAME%`. An unknown one stays as it is. Returns `none` if
+// it names more than [names_most].
+positional fn expanded(room: &Supplies.Supply, text: [u8], value_of: fn(name: [u8]) -> [u8]) -> [u8]? {
   let to = stack(Lists.List(u8))
   let r = stack(Texts.Cursor(rest = text))
-  while true bound names_most {
+  var named: u32 = 0
+  while true bound settings_most {
     let before = r.read_until('%') else { break }
-    m.room.push_all(&to, before)
+    room.push_all(&to, before)
     let rest = r.rest
     let name = r.read_until('%') else {
-      m.room.push_all(&to, "%")
+      room.push_all(&to, "%")
       r.rest = rest
       break
     }
-    let value = m.environment.variable_or_empty(name, &m.room)
+    if named >= names_most { return none }
+    named += 1
+    let value = value_of(name = name)
     if value == "" {
-      m.room.push_all(&to, "%")
-      m.room.push_all(&to, name)
-      m.room.push_all(&to, "%")
+      room.push_all(&to, "%")
+      room.push_all(&to, name)
+      room.push_all(&to, "%")
     } else {
-      m.room.push_all(&to, value)
+      room.push_all(&to, value)
     }
   }
-  m.room.push_all(&to, r.rest)
+  room.push_all(&to, r.rest)
   return to.used()
 }
 
