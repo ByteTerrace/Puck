@@ -884,6 +884,9 @@ positional fn send_shop(b: &Bench, event: SiteWorkshop.Event, value: [u8], now: 
       }
       saves { save_file(&b, one.file) }
       compares { compare(&b, one.file) }
+      reviews {
+        BenchFiles.with_room(&b.start, (room) { b.reviewed = BenchFiles.mark_of(b.home.shown(), one.file, &room) })
+      }
       reverts { revert(&b, one.file, now) }
       arranges {
         BenchFiles.with_room(
@@ -1029,6 +1032,16 @@ positional fn compare(b: &Bench, path: [u8]) {
 
 // Has the file [path] be as it was. One that was not there goes, and the user can take that back.
 positional fn revert(b: &Bench, path: [u8], now: i64) {
+  var is_other = false
+  BenchFiles.with_room(&b.start, (room) { is_other = BenchFiles.mark_of(b.home.shown(), path, &room) != b.reviewed })
+  if is_other {
+    SiteWorkshop.hear_failed(
+      model = &b.model,
+      why = "The file changed since you were asked. Look at it again before you revert it.",
+    )
+    SiteWorkshop.hear_done(model = &b.model, name = "reverts")
+    return
+  }
   var is_back = false
   BenchFiles.with_room(&b.start, (room) {
     let home = b.home.shown()

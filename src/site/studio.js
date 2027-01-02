@@ -477,7 +477,15 @@ export async function studio(at) {
     if (before && after && sameSource(before, after)) return;
     return { before, after, label: is_source ? 'Bundled' : world.own ? 'Original' : 'Built-in' };
   };
+  // What the file had when the user was asked, so that nothing goes that they did not see.
+  const current = file => tools.sources.has(file) ? tools.sources.get(file) : at.edits.get(file);
+  let reviewed;
+  hear('reviews', ({ file }) => { reviewed = current(file); });
   does('reverts', ({ file }) => {
+    const now = current(file);
+    if (now && reviewed ? !sameSource(now, reviewed) : now !== reviewed) {
+      throw new Failed('The file changed since you were asked. Look at it again before you revert it.');
+    }
     const original = at.originals.get(file);
     if (tools.sources.has(file)) {
       tools.edit(file, original);
