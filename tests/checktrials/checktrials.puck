@@ -2039,10 +2039,20 @@ positional fn try_joined_beside(r: &Run) {
   ])
   let is_known: [u8] = "\"name\":\"Middle\",\"args\":{\"kept\":true}"
   says(&r, "a module that hands a place over twice is linked", words, true, "")
-  hold(&r, "  and nothing was known of it", not has(text_of(&r, "beside/trace.json"), is_known), "")
+  hold(
+    &r,
+    "  and nothing was known of it",
+    not Texts.contains(text = text_of(&r, "beside/trace.json"), part = is_known),
+    "",
+  )
   write(&r, "beside/lower.puck", edited(&r, plain, "n & 3", "n & 7"))
   says(&r, "  and again with another body beside the one that it reads", words, true, "")
-  hold(&r, "  and then its summaries are known", has(text_of(&r, "beside/trace.json"), is_known), "")
+  hold(
+    &r,
+    "  and then its summaries are known",
+    Texts.contains(text = text_of(&r, "beside/trace.json"), part = is_known),
+    "",
+  )
 }
 
 const joined_deep: [u8] = """
