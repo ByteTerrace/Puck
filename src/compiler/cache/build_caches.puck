@@ -171,14 +171,15 @@ export positional fn put_guess(s: &Cache, key: [u8], bytes: [u8]) {
   s.note(number)
 }
 
-/// Takes in what [write] wrote for the pack that is under way. Bytes that are something else give nothing.
+/// Takes in what [write] wrote for the pack that is under way. Bytes that are something else give nothing. The results
+/// are views into [bytes], which have to last as long as [s]: a pack is the largest thing that a command reads.
 export positional fn read(s: &Cache, bytes: [u8]) {
   let by = CacheDigests.compiler_of(bytes)
   // One without a digest has zeros there.
   if by != s.compiler and (s.compiler != "" or not Views.is_zero(of = by)) { return }
   if not CacheDigests.is_whole(bytes) { return }
   let p = stack(Pens.Pen)
-  p.read(s.room.copy(bytes[CacheDigests.front_bytes..] else ""), &s.room.from)
+  p.read(bytes[CacheDigests.front_bytes..] else "", &s.room.from)
   let count = p.word(0)
   for _ in 0..count {
     let key = p.digest("")
