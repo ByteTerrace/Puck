@@ -121,6 +121,26 @@ export class Card {
   // Waits for the display and writes when it is and how large, or returns 0 once the card is lost.
   async next(program, to) {
     if (this.lost) return 0;
+    // A held clock can still need its first picture, a new pipeline or a resize.
+    // After drawing it, park the frame thread until something actually changes.
+    if (program.held !== undefined && program.drawnAt === program.clock()) {
+      const { canvas } = this;
+      const width = canvas.clientWidth, height = canvas.clientHeight;
+      await new Promise(done => {
+        const resize = new ResizeObserver(() => {
+          if (canvas.clientWidth !== width || canvas.clientHeight !== height) wake();
+        });
+        const wake = () => {
+          resize.disconnect();
+          program.redraw = undefined;
+          this.wanted = undefined;
+          done();
+        };
+        this.wanted = program.redraw = wake;
+        resize.observe(canvas);
+      });
+      if (this.lost) return 0;
+    }
     const time = await new Promise(done => {
       this.wanted = done;
       requestAnimationFrame(now => { program.pass(); done(now); });
@@ -137,7 +157,7 @@ export class Card {
   }
 
   // What the program that [of] gives calls. [ready] runs once, when its first pipelines are made.
-  calls(of, ready) {
+  calls(of, ready, painted) {
     const waits = work => new WebAssembly.Suspending(work);
     return {
       begin: () => 1,
@@ -155,10 +175,18 @@ export class Card {
         }
         ready?.();
         ready = undefined;
+        of().drawnAt = undefined;
+        of().redraw?.();
         return 1;
       }),
       next: waits(to => this.next(of(), to)),
-      draw: frame => this.draw(of(), Number(frame)),
+      draw: frame => {
+        const program = of();
+        this.draw(program, Number(frame));
+        program.drawnAt = program.held === undefined ? undefined : program.clock();
+        painted?.();
+        painted = undefined;
+      },
       release: () => this.release(),
     };
   }

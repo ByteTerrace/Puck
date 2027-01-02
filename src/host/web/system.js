@@ -852,6 +852,7 @@ export class Program {
     const now = performance.now();
     if (is) this.held = now; else { this.origin += now - this.held; this.held = undefined; }
     this.arm_all();
+    if (!is) this.redraw?.();
   }
 
   // Lets so many milliseconds pass for a program that is held.
@@ -859,6 +860,7 @@ export class Program {
     if (this.held === undefined) return;
     this.elapsed += time;
     this.arm_all();
+    this.redraw?.();
   }
 
   // Has a wait end once its time is over. One of a program that is held ends only if it is over already.
