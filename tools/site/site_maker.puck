@@ -240,7 +240,7 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let all = paths_of(&room, "src/a.puck\n src/b  c\n")
-  length(all) == 3 and (all[0] else "") == "src/a.puck" and (all[1] else "") == "src/b" and (all[2] else "") == "c"
+  length(all) == 3 and all[0] == "src/a.puck" and all[1] == "src/b" and all[2] == "c"
   length(paths_of(&room, "")) == 0 and length(paths_of(&room, "d")) == 1
 }
 
@@ -248,9 +248,9 @@ example {
 positional fn say_step(w: &Work, name: [u8]) { Console.write(w.p.room.joined([name, "\n"])) }
 
 enum Form: u8 {
-  page = 0      /// An interface that is a page: its program, script, style sheet and HTML.
-  element = 1   /// An interface that other pages show under a tag.
-  program = 2   /// A program without a view, which a script starts.
+  page = 0      // An interface that is a page: its program, script, style sheet and HTML.
+  element = 1   // An interface that other pages show under a tag.
+  program = 2   // A program without a view, which a script starts.
 }
 
 // What stands around the worlds and comes from Puck. [sources] are modules and folders of them with a blank between two,
