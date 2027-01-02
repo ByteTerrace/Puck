@@ -772,6 +772,7 @@ export async function studio(at) {
   let cancel_export, download;
   const mark = (state, title) => {
     exportButton.dataset.state = state;
+    exportButton.querySelector('span').textContent = state === 'building' ? 'Building' : state === 'ready' ? 'Ready' : 'Export';
     exportButton.title = title;
     exportButton.setAttribute('aria-label', state ? 'Export · ' + title : 'Export');
   };
