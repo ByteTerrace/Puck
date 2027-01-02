@@ -47,7 +47,7 @@ export positional fn insert(desk: &EditorDesks.Desk, start: u32, end: u32, code:
   let places = stack([Place; 16])
   var count: u32 in 0..=16 = 0
   var k: u64 = 0
-  while k < length(code) bound 65536 {
+  while k < length(code) bound greatest(u32) {
     let c = code[k]
     k += 1
     if c == '\\' {
@@ -68,7 +68,7 @@ export positional fn insert(desk: &EditorDesks.Desk, start: u32, end: u32, code:
     var at: u64 = if is_long then 1 else 0
     var number: u32 = 0
     var has_digit = false
-    while Texts.is_digit(c = rest[at] else 0) bound 4 {
+    while Texts.is_digit(c = rest[at] else 0) bound greatest(u32) {
       number = sat(u32(number * 10 + (u32(rest[at] else '0') - '0')))
       has_digit = true
       at += 1
@@ -79,7 +79,7 @@ export positional fn insert(desk: &EditorDesks.Desk, start: u32, end: u32, code:
       // What stands there until somebody writes something else.
       if (rest[at] else 0) == ':' {
         at += 1
-        while at < length(rest) and rest[at] != '}' bound 4096 {
+        while at < length(rest) and rest[at] != '}' bound greatest(u32) {
           if Texts.starts_with(text = rest[at..], front = "$NAME") { write_name(&w, one.path.shown()) at += 5 continue }
           w.write([rest[at]])
           at += 1
@@ -156,4 +156,18 @@ example {
   desk.documents[0].text.select(0, 0)
   insert(&desk, 0, 0, all[0].code)
   Texts.starts_with(text = desk.documents[0].text.shown(), front = "module Pond\n\n")
+}
+
+// A number and a placeholder of any length, as a server may write them.
+example {
+  let desk = stack(EditorDesks.Desk)
+  desk.show(desk.open("/a.puck", "", false))
+  insert(&desk, 0, 0, "a$12345b")
+  desk.documents[0].text.shown() == "ab" and desk.documents[0].text.selection.caret == 1
+  let code = stack([u8; 70000])
+  for k in 0..70000 { code[k] = 'x' }
+  Views.copy(to = code[0..4], from = "${1:") else { return false }
+  code[69999] = '}'
+  desk.documents[0].text.set("")
+  insert(&desk, 0, 0, code)
 }
