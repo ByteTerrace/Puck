@@ -437,6 +437,11 @@ export positional fn finish_branches(h: &Making, crew: Crews.Crew) -> bool {
   return shaped(&h, "", false, crew, &told)
 }
 
+// Where what the passes make of each function is kept.
+positional fn kept_in(h: &Making) -> &[BuildCaches.Cache] {
+  return unsafe { view_from_pointer(&[BuildCaches.Cache], address(&h.cache), 1) }
+}
+
 // What stands between the steps and the code of a processor ([Shaping]), for a file ([make]) and for code that runs
 // here ([program]), where the program has [calls] called from outside. The web takes its structs as they are, without
 // [structs]. Each way to code of a program comes through here.
@@ -631,7 +636,13 @@ positional fn made(h: &Making, order: Order) -> bool {
   roots[2] = Pir.find(of = &h.steps, name = Guarding.first) else 0
   // The page calls what a module exports too.
   let asked_for: [u32] = roots[0..if row.way == .module then 0 else length(roots)]
-  let how = Polishing.Order(roots = asked_for, apart = h.own.reach.apart.used(), writes_over = true, crew = order.crew)
+  let how = Polishing.Order(
+    roots = asked_for,
+    apart = h.own.reach.apart.used(),
+    writes_over = true,
+    crew = order.crew,
+    cache = kept_in(&h),
+  )
   let before = census(&h.steps)
   if not lines_hold(&h, order.crew) { return false }
   // The passes write over the code that the versions share. So those have none from here on, in front of that: who asks
@@ -745,7 +756,7 @@ export positional fn polish(h: &Making, names: [[u8]], crew: Crews.Crew) -> bool
     Edited.own_rows(&h.versions.o.room, &h.steps)
     if h.versions.o.room.short { return refuse(&h, no_memory) }
   }
-  let how = Polishing.Order(roots = roots.used(), writes_over = true, crew = crew)
+  let how = Polishing.Order(roots = roots.used(), writes_over = true, crew = crew, cache = kept_in(&h))
   if not passed(&h, how) { return false }
   return verified(&h, crew, &told)
 }

@@ -10,11 +10,13 @@
 module Polishing
 import Traces
 import Arenas
+import BuildCaches
 import Clearings
 import Crews
 import Evaluator
 import Graphs
 import Interpreter
+import KeptWalks
 import KnownCalls
 import Lists
 import Pages
@@ -57,6 +59,8 @@ export struct Order {
   /// erased, say.
   writes_over: bool = false
   crew: Crews.Crew = Crews.Crew()   /// The threads, none for one function after the other. Each needs a deep stack.
+  /// Where what comes of each function is kept ([KeptWalks]), or nowhere.
+  cache: &[BuildCaches.Cache] = []
   again: u32 = 0               /// How often the walks run once more over each function, to see what they missed.
 }
 
@@ -65,6 +69,7 @@ export struct Polish {
   functions: u32 = 0           /// How many functions were walked through,
   left: u32 = 0                /// how many of those the walks could not take,
   changed: u32 = 0             /// and how many changed when the walks ran once more.
+  taken: u32 = 0               /// How many of [functions] had what came of them kept ([Order.cache]).
   /// How many calls that a line with `=>` may fit stay as they are since `Swaps` came to one of its limits.
   kept: u32 = 0
   /// A line `name: why` for each function that [left] counts.
@@ -108,6 +113,7 @@ struct Desk {
   settled: &[Lines]             // By row the lines of [Polish.settled] that are of it.
   calls: [Spans.Span]           // By row the functions that wait for that one, in [callers].
   callers: [u32]
+  ledger: KeptWalks.Ledger      // What is kept of functions.
   gate: Crews.Gate
   waits: &[u32]                 // Of each function how many that it calls are not done yet.
   after: &[u32]                 // Of each the one that it waited for last, from 1, where a trace asks.
@@ -126,6 +132,7 @@ struct Hand {
   kept: Arenas.Arena
   runs: Arenas.Arena
   runner: KnownCalls.Runner
+  scribe: KeptWalks.Scribe
   is_open: bool
   is_short: bool
   told: Polish
@@ -226,6 +233,7 @@ positional fn works(
   d.ready = notes.zeros(count)
   d.after = notes.zeros(if order.crew.trace.book == 0 then 0 else count)
   d.left = count
+  keeps(&d, &m, &notes)
   if notes.short { return false }
   for k in 0..count {
     let body = &d.bodies[k] else { return false }
@@ -245,6 +253,7 @@ positional fn works(
     hand.runner.most = if length(walking) == 0 then KnownCalls.most_room else KnownCalls.trial_room
     hand.runner.apart = d.known.apart
     hand.runner.trace = order.crew.trace
+    if d.ledger.is_open() { KeptWalks.begin(&hand.scribe, &m, &notes) }
     // The one hand of [run_in] has its memory already.
     if length(walking) != 0 {
       hand.work.over(walking)
@@ -271,6 +280,7 @@ positional fn works(
     told.functions = sat(told.functions + hand.told.functions)
     told.left = sat(told.left + hand.told.left)
     told.changed = sat(told.changed + hand.told.changed)
+    told.taken = sat(told.taken + hand.told.taken)
   }
   // In front of [joins], which leaves out functions and so moves the rows of those behind them.
   if fits { names(&d, &m, &rows, &told) } else { tells(&d, &m, &rows, &told) }
@@ -280,6 +290,32 @@ positional fn works(
     if hand.is_open { hand.kept.close() }
   }
   return fits
+}
+
+// Opens the store of what comes of each function, if [Desk.order] has one. Who walks once more wants to see what the
+// walks do.
+positional fn keeps(d: &Desk, m: &Pir.Module, notes: &Supplies.Supply) {
+  let order = d.order
+  if length(order.cache) == 0 or order.again != 0 { return }
+  let l = &d.ledger
+  l.cache = order.cache
+  l.crew = order.crew
+  l.copies = order.copies
+  l.fits = d.known.fits
+  l.tries = d.known.tries
+  l.has_secret = d.has_secret
+  l.callees = d.callees
+  let words = stack([
+    if order.calls then 1u32 else 0,
+    order.most,
+    order.leaf,
+    order.copies,
+    order.common,
+    order.known,
+    wrap(u32(order.patience)),
+    wrap(u32(order.patience >> 32))
+  ])
+  KeptWalks.open(&l, &m, &notes, words)
 }
 
 // Notes for which functions each one waits. One that calls itself through others does not wait for the one of these
@@ -368,7 +404,7 @@ unsafe fn work(given: ptr) -> u32 {
     let row = d.ready[d.count] else { break }
     Crews.let_go(crew, &d.gate)
     let begun = Traces.begin(crew.trace)
-    function(&d, &h, row)
+    let is_kept = function(&d, &h, row)
     Traces.end(
       crew.trace,
       begun,
@@ -377,6 +413,7 @@ unsafe fn work(given: ptr) -> u32 {
         name = name_in(&d, row),
         amount = steps_in(&d, row),
         after = name_in(&d, sat((d.after[row] else 0) - 1)),
+        is_kept = is_kept,
       ),
     )
     h.work.reset(to = 0)
@@ -819,48 +856,101 @@ positional fn holds_secrets(steps: [Pir.Step], has_secret: [bool]) -> bool {
   })
 }
 
-// Works on the function in the row [at].
-positional fn function(d: &Desk, h: &Hand, at: u32) {
-  let m = &d.m[0] else { return }
-  let f = m.functions.get(at) else { return }
-  let body = &d.bodies[at] else { return }
-  let of = &d.callees[f.name] else { return }
+// Works on the function in the row [at], or takes what was kept of it, and returns whether that was there.
+positional fn function(d: &Desk, h: &Hand, at: u32) -> bool {
+  let m = &d.m[0] else { return false }
+  let f = m.functions.get(at) else { return false }
+  let body = &d.bodies[at] else { return false }
+  let of = &d.callees[f.name] else { return false }
+  let l = &d.ledger
+  if not l.is_open() {
+    if is_taken(f, &body, d.has_secret) {
+      let _ = walks(&d, &h, f, at, &body, stack(KeptWalks.Trail))
+    } else {
+      of.stays = true
+    }
+    counts(&d, &h, at, f, &body, &of)
+    return false
+  }
+  let kept = stack(Supplies.Supply)
+  kept.open(&h.kept.source)
+  // Each walk empties this one.
+  let scratch = stack(Supplies.Supply)
+  scratch.open(&h.work.source)
+  let trail = stack(KeptWalks.Trail)
+  let made = stack(KeptWalks.Made)
+  let was = stack(body)
+  l.begins(&h.scribe, &m, &kept, &scratch, f, at, &body, &trail)
+  var is_found = false
   if is_taken(f, &body, d.has_secret) {
-    h.told.functions = sat(h.told.functions + 1)
-    // What a buffer of a function that went in opened is found by the second round.
-    // And one more behind a round in which a loop came to hand a place on ([Rewriting.Walker.hands]).
-    let rounds = 2 + min(d.order.again, 6)
-    for round in 0..rounds + 1 {
-      let had = length(body.steps)
-      // Behind the first round comes another one if a call went in.
-      let did = goes(&d, &h, f, at, &body, round > 0 or d.order.again != 0)
-      h.work.reset(to = 0)
-      if did == .failed or did == .short or did == .deep {
-        if did != .short {
-          h.told.left = sat(h.told.left + 1)
-          if let why = &d.why[at] { why = if did == .deep then .deep else .walk }
-        }
-        // What the first round made of it would go with [Hand.half], and its callers read it, also where all of it
-        // fails: they are on their way.
-        if round > 0 {
-          let kept = stack(Supplies.Supply)
-          kept.open(&h.kept.source)
-          let made = stack(body)
-          copies(&kept, made, &body)
-          if kept.short { lacks(&d, &h, at, .made, &h.kept) }
-        }
-        break
-      }
+    if let had = l.found(&m, &kept, &scratch, f, &body, &trail) {
+      made = had
+      is_found = true
+      h.told.functions = sat(h.told.functions + 1)
+      h.told.taken = sat(h.told.taken + 1)
       Pools.note(&d.is_new, at, true)
-      if did == .done and round == 0 and d.order.again == 0 { break }
-      if round == 1 and length(body.steps) != had { h.told.changed = sat(h.told.changed + 1) }
-      if round + 1 >= rounds and did != .handed { break }
+      body = had.body
+      of = had.callee
+      if had.is_changed { h.told.changed = sat(h.told.changed + 1) }
+      trail.key = ""
+    } else {
+      h.work.reset(to = 0)
+      made.is_changed = walks(&d, &h, f, at, &body, &trail)
     }
   } else {
-    // What it holds is said in its own steps, and would be said nowhere in a caller.
     of.stays = true
+    trail.key = ""
   }
-  counts(&d, &h, at, f, &body, &of)
+  if not is_found { counts(&d, &h, at, f, &body, &of) }
+  // What a claim settled and what the walks could not take is told, so it is found again each time.
+  let is_told = (d.settled[at] else Lines(text = "")).text != "" or (d.why[at] else .walk) != .none
+  if is_told or not of.is_done { trail.key = "" }
+  made.callee = of
+  made.body = body
+  l.ends(&h.scribe, &m, &kept, &scratch, f, at, &was, &made, &trail)
+  if kept.short { lacks(&d, &h, at, .made, &h.kept) }
+  if scratch.short { lacks(&d, &h, at, .walk, &h.work) }
+  return is_found
+}
+
+// Walks through [f] as often as it takes, whose code is [body], and has that be what comes of it. [trail] gets what was
+// read of other functions. Returns whether another round changed what the first one made.
+positional fn walks(d: &Desk, h: &Hand, f: Pir.Function, at: u32, body: &Pir.Body, trail: &KeptWalks.Trail) -> bool {
+  h.told.functions = sat(h.told.functions + 1)
+  var is_changed = false
+  // What a buffer of a function that went in opened is found by the second round.
+  // And one more behind a round in which a loop came to hand a place on ([Rewriting.Walker.hands]).
+  let rounds = 2 + min(d.order.again, 6)
+  for round in 0..rounds + 1 {
+    let had = length(body.steps)
+    // Behind the first round comes another one if a call went in.
+    let did = goes(&d, &h, f, at, &body, round > 0 or d.order.again != 0, &trail)
+    h.work.reset(to = 0)
+    if did == .failed or did == .short or did == .deep {
+      if did != .short {
+        h.told.left = sat(h.told.left + 1)
+        if let why = &d.why[at] { why = if did == .deep then .deep else .walk }
+      }
+      // What the first round made of it would go with [Hand.half], and its callers read it, also where all of it
+      // fails: they are on their way.
+      if round > 0 {
+        let kept = stack(Supplies.Supply)
+        kept.open(&h.kept.source)
+        let made = stack(body)
+        copies(&kept, made, &body)
+        if kept.short { lacks(&d, &h, at, .made, &h.kept) }
+      }
+      break
+    }
+    Pools.note(&d.is_new, at, true)
+    if did == .done and round == 0 and d.order.again == 0 { break }
+    if round == 1 and length(body.steps) != had {
+      h.told.changed = sat(h.told.changed + 1)
+      is_changed = true
+    }
+    if round + 1 >= rounds and did != .handed { break }
+  }
+  return is_changed
 }
 
 // What one walk of a function came to.
@@ -868,7 +958,15 @@ enum Did: u8 { failed = 0 done = 1 more = 2 handed = 3 short = 4 deep = 5 }
 
 // Walks through [f], whose code is [body], and has that be what comes of it. Where that fails it stays what it was.
 // That stays if [is_last] or if no call went in, and else only until the function is done.
-positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, at: u32, body: &Pir.Body, is_last: bool) -> Did {
+positional fn goes(
+  d: &Desk,
+  h: &Hand,
+  f: Pir.Function,
+  at: u32,
+  body: &Pir.Body,
+  is_last: bool,
+  trail: &KeptWalks.Trail,
+) -> Did {
   let w = stack(Rewriting.Walker)
   w.p.room.open(&h.work.source)
   w.p.table = d.tables
@@ -892,6 +990,18 @@ positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, at: u32, body: &Pir.Body
   if w.p.room.short {
     lacks(&d, &h, at, .walk, &h.work)
     return .short
+  }
+  if trail.key != "" {
+    // Behind the walks it still lies there.
+    let half = stack(Supplies.Supply)
+    half.open(&h.half.source)
+    for number in w.read.used() {
+      if not any(for had in trail.met.used() { had == number }) { half.push(&trail.met, number) }
+    }
+    if half.short {
+      lacks(&d, &h, at, .made, &h.half)
+      return .short
+    }
   }
   if w.fails { return if w.is_deep then .deep else .failed }
   Clearings.run(&w.p)

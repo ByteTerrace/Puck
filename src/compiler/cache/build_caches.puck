@@ -156,6 +156,21 @@ export positional fn put(s: &Cache, key: [u8], bytes: [u8]) {
   s.note(number)
 }
 
+/// Puts [bytes] in under [key] in place of what is there: a guess, which whoever finds it holds against what there is
+/// now. It may be another one each time, so [Cache.verifies] says nothing of it. What is made by a guess has a key of
+/// its own, which has all that it follows from.
+export positional fn put_guess(s: &Cache, key: [u8], bytes: [u8]) {
+  if not s.is_open { return }
+  let number = s.insert(s.room.copy(key), s.room.copy(bytes), 0) else { return }
+  if let one = &s.entries.used()[number] {
+    if one.bytes != bytes {
+      one.bytes = s.room.copy(bytes)
+      s.fresh = true
+    }
+  }
+  s.note(number)
+}
+
 /// Takes in what [write] wrote for the pack that is under way. Bytes that are something else give nothing.
 export positional fn read(s: &Cache, bytes: [u8]) {
   let by = CacheDigests.compiler_of(bytes)
@@ -202,8 +217,8 @@ export positional fn write(s: &Cache, room: &Supplies.Supply) -> [u8] {
   return all
 }
 
-// [s] over memory that is not from the system.
-positional fn over(s: &Cache, bytes: &[u8]) {
+/// Opens [s] over [bytes], all of them zeros, for a trial, which has no system to take memory from.
+export positional fn over(s: &Cache, bytes: &[u8]) {
   s.arena.over(bytes)
   s.room.open(&s.arena.source)
   s.is_open = true
@@ -296,4 +311,16 @@ example {
   y2.read(x)
   y2.put(one, "a")
   y2.fault_injected and y2.differed and y2.find(one) == "a"
+  // A guess takes the place of the one before, and nobody asks whether that was another one.
+  let y3 = stack(Cache)
+  over(&y3, stack([u8; 8192]))
+  y3.verifies = true
+  y3.begin("x")
+  y3.read(x)
+  y3.put_guess(one, "a")
+  y3.put_guess(two, "b")
+  y3.write(&room) == ""
+  y3.put_guess(two, "other")
+  y3.find(two) == "other" and not y3.differed
+  y3.write(&room) != ""
 }

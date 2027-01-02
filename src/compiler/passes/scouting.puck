@@ -84,6 +84,9 @@ export struct Callee {
   shares: [Share] = []         /// What is worked out once some of its parameters are known.
 }
 
+/// What a walk read of the function in [row], as one number: the code that went in, or that of a run if it [is_run].
+export positional fn read_number(row: u32, is_run: bool) -> u32 { return wrap(row * 2) | (if is_run then 1 else 0) }
+
 /// Steps that hang on nothing but some parameters, which have a bit each in [on].
 export struct Share {
   on: u64 = 0

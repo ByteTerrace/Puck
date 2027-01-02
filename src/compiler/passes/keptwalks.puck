@@ -1,0 +1,596 @@
+/// What [Polishing] made of a function, kept in the store of results, so that a build does not walk again through what
+/// no edit has changed.
+///
+/// What comes of a walk hangs on what it reads. That is the code of the function, and of each function that it calls
+/// what a caller sees of it ([Known.seen]), which is known in front of the walk, and is the key. And it is the code of
+/// those that go in ([Known.code]) or that are run since all that they are handed is known ([Known.run]). Which ones
+/// these are only the walk says. So the key leads to a guess first: the functions that the last walk with it read, in
+/// the order in which it met them, each with the digest of what it read there. As long as all of these are what they
+/// were, a walk would read them again and nothing else, and what was made lies under the key with these digests.
+///
+/// An edit of a function makes its callers be walked through again where they read its code, and those of them no more
+/// where the same comes of it.
+///
+/// Names stand for what they name, since a symbol, a row and a table have other numbers in the next program.
+module KeptWalks
+import Arenas
+import BuildCaches
+import CacheDigests
+import CodeKeys
+import Crews
+import Kinds
+import Lists
+import Pens
+import Pir
+import Scouting
+import Spans
+import Supplies
+import Views
+
+/// The digests of one function. Each is nothing where its function cannot be kept, and then no caller is that reads it.
+export struct Known {
+  own: [u8] = ""   /// The code that it has in front of the walk, and all that this names.
+  seen: [u8] = ""  /// What a caller reads that leaves it alone.
+  code: [u8] = ""  /// What a caller reads into which it goes.
+  run: [u8] = ""   /// All the code that a run of it can come to, as it was in front of the walks.
+}
+
+/// What all threads share. The rows of [all] are written by who works on the function, before that is done.
+export struct Ledger {
+  cache: &[BuildCaches.Cache] = []
+  crew: Crews.Crew = Crews.Crew()
+  turn: Crews.Gate = Crews.Gate(held = 0, rung = 0, waits = 0)  // Who finds or puts something takes a turn.
+  front: [u8] = ""      // What holds for all functions.
+  copies: u32 = 0       // [Polishing.Order.copies].
+  tables: [[u8]] = []   // The digest of each table.
+  all: &[Known] = []
+  fits: [bool] = []     // By row what [KnownCalls.Found] has.
+  tries: [bool] = []
+  has_secret: [bool] = []
+  callees: [Scouting.Callee] = []
+}
+
+/// What one thread writes its texts with, in memory that stays.
+export struct Scribe {
+  reader: CodeKeys.Reader
+  text: Lists.List(u8)
+}
+
+/// What a walk of one function reads beside what its key has: for each function that went in twice its row, and for
+/// each that was run one more, in the order in which the walk met them.
+export struct Trail {
+  key: [u8] = ""
+  met: Lists.List(u32) = Lists.List(memory = [])
+}
+
+/// What was made of a function.
+export struct Made {
+  callee: Scouting.Callee
+  body: Pir.Body
+  text: [u8]         /// The digest of the text of [body].
+  is_changed: bool   /// What [Polishing.Polish.changed] counts.
+}
+
+/// Whether anything is kept.
+export positional fn is_open(l: &Ledger) -> bool { return length(l.all) != 0 }
+
+/// Opens [l] for the functions of [m], with [words] for what the order says. What it needs lies in [room].
+export positional fn open(l: &Ledger, m: &Pir.Module, room: &Supplies.Supply, words: [u32]) {
+  let text = stack(Lists.List(u8))
+  room.push_all(&text, "walks")
+  CodeKeys.put(&room, &text, words)
+  l.front = text.used()
+  let tables: &[[u8]] = room.zeros(m.tables.count)
+  let one = stack(Lists.List(u8))
+  for k in 0..length(tables) {
+    one.count = 0
+    CodeKeys.put_table(&room, &one, &m, m.tables.get(k) else Pir.Table())
+    tables[k] = CacheDigests.digest(&room, one.used())
+  }
+  l.tables = tables
+  l.all = room.zeros(m.functions.count)
+}
+
+/// Begins [s] for the functions of [m], in memory of [room].
+export positional fn begin(s: &Scribe, m: &Pir.Module, room: &Supplies.Supply) { CodeKeys.begin(&s.reader, &m, &room) }
+
+// Puts the code [body] of [f] into [Scribe.text], and what each name in it is. Returns `false` for code that says more
+// than the text has.
+positional fn write(
+  l: &Ledger,
+  s: &Scribe,
+  m: &Pir.Module,
+  room: &Supplies.Supply,
+  f: Pir.Function,
+  body: &Pir.Body,
+) -> bool {
+  CodeKeys.forget(&s.reader)
+  s.text.count = 0
+  // Where a step comes from is not in the text, and who asks for that wants to have it again.
+  if any(for step in body.steps { step.mark != 0 }) { return false }
+  let to = &s.text
+  CodeKeys.put_function(&s.reader, &room, &to, &m, f, &body)
+  for symbol in s.reader.met.used() {
+    CodeKeys.put_text(&room, &to, Pir.text(of = &m, symbol = symbol))
+    let what = l.callees[symbol] else Scouting.Callee()
+    CodeKeys.put(&room, &to, stack([if what.row != 0 then 1u32 else if what.table != 0 then 2 else 0]))
+    if what.table != 0 { room.push_all(&to, l.tables[what.table - 1] else "") }
+  }
+  return true
+}
+
+// What a caller sees of the function [f] that it leaves alone, which is known as [one], in memory of [room].
+positional fn seen_of(
+  l: &Ledger,
+  s: &Scribe,
+  m: &Pir.Module,
+  room: &Supplies.Supply,
+  f: Pir.Function,
+  one: Scouting.Callee,
+) -> [u8] {
+  CodeKeys.forget(&s.reader)
+  s.text.count = 0
+  let to = &s.text
+  let bare = stack(f)
+  bare.steps = Spans.Span()
+  bare.values = Spans.Span()
+  bare.regions = Spans.Span()
+  bare.operands = Spans.Span()
+  bare.numbers = Spans.Span()
+  bare.names = Spans.Span()
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = bare, to = &body) { return "" }
+  CodeKeys.put_function(&s.reader, &room, &to, &m, bare, &body)
+  CodeKeys.put_text(&room, &to, Pir.text(of = &m, symbol = f.name))
+  let row = one.row - 1 else 0
+  CodeKeys.put(
+    &room,
+    &to,
+    stack([
+      u32(u8(f.effect)),
+      flags_of(one),
+      bit(l.fits[row] else false),
+      bit(l.has_secret[f.name] else true),
+      one.size,
+      // How many other calls of it there are says something only as long as all copies of it add little.
+      if one.calls <= 1 then one.calls else calls_of(one, l.copies),
+      one.nests,
+      wrap(u32(one.buffers)),
+      wrap(u32(one.buffers >> 32)),
+      wrap(u32(one.keeps)),
+      wrap(u32(one.keeps >> 32)),
+      wrap(u32(length(one.touches))),
+      wrap(u32(length(one.shares)))
+    ]),
+  )
+  for it in one.touches {
+    CodeKeys.put(&room, &to, stack([it.param, wrap(u32(it.at)), wrap(u32(it.at >> 32)), it.bytes]))
+  }
+  for it in one.shares { CodeKeys.put(&room, &to, stack([wrap(u32(it.on)), wrap(u32(it.on >> 32)), it.size, it.more])) }
+  return if room.short then "" else CacheDigests.digest(&room, to.used())
+}
+
+positional fn bit(is: bool) -> u32 { return if is then 1 else 0 }
+
+// Of a function with several calls so many of them as a caller can tell apart: all whose copies add more than [copies]
+// are one number.
+positional fn calls_of(one: Scouting.Callee, copies: u32) -> u32 {
+  let many = sat(copies + 2)
+  return if u64(one.size) * u64(sat(one.calls - 1)) > copies then many else min(one.calls, many)
+}
+
+example {
+  calls_of(Scouting.Callee(size = 10, calls = 3), 160) == 3
+  calls_of(Scouting.Callee(size = 10, calls = 17), 160) == 17
+  calls_of(Scouting.Callee(size = 10, calls = 18), 160) == 162
+  calls_of(Scouting.Callee(size = 10, calls = 9000), 160) == 162
+  calls_of(Scouting.Callee(size = 0, calls = 9000), 160) == 162
+}
+
+// The truth values of a function, one in each bit.
+positional fn flags_of(one: Scouting.Callee) -> u32 {
+  let all = stack([
+    one.has_loops, one.has_calls, one.splits, one.short_way, one.stays, one.is_done, one.reads, one.goes_beyond
+  ])
+  var made: u32 = 0
+  for k in 0..u32(length(all)) { if all[k] { made = made | (1u32 << k) } }
+  return made
+}
+
+positional fn calls(op: Pir.Op) -> bool { return op == .call or op == .split }
+
+/// Notes what [f] of [m], in the row [at] with the code [body], is in front of its walk, and has [trail] have the key
+/// of that, or none. Each function that it waits for has gone through [ends]. What stays lies in memory of [room], and
+/// what is gone behind this in that of [scratch].
+export positional fn begins(
+  l: &Ledger,
+  s: &Scribe,
+  m: &Pir.Module,
+  room: &Supplies.Supply,
+  scratch: &Supplies.Supply,
+  f: Pir.Function,
+  at: u32,
+  body: &Pir.Body,
+  trail: &Trail,
+) {
+  let own = &l.all[at] else { return }
+  if not write(&l, &s, &m, &room, f, &body) or room.short { return }
+  own.own = CacheDigests.digest(&room, s.text.used())
+  let one = l.callees[f.name] else Scouting.Callee()
+  let text = stack(Lists.List(u8))
+  let runs = stack(Lists.List(u8))
+  scratch.push_all(&text, l.front)
+  scratch.push_all(&text, own.own)
+  scratch.push_all(&runs, own.own)
+  CodeKeys.put(&scratch, &text, stack([
+      u32(u8(f.effect)),
+      flags_of(one),
+      min(one.calls, sat(l.copies + 2)),
+      bit(l.tries[at] else true)
+    ]))
+  var has_run = l.fits[at] else false
+  for step in body.steps {
+    if not calls(step.op) or step.symbol == f.name { continue }
+    let other = l.callees[step.symbol] else Scouting.Callee()
+    let row = other.row - 1 else {
+      has_run = false
+      CodeKeys.put(&scratch, &text, stack([bit(l.has_secret[step.symbol] else true)]))
+      continue
+    }
+    let known = l.all[row] else Known()
+    // One that is not done is on a cycle with this one and waits for it, so nobody changes what it says.
+    let seen = if other.is_done then known.seen
+        else seen_of(&l, &s, &m, &room, m.functions.get(row) else Pir.Function(), other)
+    if seen == "" { return }
+    scratch.push_all(&text, seen)
+    if not other.is_done or known.run == "" { has_run = false }
+    if has_run { scratch.push_all(&runs, known.run) }
+  }
+  if room.short or scratch.short { return }
+  if has_run { own.run = CacheDigests.digest(&room, runs.used()) }
+  trail.key = CacheDigests.digest(&room, text.used())
+}
+
+// What a walk read of the function that [number] of a [Trail] says.
+positional fn read_of(l: &Ledger, number: u32) -> [u8] {
+  let known = l.all[number / 2] else Known()
+  return if number % 2 == 0 then known.code else known.run
+}
+
+// The key of what is made where the walk with the key [key] read [digests].
+positional fn whole_key(room: &Supplies.Supply, key: [u8], digests: [u8]) -> [u8] {
+  return CacheDigests.digest(&room, room.joined(["made", key, digests]))
+}
+
+positional fn find(l: &Ledger, key: [u8]) -> [u8] {
+  let cache = &l.cache[0] else { return "" }
+  Crews.hold(l.crew, &l.turn)
+  let found = cache.find(key)
+  Crews.let_go(l.crew, &l.turn)
+  return found
+}
+
+/// What was made of [f] of [m] with the code [body], where the key of [trail] leads to it, or `none` if nothing is kept
+/// or the store is verified. It lies in memory of [room], and what is gone behind this in that of [scratch].
+export positional fn found(
+  l: &Ledger,
+  m: &Pir.Module,
+  room: &Supplies.Supply,
+  scratch: &Supplies.Supply,
+  f: Pir.Function,
+  body: &Pir.Body,
+  trail: &Trail,
+) -> Made? {
+  let cache = &l.cache[0] else { return none }
+  if trail.key == "" or cache.verifies { return none }
+  let guess = find(&l, trail.key)
+  let digests = stack(Lists.List(u8))
+  let p = stack(Pens.Pen)
+  p.read(guess, &scratch.from)
+  while length(p.bytes.rest) != 0 bound greatest(u32) {
+    let is_run = p.flag(false)
+    let name = p.string("")
+    let was = p.digest("")
+    if not p.is_whole() { return none }
+    // As long as all before this one is as it was, the walk comes to this one. So it is called from there, and done.
+    let symbol = Pir.find(of = &m, name = name) else { return none }
+    let row = (l.callees[symbol] else Scouting.Callee()).row - 1 else { return none }
+    if read_of(&l, Scouting.read_number(row, is_run)) != was { return none }
+    scratch.push_all(&digests, was)
+  }
+  let had = find(&l, whole_key(&scratch, trail.key, digests.used()))
+  if had == "" { return none }
+  p.read(had, &scratch.from)
+  let code = p.digest("")
+  let names = p.strings([])
+  let symbols: &[u32] = scratch.zeros(length(names) + 1)
+  if length(symbols) == 0 { return none }
+  for k in 0..length(names) {
+    let symbol = Pir.find(of = &m, name = names[k]) else { return none }
+    symbols[k + 1] = symbol else { return none }
+  }
+  let one = l.callees[f.name] else { return none }
+  // From here on it stays.
+  p.from = room.from
+  let made = stack(Made)
+  made.text = room.copy(code)
+  made.is_changed = p.flag(false)
+  made.callee = callee(&p, one)
+  made.body = body
+  let text = stack(Lists.List(u8))
+  let given = named(&room, f, &body, &text)
+  made.body.names = text.used()
+  rows(&p, stack(Pir.Body), &made.body, given, symbols)
+  let is_whole = p.is_whole() and length(p.bytes.rest) == 0
+  return if room.short or scratch.short or not is_whole then none else made
+}
+
+// The names that the parameters of [from] have behind a walk, whose bytes go into [to]. No other value has one there.
+positional fn named(room: &Supplies.Supply, f: Pir.Function, from: &Pir.Body, to: &Lists.List(u8)) -> [Spans.Span] {
+  let made: &[Spans.Span] = room.zeros(f.params.count)
+  for k in 0..length(made) {
+    let name = (from.values[k] else Pir.Value()).name
+    if name.count != 0 { made[k] = room.put_all(&to, name.view(from.names) else "") }
+  }
+  return made
+}
+
+/// Notes what [f] of [m], in the row [at], is behind its walk, where its code is [made] and its callee says what a
+/// caller may know. Where the walk made it of [body], and all of it came to its end, [trail] has what it read, and it
+/// is kept. Else [trail] is empty, and the text of [made] is the digest that [found] gave, or nothing. What stays lies
+/// in memory of [room], and what is gone behind this in that of [scratch].
+export positional fn ends(
+  l: &Ledger,
+  s: &Scribe,
+  m: &Pir.Module,
+  room: &Supplies.Supply,
+  scratch: &Supplies.Supply,
+  f: Pir.Function,
+  at: u32,
+  body: &Pir.Body,
+  made: &Made,
+  trail: &Trail,
+) {
+  let own = &l.all[at] else { return }
+  let one = made.callee
+  var text = made.text
+  if text == "" and (not one.stays or trail.key != "") {
+    let now = stack(f)
+    now.steps.count = clamp(length(made.body.steps))
+    now.values.count = clamp(length(made.body.values))
+    now.regions.count = clamp(length(made.body.regions))
+    now.operands.count = clamp(length(made.body.operands))
+    now.numbers.count = clamp(length(made.body.numbers))
+    if write(&l, &s, &m, &room, now, &made.body) { text = CacheDigests.digest(&room, s.text.used()) }
+    made.text = text
+    if trail.key != "" and text != "" { keep(&l, &s, &m, &scratch, f, &body, &made, &trail) }
+  }
+  own.seen = seen_of(&l, &s, &m, &room, f, one)
+  if one.stays or text == "" or room.short { return }
+  // What goes into a caller names functions too, which are as they are seen from there.
+  let all = stack(Lists.List(u8))
+  scratch.push_all(&all, text)
+  for step in made.body.steps {
+    if not calls(step.op) or step.symbol == f.name { continue }
+    let other = l.callees[step.symbol] else Scouting.Callee()
+    let row = other.row - 1 else {
+      CodeKeys.put(&scratch, &all, stack([bit(l.has_secret[step.symbol] else true)]))
+      continue
+    }
+    let seen = (l.all[row] else Known()).seen
+    if not other.is_done or seen == "" { return }
+    scratch.push_all(&all, seen)
+  }
+  if not scratch.short { own.code = CacheDigests.digest(&room, all.used()) }
+}
+
+positional fn keep(
+  l: &Ledger,
+  s: &Scribe,
+  m: &Pir.Module,
+  room: &Supplies.Supply,
+  f: Pir.Function,
+  body: &Pir.Body,
+  made: &Made,
+  trail: &Trail,
+) {
+  let guess = stack(Pens.Pen)
+  guess.write(&room.from)
+  let digests = stack(Lists.List(u8))
+  for number in trail.met.used() {
+    let digest = read_of(&l, number)
+    if digest == "" { return }
+    let _ = guess.flag(number % 2 != 0)
+    let other = m.functions.get(number / 2) else { return }
+    let _ = guess.string(Pir.text(of = &m, symbol = other.name))
+    let _ = guess.digest(digest)
+    room.push_all(&digests, digest)
+  }
+  let text = stack(Lists.List(u8))
+  let given = named(&room, f, &body, &text)
+  if text.used() != made.body.names { return }
+  let p = stack(Pens.Pen)
+  p.write(&room.from)
+  let _ = p.digest(made.text)
+  let names: &[[u8]] = room.zeros(s.reader.met.count)
+  for k in 0..length(names) { names[k] = Pir.text(of = &m, symbol = s.reader.met.get(k) else 0) }
+  let _ = p.strings(names)
+  let _ = p.flag(made.is_changed)
+  let _ = callee(&p, made.callee)
+  let steps: &[Pir.Step] = room.copy(made.body.steps)
+  for k in 0..length(steps) { steps[k].symbol = CodeKeys.place_of(&s.reader, steps[k].symbol) }
+  let bare = stack(made.body)
+  bare.steps = steps
+  rows(&p, &bare, stack(Pir.Body), given, [])
+  let key = whole_key(&room, trail.key, digests.used())
+  if room.short or not p.is_whole() or not guess.is_whole() { return }
+  let cache = &l.cache[0] else { return }
+  Crews.hold(l.crew, &l.turn)
+  if trail.met.count != 0 { cache.put_guess(trail.key, guess.text.used()) }
+  cache.put(key, p.text.used())
+  Crews.let_go(l.crew, &l.turn)
+}
+
+// ---- What is kept
+
+// Passes what the work on a function finds of it. What else a row has is [it], also where it is read.
+positional fn callee(p: &Pens.Pen, it: Scouting.Callee) -> Scouting.Callee {
+  var made = it
+  let flags = p.byte(flags_of(it))
+  made.has_loops = flags & 1 != 0
+  made.has_calls = flags & 2 != 0
+  made.splits = flags & 4 != 0
+  made.short_way = flags & 8 != 0
+  made.stays = flags & 16 != 0
+  made.is_done = flags & 32 != 0
+  made.reads = flags & 64 != 0
+  made.goes_beyond = flags & 128 != 0
+  made.size = p.leb_word(it.size)
+  made.nests = p.leb_word(it.nests)
+  made.buffers = p.leb(it.buffers)
+  made.keeps = p.long(it.keeps)
+  made.touches = p.list(items = it.touches, each = (one) {
+    Scouting.Touch(param = p.leb_word(one.param), at = wrap(p.long(wrap(one.at))), bytes = p.leb_word(one.bytes))
+  })
+  made.shares = p.list(items = it.shares, each = (one) {
+    Scouting.Share(on = p.long(one.on), size = p.leb_word(one.size), more = p.leb_word(one.more))
+  })
+  return made
+}
+
+// Passes the rows of [it], and has [to] have them. The first values have the names [given]. In what is written the
+// symbol of a step is a place, and what is read gets that of [symbols] there.
+positional fn rows(p: &Pens.Pen, it: &Pir.Body, to: &Pir.Body, given: [Spans.Span], symbols: [u32]) {
+  var at: u32 = 0
+  to.values = p.list(items = it.values, each = (one) {
+    let name = given[at] else Spans.Span()
+    wrap(at += 1)
+    value(&p, one, name)
+  })
+  to.regions = p.list(items = it.regions, each = (one) { region(&p, one) })
+  to.operands = p.list(items = it.operands, each = (one) { p.leb_word(one) })
+  to.numbers = p.list(items = it.numbers, each = (one) {
+    let low = p.leb(wrap(one))
+    u128(low) | (u128(p.leb(wrap(one >> 64))) << 64)
+  })
+  let next = stack(Next)
+  to.steps = p.list(items = it.steps, each = (one) {
+    var made = step(&p, one, &next)
+    if not p.writes { made.symbol = symbols[made.symbol] else missed(&p) }
+    made
+  })
+}
+
+positional fn missed(p: &Pens.Pen) -> u32 {
+  p.short = true
+  return 0
+}
+
+// Each of these holds what it makes of a row against that row where it writes. So one that has more than is written
+// here is not kept, and never comes back with less.
+positional fn value(p: &Pens.Pen, it: Pir.Value, name: Spans.Span) -> Pir.Value {
+  let kind = Kinds.Kind(wrap(u8(p.byte(u8(it.type.kind))))) else {
+    p.short = true
+    return Pir.Value()
+  }
+  let type = Pir.Type(kind = kind, lanes = wrap(p.byte(it.type.lanes)))
+  // A parameter has no step, which is the largest number.
+  let made = Pir.Value(
+    type = type,
+    name = name,
+    step = wrap(p.leb_word(wrap(it.step + 1)) - 1),
+    region = p.leb_word(it.region),
+  )
+  if p.writes and made != it { p.short = true }
+  return made
+}
+
+positional fn region(p: &Pens.Pen, it: Pir.Region) -> Pir.Region {
+  var made = Pir.Region()
+  made.params.at = p.leb_word(it.params.at)
+  made.params.count = p.leb_word(it.params.count)
+  made.first = p.leb_word(it.first)
+  made.end = p.leb_word(it.end)
+  made.owner = wrap(p.leb_word(wrap(it.owner + 1)) - 1)
+  made.parent = p.leb_word(it.parent)
+  made.beside = p.leb_word(it.beside)
+  let frequent = p.leb_word(if let share = it.frequent then sat(share + 1) else 0)
+  if frequent != 0 { made.frequent = sat(frequent - 1) }
+  if p.writes and made != it { p.short = true }
+  return made
+}
+
+// Where the results, the operands and what else the next step has begin, if they follow those of the last one.
+struct Next { results: u32 = 0 operands: u32 = 0 extra: u32 = 0 }
+
+// How many numbers of a step stand there only if they are not 0. A bit says for each that it does.
+const seldom: u32 = 19
+
+positional fn step(p: &Pens.Pen, it: Pir.Step, next: &Next) -> Pir.Step {
+  let all = stack([
+    u64(u8(it.mode)),
+    u8(it.answers),
+    u8(it.convention),
+    u8(it.traits),
+    it.gap,
+    it.results.count,
+    wrap(u32(it.results.at - next.results)),
+    it.operands.count,
+    wrap(u32(it.operands.at - next.operands)),
+    it.region,
+    it.other,
+    it.symbol,
+    it.holds,
+    it.buffer,
+    it.carried,
+    it.shared,
+    folded(it.number),
+    it.extra.count,
+    wrap(u32(it.extra.at - next.extra))
+  ])
+  var there: u32 = 0
+  for k in 0..seldom { if all[k] != 0 { there = there | (1u32 << k) } }
+  let op = Pir.Op(wrap(u8(p.byte(u8(it.op))))) else { return refused(&p) }
+  there = p.leb_word(there)
+  for k in 0..seldom { if (there >> k) & 1 != 0 { all[k] = p.leb(all[k]) } else { all[k] = 0 } }
+  let mode = Pir.Mode(wrap(u8(all[0]))) else { return refused(&p) }
+  let answers = Pir.Answers(wrap(u8(all[1]))) else { return refused(&p) }
+  let convention = Pir.Convention(wrap(u8(all[2]))) else { return refused(&p) }
+  var made = Pir.Step(
+    op = op,
+    mode = mode,
+    answers = answers,
+    convention = convention,
+    traits = Pir.Traits(wrap(u8(all[3]))),
+    gap = wrap(all[4]),
+    region = wrap(all[9]),
+    other = wrap(all[10]),
+    symbol = wrap(all[11]),
+    holds = wrap(all[12]),
+    buffer = wrap(all[13]),
+    carried = wrap(all[14]),
+    shared = wrap(all[15]),
+    number = unfolded(all[16]),
+  )
+  made.results = Spans.Span(at = wrap(u32(all[6]) + next.results), count = wrap(all[5]))
+  made.operands = Spans.Span(at = wrap(u32(all[8]) + next.operands), count = wrap(all[7]))
+  made.extra = Spans.Span(at = wrap(u32(all[18]) + next.extra), count = wrap(all[17]))
+  next.results = wrap(made.results.at + made.results.count)
+  next.operands = wrap(made.operands.at + made.operands.count)
+  next.extra = wrap(made.extra.at + made.extra.count)
+  if p.writes and made != it { p.short = true }
+  return made
+}
+
+positional fn refused(p: &Pens.Pen) -> Pir.Step {
+  p.short = true
+  return Pir.Step()
+}
+
+// A number with a sign as one without, that is small where the number is near 0.
+positional fn folded(n: i64) -> u64 { return wrap(u64(n << 1)) ^ wrap(u64(n >> 63)) }
+positional fn unfolded(n: u64) -> i64 { return wrap(i64(n >> 1)) ^ wrap(i64(0 - (n & 1))) }
+
+property(n: i64) { unfolded(folded(n)) == n }
+
+example { folded(0) == 0 and folded(-1) == 1 and folded(1) == 2 and folded(-64) == 127 }

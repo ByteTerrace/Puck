@@ -1011,8 +1011,9 @@ over. The folder of the store is no part of it. So a run into another folder tak
 makes anew the plans of the worlds whose sources it changed and takes the rest.
 
 What has to be made again is not made from nothing. `run`, `page`, `compose`, `build` and `link` keep what was proved
-and checked of each function, and its code, in one [pack](../compiler/whole/packs.puck) for each thing that is built: an
-edit proves and translates the functions that it reaches. `link` keeps the program too, and takes it where the sources
+and checked of each function, what the [passes](../compiler/passes/keptwalks.puck) made of it, and its code, in one
+[pack](../compiler/whole/packs.puck) for each thing that is built: an edit proves and translates the functions that it
+reaches. `link` keeps the program too, and takes it where the sources
 and what is asked are the same.
 
 All of that lies in `<out>/cache`, for `link` in `cache` beside what it writes, or in the
