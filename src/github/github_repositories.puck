@@ -1,0 +1,194 @@
+/// What a user of GitHub can see of repositories before anything of them is fetched: who the user is, what a repository
+/// is like, its branches and its files, and how a new one begins. All of it goes by the REST API ([GitHubRest]).
+module GitHubRepositories
+import Base64
+import GitHubRest
+import GitIds
+import GitTroubles
+import Jobs
+import JsonSupplies
+import JsonTrees
+import Lists
+import Supplies
+import Texts
+
+/// Who a token is of.
+export struct User { login: [u8] = "" name: [u8] = "" id: u64 = 0 }
+
+/// What a repository is like.
+export struct Repository {
+  /// The owner and the name, with a `/` between them, as GitHub writes them.
+  name: [u8] = ""
+  /// The page for people.
+  page: [u8] = ""
+  /// The branch that visitors see first.
+  branch: [u8] = ""
+  is_private: bool = false
+  /// Whether nobody can write to it any more.
+  is_archived: bool = false
+  /// Whether the user may write to it. Whether the token may is known only when it does.
+  can_write: bool = false
+}
+
+/// A file of a branch.
+export struct File { path: [u8] = "" id: GitIds.Id = GitIds.Id() size: u64 = 0 }
+
+/// Returns the e-mail address by which GitHub knows [who] in a commit without telling anybody a real one.
+export positional fn mail_of(room: &Supplies.Supply, who: User) -> [u8] {
+  return room.joined(stack([room.decimal(who.id), "+", who.login, "@users.noreply.github.com"]))
+}
+
+/// Returns whether [name] can be an owner and a repository with a `/` between them. It goes into addresses, so nothing
+/// else may be in it.
+export positional fn is_name(name: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = name))
+  let owner = r.read_part('/')
+  return is_word(owner) and is_word(r.rest) and length(name) <= most_name
+}
+
+const most_name: u64 = 200
+
+positional fn is_word(text: [u8]) -> bool {
+  return text != ""
+      and text != "."
+      and text != ".."
+      and all(for c in text { Texts.is_letter(c = c) or Texts.is_digit(c = c) or c == '-' or c == '_' or c == '.' })
+}
+
+example {
+  is_name("a/b.c") and is_name("A-1/b_2") and not is_name("a") and not is_name("a/") and not is_name("/b")
+  not is_name("a/b/c") and not is_name("a/..") and not is_name("a/b?c") and not is_name("a/b c") and not is_name("")
+}
+
+/// Asks who the user is.
+export positional fn user_of(g: &GitHubRest.Api, j: &Jobs.Job, to: &User, why: &GitTroubles.Trouble) -> bool {
+  if not g.get(&j, "/user") { return g.refuse(&j, &why, "GitHub does not know this key") }
+  to = User(
+    login = g.said.text_of("login") else "",
+    name = g.said.text_of("name") else "",
+    id = g.said.amount_of("id") else 0,
+  )
+  return to.login != "" or GitTroubles.refuse(&why, .server, "GitHub does not say who the user is", "")
+}
+
+/// Asks what the repository [name] is like.
+export positional fn look(
+  g: &GitHubRest.Api,
+  j: &Jobs.Job,
+  name: [u8],
+  to: &Repository,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  if not is_name(name) { return GitTroubles.refuse(&why, .refused, "this is no name of a repository", name) }
+  if not g.get(&j, j.room.joined(["/repos/", name])) { return g.refuse(&j, &why, "the repository cannot be read") }
+  return read(&g, &to, &why)
+}
+
+positional fn read(g: &GitHubRest.Api, to: &Repository, why: &GitTroubles.Trouble) -> bool {
+  let t = &g.said
+  to = Repository(
+    name = t.text_of("full_name") else "",
+    page = t.text_of("html_url") else "",
+    branch = t.text_of("default_branch") else "",
+    is_private = t.truth(t.member(0, "private")) else false,
+    is_archived = t.truth(t.member(0, "archived")) else false,
+    can_write = t.truth(t.at(0, ["permissions", "push"])) else false,
+  )
+  return is_name(to.name) or GitTroubles.refuse(&why, .server, "GitHub does not say what the repository is", "")
+}
+
+/// Makes a new repository of the user with this [name], and with nothing in it.
+export positional fn make(
+  g: &GitHubRest.Api,
+  j: &Jobs.Job,
+  name: [u8],
+  is_private: bool,
+  to: &Repository,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  if not is_word(name) { return GitTroubles.refuse(&why, .refused, "this is no name of a repository", name) }
+  let end = if is_private then "\",\"private\":true}" else "\",\"private\":false}"
+  let body = j.room.joined(["{\"name\":\"", name, end])
+  if not g.send(&j, "POST", "/user/repos", body, true) {
+    return g.refuse(&j, &why, "GitHub did not make the repository")
+  }
+  return read(&g, &to, &why)
+}
+
+/// Begins a repository without any commit: with [text] in the file `README.md`. GitHub takes no folders and commits of
+/// anybody before there is a first one, which it has to make itself.
+export positional fn begin(
+  g: &GitHubRest.Api,
+  j: &Jobs.Job,
+  name: [u8],
+  message: [u8],
+  text: [u8],
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let to: &[u8] = j.room.zeros(Base64.encoded_length(clamp(length(text)), .plain))
+  let coded = Base64.encode(bytes = text, to = &to, form = .plain) else {
+    return GitTroubles.refuse(&why, .no_memory, "", "")
+  }
+  let said = JsonSupplies.text_of(value = message, indent = 0, more = &j.room) else "\"\""
+  let body = j.room.joined(["{\"message\":", said, ",\"content\":\"", coded, "\"}"])
+  let path = j.room.joined(["/repos/", name, "/contents/README.md"])
+  return g.send(&j, "PUT", path, body, true) or g.refuse(&j, &why, "GitHub did not take the first file")
+}
+
+// So many branches are enough to choose from, and a name can be typed besides.
+const most_pages: u32 = 5
+
+/// Puts the names of the branches of [name] behind [to]. A repository without a commit has none.
+export positional fn branches(
+  g: &GitHubRest.Api,
+  j: &Jobs.Job,
+  name: [u8],
+  to: &Lists.List([u8]),
+  why: &GitTroubles.Trouble,
+) -> bool {
+  for page in 1..=most_pages {
+    let path = j.room.joined(["/repos/", name, "/branches?per_page=100&page=", j.room.decimal(page)])
+    if not g.get(&j, path) { return g.refuse(&j, &why, "the branches cannot be read") }
+    let count = g.said.count_of(0)
+    var one: u32? = g.said.first_of(0)
+    while one != none bound greatest(u32) {
+      j.room.push(&to, j.room.copy(g.said.text(g.said.member(one, "name")) else ""))
+      one = g.said.next(0, one)
+    }
+    if count < 100 { break }
+  }
+  return not j.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+}
+
+/// Puts the files of [branch] behind [to], without what is in them.
+export positional fn files(
+  g: &GitHubRest.Api,
+  j: &Jobs.Job,
+  name: [u8],
+  branch: [u8],
+  to: &Lists.List(File),
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let path = j.room.joined(["/repos/", name, "/git/trees/", GitHubRest.part(&j, branch, false), "?recursive=1"])
+  if not g.get(&j, path) { return g.refuse(&j, &why, "the files cannot be listed") }
+  let is_part = g.said.truth(g.said.member(0, "truncated")) else true
+  if is_part {
+    return GitTroubles.refuse(&why, .too_large, "the repository has more files than GitHub tells at once", name)
+  }
+  let list: u32? = g.said.member(0, "tree")
+  var one: u32? = g.said.first_of(list)
+  while one != none bound greatest(u32) {
+    if (g.said.text(g.said.member(one, "type")) else "") == "blob" {
+      j.room.push(
+        &to,
+        File(
+          path = j.room.copy(g.said.text(g.said.member(one, "path")) else ""),
+          id = GitIds.parse(g.said.text(g.said.member(one, "sha")) else "", .sha1) else GitIds.Id(),
+          size = g.said.amount(g.said.member(one, "size")) else 0,
+        ),
+      )
+    }
+    one = g.said.next(list, one)
+  }
+  return not j.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+}

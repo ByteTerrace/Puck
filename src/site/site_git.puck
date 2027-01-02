@@ -1,0 +1,416 @@
+/// What the workshop does with GitHub, one thing at a time over the files of a world and of its repository. The page
+/// has it as a program of its own (`site_git_program.puck`), which takes these words:
+///
+/// | Words | What it does |
+/// |---|---|
+/// | `look <repository> [folders]` | Says who the key is of, what the repository is like and which branches it has, and with `folders` also what its first branch has. |
+/// | `folders <repository> <branch>` | Says which of its folders have sources. |
+/// | `begin <world> <repository> <branch> <new branch> <message>` | Publishes a world for the first time. |
+/// | `open <world> <repository> <branch> <folder>` | Makes a world of a folder there. |
+/// | `state <world>` | Says where the world is kept and what of it is new, and asks nobody. |
+/// | `publish <world> <message>` | Sends what is new, unless others were there first: then their work comes in. |
+/// | `bring <world>` | Has the work of others come in. |
+/// | `settle <world> <source> <mine, theirs or both>` | Settles a source that both sides changed. |
+/// | `finish <world>` `leave <world>` | Ends the joining of both sides, or gives it up. |
+///
+/// What it says of it is in [SiteGitLines].
+module SiteGit
+import FileSystem
+import GitHistory
+import GitHubRepositories
+import GitIds
+import GitTroubles
+import Jobs
+import Lists
+import Memory
+import SiteGitLines
+import SiteRepositories
+import Surroundings
+import SystemErrors
+import Texts
+
+/// One thing to do.
+export struct Work {
+  d: SiteRepositories.Desk
+  j: ptr
+  words: [[u8]]
+  /// Where its memory comes from.
+  source: Memory.Source
+  /// All that it has said, and whether nobody else hears it.
+  said: Lists.List(u8)
+  is_quiet: bool
+  /// Whether it has said why it does not go on.
+  has_failed: bool
+}
+
+const line_bytes: u32 = 4096
+
+/// Does what [words] say. The files are those of [front] ([SiteRepositories.open]), and [key] and [host] are the token
+/// of the user and another GitHub, which can be empty. The token goes to the API of GitHub alone ([GitHub.token]), and
+/// in no line that is said. Returns whether it is done.
+export positional fn run(
+  w: &Work,
+  j: &Jobs.Job,
+  words: [[u8]],
+  front: [u8],
+  host: [u8],
+  key: [u8],
+  from: &Memory.Source,
+) -> bool {
+  unsafe { w.j = address(j) }
+  w.words = words
+  w.source = from
+  let is_open = w.d.open(&j, front, word(&w, 1), host, key, &from)
+  let is_done = is_open and does(&w, &j)
+  if not is_done and not w.has_failed { tell_failure(&w, is_open) }
+  return is_done
+}
+
+positional fn word(w: &Work, nth: u32) -> [u8] {
+  return w.words[nth] else ""
+}
+
+positional fn does(w: &Work, j: &Jobs.Job) -> bool {
+  let what = word(&w, 0)
+  if what == "look" { return looks(&w, &j) }
+  if what == "folders" { return folders(&w, &j, word(&w, 1), word(&w, 2)) }
+  if what == "begin" { return begins(&w, &j) }
+  if what == "open" { return opens(&w, &j) }
+  let d = &w.d
+  let from = &w.source
+  // Only these write to somebody else, and need to know who does.
+  let asks = what == "publish" or what == "bring" or what == "finish"
+  if asks {
+    step(&w, "Asking GitHub who you are")
+    if not d.meets() { return false }
+  }
+  if not d.opens(&from) { return false }
+  let is_done = acts(&w, what)
+  // Whatever came of it, the page shows how things stand now.
+  let was = stack(d.why)
+  tell_state(&w)
+  d.why = was
+  d.closes()
+  return is_done
+}
+
+positional fn acts(w: &Work, what: [u8]) -> bool {
+  let d = &w.d
+  let from = &w.source
+  if what == "state" { return true }
+  if what == "publish" { return publishes(&w, word(&w, 2), true) }
+  if what == "bring" { return publishes(&w, "", false) }
+  if what == "settle" {
+    let side = word(&w, 3)
+    let how = if side == "theirs" then SiteRepositories.Side.theirs else if side == "both" then .both else .mine
+    return d.settles(word(&w, 2), how, &from)
+  }
+  if what == "finish" { return d.ends_joining(&from) }
+  if what == "leave" { return d.gives_up(&from) }
+  return d.refuse(.refused, "there is no such word", what)
+}
+
+// ---- What the page hears
+
+positional fn say(w: &Work, line: SiteGitLines.Line) {
+  let to = stack(Texts.Writer(to = stack([u8; line_bytes])))
+  SiteGitLines.write(&to, line)
+  w.d.room.push_all(&w.said, to.shortened())
+  if not w.is_quiet { Surroundings.say(to.shortened()) }
+}
+
+positional fn step(w: &Work, what: [u8]) { say(&w, SiteGitLines.Line(what = .step, a = what)) }
+
+positional fn page_of(w: &Work, rest: [[u8]]) -> [u8] {
+  let d = &w.d
+  let front = if d.host == "" then "https://github.com" else d.host
+  return d.room.joined([front, "/", d.repository, d.room.joined(rest)])
+}
+
+// What a server or the disk says as it is, behind a sentence of the page.
+positional fn tell_failure(w: &Work, is_open: bool) {
+  let d = &w.d
+  let why = &d.why
+  var reason = SiteGitLines.Reason.other
+  var text = ""
+  if not is_open {
+    reason = .key
+    text = "That is no key of GitHub. Copy it again, from its first letter to its last."
+  } else if d.g.is_limited and why.kind == .server {
+    reason = .limited
+    let minutes = d.g.again / 60 + 1
+    let how_long = if d.g.again == 0 then "a while" else d.room.joined([d.room.decimal(minutes), " minutes"])
+    let more = if d.g.has_token then "" else " With a key it allows many more."
+    text = d.room.joined(["GitHub takes no more requests from here for now. Try again in ", how_long, ".", more])
+  } else {
+    match why.kind {
+      no_rights {
+        let is_known = d.g.status != 401
+        reason = if is_known then .rights else .key
+        text = if is_known
+            then "GitHub does not let this key write there. Make one for this repository with “Contents: Read and write”, or ask its owner."
+            else "GitHub does not take this key. It may be over, or it was taken back. Make a new one."
+      }
+      network {
+        reason = .network
+        text = "GitHub cannot be reached. Nothing is lost: try again when the connection is back."
+      }
+      absent {
+        if d.g.status == 404 {
+          reason = .absent
+          text = "There is no such repository or branch, or this key does not see it. A private one needs a key that was made for it."
+        }
+      }
+      changed {
+        reason = .late
+        text = "Others changed the branch in this very moment. Nothing was sent and nothing is lost. Publish again."
+      }
+      else { }
+    }
+    if text == "" { text = d.room.copy(GitTroubles.said_of(&why, .sha1, stack([u8; GitTroubles.longest]))) }
+  }
+  // What a server says begins as it likes.
+  let first = d.room.copy(text[0..1] else "")
+  for i in 0..length(first) { first[i] = Texts.uppercase(c = first[i]) }
+  let rest = text[length(first)..] else ""
+  let whole = d.room.joined([first, rest])
+  say(&w, SiteGitLines.Line(what = .failed, a = SiteGitLines.word_of(reason), b = whole))
+}
+
+positional fn fails(w: &Work, reason: SiteGitLines.Reason, text: [u8]) -> bool {
+  w.has_failed = true
+  say(&w, SiteGitLines.Line(what = .failed, a = SiteGitLines.word_of(reason), b = text))
+  return false
+}
+
+positional fn tell_place(w: &Work) {
+  let d = &w.d
+  let page = page_of(&w, ["/tree/", d.branch, "/", d.folder])
+  say(&w, SiteGitLines.Line(what = .place, a = d.repository, b = d.branch, c = d.folder, d = page))
+}
+
+// Where the world is kept, what of it is new, and what is to be settled.
+positional fn tell_state(w: &Work) {
+  let d = &w.d
+  let from = &w.source
+  tell_place(&w)
+  if d.is_joining() {
+    let all = stack(Lists.List(SiteRepositories.Clash))
+    if not d.clashes(&all, &from) { return }
+    for one in all.used() {
+      let text = FileSystem.read(d.room.joined([d.here, "/", one.name]), SiteRepositories.most_all, &d.room, &d.disk)
+          else ""
+      let ours = if GitIds.is_nothing(one.ours) then "gone" else "there"
+      let theirs = if GitIds.is_nothing(one.theirs) then "gone" else "there"
+      say(
+        &w,
+        SiteGitLines.Line(
+          what = .clash,
+          a = one.name,
+          b = ours,
+          c = theirs,
+          d = if SiteRepositories.is_marked(text) then "both" else "",
+        ),
+      )
+    }
+    if all.count == 0 { say(&w, SiteGitLines.Line(what = .clash)) }
+    return
+  }
+  if not d.takes_in() { return }
+  let names = stack(Lists.List([u8]))
+  if not d.changes(&names, &from) { return }
+  for name in names.used() { say(&w, SiteGitLines.Line(what = .changed, a = name)) }
+  let far = d.distance(&from) else GitHistory.Distance()
+  if far.ahead != 0 { say(&w, SiteGitLines.Line(what = .waiting, a = d.room.decimal(far.ahead))) }
+}
+
+// ---- Before there is a repository here
+
+positional fn looks(w: &Work, j: &Jobs.Job) -> bool {
+  let d = &w.d
+  if d.g.has_token {
+    step(&w, "Asking GitHub who you are")
+    if not d.meets() { return false }
+    say(&w, SiteGitLines.Line(what = .user, a = d.user.login))
+  }
+  let name = SiteRepositories.name_in(&d.room, word(&w, 1), d.user.login)
+  if name == "" { return fails(&w, .absent, "Type a repository as owner/name, or paste the address of its page.") }
+  step(&w, "Looking at the repository")
+  let there = stack(GitHubRepositories.Repository)
+  if not GitHubRepositories.look(&d.g, &j, name, &there, &d.why) { return false }
+  let branches = stack(Lists.List([u8]))
+  if not GitHubRepositories.branches(&d.g, &j, there.name, &branches, &d.why) { return false }
+  let traits = d.room.joined([
+    if there.is_private then "private " else "public ", if there.can_write then "writes " else "",
+    if there.is_archived then "archived " else "", if branches.count == 0 then "empty" else ""
+  ])
+  say(&w, SiteGitLines.Line(what = .repository, a = there.name, b = traits, c = there.branch, d = there.page))
+  for one in branches.used() { say(&w, SiteGitLines.Line(what = .branch, a = one)) }
+  return word(&w, 2) != "folders" or branches.count == 0 or folders(&w, &j, there.name, there.branch)
+}
+
+positional fn lists(
+  w: &Work,
+  j: &Jobs.Job,
+  name: [u8],
+  branch: [u8],
+  to: &Lists.List(GitHubRepositories.File),
+) -> bool {
+  step(&w, "Looking at the files")
+  return GitHubRepositories.files(&w.d.g, &j, name, branch, &to, &w.d.why)
+}
+
+positional fn folders(w: &Work, j: &Jobs.Job, name: [u8], branch: [u8]) -> bool {
+  let d = &w.d
+  let files = stack(Lists.List(GitHubRepositories.File))
+  if not lists(&w, &j, name, branch, &files) { return false }
+  let all = stack(Lists.List(SiteRepositories.Folder))
+  SiteRepositories.folders_of(&d.room, files.used(), &all)
+  for one in all.used() {
+    if not SiteRepositories.is_folder(one.path) { continue }
+    let is_large = one.too_large == one.count or one.bytes > SiteRepositories.most_all
+    let how = if is_large then "large" else if one.too_large != 0 then "part" else ""
+    say(&w, SiteGitLines.Line(what = .folder, a = one.path, b = d.room.decimal(one.count), c = how))
+  }
+  return true
+}
+
+// Takes a repository away that came to nothing. What went wrong before stays the reason.
+positional fn drops(w: &Work) -> bool {
+  let d = &w.d
+  d.closes()
+  let _ = FileSystem.remove_all(d.top, &d.room, stack(SystemErrors.Failure))
+  return false
+}
+
+// Publishes a world for the first time: into a folder of its own, next to what is there.
+positional fn begins(w: &Work, j: &Jobs.Job) -> bool {
+  let d = &w.d
+  let from = &w.source
+  let name = word(&w, 2)
+  let own_branch = word(&w, 4)
+  let folder = d.room.joined([SiteRepositories.standard, d.world, "/"])
+  step(&w, "Asking GitHub who you are")
+  if not d.meets() { return false }
+  let branches = stack(Lists.List([u8]))
+  let there = stack(GitHubRepositories.Repository)
+  if not GitHubRepositories.look(&d.g, &j, name, &there, &d.why)
+      or not GitHubRepositories.branches(&d.g, &j, name, &branches, &d.why) {
+    return false
+  }
+  var branch = word(&w, 3)
+  if branches.count == 0 {
+    step(&w, "Beginning the repository")
+    let text = SiteRepositories.readme_of(&d.room, name)
+    if not GitHubRepositories.begin(&d.g, &j, name, "Begin with a README", text, &d.why) { return false }
+    branch = there.branch
+  }
+  if any(for it in branches.used() { it == own_branch }) {
+    return fails(&w, .taken, "There is a branch of that name already. Choose it from the list, or take another name.")
+  }
+  let files = stack(Lists.List(GitHubRepositories.File))
+  if not lists(&w, &j, name, branch, &files) { return false }
+  if any(for it in files.used() { Texts.starts_with(text = it.path, front = folder) }) {
+    return fails(
+      &w,
+      .taken,
+      d.room.joined([
+        "The repository has something in ", folder,
+        " already. Open it from GitHub to go on with that, or give this world another name."
+      ]),
+    )
+  }
+  step(&w, "Getting the branch")
+  if not d.connect(name, branch, own_branch, folder, [], &from) { return false }
+  step(&w, "Sending the world")
+  if not d.takes_in() or not d.commits(word(&w, 5), &from) or not d.sends(own_branch != "", &from) { return drops(&w) }
+  tell_sent(&w, own_branch != "")
+  tell_state(&w)
+  d.closes()
+  return true
+}
+
+positional fn tell_sent(w: &Work, is_new: bool) {
+  let d = &w.d
+  let head = d.refs.resolve(&d.r, "HEAD", &d.why) else { return }
+  let digits = d.room.copy(GitIds.digits(head.id, .sha1, stack([u8; GitIds.most_digits])))
+  let compare = if is_new then page_of(&w, ["/compare/", d.branch, "?expand=1"]) else ""
+  say(&w, SiteGitLines.Line(what = .sent, a = page_of(&w, ["/commit/", digits]), b = compare))
+}
+
+positional fn opens(w: &Work, j: &Jobs.Job) -> bool {
+  let d = &w.d
+  let from = &w.source
+  let folder = word(&w, 4)
+  let files = stack(Lists.List(GitHubRepositories.File))
+  // Without a key nobody is asked who they are: a public repository is open to all.
+  if d.g.has_token and not d.meets() { return false }
+  if not lists(&w, &j, word(&w, 2), word(&w, 3), &files) { return false }
+  let without = stack(Lists.List(GitHubRepositories.File))
+  var bytes: u64 = 0
+  var count: u32 = 0
+  for one in files.used() {
+    let rest = stack(Texts.Cursor(rest = one.path))
+    if not rest.consume_prefix(folder) or Texts.find(text = rest.rest, part = "/") != none { continue }
+    if not Texts.ends_with(text = rest.rest, end = ".puck") { continue }
+    if one.size > SiteRepositories.most_file {
+      d.room.push(&without, one)
+      say(&w, SiteGitLines.Line(what = .left, a = rest.rest))
+      continue
+    }
+    sat(bytes += one.size)
+    sat(count += 1)
+  }
+  if count == 0 or bytes > SiteRepositories.most_all {
+    return fails(&w, .other, "This folder has no sources that the workshop can hold.")
+  }
+  step(&w, "Getting the sources")
+  if not d.connect(word(&w, 2), word(&w, 3), "", folder, without.used(), &from) { return false }
+  let _ = d.gives_out([]) else { return drops(&w) }
+  tell_state(&w)
+  d.closes()
+  return true
+}
+
+// ---- Publishing what is new
+
+// So often somebody else may be quicker before the page is told.
+const most_turns: u32 = 3
+
+// Has what is new here and there come together, and sends it if [is_sent]. If the work of others changes the world it
+// is not sent before somebody has looked at that.
+positional fn publishes(w: &Work, message: [u8], is_sent: bool) -> bool {
+  let d = &w.d
+  let from = &w.source
+  if d.is_joining() { return d.refuse(.refused, "first settle what both sides changed", "") }
+  let text = if message == "" then d.room.joined(["Change ", d.world]) else message
+  if not d.takes_in() or not d.commits(text, &from) { return false }
+  let is_new = d.is_new_branch()
+  for _ in 0..most_turns {
+    if not is_new {
+      step(&w, "Looking for work of others")
+      if not d.looks(&from) { return false }
+      let far = d.distance(&from) else { return false }
+      if far.behind != 0 {
+        step(&w, "Joining both sides")
+        let came = d.joins(&from) else { return false }
+        match came {
+          clash { return true }
+          sources(count) {
+            say(&w, SiteGitLines.Line(what = .joined, a = d.room.decimal(count)))
+            return true
+          }
+          nothing { }
+        }
+      }
+    }
+    if not is_sent { return true }
+    step(&w, "Sending what is new")
+    if d.sends(is_new, &from) {
+      tell_sent(&w, is_new)
+      return true
+    }
+    if d.why.kind != .changed or is_new { return false }
+  }
+  return false
+}

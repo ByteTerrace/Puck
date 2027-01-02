@@ -6,6 +6,7 @@ import { make, menuKeys, popover, settings } from './desk.js';
 import { layout } from './workshop.js';
 import { sameSource, toolchain } from './toolchain.js';
 import { comparison } from './diff.js';
+import { github } from './github.js';
 export { page } from './site_workshop.js';
 
 const encode = text => new TextEncoder().encode(text), decode = bytes => new TextDecoder().decode(bytes);
@@ -263,7 +264,7 @@ function fileViews(at, fileMenu, diff) {
 
 // One transient menu for the two switchers and the file tree. A context click never
 // opens a different document just to set the target of a destructive operation.
-function menus(at, browserMenu, save_as, manageWorlds, diff) {
+function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
   const { page, editor, hear, worlds } = at;
   const tree = document.querySelector('.desk .files');
   // Puck draws the contents. The browser pairs each trigger with its own top-layer panel.
@@ -389,6 +390,8 @@ function menus(at, browserMenu, save_as, manageWorlds, diff) {
     search.setAttribute('aria-label', search.placeholder);
     item('New world…', () => page.tell('new'));
     item('Import…', () => manage('import'));
+    item('Open from GitHub…', hub.open);
+    item('Publish to GitHub…', hub.publish);
     item('Duplicate world…', () => manage('copy'));
     item('Manage worlds…', manageWorlds);
     for (const own of [true, false]) {
@@ -631,6 +634,7 @@ export async function studio(at) {
     at.tell_worlds();
     at.go(name);
   };
+  const hub = github(at, take);
 
   // What the last step can be taken back with. A later step takes its place, and so does an edit unless [stays].
   let back = null;
@@ -675,15 +679,17 @@ export async function studio(at) {
       .map(([path, bytes]) => [`/worlds/${text}/${path.slice(from.length)}`, bytes]));
     at.change([...own.map(([path]) => [path, null]), ...own.map(([path, bytes]) => [`/worlds/${text}/${path.slice(from.length)}`, bytes])], true);
     kept.write([...saves.map(([path]) => [path, null]), ...saves.map(([path, bytes]) => [at.own_root(text) + path.slice(root.length), bytes])]);
+    await hub.moves(name, text);
     at.tell_worlds();
     at.go(text);
   });
   does('deletes', async () => {
     const name = at.picked(), undo = stand(true);
     await at.stop();
-    const saves = await kept.read(`/out/own/${name}/`);
+    const saves = [...await kept.read(`/out/own/${name}/`), ...await hub.files_of(name)];
     at.change(sources_of(name).map(([path]) => [path, null]), true);
     kept.clear(`/out/own/${name}/`);
+    hub.drops(name);
     at.drop_own(name);
     at.tell_worlds();
     at.go([...worlds.keys()][0]);
@@ -911,7 +917,7 @@ export async function studio(at) {
     }
     tells('Reverted ' + last(path) + '.');
   });
-  const { fileMenu, worldMenu, exportButton } = menus(at, native, save_as, manageWorlds, diff);
+  const { fileMenu, worldMenu, exportButton } = menus(at, native, save_as, manageWorlds, diff, hub);
   const hint = exportButton.title;
   const restore_folders = folders(hear, worldMenu);
   const views = fileViews(at, fileMenu, diff);
