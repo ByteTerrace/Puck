@@ -376,13 +376,24 @@ example {
   is_under("C:/Puck/src/a.puck", "c:/puck") and not is_under("C:/Pucks/a.puck", "c:/puck")
 }
 
+// What of [path] stands behind the checkout at [home], from its `/` on, or `none` if it is not in there.
+positional fn below(path: [u8], home: [u8]) -> [u8]? {
+  if home == "" or not is_under(path, home) { return none }
+  return path[length(Texts.trimmed_end_where(home, (c) { c == '/' }))..]
+}
+
+example {
+  below("/worlds/a/b.puck", "/") == "/worlds/a/b.puck" and below("/c/worlds/a/b.puck", "/c") == "/worlds/a/b.puck"
+  below("D:/c/src/a.puck", "d:/c") == "/src/a.puck" and below("/cc/a.puck", "/c") == none and below("/a", "") == none
+}
+
 // The paths of the program of the checkout that [path] belongs to: of a world its folder, of the library that alone,
 // else the first program of the engine that has it, and for other sources of `src` their folder.
 positional fn words_of_checkout(d: &Desk, path: [u8], to: &Lists.List(Shell.Path)) -> bool {
   let m = &shell(&d)[0]
-  let root = d.home
-  if root == "" or not is_under(path, root) { return false }
-  let rest = path[length(root)..] else ""
+  // A root such as `/`, which a page has, ends with the `/` that the names below bring along.
+  let root = Texts.trimmed_end_where(d.home, (c) { c == '/' })
+  let rest = below(path, d.home) else { return false }
   if Texts.starts_with(text = rest, front = "/worlds/") {
     m.room.push(&to, Shell.Path(text = m.room.joined([root, "/worlds/", Texts.nth_part(rest, '/', 2)])))
     return true

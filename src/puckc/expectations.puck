@@ -644,7 +644,7 @@ export positional fn compare(m: &Shell.Shell, sources: [Spoken], heard: [Heard],
   }
 }
 
-// What is wrong with a message "a and b" of R001 where a case says [line] behind `// says `, and how many codes it says.
+// What is wrong with a message "a and b" of R001 where a case says `line` behind `// says `, and how many codes it says.
 struct Judged { said: [u8] = "" codes: u32 = 0 }
 
 positional fn judged_of(m: &Shell.Shell, line: [u8]) -> Judged {
