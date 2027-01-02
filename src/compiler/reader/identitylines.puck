@@ -241,12 +241,8 @@ positional fn is_call(c: &Writing.Writer, node: u32) -> bool { return target(&c,
 
 // How many calls of functions stand in [node], or only those of [own] if that is one.
 positional fn calls(c: &Writing.Writer, node: u32, own: u32) -> u32 {
-  var all: u32 = 0
-  for at in node..max(node, c.s.tree.node(node).next) {
-    let to = target(&c, at)
-    if to != nowhere and (own == nowhere or to == own) { all = (all + 1) }
-  }
-  return all
+  return count(for at in node..max(node, c.s.tree.node(node).next) where if own == nowhere then is_call(&c, at)
+      else target(&c, at) == own)
 }
 
 // Whether the function [own], which the line stands behind, is on the right side less often than on the left one, and
@@ -266,11 +262,8 @@ positional fn goes_up(c: &Writing.Writer, left: u32, right: u32, own: u32) -> bo
 
 // How often [name] stands in [node] for a value.
 positional fn names(c: &Writing.Writer, node: u32, name: [u8]) -> u32 {
-  var all: u32 = 0
-  for at in node..max(node, c.s.tree.node(node).next) {
-    if c.s.kind(at) == .Name and c.s.word(at, 0) == name { all = (all + 1) }
-  }
-  return all
+  return count(for at in node..max(node, c.s.tree.node(node).next) where c.s.kind(at) == .Name
+      and c.s.word(at, 0) == name)
 }
 
 // The first place in [other] that names [name], or a member of it, of which the left side [left] hands nothing over:

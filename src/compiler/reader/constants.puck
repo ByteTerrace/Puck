@@ -348,7 +348,7 @@ export positional fn begun(c: &Writing.Writer, part: Types.Part) -> u32 depth De
   for one in c.s.parts(part.type) {
     let own = begun(&c, one)
     if own == nowhere { return nowhere }
-    for k in 0..length(c.draft.atoms_of(one.type)) { c.draft.room.push(&all, c.draft.atom(own, sat(u32(k)))) }
+    c.draft.push_atoms(own, 0, one.type, &all)
   }
   return c.draft.make(part.type, all.used())
 }

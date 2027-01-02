@@ -7,7 +7,6 @@
 module EntraTokens
 import Admissions
 import Credentials
-import Decimals
 import EntraApps
 import EntraTenants
 import Http
@@ -15,10 +14,10 @@ import HttpMessages
 import HttpRequests
 import Instants
 import Jobs
-import Json
 import JsonTrees
 import Jwts
 import Lists
+import ManagedIdentities
 import Secrets
 import Texts
 import Urls
@@ -176,28 +175,14 @@ export positional fn why_of(code: [u8], other: Jobs.Why) -> Jobs.Why {
   return if code == "temporarily_unavailable" then .busy else other
 }
 
-// Reads a nonnegative count of seconds from a JSON number or string, checking all fractional digits.
-positional fn whole_seconds(d: &JsonTrees.Tree, name: [u8]) -> u64? {
-  let field: u32? = d.member(0, name)
-  let text = if d.kind(field) == .number then d.digits(field) else (d.text(field) else "")
-  let number = Decimals.read(text, 0)
-  if number.end == 0 or number.end != length(text) or number.is_negative { return none }
-  if let whole = Json.whole(Json.look(text)) {
-    let seconds: u64 = whole else { return none }
-    return seconds
-  }
-  if any(for c in text { c == 'e' or c == 'E' }) { return none }
-  return Texts.parse_u64(text = Texts.nth_part(text, '.', 0))
-}
-
 // Both intervals start at the same reading, even across a change of second.
 positional fn set_times(now: Instants.Instant, d: &JsonTrees.Tree, to: &Admissions.Grant) -> bool {
-  let life = whole_seconds(&d, "expires_in") else { return false }
+  let life = ManagedIdentities.seconds_in(&d, d.member(0, "expires_in")) else { return false }
   if life == 0 { return false }
   let end = now.plus_seconds(life) else { return false }
   to.expires = end
   to.refresh_at = none
-  if let early = whole_seconds(&d, "refresh_in") {
+  if let early = ManagedIdentities.seconds_in(&d, d.member(0, "refresh_in")) {
     if early > 0 and early < life { to.refresh_at = now.plus_seconds(early) }
   }
   return true

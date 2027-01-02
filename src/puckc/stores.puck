@@ -1223,7 +1223,7 @@ export positional fn is_right(m: &Shell.Shell, path: [u8], text: [u8], head: &Re
   // The bytes of a seat can be long.
   let shown = all[0..min(length(all), 160)]
   let blanks: &[u8] = m.room.zeros(min(sat(r.wrong_column - 1), 160))
-  for i in 0..length(blanks) { blanks[i] = ' ' }
+  Views.fill(to = blanks, value = ' ')
   Shell.warn(m.room.joined([
     "  ", line, " | ", shown, "\n  ", blanks[0..min(length(line), length(blanks))], "   ", blanks, "^\n"
   ]))
@@ -1510,11 +1510,6 @@ positional fn is_started(m: &Shell.Shell, p: &Play, worlds: [Made], family: [u8]
   return false
 }
 
-positional fn until_zero(text: [u8]) -> [u8] {
-  let end = first_position(for c in text where c == 0) else { return text }
-  return text[0..end]
-}
-
 // Says the last words of a world: in color on a terminal, and elsewhere without the signs for that (`ESC [ ... m`).
 positional fn say_parting(text: [u8]) {
   if text == "" or Os.show(text = text) { return }
@@ -1601,7 +1596,7 @@ positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept:
         let exports = plan.exports
         for one in exports {
           let all = Holdings.arena_of(bytes)[one.offset..(u64(one.offset) + one.bytes)] else { continue }
-          if one.key == "parting" { say_parting(until_zero(all)) }
+          if one.key == "parting" { say_parting(Texts.nth_part(all, 0, 0)) }
           let at = first_position(for it in kept where it.name == one.key) else { continue }
           if (found[at] else false) {
             let _ = Checkouts.refuse(first = "more than one world exports `", second = one.key, third = "`")
@@ -1639,9 +1634,7 @@ positional fn export_content(all: [u8], name: [u8], exports: [Blueprints.Export]
     let count = Views.read_number(bytes, 0, field.bytes, 0u32)
     return all[0..count] else none
   }
-  var end = length(all)
-  while end > 0 and all[end - 1] == 0 bound greatest(u32) { end -= 1 }
-  return all[0..end]
+  return Texts.trimmed_end_where(all, (c) { c == 0 })
 }
 
 example {
@@ -1690,20 +1683,10 @@ enum Source: u8 {
 // says its state at the latest tick, then an entry without a save, then that it never ticked.
 positional fn key_of(m: &Shell.Shell, one: Seen, k: u32) -> Shell.Path {
   let group: [u8] = match one.source { saved_entry, saved, left { "0" } entry { "1" } unticked { "2" } }
-  let back = m.room.decimal(greatest(u64) - one.tick)
-  let zeros_before: [u8] = "00000000000000000000"[0..sat(20 - length(back))] else ""
+  // As many digits as the greatest `u64` has, so that the keys of later ticks come first.
+  let back = Texts.padded(greatest(u64) - one.tick, 20, stack([u8; Texts.longest_number]))
   return Shell.Path(
-    text = m.room.joined([
-      one.name,
-      " ",
-      one.id,
-      group,
-      zeros_before,
-      back,
-      m.room.decimal(u64(one.source)),
-      " ",
-      m.room.decimal(k)
-    ]),
+    text = m.room.joined([one.name, " ", one.id, group, back, m.room.decimal(u64(one.source)), " ", m.room.decimal(k)]),
   )
 }
 
@@ -2102,8 +2085,7 @@ export positional fn world_of(line: [u8]) -> [u8] {
 }
 
 export positional fn found(lines: [Shell.Path], world: [u8]) -> [u8] {
-  for one in lines { if world_of(one.text) == world { return one.text } }
-  return ""
+  return first(for one in lines where world_of(one.text) == world { one.text }) else ""
 }
 
 // The lines of [text] that begin with [front].

@@ -129,12 +129,6 @@ positional fn corner_of(k: u32, q: float32x2) -> float32x3 {
   return (q.x, q.y, 1)
 }
 
-positional fn bits_in(all: u32) -> u32 {
-  var n: u32 = 0
-  for k in 0..Reels.stages { if (all >> k) & 1 == 1 { n += 1 } }
-  return n
-}
-
 pass blocks: graphics(screen, depth) {
   vertex(
     i: vertex_index,
@@ -146,7 +140,7 @@ pass blocks: graphics(screen, depth) {
     let b = latest(play.blocks[k])
     let h = latest(play.homes[b.home])
     let bits = b.done | h.done
-    let stages = bits_in(bits)
+    let stages = popcount(bits)
     let tall = 0.2 + float32(min(stages, 6)) * layer + float32(shown(play.blocks[k].high)) / Reels.steps
     let face = u32(i) / 6
     let c = corner_of(face, quad[u32(i) % 6])

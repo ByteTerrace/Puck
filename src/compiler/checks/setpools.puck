@@ -10,6 +10,7 @@ import Indexes
 import Lists
 import Memory
 import Supplies
+import Views
 
 /// The set without members.
 export const empty: u32 = 0
@@ -77,15 +78,9 @@ export positional fn has(p: &Pool, set: u32, one: u32) -> bool {
   if set == empty { return false }
   if set & single != 0 { return set & most == one }
   let row = p.rows.get(i64(set) - 1) else Row()
-  var low = row.at
-  var end = sat(row.at + row.count)
-  while low < end bound 40 {
-    let middle = low + (end - low) / 2
-    let had = p.members.get(middle) else 0
-    if had == one { return true }
-    if had < one { low = sat(middle + 1) } else { end = middle }
-  }
-  return false
+  let mine: [u32] = p.members.used()[row.at..sat(row.at + row.count)] else []
+  let at = Views.partition_point(items = mine, before = (had) { had < one })
+  return at < length(mine) and mine[at] == one
 }
 
 // The set of the members from [at] on, which stand sorted at the end of the list and leave it if the set is there.

@@ -4,6 +4,7 @@ module EditorCarets
 import EditorDesks
 import EditorTexts
 import Parts
+import Sorts
 
 /// Lets the other carets go.
 export positional fn drop(desk: &EditorDesks.Desk) { desk.other_count = 0 }
@@ -95,15 +96,12 @@ export positional fn in_order(
   let n = desk.now
   if n >= EditorDesks.most_documents { return 0 }
   to[0] = desk.documents[n].text.selection
-  for k in 0..desk.other_count {
-    let it = desk.others[k]
-    var at: u32 in 0..=EditorDesks.most_others = k + 1
-    while at > 0 and to[at - 1].caret > it.caret bound EditorDesks.most_others {
-      to[at] = to[at - 1]
-      at -= 1
-    }
-    to[at] = it
-  }
+  for k in 0..desk.other_count { to[k + 1] = desk.others[k] }
+  Sorts.sort(
+    items = to[0..desk.other_count + 1],
+    scratch = stack([Parts.Selection; EditorDesks.most_others + 1]),
+    less = (a, b) { a.caret < b.caret },
+  )
   return desk.other_count + 1
 }
 

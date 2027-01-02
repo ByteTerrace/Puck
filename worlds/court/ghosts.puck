@@ -5,6 +5,7 @@
 /// what one sees is what one does in another way.
 module CourtGhosts
 import Bounces
+import CourtWindow
 
 input court: Court
 
@@ -82,12 +83,6 @@ example {
   own.now[3] == nowhere
 }
 
-const square: [float32x2] = [(-1, -1), (1, -1), (-1, 1), (-1, 1), (1, -1), (1, 1)]
-
-fn on_screen(p: float32x2, size: float32x2) -> float32x4 {
-  return (p * min(size.x / 32, size.y / 18) * 2 / size, 0, 1)
-}
-
 // The frames of the panes that will fall by themselves, brighter in their last second.
 pass frames: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, much: float32) {
@@ -96,9 +91,9 @@ pass frames: graphics(screen) {
     let when = latest(court.echo[k])
     if when <= clock or latest(court.gone[k]) != 0 { return ((2, 2, 0, 1), (0, 0), 0) }
     let middle = (float32(k % Court.columns) * 1.9 - 14.25, float32(k / Court.columns) * 0.9 - 7.6)
-    let p = square[i] * (0.95, 0.45)
+    let p = CourtWindow.square[i] * (0.95, 0.45)
     let near = 1 - clamp(float32(when - clock) / 60, 0, 1)
-    return (on_screen(p = middle + p, size = screen_size), p, 0.6 + 0.4 * near)
+    return (CourtWindow.on_screen(p = middle + p, size = screen_size), p, 0.6 + 0.4 * near)
   }
   fragment(p: float32x2, much: float32) -> color0 {
     // Ink under the luminous wire keeps it legible on bright glass.
@@ -119,8 +114,8 @@ pass rings: graphics(screen, blend = add) {
     let k = min(u32(n), most - 1)
     let spot = shown(now[k])
     if spot.x > 50 { return ((2, 2, 0, 1), (0, 0)) }
-    let p = square[i] * 0.6
-    return (on_screen(p = spot + p, size = screen_size), p)
+    let p = CourtWindow.square[i] * 0.6
+    return (CourtWindow.on_screen(p = spot + p, size = screen_size), p)
   }
   fragment(p: float32x2) -> color0 {
     let r = sqrt(sum(p * p))

@@ -5,7 +5,6 @@
 module Wrappers
 import Console
 import Lists
-import Paths
 import Phrases
 import Program
 import Registry
@@ -108,7 +107,7 @@ positional fn vendor(name: [u8]) -> [u8] {
 
 // `VK_PIPELINE_STAGE_2` for `VkPipelineStageFlagBits2`: how the names of the values of a type begin.
 positional fn prefix(m: &Program.Program, type: [u8]) -> [u8] {
-  let bare = type[0..sat(length(type) - length(vendor(type)))]
+  let bare = Texts.without_end(text = type, end = vendor(type)) else type
   let to = stack(Lists.List(u8))
   let middle = "FlagBits"
   var at: u64 = 0
@@ -123,7 +122,7 @@ positional fn prefix(m: &Program.Program, type: [u8]) -> [u8] {
     if to.count > 0 and (is_capital or (Texts.is_digit(c = c) and not Texts.is_digit(c = last))) {
       m.room.push(&to, '_')
     }
-    m.room.push(&to, if c >= 'a' and c <= 'z' then c - ('a' - 'A') else c)
+    m.room.push(&to, Texts.uppercase(c = c))
     last = c
     at += 1
   }
@@ -138,30 +137,15 @@ positional fn value_name(m: &Program.Program, group: [u8], value: [u8]) -> [u8] 
   if let at = Texts.find(text = name, part = "_BIT_") {
     name = m.room.joined([name[0..at], name[at + length("_BIT")..]])
   }
-  if Texts.ends_with(text = name, end = "_BIT") { name = name[0..sat(length(name) - 4)] }
+  name = Texts.without_end(text = name, end = "_BIT") else name
   let maker = vendor(group)
-  if maker != "" and Texts.ends_with(text = name, end = m.room.joined(["_", maker])) {
-    name = name[0..sat(length(name) - 4)]
-  }
+  if maker != "" { name = Texts.without_end(text = name, end = m.room.joined(["_", maker])) else name }
   let long = m.room.joined([front, "_"])
   var rest = name[if Texts.starts_with(text = name, front = long) then length(long) else 3..] else ""
-  if Texts.is_digit(c = rest[0] else 'x') { rest = m.room.joined([Paths.name_of(slashed(&m, front)), "_", rest]) }
+  if Texts.is_digit(c = rest[0] else 'x') { rest = m.room.joined([Texts.last_part(front, '_'), "_", rest]) }
   let small: &[u8] = m.room.zeros(length(rest))
-  for i in 0..length(small) {
-    let c = rest[i] else 0
-    small[i] = if c >= 'A' and c <= 'Z' then c + ('a' - 'A') else c
-  }
+  for i in 0..length(small) { small[i] = Texts.lowercase(c = rest[i] else 0) }
   return word(&m, small)
-}
-
-// [text] with `/` for each `_`, so that [Paths.name_of] finds its last word.
-positional fn slashed(m: &Program.Program, text: [u8]) -> [u8] {
-  let made: &[u8] = m.room.zeros(length(text))
-  for i in 0..length(made) {
-    let c = text[i] else { break }
-    made[i] = if c == '_' then '/' else c
-  }
-  return made
 }
 
 // ---- Types
@@ -656,6 +640,6 @@ positional fn small_first(m: &Program.Program, name: [u8]) -> [u8] {
   let made: &[u8] = m.room.zeros(sat(length(name) - 2))
   for i in 0..length(made) { made[i] = name[i + 2] else 0 }
   let first = made[0] else { return "" }
-  made[0] = if first >= 'A' and first <= 'Z' then first + ('a' - 'A') else first
+  made[0] = Texts.lowercase(c = first)
   return made
 }

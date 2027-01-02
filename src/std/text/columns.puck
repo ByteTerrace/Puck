@@ -4,6 +4,7 @@ import Arenas
 import Lists
 import Supplies
 import Texts
+import Utf8
 
 /// [number] with a comma before each three digits, such as `12,000`.
 export positional fn grouped(r: &Supplies.Supply, number: u64) -> [u8] {
@@ -30,7 +31,7 @@ export positional fn few(r: &Supplies.Supply, thousandths: u64, whole: u64) -> [
 }
 
 // The columns that [text] takes: a byte that goes on a character takes none.
-positional fn width(text: [u8]) -> u64 { return count(for c in text where c & 0xC0 != 0x80) }
+positional fn width(text: [u8]) -> u64 { return count(for c in text where not Utf8.is_tail(c)) }
 
 // Puts as many blanks behind [to] as [taken] leaves of [columns].
 positional fn fill(r: &Supplies.Supply, to: &Lists.List(u8), taken: u64, columns: u64) {

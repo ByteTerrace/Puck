@@ -20,6 +20,7 @@ import Pages
 import Pir
 import Polishing
 import Purposes
+import Scouting
 import Shares
 import Supplies
 
@@ -210,7 +211,7 @@ positional fn takes(c: &Edited.Code, at: u32) -> u64 {
   let step = c.step(at)
   let op = step.op
   let type = c.type(if op == .store then c.read_at(at, 0) else c.result(at))
-  let bytes: u32 = type.kind.bytes() * max(u32(type.lanes), 1)
+  let bytes: u32 = Scouting.bytes_of(type)
   let is_wide = type.kind.is_fixed() or type.kind.bytes() > 8
   // A vector takes one register of 32 bytes for each, and a wide number two of 8.
   let parts: u64 = if type.lanes > 1 then Integers.ceil_divide(a = bytes, b = 32)

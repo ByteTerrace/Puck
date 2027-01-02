@@ -1243,10 +1243,9 @@ positional fn fixed(
 
 // Whether the expression [node] names no local of the function.
 positional fn is_of_constants(c: &Writing.Writer, node: u32) -> bool {
-  for at in node..max(node, c.s.tree.node(node).next) {
-    if c.s.kind(at) == .Name and c.draft.find(c.s.name(at, 0)) != nowhere { return false }
-  }
-  return true
+  return not any(for at in node..max(node, c.s.tree.node(node).next) where c.s.kind(at) == .Name {
+    c.draft.find(c.s.name(at, 0)) != nowhere
+  })
 }
 
 // ---- A divisor that is a choice
@@ -1494,8 +1493,8 @@ positional fn brought(c: &Writing.Writer, v: u32, level: u32) -> u32? depth 17 b
   if step.op == .load {
     // Whatever writes behind the load can have what is read here be another number afterwards: a way of the choice, and
     // as well a later part of the divisor, which is worked out before the quotient is.
-    for at in own.of..max(own.of, d.steps.count) {
-      if Core.may_write((d.steps.get(at) else Core.Step()).op) { return none }
+    if any(for at in own.of..max(own.of, d.steps.count) { Core.may_write((d.steps.get(at) else Core.Step()).op) }) {
+      return none
     }
   }
   let all = stack(Lists.List(u32))

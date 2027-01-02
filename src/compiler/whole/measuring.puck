@@ -34,13 +34,12 @@ import CommandLine
 import Commands
 import Cores
 import Cpu
-import Domains
 import Durations
-import Enrolling
 import Examining
 import Excerpts
 import Guarding
 import Hosting
+import Integers
 import Json
 import JsonSupplies
 import Lists
@@ -487,7 +486,7 @@ positional fn plan(w: &Work, m: &Shell.Shell, h: &Making.Making, ask: Ask, again
       if length(made) == 0 { return }
       let one = unsafe { &planned_at(u64(address(made)))[0] }
       unsafe { m.room.push(&rows, u64(address(made))) }
-      let block = block_of(&h, k, test)
+      let block = Pricing.block_name(&h, k, test)
       one.row = Row()
       one.row.name = m.room.joined([name, ".", function, " usual", if block == "" then "" else " ", block])
       one.row.first.name = one.row.name
@@ -508,14 +507,6 @@ positional fn plan(w: &Work, m: &Shell.Shell, h: &Making.Making, ask: Ask, again
   }
 }
 
-// The name of the block [test] of the unit [k], or nothing.
-positional fn block_of(h: &Making.Making, k: u32, test: Modules.Test) -> [u8] {
-  let unit = h.program.units.get(k) else { return "" }
-  let tree = &Sourcing.tree_of(unit)[0]
-  let word = tree.own_name(test.node, 1)
-  return word
-}
-
 // Draws the cases of the `workload` [test] of the unit [k], and with [other] has that function of the module be the
 // second side.
 positional fn draws(
@@ -527,27 +518,14 @@ positional fn draws(
   other: [u8],
   to: &Planned,
 ) {
-  let v = &h.versions
-  let version = first(for one in v.all.used() where one.home == k and one.function == test.function { one }) else {
-    to.row.why = "its block has no code"
+  let at = Pricing.called_by(&h, k, test)
+  if not at.found {
+    to.row.why = at.why
     return
   }
   let steps = &h.steps
-  let f = v.row_of(version.symbol) else {
-    to.row.why = "its block has no code"
-    return
-  }
-  // The last call of the block is what is timed.
-  let body = stack(Pir.Body)
-  if not Pir.show(of = &steps, function = steps.functions.get(f) else Pir.Function(), to = &body) { return }
-  var callee: u32 = 0
-  for step in body.steps { if step.op == .call { callee = step.symbol } }
-  let copy = v.row_of(callee) else {
-    to.row.why = "its last line calls nothing that has code of its own"
-    return
-  }
   let names = stack(Lists.List([u8]))
-  let own = m.room.copy(Pir.text(of = &steps, symbol = callee))
+  let own = m.room.copy(Pir.text(of = &steps, symbol = at.callee))
   m.room.push(&names, own)
   if other != "" {
     let module = of_name(own)
@@ -560,16 +538,9 @@ positional fn draws(
     m.room.push(&names, there)
   }
   to.names = names.used()
-  let i = stack(Domains.Inputs)
-  let of = &(h.program.shown.get(k) else Modules.Shown(name = 0)).module[0] else { return }
-  let why = Enrolling.list(&i, &m.room, Sourcing.table(&h.program), &of, test.function, [])
+  let why = Pricing.gathered(&m.room, &h, k, test, at, pool, w.seed, true, &to.cases) else { return }
   if why != "" {
     to.row.why = why
-    return
-  }
-  let name = m.room.copy(Pir.text(of = &steps, symbol = version.symbol))
-  if not Workloading.gather(&i, &steps, &m.room, f, copy, name, pool, w.seed, true, &to.cases) {
-    to.row.why = "the system gives no memory to draw the cases"
     return
   }
   let cases = &to.cases
@@ -599,7 +570,7 @@ positional fn draws(
   }
   if to.row.why != "" { return }
   to.took = m.room.zeros(cases.stacks.count)
-  let broken = Workloading.measure(&steps, &m.room, copy, &cases, &to.took) else {
+  let broken = Workloading.measure(&steps, &m.room, at.copy, &cases, &to.took) else {
     to.row.why = "the system gives no memory to run the cases"
     return
   }
@@ -617,11 +588,9 @@ positional fn draws(
 
 // What stands in front of the last name of a function: `Module.` of `Module.name`, or nothing.
 positional fn of_name(name: [u8]) -> [u8] {
-  let end = first_position(for c in name where c == '\'') else length(name)
-  let front = name[0..end] else name
-  var at: u64 = 0
-  for k in 0..length(front) { if front[k] == '.' { at = k + 1 } }
-  return front[0..at] else ""
+  let front = plain(name)
+  let dot = Texts.last_position(front, '.') else { return "" }
+  return front[0..dot + 1] else ""
 }
 
 example { of_name("Lists.push'c7.d") == "Lists." and of_name("push") == "" }
@@ -781,17 +750,13 @@ positional fn brand(r: &Supplies.Supply) -> [u8] {
 }
 
 // [name] without what says which version of a function it is.
-positional fn plain(name: [u8]) -> [u8] {
-  let end = first_position(for it in name where it == '\'') else length(name)
-  return name[0..end] else name
-}
+positional fn plain(name: [u8]) -> [u8] { return Texts.nth_part(name, '\'', 0) }
 
 positional fn find(probes: &Lists.List(Probe), side: u32, chains: bool, longest: bool) -> u32 {
-  for k in 0..probes.count {
-    let one = probes.get(k) else { break }
-    if one.side == side and one.chains == chains and one.longest == longest { return k }
-  }
-  return nowhere
+  return first_position(for one in probes.used() where one.side == side
+      and one.chains == chains
+      and one.longest == longest)
+      else nowhere
 }
 
 // Runs the loops of the bench round after round, and says in [row] what they took. [took] has the steps of each case.
@@ -804,8 +769,7 @@ positional fn rounds(w: &Work, b: &Probing.Bench, r: &Supplies.Supply, took: [u6
   w.witness = Probing.address_of(&first, &steps, Probing.witness)
   w.calm = greatest(u64)
   // The cases that take the most steps are the longest.
-  var most: u64 = 0
-  for one in took { most = max(most, one) }
+  let most = max(for one in took { one }) else 0
   let longest = stack(Lists.List(u32))
   for k in 0..length(took) { if took[k] == most { r.push(&longest, wrap(u32(k))) } }
   let apart = longest.count < b.cases
@@ -916,7 +880,7 @@ positional fn rounds(w: &Work, b: &Probing.Bench, r: &Supplies.Supply, took: [u6
   let loops: &[u64x4] = r.zeros(slots)
   let turn: &[u32] = r.zeros(columns)
   let middles: &[i64] = r.zeros(u64(most_places) * columns)
-  for k in 0..length(middles) { middles[k] = nothing }
+  Views.fill(to = middles, value = nothing)
   var all = Taken(
     cycles = cycles,
     ticks = ticks,
@@ -2194,7 +2158,7 @@ struct NotTold { name: [u8] why: [u8] }
 positional fn told_number(thousandths: i64) -> fixed64? {
   if thousandths == nothing { return none }
   let steps = i128(thousandths) * raw(fixed64(1))
-  let nearest = (if steps < 0 then steps - 500 else steps + 500) / 1000
+  let nearest = Integers.nearest_divide(a = steps, b = 1000)
   return from_raw(i64(clamp(nearest, least(i64), greatest(i64))))
 }
 

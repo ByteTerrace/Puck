@@ -304,12 +304,10 @@ positional fn sign_programs(m: &Program.Program, settings_path: [u8], programs: 
     if not FileSystem.write(one.text, signed, .stored, FileSystem.How(), &why) {
       return cannot(&m, "write", one.text, &why)
     }
-    let name = stack([u8; 32])
-    Sha256.hash(data = signed, out = name)
     Console.write("signed ")
     Console.write(one.text)
     Console.write(" ")
-    Console.write(m.room.hex(name))
+    Console.write(Papers.digest_text(&m.room, signed))
     Console.write("\n")
   }
   return 0
@@ -394,9 +392,7 @@ positional fn product(m: &Program.Program, folder: [u8], name: [u8]) -> [u8]? {
     let _ = cannot(&m, "read", path, &why)
     return none
   }
-  let hash = stack([u8; 32])
-  Sha256.hash(data = bytes, out = hash)
-  if m.room.hex(hash) != name {
+  if Papers.digest_text(&m.room, bytes) != name {
     let _ = refuse("`", path, "` is damaged")
     return none
   }
@@ -405,7 +401,7 @@ positional fn product(m: &Program.Program, folder: [u8], name: [u8]) -> [u8]? {
 
 // Puts the digest [name] for [who] behind [to] unless it is there, or it is empty or zero.
 positional fn need(room: &Supplies.Supply, to: &Lists.List(Needed), who: [u8], name: [u8]) {
-  if length(name) != 32 or all(for b in name { b == 0 }) { return }
+  if length(name) != 32 or Views.is_zero(of = name) { return }
   let digits = room.hex(name)
   if any(for one in to.used() { one.who == who and one.name == digits }) { return }
   room.push(&to, Needed(who = who, name = digits))
@@ -624,7 +620,7 @@ positional fn collect_frame(
   if length(name) != 32 { return true }
   need(&m.room, &to, who, name)
   let frame = product(&m, folder, m.room.hex(name)) else { return false }
-  if (frame[0..8] else "") != "PUCKFRM\u{4}" {
+  if not Texts.starts_with(text = frame, front = "PUCKFRM\u{4}") {
     let _ = refuse("FRM05 the plan of `", family, "` has a frame program of another version")
     return false
   }
@@ -681,21 +677,17 @@ positional fn is_complete(m: &Program.Program, products: [Publishing.Product], t
   for one in tables {
     for other in products {
       if other.kind != "world" { continue }
-      let digits = digest_text(&m, other.bytes)
+      let digits = Papers.digest_text(&m.room, other.bytes)
       if any(for it in tables { it.name == one.name and it.plan == digits }) { continue }
-      let is_of_world = any(for it in products { it.kind == "world" and digest_text(&m, it.bytes) == one.plan })
+      let is_of_world = any(for it in products {
+        it.kind == "world" and Papers.digest_text(&m.room, it.bytes) == one.plan
+      })
       if not is_of_world { continue }
       let _ = refuse(m.room.joined(["REL32 the world `", other.name, "` has no code for `"]), one.name, "`")
       return false
     }
   }
   return true
-}
-
-positional fn digest_text(m: &Program.Program, bytes: [u8]) -> [u8] {
-  let name = stack([u8; 32])
-  Sha256.hash(data = bytes, out = name)
-  return m.room.hex(name)
 }
 
 positional fn release(m: &Program.Program, words: [Environment.Argument]) -> u32 {
@@ -716,9 +708,9 @@ positional fn release(m: &Program.Program, words: [Environment.Argument]) -> u32
       is_unsigned = true
       continue
     }
-    let front = "signing="
-    if (word.text[0..length(front)] else "") == front {
-      if not CodeSigning.read(&m, word.text[length(front)..] else "", &stamping.by) { return 1 }
+    let setting = stack(Texts.Cursor(rest = word.text))
+    if setting.consume_prefix("signing=") {
+      if not CodeSigning.read(&m, setting.rest, &stamping.by) { return 1 }
       stamping.signs = true
       continue
     }

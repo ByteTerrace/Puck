@@ -160,9 +160,8 @@ positional fn checked(r: &Run, kept: [u8]) -> Answer? {
 positional fn number_before(line: [u8], end: [u8]) -> u64 {
   let at = Texts.find(text = line, part = end) else { return 0 }
   let front = line[0..at]
-  var from = at
-  while from > 0 and Texts.is_digit(c = front[from - 1] else ' ') bound greatest(u32) { from = sat(from - 1) }
-  return Texts.parse_u64(text = front[from..] else "") else 0
+  let before = Texts.trimmed_end_where(front, (c) { Texts.is_digit(c = c) })
+  return Texts.parse_u64(text = front[length(before)..]) else 0
 }
 
 // ---- A round

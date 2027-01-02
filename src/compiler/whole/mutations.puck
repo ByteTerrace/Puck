@@ -61,13 +61,11 @@ const functions: [Turned] = [
 ]
 
 positional fn turned(sign: [u8]) -> Turned {
-  for one in turns { if one.sign == sign { return one } }
-  return ("", "", "")
+  return first(for one in turns where one.sign == sign { one }) else ("", "", "")
 }
 
 positional fn other(name: [u8]) -> [u8] {
-  for one in functions { if one.sign == name { return one.first } }
-  return ""
+  return first(for one in functions where one.sign == name { one.first }) else ""
 }
 
 struct Listing { item: u32 places: u32 }
@@ -123,8 +121,8 @@ positional fn put_near(
   let places: u32 = first_position(for c in rest where not Texts.is_digit(c = c)) else wrap(u32(length(rest)))
   let digits = rest[0..places] else rest
   if places == 0 or places > 19 { return }
-  var number: u64 = 0
-  for c in digits { number = sat(sat(number * 10) + sat(c - '0')) }
+  // At most 19 digits, which a `u64` holds.
+  let number = wrap(u64(Texts.parse_digits(text = digits) else 0))
   let is_last = all(for c in digits { c == '9' })
   let next: u64 = if is_last then sat(number - 1) else sat(number + 1)
   let head = text[0..sat(whole + 1)] else ""

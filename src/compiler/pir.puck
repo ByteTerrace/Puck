@@ -24,6 +24,7 @@
 /// number for the first in [Step.mark].
 module Pir
 import Arenas
+import Bits
 import Growable
 import Indexes
 import Kinds
@@ -51,13 +52,7 @@ export const most_chained: u32 = 128
 /// [most_leaving] counts them.
 export positional fn arm_depth(nth: u32, arms: u32) -> u32 {
   if arms <= most_chained + 1 { return nth }
-  var left: u32 = sat(arms - 1)
-  var deep: u32 = 0
-  while left != 0 bound 32 {
-    left = left >> 1
-    deep = sat(deep + 1)
-  }
-  return deep
+  return Bits.bit_length(x = sat(arms - 1))
 }
 
 example {
@@ -733,8 +728,7 @@ export fn vector(kind: Kinds.Kind, lanes: u8) -> Type { return Type(kind = kind,
 /// passes make them: no source says what depends on them.
 export positional fn is_broad(of: Type) -> bool {
   let bytes = of.kind.bytes()
-  let whole = of.kind.sort() == .unsigned or of.kind.is_signed()
-  return of.lanes >= 8 and whole and bytes <= 8 and bytes * of.lanes == 64
+  return of.lanes >= 8 and of.kind.is_integer() and bytes <= 8 and bytes * of.lanes == 64
 }
 
 /// Whether [of] is a mask over the lanes of such a value.

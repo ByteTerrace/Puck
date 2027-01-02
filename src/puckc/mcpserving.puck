@@ -747,11 +747,10 @@ positional fn start(m: &Shell.Shell, w: &Work, of: Mcp.Message) {
   let log = m.room.joined([out, ".txt"])
   let texts = unsafe { view_from_pointer(&[u8], at, if at == null then 0 else 65536) }
   let room = stack(Texts.Writer(to = texts))
-  let program = kept(&room, m.room.joined([m.own_path(), "\0"]))
-  r.program = program
-  r.out = kept(&room, out)
-  r.log_path = kept(&room, log)
-  r.arguments = kept(&room, words)
+  r.program = room.keep(m.room.joined([m.own_path(), "\0"])) else ""
+  r.out = room.keep(out) else ""
+  r.log_path = room.keep(log) else ""
+  r.arguments = room.keep(words) else ""
   Shell.make_folders(log)
   unsafe { r.log = Os.open_append(path = address(m.room.joined([log, "\0"]))) }
   if unsafe {
@@ -773,13 +772,6 @@ positional fn start(m: &Shell.Shell, w: &Work, of: Mcp.Message) {
 }
 
 positional fn is_about(c: &Call, run: u32) -> bool { return (c.waits == .start or c.waits == .stop) and c.run == run }
-
-// Copies [text] behind what [to] has, and returns the copy.
-positional fn kept(to: &Texts.Writer, text: [u8]) -> [u8] {
-  let from = to.used
-  to.write(text)
-  return to.to[from..to.used] else ""
-}
 
 // Looks whether the run [r] can be asked by now.
 positional fn is_ready(m: &Shell.Shell, r: &Run) -> bool {

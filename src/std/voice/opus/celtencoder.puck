@@ -1458,36 +1458,17 @@ positional fn aim_rate(
   return min(nb_compressed_bytes, nb_available_bytes)
 }
 
-// Keeps the energies of this frame for the transients and the lost packets of the next ones. The bands outside of
-// [start] and [end] have none. Returns `false` where a band lies outside of what [st] has.
-positional fn remember_energies(st: &State, start: i32, end: i32, nb_ebands: i32, cc: i32, is_transient: i32) -> bool {
-  if is_transient == 0 {
-    let to_23 = &st.old_log_e2[0..]
-    let from_24 = st.old_log_e[0..]
-    OpusMaths.copy(&to_23, from_24, wrap(cc * nb_ebands))
-    let to_25 = &st.old_log_e[0..]
-    let from_26 = st.old_band_e[0..]
-    OpusMaths.copy(&to_25, from_26, wrap(cc * nb_ebands))
-  } else {
-    for i in 0..wrap(cc * nb_ebands) {
-      st.old_log_e[i] = min(st.old_log_e[i], st.old_band_e[i]) else { return false }
-    }
-  }
-  // In case start or end were to change
+// Gives the bands of [band_log_e2], which the long transform made, the scale of those of the short ones. Returns
+// `false` where a band lies outside of it.
+positional fn scale_as_short(band_log_e2: &[i16], end: i32, c_2: i32, lm: i32) -> bool {
   var c: i32 = 0
-  while true bound 65536 else { return false } {
-    for i in 0..start {
-      st.old_band_e[(c * nb_ebands + i)] = 0 else { return false }
-      st.old_log_e2[(c * nb_ebands + i)] = -28672 else { return false }
-      st.old_log_e[(c * nb_ebands + i)] = st.old_log_e2[(c * nb_ebands + i)] else { return false }
-    }
-    for i in end..nb_ebands {
-      st.old_band_e[(c * nb_ebands + i)] = 0 else { return false }
-      st.old_log_e2[(c * nb_ebands + i)] = -28672 else { return false }
-      st.old_log_e[(c * nb_ebands + i)] = st.old_log_e2[(c * nb_ebands + i)] else { return false }
+  while c < c_2 bound 65536 else { return false } {
+    for i in 0..end {
+      band_log_e2[21 * c + i] = wrap(i32(band_log_e2[21 * c + i]) + i32(wrap(i16(lm << 10)) >> 1)) else {
+        return false
+      }
     }
     wrap(c += 1)
-    if c >= cc { break }
   }
   return true
 }
@@ -1537,17 +1518,7 @@ export positional fn encode_with_ec(
     return -1
   }
   frame_size = wrap(frame_size * st.upsample)
-  var lm: i32
-  lm = 0
-  while lm <= 3 bound 65536 else { return 0 } {
-    if i32(120) << lm == frame_size {
-      break
-    }
-    wrap(lm += 1)
-  }
-  if lm > 3 {
-    return -1
-  }
+  let lm = OpusModes.lm_of(frame_size) else { return -1 }
   let m: i32 = wrap(i32(1) << lm)
   let n: i32 = wrap(m * 120)
   var prefilter_mem_at: i32
@@ -1741,14 +1712,7 @@ export positional fn encode_with_ec(
     compute_mdcts(0, &in_, &freq, c_2, cc, lm, st.upsample)
     OpusBands.compute_band_energies(freq, &band_e, eff_end, c_2, lm)
     OpusEnergies.amp2log2(eff_end, end, &band_e, &band_log_e2, c_2)
-    c = 0
-    while c < c_2 bound 65536 else { return 0 } {
-      for i in 0..end {
-        band_log_e2[nb_ebands * c + i] = wrap(i32(band_log_e2[nb_ebands * c + i])
-            + i32(wrap(i16(lm << 10)) >> 1)) else { return 0 }
-      }
-      wrap(c += 1)
-    }
+    if not scale_as_short(&band_log_e2, end, c_2, lm) { return 0 }
   }
   compute_mdcts(short_blocks, &in_, &freq, c_2, cc, lm, st.upsample)
   // This should catch any NaN in the CELT input. Since we're not supposed to see any (they're filtered
@@ -1815,15 +1779,7 @@ export positional fn encode_with_ec(
       compute_mdcts(short_blocks, &in_, &freq, c_2, cc, lm, st.upsample)
       OpusBands.compute_band_energies(freq, &band_e, eff_end, c_2, lm)
       OpusEnergies.amp2log2(eff_end, end, &band_e, &band_log_e, c_2)
-      // Compensate for the scaling of short vs long mdcts
-      c = 0
-      while c < c_2 bound 65536 else { return 0 } {
-        for i in 0..end {
-          band_log_e2[nb_ebands * c + i] = wrap(i32(band_log_e2[nb_ebands * c + i])
-              + i32(wrap(i16(lm << 10)) >> 1)) else { return 0 }
-        }
-        wrap(c += 1)
-      }
+      if not scale_as_short(&band_log_e2, end, c_2, lm) { return 0 }
       tf_estimate[0] = 3277        // 3277 is 0.2 in Q14
     }
   }
@@ -2131,7 +2087,9 @@ export positional fn encode_with_ec(
   if cc == 2 and c_2 == 1 {
     OpusMaths.move_within(&st.old_band_e, wrap(old_band_e_at + nb_ebands), old_band_e_at, nb_ebands)
   }
-  if not remember_energies(&st, start, end, nb_ebands, cc, is_transient) { return 0 }
+  if not OpusEnergies.remember_energies(&st.old_band_e, &st.old_log_e, &st.old_log_e2, start, end, cc, is_transient) {
+    return 0
+  }
   if is_transient != 0 or transient_got_disabled != 0 {
     wrap(st.consec_transient += 1)
   } else {
@@ -2188,10 +2146,8 @@ export positional fn encoder_reset(st: &State) {
     lfe = was.lfe,
     disable_inv = was.disable_inv,
   )
-  for i in 0..42 {
-    st.old_log_e[i] = -28672        // -28 in steps of 1/1024
-    st.old_log_e2[i] = -28672
-  }
+  st.old_log_e = -28672        // -28 in steps of 1/1024
+  st.old_log_e2 = -28672
   st.vbr_offset = 0
   st.delayed_intra = 1
   st.spread_decision = OpusSizes.spread_normal

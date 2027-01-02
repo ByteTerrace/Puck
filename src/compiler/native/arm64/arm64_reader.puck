@@ -15,6 +15,8 @@
 /// not know, ends the call: [Call.cause] says why, and [explain] which instruction, where and at what address.
 module Arm64Reader
 import Arm64Instructions
+import Bits
+import Crcs
 import Texts
 
 /// How a call ended. Up to [instruction] the numbers are those of `Faults.Cause`.
@@ -768,10 +770,7 @@ positional fn shifted(value: u64, how: u32, by: u32, wide: bool) -> u64 {
 // The low 8, 16, 32 or 64 bits of [value] as 64, with zeros above or with their sign, as [option] says.
 positional fn extended(value: u64, option: u32) -> u64 {
   let bits: u32 = 8u32 << (option & 3)
-  if bits == 64 { return value }
-  let low = value & ((1u64 << bits) - 1)
-  if option & 4 == 0 or (low >> (bits - 1)) & 1 == 0 { return low }
-  return low | (all << bits)
+  return if option & 4 == 0 then value & Bits.low_mask(count = bits) else wrap(Bits.signed(value, bits))
 }
 
 // Whether the [bytes] at [at] lie in the [count] bytes at [from].
@@ -876,19 +875,11 @@ positional fn put_at(at: u64, bytes: u32, value: u64) {
 
 positional fn spread(value: u64, bytes: u32) -> u64 { return extended(value, sxtb | (tzcnt(max(bytes, 1)) & 3)) }
 
-// The polynomial of CRC-32C, of Castagnoli, turned round.
-const castagnoli: u64 = 0x82F63B78
-
-// One step of a CRC-32C: [bytes] of [data] into [crc], by the polynomial of Castagnoli turned round, bit by bit (Arm
-// ARM C6.2.136).
+// One step of a CRC-32C: the lowest [bytes] of [data] into [crc] (Arm ARM C6.2.136).
 positional fn checksum(crc: u64, data: u64, bytes: u32) -> u64 {
-  var made = crc & low_word
-  for k in 0..8 * min(bytes, 8) {
-    let bit = (made ^ (data >> (k & 63))) & 1
-    made = made >> 1
-    if bit == 1 { made = made ^ castagnoli }
-  }
-  return made
+  let word = stack([u8; 8])
+  store(u64, word, data)
+  return Crcs.update(state = crc & low_word, data = word[0..min(bytes, 8)], kind = .crc32c)
 }
 
 positional fn field(row: u16, word: u32, letter: u8) -> u32 { return Arm64Instructions.field(row, word, letter) }
@@ -976,7 +967,7 @@ positional fn float_whole(name: u8, a: u32) -> u32 {
     return sign | (if one then one_bits else 0)
   }
   let shift: u32 = (whole_from - exponent) & 31
-  let mask: u32 = (1u32 << shift) - 1
+  let mask: u32 = Bits.low_mask(count = shift)
   let rest = a & mask
   let cut_off = a & ~mask
   if rest == 0 { return a }
@@ -1035,7 +1026,7 @@ positional fn float_from(value: u64, negative: bool) -> u32 {
   }
   let shift = top - fraction_bits
   let kept: u64 = value >> shift
-  let rest = value & ((1u64 << shift) - 1)
+  let rest = value & Bits.low_mask(count = min(shift, 64))
   let half: u64 = 1u64 << (shift - 1)
   let one: u32 = if rest > half or (rest == half and kept & 1 == 1) then 1 else 0
   return sign | wrap(((top + exponent_bias) << fraction_bits) + wrap(u32(kept & fraction_mask)) + one)
@@ -1078,7 +1069,7 @@ positional fn rounded_wide(m: u128, scale: i64, more: bool) -> u64? {
     let shift: u32 = wrap(top - wide_fraction) & 127
     kept = wrap(u64(m >> shift))
     let half: u128 = 1u128 << (wrap(shift - 1) & 127)
-    let rest: u128 = m & wrap((1u128 << shift) - 1)
+    let rest: u128 = m & Bits.low_mask(count = shift)
     if rest > half or (rest == half and (more or kept & 1 == 1)) { kept = wrap(kept + 1) }
     up = i64(shift)
   } else {
@@ -1144,7 +1135,7 @@ positional fn wide_whole(a: u64, wide: bool, nearest: bool) -> u64 {
   if down >= 54 { return 0 }
   let by: u32 = wrap(u32(down)) & 63
   let kept = m >> by
-  let rest = m & wrap((1u64 << by) - 1)
+  let rest = m & Bits.low_mask(count = by)
   let half: u64 = (1u64 << by) >> 1
   let one = nearest and (rest > half or (rest == half and kept & 1 == 1))
   return min(if one then wrap(kept + 1) else kept, most)
@@ -1264,13 +1255,14 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       var top: u32 = 0
       if last >= turn {
         let count = last - turn + 1
-        mask = if count >= 64 then all else (1u64 << count) - 1
+        mask = Bits.low_mask(count = min(count, 64))
         made = (from >> turn) & mask
         top = count - 1
       } else {
         let count = last + 1
         let at = bits - turn
-        mask = ((1u64 << count) - 1) << (at & 63)
+        let ones: u64 = Bits.low_mask(count = min(count, 64))
+        mask = ones << (at & 63)
         made = (from << (at & 63)) & mask
         top = (at + count - 1) & 63
       }
@@ -1314,7 +1306,7 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       let bits = width(wide)
       var made: u64 = 0
       if name == n_rbit {
-        for k in 0..bits { made = made | (((a >> k) & 1) << (bits - 1 - k)) }
+        made = Bits.reverse(x = a) >> (64 - bits)
       } else if name == n_rev or name == n_rev16 or name == n_rev32 {
         // The bytes of each part of 2, 4 or 8 bytes change places.
         let part: u32 = if name == n_rev16 then 2 else if name == n_rev32 then 4 else bits / 8
@@ -1550,7 +1542,7 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       for half in 0..2u32 {
         for at in 0..64 / bits {
           let by = (at * bits) & 63
-          let mask: u64 = if bits == 64 then all else (1u64 << bits) - 1
+          let mask: u64 = Bits.low_mask(count = bits)
           let x = (a[half] >> by) & mask
           let y = (b[half] >> by) & mask
           let one = lane_of(op, x, y, (was[half] >> by) & mask, bits) & mask
@@ -1571,7 +1563,7 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       for half in 0..2u32 {
         for at in 0..64 / bits {
           let by = (at * bits) & 63
-          let mask: u64 = if bits == 64 then all else (1u64 << bits) - 1
+          let mask: u64 = Bits.low_mask(count = min(bits, 64))
           let x = (a[half] >> by) & mask
           var one: u64 = 0
           if name == n_shl {
@@ -1702,7 +1694,7 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
 // What the lanes [x] and [y] of [bits] bits give by the operation [op] of [lane_names]. [was] is the lane of the
 // result before, which `bsl` reads.
 positional fn lane_of(op: u32, x: u64, y: u64, was: u64, bits: u32 in 8..=64) -> u64 {
-  let mask: u64 = if bits == 64 then all else (1u64 << bits) - 1
+  let mask: u64 = Bits.low_mask(count = bits)
   let top: u64 = 1u64 << (bits - 1)
   // With the top bit turned, the order with a sign is the order without one.
   let below = (x ^ top) < (y ^ top)
@@ -1746,18 +1738,18 @@ positional fn lane_of(op: u32, x: u64, y: u64, was: u64, bits: u32 in 8..=64) ->
 // ---- Vectors, lane by lane (Arm ARM C7.2). Lane 0 is the lowest. A step that reads and writes one register reads all of
 // it first.
 
-positional fn ones_of(bits: u32 in 8..=64) -> u64 { return if bits >= 64 then all else (1u64 << bits) - 1 }
-
 // Lane [at] of [bits] bits of the vector register [r].
 positional fn lane(s: &State, r: u32, bits: u32 in 8..=64, at: u32) -> u64 {
   let by = wrap(at * bits)
-  return (s.q[2 * (r & 31) + ((by / 64) & 1)] >> (by & 63)) & ones_of(bits)
+  let mask: u64 = Bits.low_mask(count = bits)
+  return (s.q[2 * (r & 31) + ((by / 64) & 1)] >> (by & 63)) & mask
 }
 
 positional fn set_lane(v: &[u64; 2], bits: u32 in 8..=64, at: u32, value: u64) {
   let by = wrap(at * bits)
   let half = (by / 64) & 1
-  v[half] = (v[half] & ~(ones_of(bits) << (by & 63))) | ((value & ones_of(bits)) << (by & 63))
+  let mask: u64 = Bits.low_mask(count = bits)
+  v[half] = (v[half] & ~(mask << (by & 63))) | ((value & mask) << (by & 63))
 }
 
 // How many bytes of a vector an instruction works on: 8, or 16 where its bit 30 is set.
@@ -1972,7 +1964,7 @@ positional fn each_lane(s: &State, name: u8, word: u32, d: u32, n: u32) -> u32 {
         if bits > 32 { return instruction }
         found = if x == 0 then bits else sat(lzcnt(x) - (64 - bits))
       } else {
-        for k in 0..8u32 { found = found | (((x >> k) & 1) << (7 - k)) }
+        found = Bits.reverse(x = x) >> 56
       }
       set_lane(&made, bits, at, found)
     }
@@ -1992,7 +1984,7 @@ positional fn across(s: &State, name: u8, word: u32, d: u32, n: u32) -> u32 {
     let x = s.lane(n, bits, at)
     found = if name == v_addv then wrap(found + x) else if name == v_umaxv then max(found, x) else min(found, x)
   }
-  s.set_vector(d, found & ones_of(bits), 0)
+  s.set_vector(d, found & Bits.low_mask(count = bits), 0)
   return s.go_on()
 }
 

@@ -218,9 +218,7 @@ positional fn take_url(s: &Server, url: [u8], why: &GitTroubles.Trouble) -> bool
     return GitTroubles.refuse(&why, .refused, "the address is not one of a repository", "")
   }
   s.origin = s.room.copy(url[0..sat(length(url) - length(r.rest) - (if r.rest == "" then 0 else 1))])
-  var end = length(url)
-  while end > 0 and (url[end - 1]) == '/' bound greatest(u32) { end = end - 1 }
-  s.url = s.room.copy(url[0..end])
+  s.url = s.room.copy(Texts.trimmed_end_where(url, (c) { c == '/' }))
   return true
 }
 

@@ -31,12 +31,7 @@ const moonlight: float32x3 = (0.2, 0.33, 0.62)
 const nowhere: float32x4 = (2, 2, 0, 1)
 const corners: [float32x2; 6] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
 
-fn dot3(a: float32x3, b: float32x3) -> float32 { return a.x * b.x + a.y * b.y + a.z * b.z }
-fn cross3(a: float32x3, b: float32x3) -> float32x3 {
-  return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
-}
-fn far3(a: float32x3) -> float32 { return sqrt(a.x * a.x + a.y * a.y + a.z * a.z) }
-fn unit3(a: float32x3) -> float32x3 { return a / max(far3(a = a), 0.0001) }
+fn unit3(a: float32x3) -> float32x3 { return a / max(Vectors.magnitude(v = a), 0.0001) }
 
 // The same corners for a function, which can have no table.
 fn corner_of(k: i32) -> float32x2 {
@@ -94,7 +89,7 @@ pass frame: compute(f_all) {
     let look = shown(game.rush.look) + (0, sin_turns(clock * 13.7) * 0.35 * shake, 0)
     let ahead = unit3(a = look - eye)
     let right = unit3(a = (ahead.z, 0, -ahead.x))
-    let up = cross3(a = ahead, b = right)
+    let up = Vectors.cross3(a = ahead, b = right)
     let zoom: float32 = 1.32
     if n == f_eye { return (eye.x, eye.y, eye.z, 0) }
     if n == f_right { return (right.x, right.y, right.z, zoom * screen_ratio) }
@@ -167,7 +162,12 @@ fn eyes_of(a: float32x4, b: float32x4, c: float32x4, d: float32x4) -> Eyes {
 
 fn seen(v: Eyes, at: float32x3) -> float32x4 {
   let q = at - v.eye
-  return (dot3(a = q, b = v.right) * v.zoom.x, -dot3(a = q, b = v.up) * v.zoom.y, 0.1, dot3(a = q, b = v.ahead))
+  return (
+    Vectors.dot(a = q, b = v.right) * v.zoom.x,
+    -Vectors.dot(a = q, b = v.up) * v.zoom.y,
+    0.1,
+    Vectors.dot(a = q, b = v.ahead)
+  )
 }
 
 // ---- Stones
@@ -275,7 +275,7 @@ fn prism(i: i32, r: float32, half: float32) -> Corner {
 fn turned(v: float32x3, axis: float32x3, turns: float32) -> float32x3 {
   let c = cos_turns(turns)
   let s = sin_turns(turns)
-  return v * c + cross3(a = axis, b = v) * s + axis * (dot3(a = axis, b = v) * (1 - c))
+  return v * c + Vectors.cross3(a = axis, b = v) * s + axis * (Vectors.dot(a = axis, b = v) * (1 - c))
 }
 
 fn stone_corner(i: i32, n: i32, pose: float32x4) -> Corner {
@@ -339,9 +339,9 @@ pass shade: compute(shade_side * shade_side) {
       for j in 0..each {
         let s = stones[k * each + j]
         let c = (s.x, s.y, s.z) - from
-        let t = dot3(a = c, b = d)
+        let t = Vectors.dot(a = c, b = d)
         if t <= 0 { continue }
-        let off = dot3(a = c, b = c) - t * t
+        let off = Vectors.dot(a = c, b = c) - t * t
         if off < (if is_great then 3.4 else 0.8) { most = min(most, t) }
       }
     }
@@ -349,8 +349,8 @@ pass shade: compute(shade_side * shade_side) {
     let hero = frame[f_hero]
     for j in 0..3 {
       let c = (hero.x, hero.y + 0.4 + float32(j) * 0.6, 0) - from
-      let t = dot3(a = c, b = d)
-      if t > 0 and dot3(a = c, b = c) - t * t < 0.12 { most = min(most, t - 0.3) }
+      let t = Vectors.dot(a = c, b = d)
+      if t > 0 and Vectors.dot(a = c, b = c) - t * t < 0.12 { most = min(most, t - 0.3) }
     }
     return most
   }
@@ -377,7 +377,7 @@ fn lit(d: float32x3, soft: float32, map: fn(n: i32 in 0..shade_side * shade_side
   let f = fract(e)
   let x = i32(sat(floor(e.x)))
   let y = i32(sat(floor(e.y)))
-  let r = far3(a = d) - soft
+  let r = Vectors.magnitude(v = d) - soft
   let a: float32 = if map(n = cell_of(x = x, y = y)) > r then 1 else 0
   let b: float32 = if map(n = cell_of(x = sat(x + 1), y = y)) > r then 1 else 0
   let c: float32 = if map(n = cell_of(x = x, y = sat(y + 1))) > r then 1 else 0
@@ -411,7 +411,7 @@ pass air: compute(air_cells) {
     let lamp = frame[f_lamp]
     let mood = frame[f_mood]
     let d = at - (lamp.x, lamp.y, lamp.z)
-    let r2 = dot3(a = d, b = d)
+    let r2 = Vectors.dot(a = d, b = d)
     if at.y < -0.3 { return (0, 0, 0, 0) }
     let drift = noise(p = (at.x * 0.22 - mood.x * 0.5, at.y * 0.3 + at.z * 0.21 + mood.x * 0.2))
     let dense = 0.007 + 0.034 * exp(-at.y * 0.5) * (0.2 + drift * 1.5) + 0.034 * drift * exp(-r2 * 0.006)
@@ -517,17 +517,17 @@ fn solid(
   let mood = by.mood
   let a = by.eye
   let d = (lamp.x, lamp.y, lamp.z) - at
-  let r2 = dot3(a = d, b = d)
+  let r2 = Vectors.dot(a = d, b = d)
   let way = d / sqrt(r2)
   let see = unit3(a = (a.x, a.y, a.z) - at)
   let open = lit(d = -d, soft = 0.9, map = map)
   let falls = lamp.w * 60 / (5 + r2)
-  let bright = max(dot3(a = normal, b = way), 0)
+  let bright = max(Vectors.dot(a = normal, b = way), 0)
   let half = unit3(a = way + see)
-  let shine = pow(max(dot3(a = normal, b = half), 0), 40) * gloss
+  let shine = pow(max(Vectors.dot(a = normal, b = half), 0), 40) * gloss
   let moonward: float32x3 = (0.5, 0.62, -0.6)
-  let edge = pow(1 - max(dot3(a = normal, b = see), 0), 3)
-  let sky = max(dot3(a = normal, b = moonward), 0) * 0.55 + 0.1
+  let edge = pow(1 - max(Vectors.dot(a = normal, b = see), 0), 3)
+  let sky = max(Vectors.dot(a = normal, b = moonward), 0) * 0.55 + 0.1
   return paint * hue(open = mood.y) * (bright * open * falls)
       + hue(open = mood.y) * (shine * open * falls)
       + paint * moonlight * sky
@@ -542,7 +542,7 @@ fn sky_at(ray: float32x3, clock: float32) -> float32x3 {
   let up = d.y
   var c = Cels.mix((0.05, 0.095, 0.21), (0.006, 0.01, 0.034), up * 1.9)
   let m = d - unit3(a = (-0.36, 0.62, 0.72))
-  let r = far3(a = m)
+  let r = Vectors.magnitude(v = m)
   c = c + (0.55, 0.62, 0.78) * (0.05 / (0.05 + r * r * 12) * 0.35)
   if r < 0.13 {
     let spots = noise(p = (m.x, m.y) * 26) * 0.5 + noise(p = (m.x + 3, m.y) * 60) * 0.25
@@ -635,8 +635,8 @@ fn bone_corner(i: i32, a: float32x4, b: float32x4) -> Corner {
   let ring = band + (if c.y > 0 then 1 else 0)
   let turn = (float32((max(i, 0) % 72) / 6) + (if c.x > 0 then 1 else 0)) / 12
   let axis = unit3(a = (b.x - a.x, b.y - a.y + 0.0001, b.z - a.z))
-  let one = unit3(a = cross3(a = axis, b = if abs(axis.y) > 0.9 then (1, 0, 0) else (0, 1, 0)))
-  let other = cross3(a = axis, b = one)
+  let one = unit3(a = Vectors.cross3(a = axis, b = if abs(axis.y) > 0.9 then (1, 0, 0) else (0, 1, 0)))
+  let other = Vectors.cross3(a = axis, b = one)
   let is_first = ring < 4
   let lean = (if is_first then float32(ring) / 3 - 1 else float32(ring - 4) / 3) * 0.25
   let normal = axis * sin_turns(lean) + (one * cos_turns(turn) + other * sin_turns(turn)) * cos_turns(lean)
@@ -702,7 +702,7 @@ fn hide(at: float32x3) -> float32x3 {
 
 // The lantern: thin skin between ribs, with something white in it that beats.
 fn lantern(normal: float32x3, see: float32x3, at: float32x3, lamp: float32x4, mood: float32x4) -> float32x3 {
-  let facing = max(dot3(a = normal, b = see), 0)
+  let facing = max(Vectors.dot(a = normal, b = see), 0)
   let round = fract(atan_like(x = normal.x, z = normal.z) * 14)
   let rib = smoothstep(0.1, 0.2, min(round, 1 - round))
       * smoothstep(0.03, 0.1, abs(fract((at.y - lamp.y) * 0.9 + 0.25) - 0.5))
@@ -727,7 +727,7 @@ fn bone_light(
   let e = by.eye
   let see = unit3(a = (e.x, e.y, e.z) - at)
   if k == 24 { return lantern(normal = normal, see = see, at = at, lamp = by.lamp, mood = by.mood) }
-  let edge = 1 - max(dot3(a = normal, b = see), 0)
+  let edge = 1 - max(Vectors.dot(a = normal, b = see), 0)
   if k == 26 or k == 27 { return hue(open = by.mood.y) * (2.2 + 3 * pow(1 - edge, 2)) + (0.8, 0.5, 0.3) }
   if k == 25 {
     return (0.95, 0.86, 0.66) * (0.35 + edge * 0.5)
@@ -802,19 +802,19 @@ pass water: graphics(screen, depth, blend = over) {
       foam += wave * wave * 0.5 * speckles + exp(-r * r * 1.4) * fades * 0.5
     }
     let h: float32x2 = (at.x - hero.x, at.z)
-    if hero.y < 0.05 { foam += exp(-dot2(a = h, b = h) * 3) * 0.4 * noise(p = (at.x, at.z) * 9 + mood.x * 3) }
+    if hero.y < 0.05 { foam += exp(-Vectors.dot(a = h, b = h) * 3) * 0.4 * noise(p = (at.x, at.z) * 9 + mood.x * 3) }
     let normal = unit3(a = (-slope.x, 1, -slope.y))
     let see = unit3(a = v.eye - at)
     let d = (lamp.x, lamp.y, lamp.z) - at
-    let r2 = dot3(a = d, b = d)
+    let r2 = Vectors.dot(a = d, b = d)
     let way = d / sqrt(r2)
     let open = lit(d = -d, soft = 0.4, map = (at_it) { shade[at_it] })
     let falls = lamp.w * 60 / (5 + r2)
     let half = unit3(a = way + see)
-    let toward = max(dot3(a = normal, b = half), 0)
+    let toward = max(Vectors.dot(a = normal, b = half), 0)
     let light = hue(open = mood.y)
     let glint = light * (pow(toward, 420) * 7 + pow(toward, 60) * 0.22) * open * falls
-    let clear = pow(1 - clamp(dot3(a = normal, b = see), 0, 1), 3)
+    let clear = pow(1 - clamp(Vectors.dot(a = normal, b = see), 0, 1), 3)
     let back = clamp(0.2 + clear * 0.8, 0, 0.94)
     let bed = noise(p = (at.x, at.z) * 0.8) * 0.6 + noise(p = (at.x, at.z) * 3.1) * 0.4
     let floor_is = (0.05, 0.075, 0.09) * (0.4 + bed)
@@ -829,8 +829,6 @@ pass water: graphics(screen, depth, blend = over) {
   }
   draw 6
 }
-
-fn dot2(a: float32x2, b: float32x2) -> float32 { return a.x * b.x + a.y * b.y }
 
 pass stones_above: graphics(screen, depth) {
   vertex(
@@ -929,11 +927,11 @@ pass runner: graphics(screen, depth, blend = over) {
     let lamp = frame[f_lamp]
     let mood = frame[f_mood]
     let d = (lamp.x, lamp.y, lamp.z) - at
-    let r2 = dot3(a = d, b = d)
+    let r2 = Vectors.dot(a = d, b = d)
     let open = lit(d = -d, soft = 1.1, map = (at_it) { shade[at_it] })
     let falls = lamp.w * 60 / (5 + r2)
     // Which way the lantern is on the screen: that side of her burns.
-    let q = (dot3(a = d, b = v.right), dot3(a = d, b = v.up))
+    let q = (Vectors.dot(a = d, b = v.right), Vectors.dot(a = d, b = v.up))
     let way = q / max(Vectors.magnitude(v = q), 0.01)
     let beside = p + way * 0.085
     let other = Pilot.drawn(p = (beside.x * side, beside.y + 1), look = look, sharp = 40)
@@ -1066,7 +1064,7 @@ pass glows: graphics(screen, depth, blend = add) {
 
 fn streak(v: Eyes, a: float32x3, b: float32x3, p: float32x2, size: float32) -> float32x4 {
   let way = a - b
-  let across = unit3(a = cross3(a = way, b = v.ahead))
+  let across = unit3(a = Vectors.cross3(a = way, b = v.ahead))
   let middle = if p.y > 0 then a else b
   return seen(v = v, at = middle + across * (p.x * size) + unit3(a = way) * (p.y * size))
 }

@@ -23,6 +23,7 @@ import CodeNames
 import Supplies
 import Targets
 import Texts
+import Views
 import Wider
 
 // The addresses that each arena of a bench begins with.
@@ -79,13 +80,8 @@ positional fn begins(told: &Texts.Writer, first: [u8], name: [u8], last: [u8]) -
 // Writes the name of an instruction by its [letters], the first of which is in the low byte.
 positional fn put_instruction(told: &Texts.Writer, letters: u128) {
   let made = stack([u8; 16])
-  var count: u32 = 0
-  for k in 0..16u32 {
-    let letter: u8 = wrap(u8((letters >> (8 * k)) & 0xFF))
-    if letter == 0 { break }
-    made[count] = letter else { break }
-    count = (count + 1)
-  }
+  Views.write_number(made, 0, 16, letters)
+  let count = first_position(for c in made where c == 0) else length(made)
   told.write(made[0..count])
 }
 

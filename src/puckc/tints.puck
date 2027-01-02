@@ -8,6 +8,7 @@ import Lists
 import OpenTexts
 import Replies
 import TextChanges
+import Views
 
 const nowhere: u32 = greatest(u32)
 
@@ -45,7 +46,7 @@ export positional fn tokens(d: &OpenTexts.Desk, of: u32, within: Grammar.Span) -
   let tree = unsafe { &OpenTexts.file_at(own.file)[0].tree }
   let count = length(tree.tokens.kinds)
   let all: &[Tint] = r.zeros(count)
-  for k in 0..length(all) { all[k] = Tint(nothing, 0) }
+  Views.fill(to = all, value = Tint(nothing, 0))
   declared(&tree, all)
   named(&d, of, all)
   let starts = r.line_starts(tree.tokens.source)

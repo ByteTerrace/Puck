@@ -6,6 +6,7 @@
 /// Each program says the same twice, with every `match` and `if` in the other spelling. The model goes down the one way
 /// that is taken.
 module ChoicePrograms
+import Bits
 import Decisions
 import Lists
 import SplitMix64
@@ -95,8 +96,8 @@ export struct Program {
 // ---- Numbers. Each lies in 64 bits, with its sign carried on if it has one.
 
 positional fn cut(type: WideNumbers.Type, a: u64) -> u64 {
-  let away = clamp(64 - i64(type.bits), 0, 63)
-  return if type.is_signed then wrap(u64(wrap(i64(a << away)) >> away)) else (a << away) >> away
+  let count = clamp(type.bits, 1, 64)
+  return if type.is_signed then wrap(u64(Bits.signed(a, count))) else a & Bits.low_mask(count = count)
 }
 positional fn lowest(type: WideNumbers.Type) -> i128 {
   return if type.is_signed then wrap(0 - (1i128 << (clamp(type.bits, 1, 64) - 1))) else 0
@@ -188,12 +189,8 @@ positional fn joined(p: &Program, does: Does, a: u32, b: u32) -> u32 {
       clamp(sat(one.high * two.low), -furthest, furthest),
       clamp(sat(one.high * two.high), -furthest, furthest)
     ])
-    own.low = ends[0]
-    own.high = ends[0]
-    for it in ends {
-      own.low = min(own.low, it)
-      own.high = max(own.high, it)
-    }
+    own.low = min(ends[0], ends[1], ends[2], ends[3])
+    own.high = max(ends[0], ends[1], ends[2], ends[3])
   } else if does == .sum {
     own.low = wrap(one.low + two.low)
     own.high = wrap(one.high + two.high)
@@ -216,13 +213,8 @@ positional fn joined(p: &Program, does: Does, a: u32, b: u32) -> u32 {
 // How many bits the size of [a] needs.
 positional fn bits_of(p: &Program, a: u32) -> u32 {
   let one = node(&p, a)
-  var size: u128 = wrap(u128(max(one.high, wrap(0 - one.low), 1)))
-  var all: u32 = 0
-  while size != 0 bound 128 {
-    size = size >> 1
-    all = wrap(all + 1)
-  }
-  return all
+  let size: u128 = wrap(u128(max(one.high, wrap(0 - one.low), 1)))
+  return Bits.bit_length(x = size)
 }
 
 // A sum, a difference or a product of the two, or the smaller or the greater one.

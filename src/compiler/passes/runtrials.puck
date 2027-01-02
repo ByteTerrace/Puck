@@ -212,6 +212,15 @@ export positional fn passed(m: &Pir.Module, from: &Arenas.Arena, order: Polishin
   return not rows.short
 }
 
+/// Fills [memory] and [other], which are as long as each other, with the same bytes, which differ from place to place.
+export positional fn same_bytes(memory: &[u8], other: &[u8]) {
+  for k in 0..min(length(memory), length(other)) {
+    let nth: u32 = wrap(k)
+    memory[k] = wrap(u8(wrap(nth * 2654435761) >> 21))
+    other[k] = memory[k]
+  }
+}
+
 // Fills [memory] with small numbers, and some that are an end of their type.
 positional fn fill(memory: &[u8], seed: u64) {
   for k: u32 in 0..trial_bytes / 4 {

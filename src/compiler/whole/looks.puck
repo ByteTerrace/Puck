@@ -204,10 +204,8 @@ export positional fn without_torn_tests(room: &Supplies.Supply, file: u64, by: &
       found.end = sat(span.start + word_length(source[span.start..] else ""))
       is_first = false
     }
-    let next = next_item(source, span.start)
-    var end = next
-    while end > span.start and (source[sat(end - 1)] else 0) != '}' bound greatest(u32) { end = sat(end - 1) }
-    if end <= span.start { end = next }
+    var end = next_item(source, span.start)
+    if let at = Texts.last_position(source[span.start..end] else "", '}') { end = sat(span.start + wrap(u32(at + 1))) }
     for k in span.start..min(end, u32(length(text))) {
       if let byte = &text[k] { if byte != '\n' and byte != '\r' { byte = ' ' } }
     }
@@ -246,10 +244,8 @@ positional fn test_of(tree: &Grammar.Tree, at: u32) -> u32? {
   return none
 }
 
-positional fn is_letter(c: u8) -> bool { return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_' }
-
 positional fn word_length(text: [u8]) -> u32 {
-  for k in 0..u32(min(length(text), 64)) { if not is_letter(text[k] else ' ') { return k } }
+  for k in 0..u32(min(length(text), 64)) { if not Texts.is_name_start(c = text[k] else ' ') { return k } }
   return u32(min(length(text), 64))
 }
 
@@ -267,7 +263,7 @@ positional fn begins_item(line: [u8]) -> bool {
   let next = line[k] else 0
   if next == '{' { return Texts.has_word(braced, word) }
   if next == '(' { return Texts.has_word(bracketed, word) }
-  return k > n and is_letter(next)
+  return k > n and Texts.is_name_start(c = next)
 }
 
 // Where the next line behind the byte [at] begins an item, or the end of [text].

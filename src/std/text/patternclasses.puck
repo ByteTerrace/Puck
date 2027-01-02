@@ -48,6 +48,8 @@
 module PatternClasses
 import PatternLetters
 import Texts
+import Utf8
+import Views
 
 // ---- The files
 
@@ -59,7 +61,7 @@ const block_file: [u8] = file("unicode/Blocks.txt")
 const alias_file: [u8] = file("unicode/PropertyValueAliases.txt")
 
 // One past the last code point.
-const code_points: u32 = 0x110000
+const code_points: u32 = Utf8.scalar_end
 
 // ---- A line of a file
 
@@ -98,9 +100,6 @@ positional fn code_at(text: [u8], from: u64) -> Code? {
   if end == from or value >= code_points { return none }
   return Code(value = value, end = end)
 }
-
-// What stands from [at] on, and nothing behind the end.
-positional fn from_on(text: [u8], at: u64) -> [u8] { return text[at..] else "" }
 
 // The constants below are made by running these functions while the module is checked. They scan byte by byte and call
 // nothing of the library, so that a constant takes the steps of this loop alone: a constant may take only so many.
@@ -848,7 +847,8 @@ positional fn gather_folds(to: &[u64], text: [u8], part: u32) -> u32? {
 // The gaps of Shell's method that Ciura found to take the fewest comparisons (2001).
 const gaps: [u64] = [1750, 701, 301, 132, 57, 23, 10, 4, 1]
 
-positional fn put_wide(to: &[u64], at: u64, value: u64) -> bool {
+// Stores where the caller knows more of the index than it has to.
+positional fn put_at(to: &[T], at: u64, value: T) -> bool where T in any {
   to[at] = value else { return false }
   return true
 }
@@ -862,10 +862,10 @@ positional fn order(items: &[u64]) {
       while at >= gap bound greatest(u32) {
         let before = items[sat(at - gap)] else { break }
         if before <= one { break }
-        if not put_wide(items, at, before) { break }
+        if not put_at(items, at, before) { break }
         at = sat(at - gap)
       }
-      if not put_wide(items, at, one) { break }
+      if not put_at(items, at, one) { break }
     }
   }
 }
@@ -935,23 +935,16 @@ const folds: [u64; most_folds] = {
   made
 }
 
-// The entry at [i] of the folding, 0 past the last.
-positional fn fold_at(i: u32) -> u64 { return folds[i] else 0 }
-
 /// Returns the next letter that differs from the code point [c] in case alone, or `none` if there is none. Asked again
 /// for what it gave, it comes back to [c] behind all of them.
 export fn next_case(c: u32) -> u32? {
-  var low: u32 = 0
-  var high = most_folds
-  while low < high bound bits(u32) {
-    let middle = low + (high - low) / 2
-    let entry = fold_at(middle)
-    let code = u32((entry >> code_bits) & code_mask)
-    if entry != 0 and code == c { return u32(entry & code_mask) }
-    // The room behind the last entry is zeros.
-    if entry != 0 and code < c { low = (middle + 1) } else { high = middle }
-  }
-  return none
+  // The room behind the last entry is zeros.
+  let at = Views.partition_point(items = folds, before = (entry) {
+    entry != 0 and u32((entry >> code_bits) & code_mask) < c
+  })
+  let entry = folds[at] else { return none }
+  if entry == 0 or u32((entry >> code_bits) & code_mask) != c { return none }
+  return u32(entry & code_mask)
 }
 
 // A set of so few ranges and letters is closed by looking up each of its letters, which takes some twelve steps each,
@@ -1354,11 +1347,6 @@ const most_alias_bytes: u32 = 8192
 // How many parts the file of aliases takes.
 const alias_parts: u32 = 3
 
-positional fn put_name_byte(to: &[u8], at: u32, value: u8) -> bool {
-  to[at] = value else { return false }
-  return true
-}
-
 // Puts into [to] the names of each line of the property `sc` in the part [part] of [text], a file of aliases. Returns
 // how many bytes they are, or `none` if they find no room.
 positional fn gather_aliases(to: &[u8], text: [u8], part: u32) -> u32? {
@@ -1378,10 +1366,10 @@ positional fn gather_aliases(to: &[u8], text: [u8], part: u32) -> u32? {
       semicolon = place_in(line, first, comment, ';')
       let name = line[first..before_blanks(line, first, semicolon)] else ""
       for c in name {
-        if not put_name_byte(to, count, c) { return none }
+        if not put_at(to, count, c) { return none }
         count = sat(count + 1)
       }
-      if not put_name_byte(to, count, if semicolon < comment then ';' else '\n') { return none }
+      if not put_at(to, count, if semicolon < comment then ';' else '\n') { return none }
       count = sat(count + 1)
     }
   }
@@ -1393,7 +1381,7 @@ positional fn append_names(to: &[u8], count: u32, from: [u8]) -> u32 {
   var made = count
   for c in from {
     if c == 0 { break }
-    if not put_name_byte(to, made, c) { break }
+    if not put_at(to, made, c) { break }
     made = sat(made + 1)
   }
   return made
@@ -1427,17 +1415,13 @@ const script_aliases: [u8; most_alias_bytes] = {
 // The long name of the script that [name] is a name of, as [is_name] compares, or `none`. [aliases] has the lines that
 // [gather_aliases] made, and zeros behind them.
 positional fn script_called(aliases: [u8], name: [u8]) -> [u8]? {
-  var rest = aliases
-  while (rest[0] else 0) != 0 bound greatest(u32) {
-    let end = Texts.end_of_part(rest, '\n')
-    let line = rest[0..end]
-    var names = line
-    while names != "" bound greatest(u32) {
-      let one = Texts.end_of_part(names, ';')
-      if is_name(name, names[0..one]) { return Texts.nth_part(line, ';', 1) }
-      names = names[min(one + 1, length(names))..]
+  let lines = stack(Texts.Cursor(rest = aliases))
+  while (lines.rest[0] else 0) != 0 bound greatest(u32) {
+    let line = lines.read_part('\n')
+    let names = stack(Texts.Cursor(rest = line))
+    while names.rest != "" bound greatest(u32) {
+      if is_name(name, names.read_part(';')) { return Texts.nth_part(line, ';', 1) }
     }
-    rest = rest[min(end + 1, length(rest))..]
   }
   return none
 }
@@ -1566,7 +1550,7 @@ export fn add_named(to: &PatternLetters.Draft, name: [u8]) -> bool {
   let equals = Texts.end_of_part(name, '=')
   if equals < length(name) {
     let property = name[0..equals]
-    let value = from_on(name, (equals + 1))
+    let value = name[equals + 1..] else ""
     if is_name(property, "gc") or is_name(property, "General_Category") { return add_category(&to, value) }
     if is_name(property, "sc") or is_name(property, "Script") { return add_listed(&to, value, false) }
     if is_name(property, "blk") or is_name(property, "Block") { return add_listed(&to, value, true) }
@@ -1583,7 +1567,7 @@ export fn add_named(to: &PatternLetters.Draft, name: [u8]) -> bool {
   }
   if add_listed(&to, name, false) { return true }
   let block = behind_in(name) else { return false }
-  return add_listed(&to, from_on(name, block), true)
+  return add_listed(&to, name[block..] else "", true)
 }
 
 // The names of scripts and blocks, with the separators that UAX #44 leaves out anywhere in them.
@@ -1841,20 +1825,16 @@ example {
   for part in 0..alias_parts { gather_aliases(held, alias_file, part) != none }
   count(for c in script_aliases where c == '\n') == used_names(script_begins) + 2
   let draft = stack(PatternLetters.Draft(ranges = stack([PatternLetters.Range; 4096])))
-  var rest: [u8] = script_aliases
+  let lines = stack(Texts.Cursor(rest = script_aliases))
   var shadowed: u32 = 0
-  while (rest[0] else 0) != 0 bound greatest(u32) {
-    let end = Texts.end_of_part(rest, '\n')
-    var names = rest[0..end]
-    while names != "" bound greatest(u32) {
-      let one = Texts.end_of_part(names, ';')
-      let name = names[0..one]
+  while (lines.rest[0] else 0) != 0 bound greatest(u32) {
+    let names = stack(Texts.Cursor(rest = lines.read_part('\n')))
+    while names.rest != "" bound greatest(u32) {
+      let name = names.read_part(';')
       if add_category(&draft, name) or add_property(&draft, name) or is_name(name, "Any") or is_name(name, "ASCII") {
         sat(shadowed += 1)
       }
-      names = names[min(one + 1, length(names))..]
     }
-    rest = rest[min(end + 1, length(rest))..]
   }
   shadowed == 0
 }

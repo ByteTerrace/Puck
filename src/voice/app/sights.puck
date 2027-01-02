@@ -11,6 +11,7 @@ import Docks
 import Durations
 import Engines
 import Faces
+import Fnv
 import Guests
 import Instants
 import Invitations
@@ -28,6 +29,7 @@ import Timers
 import VoiceTalks
 import Texts
 import Utf8
+import Views
 import WholeFiles
 
 // The parts of the window.
@@ -223,7 +225,7 @@ positional fn inner(a: Painters.Area, by: i32 in 0..=1000) -> Painters.Area {
 /// Says something to the user for four seconds.
 export positional fn tell(v: &Ui, text: [u8]) {
   let count = min(length(text), 200)
-  for i in 0..count { v.told[i] = text[i] }
+  Views.copy(to = &v.told, from = text[0..count])
   v.told_count = u32(count)
   v.told_until = v.now.plus(Durations.seconds(4))
   v.is_new = true
@@ -234,7 +236,7 @@ export positional fn tell(v: &Ui, text: [u8]) {
 positional fn hash_of(text: [u8], size: u32, bold: bool) -> u64 {
   // The size goes through the mill first, or a letter at one size would be another letter at the next.
   var h: u64 = wrap((0xCBF29CE484222325 ^ (u64(size) * 2 + (if bold then 1 else 0))) * 0x9E3779B97F4A7C15)
-  for c in text { h = wrap((h ^ c) * 0x100000001B3) }
+  for c in text { h = Fnv.word(hash = h, word = c) }
   return h | 1
 }
 
@@ -412,7 +414,7 @@ positional fn words_in(x: Field) -> [u8] { return x.bytes[0..x.count] }
 
 export positional fn put_words(x: &Field, text: [u8]) {
   let count = min(length(text), field_most)
-  for i in 0..count { x.bytes[i] = text[i] }
+  Views.copy(to = &x.bytes, from = text[0..count])
   x.count = u32(count)
   x.caret = x.count
   x.anchor = x.count
@@ -874,7 +876,7 @@ export positional fn who_shows(e: &Engines.Engine, i: u32 in 0..Circles.people_m
     let v = VoiceTalks.voice_at(&e.talk, k)
     if v >= VoiceTalks.voices_most { continue }
     let one = &e.talk.voices[v]
-    if one.marks & VoiceTalks.shows != 0 and e.talk.clock < sat(one.marked + 48000 * 3) { return k }
+    if one.marks & VoiceTalks.shows != 0 and e.talk.clock < sat(one.marked + Shares.patience) { return k }
   }
   return none
 }
@@ -947,7 +949,7 @@ positional fn marks_of(e: &Engines.Engine, i: u32 in 0..Circles.people_most) -> 
     let v = VoiceTalks.voice_at(&e.talk, k)
     if v >= VoiceTalks.voices_most { continue }
     let one = &e.talk.voices[v]
-    if e.talk.clock < sat(one.marked + 48000 * 3) { all = all | one.marks }
+    if e.talk.clock < sat(one.marked + Shares.patience) { all = all | one.marks }
   }
   return all
 }
@@ -1141,9 +1143,7 @@ positional fn write_size(w: &Texts.Writer, size: u64) {
     w.write_number(size / 1000)
     w.write(" KB")
   } else {
-    w.write_number(size / 1000000)
-    w.write(".")
-    w.write_number(size / 100000 % 10)
+    w.write_steps(size / 100000, 1)
     w.write(" MB")
   }
 }
@@ -1280,8 +1280,7 @@ positional fn draw_message(
 }
 
 positional fn name_of(e: Engines.Engine, who: [u8; 16]) -> u32 in 0..Circles.people_most? {
-  for i in 0..Circles.people_most { if e.circle.people[i].is_there and e.circle.people[i].who == who { return i } }
-  return none
+  return first(for i in 0..Circles.people_most where e.circle.people[i].is_there and e.circle.people[i].who == who)
 }
 
 // The lines of a room from the last one up, as far as there is room.
@@ -1409,8 +1408,8 @@ positional fn draw_time(v: &Ui, f: &Faces.Face, a: Painters.Area, seconds: u64) 
     w.write(if own.days == 1 then " day ago, " else " days ago, ")
   }
   w.write_number(own.hour)
-  w.write(if own.minute < 10 then ":0" else ":")
-  w.write_number(own.minute)
+  w.write(":")
+  w.write_padded(value = own.minute, least = 2)
   let _ = write(&v, &f, a, w.shortened(), u(v, 11), false, dim, .left)
 }
 
@@ -1421,7 +1420,7 @@ positional fn mark_link(v: &Ui, f: &Faces.Face, a: Painters.Area, line: [u8], si
   if not Texts.starts_with(text = rest, front = "https://") and not Texts.starts_with(text = rest, front = "http://") {
     return
   }
-  let long = Texts.find(text = rest, part = " ") else length(rest)
+  let long = Texts.end_of_part(rest, ' ')
   let from = clamp(Faces.caret(&f, line, first, u32(max(size, 1)), false), 0, reach)
   let to = clamp(Faces.caret(&f, line, min(first + long, length(line)), u32(max(size, 1)), false), 0, reach)
   let own = at(a.x + from, a.y, sat(to - from), a.h)
@@ -1600,8 +1599,8 @@ positional fn draw_you(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.A
         let long = Recorders.long(e.recorder) / 1000
         text.write("Stop ")
         text.write_number(long / 60)
-        text.write(if long % 60 < 10 then ":0" else ":")
-        text.write_number(long % 60)
+        text.write(":")
+        text.write_padded(value = long % 60, least = 2)
       } else {
         text.write("Record")
       }

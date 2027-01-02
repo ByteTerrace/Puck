@@ -244,13 +244,13 @@ positional fn write_at(
       desk.closer_count += 1
     }
     is_more = true
-  } else if c == '}' or c == ')' or c == ']' {
+  } else if EditorTints.closes_bracket(c) {
     is_more = align(&desk, n, sat(caret - 1)) or is_more
   } else if gone != 0 and closer_of(gone) != 0 and byte(&text, caret) == closer_of(gone) and is_own {
     desk.put(n, caret, sat(caret + 1), "", .other)
     is_more = true
   }
-  if is_more and with != "\n" and not (c == '}' or c == ')' or c == ']') { text.select(caret, caret) }
+  if is_more and with != "\n" and not EditorTints.closes_bracket(c) { text.select(caret, caret) }
   text.note_selection()
   return Typed(is_taken = true, is_more = is_more, character = c)
 }
@@ -259,18 +259,12 @@ positional fn write_at(
 positional fn takes_closer(text: &EditorTexts.Text, caret: u32, c: u8) -> bool {
   if closer_of(c) == 0 { return false }
   let next = byte(&text, caret)
-  let is_free = next == 0
-      or Texts.is_blank(c = next)
-      or next == ')'
-      or next == ']'
-      or next == '}'
-      or next == ','
-      or next == ';'
+  let is_free = next == 0 or Texts.is_blank(c = next) or EditorTints.closes_bracket(next) or next == ',' or next == ';'
   if not is_free { return false }
   let line = text.line_at(caret)
   let own = text.line(line)
   let tints = stack([EditorTints.Tint; EditorTints.most])
-  let _ = EditorTints.tint(text.bytes_of(own), EditorTints.starts_in_text(text, line), &tints)
+  EditorTints.tint_line(text, line, &tints)
   let at = sat(sat(caret - own.from) - 1)
   let now = tints[at] else .plain
   if now == .comment { return false }
@@ -295,13 +289,13 @@ positional fn blanks_of(text: &EditorTexts.Text, line: u32, to: &[u8; 64]) -> [u
 positional fn opens(text: &EditorTexts.Text, line: u32) -> bool {
   let all = text.line_text(line)
   let tints = stack([EditorTints.Tint; EditorTints.most])
-  let _ = EditorTints.tint(all, EditorTints.starts_in_text(text, line), &tints)
+  EditorTints.tint_line(text, line, &tints)
   var deep: i32 = 0
   for k in 0..min(length(all), EditorTints.most) {
     if tints[k] == .text or tints[k] == .comment or tints[k] == .doc or tints[k] == .link { continue }
     let c = all[k]
-    if c == '{' or c == '(' or c == '[' { deep = deep + 1 }
-    if (c == '}' or c == ')' or c == ']') and deep > 0 { deep = deep - 1 }
+    if EditorTints.opens_bracket(c) { deep = deep + 1 }
+    if EditorTints.closes_bracket(c) and deep > 0 { deep = deep - 1 }
   }
   return deep > 0
 }
@@ -323,7 +317,7 @@ positional fn indent_line(desk: &EditorDesks.Desk, n: u32 in 0..EditorDesks.most
   } else if opens(&text, line - 1) {
     w.write("  ")
     let next = rest[0] else 0
-    if next == '}' or next == ')' or next == ']' {
+    if EditorTints.closes_bracket(next) {
       // The closing bracket goes to a line of its own, and the caret stays between.
       let at = w.used
       w.write("\n")
@@ -377,16 +371,12 @@ positional fn put_around(desk: &EditorDesks.Desk, start: u32, end: u32, with: [u
   text.note_selection()
 }
 
-positional fn text_of(desk: &EditorDesks.Desk) -> &[EditorDesks.Document] {
-  return if desk.now < EditorDesks.most_documents then desk.documents[desk.now..desk.now + 1] else desk.documents[0..0]
-}
-
 /// Inserts an indent at the caret, or indents the selected lines. With [is_back] takes an indent away from them.
 export positional fn tab(desk: &EditorDesks.Desk, is_back: bool) {
   EditorCarets.each(&desk, is_back, () { tab_here(&desk, is_back) })
 }
 positional fn tab_here(desk: &EditorDesks.Desk, is_back: bool) {
-  let one = &text_of(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   let lines = lines_of(&one.text)
   one.text.begin()
   if not is_back and lines.first == lines.last {
@@ -415,7 +405,7 @@ export positional fn comment(desk: &EditorDesks.Desk) {
   EditorCarets.each(&desk, true, () { comment_here(&desk) })
 }
 positional fn comment_here(desk: &EditorDesks.Desk) {
-  let one = &text_of(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   let lines = lines_of(&one.text)
   var column: u32 = greatest(u32)
   var is_all = true
@@ -448,7 +438,7 @@ export positional fn move_lines(desk: &EditorDesks.Desk, is_up: bool) {
   EditorCarets.each(&desk, false, () { move_lines_here(&desk, is_up) })
 }
 positional fn move_lines_here(desk: &EditorDesks.Desk, is_up: bool) {
-  let one = &text_of(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   let text = &one.text
   let lines = lines_of(&text)
   if (is_up and lines.first == 0) or (not is_up and lines.last + 1 >= text.line_count()) { return }
@@ -482,7 +472,7 @@ export positional fn copy_lines(desk: &EditorDesks.Desk, is_up: bool) {
   EditorCarets.each(&desk, false, () { copy_lines_here(&desk, is_up) })
 }
 positional fn copy_lines_here(desk: &EditorDesks.Desk, is_up: bool) {
-  let one = &text_of(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   let text = &one.text
   let lines = lines_of(&text)
   let from = text.line(lines.first).from
@@ -506,7 +496,7 @@ export positional fn delete_lines(desk: &EditorDesks.Desk) {
   EditorCarets.each(&desk, false, () { delete_lines_here(&desk) })
 }
 positional fn delete_lines_here(desk: &EditorDesks.Desk) {
-  let one = &text_of(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   let text = &one.text
   let lines = lines_of(&text)
   let from = text.line(lines.first).from
@@ -543,7 +533,7 @@ export positional fn open_line(desk: &EditorDesks.Desk, is_above: bool) {
   EditorCarets.each(&desk, false, () { open_line_here(&desk, is_above) })
 }
 positional fn open_line_here(desk: &EditorDesks.Desk, is_above: bool) {
-  let one = &text_of(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   let text = &one.text
   let line = text.line_at(text.selection.caret)
   let own = text.line(line)
@@ -566,7 +556,7 @@ positional fn open_line_here(desk: &EditorDesks.Desk, is_above: bool) {
 /// Moves the caret to the first character of its line that is no blank, or to the start of the line if it is there
 /// already. With [selects] the other end of the selection stays.
 export positional fn home(desk: &EditorDesks.Desk, selects: bool) {
-  let one = &text_of(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   let text = &one.text
   let to = home_of(text, text.selection.caret)
   text.select(if selects then text.selection.anchor else to, to)
@@ -584,7 +574,7 @@ export positional fn select_lines(desk: &EditorDesks.Desk) {
   EditorCarets.each(&desk, false, () { select_lines_here(&desk) })
 }
 positional fn select_lines_here(desk: &EditorDesks.Desk) {
-  let one = &text_of(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   let text = &one.text
   let span = text.selected()
   let from = text.line(text.line_at(span.from)).from
@@ -594,7 +584,7 @@ positional fn select_lines_here(desk: &EditorDesks.Desk) {
 
 /// Moves the caret to the partner of the bracket beside it. Returns `false` if there is none.
 export positional fn to_partner(desk: &EditorDesks.Desk) -> bool {
-  let one = &text_of(&desk)[0] else { return false }
+  let one = &EditorDesks.showing(&desk)[0] else { return false }
   let pair = pair_at(desk) else { return false }
   let to = pair.y
   one.text.select(to, to)

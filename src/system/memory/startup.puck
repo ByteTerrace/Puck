@@ -5,7 +5,6 @@ module MemoryStartup implements Startup
 import Pages
 import Paths
 import Services
-import Views
 
 export fn rules() -> Paths.Rules { return .linux }
 
@@ -29,16 +28,11 @@ unsafe fn given(start: ptr) -> Given {
   return view_from_pointer([Given], start, 1)[0]
 }
 
-positional fn told(text: [u8], to: &[u8]) -> Services.Answer {
-  Views.copy(to = to, from = text) else { return Services.Answer(value = length(text)) }
-  return Services.Answer(value = length(text))
-}
-
 export unsafe fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word {
   let own = given(start = start)
   if own.code != 0 { return Services.Word(code = own.code) }
   let word = own.words[from] else { return Services.Word() }
-  return Services.Word(count = told(word, &to).value, next = from + 1)
+  return Services.Word(count = Services.text_answer(word, &to).value, next = from + 1)
 }
 
 export unsafe fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
@@ -46,7 +40,7 @@ export unsafe fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer 
   if own.code != 0 { return Services.Answer(code = own.code) }
   for one in own.variables {
     if (one[0..length(name)] else "") == name and (one[length(name)] else ' ') == '=' {
-      return told(one[length(name) + 1..] else "", &to)
+      return Services.text_answer(one[length(name) + 1..] else "", &to)
     }
   }
   return Services.Answer(code = no_entry)
@@ -54,12 +48,12 @@ export unsafe fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer 
 
 export unsafe fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
   let own = given(start = start)
-  return if own.code != 0 then Services.Answer(code = own.code) else told(own.folder, &to)
+  return if own.code != 0 then Services.Answer(code = own.code) else Services.text_answer(own.folder, &to)
 }
 
 export unsafe fn own_path(start: ptr, to: &[u8]) -> Services.Answer {
   let own = given(start = start)
-  return if own.code != 0 then Services.Answer(code = own.code) else told(own.path, &to)
+  return if own.code != 0 then Services.Answer(code = own.code) else Services.text_answer(own.path, &to)
 }
 
 export unsafe fn open_memory(start: ptr, to: &Pages.System) { }

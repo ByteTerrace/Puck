@@ -12,6 +12,7 @@
 module Elffile
 import Binaries
 import Chips
+import Executables
 import Frametables
 import Integers
 import Memory
@@ -180,7 +181,7 @@ const forms: [Form] = [
 ]
 
 // Where a part lies, and where its title does among the titles.
-struct Part { at: u64 in 0..=Binaries.far = 0 size: u64 in 0..=Binaries.far = 0 title: u32 = 0 }
+struct Part { at: u64 in 0..=Executables.far = 0 size: u64 in 0..=Executables.far = 0 title: u32 = 0 }
 
 // A version of a library that imports ask for, and where its text lies among the strings.
 struct Pair { library: u32 version: Spans.Span text: u32 = 0 }
@@ -188,7 +189,7 @@ struct Pair { library: u32 version: Spans.Span text: u32 = 0 }
 // The file in the making. All of it is written twice. The first time the tape has no room and only counts, and what
 // stands here of parts further on is not known yet. The second time it is.
 struct File {
-  tape: Binaries.Tape
+  tape: Executables.Tape
   parts: [Part; length(forms)]
   // The part that is being written.
   part: Name
@@ -209,9 +210,9 @@ struct File {
   page: u64                 // The most that a page can have on the processor.
 }
 
-positional fn at(f: &File, part: Name) -> u64 in 0..=Binaries.far { return f.parts[u32(part)].at }
+positional fn at(f: &File, part: Name) -> u64 in 0..=Executables.far { return f.parts[u32(part)].at }
 
-positional fn size_of(f: &File, part: Name) -> u64 in 0..=Binaries.far { return f.parts[u32(part)].size }
+positional fn size_of(f: &File, part: Name) -> u64 in 0..=Executables.far { return f.parts[u32(part)].size }
 
 positional fn end_of(f: &File, part: Name) -> u64 { return f.at(part) + f.size_of(part) }
 
@@ -240,7 +241,7 @@ positional fn next(f: &File, part: Name) {
 positional fn next_page(f: &File, part: Name) {
   f.end()
   // A page of ARM64 can have more than a tape aligns to at once.
-  let at = Integers.align_up(x = u64(f.tape.used), to = max(f.page, 1)) else Binaries.far
+  let at = Integers.align_up(x = u64(f.tape.used), to = max(f.page, 1)) else Executables.far
   f.tape.skip(sat(at - f.tape.used))
   f.next(part)
 }
@@ -326,7 +327,7 @@ positional fn put_frames(f: &File, image: &Binaries.Image) {
 
 // ---- The file
 
-positional fn say(t: &Binaries.Tape, tag: i64, value: i64) {
+positional fn say(t: &Executables.Tape, tag: i64, value: i64) {
   t.put_low(tag, 8)
   t.put_low(value, 8)
 }

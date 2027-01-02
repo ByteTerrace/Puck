@@ -66,12 +66,12 @@ export struct Walk {
   cramped: bool        /// Whether moves need room in the frame that is not there.
 }
 
-const push: u16 = row_of("push")
-const pop: u16 = row_of("pop")
-const ret: u16 = row_of("ret")
-const test: u16 = row_of("test")
-const lea: u16 = row_of("lea")
-const add: u16 = row_of("add")
+const push: u16 = Instructions.named("push").row
+const pop: u16 = Instructions.named("pop").row
+const ret: u16 = Instructions.named("ret").row
+const test: u16 = Instructions.named("test").row
+const lea: u16 = Instructions.named("lea").row
+const add: u16 = Instructions.named("add").row
 const with_subtract: u8 = 5
 const with_compare: u8 = 7
 const rsp: u8 = 4
@@ -82,10 +82,6 @@ const r11: u8 = 11
 const stride: u32 = 4032
 // Up to so many pages are touched one by one, and more in a loop.
 const most_touches: u32 = 8
-
-positional fn row_of(name: [u8]) -> u16 {
-  return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
-}
 
 positional fn touch(k: &Walk, base: u8, disp: i32) {
   k.notes.add(Assembler.Note(disp = disp, row = test, size = 4, a = Assembler.memory, b = 0, count = 2, base = base))

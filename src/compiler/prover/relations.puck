@@ -27,6 +27,7 @@ import Bounds
 import Core
 import Edges
 import Integers
+import Intervals
 import Kinds
 import Lists
 import Pir
@@ -73,10 +74,6 @@ const most_gathered: u32 = 4096
 // The longest shift that a sum takes for a factor. A longer one leaves too little of 256 bits for the sum, and is a
 // number of its own.
 const longest_shift: u32 = 200
-
-// How many divisions the common divisor of two numbers of 256 bits takes at most: 1.45 for each bit, for two numbers of
-// Fibonacci that follow each other.
-const most_divisions: u32 = 3 * bits(u256) / 2
 
 // How many facts around a number are told that it lies closer. One that is not told says less, and nothing wrong.
 const most_told_around: u32 = 32
@@ -482,13 +479,7 @@ positional fn follow(r: &Relations, fact: Fact, but: u32) {
 }
 
 /// The greatest whole number that is no more than [a] over [by], which is above zero.
-export positional fn floor(a: Edges.End, by: i256) -> Edges.End {
-  if a.is_far() or by == 1 { return a }
-  let whole = Edges.of(by)
-  let made = a.quotient(whole)
-  let is_below = a.near() < 0 and made.times(whole) != a
-  return if is_below then made.more(-1) else made
-}
+export positional fn floor(a: Edges.End, by: i256) -> Edges.End { return Intervals.floor(a, Edges.of(by)) }
 
 // The greatest that so many [times] a number of [range] can be, or for [is_high] of `false` the least.
 positional fn end_of(range: Bounds.Range, times: i256, is_high: bool) -> Edges.End {
@@ -989,14 +980,7 @@ positional fn common(a: i256, b: i256) -> i256 {
   if a <= greatest(i64) and b <= greatest(i64) and a >= 0 and b >= 0 {
     return Integers.gcd(a = wrap(u64(a)), b = wrap(u64(b)))
   }
-  var x = a
-  var y = b
-  while y > 0 bound most_divisions {
-    let rest = x % y
-    x = y
-    y = rest
-  }
-  return x
+  return wrap(i256(Integers.gcd(a = wrap(u256(a)), b = wrap(u256(b)))))
 }
 
 // [a] over [by], which is above zero. Nearly all of these numbers are small, and a quotient of long ones takes long.
@@ -1458,8 +1442,8 @@ positional fn short_without(
   let fact = r.facts.get(by.fact) else { return .far }
   let other = r.short_facts.get(by.term) else { return .far }
   if not other.is_short { return .unfit }
-  let a = Shorts.size(s.times[nth])
-  let b = Shorts.size(other.times)
+  let a = abs(s.times[nth])
+  let b = abs(other.times)
   let both = if a == 1 or b == 1 then 1 else max(Shorts.common(a, b), 1)
   let times_s = b / both
   let times_fact = a / both

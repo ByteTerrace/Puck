@@ -12,6 +12,7 @@ import MlsWires
 import Spectra
 import Surroundings
 import Timers
+import Views
 import VoiceTalks
 
 export const usual_port: u32 = 18778
@@ -54,9 +55,9 @@ export positional fn allow(n: &Neighbors, yes: bool) {
 
 // Whether a letter came from this machine: 127.0.0.0/8, in the form that IPv6 has for it, or ::1.
 positional fn is_own(from: [u8; 18]) -> bool {
-  for i in 0..10 { if from[i] != 0 { return false } }
+  if not Views.is_zero(of = from[0..10]) { return false }
   if from[10] == 255 and from[11] == 255 { return from[12] == 127 }
-  return from[10] == 0 and from[11] == 0 and from[12] == 0 and from[13] == 0 and from[14] == 0 and from[15] == 1
+  return Views.is_zero(of = from[10..15]) and from[15] == 1
 }
 
 /// Takes what worlds have said and answers it. The caller holds the locks of the circle and of the talk.
@@ -72,7 +73,7 @@ export positional fn step(n: &Neighbors, c: &Circles.Circle, t: &VoiceTalks.Talk
   }
   if n.is_near and now.has_passed(n.heard, patience) {
     n.is_near = false
-    for i in 0..Circles.people_most { n.hearing[i] = VoiceTalks.Hearing() }
+    Views.fill(to = &n.hearing, value = VoiceTalks.Hearing())
   }
   t.has_position = n.is_near
   t.position = n.place
@@ -105,7 +106,7 @@ positional fn take(
   n.heard = now
   n.is_near = true
   n.place = place
-  for i in 0..Circles.people_most { n.hearing[i] = VoiceTalks.Hearing() }
+  Views.fill(to = &n.hearing, value = VoiceTalks.Hearing())
   for _ in 0..min(count, 22) {
     let who = r.take8()
     let loud = r.take8()

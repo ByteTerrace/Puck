@@ -39,12 +39,11 @@ fn thread() -> u64 { return Os.thread_id() }
 // Takes [count] bytes at [text] as the file of the trace would, and looks whether they are whole lines.
 unsafe fn take(given: ptr, text: ptr, count: u64) -> bool {
   let t = &view_from_pointer(&[Trial], given, 1)[0]
-  var rest = view_from_pointer([u8], text, min(count, Traces.room_bytes))
-  if length(rest) == 0 or (rest[sat(length(rest) - 1)] else ' ') != '\n' { let _ = atomic_add(u32, address(t.torn), 1) }
-  while length(rest) > 0 bound Traces.room_bytes {
-    let end = Texts.end_of_part(rest, '\n')
-    let line = rest[0..end]
-    rest = rest[end + 1..] else ""
+  let said = view_from_pointer([u8], text, min(count, Traces.room_bytes))
+  if not Texts.ends_with(text = said, end = "\n") { let _ = atomic_add(u32, address(t.torn), 1) }
+  let lines = stack(Texts.Cursor(rest = said))
+  while lines.rest != "" bound Traces.room_bytes {
+    let line = lines.read_part('\n')
     if not is_whole(line) {
       let _ = atomic_add(u32, address(t.torn), 1)
       continue
@@ -61,7 +60,7 @@ unsafe fn take(given: ptr, text: ptr, count: u64) -> bool {
 // closes. Two lines that were written into each other do not.
 positional fn is_whole(line: [u8]) -> bool {
   let front: [u8] = ",{\"ph\":\""
-  if (line[0..length(front)] else "") != front or (line[sat(length(line) - 1)] else ' ') != '}' { return false }
+  if not Texts.starts_with(text = line, front = front) or not Texts.ends_with(text = line, end = "}") { return false }
   var open: u32 = 0
   // Behind the comma that every line begins with.
   let behind: [u8] = line[1..] else ""

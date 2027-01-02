@@ -98,7 +98,7 @@ export positional fn starts(c: &Writing.Writer, state: &Launch) -> Writing.Found
 export positional fn member_script(c: &Writing.Writer, node: u32, found: Writing.Found, nth: u32) -> Writing.Found {
   if found.is == .place { return Stirring.member_of(&c, found, nth) }
   let callee = c.s.first(node)
-  let name = c.s.tree.tokens.text(Settling.last_token(&c, callee))
+  let name = Naming.last_name(&c.s, callee)
   Scripting.copied(&c, node, c.s.first(callee), name, true, c.s.text(c.s.row(found.type).is.name))
   return c.broken()
 }

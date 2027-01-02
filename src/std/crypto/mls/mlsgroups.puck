@@ -23,6 +23,7 @@ import MlsTrees
 import MlsWires
 import Sha256
 import Surroundings
+import Views
 
 export const id_most: u32 = 64
 export const name_most: u32 = 64
@@ -209,13 +210,13 @@ positional fn put_context(w: &MlsWires.Writer, g: Group, tree_hash: [u8; 32]) {
   w.put_row("")
 }
 
-const zero: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+const zero: [u8; 32] = [for _ in 0..32 { 0 }]
 
 // What a new member is told, from which it and the others make all keys of the epoch.
 positional fn joiner_of(first: [u8; 32], change: [u8; 32], context: [u8], to: &[u8; 32]) -> bool {
   let before = stack([u8; 32])
   let is_made = Hkdf.extract(first, change, &before) and MlsKeys.expand(before, "joiner", context, &to)
-  MlsEpochs.forget(&before)
+  erase(&before)
   return is_made
 }
 
@@ -225,8 +226,8 @@ export positional fn know(g: &Group, id: [u8], secret: [u8]) -> bool {
   for i in 0..2 {
     let one = &g.outside[i]
     if one.id_count != 0 { continue }
-    for k in 0..length(id) { one.id[k] = id[k] }
-    for k in 0..length(secret) { one.secret[k] = secret[k] }
+    Views.copy(to = &one.id, from = id)
+    Views.copy(to = &one.secret, from = secret)
     one.id_count = u32(length(id))
     one.count = u32(length(secret))
     return true
@@ -273,8 +274,8 @@ positional fn welcome_of(joiner: [u8; 32], outside: [u8; 32], to: &MlsEpochs.Key
       and MlsKeys.derive(member, "welcome", &welcome)
       and MlsKeys.expand(welcome, "nonce", "", &to.nonce)
       and MlsKeys.expand(welcome, "key", "", &to.key)
-  MlsEpochs.forget(&member)
-  MlsEpochs.forget(&welcome)
+  erase(&member)
+  erase(&welcome)
   return is_made
 }
 
@@ -288,7 +289,7 @@ positional fn begin_with(g: &Group, epoch: [u8; 32], context: [u8]) -> bool {
       and MlsKeys.derive(epoch, "confirm", &g.confirm)
       and MlsKeys.derive(epoch, "authentication", &g.authenticator)
       and MlsKeys.derive(epoch, "init", &g.first)
-  MlsEpochs.forget(&secret)
+  erase(&secret)
   return is_made
 }
 
@@ -298,8 +299,8 @@ positional fn begin_epoch(g: &Group, joiner: [u8; 32], outside: [u8; 32], contex
   let is_made = Hkdf.extract(joiner, outside, &member)
       and MlsKeys.expand(member, "epoch", context, &epoch)
       and begin_with(&g, epoch, context)
-  MlsEpochs.forget(&member)
-  MlsEpochs.forget(&epoch)
+  erase(&member)
+  erase(&epoch)
   return is_made
 }
 
@@ -320,7 +321,7 @@ positional fn end_transcript(g: &Group, tag: [u8; 32]) {
 export fn begin(g: &Group, id: [u8], own: Hpke.Pair, name: [u8]) -> bool {
   g = Group()
   if length(id) == 0 or length(id) > id_most { return false }
-  for i in 0..length(id) { g.id[i] = id[i] }
+  Views.copy(to = &g.id, from = id)
   g.id_count = u32(length(id))
   let p = stack(Package)
   if not make_package(&p, own, name, 0, greatest(u64)) { return false }
@@ -339,7 +340,7 @@ export fn begin(g: &Group, id: [u8], own: Hpke.Pair, name: [u8]) -> bool {
   let tag = stack([u8; 32])
   if not Surroundings.random(&epoch) or not begin_with(&g, epoch, w.written()) { return false }
   tag_of(g, &tag)
-  MlsEpochs.forget(&epoch)
+  erase(&epoch)
   end_transcript(&g, tag)
   g.is_there = true
   return true
@@ -352,7 +353,7 @@ export positional fn export_secret(g: Group, label: [u8], context: [u8], to: &[u
   let hash = stack([u8; 32])
   Sha256.hash(data = context, out = hash)
   let is_made = MlsKeys.derive(g.exporter, label, &own) and MlsKeys.expand(own, "exported", hash, &to)
-  MlsEpochs.forget(&own)
+  erase(&own)
   return is_made
 }
 
@@ -520,7 +521,7 @@ positional fn read_private(g: Group, e: &MlsEpochs.Epoch, r: &MlsWires.Reader, r
   let count = Surroundings.seal(true, key.key, key.nonce, long, sealed, &room) else { return false }
   let own = stack(MlsWires.Reader(rest = room[0..count] else ""))
   read_body(&own, &to)
-  return not own.is_bad and all(for c in own.rest { c == 0 })
+  return not own.is_bad and Views.is_zero(of = own.rest)
 }
 
 // Reads a message that is not encrypted, only signed and proven (§6.2).
@@ -600,9 +601,8 @@ export fn open(g: &Group, next: &Group, message: [u8], seconds: u64, room: &[u8]
       let own = stack(MlsWires.Reader(rest = m.body))
       let text = own.take_row()
       let skip = length(m.body) - length(text) else { return false }
-      for i in 0..length(text) bound MlsKeys.text_most else { return false } {
-        room[i] = room[skip + i] else { return false }
-      }
+      if length(text) > MlsKeys.text_most { return false }
+      Views.copy_within(items = &room, to = 0, from = skip, count = length(text)) else { return false }
       to.came = .said
       to.count = u32(min(length(text), MlsKeys.text_most))
       return true
@@ -650,7 +650,7 @@ positional fn remember(g: &Group, m: Message, content: [u8]) -> bool {
         or not MlsKeys.name_of("MLS 1.0 Proposal Reference", w.written(), &one.name) {
       return false
     }
-    for k in 0..length(m.body) { one.bytes[k] = m.body[k] }
+    Views.copy(to = &one.bytes, from = m.body)
     one.count = u32(length(m.body))
     one.place = m.place
     return true
@@ -713,8 +713,8 @@ positional fn mix_one(r: &MlsWires.Reader, sum: &Sum) -> bool {
   let before = r.rest
   let _ = read_outside(&r)
   let own = r.passed(before)
-  if r.is_bad or length(own) > 1024 - sum.ids_count { return false }
-  for i in 0..length(own) { sum.ids[sum.ids_count + i] = own[i] else { return false } }
+  if r.is_bad { return false }
+  Views.copy(to = &sum.ids[sum.ids_count..], from = own) else { return false }
   sum.ids_count = min(sum.ids_count + u32(length(own)), 1024)
   sum.outside = sat(sum.outside + 1)
   return true
@@ -773,7 +773,7 @@ positional fn forget_blank(g: &Group) {
   for i in 0..MlsTrees.leaves_most {
     if g.tree.parents[i].is_there { continue }
     g.knows = g.knows & ~(1u64 << i)
-    MlsEpochs.forget(&g.privates[i])
+    erase(&g.privates[i])
   }
 }
 
@@ -785,14 +785,14 @@ positional fn climb(g: &Group, path: MlsTrees.Path, at: u32, secret: &[u8; 32]) 
     let pair = stack(Hpke.Pair)
     let own = (path.nodes[k] / 2) & 63
     if not MlsKeys.derive(secret, "node", &node) or not Hpke.derive(node, &pair) { return false }
-    MlsEpochs.forget(&node)
+    erase(&node)
     if g.tree.parents[own].key != pair.public { return false }
     g.privates[own] = pair.private
     g.knows = g.knows | (1u64 << own)
-    MlsEpochs.forget(&pair.private)
+    erase(&pair.private)
     if not MlsKeys.derive(secret, "path", &node) { return false }
     secret = node
-    MlsEpochs.forget(&node)
+    erase(&node)
   }
   return true
 }
@@ -805,9 +805,7 @@ positional fn receivers(t: MlsTrees.Tree, node: u32, new: u64, to: &MlsTrees.Nod
   for i in 0..all.count {
     let one = u32(all.all[i])
     if one & 1 == 0 and (new >> ((one / 2) & 63)) & 1 == 1 { continue }
-    if to.count >= 128 { return }
-    to.all[to.count] = u8(one & 127)
-    to.count = to.count + 1
+    MlsTrees.push(&to, one)
   }
 }
 
@@ -871,7 +869,7 @@ positional fn take_path(was: Group, g: &Group, c: &Change, from: u32, new: u64, 
         continue
       }
       let made = MlsKeys.decrypt(pair, "UpdatePathNode", context.written(), sent, sealed, &secret) else 0
-      MlsEpochs.forget(&pair.private)
+      erase(&pair.private)
       if made != 32 or not climb(&g, path, k, &secret) { return false }
       is_found = true
     }
@@ -932,8 +930,8 @@ positional fn apply(was: Group, g: &Group, m: Message, c: &Change, content: [u8]
   let outside = stack([u8; 32])
   let is_made = finish(was, &g, m.wire, content, m.signature, secret, sum, &joiner, &outside)
       and Hkdf.is_proof_of(g.confirm, changes_of(g), m.tag)
-  MlsEpochs.forget(&secret)
-  MlsEpochs.forget(&joiner)
+  erase(&secret)
+  erase(&joiner)
   if not is_made { return .nothing }
   let tag = m.tag[0..32] else { return .nothing }
   end_transcript(&g, tag)
@@ -992,8 +990,8 @@ export fn change(g: &Group, next: &Group, wish: Wish, seconds: u64, message: &[u
     }
     one.is_there = true
     one.key = pair.public
-    MlsEpochs.forget(&pair.private)
-    MlsEpochs.forget(&node)
+    erase(&pair.private)
+    erase(&node)
   }
   forget_blank(&next)
   let above = stack([u8; 32])
@@ -1081,10 +1079,10 @@ export fn change(g: &Group, next: &Group, wish: Wish, seconds: u64, message: &[u
     if not put_welcome(next, wish.adds, sum.new, path, secrets, joiner, tag, &w) { return false }
     to.welcome = w.at
   }
-  for i in 0..=MlsTrees.path_most { MlsEpochs.forget(&secrets[i]) }
-  MlsEpochs.forget(&secret)
-  MlsEpochs.forget(&last)
-  MlsEpochs.forget(&joiner)
+  for i in 0..=MlsTrees.path_most { erase(&secrets[i]) }
+  erase(&secret)
+  erase(&last)
+  erase(&joiner)
   return true
 }
 
@@ -1214,7 +1212,7 @@ export fn join(g: &Group, own: Hpke.Pair, package: Package, welcome: [u8], tree:
   let confirmed = info.take_row()
   if length(confirmed) == 32 {
     g.has_confirmed = true
-    for i in 0..32 { g.confirmed[i] = confirmed[i] }
+    Views.copy(to = &g.confirmed, from = confirmed)
   } else if length(confirmed) != 0 {
     return false
   }
@@ -1228,7 +1226,7 @@ export fn join(g: &Group, own: Hpke.Pair, package: Package, welcome: [u8], tree:
   let signed = info.passed(all)
   let signature = info.take_row()
   if info.is_bad or length(info.rest) != 0 or signer >= MlsTrees.leaves_most { return false }
-  for i in 0..length(id) { g.id[i] = id[i] }
+  Views.copy(to = &g.id, from = id)
   g.id_count = u32(length(id))
   var rows = tree
   while length(extensions.rest) > 0 and not extensions.is_bad bound 64 else { return false } {
@@ -1269,8 +1267,8 @@ export fn join(g: &Group, own: Hpke.Pair, package: Package, welcome: [u8], tree:
     return false
   }
   end_transcript(&g, tag)
-  MlsEpochs.forget(&joiner)
-  MlsEpochs.forget(&secret)
+  erase(&joiner)
+  erase(&secret)
   g.is_there = true
   return true
 }

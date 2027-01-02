@@ -19,6 +19,7 @@ import Console
 import Durations
 import Environment
 import Faults
+import Integers
 import Lists
 import Os
 import Program
@@ -84,11 +85,8 @@ positional fn say_times(times: &[u64], room: &[u64; most_rounds], rounds: u32 in
     let all = times[way * most_rounds..way * most_rounds + rounds] else { return }
     Sorts.sort(items = all, scratch = room)
     for at in stack([rounds / 2, rounds * 9 / 10]) {
-      let tenths = (all[at] else 0) / 100
       Console.write("  ")
-      Console.write_number(tenths / 10)
-      Console.write(".")
-      Console.write_number(tenths % 10)
+      Console.write(Texts.decimal_steps((all[at] else 0) / 100, 1, stack([u8; Texts.longest_number])))
     }
   }
   Console.write("\n")
@@ -133,7 +131,7 @@ unsafe fn command(start: ptr) -> u32 {
     let rest = if state == in_rows then between else behind
     for us in stack([10u32, 15, 20, 25, 30, 40, 50, 60, 80, 120, 200, 320]) {
       let steps: u32 = wrap(us * 10)
-      let grain = max(50, (steps + 63) / 64)
+      let grain = max(50, Integers.ceil_divide(a = steps, b = 64))
       for r in 0..rounds {
         for way in 0..2 {
           if state != in_rows {

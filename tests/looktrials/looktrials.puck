@@ -127,9 +127,7 @@ positional fn checked(
 ) -> Found {
   let before = m.system.reserved.all.ranges
   let files = stack(Lists.List(u64))
-  let shelf: &[u64] = m.room.zeros(size(Looks.Held) / 8 + 1)
-  if length(shelf) == 0 { return Found(came = .failed) }
-  let h = unsafe { &view_from_pointer(&[Looks.Held], address(shelf), 1)[0] }
+  let h = &shelf(&m)[0] else { return Found(came = .failed) }
   var found = Found(came = .failed)
   if Looks.open(&h, &m.system) {
     for one in sources {
@@ -151,9 +149,7 @@ positional fn checked(
     found.has_names = any(for k in 0..length(sources) { length(Looks.names(&h, sat(u32(k)))) != 0 })
   }
   Looks.close(&h)
-  for file in files.used() {
-    if file != 0 { unsafe { Arenas.close(of = &view_from_pointer(&[Files.File], ptr(file), 1)[0].arena) } }
-  }
+  for file in files.used() { drop(file) }
   found.ranges = sat(m.system.reserved.all.ranges - before)
   return found
 }

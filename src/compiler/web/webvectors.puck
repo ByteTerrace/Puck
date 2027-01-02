@@ -1,5 +1,6 @@
 /// The steps on a vector of 32 bytes as WebAssembly, where that is two `v128` ([WebDesk.is_packed]).
 module WebVectors
+import Bits
 import Kinds
 import Pir
 import WebDesk
@@ -59,8 +60,7 @@ positional fn spread(w: &WebDesk.Work, kind: Kinds.Kind) {
 
 // 0 for lanes of one byte, 1 for two, 2 for four and 3 for eight.
 positional fn nth_size(kind: Kinds.Kind) -> u8 in 0..=3 {
-  let bytes = kind.bytes()
-  return if bytes == 1 then 0 else if bytes == 2 then 1 else if bytes == 4 then 2 else 3
+  return u8(min(tzcnt(kind.bytes()), 3))
 }
 
 // By the size of a lane, the instructions that give each lane by itself, and those for lanes with a sign where they are
@@ -121,7 +121,7 @@ positional fn known_all(w: &WebDesk.Work, v: u32) -> u64? {
   if type.lanes == 1 { return first.number }
   if not WebDesk.is_packed(type) { return none }
   let bits: u32 = clamp(8 * type.kind.bytes(), 8, 64)
-  let one = first.number & (greatest(u64) >> (64 - bits))
+  let one = first.number & Bits.low_mask(count = bits)
   var all: u64 = 0
   for k in 0..64 / bits { all = all | wrap(one << ((k * bits) & 63)) }
   let other = w.slot_of(v, 1)
@@ -431,20 +431,13 @@ positional fn spread_bits(w: &WebDesk.Work, a: u32, half: u32, v: u32) {
   w.op(.i64x2_splat)
   w.op(.v128_and)
   w.set(to)
-  let masks = stack([
-    i64(0x0000FFFF0000FFFF),
-    0x00FF00FF00FF00FF,
-    0x0F0F0F0F0F0F0F0F,
-    0x3333333333333333,
-    0x5555555555555555
-  ])
-  for k in 0..5 {
+  for k: u32 in 0..5 {
     w.get(to)
     w.get(to)
     w.word(16 >> k)
     w.op(.i64x2_shl)
     w.op(.v128_or)
-    w.long(masks[k])
+    w.long(wrap(Bits.alternating_mask(block_log2 = 4 - k)))
     w.op(.i64x2_splat)
     w.op(.v128_and)
     w.set(to)

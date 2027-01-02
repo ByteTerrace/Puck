@@ -135,10 +135,13 @@ export positional fn has_text(desk: Desk) -> bool { return desk.now < most_docum
 
 /// Returns the number of the text of this file, or [nowhere] if it is not open.
 export positional fn find(desk: Desk, path: [u8]) -> u32 {
-  for k in 0..most_documents {
-    if desk.documents[k].used != 0 and desk.documents[k].path.shown() == path { return k }
-  }
-  return nowhere
+  return first(for k in 0..most_documents where desk.documents[k].used != 0 and desk.documents[k].path.shown() == path)
+      else nowhere
+}
+
+/// Returns the shown document, or none of them if no text is shown.
+export positional fn showing(desk: &Desk) -> &[Document] {
+  return if desk.now < most_documents then desk.documents[desk.now..desk.now + 1] else desk.documents[0..0]
 }
 
 /// What became of a file that was to be opened.
@@ -380,14 +383,14 @@ export positional fn knows_folds(desk: &Desk) {
   if desk.now >= most_documents { return }
   desk.known_at = desk.documents[desk.now].text.history.now
   desk.known_count = desk.foldable_count
-  for k in 0..desk.known_count { desk.known[k] = desk.foldable[k] }
+  Views.copy_items(to = &desk.known, from = desk.foldable[0..desk.known_count])
 }
 
 // Takes what was known back, if the text is what it was then.
 positional fn recalls(desk: &Desk) {
   if desk.now >= most_documents or desk.documents[desk.now].text.history.now != desk.known_at { return }
   desk.foldable_count = desk.known_count
-  for k in 0..desk.known_count { desk.foldable[k] = desk.known[k] }
+  Views.copy_items(to = &desk.foldable, from = desk.known[0..desk.known_count])
 }
 
 positional fn count_lines(text: [u8]) -> u32 { return sat(u32(count(for c in text where c == '\n')) + 1) }

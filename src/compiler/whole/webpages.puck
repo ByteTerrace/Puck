@@ -139,7 +139,7 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path], c
     if not put(&m, m.room.joined([out, "/", Paths.name_of(name)]), text) { return 1 }
   }
   let of_panel = stack(Lists.List(Shell.Path))
-  list_panel(&m, home, &of_panel)
+  list_web(&m, home, panel_files, &of_panel)
   let panel = Seeding.linked(&m, of_panel.used(), .web, &m.room)
   if panel == "" or not put(&m, m.room.joined([out, "/panel.wasm"]), panel) { return 1 }
   let of_editor = stack(Lists.List(Shell.Path))
@@ -193,12 +193,14 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path], c
   return plays(&m, home, out, work, more)
 }
 
-positional fn list_panel(m: &Shell.Shell, home: [u8], to: &Lists.List(Shell.Path)) {
-  for name in panel_files { m.room.push(&to, Shell.Path(text = m.room.joined([home, "/src/host/web", name]))) }
+// Puts the files [names] of the host of the web, in the checkout at [home], behind [to].
+positional fn list_web(m: &Shell.Shell, home: [u8], names: [[u8]], to: &Lists.List(Shell.Path)) {
+  for name in names { m.room.push(&to, Shell.Path(text = m.room.joined([home, "/src/host/web", name]))) }
 }
+
 // Returns `false`, and says so, if the folder cannot be read.
 positional fn list_editor(m: &Shell.Shell, home: [u8], to: &Lists.List(Shell.Path)) -> bool {
-  for name in editor_files { m.room.push(&to, Shell.Path(text = m.room.joined([home, "/src/host/web", name]))) }
+  list_web(&m, home, editor_files, &to)
   return m.list_all(m.room.joined([home, "/src/editor"]), ".puck", &to)
 }
 
@@ -231,8 +233,8 @@ positional fn put_tree(m: &Shell.Shell, home: [u8], out: [u8], version: [u8]) ->
     m.room.push(&files, Shell.Path(text = m.room.joined([home, "/programs/", name, ".sources"])))
   }
   m.room.push(&files, Shell.Path(text = m.room.joined([home, "/programs/host.puck"])))
-  for name in own_files { m.room.push(&files, Shell.Path(text = m.room.joined([home, "/src/host/web", name]))) }
-  list_panel(&m, home, &files)
+  list_web(&m, home, own_files, &files)
+  list_web(&m, home, panel_files, &files)
   if not list_editor(&m, home, &files) { return false }
   // The same bytes on every system: each path as one spelling of it, in one order, once. A name is what stands behind
   // the checkout, which in a page is the root of all files.

@@ -13,19 +13,14 @@ export enum Order { red_first blue_first }
 
 const signature: [u8; 8] = [0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n']
 
-positional fn put_number(r: &Supplies.Supply, to: &Lists.List(u8), number: u32) {
-  let bytes = stack([u8; 4])
-  store(u32, bytes, bswap(number))
-  r.push_all(&to, bytes)
-}
-
 // A chunk: how long it is, what it is, what it holds, and the checksum of the last two.
 positional fn put_chunk(r: &Supplies.Supply, to: &Lists.List(u8), name: [u8; 4], holds: [u8]) {
-  put_number(&r, &to, u32(min(length(holds), greatest(u32))))
+  r.push_bytes(&to, bswap(u32(min(length(holds), greatest(u32)))))
   let from = to.count
   r.push_all(&to, name)
   r.push_all(&to, holds)
-  put_number(&r, &to, wrap(u32(Crcs.of(data = to.used()[from..] else "", kind = .crc32))))
+  let check: u32 = wrap(u32(Crcs.of(data = to.used()[from..] else "", kind = .crc32)))
+  r.push_bytes(&to, bswap(check))
 }
 
 // How the bytes of a row are written: as they are, less the pixel in front, or less the one above.

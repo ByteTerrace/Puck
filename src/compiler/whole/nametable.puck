@@ -356,9 +356,7 @@ positional fn led_to(c: &Writing.Writer, type: u32) -> Types.Type {
 
 // The name of the declaration of which [name] is one: `Box` of `Box(3)`.
 positional fn name_in(c: &Writing.Writer, name: u32) -> u32 {
-  let whole = c.s.text(name)
-  let end = first_position(for b in whole where b == '(') else length(whole)
-  return c.s.run(whole[0..end] else whole)
+  return c.s.run(Texts.nth_part(c.s.text(name), '(', 0))
 }
 
 // The type that the expression [node] names, or nothing if it is none.

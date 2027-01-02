@@ -189,6 +189,11 @@ export positional fn end_at(of: Text, at: u32) -> u32 {
   return sat(own.from + own.bytes)
 }
 
+/// Returns what stands in front of the byte [at] in its line.
+export positional fn front_of(of: Text, at: u32) -> [u8] {
+  return of.shown()[of.line(of.line_at(at)).from..at] else ""
+}
+
 /// Returns where the byte [at] of the text before [by] is after it. A place inside the replaced bytes moves to their
 /// start, and one at their end stays at the end.
 export positional fn moved(by: Change, at: u32) -> u32 {

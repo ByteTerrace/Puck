@@ -304,11 +304,7 @@ positional fn wants(
       veiled = veiled,
     ),
   )
-  while t.is_wanted.count <= name bound greatest(u32) {
-    let before = t.is_wanted.count
-    t.o.room.push(&t.is_wanted, false)
-    if t.is_wanted.count == before { return name }
-  }
+  t.o.room.extend_zeroed(&t.is_wanted, u64(name) + 1)
   let is_listed = t.is_wanted.get(name) else true
   if is_listed { return name }
   let _ = t.is_wanted.set(index = name, item = true)
@@ -525,42 +521,19 @@ positional fn lowers_as(
   if one.given != 0 { Filling.fill(&t.o.now, &t.w.desk, one.given, &body, &f) }
   let is_whole_one = one.counts == .goes_on or not Modules.is_counted(cycle)
   t.w.secrets = Secrecies.Secrecies()
-  if one.function != nowhere {
-    let types = &t.o.types[0] else { return }
-    let given = t.w.desk.types_in(one.given)
-    if not t.w.secrets.work(&types, &m, one.function, &body, given, &t.o.work.source)
-        or not t.w.secrets.veil(&body, &t.o.work.source) {
-      t.o.room.mark_short()
-      return
-    }
-  }
+  if one.function != nowhere and not finds_secrets(&t, &m, one.function, one.given, &body) { return }
   // The walk empties the memory in which the facts of the function before lie.
   let facts = stack(Proven.Facts)
   Prover.walk(&t.proof, body, f, heads, t.o.types, one.given, &facts)
   t.w.l.facts = facts
-  // The first proof told of each check that rests on what a choice by a secret asks. One that is left is a fault.
-  for short in facts.fails {
-    let step = body.step(short.step)
-    if short.is_hole or step.to != nowhere or Core.may_end(step) { continue }
-    if not Secrecies.hangs_on_veil(&body, short.step) { continue }
-    lacking(&t, short.step, step.op, step.node)
-  }
+  reports_veiled(&t, &body, facts.fails)
   // What it was handed has names of the program, which get those of the worker.
-  let handings: &[Weaving.Handing] = t.o.now.zeros(u64(one.handed.count))
-  let taken = stack(Lists.List(Pir.Type))
-  for n in 0..u32(min(length(handings), greatest(u32))) {
-    var row = k.handings[u64(one.handed.at) + u64(n)] else { break }
-    row.symbol = t.o.symbol(program_name(&k, row.symbol))
-    row.taken = t.o.now.put_all(&taken, row.taken.view(k.lists) else [])
-    handings[n] = row else { break }
-  }
-  let threads = stack(Lists.List(Pir.Type))
-  t.o.now.push_all(&threads, one.threads.view(k.lists) else [])
+  let had = member_of(&t, &k, one)
   if not is_whole_one {
-    stands_for(&t, &k, one, own, body, f, heads, handings, taken.used(), threads.used())
+    stands_for(&t, &k, one, own, body, f, heads, had.handings, had.taken, had.threads)
     return
   }
-  writes(&t, &k, one, body, f, heads, handings, taken.used(), threads.used(), 0, own, own)
+  writes(&t, &k, one, body, f, heads, had.handings, had.taken, had.threads, 0, own, own)
   // Each block that it hands over is a function too. What is known of it was found with the whole.
   let blocks = stack(Lists.List(u32))
   let is_there: &[bool] = t.o.now.zeros(length(body.regions))
@@ -570,8 +543,31 @@ positional fn lowers_as(
     let region = blocks.get(at) else { break }
     wrap(at += 1)
     let name = block_name(&t, own, region)
-    writes(&t, &k, one, body, f, heads, handings, taken.used(), threads.used(), region, name, own)
+    writes(&t, &k, one, body, f, heads, had.handings, had.taken, had.threads, region, name, own)
     for inner in t.w.blocks.used() { queues(&t, &blocks, is_there, inner) }
+  }
+}
+
+// Works out which values of [body], the code of the function [function] of [m] for the types [given], are secrets.
+// Returns `false` where that was not done.
+positional fn finds_secrets(t: &Worker, m: &Modules.Module, function: u32, given: u32, body: &Core.Body) -> bool {
+  let types = &t.o.types[0] else { return false }
+  if not t.w.secrets.work(&types, &m, function, &body, t.w.desk.types_in(given), &t.o.work.source)
+      or not t.w.secrets.veil(&body, &t.o.work.source) {
+    t.o.room.mark_short()
+    return false
+  }
+  return true
+}
+
+// The first proof told of each check that rests on what a choice by a secret asks. One of [fails] that is left is a
+// fault.
+positional fn reports_veiled(t: &Worker, body: &Core.Body, fails: [Proven.Shortfall]) {
+  for short in fails {
+    let step = body.step(short.step)
+    if short.is_hole or step.to != nowhere or Core.may_end(step) { continue }
+    if not Secrecies.hangs_on_veil(&body, short.step) { continue }
+    lacking(&t, short.step, step.op, step.node)
   }
 }
 
@@ -1290,33 +1286,21 @@ positional fn prepares(
   t.w.veiled = one.veiled
   t.w.is_bare = one.is_bare or Claiming.is_bare(f, t.w.addressed[one.function] else false)
   t.w.secrets = Secrecies.Secrecies()
-  let types = &t.o.types[0] else { return false }
-  let given = t.w.desk.types_in(one.given)
-  if not t.w.secrets.work(&types, &m, one.function, &body, given, &t.o.work.source)
-      or not t.w.secrets.veil(&body, &t.o.work.source) {
-    t.o.room.mark_short()
-    return false
-  }
+  if not finds_secrets(&t, &m, one.function, one.given, &body) { return false }
   // The walk empties the memory in which the facts of the function before lie.
   let facts = stack(Proven.Facts)
   if is_proved {
     Prover.walk(&t.proof, body, f, m.heads(k.others), t.o.types, one.given, &facts)
   }
   t.w.l.facts = facts
-  for short in facts.fails {
-    let step = body.step(short.step)
-    if short.is_hole or step.to != nowhere or Core.may_end(step) { continue }
-    if not Secrecies.hangs_on_veil(&body, short.step) { continue }
-    lacking(&t, short.step, step.op, step.node)
-  }
+  reports_veiled(&t, &body, facts.fails)
   t.w.l.c.unit = version.home
   return true
 }
 
 // Whether what the blocks change is the same for [one] as for [other]: it goes along beside the slots.
 positional fn changes_alike(one: Member, other: Member) -> bool {
-  if length(one.threads) != length(other.threads) or one.veiled != other.veiled { return false }
-  return not any(for n in 0..length(one.threads) { one.threads[n] != other.threads[n] })
+  return one.veiled == other.veiled and one.threads == other.threads
 }
 
 // Forgets the loop of the code before, whose lists and marks lay in the room of the code, which was just renewed. What

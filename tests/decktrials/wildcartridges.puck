@@ -2,6 +2,8 @@
 /// file and no right, and what they do is of no interest but for being the same each time.
 module WildCartridges
 import DeckProcessors
+import SplitMix64
+import Views
 
 /// Bytes of the largest one.
 export const most: u32 = 16 + (1 << 19) + (1 << 15)
@@ -15,12 +17,7 @@ export positional fn next(c: &Chance) -> u64 {
 }
 
 /// Returns the number of such a row that comes behind [number].
-export positional fn after(number: u64) -> u64 {
-  var n = wrap(number + 0x9E3779B97F4A7C15)
-  n = wrap((n ^ (n >> 30)) * 0xBF58476D1CE4E5B9)
-  n = wrap((n ^ (n >> 27)) * 0x94D049BB133111EB)
-  return n ^ (n >> 31)
-}
+export positional fn after(number: u64) -> u64 { return SplitMix64.at(seed = number, index = 0) }
 
 positional fn below(c: &Chance, end: u32 in 1..) -> u32 in 0..end { return u32(next(&c) >> 32) % end }
 
@@ -94,13 +91,13 @@ positional fn write_watcher(c: &Chance, to: &[u8; 22]) -> u32 in 0..=22 {
   if wait < 2 {
     // Waits for the end of the picture.
     let code: [u8] = [0x2C, 0x02, 0x20, 0x10, 0xFB]
-    for i in 0..length(code) { to[i] = code[i] }
+    Views.copy(to = to, from = code)
     return length(code)
   }
   if wait < 6 {
     // Waits until the flag of the first object is gone, and then for the next one.
     let code: [u8] = [0x2C, 0x02, 0x20, 0x70, 0xFB, 0x2C, 0x02, 0x20, 0x50, 0xFB]
-    for i in 0..length(code) { to[i] = code[i] }
+    Views.copy(to = to, from = code)
     return length(code)
   }
   // Some time passes, and then a register gets something else. Those that stop the drawing come seldom.
@@ -126,7 +123,7 @@ positional fn write_watcher(c: &Chance, to: &[u8; 22]) -> u32 in 0..=22 {
     u8(register),
     if register == 0x14 then 0x40 else 0x20
   ]
-  for i in 0..length(code) { to[i] = code[i] }
+  Views.copy(to = to, from = code)
   return length(code)
 }
 
@@ -180,9 +177,8 @@ export positional fn fill(image: &[u8; most], seed: u64) -> u32 in 0..=most {
     serial { 1 }
     else { if kind == 0 then 0 else if kind == 1 then 1 else 4 }
   }
-  let head: [u8] = "NES\u{1A}"
-  for i in 0..16 { image[i] = 0 }
-  for i in 0..4 { image[i] = head[i] else { break } }
+  Views.clear(of = &image[0..16])
+  Views.copy(to = image, from = "NES\u{1A}")
   image[4] = u8(programs & 0xFF)
   image[5] = u8(patterns & 0xFF)
   image[6] = u8((mapper << 4) | (below(&c, 2) & 1))

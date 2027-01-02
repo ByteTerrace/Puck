@@ -19,6 +19,8 @@ import SFrames
 import Sha256
 import Surroundings
 import Texts
+import Utf8
+import Views
 
 /// How many groups a device is in at most: the circle, and one for each conversation of two.
 export const groups_most: u32 = 8
@@ -157,9 +159,7 @@ export struct Circle {
   down: [u8; 16]
   taken: u32 in 0..=65537 = 0
   input: [u8; 65537]
-  first: u32 in 0..=out_most = 0
-  last: u32 in 0..=out_most = 0
-  output: [u8; out_most]
+  sending: CircleWire.Outbox(out_most)
   groups: [Own; groups_most]
   next: MlsGroups.Group              /// What a group becomes if a change of this device comes first.
   pending: Pending = .nothing
@@ -224,7 +224,7 @@ export positional fn prepare(c: &Circle) {
 /// Makes this device one of a new person, or with [with] another one of the person who has that number.
 export positional fn begin(c: &Circle, name: [u8], hue: u8, with: [u8]) -> bool {
   if not Hpke.make(&c.signer) or not Surroundings.random(&c.who) { return false }
-  copy(&c.who, with)
+  CircleWire.copy_field(&c.who, with)
   c.hue = hue
   put_name(&c.name, name)
   return true
@@ -233,47 +233,21 @@ export positional fn begin(c: &Circle, name: [u8], hue: u8, with: [u8]) -> bool 
 export positional fn put_name(n: &Name, bytes: [u8]) {
   // A letter is not cut in two.
   var count = min(length(bytes), name_most)
-  while count > 0 and count < length(bytes) and (bytes[count]) & 0xC0 == 0x80 bound 8 else { return } {
+  while count > 0 and count < length(bytes) and Utf8.is_tail(bytes[count]) bound 8 else { return } {
     count = count - 1
   }
-  for i in 0..count { n.bytes[i] = bytes[i] }
+  Views.copy(to = &n.bytes, from = bytes[0..count])
   n.count = u32(count)
 }
-
-positional fn copy(to: &[u8], from: [u8]) {
-  if length(to) == length(from) { for i in 0..length(to) { to[i] = from[i] } }
-}
-
-positional fn hash(bytes: [u8], to: &[u8; 32]) { Sha256.hash(data = bytes, out = to) }
 
 // ---- The way to the host
 
 /// What waits to go to the host.
-export positional fn waiting(c: Circle) -> [u8] { return c.output[c.first..c.last] else "" }
-export positional fn went(c: &Circle, count: u64) {
-  c.first = u32(min(sat(c.first + count), c.last))
-  if c.first == c.last {
-    c.first = 0
-    c.last = 0
-  }
-}
+export positional fn waiting(c: Circle) -> [u8] { return CircleWire.unsent(c.sending) }
+export positional fn went(c: &Circle, count: u64) { CircleWire.went(&c.sending, count) }
 
 positional fn push(c: &Circle, bytes: [u8]) {
-  if length(bytes) + 2 > out_most - c.last {
-    let count = sat(c.last - c.first)
-    for i in 0..count { c.output[i] = c.output[c.first + i] else { return } }
-    c.first = 0
-    c.last = min(count, out_most)
-  }
-  if length(bytes) + 2 > out_most - c.last or length(bytes) > 65535 {
-    c.way = .apart
-    return
-  }
-  let to = &c.output[c.last..]
-  to[0] = u8((length(bytes) >> 8) & 255) else { return }
-  to[1] = u8(length(bytes) & 255) else { return }
-  for i in 0..length(bytes) { to[2 + i] = bytes[i] else { return } }
-  c.last = u32(min(c.last + length(bytes) + 2, out_most))
+  if not CircleWire.queue(&c.sending, bytes) { c.way = .apart }
 }
 
 positional fn say(c: &Circle, w: MlsWires.Writer) {
@@ -295,8 +269,8 @@ positional fn ask(c: &Circle, what: CircleWire.Ask) -> MlsWires.Writer {
 export positional fn call(c: &Circle) -> bool {
   c.way = .shaking
   c.taken = 0
-  c.first = 0
-  c.last = 0
+  c.sending.first = 0
+  c.sending.last = 0
   for i in 0..people_most { c.people[i].is_on = false }
   for i in 0..groups_most { c.groups[i].fetches = false }
   // Whether what was on its way got there shows once this device has caught up.
@@ -406,16 +380,16 @@ positional fn take(c: &Circle, size: u32 in 0..=65537) {
     }
     media { add_frame(&c, q.rest) }
     stored {
-      copy(&c.stored_name, q.take(16))
+      CircleWire.copy_field(&c.stored_name, q.take(16))
       c.stored = q.take64()
     }
     part {
-      copy(&c.part.name, q.take(16))
+      CircleWire.copy_field(&c.part.name, q.take(16))
       c.part.at = q.take64()
       c.part.total = q.take64()
       let bytes = q.take_row()
       if q.is_bad or length(bytes) > length(c.part.bytes) { return }
-      for i in 0..length(bytes) { c.part.bytes[i] = bytes[i] }
+      Views.copy(to = &c.part.bytes, from = bytes)
       c.part.count = u32(length(bytes))
       c.part.is_there = true
     }
@@ -429,7 +403,7 @@ export positional fn add_frame(c: &Circle, bytes: [u8]) {
   if length(bytes) == 0 or length(bytes) > CircleWire.frame_most { return }
   if sat(c.frames_in - c.frames_out) >= frames_most { c.frames_out = sat(c.frames_out + 1) }
   let one = &c.frames[c.frames_in % frames_most]
-  for i in 0..length(bytes) { one.bytes[i] = bytes[i] }
+  Views.copy(to = &one.bytes, from = bytes)
   one.count = u32(length(bytes))
   c.frames_in = sat(c.frames_in + 1)
 }
@@ -481,8 +455,8 @@ positional fn here(c: &Circle, q: &MlsWires.Reader) {
   let is_known = q.take8() == 1
   c.seconds = q.take64()
   c.link_id = q.take32()
-  copy(&c.up, q.take(16))
-  copy(&c.down, q.take(16))
+  CircleWire.copy_field(&c.up, q.take(16))
+  CircleWire.copy_field(&c.down, q.take(16))
   if q.is_bad or theirs != CircleWire.version {
     c.way = .refused
     return
@@ -618,7 +592,7 @@ positional fn send(c: &Circle, g: u32 in 0..groups_most, bytes: [u8]) {
     one.group = g
     one.number = 0
     one.changes = false
-    for k in 0..length(bytes) { one.bytes[k] = bytes[k] }
+    Views.copy(to = &one.bytes, from = bytes)
     one.count = u32(length(bytes))
     // It is kept on the disk until the host has it.
     see(&c)
@@ -646,7 +620,7 @@ positional fn post(c: &Circle, i: u32 in 0..outbox_most) {
     to = &c.text,
   ) else { return }
   let message: [u8] = c.text[0..count] else { return }
-  hash(message, &one.digest)
+  Sha256.hash(data = message, out = &one.digest)
   c.number = max(sat(c.number + 1), 1)
   one.number = c.number
   let w = stack(ask(&c, .post))
@@ -756,7 +730,7 @@ positional fn take_entry(c: &Circle, id: [u8], number: u64, seconds: u64, messag
   own.after = number
   // What this device sent itself comes back after a loss of the connection.
   let digest = stack([u8; 32])
-  hash(message, &digest)
+  Sha256.hash(data = message, out = digest)
   if c.pending != .nothing and c.pending_group == g and digest == c.pending_digest {
     own.after = number - 1
     finish_change(&c, number)
@@ -793,7 +767,7 @@ positional fn take_entry(c: &Circle, id: [u8], number: u64, seconds: u64, messag
       let who = MlsGroups.member(own.group, came.place, &key)
       if length(who) != 16 { return }
       let from = stack([u8; 16])
-      copy(&from, who)
+      CircleWire.copy_field(&from, who)
       let bytes = stack([u8; text_most + 1024])
       if came.count > length(bytes) { return }
       for i in 0..came.count { bytes[i] = c.room[i] else { return } }
@@ -905,7 +879,7 @@ positional fn do_say(
     views {
       let bytes = q.take_row()
       if q.is_bad or g != 0 or who != c.who or length(bytes) > views_most { return }
-      for i in 0..length(bytes) { c.views[i] = bytes[i] }
+      Views.copy(to = &c.views, from = bytes)
       c.views_count = u32(length(bytes))
     }
     read {
@@ -943,7 +917,7 @@ positional fn take_all(c: &Circle, q: &MlsWires.Reader) {
     let secret = open.take(Invitations.secret_bytes)
     let ends = open.take64()
     let from = stack([u8; 16])
-    copy(&from, open.take(16))
+    CircleWire.copy_field(&from, open.take(16))
     let is_there = any(for i in 0..invitations_most {
       c.invited[i].is_there and c.invited[i].secret[0..Invitations.secret_bytes] == secret
     })
@@ -992,8 +966,8 @@ positional fn take_invitation(c: &Circle, secret: [u8], ends: u64, whose: [u8], 
   one.is_there = true
   one.ends = ends
   one.from = from
-  copy(&one.secret, secret)
-  copy(&one.who, whose)
+  CircleWire.copy_field(&one.secret, secret)
+  CircleWire.copy_field(&one.who, whose)
 }
 
 // Keeps words, and forgets the oldest half of all if there is no more room.
@@ -1003,7 +977,7 @@ positional fn add_words(c: &Circle, words: [u8]) -> u32 {
   let at = c.words_count
   let to = &c.words[at..]
   if length(words) > length(to) { return 0 }
-  for i in 0..length(words) { to[i] = words[i] }
+  Views.copy(to = to, from = words)
   c.words_count = u32(min(at + length(words), words_most))
   return at
 }
@@ -1021,7 +995,7 @@ positional fn drop_old(c: &Circle) {
   }
   c.lines_count = count
   let rest = sat(c.words_count - from)
-  for i in 0..rest { c.words[i] = c.words[from + i] else { break } }
+  Views.copy_within(items = c.words, to = 0, from = from, count = rest) else { }
   c.words_count = min(rest, words_most)
   c.lines_dirty = true
 }
@@ -1165,13 +1139,11 @@ positional fn regroup(
 
 positional fn add_person(c: &Circle, i: u32 in 0..people_most, key: [u8; 65], number: u64, seconds: u64) {
   let one = &c.people[i]
-  let digest = stack([u8; 32])
   one = Person(is_there = true)
   one.key = key
-  hash(key, &digest)
-  for k in 0..16 { one.device[k] = digest[k] }
+  CircleWire.name_of(key, &one.device)
   let signer = stack([u8; 65])
-  copy(&one.who, MlsGroups.member(c.groups[0].group, i, &signer))
+  CircleWire.copy_field(&one.who, MlsGroups.member(c.groups[0].group, i, &signer))
   if number > 0 { add_line(&c, 0, .joined, 0, one.who, number, seconds, 0, "", "") }
 }
 
@@ -1188,10 +1160,10 @@ positional fn meet_stranger(c: &Circle, q: &MlsWires.Reader) {
   for i in 0..doors_most { if c.doors[i].key[0..65] == key { place = i } }
   let d = &c.doors[place]
   d.is_there = true
-  copy(&d.key, key)
-  copy(&d.name, name)
-  copy(&d.proof, proof)
-  for i in 0..length(package) { d.package[i] = package[i] }
+  CircleWire.copy_field(&d.key, key)
+  CircleWire.copy_field(&d.name, name)
+  CircleWire.copy_field(&d.proof, proof)
+  Views.copy(to = &d.package, from = package)
   d.count = u32(length(package))
   go_on(&c)
 }
@@ -1256,7 +1228,7 @@ positional fn change(c: &Circle, g: u32 in 0..groups_most, why: Pending, wish: M
     return
   }
   let message: [u8] = c.text[0..made.message] else { return }
-  hash(message, &c.pending_digest)
+  Sha256.hash(data = message, out = &c.pending_digest)
   c.welcome_count = u32(min(made.welcome, 49152))
   c.number = max(sat(c.number + 1), 1)
   c.pending = why
@@ -1607,7 +1579,7 @@ positional fn tell_talk(c: &Circle) {
 
 /// Sends a [frame] for the room over the connection, for a device that has no datagrams.
 export positional fn send_media(c: &Circle, frame: [u8]) {
-  if c.way != .inside or length(frame) > CircleWire.frame_most or sat(c.last - c.first) > 32768 { return }
+  if c.way != .inside or length(frame) > CircleWire.frame_most or CircleWire.backlog(c.sending) > 32768 { return }
   let w = stack(ask(&c, .media))
   w.put(frame)
   say(&c, w)
@@ -1667,7 +1639,7 @@ export positional fn other_in(c: Circle, g: u32 in 0..groups_most) -> [u8] {
 positional fn begin_direct_with(c: &Circle, q: &MlsWires.Reader) {
   let key = stack([u8; 65])
   let signer = stack([u8; 65])
-  copy(&key, q.take(65))
+  CircleWire.copy_field(&key, q.take(65))
   let package = q.take_row()
   if q.is_bad or c.direct_missing == 0 { return }
   c.direct_missing = c.direct_missing - 1

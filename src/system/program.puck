@@ -50,7 +50,7 @@ export positional unsafe fn open(p: &Program, start: ptr, why: &SystemErrors.Fai
 /// Returns why [failure] came to be, in a few words that stay as long as [Program.room]. [SystemErrors.said_of] does
 /// the same without memory.
 export positional fn reason(p: &Program, failure: &SystemErrors.Failure) -> [u8] {
-  let words: [u8] = p.room.copy(said(&failure, stack([u8; SystemErrors.longest])))
+  let words: [u8] = p.room.copy(SystemErrors.said_of(&failure, stack([u8; SystemErrors.longest])))
   return if p.room.short then "the system gives no memory" else words
 }
 
@@ -65,17 +65,13 @@ export positional fn end(p: &Program, code: u32) -> u32 {
       "not all was written to ",
       why.path,
       ": ",
-      said(&why, stack([u8; SystemErrors.longest])),
+      SystemErrors.said_of(&why, stack([u8; SystemErrors.longest])),
       "\n"
     ]) {
       Console.write_error(text)
     }
   }
   return code_of(code, lacks(&p.room) or Console.has_lost(&why))
-}
-
-positional fn said(why: &SystemErrors.Failure, to: &[u8; SystemErrors.longest]) -> [u8] {
-  return SystemErrors.said_of(&why, &to)
 }
 
 // Whether there was no memory for something, or for the program itself.

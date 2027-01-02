@@ -159,8 +159,7 @@ export positional fn put_hidden(room: &Supplies.Supply, to: &Lists.List(u8), m: 
 
 /// How much of [name] all versions of a function have: up to the first quotation mark.
 export positional fn stem_of(name: [u8]) -> [u8] {
-  let end = first_position(for c in name where c == '\'') else { return name }
-  return name[0..end]
+  return name[0..Texts.end_of_part(name, '\'')]
 }
 
 /// Puts all of the function [f] of [m] behind [to] but its name and its effect, which another function can change.

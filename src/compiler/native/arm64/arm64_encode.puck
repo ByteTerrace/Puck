@@ -17,6 +17,7 @@ import ArmPlaces
 import Arm64Assembler
 import Arm64Instructions
 import Arm64Moves
+import Bits
 import Chips
 import Emitted
 import Features
@@ -101,9 +102,7 @@ positional fn rounded(bytes: u64) -> u64 in 0..=1099511627776 {
 
 // The words on the stack that the places [places] take.
 positional fn stacked(places: [Operations.Place]) -> u32 {
-  var found: u32 = 0
-  for p in places { if not p.in_register { found = max(found, sat(p.number + 1)) } }
-  return found
+  return max(for p in places where not p.in_register { sat(p.number + 1) }) else 0
 }
 
 // Gives the frame its parts. Returns `false` for one that is too large.
@@ -732,7 +731,8 @@ positional fn fixed_multiply(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   w.m.i(madd, "fdnma", [1, 2, 0, 1, zr])
   w.m.shift_right(4, 2, bits, false)
   w.m.by_name("and Pd,Rn,Ki", "fdni", [1, 4, 4, one])
-  w.m.set_number(5, (1u64 << ((bits - 1) & 63)) - 1)
+  let below_half: u64 = Bits.low_mask(count = (bits - 1) & 63)
+  w.m.set_number(5, below_half)
   w.m.rrr(add_r, true, 5, 5, 4)
   w.m.rrr(adds_r, true, 2, 2, 5)
   w.m.rrr(adc, true, 3, 3, zr)
@@ -1355,7 +1355,7 @@ positional fn keep(w: &ArmPlaces.Work, frame: u64, cold: u32, from: &Memory.Sour
     out.fault = .room
     return
   }
-  for k in 0..length(bytes) { bytes[k] = w.m.n.bytes.used()[k] else 0 }
+  Views.copy(to = bytes, from = w.m.n.bytes.used()) else { }
   out.bytes = bytes
   out.body = w.m.n.places[cold] else wrap(u32(length(bytes)))
   for one in w.m.n.fixups.used() {
@@ -1371,7 +1371,7 @@ positional fn keep(w: &ArmPlaces.Work, frame: u64, cold: u32, from: &Memory.Sour
       ),
     )
   }
-  for step in w.m.steps.used() { w.m.n.room.push(&out.steps, step) }
+  w.m.n.room.push_all(&out.steps, w.m.steps.used())
   for mark in w.m.marks.used() {
     w.m.n.room.push(
       &out.changes,

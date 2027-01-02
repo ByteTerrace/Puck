@@ -17,6 +17,7 @@ import BrickPads
 import BrickPictures
 import BrickSteps
 import BrickTones
+import Views
 
 /// The size of a picture.
 export const wide: u32 = BrickPictures.wide
@@ -154,7 +155,7 @@ export positional fn keep(brick: &Brick, to: &[u8; kept_most]) -> [u8] {
   let all = BrickCartridges.kept_of(brick.cartridge)
   if all == 0 { return [] }
   let memory = BrickCartridges.memory_of(brick.cartridge)
-  for i in 0..memory { to[i] = brick.memory[i] }
+  Views.copy(to = &to[0..memory], from = brick.memory[0..memory])
   brick.machine.board.write_kept_clock(&to[memory..all] else [])
   return to[0..all]
 }
@@ -164,7 +165,7 @@ export positional fn keep(brick: &Brick, to: &[u8; kept_most]) -> [u8] {
 export positional fn give_back(brick: &Brick, bytes: [u8]) {
   if not brick.is_on or BrickCartridges.kept_of(brick.cartridge) == 0 { return }
   let memory = BrickCartridges.memory_of(brick.cartridge)
-  for i in 0..min(length(bytes), memory) { brick.memory[i] = bytes[i] }
+  Views.copy(to = &brick.memory, from = bytes[0..min(length(bytes), memory)])
   brick.machine.board.read_kept_clock(bytes[memory..] else [])
 }
 
@@ -247,12 +248,12 @@ const control_at: u32 = 5
 const waits: u8 = 0x80                   // for the other machine to send
 
 positional fn make(to: &[u8; example_bytes], program: [u8]) {
-  for i in 0..example_bytes { to[i] = 0 }
+  Views.clear(of = &to)
   let start = BrickCartridges.header_end
   to[entry_at + 1] = 0xC3                // jp start
   to[entry_at + 2] = u8(start & 0xFF)
   to[entry_at + 3] = u8(start >> 8)
-  for i in 0..min(length(program), 256) { to[start + i] = program[i] }
+  Views.copy(to = &to[start..], from = program[0..min(length(program), 256)])
   to[BrickCartridges.color_at] = 0x80
   to[BrickCartridges.board_at] = 3       // a battery
   to[BrickCartridges.memory_at] = 2      // for 8 KB

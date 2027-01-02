@@ -3,6 +3,7 @@
 /// Draws the pictures of the data files as they are: patches, which stand in columns of posts with nothing between, and
 /// flats and whole screens. A frame has 320 by 200 points of one byte, a number in the palette.
 module Pictures
+import Views
 import Wads
 
 export const wide: i32 = 320
@@ -58,7 +59,10 @@ export positional fn draw_named(to: &[u8; frame_bytes], of: &Wads.Files, x: i32,
 /// Fills the rows [from] to [until] with the flat [flat], which repeats every 64 points.
 export positional fn tile(to: &[u8; frame_bytes], flat: [u8], from: u32, until: u32 in 0..=200) {
   let points = flat[0..4096] else { return }
-  for y in from..until { for x in 0..320 { to[y * 320 + x] = points[(y & 63) * 64 + (x & 63)] } }
+  for y in from..until {
+    // The flat stands five times side by side in a row.
+    for k in 0..5 { Views.copy(to = to[y * 320 + k * 64..][0..64], from = points[(y & 63) * 64..][0..64]) }
+  }
 }
 
 example {

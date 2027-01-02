@@ -3,6 +3,8 @@
 /// gamepads of USB are read by [UefiUsb], and what is typed at a keyboard that is none of those comes from the console
 /// of the firmware (`spec/uefi.md` §3.6). It has no sound.
 module Uefi implements Os
+import BitSets
+import Controls
 import Devices
 import GamepadSources
 import InputRequests
@@ -75,8 +77,11 @@ const usb_at: u64 = 4096
 // A key of a USB keyboard that is held writes again after so long, and then every so often, in ns.
 const repeat_after: u64 = 500000000
 const repeat_every: u64 = 40000000
-// The places of Caps Lock, and of the keys with which another one writes nothing: both Control and both Alt.
+// The places of Caps Lock, of both Shift, and of the keys with which another one writes nothing: both Control and both
+// Alt.
 const caps_lock: u32 = 58
+const key_leftshift = 42
+const key_rightshift = 54
 const silencing: [u8; 4] = [29, 97, 56, 100]
 // `PixelBltOnly`: the firmware has no memory to write the picture to (UEFI §12.9, `EFI_GRAPHICS_PIXEL_FORMAT`).
 const without_memory: u32 = 3
@@ -97,7 +102,7 @@ struct Block {
   ring: ptr              // Devices.Ring pointer set during [pump]
   time: u32              // The time of the stream at the start of this [pump], for its events.
   is_told: bool          // Whether the size and the letters of the keys were told.
-  keys: [u64; 4]         // held keys by their places
+  keys: BitSets.Set(256)  // held keys by their places
   capitals: bool         // Whether Caps Lock of the USB keyboards is on.
   repeats: u32           // The key of a USB keyboard that writes again while it is held, or 0,
   repeat_at: u64         // and when it does so next, in ns.
@@ -276,8 +281,8 @@ positional fn tell_usb(w: &Block, one: UefiUsb.Told, alone: bool, now: u64) {
     }
     moved {
       if alone {
-        let both = (u32(one.y & 0xFFFF) << 16) | u32(one.x & 0xFFFF)
-        let _ = w.put(kind = .pointer, code = u16(Devices.Pointer.motion), value = wrap(i32(both)))
+        let both = Controls.pair(one.x, one.y)
+        let _ = w.put(kind = .pointer, code = u16(Devices.Pointer.motion), value = both)
         return
       }
       // The pointer stays inside the picture.
@@ -290,15 +295,15 @@ positional fn tell_usb(w: &Block, one: UefiUsb.Told, alone: bool, now: u64) {
 
 // Tells where the pointer is.
 fn point(w: &Block) {
-  let place = (u32(w.pointer[1] & 0xFFFF) << 16) | u32(w.pointer[0] & 0xFFFF)
-  w.is_pointing = w.put(kind = .pointer, code = u16(Devices.Pointer.place), value = wrap(i32(place)))
+  let place = Controls.pair(w.pointer[0], w.pointer[1])
+  w.is_pointing = w.put(kind = .pointer, code = u16(Devices.Pointer.place), value = place)
 }
 
 // Tells what the key at [place] writes on the US layout, by the keys that are held and Caps Lock. Returns whether it
 // writes something. With Control or Alt a key writes nothing.
 positional fn type(w: &Block, place: u32) -> bool {
-  if any(for it in silencing { (w.keys[it >> 6] >> (it & 63)) & 1 != 0 }) { return false }
-  let with_shift = (w.keys[0] >> 42) & 1 != 0 or (w.keys[0] >> 54) & 1 != 0
+  if any(for it in silencing { w.keys.contains(it) }) { return false }
+  let with_shift = w.keys.contains(key_leftshift) or w.keys.contains(key_rightshift)
   let scalar = UsLayout.scalar_of(
     place = place,
     with_shift = with_shift != (w.capitals and UsLayout.is_letter(place = place)),
@@ -330,10 +335,8 @@ fn tell_screen(w: &Block) {
 // Tells that the key at [place] went down or up, unless it is so already. Returns whether it told that.
 positional fn key(w: &Block, place: u32, down: bool) -> bool {
   if place == 0 or place >= 256 { return false }
-  let word = place >> 6
-  let bit = 1u64 << (place & 63)
-  if down == (w.keys[word] & bit != 0) { return false }
-  w.keys[word] = w.keys[word] ^ bit
+  let changed = if down then w.keys.add(place) else w.keys.remove(place)
+  if not changed { return false }
   return w.put(kind = .key, code = u16(place), value = if down then 1 else 0)
 }
 

@@ -2,6 +2,7 @@
 /// where a step claims what does not hold. What the passes and the interpreter know of a step stands here, but for
 /// numbers with a floating point (`Floats`) and for steps that reach memory or go elsewhere (`Interpreter`).
 module Evaluator
+import Bits
 import Integers
 import Kinds
 import Pir
@@ -24,7 +25,7 @@ positional fn width(kind: Kinds.Kind) -> u32 in 8..=128 { return clamp(kind.byte
 /// The number that [bits] are in a lane of [kind].
 export positional fn number(kind: Kinds.Kind, bits: u128) -> i256 {
   let wide = width(kind)
-  let low = bits & (u128(greatest(u128)) >> (128 - wide))
+  let low = bits & Bits.low_mask(count = wide)
   let sort = kind.sort()
   let negative = sort != .unsigned and sort != .other and (low >> (wide - 1)) & 1 == 1
   return if negative then i256(low) - (1i256 << wide) else i256(low)
@@ -32,7 +33,7 @@ export positional fn number(kind: Kinds.Kind, bits: u128) -> i256 {
 
 /// The bits of [value] in a lane of [kind]: its lowest ones.
 export positional fn bits(kind: Kinds.Kind, value: i256) -> u128 {
-  return wrap(u128(value)) & (greatest(u128) >> (128 - width(kind)))
+  return wrap(u128(value)) & Bits.low_mask(count = width(kind))
 }
 
 struct Limits { low: i256 in least..=0 high: i256 in 0..=most }
@@ -204,7 +205,7 @@ export positional fn bits_at(of: &Known, k: u32) -> u128 { return of.lanes[if of
 
 // What a step makes of the bits of three lanes of [kind].
 positional fn by_bits(step: Pir.Step, kind: Kinds.Kind, x: u128, y: u128, z: u128) -> u128? {
-  let all: u128 = u128(greatest(u128)) >> (128 - width(kind))
+  let all: u128 = Bits.low_mask(count = width(kind))
   if step.op == .lanes_equal { return if x == y then all else 0 }
   if step.op == .lanes_above {
     // With the top bit turned, the numbers without a sign lie as those with one do.

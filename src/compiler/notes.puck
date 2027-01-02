@@ -86,39 +86,40 @@ export struct Notes {
   has_copies: bool     /// Whether [ThreadedJumps] made some.
 }
 
-positional fn named(name: [u8]) -> Instructions.Named {
-  return Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)
+/// The row of the instruction that [name] names, or [Instructions.no_row].
+export positional fn row_of(name: [u8]) -> u16 {
+  return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
 }
 
 /// The instructions that code asks for by itself.
-export const mov: u16 = named("mov").row
-const lea: u16 = named("lea").row
-const movd: u16 = named("movd").row
-const movss: u16 = named("movss").row
-const movups: u16 = named("movups").row
-const movupd: u16 = named("movupd").row
-const movaps: u16 = named("movaps").row
-const movdqa: u16 = named("movdqa").row
-const movdqa64: u16 = named("movdqa64").row
-const movdqu64: u16 = named("movdqu64").row
-const kmovq: u16 = named("kmovq").row
-const movzx: u16 = named("movzx").row
-const movsx: u16 = named("movsx").row
-const movsxd: u16 = named("movsxd").row
-const call_near: u16 = named("call").row
-const xchg: u16 = named("xchg").row
+export const mov: u16 = row_of("mov")
+const lea: u16 = row_of("lea")
+const movd: u16 = row_of("movd")
+const movss: u16 = row_of("movss")
+const movups: u16 = row_of("movups")
+const movupd: u16 = row_of("movupd")
+const movaps: u16 = row_of("movaps")
+const movdqa: u16 = row_of("movdqa")
+const movdqa64: u16 = row_of("movdqa64")
+const movdqu64: u16 = row_of("movdqu64")
+const kmovq: u16 = row_of("kmovq")
+const movzx: u16 = row_of("movzx")
+const movsx: u16 = row_of("movsx")
+const movsxd: u16 = row_of("movsxd")
+const call_near: u16 = row_of("call")
+const xchg: u16 = row_of("xchg")
 /// What [exchange] has in a function with secrets beside `mov`.
-export const push: u16 = named("push").row
-export const pop: u16 = named("pop").row
-export const jump_always: u16 = named("jmp").row
-const jump_if: u16 = named("jo").row
+export const push: u16 = row_of("push")
+export const pop: u16 = row_of("pop")
+export const jump_always: u16 = row_of("jmp")
+const jump_if: u16 = row_of("jo")
 /// Stands for no instruction. A jump through the table at its offset can go to its label. The low half of the number is
 /// its place among the ways, the high half how often the jump goes there, in parts of 2^31. The last way has member 1.
 export const table_way: u16 = Instructions.no_row
 /// Goes on if rcx is 0, whatever the flags say. It has the short form alone, so its label has to be near.
-export const jump_near: u16 = named("jrcxz").row
-const ret: u16 = named("ret").row
-const undefined: u16 = named("ud1").row
+export const jump_near: u16 = row_of("jrcxz")
+const ret: u16 = row_of("ret")
+const undefined: u16 = row_of("ud1")
 
 /// Whether what follows [n] can run behind it.
 export positional fn goes_on(n: Assembler.Note) -> bool {
@@ -236,29 +237,16 @@ export positional fn rearrange(w: &Notes, gone: [bool], ahead: [u32], binds: [u3
   next[count] = made.count else { return }
   if w.supply.short { return }
   // What is said of an instruction goes with it, and what is said of a label stays.
-  let marks = w.marks.used()
-  var kept: u32 = 0
-  for k in 0..length(marks) {
-    var one = marks[k]
+  let _ = w.marks.remove_where((one) {
     let is_gone = gone[one.note] else false
     let is_label = (notes[one.note] else Assembler.Note()).what == .bind
-    if is_gone and not is_label and one.mark != .begin and one.mark != .end { continue }
-    one.note = next[one.note] else made.count
-    marks[kept] = one else { break }
-    kept += 1
-  }
-  w.marks.truncate(kept)
+    is_gone and not is_label and one.mark != .begin and one.mark != .end
+  })
+  let marks = w.marks.used()
+  for k in 0..length(marks) { marks[k].note = next[marks[k].note] else made.count }
+  let _ = w.outside.remove_where((one) { gone[one.note] else false })
   let outside = w.outside.used()
-  var left: u32 = 0
-  for k in 0..length(outside) {
-    var one = outside[k]
-    let is_gone = gone[one.note] else false
-    if is_gone { continue }
-    one.note = now[one.note] else made.count
-    outside[left] = one else { break }
-    left += 1
-  }
-  w.outside.truncate(left)
+  for k in 0..length(outside) { outside[k].note = now[outside[k].note] else made.count }
   w.split = next[w.split] else made.count
   w.body = made
 }

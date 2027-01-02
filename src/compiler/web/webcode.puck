@@ -7,6 +7,7 @@
 /// memory, on a stack of its own that every module shares (`WebBytes.global_stack`).
 module WebCode
 import Arenas
+import Bits
 import Integers
 import Kinds
 import Lists
@@ -160,7 +161,7 @@ positional fn stack_room(w: &WebDesk.Work, step: Pir.Step) {
   // The frame has the bytes in steps of 16, so zeros over all of a small buffer do no harm where fewer are asked.
   if (some.known and some.number <= 64) or bytes <= 32 {
     let zeroed = min(if some.known then some.number else bytes, 64)
-    for k in 0..(zeroed + 7) / 8 {
+    for k in 0..Integers.ceil_divide(a = zeroed, b = 8) {
       w.get(own)
       w.long(0)
       w.op_at(.i64_store, 8 * k)
@@ -213,11 +214,8 @@ positional fn call_pointer(w: &WebDesk.Work, step: Pir.Step) {
   let gives = stack(Lists.List(u8))
   let all = w.body.reads(step)
   let others = all[1..] else []
-  for v in others {
-    get_all(&w, v)
-    WebDesk.put_types(&w.room, &takes, w.value_type(v))
-  }
-  for j in 0..step.results.count { WebDesk.put_types(&w.room, &gives, w.value_type(wrap(step.results.at + j))) }
+  for v in others { get_all(&w, v) }
+  WebDesk.put_pointer_types(&w.room, &w.body, step, &takes, &gives)
   w.get(w.lane_of(w.operand(step, 0), 0).low)
   let type = WebDesk.number_of_signature(&w.plan.signatures, takes.used(), gives.used()) else {
     w.refuse("an indirect call lacks a signature entry")
@@ -417,7 +415,7 @@ positional fn share(w: &WebDesk.Work, step: Pir.Step) {
         let own = numbers[k] else 0
         let place: u32 = wrap(k * bits)
         let half = (place >> 7) & 1
-        halves[half] = halves[half] | wrap((own & (greatest(u128) >> (128 - clamp(bits, 1, 64)))) << (place & 127))
+        halves[half] = halves[half] | wrap((own & Bits.low_mask(count = clamp(bits, 1, 64))) << (place & 127))
       }
       for one in halves {
         w.room.push(&w.slots, WebDesk.Slot(type = .v128, known = true, number = wrap(one), high = wrap(one >> 64)))
@@ -429,10 +427,7 @@ positional fn share(w: &WebDesk.Work, step: Pir.Step) {
       let bits = numbers[k] else 0
       var low: u64 = wrap(bits)
       // In 32 bits a number below zero has its sign.
-      if of == .i32 and type.kind.has_sign() {
-        let up = 32 - 8 * clamp(type.kind.bytes(), 1, 4)
-        low = wrap(u64(wrap(i32(low) << up) >> up))
-      }
+      if of == .i32 and type.kind.has_sign() { low = wrap(Bits.signed(low, 8 * clamp(type.kind.bytes(), 1, 4))) }
       w.room.push(&w.slots, WebDesk.Slot(type = of, known = true, number = low))
       if each == 2 { w.room.push(&w.slots, WebDesk.Slot(type = of, known = true, number = wrap(bits >> 64))) }
     }
@@ -722,7 +717,7 @@ positional fn in_order(w: &WebDesk.Work, step: Pir.Step) {
       else if bytes == 4 then (if reads then .i32_atomic_load else .i32_atomic_store)
       else if reads then .i64_atomic_load
       else .i64_atomic_store
-  w.op_to(op, if bytes == 1 then 0 else if bytes == 2 then 1 else if bytes == 4 then 2 else 3)
+  w.op_to(op, min(tzcnt(bytes), 3))
   w.number(0)
   if reads { w.set(w.slot_of(v, 0)) }
 }

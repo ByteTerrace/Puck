@@ -48,6 +48,7 @@
 ///     puckc run worlds/stroll --fresh --headless --ticks 288000 --replay worlds/stroll/hours.replay.txt
 module Stroll
 import Bindings
+import BitWords
 import Controls
 import DotLetters
 import Histories
@@ -442,7 +443,7 @@ fn is_near(own: &State) -> bool {
 }
 
 positional fn burns(own: &State, lamp: u32 in 0..lamps) -> bool {
-  return (own.burning[lamp >> 6] >> (lamp & 63)) & 1 != 0
+  return BitWords.contains(of = own.burning, number = lamp)
 }
 
 // A stale nearest lamp must not turn a hit into an idle strike, even if the three totals still add up.
@@ -489,7 +490,7 @@ positional fn strike_nearest(own: &State, part: u32 in 0..=256) {
   let due = own.light_at(lamp, wrap((own.ticks - 1) * 256 + part))
   if at != due { own.blame(rule = .light, at = lamp, is = at, due = due) }
   if is_open(at = at) {
-    own.burning[lamp >> 6] = own.burning[lamp >> 6] | (1u64 << (lamp & 63))
+    BitWords.add(to = &own.burning, number = lamp)
     wrap(own.hits += 1)
     wrap(own.lit += 1)
     wrap(own.row += 1)
@@ -613,8 +614,7 @@ fn audit(own: &State) {
   let lamp = u32(own.ticks % lamps)
   let due = own.light_at(lamp, wrap(own.ticks * 256))
   if own.turns[lamp] != due { own.blame(rule = .light, at = lamp, is = own.turns[lamp], due = due) }
-  var all: u32 = 0
-  for word in own.burning { sat(all += u32(popcount(word))) }
+  let all = u32(BitWords.count(of = own.burning))
   if all != own.lit { own.blame(rule = .lit, at = 0, is = all, due = own.lit) }
   let this_night: u32 = wrap(own.hits - own.nights * lamps)
   if all != this_night { own.blame(rule = .lit, at = 0, is = all, due = this_night) }

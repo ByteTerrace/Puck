@@ -173,9 +173,9 @@ positional fn learn(h: &History, store: &GitStores.Store, node: u32, why: &GitTr
 
 /// Reads the commit [id] into [History.commit].
 export positional fn load(h: &History, store: &GitStores.Store, id: GitIds.Id, why: &GitTroubles.Trouble) -> bool {
-  if not store.read_as(id, .commit, &h.text, &h.room, &why) { return false }
+  if not store.read_commit(id, &h.commit, &h.text, &h.room, &why) { return false }
   h.id = id
-  return h.commit.parse(h.text.used(), store.naming) or GitTroubles.refuse_id(&why, .damaged, "this is no commit:", id)
+  return true
 }
 
 // The commit that [id] is or, as a tag, leads to.

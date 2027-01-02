@@ -14,6 +14,7 @@ import IdLists
 import IdMaps
 import Lir
 import Lists
+import Shuffles
 
 /// What kind of place.
 export enum Where: u8 {
@@ -184,55 +185,51 @@ export positional fn move(w: &Work, to: Spot, from: Spot) {
   }
 }
 
-// Whether a write of [to] changes what [from] reads.
-positional fn overwrites(to: Spot, from: Spot) -> bool {
-  if to.at != from.at { return false }
-  if to.at == .general or to.at == .vector { return to.reg == from.reg }
-  return to.at == .memory and to.reg == from.reg and to.off == from.off
+// Set in the number of a place for [Shuffles]: a vector register, and a place in memory.
+const vector_mark: u64 = 1 << 41
+const slot_mark: u64 = 1 << 40
+
+// The number of a place for [Shuffles], or 0 for what no move writes.
+positional fn key(s: Spot) -> u64 {
+  if s.at == .general { return 1 + u64(s.reg) }
+  if s.at == .vector { return vector_mark | u64(s.reg) }
+  if s.at != .memory { return 0 }
+  let down: u64 = wrap(s.off)
+  return slot_mark | (u64(s.reg) << 32) | (down & 0xFFFFFFFF)
 }
 
-/// Makes all the moves of [list] at once: each reads what was there before any of them. It asks each move of each
-/// other, and the lists are the operands of one step, which are few.
+/// Makes all the moves of [list] at once: each reads what was there before any of them, in the order of [Shuffles].
 export positional fn move_all(w: &Work, list: &Lists.List(Move)) {
-  let count = list.count
-  var left: u32 = 0
-  if let all = &list.used()[0..count] {
-    for k in 0..length(all) {
-      // A move onto itself is done.
-      if overwrites(all[k].to, all[k].from) or all[k].to.at == .none {
-        all[k].to = Spot()
-      } else {
-        left = (left + 1)
-      }
+  let moves = list.used()
+  let room = &w.m.n.room
+  let pairs: &[Shuffles.Pair] = room.zeros(length(moves))
+  let acts = stack(Lists.List(Shuffles.Act))
+  if room.short { return }
+  for k in 0..length(moves) {
+    let one = moves[k]
+    // A move into no place is done.
+    let to = key(one.to)
+    pairs[k] = Shuffles.Pair(to = to, from = if to == 0 then 0 else key(one.from)) else { break }
+  }
+  Shuffles.order(pairs, &room, &acts)
+  var k: u32 = 0
+  while k < acts.count bound greatest(u32) {
+    let act = acts.used()[k] else { break }
+    let first = moves[act.move] else { break }
+    if act.ring == 0 {
+      w.move(first.to, first.from)
+      k = (k + 1)
+      continue
     }
-    // Each round either makes a move or takes one out of a circle, so there are twice as many as moves at most.
-    while left > 0 bound 1 << 24 {
-      var moved = false
-      for k in 0..length(all) {
-        let one = all[k]
-        if one.to.at == .none { continue }
-        let waits = any(for j in 0..length(all) {
-          j != k and all[j].to.at != .none and overwrites(one.to, all[j].from)
-        })
-        if waits { continue }
-        w.move(one.to, one.from)
-        all[k].to = Spot()
-        left = sat(left - 1)
-        moved = true
-      }
-      if moved { continue }
-      // All that are left wait for each other. What the first one writes goes aside, and its readers read it there.
-      for k in 0..length(all) {
-        let one = all[k]
-        if one.to.at == .none { continue }
-        let aside = if one.to.at == .vector or one.to.bytes > 8 then vector(second_vector, 16) else general(x8)
-        w.move(aside, one.to)
-        for j in 0..length(all) {
-          if all[j].to.at != .none and overwrites(one.to, all[j].from) { all[j].from = aside }
-        }
-        break
-      }
+    // What the first one writes over waits for the last one, which reads it.
+    let aside = if first.to.at == .vector or first.to.bytes > 8 then vector(second_vector, 16) else general(x8)
+    w.move(aside, first.to)
+    let ring = acts.used()[k..u64(k) + act.ring] else []
+    for j in 0..length(ring) {
+      let one = moves[ring[j].move] else { break }
+      w.move(one.to, if j + 1 == length(ring) then aside else one.from)
     }
+    k = sat(k + act.ring)
   }
 }
 

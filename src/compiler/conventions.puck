@@ -151,9 +151,7 @@ positional fn write_place(r: &Supplies.Supply, to: &Lists.List(u8), place: Opera
 /// How many vector registers the arguments of a call with [takes] have, which a function for Linux with any number of
 /// arguments is told.
 export fn vector_registers(takes: [Kinds.Kind]) -> u32 in 0..=most_vectors {
-  var count: u32 in 0..=most_vectors = 0
-  for kind in takes { if kind == .float32 and count < most_vectors { count += 1 } }
-  return count
+  return clamp(count(for kind in takes where kind == .float32))
 }
 
 fn is_written(s: &Signature, hashed: bool, text: [u8]) -> bool {

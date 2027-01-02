@@ -48,7 +48,7 @@ const ticks: u64 = 8                     // of the machine in a cycle of the pro
 
 /// Puts a cartridge that is nothing but memory into [s], and switches the screen off.
 export positional fn begin(s: &Stands.Stand, image: &[u8; image_size]) -> bool {
-  for i in 0..image_size { image[i] = 0 }
+  image = 0
   image[BrickCartridges.board_at] = 0x08         // no controller, and memory
   image[BrickCartridges.memory_at] = 3
   image[BrickCartridges.sum_at] = BrickCartridges.sum_of(image)

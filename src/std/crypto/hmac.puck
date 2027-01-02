@@ -137,7 +137,7 @@ property(seed: u64, key_bytes: u32 in 0..=longest) {
   drawn(seed = seed, key = key, hidden = hidden, data = stack([u8; longest]))
   let h = stack(Hasher)
   h.begin(hidden[0..key_bytes])
-  is_zeros(h.inner.buffer) and is_zeros(h.outer.buffer)
+  Views.is_zero(of = reveal(h.inner.buffer[..])) and Views.is_zero(of = reveal(h.outer.buffer[..]))
 }
 
 /// Feeds [data] into [h]. Keep the total below 2^61 bytes, as for [Sha256.update].
@@ -191,13 +191,13 @@ property(seed: u64, key_bytes: u32 in 0..=longest, count: u32 in 0..=longest) {
   to[0] = 1
   h.update(data[0..count])
   not h.finish(to)
-  is_zeros(to)
+  Views.is_zero(of = reveal(to))
   h.begin(hidden[0..key_bytes])
   h.update(data[0..count])
   h.finish(to)
   is_erased(h)
   not h.finish(to)
-  is_zeros(to)
+  Views.is_zero(of = reveal(to))
 }
 
 /// Writes zeros over [h], which has no key from then on: for a MAC that was begun and is not finished.
@@ -306,19 +306,15 @@ example {
   is(reveal(to), of_jefe)
 }
 
-// Whether all of [bytes] are zeros.
-positional fn is_zeros(bytes: [secret u8]) -> bool {
-  var left: secret u8 = 0
-  for one in bytes { left = left | one }
-  return reveal(left == 0)
-}
-
 // Whether nothing of a key is left in [h].
 positional fn is_erased(h: Hasher) -> bool {
   var left: secret u32 = 0
   for one in h.inner.state { left = left | one }
   for one in h.outer.state { left = left | one }
-  return not h.has_key and reveal(left == 0) and is_zeros(h.inner.buffer) and is_zeros(h.outer.buffer)
+  return not h.has_key
+      and reveal(left == 0)
+      and Views.is_zero(of = reveal(h.inner.buffer[..]))
+      and Views.is_zero(of = reveal(h.outer.buffer[..]))
 }
 
 // The longest key and the longest data of the properties: more than three blocks each.

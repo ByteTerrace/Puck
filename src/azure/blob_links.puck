@@ -174,13 +174,14 @@ positional fn sas_time(text: [u8]) -> Instants.Instant? {
   if len != 17 and len != 22 { return none }
   let zone = text[16] else { return none }
   if (len == 17 and zone != 'Z' and zone != 'z') or (len == 22 and zone != '+' and zone != '-') { return none }
-  let full = stack([u8; 25])
-  for i in 0..16 { full[i] = text[i] else { return none } }
-  full[16] = ':'
-  full[17] = '0'
-  full[18] = '0'
-  for i in 16..len { full[i + 3] = text[i] else { return none } }
-  return TimeTexts.read_rfc3339(text = full[0..len + 3])
+  // The seconds that minute precision leaves out go in ahead of the zone.
+  let r = stack(Texts.Cursor(rest = text))
+  let minutes = r.read_bytes(16) else { return none }
+  let full = stack(Texts.Writer(to = stack([u8; 25])))
+  full.write(minutes)
+  full.write(":00")
+  full.write(r.rest)
+  return TimeTexts.read_rfc3339(text = full.written() else "")
 }
 
 example {

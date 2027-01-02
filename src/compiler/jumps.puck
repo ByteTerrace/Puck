@@ -24,19 +24,18 @@ import Notes
 // How often all jumps are gone through, and how many jumps one is followed over: jumps in a circle would never end.
 const rounds: u32 = 16
 const hops: u32 = 8
-const ret: u16 = named("ret")
-const pop: u16 = named("pop")
-
-positional fn named(name: [u8]) -> u16 {
-  return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
-}
+const ret: u16 = Instructions.named("ret").row
+const pop: u16 = Instructions.named("pop").row
 
 // What leaves in the carry or the overflow whether its result fits.
-const sums: [Instructions.Named] = [whole("add"), whole("adc"), whole("sub"), whole("sbb"), whole("imul"), whole("neg")]
-
-positional fn whole(name: [u8]) -> Instructions.Named {
-  return Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)
-}
+const sums: [Instructions.Named] = [
+  Instructions.named("add"),
+  Instructions.named("adc"),
+  Instructions.named("sub"),
+  Instructions.named("sbb"),
+  Instructions.named("imul"),
+  Instructions.named("neg")
+]
 
 struct Work {
   places: &[u32]       // By label the note that binds it, and one more.
@@ -275,7 +274,7 @@ positional fn led(w: &Work, notes: [Assembler.Note], at: u32) -> u32 {
 
 // A note that works on two registers.
 positional fn on(name: [u8], a: u8, b: u8) -> Assembler.Note {
-  let own = Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)
+  let own = Instructions.named(name)
   return Assembler.Note(row = own.row, member = own.member, size = 8, a = a, b = b, count = 2)
 }
 

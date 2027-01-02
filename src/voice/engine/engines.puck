@@ -9,6 +9,7 @@ import Callers
 import CircleWire
 import Circles
 import Durations
+import Fnv
 import Invitations
 import MlsGroups
 import MlsWires
@@ -20,6 +21,7 @@ import Parcels
 import Pictures
 import Recorders
 import SFrames
+import SharedWords
 import Shares
 import SoundRings
 import SoundWays
@@ -28,6 +30,7 @@ import Surroundings
 import Timers
 import VoiceTalks
 import Vaults
+import Views
 import WholeFiles
 
 const block: u32 = VoiceTalks.block
@@ -64,15 +67,15 @@ export struct Engine {
   world: SoundRings.Ring             /// The sound of the world beside the circle.
   vault: Vaults.Vault
   came: [Frame; frames_most]           /// Frames on their way from the network to the ear.
-  came_put: u32 = 0
-  came_taken: u32 = 0
+  came_put: SharedWords.Word
+  came_taken: SharedWords.Word
   played: [float32; played_most]     /// What the loudspeaker got last, which the microphone will hear.
   heard_left: [float32; block]       /// The same for each ear, for a recording.
   heard_right: [float32; block]
   played_put: u32 = 0
   played_taken: u32 = 0
   bell: u32 = 0                      /// Rises when something was said that has to go out.
-  ends: u32 = 0
+  ends: SharedWords.Word
   running: u32 = 0
   saw: u32 = 0                       /// What of the circle is on the disk.
   saved_at: Timers.Reading? = none
@@ -119,8 +122,8 @@ positional fn mark_of_form() -> u64 {
     size(MlsGroups.Package),
     size(Circles.Name)
   ])
-  var h: u64 = 0xCBF29CE484222325
-  for s in sizes { h = wrap((h ^ s) * 0x100000001B3) }
+  var h = Fnv.start
+  for s in sizes { h = Fnv.word(hash = h, word = s) }
   return h
 }
 
@@ -129,7 +132,7 @@ positional unsafe fn put_raw(w: &MlsWires.Writer, place: ptr, count: u64) { w.pu
 positional unsafe fn take_raw(r: &MlsWires.Reader, place: ptr, count: u64) {
   let own = r.take(count)
   let to = &Vaults.bytes_at(place, count)
-  if length(own) == count { for i in 0..count { to[i] = own[i] else { return } } }
+  if length(own) == count { Views.copy(to = to, from = own) else { } }
 }
 
 /// Keeps who this is, the keys and what is known of the circle. The words go to a file of their own. One thread at a
@@ -413,8 +416,9 @@ positional fn read_device(e: &Engine, bytes: [u8]) -> bool {
   unsafe { take_raw(&r, address(c.outbox), size(c.outbox)) }
   unsafe { take_raw(&r, address(e.loud), size(e.loud)) }
   let views = r.take_row()
-  for i in 0..min(length(views), Circles.views_most) { c.views[i] = views[i] }
-  c.views_count = u32(min(length(views), Circles.views_most))
+  let long = min(length(views), Circles.views_most)
+  Views.copy(to = &c.views, from = views[0..long])
+  c.views_count = u32(long)
   e.words_turn = r.take64()
   e.lines_file = r.take64()
   return not r.is_bad and length(r.rest) == 0
@@ -433,7 +437,7 @@ export positional fn open(e: &Engine, folder: [u8]) -> bool {
   e.lines_saved = 0
   // Of an earlier try nothing stays, for half of a device is none.
   let all = unsafe { &Vaults.bytes_at(address(e.circle), size(e.circle)) }
-  for i in 0..length(all) { all[i] = 0 }
+  Views.clear(of = all)
   Circles.prepare(&e.circle)
   e.is_awake = true
   for i in 0..Circles.people_most {
@@ -442,7 +446,7 @@ export positional fn open(e: &Engine, folder: [u8]) -> bool {
   }
   if not Vaults.open(&e.vault, folder) or not Vaults.hold(&e.vault) { return false }
   if read_kept(&e) == .refused {
-    for i in 0..length(all) { all[i] = 0 }
+    Views.clear(of = all)
     Vaults.let_go(&e.vault)
     return false
   }
@@ -490,7 +494,7 @@ export positional fn start(e: &Engine) -> bool {
 
 /// Ends the threads and keeps everything.
 export positional fn stop(e: &Engine) {
-  let _ = unsafe { atomic_exchange(u32, address(e.ends), 1) }
+  e.ends.publish(1)
   ring(&e)
   while unsafe { atomic_add(u32, address(e.running), 0) != 0 } bound 1000 else { return } { Surroundings.sleep(5) }
   let _ = save(&e)
@@ -512,7 +516,7 @@ export positional fn push(e: &Engine) {
 
 unsafe fn run_net(given: ptr) -> u32 {
   let e = &Engine(given)
-  while atomic_add(u32, address(e.ends), 0) == 0 unbounded {
+  while e.ends.read() == 0 unbounded {
     if e.circle.name.count == 0 {
       Surroundings.wait(address(e.bell), atomic_add(u32, address(e.bell), 0), Durations.milliseconds(200))
       continue
@@ -556,11 +560,11 @@ positional fn net_step(e: &Engine) {
   for _ in 0..64 {
     let count = Circles.take_frame(&e.circle, &frame)
     if count == 0 { break }
-    let put = e.came_put
-    if unsafe { wrap(put - atomic_add(u32, address(e.came_taken), 0)) >= frames_most } { continue }
+    let put = e.came_put.value
+    if wrap(put - e.came_taken.read()) >= frames_most { continue }
     e.came[put % frames_most].count = count
     e.came[put % frames_most].bytes = frame
-    let _ = unsafe { atomic_exchange(u32, address(e.came_put), wrap(put + 1)) }
+    e.came_put.publish(wrap(put + 1))
   }
   use_keys(&e)
   take(&e.sound_lock)
@@ -602,7 +606,7 @@ positional fn use_keys(e: &Engine) {
 unsafe fn run_sound(given: ptr) -> u32 {
   let e = &Engine(given)
   Mixes.begin(&e.mix)
-  while atomic_add(u32, address(e.ends), 0) == 0 unbounded { sound_step(&e) }
+  while e.ends.read() == 0 unbounded { sound_step(&e) }
   SoundWays.close(&e.ways)
   let _ = atomic_add(u32, address(e.running), greatest(u32))
   return 0
@@ -701,7 +705,7 @@ positional fn try_turn(e: &Engine) {
 unsafe fn run_shares(given: ptr) -> u32 {
   let e = &Engine(given)
   var is_warm = false
-  while atomic_add(u32, address(e.ends), 0) == 0 unbounded {
+  while e.ends.read() == 0 unbounded {
     if not is_warm and e.circle.talk_room != CircleWire.nowhere {
       Pictures.warm(&e.shares.pictures)
       is_warm = true
@@ -852,13 +856,13 @@ positional fn sound_step(e: &Engine) {
 
 positional fn take_in(e: &Engine) {
   take(&e.sound_lock)
-  while unsafe { e.came_taken != atomic_add(u32, address(e.came_put), 0) } bound frames_most + 1 else {
+  while e.came_taken.value != e.came_put.read() bound frames_most + 1 else {
     let_go(&e.sound_lock)
     return
   } {
-    let one = &e.came[e.came_taken % frames_most]
+    let one = &e.came[e.came_taken.value % frames_most]
     VoiceTalks.take(&e.talk, one.bytes[0..one.count])
-    let _ = unsafe { atomic_exchange(u32, address(e.came_taken), wrap(e.came_taken + 1)) }
+    e.came_taken.publish(wrap(e.came_taken.value + 1))
   }
   for i in 0..VoiceTalks.voices_most {
     let v = &e.talk.voices[i]

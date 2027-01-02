@@ -585,19 +585,13 @@ positional fn write_holds(w: &Work) {
         if is_single(one.kind) {
           put_hold(&w, .function, stage, base(one.name), function_at(&w, one.name) else 0)
         } else if one.kind == .file {
-          put_hold(&w, .phase, stage + 1, last_part(one.name), 0)
+          put_hold(&w, .phase, stage + 1, Texts.last_part(one.name, '/'), 0)
         } else {
           put_hold(&w, .module, stage, one.name, module_at(&w, one.name) else 0)
         }
       }
     }
   }
-}
-
-positional fn last_part(path: [u8]) -> [u8] {
-  var at: u64 = 0
-  for i in 0..length(path) { if path[i] == '/' { at = i + 1 } }
-  return path[at..]
 }
 
 // A phase has its stage plus one, or 0 for none.
@@ -818,8 +812,7 @@ positional fn tenths(time: i64 in 0..=longest) -> u32 { return u32((time * 10 + 
 
 // A time in seconds with one place behind the point.
 positional fn in_seconds(w: &Work, time: i64 in 0..=longest) -> [u8] {
-  let all = tenths(time)
-  return w.p.room.joined([w.p.room.decimal(all / 10), ".", w.p.room.decimal(all % 10), " s"])
+  return w.p.room.joined([Texts.decimal_steps(tenths(time), 1, stack([u8; Texts.longest_number])), " s"])
 }
 
 positional fn write_words(w: &Work, bytes: u64) {

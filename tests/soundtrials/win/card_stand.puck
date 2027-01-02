@@ -4,6 +4,7 @@ module CardStand
 import Cards
 import Os
 import SoundWays
+import Utf16
 import WinSounds
 
 unsafe { foreign win64 "kernel32.dll" { fn GetCurrentProcessId() -> u32 } }
@@ -197,19 +198,8 @@ fn make_tables() -> bool {
   if unsafe { at == null } { return false }
   unsafe { store(ptr, address(room), at) }
   let r = unsafe { &Room(at) }
-  for k in 0..2 {
-    var to: u32 in 0..=20 = 0
-    let text = names[k]
-    for i in 0..length(text) {
-      let one = u16(text[i])
-      // "ä" is the only one of two bytes.
-      if one == 0xC3 { continue }
-      if to < 20 {
-        r.names[k][to] = if one == 0xA4 then 0xE4 else one
-        to = to + 1
-      }
-    }
-  }
+  // The last unit of each stays 0, which ends the name.
+  for k in 0..2 { let _ = Utf16.from_utf8(text = names[k], to = &r.names[k][0..23]) }
   for k in 0..kinds { unsafe { r.tables[k][2] = address(release) } }
   unsafe { r.tables[0][3] = address(list) }
   unsafe { r.tables[0][4] = address(usual) }

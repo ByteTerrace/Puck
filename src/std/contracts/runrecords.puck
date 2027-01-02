@@ -189,8 +189,8 @@ positional fn number_next(c: &Texts.Cursor) -> u64? { return Texts.parse_u64(tex
 
 /// Reads the text of a record, or returns `none` for one that is cut, damaged or of no kind.
 export positional fn read(text: [u8]) -> Record? {
-  if not Texts.ends_with(text = text, end = mark) { return none }
-  let c = stack(Texts.Cursor(rest = text[0..length(text) - min(length(text), length(mark))]))
+  let body = Texts.without_end(text = text, end = mark) else { return none }
+  let c = stack(Texts.Cursor(rest = body))
   let word = c.read_part(' ')
   var r = Record()
   r.kind = first(for it in kinds where it.word == word { it.kind }) else { return none }

@@ -11,6 +11,7 @@ import Bytes
 import Os
 import Sha1
 import Sockets
+import Texts
 import Timers
 import Views
 
@@ -464,7 +465,7 @@ positional fn open_linux(t: &Tls, host: [u8], pin: [u8], until: Timers.Reading) 
   Views.copy(to = name, from = host)
   if unsafe { set_text(at = hosts, of = t.link, text = address(name)) != 1 } { return .other_name }
   // SSL_CTRL_SET_TLSEXT_HOSTNAME. An address has no such name.
-  if any(for c in host { (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') }) and not any(for c in host { c == ':' }) {
+  if any(for c in host { Texts.is_letter(c = c) }) and not any(for c in host { c == ':' }) {
     let _ = unsafe {
       control_library(at = link_controls, library = t.link, what = set_host_name, number = 0, value = address(name))
     }

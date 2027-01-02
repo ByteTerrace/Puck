@@ -17,6 +17,7 @@ import BrickProcessors
 import BrickStarts
 import BrickTapes
 import Bricks
+import Views
 
 /// What is on the screen, and which picture of its makers a cartridge has to have.
 export enum Mark: u8 {
@@ -111,7 +112,7 @@ positional fn emit(model: BrickModels.Model, mark: Mark, delays: Delays, to: &[u
   if has_color { t.base = color_base }
   write_program(&t, model, mark, delays)
   let code = t.finish() else { return none }
-  for i in 0..length(to) { to[i] = 0 }
+  Views.clear(of = &to)
   let from: u32 = t.base
   if from + length(code) > (if has_color then size else end_at) { return none }
   for i in 0..length(code) { to[from + i] = code[i] else { return none } }
@@ -767,10 +768,10 @@ positional fn first_probe(model: BrickModels.Model) -> u32 in 0..length(probes) 
 const probe_size: u32 = 0x8000
 positional fn make(nth: u32 in 0..length(probes), to: &[u8; probe_size]) {
   let probe = probes[nth]
-  for i in 0..probe_size { to[i] = 0 }
+  Views.clear(of = &to)
   to[0x100] = 0x18                       // It stays where it begins.
   to[0x101] = 0xFE
-  for i in 0..BrickCartridges.mark_size { to[BrickCartridges.mark_at + i] = BrickCartridges.house_mark[i] }
+  Views.copy(to = &to[BrickCartridges.mark_at..], from = BrickCartridges.house_mark)
   for i in 0..min(length(probe.title), 15) { to[title + i] = probe.title[i] }
   to[color_flag] = probe.color
   for i in 0..min(length(probe.newer), 2) { to[newer_maker + i] = probe.newer[i] }

@@ -21,6 +21,7 @@ import Naming
 import Operating
 import Operators
 import Reckoning
+import Sorts
 import Spans
 import Types
 import Typing
@@ -228,27 +229,19 @@ positional fn put(c: &Writing.Writer, sum: &Linear.Sum, kind: Kinds.Kind, ask: u
     return false
   }
   let from = c.s.m.terms.count
-  var of_result = false
   // In the order of the parameters, so that a claim says the same however it is written.
-  let done = stack([bool; 16])
-  for _ in 0..sum.count {
-    var next = nowhere
-    var best = Modules.Term()
-    for k in 0..sum.count {
-      if done[k] { continue }
-      let own = term_of(&c, sum.terms[k], whose, count) else {
-        refuse(&c, sum.terms[k].value, ask, whose)
-        return false
-      }
-      if next != nowhere and not is_before(own, best) { continue }
-      next = k
-      best = own
+  let many = sum.count
+  let terms = stack([Modules.Term; 16])
+  for k in 0..many {
+    let own = term_of(&c, sum.terms[k], whose, count) else {
+      refuse(&c, sum.terms[k].value, ask, whose)
+      return false
     }
-    if next == nowhere { break }
-    done[next] = true else { break }
-    if best.of == Modules.result { of_result = true }
-    c.s.kept.push(&c.s.m.terms, best)
+    terms[k] = own
   }
+  Sorts.sort(items = terms[0..many], scratch = stack([Modules.Term; 16]), less = (a, b) { is_before(a, b) })
+  for own in terms[0..many] { c.s.kept.push(&c.s.m.terms, own) }
+  let of_result = any(for own in terms[0..many] { own.of == Modules.result })
   if sum.is_far
       or sum.count > most_named
       or any(for one in sum.used() { one.times > most_times or one.times < -most_times }) {

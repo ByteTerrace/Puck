@@ -8,6 +8,7 @@
 /// slant is the same camera with a steep tilt, a far place and a narrow field.
 module Cameras
 import Headings
+import Lattices
 import Springs
 
 /// What kind of camera it is. Lengths are those of the world, turns are parts of a full one.
@@ -36,8 +37,7 @@ export fn begun(at: fixed64x2, turn: fixed64, style: Style) -> Camera {
 
 // What lies to the right in the picture.
 fn right_of(turn: fixed64) -> unit64x2 {
-  let part: fixed64 in 0..1 = from_raw(raw(turn) & greatest(u16))
-  return Headings.from_angle(turns = unit64(part))
+  return Headings.from_angle(turns = unit64(Lattices.part(turn)))
 }
 
 /// Where on the ground a push of the stick goes (+x right, +y towards the player).

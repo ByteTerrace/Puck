@@ -8,6 +8,7 @@ import Os
 import Previews
 import Timers
 import Utf8
+import Views
 
 unsafe {
   foreign sysv "voice" {
@@ -199,7 +200,7 @@ export positional fn look_at(f: &Face, path: [u8], to: &[u32]) -> Previews.Size 
 
 export positional fn downloads(to: &[u8]) -> [u8] {
   let own: [u8] = "/downloads/"
-  for i in 0..min(length(own), length(to)) { to[i] = own[i] }
+  Views.copy(to = to, from = own[0..min(length(own), length(to))])
   return to[0..length(own)] else ""
 }
 /// Hands a file that came to the browser, which puts it where its user has files from the web.

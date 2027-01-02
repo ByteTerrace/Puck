@@ -103,7 +103,8 @@ positional fn change_cartridge(s: &State, image: [u8], own: u64, chip: [u8]) {
   let shelf = &s.shelves[shelf_of(s.shelves, own)]
   if shelf.of != own { return }
   let to = Decks.kept(&s.deck)
-  for i in 0..min(length(to), Decks.kept_most) { to[i] = shelf.bytes[i] }
+  let count = min(length(to), Decks.kept_most)
+  Views.copy(to = &to, from = shelf.bytes[0..count])
 }
 
 example {
@@ -149,7 +150,7 @@ positional fn write(to: &[u16; DeckPictures.pixels], line: u32 in 0..14, words: 
 }
 
 positional fn say(to: &[u16; DeckPictures.pixels], image: [u8], why: DeckCartridges.Refusal) {
-  for i in 0..DeckPictures.pixels { to[i] = paper }
+  Views.fill(to = &to, value = paper)
   if length(image) == 0 {
     write(&to, 5, "No cartridge is in.")
     write(&to, 7, "--data cartridge=")

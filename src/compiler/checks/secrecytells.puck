@@ -65,8 +65,7 @@ positional fn hidden(w: &Walk, step: Core.Step, nth: u32) -> bool {
 }
 
 positional fn any_hidden(w: &Walk, step: Core.Step) -> bool {
-  for k in 0..step.operands.count { if hidden(&w, step, k) { return true } }
-  return false
+  return any(for k in 0..step.operands.count { hidden(&w, step, k) })
 }
 
 positional fn shows(w: &Walk, step: Core.Step, nth: u32) -> u32 {

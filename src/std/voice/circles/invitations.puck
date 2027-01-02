@@ -45,7 +45,7 @@ export positional fn read(text: [u8], to: &[u8; secret_bytes]) -> bool {
   let letters = stack([u8; 30])
   var count: u32 in 0..=30 = 0
   for c in text {
-    if c == '-' or c == ' ' or c == '\n' or c == '\r' or c == '\t' { continue }
+    if c == '-' or Texts.is_blank(c = c) { continue }
     if count >= 30 { return false }
     letters[count] = Texts.lowercase(c = c)
     count = count + 1
@@ -68,7 +68,7 @@ export struct Invitation { host: [u8] = "" port: u32 in 1..=65535 = usual_port s
 
 /// Reads a link, or words with ` at ` and an address behind them, or an address with words behind it.
 export positional fn read_all(text: [u8], to: &Invitation) -> bool {
-  var rest = trimmed(text)
+  var rest = Texts.trimmed(text)
   var place: [u8] = ""
   if Texts.starts_with(text = rest, front = "puck:") {
     rest = rest[5..] else ""
@@ -77,7 +77,7 @@ export positional fn read_all(text: [u8], to: &Invitation) -> bool {
     place = rest[0..slash]
     rest = rest[slash + 1..]
   } else if let at = Texts.find(text = rest, part = " at ") {
-    place = trimmed(rest[at + 4..])
+    place = Texts.trimmed(rest[at + 4..])
     rest = rest[0..at]
   } else {
     let blank = Texts.find(text = rest, part = " ") else { return false }
@@ -85,15 +85,6 @@ export positional fn read_all(text: [u8], to: &Invitation) -> bool {
     rest = rest[blank + 1..]
   }
   return read_place(place, &to) and read(rest, &to.secret)
-}
-
-positional fn trimmed(text: [u8]) -> [u8] {
-  var rest = text
-  while length(rest) > 0 and Texts.is_blank(c = rest[0]) bound 1000 else { return "" } { rest = rest[1..] }
-  while length(rest) > 0 and Texts.is_blank(c = rest[length(rest) - 1]) bound 1000 else { return "" } {
-    rest = rest[0..length(rest) - 1]
-  }
-  return rest
 }
 
 /// Reads `host`, `host:port`, `[IPv6]` or `[IPv6]:port` into [to].

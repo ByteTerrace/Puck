@@ -63,9 +63,11 @@ unsafe fn listen(given: ptr) -> u32 {
       if not FileSystem.append(&e.events, some, &why) { atomic_exchange(u32, address(e.failed), 1) }
       let rest = stack(Texts.Cursor(rest = some))
       while rest.rest != "" bound 65536 {
-        let has_end = any(for c in rest.rest { c == '\n' })
-        room.push_all(&line, rest.read_part('\n'))
-        if not has_end { break }
+        let part = rest.read_until('\n') else {
+          room.push_all(&line, rest.rest)
+          break
+        }
+        room.push_all(&line, part)
         if not Letters.post(&e.box, .message, line.used()) { atomic_exchange(u32, address(e.failed), 1) }
         line.clear()
       }
@@ -106,8 +108,7 @@ unsafe fn speak(given: ptr) -> u32 {
 
 // Whether [seconds] have gone by from [since] to [now]. Nothing has from what has not come yet.
 positional fn has_passed(since: Timers.Reading?, now: Timers.Reading, seconds: u64) -> bool {
-  let from = since else { return false }
-  return now.since(from).whole_seconds() >= seconds
+  return since != none and Timers.has_passed(now, since, Durations.seconds(seconds))
 }
 
 struct Work {

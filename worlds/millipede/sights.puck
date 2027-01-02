@@ -15,6 +15,7 @@ import Cels
 import Convoy
 import DotLetters
 import Dunes
+import Headings
 import Land
 import Lattices
 import Paints
@@ -108,7 +109,7 @@ positional fn hour_of(b: float32x4, c: float32x4) -> Cels.Hour {
 // A paint in this light and behind so much air. [at] is where it is and [eye_at] where the camera is.
 positional fn seen(hour: Cels.Hour, paint: float32x3, light: float32, at: float32x3, eye_at: float32x3) -> float32x3 {
   let off = at - eye_at
-  let far = Shapes.long3(off)
+  let far = Vectors.magnitude(v = off)
   // By night one sees less of the colours, and what is left is blue.
   let pale = (paint.x + paint.y * 2 + paint.z) * 0.25
   let blue = clamp((0.6 - hour.key.x) * 1.5, 0, 0.5)
@@ -154,7 +155,10 @@ pass bodies: compute(cars * 3 + 2) {
     }
     if k == 1 { return (on, shown(game.train.cars[c].lit)) }
     let side = Shapes.unit3((-way.y, way.x, shown(game.train.cars[c].roll)))
-    return (Shapes.unit3(Shapes.cross3(on, side)), if latest(game.train.cars[c].mood) == .coupled then 1 else 0)
+    return (
+      Shapes.unit3(Vectors.cross3(a = on, b = side)),
+      if latest(game.train.cars[c].mood) == .coupled then 1 else 0
+    )
   }
 }
 
@@ -236,7 +240,7 @@ positional fn coupler_end(a: float32x4, b: float32x4, is_turned: bool, is_back: 
 // How much of the sun gets to a place past the cars: 0 in the shade of one.
 positional fn past_box(p: Shapes.Pose, at: float32x3, sun: float32x3, middle: float32x3, half: float32x3) -> bool {
   let o = Shapes.within(p, at) - middle
-  let d: float32x3 = (Shapes.dot3(sun, p.on), Shapes.dot3(sun, p.side), Shapes.dot3(sun, p.up))
+  let d: float32x3 = (Vectors.dot(a = sun, b = p.on), Vectors.dot(a = sun, b = p.side), Vectors.dot(a = sun, b = p.up))
   let safe: float32x3 = (
     if abs(d.x) < 0.0001 then 0.0001 else d.x,
     if abs(d.y) < 0.0001 then 0.0001 else d.y,
@@ -390,7 +394,7 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
       c = c + ink * (flat * ends * (0.27 + shine * 1.6 + spread * 0.55) * (1 - depth * 0.6))
     }
     // The sun.
-    let near = Shapes.dot3(way, hour.sun)
+    let near = Vectors.dot(a = way, b = hour.sun)
     if night < 0.5 and near > 0.9985 {
       c = (1.2, 1.05, 0.72)
     } else if night < 0.5 and near > 0.9955 {
@@ -399,10 +403,10 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
     // The planet, and its rings around it: a plane that leans, seen nearly from its edge.
     let to: float32x3 = Shapes.unit3((-0.9, -0.42, 0.36))
     let across = Shapes.unit3((-to.y, to.x, 0))
-    let up = Shapes.cross3(to, across) * -1
-    let front = Shapes.dot3(way, to)
+    let up = Vectors.cross3(a = to, b = across) * -1
+    let front = Vectors.dot(a = way, b = to)
     if front > 0.3 {
-      let q: float32x2 = (Shapes.dot3(way, across) / front, Shapes.dot3(way, up) / front)
+      let q: float32x2 = (Vectors.dot(a = way, b = across) / front, Vectors.dot(a = way, b = up) / front)
       let r = Vectors.magnitude(v = q)
       let size: float32 = 0.17
       let lean: float32x2 = (q.x * 0.956 + q.y * 0.292, q.y * 0.956 - q.x * 0.292)
@@ -421,7 +425,7 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
       if is_ring and (r >= size or lean.y < 0) { c = Cels.mix(c, pale, 0.85) }
     }
     // A small moon that nobody has landed on.
-    let moon = Shapes.dot3(way, Shapes.unit3((-0.75, -0.5, 0.42)))
+    let moon = Vectors.dot(a = way, b = Shapes.unit3((-0.75, -0.5, 0.42)))
     if moon > 0.9992 { c = Cels.mix((0.7, 0.66, 0.72), (0.4, 0.42, 0.5), night) }
     // Over the nearest sleeper stand the stars of its phrase: the emblems of the cars that it wants from left to right, on
     // a line. Those that the train has already are full, and the others hollow.
@@ -517,7 +521,7 @@ pass land: graphics(screen, depth) {
         return (Shapes.none_at, (0, 0, 0), (0, 0), 0, (0, 0, 0), 0)
       }
     }
-    let q: u32x2 = match u32(i) { 0 { (0, 0) } 1 { (1, 0) } 2 { (1, 1) } 3 { (0, 0) } 4 { (1, 1) } else { (0, 1) } }
+    let q = Shapes.square(u32(i))
     let (x, y) = (min(qx + q.x, squares), min(qy + q.y, squares))
     let from = level * row * row
     let here = net[min(from + y * row + x, points - 1)]
@@ -555,7 +559,7 @@ pass land: graphics(screen, depth) {
     let v = Shapes.view_of(eye[0], eye[1], screen_size)
     let eye_at = Cameras.place(v)
     let there: float32x2 = (at.x, at.y) + (eye[3].x, eye[3].y)
-    let far = Shapes.long3(at - eye_at)
+    let far = Vectors.magnitude(v = at - eye_at)
     let place = (fract(there.x / Dunes.size), fract(there.y / Dunes.size)) * float32(Dunes.size)
     let tear = Cels.torn(place * 0.55)
     let steep = Vectors.magnitude(v = slope)
@@ -628,7 +632,7 @@ pass land: graphics(screen, depth) {
       let base = Cels.mix(ink, paint, if woken.y < 0.1 then 0.62 else 0.34 + 0.14 * fract(woken.z * 7))
       paint = Cels.mix(paint, base, clamp(woken.w, 0, 1))
     }
-    let flat = Shapes.dot3(normal, hour.sun)
+    let flat = Vectors.dot(a = normal, b = hour.sun)
     let edge = hour.sun.z * 0.8 - 0.03
     var lit = Cels.held(flat + tear * 0.012, edge, 0.006 + pixel * 0.02)
     lit = min(lit, Cels.held(light + tear * 0.03, 0.5, 0.03))
@@ -764,12 +768,12 @@ positional fn crown_half(kind: u32) -> float32x3 {
 positional fn lamps(at: float32x3, normal: float32x3, a: float32x4, b: float32x4) -> float32x3 {
   let on: float32x3 = (b.x, b.y, b.z)
   let off = at - (a.x, a.y, a.z)
-  let far = Shapes.long3(off)
+  let far = Vectors.magnitude(v = off)
   if far > 90 { return (0, 0, 0) }
   let way = off / max(far, 0.01)
-  let cone = Shapes.dot3(way, on)
+  let cone = Vectors.dot(a = way, b = on)
   let much: float32 = if cone > 0.965 then 1 else if cone > 0.92 then 0.4 else 0
-  let faces = clamp(0.35 - Shapes.dot3(normal, way), 0, 1)
+  let faces = clamp(0.35 - Vectors.dot(a = normal, b = way), 0, 1)
   return (1, 0.78, 0.42) * (much * faces * clamp(1 - far / 90, 0, 1))
 }
 
@@ -791,7 +795,7 @@ pass tracks: graphics(screen, depth) {
     let wb = Shapes.unit2(shown(game.trail.ruts[k].way))
     let is_right = i >= 12
     let half = u32(i) % 12 / 6
-    let q: u32x2 = match u32(i) % 6 { 0 { (0, 0) } 1 { (1, 0) } 2 { (1, 1) } 3 { (0, 0) } 4 { (1, 1) } else { (0, 1) } }
+    let q = Shapes.square(u32(i) % 6)
     let aside = (if is_right then float32(2.3) else -2.3) + (float32(half) + float32(q.y) - 1) * 0.55
     let way = if q.x == 1 then wb else wa
     let p = (if q.x == 1 then b else a) + (-way.y, way.x) * aside
@@ -855,7 +859,7 @@ pass boulders: graphics(screen, depth) {
     let hour = hour_of(eye[1], eye[2])
     let eye_at = Cameras.place(Shapes.view_of(eye[0], eye[1], screen_size))
     if is_ink == 1 { return (seen(hour, Paints.ink, 1, at, eye_at), 1) }
-    let light: float32 = if Shapes.dot3(normal, hour.sun) > 0.3 then 1 else 0
+    let light: float32 = if Vectors.dot(a = normal, b = hour.sun) > 0.3 then 1 else 0
     let c = seen(hour, (0.4, 0.33, 0.5), light, at, eye_at)
     (c + (0.3, 0.2, 0.2) * (lamps(at, normal, bodies[lamp_at], bodies[lamp_at + 1]) * (0.2 + eye[1].w)), 1)
   }
@@ -885,7 +889,7 @@ positional fn formed(
   if paint == Cars.warm {
     return base * (0.75 + 0.75 * night)
   }
-  let facing = Shapes.dot3(normal, hour.sun)
+  let facing = Vectors.dot(a = normal, b = hour.sun)
   // The shade keeps some of the light, so that one still knows a car by its colour.
   let light: float32 = if facing > 0.12 then 1 else 0.27
   var c = seen(hour, base, light, at, eye_at)
@@ -896,7 +900,7 @@ positional fn formed(
   if paint == Cars.pane or paint == Cars.brass {
     let look = Shapes.unit3(eye_at - at)
     let half = Shapes.unit3(look + hour.sun)
-    if Shapes.dot3(normal, half) > 0.93 and night < 0.5 { c = c + (0.45, 0.42, 0.34) }
+    if Vectors.dot(a = normal, b = half) > 0.93 and night < 0.5 { c = c + (0.45, 0.42, 0.34) }
   }
   return c + base * (shine * 0.22)
 }
@@ -963,9 +967,10 @@ pass hulls: graphics(screen, depth) {
   draw Shapes.box_corners, instances = cars * (Cars.frame_boxes + Cars.boxes_each) * 2
 }
 
+// [p] turned about the upright axis.
 positional fn around(p: float32x3, turn: float32) -> float32x3 {
-  let (c, s) = (cos_turns(turn), sin_turns(turn))
-  return (p.x * c - p.y * s, p.x * s + p.y * c, p.z)
+  let flat = Headings.rotate_vector(h = Headings.from_angle(turns = turn), v = (p.x, p.y))
+  return (flat, p.z)
 }
 
 // Which way a dish looks: to what was scented, or once around if there is nothing.
@@ -1038,7 +1043,7 @@ pass rounds: graphics(screen, depth) {
     }
     let at = Shapes.placed(p, there)
     let out = Shapes.turned(p, normal)
-    if ink and Shapes.dot3(Shapes.turned(p, faces), Shapes.placed(p, middle) - Cameras.place(v)) < 0 {
+    if ink and Vectors.dot(a = Shapes.turned(p, faces), b = Shapes.placed(p, middle) - Cameras.place(v)) < 0 {
       return (Shapes.none_at, (0, 0, 0), (0, 0, 0), (0, 0, 0), 0, 0, 0, 0)
     }
     (Cameras.project(v, at), at, out, there, shine, if ink then 100u32 else paint, kind, c)
@@ -1056,7 +1061,7 @@ pass rounds: graphics(screen, depth) {
     let eye_at = Cameras.place(Shapes.view_of(eye[0], eye[1], screen_size))
     if paint == 100 { return (seen(hour, Paints.ink, 1, at, eye_at), 1) }
     let n = Shapes.unit3(normal)
-    let is_back = Shapes.dot3(n, at - eye_at) > 0
+    let is_back = Vectors.dot(a = n, b = at - eye_at) > 0
     if paint == Cars.water {
       // The water ends at a plane that leans as the water does. What one sees behind that is its surface.
       let k = min(car, cars - 1)
@@ -1124,7 +1129,7 @@ pass tyres: graphics(screen, depth) {
       let groove = fract(skin.x * 14 + abs(skin.y) * 1.3)
       if groove < 0.27 { paint = (0.05, 0.025, 0.085) }
     }
-    let light: float32 = if Shapes.dot3(n, hour.sun) > 0.12 then 1 else 0
+    let light: float32 = if Vectors.dot(a = n, b = hour.sun) > 0.12 then 1 else 0
     let c = seen(hour, paint, light, at, eye_at)
     (c + paint * (lamps(at, n, bodies[lamp_at], bodies[lamp_at + 1]) * eye[1].w), 1)
   }
@@ -1157,7 +1162,7 @@ pass arms: graphics(screen, depth) {
     let base: float32x3 = if paint == 0 then (0.06, 0.3, 0.33)
         else if paint == 1 then (0.9, 0.2, 0.035)
         else (0.85, 0.45, 0.05)
-    let light: float32 = if Shapes.dot3(normal, hour.sun) > 0.12 then 1 else 0
+    let light: float32 = if Vectors.dot(a = normal, b = hour.sun) > 0.12 then 1 else 0
     (seen(hour, base, light, at, eye_at), 1)
   }
   draw Shapes.bar_corners, instances = bars * 2
@@ -1231,7 +1236,7 @@ pass sleepers: graphics(screen, depth) {
     }
     // Each square is two flat triangles.
     let first = corner < 3
-    let raw_normal = if first then Shapes.cross3(b - a, c - a) else Shapes.cross3(c - a, d - a)
+    let raw_normal = if first then Vectors.cross3(a = b - a, b = c - a) else Vectors.cross3(a = c - a, b = d - a)
     let normal = Shapes.unit3(raw_normal)
     let here = match corner { 0 { a } 1 { b } 2 { c } 3 { a } 4 { c } else { d } }
     let out = Shapes.unit3((here.x * 0.15, here.y, here.z - 1))
@@ -1249,7 +1254,7 @@ pass sleepers: graphics(screen, depth) {
     if is_ink == 1 { return (seen(hour, Paints.ink, 1, at, eye_at), 1) }
     let g = min(which, Land.sleepers_most - 1)
     let is_awake = latest(game.land.sleepers[g].is_awake)
-    let light: float32 = if Shapes.dot3(normal, hour.sun) > 0.05 then 1 else 0
+    let light: float32 = if Vectors.dot(a = normal, b = hour.sun) > 0.05 then 1 else 0
     var c = seen(hour, if inside.z < 0 then (0.5, 0.42, 0.62) else (0.7, 0.63, 0.72), light, at, eye_at)
     // The openings in its side, one for each note of the phrase, from the head to the tail.
     let count = latest(game.land.sleepers[g].count)
@@ -1357,7 +1362,7 @@ pass legs: graphics(screen, depth) {
     let hour = hour_of(eye[1], eye[2])
     let eye_at = Cameras.place(Shapes.view_of(eye[0], eye[1], screen_size))
     if is_ink == 1 { return (seen(hour, Paints.ink, 1, at, eye_at), 1) }
-    let light: float32 = if Shapes.dot3(normal, hour.sun) > 0.05 then 1 else 0
+    let light: float32 = if Vectors.dot(a = normal, b = hour.sun) > 0.05 then 1 else 0
     (seen(hour, (0.74, 0.68, 0.72), light, at, eye_at), 1)
   }
   draw Shapes.bar_corners, instances = shanks * 2
@@ -1451,7 +1456,7 @@ pass groves: graphics(screen, depth) {
     let hour = hour_of(eye[1], eye[2])
     let eye_at = Cameras.place(Shapes.view_of(eye[0], eye[1], screen_size))
     if paint == 1 { return (seen(hour, Paints.ink, 1, at, eye_at), 1) }
-    let light: float32 = if Shapes.dot3(normal, hour.sun) > 0.1 then 1 else 0.1
+    let light: float32 = if Vectors.dot(a = normal, b = hour.sun) > 0.1 then 1 else 0.1
     let base: float32x3 = if paint == 2 then (0.36, 0.3, 0.46)
         else if paint == 3 then (0.66, 0.6, 0.7)
         else Cars.colour(kind_of(float32(paint) - 4)) * 0.92
@@ -1507,7 +1512,7 @@ pass plants: graphics(screen, depth) {
     let ink = Cars.colour(kind)
     let hour = hour_of(eye[1], eye[2])
     let eye_at = Cameras.place(Shapes.view_of(eye[0], eye[1], screen_size))
-    let pixel = clamp(Shapes.long3(at - eye_at) * 0.002, 0.05, 0.4)
+    let pixel = clamp(Vectors.magnitude(v = at - eye_at) * 0.002, 0.05, 0.4)
     if far < 0 {
       let c = if far > -pixel then ink * 0.35 else if head.x + head.y * 0.6 > 0.15 then ink * 0.72 else ink * 1.12
       return (seen(hour, c, 1, at, eye_at) + ink * (0.35 * eye[1].w + 0.25 * eye[4].z), 1)
@@ -1615,7 +1620,7 @@ pass panes: graphics(screen, depth, blend = over) {
     let out = Shapes.turned(p, corner.normal)
     // First its far side and then the near one.
     let middle = Shapes.placed(p, Cars.rounds[k].at + corner.middle)
-    let is_near = Shapes.dot3(Shapes.turned(p, corner.faces), middle - Cameras.place(v)) < 0
+    let is_near = Vectors.dot(a = Shapes.turned(p, corner.faces), b = middle - Cameras.place(v)) < 0
     if is_near == (n % 2 == 0) { return (Shapes.none_at, (0, 0, 0), (0, 0, 0), 0) }
     (Cameras.project(v, at), at, out, bodies[c * 3 + 1].w)
   }
@@ -1624,9 +1629,9 @@ pass panes: graphics(screen, depth, blend = over) {
     let eye_at = Cameras.place(Shapes.view_of(eye[0], eye[1], screen_size))
     let n = Shapes.unit3(normal)
     let look = Shapes.unit3(eye_at - at)
-    let edge = 1 - abs(Shapes.dot3(n, look))
+    let edge = 1 - abs(Vectors.dot(a = n, b = look))
     let half = Shapes.unit3(look + hour.sun)
-    let is_glint = Shapes.dot3(n, half) > 0.955
+    let is_glint = Vectors.dot(a = n, b = half) > 0.955
     let much: float32 = if is_glint then 0.7 else if edge > 0.72 then 0.4 else 0.1 + shine * 0.12
     let c = seen(hour, if is_glint then (1, 1, 0.92) else (0.55, 0.85, 0.85), 1, at, eye_at)
     (c * much, much)
@@ -1721,7 +1726,7 @@ pass beams: graphics(screen, depth, blend = add) {
     let from = Shapes.placed(p, (1.4, 0, 6.55))
     let turn = eye[1].z * 0.16 + (if n % 2 == 0 then 0 else 0.5)
     let way = Shapes.turned(p, around((1, 0, -0.05), turn))
-    let aside = Shapes.unit3(Shapes.cross3(way, Shapes.unit3(Cameras.place(v) - from)))
+    let aside = Shapes.unit3(Vectors.cross3(a = way, b = Shapes.unit3(Cameras.place(v) - from)))
     let far = (q.y + 1) * 24
     let there = from + way * far + aside * (q.x * (0.5 + far * 0.14))
     (Cameras.project(v, there), q, (0.75, 0.55, 0.26) * night)

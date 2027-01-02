@@ -10,11 +10,13 @@ module Balance
 import Boats
 import Cels
 import DotLetters
+import Headings
 import Lattices
 import Paints
 import Tide
 import Voyage
 import Vectors
+import Views
 
 input water: Tide.Water?
 input in_sea: u32?
@@ -137,7 +139,7 @@ tick {
     flew = ticks
   }
   put(own = &state, kind = in_air, place = 0, count = wrap(quay.freed + book.sunk - book.back))
-  for k in min(told, fish_most)..fish_most { spots[k] = nowhere }
+  Views.fill(to = &spots[min(told, fish_most)..fish_most], value = nowhere)
 
   // The scales come to this on their own, ten times a second.
   missing = i32(clamp(i64(fish_most) - i64(told), -9999, 9999))
@@ -411,7 +413,8 @@ pass things: graphics(screen) {
       let s = float32(shown(lean))
       let c = sqrt(max(0, 1 - s * s))
       let q = p - (0, 1.2)
-      let along: float32x2 = (q.x * c - q.y * s, q.x * s + q.y * c)
+      let slant: float32x2 = (c, s)
+      let along = Headings.rotate_vector(h = slant, v = q)
       let post = max(abs(p.x) - 0.09 - max(0, -1.2 - p.y) * 1.4, max(-1.72 - p.y, p.y - 1.35))
       let bar = box(along, (0, 0), (2.5, 0.07), 0.05)
       let knob = Vectors.magnitude(v = q) - 0.17

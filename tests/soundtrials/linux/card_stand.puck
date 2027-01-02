@@ -18,12 +18,10 @@ const no_device: i32 = -19
 
 unsafe { cell dry }
 
-positional unsafe fn card() -> ptr { return Cards.own() }
-
 unsafe {
   foreign sysv {
     fn open(out: ptr, name: ptr, stream: i32, mode: i32) -> i32 {
-      let c = &Cards.Card(card())
+      let c = &Cards.Card(Cards.own())
       c.opens = sat(c.opens + 1)
       let own = Bytes.borrow_c_string(p = name) else ""
       if not c.is_there or mode != 1 or (own != "default" and own != "headset") { return no_device }
@@ -36,16 +34,16 @@ unsafe {
       if format != 14 or access != 3 or rate != 48000 { return -22 }
       if u64(pcm) == mic { return if channels == 1 then 0 else -22 }
       store(u32, address(dry), 0)
-      Cards.begin(&Cards.Card(card()), min(long, 100000) * 48 / 1000)
+      Cards.begin(&Cards.Card(Cards.own()), min(long, 100000) * 48 / 1000)
       return if channels == 2 then 0 else -22
     }
     fn get(pcm: ptr, buffer: ptr, period: ptr) -> i32 {
-      store(u64, buffer, Cards.Card(card()).buffer)
-      store(u64, period, Cards.Card(card()).buffer / 4)
+      store(u64, buffer, Cards.Card(Cards.own()).buffer)
+      store(u64, period, Cards.Card(Cards.own()).buffer / 4)
       return 0
     }
     fn avail(pcm: ptr) -> i64 {
-      let c = &Cards.Card(card())
+      let c = &Cards.Card(Cards.own())
       if not c.is_there { return no_device }
       // A stream that ran dry has ended.
       if c.is_begun and c.is_played and c.written == c.played {
@@ -55,7 +53,7 @@ unsafe {
       return if load(u32, address(dry)) != 0 then broken_pipe else i64(sat(c.buffer - Cards.level(c)))
     }
     fn write(pcm: ptr, samples: ptr, count: u64) -> i64 {
-      let c = &Cards.Card(card())
+      let c = &Cards.Card(Cards.own())
       if load(u32, address(dry)) != 0 { return broken_pipe }
       let some = min(count, sat(c.buffer - Cards.level(c)), 8192)
       if some == 0 { return -11 }
@@ -63,16 +61,16 @@ unsafe {
       return i64(some)
     }
     fn read(pcm: ptr, samples: ptr, count: u64) -> i64 {
-      let c = &Cards.Card(card())
+      let c = &Cards.Card(Cards.own())
       if not c.is_there { return no_device }
       let some = min(count, c.mic_has, 4096)
       if some == 0 { return -11 }
       for i in 0..some { store(u32, samples + 4 * i, raw(Cards.hear(&c))) }
       return i64(some)
     }
-    fn state(pcm: ptr) -> i32 { return if Cards.Card(card()).is_begun then 3 else 2 }
+    fn state(pcm: ptr) -> i32 { return if Cards.Card(Cards.own()).is_begun then 3 else 2 }
     fn start(pcm: ptr) -> i32 {
-      let c = &Cards.Card(card())
+      let c = &Cards.Card(Cards.own())
       if u64(pcm) == mic {
         c.mic_open = true
         c.mic_next = sat(c.now + 10000000)
@@ -85,11 +83,11 @@ unsafe {
     fn recover(pcm: ptr, why: i32, silent: i32) -> i32 {
       if why != broken_pipe { return why }
       store(u32, address(dry), 0)
-      Cards.begin(&Cards.Card(card()), Cards.Card(card()).buffer)
+      Cards.begin(&Cards.Card(Cards.own()), Cards.Card(Cards.own()).buffer)
       return 0
     }
     fn close(pcm: ptr) -> i32 {
-      let c = &Cards.Card(card())
+      let c = &Cards.Card(Cards.own())
       if c.objects == 0 { c.objects = 1000000 }
       c.objects = sat(c.objects - 1)
       if u64(pcm) == mic { c.mic_open = false } else { c.is_open = false }

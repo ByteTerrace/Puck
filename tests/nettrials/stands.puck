@@ -29,6 +29,7 @@ import Supplies
 import Surroundings
 import Texts
 import Urls
+import Views
 import Xml
 
 /// The services, each with an address of its own. The number of the door is what is added to the first port.
@@ -141,17 +142,17 @@ export positional fn room_of(s: &Stand) -> &[Supplies.Supply] where length(resul
 // ---- What a request has
 
 /// Returns the header [name], or an empty text.
-export positional fn header(t: &Talk, name: [u8]) -> [u8] {
-  for one in t.headers { if Texts.is_same_word(a = one.name, b = name) { return one.value } }
-  return ""
+export positional fn header(t: &Talk, name: [u8]) -> [u8] { return Http.header_of(t.headers, name) }
+
+/// Returns what [text] of an address means, or of a form in a body if [form] says so, or an empty text.
+export positional fn decoded(t: &Talk, text: [u8], form: bool) -> [u8] {
+  let to: &[u8] = job_of(&t)[0].room.zeros(length(text))
+  return Urls.decode(text = text, form = form, to = &to) else ""
 }
 
 /// Returns the value of [name] in [pairs], decoded, or an empty text.
 positional fn pair(t: &Talk, pairs: [u8], name: [u8]) -> [u8] {
-  let j = &job_of(&t)[0]
-  let text = Urls.value_of(pairs = pairs, name = name) else ""
-  let to: &[u8] = j.room.zeros(length(text))
-  return Urls.decode(text = text, form = true, to = &to) else ""
+  return decoded(&t, Urls.value_of(pairs = pairs, name = name) else "", true)
 }
 
 /// The same of the address of the request.
@@ -221,10 +222,8 @@ export positional fn note(t: &Talk, text: [u8]) {
 
 /// Returns the row of counts named [name], a new one if there is none.
 export positional fn count_of(s: &Stand, name: [u8]) -> &[Count] {
-  for i in 0..s.counts.count {
-    let rest = &s.counts.used()[i..i + 1] else { break }
-    if length(rest) == 1 and rest[0].name == name { return rest }
-  }
+  let all = s.counts.used()
+  if let found = first_position(for one in all where one.name == name) { return &all[found..][0..1] else [] }
   let at = s.counts.count
   room_of(&s)[0].push(&s.counts, Count(name = keep(&s, name), count = 0, text = ""))
   return &s.counts.used()[at..] else []
@@ -252,6 +251,16 @@ export positional fn counts_of(s: &Stand, names: [[u8]], to: &[u64]) {
 export positional fn text_of(s: &Stand, name: [u8]) -> [u8] {
   let row = &count_of(&s, name)
   return if length(row) > 0 then row[0].text else ""
+}
+
+/// The same of the stand of [t].
+export positional fn told(t: &Talk, name: [u8]) -> [u8] { return text_of(&stand_of(&t)[0], name) }
+
+/// Returns the row of [kind] with [code] among what a sign-in waits for, as a view of one, or an empty one.
+export positional fn pending(t: &Talk, kind: [u8], code: [u8]) -> &[Pending] {
+  let all = stand_of(&t)[0].pendings.used()
+  let at = first_position(for it in all where it.kind == kind and it.code == code) else { return [] }
+  return &all[at..][0..1] else []
 }
 
 /// Returns the address of [door].
@@ -653,7 +662,7 @@ positional fn control(s: &Stand, t: &Talk) {
     }
   } else if act == "drip" {
     let body: &[u8] = j.room.zeros(100)
-    for i in 0..length(body) { body[i] = '.' }
+    Views.fill(to = body, value = '.')
     let _ = answer(&t, 200, "text/plain", body)
     return
   } else if act == "clock" {

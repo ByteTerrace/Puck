@@ -168,7 +168,7 @@ positional fn data_of(m: &Shell.Shell, p: &Program, o: &Options, ticks: [u8], fi
   let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([root, "/data"])) else ""))
   while length(p.plan.data) > 0 and length(lines.rest) > 0 bound greatest(u32) {
     let digest = stack([u8; 32])
-    if decode(Texts.nth_part(lines.read_part('\n'), ' ', 1), digest) {
+    if Texts.read_hex(text = Texts.nth_part(lines.read_part('\n'), ' ', 1), to = digest) {
       m.room.push(&named, Retracing.Named(nth = 0, digest = m.room.copy(digest)))
     }
   }
@@ -203,12 +203,8 @@ positional fn identity_of(family: [u8], seed: [u8], to: &Identities.Identity) {
 // The seed that makes [of], without the zeros at its end.
 positional fn seed_of(m: &Shell.Shell, of: &Identities.Identity) -> [u8] {
   let text = m.room.hex(of.nonce)
-  var end = length(text)
-  while end > 1 bound 64 {
-    if text[end - 1] != '0' { break }
-    end -= 1
-  }
-  return text[0..end]
+  let short = Texts.trimmed_end_where(text, (c) { c == '0' })
+  return if short == "" then text[0..min(1, length(text))] else short
 }
 
 // ---- Saves
@@ -897,10 +893,7 @@ positional fn read_stop(line: [u8], to: &Stopped) -> bool {
   if not r.consume_prefix("of plan ") { return false }
   to.plan = r.read_until(' ') else { return false }
   if not is_hex(to.plan, 8) or not r.consume_prefix("failed: ") { return false }
-  to.cause = r.rest
-  if (to.cause[sat(length(to.cause) - 1)..] else "") == "\r" {
-    to.cause = to.cause[0..sat(length(to.cause) - 1)] else ""
-  }
+  to.cause = Texts.without_end(text = r.rest, end = "\r") else r.rest
   let tail = sat(length(to.cause) - (length(input_front) + 64))
   if (to.cause[tail..(tail + length(input_front))] else "") == input_front {
     to.input = to.cause[(tail + length(input_front))..] else ""
@@ -928,15 +921,14 @@ positional fn read_fault(cause: [u8]) -> Fault {
   made.name = r.read_until(' ') else { return made }
   if r.consume_prefix("faults: ") {
     made.says = true
-    let end = if (cause[sat(length(cause) - 1)..] else "") == " " then sat(length(cause) - 1) else length(cause)
-    made.whole = cause[0..end] else ""
+    made.whole = Texts.without_end(text = cause, end = " ") else cause
     return made
   }
   let is_loop = r.consume_prefix("loop ")
   if not is_loop and not r.consume_prefix("draws ") { return made }
   let word = r.read_until(' ') else { return made }
   if not is_loop { made.source = word }
-  if is_loop and any(for c in word { c < '0' or c > '9' }) { return made }
+  if is_loop and any(for c in word { not Texts.is_digit(c = c) }) { return made }
   made.whole = cause[0..sat(sat(length(cause) - length(r.rest)) - 1)]
   made.is_known = true
   return made
@@ -1018,7 +1010,7 @@ positional fn explain_run(m: &Shell.Shell, p: &Program, o: &Options, root: [u8],
     Os.sleep_ms(milliseconds = each_look)
   }
   let digest = stack([u8; 32])
-  let is_input = decode(stop.input, digest)
+  let is_input = Texts.read_hex(text = stop.input, to = digest)
   if not is_there or not is_input {
     say_unplayed(&m, stop)
     return true
@@ -1038,10 +1030,6 @@ positional fn explain_run(m: &Shell.Shell, p: &Program, o: &Options, root: [u8],
   explain_stop(&m, &h, stop)
   h.close()
   return true
-}
-
-positional fn decode(text: [u8], to: &[u8; 32]) -> bool {
-  return is_hex(text, 64) and Texts.read_hex(text = text, to = to)
 }
 
 positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {

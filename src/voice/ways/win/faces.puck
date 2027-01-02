@@ -13,10 +13,12 @@ import Gamepads
 import Instants
 import Os
 import Previews
+import SharedWords
 import Texts
 import Timers
 import Utf16
 import Utf8
+import Views
 
 unsafe {
   foreign c {
@@ -177,7 +179,9 @@ export struct Face {
 }
 /// Paths of files, each with a NUL behind it, until somebody takes them. A thread for the choice of a file writes here
 /// as well, so [state] says whose turn it is: 0 for the window, 1 for that thread, 2 once it is done.
-export struct Given { count: u32 in 0..=files_room = 0 bytes: [u8; files_room] state: u32 = 0 chosen: [u16; 4096] }
+export struct Given {
+  count: u32 in 0..=files_room = 0 bytes: [u8; files_room] state: SharedWords.Word chosen: [u16; 4096]
+}
 const files_room: u32 = 16384
 
 export struct Pad {
@@ -998,10 +1002,10 @@ positional unsafe fn take_drop(f: &Face, of: ptr) {
 
 /// Lets the user choose files. The window goes on meanwhile, and [take_files] has them once that is done.
 export positional fn pick_file(f: &Face) {
-  if unsafe { atomic_add(u32, address(f.given_files.state), 0) != 0 } { return }
-  let _ = unsafe { atomic_exchange(u32, address(f.given_files.state), 1) }
+  if f.given_files.state.read() != 0 { return }
+  f.given_files.state.publish(1)
   if unsafe { not Os.thread(start = address(choose_file), given = address(f), stack = 1 << 20) } {
-    let _ = unsafe { atomic_exchange(u32, address(f.given_files.state), 0) }
+    f.given_files.state.publish(0)
   }
 }
 
@@ -1019,20 +1023,20 @@ unsafe fn choose_file(given: ptr) -> u32 {
   store(u32, all + 96, 0x8100C)
   let is_chosen = ask_file(at = Os.symbol(library = "comdlg32.dll", name = "GetOpenFileNameW"), of = all) != 0
   if not is_chosen { to[0] = 0 }
-  let _ = atomic_exchange(u32, address(f.given_files.state), 2)
+  f.given_files.state.publish(2)
   return 0
 }
 
 /// Writes the paths of the files that the user gave to [to], each with a NUL behind it, and returns the bytes.
 export positional fn take_files(f: &Face, to: &[u8]) -> u64 {
-  if unsafe { atomic_add(u32, address(f.given_files.state), 0) == 2 } {
+  if f.given_files.state.read() == 2 {
     var count: u32 in 0..=4095 = 0
     while count < 4095 and f.given_files.chosen[count] != 0 bound 4096 { count = count + 1 }
     add_path(&f, f.given_files.chosen[0..count])
-    let _ = unsafe { atomic_exchange(u32, address(f.given_files.state), 0) }
+    f.given_files.state.publish(0)
   }
   let count = min(u64(f.given_files.count), length(to))
-  for i in 0..count { to[i] = f.given_files.bytes[i] }
+  Views.copy(to = to, from = f.given_files.bytes[0..count])
   f.given_files.count = 0
   return count
 }
@@ -1077,7 +1081,7 @@ positional unsafe fn keep_picture(f: &Face, info: ptr) {
   name.write_number(Os.timer().nanoseconds / 1000000 % 1000000000)
   name.write(".png\0")
   let long = wide_text(name.shortened(), &path)
-  for i in 0..min(long, 32) { units[count + i] = path[i] }
+  Views.copy_items(to = &units[count..], from = path[0..min(long, 32)])
   // The encoder for PNG, 557CF406-1A04-11D3-9A73-0000F81EF32E.
   let encoder = stack([0x11D31A04557CF406u64, 0x2EF31EF80000739Au64])
   let is_kept = gdip_save(
@@ -1114,7 +1118,7 @@ export positional fn look_at(f: &Face, path: [u8], to: &[u32]) -> Previews.Size 
   let _ = unsafe { gdip_size(at = gdip("GdipGetImageWidth"), image = ptr(image[0]), to = address(sizes)) }
   let _ = unsafe { gdip_size(at = gdip("GdipGetImageHeight"), image = ptr(image[0]), to = address(sizes) + 4) }
   var size = Previews.size_for(sizes[0], sizes[1])
-  for i in 0..Previews.pixels_most { to[i] = 0 }
+  Views.fill(to = &to[0..Previews.pixels_most], value = 0)
   // PixelFormat32bppARGB, right in the memory that is given.
   var is_drawn = false
   if unsafe {
@@ -1163,7 +1167,7 @@ export positional fn downloads(to: &[u8]) -> [u8] {
   }
   let more = stack([u16; 16])
   let long = wide_text("\\Downloads\\", &more)
-  for i in 0..min(long, 16) { units[count + i] = more[i] }
+  Views.copy_items(to = &units[count..], from = more[0..min(long, 16)])
   return Utf16.to_utf8(units = units[0..count + min(long, 16)], to = &to) else ""
 }
 
@@ -1171,9 +1175,10 @@ export positional fn downloads(to: &[u8]) -> [u8] {
 export positional fn file_came(f: &Face, path: [u8]) {
   let own = stack([u8; 1200])
   if length(path) > 1000 { return }
-  for i in 0..length(path) { own[i] = path[i] }
-  let more: [u8] = ":Zone.Identifier"
-  for i in 0..length(more) { own[length(path) + i] = more[i] }
+  // The room is zero, so a NUL stands behind the name.
+  let name = stack(Texts.Writer(to = own))
+  name.write(path)
+  name.write(":Zone.Identifier")
   let file = unsafe { Os.open_new(path = address(own)) }
   if file == 0 { return }
   let _ = Os.write(file = file, bytes = "[ZoneTransfer]\r\nZoneId=3\r\n")
@@ -1185,14 +1190,13 @@ export positional fn keep_recording(f: &Face, path: [u8]) { }
 
 /// Shows the folder of the file at [path] with that chosen. The file itself is never opened.
 export positional fn show_file(path: [u8]) {
-  let line = stack([u8; 1200])
-  let front: [u8] = "/select,\""
   if length(path) > 1000 { return }
-  for i in 0..length(front) { line[i] = front[i] }
-  for i in 0..length(path) { line[length(front) + i] = path[i] }
-  line[length(front) + length(path)] = '"'
+  let line = stack(Texts.Writer(to = stack([u8; 1200])))
+  line.write("/select,\"")
+  line.write(path)
+  line.write("\"")
   let text = stack([u16; 1200])
-  let _ = wide_text(line[0..length(front) + length(path) + 1], &text[0..1199])
+  let _ = wide_text(line.shortened(), &text[0..1199])
   let program = stack([u16; 32])
   let _ = wide_text("explorer.exe\0", &program)
   let _ = unsafe {

@@ -9,6 +9,7 @@ module PageSide implements Network
 import Bytes
 import Console
 import FileSystem
+import Integers
 import Os
 import Pages
 import Services
@@ -152,7 +153,8 @@ unsafe fn thread(start: ptr, given: ptr, bytes: u64) -> u32 {
     store(ptr, address(stacks), at)
   }
   let own = &Stacks(load(ptr, address(stacks)))
-  let wanted = (max(min(bytes, most_stack), least_stack) + (stack_align - 1)) & ~(stack_align - 1)
+  let held = max(min(bytes, most_stack), least_stack)
+  let wanted = Integers.align_down(x = held + (stack_align - 1), to = stack_align)
   for i in 0..most_stacks {
     let one = &own.all[i]
     if one.top != null and not (one.is_free and one.bytes >= wanted) { continue }

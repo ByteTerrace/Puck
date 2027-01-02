@@ -23,6 +23,7 @@ import Program
 import SystemErrors
 import Texts
 import Time
+import Views
 
 entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 26) } }
 
@@ -285,7 +286,7 @@ positional fn try_messages(m: &Program.Program, b: &Bench) {
   let bytes = line_of(&m, &t)
   expect(&m, &b, "mcp: no UTF-8", has(bytes, "-32700"), bytes)
   let long: &[u8] = m.room.zeros(3 << 20)
-  for k in 0..length(long) { long[k] = 'a' }
+  Views.fill(to = long, value = 'a')
   put(&m, &t, long)
   let most = line_of(&m, &t)
   expect(&m, &b, "mcp: a message of 3 MiB", has(most, "longer than"), most)
@@ -856,8 +857,7 @@ positional fn try_channels(m: &Program.Program, b: &Bench) {
 
 // The word behind [front] in [of].
 positional fn behind(of: [u8], front: [u8]) -> [u8] {
-  let at = Texts.find(text = of, part = front) else { return "" }
-  let rest = of[at + length(front)..]
+  let rest = part_behind(of, front)
   let end = first_position(for c in rest where c == ' ' or c == ',' or c == '\n' or c == '\r') else length(rest)
   return rest[0..end] else ""
 }

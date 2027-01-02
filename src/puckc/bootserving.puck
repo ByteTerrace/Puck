@@ -51,14 +51,6 @@ example {
   place_of("1.2.3.4:0") == none and place_of("1.2.3.4:70000") == none and place_of("a.b.c.d:1") == none
 }
 
-// Writes the address [ipv4] and [port] as the system takes them.
-positional unsafe fn write_place(to: ptr, ipv4: u32, port: u32 in 0..=65535) {
-  store(u16, to, 2)      // AF_INET
-  store(u16, to + 2, bswap(u16(port)))
-  store(u32, to + 4, bswap(ipv4))
-  store(u64, to + 8, 0)
-}
-
 // [ipv4] and [port] as `a.b.c.d:port`.
 positional fn named(m: &Shell.Shell, ipv4: u32, port: u32) -> [u8] {
   return m.room.joined([
@@ -100,7 +92,7 @@ export positional fn serve(
   own.ipv4 = ipv4
   own.port = port
   let place = unsafe { stack(16) }
-  unsafe { write_place(place, ipv4, port) }
+  unsafe { HttpConnections.write_place(place, ipv4, port) }
   let name = named(&m, ipv4, port)
   let datagrams = unsafe { Os.open_datagrams(at = place) }
   let door = HttpConnections.listen(ipv4, port) else {

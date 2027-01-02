@@ -7,7 +7,6 @@ import Bounds
 import Core
 import Divisors
 import Edges
-import Relations
 
 // Between which numbers the low bits of a number of [x] lie at the set bits of one of [mask]: these are some of its
 // bits, and of a mask that is known only as many as the number has.
@@ -159,11 +158,4 @@ export positional fn powers(range: Bounds.Range) -> Bounds.Range {
     low = Edges.power(clamp(range.low.near(), 0, 255)),
     high = Edges.power(clamp(range.high.near(), 0, 255)),
   )
-}
-
-// The greatest whole number that is no more than [a] over [by], or less than that if it [is_strict].
-export positional fn below(a: Edges.End, by: Edges.End, is_strict: bool) -> Edges.End {
-  let whole = Relations.counted(by) else { return Edges.most }
-  let end = a.as_high()
-  return Relations.floor(if is_strict then end.more(-1) else end, max(whole, 1))
 }

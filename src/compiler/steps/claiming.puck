@@ -9,6 +9,7 @@
 ///
 /// One walk over the parameters and one over the claims of a function.
 module Claiming
+import Bits
 import Bounds
 import Counting
 import Edges
@@ -154,9 +155,8 @@ export positional fn list(
 
 // The number whose bits are [bits] in a number of [type], a whole one.
 positional fn number_of(type: Pir.Type, bits: u64) -> i256 {
-  let size = 8 * u32(min(type.kind.bytes(), 8))
-  let is_below = type.kind.is_signed() and size > 0 and (bits >> (max(size, 1) - 1)) & 1 != 0
-  return if is_below then i256(bits) - (1i256 << size) else i256(bits)
+  if not type.kind.is_signed() { return i256(bits) }
+  return i256(Bits.signed(bits, clamp(8 * u32(min(type.kind.bytes(), 8)), 1, 64)))
 }
 
 // Has the value [at] of [to] lie in [range], if that is less than all that its [type] has.

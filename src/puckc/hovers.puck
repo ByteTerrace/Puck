@@ -13,6 +13,7 @@ import Renaming
 import Supplies
 import TextChanges
 import Texts
+import Typing
 import Vocabulary
 
 const nowhere: u32 = greatest(u32)
@@ -138,7 +139,7 @@ positional fn reply_hover(d: &OpenTexts.Desk, source: [u8], place: Grammar.Span,
 // Whether the constant or the variable at [node] writes a type of its own, which stands in front of its value.
 positional fn says_type(tree: &Grammar.Tree, node: u32) -> bool {
   let first = wrap(node + 1)
-  return first < tree.node(node).next and is_written_type(tree.kind(first))
+  return first < tree.node(node).next and Typing.is_type(tree.kind(first))
 }
 
 // What is shown of a constant that is worth [one]. A number has a type only if one is written: without it the constant
@@ -146,7 +147,7 @@ positional fn says_type(tree: &Grammar.Tree, node: u32) -> bool {
 positional fn of_constant(one: Looks.Worth, is_written: bool) -> Looks.Worth {
   var made = one
   let front = one.range[0] else ' '
-  let is_number = one.type != "bool" and (front == '-' or (front >= '0' and front <= '9'))
+  let is_number = one.type != "bool" and (front == '-' or Texts.is_digit(c = front))
   if is_number and not is_written { made.type = "" }
   return made
 }
@@ -194,13 +195,9 @@ positional fn component_type(
 // The type of one lane of [type], such as `fixed64` of `fixed64x2`, or nothing for a type without lanes. A range that
 // is declared behind it is left out.
 positional fn lane(type: [u8]) -> [u8] {
-  var k = Texts.find(text = type, part = " in ") else length(type)
-  let end = k
-  while k > 0 bound greatest(u32) {
-    let c = type[k - 1] else { break }
-    if c < '0' or c > '9' { break }
-    k -= 1
-  }
+  let end = Texts.find(text = type, part = " in ") else length(type)
+  let front = Texts.trimmed_end_where(type[0..end] else type, (c) { Texts.is_digit(c = c) })
+  let k = length(front)
   if k == end or k < 2 or (type[k - 1] else ' ') != 'x' { return "" }
   return type[0..k - 1] else ""
 }
@@ -307,17 +304,6 @@ positional fn local_type(d: &OpenTexts.Desk, of: u32, goal: &Goals.Goal, room: &
   return ""
 }
 
-positional fn is_written_type(kind: Grammar.SyntaxKind) -> bool {
-  return kind == .NamedType
-      or kind == .RangedType
-      or kind == .ArrayType
-      or kind == .ViewType
-      or kind == .ReferenceType
-      or kind == .MaybeType
-      or kind == .BehaviourType
-      or kind == .SecretType
-}
-
 positional fn last_part(tree: &Grammar.Tree, node: u32) -> u32 {
   var last = node
   var at = wrap(node + 1)
@@ -374,8 +360,7 @@ export positional fn put_goal(r: &Supplies.Supply, to: &Lists.List(u8), goal: &G
 // Whether [text] is a name, or several with dots between.
 positional fn is_path(text: [u8]) -> bool {
   if text == "" { return false }
-  for c in text { if not Texts.is_name_byte(c = c) and c != '.' { return false } }
-  return true
+  return all(for c in text { Texts.is_name_byte(c = c) or c == '.' })
 }
 
 /// Puts the comment [said] behind [to]: links as code, and examples of code as such.

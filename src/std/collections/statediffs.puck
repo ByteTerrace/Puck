@@ -20,6 +20,7 @@
 /// it in an instance of its own, apart from the state that it watches, or a check of a state changes what the state
 /// holds.
 module StateDiffs
+import Views
 
 /// The first word that did not cancel.
 export struct Mismatch {
@@ -70,7 +71,7 @@ export fn record(
   words: [u64],
 ) where W in 1..=most_words, H in 1..=most_rows where length(words) == W {
   let at = step % H
-  for k in 0..W { to.rows[at][k] = words[k] }
+  Views.copy_items(to = &to.rows[at], from = words)
   to.steps[at] = step
   to.recorded[at] = true
 }
@@ -152,7 +153,7 @@ workload mismatched(step: u32, seed: u64) {
 fn blank(of: &StateDiff(W, H), at: u32 in 0..H) where W in 1..=most_words, H in 1..=most_rows {
   of.recorded[at] = false
   of.steps[at] = 0
-  for k in 0..W { of.rows[at][k] = 0 }
+  of.rows[at] = 0
 }
 
 /// Takes the row of [step] out without a check of it, if it waits for its second time.

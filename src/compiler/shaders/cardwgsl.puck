@@ -15,6 +15,7 @@ import CardCode
 import CardWords
 import CardSpirv
 import Supplies
+import Texts
 
 const nowhere: u32 = CardCode.nowhere
 
@@ -111,10 +112,7 @@ positional fn name_of(sort: Sort) -> [u8] {
 
 positional fn hex(w: &Writer, n: u32) {
   say(&w, "0x")
-  for k in 0..8 {
-    let digit = u8((n >> (28 - 4 * k)) & 15)
-    w.supply.push(&w.out, if digit < 10 then '0' + digit else 'a' + (digit - 10))
-  }
+  say(&w, Texts.hexadecimal(value = n, least = 8, capitals = false, to = stack([u8; Texts.longest_number])))
   say(&w, "u")
 }
 
@@ -134,8 +132,7 @@ positional fn lane(w: &Writer, g: &CardCode.Graph, v: u32, k: u32) {
     say_number(&w, own)
     return
   }
-  let bits = value.bits
-  let lane = if own == 0 then bits.x else if own == 1 then bits.y else if own == 2 then bits.z else bits.w
+  let lane = value.bits[own] else value.bits.w
   let low: u32 = wrap(lane)
   let sort = sort_of(value.type)
   if sort == .truth {
@@ -215,18 +212,17 @@ positional fn math(w: &Writer, g: &CardCode.Graph, n: CardCode.Node, k: u32) {
     say(&w, "))")
     return
   }
-  for one in functions {
-    if one.math != n.math { continue }
-    say(&w, one.text)
-    say(&w, "(")
-    for i in 0..n.count {
-      if i > 0 { say(&w, ", ") }
-      lane(&w, &g, CardCode.nth(a, i), k)
-    }
-    say(&w, ")")
+  let function = first(for one in functions where one.math == n.math) else {
+    lacks(&w, &g, n, sort)
     return
   }
-  lacks(&w, &g, n, sort)
+  say(&w, function.text)
+  say(&w, "(")
+  for i in 0..n.count {
+    if i > 0 { say(&w, ", ") }
+    lane(&w, &g, a[i], k)
+  }
+  say(&w, ")")
 }
 
 // Writes [text] around lane [k] of the first argument.
@@ -251,7 +247,7 @@ positional fn compute(w: &Writer, g: &CardCode.Graph, n: CardCode.Node, k: u32) 
     lane(&w, &g, a.x, k)
     say(&w, ")")
   } else if code == .composite_construct {
-    lane(&w, &g, CardCode.nth(a, k), 0)
+    lane(&w, &g, a[k] else a.w, 0)
   } else if code == .composite_extract {
     lane(&w, &g, a.x, n.literal else 0)
   } else if code == .composite_insert {
@@ -594,20 +590,18 @@ positional fn read_at(w: &Writer, g: &CardCode.Graph, v: u32, block: u32) {
 
 // Finds the values that more than one block has to do with.
 positional fn find_far(w: &Writer, g: &CardCode.Graph) {
-  for _ in 0..g.values.count {
-    w.supply.push(&w.homes, nowhere)
-    w.supply.push(&w.crosses, 0)
-  }
+  for _ in 0..g.values.count { w.supply.push(&w.homes, nowhere) }
+  w.supply.extend_zeroed(&w.crosses, g.values.count)
+  w.supply.extend_zeroed(&w.is_met, g.blocks.count)
   for k in 0..g.blocks.count {
     let b = g.blocks.get(k) else { break }
-    w.supply.push(&w.is_met, 0)
     for p in (b.phis.view(g.phis.used()) else []) { let _ = w.crosses.set(index = p.out, item = 1) }
     for n in (b.nodes.view(g.nodes.used()) else []) { let _ = w.homes.set(index = n.out, item = k) }
   }
   for k in 0..g.blocks.count {
     let b = g.blocks.get(k) else { break }
     for n in (b.nodes.view(g.nodes.used()) else []) {
-      for i in 0..n.count { read_at(&w, &g, CardCode.nth(n.arguments, i), k) }
+      for i in 0..n.count { read_at(&w, &g, n.arguments[i], k) }
     }
     if b.exit == .branch { read_at(&w, &g, b.condition, k) }
     for p in (b.phis.view(g.phis.used()) else []) {
@@ -619,10 +613,7 @@ positional fn find_far(w: &Writer, g: &CardCode.Graph) {
 
 // The same for any lane of a constant.
 positional fn is_far(sort: Sort, bits: u64x4) -> bool {
-  return is_no_number(sort, wrap(bits.x))
-      or is_no_number(sort, wrap(bits.y))
-      or is_no_number(sort, wrap(bits.z))
-      or is_no_number(sort, wrap(bits.w))
+  return any(for k in 0..4 { is_no_number(sort, wrap(bits[k])) })
 }
 
 positional fn write_all(w: &Writer, g: &CardCode.Graph, o: &CardWords.Outside) {
@@ -635,8 +626,7 @@ positional fn write_all(w: &Writer, g: &CardCode.Graph, o: &CardWords.Outside) {
   }
   if any(for value in g.values.used() { value.constant and is_far(sort_of(value.type), value.bits) }) { say(&w, reals) }
   if o.members.count > 0 {
-    var words: u32 = 0
-    for one in o.members.used() { words = max(words, (one.offset / 4 + one.type.lanes)) }
+    let words: u32 = max(for one in o.members.used() { one.offset / 4 + one.type.lanes }) else 0
     say(&w, "struct Push { ")
     for k in 0..words {
       say(&w, "w")
@@ -645,10 +635,10 @@ positional fn write_all(w: &Writer, g: &CardCode.Graph, o: &CardWords.Outside) {
     }
     say(&w, "}\nvar<immediate> push: Push;\n")
   }
-  if any(for n in g.nodes.used() { n.what == .load_shown }) {
+  if CardCode.reads_shown(&g) {
     say(&w, "@group(0) @binding(0) var<storage, read> shown: array<u32>;\n")
   }
-  if any(for n in g.nodes.used() { n.what == .load_computed or n.what == .store_word }) {
+  if CardCode.uses_computed(&g) {
     say(&w, "@group(0) @binding(1) var<storage, ")
     say(&w, if is_compute then "read_write" else "read")
     say(&w, "> computed: array<u32>;\n")

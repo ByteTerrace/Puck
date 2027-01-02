@@ -402,7 +402,7 @@ export positional fn seal(opens: bool, key: [u8], nonce: [u8], more: [u8], bytes
   if opens { for i in 0..16 { proof[i] = bytes[count + i] else { return none } } }
   let is_made = unsafe {
     if Os.system == "win" then seal_windows(opens, key, nonce, more, address(bytes), u32(count), address(to), proof)
-        else seal_linux(opens, key, nonce, more, address(bytes), i32(count), address(to), proof)
+        else seal_linux(opens, key, nonce, more, address(bytes), i32(count), address(to), address(proof))
   }
   if not is_made {
     if opens { unsafe { Bytes.fill(to = address(to), value = 0, count = count) } }
@@ -485,7 +485,9 @@ positional unsafe fn seal_windows(
   return status == 0
 }
 
-positional unsafe fn seal_linux(
+/// Does what [seal] does by libcrypto, with the 16 bytes of the proof apart, at [proof]. The [count] bytes at [from] go
+/// to [to], and nothing is wiped if the proof is wrong. [key] has 16 or 32 bytes and [nonce] has 12.
+export positional unsafe fn seal_linux(
   opens: bool,
   key: [u8],
   nonce: [u8],
@@ -493,7 +495,7 @@ positional unsafe fn seal_linux(
   from: ptr,
   count: i32,
   to: ptr,
-  proof: &[u8; 16],
+  proof: ptr,
 ) -> bool {
   let contexts = crypto(name = "EVP_CIPHER_CTX_new")
   let kinds = crypto(name = if length(key) == 16 then "EVP_aes_128_gcm" else "EVP_aes_256_gcm")
@@ -527,10 +529,9 @@ positional unsafe fn seal_linux(
             count = i32(length(more)) else 0,
           ) == 1)
       and (count == 0 or more_cipher(at = goes, context = own, to = to, done = done, from = from, count = count) == 1)
-      and (not opens
-          or control_cipher(at = controls, context = own, what = 0x11, count = 16, with = address(proof)) == 1)
+      and (not opens or control_cipher(at = controls, context = own, what = 0x11, count = 16, with = proof) == 1)
       and end_cipher(at = ends, context = own, to = rest, done = done) == 1
-      and (opens or control_cipher(at = controls, context = own, what = 0x10, count = 16, with = address(proof)) == 1)
+      and (opens or control_cipher(at = controls, context = own, what = 0x10, count = 16, with = proof) == 1)
   let_go("EVP_CIPHER_CTX_free", own)
   return is_made
 }

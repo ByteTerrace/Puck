@@ -25,12 +25,8 @@ const usual_word: u64 = 10
 const usual_long: u64 = 32
 
 // The instructions whose time hangs on the numbers: those that divide, and those that move bits under a mask.
-const divides: [Instructions.Named] = [named("div"), named("idiv")]
-const moves_bits: [Instructions.Named] = [named("pdep"), named("pext")]
-
-positional fn named(name: [u8]) -> Instructions.Named {
-  return Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)
-}
+const divides: [Instructions.Named] = [Instructions.named("div"), Instructions.named("idiv")]
+const moves_bits: [Instructions.Named] = [Instructions.named("pdep"), Instructions.named("pext")]
 
 /// How often the operand of [step], a branch or what gives a part of one, held.
 export positional fn odds_of(step: Pir.Step) -> Odds {
@@ -187,7 +183,7 @@ example {
   let n = stack(Notes.Notes)
   n.supply.open(&arena.source)
   let c = stack(Lir.Code)
-  let div = named("div")
+  let div = Instructions.named("div")
   n.add(Assembler.Note(what = .instruction, row = div.row, member = div.member, size = 8))
   widths(&n, &c, Lir.Ins(op = .divide), 0)
   widths(&n, &c, Lir.Ins(op = .divide, told = 7), 0)

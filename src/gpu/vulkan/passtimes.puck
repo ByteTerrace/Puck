@@ -27,8 +27,22 @@ export struct Block {
   period: u64                        // One step of the card's clock, in 1/65,536 ns.
   mask: u64                          // The bits that a timestamp has.
   asked: [u32; 2]                    // Entries that a frame in flight measures, or 0 once they are read.
-  counts: [u32; entries]             // Times of each entry in samples.
-  samples: [[u32; most_samples]; entries]      // In ns.
+  taken: Samples
+}
+
+/// The times of each entry since the last report. Zeros are none. A card that takes its times by other means than the
+/// queries of [Block] keeps them here too, and so writes the same report.
+export struct Samples {
+  counts: [u32; entries]             // Times of each entry.
+  times: [[u32; most_samples]; entries]        // In ns.
+}
+
+/// Adds a time of [ns] nanoseconds to the entry [e]. A full one takes no more.
+export fn add(s: &Samples, e: u32 in 0..entries, ns: u64) {
+  let n = s.counts[e]
+  if n >= most_samples { return }
+  s.times[e][n] = u32(min(ns, greatest(u32)))
+  s.counts[e] = n + 1
 }
 
 // A timestamp as the driver gives it, and whether the card wrote it.
@@ -113,40 +127,38 @@ export fn read(t: &Block, d: &Device.Block, frame: u32) {
   for e in 0..asked {
     let start = &stamps[2 * e]
     let end = &stamps[2 * e + 1]
-    let n = t.counts[e]
-    if start.there == 0 or end.there == 0 or n >= most_samples { continue }
+    if start.there == 0 or end.there == 0 { continue }
     let steps = min(wrap(end.at - start.at) & t.mask, greatest(u32))
-    t.samples[e][n] = u32(min(wrap(steps * t.period) >> 16, greatest(u32)))
-    t.counts[e] = n + 1
+    t.taken.add(e = e, ns = wrap(steps * t.period) >> 16)
   }
 }
 
 /// Drops what was measured and what is in flight: the next frame has other passes.
 export fn forget(t: &Block) {
   for i in 0..2 { t.asked[i] = 0 }
-  for e in 0..entries { t.counts[e] = 0 }
+  for e in 0..entries { t.taken.counts[e] = 0 }
 }
 
 /// Writes the middle, the mean and the longest time of each entry since the last report, in microseconds, and begins
 /// anew. The mean tells more where the card's clock has coarse steps. The passes go by their number, and `all` is the
 /// frame as a whole. [schema] is that of the plan whose passes they are. Returns `false` if nothing was measured.
-export fn report(t: &Block, w: &Texts.Writer, schema: [u8; 32]) -> bool {
-  let frames = t.counts[whole]
+export fn report(s: &Samples, w: &Texts.Writer, schema: [u8; 32]) -> bool {
+  let frames = s.counts[whole]
   if frames == 0 { return false }
   w.write("passes: ")
   w.write_number(frames)
   w.write(" frames of ")
   w.write_hex(schema[0..4])
   w.write(", us middle/mean/longest:")
-  for i in 0..most_passes { if t.counts[i + 1] != 0 { t.write_entry(w = &w, e = i + 1) } }
-  t.write_entry(w = &w, e = whole)
+  for i in 0..most_passes { if s.counts[i + 1] != 0 { s.write_entry(w = &w, e = i + 1) } }
+  s.write_entry(w = &w, e = whole)
   return true
 }
 
-fn write_entry(t: &Block, w: &Texts.Writer, e: u32 in 0..entries) {
-  let n = min(t.counts[e], most_samples)
-  t.counts[e] = 0
-  let all = &t.samples[e][0..n]
+fn write_entry(s: &Samples, w: &Texts.Writer, e: u32 in 0..entries) {
+  let n = min(s.counts[e], most_samples)
+  s.counts[e] = 0
+  let all = &s.times[e][0..n]
   Sorts.sort(items = &all, scratch = stack([u32; most_samples]))
   w.write(" ")
   if e == whole { w.write("all") } else { w.write_number(e - 1) }

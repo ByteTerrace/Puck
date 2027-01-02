@@ -542,7 +542,7 @@ positional fn count_at(r: &Reader, at: u64) -> Count? {
   var value: u32 = 0
   while end < length(r.text) bound most_spelling {
     let c = byte(&r, end)
-    if c < '0' or c > '9' { break }
+    if not Texts.is_digit(c = c) { break }
     value = min(((value * 10) + (c - '0')), most_repeat + 1)
     end = (end + 1)
   }
@@ -593,23 +593,11 @@ struct Escaped {
   is_negated: bool = false
 }
 
-positional fn is_alphanumeric(c: u8) -> bool {
-  return (c >= '0' and c <= '9') or (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z')
-}
-
-// What the hexadecimal digit [c] counts, or `none` for another byte.
-positional fn hex_digit(c: u8) -> u32? {
-  if c >= '0' and c <= '9' { return c - '0' }
-  if c >= 'a' and c <= 'f' { return c - 'a' + 10 }
-  if c >= 'A' and c <= 'F' { return c - 'A' + 10 }
-  return none
-}
-
 // The number of the [digits] hexadecimal digits of the escape whose `\` is at [at].
 positional fn hex(r: &Reader, digits: u32 in 1..=4, at: u64) -> u32 {
   var value: u32 = 0
   for i in 0..digits {
-    let digit = hex_digit(byte(&r, r.at)) else {
+    let digit = Texts.hex_digit(c = byte(&r, r.at)) else {
       stop(&r, .escape, at)
       return 0
     }
@@ -628,7 +616,7 @@ positional fn braced(r: &Reader, at: u64) -> u32 {
   var value: u32 = 0
   var digits: u32 = 0
   while r.at < length(r.text) bound most_spelling {
-    let digit = hex_digit(byte(&r, r.at)) else { break }
+    let digit = Texts.hex_digit(c = byte(&r, r.at)) else { break }
     // Past the last scalar value it stays there, however many digits follow.
     value = min(sat(sat(value * 16) + digit), Utf8.scalar_end)
     digits = sat(digits + 1)
@@ -681,7 +669,7 @@ positional fn escaped(r: &Reader, at: u64) -> Escaped {
     return Escaped(kind = .letter, letter = scalar(&r))
   }
   r.at = sat(r.at + 1)
-  if not is_alphanumeric(c) { return Escaped(kind = .letter, letter = c) }
+  if not (Texts.is_letter(c = c) or Texts.is_digit(c = c)) { return Escaped(kind = .letter, letter = c) }
   if c == 'd' or c == 'D' { return Escaped(kind = .digit, is_negated = c == 'D') }
   if c == 's' or c == 'S' { return Escaped(kind = .blank, is_negated = c == 'S') }
   if c == 'p' or c == 'P' { return property(&r, at, c == 'P') }
@@ -941,9 +929,7 @@ positional fn is_option_in_capitals(c: u8) -> bool { return c == 'I' or c == 'M'
 positional fn group_name(r: &Reader, at: u64, end: u8) {
   r.at = sat(r.at + 2)
   let first = r.at
-  while r.at < length(r.text) and (is_alphanumeric(byte(&r, r.at)) or byte(&r, r.at) == '_') bound most_spelling {
-    r.at = sat(r.at + 1)
-  }
+  while r.at < length(r.text) and Texts.is_name_byte(c = byte(&r, r.at)) bound most_spelling { r.at = sat(r.at + 1) }
   // A name with a `-` would be a balancing group.
   if r.at == first or byte(&r, r.at) != end {
     stop(&r, .group_kind, at)

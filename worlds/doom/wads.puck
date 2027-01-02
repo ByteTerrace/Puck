@@ -4,6 +4,7 @@
 /// which has for each its place, its size and its name in eight bytes. A lump goes here by its number through all both
 /// files, and one of the second is found before one of the same name in the first.
 module Wads
+import Texts
 
 /// The files: that of the game, and one that changes it or nothing. A place in one of them is proved nowhere, so
 /// whoever reads gets 0 from outside.
@@ -68,7 +69,7 @@ positional fn tidy(name: u64) -> u64 {
   for i in 0..8 {
     let c = (name >> (i * 8)) & 255
     if c == 0 { return out }
-    out = out | ((if c >= 'a' and c <= 'z' then c - 32 else c) << (i * 8))
+    out = out | (u64(Texts.uppercase(c = u8(c))) << (i * 8))
   }
   return out
 }

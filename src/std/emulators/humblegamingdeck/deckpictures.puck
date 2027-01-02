@@ -7,8 +7,10 @@
 /// halves, [open_read] while its line M2 is high and [close_read] as it falls, since the chip takes some of its answer
 /// at one and some at the other.
 module DeckPictures
+import Bits
 import DeckBoards
 import DeckCartridges
+import Views
 
 /// Dots across and lines down that show.
 export const wide: u32 = 256
@@ -470,7 +472,7 @@ export positional fn set_mask(p: &Picture) {
 
 positional fn spoil(p: &Picture) {
   p.spoils = false
-  for i in 0..8 { p.objects[p.spoiled * 8 + i] = p.objects[i] }
+  Views.copy_within(items = &p.objects, to = u64(p.spoiled * 8), from = 0, count = 8)
   p.found[p.spoiled] = p.found[0]
   if p.spoiled & 3 == 0 {
     let bit = 1u8 << (p.spoiled >> 2)
@@ -868,10 +870,16 @@ example {
   }
 }
 
+// Where the row of the sprite that the dot is about lies.
 positional fn sprite_pattern_of(p: Picture) -> u16 in 0..0x1FF8 {
-  let slot = ((p.dot + 511) >> 3) & 7
+  return sprite_row_at(p, p.sprites[((p.dot + 511) >> 3) & 7].attributes)
+}
+
+/// Returns where among the patterns the row of this line lies, of a sprite with these [attributes] whose tile and Y are
+/// latched.
+export positional fn sprite_row_at(p: Picture, attributes: u8) -> u16 in 0..0x1FF8 {
   let row = u16(wrap((p.line & 0xFF) - p.sprite_y) & 15)
-  let turned = if p.sprites[slot].attributes & 0x80 != 0 then row ^ 15 else row
+  let turned = if attributes & 0x80 != 0 then row ^ 15 else row
   let tile = u16(p.sprite_tile)
   if p.control & 0x20 != 0 { return ((tile & 1) << 12) | ((tile & 0xFE) << 4) | ((turned & 8) << 1) | (turned & 7) }
   return ((u16(p.control) & 8) << 9) | (tile << 4) | (turned & 7)
@@ -918,11 +926,7 @@ export positional fn fetch(p: &Picture, board: DeckBoards.Board, chips: DeckBoar
 }
 
 /// Returns the dots of a sprite from right to left.
-export positional fn turned(bits: u8) -> u8 {
-  let halves = (bits >> 4) | (bits << 4)
-  let pairs = ((halves >> 2) & 0x33) | ((halves & 0x33) << 2)
-  return ((pairs >> 1) & 0x55) | ((pairs & 0x55) << 1)
-}
+export positional fn turned(row: u8) -> u8 { return u8(Bits.reverse(x = u64(row)) >> 56) }
 
 // Moves the counters and the two tiles that are shown.
 positional fn move(p: &Picture) {

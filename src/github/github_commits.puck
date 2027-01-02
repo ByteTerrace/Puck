@@ -67,7 +67,7 @@ positional fn put_person(
   room.push_all(&to, " <")
   room.push_all(&to, t.text(t.member(at, "email")) else "")
   room.push_all(&to, "> ")
-  room.push_all(&to, room.decimal(when.unix_seconds()))
+  room.push_number(&to, when.unix_seconds())
   room.push(&to, ' ')
   let place = to.count
   room.push_all(&to, "+0000")

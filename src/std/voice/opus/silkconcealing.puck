@@ -214,21 +214,10 @@ positional fn plc_conceal(ps_dec: &SilkStates.DecoderState, ps_dec_ctrl: &SilkSt
     // Set up pointer
     var pred_lag_ptr_at: i32 = wrap(s_ltp_buf_idx - lag + 2)
     for i in 0..ps_dec.subfr_length {
-      // Unrolled loop
-      // Avoids introducing a bias because silk_SMLAWB() always rounds to -inf
-      var ltp_pred_q12: i32 = 2
-      ltp_pred_q12 = OpusMaths.smlawb(ltp_pred_q12, s_ltp_q14[pred_lag_ptr_at], ps_plc.ltpcoef_q14[b_q14_at]) else 0
-      ltp_pred_q12 = OpusMaths.smlawb(ltp_pred_q12, s_ltp_q14[pred_lag_ptr_at - 1], ps_plc.ltpcoef_q14[b_q14_at + 1])
-          else 0
-      ltp_pred_q12 = OpusMaths.smlawb(ltp_pred_q12, s_ltp_q14[pred_lag_ptr_at - 2], ps_plc.ltpcoef_q14[b_q14_at + 2])
-          else 0
-      ltp_pred_q12 = OpusMaths.smlawb(ltp_pred_q12, s_ltp_q14[pred_lag_ptr_at - 3], ps_plc.ltpcoef_q14[b_q14_at + 3])
-          else 0
-      ltp_pred_q12 = OpusMaths.smlawb(ltp_pred_q12, s_ltp_q14[pred_lag_ptr_at - 4], ps_plc.ltpcoef_q14[b_q14_at + 4])
-          else 0
+      let ltp_pred_q12: i32 = SilkMaths.long_prediction(s_ltp_q14, pred_lag_ptr_at, ps_plc.ltpcoef_q14, b_q14_at)
       wrap(pred_lag_ptr_at += 1)
       // Generate LPC excitation
-      rand_seed = wrap(907633515 + rand_seed * 196314165)
+      rand_seed = SilkMaths.rand(rand_seed)
       idx = (rand_seed >> 25) & OpusSizes.rand_buf_mask
       s_ltp_q14[s_ltp_buf_idx] = wrap(OpusMaths.smlawb(ltp_pred_q12, ps_dec.exc_q14[rand_ptr_at + idx], rand_scale_q14)
           << 2) else { return }
@@ -250,79 +239,13 @@ positional fn plc_conceal(ps_dec: &SilkStates.DecoderState, ps_dec_ctrl: &SilkSt
   // Copy LPC state
   let to_3 = &s_ltp_q14[s_lpc_q14_ptr_at..] else { return }
   OpusMaths.copy(&to_3, ps_dec.s_lpc_q14_buf, OpusSizes.max_lpc_order)
-  // check that unrolling works
   for i in 0..ps_dec.frame_length {
-    // partly unrolled
-    // Avoids introducing a bias because silk_SMLAWB() always rounds to -inf
-    var lpc_pred_q10: i32 = ps_dec.lpc_order >> 1
-    lpc_pred_q10 = OpusMaths.smlawb(
-      lpc_pred_q10,
-      s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - 1)],
-      a_q12[0],
+    let lpc_pred_q10: i32 = SilkMaths.short_prediction(
+      s_ltp_q14,
+      wrap(s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - 1)),
+      a_q12,
+      ps_dec.lpc_order,
     )
-        else 0
-    lpc_pred_q10 = OpusMaths.smlawb(
-      lpc_pred_q10,
-      s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - 2)],
-      a_q12[1],
-    )
-        else 0
-    lpc_pred_q10 = OpusMaths.smlawb(
-      lpc_pred_q10,
-      s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - 3)],
-      a_q12[2],
-    )
-        else 0
-    lpc_pred_q10 = OpusMaths.smlawb(
-      lpc_pred_q10,
-      s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - 4)],
-      a_q12[3],
-    )
-        else 0
-    lpc_pred_q10 = OpusMaths.smlawb(
-      lpc_pred_q10,
-      s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - 5)],
-      a_q12[4],
-    )
-        else 0
-    lpc_pred_q10 = OpusMaths.smlawb(
-      lpc_pred_q10,
-      s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - 6)],
-      a_q12[5],
-    )
-        else 0
-    lpc_pred_q10 = OpusMaths.smlawb(
-      lpc_pred_q10,
-      s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - 7)],
-      a_q12[6],
-    )
-        else 0
-    lpc_pred_q10 = OpusMaths.smlawb(
-      lpc_pred_q10,
-      s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - 8)],
-      a_q12[7],
-    )
-        else 0
-    lpc_pred_q10 = OpusMaths.smlawb(
-      lpc_pred_q10,
-      s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - 9)],
-      a_q12[8],
-    )
-        else 0
-    lpc_pred_q10 = OpusMaths.smlawb(
-      lpc_pred_q10,
-      s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - 10)],
-      a_q12[9],
-    )
-        else 0
-    for j in 10..ps_dec.lpc_order {
-      lpc_pred_q10 = OpusMaths.smlawb(
-        lpc_pred_q10,
-        s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i - j - 1)],
-        a_q12[j],
-      )
-          else 0
-    }
     // Add prediction to LPC excitation
     s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i)] = OpusMaths.add_sat32(
       s_ltp_q14[s_lpc_q14_ptr_at + (OpusSizes.max_lpc_order + i)],
@@ -403,7 +326,7 @@ positional fn cng_exc(exc_q14: &[i32], exc_buf_q14: &[i32], length_: i32, rand_s
   }
   var seed: i32 = rand_seed[0] else 0
   for i in 0..length_ {
-    seed = wrap(907633515 + seed * 196314165)
+    seed = SilkMaths.rand(seed)
     let idx: i32 = (seed >> 24) & exc_mask
     exc_q14[i] = exc_buf_q14[idx] else { return }
   }
@@ -505,26 +428,12 @@ export positional fn cng(
     // Generate CNG signal, by synthesis filtering
     OpusMaths.copy(&cng_sig_q14, ps_cng.cng_synth_state, OpusSizes.max_lpc_order)
     for i in 0..length_ {
-      // Avoids introducing a bias because silk_SMLAWB() always rounds to -inf
-      var lpc_pred_q10: i32 = ps_dec.lpc_order >> 1
-      lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 1], a_q12[0]) else 0
-      lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 2], a_q12[1]) else 0
-      lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 3], a_q12[2]) else 0
-      lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 4], a_q12[3]) else 0
-      lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 5], a_q12[4]) else 0
-      lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 6], a_q12[5]) else 0
-      lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 7], a_q12[6]) else 0
-      lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 8], a_q12[7]) else 0
-      lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 9], a_q12[8]) else 0
-      lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 10], a_q12[9]) else 0
-      if ps_dec.lpc_order == 16 {
-        lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 11], a_q12[10]) else 0
-        lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 12], a_q12[11]) else 0
-        lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 13], a_q12[12]) else 0
-        lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 14], a_q12[13]) else 0
-        lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 15], a_q12[14]) else 0
-        lpc_pred_q10 = OpusMaths.smlawb(lpc_pred_q10, cng_sig_q14[OpusSizes.max_lpc_order + i - 16], a_q12[15]) else 0
-      }
+      let lpc_pred_q10: i32 = SilkMaths.short_prediction(
+        cng_sig_q14,
+        wrap(OpusSizes.max_lpc_order + i - 1),
+        a_q12,
+        ps_dec.lpc_order,
+      )
       // Update states
       cng_sig_q14[OpusSizes.max_lpc_order + i] = OpusMaths.add_sat32(
         cng_sig_q14[OpusSizes.max_lpc_order + i],

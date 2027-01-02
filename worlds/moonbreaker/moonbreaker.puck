@@ -6,6 +6,7 @@
 module Moonbreaker
 import Bindings
 import Controls
+import Framings
 import GamepadModels
 import Vectors
 
@@ -72,7 +73,7 @@ export state {
   broken: u32 = 0                        /// the clock as it broke, or 0
 }
 
-begin { for i in 0..length(usual) { commands[i] = usual[i] } }
+begin { Views.copy_items(to = &commands, from = usual) }
 
 fn add_burst(own: &State, p: fixed64x2, v: fixed64x2, kind: u32) {
   own.burst[own.next] = Burst(p = clamp(p), v = clamp(v), at = own.clock, kind = kind)
@@ -144,7 +145,7 @@ tick {
   }
   lamp = clamp(to)
   let speed = Vectors.magnitude(v = lamp_v)
-  for k in 0..trail - 1 { trace[trail - 1 - k] = trace[trail - 2 - k] }
+  Views.copy_within(items = &trace, to = 1, from = 0, count = trail - 1)
   trace[0] = lamp
 
   // ---- The moon
@@ -247,8 +248,8 @@ fn chance(draw: u32) -> fixed64 in -1..=1 { return clamp(fixed64(draw >> 16) / 3
 // Goes from -1 to 1 and back in 512 ticks, softly.
 fn sin_like(at: u32) -> fixed64 in -1..=1 {
   let t = fixed64(at % 512) / 256
-  let u: fixed64 = if t > 1 then 2 - t else t
-  return clamp(u * u * (3 - 2 * u) * 2 - 1)
+  let u: fixed64 in 0..=1 = clamp(if t > 1 then 2 - t else t)
+  return clamp(Framings.eased(part = u) * 2 - 1)
 }
 
 world moonbreaker {

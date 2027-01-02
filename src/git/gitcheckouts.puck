@@ -41,7 +41,6 @@ import GitWorktrees
 import Lists
 import Memory
 import Services
-import Startup
 import Supplies
 import SystemErrors
 import Texts
@@ -274,9 +273,8 @@ export positional fn read_tree(
   walk.open(tree, r.naming, &c.room.from)
   while walk.next(&r.store, &trouble) bound greatest(u32) {
     let path = c.room.copy(walk.path())
-    if c.room.short { return no_memory(&why) }
-    let slash = Texts.last_position(path, '/') else greatest(u64)
-    let name = if slash == greatest(u64) then path else path[slash + 1..]
+    if c.room.short { return GitTroubles.no_memory(&why) }
+    let name = Texts.last_part(path, '/')
     let is_safe = GitNames.is_part(walk.entry.name, w.rules) and GitNames.is_path(path, w.rules)
     if comes and (not is_safe or (walk.entry.mode == .link and GitNames.is_no_link(name))) {
       return GitTroubles.refuse(&why, .refused, "the commit has a file with a name that is not safe", path)
@@ -500,11 +498,9 @@ positional fn is_apart(c: &Checkout, all: [File], folds: bool, why: &GitTroubles
     for at in known..length(path) {
       if path[at] != '/' { continue }
       let above = path[0..at]
-      let place = Views.partition_point(items = sorted, before = (it) {
-        if folds then Texts.is_word_before(a = it.path, b = above) else Views.is_less(a = it.path, b = above)
-      })
+      let place = Views.partition_point(items = sorted, before = (it) { GitWorktrees.is_ahead(it.path, above, folds) })
       let there = (sorted[place] else File()).path
-      is_twice = is_twice or (if folds then Texts.is_same_word(a = there, b = above) else there == above)
+      is_twice = is_twice or is_one_name(there, above, folds)
     }
     if is_twice { return GitTroubles.refuse(&why, .refused, "two files of the commit would lie in one place", path) }
   }
@@ -514,6 +510,11 @@ positional fn is_apart(c: &Checkout, all: [File], folds: bool, why: &GitTroubles
 
 positional fn is_same(a: u8, b: u8, folds: bool) -> bool {
   return a == b or (folds and Texts.lowercase(c = a) == Texts.lowercase(c = b))
+}
+
+// Whether [a] and [b] are one name, where `A` is `a` on a disk that [folds].
+positional fn is_one_name(a: [u8], b: [u8], folds: bool) -> bool {
+  return if folds then Texts.is_same_word(a = a, b = b) else a == b
 }
 
 // Whether what lies at [path] is the file of an entry that goes. The disk says which entry that is.
@@ -561,8 +562,6 @@ positional fn is_all_going(c: &Checkout, w: &GitWorktrees.Worktree, path: [u8]) 
 
 // ---- The changes
 
-positional fn no_memory(why: &GitTroubles.Trouble) -> bool { return GitTroubles.refuse(&why, .no_memory, "", "") }
-
 positional fn apply(c: &Checkout, w: &GitWorktrees.Worktree, r: &Git.Repository, why: &GitTroubles.Trouble) -> bool {
   let files = c.files.used()
   // How the files are treated is up to the commit that comes, and not to the one that goes.
@@ -580,7 +579,8 @@ positional fn apply(c: &Checkout, w: &GitWorktrees.Worktree, r: &Git.Repository,
   let next = stack(Lists.List(GitIndexes.Entry))
   c.room.reserve(&next, u64(length(files)) + length(was))
   c.room.reserve(&c.steps, u64(length(files)) + 2 * u64(length(was)))
-  if c.room.short or not c.begin_aside() { return no_memory(&why) }
+  c.key = GitFiles.random_name(&c.room)
+  if c.room.short { return GitTroubles.no_memory(&why) }
   c.was = was
   c.settled = c.room.copy(w.index.settled.used())
   c.stamp = w.index.stamp
@@ -597,7 +597,7 @@ positional fn apply(c: &Checkout, w: &GitWorktrees.Worktree, r: &Git.Repository,
   }
   // The new index is made beside the old one, in the order of the paths.
   let later: &[Later] = c.room.zeros(length(files))
-  if c.room.short { return no_memory(&why) }
+  if c.room.short { return GitTroubles.no_memory(&why) }
   var at: u64 = 0
   for nth in 0..length(files) {
     let one = files[nth]
@@ -621,7 +621,7 @@ positional fn apply(c: &Checkout, w: &GitWorktrees.Worktree, r: &Git.Repository,
     let own = stack(GitIndexes.Entry(path = w.index.room.copy(one.path), id = one.id, mode = one.mode))
     own.is_skipped = before.is_skipped or one.fate == .is_skipped
     if one.fate == .comes and one.mode == .link and is_typed(&w) {
-      later[nth] = Later(wait = .waits, next = next.count, place = place) else { return no_memory(&why) }
+      later[nth] = Later(wait = .waits, next = next.count, place = place) else { return GitTroubles.no_memory(&why) }
       own.is_seen = true
       c.room.push(&next, own)
       continue
@@ -635,14 +635,14 @@ positional fn apply(c: &Checkout, w: &GitWorktrees.Worktree, r: &Git.Repository,
     if not (c.olds[at] else Old()).goes { c.room.push(&next, was[at]) }
     at += 1
   }
-  if c.room.short { return no_memory(&why) }
+  if c.room.short { return GitTroubles.no_memory(&why) }
   // Behind all files, so that what a link leads to is there.
   for nth in 0..length(files) { if not c.link_up(&w, &r, later, &next, nth, &why) { return false } }
   if not w.is_sure(&why) { return false }
   w.index.entries.clear()
   w.index.settled.clear()
   w.index.room.push_all(&w.index.entries, next.used())
-  return not w.index.room.short or no_memory(&why)
+  return not w.index.room.short or GitTroubles.no_memory(&why)
 }
 
 // ---- Links of Windows
@@ -672,11 +672,9 @@ positional fn leads_to(c: &Checkout, w: &GitWorktrees.Worktree, path: [u8], targ
 positional fn listed_as(c: &Checkout, w: &GitWorktrees.Worktree, name: [u8]) -> u64? {
   let folds = w.places.folds
   let sorted = c.sorted
-  let place = Views.partition_point(items = sorted, before = (it) {
-    if folds then Texts.is_word_before(a = it.path, b = name) else Views.is_less(a = it.path, b = name)
-  })
+  let place = Views.partition_point(items = sorted, before = (it) { GitWorktrees.is_ahead(it.path, name, folds) })
   let one = sorted[place] else { return none }
-  if not (if folds then Texts.is_same_word(a = one.path, b = name) else one.path == name) { return none }
+  if not is_one_name(one.path, name, folds) { return none }
   let files = c.files.used()
   return Views.partition_point(items = files, before = (it) { Views.is_less(a = it.path, b = one.path) })
 }
@@ -686,12 +684,10 @@ positional fn has_below(c: &Checkout, w: &GitWorktrees.Worktree, name: [u8]) -> 
   let folds = w.places.folds
   let under = c.room.joined(stack([name, "/"]))
   let sorted = c.sorted
-  let place = Views.partition_point(items = sorted, before = (it) {
-    if folds then Texts.is_word_before(a = it.path, b = under) else Views.is_less(a = it.path, b = under)
-  })
+  let place = Views.partition_point(items = sorted, before = (it) { GitWorktrees.is_ahead(it.path, under, folds) })
   let one = sorted[place] else { return false }
   let front = one.path[0..length(under)] else { return false }
-  return if folds then Texts.is_same_word(a = front, b = under) else front == under
+  return is_one_name(front, under, folds)
 }
 
 // What a link at [path] with this [target] leads to in the commit to come, as far as that says: a folder, a file, or
@@ -805,7 +801,7 @@ positional fn link_up(
     own[0].wait = .asked
     if let other = c.waits_for(&w, &r, later, nth) {
       c.room.push(&row, nth)
-      if c.room.short { return no_memory(&why) }
+      if c.room.short { return GitTroubles.no_memory(&why) }
       nth = other
       continue
     }
@@ -826,11 +822,10 @@ positional fn link_up(
 
 // Notes the file [one] in [to] if it says how others are treated.
 positional fn push_treats(c: &Checkout, w: &GitWorktrees.Worktree, to: &Lists.List(GitWorktrees.Given), one: File) {
-  let slash = Texts.last_position(one.path, '/') else greatest(u64)
-  let folder = if slash == greatest(u64) then "" else one.path[0..=slash]
+  let name = Texts.last_part(one.path, '/')
+  let folder = one.path[0..length(one.path) - length(name)]
   // Once it lies on a disk that takes `A` for `a`, one in capitals is read too. So it holds for its commit from the
   // start: else the files would come by other rules than they are looked at with.
-  let name = one.path[length(folder)..]
   let is_one = if w.places.folds then Texts.is_same_word(a = name, b = ".gitattributes") else name == ".gitattributes"
   if not is_one { return }
   // A link says nothing.
@@ -863,7 +858,7 @@ positional fn remove(
     // What lies in the other repository is not for this one to take.
     let own = stack(GitTroubles.Trouble)
     if not w.has_real_folder(path) or c.drop_folder(&w, path, &own) or own.kind != .no_memory { return true }
-    return no_memory(&why)
+    return GitTroubles.no_memory(&why)
   }
   // The versions of a file that is not settled have one file.
   if entry.stage != 0 and w.kind_of(path) != .file and w.kind_of(path) != .link { return true }
@@ -883,7 +878,7 @@ positional fn note_empty(c: &Checkout, w: &GitWorktrees.Worktree, path: [u8]) {
   while true bound Views.most {
     let slash = Texts.last_position(folder, '/') else { break }
     folder = folder[0..slash]
-    let is_kept = w.keeps == folder or Texts.starts_with(text = w.keeps, front = c.room.joined(stack([folder, "/"])))
+    let is_kept = w.keeps == folder or GitIndexes.is_below(w.keeps, folder)
     if is_kept or (find(c.files.used(), folder) else File()).mode == .module { break }
     let real = w.places.real_of(w.top, folder) else folder
     c.room.push(&c.empties, c.room.copy(w.path_of(if real == "" then folder else real)))
@@ -892,12 +887,12 @@ positional fn note_empty(c: &Checkout, w: &GitWorktrees.Worktree, path: [u8]) {
 
 // Takes the folder [path] away if it is empty.
 positional fn drop_folder(c: &Checkout, w: &GitWorktrees.Worktree, path: [u8], why: &GitTroubles.Trouble) -> bool {
-  if w.keeps == path or Texts.starts_with(text = w.keeps, front = c.room.joined(stack([path, "/"]))) {
+  if w.keeps == path or GitIndexes.is_below(w.keeps, path) {
     return GitTroubles.refuse(&why, .refused, "somebody stands in this folder", path)
   }
   let disk = stack(SystemErrors.Failure)
   let real = w.places.real_of(w.top, path) else path
-  let step = c.note_step(&w, .no_folder, if real == "" then path else real) else { return no_memory(&why) }
+  let step = c.note_step(&w, .no_folder, if real == "" then path else real) else { return GitTroubles.no_memory(&why) }
   w.real.clear()
   if FileSystem.remove_folder(c.place_at(step), &disk) { return true }
   // Otherwise it can be gone all the same, and what comes back needs it.
@@ -949,7 +944,7 @@ positional fn place(
   let bytes: [u8] = if one.mode == .link then c.text.used()
       else GitTexts.to_disk(c.text.used(), w.way_of(&r, one.path), &c.room)
   if not w.is_sure(&why) { return false }
-  let step = c.note_step(&w, .placed, one.path) else { return no_memory(&why) }
+  let step = c.note_step(&w, .placed, one.path) else { return GitTroubles.no_memory(&why) }
   let path = c.place_at(step)
   // To take it back, it is moved out of the way first. The name for that is made now, while there is memory.
   let digits = c.room.decimal(step)
@@ -957,7 +952,7 @@ positional fn place(
   let own = &c.steps.used()[step..] else []
   if c.room.short or length(own) == 0 {
     c.forget_step(step)
-    return no_memory(&why)
+    return GitTroubles.no_memory(&why)
   }
   own[0].other = other
   let seen = stack(Services.Seen)
@@ -1016,7 +1011,7 @@ positional fn make_folders(c: &Checkout, w: &GitWorktrees.Worktree, path: [u8], 
 
 positional fn make_folder(c: &Checkout, w: &GitWorktrees.Worktree, path: [u8], why: &GitTroubles.Trouble) -> bool {
   let disk = stack(SystemErrors.Failure)
-  let step = c.note_step(&w, .folder, path) else { return no_memory(&why) }
+  let step = c.note_step(&w, .folder, path) else { return GitTroubles.no_memory(&why) }
   if FileSystem.create_folder(c.place_at(step), &disk) { return true }
   // A disk that fails can have made it. If it is empty, it goes with the rest.
   if disk.kind != .other { c.forget_step(step) }
@@ -1028,7 +1023,7 @@ positional fn drop_folders(c: &Checkout, w: &GitWorktrees.Worktree, path: [u8], 
   let disk = stack(SystemErrors.Failure)
   let base = c.room.copy(w.path_of(path))
   let all = stack(Lists.List(FileSystem.Entry))
-  if c.room.short { return no_memory(&why) }
+  if c.room.short { return GitTroubles.no_memory(&why) }
   if not FileSystem.list_all(base, &c.room, &all, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
   for i in 0..all.count {
     let one = all.used()[all.count - 1 - i] else { break }
@@ -1043,13 +1038,6 @@ positional fn drop_folders(c: &Checkout, w: &GitWorktrees.Worktree, path: [u8], 
 // Where old files go. A file can only be moved on its own disk, and any folder of the worktree can be another one.
 export enum Base { beside_index in_top beside_file nowhere }
 
-positional fn begin_aside(c: &Checkout) -> bool {
-  let chance = stack([u8; 8])
-  if Startup.random(to = chance) != 0 { store(u64, chance, Startup.now()) }
-  c.key = c.room.hex(chance)
-  return not c.room.short
-}
-
 // Writes which number stands for which file, before the first of them moves. Each entry that goes has its own place in
 // the index for a number. If nothing goes, there is no list.
 positional fn write_list(c: &Checkout, w: &GitWorktrees.Worktree, why: &GitTroubles.Trouble) -> bool {
@@ -1061,7 +1049,7 @@ positional fn write_list(c: &Checkout, w: &GitWorktrees.Worktree, why: &GitTroub
     let own = c.olds[i] else Old()
     if own.goes and own.was_there { c.put_name(&text, i, was[i].path) }
   }
-  if text.count == 0 { return not c.room.short or no_memory(&why) }
+  if text.count == 0 { return not c.room.short or GitTroubles.no_memory(&why) }
   if not c.make_home(&w, &why) { return false }
   if FileSystem.write(c.list, text.used(), .stored, FileSystem.How(over = .nothing), &disk)
       and FileSystem.store_folder(GitFiles.folder_of(c.home), &disk) {
@@ -1076,7 +1064,7 @@ positional fn make_home(c: &Checkout, w: &GitWorktrees.Worktree, why: &GitTroubl
   let disk = stack(SystemErrors.Failure)
   let home = c.room.joined(stack([GitFiles.folder_of(w.lock.path), "/puck-old-", c.key]))
   let list = c.room.joined(stack([home, "/paths"]))
-  if c.room.short { return no_memory(&why) }
+  if c.room.short { return GitTroubles.no_memory(&why) }
   // Also if this fails: it can be there then, and goes with the rest.
   c.home = home
   c.list = list
@@ -1108,7 +1096,7 @@ positional fn number_of(
   let disk = stack(SystemErrors.Failure)
   c.put_name(&text, next, path)
   if c.room.short {
-    let _ = no_memory(&why)
+    let _ = GitTroubles.no_memory(&why)
     return none
   }
   if not c.make_home(&w, &why) { return none }
@@ -1147,9 +1135,9 @@ positional fn set_aside(
   // As the disk spells it, so that it comes back like that.
   let real = w.places.real_of(w.top, path) else path
   while c.base != .nowhere bound 4 {
-    let step = c.note_step(&w, .aside, if real == "" then path else real) else { return no_memory(&why) }
+    let step = c.note_step(&w, .aside, if real == "" then path else real) else { return GitTroubles.no_memory(&why) }
     let own = &c.steps.used()[step..] else []
-    if length(own) == 0 { return no_memory(&why) }
+    if length(own) == 0 { return GitTroubles.no_memory(&why) }
     let folder = c.folder_of(&w)
     let name = c.room.decimal(number)
     let above = GitFiles.folder_of(own[0].place)
@@ -1157,7 +1145,7 @@ positional fn set_aside(
         else c.room.joined(stack([above, "/", GitWorktrees.aside_front, c.key, "-", name]))
     if c.room.short {
       c.forget_step(step)
-      return no_memory(&why)
+      return GitTroubles.no_memory(&why)
     }
     if folder != "" and c.aside != folder {
       // It can be there although this is refused, and is known from now on, so that it goes with the rest.

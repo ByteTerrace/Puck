@@ -31,10 +31,6 @@ positional fn at(t: &GitRuns.Run, name: [u8]) -> GitIds.Id {
   return ref.id
 }
 
-positional fn digits(t: &GitRuns.Run, id: GitIds.Id) -> [u8] {
-  return t.room.copy(GitIds.digits(id, t.r.naming, stack([u8; GitIds.most_digits])))
-}
-
 positional fn merged(t: &GitRuns.Run, a: GitIds.Id, b: GitIds.Id, message: [u8], tree: [u8]) {
   let h = stack(GitHistory.History)
   h.open(&t.room.from)
@@ -42,7 +38,7 @@ positional fn merged(t: &GitRuns.Run, a: GitIds.Id, b: GitIds.Id, message: [u8],
   t.goes("read merge", h.load(&t.r.store, at(&t, "HEAD"), &why), &why)
   t.holds("two parents in order", h.commit.parents == 2 and h.commit.parent(0) == a and h.commit.parent(1) == b)
   t.holds(message, h.commit.message == message)
-  t.holds(tree, digits(&t, h.commit.tree) == tree)
+  t.holds(tree, t.digits(h.commit.tree) == tree)
 }
 
 const initial = "1\n2\n3\n"
@@ -101,7 +97,7 @@ positional fn advances(t: &GitRuns.Run, p: &Program.Program, base: GitIds.Id, b:
   t.holds("keep untracked file", t.text_of("merge/add") == "mine" and t.is_there("merge/gone"))
   t.drop("merge/add")
   locked(&t, &p, "back", base, initial)
-  do_words(&t, &p, stack(["merge", digits(&t, b)]))
+  do_words(&t, &p, stack(["merge", t.digits(b)]))
   t.holds("fast-forward", t.text == "Fast-forward\n" and at(&t, "HEAD") == b)
   t.holds("added and removed", t.text_of("merge/add") == "new" and not t.is_there("merge/gone"))
   let saved = t.text_of("merge/.git/index")
@@ -203,7 +199,7 @@ positional fn conflicts(t: &GitRuns.Run, p: &Program.Program, from: &Memory.Sour
         and t.text == "CONFLICT in a\nCONFLICT in both\nCONFLICT in f~HEAD\nCONFLICT in gone\n",
   )
   t.holds("HEAD has not moved", at(&t, "HEAD") == a)
-  t.holds("merge head", t.text_of("merge/.git/MERGE_HEAD") == t.room.joined(stack([digits(&t, b), "\n"])))
+  t.holds("merge head", t.text_of("merge/.git/MERGE_HEAD") == t.room.joined(stack([t.digits(b), "\n"])))
   t.holds("merge mode", t.text_of("merge/.git/MERGE_MODE") == "no-ff")
   t.holds(
     "merge message",

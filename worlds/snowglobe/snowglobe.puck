@@ -6,6 +6,7 @@
 // the lights and the fibres look like is presentation.
 module Globe
 import Gamepads
+import Headings
 
 const count: u32 = 384           // flakes in the glass
 const columns: u32 = 64          // heaps of snow across the floor
@@ -81,7 +82,7 @@ tick {
   // Down, as the snow feels it inside the glass.
   let fall = (lean.x * -0.00006, lean.y * -0.00006)
   let push = shake.left_stick * 0.004
-  for c in 0..columns { heap[c] = 0 }
+  heap = 0
   if upright {
     for i in 0..count {
       if flakes[i].rests { sat(heap[column(x = flakes[i].pos.x)] += 1) }
@@ -166,9 +167,7 @@ fn arms(p: float32x2) -> float32 {
   return min(abs(p.y), min(abs(p.x * 0.866 - p.y * 0.5), abs(p.x * 0.866 + p.y * 0.5)))
 }
 fn turned(p: float32x2, turns: float32) -> float32x2 {
-  let c = cos_turns(turns)
-  let s = sin_turns(turns)
-  return (p.x * c - p.y * s, p.x * s + p.y * c)
+  return Headings.rotate_vector(h = Headings.from_angle(turns = turns), v = p)
 }
 // Below 1 inside the oval of `size` around `middle`.
 fn oval(p: float32x2, middle: float32x2, size: float32x2) -> float32 {

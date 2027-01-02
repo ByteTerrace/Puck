@@ -3,6 +3,7 @@ module Keeps
 import Docks
 import SoundWays
 import Vaults
+import Views
 
 export struct Keep {
   version: u32 = 1
@@ -31,7 +32,7 @@ export positional fn recall(v: Vaults.Vault, to: &Keep) -> Recalled {
   if got.found == .closed { return .closed }
   if got.found == .there and got.count == size(Keep) {
     let bytes = unsafe { &Vaults.bytes_at(address(to), size(Keep)) }
-    for i in 0..length(bytes) { bytes[i] = own[i] else 0 }
+    Views.copy(to = bytes, from = own[0..size(Keep)]) else { }
     if to.version == 1 { return .all }
     to = Keep()
   }

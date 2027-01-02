@@ -9,7 +9,6 @@ export positional fn long(v: fixed64x2) -> fixed64 in 0.. { return clamp(Vectors
 // What is shorter than this has no way worth the name. A stored number, so that the quotient is a division of one word.
 const shortest: fixed64 = 0.0001
 export positional fn unit(v: fixed64x2) -> fixed64x2 { return v / max(long(v), shortest) }
-export positional fn dot(a: fixed64x2, b: fixed64x2) -> fixed64 { return Vectors.dot(a = a, b = b) }
 /// The shorter way round the moon.
 export positional fn shorter(x: fixed64) -> fixed64 {
   return if x > Dunes.size / 2 then x - Dunes.size else if x < -Dunes.size / 2 then x + Dunes.size else x

@@ -30,7 +30,6 @@ import Services
 import SystemErrors
 import Texts
 import TrialRuns
-import Urls
 
 const who = "Ada <ada@example.org> 1700000500 +0000"
 const wanted = "/worlds/pond/*.puck\n"
@@ -54,7 +53,7 @@ export positional fn all(r: &TrialRuns.Run, system: &Pages.System) {
   let _ = heap.open(by = &system)
   let why = stack(SystemErrors.Failure)
   for name in stack(["rest", "github"]) {
-    let _ = FileSystem.remove_all(path(&r, name), &TrialRuns.side(&r)[0].room, &why)
+    let _ = FileSystem.remove_all(TrialRuns.path(&r, name), &TrialRuns.side(&r)[0].room, &why)
   }
   rights(&r, &j)
   work(&r, &j, &heap.source)
@@ -63,10 +62,6 @@ export positional fn all(r: &TrialRuns.Run, system: &Pages.System) {
   TrialRuns.hold(&r, "nothing was forced", TrialRuns.count(&r, "github forced") == 0, "")
   TrialRuns.end_job(&j)
   heap.close()
-}
-
-positional fn path(r: &TrialRuns.Run, name: [u8]) -> [u8] {
-  return TrialRuns.side(&r)[0].room.joined([r.folder, "/", name])
 }
 
 positional fn hold(r: &TrialRuns.Run, what: [u8], is_good: bool, why: &GitTroubles.Trouble) {
@@ -110,12 +105,11 @@ export positional fn others(
   let all = stack(Lists.List(u8))
   j.room.push_all(&all, TrialRuns.origin(&r, .github))
   j.room.push_all(&all, "/made-up/change?from=&repository=")
-  let one = stack([u8; 3])
   let values = stack([repository, branch, file, how, by])
   let names = stack(["", "&branch=", "&path=", "&how=", "&who="])
   for i in 0..5 {
     j.room.push_all(&all, names[i])
-    for c in values[i] { j.room.push_all(&all, Urls.encoded(c, false, &one)) }
+    j.room.push_all(&all, TrialRuns.encoded(&r, values[i]))
   }
   let request = stack(HttpRequests.Request(message = Http.Request(method = "POST", url = all.used(), body = text)))
   let response = stack(HttpRequests.Response)
@@ -231,7 +225,7 @@ positional fn clones(
   why: &GitTroubles.Trouble,
 ) -> bool {
   let c = stack(GitHubClones.Clone)
-  s.top = path(&r, TrialRuns.side(&r)[0].room.joined(["rest/", folder]))
+  s.top = TrialRuns.path(&r, TrialRuns.side(&r)[0].room.joined(["rest/", folder]))
   c.top = s.top
   c.host = TrialRuns.origin(&r, .github)
   c.repository = s.repository
@@ -332,7 +326,7 @@ positional fn work(r: &TrialRuns.Run, j: &Jobs.Job, from: &Memory.Source) {
     &why,
   )
   refused(&r, "and nothing to copy", clones(&r, &j, &s, "early", "main", &from, &why), .absent, "empty", &why)
-  let none_left = (FileSystem.kind_of(path(&r, "rest/early/.git"), stack(SystemErrors.Failure))
+  let none_left = (FileSystem.kind_of(TrialRuns.path(&r, "rest/early/.git"), stack(SystemErrors.Failure))
       else Services.Kind.absent)
   TrialRuns.hold(&r, "so nothing is left of it", none_left == .absent, "")
   hold(

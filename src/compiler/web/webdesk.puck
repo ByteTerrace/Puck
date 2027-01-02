@@ -140,6 +140,23 @@ export positional fn put_types(room: &Supplies.Supply, to: &Lists.List(u8), type
   for _ in 0..count_of(type) { room.push(&to, u8(number_of(type))) }
 }
 
+/// Puts what the indirect call [step] of [body] takes behind [takes] and what it gives behind [gives], as [put_types]
+/// does. The address that it calls is not among them.
+export positional fn put_pointer_types(
+  room: &Supplies.Supply,
+  body: &Pir.Body,
+  step: Pir.Step,
+  takes: &Lists.List(u8),
+  gives: &Lists.List(u8),
+) {
+  let all = body.reads(step)
+  let others = all[1..] else []
+  for v in others { put_types(&room, &takes, (body.values[v] else Pir.Value()).type) }
+  for j in 0..step.results.count {
+    put_types(&room, &gives, (body.values[wrap(step.results.at + j)] else Pir.Value()).type)
+  }
+}
+
 // The hash of a signature.
 positional fn signature_hash(takes: [u8], gives: [u8], seed: u64) -> u64 {
   return MulCrc.hash(data = gives, seed = MulCrc.hash(data = takes, seed = seed))

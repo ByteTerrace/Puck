@@ -217,16 +217,7 @@ positional fn past_many(r: &Reader, from: u64) -> u64 {
   let text = r.text
   var at = from
   while at < length(text) bound Views.most {
-    if let block = text[at..][0..in_block] {
-      let others = positions(for b in block where look_up(blanks, b & 15) != b)
-      if others == 0 {
-        at += in_block
-        continue
-      }
-      at += tzcnt(others)
-    } else {
-      while at < length(text) and Texts.is_blank(c = text[at]) bound in_block { at += 1 }
-    }
+    at = spaces_end(text, at)
     if at >= length(text) or text[at] != '/' or r.allows & .comments == .none { return at }
     let end = past_remark(text, at) else {
       let _ = stop(&r, .remark, at)
@@ -1169,12 +1160,7 @@ positional fn word_said(raw: [u8], allows: Allows) -> u64 {
 
 /// Returns whether the name [a] comes before [b] in the order of their bytes, both without escapes: a rule for
 /// [each_twice].
-export positional fn is_plain_before(a: [u8], b: [u8]) -> bool {
-  let at = Texts.shared_prefix_length(a = a, b = b)
-  let y = b[at] else { return false }
-  let x = a[at] else { return true }
-  return x < y
-}
+export positional fn is_plain_before(a: [u8], b: [u8]) -> bool { return Views.is_less(a = a, b = b) }
 
 // Whether the name that [a] says comes before the one that [b] says, in the order of their bytes.
 positional fn is_said_before(a: [u8], b: [u8], allows: Allows) -> bool {

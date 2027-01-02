@@ -19,6 +19,7 @@ import Texts
 import Timers
 import Trusted
 import Urls
+import Views
 
 /// A line of a head.
 export struct Header { name: [u8] = "" value: [u8] = "" }
@@ -289,7 +290,7 @@ export positional fn send_request(c: &Connection, request: &Request, supply: &Su
       if met != .there { return fail(&c, told(met)) }
     }
     if length(origin) <= origin_bytes {
-      for i in 0..length(origin) { c.origin[i] = origin[i] }
+      Views.copy(to = &c.origin[0..length(origin)], from = origin)
       c.origin_count = u32(length(origin))
     }
   }

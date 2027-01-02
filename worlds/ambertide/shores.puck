@@ -4,6 +4,7 @@
 ///
 /// Heights are whole numbers, and [cell] of them are as high as a cell is wide.
 module Shores
+import Framings
 import Lattices
 import Perlin
 
@@ -30,8 +31,7 @@ export const ford: fixed64x2 = (63.5, 63.5)
 
 // 1 where [x] is 0 or less, 0 from 1 on, and round at both ends.
 positional fn round_down(x: fixed64) -> fixed64 in 0..=1 {
-  let t: fixed64 in 0..=1 = clamp(1 - x, 0, 1)
-  return clamp(t * t * (3 - 2 * t))
+  return Framings.eased(part = clamp(1 - x, 0, 1))
 }
 
 // The same for a place and the one that half a turn brings there, or the opposite for both.

@@ -56,7 +56,7 @@ tick {
   if not game.is_rush {
     if is_on {
       for v in 0..voices_most { voices[v] = Voice() }
-      for i in 0..samples { sound[i] = i16x2(0) }
+      sound = i16x2(0)
       drone_level = 0
       chord_level = 0
     }

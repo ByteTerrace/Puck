@@ -10,7 +10,6 @@ module Premises
 import Bounds
 import Core
 import Edges
-import Intervals
 import Lists
 import Meetings
 import Proof
@@ -279,13 +278,20 @@ positional fn scaled(k: &Proof.Knowledge, op: Core.Op, a: u32, b: u32) {
   let is_above = op == .greater or op == .at_least or op == .equal
   let is_strict = op == .less or op == .greater
   if is_below {
-    k.r.narrow(a, Bounds.up_to(Intervals.below(y.high.times(p), q, is_strict)))
-    k.r.narrow(b, Bounds.from(Intervals.below(x.low.times(q).turned(), p, is_strict).turned()))
+    k.r.narrow(a, Bounds.up_to(below(y.high.times(p), q, is_strict)))
+    k.r.narrow(b, Bounds.from(below(x.low.times(q).turned(), p, is_strict).turned()))
   }
   if is_above {
-    k.r.narrow(a, Bounds.from(Intervals.below(y.low.times(p).turned(), q, is_strict).turned()))
-    k.r.narrow(b, Bounds.up_to(Intervals.below(x.high.times(q), p, is_strict)))
+    k.r.narrow(a, Bounds.from(below(y.low.times(p).turned(), q, is_strict).turned()))
+    k.r.narrow(b, Bounds.up_to(below(x.high.times(q), p, is_strict)))
   }
+}
+
+// The greatest whole number that is no more than [a] over [by], or less than that if it [is_strict].
+positional fn below(a: Edges.End, by: Edges.End, is_strict: bool) -> Edges.End {
+  let whole = Relations.counted(by) else { return Edges.most }
+  let end = a.as_high()
+  return Relations.floor(if is_strict then end.more(-1) else end, max(whole, 1))
 }
 
 // Of two that are not the same, one of which is known to be no greater, that is the less.

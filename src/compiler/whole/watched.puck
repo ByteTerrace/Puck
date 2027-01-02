@@ -156,6 +156,17 @@ positional fn names_refused(m: &Shell.Shell, store: [u8], plan: [u8]) -> bool {
   return false
 }
 
+// How many records of [store] say that the host held a state and found it the same.
+positional fn held_same(m: &Shell.Shell, store: [u8]) -> u32 {
+  var count: u32 = 0
+  let lines = stack(Texts.Cursor(rest = Saves.records_of(&m, store)))
+  while length(lines.rest) > 0 bound greatest(u32) {
+    let record = RunRecords.read_logged(lines.read_part('\n')) else { continue }
+    if record.kind == .held and record.verdict == .same { sat(count += 1) }
+  }
+  return count
+}
+
 // Plays the replay that lies beside the harbor by the host, which `puckc run` never does: it names four worlds, and
 // these begin others when asked. Then one with another state, which the host has to tell by its code. Returns what went
 // wrong, or nothing.
@@ -177,12 +188,7 @@ positional fn plays_bottles(m: &Shell.Shell, home: [u8]) -> [u8] {
   if code != 0 {
     return m.room.joined(["the host ends with ", m.room.decimal(code), " for the replay of the harbor"])
   }
-  let lines = stack(Texts.Cursor(rest = Saves.records_of(&m, store)))
-  var held_count: u32 = 0
-  while length(lines.rest) > 0 bound greatest(u32) {
-    let record = RunRecords.read_logged(lines.read_part('\n')) else { continue }
-    if record.kind == .held and record.verdict == .same { sat(held_count += 1) }
-  }
+  let held_count = held_same(&m, store)
   if held_count != 4 {
     return m.room.joined(["the host held ", m.room.decimal(held_count), " of the 4 states of the harbor"])
   }
@@ -300,12 +306,7 @@ positional fn keeps_every_record(m: &Shell.Shell, home: [u8]) -> [u8] {
   let code = launched(&m, store, saying, "--devices\0none\0", "3050") else { return "cannot start the host" }
   if Os.times_asked() != 0 { return "ended as asked" }
   if code != 0 { return m.room.joined(["the host ends with ", m.room.decimal(code), " for very many states"]) }
-  var same: u32 = 0
-  let lines = stack(Texts.Cursor(rest = Saves.records_of(&m, store)))
-  while length(lines.rest) > 0 bound greatest(u32) {
-    let record = RunRecords.read_logged(lines.read_part('\n')) else { continue }
-    if record.kind == .held and record.verdict == .same { sat(same += 1) }
-  }
+  let same = held_same(&m, store)
   if same != holds_many { return m.room.joined(["the host held ", m.room.decimal(same), " of very many states"]) }
   // A folder where the file of the records belongs keeps them from being written.
   let place = m.room.joined([store, RunRecords.file])

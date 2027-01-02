@@ -220,10 +220,10 @@ export fn hear_line(model: &Model, text: [u8]) {
     user { model.login.set(line.a) model.has_key = true }
     repository {
       model.repository.set(line.a)
-      model.is_private = has_word(line.b, "private")
-      model.can_write = has_word(line.b, "writes")
-      model.is_archived = has_word(line.b, "archived")
-      model.is_empty = has_word(line.b, "empty")
+      model.is_private = Texts.has_word(line.b, "private")
+      model.can_write = Texts.has_word(line.b, "writes")
+      model.is_archived = Texts.has_word(line.b, "archived")
+      model.is_empty = Texts.has_word(line.b, "empty")
       model.main.set(line.c)
       model.other.set(line.c)
       model.page.set(line.d)
@@ -304,12 +304,6 @@ export fn hear_line(model: &Model, text: [u8]) {
 positional fn number_in(text: [u8]) -> u32? {
   let number = Texts.parse_u64(text = text) else { return none }
   return u32(min(number, greatest(u32)))
-}
-
-positional fn has_word(text: [u8], word: [u8]) -> bool {
-  let r = stack(Texts.Cursor(rest = text))
-  while r.rest != "" bound 64 { if r.read_part(' ') == word { return true } }
-  return false
 }
 
 // ---- What the user does

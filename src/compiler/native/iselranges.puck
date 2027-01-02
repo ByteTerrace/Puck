@@ -73,9 +73,6 @@ positional fn set(s: &Leaves.Work, v: u32, range: Range) {
   s.highs[v] = range.high else { return }
 }
 
-/// How many bits the number [n] has.
-export positional fn bits_of(n: u128) -> u32 in 0..=128 { return Bits.bit_length(x = n) }
-
 // The number with the bits [bits] in a number of [kind].
 positional fn signed(kind: Kinds.Kind, bits: u128) -> i128 {
   let size: u32 = 8 * min(max(kind.bytes(), 1), 8)
@@ -265,7 +262,7 @@ positional fn made_by(s: &Leaves.Work, step: Pir.Step) -> Range {
       let bits: u32 = if had.sort() == .fixed then had.fraction() else 0
       let most = if had.bytes() > 8 then (size_of(&s, from) else Size()).most else u128(clamp(a.high, 0, top)) << bits
       // The root of a number of 2 * k bits has k at most, and is rounded to 2^k if it is near that.
-      return held(all, 0, 1i128 << min((bits_of(most) + 1) / 2, 64))
+      return held(all, 0, 1i128 << min((Bits.bit_length(x = most) + 1) / 2, 64))
     }
     negate { return formed(0 - a.high, 0 - a.low, kind, false) }
     absolute {

@@ -21,6 +21,7 @@ import SFrames
 import Pages
 import Surroundings
 import Texts
+import Views
 
 const members: u32 = 9
 
@@ -68,7 +69,7 @@ positional fn told(text: [u8], count: u64) {
 
 positional fn copy(to: &[u8], from: [u8]) -> bool {
   if length(to) != length(from) { return false }
-  for i in 0..length(to) { to[i] = from[i] }
+  Views.copy(to = &to, from = from)
   return true
 }
 
@@ -88,12 +89,9 @@ positional fn vectors(own: &Room, path: [u8; 1024]) -> u32 {
   let signer = stack(Hpke.Pair)
   let came = stack(MlsGroups.Opened)
   while length(c.rest) > 0 unbounded {
-    let end = Texts.find(text = c.rest, part = "\n") else length(c.rest)
-    let line = c.rest[0..end] else ""
-    c.rest = c.rest[end + 1..] else ""
-    let blank = Texts.find(text = line, part = " ") else length(line)
-    let word = line[0..blank] else ""
-    let digits = line[blank + 1..] else ""
+    let words = stack(Texts.Cursor(rest = c.read_part('\n')))
+    let word = words.read_part(' ')
+    let digits = words.rest
     let count = length(digits) / 2
     let value = &own.value[0..count] else { return 1 }
     if length(digits) > 0 and not Texts.read_hex(text = digits, to = &value) { return 1 }

@@ -26,6 +26,7 @@ import Surroundings
 import SystemErrors
 import Texts
 import Timers
+import Views
 import WebSockets
 import WholeFiles
 
@@ -224,7 +225,7 @@ positional fn read_key(folder: [u8], to: &Hpke.Pair, t: &WholeFiles.Trouble) -> 
     } else {
       is_weak = true
       kept[0] = 0
-      for i in 0..32 { kept[1 + i] = to.private[i] }
+      Views.copy(to = &kept[1..], from = to.private)
     }
     let code = stack([u32; 1])
     match Surroundings.make_file(path, kept[0..size + 1] else "", code) {
@@ -256,12 +257,12 @@ positional fn take_key(bytes: [u8], to: &Hpke.Pair, t: &WholeFiles.Trouble) -> b
       return false
     }
   } else if front == 0 and length(rest) == 32 {
-    for i in 0..32 { plain[i] = rest[i] }
+    Views.copy(to = &plain, from = rest)
   } else {
     WholeFiles.say(&t, .strange, 0, "key")
     return false
   }
-  for i in 0..32 { to.private[i] = plain[i] }
+  Views.copy(to = &to.private, from = plain[0..32])
   if Surroundings.public_of(to.private, &to.public) { return true }
   WholeFiles.say(&t, .strange, 0, "key")
   return false
@@ -275,7 +276,7 @@ positional fn read_secret(folder: [u8], to: &[u8; Invitations.secret_bytes], t: 
     let kept = stack([u8; 64])
     let got = WholeFiles.read(path, &kept)
     if got.found == .there and got.count == Invitations.secret_bytes {
-      for i in 0..Invitations.secret_bytes { to[i] = kept[i] }
+      Views.copy(to = to, from = kept[0..Invitations.secret_bytes])
       return true
     }
     if got.found != .none {
@@ -592,8 +593,8 @@ positional fn take_part(
       if c.left == 0 and c.frame == 0 and c.sent_count == 0 {
         let front = stack([u8; 10])
         let size = WebSockets.write(.pong, c.control_count, &front)
-        for k in 0..size { c.sent[k] = front[k] }
-        for k in 0..c.control_count { c.sent[size + k] = c.control[k] }
+        Views.copy(to = &c.sent, from = front[0..size])
+        Views.copy(to = &c.sent[size..], from = c.control[0..c.control_count])
         c.sent_count = size + c.control_count
       }
       if c.left == 0 { c.control_count = 0 }
@@ -621,7 +622,7 @@ positional fn flush(own: &Room, i: u32 in 0..connections_most) {
       }
       let some = u32(clamp(done, 0, 256))
       let left = sat(c.sent_count - some)
-      for k in 0..left { c.sent[k] = c.sent[some + k] else { break } }
+      Views.copy_within(items = &c.sent, to = 0, from = some, count = left) else { }
       c.sent_count = min(left, 256)
       continue
     }
@@ -632,7 +633,7 @@ positional fn flush(own: &Room, i: u32 in 0..connections_most) {
       let front = stack([u8; 10])
       c.frame = min(length(out), 16384)
       let size = WebSockets.write(.bytes, c.frame, &front)
-      for k in 0..size { c.sent[k] = front[k] }
+      Views.copy(to = &c.sent, from = front[0..size])
       c.sent_count = size
       continue
     }

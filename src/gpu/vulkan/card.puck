@@ -486,7 +486,7 @@ export unsafe fn tell(host: Host, card: ptr, which: u32) {
   g.times.report(w = &line, p = &g.pacer)
   host.log(text = address(line.shortened()), length = length(line.shortened()))
   line.clear()
-  if g.drawing.times.report(w = &line, schema = g.drawing.programs[which & 1].schema) {
+  if g.drawing.times.taken.report(w = &line, schema = g.drawing.programs[which & 1].schema) {
     host.log(text = address(line.shortened()), length = length(line.shortened()))
   }
 }

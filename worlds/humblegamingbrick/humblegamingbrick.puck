@@ -16,6 +16,7 @@ import Gamepads
 import MulCrc
 import PlayerDevices
 import Texts
+import Views
 input players: [PlayerDevices.State?; 1]
 input cartridge: [u8]
 input battery: [u8]
@@ -61,8 +62,9 @@ positional fn put_away(s: &State) {
   if length(bytes) == 0 { return }
   shelf.of = s.own
   shelf.since = s.turn
-  shelf.length = u32(min(length(bytes), Bricks.kept_most))
-  for i in 0..shelf.length { shelf.bytes[i] = bytes[i] }
+  let count = min(length(bytes), Bricks.kept_most)
+  shelf.length = u32(count)
+  Views.copy(to = &shelf.bytes, from = bytes[0..count])
 }
 
 // Switches the machine on with a cartridge, and with what its battery kept.
@@ -99,7 +101,7 @@ const margin: u32 = 4
 const line_letters: u32 = (Bricks.wide - margin) / letter_wide
 
 positional fn begin_page(to: &[u16; BrickPictures.pixels]) {
-  for i in 0..BrickPictures.pixels { to[i] = BrickColors.shade(0) }
+  Views.fill(to = &to, value = BrickColors.shade(0))
 }
 
 positional fn write(to: &[u16; BrickPictures.pixels], line: u32 in 0..14, words: [u8]) {
@@ -239,7 +241,7 @@ tick {
   }
   Bricks.hear(&brick, &sound)
   let count = length(Bricks.keep(&brick, &kept))
-  for i in count..length(kept) { kept[i] = 0 }
+  Views.clear(of = &kept[min(count, length(kept))..length(kept)])
 }
 
 // ---- The picture

@@ -49,6 +49,12 @@ const filetime_step = 100                      // the nanoseconds of one step of
 const variable_units = 512                     // of the name of a variable, with the NUL
 const library_units = 32                       // of the name of a library, with the NUL
 
+/// What Windows said last, of a call that failed. It is never 0, so that a refusal never looks like none.
+export fn said() -> u32 {
+  let code = unsafe { GetLastError() }
+  return if code == 0 then gen_failure else code
+}
+
 // Calls [does] with room for [longest] units.
 fn with_room(does: fn(at: ptr) -> Services.Answer) -> Services.Answer {
   let at = unsafe { HeapAlloc(heap = GetProcessHeap(), flags = 0, bytes = 2 * longest) }

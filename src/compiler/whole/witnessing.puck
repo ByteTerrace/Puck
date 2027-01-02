@@ -411,12 +411,7 @@ example {
 // replay says.
 positional fn unplayed(code: u32, held: [u8], told: [u8]) -> [u8] {
   if code == 0 or held != "" { return "" }
-  let rest = stack(Texts.Cursor(rest = told))
-  var last: [u8] = ""
-  while length(rest.rest) > 0 bound greatest(u32) {
-    let line = Texts.trimmed(rest.read_part('\n'))
-    if line != "" { last = line }
-  }
+  let last = Texts.trimmed(Texts.last_part(Texts.trimmed(told), '\n'))
   if last == "" { return "the run ended and said nothing" }
   return if Texts.starts_with(text = last, front = "puckc: ") then (last[7..] else "") else last
 }

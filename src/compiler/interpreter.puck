@@ -326,102 +326,38 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
 
 // ---- The loop
 
-// The number in the 1, 2, 4 or 8 bytes at [there]. Stack buffers and unlent heap memory take the short path.
-positional fn read_1(r: &Run, there: u64) -> u64? {
+// The number of the type `T` at [there], or `none` where not all of it is there. [zero] says which type `T` is, and
+// its value is not read. Stack buffers and unlent heap memory take the short path.
+positional fn read_at(r: &Run, there: u64, zero: T) -> u64? where T in u8, u16, u32, u64 {
   let place = wrap(there - buffers_at)
-  if place < r.top { return r.buffers.memory[place] else none }
-  if there < buffers_at and length(r.lent) == 0 { return r.memory[wrap(there - r.base)] else none }
-  let some = r.bytes(there, 1) else { return none }
-  return some[0] else none
-}
-positional fn read_2(r: &Run, there: u64) -> u64? {
-  let place = wrap(there - buffers_at)
-  if place < r.top { return load(u16, r.buffers.memory[place..r.top] else []) else none }
-  if there < buffers_at and length(r.lent) == 0 {
-    return load(u16, r.memory[wrap(there - r.base)..] else []) else none
+  if place < r.top {
+    let value = load(T, r.buffers.memory[place..r.top] else []) else { return none }
+    return u64(value)
   }
-  let some = r.bytes(there, 2) else { return none }
-  return load(u16, some) else none
-}
-positional fn read_4(r: &Run, there: u64) -> u64? {
-  let place = wrap(there - buffers_at)
-  if place < r.top { return load(u32, r.buffers.memory[place..r.top] else []) else none }
   if there < buffers_at and length(r.lent) == 0 {
-    return load(u32, r.memory[wrap(there - r.base)..] else []) else none
+    let value = load(T, r.memory[wrap(there - r.base)..] else []) else { return none }
+    return u64(value)
   }
-  let some = r.bytes(there, 4) else { return none }
-  return load(u32, some) else none
-}
-positional fn read_8(r: &Run, there: u64) -> u64? {
-  let place = wrap(there - buffers_at)
-  if place < r.top { return load(u64, r.buffers.memory[place..r.top] else []) else none }
-  if there < buffers_at and length(r.lent) == 0 {
-    return load(u64, r.memory[wrap(there - r.base)..] else []) else none
-  }
-  let some = r.bytes(there, 8) else { return none }
-  return load(u64, some) else none
+  let some = r.bytes(there, size(T)) else { return none }
+  let value = load(T, some) else { return none }
+  return u64(value)
 }
 
-positional fn write_1(r: &Run, there: u64, value: u8) -> bool {
-  let place = wrap(there - buffers_at)
-  if place < r.top {
-    r.buffers.memory[place] = value else { return false }
-    return true
-  }
-  if there < buffers_at and length(r.lent) == 0 {
-    r.memory[wrap(there - r.base)] = value else { return false }
-    return true
-  }
-  let some = r.bytes(there, 1) else { return false }
-  some[0] = value else { return false }
-  return true
-}
-positional fn write_2(r: &Run, there: u64, value: u16) -> bool {
+// Writes [value] at [there], on the same paths. Returns `false` where not all of it is there.
+positional fn write_at(r: &Run, there: u64, value: T) -> bool where T in u8, u16, u32, u64 {
   let place = wrap(there - buffers_at)
   if place < r.top {
     let some = &r.buffers.memory[place..r.top] else { return false }
-    store(u16, some, value) else { return false }
+    store(T, some, value) else { return false }
     return true
   }
   if there < buffers_at and length(r.lent) == 0 {
     let some = &r.memory[wrap(there - r.base)..] else { return false }
-    store(u16, some, value) else { return false }
+    store(T, some, value) else { return false }
     return true
   }
-  let some = r.bytes(there, 2) else { return false }
-  store(u16, some, value) else { return false }
-  return true
-}
-positional fn write_4(r: &Run, there: u64, value: u32) -> bool {
-  let place = wrap(there - buffers_at)
-  if place < r.top {
-    let some = &r.buffers.memory[place..r.top] else { return false }
-    store(u32, some, value) else { return false }
-    return true
-  }
-  if there < buffers_at and length(r.lent) == 0 {
-    let some = &r.memory[wrap(there - r.base)..] else { return false }
-    store(u32, some, value) else { return false }
-    return true
-  }
-  let some = r.bytes(there, 4) else { return false }
-  store(u32, some, value) else { return false }
-  return true
-}
-positional fn write_8(r: &Run, there: u64, value: u64) -> bool {
-  let place = wrap(there - buffers_at)
-  if place < r.top {
-    let some = &r.buffers.memory[place..r.top] else { return false }
-    store(u64, some, value) else { return false }
-    return true
-  }
-  if there < buffers_at and length(r.lent) == 0 {
-    let some = &r.memory[wrap(there - r.base)..] else { return false }
-    store(u64, some, value) else { return false }
-    return true
-  }
-  let some = r.bytes(there, 8) else { return false }
-  store(u64, some, value) else { return false }
+  let some = r.bytes(there, size(T)) else { return false }
+  store(T, some, value) else { return false }
   return true
 }
 
@@ -739,7 +675,7 @@ positional fn stack_part(r: &Run, at: u64, count: u64) -> &[u8]? {
   if r.top > tables_at - buffers_at { return none }
   let start = wrap(at - buffers_at)
   let all = &r.buffers.memory[0..r.top] else { return none }
-  return part(all, start, count)
+  return &all[start..][0..count] else none
 }
 
 // Returns the number of complete bytes. On overflow the failing byte still has both of its stores to do.
@@ -1110,45 +1046,45 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           wrap(here += 1)
         }
         load_1 {
-          let made = read_1(&r, wrap(frame[one.a & mask] + one.number)) else { break }
+          let made = read_at(&r, wrap(frame[one.a & mask] + one.number), 0u8) else { break }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         load_2 {
-          let made = read_2(&r, wrap(frame[one.a & mask] + one.number)) else { break }
+          let made = read_at(&r, wrap(frame[one.a & mask] + one.number), 0u16) else { break }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         load_4 {
-          let made = read_4(&r, wrap(frame[one.a & mask] + one.number)) else { break }
+          let made = read_at(&r, wrap(frame[one.a & mask] + one.number), 0u32) else { break }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         load_8 {
-          let made = read_8(&r, wrap(frame[one.a & mask] + one.number)) else { break }
+          let made = read_at(&r, wrap(frame[one.a & mask] + one.number), 0u64) else { break }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         store_1 {
-          if not write_1(&r, wrap(frame[one.b & mask] + one.number), wrap(u8(frame[one.a & mask]))) {
+          if not write_at(&r, wrap(frame[one.b & mask] + one.number), wrap(u8(frame[one.a & mask]))) {
             break
           }
           wrap(here += 1)
         }
         store_2 {
-          if not write_2(&r, wrap(frame[one.b & mask] + one.number), wrap(u16(frame[one.a & mask]))) {
+          if not write_at(&r, wrap(frame[one.b & mask] + one.number), wrap(u16(frame[one.a & mask]))) {
             break
           }
           wrap(here += 1)
         }
         store_4 {
-          if not write_4(&r, wrap(frame[one.b & mask] + one.number), wrap(u32(frame[one.a & mask]))) {
+          if not write_at(&r, wrap(frame[one.b & mask] + one.number), wrap(u32(frame[one.a & mask]))) {
             break
           }
           wrap(here += 1)
         }
         store_8 {
-          if not write_8(&r, wrap(frame[one.b & mask] + one.number), frame[one.a & mask]) {
+          if not write_at(&r, wrap(frame[one.b & mask] + one.number), frame[one.a & mask]) {
             break
           }
           wrap(here += 1)
@@ -1183,28 +1119,44 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           wrap(here += 1)
         }
         index_load_1 {
-          let made = read_1(&r, wrap(wrap(frame[one.a & mask] + wrap(frame[one.b & mask] * one.number)) + one.c)) else {
+          let made = read_at(
+            &r,
+            wrap(wrap(frame[one.a & mask] + wrap(frame[one.b & mask] * one.number)) + one.c),
+            0u8,
+          ) else {
             break
           }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         index_load_2 {
-          let made = read_2(&r, wrap(wrap(frame[one.a & mask] + wrap(frame[one.b & mask] * one.number)) + one.c)) else {
+          let made = read_at(
+            &r,
+            wrap(wrap(frame[one.a & mask] + wrap(frame[one.b & mask] * one.number)) + one.c),
+            0u16,
+          ) else {
             break
           }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         index_load_4 {
-          let made = read_4(&r, wrap(wrap(frame[one.a & mask] + wrap(frame[one.b & mask] * one.number)) + one.c)) else {
+          let made = read_at(
+            &r,
+            wrap(wrap(frame[one.a & mask] + wrap(frame[one.b & mask] * one.number)) + one.c),
+            0u32,
+          ) else {
             break
           }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         index_load_8 {
-          let made = read_8(&r, wrap(wrap(frame[one.a & mask] + wrap(frame[one.b & mask] * one.number)) + one.c)) else {
+          let made = read_at(
+            &r,
+            wrap(wrap(frame[one.a & mask] + wrap(frame[one.b & mask] * one.number)) + one.c),
+            0u64,
+          ) else {
             break
           }
           frame[one.to & mask] = made
@@ -1220,7 +1172,7 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           let x = frame[one.a & mask]
           if x > one.number or x >= frame[one.b & mask] { break }
           let there = wrap(frame[one.c & mask] + wrap(x * one.each))
-          let made = read_8(&r, there) else { break }
+          let made = read_at(&r, there, 0u64) else { break }
           frame[one.to & mask] = there
           frame[one.many & mask] = made
           wrap(here += 2)
@@ -1228,28 +1180,28 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
         below_load_1 {
           let x = frame[one.a & mask]
           if x > one.number or x >= frame[one.b & mask] { break }
-          let made = read_1(&r, wrap(frame[one.c & mask] + wrap(x * one.each))) else { break }
+          let made = read_at(&r, wrap(frame[one.c & mask] + wrap(x * one.each)), 0u8) else { break }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         below_load_2 {
           let x = frame[one.a & mask]
           if x > one.number or x >= frame[one.b & mask] { break }
-          let made = read_2(&r, wrap(frame[one.c & mask] + wrap(x * one.each))) else { break }
+          let made = read_at(&r, wrap(frame[one.c & mask] + wrap(x * one.each)), 0u16) else { break }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         below_load_4 {
           let x = frame[one.a & mask]
           if x > one.number or x >= frame[one.b & mask] { break }
-          let made = read_4(&r, wrap(frame[one.c & mask] + wrap(x * one.each))) else { break }
+          let made = read_at(&r, wrap(frame[one.c & mask] + wrap(x * one.each)), 0u32) else { break }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         below_load_8 {
           let x = frame[one.a & mask]
           if x > one.number or x >= frame[one.b & mask] { break }
-          let made = read_8(&r, wrap(frame[one.c & mask] + wrap(x * one.each))) else { break }
+          let made = read_at(&r, wrap(frame[one.c & mask] + wrap(x * one.each)), 0u64) else { break }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
@@ -1974,11 +1926,11 @@ export positional fn unwind(r: &Run, frames: u32) {
 /// The [count] bytes of the program at the address [at], or `none` where not all of them are there.
 export positional fn bytes(r: &Run, at: u64, count: u64) -> &[u8]? {
   if at >= functions_at { return none }
-  if at >= cells_at { return part(r.cells, at - cells_at, count) }
-  if at >= tables_at { return part(r.module.data.used(), at - tables_at, count) }
+  if at >= cells_at { return &r.cells[at - cells_at..][0..count] else none }
+  if at >= tables_at { return &r.module.data.used()[at - tables_at..][0..count] else none }
   if at >= buffers_at {
     let own = &r.buffers.memory[0..r.top] else { return none }
-    return part(own, at - buffers_at, count)
+    return &own[at - buffers_at..][0..count] else none
   }
   let from = wrap(at - r.base)
   if length(r.lent) != 0 and not any(for one in r.lent {
@@ -1986,7 +1938,7 @@ export positional fn bytes(r: &Run, at: u64, count: u64) -> &[u8]? {
       }) {
     return none
   }
-  return part(r.memory, from, count)
+  return &r.memory[from..][0..count] else none
 }
 
 /// The bytes from the address [at] to the end of the one buffer or table that it lies in, as a run of the function
@@ -2021,11 +1973,6 @@ export positional fn left_behind(r: &Run, function: u32, at: u64) -> &[u8]? {
     return &r.buffers.memory[place..first + room] else none
   }
   return none
-}
-
-positional fn part(of: &[u8], at: u64, count: u64) -> &[u8]? {
-  if at > length(of) or count > length(of) - at { return none }
-  return &of[at..at + count]
 }
 
 /// Runs the open call until it has a reason to stop.
@@ -2546,12 +2493,7 @@ positional fn reads(r: &Run, at: u64, kind: Kinds.Kind, to: &[u128]) -> bool {
   let each = kind.bytes()
   let from = r.bytes(at, length(to) * each) else { return false }
   for k in 0..length(to) {
-    let part = from[k * each..] else { return false }
-    let bits: u128 = if each == 1 then (part[0] else 0)
-        else if each == 2 then (load(u16, part) else 0)
-        else if each == 4 then (load(u32, part) else 0)
-        else if each == 8 then (load(u64, part) else 0)
-        else (load(u128, part) else 0)
+    let bits = Views.read_number(from, k * each, each, 0u128)
     to[k] = if kind == .bool then bits & 1 else bits
   }
   return true

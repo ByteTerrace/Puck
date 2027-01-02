@@ -540,10 +540,9 @@ example {
 }
 
 export positional fn put_place(m: &Shell.Shell, to: &Lists.List(u8), path: [u8], line: u64) {
-  let w = m.room.decimal(line)
   put(&m, &to, path)
   put(&m, &to, ":")
-  put(&m, &to, w)
+  m.room.push_number(&to, line)
   put(&m, &to, ": ")
 }
 

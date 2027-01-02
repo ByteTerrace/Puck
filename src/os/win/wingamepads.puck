@@ -15,6 +15,7 @@ import SteamInputs
 import Texts
 import Utf16
 import Uuids
+import Views
 import InputRequests
 
 unsafe {
@@ -83,8 +84,6 @@ const gamepad_state_at = 22                    // IGameInputReading::GetGamepadS
 const device_info_vendor = 4                   // GameInputDeviceInfo.vendorId
 const gamepad_state_words = 7                  // GameInputGamepadState: the buttons and six axes
 const compared_buttons = gamepad_a | gamepad_b | gamepad_x | gamepad_y | gamepad_left_shoulder | gamepad_right_shoulder
-
-const fnv_prime: u64 = 0x100000001B3           // that of FNV-1a for 64 bits
 
 const report_bytes = 600                       // the longest report of a HID device here
 const stand_report_bytes = 64                  // of a pipe that stands for a device
@@ -361,8 +360,7 @@ fn scan(s: &State) {
   for k in 0..most { s.hids[k].seen = false }
   var at: u64 = 0
   while at < list_units and all[at] != 0 bound devices_most else { return } {
-    var end = at
-    while end < list_units - 1 and all[end] != 0 bound list_units else { return } { end += 1 }
+    let end = first(for i in at..list_units - 1 where all[i] == 0) else list_units - 1
     let path = all[at..end + 1] else { return }
     find(&s, path)
     at = end + 1
@@ -372,7 +370,7 @@ fn scan(s: &State) {
 
 positional fn hash_of(path: [u16]) -> u64 {
   var sum: u64 = Fnv.start
-  for c in path { sum = wrap((sum ^ Texts.lowercase(c = u8(c & 0x7F))) * fnv_prime) }
+  for c in path { sum = Fnv.word(hash = sum, word = Texts.lowercase(c = u8(c & 0x7F))) }
   return max(sum, 1)
 }
 
@@ -538,7 +536,7 @@ positional fn send(
     nothing { return false }
     ask(n) {
       if n == 0 { return false }
-      for i in 0..report_bytes { one.to[i] = 0 }
+      one.to = 0
       one.to[0] = out[0]
       let count = min(max(n, u32(one.feature)), report_bytes)
       let is_there = unsafe {
@@ -549,7 +547,8 @@ positional fn send(
     }
     set(n) {
       if not one.can_write { return false }
-      for i in 0..report_bytes { one.to[i] = if i < GamepadReports.report_most then out[i] else 0 }
+      one.to = 0
+      Views.copy(to = &one.to, from = out[..])
       let count = min(max(n, u32(one.feature)), report_bytes)
       return unsafe {
         hid_feature(at = s.entries.set, handle = one.handle, bytes = address(one.to), count = count) != 0
@@ -557,7 +556,8 @@ positional fn send(
     }
     write(n) {
       if not one.can_write or one.writes { return false }
-      for i in 0..report_bytes { one.to[i] = if i < GamepadReports.report_most then out[i] else 0 }
+      one.to = 0
+      Views.copy(to = &one.to, from = out[..])
       let count = min(max(n, u32(one.output)), report_bytes)
       let sent = unsafe {
         write_file(

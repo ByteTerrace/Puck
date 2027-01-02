@@ -11,6 +11,7 @@ import MlsWires
 import Os
 import Surroundings
 import Texts
+import Views
 import WholeFiles
 
 export struct Vault {
@@ -42,7 +43,7 @@ export positional fn open(v: &Vault, folder: [u8]) -> bool {
     WholeFiles.say(&v.trouble, .nowhere, 0, "")
     return false
   }
-  for i in 0..length(folder) { v.folder[i] = folder[i] }
+  Views.copy(to = &v.folder, from = folder)
   v.folder_count = u32(length(folder))
   // If another program makes the key at the same moment, the second turn reads that one.
   for turn in 0..2 {
@@ -85,12 +86,12 @@ positional fn take_key(v: &Vault, bytes: [u8]) -> bool {
     }
   } else if front == 0 and length(rest) == 32 {
     v.is_weak = true
-    for i in 0..32 { plain[i] = rest[i] }
+    Views.copy(to = &plain, from = rest)
   } else {
     WholeFiles.say(&v.trouble, .strange, 0, "key")
     return false
   }
-  for i in 0..32 { v.key[i] = plain[i] }
+  Views.copy(to = &v.key, from = plain[0..32])
   return true
 }
 
@@ -126,7 +127,7 @@ positional fn make_key(v: &Vault) -> Surroundings.Made {
   } else {
     v.is_weak = true
     room[0] = 0
-    for i in 0..32 { room[1 + i] = v.key[i] }
+    Views.copy(to = &room[1..], from = v.key)
     count = 32
   }
   let place = stack([u8; 512])
@@ -173,7 +174,7 @@ export positional fn let_go(v: &Vault) {
 export positional fn keep(v: Vault, name: [u8], bytes: [u8], room: &[u8]) -> bool {
   let nonce = stack([u8; 12])
   if length(room) < 12 or not Surroundings.random(&nonce) { return false }
-  for i in 0..12 { room[i] = nonce[i] }
+  Views.copy(to = room, from = nonce)
   let made = Surroundings.seal(false, v.key, nonce, name, bytes, &room[12..]) else { return false }
   let place = stack([u8; 512])
   return Surroundings.keep_file(path_in(v, name, &place), room[0..made + 12] else "", .stored)
@@ -220,7 +221,7 @@ export positional fn set_aside(v: Vault, name: [u8], room: &[u8]) -> bool {
 positional fn unseal(v: Vault, name: [u8], bytes: [u8], to: &[u8]) -> u64? {
   let nonce = stack([u8; 12])
   let body = bytes[12..] else { return none }
-  for i in 0..12 { nonce[i] = bytes[i] }
+  Views.copy(to = &nonce, from = bytes[0..12])
   return Surroundings.seal(true, v.key, nonce, name, body, &to)
 }
 
@@ -231,7 +232,7 @@ positional fn pack_part(v: Vault, name: [u8], bytes: [u8], room: &[u8]) -> u64? 
   if length(room) < length(bytes) + 32 or length(bytes) > 1 << 28 or not Surroundings.random(&nonce) { return none }
   let w = stack(MlsWires.Writer(to = &room[0..4]))
   w.put32(u32(length(bytes) + 28))
-  for i in 0..12 { room[4 + i] = nonce[i] }
+  Views.copy(to = &room[4..], from = nonce)
   let made = Surroundings.seal(false, v.key, nonce, name, bytes, &room[16..]) else { return none }
   return sat(made + 16)
 }
@@ -270,8 +271,9 @@ export positional fn begin_anew(v: Vault, name: [u8], a: &Anew) -> bool {
   w.write(".")
   w.write_hex(chance)
   let made = w.shortened()
-  a = Anew(count = u32(min(length(made), 40)))
-  for i in 0..a.count { a.name[i] = made[i] else 0 }
+  let count = min(length(made), 40)
+  a = Anew(count = u32(count))
+  Views.copy(to = &a.name, from = made[0..count])
   return true
 }
 

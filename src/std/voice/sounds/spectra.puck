@@ -2,6 +2,7 @@
 /// what a person hears and never for a world, since floats can differ between machines.
 module Spectra
 import Angles
+import Bits
 
 export const size: u32 = 1024
 export const half: u32 = 512
@@ -30,11 +31,7 @@ export positional fn begin(t: &Turns) {
 }
 
 // The place whose nine bits are those of [i] in the other direction.
-positional fn mirrored(i: u32) -> u32 in 0..half {
-  var bits: u32 = 0
-  for k in 0..9 { bits = bits | (((i >> k) & 1) << (8 - k)) }
-  return bits & 511
-}
+positional fn mirrored(i: u32 in 0..half) -> u32 in 0..half { return u32(Bits.reverse(x = u64(i)) >> 55) }
 
 // The transform of 512 complex numbers in place.
 positional fn turn(t: Turns, re: &[float32; half], im: &[float32; half]) {

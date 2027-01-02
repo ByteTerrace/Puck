@@ -190,8 +190,7 @@ positional fn refuse(h: &History, parts: [[u8]]) -> bool {
 
 // What the type [name] says of itself.
 positional fn layout_text(all: [Holdings.Layout], name: [u8]) -> [u8] {
-  for one in all { if one.name == name { return one.text } }
-  return ""
+  return first(for one in all where one.name == name { one.text }) else ""
 }
 
 positional fn layout_of(h: &History, name: [u8], to: &Layouts.Layout) -> bool {
@@ -274,8 +273,8 @@ positional fn list_areas(h: &History, w: &Worldmaking.Maker, work: &Worlds.Work)
 positional fn function_of(c: &Code, name: [u8]) -> u32 {
   let m = &c.run.module
   let symbol = Pir.find(of = &m, name = name) else { return nowhere }
-  for k in 0..m.functions.count { if (m.functions.get(k) else Pir.Function()).name == symbol { return k } }
-  return nowhere
+  return first(for k in 0..m.functions.count where (m.functions.get(k) else Pir.Function()).name == symbol { k })
+      else nowhere
 }
 
 // The function that the image of [c] has as the number [nth], or [nowhere].
@@ -587,8 +586,7 @@ positional fn port_of(h: &History, port: Blueprints.Port) -> Shown {
 
 // The lists of the input of the tick that comes, or nothing.
 positional fn input_of(h: &History, tick: u64) -> [u8] {
-  for one in h.records.used() { if one.tick == tick { return one.lists } }
-  return ""
+  return first(for one in h.records.used() where one.tick == tick { one.lists }) else ""
 }
 
 // As `src/node/inputs.puck` does it: takes away the commands and the answers of the tick before, and puts in what
@@ -768,8 +766,7 @@ positional fn self_of(h: &History, of: Seated) -> u64 {
 }
 
 positional fn seated_at(h: &History, block: u32) -> Seated? {
-  for one in h.seated.used() { if one.block == block { return one } }
-  return none
+  return first(for one in h.seated.used() where one.block == block { one })
 }
 
 // The function that [answer] says, in the code of the instance [of].
@@ -910,16 +907,13 @@ positional fn go_back(h: &History, to: Point) {
 
 /// Goes back to the last state that was kept before [tick].
 export positional fn back_before(h: &History, tick: u64) -> bool {
-  var k = h.points.count
-  while k > 0 bound nowhere {
-    k -= 1
-    let one = h.points.get(k) else { break }
-    if one.tick < tick {
-      h.go_back(one)
-      return true
-    }
+  // The states are kept in the order of their ticks.
+  let older = Views.partition_point(items = h.points.used(), before = (it) { it.tick < tick })
+  let one = h.points.get(i64(older) - 1) else {
+    return h.refuse(["No state is kept from before tick ", h.scratch.decimal(tick), "."])
   }
-  return h.refuse(["No state is kept from before tick ", h.scratch.decimal(tick), "."])
+  h.go_back(one)
+  return true
 }
 
 /// Plays on up to [tick].

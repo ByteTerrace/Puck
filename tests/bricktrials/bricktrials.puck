@@ -62,10 +62,12 @@ positional fn read_firmware(p: &Program.Program, file: [u8]) -> [u8]? {
 }
 
 positional fn hex(value: u64, digits: u32 in 1..=16) {
-  for i in 0..digits {
-    let one = (value >> (4 * (digits - 1 - i))) & 15
-    Console.write(("0123456789ABCDEF")[one..one + 1])
-  }
+  Console.write(Texts.hexadecimal(
+    value = value,
+    least = digits,
+    capitals = true,
+    to = stack([u8; Texts.longest_number]),
+  ))
 }
 
 positional fn model_of(text: [u8]) -> BrickModels.Model? {

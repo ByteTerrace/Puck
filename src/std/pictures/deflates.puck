@@ -11,16 +11,19 @@
 module Deflates
 import Adler32
 import Arenas
+import Bits
 import Inflates
 import Lists
+import Multipliers
+import Sorts
 import Supplies
+import Texts
 import Views
 
 // The bits of the number of a slot, by which the last place of four bytes is looked up.
 const slot_bits = 15
 const slots: u32 = 1 << slot_bits
 const farthest: u32 = 32768
-const mixer: u32 = 0x9E3779B1
 // Shorter copies than that are not looked for.
 const least_copy: u32 = 4
 // So many places are looked at for one copy, and one of this length is taken without a look at the next byte.
@@ -41,8 +44,7 @@ export struct Packer {
   tries: u32 = 0
   heads: &[u32]                        // One more than where these four bytes were last.
   before: &[u32]                       // The same for the time before that, by the place in the window.
-  signs: &[u32]                        // A letter, or a copy: its length above bit 16, and how far back below, less one.
-  count: u32 in 0..=most_signs = 0
+  signs: Lists.List(u32)               // A letter, or a copy: its length above bit 16, and how far back below, less one.
   letters: Code
   places: Code
   widths: Code
@@ -53,7 +55,7 @@ export positional fn open(p: &Packer, r: &Supplies.Supply) {
   p.tries = usual_tries
   p.heads = r.zeros(slots)
   p.before = r.zeros(farthest)
-  p.signs = r.zeros(most_signs)
+  p.signs.memory = r.zeros(most_signs)
 }
 
 /// How often each sign of an alphabet came, and what is written for it.
@@ -64,10 +66,10 @@ export struct Code {
 }
 
 // The bytes of what is written, and the bits that do not fill eight yet.
-struct Bits { to: &[u8] at: u64 = 0 held: u64 = 0 count: u32 in 0..64 = 0 }
+struct Sink { to: &[u8] at: u64 = 0 held: u64 = 0 count: u32 in 0..64 = 0 }
 
 // Writes up to 48 bits.
-positional fn put(b: &Bits, bits: u64, count: u32) {
+positional fn put(b: &Sink, bits: u64, count: u32) {
   b.held = b.held | wrap(bits << (b.count % 64))
   b.count = min(b.count + count, 63)
   if b.count >= 16 {
@@ -80,7 +82,7 @@ positional fn put(b: &Bits, bits: u64, count: u32) {
 }
 
 // Fills the last byte, and writes what is held.
-positional fn fill(b: &Bits) {
+positional fn fill(b: &Sink) {
   for _ in 0..8 {
     if b.count == 0 { break }
     if b.at < length(b.to) { b.to[b.at] = wrap(u8(b.held)) }
@@ -134,7 +136,8 @@ positional fn make(c: &Code, count: u32 in 1..=symbols, limit: u32 in 1..=most_b
     return
   }
   let all = weights[0..some]
-  sort_weights(all)
+  // By how often, and in the order of the signs where that is the same, so that a text is always written the same way.
+  Sorts.sort_by_key(items = all, scratch = stack([Weight; symbols]), key = (it) { u64(it.often) })
   // The two lightest make one, again and again: the leaves stand in their order, and so do the made ones.
   let made = stack([u32; symbols])
   let above = stack([u32; 2 * symbols])          // First those of the leaves, and then those of the made ones.
@@ -194,36 +197,6 @@ positional fn make(c: &Code, count: u32 in 1..=symbols, limit: u32 in 1..=most_b
   number(&c, count)
 }
 
-// Sorts by how often they come, and then by the sign, so that the same text is always written the same way.
-positional fn sort_weights(all: &[Weight]) {
-  // A comb: few enough for that, and it needs no room.
-  var gap = length(all)
-  var has_moved = true
-  while gap > 1 or has_moved bound 4096 {
-    gap = max(gap * 10 / 13, 1)
-    has_moved = false
-    for i in 0..sat(length(all) - gap) {
-      let a = all[i]
-      let b = all[i + gap] else { break }
-      if a.often > b.often or (a.often == b.often and a.sign > b.sign) {
-        all[i] = b
-        let other = &all[i + gap..][0..1]
-        other[0] = a
-        has_moved = true
-      }
-    }
-  }
-}
-
-// The 16 bits of [code], the last one first.
-positional fn turned(code: u32) -> u32 in 0..=0xFFFF {
-  var own = code & 0xFFFF
-  own = ((own >> 1) & 0x5555) | ((own & 0x5555) << 1)
-  own = ((own >> 2) & 0x3333) | ((own & 0x3333) << 2)
-  own = ((own >> 4) & 0x0F0F) | ((own & 0x0F0F) << 4)
-  return ((own >> 8) | (own << 8)) & 0xFFFF
-}
-
 // Numbers the codes by their lengths (section 3.2.2), with the highest bit first as they are read.
 positional fn number(c: &Code, count: u32 in 1..=symbols) {
   let there = stack([u32; most_bits + 1])
@@ -237,7 +210,8 @@ positional fn number(c: &Code, count: u32 in 1..=symbols) {
   for i in 0..count {
     let own = c.counts[i] % 16
     if own == 0 { continue }
-    c.bits[i] = wrap(u16(turned(next[own]) >> (16 - own)))
+    // The bits of a code with the last one first.
+    c.bits[i] = wrap(u16(Bits.reverse(x = u64(next[own])) >> ((64 - u32(own)) % 64)))
     next[own] = wrap(next[own] + 1)
   }
 }
@@ -259,7 +233,7 @@ example {
 struct Copy { count: u32 = 0 back: u32 = 0 }
 
 positional fn slot_of(four: [u8]) -> u32 in 0..slots where length(four) >= 4 {
-  return wrap(load(u32, four) * mixer) >> (32 - slot_bits)
+  return wrap(load(u32, four) * Multipliers.golden_prime) >> (32 - slot_bits)
 }
 
 positional fn put_at(to: &[u32], at: u64, value: u32) { if at < length(to) { to[at] = value } }
@@ -277,6 +251,7 @@ positional fn look(p: &Packer, bytes: [u8], at: u64, least: u32) -> Copy {
   let rest = bytes[at..] else { return Copy() }
   let four = rest[0..4] else { return Copy() }
   let most = min(length(rest), Inflates.longest)
+  let ahead = rest[0..most]
   var best = Copy(count = least)
   var place = u64(p.heads[slot_of(four)] else 0)
   for _ in 0..p.tries {
@@ -285,7 +260,7 @@ positional fn look(p: &Packer, bytes: [u8], at: u64, least: u32) -> Copy {
     if at - from > farthest or best.count >= most { break }
     // Only one that agrees where the best one ends can be longer.
     if bytes[from + best.count] == rest[best.count] {
-      let own = shared(bytes[from..], rest, most)
+      let own = u32(min(Texts.shared_prefix_length(a = bytes[from..], b = ahead), Inflates.longest))
       if own > best.count { best = Copy(count = own, back = u32(at - from)) }
     }
     // An older note stands for another place by now.
@@ -296,43 +271,17 @@ positional fn look(p: &Packer, bytes: [u8], at: u64, least: u32) -> Copy {
   return if best.back == 0 then Copy() else best
 }
 
-// How many bytes [a] and [b] begin with that are the same, up to [most].
-positional fn shared(a: [u8], b: [u8], most: u64) -> u32 in 0..=Inflates.longest {
-  var count: u64 = 0
-  while count + 8 <= most bound Inflates.longest / 8 + 1 {
-    let one = a[count..][0..8] else { break }
-    let two = b[count..][0..8] else { break }
-    let other = load(u64, one) ^ load(u64, two)
-    if other != 0 { return u32(min(count + tzcnt(other) / 8, Inflates.longest)) }
-    count += 8
-  }
-  while count < most bound Inflates.longest {
-    let one = a[count] else { break }
-    let two = b[count] else { break }
-    if one != two { break }
-    count += 1
-  }
-  return u32(min(count, Inflates.longest))
-}
-
 // ---- Writing
 
 positional fn add_letter(p: &Packer, letter: u8) {
-  let at = p.count
-  if at < most_signs {
-    p.count = at + 1
-    put_at(&p.signs, at, letter)
-  }
+  let _ = p.signs.push(u32(letter))
   p.letters.often[letter] = sat(p.letters.often[letter] + 1)
 }
 
 positional fn add_copy(p: &Packer, copy: Copy) {
   let back = sat(copy.back - 1)
-  let at = p.count
-  if at < most_signs {
-    p.count = at + 1
-    put_at(&p.signs, at, wrap(copy.count << 16) | (back & 0xFFFF))
-  }
+  let sign: u32 = wrap(copy.count << 16) | (back & 0xFFFF)
+  let _ = p.signs.push(sign)
   let own = first_length + u32(group_of_length[min(copy.count, Inflates.longest)])
   p.letters.often[own % symbols] = sat(p.letters.often[own % symbols] + 1)
   let place = group_of_place(back)
@@ -349,10 +298,8 @@ positional fn cost(c: &Code, count: u32 in 0..=symbols, from: u32, more: [u8]) -
   return sum
 }
 
-// The lengths of both codes in one row, shortened as section 3.2.7 has it: a sign, and above bit 8 how often it goes.
-struct Row { signs: [u16; symbols + 32] count: u32 in 0..=symbols + 32 = 0 }
-
-positional fn shorten(p: &Packer, letters: u32 in 0..=symbols, places: u32 in 0..=32, to: &Row) {
+// Writes the lengths of both codes into [to] in one row, shortened as section 3.2.7 has it.
+positional fn shorten(p: &Packer, letters: u32 in 0..=symbols, places: u32 in 0..=32, to: &Lists.List(u16)) {
   let all = stack([u8; symbols + 32])
   for i in 0..letters { all[i] = p.letters.counts[i] }
   for i in 0..places { all[letters + i] = p.places.counts[i] }
@@ -363,26 +310,25 @@ positional fn shorten(p: &Packer, letters: u32 in 0..=symbols, places: u32 in 0.
     var same: u32 = 1
     while at + same < count and same < 138 and all[at + same] == own bound 138 { same = same + 1 }
     if own == 0 and same >= 3 {
-      to.add(if same <= 10 then 17 else 18, sat(same - (if same <= 10 then 3 else 11)))
+      add_width(&to, if same <= 10 then 17 else 18, sat(same - (if same <= 10 then 3 else 11)))
       at = at + same
       continue
     }
-    to.add(own, 0)
+    add_width(&to, own, 0)
     at = at + 1
     var left = min(same - 1, 6 * 23)
     while left >= 3 bound 46 {
       let part = min(left, 6)
-      to.add(16, part - 3)
+      add_width(&to, 16, part - 3)
       at = at + part
       left = left - part
     }
   }
 }
 
-positional fn add(to: &Row, sign: u32, more: u32) {
-  if to.count >= symbols + 32 { return }
-  to.signs[to.count] = wrap(u16(sign | (more << 8)))
-  to.count += 1
+// Puts a sign of a row behind the others, and above bit 8 how often it goes.
+positional fn add_width(to: &Lists.List(u16), sign: u32, more: u32) {
+  let _ = to.push(wrap(u16(sign | (more << 8))))
 }
 
 const width_more: [u8; Inflates.width_signs] = [for i in 0..Inflates.width_signs {
@@ -390,7 +336,7 @@ const width_more: [u8; Inflates.width_signs] = [for i in 0..Inflates.width_signs
   }]
 
 // Writes the signs so far, which stand for [text], as one block.
-positional fn put_block(p: &Packer, r: &Supplies.Supply, b: &Bits, to: &Lists.List(u8), text: [u8], is_last: bool) {
+positional fn put_block(p: &Packer, r: &Supplies.Supply, b: &Sink, to: &Lists.List(u8), text: [u8], is_last: bool) {
   p.letters.often[ends] = 1
   p.letters.make(symbols, most_bits)
   p.places.make(Inflates.place_groups, most_bits)
@@ -398,11 +344,11 @@ positional fn put_block(p: &Packer, r: &Supplies.Supply, b: &Bits, to: &Lists.Li
   for i in 257..symbols { if p.letters.counts[i] != 0 { letters = i + 1 } }
   var places: u32 in 1..=32 = 1
   for i in 1..Inflates.place_groups { if p.places.counts[i] != 0 { places = i + 1 } }
-  let row = stack(Row)
+  let row = stack(Lists.List(memory = stack([u16; symbols + 32])))
   p.shorten(letters, places, &row)
   p.widths = stack(Code)
-  for i in 0..row.count {
-    let own = row.signs[i] & 255
+  for sign in row.used() {
+    let own = sign & 255
     p.widths.often[own % symbols] = sat(p.widths.often[own % symbols] + 1)
   }
   p.widths.make(Inflates.width_signs, most_width_bits)
@@ -415,9 +361,11 @@ positional fn put_block(p: &Packer, r: &Supplies.Supply, b: &Bits, to: &Lists.Li
   var fixed: u64 = 0
   for i in 0..symbols {
     let more = (if i >= first_length then Inflates.length_more[i - first_length] else 0) else 0
-    fixed = fixed + u64(p.letters.often[i]) * (fixed_count(i) + more)
+    fixed = fixed + u64(p.letters.often[i]) * (Inflates.fixed_width(i) + more)
   }
-  for i in 0..Inflates.place_groups { fixed = fixed + u64(p.places.often[i]) * (5u32 + Inflates.place_more[i]) }
+  for i in 0..Inflates.place_groups {
+    fixed = fixed + u64(p.places.often[i]) * (Inflates.fixed_place_width + Inflates.place_more[i])
+  }
   let stored = if length(text) <= longest_stored then 8 * length(text) + 32 + 7 else greatest(u64)
   // Room for all of it, and for the whole words that are stored.
   let bits = min(own, fixed, stored)
@@ -431,41 +379,36 @@ positional fn put_block(p: &Packer, r: &Supplies.Supply, b: &Bits, to: &Lists.Li
     put(&b, length(text) | ((length(text) ^ 0xFFFF) << 16), 32)
     b.fill()
     if let room = &b.to[b.at..][0..length(text)] {
-      for i in 0..length(text) { room[i] = text[i] }
+      Views.copy(to = room, from = text)
       b.at = sat(b.at + length(text))
     }
   } else {
     if fixed <= own {
       put(&b, 1, 2)
-      for i in 0..symbols { p.letters.counts[i] = u8(fixed_count(i)) }
+      for i in 0..symbols { p.letters.counts[i] = u8(Inflates.fixed_width(i)) }
       p.letters.number(symbols)
-      for i in 0..32 { p.places.counts[i] = 5 }
+      for i in 0..32 { p.places.counts[i] = u8(Inflates.fixed_place_width) }
       p.places.number(32)
     } else {
       put(&b, 2 | ((letters - 257) << 2) | ((places - 1) << 7) | ((widths - 4) << 12), 16)
       for i in 0..widths { put(&b, p.widths.counts[Inflates.width_order[i]], 3) }
-      for i in 0..row.count {
-        let sign = row.signs[i] & 255
+      for one in row.used() {
+        let sign = one & 255
         put(&b, p.widths.bits[sign % symbols], p.widths.counts[sign % symbols])
-        if sign >= 16 { put(&b, row.signs[i] >> 8, width_more[sign % Inflates.width_signs]) }
+        if sign >= 16 { put(&b, one >> 8, width_more[sign % Inflates.width_signs]) }
       }
     }
     p.put_signs(&b)
     put(&b, p.letters.bits[ends], p.letters.counts[ends])
   }
   to.count = u32(min(b.at, length(to.memory)))
-  p.count = 0
+  p.signs.clear()
   Views.fill(to = &p.letters.often, value = 0)
   Views.fill(to = &p.places.often, value = 0)
 }
 
-positional fn fixed_count(sign: u32) -> u32 in 7..=9 {
-  return if sign < 144 then 8 else if sign < 256 then 9 else if sign < 280 then 7 else 8
-}
-
-positional fn put_signs(p: &Packer, b: &Bits) {
-  for i in 0..p.count {
-    let sign = p.signs[i] else 0
+positional fn put_signs(p: &Packer, b: &Sink) {
+  for sign in p.signs.used() {
     let count = sign >> 16
     if count == 0 {
       put(&b, p.letters.bits[sign % symbols], p.letters.counts[sign % symbols])
@@ -486,18 +429,18 @@ positional fn put_signs(p: &Packer, b: &Bits) {
 
 /// Puts [bytes], less than 4 GiB, in the form of zlib behind [to], with memory from [r], which notes a shortage.
 export positional fn pack(p: &Packer, bytes: [u8], r: &Supplies.Supply, to: &Lists.List(u8)) {
-  if length(p.heads) != slots or length(p.before) != farthest or length(p.signs) != most_signs { return }
+  if length(p.heads) != slots or length(p.before) != farthest or p.signs.capacity() != most_signs { return }
   Views.fill(to = &p.heads, value = 0)
-  p.count = 0
+  p.signs.clear()
   Views.fill(to = &p.letters.often, value = 0)
   Views.fill(to = &p.places.often, value = 0)
   // A window of 32 KiB, and the usual way, whose check makes the first two bytes a multiple of 31.
   r.push_all(&to, stack([0x78u8, 0x9C]))
-  let b = stack(Bits(to = to.memory, at = to.count))
+  let b = stack(Sink(to = to.memory, at = to.count))
   var from: u64 = 0                    // Where the block begins.
   var at: u64 = 0
   while at < length(bytes) bound greatest(u32) {
-    if p.count + 2 > most_signs {
+    if p.signs.count + 2 > most_signs {
       p.put_block(&r, &b, &to, bytes[from..at], false)
       if r.short { return }
       from = at
@@ -527,9 +470,7 @@ export positional fn pack(p: &Packer, bytes: [u8], r: &Supplies.Supply, to: &Lis
   if r.short { return }
   b.fill()
   to.count = u32(min(b.at, length(to.memory)))
-  let sum = stack([u8; 4])
-  store(u32, sum, bswap(Adler32.of(bytes)))
-  r.push_all(&to, sum)
+  r.push_bytes(&to, bswap(Adler32.of(bytes)))
 }
 
 /// Returns [bytes] in the form of zlib, in room of [r], which notes a shortage.

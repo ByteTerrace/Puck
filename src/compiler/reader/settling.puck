@@ -484,10 +484,7 @@ positional fn only_read(c: &Writing.Writer, found: Writing.Found) -> Writing.Fou
   if found.is != .value or is.form != .view or is.marks & .writes == .none { return found }
   is.marks = is.marks & ~.writes
   let type = c.s.typed(is)
-  let d = &c.draft
-  let atoms = stack(Lists.List(u32))
-  for k in 0..length(d.atoms_of(found.type)) { d.room.push(&atoms, d.atom(found.value, sat(u32(k)))) }
-  return Operators.value(&c, d.make(type, atoms.used()), type)
+  return Operators.value(&c, retyped(&c, found.value, type), type)
 }
 
 /// What the value [found] is if an `else` stands behind it that takes what fails: what may be `none` is opened there.

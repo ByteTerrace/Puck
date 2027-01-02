@@ -62,7 +62,7 @@ tick {
       says = (0, u32(press.odd) else greatest(u32), u32(press.worst_odd) else greatest(u32))
     }
     marks {
-      for y in 0..Marks.rows { marks[y] = (wrap(press.marks[y]), press.marks[y] >> 32) }
+      for y in 0..Marks.rows { marks[y] = Town.halves(row = press.marks[y]) }
       var all: u32 = 0
       for row in press.marks { wrap(all += popcount(row)) }
       says = (all, press.row, press.wrong.times)
@@ -109,22 +109,20 @@ example {
   view.now == -128 and view.says.x == 128 and view.best < 0
 }
 
-const square: [float32x2] = [(-1, -1), (1, -1), (-1, 1), (-1, 1), (1, -1), (1, 1)]
-const none_there: float32x4 = (2, 2, 0, 1)
-
-fn on_screen(p: float32x2, size: float32x2) -> float32x4 { return (p * min(size.x / 32, size.y / 18) * 2 / size, 0, 1) }
-
 pass signs: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x4) {
     let k = u32(n)
-    let c = square[i]
+    let c = Town.square[i]
     let which = latest(view)
     if k == windows and which != .none {
-      return (on_screen(p = (-11.0, 7.04) + c * (4.6, 1.24), size = screen_size), (0.01, 0.012, 0.04, 1))
+      return (Town.on_screen(p = (-11.0, 7.04) + c * (4.6, 1.24), size = screen_size), (0.01, 0.012, 0.04, 1))
     }
     if which == .odds {
       if k < 2 {
-        return (on_screen(p = (0, -2.4) + c * (15.4, 4.5), size = screen_size), (0, 0, 0.02, if k == 0 then 0.8 else 0))
+        return (
+          Town.on_screen(p = (0, -2.4) + c * (15.4, 4.5), size = screen_size),
+          (0, 0, 0.02, if k == 0 then 0.8 else 0)
+        )
       }
       if k < 2 + 2 * Press.kinds {
         // For each kind a column as high as it should be, and before it one as high as it is.
@@ -135,7 +133,7 @@ pass signs: graphics(screen, blend = over) {
         let x = -13 + float32(kind) * 1.7
         let half = if j % 2 == 0 then 0.62 else 0.36
         let ink: float32x4 = if j % 2 == 0 then (0.3, 0.4, 0.6, 0.6) else (1, 0.75, 0.3, 1)
-        return (on_screen(p = (x + c.x * half, 1.2 - height * (0.5 - 0.5 * c.y)), size = screen_size), ink)
+        return (Town.on_screen(p = (x + c.x * half, 1.2 - height * (0.5 - 0.5 * c.y)), size = screen_size), ink)
       }
       let t = k - 2 - 2 * Press.kinds
       if t < past {
@@ -143,24 +141,26 @@ pass signs: graphics(screen, blend = over) {
         let hot = clamp(odd / 30, 0, 1)
         let x = 1.2 + float32(t) * 0.054
         return (
-          on_screen(p = (x + c.x * 0.027, 1.2 - max(odd * 0.07, 0.03) * (0.5 - 0.5 * c.y)), size = screen_size),
+          Town.on_screen(p = (x + c.x * 0.027, 1.2 - max(odd * 0.07, 0.03) * (0.5 - 0.5 * c.y)), size = screen_size),
           (0.3 + 0.7 * hot, 1 - 0.7 * hot, 0.5, 1)
         )
       }
       // The line that chance does not go over.
-      if t == past { return (on_screen(p = (8.1, -5.8) + c * (6.9, 0.02), size = screen_size), (1, 0.2, 0.2, 1)) }
-      return (none_there, (0, 0, 0, 0))
+      if t == past { return (Town.on_screen(p = (8.1, -5.8) + c * (6.9, 0.02), size = screen_size), (1, 0.2, 0.2, 1)) }
+      return (Town.none_there, (0, 0, 0, 0))
     }
     if which == .marks and k < windows {
       let y = k / Press.wide
       let x = k % Press.wide
       let row = latest(marks[y])
-      let half = if x < 32 then row.x >> x else row.y >> (x & 31)
-      if half & 1 == 0 { return (none_there, (0, 0, 0, 0)) }
+      if not Town.has(row = row, x = x) { return (Town.none_there, (0, 0, 0, 0)) }
       let before = popcount(if x < 32 then row.x & ((1 << (x & 31)) - 1) else row.x)
           + (if x < 32 then 0 else popcount(row.y & ((1 << (x & 31)) - 1)))
       let p = Town.first + (float32(x) - 0.5, -float32(y)) * Town.step + c * (0.05, 0.31)
-      return (on_screen(p = p, size = screen_size), if before % 2 == 0 then (0.2, 1, 0.5, 1) else (1, 0.25, 0.6, 1))
+      return (
+        Town.on_screen(p = p, size = screen_size),
+        if before % 2 == 0 then (0.2, 1, 0.5, 1) else (1, 0.25, 0.6, 1)
+      )
     }
     if which == .gains and k < Press.wide {
       let gain = float32(latest(gains[k])) - float32(latest(now))
@@ -170,9 +170,9 @@ pass signs: graphics(screen, blend = over) {
         Town.first.x + float32(k) * Town.step.x + c.x * 0.18,
         foot - 1.6 - gain * 0.12 * (0.5 - 0.5 * c.y) - 0.03 * c.y
       )
-      return (on_screen(p = p, size = screen_size), if good then (0.3, 1, 0.5, 0.95) else (1, 0.3, 0.35, 0.8))
+      return (Town.on_screen(p = p, size = screen_size), if good then (0.3, 1, 0.5, 0.95) else (1, 0.3, 0.35, 0.8))
     }
-    return (none_there, (0, 0, 0, 0))
+    return (Town.none_there, (0, 0, 0, 0))
   }
   fragment(ink: float32x4) -> color0 { (ink.x * ink.w, ink.y * ink.w, ink.z * ink.w, ink.w) }
   draw 6, instances = windows + 1
@@ -202,9 +202,9 @@ const labels: [[u8; label]] = [
 pass words: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, bits: u32, ink: float32x3) {
     let which = latest(view)
-    let c = square[i]
+    let c = Town.square[i]
     let at = c * 0.5 + (0.5, 0.5)
-    if which == .none { return (none_there, at, 0, (0, 0, 0)) }
+    if which == .none { return (Town.none_there, at, 0, (0, 0, 0)) }
     let k = u32(n)
     let row = k / line
     let x = k % line
@@ -220,18 +220,18 @@ pass words: graphics(screen) {
           else if negative and place == 3 then DotLetters.dots(code = '-')
           else DotLetters.digit(value = value, place = place, least = 1)
       let p = (-15.05 + float32(x) * 0.30, 6.42 + float32(row) * 0.65) + c * (0.125, 0.17)
-      return (on_screen(p = p, size = screen_size), at, bits, (1, 0.9, 0.6))
+      return (Town.on_screen(p = p, size = screen_size), at, bits, (1, 0.9, 0.6))
     }
     // The place of chance under each strip on offer: the ticket, and behind it the number of the draw.
     let s = row - 3
-    if which != .draws or s >= Marks.slots { return (none_there, at, 0, (0, 0, 0)) }
-    if x >= 15 { return (none_there, at, 0, (0, 0, 0)) }
+    if which != .draws or s >= Marks.slots { return (Town.none_there, at, 0, (0, 0, 0)) }
+    if x >= 15 { return (Town.none_there, at, 0, (0, 0, 0)) }
     let serial = latest(press.serial[min(s, Marks.slots - 1)])
     let bits = if x < 10 then DotLetters.digit(value = latest(press.ticket), place = 9 - x, least = 1)
         else if x == 10 then DotLetters.dots(code = '/')
         else DotLetters.digit(value = serial, place = 14 - x, least = 4)
     let p = (-11.12 + 8.6 * float32(s) + float32(x) * 0.36, -6.95) + c * (0.15, 0.2)
-    return (on_screen(p = p, size = screen_size), at, bits, (0.6, 0.9, 1))
+    return (Town.on_screen(p = p, size = screen_size), at, bits, (0.6, 0.9, 1))
   }
   fragment(at: float32x2, bits: u32, ink: float32x3) -> color0 {
     if not DotLetters.is_lit(dots = bits, at = at) { discard }

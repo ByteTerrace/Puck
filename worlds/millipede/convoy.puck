@@ -214,7 +214,7 @@ example {
     tend(&train)
     for i in 0..2 { seat(&train, i) }
   }
-  Flat.dot(train.cars[1].at - train.cars[0].at, Flat.right(train.cars[0].way)) > 1
+  Vectors.dot(a = train.cars[1].at - train.cars[0].at, b = Flat.right(train.cars[0].way)) > 1
 }
 
 // ---- The springs
@@ -377,18 +377,19 @@ export positional fn couple(train: &Train, c: u32 in 0..most) -> bool {
   if train.count >= longest or train.cars[c].mood == .coupled { return false }
   let e = tail(&train)
   let along = train.cars[e].along - between_cars(train.cars[e].kind, train.cars[c].kind)
-  let line = if Flat.dot(train.cars[c].way, end_way(&train, false)) >= 0 then train.cars[c].way else -train.cars[c].way
+  let line = if Vectors.dot(a = train.cars[c].way, b = end_way(&train, false)) >= 0 then train.cars[c].way
+      else -train.cars[c].way
   let there = train.cars[c].at
   let goal = along - Cars.axle(train.cars[c].kind) - 1.5
   for _ in 0..64 {
     if train.low * step <= goal { break }
     let at = point(&train, train.low)
-    let to = Flat.unit(there + line * (Flat.dot(at - there, line) + 3) - at)
+    let to = Flat.unit(there + line * (Vectors.dot(a = at - there, b = line) + 3) - at)
     let turn: fixed64 = clamp(Vectors.cross(a = end_way(&train, false), b = to), -0.12, 0.12)
     lay(&train, false, turn)
   }
   train.cars[c].along = along
-  train.cars[c].is_turned = Flat.dot(train.cars[c].way, line) > 0
+  train.cars[c].is_turned = Vectors.dot(a = train.cars[c].way, b = line) > 0
   train.cars[c].mood = .coupled
   train.cars[c].is_known = true
   train.cars[c].speed = train.cars[e].speed
@@ -397,7 +398,7 @@ export positional fn couple(train: &Train, c: u32 in 0..most) -> bool {
   let was_way = train.cars[c].way
   seat(&train, c)
   train.cars[c].skew = clamp(Vectors.cross(a = train.cars[c].way, b = was_way)
-      / max(Flat.dot(train.cars[c].way, was_way), least_turn))
+      / max(Vectors.dot(a = train.cars[c].way, b = was_way), least_turn))
   train.cars[c].nudge = clamp(there - train.cars[c].at, -4, 4)
   train.order[min(train.count, longest - 1)] = c
   train.count = min(train.count + 1, longest)
@@ -476,8 +477,8 @@ export positional fn heel(train: &Train, c: u32 in 0..most, calls: fixed64) -> D
   let goal = train.cars[e].at + back * between_cars(train.cars[e].kind, car.kind)
   // It comes from behind, as it would have to go through the others else.
   let off = goal - at
-  let beside = Flat.dot(off, Flat.right(back))
-  let before = Flat.dot(off, back)
+  let beside = Vectors.dot(a = off, b = Flat.right(back))
+  let before = Vectors.dot(a = off, b = back)
   let to = goal + back * clamp(before * 0.8 + abs(beside) * 0.7, 0, 14)
   let train_goes = train.cars[e].speed
   let moves = -back * train_goes
@@ -490,7 +491,7 @@ export positional fn heel(train: &Train, c: u32 in 0..most, calls: fixed64) -> D
   if before > 7 {
     // Beside the train it makes room, and falls back until the tail is in front of it.
     let on = train.cars[next].way * (if train.cars[next].is_turned then -1 else 1)
-    let aside = Flat.dot(at - train.cars[next].at, Flat.right(on))
+    let aside = Vectors.dot(a = at - train.cars[next].at, b = Flat.right(on))
     let lane: fixed64 = if aside > 0 then 9.5 else -9.5
     wants = Flat.right(on) * clamp((lane - aside) * 2, -swiftest, swiftest) + on * clamp(train_goes - 14, -9, 5)
   }
@@ -499,7 +500,7 @@ export positional fn heel(train: &Train, c: u32 in 0..most, calls: fixed64) -> D
     let gap = at - train.cars[other].at
     if abs(gap.x) > 13 or abs(gap.y) > 13 or (other == e and before < 7) { continue }
     let way = train.cars[other].way
-    let ahead = clamp(Flat.dot(gap, way), -4, 4)
+    let ahead = clamp(Vectors.dot(a = gap, b = way), -4, 4)
     let beyond = gap - way * ahead
     let much = 7 - Flat.long(beyond)
     if much > 0 { wants = wants + Flat.unit(beyond) * (much * 5) }
@@ -515,7 +516,7 @@ export positional fn heel(train: &Train, c: u32 in 0..most, calls: fixed64) -> D
   }
   car.goes = clamp(car.goes + clamp(wants - car.goes, -0.6, 0.6), -45, 45)
   car.at = at + car.goes / rate
-  let line = if Flat.dot(car.way, back) >= 0 then back else -back
+  let line = if Vectors.dot(a = car.way, b = back) >= 0 then back else -back
   car.way = Flat.unit(car.way + (line - car.way) * 0.05)
   car.awake = 240
   let fast = Flat.long(car.goes)
@@ -524,13 +525,15 @@ export positional fn heel(train: &Train, c: u32 in 0..most, calls: fixed64) -> D
     let aside = if k % 2 == 0 then Cars.track else -Cars.track
     w.at = car.at + car.way * Cars.wheel_ahead(car.kind, k) + Flat.right(car.way) * aside
     if fast > 0.5 {
-      let sign: fixed64 = if Flat.dot(car.goes, w.way) >= 0 then 1 else -1
+      let sign: fixed64 = if Vectors.dot(a = car.goes, b = w.way) >= 0 then 1 else -1
       w.way = Flat.unit(w.way + (car.goes / max(fast, 0.5) * sign - w.way) * 0.2)
       w.spins = clamp(fast * sign / 9.42)
       w.spin = wrap(w.spin + unit64(clamp(w.spins / rate, -0.1, 0.1)))
     }
   }
-  if Flat.long(goal - car.at) < 1.5 and abs(Flat.dot(car.way, back)) > 0.93 and couple(&train, c) { return .coupled }
+  if Flat.long(goal - car.at) < 1.5 and abs(Vectors.dot(a = car.way, b = back)) > 0.93 and couple(&train, c) {
+    return .coupled
+  }
   return .nothing
 }
 
@@ -559,9 +562,7 @@ example {
 
 /// How many cars of a kind are in the train.
 export positional fn how_many(train: &Train, kind: Cars.Kind) -> u32 {
-  var n: u32 in 0..=longest = 0
-  for i in 0..train.count { if train.cars[train.order[i]].kind == kind { n += 1 } }
-  return n
+  return count(for i in 0..train.count where train.cars[train.order[i]].kind == kind)
 }
 
 // How strong the motors are together, for each car.
@@ -573,9 +574,7 @@ positional fn strength(train: &Train) -> fixed64 in 0..=10 {
   return clamp(all * 5 / (train.count + 2))
 }
 positional fn top_speed(train: &Train) -> fixed64 in 16..=34 {
-  var top: fixed64 = 22
-  for i in 0..train.count { if train.cars[train.order[i]].kind == .kettle { top += 3 } }
-  return clamp(top)
+  return clamp(22 + 3 * fixed64(how_many(&train, .kettle)))
 }
 
 /// How fast the train goes, below zero if it backs up.
@@ -641,8 +640,8 @@ export positional fn is_in(train: &Train, c: u32 in 0..most, at: fixed64x2) -> b
   // Half of this car and half of the one that comes.
   let reach: fixed64 = 5.2
   let off = at - train.cars[c].at
-  return abs(Flat.dot(off, train.cars[c].way)) < Cars.tip(train.cars[c].kind)
-      and abs(Flat.dot(off, Flat.right(train.cars[c].way))) < reach
+  return abs(Vectors.dot(a = off, b = train.cars[c].way)) < Cars.tip(train.cars[c].kind)
+      and abs(Vectors.dot(a = off, b = Flat.right(train.cars[c].way))) < reach
 }
 
 // Throws the whole train back and says how hard it hit. Whoever only leans against something stops: thrown back in each
@@ -663,7 +662,7 @@ export const hop_ticks: u32 = 9
 export const strum_step: u32 = 6
 /// Has all cars leap one behind the other, from the head on. Says no while the last strum still runs through the train.
 export positional fn strum(train: &Train) -> bool {
-  for i in 0..train.count { if train.cars[train.order[i]].hop_in > 0 { return false } }
+  if any(for i in 0..train.count { train.cars[train.order[i]].hop_in > 0 }) { return false }
   for i in 0..train.count { train.cars[train.order[i]].hop_in = 1 + i * strum_step }
   return true
 }

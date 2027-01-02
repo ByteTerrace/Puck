@@ -214,9 +214,8 @@ fn no_memory() -> u32 {
 
 // The folder of [path] with its `/`, or nothing.
 positional fn folder_of(path: [u8]) -> [u8] {
-  var end: u64 = 0
-  for k in 0..length(path) { if path[k] == '/' { end = k + 1 } }
-  return path[0..end]
+  let slash = Texts.last_position(path, '/') else { return "" }
+  return path[0..slash + 1]
 }
 
 example { folder_of("a/b/c.puck") == "a/b/" and folder_of("c.puck") == "" }
@@ -708,9 +707,7 @@ positional fn asks(
   one.how = .unnoticed
   let part = "Failing input: `"
   if let at = Texts.find(text = came.said, part = part) {
-    let rest = came.said[at + length(part)..]
-    let stop = first_position(for c in rest where c == '\n') else length(rest)
-    let line = rest[0..stop] else rest
+    let line = Texts.nth_part(came.said[at + length(part)..], '\n', 0)
     one.shown = room.joined(["`", name, "` for `", line[0..sat(length(line) - 1)]])
   } else {
     one.shown = room.joined(["each call of `", name, "`"])

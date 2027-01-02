@@ -23,6 +23,7 @@ import Replies
 import Supplies
 import Symbols
 import Texts
+import Views
 import Vocabulary
 
 const nowhere: u32 = greatest(u32)
@@ -72,12 +73,8 @@ positional fn find_place(d: &OpenTexts.Desk, of: u32, at: u32, to: &Place) -> bo
   }
   let tree = unsafe { &OpenTexts.file_at(own.file)[0].tree }
   let count = sat(u32(length(tree.tokens.kinds)))
-  var low: u32 = 0
-  var high = count
-  while low < high bound 64 {
-    let middle = low + (high - low) / 2
-    if tree.tokens.token(middle).end <= to.from { low = middle + 1 } else { high = middle }
-  }
+  let places = tree.tokens.places[0..count] else tree.tokens.places
+  let low = sat(u32(Views.partition_point(items = places, before = (it) { wrap(it.start + it.length) <= to.from })))
   to.before = if low == 0 then nowhere else low - 1
   // Nothing is offered in texts and comments. A comment is no token, so one that the cursor is in begins behind the
   // token in front of it, on the same line.
@@ -85,7 +82,7 @@ positional fn find_place(d: &OpenTexts.Desk, of: u32, at: u32, to: &Place) -> bo
   if low < count and here.start < to.at and (tree.tokens.kinds[low] else .End) != .Name { return false }
   let past = if to.before == nowhere then 0 else tree.tokens.token(to.before).end
   let between = to.text[past..to.from] else ""
-  let line = between[line_start(between, sat(u32(length(between))))..] else ""
+  let line = between[Texts.line_start(between, length(between))..] else ""
   if Texts.find(text = line, part = "//") != none { return false }
   to.is_called = (to.text[to.at] else ' ') == '('
   return true
@@ -117,7 +114,7 @@ positional fn patched(r: &Supplies.Supply, p: &Place, start: u32) -> [u8] {
         r.push(&open, if word == "(" then ')' else if word == "[" then ']' else '}')
       }
       if (word == ")" or word == "]" or word == "}") and open.count > 0 { open.truncate(sat(open.count - 1)) }
-      let is_front = Texts.trimmed(p.text[line_start(p.text, token.start)..token.start] else "") == ""
+      let is_front = Texts.trimmed(p.text[Texts.line_start(p.text, token.start)..token.start] else "") == ""
       if is_front { line = k }
     }
     let word = tree.tokens.text(line)
@@ -139,15 +136,6 @@ positional fn patched(r: &Supplies.Supply, p: &Place, start: u32) -> [u8] {
   }
   r.push_all(&made, p.text[p.at..] else "")
   return made.used()
-}
-
-positional fn line_start(text: [u8], at: u32) -> u32 {
-  var k = at
-  while k > 0 bound nowhere {
-    if (text[k - 1] else '\n') == '\n' { break }
-    k -= 1
-  }
-  return k
 }
 
 // ---- What is written of a candidate
@@ -243,8 +231,9 @@ positional fn put_import(d: &OpenTexts.Desk, p: &Place, name: [u8]) {
     if tree.kind(item) == .Import {
       let of = tree.own_name(item, 1)
       if of == name { return }
-      if is_before(name, of) and at == nowhere { at = tree.span(item).start }
-      if not is_before(name, of) { at = nowhere }
+      let is_front = Views.is_less(a = name, b = of)
+      if is_front and at == nowhere { at = tree.span(item).start }
+      if not is_front { at = nowhere }
     }
     item = Symbols.next_item(&tree, top, item)
   }
@@ -271,11 +260,6 @@ positional fn put_import(d: &OpenTexts.Desk, p: &Place, name: [u8]) {
   d.reply.write(",\"newText\":")
   d.reply.write_text(edit.used())
   d.reply.write("}]")
-}
-
-positional fn is_before(a: [u8], b: [u8]) -> bool {
-  let n = Texts.shared_prefix_length(a = a, b = b)
-  return (a[n] else 0) < (b[n] else 0)
 }
 
 // [first], [second] and [third] with lines between, for whoever asks for the comment later.
@@ -733,9 +717,7 @@ positional fn put_bare(d: &OpenTexts.Desk, p: &Place, home: [u8]) {
 // The type whose variants `.name` can be where a value of [type] is wanted: an optional one takes those of what it
 // holds.
 positional fn case_type(type: [u8]) -> [u8] {
-  var end = length(type)
-  while end > 0 and (type[end - 1] else ' ') == '?' bound nowhere { end -= 1 }
-  return type[0..end] else type
+  return Texts.trimmed_end_where(type, (c) { c == '?' })
 }
 
 example {
@@ -944,7 +926,7 @@ positional fn put_names(
 // Puts the values of an enum where an arm of a `match` begins.
 positional fn put_arms(d: &OpenTexts.Desk, p: &Place, names: &Grammar.Tree, home: [u8]) {
   let tree = unsafe { &OpenTexts.file_at(p.file)[0].tree }
-  if p.before == nowhere or Texts.trimmed(p.text[line_start(p.text, p.from)..p.from] else "") != "" { return }
+  if p.before == nowhere or Texts.trimmed(p.text[Texts.line_start(p.text, p.from)..p.from] else "") != "" { return }
   var k = sat(p.before + 1)
   var depth: u32 = 0
   while k > 0 bound nowhere {
@@ -1054,7 +1036,7 @@ example {
 positional fn put_parts(d: &OpenTexts.Desk, p: &Place, top: u32) {
   let tree = unsafe { &OpenTexts.file_at(p.file)[0].tree }
   let r = &d.shell()[0].room
-  let line = Texts.trimmed(p.text[line_start(p.text, p.from)..p.from] else "")
+  let line = Texts.trimmed(p.text[Texts.line_start(p.text, p.from)..p.from] else "")
   if line == "" { put_words(&d, &p, .world, "", '2') }
   if Texts.starts_with(text = line, front = "port ") {
     put_worlds(&d, &p)

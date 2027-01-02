@@ -816,8 +816,6 @@ example {
   free == 30 and outside == 30 and apart == 120
 }
 
-positional fn is_same(a: u32?, b: u32?) -> bool { return a == b }
-
 // Compares a set after arbitrary changes with a [BitSets.Set] that got the same ones.
 fn agrees(
   steps: [u32],
@@ -898,10 +896,10 @@ fn agrees(
         }
       }
     }
-    let is_alike = is_same(set.first_from(number), same.first_from(number))
-        and is_same(set.next(number), same.next(number))
-        and is_same(set.previous(number), same.previous(number))
-        and is_same(set.next_absent(number), same.next_absent(number))
+    let is_alike = set.first_from(number) == same.first_from(number)
+        and set.next(number) == same.next(number)
+        and set.previous(number) == same.previous(number)
+        and set.next_absent(number) == same.next_absent(number)
     if not is_alike { return false }
   }
   var sum: u32 = 0
@@ -911,9 +909,9 @@ fn agrees(
   return sum == wanted
       and set.count() == same.count()
       and set.is_empty() == same.is_empty()
-      and is_same(set.first(), same.first())
-      and is_same(set.last(), same.last())
-      and is_same(set.first_absent(), same.first_absent())
+      and set.first() == same.first()
+      and set.last() == same.last()
+      and set.first_absent() == same.first_absent()
       and set.equals(&other) == same.equals(beside)
       and set.intersects(&other) == same.intersects(beside)
       and set.is_subset(&other) == same.is_subset(beside)

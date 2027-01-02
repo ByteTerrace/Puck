@@ -1,6 +1,10 @@
 /// Asks whether a drawer still draws what it was written to draw. A chance that went to nothing would leave a shape out
 /// of every program, and no run says so.
 module Shapes
+import Arenas
+import Decisions
+import Lists
+import Supplies
 import Texts
 
 /// Which of [shapes] stood in some program. Only the first 32 can.
@@ -19,6 +23,30 @@ export positional fn look(seen: &Seen, text: [u8]) {
 /// Whether each shape stood in some program. It is false for no shapes, and for more than 32.
 export positional fn has_all(seen: &Seen) -> bool {
   return length(seen.shapes) > 0 and popcount(seen.found) == length(seen.shapes)
+}
+
+/// Whether each of [shapes] stands in one of the [count] programs that [draw] makes from the number [from] on, each by
+/// the decisions of the seed 1.
+export positional fn all_come(
+  shapes: [[u8]],
+  from: u32 in 0..=9999,
+  count: u32 in 1..=24,
+  draw: fn(d: &Decisions.Decisions, room: &Supplies.Supply, to: &Lists.List(u8)),
+) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let d = stack(Decisions.Decisions)
+  let seen = stack(Seen(shapes = shapes))
+  for k in from..from + count {
+    arena.reset(0)
+    let room = stack(Supplies.Supply)
+    room.open(&arena.source)
+    d.begin(room, 1, k)
+    let text = stack(Lists.List(u8))
+    draw(&d, &room, &text)
+    look(&seen, text.used())
+  }
+  return has_all(&seen)
 }
 
 example {

@@ -18,11 +18,14 @@ import Writing
 import Core
 import Draft
 import Edges
+import Integers
 import Lists
 import Modules
 import Naming
 import Operators
 import Relied
+import Settling
+import Shading
 import Typing
 import Types
 
@@ -42,7 +45,7 @@ export enum Part: u32 {
 /// The type of the part [part] of the population [type].
 positional fn part_type(c: &Writing.Writer, type: u32, part: Part) -> u32 {
   let is = c.s.row(type).is
-  let words = (max(is.count, 1) - 1) / 64 + 1
+  let words = Integers.ceil_divide(a = max(is.count, 1), b = 64)
   return match part {
     rows { c.s.typed(Types.Type(form = .array, of = c.s.plain(.u64), count = words)) }
     ages { c.s.typed(Types.Type(form = .array, of = c.s.plain(.u32), count = max(is.count, 1))) }
@@ -153,7 +156,7 @@ positional fn keep(c: &Writing.Writer, name: [u8], args: [u32], node: u32) -> u3
 export positional fn count(c: &Writing.Writer, at: Writing.Found, node: u32) -> Writing.Found {
   // `Populations.count` takes a view, which no shader has, so a stage counts the words that a snapshot has.
   if c.shades {
-    let from = begins(&c, at.value)
+    let from = Shading.root(&c, at.value).op
     if from == .sample { return counted(&c, at, node) }
     if from == .state or from == .input {
       c.s.tell(
@@ -173,22 +176,13 @@ export positional fn count(c: &Writing.Writer, at: Writing.Found, node: u32) -> 
   return Operators.value(&c, made, c.s.plain(.u32))
 }
 
-// What the way to the place [at] begins with.
-positional fn begins(c: &Writing.Writer, at: u32) -> Core.Op {
-  var step = c.draft.maker(at)
-  while step.op == .member or step.op == .element or step.op == .holding or step.op == .whole bound nowhere {
-    step = c.draft.maker(c.draft.reads(step)[0] else nowhere)
-  }
-  return step.op
-}
-
 // How many members live in the population [at] of a snapshot: the bits that are set in its words, of which a shader
 // reads halves of 32 bits, the low one first. The bits past its slots are clear.
 positional fn counted(c: &Writing.Writer, at: Writing.Found, node: u32) -> Writing.Found {
   let d = &c.draft
   let word = c.s.plain(.u32)
   let slots = max(c.s.row(at.type).is.count, 1)
-  let words = (slots - 1) / 32 + 1
+  let words = Integers.ceil_divide(a = slots, b = 32)
   let halves = c.s.typed(Types.Type(form = .array, of = word, count = words))
   let rows = d.pure(
     Core.Step(op = .member, type = d.place_type(halves, false), number = u32(Part.rows)),
@@ -203,7 +197,7 @@ positional fn counted(c: &Writing.Writer, at: Writing.Found, node: u32) -> Writi
     let loop = d.begin_loop(step, stack([d.number(word, 0), d.number(word, words)]), word, stack([sum]))
     let k = d.counter(loop)
     let is_in = d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), stack([k, d.number(word, words)]))
-    ends_unless(&c, loop, is_in, node)
+    Settling.leaves_unless(&c, loop, is_in, node)
     let so_far = d.standing(sum)
     let element = d.pure(Core.Step(op = .element, type = d.place_type(word, false)), stack([rows, k]))
     let more = d.pure(Core.Step(op = .count_ones, type = word), stack([load(&c, element, word)]))
@@ -509,7 +503,7 @@ export positional fn begin(
     named(&c, own, name, slot, names, second, node)
     return own
   }
-  let words = (max(c.s.row(at.type).is.count, 1) - 1) / 64 + 1
+  let words = Integers.ceil_divide(a = max(c.s.row(at.type).is.count, 1), b = 64)
   var base = nowhere
   // How many members had their turn. Only what is known of the others that are counted hangs on it.
   let turns = d.declare(Draft.Local(type = word, stands = .value, value = d.number(word, 0), changes = true))
@@ -520,7 +514,7 @@ export positional fn begin(
     let step = Core.Step(op = .loop, flags = .counts, type = word, node = node)
     own.outer = d.begin_loop(step, stack([d.number(word, 0), d.number(word, words)]), word, all.used())
     let i = d.counter(own.outer)
-    ends_unless(
+    Settling.leaves_unless(
       &c,
       own.outer,
       d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), stack([i, d.number(word, words)])),
@@ -537,7 +531,7 @@ export positional fn begin(
   if own.outer == nowhere { own.outer = own.inner }
   let left = d.standing(own.left)
   let has = d.pure(Core.Step(op = .unequal, type = c.s.plain(.bool)), stack([left, d.number(long, 0)]))
-  ends_unless(&c, own.inner, has, node)
+  Settling.leaves_unless(&c, own.inner, has, node)
   let bit = d.pure(Core.Step(op = .trailing_zeros, type = word), stack([left]))
   let slot = if base == nowhere then bit else d.add(base, bit, word)
   let rest = d.pure(Core.Step(op = .bits_and, type = long), stack([left, d.subtract(left, d.number(long, 1), long)]))
@@ -549,19 +543,6 @@ export positional fn begin(
   let age = load(&c, element_of(&c, at, .ages, slot), word)
   named(&c, own, d.make(Typing.names_of(&c.s, at.type), stack([slot, age, number])), slot, names, second, node)
   return own
-}
-
-// Leaves the loop [at] unless [asked] holds.
-positional fn ends_unless(c: &Writing.Writer, at: u32, asked: u32, node: u32) {
-  let d = &c.draft
-  let test = d.begin_way(Core.Step(op = .branch, flags = .made, node = node), stack([asked]))
-  let _ = d.enter(test)
-  d.leave(test, [])
-  d.end()
-  let _ = d.enter(test)
-  d.leave(at, [])
-  d.end()
-  let _ = d.close(test, [])
 }
 
 // Gives the member in [slot], which [name] names, the names at the tokens [names] and [second].
@@ -628,7 +609,8 @@ positional fn written_down(c: &Writing.Writer, at: Writing.Found, node: u32, cha
   own.inner = d.begin_loop(step, stack([d.number(word, 0), many.value]), word, changed)
   own.outer = own.inner
   let k = d.counter(own.inner)
-  ends_unless(&c, own.inner, d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), stack([k, many.value])), node)
+  let is_in = d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), stack([k, many.value]))
+  Settling.leaves_unless(&c, own.inner, is_in, node)
   return own
 }
 

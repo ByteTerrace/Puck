@@ -19,6 +19,7 @@ import Supervising
 import SystemErrors
 import Texts
 import Time
+import Views
 
 entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 26) } }
 
@@ -627,21 +628,16 @@ positional fn all_runs(
   let found = to.used()
   m.room.sort(
     items = &found,
-    less = (a, b) { a.began > b.began or (a.began == b.began and a.id != b.id and is_before(a.id, b.id)) },
+    less = (a, b) { a.began > b.began or (a.began == b.began and Views.is_less(a = a.id, b = b.id)) },
   )
   return true
-}
-
-positional fn is_before(a: [u8], b: [u8]) -> bool {
-  let n = Texts.shared_prefix_length(a = a, b = b)
-  return (a[n] else 0) < (b[n] else 0)
 }
 
 positional fn tell_line(m: &Program.Program, s: Records.Status) {
   let what = if s.state == .running then s.activity else if s.error != "" then s.error else s.message
   let own = Texts.trimmed(what)
   let short = m.room.copy(own[0..Readings.cut(own, 80)])
-  for i in 0..length(short) { if short[i] < ' ' { short[i] = ' ' } }
+  Readings.blank_controls(&short)
   Console.write(m.room.joined([
     s.id,
     "  ",

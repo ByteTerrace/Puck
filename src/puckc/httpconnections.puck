@@ -57,11 +57,12 @@ export positional fn connect(c: &Connection, ipv4: u32, port: u32 in 0..=65535) 
   return false
 }
 
-// Writes a `sockaddr_in` to the 16 bytes at [to].
-positional unsafe fn write_place(to: ptr, ipv4: u32, port: u32 in 0..=65535) {
+/// Writes a `sockaddr_in` for [ipv4] and [port] to the 16 bytes at [to], as the system takes an address.
+export positional unsafe fn write_place(to: ptr, ipv4: u32, port: u32 in 0..=65535) {
   store(u16, to, 2)      // AF_INET
   store(u16, to + 2, bswap(u16(port)))
   store(u32, to + 4, bswap(ipv4))
+  store(u64, to + 8, 0)
 }
 
 /// A socket that listens, and the port that it got.

@@ -471,13 +471,13 @@ positional fn gather(
 // ---- Their order
 
 // Whether the piece [a] of [pieces] lies in front of [b].
-positional fn lies_before(pieces: [Linked.Piece], texts: [u8], spans: [Spans.Span], a: u32, b: u32) -> bool {
+positional fn lies_before(pieces: [Linked.Piece], m: &Pir.Module, a: u32, b: u32) -> bool {
   let x = pieces[a] else { return false }
   let y = pieces[b] else { return false }
   let xr: u32 = if x.row == 0 then nowhere else x.row
   let yr: u32 = if y.row == 0 then nowhere else y.row
   if xr != yr { return xr < yr }
-  return Views.is_less(a = name_in(texts, spans, x.name), b = name_in(texts, spans, y.name))
+  return Views.is_less(a = Pir.text(of = &m, symbol = x.name), b = Pir.text(of = &m, symbol = y.name))
 }
 
 // The pieces of [r] in the order in which they lie: those of the module in its order, and behind them what the linker
@@ -487,17 +487,10 @@ positional fn ordered(l: &Linker, m: &Pir.Module, r: &Reached) -> [Linked.Piece]
   let order: &[u32] = l.room.zeros(count)
   for k in 0..length(order) { order[k] = wrap(u32(k)) else { break } }
   let pieces = r.pieces.used()
-  let texts = m.text.used()
-  let spans = m.symbols.used()
-  l.room.sort(items = order, less = (a, b) { lies_before(pieces, texts, spans, a, b) })
+  l.room.sort(items = order, less = (a, b) { lies_before(pieces, &m, a, b) })
   let made = stack(Lists.List(Linked.Piece))
   for k in order { if let one = pieces[k] { l.room.push(&made, one) } }
   return made.used()
-}
-
-positional fn name_in(text: [u8], symbols: [Spans.Span], symbol: u32) -> [u8] {
-  let span = symbols[symbol] else { return "" }
-  return span.view(text) else []
 }
 
 // What is worked out about the functions that have their order.
@@ -756,7 +749,7 @@ positional fn lay_out(l: &Linker, m: &Pir.Module, p: &Plan, to: &Linked.Program,
       if stretch == nowhere or not x.called or place == 0 { continue }
       let twin = p.stand[place - 1] else 0
       let there = guessed[twin] else 0
-      let away: u32 = if there > offset then there - offset else wrap(offset - there)
+      let away = Integers.abs_difference(a = there, b = offset)
       // What is in between moves things apart by far less than half of what a call reaches.
       if away >= reach / 2 and not any(for had in far.used() { had == x.symbol }) {
         l.room.push(&far, x.symbol)
@@ -821,10 +814,8 @@ positional fn lay_tables(l: &Linker, m: &Pir.Module, p: &Plan, to: &Linked.Progr
     }
   }
   let all = pooled.used()
-  let texts = m.text.used()
-  let spans = m.symbols.used()
   l.room.sort(items = &all, less = (a, b) {
-    Views.is_less(a = name_in(texts, spans, a.symbol), b = name_in(texts, spans, b.symbol))
+    Views.is_less(a = Pir.text(of = &m, symbol = a.symbol), b = Pir.text(of = &m, symbol = b.symbol))
   })
   for x in all {
     Supplies.fill_to(&l.room, &to.tables, u32(max(min(length(x.bytes), 4096), 1)), 0)

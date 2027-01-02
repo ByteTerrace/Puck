@@ -10,7 +10,9 @@
 /// system.
 module MemoryFiles
 import Bytes
+import MulCrc
 import Paths
+import Texts
 
 /// The most files that are open at once.
 export const most_open: u64 = 256
@@ -47,7 +49,7 @@ export enum Mode { existing new append over }
 struct Entry {
   path: ptr                      // Its path with a NUL behind it, or null once it is removed.
   moved: ptr                     // The path that a rename of its folder is about to give it, or null.
-  told: u64                      // What tells the path from most others (FNV-1a).
+  told: u64                      // What tells the path from most others (its table hash).
   bytes: ptr                     // What it holds,
   size: u64                      // how much of that is written,
   room: u64                      // and how much fits.
@@ -119,17 +121,9 @@ export fn failure() -> Failure { return unsafe { Files(at()).failed } }
 positional fn rows(f: &Files) -> &[Entry] { return unsafe { view_from_pointer(&[Entry], f.entries, f.most) } }
 
 // [path] without the `/` at its end: the first folder is the empty path.
-positional fn plain(path: [u8]) -> [u8] {
-  var count = length(path)
-  while count > 0 and path[count - 1] == '/' bound 4294967295 { count -= 1 }
-  return path[0..count]
-}
+positional fn plain(path: [u8]) -> [u8] { return Texts.trimmed_end_where(path, (c) { c == '/' }) }
 
-positional fn told_of(path: [u8]) -> u64 {
-  var told: u64 = 0xCBF29CE484222325
-  for byte in path { told = wrap((told ^ byte) * 0x100000001B3) }
-  return told
-}
+positional fn told_of(path: [u8]) -> u64 { return MulCrc.hash(data = path, seed = 0) }
 
 // The place of [path] in the table, or `none`.
 positional fn found(f: &Files, path: [u8]) -> u64? {

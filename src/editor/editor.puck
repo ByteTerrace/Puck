@@ -1105,10 +1105,7 @@ example {
 
 // ---- Events
 
-positional fn shown(model: &Model) -> &[EditorDesks.Document] {
-  let now = model.desk.now
-  return if now < EditorDesks.most_documents then model.desk.documents[now..now + 1] else model.desk.documents[0..0]
-}
+positional fn shown(model: &Model) -> &[EditorDesks.Document] { return EditorDesks.showing(&model.desk) }
 
 positional fn version_of(model: Model) -> u32 {
   return if model.desk.now < EditorDesks.most_documents then model.desk.documents[model.desk.now].text.version else 0
@@ -1451,7 +1448,7 @@ positional fn is_in_words(model: &Model) -> bool {
   let line = text.line_at(caret)
   let own = text.line(line)
   let tints = stack([EditorTints.Tint; EditorTints.most])
-  let _ = EditorTints.tint(text.bytes_of(own), EditorTints.starts_in_text(text, line), &tints)
+  EditorTints.tint_line(text, line, &tints)
   let tint = tints[sat(sat(caret - own.from) - 1)] else .plain
   return tint == .comment or tint == .doc or tint == .text or tint == .escape or tint == .number
 }
@@ -1491,8 +1488,7 @@ positional fn caret_rested(model: &Model) {
 positional fn place_at(model: &Model, value: [u8]) -> u32? {
   let at = spot_at(&model, value) else { return none }
   let one = &shown(&model)[0] else { return none }
-  let own = one.text.line(one.text.line_at(at))
-  return if at >= sat(own.from + own.bytes) then none else at
+  return if at >= one.text.end_at(at) then none else at
 }
 // Returns the same, or the end of the line for a cell behind it.
 positional fn spot_at(model: &Model, value: [u8]) -> u32? {
@@ -1500,8 +1496,7 @@ positional fn spot_at(model: &Model, value: [u8]) -> u32? {
   let cells = Parts.cells_of(value) else { return none }
   let line = one.folds.line_of(sat(u32(cells.line)))
   if cells.line < 0 or cells.column < 0 or line >= one.text.line_count() { return none }
-  let own = one.text.line(line)
-  return sat(own.from + EditorPictures.byte_at(one.text.bytes_of(own), sat(u32(cells.column))))
+  return EditorPictures.place_in(one.text, line, sat(u32(cells.column)))
 }
 
 // Writes what copying takes, or nothing if that is what is selected in the field: the lines of the carets if nothing is
@@ -1679,10 +1674,9 @@ positional fn act(model: &Model, what: Command, do: &Requests.Wants(Event)) {
   if what == .files {
     aids.rows.clear()
     aids.query.set("")
-    var rest = model.files.shown()
-    while rest != "" bound EditorAids.most_rows {
-      let path = rest[0..Texts.end_of_part(rest, '\n')]
-      rest = rest[length(path) + 1..] else ""
+    let paths = stack(Texts.Cursor(rest = model.files.shown()))
+    while paths.rest != "" bound EditorAids.most_rows {
+      let path = paths.read_part('\n')
       if path != "" { aids.rows.add(Texts.last_part(path, '/'), path, path, EditorLists.Row()) }
     }
     aids.rows.filter("")
@@ -1826,14 +1820,12 @@ positional fn turn_page(model: &Model, is_down: bool, selects: bool) {
   let one = &shown(&model)[0] else { return }
   let was = one.text.selection
   let line = one.text.line_at(was.caret)
-  let from = one.text.line(line).from
-  let column = EditorPictures.columns_of(one.text.shown()[from..was.caret] else "")
+  let column = EditorPictures.columns_of(one.text.front_of(was.caret))
   let row = one.folds.row_of(line)
   let by = max(model.lines, 2) - 1
   let last = sat(one.folds.rows(one.text.line_count()) - 1)
   let to = one.folds.line_of(if is_down then min(sat(row + by), last) else sat(row - by))
-  let own = one.text.line(to)
-  let caret = sat(u32(own.from + EditorPictures.byte_at(one.text.bytes_of(own), column)))
+  let caret = EditorPictures.place_in(one.text, to, column)
   one.text.select(if selects then was.anchor else caret, caret)
 }
 
@@ -2058,8 +2050,7 @@ positional fn seek(model: &Model, goes: bool) {
   of.count = min(found.count, most_found)
   of.is_more = found.is_more
   let from = one.text.selected().from
-  of.now = 0
-  for k in 0..of.count { if of.found[k].from < from { of.now = k + 1 } }
+  of.now = u32(Views.partition_point(items = of.found[0..of.count], before = (it) { it.from < from }))
   if of.now >= of.count { of.now = 0 }
   if goes { select_found(&model) }
 }
@@ -2459,21 +2450,22 @@ positional fn touch_button(ui: &Parts.Ui(Class, Event, nodes, bytes), text: [u8]
 // Returns a number of columns that every line of the text [n] fits in. A character has at least as many bytes as columns,
 // but for a tab.
 positional fn widest(model: Model, n: u32 in 0..EditorDesks.most_documents) -> u32 {
-  var most: u32 = 0
-  for k in 0..model.desk.documents[n].text.line_count() { most = max(most, model.desk.documents[n].text.line(k).bytes) }
-  if model.desk.documents[n].text.tabs == 0 { return most }
-  for k in 0..model.desk.documents[n].text.line_count() {
-    most = max(most, EditorPictures.columns_of(model.desk.documents[n].text.line_text(k)))
+  let lines = model.desk.documents[n].text.line_count()
+  if model.desk.documents[n].text.tabs == 0 {
+    return max(for k in 0..lines { model.desk.documents[n].text.line(k).bytes }) else 0
   }
-  return most
+  return max(for k in 0..lines {
+    max(
+      model.desk.documents[n].text.line(k).bytes,
+      EditorPictures.columns_of(model.desk.documents[n].text.line_text(k)),
+    )
+  }) else 0
 }
 
 // The place of a byte of the text in the sheet.
 positional fn cell_of(model: Model, of: Sheet, at: u32) -> Parts.Cells {
   let line = model.desk.documents[of.n].text.line_at(at)
-  let from = model.desk.documents[of.n].text.line(line).from
-  let front = model.desk.documents[of.n].text.shown()[from..at] else ""
-  let column = u64(of.gutter) + EditorPictures.columns_of(front)
+  let column = u64(of.gutter) + EditorPictures.columns_of(model.desk.documents[of.n].text.front_of(at))
   return Parts.Cells(
     column = sat(i32(column)),
     line = sat(i32(model.desk.documents[of.n].folds.row_of(line))),
@@ -2789,7 +2781,7 @@ positional fn add_bars(
     for c in text {
       if Utf8.is_tail(c) { continue }
       let here = column
-      column = if c == '\t' then sat((column / 8 + 1) * 8) else sat(column + 1)
+      column = if c == '\t' then sat((column / EditorPictures.tab + 1) * EditorPictures.tab) else sat(column + 1)
       if Texts.is_blank(c = c) or here >= most { continue }
       if end > from and (own != class or here > end + 1) {
         add_bar(&to, class, from, row, end - from)
@@ -3229,12 +3221,10 @@ positional fn show_says(ui: &Parts.Ui(Class, Event, nodes, bytes), text: [u8]) {
 }
 positional fn show_words(ui: &Parts.Ui(Class, Event, nodes, bytes), text: [u8]) {
   ui.passage(.card_text, () {
-    var rest = text
+    let parts = stack(Texts.Cursor(rest = text))
     var is_code = false
-    while rest != "" bound 4096 {
-      let end = Texts.end_of_part(rest, '`')
-      let piece = rest[0..end]
-      rest = rest[end + 1..] else ""
+    while parts.rest != "" bound 4096 {
+      let piece = parts.read_part('`')
       if piece != "" { if is_code { ui.text(.info_word, piece) } else { ui.words(piece) } }
       is_code = not is_code
     }
@@ -3310,7 +3300,7 @@ positional fn show_foot(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model)
     if n < EditorDesks.most_documents {
       let was = model.desk.documents[n].text.selection
       let line = model.desk.documents[n].text.line_at(was.caret)
-      let front = model.desk.documents[n].text.shown()[model.desk.documents[n].text.line(line).from..was.caret] else ""
+      let front = model.desk.documents[n].text.front_of(was.caret)
       w.write("Ln ")
       w.write_number(u64(line) + 1)
       w.write(", Col ")

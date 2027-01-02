@@ -602,18 +602,17 @@ fn read_data(to: &[Boots.Given; Boots.given_most]) -> u32 in 0..=Boots.given_mos
   let file = stack(Texts.Cursor)
   if unsafe { FileAccess.read_file(path = path, most = data_most, to = &file) != .good } { return 0 }
   var count: u32 in 0..=Boots.given_most = 0
-  var left = file.rest
+  let lines = stack(Texts.Cursor(rest = file.rest))
   for turn in 0..data_lines {
     if count >= Boots.given_most { break }
-    let end = first_position(for c in left where c == '\n') else { break }
-    let line = left[0..end]
-    left = left[end + 1..]
-    let blank = first_position(for c in line where c == ' ') else { continue }
+    let line = stack(Texts.Cursor)
+    line.rest = lines.read_until('\n') else { break }
+    let name = line.read_until(' ') else { continue }
     let one = &to[count]
     one = Boots.Given()
-    if blank == 0 { continue }
-    Views.copy(to = one.name, from = line[0..blank]) else { continue }
-    if Texts.read_hex(text = line[blank + 1..], to = one.digest) { count += 1 }
+    if length(name) == 0 { continue }
+    Views.copy(to = one.name, from = name) else { continue }
+    if Texts.read_hex(text = line.rest, to = one.digest) { count += 1 }
   }
   FileAccess.drop(file = file.rest)
   return count
@@ -702,7 +701,7 @@ fn explain_node(line: [u8]) {
   w.write(".\n")
   let plain = &w.to[0..w.used] else { return }
   let c = plain[0] else { return }
-  if c >= 'a' and c <= 'z' { plain[0] = c - ('a' - 'A') }
+  plain[0] = Texts.uppercase(c = c)
   Terminal.because(plain = plain, line = code)
 }
 

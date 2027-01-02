@@ -309,10 +309,6 @@ positional fn is_next_even(bits: u16, from: u32, loads: bool) -> bool {
   return is_even(if loads then next & 0xFF00 else next)
 }
 
-positional fn byte_at(board: DeckBoards.Board, chips: DeckBoards.Chips, at: u32) -> u8 {
-  return if board.draws then (chips.memory[at] else 0) else (chips.image[at] else 0)
-}
-
 // Does the next line, whose first dot is over at [now], and returns how many dots it has.
 positional fn whole(
   p: &DeckPictures.Picture,
@@ -677,7 +673,8 @@ positional fn is_solid(
   let page = board.pages[((p.v >> 10) ^ (if column > 31 then 1 else 0)) & 3] * 1024
   let name = p.memory[page + (p.v & 0x3E0) + (column & 31)]
   let from = DeckBoards.pattern_at(board, ((u16(p.control) & 0x10) << 8) | (u16(name) << 4) | (p.v >> 12))
-  return ((byte_at(board, chips, from) | byte_at(board, chips, wrap(from + 8))) >> (7 - (at & 7))) & 1 != 0
+  let both = DeckBoards.pattern_byte(board, chips, from) | DeckBoards.pattern_byte(board, chips, wrap(from + 8))
+  return (both >> (7 - (at & 7))) & 1 != 0
 }
 
 // Hands the found objects to the sprites.
@@ -697,22 +694,17 @@ positional fn load_sprite(
   let one = &p.sprites[slot]
   p.take_y(4 * slot)
   let y = p.sprite_y
-  let name = u16(p.found[4 * slot + 1])
   one.attributes = p.found[4 * slot + 2]
   one.wait = p.found[4 * slot + 3]
-  p.sprite_tile = u8(name)
+  p.sprite_tile = p.found[4 * slot + 1]
   one.low = 0
   one.high = 0
   let shows = not p.y_rejected and DeckPictures.is_on_line(p, y)
   if not shows and not keeps { return }
-  let down = u16(wrap((p.line & 0xFF) - y) & 15)
-  let turned = if one.attributes & 0x80 != 0 then down ^ 15 else down
-  let address = if p.control & 0x20 != 0
-      then ((name & 1) << 12) | ((name & 0xFE) << 4) | ((turned & 8) << 1) | (turned & 7)
-      else ((u16(p.control) & 8) << 9) | (name << 4) | (turned & 7)
+  let address = DeckPictures.sprite_row_at(p, one.attributes)
   let at = DeckBoards.pattern_at(board, address)
-  let low = byte_at(board, chips, at)
-  let high = byte_at(board, chips, wrap(at + 8))
+  let low = DeckBoards.pattern_byte(board, chips, at)
+  let high = DeckBoards.pattern_byte(board, chips, wrap(at + 8))
   if keeps {
     p.select_tile(p.memory[board.pages[(p.v >> 10) & 3] * 1024 + (p.v & 0x3FF)])
     p.low = u8((address + 8) & 0xFF)
@@ -990,6 +982,6 @@ positional fn read_tile(p: &DeckPictures.Picture, board: DeckBoards.Board, chips
   let sets = p.memory[page + (0x3C0 | ((p.v >> 4) & 0x38) | ((p.v >> 2) & 7))]
   p.attribute = (sets >> (((p.v >> 4) & 4) | (p.v & 2))) & 3
   let at = DeckBoards.pattern_at(board, p.tile_address)
-  p.pattern_low = byte_at(board, chips, at)
-  p.pattern_high = byte_at(board, chips, wrap(at + 8))
+  p.pattern_low = DeckBoards.pattern_byte(board, chips, at)
+  p.pattern_high = DeckBoards.pattern_byte(board, chips, wrap(at + 8))
 }

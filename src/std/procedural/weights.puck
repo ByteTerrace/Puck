@@ -9,6 +9,7 @@
 /// For things that each come once until all of them have been there, put the numbers into a list, each as often as it
 /// is to come, and [Random.shuffle] it, or take [Permutations].
 module Weights
+import Integers
 import Pcg32
 
 /// The most things in a table.
@@ -21,11 +22,7 @@ const tried = 40
 /// all columns are as high, and each holds two things at most.
 export struct Column { keeps: u32 = 0 other: u32 = 0 }
 
-positional fn total_of(weights: [u32]) -> u64 {
-  var all: u64 = 0
-  for weight in weights { all += weight }
-  return all
-}
+positional fn total_of(weights: [u32]) -> u64 { return sum(for weight in weights { u64(weight) }) }
 
 // The weight of [at] times the count, for which the average is the total.
 positional fn share(weights: [u32], at: u64) -> u64 where at < length(weights) {
@@ -34,11 +31,9 @@ positional fn share(weights: [u32], at: u64) -> u64 where at < length(weights) {
 
 // The first thing from [from] on that is above the average, or the first below it, or the count if there is none.
 positional fn next_of(weights: [u32], total: u64, from: u64, is_heavy: bool) -> u64 where result <= length(weights) {
-  for at in from..length(weights) {
-    let own = share(weights, at)
-    if (if is_heavy then own > total else own < total) { return at }
-  }
-  return length(weights)
+  return first(for at in from..length(weights) where (if is_heavy then share(weights, at) > total
+      else share(weights, at) < total))
+      else length(weights)
 }
 
 // How much of a column [own] fills, in parts of 2^32.
@@ -141,7 +136,7 @@ workload(draw: u32x2, keeps: u32x4, other: u32x4 in 0..4) {
 /// Takes one of the things by their weights and two uniform draws, or none if all weigh nothing.
 export fn once(weights: [u32], draw: u32x2) -> u64 in 0..length(weights)? {
   let all = (u64(draw.y) << bits(u32)) | draw.x
-  var left = u64(mul_wide(all, total_of(weights)) >> bits(u64))
+  var left = Integers.high_product(a = all, b = total_of(weights))
   for at in 0..length(weights) {
     if left < weights[at] { return at }
     left -= weights[at]

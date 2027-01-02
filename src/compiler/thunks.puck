@@ -6,6 +6,7 @@
 module Thunks
 import Arenas
 import Assembler
+import ByteWords
 import Conventions
 import Handmade
 import Instructions
@@ -19,6 +20,7 @@ import Moves
 import Notes
 import Operations
 import Pir
+import Texts
 
 const rax: u8 = 0
 const rcx: u8 = 1
@@ -282,24 +284,9 @@ const uefi_attr_out_at: i32 = 344
 const uefi_result_at: i32 = 352
 const uefi_frame_bytes: u32 = 360
 
-// Packs up to eight ASCII bytes of [text] starting at [at] into a `u64`, low byte first, NUL-padded.
-positional fn pack_ascii(text: [u8], at: u64) -> u64 {
-  var word: u64 = 0
-  for k in 0..8u64 {
-    let c = text[at + k] else 0
-    word = word | (u64(c) << (8 * k))
-  }
-  return word
-}
-
 // Packs four ASCII bytes of [text] starting at [at] as four UTF-16LE code units in a `u64`.
 positional fn pack_utf16(text: [u8], at: u64) -> u64 {
-  var word: u64 = 0
-  for k in 0..4u64 {
-    let c = text[at + k] else 0
-    word = word | (u64(c) << (16 * k))
-  }
-  return word
+  return ByteWords.spread(wrap(u32(ByteWords.first_word(text[at..] else []))))
 }
 
 // A CPUID bit and the name printed if the processor lacks it (matching `src/std/cpu.puck`).
@@ -328,12 +315,12 @@ const ext1_bits: [FeatureBit] = [(0, "LAHF/SAHF"), (5, "LZCNT")]
 // Emits a jump to [say_lacks] with [name] packed as NUL-padded ASCII in r10 and r11.
 positional fn jump_lacks(e: &Handmade.Walk, name: [u8], say_lacks: u32) {
   let n = &e.notes
-  n.load(r10, pack_ascii(name, 0))
-  n.load(r11, pack_ascii(name, 8))
+  n.load(r10, ByteWords.first_word(name))
+  n.load(r11, ByteWords.first_word(name[8..] else []))
   n.jump(say_lacks)
 }
 
-// Emits the fast-path mask check for [mask] in [reg]; returns the label to bind after the per-bit fallback checks.
+// Emits a jump past what follows where [reg] has all bits of [mask], and returns the label to bind behind that.
 positional fn begin_feature_check(e: &Handmade.Walk, reg: u8, mask: u64) -> u32 {
   let n = &e.notes
   let ok = n.new_label()
@@ -347,15 +334,20 @@ positional fn begin_feature_check(e: &Handmade.Walk, reg: u8, mask: u64) -> u32 
 
 // Emits a single feature bit check against [reg]; if clear, jumps to [say_lacks] with [one.name].
 positional fn check_feature_bit(e: &Handmade.Walk, reg: u8, one: FeatureBit, say_lacks: u32) {
-  let n = &e.notes
-  let next = n.new_label()
-  n.move(Notes.register(r8), Notes.register(reg), 0, false)
-  n.load(r10, 1u64 << (one.bit & 31))
-  named(&e, "and", 4, 2, r8, r10)
-  named(&e, "cmp", 4, 2, r8, r10)
-  n.jump_if_so(.equal, next)
+  let next = begin_feature_check(&e, reg, 1u64 << (one.bit & 31))
   jump_lacks(&e, one.name, say_lacks)
-  n.bind(next, 0)
+  e.notes.bind(next, 0)
+}
+
+// Goes on where the register [reg] is at least [least], and else says that the processor lacks [name].
+positional fn require_at_least(e: &Handmade.Walk, reg: u8, least: u64, name: [u8], say_lacks: u32) {
+  let n = &e.notes
+  let there = n.new_label()
+  n.load(r8, least)
+  named(&e, "cmp", 4, 2, reg, r8)
+  n.jump_if_so(.above_or_equal, there)
+  jump_lacks(&e, name, say_lacks)
+  n.bind(there, 0)
 }
 
 // Checks CPUID leaves 0, 1, 7, 0x80000000, 0x80000001 and 13 for all ISA 1 features (using XSAVE before CR4 setup);
@@ -367,12 +359,7 @@ positional fn emit_isa1_check(e: &Handmade.Walk, say_lacks: u32) {
   n.load(rcx, 0)
   named(&e, "cpuid", 4, 0, 0, 0)
   n.move(Notes.register(r9), Notes.register(rax), 0, false)
-  let has_leaf1 = n.new_label()
-  n.load(r8, 1)
-  named(&e, "cmp", 4, 2, r9, r8)
-  n.jump_if_so(.above_or_equal, has_leaf1)
-  jump_lacks(&e, "PCLMULQDQ", say_lacks)
-  n.bind(has_leaf1, 0)
+  require_at_least(&e, r9, 1, "PCLMULQDQ", say_lacks)
   // Leaf 1: ecx features of ISA 1 (including XSAVE and AVX).
   n.load(rax, 1)
   n.load(rcx, 0)
@@ -381,12 +368,7 @@ positional fn emit_isa1_check(e: &Handmade.Walk, say_lacks: u32) {
   for one in leaf1_bits { check_feature_bit(&e, rcx, one, say_lacks) }
   n.bind(ok1, 0)
   // Leaf 7, subleaf 0: ebx has BMI1, AVX2, BMI2 and ADX.
-  let has_leaf7 = n.new_label()
-  n.load(r8, 7)
-  named(&e, "cmp", 4, 2, r9, r8)
-  n.jump_if_so(.above_or_equal, has_leaf7)
-  jump_lacks(&e, "BMI1", say_lacks)
-  n.bind(has_leaf7, 0)
+  require_at_least(&e, r9, 7, "BMI1", say_lacks)
   n.load(rax, 7)
   n.load(rcx, 0)
   named(&e, "cpuid", 4, 0, 0, 0)
@@ -397,12 +379,7 @@ positional fn emit_isa1_check(e: &Handmade.Walk, say_lacks: u32) {
   n.load(rax, cpuid_extended)
   n.load(rcx, 0)
   named(&e, "cpuid", 4, 0, 0, 0)
-  let has_ext1 = n.new_label()
-  n.load(r8, cpuid_extended_features)
-  named(&e, "cmp", 4, 2, rax, r8)
-  n.jump_if_so(.above_or_equal, has_ext1)
-  jump_lacks(&e, "LAHF/SAHF", say_lacks)
-  n.bind(has_ext1, 0)
+  require_at_least(&e, rax, cpuid_extended_features, "LAHF/SAHF", say_lacks)
   n.load(rax, cpuid_extended_features)
   n.load(rcx, 0)
   named(&e, "cpuid", 4, 0, 0, 0)
@@ -410,12 +387,7 @@ positional fn emit_isa1_check(e: &Handmade.Walk, say_lacks: u32) {
   for one in ext1_bits { check_feature_bit(&e, rcx, one, say_lacks) }
   n.bind(ok_ext, 0)
   // Leaf 13, subleaf 0: eax reports supported XCR0 states. Require x87, SSE and AVX before touching CR4.
-  let has_leaf13 = n.new_label()
-  n.load(r8, 13)
-  named(&e, "cmp", 4, 2, r9, r8)
-  n.jump_if_so(.above_or_equal, has_leaf13)
-  jump_lacks(&e, "AVX state", say_lacks)
-  n.bind(has_leaf13, 0)
+  require_at_least(&e, r9, 13, "AVX state", say_lacks)
   n.load(rax, 13)
   n.load(rcx, 0)
   named(&e, "cpuid", 4, 0, 0, 0)
@@ -1029,21 +1001,11 @@ positional fn sim_run(steps: [Instructions.Step], s: &Simulated) -> bool {
 positional fn said_text(s: &Simulated) -> [u8] { return s.console[0..min(s.console_len, 64)] }
 
 positional fn expected_lacks(name: [u8], to: &[u8; 64]) -> [u8] {
-  let prefix: [u8] = "puck: CPU lacks "
-  var n: u32 = 0
-  for c in prefix {
-    to[n] = c else { break }
-    n += 1
-  }
-  for c in name {
-    to[n] = c else { break }
-    n += 1
-  }
-  to[n] = '\r' else { return "" }
-  n += 1
-  to[n] = '\n' else { return "" }
-  n += 1
-  return to[0..n]
+  let w = stack(Texts.Writer(to = to))
+  w.write("puck: CPU lacks ")
+  w.write(name)
+  w.write("\r\n")
+  return w.written() else ""
 }
 
 example {

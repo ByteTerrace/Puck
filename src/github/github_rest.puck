@@ -16,6 +16,7 @@ import Http
 import HttpMessages
 import HttpRequests
 import Jobs
+import JsonSupplies
 import JsonTrees
 import Lists
 import Texts
@@ -48,8 +49,7 @@ const most_bytes: u64 = 64 << 20
 export positional fn open(g: &Api, j: &Jobs.Job, host: [u8], token: [u8]) -> bool {
   g.front = GitHub.rest_of(&j, host) else { return false }
   // A server of one's own has the API beside its repositories.
-  g.origin = if Texts.ends_with(text = g.front, end = own_path) then g.front[0..sat(length(g.front) - length(own_path))]
-      else g.front
+  g.origin = Texts.without_end(text = g.front, end = own_path) else g.front
   g.has_token = token != "" and GitHub.token(&j, &g.who, token, host)
   return g.has_token or token == ""
 }
@@ -60,6 +60,12 @@ export positional fn part(j: &Jobs.Job, text: [u8], has_slashes: bool) -> [u8] {
   let one = stack([u8; 3])
   for c in text { j.room.push_all(&to, Urls.encoded(c, has_slashes, &one)) }
   return to.used()
+}
+
+/// Returns [text] as a text of JSON with its quotes, for a body of a request, or an empty one of those if it cannot be
+/// one.
+export positional fn quoted(j: &Jobs.Job, text: [u8]) -> [u8] {
+  return JsonSupplies.text_of(value = text, indent = 0, more = &j.room) else "\"\""
 }
 
 /// Gets what lies at [path] into [Api.said].

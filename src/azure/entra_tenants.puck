@@ -51,7 +51,7 @@ export positional fn authority_of(j: &Jobs.Job, said: [u8]) -> [u8] {
   let given = if said != "" then said else j.variable("AZURE_AUTHORITY_HOST")
   if given == "" { return public_authority }
   let whole = if Texts.find(text = given, part = "://") == none then j.room.joined(["https://", given]) else given
-  let bare = if Texts.ends_with(text = whole, end = "/") then whole[0..sat(length(whole) - 1)] else whole
+  let bare = Texts.without_end(text = whole, end = "/") else whole
   let at = stack(Urls.Url)
   if Urls.read(text = bare, to = &at)
       and at.path == ""

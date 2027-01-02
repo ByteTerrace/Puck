@@ -12,13 +12,9 @@ import Texts
 /// Where a key takes a caret.
 export enum Move: u8 { left = 0 right = 1 up = 2 down = 3 word_left = 4 word_right = 5 home = 6 end = 7 }
 
-positional fn text_of(desk: &EditorDesks.Desk) -> &[EditorDesks.Document] {
-  return if desk.now < EditorDesks.most_documents then desk.documents[desk.now..desk.now + 1] else desk.documents[0..0]
-}
-
 /// Moves each caret. With [selects] the other end of what it selected stays.
 export positional fn move(desk: &EditorDesks.Desk, how: Move, selects: bool) {
-  let one = &text_of(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   let text = &one.text
   EditorCarets.each(&desk, false, () {
     let was = text.selection
@@ -34,15 +30,10 @@ export positional fn move(desk: &EditorDesks.Desk, how: Move, selects: bool) {
       up { beside(one.folds, text, caret, true) }
       down { beside(one.folds, text, caret, false) }
       home { EditorKeys.home_of(text, caret) }
-      end { end_of(text, caret) }
+      end { text.end_at(caret) }
     }
     text.select(if selects then was.anchor else to, to)
   })
-}
-
-positional fn end_of(text: EditorTexts.Text, at: u32) -> u32 {
-  let own = text.line(text.line_at(at))
-  return sat(own.from + own.bytes)
 }
 
 // Returns the place in the same column of the visible line above or below, or the end of the text that way.
@@ -51,15 +42,14 @@ positional fn beside(folds: EditorFolds.Folds, text: EditorTexts.Text, at: u32, 
   let row = folds.row_of(line)
   if is_up and row == 0 { return 0 }
   if not is_up and row + 1 >= folds.rows(text.line_count()) { return text.count }
-  let column = EditorPictures.columns_of(text.shown()[text.line(line).from..at] else "")
-  let own = text.line(folds.line_of(if is_up then sat(row - 1) else sat(row + 1)))
-  return sat(u32(own.from + EditorPictures.byte_at(text.bytes_of(own), column)))
+  let column = EditorPictures.columns_of(text.front_of(at))
+  return EditorPictures.place_in(text, folds.line_of(if is_up then sat(row - 1) else sat(row + 1)), column)
 }
 
 /// Puts one more caret into the line above all of them, or below, in the column of the nearest. Returns `false` if
 /// there is no such line.
 export positional fn add_beside(desk: &EditorDesks.Desk, is_up: bool) -> bool {
-  let one = &text_of(&desk)[0] else { return false }
+  let one = &EditorDesks.showing(&desk)[0] else { return false }
   var far = one.text.selection.caret
   for k in 0..desk.other_count {
     let it = desk.others[k].caret
@@ -73,14 +63,14 @@ export positional fn add_beside(desk: &EditorDesks.Desk, is_up: bool) -> bool {
 
 /// Puts a caret at the end of each selected line.
 export positional fn add_ends(desk: &EditorDesks.Desk) {
-  let one = &text_of(&desk)[0] else { return }
+  let one = &EditorDesks.showing(&desk)[0] else { return }
   let span = one.text.selected()
   let first = one.text.line_at(span.from)
   let last = one.text.line_at(sat(span.from + span.bytes))
-  let to = end_of(one.text, one.text.line(first).from)
+  let to = one.text.end_at(one.text.line(first).from)
   one.text.select(to, to)
   for line in first..last {
-    let at = end_of(one.text, one.text.line(line + 1).from)
+    let at = one.text.end_at(one.text.line(line + 1).from)
     if not EditorCarets.add(&desk, Parts.Selection(anchor = at, caret = at)) { return }
   }
 }
@@ -91,7 +81,7 @@ export enum Added: u8 { selected = 0 added = 1 nothing = 2 }
 /// Selects the word at the caret, and when something is selected already, the next place with the same text as well. A
 /// word that was selected so counts only as a whole word.
 export positional fn add_next(desk: &EditorDesks.Desk) -> Added {
-  let one = &text_of(&desk)[0] else { return .nothing }
+  let one = &EditorDesks.showing(&desk)[0] else { return .nothing }
   let text = &one.text
   if text.selected().bytes == 0 {
     EditorCarets.each(&desk, false, () {
@@ -119,7 +109,7 @@ export positional fn add_next(desk: &EditorDesks.Desk) -> Added {
 
 /// Selects every place with the text that is selected, or with the word at the caret. Returns how many there are.
 export positional fn add_all(desk: &EditorDesks.Desk) -> u32 {
-  let one = &text_of(&desk)[0] else { return 0 }
+  let one = &EditorDesks.showing(&desk)[0] else { return 0 }
   if one.text.selected().bytes == 0 and add_next(&desk) != .selected { return 0 }
   while add_next(&desk) == .added bound EditorDesks.most_others { }
   return desk.other_count + 1

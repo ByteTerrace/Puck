@@ -6,6 +6,7 @@ import BrickFirmwares
 import BrickModels
 import BrickProcessors
 import Stands
+import Views
 
 export const image_size: u32 = 0x8000
 
@@ -41,8 +42,8 @@ const maker_at: u32 = 0x14B
 
 /// Writes a cartridge that says [what], with [mark] as the picture of its makers, and then does nothing.
 export positional fn make(what: Description, mark: [u8; BrickCartridges.mark_size], to: &[u8; image_size]) {
-  for i in 0..image_size { to[i] = 0 }
-  for i in 0..length(mark) { to[BrickCartridges.mark_at + i] = mark[i] }
+  to = 0
+  Views.copy(to = &to[BrickCartridges.mark_at..], from = mark)
   // The titles that need a sum have blanks up to it.
   for i in 0..title_letters { to[title_at + i] = what.title[i] else if what.title_sum == none then 0 else ' ' }
   to[color_at] = what.color

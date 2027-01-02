@@ -20,13 +20,8 @@ import Unwound
 const rsp: u8 = 4
 const rbp: u8 = 5
 
-const ret_row: u16 = row_of("ret")
-const call_row: u16 = row_of("call")
-
-// The row of the instruction [name] in the table, or that of none.
-positional fn row_of(name: [u8]) -> u16 {
-  return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
-}
+const ret_row: u16 = Instructions.named("ret").row
+const call_row: u16 = Instructions.named("call").row
 
 /// What is not as the function says, or [Emitted.Fault.none]: at which byte of its code, and the letters of the
 /// instruction there, the first one in the low byte.
@@ -199,7 +194,7 @@ positional fn reads_frame() -> Assembler.Note {
 
 // je, jmp and the label that they lead to.
 positional fn branches(label: u32) -> Assembler.Note {
-  return Assembler.Note(label = label, what = .jump, row = row_of("jo"), member = 4)
+  return Assembler.Note(label = label, what = .jump, row = Instructions.named("jo").row, member = 4)
 }
 
 positional fn goes(label: u32) -> Assembler.Note {
@@ -264,13 +259,13 @@ example {
   let r = stack(Supplies.Supply)
   r.open(&arena.source)
   let named = stack([copies(rbx, rax), returned()])
-  let hidden = stack([Assembler.Note(row = row_of("cpuid")), returned()])
+  let hidden = stack([Assembler.Note(row = Instructions.named("cpuid").row), returned()])
   let loaded = stack([Assembler.Note(what = .load, a = rbx), returned()])
   let right = stack([
     copies(rax, rbx),
     Assembler.Note(row = Notes.mov, size = 8, a = Assembler.memory, b = rbx, count = 2),
-    Assembler.Note(row = row_of("add"), member = 7, size = 8, a = rbx, b = rax, count = 2),
-    Assembler.Note(row = row_of("mul"), size = 8, a = rbx, count = 1),
+    Assembler.Note(row = Instructions.named("add").row, member = 7, size = 8, a = rbx, b = rax, count = 2),
+    Assembler.Note(row = Instructions.named("mul").row, size = 8, a = rbx, count = 1),
     Assembler.Note(row = call_row, size = 8, a = r11, count = 1),
     returned()
   ])

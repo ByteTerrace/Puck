@@ -4,6 +4,7 @@
 /// has its right stick and its triggers where any HID device has them, and some have other codes for a cross, a trigger
 /// or a paddle.
 module Evdevs
+import BitWords
 import Controls
 import GamepadModels
 import Gamepads
@@ -109,10 +110,6 @@ export enum Outcome: u8 {
   again = 2       /// Events were lost. Everything has to be asked for again ([reload]).
 }
 
-positional fn has(all: [u64; codes / 64], code: u32 in 0..codes) -> bool {
-  return (all[code >> 6] >> (code & 63)) & 1 != 0
-}
-
 /// Begins with a gamepad. [held] says which keys it can have, [can] which axes, and [ranges] has those.
 export fn open(
   p: &Gamepad,
@@ -151,7 +148,7 @@ export fn open(
   // on that axis and on that of the cross, which has only three places.
   for k in 0u32..2 {
     let one = &p.axes[left_shoulder_at + k]
-    if has(held, btn_tl + k) or one.low < 0 { one.is_there = false }
+    if BitWords.contains(of = held, number = btn_tl + k) or one.low < 0 { one.is_there = false }
   }
   if p.axes[across_at].high > 1 {
     p.axes[across_at].is_there = false
@@ -161,8 +158,8 @@ export fn open(
   p.is_microsoft = vendor == GamepadModels.microsoft
   p.by_place = vendor == GamepadModels.sony or vendor == GamepadModels.nintendo
   p.by_label = by_label
-  p.has_left_pull = not p.axes[left_trigger_at].is_there and has(held, btn_tl2)
-  p.has_right_pull = not p.axes[right_trigger_at].is_there and has(held, btn_tr2)
+  p.has_left_pull = not p.axes[left_trigger_at].is_there and BitWords.contains(of = held, number = btn_tl2)
+  p.has_right_pull = not p.axes[right_trigger_at].is_there and BitWords.contains(of = held, number = btn_tr2)
 }
 
 // The button that a code is.
@@ -245,7 +242,7 @@ export fn reload(p: &Gamepad, down: [u64; codes / 64], ranges: [Range; axes]) {
   p.buttons = .none
   p.left_pull = false
   p.right_pull = false
-  for code in 0..codes { if has(down, code) { p.set(code, true) } }
+  BitWords.each(of = down, do = (code) { p.set(code, true) })
   for k in 0..roles { p.axes[k].value = ranges[p.axes[k].code & (axes - 1)].value }
   // The kernel says 0 for an axis that has told nothing yet. On one that begins there that is a corner, which no thumb
   // reaches in both ways at once.
@@ -310,7 +307,7 @@ export fn report_of(p: &Gamepad, power: GamepadModels.Power, charge: u8 in 0..=1
 }
 
 struct Trial { p: Gamepad held: [u64; codes / 64] ranges: [Range; axes] }
-positional fn can(t: &Trial, code: u32 in 0..codes) { t.held[code >> 6] = t.held[code >> 6] | (1u64 << (code & 63)) }
+positional fn can(t: &Trial, code: u32 in 0..codes) { BitWords.add(to = t.held, number = code) }
 positional fn says(t: &Trial, type: u16, code: u16, value: i32) -> GamepadReports.Report {
   let _ = t.p.hear(type = type, code = code, value = value)
   if t.p.hear(type = 0, code = 0, value = 0) != .whole { return GamepadReports.Report() }

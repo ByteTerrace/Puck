@@ -200,7 +200,7 @@ positional fn moved_in(b: &Base, s: Secrets.Secret) -> Secrets.Secret {
   let bytes = Secrets.disclosed(s)
   if length(bytes) == 0 { return Secrets.Secret() }
   let own = alloc([u8; length(bytes)], &b.heap.source) else { return Secrets.Secret() }
-  for i in 0..length(bytes) { own[i] = bytes[i] }
+  Views.copy(to = &own, from = bytes)
   return Secrets.lying(own)
 }
 
@@ -360,24 +360,22 @@ export positional fn left(j: &Job, most: u32) -> u32 {
 /// Whether the time of [limit] is over.
 export positional fn is_over(j: &Job) -> bool { return left(&j, 1) == 0 }
 
-/// Returns the setting [name] that [set] made, or an empty text.
-export positional fn setting(j: &Job, name: [u8]) -> [u8] {
+// The setting [name], or `none` if [set] made none, which is not the same as an empty one.
+positional fn made_setting(j: &Job, name: [u8]) -> [u8]? {
   let b = &base_of(&j)[0]
   lock(&b)
-  let own = first(for one in b.settings.used() where one.name == name { one.value }) else ""
+  let own = first(for one in b.settings.used() where one.name == name { one.value })
   unlock(&b)
   return own
 }
 
+/// Returns the setting [name] that [set] made, or an empty text.
+export positional fn setting(j: &Job, name: [u8]) -> [u8] { return made_setting(&j, name) else "" }
+
 /// Returns the setting or the variable [name], or an empty text.
 export positional fn variable(j: &Job, name: [u8]) -> [u8] {
-  let b = &base_of(&j)[0]
-  lock(&b)
-  let is_set = any(for one in b.settings.used() where one.name == name)
-  let own = first(for one in b.settings.used() where one.name == name { one.value }) else ""
-  unlock(&b)
-  if is_set { return own }
-  if b.is_alone { return "" }
+  if let own = made_setting(&j, name) { return own }
+  if base_of(&j)[0].is_alone { return "" }
   let to: &[u8] = j.room.zeros(answer_bytes)
   let count = Surroundings.variable(j.room.joined([name, "\0"]), &to) else { return "" }
   return to[0..count] else ""
@@ -398,12 +396,7 @@ export positional fn file(j: &Job, path: [u8], most: u64) -> [u8]? {
 /// Returns the first [size] bytes of the open [file], or fewer if it has not as many or there is no room for them.
 export fn bytes_of(j: &Job, file: u64, size: u64) -> [u8] {
   let to: &[u8] = j.room.zeros(size)
-  var count: u64 = 0
-  while count < length(to) bound greatest(u32) {
-    let got = Surroundings.read_file(file = file, place = count, to = &to[count..]) else 0
-    if got == 0 { break }
-    count = min(sat(count + got), length(to))
-  }
+  let count = Surroundings.read_fully(file = file, place = 0, to = to)
   return to[0..count]
 }
 
@@ -487,12 +480,9 @@ positional fn is_key_letter(c: u8) -> bool {
 /// Notes the [status] of an answer and what the service calls the mistake.
 export positional fn note(j: &Job, status: u32, code: [u8]) {
   j.status = status
-  j.code_count = 0
-  for c in code[0..min(length(code), code_bytes)] {
-    let at = j.code_count
-    j.code[at] = c else { return }
-    j.code_count = min(at + 1, code_bytes)
-  }
+  let count = min(length(code), code_bytes)
+  Views.copy(to = &j.code[0..count], from = code[0..count])
+  j.code_count = u32(count)
 }
 
 /// Returns why the last call did not work, in words for whoever runs the program.
@@ -505,7 +495,7 @@ export positional fn code(j: &Job) -> [u8] { return j.code[0..j.code_count] }
 export positional fn want_claims(j: &Job, claims: [u8]) {
   j.claims_count = 0
   if length(claims) > claims_bytes { return }
-  for i in 0..length(claims) { j.claims[i] = claims[i] }
+  Views.copy(to = &j.claims[0..length(claims)], from = claims)
   j.claims_count = u32(length(claims))
 }
 

@@ -107,10 +107,7 @@ export positional fn code(room: &Supplies.Supply, text: [u8]) -> [u8] {
 export struct Found { page: u32 = 0 item: u32 = 0 }
 
 /// The name [asked] without what stands behind its last dot, or nothing if it has none.
-export positional fn module_in(asked: [u8]) -> [u8] {
-  let own = length(last_in(asked))
-  return asked[0..sat(sat(length(asked) - own) - 1)]
-}
+export positional fn module_in(asked: [u8]) -> [u8] { return asked[0..(Texts.last_position(asked, '.') else 0)] }
 
 /// What stands behind the last dot of [asked].
 export positional fn last_in(asked: [u8]) -> [u8] { return Texts.last_part(asked, '.') }

@@ -11,6 +11,7 @@ import Lists
 import RuleProofs
 import Rules
 import Supplies
+import Texts
 
 /// One choice of types, by their places in [RuleProofs.kinds], and what came of it.
 export struct Answer {
@@ -158,10 +159,8 @@ positional fn push_number(of: RuleProofs.Number, room: &Supplies.Supply, to: &Li
     room.push_all(&to, room.decimal(wrap(u64(size))))
   } else {
     room.push_all(&to, "0x")
-    for k in 0..64 {
-      let digit: u32 = wrap(u32(size >> (252 - 4 * k))) & 15
-      if size >> (252 - 4 * k) != 0 { room.push(&to, "0123456789ABCDEF"[digit]) }
-    }
+    let digits = stack([u8; Texts.longest_number])
+    room.push_all(&to, Texts.hexadecimal(value = size, least = 1, capitals = true, to = digits))
   }
   room.push(&to, ' ')
   room.push_all(&to, of.kind.name())

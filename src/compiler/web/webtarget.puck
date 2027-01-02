@@ -317,12 +317,7 @@ positional fn number_code(p: &Plan, room: &Supplies.Supply, m: &Pir.Module) {
 positional fn number_pointer(p: &Plan, room: &Supplies.Supply, body: &Pir.Body, step: Pir.Step) {
   let takes = stack(Lists.List(u8))
   let gives = stack(Lists.List(u8))
-  let all = body.reads(step)
-  let rest = all[1..] else []
-  for v in rest { WebDesk.put_types(&room, &takes, (body.values[v] else Pir.Value()).type) }
-  for j in 0..step.results.count {
-    WebDesk.put_types(&room, &gives, (body.values[wrap(step.results.at + j)] else Pir.Value()).type)
-  }
+  WebDesk.put_pointer_types(&room, &body, step, &takes, &gives)
   let _ = p.desk.signatures.add(&room, takes.used(), gives.used())
 }
 
@@ -602,8 +597,7 @@ positional fn put_functions(w: &Whole, p: &Plan, m: &Pir.Module, parts: [Part], 
     }
   }
   WebHelps.mark_called(&w.room, d.helps, &d.help_index, asked)
-  var through: u64 = 0
-  for j in 0..length(asked) { if asked[j] { through = j + 1 } }
+  let through = max(for j in 0..length(asked) where asked[j] { j + 1 }) else 0
   w.asked = asked[0..through] else { return false }
   let in_all = u64(m.functions.count) + length(w.asked)
   room.push_leb(&w.functions, in_all)

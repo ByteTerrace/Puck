@@ -4,6 +4,7 @@
 /// Each instruction costs a look-up of a few names and a few notes, whatever the function does.
 module EmitVector
 import Assembler
+import Bits
 import EmitWords
 import Instructions
 import Lir
@@ -13,12 +14,12 @@ import Seats
 
 // The instruction `name` by the bytes of a lane, of which an empty name is for a width that nobody asks.
 positional fn by_width(width: i32, one: [u8], two: [u8], four: [u8], eight: [u8]) -> Instructions.Named {
-  return Seats.named(if width == 1 then one else if width == 2 then two else if width == 4 then four else eight)
+  return Instructions.named(if width == 1 then one else if width == 2 then two else if width == 4 then four else eight)
 }
 
 // Three registers and a number.
 positional fn three_with(w: &Seats.Work, name: [u8], size: u8, a: u8, b: u8, c: u8, number: i64) {
-  let row = Seats.named(name)
+  let row = Instructions.named(name)
   w.n.add(Assembler.Note(
     number = number,
     row = row.row,
@@ -49,7 +50,7 @@ positional fn binary(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     else { "maxss" }
   }
   let to = w.vector_target(d)
-  w.three(Seats.named(name), 4, to, x, y)
+  w.three(Instructions.named(name), 4, to, x, y)
   w.put(d, to)
 }
 
@@ -134,7 +135,7 @@ positional fn lanes(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
           else by_width(width, "psubusb", "psubusw", "", "")
     }
     multiply { by_width(width, "", "pmullw", "pmulld", "pmullq") }
-    multiply_wide { Seats.named("pmuldq") }
+    multiply_wide { Instructions.named("pmuldq") }
     least {
       if i.signed then by_width(width, "pminsb", "pminsw", "pminsd", "pminsq")
           else by_width(width, "pminub", "pminuw", "pminud", "pminuq")
@@ -156,9 +157,9 @@ positional fn lanes(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     lanes_equal { by_width(width, "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpeqq") }
     lanes_above { by_width(width, "pcmpgtb", "pcmpgtw", "pcmpgtd", "pcmpgtq") }
     lanes_lookup { the_pshufb }
-    lanes_permute { Seats.named("permb") }
-    lanes_upper { Seats.named(if i.signed then "pmulhw" else "pmulhuw") }
-    lanes_pairs { Seats.named(if width == 1 then "pmaddubsw" else "pmaddwd") }
+    lanes_permute { Instructions.named("permb") }
+    lanes_upper { Instructions.named(if i.signed then "pmulhw" else "pmulhuw") }
+    lanes_pairs { Instructions.named(if width == 1 then "pmaddubsw" else "pmaddwd") }
     else { the_permd }
   }
   // VPERMD and VPERMB take the index in front of what they take the lanes from.
@@ -201,7 +202,7 @@ positional fn lanes_of_one(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
         then (if wide == 4 then (if signed then "pmovsxwd" else "pmovzxwd")
             else (if signed then "pmovsxwq" else "pmovzxwq"))
         else (if signed then "pmovsxdq" else "pmovzxdq")
-    w.pair(Seats.named(name), i.size, to, from)
+    w.pair(Instructions.named(name), i.size, to, from)
   }
   w.put(d, to)
 }
@@ -329,7 +330,7 @@ positional fn broadcast(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   if from == Instructions.no_register {
     let general = w.held(a)
     let is_long = width == 8
-    w.pair(Seats.named(if is_long then "movq" else "movd"), if is_long then 8 else 4, Seats.xmm14, general)
+    w.pair(Instructions.named(if is_long then "movq" else "movd"), if is_long then 8 else 4, Seats.xmm14, general)
     from = Seats.xmm14
   }
   let to = w.vector_target(d)
@@ -340,7 +341,8 @@ positional fn broadcast(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 // Puts the word [a], cut to [width] bytes, in the general register [to].
 positional fn low_bytes(w: &Seats.Work, to: u8, a: Lir.Arg, width: u32) {
   if a.is_immediate() {
-    w.n.load(to, a.immediate() & (greatest(u64) >> ((64 - 8 * min(max(width, 1), 8)) & 63)))
+    let kept: u64 = a.immediate() & Bits.low_mask(count = 8 * min(max(width, 1), 8))
+    w.n.load(to, kept)
     return
   }
   w.get(to, a)
@@ -352,7 +354,7 @@ positional fn low_bytes(w: &Seats.Work, to: u8, a: Lir.Arg, width: u32) {
 positional fn half(w: &Seats.Work, to: u8, uses: [Lir.Arg], first: u64, width: u32 in 1..=8) {
   let word: u32 = if width == 8 then 8 else 4
   let each = max(word / width, 1)
-  let move = Seats.named(if word == 8 then "movq" else "movd")
+  let move = Instructions.named(if word == 8 then "movq" else "movd")
   let insert = if word == 8 then "pinsrq" else "pinsrd"
   // Each lane is done with before the next one, so they all take the same two registers.
   let whole = w.scratch()
@@ -403,7 +405,7 @@ positional fn lane_get(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   if at >= 16 {
     let is_broad = w.regs.must_get(a.require_id()).bytes > 32
     let name = if is_broad then "extracti32x4" else "extracti128"
-    w.pair_with(Seats.named(name), if is_broad then 64 else 32, Seats.xmm14, from, i64(at / 16))
+    w.pair_with(Instructions.named(name), if is_broad then 64 else 32, Seats.xmm14, from, i64(at / 16))
     from = Seats.xmm14
     at = at % 16
   }
@@ -412,9 +414,9 @@ positional fn lane_get(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let size = wrap(u8(word))
   let nth = at / word
   if nth == 0 {
-    w.pair(Seats.named(if word == 8 then "movq" else "movd"), size, to, from)
+    w.pair(Instructions.named(if word == 8 then "movq" else "movd"), size, to, from)
   } else {
-    w.pair_with(Seats.named(if word == 8 then "pextrq" else "pextrd"), size, to, from, i64(nth))
+    w.pair_with(Instructions.named(if word == 8 then "pextrq" else "pextrd"), size, to, from, i64(nth))
   }
   if width < 4 {
     let past = at % 4
@@ -427,7 +429,7 @@ positional fn lane_get(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 // The instruction of the step [op] of SHA or AES.
 positional fn row_of(op: Pir.Op) -> Instructions.Named {
   let is_round = op.within(.sha1_choose, .sha1_parity_late)
-  return Seats.named(if is_round then "sha1rnds4" else match op {
+  return Instructions.named(if is_round then "sha1rnds4" else match op {
         sha_rounds { "sha256rnds2" }
         sha_first { "sha256msg1" }
         sha_second { "sha256msg2" }
@@ -486,30 +488,30 @@ const size_bits = 0x7FFFFFFF
 const sign_bit = -0x80000000
 
 // The rows of the instructions that are asked for by name, each found once.
-const the_cvtsi2ss: Instructions.Named = Seats.named("cvtsi2ss")
-const the_divss: Instructions.Named = Seats.named("divss")
-const the_kmovq: Instructions.Named = Seats.named("kmovq")
-const the_mov: Instructions.Named = Seats.named("mov")
-const the_movq: Instructions.Named = Seats.named("movq")
-const the_pand: Instructions.Named = Seats.named("pand")
-const the_pandq: Instructions.Named = Seats.named("pandq")
-const the_pblendvb: Instructions.Named = Seats.named("pblendvb")
-const the_permd: Instructions.Named = Seats.named("permd")
-const the_permq: Instructions.Named = Seats.named("permq")
-const the_popcntq: Instructions.Named = Seats.named("popcntq")
-const the_por: Instructions.Named = Seats.named("por")
-const the_porq: Instructions.Named = Seats.named("porq")
-const the_psadbw: Instructions.Named = Seats.named("psadbw")
-const the_pshufb: Instructions.Named = Seats.named("pshufb")
-const the_pshufd: Instructions.Named = Seats.named("pshufd")
-const the_pternlogd: Instructions.Named = Seats.named("pternlogd")
-const the_pxor: Instructions.Named = Seats.named("pxor")
-const the_pxorq: Instructions.Named = Seats.named("pxorq")
-const the_shl: Instructions.Named = Seats.named("shl")
-const the_shr: Instructions.Named = Seats.named("shr")
-const the_sqrtss: Instructions.Named = Seats.named("sqrtss")
-const the_ucomiss: Instructions.Named = Seats.named("ucomiss")
-const the_xorps: Instructions.Named = Seats.named("xorps")
+const the_cvtsi2ss: Instructions.Named = Instructions.named("cvtsi2ss")
+const the_divss: Instructions.Named = Instructions.named("divss")
+const the_kmovq: Instructions.Named = Instructions.named("kmovq")
+const the_mov: Instructions.Named = Instructions.named("mov")
+const the_movq: Instructions.Named = Instructions.named("movq")
+const the_pand: Instructions.Named = Instructions.named("pand")
+const the_pandq: Instructions.Named = Instructions.named("pandq")
+const the_pblendvb: Instructions.Named = Instructions.named("pblendvb")
+const the_permd: Instructions.Named = Instructions.named("permd")
+const the_permq: Instructions.Named = Instructions.named("permq")
+const the_popcntq: Instructions.Named = Instructions.named("popcntq")
+const the_por: Instructions.Named = Instructions.named("por")
+const the_porq: Instructions.Named = Instructions.named("porq")
+const the_psadbw: Instructions.Named = Instructions.named("psadbw")
+const the_pshufb: Instructions.Named = Instructions.named("pshufb")
+const the_pshufd: Instructions.Named = Instructions.named("pshufd")
+const the_pternlogd: Instructions.Named = Instructions.named("pternlogd")
+const the_pxor: Instructions.Named = Instructions.named("pxor")
+const the_pxorq: Instructions.Named = Instructions.named("pxorq")
+const the_shl: Instructions.Named = Instructions.named("shl")
+const the_shr: Instructions.Named = Instructions.named("shr")
+const the_sqrtss: Instructions.Named = Instructions.named("sqrtss")
+const the_ucomiss: Instructions.Named = Instructions.named("ucomiss")
+const the_xorps: Instructions.Named = Instructions.named("xorps")
 
 // Which predicate of VPCMP says the comparison [op] (Intel SDM Vol. 2, VPCMPD).
 positional fn predicate(op: Pir.Op) -> i64 {
@@ -617,7 +619,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       let d = c.defined(i)[0] else { return true }
       let from = w.vector_held(c.used(i)[0] else Lir.Arg.absent, Seats.xmm15)
       let to = w.target(d)
-      let row = Seats.named(if i.disp == 8 then "movmskpd" else if i.disp == 4 then "movmskps" else "pmovmskb")
+      let row = Instructions.named(if i.disp == 8 then "movmskpd" else if i.disp == 4 then "movmskps" else "pmovmskb")
       w.pair(row, i.size, to, from)
       w.put(d, to)
     }

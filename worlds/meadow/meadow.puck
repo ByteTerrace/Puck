@@ -33,6 +33,7 @@
 /// On the card of a Steam Deck the picture took 0.9 ms at 1280x720 with some two hundred sheep, while other work ran.
 module Meadow
 import BitWords
+import Headings
 import Histories
 import Random
 import SplitMix64
@@ -988,11 +989,11 @@ pass sky: graphics(screen, clear = (0, 0, 0, 1)) {
     let s = Basin.sun_of(shared[1], shared[2], shared[3])
     let v = Basin.view_of(shared[0], shared[1], screen_size)
     let way = Basin.unit3(Cameras.ray(v, p))
-    let toward = Basin.dot2((way.x, way.y), (s.way.x, s.way.y))
+    let toward = Vectors.dot(a = (way.x, way.y), b = (s.way.x, s.way.y))
     let noon = Basin.mix((0.1, 0.42, 0.88), (0.42, 0.68, 0.86), clamp(1 - way.z * 5, 0, 1))
     let evening = Basin.mix((0.5, 0.19, 0.16), (0.96, 0.34, 0.075), clamp(toward * 0.7 + 0.45, 0, 1))
     var c = Basin.mix(Basin.mix(noon, evening, s.evening), (0.012, 0.018, 0.07), s.night)
-    let near = Basin.dot3(way, s.way)
+    let near = Vectors.dot(a = way, b = s.way)
     if near > 0.9984 { c = if s.night > 0.5 then (0.75, 0.82, 0.9) else (1, 0.83, 0.32) }
     // Stars, for whoever looks up.
     if s.night > 0.5 and way.z > 0.04 {
@@ -1071,7 +1072,8 @@ pass land: graphics(screen, depth) {
     let s = Basin.sun_of(shared[1], shared[2], shared[3])
     let v = Basin.view_of(shared[0], shared[1], screen_size)
     let torn = Basin.tear((at.x, at.y) * 1.7)
-    let is_lit = lit + torn * 0.25 > 0.5 and Basin.dot3(normal, s.way) > (if normal.z < 0.72 then 0.42 else 0.02)
+    let is_lit = lit + torn * 0.25 > 0.5
+        and Vectors.dot(a = normal, b = s.way) > (if normal.z < 0.72 then 0.42 else 0.02)
     let is_rock = normal.z < 0.72 or at.z > 3.6
     // Rock in front of the shepherd is torn open there, and the ground never is: it only counts from a third of a length
     // above what is under the middle of the picture.
@@ -1092,7 +1094,7 @@ pass land: graphics(screen, depth) {
       }
     }
     let eye = Cameras.place(v)
-    let toward = Basin.dot2(Basin.unit2((at.x - eye.x, at.y - eye.y)), (s.way.x, s.way.y))
+    let toward = Vectors.dot(a = Basin.unit2((at.x - eye.x, at.y - eye.y)), b = (s.way.x, s.way.y))
     var c: float32x3 = if is_lit then Basin.grass_light else Basin.grass_shade
     if is_rock {
       // Rock stands in columns, each with a light and a dark side.
@@ -1284,7 +1286,8 @@ pass stones: graphics(screen, depth) {
     let there = ground + way * c.x * half.x + side * c.y * half.y
     let p = Cameras.project(v, (there, base + high + c.z * half.z))
     let turn = way * normal.x + side * normal.y
-    let bright = Basin.dot3((turn, normal.z), s.way)
+    let faces: float32x3 = (turn, normal.z)
+    let bright = Vectors.dot(a = faces, b = s.way)
     let is_wanted = latest(shut_for) > 0
     let lit: float32x3 = if is_cap then Basin.wool else Basin.mix(Basin.stone, Basin.rock_light, 0.28 + luck * 0.2)
     var paint: float32x3 = if bright > 0.05 or (is_cap and normal.z > 0.5) then lit
@@ -1337,7 +1340,7 @@ pass farm: graphics(screen, depth) {
     let there = b.middle + (off.x, off.y, off.z + off.y * lean)
     let p = Cameras.project(v, (there.x, there.y, there.z + ground))
     let up = Basin.unit3((normal.x, normal.y - lean * normal.z, normal.z))
-    let is_lit = Basin.dot3(up, s.way) > 0.04
+    let is_lit = Vectors.dot(a = up, b = s.way) > 0.04
     let is_door = k == 1
     let paint = if is_door then Basin.mix(b.paint, (1, 0.6, 0.16), s.night)
         else if is_lit then b.paint * (if k >= 7 then 1.8 else 1.15)
@@ -1461,8 +1464,8 @@ pass crooks: graphics(screen, depth) {
     let at = shown(dogs.crooks[k].at)
     let end = Basin.corner(u32(i) % 6)
     let turn = shown(dogs.crooks[k].left) * 2.2
-    let q = (end.x * 0.26, end.y * 0.52 - 0.26)
-    let on: float32x2 = (q.x * cos_turns(turn) - q.y * sin_turns(turn), q.x * sin_turns(turn) + q.y * cos_turns(turn))
+    let q: float32x2 = (end.x * 0.26, end.y * 0.52 - 0.26)
+    let on = Headings.rotate_vector(h = Headings.from_angle(turns = turn), v = q)
     let is_cast = n % 2 == 1
     let there = if is_cast then at + on - Basin.unit2((s.way.x, s.way.y)) * 0.2 * min(s.long, 11)
         else at + v.right * on.x + (v.right.y, -v.right.x) * on.y
@@ -1496,7 +1499,7 @@ pass wishes: graphics(screen, depth) {
       if play.y == 0 { return (Basin.none_at, (0, 0), (0, 0)) }
       let turn = play.x * 2 + 0.25
       let q: float32x2 = (end.x * 0.26, end.y * 0.52 - 0.26)
-      let on: float32x2 = (q.x * cos_turns(turn) - q.y * sin_turns(turn), q.x * sin_turns(turn) + q.y * cos_turns(turn))
+      let on = Headings.rotate_vector(h = Headings.from_angle(turns = turn), v = q)
       let there = from + whole * play.x + (way * on.x + side * on.y) * 1.9
       let p = Cameras.project(v, (there, Highland.height(there, shared[1].w) + 0.016))
       return ((p.x, p.y, p.z * 1.02, p.w), q, (p.w, 0))
@@ -1561,7 +1564,7 @@ pass scraps: graphics(screen, depth) {
     let age = 1 - left
     let at: float32x2 = (float32(latest(burst.at.x)), float32(latest(burst.at.y)))
     let luck: float32x2 = (Basin.lot((float32(n), 5)), Basin.lot((float32(n) + 41, 9)))
-    let way: float32x2 = (cos_turns(luck.x), sin_turns(luck.x))
+    let way = Headings.from_angle(turns = luck.x)
     let there = at + way * age * (0.35 + luck.y * 0.75)
     let high = 0.14 + age * (1.1 + luck.y) - age * age * (1.5 + luck.y)
     let turn = luck.y + age * (2 + luck.x * 3) + float32(u32(i)) / 3

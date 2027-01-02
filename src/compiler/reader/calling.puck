@@ -1078,8 +1078,7 @@ positional fn reads_variant(
   type: u32,
   node: u32,
 ) depth Desks.most_down bound greatest(u32) {
-  let is = c.s.row(type).is
-  let inner = if is.form == .maybe then is.of else type
+  let inner = opened(&c, type)
   if c.s.row(inner).is.form != .choice { return }
   let one = Typing.ungrouped(&c.s, node)
   if c.s.kind(one) == .Conditional {
@@ -1668,11 +1667,16 @@ positional fn nested_hint(c: &Writing.Writer, node: u32) -> u32 depth Desks.most
   }
 }
 
+// Whether the operator [sign] gives a truth value whatever stands beside it.
+positional fn asks_truth(sign: [u8]) -> bool {
+  let is_question = sign == "==" or sign == "!=" or sign == "<" or sign == ">" or sign == "<=" or sign == ">="
+  return is_question or sign == "and" or sign == "or"
+}
+
 // What the operator [node] gives by its look, where its left side gives [a] by its own.
 positional fn hint_beside(c: &Writing.Writer, node: u32, a: u32) -> u32 {
   let sign = c.s.own(node)
-  let is_question = sign == "==" or sign == "!=" or sign == "<" or sign == ">" or sign == "<=" or sign == ">="
-  if is_question or sign == "and" or sign == "or" { return c.s.plain(.bool) }
+  if asks_truth(sign) { return c.s.plain(.bool) }
   if a != 0 and (sign == "<<" or sign == ">>" or Operators.lanes_of(&c, a) > 1) { return Operators.bare(&c, a) }
   let b = nested_hint(&c, c.s.part(node, 1)) else 0
   if a == 0 or b == 0 { return Operators.bare(&c, if a == 0 then b else a) }
@@ -2182,15 +2186,7 @@ export positional fn bare_of(c: &Writing.Writer, node: u32) -> Bare {
 
 /// Whether the end of a type stands in [node], as `greatest(u64)`, which has that type by itself.
 export positional fn names_end(c: &Writing.Writer, node: u32) -> bool {
-  return any(for at in node..max(node, c.s.tree.node(node).next) where is_end(&c, at))
-}
-
-// Whether [node] is a call of `greatest` or `least`.
-positional fn is_end(c: &Writing.Writer, node: u32) -> bool {
-  let callee = c.s.first(node)
-  if c.s.kind(node) != .Invoke or c.s.kind(callee) != .Name { return false }
-  let what = c.s.called(c.s.name(callee, 0))
-  return what.means == .built_in and Builtins.row(what.at).does == .end
+  return any(for at in node..max(node, c.s.tree.node(node).next) where is_built_in(&c, at, .end))
 }
 
 // Whether [node] is the name of a constant with elements.
@@ -2208,8 +2204,7 @@ positional fn both(a: Bare, b: Bare) -> Bare {
 // [nested_bare] of the operator [node], whose left side says [a].
 positional fn bare_beside(c: &Writing.Writer, node: u32, a: Bare) -> Bare {
   let sign = c.s.own(node)
-  let is_question = sign == "==" or sign == "!=" or sign == "<" or sign == ">" or sign == "<=" or sign == ">="
-  if is_question or sign == "and" or sign == "or" { return .no }
+  if asks_truth(sign) { return .no }
   let b = nested_bare(&c, c.s.part(node, 1)) else .no
   if sign != "<<" and sign != ">>" { return both(a, b) }
   // The count says nothing of the type.
@@ -2366,9 +2361,7 @@ export positional fn is_cut(c: &Writing.Writer, node: u32) -> bool {
 /// Whether [node] is a `clamp(x)`, which takes the ends of its place.
 export positional fn is_clamp(c: &Writing.Writer, node: u32) -> bool {
   let one = Typing.ungrouped(&c.s, node)
-  if c.s.kind(one) != .Invoke or c.s.kind(c.s.first(one)) != .Name or c.s.count(c.s.part(one, 1)) != 1 { return false }
-  let what = c.s.called(c.s.name(c.s.first(one), 0))
-  return what.means == .built_in and Builtins.row(what.at).does == .clamp
+  return c.s.kind(one) == .Invoke and c.s.count(c.s.part(one, 1)) == 1 and is_built_in(&c, one, .clamp)
 }
 
 /// Whether [node] is the word `none` where a value of [type] is due that can be missing. Only a local of that name

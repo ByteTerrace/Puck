@@ -464,9 +464,9 @@ export fn describe(w: &Texts.Writer, fault: &Call) {
     }
     memory {
       w.write("an access to memory at address 0x")
-      let bytes = stack([u8; 8])
-      unsafe { store(u64, bytes, bswap(u64(fault.address))) }
-      w.write_hex(bytes)
+      let digits = stack([u8; Texts.longest_number])
+      let at = unsafe { u64(fault.address) }
+      w.write(Texts.hexadecimal(value = at, least = 16, capitals = false, to = digits))
       w.write(", which the process cannot use in this way")
     }
     division { w.write("a division by zero, or one whose quotient does not fit its type") }

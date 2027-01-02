@@ -412,9 +412,6 @@ positional fn model_of(family: GamepadModels.Family) -> [u8] {
     else { "" }
   }
 }
-positional fn whole(m: &Shell.Shell, value: i64) -> [u8] {
-  return m.room.copy(Texts.decimal(value, stack([u8; Texts.longest_number])))
-}
 
 // Looks up in all ticks which gamepad each player holds.
 positional fn find_models(m: &Shell.Shell, w: &Writing, ticks: [u8]) {
@@ -447,7 +444,7 @@ positional fn write_all(m: &Shell.Shell, w: &Writing, ticks: [u8], apart: [Apart
   while next_tick(&r, &one) bound greatest(u32) {
     while next < length(apart) bound greatest(u32) {
       if apart[next].tick > one.number { break }
-      line(&m, &w, one.number, ["seat", w.family, whole(&m, apart[next].seat), m.room.hex(apart[next].bytes)])
+      line(&m, &w, one.number, ["seat", w.family, m.room.decimal(apart[next].seat), m.room.hex(apart[next].bytes)])
       next += 1
     }
     move_players(&m, &w, &one.players)
@@ -486,7 +483,7 @@ positional fn write_player(
   own: Held,
   is_gamepad: bool,
 ) {
-  let name = whole(&m, person + 1)
+  let name = m.room.decimal(person + 1)
   if not own.here {
     if w.is_there[person] { line(&m, &w, tick, ["leave", name]) }
     w.is_there[person] = false
@@ -615,7 +612,7 @@ positional fn write_desk(
   }
   // What a text cannot say goes in as bytes ([compare]).
   if (now.moved.x != 0 or now.moved.y != 0) and max(abs(now.moved.x), abs(now.moved.y)) <= 32767 {
-    line(&m, &w, tick, ["mouse", whole(&m, now.moved.x), whole(&m, now.moved.y)])
+    line(&m, &w, tick, ["mouse", m.room.decimal(now.moved.x), m.room.decimal(now.moved.y)])
   }
   if now.wheel != 0 or now.wheel_across != 0 {
     let up: fixed64 = fixed64(clamp(now.wheel, -24000, 24000)) / 120
@@ -626,7 +623,7 @@ positional fn write_desk(
 
 positional fn key_name(m: &Shell.Shell, key: u32) -> [u8] {
   let name = Controls.name(key)
-  return if name == "" then whole(&m, key) else name
+  return if name == "" then m.room.decimal(key) else name
 }
 
 // What went down, each with its time in the tick.

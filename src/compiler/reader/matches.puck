@@ -232,7 +232,7 @@ positional fn named_arm(c: &Writing.Writer, m: &Asked, arm: u32, region: u32, to
   var one = c.s.first(arm)
   var last = nowhere
   while one != nowhere and c.s.kind(one) != .Block and c.s.kind(one) != .Bindings bound nowhere {
-    let name = c.s.tree.tokens.text(Settling.last_token(&c, one))
+    let name = Naming.last_name(&c.s, one)
     let run = c.s.run(name)
     let nth = first_position(for part in parts where part.name == run) else nowhere
     let kind = c.s.kind(one)

@@ -958,12 +958,6 @@ positional fn how_of(r: &Git.Repository) -> GitStacks.How {
   )
 }
 
-positional fn push_id(s: &Refs, to: &Lists.List(u8), id: GitIds.Id, naming: GitIds.Naming) {
-  let bytes = stack([u8; GitIds.most_bytes])
-  GitIds.write(id, naming, bytes)
-  s.room.push_all(&to, bytes[0..GitIds.bytes_of(naming)])
-}
-
 // Puts the row that says what [one] is behind [rows]. Without an object and a target it is gone.
 positional fn push_ref(s: &Refs, rows: &Lists.List(GitStacks.Row), one: Ref, naming: GitIds.Naming) {
   let value = stack(Lists.List(u8))
@@ -973,10 +967,10 @@ positional fn push_ref(s: &Refs, rows: &Lists.List(GitStacks.Row), one: Ref, nam
     GitTables.put_text(&s.room, &value, one.target)
   } else if not GitIds.is_nothing(one.id) {
     kind = GitTables.one_name
-    s.push_id(&value, one.id, naming)
+    GitIds.put(&s.room, &value, one.id, naming)
     if not GitIds.is_nothing(one.peeled) {
       kind = GitTables.two_names
-      s.push_id(&value, one.peeled, naming)
+      GitIds.put(&s.room, &value, one.peeled, naming)
     }
   }
   s.room.push(&rows, GitStacks.Row(key = one.name, kind = kind, value = value.used()))
@@ -1208,26 +1202,23 @@ positional fn push_log(
   if not is_logged(&r, name) and not s.has_log(&r, name) { return }
   let who = GitObjects.person_of(s.who_of(note))
   let value = stack(Lists.List(u8))
-  s.push_id(&value, before, r.naming)
-  s.push_id(&value, after, r.naming)
+  GitIds.put(&s.room, &value, before, r.naming)
+  GitIds.put(&s.room, &value, after, r.naming)
   GitTables.put_text(&s.room, &value, who.name)
   GitTables.put_text(&s.room, &value, who.mail)
   GitTables.put_number(&s.room, &value, u64(max(who.time, 0)))
   // The form asks for minutes here. Git writes the digits as people do, 130 for `+0130`, and reads them so.
   let minutes = clamp(who.zone, -6000, 6000)
   let zone = minutes / 60 * 100 + minutes % 60
-  let digits = u32(zone & 0xFFFF)
-  s.room.push(&value, wrap(u8(digits >> 8)))
-  s.room.push(&value, wrap(u8(digits & 255)))
-  let line = s.room.copy(one_line(note.what, how_of(&r).table.block / 2))
+  s.room.push_bytes(&value, bswap(u16(zone & 0xFFFF)))
+  // The start of the words that fits well into a block.
+  let most = how_of(&r).table.block / 2
+  let line = s.room.copy(Texts.trimmed_end(note.what[0..min(length(note.what), most)]))
   for i in 0..length(line) { if line[i] == '\n' { line[i] = ' ' } }
   GitTables.put_text(&s.room, &value, s.room.joined(stack([line, "\n"])))
   let key = s.log_key(name, s.sides[side].next_change())
   s.room.push(&rows, GitStacks.Row(part = GitTables.logs, key = key, kind = GitTables.one_name, value = value.used()))
 }
-
-// The start of [text] that has at most [most] bytes, and no blanks at its end.
-positional fn one_line(text: [u8], most: u32) -> [u8] { return Texts.trimmed_end(text[0..min(length(text), most)]) }
 
 positional fn has_log(s: &Refs, r: &Git.Repository, name: [u8]) -> bool {
   let w = stack(GitStacks.Walk)

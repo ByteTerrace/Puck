@@ -68,13 +68,13 @@ import Arenas
 import Edited
 import Evaluator
 import Facts
-import Interpreter
 import IselRanges
 import Kinds
 import Lists
 import OwnBuffers
 import Pir
 import PirText
+import RunTrials
 import Supplies
 import Texts
 import Verifier
@@ -2603,29 +2603,20 @@ export enum Trial: u8 {
 }
 
 const trial_bytes: u32 = 2048
-const trial_base: u64 = 4096
 // So many bytes into the memory the first row begins. The second one begins that many behind the middle or around the
 // first.
 const trial_row: u32 = 512
 
-// What a loop gave: what it gathered, and how far it counted.
-struct Gave { all: u128 counted: u128 }
+/// What the first function of a trial gave: what it gathered, and a count.
+export struct Gave { all: u128 counted: u128 }
 
-// Runs the first function of [m] with the numbers [given]. Returns what it gives, or `none` where it stops for another
-// reason.
-positional fn ran(m: &Pir.Module, memory: &[u8], given: [u64; 4], from: &Arenas.Arena) -> Gave? {
-  let r = stack(Interpreter.Run)
-  r.module = m
-  r.memory = memory
-  r.base = trial_base
-  r.left = 1 << 20
-  if not Interpreter.open(r = &r, from = &from.source) { return none }
-  let own = r.arguments(4, &from.source) else { return none }
-  for k in 0..4 { own[k] = given[k] else { return none } }
-  if r.enter(0, &from.source) != .none or r.go(&from.source) != .done { return none }
-  let gives = r.handed()
-  if length(gives) != 2 { return none }
-  return Gave(all = gives[0], counted = gives[1])
+/// Runs the first function of [m] with the numbers [given], in a memory that begins at [RunTrials.trial_base]. Returns
+/// the two numbers that it gives, or `none` where it stops otherwise.
+export positional fn ran(m: &Pir.Module, memory: &[u8], given: [u64; 4], from: &Arenas.Arena) -> Gave? {
+  let made = stack(RunTrials.Ended)
+  RunTrials.ran(&m, memory, given, &from, &made)
+  if made.how != .done or made.count != 2 { return none }
+  return Gave(all = made.gives[0], counted = made.gives[1])
 }
 
 /// What the memory of a trial holds.
@@ -2724,7 +2715,7 @@ export positional fn compares(t: &Trying, holds: Holds, b: u32, first: u64, unti
     if holds != .bytes { memory[k] = wrap(u8((word_at(holds, k / 8) >> (8 * (k % 8))) & 0xFF)) }
     other[k] = memory[k]
   }
-  let given = stack([trial_base + trial_row, trial_base + b, first, until])
+  let given = stack([RunTrials.trial_base + trial_row, RunTrials.trial_base + b, first, until])
   var right = Gave(all = 0, counted = 0)
   var stops = false
   if let gave = ran(&m, &memory, given, &from) { right = gave } else { stops = true }
@@ -2979,9 +2970,7 @@ positional fn loops_of(how: u32 in 0..20, nth: u32 in 0..8, masks: bool) -> u32?
   if not Pir.show(of = &m, function = f, to = &body) { return none }
   c.read(&body)
   let _ = run(&c, masks, body.params, false)
-  var loops: u32 = 0
-  for at in c.order(0) { if c.step(at).op == .loop { loops = sat(loops + 1) } }
-  return loops
+  return u32(count(for at in c.order(0) where c.step(at).op == .loop))
 }
 
 // With masks the blocks do every turn of such a loop, so none is left for the rest, and what stands behind reads what

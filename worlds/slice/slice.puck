@@ -866,7 +866,6 @@ const labels: [[u8; 20]] = [
   "  TOO MANY   RETRY  ",
   "       FAULT        ",
 ]
-const powers: [u32] = [1000, 100, 10, 1]
 pass signs: graphics(screen, clear = (0.004, 0.011, 0.032, 1)) {
   vertex(i: vertex_index, n: instance_index) -> (position, local: float32x2, mask: u32, ink: float32x3) {
     let row = n / 20
@@ -884,16 +883,16 @@ pass signs: graphics(screen, clear = (0.004, 0.011, 0.032, 1)) {
       }
       if u32(latest(fault.rule)) != 0 { label = 10 }
     }
-    var code = shown(labels[min(label, length(labels) - 1)][col])
+    let code = shown(labels[min(label, length(labels) - 1)][col])
+    var mask = DotLetters.dots(code = code)
     if code == '0' {
       let value = if label == 1 then latest(shares)
           else if label == 2 then latest(won)
           else if label == 7 then latest(count)
           else latest(fair)
       let last = if label == 1 then 5 else if label == 2 then 13 else if label == 7 then 14 else 9
-      code = '0' + (value / powers[clamp(3 + col - last, 0, 3)]) % 10
+      mask = DotLetters.digit(value = value, place = u32(clamp(last - col, 0, 3)), least = 4)
     }
-    let mask = DotLetters.dots(code = code)
     let local: float32x2 = (ends[i].x * 2 - 1, ends[i].y)
     let centre: float32 = if row == 0 then -0.6 else if row == 2 then 0.6 else 0
     let y: float32 = if row == 3 then 0.94 else -0.94

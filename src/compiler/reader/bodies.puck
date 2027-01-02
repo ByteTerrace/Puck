@@ -473,6 +473,14 @@ positional fn binds_test(c: &Writing.Writer, test: u32, part: u32) {
   Lettings.names(&c, nameable(&c, found, part), type, test, part, token, false, is_sum)
 }
 
+// Gives the name at the token [token] the block [own] that a call can leave out, in the way where it is there.
+positional fn declares_there(c: &Writing.Writer, own: Draft.Local, token: u32) {
+  var there = own
+  there.can_miss = false
+  there.is_gone = false
+  let _ = Designating.declare(&c, there, token)
+}
+
 // `if let y = x { } else { }`.
 positional fn branch_there(c: &Writing.Writer, node: u32, test: u32) {
   let body = c.s.part(node, 1)
@@ -486,10 +494,7 @@ positional fn branch_there(c: &Writing.Writer, node: u32, test: u32) {
     if local != nowhere and own.stands == .block {
       let asked = Branches.asks_block(&c, node, own)
       Branches.enters(&c, asked)
-      var there = own
-      there.can_miss = false
-      there.is_gone = false
-      let _ = Designating.declare(&c, there, token)
+      declares_there(&c, own, token)
       block(&c, body)
       Branches.leaves(&c, asked)
       c.draft.end_names(asked.names)
@@ -741,12 +746,7 @@ positional fn branch_way(
   for k: u32 in 0..2 {
     // The first way of an `if let` is open since [Branches.tries], for what it opens is read in it.
     if not is_let or k != 0 { Branches.enters(&c, inner) }
-    if is_left_out and k == 0 {
-      var there = own
-      there.can_miss = false
-      there.is_gone = false
-      let _ = Designating.declare(&c, there, sat(c.s.tree.node(test).first + 1))
-    }
+    if is_left_out and k == 0 { declares_there(&c, own, sat(c.s.tree.node(test).first + 1)) }
     if is_let and k == 0 { binds_test(&c, test, part) }
     let way = c.s.part(node, k + 1)
     ways[k] = if c.s.kind(way) == .If then branch_way(&c, inner.at, way, due, is_placed)
@@ -1089,7 +1089,7 @@ positional fn invoked(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found
       } else {
         let _ = routed(&c, node, Invocations.on_value(&c, callee, led), led, want)
       }
-      Dotting.end_nobody(&c, gone)
+      Stirring.over(&c, gone)
       return Writing.Found(is = .nothing)
     }
     route = Invocations.on_value(&c, callee, led)
@@ -1976,10 +1976,7 @@ positional fn choice(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found 
     let own = c.draft.locals.get(local) else Draft.Local()
     if local != nowhere and own.stands == .block {
       Choosing.begins_given(&c, &state, node, want, own)
-      var there = own
-      there.can_miss = false
-      there.is_gone = false
-      let _ = Designating.declare(&c, there, sat(c.s.tree.node(head).first + 1))
+      declares_there(&c, own, sat(c.s.tree.node(head).first + 1))
     } else {
       Choosing.begins_tried(&c, &state, node, want, tested)
       binds_test(&c, head, tested)

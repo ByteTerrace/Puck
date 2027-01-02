@@ -87,19 +87,17 @@ export positional fn next(r: &Reader, c: &Http.Connection) -> Kind {
 
 /// Returns the line of [r] without the end of line that most have.
 export positional fn text(r: &Reader) -> [u8] {
-  if not Texts.ends_with(text = r.line, end = "\n") { return r.line }
-  return r.line[0..sat(length(r.line) - 1)]
+  return Texts.without_end(text = r.line, end = "\n") else r.line
 }
 
 /// Puts a line with [parts] behind [to].
 export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), parts: [[u8]]) {
   var count: u64 = 4
   for part in parts { count += length(part) }
-  for i in 0..4 { room.push(&to, digit(u32((count >> (12 - 4 * i)) & 15))) }
+  let digits = stack([u8; Texts.longest_number])
+  room.push_all(&to, Texts.hexadecimal(value = count & 0xFFFF, least = 4, capitals = false, to = digits))
   for part in parts { room.push_all(&to, part) }
 }
-
-positional fn digit(value: u32 in 0..=15) -> u8 { return if value < 10 then '0' + u8(value) else 'a' - 10 + u8(value) }
 
 /// Puts the sign `0000` behind [to], or `0001`.
 export positional fn put_flush(room: &Supplies.Supply, to: &Lists.List(u8)) { room.push_all(&to, "0000") }

@@ -379,7 +379,7 @@ fn opened(name: [u8; 32], to: &Texts.Cursor) -> Outcome {
 export fn is_channel_name(text: [u8]) -> bool {
   return length(text) > 0
       and length(text) <= channel_most
-      and all(for c in text { (c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c == '-' })
+      and all(for c in text { (c >= 'a' and c <= 'z') or Texts.is_digit(c = c) or c == '-' })
 }
 
 /// Where a server is, both numbers as the processor has them.

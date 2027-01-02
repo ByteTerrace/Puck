@@ -20,15 +20,12 @@ export positional fn mul(a: i32, b: i32) -> i32 { return wrap((i64(a) * b) >> 16
 
 /// The quotient, rounded towards zero, or the end of the numbers on that side if it is too large for them.
 export positional fn div(a: i32, b: i32) -> i32 {
-  if size_of(a) >> 14 >= size_of(b) or b == 0 { return if (a ^ b) < 0 then least(i32) else greatest(i32) }
+  if magnitude(a) >> 14 >= magnitude(b) or b == 0 { return if (a ^ b) < 0 then least(i32) else greatest(i32) }
   return wrap((i64(a) * 65536) / b)
 }
 
-// The size of a number, but for the least one, which stays below zero.
-positional fn size_of(a: i32) -> i32 { return if a < 0 then wrap(-a) else a }
-
 /// The size of [a], where the least number has none and stays.
-export positional fn magnitude(a: i32) -> i32 { return size_of(a) }
+export positional fn magnitude(a: i32) -> i32 { return if a < 0 then wrap(-a) else a }
 
 example {
   mul(3 * unit, unit / 2) == 98304
@@ -93,8 +90,8 @@ example {
 
 /// A length that is nearly that of the way `(dx, dy)`.
 export positional fn about_distance(dx: i32, dy: i32) -> i32 {
-  let x = size_of(dx)
-  let y = size_of(dy)
+  let x = magnitude(dx)
+  let y = magnitude(dy)
   return if x < y then wrap(x + y - (x >> 1)) else wrap(x + y - (y >> 1))
 }
 example { about_distance(3 * unit, -4 * unit) == 360448 }

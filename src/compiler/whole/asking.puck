@@ -997,7 +997,7 @@ positional fn tell(a: &Answer, m: &Shell.Shell, n: Symbols.Name) {
   if is_item and kind == .Constant {
     let worth = looked(&a, &m, Commands.deep_crew(&m), n.page, n.of).worth
     let text = a.slice(n.page, a.span(n.page, n.item).start, a.span(n.page, n.item).end)
-    if worth != "" and not Texts.ends_with(text = text, end = m_joined(&a, "= ", worth)) {
+    if worth != "" and not Texts.ends_with(text = text, end = a.book.now.table.room.joined(["= ", worth])) {
       a.say("  It is worth `")
       a.say(worth)
       a.say("`.\n")
@@ -1151,13 +1151,6 @@ positional fn say_rest(a: &Answer, n: Symbols.Name, pages: [u32]) {
     }
     a.say("\n")
   }
-}
-
-positional fn m_joined(a: &Answer, first: [u8], second: [u8]) -> [u8] {
-  let all = stack(Lists.List(u8))
-  a.book.now.table.room.push_all(&all, first)
-  a.book.now.table.room.push_all(&all, second)
-  return all.used()
 }
 
 positional fn say_calls(a: &Answer, n: Symbols.Name) {

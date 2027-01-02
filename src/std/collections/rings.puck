@@ -532,8 +532,6 @@ property(capacity: u32 in 0..=wide) {
   }
 }
 
-positional fn same(a: u32?, b: u32?) -> bool { return a == b }
-
 // A flat list shifts on each removal. Its order and length say what every ring operation should see.
 property(steps: [u32; 64], capacity: u32 in 0..=9, start: u32 in 0..=9) {
   let ring = stack(Ring(memory = &stack([u32; 9])[0..capacity], head = min(start, capacity)))
@@ -551,7 +549,7 @@ property(steps: [u32; 64], capacity: u32 in 0..=9, start: u32 in 0..=9) {
       if capacity == 0 {
         lost == item
       } else {
-        if free == 0 { same(lost, list.remove(0)) } else { lost == none }
+        if free == 0 { lost == list.remove(0) } else { lost == none }
         list.push(item)
       }
     } else if kind == 4 {
@@ -572,7 +570,7 @@ property(steps: [u32; 64], capacity: u32 in 0..=9, start: u32 in 0..=9) {
       for i in 0..filled { list.push(i) }
       not ring.commit(greatest(u32)) and not ring.commit(greatest(u64))
     } else if kind < 8 {
-      same(ring.pop(), list.remove(0))
+      ring.pop() == list.remove(0)
     } else if kind == 8 {
       ring.set(index = index, item = item) == list.set(index = index, item = item)
     } else if kind == 9 {
@@ -590,8 +588,8 @@ property(steps: [u32; 64], capacity: u32 in 0..=9, start: u32 in 0..=9) {
       list.clear()
     }
     length(ring.memory) == capacity and ring.count == list.count
-    same(ring.last(), list.last()) and same(ring.get(index), list.get(index))
-    for i in 0..list.count { same(ring.get(i), list.get(i)) }
+    ring.last() == list.last() and ring.get(index) == list.get(index)
+    for i in 0..list.count { ring.get(i) == list.get(i) }
     let parts = ring.used()
     let cut = length(parts.first)
     let flat = list.used()

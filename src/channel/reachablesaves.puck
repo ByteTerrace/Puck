@@ -242,18 +242,12 @@ positional fn read(p: &Publishing.Publisher, m: &Program.Program, folder: [u8], 
   // A file that cannot be read is as good as none: then the server is asked.
   let path_here = m.room.joined([folder, "/o/", name])
   let bytes = FileSystem.read(path_here, Papers.most_object, &m.room, stack(SystemErrors.Failure)) else ""
-  if is_named(&m, bytes, name) { return bytes }
+  if Papers.digest_text(&m.room, bytes) == name { return bytes }
   let held = stack(Publishing.Answer)
   let path = m.room.joined(["/o/", name])
   if not p.ask(m = &m, method = "GET", target = path, headers = "", body = "", to = &held) { return none }
-  if held.status != u32(HttpMessages.Status.ok) or not is_named(&m, held.body, name) { return none }
+  if held.status != u32(HttpMessages.Status.ok) or Papers.digest_text(&m.room, held.body) != name { return none }
   return held.body
-}
-
-positional fn is_named(m: &Program.Program, bytes: [u8], name: [u8]) -> bool {
-  let hash = stack([u8; 32])
-  Sha256.hash(data = bytes, out = hash)
-  return m.room.hex(hash) == name
 }
 
 positional fn open(m: &Program.Program, name: u256, bytes: [u8], table: [u8], who: [u8], to: &Plans.Plan) -> bool {

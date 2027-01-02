@@ -32,7 +32,7 @@ export positional fn all(r: &TrialRuns.Run, system: &Pages.System) {
   let j = &TrialRuns.new_job(&r)[0] else { return }
   let heap = stack(Heaps.Heap)
   let _ = heap.open(by = &system)
-  let top = path(&r, "git")
+  let top = TrialRuns.path(&r, "git")
   let why = stack(SystemErrors.Failure)
   let _ = FileSystem.remove_all(top, &TrialRuns.side(&r)[0].room, &why)
   let _ = FileSystem.create_folder(top, &why)
@@ -43,10 +43,6 @@ export positional fn all(r: &TrialRuns.Run, system: &Pages.System) {
   leftovers(&r, &j, &system, &heap.source)
   pushes(&r, &j, &heap.source)
   TrialRuns.end_job(&j)
-}
-
-positional fn path(r: &TrialRuns.Run, name: [u8]) -> [u8] {
-  return TrialRuns.side(&r)[0].room.joined([r.folder, "/", name])
 }
 
 positional fn is_there(at: [u8]) -> bool {
@@ -121,7 +117,7 @@ positional fn fetches(
 // A server that means well, so that the trials below are refused for what is wrong in them.
 positional fn right(r: &TrialRuns.Run, j: &Jobs.Job, system: &Pages.System, from: &Memory.Source) {
   let why = stack(GitTroubles.Trouble)
-  let top = path(&r, "git/right")
+  let top = TrialRuns.path(&r, "git/right")
   hold(&r, "a copy of a repository", clones(&r, &j, "right", top, false, &system, &from, &why), &why)
   let file = text_of(&r, TrialRuns.side(&r)[0].room.joined([top, "/a"]))
   TrialRuns.hold(&r, "has its files", file == "hello\n", file)
@@ -155,12 +151,12 @@ positional fn hostile(r: &TrialRuns.Run, j: &Jobs.Job, system: &Pages.System, fr
   // A repository that has something already, for a fetch.
   let own = stack(Git.Repository)
   let refs = stack(GitRefs.Refs)
-  let top = path(&r, "git/own")
+  let top = TrialRuns.path(&r, "git/own")
   let is_made = own.create(top, Git.Shape(form = .files), Git.User(), &from, &why)
   hold(&r, "a repository of its own", is_made, &why)
   refs.open(&from)
   for one in cases {
-    let folder = path(&r, j2.room.joined(["git/", one.what]))
+    let folder = TrialRuns.path(&r, j2.room.joined(["git/", one.what]))
     for is_bare in stack([false, true]) {
       let is_done = clones(&r, &j, one.what, folder, is_bare, &system, &from, &why)
       let said = GitTroubles.said_of(&why, .sha1, stack([u8; GitTroubles.longest]))
@@ -209,7 +205,7 @@ positional fn begins(
   from: &Memory.Source,
 ) {
   let why = stack(GitTroubles.Trouble)
-  let top = path(&r, name)
+  let top = TrialRuns.path(&r, name)
   let is_done = clones(&r, &j, what, top, false, &system, &from, &why) and own.open(top, Git.User(), &from, &why)
   hold(&r, TrialRuns.side(&r)[0].room.joined(["a copy of ", what]), is_done, &why)
   refs.open(&from)
@@ -233,7 +229,7 @@ const far_main = "refs/remotes/origin/main"
 // References that cannot be here, or not beside the others.
 positional fn names(r: &TrialRuns.Run, j: &Jobs.Job, system: &Pages.System, from: &Memory.Source) {
   let why = stack(GitTroubles.Trouble)
-  let folder = path(&r, "git/names")
+  let folder = TrialRuns.path(&r, "git/names")
   let is_twice = clones(&r, &j, "twice", folder, false, &system, &from, &why)
   hold(&r, "a copy with one name for two", not is_twice and why.kind == .refused, &why)
   TrialRuns.hold(&r, "  leaves nothing", not is_there(folder), folder)
@@ -297,17 +293,17 @@ positional fn ends(r: &TrialRuns.Run, j: &Jobs.Job, system: &Pages.System, from:
   begins(&r, &j, "right", "git/ends", &own, &refs, &system, &from)
   hold(&r, "a fetch with a line that cuts", fetches(&r, &j, "next-cuts", &own, &refs, &system, &from, &why), &why)
   TrialRuns.hold(&r, "  has all of the history", count_of(&own, &refs, far_main, &from) == 2, "")
-  TrialRuns.hold(&r, "  and it ends nowhere", not is_there(path(&r, "git/ends/.git/shallow")), "")
+  TrialRuns.hold(&r, "  and it ends nowhere", not is_there(TrialRuns.path(&r, "git/ends/.git/shallow")), "")
   refs.close()
   own.close()
 
-  let folder = path(&r, "git/tree")
+  let folder = TrialRuns.path(&r, "git/tree")
   let is_cut = clones(&r, &j, "cuts-tree", folder, false, &system, &from, &why)
   hold(&r, "a history that ends at a tree", not is_cut and why.kind == .damaged, &why)
   TrialRuns.hold(&r, "  leaves nothing", not is_there(folder), folder)
   why = GitTroubles.Trouble()
   begins(&r, &j, "cuts-first", "git/first", &own, &refs, &system, &from)
-  let is_whole = not is_there(path(&r, "git/first/.git/shallow"))
+  let is_whole = not is_there(TrialRuns.path(&r, "git/first/.git/shallow"))
   TrialRuns.hold(&r, "  ends nowhere at its first commit", is_whole, "")
   refs.close()
   own.close()
@@ -315,7 +311,7 @@ positional fn ends(r: &TrialRuns.Run, j: &Jobs.Job, system: &Pages.System, from:
   let cut = stack(Git.Repository)
   let cut_refs = stack(GitRefs.Refs)
   begins(&r, &j, "next-whole", "git/cut", &cut, &cut_refs, &system, &from)
-  let list = path(&r, "git/cut/.git/shallow")
+  let list = TrialRuns.path(&r, "git/cut/.git/shallow")
   let before = text_of(&r, list)
   TrialRuns.hold(&r, "  has one commit", before != "" and count_of(&cut, &cut_refs, "HEAD", &from) == 1, before)
   let is_done = fetches(&r, &j, "next-lies", &cut, &cut_refs, &system, &from, &why)
@@ -334,7 +330,7 @@ positional fn leftovers(r: &TrialRuns.Run, j: &Jobs.Job, system: &Pages.System, 
   let why = stack(GitTroubles.Trouble)
   let own = stack(Git.Repository)
   let refs = stack(GitRefs.Refs)
-  hold(&r, "a new repository", own.create(path(&r, "git/left"), Git.Shape(), Git.User(), &from, &why), &why)
+  hold(&r, "a new repository", own.create(TrialRuns.path(&r, "git/left"), Git.Shape(), Git.User(), &from, &why), &why)
   refs.open(&from)
   // The tree that the commit names, made by hand and not written.
   let file = GitIds.of(.sha1, .blob, "hello\n") else GitIds.Id()
@@ -375,7 +371,7 @@ positional fn pushes(r: &TrialRuns.Run, j: &Jobs.Job, from: &Memory.Source) {
   let why = stack(GitTroubles.Trouble)
   let own = stack(Git.Repository)
   let refs = stack(GitRefs.Refs)
-  let is_open = own.open(path(&r, "git/ends"), Git.User(), &from, &why)
+  let is_open = own.open(TrialRuns.path(&r, "git/ends"), Git.User(), &from, &why)
   hold(&r, "a repository to push from", is_open, &why)
   refs.open(&from)
   let anyone = stack(Credentials.Credential)

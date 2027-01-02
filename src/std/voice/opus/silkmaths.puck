@@ -371,6 +371,48 @@ export positional fn inner_prod_aligned(in_vec1: [i16], in_vec2: [i16], len: i32
   return OpusPitches.inner_prod(in_vec1, in_vec2, len)
 }
 
+/// See `silk_RAND` of the reference.
+export positional fn rand(seed: i32) -> i32 { return wrap(907633515 + seed * 196314165) }
+
+example { rand(0) == 907633515 and rand(1) == 1103947680 }
+
+/// Returns what the short-term predictor [coef16] of [order] 10 or 16 says in Q10 from the samples of [buf32] that end
+/// at [buf32_at], the newest one with the first factor.
+export positional fn short_prediction(buf32: [i32], buf32_at: i32, coef16: [i16], order: i32) -> i32 {
+  // Starts at half the order, since each product rounds down.
+  var out: i32 = order >> 1
+  out = OpusMaths.smlawb(out, buf32[buf32_at], coef16[0]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 1], coef16[1]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 2], coef16[2]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 3], coef16[3]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 4], coef16[4]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 5], coef16[5]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 6], coef16[6]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 7], coef16[7]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 8], coef16[8]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 9], coef16[9]) else 0
+  if order == 16 {
+    out = OpusMaths.smlawb(out, buf32[buf32_at - 10], coef16[10]) else 0
+    out = OpusMaths.smlawb(out, buf32[buf32_at - 11], coef16[11]) else 0
+    out = OpusMaths.smlawb(out, buf32[buf32_at - 12], coef16[12]) else 0
+    out = OpusMaths.smlawb(out, buf32[buf32_at - 13], coef16[13]) else 0
+    out = OpusMaths.smlawb(out, buf32[buf32_at - 14], coef16[14]) else 0
+    out = OpusMaths.smlawb(out, buf32[buf32_at - 15], coef16[15]) else 0
+  }
+  return out
+}
+
+/// Does the same for the long-term predictor of 5 factors, from [coef_at] of [coef_q14] on.
+export positional fn long_prediction(buf32: [i32], buf32_at: i32, coef_q14: [i16], coef_at: i32) -> i32 {
+  var out: i32 = 2        // since each product rounds down
+  out = OpusMaths.smlawb(out, buf32[buf32_at], coef_q14[coef_at]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 1], coef_q14[coef_at + 1]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 2], coef_q14[coef_at + 2]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 3], coef_q14[coef_at + 3]) else 0
+  out = OpusMaths.smlawb(out, buf32[buf32_at - 4], coef_q14[coef_at + 4]) else 0
+  return out
+}
+
 /// See `silk_inner_prod16_c` of the reference.
 export positional fn inner_prod16(in_vec1: [i16], in_vec2: [i16], len: i32) -> i64 {
   var sum_: i64 = 0

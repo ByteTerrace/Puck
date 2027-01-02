@@ -44,8 +44,8 @@ export fn read_list(to: &[u32; named_most], text: [u8]) -> u32 in 0..=named_most
     var digits: u64 = 0
     let from = rest.rest[at + 2..] else { break }
     while digits < length(from) bound longest_text else { break } {
-      let one = Texts.parse_hexadecimal(text = from[digits..digits + 1]) else { break }
-      value = ((value << 4) | u32(one & 15)) & greatest(u16)
+      let one = Texts.hex_digit(c = from[digits]) else { break }
+      value = ((value << 4) | one) & greatest(u16)
       digits += 1
     }
     rest.rest = from[digits..]

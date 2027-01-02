@@ -4,6 +4,7 @@
 module Wipes
 import Fixeds
 import Pictures
+import Views
 
 export struct Wipe {
   goes: bool = false
@@ -13,14 +14,14 @@ export struct Wipe {
 }
 
 /// Keeps [screen] as the picture that goes.
-export positional fn begin(w: &Wipe, screen: [u8; Pictures.frame_bytes]) { for i in 0..64000 { w.from[i] = screen[i] } }
+export positional fn begin(w: &Wipe, screen: [u8; Pictures.frame_bytes]) {
+  Views.copy(to = &w.from, from = screen[0..64000])
+}
 
 /// Takes [screen] as the picture that comes, and puts the old one there again.
 export positional fn set_end(w: &Wipe, screen: &[u8; Pictures.frame_bytes], dice: &Fixeds.Dice) {
-  for i in 0..64000 {
-    w.to[i] = screen[i]
-    screen[i] = w.from[i]
-  }
+  Views.copy(to = &w.to, from = screen[0..64000])
+  Views.copy(to = &screen, from = w.from)
   w.rows[0] = -(Fixeds.draw(&dice) % 16)
   for i in 1..320 {
     let next: i32 = wrap(w.rows[i - 1] + Fixeds.draw(&dice) % 3 - 1)

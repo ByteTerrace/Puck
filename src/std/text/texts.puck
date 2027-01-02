@@ -124,6 +124,24 @@ workload(n: u32 in 1..=12, m: u32 in 0..=60) {
   read_until(r = &r, delimiter = ' ')
 }
 
+/// Does what [read_until] does where the delimiter is a text, such as `-->`: returns what stands before the next [part]
+/// and moves [r] past that one, or returns `none` and leaves [r] where it is if [part] stands nowhere in what is left.
+/// An empty [part] stands at once. It takes the time of [find].
+export fn read_until_text(r: &Cursor, part: [u8]) -> [u8]? {
+  let text = r.rest
+  let at = find(text = text, part = part) else { return none }
+  r.rest = text[at + length(part)..]
+  return text[0..at]
+}
+
+example {
+  let r = stack(Cursor(rest = "a- -->b-->"))
+  (r.read_until_text("-->") else "?") == "a- " and r.rest == "b-->"
+  r.read_until_text("<") == none and r.rest == "b-->"
+  (r.read_until_text("") else "?") == "" and r.rest == "b-->"
+  (r.read_until_text("-->") else "?") == "b" and r.rest == ""
+}
+
 /// Returns the text before the next [delimiter] and moves [r] past that, or returns all that is left if there is no
 /// such byte. So this goes through all lines, with or without an end behind the last one:
 ///
@@ -1039,6 +1057,15 @@ property(c: u8) {
   uppercase(c = c) == (if is_small then c - 32 else c)
 }
 
+/// Returns the number that the hexadecimal digit [c] is, in letters of either case, or `none` for another byte.
+export fn hex_digit(c: u8) -> u8 in 0..16? { return nibble(c = lowercase(c = c)) }
+
+// Each byte against the digits as they are written down, the small letters first.
+property(c: u8) {
+  let at = first_position(for d in "0123456789abcdefABCDEF" where d == c) else { return hex_digit(c = c) == none }
+  u32(hex_digit(c = c) else 16) == (if at < 16 then at else at - 6)
+}
+
 // ---- Numbers from text
 
 /// Returns the number that the decimal digits of [text] are, or `none` if [text] is anything else, or more than a `u64`
@@ -1102,7 +1129,7 @@ export fn parse_grouped(text: [u8]) -> u256? {
   let digits = text[(if is_hex or is_binary then 2 else 0)..] else ""
   for c in digits {
     if c == '_' { continue }
-    let digit = nibble(c = lowercase(c = c)) else { return none }
+    let digit = hex_digit(c = c) else { return none }
     if digit >= base { return none }
     n = n * base + digit else { return none }
     is_number = true
@@ -1193,7 +1220,7 @@ export fn parse_hexadecimal(text: [u8]) -> u128? {
   if text == "" { return none }
   var n: u128 = 0
   for c in text {
-    let digit = nibble(c = lowercase(c = c)) else { return none }
+    let digit = hex_digit(c = c) else { return none }
     n = n * 16 + digit else { return none }
   }
   return n

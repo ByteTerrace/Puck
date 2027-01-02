@@ -349,7 +349,7 @@ export positional fn read(g: &Games.Game, of: &Wads.Files, from: &[u8]) -> bool 
     Reach.put(&g, &mo)
     mo.floor_z = g.sectors[mo.sector].floor
     mo.ceiling_z = g.sectors[mo.sector].ceiling
-    if mo.player != 0 { g.players[(wrap(u32(mo.player) + 3)) & 3].thing = new }
+    if mo.player != 0 { g.players[Actors.player_of(&mo)].thing = new }
   }
   g.plats = 0
   g.ceilings = 0

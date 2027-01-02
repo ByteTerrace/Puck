@@ -28,10 +28,6 @@ tick {
   }
   leader = front(school = fish[..])
 }
-fn heading(of: float32x2) -> float32x2 {
-  let long = sqrt(of.x * of.x + of.y * of.y)
-  return if long > 0 then of / long else (0, 1)
-}
 fn hue(turns: float32) -> float32x3 {
   return (0.55, 0.55, 0.55) + (0.45, 0.45, 0.45) * cos_turns((turns, turns + 0.67, turns + 0.33))
 }
@@ -55,7 +51,7 @@ pass school: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3, place: float32x2) {
     let at = corner(i)
     // Compute heading in pixels and scale by window height so proportions survive aspect-ratio changes.
-    let ahead = heading(of = shown(fish[n].speed) * screen_size)
+    let ahead = Vectors.unit(v = shown(fish[n].speed) * screen_size) else (0, 1)
     let across = at.x * 0.6
     let turned = (at.y * ahead.x - across * ahead.y, at.y * ahead.y + across * ahead.x)
     let body = turned * 0.16 * screen_size.y / screen_size

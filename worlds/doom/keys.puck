@@ -2,6 +2,7 @@
 // version 2 or later. So is this file: see README.md in this folder.
 /// The keys as the game numbers them: a letter or a digit by its sign, and the others by numbers of their own.
 module Keys
+import Texts
 
 export const right: u8 = 0xAE
 export const left: u8 = 0xAC
@@ -43,7 +44,8 @@ export positional fn at_place(place: u32) -> u8 { return places[place] else 0 }
 /// What [key] writes, with a shift key or without.
 export positional fn sign_of(key: u8, with_shift: bool) -> u8 {
   if not with_shift { return key }
-  if key >= 'a' and key <= 'z' { return key - 32 }
+  let capital = Texts.uppercase(c = key)
+  if capital != key { return capital }
   let at = first_position(for c in plain where c == key) else { return key }
   return shifted[at]
 }

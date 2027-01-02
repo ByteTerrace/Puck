@@ -82,6 +82,16 @@ positional fn gives_alike(was: &Pir.Module, now: &Pir.Module, behind: i32 in -8.
   return true
 }
 
+// Has [body] show the rows that were poured for it into [of].
+positional fn takes_rows(body: &Pir.Body, of: &Pourings.Rows) {
+  body.steps = of.steps.used()
+  body.values = of.values.used()
+  body.regions = of.regions.used()
+  body.operands = of.operands.used()
+  body.numbers = of.numbers.used()
+  body.names = of.names.used()
+}
+
 // ---- The walk over one function, its clearing and its writing
 
 // What came of a pass with rationed memory.
@@ -129,12 +139,7 @@ positional fn walked(nth: u32 in 0..length(MemoryTrials.shapes), behind: i32 in 
   Clearings.run(&w.p)
   let to = stack(Pourings.Rows)
   if not Pourings.pour(&w.p, &body, &to) { return if w.p.room.short then .said else .silent }
-  body.steps = to.steps.used()
-  body.values = to.values.used()
-  body.regions = to.regions.used()
-  body.operands = to.operands.used()
-  body.numbers = to.numbers.used()
-  body.names = to.names.used()
+  takes_rows(&body, &to)
   Polishing.takes(&now, &room, 0, &body)
   if room.short { return .unread }
   if not RunTrials.verifies(&now, &from) { return .broken }
@@ -423,12 +428,7 @@ positional fn forked(left: u32) -> End {
   finder.room.open(&source)
   let to = stack(Pourings.Rows)
   if not Forks.run(&finder, &now, body, &to) { return if finder.room.short then .said else .silent }
-  body.steps = to.steps.used()
-  body.values = to.values.used()
-  body.regions = to.regions.used()
-  body.operands = to.operands.used()
-  body.numbers = to.numbers.used()
-  body.names = to.names.used()
+  takes_rows(&body, &to)
   let room = stack(Supplies.Supply)
   room.open(&from.source)
   Polishing.takes(&now, &room, 0, &body)

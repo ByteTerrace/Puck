@@ -171,14 +171,8 @@ export positional fn clear(spot: Spot) {
 /// Calls the function that begins [offset] bytes into the code with [frame], on a stack of its own, and says in [ended]
 /// how that ended. [ended] keeps its room for words.
 export positional fn run(host: Host, spot: Spot, offset: u32, frame: &[u8], ended: &Ended) {
-  ended.way = .returned
-  ended.count = 0
-  ended.address = 0
   ended.is_first = true
-  unsafe { lend(host, ended.seat, 0, address(frame), length(frame)) }
-  unsafe {
-    ended.line = call(at = host.call, target = spot.at + u64(offset), frame = address(frame), ended = address(ended))
-  }
+  run_again(host, spot, offset, frame, &ended)
 }
 
 /// Does what [run] does for a call behind one of [run] of the same function, on the stack that is there.

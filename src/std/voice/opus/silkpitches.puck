@@ -175,11 +175,6 @@ positional fn pitch_analysis_core(
     wrap(i += 1) else { return 0 }
   }
   let d_comp = stack([i16; 134])
-  i = 13
-  while i < 147 bound 65536 else { return 0 } {
-    d_comp[i - 13] = 0
-    wrap(i += 1)
-  }
   i = 0
   while i < length_d_srch bound 65536 else { return 0 } {
     d_comp[d_srch[i] - 13] = 1 else { return 0 }

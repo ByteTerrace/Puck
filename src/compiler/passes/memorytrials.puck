@@ -396,22 +396,22 @@ property(nth: u32 in 0..length(shapes), one: i32 in -8..=8, two: i32 in -8..=8, 
 // The passes do something with these, so that the comparisons above compare two different codes. A store is forwarded,
 // a store that nothing can read goes, a buffer goes, and a loop takes two turns in one.
 example {
-  remains(forwarded_alone, .load) == 0
-  remains(written_over, .store) == 1
-  remains(buffer_alone, .stack) == 0
-  remains(paired, .loop) == 8
+  remains(forwarded_alone, .load, true) == 0
+  remains(written_over, .store, true) == 1
+  remains(buffer_alone, .stack, true) == 0
+  remains(paired, .loop, true) == 8
 }
 
 // A store that no load can read goes, with the loop that did nothing else and the buffer that is only stored to. A loop
 // that writes all of a buffer before anything reads it leaves it nothing to clear.
 example {
-  walked(never_read, .store) == 1
-  walked(never_read, .loop) == 0
-  walked(never_read, .stack) == 0
-  walked(written_behind_the_loads, .store) == 2
-  walked(own_or_given, .store) == 1
-  walked(read_next_turn, .store) == 2
-  walked(filled_and_read, .store) == 2
+  remains(never_read, .store, false) == 1
+  remains(never_read, .loop, false) == 0
+  remains(never_read, .stack, false) == 0
+  remains(written_behind_the_loads, .store, false) == 2
+  remains(own_or_given, .store, false) == 1
+  remains(read_next_turn, .store, false) == 2
+  remains(filled_and_read, .store, false) == 2
   uncleared(filled_and_read) == 1
 }
 
@@ -420,16 +420,6 @@ example {
 example {
   uncleared(counted_and_read) == 1
   uncleared(counted_short) == 0
-}
-
-// What the walks alone leave of [op]: `Pairing` would have two turns of a loop in one, and two stores with them.
-positional fn walked(body: [u8], op: Pir.Op) -> u32? {
-  let from = stack(Arenas.Arena)
-  from.over(stack([u8; 1 << 14]))
-  let room = stack(Supplies.Supply)
-  room.open(&from.source)
-  let source = source_of(&room, body)
-  return RunTrials.left_of(source, op, Polishing.Order(), RunTrials.Stages(pairs = false, forks = false))
 }
 
 // A buffer that a loop fills and nothing reads.
@@ -568,14 +558,15 @@ const own_or_given: [u8] = """
   store %five, %q + 0
 """
 
-// What the passes leave of [op] in the function with the steps [body] ([RunTrials.left_of]).
-positional fn remains(body: [u8], op: Pir.Op) -> u32? {
+// What the passes leave of [op] in the function with the steps [body] ([RunTrials.left_of]). Without [pairs] that is
+// what the walks alone leave: `Pairing` would have two turns of a loop in one, and two stores with them.
+positional fn remains(body: [u8], op: Pir.Op, pairs: bool) -> u32? {
   let from = stack(Arenas.Arena)
   from.over(stack([u8; 1 << 14]))
   let room = stack(Supplies.Supply)
   room.open(&from.source)
   let source = source_of(&room, body)
-  return RunTrials.left_of(source, op, Polishing.Order(), RunTrials.Stages(forks = false))
+  return RunTrials.left_of(source, op, Polishing.Order(), RunTrials.Stages(pairs = pairs, forks = false))
 }
 
 // ---- Drawn functions

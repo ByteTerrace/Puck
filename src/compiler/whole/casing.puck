@@ -6,6 +6,7 @@
 /// the message (`by compose`), which programs ran before (`NAME.before.puck`), and which commands change the program,
 /// fail on it, print something of it or run a given instruction of it (`// puckc ..`, `NAME.after.puck`).
 module Casing
+import Arenas
 import Assembling
 import Checkouts
 import CommandLine
@@ -722,7 +723,7 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], marked
       continue
     }
     let asks = Expectations.command_of(one)
-    let line = with_folder(&m, asks.words, own)
+    let line = replaced(&m, asks.words, own_folder, own)
     let held = m.held_besides(line)
     // The settings stand right behind the name of the command: behind a `--` of the line they would be operands.
     let typed = split(&m, line)
@@ -775,18 +776,21 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], marked
   }
 }
 
-// The words of [line] with [folder] for each [own_folder].
-positional fn with_folder(m: &Shell.Shell, line: [u8], folder: [u8]) -> [u8] {
-  let made = stack(Lists.List(u8))
-  let rest = stack(Texts.Cursor(rest = line))
-  while true bound greatest(u32) {
-    let at = Texts.find(text = rest.rest, part = own_folder) else { break }
-    m.room.push_all(&made, rest.rest[0..at] else "")
-    m.room.push_all(&made, folder)
-    rest.rest = rest.rest[at + length(own_folder)..] else ""
-  }
-  m.room.push_all(&made, rest.rest)
-  return made.used()
+// [text] with [other] for each [part] of it.
+positional fn replaced(m: &Shell.Shell, text: [u8], part: [u8], other: [u8]) -> [u8] {
+  let most = sat(length(text) + sat(Texts.count_of(text, part) * length(other)))
+  let made = stack(Texts.Writer(to = m.room.zeros(most)))
+  made.write_replaced(text = text, part = part, with = other)
+  return made.written() else ""
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 12]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  replaced(&m, "a out/own/b out/own", "out/own", "out/longer") == "a out/longer/b out/longer"
+  replaced(&m, "{ ... } x", "{ ... }", "{ }") == "{ } x" and replaced(&m, "", "a", "b") == ""
 }
 
 // The words of [line] as a program takes them, with a zero behind each. One in double quotes can have spaces.
@@ -835,19 +839,7 @@ positional fn reads(m: &Shell.Shell, part: [u8]) -> bool {
 
 // Puts [line] of a page behind [to], where a lone `...` stands for code left out.
 positional fn put_part(m: &Shell.Shell, to: &Lists.List(u8), line: [u8]) {
-  let gap: [u8] = "{ ... }"
-  if Texts.trimmed(line) != "..." {
-    var at: u64 = 0
-    while at < length(line) bound greatest(u32) {
-      if Texts.starts_with(text = line[at..], front = gap) {
-        m.room.push_all(&to, "{ }")
-        at = (at + length(gap))
-      } else {
-        m.room.push(&to, line[at])
-        at += 1
-      }
-    }
-  }
+  if Texts.trimmed(line) != "..." { m.room.push_all(&to, replaced(&m, line, "{ ... }", "{ }")) }
   m.room.push(&to, '\n')
 }
 

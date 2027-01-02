@@ -1432,15 +1432,17 @@ positional fn packet_pad(data: &[u8], count: i32, wanted: i32) -> i32 {
   let long = if more == 0 then 0 else (more - 1) / 255 + 1
   let from = 2 + long
   let was = stack([u8; 2000])
-  for i in 0..count { was[i] = data[i] else { return -1 } }
+  OpusMaths.copy(&was, data, count)
   data[0] = was[0] | 3 else { return -1 }
   data[1] = if more == 0 then 1 else 0x41 else { return -1 }
   if long > 0 {
     for i in 0..long - 1 { data[2 + i] = 255 else { return -1 } }
     data[1 + long] = more - 1 - 255 * (long - 1) else { return -1 }
   }
-  for i in 1..count { data[from + i - 1] = was[i] else { return -1 } }
-  for i in from + count - 1..wanted { data[i] = 0 else { return -1 } }
+  let body = &data[from..] else { return -1 }
+  OpusMaths.copy(&body, was[1..], count - 1)
+  let behind = &data[from + count - 1..wanted] else { return -1 }
+  Views.clear(of = &behind)
   return 0
 }
 
@@ -1464,7 +1466,7 @@ export struct Settings {
 /// `false` for anything else.
 export fn open(e: &Encoder, rate: u32, channels: u32, use: Use) -> bool {
   if channels == 0 or channels > 2 { return false }
-  let step: i32 = match rate { 48000 { 1 } 24000 { 2 } 16000 { 3 } 12000 { 4 } 8000 { 6 } else { return false } }
+  let step = OpusModes.step_of(rate) else { return false }
   let count = i32(channels)
   let own = 48000 / step
   e = Encoder(channels = count, fs = own, stream_channels = count)

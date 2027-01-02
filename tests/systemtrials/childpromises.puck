@@ -15,6 +15,7 @@ import SystemErrors
 import Texts
 import Threads
 import Time
+import Views
 
 // ---- The other program
 
@@ -23,8 +24,8 @@ const letters: [u8; 1000] = [for i in 0..1000 { u8('a' + i % 26) }]
 /// Does what the first of [words] says, and returns the exit code, or `none` if that is no part for it.
 export positional fn play(p: &Program.Program, words: &Lists.List(Environment.Argument)) -> u32? {
   let why = stack(SystemErrors.Failure)
-  let first = word(&words, 0)
-  let path = word(&words, 1)
+  let first = Promises.word(&words, 0)
+  let path = Promises.word(&words, 1)
   if first == "--repeats" {
     let to = stack([u8; 1000])
     while true unbounded {
@@ -104,10 +105,6 @@ positional fn turns(count: u32) -> u32 {
 positional fn down(n: u32) -> u32 depth 4 {
   if n == 0 { return 0 }
   return wrap(down(n - 1) + 1)
-}
-
-positional fn word(all: &Lists.List(Environment.Argument), at: u32) -> [u8] {
-  return (all.used()[at] else Environment.Argument()).text
 }
 
 positional fn own_path(p: &Program.Program) -> [u8] {
@@ -272,7 +269,7 @@ positional fn try_refusals(r: &Promises.Run) {
   Promises.hold(&r, "one that no system takes", is_long)
   r.why = SystemErrors.Failure()
   let long: &[u8] = r.program.room.zeros(200000)
-  for i in 0..length(long) { long[i] = 'a' }
+  Views.fill(to = long, value = 'a')
   Promises.hold(&r, "or that is too long", run(&r, own(&r), [long], "", &said) == 1000 and Promises.was(&r, .too_long))
   if Environment.is_windows() {
     let _ = Promises.write(&r, "one.bat", "exit 0\r\n", .visible)

@@ -53,8 +53,7 @@ export positional fn read(m: &Program.Program, path: [u8], to: &Settings) -> boo
   let r = stack(Texts.Cursor(rest = text))
   var has_title = false
   while length(r.rest) > 0 bound settings_lines {
-    var line = r.read_part('\n')
-    if (line[sat(length(line) - 1)] else 0) == '\r' { line = line[0..sat(length(line) - 1)] }
+    let line = r.read_line()
     if line == "" or (line[0] else 0) == '#' { continue }
     if not has_title {
       if line != "puck-signing 1" { return bad(path, "the first line has to be `puck-signing 1`", "") }
@@ -82,8 +81,7 @@ export positional fn read(m: &Program.Program, path: [u8], to: &Settings) -> boo
       + (if to.certificate != "" then 1 else 0)
   if signers != 1 { return bad(path, "one of `library`, `thumbprint` and `certificate` has to say who signs", "") }
   let is_print = length(to.thumbprint) == print_digits
-      and Texts.parse_hexadecimal(text = to.thumbprint[0..print_digits / 2] else "") != none
-      and Texts.parse_hexadecimal(text = to.thumbprint[print_digits / 2..print_digits] else "") != none
+      and all(for c in to.thumbprint { Texts.hex_digit(c = c) != none })
   if to.thumbprint != "" and not is_print { return bad(path, "`thumbprint` has to have 40 hex digits", "") }
   // The certificates of Artifact Signing last three days, and only a time stamp makes a signature last longer.
   if to.timestamp == "" and to.certificate == "" { return bad(path, "`timestamp` is missing", "") }
@@ -247,9 +245,9 @@ positional fn signed(m: &Program.Program, name: [u8], program: [u8], by: &Settin
   }
   let status = trust(&m, path)
   if status != 0 {
-    let code_bytes = stack([u8; 4])
-    store(u32, code_bytes, bswap(status))
-    return failed(name, "REL27 Windows does not trust the signature: 0x", m.room.hex(code_bytes))
+    let digits = stack([u8; Texts.longest_number])
+    let code = Texts.hexadecimal(value = status, least = 8, capitals = false, to = &digits)
+    return failed(name, "REL27 Windows does not trust the signature: 0x", code)
   }
   return now
 }

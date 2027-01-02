@@ -16,6 +16,7 @@
 /// one product and the width of the interval. Both read a table of the powers of ten.
 module Decimals
 import AsciiWords
+import BigWords
 import ByteWords
 import SplitMix64
 import Texts
@@ -841,19 +842,13 @@ struct Long { words: [u64; most_words] count: u32 in 0..=most_words = 0 }
 
 // Has [n] be so many times as much, and [plus] more.
 positional fn multiply(n: &Long, times: u64, plus: u64) {
-  var carry = plus
-  for i in 0..n.count {
-    let all = mul_wide(n.words[i], times) + carry
-    n.words[i] = wrap(u64(all))
-    carry = u64(all >> bits(u64))
+  // The words from [Long.count] on are 0, and one of them takes the carry.
+  let room = &n.words[0..min(n.count + 1, most_words)]
+  if not BigWords.multiply_add(a = room, by = times, plus = plus, out = room) {
+    fault("a number to compare has more words than a halfway point needs")
   }
-  if carry != 0 {
-    let end: u32 in 0..most_words = n.count else {
-      fault("a number to compare has more words than a halfway point needs")
-    }
-    n.words[end] = carry
-    n.count = end + 1
-  }
+  let end: u32 in 0..most_words = n.count else { return }
+  if n.words[end] != 0 { n.count = end + 1 }
 }
 
 // Five to this power is the largest one that a word holds.
@@ -912,11 +907,10 @@ positional fn is_past_half(text: [u8], of: Decimal, near: u64, as: Format) -> bo
   times_five_to(if power >= 0 then &one else &other, abs(power))
   let more = power - half.twos
   times_two_to(if more >= 0 then &one else &other, abs(more))
-  for k in 0..most_words {
-    let i = most_words - 1 - k
-    if one.words[i] != other.words[i] { return one.words[i] > other.words[i] }
+  let order = BigWords.compare(a = one.words, b = other.words) else {
+    fault("a number to compare has more words than are compared")
   }
-  return near & 1 == 1
+  return order > 0 or (order == 0 and near & 1 == 1)
 }
 
 // The table against whole numbers of any length: 5 to the power itself, or for one below 0 what gives a power of two with
@@ -952,18 +946,8 @@ positional fn is_two_to(own: Long, next: Long, two: u32) -> bool {
 }
 
 positional fn times_all(to: &Long, of: Long, by: u128) {
-  let low = stack(Long)
-  low = of
-  multiply(&low, wrap(u64(by)), 0)
-  let high = stack(Long)
-  high = of
-  multiply(&high, wrap(u64(by >> bits(u64))), 0)
-  var carry: u64 = 0
-  for i in 0..most_words - 1 {
-    let sum = u128(low.words[i]) + (high.words[i - 1] else 0) + carry
-    to.words[i] = wrap(u64(sum))
-    carry = u64(sum >> bits(u64))
-  }
+  let factor = stack([wrap(u64(by)), wrap(u64(by >> bits(u64)))])
+  if not BigWords.multiply(a = of.words, b = factor, out = &to.words) { fault("a product has too many words") }
 }
 
 // The most digits that a trial strings behind others, more than [most_told], and room for them with all else.
@@ -1003,18 +987,6 @@ example {
   whole(strung("0.", "0", 500, "1", 501, stack([u8; trial_room]))) == 1
 }
 
-// Takes the last digit off [n] and returns it.
-positional fn last_digit(n: &Long) -> u8 {
-  var rest: u64 = 0
-  for k in 0..most_words {
-    let i = most_words - 1 - k
-    let all = (u128(rest) << 64) | n.words[i]
-    n.words[i] = wrap(u64(all / 10))
-    rest = wrap(u64(all % 10))
-  }
-  return wrap(u8(rest))
-}
-
 // Whether what is written about the halfway point above the finite number with the bits [bits] of the format [as] is read
 // to the right side: a little below it as [bits], a little above it as the next, and itself as the even one of the two.
 positional fn is_halved(as: Format, bits: u64, zeros: u32 in most_digits..=most_strung) -> bool {
@@ -1030,14 +1002,8 @@ positional fn is_halved(as: Format, bits: u64, zeros: u32 in most_digits..=most_
     power = half.twos
   }
   let room = stack([u8; told_room])
-  var from: u32 in 0..=told_room = told_room
-  for _ in 0..told_room {
-    if all(for word in n.words { word == 0 }) { break }
-    let at = from - 1 else { break }
-    room[at] = '0' + min(last_digit(&n), 9)
-    from = at
-  }
-  var end: u32 in 0..=told_room = told_room
+  let count = BigWords.write_decimal(a = n.words, out = &room) else { return false }
+  var end: u32 in 0..=told_room = count else { return false }
   for _ in 0..told_room {
     let at = end - 1 else { break }
     if room[at] != '0' { break }
@@ -1050,14 +1016,14 @@ positional fn is_halved(as: Format, bits: u64, zeros: u32 in most_digits..=most_
   let to = stack([u8; trial_room])
   let low: i32 = power - i32(zeros)
   let lower: i32 = low - 1
-  let same = strung(room[from..end] else "", "0", zeros, "", low, &to)
+  let same = strung(room[0..end], "0", zeros, "", low, &to)
   if bits_of(same, read(same, 0), as) != even { return false }
-  let above = strung(room[from..end] else "", "0", zeros, "1", lower, &to)
+  let above = strung(room[0..end], "0", zeros, "1", lower, &to)
   if bits_of(above, read(above, 0), as) != next { return false }
   // One less in the last place and nines behind it. A number whose only digit is 1 has just the nines.
   let last = end - 1 else { return false }
   room[last] = wrap(room[last] - 1)
-  let head: [u8] = room[from..end] else ""
+  let head: [u8] = room[0..end]
   let below = strung(if head == "0" then "" else head, "9", zeros, "", low, &to)
   return bits_of(below, read(below, 0), as) == bits
 }

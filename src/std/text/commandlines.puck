@@ -282,9 +282,7 @@ positional fn nearest_option(command: Command, shared: [Option], word: [u8]) -> 
 
 /// Returns whether [word] is `low` to `high` hexadecimal digits.
 export positional fn is_hex(word: [u8], low: u64, high: u64) -> bool {
-  return length(word) >= low and length(word) <= high and all(for c in word {
-        (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f') or (c >= 'A' and c <= 'F')
-      })
+  return length(word) >= low and length(word) <= high and all(for c in word { Texts.hex_digit(c = c) != none })
 }
 
 /// Looks whether [word] is one of [values], which have a `|` between them. If not, [why] becomes a [Fault.not_a_choice]

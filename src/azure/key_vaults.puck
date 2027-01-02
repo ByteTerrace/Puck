@@ -166,7 +166,7 @@ positional fn call(
     )
   }
   // The tools of the vendor write a `/` behind the address.
-  let own = if Texts.ends_with(text = vault, end = "/") then vault[0..sat(length(vault) - 1)] else vault
+  let own = Texts.without_end(text = vault, end = "/") else vault
   let domain = domain_of(own)
   if domain == "" { return j.fail(.wrong, ["a vault has an address like `https://<vault>.vault.azure.net`"]) }
   if next != "" and not is_own(own, next) {

@@ -190,10 +190,7 @@ positional fn branch(t: &GitRuns.Run, name: [u8], files: [File], from: &Memory.S
     x.put(&stack(GitIndexes.Entry(path = x.room.copy(one.path), id = id, mode = mode)))
   }
   let tree = GitTrees.write(&x, &t.r.store, &t.room, &why) else GitIds.Id()
-  let digits = GitIds.digits(tree, t.r.naming, stack([u8; GitIds.most_digits]))
-  let who = GitRuns.who
-  let text = t.room.joined(stack(["tree ", digits, "\nauthor ", who, "\ncommitter ", who, "\n\n", name, "\n"]))
-  let id = t.r.store.write(.commit, text, &why) else GitIds.Id()
+  let id = t.r.store.write(.commit, t.commit_text(tree, GitIds.Id(), name), &why) else GitIds.Id()
   let full = t.room.joined(stack(["refs/heads/", name]))
   t.refs.refresh()
   let is_done = t.refs.change(&t.r, GitRefs.Change(name = full, after = id), GitRuns.note("made"), &why)

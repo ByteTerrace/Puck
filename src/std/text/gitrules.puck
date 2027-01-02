@@ -76,7 +76,7 @@ export positional fn add(r: &Rules, text: [u8], folder: [u8], says: Says) {
     var line = lines.read_part('\n')
     // The CR of a last line without an end counts among the bytes of a treatment.
     let is_whole = lines.rest != "" or says == .ignores or Texts.ends_with(text = text, end = "\n")
-    if is_whole and Texts.ends_with(text = line, end = "\r") { line = line[0..sat(length(line) - 1)] }
+    if is_whole { line = Texts.without_end(text = line, end = "\r") else line }
     // For Git a line ends where a NUL stands.
     line = line[0..Texts.end_of_part(line, '\0')]
     if says == .ignores { r.add_ignored(line, folder) } else { r.add_treated(line, folder) }
@@ -109,9 +109,9 @@ positional fn add_ignored(r: &Rules, line: [u8], folder: [u8]) {
   if own.rest == "" or Texts.starts_with(text = own.rest, front = "#") { return }
   let is_not = own.consume_prefix("!")
   let rule = stack(Rule(folder = folder, is_not = is_not))
-  if Texts.ends_with(text = own.rest, end = "/") {
+  if let kept = Texts.without_end(text = own.rest, end = "/") {
     rule.is_for_folders = true
-    own.rest = own.rest[0..sat(length(own.rest) - 1)]
+    own.rest = kept
   }
   r.push(&rule, own.rest)
 }
@@ -216,11 +216,7 @@ positional fn is_for(r: &Rules, rule: &Rule, path: [u8], is_folder: bool) -> boo
   if rule.is_for_folders and not is_folder { return false }
   let rest = path[length(rule.folder)..] else { return false }
   if not Texts.starts_with(text = path, front = rule.folder) { return false }
-  var name = rest
-  if not rule.is_path {
-    let slash = Texts.last_position(rest, '/') else greatest(u64)
-    if slash != greatest(u64) { name = rest[slash + 1..] }
-  }
+  let name = if rule.is_path then rest else Texts.last_part(rest, '/')
   if rule.is_plain { return if r.folds then Texts.is_same_word(a = name, b = rule.pattern) else name == rule.pattern }
   let end = rule.pattern[1..] else ""
   // `*.o` is what most of them are.
@@ -326,8 +322,7 @@ positional fn read(r: &Rules, t: &Treated, words: [u8]) {
       r.rest.truncate(r.rest.count - 1)
       continue
     }
-    var at = length(own)
-    while at > 0 and not Texts.is_blank(c = own[at - 1]) bound Views.most { at -= 1 }
+    let at = length(Texts.trimmed_end_where(own, (c) { not Texts.is_blank(c = c) }))
     all[0] = own[0..at]
     let word = word_of(own[at..])
     t.take(word)

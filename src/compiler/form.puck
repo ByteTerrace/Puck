@@ -108,8 +108,7 @@ positional fn fresh(fm: &Formatter, i: u32) -> bool { return fm.tree.tokens.begi
 
 // Whether a comment stands somewhere between the tokens from [first] to before [end].
 positional fn commented(fm: &Formatter, first: u32, end: u32) -> bool {
-  for i in sat(first + 1)..end { for byte in fm.trivia(i) { if byte == '/' { return true } } }
-  return false
+  return any(for i in sat(first + 1)..end { any(for byte in fm.trivia(i) { byte == '/' }) })
 }
 
 // The part of the node [id] after [last], in the order of the text. A node with no token in it is left out.
@@ -798,7 +797,7 @@ positional fn is_marker(word: [u8], is_prose: bool) -> bool {
   if word == "-" or word == "*" or word == "+" or word == "1." { return true }
   if is_prose { return false }
   let last = length(word) - 1 else { return false }
-  return last > 0 and word[last] == '.' and all(for c in word[0..last] { c >= '0' and c <= '9' })
+  return last > 0 and word[last] == '.' and all(for c in word[0..last] { Texts.is_digit(c = c) })
 }
 
 // Whether a line that begins with [word] is a row of a table or a heading.

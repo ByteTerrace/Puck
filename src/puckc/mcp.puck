@@ -86,9 +86,9 @@ export positional fn read(r: &Supplies.Supply, text: [u8]) -> Message {
   let about = m.params.member("_meta")
   let token = about.member("progressToken")
   if token.kind() == .text or token.kind() == .number { m.progress = token.written_as() }
-  let version = member_of(about, "io.modelcontextprotocol/protocolVersion")
+  let version = about.member("io.modelcontextprotocol/protocolVersion")
   m.is_modern = version.is_there()
-  let who = member_of(about, "io.modelcontextprotocol/clientInfo")
+  let who = about.member("io.modelcontextprotocol/clientInfo")
   let speaker = if who.is_there() then who else m.params.member("clientInfo")
   m.client = speaker.member("name").text_of(&r.zeros(64)) else ""
   if m.is_modern and m.kind == .request {
@@ -101,8 +101,6 @@ export positional fn read(r: &Supplies.Supply, text: [u8]) -> Message {
   }
   return m
 }
-
-positional fn member_of(of: Json.Value, name: [u8]) -> Json.Value { return of.member(name) }
 
 positional fn supported(r: &Supplies.Supply, asked: [u8]) -> [u8] {
   let to = stack(Lists.List(u8))
@@ -699,12 +697,8 @@ export positional fn truth_given(m: Message, name: [u8]) -> bool {
 export positional fn words_of(r: &Supplies.Supply, m: Message, tool: Tool) -> [[u8]] {
   let words = stack(Lists.List([u8]))
   match tool {
-    rename {
-      for one in stack([CommandLine.verb_rename, text_given(&r, m, "name"), text_given(&r, m, "to")]) {
-        r.push(&words, one)
-      }
-    }
-    ask { for one in stack([CommandLine.verb_ask, text_given(&r, m, "name")]) { r.push(&words, one) } }
+    rename { r.push_all(&words, [CommandLine.verb_rename, text_given(&r, m, "name"), text_given(&r, m, "to")]) }
+    ask { r.push_all(&words, [CommandLine.verb_ask, text_given(&r, m, "name")]) }
     edit { r.push(&words, CommandLine.verb_edit) }
     check {
       r.push(&words, CommandLine.verb_check)

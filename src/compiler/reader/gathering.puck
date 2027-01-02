@@ -125,10 +125,7 @@ positional fn no_loop(c: &Writing.Writer, node: u32, one: u32) {
 export positional fn due(c: &Writing.Writer, way: Builtins.Way, want: u32) -> u32 {
   return match way {
     any, all { c.s.plain(.bool) }
-    sum, first, less, more {
-      let is = c.s.row(want).is
-      if is.form == .maybe then is.of else want
-    }
+    sum, first, less, more { Settling.inner_of(&c, want) }
     else { 0 }
   }
 }
@@ -175,8 +172,7 @@ positional fn counted(
   if way == .count { return d.add(now, d.number(word, 1), word) }
   let at = d.subtract(i, from, d.type_of(i))
   if way == .position {
-    let is = c.s.row(want).is
-    let place = if is.form == .maybe then is.of else want
+    let place = Settling.inner_of(&c, want)
     if place != 0 and not Operators.is_whole(&c, place) {
       Operators.mismatch(&c, Operators.value(&c, at, word), want, node)
       return nowhere

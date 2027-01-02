@@ -383,9 +383,7 @@ positional fn numbers_in(l: &Lowered.Lowered, type: u32) -> u64 depth Types.most
   let types = &l.types[0] else { return 1 }
   let is = types.row(type).is
   if is.form == .array { return sat((numbers_in(&l, is.of) else 1) * is.count) }
-  var all: u64 = 0
-  for one in types.atoms(type) { all = (all + max(l.plain(one).lanes, 1)) }
-  return all
+  return sum(for one in types.atoms(type) { u64(max(l.plain(one).lanes, 1)) })
 }
 
 // Writes the numbers of [run] as a value of [type], or as an array of such: a number for each place, or those of one

@@ -12,11 +12,11 @@ import Instants
 import MlsWires
 import NoiseLinks
 import SFrames
-import Sha256
 import Surroundings
 import Texts
 import Timers
 import TimesOfDay
+import Views
 import WholeFiles
 
 const packages_most: u32 = 4
@@ -64,9 +64,7 @@ export struct Session {
   room: u16 = CircleWire.nowhere
   taken: u32 in 0..=65537 = 0                  /// Bytes of a message that is not whole yet.
   input: [u8; 65537]
-  first: u32 in 0..=out_most = 0
-  last: u32 in 0..=out_most = 0
-  output: [u8; out_most]
+  sending: CircleWire.Outbox(out_most)
   allowance: u64 = 0                           /// How many bytes it can say right now, and since when.
   at: Timers.Reading? = none
   up: [u8; 16]                                 /// The keys for datagrams from the device and to it.
@@ -187,15 +185,15 @@ positional fn read_state(r: &Relay, bytes: [u8]) -> bool {
   let all = stack(MlsWires.Reader(rest = bytes))
   if all.take(length(magic)) != magic { return false }
   r.has_founder = all.take8() == 1
-  copy(&r.founding, all.take(16))
+  CircleWire.copy_field(&r.founding, all.take(16))
   var next: u32 = 0
   while length(all.rest) > 0 and not all.is_bad bound 1000 else { return false } {
     match all.take8() {
       1 {
         let one = &r.known[all.take8() & 63]
         one = Known(is_there = true)
-        copy(&one.key, all.take(65))
-        name_of(one.key, &one.name)
+        CircleWire.copy_field(&one.key, all.take(65))
+        CircleWire.name_of(one.key, &one.name)
         one.mail_first = all.take64()
         one.mail_next = all.take64()
         for k in 0..packages_most { put_slot(&one.packages[k], all.take_row()) }
@@ -204,7 +202,7 @@ positional fn read_state(r: &Relay, bytes: [u8]) -> bool {
         let one = &r.groups[next & 63]
         next = sat(next + 1)
         one = Circle(is_there = true)
-        copy(&one.id, all.take(16))
+        CircleWire.copy_field(&one.id, all.take(16))
         one.epoch = all.take64()
         one.members = all.take64()
         one.last = all.take64()
@@ -218,8 +216,8 @@ positional fn read_state(r: &Relay, bytes: [u8]) -> bool {
           if r.invited[i].is_there { continue }
           r.invited[i].is_there = true
           r.invited[i].ends = ends
-          copy(&r.invited[i].name, name)
-          copy(&r.invited[i].note, note)
+          CircleWire.copy_field(&r.invited[i].name, name)
+          CircleWire.copy_field(&r.invited[i].note, note)
           break
         }
       }
@@ -230,21 +228,10 @@ positional fn read_state(r: &Relay, bytes: [u8]) -> bool {
   return not all.is_bad
 }
 
-positional fn copy(to: &[u8], from: [u8]) {
-  if length(to) == length(from) { for i in 0..length(to) { to[i] = from[i] } }
-}
-
 positional fn put_slot(s: &Slot, bytes: [u8]) {
   if length(bytes) > package_room { return }
-  for i in 0..length(bytes) { s.bytes[i] = bytes[i] }
+  Views.copy(to = &s.bytes, from = bytes)
   s.count = u32(length(bytes))
-}
-
-/// Writes the short name of the device with [key] to [to].
-export positional fn name_of(key: [u8; 65], to: &[u8; 16]) {
-  let digest = stack([u8; 32])
-  Sha256.hash(data = key, out = digest)
-  for i in 0..16 { to[i] = digest[i] }
 }
 
 /// Opens the host whose files are in [folder], or begins one there. [founding] is the name of the invitation for the
@@ -252,7 +239,7 @@ export positional fn name_of(key: [u8; 65], to: &[u8; 16]) {
 export positional fn open(r: &Relay, folder: [u8], own: Hpke.Pair, founding: [u8; 16]) -> bool {
   r.files_most = files_usual
   if length(folder) > 256 { return false }
-  for i in 0..length(folder) { r.folder[i] = folder[i] }
+  Views.copy(to = &r.folder, from = folder)
   r.folder_count = u32(length(folder))
   r.own = own
   // Only where there is no state at all one is begun. One that cannot be read says who the friends are, and is still there.
@@ -270,39 +257,17 @@ export positional fn open(r: &Relay, folder: [u8], own: Hpke.Pair, founding: [u8
 
 /// What waits to go to the device of session [s].
 export positional fn waiting(r: Relay, s: u32 in 0..CircleWire.sessions_most) -> [u8] {
-  return r.sessions[s].output[r.sessions[s].first..r.sessions[s].last] else ""
+  return CircleWire.unsent(r.sessions[s].sending)
 }
 
 /// The first [count] bytes of [waiting] have gone.
 export positional fn went(r: &Relay, s: u32 in 0..CircleWire.sessions_most, count: u64) {
-  let own = &r.sessions[s]
-  own.first = u32(min(sat(own.first + count), own.last))
-  if own.first == own.last {
-    own.first = 0
-    own.last = 0
-  }
+  CircleWire.went(&r.sessions[s].sending, count)
 }
-
-positional fn held(s: Session) -> u32 { return sat(s.last - s.first) }
 
 // Has the bytes of a message wait for [s] behind the others. A device that does not take them is hung up on.
 positional fn push(s: &Session, bytes: [u8]) {
-  if length(bytes) + 2 > out_most - s.last {
-    // What went out makes room at the front.
-    let count = held(s)
-    for i in 0..count { s.output[i] = s.output[s.first + i] else { return } }
-    s.first = 0
-    s.last = min(count, out_most)
-  }
-  if length(bytes) + 2 > out_most - s.last or length(bytes) > 65535 {
-    s.step = .free
-    return
-  }
-  let to = &s.output[s.last..]
-  to[0] = u8((length(bytes) >> 8) & 255) else { return }
-  to[1] = u8(length(bytes) & 255) else { return }
-  for i in 0..length(bytes) { to[2 + i] = bytes[i] else { return } }
-  s.last = u32(min(s.last + length(bytes) + 2, out_most))
+  if not CircleWire.queue(&s.sending, bytes) { s.step = .free }
 }
 
 positional fn say(r: &Relay, s: u32 in 0..CircleWire.sessions_most, w: MlsWires.Writer) {
@@ -351,8 +316,8 @@ positional fn begin_session(s: &Session, now: Timers.Reading) {
   s.since = now
   s.room = CircleWire.nowhere
   s.taken = 0
-  s.first = 0
-  s.last = 0
+  s.sending.first = 0
+  s.sending.last = 0
   s.allowance = allowance_most
   s.at = now
   s.sent = 0
@@ -435,7 +400,7 @@ export positional fn feed(
 positional fn add(s: &Session, bytes: [u8]) {
   let to = &s.input[s.taken..]
   if length(bytes) > length(to) { return }
-  for i in 0..length(bytes) { to[i] = bytes[i] }
+  Views.copy(to = to, from = bytes)
   s.taken = min(s.taken + u32(length(bytes)), 65537)
 }
 
@@ -665,8 +630,8 @@ positional fn enter(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWir
   let one = &r.strangers[place]
   one = Stranger(is_there = true, since = max(seconds, 2))
   one.key = own.link.other
-  copy(&one.name, name)
-  copy(&one.proof, proof)
+  CircleWire.copy_field(&one.name, name)
+  CircleWire.copy_field(&one.proof, proof)
   put_slot(&one.package, package)
   for i in 0..CircleWire.sessions_most { if i != s and r.sessions[i].step == .known { show_stranger(&r, i, place) } }
 }
@@ -685,8 +650,8 @@ positional fn add_known(r: &Relay, key: [u8]) -> u32? {
     let one = &r.known[i]
     if one.is_there { continue }
     one = Known(is_there = true)
-    copy(&one.key, key)
-    name_of(one.key, &one.name)
+    CircleWire.copy_field(&one.key, key)
+    CircleWire.name_of(one.key, &one.name)
     return i
   }
   return none
@@ -709,15 +674,15 @@ positional fn invite(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWi
   }
   r.invited[place].is_there = true
   r.invited[place].ends = ends
-  copy(&r.invited[place].name, name)
-  copy(&r.invited[place].note, note)
+  CircleWire.copy_field(&r.invited[place].name, name)
+  CircleWire.copy_field(&r.invited[place].note, note)
   let _ = save(&r)
 }
 
 // Gives the note of an invitation to who knows its name, which only follows from its words.
 positional fn show_note(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWires.Reader) {
   let name = stack([u8; 16])
-  copy(&name, q.take(16))
+  CircleWire.copy_field(&name, q.take(16))
   if q.is_bad { return }
   let w = stack(begin_saying(&r, .note))
   var note: [u8] = ""
@@ -767,7 +732,7 @@ positional fn begin(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWir
     let one = &r.groups[i]
     if one.is_there { continue }
     one = Circle(is_there = true, members = members)
-    copy(&one.id, id)
+    CircleWire.copy_field(&one.id, id)
     // Its file, with the folder that it lies in.
     let path = stack([u8; 512])
     let own = path_of(r, "groups", one.id, 0, &path)
@@ -988,7 +953,9 @@ positional fn fetch(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWir
   var at: u64 = 0
   var sent = after
   let size = r.groups[g].size
-  while file != 0 and at < size and held(r.sessions[s]) < out_most / 3 bound 1 << 22 else { return } {
+  while file != 0 and at < size and CircleWire.backlog(r.sessions[s].sending) < out_most / 3 bound 1 << 22 else {
+    return
+  } {
     let front = stack([u8; entry_front])
     if Surroundings.read_file(file = file, place = at, to = &front) != entry_front { break }
     let f = stack(MlsWires.Reader(rest = front))
@@ -1009,7 +976,7 @@ positional fn fetch(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWir
     at = sat(at + sat(u64(count) + entry_front))
   }
   Surroundings.close_file(file)
-  if sent == after and after < r.groups[g].last and held(r.sessions[s]) < out_most / 3 {
+  if sent == after and after < r.groups[g].last and CircleWire.backlog(r.sessions[s].sending) < out_most / 3 {
     // The entries are there and cannot be read now. The device calls again after a while, and nobody says that it has all.
     r.sessions[s].step = .free
     return
@@ -1111,7 +1078,7 @@ positional fn pass(r: &Relay, s: u32 in 0..CircleWire.sessions_most, frame: [u8]
     if i == s or to.step != .known or to.room != own.room or to.group != own.group { continue }
     if to.has_place and not now.has_passed(to.heard, Durations.seconds(30)) {
       send_datagram(&r, i, 1, frame)
-    } else if held(to) < 32768 {
+    } else if CircleWire.backlog(to.sending) < 32768 {
       let w = stack(MlsWires.Writer(to = r.room))
       w.put8(u8(CircleWire.Tell.media))
       w.put(frame)
@@ -1249,7 +1216,7 @@ positional fn store_part(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &M
 positional fn load_part(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWires.Reader) {
   // What was asked lies where the bytes of the file go.
   let name = stack([u8; 16])
-  copy(&name, q.take(16))
+  CircleWire.copy_field(&name, q.take(16))
   let at = q.take64()
   let count = min(q.take32(), CircleWire.part_most)
   if q.is_bad { return }

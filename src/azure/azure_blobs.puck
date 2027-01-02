@@ -47,6 +47,7 @@ import Secrets
 import Storage
 import Texts
 import TimeTexts
+import Trusted
 import Urls
 import Uuids
 import Xml
@@ -108,10 +109,6 @@ example {
   }
 }
 
-positional fn is_here(host: [u8]) -> bool {
-  return host == "127.0.0.1" or host == "::1" or Texts.is_same_word(a = host, b = "localhost")
-}
-
 // The name of the account in a host of Azure, or an empty text for every other host. As `UriExtensions` of the .NET SDK
 // does it, but only for whole hosts: `-secondary`, and `-ipv6` or `-dualstack` behind it, are not of the name.
 positional fn account_in(host: [u8]) -> [u8] {
@@ -131,9 +128,7 @@ positional fn account_in(host: [u8]) -> [u8] {
   }) {
     return ""
   }
-  for end in stack(["-ipv6", "-dualstack", "-secondary"]) {
-    if Texts.ends_with(text = name, end = end) { name = name[0..length(name) - length(end)] else name }
-  }
+  for end in stack(["-ipv6", "-dualstack", "-secondary"]) { name = Texts.without_end(text = name, end = end) else name }
   return name
 }
 
@@ -195,13 +190,13 @@ export positional fn open(
 ) -> bool {
   j.clear()
   to = Storage.Box()
-  let base = if Texts.ends_with(text = endpoint, end = "/") then endpoint[0..sat(length(endpoint) - 1)] else endpoint
+  let base = Texts.without_end(text = endpoint, end = "/") else endpoint
   let url = stack(Urls.Url)
   if not Urls.read(text = base, to = &url) or any(for c in base { c == '?' or c == '#' }) {
     return j.fail(.wrong, ["blob storage: the endpoint is an address like `https://<account>.blob.core.windows.net`"])
   }
   if not Urls.has_scheme(url = &url, scheme = "https")
-      and not (Urls.has_scheme(url = &url, scheme = "http") and is_here(url.host)) {
+      and not (Urls.has_scheme(url = &url, scheme = "http") and Trusted.is_here(url.host)) {
     return j.fail(.wrong, ["`", url.host, "`: nothing goes without TLS, but to a stand-in on this machine"])
   }
   let known = account_in(url.host)
@@ -215,7 +210,7 @@ export positional fn open(
     )
   }
   let account = if options.account != "" then options.account
-      else if is_here(url.host) then Texts.nth_part(url.path, '/', 1)
+      else if Trusted.is_here(url.host) then Texts.nth_part(url.path, '/', 1)
       else known
   let room = &j.room
   let own: &[Service] = room.copy(stack([
@@ -330,9 +325,7 @@ positional fn put_metadata(j: &Jobs.Job, q: &Sent, how: &Storage.How) -> bool {
   let metadata = how.metadata
   for i in 0..length(metadata) {
     let one = metadata[i]
-    let is_name = one.name != ""
-        and not Texts.is_digit(c = one.name[0] else '0')
-        and all(for c in one.name { Texts.is_letter(c = c) or Texts.is_digit(c = c) or c == '_' })
+    let is_name = Texts.is_name_start(c = one.name[0] else '0') and all(for c in one.name { Texts.is_name_byte(c = c) })
     if not is_name or one.value != Texts.trimmed(one.value) or any(for c in one.value { c < ' ' or c >= 127 }) {
       return j.fail(
         .wrong,
@@ -404,9 +397,7 @@ positional fn advice(code: [u8]) -> [u8] {
 }
 
 positional fn text_after(text: [u8], front: [u8]) -> [u8] {
-  for i in 0..length(front) {
-    if Texts.lowercase(c = text[i] else 0) != front[i] { return "" }
-  }
+  if not Texts.is_same_word(a = text[0..length(front)] else "", b = front) { return "" }
   return text[length(front)..] else ""
 }
 
@@ -873,7 +864,7 @@ export positional fn open_link(
   if not BlobLinks.sas(&j, &who, Secrets.lying(r.rest), &user) { return none }
   // A stand-in on this machine has the account ahead of the container.
   let path = stack(Texts.Cursor(rest = url.path))
-  for _ in 0..if is_here(url.host) then 2 else 1 { let _ = path.read_part('/') }
+  for _ in 0..if Trusted.is_here(url.host) then 2 else 1 { let _ = path.read_part('/') }
   let endpoint = place[0..sat(length(place) - length(path.rest))]
   let container = path.read_part('/')
   if not open(&j, &to, endpoint, container, &who, &stack(Options)) { return none }

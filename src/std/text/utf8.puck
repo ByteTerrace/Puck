@@ -370,6 +370,28 @@ export positional fn is_tail(byte: u8) -> bool { return byte & ~u8(in_tail) == t
 
 fn ill_formed() -> Scalar { return Scalar(scalar = 0, length = 1, valid = false) }
 
+/// Returns the longest front of [text] of at most [most] bytes that ends between two scalars: what of a text goes into
+/// a room of so many bytes. It goes back over [longest] - 1 tails at most, which is all that a well-formed scalar has,
+/// so ill-formed text may be cut among its tails.
+export positional fn front(text: [u8], most: u64) -> [u8] where length(result) <= length(text) {
+  if length(text) <= most { return text }
+  var at = most
+  for _ in 1..longest {
+    if at == 0 or not is_tail(text[at] else 0) { break }
+    at -= 1
+  }
+  return text[0..min(at, length(text))]
+}
+
+// A letter of each length, cut in every room, and tails without a lead, of which three go back.
+example {
+  front("aé€😀", 0) == "" and front("aé€😀", 1) == "a" and front("aé€😀", 2) == "a" and front("aé€😀", 3) == "aé"
+  front("aé€😀", 5) == "aé" and front("aé€😀", 6) == "aé€" and front("aé€😀", 9) == "aé€" and front("aé€😀", 10) == "aé€😀"
+  front("aé€😀", 99) == "aé€😀" and front("", 0) == ""
+  let tails: [u8] = [0x80, 0x80, 0x80, 0x80, 0x80]
+  length(front(tails, 4)) == 1 and length(front(tails, 2)) == 0
+}
+
 /// Counts the scalars of [bytes], each ill-formed byte as one.
 export fn count(bytes: [u8]) -> u32 {
   let n = length(bytes)

@@ -365,7 +365,7 @@ const set_words: u32 = 16
 // A new set without jumps, from 1.
 positional fn new_set(c: &Cost) -> u32 {
   let at = c.sets.count
-  for _ in 0..set_words { c.room.push(&c.sets, 0) }
+  c.room.extend_zeroed(&c.sets, u64(at) + set_words)
   return sat(at + 1)
 }
 
@@ -824,9 +824,9 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
       if mean != 0 { made.usual = mean - 1 }
       made.wrong = wrong_ends[here] else 0
       made.inside = c.bits.count
-      for _ in 0..words { c.room.push(&c.bits, 0) }
+      c.room.extend_zeroed(&c.bits, u64(c.bits.count) + words)
       made.latches = c.bits.count
-      for _ in 0..words { c.room.push(&c.bits, 0) }
+      c.room.extend_zeroed(&c.bits, u64(c.bits.count) + words)
       c.set_bit(made.inside, first, latch.head)
       head.loop = sat(c.room.put(&c.loops, made) + 1)
     }
@@ -1119,8 +1119,7 @@ positional fn all_ends(c: &Cost, of: Loop, first: u32) -> u32 {
 
 // How often the loop [of] ends at [to], in parts of 2^31.
 positional fn share_to(c: &Cost, of: Loop, to: u32) -> u64 {
-  for one in (of.leaves.view(c.leavings.used()) else []) { if one.to == to { return one.share } }
-  return 0
+  return first(for one in (of.leaves.view(c.leavings.used()) else []) where one.to == to { u64(one.share) }) else 0
 }
 
 // Whether one of the ways from [first] on leads where the loop [of] ends in some of its runs, but not in most.
@@ -1137,8 +1136,7 @@ positional fn is_taken_elsewhere(c: &Cost, of: Loop, first: u32) -> bool {
 // In how many parts the loop around [of] ends where that leads to [to], or 0 where nobody counted it.
 positional fn around(c: &Cost, of: Loop, to: u32) -> u32 {
   if c.longest { return 0 }
-  for one in (of.leaves.view(c.leavings.used()) else []) { if one.to == to { return one.around } }
-  return 0
+  return first(for one in (of.leaves.view(c.leavings.used()) else []) where one.to == to { one.around }) else 0
 }
 
 // Notes that the loop [which] ends by the jump of the block [at] in [part] of 2^31 runs.

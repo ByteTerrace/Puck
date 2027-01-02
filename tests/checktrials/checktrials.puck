@@ -1474,8 +1474,6 @@ fn down(n: u32) -> u32 depth 4096 {
 
 const no_file: [u8] = " 0 files to check, "
 
-positional fn holds_part(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
-
 // The words of a report hang on neither the cores nor on what is known of which source.
 positional fn try_kept_halves(r: &Run) {
   let room = &r.program.room
@@ -1489,15 +1487,15 @@ positional fn try_kept_halves(r: &Run) {
   write(&r, "halves/all/stacked.puck", stacked)
   let cold = result_of(&r, words)
   let is_told = cold.code == 0
-      and holds_part(cold.text, "No check failed, but not every block ran every way.")
-      and holds_part(cold.text, "long.puck turned example for its steps")
-      and holds_part(cold.text, "parts.puck near property: ")
-      and holds_part(cold.text, "stacked.puck down example for its stack")
+      and has(cold.text, "No check failed, but not every block ran every way.")
+      and has(cold.text, "long.puck turned example for its steps")
+      and has(cold.text, "parts.puck near property: ")
+      and has(cold.text, "stacked.puck down example for its stack")
   hold(&r, "blocks that did not run both ways are told, each kind of them", is_told, cold.text)
   says(&r, "  and their sources are known the next time", report, true, no_file)
   let warm = result_of(&r, words)
   hold(&r, "  and told in the same words", warm.code == 0 and warm.text == cold.text, warm.text)
-  hold(&r, "  and never as if all had run", not holds_part(warm.text, "All checks passed"), warm.text)
+  hold(&r, "  and never as if all had run", not has(warm.text, "All checks passed"), warm.text)
   let on_one = result_of(&r, stack(["check", folder, "--cache-at", kept, "--one-way", "--cores", "1"]))
   hold(&r, "  and on one core", on_one.code == 0 and on_one.text == cold.text, on_one.text)
   let alone = path(&r, "halves/alone")
@@ -1513,9 +1511,7 @@ positional fn try_kept_halves(r: &Run) {
   )
   write(&r, "halves/moved/long.puck", long)
   let moved = result_of(&r, stack(["check", path(&r, "halves/moved"), "--cache-at", kept, "--one-way"]))
-  let is_there = moved.code == 0
-      and holds_part(moved.text, "moved/long.puck:")
-      and not holds_part(moved.text, "all/long")
+  let is_there = moved.code == 0 and has(moved.text, "moved/long.puck:") and not has(moved.text, "all/long")
   hold(&r, "  and by the path where the text stands now", is_there, moved.text)
 }
 
@@ -1566,9 +1562,7 @@ positional fn is_checked_again(r: &Run, what: [u8], name: [u8], text: [u8], part
   ])
   says(&r, room.joined([what, " is told"]), words, is_right, part)
   let again = said_of(&r, words)
-  let is_again = (again.code == 0) == is_right
-      and holds_part(again.text, part)
-      and holds_part(again.text, " 1 files to check, ")
+  let is_again = (again.code == 0) == is_right and has(again.text, part) and has(again.text, " 1 files to check, ")
   hold(&r, "  and checked again the next time", is_again, again.text)
 }
 
@@ -1600,11 +1594,7 @@ positional fn kept_apart(r: &Run, words: [[u8]]) -> [[u8]] {
 
 // The code of `puckc` and its result with the arguments [words], without what it says beside that.
 positional fn result_of(r: &Run, words: [[u8]]) -> Result {
-  let said = stack(Lists.List(u8))
-  let order = Children.Order(path = r.puckc, output = .pipe)
-  let end = Children.run(order, kept_apart(&r, words), Children.Within(), &r.program.room, &said, &r.why)
-      else Children.End(code = 1)
-  return Result(code = end.code, text = said.used())
+  return result_from(&r, Children.Order(path = r.puckc, output = .pipe), words)
 }
 
 // What is told where what is known never settles, with a mistake in the sources and without one.
@@ -1673,8 +1663,12 @@ world counter {
 
 // The code of `puckc` with the arguments [words] and all that it says.
 positional fn said_of(r: &Run, words: [[u8]]) -> Result {
+  return result_from(&r, Children.Order(path = r.puckc, output = .pipe, errors = .pipe), words)
+}
+
+// Runs [words] as [order] says, and takes what comes out.
+positional fn result_from(r: &Run, order: Children.Order, words: [[u8]]) -> Result {
   let said = stack(Lists.List(u8))
-  let order = Children.Order(path = r.puckc, output = .pipe, errors = .pipe)
   let end = Children.run(order, kept_apart(&r, words), Children.Within(), &r.program.room, &said, &r.why)
       else Children.End(code = 1)
   return Result(code = end.code, text = said.used())
@@ -2119,8 +2113,10 @@ positional fn words_of(r: &Run, kept: [u8], paths: [[u8]]) -> [[u8]] {
 const not_held: [u8] = "X004"
 
 // Checks [paths], of which the first is the program if there are several, and the others are its folders.
-positional fn proofs(r: &Run, kept: [u8], paths: [[u8]]) -> Proofs {
-  let words = words_of(&r, kept, paths)
+positional fn proofs(r: &Run, kept: [u8], paths: [[u8]]) -> Proofs { return proofs_with(&r, words_of(&r, kept, paths)) }
+
+// Checks with [words], of which the last is the folder or file that is checked.
+positional fn proofs_with(r: &Run, words: [[u8]]) -> Proofs {
   let last = sat(length(words) - 1)
   let v = stack(Verdicts.Verdict)
   let _ = Verdicts.check(&r.program, r.puckc, words[0..last], words[last] else "", &v)
@@ -2903,11 +2899,7 @@ positional fn compared(r: &Run, kept: [u8], paths: [[u8]], option: [u8]) -> Proo
   let words = stack(Lists.List([u8]))
   r.program.room.push(&words, option)
   r.program.room.push_all(&words, words_of(&r, kept, paths))
-  let all = words.used()
-  let last = sat(length(all) - 1)
-  let v = stack(Verdicts.Verdict)
-  let _ = Verdicts.check(&r.program, r.puckc, all[0..last], all[last] else "", &v)
-  return Proofs(code = v.code, word = v.word, anew = anew_in(v.said), said = v.said)
+  return proofs_with(&r, words.used())
 }
 
 // How many prices were weighed anew by all that [got] says, or `none` if it does not say so.

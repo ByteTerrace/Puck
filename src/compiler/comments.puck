@@ -523,12 +523,7 @@ positional fn place_all(
     let line = text[at..]
     let end = wrap(u32(at + Texts.end_of_part(line, '\n')))
     var comment = nowhere
-    for k in at..end {
-      if (text[k..k + 2] else "") == "//" {
-        comment = k
-        break
-      }
-    }
+    if let k = Texts.find(text = text[at..end] else "", part = "//") { comment = wrap(u32(at + k)) }
     if comment != nowhere and (text[comment..comment + 3] else "") == "///" {
       if now.count == 0 { now.start = wrap(start + comment) }
       now.end = wrap(start + end)

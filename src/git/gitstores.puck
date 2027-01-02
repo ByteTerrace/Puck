@@ -13,7 +13,6 @@ import GitIds
 import GitObjects
 import GitPacks
 import GitTroubles
-import Growable
 import Indexes
 import Inflates
 import Lists
@@ -207,27 +206,25 @@ positional fn note_promises(s: &Store, kind: GitIds.Kind, text: [u8]) -> bool {
     commit {
       let c = stack(GitObjects.Commit)
       if not c.parse(text, s.naming) { return false }
-      s.note_promise(c.tree)
-      for i in 0..c.parents { s.note_promise(c.parent(i)) }
+      GitIds.keep(&s.room, &s.promised, c.tree)
+      for i in 0..c.parents { GitIds.keep(&s.room, &s.promised, c.parent(i)) }
     }
     tree {
       let entries = stack(GitObjects.Entries(rest = text, naming = s.naming))
       let one = stack(GitObjects.Entry)
-      while entries.next(&one) bound greatest(u32) { if one.mode != .module { s.note_promise(one.id) } }
+      while entries.next(&one) bound greatest(u32) {
+        if one.mode != .module { GitIds.keep(&s.room, &s.promised, one.id) }
+      }
       if entries.is_damaged { return false }
     }
     tag {
       let t = stack(GitObjects.Tag)
       if not t.parse_tag(text, s.naming) { return false }
-      s.note_promise(t.target)
+      GitIds.keep(&s.room, &s.promised, t.target)
     }
     blob, none { }
   }
   return true
-}
-
-positional fn note_promise(s: &Store, id: GitIds.Id) {
-  let _ = s.room.grow((from) { Growable.add(to = &s.promised, key = id, from = &from) != none })
 }
 
 /// Returns what the object [id] is, or `none`. A pack says so in front of it, so little is read.
@@ -291,6 +288,19 @@ export positional fn read_as(
 ) -> bool {
   let own = s.read(id, &to, &room, &why) else { return false }
   return own == kind or GitTroubles.refuse_id(&why, .damaged, "an object is not of the kind that names it:", id)
+}
+
+/// Reads the commit [id] into [c], whose texts lie in [to]. It refuses what is no commit.
+export positional fn read_commit(
+  s: &Store,
+  id: GitIds.Id,
+  c: &GitObjects.Commit,
+  to: &Lists.List(u8),
+  room: &Supplies.Supply,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  if not s.read_as(id, .commit, &to, &room, &why) { return false }
+  return c.parse(to.used(), s.naming) or GitTroubles.refuse_id(&why, .damaged, "this is no commit:", id)
 }
 
 positional fn is_own(

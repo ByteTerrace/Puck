@@ -5,6 +5,8 @@ import Bytes
 import Os
 import P384
 import Sha384
+import Texts
+import Utf16
 import Views
 
 /// Bytes of a private key: one number, its most significant byte first.
@@ -38,8 +40,7 @@ unsafe fn cng(name: ptr) -> ptr { return Os.symbol(library = "bcrypt.dll", name 
 
 // Writes the ASCII [text] to [to] in UTF-16 with a NUL behind it.
 positional unsafe fn wide(text: [u8], to: &[u16; wide_units]) -> ptr {
-  for i in 0..wide_units - 1 { to[i] = text[i] else 0 }
-  to[wide_units - 1] = 0
+  let _ = Utf16.from_utf8(text = text, to = &to[0..wide_units - 1])
   return address(to)
 }
 
@@ -271,9 +272,5 @@ export positional fn has_test_root(bytes: [u8]) -> bool {
   Sha384.hash(data = "puck.test.root.ecdsa\0", out = secret)
   let root = stack([u8; P384.key_bytes])
   if not public_key(secret, root) { return true }
-  for at in 0..length(bytes) {
-    if bytes[at] != uncompressed { continue }
-    if (bytes[at..at + P384.key_bytes] else "") == root[..] { return true }
-  }
-  return false
+  return Texts.find(text = bytes, part = root[..]) != none
 }

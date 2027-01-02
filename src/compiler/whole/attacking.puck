@@ -51,10 +51,7 @@ positional fn read(typed: &CommandLines.Parsed, o: &Asked) {
     if let mood = Hands.mood_of(name = name) { o.plan.mood = mood }
   }
   o.plan.world = o.world
-  if o.world == "" {
-    let parts = stack(Texts.Cursor(rest = o.path))
-    while length(parts.rest) > 0 bound 4096 { o.plan.world = parts.read_part('/') }
-  }
+  if o.world == "" { o.plan.world = Texts.last_part(Texts.without_end(text = o.path, end = "/") else o.path, '/') }
 }
 
 /// Writes one, or plays all that were asked for. Returns the exit code, which is 1 if one of them found something.

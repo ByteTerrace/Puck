@@ -138,8 +138,7 @@ positional fn is_same(words: [u32], at: u32, own: u32, head: u32, operands: [u32
   let first = words[at] else { return false }
   if first != head { return false }
   let there = words[u64(at) + 1..u64(at) + 1 + length(operands)] else { return false }
-  for i in 0..length(operands) { if i != own and there[i] != operands[i] { return false } }
-  return true
+  return all(for i in 0..length(operands) { i == own or there[i] == operands[i] })
 }
 
 positional fn integer(w: &Writer, bits: u32, is_signed: bool) -> u32 {
@@ -198,10 +197,7 @@ positional fn value_id(w: &Writer, g: &CardCode.Graph, v: u32) -> u32 {
     let count: u32 in 2..=4 = clamp(value.type.lanes)
     let parts = stack([u32; 6])
     parts[0] = w.type_id(value.type)
-    parts[2] = w.constant(single, bits.x)
-    parts[3] = w.constant(single, bits.y)
-    if count > 2 { parts[4] = w.constant(single, bits.z) }
-    if count > 3 { parts[5] = w.constant(single, bits.w) }
+    for k in 0..count { parts[k + 2] = w.constant(single, bits[k]) }
     return w.unique(.constant_composite, parts[0..count + 2])
   }
   return w.named(&w.ids, v)
@@ -330,7 +326,7 @@ positional fn node(w: &Writer, g: &CardCode.Graph, n: CardCode.Node) {
         w.more(w.math)
         w.more(u16(n.math))
       }
-      for k in 0..n.count { w.more(w.value_id(&g, CardCode.nth(n.arguments, k))) }
+      for k in 0..n.count { w.more(w.value_id(&g, n.arguments[k])) }
       if let literal = n.literal { w.more(literal) }
       w.close(at)
     }
@@ -419,8 +415,8 @@ export fn write(g: &CardCode.Graph, outside: &Outside, from: &Memory.Source) -> 
 
 positional fn write_all(w: &Writer, g: &CardCode.Graph, outside: &Outside, out: &Lists.List(u32)) {
   w.next = 1
-  for _ in 0..g.values.count { w.supply.push(&w.ids, 0) }
-  for _ in 0..g.blocks.count { w.supply.push(&w.labels, 0) }
+  w.supply.extend_zeroed(&w.ids, g.values.count)
+  w.supply.extend_zeroed(&w.labels, g.blocks.count)
   let is_fragment = outside.stage == .fragment
   let is_compute = outside.stage == .compute
   for p in outside.inputs.used() {
@@ -430,14 +426,9 @@ positional fn write_all(w: &Writer, g: &CardCode.Graph, outside: &Outside, out: 
   // What a compute stage gives goes into the buffer.
   if not is_compute { for p in outside.outputs.used() { w.port(p, output, false) } }
   if outside.members.count > 0 { w.push_block(&outside) }
-  var reads_shown = false
-  var uses_computed = false
-  for n in g.nodes.used() {
-    if n.what == .load_shown { reads_shown = true }
-    if n.what == .load_computed or n.what == .store_word { uses_computed = true }
-  }
+  let reads_shown = CardCode.reads_shown(&g)
   if reads_shown { w.shown = w.buffer(0, true, false) }
-  if uses_computed { w.computed = w.buffer(1, not reads_shown, is_compute) }
+  if CardCode.uses_computed(&g) { w.computed = w.buffer(1, not reads_shown, is_compute) }
   let entry = w.fresh()
   let nothing = w.unique(.type_void, [0])
   let function = w.unique(.type_function, [0, nothing])

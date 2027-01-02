@@ -8,12 +8,7 @@ import Cars
 import Cameras
 import Vectors
 
-export positional fn dot3(a: float32x3, b: float32x3) -> float32 { return a.x * b.x + a.y * b.y + a.z * b.z }
-export positional fn cross3(a: float32x3, b: float32x3) -> float32x3 {
-  return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
-}
-export positional fn long3(a: float32x3) -> float32 { return sqrt(dot3(a, a)) }
-export positional fn unit3(a: float32x3) -> float32x3 { return a / max(long3(a), 0.00001) }
+export positional fn unit3(a: float32x3) -> float32x3 { return a / max(Vectors.magnitude(v = a), 0.00001) }
 
 export positional fn unit2(a: float32x2) -> float32x2 { return a / max(Vectors.magnitude(v = a), 0.00001) }
 export positional fn mix1(a: float32, b: float32, t: float32) -> float32 { return a + (b - a) * t }
@@ -26,7 +21,7 @@ export struct Pose { at: float32x3 on: float32x3 side: float32x3 up: float32x3 }
 export positional fn pose_of(a: float32x4, b: float32x4, c: float32x4) -> Pose {
   let on: float32x3 = (b.x, b.y, b.z)
   let up: float32x3 = (c.x, c.y, c.z)
-  return Pose(at = (a.x, a.y, a.z), on = on, side = cross3(up, on), up = up)
+  return Pose(at = (a.x, a.y, a.z), on = on, side = Vectors.cross3(a = up, b = on), up = up)
 }
 export positional fn placed(p: Pose, at: float32x3) -> float32x3 {
   return p.at + p.on * at.x + p.side * at.y + p.up * at.z
@@ -37,7 +32,7 @@ export positional fn turned(p: Pose, way: float32x3) -> float32x3 {
 /// A place of the world as [p] has it.
 export positional fn within(p: Pose, at: float32x3) -> float32x3 {
   let off = at - p.at
-  return (dot3(off, p.on), dot3(off, p.side), dot3(off, p.up))
+  return (Vectors.dot(a = off, b = p.on), Vectors.dot(a = off, b = p.side), Vectors.dot(a = off, b = p.up))
 }
 
 /// A corner: where it is, and which way its plane looks.
@@ -50,13 +45,13 @@ export struct Corner {
 
 /// Whether a plane belongs to the line of ink, or for the solid itself whether it can be seen.
 export positional fn is_kept(at: float32x3, normal: float32x3, eye: float32x3, is_ink: bool) -> bool {
-  return (dot3(normal, at - eye) > 0) == is_ink
+  return (Vectors.dot(a = normal, b = at - eye) > 0) == is_ink
 }
 /// How wide a line of ink is so far away.
 export positional fn ink_at(deep: float32) -> float32 { return clamp(deep * 0.0019, 0.022, 0.16) }
 
-// The two triangles of a square: how far along and how far up each corner is.
-positional fn square(i: u32) -> u32x2 in 0..=1 {
+/// The two triangles of a square: how far along and how far up each corner is.
+export positional fn square(i: u32) -> u32x2 in 0..=1 {
   return match i { 0 { (0, 0) } 1 { (1, 0) } 2 { (1, 1) } 3 { (0, 0) } 4 { (1, 1) } else { (0, 1) } }
 }
 /// The corners of a plane before the eye, from -1 to 1.
@@ -116,7 +111,11 @@ export positional fn box_corner(half: float32x3, top: float32x2, i: u32) -> Corn
     c = box_point(half, top, cut, if is_top then k + 2 else k + 1, ring)
   }
   let k = i % 3
-  return Corner(at = if k == 0 then a else if k == 1 then b else c, normal = unit3(cross3(b - a, c - a)), on = a)
+  return Corner(
+    at = if k == 0 then a else if k == 1 then b else c,
+    normal = unit3(Vectors.cross3(a = b - a, b = c - a)),
+    on = a,
+  )
 }
 
 // ---- Round things
@@ -270,8 +269,9 @@ export const bar_corners = bar_sides * 12
 /// Corner [i] of [bar_corners] of a bar with six sides.
 export positional fn bar_corner(a: float32x3, b: float32x3, radius: float32x2, i: u32) -> Corner {
   let way = unit3(b - a)
-  let side = unit3(if abs(way.z) > 0.9 then cross3(way, (1, 0, 0)) else cross3(way, (0, 0, 1)))
-  let up = cross3(side, way)
+  let side = unit3(if abs(way.z) > 0.9 then Vectors.cross3(a = way, b = (1, 0, 0))
+      else Vectors.cross3(a = way, b = (0, 0, 1)))
+  let up = Vectors.cross3(a = side, b = way)
   if i < bar_sides * 6 {
     let q = square(i % 6)
     let middle = (float32(i / 6) + 0.5) / 6
@@ -308,7 +308,8 @@ export positional fn stone_corner(radius: float32, tall: float32, twist: float32
   let b = stone_point(radius, tall, twist, if k < 3 then 1 else 0, t)
   let c = stone_point(radius, tall, twist, if k < 3 then 1 else 0, t + 1)
   let d = stone_point(radius, tall, twist, 1, t + 1)
-  let n = if k < 3 or k < 6 then unit3(cross3(b - a, c - a)) else unit3(cross3(c - a, d - a))
+  let n = if k < 3 or k < 6 then unit3(Vectors.cross3(a = b - a, b = c - a))
+      else unit3(Vectors.cross3(a = c - a, b = d - a))
   let out = if n.z < 0 then -n else n
   let p = match k { 0 { a } 1 { b } 2 { c } 3 { a } 4 { b } 5 { c } 6 { a } 7 { c } else { d } }
   return Corner(at = p, normal = out, on = p)

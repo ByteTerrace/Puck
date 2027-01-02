@@ -5,6 +5,7 @@
 module MachinePrograms
 import Decisions
 import Lists
+import Multipliers
 import Supplies
 
 // What a step of an arm does. The simplest first.
@@ -698,7 +699,9 @@ positional fn draw_arms(p: &Program, count: u32) {
 }
 
 // What the table [k] holds.
-positional fn table_at(p: &Program, k: u32, i: u32) -> u32 { return wrap((k * 8 + i + 1) * 0x9E3779B1) & p.most() }
+positional fn table_at(p: &Program, k: u32, i: u32) -> u32 {
+  return wrap((k * 8 + i + 1) * Multipliers.golden_prime) & p.most()
+}
 
 positional fn put_type(p: &Program, before: [u8]) {
   p.room.push_all(&p.sheet, before)

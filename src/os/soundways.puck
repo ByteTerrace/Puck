@@ -13,6 +13,7 @@ import Durations
 import SoundLinks
 import SoundRings
 import Timers
+import Views
 
 /// How many frames the microphone gives at once.
 export const block: u32 = 480
@@ -219,10 +220,10 @@ export positional fn hear(w: &Ways, sound: float32) {
 export positional fn take(w: &Ways, to: &[float32; block]) -> bool {
   if w.heard_count < block and w.mic.is_open { unsafe { hears(at = does(w, .hear), ways = address(w)) } }
   if w.heard_count < block { return false }
-  for i in 0..block { to[i] = w.heard[i] }
-  let left = sat(w.heard_count - block)
-  for i in 0..left { w.heard[i] = w.heard[i + block] else { break } }
-  w.heard_count = min(left, 4800)
+  Views.copy_items(to = to, from = w.heard[0..block])
+  let left = min(sat(w.heard_count - block), 4800 - block)
+  Views.copy_within(items = &w.heard, to = 0, from = block, count = left)
+  w.heard_count = left
   return true
 }
 

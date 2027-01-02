@@ -186,8 +186,7 @@ positional fn tries(source: [u8], b: u32, first: u64, until: u64, seed: u64) -> 
   if now.how != right.how { return .astray }
   // What a fault leaves behind is taken back (`spec/plan.md` §5).
   if now.how == .fault { return if now.fault == right.fault then .same else .other }
-  for k in 0..trial_bytes { if memory[k] != other[k] { return .other } }
-  if now.count != right.count or any(for k in 0..4 { now.gives[k] != right.gives[k] }) { return .other }
+  if memory != other or now.count != right.count or now.gives != right.gives { return .other }
   return if now.splits == 0 then .whole else .same
 }
 

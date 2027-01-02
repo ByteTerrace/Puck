@@ -402,13 +402,9 @@ tick {
   view = clamp(view + ((if is_hers then hers_to else to) - view) / 20)
 
   if fault.rule == .none {
-    for b in Canyon.blocks {
-      if b.is_slat { continue }
-      let p = now.hero.now.at
-      let tall = now.hero.now.height()
-      if p.x + Hero.half > b.lo.x and p.x - Hero.half < b.hi.x and p.y + tall > b.lo.y and p.y < b.hi.y {
-        fault = Fault(rule = .stone, tick = now.ticks, at = clamp(p))
-      }
+    let p = now.hero.now.at
+    if not Hero.fits(at = p, height = now.hero.now.height(), blocks = Canyon.blocks) {
+      fault = Fault(rule = .stone, tick = now.ticks, at = clamp(p))
     }
     let chest = now.hero.now.at + (0, now.hero.now.height() / 2)
     let light: fixed64x2 = (now.light, height)

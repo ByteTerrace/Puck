@@ -29,10 +29,9 @@ export fn place(name: [u8; 32], program: [u8]) -> bool {
 export fn may_follow(name: [u8; 32]) -> bool {
   let path = unsafe { ContentStore.path_of(folder = .objects, name = name, out = stack([u8; Os.path_room])) }
   let status = unsafe { Os.unfit_to_follow(path = path) } else { return true }
-  let code = stack([u8; 4])
-  store(u32, code, bswap(status))
   let w = stack(Texts.Writer(to = stack([u8; 64])))
-  w.write_hex(code)
+  let digits = stack([u8; Texts.longest_number])
+  w.write(Texts.hexadecimal(value = status, least = 8, capitals = false, to = digits))
   w.write(" of its signature")
   return unsafe { FileErrors.note_why(what = "verify", path = path, why = ": Windows says 0x", more = w.shortened()) }
 }

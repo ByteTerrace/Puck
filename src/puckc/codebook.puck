@@ -43,7 +43,7 @@ export positional fn upper(m: &Shell.Shell, text: [u8]) -> [u8] {
   let made: &[u8] = m.room.zeros(length(text))
   for k in 0..length(made) {
     let c = text[k] else ' '
-    made[k] = if c >= 'a' and c <= 'z' then c - 32 else c
+    made[k] = Texts.uppercase(c = c)
   }
   return made
 }
@@ -75,9 +75,7 @@ positional fn name_at(k: u32) -> [u8] { return if k < Said.codes then Said.name_
 
 /// The line number [line] of [text], from 1, without the blanks around it.
 export positional fn line_at(text: [u8], line: u32) -> [u8] {
-  let r = stack(Texts.Cursor(rest = text))
-  for _ in 1..max(line, 1) { let _ = r.read_part('\n') }
-  return Texts.trimmed(r.read_part('\n'))
+  return Texts.trimmed(Texts.nth_part(text, '\n', max(line, 1) - 1))
 }
 
 /// Whether [text] has the line [line], blanks around it aside.

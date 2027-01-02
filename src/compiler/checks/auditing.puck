@@ -158,8 +158,7 @@ positional fn is_same_said(m: &Modules.Module, a: Spans.Span, b: Spans.Span) -> 
 // Whether a function of [group] calls one of it.
 positional fn is_round(order: &Callorder.Order, group: [u32]) -> bool {
   if length(group) != 1 { return true }
-  for at in group { for to in order.callees(at) { if to == at { return true } } }
-  return false
+  return any(for at in group { any(for to in order.callees(at) { to == at }) })
 }
 
 // Walks the function [at] for what it keeps. Returns whether its rows say more than before, or `none` if there was not

@@ -1,5 +1,6 @@
 /// Draws the table and lays over it what helps to see why it does what it does. Nothing here is read by the game.
 module Lantern
+import DotLetters
 import Field
 import Table
 import Vectors
@@ -105,10 +106,14 @@ const cell: float32 = 0.75
 const corner_x: float32 = -14.5
 const corner_y: float32 = -26.5
 
+// The way to [p] from the nearest place of the segment from (0, 0) along [d].
+fn along(p: float32x2, d: float32x2) -> float32x2 {
+  return p - clamp(sum(p * d) / max(0.0001, sum(d * d)), 0, 1) * d
+}
+
 // How far the point [p] is from the segment from [a] along [d].
 fn from_segment(p: float32x2, a: float32x2, d: float32x2) -> float32 {
-  let t = clamp(sum((p - a) * d) / max(0.0001, sum(d * d)), 0, 1)
-  return Vectors.magnitude(v = p - a - t * d)
+  return Vectors.magnitude(v = along(p = p - a, d = d))
 }
 
 // How far two segments are from each other.
@@ -519,10 +524,6 @@ pass cases: graphics(screen, blend = over) {
 
 // ---- What stands on them
 
-fn along(p: float32x2, d: float32x2) -> float32x2 {
-  return p - clamp(sum(p * d) / max(0.0001, sum(d * d)), 0, 1) * d
-}
-
 // The light comes from the upper left, so all shadows fall the same way, the further the higher something is.
 pass shadows: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, d: float32x2, width: float32, high: float32) {
@@ -927,15 +928,6 @@ pass overlay: graphics(screen, blend = over) {
 }
 
 const label_width = 12
-const glyph_width = 5
-const glyph_height = 6
-// The rows of each glyph from the top, one bit for each dot, the leftmost first. Digits come before capitals.
-const glyphs: [u32] = [
-  0x1d19d72e, 0x08c2108e, 0x1d10889f, 0x3c17062e, 0x04654be2, 0x3f0f043e, 0x0f0f462e, 0x3e111108, 0x1d17462e,
-  0x1d18bc3e, 0x1d18fe31, 0x3d1f463e, 0x1f08420f, 0x3d18c63e, 0x3f0f421f, 0x3f0f4210, 0x1f085e2f, 0x231fc631,
-  0x1c42108e, 0x0e210a4c, 0x232a6292, 0x2108421f, 0x23bac631, 0x239ace31, 0x1d18c62e, 0x3d18fa10, 0x1d18d64d,
-  0x3d18fa51, 0x1f07043e, 0x3e421084, 0x2318c62e, 0x2318c544, 0x2318d6aa, 0x22a21151, 0x23151084, 0x3e11111f
-]
 // The lines of the cabinet: where, how large, and in which colour. The last three belong to the toy.
 positional struct Line { x: float32 y: float32 scale: float32 ink: float32x3 }
 const lines: [Line] = [
@@ -986,8 +978,6 @@ const others: [[u8; label_width]] = [
   "IN 000 TICKS",
   " OLD FUTURE ",
 ]
-const powers: [u32] = [10000000, 1000000, 100000, 10000, 1000, 100, 10, 1]
-
 pass cabinet: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, local: float32x2, mask: u32, ink: float32x3) {
     let row = n / label_width
@@ -1023,37 +1013,32 @@ pass cabinet: graphics(screen) {
     }
     // While a player's ball is out there is nothing to say below.
     let y = if row == 10 and playing and shown(game.now.live) then 80 else line.y
-    var code = if label < length(labels) then shown(labels[min(label, length(labels) - 1)][col])
+    let code = if label < length(labels) then shown(labels[min(label, length(labels) - 1)][col])
         else shown(others[clamp(label - length(labels), 0, length(others) - 1)][col])
+    var mask = DotLetters.dots(code = code)
     if (row == 2 or row == 4 or row == 13) and col >= 2 and col < 10 {
       let value = if row == 2 then shown(game.now.score)
           else if row == 4 then shown(game.now.best)
           else shown(came_true)
-      code = '0' + (value / powers[col - 2]) % 10
+      mask = DotLetters.digit(value = value, place = u32(9 - col), least = 8)
     }
     if label == 25 and col >= 3 and col <= 5 {
-      code = '0' + (shown(game.lead) / powers[col + 2]) % 10
+      mask = DotLetters.digit(value = shown(game.lead), place = u32(5 - col), least = 3)
     }
     // What the next shot into the hole is worth, in four digits.
     if row == 8 {
       let value: u32 = if paired then Eclipse.jackpot_points else Eclipse.eclipse_points
-      code = if col >= 4 and col < 8 then '0' + (value / powers[col]) % 10 else ' '
+      mask = if col >= 4 and col < 8 then DotLetters.digit(value = value, place = u32(7 - col), least = 4) else 0
     }
     // In the dark the letters are chalk, but what is wrong stays red.
     let dark = darkness(left = float32(shown(game.now.time_left)))
     let ink = if shown(broke) and row >= 11 then tomato else mixed(a = line.ink, b = white * 0.8, share = dark * 0.85)
-    let digit = if code >= 'A' then code - 'A' + 10 else if code >= '0' then code - '0' else 0
-    let mask = if code == ' ' then 0u32 else glyphs[min(digit, length(glyphs) - 1)]
     let local = square[i]
     let p = (line.x + (float32(col) - 5.5) * line.scale * 6, y) + local * (2.5, 3.0) * line.scale
     (position_of(p = p, size = screen_size), local, mask, ink)
   }
   fragment(local: float32x2, mask: u32, ink: float32x3) -> color0 {
-    let uv = (local + (1, 1)) * (2.5, 3.0)
-    let x: u32 = sat(floor(uv.x))
-    let y: u32 = sat(floor(uv.y))
-    let bit = min(x, glyph_width - 1) + glyph_width * min(y, glyph_height - 1)
-    if ((mask >> (glyph_width * glyph_height - 1 - bit)) & 1) == 0 { discard }
+    if not DotLetters.is_lit(dots = mask, at = (local + (1, 1)) * 0.5) { discard }
     (ink, 1)
   }
   draw 6, instances = length(lines) * label_width

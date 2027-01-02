@@ -80,31 +80,20 @@ const ltp_gain_vq_2_flat: [i8] = [
   122, 4, -24, 81, 5, 11, 3, 7, 2, 0, 9, 10, 88
 ]
 
+// The gain of each vector of `ltp_gain_vq_0`.
 const ltp_gain_vq_0_gain: [u8] = [46, 2, 90, 87, 93, 91, 82, 98]
 
-// The rows of `ltp_gain_vq_0_gain` behind each other.
-const ltp_gain_vq_0_gain_flat: [u8] = [46, 2, 90, 87, 93, 91, 82, 98]
-
+// The gain of each vector of `ltp_gain_vq_1`.
 const ltp_gain_vq_1_gain: [u8] = [109, 120, 118, 12, 113, 115, 117, 119, 99, 59, 87, 111, 63, 111, 112, 80]
 
-// The rows of `ltp_gain_vq_1_gain` behind each other.
-const ltp_gain_vq_1_gain_flat: [u8] = [109, 120, 118, 12, 113, 115, 117, 119, 99, 59, 87, 111, 63, 111, 112, 80]
-
+// The gain of each vector of `ltp_gain_vq_2`.
 const ltp_gain_vq_2_gain: [u8] = [
   126, 124, 125, 124, 129, 121, 126, 23, 132, 127, 127, 127, 126, 127, 122, 133, 130, 134, 101, 118, 119, 145, 126, 86,
   124, 120, 123, 119, 170, 173, 107, 109
 ]
 
-// The rows of `ltp_gain_vq_2_gain` behind each other.
-const ltp_gain_vq_2_gain_flat: [u8] = [
-  126, 124, 125, 124, 129, 121, 126, 23, 132, 127, 127, 127, 126, 127, 122, 133, 130, 134, 101, 118, 119, 145, 126, 86,
-  124, 120, 123, 119, 170, 173, 107, 109
-]
-
 /// See `silk_LTP_vq_gain_ptrs_Q7` of the reference.
-export const ltp_vq_gain_ptrs_q7: [[u8]; 3] = [
-  ltp_gain_vq_0_gain_flat, ltp_gain_vq_1_gain_flat, ltp_gain_vq_2_gain_flat
-]
+export const ltp_vq_gain_ptrs_q7: [[u8]; 3] = [ltp_gain_vq_0_gain, ltp_gain_vq_1_gain, ltp_gain_vq_2_gain]
 
 /// See `silk_LTP_vq_sizes` of the reference.
 export const ltp_vq_sizes: [i8] = [8, 16, 32]

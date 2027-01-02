@@ -1038,8 +1038,14 @@ positional fn delegated(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   TrialRuns.teach(&r, "limited", "")
 }
 
-// Whether [link] opens a container, for [name], and lets read [text] there.
-positional fn reads(j: &Jobs.Job, link: Secrets.Secret, user: &Credentials.Credential, name: [u8], text: [u8]) -> bool {
+/// Whether [link] opens a container, for [name], and lets read [text] there.
+export positional fn reads(
+  j: &Jobs.Job,
+  link: Secrets.Secret,
+  user: &Credentials.Credential,
+  name: [u8],
+  text: [u8],
+) -> bool {
   let box = stack(Storage.Box)
   let to: &[u8] = j.room.zeros(64)
   let own = AzureBlobs.open_link(&j, &box, link, &user) else { return false }

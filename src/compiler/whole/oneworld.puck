@@ -1095,17 +1095,10 @@ positional fn made_with(m: &Shell.Shell, out: [u8], name: [u8], files: [Text], e
 
 // [text] with [other] wherever [part] stands in it.
 positional fn replaced(m: &Shell.Shell, text: [u8], part: [u8], other: [u8]) -> [u8] {
-  if part == "" { return text }
-  let made = stack(Lists.List(u8))
-  var rest = text
-  while true bound greatest(u32) {
-    let at = Texts.find(text = rest, part = part) else { break }
-    m.room.push_all(&made, rest[0..at])
-    m.room.push_all(&made, other)
-    rest = rest[at + length(part)..]
-  }
-  m.room.push_all(&made, rest)
-  return made.used()
+  let most = sat(length(text) + sat(Texts.count_of(text, part) * length(other)))
+  let made = stack(Texts.Writer(to = m.room.zeros(most)))
+  made.write_replaced(text = text, part = part, with = other)
+  return made.written() else ""
 }
 
 // ---- The ticks

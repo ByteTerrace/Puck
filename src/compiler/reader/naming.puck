@@ -508,11 +508,10 @@ export positional fn unreachable(c: &Writing.Writer, node: u32, text: [u8], what
 // The parameter by which this function has the state, or nothing.
 positional fn state_param(c: &Writing.Writer) -> [u8] {
   if c.s.m.state == 0 { return "" }
-  for one in c.draft.locals.used() {
-    if one.is_gone { continue }
-    if one.stands == .place and one.type == c.s.m.state { return c.s.text(one.name) }
-  }
-  return ""
+  return first(for one in c.draft.locals.used() where not one.is_gone
+      and one.stands == .place
+      and one.type == c.s.m.state { c.s.text(one.name) })
+      else ""
 }
 
 positional fn unassignable_field(s: &Subjects.Subject, node: u32, text: [u8], own: [u8]) {
@@ -809,8 +808,7 @@ positional fn member_help(s: &Subjects.Subject, token: u32, node: u32, type: u32
 
 /// The first member of the struct [type] that a source can name.
 positional fn first_member(s: &Subjects.Subject, type: u32) -> [u8] {
-  for one in s.parts(type) { if not is_hidden(s.text(one.name)) { return s.text(one.name) } }
-  return ""
+  return first(for one in s.parts(type) where not is_hidden(s.text(one.name)) { s.text(one.name) }) else ""
 }
 
 /// Tells what is wrong with the value [part] of a struct of the type [type], which names no member, names one a second

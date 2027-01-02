@@ -833,8 +833,6 @@ workload usual(seed: u64, which: u32 in 0..length(sizes)) {
 const test_words: u32 = 40
 const test_bits: u32 = test_words * word_bits
 
-positional fn same(a: u32?, b: u32?) -> bool { return a == b }
-
 fn is_set(of: [u64], number: u32) -> bool { return ((of[number / word_bits] else 0) >> (number % word_bits)) % 2 == 1 }
 
 const nibble_bits: [u8; 16] = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4]
@@ -969,15 +967,15 @@ property(numbers: [u64], others: [u64], number: u32 in 0..test_bits + 70, densit
     set[i] = if density == 0 then numbers[i] else if density == 1 then numbers[i] & other else numbers[i] | ~other
   }
   let all = &set[0..n]
-  same(first(of = all), least_from(of = all, n = 0, is_in = true))
-  same(next(of = all, after = number), least_from(of = all, n = u64(number) + 1, is_in = true))
-  same(first_from(of = all, from = number), least_from(of = all, n = number, is_in = true))
-  same(last(of = all), greatest_below(of = all, n = test_bits))
-  same(previous(of = all, before = number), greatest_below(of = all, n = number))
-  same(first_absent(of = all), least_from(of = all, n = 0, is_in = false))
-  same(next_absent(of = all, after = number), least_from(of = all, n = u64(number) + 1, is_in = false))
+  first(of = all) == least_from(of = all, n = 0, is_in = true)
+  next(of = all, after = number) == least_from(of = all, n = u64(number) + 1, is_in = true)
+  first_from(of = all, from = number) == least_from(of = all, n = number, is_in = true)
+  last(of = all) == greatest_below(of = all, n = test_bits)
+  previous(of = all, before = number) == greatest_below(of = all, n = number)
+  first_absent(of = all) == least_from(of = all, n = 0, is_in = false)
+  next_absent(of = all, after = number) == least_from(of = all, n = u64(number) + 1, is_in = false)
   next(of = all, after = greatest(u32)) == none and next_absent(of = all, after = greatest(u32)) == none
-  previous(of = all, before = 0) == none and same(previous(of = all, before = greatest(u32)), last(of = all))
+  previous(of = all, before = 0) == none and previous(of = all, before = greatest(u32)) == last(of = all)
 }
 
 // Ranges, including those that start or end beyond the storage.

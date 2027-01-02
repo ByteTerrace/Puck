@@ -399,8 +399,7 @@ positional fn is_candidate(c: &Edited.Code, regions: [u64], at: u32) -> bool {
 
 // The usual picoseconds of all turns of the loop [at] of [function], or 0 if it was not tried.
 positional fn time_of(trials: [Trial], function: u32, at: u32) -> u64 {
-  for one in trials { if one.function == function and one.at == at { return one.time } }
-  return 0
+  return first(for one in trials where one.function == function and one.at == at { one.time }) else 0
 }
 
 // ---- What functions touch
@@ -730,11 +729,8 @@ positional fn taken(
     return Answer()
   }
   lay_out(&c, &w, &x)
-  let text = stack(Lists.List(u8))
-  c.room.push_all(&text, Pir.text(of = &m, symbol = f.name))
-  c.room.push_all(&text, "'steps")
-  c.room.push_number(&text, nth)
-  let name = Merged.symbol_in(&c.rows, &m, text.used())
+  let text = c.room.joined([Pir.text(of = &m, symbol = f.name), "'steps", c.room.decimal(nth)])
+  let name = Merged.symbol_in(&c.rows, &m, text)
   put_steps(&c, &to, &m, &l, &w, &x, f, name, summing)
   return Answer(at = in_place(&c, &w, &x, meetings, name, grain), name = name)
 }

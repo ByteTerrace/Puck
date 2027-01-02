@@ -59,6 +59,7 @@ import Spans
 import Spelling
 import Steps
 import Supplies
+import Texts
 import Types
 import Versions
 import Weighed
@@ -344,8 +345,7 @@ fn all_of(kind: Kinds.Kind) -> u256 {
 // Whether [one] can be less than each number that its kind holds.
 positional fn is_limited(one: Domains.Item) -> bool {
   if one.kind == .bool { return one.span < 1 }
-  let bits = 8 * one.kind.bytes()
-  let all: u256 = greatest(u256) >> clamp(256 - i32(bits), 0, 255)
+  let all = all_of(kind = one.kind)
   if one.span >= all { return false }
   // Of fixed-point numbers with a sign the least of their bits is none.
   return not one.kind.is_fixed() or one.span + 1 < all
@@ -1470,13 +1470,7 @@ positional fn why_idle(room: &Supplies.Supply, m: &Pir.Module, of: Replacing.Ver
 }
 
 // What a source calls the function [name] of the steps: without its module, and the number of its version.
-positional fn bare(name: [u8]) -> [u8] {
-  let end = first_position(for it in name where it == '\'') else length(name)
-  let whole = name[0..min(end, length(name))]
-  var from: u64 = 0
-  for k in 0..length(whole) { if whole[k] == '.' { from = k + 1 } }
-  return whole[from..]
-}
+positional fn bare(name: [u8]) -> [u8] { return Texts.last_part(name[0..Texts.end_of_part(name, '\'')], '.') }
 
 example { bare("Ways.over'f2") == "over" and bare("steps") == "steps" }
 

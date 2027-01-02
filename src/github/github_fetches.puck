@@ -337,9 +337,8 @@ positional fn bring_trees(
   var one: u32? = g.said.first_of(list)
   while one != none bound greatest(u32) {
     let whole = r.room.copy(g.said.text(g.said.member(one, "path")) else "")
-    let slash = Texts.last_position(whole, '/') else greatest(u64)
-    let folder = if slash == greatest(u64) then "" else whole[0..slash]
-    let name = if slash == greatest(u64) then whole else whole[slash + 1..]
+    let name = Texts.last_part(whole, '/')
+    let folder = whole[0..sat(length(whole) - length(name) - 1)]
     let id = id_at(&g.said, g.said.member(one, "sha"))
     let mode = mode_of(g.said.text(g.said.member(one, "mode")) else "")
     if mode == .none or name == "" { return odd(&why, whole) }
@@ -411,10 +410,9 @@ positional fn bring_files(
   // They stand in the order of their paths.
   let count = wanted.count
   for file in all {
-    let slash = Texts.last_position(file.path, '/') else greatest(u64)
-    let name = if slash == greatest(u64) then file.path else file.path[slash + 1..]
+    let name = Texts.last_part(file.path, '/')
     if not any(for it in rules { it == name }) or w.is_wanted(file.path) { continue }
-    let folder = if slash == greatest(u64) then "" else file.path[0..slash + 1]
+    let folder = file.path[0..sat(length(file.path) - length(name))]
     let files: [GitCheckouts.File] = wanted.used()[0..count] else []
     let place = Views.partition_point(items = files, before = (it) { Views.is_less(a = it.path, b = folder) })
     if Texts.starts_with(text = (files[place] else GitCheckouts.File()).path, front = folder) and count != 0 {

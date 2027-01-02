@@ -344,10 +344,7 @@ export positional fn behind(k: &Knowledge, at: u32, own: Core.Step) -> u32 {
 }
 
 /// How many steps of the value [v] are the number 1.
-export positional fn unit_of(k: &Knowledge, v: u32) -> Edges.End {
-  let own = k.body.value(v)
-  return if own.unit != 0 then (k.body.numbers[own.unit] else Edges.of(1)) else step_of(&k, own.type)
-}
+export positional fn unit_of(k: &Knowledge, v: u32) -> Edges.End { return k.r.unit_of(v) }
 
 // How many steps of a number that is stored in [type] are the number 1.
 export positional fn step_of(k: &Knowledge, type: u32) -> Edges.End {

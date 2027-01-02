@@ -5,6 +5,7 @@
 /// Everything that goes on by itself goes on with the dots of the picture in [go], which keep their pace at double
 /// speed.
 module BrickBoards
+import Bits
 import BrickCartridges
 import Views
 
@@ -168,7 +169,7 @@ export positional fn tilt(
 // The number that keeps a bank inside a memory of so many: one less than there are, if these are a power of two.
 positional fn bank_mask(bytes: u32, bank: u32 in 1..) -> u32 {
   let count = bytes / bank
-  return if count > 1 and popcount(count) == 1 then count - 1 else 0
+  return if Bits.is_power_of_two(x = count) then count - 1 else 0
 }
 
 positional fn program_at(of: Board, bank: u32) -> u32 {
@@ -742,13 +743,12 @@ const serial_words: u32 = 128
 
 positional fn word_at(chips: Chips, word: u32 in 0..serial_words) -> u32 in 0..0x10000 {
   let at = chips.memory[2 * word..2 * word + 2] else { return 0 }
-  return at[0] | (u32(at[1]) << 8)
+  return load(u16, at)
 }
 
 positional fn set_word(chips: Chips, word: u32 in 0..serial_words, value: u32 in 0..0x10000) {
   let at = &chips.memory[2 * word..2 * word + 2] else { return }
-  at[0] = u8(value & 0xFF)
-  at[1] = u8(value >> 8)
+  store(u16, at, u16(value))
 }
 
 positional fn fill_words(chips: Chips, value: u8) {

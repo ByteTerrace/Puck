@@ -247,7 +247,7 @@ positional fn finish(d: &OpenTexts.Desk, letter: u64, at: u64) {
   let to = unsafe { Letters.read(letter)[0].body }
   let digits = Texts.decimal(at, stack([u8; Texts.longest_number]))
   // [Texts.parse_u64] takes no zeros in front, so blanks fill the letter.
-  for k in 0..length(to) { to[k] = ' ' }
+  Views.fill(to = to, value = ' ')
   let from = sat(length(to) - length(digits))
   Views.copy(to = &to[from..], from = digits) else {
     Shell.warn("puckc: the letter of a finished errand is too short\n")
@@ -273,16 +273,16 @@ positional fn try_blocks(m: &Shell.Shell, e: &Errand) {
     if left.file != 0 {
       if one.path == e.path {
         say_torn(&e, one.text, read, left.first)
-        unsafe { file_at(left.file)[0].arena.close() }
-        unsafe { file_at(read)[0].arena.close() }
+        unsafe { OpenTexts.file_at(left.file)[0].arena.close() }
+        unsafe { OpenTexts.file_at(read)[0].arena.close() }
         Making.close(&h)
         return
       }
-      text = e.room.copy(unsafe { file_at(left.file)[0].tree.tokens.source })
-      unsafe { file_at(left.file)[0].arena.close() }
+      text = e.room.copy(unsafe { OpenTexts.file_at(left.file)[0].tree.tokens.source })
+      unsafe { OpenTexts.file_at(left.file)[0].arena.close() }
     }
-    if one.path == e.path and read != 0 { text = with_asked(&e, text, unsafe { &file_at(read)[0].tree }) }
-    if read != 0 { unsafe { file_at(read)[0].arena.close() } }
+    if one.path == e.path and read != 0 { text = with_asked(&e, text, unsafe { &OpenTexts.file_at(read)[0].tree }) }
+    if read != 0 { unsafe { OpenTexts.file_at(read)[0].arena.close() } }
     Examining.add(&m, &h, one.path, text, one.path == e.path)
   }
   let told = stack(Examining.Told)
@@ -358,14 +358,10 @@ example {
   below("D:/a", "D:/a/b.puck") == "b.puck" and below("D:/a", "D:/ab.puck") == "D:/ab.puck" and below("", "/b") == "/b"
 }
 
-positional unsafe fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
-  return view_from_pointer(&[Files.File], ptr(at), 1)
-}
-
 // Says that no block of the text [text] of [e] was tried, since a test of it does not read: the mistake [said] of the
 // [Files.File] at [read].
 positional fn say_torn(e: &Errand, text: [u8], read: u64, said: Said.Mistake) {
-  let words = unsafe { file_at(read)[0].words }[said.problem.start..] else ""
+  let words = unsafe { OpenTexts.file_at(read)[0].words }[said.problem.start..] else ""
   let problem = words[0..said.problem.length] else words
   e.said = e.room.joined([
     "This block was not tried, since a test of this text does not read, at line ",

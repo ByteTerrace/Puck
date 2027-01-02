@@ -21,11 +21,11 @@
 module Guards
 import Arenas
 import Edited
-import Interpreter
 import Lanewise
 import Lists
 import Pir
 import PirText
+import RunTrials
 import Supplies
 import Texts
 import Unused
@@ -239,28 +239,8 @@ positional fn lifted(c: &Edited.Code, at: u32, reads: [u32]) -> bool {
 
 // ---- Trials
 
-// What a run did: how it stopped, and what it gave if it came to its end.
-struct Ended { how: Interpreter.Stop = .unknown gave: u128 = 0 }
-
 const trial_bytes: u32 = 2048
-const trial_base: u64 = 4096
 const trial_row: u32 = 512
-
-// Runs the first function of [m] with the numbers [given].
-positional fn ran(m: &Pir.Module, memory: &[u8], given: [u64; 4], from: &Arenas.Arena) -> Ended {
-  let r = stack(Interpreter.Run)
-  r.module = m
-  r.memory = memory
-  r.base = trial_base
-  r.left = 1 << 20
-  if not Interpreter.open(r = &r, from = &from.source) { return Ended() }
-  let own = r.arguments(4, &from.source) else { return Ended() }
-  for k in 0..4 { own[k] = given[k] else { return Ended() } }
-  if r.enter(0, &from.source) != .none { return Ended() }
-  let how = r.go(&from.source)
-  if how != .done { return Ended(how = how) }
-  return Ended(how = how, gave = r.handed()[0] else 0)
-}
 
 // Has [c], whose memory the caller gives, hold the first function of [source] as [split] leaves it, or [lift].
 positional fn made_of(c: &Edited.Code, m: &Pir.Module, source: [u8], lifts: bool, from: &Arenas.Arena) -> bool {
@@ -338,12 +318,10 @@ positional fn tries(source: [u8], lifts: bool, widens: bool, masks: bool, first:
   if not c.write(0, &written) or c.is_short() { return false }
   let memory = stack([u8; trial_bytes])
   let other = stack([u8; trial_bytes])
-  for k: u32 in 0..trial_bytes {
-    memory[k] = wrap(u8(wrap(k * 2654435761) >> 21))
-    other[k] = memory[k]
-  }
-  let given = stack([trial_base + trial_row, trial_base + 64, first, until])
-  let right = ran(&m, &memory, given, &from)
+  RunTrials.same_bytes(&memory, &other)
+  let given = stack([RunTrials.trial_base + trial_row, RunTrials.trial_base + 64, first, until])
+  let right = stack(RunTrials.Ended)
+  RunTrials.ran(&m, &memory, given, &from, &right)
   if right.how != .done { return false }
   let now = stack(Pir.begin(of = &m))
   written.put_into(&m, &c, &room)
@@ -352,8 +330,11 @@ positional fn tries(source: [u8], lifts: bool, widens: bool, masks: bool, first:
   if room.short { return false }
   let told = stack(Texts.Writer(to = stack([u8; 256])))
   if not Verifier.verify(of = &m, told = &told, from = &from.source) { return false }
-  let made = ran(&m, &other, given, &from)
-  return made.how == right.how and made.gave == right.gave and all(for k in 0..trial_bytes { memory[k] == other[k] })
+  let made = stack(RunTrials.Ended)
+  RunTrials.ran(&m, &other, given, &from, &made)
+  return made.how == right.how
+      and made.gives[0] == right.gives[0]
+      and all(for k in 0..trial_bytes { memory[k] == other[k] })
 }
 
 // A turn asks by the third argument, which no turn changes, and adds one way or the other.

@@ -6,6 +6,7 @@ import Convoy
 import Dunes
 import Flat
 import Lattices
+import Turns
 
 export const views_most = 3
 // How far each of them looks down, in turns, how far away it stands, and how far it is turned to the side of the train.
@@ -56,8 +57,7 @@ export positional fn film(camera: &Camera, train: &Convoy.Train, stick: fixed64x
   // Right of the picture is right of the way.
   let wants = Angles.from_vector(v = Flat.right(head.way)) else 0unit64
   let now: fixed64 = camera.turn - camera.look
-  let off: fixed64 in -100000000..=100000000 = clamp(fixed64(wants) + style.z * camera.side - now)
-  let near: fixed64 = off - floor(off + 0.5)
+  let near = Turns.nearest(from = now, to = fixed64(wants) + style.z * camera.side)
   let next = now + clamp(near * 0.03, -0.01, 0.01)
   camera.look = clamp(if stick.x == 0 then camera.look * 0.97 else camera.look + stick.x * 0.009)
   camera.turn = next + camera.look

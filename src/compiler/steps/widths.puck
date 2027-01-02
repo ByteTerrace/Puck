@@ -165,7 +165,11 @@ positional fn range(w: &Widths, v: u32) -> Bounds.Range {
 export positional fn unit(w: &Widths, v: u32) -> Edges.End {
   let own = w.body.value(v)
   if own.unit != 0 { return w.body.numbers[own.unit] else Edges.of(1) }
-  let kind = w.plain(own.type).kind
+  return steps_in_one(w.plain(own.type).kind)
+}
+
+/// How many steps are the number 1 in a number that is stored as one of [kind].
+export positional fn steps_in_one(kind: Kinds.Kind) -> Edges.End {
   return if kind.is_fixed() then Edges.power(clamp(kind.fraction(), 0, 255)) else Edges.of(1)
 }
 

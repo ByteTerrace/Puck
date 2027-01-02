@@ -2,6 +2,7 @@
 /// colours at the corners they share, and how they are made.
 module BlueTiles
 import Pcg32
+import Views
 
 // Corner tiles (Lagae and Dutre, "An Alternative for Wang Tiles: Colored Edges versus Colored Corners", 2006) with the
 // points of Mitchell's best candidates ("Spectrally Optimal Sampling for Distribution Ray Tracing", 1991): each new point
@@ -129,7 +130,7 @@ fn flat(west: u32, east: u32, to: &[Spot; near_edge]) {
     from = &from,
   )
   order(all = &all, known = 2 * near_corner)
-  for k in 0..near_edge { to[k] = all[2 * near_corner + k] }
+  Views.copy_items(to = to, from = all[2 * near_corner..][0..near_edge])
 }
 
 // The places along an edge from south to north. Any edge of the other kind can meet either end, so these keep away from
@@ -165,7 +166,7 @@ fn steep(south: u32, north: u32, to: &[Spot; near_edge]) {
   )
   let _ = lay(all = &all, n = 2 * near_corner, some = crowd[n..end] else [], x = 0, y = 0)
   order(all = &all, known = 2 * near_corner)
-  for k in 0..near_edge { to[k] = all[2 * near_corner + k] }
+  Views.copy_items(to = to, from = all[2 * near_corner..][0..near_edge])
 }
 
 // Makes tile [nth], whose bits are the colours of its corners, the south west one first and then to the east: a word for

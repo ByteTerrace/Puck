@@ -206,7 +206,7 @@ positional fn judged(w: &Work, room: &Supplies.Supply, runs: u32, share: unit64 
   let count = w.names.texts.count
   // The numbers of a question: those of the first side, one a run, and then those of the second.
   let numbers: &[i64] = room.zeros(2 * u64(runs) * count)
-  for k in 0..length(numbers) { numbers[k] = nothing }
+  Views.fill(to = numbers, value = nothing)
   let asked = w.names.ids()
   // Where the numbers of each question begin.
   let starts = stack(IdMaps.IdMap(Interners.Name, u64))

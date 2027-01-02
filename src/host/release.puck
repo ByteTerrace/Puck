@@ -86,7 +86,7 @@ fn open(l: &Lines, text: [u8], title: [u8]) {
   l.after.rest = text
   let n = length(text)
   if any(for c in text { c > '~' or (c < ' ' and c != '\n') }) { l.refuse(.byte) }
-  if n == 0 or text[n - 1] != '\n' { l.refuse(.ended) }
+  if not Texts.ends_with(text = text, end = "\n") { l.refuse(.ended) }
   if n > 0 and text[0] == '\n' { l.refuse(.byte) }
   if any(for i in 1..n where text[i] == '\n' { text[i - 1] == '\n' or text[i - 1] == ' ' }) { l.refuse(.byte) }
   l.take(title)

@@ -7,8 +7,12 @@
 /// An [Id] is one number, whose first byte is the highest. So ids compare, sort and serve as keys as they are, in the
 /// order that Git has them.
 module GitIds
+import Growable
+import Lists
+import Sets
 import Sha1
 import Sha256
+import Supplies
 import Texts
 import Views
 
@@ -64,6 +68,18 @@ export positional fn write(id: Id, naming: Naming, to: &[u8]) where length(to) >
   } else {
     store(u32, to[16..], bswap(wrap(u32(id.number >> 96))))
   }
+}
+
+/// Puts the bytes of [id] behind [to].
+export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), id: Id, naming: Naming) {
+  let bytes = stack([u8; most_bytes])
+  write(id, naming, bytes)
+  room.push_all(&to, bytes[0..bytes_of(naming)])
+}
+
+/// Adds [id] to the set [to], which grows from [room]. A shortage is noted there.
+export positional fn keep(room: &Supplies.Supply, to: &Sets.Set(Id), id: Id) {
+  let _ = room.grow((from) { Growable.add(to = &to, key = id, from = &from) != none })
 }
 
 /// Returns the name that the hexadecimal digits [text] are, or `none` if they are not those of a whole name.

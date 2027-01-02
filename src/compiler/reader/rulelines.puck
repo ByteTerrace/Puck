@@ -898,8 +898,7 @@ positional fn nearer(s: &Subjects.Subject, left: [RuleOrder.Part], right: [RuleO
   for one in right {
     if one.weight != .constant { continue }
     if let same = first_position(for node in gone.used() where is_written(&s, node, one.node)) {
-      let last = gone.pop() else { break }
-      if same < gone.count { let _ = gone.set(index = same, item = last) }
+      let _ = gone.swap_remove(index = same)
     } else {
       s.work.push(&kept, one.node)
     }

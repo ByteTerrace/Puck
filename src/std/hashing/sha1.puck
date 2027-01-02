@@ -7,6 +7,7 @@
 module Sha1
 import Cpu
 import Sha1Collisions
+import Sha256
 import Views
 
 /// Bytes of a digest.
@@ -28,10 +29,15 @@ positional fn compress(state: &[secret_as(B, u32); 5], data: [B]) -> [B] where B
 const stage = 20
 const rounds = 4 * stage
 
-positional fn mix(state: &[secret_as(B, u32); 5], block: [B; block_bytes]) where B in u8, secret u8 {
-  let w = stack([secret_as(B, u32); rounds])
+// The words of the schedule of a block (FIPS 180-4, 6.1.2, step 1).
+positional fn schedule(w: &[secret_as(B, u32); rounds], block: [B; block_bytes]) where B in u8, secret u8 {
   for i in 0..16 { w[i] = bswap(load(u32, block[i * 4..])) }
   for i in 16..rounds { w[i] = rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1) }
+}
+
+positional fn mix(state: &[secret_as(B, u32); 5], block: [B; block_bytes]) where B in u8, secret u8 {
+  let w = stack([secret_as(B, u32); rounds])
+  schedule(w, block)
   var a = state[0]
   var b = state[1]
   var c = state[2]
@@ -201,7 +207,7 @@ positional fn digest(data: [B], out: &[B; digest_bytes]) where B in u8, secret u
   let state = stack([secret_as(B, u32); 5])
   state = start
   let last = stack([B; 2 * block_bytes])
-  let end = finished(last, compress(state, data), length(data))
+  let end = Sha256.closing_blocks(last, compress(state, data), length(data))
   let _ = compress(state, last[0..end])
   write(out, state)
 }
@@ -210,23 +216,9 @@ positional fn digest_sha_ni(data: [u8], out: &[u8; digest_bytes]) {
   let state = stack([u32; 5])
   state = start
   let last = stack([u8; 2 * block_bytes])
-  let end = finished(last, compress_sha_ni(state, data), length(data))
+  let end = Sha256.closing_blocks(last, compress_sha_ni(state, data), length(data))
   let _ = compress_sha_ni(state, last[0..end])
   write(out, state)
-}
-
-// The bit that stands behind a message (FIPS 180-4, section 5.1.1).
-const end_mark: u8 = 0x80
-
-// Writes the last one or two blocks of a message of [count] bytes, of which [rest] is left, and returns how long they are.
-positional fn finished(last: &[B; 2 * block_bytes], rest: [B], count: u64) -> u64 in 0..=2
-    * block_bytes where B in u8, secret u8 {
-  let used = length(rest) % block_bytes
-  Views.copy(to = last, from = rest[0..used])
-  last[used] = end_mark
-  let end = if used < block_bytes - size(u64) then block_bytes else 2 * block_bytes
-  store(u64, last[end - 8..], bswap(wrap(count * 8)))
-  return end
 }
 
 positional fn write(out: &[B; digest_bytes], state: [secret_as(B, u32); 5]) where B in u8, secret u8 {
@@ -330,8 +322,7 @@ positional fn watched_software(h: &Hasher, data: [u8]) -> [u8] {
   let words = stack([u32; rounds])
   var rest = data
   while length(rest) >= block_bytes bound Views.most {
-    for i in 0..16 { words[i] = bswap(load(u32, rest[i * 4..])) }
-    for i in 16..rounds { words[i] = rotl(words[i - 3] ^ words[i - 8] ^ words[i - 14] ^ words[i - 16], 1) }
+    schedule(words, rest[0..block_bytes])
     let from = &h.state
     var now = Sha1Collisions.Working(a = from[0], b = from[1], c = from[2], d = from[3], e = from[4])
     var early = now
@@ -364,7 +355,7 @@ export positional fn finish(h: &Hasher, out: &[u8; digest_bytes]) -> bool {
 
 positional fn close(h: &Hasher, out: &[u8; digest_bytes], has_sha: bool) -> bool {
   let last = stack([u8; 2 * block_bytes])
-  let end = finished(last, h.buffer[0..h.buffered], h.total_bytes)
+  let end = Sha256.closing_blocks(last, h.buffer[0..h.buffered], h.total_bytes)
   let _ = watched(&h, last[0..end], has_sha)
   write(out, h.state)
   let is_good = not h.is_made

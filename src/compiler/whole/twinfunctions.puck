@@ -2,6 +2,7 @@
 /// input, and only for the indicated order of the lowered arguments.
 module TwinFunctions
 import BitProofs
+import Bits
 import Circuits
 import Commands
 import Dealing
@@ -180,7 +181,7 @@ positional fn observed(
         let input = b.values[k] else { return none }
         let kind = input.type.kind
         let width = kind.width()
-        let mask = (1u256 << min(width, 255)) - 1 else { return none }
+        let mask: u256 = Bits.low_mask(count = width)
         let low: u256 = if kind.is_signed() then wrap(0u256 - (1u256 << (sat(width - 1) & 255))) else 0
         let domain = Domains.Item(kind = kind, low = low, span = mask)
         let n = if exhaust then u256(draw)

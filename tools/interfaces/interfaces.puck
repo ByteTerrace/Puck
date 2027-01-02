@@ -17,6 +17,7 @@ import CommandLines
 import Console
 import Environment
 import FileSystem
+import Integers
 import Lists
 import Parts
 import Paths
@@ -207,7 +208,7 @@ entry(start: ptr) -> u32 {
 positional fn made(w: &Work) -> bool {
   w.text = FileSystem.read(w.source, 1 << 24, &w.p.room, &w.why) else { return false }
   w.text = without_comments(&w.p.room, w.text)
-  w.module_name = behind(w.text, "\nmodule ")
+  w.module_name = word_of(behind_all(w.text, "\nmodule "))
   w.name = snake(&w.p.room, w.module_name)
   w.source_dir = Paths.folder_of(w.source)
   if w.name == "" or not read_sizes(&w) {
@@ -232,7 +233,7 @@ positional fn made(w: &Work) -> bool {
   let letters = w.p.room.joined([w.made, "/", w.name, "_letters.puck"])
   let font_name = Paths.name_of(w.letters)
   if w.letters != "" {
-    let baker = w.p.room.joined([w.made, "/letters", program_end()])
+    let baker = w.p.room.joined([w.made, "/letters", Environment.program_end()])
     if not linked(&w, "tools/letters/letterbaker.puck", false, baker) { return false }
     if not run(&w, baker, [w.letters, letters, w.p.room.joined([w.module_name, "Letters"]), "24", "3"]) { return false }
     if not copied(&w, w.letters, font_name) { return false }
@@ -249,7 +250,7 @@ positional fn made(w: &Work) -> bool {
     }
   }
   let page = w.p.room.joined([w.made, "/", w.name, "_page.puck"])
-  let writer = w.p.room.joined([w.made, "/", w.name, "_page", program_end()])
+  let writer = w.p.room.joined([w.made, "/", w.name, "_page", Environment.program_end()])
   if not written(&w, page, page_text, font_name) or not linked(&w, page, false, writer) { return false }
   if not run(&w, writer, [w.out]) { return false }
   if w.letters != "" and not bake_pictures(&w) { return false }
@@ -274,16 +275,13 @@ positional fn made(w: &Work) -> bool {
     if not copied(&w, "src/host/web/interface.js", "interface.js") { return false }
     if not copied(&w, "src/host/web/canvas.js", "canvas.js") { return false }
     let picture = w.p.room.joined([w.made, "/", w.name, "_picture.puck"])
-    let painter = w.p.room.joined([w.made, "/", w.name, "_picture", program_end()])
+    let painter = w.p.room.joined([w.made, "/", w.name, "_picture", Environment.program_end()])
     if not written(&w, picture, picture_text, font_name) or not linked(&w, picture, false, painter) { return false }
     let shot = w.p.room.joined([w.out, "/", w.name, ".png"])
     if not run(&w, painter, [shot, "1280", "800", "0"]) { return false }
   }
   return true
 }
-
-// Returns the suffix of executable files on this system.
-positional fn program_end() -> [u8] { return if Environment.is_windows() then ".exe" else "" }
 
 // The same relative path must name a file on both hosts, a URL in the page, and a
 // quoted string in the generated module. A folder above the output is not ours to write.
@@ -361,7 +359,7 @@ positional fn bake_pictures(w: &Work) -> bool {
   if count == 0 or room.short { return false }
   w.has_pictures = true
   // Ten decimal digits, comma, space and one indented line break per eight pixels.
-  let bytes = u64(pixels.count) * 12 + (u64(pixels.count) + 7) / 8 * 2 + entries.count + 4096
+  let bytes = u64(pixels.count) * 12 + Integers.ceil_divide(a = u64(pixels.count), b = 8) * 2 + entries.count + 4096
   let out = stack(Texts.Writer(to = room.zeros(bytes)))
   out.write("/// Baked PNG pixels for drawn targets of [")
   out.write(w.module_name)
@@ -389,9 +387,9 @@ positional fn bake_pictures(w: &Work) -> bool {
 positional fn without_comments(room: &Supplies.Supply, text: [u8]) -> [u8] {
   let to = stack(Lists.List(u8))
   room.push(&to, '\n')
-  var rest = text
-  while rest != "" bound 1 << 24 {
-    let line = rest[0..Texts.end_of_part(rest, '\n')]
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound 1 << 24 {
+    let line = lines.read_part('\n')
     var end: u64 = 0
     var is_in_text = false
     while end < length(line) bound 1 << 24 {
@@ -402,7 +400,6 @@ positional fn without_comments(room: &Supplies.Supply, text: [u8]) -> [u8] {
     }
     room.push_all(&to, line[0..min(end, length(line))])
     room.push(&to, '\n')
-    rest = rest[sat(length(line) + 1)..] else ""
   }
   return to.used()
 }
@@ -455,13 +452,6 @@ positional fn behind_all(text: [u8], part: [u8]) -> [u8] {
   let at = Texts.find(text = text, part = part) else { return "" }
   return text[at + length(part)..]
 }
-// Returns the word after [part].
-positional fn behind(text: [u8], part: [u8]) -> [u8] {
-  let rest = behind_all(text, part)
-  var end: u64 = 0
-  while Texts.is_name_byte(c = rest[end] else 0) bound 256 { end += 1 }
-  return rest[0..end] else ""
-}
 // Converts `TwoWords` to `two_words`.
 positional fn snake(room: &Supplies.Supply, name: [u8]) -> [u8] {
   let to = stack(Lists.List(u8))
@@ -500,10 +490,9 @@ positional fn is_on(w: &Work, flag: [u8]) -> bool {
 positional fn written(w: &Work, path: [u8], form: [u8], font: [u8]) -> bool {
   let room = &w.p.room
   let to = stack(Lists.List(u8))
-  var rest = form
-  while rest != "" bound 65536 {
-    var line = rest[0..Texts.end_of_part(rest, '\n')]
-    rest = rest[sat(length(line) + 1)..] else ""
+  let lines = stack(Texts.Cursor(rest = form))
+  while lines.rest != "" bound 65536 {
+    var line = lines.read_part('\n')
     var stays = true
     while (line[0] else 0) == '%' bound 8 {
       let flag = line[1..Texts.end_of_part(line, ':')] else ""
@@ -682,7 +671,7 @@ positional fn none_of(type: [u8]) -> [u8] {
   let own = Texts.trimmed(Texts.nth_part(behind_all(type, " = "), ',', 0))
   if kind == "string" { return if (own[0] else 0) == '"' then own else "\"\"" }
   if kind == "boolean" { return if own == "true" then "true" else "false" }
-  return if own != "" and all(for c in own { (c >= '0' and c <= '9') or c == '-' or c == '.' }) then own else "0"
+  return if own != "" and all(for c in own { Texts.is_digit(c = c) or c == '-' or c == '.' }) then own else "0"
 }
 positional fn script_type(type: [u8]) -> [u8] {
   if Texts.starts_with(text = type, front = "bool") { return "boolean" }

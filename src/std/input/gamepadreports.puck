@@ -150,17 +150,6 @@ export positional fn number_of(vendor: u16, product: u16, name: [u8]) -> u32 in 
   return max(last, 1)
 }
 
-/// Brings a number from [low] to [high] to -32767 to 32767.
-export fn centred(value: i32, low: i32, high: i32) -> i32 in -Controls.full..=Controls.full {
-  if high <= low { return 0 }
-  let at = clamp(value, low, high)
-  return clamp(
-    (at - i64(low)) * (2 * Controls.full) / max(high - i64(low), 1) - Controls.full,
-    -Controls.full,
-    Controls.full,
-  )
-}
-
 /// Brings a trigger that rests up to [low] and is pulled at [high] to 0 to 32767.
 export fn pulled(value: i32, low: i32, high: i32) -> u16 in 0..=Controls.full {
   if value <= low or high <= low { return 0 }
@@ -176,10 +165,6 @@ export fn calibrated(value: i32, middle: i32, below: i32, above: i32) -> i32 in 
 }
 
 example {
-  centred(value = -32768, low = -32768, high = 32767) == -32767
-      and centred(value = 255, low = 0, high = 255) == 32767
-      and centred(value = 300, low = 0, high = 255) == 32767
-  centred(value = 5, low = 0, high = 0) == 0
   pulled(value = 255, low = 8, high = 255) == 32767
       and pulled(value = 8, low = 8, high = 255) == 0
       and pulled(value = 400, low = 0, high = 200) == 32767

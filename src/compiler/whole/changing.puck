@@ -311,7 +311,7 @@ positional fn put_call(w: &Refactors.Work, one: Place, f: &Symbols.Name, was: [B
   room.push(&made, ')')
   let whole = tree.span(args)
   let said = tree.text_of(args)
-  if any(for k in 0..length(said) { (said[k..k + 2] else "") == "//" }) {
+  if Texts.find(text = said, part = "//") != none {
     w.look_at(from, r.start, "check whether the argument rewrite removed a comment")
   }
   var last: u32 = 0
@@ -361,13 +361,8 @@ positional fn value_for(
   let value = Alterations.value_of(&tree, node)
   let place = place_of(was, param.name)
   let before = (was[place] else Before()).type
-  var type: [u8] = ""
-  for k in 0..length(param.head) {
-    if param.head[k] == ':' {
-      type = Texts.trimmed(param.head[k + 1..])
-      break
-    }
-  }
+  let colon = Texts.end_of_part(param.head, ':')
+  let type: [u8] = Texts.trimmed(param.head[colon + 1..] else "")
   if x != nowhere and node == x {
     let had = (was[0] else Before()).type
     return w.referred(from, x, had)
@@ -390,8 +385,7 @@ positional fn as_view(w: &Refactors.Work, tree: &Grammar.Tree, node: u32, text: 
   if tree.kind(node) == .Text or text == "null" { return text }
   var of: [u8] = ""
   if tree.kind(node) == .Invoke and tree.text_of(wrap(node + 1)) == "address" {
-    var open: u64 = 0
-    while open < length(text) and text[open] != '(' bound greatest(u32) { open += 1 }
+    let open = Texts.end_of_part(text, '(')
     of = Texts.trimmed(text[open + 1..length(text) - 1] else "")
   }
   if (type[0] else ' ') == '&' and (type[1] else ' ') != '[' {
@@ -400,11 +394,10 @@ positional fn as_view(w: &Refactors.Work, tree: &Grammar.Tree, node: u32, text: 
   }
   var fixedly: [u8] = ""
   var bare = type
-  for k in 0..length(type) {
-    if type[k] != ';' { continue }
-    fixedly = Texts.trimmed(type[k + 1..length(type) - 1] else "")
-    bare = w.names.now.table.room.joined([type[0..k], "]"])
-    break
+  let semicolon = Texts.end_of_part(type, ';')
+  if semicolon < length(type) {
+    fixedly = Texts.trimmed(type[semicolon + 1..length(type) - 1] else "")
+    bare = w.names.now.table.room.joined([type[0..semicolon], "]"])
   }
   if of != "" and (size[0..5] else "") != "size(" {
     let is_whole = size == "" or size == fixedly or size == w.names.now.table.room.joined(["length(", of, ")"])

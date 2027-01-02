@@ -1194,9 +1194,7 @@ export positional fn is_held(t: &Table, type: u32, nth: u32) -> bool {
 // Which part holds the atom [nth], where the atoms of each begin at [firsts]. One that has none begins where the next
 // one does.
 positional fn holding(firsts: [u32], nth: u32) -> u64 {
-  var which: u64 = 0
-  for k in 0..length(firsts) { if firsts[k] <= nth { which = k } }
-  return which
+  return max(Views.partition_point(items = firsts, before = (at) { at <= nth }), 1) - 1
 }
 
 /// Whether the atom [nth] of a value of [type] is there, where [numbers] has the number of each atom in front of it:

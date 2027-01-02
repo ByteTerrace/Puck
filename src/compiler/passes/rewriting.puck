@@ -33,6 +33,7 @@ import Spans
 import Supplies
 import Texts
 import Verifier
+import Views
 
 const nowhere: u32 = Pir.nowhere
 const bool_type: Pir.Type = Pir.Type(kind = .bool, lanes = 1)
@@ -574,12 +575,10 @@ positional fn tabled(w: &Walker, symbol: u32, at: i64, type: Pir.Type) -> u32? {
   if OwnCode.is_unwritten(table, m.data.used()) { return none }
   let bytes = type.kind.bytes()
   if at < 0 or bytes == 0 or bytes > 16 or at + bytes > i64(table.count) * table.type.kind.bytes() { return none }
-  var bits: u128 = 0
-  for k in 0..bytes {
-    let byte = m.data.get(i64(table.at) + at + k) else { return none }
-    bits = bits | (u128(byte) << (8 * k))
-  }
-  return p.constant(type, [bits])
+  let data = m.data.used()
+  let from = u64(table.at) + u64(at)
+  if from + bytes > length(data) { return none }
+  return p.constant(type, [Views.read_number(data, from, bytes, 0u128)])
 }
 
 // Puts [step] at the end of the region that the walk is in. It is gone if [gives_only] and nobody reads what it gives.
@@ -675,14 +674,7 @@ positional fn reads_again(w: &Walker, way: Scouting.Write) {
 
 // Forgets what the write [way] can have changed.
 positional fn drops(w: &Walker, way: Scouting.Write) {
-  var kept: u32 = 0
-  for k in 0..w.held.count {
-    let one = w.held.get(k) else { break }
-    if reaches(&w, way, one.base, one.at, Scouting.bytes_of(one.type)) { continue }
-    if kept != k { let _ = w.held.set(index = kept, item = one) }
-    kept = (kept + 1)
-  }
-  w.held.truncate(kept)
+  let _ = w.held.remove_where((one) { reaches(&w, way, one.base, one.at, Scouting.bytes_of(one.type)) })
 }
 
 positional fn hold(w: &Walker, base: u32, at: i64, type: Pir.Type, value: u32, item: u32) {
@@ -1911,14 +1903,7 @@ positional fn looped(w: &Walker, t: &Todo, entry: Pending) {
   // may be one way of that branch alone.
   if own_cells != nowhere {
     let past = sat(own_cells + sat(w.carried.count - around))
-    var left: u32 = 0
-    for k in 0..w.was.count {
-      let one = w.was.get(k) else { break }
-      if one.cell >= own_cells and one.cell < past { continue }
-      if left != k { let _ = w.was.set(index = left, item = one) }
-      left = (left + 1)
-    }
-    w.was.truncate(left)
+    let _ = w.was.remove_where((one) { one.cell >= own_cells and one.cell < past })
   }
   w.carried.truncate(around)
   does_again(&w, own)

@@ -24,6 +24,7 @@ import Bits
 import Integers
 import Powers
 import Rotations
+import Texts
 import Utf16
 import Vectors
 
@@ -493,27 +494,14 @@ example { powers(first) == powers_known }
 
 example { rotations(first) == rotations_known }
 
-positional fn digit(x: u64, n: u32 in 0..16) -> u64 {
-  let d = (x >> (4 * n)) & 15
-  return if d < 10 then 48 + d else 55 + d
-}
-
-positional fn four(x: u64, n: u32 in 0..=12) -> u64 {
-  return digit(x, n + 3) | (digit(x, n + 2) << 16) | (digit(x, n + 1) << 32) | (digit(x, n) << 48)
-}
-
 // Writes a line: the letter of a sum, `=` if [x] is the [known] word and else `!`, and [x] with its 16 digits. Returns
 // 1 for another word.
-positional unsafe fn tell(out: ptr, letter: u64, x: u64, known: u64) -> u32 {
-  let text = stack(64)
-  let mark: u64 = if x == known then '=' else '!'
-  store(u64, text, letter | (0x20 << 16) | (mark << 32) | (0x20 << 48))
-  store(u64, text + 8, four(x, 12))
-  store(u64, text + 16, four(x, 8))
-  store(u64, text + 24, four(x, 4))
-  store(u64, text + 32, four(x, 0))
-  store(u64, text + 40, 0x000A000D)
-  let _ = call_2(at = load(ptr, out + 8), a = out, b = text)
+positional unsafe fn tell(out: ptr, letter: u8, x: u64, known: u64) -> u32 {
+  let line = stack(Texts.Writer(to = stack([u8; 63])))
+  line.write(stack([letter, ' ', if x == known then '=' else '!', ' ']))
+  line.write(Texts.hexadecimal(value = x, least = 16, capitals = true, to = stack([u8; Texts.longest_number])))
+  line.write("\r\n")
+  say(out, line.written() else "")
   return if x == known then 0 else 1
 }
 

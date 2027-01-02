@@ -206,12 +206,18 @@ positional fn stop_if(w: &Work, c: &Edited.Code, holds: u32, why: Stop) {
   w.here = outer
 }
 
+// Of a [type] of 32 or 64 bits the number with only the highest bit, and the one with all.
+positional fn top_bit(type: Pir.Type) -> u128 { return if type.kind == .u32 then 1u128 << 31 else 1u128 << 63 }
+positional fn all_bits(type: Pir.Type) -> u128 {
+  return if type.kind == .u32 then u128(greatest(u32)) else greatest(u64)
+}
+
 // The value [v], of which the module that is read has shown that it is not zero, or stops there.
 positional fn divisor(w: &Work, c: &Edited.Code, v: u32, type: Pir.Type) -> u32 {
   if not w.live { return nowhere }
   let at = c.numbers.count
   c.room.push(&c.numbers, 1)
-  c.room.push(&c.numbers, if type.kind == .u32 then u128(greatest(u32)) else greatest(u64))
+  c.room.push(&c.numbers, all_bits(type))
   let extra = Spans.Span(at = at, count = 2)
   return w.put_row(&c, Pir.Step(op = .prove, traits = .nonzero, extra = extra), stack([v]), type)
 }
@@ -296,6 +302,14 @@ positional fn save(w: &Work, c: &Edited.Code, written: Spans.Span) -> Spans.Span
   let at = w.saved.count
   for k in (written.view(w.list.used()) else []) { c.room.push(&w.saved, w.local(k)) }
   return Spans.between(at = at, end = w.saved.count)
+}
+
+// Has the locals [written] what [save] found in them again, which is at [saved].
+positional fn restore(w: &Work, written: Spans.Span, saved: Spans.Span) {
+  for k in 0..written.count {
+    let which = w.list.get(wrap(written.at + k)) else nowhere
+    w.put_local(which, w.saved.get(wrap(saved.at + k)) else nowhere)
+  }
 }
 
 // Gives the locals [written] new values, which a step gives, and puts them behind [to].
@@ -486,10 +500,7 @@ positional fn open_other(w: &Work, c: &Edited.Code) {
     frame.first.tag = w.tag_of(&c)
     // What the first arm ends with waits for the other one, which begins with what there was before both.
     let ends = w.save(&c, frame.written)
-    for k in 0..frame.written.count {
-      let which = w.list.get(wrap(frame.written.at + k)) else nowhere
-      w.put_local(which, w.saved.get(wrap(frame.saved.at + k)) else nowhere)
-    }
+    w.restore(frame.written, frame.saved)
     frame.saved = ends
     frame.first_region = frame.inside
     w.here = c.region(frame.step)
@@ -666,10 +677,7 @@ positional fn close_way(w: &Work, c: &Edited.Code, frame: Frame) {
     yield(&c, w.here, values.used(), false, 0)
   }
   if frame.sort == .way {
-    for k in 0..own.written.count {
-      let which = w.list.get(wrap(own.written.at + k)) else nowhere
-      w.put_local(which, w.saved.get(wrap(own.saved.at + k)) else nowhere)
-    }
+    w.restore(own.written, own.saved)
     w.here = own.regions.get(w.saved.used(), own.now) else 0
     if let one = &w.chosen.used()[frame.chosen] { sat(one.now += 1) }
     w.live = true
@@ -800,28 +808,18 @@ positional fn signed_quotient(w: &Work, c: &Edited.Code, a: u32, b: u32, type: P
 }
 
 positional fn is_least(w: &Work, c: &Edited.Code, v: u32, type: Pir.Type) -> u32 {
-  return w.put(
-    &c,
-    .equal,
-    stack([v, w.constant(&c, if type.kind == .u32 then 1u128 << 31 else 1u128 << 63, type)]),
-    truth,
-  )
+  return w.put(&c, .equal, stack([v, w.constant(&c, top_bit(type), type)]), truth)
 }
 
 positional fn is_all(w: &Work, c: &Edited.Code, v: u32, type: Pir.Type) -> u32 {
-  return w.put(
-    &c,
-    .equal,
-    stack([v, w.constant(&c, if type.kind == .u32 then u128(greatest(u32)) else greatest(u64), type)]),
-    truth,
-  )
+  return w.put(&c, .equal, stack([v, w.constant(&c, all_bits(type), type)]), truth)
 }
 
 struct Size { size: u32 below: u32 }
 
 positional fn size_of(w: &Work, c: &Edited.Code, v: u32, type: Pir.Type) -> Size {
   let zero = w.constant(&c, 0, type)
-  let half_way = w.constant(&c, if type.kind == .u32 then 1u128 << 31 else 1u128 << 63, type)
+  let half_way = w.constant(&c, top_bit(type), type)
   let below = w.put(&c, .at_least, stack([v, half_way]), truth)
   let turned = w.put(&c, .subtract, stack([zero, v]), type)
   return Size(size = w.put(&c, .select, stack([below, turned, v]), type), below = below)
@@ -973,6 +971,15 @@ positional fn root(w: &Work, c: &Edited.Code) {
   w.push(&c, 'l', w.put(&c, .select, stack([is_odd, more, lower]), long))
 }
 
+// [at] as the address of a word that threads share. A browser stops where the byte [more] behind it is no multiple of
+// the word's size, and so does this code: [low] is the size less one.
+positional fn shared_place(w: &Work, c: &Edited.Code, at: u32, more: u64, low: u64) -> u32 {
+  let whole = w.put(&c, .add, stack([at, w.constant(&c, more, long)]), long)
+  let past = w.put(&c, .bits_and, stack([whole, w.constant(&c, low, long)]), long)
+  w.stop_if(&c, w.put(&c, .unequal, stack([past, w.constant(&c, 0, long)]), truth), .unaligned)
+  return w.put(&c, .convert, stack([at]), address)
+}
+
 // Reads and writes a word that threads share in one step.
 positional fn atomic(w: &Work, c: &Edited.Code, n: &WebRules.Next, op: Pir.Op) {
   let letter = n.gives[0] else 'i'
@@ -981,11 +988,7 @@ positional fn atomic(w: &Work, c: &Edited.Code, n: &WebRules.Next, op: Pir.Op) {
   let last = w.take_whole(&c, letter)
   let first = if op == .exchange_if then w.take_whole(&c, letter) else nowhere
   let at = w.take_whole(&c, 'l')
-  // A browser stops at an address that is no multiple of the size.
-  let whole = w.put(&c, .add, stack([at, w.constant(&c, n.more, long)]), long)
-  let past = w.put(&c, .bits_and, stack([whole, w.constant(&c, if letter == 'l' then 7 else 3, long)]), long)
-  w.stop_if(&c, w.put(&c, .unequal, stack([past, w.constant(&c, 0, long)]), truth), .unaligned)
-  let there = w.put(&c, .convert, stack([at]), address)
+  let there = w.shared_place(&c, at, n.more, if letter == 'l' then 7 else 3)
   let row = Pir.Step(op = op, number = wrap(n.more))
   let made = if op == .exchange_if then w.put_row(&c, row, stack([there, first, last]), type)
       else w.put_row(&c, row, stack([there, last]), type)
@@ -995,16 +998,12 @@ positional fn atomic(w: &Work, c: &Edited.Code, n: &WebRules.Next, op: Pir.Op) {
 // Reads a word of [kind] that threads share, or writes one, in the order that such a step keeps.
 positional fn in_order(w: &Work, c: &Edited.Code, n: &WebRules.Next, kind: Kinds.Kind, writes: bool) {
   let bytes = kind.bytes()
-  let power: u32 = if bytes == 8 then 3 else if bytes == 4 then 2 else if bytes == 2 then 1 else 0
+  let power = min(tzcnt(bytes), 3)
   w.must(n.number == power, "a shared word is misaligned")
   let letter: u8 = if bytes == 8 then 'l' else 'i'
   var value = if writes then w.take_whole(&c, letter) else nowhere
   let at = w.take_whole(&c, 'l')
-  // A browser stops at an address that is no multiple of the size.
-  let whole = w.put(&c, .add, stack([at, w.constant(&c, n.more, long)]), long)
-  let past = w.put(&c, .bits_and, stack([whole, w.constant(&c, (1u64 << power) - 1, long)]), long)
-  w.stop_if(&c, w.put(&c, .unequal, stack([past, w.constant(&c, 0, long)]), truth), .unaligned)
-  let there = w.put(&c, .convert, stack([at]), address)
+  let there = w.shared_place(&c, at, n.more, (1u64 << power) - 1)
   if writes {
     if type_of(letter).kind != kind { value = w.put(&c, .wrap, stack([value]), Pir.single(kind = kind)) }
     if w.live {

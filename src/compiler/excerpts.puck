@@ -52,9 +52,7 @@ export positional fn open(p: &Page, by: &Pages.System) -> bool {
 
 export positional fn write(p: &Page, text: [u8]) { p.room.push_all(&p.text, text) }
 
-export positional fn write_number(p: &Page, number: u64) {
-  p.write(Texts.decimal(number, stack([u8; Texts.longest_number])))
-}
+export positional fn write_number(p: &Page, number: u64) { p.room.push_number(&p.text, number) }
 
 /// Writes [steps] × 10^-[places], as [Texts.decimal_steps] does.
 export positional fn write_steps(p: &Page, steps: u64, places: u32 in 0..=Texts.most_places) {

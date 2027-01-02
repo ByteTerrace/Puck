@@ -349,7 +349,7 @@ positional fn tail(m: &Program.Program, path: [u8], count: u64) -> [u8] {
   let text = Texts.trimmed(FileSystem.read_whole(path, &m.room, stack(SystemErrors.Failure)) else "")
   let from = sat(length(text) - count)
   let own = m.room.copy(JsonSupplies.as_text(text[from..], &m.room))
-  for i in 0..length(own) { if own[i] < ' ' { own[i] = ' ' } }
+  Readings.blank_controls(&own)
   return own
 }
 

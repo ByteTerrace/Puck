@@ -76,7 +76,7 @@ export positional fn matches(pattern: [u8], path: [u8], how: How) -> bool? {
     }
     if wide != none_yet {
       // To the next part.
-      while wide_at < length(path) and path[wide_at] != '/' bound greatest(u32) { wide_at += 1 }
+      wide_at += Texts.end_of_part(path[wide_at..] else "", '/')
       if wide_at >= length(path) { return false }
       wide_at += 1
       p = wide
@@ -133,8 +133,7 @@ positional fn in_set(pattern: [u8], from: u64, letter: u8, how: How) -> Set {
       own = 0
     } else if own == '[' and next == ':' {
       let rest = pattern[at + 2..] else { return Set() }
-      var end: u64 = 0
-      while end < length(rest) and rest[end] != ']' bound greatest(u32) { end += 1 }
+      let end = Texts.end_of_part(rest, ']')
       if end == length(rest) { return Set() }
       if end != 0 and rest[end - 1] == ':' {
         let name = rest[0..end - 1] else { return Set() }
@@ -159,23 +158,7 @@ positional fn in_set(pattern: [u8], from: u64, letter: u8, how: How) -> Set {
 }
 
 positional fn is_class(name: [u8]) -> bool {
-  for one in stack([
-    "alnum",
-    "alpha",
-    "blank",
-    "cntrl",
-    "digit",
-    "graph",
-    "lower",
-    "print",
-    "punct",
-    "space",
-    "upper",
-    "xdigit",
-  ]) {
-    if one == name { return true }
-  }
-  return false
+  return Texts.has_word("alnum alpha blank cntrl digit graph lower print punct space upper xdigit", name)
 }
 
 positional fn is_of_class(name: [u8], c: u8) -> bool {
@@ -191,8 +174,7 @@ positional fn is_of_class(name: [u8], c: u8) -> bool {
       else if name == "graph" then is_shown
       else if name == "print" then is_shown or c == ' '
       else if name == "cntrl" then c < ' ' or c == 127
-      else name == "xdigit"
-          and (Texts.is_digit(c = c) or (Texts.lowercase(c = c) >= 'a' and Texts.lowercase(c = c) <= 'f'))
+      else name == "xdigit" and Texts.hex_digit(c = c) != none
 }
 
 positional fn is(pattern: [u8], path: [u8]) -> bool { return matches(pattern, path, How()) else false }

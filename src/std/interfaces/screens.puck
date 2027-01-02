@@ -13,6 +13,7 @@ import Placements
 import SplitMix64
 import Styles
 import Utf8
+import Views
 
 /// The largest size of a text in bytes. Longer texts make [lay] report that the screen is short.
 export const longest_text: u32 = 16384
@@ -295,11 +296,7 @@ export positional fn way_of(screen: &Screen, i: u32, way: &[u32; Parts.deepest])
     many += 1
     at = up
   }
-  for k in 0..many / 2 {
-    let one = way[k]
-    way[k] = way[many - 1 - k]
-    way[many - 1 - k] = one
-  }
+  Views.reverse(items = way[0..many])
   return many
 }
 
@@ -732,8 +729,7 @@ positional fn put(
   is_glued: bool,
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let n = screen.words
-  let cap = u32(min(length(screen.page.words), length(screen.said), Placements.most_words))
-  if n >= cap { screen.short = true return }
+  if n >= word_room(&screen) { screen.short = true return }
   let said = screen.said
   let page_words = screen.page.words
   if n + 1 <= length(screen.said) { screen.words = n + 1 }

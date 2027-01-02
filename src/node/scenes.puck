@@ -4,6 +4,7 @@
 module Scenes
 import FramePrograms
 import Plans
+import Views
 
 /// What stands in [Scene.drawing] before the first program.
 export const none: u32 = greatest(u32)
@@ -57,7 +58,7 @@ export fn wanted(s: &Scene) -> u64 {
 }
 
 /// Whether the world has no pass.
-export fn is_empty(s: &Scene) -> bool { return s.digest == stack([u8; 32]) }
+export fn is_empty(s: &Scene) -> bool { return Views.is_zero(of = s.digest) }
 
 /// Takes the spare place for the next program, and returns which one that is.
 export fn take_spare(s: &Scene) -> u32 in 0..2 {

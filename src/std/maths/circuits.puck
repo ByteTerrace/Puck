@@ -149,8 +149,7 @@ export positional fn choose(c: &Circuit, by: u32, x: u32, y: u32) -> u32 {
 
 /// Returns bit [k] of [word], counting from zero at the low end, or [no] beyond the word.
 export positional fn at(c: &Circuit, word: Spans.Span, k: u32) -> u32 {
-  if k >= word.count { return no }
-  return c.bits.get(u64(word.at) + k) else no
+  return word.get(c.bits.used(), k) else no
 }
 
 /// Returns a view of [count] bits starting at bit [from] of [word], without copying. Keep the range inside [word]. The

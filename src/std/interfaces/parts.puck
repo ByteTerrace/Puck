@@ -346,10 +346,10 @@ export positional fn set_by_hand(
     choice {
       // Like a browser, uncheck the other choices with that name in the same form.
       if is_on {
-        let form = form_around(&ui, at)
+        let form = ancestor_of(&ui, at, .form)
         for k in 0..ui.count {
           if ui.parts[k].kind != .choice or ui.text_of(ui.parts[k].name) != ui.text_of(part.name) { continue }
-          if form_around(&ui, k) == form { ui.parts[k].is_chosen = false }
+          if ancestor_of(&ui, k, .form) == form { ui.parts[k].is_chosen = false }
         }
       }
       part.is_chosen = is_on
@@ -361,14 +361,18 @@ export positional fn set_by_hand(
   }
 }
 
-// Returns the index of the innermost form around a part, or the greatest `u32` if there is none.
-positional fn form_around(
+/// Returns the index of the innermost part of a [kind] around the part [at], or `none` if there is none.
+export positional fn ancestor_of(
   ui: &Ui(C, E, N, B),
   at: u32,
-) -> u32 where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
-  var found = greatest(u32)
-  for i in 0..min(at, N) { if ui.parts[i].kind == .form and ui.parts[i].end > at { found = i } }
-  return found
+  kind: Kind,
+) -> u32? where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  var i = min(at, N)
+  while i > 0 bound most_nodes {
+    i -= 1
+    if ui.parts[i].kind == kind and ui.parts[i].end > at { return i }
+  }
+  return none
 }
 
 /// Returns the value of an [option], which is its text if it has no value of its own.
@@ -841,7 +845,7 @@ positional fn stars(
   let from = ui.used
   if many > B - from { ui.short = true return Span() }
   let to = ui.bytes[from..][0..many] else { return Span() }
-  for i in 0..length(to) { to[i] = '*' }
+  Views.fill(to = to, value = '*')
   ui.used = from + u32(many)
   return Span(from = from, bytes = u32(many))
 }
@@ -1301,6 +1305,8 @@ example {
   not ui.parts[4].is_chosen and ui.parts[5].is_chosen and ui.parts[6].is_chosen
   ui.set_by_hand(7, "on", true)
   ui.parts[7].is_chosen
+  ui.ancestor_of(5, .form) == 3 and ui.ancestor_of(6, .form) == none and ui.ancestor_of(2, .pick) == 0
+  ui.ancestor_of(0, .pick) == none
 }
 
 // An open part without children hears a key itself.

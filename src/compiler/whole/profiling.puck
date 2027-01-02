@@ -621,7 +621,7 @@ positional fn code_of(file: [u8]) -> [u8] {
   if (file[0..7] else "") != "PUCKPKM" or length(file) < 96 { return "" }
   let imports: u64 = load(u32, file[72..76])
   let exports: u64 = load(u32, file[76..80])
-  let at = (96 + imports * 80 + exports * 48 + 15) & ~15u64
+  let at = Integers.align_up(x = 96 + imports * 80 + exports * 48, to = 16) else 0
   return file[at..(at + load(u32, file[56..60]))] else ""
 }
 

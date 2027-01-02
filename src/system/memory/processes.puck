@@ -75,12 +75,15 @@ const path_bytes: u32 = end_at + end_bytes
 /// The path that starts what [w] plays.
 export positional fn path_of(w: &World) -> [u8] {
   let at = unsafe { u64(address(w)) }
-  w.path[0] = '/'
-  for i in 0..address_digits {
-    let digit = u8((at >> (60 - 4 * i)) & 15)
-    w.path[i + 1] = if digit < 10 then '0' + digit else 'a' - 10 + digit
-  }
-  for i in 0..end_bytes { w.path[end_at + i] = path_end[i] }
+  let path = stack(Texts.Writer(to = &w.path))
+  path.write("/")
+  path.write(Texts.hexadecimal(
+    value = at,
+    least = address_digits,
+    capitals = false,
+    to = stack([u8; Texts.longest_number]),
+  ))
+  path.write(path_end)
   return w.path
 }
 

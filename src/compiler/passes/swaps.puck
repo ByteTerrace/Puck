@@ -442,7 +442,7 @@ positional fn is_worth(both: Weighed.Both, cut: &Cut) -> bool {
 
 positional fn is_alike(a: [Weighed.Given], b: [Weighed.Given]) -> bool {
   if length(a) != length(b) { return false }
-  return not any(for k in 0..length(a) { a[k].knows != b[k].knows or not are_same(a[k].numbers, b[k].numbers) })
+  return not any(for k in 0..length(a) { a[k].knows != b[k].knows or a[k].numbers != b[k].numbers })
 }
 
 // What is known of [value]: its numbers, or between which two it lies if its type can have others.
@@ -585,7 +585,7 @@ positional fn fits(
   let own = c.step(at)
   if step.op == .constant {
     if own.op != .constant { return false }
-    return are_same(step.extra.view(body.numbers) else [], own.extra.view(c.numbers.used()) else [])
+    return (step.extra.view(body.numbers) else []) == (own.extra.view(c.numbers.used()) else [])
   }
   let nth = place_of(&body, from)
   if not does_same(step, own) or c.give_at(at, nth) != there or step.extra.count + own.extra.count != 0 { return false }
@@ -609,10 +609,6 @@ positional fn fits(
   return false
 }
 
-positional fn are_same(a: [u128], b: [u128]) -> bool {
-  return length(a) == length(b) and not any(for k in 0..length(a) { a[k] != b[k] })
-}
-
 // Whether two values of the code are the same: one value, or the same steps with the same numbers.
 positional fn is_same(c: &Edited.Code, a: u32, b: u32, cut: &Cut) -> bool depth deepest bound most_looked {
   let x = plain_here(&c, a)
@@ -622,7 +618,7 @@ positional fn is_same(c: &Edited.Code, a: u32, b: u32, cut: &Cut) -> bool depth 
   let one = c.step(c.maker(x))
   let two = c.step(c.maker(y))
   if one.op == .constant and two.op == .constant {
-    return are_same(one.extra.view(c.numbers.used()) else [], two.extra.view(c.numbers.used()) else [])
+    return (one.extra.view(c.numbers.used()) else []) == (two.extra.view(c.numbers.used()) else [])
   }
   if not does_same(one, two) or not Edited.is_expression(one.op) or one.extra.count + two.extra.count != 0 {
     return false
@@ -646,7 +642,7 @@ positional fn is_twin(body: &Pir.Body, a: u32, b: u32, cut: &Cut) -> bool depth 
   if not does_same(one, two) or place_of(&body, x) != place_of(&body, y) { return false }
   if type_in(&body, x) != type_in(&body, y) { return false }
   if one.op == .constant {
-    return are_same(one.extra.view(body.numbers) else [], two.extra.view(body.numbers) else [])
+    return (one.extra.view(body.numbers) else []) == (two.extra.view(body.numbers) else [])
   }
   if one.extra.count + two.extra.count != 0 { return false }
   let parts = Pir.reads(of = &body, step = one)

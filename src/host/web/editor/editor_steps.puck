@@ -12,7 +12,6 @@ unsafe {
     fn apply(steps: ptr, count: u64)
     fn begin_event(name: ptr, size: u64)
     fn event_text(name: ptr, size: u64, text: ptr, count: u64)
-    fn event_flag(name: ptr, size: u64, flag: u32)
     /// Each is answered later with its number: after a delay in milliseconds, or with the text at an address.
     fn after(milliseconds: u32, number: u32)
     fn load(address: ptr, count: u64, number: u32)
@@ -34,10 +33,6 @@ const saying_names: [[u8]; Editor.Saying] = [
 
 positional fn send_text(name: [u8], text: [u8]) {
   unsafe { event_text(name = address(name), size = length(name), text = address(text), count = length(text)) }
-}
-
-positional fn send_flag(name: [u8], flag: bool) {
-  unsafe { event_flag(name = address(name), size = length(name), flag = if flag then 1 else 0) }
 }
 
 const class_names: [[u8]; Editor.Class] = [

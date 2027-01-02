@@ -820,20 +820,7 @@ example {
 
 // Whether each of [shapes] stands in one of [count] programs of one function, of which [from] is the first.
 positional fn has_all(shapes: [[u8]], from: u32 in 0..=9999, count: u32 in 1..=24) -> bool {
-  let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 1 << 16]))
-  let d = stack(Decisions.Decisions)
-  let seen = stack(Shapes.Seen(shapes = shapes))
-  for k in from..from + count {
-    arena.reset(0)
-    let room = stack(Supplies.Supply)
-    room.open(&arena.source)
-    d.begin(room, 1, k)
-    let text = stack(Lists.List(u8))
-    draw(&d, &room, &text, 1)
-    Shapes.look(&seen, text.used())
-  }
-  return Shapes.has_all(&seen)
+  return Shapes.all_come(shapes, from, count, (d, room, to) { draw(&d, &room, &to, 1) })
 }
 
 // Among a few programs each shape comes.

@@ -8,6 +8,7 @@ module WholeFiles
 import Surroundings
 import SystemErrors
 import Texts
+import Views
 
 export enum Found { there none closed strange }
 
@@ -35,19 +36,10 @@ export positional fn read(path: [u8], to: &[u8]) -> Read {
     Surroundings.close_file(file[0])
     return Read(found = .strange, count = size)
   }
-  var at: u64 = 0
-  var why: u32 = 0
-  while at < size bound 1 << 20 {
-    let rest = &to[at..size] else { break }
-    let got = Surroundings.read_file(file = file[0], place = at, to = &rest) else 0
-    if got == 0 {
-      why = Surroundings.why_not()
-      break
-    }
-    at = min(sat(at + got), size)
-  }
+  let count = Surroundings.read_fully(file = file[0], place = 0, to = &to[0..min(size, length(to))])
+  let why = if count < size then Surroundings.why_not() else 0
   Surroundings.close_file(file[0])
-  return if at == size then Read(found = .there, count = size) else Read(found = .closed, code = why)
+  return if count == size then Read(found = .there, count = size) else Read(found = .closed, code = why)
 }
 
 /// Whether there is a file [path], where `closed` says that nobody knows.
@@ -81,8 +73,9 @@ export struct Trouble { why: Why = .none code: u32 = 0 count: u32 in 0..=name_mo
 export positional fn say(t: &Trouble, why: Why, code: u32, name: [u8]) {
   t.why = why
   t.code = code
-  t.count = u32(min(length(name), name_most))
-  for i in 0..t.count { t.name[i] = name[i] }
+  let count = min(length(name), name_most)
+  Views.copy(to = &t.name[0..count], from = name[0..count])
+  t.count = u32(count)
 }
 
 /// Writes what is wrong in one sentence.

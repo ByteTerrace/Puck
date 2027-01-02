@@ -1,6 +1,10 @@
 /// The picture of the night. All light in it comes from the flock, from the moon behind the wolf, and from what burns
 /// inside of the wolf.
 module WolfNight
+import Cels
+import Headings
+import Multipliers
+import Vectors
 input wolf: Wolf
 
 const cells: u32 = 64
@@ -16,15 +20,9 @@ positional fn room_for(p: float32x3, a: float32x4, b: float32x4) -> float32 {
   return smoothstep(2.6, 4.6, deep)
 }
 
-positional fn dot3(a: float32x3, b: float32x3) -> float32 { return a.x * b.x + a.y * b.y + a.z * b.z }
-positional fn long3(a: float32x3) -> float32 { return sqrt(dot3(a, a)) }
-positional fn unit3(a: float32x3) -> float32x3 { return a / max(long3(a), 0.00001) }
-positional fn cross(a: float32x3, b: float32x3) -> float32x3 {
-  return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
-}
+positional fn unit3(a: float32x3) -> float32x3 { return a / max(Vectors.magnitude(v = a), 0.00001) }
 
 positional fn unit2(a: float32x2) -> float32x2 { return a / max(Vectors.magnitude(v = a), 0.00001) }
-positional fn mix3(a: float32x3, b: float32x3, t: float32) -> float32x3 { return a + (b - a) * t }
 
 positional fn lot(p: float32x2) -> float32 {
   let a = fract(p * (0.1731, 0.3173))
@@ -32,9 +30,7 @@ positional fn lot(p: float32x2) -> float32 {
 }
 // A chance for each number, without a pattern that one could see.
 positional fn dice(n: u32, k: u32) -> float32 {
-  var x = wrap(n * 0x9e3779b1 + k * 0x6c078965 + 0x1b873593)
-  x = wrap((x ^ (x >> 15)) * 0x85ebca6b)
-  x = x ^ (x >> 13)
+  let x = Wolf.mixed(wrap(n * Multipliers.golden_prime + k * 0x6c078965 + 0x1b873593))
   return float32(x & 0xffffff) / 16777216
 }
 positional fn cloud(p: float32x2) -> float32 {
@@ -84,7 +80,7 @@ pass eye: compute(8) {
     )
     let ahead = unit3(goal - from)
     let right = unit3((ahead.y, -ahead.x, 0))
-    let up = cross(right, ahead)
+    let up = Vectors.cross3(a = right, b = ahead)
     let mood = latest(wolf.mood)
     let age = float32(latest(wolf.timer)) / 60
     let night = if mood == .hidden then 0 else if mood == .gone then 1 - smoothstep(1.2, 5, age) else 1
@@ -102,12 +98,34 @@ pass eye: compute(8) {
   }
 }
 
-positional fn seen(p: float32x3, a: float32x4, b: float32x4, c: float32x4, d: float32x4, wide: float32) -> float32x4 {
+// Where a point lands on the screen and how deep it lies, also one behind the eye, which the card cuts off.
+positional fn projected(
+  p: float32x3,
+  a: float32x4,
+  b: float32x4,
+  c: float32x4,
+  d: float32x4,
+  wide: float32,
+) -> float32x4 {
   let off: float32x3 = (p.x - a.x, p.y - a.y, p.z - a.z)
-  let deep = dot3(off, (b.x, b.y, b.z))
-  if deep < 0.06 { return none_at }
   let k: float32 = 1.75
-  return (dot3(off, (c.x, c.y, c.z)) * k / wide, -dot3(off, (d.x, d.y, d.z)) * k, 0.06, deep)
+  return (
+    Vectors.dot(a = off, b = (c.x, c.y, c.z)) * k / wide,
+    -Vectors.dot(a = off, b = (d.x, d.y, d.z)) * k,
+    0.06,
+    Vectors.dot(a = off, b = (b.x, b.y, b.z))
+  )
+}
+
+positional fn seen(p: float32x3, a: float32x4, b: float32x4, c: float32x4, d: float32x4, wide: float32) -> float32x4 {
+  let on = projected(p, a, b, c, d, wide)
+  return if on.w < 0.06 then none_at else on
+}
+
+// The squares of light go along with the shepherd: the place of the first of them.
+positional fn light_base(us: float32x4, ahead: float32x4) -> float32x2 {
+  let corner_at: float32x2 = (us.x + ahead.x * 9, us.y + ahead.y * 9)
+  return corner_at - fract(corner_at / cell) * cell
 }
 
 // The light of the flock on the ground, for each square around the shepherd.
@@ -115,8 +133,7 @@ pass light: compute(cells * cells) {
   kernel(i: element_index) -> float32x4 {
     let us = eye[4]
     let it = eye[5]
-    let corner_at: float32x2 = (us.x + eye[1].x * 9, us.y + eye[1].y * 9)
-    let base = corner_at - fract(corner_at / cell) * cell
+    let base = light_base(us, eye[1])
     let p = base + ((float32(u32(i) % cells), float32(u32(i) / cells)) - (32, 32)) * cell
     var sum_of: float32x3 = (0, 0, 0)
     for k in 0..Wolf.herd {
@@ -126,7 +143,7 @@ pass light: compute(cells * cells) {
       let far = dx * dx + dy * dy + q.z * q.z * 0.8 + 0.22
       if far > 14 { continue }
       let hot: float32 = if latest(wolf.does[k]) == .flies then 1 else 0
-      sum_of = sum_of + mix3((0.13, 0.5, 0.2), (0.75, 0.6, 0.2), hot) * (0.085 / far) * (1 - far / 14)
+      sum_of = sum_of + Cels.mix((0.13, 0.5, 0.2), (0.75, 0.6, 0.2), hot) * (0.085 / far) * (1 - far / 14)
     }
     // And the fire of the wolf.
     let off: float32x2 = (it.x - p.x, it.y - p.y)
@@ -149,10 +166,15 @@ pass light: compute(cells * cells) {
 }
 
 positional fn light_cell(p: float32x2, us: float32x4, ahead: float32x4) -> float32x3 {
-  let corner_at: float32x2 = (us.x + ahead.x * 9, us.y + ahead.y * 9)
-  let base = corner_at - fract(corner_at / cell) * cell
-  let q = (p - base) / cell + (32, 32)
+  let q = (p - light_base(us, ahead)) / cell + (32, 32)
   return (q.x, q.y, 0)
+}
+// The number of the square of light that a place lies in, or of the nearest one.
+positional fn light_under(p: float32x2, us: float32x4, ahead: float32x4) -> u32 in 0..cells * cells {
+  let q = light_cell(p, us, ahead)
+  let cx: u32 = sat(floor(clamp(q.x, 0, 63)))
+  let cy: u32 = sat(floor(clamp(q.y, 0, 63)))
+  return min(cy * cells + cx, cells * cells - 1)
 }
 
 // The skeleton: two ends for each bone, each with its thickness.
@@ -262,24 +284,24 @@ pass heaven: graphics(screen, clear = (0, 0, 0, 1)) {
     let turn = angle_turns((way.x, way.y))
     let high = clamp(way.z, 0, 1)
     // The evening before, and the night.
-    let evening = mix3((1, 0.5, 0.2), (0.16, 0.16, 0.42), smoothstep(0, 0.45, high))
-    var c = mix3((0.022, 0.04, 0.12), (0.0015, 0.002, 0.014), smoothstep(0, 0.5, high))
-    let near = dot3(way, moon)
+    let evening = Cels.mix((1, 0.5, 0.2), (0.16, 0.16, 0.42), smoothstep(0, 0.45, high))
+    var c = Cels.mix((0.022, 0.04, 0.12), (0.0015, 0.002, 0.014), smoothstep(0, 0.5, high))
+    let near = Vectors.dot(a = way, b = moon)
     let off = sqrt(max(2 - 2 * near, 0))
     // Curtains of light over the sky.
     let fold = cloud((turn * 26 + eye[7].x * 0.05, eye[7].x * 0.07)) * 0.16
     let curtain = exp(-abs(high - 0.32 - fold) * 9) * (0.35 + 0.65 * cloud((turn * 170, eye[7].x * 0.35)))
-    c = c + mix3((0.02, 0.32, 0.24), (0.2, 0.05, 0.4), smoothstep(0.25, 0.6, high)) * curtain * 0.42
+    c = c + Cels.mix((0.02, 0.32, 0.24), (0.2, 0.05, 0.4), smoothstep(0.25, 0.6, high)) * curtain * 0.42
     let q = (turn * 420, way.z * 90)
     let star = lot(q - fract(q))
     if star > 0.975 and Vectors.magnitude(v = fract(q) - (0.5, 0.5)) < 0.16 {
       c = c + (0.8, 0.85, 1) * ((star - 0.975) * 34)
     }
     // The moon, as large as the wolf needs it.
-    let face: float32x3 = (dot3(way, unit3((moon.y, -moon.x, 0))), way.z - moon.z, 0)
+    let face: float32x3 = (Vectors.dot(a = way, b = unit3((moon.y, -moon.x, 0))), way.z - moon.z, 0)
     let spots = cloud((face.x * 16 + 4, face.y * 16)) * 0.6 + cloud((face.x * 37, face.y * 37 + 9)) * 0.4
     let disc = 1 - smoothstep(0.235, 0.24, off)
-    c = mix3(c, (1, 0.86, 0.66) * (0.72 + 0.4 * smoothstep(0.35, 0.65, spots)), disc)
+    c = Cels.mix(c, (1, 0.86, 0.66) * (0.72 + 0.4 * smoothstep(0.35, 0.65, spots)), disc)
     c = c + (0.4, 0.33, 0.36) * exp(-max(off - 0.235, 0) * 8) * (1 - disc) * 0.4
     // Long thin clouds before it.
     let bank = smoothstep(
@@ -287,15 +309,15 @@ pass heaven: graphics(screen, clear = (0, 0, 0, 1)) {
       0.78,
       cloud((turn * 34 + eye[7].x * 0.012, way.z * 46)) * 0.7 + cloud((turn * 90, way.z * 90)) * 0.3,
     )
-    c = mix3(c, (0.03, 0.028, 0.07), bank * 0.75 * smoothstep(0.03, 0.12, high))
-    var d = mix3(evening, (1, 0.9, 0.7), exp(-off * 5) * 0.7)
-    d = mix3(d, (1, 0.66, 0.42), bank * 0.5)
-    c = mix3(d, c, night)
+    c = Cels.mix(c, (0.03, 0.028, 0.07), bank * 0.75 * smoothstep(0.03, 0.12, high))
+    var d = Cels.mix(evening, (1, 0.9, 0.7), exp(-off * 5) * 0.7)
+    d = Cels.mix(d, (1, 0.66, 0.42), bank * 0.5)
+    c = Cels.mix(d, c, night)
     // Mountains.
     let far_range = 0.055 + abs(fract(turn * 13) - 0.5) * 0.1 + abs(fract(turn * 41 + 0.3) - 0.5) * 0.035
     let near_range = 0.012 + abs(fract(turn * 19 + 0.4) - 0.5) * 0.07 + abs(fract(turn * 67) - 0.5) * 0.02
-    if way.z < far_range { c = mix3((0.45, 0.24, 0.3), (0.012, 0.018, 0.055), night) }
-    if way.z < near_range { c = mix3((0.24, 0.12, 0.2), (0.004, 0.007, 0.024), night) }
+    if way.z < far_range { c = Cels.mix((0.45, 0.24, 0.3), (0.012, 0.018, 0.055), night) }
+    if way.z < near_range { c = Cels.mix((0.24, 0.12, 0.2), (0.004, 0.007, 0.024), night) }
     (c, 1)
   }
   draw 3
@@ -305,7 +327,7 @@ pass ground: graphics(screen, depth) {
   vertex(i: vertex_index) -> (position, at: float32x2) {
     let p = corner(u32(i)) * 90
     let at: float32x2 = (eye[4].x + p.x, eye[4].y + p.y)
-    (seen_flat(at, eye[0], eye[1], eye[2], eye[3], eye[7].w), at)
+    (projected((at.x, at.y, 0), eye[0], eye[1], eye[2], eye[3], eye[7].w), at)
   }
   fragment(at: float32x2) -> color0 {
     let q = light_cell(at, eye[4], eye[1])
@@ -322,7 +344,7 @@ pass ground: graphics(screen, depth) {
     let night = eye[6].w
     let far = Vectors.magnitude(v = (at.x - eye[0].x, at.y - eye[0].y))
     let rough = 0.7 + 0.6 * cloud(at * 1.7)
-    var c = mix3((0.3, 0.2, 0.1), (0.008, 0.02, 0.026), night) * rough
+    var c = Cels.mix((0.3, 0.2, 0.1), (0.008, 0.02, 0.026), night) * rough
     c = c + (lit.x, lit.y, lit.z) * (0.55 * rough * inside * (0.04 + 0.96 * night))
     // The shadow that is not that of a sheep.
     let it: float32x2 = (eye[5].x, eye[5].y)
@@ -335,23 +357,10 @@ pass ground: graphics(screen, depth) {
       if is_beast((w, u)) { c = c * 0.06 }
     }
     let mist = 1 - exp(-far * 0.022)
-    c = mix3(c, mix3((0.75, 0.42, 0.27), (0.01, 0.016, 0.045), night), mist)
+    c = Cels.mix(c, Cels.mix((0.75, 0.42, 0.27), (0.01, 0.016, 0.045), night), mist)
     (c, 1)
   }
   draw 6
-}
-
-positional fn seen_flat(
-  at: float32x2,
-  a: float32x4,
-  b: float32x4,
-  c: float32x4,
-  d: float32x4,
-  wide: float32,
-) -> float32x4 {
-  let off: float32x3 = (at.x - a.x, at.y - a.y, -a.z)
-  let deep = dot3(off, (b.x, b.y, b.z))
-  return (dot3(off, (c.x, c.y, c.z)) * 1.75 / wide, -dot3(off, (d.x, d.y, d.z)) * 1.75, 0.06, deep)
 }
 
 positional fn segment(p: float32x2, a: float32x2, b: float32x2, r: float32x2) -> float32 {
@@ -419,11 +428,8 @@ pass grass: graphics(screen, depth) {
       if is_tip then tall * (1 - min(Vectors.magnitude(v = bend) * 0.35, 0.6)) else 0
     )
     let p = seen(there, eye[0], eye[1], eye[2], eye[3], eye[7].w)
-    let q = light_cell(at, eye[4], eye[1])
-    let cx: u32 = sat(floor(clamp(q.x, 0, 63)))
-    let cy: u32 = sat(floor(clamp(q.y, 0, 63)))
-    let lit = light[min(cy * cells + cx, cells * cells - 1)]
-    let own_ink = mix3((0.5, 0.36, 0.13), (0.003, 0.014, 0.018), night)
+    let lit = light[light_under(at, eye[4], eye[1])]
+    let own_ink = Cels.mix((0.5, 0.36, 0.13), (0.003, 0.014, 0.018), night)
     let part: float32 = if is_tip then 1 else 0.12
     var c = own_ink * (0.3 + 0.7 * part)
         + (lit.x, lit.y, lit.z) * (0.25 + 1.35 * part) * (0.7 + 0.6 * luck) * (0.04 + 0.96 * night)
@@ -437,7 +443,7 @@ pass grass: graphics(screen, depth) {
       if is_beast((Vectors.cross(a = d, b = to), -(d.x * to.x + d.y * to.y))) { c = c * 0.05 }
     }
     let far = Vectors.magnitude(v = at - (eye[0].x, eye[0].y))
-    c = mix3(c, mix3((0.75, 0.42, 0.27), (0.01, 0.016, 0.045), night), 1 - exp(-far * 0.022))
+    c = Cels.mix(c, Cels.mix((0.75, 0.42, 0.27), (0.01, 0.016, 0.045), night), 1 - exp(-far * 0.022))
     (p, c)
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }
@@ -456,7 +462,7 @@ pass fire: graphics(screen, depth) {
     let to: float32x3 = (b.x, b.y, b.z)
     let way = unit3(to - from)
     let view = unit3((from + to) * 0.5 - (eye[0].x, eye[0].y, eye[0].z))
-    let side = unit3(cross(way, view))
+    let side = unit3(Vectors.cross3(a = way, b = view))
     let is_snout = k == 3 or k == 4
     let r = if c.y < 0 then a.w else b.w
     let end = (if c.y < 0 then from - way * a.w * 0.6 else to + way * b.w * 0.6) + side * c.x * r * 0.86
@@ -473,7 +479,7 @@ pass fire: graphics(screen, depth) {
     let boil = cloud((p.x * 3 + seed * 7, p.y * 4 - eye[7].x * 2.2)) * 0.6
         + cloud((p.x * 7, p.y * 9 - eye[7].x * 4 + seed)) * 0.4
     let heat = clamp(boil * 1.3 - 0.35 + much * 0.55, 0, 1.6) * (1 - p.x * p.x * 0.7)
-    let c = mix3((0.12, 0.005, 0.02), (1, 0.16, 0.03), clamp(heat * 1.6, 0, 1))
+    let c = Cels.mix((0.12, 0.005, 0.02), (1, 0.16, 0.03), clamp(heat * 1.6, 0, 1))
         + (0.6, 0.62, 0.3) * clamp(heat - 0.6, 0, 1.2)
     (c * (0.3 + 0.9 * min(much, 1.4)), 1)
   }
@@ -496,7 +502,7 @@ pass fur: graphics(screen, depth) {
         q.y + eye[2].y * wave - eye[1].y * t * 0.9,
         q.z + c.x * 0.06 * (1 - t * 0.6) + 0.1 * sin_turns(eye[7].x - t * 1.2) * t
       )
-      return (seen(there, eye[0], eye[1], eye[2], eye[3], eye[7].w), mix3((1, 0.32, 0.12), (1, 0.75, 0.2), t))
+      return (seen(there, eye[0], eye[1], eye[2], eye[3], eye[7].w), Cels.mix((1, 0.32, 0.12), (1, 0.75, 0.2), t))
     }
     if n >= spikes {
       // Its teeth, along both jaws.
@@ -511,7 +517,7 @@ pass fur: graphics(screen, depth) {
       let on = 0.42 + float32(nth) * 0.115
       let way = unit3((b.x - a.x, b.y - a.y, b.z - a.z))
       let side = unit3((way.y, -way.x, 0))
-      let up = cross(side, way)
+      let up = Vectors.cross3(a = side, b = way)
       let r = a.w + (b.w - a.w) * on
       let down: float32 = if is_low then 1 else -1
       let root = (a.x + (b.x - a.x) * on, a.y + (b.y - a.y) * on, a.z + (b.z - a.z) * on)
@@ -545,8 +551,8 @@ pass fur: graphics(screen, depth) {
     let way = unit3(axis)
     let r = a.w + (b.w - a.w) * on
     let helper: float32x3 = if abs(way.z) > 0.9 then (1, 0, 0) else (0, 0, 1)
-    let u = unit3(cross(way, helper))
-    let w = cross(u, way)
+    let u = unit3(Vectors.cross3(a = way, b = helper))
+    let w = Vectors.cross3(a = u, b = way)
     let turn = dice(k, 2)
     let out = u * cos_turns(turn) + w * sin_turns(turn)
     let look = unit2((shown(wolf.look.x), shown(wolf.look.y)))
@@ -591,25 +597,25 @@ pass fur: graphics(screen, depth) {
       wide = wide * 0.55
       if root.z < 0.02 { root.z = 0.02 }
       let spin = age * (1 + 3 * dice(k, 10))
-      tip_way = (tip_way * cos_turns(spin) + cross(unit3(wild), tip_way) * sin_turns(spin)) * (1 - age / life)
+      tip_way = (tip_way * cos_turns(spin) + Vectors.cross3(a = unit3(wild), b = tip_way) * sin_turns(spin))
+          * (1 - age / life)
       glow = 1 - age / life
     }
 
     let is_tip = i == 2
-    if dot3(root - (eye[0].x, eye[0].y, eye[0].z), (eye[1].x, eye[1].y, eye[1].z)) < 2.2 { return (none_at, (0, 0, 0)) }
+    if Vectors.dot(a = root - (eye[0].x, eye[0].y, eye[0].z), b = (eye[1].x, eye[1].y, eye[1].z)) < 2.2 {
+      return (none_at, (0, 0, 0))
+    }
     let eye_at: float32x3 = (eye[0].x, eye[0].y, eye[0].z)
     let view = unit3(root - eye_at)
-    let across = unit3(cross(tip_way, view))
+    let across = unit3(Vectors.cross3(a = tip_way, b = view))
     let s: float32 = if i == 0 then -1 else if i == 1 then 1 else 0
     let there = root + (if is_tip then tip_way else across * s * wide)
     // The moon stands behind it, so its edge shines.
     let moon: float32x3 = (eye[6].x, eye[6].y, eye[6].z)
-    let edge = 1 - abs(dot3(out, view))
-    let rim = edge * edge * edge * clamp(dot3(out, moon) * 0.8 + 0.5, 0, 1.3)
-    let q = light_cell((root.x, root.y), eye[4], eye[1])
-    let cx: u32 = sat(floor(clamp(q.x, 0, 63)))
-    let cy: u32 = sat(floor(clamp(q.y, 0, 63)))
-    let lit = light[min(cy * cells + cx, cells * cells - 1)]
+    let edge = 1 - abs(Vectors.dot(a = out, b = view))
+    let rim = edge * edge * edge * clamp(Vectors.dot(a = out, b = moon) * 0.8 + 0.5, 0, 1.3)
+    let lit = light[light_under((root.x, root.y), eye[4], eye[1])]
     let below = clamp(0.35 - out.z * 0.6, 0, 1) * clamp(1.2 - root.z * 0.2, 0.15, 1)
     let part: float32 = if is_tip then 1 else 0.25
     var c: float32x3 = (0.008, 0.009, 0.022) * (0.5 + dice(k, 11))
@@ -633,11 +639,11 @@ pass flock: graphics(screen, depth) {
     let v = shown(wolf.ways[k])
     let does = latest(wolf.does[k])
     let c = corner(u32(i))
-    let fast = long3((v.x, v.y, v.z))
+    let fast = Vectors.magnitude(v = (v.x, v.y, v.z))
     let bob = if does == .grazes then abs(sin_turns((q.x + q.y) * 0.55 + dice(k, 1))) * min(fast * 0.05, 0.16) else 0
     // In the air they roll.
     let turn = if does == .grazes then 0 else eye[7].x * (1 + 2 * dice(k, 2)) + dice(k, 3)
-    let e: float32x2 = (c.x * cos_turns(turn) - c.y * sin_turns(turn), c.x * sin_turns(turn) + c.y * cos_turns(turn))
+    let e = Headings.rotate_vector(h = Headings.from_angle(turns = turn), v = c)
     let size = 0.27 * room_for((q.x, q.y, q.z), eye[0], eye[1])
     let right: float32x3 = (eye[2].x, eye[2].y, eye[2].z)
     let up: float32x3 = (eye[3].x, eye[3].y, eye[3].z)
@@ -656,11 +662,11 @@ pass flock: graphics(screen, depth) {
     if face { return (0.02, 0.018, 0.03, 1) }
     if wool < puff {
       let core = 1 - wool / puff
-      let cold = mix3((0.12, 0.62, 0.3), (0.85, 1, 0.5), core)
-      let warm = mix3((1, 0.5, 0.1), (1, 0.98, 0.8), core)
-      let lit = mix3(cold, warm, hot.x) * (0.75 + 0.7 * core)
-      let day = mix3((0.55, 0.36, 0.3), (1, 0.88, 0.72), clamp(p.y * 0.7 + 0.6, 0, 1))
-      return (mix3(day, lit, max(night, hot.x)), 1)
+      let cold = Cels.mix((0.12, 0.62, 0.3), (0.85, 1, 0.5), core)
+      let warm = Cels.mix((1, 0.5, 0.1), (1, 0.98, 0.8), core)
+      let lit = Cels.mix(cold, warm, hot.x) * (0.75 + 0.7 * core)
+      let day = Cels.mix((0.55, 0.36, 0.3), (1, 0.88, 0.72), clamp(p.y * 0.7 + 0.6, 0, 1))
+      return (Cels.mix(day, lit, max(night, hot.x)), 1)
     }
     if leg { return (0.02, 0.018, 0.03, 1) }
     discard
@@ -682,7 +688,7 @@ pass shepherd: graphics(screen, depth) {
     let charge = eye[4].w
     let run = clamp(Vectors.magnitude(v = (shown(wolf.way.x), shown(wolf.way.y))) / 7, 0, 1)
     let sway = sin_turns(eye[7].x * 1.6) * 0.05 * run
-    let glow = mix3((0.5, 0.9, 0.55), (1, 0.85, 0.45), charge)
+    let glow = Cels.mix((0.5, 0.9, 0.55), (1, 0.85, 0.45), charge)
     // The crook, high up while the flock is called.
     let hand: float32x2 = (0.4, -0.05 + charge * 0.12)
     let staff = segment(p, hand + (0.02, -0.85), hand + (-0.02, 0.62), (0.022, 0.022))
@@ -723,9 +729,9 @@ pass halos: graphics(screen, depth, blend = add) {
     let does = latest(wolf.does[k])
     let c = corner(u32(i))
     let at: float32x3 = (q.x, q.y, q.z + 0.3)
-    let speed = long3((v.x, v.y, v.z))
+    let speed = Vectors.magnitude(v = (v.x, v.y, v.z))
     let hot: float32 = if does == .flies then 1 else if does == .grazes then 0 else 0.45
-    let ink = mix3((0.12, 0.55, 0.22), (1, 0.55, 0.14), hot) * max(eye[6].w, hot)
+    let ink = Cels.mix((0.12, 0.55, 0.22), (1, 0.55, 0.14), hot) * max(eye[6].w, hot)
     let right: float32x3 = (eye[2].x, eye[2].y, eye[2].z)
     let up: float32x3 = (eye[3].x, eye[3].y, eye[3].z)
     if not is_streak {
@@ -739,7 +745,7 @@ pass halos: graphics(screen, depth, blend = add) {
     if speed < 5 or does == .grazes { return (none_at, (0, 0), (0, 0, 0)) }
     let way = unit3((v.x, v.y, v.z))
     let view = unit3(at - (eye[0].x, eye[0].y, eye[0].z))
-    let side = unit3(cross(way, view))
+    let side = unit3(Vectors.cross3(a = way, b = view))
     let long = min(speed * 0.085, 3)
     let end = at - way * (if c.y > 0 then 0 else long) + side * c.x * 0.1 * room_for(at, eye[0], eye[1])
     (seen(end, eye[0], eye[1], eye[2], eye[3], eye[7].w), (c.x, 3 + c.y), ink * (0.25 + 0.4 * hot))
@@ -767,7 +773,7 @@ pass eyes: graphics(screen, depth, blend = add) {
     let b = frame[7]
     let way = unit3((b.x - a.x, b.y - a.y, b.z - a.z))
     let side = unit3((way.y, -way.x, 0))
-    let up = cross(side, way)
+    let up = Vectors.cross3(a = side, b = way)
     let s: float32 = if n == 0 then 1 else -1
     let at = (a.x, a.y, a.z) + way * 0.5 + side * s * 0.6 + up * 0.6
     let c = corner(u32(i))
@@ -812,9 +818,9 @@ pass sparks: graphics(screen, depth, blend = add) {
     let now = way * speed * exp(-age * 2.6) - (0, 0, 5.2) * age
     let along = unit3(now)
     let view = unit3(q - (eye[0].x, eye[0].y, eye[0].z))
-    let side = unit3(cross(along, view))
+    let side = unit3(Vectors.cross3(a = along, b = view))
     let c = corner(u32(i))
-    let long = 0.05 + long3(now) * 0.045
+    let long = 0.05 + Vectors.magnitude(v = now) * 0.045
     let there = q + along * c.y * long + side * c.x * (if is_large then 0.06 else 0.04)
     let left = 1 - age / life
     let ink = if kind == .slam then (0.8, 0.4, 1) else if dice(seed, 4) > 0.4 then (1, 0.6, 0.15) else (0.7, 1, 0.45)
@@ -840,7 +846,7 @@ pass rings: graphics(screen, depth, blend = add) {
     let turn = (float32(u32(n) % 72) + (if c.x > 0 then 1 else 0)) / 72
     let left = 1 - age / life
     let wide = 0.4 + age * 17 - (if c.y < 0 then (0.5 + 1.6 * left) else 0)
-    let around: float32x2 = (cos_turns(turn), sin_turns(turn))
+    let around = Headings.from_angle(turns = turn)
     var there: float32x3 = (float32(m.x) + around.x * wide, float32(m.y) + around.y * wide, 0.08)
     if kind == .howl {
       // The howl goes through the air, across the picture.

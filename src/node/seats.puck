@@ -67,7 +67,7 @@ fn follow(b: &Meaning, world: u32, turn: u32, binds: [Bindings.Bind], time: u32)
   b.reader.change_table(was = was, now = now, time = time)
   b.world = sat(world + 1)
   b.count = u32(length(now))
-  for i in 0..length(now) { b.binds[i] = now[i] }
+  Views.copy_items(to = &b.binds, from = now)
 }
 
 // What [person] wants by the table of [b]. It has to hear every tick, also of a player who has no device or whom a question

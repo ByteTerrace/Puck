@@ -121,16 +121,10 @@ export struct Declared { name: [u8] what: [u8] at: u32 }
 // ---- Memory and texts
 
 /// The [parts] as one text.
-export positional fn text(w: &Work, parts: [[u8]]) -> [u8] {
-  let all = stack(Lists.List(u8))
-  for part in parts { w.book.supply.push_all(&all, part) }
-  return all.used()
-}
+export positional fn text(w: &Work, parts: [[u8]]) -> [u8] { return w.book.supply.joined(parts) }
 
 /// The number [n] in decimals.
-export positional fn number_text(w: &Work, n: u64) -> [u8] {
-  return w.text([Texts.decimal(n, stack([u8; Texts.longest_number]))])
-}
+export positional fn number_text(w: &Work, n: u64) -> [u8] { return w.book.supply.decimal(n) }
 
 /// The names in a row, each in backticks.
 export positional fn list_text(w: &Work, names: [[u8]]) -> [u8] {

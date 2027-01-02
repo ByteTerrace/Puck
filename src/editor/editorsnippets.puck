@@ -4,6 +4,7 @@ module EditorSnippets
 import EditorDesks
 import EditorTexts
 import Parts
+import Sorts
 import Texts
 
 /// A piece of code with the word that stands for it.
@@ -29,6 +30,9 @@ export const all: [Snippet] = [
   ("if let", "if let ${1:one} = ${2:value} {\n  $0\n}", "A block for a value that may be missing")
 ]
 
+// A place that Tab goes to, by the number that the snippet gives it.
+struct Place { order: u32 span: Parts.Span }
+
 /// Replaces the bytes from [start] to [end] of the shown text by [code], and selects its first place. Each line behind
 /// the first one gets the indent of the line that it stands in.
 export positional fn insert(desk: &EditorDesks.Desk, start: u32, end: u32, code: [u8]) -> bool extra {
@@ -37,13 +41,12 @@ export positional fn insert(desk: &EditorDesks.Desk, start: u32, end: u32, code:
   let one = &desk.documents[n]
   let text = &one.text
   let indent = stack([u8; 64])
-  let line = text.shown()[text.line(text.line_at(start)).from..start] else ""
+  let line = text.front_of(start)
   var many: u32 in 0..=64 = 0
   while many < 64 and (line[many] else 0) == ' ' bound 64 { indent[many] = ' ' many += 1 }
   let w = stack(Texts.Writer(to = desk.scratch))
   // The places in the order of their numbers, with 0 behind all others.
-  let places = stack([Parts.Span; 16])
-  let orders = stack([u32; 16])
+  let places = stack([Place; 16])
   var count: u32 in 0..=16 = 0
   var k: u64 = 0
   while k < length(code) bound 65536 {
@@ -88,24 +91,19 @@ export positional fn insert(desk: &EditorDesks.Desk, start: u32, end: u32, code:
     }
     k += at
     if count < 16 {
-      places[count] = Parts.Span(from = sat(u32(start + from)), bytes = u32(sat(w.used - from)))
-      orders[count] = if number == 0 then greatest(u32) else number
+      places[count] = Place(
+        order = if number == 0 then greatest(u32) else number,
+        span = Parts.Span(from = sat(u32(start + from)), bytes = u32(sat(w.used - from))),
+      )
       count += 1
     }
   }
   let with = w.written() else { return false }
   if not desk.put(n, start, end, with, .other) { return false }
-  desk.stop_count = 0
+  Sorts.sort(items = places[0..count], scratch = stack([Place; 16]), less = (a, b) { a.order < b.order })
+  for i in 0..count { desk.stops[i] = places[i].span }
+  desk.stop_count = count
   desk.stop_next = 0
-  for _ in 0..count {
-    var best: u32 in 0..16 = 0
-    for i in 0..count { if orders[i] != 0 and (orders[best] == 0 or orders[i] < orders[best]) { best = i } }
-    if desk.stop_count < 16 {
-      desk.stops[desk.stop_count] = places[best]
-      desk.stop_count += 1
-    }
-    orders[best] = 0
-  }
   if count > 0 { next_stop(&desk, false) }
   text.note_selection()
   return true

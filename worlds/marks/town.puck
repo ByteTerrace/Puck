@@ -7,14 +7,16 @@ import Press
 
 input press: Marks
 
-const square: [float32x2] = [(-1, -1), (1, -1), (-1, 1), (-1, 1), (1, -1), (1, 1)]
+/// The corners of the two planes of a square, from -1 to 1.
+export const square: [float32x2] = [(-1, -1), (1, -1), (-1, 1), (-1, 1), (1, -1), (1, 1)]
 /// How wide a window is with its wall, and how high.
 export const step: float32x2 = (0.46, 0.62)
 /// The middle of the first window of the street, from the middle of the picture.
 export const first: float32x2 = (-14.49, 4.2)
 const shore: float32 = 4.62
 const cells: u32 = Press.wide * Marks.rows
-const none_there: float32x4 = (2, 2, 0, 1)
+/// A place that no picture has, for what is not there.
+export const none_there: float32x4 = (2, 2, 0, 1)
 
 // A shader has no numbers of 64 bits, so each row comes in two halves.
 state {
@@ -26,7 +28,8 @@ state {
   hint: u32x2 = (0, 0)                       // the windows that the next stamp turns
 }
 
-fn halves(row: u64) -> u32x2 { return (wrap(row), row >> 32) }
+/// A row in two halves, the lower one first.
+export fn halves(row: u64) -> u32x2 { return (wrap(row), row >> 32) }
 
 tick {
   for y in 0..Marks.rows { wanted[y] = halves(row = press.wanted[y]) }
@@ -44,10 +47,13 @@ tick {
   gain = Press.worth(lit = lit ^ flip, wanted = press.wanted[press.row]) - worth
 }
 
-fn on_screen(p: float32x2, size: float32x2) -> float32x4 { return (p * min(size.x / 32, size.y / 18) * 2 / size, 0, 1) }
+/// Where a point of the picture is on the screen: it is 32 wide and 18 high, with (0, 0) in the middle.
+export fn on_screen(p: float32x2, size: float32x2) -> float32x4 {
+  return (p * min(size.x / 32, size.y / 18) * 2 / size, 0, 1)
+}
 
-// Whether bit [x] is set in a row of two halves.
-fn has(row: u32x2, x: u32) -> bool { return (if x < 32 then row.x >> x else row.y >> (x & 31)) & 1 == 1 }
+/// Whether bit [x] is set in a row of two halves.
+export fn has(row: u32x2, x: u32) -> bool { return (if x < 32 then row.x >> x else row.y >> (x & 31)) & 1 == 1 }
 
 fn spot(p: float32x2) -> float32 { return fract(sin_turns(sum(p * (12.9898, 78.233)) * 0.159) * 43758.5) }
 

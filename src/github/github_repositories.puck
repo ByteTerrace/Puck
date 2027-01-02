@@ -6,7 +6,6 @@ import GitHubRest
 import GitIds
 import GitTroubles
 import Jobs
-import JsonSupplies
 import JsonTrees
 import Lists
 import Supplies
@@ -52,7 +51,7 @@ positional fn is_word(text: [u8]) -> bool {
   return text != ""
       and text != "."
       and text != ".."
-      and all(for c in text { Texts.is_letter(c = c) or Texts.is_digit(c = c) or c == '-' or c == '_' or c == '.' })
+      and all(for c in text { Texts.is_name_byte(c = c) or c == '-' or c == '.' })
 }
 
 example {
@@ -129,7 +128,7 @@ export positional fn begin(
   let coded = Base64.encode(bytes = text, to = &to, form = .plain) else {
     return GitTroubles.refuse(&why, .no_memory, "", "")
   }
-  let said = JsonSupplies.text_of(value = message, indent = 0, more = &j.room) else "\"\""
+  let said = GitHubRest.quoted(&j, message)
   let body = j.room.joined(["{\"message\":", said, ",\"content\":\"", coded, "\"}"])
   let path = j.room.joined(["/repos/", name, "/contents/README.md"])
   return g.send(&j, "PUT", path, body, true) or g.refuse(&j, &why, "GitHub did not take the first file")

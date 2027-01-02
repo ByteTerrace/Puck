@@ -9,6 +9,7 @@
 /// address that only loads and stores read stays in their operands.
 module Isel
 import Arenas
+import Bits
 import Deposits
 import Hidden
 import Integers
@@ -413,14 +414,10 @@ positional fn test(w: &Work, value: u32, k: u32) -> Test {
 // The bits of lane [k] of the constant of [step], with its sign in all 16 bytes if it has one.
 positional fn constant_bits(w: &Work, step: Pir.Step, k: u32, kind: Kinds.Kind) -> u128 {
   let all = step.extra.view(w.s.body.numbers) else []
-  var bits: u128 = all[k] else (all[0] else 0)
+  let bits: u128 = all[k] else (all[0] else 0)
   let wide = 8 * min(max(kind.bytes(), 1), 16)
-  if wide < 128 {
-    let mask = greatest(u128) >> ((128 - wide) & 127)
-    bits = bits & mask
-    if Leaves.has_sign(kind) and (bits >> ((wide - 1) & 127)) & 1 != 0 { bits = bits | ~mask }
-  }
-  return bits
+  if Leaves.has_sign(kind) { return wrap(Bits.signed(bits, wide)) }
+  return bits & Bits.low_mask(count = wide)
 }
 
 positional fn constant(w: &Work, step: Pir.Step) {
@@ -963,10 +960,8 @@ positional fn plan_conditions(w: &Work) {
 positional fn plan(w: &Work, makers: [u32], value: u32, reader: u32) {
   let waiting = stack(Lists.List(Asks))
   w.s.room.push(&waiting, Asks(value = value, reader = reader))
-  while waiting.count != 0 bound greatest(u32) {
-    let last: u32 = (waiting.count - 1)
-    let one = waiting.used()[last] else { break }
-    waiting.truncate(last)
+  while true bound greatest(u32) {
+    let one = waiting.pop() else { break }
     w.plan_one(makers, one, &waiting)
   }
 }
@@ -1089,10 +1084,8 @@ positional fn jump_when(
   let s = &w.s
   let waiting = stack(Lists.List(Due))
   s.room.push(&waiting, Due(value = value, holds = holds, to = to, odds = odds, guessed = guessed))
-  while waiting.count != 0 bound greatest(u32) {
-    let last: u32 = (waiting.count - 1)
-    let one = waiting.used()[last] else { break }
-    waiting.truncate(last)
+  while true bound greatest(u32) {
+    let one = waiting.pop() else { break }
     match one.is {
       jump { w.jump_part(one, &waiting) }
       bind { s.code.bind(&s.room, one.to) }
@@ -1427,8 +1420,7 @@ struct Way { region: u32 = 0 label: u32 = 0 often: u32 = 0 }
 // of the last question tells the price model.
 positional fn asks_for(w: &Work, k: Lir.Arg, size: u8, runs: [Run], goes: u32, past: u32, odds: Tallying.Odds) {
   let s = &w.s
-  var left: u32 = 0
-  for run in runs { if run.goes == goes { left = sat(left + 1) } }
+  var left = u32(count(for run in runs where run.goes == goes))
   // No number leads here, so nothing runs it.
   if left == 0 {
     s.code.jump(&s.room, past)

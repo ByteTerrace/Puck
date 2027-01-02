@@ -16,6 +16,7 @@ import SystemErrors
 import Threads
 import Texts
 import Time
+import Views
 import Xxh128
 
 /// What a run of the trials works with.
@@ -45,6 +46,20 @@ export positional fn hold(r: &Run, what: [u8], is_good: bool) {
   }
   Console.write("\n")
   r.why = SystemErrors.Failure()
+}
+
+/// Says how many held and how many did not, and returns what the program ends with.
+export positional fn summary(r: &Run) -> u32 {
+  Console.write_number(r.good)
+  Console.write(" held, ")
+  Console.write_number(r.bad)
+  Console.write(" did not.\n")
+  return if r.bad == 0 then 0 else 1
+}
+
+/// The word [at] of those that the program was started with, or an empty text.
+export positional fn word(all: &Lists.List(Environment.Argument), at: u32) -> [u8] {
+  return (all.used()[at] else Environment.Argument()).text
 }
 
 /// The path [name] in the folder of the run.
@@ -199,21 +214,17 @@ positional fn try_folders(r: &Run) {
   let all = stack(Lists.List(FileSystem.Entry))
   let is_whole = FileSystem.list(at(&r, "a"), &r.program.room, &all, &r.why)
   // On most disks of Windows `B` would be `b`, and is refused as a folder.
-  let first = get_or(&all, 0)
+  let first = all.get(0) else FileSystem.Entry()
   hold(&r, "a folder is listed by its bytes", is_whole and first.path == at(&r, "a/2") and first.kind == .file)
   all.count = 0
   let is_all = FileSystem.list_all(at(&r, "a"), &r.program.room, &all, &r.why)
-  let last = get_or(&all, sat(all.count - 1))
+  let last = all.get(i64(all.count) - 1) else FileSystem.Entry()
   hold(&r, "and all below it", is_all and last.path == at(&r, "a/b/c") and last.kind == .folder)
   let is_there = FileSystem.list(at(&r, "none"), &r.program.room, &all, &r.why)
   hold(&r, "a folder that is not there is not empty", not is_there and was(&r, .absent))
   let is_file = FileSystem.list(at(&r, "a/2"), &r.program.room, &all, &r.why)
   hold(&r, "and a file is none", not is_file and was(&r, .is_no_folder))
   hold(&r, "an empty folder goes", FileSystem.remove_folder(path, &r.why) and kind_of(&r, "a/b/c") == .absent)
-}
-
-positional fn get_or(all: &Lists.List(FileSystem.Entry), at: u32) -> FileSystem.Entry {
-  return all.used()[at] else FileSystem.Entry()
 }
 
 const plain_names: [[u8]] = ["a b", " a", ".a", "ä日😀", "a'\"b", "%41", "a#b;c&d", "-a", "~"]
@@ -369,7 +380,7 @@ unsafe fn write_often(given: ptr) -> u32 {
   let w = &Writer(given)
   let s = &view_from_pointer(&[Shared], w.shared, 1)[0]
   let text = stack([u8; text_bytes])
-  for i in 0..text_bytes { text[i] = w.letter }
+  Views.fill(to = &text, value = w.letter)
   let path = stack([u8; 4096])
   let why = stack(SystemErrors.Failure)
   let f = stack(FileSystem.File)

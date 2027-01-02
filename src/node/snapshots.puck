@@ -2,6 +2,7 @@
 /// each page that it is about to change and that the save thread has not copied yet, so the copy is of the instant at
 /// which it began. No tick waits for the save thread.
 module Snapshots
+import Views
 
 const page: u64 = 4096
 const mark: u64 = 4
@@ -40,7 +41,7 @@ unsafe fn spare(s: &Snapshot) -> ptr { return ptr(s.to) + s.bytes + pages(bytes 
 // Copies page i of the state.
 unsafe fn copy_page(s: &Snapshot, i: u64 in 0..pages_most, to: ptr, from: ptr) {
   let count = clamp(s.bytes - i * page, 0, page)
-  for k in 0..count / 32 { store(u64x4, to + k * 32, load(u64x4, from + k * 32)) }
+  Views.copy(to = view_from_pointer(&[u8], to, count), from = view_from_pointer([u8], from, count))
 }
 
 /// Begins a copy of the [bytes] bytes at [from] to the [room] at [to], between two instants. The copy before is

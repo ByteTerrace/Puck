@@ -147,17 +147,25 @@ fn texel(dots: u32, x: i32, y: i32) -> u32 {
   return red | (green << 8) | (blue << 16) | (byte(inside = own, steps = true_steps) << 24)
 }
 
-fn word_of(at: u32) -> u32 {
+// The glyph in whose cell a word of the ink lies, and where its texel is, in texels from the pen.
+struct Place { glyph: u32 in 0..glyphs = 0 x: i32 = 0 y: i32 = 0 }
+
+fn place_of(at: u32) -> Place? {
   let after = Views.partition_point(items = firsts, before = (first) { first <= at })
-  let glyph = wrap(u32(after)) - 1 else { return 0 }
-  let cell = cells[glyph] else { return 0 }
+  let glyph = wrap(u32(after)) - 1 else { return none }
+  let cell = cells[glyph] else { return none }
   let in_cell = wrap(at - firsts[glyph])
   let wide = max(cell.wide, 1)
-  return texel(
-    dots = DotLetters.dots(code = code_of(glyph = glyph)),
+  return Place(
+    glyph = glyph,
     x = wrap(cell.left + wrap(i32(in_cell % wide))),
     y = wrap(cell.bottom + wrap(i32(in_cell / wide))),
   )
+}
+
+fn word_of(at: u32) -> u32 {
+  let place = place_of(at = at) else { return 0 }
+  return texel(dots = DotLetters.dots(code = code_of(glyph = place.glyph)), x = place.x, y = place.y)
 }
 
 /// The ink of the font: a word for each texel, as [FontInks] says.
@@ -245,14 +253,9 @@ fn colour(word: u32, alike: bool, inside: bool) -> u32 {
 // which side of the level one, each as that one dot says. Elsewhere all three say what the texel's own dot is. At a
 // corner of dots that are not all alike a colour is half a texel from its line, 32 steps.
 property(at: u32 in 0..ink_words) {
-  let after = Views.partition_point(items = firsts, before = (first) { first <= at })
-  let glyph = wrap(u32(after)) - 1 else { return false }
-  let cell = cells[glyph] else { return false }
-  let in_cell = wrap(at - firsts[glyph])
-  let wide = max(cell.wide, 1)
-  let x = wrap(cell.left + wrap(i32(in_cell % wide)))
-  let y = wrap(cell.bottom + wrap(i32(in_cell / wide)))
-  let dots = DotLetters.dots(code = code_of(glyph = glyph))
+  let place = place_of(at = at) else { return false }
+  let (x, y) = (place.x, place.y)
+  let dots = DotLetters.dots(code = code_of(glyph = place.glyph))
   // The corner of dots nearest to the texel, and the four dots around it.
   let corner_x = wrap(x + 1) >> 1
   let corner_y = wrap(y + 1) >> 1
@@ -384,35 +387,25 @@ example {
 // Every place of every cell, so also next to the corners: sharp corners and no line inside. In each texel are sixteen
 // places, a quarter of a texel apart, of which none lies on the edge of a dot.
 property(n: u32 in 0..ink_words * 16) {
-  let at = n / 16
-  let after = Views.partition_point(items = firsts, before = (first) { first <= at })
-  let glyph = wrap(u32(after)) - 1 else { return false }
-  let cell = cells[glyph] else { return false }
-  let in_cell = wrap(at - firsts[glyph])
-  let wide = max(cell.wide, 1)
+  let place = place_of(at = n / 16) else { return false }
   // In eighths of a texel from the pen.
-  let x = wrap(wrap(cell.left + wrap(i32(in_cell % wide))) * 8 + wrap(i32(n % 4 * 2 + 1)))
-  let y = wrap(wrap(cell.bottom + wrap(i32(in_cell / wide))) * 8 + wrap(i32(n / 4 % 4 * 2 + 1)))
-  let dots = DotLetters.dots(code = code_of(glyph = glyph))
+  let x = wrap(place.x * 8 + wrap(i32(n % 4 * 2 + 1)))
+  let y = wrap(place.y * 8 + wrap(i32(n / 4 % 4 * 2 + 1)))
+  let dots = DotLetters.dots(code = code_of(glyph = place.glyph))
   // A dot is 16 eighths of a texel.
-  (median_at(at = glyph, x = x, y = y) > 0) == lit(dots = dots, column = x >> 4, row = y >> 4)
+  (median_at(at = place.glyph, x = x, y = y) > 0) == lit(dots = dots, column = x >> 4, row = y >> 4)
 }
 
 // The true distance by another way, with no root: the nearest place of a dot of the other kind lies on a multiple of a
 // quarter of a dot, so all of those are tried, on a ring of dots around the glyph. The byte is the nearest number of
 // steps of 1/64 texel, of which a unit of the font is 32/25.
 property(at: u32 in 0..ink_words) {
-  let after = Views.partition_point(items = firsts, before = (first) { first <= at })
-  let glyph = wrap(u32(after)) - 1 else { return false }
-  let cell = cells[glyph] else { return false }
-  let in_cell = wrap(at - firsts[glyph])
-  let wide = max(cell.wide, 1)
-  let x = wrap(cell.left + wrap(i32(in_cell % wide)))
-  let y = wrap(cell.bottom + wrap(i32(in_cell / wide)))
+  let place = place_of(at = at) else { return false }
+  let (x, y) = (place.x, place.y)
   // The middle of the texel in quarters of a dot, which are 25 units and 32 steps.
   let across = wrap(x * 2 + 1)
   let up = wrap(y * 2 + 1)
-  let dots = DotLetters.dots(code = code_of(glyph = glyph))
+  let dots = DotLetters.dots(code = code_of(glyph = place.glyph))
   let own = lit(dots = dots, column = x >> 1, row = y >> 1)
   var best: i64 = greatest(i64)
   for row in -1..=i32(DotLetters.height) {

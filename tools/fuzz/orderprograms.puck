@@ -5,10 +5,11 @@
 /// holds stores back, gives such a load the old number. The model has one number after the other in the order that is
 /// written.
 module OrderPrograms
+import Bits
 import Decisions
 import Lists
+import Multipliers
 import Supplies
-import Texts
 
 const most_elements: u32 = 300
 const most_fields: u32 = 4
@@ -41,8 +42,6 @@ export struct Statement {
 /// Of the rows [backs] says, each turn has the element as far from the end as the others have theirs from the start.
 export struct Loop { all: [Statement; 5] count: u32 in 0..=5 = 0 backs: [bool; 3] }
 
-struct View { first: u32 = 0 count: u32 = 0 }
-
 /// A drawn program.
 export struct Program {
   room: Supplies.Supply
@@ -57,7 +56,81 @@ export struct Program {
   sheet: Lists.List(u8)
 }
 
-positional fn cut(p: &Program, x: u64) -> u64 { return if p.bits >= 64 then x else x & ((1u64 << min(p.bits, 63)) - 1) }
+positional fn cut(p: &Program, x: u64) -> u64 { return x & Bits.low_mask(count = p.bits) }
+
+// ---- What these programs, those of [ClosingPrograms] and those of [FieldPrograms] have in common
+
+/// A view that a call hands in: where it starts, counted through two buffers one behind the other, and its length.
+export struct View { first: u32 in 0..=600 = 0 count: u32 in 0..=300 = 0 }
+
+/// Draws a view of [count] elements in one of two buffers of [most] each, and puts it into the call behind [mark]. If
+/// [near] has elements, it lies near that one by a chance of [near_percent]: up to four elements away or right over it.
+export positional fn draw_slice(
+  d: &Decisions.Decisions,
+  room: &Supplies.Supply,
+  to: &Lists.List(u8),
+  count: u32 in 0..=300,
+  near: View,
+  most: u32 in 1..=300,
+  near_percent: u32 in 0..=100,
+  mark: [u8],
+) -> View {
+  let is_near = near.count != 0 and d.is_so(near_percent)
+  let space = sat(most - count)
+  let own = near.first % most
+  let from = if is_near then min(sat(own + d.below(9) - 4), space) else d.below(space % most + 1)
+  let buffer = if is_near then min(near.first / most, 1) else d.below(2)
+  room.push_all(&to, mark)
+  room.push_all(&to, if buffer == 0 then "one[" else "two[")
+  room.push_number(&to, from)
+  room.push_all(&to, "..")
+  room.push_number(&to, from + count)
+  room.push_all(&to, "]")
+  return View(first = buffer * most + from, count = count)
+}
+
+/// The function of a drawn program that takes a number [x] into the answer [h], and [folded] works out the same.
+export const with_text: [u8] = "fn with(h: u32, x: u64) -> u32 { return wrap(h * 31 + wrap(u32(x ^ (x >> 32)))) }\n"
+
+export positional fn folded(h: u32, x: u64) -> u32 { return wrap(h * 31 + wrap(u32(x ^ (x >> 32)))) }
+
+/// What stands ahead of the first number of [op].
+export positional fn front(op: Op) -> [u8] {
+  return match op {
+    adds, takes, times { "wrap(" }
+    least { "min(" }
+    most { "max(" }
+    else { "(" }
+  }
+}
+
+/// What stands between the two numbers of [op].
+export positional fn between(op: Op) -> [u8] {
+  return match op {
+    adds { " + " }
+    takes { " - " }
+    times { " * " }
+    crosses { " ^ " }
+    shares { " & " }
+    joins { " | " }
+    else { ", " }
+  }
+}
+
+/// What [op] makes of two numbers of [bits] bits.
+export positional fn joined(op: Op, x: u64, y: u64, bits: u32 in 0..=64) -> u64 {
+  let mask: u64 = Bits.low_mask(count = bits)
+  return match op {
+    adds { wrap(x + y) & mask }
+    takes { wrap(x - y) & mask }
+    times { wrap(x * y) & mask }
+    crosses { x ^ y }
+    shares { x & y }
+    joins { x | y }
+    least { min(x, y) }
+    most { max(x, y) }
+  }
+}
 
 // ---- Drawing
 
@@ -132,10 +205,6 @@ positional fn put_element(p: &Program) {
   if p.fields == 1 { put_type(&p) } else { p.room.push_all(&p.sheet, "Element") }
 }
 
-positional fn put_number(p: &Program, x: u64) {
-  p.room.push_all(&p.sheet, Texts.decimal(x, stack([u8; Texts.longest_number])))
-}
-
 positional fn put_place(p: &Program, row: u32, field: u32) {
   put_element_of(&p, row)
   if p.fields > 1 {
@@ -158,34 +227,13 @@ positional fn put_leaf(p: &Program, one: Leaf, field: u32) {
   } else {
     put_type(&p)
     p.room.push_all(&p.sheet, "(")
-    put_number(&p, written(&p, one, field))
+    p.room.push_number(&p.sheet, written(&p, one, field))
     p.room.push_all(&p.sheet, ")")
   }
 }
 
 // The number [one] of the field [field].
 positional fn written(p: &Program, one: Leaf, field: u32) -> u64 { return cut(&p, wrap(one.n + one.by * field)) }
-
-positional fn front(op: Op) -> [u8] {
-  return match op {
-    adds, takes, times { "wrap(" }
-    least { "min(" }
-    most { "max(" }
-    else { "(" }
-  }
-}
-
-positional fn between(op: Op) -> [u8] {
-  return match op {
-    adds { " + " }
-    takes { " - " }
-    times { " * " }
-    crosses { " ^ " }
-    shares { " & " }
-    joins { " | " }
-    else { ", " }
-  }
-}
 
 positional fn put_made(p: &Program, s: Statement, field: u32) {
   let to = &p.sheet
@@ -268,8 +316,10 @@ positional fn write_world(p: &Program) {
     p.room.push_all(&to, "}\n")
   }
   p.room.push_all(&to, "fn first(at: u64 in 0..4000) -> u64 { return wrap((at + ")
-  put_number(&p, p.start)
-  p.room.push_all(&to, ") * 11400714819323198485) >> 7 }\nfn fill(row: &[")
+  p.room.push_number(&to, p.start)
+  p.room.push_all(&to, ") * ")
+  p.room.push_number(&to, Multipliers.golden)
+  p.room.push_all(&to, ") >> 7 }\nfn fill(row: &[")
   put_element(&p)
   p.room.push_all(&to, "; 300], from: u64 in 0..2000) {\n  for i: u64 in 0..300 {\n    let at = from + i * 4\n")
   for f in 0..p.fields {
@@ -295,10 +345,8 @@ positional fn write_world(p: &Program) {
     }
     p.room.push_all(&to, ")\n")
   }
-  p.room.push_all(
-    &to,
-    "  }\n  return all\n}\nfn with(h: u32, x: u64) -> u32 { return wrap(h * 31 + wrap(u32(x ^ (x >> 32)))) }\n",
-  )
+  p.room.push_all(&to, "  }\n  return all\n}\n")
+  p.room.push_all(&to, with_text)
 }
 
 /// Draws a program from the decisions in [Program.drawn], which have begun, and writes it to [Program.sheet].
@@ -319,7 +367,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     write_loop(&p, k, &p.loops[k])
     p.drawn.close(group)
   }
-  for i in 0..cells { p.cell[i] = cut(&p, wrap((u64(i) + p.start) * 0x9E3779B97F4A7C15) >> 7) }
+  for i in 0..cells { p.cell[i] = cut(&p, wrap((u64(i) + p.start) * Multipliers.golden) >> 7) }
   let to = &p.sheet
   p.room.push_all(&to, "fn all(o: u32) -> u32 {\n  let one = stack([")
   put_element(&p)
@@ -337,19 +385,9 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.room.push_all(&to, "  return all(o = o)\n}\nexample { far(o = 0) == 0 }\n")
 }
 
-// Draws a view and puts it into the call. One in three lies near the first one, up to four elements away or right over it.
+// One in three of the views that follow the first one of a call lies near it.
 positional fn draw_view(p: &Program, count: u32 in 0..=300, near: View) -> View {
-  let is_near = near.count != 0 and p.drawn.is_so(35)
-  let room = sat(most_elements - count)
-  let own = near.first % most_elements
-  let from = if is_near then min(sat(own + p.drawn.below(9) - 4), room) else p.drawn.below(room % most_elements + 1)
-  let buffer = if is_near then min(near.first / most_elements, 1) else p.drawn.below(2)
-  p.room.push_all(&p.sheet, if buffer == 0 then "&one[" else "&two[")
-  p.room.push_number(&p.sheet, from)
-  p.room.push_all(&p.sheet, "..")
-  p.room.push_number(&p.sheet, from + count)
-  p.room.push_all(&p.sheet, "]")
-  return View(first = buffer * most_elements + from, count = count)
+  return draw_slice(&p.drawn, &p.room, &p.sheet, count, near, most_elements, 35, "&")
 }
 
 positional fn draw_call(p: &Program, number: u32) {
@@ -371,14 +409,13 @@ positional fn draw_call(p: &Program, number: u32) {
   let third = draw_view(&p, count, first)
   p.room.push_all(&to, ", k = ")
   let k = draw_number(&p)
-  put_number(&p, k)
+  p.room.push_number(&to, k)
   p.room.push_all(&to, ")\n")
   run(&p, &p.loops[which], stack([first, second, third]), k)
   var h: u32 = 0
   for r: u32 in 0..2 * most_elements {
     for f in 0..p.fields {
-      let x = p.cell[r * most_fields + f]
-      h = wrap(h * 31 + wrap(u32(x ^ (x >> 32))))
+      h = folded(h, p.cell[r * most_fields + f])
     }
   }
   p.room.push_all(&to, "  if seen(h = seen(h = 0, row = &one), row = &two) != ")
@@ -401,23 +438,10 @@ positional fn read(p: &Program, rows: [View; 3], i: u32, one: Leaf, field: u32, 
   return p.cell[place_of(&p, rows, i, one.row) * most_fields + (field + one.shift) % max(p.fields, 1)] else 0
 }
 
-positional fn joined(p: &Program, op: Op, x: u64, y: u64) -> u64 {
-  return match op {
-    adds { cut(&p, wrap(x + y)) }
-    takes { cut(&p, wrap(x - y)) }
-    times { cut(&p, wrap(x * y)) }
-    crosses { x ^ y }
-    shares { x & y }
-    joins { x | y }
-    least { min(x, y) }
-    most { max(x, y) }
-  }
-}
-
 positional fn work(p: &Program, rows: [View; 3], i: u32, s: Statement, field: u32, k: u64) -> u64 {
   let x = read(&p, rows, i, s.leaves[0], field, k)
   let y = read(&p, rows, i, if s.odd == field then s.other else s.leaves[1], field, k)
-  return joined(&p, s.two, joined(&p, s.one, x, y), read(&p, rows, i, s.leaves[2], field, k))
+  return joined(s.two, joined(s.one, x, y, p.bits), read(&p, rows, i, s.leaves[2], field, k), p.bits)
 }
 
 positional fn run(p: &Program, l: &Loop, rows: [View; 3], k: u64) {

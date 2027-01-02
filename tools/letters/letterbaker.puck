@@ -9,11 +9,13 @@ import Console
 import Environment
 import FileSystem
 import Fonts
+import Integers
 import Lists
 import Program
 import SystemErrors
 import Texts
 import TrueTypes
+import Views
 
 struct Run { first: u32 last: u32 }
 // In their order, one behind the other.
@@ -112,10 +114,8 @@ entry(start: ptr) -> u32 {
   to.write("\nimport Fonts\n\n/// What a layout asks ([Fonts]).\nexport const metrics: [u32] = [")
   for i in 0..all.count { list(&to, i, all.get(i) else 0) }
   to.write("\n]\nexport const font: Fonts.Font = Fonts.sealed(words = metrics)\n\n/// The distances, four texels to a word with the first one lowest.\nexport const ink: [u32] = [")
-  for i in 0..(ink.count + 3) / 4 {
-    var word: u32 = 0
-    for k in 0..4 { word = word | (u32(ink.get(i * 4 + k) else 0) << (8 * k)) }
-    list(&to, i, word)
+  for i in 0..Integers.ceil_divide(a = ink.count, b = 4) {
+    list(&to, i, Views.read_number(ink.used(), u64(i) * 4, 4, 0u32))
   }
   to.write("\n]\n")
   let code = to.written() else { Console.write_error("the module did not fit\n") return p.end(1) }

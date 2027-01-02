@@ -6,6 +6,7 @@ import Durations
 import Instants
 import Texts
 import TimesOfDay
+import Views
 
 /// Buffer size in bytes for every writer here. The longest output has nine fractional digits and a final Z. A writer
 /// returns a view into the caller's buffer, valid until the next write.
@@ -93,10 +94,8 @@ export fn http(at: Instants.Instant, to: &[u8; longest]) -> [u8]? {
   if p.year < first_http_year { return none }
   let name = (u32(date.weekday()) - 1) * 3
   let month = (p.month - 1) * 3
-  for i in 0..3 {
-    to[i] = day_names[name + i]
-    to[8 + i] = month_names[month + i]
-  }
+  Views.copy(to = &to[0..3], from = day_names[name..name + 3])
+  Views.copy(to = &to[8..11], from = month_names[month..month + 3])
   to[3] = ','
   to[4] = ' '
   put_two(&to[5..7], p.day)
@@ -105,8 +104,7 @@ export fn http(at: Instants.Instant, to: &[u8; longest]) -> [u8]? {
   put_year(&to[12..16], p.year)
   to[16] = ' '
   put_time(&to[17..25], at.utc_time())
-  let zone: [u8] = " GMT"
-  for i in 0..4 { to[25 + i] = zone[i] }
+  Views.copy(to = &to[25..29], from = " GMT")
   return to[0..29]
 }
 example {
@@ -171,15 +169,15 @@ positional fn checked_leap(at: Instants.Instant, leap: bool) -> Instants.Instant
   if at.utc_time().second != TimesOfDay.seconds_of_day - 1 { return none }
   let p = at.utc_date().parts()
   if p.month == 6 and p.day == 30 {
-    for year in stack([1972u32, 1981, 1982, 1983, 1985, 1992, 1993, 1994, 1997, 2012, 2015]) {
-      if year == p.year { return at }
+    if any(for year in stack([1972u32, 1981, 1982, 1983, 1985, 1992, 1993, 1994, 1997, 2012, 2015]) {
+      year == p.year
+    }) {
+      return at
     }
   }
   if p.month == 12 and p.day == 31 {
     if p.year >= 1972 and p.year <= 1979 { return at }
-    for year in stack([1987u32, 1989, 1990, 1995, 1998, 2005, 2008, 2016]) {
-      if year == p.year { return at }
-    }
+    if any(for year in stack([1987u32, 1989, 1990, 1995, 1998, 2005, 2008, 2016]) { year == p.year }) { return at }
   }
   return none
 }

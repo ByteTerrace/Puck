@@ -9,7 +9,9 @@
 module Wolf
 import Gamepads
 import Headings
+import Multipliers
 import Random
+import Vectors
 
 export const herd: u32 = 640
 export const marks_most: u32 = 48
@@ -83,16 +85,18 @@ export state {
   next: u32 = 0
 }
 
-positional fn luck(n: u32) -> fixed64 in 0..1 {
-  var x = wrap(n * 0x9e3779b1 + 0x7f4a7c15)
-  x = wrap((x ^ (x >> 15)) * 0x85ebca6b)
-  return Random.fraction(x ^ (x >> 13))
+/// The last steps of a hash, which spread each bit of [x] over the bits of the result.
+export positional fn mixed(x: u32) -> u32 {
+  let y = wrap((x ^ (x >> 15)) * Multipliers.murmur)
+  return y ^ (y >> 13)
 }
 
-positional fn long(v: fixed64x2 in -128..=128) -> fixed64 { return sqrt(v.x * v.x + v.y * v.y) }
+positional fn luck(n: u32) -> fixed64 in 0..1 {
+  return Random.fraction(mixed(wrap(n * Multipliers.golden_prime + 0x7f4a7c15)))
+}
 
 positional fn unit(v: fixed64x2 in -128..=128) -> fixed64x2 in -2..=2 {
-  let far = max(long(v), 0.01)
+  let far = max(Vectors.magnitude(v = v), 0.01)
   return clamp(v / far, -2, 2)
 }
 
@@ -111,7 +115,7 @@ fn scatter(own: &State, at: fixed64x2 in -60..=60, wide: fixed64 in 0..=40, hard
   for i in 0..herd {
     if own.does[i] == .flies { continue }
     let off = (own.spots[i].x - at.x, own.spots[i].y - at.y)
-    let far = long(clamp(off, -128, 128))
+    let far = Vectors.magnitude(v = clamp(off, -128, 128))
     if far > wide { continue }
     let way = unit(clamp(off, -128, 128))
     let force = hard * (1 - far / max(wide, 1) * 0.6)
@@ -181,7 +185,7 @@ tick {
   }
   up = clamp(up + rise * step, 0, 20)
   rise = if up == 0 then 0 else clamp(rise - pull * step, -30, 30)
-  for k in 0..19 { tail[19 - k] = tail[18 - k] }
+  Views.copy_within(items = &tail, to = 1, from = 0, count = 19)
   tail[0] = (at.x, at.y, up + 0.72)
 
   // ---- The flock
@@ -212,8 +216,8 @@ tick {
         let goal = (at.x + round.x * far, at.y + round.y * far)
         let off = clamp((goal.x - p.x, goal.y - p.y), -128, 128)
         let from_wolf = clamp((p.x - den.x, p.y - den.y), -128, 128)
-        let near = long(from_wolf)
-        var pace: fixed64 = if long(off) > 3 then 4.5 else 0.7
+        let near = Vectors.magnitude(v = from_wolf)
+        var pace: fixed64 = if Vectors.magnitude(v = off) > 3 then 4.5 else 0.7
         var to = unit(off)
         if near < 7 and mood != .hidden {
           to = unit(from_wolf)
@@ -254,7 +258,7 @@ tick {
           chest.z + (luck(i + 12) - 0.5) * spread
         )
         let off = clamp(goal - p, -128, 128)
-        let far = sqrt(off.x * off.x + off.y * off.y + off.z * off.z)
+        let far = Vectors.magnitude(v = off)
         let pull_in = min(0.05 + since[i] * 0.008, 0.6)
         v = clamp(v + (off / max(far, nearest) * 34 - v) * pull_in, -60, 60)
         if far < 0.8 and mood != .gone {
@@ -299,7 +303,7 @@ tick {
   var want_rear: fixed64 = 0
   var want_jaw: fixed64 = 0.12
   let to_us = unit(clamp(at - den, -128, 128))
-  let far = long(clamp(at - den, -128, 128))
+  let far = Vectors.magnitude(v = clamp(at - den, -128, 128))
   if mood != .hidden and mood != .gone and mood != .dies {
     let quick: fixed64 = if mood == .leaps then 0.01 else 0.07
     // It howls in profile, before the moon.
@@ -459,7 +463,7 @@ tick {
   rear = clamp(rear + (want_rear - rear) * 0.1, -1, 1)
   jaw = clamp(jaw + (want_jaw - jaw) * 0.16, 0, 1)
   let before = stride
-  stride = stride + long(clamp(run, -128, 128)) * step * 0.2
+  stride = stride + Vectors.magnitude(v = clamp(run, -128, 128)) * step * 0.2
   if floor(before * 2) != floor(stride * 2) and high == 0 and size == 1 {
     mark(own = &state, at = (den.x, den.y, 0), kind = .step)
     shake = min(shake + 0.1, 1)

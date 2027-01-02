@@ -6,6 +6,7 @@
 /// On the older machines a write to a register takes a tick in which both values are on its lines, and every reader
 /// makes something else of that. [announce] says how far ahead of its own time such a write counts.
 module BrickPictures
+import Bits
 import BrickCartridges
 import BrickColors
 import BrickGarbles
@@ -775,11 +776,8 @@ positional fn fetch_back(p: &Picture, memory: BrickMemories.Memory) {
   }
 }
 
-positional fn reversed(bits: u8) -> u8 {
-  let fours = (bits >> 4) | (bits << 4)
-  let twos = ((fours >> 2) & 0x33) | ((fours & 0x33) << 2)
-  return ((twos >> 1) & 0x55) | ((twos & 0x55) << 1)
-}
+// The points of a row of a tile from right to left.
+positional fn reversed(row: u8) -> u8 { return u8(Bits.reverse(x = u64(row)) >> 56) }
 
 // Finds the place of the next tile in its map. The column follows from the point that comes next, so that a write to
 // the scroll in the midst of a line moves the rest of it.

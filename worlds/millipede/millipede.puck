@@ -129,9 +129,9 @@ fn meet(own: &State) {
   for i in 0..Land.sleepers_most {
     if own.land.sleepers[i].is_awake { continue }
     let off = own.land.sleepers[i].at - nose
-    if abs(off.x) < 20 and abs(off.y) < 20 and Flat.long(off) < 13 and Flat.dot(off, out) > 0 {
+    if abs(off.x) < 20 and abs(off.y) < 20 and Flat.long(off) < 13 and Vectors.dot(a = off, b = out) > 0 {
       // It rolls aside in its sleep, so nobody is held up for long.
-      let side: fixed64 = if Flat.dot(off, Flat.right(out)) < 0 then -1 else 1
+      let side: fixed64 = if Vectors.dot(a = off, b = Flat.right(out)) < 0 then -1 else 1
       own.land.sleepers[i].at = own.land.sleepers[i].at + (Flat.right(out) * side + out * 0.3) * rolls_aside
       own.bump()
       return

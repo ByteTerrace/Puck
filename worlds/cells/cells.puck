@@ -18,6 +18,7 @@
 /// `Cells.health` has the first fault that a tick found. Try `at(180, cells.spoil(what = .card))` and then `at(180,
 /// capture)`: `Cells.verdict` names the one rank that the card finds wrong.
 module Cells
+import Bits
 import Drill
 import Findings
 import Sorts
@@ -160,7 +161,7 @@ export fn go(s: &State, who: asker in 0..2, ticks: u32) { s.frozen = true s.to_g
 /// What the tick of this number counted, while it is among the last 256.
 export fn before(s: &State, who: asker in 0..2, tick: u32) -> Sample? { return s.recent.last(wrap(s.age - tick)) }
 export fn counts(s: &State, who: asker in 0..2) -> Counts {
-  var now = s.recent.entries[(s.recent.next + 255) % 256]
+  var now = s.recent.last(0) else Sample()
   if s.edited {
     // No tick need follow a hand edit. Count the new positions without advancing history.
     now = Sample()
@@ -179,8 +180,8 @@ export fn counts(s: &State, who: asker in 0..2) -> Counts {
     now.busiest = max(now.busiest, mine)
     var near: u32 = 0
     for d in 0..9 {
-      let row = spread(wrap(evens(u32(k) >> 1) + u32(d) / 3 - 1) & 15) << 1
-      let key = (row | spread(wrap(evens(u32(k)) + u32(d) % 3 - 1) & 15)) & 255
+      let row = spread(wrap(Bits.gather2(x = u64(k >> 1)) + u32(d) / 3 - 1) & 15) << 1
+      let key = (row | spread(wrap(Bits.gather2(x = u64(k)) + u32(d) % 3 - 1) & 15)) & 255
       wrap(near += s.starts[key + 1] - s.starts[key])
     }
     wrap(met += mine * near)
@@ -235,12 +236,7 @@ positional fn spread(x: u32) -> u32 {
   let p = (x | (x << 2)) & 51
   return (p | (p << 1)) & 85
 }
-// The bits of a number at even places, together.
-positional fn evens(x: u32) -> u32 {
-  let p = (x & 85) | ((x & 85) >> 1)
-  return ((p & 51) | ((p & 51) >> 2)) & 15
-}
-property(x: u32 in 0..16) { evens(spread(x)) == x }
+property(x: u32 in 0..16) { Bits.gather2(x = u64(spread(x))) == x }
 
 positional fn cell(p: u32x2) -> u32 in 0..256 { return (spread(p.x >> 28) | (spread(p.y >> 28) << 1)) & 255 }
 
@@ -255,7 +251,7 @@ fn arrange(s: &State, r: &Drill.Report) -> u32 {
     ids[i] = i
   }
   Sorts.sort_pairs(keys = keys, ids = ids, scratch = stack([u64; n]), scratch_ids = spare)
-  for k in 0..257 { s.starts[k] = 0 }
+  s.starts = 0
   for i in 0..n {
     s.order[i] = u16(ids[i] & 16383)
     let k = u32(keys[i] & 255)

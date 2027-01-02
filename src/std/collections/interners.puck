@@ -263,7 +263,7 @@ export positional fn intern_copy(into: &Interner, text: [u8], from: &Memory.Sour
     forget(from = &into, text = text, number = found)
     return none
   }
-  Views.copy_items(to = &own, from = text)
+  Views.copy(to = own, from = text)
   if not Growable.push(to = &into.texts, item = own, from = &from) {
     Growable.free_block(block = own, from = &from)
     forget(from = &into, text = text, number = found)

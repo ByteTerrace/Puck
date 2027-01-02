@@ -7,6 +7,7 @@ module LivePages
 import Requests
 import Parts
 import Patches
+import Readers
 import Texts
 import Utf16
 
@@ -243,29 +244,20 @@ example {
 /// Returns the piece number [nth] of the values in a message from the page, or `none` after the last one. Each piece
 /// starts with its length in bytes as a little-endian 32-bit integer.
 export positional fn piece(all: [u8], nth: u32) -> [u8]? {
-  var rest = all
+  let r = stack(Readers.Reader)
+  r.open(from = all)
   for i in 0..=nth bound 65536 {
-    let long = length_of(rest) else { return none }
-    let one = rest[4..][0..long] else { return none }
+    let one = r.long_text()
+    if r.cut { return none }
     if i == nth { return one }
-    rest = rest[4 + long..]
   }
   return none
-}
-positional fn length_of(all: [u8]) -> u64? {
-  let four = all[0..4] else { return none }
-  return load(u32, four)
 }
 
 example {
   let all = "\u{2}\u{0}\u{0}\u{0}ab\u{0}\u{0}\u{0}\u{0}\u{1}\u{0}\u{0}\u{0}c"
   piece(all, 0) == "ab" and piece(all, 1) == "" and piece(all, 2) == "c" and piece(all, 3) == none
   piece("\u{9}\u{0}\u{0}\u{0}ab", 0) == none and piece("ab", 0) == none and piece("", 0) == none
-}
-
-example {
-  length_of("\u{1}\u{2}\u{3}\u{4}") == 0x04030201
-  length_of("\u{1}\u{2}\u{3}") == none and length_of("\u{1}\u{0}\u{0}\u{0}\u{7}") == 1
 }
 
 positional fn part_for(

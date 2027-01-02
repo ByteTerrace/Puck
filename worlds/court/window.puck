@@ -9,7 +9,8 @@ import DotLetters
 
 input court: Court
 
-const square: [float32x2] = [(-1, -1), (1, -1), (-1, 1), (-1, 1), (1, -1), (1, 1)]
+/// The corners of the two triangles of a square from -1 to 1, for the passes that lie over the court.
+export const square: [float32x2] = [(-1, -1), (1, -1), (-1, 1), (-1, 1), (1, -1), (1, 1)]
 // How many shards a brick breaks into, and how long they fly.
 const shards: u32 = 6
 const flight: float32 = 40
@@ -25,8 +26,8 @@ const messages: [[u8; 12]] = [
   "  PRACTICE  ",
 ]
 
-// Where a point of the court lies on the screen. The court is 32 x 18, and stays so in a window of another shape.
-fn on_screen(p: float32x2, size: float32x2) -> float32x4 {
+/// Where a point of the court lies on the screen. The court is 32 x 18, and stays so in a window of another shape.
+export fn on_screen(p: float32x2, size: float32x2) -> float32x4 {
   return (p * min(size.x / 32, size.y / 18) * 2 / size, 0, 1)
 }
 

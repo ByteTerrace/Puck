@@ -79,8 +79,8 @@ export positional fn untold(c: &Writing.Writer, doubts: [Modules.Doubt], from: u
   }
 }
 
-// The code of the draft as it stands, in rows that stay.
-positional fn copied(c: &Writing.Writer) -> Core.Code {
+/// The code of the draft as it stands, in rows that stay.
+export positional fn copied(c: &Writing.Writer) -> Core.Code {
   let d = &c.draft
   Writing.asks_ways(&c)
   if let whole = &d.regions.used()[0] { whole.end = d.steps.count }

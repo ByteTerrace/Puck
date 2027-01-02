@@ -50,10 +50,9 @@ const most_levels: u32 = 32
 
 positional fn head_of(naming: GitIds.Naming) -> u32 in 24..=28 { return if naming == .sha1 then 24 else 28 }
 
-positional fn big(bytes: [u8], at: u64, count: u32) -> u64 {
-  var number: u64 = 0
-  for k in 0..count { number = (number << 8) | (bytes[at + k] else 0) }
-  return number
+// The number of the [count] bytes from [at] on, the highest first, with zeros for those behind the end.
+positional fn big(bytes: [u8], at: u64, count: u32 in 1..=8) -> u64 {
+  return bswap(Views.read_number(bytes, at, count, 0u64)) >> (64 - 8 * count)
 }
 
 // Where a number of the form that `reftable` and packs share ends, and what it is.
@@ -492,7 +491,7 @@ export positional fn begin(m: &Maker, naming: GitIds.Naming, first: u64, last: u
 }
 
 positional fn put_big(m: &Maker, number: u64, count: u32 in 1..=8) {
-  for k in 0..count { m.room.push(&m.bytes, wrap(u8(number >> (8 * (count - 1 - k))))) }
+  m.room.push_low_bytes(&m.bytes, bswap(number) >> (64 - 8 * count), count)
 }
 
 positional fn put_head(m: &Maker) {
@@ -565,7 +564,7 @@ positional fn put_row(
 
 positional fn begin_block(m: &Maker, letter: u8) {
   if letter == logs { m.gap = 0 }
-  for _ in 0..m.gap { m.room.push(&m.bytes, 0) }
+  m.room.extend_zeroed(&m.bytes, u64(m.bytes.count) + m.gap)
   m.gap = 0
   // The first block has the head of the file in it.
   m.start = if m.bytes.count == head_of(m.naming) then 0 else m.bytes.count

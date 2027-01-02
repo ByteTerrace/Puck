@@ -16,6 +16,7 @@ import OpusEncoder
 import OpusPackets
 import SFrames
 import Spectra
+import Views
 
 export const block: u32 = Echoes.block
 /// The samples of a frame, 20 ms.
@@ -210,7 +211,7 @@ export positional fn speak(t: &Talk, heard: [float32; block], played: [float32; 
     Echoes.cancel(&t.echo, t.turns, played, heard, &rest)
   } else {
     rest = heard
-    for i in 0..Spectra.places { t.echo.left[i] = 0.0 }
+    t.echo.left = 0.0
   }
   let clean = stack([float32; block])
   Cleaners.clean(&t.cleaner, t.turns, t.wishes.cleaning, rest, t.echo.left, &clean)
@@ -262,13 +263,11 @@ positional fn write_frame(t: &Talk, time: u32, sound: [i16; frame], ends: bool, 
   w.put8((if ends then 1u8 else 0) | (if t.has_position then 2 else 0) | t.marks)
   w.put32(time)
   w.put8(u8(clamp(Spectra.nearest(t.level * 255.0), 0, 255)))
-  if t.has_position { for i in 0..4 { w.put16(raw_of(t.position[i])) } }
+  if t.has_position { for i in 0..4 { w.put16(wrap(u16(t.position[i]))) } }
   w.put16(u16(min(count, 700)))
   w.put(packet[0..count] else "")
   while w.at % 24 != 0 and not w.is_full bound 24 else { return 0 } { w.put8(0) }
-  let made = SFrames.seal(t.sends, t.count, "", w.written(), &to) else { return 0 }
-  t.count = sat(t.count + 1)
-  return u32(min(made, frame_bytes))
+  return seal_next(&t, w.written(), &to)
 }
 
 // A frame that says only where somebody stands.
@@ -277,29 +276,29 @@ positional fn write_place(t: &Talk, to: &[u8; frame_bytes]) -> u32 {
   w.put8(4 | t.marks | (if t.has_position then 2 else 0))
   w.put32(t.time)
   w.put8(0)
-  if t.has_position { for i in 0..4 { w.put16(raw_of(t.position[i])) } }
+  if t.has_position { for i in 0..4 { w.put16(wrap(u16(t.position[i]))) } }
   w.put16(0)
   w.put16(t.watches)
   while w.at < 24 and not w.is_full bound 24 else { return 0 } { w.put8(0) }
-  let made = SFrames.seal(t.sends, t.count, "", w.written(), &to) else { return 0 }
-  t.count = sat(t.count + 1)
-  return u32(min(made, frame_bytes))
+  return seal_next(&t, w.written(), &to)
 }
 
-positional fn raw_of(x: i16) -> u16 { return u16(i32(x) & 0xFFFF) }
-positional fn from_raw(x: u16) -> i16 { return wrap(i16(x)) }
+// Seals [plain] under the next count of the own keys into [to], and returns the length of that frame, or 0.
+positional fn seal_next(t: &Talk, plain: [u8], to: &[u8]) -> u32 {
+  let made = SFrames.seal(t.sends, t.count, "", plain, &to) else { return 0 }
+  t.count = sat(t.count + 1)
+  return u32(min(made, frame_bytes_most))
+}
 
 // ---- In
 
 positional fn base_for(t: &Talk, epoch: u32) -> u32 in 0..streams_kept? {
-  for i in 0..streams_kept { if t.has_base[i] and t.epoch[i] & 15 == epoch { return i } }
-  return none
+  return first(for i in 0..streams_kept where t.has_base[i] and t.epoch[i] & 15 == epoch)
 }
 
-// The voice that sends with [kid], or a new one if a frame shows that it has the key.
+// The voice that sends with [kid].
 positional fn voice_of(t: &Talk, kid: u64) -> u32 in 0..voices_most? {
-  for i in 0..voices_most { if t.voices[i].is_there and t.voices[i].kid == kid { return i } }
-  return none
+  return first(for i in 0..voices_most where t.voices[i].is_there and t.voices[i].kid == kid)
 }
 
 /// Takes a [bytes] that came for the room.
@@ -365,9 +364,7 @@ export positional fn show(t: &Talk, p: Piece, to: &[u8; frame_bytes_most]) -> u3
   w.put16(p.high)
   w.put8(0)
   w.put(p.bytes[0..p.size])
-  let made = SFrames.seal(t.sends, t.count, "", w.written(), &to) else { return 0 }
-  t.count = sat(t.count + 1)
-  return u32(min(made, frame_bytes_most))
+  return seal_next(&t, w.written(), &to)
 }
 
 /// Seals a question for pieces that did not arrive.
@@ -379,9 +376,7 @@ export positional fn ask_again(t: &Talk, a: Ask, to: &[u8; frame_bytes_most]) ->
   w.put32(a.number)
   w.put16(u16(a.count))
   for i in 0..a.count { w.put16(a.all[i]) }
-  let made = SFrames.seal(t.sends, t.count, "", w.written(), &to) else { return 0 }
-  t.count = sat(t.count + 1)
-  return u32(min(made, frame_bytes_most))
+  return seal_next(&t, w.written(), &to)
 }
 
 positional fn take_ask(t: &Talk, r: &MlsWires.Reader) {
@@ -409,7 +404,7 @@ positional fn take_piece(t: &Talk, who: u32, r: &MlsWires.Reader, is_key: bool) 
   let _ = r.take8()
   let own = r.rest
   if r.is_bad or length(own) > piece_most or to.nth >= to.count { return }
-  for i in 0..length(own) { to.bytes[i] = own[i] }
+  Views.copy(to = &to.bytes, from = own)
   to.size = u32(length(own))
   t.pieces_put = wrap(t.pieces_put + 1)
 }
@@ -425,7 +420,7 @@ positional fn put(t: &Talk, i: u32 in 0..voices_most, bytes: [u8]) {
   let time = r.take32()
   let level = r.take8()
   let has_position = what & 2 != 0
-  if has_position { for k in 0..4 { v.position[k] = from_raw(r.take16()) } }
+  if has_position { for k in 0..4 { v.position[k] = wrap(i16(r.take16())) } }
   let packet = r.take(r.take16())
   if r.is_bad { return }
   v.has_position = has_position
@@ -472,7 +467,7 @@ positional fn measure(v: &Voice, clock: u64, time: u32) {
     v.base = took
     v.next_base = took
     v.turned = clock
-    for i in 0..40 { v.spread[i] = 0.0 }
+    v.spread = 0.0
     v.spread[3] = 1.0
   }
   v.base = min(v.base, took)
@@ -549,7 +544,7 @@ positional fn decode_next(v: &Voice) -> bool {
     v.missing = sat(v.missing + 1)
     v.tally.concealed = sat(v.tally.concealed + 1)
   }
-  if got != frame { for i in 0..frame { pcm[i] = 0 } }
+  if got != frame { pcm = 0 }
   for i in 0..frame { v.sound[(v.last + i) % sound_most] = pcm[i] }
   v.last = wrap(v.last + frame)
   v.next = if is_new_start then v.next else wrap(v.next + frame)
@@ -558,10 +553,8 @@ positional fn decode_next(v: &Voice) -> bool {
 
 /// Writes the next 10 ms for the loudspeaker to [left] and [right].
 export positional fn hear(t: &Talk, left: &[float32; block], right: &[float32; block]) {
-  for i in 0..block {
-    left[i] = 0.0
-    right[i] = 0.0
-  }
+  left = 0.0
+  right = 0.0
   for i in 0..voices_most { if t.voices[i].is_there { hear_one(&t, i, &left, &right) } }
   t.clock = sat(t.clock + block)
   let loud = if t.wishes.is_deaf then 0.0 else t.wishes.loud
@@ -653,13 +646,11 @@ export positional fn waits(v: &Voice) -> u32 { return v.wants }
 
 /// The voice of the member at the place [who], or [voices_most] if there is none.
 export positional fn voice_at(t: &Talk, who: u32) -> u32 in 0..=voices_most {
-  for i in 0..voices_most { if t.voices[i].is_there and t.voices[i].who == who { return i } }
-  return voices_most
+  return first(for i in 0..voices_most where t.voices[i].is_there and t.voices[i].who == who) else voices_most
 }
 
 /// Whether the member at the place [who] is heard right now, and how loud.
 export positional fn level_of(t: &Talk, who: u32) -> float32 {
-  var most: float32 = 0.0
-  for i in 0..voices_most { if t.voices[i].is_there and t.voices[i].who == who { most = max(most, t.voices[i].level) } }
-  return most
+  return max(for i in 0..voices_most where t.voices[i].is_there and t.voices[i].who == who { t.voices[i].level })
+      else 0.0
 }

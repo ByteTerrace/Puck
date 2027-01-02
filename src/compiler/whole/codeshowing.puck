@@ -556,7 +556,7 @@ positional fn counts_in(
       break
     }
     Hosting.clear(spot)
-    for n in 0..length(report) { report[n] = 0 }
+    Views.clear(of = report)
     ended.stack = sat(entry.stack + report_bytes)
     ended.steps = most_counted
     unsafe { ended.records = address(tape) }
@@ -615,15 +615,14 @@ positional fn settled_of(m: &Shell.Shell, all: [u8], name: [u8]) -> [u8] {
   let front = m.room.joined([name, ": "])
   let found = stack(Lists.List(u8))
   var many: u32 = 0
-  var rest = all
-  while rest != "" bound greatest(u32) {
-    let end = Texts.find(text = rest, part = "\n") else { break }
-    let line = rest[0..end + 1] else { break }
-    rest = rest[end + 1..] else ""
+  let lines = stack(Texts.Cursor(rest = all))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_until('\n') else { break }
     if not Texts.starts_with(text = line, front = front) { continue }
     many = sat(many + 1)
     m.room.push_all(&found, "  ")
     m.room.push_all(&found, line[length(front)..] else "")
+    m.room.push(&found, '\n')
   }
   if many == 0 { return "" }
   let noun = if many == 1 then " claim that a value breaks:\n" else " claims that a value breaks:\n"

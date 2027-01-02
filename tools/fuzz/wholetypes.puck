@@ -5,6 +5,7 @@
 /// has a cell more, which says whether it is there, and an enum one that says which variant it is and one for the
 /// number. Cells of what is not there are 0, so the same value has the same cells.
 module WholeTypes
+import Bits
 import Decisions
 import Lists
 import Supplies
@@ -246,7 +247,7 @@ positional fn spell(t: &Types, d: &Decisions.Decisions, plain: Plain) {
   let digits = min(plain.bits / 4, 8)
   for k in 0..max(plain.bits / 32, 1) {
     let drawn = if which == 2 then greatest(u32) else d.word()
-    let cut = if digits == 8 then drawn else drawn & ((1u32 << (4 * digits)) - 1)
+    let cut = drawn & Bits.low_mask(count = 4 * digits)
     t.room.push_all(
       &t.spelled,
       Texts.hexadecimal(

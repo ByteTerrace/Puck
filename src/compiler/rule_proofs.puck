@@ -10,6 +10,7 @@ module RuleProofs
 import Arenas
 import Audits
 import BitProofs
+import Bits
 import Circuits
 import Integers
 import Kinds
@@ -135,11 +136,6 @@ positional fn is_plain(kind: Kinds.Kind) -> bool { return kind == .bool or kind.
 
 positional fn needs(r: &Rule, bit: u32) { r.premise = Circuits.both(&r.w.c, r.premise, bit) }
 
-positional fn is_signed(kind: Kinds.Kind) -> bool {
-  let sort = kind.sort()
-  return sort == .signed or sort == .fixed or sort == .normal
-}
-
 // The type of the next thing that has one of its own.
 positional fn next_kind(r: &Rule) -> Kinds.Kind {
   let nth = r.case.types[r.asked] else 0
@@ -161,7 +157,7 @@ positional fn number(r: &Rule, value: i256, kind: Kinds.Kind) -> Given {
 // so a sum still knows what it is.
 positional fn widened(r: &Rule, of: Given, count: u32) -> Spans.Span {
   let c = &r.w.c
-  if of.sign != .below { return Circuits.wide(&c, of.word, count, of.kind == .none or is_signed(of.kind)) }
+  if of.sign != .below { return Circuits.wide(&c, of.word, count, of.kind == .none or of.kind.has_sign()) }
   let size = Circuits.wide(&c, of.size, count, false)
   return Polynomials.sum(&r.w.here.sums, &c, Circuits.number(&c, 0, count), size, true)
 }
@@ -259,7 +255,7 @@ positional fn value(r: &Rule, kind: Kinds.Kind) -> Given {
   let c = &r.w.c
   let wide = kind.width()
   if not has_cases(&r, kind) {
-    return Given(word = fresh(&r, wide), kind = kind, sign = if is_signed(kind) then .any else .above)
+    return Given(word = fresh(&r, wide), kind = kind, sign = if kind.has_sign() then .any else .above)
   }
   let way = next_sign(&r)
   if way == 2 { return signed(&r, kind, Circuits.number(&c, 1u256 << ((wide - 1 else 0) & 255), wide), true) }
@@ -292,12 +288,12 @@ positional fn constant(r: &Rule, nth: u32, kind: Kinds.Kind) -> Given {
     if asked != .one and power >= most { passes(&r, asked == .second) }
     let word = Circuits.number(&c, if asked == .below then wrap(one - 1) else one, wide)
     let top = Circuits.at(&c, word, wide - 1 else 0)
-    return Given(word = word, kind = kind, sign = if top == Circuits.no or not is_signed(kind) then .above else .any)
+    return Given(word = word, kind = kind, sign = if top == Circuits.no or not kind.has_sign() then .above else .any)
   }
   // One of 128 bits without a sign is no greater than one with a sign can be.
   if kind == .u128 { return signed(&r, kind, fresh(&r, wide - 1 else 0), false) }
   if not has_cases(&r, kind) {
-    return Given(word = fresh(&r, wide), kind = kind, sign = if is_signed(kind) then .any else .above)
+    return Given(word = fresh(&r, wide), kind = kind, sign = if kind.has_sign() then .any else .above)
   }
   let way = next_sign(&r)
   if way == 3 { r.is_off = true }
@@ -440,7 +436,7 @@ positional fn trimmed(r: &Rule, word: Spans.Span) -> Spans.Span {
 // The place of the number [of] in [Rule.bases].
 positional fn base(r: &Rule, of: Given) -> u32 {
   let c = &r.w.c
-  let whole = if of.kind == .none or is_signed(of.kind) then of.word
+  let whole = if of.kind == .none or of.kind.has_sign() then of.word
       else Circuits.wide(&c, of.word, of.word.count + 1 else 0, false)
   let own = trimmed(&r, whole)
   for k in 0..r.bases.count {
@@ -594,7 +590,7 @@ struct Parts { quotient: Given rest: Given }
 positional fn size_of(r: &Rule, of: Given, count: u32) -> Spans.Span {
   let c = &r.w.c
   if of.sign == .below { return Circuits.wide(&c, of.size, count, false) }
-  let has_sign = of.kind == .none or is_signed(of.kind)
+  let has_sign = of.kind == .none or of.kind.has_sign()
   let top = if has_sign then Circuits.at(&c, of.word, of.word.count - 1 else 0) else Circuits.no
   let own = Circuits.wide(&c, of.word, count, has_sign)
   if of.sign == .above or top == Circuits.no { return own }
@@ -606,7 +602,7 @@ positional fn size_of(r: &Rule, of: Given, count: u32) -> Spans.Span {
 positional fn is_below(r: &Rule, of: Given) -> u32 {
   if of.sign == .above { return Circuits.no }
   if of.sign == .below { return Circuits.any_of(&r.w.c, of.size) }
-  let has_sign = of.kind == .none or is_signed(of.kind)
+  let has_sign = of.kind == .none or of.kind.has_sign()
   return if has_sign then Circuits.at(&r.w.c, of.word, of.word.count - 1 else 0) else Circuits.no
 }
 
@@ -856,7 +852,7 @@ positional fn put_inverses(r: &Rule, lemmas: &Lemmas) {
 }
 
 // Whether a number of the rule can lie below zero, so that the opposite of one may be asked about.
-positional fn has_signs(r: &Rule) -> bool { return any(for one in r.letters { is_signed(one.kind) }) }
+positional fn has_signs(r: &Rule) -> bool { return any(for one in r.letters { one.kind.has_sign() }) }
 
 // The same for the divisions by [by] with more low bits that are clear, of which [back] knows nothing. Says of each what
 // the product of the whole number with [back] has to do with that of the number without those bits, and puts instead of
@@ -926,7 +922,7 @@ positional fn added(r: &Rule, a: Given, b: Given, takes: bool) -> Sum {
   if not has_picks {
     let up = Polynomials.sum(&r.w.here.sums, &c, up_of(&r, a), up_of(&r, b), takes)
     let word = Polynomials.low(&r.w.here.sums, &c, up, wide)
-    let own = Circuits.same(&c, up, Circuits.wide(&c, word, roomy, is_signed(a.kind)))
+    let own = Circuits.same(&c, up, Circuits.wide(&c, word, roomy, a.kind.has_sign()))
     return Sum(is = Given(word = word, kind = a.kind, up = up), fits = own)
   }
   let first = picks_of(&r, a)
@@ -950,7 +946,7 @@ positional fn added(r: &Rule, a: Given, b: Given, takes: bool) -> Sum {
         takes,
       )
       let own = Polynomials.low(&r.w.here.sums, &c, up, wide)
-      let fits_here = Circuits.same(&c, up, Circuits.wide(&c, own, roomy, is_signed(a.kind)))
+      let fits_here = Circuits.same(&c, up, Circuits.wide(&c, own, roomy, a.kind.has_sign()))
       fits = Circuits.either(&c, fits, Circuits.both(&c, on, fits_here))
       word = if picks.count == 0 then own else Circuits.chosen(&c, on, own, word)
       c.room.push(&picks, Pick(on = on, base = base(&r, Given(word = own, kind = a.kind))))
@@ -986,11 +982,11 @@ positional fn step(r: &Rule, op: Pir.Op, wraps: bool, a: Given, b: Given, d: Giv
   if kind == .ptr and not op.is_comparison() { mismatches(&r, is_left) }
   let turns = op == .rotate_left or op == .rotate_right
   if turns and kind != .u32 and kind != .u64 { mismatches(&r, is_left) }
-  if (op == .negate or op == .absolute) and not is_signed(kind) { mismatches(&r, is_left) }
+  if (op == .negate or op == .absolute) and not kind.has_sign() { mismatches(&r, is_left) }
   if r.is_off or r.is_wrong or r.is_lost { return Given(word = Circuits.number(&c, 0, gives.width()), kind = gives) }
   var fits = Circuits.yes
   let is_claim = not wraps and not kind.is_fixed()
-  let has_sign = is_signed(kind)
+  let has_sign = kind.has_sign()
   let least = Circuits.number(&c, 1u256 << ((wide - 1 else 0) & 255), wide)
   if (op == .add or op == .subtract) and not kind.is_fixed() {
     let made = added(&r, a, b, op == .subtract)
@@ -1132,7 +1128,7 @@ positional fn typed(r: &Rule, of: Given, kind: Kinds.Kind, wraps: bool) -> Given
   if not is_plain(kind) and not kind.is_fixed() and kind != .snorm16 { r.is_off = true }
   if not wraps or wide > 64 {
     let up = exact + 1
-    let back = Circuits.wide(&c, word, max(up, wide), is_signed(kind))
+    let back = Circuits.wide(&c, word, max(up, wide), kind.has_sign())
     needs(&r, Circuits.same(&c, back, Circuits.wide(&c, of.word, max(up, wide), true)))
   }
   if wraps { return Given(word = word, kind = kind, up = of.up) }
@@ -1292,7 +1288,7 @@ positional fn given(r: &Rule, k: u32, is_right: bool) -> Given depth deepest bou
     let bits = 8 * a.kind.bytes()
     let is_there = (is_plain(a.kind) or a.kind.is_fixed() or a.kind == .snorm16) and bits <= 64 and bits > 0
     if not is_there { r.is_off = true }
-    let full = if a.kind == .bool then 1u32 else if is_signed(a.kind) then sat(bits - 1) else bits
+    let full = if a.kind == .bool then 1u32 else if a.kind.has_sign() then sat(bits - 1) else bits
     return number(&r, (1i256 << (full & 127)) - 1, .none)
   }
   if term.is == .inverse { return inverse(&r, a) }
@@ -1323,7 +1319,7 @@ positional fn given(r: &Rule, k: u32, is_right: bool) -> Given depth deepest bou
   if term.is == .word or term.is == .type {
     if a.kind == .none { r.is_off = true }
     let to: Kinds.Kind = if term.is == .type then term.kind else if a.kind.bytes() <= 4 then .u32 else .u64
-    return Given(word = widened(&r, a, to.width()), kind = to, sign = if is_signed(to) then .any else .above)
+    return Given(word = widened(&r, a, to.width()), kind = to, sign = if to.has_sign() then .any else .above)
   }
   r.is_lost = true
   return number(&r, 0, .none)
@@ -1703,7 +1699,7 @@ const most_drawn: u32 = 16
 // end, or any.
 positional fn drawn(seed: u64, index: u32, count: u32) -> u128 {
   let draw = SplitMix64.at(seed = seed, index = 2 * u64(index) + 2)
-  let all = greatest(u128) >> (128 - clamp(count, 1, 128))
+  let all: u128 = Bits.low_mask(count = clamp(count, 1, 128))
   let way = draw & 7
   let one = u128(1) << ((draw >> 8) % clamp(count, 1, 128))
   let any = Integers.u128_of(high = SplitMix64.at(seed = seed, index = 2 * u64(index) + 3), low = draw)

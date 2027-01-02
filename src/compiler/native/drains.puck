@@ -15,10 +15,11 @@
 module Drains
 import Arenas
 import Edited
-import Interpreter
+import Lanewise
 import Lists
 import Pir
 import PirText
+import RunTrials
 import Supplies
 import Texts
 import Verifier
@@ -306,39 +307,9 @@ positional fn split(c: &Edited.Code, at: u32, drain: Drain, copies: &Lists.List(
 
 // ---- Trials
 
-// What the pass does to a loop.
-enum Trial: u8 {
-  refused = 0   // It stays as it is.
-  same = 1      // It gives what it gave, and leaves the same in memory.
-  other = 2     // It does not.
-  astray = 3    // It ends otherwise than at its end.
-  broken = 4    // The verifier refuses what the pass made.
-  unread = 5    // The trial itself is wrong: its source is no right code, or takes more room.
-}
-
-const trial_bytes: u32 = 2048
-const trial_base: u64 = 4096
-// So many bytes into the memory the row of what is taken begins. The number that is left lies in front of it.
+// So many bytes into the memory of a trial the row of what is taken begins. The number that is left lies in front of it.
 const trial_row: u32 = 512
-
-// What a loop gave: what it gathered, and how many it left.
-struct Gave { all: u128 left: u128 }
-
-// Runs the first function of [m] with the numbers [given]. Returns what it gives, or `none` where it stops otherwise.
-positional fn ran(m: &Pir.Module, memory: &[u8], given: [u64; 4], from: &Arenas.Arena) -> Gave? {
-  let r = stack(Interpreter.Run)
-  r.module = m
-  r.memory = memory
-  r.base = trial_base
-  r.left = 1 << 20
-  if not Interpreter.open(r = &r, from = &from.source) { return none }
-  let own = r.arguments(4, &from.source) else { return none }
-  for k in 0..4 { own[k] = given[k] else { return none } }
-  if r.enter(0, &from.source) != .none or r.go(&from.source) != .done { return none }
-  let gives = r.handed()
-  if length(gives) != 2 { return none }
-  return Gave(all = gives[0], left = gives[1])
-}
+const trial_bytes: u32 = 2048
 
 // A loop that takes one of the row at `%a` in each turn while some are left, as many turns as the fourth argument
 // says, and writes how many are left to `%b`. The third argument says how many there are.
@@ -375,22 +346,16 @@ fn @main(%a: ptr, %b: ptr, %first: u64, %until: u64) -> (u32, u32) effect sim {
 """
 
 // Holds the loop of [source] against what the pass makes of it, with [had] things there and [turns] turns.
-positional fn tries(source: [u8], had: u64, turns: u64, ordered: bool) -> Trial {
-  let from = stack(Arenas.Arena)
-  from.over(stack([u8; 1 << 18]))
-  let room = stack(Supplies.Supply)
-  room.open(&from.source)
-  let m = stack(Pir.Module)
+positional fn tries(source: [u8], had: u64, turns: u64, ordered: bool) -> Lanewise.Trial {
+  let t = stack(Lanewise.Trying)
+  t.from.over(stack([u8; 1 << 18]))
+  t.code.arena.over(stack([u8; 1 << 17]))
+  if not Lanewise.opens(&t, source) { return .unread }
+  let c = &t.code
+  let m = &t.m
+  let from = &t.from
+  let room = &t.room
   let told = stack(Texts.Writer(to = stack([u8; 256])))
-  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return .unread }
-  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return .unread }
-  let c = stack(Edited.Code)
-  c.arena.over(stack([u8; 1 << 17]))
-  c.room.open(&c.arena.source)
-  let body = stack(Pir.Body)
-  let f = m.functions.get(0) else { return .unread }
-  if not Pir.show(of = &m, function = f, to = &body) { return .unread }
-  c.read(&body)
   if not run(&c, ordered) { return .refused }
   let written = stack(Edited.Written)
   if not c.write(0, &written) or c.is_short() { return .unread }
@@ -401,15 +366,16 @@ positional fn tries(source: [u8], had: u64, turns: u64, ordered: bool) -> Trial 
     memory[k] = wrap(u8(wrap(k * 2654435761) >> 21))
     other[k] = memory[k]
   }
-  let given = stack([trial_base + trial_row, trial_base + 64, had, turns])
-  let right = ran(&m, &memory, given, &from) else { return .unread }
+  let first = RunTrials.trial_base
+  let given = stack([first + trial_row, first + 64, had, turns])
+  let right = Lanewise.ran(&m, &memory, given, &from) else { return .unread }
   let now = stack(Pir.begin(of = &m))
   written.put_into(&m, &c, &room)
   Pir.finish(of = &m, function = &now)
   if let own = &m.functions.used()[0] { Pir.take_code(function = &own, rows = now) }
   if room.short { return .unread }
   if not Verifier.verify(of = &m, told = &told, from = &from.source) { return .broken }
-  let split = ran(&m, &other, given, &from) else { return .astray }
+  let split = Lanewise.ran(&m, &other, given, &from) else { return .astray }
   return if split == right and all(for k in 0..trial_bytes { memory[k] == other[k] }) then .same else .other
 }
 

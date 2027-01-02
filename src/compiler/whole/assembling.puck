@@ -28,6 +28,7 @@ import Pens
 import PlanDigests
 import Polishing
 import Processors
+import Readers
 import Sha256
 import Shell
 import SourceFacts
@@ -89,8 +90,6 @@ export struct Planned {
   /// Whether nothing was made nor said, since the program looked for a source that is away ([Source.is_away]).
   is_too_narrow: bool = false
 }
-
-const sign: [u8] = "/src/std/memory/memory.puck"
 
 /// Takes `--out` and `--platform` of [typed] into [asked].
 export positional fn take_target(typed: &CommandLines.Parsed, asked: &Asked) {
@@ -157,19 +156,6 @@ export positional fn processor(asked: &Asked) -> [u8] {
   return Processors.names[u32(Targets.row(asked.target).processor)]
 }
 
-// The folder of the checkout: the nearest above the folder that the command runs in, or above the program.
-positional fn home(m: &Shell.Shell) -> [u8] {
-  for from in stack([m.here, Paths.folder_of(m.own_path())]) {
-    var at = from
-    for _ in 0..64 {
-      if Shell.is_file(m.room.joined([at, sign])) { return at }
-      if at == "" { break }
-      at = Paths.folder_of(at)
-    }
-  }
-  return ""
-}
-
 /// Reads the sources that [paths] name into [to] as asked ones, and behind them those of the standard library, which a
 /// reading takes only where something names them. Returns `false` once it said which cannot be read.
 export positional fn gather(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.List(Source)) -> bool {
@@ -195,13 +181,13 @@ export positional fn gather_for(
       return false
     }
   }
-  if let chosen = system { Systems.runtime(&m, home(&m), chosen, &files) }
+  if let chosen = system { Systems.runtime(&m, Checkouts.home(&m), chosen, &files) }
   for file in files.used() {
     if any(for had in to.used() { had.path == file.text }) { continue }
     let text = m.read(file.text) else { return Checkouts.cannot(&m, "read", file.text) == 0 }
     m.room.push(&to, Source(path = file.text, text = text, is_asked = true))
   }
-  let root = home(&m)
+  let root = Checkouts.home(&m)
   if root == "" { return true }
   let library = stack(Lists.List(Shell.Path))
   if not Checkouts.list_library(&m, root, &library) { return false }
@@ -570,13 +556,12 @@ positional fn put_plan(
   }
   m.room.push_all(&to, "\n")
   // Each name has its length before it.
-  var rest = dropped
-  while length(rest) >= 2 bound 1 << 20 {
-    let count = u64(rest[0]) | (u64(rest[1]) << 8)
+  let names = stack(Readers.Reader)
+  names.open(dropped)
+  while length(names.rest) >= 2 bound 1 << 20 {
     m.room.push_all(&to, "  switching to this plan drops ")
-    m.room.push_all(&to, rest[2..(2 + count)] else "")
+    m.room.push_all(&to, names.string())
     m.room.push_all(&to, "\n")
-    rest = rest[(2 + count)..] else ""
   }
   if one.is_node { return }
   let layouts = stack(Lists.List(Holdings.Layout))

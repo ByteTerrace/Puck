@@ -25,6 +25,7 @@ module Blocks
 import Edited
 import Emptied
 import Hidden
+import Integers
 import Lists
 import Pir
 import PutBack
@@ -216,7 +217,9 @@ positional fn make_row(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.M
 }
 
 // How many registers a value of [type] takes.
-positional fn words_of(type: Pir.Type) -> u32 { return max((type.kind.bytes() * type.lanes + 7) / 8, 1) }
+positional fn words_of(type: Pir.Type) -> u32 {
+  return max(Integers.ceil_divide(a = type.kind.bytes() * type.lanes, b = 8), 1)
+}
 
 positional fn bytes_of(type: Pir.Type) -> u32 { return max(type.kind.bytes() * type.lanes, 1) }
 
@@ -224,8 +227,7 @@ positional fn bytes_of(type: Pir.Type) -> u32 { return max(type.kind.bytes() * t
 // beside each other in memory does so here and is copied as a whole. The place of all that follow from one is the same
 // wherever that is, if nothing between them has to be moved for this.
 positional fn place_for(type: Pir.Type, end: u32) -> u32 {
-  let align = max(type.kind.bytes(), 1)
-  return wrap((end + (align - 1)) / align * align)
+  return Integers.align_up(x = end, to = max(type.kind.bytes(), 1)) else 0
 }
 
 // Says what [f] is to take and give. The members of a struct are parameters beside each other ([Pir.joins]).
@@ -1304,7 +1306,7 @@ positional fn is_apart(ways: [Level], number: u32) -> bool {
 // Notes all that the code has further on than the step [first], in its region or in one around, for [comes_behind].
 positional fn mark_behind(c: &Edited.Code, w: &Work, first: u32) {
   wrap(w.asked += 1)
-  while w.behind.count < c.steps.count and not c.room.short bound nowhere { c.room.push(&w.behind, 0) }
+  c.room.extend_zeroed(&w.behind, c.steps.count)
   var here = first
   while here != nowhere bound nowhere {
     var next = c.place(here).after
@@ -1779,6 +1781,13 @@ positional fn walked_late(c: &Edited.Code, w: &Work, number: u32, into: u32, at:
   return true
 }
 
+// How many values [a] and [b] have in common at their start.
+positional fn shared_front(a: [u32], b: [u32]) -> u32 {
+  var count: u32 = 0
+  while count < length(a) and count < length(b) and a[count] == b[count] bound nowhere { count += 1 }
+  return count
+}
+
 // How many of [values], from the first on, one call gives, or one side of a branch, [depth] branches further in.
 positional fn made_whole(c: &Edited.Code, w: &Work, values: [u32], depth: u32) -> u32 depth 7 bound 65536 {
   let first = values[0] else { return 0 }
@@ -1787,22 +1796,12 @@ positional fn made_whole(c: &Edited.Code, w: &Work, values: [u32], depth: u32) -
   let nth = Edited.place_in(c.gives(maker), first)
   if step.op == .call {
     let own = w.all[step.symbol] else Own()
-    let gives = c.gives(maker)[nth..] else []
-    var count: u32 = 0
-    while count < length(values) and count < length(gives) bound nowhere {
-      if values[count] != gives[count] { break }
-      count += 1
-    }
-    return if own.gives != 0 and words_in(&c, values[0..count]) >= least then count else 0
+    let count = shared_front(values, c.gives(maker)[nth..] else [])
+    return if own.gives != 0 and words_in(&c, values[0..count] else []) >= least then count else 0
   }
   if depth >= 6 or (step.op != .loop and (step.op != .branch or step.other == 0)) { return 0 }
   // As many as the same step hands on beside each other.
-  let gives = c.gives(maker)[nth..] else []
-  var count: u32 = 0
-  while count < length(values) and count < length(gives) bound nowhere {
-    if values[count] != gives[count] { break }
-    count += 1
-  }
+  let count = shared_front(values, c.gives(maker)[nth..] else [])
   let one = c.reads(c.ends(step.region).last)[nth..][0..count] else []
   let other = if step.op == .loop then step.region else step.other
   let two = c.reads(c.ends(other).last)[nth..][0..count] else []
@@ -1935,13 +1934,13 @@ positional fn pack(c: &Edited.Code, w: &Work, count: u32) -> u32 {
         for other in open.used() {
           let there = block(&w, other)
           if there.at < wrap(place + one.bytes) and place < wrap(there.at + there.bytes) {
-            place = wrap(there.at + there.bytes + 7) & ~7u32
+            place = Integers.align_up(x = wrap(there.at + there.bytes), to = 8) else 0
             again = true
           }
         }
       }
       one.at = place
-      most = max(most, wrap(place + one.bytes + 7) & ~7u32)
+      most = max(most, Integers.align_up(x = wrap(place + one.bytes), to = 8) else 0)
       c.room.push(&open, number)
       number = nexts[number] else 0
     }

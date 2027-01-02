@@ -269,18 +269,12 @@ positional fn shortest(a: [[u8]; 7], b: [[u8]; 6]) -> bool {
   for e in result {
     let left = a[x..e.a] else { return false }
     let right = b[y..e.b] else { return false }
-    if not equal(left, right) or e.end_a < e.a or e.end_b < e.b { return false }
+    if left != right or e.end_a < e.a or e.end_b < e.b { return false }
     total = sat(total + (e.end_a - e.a) + (e.end_b - e.b))
     x = e.end_a
     y = e.end_b
   }
   let left = a[x..] else { return false }
   let right = b[y..] else { return false }
-  return equal(left, right) and total == cost[7][6]
-}
-
-positional fn equal(a: [[u8]], b: [[u8]]) -> bool {
-  if length(a) != length(b) { return false }
-  for i in 0..length(a) { if a[i] != b[i] { return false } }
-  return true
+  return left == right and total == cost[7][6]
 }

@@ -15,10 +15,12 @@ import Focus
 import Gamepads
 import GamepadModels
 import GamepadReports
+import Integers
 import ReplayFiles
 import SplitMix64
 import Texts
 import Utf8
+import Views
 
 /// A gamepad that is played.
 export struct Played {
@@ -277,7 +279,7 @@ positional fn has(p: &Played, button: Gamepads.Buttons) -> bool { return p.now.b
 
 /// Writes the report of a gamepad that does what [Played.now] says, and returns its length.
 export fn compose(p: &Played, out: &[u8; GamepadReports.report_most]) -> u32 in 0..=GamepadReports.report_most {
-  for i in 0..GamepadReports.report_most { out[i] = 0 }
+  Views.clear(of = out)
   return match p.device.family {
     dualsense { compose_dualsense(&p, &out) }
     switch_pro { compose_switch(&p, &out) }
@@ -291,8 +293,8 @@ export fn compose(p: &Played, out: &[u8; GamepadReports.report_most]) -> u32 in 
 // A stick in 8 bits rests here.
 const byte_middle = 128
 positional fn byte_of(axis: i16) -> u8 {
-  let far = if axis < 0 then (i32(axis) * byte_middle - Controls.full / 2) / Controls.full
-      else (i32(axis) * (byte_middle - 1) + Controls.full / 2) / Controls.full
+  let scaled = i32(axis) * (if axis < 0 then byte_middle else byte_middle - 1)
+  let far = Integers.nearest_divide(a = scaled, b = Controls.full)
   return u8(clamp(far + byte_middle, 0, greatest(u8)))
 }
 // Up to here a trigger rests, in 8 bits, and in 16 for those that have so many. There the pull of the Steam Controller of

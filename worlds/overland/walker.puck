@@ -110,22 +110,14 @@ positional fn outside(w: &Person, r: Train.Rig) {
     let height = w.high - floor_z
     if height >= Train.roof - 0.25 {
       var surface: fixed64 = Train.roof
-      let rack = Train.rack(i, p.x < 0)
-      if height >= rack.maximum.z - 0.2 {
-        if rack.contains((p, rack.maximum.z)) { surface = rack.maximum.z }
-      } else {
-        let sides = rack.expanded(by = (0.24, 0.24, 2))
-        if let hit = sides.shortest_exit((p, height)) {
-          p = p + (hit.normal.x, hit.normal.y) * hit.depth
-          w.at = Train.place(f, p)
-        }
-      }
-      if i == 0 {
-        let bridge = Train.bridge_top()
-        if height >= bridge.maximum.z - 0.2 {
-          if bridge.contains((p, bridge.maximum.z)) { surface = max(surface, bridge.maximum.z) }
+      // Every car has its rack, and the cab its bridge deck too. Whoever is below a top is pushed out to its side.
+      for k in 0..2 {
+        if k == 1 and i != 0 { break }
+        let top = if k == 0 then Train.rack(i, p.x < 0) else Train.bridge_top()
+        if height >= top.maximum.z - 0.2 {
+          if top.contains((p, top.maximum.z)) { surface = max(surface, top.maximum.z) }
         } else {
-          let sides = bridge.expanded(by = (0.24, 0.24, 2))
+          let sides = top.expanded(by = (0.24, 0.24, 2))
           if let hit = sides.shortest_exit((p, height)) {
             p = p + (hit.normal.x, hit.normal.y) * hit.depth
             w.at = Train.place(f, p)
@@ -236,15 +228,11 @@ positional fn act(w: &Person, r: &Train.Rig, h: &Rooms.Home, o: Rooms.Offer) {
       w.high = max(sand_z, Train.deck(r.units[o.car], p) - 1.85)
       // A side door can face another car or a rock wall. Climb to the roof
       // if there is no room at the bottom of the boarding ladder.
-      var blocked = false
-      for rock in Land.rocks {
-        if all(abs(w.at - (rock.x, rock.y)) < rock.z + 0.36) { blocked = true }
-      }
-      for i in 0..Train.cars {
-        if i == o.car { continue }
-        let q = abs(Train.local(r.units[i].frame, w.at))
-        if q.x < 3.46 and q.y < 4.9 { blocked = true }
-      }
+      let blocked = any(for rock in Land.rocks { all(abs(w.at - (rock.x, rock.y)) < rock.z + 0.36) })
+          or any(for i in 0..Train.cars where i != o.car {
+            let q = abs(Train.local(r.units[i].frame, w.at))
+            q.x < 3.46 and q.y < 4.9
+          })
       if blocked {
         w.at = r.units[o.car].frame.at
         w.high = r.units[o.car].ride.position.x + Train.roof

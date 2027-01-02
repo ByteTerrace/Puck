@@ -138,11 +138,8 @@ export fn make_outbound(s: &Conventions.Signature, from: &Memory.Source, out: &E
   out.fault = .room
   let takes = s.takes
   let l = stack(Aapcs64.Places)
-  var stacked: u32 = 0
-  for kind in takes {
-    let place = Aapcs64.place(&l, kind)
-    if not place.in_register { stacked = max(stacked, sat(place.number + 1)) }
-  }
+  for kind in takes { let _ = Aapcs64.place(&l, kind) }
+  let stacked = l.stacked
   if stacked > most {
     out.fault = .frame
     return
@@ -179,11 +176,8 @@ export fn make_inbound(s: &Conventions.Signature, called: u32, from: &Memory.Sou
   out.fault = .room
   let takes = s.takes
   let l = stack(Aapcs64.Places)
-  var stacked: u32 = 0
-  for kind in takes {
-    let place = Aapcs64.place(&l, kind)
-    if not place.in_register { stacked = max(stacked, sat(place.number + 1)) }
-  }
+  for kind in takes { let _ = Aapcs64.place(&l, kind) }
+  let stacked = l.stacked
   if stacked > most {
     out.fault = .frame
     return

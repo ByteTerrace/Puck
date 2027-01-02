@@ -273,11 +273,6 @@ positional fn prefilter_and_fold(st: &State, n: i32) {
   let etmp = stack([i32; 120])
   var c: i32 = 0
   while true bound 65536 else { return } {
-    wrap(c += 1)
-    if c >= cc { break }
-  }
-  c = 0
-  while true bound 65536 else { return } {
     // Apply the pre-filter to the MDCT overlap for the next frame because
     // the post-filter will be re-applied in the decoder after the MDCT
     // overlap.
@@ -320,10 +315,6 @@ positional fn decode_lost(st: &State, n: i32, lm: i32) {
   var e_bands_at: i32
   e_bands_at = 0
   var c: i32 = 0
-  while true bound 65536 else { return } {
-    wrap(c += 1)
-    if c >= c_2 { break }
-  }
   var lpc_at: i32
   lpc_at = 0
   var old_band_e_at: i32
@@ -457,22 +448,14 @@ positional fn decode_lost(st: &State, n: i32, lm: i32) {
           OpusSizes.celt_lpc_order,
           OpusSizes.max_period,
         )
-        // Add a noise floor of -40 dB.
-        ac[0] = wrap(ac[0] + (ac[0] >> 13))
-        // Use lag windowing to stabilize the Levinson-Durbin recursion.
-        i = 1
-        while i <= OpusSizes.celt_lpc_order bound 65536 else { return } {
-          // ac(i) *= exp(-.5*(2*M_PI*.002*i)*(2*M_PI*.002*i));
-          ac[i] = wrap(ac[i] - OpusMaths.mult16_32_q15(wrap(2 * i * i), ac[i]))
-          wrap(i += 1)
-        }
+        // Add a noise floor of -40 dB and use lag windowing to stabilize the Levinson-Durbin recursion.
+        OpusPitches.lag_window(&ac, OpusSizes.celt_lpc_order)
         let lpc_6 = &st.lpc[lpc_at + c * OpusSizes.celt_lpc_order..] else { return }
         OpusPitches.celt_lpc(&lpc_6, ac, OpusSizes.celt_lpc_order)
         // For fixed-point, apply bandwidth expansion until we can guarantee that
         // no overflow can happen in the IIR filter. This means:
         // 32768*sum(abs(filter)) < 2^31
         while true bound 65536 else { return } {
-          tmp = 32767
           var sum_: i32 = 4096        // 4096 is 1 in Q12
           i = 0
           while i < OpusSizes.celt_lpc_order bound 65536 else { return } {
@@ -482,15 +465,8 @@ positional fn decode_lost(st: &State, n: i32, lm: i32) {
           if sum_ < 65535 {
             break
           }
-          i = 0
-          while i < OpusSizes.celt_lpc_order bound 65536 else { return } {
-            tmp = wrap(OpusMaths.mult16_16_q15(32440, tmp))        // 32440 is 0.99 in Q15
-            st.lpc[lpc_at + (c * OpusSizes.celt_lpc_order + i)] = wrap(OpusMaths.mult16_16_q15(
-              st.lpc[lpc_at + (c * OpusSizes.celt_lpc_order + i)],
-              tmp,
-            )) else { return }
-            wrap(i += 1)
-          }
+          let row = &st.lpc[lpc_at + c * OpusSizes.celt_lpc_order..][0..OpusSizes.celt_lpc_order] else { return }
+          OpusPitches.widen_lpc(&row, 32440)        // 32440 is 0.99 in Q15
         }
       }
       // Initialize the LPC history with the samples just before the start
@@ -594,11 +570,8 @@ positional fn decode_lost(st: &State, n: i32, lm: i32) {
       if not (s1 > s2 >> 2) {
         // The float test is written this way to catch NaNs in the output
         // of the IIR filter at the same time.
-        i = 0
-        while i < extrapolation_len bound 65536 else { return } {
-          buf[OpusSizes.decode_buffer_size - n + i] = 0 else { return }
-          wrap(i += 1)
-        }
+        let blown = &buf[OpusSizes.decode_buffer_size - n..] else { return }
+        OpusMaths.clear(&blown, extrapolation_len)
       } else {
         if s1 < s2 {
           let ratio: i16 = wrap(OpusRoots.sqrt(OpusRoots.frac_div32(wrap((s1 >> 1) + 1), wrap(s2 + 1))))
@@ -674,28 +647,14 @@ export positional fn decode_with_ec_dred(
   old_log_e2_at = 0
   var background_log_e_at: i32
   background_log_e_at = 0
-  var lm: i32
   // Convert "standard mode" to Opus header
-  lm = 0
-  while lm <= 3 bound 65536 else { return 0 } {
-    if i32(120) << lm == frame_size {
-      break
-    }
-    wrap(lm += 1)
-  }
-  if lm > 3 {
-    return -1
-  }
+  let lm = OpusModes.lm_of(frame_size) else { return -1 }
   let m: i32 = wrap(i32(1) << lm)
   if len < 0 or len > 1275 or length(pcm) == 0 {
     return -1
   }
   let n: i32 = wrap(m * 120)
   var c: i32 = 0
-  while true bound 65536 else { return 0 } {
-    wrap(c += 1)
-    if c >= cc { break }
-  }
   var eff_end: i32 = end
   if eff_end > 21 {
     eff_end = 21
@@ -1041,18 +1000,6 @@ export positional fn decode_with_ec_dred(
   if c_2 == 1 {
     OpusMaths.move_within(&st.old_band_e, wrap(old_band_e_at + nb_ebands), old_band_e_at, nb_ebands)
   }
-  if is_transient == 0 {
-    let to_14 = &st.old_log_e2[old_log_e2_at..]
-    let from_15 = st.old_log_e[old_log_e_at..]
-    OpusMaths.copy(&to_14, from_15, wrap(2 * nb_ebands))
-    let to_16 = &st.old_log_e[old_log_e_at..]
-    let from_17 = st.old_band_e[old_band_e_at..]
-    OpusMaths.copy(&to_16, from_17, wrap(2 * nb_ebands))
-  } else {
-    for i in 0..wrap(2 * nb_ebands) {
-      st.old_log_e[old_log_e_at + i] = min(st.old_log_e[old_log_e_at + i], st.old_band_e[old_band_e_at + i])
-    }
-  }
   // In normal circumstances, we only allow the noise floor to increase by
   // up to 2.4 dB/second, but when we're in DTX we give the weight of
   // all missing packets to the update packet.
@@ -1063,25 +1010,11 @@ export positional fn decode_with_ec_dred(
       i32(st.old_band_e[old_band_e_at + i]),
     ))
   }
-  // In case start or end were to change
-  c = 0
-  while true bound 65536 else { return 0 } {
-    for i in 0..start {
-      st.old_band_e[old_band_e_at + (c * nb_ebands + i)] = 0 else { return 0 }
-      st.old_log_e2[old_log_e2_at + (c * nb_ebands + i)] = -28672 else { return 0 }
-      st.old_log_e[old_log_e_at + (c * nb_ebands + i)] = st.old_log_e2[old_log_e2_at + (c * nb_ebands + i)] else {
-        return 0
-      }
-    }
-    for i in end..nb_ebands {
-      st.old_band_e[old_band_e_at + (c * nb_ebands + i)] = 0 else { return 0 }
-      st.old_log_e2[old_log_e2_at + (c * nb_ebands + i)] = -28672 else { return 0 }
-      st.old_log_e[old_log_e_at + (c * nb_ebands + i)] = st.old_log_e2[old_log_e2_at + (c * nb_ebands + i)] else {
-        return 0
-      }
-    }
-    wrap(c += 1)
-    if c >= 2 { break }
+  let kept_band_e = &st.old_band_e[old_band_e_at..]
+  let kept_log_e = &st.old_log_e[old_log_e_at..]
+  let kept_log_e2 = &st.old_log_e2[old_log_e2_at..]
+  if not OpusEnergies.remember_energies(&kept_band_e, &kept_log_e, &kept_log_e2, start, end, 2, is_transient) {
+    return 0
   }
   st.rng = dec.rng
   deemphasis(

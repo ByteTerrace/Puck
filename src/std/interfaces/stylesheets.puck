@@ -142,11 +142,7 @@ positional fn root(w: &Texts.Writer, sheet: Sheet, paints: u64, shadows: u32) {
       w.write(", ")
     }
     if sheet.theme.times == .both {
-      w.write("light-dark(")
-      hex(&w, shade.light)
-      w.write(", ")
-      hex(&w, shade.dark)
-      w.write(")")
+      light_dark(&w, shade)
     } else {
       hex(&w, if sheet.theme.times == .day then shade.light else shade.dark)
     }
@@ -164,12 +160,20 @@ export positional fn hex(w: &Texts.Writer, color: u32 in 0..1 << 24) {
   w.write(Texts.hexadecimal(value = color, least = 6, capitals = false, to = &room))
 }
 
+positional fn light_dark(w: &Texts.Writer, shade: Styles.Shade) {
+  w.write("light-dark(")
+  hex(&w, shade.light)
+  w.write(", ")
+  hex(&w, shade.dark)
+  w.write(")")
+}
+
 positional fn base(w: &Texts.Writer, sheet: Sheet) {
   let k = sheet.kinds
   w.write("* {\n  box-sizing: border-box;\n  margin: 0;\n  padding: 0;\n}\n\n")
   w.write(if sheet.is_part then ":host {\n" else "body {\n  background: var(--page);\n")
   w.write("  color: ")
-  w.write(if sheet.is_part then "var(--_text)" else "var(--text)")
+  paint(&w, .text, sheet.is_part)
   if sheet.is_part {
     // The surrounding page determines the font, unless the theme sets one.
     w.write(";\n  font-size: 1rem;\n  line-height: ")
@@ -211,7 +215,7 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
   }
   if has(k, .range) {
     w.write("\n[type=\"range\"] {\n  width: 100%;\n  height: 1.25rem;\n  accent-color: ")
-    w.write(if sheet.is_part then "var(--_accent)" else "var(--accent)")
+    paint(&w, .accent, sheet.is_part)
     w.write(";\n}\n")
   }
   if has(k, .dialog) {
@@ -221,12 +225,12 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
   if has(k, .area) { w.write("\ntextarea {\n  width: 100%;\n  height: 6rem;\n  resize: none;\n}\n") }
   if has(k, .field) or has(k, .area) {
     w.write("\n::placeholder {\n  color: ")
-    w.write(if sheet.is_part then "var(--_quiet)" else "var(--quiet)")
+    paint(&w, .quiet, sheet.is_part)
     w.write(";\n  opacity: 1;\n}\n")
   }
   if has(k, .check) or has(k, .choice) {
     w.write("\n[type=\"checkbox\"], [type=\"radio\"] {\n  flex: none;\n  width: 1.25rem;\n  height: 1.25rem;\n  accent-color: ")
-    w.write(if sheet.is_part then "var(--_accent)" else "var(--accent)")
+    paint(&w, .accent, sheet.is_part)
     w.write(";\n}\n")
   }
   if has(k, .code) {
@@ -240,16 +244,16 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
   if has(k, .image) { w.write("\nimg {\n  display: block;\n  max-width: 100%;\n  height: auto;\n}\n") }
   if has(k, .progress) {
     w.write("\nprogress {\n  width: 100%;\n  height: 0.5rem;\n  accent-color: ")
-    w.write(if sheet.is_part then "var(--_accent)" else "var(--accent)")
+    paint(&w, .accent, sheet.is_part)
     w.write(";\n}\n")
   }
   if has(k, .rule) {
     w.write("\nhr {\n  height: 1px;\n  border: 0;\n  background: ")
-    w.write(if sheet.is_part then "var(--_line)" else "var(--line)")
+    paint(&w, .line, sheet.is_part)
     w.write(";\n}\n")
   }
   w.write("\n:focus-visible {\n  outline: 3px solid ")
-  w.write(if sheet.is_part then "var(--_accent)" else "var(--accent)")
+  paint(&w, .accent, sheet.is_part)
   w.write(";\n  outline-offset: 2px;\n}\n")
 }
 
@@ -308,13 +312,7 @@ positional fn paint(w: &Texts.Writer, of: Styles.Paint, is_part: bool) {
   match of {
     clear { w.write("transparent") }
     rgb(n) { hex(&w, n) }
-    pair(shade) {
-      w.write("light-dark(")
-      hex(&w, shade.light)
-      w.write(", ")
-      hex(&w, shade.dark)
-      w.write(")")
-    }
+    pair(shade) { light_dark(&w, shade) }
     else {
       w.write(if is_part then "var(--_" else "var(--")
       w.write(Styles.name_of(paint = of))
@@ -471,20 +469,17 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
     w.write("\n  @media (prefers-reduced-motion: no-preference) {\n    transition: ")
     w.write_number(u16(s.motion))
     w.write("ms ease-out;\n    transition-property: ")
-    var many: u32 = 0
-    for name in stack([
-      if moves(s, (l) { l.border != none }) then "border-color" else "",
-      if moves(s, (l) { l.background != none }) then "background-color" else "",
-      if moves(s, (l) { l.shadow != none }) then "box-shadow" else "",
-      if moves(s, (l) { l.color != none }) then "color" else "",
-      if moves(s, (l) { l.opacity != none }) then "opacity" else "",
-      if moves(s, (l) { l.lift != none }) then "translate" else ""
-    ]) {
-      if name == "" { continue }
-      if many > 0 { w.write(", ") }
-      w.write(name)
-      many = 1
-    }
+    write_listed(
+      &w,
+      stack([
+        if moves(s, (l) { l.border != none }) then "border-color" else "",
+        if moves(s, (l) { l.background != none }) then "background-color" else "",
+        if moves(s, (l) { l.shadow != none }) then "box-shadow" else "",
+        if moves(s, (l) { l.color != none }) then "color" else "",
+        if moves(s, (l) { l.opacity != none }) then "opacity" else "",
+        if moves(s, (l) { l.lift != none }) then "translate" else ""
+      ]),
+    )
     w.write(";\n  }\n")
   }
   if let look = s.hover {
@@ -525,14 +520,19 @@ positional fn chosen(w: &Texts.Writer, kinds: u64) {
   ])
   let many = count(for way in ways where way != "")
   w.write(if many > 1 then "&:is(" else "&")
+  write_listed(&w, ways)
+  if many > 1 { w.write(")") }
+}
+
+// Writes those of [names] that are not "", with a comma between two.
+positional fn write_listed(w: &Texts.Writer, names: [[u8]]) {
   var is_first = true
-  for way in ways {
-    if way == "" { continue }
+  for name in names {
+    if name == "" { continue }
     if not is_first { w.write(", ") }
-    w.write(way)
+    w.write(name)
     is_first = false
   }
-  if many > 1 { w.write(")") }
 }
 
 positional fn state(w: &Texts.Writer, selector: [u8], look: Styles.Look?, is_part: bool) {

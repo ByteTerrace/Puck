@@ -1,6 +1,7 @@
 /// The steps on one lane as WebAssembly: arithmetic, comparisons and conversions. What takes more than a few
 /// instructions is a helper ([WebHelps]).
 module WebNumbers
+import Bits
 import Kinds
 import Pir
 import WebDesk
@@ -118,7 +119,7 @@ export positional fn sum(
     let shift = i64(if own != other then unit_fraction else i64(kind.fraction()))
     let is_known = x.low.known or y.low.known
     let factor = if x.low.known then x.low.number else y.low.number
-    if is_known and factor != 0 and factor < 1 << 63 and factor & (factor - 1) == 0 {
+    if is_known and factor < 1 << 63 and Bits.is_power_of_two(x = factor) {
       // Times a power of two.
       let more = i64(tzcnt(factor)) - shift
       w.get_long(if x.low.known then y.low else x.low, if x.low.known then other else own)

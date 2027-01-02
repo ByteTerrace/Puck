@@ -50,14 +50,10 @@ export fn join(create: bool) -> Joined {
 // cut. That directory can belong to someone else, and the store works without this.
 fn sync_own_name() {
   let path = unsafe { StorePaths.path_of(after = "", name = "", out = stack([u8; Os.path_room])) }
-  var at = unsafe { Bytes.c_string_length(text = path, limit = Os.path_room) }
-  while at > 0 bound Os.path_room {
-    at -= 1
-    if unsafe { load(u8, path + at) != '/' } { continue }
-    unsafe { store(u8, path + max(at, 1), '\0') }
-    let _ = unsafe { Os.sync_dir(path = path) }
-    return
-  }
+  let text = unsafe { Bytes.borrow_c_string(p = path) else "" }
+  let at = Texts.last_position(text, '/') else { return }
+  unsafe { store(u8, path + max(at, 1), '\0') }
+  let _ = unsafe { Os.sync_dir(path = path) }
 }
 
 // An exclusive lock must exclude both another exclusive lock and a writer's shared one.

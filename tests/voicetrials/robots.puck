@@ -46,6 +46,7 @@ import Shares
 import SoundWays
 import VoiceTalks
 import Texts
+import Views
 
 const words_most: u32 = 32
 const sound_most: u64 = 48000 * 2 * 2 * 3900
@@ -179,8 +180,9 @@ positional fn act(own: &Room, what: [u8], with: [u8]) -> bool {
   let e = &own.engine
   let c = &e.circle
   if what == "name" {
-    own.name_count = u32(min(length(with), 64))
-    for i in 0..own.name_count { own.name[i] = with[i] else 0 }
+    let count = min(length(with), 64)
+    Views.copy(to = &own.name[0..count], from = with[0..count])
+    own.name_count = u32(count)
     return true
   }
   if what == "first" or what == "join" {

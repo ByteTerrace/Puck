@@ -29,6 +29,7 @@
 /// [Growable.reserve_index] uses [Memory.Source.secret] if the seed is zero. Several indexes may share that seed.
 module Indexes
 import Bits
+import Lists
 import MulCrc
 import Views
 
@@ -99,6 +100,22 @@ fn number_of(word: u64) -> u32 { return wrap(word - 1) }
 
 // Combine the high bits of [hash] with [number] plus one. A stored word works as the hash for the same key.
 fn word_of(hash: u64, number: u32 in 0..=most) -> u64 { return (hash & ~low_half) | (number + 1) }
+
+// Puts [word] into the first empty slot from [start] on, going round the end, and returns whether there was one. In a
+// table that has doubled most words find their home empty, so that is tried before a search is set up.
+fn settle(slots: &[u64], mask: u64, start: u64 in 0..1 << home_bits, word: u64) -> bool where mask < length(slots) {
+  if slots[start & mask] == 0 {
+    slots[start & mask] = word
+    return true
+  }
+  for i in start + 1..start + length(slots) {
+    if slots[i & mask] == 0 {
+      slots[i & mask] = word
+      return true
+    }
+  }
+  return false
+}
 
 struct Slot { at: u64 in 0..most_slots word: u64 }
 
@@ -184,21 +201,10 @@ export fn insert_new(into: &Index, hash: fn(seed: u64) -> u64, number: u32 in 0.
   if mask == 0 or length(slots) & mask != 0 or count >= limit_for(n = length(slots)) { return false }
   let own = hash(seed = into.seed)
   let word = word_of(hash = own, number = number)
-  let start = home(hash = own, slots = slots)
-  if slots[start & mask] == 0 {
-    slots[start & mask] = word
-    into.count = count + 1
-    return true
-  }
-  for i in start + 1..start + length(slots) {
-    if slots[i & mask] == 0 {
-      slots[i & mask] = word
-      into.count = count + 1
-      return true
-    }
-  }
-  // Every slot is taken, which the count of a copy need not show.
-  return false
+  // Every slot can be taken, which the count of a copy need not show.
+  if not settle(slots = slots, mask = mask, start = home(hash = own, slots = slots), word = word) { return false }
+  into.count = count + 1
+  return true
 }
 
 workload small(seed: u64, pick: u32x2) {
@@ -403,8 +409,7 @@ workload suffix(seed: u64, pick: u32x2, back: u32 in 0..64) {
 
 /// Removes all numbers in one pass over the slots, retaining capacity and seed.
 export fn clear(of: &Index) {
-  let slots = of.slots
-  for i in 0..length(slots) { slots[i] = 0 }
+  Views.fill(to = of.slots, value = 0)
   of.count = 0
 }
 
@@ -412,6 +417,61 @@ workload(seed: u64, pick: u32x2) {
   let index = stack(Index(slots = stack([u64; large]), seed = seed))
   if draw_numbers(of = &index, pick = pick, hit = true) == none { return }
   clear(of = &index)
+}
+
+/// Removes from [keys] each element that [predicate] picks, keeps the others in their order and returns how many went.
+/// [of] holds the position of each element of [keys] under the hash that [hash_of] gives for it, before and after.
+/// Calls [predicate] once for each element in order. Leave [of] and [keys] unchanged inside the callbacks. Where many
+/// are removed, the index is built anew.
+export fn remove_where(
+  of: &Index,
+  keys: &Lists.List(T),
+  predicate: fn(it: T) -> bool,
+  hash_of: fn(it: T, seed: u64) -> u64,
+) -> u32 where T in any {
+  let items = keys.used()
+  let lines = length(of.slots) / slots_per_line
+  var kept: u32 = 0
+  // The least position of an element that goes, read only once one has.
+  var first: u32 = greatest(u32)
+  // Keeping the index up takes a lookup for each element that goes or moves, so for all from `first` on. Building it
+  // anew passes over its lines and takes a lookup for each survivor, also those before `first`. That is less once more
+  // than `first + lines` elements have gone, and from there on the index is left alone.
+  var is_stale = false
+  for i in 0..length(items) {
+    let item = items[i]
+    if predicate(it = item) {
+      first = min(first, i)
+      is_stale = is_stale or i >= u64(kept) + u64(first) + lines
+      if not is_stale { let _ = of.remove(hash = (seed) { hash_of(it = item, seed = seed) }, same = (n) { n == i }) }
+    } else {
+      if kept < i {
+        // Position `kept` is free because its previous occupant was removed or already moved forward.
+        if not is_stale { let _ = of.renumber(hash = (seed) { hash_of(it = item, seed = seed) }, from = i, to = kept) }
+        items[kept] = item
+      }
+      kept += 1
+    }
+  }
+  keys.truncate(kept)
+  if is_stale {
+    of.clear()
+    // These keys had a slot each before, so none is refused. No two are alike.
+    for i in 0..min(kept, length(items)) {
+      let item = items[i]
+      let _ = of.insert_new(hash = (seed) { hash_of(it = item, seed = seed) }, number = i)
+    }
+  }
+  return length(items) - kept
+}
+
+example {
+  let keys = stack(Lists.List(memory = stack([u32; 6])))
+  let index = stack(Index(slots = stack([u64; 8])))
+  for i in 0..6u32 { keys.push(i) and index.insert_new(hash = (seed) { hash(i, seed) }, number = i) }
+  index.remove_where(keys = &keys, predicate = (it) { it % 2 == 0 }, hash_of = (it, seed) { hash(it, seed) }) == 3
+  keys.used() == stack([1u32, 3, 5]) and index.count == 3
+  for i in 0..3u32 { index.find(hash = (seed) { hash(2 * i + 1, seed) }, same = (n) { n == i }) == i }
 }
 
 /// Rebuilds the index in nonoverlapping [memory], returning `false` if the storage cannot hold it. Failure leaves both
@@ -466,21 +526,9 @@ fn rehash(of: &Index, memory: &[u64]) -> bool {
   let shift = home_shift(slots = memory)
   for word in of.slots {
     if word == 0 { continue }
-    let start = home_at(hash = word, shift = shift)
-    // In a table that has doubled most words find their home empty, so try it before setting up a search.
-    if memory[start & mask] == 0 {
-      memory[start & mask] = word
-      continue
+    if not settle(slots = memory, mask = mask, start = home_at(hash = word, shift = shift), word = word) {
+      return false
     }
-    var placed = false
-    for i in start + 1..start + length(memory) {
-      if memory[i & mask] == 0 {
-        memory[i & mask] = word
-        placed = true
-        break
-      }
-    }
-    if not placed { return false }
   }
   return true
 }

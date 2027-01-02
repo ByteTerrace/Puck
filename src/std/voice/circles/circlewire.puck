@@ -3,6 +3,8 @@
 /// as [MlsWires] does it. `spec/voice.md` has the whole contract.
 module CircleWire
 import Instants
+import Sha256
+import Views
 
 /// The version of all this. A host refuses another one.
 export const version: u16 = 1
@@ -78,6 +80,87 @@ export const datagram_most: u32 = datagram_front + 1 + frame_most + 16
 /// The most bytes of a part of a file, of a whole one, and of all that a host keeps.
 export const part_most: u32 = 32768
 export const file_most: u64 = 64 << 20
+
+/// Writes the short name of the device with [key] to [to], by which host and devices know it: the front of the SHA-256
+/// of the key.
+export positional fn name_of(key: [u8; 65], to: &[u8; 16]) {
+  let digest = stack([u8; 32])
+  Sha256.hash(data = key, out = digest)
+  Views.copy(to = to, from = digest[0..16])
+}
+
+/// Copies a field of a message into its place if it has just the length of that place. A message that ends before its
+/// field gives none, and the place stays as it was.
+export positional fn copy_field(to: &[u8], from: [u8]) {
+  if length(to) == length(from) { Views.copy(to = to, from = from) }
+}
+
+example {
+  let to = stack([u8; 3])
+  copy_field(to, "abc")
+  copy_field(to, "de")
+  copy_field(to, "fghi")
+  to[..] == "abc"
+}
+
+// ---- What waits to go
+
+/// The most bytes that an [Outbox] can hold.
+export const most_waiting: u32 = 1 << 20
+
+/// The messages that wait to go over a connection, one behind the other, each with its length in two bytes in front,
+/// the higher one first. What went out makes room at the front when that is needed. Zeros are an empty one.
+export struct Outbox {
+  first: u32 in 0..=N = 0
+  last: u32 in 0..=N = 0
+  bytes: [u8; N]
+} where N in 1..=most_waiting
+
+/// What waits to go.
+export positional fn unsent(of: Outbox(N)) -> [u8] where N in 1..=most_waiting {
+  return of.bytes[of.first..of.last] else ""
+}
+
+/// How many bytes wait.
+export positional fn backlog(of: Outbox(N)) -> u32 where N in 1..=most_waiting { return sat(of.last - of.first) }
+
+/// The first [count] bytes of [unsent] have gone.
+export positional fn went(of: &Outbox(N), count: u64) where N in 1..=most_waiting {
+  of.first = u32(min(sat(of.first + count), of.last))
+  if of.first == of.last {
+    of.first = 0
+    of.last = 0
+  }
+}
+
+/// Puts the message [bytes] behind those that wait. Returns `false` if there is no room for it, or if it is too long
+/// for a length of two bytes: whoever sent it cannot go on with that connection.
+export positional fn queue(of: &Outbox(N), bytes: [u8]) -> bool where N in 1..=most_waiting {
+  if length(bytes) + 2 > N - of.last {
+    let count = sat(of.last - of.first)
+    for i in 0..count { of.bytes[i] = of.bytes[of.first + i] else { return true } }
+    of.first = 0
+    of.last = min(count, N)
+  }
+  if length(bytes) + 2 > N - of.last or length(bytes) > 65535 { return false }
+  let to = &of.bytes[of.last..]
+  to[0] = u8((length(bytes) >> 8) & 255) else { return true }
+  to[1] = u8(length(bytes) & 255) else { return true }
+  for i in 0..length(bytes) { to[2 + i] = bytes[i] else { return true } }
+  of.last = u32(min(of.last + length(bytes) + 2, N))
+  return true
+}
+
+// Messages wait in their order, what went makes room, and one that does not fit is refused.
+example {
+  let box = stack(Outbox(10))
+  queue(box, "abc") and queue(box, "de") and unsent(box) == "\0\u{3}abc\0\u{2}de" and backlog(box) == 9
+  not queue(box, "f")
+  went(box, 5)
+  queue(box, "gh") and unsent(box) == "\0\u{2}de\0\u{2}gh"
+  went(box, 99)
+  backlog(box) == 0 and unsent(box) == "" and not queue(box, "123456789")
+}
 
 /// The seconds from the start of 1970 to [at], as messages and files have a moment. A clock that stands before that
 /// says 0. `Instants.from_unix_count` leads back, as far as there is such a moment: others write these numbers.

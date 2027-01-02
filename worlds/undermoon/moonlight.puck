@@ -27,12 +27,7 @@ const sand: float32x3 = (0.3, 0.21, 0.33)
 // How far the morning has come, from 0 to 1.
 fn morning_of(found: u32) -> float32 {
   if found == 0 { return 0 }
-  return smooth(from = 0, to = 0.45, x = 1 - float32(found) / float32(Undermoon.morning))
-}
-
-fn smooth(from: float32, to: float32, x: float32) -> float32 {
-  let t = clamp((x - from) / (to - from), 0, 1)
-  return t * t * (3 - 2 * t)
+  return smoothstep(0, 0.45, 1 - float32(found) / float32(Undermoon.morning))
 }
 
 positional fn whole(x: float32) -> float32 { return x - fract(x) }
@@ -72,7 +67,7 @@ fn reaches(p: float32x2, depth: float32, light: float32, soft: float32) -> float
   let share = clamp(1 - depth / light_far, 0.02, 1)
   // It falls on the lane as far to each side as [Undermoon.sight].
   let side = abs(p.x - light) / (float32(Undermoon.sight) * share)
-  let beam = 1 - smooth(from = 0.99, to = 1.01, x = side)
+  let beam = 1 - smoothstep(0.99, 1.01, side)
   if beam <= 0 or depth >= column_far { return beam }
   let through = (column_far - depth) / (light_far - depth)
   return beam * (1 - columns_at(p = p + (from - p) * through, soft = soft, inset = 0))
@@ -209,7 +204,7 @@ pass behind: graphics(screen, clear = (0, 0, 0, 1)) {
       let near_light = clamp(1 - abs(p.x - light) / 20, 0, 1)
       let rock = Cels.mix(sand * (0.2 + 0.16 * bed), haze, 0.45 - p.y * 0.02)
           + (danger * 0.5 * (1 - dawn) + pale * 0.12 * dawn) * (if faced < 0.5 then float32(1) else 0) * near_light
-          + pale * smooth(from = 0.55, to = 0.95, x = 1 - deep) * 0.05
+          + pale * smoothstep(0.55, 0.95, 1 - deep) * 0.05
       ink = Cels.mix(ink, rock, is_column)
       clear = clear * (1 - is_column)
     }
@@ -351,7 +346,7 @@ pass living: graphics(screen, blend = over) {
     let ink: float32x3 = if kind < 0.6 then (0.16, 0.95, 0.72) else (1, 0.82, 0.36)
     let grey: float32x3 = (0.12, 0.09, 0.15)
     // Open it is a wide cap on a stem, and shut it is a bud.
-    let open = smooth(from = 0.25, to = 0.75, x = alive)
+    let open = smoothstep(0.25, 0.75, alive)
     let wide = 0.16 + 0.34 * open
     let high = 0.75 - 0.18 * open
     let stem = max(abs(q.x + (q.y - 0.4) * (q.y - 0.4) * 0.3 * (kind - 0.5)) - 0.045, max(-q.y, q.y - high))
@@ -372,10 +367,9 @@ pass living: graphics(screen, blend = over) {
   draw 6, instances = plants
 }
 
+// A rod that is [r] thick all along.
 fn capsule(p: float32x2, a: float32x2, b: float32x2, r: float32) -> float32 {
-  let d = b - a
-  let q = p - a - d * clamp(((p.x - a.x) * d.x + (p.y - a.y) * d.y) / (d.x * d.x + d.y * d.y + 0.0001), 0, 1)
-  return Vectors.magnitude(v = q) - r
+  return Pilot.rod(p = p, a = a, b = b, ra = r, rb = r)
 }
 
 // The egg, the husk of one who fell, the one who plays, and in her night the egg that the small one carries.
@@ -431,7 +425,7 @@ pass figures: graphics(screen, blend = over) {
       let look = Pilot.Look(v = (3, -18), stands = 0)
       let turned = if lies then float32(0.25) else (1 - left) * 1.2
       let shell = Pilot.husk(p = (p.x * side, p.y + 1), look = look, air = haze * 1.7, turned = turned, sharp = sharp)
-      let there = shell.cover * smooth(from = 0, to = 0.4, x = left)
+      let there = shell.cover * smoothstep(0, 0.4, left)
       return (shell.color * there, there)
     }
     let side: float32 = if latest(game.now.hero.now.faces) < 0 then -1 else 1
@@ -509,7 +503,7 @@ pass before: graphics(screen, blend = over) {
     let off = Layers.behind(view = view, on = on, depth = 0, screen = screen_size) - hero
     let hole = Vectors.magnitude(v = off) + rough(at = p * 1.3) * 0.7 + rough(at = p * 4) * 0.25
     if hole < 1.9 { discard }
-    let rim = max(1 - smooth(from = 0.03, to = 0.22, x = d), if hole < 2.02 then 1 else 0)
+    let rim = max(1 - smoothstep(0.03, 0.22, d), if hole < 2.02 then 1 else 0)
     let black: float32x3 = (0.008, 0.007, 0.02)
     ((black + haze * rim * 0.7) * cover, cover)
   }

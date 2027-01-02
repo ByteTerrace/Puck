@@ -17,6 +17,7 @@ import Deflates
 import FileSystem
 import GitCrews
 import GitDeltas
+import GitFiles
 import GitIds
 import GitModules
 import GitObjects
@@ -33,7 +34,6 @@ import Memory
 import Pages
 import Services
 import Sets
-import Startup
 import Supplies
 import SystemErrors
 import Texts
@@ -186,9 +186,7 @@ export positional fn begin(
   v.room.sort(items = cut, less = GitIds.is_before)
   v.shallow = cut
   v.folder = v.room.joined(stack([store.own_folder(), "/pack"]))
-  let chance = stack([u8; 8])
-  let _ = Startup.random(to = chance)
-  v.path = v.room.joined(stack([v.folder, "/tmp_pack_", v.room.hex(chance)]))
+  v.path = v.room.joined(stack([v.folder, "/tmp_pack_", GitFiles.random_name(&v.room)]))
   if v.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
   if not FileSystem.create_folders(v.folder, .visible, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
   if not FileSystem.open(&v.file, v.path, .creates, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
@@ -341,9 +339,9 @@ positional fn gather(
     commit {
       let c = stack(GitObjects.Commit)
       if not c.parse(text, naming) { return GitTroubles.refuse_id(&why, .damaged, "a commit cannot be read:", id) }
-      need(&room, &to.needed[u32(GitIds.Kind.tree)], c.tree)
-      if v.is_cut(id) { return true }
-      for i in 0..c.parents { need(&room, &to.needed[u32(GitIds.Kind.commit)], c.parent(i)) }
+      GitIds.keep(&room, &to.needed[u32(GitIds.Kind.tree)], c.tree)
+      if GitStores.is_cut_at(v.shallow, id) { return true }
+      for i in 0..c.parents { GitIds.keep(&room, &to.needed[u32(GitIds.Kind.commit)], c.parent(i)) }
     }
     tree {
       let entries = stack(GitObjects.Entries(rest = text, naming = naming))
@@ -351,16 +349,16 @@ positional fn gather(
       let j = stack(GitObjects.Judge(text = text, is_strict = is_strict))
       while j.next_right(&entries, &one) unbounded {
         let of = if one.mode == .tree then GitIds.Kind.tree else GitIds.Kind.blob
-        if one.mode != .module { need(&room, &to.needed[u32(of)], one.id) }
-        if j.role == .modules { need(&room, &to.modules, one.id) }
-        if j.role == .attributes { need(&room, &to.attributes, one.id) }
+        if one.mode != .module { GitIds.keep(&room, &to.needed[u32(of)], one.id) }
+        if j.role == .modules { GitIds.keep(&room, &to.modules, one.id) }
+        if j.role == .attributes { GitIds.keep(&room, &to.attributes, one.id) }
       }
       if j.fault != "" { return v.blame(&room, kind, text, id, j.fault, &why) }
     }
     tag {
       let t = stack(GitObjects.Tag)
       if not t.parse_tag(text, naming) { return GitTroubles.refuse_id(&why, .damaged, "a tag cannot be read:", id) }
-      need(&room, &to.needed[u32(t.kind)], t.target)
+      GitIds.keep(&room, &to.needed[u32(t.kind)], t.target)
     }
     blob { judge_file(&room, &to, text, id) }
     none { }
@@ -378,16 +376,6 @@ positional fn judge_file(room: &Supplies.Supply, to: &Found, text: [u8], id: Git
     let fault = "a file .gitattributes has a line that is too long"
     room.push(&to.bad, Bad(id = id, role = .attributes, fault = fault))
   }
-}
-
-// Whether the commit [id] may lack its parents.
-positional fn is_cut(v: &Receiver, id: GitIds.Id) -> bool {
-  let place = Views.partition_point(items = v.shallow, before = (it) { GitIds.is_before(it, id) })
-  return not GitIds.is_nothing(id) and (v.shallow[place] else GitIds.Id()) == id
-}
-
-positional fn need(room: &Supplies.Supply, to: &Sets.Set(GitIds.Id), id: GitIds.Id) {
-  let _ = room.grow((from) { Growable.add(to = &to, key = id, from = &from) != none })
 }
 
 // ---- The changes
@@ -599,9 +587,9 @@ positional fn resolve_all(v: &Receiver, roots: [u32], why: &GitTroubles.Trouble)
       why.at = v.room.copy(h.why.at)
       is_right = false
     }
-    for of in 0..kinds { for id in h.found.needed[of].keys.used() { need(&v.room, &v.found.needed[of], id) } }
-    for id in h.found.modules.keys.used() { need(&v.room, &v.found.modules, id) }
-    for id in h.found.attributes.keys.used() { need(&v.room, &v.found.attributes, id) }
+    for of in 0..kinds { for id in h.found.needed[of].keys.used() { GitIds.keep(&v.room, &v.found.needed[of], id) } }
+    for id in h.found.modules.keys.used() { GitIds.keep(&v.room, &v.found.modules, id) }
+    for id in h.found.attributes.keys.used() { GitIds.keep(&v.room, &v.found.attributes, id) }
     for one in h.found.bad.used() {
       v.room.push(&v.found.bad, Bad(id = one.id, role = one.role, fault = v.room.copy(one.fault)))
     }
@@ -753,13 +741,14 @@ positional fn borrow(v: &Receiver, store: &GitStores.Store, why: &GitTroubles.Tr
 
 /// Puts the head of an object of [kind] with [count] bytes, as a pack has it, behind [to].
 export positional fn put_head(room: &Supplies.Supply, to: &Lists.List(u8), kind: GitIds.Kind, count: u64) {
-  var rest = count >> 4
-  room.push(&to, u8(((u32(kind) & 7) << 4) | (u32(count & 15)) | (if rest != 0 then 128 else 0)))
-  while rest != 0 bound 10 {
-    let own = u8(rest & 127)
-    rest = rest >> 7
-    room.push(&to, own | (if rest != 0 then 128 else 0))
-  }
+  put_head_of(&room, &to, u32(kind), count)
+}
+
+/// Does the same for the number that a pack has for a kind, among them 6 and 7 for a change.
+export positional fn put_head_of(room: &Supplies.Supply, to: &Lists.List(u8), number: u32, count: u64) {
+  let rest = count >> 4
+  room.push(&to, u8(((number & 7) << 4) | (u32(count & 15)) | (if rest != 0 then 128 else 0)))
+  if rest != 0 { room.push_leb(&to, rest) }
 }
 
 // The checksum of all that the file has.

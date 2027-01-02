@@ -2,6 +2,8 @@
 /// world with `input received: Datagrams.Batch` on a `seat` gets those that came since its last tick, and what it
 /// exports as `datagrams` goes out after the tick (`spec/input.md` §9). So a replay has them and needs no network.
 module Datagrams
+import Texts
+import Views
 
 /// The most bytes in a datagram, and the most datagrams in a tick.
 export const bytes_most: u32 = 120
@@ -29,7 +31,7 @@ export fn add(batch: &Batch, address: u32, port: u16, bytes: [u8]) {
   if batch.count >= datagrams_most or length(bytes) > bytes_most { return }
   let one = &batch.datagrams[batch.count]
   one = Datagram(address = address, port = port, length = length(bytes))
-  for i in 0..length(bytes) { one.bytes[i] = bytes[i] }
+  Views.copy(to = &one.bytes, from = bytes)
   batch.count = min(batch.count + 1, datagrams_most)
 }
 
@@ -67,12 +69,8 @@ export positional fn address_of(text: [u8]) -> u32 {
 /// Reads the port behind the `:` of [text], or returns [otherwise].
 export positional fn port_of(text: [u8], otherwise: u16) -> u16 {
   let colon = first_position(for c in text where c == ':') else { return otherwise }
-  var port: u32 = 0
-  for c in text[colon + 1..] {
-    if c < '0' or c > '9' { return otherwise }
-    port = min(port, greatest(u16)) * 10 + (c - '0')
-  }
-  return if port == 0 or port > greatest(u16) then otherwise else port
+  let port = Texts.parse_digits(text = text[colon + 1..]) else { return otherwise }
+  return if port == 0 or port > greatest(u16) then otherwise else u16(port)
 }
 
 example {

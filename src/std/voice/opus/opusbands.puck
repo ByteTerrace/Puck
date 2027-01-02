@@ -726,11 +726,13 @@ positional fn compute_theta(
           fl = 0
           let fm: i32 = wrap(OpusCoder.ec_decode(&ec, wrap(ft)))
           if fm < wrap((qn >> 1) * ((qn >> 1) + 1)) >> 1 {
-            itheta = wrap(wrap(OpusRoots.isqrt32(wrap(8 * wrap(u32(fm)) + 1)) - 1) >> 1)
+            let square: u32 = wrap(8 * wrap(u32(fm)) + 1)
+            itheta = wrap(wrap(isqrt(square) - 1) >> 1)
             fs = wrap(itheta + 1)
             fl = wrap(itheta * (itheta + 1)) >> 1
           } else {
-            itheta = wrap(wrap(wrap(u32(2 * (qn + 1))) - OpusRoots.isqrt32(wrap(8 * wrap(u32(ft - fm - 1)) + 1))) >> 1)
+            let square: u32 = wrap(8 * wrap(u32(ft - fm - 1)) + 1)
+            itheta = wrap(wrap(wrap(u32(2 * (qn + 1))) - isqrt(square)) >> 1)
             fs = wrap(qn + 1 - itheta)
             fl = wrap(ft - (wrap((qn + 1 - itheta) * (qn + 2 - itheta)) >> 1))
           }

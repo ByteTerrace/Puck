@@ -65,7 +65,8 @@ positional fn end_master(w: &MlsWires.Writer, from: u64) {
   let count = sat(w.at - from)
   let at = from - 8 else { return }
   if w.is_full { return }
-  for i in 0..8u32 { w.to[at + i] = u8(((0x0100000000000000 | count) >> (56 - 8 * i)) & 255) else { return } }
+  let there = &w.to[at..at + 8] else { return }
+  store(u64, there, bswap(0x0100000000000000 | count))
 }
 
 /// Writes the front of a file with one track of sound for two ears, from an encoder whose first [skips] samples are
@@ -121,8 +122,7 @@ export positional fn begin(w: &MlsWires.Writer, program: [u8], skips: u16) -> u6
 
 /// The 8 bytes that say at [begin]'s place how long all of it is.
 export positional fn length_bytes(milliseconds: u64, to: &[u8; 8]) {
-  let bits = double_bits(milliseconds)
-  for i in 0..8u32 { to[i] = u8((bits >> (56 - 8 * i)) & 255) }
+  store(u64, to, bswap(double_bits(milliseconds)))
 }
 
 /// Writes the front of a part that begins at [milliseconds] and has [bytes] of blocks ([put_block]) behind it.

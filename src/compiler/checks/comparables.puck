@@ -21,6 +21,7 @@ import Kinds
 import Modules
 import Opens
 import Said
+import SecretShapes
 import Sets
 import Types
 
@@ -42,11 +43,8 @@ const levels: u32 = 4
 
 /// Whether [f] compares or orders the open type number [n], also where that hangs on what a call hands over.
 export positional fn decides(f: Modules.Function, n: u64) -> bool {
-  return f.compares & bit(n) != 0 or is_ranked_by(f, n)
+  return f.compares & SecretShapes.bit(n) != 0 or is_ranked_by(f, n)
 }
-
-// The bit of the open type number [n] in [Asked.compares].
-positional fn bit(n: u64) -> u64 { return 1u64 << u32(min(n, 63)) }
 
 // The bit of the open type number [n] in [Asked.ranks] at the level [level], which is 0 for any case.
 positional fn at_level(n: u64, level: u32) -> u64 {
@@ -142,7 +140,7 @@ export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, bod
       let given = types.types(step.other)
       handed_on(&types, &made, to, given)
       for n in 0..length(given) {
-        if to.compares & bit(n) != 0 { made.compares = made.compares | types.row(given[n]).compared_opens }
+        if to.compares & SecretShapes.bit(n) != 0 { made.compares = made.compares | types.row(given[n]).compared_opens }
         let own = open_of(&types, given[n]) else { continue }
         if to.ranks & at_level(n, 0) != 0 {
           made.ranks = made.ranks | at_level(own, guard_of(&types, &m, f, &body, k))
@@ -166,7 +164,7 @@ export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, bod
     let given = types.types(one.types)
     handed_on(&types, &made, to, given)
     for n in 0..length(given) {
-      if to.compares & bit(n) != 0 { made.compares = made.compares | types.row(given[n]).compared_opens }
+      if to.compares & SecretShapes.bit(n) != 0 { made.compares = made.compares | types.row(given[n]).compared_opens }
       let own = open_of(&types, given[n]) else { continue }
       if is_ranked_by(to, n) { made.ranks = made.ranks | at_level(own, 0) }
     }
@@ -184,22 +182,22 @@ positional fn buried_by(types: &Types.Table, made: &Asked, type: u32) {
 /// Whether [f], given [type] for the open type number [n], keeps a view or a reference of secrets in memory.
 export positional fn buries(types: &Types.Table, f: Modules.Function, n: u64, type: u32) -> bool {
   let has = types.row(type).traits
-  return (has & .hides != .none and f.buries_secret & bit(n) != 0)
-      or (has & .leads != .none and f.buries_view & bit(n) != 0)
+  return (has & .hides != .none and f.buries_secret & SecretShapes.bit(n) != 0)
+      or (has & .leads != .none and f.buries_view & SecretShapes.bit(n) != 0)
 }
 
 // The ids that [to] makes and the types it puts in enum payloads, including through a struct that the caller gives.
 positional fn handed_on(types: &Types.Table, made: &Asked, to: Modules.Function, given: [u32]) {
   if to.payloads != 0 {
     for n in 0..length(given) {
-      if to.payloads & bit(n) != 0 { made.payloads = made.payloads | types.row(given[n]).parameters }
+      if to.payloads & SecretShapes.bit(n) != 0 { made.payloads = made.payloads | types.row(given[n]).parameters }
     }
   }
   if to.buries_secret | to.buries_view != 0 {
     for n in 0..length(given) {
       let row = types.row(given[n])
-      if to.buries_secret & bit(n) != 0 { made.buries_secret = made.buries_secret | row.parameters }
-      if to.buries_view & bit(n) != 0 {
+      if to.buries_secret & SecretShapes.bit(n) != 0 { made.buries_secret = made.buries_secret | row.parameters }
+      if to.buries_view & SecretShapes.bit(n) != 0 {
         made.buries_secret = made.buries_secret | row.leading
         made.buries_view = made.buries_view | row.parameters
       }
@@ -268,7 +266,7 @@ positional fn lacking(
   let row = types.row(type)
   // A secret among them is told as one (`SEC07`).
   if type == 0 or row.traits & (.hides | .leads) != .none { return .nothing }
-  if to.compares & bit(n) != 0 and row.traits & .holds_view != .none { return .shows }
+  if to.compares & SecretShapes.bit(n) != 0 and row.traits & .holds_view != .none { return .shows }
   if may_rank(&types, type) { return .nothing }
   for level in 0..levels {
     if to.ranks & at_level(n, level) == 0 { continue }
@@ -374,7 +372,7 @@ positional fn lacks_one(
   let given = types.types(given_run)
   for n in 0..length(given) {
     let type = given[n]
-    if to.payloads & bit(n) != 0 and types.row(type).traits & .kept == .none {
+    if to.payloads & SecretShapes.bit(n) != 0 and types.row(type).traits & .kept == .none {
       let at = tree.span(step.node)
       book.tell(
         .T026,
@@ -386,7 +384,7 @@ positional fn lacks_one(
       )
       return true
     }
-    if to.compares & bit(n) != 0 {
+    if to.compares & SecretShapes.bit(n) != 0 {
       if let name = types.row(type).without_equality {
         let at = tree.span(step.node)
         book.tell(.T011, at.start, at.end, Types.no_equality, types.run(name), "")

@@ -101,16 +101,7 @@ positional fn need(w: &Refactors.Work, to: &Lists.List(Need), page: u32, name: [
 
 // The word right before the dot before [r], if there is one.
 positional fn prefix(w: &Refactors.Work, r: Symbols.Reference) -> [u8] {
-  let text = w.names.now.table.text_of(r.from)
-  if r.start == 0 or (text[(r.start - 1)] else ' ') != '.' { return "" }
-  let end = (r.start - 1)
-  var at = end
-  while at > 0 bound greatest(u32) {
-    let c = text[at - 1] else ' '
-    if not Texts.is_name_byte(c = c) { break }
-    at -= 1
-  }
-  return text[at..end] else ""
+  return NameBook.word_before(w.names.now.table.text_of(r.from), r.start)
 }
 
 // Has code that names [r] with a module before it have [now] there, or none.
@@ -135,23 +126,14 @@ positional fn put_link(w: &Refactors.Work, r: Symbols.Reference, module: [u8]) {
 
 positional fn opening(w: &Refactors.Work, r: Symbols.Reference) -> u32 {
   let text = w.names.now.table.text_of(r.from)
-  var open = r.start
-  while open > 0 bound greatest(u32) {
-    if (text[open] else '[') == '[' { break }
-    open -= 1
-  }
-  return open
+  return wrap(u32(Texts.last_position(text[0..sat(r.start + 1)] else "", '[') else 0))
 }
 
 // Has the link that [r] stands in be plain code.
 positional fn put_code(w: &Refactors.Work, r: Symbols.Reference) {
   let text = w.names.now.table.text_of(r.from)
   let open = opening(&w, r)
-  var close = r.end
-  while close < length(text) bound greatest(u32) {
-    if text[close] == ']' { break }
-    close += 1
-  }
+  let close = sat(r.end + wrap(u32(Texts.end_of_part(text[r.end..] else "", ']'))))
   w.put(r.from, open, sat(open + 1), "`")
   w.put(r.from, close, sat(close + 1), "`")
 }
@@ -188,12 +170,7 @@ struct Led { of: Symbols.Reference = Symbols.Reference() x: u32 = nowhere item: 
 // The name of the type [text] without its `&` and what it is given.
 positional fn bare(text: [u8]) -> [u8] {
   let from: u64 = if (text[0] else ' ') == '&' then 1 else 0
-  var end = from
-  while end < length(text) bound greatest(u32) {
-    if text[end] == '(' { break }
-    end += 1
-  }
-  return text[from..end] else ""
+  return Texts.nth_part(text[from..] else "", '(', 0)
 }
 
 positional fn is_led(all: [Led], r: Symbols.Reference) -> bool {

@@ -59,7 +59,7 @@ struct Named { home: [u8] = "" name: [u8] = "" }
 // Puts into [to], which has as many bytes as [text], what of these comments is code. All else is a blank there, and a
 // byte 0 stands where a piece of code ends, behind which no call goes on.
 positional fn mask(text: [u8], to: &[u8]) {
-  for k in 0..length(to) { to[k] = ' ' }
+  Views.fill(to = to, value = ' ')
   var is_fenced = false
   var is_ticked = false
   var from: u64 = 0
@@ -246,10 +246,8 @@ positional fn has_own(w: &Refactors.Work, every: [Symbols.Name], home: [u8], wor
 
 // The type that [said] names in the module [here], as far as that is one that a module declares.
 positional fn type_named(w: &Refactors.Work, every: [Symbols.Name], here: [u8], said: [u8]) -> Named {
-  var dot = length(said)
-  while dot > 0 and (said[dot - 1] else ' ') != '.' bound Views.most { dot -= 1 }
-  let home: [u8] = if dot == 0 then here else (said[0..dot - 1] else "")
-  let name = said[dot..] else ""
+  let home: [u8] = if let dot = Texts.last_position(said, '.') then said[0..dot] else here
+  let name = Texts.last_part(said, '.')
   if name == "" or not has(&w, every, home, name, "") { return Named() }
   return Named(home = home, name = name)
 }
@@ -458,7 +456,7 @@ export positional fn go_along(w: &Refactors.Work, every: [Symbols.Name], targets
     if not edit.gone { room.push(&done, (u64(edit.source) << 32) | edit.start) }
   }
   let written = done.used()
-  room.sort(items = written, less = (a, b) { a < b })
+  room.sort(items = written)
   let words = stack(Lists.List([u8]))
   let ordered = stack(Lists.List(Target))
   for t in targets {

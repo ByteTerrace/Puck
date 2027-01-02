@@ -22,6 +22,7 @@ import Multipliers
 import Primes
 import SplitMix64
 import Texts
+import Views
 
 /// Number of bits per word.
 export const word_bits: u64 = 64
@@ -1036,7 +1037,7 @@ export fn divide(n: [u64], d: [u64], quotient: &[u64], remainder: &[u64]) -> boo
     let rest = divide_word(a = n[0..un], by = one, quotient = &quotient) else { return false }
     return set(out = &remainder, value = rest)
   }
-  for i in 0..un { remainder[i] = n[i] }
+  Views.copy_items(to = remainder, from = n[0..un])
   let first = if un < dn then 0 else un - dn + 1
   for i in first..qn { quotient[i] = 0 }
   if first == 0 {
@@ -1393,7 +1394,7 @@ positional fn write_shown(text: [u8], out: &[u8]) -> u64? {
   let shown = text[zeros..]
   let n = length(shown)
   if n > length(out) { return none }
-  for i in 0..n { out[i] = shown[i] }
+  Views.copy(to = out, from = shown)
   return n
 }
 
@@ -1405,7 +1406,7 @@ positional fn write_parts(a: [u64], out: &[u8]) -> u64? {
   let text = stack([u8; 2 * digits * n])
   var end = length(text)
   let rest = stack([u64; most_words])
-  for i in 0..n { rest[i] = a[i] }
+  Views.copy_items(to = rest, from = a[0..n])
   let power = stack([u64; longest_power])
   for i in 0..length(power_32) { power[zeros_of(longest_power) + i] = power_32[i] else { return none } }
   let quotient = stack([u64; most_words])
@@ -1418,7 +1419,7 @@ positional fn write_parts(a: [u64], out: &[u8]) -> u64? {
     let groups = &text[from..end] else { return none }
     write_whole(remainder[0..longest_power], longest_power, &groups)
     end = from + digits
-    for i in 0..n { rest[i] = quotient[i] }
+    Views.copy_items(to = rest, from = quotient[0..n])
     n = top(a = quotient, n = n)
   }
   let last: u64 in 1..=longest_fraction = n else { return none }
@@ -1893,12 +1894,6 @@ example {
   not read_decimal(text = "", out = power)
 }
 
-// Returns whether every word of [of] still holds the sentinel value 7.
-positional fn is_untouched(of: [u64]) -> bool {
-  for word in of { if word != 7 { return false } }
-  return true
-}
-
 example {
   // Numbers of [most_words] words work in every function. One word more is refused, and nothing is written.
   let words = stack([u64; most_words + 1])
@@ -1932,7 +1927,7 @@ example {
   not shift_left(a = long, by = 1, out = out) and not shift_left(a = half, by = 1, out = room)
   not shift_right(a = long, by = 1, out = out) and not shift_right(a = half, by = 1, out = room)
   not read_decimal(text = "1", out = room)
-  is_untouched(room) and is_untouched(more)
+  all(for word in room { word == 7 }) and all(for word in more { word == 7 })
 
   significant(a = a) == most_words and bits(a = a) == most_words * word_bits and compare(a = a, b = a) == 0
   set(out = out, value = 1) and compare(a = out, b = [1]) == 0

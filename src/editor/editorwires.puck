@@ -13,6 +13,7 @@ import HttpMessages
 import Json
 import Parts
 import Texts
+import Urls
 import Utf16
 import Views
 
@@ -100,8 +101,7 @@ export positional fn place(w: &Json.Writer, text: EditorTexts.Text, at: u32) {
   raw(&w, "{\"line\":")
   number(&w, line)
   raw(&w, ",\"character\":")
-  let front = text.shown()[text.line(line).from..min(at, text.count)] else ""
-  number(&w, sat(u32(Utf16.units_of(front))))
+  number(&w, sat(u32(Utf16.units_of(text.front_of(min(at, text.count))))))
   raw(&w, "}")
 }
 /// Writes the places of a range.
@@ -122,7 +122,7 @@ export positional fn tell(wire: &Wire, method: [u8], params: fn(w: &Json.Writer)
 export positional fn ask(wire: &Wire, asked: Asked, method: [u8], params: fn(w: &Json.Writer)) {
   let id = wire.next_id
   wire.next_id = if id >= greatest(i32) then 1 else id + 1
-  for k in 1..most_asked { wire.asked[k - 1] = wire.asked[k] }
+  Views.copy_within(items = wire.asked, to = 0, from = 1, count = most_asked - 1)
   wire.asked[most_asked - 1] = Asked(
     what = asked.what,
     id = id,
@@ -297,15 +297,8 @@ export positional fn path_of(uri: [u8], to: &[u8]) -> [u8] {
 /// Writes the URI of a path.
 export positional fn uri(w: &Json.Writer, path: [u8]) {
   raw(&w, "\"file://")
-  for c in path {
-    let is_plain = Texts.is_name_byte(c = c) or c == '/' or c == '.' or c == '-' or c == '~'
-    if is_plain {
-      raw(&w, [c])
-    } else {
-      raw(&w, "%")
-      raw(&w, Texts.hexadecimal(value = c, least = 2, capitals = true, to = stack([u8; Texts.longest_number])))
-    }
-  }
+  let one = stack([u8; 3])
+  for c in path { raw(&w, Urls.encoded(c, true, &one)) }
   raw(&w, "\"")
 }
 

@@ -848,12 +848,17 @@ positional fn write_place(p: &Program, at: u32, type: WholeTypes.Type) {
   write_path(&p, WholeTypes.Type(sort = .whole, of = one.of), behind % cells, type)
 }
 
+// Two blanks for the function, and two for each step that the next one is within.
+positional fn indent(p: &Program, level: u32 in 0..=2) {
+  for _ in 0..=level { p.room.push_all(&p.sheet, "  ") }
+}
+
 // Writes the steps from [first] up to [end], each on a line of its own.
 positional fn write_steps(p: &Program, first: u32, end: u32, level: u32 in 0..=2) depth 3 - level bound 65536 {
   var at = first
   while at < end bound 4096 {
     let one = p.steps.get(at) else { return }
-    for _ in 0..=level { p.room.push_all(&p.sheet, "  ") }
+    indent(&p, level)
     if level < 2 and one.does == .repeated {
       let is_asked = any(for it in p.steps.used() where it.asks == .turn and it.loop == level)
       if is_asked {
@@ -866,17 +871,17 @@ positional fn write_steps(p: &Program, first: u32, end: u32, level: u32 in 0..=2
       p.room.push_number(&p.sheet, max(one.times, 1))
       p.room.push_all(&p.sheet, " {\n")
       write_steps(&p, at + 1, one.end, level + 1)
-      for _ in 0..=level { p.room.push_all(&p.sheet, "  ") }
+      indent(&p, level)
       p.room.push_all(&p.sheet, "}")
     } else if level < 2 and one.does == .divided {
       p.room.push_all(&p.sheet, "if ")
       write_question(&p, one)
       p.room.push_all(&p.sheet, " {\n")
       write_steps(&p, at + 1, one.middle, level + 1)
-      for _ in 0..=level { p.room.push_all(&p.sheet, "  ") }
+      indent(&p, level)
       p.room.push_all(&p.sheet, "} else {\n")
       write_steps(&p, one.middle, one.end, level + 1)
-      for _ in 0..=level { p.room.push_all(&p.sheet, "  ") }
+      indent(&p, level)
       p.room.push_all(&p.sheet, "}")
     } else {
       write_step(&p, one)

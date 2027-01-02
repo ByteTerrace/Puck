@@ -14,6 +14,7 @@ import Edited
 import Facts
 import Lists
 import Pir
+import Scouting
 import Spans
 
 const nowhere: u32 = Pir.nowhere
@@ -689,8 +690,8 @@ export positional fn ask(l: &Loop, c: &Edited.Code, at: u32) -> bool {
     let step = c.step(here)
     if step.op == .load or step.op == .store {
       let writes = step.op == .store
-      let bytes = c.type(if writes then c.read_at(here, 0) else c.result(here))
-      let long: i256 = bytes.kind.bytes() * u32(bytes.lanes)
+      let type = c.type(if writes then c.read_at(here, 0) else c.result(here))
+      let long: i256 = Scouting.bytes_of(type)
       if not reach_at(&c, &l, c.read_at(here, if writes then 1 else 0), writes, step.number, long) { return false }
     } else if step.op == .call {
       let does = summary_of(&c, &l, here)

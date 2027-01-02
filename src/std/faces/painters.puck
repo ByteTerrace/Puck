@@ -5,6 +5,7 @@
 ///
 /// Colors are 0xRRGGBB with how much covers in the high byte. A pixel lies in memory as blue, green, red.
 module Painters
+import Views
 
 export const tile: i32 = 64
 export const wide_most: i32 = 3840
@@ -78,7 +79,7 @@ export positional fn holds(a: Area, x: i32, y: i32) -> bool {
 export positional fn begin(p: &Painter, wide: i32, high: i32) {
   let w = clamp(wide, 0, wide_most)
   let h = clamp(high, 0, high_most)
-  if w != p.wide or h != p.high { for i in 0..tiles_most { p.before[i] = 0 } }
+  if w != p.wide or h != p.high { p.before = 0 }
   p.wide = w
   p.high = h
   p.count = 0
@@ -139,28 +140,23 @@ export positional fn picture(p: &Painter, a: Area, at: u32, step: u32, high: u32
   add(&p, Item(sort = .picture, area = a, more = high, at = at, step = step, stamp = stamp))
 }
 
-positional fn mix(h: u64, v: u64) -> u64 {
-  let x = wrap((h ^ v) * 0x9E3779B97F4A7C15)
-  return x ^ (x >> 29)
-}
-
 positional fn pair(a: i32, b: i32) -> u64 { return (u64(wrap(u32(a))) << 32) | u64(wrap(u32(b))) }
 
 positional fn hash_of(i: Item) -> u64 {
-  var h = mix(u64(u8(i.sort)) + 1, pair(i.area.x, i.area.y))
-  h = mix(h, pair(i.area.w, i.area.h))
-  h = mix(h, pair(i.clip.x, i.clip.y))
-  h = mix(h, pair(i.clip.w, i.clip.h))
-  h = mix(h, (u64(i.color) << 32) | i.more)
-  h = mix(h, pair(i.round, wrap(i32(i.at))))
-  return mix(h, (u64(i.step) << 32) | i.stamp)
+  var h = hash(pair(i.area.x, i.area.y), u64(u8(i.sort)) + 1)
+  h = hash(pair(i.area.w, i.area.h), h)
+  h = hash(pair(i.clip.x, i.clip.y), h)
+  h = hash(pair(i.clip.w, i.clip.h), h)
+  h = hash((u64(i.color) << 32) | i.more, h)
+  h = hash(pair(i.round, wrap(i32(i.at))), h)
+  return hash((u64(i.step) << 32) | i.stamp, h)
 }
 
 /// Paints what has changed since the last time. Returns whether anything has.
 export positional fn paint(p: &Painter, c: &Canvas) -> bool {
   let across = min((p.wide + tile - 1) / tile, across_most)
   let down = min((p.high + tile - 1) / tile, down_most)
-  for i in 0..tiles_most { p.hashes[i] = 1 }
+  p.hashes = 1
   for k in 0..p.count {
     let item = p.items[k]
     let h = hash_of(item)
@@ -169,7 +165,7 @@ export positional fn paint(p: &Painter, c: &Canvas) -> bool {
     let first_y = clamp(item.clip.y / tile, 0, down_most - 1)
     let last_y = clamp((item.clip.y + item.clip.h - 1) / tile, 0, down_most - 1)
     for y in first_y..=last_y {
-      for x in first_x..=last_x { p.hashes[y * across_most + x] = mix(p.hashes[y * across_most + x], h) }
+      for x in first_x..=last_x { p.hashes[y * across_most + x] = hash(h, p.hashes[y * across_most + x]) }
     }
   }
   p.painted = 0
@@ -273,8 +269,7 @@ positional fn paint_fill(c: &Canvas, i: Item, a: Area) {
     let dy = max(up, down, 0)
     if dy == 0 or r == 0 {
       if color >> 24 == 255 {
-        let own = color & 0xFFFFFF
-        for x in 0..length(pixels) { pixels[x] = own }
+        Views.fill(to = pixels, value = color & 0xFFFFFF)
       } else {
         for x in 0..length(pixels) { pixels[x] = over(pixels[x], color, 255) }
       }

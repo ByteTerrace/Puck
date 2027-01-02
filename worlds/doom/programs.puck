@@ -500,7 +500,7 @@ positional fn all_weapons(own: &Games.Player) {
   own.armor = 200
   own.armor_type = 2
   for i in 0..9 { own.owned[i] = true }
-  for i in 0..4 { own.ammo[i] = own.ammo_most[i] }
+  own.ammo = own.ammo_most
 }
 
 positional fn cheat_music(p: &Program, g: &Games.Game) {
@@ -537,8 +537,13 @@ positional fn cheat_level(p: &Program, g: &Games.Game) {
   g.action = .new_game
 }
 
+// Writes [n] in hexadecimals with no zeros in front.
+positional fn write_hexadecimal(to: &Texts.Writer, n: u32) {
+  to.write(Texts.hexadecimal(value = n, least = 1, capitals = false, to = stack([u8; Texts.longest_number])))
+}
+
 positional fn cheat(p: &Program, g: &Games.Game, sign: u8) {
-  let key = if sign >= 'A' and sign <= 'Z' then sign + 32 else sign
+  let key = Texts.lowercase(c = sign)
   let own = &g.players[g.console]
   let mo = &g.things[own.thing]
   let is_released = g.version == .released
@@ -582,12 +587,15 @@ positional fn cheat(p: &Program, g: &Games.Game, sign: u8) {
       own.powers[Games.PW_INVULNERABILITY] = 1
       own.message = Sayings.STSTR_CHOPPERS
     } else if typed(&p, PLACE, key) {
-      let text = stack([u8; 80])
-      var n = Letters.append_hex(&text, Letters.append(&text, 0, "ang=0x"), mo.angle)
-      n = Letters.append_hex(&text, Letters.append(&text, n, ";x,y=(0x"), wrap(mo.x))
-      n = Letters.append_hex(&text, Letters.append(&text, n, ",0x"), wrap(mo.y))
-      let _ = Letters.append(&text, n, ")")
-      Heads.say(&g, &p.head, g.console, Letters.until_zero(text))
+      let text = stack(Texts.Writer(to = stack([u8; 80])))
+      text.write("ang=0x")
+      write_hexadecimal(&text, mo.angle)
+      text.write(";x,y=(0x")
+      write_hexadecimal(&text, wrap(mo.x))
+      text.write(",0x")
+      write_hexadecimal(&text, wrap(mo.y))
+      text.write(")")
+      Heads.say(&g, &p.head, g.console, text.shortened())
     }
   }
   if not g.net_game and typed(&p, LEVEL, key) { cheat_level(&p, &g) }
@@ -614,7 +622,7 @@ positional fn stroke(p: &Program, g: &Games.Game, of: &Wads.Files, s: Keys.Strok
       if Heads.respond(&g, &p.head, p.settings, s.sign, p.held[Keys.alt]) { return }
       cheat(&p, &g, s.sign)
       if g.automap and g.deathmatch == 0 {
-        if typed(&p, MAP, if s.sign >= 'A' and s.sign <= 'Z' then s.sign + 32 else s.sign) {
+        if typed(&p, MAP, Texts.lowercase(c = s.sign)) {
           p.automap.cheat = (p.automap.cheat + 1) % 3
         }
       }
@@ -850,7 +858,7 @@ export positional fn command(p: &Program, g: &Games.Game) -> Games.Command {
 positional fn save_now(p: &Program, k: &Shelf, g: &Games.Game) {
   let slot = min(g.slot, 5)
   let name = stack([u8; 24])
-  for i in 0..24 { name[i] = p.menu.names[slot][i] }
+  name = p.menu.names[slot]
   k.counts[slot] = Saves.write(&g, &k.saves[slot], Letters.until_zero(name))
   g.action = .nothing
   g.players[g.console].message = Sayings.GGSAVED

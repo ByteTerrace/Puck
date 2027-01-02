@@ -246,7 +246,7 @@ positional fn unsaid(t: &GitRuns.Run, third: GitIds.Id) {
     let refs = stack(GitRefs.Refs)
     refs.open(&arena.source)
     let tail = stack([u8; length(bytes)])
-    for i in 0..length(tail) { tail[i] = 'a' }
+    tail = 'a'
     let target = t.room.joined(stack(["refs/heads/", tail[..]]))
     let name = "refs/heads/short"
     let done = refs.point(&t.r, name, target, GitRuns.note("short"), &why)
@@ -367,10 +367,7 @@ positional fn breaks_off(t: &GitRuns.Run, from: &Memory.Source) {
   let _ = t.commit("z", &from)
   let last = t.entry_of("z", &from)
   t.goes("back again", t.goes_to("main", &from, &why), &why)
-  let digits = GitIds.digits(last.id, t.r.naming, stack([u8; GitIds.most_digits]))
-  let front: [u8] = digits[0..2] else ""
-  let rest: [u8] = digits[2..] else ""
-  let object = t.room.joined(stack(["one/.git/objects/", front, "/", rest]))
+  let object = t.object_file("one", last.id)
   let was = t.text_of(object)
   t.drop(object)
   t.is_refused("a commit that lacks a file", t.goes_to("other", &from, &why), .absent, &why)

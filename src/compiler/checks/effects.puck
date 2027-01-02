@@ -12,6 +12,7 @@
 module Effects
 import Callorder
 import Core
+import Givers
 import Grammar
 import Kinds
 import Memory
@@ -82,19 +83,14 @@ positional fn converts_address(types: &Types.Table, b: &Core.Body, step: Core.St
   if step.op != .raw and step.op != .wrap and step.op != .saturate { return false }
   let v = b.read(step, 0)
   if v == nowhere { return false }
-  return is_bare(&types, step.type) != is_bare(&types, (b.values[v] else Core.Value()).type)
+  return Givers.is_address(&types, step.type) != Givers.is_address(&types, (b.values[v] else Core.Value()).type)
 }
 
 // Whether a parameter or the result of the function [at] of [m] is a bare address.
 positional fn takes_address(types: &Types.Table, m: &Modules.Module, at: u32) -> bool {
   let f = m.functions.get(at) else { return false }
-  if is_bare(&types, f.gives) { return true }
-  return any(for param in (f.params.view(m.params.used()) else []) { is_bare(&types, param.type) })
-}
-
-positional fn is_bare(types: &Types.Table, type: u32) -> bool {
-  let row = types.row(type)
-  return row.is.form == .plain and row.is.kind == .ptr
+  if Givers.is_address(&types, f.gives) { return true }
+  return any(for param in (f.params.view(m.params.used()) else []) { Givers.is_address(&types, param.type) })
 }
 
 // Whether [op] makes of a place another one in the same thing.

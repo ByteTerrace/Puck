@@ -76,13 +76,8 @@ export positional fn work(types: &Types.Table, m: &Modules.Module, order: &Callo
 
 // How many of the parameters of [f] in front of [end] take a block.
 positional fn blocks_before(types: &Types.Table, m: &Modules.Module, f: Modules.Function, end: u32) -> u32 {
-  var count: u32 = 0
   let params = f.params.view(m.params.used()) else []
-  for k in 0..length(params) {
-    if k >= end { break }
-    if types.row(params[k].type).is.form == .behaviour { count = (count + 1) }
-  }
-  return count
+  return count(for k in 0..min(u64(end), length(params)) where types.row(params[k].type).is.form == .behaviour)
 }
 
 positional fn bit(nth: u32) -> u64 { return if nth < most_blocks then 1u64 << nth else 0 }

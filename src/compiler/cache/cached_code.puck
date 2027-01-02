@@ -119,16 +119,12 @@ fn @own(%n: u32) -> (u32) effect pure {
 
 // The key of the code of `main` in [sample] with [now] for each [was].
 positional fn key_with(room: &Supplies.Supply, was: [u8], now: [u8]) -> [u8] {
-  let source = stack(Lists.List(u8))
-  var rest = sample
-  while length(rest) > 0 bound nowhere {
-    let is_there = was != "" and Texts.starts_with(text = rest, front = was)
-    room.push_all(&source, if is_there then now else rest[0..1])
-    rest = rest[if is_there then length(was) else 1..] else ""
-  }
+  let bytes: &[u8] = room.zeros(2048)
+  let source = stack(Texts.Writer(to = bytes))
+  source.write_replaced(text = sample, part = was, with = now)
   let m = stack(Pir.Module)
   let told = stack(Texts.Writer(to = stack([u8; 256])))
-  if not PirText.read(source = source.used(), to = &m, told = &told, from = &room.from) { return "" }
+  if not PirText.read(source = source.written() else "", to = &m, told = &told, from = &room.from) { return "" }
   let k = stack(Keys)
   k.begin(&m, &room)
   return k.key_of(&m, CodeNames.index(&room, &m), m.functions.get(0) else Pir.Function(), [0, 0, 0])

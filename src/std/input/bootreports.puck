@@ -2,6 +2,7 @@
 /// B), which every such device speaks without its descriptor being read. Bytes go in, and what changed comes out: a
 /// system layer moves the bytes and tells the changes.
 module BootReports
+import Views
 
 // The place of the key (`KEY_*` of `input-event-codes.h`) for each usage of the page of the keyboard, from usage 0 on
 // (HID Usage Tables, section 10): the letters, the digits, the signs, the keys that write nothing, and the keypad up
@@ -46,7 +47,8 @@ positional fn has(report: [u8; keyboard_bytes], usage: u8) -> bool {
 /// that says that too many keys are down, changes nothing.
 export fn hear_keyboard(k: &Keyboard, report: [u8], to: &[Change; changes_most]) -> u32 in 0..=changes_most {
   let now = stack([u8; keyboard_bytes])
-  for i in 0..keyboard_bytes { now[i] = report[i] else { return 0 } }
+  let head = report[0..keyboard_bytes] else { return 0 }
+  Views.copy(to = now, from = head)
   if has(now, roll_over) { return 0 }
   var count: u32 in 0..=changes_most = 0
   for bit in 0u32..8 {
@@ -70,7 +72,7 @@ export fn hear_keyboard(k: &Keyboard, report: [u8], to: &[Change; changes_most])
     to[count] = Change(place = u8(place), down = true) else { break }
     count = min(count + 1, changes_most)
   }
-  for i in 0..keyboard_bytes { k.last[i] = now[i] }
+  k.last = now
   return count
 }
 

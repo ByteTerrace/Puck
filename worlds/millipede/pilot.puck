@@ -124,23 +124,23 @@ export positional fn drive(pilot: &Pilot, land: &Land.Land, train: &Convoy.Train
       var good: fixed64 = -abs(turn) * 0.25 - max(climb - 0.16, 0) * 6
       for a in 0..Land.sleepers_most {
         let to_it = land.sleepers[a].at - here
-        let ahead = Flat.dot(to_it, way_on)
+        let ahead = Vectors.dot(a = to_it, b = way_on)
         if land.sleepers[a].is_awake or ahead < -10 or ahead > 90 { continue }
-        if abs(Flat.dot(to_it, Flat.right(way_on))) < 26 { good = good - 3 }
+        if abs(Vectors.dot(a = to_it, b = Flat.right(way_on))) < 26 { good = good - 3 }
       }
       // A car that nobody asked for would come along, too.
       for c in 1..Convoy.most {
         let mood = train.cars[c].mood
         if (is_car and c == pilot.car) or mood == .coupled or mood == .sulks { continue }
         let to_it = train.cars[c].at - here
-        let ahead = Flat.dot(to_it, way_on)
-        if ahead > 0 and ahead < 110 and abs(Flat.dot(to_it, Flat.right(way_on))) < 32 { good = good - 1 }
+        let ahead = Vectors.dot(a = to_it, b = way_on)
+        if ahead > 0 and ahead < 110 and abs(Vectors.dot(a = to_it, b = Flat.right(way_on))) < 32 { good = good - 1 }
       }
       if good > best { best = good chosen = way_on }
     }
   }
   let aside: fixed64 = Vectors.cross(a = out, b = chosen)
-  let steer: fixed64 in -1..=1 = if Flat.dot(out, chosen) < -0.2 then (if aside >= 0 then 1 else -1)
+  let steer: fixed64 in -1..=1 = if Vectors.dot(a = out, b = chosen) < -0.2 then (if aside >= 0 then 1 else -1)
       else clamp(aside * 3, -1, 1)
   // For a deep sleeper it strums once per bar of 16 notes or so, and else for joy.
   let is_deep = not is_car and far < 60 and land.sleepers[pilot.sleeper].is_deep

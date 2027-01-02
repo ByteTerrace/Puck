@@ -285,7 +285,8 @@ export positional fn names_of(s: &Subjects.Subject, type: u32) -> u32 {
   return names_in(&s, is.count, is.name, is.home)
 }
 
-positional fn names_in(s: &Subjects.Subject, count: u32, name: u32, home: u32) -> u32 {
+/// The type of the names of a population of at most [count] members, which is called [name] in the module [home].
+export positional fn names_in(s: &Subjects.Subject, count: u32, name: u32, home: u32) -> u32 {
   let types = &s.desk.types[0] else { return 0 }
   let slot = types.enter_whole(.u32, 0, max(count, 1) - 1)
   let parts = types.enter_parts([
@@ -309,7 +310,7 @@ positional fn population_named(s: &Subjects.Subject, node: u32, words: u32) -> u
 // of a struct, and both also of another module.
 positional fn holder_of(s: &Subjects.Subject, node: u32, words: u32) -> u32 {
   if words == 1 { return s.m.state }
-  let own = type_named(&s, s.name(node, 0))
+  let own = s.type_declared(s.name(node, 0))
   if words == 3 and own != 0 { return own }
   let m = &s.home_of(s.module_named(s.name(node, 0)))[0] else { return 0 }
   if words == 3 { return if m.is_state_exported then m.state else 0 }
@@ -352,13 +353,6 @@ positional fn names_said(s: &Subjects.Subject, node: u32, words: u32) -> u32 {
   }
   let people = population_named(&s, node, sat(words - 2))
   return if people == 0 then 0 else names_of(&s, people)
-}
-
-// The type that the module declares by the name [name], or 0.
-positional fn type_named(s: &Subjects.Subject, name: u32) -> u32 {
-  let what = s.declared(name)
-  if what.means != .type { return 0 }
-  return (s.m.declared.get(what.at) else Modules.Declared()).type
 }
 
 // ---- What may be none, and secrets

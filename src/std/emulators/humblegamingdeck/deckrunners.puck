@@ -11,6 +11,7 @@ import DeckPictures
 import DeckProcessors
 import DeckSounds
 import DeckTones
+import Integers
 
 // How far the parts are that follow, and how long the processor hears nothing of them.
 struct Lag {
@@ -138,7 +139,7 @@ positional fn copy_objects(
   follow_picture(&deck, chips, &to, &notes, &lag, deck.now)
   let p = &deck.picture
   // Round up for a transfer that begins part way through a dot.
-  let transfer_dots = (512 * deck.cycle_length() + p.dot_ticks() - 1) / p.dot_ticks()
+  let transfer_dots = Integers.ceil_divide(a = 512 * deck.cycle_length(), b = u64(p.dot_ticks()))
   // A transfer overlapping forced refresh must visit OAM one byte at a time.
   if p.is_pal and (p.refreshing() or DeckLines.dots_to(p, DeckPictures.refresh_line, 0) <= transfer_dots) {
     return false

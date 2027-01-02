@@ -7,6 +7,7 @@ import GitCommits
 import GitIds
 import GitIndexes
 import GitRefs
+import GitStores
 import GitSwitches
 import GitTroubles
 import GitWorktrees
@@ -71,6 +72,35 @@ export positional fn is_refused(t: &Run, what: [u8], is_done: bool, kind: GitTro
 
 /// The path of what is called [name] in the folder of this round.
 export positional fn path(t: &Run, name: [u8]) -> [u8] { return t.room.joined(stack([t.top, "/", name])) }
+
+/// The digits of [id], which stay as long as [Run.room].
+export positional fn digits(t: &Run, id: GitIds.Id) -> [u8] {
+  return t.room.copy(GitIds.digits(id, t.r.naming, stack([u8; GitIds.most_digits])))
+}
+
+/// The text of a commit of [tree] by [who], with [what] as its message. It has no parent if [parent] is nothing.
+export positional fn commit_text(t: &Run, tree: GitIds.Id, parent: GitIds.Id, what: [u8]) -> [u8] {
+  let before = if GitIds.is_nothing(parent) then "" else t.room.joined(stack(["parent ", t.digits(parent), "\n"]))
+  return t.room.joined(stack([
+    "tree ",
+    t.digits(tree),
+    "\n",
+    before,
+    "author ",
+    who,
+    "\ncommitter ",
+    who,
+    "\n\n",
+    what,
+    "\n"
+  ]))
+}
+
+/// The file of the object [id] in the repository [of], as a name in the folder of this round.
+export positional fn object_file(t: &Run, of: [u8], id: GitIds.Id) -> [u8] {
+  let folder = t.room.joined(stack([of, "/.git/objects"]))
+  return GitStores.path_of(folder, id, t.r.naming, t.room.zeros(GitStores.most_path))
+}
 
 /// Writes a file, with the folders above it.
 export positional fn put(t: &Run, name: [u8], text: [u8]) {

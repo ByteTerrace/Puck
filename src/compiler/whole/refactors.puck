@@ -53,7 +53,10 @@ fn no_memory() -> bool {
   return false
 }
 
-positional fn page(w: &Work, at: u32) -> Symbols.Page { return w.names.now.table.pages.get(at) else Symbols.Page() }
+/// The page [at] of the programs as they are, or an empty one.
+export positional fn page(w: &Work, at: u32) -> Symbols.Page {
+  return w.names.now.table.pages.get(at) else Symbols.Page()
+}
 
 /// The tree that has the page [at].
 export positional fn tree(w: &Work, at: u32) -> &[Files.File] where length(result) == 1 {
@@ -338,7 +341,8 @@ positional fn behind(at: u32, bytes: u64) -> u32 {
   return sat(u32(all))
 }
 
-positional fn word_at(text: [u8], from: u64) -> [u8] {
+/// The bytes of names that stand in [text] from [from] on, or nothing.
+export positional fn word_at(text: [u8], from: u64) -> [u8] {
   let rest = text[min(from, length(text))..]
   let end = first_position(for c in rest where not Texts.is_name_byte(c = c)) else length(rest)
   return rest[0..end] else ""

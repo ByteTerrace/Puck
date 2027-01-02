@@ -99,11 +99,6 @@ export positional fn floor(a: i128, by: i64) -> i128 {
   return Integers.floor_divide(a = a, b = i128(by))
 }
 
-/// [times] without its sign.
-export positional fn size(times: i64 in -widest..=widest) -> i64 in 0..=widest {
-  return if times >= 0 then times else -times
-}
-
 /// Adds the atom [atom] so many [times]. An atom that comes to nothing goes, and the last one takes its place, as in a
 /// long sum: so both forms look at their atoms in one order.
 export positional fn put(s: &Short, atom: u32, times: i64) -> Put {
@@ -140,7 +135,7 @@ export positional fn common(a: i64 in 0..=widest, b: i64 in 0..=widest) -> i64 i
 export positional fn factor(s: &Short) -> i64 in 1..=widest {
   var by: i64 in 0..=widest = 0
   for k in 0..s.count {
-    let one = size(s.times[k])
+    let one = abs(s.times[k])
     if one == 1 { return 1 }
     by = common(by, one)
   }

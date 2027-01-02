@@ -131,13 +131,6 @@ export fn write_encoded(w: &Texts.Writer, text: [u8], slashes: bool) {
   for c in text { w.write(encoded(c, slashes, &one)) }
 }
 
-positional fn hex_of(c: u8) -> u32 in 0..=16 {
-  if c >= '0' and c <= '9' { return c - '0' }
-  if c >= 'A' and c <= 'F' { return c - 'A' + 10 }
-  if c >= 'a' and c <= 'f' { return c - 'a' + 10 }
-  return 16
-}
-
 /// Writes what [text] means to the front of [to] and returns it. A `+` is a blank if [form] says that this is a form.
 /// Returns `none` if a `%` has not two digits behind it, or if [to] is too short, which it never is with as many bytes
 /// as [text] has.
@@ -149,10 +142,9 @@ export fn decode(text: [u8], form: bool, to: &[u8]) -> [u8]? {
     if c == '%' {
       let first = text[at + 1] else { return none }
       let second = text[at + 2] else { return none }
-      let high = hex_of(first)
-      let low = hex_of(second)
-      if high > 15 or low > 15 { return none }
-      c = u8(high * 16 + low)
+      let high = Texts.hex_digit(c = first) else { return none }
+      let low = Texts.hex_digit(c = second) else { return none }
+      c = high * 16 + low
       at += 2
     } else if c == '+' and form {
       c = ' '

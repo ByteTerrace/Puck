@@ -5,6 +5,7 @@
 /// What no processor has as one instruction is done lane by lane in general registers, which costs a few instructions a
 /// lane and nothing more.
 module IselLanes
+import Bits
 import Deposits
 import Features
 import IselFloats
@@ -566,8 +567,9 @@ positional fn by_halves(s: &Leaves.Work, value: u32, a: u32, counts: bool) {
   let low_table = stack([u8; 16])
   let high_table = stack([u8; 16])
   for k: u32 in 0..16 {
-    let turned = ((k & 1) << 3) | ((k & 2) << 1) | ((k & 4) >> 1) | ((k & 8) >> 3)
-    let ones = (k & 1) + ((k >> 1) & 1) + ((k >> 2) & 1) + ((k >> 3) & 1)
+    // The four bits of `k` from the last to the first: they are the top ones of the word turned round.
+    let turned = u32(Bits.reverse(x = u64(k)) >> 60)
+    let ones = popcount(k)
     low_table[k] = wrap(u8(if counts then ones else turned << 4))
     high_table[k] = wrap(u8(if counts then ones else turned))
   }

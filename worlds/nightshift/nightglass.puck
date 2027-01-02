@@ -1,5 +1,6 @@
 /// The glass roof and everything seen through it. Only this last instance contains the settings of the picture.
 module NightGlass
+import Headings
 input tour: Tour
 input watch: Watch
 input house: Greenhouse
@@ -576,8 +577,7 @@ pass flight: graphics(screen, depth) {
       return (place((l.x, l.y) + p, screen_size, 0.88), square[i], links)
     }
     let p = square[i] * (l.z, 0.18) * span
-    let t = (cos_turns(l.w), sin_turns(l.w))
-    let shift_by = (t.x * p.x - t.y * p.y, t.y * p.x + t.x * p.y)
+    let shift_by = Headings.rotate_vector(h = Headings.from_angle(turns = l.w), v = p)
     (place((l.x, l.y) + shift_by, screen_size, 0.56), square[i], 0)
   }
   fragment(q: float32x2, links: u32) -> color0 {

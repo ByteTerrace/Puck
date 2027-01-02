@@ -121,47 +121,39 @@ positional fn entered(cycle: &Cycle, at: u32 in 0..most_functions, n: u32) -> Ra
 
 // ---- Drawing
 
-struct Draws { seed: u64 = 0 next: u64 = 0 }
-
-positional fn draw(d: &Draws) -> u32 {
-  let word = SplitMix64.at(seed = d.seed, index = d.next)
-  d.next = wrap(d.next + 1)
-  return u32(word >> 32)
-}
-
 // Draws the cycle with the number [number] into [cycle]. Each function calls the next one round, so all lie on one
 // cycle. A function that states no depth calls only those that do and those behind it, so every circle passes one that
 // states it, and only such a callee has an `else`.
 positional fn drawn_cycle(cycle: &Cycle, number: u32) {
-  let d = stack(Draws)
+  let d = stack(SplitMix64.Stream)
   d.seed = wrap(u64(number) * draws_each)
-  cycle.many = 2 + draw(&d) % 3
-  cycle.depth = 1 + draw(&d) % 3
+  cycle.many = 2 + d.next_below(3)
+  cycle.depth = 1 + d.next_below(3)
   // Half have a bound that no run of them reaches.
-  cycle.total = if draw(&d) % 2 == 0 then 4096 else 2 + draw(&d) % 30
+  cycle.total = if d.next_below(2) == 0 then 4096 else 2 + d.next_below(30)
   for i in 0..most_functions {
     cycle.functions[i] = Function(
-      counts = i == 0 or draw(&d) % 2 == 0,
-      base = 1 + u64(draw(&d) % 9),
-      add = u64(draw(&d) % 9),
+      counts = i == 0 or d.next_below(2) == 0,
+      base = 1 + u64(d.next_below(9)),
+      add = u64(d.next_below(9)),
     )
   }
   let many = clamp(cycle.many, 2, most_functions)
   var has_open = false
   for i in 0..many {
-    let shape = draw(&d) % 4
+    let shape = d.next_below(4)
     let count: u32 = if shape < 2 then 1 else 2
-    let ring = draw(&d) % count
+    let ring = d.next_below(count)
     for k in 0..count {
       let is_open = shape == 1 or shape == 3 or (shape == 2 and k == 0)
       var to: u32 = (i + 1) % many
       if k != ring {
-        let other = draw(&d) % many
+        let other = d.next_below(many)
         let is_allowed = cycle.functions[i].counts or cycle.functions[other % most_functions].counts or other > i
         to = if is_allowed then other else 0
       }
-      let has_else = cycle.functions[to % most_functions].counts and draw(&d) % 5 != 0
-      let call = Call(to = to, is_open = is_open, has_else = has_else, other = 100 + u64(draw(&d) % 50))
+      let has_else = cycle.functions[to % most_functions].counts and d.next_below(5) != 0
+      let call = Call(to = to, is_open = is_open, has_else = has_else, other = 100 + u64(d.next_below(50)))
       cycle.functions[i].calls[k % 2] = call
       has_open = has_open or is_open
     }

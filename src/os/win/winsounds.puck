@@ -6,6 +6,7 @@ import SoundLinks
 import SoundWays
 import Texts
 import Uuids
+import Views
 
 unsafe {
   foreign c {
@@ -329,7 +330,7 @@ unsafe {
       let frames = min(count, s.frames, 1 << 20)
       let sound = view_from_pointer([float32x2], from, frames)
       let out = view_from_pointer(&[float32x2], ptr(to[0]), frames)
-      for i in 0..frames { out[i] = sound[i] }
+      Views.copy_items(to = out, from = sound)
       let _ = release_buffer(at = method(s.service, 4), of = s.service, frames = count, flags = 0)
     }
 

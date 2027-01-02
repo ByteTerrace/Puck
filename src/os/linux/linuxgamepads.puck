@@ -1,6 +1,8 @@
 /// Gamepads on Linux: by their raw reports (`hidraw`), as a driver of the kernel tells them (evdev), or as Steam makes
 /// them, whichever [SteamInputs.choose] takes. All goes into the stream of [Devices].
 module LinuxGamepads
+import BitWords
+import Bytes
 import Descriptors
 import Devices
 import Drivers
@@ -10,6 +12,7 @@ import GamepadModels
 import GamepadSources
 import Haptics
 import GamepadReports
+import Paths
 import SteamInputs
 import Texts
 import Views
@@ -139,7 +142,6 @@ const settle_time: u64 = 2 * second_ns
 const recheck_after: u64 = 100000000           // ns
 const look_every: u64 = 1500000000             // ns
 const battery_every: u64 = 30 * second_ns
-const fnv_prime: u64 = 0x100000001B3           // that of FNV-1a for 64 bits
 
 /// A device that is open.
 export struct Opened {
@@ -193,9 +195,8 @@ export fn room() -> u64 { return size(State) }
 // The text at [p] up to its zero, or up to [most_bytes].
 positional unsafe fn text_at(p: ptr, most_bytes: u64) -> [u8] {
   if p == null { return "" }
-  var count: u64 = 0
-  while count < most_bytes and load(u8, p + count) != 0 bound text_bound else { return "" } { count += 1 }
-  return view_from_pointer([u8], p, count)
+  let count = Bytes.c_string_length(text = p, limit = min(most_bytes, text_bound))
+  return view_from_pointer([u8], p, min(count, text_bound))
 }
 positional unsafe fn variable_of(s: &State, name: ptr) -> [u8] {
   return text_at(variable(at = s.entries.getenv, name = name), variable_most)
@@ -299,13 +300,7 @@ fn read_steam(s: &State) {
 
 // The settings of the player lie beside that list: `<Steam>/config/...` and `<Steam>/userdata/<who>/config/localconfig.vdf`.
 fn find_settings(s: &State, list: [u8]) {
-  var steam = list
-  for up in 0..2 {
-    while length(steam) > 0 and steam[length(steam) - 1] != '/' bound variable_most else { return } {
-      steam = steam[0..length(steam) - 1]
-    }
-    if length(steam) > 0 { steam = steam[0..length(steam) - 1] }
-  }
+  let steam = Paths.folder_by(Paths.folder_by(list, .linux), .linux)
   let path = stack(Texts.Writer(to = stack([u8; path_bytes])))
   path.write(steam)
   path.write("/userdata")
@@ -315,9 +310,9 @@ fn find_settings(s: &State, list: [u8]) {
     let entry = unsafe { read_folder(at = s.entries.readdir, folder = folder) }
     if unsafe { entry == null } { break }
     let name = unsafe { text_at(entry + dirent_name, user_most) }
-    if length(name) == 0 or name[0] < '0' or name[0] > '9' { continue }
+    if length(name) == 0 or not Texts.is_digit(c = name[0]) { continue }
     let whole = stack(Texts.Writer(to = &s.settings_path[0..path_bytes - 1]))
-    for i in 0..path_bytes - 1 { s.settings_path[i] = 0 }
+    s.settings_path = 0
     whole.write(steam)
     whole.write("/userdata/")
     whole.write(name)
@@ -331,7 +326,7 @@ fn find_settings(s: &State, list: [u8]) {
 
 // Writes a path of the system to [to]: the folder that stands for `/`, [front], [n] if [behind] is not alone, and [behind].
 positional unsafe fn path_of(s: &State, to: &[u8; path_bytes], front: [u8], n: u32, behind: [u8]) -> ptr {
-  for i in 0..path_bytes { to[i] = 0 }
+  to = 0
   let w = stack(Texts.Writer(to = &to[0..path_bytes - 1]))
   w.write(s.root[0..s.root_count])
   w.write(front)
@@ -367,7 +362,7 @@ positional fn attribute(s: &State, front: [u8], n: u32, behind: [u8], to: &[u8])
 positional fn hash_of(text: [u8]) -> u64 {
   if length(text) == 0 { return 0 }
   var sum: u64 = Fnv.start
-  for c in text { sum = wrap((sum ^ Texts.lowercase(c = c)) * fnv_prime) }
+  for c in text { sum = Fnv.word(hash = sum, word = Texts.lowercase(c = c)) }
   return max(sum, 1)
 }
 
@@ -485,7 +480,7 @@ positional fn see_events(s: &State, n: u32, to: &SteamInputs.Node) -> bool {
   let keys = stack([u64; bit_words])
   read_bits(to = &keys, text = s.attribute(front, n, "#/device/capabilities/key", text))
   // The lowest of the four buttons, which every gamepad has.
-  to.is_gamepad = (keys[btn_south / 64] >> (btn_south % 64)) & 1 != 0
+  to.is_gamepad = BitWords.contains(of = keys, number = btn_south)
   if not to.is_gamepad { return true }
   to.own = hash_of(s.attribute(front, n, "#/device/uniq", text))
   to.place = s.hangs(front, n)
@@ -692,7 +687,7 @@ positional fn open_node(s: &State, i: u32 in 0..nodes_most, now: u64) {
   s.ask_all(&one)
   let motors = s.attribute("/sys/class/input/event", one.number, "#/device/capabilities/ff", text)
   read_bits(to = &keys, text = motors)
-  one.has_effect = one.can_write and (keys[ff_rumble / 64] >> (ff_rumble % 64)) & 1 != 0
+  one.has_effect = one.can_write and BitWords.contains(of = keys, number = ff_rumble)
   one.effect = -1
   s.say(one.teller.family, if n.use == .steam then " is read through Steam by " else " is read by ", front, one.number)
 }
@@ -800,8 +795,7 @@ positional fn send(
   out: [u8; GamepadReports.report_most],
   now: u64,
 ) {
-  let bytes = stack([u8; GamepadReports.report_most])
-  for i in 0..GamepadReports.report_most { bytes[i] = out[i] }
+  let bytes = stack(out)
   match want {
     nothing { }
     ask(n) {

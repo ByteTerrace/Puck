@@ -303,9 +303,7 @@ example {
 
 /// Replaces the row of [id] with [item], returning `false` without changes where [get] has none.
 export fn set(of: &IdList(I, T), id: I, item: T) -> bool where I in id, T in any {
-  let all = of.rows.used()
-  all[id.number] = item else { return false }
-  return true
+  return of.rows.set(index = i64(id.number), item = item)
 }
 
 workload(held: u32 in least_rows..=most_rows, pick: u32) {
@@ -339,9 +337,8 @@ export fn is_empty(of: &IdList(I, T)) -> bool where I in id, T in any { return o
 
 /// Returns whether both lists have the same rows in the same order, whatever their capacities.
 export fn equals(a: &IdList(I, T), b: &IdList(I, T)) -> bool where I in id, T in any {
-  let left = a.rows.used()
-  let right = b.rows.used()
-  return length(left) == length(right) and all(for i in 1..length(left) { left[i] == right[i] })
+  // Row 0 is zero bytes in every list of rows, so it makes no difference.
+  return a.rows.equals(&b.rows)
 }
 
 example {

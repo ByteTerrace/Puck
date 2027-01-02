@@ -363,9 +363,8 @@ positional fn folded(l: &Lowered, op: Pir.Op, mode: Pir.Mode, a: u32, b: u32) ->
 
 // The number whose bits are [bits] in a number of [kind].
 positional fn signed(bits: u128, kind: Kinds.Kind) -> Edges.End {
-  let size = 8 * u32(min(kind.bytes(), 16))
-  let is_below = kind.is_signed() and size > 0 and (bits >> (max(size, 1) - 1)) & 1 != 0
-  return if is_below then Edges.of(i256(bits)).minus(Edges.power(clamp(size, 0, 255))) else Edges.of(i256(bits))
+  if not kind.is_signed() { return Edges.of(i256(bits)) }
+  return Edges.of(i256(Bits.signed(bits, clamp(8 * u32(min(kind.bytes(), 16)), 1, 128))))
 }
 
 export positional fn of_one(l: &Lowered, op: Pir.Op, a: u32, type: Pir.Type) -> u32 {
@@ -402,14 +401,7 @@ export positional fn into(l: &Lowered, x: u32, to: Pir.Type) -> u32 {
 positional fn resized_whole(l: &Lowered, x: u32, to: Pir.Type) -> u32 {
   let from = l.c.type(x)
   if from == to or from.kind == .none or to.kind == .none or from.lanes != to.lanes { return x }
-  if to.lanes == 1 {
-    if let bits = l.known(x) {
-      let size = 8 * u32(min(from.kind.bytes(), 16))
-      let is_below = from.kind.is_signed() and size > 0 and size <= 128 and (bits >> (size - 1)) & 1 != 0
-      let whole = if is_below and size < 128 then bits | (greatest(u128) << size) else bits
-      return l.constant(to, whole & lane_mask(to.kind))
-    }
-  }
+  if to.lanes == 1 { if let bits = l.known(x) { return l.number(to, signed(bits, from.kind)) } }
   let is_wider = to.kind.bytes() > from.kind.bytes()
   let keeps = is_wider and (from.kind.is_signed() == to.kind.is_signed() or not from.kind.is_signed())
   return l.of_one(if keeps then .convert else .wrap, x, to)
@@ -782,10 +774,7 @@ positional fn sole_kind(l: &Lowered, of: u32) -> Kinds.Kind {
 
 // The constant [pattern], a number of the width of [kind], in the type [type], which a card has wider.
 positional fn pattern_in(l: &Lowered, pattern: u128, kind: Kinds.Kind, type: Pir.Type) -> u32 {
-  let own = lane_mask(kind)
-  let is_below = kind.is_signed() and pattern > own >> 1
-  let whole = if is_below then pattern | (own ^ greatest(u128)) else pattern
-  return l.constant(type, whole & lane_mask(type.kind))
+  return l.number(type, signed(pattern, kind))
 }
 
 /// The number that `T?` of the type [of] is for whether it is there, the atom [flag], and what it is: the number
@@ -994,8 +983,7 @@ export positional fn spot(l: &Lowered, type: u32, nth: u32) -> Spot {
     let firsts = types.firsts(of)
     if is.form == .record {
       let parts = types.parts(is.parts)
-      var which: u64 = 0
-      for k in 0..min(length(parts), length(firsts)) { if firsts[k] <= left { which = k } }
+      let which = holding(firsts[0..min(length(parts), length(firsts))], left)
       let part = parts[which] else { return found }
       let at = types.types(row.offsets)[which] else 0
       if not found.in_words { for k in 0..which { found.piece = sat(found.piece + l.piece_count(parts[k].type)) } }
@@ -1038,8 +1026,7 @@ export positional fn spot(l: &Lowered, type: u32, nth: u32) -> Spot {
         return found
       }
       let parts = types.parts(is.parts)
-      var which: u64 = 0
-      for k in 0..min(length(parts), length(firsts)) { if firsts[k] <= left { which = k } }
+      let which = holding(firsts[0..min(length(parts), length(firsts))], left)
       moves(&found, row.room)
       left = sat(left - (firsts[which] else 0))
       of = (parts[which] else Types.Part()).type
@@ -1070,13 +1057,18 @@ export positional fn is_always(l: &Lowered, type: u32, nth: u32) -> bool {
     if is.form != .record { return is.form == .plain }
     let parts = types.parts(is.parts)
     let firsts = types.firsts(of)
-    var which: u64 = 0
-    for k in 0..min(length(parts), length(firsts)) { if firsts[k] <= left { which = k } }
+    let which = holding(firsts[0..min(length(parts), length(firsts))], left)
     let part = parts[which] else { return false }
     left = sat(left - (firsts[which] else 0))
     of = part.type
   }
   return false
+}
+
+// The part that holds the atom [nth], where [firsts] says for each part where its atoms begin, which never goes back.
+// One that has none begins where the next one does.
+positional fn holding(firsts: [u32], nth: u32) -> u64 {
+  return max(Views.partition_point(items = firsts, before = (it) { it <= nth }), 1) - 1
 }
 
 // Goes [bytes] on: in memory, and in the words of an enum by as many bits.

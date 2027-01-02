@@ -111,17 +111,17 @@ export positional fn begin(
   let memory = unsafe { Os.reserve(bytes = word_bytes) }
   if unsafe { memory == null } { return "the system gives no memory" }
   let room = unsafe { stack(Texts.Writer(to = view_from_pointer(&[u8], memory, word_bytes))) }
-  c.id = kept(&room, id)
-  c.program = kept(&room, m.room.joined([m.own_path(), "\0"]))
-  c.log_path = kept(&room, m.room.joined([logs, "/command", m.room.decimal(c.nth), ".txt"]))
+  c.id = room.keep(id) else ""
+  c.program = room.keep(m.room.joined([m.own_path(), "\0"])) else ""
+  c.log_path = room.keep(m.room.joined([logs, "/command", m.room.decimal(c.nth), ".txt"])) else ""
   c.stays = is_writer(words)
   var given = arguments(&m, words, folder)
   if edits != "" {
     let path = m.whole(m.room.joined([logs, "/edits", m.room.decimal(c.nth), ".txt"]))
-    c.edits_path = kept(&room, path)
+    c.edits_path = room.keep(path) else ""
     given = m.room.joined([given, CommandLine.opt_edits.name, "\0", path, "\0"])
   }
-  c.words = kept(&room, given)
+  c.words = room.keep(given) else ""
   unsafe {
     c.is_there = room.missed == 0
         and (edits == "" or m.write(c.edits_path, edits, false))
@@ -163,13 +163,6 @@ positional fn arguments(m: &Shell.Shell, words: [[u8]], folder: [u8]) -> [u8] {
   m.room.push_all(&all, m.held_besides(m.room.joined([within, said])))
   m.room.push_all(&all, said)
   return all.used()
-}
-
-// Copies [text] behind what [to] has, and returns the copy.
-positional fn kept(to: &Texts.Writer, text: [u8]) -> [u8] {
-  let from = to.used
-  to.write(text)
-  return to.to[from..to.used] else ""
 }
 
 unsafe fn live(given: ptr) -> u32 {

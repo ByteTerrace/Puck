@@ -24,14 +24,6 @@ import Pir
 
 const every_bit: u64 = greatest(u64)
 
-positional fn low_ones(count: u32) -> u64 { return Bits.low_mask(count = min(count, 64)) }
-
-// [bits] shifted by [by], which can be all of them, zeros in.
-positional fn moved(bits: u64, by: u32, up: bool) -> u64 {
-  if by >= 64 { return 0 }
-  return if up then wrap(bits << by) else bits >> by
-}
-
 // ---- What is known of the values
 
 positional fn is_plain(type: Pir.Type) -> bool {
@@ -70,7 +62,7 @@ export positional fn bits_of(s: &Leaves.Work, v: u32) -> u64 {
 positional fn may_have(s: &Leaves.Work, v: u32) -> u64 {
   let type = s.type_of(v)
   if not is_plain(type) { return every_bit }
-  return low_ones(8 * type.kind.bytes()) & ~(s.never[v] else 0)
+  return BitPlans.low_ones(8 * type.kind.bytes()) & ~(s.never[v] else 0)
 }
 
 // The bits that the result of [step] can have.
@@ -86,16 +78,16 @@ positional fn made_by(s: &Leaves.Work, step: Pir.Step) -> u64 {
     prove {
       let ends = step.extra.view(s.body.numbers) else []
       let most = ends[1] else { return one }
-      return one & low_ones(Bits.bit_length(x = most))
+      return one & BitPlans.low_ones(Bits.bit_length(x = most))
     }
     bits_and { return one & may_have(&s, second) }
     bits_or, bits_xor { return one | may_have(&s, second) }
     shift_left, shift_right {
       let by = far_of(&s, step) else { return every_bit }
-      return moved(one, by, step.op == .shift_left)
+      return BitPlans.moved(one, by, step.op == .shift_left)
     }
     deposit { return may_have(&s, second) }
-    gather { return low_ones(popcount(may_have(&s, second))) }
+    gather { return BitPlans.low_ones(popcount(may_have(&s, second))) }
     else { return every_bit }
   }
 }
@@ -108,10 +100,10 @@ positional fn read_by(s: &Leaves.Work, step: Pir.Step, asked: u64) -> u64 {
     // It takes no instruction, so what it claims of the bits that nobody reads is asked by nobody either.
     prove, bits_or, bits_xor { return asked }
     bits_and { return asked & (known(&s, reads[1] else Pir.nowhere) else every_bit) }
-    wrap { return low_ones(8 * s.type_of(step.results.at).kind.bytes()) }
+    wrap { return BitPlans.low_ones(8 * s.type_of(step.results.at).kind.bytes()) }
     shift_left, shift_right {
       let by = far_of(&s, step) else { return every_bit }
-      return moved(asked, by, step.op == .shift_right)
+      return BitPlans.moved(asked, by, step.op == .shift_right)
     }
     else { return every_bit }
   }
@@ -130,7 +122,7 @@ positional fn look(s: &Leaves.Work) {
     let param = s.body.params[v] else { continue }
     let ends = param.ends
     if ends.is_said and is_plain(value.type) {
-      s.never[v] = ~low_ones(Bits.bit_length(x = ends.high)) else { continue }
+      s.never[v] = ~BitPlans.low_ones(Bits.bit_length(x = ends.high)) else { continue }
     }
   }
   for step in s.body.steps {
@@ -190,7 +182,7 @@ positional fn written(s: &Leaves.Work, p: &BitPlans.Plan, size: u8, a: Lir.Arg) 
     let x = values[move.of] else { break }
     let by = Lir.number(move.number)
     values[k + 1] = match move.does {
-      keeps { if move.number == low_ones(32) then s.extend(x, 4, false, 4) else s.alu(4, size, x, by) }
+      keeps { if move.number == BitPlans.low_ones(32) then s.extend(x, 4, false, 4) else s.alu(4, size, x, by) }
       joins { s.alu(1, size, x, values[move.with] else a) }
       up { s.shifted(0, size, x, by) }
       down { s.shifted(1, size, x, by) }

@@ -64,7 +64,7 @@ fn receive(own: &State, twin: Orbit.Verification?, time: u32, failed: bool) {
       own.linked = true
       if proof.age != own.received {
         if proof.age != own.received + 1 { own.filled = 0 }
-        for j in 0..9 { own.waves[j] = own.waves[j + 1] }
+        Views.copy_within(items = &own.waves, to = 0, from = 1, count = 9)
         own.waves[9] = proof.wave
         own.filled = min(own.filled + 1, 10)
         own.received = proof.age

@@ -463,7 +463,7 @@ export struct Sum {
 /// Begins the sum in [node], where a [want] is due. `and`, `or` and comparisons have halves of their own.
 export positional fn begins_sum(c: &Writing.Writer, node: u32, want: u32) -> Sum {
   // Where one may be missing the sum is one that is there.
-  let due = if c.s.row(want).is.form == .maybe then c.s.row(want).is.of else want
+  let due = Settling.inner_of(&c, want)
   return Sum(node = node, want = due, op = signed(c.s.own(node)), sense = c.sense)
 }
 
@@ -765,7 +765,7 @@ export positional fn begins_compared(c: &Writing.Writer, op: Core.Op, x: u32, y:
 /// products beside it.
 export positional fn wants_first(c: &Writing.Writer, state: &Compared) -> u32 {
   let is_led = Calling.waits(&c, state.x) and not Calling.waits(&c, state.y)
-  if is_led { return if c.s.row(state.said).is.form == .maybe then c.s.row(state.said).is.of else state.said }
+  if is_led { return Settling.inner_of(&c, state.said) }
   return formula_in(&c, state.said)
 }
 
@@ -773,7 +773,7 @@ export positional fn wants_first(c: &Writing.Writer, state: &Compared) -> u32 {
 /// behind the comparison may write what it reads.
 export positional fn rests_first(c: &Writing.Writer, state: &Compared, first: Writing.Found) -> u32 {
   let said = state.said
-  let type = if c.s.row(said).is.form == .maybe then c.s.row(said).is.of else said
+  let type = Settling.inner_of(&c, said)
   if type == 0 { return 0 }
   return beside_due(&c, first, Writing.Found(is = .value, type = type), 0, formula_in(&c, said))
 }

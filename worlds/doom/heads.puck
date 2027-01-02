@@ -10,6 +10,7 @@ import Pictures
 import Sayings
 import Settings
 import Sounds
+import Texts
 import Wads
 
 const shown_for: i32 = 4 * 35
@@ -38,7 +39,11 @@ export struct Head {
 /// To all others, as the first byte of what is said. A player has his number and one more.
 export const to_all: u8 = 5
 
-positional fn set_line(to: &Line, text: [u8]) { to.count = min(Letters.append(&to.text, 0, text), 80) }
+positional fn set_line(to: &Line, text: [u8]) {
+  let line = stack(Texts.Writer(to = &to.text))
+  line.write(text)
+  to.count = u32(min(line.used, 80))
+}
 positional fn text_of(line: &Line) -> [u8] { return line.text[0..line.count] }
 
 /// Begins with an empty head, for a level that begins.
@@ -59,10 +64,10 @@ export positional fn say(g: &Games.Game, h: &Head, p: u32 in 0..4, text: [u8]) {
 
 /// Tells the player here that [p] runs faster than anybody can.
 export positional fn say_turbo(g: &Games.Game, h: &Head, p: u32 in 0..4) {
-  let line = stack([u8; 82])
-  let n = Letters.append(&line, 0, Sayings.texts[names[p]])
-  let _ = Letters.append(&line, n, " is turbo!")
-  say(&g, &h, g.console, Letters.until_zero(line))
+  let line = stack(Texts.Writer(to = stack([u8; 82])))
+  line.write(Sayings.texts[names[p]])
+  line.write(" is turbo!")
+  say(&g, &h, g.console, line.shortened())
 }
 
 /// Has the last message shown again.
@@ -75,7 +80,7 @@ const names: [u16; 4] = [Sayings.HUSTR_PLRGREEN, Sayings.HUSTR_PLRINDIGO, Saying
 
 // Adds the sign [c] to a line that somebody writes, or takes the last one away. Returns `false` for what is no letter.
 positional fn key_into(line: &Line, c: u8) -> bool {
-  let own = if c >= 'a' and c <= 'z' then c - 32 else c
+  let own = Texts.uppercase(c = c)
   if own >= ' ' and own <= '_' {
     let n = line.count
     if n < 80 {
@@ -124,8 +129,10 @@ export positional fn turn(g: &Games.Game, h: &Head, wanted: bool) {
     }
     if not key_into(&h.others[p], c) or c != 13 { continue }
     if h.others[p].count != 0 and (h.for_whom[p] == g.console + 1 or h.for_whom[p] == to_all) {
-      let n = Letters.append(&h.message.text, 0, Sayings.texts[names[p]])
-      h.message.count = min(Letters.append(&h.message.text, n, text_of(&h.others[p])), 80)
+      let line = stack(Texts.Writer(to = &h.message.text))
+      line.write(Sayings.texts[names[p]])
+      line.write(text_of(&h.others[p]))
+      h.message.count = u32(min(line.used, 80))
       h.stays = true
       h.is_on = true
       h.counter = shown_for

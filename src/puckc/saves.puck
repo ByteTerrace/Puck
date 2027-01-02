@@ -12,7 +12,6 @@ import Sha256
 import Views
 
 const folders: [[u8]] = ["/index-a", "/index-b", "/asleep-a", "/asleep-b"]
-const zeros: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
 // The SHA-256 of [bytes].
 positional fn sha256(m: &Shell.Shell, bytes: [u8]) -> [u8] {
@@ -36,7 +35,7 @@ positional fn is_whole(m: &Shell.Shell, bytes: [u8]) -> bool {
 // itself.
 positional fn is_meant(m: &Shell.Shell, one: &Installs.World, family: [u8], id: [u8]) -> bool {
   if Identities.family(of = &one.identity) != family { return false }
-  if id == "" { return one.identity.maker == zeros }
+  if id == "" { return not Identities.is_started(of = &one.identity) }
   let own = stack([u8; 32])
   one.identity.world_id(own)
   return (m.room.hex(own)[0..length(id)] else "") == id

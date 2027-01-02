@@ -7,14 +7,16 @@
 /// ends with 0 if all held, and otherwise with the number of the first trial that did not.
 module MemoryFileTrials
 import Bytes
+import Integers
 import MemoryFiles
 import Os
+import Views
 
 // Memory for the files: one piece after the other of what the cell names, and nothing comes back.
 unsafe { cell lent }
 unsafe fn lend(bytes: u64) -> ptr {
   let memory = load(ptr, address(lent))
-  store(ptr, address(lent), memory + (min(bytes, 65536) + 15) / 16 * 16)
+  store(ptr, address(lent), memory + Integers.align_down(x = min(bytes, 65536) + 15, to = 16))
   return memory
 }
 unsafe fn take_back(memory: ptr) { }
@@ -96,7 +98,7 @@ entry(start: ptr) -> u32 {
   // A folder does not go into itself, and a path too long is refused, not cut.
   if not MemoryFiles.create_directory(path = "/d") or MemoryFiles.rename(from = "/d", to = "/d/e") { return 24 }
   let long = stack([u8; 1024])
-  for k in 0..1024 { long[k] = 'a' }
+  Views.fill(to = &long, value = 'a')
   long[0] = '/'
   if MemoryFiles.open(path = long, mode = .new) != 0 or MemoryFiles.failure() != .too_long { return 25 }
   // A rename that would give a file in the folder too long a path changes no path at all.

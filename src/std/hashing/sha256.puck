@@ -307,19 +307,35 @@ fn close(h: &Hasher(B), out: &[B; digest_bytes], has: fn() -> bool) where B in u
   h.reset()
 }
 
+/// Writes into [last], which holds zeros, how a message of [count] bytes ends in blocks of 64 bytes (FIPS 180-4, 5.1.1,
+/// for SHA-1 as for SHA-256): the bytes of [rest] behind its last whole block, the bit 1, and the length in bits, the
+/// highest byte first, at the end of a block. Returns how many bytes that is, which is one block or two.
+export positional fn closing_blocks(last: &[B; 2 * block_bytes], rest: [B], count: u64) -> u64 in 0..=2
+    * block_bytes where B in u8, secret u8 {
+  let used = length(rest) % block_bytes
+  Views.copy(to = last, from = rest[0..used])
+  last[used] = end_mark
+  let end = if used < length_at then block_bytes else 2 * block_bytes
+  store(u64, last[end - length_bytes..], bswap(wrap(count * bits(u8))))
+  return end
+}
+
+// The length stands in the block of the last bytes where it still fits behind the bit, and else in a block of its own.
+example {
+  let last = stack([u8; 2 * block_bytes])
+  closing_blocks(last, "abc", 3) == block_bytes and last[3] == end_mark and last[block_bytes - 1] == 24
+  let long = stack([u8; 2 * block_bytes])
+  closing_blocks(long, stack([u8; length_at]), length_at) == 2 * block_bytes and long[length_at] == end_mark
+}
+
 /// Does what [hash] does, and does not ask the processor whether it has SHA instructions: for code that has no place to
 /// keep the answer.
 export fn hash_software(data: [u8], out: &[u8; digest_bytes]) {
   let words = stack([u32; state_words])
   words = initial
   let rest = compress_software(words = words, data = data)
-  // What is left, a byte that ends it, and the number of bits at the end of a block.
   let last = stack([u8; 2 * block_bytes])
-  let used = length(rest) % block_bytes
-  Views.copy(to = last, from = rest[0..used])
-  last[used] = end_mark
-  let end: u64 = if used < length_at then block_bytes else 2 * block_bytes
-  store(u64, last[end - length_bytes..], bswap(wrap(length(data) * bits(u8))))
+  let end = closing_blocks(last, rest, length(data))
   let _ = compress_software(words = words, data = last[0..end])
   for i in 0..state_words { store(u32, out[i * word_bytes..], bswap(words[i])) }
 }

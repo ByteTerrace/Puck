@@ -155,7 +155,8 @@ export positional fn rest_of(j: &Jobs.Job, host: [u8]) -> [u8]? {
 // The origin of the GitHub at [host], or the usual one, if it can be one.
 positional fn host_of(j: &Jobs.Job, host: [u8]) -> [u8]? {
   let at = stack(Urls.Url)
-  let own = without_slash(if host == "" then usual_host else host)
+  let given = if host == "" then usual_host else host
+  let own = Texts.without_end(text = given, end = "/") else given
   if Urls.read(text = own, to = &at) and Trusted.may_go(&at) and (at.path == "/" or at.path == "") { return own }
   let _ = j.fail(.wrong, [name, ": `", own, "` cannot be the address of a GitHub"])
   return none
@@ -170,10 +171,6 @@ export positional fn sign_out(j: &Jobs.Job, who: &Credentials.Credential) -> boo
     return j.fail(.wrong, ["sign-out: `", who.name, "` is no user who signed in to GitHub here"])
   }
   return Credentials.forget_for(&j, &who)
-}
-
-positional fn without_slash(url: [u8]) -> [u8] {
-  return if Texts.ends_with(text = url, end = "/") then url[0..sat(length(url) - 1)] else url
 }
 
 positional fn key_of(j: &Jobs.Job, parts: [[u8]]) -> [u8] {

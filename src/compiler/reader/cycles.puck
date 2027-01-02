@@ -225,17 +225,8 @@ struct Reached { function: u32 = 0 step: u32 = nowhere }
 positional fn selves(c: &Writing.Writer, calls: [Call]) {
   if c.sets.count == 0 { return }
   let count = c.s.m.functions.count
-  // Where the calls of each function begin.
-  let from: &[u32] = c.work.zeros((count + 1))
   let is_seen: &[bool] = c.work.zeros(count)
   if c.work.short { return }
-  for one in calls {
-    from[sat(one.from + 1)] = sat(from[sat(one.from + 1)] + 1) else { continue }
-  }
-  for k in 0..count {
-    let had = from[k] else 0
-    from[(k + 1)] = sat(from[(k + 1)] + had) else { continue }
-  }
   let way = stack(Lists.List(Reached))
   for k in 0..c.s.m.scripts.count {
     let own = c.s.m.scripts.get(k) else { break }
@@ -254,8 +245,9 @@ positional fn selves(c: &Writing.Writer, calls: [Call]) {
         if own.comes and (by.function != own.function or not names_own(&c, one.node, own)) { continue }
         self_change(&c, one.node, own, by)
       }
-      for n in (from[by.function] else 0)..(from[(by.function + 1)] else 0) {
-        let call = calls[n] else { break }
+      let theirs = Views.partition_point(items = calls, before = (one) { one.from < by.function })
+      for call in calls[theirs..] {
+        if call.from != by.function { break }
         let step = if by.step == nowhere then call.step else by.step
         c.work.push(&way, Reached(function = call.to, step = step))
       }

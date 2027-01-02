@@ -382,7 +382,7 @@ positional fn read_act(r: &Reader, s: &Step) -> bool {
       r.end = start + Texts.end_of_part(r.whole[start..], '\n')
       if (r.whole[r.word] else ' ') == '\n' { r.end = r.word }
       s.words = r.whole[start..r.end] else ""
-      if Texts.ends_with(text = s.words, end = "\r") { s.words = s.words[0..length(s.words) - 1] else "" }
+      s.words = Texts.without_end(text = s.words, end = "\r") else s.words
       if s.words == "" and s.act == .text { return r.refuse("`text` takes what is written") }
       r.word = r.end
       return true

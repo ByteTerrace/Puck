@@ -222,8 +222,7 @@ export positional fn leaf(c: &Contents, at: u32, type: u32, nth: u32) -> u32 {
     if is.form != .record { break }
     let parts = types.parts(is.parts)
     let firsts = types.firsts(of)
-    var which: u64 = 0
-    for k in 0..min(length(parts), length(firsts)) { if firsts[k] <= left { which = k } }
+    let which = max(for k in 0..min(length(parts), length(firsts)) where firsts[k] <= left { k }) else 0
     let part = parts[which] else { break }
     left = sat(left - (firsts[which] else 0))
     spot = c.member(spot, u32(which), part.type)

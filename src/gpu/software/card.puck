@@ -16,12 +16,13 @@ module SoftwareCard implements Cards
 import Bytes
 import Float32
 import FramePrograms
+import Integers
 import Os
+import PassTimes
 import Plans
 import PresentBuffers
 import Refusals
 import Scenes
-import Sorts
 import Texts
 
 // The stages, by the addresses that the launcher gives for them.
@@ -51,11 +52,12 @@ const corner: u64 = slot_bytes * (1 + most_outputs)
 const parts: i32 = 256
 // The times of a frame as a whole, and then of each pass.
 const entries: u32 = most_passes + 1
-const most_samples: u32 = 300
 // The steps in which the time of a frame counts a tick.
 const tick_steps = 65536
 // The time between two frames that wait for no display, in nanoseconds.
 const frame_time: u64 = 16666667
+// The bytes of a page of the pool.
+const page: u64 = 4096
 
 // What a stage is given: what every pipeline is pushed, then the `shown` words and those of the kernels.
 struct Record { pushed: FramePrograms.Pushed shown: ptr work: ptr }
@@ -122,8 +124,7 @@ struct Block {
   has_depth: bool
   clear: [u16; 4]
   spent: [u64; entries]        // The time of the frame that is drawn, for each entry.
-  counts: [u32; entries]
-  samples: [[u32; most_samples]; entries]
+  taken: PassTimes.Samples     // The times since the last [tell].
   began: u64
   due: u64             // When the next frame is to begin.
   bands_took: u64      // What all bands of the last frame took together.
@@ -150,9 +151,10 @@ export unsafe fn lend(card: ptr, memory: ptr, bytes: u64) {
 }
 
 // How many bands a picture of [height] lines has.
-positional fn bands_of(height: u32) -> u32 { return (min(height, 16384) + band_lines - 1) / band_lines }
+positional fn bands_of(height: u32) -> u32 { return Integers.ceil_divide(a = min(height, 16384), b = band_lines) }
 
-positional fn pages(bytes: u64) -> u64 { return wrap(bytes + 4095) & 0xFFFFFFFFFFFFF000 }
+// [bytes] in whole pages. What no number of pages holds gives 0.
+positional fn pages(bytes: u64) -> u64 { return Integers.align_up(x = bytes, to = page) else 0 }
 
 // The 8 bits of sRGB for linear colour, from 0 to 1.
 positional fn encoded(linear: float32) -> u8 {
@@ -163,11 +165,8 @@ positional fn encoded(linear: float32) -> u8 {
 // Where the lowest bit of a mask is, and how many bits it has from there on.
 struct Place { low: u32 count: u32 }
 positional fn place_of(mask: u32) -> Place {
-  var low: u32 = 0
-  while low < 32 and (mask >> (low & 31)) & 1 == 0 bound 33 { low += 1 }
-  var count: u32 = 0
-  while low + count < 32 and (mask >> ((low + count) & 31)) & 1 != 0 bound 33 { count += 1 }
-  return Place(low = low, count = count)
+  let low = tzcnt(mask)
+  return Place(low = low, count = tzcnt(~(mask >> (low & 31))))
 }
 
 enum Destination { file screen transfer }
@@ -258,7 +257,7 @@ export unsafe fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u3
   if b.send != null { s.base = b.picture }
   b.still = b.picture + picture
   b.rest = b.memory + fixed
-  b.rest_bytes = (sat(b.bytes - fixed) / 2) & 0xFFFFFFFFFFFFF000
+  b.rest_bytes = Integers.align_down(x = sat(b.bytes - fixed) / 2, to = page)
   for i in 0..4096 { b.table[i] = encoded((float32(i) + 0.5) / 4096.0) }
   return 0
 }
@@ -601,12 +600,7 @@ export unsafe fn show(host: Host, card: ptr) -> bool {
     return false
   }
   b.spent[0] = sat(host.now_ns() - b.began)
-  for e in 0..entries {
-    let n = b.counts[e]
-    if b.spent[e] == 0 or n >= most_samples { continue }
-    b.samples[e][n] = u32(min(b.spent[e], greatest(u32)))
-    b.counts[e] = n + 1
-  }
+  for e in 0..entries { if b.spent[e] != 0 { b.taken.add(e = e, ns = b.spent[e]) } }
   wrap(b.frames += 1)
   return true
 }
@@ -650,34 +644,8 @@ export unsafe fn end_still(host: Host, card: ptr) { }
 // The same line that a card by Vulkan writes of its passes ([PassTimes]), so whoever reads one reads both.
 export unsafe fn tell(host: Host, card: ptr, which: u32) {
   let b = &Block(card)
-  if b.counts[0] == 0 { return }
   let w = stack(Texts.Writer(to = stack([u8; 1024])))
-  w.write("passes: ")
-  w.write_number(b.counts[0])
-  w.write(" frames of ")
-  w.write_hex(b.programs[which & 1].schema[0..4])
-  w.write(", us middle/mean/longest:")
-  for i in 0..most_passes { if b.counts[i + 1] != 0 { b.write_entry(&w, i + 1) } }
-  b.write_entry(&w, 0)
-  say(host, w.shortened())
-}
-
-positional fn write_entry(b: &Block, w: &Texts.Writer, e: u32 in 0..entries) {
-  let n = min(b.counts[e], most_samples)
-  b.counts[e] = 0
-  let all = &b.samples[e][0..n]
-  Sorts.sort(items = &all, scratch = stack([u32; most_samples]))
-  w.write(" ")
-  if e == 0 { w.write("all") } else { w.write_number(e - 1) }
-  w.write(" ")
-  let middle: u32 = all[n / 2] else 0
-  let mean: u32 = u32(min(sum(for ns in all { u64(ns) }) / max(n, 1), greatest(u32)))
-  let longest: u32 = all[sat(n - 1)] else 0
-  w.write_steps(middle / 10, 2)
-  w.write("/")
-  w.write_steps(mean / 10, 2)
-  w.write("/")
-  w.write_steps(longest / 10, 2)
+  if b.taken.report(w = &w, schema = b.programs[which & 1].schema) { say(host, w.shortened()) }
 }
 
 // Writes the picture to [to] in 4 bytes a pixel: red, green and blue of sRGB, and alpha as it is.

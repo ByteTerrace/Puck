@@ -14,6 +14,7 @@ module BigIntegers
 import BigWords
 import Integers
 import SplitMix64
+import Texts
 import Views
 
 const word_bits: u32 = BigWords.word_bits
@@ -115,7 +116,7 @@ export fn of(pool: &Pool, words: [u64], is_negative: bool) -> Integer {
   if count == 0 { return Integer() }
   let room = pool.next(count)
   if length(room) != count { return Integer() }
-  for k in 0..count { room[k] = words[k] }
+  Views.copy_items(to = room, from = words[0..count])
   return pool.taken(room, is_negative)
 }
 
@@ -507,11 +508,11 @@ export fn bits(pool: &Pool, a: Integer) -> u32 {
 export fn read_decimal(pool: &Pool, text: [u8]) -> Integer? {
   let is_below = (text[0] else 0) == '-'
   let digits = text[(if is_below then 1 else 0)..] else text[0..0]
-  if length(digits) == 0 or any(for c in digits where c < '0' or c > '9') { return none }
+  if length(digits) == 0 or any(for c in digits where not Texts.is_digit(c = c)) { return none }
   let first = first_position(for c in digits where c != '0') else { return Integer() }
   let shown = digits[first..]
   // A word holds any [BigWords.digits] digits.
-  let count = min((length(shown) + BigWords.digits - 1) / BigWords.digits, BigWords.most_words)
+  let count = min(Integers.ceil_divide(a = length(shown), b = BigWords.digits), BigWords.most_words)
   let room = pool.next(count)
   if length(room) != count { return none }
   if not BigWords.read_decimal(text = shown, out = &room) {

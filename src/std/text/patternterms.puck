@@ -16,7 +16,11 @@
 /// out of unions, only finitely many of them can be reached.
 module PatternTerms
 import Arenas
+import Bits
+import BitWords
 import Memory
+import Sorts
+import Views
 
 /// How many states a machine can have at most. A table takes four bytes for each state and letter.
 export const most_states: u32 = 65536
@@ -92,8 +96,7 @@ export positional fn open(
   states: u32 in 2..=most_states,
   from: &Memory.Source,
 ) -> bool {
-  var slots: u32 = 16
-  while slots < sat(terms * 2) bound 28 { slots = sat(slots * 2) }
+  let slots = Bits.ceil_power_of_two(x = sat(terms * 2))
   // Unions and intersections have four parts for each term between them; one that does not fit sets [Store.full].
   let parts = sat(terms * 4)
   let all = alloc([Term; terms], &from) else { return false }
@@ -133,7 +136,7 @@ export positional fn open(
   let _ = intern(&s, .never, 0, 0, 0, 0)
   let _ = intern(&s, .eps, 0, 0, 0, 0)
   s.mask = 0
-  for letter in 0..letters { set_bit(&s.mask, letter) }
+  BitWords.add_range(to = &s.mask, at = 0, count = letters)
   s.any_letter = letters_of(&s)
   s.all_words = more(&s, s.any_letter, 0)
   let _ = state_of(&s, nothing)
@@ -186,11 +189,6 @@ export positional fn term(s: &Store, t: u32) -> Term { return s.terms[t] else Te
 export positional fn is_nullable(s: &Store, t: u32) -> bool { return term(&s, t).nullable }
 
 // ---- Masks
-
-positional fn set_bit(mask: &[u64], letter: u32) {
-  let w = letter / 64
-  mask[w] = mask[w] | (1u64 << (letter % 64)) else { return }
-}
 
 // The word [w] of the mask of the term [t].
 positional fn word(s: &Store, t: u32, w: u32) -> u64 { return s.masks[u64(t) * words + w] else 0 }
@@ -471,17 +469,12 @@ positional fn gather(s: &Store, count: u32, t: u32) -> u32 {
 
 // Puts the first [count] of the flat parts in order and drops the doubles. Returns how many are left.
 positional fn order(s: &Store, count: u32) -> u32 {
-  // Mostly they come in order already, as the parts of another term do.
-  for i in 1..count {
-    let one = s.gathered[i] else { break }
-    var at = i
-    while at > 0 bound greatest(u32) {
-      let before = s.gathered[at - 1] else { break }
-      if before <= one { break }
-      if not put_number(s.gathered, at, before) { break }
-      at -= 1
-    }
-    if not put_number(s.gathered, at, one) { break }
+  // Mostly they come in order already, as the parts of another term do. Every part that was given has been gathered,
+  // so the room for the given ones is free to sort in.
+  let all = &s.gathered[0..count] else { return 0 }
+  Sorts.sort(items = all, scratch = s.given, less = (a, b) { a < b }) else {
+    s.full = .terms
+    return 0
   }
   var kept: u32 = 0
   for i in 0..count {
@@ -495,15 +488,9 @@ positional fn order(s: &Store, count: u32) -> u32 {
 
 // Whether [t] is among the first [count] of the flat parts, which are in order.
 positional fn is_gathered(s: &Store, count: u32, t: u32) -> bool {
-  var low: u32 = 0
-  var high = count
-  while low < high bound 33 {
-    let middle = low + (high - low) / 2
-    let one = s.gathered[middle] else { return false }
-    if one == t { return true }
-    if one < t { low = (middle + 1) } else { high = middle }
-  }
-  return false
+  let all = s.gathered[0..count] else { return false }
+  let here = all[Views.partition_point(items = all, before = (one) { one < t })] else { return false }
+  return here == t
 }
 
 // Whether the flat parts hold some term and its complement.
@@ -517,10 +504,7 @@ positional fn holds_opposites(s: &Store, count: u32) -> bool {
 // Takes the part at [at] out of the flat parts and keeps the order. Returns how many are left.
 positional fn drop_part(s: &Store, count: u32, at: u32) -> u32 {
   if count == 0 { return 0 }
-  for i in at..count - 1 {
-    let behind = s.gathered[sat(i + 1)] else nothing
-    s.gathered[i] = behind else { break }
-  }
+  Views.copy_within(items = s.gathered, to = at, from = sat(at + 1), count = sat(count - 1 - at)) else { }
   return count - 1
 }
 

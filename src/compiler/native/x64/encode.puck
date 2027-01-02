@@ -41,14 +41,14 @@ import X64Needs
 const stride: u32 = 4032
 
 // The rows of the instructions that are asked for by name, each found once.
-const the_add: Instructions.Named = Seats.named("add")
-const the_lea: Instructions.Named = Seats.named("lea")
-const the_mov: Instructions.Named = Seats.named("mov")
-const the_pop: Instructions.Named = Seats.named("pop")
-const the_push: Instructions.Named = Seats.named("push")
-const the_ret: Instructions.Named = Seats.named("ret")
-const the_test: Instructions.Named = Seats.named("test")
-const the_zeroupper: Instructions.Named = Seats.named("zeroupper")
+const the_add: Instructions.Named = Instructions.named("add")
+const the_lea: Instructions.Named = Instructions.named("lea")
+const the_mov: Instructions.Named = Instructions.named("mov")
+const the_pop: Instructions.Named = Instructions.named("pop")
+const the_push: Instructions.Named = Instructions.named("push")
+const the_ret: Instructions.Named = Instructions.named("ret")
+const the_test: Instructions.Named = Instructions.named("test")
+const the_zeroupper: Instructions.Named = Instructions.named("zeroupper")
 
 // ---- The frame
 
@@ -93,7 +93,7 @@ positional fn lay(s: &Leaves.Work, homes: &Allot.Homes, lends: bool, frame: &Sea
 }
 
 positional fn on_register(name: [u8], r: u8) -> Assembler.Note {
-  return Assembler.Note(row = Seats.named(name).row, size = 8, a = r, count = 1)
+  return Assembler.Note(row = Instructions.named(name).row, size = 8, a = r, count = 1)
 }
 
 // Works out from [note] itself where rsp stands behind it, and whether each register gets back what it held.

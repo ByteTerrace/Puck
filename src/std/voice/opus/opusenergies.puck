@@ -496,6 +496,45 @@ export positional fn unquant_energy_finalise(
   }
 }
 
+/// Keeps the energies [band_e] of a frame in [log_e] and [log_e2], for the transients and the lost packets of the next
+/// ones: 21 bands for each of [channels], 1 or 2. After a transient [log_e] has the lower of the two and [log_e2]
+/// stays. The bands outside of [start] and [end] have no energy after that. Returns `false` where a band lies outside
+/// of what is given.
+export positional fn remember_energies(
+  band_e: &[i16],
+  log_e: &[i16],
+  log_e2: &[i16],
+  start: i32,
+  end: i32,
+  channels: i32,
+  is_transient: i32,
+) -> bool {
+  if is_transient == 0 {
+    OpusMaths.copy(&log_e2, log_e, wrap(channels * 21))
+    OpusMaths.copy(&log_e, band_e, wrap(channels * 21))
+  } else {
+    for i in 0..wrap(channels * 21) {
+      log_e[i] = min(log_e[i], band_e[i]) else { return false }
+    }
+  }
+  var c: i32 = 0
+  while true bound 65536 else { return false } {
+    for i in 0..start {
+      band_e[c * 21 + i] = 0 else { return false }
+      log_e2[c * 21 + i] = -28672 else { return false }
+      log_e[c * 21 + i] = -28672 else { return false }
+    }
+    for i in end..21 {
+      band_e[c * 21 + i] = 0 else { return false }
+      log_e2[c * 21 + i] = -28672 else { return false }
+      log_e[c * 21 + i] = -28672 else { return false }
+    }
+    wrap(c += 1)
+    if c >= channels { break }
+  }
+  return true
+}
+
 /// See `amp2Log2` of the reference.
 export positional fn amp2log2(eff_end: i32, end: i32, band_e: &[i32], band_log_e: &[i16], c: i32) {
   var c_2: i32 = 0

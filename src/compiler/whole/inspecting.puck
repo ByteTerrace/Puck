@@ -16,6 +16,7 @@ import Lastcheck
 import Linked
 import Lists
 import Maps
+import Merged
 import Modules
 import Notes
 import Opens
@@ -224,16 +225,6 @@ positional fn with_words(to: Promising.Plain, type: Pir.Type) -> Promising.Plain
   return Promising.Plain(general = sat(to.general + count), vector = to.vector)
 }
 
-// By symbol of [m] one more than the number of its function there, or 0.
-positional fn rows_by_symbol(m: &Pir.Module, room: &Supplies.Supply) -> [u32] {
-  let rows: &[u32] = room.zeros(m.symbols.count)
-  for k in 0..m.functions.count {
-    let f = m.functions.get(k) else { break }
-    rows[f.name] = sat(k + 1) else { continue }
-  }
-  return rows
-}
-
 positional fn function_of(m: &Pir.Module, rows: [u32], symbol: u32) -> Pir.Function? {
   let row = rows[symbol] else 0
   return if row == 0 then none else m.functions.get(row - 1)
@@ -362,7 +353,7 @@ export positional fn linked(
   scratch.reset(0)
   let kept = stack(Supplies.Supply)
   kept.open(&scratch.source)
-  let rows = rows_by_symbol(&m, &kept)
+  let rows = Merged.by_symbol(&kept, &m)
   if kept.short { return refuse(&p, "puckc", "SEC20 the system gives no memory for the last check") }
   let clean = scratch.mark()
   for k in 0..code.functions.count {

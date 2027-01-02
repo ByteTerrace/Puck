@@ -16,6 +16,7 @@ import Modules
 import SecretShapes
 import Supplies
 import Types
+import Views
 
 const nowhere: u32 = Core.nowhere
 
@@ -36,7 +37,7 @@ export positional fn leaving(b: &Core.Body, room: &Supplies.Supply, to: &Exits) 
   let lefts: &[u32] = room.zeros(steps)
   let nexts: &[u32] = room.zeros(steps)
   if room.short { return false }
-  for k in 0..length(lefts) { lefts[k] = nowhere else { break } }
+  Views.fill(to = lefts, value = nowhere)
   for k in 0..steps {
     let step = b.step(wrap(k))
     let at: u32 = wrap(k)

@@ -129,7 +129,7 @@ example {
 positional fn is_channel(name: [u8]) -> bool {
   return name != ""
       and length(name) <= channel_most
-      and all(for c in name { (c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c == '-' })
+      and all(for c in name { (c >= 'a' and c <= 'z') or Texts.is_digit(c = c) or c == '-' })
 }
 
 /// Reads the next line of [rest], which stands behind the files that were read before, into [to]. Returns `false` at

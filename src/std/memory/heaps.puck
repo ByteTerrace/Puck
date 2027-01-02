@@ -207,7 +207,7 @@ example {
 fn empty(of: &Heap) {
   unsafe { of.by = null }
   for class in 0..classes { unsafe { of.first[class] = address(of.nothing) } }
-  for i in 0..length(of.nothing) { of.nothing[i] = 0 }
+  of.nothing = 0
   for kind in 0..kinds { unsafe { of.roomy[kind] = null } }
   unsafe { of.full = null }
   unsafe { of.large = null }

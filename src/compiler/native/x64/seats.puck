@@ -79,15 +79,10 @@ export struct Mem {
   buffer: u8 = 0               /// The buffer of the frame and 1, in a function that has to do with secrets.
 }
 
-/// The first row of the instruction [name] and which of its family it is.
-export positional fn named(name: [u8]) -> Instructions.Named {
-  return Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)
-}
-
 // The rows of the instructions that are asked for by name, each found once.
-const the_and: Instructions.Named = named("and")
-const the_or: Instructions.Named = named("or")
-const the_xor: Instructions.Named = named("xor")
+const the_and: Instructions.Named = Instructions.named("and")
+const the_or: Instructions.Named = Instructions.named("or")
+const the_xor: Instructions.Named = Instructions.named("xor")
 
 /// Whether [value] is a number that an instruction on [size] bytes can hold.
 export positional fn is_small(value: u64, size: u8) -> bool { return size <= 4 or Notes.is_small(value) }

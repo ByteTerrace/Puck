@@ -65,9 +65,11 @@ struct Run { ones: u64 = 0 from: u32 = 0 to: u32 = 0 }
 
 // ---- Moves
 
-positional fn low_ones(count: u32) -> u64 { return Bits.low_mask(count = min(count, 64)) }
+/// The lowest [count] bits set, all of them from 64 on.
+export positional fn low_ones(count: u32) -> u64 { return Bits.low_mask(count = min(count, 64)) }
 
-positional fn moved(bits: u64, by: u32, up: bool) -> u64 {
+/// [bits] shifted by [by], up if [up], which can be all of them or more, zeros in.
+export positional fn moved(bits: u64, by: u32, up: bool) -> u64 {
   if by >= 64 { return 0 }
   return if up then wrap(bits << by) else bits >> by
 }

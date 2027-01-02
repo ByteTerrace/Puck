@@ -7,7 +7,6 @@ import Draft
 import Edges
 import Exacts
 import Ids
-import Lists
 import Naming
 import Operators
 import Relied
@@ -551,11 +550,8 @@ positional fn compared_where(
 // What [found] holds beside whether there is something. Where nothing is there its numbers are any ([Draft.unheld]), so
 // nothing is made of them that is not masked by whether it is.
 positional fn inside(c: &Writing.Writer, found: Writing.Found, of: u32) -> Writing.Found {
-  let d = &c.draft
   if found.is != .value or c.s.row(found.type).is.form != .maybe { return found }
-  let all = stack(Lists.List(u32))
-  for k in 0..length(d.atoms_of(of)) { d.room.push(&all, d.atom(found.value, (u32(k) + 1))) }
-  return Operators.value(&c, d.make(of, all.used()), of)
+  return Operators.value(&c, c.draft.made_from(found.value, 1, of), of)
 }
 
 // ---- What views show

@@ -2,6 +2,7 @@
 /// which collections it has, and whether its reports begin with a number. Windows reads that itself, and Linux hands
 /// the bytes.
 module Descriptors
+import Views
 
 /// A collection that no other one has in it.
 export struct Collection { page: u16 = 0 usage: u16 = 0 }
@@ -31,8 +32,7 @@ export fn read(d: &Descriptor, bytes: [u8]) {
     }
     let size: u64 = if prefix & 3 == 3 then 4 else prefix & 3
     let data = bytes[at + 1..][0..size] else { return }
-    var value: u32 = 0
-    for i in 0..size { value = value | (u32(data[i]) << (i * 8)) }
+    let value = Views.read_number(data, 0, u32(size), 0u32)
     at = min(at + 1 + size, length(bytes))
     match prefix >> 2 {
       1 { page = value }                                     // A usage page.

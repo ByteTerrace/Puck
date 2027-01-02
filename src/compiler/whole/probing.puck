@@ -18,6 +18,7 @@ module Probing
 import Arenas
 import Binaries
 import Hosting
+import Integers
 import Interpreter
 import Linked
 import Lists
@@ -331,7 +332,10 @@ example {
 
 // ---- What is timed
 
-positional fn up(x: u32, to: u32 in 1..=4096) -> u32 { return wrap(sat(x + (to - 1)) / to * to) }
+// [x] up to a multiple of [to], and down to the last multiple there is where none is that high.
+positional fn up(x: u32, to: u32 in 1..=4096) -> u32 {
+  return Integers.align_up(x = x, to = to) else Integers.align_down(x = greatest(u32), to = to)
+}
 
 /// The names of the functions that belong to no row: one that only reads the time, and the loop of calls that take and
 /// do nothing, which is the same code in every program, so what it takes says whether the core does other work

@@ -381,10 +381,6 @@ positional fn pointer(name: [u8]) -> Laid {
   return Laid(kind = Models.Kind(shape = .pointer, bytes = 8, name = name), align = 8)
 }
 
-positional fn shown(m: &Program.Program, k: Models.Kind) -> [u8] {
-  return Models.shown(&m, k.shape, k.bytes, k.signed, k.name)
-}
-
 // Reads a type of a signature (II.23.2.12) for its size. What a pointer leads to is read only for its name if not
 // [is_sized], since a structure may hold pointers to itself.
 positional fn type(m: &Program.Program, d: &Metadata, c: &Cursor, is_sized: bool) -> Laid depth 24 bound 1048576 {
@@ -403,7 +399,9 @@ positional fn type(m: &Program.Program, d: &Metadata, c: &Cursor, is_sized: bool
   if code == 0x0E or code == 0x1C { return pointer("text") }
   if code == 0x0F or code == 0x10 {
     let inner = type(&m, &d, &c, false)
-    return pointer(m.room.joined([if inner.kind.name == "" then shown(&m, inner.kind) else inner.kind.name, "*"]))
+    return pointer(m.room.joined([
+      if inner.kind.name == "" then Models.shown(&m, inner.kind) else inner.kind.name, "*"
+    ]))
   }
   if code == 0x1F or code == 0x20 {
     let _ = packed(&c)
@@ -422,7 +420,7 @@ positional fn type(m: &Program.Program, d: &Metadata, c: &Cursor, is_sized: bool
       let lows = packed(&c)
       for _ in 0..min(lows, 8) { let _ = packed(&c) }
     }
-    let name = m.room.joined([shown(&m, made.kind), "[", m.room.decimal(times), "]"])
+    let name = m.room.joined([Models.shown(&m, made.kind), "[", m.room.decimal(times), "]"])
     made.step = made.kind.bytes
     made.kind = Models.Kind(shape = .record, bytes = sat(made.kind.bytes * times), name = name)
     return made

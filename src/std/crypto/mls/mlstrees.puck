@@ -5,6 +5,7 @@ import Hpke
 import MlsKeys
 import MlsWires
 import Sha256
+import Views
 
 /// The most members of a group here.
 export const leaves_most: u32 = 64
@@ -99,7 +100,7 @@ export positional fn read_leaf(r: &MlsWires.Reader, to: &Facts) -> [u8] {
       let hash = r.take_row()
       if length(hash) == 32 {
         to.has_hash = true
-        for i in 0..32 { to.hash[i] = hash[i] }
+        Views.copy(to = &to.hash, from = hash)
       } else if length(hash) != 0 {
         r.is_bad = true
       }
@@ -146,7 +147,7 @@ export positional fn is_leaf_signed(bytes: [u8], facts: Facts, group: [u8], plac
 export positional fn put_leaf(t: &Tree, place: u32, bytes: [u8]) {
   let own = &t.leaves[place] else { return }
   if length(bytes) > leaf_most { return }
-  for i in 0..length(bytes) { own.bytes[i] = bytes[i] }
+  Views.copy(to = &own.bytes, from = bytes)
   own.count = u32(length(bytes))
 }
 
@@ -206,7 +207,8 @@ export positional fn is_blank(t: Tree, node: u32) -> bool {
 /// Some nodes in their order.
 export struct Nodes { count: u32 in 0..=128 = 0 all: [u8; 128] }
 
-positional fn push(n: &Nodes, node: u32) {
+/// Puts [node] behind the others. A full row stays as it is.
+export positional fn push(n: &Nodes, node: u32) {
   if n.count >= 128 { return }
   n.all[n.count] = u8(node & 127)
   n.count = n.count + 1
@@ -272,13 +274,7 @@ export positional fn blank_path(t: &Tree, place: u32) {
 
 /// Puts the member [bytes] into the first free place, and returns it (§12.1.1). There is none if the group is full.
 export positional fn add(t: &Tree, bytes: [u8]) -> u32? {
-  var place: u32 in 0..=leaves_most = t.width
-  for i in 0..t.width {
-    if t.leaves[i].count == 0 {
-      place = i
-      break
-    }
-  }
+  let place: u32 in 0..=leaves_most = first(for i in 0..t.width where t.leaves[i].count == 0 { i }) else t.width
   if place >= leaves_most { return none }
   if place == t.width { t.width = if t.width < 32 then t.width * 2 else 64 }
   put_leaf(&t, place, bytes)
@@ -549,7 +545,7 @@ export positional fn read_tree(bytes: [u8], t: &Tree) -> bool {
     let hash = r.take_row()
     if length(hash) == 32 {
       own.has_hash = true
-      for i in 0..32 { own.hash[i] = hash[i] }
+      Views.copy(to = &own.hash, from = hash)
     } else if length(hash) != 0 {
       return false
     }

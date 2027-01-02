@@ -47,6 +47,7 @@ import CachedCode
 import CodeKeys
 import CodeNames
 import CodeReach
+import Interners
 import Linked
 import Lists
 import Pages
@@ -139,9 +140,7 @@ example {
 }
 
 /// Whether [m] has a place for the digest of the whole program.
-export positional fn waits(m: &Pir.Module) -> bool {
-  return any(for one in m.tables.used() { waited(&m, one) == whole_program })
-}
+export positional fn waits(m: &Pir.Module) -> bool { return is_waited(&m, whole_program) }
 
 /// Puts the digest of [file], the program [m] as it is without that, into each place for it in its [constants]. There
 /// the table with the symbol `k` begins at the byte `at[k]`, counted from 1. Returns `false` if one has no such place.
@@ -150,12 +149,18 @@ export positional fn fill_program(m: &Pir.Module, at: [u32], constants: &[u8], f
   CacheDigests.hash(file, digest)
   for one in m.tables.used() {
     if waited(&m, one) != whole_program { continue }
-    let start = at[one.name] else 0
-    if start == 0 { return false }
-    let from = u64(start) - 1
-    let to = &constants[from..from + length(digest)] else { return false }
-    Views.copy(to = to, from = digest)
+    if not put_digest(&constants, at[one.name] else 0, digest) { return false }
   }
+  return true
+}
+
+// Writes [digest] into [constants], where a table begins at the byte [start], counted from 1. Returns `false` if the
+// table has no place there.
+positional fn put_digest(constants: &[u8], start: u32, digest: [u8]) -> bool {
+  if start == 0 { return false }
+  let from = u64(start) - 1
+  let to = &constants[from..from + length(digest)] else { return false }
+  Views.copy(to = to, from = digest)
   return true
 }
 
@@ -260,7 +265,7 @@ positional fn reach_in(m: &Pir.Module, d: &Digests, work: &Supplies.Supply, room
   k.room.open(&work.from)
   k.open(&m)
   let w = stack(CodeReach.Walker)
-  let all = stack(Lists.List([u8]))
+  let all = stack(Interners.Interner)
   for f in m.functions.used() { let _ = is_new_module(&m, f.name, &work, &all) }
   for part in parts {
     let from = stack(Lists.List(u32))
@@ -290,7 +295,7 @@ positional fn reach_in(m: &Pir.Module, d: &Digests, work: &Supplies.Supply, room
     }
     let chains = stack(Lists.List(u8))
     if d.reports { tell_chains(&w, &k, &m, what, part, &work, &room, &chains) }
-    room.push(&d.reach.parts, Part(part = part, from = reached.used(), chains = chains.used(), modules = all.count))
+    room.push(&d.reach.parts, Part(part = part, from = reached.used(), chains = chains.used(), modules = all.count()))
   }
   return not work.short and not room.short and not k.room.short
 }
@@ -355,11 +360,7 @@ positional fn fill_in(
     let part = waited(&m, table)
     let place = first_position(for one in taken.used() where one.part == part) else { continue }
     let digest = (taken.used()[place] else Taken()).digest
-    let start = at[table.name] else 0
-    if start == 0 { return false }
-    let from = u64(start) - 1
-    let to = &constants[from..from + length(digest)] else { return false }
-    Views.copy(to = to, from = digest)
+    if not put_digest(&constants, at[table.name] else 0, digest) { return false }
   }
   return not work.short and not room.short
 }
@@ -444,12 +445,13 @@ positional fn module_of(name: [u8]) -> [u8] {
   return name[0..dot] else ""
 }
 
-// Puts the module of the function [symbol] of [m] behind `modules` if it is not among them, and says whether it did.
-positional fn is_new_module(m: &Pir.Module, symbol: u32, work: &Supplies.Supply, modules: &Lists.List([u8])) -> bool {
+// Puts the module of the function [symbol] of [m] into [modules] if it is not among them, and says whether it did.
+positional fn is_new_module(m: &Pir.Module, symbol: u32, work: &Supplies.Supply, modules: &Interners.Interner) -> bool {
   let module = module_of(Pir.text(of = &m, symbol = symbol))
-  if module == "" or any(for one in modules.used() { one == module }) { return false }
-  work.push(&modules, module)
-  return true
+  if module == "" { return false }
+  let before = modules.count()
+  if modules.intern(module, &work.from) == none { work.mark_short() }
+  return modules.count() != before
 }
 
 // Says behind [told] what the last key of [k], the one of [part], is of: a line with the modules, and the lines of
@@ -464,7 +466,7 @@ positional fn tell(
   room: &Supplies.Supply,
   told: &Lists.List(u8),
 ) {
-  let modules = stack(Lists.List([u8]))
+  let modules = stack(Interners.Interner)
   var count: u32 = 0
   for symbol in k.names.met.used() {
     if not is_made(&made, symbol) { continue }
@@ -476,7 +478,7 @@ positional fn tell(
   say(&room, &told, stack(["own code: ", part.part, ": the digest of the code of "]))
   room.push_number(&told, count)
   room.push_all(&told, " functions of ")
-  room.push_number(&told, modules.count)
+  room.push_number(&told, modules.count())
   room.push_all(&told, " of ")
   room.push_number(&told, part.modules)
   say(&room, &told, stack([" modules, ", same, ":"]))
@@ -498,7 +500,7 @@ positional fn tell_chains(
   room: &Supplies.Supply,
   told: &Lists.List(u8),
 ) {
-  let modules = stack(Lists.List([u8]))
+  let modules = stack(Interners.Interner)
   // Where the first function of each of `modules` stands among what was met.
   let firsts = stack(Lists.List(u32))
   // By symbol its place among what was met, from 1.
@@ -639,11 +641,7 @@ positional fn read_sample(m: &Pir.Module, room: &Supplies.Supply, was: [u8], now
     if is_waits or is_asks {
       // Not [prover_mark]: whoever links this very test can have put a digest over it.
       let part: [u8] = if is_waits then "prover" else "price"
-      let table = room.joined([mark, part])
-      for k in 0..length(table) {
-        if k > 0 { room.push_all(&source, ", ") }
-        room.push_number(&source, table[k])
-      }
+      put_bytes(&room, &source, room.joined([mark, part]))
     } else {
       room.push_all(&source, if is_there then now else rest[0..1])
     }
@@ -745,9 +743,7 @@ example {
   there.prover != there.price
   Texts.starts_with(text = there.told, front = "own code: prover: the digest of the code of 6 functions of 3 of 4 ")
   // How the walk came to the module of what is called by address.
-  any(for at in 0..length(there.told) {
-    Texts.starts_with(text = there.told[at..] else "", front = "Other: Upholding.settle > Other.own\n")
-  })
+  Texts.find(text = there.told, part = "Other: Upholding.settle > Other.own\n") != none
   // Another number changes the parts that reach it and no other: what is called, what an address is taken of, what
   // a call by address can be of, and a table that is read.
   for one in stack(["u32 7", "u32 11", "u32 13", "1, 2, 3"]) {
@@ -829,13 +825,17 @@ example {
 export positional fn place_line(room: &Supplies.Supply, name: [u8], behind: [u8]) -> [u8] {
   let line = stack(Lists.List(u8))
   room.push_all(&line, room.joined(["table @", name, " u8 ["]))
-  let table = room.joined([mark, behind])
-  for k in 0..length(table) {
-    if k > 0 { room.push_all(&line, ", ") }
-    room.push_number(&line, table[k])
-  }
+  put_bytes(&room, &line, room.joined([mark, behind]))
   room.push_all(&line, "]\n")
   return line.used()
+}
+
+// Puts [bytes] behind [to] as the numbers of a table of PIR, with commas between them.
+positional fn put_bytes(room: &Supplies.Supply, to: &Lists.List(u8), bytes: [u8]) {
+  for k in 0..length(bytes) {
+    if k > 0 { room.push_all(&to, ", ") }
+    room.push_number(&to, bytes[k])
+  }
 }
 
 // Reads into [m] a module with a table that holds [mark] and [behind].

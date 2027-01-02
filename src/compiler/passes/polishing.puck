@@ -291,36 +291,25 @@ positional fn plans(d: &Desk, m: &Pir.Module, notes: &Supplies.Supply) {
   orders(&m, &notes, d.callees, &list)
   let place: &[u32] = notes.zeros(count)
   for nth in 0..list.count { Pools.note(&place, list.get(nth) else 0, nth) }
-  let spans: &[Spans.Span] = notes.zeros(count)
-  var callers: &[u32] = []
-  for round in 0..2 {
-    for k in 0..count {
-      let body = &d.bodies[k] else { break }
-      for step in body.steps {
-        if step.op != .call and step.op != .split { continue }
-        let row = (d.callees[step.symbol] else Scouting.Callee()).row
-        if row == 0 or (place[row - 1] else 0) >= (place[k] else 0) { continue }
-        let to = &spans[row - 1] else { continue }
-        if round == 0 {
-          to.count = sat(to.count + 1)
-          Pools.note(&d.waits, k, sat((d.waits[k] else 0) + 1))
-        } else {
-          Pools.note(&callers, u64(to.at) + to.count, k)
-          to.count = sat(to.count + 1)
-        }
-      }
+  // From each function to those that wait for it.
+  let edges = stack(Lists.List(Graphs.Edge))
+  for k in 0..count {
+    let body = &d.bodies[k] else { break }
+    for step in body.steps {
+      if step.op != .call and step.op != .split { continue }
+      let row = (d.callees[step.symbol] else Scouting.Callee()).row
+      if row == 0 or (place[row - 1] else 0) >= (place[k] else 0) { continue }
+      notes.push(&edges, Graphs.Edge(from = row - 1, to = k))
+      Pools.note(&d.waits, k, sat((d.waits[k] else 0) + 1))
     }
-    if round == 1 { break }
-    var at: u32 = 0
-    for k in 0..length(spans) {
-      let own = spans[k].count
-      spans[k] = Spans.Span(at = at)
-      at = sat(at + own)
-    }
-    callers = notes.zeros(at)
   }
-  d.calls = spans
-  d.callers = callers
+  let graph = stack(Graphs.Graph)
+  if not graph.build(edges = edges.used(), count = count, from = &notes.from) {
+    notes.mark_short()
+    return
+  }
+  d.calls = graph.ways
+  d.callers = graph.ends
   // The first ones of the order are taken first, which are the last ones of the list.
   for back in 0..list.count {
     let row = list.get(i64(list.count) - 1 - back) else { break }

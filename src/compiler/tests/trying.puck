@@ -16,6 +16,7 @@
 ///
 /// The cost is that of drawing each input once, and of the words of its frame.
 module Trying
+import Bits
 import Core
 import Corners
 import Domains
@@ -439,9 +440,7 @@ export positional fn plan(
 
 // How many of the registers of the inputs [i] are addresses.
 positional fn points_of(i: &Domains.Inputs) -> u32 {
-  var all: u32 = 0
-  for leaf in i.leaves.used() { if leaf.points { all = (all + 1) } }
-  return all
+  return count(for leaf in i.leaves.used() where leaf.points)
 }
 
 // The `example`, `property` or `identity` that the function [function] of [m] is, if it is one.
@@ -498,8 +497,9 @@ positional fn numbers_of(room: &Supplies.Supply, v: &Versions.Versions, symbol: 
         var number: u256 = n
         // The sign goes on in the higher bits.
         let is_low = not type.kind.is_integer() or type.kind.is_signed()
-        if is_low and bits > 0 and (number >> min(bits - min(bits, 1), 255)) & 1 != 0 {
-          number = number | (~0u256 << min(bits, 255))
+        if is_low and bits > 0 {
+          let extended = Bits.signed(number, bits)
+          if extended < 0 { number = wrap(u256(extended)) }
         }
         if made.count < most_numbers and not any(for one in made.used() { one == number }) { room.push(&made, number) }
       }
@@ -968,9 +968,7 @@ positional fn put_keeping(room: &Supplies.Supply, text: &Lists.List(u8), name: [
 
 // Puts [number] behind the numbers of the tables of [v].
 positional fn put_word(v: &Versions.Versions, number: u64) {
-  let bytes = stack([u8; 8])
-  Views.write_number(&bytes, 0, 8, number)
-  v.o.room.push_all(&v.o.m.data, bytes)
+  v.o.room.push_bytes(&v.o.m.data, number)
 }
 
 // Puts behind the numbers of the tables of [v] the words of [frame] that are not zero, as [put_copy] reads them, and

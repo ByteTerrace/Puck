@@ -1,5 +1,6 @@
 /// What stands behind a dot: a member, a lane, a variant, and what a type or another module has by a name.
 module Dotting
+import Assignments
 import Constructing
 import Calling
 import Constants
@@ -104,11 +105,7 @@ positional fn member(c: &Writing.Writer, found: Writing.Found, node: u32) -> Wri
     return Settling.place(&c, at, type, writes)
   }
   if is.form == .plain and is.lanes > 1 {
-    let nth: u32 = if name == "x" then 0
-        else if name == "y" then 1
-        else if name == "z" then 2
-        else if name == "w" then 3
-        else 9
+    let nth = Assignments.lane_of_name(name)
     if nth < is.lanes {
       let whole = Settling.load(&c, found, c.s.first(node))
       return Settling.lane(&c, whole, nth)
@@ -211,24 +208,14 @@ export positional fn is_scripted(c: &Writing.Writer, found: Writing.Found, name:
   return any(for one in c.s.parts(found.type) where one.name == run { Waiting.is_script(&c, one.type) })
 }
 
-/// Begins what is only done with a member that is there, and returns the construct.
+/// Begins what is only done with a member that is there, and returns the construct, which [Stirring.over] ends: nothing
+/// is done where the member is gone.
 export positional fn begin_nobody(c: &Writing.Writer, node: u32) -> u32 {
   let at = c.draft.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
   let _ = c.draft.enter(at)
   c.nobody = at
   c.missed = nowhere
   return at
-}
-
-/// Ends it. Nothing is done where the member is gone.
-export positional fn end_nobody(c: &Writing.Writer, at: u32) {
-  let d = &c.draft
-  d.leave(at, [])
-  d.end()
-  let _ = d.enter(at)
-  d.leave(at, [])
-  d.end()
-  let _ = d.close(at, [])
 }
 
 // The place that an assignment writes, if [node] is that or what it lies in.

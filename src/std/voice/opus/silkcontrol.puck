@@ -478,6 +478,15 @@ export positional fn init_encoder(ps_enc: &SilkStates.EncoderChannel) -> i32 {
   return ret
 }
 
+// Splits [x] into what a low pass of three taps keeps, in [lp], and the rest, in [hp]. Both are one sample behind [x].
+positional fn split_bands(x: [i16], lp: &[i16], hp: &[i16], count: i32) {
+  for n in 0..count {
+    let low_: i32 = OpusMaths.rshift_round(wrap(x[n] + i32(x[n + 2]) + (i32(x[n + 1]) << 1)), 2) else 0
+    lp[n] = wrap(low_) else { return }
+    hp[n] = wrap(x[n + 1] - low_) else { return }
+  }
+}
+
 // Find least-squares prediction gain for one signal based on another and quantize it
 positional fn stereo_find_predictor(
   ratio_q14: &[i32],
@@ -564,26 +573,14 @@ export positional fn stereo_lr_to_ms(
   OpusMaths.copy(&state_.s_mid, from_2, 2)
   let from_3 = side[frame_length..] else { return }
   OpusMaths.copy(&state_.s_side, from_3, 2)
-  // LP and HP filter mid signal
+  // LP and HP filter mid and side signal
   let lp_mid = stack([i16; 320])
   let hp_mid = stack([i16; 320])
-  for n in 0..frame_length {
-    sum_ = OpusMaths.rshift_round(
-      wrap(x1[mid_at + n] + i32(x1[mid_at + (n + 2)]) + (i32(x1[mid_at + (n + 1)]) << 1)),
-      2,
-    )
-        else 0
-    lp_mid[n] = wrap(sum_) else { return }
-    hp_mid[n] = wrap(x1[mid_at + (n + 1)] - sum_) else { return }
-  }
-  // LP and HP filter side signal
+  let mid = x1[mid_at..] else { return }
+  split_bands(mid, &lp_mid, &hp_mid, frame_length)
   let lp_side = stack([i16; 320])
   let hp_side = stack([i16; 320])
-  for n in 0..frame_length {
-    sum_ = OpusMaths.rshift_round(wrap(side[n] + i32(side[n + 2]) + (i32(side[n + 1]) << 1)), 2) else 0
-    lp_side[n] = wrap(sum_) else { return }
-    hp_side[n] = wrap(side[n + 1] - sum_) else { return }
-  }
+  split_bands(side, &lp_side, &hp_side, frame_length)
   // Find energies and predictors
   let is10ms_frame: i32 = if frame_length == 10 * fs_k_hz then 1 else 0
   var smooth_coef_q16: i32 = if is10ms_frame != 0 then 328 else 655        // 328 is 0.005 in Q16, 655 is 0.01 in Q16

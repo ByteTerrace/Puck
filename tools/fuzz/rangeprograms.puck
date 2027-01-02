@@ -3,7 +3,6 @@
 /// join what holds on each way. All that a drawn function can be handed is tried here, so what its numbers can be is
 /// counted and not reasoned.
 module RangePrograms
-import Arenas
 import Decisions
 import Lists
 import Shapes
@@ -727,9 +726,6 @@ positional fn draw_loop(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8
 
 // ---- The end
 
-// The names that the whole function knows are those that it made outside of its blocks.
-positional fn known(p: &Program) -> u32 { return p.count }
-
 // Claims of a name what is false for some of the calls that come here.
 positional fn write_claim(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
   let is_asked = d.is_so(35)
@@ -864,20 +860,7 @@ positional fn write_result(
 
 // Whether each of [shapes] stands in one of 24 programs of two functions, of which [from] is the first.
 positional fn has_all(shapes: [[u8]], from: u32 in 0..=9999) -> bool {
-  let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 1 << 18]))
-  let d = stack(Decisions.Decisions)
-  let seen = stack(Shapes.Seen(shapes = shapes))
-  for k in from..from + 24 {
-    arena.reset(0)
-    let room = stack(Supplies.Supply)
-    room.open(&arena.source)
-    d.begin(room, 1, k)
-    let text = stack(Lists.List(u8))
-    draw(&d, &room, &text, 2, 3)
-    Shapes.look(&seen, text.used())
-  }
-  return Shapes.has_all(&seen)
+  return Shapes.all_come(shapes, from, 24, (d, room, to) { draw(&d, &room, &to, 2, 3) })
 }
 
 // Among a few programs each shape comes, or a chance that went to nothing would leave it out in silence.

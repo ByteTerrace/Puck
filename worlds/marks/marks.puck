@@ -240,11 +240,7 @@ fn check_paper(own: &State) {
   for y in 0..rows {
     windows += popcount(own.wanted[y])
     if y > own.row or (y == own.row and own.phase == .printing) or own.wanted[y] == 0 { continue }
-    var exact = true
-    for x in 0..Press.wide {
-      if own.lit[y][x] != (((own.wanted[y] >> x) & 1) != 0) { exact = false break }
-    }
-    if exact { refunds += 1 }
+    if Press.mask_of(lit = own.lit[y]) == own.wanted[y] { refunds += 1 }
   }
   let available = windows / 3 + refunds + slots
   let booked = u64(own.paper) + own.dealt
@@ -273,7 +269,7 @@ fn open(own: &State) {
   own.target = (windows * 3 + 4) / 5
   own.straight = false
   own.score = 0
-  for kind in 0..Press.kinds { own.weights[kind] = first_weights[kind] }
+  own.weights = first_weights
   own.dealt = 0
   own.stamped = 0
   own.melted = 0
@@ -440,7 +436,7 @@ tick {
 
 fn record(own: &State, i: u32 in 0..slots, number: u32) {
   own.serial[i] = number
-  for k in 0..Press.kinds { own.dealt_with[i][k] = own.weights[k] }
+  own.dealt_with[i] = own.weights
 }
 
 fn check_offer(own: &State, i: u32 in 0..slots, index: u64, words: u32x2) {
@@ -469,8 +465,7 @@ fn check_offer(own: &State, i: u32 in 0..slots, index: u64, words: u32x2) {
 }
 
 fn check_windows(own: &State, r: u32 in 0..rows) {
-  var turned: u64 = 0
-  for x in 0..Press.wide { if own.lit[r][x] { turned = turned | (1u64 << x) } }
+  let turned = Press.mask_of(lit = own.lit[r])
   let filled = Bits.prefix_xor(marks = own.marks[r])
   if filled != turned { own.note(what = .windows, number = r, expected = turned, got = filled) }
 }

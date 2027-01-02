@@ -11,8 +11,10 @@ module Eclipse
 import Field
 import Bindings
 import Controls
+import Fnv
 import GamepadModels
 import Lattices
+import Multipliers
 import Random
 import Rates
 import Springs
@@ -635,7 +637,7 @@ fn play(own: &Game, legs: &[Table.Leg], roll: u32) {
         let gold = c.body.kind == .gold
         var slot: u32 in 0..5 = 1
         if not gold {
-          for j in 0..5 { if j != 1 and own.thrown[j] == none { slot = j break } }
+          slot = first(for j in 0..5 where j != 1 and own.thrown[j] == none) else 1
         }
         own.thrown[slot] = Throw(
           gold = gold,
@@ -687,7 +689,7 @@ const least_step: fixed64 = from_raw(1)
 
 fn mixed(sum: u32, word: i64) -> u32 {
   let lane: u64 = wrap(word)
-  let x: u64 = wrap((lane ^ sum) * 0x9E3779B97F4A7C15)
+  let x: u64 = wrap((lane ^ sum) * Multipliers.golden)
   return u32(x >> 32)
 }
 
@@ -732,7 +734,7 @@ export fn parting(a: Sums, b: Sums) -> Parting? {
   for i in 0..parts {
     if a.of[i] == b.of[i] { continue }
     var body: u32 = told_apart
-    if i < 2 { for k in 0..told_apart { if a.bodies[k] != b.bodies[k] { body = k break } } }
+    if i < 2 { body = first(for k in 0..told_apart where a.bodies[k] != b.bodies[k]) else told_apart }
     return Parting(part = Part(i), body = body)
   }
   return none
@@ -868,8 +870,8 @@ const field_text: [u8] = file("field.puck")
 const table_text: [u8] = file("table.puck")
 const cushion_text: [u8] = file("cushions.puck")
 fn stamp(text: [u8]) -> u64 {
-  var x: u64 = 14695981039346656037
-  for b in text { x = wrap((x ^ b) * 1099511628211) }
+  var x = Fnv.start
+  for b in text { x = Fnv.word(hash = x, word = b) }
   return x
 }
 

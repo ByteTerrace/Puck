@@ -5,6 +5,7 @@
 /// file can also have a standard MIDI file in its place, whose tracks go by a tempo of their own.
 module Songs
 import Opls
+import Views
 import Wads
 
 /// The samples in a second, those between two steps of a score, and those between two looks at a MIDI file.
@@ -198,7 +199,12 @@ positional fn release(s: &Song, place: u32) {
   key_off(&s, nth)
   s.voices[nth].channel = nobody
   s.voices[nth].note = 0
-  for i in place..17 { s.used[i] = s.used[i + 1] }
+  Views.copy_within(
+    items = &s.used,
+    to = u64(place),
+    from = u64(place) + 1,
+    count = sat(u64(voices_most - 1) - place),
+  ) else { }
   s.used_count = sat(s.used_count - 1)
   if s.free_count < voices_most {
     s.free[s.free_count] = nth
@@ -261,7 +267,7 @@ positional fn play_half(
 ) {
   if s.free_count == 0 { return }
   let nth = u32(s.free[0])
-  for i in 0..17 { s.free[i] = s.free[i + 1] }
+  Views.copy_within(items = &s.free, to = 0, from = 1, count = voices_most - 1)
   s.free_count = s.free_count - 1
   if s.used_count < voices_most {
     s.used[s.used_count] = nth

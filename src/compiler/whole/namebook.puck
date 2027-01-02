@@ -941,15 +941,11 @@ export positional fn blocker(b: &Book, at: u32) -> u32 {
 
 positional fn is_asked(b: &Book, text: [u8]) -> bool { return any(for one in b.words.used() { one == text }) }
 
-// The name in front of the dot that stands in front of the byte [at] of [text], or nothing.
-positional fn word_before(text: [u8], at: u32) -> [u8] {
+/// The name in front of the dot that stands in front of the byte [at] of [text], or nothing.
+export positional fn word_before(text: [u8], at: u32) -> [u8] {
   if at == 0 or (text[at - 1] else ' ') != '.' { return "" }
-  var from = at - 1
-  while from > 0 bound nowhere {
-    if not Texts.is_name_byte(c = text[from - 1] else ' ') { break }
-    from -= 1
-  }
-  return text[from..at - 1] else ""
+  let before = text[0..at - 1] else ""
+  return before[length(Texts.trimmed_end_where(before, (c) { Texts.is_name_byte(c = c) }))..] else ""
 }
 
 /// How the use of a [NameTable.Line] is told.

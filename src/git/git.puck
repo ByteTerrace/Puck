@@ -308,15 +308,7 @@ positional fn is_here(r: &Repository, why: &GitTroubles.Trouble) -> bool {
   // Of a worktree beside the first, Git passes over what is said for that one.
   if r.git != r.common and not r.config.is_on("extensions.worktreeconfig", false) { return true }
   let there = r.whole(elsewhere, r.git)
-  let a = stack(Services.Seen)
-  let b = stack(Services.Seen)
-  let disk = stack(SystemErrors.Failure)
-  let is_same = FileSystem.look_at(there, true, &a, &disk)
-      and FileSystem.look_at(r.top, true, &b, &disk)
-      and a.number != 0
-      and a.number == b.number
-      and a.disk == b.disk
-  if there == r.top or is_same { return true }
+  if there == r.top or GitFiles.is_one_file(there, r.top) { return true }
   return GitTroubles.refuse(&why, .not_supported, "the files of this repository lie elsewhere (core.worktree)", there)
 }
 
@@ -380,10 +372,8 @@ export positional fn set_shallow(r: &Repository, all: [GitIds.Id], why: &GitTrou
     lock.drop()
     return false
   }
-  let now = r.store.shallow.used()
   // Both stand in one order.
-  if length(now) != was.count
-      or any(for i in 0..length(now) { now[i].number != (was.used()[i] else GitIds.Id()).number }) {
+  if r.store.shallow.used() != was.used() {
     lock.drop()
     return GitTroubles.refuse(&why, .changed, "another program has cut the history meanwhile", path)
   }
@@ -505,9 +495,7 @@ export positional fn begin_new(
   var is_there = FileSystem.kind_of(place, &disk) != .absent
   if shape.is_bare { is_there = is_git(&r.room, place, &why) else { return false } }
   if is_there { return GitTroubles.refuse(&why, .refused, "there is a repository already", place) }
-  let chance = stack([u8; 8])
-  if Startup.random(to = chance) != 0 { store(u64, chance, Startup.now()) }
-  let draft = r.room.joined(stack([top, "/.git.puck-", r.room.hex(chance)]))
+  let draft = r.room.joined(stack([top, "/.git.puck-", GitFiles.random_name(&r.room)]))
   if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", top) }
   let _ = GitFiles.kind_at(top, &why) else { return false }
   r.made = GitFiles.first_missing(r.room.copy(top))

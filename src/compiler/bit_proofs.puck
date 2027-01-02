@@ -34,6 +34,7 @@ import Solver
 import Spans
 import Supplies
 import Unknowns
+import Views
 import Ways
 
 const nowhere: u32 = Pir.nowhere
@@ -1507,15 +1508,16 @@ positional fn told_loop(m: &Pir.Module, w: &Walk, f: &Frame, step: Pir.Step, fro
       return none
     }
     for v in Pir.reads(of = &f.body, step = one) {
-      let is_there = any(for had in met.used() { had == v })
-      var nth: u32 = 0
-      if is_there {
-        while met.get(nth) != v bound nowhere { nth += 1 }
-      } else {
-        while nth < from.count and from.get(nth) != v bound nowhere { nth += 1 }
-        if nth == from.count { room.push(&from, v) }
+      let had: u32 = first_position(for one in met.used() where one == v) else nowhere
+      var nth = had
+      if had == nowhere {
+        nth = first_position(for one in from.used() where one == v) else nowhere
+        if nth == nowhere {
+          nth = from.count
+          room.push(&from, v)
+        }
       }
-      room.push(&all, wrap(2 * nth + (if is_there then 1 else 0)))
+      room.push(&all, wrap(2 * nth + (if had != nowhere then 1 else 0)))
     }
     for region in stack([one.region, one.other]) {
       if region == 0 { continue }
@@ -1862,11 +1864,7 @@ positional fn looked_up(m: &Pir.Module, w: &Walk, step: Pir.Step, at: Spans.Span
   var all = Circuits.number(&c, 0, wide)
   for k in 0..table.count {
     if let only = index { if only != k { continue } }
-    var bits: u256 = 0
-    for i in 0..bytes {
-      let byte = m.data.get(u64(table.at) + u64(k) * bytes + i) else 0
-      bits = bits | (u256(byte) << (8 * i))
-    }
+    let bits = Views.read_number(m.data.used(), u64(table.at) + u64(k) * bytes, bytes, 0u256)
     let is_it = Circuits.same(&c, at, Circuits.number(&c, k, at.count))
     all = Circuits.chosen(&c, is_it, Circuits.number(&c, bits, wide), all)
   }

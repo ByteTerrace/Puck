@@ -236,7 +236,7 @@ fn headings(
     }
     next[i] = steering.desired * 1.5
   }
-  for i in 0..length(next) { own.velocity[i] = next[i] }
+  Views.copy_items(to = &own.velocity, from = next)
   return true
 }
 
@@ -280,7 +280,7 @@ tick {
       failed = true
     }
   }
-  for j in 0..350 { crowd[j] = 0 }
+  crowd = 0
   safe = 0
   for i in 0..active {
     let p = fly(walls = house.walls[..], p = swarm[i].position, velocity = velocity[i])

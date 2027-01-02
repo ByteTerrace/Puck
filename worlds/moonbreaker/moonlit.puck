@@ -1,6 +1,7 @@
 /// One light that moves, and everything that is in its way. A map by angle around the lantern says how far the light
 /// gets, and each point of the air asks it, so hundreds of moths each throw a shadow through the whole picture.
 module Moonlit
+import Headings
 import Lattices
 import Perlin
 import Cels
@@ -224,14 +225,12 @@ pass rubble: graphics(screen, blend = over) {
     let c = piece(k = n)
     let local = square[i] * 0.3
     let turn = age * (chance(n = n + 100) - 0.5) * 0.9
-    let s = sin_turns(turn)
-    let t = cos_turns(turn)
     let out = c * (3 + 6 * chance(n = n + 200)) + ((chance(n = n + 300) - 0.5) * 5, 3 * chance(n = n + 400))
     let at = shown(game.moon)
         + c * size
         + out * age
         - (0, 4.2) * age * age
-        + (local.x * t - local.y * s, local.x * s + local.y * t) * size
+        + Headings.rotate_vector(h = Headings.from_angle(turns = turn), v = local) * size
     (
       on_screen(
         p = at,

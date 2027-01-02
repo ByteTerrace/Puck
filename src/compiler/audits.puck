@@ -20,6 +20,7 @@ import Polynomials
 import Spans
 import Supplies
 import Unknowns
+import Views
 import Ways
 
 /// The most inputs.
@@ -93,7 +94,7 @@ export struct Audit {
 }
 
 /// The inputs that there are.
-export positional fn all(a: &Audit) -> u64 { return if a.count == 0 then 0 else greatest(u64) >> (64 - a.count) }
+export positional fn all(a: &Audit) -> u64 { return Bits.low_mask(count = a.count) }
 
 /// Has [a] be at the beginning of a walk.
 export positional fn begin(a: &Audit) {
@@ -111,30 +112,14 @@ export positional fn set(a: &Audit, bit: u32) -> u64 {
 // has none of is 0.
 struct Slices { parts: [u64; most_bits] count: u32 in 0..=most_bits }
 
-const low_halves: [u64; 6] = [
-  0x00000000FFFFFFFF, 0x0000FFFF0000FFFF, 0x00FF00FF00FF00FF, 0x0F0F0F0F0F0F0F0F, 0x3333333333333333, 0x5555555555555555
-]
-
-// Has bit `i` of word `j` of the block [nth] be what bit `j` of word `i` was. That makes numbers of bits, and bits of
-// numbers.
-positional fn turn(of: &Slices, nth: u32 in 0..most_bits / most_inputs) {
-  for stage in 0..6u32 {
-    let far = 32u32 >> stage
-    let mask = low_halves[stage]
-    for k in 0..32u32 {
-      let one = most_inputs * nth + ((((k & ~(far - 1)) << 1) & 63) | (k & (far - 1)))
-      let other = one | far
-      let x = of.parts[one] else { return }
-      let y = of.parts[other] else { return }
-      let moves = ((x >> far) ^ y) & mask
-      of.parts[one] = x ^ (moves << far) else { return }
-      of.parts[other] = y ^ moves else { return }
-    }
-  }
-}
-
+// Has bit `i` of word `j` of each block of 64 words be what bit `j` of word `i` was. That makes numbers of bits, and
+// bits of numbers.
 positional fn turn_all(of: &Slices) {
-  for nth in 0..most_bits / most_inputs { if nth * most_inputs < of.count { turn(&of, nth) } }
+  for nth in 0..most_bits / most_inputs {
+    if nth * most_inputs >= of.count { break }
+    let block = &of.parts[nth * most_inputs..][0..most_inputs] else { break }
+    Bits.transpose(block)
+  }
 }
 
 positional fn slice(a: &Audit, c: &Circuits.Circuit, word: Spans.Span, to: &Slices) {
@@ -269,12 +254,7 @@ positional fn element(a: &Audit, symbol: u32, index: u256) -> u256 {
   let table = first(for it in a.module.tables.used() where it.name == symbol) else Pir.Table()
   if index >= table.count { return 0 }
   let bytes = table.type.kind.bytes()
-  var made: u256 = 0
-  for k in 0..bytes {
-    let byte = a.module.data.get(u64(table.at) + wrap(u64(index)) * bytes + k) else 0
-    made = made | (u256(byte) << (8 * k))
-  }
-  return made
+  return Views.read_number(a.module.data.used(), u64(table.at) + wrap(u64(index)) * bytes, bytes, 0u256)
 }
 
 // How many numbers of [kind] so many bits have.

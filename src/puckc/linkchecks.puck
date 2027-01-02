@@ -188,8 +188,7 @@ positional fn name_of(words: [u8], w: &Texts.Writer) {
 // Whether a heading of [text] has the name [name]. One whose words were there before has `-1`, `-2` and so on behind it.
 positional fn has_heading(text: [u8], name: [u8]) -> bool {
   // Which of the headings with the same words is meant, if the end of [name] counts them.
-  var dash: u64 = 0
-  for i in 0..length(name) { if name[i] == '-' { dash = i } }
+  let dash = Texts.last_position(name, '-') else 0
   let nth: u64? = if dash == 0 then none else Texts.parse_u64(text = name[dash + 1..] else "")
   var before: u64 = 0
   let r = stack(Texts.Cursor(rest = text))

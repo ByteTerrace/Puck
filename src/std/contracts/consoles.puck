@@ -441,9 +441,7 @@ export positional fn proof(
 
 /// Whether two proofs are the same, in a time that says nothing of where they differ.
 export positional fn is_same(a: [u8; 32], b: [u8; 32]) -> bool {
-  var differs: u8 = 0
-  for i in 0..32 { differs = differs | (a[i] ^ b[i]) }
-  return differs == 0
+  return reveal(Views.equal_secret(a = a[..], b = b[..]))
 }
 
 property(secret: [u8; secret_bytes], channel: [u8; secret_bytes], node: [u8; secret_bytes], at: u32 in 0..32) {

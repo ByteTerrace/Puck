@@ -7,8 +7,6 @@ import Lists
 import Supplies
 import Texts
 
-positional fn say(r: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) { r.push_all(&to, text) }
-
 // The general registers by their numbers, those of 8 bytes and those of 1. The names of 4 and 2 bytes are the first ones
 // with an e for the r, and without it.
 const names = "rax rcx rdx rbx rsp rbp rsi rdi "
@@ -63,31 +61,31 @@ positional fn put_number(r: &Supplies.Supply, to: &Lists.List(u8), value: i64, s
 // The mask of [i] that says which lanes it gives, and whether the others become zero.
 positional fn put_veil(r: &Supplies.Supply, to: &Lists.List(u8), i: Instructions.Step) {
   if i.veil & Instructions.masked == 0 { return }
-  say(&r, &to, " {k")
+  r.push_all(&to, " {k")
   r.push_number(&to, i.veil & Instructions.masked)
-  say(&r, &to, if i.veil & Instructions.zeroing != 0 then "} {z}" else "}")
+  r.push_all(&to, if i.veil & Instructions.zeroing != 0 then "} {z}" else "}")
 }
 
 positional fn put_register(r: &Supplies.Supply, to: &Lists.List(u8), number: u8, bytes: u8, vector: bool) {
   if vector {
-    say(&r, &to, if bytes == 32 then "ymm" else if bytes == 64 then "zmm" else "xmm")
+    r.push_all(&to, if bytes == 32 then "ymm" else if bytes == 64 then "zmm" else "xmm")
     r.push_number(&to, number)
   } else if number >= 8 {
-    say(&r, &to, "r")
+    r.push_all(&to, "r")
     r.push_number(&to, number)
-    say(&r, &to, if bytes == 1 then "b" else if bytes == 2 then "w" else if bytes == 4 then "d" else "")
+    r.push_all(&to, if bytes == 1 then "b" else if bytes == 2 then "w" else if bytes == 4 then "d" else "")
   } else if bytes == 1 {
-    say(&r, &to, Instructions.word(low_names, number))
+    r.push_all(&to, Instructions.word(low_names, number))
   } else {
     let name = Instructions.word(names, number)
-    if bytes == 4 { say(&r, &to, "e") }
-    say(&r, &to, if bytes == 8 then name else name[min(1, length(name))..])
+    if bytes == 4 { r.push_all(&to, "e") }
+    r.push_all(&to, if bytes == 8 then name else name[min(1, length(name))..])
   }
 }
 
 // Where an operand leads: by [name], if the code refers to something that has one, or by its distance from [origin].
 positional fn put_place(r: &Supplies.Supply, to: &Lists.List(u8), place: i64, origin: u32, name: [u8]) {
-  if length(name) > 0 { say(&r, &to, name) } else { put_offset(&r, &to, wrap(place - origin)) }
+  if length(name) > 0 { r.push_all(&to, name) } else { put_offset(&r, &to, wrap(place - origin)) }
 }
 
 // The memory that [i] names, of [bytes] bytes, or 0 for an address alone.
@@ -104,8 +102,7 @@ positional fn put_memory(
     if bytes >= 16 {
       r.push(&to, if bytes == 16 then 'x' else if bytes == 32 then 'y' else 'z')
     }
-    say(
-      &r,
+    r.push_all(
       &to,
       if bytes == 1 then "byte"
           else if bytes == 2 then "word"
@@ -113,51 +110,51 @@ positional fn put_memory(
           else if bytes == 8 then "qword"
           else "mmword",
     )
-    say(&r, &to, " ptr ")
+    r.push_all(&to, " ptr ")
   }
-  say(&r, &to, "[")
+  r.push_all(&to, "[")
   if i.base == Instructions.no_register {
-    say(&r, &to, "rip + ")
+    r.push_all(&to, "rip + ")
     put_place(&r, &to, i.disp, origin, name)
   } else {
     put_register(&r, &to, i.base, 8, false)
     if i.index != Instructions.no_register {
-      say(&r, &to, " + ")
+      r.push_all(&to, " + ")
       if i.scale > 1 {
         r.push_number(&to, i.scale)
-        say(&r, &to, "*")
+        r.push_all(&to, "*")
       }
       put_register(&r, &to, i.index, 8, false)
     }
     if i.disp != 0 {
-      say(&r, &to, if i.disp < 0 then " - " else " + ")
+      r.push_all(&to, if i.disp < 0 then " - " else " + ")
       put_offset(&r, &to, u64(abs(i128(i.disp)) & 0xFFFFFFFFFFFFFFFF))
     }
   }
-  say(&r, &to, "]")
+  r.push_all(&to, "]")
 }
 
 /// Puts the text of [i] at the end of [to]. A place in the code is told by its distance from [origin], or by [name] if
 /// that is not empty: what the instruction refers to outside itself.
 export fn write(r: &Supplies.Supply, to: &Lists.List(u8), i: Instructions.Step, origin: u32, name: [u8]) {
   let row = Instructions.rows[i.row] else { return }
-  say(&r, &to, name_of(i, stack([u8; longest_name])))
+  r.push_all(&to, name_of(i, stack([u8; longest_name])))
   var between = " "
   for k in 0..4 {
     let field = u8((row.operands >> (16 * k)) & 0xFF)
     let width = u8((row.operands >> (16 * k + 8)) & 0xFF)
     // Without VEX its register is the first operand, and is not said again.
     if field == 0 or (field == 'v' and not i.vex and not i.evex) { continue }
-    say(&r, &to, between)
+    r.push_all(&to, between)
     between = ", "
     let is_element = width == 'B' or width == 'H' or width == 'S' or width == 'D'
     let bytes = if is_element then i.vector else Instructions.bytes_of(width, i.vector, i.wide)
     if field == 'm' and i.memory {
       put_memory(&r, &to, i, if width == '0' then 0 else if is_element then bytes else i.size, origin, name)
       if i.veil & Instructions.spread != 0 {
-        say(&r, &to, "{1to")
+        r.push_all(&to, "{1to")
         r.push_number(&to, i.vector / max(i.size, 1))
-        say(&r, &to, "}")
+        r.push_all(&to, "}")
       }
     } else if field == 'i' {
       put_number(&r, &to, i.immediate, i.size)
@@ -172,7 +169,7 @@ export fn write(r: &Supplies.Supply, to: &Lists.List(u8), i: Instructions.Step, 
           else if field == 'z' then 0
           else i.rm
       if width == 'k' {
-        say(&r, &to, "k")
+        r.push_all(&to, "k")
         r.push_number(&to, number)
       } else {
         put_register(&r, &to, number, bytes, width > '9')

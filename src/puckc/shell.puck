@@ -857,9 +857,9 @@ example {
   forbidden("/w/out", "/w", "") == ""
 }
 
-positional fn digest_of(path: [u8]) -> u64 {
+positional fn digest_of(text: [u8]) -> u64 {
   let digest = stack([u8; Xxh128.digest_bytes])
-  Xxh128.hash(data = path, out = digest)
+  Xxh128.hash(data = text, out = digest)
   return load(u64, digest[0..size(u64)])
 }
 
@@ -1044,10 +1044,8 @@ unsafe { cell listed }
 
 // Says these three, unless it did so a moment ago.
 positional fn say_listed(m: &Shell, first: [u8], path: [u8], last: [u8]) {
-  let digest = stack([u8; Xxh128.digest_bytes])
   let text = m.room.joined([first, if path == "" then "." else path, last, "\n"])
-  Xxh128.hash(data = text, out = digest)
-  let own = load(u64, digest[0..size(u64)])
+  let own = digest_of(text)
   let before = unsafe { &Listed(address(listed)) }
   if any(for one in before.last { one == own }) { return }
   before.last[before.next % length(before.last)] = own
@@ -1421,16 +1419,20 @@ example {
   Texts.ends_with(text = w.written() else "", end = "Tides by word 1, and more\n")
 }
 
-// Writes [bytes] in MiB with one place behind the point.
+// [bytes] in MiB with one place behind the point.
+positional fn mib(bytes: u64, to: &[u8; Texts.longest_number]) -> [u8] {
+  return Texts.decimal_steps(sat(bytes * 10) / (1 << 20), 1, to)
+}
+
 positional fn write_mib(w: &Texts.Writer, bytes: u64) {
-  w.write(Texts.decimal_steps(sat(bytes * 10) / (1 << 20), 1, stack([u8; Texts.longest_number])))
+  w.write(mib(bytes, stack([u8; Texts.longest_number])))
   w.write(" MiB")
 }
 
 // One line of [tell_memory], in MiB with one place behind the point.
 positional fn say_held(m: &Shell, title: [u8], now: u64, most: u64) {
-  let first = Texts.decimal_steps(sat(now * 10) / (1 << 20), 1, stack([u8; Texts.longest_number]))
-  let last = Texts.decimal_steps(sat(most * 10) / (1 << 20), 1, stack([u8; Texts.longest_number]))
+  let first = mib(now, stack([u8; Texts.longest_number]))
+  let last = mib(most, stack([u8; Texts.longest_number]))
   warn(m.room.joined(["  ", title, ": ", first, " MiB, ", last, " MiB\n"]))
 }
 

@@ -924,14 +924,11 @@ positional fn migration(w: &Maker, k: u32) -> [u8] {
 
 // By which a plan knows that the state of the block [key] was taken over by a `migrate` that says [said].
 positional fn migrated_mark(w: &Maker, key: [u8], said: [u8]) -> [u8] {
-  let mark = stack(Lists.List(u8))
-  w.room.push_all(&mark, "puck.migrated.v1\0")
-  let two = stack([u8; 2])
-  store(u16, two, wrap(u16(length(key))))
-  w.room.push_all(&mark, two)
-  w.room.push_all(&mark, key)
-  w.room.push_all(&mark, said)
-  return digest(&w, mark.used())
+  let mark = stack(Pens.Pen)
+  mark.write(&w.room.from)
+  Composing.write_mark(&mark, key, said)
+  if not mark.is_whole() { w.room.mark_short() }
+  return digest(&w, mark.text.used())
 }
 
 // Tells what is wrong with the declaration of the home number [own], among the messages of the program.
@@ -1283,7 +1280,8 @@ positional fn numbers_said(w: &Maker, own: [Change]) -> [u8] {
     w.room.push(&said, 0)
     w.room.push_number(&said, wrap(u32(length(one.values))))
     w.room.push(&said, 0)
-    for value in one.values { put_bits(&w.room, &said, value.bits()) }
+    // As many bytes for each number, so that where one ends does not hang on it.
+    for value in one.values { w.room.push_bytes(&said, value.bits()) }
   }
   return said.used()
 }
@@ -1311,22 +1309,6 @@ example {
   key_of(&w, 0, said) == w.room.joined(["North", said])
   key_of(&w, 1, said) == w.room.joined(["South", said])
   not w.room.short
-}
-
-// Puts the number [bits] behind [to] in as many bytes for each number, so that where one ends does not hang on it.
-positional fn put_bits(room: &Supplies.Supply, to: &Lists.List(u8), bits: u256) { room.push_bytes(&to, bits) }
-
-// Numbers whose halves written one behind the other in digits would be the same text.
-example {
-  let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 1024]))
-  let room = stack(Supplies.Supply)
-  room.open(&arena.source)
-  let one = stack(Lists.List(u8))
-  let other = stack(Lists.List(u8))
-  put_bits(&room, &one, (23 << 64) | 1)
-  put_bits(&room, &other, (3 << 64) | 12)
-  one.count == 32 and one.used() != other.used()
 }
 
 // Makes the code of a sheet with the numbers [own]: for that long the inputs of the module have them.
@@ -2243,9 +2225,7 @@ positional fn shader(w: &Maker, v: &Versions.Versions, symbol: u32, order: Order
   let bytes: [u8] = if text then made.text else view_as([u8], made.words)
   let own = w.room.copy(bytes)
   let name_of = digest(&w, own)
-  if not any(for one in w.images.used() { one.digest == name_of }) {
-    w.room.push(&w.images, Image(digest = name_of, bytes = own))
-  }
+  keep_once(&w, name_of, own)
   return name_of
 }
 

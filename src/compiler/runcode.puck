@@ -672,20 +672,21 @@ positional fn ends_run(m: &Maker, k: u64) {
 
 // A read-only constant word (never copied into the frame unless [in_frame] promotes it).
 positional fn ro_constant(m: &Maker, number: u64, from: &Memory.Source) -> u32 {
-  let pool = m.ro_pool.used()
-  let first: u32 = sat(m.ro_pool.count - looked_at)
-  for n in first..u32(length(pool)) { if pool[n] == number { return wrap(ro_tag + n) } }
-  if not Growable.push(to = &m.ro_pool, item = number, from = &from) { m.is_short = true }
-  return wrap(ro_tag + m.ro_pool.count - 1)
+  return m.pooled(&m.ro_pool, ro_tag, number, &from)
 }
 
 // A constant word copied into the frame at call entry.
 positional fn constant(m: &Maker, number: u64, from: &Memory.Source) -> u32 {
-  let pool = m.frame_pool.used()
-  let first: u32 = sat(m.frame_pool.count - looked_at)
-  for n in first..u32(length(pool)) { if pool[n] == number { return wrap(frame_pool_tag + n) } }
-  if not Growable.push(to = &m.frame_pool, item = number, from = &from) { m.is_short = true }
-  return wrap(frame_pool_tag + m.frame_pool.count - 1)
+  return m.pooled(&m.frame_pool, frame_pool_tag, number, &from)
+}
+
+// The slot of [number] in [pool], under [tag]: that of one among the last words there, or of one that is put behind them.
+positional fn pooled(m: &Maker, pool: &Lists.List(u64), tag: u32, number: u64, from: &Memory.Source) -> u32 {
+  let all = pool.used()
+  let first: u32 = sat(pool.count - looked_at)
+  for n in first..u32(length(all)) { if all[n] == number { return wrap(tag + n) } }
+  if not Growable.push(to = &pool, item = number, from = &from) { m.is_short = true }
+  return wrap(tag + pool.count - 1)
 }
 
 // The value of [slot] if it is a single-word constant in `ro_pool`.

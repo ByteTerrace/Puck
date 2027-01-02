@@ -6,10 +6,12 @@
 /// number, or so many bytes past something without a name. So it sees that a load reads what was stored before, and how
 /// a comparison ends whose sides it knows.
 module Pipelines
+import Bits
 import Cores
 import Instructions
 import Lists
 import Supplies
+import Views
 
 /// So many past an unknown value, which has a number of its own, or past nothing (0): then it is the number itself.
 export struct Past { of: i64 = 0 by: i64 = 0 }
@@ -152,7 +154,7 @@ export positional fn begin(s: &State, slot: u32, fooled: bool) {
   s.started = slot
   s.filled = slot
   s.fooled = fooled
-  for k in 0..96 { s.queue[k] = -1 }
+  s.queue = -1
   for k in 0..16 { s.wrote_to[k] = -1 - i64(k) }
   begin_known(&s)
 }
@@ -160,7 +162,7 @@ export positional fn begin(s: &State, slot: u32, fooled: bool) {
 positional fn begin_known(s: &State) {
   for k in 0..16 { s.registers[k] = Past(of = i64(k) + 1) }
   for k in 0..words { s.words[k] = Word() }
-  for k in 0..limits { s.limited[k] = 0 }
+  s.limited = 0
   s.compared = Compared()
 }
 
@@ -731,7 +733,7 @@ positional fn free(s: &State, places: u32, from: i64, count: u32, levels: bool) 
   while true bound greatest(u32) {
     var left = places
     while left != 0 bound Cores.units + 8 {
-      var one: u32 = left & wrap(0 - left)
+      var one: u32 = Bits.lowest_bit(x = left)
       if levels {
         for k in 0..Cores.units {
           let other = 1u32 << (k & 31)
@@ -804,8 +806,7 @@ positional fn queue(m: &Machine, s: &State, places: u32, counts: u32) -> Spot {
       }
     }
     if best.unit != 0 {
-      let which: u32 = if best.unit == 1 then 0 else if best.unit == 2 then 1 else if best.unit == 4 then 2 else 3
-      wrap(s.took += 1u32 << (4 * which))
+      wrap(s.took += 1u32 << (4 * min(tzcnt(best.unit), 3)))
       return best
     }
     if places & 15 == 0 { return best }
@@ -1083,27 +1084,17 @@ export positional fn leaves(m: &Machine, s: &State, again: u32) {
 // It is the last one now.
 positional fn since(s: &State, jump: u32) -> u32 {
   let count = min(s.jumps, length(s.jumped))
-  var there = count
-  for k in 0..count {
-    if s.jumped[k] == jump {
-      there = k
-      break
-    }
-  }
+  let there: u32 = first_position(for it in s.jumped[0..count] where it == jump) else count
   if there == count { s.jumps = min(count + 1, length(s.jumped)) }
-  var k = min(there, length(s.jumped) - 1)
-  while k > 0 bound 256 {
-    s.jumped[k] = s.jumped[k - 1]
-    k -= 1
-  }
+  let moved = min(there, length(s.jumped) - 1)
+  Views.copy_within(items = &s.jumped, to = 1, from = 0, count = moved) else { return there }
   s.jumped[0] = jump
   return there
 }
 
 /// How many jumps were taken since [goes] or [passes] was told of [mark], which is no place in the code.
 export positional fn jumps_since(s: &State, mark: u32) -> u32 in 0..=256 {
-  for k in 0..min(s.jumps, length(s.jumped)) { if s.jumped[k] == mark { return k } }
-  return length(s.jumped)
+  return first_position(for it in s.jumped[0..min(s.jumps, length(s.jumped))] where it == mark) else length(s.jumped)
 }
 
 /// Puts [mark] where a jump would stand that was taken now.
@@ -1114,19 +1105,11 @@ export positional fn marks(s: &State, mark: u32) { let _ = since(&s, mark) }
 export positional fn passes(s: &State, count: u32, mark: u32) {
   let had = min(s.jumps, length(s.jumped))
   let gone = if mark == 0 then 0 else min(jumps_since(&s, mark) + 1, had)
-  let before = stack([u32; 256])
-  before = s.jumped
   let new = min(count, length(s.jumped))
-  s.jumps = 0
-  for k in 0..length(s.jumped) {
-    if k < new {
-      s.jumped[k] = 0
-      s.jumps = k + 1
-    } else if k - new + gone < had {
-      s.jumped[k] = before[k - new + gone]
-      s.jumps = k + 1
-    }
-  }
+  let kept = min(sat(had - gone), length(s.jumped) - new)
+  Views.copy_within(items = &s.jumped, to = new, from = gone, count = kept) else { return }
+  for k in 0..new { s.jumped[k] = 0 }
+  s.jumps = new + kept
 }
 
 /// The last jump was guessed wrong, and the right code comes [more] cycles later than behind others.
@@ -1200,6 +1183,19 @@ export positional fn join(m: &Machine, a: &State, b: &State) {
 
 // ---- What a Steam Deck took
 
+// Runs the instructions of [code] once, one after the other. Returns `false` where one cannot be read or has no price.
+positional fn once_through(m: &Machine, s: &State, code: [u8]) -> bool {
+  var at: u32 = 0
+  while at < length(code) bound 64 {
+    let step = stack(Instructions.Step)
+    step = Instructions.read(code, at) else { return false }
+    let price = Cores.timing(&m.core, &step) else { return false }
+    run(&m, &s, &step, price)
+    at = step.next
+  }
+  return true
+}
+
 // The cycles, in tenths, that each of many copies of [code] takes on [core] in a row.
 positional fn each_of(core: Cores.Core, code: [u8]) -> i64 {
   let m = stack(Machine(core = core))
@@ -1208,14 +1204,7 @@ positional fn each_of(core: Cores.Core, code: [u8]) -> i64 {
   var half: u64 = 0
   for turn in 0..40 {
     if turn == 20 { half = cycles(&s) }
-    var at: u32 = 0
-    while at < length(code) bound 64 {
-      let step = stack(Instructions.Step)
-      step = Instructions.read(code, at) else { return -1 }
-      let price = Cores.timing(&m.core, &step) else { return -1 }
-      run(&m, &s, &step, price)
-      at = step.next
-    }
+    if not once_through(&m, &s, code) { return -1 }
   }
   return i64(sat(cycles(&s) - half) / 2)
 }
@@ -1225,14 +1214,7 @@ positional fn left_in_eax(code: [u8]) -> i64 {
   let m = stack(Machine)
   let s = stack(State)
   begin(&s, 0, false)
-  var at: u32 = 0
-  while at < length(code) bound 64 {
-    let step = stack(Instructions.Step)
-    step = Instructions.read(code, at) else { return -1 }
-    let price = Cores.timing(&m.core, &step) else { return -1 }
-    run(&m, &s, &step, price)
-    at = step.next
-  }
+  if not once_through(&m, &s, code) { return -1 }
   return if is_number(s.registers[0]) then s.registers[0].by else -1
 }
 

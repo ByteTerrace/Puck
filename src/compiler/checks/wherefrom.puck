@@ -7,8 +7,8 @@
 module WhereFrom
 import Abodes
 import Growable
-import Indexes
 import Lists
+import Maps
 import Memory
 import Spans
 import Summaries
@@ -23,15 +23,15 @@ const most_shown: u32 = 2
 /// which the memory of a view may be, or that of the views that may show the same, itself among them.
 export enum Which: u8 { copies = 0 givers = 1 views = 2 }
 
-/// One question and where its answer lies.
-export struct Row { type: u32 = 0 which: Which = .copies path: u128 = 0 ways: Spans.Span = Spans.Span() }
+/// One question: about which way in which type, and which list. The way is in two halves, so that no bytes lie between
+/// the members.
+export struct Question { low: u64 high: u64 type: u32 which: u32 }
 
 /// What was asked so far.
 export struct Known {
   room: Supplies.Supply
-  rows: Lists.List(Row)
+  answers: Maps.Map(Question, Spans.Span)  // Where in [ways] the answer to each lies.
   ways: Lists.List(u128)
-  index: Indexes.Index
   facts: u32               // How many facts there were.
 }
 
@@ -43,12 +43,10 @@ export positional fn open(k: &Known, from: &Memory.Source) {
 }
 
 positional fn forget(k: &Known) {
-  let rows = stack(Lists.List(Row))
-  k.rows = rows
+  let answers = stack(Maps.Map(Question, Spans.Span))
+  k.answers = answers
   let ways = stack(Lists.List(u128))
   k.ways = ways
-  let index = stack(Indexes.Index)
-  k.index = index
 }
 
 /// The ways to the places of which the source at [path] in memory of [type] may be a copy, and first that itself.
@@ -124,9 +122,8 @@ positional fn along_facts(
 
 positional fn has(all: &Lists.List(u128), way: u128) -> bool { return any(for one in all.used() { one == way }) }
 
-positional fn of_row(type: u32, path: u128, which: Which, seed: u64) -> u64 {
-  let words: u64x4 = (type, wrap(path & 0xFFFFFFFFFFFFFFFF), wrap(path >> 64), u8(which))
-  return hash(words, seed)
+positional fn question(type: u32, path: u128, which: Which) -> Question {
+  return Question(low = wrap(path), high = wrap(path >> 64), type = type, which = u32(which))
 }
 
 positional fn known(k: &Known, facts: &Summaries.Shapes, type: u32, path: u128, which: Which) -> [u128]? {
@@ -135,30 +132,14 @@ positional fn known(k: &Known, facts: &Summaries.Shapes, type: u32, path: u128, 
     forget(&k)
     return none
   }
-  let rows: [Row] = k.rows.used()
-  let at = k.index.find(
-    hash = (seed) { of_row(type, path, which, seed) },
-    same = (n) { is_row(rows[n] else Row(), type, path, which) },
-  ) else { return none }
-  return (rows[at] else Row()).ways.view(k.ways.used()) else []
-}
-
-positional fn is_row(one: Row, type: u32, path: u128, which: Which) -> bool {
-  return one.type == type and one.path == path and one.which == which
+  let ways = k.answers.get(question(type, path, which)) else { return none }
+  return ways.view(k.ways.used()) else []
 }
 
 positional fn note(k: &Known, type: u32, path: u128, which: Which, all: [u128]) -> [u128] {
-  let next: u32 in 0..=Indexes.most = k.rows.count else { return all }
-  let rows: [Row] = k.rows.used()
-  let found: u32? = Growable.find_or_insert(
-    into = &k.index,
-    hash = (seed) { of_row(type, path, which, seed) },
-    number = next,
-    same = (n) { is_row(rows[n] else Row(), type, path, which) },
-    from = &k.room.from,
-  )
-  if found == none { k.room.mark_short() }
   let ways = k.room.put_all(&k.ways, all)
-  k.room.push(&k.rows, Row(type = type, which = which, path = path, ways = ways))
+  if not Growable.put(into = &k.answers, key = question(type, path, which), value = ways, from = &k.room.from) {
+    k.room.mark_short()
+  }
   return all
 }

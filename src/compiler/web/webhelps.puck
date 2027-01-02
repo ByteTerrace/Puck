@@ -432,7 +432,7 @@ export positional fn list(room: &Supplies.Supply, from: [u8]) -> [Help] {
   let rest = stack(Texts.Cursor(rest = from))
   while length(rest.rest) > 0 bound greatest(u32) {
     let line = Texts.trimmed(rest.read_part('\n'))
-    if (line[0..3] else "") == "fn " {
+    if Texts.starts_with(text = line, front = "fn ") {
       let one = Help(
         name = Texts.nth_part(line, ' ', 1),
         takes = plain(Texts.nth_part(line, ' ', 2)),
@@ -512,7 +512,9 @@ export positional fn is_right(from: [u8]) -> bool {
   let rest = stack(Texts.Cursor(rest = from))
   while length(rest.rest) > 0 bound greatest(u32) {
     let line = stack(Texts.Cursor(rest = Texts.trimmed(rest.read_part('\n'))))
-    if (line.rest[0..3] else "//") == "fn " or (line.rest[0..2] else "") == "//" { continue }
+    if Texts.starts_with(text = line.rest, front = "fn ") or Texts.starts_with(text = line.rest, front = "//") {
+      continue
+    }
     while length(line.rest) > 0 bound greatest(u32) {
       let word = line.read_part(' ')
       if (word[0] else 0) == '@' {

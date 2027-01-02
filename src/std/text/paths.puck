@@ -137,21 +137,12 @@ const devices: [[u8]] = ["con", "prn", "aux", "nul", "conin$", "conout$"]
 const ports: [[u8]] = ["com", "lpt"]
 
 fn is_device(name: [u8]) -> bool {
-  var end = first_position(for c in name where c == '.') else length(name)
-  while end > 0 and (name[end - 1] else '.') == ' ' bound Views.most { end -= 1 }
-  let front = name[0..end] else name
-  for one in devices { if same_word(a = front, b = one) { return true } }
+  let front = Texts.trimmed_end_where(name[0..Texts.end_of_part(name, '.')], (c) { c == ' ' })
+  if any(for one in devices { Texts.is_same_word(a = front, b = one) }) { return true }
   let digit = front[3..] else { return false }
-  if not any(for one in ports { same_word(a = front[0..3], b = one) }) { return false }
+  if not any(for one in ports { Texts.is_same_word(a = front[0..3], b = one) }) { return false }
   if length(digit) == 1 { return digit[0] >= '1' and digit[0] <= '9' }
   return digit == "¹" or digit == "²" or digit == "³"
-}
-
-// Whether [a] is [b], which has small letters, whatever the size of its own.
-fn same_word(a: [u8], b: [u8]) -> bool {
-  if length(a) != length(b) { return false }
-  for i in 0..length(a) { if (if a[i] >= 'A' and a[i] <= 'Z' then a[i] | 32 else a[i]) != b[i] { return false } }
-  return true
 }
 
 const blank_marks: [u8; 4] = [' ', ' ', '.', 'x']

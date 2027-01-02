@@ -7,6 +7,7 @@ module PatternClassesTrials
 import PatternClasses
 import TextLayouts
 import Texts
+import Utf8
 
 const unicode_data: [u8] = file("unicode/UnicodeData.txt")
 const derived_core: [u8] = file("unicode/DerivedCoreProperties.txt")
@@ -16,17 +17,12 @@ const read_me: [u8] = file("unicode/ReadMe.txt")
 // interpreter gives a block, so only the machine code runs them.
 
 // One past the last code point.
-const code_points: u32 = 0x110000
+const code_points: u32 = Utf8.scalar_end
 
 // The hexadecimal number that [text] is, or `none`.
 fn number_of(text: [u8]) -> u32? {
-  if text == "" or length(text) > 6 { return none }
-  var value: u32 = 0
-  for c in text {
-    let digit: u32 = if c >= '0' and c <= '9' then c - '0' else if c >= 'A' and c <= 'F' then c - 'A' + 10 else 16
-    if digit >= 16 { return none }
-    value = sat(sat(value * 16) + digit)
-  }
+  if length(text) > 6 { return none }
+  let value: u32 = Texts.parse_hexadecimal(text = text) else { return none }
   return value
 }
 
@@ -85,13 +81,12 @@ positional fn hold(tally: &Tally, from: u32, to: u32, want: u32) {
 // stands there as two lines, of which the names end in `, First>` and `, Last>`.
 example {
   let tally = stack(Tally)
-  var rest = unicode_data
+  let lines = stack(Texts.Cursor(rest = unicode_data))
   var next: u32 = 0
   var first: u32? = none
   var is_read = true
-  while rest != "" bound greatest(u32) {
-    let line = Texts.nth_part(rest, '\n', 0)
-    rest = rest[min(length(line) + 1, length(rest))..]
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
     let code = number_of(text = Texts.nth_part(line, ';', 0)) else {
       is_read = false
       break
@@ -123,13 +118,12 @@ fn content(line: [u8]) -> [u8] { return Texts.trimmed(Texts.nth_part(line, '#', 
 // `Alphabetic` of each code point is what `DerivedCoreProperties.txt` lists, whose lines of the property stand in the
 // order of the code points.
 example {
-  var rest = derived_core
+  let file_lines = stack(Texts.Cursor(rest = derived_core))
   var next: u32 = 0
   var wrong: u32 = 0
   var lines: u32 = 0
-  while rest != "" bound greatest(u32) {
-    let line = Texts.nth_part(rest, '\n', 0)
-    rest = rest[min(length(line) + 1, length(rest))..]
+  while file_lines.rest != "" bound greatest(u32) {
+    let line = file_lines.read_part('\n')
     let own = content(line = line)
     if Texts.trimmed(Texts.nth_part(own, ';', 1)) != "Alphabetic" { continue }
     let codes = Texts.trimmed(Texts.nth_part(own, ';', 0))
@@ -164,20 +158,18 @@ positional fn is_alike(c: u32, other: u32) -> bool {
 // Its fields 12 and 13, counted from 0, are the simple upper and lower case.
 example {
   let uppers = stack([u32; 0x20000])
-  var rest = unicode_data
-  while rest != "" bound greatest(u32) {
-    let line = Texts.nth_part(rest, '\n', 0)
-    rest = rest[min(length(line) + 1, length(rest))..]
+  let lines = stack(Texts.Cursor(rest = unicode_data))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
     let code = number_of(text = Texts.nth_part(line, ';', 0)) else { continue }
     let upper = number_of(text = Texts.nth_part(line, ';', 12)) else { continue }
     uppers[code] = upper else { continue }
   }
-  rest = unicode_data
+  lines.rest = unicode_data
   var pairs: u32 = 0
   var apart: u32 = 0
-  while rest != "" bound greatest(u32) {
-    let line = Texts.nth_part(rest, '\n', 0)
-    rest = rest[min(length(line) + 1, length(rest))..]
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
     let code = number_of(text = Texts.nth_part(line, ';', 0)) else { continue }
     let lower = number_of(text = Texts.nth_part(line, ';', 13)) else { continue }
     if (uppers[lower] else 0) != code { continue }

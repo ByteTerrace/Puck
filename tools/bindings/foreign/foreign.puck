@@ -405,25 +405,18 @@ positional fn has_pair(members: [u8], name: [u8]) -> bool {
 
 // The name of a library without its `.dll`, compared without regard to capitals.
 positional fn is_same_file(a: [u8], b: [u8]) -> bool {
-  let first = bare(a)
-  let second = bare(b)
-  return length(first) == length(second) and all(for i in 0..length(first) { first[i] | 0x20 == second[i] | 0x20 })
+  return Texts.is_same_word(a = bare(a), b = bare(b))
 }
 
 positional fn bare(library: [u8]) -> [u8] {
-  let front = library[0..sat(length(library) - 4)]
-  let end = library[length(front)..]
-  return if end == ".dll" or end == ".DLL" then front else library
+  return Texts.without_end(text = library, end = ".dll")
+      else (Texts.without_end(text = library, end = ".DLL") else library)
 }
 
 positional fn is_right(a: Models.Kind, b: Models.Kind) -> bool {
   if a.shape != b.shape { return false }
   if a.shape == .nothing or a.shape == .pointer { return true }
   return a.bytes == b.bytes and (a.signed == b.signed or a.shape != .integer)
-}
-
-positional fn shown(m: &Program.Program, k: Models.Kind) -> [u8] {
-  return Models.shown(&m, k.shape, k.bytes, k.signed, k.name)
 }
 
 // How much it matters that two types are not the same.
@@ -490,18 +483,27 @@ positional fn compare_function(
       &w,
       weigh(a.type, b.type),
       at,
-      ["argument ", a.name, ": ours is ", shown(&m, a.type), ", theirs ", b.name, " is ", shown(&m, b.type)],
+      [
+        "argument ",
+        a.name,
+        ": ours is ",
+        Models.shown(&m, a.type),
+        ", theirs ",
+        b.name,
+        " is ",
+        Models.shown(&m, b.type)
+      ],
     )
   }
   if mine.result.shape == .nothing and theirs.result.shape != .nothing {
-    find(&m, &w, if f.called then .differs else .ignored, at, ["it returns ", shown(&m, theirs.result)])
+    find(&m, &w, if f.called then .differs else .ignored, at, ["it returns ", Models.shown(&m, theirs.result)])
   } else if not is_right(mine.result, theirs.result) {
     find(
       &m,
       &w,
       weigh(mine.result, theirs.result),
       at,
-      ["result: ours is ", shown(&m, mine.result), ", theirs ", shown(&m, theirs.result)],
+      ["result: ours is ", Models.shown(&m, mine.result), ", theirs ", Models.shown(&m, theirs.result)],
     )
   }
   return true

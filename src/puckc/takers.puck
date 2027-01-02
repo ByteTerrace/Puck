@@ -97,9 +97,8 @@ positional fn read_of(shown: [Blueprints.Copy], at: u64, bytes: u64) -> u64 {
 
 // How many of the bytes that passes read come a second time or more often.
 positional fn again_of(m: &Shell.Shell, shown: [Blueprints.Copy]) -> u64 {
-  let sorted: &[Blueprints.Copy] = m.room.zeros(length(shown))
+  let sorted = m.room.copy(shown)
   if length(sorted) != length(shown) { return 0 }
-  for k in 0..length(shown) { sorted[k] = shown[k] }
   m.room.sort(items = sorted, less = (a, b) { a.from < b.from })
   var again: u64 = 0
   var end: u64 = 0

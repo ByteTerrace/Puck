@@ -15,6 +15,7 @@ import Shell
 import Supplies
 import Symbols
 import TextChanges
+import Views
 
 const nowhere: u32 = greatest(u32)
 
@@ -114,12 +115,8 @@ export positional fn is_known(d: &OpenTexts.Desk, of: u32) -> bool {
 /// The token of [tree] that has the byte [at], or that ends there if it is a name, or [nowhere].
 export positional fn token_at(tree: &Grammar.Tree, at: u32) -> u32 {
   let count = sat(u32(length(tree.tokens.kinds)))
-  var low: u32 = 0
-  var high = count
-  while low < high bound 64 {
-    let middle = low + (high - low) / 2
-    if tree.tokens.token(middle).end < at { low = middle + 1 } else { high = middle }
-  }
+  let places = tree.tokens.places[0..count] else tree.tokens.places
+  let low = sat(u32(Views.partition_point(items = places, before = (it) { wrap(it.start + it.length) < at })))
   if low >= count { return nowhere }
   // Behind a name one still means it, unless the next one begins there.
   let next = sat(low + 1)

@@ -338,11 +338,11 @@ export positional fn add(of: &Pieces, bytes: [u8], more: &Supplies.Supply) -> bo
   if of.is_lost { return false }
   let all = of.held.used()
   if of.begins > 0 {
-    let rest = all[of.begins..] else &all[length(all)..]
     // The rest moves to the front, which may be a part of where it lies.
-    for i in 0..min(length(rest), length(all)) { all[i] = rest[i] }
+    let kept = u64(sat(of.held.count - of.begins))
+    Views.copy_within(items = all, to = 0, from = of.begins, count = kept) else { }
     of.looked = sat(of.looked - of.begins)
-    of.held.truncate(length(rest))
+    of.held.truncate(kept)
     of.begins = 0
   }
   let had = u64(of.held.count)

@@ -785,12 +785,11 @@ positional fn elements(f: &Finder, m: &Pir.Module, of: Element) -> Source? {
   if table.type.lanes != 1 or bytes == 0 or bytes > 8 or table.count == 0 or table.count > largest { return none }
   if OwnCode.is_unwritten(table, m.data.used()) { return none }
   var past: i128 = 0
+  let data = m.data.used()
   for k in 0..table.count {
-    var bits: u128 = 0
-    for j in 0..bytes {
-      let byte = m.data.get(i64(table.at) + i64(k) * i64(bytes) + i64(j)) else { return none }
-      bits = bits | (u128(byte) << (8 * j))
-    }
+    let from = u64(table.at) + u64(k) * u64(bytes)
+    if from + bytes > length(data) { return none }
+    let bits = Views.read_number(data, from, bytes, 0u128)
     let own: i128 = Evaluator.number(table.type.kind, bits) else { return none }
     f.room.push(&f.given, own)
     past = own

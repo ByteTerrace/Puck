@@ -15,6 +15,7 @@
 /// [Widths] says how wide each number is worked out. A step that finds none for one of its own has no code
 /// ([Lowered.lack]): the check of the source should have refused it.
 module Counting
+import Bits
 import Bounds
 import Core
 import Divisors
@@ -157,8 +158,7 @@ positional fn times(l: &Lowered.Lowered, x: u32, by: Edges.End) -> u32 {
 // To which power of two [by] is, if it is one.
 positional fn power_of(by: Edges.End) -> u32 in 0..256? {
   let bits = by.bits()
-  if bits == 0 or bits & wrap(bits - 1) != 0 { return none }
-  return u32(clamp(255 - i32(lzcnt(bits)), 0, 255))
+  return if Bits.is_power_of_two(bits) then u32(min(tzcnt(bits), 255)) else none
 }
 
 // The number [by] times the value [of], which it is made of.
@@ -593,8 +593,8 @@ positional fn broad(l: &Lowered.Lowered, v: u32, type: Pir.Type) -> Pir.Type {
   return if l.plain(l.body.value(v).type).lanes <= 1 then Pir.lane(of = type) else type
 }
 
-// [x] for each lane of [type].
-positional fn widened(l: &Lowered.Lowered, x: u32, type: Pir.Type) -> u32 {
+/// [x] for each lane of [type]: one that has as many lanes as it is.
+export positional fn widened(l: &Lowered.Lowered, x: u32, type: Pir.Type) -> u32 {
   if l.c.type(x).lanes == type.lanes { return x }
   let lanes = stack(Lists.List(u32))
   for _ in 0..type.lanes { l.c.room.push(&lanes, x) }
@@ -1688,11 +1688,13 @@ positional fn reduced(l: &Lowered.Lowered, op: Core.Op, a: u32) -> u32 {
     let is_all = op == .every
     if let asked = whole_lanes(&l, inner, is_all, l.body.read(inner, 0), l.body.read(inner, 1)) { return asked }
   }
-  let x = l.one(a)
+  return across(&l, l.one(a), if op == .every then .bits_and else .bits_or)
+}
+
+// The lanes of [x], joined one after the other by [op].
+positional fn across(l: &Lowered.Lowered, x: u32, op: Pir.Op) -> u32 {
   var all = l.lane(x, 0)
-  for k in 1..max(l.c.type(x).lanes, 1) {
-    all = l.both(if op == .every then .bits_and else .bits_or, .proved, all, l.lane(x, k))
-  }
+  for k in 1..max(l.c.type(x).lanes, 1) { all = l.both(op, .proved, all, l.lane(x, k)) }
   return all
 }
 
@@ -1712,11 +1714,7 @@ positional fn compared(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u
   let lanes = l.c.type(made).lanes
   if own.value == nowhere or lanes <= 1 or l.plain(l.body.value(own.value).type).lanes > 1 { return made }
   // What is compared as a whole, as values of a type that was left open, is the same if all lanes are.
-  var whole = l.lane(made, 0)
-  for k in 1..lanes {
-    whole = l.both(if own.op == .unequal then .bits_or else .bits_and, .proved, whole, l.lane(made, k))
-  }
-  return whole
+  return across(&l, made, if own.op == .unequal then .bits_or else .bits_and)
 }
 
 positional fn compared_each(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {

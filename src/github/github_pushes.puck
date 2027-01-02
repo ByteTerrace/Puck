@@ -349,20 +349,16 @@ positional fn tree_of(r: &Git.Repository, commit: GitIds.Id, why: &GitTroubles.T
   return none
 }
 
-positional fn quoted(j: &Jobs.Job, text: [u8]) -> [u8] {
-  return JsonSupplies.text_of(value = text, indent = 0, more = &j.room) else "\"\""
-}
-
 positional fn put_row(j: &Jobs.Job, rows: &Rows, one: GitCheckouts.File, how: Carry, text: [u8]) {
   if rows.text.count != 0 { j.room.push(&rows.text, ',') }
   let parts = stack([
     "{\"path\":",
-    quoted(&j, one.path),
+    GitHubRest.quoted(&j, one.path),
     ",\"mode\":\"",
     word_of(one.mode),
     if one.mode == .module then "\",\"type\":\"commit\"," else "\",\"type\":\"blob\",",
     if how == .along then "\"content\":" else "\"sha\":",
-    if how == .away then "null" else quoted(&j, text),
+    if how == .away then "null" else GitHubRest.quoted(&j, text),
     "}"
   ])
   for part in parts { j.room.push_all(&rows.text, part) }
@@ -421,7 +417,7 @@ positional fn move_branch(
 ) -> bool {
   let name = digits(&j.room, p.tip)
   let full = j.room.joined(["refs/heads/", p.branch])
-  let text = quoted(&j, full)
+  let text = GitHubRest.quoted(&j, full)
   let is_done = if p.is_new
       then g.send(
         &j,

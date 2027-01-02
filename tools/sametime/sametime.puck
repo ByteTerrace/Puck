@@ -91,6 +91,7 @@ import Sorts
 import Supplies
 import SystemErrors
 import Texts
+import Views
 
 entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 26) } }
 
@@ -684,7 +685,7 @@ positional unsafe fn aes_block(record: ptr, back: bool) -> u64 {
   if not keyed(&key, record) { return 0 }
   let from = view_from_pointer([secret u8], record + block_at, Aes.block_bytes)
   let block = stack([secret u8; Aes.block_bytes])
-  for i in 0..Aes.block_bytes { block[i] = from[i] }
+  Views.copy(to = &block, from = from)
   let made = if back then Aes.decrypt(key = key, block = &block) else Aes.encrypt(key = key, block = &block)
   return if made then 1 else 0
 }
@@ -779,7 +780,7 @@ positional unsafe fn put(to: ptr, count: u64 in 0..=4096, lane: u64 in 1..=4096,
       else 1
   let last = rotr(first, 1)
   var at: u64 in 0..4096 = 0
-  for i in 0..(count + 7) / 8 {
+  for i in 0..Integers.ceil_divide(a = count, b = 8) {
     let ends = lane <= 8 or lane - at <= 8
     let begins = lane <= 8 or at == 0
     let high = if lane <= 8 then last else if ends then u64(0x80) << (8 * clamp(sat(lane - at), 1, 8) - 8) else 0
@@ -1354,14 +1355,7 @@ positional fn set_cuts(t: &Tally, sorted: [u64]) {
 
 // How many cut-offs are not above [x]: the first set that has it.
 positional fn bin_of(t: &Tally, x: u64) -> u32 in 0..=cuts {
-  var low: u32 in 0..=cuts = 0
-  var high: u32 in 0..=cuts = cuts
-  for _ in 0..8 {
-    if low >= high { break }
-    let middle = (low + high) / 2
-    if t.cut[middle] <= x { low = middle + 1 } else { high = middle }
-  }
-  return low
+  return clamp(Views.partition_point(items = t.cut, before = (it) { it <= x }))
 }
 
 // All measurements of the class [class], or those below the last cut-off.
@@ -1498,7 +1492,7 @@ unsafe fn timed_cycles(run: ptr, records: ptr, size: u64 in 32..=4096, count: u6
 positional fn measure(m: &Bench, test: Test, value: u32, other: u32, tally: &Tally) {
   let count = clamp(room / test.record, left_out + 1, batch)
   let wanted = max(m.wanted / test.fewer, fewest)
-  let rounds = (wanted + count - left_out - 1) / (count - left_out)
+  let rounds = Integers.ceil_divide(a = wanted, b = count - left_out)
   let times = unsafe { view_from_pointer(&[u64], m.times, count) }
   let classes = unsafe { view_from_pointer(&[u8], m.classes, count) }
   // The first batch warms the code and the caches up, and the second sets the cut-offs: dudect has one for both.
@@ -1530,7 +1524,7 @@ positional fn measure(m: &Bench, test: Test, value: u32, other: u32, tally: &Tal
       continue
     }
     let sorted = unsafe { view_from_pointer(&[u64], m.sorted, count) }
-    for i in 0..count { sorted[i] = times[i] }
+    Views.copy_items(to = sorted, from = times)
     unsafe { Sorts.sort(items = sorted, scratch = view_from_pointer(&[u64], m.spare, count)) }
     set_cuts(&tally, sorted)
   }
@@ -1558,14 +1552,6 @@ positional fn column_right(w: &Texts.Writer, text: [u8], width: u64) {
   w.write("  ")
 }
 
-// A number with [places] digits behind its point, which stand in its last digits.
-positional fn pointed(w: &Texts.Writer, value: u64, places: u32 in 1..=3) {
-  let unit: u64 = if places == 1 then 10 else if places == 2 then 100 else 1000
-  w.write_number(value / unit)
-  w.write(".")
-  w.write_padded(value = value % unit, least = places)
-}
-
 // The name of a set.
 positional fn name_set(w: &Texts.Writer, set: u32) {
   if set == all_set {
@@ -1576,7 +1562,7 @@ positional fn name_set(w: &Texts.Writer, set: u32) {
     w.write("squares below 99.9 %")
   } else {
     w.write("below ")
-    pointed(&w, share_below(clamp(set - 1, 0, cuts - 1)), 1)
+    w.write_steps(share_below(clamp(set - 1, 0, cuts - 1)), 1)
     w.write(" %")
   }
 }
@@ -1601,7 +1587,7 @@ positional fn tell(m: &Bench, test: Test, found: Best, part: [u8]) {
   let number = stack(Texts.Writer(to = stack([u8; 32])))
   if found.has {
     number.write(if t.is_less then "-" else "+")
-    if t.hundredths >= Samples.most_told { number.write("more") } else { pointed(&number, t.hundredths, 2) }
+    if t.hundredths >= Samples.most_told { number.write("more") } else { number.write_steps(t.hundredths, 2) }
   }
   column_right(&w, number.shortened(), t_width)
   let value: [u8] = if test.values == one_value then "fixed" else (value_names[found.value] else "drawn")
@@ -1620,9 +1606,9 @@ positional fn tell(m: &Bench, test: Test, found: Best, part: [u8]) {
     w.write_number(found.counted)
     if found.set <= cuts {
       w.write(if t.is_less then ", less by " else ", more by ")
-      pointed(&w, t.apart, 3)
+      w.write_steps(t.apart, 3)
       w.write(" of ")
-      pointed(&w, t.mean, 3)
+      w.write_steps(t.mean, 3)
     }
   }
   w.write("\n")
@@ -1778,16 +1764,7 @@ positional fn clock(m: &Bench, to: &[u64; 2]) {
     before = now
     if gone == 0 or gone >> 32 != 0 { continue }
     least = min(least, gone)
-    // Euclid's rule.
-    var a = gone
-    var b = step
-    for _ in 0..64 {
-      if b == 0 { break }
-      let rest = a % b
-      a = b
-      b = rest
-    }
-    step = a
+    step = Integers.gcd(a = gone, b = step)
   }
   to[0] = if least == greatest(u64) then 0 else least
   to[1] = step

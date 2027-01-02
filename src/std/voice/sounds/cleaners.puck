@@ -7,6 +7,7 @@
 module Cleaners
 import Echoes
 import Spectra
+import Views
 
 export const block: u32 = Echoes.block
 const places: u32 = Spectra.places
@@ -45,9 +46,9 @@ export positional fn clean(
   // The window rises over the first 5 ms and falls over the last ones, and is flat between.
   let time = stack([float32; Spectra.size])
   for i in 0..tail { time[i] = c.before[i] * rise(t, i) }
-  for i in 0..block - tail { time[tail + i] = from[i] }
+  Views.copy_items(to = &time[tail..], from = from[0..block - tail])
   for i in 0..tail { time[block + i] = from[block - tail + i] * rise(t, tail - 1 - i) }
-  for i in 0..tail { c.before[i] = from[block - tail + i] }
+  Views.copy_items(to = &c.before, from = from[block - tail..])
   let s = stack(Spectra.Spectrum)
   Spectra.forward(t, time, &s)
 
@@ -113,7 +114,7 @@ export positional fn clean(
   }
   Spectra.backward(t, s, &time)
   for i in 0..tail { to[i] = c.overlap[i] + time[i] * rise(t, i) }
-  for i in tail..block { to[i] = time[i] }
+  Views.copy_items(to = &to[tail..], from = time[tail..block])
   for i in 0..tail { c.overlap[i] = time[block + i] * rise(t, tail - 1 - i) }
 
   bring(&c, wishes, &to)

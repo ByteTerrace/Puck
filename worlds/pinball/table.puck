@@ -7,6 +7,7 @@ module Table
 import BroadPhase
 import Cushions
 import Field
+import Integers
 import Lattices
 import Random
 import Rates
@@ -510,7 +511,7 @@ fn strike(run: &Run, i: u32 in 0..most, event: Event, by_rail: u32, arm: u32 in 
 
 // [of] / [by], rounded away from zero.
 fn split(of: i64 in -1 << 30..=1 << 30, by: i64 in 2..=18) -> i64 in -1 << 30..=1 << 30 {
-  let up = (abs(of) + by - 1) / by
+  let up = Integers.ceil_divide(a = abs(of), b = by)
   return if of < 0 then -up else up
 }
 

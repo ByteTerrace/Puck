@@ -22,6 +22,7 @@ import Assembler
 import Instructions
 import Lists
 import Notes
+import Views
 
 // A copy has at most so many instructions, those that arms share in front of the end of the loop with them. The loop of
 // `Shapes.dispatched` has 18 between its end and the jump, and up to 5 more in front of these.
@@ -97,8 +98,7 @@ positional fn is_way(notes: [Assembler.Note], at: u32) -> bool {
 
 // Finds what the ways of the jump at [way] lead to before they come back to it.
 positional fn spread(n: &Notes.Notes, w: &Work, notes: [Assembler.Note], way: u32) {
-  let reached = w.reached
-  for k in 0..length(reached) { reached[k] = false }
+  Views.fill(to = w.reached, value = false)
   w.waiting.count = 0
   n.supply.push(&w.waiting, sat(way + 1))
   while w.waiting.count != 0 bound nowhere {

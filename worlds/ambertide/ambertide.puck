@@ -133,7 +133,7 @@ fn make(own: &State, seed: u32) {
     own.captains[c] = Minds.Captain(temper = Minds.drawn(seed = seed, court = c))
     own.calls[c] = 0
     own.told_drowned[c] = 0
-    for i in 0..Courts.lost_most { own.drowned_at[c][i] = 0 }
+    own.drowned_at[c] = 0
   }
   own.over = 0
   own.is_played = own.idle < patience

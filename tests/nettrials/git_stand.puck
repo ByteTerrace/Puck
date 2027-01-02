@@ -56,7 +56,8 @@ positional fn bytes_of(t: &Stands.Talk, id: GitIds.Id) -> [u8] {
   return Stands.job_of(&t)[0].room.copy(own[0..GitIds.bytes_of(.sha1)])
 }
 
-positional fn digits_of(t: &Stands.Talk, id: GitIds.Id) -> [u8] {
+/// Returns the hexadecimal digits of [id], which stay as long as the memory of [t].
+export positional fn digits_of(t: &Stands.Talk, id: GitIds.Id) -> [u8] {
   return Stands.job_of(&t)[0].room.copy(GitIds.digits(id, .sha1, stack([u8; GitIds.most_digits])))
 }
 

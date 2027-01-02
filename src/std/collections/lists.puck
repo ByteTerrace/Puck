@@ -13,6 +13,7 @@
 /// state. Use a population for state members that come and go.
 module Lists
 import Philox
+import Views
 
 /// A contiguous list whose capacity is the length of [memory]. The first [count] elements form the list. You can append
 /// while space remains and remove at any index.
@@ -156,7 +157,7 @@ export fn push_all(to: &List(T), items: [T]) -> bool where T in any {
   let own = to
   let free = own.memory[own.count..own.count + length(items)] else { return false }
   to = List(memory = own.memory, count = own.count + length(items))
-  for i in 0..length(items) { free[i] = items[i] }
+  Views.copy_items(to = free, from = items)
   return true
 }
 

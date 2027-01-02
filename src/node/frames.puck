@@ -10,6 +10,7 @@
 ///
 module Frames
 import Cards
+import Integers
 import Os
 import PresentBuffers
 import Refusals
@@ -86,7 +87,9 @@ struct Area {
 struct Shown { began: u64 start: u64 world: u64 }
 
 /// Returns how many bytes [Area] and the card take, in whole pages.
-export fn room() -> u64 in 0..=greatest(u32) { return (size(Area) + Cards.room() + (page - 1)) & ~(page - 1) }
+export fn room() -> u64 in 0..=greatest(u32) {
+  return Integers.align_down(x = size(Area) + Cards.room() + (page - 1), to = page)
+}
 
 positional unsafe fn card(a: &Area) -> ptr { return address(a) + size(Area) }
 

@@ -104,12 +104,12 @@ export fn step(s: &Stride, style: Style, told: Told, ticks_per_second: u32 in 1.
   let f = Turns.facing(turn = told.turn)
   let on: fixed64x2 = (fixed64(f.x), fixed64(f.y))
   s.velocity = velocity
-  s.pace = clamp(speed + (s.pace - speed) * left, 0, 256)
+  s.pace = clamp(Halvings.towards(from = s.pace, to = speed, left = left), 0, 256)
   let to: fixed64 = if told.stands then 1 else 0
-  s.stands = clamp(to + (s.stands - to) * left, 0, 1)
+  s.stands = clamp(Halvings.towards(from = s.stands, to = to, left = left), 0, 1)
   let lean: fixed64x2 = if told.stands then (change.x * on.x + change.y * on.y, change.y * on.x - change.x * on.y)
       else (0, 0)
-  s.leans = clamp(lean + (s.leans - lean) * left, -512, 512)
+  s.leans = clamp(Halvings.towards(from = s.leans, to = lean, left = left), -512, 512)
   let is_going = speed > 0.05
   let rate = (style.steps + style.quicker * s.pace) / 2
   let share = on_ground(s = s, style = style)

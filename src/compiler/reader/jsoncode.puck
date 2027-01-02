@@ -343,10 +343,8 @@ positional fn nested_why(w: &Work, c: &Writing.Writer, type: u32) -> [u8] depth 
       for k in 0..length(all) {
         let one = all[k]
         if Stirring.is_added(&c, one) { continue }
-        for before in 0..k {
-          if called(&c, all[before]) == called(&c, one) {
-            return c.s.kept.joined(["two members are called `", called(&c, one), "`"])
-          }
+        if any(for before in 0..k { called(&c, all[before]) == called(&c, one) }) {
+          return c.s.kept.joined(["two members are called `", called(&c, one), "`"])
         }
         let why = nested_why(&w, &c, one.type)
         if why != "" { return why }
@@ -1502,14 +1500,7 @@ positional fn does_at(of: u8) -> Does {
 }
 
 /// The names of the members or variants of [type] in JSON, with a blank between them.
-export positional fn names_of(c: &Writing.Writer, type: u32) -> [u8] {
-  let to = stack(Lists.List(u8))
-  for one in c.s.parts(type) {
-    if to.count != 0 { c.s.kept.push(&to, ' ') }
-    c.s.kept.push_all(&to, called(&c, one))
-  }
-  return to.used()
-}
+export positional fn names_of(c: &Writing.Writer, type: u32) -> [u8] { return listed(&c, type, true) }
 
 /// The number [of] in decimal digits without an exponent, as the source of Puck has it.
 export positional fn plain_decimal(c: &Writing.Writer, of: Decimals.Shortest, is_negative: bool) -> [u8] {

@@ -539,7 +539,7 @@ export positional fn takes_params(w: &Weaving.Loom) {
     w.stage.frag_coord = w.l.fresh(Pir.vector(kind = .float32, lanes = 4))
     w.l.c.room.push(&params, w.stage.frag_coord)
   }
-  while w.says.count < params.count bound greatest(u32) { w.l.c.room.push(&w.says, Claiming.Said()) }
+  Weaving.says_of(&w, params.count)
   w.l.c.set_params(w.l.region, params.used())
 }
 

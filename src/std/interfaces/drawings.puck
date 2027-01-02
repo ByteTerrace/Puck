@@ -592,16 +592,17 @@ positional fn draw_popup(
     let nth = min(box.first, 65535) + k
     let part = ui.parts[wrap(i + 1 + nth) % N]
     let y = i32(clamp(i64(box.y) + popup_edge + i64(k) * box.row, -Placements.farthest, Placements.farthest))
+    let font = if Screens.is_bold(worn) then (faces.bold_font else faces.font) else faces.font
     let is_at = nth == touched.picked
     let row: i32x4 = (sat(at.x + fine), px(y, how), sat(at.z - fine), px(sat(y + box.row), how))
     if is_at { put(&to, Mark(at = row, clip = whole, fill = paint_of(how, .accent))) }
-    write_plain(
+    let _ = write_run(
       &to,
       faces,
       ui.text_of(part.text),
       worn,
-      sat(box.x + left),
-      sat(y + 4 * Placements.step),
+      i64(sat(box.x + left)) * Placements.grain,
+      sat(sat(y + 4 * Placements.step) + baseline(worn, worn.line, font)),
       row,
       paint_of(how, if is_at then .on_accent else .text),
       how,
@@ -609,22 +610,20 @@ positional fn draw_popup(
   }
 }
 
-// Draws one line of text without an underline or a caret.
-positional fn write_plain(
+// Draws the letters of a text on the baseline [base] from [from] on, and returns where they end. [from] and the result
+// are in units of [Placements.grain].
+positional fn write_run(
   to: &Drawing(M),
   faces: Screens.Faces,
   text: [u8],
   worn: Screens.Worn,
-  x: i32,
-  y: i32,
+  from: i64,
+  base: i32,
   clip: i32x4,
   color: u32,
   how: How,
-) where M in 1..=65536 {
+) -> i64 where M in 1..=65536 {
   let bold = Screens.is_bold(worn)
-  let active_font = if bold then (faces.bold_font else faces.font) else faces.font
-  let base = sat(y + baseline(worn, worn.line, active_font))
-  let from = i64(x) * Placements.grain
   var pen = from
   var at: u32 = 0
   while at < length(text) bound Screens.longest_text {
@@ -643,9 +642,11 @@ positional fn write_plain(
       color,
       how,
     )
+    // Measure the text from its start up to each character, so rounding errors do not add up.
     pen = sat(from + Screens.width_of(text[0..next], worn, faces))
     at = max(next, at + 1)
   }
+  return pen
 }
 
 /// The radius of the handle of a [Parts.range], in steps.
@@ -905,33 +906,11 @@ positional fn write(
     let color = if is_own then ink else paint_of(how, of.color)
     let down: i32 = clamp(i64(said.line) * worn.line, 0, Placements.farthest)
     let line = sat(top + down)
-    let bold = Screens.is_bold(of)
-    let active_font = if bold then (faces.bold_font else faces.font) else faces.font
+    let active_font = if Screens.is_bold(of) then (faces.bold_font else faces.font) else faces.font
     let base = baseline(of, worn.line, active_font)
-    var pen = i64(sat(left + said.x - shift)) * Placements.grain
+    let from = i64(sat(left + said.x - shift)) * Placements.grain
     let text = ui.text_of(Parts.Span(from = said.from, bytes = said.bytes))
-    let from = pen
-    var at: u32 = 0
-    while at < length(text) bound Screens.longest_text {
-      let one = Utf8.decode(bytes = text, at = at)
-      let next = u32(min(u64(at) + max(one.length, 1), length(text)))
-      letter(
-        &to,
-        faces,
-        one.scalar,
-        clamp(pen / Placements.grain),
-        sat(line + base),
-        of.size,
-        bold,
-        of.is_slanted,
-        clip,
-        faded(color, seen),
-        how,
-      )
-      // Measure the word from its start up to each character, so rounding errors do not add up.
-      pen = sat(from + Screens.width_of(text[0..next], of, faces))
-      at = max(next, at + 1)
-    }
+    let pen = write_run(&to, faces, text, of, from, sat(line + base), clip, faded(color, seen), how)
     if (is_own and is_underlined) or (not is_own and of.is_underlined) or of.style.wave != none {
       // Extend the underline to the next word of the same part on this line.
       let next = w + 1
@@ -1108,11 +1087,9 @@ export fn ink(mark: Mark, covers: float32x2) -> float32x4 {
 
 /// Like [ink], and samples [read_image] for [Sort.picture] marks.
 export fn ink_at(at: float32x2, mark: Mark, covers: float32x2, read_image: fn(n: u32) -> u32) -> float32x4 {
-  let fill = linear(if mark.sort == .picture then sample(at = at, mark = mark, read_image = read_image) else mark.fill)
-  let edge = linear(mark.edge)
-  let a = covers.x * fill.w
-  let b = covers.y * edge.w
-  return (fill.x * a + edge.x * b, fill.y * a + edge.y * b, fill.z * a + edge.z * b, a + b)
+  var drawn = mark
+  if mark.sort == .picture { drawn.fill = sample(at = at, mark = mark, read_image = read_image) }
+  return ink(mark = drawn, covers = covers)
 }
 
 /// Converts a color with three sRGB bytes and an alpha byte, red lowest, to linear light.

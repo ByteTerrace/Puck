@@ -69,6 +69,29 @@ fn blend(of: float32x4, weights: float32x2, slopes: float32x2) -> float32x3 {
   return (of.x + x * u + y * v + both * u * v, slopes.x * (x + both * v), slopes.y * (y + both * u))
 }
 
+/// The cell of the grid in which the place `cell + at` lies, for a plane. Its coordinates wrap.
+export positional fn cell_of(cell: i32x2, at: Tx2) -> i32x2 where T in fixed64, float32 {
+  return (wrap(cell.x + Lattices.whole(at.x)), wrap(cell.y + Lattices.whole(at.y)))
+}
+/// [cell_of] for space.
+export positional fn cell_of3(cell: i32x3, at: Tx3) -> i32x3 where T in fixed64, float32 {
+  return (wrap(cell.x + Lattices.whole(at.x)), wrap(cell.y + Lattices.whole(at.y)), wrap(cell.z + Lattices.whole(at.z)))
+}
+/// Where the place `cell + at` lies in the cell that [cell_of] gives, for a plane.
+export positional fn part_of(at: Tx2) -> Tx2 where T in fixed64, float32 {
+  return (Lattices.part(at.x), Lattices.part(at.y))
+}
+/// [part_of] for space.
+export positional fn part_of3(at: Tx3) -> Tx3 where T in fixed64, float32 {
+  return (Lattices.part(at.x), Lattices.part(at.y), Lattices.part(at.z))
+}
+
+example {
+  let at = (-0.25fixed64, 2.5, -3)
+  cell_of3((1, 1, 1), at) == (0, 3, -2) and part_of3(at) == (0.75, 0.5, 0)
+  cell_of((1, 1), (at.x, at.y)) == (0, 3) and part_of((at.x, at.y)) == (0.75, 0.5)
+}
+
 /// A place in a cell as a number that is known to lie there.
 export positional fn in_unit(x: fixed64) -> fixed64 in 0..=1 { return clamp(x) }
 /// The same for shaders.
@@ -86,11 +109,7 @@ fn value_in(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> Tx3 where T in fixed6
 /// Returns (value noise, d/dx, d/dy) at `cell + at`: the corners have numbers, and between them it goes from one to the
 /// other.
 export fn value_and_gradient(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> Tx3 where T in fixed64, float32 {
-  return value_in(
-    on = on,
-    cell = (wrap(cell.x + Lattices.whole(at.x)), wrap(cell.y + Lattices.whole(at.y))),
-    at = (Lattices.part(at.x), Lattices.part(at.y)),
-  )
+  return value_in(on = on, cell = cell_of(cell, at), at = part_of(at))
 }
 
 // The slopes are those of the value.
@@ -146,15 +165,7 @@ fn value_in3(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> Tx4 where T in fixed
 
 /// Returns (value noise, d/dx, d/dy, d/dz) at `cell + at`.
 export fn value_and_gradient3(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> Tx4 where T in fixed64, float32 {
-  return value_in3(
-    on = on,
-    cell = (
-      wrap(cell.x + Lattices.whole(at.x)),
-      wrap(cell.y + Lattices.whole(at.y)),
-      wrap(cell.z + Lattices.whole(at.z))
-    ),
-    at = (Lattices.part(at.x), Lattices.part(at.y), Lattices.part(at.z)),
-  )
+  return value_in3(on = on, cell = cell_of3(cell, at), at = part_of3(at))
 }
 
 // The slopes are those of the value, a whole coordinate gives the hash of its lattice point, and halfway between two is

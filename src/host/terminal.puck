@@ -160,9 +160,8 @@ export fn tell_end(code: u32) {
     w.write(")\n")
   } else if code != already_running {
     w.write("\n(0x")
-    let bytes = stack([u8; 4])
-    store(u32, bytes, bswap(code))
-    w.write_hex(bytes)
+    let digits = stack([u8; Texts.longest_number])
+    w.write(Texts.hexadecimal(value = code, least = 8, capitals = false, to = digits))
     w.write(")\n")
   }
   forget()
@@ -369,7 +368,7 @@ fn remember(text: [u8], newline: bool) {
   if unsafe { at == null } { return }
   let e = unsafe { &Ending(at) }
   let n = length(text)
-  if n >= length(refusal_word) and text[0..length(refusal_word)] == refusal_word {
+  if Texts.starts_with(text = text, front = refusal_word) {
     e.line_used = 0
     e.plain_used = 0
     e.unfinished = true

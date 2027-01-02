@@ -11,6 +11,7 @@
 /// trade.
 module Focus
 import Bindings
+import BitWords
 import Controls
 import HitTests
 import SplitMix64
@@ -255,20 +256,18 @@ export positional fn trade(p: &Router, player: u32 in 0..people) {
 /// says that for its release too, whoever has the focus by then.
 export fn takes(p: &Router, player: u32 in 0..people, control: u32 in 0..Controls.most, down: bool, time: u32) -> bool {
   let own = &p.own[player]
-  let word = control >> 6
-  let one = 1u64 << (control & 63)
-  let is_known = own.down[word] & one != 0
-  if is_known == down or control == 0 { return own.taken[word] & one != 0 }
+  let is_known = BitWords.contains(of = own.down, number = control)
+  if is_known == down or control == 0 { return BitWords.contains(of = own.taken, number = control) }
   // What asks for others with it has them down before.
   let is_mine = down
       and any(for it in p.binds where it.control == control
           and p.is_answered(player, it.command)
           and own.has_down(it.with)
           and own.has_down(it.with_too))
-  own.down[word] = own.down[word] ^ one
+  BitWords.flip(of = own.down, number = control)
   let change = Controls.Change(control = u16(control), value = if down then 1 else 0, time = time)
-  let was = own.taken[word] & one != 0
-  own.taken[word] = if is_mine then own.taken[word] | one else own.taken[word] & ~one
+  let was = BitWords.contains(of = own.taken, number = control)
+  BitWords.set(of = own.taken, number = control, on = is_mine)
   // The other rows of the control hear of it too, but what nobody answers does nothing ([told_of]).
   own.reader.hear(binds = p.binds, change = change)
   p.act(player)
@@ -279,15 +278,14 @@ export fn takes(p: &Router, player: u32 in 0..people, control: u32 in 0..Control
 export positional fn forget_pad(p: &Router, player: u32 in 0..people) {
   let own = &p.own[player]
   for control in Controls.first_button..Controls.first_button + 32 {
-    let keep = ~(1u64 << (control & 63))
-    own.down[control >> 6] = own.down[control >> 6] & keep
-    own.taken[control >> 6] = own.taken[control >> 6] & keep
+    BitWords.remove(from = own.down, number = control)
+    BitWords.remove(from = own.taken, number = control)
   }
   own.reader.forget_pad(binds = p.binds)
 }
 
 positional fn has_down(own: &Own, control: u32 in 0..Controls.most) -> bool {
-  return control == 0 or (own.down[control >> 6] >> (control & 63)) & 1 != 0
+  return control == 0 or BitWords.contains(of = own.down, number = control)
 }
 
 /// Whether [player] holds [control], whoever hears of it.

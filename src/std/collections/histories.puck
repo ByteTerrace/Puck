@@ -26,6 +26,7 @@
 /// Time can run backwards: [drop_latest] and [drop_from] take entries back, and leave the bytes that were there before.
 /// Only an entry that had to go for one of them does not return.
 module Histories
+import Views
 
 /// The largest number of entries. A world that adds one a tick keeps more than a minute at 60 ticks a second.
 export const most: u32 = 4096
@@ -251,10 +252,8 @@ workload(steps: u32 in 1..=8) {
 
 /// Forgets all entries and that any went. The cost is proportional to `N`.
 export fn clear(of: &History(T, N)) where T in any, N in 1..=most {
-  for i in 0..N {
-    of.steps[i] = 0
-    of.entries[i] = of.empty
-  }
+  Views.fill(to = of.steps, value = 0)
+  Views.fill(to = of.entries, value = of.empty)
   of.count = 0
   of.next = 0
   of.gone = 0

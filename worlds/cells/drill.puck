@@ -1,6 +1,7 @@
 /// Independent sorts. A range owns its scratch until it has checked the last key.
 module Drill
 import Sorts
+import Views
 
 export const limit: u32 = 16384
 export enum Fault {
@@ -72,7 +73,7 @@ export fn inspect(
   shape: u32,
 ) where length(keys) == length(ids) and length(ids) <= length(seen) {
   let n = length(ids)
-  for i in 0..n { seen[i] = 0 }
+  Views.fill(to = &seen[0..n], value = 0)
   let order: Fault = if drill then .drill_order else .order
   let ties: Fault = if drill then .drill_ties else .ties
   let lost: Fault = if drill then .drill_permutation else .permutation

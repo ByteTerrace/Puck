@@ -16,6 +16,7 @@ module LinuxProcesses implements Processes
 import Durations
 import Services
 import LinuxStartup
+import Sorts
 import Texts
 import Time
 import Views
@@ -64,7 +65,6 @@ const no_name: u32 = 84
 const is_late: u32 = 110
 
 // The other numbers of Linux (errno.h, fcntl.h, signal.h, sched.h, wait.h, poll.h, prctl.h, close_range.h).
-const eio = 5
 const e2big = 7
 const eagain = 11
 const erange = 34
@@ -118,11 +118,6 @@ const no_reader: i32 = 13      // SIGPIPE
 const of_child: i32 = 17       // SIGCHLD
 const ends_with_exec: i32 = 0x80000      // O_CLOEXEC, and the same for a pipe and a signalfd.
 
-fn said() -> u32 {
-  let code = unsafe { u32(load(i32, c_errno()) & int_max) }
-  return if code == 0 then eio else code
-}
-
 fn fd(of: u64) -> i32 { return wrap(of - 1) & int_max }
 
 fn number_of(descriptor: i32) -> u64 { return u64(max(descriptor, 0)) + 1 }
@@ -135,11 +130,11 @@ fn pipe_to(ends: &[i32; 2]) -> u32 {
   ends[0] = nothing
   ends[1] = nothing
   let made = stack([nothing, nothing])
-  if unsafe { c_pipe2(ends = address(made), flags = ends_with_exec) != 0 } { return said() }
+  if unsafe { c_pipe2(ends = address(made), flags = ends_with_exec) != 0 } { return LinuxStartup.said() }
   var code: u32 = 0
   for i in 0..2 {
     unsafe { ends[i] = if made[i] > stderr_fileno then made[i] else c_fcntl(made[i], f_dupfd_cloexec, behind_standard) }
-    if ends[i] < 0 { code = said() }
+    if ends[i] < 0 { code = LinuxStartup.said() }
     if made[i] <= stderr_fileno { drop(descriptor = made[i]) }
   }
   if code != 0 { drop_both(ends = &ends) }
@@ -184,7 +179,7 @@ fn laid_out(what: &Services.Launch) -> Words {
   // The path is meant from where this process stands, and not from [Services.Launch.folder].
   if what.folder != "" and (what.path[0] else '/') != '/' {
     if unsafe { c_getcwd(to = address(all), size = longest) == null } {
-      let code = said()
+      let code = LinuxStartup.said()
       unsafe { c_free(at = at) }
       return Words(code = if code == erange then too_long else code)
     }
@@ -279,7 +274,7 @@ fn become(it: Words, streams: &[i32; 3], was: &Mask, telling: i32) {
 fn heard(from: i32, to: &[i32; 1]) -> i64 {
   while true unbounded {
     let count = unsafe { c_read(fd = from, bytes = address(to), count = word_bytes) }
-    if count >= 0 or said() != broken_off { return count }
+    if count >= 0 or LinuxStartup.said() != broken_off { return count }
   }
   return 0
 }
@@ -361,7 +356,7 @@ fn begun(
       telling = telling[1],
     )
   }
-  if keeper < 0 { return said() }
+  if keeper < 0 { return LinuxStartup.said() }
   to.keeper = wrap(u32(keeper))
   drop(descriptor = status[1])
   status[1] = -1
@@ -381,7 +376,7 @@ fn begun(
 
 fn reap(process: u32) {
   while unsafe { c_waitpid(process = wrap(i32(process)), status = null, options = 0) < 0 } unbounded {
-    if said() != broken_off { return }
+    if LinuxStartup.said() != broken_off { return }
   }
 }
 
@@ -419,7 +414,7 @@ fn keep(
     if unsafe { c_getppid() != own } { unsafe { c_exit_now(code = exit_no_program) } }
     become(it = it, streams = streams, was = &was, telling = telling)
   }
-  let word = stack([if program < 0 then wrap(-i32(said() & int_max)) else program])
+  let word = stack([if program < 0 then wrap(-i32(LinuxStartup.said() & int_max)) else program])
   close_all_but(kept = stack([control, status, bell]))
   let _ = unsafe { c_write(fd = status, bytes = address(word), count = word_bytes) }
   if program < 0 { unsafe { c_exit_now(code = 1) } }
@@ -441,9 +436,7 @@ fn keep(
 
 // Closes all descriptors but these three.
 fn close_all_but(kept: &[i32; 3]) {
-  for i in 1..3 {
-    for k in 0..i { if kept[k] > kept[i] { let one = kept[k] kept[k] = kept[i] kept[i] = one } }
-  }
+  Sorts.sort(items = kept, scratch = stack([i32; 3]))
   var from: i64 = 0
   for one in kept {
     if i64(one) > from { let _ = unsafe { c_syscall(close_range, from, i64(one) - 1, 0) } }
@@ -491,7 +484,7 @@ fn end_those(rows: [u8], parent: u32) {
     let row = rows[at..]
     let size = row[dirent_reclen..dirent_reclen + 2] else { return }
     let name = row[dirent_name..] else ""
-    let end = first_position(for c in name where c < '0' or c > '9') else 0
+    let end = first_position(for c in name where not Texts.is_digit(c = c)) else 0
     let process = u32(Texts.parse_u64(text = name[0..end]) else 0) else 0
     if process != 0 and process <= int_max and (name[end] else 'x') == '\0' {
       let one = stat(process = process)
@@ -513,7 +506,7 @@ fn waited(all: &[Polled], milliseconds: u32) -> bool {
         else i32(min(left, int_max))
     let count = unsafe { c_poll(all = address(all), count = length(all), milliseconds = time) }
     if count > 0 { return true }
-    if count < 0 and said() != broken_off { return false }
+    if count < 0 and LinuxStartup.said() != broken_off { return false }
     if milliseconds != greatest(u32) and not Time.timer().is_before(until) { return false }
   }
   return false
@@ -565,7 +558,7 @@ fn done(running: &Services.Running, wish: u8) -> u32 {
   running.group = 0
   let how = stack([0i32])
   var got = unsafe { c_waitpid(process = wrap(i32(own)), status = address(how), options = 0) }
-  while got < 0 and said() == broken_off unbounded {
+  while got < 0 and LinuxStartup.said() == broken_off unbounded {
     unsafe { got = c_waitpid(process = wrap(i32(own)), status = address(how), options = 0) }
   }
   return if how[0] == 0 then 0 else is_late
@@ -596,7 +589,7 @@ export fn detach(what: &Services.Launch, to: &Services.Running) -> Services.Answ
       let _ = unsafe { c_write(fd = telling[1], bytes = address(stack([c_getpid()])), count = word_bytes) }
       become(it = it, streams = own, was = &was, telling = telling[1])
     }
-    if first < 0 { code = said() }
+    if first < 0 { code = LinuxStartup.said() }
     drop(descriptor = telling[1])
     telling[1] = -1
     if first > 0 { reap(process = wrap(u32(first))) }
@@ -652,12 +645,11 @@ unsafe fn text_at(path: ptr, to: &[u8]) -> [u8] {
 
 // The name of the program stands in parentheses, and can hold any of them itself.
 fn stat_of(text: [u8]) -> Stat {
-  var from: u64 = 0
-  for i in 0..length(text) { if text[i] == ')' { from = i + 2 } }
-  let fields = text[from..] else ""
-  if from == 0 or fields == "" { return Stat() }
+  let behind = Texts.last_position(text, ')') else { return Stat() }
+  let fields = text[behind + 2..] else ""
+  if fields == "" { return Stat() }
   let state = fields[0] else 'X'
-  let name = text[(first_position(for c in text where c == '(') else 0) + 1..sat(from - 2)] else ""
+  let name = text[(first_position(for c in text where c == '(') else 0) + 1..behind] else ""
   return Stat(
     is_there = state != 'Z' and state != 'X',
     is_keeper = name == keeps[0..10],
@@ -693,11 +685,13 @@ fn when(process: u32) -> Services.Answer {
 export fn end_one(process: u32, began: u64) -> u32 {
   if process == 0 or process > int_max { return no_process }
   let held = unsafe { wrap(i32(c_syscall(pidfd_open, i64(process), 0))) }
-  if held < 0 { return said() }
+  if held < 0 { return LinuxStartup.said() }
   let now = when(process = process)
   var code = if now.code != 0 then now.code else if now.value != began then no_process else 0
   if code == 0 {
-    unsafe { code = if c_syscall(pidfd_send_signal, i64(held), i64(kill), null, 0) == 0 then 0 else said() }
+    unsafe {
+      code = if c_syscall(pidfd_send_signal, i64(held), i64(kill), null, 0) == 0 then 0 else LinuxStartup.said()
+    }
     if code == 0 and not waited(all = stack([Polled(fd = held)]), milliseconds = last_wait) { code = is_late }
   }
   drop(descriptor = held)
@@ -718,12 +712,10 @@ export fn ready(running: &Services.Running, milliseconds: u32) -> Services.Answe
 
 const at_once: u64 = 1 << 30
 
-fn counted(count: i64) -> Services.Answer {
-  return if count < 0 then Services.Answer(code = said()) else Services.Answer(value = u64(count))
-}
-
 export fn read(pipe: u64, to: &[u8]) -> Services.Answer {
-  return unsafe { counted(count = c_read(fd = fd(of = pipe), bytes = address(to), count = min(length(to), at_once))) }
+  return unsafe {
+    LinuxStartup.counted(c_read(fd = fd(of = pipe), bytes = address(to), count = min(length(to), at_once)))
+  }
 }
 
 /// Linux sends the thread SIGPIPE for a pipe that nobody reads, which ends the process. Only this call blocks and takes
@@ -736,7 +728,7 @@ export fn write(pipe: u64, bytes: [u8]) -> Services.Answer {
   let _ = unsafe { c_sigpending(to = address(before)) }
   let _ = unsafe { c_sigmask(how = sig_block, new = address(set), was = address(was)) }
   let own = unsafe {
-    counted(count = c_write(fd = fd(of = pipe), bytes = address(bytes), count = min(length(bytes), at_once)))
+    LinuxStartup.counted(c_write(fd = fd(of = pipe), bytes = address(bytes), count = min(length(bytes), at_once)))
   }
   if own.code == not_there and before.bits[0] & set.bits[0] == 0 {
     let _ = unsafe { c_sigtimedwait(set = address(set), told = null, time = address(stack([0u64, 0]))) }

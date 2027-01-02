@@ -680,8 +680,8 @@ positional fn make_all(folder: [u8], old_part: &[u64; 1], why: &SystemErrors.Fai
 
 // Where the part of [path] ends that begins behind the `/` at [at] or right there.
 positional fn next_end(path: [u8], at: u64, rules: Paths.Rules) -> u64 {
-  for k in sat(at + 1)..length(path) { if path[k] == '/' or (path[k] == '\\' and rules == .windows) { return k } }
-  return length(path)
+  return first(for k in sat(at + 1)..length(path) where path[k] == '/' or (path[k] == '\\' and rules == .windows))
+      else length(path)
 }
 
 // Has the names in [folder], and in each above it down from the one whose path has [from] bytes, lie on the disk.

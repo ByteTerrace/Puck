@@ -11,6 +11,7 @@
 /// goes on to more dimensions with a prime for each. For points in a world take [Scatters].
 module Sequences
 import Bits
+import Integers
 import Lattices
 import Multipliers
 import Primes
@@ -24,8 +25,8 @@ positional fn even_step(n: u32 in 1..=3) -> u64 {
   for k in 0..bits(u64) {
     let tried = least | (1u64 << (bits(u64) - 1 - k))
     var power = tried
-    for _ in 1..n { power = mul_wide(power, tried) >> bits(u64) }
-    let next: u64 = mul_wide(power, tried) >> bits(u64)
+    for _ in 1..n { power = Integers.high_product(a = power, b = tried) }
+    let next = Integers.high_product(a = power, b = tried)
     if u128(power) + next < 1 << 64 { least = tried }
   }
   return least
@@ -33,9 +34,9 @@ positional fn even_step(n: u32 in 1..=3) -> u64 {
 
 const two: u64 = even_step(2)
 const three: u64 = even_step(3)
-const two_square: u64 = mul_wide(two, two) >> bits(u64)
-const three_square: u64 = mul_wide(three, three) >> bits(u64)
-const three_cube: u64 = mul_wide(three_square, three) >> bits(u64)
+const two_square: u64 = Integers.high_product(a = two, b = two)
+const three_square: u64 = Integers.high_product(a = three, b = three)
+const three_cube: u64 = Integers.high_product(a = three_square, b = three)
 
 // The powers that Roberts gives, 0.7548776662466927 and 0.5698402909980532, and 0.8191725133961645, 0.6710436067037893
 // and 0.5497004779019703.
@@ -119,7 +120,7 @@ export fn halton(index: u32, base: u32 in 2..=256) -> u32 {
   }
   // Rounded up, so that [Random.below] finds a whole number of parts again.
   let up = max(scale, 1)
-  return u32(((u128(digits) << bits(u32)) + (up - 1)) / up) else greatest(u32)
+  return u32(Integers.ceil_divide(a = u128(digits) << bits(u32), b = u128(up))) else greatest(u32)
 }
 
 example {

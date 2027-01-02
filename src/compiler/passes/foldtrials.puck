@@ -6,7 +6,7 @@
 /// interpreter as written and behind the walks.
 module FoldTrials
 import Arenas
-import Bits
+import Evaluator
 import Kinds
 import Lists
 import OperatorRules
@@ -16,6 +16,7 @@ import RunTrials
 import SplitMix64
 import Steps
 import Supplies
+import Texts
 
 const kinds: [Kinds.Kind] = [.bool, .u8, .i8, .u16, .i16, .u32, .i32, .u64, .i64, .u128, .i128]
 
@@ -26,19 +27,6 @@ fn count_rows() -> u32 {
   var count: u32 = 0
   for byte in OperatorRules.table { if byte == '\n' { wrap(count += 1) } }
   return count
-}
-
-// The text of the rule [nth].
-fn row(nth: u32) -> [u8] {
-  var line: u32 = 0
-  var start: u32 = 0
-  for k in 0..u32(length(OperatorRules.table)) {
-    if OperatorRules.table[k] != '\n' { continue }
-    if line == nth { return OperatorRules.table[start..k] else "" }
-    wrap(line += 1)
-    start = k + 1
-  }
-  return ""
 }
 
 // Behind which numbers a step is named: `%n` and its number, the parameter of a letter `%p`, and that behind a claim
@@ -79,23 +67,6 @@ positional fn refer(s: &Sheet, to: &Lists.List(u8), code: u32) {
 
 positional fn say_ref(s: &Sheet, code: u32) { refer(&s, &s.body, code) }
 
-// The number that [bits] are in [kind].
-positional fn number_of(kind: Kinds.Kind, bits: u128) -> i128 {
-  if not kind.is_signed() { return sat(i128(bits)) }
-  return Bits.signed(bits, 8 * clamp(kind.bytes(), 1, 16))
-}
-
-// The highest bit of a kind of signed numbers is its sign, and no number of an unsigned one is read as below zero.
-example {
-  number_of(.i8, 0x1FF) == -1 and number_of(.i8, 0x7F) == 127 and number_of(.u8, 0xFF) == 255
-  number_of(.i128, 1 << 127) == least(i128) and number_of(.u128, greatest(u128)) == greatest(i128)
-}
-
-positional fn low_bits(kind: Kinds.Kind, number: i128) -> u128 {
-  let all: u128 = wrap(number)
-  return all & (greatest(u128) >> (128 - 8 * clamp(kind.bytes(), 1, 16)))
-}
-
 // A number of [kind] of the sort that rules ask for: a small one, a power of two, one beside it, one that goes with the
 // last constant, one at an end, or any.
 positional fn drawn(s: &Sheet, kind: Kinds.Kind) -> i128 {
@@ -118,13 +89,14 @@ positional fn drawn(s: &Sheet, kind: Kinds.Kind) -> i128 {
       else if way == 13 then wrap((1i128 << end) + 1 + small)
       else if way == 14 then wrap(s.last + bit)
       else wrap(i128(u128(s.chance.next()) << ((roll >> 8) % 65)))
-  let made = low_bits(kind, one)
-  return number_of(kind, if kind == .bool then made & 1 else made)
+  let made = Evaluator.bits(kind, one)
+  return sat(Evaluator.number(kind, if kind == .bool then made & 1 else made))
 }
 
 // A step that gives the constant [number] of [kind]. There is none where the type has no such number.
 positional fn constant(s: &Sheet, kind: Kinds.Kind, number: i128) -> u32 {
-  let fits = if kind == .bool then number == 0 or number == 1 else number_of(kind, low_bits(kind, number)) == number
+  let fits = if kind == .bool then number == 0 or number == 1
+      else Evaluator.number(kind, Evaluator.bits(kind, number)) == i256(number)
   if not fits { s.failed = true }
   wrap(s.names += 1)
   let name = s.names
@@ -177,7 +149,7 @@ positional fn parameter(s: &Sheet, letter: u32 in 0..26, kind: Kinds.Kind) -> u3
       say(&s, "\n")
     }
   }
-  s.given[nth] = wrap(low_bits(kind, number))
+  s.given[nth] = wrap(Evaluator.bits(kind, number))
   s.params = nth + 1
   return code
 }
@@ -331,7 +303,9 @@ positional fn tried(nth: u32, seed: u64) -> RunTrials.Came {
   let s = stack(Sheet)
   s.room.open(&from.source)
   s.chance.seed = seed
-  if Rules.read(text = row(nth = nth), to = &s.terms, from = &from.source) != none { return .unread }
+  if Rules.read(text = Texts.nth_part(OperatorRules.table, '\n', nth), to = &s.terms, from = &from.source) != none {
+    return .unread
+  }
   let main = kinds[draw(&s, 11)]
   // The first term is the rule itself, and the left side stands behind it.
   let gives = whole_kind(&s, 1, main)

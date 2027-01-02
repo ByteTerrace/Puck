@@ -6,9 +6,11 @@
 /// (`SEC03`).
 module EmitLong
 import Assembler
+import Bits
 import EmitWords
 import Features
 import Instructions
+import Integers
 import Lir
 import Quotients
 import Seats
@@ -20,44 +22,43 @@ const two_to_64: u64 = 0x43F0000000000000
 const most_bits_within = 126
 
 // The rows of the instructions that are asked for by name, each found once.
-const the_addsd: Instructions.Named = Seats.named("addsd")
-const the_cmpxchg: Instructions.Named = Seats.named("cmpxchg")
-const the_cpuid: Instructions.Named = Seats.named("cpuid")
-const the_crc32: Instructions.Named = Seats.named("crc32")
-const the_cvtsi2sd: Instructions.Named = Seats.named("cvtsi2sd")
-const the_cvtsd2si: Instructions.Named = Seats.named("cvtsd2si")
-const the_cvttsd2si: Instructions.Named = Seats.named("cvttsd2si")
-const the_div: Instructions.Named = Seats.named("div")
-const the_imul: Instructions.Named = Seats.named("imul")
-const the_lea: Instructions.Named = Seats.named("lea")
-const the_lfence: Instructions.Named = Seats.named("lfence")
-const the_mov: Instructions.Named = Seats.named("mov")
-const the_movdqu64: Instructions.Named = Seats.named("movdqu64")
-const the_movq: Instructions.Named = Seats.named("movq")
-const the_movupd: Instructions.Named = Seats.named("movupd")
-const the_movups: Instructions.Named = Seats.named("movups")
-const the_mulx: Instructions.Named = Seats.named("mulx")
-const the_mul: Instructions.Named = Seats.named("mul")
-const the_mulsd: Instructions.Named = Seats.named("mulsd")
-const the_neg: Instructions.Named = Seats.named("neg")
-const the_pause: Instructions.Named = Seats.named("pause")
-const the_pclmulqdq: Instructions.Named = Seats.named("pclmulqdq")
-const the_pextrq: Instructions.Named = Seats.named("pextrq")
-const the_pxorq: Instructions.Named = Seats.named("pxorq")
-const the_rcr: Instructions.Named = Seats.named("rcr")
-const the_sar: Instructions.Named = Seats.named("sar")
-const the_shl: Instructions.Named = Seats.named("shl")
-const the_shlx: Instructions.Named = Seats.named("shlx")
-const the_shr: Instructions.Named = Seats.named("shr")
-const the_shrd: Instructions.Named = Seats.named("shrd")
-const the_shrx: Instructions.Named = Seats.named("shrx")
-const the_sqrtsd: Instructions.Named = Seats.named("sqrtsd")
-const the_test: Instructions.Named = Seats.named("test")
-const the_ud1: Instructions.Named = Seats.named("ud1")
-const the_xgetbv: Instructions.Named = Seats.named("xgetbv")
-const the_xorps: Instructions.Named = Seats.named("xorps")
+const the_addsd: Instructions.Named = Instructions.named("addsd")
+const the_cmpxchg: Instructions.Named = Instructions.named("cmpxchg")
+const the_cpuid: Instructions.Named = Instructions.named("cpuid")
+const the_crc32: Instructions.Named = Instructions.named("crc32")
+const the_cvtsi2sd: Instructions.Named = Instructions.named("cvtsi2sd")
+const the_cvtsd2si: Instructions.Named = Instructions.named("cvtsd2si")
+const the_cvttsd2si: Instructions.Named = Instructions.named("cvttsd2si")
+const the_div: Instructions.Named = Instructions.named("div")
+const the_imul: Instructions.Named = Instructions.named("imul")
+const the_lea: Instructions.Named = Instructions.named("lea")
+const the_lfence: Instructions.Named = Instructions.named("lfence")
+const the_mov: Instructions.Named = Instructions.named("mov")
+const the_movdqu64: Instructions.Named = Instructions.named("movdqu64")
+const the_movq: Instructions.Named = Instructions.named("movq")
+const the_movupd: Instructions.Named = Instructions.named("movupd")
+const the_movups: Instructions.Named = Instructions.named("movups")
+const the_mulx: Instructions.Named = Instructions.named("mulx")
+const the_mul: Instructions.Named = Instructions.named("mul")
+const the_mulsd: Instructions.Named = Instructions.named("mulsd")
+const the_neg: Instructions.Named = Instructions.named("neg")
+const the_pause: Instructions.Named = Instructions.named("pause")
+const the_pclmulqdq: Instructions.Named = Instructions.named("pclmulqdq")
+const the_pextrq: Instructions.Named = Instructions.named("pextrq")
+const the_pxorq: Instructions.Named = Instructions.named("pxorq")
+const the_rcr: Instructions.Named = Instructions.named("rcr")
+const the_sar: Instructions.Named = Instructions.named("sar")
+const the_shl: Instructions.Named = Instructions.named("shl")
+const the_shlx: Instructions.Named = Instructions.named("shlx")
+const the_shr: Instructions.Named = Instructions.named("shr")
+const the_shrd: Instructions.Named = Instructions.named("shrd")
+const the_shrx: Instructions.Named = Instructions.named("shrx")
+const the_sqrtsd: Instructions.Named = Instructions.named("sqrtsd")
+const the_test: Instructions.Named = Instructions.named("test")
+const the_ud1: Instructions.Named = Instructions.named("ud1")
+const the_xgetbv: Instructions.Named = Instructions.named("xgetbv")
+const the_xorps: Instructions.Named = Instructions.named("xorps")
 
-positional fn name(text: [u8]) -> Instructions.Named { return Seats.named(text) }
 positional fn alu(w: &Seats.Work, member: u8, to: u8, from: u8) { w.pair(EmitWords.alu_row(member), 8, to, from) }
 positional fn copy(w: &Seats.Work, to: u8, from: u8) { w.pair(the_mov, 8, to, from) }
 
@@ -70,11 +71,11 @@ positional fn divide(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let b = uses[1] else { return }
   w.get(Seats.rax, a)
   if i.signed {
-    w.bare(name(if i.size == 8 then "cqo" else "cdq"))
+    w.bare(Instructions.named(if i.size == 8 then "cqo" else "cdq"))
   } else {
     w.pair(EmitWords.alu_row(6), 4, Seats.rdx, Seats.rdx)
   }
-  let row = name(if i.signed then "idiv" else "div")
+  let row = Instructions.named(if i.signed then "idiv" else "div")
   let at = w.spot(b)
   if at.at == .number {
     w.one(row, i.size, w.held(b))
@@ -148,7 +149,7 @@ positional fn wide(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   }
   let from = w.held(second)
   w.get(Seats.rax, first)
-  w.one(name("imul"), 8, from)
+  w.one(Instructions.named("imul"), 8, from)
   w.put(defs[0] else Lir.Arg.absent, Seats.rax)
   w.put(defs[1] else Lir.Arg.absent, Seats.rdx)
 }
@@ -195,7 +196,8 @@ positional fn fixed_multiply(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   copy(&w, Seats.r10, Seats.rax)
   w.pair_with(the_shrd, 8, Seats.r10, Seats.rdx, k)
   w.with(EmitWords.alu_row(4), 4, Seats.r10, 1)
-  w.n.load(Seats.r11, (1u64 << u32((k - 1) & 63)) - 1)
+  let below_half: u64 = Bits.low_mask(count = u32((k - 1) & 63))
+  w.n.load(Seats.r11, below_half)
   alu(&w, 0, Seats.r10, Seats.r11)
   alu(&w, 0, Seats.rax, Seats.r10)
   w.with(EmitWords.alu_row(2), 8, Seats.rdx, 0)
@@ -448,7 +450,7 @@ positional fn shift_pair(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     w.three(shrx, 8, Seats.rax, Seats.rax, Seats.r11)
     alu(&w, 1, Seats.rax, Seats.rdx)
     w.get(Seats.rdx, high)
-    w.three(name(if i.member == 2 then "sarx" else "shrx"), 8, Seats.rdx, Seats.rdx, Seats.r11)
+    w.three(Instructions.named(if i.member == 2 then "sarx" else "shrx"), 8, Seats.rdx, Seats.rdx, Seats.r11)
     if i.member == 2 {
       w.get(Seats.r10, high)
       w.with(the_sar, 8, Seats.r10, 63)
@@ -482,7 +484,7 @@ positional fn zero_buffer(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
   let at = w.scratch()
   w.memory(lea, 8, at, m)
   // The loop counts in 16s. What an `erase` of a part leaves behind the last of them goes by words.
-  let whole = bytes - bytes % 16
+  let whole = Integers.align_down(x = bytes, to = 16)
   var end = m
   end.disp = sat(m.disp + i32(min(whole, Seats.farthest_disp)))
   let last = w.scratch()
@@ -510,7 +512,7 @@ positional fn zero_wide(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
   w.three(the_pxorq, 16, Seats.xmm15, Seats.xmm15, Seats.xmm15)
   let at = w.scratch()
   w.memory(lea, 8, at, m)
-  let whole = bytes - bytes % 64
+  let whole = Integers.align_down(x = bytes, to = 64)
   var end = m
   end.disp = sat(m.disp + i32(min(whole, Seats.farthest_disp)))
   let last = w.scratch()
@@ -531,7 +533,7 @@ positional fn zero_wide(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
   for k in 0..2u64 {
     if 8 * k >= rest % 16 { break }
     var one = end
-    one.disp = sat(end.disp + wrap(i32(rest - rest % 16 + 8 * k)))
+    one.disp = sat(end.disp + wrap(i32(Integers.align_down(x = rest, to = 16) + 8 * k)))
     w.into_number(the_mov, 8, one, 0)
   }
 }
@@ -598,13 +600,13 @@ positional fn atomic(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   if i.member <= 1 {
     let changed = w.scratch()
     w.get(changed, value)
-    w.into(name(if i.member == 0 then "xchg" else "xadd"), i.size, m, changed)
+    w.into(Instructions.named(if i.member == 0 then "xchg" else "xadd"), i.size, m, changed)
     w.put(d, changed)
     return
   }
   if i.member != 5 and i.number == 1 {
     let from = w.held(value)
-    let locked = name(if i.member == 2 then "lockand" else if i.member == 3 then "lockor" else "lockxor")
+    let locked = Instructions.named(if i.member == 2 then "lockand" else if i.member == 3 then "lockor" else "lockxor")
     w.into(locked, i.size, m, from)
     return
   }
@@ -635,7 +637,7 @@ positional fn stamp(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let fence = the_lfence
   if i.number > 0 { w.n.load(Seats.rcx, wrap((i.number - (if i.number < 3 then 1 else 3)))) }
   w.bare(fence)
-  w.bare(name(if i.number == 0 then "rdtsc" else if i.number < 3 then "rdpru" else "rdpmc"))
+  w.bare(Instructions.named(if i.number == 0 then "rdtsc" else if i.number < 3 then "rdpru" else "rdpmc"))
   w.bare(fence)
   w.with(the_shl, 8, Seats.rdx, 32)
   alu(&w, 1, Seats.rax, Seats.rdx)
@@ -676,7 +678,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       let from = w.held(uses[0] else Lir.Arg.absent)
       let mask = w.held(uses[1] else Lir.Arg.absent)
       let to = w.target_over(d, uses[0] else Lir.Arg.absent)
-      let row = name(if i.op == .deposit then "pdep" else "pext")
+      let row = Instructions.named(if i.op == .deposit then "pdep" else "pext")
       w.three(row, i.size, to, from, mask)
       w.put(d, to)
     }

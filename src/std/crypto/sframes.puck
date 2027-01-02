@@ -7,6 +7,7 @@ module SFrames
 import Hkdf
 import MlsGroups
 import Surroundings
+import Views
 
 /// How much longer a frame gets at most.
 export const more_most: u32 = 1 + 8 + 8 + 16
@@ -32,7 +33,7 @@ export positional fn derive(base: [u8; 16], kid: u64, to: &Keys) -> bool {
   let secret = stack([u8; 32])
   let label = stack([u8; 33])
   let end = stack([u8; 10])
-  put(kid, 8, &end)
+  store(u64, end, bswap(kid))
   end[9] = 4
   if not Hkdf.extract("", base, &secret) { return false }
   to.kid = kid
@@ -44,8 +45,8 @@ export positional fn derive(base: [u8; 16], kid: u64, to: &Keys) -> bool {
 
 positional fn joined(a: [u8], b: [u8; 10], to: &[u8; 33]) -> [u8] {
   let count = min(length(a), 23)
-  for i in 0..count { to[i] = a[i] }
-  for i in 0..10 { to[count + i] = b[i] }
+  Views.copy(to = to, from = a[0..count])
+  Views.copy(to = &to[count..], from = b)
   return to[0..count + 10]
 }
 
@@ -95,7 +96,7 @@ export positional fn read_header(frame: [u8]) -> Header {
 
 positional fn nonce_of(k: Keys, count: u64, to: &[u8; 12]) {
   to = k.salt
-  for i in 0..8 { to[4 + i] = to[4 + i] ^ u8((count >> (56 - 8 * i)) & 255) }
+  store(u64, &to[4..], load(u64, to[4..]) ^ bswap(count))
 }
 
 /// Encrypts [bytes] as the frame [count] of the sender with [k] into [to], and returns how long it is. No count may
@@ -107,11 +108,9 @@ export positional fn seal(k: Keys, count: u64, more: [u8], bytes: [u8], to: &[u8
   let about = stack([u8; 64])
   nonce_of(k, count, &nonce)
   if length(more) > 40 or length(to) < size { return none }
-  for i in 0..size {
-    to[i] = front[i] else { return none }
-    about[i] = front[i]
-  }
-  for i in 0..length(more) { about[size + i] = more[i] }
+  Views.copy(to = to, from = front[0..size])
+  Views.copy(to = about, from = front[0..size])
+  Views.copy(to = about[size..], from = more)
   let made = Surroundings.seal(false, k.key, nonce, about[0..size + length(more)], bytes, &to[size..]) else {
     return none
   }
@@ -124,8 +123,8 @@ export positional fn open(k: Keys, h: Header, more: [u8], frame: [u8], to: &[u8]
   let about = stack([u8; 64])
   if h.size == 0 or h.kid != k.kid or length(more) > 40 or length(frame) < h.size { return none }
   nonce_of(k, h.count, &nonce)
-  for i in 0..h.size { about[i] = frame[i] else { return none } }
-  for i in 0..length(more) { about[h.size + i] = more[i] }
+  Views.copy(to = about, from = frame[0..h.size])
+  Views.copy(to = about[h.size..], from = more)
   return Surroundings.seal(true, k.key, nonce, about[0..h.size + length(more)], frame[h.size..], &to)
 }
 
