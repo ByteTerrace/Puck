@@ -1,0 +1,372 @@
+/// The trials of what the workshop does with GitHub ([SiteGit]), against the [GitHubRestStand]. Two browsers of the
+/// same user and somebody else with Git work on one repository: worlds go up into folders of their own, come down
+/// again, and nobody loses a word, not even where both sides changed the same line.
+module SiteGitTrials
+import FileSystem
+import GitHubRepositories
+import GitHubRest
+import GitHubRestStand
+import GitHubRestTrials
+import GitIds
+import GitTroubles
+import Heaps
+import Jobs
+import Lists
+import Memory
+import Pages
+import SiteGit
+import SiteGitLines
+import SystemErrors
+import Texts
+import TrialRuns
+
+const repository = "somebody/meadow"
+const ada = "Ada <ada@example.org> 1700000000 +0530"
+
+/// Runs all of them, in files of the run.
+export positional fn all(r: &TrialRuns.Run, system: &Pages.System) {
+  if r.folder == "" { return }
+  TrialRuns.begin(&r, "the workshop and GitHub")
+  let heap = stack(Heaps.Heap)
+  let _ = heap.open(by = &system)
+  for name in stack(["site", "github"]) {
+    let _ = FileSystem.remove_all(at(&r, name), &TrialRuns.side(&r)[0].room, stack(SystemErrors.Failure))
+  }
+  first_time(&r, &heap.source)
+  both_sides(&r, &heap.source)
+  clashes(&r, &heap.source)
+  branches(&r, &heap.source)
+  strangers(&r, &heap.source)
+  TrialRuns.hold(&r, "nothing was forced", TrialRuns.count(&r, "github forced") == 0, "")
+  TrialRuns.hold(&r, "no file has the key", not has_key(&r, at(&r, "site")), "")
+  heap.close()
+}
+
+positional fn at(r: &TrialRuns.Run, name: [u8]) -> [u8] {
+  return TrialRuns.side(&r)[0].room.joined([r.folder, "/", name])
+}
+
+// What came of one thing that a browser did: whether it is done, and all that the page heard.
+struct Came { is_done: bool said: [u8] }
+
+positional fn does(r: &TrialRuns.Run, browser: [u8], token: [u8], words: [[u8]], from: &Memory.Source) -> Came {
+  let j = &TrialRuns.new_job(&r)[0] else { return Came(is_done = false, said = "no job") }
+  let w = stack(SiteGit.Work)
+  w.is_quiet = true
+  let front = at(&r, TrialRuns.side(&r)[0].room.joined(["site/", browser]))
+  let is_done = w.run(&j, words, front, TrialRuns.origin(&r, .github), token, &from)
+  let said = TrialRuns.side(&r)[0].room.copy(w.said.used())
+  TrialRuns.end_job(&j)
+  return Came(is_done = is_done, said = said)
+}
+
+// Holds that it was done, and that the page heard all of [parts].
+positional fn tells(r: &TrialRuns.Run, what: [u8], came: Came, parts: [[u8]]) {
+  let is_good = came.is_done and all(for one in parts { has(came, one) }) and not has(came, GitHubRestStand.token_front)
+  TrialRuns.hold(&r, what, is_good, came.said)
+}
+
+// Holds that it was not done, for the reason [word], with [part] in what the page heard.
+positional fn refuses(r: &TrialRuns.Run, what: [u8], came: Came, word: [u8], part: [u8]) {
+  let is_good = not came.is_done
+      and has(came, TrialRuns.side(&r)[0].room.joined(["f\t", word, "\t"]))
+      and has(came, part)
+      and count_lines(came, .failed) == 1
+      and not has(came, GitHubRestStand.token_front)
+  TrialRuns.hold(&r, what, is_good, came.said)
+}
+
+positional fn has(came: Came, part: [u8]) -> bool { return Texts.find(text = came.said, part = part) != none }
+
+// Whether a line tells of [what].
+positional fn has_line(came: Came, what: SiteGitLines.Told) -> bool { return count_lines(came, what) != 0 }
+
+positional fn count_lines(came: Came, what: SiteGitLines.Told) -> u32 {
+  var count: u32 = 0
+  let r = stack(Texts.Cursor(rest = came.said))
+  while r.rest != "" bound greatest(u32) {
+    if (SiteGitLines.read(r.read_part('\n')) else SiteGitLines.Line(what = .step)).what == what { sat(count += 1) }
+  }
+  return count
+}
+
+positional fn puts(r: &TrialRuns.Run, path: [u8], text: [u8]) {
+  let whole = at(&r, TrialRuns.side(&r)[0].room.joined(["site/", path]))
+  let end = Texts.last_position(whole, '/') else 0
+  let why = stack(SystemErrors.Failure)
+  let _ = FileSystem.create_folders(whole[0..end], .visible, &why)
+  let _ = FileSystem.write(whole, text, .visible, FileSystem.How(), &why)
+}
+
+positional fn text_of(r: &TrialRuns.Run, path: [u8]) -> [u8] {
+  let room = &TrialRuns.side(&r)[0].room
+  return FileSystem.read(at(&r, room.joined(["site/", path])), 1 << 21, &room, stack(SystemErrors.Failure))
+      else "nothing"
+}
+
+positional fn is_text(r: &TrialRuns.Run, what: [u8], path: [u8], text: [u8]) {
+  let own = text_of(&r, path)
+  TrialRuns.hold(&r, what, own == text, own)
+}
+
+// Whether a file below [top] has a token in it. Names count too.
+positional fn has_key(r: &TrialRuns.Run, top: [u8]) -> bool {
+  let room = &TrialRuns.side(&r)[0].room
+  let why = stack(SystemErrors.Failure)
+  let folders = stack(Lists.List([u8]))
+  room.push(&folders, top)
+  var next: u32 = 0
+  var count: u32 = 0
+  while next < folders.count bound 10000 {
+    let own = stack(Lists.List(FileSystem.Entry))
+    let _ = FileSystem.list(folders.used()[next] else "", &room, &own, &why)
+    next += 1
+    for one in own.used() {
+      if one.kind == .folder { room.push(&folders, one.path) }
+      if Texts.find(text = one.path, part = GitHubRestStand.token_front) != none { return true }
+      if one.kind != .file { continue }
+      sat(count += 1)
+      let text = FileSystem.read(one.path, 1 << 22, &room, &why) else ""
+      if Texts.find(text = text, part = GitHubRestStand.token_front) != none { return true }
+    }
+  }
+  return count == 0
+}
+
+// Makes an empty repository, as the user does on the pages of GitHub.
+positional fn makes(r: &TrialRuns.Run, name: [u8]) {
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let g = stack(GitHubRest.Api)
+  let made = stack(GitHubRepositories.Repository)
+  let why = stack(GitTroubles.Trouble)
+  let is_made = g.open(&j, TrialRuns.origin(&r, .github), GitHubRestStand.makes)
+      and GitHubRepositories.make(&g, &j, name, false, &made, &why)
+  if not is_made { TrialRuns.hold(&r, "a new repository", false, name) }
+  TrialRuns.end_job(&j)
+}
+
+// Somebody with Git changes the text of a file.
+positional fn others(r: &TrialRuns.Run, branch: [u8], file: [u8], text: [u8]) {
+  let id = GitHubRestTrials.others(&r, repository, branch, file, "plain", ada, text)
+  if GitIds.is_nothing(id) { TrialRuns.hold(&r, "somebody else changes a file", false, file) }
+}
+
+const key = GitHubRestStand.writes
+
+// ---- A world goes up for the first time, and into another browser
+
+positional fn first_time(r: &TrialRuns.Run, from: &Memory.Source) {
+  puts(&r, "one/worlds/pond/pond.puck", "module Pond\nlet a = 1\n\n\n\n\n\nlet z = 1\n")
+  puts(&r, "one/worlds/pond/frog.puck", "module Frog\n")
+  puts(&r, "one/worlds/pond/puck.png", "no source")
+  refuses(&r, "no repository of that name", does(&r, "one", key, ["look", "meadow"], &from), "a", "does not see it")
+  refuses(&r, "no name at all", does(&r, "one", key, ["look", "a/b/c"], &from), "a", "owner/name")
+  let over = does(&r, "one", "github_pat_made-up-other", ["look", "meadow"], &from)
+  refuses(&r, "a key that is over", over, "k", "new one")
+  refuses(&r, "what is no key", does(&r, "one", "a key", ["look", "meadow"], &from), "k", "no key")
+  makes(&r, "meadow")
+  let looked = does(&r, "one", key, ["look", "meadow"], &from)
+  tells(&r, "an empty repository", looked, ["u\tsomebody\t", "r\tsomebody/meadow\tpublic writes empty\tmain\t"])
+  let begin = stack(["begin", "pond", repository, "main", "", "Publish Pond"])
+  refuses(&r, "a key that only reads", does(&r, "one", GitHubRestStand.reads, begin, &from), "r", "Contents")
+  is_text(&r, "leaves no repository here", "one/repos/pond/.git/HEAD", "nothing")
+  tells(
+    &r,
+    "the world goes up",
+    does(&r, "one", key, begin, &from),
+    ["s\thttp", "/somebody/meadow/commit/", "c\tsomebody/meadow\tmain\tworlds/pond/\t"],
+  )
+  is_text(&r, "and a picture stays away", "one/repos/pond/worlds/pond/puck.png", "nothing")
+  is_text(&r, "as does what is beside the world", "one/repos/pond/README.md", "nothing")
+  let quiet = does(&r, "one", "", ["state", "pond"], &from)
+  let is_even = quiet.is_done and not has_line(quiet, .changed) and not has_line(quiet, .waiting)
+  TrialRuns.hold(&r, "then nothing is new", is_even, quiet.said)
+  let again = does(&r, "one", key, ["publish", "pond", ""], &from)
+  let is_same = again.is_done and not has_line(again, .waiting)
+  TrialRuns.hold(&r, "and publishing again changes nothing", is_same, again.said)
+  refuses(&r, "but never over what is there", does(&r, "two", key, begin, &from), "t", "worlds/pond/")
+  let folders = does(&r, "two", "", ["folders", repository, "main"], &from)
+  tells(&r, "its folder is found without a key", folders, ["w\tworlds/pond/\t2\t"])
+  let opened = does(&r, "two", "", ["open", "pool", repository, "main", "worlds/pond/"], &from)
+  tells(&r, "and opens under another name", opened, ["c\tsomebody/meadow\tmain\tworlds/pond/\t"])
+  is_text(&r, "with what went up", "two/worlds/pool/pond.puck", text_of(&r, "one/worlds/pond/pond.puck"))
+}
+
+// ---- Both sides change something
+
+positional fn both_sides(r: &TrialRuns.Run, from: &Memory.Source) {
+  puts(&r, "one/worlds/pond/pond.puck", "module Pond\nlet a = 2\n\n\n\n\n\nlet z = 1\n")
+  puts(&r, "one/worlds/pond/toad.puck", "module Toad\n")
+  let changed = does(&r, "one", "", ["state", "pond"], &from)
+  tells(&r, "what is new", changed, ["m\tpond.puck\t", "m\ttoad.puck\t"])
+  TrialRuns.hold(&r, "and only that", not has(changed, "frog"), changed.said)
+  tells(&r, "goes up", does(&r, "one", key, ["publish", "pond", "Add a toad"], &from), ["s\thttp"])
+  // The other browser is behind, and has something of its own.
+  puts(&r, "two/worlds/pool/pond.puck", "module Pond\nlet a = 1\n\n\n\n\n\nlet z = 2\n")
+  let joined = does(&r, "two", key, ["publish", "pool", "Change the end"], &from)
+  tells(&r, "the other browser gets it first", joined, ["j\t2\t", "a\t2\t"])
+  TrialRuns.hold(&r, "and sends nothing unseen", not has(joined, "s\thttp"), joined.said)
+  is_text(&r, "both changes are there", "two/worlds/pool/pond.puck", "module Pond\nlet a = 2\n\n\n\n\n\nlet z = 2\n")
+  is_text(&r, "and the new source", "two/worlds/pool/toad.puck", "module Toad\n")
+  tells(&r, "then they go up", does(&r, "two", key, ["publish", "pool", ""], &from), ["s\thttp"])
+  tells(&r, "and come into the first", does(&r, "one", key, ["bring", "pond"], &from), ["j\t1\t"])
+  is_text(&r, "as they are", "one/worlds/pond/pond.puck", text_of(&r, "two/worlds/pool/pond.puck"))
+  // What others do beside the world is no reason to ask.
+  others(&r, "main", "README.md", "# Meadow\n")
+  others(&r, "main", "worlds/hill/hill.puck", "module Hill\n")
+  puts(&r, "one/worlds/pond/frog.puck", "module Frog\nlet b = 1\n")
+  tells(&r, "others beside the world", does(&r, "one", key, ["publish", "pond", ""], &from), ["s\thttp"])
+  // Somebody is quicker in the last moment.
+  TrialRuns.teach(&r, "github races", "notes.txt")
+  puts(&r, "one/worlds/pond/frog.puck", "module Frog\nlet b = 2\n")
+  tells(&r, "somebody who is quicker", does(&r, "one", key, ["publish", "pond", ""], &from), ["s\thttp"])
+  let hill = does(&r, "two", "", ["open", "hill", repository, "main", "worlds/hill/"], &from)
+  tells(&r, "and the work of others is still there", hill, ["c\t"])
+  is_text(&r, "as it was", "two/worlds/hill/hill.puck", "module Hill\n")
+  // A source that is gone here goes there too.
+  let gone = at(&r, "site/one/worlds/pond/toad.puck")
+  let _ = FileSystem.remove(gone, stack(SystemErrors.Failure))
+  tells(&r, "a source that is gone", does(&r, "one", "", ["state", "pond"], &from), ["m\ttoad.puck\t"])
+  tells(&r, "goes there too", does(&r, "one", key, ["publish", "pond", ""], &from), ["s\thttp"])
+  tells(&r, "and in the other browser", does(&r, "two", key, ["bring", "pool"], &from), ["j\t2\t"])
+  is_text(&r, "for good", "two/worlds/pool/toad.puck", "nothing")
+}
+
+// ---- Both sides change the same line
+
+// Has both browsers change the same lines, and the second one meet the work of the first.
+positional fn meets(r: &TrialRuns.Run, one: [u8], two: [u8], from: &Memory.Source) -> Came {
+  puts(&r, "one/worlds/pond/pond.puck", one)
+  tells(&r, "one side goes up", does(&r, "one", key, ["publish", "pond", ""], &from), ["s\thttp"])
+  puts(&r, "two/worlds/pool/pond.puck", two)
+  return does(&r, "two", key, ["publish", "pool", ""], &from)
+}
+
+positional fn clashes(r: &TrialRuns.Run, from: &Memory.Source) {
+  let clash = "x\tpond.puck\tthere\tthere\t\n"
+  tells(
+    &r,
+    "the same line on both sides",
+    meets(&r, "module Pond\nlet a = 3\n", "module Pond\nlet a = 4\n", &from),
+    [clash],
+  )
+  is_text(&r, "the world keeps its own", "two/worlds/pool/pond.puck", "module Pond\nlet a = 4\n")
+  refuses(&r, "nothing goes up by then", does(&r, "two", key, ["publish", "pool", ""], &from), "o", "settle")
+  refuses(&r, "nor ends it without a choice", does(&r, "two", key, ["finish", "pool"], &from), "o", "Choose first")
+  let both = does(&r, "two", "", ["settle", "pool", "pond.puck", "both"], &from)
+  tells(&r, "both of them one below the other", both, ["x\tpond.puck\tthere\tthere\tboth\n"])
+  let text = text_of(&r, "two/worlds/pool/pond.puck")
+  let has_both = Texts.find(text = text, part = "let a = 3\n") != none
+      and Texts.find(text = text, part = "let a = 4\n") != none
+  TrialRuns.hold(&r, "stand in the world", has_both, text)
+  refuses(
+    &r,
+    "and have to be put right",
+    does(&r, "two", key, ["finish", "pool"], &from),
+    "o",
+    "There is still a place",
+  )
+  puts(&r, "two/worlds/pool/pond.puck", "module Pond\nlet a = 34\n")
+  let over = does(&r, "two", key, ["finish", "pool"], &from)
+  tells(&r, "then it is over", over, ["a\t2\t"])
+  TrialRuns.hold(&r, "with nothing left to settle", not has_line(over, .clash), over.said)
+  tells(&r, "and goes up", does(&r, "two", key, ["publish", "pool", ""], &from), ["s\thttp"])
+  tells(&r, "to the other side", does(&r, "one", key, ["bring", "pond"], &from), ["j\t1\t"])
+  is_text(&r, "as it was put right", "one/worlds/pond/pond.puck", "module Pond\nlet a = 34\n")
+  tells(&r, "once more", meets(&r, "module Pond\nlet a = 5\n", "module Pond\nlet a = 6\n", &from), [clash])
+  let theirs = does(&r, "two", "", ["settle", "pool", "pond.puck", "theirs"], &from)
+  tells(&r, "the one from there", theirs, ["x\t\t\t\t\n"])
+  is_text(&r, "is in the world", "two/worlds/pool/pond.puck", "module Pond\nlet a = 5\n")
+  tells(&r, "and ends it", does(&r, "two", key, ["finish", "pool"], &from), ["a\t2\t"])
+  tells(&r, "which goes up too", does(&r, "two", key, ["publish", "pool", ""], &from), ["s\thttp"])
+  tells(&r, "here too", does(&r, "one", key, ["bring", "pond"], &from), ["c\t"])
+  tells(&r, "a third time", meets(&r, "module Pond\nlet a = 7\n", "module Pond\nlet a = 8\n", &from), [clash])
+  let mine = does(&r, "two", "", ["settle", "pool", "pond.puck", "mine"], &from)
+  tells(&r, "the one from here", mine, ["x\t\t\t\t\n"])
+  tells(&r, "can be given up as a whole", does(&r, "two", "", ["leave", "pool"], &from), ["a\t1\t"])
+  is_text(&r, "and the world is as before", "two/worlds/pool/pond.puck", "module Pond\nlet a = 8\n")
+  // One side takes the source away.
+  let gone = at(&r, "site/two/worlds/pool/pond.puck")
+  let _ = FileSystem.remove(gone, stack(SystemErrors.Failure))
+  let without = does(&r, "two", key, ["publish", "pool", ""], &from)
+  tells(&r, "a source that is gone on one side", without, ["x\tpond.puck\tgone\tthere\t\n"])
+  tells(&r, "stays away", does(&r, "two", "", ["settle", "pool", "pond.puck", "mine"], &from), ["x\t\t\t\t\n"])
+  tells(&r, "which ends it", does(&r, "two", key, ["finish", "pool"], &from), ["a\t"])
+  tells(&r, "for all", does(&r, "two", key, ["publish", "pool", ""], &from), ["s\thttp"])
+  tells(&r, "in both browsers", does(&r, "one", key, ["bring", "pond"], &from), ["j\t1\t"])
+  is_text(&r, "it is gone", "one/worlds/pond/pond.puck", "nothing")
+}
+
+// ---- Branches
+
+positional fn branches(r: &TrialRuns.Run, from: &Memory.Source) {
+  puts(&r, "one/worlds/lake/lake.puck", "module Lake\n")
+  let begin = stack(["begin", "lake", repository, "main", "puck/lake", "Publish Lake"])
+  refuses(&r, "a key that only reads there", does(&r, "one", GitHubRestStand.reads, begin, &from), "r", "Contents")
+  is_text(&r, "leaves nothing behind", "one/repos/lake/.git/HEAD", "nothing")
+  tells(
+    &r,
+    "a branch of its own",
+    does(&r, "one", key, begin, &from),
+    ["c\tsomebody/meadow\tpuck/lake\tworlds/lake/\t", "/compare/puck/lake?expand=1"],
+  )
+  let folders = does(&r, "one", "", ["folders", repository, "main"], &from)
+  TrialRuns.hold(&r, "leaves the other one as it is", not has(folders, "lake"), folders.said)
+  puts(&r, "one/worlds/lake/lake.puck", "module Lake\nlet a = 1\n")
+  tells(&r, "and goes on", does(&r, "one", key, ["publish", "lake", ""], &from), ["s\thttp"])
+  puts(&r, "two/worlds/lake/lake.puck", "module Lake\n")
+  refuses(&r, "a name that is taken", does(&r, "two", key, begin, &from), "t", "branch of that name")
+  // Somebody removes the branch.
+  let here = at(&r, "github/somebody/meadow.git/refs/heads/puck/lake")
+  let is_gone = FileSystem.remove(here, stack(SystemErrors.Failure))
+  puts(&r, "one/worlds/lake/lake.puck", "module Lake\nlet a = 2\n")
+  let after = does(&r, "one", key, ["publish", "lake", ""], &from)
+  TrialRuns.hold(&r, "a branch that is gone there", is_gone, here)
+  refuses(&r, "does not come back by itself", after, "a", "no such repository or branch")
+  is_text(&r, "and nothing is lost here", "one/worlds/lake/lake.puck", "module Lake\nlet a = 2\n")
+}
+
+// ---- Repositories that the workshop did not make
+
+positional fn strangers(r: &TrialRuns.Run, from: &Memory.Source) {
+  let long = &stack([u8; 600000])
+  for i in 0..length(long) { long[i] = '/' }
+  others(&r, "other", "a b/one.puck", "module One\n")
+  others(&r, "other", "a b/long.puck", long)
+  others(&r, "other", "a b/deep/two.puck", "module Two\n")
+  others(&r, "other", "three.puck", "module Three\n")
+  others(&r, "other", "notes/a.txt", "a\n")
+  let folders = does(&r, "two", "", ["folders", repository, "other"], &from)
+  tells(&r, "folders by another layout", folders, ["w\ta b/\t2\tpart\t", "w\ta b/deep/\t1\t", "w\t\t1\t"])
+  let opened = does(&r, "two", "", ["open", "one", repository, "other", "a b/"], &from)
+  tells(&r, "one of them opens", opened, ["l\tlong.puck\t", "c\tsomebody/meadow\tother\ta b/\t"])
+  is_text(&r, "without what is too long", "two/worlds/one/long.puck", "nothing")
+  is_text(&r, "or stands deeper", "two/repos/one/a b/deep/two.puck", "nothing")
+  puts(&r, "two/worlds/one/one.puck", "module One\nlet a = 1\n")
+  tells(&r, "a change goes back", does(&r, "two", key, ["publish", "one", ""], &from), ["s\thttp"])
+  tells(
+    &r,
+    "what stayed away is still there",
+    does(&r, "one", "", ["folders", repository, "other"], &from),
+    ["w\ta b/\t2\tpart\t"],
+  )
+  tells(
+    &r,
+    "the top opens too",
+    does(&r, "two", "", ["open", "three", repository, "other", ""], &from),
+    ["c\tsomebody/meadow\tother\t\t"],
+  )
+  is_text(&r, "with its source alone", "two/worlds/three/three.puck", "module Three\n")
+  let none_there = does(&r, "two", "", ["open", "none", repository, "other", "notes/"], &from)
+  refuses(&r, "a folder without sources", none_there, "o", "no sources")
+  refuses(
+    &r,
+    "a world that is on no GitHub",
+    does(&r, "two", "", ["state", "nothing"], &from),
+    "o",
+    "not on GitHub yet",
+  )
+  TrialRuns.teach(&r, "github limit", "yes")
+  refuses(&r, "no more requests", does(&r, "two", key, ["publish", "one", ""], &from), "l", "2 minutes")
+  TrialRuns.teach(&r, "github limit", "")
+}

@@ -121,12 +121,13 @@ export enum Class: u8 {
   add = 94
   dividers = 95
   export_sheet = 96
-  export_close = 97
+  sheet_close = 97
   export_targets = 98
   for_windows = 99
   for_linux = 100
   for_web = 101
   for_uefi = 109
+  for_source = 110
   export_link = 102
   export_source = 103
   export_ready = 104
@@ -237,10 +238,11 @@ export const styles: [Styles.Style; Class] = [
   panes = Styles.Style(flow = .column, grows = 1, least_width = .px(0), least_height = .px(0)),
   dividers = Styles.Style(),
   export_sheet = SiteLooks.dialog,
-  export_close = tool,
+  sheet_close = tool,
   export_targets = Styles.Style(flow = .row),
   for_windows = SiteLooks.second,
   for_linux = SiteLooks.second,
+  for_source = SiteLooks.second,
   for_web = SiteLooks.second,
   for_uefi = SiteLooks.second,
   export_link = Styles.Style(flow = .row),
@@ -641,8 +643,8 @@ export enum Area: u8 { code = 0 game = 1 talk = 2 files = 3 }
 /// Whether the browser has the last edit.
 export enum Kept: u8 { saved = 0 saving = 1 lost = 2 }
 
-/// The selected game build stays selected until the user chooses another.
-export enum ExportTarget: u8 { windows = 0 linux = 1 web = 2 uefi = 3 }
+/// The selected export target stays selected until the user chooses another.
+export enum ExportTarget: u8 { windows = 0 linux = 1 web = 2 uefi = 3 source = 4 }
 
 export struct Model {
   panel: Panel.Model
@@ -679,8 +681,9 @@ export struct Model {
   is_busy: bool = false
   rename_after_copy: Parts.Written(256)
   shows_export: bool = false
+  connected: bool = false
   shows_help: bool = false
-  target: ExportTarget = .windows
+  target: ExportTarget = .source
   download: Parts.Written(192)
   exporting: Parts.Written(128)
   export_world: Parts.Written(256)
@@ -702,7 +705,7 @@ export enum Event {
   hold step again fill
   problem(u32) fix
   ask(Dialog) name send close close_sheet
-  choose_target(ExportTarget) game_out cancel_export save_export back_export sources_out link_out
+  choose_target(ExportTarget) game_out cancel_export save_export back_export sources_out link_out github_out
   undo dismiss play
 }
 
@@ -712,6 +715,7 @@ export fn hear_worlds(model: &Model, all: [u8]) { Panel.hear_worlds(model = &mod
 export fn hear_own(model: &Model, all: [u8]) { model.own.set(all) }
 export fn hear_world(model: &Model, name: [u8]) {
   Panel.hear_world(model = &model.panel, name = name)
+  model.connected = false
   model.scope.set("")
   model.catalog.set("")
   model.filter.set("")
@@ -826,6 +830,8 @@ export fn hear_sheet(model: &Model, name: [u8], visible: bool) {
   if name == "export" { model.shows_export = visible }
   if name == "help" { model.shows_help = visible }
 }
+
+export fn hear_connected(model: &Model, connected: bool) { model.connected = connected }
 export fn hear_built(model: &Model, code: u32) {
   model.is_building = false
   if code == 0 { forget_stale(&model) }
@@ -1189,12 +1195,13 @@ export fn update(model: &Model, event: Event, value: [u8]) {
       if model.is_sent { model.is_busy = true model.failed.set("") }
     }
     save_export, cancel_export, close_sheet { }
+    github_out { }
     back_export { model.download.set("") }
     choose_target(target) {
-      if model.exporting.count == 0 { model.target = target model.export_error.set("") }
+      if model.exporting.count == 0 and model.download.count == 0 { model.target = target model.export_error.set("") }
     }
     game_out {
-      if model.exporting.count == 0 and model.download.count == 0 {
+      if model.target != .source and model.exporting.count == 0 and model.download.count == 0 {
         model.is_sent = true
         model.exporting.set("Starting build\u{2026}")
         model.export_world.set(model.panel.world.shown())
@@ -1352,6 +1359,8 @@ export enum Saying {
   brings
   /// Copies a link that carries the world.
   links
+  /// Opens the dialog of `<puck-github>`.
+  github
   undoes
   /// Gives the keys to the game.
   focuses
@@ -1414,8 +1423,13 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
     choose_target { }
     game_out {
       if model.is_sent {
-        let target = match model.target { windows { "windows" } linux { "linux" } uefi { "uefi" } web { "" } }
-        say(said = Said(what = .exports, text = target))
+        match model.target {
+          windows { say(said = Said(what = .exports, text = "windows")) }
+          linux { say(said = Said(what = .exports, text = "linux")) }
+          uefi { say(said = Said(what = .exports, text = "uefi")) }
+          web { say(said = Said(what = .exports, text = "")) }
+          source { }
+        }
       }
     }
     save_export { if model.download.count > 0 { say(said = Said(what = .downloads)) } }
@@ -1424,6 +1438,10 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
     cancel_export { if model.exporting.shown() != "" { say(said = Said(what = .cancels_export)) } }
     sources_out { if model.is_sent { say(said = Said(what = .packs)) } }
     link_out { if model.is_sent { say(said = Said(what = .links)) } }
+    github_out {
+      say(said = Said(what = .menu, text = "close"))
+      say(said = Said(what = .github))
+    }
     undo { say(said = Said(what = .undoes)) }
     play { say(said = Said(what = .focuses)) }
     ask(what) {
@@ -1560,13 +1578,12 @@ positional fn bar_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
     ui.text(.kept, if model.kept == .saved and not model.is_edited and not is_own(model) then "" else kept_in(model))
   })
   ui.place(.build, "commands")
-  ui.place(.build, "build")
   ui.place(.build, "export")
   ui.controls(.export_sheet, "Export", () { if model.shows_export { ways_out(&ui, model) } })
   ui.place(.side, "layout")
+  ui.place(.build, "settings")
   ui.place(.build, "help")
   ui.controls(.dialog, "Help", () { if model.shows_help { help_of(&ui) } })
-  ui.place(.build, "settings")
 }
 
 positional fn files_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
@@ -1612,9 +1629,12 @@ example {
   hear_sheet(model = &model, name = "export", visible = true)
   bar_of(&bar, model)
   count(for i in 0..bar.count where bar.parts[i].kind == .dialog) == 0
-  count(for i in 0..bar.count where bar.classes[i] == .first and bar.events[i] == .game_out) == 1
+  count(for i in 0..bar.count where bar.classes[i] == .first and bar.events[i] == .sources_out) == 1
   not bar.short and not bar.misplaced
-  count(for i in 0..bar.count where bar.parts[i].kind == .place and bar.text_of(bar.parts[i].name) == "build") == 1
+  count(for i in 0..bar.count where bar.parts[i].kind == .place and bar.text_of(bar.parts[i].name) == "build") == 0
+  let code = stack(Parts.Ui(Class, Event, 3000, 458752))
+  source_bar(&code, model)
+  count(for i in 0..code.count where code.parts[i].kind == .place and code.text_of(code.parts[i].name) == "build") == 1
   let files = stack(Parts.Ui(Class, Event, 3000, 458752))
   files_of(&files, model)
   not files.short and not files.misplaced
@@ -1732,6 +1752,7 @@ positional fn source_bar(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model
     .switch_file,
     Parts.Press(is_disabled = file == "", tip = "Switch files or manage this file"),
   )
+  ui.place(.build, "build")
 }
 
 positional fn play_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
@@ -1744,6 +1765,7 @@ positional fn play_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
     Parts.Press(tip = hold_tip),
   )
   ui.press_button(.restart, "Restart", .again, Parts.Press(label = "Restart", tip = "Restart and discard this run"))
+  ui.place(.build, "speed")
   if model.is_held { ui.press_button(.step, "Step", .step, Parts.Press(label = "Step", tip = "Step one tick")) }
   if model.panel.has_data {
     ui.press_button(
@@ -1917,7 +1939,9 @@ positional fn dialog_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
         "Rename",
       )
     }
-    take { name_form(&ui, model, "Import a world", "A ZIP file that you exported, or a single Puck file.", "Import") }
+    take {
+      name_form(&ui, model, "Import a world", "Choose a source ZIP from Export or a single .puck file.", "Import")
+    }
     delete_world {
       sure(
         &ui,
@@ -2023,14 +2047,14 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
   let running = model.exporting.count > 0
   let how = Parts.Press(is_disabled = model.is_busy or running)
   let target = model.target
-  let has_error = error_count(model) > 0
+  let has_error = target != .source and error_count(model) > 0
   ui.group(.row, () {
     ui.heading(.headline, 2, "Export")
     ui.text(
       .export_world,
       if running or model.download.count > 0 then model.export_world.shown() else model.panel.world.shown(),
     )
-    ui.button(.export_close, "Close", .close_sheet)
+    ui.button(.sheet_close, "Close", .close_sheet)
   })
   if model.download.count > 0 {
     ui.group(.export_ready, () {
@@ -2042,6 +2066,7 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
         uefi {
           "Extract the ZIP onto an empty FAT32 USB stick, with the folder EFI at its top. Turn Secure Boot off and start the PC from the stick."
         }
+        source { "Import this ZIP into Workshop to continue editing." }
         web { "Extract the ZIP and upload its contents to a web host. Open index.html through the host." }
       })
       ui.group(.row, () {
@@ -2052,13 +2077,13 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
     return
   }
   ui.group(.export_build, () {
-    ui.heading(.headline, 3, "Build a game")
-    ui.controls(.export_targets, "Platform", () {
+    ui.heading(.headline, 3, "Export target")
+    ui.controls(.export_targets, "Export target", () {
       ui.press_button(
-        .for_windows,
-        "Windows",
-        .choose_target(.windows),
-        Parts.Press(is_disabled = running, is_chosen = target == .windows),
+        .for_source,
+        "Source",
+        .choose_target(.source),
+        Parts.Press(is_disabled = running, is_chosen = target == .source),
       )
       ui.press_button(
         .for_linux,
@@ -2078,6 +2103,12 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
         .choose_target(.web),
         Parts.Press(is_disabled = running, is_chosen = target == .web),
       )
+      ui.press_button(
+        .for_windows,
+        "Windows",
+        .choose_target(.windows),
+        Parts.Press(is_disabled = running, is_chosen = target == .windows),
+      )
     })
     if model.exporting.count > 0 {
       ui.group(.export_running, () {
@@ -2096,6 +2127,7 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
           uefi {
             "Build locally in your browser. An x86-64 PC starts the game from a USB stick, without an operating system."
           }
+          source { "Download the editable project files as a ZIP. Import them into Workshop to continue development." }
           web { "A playable website with all game files. Upload the extracted ZIP to a web host." }
         })
         if target == .uefi { ui.paragraph(.quiet, uefi_limits) }
@@ -2105,8 +2137,14 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
         linux { "Build Linux ZIP" }
         uefi { "Build UEFI ZIP" }
         web { "Build web ZIP" }
+        source { "Download source ZIP" }
       }
-      ui.press_button(.first, action, .game_out, Parts.Press(is_disabled = model.is_busy or has_error))
+      ui.press_button(
+        .first,
+        action,
+        if target == .source then Event.sources_out else Event.game_out,
+        Parts.Press(is_disabled = model.is_busy or has_error),
+      )
     }
   })
   ui.group(.export_link, () {
@@ -2118,10 +2156,14 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
   })
   ui.group(.export_source, () {
     ui.group(.ways, () {
-      ui.heading(.headline, 3, "Source files")
-      ui.paragraph(.quiet, "Save a copy you can import into the workshop.")
+      ui.heading(.headline, 3, "GitHub")
+      ui.paragraph(
+        .quiet,
+        if model.connected then "Get changes or publish local edits to your repository."
+            else "Publish this world’s source to a GitHub repository.",
+      )
     })
-    ui.press_button(.second, "Save ZIP", .sources_out, how)
+    ui.press_button(.second, if model.connected then "Sync\u{2026}" else "Publish\u{2026}", .github_out, how)
   })
   if model.export_error.count > 0 { ui.status(.wrong, model.export_error.shown()) }
   if not running { news_of(&ui, model, "Preparing export\u{2026}") }
@@ -2136,12 +2178,35 @@ example {
   count(for i in 0..ui.count where ui.classes[i] == .for_web and ui.parts[i].is_chosen) == 1
   count(for i in 0..ui.count where ui.classes[i] == .first and ui.events[i] == .game_out) == 1
   count(for i in 0..ui.count where ui.classes[i] == .second and ui.events[i] == .link_out) == 1
-  count(for i in 0..ui.count where ui.classes[i] == .second and ui.events[i] == .sources_out) == 1
+  count(for i in 0..ui.count where ui.parts[i].has_event and ui.events[i] == .sources_out) == 0
+  count(for i in 0..ui.count where ui.classes[i] == .second and ui.events[i] == .github_out) == 1
+  count(for i in 0..ui.count where ui.text_of(ui.parts[i].text) == "Publish\u{2026}") == 1
+  hear_connected(model = &model, connected = true)
+  let synced = stack(Parts.Ui(Class, Event, 3000, 458752))
+  ways_out(&synced, model)
+  count(for i in 0..synced.count where synced.text_of(synced.parts[i].text) == "Sync\u{2026}") == 1
   hear_exporting(model = &model, step = "Building")
   let running = stack(Parts.Ui(Class, Event, 3000, 458752))
   ways_out(&running, model)
   not running.short and not running.misplaced
   count(for i in 0..running.count where running.parts[i].has_event and running.events[i] == .cancel_export) == 1
+}
+
+// A broken world can still be backed up without compiling it.
+example {
+  let model = stack(Model)
+  hear_line(model = &model, kind = 2, text = "/worlds/ice/ice.puck:3:1: error T011: No\n")
+  error_count(model) == 1
+  model.target == .source
+  let ui = stack(Parts.Ui(Class, Event, 3000, 458752))
+  ways_out(&ui, model)
+  count(for i in 0..ui.count where ui.classes[i] == .for_source and ui.parts[i].is_chosen) == 1
+  count(for i in 0..ui.count where ui.classes[i] == .first
+      and ui.events[i] == .sources_out
+      and not ui.parts[i].is_disabled) == 1
+  count(for i in 0..ui.count where ui.parts[i].has_event and ui.events[i] == .game_out) == 0
+  update(model = &model, event = .sources_out, value = "")
+  model.is_sent and model.is_busy and model.exporting.count == 0
 }
 
 // Who picks UEFI reads what such a game lacks before the build, and who picks another platform does not.
@@ -2165,35 +2230,37 @@ example {
 
 // The keys that nobody finds by looking, and where the language is told.
 const keys: [[[u8]; 2]] = [
-  ["F1", "All editor commands"],
+  ["F1", "Command palette"],
   ["F2", "Rename a symbol in all files"],
   ["Ctrl+Space", "Complete the word"],
   ["Ctrl+P", "Go to a file"],
-  ["Ctrl+F", "Find, and Ctrl+Shift+F in all files"],
+  ["Ctrl+G", "Go to a line"],
+  ["Ctrl+F", "Find in file"],
+  ["Ctrl+Shift+F", "Find in all files"],
+  ["Ctrl+Shift+M", "Show problems"],
   ["F8", "Go to the next problem"],
-  ["F6", "Pause or resume. From the game it also leads back to the code"],
+  ["F6", "Pause or resume and return to code"],
 ]
 
 positional fn help_of(ui: &Parts.Ui(Class, Event, 3000, 458752)) {
-  ui.group(.form, () {
-    ui.group(.row, () {
-      ui.heading(.headline, 2, "Help")
-      ui.button(.export_close, "Close", .close_sheet)
-    })
-    ui.paragraph(.quiet, "Changes go into the game as you type, and it keeps its state. Press Restart to start over.")
-    ui.group(.ways, () {
-      for n in 0..length(keys) {
-        ui.group(.row, () {
-          ui.text(.key, keys[n][0])
-          ui.text(.half, keys[n][1])
-        })
-      }
-    })
-    ui.group(.row, () {
-      ui.link(.link, "How to make a world", SiteLooks.guide, false)
-      ui.link(.link, "Language reference", SiteLooks.language, false)
-    })
+  ui.group(.row, () {
+    ui.heading(.headline, 2, "Help")
+    ui.button(.sheet_close, "Close", .close_sheet)
   })
+  ui.group(.ways, () {
+    ui.link(.link, "How to make a world", SiteLooks.guide, false)
+    ui.link(.link, "Language reference", SiteLooks.language, false)
+  })
+  ui.group(.ways, () {
+    ui.heading(.headline, 3, "Keyboard shortcuts")
+    for n in 0..length(keys) {
+      ui.group(.row, () {
+        ui.text(.half, keys[n][1])
+        ui.text(.key, keys[n][0])
+      })
+    }
+  })
+  ui.paragraph(.quiet, "Your game keeps its state as you edit. Use Restart to start over.")
 }
 
 positional fn title_of(front: [u8], model: Model, to: &Parts.Written(96)) -> [u8] {

@@ -1,0 +1,553 @@
+/// The trials of what `src/github` carries over the REST API, against the [GitHubRestStand]: worlds go up and come back
+/// with the same names on both sides, nothing of anybody else is lost, and a token that may not do something, a limit,
+/// a lost answer and a commit that the API does not tell whole each end in words and not in a broken repository.
+module GitHubRestTrials
+import Credentials
+import FileSystem
+import Git
+import GitCommits
+import GitHistory
+import GitHub
+import GitHubClones
+import GitHubFetches
+import GitHubPushes
+import GitHubRepositories
+import GitHubRest
+import GitHubRestStand
+import GitIds
+import GitMerges
+import GitRefs
+import GitTroubles
+import GitWorktrees
+import Heaps
+import Http
+import HttpRequests
+import Jobs
+import Lists
+import Memory
+import Pages
+import Services
+import SystemErrors
+import Texts
+import TrialRuns
+import Urls
+
+const who = "Ada <ada@example.org> 1700000500 +0000"
+const wanted = "/worlds/pond/*.puck\n"
+
+// A copy of a repository of the stand, and who works in it.
+struct Side {
+  r: Git.Repository
+  refs: GitRefs.Refs
+  g: GitHubRest.Api
+  top: [u8] = ""
+  repository: [u8] = ""
+  branch: [u8] = ""
+}
+
+/// Runs all of them, in files of the run.
+export positional fn all(r: &TrialRuns.Run, system: &Pages.System) {
+  if r.folder == "" { return }
+  TrialRuns.begin(&r, "GitHub by REST")
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let heap = stack(Heaps.Heap)
+  let _ = heap.open(by = &system)
+  let why = stack(SystemErrors.Failure)
+  for name in stack(["rest", "github"]) {
+    let _ = FileSystem.remove_all(path(&r, name), &TrialRuns.side(&r)[0].room, &why)
+  }
+  rights(&r, &j)
+  work(&r, &j, &heap.source)
+  strangers(&r, &j, &heap.source)
+  ways(&r, &j, &heap.source)
+  TrialRuns.hold(&r, "nothing was forced", TrialRuns.count(&r, "github forced") == 0, "")
+  TrialRuns.end_job(&j)
+  heap.close()
+}
+
+positional fn path(r: &TrialRuns.Run, name: [u8]) -> [u8] {
+  return TrialRuns.side(&r)[0].room.joined([r.folder, "/", name])
+}
+
+positional fn hold(r: &TrialRuns.Run, what: [u8], is_good: bool, why: &GitTroubles.Trouble) {
+  TrialRuns.hold(&r, what, is_good, GitTroubles.said_of(&why, .sha1, stack([u8; GitTroubles.longest])))
+  why = GitTroubles.Trouble()
+}
+
+// Notes that something was refused for this [kind] of reason, with [word] in it and no token.
+positional fn refused(
+  r: &TrialRuns.Run,
+  what: [u8],
+  is_done: bool,
+  kind: GitTroubles.Kind,
+  word: [u8],
+  why: &GitTroubles.Trouble,
+) {
+  let words = GitTroubles.said_of(&why, .sha1, stack([u8; GitTroubles.longest]))
+  let is_good = not is_done
+      and why.kind == kind
+      and Texts.find(text = words, part = word) != none
+      and Texts.find(text = words, part = GitHubRestStand.token_front) == none
+  TrialRuns.hold(&r, what, is_good, if is_done then "it worked" else words)
+  why = GitTroubles.Trouble()
+}
+
+positional fn opens(r: &TrialRuns.Run, j: &Jobs.Job, g: &GitHubRest.Api, token: [u8]) -> bool {
+  return g.open(&j, TrialRuns.origin(&r, .github), token)
+}
+
+/// Has somebody else change a file, and returns the name of the commit.
+export positional fn others(
+  r: &TrialRuns.Run,
+  repository: [u8],
+  branch: [u8],
+  file: [u8],
+  how: [u8],
+  by: [u8],
+  text: [u8],
+) -> GitIds.Id {
+  let j = &TrialRuns.side(&r)[0]
+  let all = stack(Lists.List(u8))
+  j.room.push_all(&all, TrialRuns.origin(&r, .github))
+  j.room.push_all(&all, "/made-up/change?from=&repository=")
+  let one = stack([u8; 3])
+  let values = stack([repository, branch, file, how, by])
+  let names = stack(["", "&branch=", "&path=", "&how=", "&who="])
+  for i in 0..5 {
+    j.room.push_all(&all, names[i])
+    for c in values[i] { j.room.push_all(&all, Urls.encoded(c, false, &one)) }
+  }
+  let request = stack(HttpRequests.Request(message = Http.Request(method = "POST", url = all.used(), body = text)))
+  let response = stack(HttpRequests.Response)
+  if not HttpRequests.send(&j, &request, &response) { return GitIds.Id() }
+  return GitIds.parse(response.body, .sha1) else GitIds.Id()
+}
+
+const ada = "Ada <ada@example.org> 1700000000 +0530"
+const bo = "Bo <bo@example.org> 1700000100 -0800"
+
+// ---- Who may do what
+
+positional fn rights(r: &TrialRuns.Run, j: &Jobs.Job) {
+  let why = stack(GitTroubles.Trouble)
+  let g = stack(GitHubRest.Api)
+  let user = stack(GitHubRepositories.User)
+  let there = stack(GitHubRepositories.Repository)
+  let is_open = opens(&r, &j, &g, GitHubRestStand.writes)
+  hold(
+    &r,
+    "a user by their token",
+    is_open and GitHubRepositories.user_of(&g, &j, &user, &why) and user.login == "somebody",
+    &why,
+  )
+  let mail = GitHubRepositories.mail_of(&j.room, user)
+  TrialRuns.hold(&r, "who tells nobody an address", mail == "4711+somebody@users.noreply.github.com", mail)
+  refused(
+    &r,
+    "makes no repository without the right",
+    GitHubRepositories.make(&g, &j, "fresh", false, &there, &why),
+    .no_rights,
+    "accessible",
+    &why,
+  )
+  let _ = opens(&r, &j, &g, "github_pat_made-up-other")
+  refused(
+    &r,
+    "a token that is over",
+    GitHubRepositories.user_of(&g, &j, &user, &why),
+    .no_rights,
+    "Bad credentials",
+    &why,
+  )
+  TrialRuns.works(&r, &j, "nobody can be asked too", opens(&r, &j, &g, ""))
+  refused(&r, "but is no user", GitHubRepositories.user_of(&g, &j, &user, &why), .no_rights, "authentication", &why)
+  TrialRuns.fails(&r, &j, "a token with a line in it", opens(&r, &j, &g, "a\r\nHost: b"), .wrong, "cannot be a token")
+  elsewhere(&r, &j)
+  let _ = others(&r, "somebody/private", "main", "a", "plain", ada, "a\n")
+  refused(
+    &r,
+    "what is private is not there for nobody",
+    GitHubRepositories.look(&g, &j, "somebody/private", &there, &why),
+    .absent,
+    "Not Found",
+    &why,
+  )
+  refused(
+    &r,
+    "a name that leads elsewhere",
+    GitHubRepositories.look(&g, &j, "somebody/../user", &there, &why),
+    .refused,
+    "no name",
+    &why,
+  )
+  let _ = opens(&r, &j, &g, GitHubRestStand.elsewhere)
+  refused(
+    &r,
+    "nor for a token without it",
+    GitHubRepositories.look(&g, &j, "somebody/private", &there, &why),
+    .absent,
+    "Not Found",
+    &why,
+  )
+  let _ = opens(&r, &j, &g, GitHubRestStand.reads)
+  let is_seen = GitHubRepositories.look(&g, &j, "somebody/private", &there, &why)
+      and there.is_private
+      and there.branch == "main"
+  hold(&r, "and is for one with it", is_seen, &why)
+  TrialRuns.teach(&r, "github limit", "yes")
+  let is_looked = GitHubRepositories.look(&g, &j, "somebody/private", &there, &why)
+  TrialRuns.hold(
+    &r,
+    "no more requests for now",
+    not is_looked and g.is_limited and g.again > 80 and g.again <= 90,
+    j.reason(),
+  )
+  TrialRuns.teach(&r, "github limit", "")
+  why = GitTroubles.Trouble()
+}
+
+// The token of GitHub goes to no other server, whoever asks for it there.
+positional fn elsewhere(r: &TrialRuns.Run, j: &Jobs.Job) {
+  let token = stack(Credentials.Credential)
+  let is_made = GitHub.token(&j, &token, GitHubRestStand.writes, TrialRuns.origin(&r, .github))
+  let origin = TrialRuns.origin(&r, .page)
+  let url = j.room.joined([origin, "/stand/count?name=elsewhere"])
+  let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = url)))
+  let response = stack(HttpRequests.Response)
+  let want = stack(Credentials.Want(origin = origin))
+  let is_sent = Credentials.send(&j, &token, &want, &request, &response)
+  TrialRuns.fails(&r, &j, "a token for another server", is_sent or not is_made, .unavailable, "and not for")
+}
+
+// ---- A world that goes up, changes on both sides and comes back
+
+positional fn clones(
+  r: &TrialRuns.Run,
+  j: &Jobs.Job,
+  s: &Side,
+  folder: [u8],
+  base: [u8],
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let c = stack(GitHubClones.Clone)
+  s.top = path(&r, TrialRuns.side(&r)[0].room.joined(["rest/", folder]))
+  c.top = s.top
+  c.host = TrialRuns.origin(&r, .github)
+  c.repository = s.repository
+  c.branch = base
+  c.own_branch = s.branch
+  c.wanted = wanted
+  c.note = GitRefs.Note(who = who, what = "clone")
+  return c.run(&s.r, &s.refs, &s.g, &j, user(), &from, &why)
+}
+
+positional fn user() -> Git.User {
+  let own = Git.Name(name = "Ada", mail = "ada@example.org")
+  return Git.User(author = own, committer = own)
+}
+
+positional fn puts(s: &Side, name: [u8], text: [u8]) {
+  let at = s.r.room.joined(stack([s.top, "/", name]))
+  let _ = FileSystem.write(at, text, .visible, FileSystem.How(), stack(SystemErrors.Failure))
+}
+
+positional fn text_of(s: &Side, name: [u8]) -> [u8] {
+  let at = s.r.room.joined(stack([s.top, "/", name]))
+  return FileSystem.read(at, 1 << 16, &s.r.room, stack(SystemErrors.Failure)) else "nothing is there"
+}
+
+positional fn commits(s: &Side, message: [u8], from: &Memory.Source, why: &GitTroubles.Trouble) -> GitIds.Id {
+  let w = stack(GitWorktrees.Worktree)
+  if not w.open(&s.r, &from, &why) or not GitCommits.add_all(&w, &s.r, &why) { return GitIds.Id() }
+  return GitCommits.commit(&w, &s.r, &s.refs, message, who, who, [], false, &why) else GitIds.Id()
+}
+
+positional fn fetches(s: &Side, j: &Jobs.Job, from: &Memory.Source, why: &GitTroubles.Trouble) -> bool {
+  let f = stack(GitHubFetches.Fetch)
+  f.repository = s.repository
+  f.branch = s.branch
+  return f.run(&s.r, &s.refs, &s.g, &j, &from, &why)
+}
+
+positional fn pushes(s: &Side, j: &Jobs.Job, is_new: bool, from: &Memory.Source, why: &GitTroubles.Trouble) -> bool {
+  let p = stack(GitHubPushes.Push(repository = s.repository, branch = s.branch, is_new = is_new))
+  return p.run(&s.r, &s.refs, &s.g, &j, &from, &why)
+}
+
+positional fn merges(s: &Side, from: &Memory.Source, why: &GitTroubles.Trouble) -> GitMerges.Outcome? {
+  let w = stack(GitWorktrees.Worktree)
+  let m = stack(GitMerges.Merge)
+  m.name = s.r.room.joined(stack(["origin/", s.branch]))
+  m.seconds = 1700000600
+  if not w.open(&s.r, &from, &why) { return none }
+  return m.run(&w, &s.r, &s.refs, &why)
+}
+
+positional fn at(s: &Side, name: [u8]) -> GitIds.Id {
+  s.refs.refresh()
+  return (s.refs.resolve(&s.r, name, stack(GitTroubles.Trouble)) else GitRefs.Ref()).id
+}
+
+positional fn there(s: &Side, j: &Jobs.Job) -> GitIds.Id {
+  return GitHubFetches.tip_of(&s.g, &j, s.repository, s.branch, stack(GitTroubles.Trouble)) else GitIds.Id()
+}
+
+positional fn is_clean(s: &Side, from: &Memory.Source) -> bool {
+  let w = stack(GitWorktrees.Worktree)
+  let why = stack(GitTroubles.Trouble)
+  let items = stack(Lists.List(GitWorktrees.Item))
+  return w.open(&s.r, &from, &why) and w.find_changes(&s.r, &items, &why) and items.count == 0
+}
+
+positional fn shuts(s: &Side) {
+  s.refs.close()
+  s.r.close()
+}
+
+positional fn work(r: &TrialRuns.Run, j: &Jobs.Job, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let s = stack(Side)
+  s.repository = "somebody/garden"
+  s.branch = "main"
+  let made = stack(GitHubRepositories.Repository)
+  let _ = opens(&r, &j, &s.g, GitHubRestStand.makes)
+  hold(
+    &r,
+    "a new repository",
+    GitHubRepositories.make(&s.g, &j, "garden", false, &made, &why) and made.name == s.repository,
+    &why,
+  )
+  let names = stack(Lists.List([u8]))
+  hold(
+    &r,
+    "has no branch",
+    GitHubRepositories.branches(&s.g, &j, s.repository, &names, &why) and names.count == 0,
+    &why,
+  )
+  refused(&r, "and nothing to copy", clones(&r, &j, &s, "early", "main", &from, &why), .absent, "empty", &why)
+  let none_left = (FileSystem.kind_of(path(&r, "rest/early/.git"), stack(SystemErrors.Failure))
+      else Services.Kind.absent)
+  TrialRuns.hold(&r, "so nothing is left of it", none_left == .absent, "")
+  hold(
+    &r,
+    "until it has a first file",
+    GitHubRepositories.begin(&s.g, &j, s.repository, "Begin", "# Garden\n", &why),
+    &why,
+  )
+  hold(&r, "a copy of it", clones(&r, &j, &s, "one", "main", &from, &why) and is_clean(&s, &from), &why)
+  TrialRuns.hold(&r, "without what nobody wants", text_of(&s, "README.md") == "nothing is there", "")
+  puts(&s, "worlds/pond/pond.puck", "module Pond\n")
+  puts(&s, "worlds/pond/frog.puck", "// \u{fc}\nmodule Frog\n")
+  let first = commits(&s, "Publish Pond", &from, &why)
+  hold(&r, "a world in a commit", not GitIds.is_nothing(first), &why)
+  hold(&r, "goes up", pushes(&s, &j, false, &from, &why), &why)
+  TrialRuns.hold(&r, "with the same name there and here", there(&s, &j) == first and at(&s, "HEAD") == first, "")
+  TrialRuns.hold(
+    &r,
+    "and the reference follows",
+    at(&s, "refs/remotes/origin/main") == first and is_clean(&s, &from),
+    "",
+  )
+  // A file that is no text, a file that goes, and a second commit behind it in one push.
+  puts(&s, "worlds/pond/odd.puck", "\u{1}\0\u{2}")
+  let _ = FileSystem.remove(s.r.room.joined(stack([s.top, "/worlds/pond/frog.puck"])), stack(SystemErrors.Failure))
+  let _ = commits(&s, "Other files", &from, &why)
+  puts(&s, "worlds/pond/pond.puck", "module Pond\n\n// more\n")
+  let third = commits(&s, "More", &from, &why)
+  hold(&r, "two commits at once", pushes(&s, &j, false, &from, &why) and there(&s, &j) == third, &why)
+  hold(&r, "nothing new is no push", pushes(&s, &j, false, &from, &why) and there(&s, &j) == third, &why)
+  let other = stack(Side)
+  other.repository = s.repository
+  other.branch = "main"
+  let _ = opens(&r, &j, &other.g, "")
+  let is_there = clones(&r, &j, &other, "two", "main", &from, &why)
+      and text_of(&other, "worlds/pond/pond.puck") == "module Pond\n\n// more\n"
+      and text_of(&other, "worlds/pond/odd.puck") == "\u{1}\0\u{2}"
+  hold(&r, "another copy, by nobody", is_there and is_clean(&other, &from), &why)
+  both_sides(&r, &j, &s, &from)
+  branches(&r, &j, &s, &from)
+  hold(&r, "and that one follows", follows(&other, &j, &from, &why), &why)
+  puts(&other, "worlds/pond/pond.puck", "no\n")
+  let _ = commits(&other, "No", &from, &why)
+  refused(&r, "but sends nothing", pushes(&other, &j, false, &from, &why), .no_rights, "", &why)
+  shuts(&other)
+  shuts(&s)
+}
+
+positional fn follows(s: &Side, j: &Jobs.Job, from: &Memory.Source, why: &GitTroubles.Trouble) -> bool {
+  if not fetches(&s, &j, &from, &why) { return false }
+  let outcome = merges(&s, &from, &why) else { return false }
+  return outcome == .advanced and at(&s, "HEAD") == there(&s, &j) and is_clean(&s, &from)
+}
+
+positional fn both_sides(r: &TrialRuns.Run, j: &Jobs.Job, s: &Side, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  // Somebody works there by other clocks, with a signature, and beside the world.
+  let _ = others(&r, s.repository, "main", "notes/a.txt", "plain", ada, "a note\n")
+  let _ = others(&r, s.repository, "main", "worlds/pond/fish.puck", "signed", bo, "module Fish\n")
+  let last = others(&r, s.repository, "main", "worlds/pond/.gitignore", "plain", bo, "*.tmp\n")
+  puts(&s, "worlds/pond/pond.puck", "module Pond\n\n// mine\n")
+  let _ = commits(&s, "Mine", &from, &why)
+  refused(&r, "a push over work of others", pushes(&s, &j, false, &from, &why), .changed, "somebody else", &why)
+  TrialRuns.hold(&r, "which stays", there(&s, &j) == last, "")
+  let files = TrialRuns.count(&r, "github files")
+  hold(&r, "their commits come", fetches(&s, &j, &from, &why) and at(&s, "refs/remotes/origin/main") == last, &why)
+  TrialRuns.hold(&r, "with the two files that count here", TrialRuns.count(&r, "github files") == files + 2, "")
+  let outcome: GitMerges.Outcome? = merges(&s, &from, &why)
+  hold(&r, "and join", outcome == .committed and is_clean(&s, &from), &why)
+  let is_both = text_of(&s, "worlds/pond/fish.puck") == "module Fish\n"
+      and text_of(&s, "worlds/pond/pond.puck") == "module Pond\n\n// mine\n"
+      and text_of(&s, "notes/a.txt") == "nothing is there"
+  TrialRuns.hold(&r, "with the work of both", is_both, "")
+  hold(&r, "a merge goes up", pushes(&s, &j, false, &from, &why) and there(&s, &j) == at(&s, "HEAD"), &why)
+  // Both change the same line.
+  let _ = others(&r, s.repository, "main", "worlds/pond/pond.puck", "plain", bo, "module Pond\n\n// theirs\n")
+  puts(&s, "worlds/pond/pond.puck", "module Pond\n\n// again mine\n")
+  let _ = commits(&s, "Again mine", &from, &why)
+  let is_fetched = fetches(&s, &j, &from, &why)
+  let second: GitMerges.Outcome? = merges(&s, &from, &why)
+  hold(&r, "the same line on both sides", is_fetched and second == .conflicted, &why)
+  puts(&s, "worlds/pond/pond.puck", "module Pond\n\n// both\n")
+  let _ = commits(&s, "Both", &from, &why)
+  hold(
+    &r,
+    "is settled by hand and goes up",
+    pushes(&s, &j, false, &from, &why) and there(&s, &j) == at(&s, "HEAD"),
+    &why,
+  )
+  // Somebody is quicker by a moment.
+  puts(&s, "worlds/pond/pond.puck", "module Pond\n\n// late\n")
+  let _ = commits(&s, "Late", &from, &why)
+  TrialRuns.teach(&r, "github races", "worlds/pond/race.puck")
+  refused(&r, "somebody who is quicker", pushes(&s, &j, false, &from, &why), .changed, "somebody else", &why)
+  let third: GitMerges.Outcome? = if fetches(&s, &j, &from, &why) then merges(&s, &from, &why) else none
+  hold(&r, "is joined too", third == .committed and pushes(&s, &j, false, &from, &why), &why)
+  TrialRuns.hold(&r, "and has the file there", text_of(&s, "worlds/pond/race.puck") == "by somebody else\n", "")
+}
+
+positional fn branches(r: &TrialRuns.Run, j: &Jobs.Job, main: &Side, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let s = stack(Side)
+  s.repository = main.repository
+  s.branch = "try/one"
+  let _ = opens(&r, &j, &s.g, GitHubRestStand.writes)
+  hold(&r, "a copy for a new branch", clones(&r, &j, &s, "branch", "main", &from, &why), &why)
+  puts(&s, "worlds/pond/pond.puck", "module Pond\n\n// try\n")
+  let own = commits(&s, "Try", &from, &why)
+  hold(&r, "makes the branch", pushes(&s, &j, true, &from, &why) and there(&s, &j) == own, &why)
+  let names = stack(Lists.List([u8]))
+  let is_listed = GitHubRepositories.branches(&s.g, &j, s.repository, &names, &why)
+      and any(for it in names.used() { it == "try/one" })
+  hold(&r, "which is listed", is_listed and names.count == 2, &why)
+  TrialRuns.hold(&r, "and the first one stays", there(&main, &j) == at(&main, "HEAD"), "")
+  puts(&s, "worlds/pond/pond.puck", "module Pond\n\n// try again\n")
+  let _ = commits(&s, "Try again", &from, &why)
+  refused(&r, "a new one of a name that is taken", pushes(&s, &j, true, &from, &why), .changed, "somebody else", &why)
+  TrialRuns.hold(&r, "which stays too", there(&s, &j) == own, "")
+  shuts(&s)
+}
+
+// ---- Repositories of others
+
+positional fn strangers(r: &TrialRuns.Run, j: &Jobs.Job, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let s = stack(Side)
+  s.repository = "other/large"
+  s.branch = "main"
+  let _ = opens(&r, &j, &s.g, GitHubRestStand.reads)
+  for name in stack([
+    "far/.gitattributes",
+    "worlds/.gitattributes",
+    "far/deep/a.bin",
+    "worlds/pond/b.png",
+    "a-b",
+    "a/b",
+  ]) {
+    let _ = others(&r, s.repository, "main", name, "plain", ada, "* text\n")
+  }
+  let _ = others(&r, s.repository, "main", "worlds/pond/pond.puck", "plain", bo, "module Pond\r\n")
+  let files = TrialRuns.count(&r, "github files")
+  hold(&r, "a repository of others", clones(&r, &j, &s, "large", "main", &from, &why), &why)
+  TrialRuns.hold(&r, "of which two files come", TrialRuns.count(&r, "github files") == files + 2, "")
+  let is_right = text_of(&s, "worlds/pond/pond.puck") == "module Pond\r\n" and is_clean(&s, &from)
+  TrialRuns.hold(&r, "as they are there", is_right, text_of(&s, "worlds/pond/pond.puck"))
+  let _ = others(&r, s.repository, "main", "b", "odd", ada, "b\n")
+  refused(
+    &r,
+    "a commit that the API does not tell whole",
+    fetches(&s, &j, &from, &why),
+    .not_supported,
+    "another commit",
+    &why,
+  )
+  let _ = others(&r, s.repository, "main", "c", "signed", ada, "c\n")
+  refused(&r, "also between others", fetches(&s, &j, &from, &why), .not_supported, "a new copy", &why)
+  TrialRuns.teach(&r, "github tree", "a part")
+  let t = stack(Side)
+  t.repository = s.repository
+  t.branch = "main"
+  let _ = opens(&r, &j, &t.g, GitHubRestStand.reads)
+  refused(
+    &r,
+    "more files than are told",
+    clones(&r, &j, &t, "part", "main", &from, &why),
+    .too_large,
+    "more files",
+    &why,
+  )
+  TrialRuns.teach(&r, "github tree", "")
+  TrialRuns.teach(&r, "github bytes", "others")
+  refused(&r, "other bytes than were named", clones(&r, &j, &t, "bytes", "main", &from, &why), .forged, "bytes", &why)
+  TrialRuns.teach(&r, "github bytes", "")
+  hold(&r, "a copy behind that commit", clones(&r, &j, &t, "behind", "main", &from, &why) and is_clean(&t, &from), &why)
+  shuts(&t)
+  shuts(&s)
+}
+
+// ---- What GitHub can do with a commit, and what can happen on the way
+
+positional fn ways(r: &TrialRuns.Run, j: &Jobs.Job, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let s = stack(Side)
+  s.repository = "somebody/ways"
+  s.branch = "main"
+  let _ = opens(&r, &j, &s.g, GitHubRestStand.writes)
+  let _ = others(&r, s.repository, "main", "README.md", "plain", ada, "ways\n")
+  hold(&r, "one more copy", clones(&r, &j, &s, "ways", "main", &from, &why), &why)
+  var nth: u8 = '0'
+  for how in stack(["without the end", "by another clock", "something else"]) {
+    TrialRuns.teach(&r, "github writes", how)
+    nth = sat(nth + 1)
+    puts(&s, "worlds/pond/pond.puck", stack([nth]))
+    let _ = commits(&s, "One", &from, &why)
+    puts(&s, "worlds/pond/pond.puck", stack([nth, nth]))
+    let own = commits(&s, "Two", &from, &why)
+    let before = there(&s, &j)
+    let is_done = pushes(&s, &j, false, &from, &why)
+    let now = there(&s, &j)
+    if how == "something else" {
+      refused(&r, "a commit with nothing before it", is_done, .server, "another commit", &why)
+      TrialRuns.hold(&r, "moves nothing", now == before and at(&s, "HEAD") == own, "")
+      continue
+    }
+    hold(&r, how, is_done and now != own and at(&s, "HEAD") == now and is_clean(&s, &from), &why)
+    hold(&r, "is known from then on", fetches(&s, &j, &from, &why) and at(&s, "refs/remotes/origin/main") == now, &why)
+  }
+  TrialRuns.teach(&r, "github writes", "")
+  let _ = TrialRuns.tell(&r, .github, "fail?status=502&times=1")
+  hold(&r, "a moment without an answer", pushes(&s, &j, false, &from, &why), &why)
+  puts(&s, "worlds/pond/pond.puck", "lost\n")
+  let last = commits(&s, "Lost", &from, &why)
+  // The folder, the commit and the branch: each is done, and nobody says so.
+  for what in stack(["the folders", "the commit", "the branch"]) {
+    let _ = TrialRuns.tell(
+      &r,
+      .github,
+      if what == "the folders" then "lose?times=1" else if what == "the commit" then "lose?times=1" else "lose?times=3",
+    )
+    hold(&r, what, pushes(&s, &j, false, &from, &why) and there(&s, &j) == last, &why)
+  }
+  let _ = TrialRuns.tell(&r, .github, "lose?times=0")
+  shuts(&s)
+}

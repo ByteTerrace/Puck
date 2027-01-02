@@ -1,0 +1,212 @@
+/// Trials of a repository that lacks objects and knows it (`git clone --filter`): what a server promised may be missing
+/// and comes to no harm, and what nobody promised is a loss as in every other repository.
+module GitPartialTrials
+import Deflates
+import FileSystem
+import Git
+import GitCommits
+import GitIds
+import GitIndexes
+import GitMerges
+import GitObjects
+import GitReceives
+import GitRefs
+import GitRuns
+import GitTrees
+import GitTroubles
+import GitWholes
+import GitWorktrees
+import Lists
+import Memory
+import Pages
+
+const settings = "[core]\n\tsparseCheckout = true\n\trepositoryformatversion = 1\n[extensions]\n\tpartialClone = origin\n[remote \"origin\"]\n\tpromisor = true\n\tpartialclonefilter = blob:none\n"
+
+// The objects of a pack under way.
+struct Maker { bytes: Lists.List(u8) packer: Deflates.Packer }
+
+positional fn put(t: &GitRuns.Run, m: &Maker, kind: GitIds.Kind, text: [u8]) -> GitIds.Id {
+  GitReceives.put_head(&t.room, &m.bytes, kind, length(text))
+  m.packer.pack(text, &t.room, &m.bytes)
+  if let count = &m.bytes.used()[11..12] { count[0] = wrap(count[0] + 1) }
+  return GitIds.of(t.r.naming, kind, text) else GitIds.Id()
+}
+
+positional fn begin_pack(t: &GitRuns.Run, m: &Maker) {
+  m.bytes = Lists.List(memory = [])
+  m.packer = stack(Deflates.Packer)
+  m.packer.open(&t.room)
+  t.room.push_all(&m.bytes, "PACK\0\0\0\u{2}\0\0\0\0")
+}
+
+positional fn digits(t: &GitRuns.Run, id: GitIds.Id) -> [u8] {
+  return t.room.copy(GitIds.digits(id, t.r.naming, stack([u8; GitIds.most_digits])))
+}
+
+positional fn tree(t: &GitRuns.Run, entries: [GitObjects.Entry]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  for one in entries { GitObjects.put(&t.room, &to, &stack(one), t.r.naming) }
+  return to.used()
+}
+
+positional fn commit_text(t: &GitRuns.Run, tree: GitIds.Id, parent: GitIds.Id, what: [u8]) -> [u8] {
+  let before = if GitIds.is_nothing(parent) then "" else t.room.joined(stack(["parent ", digits(&t, parent), "\n"]))
+  return t.room.joined(stack([
+    "tree ",
+    digits(&t, tree),
+    "\n",
+    before,
+    "author ",
+    GitRuns.who,
+    "\ncommitter ",
+    GitRuns.who,
+    "\n\n",
+    what,
+    "\n"
+  ]))
+}
+
+// Ends the pack and gives it to the repository.
+positional fn takes(
+  t: &GitRuns.Run,
+  m: &Maker,
+  tip: GitIds.Id,
+  is_partial: bool,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let system = unsafe { &view_from_pointer(&[Pages.System], t.system, 1)[0] }
+  let pack = stack(Lists.List(u8))
+  let sum = stack([u8; GitIds.most_bytes])
+  GitIds.write(GitIds.of_whole(t.r.naming, m.bytes.used()), t.r.naming, sum)
+  t.room.push_all(&pack, m.bytes.used())
+  t.room.push_all(&pack, sum[0..GitIds.bytes_of(t.r.naming)])
+  let v = stack(GitReceives.Receiver)
+  let limits = GitReceives.Limits(is_partial = is_partial)
+  if not v.begin(&t.r.store, &system, 1, [], limits, &from, &why) or not v.feed(pack.used(), &why) {
+    v.drop()
+    return false
+  }
+  return v.finish(&t.r.store, stack([tip]), &why) != none and t.r.store.refresh(&why)
+}
+
+positional fn names(t: &GitRuns.Run, text: [u8]) -> GitIds.Id {
+  return GitIds.of(t.r.naming, .blob, text) else GitIds.Id()
+}
+
+/// Runs them in a new repository of [shape].
+export positional fn all(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  t.goes("a repository for a part", t.r.create(t.path("lean"), shape, Git.User(), &from, &why), &why)
+  t.refs.open(&from)
+  let m = stack(Maker)
+  // A folder with a file that comes, one with a file that is only named, and a folder that is only named itself.
+  let here = "here\n"
+  let near = tree(&t, stack([GitObjects.Entry(name = "a", id = names(&t, here))]))
+  let far = tree(&t, stack([GitObjects.Entry(name = "b", id = names(&t, "far\n"))]))
+  let deep = GitIds.of(t.r.naming, .tree, far) else GitIds.Id()
+  let top = tree(&t, stack([
+      GitObjects.Entry(mode = .tree, name = "far", id = deep),
+      GitObjects.Entry(mode = .tree, name = "near", id = GitIds.of(t.r.naming, .tree, near) else GitIds.Id())
+    ]))
+  let first = commit_text(&t, GitIds.of(t.r.naming, .tree, top) else GitIds.Id(), GitIds.Id(), "first")
+  let tip = GitIds.of(t.r.naming, .commit, first) else GitIds.Id()
+  for is_partial in stack([false, true]) {
+    begin_pack(&t, &m)
+    let _ = put(&t, &m, .blob, here)
+    for text in stack([near, far, top]) { let _ = put(&t, &m, .tree, text) }
+    let _ = put(&t, &m, .commit, first)
+    let is_in = takes(&t, &m, tip, is_partial, &from, &why)
+    if is_partial {
+      t.goes("a pack that says what it lacks", is_in, &why)
+    } else {
+      t.is_refused("a pack that lacks a file", is_in, .damaged, &why)
+    }
+  }
+  let is_whole = GitWholes.are_whole(&t.r, [], stack([tip]), &from, &why)
+  t.is_refused("for a repository that takes no promise a file is missing", is_whole, .absent, &why)
+  let config = t.text_of("lean/.git/config")
+  t.r.close()
+  t.put("lean/.git/config", t.room.joined(stack([config, settings])))
+  t.put("lean/.git/info/sparse-checkout", "/near/\n")
+  let plain = stack(Git.Repository)
+  let is_plain = plain.open(t.path("lean"), Git.User(), &from, &why)
+  t.is_refused("whoever does not ask for it", is_plain, .not_supported, &why)
+  t.r.takes_partial = true
+  t.goes("whoever does", t.r.open(t.path("lean"), Git.User(), &from, &why), &why)
+  t.goes("has all that was promised", GitWholes.are_whole(&t.r, [], stack([tip]), &from, &why), &why)
+  let own = GitRefs.Change(name = "refs/heads/main", after = tip)
+  t.goes("a branch there", t.refs.change(&t.r, own, GitRuns.note("made"), &why), &why)
+  works(&t, tip, &m, &from)
+  losses(&t, &m, &from)
+  t.refs.close()
+  t.r.close()
+  t.r.takes_partial = false
+}
+
+positional fn count_changes(t: &GitRuns.Run, from: &Memory.Source, why: &GitTroubles.Trouble) -> u32 {
+  let w = stack(GitWorktrees.Worktree)
+  let items = stack(Lists.List(GitWorktrees.Item))
+  if not w.open(&t.r, &from, &why) or not w.find_changes(&t.r, &items, &why) { return greatest(u32) }
+  return items.count
+}
+
+// What is done with the files that are there, while others are only named.
+positional fn works(t: &GitRuns.Run, tip: GitIds.Id, m: &Maker, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  t.goes("a checkout of a part", t.goes_to("main", &from, &why), &why)
+  t.holds("has the one file", t.text_of("lean/near/a") == "here\n" and not t.is_there("lean/far"))
+  t.goes("and nothing has changed", count_changes(&t, &from, &why) == 0, &why)
+  t.put("lean/near/a", "mine\n")
+  let own = t.commit("mine", &from)
+  t.holds("a commit beside files that are only named", not GitIds.is_nothing(own))
+  t.goes("changes nothing else", count_changes(&t, &from, &why) == 0, &why)
+  // The other side changes the file that is not here, and its pack does not bring it.
+  let far = tree(&t, stack([GitObjects.Entry(name = "b", id = names(&t, "other\n"))]))
+  let near = tree(&t, stack([GitObjects.Entry(name = "a", id = names(&t, "here\n"))]))
+  let top = tree(&t, stack([
+      GitObjects.Entry(mode = .tree, name = "far", id = GitIds.of(t.r.naming, .tree, far) else GitIds.Id()),
+      GitObjects.Entry(mode = .tree, name = "near", id = GitIds.of(t.r.naming, .tree, near) else GitIds.Id())
+    ]))
+  let second = commit_text(&t, GitIds.of(t.r.naming, .tree, top) else GitIds.Id(), tip, "second")
+  begin_pack(&t, &m)
+  for text in stack([far, top]) { let _ = put(&t, &m, .tree, text) }
+  let other = put(&t, &m, .commit, second)
+  t.goes("the other side", takes(&t, &m, other, true, &from, &why), &why)
+  let side = GitRefs.Change(name = "refs/heads/side", after = other)
+  t.goes("has a branch", t.refs.change(&t.r, side, GitRuns.note("made"), &why), &why)
+  let w = stack(GitWorktrees.Worktree)
+  let merge = stack(GitMerges.Merge)
+  merge.name = "side"
+  let is_open = w.open(&t.r, &from, &why)
+  t.r.user.author = Git.Name(name = "Ada", mail = "ada@example.org")
+  t.r.user.committer = t.r.user.author
+  let outcome: GitMerges.Outcome? = if is_open then merge.run(&w, &t.r, &t.refs, &why) else none
+  t.goes("joins without its file", outcome == .committed, &why)
+  t.holds("and leaves that away", t.text_of("lean/near/a") == "mine\n" and not t.is_there("lean/far"))
+  t.goes("with nothing open", count_changes(&t, &from, &why) == 0, &why)
+}
+
+// What no pack with a promise names is missing here too.
+positional fn losses(t: &GitRuns.Run, m: &Maker, from: &Memory.Source) {
+  let why = stack(GitTroubles.Trouble)
+  let lost = names(&t, "lost\n")
+  let x = stack(GitIndexes.Index)
+  x.open(&from)
+  x.naming = t.r.naming
+  x.put(&stack(GitIndexes.Entry(path = "a", id = lost, mode = .file)))
+  let is_made = GitTrees.write(&x, &t.r.store, &t.room, &why) != none
+  t.is_refused("a folder with a file that nobody promised", is_made, .absent, &why)
+  x.remove("a")
+  x.put(&stack(GitIndexes.Entry(path = "a", id = names(&t, "far\n"), mode = .file)))
+  t.goes("and one that somebody did", GitTrees.write(&x, &t.r.store, &t.room, &why) != none, &why)
+  let text = tree(&t, stack([GitObjects.Entry(name = "a", id = lost)]))
+  let own = t.r.store.write(.tree, text, &why) else GitIds.Id()
+  let id = t.r.store.write(.commit, commit_text(&t, own, GitIds.Id(), "lost"), &why) else GitIds.Id()
+  let is_whole = GitWholes.are_whole(&t.r, [], stack([id]), &from, &why)
+  t.is_refused("a commit that leads to it", is_whole, .absent, &why)
+  // A commit that is missing is never a promise: the history is cut where the repository says so, and nowhere else.
+  begin_pack(&t, &m)
+  let gone = put(&t, &m, .commit, commit_text(&t, own, lost, "gone"))
+  t.is_refused("nor one before another", takes(&t, &m, gone, true, &from, &why), .damaged, &why)
+}

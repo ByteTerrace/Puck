@@ -52,6 +52,9 @@ export struct Sender {
   /// Whether a commit at which the history is cut counts as the first one, with all of its tree. The other side could
   /// do nothing with it, so [collect] refuses it without this.
   takes_cut: bool = false
+  /// Whether a folder that is missing and was promised ([GitStores.is_promised]) is passed over with all in it. The
+  /// other side has it, if it is the one that promised.
+  takes_promises: bool = false
 }
 
 // As with Git: more in a row take long to read.
@@ -71,6 +74,7 @@ export positional fn open(s: &Sender, from: &Memory.Source) {
   s.packer = stack(Deflates.Packer)
   s.changed = 0
   s.takes_cut = false
+  s.takes_promises = false
 }
 
 /// Adds the object [id] by itself, such as a tag with a text of its own. Returns `false` if it was there.
@@ -157,8 +161,12 @@ positional fn collect_tree(
   if id == before or not s.add(id, .tree, before) { return true }
   let own = stack(Lists.List(u8))
   let was = stack(Lists.List(u8))
-  if not store.read_as(id, .tree, &own, &s.room, &why) { return false }
-  if not GitIds.is_nothing(before) and not store.read_as(before, .tree, &was, &s.room, &why) { return false }
+  if not store.read_as(id, .tree, &own, &s.room, &why) { return s.passes(&store, id, &why) }
+  if not GitIds.is_nothing(before) and not store.read_as(before, .tree, &was, &s.room, &why) {
+    // Without it all that is in the new one counts as new.
+    if not s.passes(&store, before, &why) { return false }
+    was.clear()
+  }
   let new_ones = stack(GitObjects.Entries(rest = own.used(), naming = store.naming))
   let old_ones = stack(GitObjects.Entries(rest = was.used(), naming = store.naming))
   let new_one = stack(GitObjects.Entry)
@@ -183,6 +191,13 @@ positional fn collect_tree(
     if not is_right { return false }
   }
   if new_ones.is_damaged { return GitTroubles.refuse_id(&why, .damaged, "this is no tree:", id) }
+  return true
+}
+
+// Whether the folder [id], which could not be read, is one to pass over. If so, [why] is empty again.
+positional fn passes(s: &Sender, store: &GitStores.Store, id: GitIds.Id, why: &GitTroubles.Trouble) -> bool {
+  if not s.takes_promises or why.kind != .absent or not store.is_promised(id) { return false }
+  why = GitTroubles.Trouble()
   return true
 }
 

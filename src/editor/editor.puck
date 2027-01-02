@@ -51,6 +51,8 @@ export enum Class: u8 {
   info = 81 info_top = 82 info_body = 83 info_actions = 84 info_action = 85 info_origin = 86
   info_code = 87 info_word = 88 info_error = 89 info_warning = 90 info_small = 91 info_short_body = 92
   status_action = 93 palette = 94 prompt = 95 choice = 96 shortcut = 97 pick_head = 98 guidance = 99 ready = 100
+  pick_close = 101 pick_foot = 102 issue_rows = 103 issue = 104 issue_error = 105 issue_warning = 106 issue_note = 107
+  issue_location = 108 submit = 109 invalid = 110 issue_meta = 111
 }
 
 // A card with words that is at most so high.
@@ -105,6 +107,21 @@ const small_size: Styles.Length = .rem(0.8125)
 const quiet_ink: Styles.Paint = .pair(Styles.Shade(0x6B6478, 0x9A92A8))
 const plain_button: Styles.Look = Styles.Look(background = .soft)
 const quiet_button: Styles.Look = Styles.Look(color = .text, background = .soft)
+
+positional fn panel_style(wide: Styles.Length) -> Styles.Style {
+  return Styles.Style(
+    width = wide,
+    most_width = .percent(96),
+    padding = Styles.all(.rem(1)),
+    size = .rem(0.875),
+    color = .text,
+    background = .surface,
+    border = .line,
+    border_width = 1,
+    round = .px(12),
+    shadow = .high,
+  )
+}
 
 export const styles: [Styles.Style; Class] = [
   frame = Styles.Style(flow = .column, height = .percent(100), size = small_size, color = .text, background = .surface),
@@ -212,18 +229,8 @@ export const styles: [Styles.Style; Class] = [
     wide = Styles.Change(with_mouse = true, size = small_size),
   ),
   news = Styles.Style(grows = 1, width = .px(0), overflow = .cut, blanks = .whole, color = .quiet),
-  dialog = Styles.Style(
-    width = .rem(40),
-    padding = Styles.all(.rem(0.75)),
-    size = small_size,
-    color = .text,
-    background = .surface,
-    border = .line,
-    border_width = 1,
-    round = .px(6),
-    shadow = .high,
-  ),
-  form = Styles.Style(flow = .column, gap = .rem(0.5)),
+  dialog = panel_style(.rem(29)),
+  form = Styles.Style(flow = .column, gap = .rem(0.75)),
   rows = Styles.Style(flow = .column, height = .rem(22.5), most_height = .window(48), overflow = .scrolled),
   note = Styles.Style(color = .quiet),
   wrong_button = Styles.Style(
@@ -241,7 +248,7 @@ export const styles: [Styles.Style; Class] = [
   current = Styles.Style(lean = .end, color = .text),
   empty = Styles.Style(padding = Styles.all(.rem(1)), color = .quiet),
   dots = Styles.Style(color = quiet_ink, background = .soft, round = .px(3)),
-  title = Styles.Style(weight = .bold),
+  title = Styles.Style(size = .rem(1), weight = .semibold),
   chord = Styles.Style(face = .code, color = .quiet),
   comment = ink(0x6B6478, 0x9A92A8),
   doc = ink(0x4A6B4E, 0x93B79A),
@@ -351,21 +358,60 @@ export const styles: [Styles.Style; Class] = [
     round = .px(4),
     hover = Styles.Look(color = .text, background = .raised),
   ),
-  palette = Styles.Style(
-    width = .rem(39),
-    most_width = .percent(96),
-    padding = Styles.all(.rem(0.75)),
-    size = .rem(0.875),
-    color = .text,
-    background = .surface,
-    border = .line,
-    border_width = 1,
-    round = .px(12),
-    shadow = .high,
+  palette = panel_style(.rem(39)),
+  pick_head = Styles.Style(flow = .row, align = .center, gap = .rem(0.75)),
+  pick_close = Styles.Style(
+    is_rigid = true,
+    width = .rem(2),
+    height = .rem(2),
+    size = .rem(1.375),
+    color = .quiet,
+    round = .px(6),
+    hover = Styles.Look(color = .text, background = .raised),
   ),
-  pick_head = Styles.Style(flow = .row, align = .center, gap = .rem(0.5)),
+  pick_foot = Styles.Style(
+    flow = .gone,
+    wraps = true,
+    align = .center,
+    gap = .rem(0.375),
+    wide = Styles.Change(with_mouse = true, flow = .row),
+  ),
+  issue_meta = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.625)),
+  issue_rows = Styles.Style(
+    flow = .column,
+    gap = .rem(0.25),
+    least_height = .rem(4.125),
+    most_height = .window(48),
+    overflow = .scrolled,
+  ),
+  issue = Styles.Style(
+    flow = .column,
+    gap = .rem(0.25),
+    is_rigid = true,
+    padding = Styles.sides(.rem(0.625), .rem(0.75)),
+    round = .px(7),
+    hover = Styles.Look(background = .raised),
+    chosen = Styles.Look(background = .soft),
+  ),
+  issue_error = Styles.Style(size = small_size, weight = .semibold, color = .danger),
+  issue_warning = Styles.Style(size = small_size, weight = .semibold, color = .pair(Styles.Shade(0x8A5A00, 0xE3B45C))),
+  issue_note = Styles.Style(size = small_size, weight = .semibold, color = .good),
+  issue_location = Styles.Style(size = .rem(0.75), face = .code, color = .quiet),
+  submit = Styles.Style(
+    is_rigid = true,
+    least_width = .rem(4.5),
+    padding = Styles.sides(.rem(0.625), .rem(1)),
+    weight = .semibold,
+    color = .on_accent,
+    background = .accent,
+    round = .px(6),
+    hover = Styles.Look(background = .accent_strong),
+    disabled = Styles.Look(color = .quiet, background = .raised),
+  ),
+  invalid = Styles.Style(size = small_size, color = .danger),
   prompt = Styles.Style(
     width = .percent(100),
+    least_width = .px(0),
     padding = Styles.sides(.rem(0.625), .rem(0.75)),
     size = .rem(1),
     background = .page,
@@ -383,7 +429,7 @@ export const styles: [Styles.Style; Class] = [
     padding = Styles.sides(.rem(0.375), .rem(0.625)),
     round = .px(6),
     hover = Styles.Look(background = .raised),
-    chosen = Styles.Look(color = .accent, background = .soft),
+    chosen = Styles.Look(background = .soft),
   ),
   shortcut = Styles.Style(
     is_rigid = true,
@@ -1009,7 +1055,12 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
       let one = &shown(&model)[0] else { return }
       let cells = Parts.cells_of(value) else { return }
       let rows = one.folds.rows(one.text.line_count())
-      let row = map_first(model, rows) + i64(cells.line)
+      let row = clamp(map_first(model, rows) + i64(cells.line), 0, i64(sat(rows - 1)))
+      let to = one.text.line(one.folds.line_of(u32(row))).from
+      EditorCarets.drop(&model.desk)
+      one.text.select(to, to)
+      model.aids.close_cards()
+      hear_focus(model = &model)
       model.look_row = u32(clamp(row - model.lines / 2, 0, i64(sat(rows - model.lines))))
       model.looks = max(wrap(model.looks + 1), 1)
     }
@@ -1121,6 +1172,16 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
   }
   if at == model.desk.now and version_of(model) != was { edited(&model, &do) }
   close_event(&model, &do)
+}
+
+example {
+  let model = stack(Model(map_lines = 20, lines = 10))
+  let do = stack(Requests.Wants(Event))
+  hear_show(model = &model, file = "/a.puck", text = "one\ntwo\nthree\nfour", fixed = false, do = &do)
+  does(&model, .map_hit, "0 2 1 1")
+  model.desk.documents[0].text.selection.caret == 8
+  does(&model, .map_hit, "0 100 1 1")
+  model.desk.documents[0].text.selection.caret == 14
 }
 
 positional fn starts_again(model: &Model) {
@@ -1775,20 +1836,47 @@ positional fn take_pick(model: &Model, do: &Requests.Wants(Event)) {
   }
 }
 
+positional fn requested_line(answer: [u8], lines: u32) -> u32? {
+  let line = Texts.parse_u64(text = Texts.trimmed(answer)) else { return none }
+  if line < 1 or line > lines { return none }
+  return u32(line - 1)
+}
+
+example {
+  let model = stack(Model)
+  hear_show(
+    model = &model,
+    file = "/a.puck",
+    text = "module A\n// next",
+    fixed = false,
+    do = stack(Requests.Wants(Event)),
+  )
+  does(&model, .act(.line), "")
+  for invalid in stack(["", "0", "3", "2a", "18446744073709551616"]) {
+    does(&model, .answer, invalid)
+    does(&model, .send, "")
+    model.aids.question == .line and model.desk.documents[0].text.selection.caret == 0
+  }
+  does(&model, .answer, " 2 ")
+  does(&model, .send, "")
+  model.aids.question == .none and model.desk.documents[0].text.selection.caret == 9
+}
+
 positional fn send(model: &Model) {
   let aids = &model.aids
   let question = aids.question
-  aids.question = .none
-  model.focuses = wrap(model.focuses + 1)
-  let one = &shown(&model)[0] else { return }
+  let one = &shown(&model)[0] else { aids.question = .none return }
   let words = Texts.trimmed(aids.answer.shown())
   if question == .line {
-    let line = Texts.parse_u64(text = words) else { aids.say("This is no number of a line") return }
-    let own = one.text.line(u32(min(max(line, 1), one.text.line_count()) - 1))
+    let line = requested_line(words, one.text.line_count()) else { return }
+    let own = one.text.line(line)
     one.text.select(own.from, own.from)
     reveal(&model, 9)
-  } else if question == .rename {
-    if words == "" { return }
+  }
+  if words == "" { return }
+  aids.question = .none
+  model.focuses = wrap(model.focuses + 1)
+  if question == .rename {
     model.desk.ask(.rename, "textDocument/rename", aids.question_at, (w) {
       EditorWires.raw(&w, ",\"position\":")
       EditorWires.place(&w, model.desk.documents[model.desk.now % EditorDesks.most_documents].text, aids.question_at)
@@ -3073,21 +3161,26 @@ const pick_titles: [[u8]; EditorAids.Pick] = [
   found = "Find in all files",
 ]
 
+positional fn panel_title(ui: &Parts.Ui(Class, Event, nodes, bytes), title: [u8], detail: [u8]) {
+  ui.group(.pick_head, () {
+    ui.heading(.title, 2, title)
+    ui.text(.news, detail)
+    ui.press_button(.pick_close, "×", .close, Parts.Press(label = "Close", tip = "Close (Esc)"))
+  })
+}
+
 positional fn show_pick(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model) {
   let title = pick_titles[model.aids.pick]
   ui.dialog(.palette, title, .close, () {
     ui.group(.form, () {
+      let problems = model.aids.pick == .problems
       let commands = model.aids.pick == .commands
-      ui.group(.pick_head, () {
-        ui.text(.title, title)
-        let count = stack(Texts.Writer(to = stack([u8; 32])))
-        if commands {
-          count.write_number(model.aids.rows.matches)
-          count.write(if model.aids.rows.matches == 1 then " result" else " results")
-        }
-        ui.text(.news, count.shortened())
-        ui.press_button(.status_action, "Close", .close, Parts.Press(tip = "Close (Esc)"))
-      })
+      let count = stack(Texts.Writer(to = stack([u8; 32])))
+      if model.aids.pick != .found {
+        count.write_number(model.aids.rows.matches)
+        count.write(if model.aids.rows.matches == 1 then " result" else " results")
+      }
+      panel_title(&ui, title, count.shortened())
       ui.field(
         .prompt,
         .query,
@@ -3095,6 +3188,7 @@ positional fn show_pick(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model)
           value = model.aids.query.shown(),
           hint = if model.aids.pick == .found then "Find"
               else if commands then "Search commands…"
+              else if problems then "Filter by message…"
               else "Type to filter…",
           label = title,
           is_first = true,
@@ -3104,20 +3198,33 @@ positional fn show_pick(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model)
       ui.on_key(.down, .pick_down)
       ui.on_key(.enter, .pick_take)
       if model.aids.pick == .found { show_gatherer(&ui, model) }
+      let rows = if problems then Class.issue_rows else Class.rows
       if model.aids.rows.shown_count == 0 {
         if model.aids.pick != .found {
-          ui.group(.rows, () { ui.paragraph(.note, "No matches. Try a shorter search.") })
+          ui.group(rows, () { ui.paragraph(.note, "No matches. Try a shorter search.") })
         }
       } else {
-        ui.offers(.rows, title, () {
+        ui.offers(rows, title, () {
           for k in 0..model.aids.rows.shown_count {
             let row = model.aids.rows.shown_row(k) else { break }
             ui.offer(
-              .choice,
+              if problems then Class.issue else Class.choice,
               model.aids.rows.shown[k] % EditorAids.most_rows + 1,
               .pick(k),
               k == model.aids.rows.chosen,
               () {
+                if problems {
+                  ui.group(.issue_meta, () {
+                    if row.sort == u8(EditorDesks.Grade.wrong) {
+                      ui.text(.issue_error, "Error")
+                    } else if row.sort == u8(EditorDesks.Grade.warning) {
+                      ui.text(.issue_warning, "Warning")
+                    } else {
+                      ui.text(.issue_note, "Note")
+                    }
+                    ui.text(.issue_location, model.aids.rows.text(row.detail))
+                  })
+                }
                 if model.aids.pick == .found {
                   show_found(&ui, model.aids.rows.text(row.label), row.sort)
                 } else {
@@ -3126,7 +3233,7 @@ positional fn show_pick(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model)
                 let detail = model.aids.rows.text(row.detail)
                 if commands {
                   if detail != "" { ui.text(.news, "") ui.text(.shortcut, detail) }
-                } else {
+                } else if not problems {
                   ui.text(.offer_detail, detail)
                 }
               },
@@ -3138,18 +3245,33 @@ positional fn show_pick(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model)
       if model.aids.rows.matches > model.aids.rows.shown_count or model.aids.rows.is_short {
         ui.paragraph(.note, "There are more. Type to find them")
       }
-      if commands or model.aids.pick == .files {
-        ui.group(.pick_head, () {
+      if commands or model.aids.pick == .files or problems {
+        ui.group(.pick_foot, () {
           ui.text(.shortcut, "\u{2191}\u{2193}")
           ui.text(.guidance, "Move")
           ui.text(.shortcut, "Enter")
-          ui.text(.guidance, "Select")
+          ui.text(.guidance, if problems then "Go to" else "Select")
           ui.text(.shortcut, "Esc")
           ui.text(.guidance, "Close")
         })
       }
     })
   })
+}
+
+example {
+  let model = stack(Model)
+  model.desk.add_problem("/other.puck", "Missing name", EditorDesks.Problem(line = 2, unit = 4))
+  model.desk.add_problem("/here.puck", "Unused name", EditorDesks.Problem(line = 6, unit = 3, grade = .remark))
+  EditorAids.list_problems(&model.desk, &model.aids)
+  does(&model, .query, "Unused")
+  let ui = stack(Parts.Ui(Class, Event, nodes, bytes))
+  show_pick(&ui, model)
+  not ui.short and not ui.misplaced
+  count(for i in 0..ui.count where ui.classes[i] == .issue) == 1
+  count(for i in 0..ui.count where ui.classes[i] == .issue_note) == 1
+  count(for i in 0..ui.count where ui.classes[i] == .issue_location
+      and ui.text_of(ui.parts[i].text) == "here.puck:7:4") == 1
 }
 
 // How the editor looks, what came of it, and what to put instead.
@@ -3206,19 +3328,41 @@ positional fn show_found(ui: &Parts.Ui(Class, Event, nodes, bytes), words: [u8],
 positional fn show_question(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model) {
   let is_line = model.aids.question == .line
   let title = if is_line then "Go to a line" else "Rename everywhere"
+  let n = model.desk.now % EditorDesks.most_documents
+  let lines = model.desk.documents[n].text.line_count()
+  let answer = model.aids.answer.shown()
+  let invalid = if is_line then requested_line(answer, lines) == none else Texts.trimmed(answer) == ""
   ui.dialog(.dialog, title, .close, () {
     ui.form(.form, "", .send, () {
-      ui.text(.title, title)
-      ui.field(
-        .input,
-        .answer,
-        Parts.Field(
-          value = model.aids.answer.shown(),
-          label = if is_line then "The number of the line" else "The new name",
-          is_first = true,
-        ),
-      )
-      ui.send(.button, if is_line then "Go" else "Rename")
+      panel_title(&ui, title, Texts.last_part(model.desk.documents[n].path.shown(), '/'))
+      ui.group(.pick_head, () {
+        ui.field(
+          .prompt,
+          .answer,
+          Parts.Field(
+            value = answer,
+            entry = if is_line then Parts.Entry.number else Parts.Entry.text,
+            hint = if is_line then "Line number" else "New name",
+            label = if is_line then "Line number" else "New name",
+            is_first = true,
+          ),
+        )
+        ui.press_send(.submit, if is_line then "Go" else "Rename", Parts.Press(is_disabled = invalid))
+      })
+      if is_line {
+        let detail = stack(Texts.Writer(to = stack([u8; 96])))
+        let wrong = invalid and answer != ""
+        if wrong {
+          detail.write("Enter a line from 1 to ")
+        } else {
+          detail.write("Current line ")
+          detail.write_number(u64(model.desk.documents[n].text.line_at(model.desk.documents[n].text.selection.caret))
+              + 1)
+          detail.write(" of ")
+        }
+        detail.write_number(lines)
+        ui.status(if wrong then Class.invalid else Class.guidance, detail.shortened())
+      }
     })
   })
 }

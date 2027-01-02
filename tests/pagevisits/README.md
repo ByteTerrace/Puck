@@ -148,3 +148,12 @@ It says how long a tick, a frame and each rebuild took, and what memory the page
 and the states of both runs in `doom-pictures` beside the folder of the page. With `--wide` behind the other words, but
 before the options of `puckc`, Chrome also has the wide arithmetic of 128 bits, and runs the other form of the code. What
 it and `puckc run` keep, the data file among it, is in the folder for passing files and is gone at the end.
+
+[`github.mjs`](github.mjs) needs no Chrome. It has the worker of the [workshop](../../src/site/README.md#worlds-on-github)
+that works with GitHub do so in Node 24, against the [stand-in](../nettrials/README.md): a world goes up, both sides change
+it and it comes back, and the key goes nowhere else. In another terminal `out/nettrials serve out/trial 18502` keeps the
+stand-in open.
+
+```
+node --experimental-wasm-jspi tests/pagevisits/github.mjs out/site http://127.0.0.1:18507
+```

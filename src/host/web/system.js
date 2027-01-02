@@ -706,7 +706,9 @@ export class Program {
     this.written = {};
     this.bytes = new TextEncoder();
     this.waits = new Map();
-    this.lost = 0;
+    this.rate = 1;
+    this.origin = 0;
+    this.elapsed = 0;
     this.threads = [];
     this.last = 0;
     this.dead = false;
@@ -829,20 +831,33 @@ export class Program {
   // ---- Waiting
 
   // The time of the program in milliseconds, at the moment [now] of the page. It stands while the page holds the program.
-  clock(now = performance.now()) { return Math.min(now, this.held ?? Infinity) - this.lost; }
+  clock(now = performance.now()) {
+    return this.elapsed + (Math.min(now, this.held ?? Infinity) - this.origin) * this.rate;
+  }
+
+  // Anchor the new slope at the current program time. Deadlines stay in program time.
+  speed(rate) {
+    if (!Number.isFinite(rate) || rate <= 0) throw new RangeError('Expected a positive playback rate');
+    if (rate === this.rate) return;
+    const now = this.held ?? performance.now();
+    this.elapsed = this.clock(now);
+    this.origin = now;
+    this.rate = rate;
+    this.arm_all();
+  }
 
   // Stops the time of the program or lets it go on, so its worlds stand still while it still hears the page.
   hold(is) {
     if (is === (this.held !== undefined)) return;
     const now = performance.now();
-    if (is) this.held = now; else { this.lost += now - this.held; this.held = undefined; }
+    if (is) this.held = now; else { this.origin += now - this.held; this.held = undefined; }
     this.arm_all();
   }
 
   // Lets so many milliseconds pass for a program that is held.
   step(time) {
     if (this.held === undefined) return;
-    this.lost -= time;
+    this.elapsed += time;
     this.arm_all();
   }
 
@@ -851,7 +866,7 @@ export class Program {
     clearTimeout(own.timer);
     const left = own.until - this.clock();
     if (left <= 0 || (this.held === undefined && left !== Infinity)) {
-      own.timer = setTimeout(() => own.end(2), Math.min(Math.max(left, 0), 2 ** 31 - 1));
+      own.timer = setTimeout(() => own.end(2), Math.min(Math.max(left / this.rate, 0), 2 ** 31 - 1));
     }
   }
   arm_all() { for (const one of [...this.waits.values()].flat()) this.arm(one); }

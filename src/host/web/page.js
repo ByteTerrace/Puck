@@ -463,6 +463,7 @@ let card, player, kept;
 const store_path = root => `/settings/store${root}`;
 // Whether the author holds the time of the world that plays, and of one that takes its place.
 let is_held = false;
+let previewRate = 1;
 const display_step = 1000 / 60;
 
 // What draws nothing, for a run without a picture.
@@ -501,6 +502,7 @@ class Player {
     if (this.shows) {
       // The name of a world of one's own is that of its store, and the author can change it.
       if (this.root.startsWith('/out/own/') && words[1]?.startsWith(this.root + '/')) kept.write([[store_path(this.root), encode(words[1])]]);
+      program.speed(previewRate);
       if (is_held) program.hold(true);
       note('began');
     }
@@ -1261,6 +1263,7 @@ async function start() {
       hold: is => { is_held = is; player?.program?.hold(is); },
       held: () => is_held,
       step: () => player?.program?.step(display_step),
+      speed: rate => { player?.program?.speed(rate); previewRate = rate; },
       picture_fault: graphics.then(() => picture_fault),
       canvas,
       is_played: () => document.activeElement === canvas || document.activeElement === writer,

@@ -6,6 +6,7 @@ import { make, menuKeys, popover, settings } from './desk.js';
 import { layout } from './workshop.js';
 import { sameSource, toolchain } from './toolchain.js';
 import { comparison } from './diff.js';
+import { github } from './github.js';
 export { page } from './site_workshop.js';
 
 const encode = text => new TextEncoder().encode(text), decode = bytes => new TextDecoder().decode(bytes);
@@ -263,7 +264,7 @@ function fileViews(at, fileMenu, diff) {
 
 // One transient menu for the two switchers and the file tree. A context click never
 // opens a different document just to set the target of a destructive operation.
-function menus(at, browserMenu, save_as, manageWorlds, diff) {
+function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
   const { page, editor, hear, worlds } = at;
   const tree = document.querySelector('.desk .files');
   // Puck draws the contents. The browser pairs each trigger with its own top-layer panel.
@@ -272,10 +273,16 @@ function menus(at, browserMenu, save_as, manageWorlds, diff) {
     ['help', 'Help', 'Keyboard shortcuts and language help'],
   ]) {
     const host = document.getElementById(id);
-    const { menu, trigger } = popover(host, label, title, host.nextElementSibling);
-    trigger.className = id === 'export' ? 'first' : 'plain';
-    menu.setAttribute('role', 'dialog');
-    menu.addEventListener('beforetoggle', event => page.tell('sheet', id, event.newState === 'open'));
+    const { menu } = popover(host, label, title, host.nextElementSibling);
+    menu.addEventListener('beforetoggle', event => {
+      const opening = event.newState === 'open';
+      page.tell('sheet', id, opening);
+      if (id !== 'export' || !opening) return;
+      const name = at.picked();
+      hub.has(worlds.get(name).folder).then(connected => {
+        if (name === at.picked()) page.tell('connected', connected);
+      }).catch(at.say_error);
+    });
   }
   const command = make(document.getElementById('commands'), 'button');
   make(command, 'span', 'Commands');
@@ -391,6 +398,8 @@ function menus(at, browserMenu, save_as, manageWorlds, diff) {
     search.setAttribute('aria-label', search.placeholder);
     item('New world…', () => page.tell('new'));
     item('Import…', () => manage('import'));
+    item('Open from GitHub…', hub.open);
+    item('Publish or sync with GitHub…', hub.publish);
     item('Duplicate world…', () => manage('copy'));
     item('Manage worlds…', manageWorlds);
     for (const own of [true, false]) {
@@ -633,6 +642,7 @@ export async function studio(at) {
     at.tell_worlds();
     at.go(name);
   };
+  const hub = github(at, take);
 
   // What the last step can be taken back with. A later step takes its place, and so does an edit unless [stays].
   let back = null;
@@ -677,15 +687,17 @@ export async function studio(at) {
       .map(([path, bytes]) => [`/worlds/${text}/${path.slice(from.length)}`, bytes]));
     at.change([...own.map(([path]) => [path, null]), ...own.map(([path, bytes]) => [`/worlds/${text}/${path.slice(from.length)}`, bytes])], true);
     kept.write([...saves.map(([path]) => [path, null]), ...saves.map(([path, bytes]) => [at.own_root(text) + path.slice(root.length), bytes])]);
+    await hub.moves(name, text);
     at.tell_worlds();
     at.go(text);
   });
   does('deletes', async () => {
     const name = at.picked(), undo = stand(true);
     await at.stop();
-    const saves = await kept.read(`/out/own/${name}/`);
+    const saves = [...await kept.read(`/out/own/${name}/`), ...await hub.files_of(name)];
     at.change(sources_of(name).map(([path]) => [path, null]), true);
     kept.clear(`/out/own/${name}/`);
+    hub.drops(name);
     at.drop_own(name);
     at.tell_worlds();
     at.go([...worlds.keys()][0]);
@@ -913,7 +925,7 @@ export async function studio(at) {
     }
     tells('Reverted ' + last(path) + '.');
   });
-  const { fileMenu, worldMenu, exportButton } = menus(at, native, save_as, manageWorlds, diff);
+  const { fileMenu, worldMenu, exportButton } = menus(at, native, save_as, manageWorlds, diff, hub);
   const hint = exportButton.title;
   const restore_folders = folders(hear, worldMenu);
   const views = fileViews(at, fileMenu, diff);
@@ -943,8 +955,40 @@ export async function studio(at) {
     page.tell('held', at.held());
   }, true);
   hear('steps', at.step);
+  playback(at);
   hear('fills', () => at.canvas.parentElement.requestFullscreen?.().then(() => at.canvas.focus()).catch(at.say_error));
   hear('goes', ({ file, line }) => { diff.close(); at.editor.tell('go', file, line, 1); });
   const tools = toolchain({ ...at, save_as, restore_folders, views, diff }, layout);
   return tools;
+}
+
+function playback(at) {
+  const { menu, trigger } = popover(document.getElementById('speed'), '1×', 'Preview speed');
+  menu.setAttribute('role', 'group');
+  menu.setAttribute('aria-label', 'Preview speed');
+  make(menu, 'strong', 'Preview speed');
+  const presets = [0.25, 0.5, 1, 1.5, 2, 4].map(rate => {
+    const button = make(menu, 'button', rate === 1 ? '1×  ·  Normal' : rate + '×');
+    button.onclick = () => choose(rate);
+    return { button, rate };
+  });
+  make(menu, 'hr');
+  const form = make(menu, 'form');
+  const label = make(form, 'label', 'Custom speed (0.1–4×)');
+  const input = make(form, 'input');
+  Object.assign(input, { id: 'custom-rate', type: 'number', min: '0.1', max: '4', step: '0.01', required: true });
+  label.htmlFor = input.id;
+  make(form, 'button', 'Apply');
+  form.onsubmit = event => { event.preventDefault(); choose(input.valueAsNumber); };
+  let current = 1;
+  menu.addEventListener('beforetoggle', () => { input.value = current; });
+  function choose(rate) {
+    current = rate;
+    at.speed(rate);
+    trigger.firstElementChild.textContent = rate + '×';
+    trigger.setAttribute('aria-label', 'Preview speed ' + rate + '×');
+    for (const preset of presets) preset.button.setAttribute('aria-pressed', preset.rate === rate);
+    if (menu.matches(':popover-open')) menu.hidePopover();
+  }
+  choose(current);
 }
