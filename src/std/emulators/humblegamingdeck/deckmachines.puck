@@ -491,7 +491,8 @@ positional fn read(deck: &Machine, chips: DeckBoards.Chips, address: u16) -> u8 
     // This one stays inside, and leaves the bus as it was.
     let status = deck.sound.read_status(deck.inner)
     deck.bus = outer
-    return status
+    // The DMC samples the external byte. Only the CPU side sees the internal $4015 response.
+    return if deck.use == .sample then outer else status
   }
   var value = outer
   if register == 0x16 or register == 0x17 {
@@ -521,6 +522,30 @@ example {
   deck.read(chips, 0x5010) == 0x81 and not deck.board.irq
   deck.reset()
   not deck.board.five.audio.reads and deck.board.five.audio.dac == 0x56
+}
+
+// max-300 polls $4015 while the DMC reads $CF35. Status stays on the internal bus.
+// The sample latch must see the cartridge byte even when the two addresses share their low five bits.
+example {
+  let d = stack(Machine)
+  let image = stack([u8; 32768])
+  let chips = DeckBoards.Chips(image = image, memory = [])
+  d.board.begin(DeckCartridges.Cartridge(programs = 32768))
+  image[0x4F35] = 7
+  d.processor.sequence = 0x2D
+  d.processor.step = 3
+  d.processor.address = 0x4015
+  d.processor.access().address == 0x4015
+  d.sound.samples.left = 2
+  d.sound.samples.address = 0xCF35
+  d.address = d.sound.samples.address
+  d.use = .sample
+  d.inner = 0x10
+  d.fall(chips)
+  d.sound.samples.is_full and d.sound.samples.buffer == 7
+  d.bus == 7 and d.inner == 0x10
+  d.use = .processor
+  d.read(chips, 0x4015) == 0x10 and d.bus == 7
 }
 
 // A pad moves on as its read ends. Reads in cycles that follow each other are one for it.
