@@ -1426,11 +1426,18 @@ positional fn short_before(r: &Relations, s: &Shorts.Short, hash_: u64, steps: u
   let had = r.short_met[row] else { return none }
   if had.proof != r.proof or had.hash != hash_ or had.steps != steps or had.count != s.count { return none }
   let terms = r.short_terms[row * most..][0..s.count] else { return none }
+  // Where a fact took a term out of a sum and others came behind it, the rest stands in the same order. So what follows
+  // one term there is nearly always what follows it here, and nothing has to be looked for from the front.
+  var at: u32 = 0
   for k in 0..s.count {
-    // Nearly always they stand in the same order.
-    let one = terms[k] else { return none }
-    if one.atom == s.atoms[k] and one.times == s.times[k] { continue }
-    if not any(for it in terms { it.atom == s.atoms[k] and it.times == s.times[k] }) { return none }
+    var looked: u32 = 0
+    while looked < s.count bound most {
+      let one = terms[at] else { return none }
+      at = if at + 1 == s.count then 0 else sat(at + 1)
+      if one.atom == s.atoms[k] and one.times == s.times[k] { break }
+      looked += 1
+    }
+    if looked == s.count { return none }
   }
   return had.most
 }
