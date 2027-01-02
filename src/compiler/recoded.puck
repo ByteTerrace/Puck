@@ -5,8 +5,8 @@
 /// The rows are moved twice at most, and into the lists that the module has: both the old and the new code in lists of
 /// the whole program would be the most memory that the compiler ever has.
 ///
-/// The lists are those of [Pir.take_code]. [Pir.Module.distances] and [Pir.Module.fillers] say what code with open types
-/// leaves open, which no pass changes, so they stay as they are.
+/// The lists are those of [Pir.take_code]. [Pir.Module.distances] and [Pir.Module.fillers] say what code with open
+/// types leaves open, which no pass changes, so they stay as they are.
 module Recoded
 import Arenas
 import Edited
