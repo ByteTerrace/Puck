@@ -2790,10 +2790,13 @@ positional fn add_bars(
   var class = Class.bar_plain
   let after = EditorPictures.colors(model.desk, line, start, (text, tint) {
     let own = tint_bars[tint]
-    for c in text {
+    for at in 0..u32(length(text)) {
+      let c = text[at] else 0
       if Utf8.is_tail(c) { continue }
       let here = column
-      column = if c == '\t' then sat((column / EditorPictures.tab + 1) * EditorPictures.tab) else sat(column + 1)
+      // A wide character takes two columns, as in the text.
+      let across = if c < 0x80 then 1 else EditorPictures.columns_of(text[at..Utf8.next_start(text, at)] else "")
+      column = if c == '\t' then sat((column / EditorPictures.tab + 1) * EditorPictures.tab) else sat(column + across)
       if Texts.is_blank(c = c) or here >= most { continue }
       if end > from and (own != class or here > end + 1) {
         add_bar(&to, class, from, row, end - from)
@@ -2802,7 +2805,7 @@ positional fn add_bars(
         from = here
       }
       class = own
-      end = here + 1
+      end = min(column, most)
     }
   })
   if end > from { add_bar(&to, class, from, row, end - from) }
@@ -3969,4 +3972,14 @@ example {
   show_says(&ui, words)
   show_words(&ui, words)
   not ui.misplaced
+}
+
+// A wide character takes two columns of the small picture, as in the text.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_show(model = &model, file = "/a.puck", text = "\u{4E2D}\u{4E2D} ab", fixed = false, do = &do)
+  let bars = stack(Bars)
+  let _ = add_bars(&bars, model, 0, 0, EditorPictures.Start())
+  bars.count == 1 and bars.all[0].column == 0 and u32(bars.all[0].columns) == 7
 }
