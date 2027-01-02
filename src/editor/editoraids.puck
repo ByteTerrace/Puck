@@ -155,7 +155,7 @@ export positional fn begin(desk: &EditorDesks.Desk) {
     )
     let lines = stack(Texts.Cursor(rest = desk.programs.shown()))
     var is_first = true
-    while lines.rest != "" bound 1024 {
+    while lines.rest != "" bound greatest(u32) {
       let line = Texts.trimmed(lines.read_part('\n'))
       if line == "" { continue }
       if not is_first { EditorWires.raw(&w, ",") }

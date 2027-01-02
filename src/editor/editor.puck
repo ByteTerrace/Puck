@@ -942,7 +942,8 @@ export fn hear_settings(model: &Model, all: [u8]) {
   model.desk.programs.set("")
   let programs = stack(Texts.Writer(to = stack([u8; 4096])))
   let lines = stack(Texts.Cursor(rest = all))
-  while lines.rest != "" bound 1024 {
+  var is_too_long = false
+  while lines.rest != "" bound greatest(u32) {
     let line = lines.read_part('\n')
     let name = line[0..Texts.end_of_part(line, ' ')]
     let value = line[length(name) + 1..] else ""
@@ -952,9 +953,18 @@ export fn hear_settings(model: &Model, all: [u8]) {
     }
     if name == "map" { model.has_map = value != "no" }
     if name == "tries" { model.desk.tries_on_save = value != "no" }
-    if name == "program" { programs.write(value) programs.write("\n") }
+    // Each is kept whole or not at all: a path that is cut names another folder.
+    if name == "program" and value != "" {
+      if u64(programs.used) + length(value) < length(programs.to) {
+        programs.write(value)
+        programs.write("\n")
+      } else {
+        is_too_long = true
+      }
+    }
   }
   model.desk.programs.set(programs.shortened())
+  if is_too_long { model.aids.say("The list of programs is too long") }
 }
 
 /// Goes to a line and a column of a file, both from 1, such as those of a message of the compiler.
@@ -2326,11 +2336,12 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
     say(said = Said(what = .diagnostics, file = path, text = issues.shortened()))
   }
   if model.sets {
-    let w = stack(Texts.Writer(to = stack([u8; 8192])))
+    // Room for all programs, each of which takes "program " beside its two bytes or more.
+    let w = stack(Texts.Writer(to = stack([u8; 65536])))
     w.write(if model.desk.tries_on_save then "tries yes\n" else "tries no\n")
     w.write(if model.has_map then "map yes\n" else "map no\n")
     let lines = stack(Texts.Cursor(rest = model.desk.programs.shown()))
-    while lines.rest != "" bound 1024 { w.write("program ") w.write(lines.read_part('\n')) w.write("\n") }
+    while lines.rest != "" bound greatest(u32) { w.write("program ") w.write(lines.read_part('\n')) w.write("\n") }
     say(said = Said(what = .sets, text = w.shortened()))
   }
   if model.wants.count > 0 { say(said = Said(what = .wants, file = model.wants.shown())) }
@@ -3924,4 +3935,26 @@ example {
   hear_files(model = &model, all = paths)
   hear_picker(model = &model, list = "files", do = stack(Requests.Wants(Event)))
   model.aids.rows.count == EditorAids.most_rows and model.aids.rows.is_short
+}
+
+// Settings of any number of lines, and more programs than there is room for: none is cut.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  let blank = stack([u8; 2000])
+  for k in 0..2000 { blank[k] = '\n' }
+  hear_settings(model = &model, all = blank)
+  let many = stack([u8; 16000])
+  for k in 0..16000 { many[k] = "program ab\n   "[k % 11] }
+  hear_settings(model = &model, all = many[0..11 * 1200])
+  length(model.desk.programs.shown()) == 3600
+  does(&model, .act(.tries), "")
+  is_said(model, .sets, "program ab\nprogram ab\n") and not is_said(model, .sets, "...")
+  hear_up(model = &model, do = &do)
+  hear_show(model = &model, file = "/a.puck", text = "a", fixed = true, do = &do)
+  model.desk.server == .starts
+  hear_settings(model = &model, all = many[0..11 * 1400])
+  length(model.desk.programs.shown()) == 4095 and model.aids.note.shown() == "The list of programs is too long"
+  hear_settings(model = &model, all = many[0..11 * 1200])
+  length(model.desk.programs.shown()) == 3600
 }
