@@ -190,7 +190,7 @@ positional fn open_rows(
 
 // What the walks of a function asked, each walk a row: the numbers of its questions in [Asked], or with [is_any] more
 // than were written down, so that only the types are known. [next] is one more than the row before of the function.
-struct Rest { asked: [u32] is_any: bool = false next: u32 = 0 }
+struct Rest { asked: [u32] entered: [u32] = [] is_any: bool = false next: u32 = 0 }
 
 // Whether a fact that came after the first [since] is one that the walks asked for, whose types are [types] and whose
 // questions are the [rests] from [first] on, one more than their row. All other facts change nothing of what they say.
@@ -295,6 +295,7 @@ struct Made {
   questions: [Summaries.Question] = []  // and each question,
   is_any: bool = false                   // or whether there was no room for all.
   lies: [Summaries.Lies] = []            // What it learned of that.
+  entered: [u32] = []         // [Lifetimes.Lifetimes.entered]
   is_held: bool = false                  // Whether it has to be walked with no other beside it.
 }
 
@@ -334,8 +335,8 @@ positional fn walks(
   if l.is_held { return true }
   to.types = facts.asked
   if let heard = facts.questions() { to.questions = heard } else { to.is_any = true }
-  // A walk that went on into a function of the same cycle rests on what that one calls, and nobody has it walked again
-  // where that says more.
+  to.entered = l.entered.used()
+  // Keep the final independent check where a walk entered another body in a cycle.
   to.is_silent = not to.is_any and l.faults.count == 0 and not (is_cycle and l.joined.count != 0)
   let lies = stack(Lists.List(Summaries.Lies))
   for nth in before..facts.count_of() { room.push(&lies, facts.row(sat(nth + 1))) }
@@ -463,9 +464,9 @@ example {
 }
 
 // Of each function when it was walked last and when it said more then, both counted in turns, and how much was known of
-// views behind that: in a cycle only who calls one that says more has to be walked again. And what its walks asked of
-// views: the types ([Made.types]), and the first row of [Rest], one more than its place.
-struct Track { walked: u32 = 0 grown: u32 = 0 knew: u32 = 0 types: u64 = 0 rests: u32 = 0 }
+// views then. [rests] links the questions about [types] and the local bodies that were entered. [went_in] avoids
+// searching those rows for calls where no walk has ever entered another body.
+struct Track { walked: u32 = 0 grown: u32 = 0 knew: u32 = 0 types: u64 = 0 rests: u32 = 0 went_in: bool = false }
 
 // What the turn of a seat changed: what stood there before, and what is left to say behind the round.
 struct Taken {
@@ -531,6 +532,12 @@ positional fn next_due(g: &Group) -> u32? {
       if g.round.settled() == none { return none }
       continue
     }
+    // The round orders direct neighbours only. Decide about a deeper read at its place in the serial order,
+    // before a later seat can appear to have grown or an earlier seat can still be running.
+    if g.is_shared and not g.round.is_alone and reads_below(&g, g.members[nth] else 0, (to) { true }) {
+      g.round.holds(nth)
+      continue
+    }
     if is_due(&g, nth) {
       if Crews.goes_on(g.crew) { return nth }
       g.failed = true
@@ -540,13 +547,58 @@ positional fn next_due(g: &Group) -> u32? {
   return none
 }
 
+// A walk with joined parameters reads the summaries of the functions called inside that body. Earlier turns can
+// still contribute rows after the latest turn, so check every body entered since the group began.
+positional fn reads_below(g: &Group, at: u32, changed: fn(to: u32) -> bool) -> bool {
+  let track = g.tracks[at] else { return true }
+  if not track.went_in { return false }
+  var next = track.rests
+  while next != 0 bound greatest(u32) {
+    let rest = g.rests.get(next - 1) else { return true }
+    for body in rest.entered {
+      if any(for to in g.order.callees(body) { changed(to = to) }) { return true }
+    }
+    next = rest.next
+  }
+  return false
+}
+
 positional fn is_due(g: &Group, nth: u32) -> bool {
   let at = g.members[nth] else { return false }
   let m = &g.m[0] else { return false }
   let facts = &g.facts[0] else { return false }
   if not Callorder.has_code(&m, at) { return false }
   let track = g.tracks[at] else { return false }
+  if reads_below(&g, at, (to) { (g.tracks[to] else Track()).grown > track.walked }) { return true }
   return due(&g.cycle, g.number, track.walked, track.knew != facts.count_of(), g.order.callees(at), g.tracks)
+}
+
+// The walk of 0 entered 1 with two parameters joined. Its answer depends on 2 even where 1 itself says no more.
+example {
+  let m = stack([Modules.Module; 1])
+  let f = Modules.Function(code = Core.Code(regions = Spans.Span(count = 1)))
+  m[0].functions = Lists.List(memory = stack([f, f, f]), count = 3)
+  let g = stack(Group)
+  g.m = &m
+  g.facts = stack([Summaries.Shapes; 1])
+  g.members = stack([0u32, 1, 2])
+  g.order = Callorder.Order(firsts = stack([0u32, 1, 2, 3]), calls = stack([1u32, 2, 0]))
+  g.tracks = stack([Track(), Track(grown = 4), Track(grown = 6)])
+  g.seen = stack([Walk; 3])
+  g.taken = stack([Taken; 3])
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  g.rows = stack([Supplies.Supply; 1])
+  let room = &g.rows[0] else { return false }
+  room.open(&arena.source)
+  g.turns = 6
+  let made = stack(Made(asks = Comparables.Asked(), entered = stack([1u32])))
+  says_turn(&g, 0, &made, &room)
+  not is_due(&g, 0)
+  g.tracks[2].grown = 12 else { return false }
+  is_due(&g, 0)
+  g.tracks[0].rests = 0 else { return false }
+  not is_due(&g, 0)
 }
 
 // Takes one turn, with memory of [work], which has behind it what it had before. The caller has [turn], and while the
@@ -700,9 +752,13 @@ positional fn says_turn(g: &Group, nth: u32, made: &Made, room: &Supplies.Supply
     walk.is_silent = made.is_silent
     walk.asked = numbered(&g.questions, made.questions, &rows) else { return false }
     // A walk that asked nothing rests on no fact.
-    if made.types != 0 {
-      rows.push(&g.rests, Rest(asked = walk.asked, is_any = made.is_any, next = track.rests))
+    if made.types != 0 or length(made.entered) != 0 {
+      rows.push(
+        &g.rests,
+        Rest(asked = walk.asked, entered = rows.copy(made.entered), is_any = made.is_any, next = track.rests),
+      )
       track.rests = g.rests.count
+      if length(made.entered) != 0 { track.went_in = true }
     }
     if says(&m, at, made.rows, &rows, &room) { is_more = true }
   }
@@ -1042,7 +1098,9 @@ positional fn worked_out(
       // A summary that rests on too few facts, or on one of a callee that says something else now, is made anew from
       // nothing: what it said stands beside nothing that is said now.
       let is_due_anew = pass == 1 or any(for at in group {
-            is_stale_now(&g, at, since[at] else 0) or any(for to in order.callees(at) { (changed[to] else 0) == pass })
+            is_stale_now(&g, at, since[at] else 0)
+                or any(for to in order.callees(at) { (changed[to] else 0) == pass })
+                or reads_below(&g, at, (to) { (changed[to] else 0) == pass })
           })
       if not is_due_anew { continue }
       let began = facts.count_of()
@@ -1053,7 +1111,8 @@ positional fn worked_out(
         if pass > 1 { if let row = &m.functions.used()[at] { row.keeps = Spans.Span() } }
         let track = &tracks[at] else { return false }
         rested_before[at] = track.rests else { return false }
-        track = Track()
+        // Reusing a cycle can bring its earlier rows back.
+        track = Track(went_in = track.went_in)
         since[at] = facts.count_of() else { return false }
       }
       g.number = number

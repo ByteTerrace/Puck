@@ -2239,6 +2239,7 @@ positional fn vetted_key(p: &Program, c: &Writing.Writer, keys: [[u8]]) -> [u8] 
     p.room.push(&all, ' ')
     p.room.push_all(&all, one)
   }
+  if p.room.short { return "" }
   return Recalling.hashed(&c, all.used())
 }
 
@@ -2306,7 +2307,25 @@ positional fn vetting_stamp(p: &Program, unit: &Unit, c: &Writing.Writer) -> [u8
   p.room.push_all(&all, unit.stamp)
   // And on how hard it was looked at.
   Effort.push_marks(&p.room, &all, p.effort)
+  if p.room.short { return "" }
   return Recalling.hashed(&c, all.used())
+}
+
+// A truncated input in [Program.room] must produce no key even where the module's own arena still has space.
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1024]))
+  let c = stack(Writing.Writer)
+  c.s.kept.open(&kept.source)
+  let p = stack(Program)
+  let small = stack(Arenas.Arena)
+  small.over(stack([u8; 1]))
+  p.room.open(&small.source)
+  let store = stack([ResultCaches.Cache; 1])
+  p.vetted = &store
+  let unit = stack(Unit(stamp = "a-stamp-longer-than-one-byte"))
+  vetting_stamp(&p, &unit, &c) == ""
+  vetted_key(&p, &c, stack(["a-key-longer-than-one-byte"])) == ""
 }
 
 // Makes the keys of the functions of one unit after the other, until all have theirs.
@@ -2341,9 +2360,10 @@ positional fn make_keys(p: &Program, to: &Vetted, by: &Pages.System) {
   }
   let joins = stack(Recalling.Joins)
   for n in 0..length(to.all_keys) {
-    // Where a call can hand over one place twice the memory check walks the body of the callee for it.
+    // Where a call can hand over one place twice the memory check walks the body of the callee for it, and asks there
+    // what is known of where views lie.
     let bodies = stack(Lists.List(u8))
-    if not Recalling.put_joined(&c, &room, &bodies, &joins, u32(n), u32(n) + 1, texts) { continue }
+    if not Recalling.put_joined_check(&c, &made.read, &bodies, &joins, u32(n), u32(n) + 1, texts) { continue }
     let key = Recalling.key(&c, &made, "check", to.of, u32(n), bodies.used())
     to.all_keys[n] = key else { break }
   }
