@@ -11,6 +11,7 @@
 /// references as files with `packed-refs` or in the tables of `reftable`. A repository with a form that it does not
 /// know is refused and not guessed at.
 module Git
+import Arenas
 import FileSystem
 import GitConfigs
 import GitFiles
@@ -238,13 +239,39 @@ export positional fn shared(r: &Repository, name: [u8]) -> [u8] { return r.room.
 /// Returns the path of [name] in the folder of this worktree.
 export positional fn own(r: &Repository, name: [u8]) -> [u8] { return r.room.joined(stack([r.git, "/", name])) }
 
+// Which format the repository with the settings [c] has: 0 if none says it, and `none` if that is no number from 0 on. A
+// format that cannot be read is none that can be written.
+positional fn version_of(c: &GitConfigs.Config) -> u64? {
+  let name: [u8] = "core.repositoryformatversion"
+  if c.find(name) == none { return 0 }
+  let version = c.number(name) else { return none }
+  return if version < 0 then none else u64(version)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let c = stack(GitConfigs.Config)
+  c.open(&arena.source)
+  let why = stack(GitTroubles.Trouble)
+  version_of(&c) == 0
+  c.add("[core]\nrepositoryformatversion = 1\n", "", &why)
+  version_of(&c) == 1
+  c.add("[core]\nrepositoryformatversion = two\n", "", &why)
+  version_of(&c) == none
+  c.add("[core]\nrepositoryformatversion = -1\n", "", &why)
+  version_of(&c) == none
+}
+
 positional fn open_found(r: &Repository, from: &Memory.Source, why: &GitTroubles.Trouble) -> bool {
   r.config.home = r.user.home
   r.config.follows = true
   r.config.git = if r.place != "" then r.place else r.git
   r.config.branch = r.branch(&why) else { return false }
   if not r.read_settings(&why) { return false }
-  let version = r.config.number("core.repositoryformatversion") else 0
+  let version = version_of(&r.config) else {
+    return GitTroubles.refuse(&why, .not_supported, "the format of the repository is no number", r.common)
+  }
   if version > 1 { return GitTroubles.refuse(&why, .not_supported, "the repository has a newer format", r.common) }
   var is_partial = false
   for one in r.config.settings.used() {
