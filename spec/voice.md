@@ -83,6 +83,10 @@ higher number:
 - **The host otherwise:** the keys of the device are of no use, and the others let it in anew. It keeps what it has until
   then, because a host can be wrong.
 
+Putting a host back to an older copy puts its members back too. Somebody who was removed since then is a member again,
+and somebody who joined since then is not. Words that no device has are lost. The host keeps no list of removals beside
+the copy, since a copy can be put back for exactly this. If a device that is ahead connects, its state counts, as above.
+
 ### Limits
 
 Everything that arrives is untrusted, from the host too. No length that a peer names is taken from a heap: all room is
