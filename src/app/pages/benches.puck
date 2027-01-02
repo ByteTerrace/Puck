@@ -158,6 +158,12 @@ export fn open(b: &Bench, app: &Stages.App, home: [u8], compiler: [u8], plays: [
   go(&b, if is_there then asked.shown() else Texts.nth_part(b.model.panel.worlds.shown(), '\n', 0), now)
 }
 
+/// Asks for the name of a new world.
+export positional fn ask_new(b: &Bench) {
+  SiteWorkshop.hear_new(model = &b.model)
+  b.needs_lay = true
+}
+
 positional fn setting(b: &Bench, name: [u8], room: &Supplies.Supply) -> [u8] {
   return BenchFiles.read_setting(b.home.shown(), name, &room)
 }

@@ -200,7 +200,7 @@ positional fn lay(s: &Shell, h: &Held) {
         screen = &h.screen,
         around = around(&s),
         view = (ui) {
-          SiteHome.view(ui = &ui)
+          SiteHome.view_in(&ui, true)
           if is_narrow { Bars.reorder(&ui) }
         },
         style = (class) {
@@ -534,6 +534,7 @@ positional fn follow(s: &Shell, link: [u8]) {
     let world = "?world="
     let rest = link[length(bench_link)..] else ""
     open_bench(&s, if Texts.starts_with(text = rest, front = world) then (rest[length(world)..] else "") else "")
+    if rest == "?new" { Benches.ask_new(&s.bench) }
     return
   }
   if not Texts.starts_with(text = link, front = "https://") {
