@@ -326,6 +326,37 @@ try {
     ['doom', 'humble-gaming-brick', 'humble-gaming-deck', 'pinball']);
   assert.equal(await look("document.querySelector('#workshop-menu button.world[aria-current]')?.textContent"), 'pinball');
   console.log('The picker sorts world titles alphabetically and marks the current world');
+  // Reproduce a file restored by Undo alongside a real edit. Only the duplicate
+  // should disappear after the saved program and the sources agree again.
+  const records = write => look(`(async () => {
+    const { unpack, sameSource } = await import(new URL('system.js', location.href));
+    const { loadBundle } = await import(new URL('panel.js', location.href));
+    const files = window.originals ??= unpack(await loadBundle('code/pinball'));
+    const same = '/worlds/pinball/field.puck', changed = '/worlds/pinball/lantern.puck';
+    const original = files.get(same), edit = new Uint8Array([...files.get(changed), 10]);
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open('puck', 1);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const tx = open.result.transaction('files', '${write ? "readwrite" : "readonly"}');
+        const store = tx.objectStore('files');
+        if (${write}) { store.put(original, same); store.put(edit, changed); }
+        const a = store.get(same), b = store.get(changed);
+        tx.onabort = () => reject(tx.error);
+        tx.oncomplete = () => {
+          open.result.close();
+          resolve([!!a.result, !!b.result && sameSource(edit, b.result)]);
+        };
+      };
+    });
+  })()`);
+  assert.deepEqual(await records(true), [true, true]);
+  await command('Page.reload');
+  await until('Pinball rebuild', () => look("document.querySelector('#world .preview-status')?.innerText === 'Building game…'"));
+  await until('Pinball picture', () => look("!!document.querySelector('#world .preview-status:empty')"));
+  await until('duplicate retired', async () => !(await records(false))[0]);
+  assert.deepEqual(await records(false), [false, true]);
+  console.log('Pinball keeps the changed file and drops the duplicate after rebuilding');
   // Refuse the player's allocation after the UI has loaded. The Console is
   // hidden by default, so the recovery instructions must appear in the pane.
   await command('Page.navigate', { url: new URL('/workshop.html?world=doom', home).href });

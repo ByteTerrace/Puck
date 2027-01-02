@@ -3,7 +3,7 @@
 // an author does is `puckc`, in a worker for each command, and `puckc run` takes edits into the world that plays.
 
 import { Card } from './card.js';
-import { Files, Program, Sound, isolated, unpack } from './system.js';
+import { Files, Program, Sound, isolated, sameSource, unpack } from './system.js';
 
 // What stands around the world is `panel.puck`. A browser without the program of it shows why in place of what others say.
 const { page, studio, loadBundle, prepareData } = await import('./panel.js').catch(error => {
@@ -810,8 +810,16 @@ async function start() {
     const mine = turn, one = ++tries, own = player, { files } = await author_parts();
     const build = tools?.active;
     if (mine !== turn || one !== tries) return;
-    const all = [...files.list(), ...edits, ...own.files.list(), ...await cache(build)];
+    const cached = await cache(build);
     if (mine !== turn || one !== tries) return;
+    const all = [...files.list(), ...edits, ...own.files.list(), ...cached];
+    // Undo can leave an exact copy of a bundled file in storage. Only a fresh
+    // launch confirms that the installed game has caught up with those sources.
+    const restored = build || own.program || worlds.get(world).own ? [] : [...edits].filter(([path, bytes]) => {
+      if (!path.startsWith('/worlds/' + folder + '/')) return false;
+      const original = files.get(path);
+      return original && sameSource(bytes, original);
+    });
     // The worlds of a store that plays here take edits of what plays.
     if (own.program && !own.over) more.push('--joins');
     const how = [...(is_networked() ? ['--network'] : []), ...(card ? [] : ['--headless'])];
@@ -836,7 +844,16 @@ async function start() {
       if (of_store.some(([path, bytes]) => /\/run\/[^/]+\/data$/.test(path) && bytes?.length)) page.tell('data', true);
     }, () => {
       if (mine !== turn || one !== tries) return;
-      if (!build) kept.write([['/settings/rebuild/' + world, null]]);
+      if (!build) {
+        const cleared = [['/settings/rebuild/' + world, null]];
+        if (own.program && !own.over) for (const [path, bytes] of restored) {
+          if (edits.get(path) !== bytes) continue;
+          edits.delete(path);
+          cleared.push([path, null]);
+        }
+        kept.write(cleared);
+        if (cleared.length > 1) note('edited', has_edits(folder));
+      }
       note('rested');
       if (!own.program) own.onBuild?.(false);
       failed();
@@ -1149,7 +1166,7 @@ async function start() {
       kept.write(all, () => note('kept', 'saved'), () => note('kept', 'lost'));
     };
     // Whether the world has sources that are not those of the page.
-    const tell_edited = () => note('edited', [...edits.keys()].some(path => path.startsWith(`/worlds/${worlds.get(picked).folder}/`)));
+    const tell_edited = () => note('edited', has_edits(worlds.get(picked).folder));
     const edit = (path, bytes) => {
       if (tools?.sources.has(path)) {
         tools.edit(path, bytes);
