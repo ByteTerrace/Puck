@@ -177,6 +177,18 @@ example {
   for nth in 1..=40u32 { copies_whole(nth = nth) }
 }
 
+// A file of the user is never written over.
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  put(&b, "/main.puck", "mine")
+  WorldFolders.keep_new(b.home, "main.puck", "1", &b.room, &b.why) == at(&b, "/main (2).puck")
+  WorldFolders.keep_new(b.home, "main.puck", "2", &b.room, &b.why) == at(&b, "/main (3).puck")
+  has(&b, "/main.puck", "mine") and has(&b, "/main (2).puck", "1")
+  put(&b, "/.puck", "x")
+  WorldFolders.keep_new(b.home, ".puck", "3", &b.room, &b.why) == at(&b, "/.puck (2)")
+}
+
 positional fn zip_of(b: &Bench, first: [u8], second: [u8]) -> [u8] {
   let z = stack(SiteZips.Making)
   for name in stack([first, second]) {

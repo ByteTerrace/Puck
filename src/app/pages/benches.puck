@@ -1253,16 +1253,19 @@ positional fn save_game(b: &Bench) {
   })
 }
 
-// Lets the user say where the file [own] of the app goes. Where the system has no dialog, it goes to their files.
+// Lets the user say where the file [own] of the app goes. Where the system has no dialog, it goes to their files, under
+// a name that nothing there has.
 positional fn save(b: &Bench, own: [u8], name: [u8], what: [u8], room: &Supplies.Supply) {
   let app = unsafe { &Stages.App(b.app) }
   let from = room.joined([b.home.shown(), own])
   if Stage.save_file(&app, room.joined([from, "\0"]), room.joined([name, "\0"])) { return }
   let why = stack(SystemErrors.Failure)
-  let to = room.joined([Stage.user_folder(&app, &room), "/", name])
-  let bytes: [u8]? = FileSystem.read(from, 1 << 28, &room, &why)
-  let is_there = bytes != none and FileSystem.write(to, bytes else "", .stored, FileSystem.How(), &why)
-  let text = if is_there then room.joined(["Saved ", what, " as ", to, "."]) else "The file could not be written."
+  var to: [u8]? = none
+  if let bytes = FileSystem.read(from, most_saved, &room, &why) {
+    to = WorldFolders.keep_new(Stage.user_folder(&app, &room), name, bytes, &room, &why)
+  }
+  let text = if let path = to then room.joined(["Saved ", what, " as ", path, "."])
+      else "The file could not be written."
   SiteWorkshop.hear_notice(model = &b.model, text = text, can_undo = false, stays = false)
 }
 
