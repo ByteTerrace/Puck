@@ -270,6 +270,7 @@ export fn write_tag(
     }
     check, choice {
       attribute(&to, "type", if part.kind == .check then "checkbox" else "radio")
+      if part.is_switch { to.write(" role=\"switch\"") }
       if part.kind == .choice { attribute(&to, "value", ui.text_of(part.text)) }
       if part.is_chosen { to.write(" checked") }
     }
@@ -293,6 +294,14 @@ export fn write_tag(
   if part.entry == .code { to.write(" spellcheck=\"false\" autocapitalize=\"off\" autocomplete=\"off\"") }
   if part.label.bytes != 0 and part.kind != .image { attribute(&to, "aria-label", ui.text_of(part.label)) }
   if part.tip.bytes != 0 { attribute(&to, "title", ui.text_of(part.tip)) }
+  if part.keys.bytes != 0 {
+    attribute(&to, "data-keys", ui.text_of(part.keys))
+    let said = stack(Texts.Writer(to = stack([u8; 64])))
+    said.write_replaced(text = ui.text_of(part.keys), part = "Ctrl", with = "Control")
+    attribute(&to, "aria-keyshortcuts", said.shortened())
+  }
+  // Without the second a phone opens its keyboard for a text that nobody can change.
+  if part.is_read { to.write(" readonly inputmode=\"none\"") }
   if part.is_first { to.write(" autofocus") }
   if part.is_required { to.write(" required") }
   if part.is_disabled { to.write(" disabled") }
@@ -309,7 +318,7 @@ export fn write_tag(
 positional fn write_cells(w: &Texts.Writer, part: &Parts.Part) {
   if part.placed != .no {
     w.write(" data-at=\"")
-    w.write(match part.placed { no { "" } large { "large" } at { "at" } above { "above" } })
+    w.write(match part.placed { no { "" } large { "large" } at { "at" } above { "above" } share { "share" } })
     for n in stack([i64(part.cells.column), i64(part.cells.line), i64(part.cells.columns), i64(part.cells.lines)]) {
       w.write(" ")
       w.write_number(n)
@@ -320,6 +329,16 @@ positional fn write_cells(w: &Texts.Writer, part: &Parts.Part) {
   if part.shows != 0 { number(&w, "data-shows", part.shows) }
   if part.focuses != 0 { number(&w, "data-focuses", part.focuses) }
   if part.leaves_focus { w.write(" data-leaves-focus") }
+  if part.is_beside { w.write(" data-beside") }
+  if part.covers { w.write(" data-covers") }
+  if part.placed == .share and (part.cells.columns == 0 or part.cells.lines == 0) {
+    attribute(
+      &w,
+      "data-keeps",
+      if part.cells.columns != 0 then "high" else if part.cells.lines != 0 then "wide" else "wide high",
+    )
+  }
+  if part.walks { w.write(" data-walks") }
 }
 positional fn write_told(
   w: &Texts.Writer,
@@ -344,7 +363,11 @@ const tellings: [Told] = [
   Told(telling = .follow, name = "follow"),
   Told(telling = .compose, name = "compose"),
   Told(telling = .add, name = "add"),
-  Told(telling = .hit, name = "hit")
+  Told(telling = .hit, name = "hit"),
+  Told(telling = .options, name = "options"),
+  Told(telling = .open, name = "open"),
+  Told(telling = .drag, name = "drag"),
+  Told(telling = .twice, name = "twice")
 ]
 
 positional fn close_tag(w: &Texts.Writer, part: Parts.Part) {

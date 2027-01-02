@@ -127,8 +127,8 @@ entry(start: ptr) -> u32 {
 %font:      text_file = "{font}",
 %bold_font:      bold_text_file = "{bold_font}",
     ),
-    style = (n) { {Name}.styles[{Name}.Class(u8(n % classes))] },
-    name = (w, n) { name(&w, {Name}.Class(u8(n % classes))) },
+    style = (n) { {Name}.styles[{Name}.Class({class_size}(n % classes))] },
+    name = (w, n) { name(&w, {Name}.Class({class_size}(n % classes))) },
   )
   let one = p.room.joined([folder, "/{index}"])
   let two = p.room.joined([folder, "/{name}.css"])

@@ -7,7 +7,13 @@ module SiteWorkshop
 import HtmlTexts
 import Logs
 import Panel
+import Fnv
 import Parts
+import Requests
+import SiteData
+import SiteDataSheet
+import SiteDiffs
+import SiteDocks
 import SiteLooks
 import SiteNames
 import SiteProblems
@@ -23,7 +29,7 @@ export const page = HtmlTexts.Document(
 )
 export const theme = SiteLooks.theme
 
-export enum Class: u8 {
+export enum Class: u16 {
   page = 0
   bar = 1
   mark = 2
@@ -76,7 +82,7 @@ export enum Class: u8 {
   kicker = 49
   worlds = 50
   world_row = 51
-  ways = 52
+  build_runs = 52
   act = 53
   row = 54
   name = 55
@@ -88,7 +94,7 @@ export enum Class: u8 {
   notice = 61
   notice_text = 62
   tabs = 63
-  narrow = 64
+  change_names = 64
   command_row = 65
   key = 66
   link = 67
@@ -119,7 +125,7 @@ export enum Class: u8 {
   data = 92
   fullscreen = 93
   add = 94
-  dividers = 95
+  commands_at = 95
   export_sheet = 96
   sheet_close = 97
   export_targets = 98
@@ -135,6 +141,185 @@ export enum Class: u8 {
   export_world = 106
   export_build = 107
   more = 108
+  menu = 111
+  menu_wide = 112
+  menu_row = 113
+  menu_current = 114
+  menu_risky = 115
+  menu_title = 116
+  menu_find = 117
+  menu_line = 118
+  sheet = 119
+  sheet_part = 120
+  set_row = 121
+  set_toggle = 122
+  commands = 123
+  exports = 124
+  settings = 125
+  helps = 126
+  sheet_head = 127
+  pace = 128
+  // The dialog for what a world takes: those of [SiteDataSheet.Look], in their order.
+  data_sheet = 129
+  data_form = 130
+  data_head = 131
+  data_headline = 132
+  data_world = 133
+  data_close = 134
+  data_end = 135
+  data_line = 136
+  data_note = 137
+  data_rows = 138
+  data_row = 139
+  data_words = 140
+  data_name = 141
+  data_saved = 142
+  data_pending = 143
+  data_undo = 144
+  data_mode = 145
+  data_drop = 146
+  data_drop_small = 147
+  data_told = 148
+  data_give = 149
+  data_file = 150
+  data_detail = 151
+  data_over = 152
+  data_text = 153
+  data_more = 154
+  data_more_open = 155
+  data_count = 156
+  data_foot = 157
+  data_local = 158
+  data_apply = 159
+  data_no = 160
+  data_pick = 161
+  // What the sheets at the buttons of the bar hold.
+  export_status = 162
+  sheet_title = 163
+  sheet_section = 164
+  sheet_kicker = 165
+  sheet_rows = 166
+  sheet_note = 167
+  sheet_foot = 168
+  sheet_link = 169
+  key_row = 170
+  set_name = 171
+  set_says = 172
+  sheet_plain = 173
+  export_part = 174
+  export_says = 175
+  export_button = 176
+  export_go = 177
+  export_title = 178
+  export_link_sign = 179
+  export_source_sign = 180
+  sheet_ways = 181
+  export_done = 182
+  tree = 183
+  tree_deeper = 184
+  tree_tools = 185
+  tree_count = 186
+  branch = 187
+  branch_rows = 188
+  tree_guide = 189
+  tree_line = 190
+  world_actions = 191
+  file_row_shown = 192
+  menu_gap = 193
+  export_news = 194
+  // The two ends of the bar, and what stands between them.
+  bar_start = 195
+  bar_end = 196
+  exports_busy = 197
+  exports_ready = 198
+  exports_failed = 199
+  layouts = 200
+  palette = 201
+  palette_find = 202
+  palette_rows = 203
+  palette_row = 204
+  palette_chosen = 205
+  // The panes of the desk, and what moves them.
+  foot_apart = 206
+  grip = 207
+  divider_up = 208
+  divider_across = 209
+  dock_hint = 210
+  dock_badge = 211
+  dock_row = 212
+  dock_icon = 213
+  dock_choice = 214
+  dock_code = 215
+  dock_game = 216
+  dock_output = 217
+  // The button that builds the world, and what came of it.
+  build_button = 218
+  build_draft = 219
+  build_custom = 220
+  build_failed = 221
+  build_says = 222
+  build_good = 223
+  build_bad = 224
+  edit = 225
+  edit_done = 226
+  loading = 227
+  speed_form = 228
+  speed_field = 229
+  speed_go = 230
+  menu_says = 231
+  tool_says = 232
+  // The list of what somebody changed, and the two buttons under both lists.
+  file_tabs = 233
+  file_tab = 234
+  change_tab = 235
+  changes_note = 236
+  changes_none = 237
+  changes_sign = 238
+  change = 239
+  change_chosen = 240
+  change_more = 241
+  change_name = 242
+  change_folder = 243
+  mark_added = 244
+  mark_changed = 245
+  mark_gone = 246
+  editor_stack = 247
+  changes_head = 282
+  // The comparison of a file: those of [SiteDiffs.Look], in their order.
+  diff_sheet = 248
+  diff_tools = 249
+  diff_name = 250
+  diff_added = 251
+  diff_removed = 252
+  diff_place = 253
+  diff_tool = 254
+  diff_strong_tool = 255
+  diff_up = 256
+  diff_down = 257
+  diff_close = 258
+  diff_labels = 259
+  diff_label = 260
+  diff_note = 261
+  diff_rows = 262
+  diff_fold = 263
+  diff_row = 264
+  diff_row_inline = 265
+  diff_side = 266
+  diff_side_removed = 267
+  diff_side_added = 268
+  diff_side_blank = 269
+  diff_number = 270
+  diff_sign = 271
+  diff_sign_removed = 272
+  diff_sign_added = 273
+  diff_code = 274
+  diff_mark_removed = 275
+  diff_mark_added = 276
+  diff_ending = 277
+  diff_block = 278
+  diff_block_now = 279
+  diff_words = 280
+  diff_end = 281
 }
 
 // From here on the sources stand beside the world. On a narrower screen one area has the room, and a switch chooses it.
@@ -142,27 +327,173 @@ const wide: Styles.Length = .rem(56)
 const small: Styles.Length = .rem(0.8125)
 const strip_high: Styles.Length = .rem(2.5)
 
-const tool: Styles.Style = Styles.Style(
-  is_rigid = true,
-  width = .rem(2.5),
-  height = .rem(2.5),
-  color = .quiet,
-  round = SiteLooks.round,
-  hover = Styles.Look(color = .text, background = .raised),
-  chosen = Styles.Look(color = .accent, background = .soft),
-  wide = Styles.Change(from = wide, width = .rem(2), height = .rem(2)),
-)
+// A button that shows only a sign.
+positional fn tool(sign: SiteLooks.Sign) -> Styles.Style {
+  return Styles.Style(
+    is_rigid = true,
+    width = .rem(2.5),
+    height = .rem(2.5),
+    color = .quiet,
+    round = SiteLooks.round,
+    sign = u8(sign),
+    is_sign_alone = true,
+    hover = Styles.Look(color = .text, background = .raised),
+    chosen = Styles.Look(color = .accent, background = .soft),
+    wide = Styles.Change(from = wide, width = .rem(2), height = .rem(2)),
+  )
+}
+// One for what the world that plays is to do, which stands out.
+positional fn playing(
+  sign: SiteLooks.Sign,
+  color: Styles.Paint,
+  ground: Styles.Paint,
+  over: Styles.Look,
+) -> Styles.Style {
+  return Styles.Style(
+    is_rigid = true,
+    width = .rem(2.5),
+    height = .rem(2.5),
+    color = color,
+    background = ground,
+    round = SiteLooks.round,
+    sign = u8(sign),
+    is_sign_alone = true,
+    hover = over,
+    wide = Styles.Change(from = wide, width = .rem(2), height = .rem(2)),
+  )
+}
+
+// A button of the bar, which shows its text where there is room.
+positional fn bar_tool(sign: SiteLooks.Sign, sign_color: Styles.Paint) -> Styles.Style {
+  return Styles.Style(
+    is_rigid = true,
+    width = SiteLooks.control,
+    height = SiteLooks.control,
+    weight = .medium,
+    color = .text,
+    round = SiteLooks.round,
+    sign = u8(sign),
+    sign_size = .rem(1.125),
+    sign_color = sign_color,
+    is_sign_alone = true,
+    is_sign_turning = sign == .busy,
+    hover = Styles.Look(background = .pair(Styles.Shade(0xE3E0E7, 0x343140))),
+    chosen = Styles.Look(color = .accent_strong, background = .soft, sign = .accent_strong),
+    wide = Styles.Change(
+      from = .rem(66),
+      padding = Styles.sides(.px(0), .rem(0.5)),
+      width = .auto,
+      is_sign_alone = false,
+    ),
+  )
+}
+// One of the two buttons under the files.
+positional fn tab_of(sign: SiteLooks.Sign) -> Styles.Style {
+  return Styles.Style(
+    grows = 1,
+    height = .rem(2.875),
+    size = small,
+    weight = .medium,
+    color = .quiet,
+    sign = u8(sign),
+    sign_size = .rem(1),
+    hover = Styles.Look(color = .text, background = .raised),
+    chosen = Styles.Look(color = .text, background = .surface, sign = .accent),
+    wide = Styles.Change(from = wide, height = .rem(2.625)),
+  )
+}
+positional fn change_of(ground: Styles.Paint) -> Styles.Style {
+  return Styles.Style(flow = .layers, is_rigid = true, background = ground, round = SiteLooks.round)
+}
+positional fn mark_of(color: Styles.Paint) -> Styles.Style {
+  return Styles.Style(is_rigid = true, size = .rem(0.75), weight = .medium, face = .code, color = color)
+}
+positional fn palette_row(color: Styles.Paint, background: Styles.Paint?) -> Styles.Style {
+  return Styles.Style(
+    flow = .row,
+    align = .center,
+    gap = .rem(0.625),
+    is_rigid = true,
+    least_height = .rem(2.25),
+    padding = Styles.sides(.rem(0.375), .rem(0.75)),
+    lean = .start,
+    color = color,
+    background = background else .clear,
+    round = SiteLooks.round,
+    hover = Styles.Look(background = background else .pair(Styles.Shade(0xE3E0E7, 0x343140))),
+  )
+}
+positional fn build_of(sign_color: Styles.Paint, sign: SiteLooks.Sign) -> Styles.Style {
+  return Styles.Style(
+    is_rigid = true,
+    height = .rem(2.75),
+    padding = Styles.sides(.px(0), .rem(0.5)),
+    size = small,
+    weight = .medium,
+    color = .quiet,
+    round = SiteLooks.round,
+    sign = u8(sign),
+    sign_size = .rem(1),
+    sign_color = sign_color,
+    hover = Styles.Look(color = .text, background = .pair(Styles.Shade(0xE3E0E7, 0x343140))),
+    wide = Styles.Change(from = wide, height = .rem(2)),
+  )
+}
+positional fn told_of(color: Styles.Paint, sign: SiteLooks.Sign) -> Styles.Style {
+  return Styles.Style(
+    is_rigid = true,
+    padding = Styles.sides(.px(0), .rem(0.375)),
+    size = small,
+    weight = .medium,
+    blanks = .whole,
+    color = color,
+    sign = u8(sign),
+    sign_size = .rem(0.875),
+    is_sign_turning = sign == .busy,
+  )
+}
+positional fn edit_of(sign: SiteLooks.Sign, color: Styles.Paint, ground: Styles.Paint) -> Styles.Style {
+  return Styles.Style(
+    is_rigid = true,
+    width = .rem(5),
+    height = .rem(2.75),
+    weight = .semibold,
+    color = color,
+    background = ground,
+    round = .px(8),
+    sign = u8(sign),
+    sign_size = .rem(1),
+  )
+}
+// A line between two panes, which is wider for the pointer than what shows of it.
+positional fn divider_of(is_upright: bool) -> Styles.Style {
+  return Styles.Style(
+    flow = .gone,
+    width = if is_upright then .px(5) else .auto,
+    height = if is_upright then .auto else .px(5),
+    hover = Styles.Look(background = .accent),
+    wide = Styles.Change(from = wide, flow = .stack),
+  )
+}
 
 export const styles: [Styles.Style; Class] = [
   page = Styles.Style(flow = .column, height = .window(100), size = .rem(0.875)),
   bar = Styles.Style(
     flow = .row,
     align = .center,
-    gap = .rem(0.375),
+    gap = .rem(0.25),
     is_rigid = true,
     least_height = SiteLooks.bar_high,
-    padding = Styles.sides(.rem(0.375), .rem(0.5)),
-    wide = Styles.Change(from = wide, gap = .rem(0.75), padding = Styles.sides(.rem(0.5), .rem(1))),
+    // The line is not for what it holds.
+    padding = Styles.Edges(top = .rem(0.375), right = .rem(0.5), bottom = .px(7), left = .rem(0.5)),
+    ruled = .line,
+    wide = Styles.Change(
+      from = wide,
+      gap = .rem(0.75),
+      padding = Styles.Edges(top = .rem(0.5), right = .rem(1), bottom = .px(9), left = .rem(1)),
+    ),
+    // The commands then have the middle of the page.
+    wider = Styles.Change(from = .rem(88), flow = .grid, columns = .these((.part(1), .rem(22), .part(1)))),
   ),
   mark = SiteLooks.mark,
   brand = Styles.Style(
@@ -175,11 +506,11 @@ export const styles: [Styles.Style; Class] = [
     hover = Styles.Look(color = .accent),
     wide = Styles.Change(from = .rem(30), flow = .stack),
   ),
-  title = Styles.Style(flow = .row, align = .center, gap = .rem(0.5), grows = 1, width = .px(0), least_width = .px(0)),
+  title = Styles.Style(flow = .row, align = .center, gap = .rem(0.5), least_width = .px(0)),
   world_button = Styles.Style(
     least_width = .px(0),
     height = SiteLooks.control,
-    padding = Styles.sides(.rem(0.375), .rem(0.75)),
+    padding = Styles.sides(.rem(0.375), .rem(0.5)),
     overflow = .cut,
     weight = .semibold,
     face = .code,
@@ -188,6 +519,7 @@ export const styles: [Styles.Style; Class] = [
     round = SiteLooks.round,
     hover = Styles.Look(background = .soft),
     motion = .quick,
+    wide = Styles.Change(from = wide, padding = Styles.sides(.rem(0.375), .rem(0.75))),
   ),
   kept = Styles.Style(
     flow = .gone,
@@ -196,13 +528,14 @@ export const styles: [Styles.Style; Class] = [
     color = .quiet,
     wide = Styles.Change(from = wide, flow = .stack),
   ),
-  file_row = Styles.Style(flow = .row, align = .center, is_rigid = true),
-  more = Styles.Style(
+  file_row = Styles.Style(
+    flow = .row,
+    align = .center,
     is_rigid = true,
-    color = .quiet,
     round = SiteLooks.round,
-    hover = Styles.Look(color = .accent, background = .soft),
+    hover = Styles.Look(background = .raised),
   ),
+  more = more_style,
   first = SiteLooks.first,
   second = SiteLooks.second,
   plain = SiteLooks.plain,
@@ -224,6 +557,23 @@ export const styles: [Styles.Style; Class] = [
     round = SiteLooks.round,
     chosen = Styles.Look(color = .accent, background = .soft),
   ),
+  bar_start = Styles.Style(
+    flow = .row,
+    align = .center,
+    gap = .rem(0.375),
+    grows = 1,
+    width = .px(0),
+    least_width = .px(0),
+    wide = Styles.Change(from = wide, gap = .rem(0.75)),
+    wider = Styles.Change(from = .rem(88), width = .percent(100)),
+  ),
+  bar_end = Styles.Style(
+    flow = .row,
+    spread = .end,
+    align = .center,
+    is_rigid = true,
+    wide = Styles.Change(from = wide, gap = .rem(0.25)),
+  ),
   // The ground shows between columns as a line.
   desk = Styles.Style(
     flow = .column,
@@ -235,22 +585,138 @@ export const styles: [Styles.Style; Class] = [
   ),
   written = area(12),
   written_off = hidden_area(12),
-  panes = Styles.Style(flow = .column, grows = 1, least_width = .px(0), least_height = .px(0)),
-  dividers = Styles.Style(),
-  export_sheet = SiteLooks.dialog,
-  sheet_close = tool,
-  export_targets = Styles.Style(flow = .row),
-  for_windows = SiteLooks.second,
-  for_linux = SiteLooks.second,
-  for_source = SiteLooks.second,
-  for_web = SiteLooks.second,
-  for_uefi = SiteLooks.second,
-  export_link = Styles.Style(flow = .row),
-  export_source = Styles.Style(flow = .row),
-  export_ready = Styles.Style(flow = .column),
-  export_running = Styles.Style(flow = .row),
-  export_world = Styles.Style(color = .quiet),
-  export_build = Styles.Style(flow = .column),
+  panes = Styles.Style(
+    flow = .column,
+    grows = 1,
+    least_width = .px(0),
+    least_height = .px(0),
+    wide = Styles.Change(from = wide, flow = .shares, width = .px(0)),
+  ),
+  commands_at = Styles.Style(flow = .column, is_rigid = true),
+  // The output where it has no place beside the others. A small screen shows it alone.
+  foot_apart = Styles.Style(
+    flow = .column,
+    grows = 1,
+    height = .px(0),
+    background = .page,
+    wide = Styles.Change(from = wide, flow = .gone),
+  ),
+  grip = Styles.Style(
+    flow = .gone,
+    is_rigid = true,
+    width = .rem(1.5),
+    height = .rem(1.875),
+    color = .quiet,
+    round = SiteLooks.round,
+    sign = u8(SiteLooks.Sign.grip),
+    is_sign_alone = true,
+    hover = Styles.Look(color = .text, background = .raised),
+    chosen = Styles.Look(color = .accent, background = .soft),
+    wide = Styles.Change(from = wide, flow = .stack),
+  ),
+  divider_up = divider_of(true),
+  divider_across = divider_of(false),
+  dock_hint = Styles.Style(
+    flow = .gone,
+    spread = .center,
+    align = .center,
+    size = small,
+    weight = .semibold,
+    color = .accent_strong,
+    background = .soft,
+    border = .accent,
+    border_width = 2,
+    wide = Styles.Change(from = wide, flow = .row),
+  ),
+  dock_badge = Styles.Style(
+    flow = .gone,
+    padding = Styles.sides(.rem(0.375), .rem(0.625)),
+    size = small,
+    weight = .medium,
+    blanks = .whole,
+    background = .raised,
+    border = .accent,
+    border_width = 1,
+    round = SiteLooks.round,
+    shadow = .high,
+    wide = Styles.Change(from = wide, flow = .stack),
+  ),
+  // A picture of an arrangement under the button that chooses it.
+  dock_row = Styles.Style(flow = .layers, is_rigid = true),
+  dock_icon = Styles.Style(
+    flow = .shares,
+    own = .start,
+    own_down = .center,
+    width = .rem(2),
+    height = .rem(1.125),
+    padding = Styles.Edges(left = .px(0)),
+  ),
+  dock_choice = Styles.Style(
+    height = .rem(2.25),
+    padding = Styles.Edges(right = .rem(0.625), left = .rem(3)),
+    lean = .start,
+    color = .text,
+    round = .px(4),
+    hover = Styles.Look(background = .soft),
+    chosen = Styles.Look(color = .accent_strong, background = .soft),
+  ),
+  dock_code = Styles.Style(background = .quiet, round = .px(2)),
+  dock_game = Styles.Style(background = .good, round = .px(2)),
+  dock_output = Styles.Style(background = .accent, round = .px(2)),
+  export_sheet = sheet_of(.rem(32)),
+  sheet_close = Styles.Style(
+    is_rigid = true,
+    width = .rem(2.5),
+    height = .rem(2.5),
+    color = .quiet,
+    round = .px(6),
+    sign = u8(SiteLooks.Sign.close),
+    sign_size = .rem(1.25),
+    is_sign_alone = true,
+    hover = Styles.Look(color = .text, background = .raised),
+    wide = Styles.Change(from = wide, with_mouse = true, width = .rem(2), height = .rem(2)),
+  ),
+  export_targets = Styles.Style(
+    flow = .grid,
+    gap = .rem(0.375),
+    columns = .equal(6),
+    wide = Styles.Change(from = .rem(28), columns = .equal(5), gap = .rem(0.5)),
+  ),
+  for_windows = target_of(.windows, 3),
+  for_linux = target_of(.linux, 2),
+  for_source = target_of(.code, 2),
+  for_web = target_of(.web, 3),
+  for_uefi = target_of(.uefi, 2),
+  export_link = way_of(),
+  export_source = way_of(),
+  export_ready = Styles.Style(
+    flow = .column,
+    align = .center,
+    gap = .rem(0.75),
+    is_rigid = true,
+    padding = Styles.sides(.rem(2), .rem(1)),
+    lean = .center,
+  ),
+  export_running = Styles.Style(flow = .row, align = .center, gap = .rem(0.75), least_height = .rem(6)),
+  export_world = Styles.Style(
+    least_width = .px(0),
+    padding = Styles.sides(.rem(0.25), .rem(0.5)),
+    overflow = .cut,
+    size = small,
+    weight = .medium,
+    face = .code,
+    blanks = .whole,
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = .px(6),
+  ),
+  export_build = Styles.Style(
+    flow = .column,
+    gap = .rem(0.75),
+    is_rigid = true,
+    padding = Styles.sides(.rem(1), .rem(1)),
+  ),
   strip = Styles.Style(
     flow = .row,
     align = .center,
@@ -259,15 +725,23 @@ export const styles: [Styles.Style; Class] = [
     least_height = strip_high,
     padding = Styles.sides(.rem(0.25), .rem(0.5)),
     size = small,
+    ruled = .line,
   ),
   browser = browser_style(.column),
   browser_off = browser_style(.gone),
   hidden = Styles.Style(flow = .gone),
-  search = Styles.Style(flow = .row, is_rigid = true, padding = Styles.sides(.rem(0.25), .rem(0.625))),
+  search = Styles.Style(
+    flow = .row,
+    is_rigid = true,
+    padding = Styles.sides(.rem(0.25), .rem(0.625)),
+    sign = u8(SiteLooks.Sign.find),
+    sign_from = .rem(1.2),
+    sign_color = .quiet,
+  ),
   filter = Styles.Style(
     width = .percent(100),
     height = .rem(2.5),
-    padding = Styles.sides(.px(0), .rem(0.625)),
+    padding = Styles.Edges(right = .rem(0.625), left = .rem(2)),
     size = small,
     background = .surface,
     border = .line,
@@ -278,11 +752,20 @@ export const styles: [Styles.Style; Class] = [
   ),
   folder = Styles.Style(
     is_rigid = true,
-    padding = Styles.sides(.rem(0.625), .rem(0.5)),
+    height = .rem(2.75),
+    padding = Styles.Edges(right = .rem(4.5), left = .rem(1.25)),
     overflow = .cut,
     size = small,
     weight = .semibold,
     blanks = .whole,
+    round = SiteLooks.round,
+    sign = u8(SiteLooks.Sign.folder),
+    chosen_sign = u8(SiteLooks.Sign.folder_open),
+    sign_color = .quiet,
+    arrow_from = .rem(0.25),
+    hover = Styles.Look(background = .raised),
+    chosen = Styles.Look(sign = .accent),
+    wide = Styles.Change(from = wide, with_mouse = true, height = .rem(2)),
   ),
   files = Styles.Style(
     flow = .column,
@@ -309,19 +792,20 @@ export const styles: [Styles.Style; Class] = [
     round = SiteLooks.round,
     hover = Styles.Look(color = .accent),
   ),
-  toggle = tool,
+  toggle = tool(.panel),
   scope = Styles.Style(
     grows = 1,
     least_width = .px(0),
     padding = Styles.Edges(right = .rem(1.5), left = .rem(0.375)),
     size = small,
+    weight = .semibold,
     background = .page,
   ),
-  restart = tool,
-  step = tool,
-  data = tool,
-  fullscreen = tool,
-  add = tool,
+  restart = tool(.again),
+  step = tool(.step),
+  data = tool(.give),
+  fullscreen = tool(.full),
+  add = tool(.plus),
   pane = Styles.Style(
     is_rigid = true,
     height = .rem(2),
@@ -333,11 +817,11 @@ export const styles: [Styles.Style; Class] = [
     hover = Styles.Look(background = .raised),
     chosen = Styles.Look(color = .text, background = .raised),
   ),
-  editor = Styles.Style(grows = 1, height = .px(0), background = .surface),
+  editor = Styles.Style(height = .percent(100), least_height = .px(0), background = .surface),
   played = area(9),
   played_off = hidden_area(9),
-  play = tool,
-  held = tool,
+  play = playing(.pause, .text, .raised, Styles.Look(background = .raised)),
+  held = playing(.play, .on_accent, .accent, Styles.Look(background = .accent_strong)),
   act = act_of(.rem(2.75)),
   state = state_of(.quiet),
   state_good = state_of(.good),
@@ -380,7 +864,7 @@ export const styles: [Styles.Style; Class] = [
   strip_game = strip_off(),
   build = Styles.Style(is_rigid = true),
   tabs = Styles.Style(flow = .gone, gap = .rem(0.125), is_rigid = true, wide = Styles.Change(from = wide, flow = .row)),
-  narrow = Styles.Style(flow = .stack, is_rigid = true, wide = Styles.Change(from = wide, flow = .gone)),
+  change_names = Styles.Style(flow = .column, grows = 1, least_width = .px(0)),
   notice = Styles.Style(
     flow = .row,
     align = .center,
@@ -407,7 +891,17 @@ export const styles: [Styles.Style; Class] = [
     round = SiteLooks.round,
   ),
   label = Styles.Style(flow = .column, gap = .rem(0.25), weight = .medium),
-  key = Styles.Style(is_rigid = true, width = .rem(6), face = .code, color = .quiet),
+  key = Styles.Style(
+    is_rigid = true,
+    padding = Styles.sides(.rem(0.125), .rem(0.375)),
+    size = .rem(0.75),
+    face = .code,
+    color = .quiet,
+    background = .surface,
+    border = menu_edge,
+    border_width = 1,
+    round = .px(4),
+  ),
   link = Styles.Style(color = .accent, hover = Styles.Look(color = .text)),
   foot = area(1),
   foot_off = hidden_area(1),
@@ -496,7 +990,7 @@ export const styles: [Styles.Style; Class] = [
     chosen = Styles.Look(background = .surface, border = .text),
     wide = Styles.Change(from = .rem(40), width = .rem(11)),
   ),
-  ways = Styles.Style(flow = .column, gap = .rem(0.5)),
+  build_runs = told_of(.quiet, .busy),
   row = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.75)),
   name = Styles.Style(is_rigid = true, width = .rem(5)),
   half = Styles.Style(grows = 1, width = .rem(8), least_width = .px(0)),
@@ -508,8 +1002,553 @@ export const styles: [Styles.Style; Class] = [
     is_rigid = true,
     color = .quiet,
     wide = Styles.Change(from = wide, flow = .stack),
+  ),
+  menu = menu_of(.rem(15), .rem(0.25)),
+  menu_wide = menu_of(.rem(16), .rem(0.25)),
+  menu_row = row_of(.text, .none),
+  menu_current = Styles.Style(
+    is_rigid = true,
+    height = .rem(2.75),
+    padding = Styles.Edges(top = .rem(0.25), right = .rem(2.25), bottom = .rem(0.25), left = .rem(0.75)),
+    overflow = .cut,
+    lean = .start,
+    blanks = .whole,
+    color = .text,
+    round = .px(4),
+    sign = u8(SiteLooks.Sign.check),
+    sign_to = .rem(0.75),
+    sign_color = .accent_strong,
+    hover = Styles.Look(background = .soft),
+  ),
+  menu_risky = row_of(.danger, .none),
+  menu_title = Styles.Style(
+    is_rigid = true,
+    padding = Styles.Edges(top = .rem(0.375), right = .rem(0.75), bottom = .rem(0.25), left = .rem(0.75)),
+    size = .rem(0.75),
+    weight = .semibold,
+    color = .quiet,
+  ),
+  menu_find = Styles.Style(
+    is_rigid = true,
+    width = .percent(100),
+    height = .rem(2.75),
+    padding = Styles.sides(.px(0), .rem(0.625)),
+    size = .rem(1),
+    background = .surface,
+    border = menu_edge,
+    border_width = 1,
+    round = .px(4),
+  ),
+  menu_line = Styles.Style(is_rigid = true, height = .px(1), background = menu_edge),
+  sheet = sheet_of(.rem(24)),
+  sheet_part = Styles.Style(flow = .column, is_rigid = true, background = .pair(Styles.Shade(0xF5F3F8, 0x221F2D))),
+  // What is set and what it does stand beside the switch.
+  set_row = Styles.Style(
+    flow = .grid,
+    align = .center,
+    gap = .px(2),
+    columns = .these((.part(1), .rem(2.375))),
+    is_rigid = true,
+    padding = Styles.sides(.rem(0.375), .rem(0.625)),
+    round = .px(6),
+    hover = Styles.Look(background = .soft),
+  ),
+  commands = Styles.Style(
+    is_rigid = true,
+    width = SiteLooks.control,
+    height = SiteLooks.control,
+    padding = Styles.Edges(right = .rem(0.5), left = .rem(2.125)),
+    lean = .start,
+    color = .quiet,
+    background = .page,
+    border = .line,
+    border_width = 1,
+    round = .px(8),
+    sign = u8(SiteLooks.Sign.command),
+    sign_size = .rem(1),
+    sign_from = .rem(0.5625),
+    is_sign_alone = true,
+    hover = Styles.Look(color = .text, border = .quiet),
+    chosen = Styles.Look(color = .accent, border = .accent),
+    wide = Styles.Change(from = wide, width = .window(18), is_sign_alone = false),
+    wider = Styles.Change(from = .rem(88), width = .rem(20)),
+  ),
+  exports = bar_tool(.export, .text),
+  exports_busy = bar_tool(.busy, .accent),
+  exports_ready = bar_tool(.done, .good),
+  exports_failed = bar_tool(.export, .danger),
+  layouts = Styles.Style(
+    flow = .gone,
+    is_rigid = true,
+    height = SiteLooks.control,
+    padding = Styles.sides(.px(0), .rem(0.5)),
+    weight = .medium,
+    color = .text,
+    round = SiteLooks.round,
+    sign = u8(SiteLooks.Sign.layout),
+    sign_size = .rem(1.125),
+    hover = Styles.Look(background = .pair(Styles.Shade(0xE3E0E7, 0x343140))),
+    chosen = Styles.Look(color = .accent_strong, background = .soft),
+    wide = Styles.Change(from = wide, flow = .stack),
+  ),
+  settings = bar_tool(.settings, .text),
+  helps = bar_tool(.help, .text),
+  // The list of commands, with the field in the place of the button that opens it.
+  palette = Styles.Style(
+    flow = .column,
+    width = .rem(26),
+    most_width = .window(96),
+    most_height = .window(70),
+    overflow = .cut,
+    background = .pair(Styles.Shade(0xF5F3F8, 0x221F2D)),
+    border = menu_edge,
+    border_width = 1,
+    round = .px(8),
+    shadow = .high,
+  ),
+  palette_find = Styles.Style(
+    is_rigid = true,
+    width = .percent(100),
+    height = SiteLooks.control,
+    padding = Styles.Edges(right = .rem(0.625), left = .rem(0.75)),
+    size = .rem(1),
+    background = .page,
+    ruled = .accent,
+    wide = Styles.Change(from = wide, with_mouse = true, size = .rem(0.875)),
+  ),
+  palette_rows = Styles.Style(
+    flow = .column,
+    least_height = .px(0),
+    padding = Styles.all(.rem(0.25)),
+    overflow = .scrolled,
+  ),
+  file_tabs = Styles.Style(flow = .row, is_rigid = true),
+  file_tab = tab_of(.source),
+  change_tab = tab_of(.branch),
+  changes_note = Styles.Style(
+    is_rigid = true,
+    padding = Styles.Edges(top = .rem(0.25), right = .rem(0.375), bottom = .rem(0.625), left = .rem(0.375)),
+    size = .rem(0.75),
+    color = .quiet,
+  ),
+  changes_none = Styles.Style(
+    flow = .column,
+    align = .center,
+    gap = .rem(0.25),
+    padding = Styles.sides(.rem(2), .rem(0.5)),
+    size = small,
+    lean = .center,
+    color = .quiet,
+  ),
+  changes_head = Styles.Style(size = .rem(0.875), weight = .semibold, color = .text),
+  changes_sign = Styles.Style(
+    is_rigid = true,
+    sign = u8(SiteLooks.Sign.branch),
+    sign_size = .rem(1.5),
+    sign_gap = .px(0),
+  ),
+  // The name, and under it where the file is, and its mark and its menu beside both.
+  change = change_of(.clear),
+  change_chosen = change_of(.soft),
+  change_more = Styles.Style(flow = .row, align = .center, gap = .rem(0.125), own = .end, own_down = .center),
+  change_name = Styles.Style(
+    width = .percent(100),
+    least_height = .rem(2.75),
+    padding = Styles.Edges(top = .rem(0.375), right = .rem(4.25), bottom = .rem(0.375), left = .rem(2.25)),
+    overflow = .cut,
+    size = small,
+    lean = .start,
+    blanks = .whole,
+    color = .text,
+    round = SiteLooks.round,
+    sign = u8(SiteLooks.Sign.source),
+    sign_from = .rem(0.5),
+    sign_color = .quiet,
+    hover = Styles.Look(background = .raised),
+    chosen = Styles.Look(color = .accent),
+    wide = Styles.Change(from = wide, with_mouse = true, height = .rem(2)),
+  ),
+  change_folder = Styles.Style(
+    padding = Styles.Edges(right = .rem(0.5), bottom = .rem(0.25), left = .rem(2.25)),
+    overflow = .cut,
+    size = .rem(0.6875),
+    blanks = .whole,
+    color = .quiet,
+  ),
+  mark_added = mark_of(.good),
+  mark_changed = mark_of(.accent_strong),
+  mark_gone = mark_of(.danger),
+  // The editor, and over it the comparison of a file.
+  editor_stack = Styles.Style(flow = .layers, grows = 1, height = .px(0), least_height = .px(0)),
+  diff_sheet = SiteDiffs.looks[.sheet],
+  diff_tools = SiteDiffs.looks[.tools],
+  diff_name = SiteDiffs.looks[.name],
+  diff_added = SiteDiffs.looks[.added],
+  diff_removed = SiteDiffs.looks[.removed],
+  diff_place = SiteDiffs.looks[.place],
+  diff_tool = SiteDiffs.looks[.tool],
+  diff_strong_tool = SiteDiffs.looks[.strong_tool],
+  diff_up = SiteDiffs.looks[.up],
+  diff_down = SiteDiffs.looks[.down],
+  diff_close = SiteDiffs.looks[.close],
+  diff_labels = SiteDiffs.looks[.labels],
+  diff_label = SiteDiffs.looks[.label],
+  diff_note = SiteDiffs.looks[.note],
+  diff_rows = SiteDiffs.looks[.rows],
+  diff_fold = SiteDiffs.looks[.fold],
+  diff_row = SiteDiffs.looks[.row],
+  diff_row_inline = SiteDiffs.looks[.row_inline],
+  diff_side = SiteDiffs.looks[.side],
+  diff_side_removed = SiteDiffs.looks[.side_removed],
+  diff_side_added = SiteDiffs.looks[.side_added],
+  diff_side_blank = SiteDiffs.looks[.side_blank],
+  diff_number = SiteDiffs.looks[.number],
+  diff_sign = SiteDiffs.looks[.sign],
+  diff_sign_removed = SiteDiffs.looks[.sign_removed],
+  diff_sign_added = SiteDiffs.looks[.sign_added],
+  diff_code = SiteDiffs.looks[.code],
+  diff_mark_removed = SiteDiffs.looks[.mark_removed],
+  diff_mark_added = SiteDiffs.looks[.mark_added],
+  diff_ending = SiteDiffs.looks[.ending],
+  diff_block = SiteDiffs.looks[.block],
+  diff_block_now = SiteDiffs.looks[.block_now],
+  diff_words = SiteDiffs.looks[.words],
+  diff_end = SiteDiffs.looks[.end],
+  palette_row = palette_row(.text, none),
+  palette_chosen = palette_row(.accent_strong, .soft),
+  build_button = build_of(.quiet, .build),
+  build_draft = build_of(.accent, .build),
+  build_custom = build_of(.good, .build),
+  build_failed = build_of(.accent_strong, .build),
+  build_says = told_of(.quiet, .none),
+  build_good = told_of(.good, .check),
+  build_bad = told_of(.accent_strong, .wrong),
+  edit = edit_of(.write, .accent_strong, .soft),
+  edit_done = edit_of(.check, .on_accent, .accent),
+  // It lies over the game until there is one.
+  loading = Styles.Style(
+    flow = .row,
+    spread = .center,
+    align = .center,
+    padding = Styles.all(.rem(1)),
+    lean = .center,
+    color = .quiet,
+    background = .page,
+  ),
+  speed_form = Styles.Style(
+    flow = .row,
+    align = .center,
+    gap = .rem(0.375),
+    is_rigid = true,
+    padding = Styles.Edges(right = .rem(0.5), bottom = .rem(0.375), left = .rem(0.75)),
+  ),
+  speed_field = Styles.Style(
+    grows = 1,
+    width = .px(0),
+    least_width = .px(0),
+    height = .rem(2.25),
+    padding = Styles.sides(.px(0), .rem(0.5)),
+    size = .rem(1),
+    background = .surface,
+    border = menu_edge,
+    border_width = 1,
+    round = .px(4),
+    wide = Styles.Change(from = wide, with_mouse = true, height = .rem(1.875), size = small),
+  ),
+  speed_go = Styles.Style(
+    is_rigid = true,
+    height = .rem(2.25),
+    padding = Styles.sides(.px(0), .rem(0.625)),
+    color = .accent_strong,
+    background = .soft,
+    round = .px(4),
+    wide = Styles.Change(from = wide, with_mouse = true, height = .rem(1.875)),
+  ),
+  menu_says = Styles.Style(
+    is_rigid = true,
+    padding = Styles.sides(.rem(0.375), .rem(0.75)),
+    size = small,
+    color = .quiet,
+  ),
+  tool_says = Styles.Style(padding = Styles.sides(.rem(0.25), .rem(0.625)), size = small, line = 1.4, color = .quiet),
+  // `workshop.css` keeps it in place while the rest of a sheet moves.
+  sheet_head = Styles.Style(
+    flow = .row,
+    align = .center,
+    gap = .rem(0.75),
+    is_rigid = true,
+    padding = Styles.Edges(top = .rem(0.375), right = .rem(0.625), bottom = .rem(0.4375), left = .rem(1)),
+    ruled = menu_edge,
+  ),
+  pace = Styles.Style(
+    is_rigid = true,
+    height = .rem(2.5),
+    padding = Styles.sides(.px(0), .rem(0.5)),
+    size = small,
+    weight = .medium,
+    color = .quiet,
+    round = SiteLooks.round,
+    hover = Styles.Look(color = .text, background = .raised),
+    chosen = Styles.Look(color = .text, background = .raised),
+    wide = Styles.Change(from = wide, height = .rem(2)),
+  ),
+  data_sheet = SiteDataSheet.looks[.sheet],
+  data_form = SiteDataSheet.looks[.form],
+  data_head = SiteDataSheet.looks[.head],
+  data_headline = SiteDataSheet.looks[.headline],
+  data_world = SiteDataSheet.looks[.world],
+  data_close = SiteDataSheet.looks[.close],
+  data_end = SiteDataSheet.looks[.end],
+  data_line = SiteDataSheet.looks[.line],
+  data_note = SiteDataSheet.looks[.note],
+  data_rows = SiteDataSheet.looks[.rows],
+  data_row = SiteDataSheet.looks[.row],
+  data_words = SiteDataSheet.looks[.words],
+  data_name = SiteDataSheet.looks[.name],
+  data_saved = SiteDataSheet.looks[.saved],
+  data_pending = SiteDataSheet.looks[.pending],
+  data_undo = SiteDataSheet.looks[.undo],
+  data_mode = SiteDataSheet.looks[.mode],
+  data_drop = SiteDataSheet.looks[.drop],
+  data_drop_small = SiteDataSheet.looks[.drop_small],
+  data_told = SiteDataSheet.looks[.told],
+  data_give = SiteDataSheet.looks[.give],
+  data_file = SiteDataSheet.looks[.file],
+  data_detail = SiteDataSheet.looks[.detail],
+  data_over = SiteDataSheet.looks[.over],
+  data_text = SiteDataSheet.looks[.text],
+  data_more = SiteDataSheet.looks[.more],
+  data_more_open = SiteDataSheet.looks[.more_open],
+  data_count = SiteDataSheet.looks[.count],
+  data_foot = SiteDataSheet.looks[.foot],
+  data_local = SiteDataSheet.looks[.local],
+  data_apply = SiteDataSheet.looks[.apply],
+  data_no = SiteDataSheet.looks[.no],
+  data_pick = SiteDataSheet.looks[.pick],
+  export_status = Styles.Style(
+    grows = 1,
+    color = .quiet,
+    sign = u8(SiteLooks.Sign.busy),
+    sign_color = .accent,
+    is_sign_turning = true,
+  ),
+  sheet_title = Styles.Style(is_rigid = true, size = .rem(1), weight = .semibold),
+  // A part of a sheet, over a line.
+  sheet_section = Styles.Style(
+    flow = .column,
+    is_rigid = true,
+    padding = Styles.Edges(bottom = .rem(0.4375)),
+    ruled = menu_edge,
+  ),
+  sheet_kicker = Styles.Style(
+    padding = Styles.Edges(top = .rem(0.625), right = .rem(1), bottom = .rem(0.25), left = .rem(1)),
+    size = small,
+    weight = .semibold,
+    color = .quiet,
+  ),
+  sheet_rows = Styles.Style(flow = .column, is_rigid = true, padding = Styles.sides(.px(0), .rem(0.375))),
+  sheet_note = Styles.Style(is_rigid = true, padding = Styles.sides(.rem(0.75), .rem(1)), size = small, color = .quiet),
+  sheet_foot = Styles.Style(
+    flow = .row,
+    spread = .between,
+    align = .center,
+    gap = .rem(0.75),
+    is_rigid = true,
+    padding = Styles.Edges(top = .rem(0.375), right = .rem(0.375), bottom = .rem(0.375), left = .rem(1)),
+  ),
+  sheet_link = Styles.Style(
+    is_rigid = true,
+    height = .rem(2.75),
+    padding = Styles.sides(.rem(0.25), .rem(0.625)),
+    color = .text,
+    round = .px(6),
+    underlined = false,
+    sign = u8(SiteLooks.Sign.away),
+    sign_size = .rem(1.125),
+    sign_to = .rem(0.5),
+    sign_color = .quiet,
+    hover = Styles.Look(background = .soft),
+    wide = Styles.Change(from = wide, with_mouse = true, height = .rem(2.25)),
+  ),
+  key_row = Styles.Style(
+    flow = .row,
+    spread = .between,
+    align = .center,
+    gap = .rem(0.75),
+    is_rigid = true,
+    padding = Styles.sides(.rem(0.25), .rem(0.625)),
+  ),
+  set_name = Styles.Style(padding = Styles.Edges(right = .rem(0.625)), weight = .medium),
+  set_says = Styles.Style(padding = Styles.Edges(right = .rem(0.625)), size = small, line = 1.4, color = .quiet),
+  sheet_plain = Styles.Style(
+    is_rigid = true,
+    height = .rem(2.75),
+    padding = Styles.sides(.rem(0.25), .rem(0.625)),
+    round = .px(4),
+    hover = Styles.Look(background = .soft),
+    wide = Styles.Change(from = wide, with_mouse = true, height = .rem(2.25)),
+  ),
+  export_part = Styles.Style(flow = .column, gap = .rem(0.125), grows = 1, width = .px(0), least_width = .px(0)),
+  export_says = Styles.Style(size = .rem(0.84375), line = 1.5, color = .quiet),
+  export_button = Styles.Style(
+    is_rigid = true,
+    width = .rem(5.375),
+    height = SiteLooks.control,
+    padding = Styles.sides(.rem(0.3125), .rem(0.25)),
+    weight = .medium,
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = SiteLooks.round,
+    hover = Styles.Look(border = .quiet),
+    disabled = Styles.Look(opacity = 0.5),
+    wide = Styles.Change(from = .rem(28), width = .rem(6.375)),
+  ),
+  export_go = Styles.Style(
+    is_rigid = true,
+    height = .rem(2.625),
+    weight = .semibold,
+    color = .on_accent,
+    background = .accent,
+    round = SiteLooks.round,
+    sign = u8(SiteLooks.Sign.save),
+    sign_size = .rem(1.25),
+    hover = Styles.Look(background = .accent_strong),
+    disabled = Styles.Look(opacity = 0.5),
+    motion = .quick,
+  ),
+  export_title = Styles.Style(size = .rem(0.9375), weight = .semibold),
+  export_link_sign = way_sign(.link),
+  export_source_sign = way_sign(.branch),
+  sheet_ways = Styles.Style(
+    flow = .column,
+    is_rigid = true,
+    padding = Styles.Edges(top = .rem(0.5), right = .rem(0.375), bottom = .px(2), left = .rem(0.375)),
+  ),
+  export_done = Styles.Style(
+    is_rigid = true,
+    color = .good,
+    sign = u8(SiteLooks.Sign.done),
+    sign_size = .rem(2.5),
+    sign_gap = .px(0),
+  ),
+  set_toggle = Styles.Style(rows_high = 2),
+  // A folder with what it holds, and over its line how many files that are and what can be done with them.
+  tree = Styles.Style(flow = .layers, is_rigid = true),
+  tree_deeper = Styles.Style(flow = .layers, is_rigid = true, padding = Styles.Edges(left = .rem(1))),
+  tree_tools = Styles.Style(
+    flow = .row,
+    align = .center,
+    own = .end,
+    own_down = .start,
+    height = .rem(2.75),
+    wide = Styles.Change(from = wide, with_mouse = true, height = .rem(2)),
+  ),
+  tree_count = Styles.Style(
+    padding = Styles.sides(.px(0), .rem(0.5)),
+    size = .rem(0.6875),
+    face = .code,
+    color = .quiet,
+  ),
+  branch = Styles.Style(flow = .layers),
+  branch_rows = Styles.Style(flow = .column),
+  tree_guide = Styles.Style(
+    flow = .row,
+    own = .start,
+    own_down = .stretch,
+    padding = Styles.Edges(top = .px(0), right = .px(0), bottom = .rem(0.35), left = .rem(0.65)),
+  ),
+  tree_line = Styles.Style(width = .px(1), background = .line),
+  world_actions = more_style,
+  file_row_shown = Styles.Style(
+    flow = .row,
+    align = .center,
+    is_rigid = true,
+    background = .soft,
+    round = SiteLooks.round,
+  ),
+  menu_gap = Styles.Style(is_rigid = true, padding = Styles.Edges(top = .rem(0.25), bottom = .rem(0.25))),
+  export_news = Styles.Style(
+    flow = .column,
+    is_rigid = true,
+    padding = Styles.Edges(right = .rem(1), bottom = .rem(1.25), left = .rem(1)),
   )
 ]
+// The button for what can be done with a row.
+const more_style: Styles.Style = Styles.Style(
+  is_rigid = true,
+  width = .rem(2.75),
+  height = .rem(2.75),
+  size = .rem(1.125),
+  lean = .center,
+  color = .quiet,
+  round = SiteLooks.round,
+  hover = Styles.Look(color = .accent, background = .soft),
+  wide = Styles.Change(from = wide, with_mouse = true, width = .rem(2), height = .rem(2)),
+)
+// The edge of a menu, and the lines in it.
+const menu_edge: Styles.Paint = .pair(Styles.Shade(0xCFCBD8, 0x464054))
+// What hangs at a button: a list of things to do, or a sheet.
+positional fn menu_of(width: Styles.Length, inside: Styles.Length) -> Styles.Style {
+  return Styles.Style(
+    flow = .column,
+    width = width,
+    most_width = .window(96),
+    most_height = .window(78),
+    padding = Styles.all(inside),
+    overflow = .scrolled,
+    size = .rem(0.875),
+    background = .pair(Styles.Shade(0xF5F3F8, 0x221F2D)),
+    border = menu_edge,
+    border_width = 1,
+    round = .px(8),
+    shadow = .high,
+  )
+}
+// Its sign, which a small screen has no room for.
+positional fn way_sign(sign: SiteLooks.Sign) -> Styles.Style {
+  return Styles.Style(
+    flow = .gone,
+    is_rigid = true,
+    color = .quiet,
+    sign = u8(sign),
+    sign_size = .rem(1.25),
+    sign_gap = .px(0),
+    wide = Styles.Change(from = .rem(28), flow = .stack),
+  )
+}
+// A sheet that hangs at a button of the bar.
+positional fn sheet_of(width: Styles.Length) -> Styles.Style {
+  return Styles.Style(
+    flow = .column,
+    width = width,
+    most_width = .window(96),
+    most_height = .window(90),
+    overflow = .scrolled,
+    size = .rem(0.875),
+    background = .pair(Styles.Shade(0xF5F3F8, 0x221F2D)),
+    border = menu_edge,
+    border_width = 1,
+    round = .px(12),
+    shadow = .high,
+  )
+}
+positional fn row_of(color: Styles.Paint, sign: SiteLooks.Sign) -> Styles.Style {
+  return Styles.Style(
+    is_rigid = true,
+    height = .rem(2.75),
+    padding = Styles.sides(.rem(0.25), .rem(0.75)),
+    overflow = .cut,
+    lean = .start,
+    blanks = .whole,
+    color = color,
+    round = .px(4),
+    sign = u8(sign),
+    hover = Styles.Look(background = .soft),
+    disabled = Styles.Look(opacity = 0.5),
+    wide = Styles.Change(from = wide, height = .rem(1.875)),
+  )
+}
 
 // One of the two columns, which has the whole width on a narrow screen.
 positional fn area(grows: fixed64 in 0..=1000) -> Styles.Style {
@@ -547,18 +1586,21 @@ positional fn browser_style(flow: Styles.Flow) -> Styles.Style {
 positional fn file_style(color: Styles.Paint) -> Styles.Style {
   let active: Styles.Paint = if color == .danger then .danger else .accent
   return Styles.Style(
+    grows = 1,
     is_rigid = true,
+    width = .px(0),
+    least_width = .px(0),
     height = .rem(2.75),
-    padding = Styles.Edges(right = .rem(0.5), left = .rem(1.375)),
+    padding = Styles.Edges(right = .rem(0.125), left = .rem(2.25)),
     overflow = .cut,
     size = small,
     lean = .start,
     blanks = .whole,
     color = color,
     round = SiteLooks.round,
-    hover = Styles.Look(background = .raised),
-    chosen = Styles.Look(color = active, background = .soft),
-    wide = Styles.Change(from = wide, height = .rem(2.125)),
+    sign = u8(SiteLooks.Sign.source),
+    chosen = Styles.Look(color = active),
+    wide = Styles.Change(from = wide, with_mouse = true, height = .rem(2)),
   )
 }
 
@@ -592,6 +1634,41 @@ positional fn place_of(color: Styles.Paint) -> Styles.Style {
     color = color,
   )
 }
+// What a game can be exported for.
+// Five of them stand in a row, and three over two on a small screen.
+positional fn target_of(sign: SiteLooks.Sign, columns: u8 in 1..=6) -> Styles.Style {
+  return Styles.Style(
+    columns_wide = columns,
+    least_width = .px(0),
+    height = .rem(4.5),
+    size = small,
+    weight = .semibold,
+    background = .surface,
+    border = .line,
+    border_width = 1,
+    round = .px(10),
+    sign = u8(sign),
+    sign_size = .rem(1.625),
+    sign_gap = .rem(0.25),
+    sign_color = .quiet,
+    is_sign_above = true,
+    hover = Styles.Look(background = .raised, border = .quiet),
+    chosen = Styles.Look(color = .accent_strong, background = .soft, border = .accent, sign = .accent_strong),
+    disabled = Styles.Look(opacity = 0.5),
+    wide = Styles.Change(from = .rem(28), height = .rem(5.75), columns_wide = 1, size = .rem(0.875)),
+  )
+}
+// One of the other ways out of the workshop.
+positional fn way_of() -> Styles.Style {
+  return Styles.Style(
+    flow = .row,
+    align = .center,
+    gap = .rem(0.5),
+    is_rigid = true,
+    padding = Styles.sides(.rem(0.75), .rem(1)),
+    wide = Styles.Change(from = .rem(28), gap = .rem(1), padding = Styles.sides(.rem(1.125), .rem(1))),
+  )
+}
 positional fn strip_off() -> Styles.Style {
   return Styles.Style(
     flow = .gone,
@@ -600,6 +1677,7 @@ positional fn strip_off() -> Styles.Style {
     is_rigid = true,
     least_height = strip_high,
     size = small,
+    ruled = .line,
     padding = Styles.sides(.rem(0.25), .rem(0.5)),
     wide = Styles.Change(from = wide, flow = .row),
   )
@@ -618,6 +1696,9 @@ positional fn state_of(color: Styles.Paint) -> Styles.Style {
     color = color,
   )
 }
+
+/// How many parts the page can have. The sources of the compiler and a long comparison have thousands.
+export const most_parts: u32 = 8000
 
 // ---- The model
 
@@ -638,15 +1719,43 @@ export struct Problem {
 /// What a dialog asks.
 export enum Dialog: u8 {
   nothing = 0 worlds = 1 create = 2 copy = 3 name_world = 4 delete_world = 5 restore = 6 add_file = 7 name_file = 8
-  delete_file = 9 take = 10 bring = 11
+  delete_file = 9 take = 10 bring = 11 revert = 12
 }
 /// Which area a narrow screen shows.
 export enum Area: u8 { code = 0 game = 1 talk = 2 files = 3 }
 /// Whether the browser has the last edit.
 export enum Kept: u8 { saved = 0 saving = 1 lost = 2 }
 
+/// What hangs open at a button of the page. The last but one are those that move a pane, in the order of
+/// [SiteDocks.Pane].
+export enum Menu: u8 {
+  nothing = 0 worlds = 1 files = 2 file = 3 export = 4 settings = 5 help = 6 speed = 7 world = 8 layout = 9 code = 10
+  game = 11 output = 12 commands = 13 change = 14
+}
+/// What the menus do that no other part does.
+export enum Act: u8 {
+  rename_world = 0 rename_file = 1 delete_file = 2 find_file = 3 copy_path = 4 download_file = 5 open_repository = 6
+  publish = 7 other_workshop = 8 save_compiler = 9 save_log = 10 compare = 11 open_changed = 12 revert = 13
+}
+/// What the build of the world that somebody asked for came to.
+export enum Build: u8 { nothing = 0 runs = 1 can_stop = 2 good = 3 bad = 4 waits = 5 over = 6 }
+/// How fast a world can play, in hundredths of its speed, and which of them it has by itself.
+export const paces: [u32] = [25, 50, 100, 150, 200, 400]
+export const normal_pace: u32 = 100
+/// The slowest and the fastest that somebody can write.
+export const least_pace: u32 = 10
+export const most_pace: u32 = 400
+/// What somebody can set.
+export enum Setting: u8 {
+  expands = 0 maps = 1 waits = 2
+  native = 3                                 /// Whether the browser keeps its own menu for a right click.
+}
+
 /// The selected export target stays selected until the user chooses another.
 export enum ExportTarget: u8 { windows = 0 linux = 1 web = 2 uefi = 3 source = 4 }
+
+/// A folder to choose a file from: its path, and what is in it, a name on each line, with `/` behind that of a folder.
+export struct Looks { is_open: bool path: Parts.Written(1024) names: Parts.Written(32768) }
 
 export struct Model {
   panel: Panel.Model
@@ -685,9 +1794,7 @@ export struct Model {
   /// Whether the page is at work for a dialog, and why it could not do that.
   is_busy: bool = false
   rename_after_copy: Parts.Written(256)
-  shows_export: bool = false
   connected: bool = false
-  shows_help: bool = false
   target: ExportTarget = .source
   download: Parts.Written(192)
   exporting: Parts.Written(128)
@@ -701,18 +1808,91 @@ export struct Model {
   new_module: Parts.Written(64)
   line: u32 = 0
   is_sent: bool = false
+  /// Whether this is the app and not the website.
+  is_app: bool = false
+  // The menus.
+  forgets_sets: bool = false
+  menu: Menu = .nothing
+  menu_row: u32 = 0                    /// The file whose menu that is, by its line.
+  find: Parts.Written(64)              /// Which worlds the menu shows.
+  sets: [bool; Setting]                      /// By [Setting].
+  pace: u32 = normal_pace              /// How fast the world plays, in hundredths of its speed.
+  own_pace: Parts.Written(8)           /// What somebody writes for it, and whether that is no speed.
+  is_no_pace: bool = false
+  /// The folders that the user opened or closed from how they begin, by [folder_id], and where the next one goes.
+  folds: [u64; most_folds]
+  next_fold: u32 in 0..most_folds = 0
+  /// The commands of the editor that match what the user looks for, as it says them, and the one that Enter takes.
+  commands: Parts.Written(16384)
+  command: u32 = 0
+  /// How the panes stand, and how they stood before the user took hold of one of them or of a line between them.
+  docks: SiteDocks.Docks = SiteDocks.Docks()
+  docks_before: SiteDocks.Docks = SiteDocks.Docks()
+  is_docking: bool = false
+  docking: SiteDocks.Pane = .code
+  docks_at: Parts.Drag
+  is_lining: bool = false              /// Whether the user has a line between two panes.
+  // What the page says after the last event, beside what follows from it alone.
+  is_arranged: bool = false            // the panes stand otherwise for good
+  leaves_commands: bool = false        // the list of commands closed without one
+  leaves_editing: bool = false
+  /// What somebody changed in the files of [scope]: `A`, `M` or `D` for a file that was added, changed or deleted, a
+  /// blank and its path, one on a line. And whether these show, and not all files.
+  changes: Parts.Written(65536)
+  shows_changes: bool = false
+  diff: SiteDiffs.Model
+  is_comparing: bool = false           /// Whether the page is to tell of a file for it.
+  // The build that somebody asks for, which begins with the compiler if its sources have edits.
+  build: Build = .nothing
+  builds: u32 = 0                      /// Counts what was told of it, so that only the last stays for its time.
+  tools: Parts.Written(512)            /// What there is to say of the compiler in use.
+  has_own_compiler: bool = false       /// Whether the user's own compiler is in use, and whether there is one to save.
+  is_own_workshop: bool = false        /// Whether this is a workshop that somebody built.
+  has_own_workshop: bool = false       /// Whether they have one.
+  has_built: bool = false
+  has_log: bool = false
+  has_drafts: bool = false             /// Whether its sources have edits that are not built.
+  sources_say: Parts.Written(256)      /// What there is to say of the sources that were chosen.
+  loading: Parts.Written(256)          /// What is to come before the world shows, or why it does not.
+  /// Whether fingers write here, and then whether the keyboard is for the code.
+  has_fingers: bool = false
+  is_editing: bool = false
+  can_edit: bool = false               /// Whether the file that shows can change.
+  /// What the world takes beside its sources, where the page has its own menus.
+  data: SiteData.Model
+  /// The files of a folder to choose one from, where no dialog of the system does that.
+  looks: Looks
+  given: Parts.Written(200)            /// The name of the file to import, once one is chosen.
 }
 
 export enum Event {
   panel(Panel.Event)
-  world(u32) own_world(u32) file(u32) options(u32) switch_world switch_file
+  world(u32) own_world(u32) file(u32) options(u32) world_options switch_world switch_file
   show(Area) problems log toggle_files filter browse
   hold step again fill
   problem(u32) fix
   ask(Dialog) name send close close_sheet
   choose_target(ExportTarget) game_out cancel_export save_export back_export sources_out link_out github_out
   undo dismiss play
+  menu(Menu) find act(Act) set(Setting) reset_sets pace(u32) write_pace send_pace first_world
+  fold(Folder) asks_file asks_world asks_row(u32)
+  commands command(u32) command_up command_down take_command find_command
+  docks(u32) reset_docks dock(Dock) grab(SiteDocks.Pane) line(u32) balance(u32) nudge(Nudge) hold_still
+  build end_build forget_build(u32) edit
+  files_tab changes_tab change(u32) change_options(u32) asks_change(u32) diff(SiteDiffs.Event)
+  data(SiteData.Event) look(u32) close_looks take_file
 }
+
+/// A folder of the list of files: the first file in it by its line, and how many bytes of the path of that lead to it.
+export struct Folder { file: u32 = 0 bytes: u32 = 0 }
+/// Puts one pane to a side of another, or has the two change places.
+export struct Dock { from: SiteDocks.Pane = .code to: SiteDocks.Pane = .code edge: SiteDocks.Side? = none }
+/// Moves a line between two panes by some hundredths.
+export struct Nudge { line: u32 = 0 by: i32 = 0 }
+/// How many folders the page remembers.
+export const most_folds: u32 = 256
+/// How long it says what a build came to, in milliseconds.
+export const build_stays: u32 = 4000
 
 // ---- What the page tells
 
@@ -731,20 +1911,31 @@ export fn hear_world(model: &Model, name: [u8]) {
   model.is_build_short = false
   model.is_stale = false
   model.is_building = true
+  model.sources_say.set("")
+  model.changes.set("")
+  SiteDiffs.close(&model.diff)
 }
 export fn hear_files(model: &Model, all: [u8]) { Panel.hear_files(model = &model.panel, all = all) }
-export fn hear_file(model: &Model, name: [u8]) { Panel.hear_file(model = &model.panel, name = name) }
+export fn hear_file(model: &Model, name: [u8]) {
+  if model.panel.file.shown() != name { open_around(&model, name) SiteDiffs.close(&model.diff) }
+  Panel.hear_file(model = &model.panel, name = name)
+}
 
 /// Chooses a list of sources, as the field for it does.
 export fn hear_scope(model: &Model, scope: [u8]) {
   model.scope.set(scope)
   model.catalog.set("")
+  model.changes.set("")
+  SiteDiffs.close(&model.diff)
   model.filter.set("")
 }
 
 /// A response may arrive after a change of source or world.
 export fn hear_catalog(model: &Model, scope: [u8], files: [u8]) {
-  if model.scope.shown() == scope { model.catalog.set(files) }
+  if model.scope.shown() != scope { return }
+  model.catalog.set(files)
+  model.sources_say.set("")
+  open_around(&model, model.panel.file.shown())
 }
 export fn hear_tool_log(model: &Model, kind: u32, text: [u8]) {
   Panel.hear_line(model = &model.panel, kind = kind, text = text)
@@ -759,7 +1950,8 @@ export fn hear_code(model: &Model) { model.area = .code }
 
 example {
   let model = stack(Model)
-  update(model = &model, event = .show(.files), value = "")
+  let do = stack(Requests.Wants(Event))
+  update(model = &model, event = .show(.files), value = "", do = &do)
   hear_code(model = &model)
   model.area == .code
 }
@@ -822,8 +2014,9 @@ export fn hear_held(model: &Model, is: bool) { model.is_held = is }
 
 example {
   let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
   model.is_held
-  update(model = &model, event = .hold, value = "")
+  update(model = &model, event = .hold, value = "", do = &do)
   not model.is_held
   hear_held(model = &model, is = true)
   hear_began(model = &model)
@@ -840,11 +2033,144 @@ export fn hear_about(model: &Model, all: [u8]) { model.about.set(all) }
 /// Somebody came to see all worlds.
 export fn hear_all(model: &Model) { open(&model, .worlds) }
 
-/// The browser owns dismissal. Closing a popover leaves a running export and its result alone.
-export fn hear_sheet(model: &Model, name: [u8], visible: bool) {
-  if name == "export" { model.shows_export = visible }
-  if name == "help" { model.shows_help = visible }
+/// This is the app. It says so of itself, and has no links and no GitHub yet. Its model begins as zeros, so what begins
+/// otherwise comes here.
+export fn hear_app(model: &Model) {
+  model.is_app = true
+  model.area = .code
+  model.kept = .saved
+  model.target = .source
+  model.told_last = most_problems
+  model.pace = normal_pace
+  model.docks = SiteDocks.Docks()
 }
+/// What is to come before the world shows, or why it does not, or "" once it does.
+export fn hear_loading(model: &Model, text: [u8]) { model.loading.set(text) }
+/// How the panes stand, as [Saying.arranges] said it another day.
+export fn hear_docks(model: &Model, text: [u8]) {
+  if let docks = SiteDocks.read(text) { model.docks = docks }
+}
+/// Whether fingers write here, and whether the file that shows can change. Another file begins with reading.
+export fn hear_fingers(model: &Model, has: bool) {
+  if model.has_fingers != has { model.is_editing = false }
+  model.has_fingers = has
+}
+export fn hear_editable(model: &Model, is: bool) {
+  model.can_edit = is
+  model.is_editing = false
+}
+/// Each matching command of the editor and its keys, separated by a tab, one pair per line. The editor says them also
+/// by itself, for a key.
+export fn hear_commands(model: &Model, all: [u8]) {
+  if model.menu != .commands { model.find.set("") }
+  model.menu = .commands
+  model.area = .code
+  model.commands.set(if all == "" then "No matching commands" else all)
+  model.command = 0
+}
+/// How the build goes: `checking`, `building`, `compiling`, which can be stopped, `ready`, `failed`, `pending` after
+/// edits that came too late, `cancelled`, or "" for nothing.
+export fn hear_build(model: &Model, state: [u8], do: &Requests.Wants(Event)) {
+  model.build = if state == "compiling" then .can_stop
+      else if state == "building" or state == "checking" then .runs
+      else if state == "ready" then .good
+      else if state == "failed" then .bad
+      else if state == "pending" then .waits
+      else if state == "cancelled" then .over
+      else .nothing
+  model.builds = wrap(model.builds + 1)
+  let is_over = model.build != .nothing and model.build != .runs and model.build != .can_stop
+  if is_over { do.after(build_stays, .forget_build(model.builds)) }
+}
+/// What there is to say of the compiler in use, and what there is of one's own.
+export fn hear_tools(model: &Model, text: [u8], own: bool, drafts: bool, built: bool, logged: bool) {
+  model.tools.set(text)
+  model.has_own_compiler = own
+  model.has_drafts = drafts
+  model.has_built = built
+  model.has_log = logged
+}
+/// Whether this is a workshop that somebody built, and whether they have one.
+export fn hear_workshops(model: &Model, is_own: bool, has_own: bool) {
+  model.is_own_workshop = is_own
+  model.has_own_workshop = has_own
+}
+/// What there is to say of the sources that were chosen: why they do not show, or what changed below them, or "".
+export fn hear_sources(model: &Model, text: [u8]) { model.sources_say.set(text) }
+/// What somebody changed in the files that were chosen ([Model.changes]).
+export fn hear_changes(model: &Model, all: [u8]) { model.changes.set(all) }
+/// The file [path] as it was and as it is, for what wanted to see its changes ([Saying.compares]). Without a difference
+/// the comparison closes.
+export fn hear_compared(
+  model: &Model,
+  path: [u8],
+  label: [u8],
+  was_there: bool,
+  before: [u8],
+  is_there: bool,
+  after: [u8],
+) {
+  // An edit changes what shows, and brings nothing that nobody asked for.
+  if not model.diff.is_open and not model.is_comparing { return }
+  model.is_comparing = false
+  if was_there == is_there and before == after { SiteDiffs.close(&model.diff) return }
+  SiteDiffs.open(
+    m = &model.diff,
+    path = path,
+    label = label,
+    has_before = was_there,
+    before = before,
+    has_after = is_there,
+    after = after,
+  )
+  model.area = .code
+}
+/// The output has to show, for what went wrong in a build.
+export fn hear_output(model: &Model) {
+  model.docks = SiteDocks.with_output(model.docks)
+  hear_console(model = &model)
+}
+/// Opens the dialog for what the world [name] takes, without its rows. [yes] and [no] are its buttons, [stays] says
+/// where what it gets goes, and [note] is what else there is to say.
+export fn hear_takes(model: &Model, name: [u8], yes: [u8], no: [u8], stays: [u8], note: [u8]) {
+  SiteData.open(
+    &model.data,
+    SiteData.Opening(
+      name = name,
+      title = SiteNames.title_of(name),
+      yes = yes,
+      no = no,
+      stays = stays,
+      note = note,
+      is_dropped = true,
+    ),
+  )
+}
+/// Adds the row [key] to it. The world has [bytes] of it if it [is_saved], which are [saved] if they are a few words,
+/// and a link offers [words] for it.
+export fn hear_row(model: &Model, key: [u8], is_saved: bool, bytes: u32, saved: [u8], words: [u8]) {
+  if SiteData.hear_row(&model.data, key, SiteData.Saved(bytes = bytes, saved = saved, words = words), is_saved) {
+    return
+  }
+  hear_line(model = &model, kind = 2, text = "The page has no room for all that it was to ask for `")
+  hear_line(model = &model, kind = 2, text = key)
+  hear_line(model = &model, kind = 2, text = "`.\n")
+}
+/// The user chose the file [name] for the row [row].
+export fn hear_picked(model: &Model, row: u32, name: [u8], bytes: u32) {
+  SiteData.hear_picked(&model.data, row, name, bytes)
+}
+/// Somebody chose the file [name] to import, or "" for none.
+export fn hear_given(model: &Model, name: [u8]) { model.given.set(name) }
+/// What is set, in the order of [Setting].
+export fn hear_sets(model: &Model, expands: bool, maps: bool, waits: bool, native: bool) {
+  model.sets[.expands] = expands
+  model.sets[.maps] = maps
+  model.sets[.waits] = waits
+  model.sets[.native] = native
+}
+/// Whether what is set lasts no longer than the page.
+export fn hear_forgets_sets(model: &Model, is: bool) { model.forgets_sets = is }
 
 export fn hear_connected(model: &Model, connected: bool) { model.connected = connected }
 export fn hear_built(model: &Model, code: u32) {
@@ -855,6 +2181,8 @@ export fn hear_built(model: &Model, code: u32) {
 export fn hear_done(model: &Model, name: [u8]) {
   model.is_busy = false
   if model.failed.count == 0 {
+    // What was asked for is in the clipboard or among the files of the user.
+    if (name == "links" or name == "packs") and model.menu == .export { model.menu = .nothing }
     // The copy has its own paths. Resolve the chosen row again, never the active editor file.
     if name == "makes" and model.rename_after_copy.count > 0 {
       let rows = stack(Texts.Cursor(rest = model.panel.files.shown()))
@@ -882,11 +2210,12 @@ export fn hear_done(model: &Model, name: [u8]) {
 
 example {
   let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
   hear_world(model = &model, name = "demo")
   hear_files(model = &model, all = "/worlds/demo/a.puck\n/worlds/demo/b.puck")
   hear_manage(model = &model, action = "rename", path = "/worlds/demo/b.puck")
-  update(model = &model, event = .name, value = "mine")
-  update(model = &model, event = .send, value = "")
+  update(model = &model, event = .name, value = "mine", do = &do)
+  update(model = &model, event = .send, value = "", do = &do)
   hear_own(model = &model, all = "mine")
   hear_world(model = &model, name = "mine")
   hear_files(model = &model, all = "/worlds/mine/a.puck\n/worlds/mine/b.puck")
@@ -1067,14 +2396,14 @@ example {
   }
   all.write("/worlds/ice/ice.puck:200:1: error T011: No\n5 more problems are not listed\n")
   hear_diagnostics(model = &model, text = all.shortened())
-  let ui = stack(Parts.Ui(Class, Event, 3000, 458752))
+  let ui = stack(Parts.Ui(Class, Event, most_parts, 458752))
   talk_of(&ui, model)
   not ui.short and not ui.misplaced
   error_count(model) == 1
   count(for i in 0..ui.count where ui.text_of(ui.parts[i].text) == "8 more problems are not listed") == 1
   count(for i in 0..ui.count where ui.text_of(ui.parts[i].text) == "Problems 108") == 1
   hear_diagnostics(model = &model, text = "7 more problems are not listed\n")
-  let only = stack(Parts.Ui(Class, Event, 3000, 458752))
+  let only = stack(Parts.Ui(Class, Event, most_parts, 458752))
   talk_of(&only, model)
   count(for i in 0..only.count where only.text_of(only.parts[i].text) == "7 more problems are not listed") == 1
   count(for i in 0..only.count where Texts.starts_with(
@@ -1082,7 +2411,7 @@ example {
     front = "No problems",
   )) == 0
   hear_diagnostics(model = &model, text = "")
-  let none_left = stack(Parts.Ui(Class, Event, 3000, 458752))
+  let none_left = stack(Parts.Ui(Class, Event, most_parts, 458752))
   talk_of(&none_left, model)
   count(for i in 0..none_left.count where Texts.contains(
     text = none_left.text_of(none_left.parts[i].text),
@@ -1090,7 +2419,7 @@ example {
   )) == 0
   // The build tells one at a time, and may tell one again, so no number is known of those.
   hear_line(model = &model, kind = 2, text = all.shortened())
-  let built = stack(Parts.Ui(Class, Event, 3000, 458752))
+  let built = stack(Parts.Ui(Class, Event, most_parts, 458752))
   talk_of(&built, model)
   count(for i in 0..built.count where built.text_of(built.parts[i].text) == "More problems are not listed. See Console") == 1
   count(for i in 0..built.count where built.text_of(built.parts[i].text) == "Problems 100+") == 1
@@ -1176,19 +2505,20 @@ export fn hear_manage(model: &Model, action: [u8], path: [u8]) {
 
 example {
   let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
   hear_world(model = &model, name = "mine")
   let file = "/worlds/mine/other.puck"
   hear_files(model = &model, all = "/worlds/mine/main.puck\n/worlds/mine/other.puck")
   hear_file(model = &model, name = "/worlds/mine/main.puck")
-  update(model = &model, event = .switch_file, value = "")
+  update(model = &model, event = .switch_file, value = "", do = &do)
   model.dialog == .nothing
   hear_manage(model = &model, action = "rename", path = file)
   model.dialog == .copy and model.rename_after_copy.shown() == "other.puck"
-  update(model = &model, event = .close, value = "")
+  update(model = &model, event = .close, value = "", do = &do)
   hear_manage(model = &model, action = "rename-world", path = "")
   model.dialog == .name_world
-  update(model = &model, event = .name, value = "my_copy")
-  update(model = &model, event = .send, value = "")
+  update(model = &model, event = .name, value = "my_copy", do = &do)
+  update(model = &model, event = .send, value = "", do = &do)
   var copied = false
   says(event = .send, model = model, say = (one) {
     if one.what == .makes and one.file == "my_copy" and one.text == "mine" { copied = true }
@@ -1198,19 +2528,20 @@ example {
   hear_own(model = &model, all = "mine")
   hear_manage(model = &model, action = "rename-world", path = "")
   model.dialog == .name_world and model.name.shown() == "mine"
-  update(model = &model, event = .close, value = "")
+  update(model = &model, event = .close, value = "", do = &do)
   hear_manage(model = &model, action = "delete", path = "/worlds/mine/missing.puck")
   model.dialog == .nothing
   hear_manage(model = &model, action = "rename", path = file)
   model.dialog == .name_file and model.name.shown() == "other"
-  update(model = &model, event = .name, value = "renamed")
-  update(model = &model, event = .send, value = "")
+  update(model = &model, event = .name, value = "renamed", do = &do)
+  update(model = &model, event = .send, value = "", do = &do)
   model.is_sent and model.from.shown() == file and model.to.shown() == "/worlds/mine/renamed.puck"
   model.panel.file.shown() == "/worlds/mine/main.puck"
 }
 
 example {
   let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
   hear_world(model = &model, name = "mine")
   hear_own(model = &model, all = "mine")
   let other = "/worlds/mine/other.puck"
@@ -1221,7 +2552,7 @@ example {
   hear_file(model = &model, name = "/worlds/mine/main.puck")
   hear_manage(model = &model, action = "delete", path = other)
   model.dialog == .delete_file and not model.is_sent
-  update(model = &model, event = .send, value = "")
+  update(model = &model, event = .send, value = "", do = &do)
   var deleted = false
   says(event = .send, model = model, say = (said) {
     if said.what == .drops and said.file == other { deleted = true }
@@ -1272,9 +2603,206 @@ positional fn can_send(model: &Model) -> bool {
   return true
 }
 
-export fn update(model: &Model, event: Event, value: [u8]) {
+// Whether an open menu stays so after [event], which is then one of its own parts, or comes by itself.
+positional fn stays_open(event: Event) -> bool {
+  return match event {
+    menu, find, set, reset_sets, panel, data, look, close_looks, take_file, choose_target, cancel_export, save_export,
+        back_export, sources_out, link_out, write_pace, send_pace, commands, command_up, command_down, take_command,
+        find_command, hold_still, forget_build, fold { true }
+    else { false }
+  }
+}
+
+// How many commands there are to choose from. Without one the editor says why.
+positional fn command_count(model: Model) -> u32 {
+  let all = model.commands.shown()
+  return if Texts.contains(text = all, part = "\t")
+      then u32(min(
+        count(for c in all where c == '\n') + (if Texts.ends_with(text = all, end = "\n") then 0 else 1),
+        1024,
+      ))
+      else 0
+}
+
+// Takes what the user drags, whose place the [value] says. A pane goes where it is let go.
+positional fn drag_pane(model: &Model, pane: SiteDocks.Pane, value: [u8]) {
+  let now = Parts.drag_of(value) else { return }
+  model.docks_at = now
+  model.docking = pane
+  model.is_docking = now.what == .moves
+  if now.what != .ends { return }
+  let drop = SiteDocks.drop_at(model.docks, pane, now.across, now.down) else { return }
+  model.docks = drop.docks
+  model.is_arranged = true
+}
+positional fn drag_line(model: &Model, n: u32, value: [u8]) {
+  let now = Parts.drag_of(value) else { return }
+  if not model.is_lining { model.docks_before = model.docks }
+  model.is_lining = now.what == .moves
+  if now.what == .stops { model.docks = model.docks_before return }
+  model.docks = SiteDocks.with_line(
+    model.docks,
+    n,
+    if SiteDocks.is_upright(model.docks, n) then now.across else now.down,
+  )
+  model.is_arranged = now.what == .ends
+}
+
+// The change in the line `n` of them: its letter and the path of its file.
+struct Changed { mark: u8 = ' ' path: [u8] = "" }
+positional fn changed_at(model: Model, n: u32) -> Changed {
+  let line = Texts.nth_part(model.changes.shown(), '\n', n)
+  return Changed(mark = line[0] else ' ', path = line[2..] else "")
+}
+positional fn mark_in(model: Model, path: [u8]) -> u8 {
+  let r = stack(Texts.Cursor(rest = model.changes.shown()))
+  while r.rest != "" bound 4096 {
+    let line = r.read_part('\n')
+    if (line[2..] else "") == path { return line[0] else ' ' }
+  }
+  return ' '
+}
+positional fn shows_change_menu(model: &Model, n: u32) {
+  model.menu = .change
+  model.menu_row = n
+  model.from.set(changed_at(model, n).path)
+}
+
+positional fn shows_file_menu(model: &Model, n: u32) {
+  let paths = if model.scope.shown() == "" then model.panel.files.shown() else model.catalog.shown()
+  model.menu = .file
+  model.menu_row = n
+  model.from.set(Texts.nth_part(paths, '\n', n))
+}
+
+export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(Event)) {
   model.is_sent = false
+  model.is_arranged = false
+  model.leaves_editing = false
+  let was = model.menu
+  if not stays_open(event) { model.menu = .nothing }
   match event {
+    menu(what) {
+      model.menu = if model.menu == what then .nothing else what
+      model.find.set("")
+      if model.menu == .speed {
+        let w = stack(Texts.Writer(to = stack([u8; 8])))
+        write_rate(&w, model.pace)
+        model.own_pace.set(w.shortened())
+        model.is_no_pace = false
+      }
+    }
+    find { model.find.set(value) }
+    pace(hundredths) { model.pace = clamp(hundredths, least_pace, most_pace) }
+    write_pace { model.own_pace.set(value) model.is_no_pace = false }
+    send_pace {
+      if let hundredths = pace_in(model.own_pace.shown()) {
+        model.pace = hundredths
+        model.menu = .nothing
+        model.is_sent = true
+      } else {
+        model.is_no_pace = true
+      }
+    }
+    first_world {
+      let part = Texts.trimmed(model.find.shown())
+      for is_own in stack([true, false]) {
+        let all = if is_own then model.own.shown() else model.panel.worlds.shown()
+        var last: Turn? = following(all, "")
+        while last != none bound 1024 {
+          let one = last else Turn()
+          if part != "" and (matches_file(SiteNames.title_of(one.name), part) or matches_file(one.name, part)) {
+            if one.name != model.panel.world.shown() { go_to(&model, one.name) model.is_sent = true }
+            return
+          }
+          last = following(all, one.name)
+        }
+      }
+    }
+    fold(one) {
+      // While somebody looks for a file, the folders are open for what was found alone.
+      if Texts.trimmed(model.filter.shown()) != "" { return }
+      let all = if model.scope.shown() == "" then model.panel.files.shown() else model.catalog.shown()
+      let path = Texts.nth_part(all, '\n', one.file)
+      let front = path[0..one.bytes] else ""
+      let is_top = not Texts.contains(
+        text = front[hidden_front(model.scope.shown(), front)..sat(length(front) - 1)] else "",
+        part = "/",
+      )
+      fold_folder(&model, front, is_top, value != "")
+    }
+    asks_file { model.menu = .files model.from.set(model.panel.file.shown()) }
+    asks_world { model.menu = .world }
+    asks_row(n) { shows_file_menu(&model, n) }
+    commands {
+      model.menu = .commands
+      model.area = .code
+      model.find.set("")
+      model.commands.set("")
+      model.command = 0
+    }
+    find_command { model.find.set(value) }
+    command { }
+    command_up {
+      let many = command_count(model)
+      if many > 0 { model.command = if model.command == 0 then many - 1 else min(model.command, many) - 1 }
+    }
+    command_down {
+      let many = command_count(model)
+      if many > 0 { model.command = if model.command + 1 >= many then 0 else model.command + 1 }
+    }
+    take_command { if command_count(model) > 0 { model.menu = .nothing model.is_sent = true } }
+    docks(n) {
+      model.docks = SiteDocks.presets[n % length(SiteDocks.presets)].docks
+      model.is_arranged = true
+    }
+    reset_docks { model.docks = SiteDocks.Docks() model.is_arranged = true }
+    dock(one) {
+      model.docks = SiteDocks.docked(model.docks, one.from, one.to, one.edge)
+      model.is_arranged = true
+    }
+    grab(pane) { drag_pane(&model, pane, value) }
+    line(n) { drag_line(&model, n, value) }
+    balance(n) { model.docks = SiteDocks.with_line(model.docks, n, 50) model.is_arranged = true }
+    nudge(one) {
+      let now = if one.line == 0 then model.docks.main else model.docks.second
+      model.docks = SiteDocks.with_line(model.docks, one.line, now + clamp(one.by, -100, 100))
+      model.is_arranged = true
+    }
+    hold_still { }
+    build, end_build { }
+    forget_build(n) { if n == model.builds { model.build = .nothing } }
+    edit { model.is_editing = not model.is_editing }
+    files_tab { model.shows_changes = false SiteDiffs.close(&model.diff) }
+    changes_tab { model.shows_changes = true }
+    change(n) { model.is_comparing = true model.from.set(changed_at(model, n).path) }
+    change_options(n) { if was != .change or model.menu_row != n { shows_change_menu(&model, n) } }
+    asks_change(n) { shows_change_menu(&model, n) }
+    diff(own) {
+      model.from.set(model.diff.path.shown())
+      if own == .revert { open(&model, .revert) return }
+      if own == .open_file { model.line = SiteDiffs.line_now(model.diff) SiteDiffs.close(&model.diff) return }
+      SiteDiffs.update(&model.diff, own, value)
+    }
+    set(what) { model.sets[what] = not model.sets[what] }
+    reset_sets { hear_sets(model = &model, expands = true, maps = true, waits = true, native = false) }
+    act(what) {
+      match what {
+        rename_world { hear_manage(model = &model, action = "rename-world", path = "") }
+        rename_file, delete_file {
+          let path = stack(Parts.Written(256))
+          path.set(model.from.shown())
+          hear_manage(model = &model, action = if what == .rename_file then "rename" else "delete", path = path.shown())
+        }
+        find_file, copy_path, download_file, open_repository, publish, other_workshop, save_compiler, save_log { }
+        compare { model.is_comparing = true }
+        open_changed { SiteDiffs.close(&model.diff) model.area = .code }
+        revert { open(&model, .revert) }
+      }
+    }
+    data(own) { SiteData.update(&model.data, own, value) }
+    look, take_file { }
+    close_looks { model.looks.is_open = false }
     panel(own) { Panel.update(model = &model.panel, event = own, value = value) }
     world(n) { go_to(&model, Texts.nth_part(model.panel.worlds.shown(), '\n', n)) }
     own_world(n) { go_to(&model, Texts.nth_part(model.own.shown(), '\n', n)) }
@@ -1289,6 +2817,7 @@ export fn update(model: &Model, event: Event, value: [u8]) {
       ))
       model.area = .code
       model.filter.set("")
+      open_around(&model, model.panel.file.shown())
     }
     toggle_files {
       model.hides_files = not model.hides_files
@@ -1302,7 +2831,14 @@ export fn update(model: &Model, event: Event, value: [u8]) {
     problems { model.shows_log = false model.area = .talk }
     log { model.shows_log = true model.area = .talk }
     hold { model.is_held = not model.is_held }
-    again, step, fill, fix, play, options, switch_world, switch_file { }
+    again, step, fill, fix, play { }
+    switch_world { model.menu = if was == .worlds then .nothing else .worlds model.find.set("") }
+    switch_file {
+      model.menu = if was == .files then .nothing else .files
+      model.from.set(model.panel.file.shown())
+    }
+    world_options { model.menu = if was == .world then .nothing else .world }
+    options(n) { if was != .file or model.menu_row != n { shows_file_menu(&model, n) } }
     undo, dismiss { clear_notice(&model) }
     problem(n) {
       if n < model.problem_count {
@@ -1318,7 +2854,8 @@ export fn update(model: &Model, event: Event, value: [u8]) {
       model.is_sent = not model.is_busy and can_send(&model)
       if model.is_sent { model.is_busy = true model.failed.set("") }
     }
-    save_export, cancel_export, close_sheet { }
+    save_export, cancel_export { }
+    close_sheet { }
     github_out { }
     back_export { model.download.set("") }
     choose_target(target) {
@@ -1339,95 +2876,247 @@ export fn update(model: &Model, event: Event, value: [u8]) {
     }
     close { if not model.is_busy { model.dialog = .nothing model.failed.set("") } }
   }
+  model.leaves_commands = was == .commands
+      and model.menu != .commands
+      and event != .take_command
+      and not takes_command(event)
+  // Who turns to another area has written what there was to write.
+  if model.is_editing and model.area != .code { model.is_editing = false model.leaves_editing = true }
 }
+positional fn takes_command(event: Event) -> bool { return match event { command { true } else { false } } }
 
 example {
   let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
   hear_files(model = &model, all = "/worlds/ice/ice.puck\n/worlds/ice/rink.puck")
-  update(model = &model, event = .toggle_files, value = "")
+  update(model = &model, event = .toggle_files, value = "", do = &do)
   model.hides_files
-  update(model = &model, event = .show(.files), value = "")
+  update(model = &model, event = .show(.files), value = "", do = &do)
   not model.hides_files and model.area == .files
-  update(model = &model, event = .filter, value = "RINK")
-  let ui = stack(Parts.Ui(Class, Event, 3000, 458752))
+  update(model = &model, event = .filter, value = "RINK", do = &do)
+  let ui = stack(Parts.Ui(Class, Event, most_parts, 458752))
   files_of(&ui, model)
   not ui.short and not ui.misplaced
   count(for i in 0..ui.count where ui.parts[i].kind == .details and ui.parts[i].is_chosen) == 1
   count(for i in 0..ui.count where ui.parts[i].kind == .summary) == 1
   count(for i in 0..ui.count where ui.classes[i] == .source) == 1
   for i in 0..ui.count {
-    if ui.classes[i] == .source { update(model = &model, event = ui.events[i], value = "") }
+    if ui.classes[i] == .source { update(model = &model, event = ui.events[i], value = "", do = &do) }
   }
   model.panel.file.shown() == "/worlds/ice/rink.puck" and model.area == .code and model.filter.count == 0
-  update(model = &model, event = .browse, value = "compiler")
+  update(model = &model, event = .browse, value = "compiler", do = &do)
   hear_catalog(model = &model, scope = "compiler", files = "/programs/one.puck\n/src/puckc/two.puck")
   hear_catalog(model = &model, scope = "std", files = "/src/std/other.puck")
-  let tree = stack(Parts.Ui(Class, Event, 3000, 458752))
+  let tree = stack(Parts.Ui(Class, Event, most_parts, 458752))
   files_of(&tree, model)
   not tree.short and not tree.misplaced
   count(for i in 0..tree.count where tree.parts[i].kind == .details and tree.parts[i].is_chosen) == 2
   count(for i in 0..tree.count where tree.parts[i].kind == .details and not tree.parts[i].is_chosen) == 1
-  count(for i in 0..tree.count where tree.parts[i].kind == .details and tree.parts[i].end == i + 7) == 1
-  update(model = &model, event = .file(1), value = "")
+  count(for i in 0..tree.count where tree.parts[i].kind == .details and tree.parts[i].end == i + 18) == 1
+  update(model = &model, event = .file(1), value = "", do = &do)
   model.panel.file.shown() == "/src/puckc/two.puck"
-  update(model = &model, event = .browse, value = "world")
-  update(model = &model, event = .file(0), value = "")
+  update(model = &model, event = .browse, value = "world", do = &do)
+  update(model = &model, event = .file(0), value = "", do = &do)
   model.panel.file.shown() == "/worlds/ice/ice.puck"
-  update(model = &model, event = .choose_target(.linux), value = "")
+  update(model = &model, event = .choose_target(.linux), value = "", do = &do)
   model.target == .linux and not model.is_busy and not model.is_sent
-  update(model = &model, event = .game_out, value = "")
+  update(model = &model, event = .game_out, value = "", do = &do)
   model.is_sent and not model.is_busy and model.exporting.count > 0
-  update(model = &model, event = .choose_target(.web), value = "")
+  update(model = &model, event = .choose_target(.web), value = "", do = &do)
   model.target == .linux
-  update(model = &model, event = .game_out, value = "")
+  update(model = &model, event = .game_out, value = "", do = &do)
   not model.is_sent
   hear_exporting(model = &model, step = "Building")
   hear_export_error(model = &model, why = "Build failed")
   not model.is_busy and model.exporting.shown() == "" and model.export_error.shown() == "Build failed"
-  hear_sheet(model = &model, name = "export", visible = true)
-  update(model = &model, event = .game_out, value = "")
-  hear_sheet(model = &model, name = "export", visible = false)
-  not model.shows_export and not model.is_busy and model.exporting.count > 0
+  // A build goes on where nobody looks.
+  update(model = &model, event = .menu(.export), value = "", do = &do)
+  update(model = &model, event = .game_out, value = "", do = &do)
+  model.menu == .nothing and not model.is_busy and model.exporting.count > 0
   hear_world(model = &model, name = "other")
   hear_manage(model = &model, action = "copy", path = "")
   hear_download(model = &model, file = "ice_linux_x86-64.zip")
   model.dialog == .copy and model.exporting.count == 0
-  update(model = &model, event = .close, value = "")
-  hear_sheet(model = &model, name = "export", visible = true)
-  model.shows_export and not model.is_busy and model.download.count > 0
-  update(model = &model, event = .back_export, value = "")
-  model.shows_export and model.download.count == 0
+  update(model = &model, event = .close, value = "", do = &do)
+  update(model = &model, event = .menu(.export), value = "", do = &do)
+  model.menu == .export and not model.is_busy and model.download.count > 0
+  update(model = &model, event = .back_export, value = "", do = &do)
+  model.menu == .export and model.download.count == 0
 }
 
 example {
   let model = stack(Model)
-  update(model = &model, event = .browse, value = "std")
+  let do = stack(Requests.Wants(Event))
+  update(model = &model, event = .browse, value = "std", do = &do)
   let leaf = "/src/std/net/web/client.puck"
   hear_catalog(
     model = &model,
     scope = "std",
     files = "/src/std/net/web/client.puck\n/src/std/net/http.puck\n/src/std/cpu.puck",
   )
-  let ui = stack(Parts.Ui(Class, Event, 3000, 458752))
+  let ui = stack(Parts.Ui(Class, Event, most_parts, 458752))
   files_of(&ui, model)
   not ui.short and not ui.misplaced
   count(for i in 0..ui.count where ui.parts[i].kind == .summary and ui.text_of(ui.parts[i].text) == "net") == 1
   count(for i in 0..ui.count where ui.parts[i].kind == .summary and ui.text_of(ui.parts[i].text) == "web") == 1
-  count(for i in 0..ui.count where ui.parts[i].kind == .details and ui.parts[i].end == i + 15) == 1
-  count(for i in 0..ui.count where ui.parts[i].kind == .details and ui.parts[i].end == i + 10) == 1
+  count(for i in 0..ui.count where ui.parts[i].kind == .details and ui.parts[i].end == i + 33) == 1
+  count(for i in 0..ui.count where ui.parts[i].kind == .details and ui.parts[i].end == i + 21) == 1
   count(for i in 0..ui.count where ui.parts[i].kind == .details and not ui.parts[i].is_chosen) == 2
-  update(model = &model, event = .filter, value = "HTTP")
-  let filtered = stack(Parts.Ui(Class, Event, 3000, 458752))
+  update(model = &model, event = .filter, value = "HTTP", do = &do)
+  let filtered = stack(Parts.Ui(Class, Event, most_parts, 458752))
   files_of(&filtered, model)
   not filtered.short and not filtered.misplaced
   count(for i in 0..filtered.count where filtered.classes[i] == .source) == 1
   count(for i in 0..filtered.count where filtered.classes[i] == .more) == 1
   for i in 0..filtered.count {
-    if filtered.classes[i] == .source { update(model = &model, event = filtered.events[i], value = "") }
+    if filtered.classes[i] == .source { update(model = &model, event = filtered.events[i], value = "", do = &do) }
   }
   model.panel.file.shown() == "/src/std/net/http.puck"
-  update(model = &model, event = .file(0), value = "")
+  update(model = &model, event = .file(0), value = "", do = &do)
   model.panel.file.shown() == leaf
+}
+
+// Which folder that is, for the list of those that the user opened or closed.
+positional fn folder_id(scope: [u8], front: [u8]) -> u64 {
+  var id = Fnv.start
+  for c in front { id = Fnv.word(hash = id, word = u64(c)) }
+  return Fnv.word(hash = id, word = u64(scope[0] else 0) + 256)
+}
+// The one around all files of a list begins open, and the others closed.
+positional fn is_folder_open(model: Model, front: [u8], is_top: bool) -> bool {
+  let id = folder_id(model.scope.shown(), front)
+  return is_top != any(for one in model.folds { one == id })
+}
+positional fn fold_folder(model: &Model, front: [u8], is_top: bool, opens: bool) {
+  if is_folder_open(model, front, is_top) == opens { return }
+  let id = folder_id(model.scope.shown(), front)
+  for n in 0..most_folds { if model.folds[n] == id { model.folds[n] = 0 return } }
+  let n = model.next_fold
+  model.folds[n] = id
+  model.next_fold = (n + 1) % most_folds
+}
+// How many bytes of a path come before what the list shows of it.
+positional fn hidden_front(scope: [u8], path: [u8]) -> u64 {
+  let front: [u8] = if scope == "" then "/worlds/" else if scope == "std" then "/src/" else "/"
+  return if Texts.starts_with(text = path, front = front) then length(front) else 1
+}
+// Opens all folders around the file that shows.
+positional fn open_around(model: &Model, path: [u8]) {
+  var is_top = true
+  for at in hidden_front(model.scope.shown(), path)..length(path) {
+    if path[at] != '/' { continue }
+    fold_folder(&model, path[0..=at], is_top, true)
+    is_top = false
+  }
+}
+
+example {
+  let model = stack(Model)
+  is_folder_open(model, "/worlds/ice/", true) and not is_folder_open(model, "/worlds/ice/deep/", false)
+  open_around(&model, "/worlds/ice/deep/rink.puck")
+  is_folder_open(model, "/worlds/ice/", true) and is_folder_open(model, "/worlds/ice/deep/", false)
+  fold_folder(&model, "/worlds/ice/", true, false)
+  not is_folder_open(model, "/worlds/ice/", true)
+  open_around(&model, "/worlds/ice/ice.puck")
+  is_folder_open(model, "/worlds/ice/", true)
+}
+
+// Whether the title [a] comes before [b]: as in a dictionary, with the numbers in them by their size.
+export positional fn comes_before(a: [u8], b: [u8]) -> bool {
+  let x = stack(Texts.Cursor(rest = a))
+  let y = stack(Texts.Cursor(rest = b))
+  while x.rest != "" and y.rest != "" bound greatest(u32) {
+    let c = x.rest[0] else 0
+    let d = y.rest[0] else 0
+    if Texts.is_digit(c = c) and Texts.is_digit(c = d) {
+      let m = digits_in(x.rest)
+      let n = digits_in(y.rest)
+      if length(m) != length(n) { return length(m) < length(n) }
+      if m != n {
+        for k in 0..length(m) { let own = n[k] if m[k] != own { return m[k] < own } }
+      }
+      let _ = x.consume_prefix(m)
+      let _ = y.consume_prefix(n)
+      continue
+    }
+    if c != d { return c < d }
+    x.rest = x.rest[1..] else ""
+    y.rest = y.rest[1..] else ""
+  }
+  return x.rest == "" and y.rest != ""
+}
+positional fn digits_in(text: [u8]) -> [u8] {
+  var n: u64 = 0
+  while n < length(text) and Texts.is_digit(c = text[n]) bound greatest(u32) { n += 1 }
+  return text[0..n]
+}
+
+// The world of the lines `all` whose title comes behind `last`, or the first for "", and its line.
+struct Turn { name: [u8] = "" line: u32 = 0 }
+positional fn following(all: [u8], last: [u8]) -> Turn? {
+  var found: Turn? = none
+  let r = stack(Texts.Cursor(rest = all))
+  var n: u32 = 0
+  while r.rest != "" bound 1024 {
+    let name = r.read_part('\n')
+    let title = SiteNames.title_of(name)
+    let is_next = last == "" or comes_before(SiteNames.title_of(last), title)
+    if is_next and (found == none or comes_before(title, SiteNames.title_of((found else Turn()).name))) {
+      found = Turn(name = name, line = n)
+    }
+    n = sat(n + 1)
+  }
+  return found
+}
+
+example {
+  comes_before("ice_2", "ice_10") and comes_before("cells", "ice") and not comes_before("ice", "ice")
+  comes_before("ice", "ice_2") and not comes_before("ice_10", "ice_2")
+  let first = following("snow\ncells\nice", "") else { return false }
+  let next = following("snow\ncells\nice", first.name) else { return false }
+  first.name == "cells" and first.line == 1 and next.name == "ice" and following("cells", "cells") == none
+}
+
+// Writes a speed, such as `1.5×`.
+positional fn write_pace(w: &Texts.Writer, hundredths: u32) {
+  write_rate(&w, hundredths)
+  w.write("\u{D7}")
+}
+positional fn write_rate(w: &Texts.Writer, hundredths: u32) {
+  w.write_number(hundredths / 100)
+  let rest = hundredths % 100
+  if rest == 0 { return }
+  w.write(".")
+  w.write_number(rest / 10)
+  if rest % 10 != 0 { w.write_number(rest % 10) }
+}
+// Reads what [write_rate] writes, or returns `none` for what is no speed.
+positional fn pace_in(text: [u8]) -> u32? {
+  let r = stack(Texts.Cursor(rest = Texts.trimmed(text)))
+  if r.rest == "" { return none }
+  var sum: u32 = 0
+  let whole = digits_in(r.rest)
+  if length(whole) > 2 { return none }
+  for c in whole { sum = sat(sum * 10 + (c - '0')) }
+  let _ = r.consume_prefix(whole)
+  sum = sat(sum * 100)
+  // Some keyboards for numbers have only a comma.
+  if r.consume_prefix(".") or r.consume_prefix(",") {
+    let part = digits_in(r.rest)
+    if length(part) > 2 { return none }
+    let first = part[0] else '0'
+    let last = part[1] else '0'
+    sum = sat(sum + sat(u32(first - '0')) * 10 + sat(u32(last - '0')))
+    let _ = r.consume_prefix(part)
+  }
+  return if r.rest != "" or sum < least_pace or sum > most_pace then none else sum
+}
+
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 16])))
+  write_pace(&w, 125)
+  w.shortened() == "1.25\u{D7}" and pace_in("1.25") == 125 and pace_in("4") == 400 and pace_in(".5") == 50
+  pace_in("5") == none and pace_in("") == none and pace_in("0,5") == 50 and pace_in("1x") == none
 }
 
 positional fn go_to(model: &Model, name: [u8]) {
@@ -1438,16 +3127,17 @@ positional fn go_to(model: &Model, name: [u8]) {
 
 example {
   let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
   hear_worlds(model = &model, all = "cells\ncourt")
   hear_world(model = &model, name = "cells")
   // A file for a sample begins with a copy of it.
-  update(model = &model, event = .ask(.add_file), value = "")
+  update(model = &model, event = .ask(.add_file), value = "", do = &do)
   model.dialog == .copy and model.name.shown() == "cells_2"
-  update(model = &model, event = .name, value = "court")
-  update(model = &model, event = .send, value = "")
+  update(model = &model, event = .name, value = "court", do = &do)
+  update(model = &model, event = .send, value = "", do = &do)
   model.wrong == SiteNames.Wrong.taken and not model.is_sent
-  update(model = &model, event = .name, value = "mine")
-  update(model = &model, event = .send, value = "")
+  update(model = &model, event = .name, value = "mine", do = &do)
+  update(model = &model, event = .send, value = "", do = &do)
   model.is_sent and model.is_busy and model.from.shown() == "cells"
   hear_done(model = &model, name = "makes")
   model.dialog == .nothing and not model.is_busy
@@ -1456,8 +3146,8 @@ example {
   hear_files(model = &model, all = "/worlds/mine/mine.puck")
   hear_file(model = &model, name = "/worlds/mine/mine.puck")
   hear_manage(model = &model, action = "rename", path = "/worlds/mine/mine.puck")
-  update(model = &model, event = .name, value = "ice_rink.puck")
-  update(model = &model, event = .send, value = "")
+  update(model = &model, event = .name, value = "ice_rink.puck", do = &do)
+  update(model = &model, event = .send, value = "", do = &do)
   model.to.shown() == "/worlds/mine/ice_rink.puck" and model.new_module.shown() == "IceRink"
   model.old_module.shown() == "Mine" and model.is_sent
 }
@@ -1467,6 +3157,13 @@ example {
 /// The first ones are those of [Panel.Saying], and `studio.js` hears the others.
 export enum Saying {
   plays shows command fix data fresh words answer
+  /// Wants a file for the row `line` of [Model.data], which is `file`, or behind the last of them one to import.
+  chooses
+  /// What changed in the row `file`: the words `text`, or the file that was chosen. And then that this was all, or that
+  /// nothing changes.
+  given gives
+  /// Goes into the folder `text`, which ends with `/`, or takes the file `text`.
+  looks
   /// Makes the world `file`, as a copy of `text` if that is not "".
   makes
   /// Gives the world the name `text`.
@@ -1483,7 +3180,9 @@ export enum Saying {
   brings
   /// Copies a link that carries the world.
   links
-  /// Opens the dialog of `<puck-github>`.
+  /// The user looks at the ways out of the workshop, and [hear_connected] says whether the world has a repository.
+  shares
+  /// Opens the dialog of `<puck-github>`, to bring a world for the text `open`, and else for the one that shows.
   github
   undoes
   /// Gives the keys to the game.
@@ -1493,10 +3192,31 @@ export enum Saying {
   /// The file that was chosen before does not count.
   forgets
   holds steps fills
-  /// Shows the line `line` of `file`.
-  menu
   browses
+  /// Shows the line `line` of `file`.
   goes
+  /// Somebody changed what is set: `text` has a 0 or a 1 for each [Setting].
+  prefers
+  /// Has the world play at `line` hundredths of its speed.
+  paces
+  /// Opens the choice of files of the editor.
+  finds
+  /// Wants the commands of the editor ([hear_commands]), those that match the `text`, or the one in the line `line` of
+  /// them, or none any more.
+  commands filters takes_command leaves_commands
+  /// Puts `text` where a later paste finds it, or gives the user the file with that path.
+  copies saves
+  /// Wants the file with that path as it was and as it is ([hear_compared]), or to have it again as it was.
+  compares reverts
+  /// The panes stand as the `text` says, for [hear_docks] another day.
+  arranges
+  /// Builds the world as it is now, and first what the user changed of the workshop itself, or ends that.
+  builds ends_build
+  /// Leads to the workshop that somebody built or back to that of the website, and gives the user their own compiler or
+  /// what the build said.
+  leads saves_compiler saves_log
+  /// Whether the code takes what somebody writes now, and not only what they read.
+  edits
 }
 export struct Said {
   what: Saying
@@ -1523,6 +3243,13 @@ positional fn of_panel(what: Panel.Saying) -> Saying {
 
 export fn says(event: Event, model: Model, say: fn(said: Said)) {
   let file = model.panel.file.shown()
+  if model.leaves_commands { say(said = Said(what = .leaves_commands)) }
+  if model.leaves_editing { say(said = Said(what = .edits)) }
+  if model.is_arranged {
+    let to = stack(Texts.Writer(to = stack([u8; 32])))
+    SiteDocks.write(&to, model.docks)
+    say(said = Said(what = .arranges, text = to.shortened()))
+  }
   match event {
     panel(own) {
       Panel.says(event = own, model = model.panel, say = (one) {
@@ -1530,12 +3257,73 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
       })
     }
     world, own_world { say(said = Said(what = .plays, text = model.panel.world.shown())) }
-    switch_world { say(said = Said(what = .menu, text = "worlds")) }
-    switch_file { say(said = Said(what = .menu, file = file, text = "files")) }
-    options(n) {
-      let paths = if model.scope.shown() == "" then model.panel.files.shown() else model.catalog.shown()
-      say(said = Said(what = .menu, file = Texts.nth_part(paths, '\n', n), text = "options"))
+    switch_world, switch_file, find, write_pace, fold, asks_file, asks_world, asks_row { }
+    menu { if model.menu == .export and not model.is_app { say(said = Said(what = .shares)) } }
+    command_up, command_down, docks, reset_docks, dock, grab, line, balance, nudge, hold_still, forget_build { }
+    commands { say(said = Said(what = .commands)) }
+    find_command { say(said = Said(what = .filters, text = model.find.shown())) }
+    command(n) { say(said = Said(what = .takes_command, line = n)) }
+    take_command { if model.is_sent { say(said = Said(what = .takes_command, line = model.command)) } }
+    first_world { if model.is_sent { say(said = Said(what = .plays, text = model.panel.world.shown())) } }
+    build { say(said = Said(what = .builds)) }
+    files_tab, changes_tab, change_options, asks_change { }
+    change { say(said = Said(what = .compares, file = model.from.shown())) }
+    diff(own) { if own == .open_file { say(said = Said(what = .goes, file = model.from.shown(), line = model.line)) } }
+    end_build { say(said = Said(what = .ends_build)) }
+    edit { say(said = Said(what = .edits, is_yes = model.is_editing)) }
+    look(n) {
+      let path = stack(Texts.Writer(to = stack([u8; 1300])))
+      let folder = model.looks.path.shown()
+      if n == 0 {
+        let end = Texts.last_position(folder, '/') else 0
+        path.write(folder[0..end])
+        path.write("/")
+      } else {
+        path.write(folder)
+        if folder != "/" { path.write("/") }
+        path.write(Texts.nth_part(model.looks.names.shown(), '\n', n - 1))
+      }
+      say(said = Said(what = .looks, text = path.shortened()))
     }
+    close_looks { }
+    take_file { say(said = Said(what = .chooses, line = SiteData.most_rows)) }
+    data(own) {
+      match own {
+        file(n) { say(said = Said(what = .chooses, line = n, file = SiteData.key_of(model.data, n))) }
+        apply {
+          SiteData.gives(model.data, (n, key, words, is_file) {
+            say(said = Said(what = .given, file = key, text = words, line = n, is_yes = is_file))
+          })
+          say(said = Said(what = .gives, is_yes = true))
+        }
+        close { say(said = Said(what = .gives)) }
+        else { }
+      }
+    }
+    set, reset_sets {
+      let to = stack(Texts.Writer(to = stack([u8; 64])))
+      for what in stack([Setting.expands, .maps, .waits, .native]) { to.write(if model.sets[what] then "1" else "0") }
+      say(said = Said(what = .prefers, text = to.shortened()))
+    }
+    pace { say(said = Said(what = .paces, line = model.pace)) }
+    send_pace { if model.is_sent { say(said = Said(what = .paces, line = model.pace)) } }
+    act(what) {
+      match what {
+        rename_world, rename_file, delete_file { }
+        find_file { say(said = Said(what = .finds)) }
+        copy_path { say(said = Said(what = .copies, text = model.from.shown())) }
+        download_file { say(said = Said(what = .saves, file = model.from.shown())) }
+        open_repository { say(said = Said(what = .github, text = "open")) }
+        publish { say(said = Said(what = .github)) }
+        other_workshop { say(said = Said(what = .leads)) }
+        save_compiler { say(said = Said(what = .saves_compiler)) }
+        save_log { say(said = Said(what = .saves_log)) }
+        compare { say(said = Said(what = .compares, file = model.from.shown())) }
+        open_changed { say(said = Said(what = .goes, file = model.from.shown(), line = 1)) }
+        revert { }
+      }
+    }
+    world_options, options { }
     browse { say(said = Said(what = .browses, text = model.scope.shown())) }
     file { say(said = Said(what = .shows, file = file)) }
     hold { say(said = Said(what = .holds, is_yes = model.is_held)) }
@@ -1551,21 +3339,18 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
           windows { say(said = Said(what = .exports, text = "windows")) }
           linux { say(said = Said(what = .exports, text = "linux")) }
           uefi { say(said = Said(what = .exports, text = "uefi")) }
-          web { say(said = Said(what = .exports, text = "")) }
+          web { say(said = Said(what = .exports, text = "web")) }
           source { }
         }
       }
     }
     save_export { if model.download.count > 0 { say(said = Said(what = .downloads)) } }
-    close_sheet { say(said = Said(what = .menu, text = "close")) }
+    close_sheet { }
     back_export { if not model.is_busy { say(said = Said(what = .forgets_export)) } }
     cancel_export { if model.exporting.shown() != "" { say(said = Said(what = .cancels_export)) } }
     sources_out { if model.is_sent { say(said = Said(what = .packs)) } }
     link_out { if model.is_sent { say(said = Said(what = .links)) } }
-    github_out {
-      say(said = Said(what = .menu, text = "close"))
-      say(said = Said(what = .github))
-    }
+    github_out { say(said = Said(what = .github)) }
     undo { say(said = Said(what = .undoes)) }
     play { say(said = Said(what = .focuses)) }
     ask(what) {
@@ -1598,6 +3383,7 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
           delete_file { Said(what = .drops, file = model.from.shown()) }
           take { Said(what = .takes, file = name) }
           bring { Said(what = .brings, file = name) }
+          revert { Said(what = .reverts, file = model.from.shown()) }
           nothing, worlds { Said(what = .packs) }
         })
       }
@@ -1608,7 +3394,7 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
 
 // ---- The view
 
-export fn view(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+export fn view(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
   ui.page(.page, () {
     ui.header(.bar, () { bar_of(&ui, model) })
     ui.controls(.switches, "Area", () {
@@ -1631,24 +3417,168 @@ export fn view(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
       ui.group(.panes, () {
         ui.section(if model.area == .code then Class.written else .written_off, () {
           ui.group(.strip, () { source_bar(&ui, model) })
-          ui.place(.editor, "editor")
-        })
-        ui.section(if model.area == .game then Class.played else .played_off, () {
-          ui.controls(.strip, "Game controls", () { play_of(&ui, model) })
-          ui.group(.stage, () {
-            ui.place(.world, "world")
-            if not model.is_played and not model.is_held and not model.has_fallen {
-              ui.group(.start_at, () { ui.button(.start, "Click to play", .play) })
+          ui.on(.drag, .grab(.code))
+          ui.group(.editor_stack, () {
+            ui.place(.editor, "editor")
+            if model.diff.is_open {
+              SiteDiffs.view(
+                &ui,
+                model.diff,
+                (look) { Class(u16(Class.diff_sheet) + u8(look)) },
+                (event) { .diff(event) },
+              )
             }
           })
         })
-        ui.section(if model.area == .talk then Class.foot else .foot_off, () { talk_of(&ui, model) })
-        ui.place(.dividers, "dividers")
+        put_pane(&ui, model, .code)
+        ui.section(if model.area == .game then Class.played else .played_off, () {
+          ui.controls(.strip, "Game controls", () { play_of(&ui, model) })
+          ui.on(.drag, .grab(.game))
+          ui.group(.stage, () {
+            ui.place(.world, "world")
+            if not model.is_played and not model.is_held and not model.has_fallen and model.loading.count == 0 {
+              ui.group(.start_at, () { ui.button(.start, "Click to play", .play) })
+            }
+            if model.loading.count > 0 { ui.group(.loading, () { ui.status(none, model.loading.shown()) }) }
+          })
+        })
+        put_pane(&ui, model, .game)
+        let is_beside = SiteDocks.box_of(model.docks, .output) != none
+        let foot: Class = if model.area == .talk then (if is_beside then .foot else .foot_apart)
+            else if is_beside then .foot_off
+            else .hidden
+        ui.section(foot, () { talk_of(&ui, model) })
+        put_pane(&ui, model, .output)
+        lines_of(&ui, model)
       })
     })
+    if model.data.is_open {
+      SiteDataSheet.view(&ui, model.data, (look) { Class(u8(Class.data_sheet) + u8(look)) }, (event) { .data(event) })
+    }
     if model.panel.is_asked { question_of(&ui, model.panel) } else if model.dialog != .nothing { dialog_of(&ui, model) }
+    if model.looks.is_open { looks_of(&ui, model.looks) }
   })
   ui.on_key(.f6, .hold)
+  ui.on_key(.f1, .commands)
+  ui.on_chord(Parts.Chord(character = 'p', held = .command | .shift), .commands)
+  if model.diff.is_open {
+    ui.on_key(.escape, .diff(.close))
+    ui.on_key(.f7, .diff(.next))
+    ui.on_chord(Parts.Chord(key = .f7, held = .shift), .diff(.last))
+  }
+}
+
+// Gives the pane that came last its place on a wide screen.
+positional fn put_pane(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model, pane: SiteDocks.Pane) {
+  if let cells = SiteDocks.box_of(model.docks, pane) { ui.place_on(.share, cells) }
+}
+
+// The lines between the panes, and where the one goes that somebody drags.
+positional fn lines_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
+  for n in 0..2u32 {
+    let cells = SiteDocks.line_of(model.docks, n) else { continue }
+    let is_upright = SiteDocks.is_upright(model.docks, n)
+    let label = if n == 0 then "Resize main panes" else "Resize stacked panes"
+    let how = Parts.Press(label = label, tip = "Drag to resize or double-click to balance")
+    ui.press_button(if is_upright then Class.divider_up else .divider_across, "", .hold_still, how)
+    ui.place_on(.share, cells)
+    ui.on(.drag, .line(n))
+    ui.on(.twice, .balance(n))
+    ui.on_key(if is_upright then .left else .up, .nudge(Nudge(line = n, by = -3)))
+    ui.on_key(if is_upright then .right else .down, .nudge(Nudge(line = n, by = 3)))
+  }
+  if not model.is_docking { return }
+  let name = SiteDocks.name_of(model.docking)
+  let text = stack(Texts.Writer(to = stack([u8; 64])))
+  if let drop = SiteDocks.drop_at(model.docks, model.docking, model.docks_at.across, model.docks_at.down) {
+    text.write(if drop.edge == none then "Swap with " else "Dock ")
+    text.write(if drop.edge == none then SiteDocks.name_of(drop.to) else name)
+    if let edge = drop.edge { text.write(" \u{B7} ") text.write(SiteDocks.side_name(edge)) }
+    ui.group(.dock_hint, () { ui.text(none, text.shortened()) })
+    if let cells = SiteDocks.box_of(drop.docks, model.docking) { ui.place_on(.share, cells) }
+  } else {
+    for part in stack(["Move ", name, " \u{B7} Drag to another pane"]) { text.write(part) }
+    ui.text(.dock_badge, text.shortened())
+    let under = sat(model.docks_at.down + 5)
+    ui.place_on(.share, Parts.Cells(column = model.docks_at.across, line = under))
+  }
+}
+
+// The button by which somebody moves a pane, and what hangs at it.
+positional fn grip_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model, pane: SiteDocks.Pane) {
+  let name = SiteDocks.name_of(pane)
+  let menu: Menu = match pane { code { .code } game { .game } output { .output } }
+  let label = stack(Texts.Writer(to = stack([u8; 64])))
+  label.write("Move ")
+  label.write(name)
+  let tip = stack(Texts.Writer(to = stack([u8; 64])))
+  for part in stack(["Drag to dock ", name, " or click for options"]) { tip.write(part) }
+  let how = Parts.Press(is_chosen = model.menu == menu, label = label.shortened(), tip = tip.shortened())
+  ui.press_button(.grip, label.shortened(), .menu(menu), how)
+  ui.on(.drag, .grab(pane))
+  if model.menu != menu { return }
+  ui.menu(.menu, label.shortened(), .menu(.nothing), () {
+    for n in 0..model.docks.count {
+      let to = SiteDocks.nth(model.docks, n)
+      if to == pane { continue }
+      let title = stack(Texts.Writer(to = stack([u8; 64])))
+      title.write("Relative to ")
+      title.write(SiteDocks.name_of(to))
+      ui.text(.menu_title, title.shortened())
+      for edge in stack([SiteDocks.Side.left, .right, .top, .bottom]) {
+        let row: [u8] = match edge { left { "Left" } right { "Right" } top { "Above" } bottom { "Below" } }
+        let says = stack(Texts.Writer(to = stack([u8; 64])))
+        says.write(row)
+        says.write(if edge == .left or edge == .right then " of " else " ")
+        says.write(SiteDocks.name_of(to))
+        let one = Dock(from = pane, to = to, edge = edge)
+        ui.press_button(.menu_row, row, .dock(one), Parts.Press(label = says.shortened()))
+      }
+      let says = stack(Texts.Writer(to = stack([u8; 64])))
+      says.write("Swap with ")
+      says.write(SiteDocks.name_of(to))
+      let swap = Dock(from = pane, to = to)
+      ui.press_button(.menu_row, "Swap", .dock(swap), Parts.Press(label = says.shortened()))
+    }
+  })
+}
+
+// The arrangements to choose from, each with its picture.
+positional fn layout_menu(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
+  ui.menu(.sheet, "Layout", .menu(.nothing), () {
+    ui.group(.sheet_part, () {
+      sheet_top(&ui, "Layout", () { })
+      for has_output in stack([false, true]) {
+        ui.group(.sheet_section, () {
+          ui.heading(.sheet_kicker, 3, if has_output then "With output" else "Code and game")
+          ui.group(.sheet_rows, () {
+            for n in 0..length(SiteDocks.presets) {
+              let preset = SiteDocks.presets[n]
+              if (preset.docks.count == 3) != has_output { continue }
+              ui.group(.dock_row, () {
+                ui.decoration(.dock_icon, () {
+                  for pane in stack([SiteDocks.Pane.code, .game, .output]) {
+                    let cells = SiteDocks.box_of(preset.docks, pane) else { continue }
+                    ui.group(
+                      match pane { code { Class.dock_code } game { .dock_game } output { .dock_output } },
+                      () { },
+                    )
+                    ui.place_on(.share, cells)
+                  }
+                })
+                let is_own = SiteDocks.is_like(preset.docks, model.docks)
+                ui.press_button(.dock_choice, preset.name, .docks(u32(n)), Parts.Press(is_chosen = is_own))
+              })
+            }
+          })
+        })
+      }
+      ui.group(.sheet_foot, () {
+        ui.text(none, "")
+        ui.button(.sheet_plain, "Reset layout", .reset_docks)
+      })
+    })
+  })
 }
 
 positional fn kept_in(model: Model) -> [u8] {
@@ -1656,7 +3586,8 @@ positional fn kept_in(model: Model) -> [u8] {
     saving { "Saving\u{2026}" }
     lost { "Not saved" }
     saved {
-      if is_own(model) or model.is_edited then "Saved in this browser"
+      if is_own(model) or model.is_edited then if model.is_app then "Saved on this device" else "Saved in this browser"
+          else if model.is_app then "Built-in world. Edits are saved on this device."
           else "Built-in world. Edits are saved in this browser."
     }
   }
@@ -1669,7 +3600,7 @@ positional fn write_problems(to: &Texts.Writer, model: Model) {
   if model.is_build_short and model.left_by_editor == 0 { to.write("+") }
 }
 
-positional fn notice_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+positional fn notice_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
   let is_told = model.notice.shown() != ""
   let is_lost = model.kept == .lost
   ui.group(if is_told or is_lost then Class.notice else .notice_off, () {
@@ -1677,7 +3608,8 @@ positional fn notice_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
       .notice_text,
       if is_told then model.notice.shown()
           else if is_lost
-          then "This tab can’t save your changes. Check for another open Puck tab or blocked browser storage."
+          then if model.is_app then "This device can’t save your changes. Check whether its storage is full."
+              else "This tab can’t save your changes. Check for another open Puck tab or blocked browser storage."
           else "",
     )
     if is_told {
@@ -1687,36 +3619,350 @@ positional fn notice_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
   })
 }
 
-positional fn bar_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
-  ui.image(.mark, "puck-48.png", "", 48, 48)
-  ui.link(.brand, "Puck", "./", false)
-  ui.heading(.headline_side, 1, "Workshop")
-  ui.group(.title, () {
-    let title = stack(Texts.Writer(to = stack([u8; 80])))
-    title.write(SiteNames.title_of(model.panel.world.shown()))
-    title.write(" \u{25BE}")
-    let label = stack(Texts.Writer(to = stack([u8; 96])))
-    for part in stack(["Switch world, current world ", SiteNames.title_of(model.panel.world.shown())]) {
-      label.write(part)
-    }
-    ui.press_button(
-      .world_button,
-      title.shortened(),
-      .switch_world,
-      Parts.Press(label = label.shortened(), tip = "Switch or manage worlds"),
-    )
+positional fn bar_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
+  ui.group(.bar_start, () {
+    ui.image(.mark, "puck-48.png", "", 48, 48)
+    ui.link(.brand, "Puck", "./", false)
+    ui.heading(.headline_side, 1, "Workshop")
+    ui.group(.title, () {
+      let title = stack(Texts.Writer(to = stack([u8; 80])))
+      title.write(SiteNames.title_of(model.panel.world.shown()))
+      title.write(" \u{25BE}")
+      let label = stack(Texts.Writer(to = stack([u8; 96])))
+      for part in stack(["Switch world, current world ", SiteNames.title_of(model.panel.world.shown())]) {
+        label.write(part)
+      }
+      let shows = model.menu == .worlds
+      let how = Parts.Press(is_chosen = shows, label = label.shortened(), tip = "Switch or manage worlds")
+      ui.press_button(.world_button, title.shortened(), .switch_world, how)
+      if shows { world_menu(&ui, model) }
+    })
     ui.text(.kept, if model.kept == .saved and not model.is_edited and not is_own(model) then "" else kept_in(model))
   })
-  ui.place(.build, "commands")
-  ui.place(.build, "export")
-  ui.controls(.export_sheet, "Export", () { if model.shows_export { ways_out(&ui, model) } })
-  ui.place(.side, "layout")
-  ui.place(.build, "settings")
-  ui.place(.build, "help")
-  ui.controls(.dialog, "Help", () { if model.shows_help { help_of(&ui) } })
+  ui.group(.commands_at, () {
+    let shows = model.menu == .commands
+    let how = Parts.Press(is_chosen = shows, label = "Command palette", tip = "Command palette", keys = "F1")
+    ui.press_button(.commands, "Commands", .commands, how)
+    if shows { palette_of(&ui, model) }
+  })
+  ui.group(.bar_end, () { buttons_of(&ui, model) })
 }
 
-positional fn files_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+// The buttons at the end of the bar, each with what hangs at it.
+positional fn buttons_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
+  let shows = model.menu
+  let is_ready = model.download.count > 0
+  let is_busy = model.exporting.count > 0
+  let class: Class = if is_busy then .exports_busy
+      else if is_ready then .exports_ready
+      else if model.export_error.count > 0 then .exports_failed
+      else .exports
+  let text = if is_busy then "Building" else if is_ready then "Ready" else "Export"
+  let tip = if is_busy then model.exporting.shown()
+      else if is_ready then model.download.shown()
+      else if model.export_error.count > 0 then model.export_error.shown()
+      else "Build a game, copy a link or save source files"
+  let label = stack(Texts.Writer(to = stack([u8; 640])))
+  label.write("Export")
+  if class != .exports { label.write(" \u{B7} ") label.write(tip) }
+  let how = Parts.Press(is_chosen = shows == .export, label = label.shortened(), tip = tip)
+  ui.press_button(class, text, .menu(.export), how)
+  if shows == .export {
+    ui.menu(.export_sheet, "Export", .menu(.nothing), () { ui.group(.sheet_part, () { ways_out(&ui, model) }) })
+  }
+  ui.press_button(.layouts, "Layout", .menu(.layout), Parts.Press(is_chosen = shows == .layout, tip = "Arrange panes"))
+  if shows == .layout { layout_menu(&ui, model) }
+  ui.press_button(
+    .settings,
+    "Settings",
+    .menu(.settings),
+    Parts.Press(is_chosen = shows == .settings, tip = "Workshop settings"),
+  )
+  if shows == .settings {
+    ui.menu(.sheet, "Settings", .menu(.nothing), () { ui.group(.sheet_part, () { settings_of(&ui, model) }) })
+  }
+  let help = Parts.Press(is_chosen = shows == .help, tip = "Keyboard shortcuts and language help")
+  ui.press_button(.helps, "Help", .menu(.help), help)
+  if shows == .help { ui.menu(.sheet, "Help", .menu(.nothing), () { ui.group(.sheet_part, () { help_of(&ui) }) }) }
+}
+
+// The commands of the editor, with a field over them in the place of the button. The field keeps the keys.
+positional fn palette_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
+  ui.menu_over(.palette, "Command palette", .menu(.nothing), () {
+    let all = Parts.Field(
+      value = model.find.shown(),
+      entry = .search,
+      name = "command",
+      hint = "Search commands\u{2026}",
+      label = "Command palette",
+      is_first = true,
+    )
+    ui.field(.palette_find, .find_command, all)
+    ui.on_key(.up, .command_up)
+    ui.on_key(.down, .command_down)
+    ui.on_key(.enter, .take_command)
+    ui.on_key(.escape, .menu(.nothing))
+    if command_count(model) == 0 {
+      let text = Texts.trimmed(model.commands.shown())
+      if text != "" { ui.status(.menu_says, text) }
+    }
+    if command_count(model) > 0 {
+      ui.offers(.palette_rows, "Commands", () {
+        let r = stack(Texts.Cursor(rest = model.commands.shown()))
+        var n: u32 = 0
+        while r.rest != "" bound 1024 {
+          let line = stack(Texts.Cursor(rest = r.read_line()))
+          let title = line.read_part('\t')
+          let is_own = n == model.command
+          ui.offer(if is_own then Class.palette_chosen else .palette_row, n + 1, .command(n), is_own, () {
+            ui.text(.change_names, title)
+            if line.rest != "" { ui.text(.key, line.rest) }
+          })
+          if is_own { ui.show_by(n + 1) }
+          n = sat(n + 1)
+        }
+      })
+    }
+  })
+}
+
+// What a sheet begins with. [inside] comes between its [title] and the button that closes it.
+positional fn sheet_top(ui: &Parts.Ui(Class, Event, most_parts, 458752), title: [u8], inside: fn()) {
+  ui.group(.sheet_head, () {
+    ui.heading(.sheet_title, 2, title)
+    inside()
+    ui.group(.end, () { ui.button(.sheet_close, "Close", .close_sheet) })
+  })
+}
+
+positional fn settings_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
+  sheet_top(&ui, "Settings", () { })
+  ui.group(.sheet_section, () {
+    ui.heading(.sheet_kicker, 3, "Editor")
+    ui.group(.sheet_rows, () {
+      set_row(&ui, model, .expands, "Expand hover cards", "Show full declarations when you hover over code.")
+      set_row(&ui, model, .maps, "Show minimap", "Show a code overview when the editor has room.")
+    })
+  })
+  ui.group(.sheet_section, () {
+    ui.heading(.sheet_kicker, 3, "Preview")
+    ui.group(.sheet_rows, () {
+      set_row(&ui, model, .waits, "Start games paused", "Applies when you open or restart a world.")
+    })
+  })
+  if model.tools.count > 0 or model.is_own_workshop or model.has_own_workshop or model.has_built or model.has_log {
+    ui.group(.sheet_section, () {
+      ui.heading(.sheet_kicker, 3, "Website")
+      if model.tools.count > 0 { ui.status(.tool_says, model.tools.shown()) }
+      ui.group(.sheet_rows, () {
+        let is_busy = model.build == .runs or model.build == .can_stop
+        if model.is_own_workshop or model.has_own_workshop {
+          ui.press_button(
+            .sheet_plain,
+            if model.is_own_workshop then "Open the original workshop" else "Open your workshop",
+            .act(.other_workshop),
+            Parts.Press(is_disabled = is_busy),
+          )
+        }
+        if model.has_built { ui.button(.sheet_plain, "Save compiler (.wasm)", .act(.save_compiler)) }
+        if model.has_log and model.build != .can_stop { ui.button(.sheet_plain, "Save build log", .act(.save_log)) }
+      })
+    })
+  }
+  // An app has no menu of its own for a right click.
+  if not model.is_app {
+    ui.group(.sheet_section, () {
+      ui.heading(.sheet_kicker, 3, "Right-click")
+      ui.group(.sheet_rows, () {
+        set_row(
+          &ui,
+          model,
+          .native,
+          "Use browser context menu",
+          "Applies to code and files. Shift + right-click always opens the browser menu.",
+        )
+      })
+    })
+  }
+  ui.group(.sheet_foot, () {
+    ui.status(
+      .set_says,
+      if model.is_app then "Saved on this device"
+          else if model.forgets_sets then "Only for this tab"
+          else "Saved in this browser",
+    )
+    ui.button(.sheet_plain, "Restore defaults", .reset_sets)
+  })
+}
+
+positional fn set_row(
+  ui: &Parts.Ui(Class, Event, most_parts, 458752),
+  model: Model,
+  what: Setting,
+  name: [u8],
+  says: [u8],
+) {
+  ui.label(.set_row, () {
+    ui.text(.set_name, name)
+    ui.toggle(.set_toggle, .set(what), name, model.sets[what])
+    ui.text(.set_says, says)
+  })
+}
+
+// The worlds to turn to, and what can be done with them.
+positional fn world_menu(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
+  ui.menu(.menu_wide, "Switch world", .menu(.nothing), () {
+    let all = Parts.Field(
+      value = model.find.shown(),
+      entry = .search,
+      name = "world-search",
+      hint = "Find a world",
+      label = "Find a world",
+    )
+    ui.field(.menu_find, .find, all)
+    ui.on_key(.enter, .first_world)
+    ui.on_key(.escape, .menu(.nothing))
+    let part = Texts.trimmed(model.find.shown())
+    if part == "" {
+      ui.button(.menu_row, "New world\u{2026}", .ask(.create))
+      ui.button(.menu_row, "Import\u{2026}", .ask(.take))
+      if not model.is_app {
+        ui.button(.menu_row, "Open from GitHub\u{2026}", .act(.open_repository))
+        ui.button(.menu_row, "Publish or sync with GitHub\u{2026}", .act(.publish))
+      }
+      ui.button(.menu_row, "Copy world\u{2026}", .ask(.copy))
+      ui.button(.menu_row, "Manage worlds\u{2026}", .ask(.worlds))
+    }
+    var found = false
+    for is_own in stack([true, false]) {
+      let names = if is_own then model.own.shown() else model.panel.worlds.shown()
+      if part == "" and names != "" {
+        line_in(&ui)
+        ui.text(.menu_title, if is_own then "Your worlds" else "Built-in worlds")
+      }
+      var last: Turn? = following(names, "")
+      while last != none bound 1024 {
+        let one = last else Turn()
+        let title = SiteNames.title_of(one.name)
+        if matches_file(title, part) or matches_file(one.name, part) {
+          found = true
+          ui.button(
+            if one.name == model.panel.world.shown() then Class.menu_current else .menu_row,
+            title,
+            if is_own then Event.own_world(one.line) else .world(one.line),
+          )
+        }
+        last = following(names, one.name)
+      }
+    }
+    if not found { ui.text(.menu_title, "No matching worlds") }
+  })
+}
+
+// What can be done with the source [path], and from the button over the code the other sources.
+positional fn file_menu(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model, path: [u8]) {
+  let files = model.panel.files.shown()
+  let is_here = Texts.starts_with(text = path, front = "/worlds/") and SiteNames.has_line(files, path)
+  let label = stack(Texts.Writer(to = stack([u8; 288])))
+  label.write("File actions for ")
+  label.write(Texts.last_part(path, '/'))
+  ui.menu(.menu, label.shortened(), .menu(.nothing), () {
+    if model.menu == .files {
+      ui.press_button(.menu_row, "Go to file\u{2026}", .act(.find_file), Parts.Press(keys = "Ctrl+P"))
+      if is_here and model.scope.shown() == "" {
+        line_in(&ui)
+        let r = stack(Texts.Cursor(rest = files))
+        var n: u32 = 0
+        while r.rest != "" bound 1024 {
+          let one = r.read_part('\n')
+          ui.button(if one == path then Class.menu_current else .menu_row, Texts.last_part(one, '/'), .file(n))
+          n += 1
+        }
+      }
+    } else {
+      ui.button(.menu_row, "Open", .file(model.menu_row))
+    }
+    line_in(&ui)
+    ui.button(.menu_row, "Copy path", .act(.copy_path))
+    ui.button(.menu_row, "Download file", .act(.download_file))
+    if is_here {
+      line_in(&ui)
+      ui.button(.menu_row, "Rename\u{2026}", .act(.rename_file))
+    }
+    if is_here and is_own(model) {
+      let is_last = not Texts.contains(text = files, part = "\n")
+      let how = Parts.Press(is_disabled = is_last, tip = if is_last then "A world needs at least one file." else "")
+      ui.press_button(.menu_risky, "Delete\u{2026}", .act(.delete_file), how)
+    }
+  })
+}
+
+// A line between the rows of a menu.
+positional fn line_in(ui: &Parts.Ui(Class, Event, most_parts, 458752)) {
+  ui.group(.menu_gap, () { ui.group(.menu_line, () { }) })
+}
+
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_worlds(model = &model, all = "cells\npinball")
+  hear_world(model = &model, name = "cells")
+  update(model = &model, event = .switch_world, value = "", do = &do)
+  model.menu == .worlds
+  update(model = &model, event = .find, value = "pin", do = &do)
+  let ui = stack(Parts.Ui(Class, Event, most_parts, 458752))
+  bar_of(&ui, model)
+  not ui.short and not ui.misplaced
+  count(for i in 0..ui.count where ui.parts[i].is_beside) == 1
+  count(for i in 0..ui.count where ui.classes[i] == .menu_row) == 1
+  update(model = &model, event = .first_world, value = "", do = &do)
+  model.menu == .nothing and model.panel.world.shown() == "pinball" and model.is_sent
+}
+
+// The editor says its commands, also for a key of its own. A press outside the list leaves it, and a choice does not.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_commands(model = &model, all = "Undo\tCtrl+Z\nRedo\t\n")
+  model.menu == .commands and command_count(model) == 2
+  update(model = &model, event = .command_up, value = "", do = &do)
+  model.command == 1
+  update(model = &model, event = .command_down, value = "", do = &do)
+  model.command == 0
+  update(model = &model, event = .find_command, value = "zz", do = &do)
+  hear_commands(model = &model, all = "No matching commands")
+  command_count(model) == 0 and model.find.shown() == "zz"
+  update(model = &model, event = .take_command, value = "", do = &do)
+  model.menu == .commands and not model.is_sent
+  update(model = &model, event = .menu(.nothing), value = "", do = &do)
+  model.leaves_commands
+  hear_commands(model = &model, all = "Undo\tCtrl+Z")
+  update(model = &model, event = .take_command, value = "", do = &do)
+  model.menu == .nothing and model.is_sent and not model.leaves_commands
+}
+
+// Who drags the output to the left of the code has it there, and who lets go elsewhere has all as it was.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  update(model = &model, event = .grab(.output), value = "5 50 1", do = &do)
+  model.is_docking and not model.is_arranged and model.docks == SiteDocks.Docks()
+  let ui = stack(Parts.Ui(Class, Event, most_parts, 458752))
+  view(ui = &ui, model = model)
+  not ui.short and not ui.misplaced
+  count(for i in 0..ui.count where ui.classes[i] == .dock_hint) == 1
+  update(model = &model, event = .grab(.output), value = "5 50 0", do = &do)
+  not model.is_docking and model.docks == SiteDocks.Docks()
+  update(model = &model, event = .grab(.output), value = "5 50 2", do = &do)
+  model.is_arranged and model.docks.first == .game
+  update(model = &model, event = .reset_docks, value = "", do = &do)
+  update(model = &model, event = .line(0), value = "40 10 1", do = &do)
+  model.docks.main == 40 and not model.is_arranged
+  update(model = &model, event = .line(0), value = "45 10 0", do = &do)
+  model.docks == SiteDocks.Docks()
+}
+
+positional fn files_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
   let scope = model.scope.shown()
   ui.group(.strip, () {
     ui.pick(.scope, .browse, "source-scope", "Source files", () {
@@ -1742,7 +3988,20 @@ positional fn files_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
       ),
     )
   })
-  ui.place(.build, "source-status")
+  if scope != "" and model.sources_say.count > 0 { ui.status(.menu_says, model.sources_say.shown()) }
+  if model.shows_changes { changes_of(&ui, model) } else { tree_of(&ui, model) }
+  ui.controls(.file_tabs, "File browser", () {
+    let many = u64(count(for c in model.changes.shown() where c == '\n')) + (if model.changes.count > 0 then 1 else 0)
+    let text = stack(Texts.Writer(to = stack([u8; 32])))
+    text.write("Changes")
+    if many > 0 { text.write("  ") text.write_number(many) }
+    ui.press_button(.file_tab, "Files", .files_tab, Parts.Press(is_chosen = not model.shows_changes))
+    ui.press_button(.change_tab, text.shortened(), .changes_tab, Parts.Press(is_chosen = model.shows_changes))
+  })
+}
+
+positional fn tree_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
+  let scope = model.scope.shown()
   ui.controls(.files, "Files", () {
     let all = if scope == "" then model.panel.files.shown() else model.catalog.shown()
     let tree = stack(FileTree(lines = Texts.Cursor(rest = all)))
@@ -1757,22 +4016,23 @@ positional fn files_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
       )
     }
   })
+  ui.walk_by_arrows()
 }
 
 example {
   let model = stack(Model)
-  update(model = &model, event = .browse, value = "std")
-  let bar = stack(Parts.Ui(Class, Event, 3000, 458752))
-  hear_sheet(model = &model, name = "export", visible = true)
+  let do = stack(Requests.Wants(Event))
+  update(model = &model, event = .browse, value = "std", do = &do)
+  let bar = stack(Parts.Ui(Class, Event, most_parts, 458752))
+  update(model = &model, event = .menu(.export), value = "", do = &do)
   bar_of(&bar, model)
-  count(for i in 0..bar.count where bar.parts[i].kind == .dialog) == 0
-  count(for i in 0..bar.count where bar.classes[i] == .first and bar.events[i] == .sources_out) == 1
+  count(for i in 0..bar.count where bar.parts[i].kind == .dialog) == 1
+  count(for i in 0..bar.count where bar.classes[i] == .export_go and bar.events[i] == .sources_out) == 1
   not bar.short and not bar.misplaced
-  count(for i in 0..bar.count where bar.parts[i].kind == .place and bar.text_of(bar.parts[i].name) == "build") == 0
-  let code = stack(Parts.Ui(Class, Event, 3000, 458752))
+  let code = stack(Parts.Ui(Class, Event, most_parts, 458752))
   source_bar(&code, model)
-  count(for i in 0..code.count where code.parts[i].kind == .place and code.text_of(code.parts[i].name) == "build") == 1
-  let files = stack(Parts.Ui(Class, Event, 3000, 458752))
+  count(for i in 0..code.count where code.parts[i].has_event and code.events[i] == .build) == 1
+  let files = stack(Parts.Ui(Class, Event, most_parts, 458752))
   files_of(&files, model)
   not files.short and not files.misplaced
   let choices = stack(Texts.Writer(to = stack([u8; 64])))
@@ -1784,10 +4044,83 @@ example {
     }
   }
   choices.shortened() == "Compiler\nStandard library\nWorkshop\nWorld files\n"
-  count(for i in 0..files.count where files.parts[i].kind == .place
-      and files.text_of(files.parts[i].name) == "build") == 0
-  count(for i in 0..files.count where files.parts[i].kind == .place
-      and files.text_of(files.parts[i].name) == "source-status") == 1
+  hear_sources(model = &model, text = "Loading sources\u{2026}")
+  let waits = stack(Parts.Ui(Class, Event, most_parts, 458752))
+  files_of(&waits, model)
+  count(for i in 0..waits.count where waits.classes[i] == .menu_says) == 1
+}
+
+// What somebody changed, one file below the other.
+positional fn changes_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
+  let scope = model.scope.shown()
+  let part = model.filter.shown()
+  ui.controls(.files, "Changes", () {
+    ui.text(
+      .changes_note,
+      if scope != "" then "Compared with bundled sources"
+          else if is_own(model) then "Changes made in this tab"
+          else "Compared with the built-in world",
+    )
+    var found = false
+    let r = stack(Texts.Cursor(rest = model.changes.shown()))
+    var n: u32 = 0
+    while r.rest != "" bound 4096 {
+      let line = r.read_part('\n')
+      let mark = line[0] else ' '
+      let path = line[2..] else ""
+      let name = Texts.last_part(path, '/')
+      let index = n
+      n = sat(n + 1)
+      if not matches_file(if scope == "" then name else path, part) { continue }
+      found = true
+      let is_shown = model.diff.is_open and model.diff.path.shown() == path
+      let is_asked = model.menu == .change and model.menu_row == index
+      let state: [u8] = if mark == 'A' then "Added" else if mark == 'D' then "Deleted" else "Modified"
+      ui.group(if is_shown then Class.change_chosen else .change, () {
+        ui.group(.change_names, () {
+          let tip = stack(Texts.Writer(to = stack([u8; 300])))
+          for piece in stack([path, "\n", state]) { tip.write(piece) }
+          let how = Parts.Press(is_chosen = is_shown, tip = tip.shortened())
+          ui.press_button(.change_name, name, .change(index), how)
+          if not model.sets[.native] { ui.on(.options, .asks_change(index)) }
+          if scope != "" {
+            let folder = path[1..sat(length(path) - length(name) - 1)] else ""
+            ui.text(.change_folder, folder)
+          }
+        })
+        ui.group(.change_more, () {
+          let class: Class = if mark == 'A' then .mark_added else if mark == 'D' then .mark_gone else .mark_changed
+          ui.text(class, stack([mark]))
+          let label = stack(Texts.Writer(to = stack([u8; 288])))
+          label.write("Actions for ")
+          label.write(name)
+          let how = Parts.Press(is_chosen = is_asked, label = label.shortened())
+          ui.press_button(.more, "\u{22EF}", .change_options(index), how)
+          if is_asked { change_menu(&ui, model, path, mark) }
+        })
+      })
+    }
+    if not found {
+      ui.group(.changes_none, () {
+        ui.text(.changes_sign, "")
+        ui.text(.changes_head, if n > 0 then "No matching changes" else "No changes")
+        ui.status(none, if n > 0 then "Try a different file name." else "Edited files will appear here.")
+      })
+    }
+  })
+  ui.walk_by_arrows()
+}
+
+// What can be done with a file that somebody changed.
+positional fn change_menu(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model, path: [u8], mark: u8) {
+  ui.menu(.menu, "File actions", .menu(.nothing), () {
+    ui.button(.menu_row, "Show changes", .act(.compare))
+    if mark != 'D' { ui.button(.menu_row, "Open file", .act(.open_changed)) }
+    ui.button(.menu_risky, "Revert changes\u{2026}", .act(.revert))
+    line_in(&ui)
+    ui.button(.menu_row, "Copy path", .act(.copy_path))
+    if mark != 'D' { ui.button(.menu_row, "Download file", .act(.download_file)) }
+  })
 }
 
 // The catalog is in directory order. Even a filtered file consumes its original event index.
@@ -1798,7 +4131,7 @@ struct FileTree {
 }
 
 positional fn files_below(
-  ui: &Parts.Ui(Class, Event, 3000, 458752),
+  ui: &Parts.Ui(Class, Event, most_parts, 458752),
   model: Model,
   tree: &FileTree,
   parent: [u8],
@@ -1816,10 +4149,41 @@ positional fn files_below(
     if rest.rest != "" {
       let front = path[0..length(path) - length(rest.rest)] else { ui.short = true return }
       let label = path[length(path) - start..length(front) - 1] else { ui.short = true return }
-      let branch = ui.open_details(none, parent == "/") else { return }
+      let is_top = parent == "/"
+      let files = files_in(tree.lines.rest, front, scope, model.filter.shown())
+      if files.shown == 0 {
+        while Texts.starts_with(text = Texts.nth_part(tree.lines.rest, '\n', 0), front = front) bound 3000 {
+          let _ = tree.lines.read_part('\n')
+          tree.index = sat(tree.index + 1)
+        }
+        continue
+      }
+      let all = ui.open_group(if is_top then Class.tree else .tree_deeper) else { return }
+      let is_open = Texts.trimmed(model.filter.shown()) != "" or is_folder_open(model, front, is_top)
+      let branch = ui.open_details(none, is_open) else { return }
+      ui.on(.open, .fold(Folder(file = tree.index, bytes = u32(min(length(front), 65535)))))
       ui.summary(.folder, label)
+      if is_top and scope == "" and not model.sets[.native] { ui.on(.options, .asks_world) }
+      let inside = ui.open_group(.branch) else { return }
+      ui.group(.tree_guide, () { ui.group(.tree_line, () { }) })
+      let rows = ui.open_group(.branch_rows) else { return }
       files_below(&ui, model, &tree, front)
-      ui.close_details(branch)
+      for one in stack([rows, inside, branch]) { ui.close(one) }
+      ui.group(.tree_tools, () {
+        let many = stack(Texts.Writer(to = stack([u8; 12])))
+        many.write_number(files.shown)
+        ui.text(.tree_count, many.shortened())
+        if is_top and scope == "" {
+          let does = stack(Texts.Writer(to = stack([u8; 288])))
+          does.write("Actions for ")
+          does.write(label)
+          let shows = model.menu == .world
+          let how = Parts.Press(is_chosen = shows, label = does.shortened())
+          ui.press_button(.world_actions, "\u{22EF}", .world_options, how)
+          if shows { world_actions(&ui, model) }
+        }
+      })
+      ui.close(all)
       continue
     }
     let index = tree.index
@@ -1833,7 +4197,7 @@ positional fn files_below(
     let name = stack(Texts.Writer(to = stack([u8; 272])))
     name.write(file)
     if wrong > 0 { name.write("  (") name.write_number(wrong) name.write(")") }
-    ui.group(.file_row, () {
+    ui.group(if shows then Class.file_row_shown else .file_row, () {
       ui.press_button(
         if wrong > 0 then Class.source_wrong else Class.source,
         name.shortened(),
@@ -1841,17 +4205,42 @@ positional fn files_below(
         Parts.Press(is_chosen = shows, tip = path),
       )
       if shows { ui.show_by(1) }
+      if not model.sets[.native] { ui.on(.options, .asks_row(index)) }
       let label = stack(Texts.Writer(to = stack([u8; 288])))
       label.write("Actions for ")
       label.write(file)
-      ui.press_button(
-        .more,
-        "\u{22EF}",
-        .options(index),
-        Parts.Press(label = label.shortened(), tip = label.shortened()),
-      )
+      let is_asked = model.menu == .file and model.menu_row == index
+      let how = Parts.Press(is_chosen = is_asked, label = label.shortened(), tip = label.shortened())
+      ui.press_button(.more, "\u{22EF}", .options(index), how)
+      if is_asked { file_menu(&ui, model, path) }
     })
   }
+}
+
+// How many files of `lines` lie in the folder `front` and match the filter.
+struct InFolder { shown: u32 = 0 }
+positional fn files_in(lines: [u8], front: [u8], scope: [u8], filter: [u8]) -> InFolder {
+  let r = stack(Texts.Cursor(rest = lines))
+  var n: u32 = 0
+  while r.rest != "" bound 3000 {
+    let path = r.read_part('\n')
+    if not Texts.starts_with(text = path, front = front) { break }
+    if matches_file(if scope == "" then Texts.last_part(path, '/') else path, filter) { n = sat(n + 1) }
+  }
+  return InFolder(shown = n)
+}
+
+// What can be done with the world whose files show.
+positional fn world_actions(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
+  let label = stack(Texts.Writer(to = stack([u8; 96])))
+  label.write("World actions for ")
+  label.write(SiteNames.title_of(model.panel.world.shown()))
+  ui.menu(.menu, label.shortened(), .menu(.nothing), () {
+    ui.button(.menu_row, "Rename\u{2026}", .act(.rename_world))
+    ui.button(.menu_row, "Copy world\u{2026}", .ask(.copy))
+    line_in(&ui)
+    ui.button(.menu_row, "Manage worlds\u{2026}", .ask(.worlds))
+  })
 }
 
 positional fn matches_file(file: [u8], filter: [u8]) -> bool {
@@ -1864,8 +4253,8 @@ example {
   not matches_file("ice.puck", "fire")
 }
 
-positional fn source_bar(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
-  ui.place(.side, "move-code")
+positional fn source_bar(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
+  grip_of(&ui, model, .code)
   ui.group(.side, () {
     let tip = if model.hides_files then "Show files" else "Hide files"
     ui.press_button(
@@ -1877,18 +4266,58 @@ positional fn source_bar(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model
   })
   let path = model.panel.file.shown()
   let file = Texts.last_part(path, '/')
-  ui.press_button(
-    .current,
-    if file == "" then "Files" else file,
-    .switch_file,
-    Parts.Press(is_disabled = file == "", tip = "Switch files or manage this file"),
-  )
-  ui.place(.build, "editing")
-  ui.place(.build, "build")
+  let shown = stack(Texts.Writer(to = stack([u8; 300])))
+  shown.write(if file == "" then "Files" else file)
+  shown.write("  \u{25BE}")
+  let shows = model.menu == .files
+  let how = Parts.Press(is_disabled = file == "", is_chosen = shows, tip = "Switch files or manage this file")
+  ui.press_button(.current, shown.shortened(), .switch_file, how)
+  if not model.sets[.native] and file != "" { ui.on(.options, .asks_file) }
+  if shows { file_menu(&ui, model, path) }
+  if model.has_fingers and model.can_edit and file != "" {
+    let tip = if model.is_editing then "Hide keyboard and browse code" else "Edit code at the cursor"
+    let class: Class = if model.is_editing then .edit_done else .edit
+    ui.press_button(class, if model.is_editing then "Done" else "Edit", .edit, Parts.Press(tip = tip))
+  }
+  build_of_world(&ui, model)
 }
 
-positional fn play_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
-  ui.place(.side, "move-game")
+// The button that builds the world, which is also the one to stop that, and what came of it.
+positional fn build_of_world(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
+  let says: [u8] = match model.build {
+    nothing { "" }
+    runs, can_stop { "Building\u{2026}" }
+    good { "Succeeded" }
+    bad { "Build failed" }
+    waits { "Edits pending" }
+    over { "Cancelled" }
+  }
+  ui.status(
+    match model.build {
+      good { Class.build_good }
+      bad { .build_bad }
+      runs, can_stop { .build_runs }
+      else { .build_says }
+    },
+    says,
+  )
+  let can_stop = model.build == .can_stop
+  let tip = stack(Texts.Writer(to = stack([u8; 640])))
+  tip.write(if can_stop then "Cancel the build"
+      else if model.build == .runs then "Building the current world"
+      else if model.is_app then "Build the current world again"
+      else "Rebuild the current world, with your edits of the website’s own sources")
+  if model.tools.count > 0 and not can_stop and model.build != .runs { tip.write("\n") tip.write(model.tools.shown()) }
+  let class: Class = if model.build == .bad then .build_failed
+      else if model.has_drafts then .build_draft
+      else if model.has_own_compiler then .build_custom
+      else .build_button
+  let how = Parts.Press(is_disabled = model.build == .runs, tip = tip.shortened())
+  ui.press_button(class, if can_stop then "Cancel" else "Build", if can_stop then Event.end_build else .build, how)
+}
+
+positional fn play_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
+  grip_of(&ui, model, .game)
   let hold_tip = if model.is_held then "Resume (F6)" else "Pause and return to code (F6)"
   ui.press_button(
     if model.is_held then Class.held else Class.play,
@@ -1897,7 +4326,7 @@ positional fn play_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
     Parts.Press(tip = hold_tip),
   )
   ui.press_button(.restart, "Restart", .again, Parts.Press(label = "Restart", tip = "Restart and discard this run"))
-  ui.place(.build, "speed")
+  pace_of(&ui, model)
   if model.is_held { ui.press_button(.step, "Step", .step, Parts.Press(label = "Step", tip = "Step one tick")) }
   if model.panel.has_data {
     ui.press_button(.data, "Data", .panel(.data), Parts.Press(label = "Data", tip = "Restart with new files or text"))
@@ -1922,6 +4351,40 @@ positional fn play_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
   ui.press_button(.fullscreen, "Full screen", .fill, Parts.Press(label = "Full screen", tip = "Full screen"))
 }
 
+positional fn pace_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
+  let shows = model.menu == .speed
+  let text = stack(Texts.Writer(to = stack([u8; 32])))
+  write_pace(&text, model.pace)
+  text.write(" \u{25BE}")
+  let label = stack(Texts.Writer(to = stack([u8; 32])))
+  label.write("Preview speed ")
+  write_pace(&label, model.pace)
+  let how = Parts.Press(is_chosen = shows, label = label.shortened(), tip = "Preview speed")
+  ui.press_button(.pace, text.shortened(), .menu(.speed), how)
+  if not shows { return }
+  ui.menu(.menu, "Preview speed", .menu(.nothing), () {
+    ui.text(.menu_title, "Preview speed")
+    for hundredths in paces {
+      let row = stack(Texts.Writer(to = stack([u8; 32])))
+      write_pace(&row, hundredths)
+      if hundredths == normal_pace { row.write("  \u{B7}  Normal") }
+      ui.button(if hundredths == model.pace then Class.menu_current else .menu_row, row.shortened(), .pace(hundredths))
+    }
+    line_in(&ui)
+    ui.text(.menu_title, "Custom speed (0.1\u{2013}4\u{D7})")
+    ui.form(.speed_form, "", .send_pace, () {
+      let own = Parts.Field(
+        value = model.own_pace.shown(),
+        name = "custom-rate",
+        label = "Custom speed (0.1\u{2013}4\u{D7})",
+      )
+      ui.field(.speed_field, .write_pace, own)
+      ui.press_send(.speed_go, "Apply", Parts.Press())
+    })
+    if model.is_no_pace { ui.status(.menu_says, "Write a number from 0.1 to 4.") }
+  })
+}
+
 // The number in `cells: 60 frames a second`.
 positional fn rate_in(text: [u8]) -> [u8] {
   let r = stack(Texts.Cursor(rest = text))
@@ -1934,12 +4397,12 @@ example {
   rate_in("cells: 60 frames a second") == "60" and rate_in("") == ""
 }
 
-positional fn talk_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+positional fn talk_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
   let fixes = fix_count(model)
   let has_fixes = fixes > 0 and not model.shows_log
   // A narrow screen has these two in its switch.
   ui.controls(if has_fixes then Class.strip else Class.strip_game, "Build output", () {
-    ui.place(.side, "move-output")
+    grip_of(&ui, model, .output)
     ui.group(.tabs, () {
       let title = stack(Texts.Writer(to = stack([u8; 32])))
       write_problems(&title, model)
@@ -1955,6 +4418,7 @@ positional fn talk_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
       ui.press_button(.act, title.shortened(), .fix, Parts.Press(tip = "Apply the compiler’s suggested fixes"))
     }
   })
+  ui.on(.drag, .grab(.output))
   if model.shows_log {
     log_of(&ui, model.panel)
     let how = Parts.Field(
@@ -1989,7 +4453,7 @@ positional fn talk_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
   }
 }
 
-positional fn problem_of(ui: &Parts.Ui(Class, Event, 3000, 458752), one: Problem, n: u32) {
+positional fn problem_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), one: Problem, n: u32) {
   let place = stack(Texts.Writer(to = stack([u8; 128])))
   place.write(Texts.last_part(one.file.shown(), '/'))
   place.write(":")
@@ -2008,7 +4472,7 @@ positional fn problem_of(ui: &Parts.Ui(Class, Event, 3000, 458752), one: Problem
   })
 }
 
-positional fn log_of(ui: &Parts.Ui(Class, Event, 3000, 458752), own: Panel.Model) {
+positional fn log_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), own: Panel.Model) {
   ui.log(.log, "Compiler and game output", () {
     for n in 0..own.said.count {
       let class: Class? = match Logs.kind_at(own.said, n) { own { .own } wrong { .wrong } else { none } }
@@ -2019,7 +4483,7 @@ positional fn log_of(ui: &Parts.Ui(Class, Event, 3000, 458752), own: Panel.Model
 
 // ---- The dialogs
 
-positional fn dialog_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+positional fn dialog_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
   match model.dialog {
     nothing { }
     worlds { ui.dialog(.dialog_wide, "Worlds", .close, () { worlds_of(&ui, model) }) }
@@ -2107,17 +4571,33 @@ positional fn dialog_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
         "Reset",
       )
     }
+    revert {
+      let mark = mark_in(model, model.from.shown())
+      sure(
+        &ui,
+        model,
+        title_of(
+          if mark == 'D' then "Restore " else if mark == 'A' then "Remove " else "Revert ",
+          model,
+          &stack(Parts.Written(96)),
+        ),
+        if mark == 'D' then "This restores the deleted file from the original version."
+            else if mark == 'A' then "This file was added. Reverting will remove it and its contents."
+            else "This replaces your edits to this file with the original version. Other files stay as they are.",
+        if mark == 'D' then "Restore file" else if mark == 'A' then "Remove file" else "Revert changes",
+      )
+    }
   }
 }
 
-positional fn head_of(ui: &Parts.Ui(Class, Event, 3000, 458752), title: [u8], is_busy: bool) {
+positional fn head_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), title: [u8], is_busy: bool) {
   ui.group(.row, () {
     ui.heading(.headline, 2, title)
     ui.group(.end, () { ui.press_button(.second, "Close", .close, Parts.Press(is_disabled = is_busy)) })
   })
 }
 
-positional fn worlds_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+positional fn worlds_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
   ui.group(.list, () {
     head_of(&ui, "Worlds", false)
     ui.group(.buttons, () {
@@ -2161,7 +4641,7 @@ positional fn worlds_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
   })
 }
 
-positional fn world_row(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model, name: [u8], event: Event) {
+positional fn world_row(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model, name: [u8], event: Event) {
   ui.item(.world_line, 0, () {
     ui.press_button(
       .world_row,
@@ -2192,25 +4672,24 @@ example {
 // What a game without a system lacks (`spec/uefi.md` §2, §3.5, §3.7, §3.8), for who chooses before it is built.
 const uefi_limits: [u8] = "The game is unsigned and requires Secure Boot to be off. The CPU draws the graphics. There’s no sound. Turn off the PC to quit. Shutting down during a save can corrupt it."
 
-positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+positional fn ways_out(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
   let running = model.exporting.count > 0
   let how = Parts.Press(is_disabled = model.is_busy or running)
   let target = model.target
   let has_error = target != .source and error_count(model) > 0
-  ui.group(.row, () {
-    ui.heading(.headline, 2, "Export")
+  sheet_top(&ui, "Export", () {
     ui.text(
       .export_world,
       SiteNames.title_of(if running or model.download.count > 0 then model.export_world.shown()
           else model.panel.world.shown()),
     )
-    ui.button(.sheet_close, "Close", .close_sheet)
   })
   if model.download.count > 0 {
     ui.group(.export_ready, () {
+      ui.text(.export_done, "")
       ui.heading(.headline, 3, "Your build is ready")
       ui.status(.quiet, model.download.shown())
-      ui.paragraph(.quiet, match target {
+      ui.paragraph(.export_says, match target {
         windows { "Extract the ZIP and open launcher.exe. Keep the game files in the same folder." }
         linux { "Extract the ZIP and run ./launcher from the game folder." }
         uefi {
@@ -2227,7 +4706,7 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
     return
   }
   ui.group(.export_build, () {
-    ui.heading(.headline, 3, "Export target")
+    ui.heading(.export_title, 3, "Export target")
     ui.controls(.export_targets, "Export target", () {
       ui.press_button(
         .for_source,
@@ -2262,25 +4741,25 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
     })
     if model.exporting.count > 0 {
       ui.group(.export_running, () {
-        ui.status(.quiet, model.exporting.shown())
+        ui.status(.export_status, model.exporting.shown())
         ui.button(.second, "Cancel build", .cancel_export)
       })
     } else {
       if has_error {
         ui.status(.wrong, "Fix the errors in Problems before building a game.")
       } else {
-        ui.paragraph(.quiet, match target {
-          windows {
-            "Your browser packages launcher.exe and the game files for Windows x86-64."
-          }
-          linux { "Your browser packages the launcher and game files for Linux x86-64." }
-          uefi {
-            "Your browser builds a game that boots from a USB stick on an x86-64 PC without an operating system."
-          }
+        let who = if model.is_app then "This device" else "Your browser"
+        let says = stack(Texts.Writer(to = stack([u8; 300])))
+        if target != .source and target != .web { says.write(who) }
+        says.write(match target {
+          windows { " packages launcher.exe and the game files for Windows x86-64." }
+          linux { " packages the launcher and game files for Linux x86-64." }
+          uefi { " builds a game that boots from a USB stick on an x86-64 PC without an operating system." }
           source { "Download the world’s source files as a ZIP. Import the ZIP into the Workshop to edit them again." }
           web { "Extract the ZIP and upload the files to a web host so others can play in their browsers." }
         })
-        if target == .uefi { ui.paragraph(.quiet, uefi_limits) }
+        ui.paragraph(.export_says, says.shortened())
+        if target == .uefi { ui.paragraph(.export_says, uefi_limits) }
       }
       let action = match target {
         windows { "Build Windows ZIP" }
@@ -2290,53 +4769,62 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
         source { "Download source ZIP" }
       }
       ui.press_button(
-        .first,
+        .export_go,
         action,
         if target == .source then Event.sources_out else Event.game_out,
         Parts.Press(is_disabled = model.is_busy or has_error),
       )
     }
   })
+  // The app has no links and no GitHub yet.
+  if model.is_app {
+    export_news(&ui, model)
+    return
+  }
+  ui.group(.menu_line, () { })
   ui.group(.export_link, () {
-    ui.group(.ways, () {
-      ui.heading(.headline, 3, "Share a link")
-      ui.paragraph(.quiet, "Anyone with the link can play and edit a copy.")
+    ui.text(.export_link_sign, "")
+    ui.group(.export_part, () {
+      ui.heading(.export_title, 3, "Share a link")
+      ui.paragraph(.export_says, "Anyone with the link can play and edit a copy.")
     })
-    ui.press_button(.second, "Copy link", .link_out, how)
+    ui.press_button(.export_button, "Copy link", .link_out, how)
   })
+  ui.group(.menu_line, () { })
   ui.group(.export_source, () {
-    ui.group(.ways, () {
-      ui.heading(.headline, 3, "GitHub")
+    ui.text(.export_source_sign, "")
+    ui.group(.export_part, () {
+      ui.heading(.export_title, 3, "GitHub")
       ui.paragraph(
-        .quiet,
+        .export_says,
         if model.connected then "Get changes or publish local edits to your repository."
             else "Publish this world’s source to a GitHub repository.",
       )
     })
-    ui.press_button(.second, if model.connected then "Sync\u{2026}" else "Publish\u{2026}", .github_out, how)
+    ui.press_button(.export_button, if model.connected then "Sync\u{2026}" else "Publish\u{2026}", .github_out, how)
   })
-  if model.export_error.count > 0 { ui.status(.wrong, model.export_error.shown()) }
-  if not running { news_of(&ui, model, "Preparing export\u{2026}") }
+  export_news(&ui, model)
 }
 
 example {
   let model = stack(Model)
-  update(model = &model, event = .choose_target(.web), value = "")
-  let ui = stack(Parts.Ui(Class, Event, 3000, 458752))
+  let do = stack(Requests.Wants(Event))
+  update(model = &model, event = .choose_target(.web), value = "", do = &do)
+  let ui = stack(Parts.Ui(Class, Event, most_parts, 458752))
   ways_out(&ui, model)
   not ui.short and not ui.misplaced
   count(for i in 0..ui.count where ui.classes[i] == .for_web and ui.parts[i].is_chosen) == 1
-  count(for i in 0..ui.count where ui.classes[i] == .first and ui.events[i] == .game_out) == 1
-  count(for i in 0..ui.count where ui.classes[i] == .second and ui.events[i] == .link_out) == 1
+  count(for i in 0..ui.count where ui.classes[i] == .export_go and ui.events[i] == .game_out) == 1
+  count(for i in 0..ui.count where ui.classes[i] == .export_button and ui.events[i] == .link_out) == 1
   count(for i in 0..ui.count where ui.parts[i].has_event and ui.events[i] == .sources_out) == 0
-  count(for i in 0..ui.count where ui.classes[i] == .second and ui.events[i] == .github_out) == 1
+  count(for i in 0..ui.count where ui.classes[i] == .export_button and ui.events[i] == .github_out) == 1
   count(for i in 0..ui.count where ui.text_of(ui.parts[i].text) == "Publish\u{2026}") == 1
   hear_connected(model = &model, connected = true)
-  let synced = stack(Parts.Ui(Class, Event, 3000, 458752))
+  let synced = stack(Parts.Ui(Class, Event, most_parts, 458752))
   ways_out(&synced, model)
   count(for i in 0..synced.count where synced.text_of(synced.parts[i].text) == "Sync\u{2026}") == 1
   hear_exporting(model = &model, step = "Building")
-  let running = stack(Parts.Ui(Class, Event, 3000, 458752))
+  let running = stack(Parts.Ui(Class, Event, most_parts, 458752))
   ways_out(&running, model)
   not running.short and not running.misplaced
   count(for i in 0..running.count where running.parts[i].has_event and running.events[i] == .cancel_export) == 1
@@ -2345,35 +4833,37 @@ example {
 // A broken world can still be backed up without compiling it.
 example {
   let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
   hear_line(model = &model, kind = 2, text = "/worlds/ice/ice.puck:3:1: error T011: No\n")
   error_count(model) == 1
   model.target == .source
-  let ui = stack(Parts.Ui(Class, Event, 3000, 458752))
+  let ui = stack(Parts.Ui(Class, Event, most_parts, 458752))
   ways_out(&ui, model)
   count(for i in 0..ui.count where ui.classes[i] == .for_source and ui.parts[i].is_chosen) == 1
-  count(for i in 0..ui.count where ui.classes[i] == .first
+  count(for i in 0..ui.count where ui.classes[i] == .export_go
       and ui.events[i] == .sources_out
       and not ui.parts[i].is_disabled) == 1
   count(for i in 0..ui.count where ui.parts[i].has_event and ui.events[i] == .game_out) == 0
-  update(model = &model, event = .sources_out, value = "")
+  update(model = &model, event = .sources_out, value = "", do = &do)
   model.is_sent and model.is_busy and model.exporting.count == 0
 }
 
 // Who picks UEFI reads what such a game lacks before the build, and who picks another platform does not.
 example {
   let model = stack(Model)
-  let plain = stack(Parts.Ui(Class, Event, 3000, 458752))
+  let do = stack(Requests.Wants(Event))
+  let plain = stack(Parts.Ui(Class, Event, most_parts, 458752))
   ways_out(&plain, model)
   count(for i in 0..plain.count where plain.text_of(plain.parts[i].text) == uefi_limits) == 0
-  update(model = &model, event = .choose_target(.uefi), value = "")
-  let ui = stack(Parts.Ui(Class, Event, 3000, 458752))
+  update(model = &model, event = .choose_target(.uefi), value = "", do = &do)
+  let ui = stack(Parts.Ui(Class, Event, most_parts, 458752))
   ways_out(&ui, model)
   not ui.short and not ui.misplaced
   count(for i in 0..ui.count where ui.classes[i] == .for_uefi and ui.parts[i].is_chosen) == 1
   count(for i in 0..ui.count where ui.text_of(ui.parts[i].text) == uefi_limits) == 1
-  update(model = &model, event = .game_out, value = "")
+  update(model = &model, event = .game_out, value = "", do = &do)
   hear_exporting(model = &model, step = "Building")
-  let running = stack(Parts.Ui(Class, Event, 3000, 458752))
+  let running = stack(Parts.Ui(Class, Event, most_parts, 458752))
   ways_out(&running, model)
   count(for i in 0..running.count where running.parts[i].has_event and running.events[i] == .cancel_export) == 1
 }
@@ -2392,25 +4882,26 @@ const keys: [[[u8]; 2]] = [
   ["F6", "Pause or resume and return to code"],
 ]
 
-positional fn help_of(ui: &Parts.Ui(Class, Event, 3000, 458752)) {
-  ui.group(.row, () {
-    ui.heading(.headline, 2, "Help")
-    ui.button(.sheet_close, "Close", .close_sheet)
+positional fn help_of(ui: &Parts.Ui(Class, Event, most_parts, 458752)) {
+  sheet_top(&ui, "Help", () { })
+  ui.group(.sheet_section, () {
+    ui.group(.sheet_ways, () {
+      ui.link(.sheet_link, "How to make a world", SiteLooks.guide, false)
+      ui.link(.sheet_link, "Language reference", SiteLooks.language, false)
+    })
   })
-  ui.group(.ways, () {
-    ui.link(.link, "How to make a world", SiteLooks.guide, false)
-    ui.link(.link, "Language reference", SiteLooks.language, false)
+  ui.group(.sheet_section, () {
+    ui.heading(.sheet_kicker, 3, "Keyboard shortcuts")
+    ui.group(.sheet_rows, () {
+      for n in 0..length(keys) {
+        ui.group(.key_row, () {
+          ui.text(none, keys[n][1])
+          ui.text(.key, keys[n][0])
+        })
+      }
+    })
   })
-  ui.group(.ways, () {
-    ui.heading(.headline, 3, "Keyboard shortcuts")
-    for n in 0..length(keys) {
-      ui.group(.row, () {
-        ui.text(.half, keys[n][1])
-        ui.text(.key, keys[n][0])
-      })
-    }
-  })
-  ui.paragraph(.quiet, "Your game keeps its state as you edit. Use Restart to start over.")
+  ui.paragraph(.sheet_note, "Your game keeps its state as you edit. Use Restart to start over.")
 }
 
 positional fn title_of(front: [u8], model: Model, to: &Parts.Written(96)) -> [u8] {
@@ -2421,7 +4912,15 @@ positional fn title_of(front: [u8], model: Model, to: &Parts.Written(96)) -> [u8
   return to.shown()
 }
 
-positional fn news_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model, busy: [u8]) {
+positional fn export_news(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model) {
+  if model.export_error.count == 0 and not model.is_busy and model.failed.shown() == "" { return }
+  ui.group(.export_news, () {
+    if model.export_error.count > 0 { ui.status(.wrong, model.export_error.shown()) }
+    news_of(&ui, model, "Preparing export\u{2026}")
+  })
+}
+
+positional fn news_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model, busy: [u8]) {
   if model.is_busy {
     ui.status(.quiet, busy)
   } else if model.failed.shown() != "" {
@@ -2429,12 +4928,28 @@ positional fn news_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model, b
   }
 }
 
-positional fn name_form(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model, title: [u8], says: [u8], yes: [u8]) {
+positional fn name_form(
+  ui: &Parts.Ui(Class, Event, most_parts, 458752),
+  model: Model,
+  title: [u8],
+  says: [u8],
+  yes: [u8],
+) {
   ui.dialog(.dialog, title, .close, () {
     ui.form(.form, "", .send, () {
       ui.heading(.headline, 2, title)
       ui.paragraph(.quiet, says)
-      if model.dialog == .take { ui.file(none, none, "source", "The file", ".zip, .puck") }
+      if model.dialog == .take and not model.is_app {
+        ui.file(none, none, "source", "The file", ".zip, .puck")
+      } else if model.dialog == .take {
+        ui.group(.data_drop_small, () {
+          ui.group(.data_told, () {
+            ui.text(.data_file, if model.given.count > 0 then model.given.shown() else "Choose a file")
+            ui.text(.data_detail, "A ZIP of sources, or one .puck file")
+          })
+          ui.file(.data_over, .take_file, "source", "The file", ".zip, .puck")
+        })
+      }
       let how = Parts.Field(
         value = model.name.shown(),
         entry = .code,
@@ -2459,7 +4974,7 @@ positional fn name_form(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model,
   })
 }
 
-positional fn sure(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model, title: [u8], says: [u8], yes: [u8]) {
+positional fn sure(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: Model, title: [u8], says: [u8], yes: [u8]) {
   ui.dialog(.dialog, title, .close, () {
     ui.form(.form, "", .send, () {
       ui.heading(.headline, 2, title)
@@ -2474,8 +4989,29 @@ positional fn sure(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model, titl
   })
 }
 
+// The files of a folder to choose one from.
+positional fn looks_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), looks: Looks) {
+  ui.dialog(.dialog_wide, "Choose a file", .close_looks, () {
+    ui.group(.list, () {
+      ui.group(.sheet_head, () {
+        ui.heading(.headline, 2, "Choose a file")
+        ui.button(.sheet_close, "Close", .close_looks)
+      })
+      ui.text(.quiet, looks.path.shown())
+      ui.group(.worlds, () {
+        if looks.path.shown() != "/" { ui.button(.menu_row, "Up one folder", .look(0)) }
+        let r = stack(Texts.Cursor(rest = looks.names.shown()))
+        for n in 1..1000 {
+          if r.rest == "" { break }
+          ui.button(.menu_row, r.read_part('\n'), .look(n))
+        }
+      })
+    })
+  })
+}
+
 // What a world takes before it begins.
-positional fn question_of(ui: &Parts.Ui(Class, Event, 3000, 458752), own: Panel.Model) {
+positional fn question_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), own: Panel.Model) {
   let has_no = own.no.shown() != ""
   let data = own.field_count > 0
   let title = if data then "World data" else "Before you play"

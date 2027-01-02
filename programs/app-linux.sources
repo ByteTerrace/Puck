@@ -1,0 +1,9 @@
+@providers/Linux
+@app/shared
+programs/app/desktop.puck
+src/app/desktop
+src/app/unix
+src/voice/ways/linux/faces.puck
+src/os/linux/linuxgamepads.puck
+src/host/linux
+src/std

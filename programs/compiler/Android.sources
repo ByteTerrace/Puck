@@ -1,0 +1,14 @@
+targets/AndroidProgram.puck
+programs/compiler.puck
+src/puckc
+src/compiler
+src/host/gates.puck
+src/host/faults.puck
+src/host/store
+src/host/installs.puck
+src/host/terminal.puck
+src/host/letters.puck
+src/host/test-root/root.puck
+src/host/linux/os.puck
+src/host/linux/sampler.puck
+src/host/android

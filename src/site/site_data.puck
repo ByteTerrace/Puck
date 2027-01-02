@@ -1,0 +1,393 @@
+/// What somebody gives a world beside its sources: a cartridge, a save, or a setting, each a file or words. This holds
+/// the rows of the dialog for it, what has changed in them since it opened, and what they say.
+///
+/// [SiteDataSheet] shows it, on the website as in the app.
+module SiteData
+import Parts
+import Texts
+
+export const most_rows: u32 = 8
+
+/// What a row takes. A number from [Mode.preset] on is one of the values that the row has.
+export enum Mode: u32 {
+  file = 0
+  words = 1
+  /// Nothing, so that the world does as it does by itself.
+  usual = 2
+  /// What is there, which is none of the presets.
+  kept = 3
+  preset = 4
+}
+const most_mode: u32 = 64
+
+export struct Row {
+  key: Parts.Written(64)               /// The name that the world has for it.
+  /// Whether the world has something of it, how many bytes, and which words if it is short.
+  is_saved: bool
+  saved_bytes: u64
+  saved: Parts.Written(64)
+  /// Whether the user chose to write its words, so that the field takes the keys.
+  turned: bool
+  /// The file that somebody chose since.
+  is_picked: bool
+  picked: Parts.Written(200)
+  picked_bytes: u64
+  words: Parts.Written(4096)
+  mode: u32 in 0..=most_mode
+  begun: u32 in 0..=most_mode          /// The mode that it opened with.
+}
+
+export struct Model {
+  is_open: bool
+  shows_more: bool
+  world: Parts.Written(64)
+  title: Parts.Written(64)
+  note: Parts.Written(1024)
+  stays: Parts.Written(64)
+  yes: Parts.Written(64)
+  no: Parts.Written(64)
+  is_dropped: bool
+  rows: [Row; most_rows]
+  count: u32 in 0..=most_rows
+}
+
+export enum Event { mode(u32) file(u32) words(u32) undo(u32) more apply close }
+
+// ---- What the worlds of the website take
+
+positional struct Preset { world: [u8] key: [u8] title: [u8] usual: [u8] values: [u8] }
+const presets: [Preset] = [
+  ("humblegamingdeck", "region", "Region", "Automatic", "ntsc pal"),
+  ("humblegamingdeck", "mapper4", "Mapper 4 chip", "Automatic", "mmc6 mmc3-alt"),
+  (
+    "humblegamingbrick",
+    "model",
+    "Model",
+    "Default (CGB-E)",
+    "dmg-0 dmg-b dmg-c mgb sgb sgb-2 cgb-0 cgb-a cgb-b cgb-c cgb-d cgb-e agb ags"
+  )
+]
+
+positional fn preset_of(world: [u8], key: [u8]) -> Preset? {
+  for one in presets { if one.world == world and one.key == key { return one } }
+  return none
+}
+
+// What a world says of its rows: the one that it cannot play without, what that one takes, and the others. Its [names]
+// stand as pairs of a key and a name.
+positional struct Guide { world: [u8] first: [u8] takes: [u8] others: [u8] names: [u8] }
+const guides: [Guide] = [
+  (
+    "humblegamingdeck",
+    "cartridge",
+    "iNES or NES 2.0 cartridge",
+    "Battery save, mapper, region",
+    "battery=Battery save"
+  ),
+  (
+    "humblegamingbrick",
+    "cartridge",
+    "Game Boy or Game Boy Color cartridge",
+    "Battery save, firmware, model",
+    "battery=Battery save"
+  ),
+  (
+    "doom",
+    "wad",
+    "Choose your Doom or Freedoom WAD file",
+    "Mod, configuration, launch options",
+    "wad=Game data (WAD);pwad=Mod (PWAD);config=Configuration;words=Launch options"
+  )
+]
+positional fn guide_of(world: [u8]) -> Guide? {
+  for one in guides { if one.world == world { return one } }
+  return none
+}
+
+/// The row that the world is there for, which stands alone above the others, or `none`.
+export positional fn first_of(m: Model) -> u32? {
+  let guide = guide_of(m.world.shown()) else { return none }
+  for n in 0..m.count { if m.rows[n].key.shown() == guide.first { return n } }
+  return none
+}
+
+/// Calls [does] with each mode of the row [n], its name, and whether the row has it.
+export positional fn modes_of(m: Model, n: u32, does: fn(mode: u32, name: [u8], is_on: bool)) {
+  let now = m.rows[n % most_rows].mode
+  if let preset = preset_of(m.world.shown(), m.rows[n % most_rows].key.shown()) {
+    does(mode = u32(Mode.usual), name = preset.usual, is_on = now == u32(Mode.usual))
+    let values = stack(Texts.Cursor(rest = preset.values))
+    for k in 0..40 {
+      if values.rest == "" { break }
+      let name = stack(Texts.Writer(to = stack([u8; 32])))
+      for c in values.read_part(' ') { name.write([Texts.uppercase(c = c)]) }
+      does(mode = u32(Mode.preset) + k, name = name.shortened(), is_on = now == u32(Mode.preset) + k)
+    }
+    if m.rows[n % most_rows].begun == u32(Mode.kept) {
+      does(mode = u32(Mode.kept), name = "Keep saved value", is_on = now == u32(Mode.kept))
+    }
+    does(mode = u32(Mode.file), name = "Choose file\u{2026}", is_on = now == u32(Mode.file))
+    does(mode = u32(Mode.words), name = "Enter text\u{2026}", is_on = now == u32(Mode.words))
+  } else {
+    does(mode = u32(Mode.file), name = "File", is_on = now == u32(Mode.file))
+    does(mode = u32(Mode.words), name = "Text", is_on = now == u32(Mode.words))
+  }
+}
+
+/// Whether the row [n] has values of its own beside a file and words.
+export positional fn has_values(m: Model, n: u32) -> bool {
+  return preset_of(m.world.shown(), m.rows[n % most_rows].key.shown()) != none
+}
+/// Whether the row [n] is one of a few values, and not a file or words.
+export positional fn is_choice(m: Model, n: u32) -> bool { return m.rows[n % most_rows].mode >= u32(Mode.usual) }
+
+// ---- What the page tells
+
+/// What the dialog says of a world beside its rows.
+export struct Opening {
+  name: [u8]                           /// The world, and how it is written.
+  title: [u8]
+  yes: [u8]                            /// The button that gives the world what changed, and the one that does not.
+  no: [u8]
+  stays: [u8]
+  note: [u8] = ""
+  is_dropped: bool = false             /// Whether a file can be dragged here too.
+}
+
+/// Opens the dialog, without rows. [hear_row] gives it each.
+export positional fn open(m: &Model, of: Opening) {
+  m.is_open = true
+  m.shows_more = false
+  m.world.set(of.name)
+  m.title.set(of.title)
+  m.yes.set(of.yes)
+  m.no.set(of.no)
+  m.stays.set(of.stays)
+  m.note.set(of.note)
+  m.is_dropped = of.is_dropped
+  m.count = 0
+}
+
+/// What the world has of a row, as [bytes] of which the first 64 are in [saved] if they are words, and the [words] that
+/// somebody offers for it.
+export struct Saved { bytes: u64 = 0 saved: [u8] = "" words: [u8] = "" }
+
+/// Adds the row for what the world calls [key], with what it [has] of it, or `none`. Returns whether there is room.
+export positional fn hear_row(m: &Model, key: [u8], has: Saved, is_saved: bool) -> bool {
+  let n = m.count
+  if n >= most_rows { return false }
+  let row = &m.rows[n]
+  if not row.key.set(key) { return false }
+  m.count = n + 1
+  row.is_saved = is_saved
+  row.turned = false
+  row.saved_bytes = has.bytes
+  row.saved.set(has.saved)
+  row.is_picked = false
+  row.picked.set("")
+  // What starts Doom is a line of words, and never a file.
+  row.begun = if m.world.shown() == "doom" and key == "words" then u32(Mode.words) else u32(Mode.file)
+  if let preset = preset_of(m.world.shown(), key) {
+    row.begun = if is_saved then u32(Mode.kept) else u32(Mode.usual)
+    let values = stack(Texts.Cursor(rest = preset.values))
+    for k in 0..40 {
+      if values.rest == "" { break }
+      if values.read_part(' ') == has.saved { row.begun = u32(Mode.preset) + k }
+    }
+  }
+  row.mode = if has.words != "" then u32(Mode.words) else row.begun
+  // What a link offers is for the user to see.
+  if has.words != "" and first_of(m) != n { m.shows_more = true }
+  return row.words.set(has.words)
+}
+
+/// The name that the world has for the row [n].
+export positional fn key_of(m: Model, n: u32) -> [u8] { return m.rows[n % most_rows].key.shown() }
+
+/// The user chose the file [name] with [bytes] for the row [n].
+export positional fn hear_picked(m: &Model, n: u32, name: [u8], bytes: u64) {
+  let row = &m.rows[n % most_rows]
+  row.is_picked = true
+  row.picked.set(name)
+  row.picked_bytes = bytes
+  row.words.set("")
+  row.mode = u32(Mode.file)
+}
+
+// ---- What changed
+
+/// Whether the row [n] has something that the world does not have yet.
+export positional fn is_changed(m: Model, n: u32) -> bool {
+  return m.rows[n % most_rows].is_picked
+      or m.rows[n % most_rows].words.count > 0
+      or (is_choice(m, n) and m.rows[n % most_rows].mode != m.rows[n % most_rows].begun)
+}
+/// Whether any has.
+export positional fn has_changed(m: Model) -> bool { return any(for n in 0..m.count { is_changed(m, n) }) }
+/// Whether the world can begin with what changed. Doom needs its game data first, while a console starts without a
+/// cartridge.
+export positional fn can_apply(m: Model) -> bool {
+  if not has_changed(m) { return false }
+  if m.world.shown() != "doom" { return true }
+  let first = first_of(m) else { return true }
+  return m.rows[first % most_rows].is_saved or is_changed(m, first)
+}
+
+/// The words that the row [n] gives the world, where it changed and is no file. They are "" for what the world does by
+/// itself.
+export positional fn given_of(m: Model, n: u32) -> [u8] {
+  if m.rows[n % most_rows].mode < u32(Mode.preset) { return m.rows[n % most_rows].words.shown() }
+  let preset = preset_of(m.world.shown(), m.rows[n % most_rows].key.shown()) else { return "" }
+  return Texts.nth_part(preset.values, ' ', m.rows[n % most_rows].mode - u32(Mode.preset))
+}
+
+/// Calls [say] with each row that changed: its key, and the words for it, or that it is the file that the user chose.
+export positional fn gives(m: Model, say: fn(n: u32, key: [u8], words: [u8], is_file: bool)) {
+  for n in 0..m.count {
+    if not is_changed(m, n) { continue }
+    let is_file = m.rows[n].is_picked
+    say(n = n, key = m.rows[n].key.shown(), words = if is_file then "" else given_of(m, n), is_file = is_file)
+  }
+}
+
+/// What the user did. The choice of a file is for the page, which answers with [hear_picked].
+export positional fn update(m: &Model, event: Event, value: [u8]) {
+  match event {
+    mode(n) {
+      let row = &m.rows[n % most_rows]
+      row.is_picked = false
+      row.words.set("")
+      row.mode = clamp(Texts.parse_u64(text = value) else 0)
+      row.turned = row.mode == u32(Mode.words)
+    }
+    words(n) {
+      let row = &m.rows[n % most_rows]
+      row.words.set(value)
+      row.is_picked = false
+      row.mode = u32(Mode.words)
+    }
+    undo(n) {
+      let row = &m.rows[n % most_rows]
+      row.is_picked = false
+      row.words.set("")
+      row.mode = row.begun
+    }
+    more { m.shows_more = not m.shows_more }
+    close, apply { m.is_open = false }
+    file { }
+  }
+}
+
+// ---- What the dialog says
+
+/// The name of the row [n].
+export positional fn name_of(m: Model, n: u32, to: &Texts.Writer) {
+  let key = m.rows[n % most_rows].key.shown()
+  if let preset = preset_of(m.world.shown(), key) { to.write(preset.title) return }
+  if let guide = guide_of(m.world.shown()) {
+    let pairs = stack(Texts.Cursor(rest = guide.names))
+    while pairs.rest != "" bound most_rows {
+      let pair = stack(Texts.Cursor(rest = pairs.read_part(';')))
+      if pair.read_part('=') == key { to.write(pair.rest) return }
+    }
+  }
+  to.write([Texts.uppercase(c = key[0] else 0)])
+  to.write(key[1..] else "")
+}
+
+/// What the place for the file of the row [n] says: first its name or what to do, and then more of it.
+export positional fn file_of(m: Model, n: u32, to: &Texts.Writer) {
+  to.write(if m.rows[n % most_rows].is_picked then m.rows[n % most_rows].picked.shown()
+      else if m.rows[n % most_rows].is_saved then "Replace saved data"
+      else if m.is_dropped then "Drop a file here or browse"
+      else "Choose a file")
+}
+export positional fn detail_of(m: Model, n: u32, to: &Texts.Writer) {
+  if m.rows[n % most_rows].is_picked {
+    write_bytes(&to, m.rows[n % most_rows].picked_bytes)
+    to.write(" \u{B7} Choose another")
+    return
+  }
+  if m.rows[n % most_rows].is_saved {
+    write_bytes(&to, m.rows[n % most_rows].saved_bytes)
+    to.write(" saved \u{B7} Leave unchanged to keep it")
+    return
+  }
+  if first_of(m) != n { return }
+  if let guide = guide_of(m.world.shown()) { to.write(guide.takes) }
+}
+/// What the line above the other rows says of them.
+export positional fn more_of(m: Model, to: &Texts.Writer) {
+  let first = first_of(m) else most_rows
+  let changed = sum(for n in 0..m.count { if is_changed(m, n) and first != n then u32(1) else 0 })
+  if changed > 0 {
+    to.write_number(changed)
+    to.write(" pending")
+  } else if not m.shows_more {
+    if let guide = guide_of(m.world.shown()) { to.write(guide.others) }
+  }
+}
+
+positional fn write_bytes(to: &Texts.Writer, bytes: u64) {
+  if bytes < 1024 { to.write_number(bytes) to.write(" B") return }
+  let is_big = bytes >= 1024 * 1024
+  let unit: u64 = if is_big then 1024 * 1024 else 1024
+  let tenths = (min(bytes, 1 << 50) * 10 + unit / 2) / unit
+  to.write_number(tenths / 10)
+  if tenths % 10 != 0 { to.write(".") to.write_number(tenths % 10) }
+  to.write(if is_big then " MiB" else " KiB")
+}
+
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 64])))
+  write_bytes(&w, 1536)
+  w.write(" ")
+  write_bytes(&w, 2097152)
+  w.write(" ")
+  write_bytes(&w, 7)
+  w.shortened() == "1.5 KiB 2 MiB 7 B"
+}
+
+example {
+  let m = stack(Model)
+  open(&m, Opening(name = "humblegamingbrick", title = "Humble Gaming Brick", yes = "Play", no = "Cancel", stays = ""))
+  hear_row(&m, "cartridge", Saved(), false)
+  hear_row(&m, "model", Saved(bytes = 3, saved = "mgb"), true)
+  hear_row(&m, "battery", Saved(), false)
+  first_of(m) == 0 and not has_changed(m) and is_choice(m, 1) and not is_choice(m, 2)
+  let w = stack(Texts.Writer(to = stack([u8; 64])))
+  name_of(m, 2, &w)
+  w.shortened() == "Battery save"
+  given_of(m, 1) == "mgb"
+  // Back to what the machine does by itself is a change too, and gives no words.
+  update(&m, .mode(1), "2")
+  is_changed(m, 1) and given_of(m, 1) == ""
+  update(&m, .undo(1), "")
+  not has_changed(m)
+  hear_picked(&m, 0, "tetris.gb", 32768)
+  is_changed(m, 0)
+  let d = stack(Texts.Writer(to = stack([u8; 64])))
+  detail_of(m, 0, &d)
+  d.shortened() == "32 KiB \u{B7} Choose another"
+  // Words take the place of the file.
+  update(&m, .words(0), "abc")
+  not m.rows[0].is_picked and given_of(m, 0) == "abc"
+}
+
+example {
+  let m = stack(Model)
+  open(&m, Opening(name = "doom", title = "Doom", yes = "Play", no = "Cancel", stays = ""))
+  hear_row(&m, "config", Saved(), false)
+  hear_row(&m, "pwad", Saved(), false)
+  hear_row(&m, "wad", Saved(), false)
+  hear_row(&m, "words", Saved(), false)
+  first_of(m) == 2 and m.rows[3].mode == u32(Mode.words)
+  let w = stack(Texts.Writer(to = stack([u8; 64])))
+  name_of(m, 2, &w)
+  w.shortened() == "Game data (WAD)"
+  // Launch options alone start nothing.
+  update(&m, .words(3), "-warp 1 1")
+  has_changed(m) and not can_apply(m)
+  hear_picked(&m, 2, "freedoom1.wad", 1 << 20)
+  can_apply(m)
+}

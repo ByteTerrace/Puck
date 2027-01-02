@@ -4,7 +4,6 @@
 //
 // What was built takes the place of this workshop, below `own/`, where `own/keeper.js` gives out its files and the edited
 // compiler builds what comes next. The website itself stays as it is.
-import { make } from './desk.js';
 import { Files, sameSource, unpack } from './system.js';
 
 // Whether this page is one that the visitor built, and where the website is.
@@ -46,40 +45,31 @@ const load = async path => {
   return new Uint8Array(await got.arrayBuffer());
 };
 
-export function toolchain(at, desk) {
-  const { page } = at, status = document.getElementById('source-status');
-  status.setAttribute('role', 'status');
-  const mount = document.getElementById('build');
-  const feedback = make(mount, 'span');
-  feedback.setAttribute('role', 'status');
-  const trigger = make(mount, 'button', 'Build');
+export function toolchain(at) {
+  const { page, hear } = at;
   // Each edit lies in this browser beside the file that it was made from, since the website can bring another one later.
   const edits_at = '/edits', from_at = '/edited_from', cache_at = '/own/cache';
   // The sources that are here, with the edits in them; all edits, also of sources that are not here yet; and what each list has.
   const sources = new Map(), drafts = new Map(), from = new Map(), lists = { compiler: new Set(), std: new Set(), workshop: new Set() };
   const log = (kind, text) => page.tell('tool_log', kind, text);
-  let scope = '', base, current, active, built, cancel, message = '', transcript = '', builds, website;
-  let revision = 0, failed = false, pending, dismiss, checking = false;
+  let scope = '', base, active, built, cancel, message = '', transcript = '', builds, website;
+  let revision = 0, pending, dismiss, state = '', checking = false;
   // The edits with which everything that runs here was built.
   let used = new Map();
   const is_changed = () => !same_files(drafts, used);
   const uses = () => `Using your ${active.bytes ? 'compiler' : 'library'}.`;
   const buildLimit = 20 * 60 * 1000;
-  const resultDuration = 4000;
+  // What the page shows of a build (`hear_build`, `hear_tools` of `site_workshop.puck`).
+  const report = now => {
+    state = now;
+    page.tell('build', state === 'building' && cancel && !checking && !pending ? 'compiling' : state);
+    draw();
+  };
   const clearBuild = () => {
     if (cancel && !pending) return;
     clearTimeout(dismiss);
     pending = undefined;
-    feedback.textContent = '';
-    feedback.dataset.state = '';
-    draw();
-  };
-  const report = (state, text) => {
-    clearTimeout(dismiss);
-    feedback.dataset.state = state;
-    feedback.textContent = text;
-    if (state !== 'building') dismiss = setTimeout(clearBuild, resultDuration);
-    draw();
+    report('');
   };
   // ---- The sources
 
@@ -140,7 +130,7 @@ export function toolchain(at, desk) {
   const showDrafts = () => {
     at.views.browse(scope, [...drafts.keys()].filter(in_scope).sort());
     const count = [...lists[scope]].filter(path => drafts.has(path) && from.has(path) && !sameSource(from.get(path), at.originals.get(path))).length;
-    status.textContent = count ? `The website has changed ${count === 1 ? 'a file' : count + ' files'} that you edited. Your version is here. Compare it in Changes.` : '';
+    page.tell('sources', count ? `The website has changed ${count === 1 ? 'a file' : count + ' files'} that you edited. Your version is here. Compare it in Changes.` : '');
   };
   // Put a directory's own files after its subdirectories. The nested view consumes the list
   // once, so every subtree must be contiguous, including paths with a shared prefix.
@@ -157,12 +147,11 @@ export function toolchain(at, desk) {
     scope = name;
     at.views.browse(scope, null);
     if (!scope) {
-      status.textContent = '';
+      page.tell('sources', '');
       draw();
-      at.restore_folders();
       return;
     }
-    status.textContent = lists[name].size ? '' : 'Loading sources…';
+    page.tell('sources', lists[name].size ? '' : 'Loading sources…');
     try {
       const { roots } = await bring[name]();
       if (name !== scope) return;
@@ -173,11 +162,10 @@ export function toolchain(at, desk) {
       tell_server(name, roots);
       page.tell('catalog', name, list);
       showDrafts();
-      at.restore_folders(current);
-    } catch (error) { if (name === scope) status.textContent = error.message; }
+    } catch (error) { if (name === scope) page.tell('sources', error.message); }
     draw();
   };
-  at.hear('browses', ({ text }) => browse(text));
+  hear('browses', ({ text }) => browse(text));
 
   // ---- Building
 
@@ -215,6 +203,10 @@ export function toolchain(at, desk) {
       if (first) log(2, first + '\n');
       throw new Error('Build failed. See Console.');
     }
+    // An exported web game has some of these files, and the website has them in one.
+    const game = unpack(await wait(load(home + 'game'))), changed = [...made].filter(([path]) => game.get('/' + path));
+    for (const [path, bytes] of changed) game.put('/' + path, bytes);
+    if (changed.length) made.set('game', new Uint8Array(await pack(game.list()).arrayBuffer()));
     return made;
   };
   // Leaves out what the website has with the same bytes, and says whether the rest is what this page is made of.
@@ -229,9 +221,11 @@ export function toolchain(at, desk) {
     for (const path of shown) is_same &&= others.has(path) && sameSource(others.get(path), await load(path) ?? new Uint8Array());
     return { others, is_same };
   };
-  // Notes what somebody is at, for the workshop that comes in place of this one. An editor that fell has no line to tell, and
-  // then the note stays that this workshop began with.
+  // Notes what somebody is at, for the workshop that comes in place of this one. While this one still goes there, and where
+  // its editor fell and has no line to tell, the note stays that it began with.
+  let is_there = false;
   const note_place = () => {
+    if (!is_there) return;
     const place = /(\d+)\D+(\d+)/.exec(at.editor.shadowRoot?.querySelector('.status-action[title="Go to a line"]')?.textContent ?? '');
     if (!place) return;
     try { sessionStorage.setItem(goes_on_at, JSON.stringify({ scope, file: at.shown(), line: +place[1], column: +place[2] })); }
@@ -252,16 +246,15 @@ export function toolchain(at, desk) {
     });
     cancelled.catch(() => {});
     const wait = task => Promise.race([task, cancelled]), run = task => { job = task; return wait(task.done); };
-    failed = false;
     // Keep Build in place while checking for drafts. Offer Cancel only for a build of the website's parts.
     checking = !scope;
-    report('building', 'Building…');
+    report('building');
     try {
       await wait(read_drafts());
       checking = false;
       if (!scope && !is_changed()) return rebuild();
       message = 'Loading sources…';
-      draw();
+      report('building');
       // The editor tells of the last keys a moment later.
       await wait(new Promise(done => setTimeout(done, 300)));
       transcript = '';
@@ -279,7 +272,8 @@ export function toolchain(at, desk) {
       if (version !== revision) {
         message = 'Sources changed while building. Build again to use the latest edits.';
         log(at.own_word, message + '\n');
-        report('draft', 'Edits pending');
+        cancel = null;
+        report('pending');
         return;
       }
       const is_website = !others.size && !compiler && !library.length;
@@ -312,10 +306,11 @@ export function toolchain(at, desk) {
       rebuild();
     } catch (error) {
       message = error.message;
-      failed = message !== 'Build cancelled.';
-      report(failed ? 'failed' : '', failed ? 'Build failed' : 'Cancelled');
+      const failed = message !== 'Build cancelled.';
+      cancel = null;
+      report(failed ? 'failed' : 'cancelled');
       log(2, message + '\n');
-      if (failed) { desk.showOutput(); page.tell('console'); }
+      if (failed) page.tell('output');
     } finally {
       clearTimeout(timer);
       job?.worker.terminate();
@@ -331,15 +326,16 @@ export function toolchain(at, desk) {
       pending = undefined;
       const text = success ? 'Build succeeded' : 'Build failed. See Problems or Console.';
       log(success ? at.own_word : 2, text + '\n');
-      report(success ? 'ready' : 'failed', success ? 'Succeeded' : 'Build failed');
+      clearTimeout(dismiss);
+      report(success ? 'ready' : 'failed');
     };
     pending = finish;
-    report('building', 'Building…');
+    report('building');
     dismiss = setTimeout(() => {
       if (pending !== finish) return;
       pending = undefined;
       log(2, 'Timed out waiting for the world build.\n');
-      report('failed', 'Build timed out');
+      report('failed');
     }, buildLimit);
     try { await at.rebuild(finish); }
     catch (error) {
@@ -364,43 +360,23 @@ export function toolchain(at, desk) {
     // A build belongs to the inputs posted to its worker. Later edits go into the next build.
     revision++;
     if (scope && in_scope(path) && (was !== drafts.size || kept.length > 1)) showDrafts();
-    at.diff.updated(path);
+    at.views.updated(path);
     if (!pending && !cancel) clearBuild(); else draw();
   };
-  trigger.onclick = () => cancel ? cancel() : build();
-  const files = make(document.querySelector('#settings [popover]'), 'section');
-  files.className = 'compiler-tools';
-  make(files, 'h3', 'Website');
-  const result = make(files, 'small');
-  result.setAttribute('role', 'status');
-  const open = make(files, 'button', is_own ? 'Open the original workshop' : 'Open your workshop');
-  open.onclick = async () => {
+  hear('builds', build);
+  hear('ends_build', () => cancel?.());
+  hear('leads', async () => {
     if (!is_own) return location.assign(await open_own());
     await at.all_kept();
     location.assign(home + location.search);
-  };
-  const save = make(files, 'button', 'Save compiler (.wasm)');
-  save.onclick = () => at.save_as('puckc.wasm', built.bytes);
-  const saveLog = make(files, 'button', 'Save build log');
-  saveLog.onclick = () => at.save_as('puckc.log', transcript);
+  });
+  hear('saves_compiler', () => at.save_as('puckc.wasm', built.bytes));
+  hear('saves_log', () => at.save_as('puckc.log', transcript));
   function draw() {
     const stale = built && built.version !== revision;
-    const changed = is_changed();
     const hint = stale ? 'Sources changed. Build again to include the latest edits.' : message;
-    result.textContent = hint || (is_own ? 'This is a workshop that you built.' : '');
-    save.hidden = !built?.bytes;
-    saveLog.hidden = !!cancel || !transcript;
-    open.hidden = !is_own && !builds?.now;
-    files.hidden = !result.textContent && save.hidden && saveLog.hidden && open.hidden;
-    const building = feedback.dataset.state === 'building';
-    const cancellable = building && cancel && !checking && !pending;
-    trigger.disabled = building && !cancellable;
-    open.disabled = building;
-    trigger.dataset.state = feedback.dataset.state || (failed ? 'failed' : changed ? 'draft' : active ? 'custom' : '');
-    trigger.textContent = cancellable ? 'Cancel' : 'Build';
-    trigger.setAttribute('aria-label', trigger.textContent);
-    trigger.title = cancellable ? 'Cancel the build' : building ? 'Building the current world' : 'Rebuild the current world, with your edits of the website’s own sources' +
-      (hint ? '\n' + hint : '');
+    page.tell('tools', hint || (is_own ? 'This is a workshop that you built.' : ''), !!active, is_changed(), !!built?.bytes, !!transcript);
+    page.tell('workshops', is_own, !!builds?.now);
   }
   // The compiler and the library that this workshop was built with go on with it.
   const begins = async () => {
@@ -420,7 +396,7 @@ export function toolchain(at, desk) {
     draw();
   };
   // Shows what somebody was at before this workshop took the place of another one.
-  const goes_on = async () => {
+  const goes_to = async () => {
     let was;
     try {
       was = JSON.parse(sessionStorage.getItem(goes_on_at));
@@ -433,20 +409,17 @@ export function toolchain(at, desk) {
     }
     if (!was.file) return;
     await at.open_file(was.file);
-    at.restore_folders(was.file);
     at.editor.tell('go', was.file, was.line, was.column);
   };
+  const goes_on = () => goes_to().finally(() => { is_there = true; });
   draw();
   const tools = {
     sources, edit, clearBuild, goes_on, world: () => browse(''), get active() { return active; },
     changed(files) {
-      if (!pending && !cancel && feedback.textContent) clearBuild();
+      if (!pending && !cancel && state) clearBuild();
       at.views.changed(files);
     },
-    selected(path) {
-      at.views.selected(path);
-      current = path;
-    },
+    selected: at.turn_to,
   };
   tools.ready = begins().catch(at.say_error);
   return tools;

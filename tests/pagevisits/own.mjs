@@ -19,7 +19,7 @@ const open = async path => {
 };
 const open_source = async (list, path, has) => {
   await look(`(() => {
-    const choice = document.querySelector('.desk .scope');
+    const choice = document.querySelector('select.scope');
     choice.value = '${list}';
     for (const type of ['input', 'change']) choice.dispatchEvent(new Event(type, { bubbles: true }));
   })()`);
@@ -40,7 +40,9 @@ const type = async (was, now) => {
   await command('Input.insertText', { text: now });
   await pause(500);
 };
-const build = () => look(`document.querySelector('#build > button').click()`);
+// The button has another class with each state.
+const builder = `[...document.querySelectorAll('.written button')].find(one => /^(Build|Cancel)$/.test(one.textContent))`;
+const build = () => look(`${builder}.click()`);
 
 // What leads back has a closed tree of its own, so that no script of the workshop reaches it. The browser shows it.
 const guard = async () => {
@@ -143,8 +145,8 @@ async function compiler_visit() {
   await type('The first one', 'The second one');
   await build();
   await until('the next compiler', async () => {
-    assert.notEqual(await look(`document.querySelector('#build > button').dataset.state`), 'failed');
-    return (await kept()).includes('/own/2/mine/compiler.wasm') && look(`document.querySelector('#build > button').textContent === 'Build'`);
+    assert.equal(await look(`!!document.querySelector('.build-failed')`), false);
+    return (await kept()).includes('/own/2/mine/compiler.wasm') && look(`${builder}.textContent === 'Build'`);
   });
   await helps('The second one lists commands.');
   says('It built the next compiler');

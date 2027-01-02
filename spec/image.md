@@ -16,7 +16,7 @@ The file uses [fixed records](README.md#conventions) without strings.
 off  size  field
 0    8     magic 50 55 43 4B 50 4B 4D 02 ("PUCKPKM", version 2)
 8    4     header size = 96
-12   4     flags = 1 when an entry has effect node, 0 otherwise
+12   4     flags: 1 when an entry has effect node, plus 2 when the code is for ARM64
 16   4     isa: 1 or 2 (spec/abi.md §1)
 20   4     page = 4096
 24   32    binding interface hash (plan.md §1)
@@ -52,7 +52,10 @@ Windows registers sorted, disjoint `RUNTIME_FUNCTION` rows
 `{u32 begin, u32 end, u32 unwind_info}` for the stretches of code with a
 [frame](executables.md#1-the-image). A chained `UNWIND_INFO` holds RVAs too.
 Require `begin < end ≤ text size`. Rows and version-1 `UNWIND_INFO`
-are 4-aligned in const with at least four bytes per unwind header.
+are 4-aligned in const with at least four bytes per unwind header. Code for
+ARM64 has the rows `{u32 begin, u32 unwind_data}` of Windows on ARM64, where
+the data names a place in const or, with one of its two lowest bits set, says
+all itself.
 The host checks the rows and that each header has this room. What a header
 says is for the compiler to check, which reads the tables back.
 Linux uses frame pointers.

@@ -21,8 +21,10 @@ import Lists
 import Paths
 import Program
 import Reference
+import RuntimeSources
 import Services
 import Sha256
+import SiteExports
 import SiteHome
 import SiteLooks
 import Supplies
@@ -161,6 +163,7 @@ positional fn makes(w: &Work) -> bool {
       and copies_all(&w, "src/site/fonts", "", ["LICENSE.txt"])
       and copies(&w, "src/site/fonts/LICENSE.txt", "fonts_license.txt")
       and workshop_sources(&w)
+      and game_parts(&w)
 }
 
 // ---- What can be made by itself
@@ -181,7 +184,7 @@ positional fn parts(w: &Work) -> bool {
   return not w.only_workshop or workshop(&w)
 }
 
-const maker_sources: [u8] = "tools/site src/site/site_home.puck src/site/site_looks.puck"
+const maker_sources: [u8] = "tools/site src/site/site_home.puck src/site/site_looks.puck src/site/site_exports.puck src/site/site_zips.puck"
 
 positional fn anew(w: &Work) -> bool {
   let room = &w.p.room
@@ -255,8 +258,8 @@ enum Form: u8 {
 }
 
 // What stands around the worlds and comes from Puck. [sources] are modules and folders of them with a blank between two,
-// for an interface its own module first. [before] and [behind] are style sheets that are put around its own: what a browser
-// has beside that.
+// for an interface its own module first. [before] are style sheets that are put before its own: what a browser has beside
+// that.
 struct Product {
   name: [u8]
   form: Form
@@ -264,22 +267,15 @@ struct Product {
   tag: [u8] = ""
   html: [u8] = ""
   before: [u8] = ""
-  behind: [u8] = ""
 }
 
 const workshop_name: [u8] = "site_workshop"
 const products: [Product] = [
-  Product(
-    name = "editor",
-    form = .element,
-    sources = "src/editor/editor.puck src/editor",
-    tag = "puck-editor",
-    behind = "src/site/editor_reading.css",
-  ),
+  Product(name = "editor", form = .element, sources = "src/editor/editor.puck src/editor", tag = "puck-editor"),
   Product(
     name = workshop_name,
     form = .page,
-    sources = "src/site/site_workshop.puck src/site/site_looks.puck src/host/web/panel/panel.puck src/site/site_names.puck src/site/site_problems.puck",
+    sources = "src/site/site_workshop.puck src/site/site_looks.puck src/site/site_diffs.puck src/site/site_docks.puck src/host/web/panel/panel.puck src/site/site_data.puck src/site/site_data_sheet.puck src/site/site_names.puck src/site/site_problems.puck",
     html = "index.html",
     before = "src/site/base.css src/site/workshop.css src/site/world_data.css",
   ),
@@ -292,7 +288,7 @@ const products: [Product] = [
   Product(
     name = "site_game",
     form = .page,
-    sources = "src/site/site_game.puck src/site/site_looks.puck src/host/web/panel/panel.puck",
+    sources = "src/site/site_game.puck src/site/site_looks.puck src/host/web/panel/panel.puck src/site/site_data.puck src/site/site_data_sheet.puck src/site/site_names.puck",
     html = "play.html",
     before = "src/site/world_data.css",
   ),
@@ -321,7 +317,7 @@ const products: [Product] = [
   Product(
     name = "site_files",
     form = .program,
-    sources = "src/site/site_files.puck src/site/site_home.puck src/site/site_looks.puck src/site/site_names.puck src/site/site_zips.puck",
+    sources = "src/site/site_files.puck src/site/site_exports.puck src/site/site_home.puck src/site/site_looks.puck src/site/site_names.puck src/site/site_sources.puck src/site/site_zips.puck",
   )
 ]
 
@@ -337,9 +333,7 @@ const scripts: [[u8]] = [
   "src/site/workshop.js",
   "src/site/panel.js",
   "src/site/studio.js",
-  "src/site/desk.js",
   "src/site/toolchain.js",
-  "src/site/diff.js",
   "src/site/github.js",
   "src/site/git_worker.js",
   "src/site/names.js",
@@ -355,7 +349,7 @@ const reference_sources: [u8] = "spec/lang.md src/site/reference.html tools/site
 positional fn workshop(w: &Work) -> bool {
   let is_tool_changed = is_changed(&w, tool_sources)
   for one in products {
-    let all = w.p.room.joined([one.sources, " ", one.before, " ", one.behind])
+    let all = w.p.room.joined([one.sources, " ", one.before])
     if not is_changed(&w, all) and (one.form == .program or not is_tool_changed) { continue }
     if one.form == .program {
       if not links(&w, one.name, one.sources) { return false }
@@ -394,7 +388,7 @@ positional fn interface_of(w: &Work, one: Product) -> bool {
   if not runs(&w, w.tool, all.used()) { return false }
   let style = room.joined([one.name, ".css"])
   let sheet = stack(Lists.List(u8))
-  for path in paths_of(&room, room.joined([one.before, " ", made, "/", style, " ", one.behind])) {
+  for path in paths_of(&room, room.joined([one.before, " ", made, "/", style])) {
     let text = FileSystem.read(path, most_file, &room, &w.why) else { return false }
     room.push_all(&sheet, text)
   }
@@ -609,6 +603,18 @@ example {
 
 // ---- The pages
 
+// What an exported web game has of the website, in one file. An app brings it along too.
+positional fn game_parts(w: &Work) -> bool {
+  let room = &w.p.room
+  let data = stack(Lists.List(u8))
+  for name in SiteExports.game_parts {
+    let bytes = FileSystem.read(room.joined([w.out, "/", name]), most_file, &room, &w.why) else { return false }
+    add_part(&w, &data, name, bytes)
+  }
+  return not room.short
+      and FileSystem.write(room.joined([w.out, "/game"]), data.used(), .visible, FileSystem.How(), &w.why)
+}
+
 // Keep the reference in the static site. A missing template slot or truncated output fails the build.
 positional fn reference_page(w: &Work) -> bool {
   let room = &w.p.room
@@ -663,7 +669,7 @@ positional fn with_startup(html: [u8], w: &Work) -> [u8]? {
   let room = &w.p.room
   let parts = stack(Lists.List([u8]))
   room.push(&parts, html[0..at])
-  for file in stack(["desk.js", "page.js", "panel.js", "studio.js", "editor.js", "interface.js", "system.js"]) {
+  for file in stack(["page.js", "panel.js", "studio.js", "editor.js", "interface.js", "system.js"]) {
     room.push(&parts, room.joined(["<link rel=\"modulepreload\" href=\"", file, "\">\n  "]))
   }
   room.push(&parts, "<link rel=\"preload\" as=\"font\" crossorigin href=\"jetbrains-mono-400.woff2\">\n  ")
@@ -811,7 +817,7 @@ positional fn copies_page(w: &Work, page: [u8]) -> bool {
   let names = all.folders.used()
   for i in 0..length(names) {
     let name = names[i]
-    if not is_offered(name) { continue }
+    if not SiteHome.has(name) { continue }
     let sources = &all.groups.used()[i] else { return false }
     let game = FileSystem.read(room.joined([page, "/play/", name]), most_file, &room, &w.why) else { return false }
     for kind in stack(["code", "play"]) {
@@ -825,16 +831,13 @@ positional fn copies_page(w: &Work, page: [u8]) -> bool {
   return copies_all(&w, page, "", ["index.html", "panel.css", "panel.js", "panel.wasm", "plays", "worlds"])
 }
 
-// Whether the website has the worlds of this [folder].
-positional fn is_offered(folder: [u8]) -> bool { return any(for card in SiteHome.cards { card.name == folder }) }
-
 // The lines of [text] whose part [nth] between the letters [mark] is a folder that the website has.
 positional fn offered_lines(room: &Supplies.Supply, text: [u8], mark: u8, nth: u32) -> [u8] {
   let to = stack(Lists.List(u8))
   let r = stack(Texts.Cursor(rest = text))
   while r.rest != "" bound greatest(u32) {
     let line = r.read_part('\n')
-    if not is_offered(Texts.nth_part(line, mark, nth)) { continue }
+    if not SiteHome.has(Texts.nth_part(line, mark, nth)) { continue }
     room.push_all(&to, line)
     room.push(&to, '\n')
   }
@@ -852,48 +855,13 @@ example {
 }
 
 // The native backends share the page's library. Only an author exporting a game for a system or for UEFI needs
-// these additional sources. Keep the inventories so the browser builds the same programs.
+// these additional sources.
 positional fn desktop_sources(w: &Work) -> bool {
   let room = &w.p.room
   let data = stack(Lists.List(u8))
-  let seen = stack(Interners.Interner)
   let version = FileSystem.read(room.joined([w.out, "/version"]), most_file, &room, &w.why) else { return false }
   add_part(&w, &data, "web/desktop-of", version)
-  for name in stack([
-    "runtime",
-    "host/Windows",
-    "host/Linux",
-    "host/Uefi",
-    "targets/Windows",
-    "targets/Linux",
-    "targets/Uefi",
-    "launcher/shared",
-  ]) {
-    let file = room.joined(["programs/", name, ".sources"])
-    let text = FileSystem.read(file, most_file, &room, &w.why) else { return false }
-    add_part(&w, &data, file, text)
-    let lines = stack(Texts.Cursor(rest = text))
-    while lines.rest != "" bound greatest(u32) {
-      let path = Texts.trimmed(lines.read_part('\n'))
-      if path == "" { continue }
-      let had = seen.count()
-      if seen.intern(path, &room.from) == none { return false }
-      if seen.count() == had { continue }
-      if FileSystem.is_folder(path) {
-        let files = stack(Lists.List(FileSystem.Entry))
-        if not FileSystem.list_all(path, &room, &files, &w.why) { return false }
-        for one in files.used() {
-          if one.kind != .file or not Texts.ends_with(text = one.path, end = ".puck") { continue }
-          let bytes = FileSystem.read(one.path, most_file, &room, &w.why) else { return false }
-          add_part(&w, &data, one.path, bytes)
-        }
-      } else {
-        let bytes = FileSystem.read(path, most_file, &room, &w.why) else { return false }
-        add_part(&w, &data, path, bytes)
-      }
-    }
-  }
-  return not room.short
+  return RuntimeSources.gather(&data, &room, &w.why)
       and FileSystem.write(room.joined([w.out, "/desktop"]), data.used(), .visible, FileSystem.How(), &w.why)
 }
 

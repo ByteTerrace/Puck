@@ -320,7 +320,7 @@ export fn last_line() -> [u8] {
 }
 
 // `host.now()` of the ABI gives bare nanoseconds (`spec/abi.md`).
-fn now_ns() -> u64 { return Os.timer().nanoseconds }
+fn now_ns() -> u64 { return Os.played().nanoseconds }
 
 // sym: resolves a symbol from an already loaded library for OS modules.
 unsafe fn sym(library: ptr, name: ptr) -> ptr { return Os.symbol(library = library, name = name) }

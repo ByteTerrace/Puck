@@ -1,9 +1,13 @@
-import { desk } from './desk.js';
+// How the panes stand belongs on the path to the first picture. Show what the program showed last before it is there.
+import { set_on_grid } from './interface.js';
 
-// Only the pane geometry belongs on the path to first paint. Restore even a
-// custom split before loading the programs that populate the three mounts.
 const asks = new URLSearchParams(location.search);
-export const layout = asks.has('play') ? null : desk();
 // What plays alone has a page of its own.
-if (!layout) location.replace(`play.html${location.search}`);
-else import('./page.js');
+if (asks.has('play')) location.replace(`play.html${location.search}`);
+else {
+  let cells = [];
+  try { cells = JSON.parse(localStorage.getItem('puck.workshop.cells')) ?? []; } catch { /* It also works without. */ }
+  document.querySelectorAll('.panes > section').forEach((pane, n) => { if (cells[n]) pane.dataset.at = cells[n]; });
+  for (const part of document.querySelectorAll('[data-at]')) set_on_grid(part);
+  import('./page.js');
+}

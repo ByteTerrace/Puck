@@ -14,8 +14,9 @@
 /// calls the system.
 module LinuxProcesses implements Processes
 import Durations
-import Services
+import LinuxCalls
 import LinuxStartup
+import Services
 import Sorts
 import Texts
 import Time
@@ -69,7 +70,6 @@ const e2big = 7
 const eagain = 11
 const erange = 34
 const o_rdwr = 0x2
-const o_directory = 0x10000      // that of x86-64
 const f_dupfd_cloexec = 1030
 const stderr_fileno = 2
 const behind_standard = stderr_fileno + 1
@@ -464,7 +464,7 @@ const between: u32 = 2
 fn are_gone(own: i32, program: i32, status: i32) -> bool {
   let bytes = stack([u8; rows_bytes])
   for _ in 0..last_wait / between {
-    let all = unsafe { c_open("/proc", o_directory | ends_with_exec) }
+    let all = unsafe { c_open("/proc", LinuxCalls.directory_only() | ends_with_exec) }
     while true unbounded {
       let count = unsafe { c_getdents(fd = all, to = address(bytes), count = length(bytes)) }
       if count <= 0 { break }

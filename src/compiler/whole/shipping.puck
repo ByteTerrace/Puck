@@ -98,9 +98,10 @@ positional fn output(m: &Shell.Shell, asked: &Asked, target: [u8], paths: &Lists
         if key == "chip" { asked.arm64 = value == "arm64" }
         if key == "isa" { asked.upper = value == "upper" }
         if key != "format" { continue }
-        asked.window = value == "pe_gui"
+        asked.window = value == "pe_gui" or value == "elf_app"
         asked.platform = if value == "wasm" then "web"
             else if value == "elf" then "linux"
+            else if value == "elf_app" or value == "elf_android" then "android"
             else if value == "pe_efi" then "uefi"
             else "windows"
       }
@@ -137,10 +138,15 @@ positional fn linked(
     h.program.requested = target
   }
   let system = Systems.named(asked.platform) else {
-    return misuse("`link` needs a path and `--platform` with `windows`, `linux`, `web` or `uefi`", "", "")
+    return misuse("`link` needs a path and `--platform` with `windows`, `linux`, `android`, `web` or `uefi`", "", "")
+  }
+  // Android is asked for by its name for an app, whose processor is ARM64. What `--target` names says both itself.
+  if system == .android and h.program.requested == "" {
+    asked.arm64 = true
+    asked.window = true
   }
   if paths.count == 0 {
-    return misuse("`link` needs a path and `--platform` with `windows`, `linux`, `web` or `uefi`", "", "")
+    return misuse("`link` needs a path and `--platform` with `windows`, `linux`, `android`, `web` or `uefi`", "", "")
   }
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather_for(&m, system, paths.used(), &sources) { return misused }
@@ -209,10 +215,5 @@ positional fn order_of(system: Systems.System, asked: Asked, crew: Crews.Crew) -
       else if asked.arm64 then .arm64
       else if asked.upper then .x64_wide
       else .x64
-  return Making.Order(
-    target = target,
-    system = if system == .uefi then .uefi else if system == .windows then .windows else .linux,
-    window = asked.window,
-    crew = crew,
-  )
+  return Making.Order(target = target, system = Systems.linked(system), window = asked.window, crew = crew)
 }
