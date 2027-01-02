@@ -136,8 +136,9 @@ export positional fn stamp(
   return made.used()
 }
 
-// Puts behind [to] the texts of the functions [ran], with their bodies, in an order that hangs on them alone: a constant
-// took what these gave, and the stamps of their modules leave the bodies out. Of a function that no source has, the text
+// Puts behind [to] the texts of the functions [ran], with their bodies and each with the name of its module, in an order
+// that hangs on them alone. Two modules can have a function of one head, and which of the bodies is whose is not said
+// elsewhere. A constant took what these gave, and the stamps of their modules leave the bodies out. Of a function that no source has, the text
 // of its whole module goes in, which it was made from. Returns `false` where a text is not there.
 positional fn put_ran(
   c: &Writing.Writer,
@@ -158,6 +159,7 @@ positional fn put_ran(
     }
     let f = functions[one.function] else Modules.Function()
     let said = stack(Lists.List(u8))
+    put_text(&room, &said, tree.titled(text.node))
     put_tokens(&said, &room, &tree, if f.node == nowhere then text.node else f.node, [])
     let made = stack(Lists.List(u8))
     digest(&room, &made, said.used())
@@ -406,6 +408,8 @@ export positional fn key(c: &Writing.Writer, k: &Keys, what: [u8], of: [u8], at:
   put(&k.read.room, &k.said, if f.opens != 0 or f.whole != nowhere or f.is_wrong then 1u64 else 0u64)
   put_head(&c, &k.read, &k.said, f, f.cycle)
   put_body(&c, &k.read, &k.said, f)
+  // What had no room would be missing in the key, which then is that of another state too.
+  if k.read.room.short { return "" }
   // A key of a store is a digest, and one that is longer would keep the whole pack from being written.
   return hashed(&c, k.said.used())
 }

@@ -156,6 +156,7 @@ unsafe fn command(start: ptr) -> u32 {
   try_joined_through(&r)
   try_joined_below(&r)
   try_joined_beside(&r)
+  try_joined_apart(&r)
   try_run(&r)
   try_names(&r)
   try_damage(&r)
@@ -1959,6 +1960,46 @@ positional fn try_joined(r: &Run) {
   let anew = path(&r, "joined/anew")
   let cold = said_of(&r, ["link", above, below, "--platform", system, "--out-file", out, "--cache-at", anew])
   hold(&r, "  in the words of a link with nothing cached", cold.code == warm.code and cold.text == warm.text, cold.text)
+}
+
+// Two modules that are the same but for the order in which their function does its two things. The one hands a place
+// over twice to the first, which is right only if that one reads in front of what it writes.
+const joined_apart: [u8] = """
+module Upper
+import Arenas
+import One
+import Two
+struct Desk { a: Arenas.Arena p: One.Pair r: Two.Pair s: Two.Pair }
+fn last(d: &Desk) -> u8 {
+  d.p = One.Pair(x = "", y = "")
+  d.r = Two.Pair(x = "", y = "")
+  d.s = Two.Pair(x = "", y = "")
+  let v = One.first(p = &d.p, q = &d.p, a = &d.a)
+  let w = Two.first(p = &d.r, q = &d.s, a = &d.a)
+  d.a.reset(0)
+  return (v[0] else 0) & (w[0] else 0)
+}
+"""
+
+// What is kept of a call knows whose body it read: here two modules change theirs, and no body is a new one.
+positional fn try_joined_apart(r: &Run) {
+  let early = joined_deep
+  let late = edited(&r, edited(&r, early, "  let had = p.x\n", ""), "return had", "return p.x")
+  let words = stack([
+    "check",
+    path(&r, "apart/upper.puck"),
+    path(&r, "apart/one.puck"),
+    path(&r, "apart/two.puck"),
+    "--cache-at",
+    path(&r, "apart/kept")
+  ])
+  write(&r, "apart/upper.puck", joined_apart)
+  write(&r, "apart/one.puck", edited(&r, early, "module Deep", "module One"))
+  write(&r, "apart/two.puck", edited(&r, late, "module Deep", "module Two"))
+  says(&r, "a place that is handed over twice passes where that body reads first", words, true, "All checks passed")
+  write(&r, "apart/one.puck", edited(&r, late, "module Deep", "module One"))
+  write(&r, "apart/two.puck", edited(&r, early, "module Deep", "module Two"))
+  says(&r, "  and is refused once two modules changed bodies", words, false, "error E019")
 }
 
 // That body alone is in the key: another one of the same module leaves the summaries of the middle one known.
