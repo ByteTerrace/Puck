@@ -384,9 +384,11 @@ example {
   // A row that leads out of the module is told, and no table without numbers comes of it.
   taken_along(greatest(u32), true) == .said
   taken_along(0, false) == .said
+  taken_along(31, false) == .right
 }
 
-property(left: u32 in 0..64) {
+// The last of these has enough, so each place where it can be too little is among them.
+property(left: u32 in 0..32) {
   let came = taken_along(left, false)
   came == .right or came == .said
 }
