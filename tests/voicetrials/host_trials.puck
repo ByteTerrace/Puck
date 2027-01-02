@@ -1,6 +1,6 @@
 /// Trials of a host with several circles: that none hears of another, and that each goes on after a new start, a loss
-/// of power, an older copy of its folder, and with the oldest words gone. Also that a session is in one circle and that a
-/// change stands only with its entry.
+/// of power, an older copy of its folder, and with the oldest words gone. Also that a session is in one circle, that a
+/// change stands only with its entry, and that an invitation makes one circle.
 ///
 ///     host_trials <a folder that is not there yet>
 ///
@@ -90,6 +90,7 @@ entry(start: ptr) -> u32 {
   another(&own)
   one_circle(&own, folder)
   whole_changes(&own, folder)
+  one_invitation(&own, folder)
   let all = unsafe { load(u64, address(failures)) }
   let w = stack(Texts.Writer(to = stack([u8; 100])))
   w.write("things that did not hold ")
@@ -816,6 +817,71 @@ positional fn whole_changes(own: &Room, base: [u8]) {
     holds(has(&own, 1, "after the second start") == 1, at.what)
     lose_all(&own)
   }
+}
+
+// ---- One invitation, one circle
+
+// Writes the number [id] beside the invitation of [name], as the host does before it makes a circle.
+positional fn write_begun(own: &Room, name: [u8; 16], id: [u8; 16]) {
+  let w = stack(Texts.Writer(to = stack([u8; 1024])))
+  w.write(own.folder[0..own.folder_count])
+  w.write("/begins/")
+  w.write_hex(name)
+  w.write("\0")
+  holds(Surroundings.keep_file(w.written() else "\0", id, .stored), "the trial cannot write")
+}
+
+// Makes the folder of a circle that was begun and has nothing yet.
+positional fn half_make(own: &Room, id: [u8; 16], file: [u8]) {
+  let w = stack(Texts.Writer(to = stack([u8; 1024])))
+  w.write(own.folder[0..own.folder_count])
+  w.write("/circles/")
+  w.write_hex(id)
+  let why = stack(SystemErrors.Failure)
+  holds(FileSystem.create_folders(w.written() else "", .visible, &why), "the trial cannot make a folder")
+  if file == "" { return }
+  w.write("/")
+  w.write(file)
+  holds(FileSystem.write(w.written() else "", "half", .visible, FileSystem.How(), &why), "the trial cannot write")
+}
+
+positional fn one_invitation(own: &Room, base: [u8]) {
+  start_in(&own, base, "one-invitation", Relays.Limits(circles = 1))
+  let secret = stack([u8; Invitations.secret_bytes])
+  let name = stack([u8; 16])
+  may_begin(&own, &secret, &name)
+  // The host ended behind the number of the circle, and once with a state that was not whole yet.
+  let id = stack([u8; 16])
+  let other = stack([u8; 16])
+  let _ = Surroundings.random(&id)
+  let _ = Surroundings.random(&other)
+  write_begun(&own, name, id)
+  half_make(&own, id, "")
+  half_make(&own, other, "state.new")
+  let _ = start_host(&own)
+  holds(own.host.count == 0, "a folder that was not finished counts as a circle")
+  var halves: u32 = 0
+  let _ = CircleFolders.each(d = &own.host.desk, f = (_, is_half) { if is_half { halves = sat(halves + 1) } })
+  holds(halves == 2, "a folder that was not finished is not told of")
+  let seen = stack(WholeFiles.Trouble)
+  holds(Relays.circle_of(&own.host, id, 0, &seen) == none and seen.why == .none, "a half made folder is a circle")
+  // Somebody begins it, and the host ends before the name is gone: nobody has heard of the circle.
+  let r = stack(Raw)
+  raw_calls(&own, &r)
+  raw_enters(&own, &r, name)
+  holds(own.host.count == 1 and not Relays.may_begin(&own.host, name), "nobody can begin after a half made circle")
+  write_begun(&own, name, id)
+  let _ = start_host(&own)
+  comes_with(&own, 0, secret)
+  holds(own.all[0].way == .inside and own.all[0].home == id, "the same invitation does not lead to the same circle")
+  holds(own.host.count == 1 and not Relays.may_begin(&own.host, name), "one invitation made two circles")
+  // Somebody has talked in it, so the name is of nobody any more, also if it is still there.
+  lose_all(&own)
+  write_begun(&own, name, id)
+  let _ = start_host(&own)
+  comes_with(&own, 1, secret)
+  holds(own.all[1].way != .inside and own.host.count == 1, "an invitation takes a circle from who is in it")
+  lose_all(&own)
 }
 
 // Another host at the same address, with the same files and another key.

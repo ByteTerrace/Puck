@@ -116,7 +116,9 @@ export fn open(
   let salt = stack([u8; 4])
   if not Surroundings.random(&salt) { return false }
   h.salt = Views.read_big_number(salt, 0, 4, 0u32)
-  if CircleFolders.each(d = &h.desk, f = (_) { h.count = sat(h.count + 1) }) { return true }
+  if CircleFolders.each(d = &h.desk, f = (_, is_half) { if not is_half { h.count = sat(h.count + 1) } }) {
+    return true
+  }
   WholeFiles.say(&h.trouble, .closed, Surroundings.why_not(), "circles")
   return false
 }
@@ -709,28 +711,58 @@ positional fn enter(h: &Host, s: u32, q: &MlsWires.Reader, seconds: u64) {
 
 positional fn is_known(h: &Host, s: u32) -> bool { return h.sessions[s].step == .known else false }
 
-// Begins a circle whose first device is that of [s]. The folder is there before the name is used up: if the host ends in
-// between, the same device begins once more, and the circle that nobody heard of has no group.
+// Begins a circle whose first device is that of [s], one for each invitation, wherever the host ends in between. The
+// number of the circle is written beside the name of the invitation before anything of the circle is, and the name goes
+// once the circle is there. Whoever comes with it again finds the number: a circle in which nobody has begun to talk,
+// which nobody heard of, is then that of who comes now.
 positional fn found(h: &Host, s: u32, name: [u8], seconds: u64) {
   let own = &h.sessions[s] else { return }
+  let path = stack([u8; 400])
+  let begins = name_path(&h, "begins", name, &path)
   let id = stack([u8; 16])
-  let i = free_place(&h) else {
+  let got = WholeFiles.read(begins, &id)
+  if got.found != .there {
+    refuse(&h, s, .full)
+    return
+  }
+  let is_numbered = got.count == 16
+  var is_there = false
+  if is_numbered {
+    is_there = CircleFolders.is_there(&h.desk, id) else {
+      refuse(&h, s, .full)
+      return
+    }
+  }
+  var place: u32? = none
+  if is_there {
+    let trouble = stack(WholeFiles.Trouble)
+    place = circle_of(&h, id, seconds, &trouble)
+  } else if h.count < h.limits.circles
+      and (is_numbered or (Surroundings.random(&id) and Surroundings.keep_file(begins, id, .stored))) {
+    place = free_place(&h)
+  }
+  let i = place else {
     refuse(&h, s, .full)
     return
   }
   let c = &h.circles[i] else { return }
-  if h.count >= h.limits.circles {
+  if not is_there {
+    CircleFolders.begin(&c, id)
+  } else if any(for g in 0..CircleWire.groups_most { c.groups[g].is_there }) {
+    forget_name(&h, "begins", name)
+    refuse(&h, s, .stranger)
+    return
+  } else {
+    for k in 0..CircleWire.devices_most { c.known[k].is_there = false }
+  }
+  if add_known(&c, own.link.other) == none or not CircleFolders.save(&h.desk, &c) {
     refuse(&h, s, .full)
     return
   }
-  CircleFolders.begin(&c, id)
-  if not Surroundings.random(&c.id) or add_known(&c, own.link.other) == none or not CircleFolders.save(&h.desk, &c) {
-    refuse(&h, s, .full)
-    return
+  if not is_there {
+    hold(&h, i, id, seconds)
+    h.count = sat(h.count + 1)
   }
-  id = c.id
-  hold(&h, i, id, seconds)
-  h.count = sat(h.count + 1)
   forget_name(&h, "begins", name)
   come_in(&h, s, i)
   tell_entered(&h, s, true)

@@ -149,17 +149,39 @@ positional fn note(c: &Circle, why: SystemErrors.Failure, name: [u8]) {
 
 // ---- Which circles there are
 
-/// Whether a circle with the number [id] lies here. `none` says that the system does not tell.
+/// Whether a circle with the number [id] lies here. A folder that [is_half_made] has none. `none` says that the system
+/// does not tell.
 export positional fn is_there(d: &Desk, id: [u8; 16]) -> bool? {
   let w = stack(Texts.Writer(to = &d.path))
   write_folder(&w, d, id)
   let why = stack(SystemErrors.Failure)
   let kind = FileSystem.kind_of(closed(&w), &why) else { return none }
-  return kind == .folder
+  if kind != .folder { return false }
+  let is_half = is_half_made(&d, id) else { return none }
+  return not is_half
 }
 
-/// Calls [f] with the number of each circle that lies here. Returns `false` if the system does not give them all.
-export fn each(d: &Desk, f: fn(id: [u8; 16])) -> bool {
+// What a circle keeps. The state is written before all the others.
+const circle_parts: [[u8]] = ["state", "groups", "mail", "files", "packages"]
+
+// Whether the folder of the circle [id] has nothing that a circle keeps: the host ended, or the disk was full, while the
+// circle was begun, and nobody has heard of it. `none` says that the system does not tell.
+positional fn is_half_made(d: &Desk, id: [u8; 16]) -> bool? {
+  for part in circle_parts {
+    let w = stack(Texts.Writer(to = &d.path))
+    write_folder(&w, d, id)
+    w.write("/")
+    w.write(part)
+    let why = stack(SystemErrors.Failure)
+    let kind = FileSystem.kind_of(closed(&w), &why) else { return none }
+    if kind != .absent { return false }
+  }
+  return true
+}
+
+/// Calls [f] with the number of each folder of a circle that lies here, and whether it is only half made, which holds no
+/// circle. Returns `false` if the system does not give them all.
+export fn each(d: &Desk, f: fn(id: [u8; 16], is_half: bool)) -> bool {
   let w = stack(Texts.Writer(to = &d.path))
   w.write(d.folder[0..d.folder_count])
   w.write("/circles")
@@ -173,7 +195,10 @@ export fn each(d: &Desk, f: fn(id: [u8; 16])) -> bool {
   let is_whole = FileSystem.list(path, &d.room, &all, &why)
   let id = stack([u8; 16])
   for one in all.used() {
-    if one.kind == .folder and Texts.read_hex(text = Texts.last_part(one.path, '/'), to = &id) { f(id = id) }
+    if one.kind == .folder and Texts.read_hex(text = Texts.last_part(one.path, '/'), to = &id) {
+      // One of which the system does not tell is taken for a circle, and says so when it is opened.
+      f(id = id, is_half = is_half_made(&d, id) else false)
+    }
   }
   return is_whole
 }

@@ -333,9 +333,20 @@ positional fn open_all(own: &Room, folder: [u8], from: &Memory.Source) -> bool {
   let ids = alloc([[u8; 16]; own.host.count], &from) else { return false }
   var count: u64 = 0
   // The list lies in memory that opening one takes as well.
-  let _ = CircleFolders.each(d = &own.host.desk, f = (id) {
-    if let to = &ids[count] { to = id }
-    count = sat(count + 1)
+  let _ = CircleFolders.each(d = &own.host.desk, f = (id, is_half) {
+    if is_half {
+      // The host ended while it began that one, and nobody heard of it. It does not keep the host from starting.
+      let w = stack(Texts.Writer(to = stack([u8; 400])))
+      w.write("There is no circle in ")
+      w.write(folder)
+      w.write("/circles/")
+      w.write_hex(id)
+      w.write(": it was begun and not finished. Nothing was changed there.\n")
+      let _ = Os.warn(text = w.shortened())
+    } else {
+      if let to = &ids[count] { to = id }
+      count = sat(count + 1)
+    }
   })
   for i in 0..min(count, length(ids)) {
     t = WholeFiles.Trouble()
@@ -400,13 +411,12 @@ positional fn serve(own: &Room, wishes: Wishes, arena: &Arenas.Arena, system: &P
   w.write_number(port[0])
   w.write(", TCP and UDP.\n")
   say(w.shortened())
-  if h.count == 0 {
-    if not Relays.may_begin(&h, name) and not Relays.let_begin(&h, name) {
-      WholeFiles.say(&t, .full, Surroundings.why_not(), "begins")
-      return refuse(wishes.folder, t)
-    }
-    show_way_in(wishes, port[0], secret)
+  if h.count == 0 and not Relays.may_begin(&h, name) and not Relays.let_begin(&h, name) {
+    WholeFiles.say(&t, .full, Surroundings.why_not(), "begins")
+    return refuse(wishes.folder, t)
   }
+  // It is there until somebody has come in by it, also if the host ended while it began the circle.
+  if Relays.may_begin(&h, name) { show_way_in(wishes, port[0], secret) }
   if wishes.once { return 0 }
 
   var looked: Timers.Reading? = none
