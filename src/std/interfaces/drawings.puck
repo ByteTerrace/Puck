@@ -262,6 +262,7 @@ positional fn branch(
     var border = worn.style.border
     var shadow = worn.style.shadow
     var underlined = worn.is_underlined
+    var sign_color: Styles.Paint? = worn.style.sign_color
     var opacity: fixed64 = 1
     var lift: fixed64 = 0
     let is_chosen = part.is_chosen
@@ -282,6 +283,7 @@ positional fn branch(
       color = l.color else color
       background = l.background else background
       border = l.border else border
+      if let own = l.sign { sign_color = own }
       shadow = l.shadow else shadow
       underlined = l.underlined else underlined
       opacity = l.opacity else opacity
@@ -460,10 +462,7 @@ positional fn branch(
         )
       }
     }
-    let has_own = part.is_chosen and (worn.style.chosen else Styles.Look()).color != none
-    let sign_ink = if has_own then paints.x
-        else if let own = worn.style.sign_color then paint_of(how, own)
-        else paints.x
+    let sign_ink = if let own = sign_color then paint_of(how, own) else paints.x
     if it.flow == .text or worn.style.is_overlaid {
       let ink = if (part.kind == .field or part.kind == .area) and part.text.bytes == 0 then paint_of(how, .quiet)
           else paints.x
@@ -475,6 +474,14 @@ positional fn branch(
         let all = sat(side + worn.style.sign_gap + worn.line)
         let sign_x = sat(x + sat(it.size.x - side) / 2)
         draw_sign(&to, sign, sign_x, sat(y + sat(it.size.y - all) / 2), side, clip, faded(sign_ink, seen), how)
+      }
+      if part.kind == .summary {
+        if let gap = worn.style.arrow_from {
+          let side: i32 = i32(Signs.arrow_side) * Placements.step
+          let down = sat(y + max(sat(it.size.y - side), 0) / 2)
+          let gray = faded(paint_of(how, .quiet), seen)
+          draw_sign(&to, Signs.arrows[if is_chosen then 1 else 0], sat(x + gap), down, side, clip, gray, how)
+        }
       }
       write(&ui, &screen, i, &touched, x, y, clip, ink, underlined, seen, how, faces, sign, sign_ink, &to)
       i = max(part.end, i + 1)
@@ -1136,12 +1143,12 @@ positional fn write(
   let last = min(it.past_words, word_cap)
   let lines: i32 = if last > it.words then i32(min((said_all[last - 1] else Screens.Said()).line, 65535)) + 1 else 1
   let tall: i32 = clamp(i64(lines) * worn.line, 0, Placements.farthest)
-  // The text of buttons and fields is centered vertically, and so is one that its sign lies over.
+  // The text of buttons and fields is centered vertically, and so is one with a sign.
   let is_middle = part.kind == .button
       or part.kind == .field
       or part.kind == .pick
       or part.kind == .file
-      or worn.style.is_sign_over
+      or worn.style.sign != 0
   let spare: i32 = (if is_middle then max(sat(inside.high - tall), 0) / 2 else 0)
   let rolled = if part.kind == .area then scrolled_by(&ui, &screen, &touched, i).y else 0
   let top: i32 = sat(sat(sat(y + inside.y) + spare) - rolled)

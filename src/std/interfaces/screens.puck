@@ -132,6 +132,7 @@ export struct Coat {
   sign_side: i32 = 0                 /// The side of its square and its place from the left edge, in steps.
   sign_from: i32 = 0
   sign_to: i32? = none               /// Or from the right one.
+  arrow_from: i32? = none            /// Where the arrow of a summary lies, in steps.
   is_sign_over: bool = false         /// Whether it lies over the text, and takes no room.
   sign_gap: i32 = 0
   sign_color: Styles.Paint? = none
@@ -168,6 +169,7 @@ positional fn coat_of(s: Styles.Style, window: Window) -> Coat {
     sign_side = steps_of(s.sign_size, window) else 0,
     sign_from = steps_of(s.sign_from, window) else 0,
     sign_to = if s.sign_to != .auto then steps_of(s.sign_to, window) else none,
+    arrow_from = if s.arrow_from != .auto then steps_of(s.arrow_from, window) else none,
     is_sign_over = s.sign_from != .auto or s.sign_to != .auto,
     sign_gap = steps_of(s.sign_gap, window) else 0,
     sign_color = s.sign_color,

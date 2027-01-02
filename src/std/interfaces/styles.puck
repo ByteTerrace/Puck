@@ -177,6 +177,7 @@ export struct Look {
   color: Paint? = none
   background: Paint? = none
   border: Paint? = none
+  sign: Paint? = none                /// The color of [Style.sign], instead of [Style.sign_color].
   shadow: Shadow? = none
   underlined: bool? = none
   /// From 0, invisible, to 1, opaque.
@@ -281,8 +282,10 @@ export struct Style {
   sign_gap: Length = .rem(0.5)                /// The space between it and the text.
   sign_from: Length = .auto
   sign_to: Length = .auto                     /// How far it is from the right edge, instead of the left one.
-  /// Its color, if it is not that of the text. A part that is [chosen] with a color of its own has it for both.
-  sign_color: Paint? = none
+  sign_color: Paint? = none                   /// Its color, if it is not that of the text.
+  /// How far from the left edge of a [Parts.summary] an arrow lies that points down while its details are open. It
+  /// takes no room, so the [padding] has to leave some.
+  arrow_from: Length = .auto
   /// Whether the sign shows in place of the text, which screen readers still read.
   is_sign_alone: bool = false
   /// Whether the sign stands above the middle of a short text, as in a tile.

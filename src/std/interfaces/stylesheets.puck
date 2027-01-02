@@ -92,7 +92,8 @@ positional fn mark(paints: u64, paint: Styles.Paint) -> u64 {
 }
 positional fn mark_look(paints: u64, look: Styles.Look?) -> u64 {
   let l = look else { return paints }
-  return mark(mark(mark(paints, l.color else .clear), l.background else .clear), l.border else .clear)
+  let most = mark(mark(mark(paints, l.color else .clear), l.background else .clear), l.border else .clear)
+  return mark(most, l.sign else .clear)
 }
 positional fn shadow_bit(look: Styles.Look?) -> u32 {
   let l = look else { return 0 }
@@ -493,8 +494,8 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
   if s.sign != 0 {
     let is_over = s.sign_from != .auto or s.sign_to != .auto
     if is_over and s.flow != .layers and not s.sticks { says_text(&w, 1, "position", "relative") }
-    // The text is as high as its sign. A browser does that by itself for a button, and not for a link.
-    if is_over and s.flow == .stack and s.height != .auto { says_text(&w, 1, "align-content", "center") }
+    // The text stands beside the middle of its sign. A browser does that by itself for a button, and not for a link.
+    if s.flow == .stack and s.height != .auto { says_text(&w, 1, "align-content", "center") }
     // The name stays for screen readers.
     if s.is_sign_alone { says_text(&w, 1, "font-size", "0") }
     if s.is_sign_above {
@@ -523,7 +524,7 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
       if let color = s.sign_color { paint(&w, color, is_part) } else { w.write("currentcolor") }
     })
     says(&w, 2, "mask", () {
-      sign_image(&w, Signs.nth(sheet.theme.signs, s.sign))
+      sign_image(&w, Signs.nth(sheet.theme.signs, s.sign), "black")
       w.write(" center / contain no-repeat")
     })
     w.write("  }\n")
@@ -531,7 +532,7 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
       w.write("\n  ")
       chosen(&w, sheet.kinds)
       w.write("::before {\n")
-      says(&w, 2, "mask-image", () { sign_image(&w, Signs.nth(sheet.theme.signs, s.chosen_sign)) })
+      says(&w, 2, "mask-image", () { sign_image(&w, Signs.nth(sheet.theme.signs, s.chosen_sign), "black") })
       w.write("  }\n")
     }
   }
@@ -560,15 +561,26 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
     look_of(&w, 3, look, is_part)
     w.write("    }\n  }\n")
   }
+  if s.arrow_from != .auto {
+    // A picture in the background has no colors of the theme. This gray shows on a light and on a dark one.
+    for at in 0..2u32 {
+      w.write(if at == 0 then "\n  &" else "\n  [open] > &")
+      w.write(" {\n")
+      says(&w, 2, "background-image", () { sign_image(&w, Signs.arrows[at], "%239e96ad") })
+      if at == 0 {
+        says(&w, 2, "background-position", () { length_of(&w, s.arrow_from) w.write(" center") })
+        says(&w, 2, "background-size", () { w.write_number(Signs.arrow_side) w.write("px") })
+        says_text(&w, 2, "background-repeat", "no-repeat")
+      }
+      w.write("  }\n")
+    }
+  }
   state(&w, "&:active", s.pressed, is_part)
   if let look = s.chosen {
     w.write("\n  ")
     chosen(&w, sheet.kinds)
     w.write(" {\n")
     look_of(&w, 2, look, is_part)
-    if s.sign != 0 and s.sign_color != none and look.color != none {
-      w.write("\n    &::before {\n      background: currentcolor;\n    }\n")
-    }
     w.write("  }\n")
   }
   state(&w, "&:disabled", s.disabled, is_part)
@@ -577,14 +589,18 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
 }
 
 // Writes a sign as an image whose opaque part is what shows of it.
-positional fn sign_image(w: &Texts.Writer, sign: Signs.Sign) {
+positional fn sign_image(w: &Texts.Writer, sign: Signs.Sign, ink: [u8]) {
   w.write("url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ")
   w.write_number(sign.side)
   w.write(" ")
   w.write_number(sign.side)
-  w.write(if sign.is_filled then "' fill='black'" else "' fill='none'")
+  w.write("' fill='")
+  w.write(if sign.is_filled then ink else "none")
+  w.write("'")
   if sign.thick > 0 {
-    w.write(" stroke='black' stroke-linecap='round' stroke-linejoin='round' stroke-width='")
+    w.write(" stroke='")
+    w.write(ink)
+    w.write("' stroke-linecap='round' stroke-linejoin='round' stroke-width='")
     Texts.write_fixed64(w = &w, value = sign.thick)
     w.write("'")
   }
@@ -647,6 +663,14 @@ positional fn look_of(w: &Texts.Writer, deep: u32, l: Styles.Look, is_part: bool
       "translate",
       () { w.write("0 ") Texts.write_fixed64(w = &w, value = -by) if by != 0 { w.write("px") } },
     )
+  }
+  if let c = l.sign {
+    w.write("\n")
+    for _ in 0..deep { w.write("  ") }
+    w.write("&::before {\n")
+    says(&w, sat(deep + 1), "background", () { paint(&w, c, is_part) })
+    for _ in 0..deep { w.write("  ") }
+    w.write("}\n")
   }
 }
 

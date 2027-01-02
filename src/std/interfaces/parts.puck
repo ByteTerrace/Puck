@@ -622,8 +622,8 @@ export positional fn details(
   ui.wrap_in(class, none, Part(kind = .details, is_chosen = is_open), inside)
 }
 
-/// Opens [details] for a tree whose depth is known only while walking it. Add the summary first and use [close_details]
-/// on the returned branch after the last child. A full tree returns none.
+/// Opens [details] for a tree whose depth is known only while walking it. Add the summary first and use [close] on the
+/// returned branch after the last child. A full tree returns none.
 export positional fn open_details(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -632,12 +632,21 @@ export positional fn open_details(
   return ui.open_part(class, none, Part(kind = .details, is_chosen = is_open))
 }
 
-/// Closes the innermost open section. Closing another section out of order marks the tree misplaced.
-export positional fn close_details(
+/// Opens a [group] in such a tree. Use [close] on the returned branch after the last child. A full tree returns none.
+export positional fn open_group(
+  ui: &Ui(C, E, N, B),
+  class: C?,
+) -> Branch? where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  return ui.open_part(class, none, Part(kind = .group))
+}
+
+/// Closes what [open_details] or [open_group] opened last. Closing another one out of order marks the tree misplaced.
+export positional fn close(
   ui: &Ui(C, E, N, B),
   branch: Branch,
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
-  if (ui.parts[branch.at].kind else .group) != .details { ui.misplaced = true return }
+  let kind: Kind = ui.parts[branch.at].kind else .text
+  if kind != .details and kind != .group { ui.misplaced = true return }
   ui.close_part(branch)
 }
 
@@ -647,13 +656,13 @@ example {
   ui.summary(.plain, "src")
   let inner: Branch? = ui.open_details(none, false)
   ui.summary(.plain, "std")
-  if let branch = inner { ui.close_details(branch) }
+  if let branch = inner { ui.close(branch) }
   ui.button(.plain, "File", .go)
-  if let branch = outer { ui.close_details(branch) }
+  if let branch = outer { ui.close(branch) }
   not ui.short and not ui.misplaced and ui.depth == 0
   ui.parts[0].end == 5 and ui.parts[2].end == 4
   ui.open_details(none, false) == none and ui.short
-  if let branch = outer { ui.close_details(branch) }
+  if let branch = outer { ui.close(branch) }
   ui.misplaced
 }
 /// The markers that drawn targets show before a [summary]: the first for closed [details], the second for open ones.

@@ -15,6 +15,14 @@ export struct Sign {
   side: u32 in 1..=1024 = 24
 }
 
+/// The arrow of [Styles.Style.arrow_from], while the details are closed and while they are open.
+export const arrows: [Sign; 2] = [
+  Sign(path = "m9 4.5 7.5 7.5L9 19.5", thick = 2.4),
+  Sign(path = "m4.5 9 7.5 7.5L19.5 9", thick = 2.4)
+]
+/// The side of that arrow in pixels.
+export const arrow_side: u32 = 13
+
 /// Returns the sign [number] of [all], from 1 on, or none for another number. Each sign is a line of text with its
 /// [Sign.thick], a blank and its [Sign.path], with a `*` in front if it [Sign.is_filled].
 export positional fn nth(all: [u8], number: u32) -> Sign {
