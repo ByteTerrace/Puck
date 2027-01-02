@@ -64,7 +64,7 @@ try {
 
   const button = "document.querySelector('#export > button')";
   await look(`${button}.click(); ${button}.popoverTargetElement.querySelector('.for-web').click();
-    ${button}.popoverTargetElement.querySelector('.first').click()`);
+    ${button}.popoverTargetElement.querySelector('.export-go').click()`);
   await until('building', () => look(`${button}.dataset.state === 'building' && ${button}.textContent === 'Building'`));
   await until('ZIP ready', () => look(`${button}.dataset.state === 'ready' && ${button}.textContent === 'Ready'`));
   console.log('Background export announces the ready ZIP');

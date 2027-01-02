@@ -134,7 +134,7 @@
 @media (width >= 64rem) {
   .desk .strip button.data { display: flex; align-items: center; justify-content: center; width: auto; padding: 0 .5rem; gap: .375rem; font-size: .85rem; }
 }
-.desk .scope { height: 2rem; font-weight: 600; color: var(--text); cursor: pointer; }
+.desk .scope { height: 2rem; color: var(--text); cursor: pointer; }
 /* Draw the native picker in the page's top layer where supported, including in an embedded browser. */
 @supports (appearance: base-select) {
   .desk .scope, .desk .scope::picker(select) { appearance: base-select; }
@@ -283,67 +283,17 @@ dialog.confirm-revert {
 .confirm-revert button { font-size: .875rem; padding: .5rem .875rem; border-radius: .375rem; font-weight: 600; }
 .confirm-revert button:last-child { background: var(--accent); color: var(--on-accent); }
 .confirm-revert button:last-child:hover { background: var(--accent-strong); }
-.desk .files details { position: relative; flex: none; min-width: 0; }
-.desk .files details:not(:has(.file-row)) { display: none; }
-.desk .files details details { margin-left: var(--step); }
-.desk .files details[open]::before {
-  content: "";
-  position: absolute;
-  top: var(--row-height);
-  bottom: .35rem;
-  left: .65rem;
-  width: 1px;
-  background: var(--line);
-  pointer-events: none;
-}
-.desk .files details:focus-within::before { background: color-mix(in srgb, var(--quiet) 46%, transparent); }
-.desk .file-row { border-radius: .375rem; min-width: 0; }
-.desk .file-row:has([aria-pressed=true]) { background: var(--soft); }
-.desk .file-row:has(button:enabled):hover { background: var(--raised); }
-.desk .files .file-row button:first-child {
-  display: block; min-width: 0; flex: 1; height: var(--row-height); padding-inline: 2.25rem .125rem; background: transparent;
-}
+.desk .branch:focus-within > .tree-guide > .tree-line { background: color-mix(in srgb, var(--quiet) 46%, transparent); }
+.desk .changes .file-row { border-radius: .375rem; min-width: 0; }
+.desk .changes .file-row:has([aria-pressed=true]) { background: var(--soft); }
+.desk .changes .file-row:has(button:enabled):hover { background: var(--raised); }
 .desk .file-row button.more { width: var(--row-height); height: var(--row-height); font-size: 1.125rem; }
 @media (hover: hover) and (pointer: fine) and (min-width: 56rem) {
   .desk .file-row:not(:hover, :focus-within, :has([aria-expanded=true], [aria-pressed=true])) .more { opacity: 0; }
 }
-.desk .files .folder {
-  display: flex;
-  align-items: center;
-  height: var(--row-height);
-  padding: 0 .5rem 0 1.25rem;
-  border-radius: .35rem;
-  font-weight: 500;
-  cursor: pointer;
-  user-select: none;
-  background: var(--arrow) .25rem center / .8rem .8rem no-repeat;
-  --arrow: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='m6 3 5 5-5 5' fill='none' stroke='%239e96ad' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>");
-}
-.desk .files .folder::-webkit-details-marker { display: none; }
-.desk .files .folder::before { color: var(--quiet); flex: none; }
-.desk .files .folder::after {
-  content: attr(data-count);
-  margin-left: auto;
-  padding-left: .5rem;
-  font: .6875rem "JetBrains Mono", monospace;
-  color: var(--quiet);
-}
-.desk .files details[open] > .folder {
-  --arrow: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='m3 6 5 5 5-5' fill='none' stroke='%239e96ad' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>");
-}
-.desk .files details[open] > .folder::before { background: var(--accent); }
-.desk .files > details > .folder { font-weight: 600; }
-.desk .files { position: relative; }
-.desk .files:has(> .world-actions:not([hidden])) > details > .folder { padding-right: var(--row-height); }
-.desk .files .world-actions {
-  position: absolute; top: .375rem; right: .375rem; z-index: 1;
-  width: var(--row-height); height: var(--row-height);
-  border-radius: .375rem; color: var(--quiet); font-size: 1.125rem;
-}
-.desk .files .world-actions[hidden] { display: none; }
-.desk .files .world-actions::before { content: "⋯"; }
-.desk .files .world-actions:is(:hover, [aria-expanded=true]) { color: var(--accent); background: var(--soft); }
-.desk .files .folder:hover { background-color: var(--raised); }
+.desk .files .folder { user-select: none; }
+.desk .tree-count { pointer-events: none; }
+.desk .world-actions[aria-expanded=true] { color: var(--accent); background: var(--soft); }
 .desk :is(.files, .changes) :is(button, summary):focus-visible { outline-offset: -2px; }
 @media (width < 56rem) {
   .desk :is(.files, .changes) { --step: 1.2rem; --row-height: 2.75rem; }

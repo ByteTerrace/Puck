@@ -211,6 +211,17 @@ export enum Class: u8 {
   export_source_sign = 180
   sheet_ways = 181
   export_done = 182
+  tree = 183
+  tree_deeper = 184
+  tree_tools = 185
+  tree_count = 186
+  branch = 187
+  branch_rows = 188
+  tree_guide = 189
+  tree_line = 190
+  world_actions = 191
+  file_row_shown = 192
+  menu_gap = 193
 }
 
 // From here on the sources stand beside the world. On a narrower screen one area has the room, and a switch chooses it.
@@ -326,16 +337,14 @@ export const styles: [Styles.Style; Class] = [
     color = .quiet,
     wide = Styles.Change(from = wide, flow = .stack),
   ),
-  file_row = Styles.Style(flow = .row, align = .center, is_rigid = true),
-  more = Styles.Style(
+  file_row = Styles.Style(
+    flow = .row,
+    align = .center,
     is_rigid = true,
-    width = .rem(2.75),
-    height = .rem(2.75),
-    lean = .center,
-    color = .quiet,
     round = SiteLooks.round,
-    hover = Styles.Look(color = .accent, background = .soft),
+    hover = Styles.Look(background = .raised),
   ),
+  more = more_style,
   first = SiteLooks.first,
   second = SiteLooks.second,
   plain = SiteLooks.plain,
@@ -459,14 +468,20 @@ export const styles: [Styles.Style; Class] = [
   ),
   folder = Styles.Style(
     is_rigid = true,
-    padding = Styles.sides(.rem(0.625), .rem(0.5)),
+    height = .rem(2.75),
+    padding = Styles.Edges(right = .rem(4.5), left = .rem(1.25)),
     overflow = .cut,
     size = small,
     weight = .semibold,
     blanks = .whole,
+    round = SiteLooks.round,
     sign = u8(SiteLooks.Sign.folder),
     chosen_sign = u8(SiteLooks.Sign.folder_open),
     sign_color = .quiet,
+    arrow_from = .rem(0.25),
+    hover = Styles.Look(background = .raised),
+    chosen = Styles.Look(sign = .accent),
+    wide = Styles.Change(from = wide, with_mouse = true, height = .rem(2)),
   ),
   files = Styles.Style(
     flow = .column,
@@ -499,6 +514,7 @@ export const styles: [Styles.Style; Class] = [
     least_width = .px(0),
     padding = Styles.Edges(right = .rem(1.5), left = .rem(0.375)),
     size = small,
+    weight = .semibold,
     background = .page,
   ),
   restart = tool(.again),
@@ -704,13 +720,26 @@ export const styles: [Styles.Style; Class] = [
     wide = Styles.Change(from = wide, flow = .stack),
   ),
   menu = menu_of(.rem(15), .rem(0.25)),
-  menu_wide = menu_of(.rem(18), .rem(0.25)),
+  menu_wide = menu_of(.rem(16), .rem(0.25)),
   menu_row = row_of(.text, .none),
-  menu_current = row_of(.accent_strong, .done),
+  menu_current = Styles.Style(
+    is_rigid = true,
+    height = .rem(2.75),
+    padding = Styles.Edges(top = .rem(0.25), right = .rem(2.25), bottom = .rem(0.25), left = .rem(0.75)),
+    overflow = .cut,
+    lean = .start,
+    blanks = .whole,
+    color = .text,
+    round = .px(4),
+    sign = u8(SiteLooks.Sign.check),
+    sign_to = .rem(0.75),
+    sign_color = .accent_strong,
+    hover = Styles.Look(background = .soft),
+  ),
   menu_risky = row_of(.danger, .none),
   menu_title = Styles.Style(
     is_rigid = true,
-    padding = Styles.Edges(top = .rem(0.5), right = .rem(0.75), bottom = .rem(0.25), left = .rem(0.75)),
+    padding = Styles.Edges(top = .rem(0.375), right = .rem(0.75), bottom = .rem(0.25), left = .rem(0.75)),
     size = .rem(0.75),
     weight = .semibold,
     color = .quiet,
@@ -899,8 +928,55 @@ export const styles: [Styles.Style; Class] = [
     sign_size = .rem(2.5),
     sign_gap = .px(0),
   ),
-  set_toggle = Styles.Style(rows_high = 2)
+  set_toggle = Styles.Style(rows_high = 2),
+  // A folder with what it holds, and over its line how many files that are and what can be done with them.
+  tree = Styles.Style(flow = .layers, is_rigid = true),
+  tree_deeper = Styles.Style(flow = .layers, is_rigid = true, padding = Styles.Edges(left = .rem(1))),
+  tree_tools = Styles.Style(
+    flow = .row,
+    align = .center,
+    own = .end,
+    own_down = .start,
+    height = .rem(2.75),
+    wide = Styles.Change(from = wide, with_mouse = true, height = .rem(2)),
+  ),
+  tree_count = Styles.Style(
+    padding = Styles.sides(.px(0), .rem(0.5)),
+    size = .rem(0.6875),
+    face = .code,
+    color = .quiet,
+  ),
+  branch = Styles.Style(flow = .layers),
+  branch_rows = Styles.Style(flow = .column),
+  tree_guide = Styles.Style(
+    flow = .row,
+    own = .start,
+    own_down = .stretch,
+    padding = Styles.Edges(top = .px(0), right = .px(0), bottom = .rem(0.35), left = .rem(0.65)),
+  ),
+  tree_line = Styles.Style(width = .px(1), background = .line),
+  world_actions = more_style,
+  file_row_shown = Styles.Style(
+    flow = .row,
+    align = .center,
+    is_rigid = true,
+    background = .soft,
+    round = SiteLooks.round,
+  ),
+  menu_gap = Styles.Style(is_rigid = true, padding = Styles.Edges(top = .rem(0.25), bottom = .rem(0.25)))
 ]
+// The button for what can be done with a row.
+const more_style: Styles.Style = Styles.Style(
+  is_rigid = true,
+  width = .rem(2.75),
+  height = .rem(2.75),
+  size = .rem(1.125),
+  lean = .center,
+  color = .quiet,
+  round = SiteLooks.round,
+  hover = Styles.Look(color = .accent, background = .soft),
+  wide = Styles.Change(from = wide, with_mouse = true, width = .rem(2), height = .rem(2)),
+)
 // The edge of a menu, and the lines in it.
 const menu_edge: Styles.Paint = .pair(Styles.Shade(0xCFCBD8, 0x464054))
 // What hangs at a button: a list of things to do, or a sheet.
@@ -1006,7 +1082,7 @@ positional fn file_style(color: Styles.Paint) -> Styles.Style {
     width = .px(0),
     least_width = .px(0),
     height = .rem(2.75),
-    padding = Styles.Edges(right = .rem(0.5), left = .rem(1.375)),
+    padding = Styles.Edges(right = .rem(0.125), left = .rem(2.25)),
     overflow = .cut,
     size = small,
     lean = .start,
@@ -1014,9 +1090,8 @@ positional fn file_style(color: Styles.Paint) -> Styles.Style {
     color = color,
     round = SiteLooks.round,
     sign = u8(SiteLooks.Sign.source),
-    hover = Styles.Look(background = .raised),
-    chosen = Styles.Look(color = active, background = .soft),
-    wide = Styles.Change(from = wide, height = .rem(2.125)),
+    chosen = Styles.Look(color = active),
+    wide = Styles.Change(from = wide, with_mouse = true, height = .rem(2)),
   )
 }
 
@@ -1140,7 +1215,7 @@ export enum Area: u8 { code = 0 game = 1 talk = 2 files = 3 }
 export enum Kept: u8 { saved = 0 saving = 1 lost = 2 }
 
 /// What hangs open at a button of the page, where the page has its own menus ([hear_own_menus]).
-export enum Menu: u8 { nothing = 0 worlds = 1 files = 2 file = 3 export = 4 settings = 5 help = 6 speed = 7 }
+export enum Menu: u8 { nothing = 0 worlds = 1 files = 2 file = 3 export = 4 settings = 5 help = 6 speed = 7 world = 8 }
 /// What the menus do that no other part does.
 export enum Act: u8 { rename_world = 0 rename_file = 1 delete_file = 2 find_file = 3 copy_path = 4 commands = 5 }
 /// How fast a world can play, in hundredths of its speed.
@@ -1233,7 +1308,7 @@ export struct Model {
 
 export enum Event {
   panel(Panel.Event)
-  world(u32) own_world(u32) file(u32) options(u32) switch_world switch_file
+  world(u32) own_world(u32) file(u32) options(u32) world_options switch_world switch_file
   show(Area) problems log toggle_files filter browse
   hold step again fill
   problem(u32) fix
@@ -1846,6 +1921,7 @@ export fn update(model: &Model, event: Event, value: [u8]) {
     again, step, fill, fix, play { }
     switch_world { if model.has_menus { model.menu = .worlds model.find.set("") } }
     switch_file { if model.has_menus { model.menu = .files model.from.set(model.panel.file.shown()) } }
+    world_options { if model.has_menus { model.menu = .world } }
     options(n) {
       if model.has_menus {
         let paths = if model.scope.shown() == "" then model.panel.files.shown() else model.catalog.shown()
@@ -1918,7 +1994,7 @@ example {
   not tree.short and not tree.misplaced
   count(for i in 0..tree.count where tree.parts[i].kind == .details and tree.parts[i].is_chosen) == 2
   count(for i in 0..tree.count where tree.parts[i].kind == .details and not tree.parts[i].is_chosen) == 1
-  count(for i in 0..tree.count where tree.parts[i].kind == .details and tree.parts[i].end == i + 7) == 1
+  count(for i in 0..tree.count where tree.parts[i].kind == .details and tree.parts[i].end == i + 18) == 1
   update(model = &model, event = .file(1), value = "")
   model.panel.file.shown() == "/src/puckc/two.puck"
   update(model = &model, event = .browse, value = "world")
@@ -1964,8 +2040,8 @@ example {
   not ui.short and not ui.misplaced
   count(for i in 0..ui.count where ui.parts[i].kind == .summary and ui.text_of(ui.parts[i].text) == "net") == 1
   count(for i in 0..ui.count where ui.parts[i].kind == .summary and ui.text_of(ui.parts[i].text) == "web") == 1
-  count(for i in 0..ui.count where ui.parts[i].kind == .details and ui.parts[i].end == i + 15) == 1
-  count(for i in 0..ui.count where ui.parts[i].kind == .details and ui.parts[i].end == i + 10) == 1
+  count(for i in 0..ui.count where ui.parts[i].kind == .details and ui.parts[i].end == i + 33) == 1
+  count(for i in 0..ui.count where ui.parts[i].kind == .details and ui.parts[i].end == i + 21) == 1
   count(for i in 0..ui.count where ui.parts[i].kind == .details and not ui.parts[i].is_chosen) == 2
   update(model = &model, event = .filter, value = "HTTP")
   let filtered = stack(Parts.Ui(Class, Event, 3000, 458752))
@@ -2142,6 +2218,7 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
         copy_path { say(said = Said(what = .copies, text = model.from.shown())) }
       }
     }
+    world_options { if not model.has_menus { say(said = Said(what = .menu, text = "world")) } }
     options(n) {
       if model.has_menus { return }
       let paths = if model.scope.shown() == "" then model.panel.files.shown() else model.catalog.shown()
@@ -2427,14 +2504,16 @@ positional fn world_menu(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model
     if part == "" {
       ui.button(.menu_row, "New world\u{2026}", .ask(.create))
       ui.button(.menu_row, "Import\u{2026}", .ask(.take))
-      ui.button(.menu_row, "Rename\u{2026}", .act(.rename_world))
       ui.button(.menu_row, "Duplicate world\u{2026}", .ask(.copy))
       ui.button(.menu_row, "Manage worlds\u{2026}", .ask(.worlds))
     }
     var found = false
     for is_own in stack([true, false]) {
       let names = if is_own then model.own.shown() else model.panel.worlds.shown()
-      if part == "" and names != "" { ui.text(.menu_title, if is_own then "Your worlds" else "Built-in worlds") }
+      if part == "" and names != "" {
+        line_in(&ui)
+        ui.text(.menu_title, if is_own then "Your worlds" else "Built-in worlds")
+      }
       let r = stack(Texts.Cursor(rest = names))
       var n: u32 = 0
       while r.rest != "" bound 1024 {
@@ -2463,7 +2542,7 @@ positional fn file_menu(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model,
     if model.menu == .files {
       ui.button(.menu_row, "Go to file\u{2026}", .act(.find_file))
       if is_here and model.scope.shown() == "" {
-        ui.group(.menu_line, () { })
+        line_in(&ui)
         let r = stack(Texts.Cursor(rest = files))
         var n: u32 = 0
         while r.rest != "" bound 1024 {
@@ -2475,10 +2554,10 @@ positional fn file_menu(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model,
     } else {
       ui.button(.menu_row, "Open", .file(model.menu_row))
     }
-    ui.group(.menu_line, () { })
+    line_in(&ui)
     ui.button(.menu_row, "Copy path", .act(.copy_path))
     if is_here {
-      ui.group(.menu_line, () { })
+      line_in(&ui)
       ui.button(.menu_row, "Rename\u{2026}", .act(.rename_file))
       if is_own(model) {
         let is_last = not has(files, "\n")
@@ -2489,6 +2568,11 @@ positional fn file_menu(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model,
       }
     }
   })
+}
+
+// A line between the rows of a menu.
+positional fn line_in(ui: &Parts.Ui(Class, Event, 3000, 458752)) {
+  ui.group(.menu_gap, () { ui.group(.menu_line, () { }) })
 }
 
 // The page shows its menus itself once its host says so, and then asks the host for none.
@@ -2614,10 +2698,36 @@ positional fn files_below(
     if rest.rest != "" {
       let front = path[0..length(path) - length(rest.rest)] else { ui.short = true return }
       let label = path[length(path) - start..length(front) - 1] else { ui.short = true return }
-      let branch = ui.open_details(none, parent == "/") else { return }
+      let is_top = parent == "/"
+      let files = files_in(tree.lines.rest, front, scope, model.filter.shown())
+      if files.shown == 0 {
+        while Texts.starts_with(text = nth_line(tree.lines.rest, 0), front = front) bound 3000 {
+          let _ = tree.lines.read_part('\n')
+          tree.index = sat(tree.index + 1)
+        }
+        continue
+      }
+      let all = ui.open_group(if is_top then Class.tree else .tree_deeper) else { return }
+      let branch = ui.open_details(none, is_top) else { return }
       ui.summary(.folder, label)
+      let inside = ui.open_group(.branch) else { return }
+      ui.group(.tree_guide, () { ui.group(.tree_line, () { }) })
+      let rows = ui.open_group(.branch_rows) else { return }
       files_below(&ui, model, &tree, front)
-      ui.close_details(branch)
+      for one in stack([rows, inside, branch]) { ui.close(one) }
+      ui.group(.tree_tools, () {
+        let many = stack(Texts.Writer(to = stack([u8; 12])))
+        many.write_number(files.shown)
+        ui.text(.tree_count, many.shortened())
+        if is_top and scope == "" {
+          let does = stack(Texts.Writer(to = stack([u8; 288])))
+          does.write("Actions for ")
+          does.write(label)
+          ui.press_button(.world_actions, "\u{22EF}", .world_options, Parts.Press(label = does.shortened()))
+          if model.menu == .world { world_actions(&ui) }
+        }
+      })
+      ui.close(all)
       continue
     }
     let index = tree.index
@@ -2631,7 +2741,7 @@ positional fn files_below(
     let name = stack(Texts.Writer(to = stack([u8; 272])))
     name.write(file)
     if wrong > 0 { name.write("  (") name.write_number(wrong) name.write(")") }
-    ui.group(.file_row, () {
+    ui.group(if shows then Class.file_row_shown else .file_row, () {
       ui.press_button(
         if wrong > 0 then Class.source_wrong else Class.source,
         name.shortened(),
@@ -2651,6 +2761,29 @@ positional fn files_below(
       if model.menu == .file and model.menu_row == index { file_menu(&ui, model, path) }
     })
   }
+}
+
+// How many files of `lines` lie in the folder `front` and match the filter.
+struct InFolder { shown: u32 = 0 }
+positional fn files_in(lines: [u8], front: [u8], scope: [u8], filter: [u8]) -> InFolder {
+  let r = stack(Texts.Cursor(rest = lines))
+  var n: u32 = 0
+  while r.rest != "" bound 3000 {
+    let path = r.read_part('\n')
+    if not Texts.starts_with(text = path, front = front) { break }
+    if matches_file(if scope == "" then Texts.last_part(path, '/') else path, filter) { n = sat(n + 1) }
+  }
+  return InFolder(shown = n)
+}
+
+// What can be done with the world whose files show.
+positional fn world_actions(ui: &Parts.Ui(Class, Event, 3000, 458752)) {
+  ui.menu(.menu, "World actions", .menu(.nothing), () {
+    ui.button(.menu_row, "Rename\u{2026}", .act(.rename_world))
+    ui.button(.menu_row, "Duplicate world\u{2026}", .ask(.copy))
+    line_in(&ui)
+    ui.button(.menu_row, "Manage worlds\u{2026}", .ask(.worlds))
+  })
 }
 
 positional fn matches_file(file: [u8], filter: [u8]) -> bool {

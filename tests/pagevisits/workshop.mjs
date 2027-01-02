@@ -55,12 +55,12 @@ try {
       assert.deepEqual(await look(`[...${menu}.querySelectorAll('.export-targets button')].map(b => b.textContent)`),
         ['Source', 'Linux', 'UEFI', 'Web', 'Windows']);
       assert.equal(await look(`${menu}.querySelector('.export-targets [aria-pressed=true]').textContent`), 'Source');
-      assert.equal(await look(`${menu}.querySelector('.first').textContent`), 'Download source ZIP');
+      assert.equal(await look(`${menu}.querySelector('.export-go').textContent`), 'Download source ZIP');
       assert.equal(await look(`${menu}.textContent.includes('Save ZIP')`), false);
       await look(`${menu}.querySelector('.for-web').click()`);
-      assert.equal(await look(`${menu}.querySelector('.first').textContent`), 'Build web ZIP');
+      assert.equal(await look(`${menu}.querySelector('.export-go').textContent`), 'Build web ZIP');
       await look(`${menu}.querySelector('.for-windows').click()`);
-      assert.equal(await look(`${menu}.querySelector('.first').textContent`), 'Build Windows ZIP');
+      assert.equal(await look(`${menu}.querySelector('.export-go').textContent`), 'Build Windows ZIP');
     }
     await look(`${menu}.querySelector('.sheet-close').click()`);
     await until(id + ' closed', () => look(`!${menu}.matches(':popover-open')`));

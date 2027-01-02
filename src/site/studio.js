@@ -35,34 +35,24 @@ class Failed extends Error {}
 
 // Browsers can reuse a disclosure at the same position for a different directory.
 // Remember the path within its source list. Filtering only expands it temporarily.
-function folders(hear, worldMenu) {
+function folders(hear) {
   const tree = document.querySelector('.desk .files'), filter = document.querySelector('.desk .filter');
   const scope = document.querySelector('.desk .scope'), opened = new Map();
-  // A sibling remains available even when the disclosure is closed.
-  const more = make(tree, 'button');
-  more.className = 'world-actions';
-  more.onclick = () => worldMenu(more);
   // The native picker puts :focus-visible on its selected option even on a mouse press.
   scope.addEventListener('pointerdown', () => scope.setAttribute('data-pointer', ''));
   scope.addEventListener('keydown', () => scope.removeAttribute('data-pointer'));
   const restore = file => {
     const chosen = file?.replace(/^\/(worlds\/)?/, '');
     const searching = !!filter.value.trim();
-    more.hidden = true;
     for (const folder of tree.querySelectorAll('details')) {
-      const summary = folder.firstElementChild, parent = folder.parentElement;
-      const path = (parent === tree ? '' : parent.dataset.path) + summary.textContent + '/';
+      const summary = folder.firstElementChild, parent = folder.parentElement.closest('details');
+      const path = (parent?.dataset.path ?? '') + summary.textContent + '/';
       folder.dataset.path = path;
       const key = scope.value + '/' + path;
       const count = folder.querySelectorAll('.file-row').length;
       summary.title = path + ' · ' + count + (count === 1 ? ' file' : ' files');
-      summary.dataset.count = String(count);
-      if (scope.value === 'world' && parent === tree && count) {
-        more.hidden = false;
-        more.setAttribute('aria-label', 'Actions for ' + summary.textContent);
-      }
       if (chosen?.startsWith(path)) opened.set(key, true);
-      folder.open = searching || (opened.get(key) ?? parent === tree);
+      folder.open = searching || (opened.get(key) ?? !parent);
     }
     if (file) tree.querySelector('button[aria-pressed=true]')?.scrollIntoView({ block: 'nearest' });
   };
@@ -82,7 +72,7 @@ function folders(hear, worldMenu) {
       if (node.tagName === 'SUMMARY') return NodeFilter.FILTER_ACCEPT;
       if (node.parentElement.tagName === 'DETAILS' && !node.parentElement.open) return NodeFilter.FILTER_REJECT;
       if (node.classList.contains('file-row')) return NodeFilter.FILTER_SKIP;
-      if (node.tagName === 'DETAILS') return node.querySelector('button') ? NodeFilter.FILTER_SKIP : NodeFilter.FILTER_REJECT;
+      if (node.matches('details, .tree, .tree-deeper, .branch, .branch-rows')) return NodeFilter.FILTER_SKIP;
       return node.matches('.source, .source-wrong') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
     });
     rows.currentNode = row;
@@ -489,6 +479,7 @@ function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
   hear('menu', ({ text, file }) => {
     if (text === 'close') return document.querySelector('.bar > :popover-open')?.hidePopover();
     if (text === 'worlds') return switchWorld();
+    if (text === 'world') return worldMenu(tree.querySelector('.world-actions'));
     if (text === 'files') return fileMenu(file, document.querySelector('.desk .current'));
     const row = tree.querySelector('button[title="' + CSS.escape(file) + '"]');
     if (row) fileMenu(file, row.nextElementSibling, row);
@@ -496,7 +487,7 @@ function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
   tree.parentElement.addEventListener('contextmenu', event => {
     if (browserMenu.checked || event.shiftKey) return;
     const point = event.clientX || event.clientY ? event : undefined;
-    const folder = event.target.closest('.files:has(> .world-actions:not([hidden])) > details > summary.folder');
+    const folder = event.target.closest('.tree:has(.world-actions) > details > .folder');
     if (folder) {
       event.preventDefault();
       return worldMenu(tree.querySelector('.world-actions'), point);
@@ -532,7 +523,7 @@ function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
     make(item('Command palette…', () => command.click()), 'kbd', 'F1');
     show(point);
   });
-  return { fileMenu, worldMenu, exportButton: document.querySelector('#export > button') };
+  return { fileMenu, exportButton: document.querySelector('#export > button') };
 }
 
 const sha256 = async bytes => new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
@@ -924,9 +915,9 @@ export async function studio(at) {
     }
     tells('Reverted ' + last(path) + '.');
   });
-  const { fileMenu, worldMenu, exportButton } = menus(at, native, save_as, manageWorlds, diff, hub);
+  const { fileMenu, exportButton } = menus(at, native, save_as, manageWorlds, diff, hub);
   const hint = exportButton.title;
-  const restore_folders = folders(hear, worldMenu);
+  const restore_folders = folders(hear);
   const views = fileViews(at, fileMenu, diff);
   hear('forgets', () => page.files.clear());
   at.picture_fault.then(fault => {
