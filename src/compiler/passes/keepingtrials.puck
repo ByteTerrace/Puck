@@ -136,6 +136,31 @@ example {
   Texts.find(text = text, part = "call @goes") == none and Texts.find(text = text, part = "call @runs") == none
 }
 
+// With `main` as what the program begins with the others go once all that calls them is done: `holds` and `looks`, which
+// nobody calls, `goes`, `runs`, and `deep` with that. `far` is still called.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 19]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = source, to = &m, told = &told, from = &room.from)
+  let main = Pir.find(of = &m, name = "main") else { return false }
+  let did = stack(Polishing.Polish)
+  Polishing.run_in(
+    &m,
+    &room,
+    &room,
+    &stack([u8; RunTrials.lent_bytes]),
+    &stack([u8; RunTrials.lent_bytes]),
+    &stack([u8; RunTrials.lent_bytes]),
+    Polishing.Order(roots = [main]),
+    &did,
+  )
+  did.gone == 5 and m.functions.count == 2
+}
+
 // Nothing changed, and then only the numbers.
 example { taken("module", "module") == 7 }
 example {

@@ -271,7 +271,8 @@ positional fn find(l: &Ledger, key: [u8]) -> [u8] {
 }
 
 /// What was made of [f] of [m] with the code [body], where the key of [trail] leads to it, or `none` if nothing is kept
-/// or the store is verified. It lies in memory of [room], and what is gone behind this in that of [scratch].
+/// or the store is verified. What its callers ask lies in memory of [room], and its code, which goes, in that of
+/// [scratch].
 export positional fn found(
   l: &Ledger,
   m: &Pir.Module,
@@ -310,15 +311,15 @@ export positional fn found(
     symbols[k + 1] = symbol else { return none }
   }
   let one = l.callees[f.name] else { return none }
-  // From here on it stays.
-  p.from = room.from
   let made = stack(Made)
   made.text = room.copy(code)
   made.is_changed = p.flag(false)
+  p.from = room.from
   made.callee = callee(&p, one)
+  p.from = scratch.from
   made.body = body
   let text = stack(Lists.List(u8))
-  let given = named(&room, f, &body, &text)
+  let given = named(&scratch, f, &body, &text)
   made.body.names = text.used()
   rows(&p, stack(Pir.Body), &made.body, given, symbols)
   let is_whole = p.is_whole() and length(p.bytes.rest) == 0
