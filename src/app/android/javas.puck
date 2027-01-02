@@ -303,7 +303,8 @@ export positional unsafe fn open_chosen(java: ptr, activity: ptr, intent: ptr, i
   if uri != null and resolver != null {
     read_name(java, resolver, uri, &name)
     values[0] = uri
-    values[1] = j_text(at = function(java, new_text_at), environment = java, text = if is_new then "w\0" else "r\0")
+    // "w" alone need not cut off what a file had, so "wt" asks for that.
+    values[1] = j_text(at = function(java, new_text_at), environment = java, text = if is_new then "wt\0" else "r\0")
     let opened = object_by(
       java,
       resolver,
