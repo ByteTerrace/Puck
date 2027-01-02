@@ -30,13 +30,15 @@ export struct Window {
 
 /// The baked fonts used to measure and draw text. When [bold_font] is supplied, parts with weight >= 600 use [bold] and
 /// [bold_font], with [bold_offset] texels ahead of the bold glyphs in the shared texel buffer. Otherwise drawn targets
-/// thicken [regular] synthetically.
+/// thicken [regular] synthetically. Another page of a program can have other letters for its text, whose glyphs [offset]
+/// texels lie ahead of.
 ///
 /// A program that draws code in a font of its own supplies [code_font], and [code_strong_font] for a weight of 500 and
 /// more. Without them code is drawn in the letters of the text.
 export struct Faces {
   regular: [u32] = []
   font: Fonts.Font
+  offset: u32 = 0
   bold: [u32] = []
   bold_font: Fonts.Font? = none
   bold_offset: u32 = 0
@@ -79,7 +81,7 @@ export positional fn cut_of(worn: Worn, faces: Faces) -> Cut {
   if is_bold(worn) {
     if let bold = faces.bold_font { return Cut(letters = faces.bold, font = bold, offset = faces.bold_offset) }
   }
-  return Cut(letters = faces.regular, font = faces.font, thickened = is_bold(worn))
+  return Cut(letters = faces.regular, font = faces.font, offset = faces.offset, thickened = is_bold(worn))
 }
 
 example {

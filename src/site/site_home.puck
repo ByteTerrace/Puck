@@ -121,6 +121,13 @@ export const cards: [Card] = [
   ("humblegamingbrick", "A portable machine that plays the cartridge you give it."),
   ("humblegamingdeck", "A console that plays the cartridge you give it.")
 ]
+/// Whether the website has the world in [folder].
+export positional fn has(folder: [u8]) -> bool { return any(for card in cards { card.name == folder }) }
+
+example {
+  has("pinball") and not has("cells")
+}
+
 const picture_wide: u32 = 640
 const picture_high: u32 = 360
 

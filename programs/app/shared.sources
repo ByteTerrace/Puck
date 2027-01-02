@@ -11,5 +11,7 @@ src/host/gates.puck
 src/host/faults.puck
 src/site/site_names.puck
 src/site/site_problems.puck
+src/site/site_sources.puck
 src/site/site_workshop.puck
+src/site/site_zips.puck
 src/editor

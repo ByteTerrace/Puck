@@ -10,6 +10,7 @@ import Editor
 import Fingers
 import Gestures
 import HtmlTexts
+import Lists
 import Letters
 import Logs
 import Pages
@@ -180,7 +181,8 @@ positional fn free_part(s: &Shell) -> Stages.Box {
 }
 
 positional fn around(s: &Shell) -> Panels.Around {
-  return Panels.Around(window = s.window, faces = Letters.faces(), scale = s.scale, is_dark = s.is_dark, now = s.now)
+  let faces = Letters.faces(s.page == .home)
+  return Panels.Around(window = s.window, faces = faces, scale = s.scale, is_dark = s.is_dark, now = s.now)
 }
 
 positional fn lay(s: &Shell, h: &Held) {
@@ -284,7 +286,7 @@ positional fn start_world(s: &Shell) {
 // Lays out what the world [name] needs and has its host begin. Returns `false` once the page says why it does not.
 positional fn begin_world(s: &Shell, room: &Supplies.Supply, name: [u8]) -> bool {
   let why = stack(SystemErrors.Failure)
-  let place = Shelves.place_of(Stage.asset(&s.app, "plays\0", &room) else "", name) else {
+  let place = Shelves.place_of(offered(&s, &room), name) else {
     return tell_wrong(&s, "The app has no such world.\n")
   }
   let home = Stage.own_folder(&s.app, &room)
@@ -305,6 +307,20 @@ positional fn begin_world(s: &Shell, room: &Supplies.Supply, name: [u8]) -> bool
   s.is_laid = false
   s.has_to_draw = true
   return true
+}
+
+// The worlds of the app, as [Shelves.place_of] takes them: those that the website has, in its order.
+positional fn offered(s: &Shell, room: &Supplies.Supply) -> [u8] {
+  let all = Stage.asset(&s.app, "plays\0", &room) else { return "" }
+  let to = stack(Lists.List(u8))
+  for card in SiteHome.cards {
+    let r = stack(Texts.Cursor(rest = all))
+    while r.rest != "" bound 4096 {
+      let line = r.read_part('\n')
+      if Texts.nth_part(line, ' ', 0) == card.name { room.push_all(&to, line) room.push(&to, '\n') }
+    }
+  }
+  return to.used()
 }
 
 positional fn lay_out_tree(
@@ -395,7 +411,7 @@ positional fn open_bench(s: &Shell, name: [u8]) {
       app = &s.app,
       home = home,
       compiler = Stage.program(&s.app, "puckc", &room),
-      plays = Stage.asset(&s.app, "plays\0", &room) else "",
+      plays = offered(&s, &room),
       name = name,
       now = clock(),
     )
@@ -412,6 +428,13 @@ positional fn tend_bench(s: &Shell, h: &Held) {
     let is_over = Panes.state_of(&s.pane) == .over
     let _ = Panes.take_said(&s.pane, (kind, text) { Benches.hear_said(&b, kind, text) })
     if is_over { unsafe { Panes.clear(&s.pane) } Benches.hear_over(&b, 1) }
+  }
+  if Benches.has_step(&b) {
+    if Benches.step_ends_world(&b) { stop_world(&s, 3000) }
+    BenchFiles.with_room(&b.start, (room) {
+      let worlds = Stage.asset(&s.app, "worlds\0", &room) else ""
+      Benches.take_step(&b, worlds, Stage.asset(&s.app, "starter\0", &room) else "", clock())
+    })
   }
   let is_over = Panes.state_of(&s.pane) == .none
   if not s.is_away and Benches.needs_world(&b, is_over, clock()) {

@@ -134,68 +134,9 @@
   border-radius: 50%;
   background: currentColor;
 }
-.desk .play { color: var(--text); background: var(--raised); }
-.desk .held { color: var(--on-accent); background: var(--accent); }
-.desk .held:hover { background: var(--accent-strong); }
 .desk .search { position: relative; align-items: center; }
-.desk .filter { padding-left: 2rem; }
-.desk .search::before {
-  position: absolute;
-  left: 1.2rem;
-  color: var(--quiet);
-  pointer-events: none;
-}
-.desk :is(.folder, .source, .source-wrong)::before { margin-right: 0.5rem; }
-.desk :is(.add, .toggle, .play, .held, .restart, .step, .fullscreen, .data) {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0;
-}
-.desk :is(.add, .toggle, .play, .held, .restart, .step, .fullscreen, .data, .folder, .source, .source-wrong, .search)::before {
-  content: "";
-  display: inline-block;
-  vertical-align: middle;
-  width: 1rem;
-  height: 1rem;
-  background: currentColor;
-  mask: var(--glyph) center / contain no-repeat;
-}
-.desk .add {
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'><path d='M12 5v14M5 12h14'/></svg>");
-}
-.desk .toggle {
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'><path d='M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16'/></svg>");
-}
-.desk .play {
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='black' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'><path d='M7 5h3v14H7zM14 5h3v14h-3z'/></svg>");
-}
-.desk .held {
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='black' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'><path d='M6 4.5v15L19 12Z'/></svg>");
-}
-.desk .restart {
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'><path d='M4 4v6h6M4 10a8.2 8.2 0 1 1 .8 6'/></svg>");
-}
-.desk .step {
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'><path d='M4 5v14l11-7ZM19 5v14'/></svg>");
-}
-.desk .fullscreen {
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'><path d='M3 9V4h6m6 0h6v5m0 6v5h-6m-6 0H3v-5'/></svg>");
-}
-.desk .data {
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'><path d='M4 15v4h16v-4M12 15V4m-5 5 5-5 5 5'/></svg>");
-}
 @media (width >= 64rem) {
   .desk .strip button.data { width: auto; padding: 0 .5rem; gap: .375rem; font-size: .85rem; }
-}
-.desk .folder {
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'><path d='M3 18V6q0-2 2-2h5l3 3h6q2 0 2 2v9q0 2-2 2H5q-2 0-2-2ZM3 10h18'/></svg>");
-}
-.desk .search {
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'><path d='M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0ZM15.5 15.5 21 21'/></svg>");
-}
-.desk .source, .desk .source-wrong {
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'><path d='M14 3H6q-1 0-1 1v16q0 1 1 1h12q1 0 1-1V8ZM14 3v6h5M9 13h6m-6 4h4'/></svg>");
 }
 .desk .scope { height: 2rem; font-weight: 600; color: var(--text); cursor: pointer; }
 /* Draw the native picker in the page's top layer where supported, including in an embedded browser. */
@@ -393,7 +334,6 @@ dialog.confirm-revert {
 }
 .desk .files details[open] > .folder {
   --arrow: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='m3 6 5 5 5-5' fill='none' stroke='%239e96ad' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>");
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linejoin='round'><path d='M2 18V6q0-2 2-2h5l3 3h6q2 0 2 2v2M2 18l3-7h17l-3 8a2 2 0 0 1-2 1H4q-2 0-2-2Z'/></svg>");
 }
 .desk .files details[open] > .folder::before { color: var(--accent); }
 .desk .files > details > .folder { font-weight: 600; }
@@ -453,7 +393,7 @@ dialog.confirm-revert {
 @media (pointer: coarse), (width < 56rem) {
   .page .bar [popover] { --menu-row: 2.75rem; }
 }
-.bar [popover] > .row:first-child {
+.bar [popover] > :is(.row:first-child, .sheet-head) {
   position: sticky; top: 0; z-index: 1; background: var(--menu-bg);
   padding: .375rem var(--gutter); gap: .75rem; flex-wrap: nowrap;
   border-bottom: 1px solid var(--menu-line);
@@ -626,17 +566,8 @@ dialog.confirm-revert {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.bar .sheet-close {
-  margin-left: auto;
-  margin-right: -.375rem;
-  display: grid;
-  place-items: center;
-  grid-template-rows: 1fr;
-  font-size: 0;
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='black' stroke-width='1.8' stroke-linecap='round'><path d='M6 6l12 12M6 18 18 6'/></svg>");
-}
-.bar .sheet-close::before { grid-area: 1 / 1; }
-.bar .sheet-close::before, .export-sheet :is(.export-targets button,.first,.export-link,.export-source,.export-ready)::before {
+.bar .sheet-close { margin-left: auto; margin-right: -.375rem; }
+.export-sheet :is(.first,.export-link,.export-source,.export-ready)::before {
   content: "";
   display: block;
   flex: none;
@@ -682,18 +613,6 @@ dialog.confirm-revert {
   background: currentColor;
   mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path fill-rule='evenodd' d='M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM3 8l4 4 6-7-1.4-1.2L7 9.3 4.4 6.7Z'/></svg>") center / contain;
 }
-.export-sheet .for-windows {
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='M2 4.6 10 3.5v7.7H2zm9.5-1.3L22 2v9.2H11.5zM2 12.7h8v7.7l-8-1.1zm9.5 0H22V22l-10.5-1.4z'/></svg>");
-}
-.export-sheet .for-linux {
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'><rect x='1.8' y='3' width='20.4' height='18' rx='3'/><path d='m6 8 4 4-4 4m6 0h5'/></svg>");
-}
-.export-sheet .for-uefi {
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'><rect x='5' y='5' width='14' height='14' rx='2.5'/><rect x='9.5' y='9.5' width='5' height='5' rx='.8'/><path d='M9 5V2m6 3V2M9 22v-3m6 3v-3M5 9H2m3 6H2M22 9h-3m3 6h-3'/></svg>");
-}
-.export-sheet .for-web {
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6'><circle cx='12' cy='12' r='10'/><ellipse cx='12' cy='12' rx='4.4' ry='10'/><path d='M2 12h20'/></svg>");
-}
 .export-sheet :is(.quiet, .wrong) { font-size: .84375rem; line-height: 1.5; }
 .export-sheet .export-build > :is(.quiet, .wrong) { min-height: 3em; text-wrap: pretty; }
 .export-sheet .first {
@@ -714,9 +633,6 @@ dialog.confirm-revert {
 }
 .export-sheet .export-link {
   --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linecap='round' stroke-width='1.8'><path d='m10 13 4-4m-3-2 2-2a4.3 4.3 0 0 1 6 6l-3 3a4.3 4.3 0 0 1-6 0m3 3-2 2a4.3 4.3 0 0 1-6-6l3-3a4.3 4.3 0 0 1 6 0'/></svg>");
-}
-.export-sheet .for-source {
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.8'><path d='m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16'/></svg>");
 }
 .export-sheet .export-source {
   --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linecap='round' stroke-width='1.8'><circle cx='6' cy='18' r='3'/><circle cx='18' cy='6' r='3'/><path d='M6 3v12m12-6c0 5-4 9-9 9'/></svg>");

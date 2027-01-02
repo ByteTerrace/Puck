@@ -15,7 +15,10 @@ import Parts
 import Requests
 import Screens
 import Servers
+import Lists
 import Shelves
+import SiteNames
+import SiteSources
 import SiteWorkshop
 import Stage
 import Stages
@@ -41,6 +44,16 @@ export enum Ears: u8 { shop = 0 editor = 1 world = 2 }
 
 // What a program says and has not ended with a line yet.
 export struct Line { kind: Stages.Kind count: u32 in 0..=most_line = 0 bytes: [u8; most_line] }
+
+/// What the page asked for and the disk has to do: one of [SiteWorkshop.Saying] with what came along.
+export struct Step {
+  is_there: bool
+  what: SiteWorkshop.Saying
+  file: Parts.Written(256)
+  text: Parts.Written(256)
+  was: Parts.Written(256)
+  name: Parts.Written(256)
+}
 
 export struct Bench {
   app: ptr
@@ -90,6 +103,12 @@ export struct Bench {
   is_due: bool                              // Whether that is still to come.
   needs_lay: bool
   link: Parts.Written(2048)                 // Where the user wants to go.
+  step: Step
+  // Whether a file waits for the compiler to give its module the new name.
+  renames: bool
+  // The world that the last step changed, which [BenchFiles.bring_back] has as it was, and the file to show then.
+  back: Parts.Written(64)
+  back_file: Parts.Written(256)
 }
 
 // ---- The page
@@ -117,18 +136,17 @@ export fn open(b: &Bench, app: &Stages.App, home: [u8], compiler: [u8], plays: [
   SiteWorkshop.hear_worlds(model = &b.model, all = worlds.shortened())
   SiteWorkshop.hear_folders(model = &b.model, all = folders.shortened())
   SiteWorkshop.hear_held(model = &b.model, is = false)
+  SiteWorkshop.hear_own_menus(model = &b.model)
   let asked = stack(Parts.Written(64))
   asked.set(name)
   BenchFiles.with_room(&b.start, (room) {
-    let all = stack(Texts.Writer(to = stack([u8; 65536])))
-    BenchFiles.list(home, "/", &all, &room)
-    b.files.set(all.shortened())
+    tell_worlds(&b, &room)
     b.settings.set(setting(&b, "editor", &room))
     if name == "" { asked.set(setting(&b, "world", &room)) }
   })
   tell_settings(&b)
-  Editor.hear_files(model = &b.editor, all = b.files.shown())
   let is_there = Shelves.place_of(plays, asked.shown()) != none
+      or SiteNames.has_line(b.model.own.shown(), asked.shown())
   b.is_open = true
   b.ears = .editor
   go(&b, if is_there then asked.shown() else Texts.nth_part(b.model.panel.worlds.shown(), '\n', 0), now)
@@ -143,6 +161,30 @@ positional fn tell_settings(b: &Bench) {
   let w = stack(Texts.Writer(to = stack([u8; 16384])))
   for part in stack([b.settings.shown(), "\nroot ", b.home.shown(), "/tree\n"]) { w.write(part) }
   Editor.hear_settings(model = &b.editor, all = w.shortened())
+  show_settings(&b)
+}
+positional fn show_settings(b: &Bench) {
+  let all = b.settings.shown()
+  SiteWorkshop.hear_set(model = &b.model, what = .expands, is = not SiteNames.has_line(all, "hover compact"))
+  SiteWorkshop.hear_set(model = &b.model, what = .maps, is = not SiteNames.has_line(all, "map no"))
+}
+// Takes what somebody set on the page into the settings of the editor.
+positional fn take_sets(b: &Bench) {
+  let w = stack(Texts.Writer(to = stack([u8; 8192])))
+  let r = stack(Texts.Cursor(rest = b.settings.shown()))
+  while r.rest != "" bound 8192 {
+    let line = r.read_part('\n')
+    let name = Texts.nth_part(line, ' ', 0)
+    if line == "" or name == "hover" or name == "map" { continue }
+    for part in stack([line, "\n"]) { w.write(part) }
+  }
+  w.write(if b.model.sets[.expands] then "hover expanded\n" else "hover compact\n")
+  w.write(if b.model.sets[.maps] then "map yes\n" else "map no\n")
+  b.settings.set(w.shortened())
+  tell_settings(&b)
+  BenchFiles.with_room(&b.start, (room) {
+    let _ = BenchFiles.write_setting(b.home.shown(), "editor", b.settings.shown(), &room)
+  })
 }
 
 /// Leaves the page: the world saves, and the server and a command end.
@@ -156,6 +198,22 @@ export positional fn close(b: &Bench) {
 
 /// The world is to play again, once the app is back on the screen.
 export positional fn again(b: &Bench) { if b.is_open { begin_world(&b, false, 0) } }
+
+// Looks for what the disk has now: the sources, and the worlds of the user.
+positional fn tell_worlds(b: &Bench, room: &Supplies.Supply) {
+  let all = stack(Texts.Writer(to = room.zeros(65536)))
+  BenchFiles.list(b.home.shown(), "/", &all, &room)
+  b.files.set(all.shortened())
+  Editor.hear_files(model = &b.editor, all = b.files.shown())
+  let own = stack(Texts.Writer(to = stack([u8; 4096])))
+  BenchFiles.own_worlds(b.home.shown(), b.plays.shown(), &own, &room)
+  SiteWorkshop.hear_own(model = &b.model, all = own.shortened())
+}
+
+// The folder of the world [name].
+positional fn folder_of(b: &Bench, name: [u8]) -> [u8] {
+  return if let place = Shelves.place_of(b.plays.shown(), name) then place.folder else name
+}
 
 // The sources of the world of the page.
 positional fn tell_sources(b: &Bench) {
@@ -197,6 +255,8 @@ positional fn go(b: &Bench, name: [u8], now: i64) {
       }
     }
     let _ = BenchFiles.write_setting(b.home.shown(), "world", own.shown(), &room)
+    let is_edited = BenchFiles.is_edited(b.home.shown(), folder_of(&b, own.shown()), &room)
+    SiteWorkshop.hear_edited(model = &b.model, is = is_edited)
   })
   SiteWorkshop.hear_file(model = &b.model, name = b.file.shown())
   show_file(&b, b.file.shown(), now)
@@ -330,6 +390,7 @@ positional fn send_editor(b: &Bench, event: Editor.Event, value: [u8], now: i64)
       gathers { b.gathers = true }
       sets {
         b.settings.set(one.text)
+        show_settings(&b)
         BenchFiles.with_room(&b.start, (room) { let _ = BenchFiles.write_setting(home, "editor", one.text, &room) })
       }
       diagnostics {
@@ -487,6 +548,14 @@ export positional fn tend(b: &Bench, screen: &Screens.Screen, inner: &Screens.Sc
     Servers.end(&b.tool)
     if b.tool_line.count > 0 { hear_whole(&b, &b.tool_line) }
     hear_changes(&b, now)
+    if b.renames {
+      BenchFiles.with_room(&b.start, (room) {
+        if not end_move(&b, &room, stack(SystemErrors.Failure), now) {
+          SiteWorkshop.hear_failed(model = &b.model, why = "The file could not get its name.")
+        }
+      })
+      SiteWorkshop.hear_done(model = &b.model, name = "moves")
+    }
     has_done = true
   }
   if b.rests_at != 0 and now >= b.rests_at {
@@ -503,7 +572,7 @@ export positional fn tend(b: &Bench, screen: &Screens.Screen, inner: &Screens.Sc
 export positional fn due(b: &Bench) -> i64? {
   if not b.is_open { return none }
   var first: i64? = b.later.first_due()
-  if b.needs_lay or b.link.count > 0 { return 0 }
+  if b.needs_lay or b.link.count > 0 or b.step.is_there { return 0 }
   if b.rests_at != 0 { first = min(first else b.rests_at, b.rests_at) }
   if b.is_due { first = min(first else b.begins_at, b.begins_at) }
   return first
@@ -560,11 +629,251 @@ positional fn send_shop(b: &Bench, event: SiteWorkshop.Event, value: [u8], now: 
       command { command(&b, one.text, now) }
       browses { browse(&b, one.text) }
       focuses { listen(&b, .world) }
+      sets { take_sets(&b) }
+      finds { Editor.hear_picker(model = &b.editor, list = "files", do = &b.do) take_wants(&b, now) listen(&b, .editor) }
+      commands {
+        Editor.hear_picker(model = &b.editor, list = "commands", do = &b.do)
+        take_wants(&b, now)
+        listen(&b, .editor)
+      }
+      copies {
+        copy(&b, one.text)
+        SiteWorkshop.hear_notice(model = &b.model, text = "Copied the path.", can_undo = false, stays = false)
+      }
+      lists { tell_about(&b) }
+      makes, names, deletes, restores, adds, moves, drops, undoes {
+        b.step.is_there = true
+        b.step.what = one.what
+        b.step.file.set(one.file)
+        b.step.text.set(one.text)
+        b.step.was.set(one.was)
+        b.step.name.set(one.name)
+      }
       else {
         SiteWorkshop.hear_notice(model = &b.model, text = "The app has not this yet.", can_undo = false, stays = false)
       }
     }
   })
+}
+
+positional fn tell_about(b: &Bench) {
+  BenchFiles.with_room(&b.start, (room) {
+    let to = stack(Lists.List(u8))
+    let why = stack(SystemErrors.Failure)
+    let names = b.model.panel.worlds.shown()
+    if SiteSources.tells(room.joined([b.home.shown(), "/tree"]), names, &to, &room, &why) {
+      SiteWorkshop.hear_about(model = &b.model, all = to.used())
+    }
+  })
+}
+
+// ---- Steps with worlds and files
+
+/// Whether something has to be done on the disk.
+export positional fn has_step(b: &Bench) -> bool { return b.step.is_there }
+/// Whether the world has to be over first, since its folder goes.
+export positional fn step_ends_world(b: &Bench) -> bool {
+  return match b.step.what { names, deletes, restores, undoes { true } else { false } }
+}
+
+positional fn says_step(b: &Bench) -> [u8] {
+  return match b.step.what {
+    makes { "makes" }
+    names { "names" }
+    deletes { "deletes" }
+    restores { "restores" }
+    adds { "adds" }
+    moves { "moves" }
+    drops { "drops" }
+    else { "undoes" }
+  }
+}
+
+/// Does it. [worlds] has the sources of the worlds as they came, and [starter] that of a new one.
+export positional fn take_step(b: &Bench, worlds: [u8], starter: [u8], now: i64) {
+  b.step.is_there = false
+  b.needs_lay = true
+  BenchFiles.with_room(&b.start, (room) {
+    let why = stack(SystemErrors.Failure)
+    if not do_step(&b, worlds, starter, &room, &why, now) {
+      SiteWorkshop.hear_failed(model = &b.model, why = "That did not work. Is the storage full?")
+    }
+  })
+  if not b.renames { SiteWorkshop.hear_done(model = &b.model, name = says_step(&b)) }
+}
+
+positional fn do_step(
+  b: &Bench,
+  worlds: [u8],
+  starter: [u8],
+  room: &Supplies.Supply,
+  why: &SystemErrors.Failure,
+  now: i64,
+) -> bool {
+  let home = b.home.shown()
+  let mine = room.joined([home, "/mine"])
+  let tree = room.joined([home, "/tree"])
+  let name = b.name.shown()
+  let folder = folder_of(&b, name)
+  let file = b.step.file.shown()
+  let text = b.step.text.shown()
+  // What can be taken back is so until the next step.
+  if b.step.what != .undoes { b.back.set("") b.back_file.set("") }
+  match b.step.what {
+    makes {
+      for root in stack([mine, tree]) {
+        let is_made = if text == "" then SiteSources.begins(root, starter, file, &room, &why)
+            else SiteSources.copies(root, tree, folder_of(&b, text), file, &room, &why)
+        if not is_made { return false }
+      }
+      let was = stack(Parts.Written(256))
+      was.set(b.step.was.shown())
+      tell_worlds(&b, &room)
+      go(&b, file, now)
+      if was.count > 0 {
+        show_file(&b, room.joined(["/worlds/", b.name.shown(), "/", was.shown()]), now)
+        SiteWorkshop.hear_file(model = &b.model, name = b.file.shown())
+      }
+    }
+    names {
+      if not BenchFiles.move_world(home, name, text, &room, &why) { return false }
+      tell_worlds(&b, &room)
+      go(&b, text, now)
+    }
+    deletes {
+      if not BenchFiles.keep_back(home, name, &room, &why) or not BenchFiles.drop_world(home, name, &room, &why) {
+        return false
+      }
+      let gone = stack(Parts.Written(64))
+      gone.set(name)
+      tell_worlds(&b, &room)
+      go(&b, Texts.nth_part(b.model.panel.worlds.shown(), '\n', 0), now)
+      b.back.set(gone.shown())
+      tell_back(&b, room.joined(["Deleted the world ", gone.shown(), "."]), true)
+    }
+    restores {
+      if not BenchFiles.keep_back(home, folder, &room, &why) or not BenchFiles.drop_world(home, folder, &room, &why) {
+        return false
+      }
+      let front = room.joined(["/worlds/", folder, "/"])
+      let is_laid = Shelves.each(all = worlds, does = (path, bytes) {
+        not Texts.starts_with(text = path, front = front) or BenchFiles.write_tree(home, path, bytes, &room, &why)
+      })
+      if not is_laid { return false }
+      let back = room.joined([folder])
+      tell_worlds(&b, &room)
+      go(&b, room.joined([name]), now)
+      b.back.set(back)
+      tell_back(&b, room.joined([SiteNames.title_of(b.name.shown()), " is as it came again."]), false)
+    }
+    adds {
+      let to = stack(Texts.Writer(to = stack([u8; 512])))
+      SiteSources.write_new(&to, file)
+      if not BenchFiles.write(home, file, to.shortened(), &room, &why) { return false }
+      tell_worlds(&b, &room)
+      show_file(&b, file, now)
+      tell_sources(&b)
+      SiteWorkshop.hear_builds(model = &b.model)
+    }
+    drops {
+      let bytes = BenchFiles.read(home, file, &room) else { return false }
+      if length(bytes) == 0 and file == "" { return false }
+      if not BenchFiles.keep_back(home, folder, &room, &why) or not BenchFiles.drop_file(home, file, &room, &why) {
+        return false
+      }
+      b.back.set(folder)
+      b.back_file.set(file)
+      tell_worlds(&b, &room)
+      Editor.hear_gone(model = &b.editor, file = file, do = &b.do)
+      take_wants(&b, now)
+      if b.file.shown() == file { b.file.set("") tell_sources(&b) show_first(&b, now) }
+      tell_sources(&b)
+      tell_back(&b, room.joined(["Deleted ", Texts.last_part(file, '/'), "."]), true)
+      SiteWorkshop.hear_builds(model = &b.model)
+    }
+    moves {
+      if not BenchFiles.keep_back(home, folder, &room, &why) { return false }
+      b.back.set(folder)
+      b.back_file.set(file)
+      let bytes = BenchFiles.read(home, file, &room) else { return false }
+      if SiteSources.module_in(bytes) == b.step.was.shown() and b.step.was.shown() != b.step.name.shown() {
+        // The compiler gives the module its name in all sources, and then the file goes.
+        b.renames = true
+        command(&b, room.joined(["rename ", b.step.was.shown(), " ", b.step.name.shown(), " /worlds/", folder]), now)
+        return true
+      }
+      return end_move(&b, &room, &why, now)
+    }
+    undoes {
+      let back = b.back.shown()
+      if back == "" { return true }
+      if not BenchFiles.bring_back(home, back, &room, &why) { return false }
+      let is_world = b.back_file.count == 0
+      let other = room.joined([back])
+      let shown = room.joined([b.back_file.shown()])
+      b.back.set("")
+      b.back_file.set("")
+      tell_worlds(&b, &room)
+      if is_world {
+        go(&b, if SiteNames.has_line(b.model.own.shown(), other) then other else name_in(&b, other), now)
+      } else {
+        show_file(&b, shown, now)
+        tell_sources(&b)
+        begin_world(&b, false, now)
+      }
+    }
+    else { }
+  }
+  return true
+}
+
+// The first world of the app in the folder [folder].
+positional fn name_in(b: &Bench, folder: [u8]) -> [u8] {
+  let r = stack(Texts.Cursor(rest = b.plays.shown()))
+  while r.rest != "" bound 4096 {
+    let line = r.read_part('\n')
+    if Texts.nth_part(line, ' ', 0) == folder { return Texts.nth_part(line, ' ', 2) }
+  }
+  return folder
+}
+
+positional fn show_first(b: &Bench, now: i64) {
+  let first = stack(Parts.Written(256))
+  first.set(Texts.nth_part(b.model.panel.files.shown(), '\n', 0))
+  show_file(&b, first.shown(), now)
+}
+
+positional fn tell_back(b: &Bench, text: [u8], stays: bool) {
+  SiteWorkshop.hear_notice(model = &b.model, text = text, can_undo = true, stays = stays)
+}
+
+// Gives the file of the step its new path. The compiler can have moved it already, to a name by its module.
+positional fn end_move(b: &Bench, room: &Supplies.Supply, why: &SystemErrors.Failure, now: i64) -> bool {
+  b.renames = false
+  let home = b.home.shown()
+  let from = b.step.file.shown()
+  let to = b.step.text.shown()
+  let before = room.joined([b.model.panel.files.shown()])
+  tell_worlds(&b, &room)
+  tell_sources(&b)
+  var was = from
+  let r = stack(Texts.Cursor(rest = b.model.panel.files.shown()))
+  while r.rest != "" bound 4096 {
+    let path = r.read_part('\n')
+    if not SiteNames.has_line(before, path) { was = path }
+  }
+  let bytes = BenchFiles.read(home, was, &room) else { return false }
+  if not BenchFiles.write(home, to, bytes, &room, &why) { return false }
+  for one in stack([was, from]) { if one != to and not BenchFiles.drop_file(home, one, &room, &why) { return false } }
+  Editor.hear_gone(model = &b.editor, file = from, do = &b.do)
+  take_wants(&b, now)
+  tell_worlds(&b, &room)
+  b.file.set(to)
+  tell_sources(&b)
+  show_file(&b, to, now)
+  let said = room.joined(["Renamed ", Texts.last_part(from, '/'), " to ", Texts.last_part(to, '/'), "."])
+  tell_back(&b, said, false)
+  return true
 }
 
 // Runs a command of the compiler beside the world, whose sources it gets where it names none.

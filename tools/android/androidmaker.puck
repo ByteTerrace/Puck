@@ -7,6 +7,7 @@
 module AndroidMaker
 import AndroidResources
 import AndroidSignatures
+import Arenas
 import Children
 import CommandLines
 import Console
@@ -15,6 +16,7 @@ import FileSystem
 import Lists
 import Paths
 import Program
+import SiteHome
 import SiteLooks
 import SiteZips
 import SystemErrors
@@ -205,15 +207,18 @@ positional fn packs(w: &Work) -> bool {
     Part(name = "lib/arm64-v8a/libpuckhost.so", path = "/page/host.so"),
     Part(name = "lib/arm64-v8a/libpuckc.so", path = "/libpuckc.so"),
     Part(name = "assets/sources", path = "/page/sources"),
-    Part(name = "assets/worlds", path = "/page/worlds"),
     Part(name = "assets/plays", path = "/page/plays"),
     Part(name = "assets/version", path = "/page/version")
   ]) {
     if not put_file(&w, &z, one.name, room.joined([w.made, one.path])) { return false }
   }
+  let worlds = FileSystem.read(room.joined([page, "/worlds"]), most_file, &room, &w.why) else { return false }
+  put(&w, &z, "assets/worlds", offered_sources(&room, worlds), true, 4)
+  put(&w, &z, "assets/starter", FileSystem.read(starter, most_file, &room, &w.why) else { return false }, true, 4)
   let plays = stack(Lists.List(FileSystem.Entry))
   if not FileSystem.list(room.joined([page, "/play"]), &room, &plays, &w.why) { return false }
   for one in plays.used() {
+    if not SiteHome.has(Paths.name_of(one.path)) { continue }
     if not put_file(&w, &z, room.joined(["assets/play/", Paths.name_of(one.path)]), one.path) { return false }
   }
   let pictures = stack(Lists.List(FileSystem.Entry))
@@ -224,7 +229,7 @@ positional fn packs(w: &Work) -> bool {
     put(&w, &z, room.joined(["assets/", Paths.name_of(one.path)]), bytes, false, 4)
   }
   // The licence of the fonts goes where the fonts go.
-  let licence = FileSystem.read("src/site/fonts/LICENSE.txt", most_file, &room, &w.why) else { return false }
+  let licence = FileSystem.read("src/app/fonts/LICENSE.txt", most_file, &room, &w.why) else { return false }
   put(&w, &z, "assets/fonts_license.txt", licence, true, 4)
   let key = stack([u8; AndroidSignatures.key_bytes])
   let certified = certificate_of(&w, key) else { return false }
@@ -238,6 +243,32 @@ positional fn packs(w: &Work) -> bool {
 }
 
 struct Part { name: [u8] path: [u8] }
+
+// What a new world begins with.
+const starter: [u8] = "src/site/starter/starter.puck"
+
+// The sources in [all], a file of `puckc page`, of the worlds that the website has.
+positional fn offered_sources(room: &Supplies.Supply, all: [u8]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  let r = stack(Texts.Cursor(rest = all))
+  while r.rest != "" bound 1 << 20 {
+    let line = r.read_part('\n')
+    let count = Texts.parse_u64(text = Texts.last_part(line, ' ')) else { return "" }
+    let bytes = r.rest[0..count] else { return "" }
+    r.rest = r.rest[count..] else ""
+    if not SiteHome.has(Texts.nth_part(line, '/', 2)) { continue }
+    for part in stack([line, "\n", bytes]) { room.push_all(&to, part) }
+  }
+  return to.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  offered_sources(&room, "/worlds/cells/a.puck 3\nabc/worlds/pinball/a.puck 2\nde") == "/worlds/pinball/a.puck 2\nde"
+}
 
 positional fn put_file(w: &Work, z: &SiteZips.Making, name: [u8], path: [u8]) -> bool {
   let bytes = FileSystem.read(path, most_file, &w.p.room, &w.why) else { return false }

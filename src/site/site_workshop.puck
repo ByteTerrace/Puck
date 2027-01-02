@@ -135,6 +135,23 @@ export enum Class: u8 {
   export_world = 106
   export_build = 107
   more = 108
+  menu = 111
+  menu_wide = 112
+  menu_row = 113
+  menu_current = 114
+  menu_risky = 115
+  menu_title = 116
+  menu_find = 117
+  menu_line = 118
+  sheet = 119
+  sheet_part = 120
+  set_row = 121
+  set_words = 122
+  commands = 123
+  exports = 124
+  settings = 125
+  helps = 126
+  sheet_head = 127
 }
 
 // From here on the sources stand beside the world. On a narrower screen one area has the room, and a switch chooses it.
@@ -142,16 +159,36 @@ const wide: Styles.Length = .rem(56)
 const small: Styles.Length = .rem(0.8125)
 const strip_high: Styles.Length = .rem(2.5)
 
-const tool: Styles.Style = Styles.Style(
-  is_rigid = true,
-  width = .rem(2.5),
-  height = .rem(2.5),
-  color = .quiet,
-  round = SiteLooks.round,
-  hover = Styles.Look(color = .text, background = .raised),
-  chosen = Styles.Look(color = .accent, background = .soft),
-  wide = Styles.Change(from = wide, width = .rem(2), height = .rem(2)),
-)
+// A button that shows only a sign.
+positional fn tool(sign: SiteLooks.Sign) -> Styles.Style {
+  return Styles.Style(
+    is_rigid = true,
+    width = .rem(2.5),
+    height = .rem(2.5),
+    color = .quiet,
+    round = SiteLooks.round,
+    sign = u8(sign),
+    is_sign_alone = true,
+    hover = Styles.Look(color = .text, background = .raised),
+    chosen = Styles.Look(color = .accent, background = .soft),
+    wide = Styles.Change(from = wide, width = .rem(2), height = .rem(2)),
+  )
+}
+// One for what the world that plays is to do, which stands out.
+positional fn playing(sign: SiteLooks.Sign, color: Styles.Paint, ground: Styles.Paint, over: Styles.Look) -> Styles.Style {
+  return Styles.Style(
+    is_rigid = true,
+    width = .rem(2.5),
+    height = .rem(2.5),
+    color = color,
+    background = ground,
+    round = SiteLooks.round,
+    sign = u8(sign),
+    is_sign_alone = true,
+    hover = over,
+    wide = Styles.Change(from = wide, width = .rem(2), height = .rem(2)),
+  )
+}
 
 export const styles: [Styles.Style; Class] = [
   page = Styles.Style(flow = .column, height = .window(100), size = .rem(0.875)),
@@ -238,13 +275,13 @@ export const styles: [Styles.Style; Class] = [
   panes = Styles.Style(flow = .column, grows = 1, least_width = .px(0), least_height = .px(0)),
   dividers = Styles.Style(),
   export_sheet = SiteLooks.dialog,
-  sheet_close = tool,
-  export_targets = Styles.Style(flow = .row),
-  for_windows = SiteLooks.second,
-  for_linux = SiteLooks.second,
-  for_source = SiteLooks.second,
-  for_web = SiteLooks.second,
-  for_uefi = SiteLooks.second,
+  sheet_close = tool(.close),
+  export_targets = Styles.Style(flow = .row, wraps = true, gap = .rem(0.375)),
+  for_windows = target_of(.windows),
+  for_linux = target_of(.linux),
+  for_source = target_of(.code),
+  for_web = target_of(.web),
+  for_uefi = target_of(.uefi),
   export_link = Styles.Style(flow = .row),
   export_source = Styles.Style(flow = .row),
   export_ready = Styles.Style(flow = .column),
@@ -263,11 +300,18 @@ export const styles: [Styles.Style; Class] = [
   browser = browser_style(.column),
   browser_off = browser_style(.gone),
   hidden = Styles.Style(flow = .gone),
-  search = Styles.Style(flow = .row, is_rigid = true, padding = Styles.sides(.rem(0.25), .rem(0.625))),
+  search = Styles.Style(
+    flow = .row,
+    is_rigid = true,
+    padding = Styles.sides(.rem(0.25), .rem(0.625)),
+    sign = u8(SiteLooks.Sign.find),
+    sign_from = .rem(1.2),
+    sign_color = .quiet,
+  ),
   filter = Styles.Style(
     width = .percent(100),
     height = .rem(2.5),
-    padding = Styles.sides(.px(0), .rem(0.625)),
+    padding = Styles.Edges(right = .rem(0.625), left = .rem(2)),
     size = small,
     background = .surface,
     border = .line,
@@ -283,6 +327,9 @@ export const styles: [Styles.Style; Class] = [
     size = small,
     weight = .semibold,
     blanks = .whole,
+    sign = u8(SiteLooks.Sign.folder),
+    chosen_sign = u8(SiteLooks.Sign.folder_open),
+    sign_color = .quiet,
   ),
   files = Styles.Style(
     flow = .column,
@@ -309,7 +356,7 @@ export const styles: [Styles.Style; Class] = [
     round = SiteLooks.round,
     hover = Styles.Look(color = .accent),
   ),
-  toggle = tool,
+  toggle = tool(.panel),
   scope = Styles.Style(
     grows = 1,
     least_width = .px(0),
@@ -317,11 +364,11 @@ export const styles: [Styles.Style; Class] = [
     size = small,
     background = .page,
   ),
-  restart = tool,
-  step = tool,
-  data = tool,
-  fullscreen = tool,
-  add = tool,
+  restart = tool(.again),
+  step = tool(.step),
+  data = tool(.give),
+  fullscreen = tool(.full),
+  add = tool(.plus),
   pane = Styles.Style(
     is_rigid = true,
     height = .rem(2),
@@ -336,8 +383,8 @@ export const styles: [Styles.Style; Class] = [
   editor = Styles.Style(grows = 1, height = .px(0), background = .surface),
   played = area(9),
   played_off = hidden_area(9),
-  play = tool,
-  held = tool,
+  play = playing(.pause, .text, .raised, Styles.Look(background = .raised)),
+  held = playing(.play, .on_accent, .accent, Styles.Look(background = .accent_strong)),
   act = act_of(.rem(2.75)),
   state = state_of(.quiet),
   state_good = state_of(.good),
@@ -508,8 +555,82 @@ export const styles: [Styles.Style; Class] = [
     is_rigid = true,
     color = .quiet,
     wide = Styles.Change(from = wide, flow = .stack),
-  )
+  ),
+  menu = menu_of(.rem(15), .rem(0.25)),
+  menu_wide = menu_of(.rem(18), .rem(0.25)),
+  menu_row = row_of(.text, .none),
+  menu_current = row_of(.accent_strong, .done),
+  menu_risky = row_of(.danger, .none),
+  menu_title = Styles.Style(
+    is_rigid = true,
+    padding = Styles.Edges(top = .rem(0.5), right = .rem(0.75), bottom = .rem(0.25), left = .rem(0.75)),
+    size = .rem(0.75),
+    weight = .semibold,
+    color = .quiet,
+  ),
+  menu_find = Styles.Style(
+    is_rigid = true,
+    width = .percent(100),
+    height = .rem(2.75),
+    padding = Styles.sides(.px(0), .rem(0.625)),
+    size = .rem(1),
+    background = .surface,
+    border = menu_edge,
+    border_width = 1,
+    round = .px(4),
+  ),
+  menu_line = Styles.Style(is_rigid = true, height = .px(1), background = menu_edge),
+  sheet = menu_of(.rem(24), .px(0)),
+  sheet_part = Styles.Style(
+    flow = .column,
+    gap = .rem(0.625),
+    is_rigid = true,
+    padding = Styles.Edges(top = .rem(0.25), right = .rem(1), bottom = .rem(1), left = .rem(1)),
+  ),
+  set_row = Styles.Style(flow = .row, align = .center, gap = .rem(0.75)),
+  set_words = Styles.Style(flow = .column, grows = 1, width = .px(0), least_width = .px(0)),
+  commands = tool(.command),
+  exports = tool(.export),
+  settings = tool(.settings),
+  helps = tool(.help),
+  sheet_head = Styles.Style(flow = .row, spread = .between, align = .center, gap = .rem(0.75), is_rigid = true),
 ]
+
+// The edge of a menu, and the lines in it.
+const menu_edge: Styles.Paint = .pair(Styles.Shade(0xCFCBD8, 0x464054))
+// What hangs at a button: a list of things to do, or a sheet.
+positional fn menu_of(width: Styles.Length, inside: Styles.Length) -> Styles.Style {
+  return Styles.Style(
+    flow = .column,
+    width = width,
+    most_width = .window(96),
+    most_height = .window(78),
+    padding = Styles.all(inside),
+    overflow = .scrolled,
+    size = .rem(0.875),
+    background = .pair(Styles.Shade(0xF5F3F8, 0x221F2D)),
+    border = menu_edge,
+    border_width = 1,
+    round = .px(8),
+    shadow = .high,
+  )
+}
+positional fn row_of(color: Styles.Paint, sign: SiteLooks.Sign) -> Styles.Style {
+  return Styles.Style(
+    is_rigid = true,
+    height = .rem(2.75),
+    padding = Styles.sides(.rem(0.25), .rem(0.75)),
+    overflow = .cut,
+    lean = .start,
+    blanks = .whole,
+    color = color,
+    round = .px(4),
+    sign = u8(sign),
+    hover = Styles.Look(background = .soft),
+    disabled = Styles.Look(opacity = 0.5),
+    wide = Styles.Change(from = wide, height = .rem(1.875)),
+  )
+}
 
 // One of the two columns, which has the whole width on a narrow screen.
 positional fn area(grows: fixed64 in 0..=1000) -> Styles.Style {
@@ -556,6 +677,7 @@ positional fn file_style(color: Styles.Paint) -> Styles.Style {
     blanks = .whole,
     color = color,
     round = SiteLooks.round,
+    sign = u8(SiteLooks.Sign.source),
     hover = Styles.Look(background = .raised),
     chosen = Styles.Look(color = active, background = .soft),
     wide = Styles.Change(from = wide, height = .rem(2.125)),
@@ -590,6 +712,26 @@ positional fn place_of(color: Styles.Paint) -> Styles.Style {
     face = .code,
     blanks = .whole,
     color = color,
+  )
+}
+// What a game can be exported for.
+positional fn target_of(sign: SiteLooks.Sign) -> Styles.Style {
+  return Styles.Style(
+    grows = 1,
+    least_width = .rem(6),
+    height = .rem(2.625),
+    size = small,
+    weight = .medium,
+    color = .text,
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = SiteLooks.round,
+    sign = u8(sign),
+    sign_size = .rem(1.25),
+    hover = Styles.Look(border = .quiet),
+    chosen = Styles.Look(color = .accent_strong, background = .soft, border = .accent),
+    disabled = Styles.Look(opacity = 0.5),
   )
 }
 positional fn strip_off() -> Styles.Style {
@@ -645,6 +787,13 @@ export enum Area: u8 { code = 0 game = 1 talk = 2 files = 3 }
 /// Whether the browser has the last edit.
 export enum Kept: u8 { saved = 0 saving = 1 lost = 2 }
 
+/// What hangs open at a button of the page, where the page has its own menus ([hear_own_menus]).
+export enum Menu: u8 { nothing = 0 worlds = 1 files = 2 file = 3 export = 4 settings = 5 help = 6 }
+/// What the menus do that no other part does.
+export enum Act: u8 { rename_world = 0 rename_file = 1 delete_file = 2 find_file = 3 copy_path = 4 commands = 5 }
+/// What somebody can set.
+export enum Setting: u8 { expands = 0 maps = 1 waits = 2 }
+
 /// The selected export target stays selected until the user chooses another.
 export enum ExportTarget: u8 { windows = 0 linux = 1 web = 2 uefi = 3 source = 4 }
 
@@ -697,6 +846,12 @@ export struct Model {
   new_module: Parts.Written(64)
   line: u32 = 0
   is_sent: bool = false
+  // The menus.
+  has_menus: bool = false
+  menu: Menu = .nothing
+  menu_row: u32 = 0                    /// The file whose menu that is, by its line.
+  find: Parts.Written(64)              /// Which worlds the menu shows.
+  sets: [bool; Setting]                      /// By [Setting].
 }
 
 export enum Event {
@@ -708,6 +863,7 @@ export enum Event {
   ask(Dialog) name send close close_sheet
   choose_target(ExportTarget) game_out cancel_export save_export back_export sources_out link_out github_out
   undo dismiss play
+  menu(Menu) find act(Act) set(Setting)
 }
 
 // ---- What the page tells
@@ -826,6 +982,11 @@ export fn hear_folders(model: &Model, all: [u8]) { model.folders.set(all) }
 export fn hear_about(model: &Model, all: [u8]) { model.about.set(all) }
 /// Somebody came to see all worlds.
 export fn hear_all(model: &Model) { open(&model, .worlds) }
+
+/// The page opens its menus itself. Otherwise its buttons ask for them with [Saying.menu], and they have their places.
+export fn hear_own_menus(model: &Model) { model.has_menus = true }
+/// Whether [what] is set.
+export fn hear_set(model: &Model, what: Setting, is: bool) { model.sets[what] = is }
 
 /// The browser owns dismissal. Closing a popover leaves a running export and its result alone.
 export fn hear_sheet(model: &Model, name: [u8], visible: bool) {
@@ -1202,9 +1363,35 @@ positional fn can_send(model: &Model) -> bool {
   return true
 }
 
+// Whether an open menu stays so after [event], which is then one of its own parts, or comes by itself.
+positional fn stays_open(event: Event) -> bool {
+  return match event {
+    menu, find, set, panel, choose_target, game_out, cancel_export, save_export, back_export, sources_out, link_out { true }
+    else { false }
+  }
+}
+
 export fn update(model: &Model, event: Event, value: [u8]) {
   model.is_sent = false
+  if not stays_open(event) { model.menu = .nothing }
   match event {
+    menu(what) {
+      model.menu = if model.menu == what then .nothing else what
+      model.find.set("")
+    }
+    find { model.find.set(value) }
+    set(what) { model.sets[what] = not model.sets[what] }
+    act(what) {
+      match what {
+        rename_world { hear_manage(model = &model, action = "rename-world", path = "") }
+        rename_file, delete_file {
+          let path = stack(Parts.Written(256))
+          path.set(model.from.shown())
+          hear_manage(model = &model, action = if what == .rename_file then "rename" else "delete", path = path.shown())
+        }
+        find_file, copy_path, commands { }
+      }
+    }
     panel(own) { Panel.update(model = &model.panel, event = own, value = value) }
     world(n) { go_to(&model, nth_line(model.panel.worlds.shown(), n)) }
     own_world(n) { go_to(&model, nth_line(model.own.shown(), n)) }
@@ -1233,7 +1420,17 @@ export fn update(model: &Model, event: Event, value: [u8]) {
     problems { model.shows_log = false model.area = .talk }
     log { model.shows_log = true model.area = .talk }
     hold { model.is_held = not model.is_held }
-    again, step, fill, fix, play, options, switch_world, switch_file { }
+    again, step, fill, fix, play { }
+    switch_world { if model.has_menus { model.menu = .worlds model.find.set("") } }
+    switch_file { if model.has_menus { model.menu = .files model.from.set(model.panel.file.shown()) } }
+    options(n) {
+      if model.has_menus {
+        let paths = if model.scope.shown() == "" then model.panel.files.shown() else model.catalog.shown()
+        model.menu = .file
+        model.menu_row = n
+        model.from.set(nth_line(paths, n))
+      }
+    }
     undo, dismiss { clear_notice(&model) }
     problem(n) {
       if n < model.problem_count {
@@ -1428,6 +1625,12 @@ export enum Saying {
   menu
   browses
   goes
+  /// Somebody changed what is set ([Model.sets]).
+  sets
+  /// Opens the choice of files of the editor, or that of its commands.
+  finds commands
+  /// Puts `text` where a later paste finds it.
+  copies
 }
 export struct Said {
   what: Saying
@@ -1461,9 +1664,20 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
       })
     }
     world, own_world { say(said = Said(what = .plays, text = model.panel.world.shown())) }
-    switch_world { say(said = Said(what = .menu, text = "worlds")) }
-    switch_file { say(said = Said(what = .menu, file = file, text = "files")) }
+    switch_world { if not model.has_menus { say(said = Said(what = .menu, text = "worlds")) } }
+    switch_file { if not model.has_menus { say(said = Said(what = .menu, file = file, text = "files")) } }
+    menu, find { }
+    set { say(said = Said(what = .sets)) }
+    act(what) {
+      match what {
+        rename_world, rename_file, delete_file { }
+        find_file { say(said = Said(what = .finds)) }
+        commands { say(said = Said(what = .commands)) }
+        copy_path { say(said = Said(what = .copies, text = model.from.shown())) }
+      }
+    }
     options(n) {
+      if model.has_menus { return }
       let paths = if model.scope.shown() == "" then model.panel.files.shown() else model.catalog.shown()
       say(said = Said(what = .menu, file = nth_line(paths, n), text = "options"))
     }
@@ -1488,13 +1702,13 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
       }
     }
     save_export { if model.download.count > 0 { say(said = Said(what = .downloads)) } }
-    close_sheet { say(said = Said(what = .menu, text = "close")) }
+    close_sheet { if not model.has_menus { say(said = Said(what = .menu, text = "close")) } }
     back_export { if not model.is_busy { say(said = Said(what = .forgets_export)) } }
     cancel_export { if model.exporting.shown() != "" { say(said = Said(what = .cancels_export)) } }
     sources_out { if model.is_sent { say(said = Said(what = .packs)) } }
     link_out { if model.is_sent { say(said = Said(what = .links)) } }
     github_out {
-      say(said = Said(what = .menu, text = "close"))
+      if not model.has_menus { say(said = Said(what = .menu, text = "close")) }
       say(said = Said(what = .github))
     }
     undo { say(said = Said(what = .undoes)) }
@@ -1634,8 +1848,10 @@ positional fn bar_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
       .switch_world,
       Parts.Press(label = label.shortened(), tip = "Switch or manage worlds"),
     )
+    if model.menu == .worlds { world_menu(&ui, model) }
     ui.text(.kept, if model.kept == .saved and not model.is_edited and not is_own(model) then "" else kept_in(model))
   })
+  if model.has_menus { buttons_of(&ui, model) return }
   ui.place(.build, "commands")
   ui.place(.build, "export")
   ui.controls(.export_sheet, "Export", () { if model.shows_export { ways_out(&ui, model) } })
@@ -1643,6 +1859,137 @@ positional fn bar_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
   ui.place(.build, "settings")
   ui.place(.build, "help")
   ui.controls(.dialog, "Help", () { if model.shows_help { help_of(&ui) } })
+}
+
+// The buttons at the end of the bar, each with what hangs at it.
+positional fn buttons_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+  ui.press_button(.commands, "Commands", .act(.commands), Parts.Press(tip = "Commands (F1)"))
+  let shows = model.menu
+  ui.press_button(.exports, "Export", .menu(.export), Parts.Press(is_chosen = shows == .export, tip = "Export"))
+  if shows == .export { ui.menu(.sheet, "Export", .menu(.nothing), () { ui.group(.sheet_part, () { ways_out(&ui, model) }) }) }
+  ui.press_button(.settings, "Settings", .menu(.settings), Parts.Press(is_chosen = shows == .settings, tip = "Settings"))
+  if shows == .settings { ui.menu(.sheet, "Settings", .menu(.nothing), () { ui.group(.sheet_part, () { settings_of(&ui, model) }) }) }
+  ui.press_button(.helps, "Help", .menu(.help), Parts.Press(is_chosen = shows == .help, tip = "Help"))
+  if shows == .help { ui.menu(.sheet, "Help", .menu(.nothing), () { ui.group(.sheet_part, () { help_of(&ui) }) }) }
+}
+
+positional fn settings_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+  ui.group(.sheet_head, () {
+    ui.heading(.headline, 2, "Settings")
+    ui.button(.sheet_close, "Close", .close_sheet)
+  })
+  ui.text(.kicker, "Editor")
+  set_row(&ui, model, .expands, "Expand hover cards", "Show full declarations when you point at code.")
+  set_row(&ui, model, .maps, "Show minimap", "Show a code overview when the editor has room.")
+  ui.text(.kicker, "Preview")
+  set_row(&ui, model, .waits, "Start games paused", "Applies when you open or restart a world.")
+}
+
+positional fn set_row(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model, what: Setting, name: [u8], says: [u8]) {
+  ui.label(.set_row, () {
+    ui.group(.set_words, () {
+      ui.text(none, name)
+      ui.text(.quiet, says)
+    })
+    ui.check(none, .set(what), name, model.sets[what])
+  })
+}
+
+// The worlds to turn to, and what can be done with them.
+positional fn world_menu(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+  ui.menu(.menu_wide, "Switch world", .menu(.nothing), () {
+    let all = Parts.Field(value = model.find.shown(), entry = .search, hint = "Find a world", label = "Find a world")
+    ui.field(.menu_find, .find, all)
+    let part = Texts.trimmed(model.find.shown())
+    if part == "" {
+      ui.button(.menu_row, "New world\u{2026}", .ask(.create))
+      ui.button(.menu_row, "Import\u{2026}", .ask(.take))
+      ui.button(.menu_row, "Rename\u{2026}", .act(.rename_world))
+      ui.button(.menu_row, "Duplicate world\u{2026}", .ask(.copy))
+      ui.button(.menu_row, "Manage worlds\u{2026}", .ask(.worlds))
+    }
+    var found = false
+    for is_own in stack([true, false]) {
+      let names = if is_own then model.own.shown() else model.panel.worlds.shown()
+      if part == "" and names != "" { ui.text(.menu_title, if is_own then "Your worlds" else "Built-in worlds") }
+      let r = stack(Texts.Cursor(rest = names))
+      var n: u32 = 0
+      while r.rest != "" bound 1024 {
+        let name = r.read_part('\n')
+        let title = SiteNames.title_of(name)
+        if matches_file(title, part) or matches_file(name, part) {
+          found = true
+          ui.button(
+            if name == model.panel.world.shown() then Class.menu_current else .menu_row,
+            title,
+            if is_own then Event.own_world(n) else .world(n),
+          )
+        }
+        n += 1
+      }
+    }
+    if not found { ui.text(.menu_title, "No matching worlds") }
+  })
+}
+
+// What can be done with the source [path], and from the button over the code the other sources.
+positional fn file_menu(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model, path: [u8]) {
+  let files = model.panel.files.shown()
+  let is_here = Texts.starts_with(text = path, front = "/worlds/") and SiteNames.has_line(files, path)
+  ui.menu(.menu, "File actions", .menu(.nothing), () {
+    if model.menu == .files {
+      ui.button(.menu_row, "Go to file\u{2026}", .act(.find_file))
+      if is_here and model.scope.shown() == "" {
+        ui.group(.menu_line, () { })
+        let r = stack(Texts.Cursor(rest = files))
+        var n: u32 = 0
+        while r.rest != "" bound 1024 {
+          let one = r.read_part('\n')
+          ui.button(if one == path then Class.menu_current else .menu_row, Texts.last_part(one, '/'), .file(n))
+          n += 1
+        }
+      }
+    } else {
+      ui.button(.menu_row, "Open", .file(model.menu_row))
+    }
+    ui.group(.menu_line, () { })
+    ui.button(.menu_row, "Copy path", .act(.copy_path))
+    if is_here {
+      ui.group(.menu_line, () { })
+      ui.button(.menu_row, "Rename\u{2026}", .act(.rename_file))
+      if is_own(model) {
+        let is_last = not has(files, "\n")
+        let how = Parts.Press(is_disabled = is_last, tip = if is_last then "A world needs at least one file." else "")
+        ui.press_button(.menu_risky, "Delete\u{2026}", .act(.delete_file), how)
+      } else {
+        ui.button(.menu_row, "Duplicate world\u{2026}", .ask(.copy))
+      }
+    }
+  })
+}
+
+// The page shows its menus itself once its host says so, and then asks the host for none.
+example {
+  let model = stack(Model)
+  hear_worlds(model = &model, all = "cells\npinball")
+  hear_world(model = &model, name = "cells")
+  var asked = false
+  update(model = &model, event = .switch_world, value = "")
+  says(event = .switch_world, model = model, say = (one) { if one.what == .menu { asked = true } })
+  asked and model.menu == .nothing
+  asked = false
+  hear_own_menus(model = &model)
+  update(model = &model, event = .switch_world, value = "")
+  says(event = .switch_world, model = model, say = (one) { if one.what == .menu { asked = true } })
+  not asked and model.menu == .worlds
+  update(model = &model, event = .find, value = "pin")
+  let ui = stack(Parts.Ui(Class, Event, 3000, 458752))
+  bar_of(&ui, model)
+  not ui.short and not ui.misplaced
+  count(for i in 0..ui.count where ui.parts[i].is_beside) == 1
+  count(for i in 0..ui.count where ui.classes[i] == .menu_row) == 1
+  update(model = &model, event = .world(1), value = "")
+  model.menu == .nothing and model.panel.world.shown() == "pinball"
 }
 
 positional fn files_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
@@ -1778,6 +2125,7 @@ positional fn files_below(
         .options(index),
         Parts.Press(label = label.shortened(), tip = label.shortened()),
       )
+      if model.menu == .file and model.menu_row == index { file_menu(&ui, model, path) }
     })
   }
 }
@@ -1817,6 +2165,7 @@ positional fn source_bar(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model
     .switch_file,
     Parts.Press(is_disabled = file == "", tip = "Switch files or manage this file"),
   )
+  if model.menu == .files { file_menu(&ui, model, path) }
   ui.place(.build, "build")
 }
 
@@ -2120,7 +2469,7 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
   let how = Parts.Press(is_disabled = model.is_busy or running)
   let target = model.target
   let has_error = target != .source and error_count(model) > 0
-  ui.group(.row, () {
+  ui.group(.sheet_head, () {
     ui.heading(.headline, 2, "Export")
     ui.text(
       .export_world,
@@ -2316,7 +2665,7 @@ const keys: [[[u8]; 2]] = [
 ]
 
 positional fn help_of(ui: &Parts.Ui(Class, Event, 3000, 458752)) {
-  ui.group(.row, () {
+  ui.group(.sheet_head, () {
     ui.heading(.headline, 2, "Help")
     ui.button(.sheet_close, "Close", .close_sheet)
   })

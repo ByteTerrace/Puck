@@ -55,6 +55,20 @@ export positional fn write(
   return true
 }
 
+/// Writes [bytes] as the file [path] of the release.
+export positional fn write_tree(
+  home: [u8],
+  path: [u8],
+  bytes: [u8],
+  room: &Supplies.Supply,
+  why: &SystemErrors.Failure,
+) -> bool {
+  let to = room.joined([home, "/tree", path])
+  let cut = Texts.last_position(to, '/') else { return false }
+  return FileSystem.create_folders(to[0..cut], .visible, &why)
+      and FileSystem.write(to, bytes, .visible, FileSystem.How(), &why)
+}
+
 /// A number for what is in the file [path], which another text of it does not have, or 0 if there is none.
 export positional fn mark_of(home: [u8], path: [u8], room: &Supplies.Supply) -> u64 {
   let bytes = read(home, path, &room) else { return 0 }
@@ -83,6 +97,119 @@ export positional fn list(home: [u8], front: [u8], to: &Texts.Writer, room: &Sup
     if one.kind != .file or not Texts.ends_with(text = one.path, end = ".puck") { continue }
     if to.used > 0 { to.write("\n") }
     to.write(one.path[length(tree)..] else "")
+  }
+}
+
+// ---- Steps with whole worlds
+
+positional fn copy_all(from: [u8], to: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> bool {
+  if not FileSystem.is_folder(from) { return true }
+  let files = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list_all(from, &room, &files, &why) { return false }
+  for one in files.used() {
+    if one.kind != .file { continue }
+    let bytes = FileSystem.read(one.path, most_bytes, &room, &why) else { return false }
+    let rest = one.path[length(from)..] else ""
+    let path = room.joined([to, rest])
+    let cut = Texts.last_position(path, '/') else { return false }
+    let is_there = FileSystem.create_folders(path[0..cut], .visible, &why)
+        and FileSystem.write(path, bytes, .visible, FileSystem.How(), &why)
+    if not is_there { return false }
+  }
+  return true
+}
+positional fn clear(folder: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> bool {
+  return not FileSystem.is_folder(folder) or FileSystem.remove_all(folder, &room, &why)
+}
+
+// What a folder of a world is made of: what the user wrote, what the compiler takes, and what it built with the saves.
+const halves: [[u8]] = ["/mine/worlds/", "/tree/worlds/", "/out/own/"]
+
+/// Keeps how the world in [folder] is now, in place of what was kept before, so that [bring_back] has it like that
+/// again.
+export positional fn keep_back(
+  home: [u8],
+  folder: [u8],
+  room: &Supplies.Supply,
+  why: &SystemErrors.Failure,
+) -> bool {
+  let gone = room.joined([home, "/gone"])
+  if not clear(gone, &room, &why) { return false }
+  for half in halves {
+    if not copy_all(room.joined([home, half, folder]), room.joined([gone, half, folder]), &room, &why) { return false }
+  }
+  return true
+}
+export positional fn bring_back(
+  home: [u8],
+  folder: [u8],
+  room: &Supplies.Supply,
+  why: &SystemErrors.Failure,
+) -> bool {
+  for half in halves {
+    let to = room.joined([home, half, folder])
+    if not clear(to, &room, &why) or not copy_all(room.joined([home, "/gone", half, folder]), to, &room, &why) {
+      return false
+    }
+  }
+  return true
+}
+/// Takes the world in [folder] away, with its saves.
+export positional fn drop_world(
+  home: [u8],
+  folder: [u8],
+  room: &Supplies.Supply,
+  why: &SystemErrors.Failure,
+) -> bool {
+  for half in halves { if not clear(room.joined([home, half, folder]), &room, &why) { return false } }
+  return true
+}
+/// Gives the world in the folder [from] the folder [to], with its saves.
+export positional fn move_world(
+  home: [u8],
+  from: [u8],
+  to: [u8],
+  room: &Supplies.Supply,
+  why: &SystemErrors.Failure,
+) -> bool {
+  for half in halves {
+    let was = room.joined([home, half, from])
+    if not copy_all(was, room.joined([home, half, to]), &room, &why) { return false }
+  }
+  return drop_world(home, from, &room, &why)
+}
+/// Takes the file [path] away.
+export positional fn drop_file(home: [u8], path: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> bool {
+  for place in stack(["/mine", "/tree"]) {
+    let one = room.joined([home, place, path])
+    if FileSystem.is_file(one) and not FileSystem.remove(one, &why) { return false }
+  }
+  return true
+}
+/// Has what the user wrote in the folder [folder] stand in the tree, after it changed below `mine`.
+export positional fn lay_over(home: [u8], folder: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> bool {
+  let rest = room.joined(["/worlds/", folder])
+  return copy_all(room.joined([home, "/mine", rest]), room.joined([home, "/tree", rest]), &room, &why)
+}
+/// Whether the user wrote something in the folder [folder].
+export positional fn is_edited(home: [u8], folder: [u8], room: &Supplies.Supply) -> bool {
+  return FileSystem.is_folder(room.joined([home, "/mine/worlds/", folder]))
+}
+/// Writes the folders with worlds of the user to [to], each on a line: those that are not in [plays], the worlds of the
+/// app.
+export positional fn own_worlds(home: [u8], plays: [u8], to: &Texts.Writer, room: &Supplies.Supply) {
+  let all = stack(Lists.List(FileSystem.Entry))
+  let front = room.joined([home, "/mine/worlds"])
+  if not FileSystem.list(front, &room, &all, stack(SystemErrors.Failure)) { return }
+  for one in all.used() {
+    let name = Texts.last_part(one.path, '/')
+    if one.kind != .folder { continue }
+    let r = stack(Texts.Cursor(rest = plays))
+    var is_of_app = false
+    while r.rest != "" bound 4096 { if Texts.nth_part(r.read_part('\n'), ' ', 0) == name { is_of_app = true } }
+    if is_of_app { continue }
+    if to.used > 0 { to.write("\n") }
+    to.write(name)
   }
 }
 

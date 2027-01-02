@@ -11,7 +11,7 @@ run in the browser, and the sign-in with the setup of an account. All pages are
 | [`SiteWorkshop`](site_workshop.puck) | the view of the workshop, over the model of the [panel](../host/web/panel/panel.puck) of `puckc page` |
 | [`names.js`](names.js) | how the scripts write the name of a world, as `SiteNames` does |
 | [`SiteNames`](site_names.puck) [`SiteProblems`](site_problems.puck) | which names worlds and files can have, and how to read what the compiler tells |
-| [`SiteFiles`](site_files.puck) [`SiteZips`](site_zips.puck) | the program that makes, copies, packs and unpacks worlds |
+| [`SiteFiles`](site_files.puck) [`SiteSources`](site_sources.puck) [`SiteZips`](site_zips.puck) | the program that makes, copies, packs and unpacks worlds, and what the app does of that on the disk |
 | [`starter.puck`](starter/starter.puck) | the world that a new one begins as |
 | [`SiteGame`](site_game.puck) | the view of `play.html` and of a world that somebody took out |
 | [`SiteAccount`](site_account.puck) | the element `<puck-account>` in the bar of each page |

@@ -173,6 +173,7 @@ positional fn makes(w: &Work) -> bool {
           "src/site/site_home.puck",
           "src/site/site_looks.puck",
           "src/site/site_names.puck",
+          "src/site/site_sources.puck",
           "src/site/site_zips.puck",
         ])
       and copies_from(&w, "src/net/web", ["net.js"])
@@ -438,7 +439,7 @@ positional fn copies_page(w: &Work, page: [u8]) -> bool {
   let names = all.folders.used()
   for i in 0..length(names) {
     let name = names[i]
-    if not is_offered(name) { continue }
+    if not SiteHome.has(name) { continue }
     let sources = &all.groups.used()[i] else { return false }
     let game = FileSystem.read(room.joined([page, "/play/", name]), most_file, &room, &w.why) else { return false }
     for kind in stack(["code", "play"]) {
@@ -452,16 +453,13 @@ positional fn copies_page(w: &Work, page: [u8]) -> bool {
   return copies_all(&w, page, "", ["index.html", "panel.css", "panel.js", "panel.wasm", "plays", "worlds"])
 }
 
-// Whether the website has the worlds of this [folder].
-positional fn is_offered(folder: [u8]) -> bool { return any(for card in SiteHome.cards { card.name == folder }) }
-
 // The lines of [text] whose part [nth] between the letters [mark] is a folder that the website has.
 positional fn offered_lines(room: &Supplies.Supply, text: [u8], mark: u8, nth: u32) -> [u8] {
   let to = stack(Lists.List(u8))
   let r = stack(Texts.Cursor(rest = text))
   while r.rest != "" bound greatest(u32) {
     let line = r.read_part('\n')
-    if not is_offered(Texts.nth_part(line, mark, nth)) { continue }
+    if not SiteHome.has(Texts.nth_part(line, mark, nth)) { continue }
     room.push_all(&to, line)
     room.push(&to, '\n')
   }
