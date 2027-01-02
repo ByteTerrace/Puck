@@ -147,9 +147,6 @@ export positional fn showing(desk: &Desk) -> &[Document] {
   return if desk.now < most_documents then desk.documents[desk.now..desk.now + 1] else desk.documents[0..0]
 }
 
-/// What became of a file that was to be opened.
-export enum Opened: u8 { well = 0 too_long = 1 }
-
 /// Opens a file, or takes the new text of an open one. The history stays, so that the user can undo what somebody else
 /// changed. Returns its number, or [nowhere] if the text is too long.
 export positional fn open(desk: &Desk, path: [u8], text: [u8], is_fixed: bool) -> u32 {
