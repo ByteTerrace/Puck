@@ -209,6 +209,20 @@ export positional fn send(s: u64, to: [u8; 18], bytes: [u8]) -> Sent {
   return if (if is_win then i64(wrap(i32(some))) else some) < 0 then .lost else .gone
 }
 
+// How many bytes a datagram counts as, for which a reading into [room] bytes said [some]: one that is longer than the
+// room counts as none. Linux, asked with `MSG_TRUNC`, says its whole length then, and Winsock refuses the reading and
+// says by its error that it was too long. `none` where nothing was taken.
+positional fn counted(some: i64, room: u64, is_too_long: bool) -> u64? {
+  if some < 0 { return if is_too_long then 0 else none }
+  let length = u64(some)
+  return if length > room then 0 else length
+}
+
+example {
+  counted(0, 4, false) == 0 and counted(4, 4, false) == 4 and counted(5, 4, false) == 0
+  counted(-1, 4, true) == 0 and counted(-1, 4, false) == none
+}
+
 /// Takes the next datagram out of the box [s] into [to], and writes who sent it to [from]. Returns `none` if none is
 /// there. One that is longer than [to] counts as one of no bytes.
 export positional fn take(s: u64, from: &[u8; 18], to: &[u8]) -> u64? {
@@ -225,19 +239,22 @@ export positional fn take(s: u64, from: &[u8; 18], to: &[u8]) -> u64? {
         s = Sockets.own(s),
         to = address(to),
         room = length(to),
-        flags = 0,
+        // MSG_TRUNC.
+        flags = if is_win then 0 else 0x20,
         from = address(place),
         length = count,
       )
     }
     // Winsock answers in 32 bits.
     let some: i64 = if is_win then i64(wrap(i32(got))) else got
-    if some < 0 {
+    // WSAEMSGSIZE.
+    let is_too_long = is_win and some < 0 and Os.last_error() == 10040
+    let came = counted(some, length(to), is_too_long) else {
       if Os.unfinished() or not is_win { return none }
       continue
     }
     write_address(place, &from)
-    return min(u64(some), length(to))
+    return came
   }
   return none
 }
