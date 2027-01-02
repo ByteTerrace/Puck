@@ -792,10 +792,18 @@ export positional fn byte_at(f: &Face, text: [u8], x: i32, size: u32, bold: bool
 /// The list of an input method stands where that puts it.
 export positional fn put_caret(f: &Face, x: i32, y: i32) { }
 
+// Whether [url] says that it is an address of the web.
+positional fn is_web(url: [u8]) -> bool {
+  return Texts.starts_with(text = url, front = "https://") or Texts.starts_with(text = url, front = "http://")
+}
+
+// A scheme with nothing behind it is one too, as [`Sights` draws it.
+example { is_web("http://") and is_web("http://a") and is_web("https://") and is_web("https://a.b/c") }
+example { not is_web("http:/") and not is_web("ftp://a.example") and not is_web("") }
+
 /// Opens an address of the web in the browser. Anything else is refused, since it comes from somebody else's words.
 export positional fn open_link(url: [u8]) -> bool {
-  let is_web = url[0..8] == "https://" or url[0..7] == "http://" else false
-  if not is_web or length(url) > 1000 { return false }
+  if not is_web(url) or length(url) > 1000 { return false }
   for c in url { if c <= 32 or c == 127 { return false } }
   let own = stack([u8; 1024])
   Views.copy(to = &own, from = url)
