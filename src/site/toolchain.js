@@ -1,6 +1,6 @@
-// Keep drafts apart from the world's edits. Only an explicit choice installs a snapshot, and only in
-// this tab. In particular the worker that builds the compiler always runs the bundled compiler.
-import { make, popover } from './desk.js';
+// Only an explicit build activates compiler edits, and only in this tab.
+// The worker that builds the compiler always runs the bundled compiler.
+import { make } from './desk.js';
 
 export const sameSource = (bytes, original) => bytes === original ||
   (bytes.length === original.length && bytes.every((b, i) => b === original[i]));
@@ -8,7 +8,7 @@ export const sameSource = (bytes, original) => bytes === original ||
 export function toolchain(at, desk) {
   const { page } = at, status = document.getElementById('source-status');
   status.setAttribute('role', 'status');
-  const { menu, trigger } = popover(document.getElementById('build'), 'Build', 'Build world or compiler');
+  const trigger = make(document.getElementById('build'), 'button', 'Build');
   const prefix = '/draft/' + at.version, sources = new Map(), drafts = new Map();
   const decode = bytes => new TextDecoder().decode(bytes);
   const library = path => path.startsWith('/src/std/');
@@ -75,22 +75,32 @@ export function toolchain(at, desk) {
   };
   at.hear('browses', ({ text }) => browse(text));
   const build = async () => {
-    menu.hidePopover();
     const output = '/out/puckc.wasm';
     let bytes, job, timer;
     const cancelled = new Promise((_, reject) => {
       cancel = () => reject(new Error('Build cancelled.'));
       timer = setTimeout(() => reject(new Error('Build timed out.')), 10 * 60 * 1000);
     });
-    transcript = '';
-    built = null;
     failed = false;
     try {
+      // World authors do not need to download the source tree. Check for edits saved
+      // in a previous session before taking that shortcut.
+      const fromSource = !!scope;
+      if (!ready && !fromSource) {
+        const saved = await Promise.race([at.kept.read(prefix + '/'), cancelled]);
+        if (!ready && !saved.length) return rebuild();
+      }
       if (!ready) {
         message = 'Loading sources…';
         draw();
         await Promise.race([ensureSources(), cancelled]);
       }
+      if (!fromSource && (!drafts.size || active?.version === revision)) {
+        if (!drafts.size && active?.version !== revision) active = null;
+        return rebuild();
+      }
+      transcript = '';
+      built = null;
       const version = revision;
       const args = ['link', ...inputs, '--platform', 'web', '--out-file', output, '--cache-read-only'];
       const libraryEdits = [...drafts].filter(([path]) => library(path));
@@ -113,12 +123,20 @@ export function toolchain(at, desk) {
       const module = await Promise.race([WebAssembly.compile(bytes), cancelled]);
       built = { module, library: libraryEdits, bytes, version };
       const incomplete = transcript.match(/\d+ functions? (?:was|were) not judged whole for memory/);
-      message = incomplete ? 'Built. ' + incomplete[0] + '.' : 'Build ready.';
-      log(at.own_word, 'Built puckc.wasm. Choose Build → Use build to run this world with it.\n');
+      if (version !== revision) {
+        message = 'Sources changed while building. Build again to use the latest edits.';
+        log(at.own_word, message + '\n');
+        return;
+      }
+      active = built;
+      message = 'Using the custom compiler.' + (incomplete ? ' ' + incomplete[0] + '.' : '');
+      log(at.own_word, message + ' Rebuilding the world.\n');
+      rebuild();
     } catch (error) {
       message = error.message;
       failed = message !== 'Build cancelled.';
       log(2, message + '\n');
+      if (failed) { desk.showOutput(); page.tell('console'); }
     } finally {
       clearTimeout(timer);
       job?.worker.terminate();
@@ -126,15 +144,7 @@ export function toolchain(at, desk) {
       draw();
     }
   };
-  const rebuild = () => {
-    menu.hidePopover();
-    at.rebuild().catch(at.say_error);
-  };
-  const use = next => {
-    active = next;
-    draw();
-    rebuild();
-  };
+  const rebuild = () => at.rebuild().catch(at.say_error);
   const edit = (path, bytes) => {
     const original = at.originals.get(path);
     const same = sameSource(bytes, original);
@@ -148,67 +158,31 @@ export function toolchain(at, desk) {
     at.diff.updated(path);
     draw();
   };
-  const section = (kind, label) => {
-    const group = make(menu, 'section');
-    group.className = kind;
-    const heading = make(group, 'div');
-    const title = make(heading, 'strong', label);
-    const badge = make(heading, 'span');
-    const hint = make(group, 'p');
-    const actions = make(group, 'div');
-    const action = (name, run) => {
-      const button = make(actions, 'button', name);
-      button.onclick = run;
-      return button;
-    };
-    return { group, title, badge, hint, action };
-  };
-  const world = section('world-build', 'World');
-  world.badge.textContent = 'Automatic';
-  world.hint.textContent = 'Changes build as you type.';
-  world.action('Rebuild world', rebuild);
-
-  const compiler = section('compiler-build', 'Compiler & library');
-  const compile = compiler.action('Build from source', build);
-  const stop = compiler.action('Cancel build', () => cancel());
-  const activate = compiler.action('Use build', () => use(built));
-  activate.className = 'activate';
-  const reset = compiler.action('Use bundled', () => use(null));
-  const consoleButton = compiler.action('Show console', () => {
-    menu.hidePopover();
-    desk.showOutput();
-    page.tell('console');
-  });
-  const result = make(compiler.group, 'p');
+  trigger.onclick = () => cancel ? cancel() : build();
+  const files = make(document.querySelector('#settings [popover]'), 'section');
+  files.className = 'compiler-tools';
+  make(files, 'h3', 'Compiler');
+  const result = make(files, 'small');
   result.setAttribute('role', 'status');
-  const files = make(menu, 'footer');
-  const save = make(files, 'button', 'Save .wasm');
+  const reset = make(files, 'button', 'Use bundled compiler');
+  reset.onclick = () => { active = null; message = 'Using the bundled compiler.'; draw(); rebuild(); };
+  const save = make(files, 'button', 'Save compiler (.wasm)');
   save.onclick = () => at.save_as('puckc.wasm', built.bytes);
   const saveLog = make(files, 'button', 'Save build log');
   saveLog.onclick = () => at.save_as('puckc.log', transcript);
   function draw() {
-    world.title.textContent = at.picked() || 'World';
-    compiler.badge.textContent = active ? 'Custom' : 'Bundled';
-    const count = drafts.size;
-    compiler.hint.textContent = cancel ? 'Building in the background. Later edits go into the next build.'
-      : built && built.version !== revision ? 'This build predates your latest edits. Build again to include them.'
-      : built && built !== active ? 'Use this build to recompile the world in this tab.'
-      : active && active === built ? 'This tab is using your build.'
-      : count ? 'The next build will include ' + count + (count === 1 ? ' edited file.' : ' edited files.')
-      : 'Build from source, then choose when to switch compilers.';
-    result.textContent = message;
-    compile.hidden = !!cancel;
-    stop.hidden = !cancel;
-    activate.hidden = !built || built === active;
-    reset.hidden = !active;
-    consoleButton.hidden = !cancel && !transcript;
+    const stale = built && built.version !== revision;
+    const changed = active ? active.version !== revision : drafts.size > 0;
+    const hint = stale ? 'Sources changed. Build again to include the latest edits.' : message;
+    result.textContent = hint;
     save.hidden = !built;
     saveLog.hidden = !!cancel || !transcript;
-    files.hidden = save.hidden && saveLog.hidden;
-    trigger.dataset.state = cancel ? 'building' : failed ? 'failed' : built && built.version !== revision ? 'draft'
-      : built && built !== active ? 'ready' : count && !built ? 'draft' : active ? 'custom' : '';
-    trigger.title = message || compiler.badge.textContent + ' compiler' + (count ? ' · ' + count + ' edited' : '');
-    trigger.setAttribute('aria-label', message ? 'Build · ' + message : 'Build');
+    reset.hidden = !active || !!cancel;
+    files.hidden = !hint && save.hidden && saveLog.hidden && reset.hidden;
+    trigger.dataset.state = cancel ? 'building' : failed ? 'failed' : changed ? 'draft' : active ? 'custom' : '';
+    trigger.textContent = cancel ? 'Cancel' : 'Build';
+    trigger.title = cancel ? 'Cancel compiler build' : 'Build world and include compiler and library edits' +
+      (hint ? '\n' + hint : '');
   }
   draw();
   return {

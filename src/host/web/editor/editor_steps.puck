@@ -140,6 +140,17 @@ const class_names: [[u8]; Editor.Class] = [
   pick_head = "pick-head",
   guidance = "guidance",
   ready = "ready",
+  pick_close = "pick-close",
+  pick_foot = "pick-foot",
+  issue_rows = "issue-rows",
+  issue = "issue",
+  issue_error = "issue-error",
+  issue_warning = "issue-warning",
+  issue_note = "issue-note",
+  issue_location = "issue-location",
+  submit = "submit",
+  invalid = "invalid",
+  issue_meta = "issue-meta",
 ]
 
 export struct Live { page: LivePages.Page(Editor.Class, Editor.Event, 12288, 1048576) model: Editor.Model }

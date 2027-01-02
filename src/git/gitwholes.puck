@@ -4,6 +4,9 @@
 ///
 ///     if not GitWholes.are_whole(&r, own.used(), [tip], &source, &why) { ... }
 ///
+/// In a partial clone an object may be missing that a server promised to have ([GitStores.is_promised]). Nobody here
+/// can look at what that one leads to.
+///
 /// What the references lead to already counts as whole, so the work grows with what is new.
 module GitWholes
 import Git
@@ -34,6 +37,7 @@ export positional fn are_whole(
   h.open(&from)
   s.open(&from)
   s.takes_cut = true
+  s.takes_promises = true
   var has_commit = false
   for id in tips {
     let commit = begin(&r, &s, id, &why) else { return false }
@@ -49,7 +53,11 @@ export positional fn are_whole(
   // Commits, trees and tags were read on the way.
   for one in s.items.used() {
     if one.kind != .blob { continue }
-    let kind = r.store.kind_of(one.id, &why) else { return false }
+    let kind = r.store.kind_of(one.id, &why) else {
+      if why.kind != .absent or not r.store.is_promised(one.id) { return false }
+      why = GitTroubles.Trouble()
+      continue
+    }
     if kind != .blob {
       return GitTroubles.refuse_id(&why, .damaged, "an object is not of the kind that names it:", one.id)
     }

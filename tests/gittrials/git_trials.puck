@@ -15,6 +15,7 @@ import GitIndexes
 import GitLossTrials
 import GitMergeTrials
 import GitObjects
+import GitPartialTrials
 import GitPacks
 import GitPushes
 import GitReceives
@@ -73,6 +74,7 @@ positional fn work(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source) {
   GitLossTrials.all(&t, shape, &from)
   GitFindingTrials.all(&t, shape, &from)
   GitRuleTrials.all(&t, shape, &from)
+  GitPartialTrials.all(&t, shape, &from)
 }
 
 positional fn references(t: &GitRuns.Run, first: GitIds.Id, third: GitIds.Id) {

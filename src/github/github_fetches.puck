@@ -1,0 +1,442 @@
+/// Brings a branch of a repository on GitHub into a repository here by the REST API, as `git fetch --filter=blob:none`
+/// does it over a connection of Git. The commits, the folders and the files have the names that they have everywhere:
+/// each is made again from what the API says and held against its name, and goes into a pack that
+/// [GitReceives](../git/gitreceives.puck) judges like one from a stranger.
+///
+///     let f = stack(GitHubFetches.Fetch(repository = "somebody/things", branch = "main"))
+///     if not f.run(&r, &refs, &g, &j, &source, &why) { ... }
+///
+/// Of the files only those come that the worktree is to have (`git sparse-checkout`), with the `.gitignore` and
+/// `.gitattributes` of the folders that they lie in. The names of all others are known, so the repository has to be one
+/// that [knows what it lacks](../git/gitstores.puck). The first time the history is cut at the newest commit, as with
+/// `--depth 1`, and from then on what is new comes whole.
+module GitHubFetches
+import Deflates
+import Git
+import GitCheckouts
+import GitHubCommits
+import GitHubRest
+import GitIds
+import GitObjects
+import GitReceives
+import GitRefs
+import GitTroubles
+import GitWorktrees
+import Growable
+import Jobs
+import JsonTrees
+import Lists
+import Maps
+import Memory
+import Supplies
+import Texts
+import Views
+
+/// What to get, and what came of it.
+export struct Fetch {
+  /// The owner and the name, with a `/` between them.
+  repository: [u8] = ""
+  branch: [u8] = ""
+  /// A file with more bytes than this stays away, and [too_large] has its path.
+  most_file: u64 = 32 << 20
+  /// Who does it, for the log.
+  note: GitRefs.Note = GitRefs.Note()
+  /// Where the branch stands there, and where it stood here before.
+  tip: GitIds.Id = GitIds.Id()
+  before: GitIds.Id = GitIds.Id()
+  /// How many commits and files came.
+  commits: u32 = 0
+  files: u32 = 0
+  too_large: Lists.List([u8])
+}
+
+/// The reference for the branch [name] of the server.
+export positional fn remote(room: &Supplies.Supply, name: [u8]) -> [u8] {
+  return room.joined(stack(["refs/remotes/origin/", name]))
+}
+
+// A pack under way.
+struct Maker {
+  room: Supplies.Supply
+  bytes: Lists.List(u8)
+  packer: Deflates.Packer
+  count: u32 = 0
+}
+
+positional fn begin_pack(m: &Maker, from: &Memory.Source) {
+  m.room.open(&from)
+  m.bytes = Lists.List(memory = [])
+  m.packer = stack(Deflates.Packer)
+  m.packer.open(&m.room)
+  m.count = 0
+  // The number of its objects goes in at the end.
+  m.room.push_all(&m.bytes, "PACK\0\0\0\u{2}\0\0\0\0")
+}
+
+positional fn put(m: &Maker, kind: GitIds.Kind, text: [u8]) {
+  GitReceives.put_head(&m.room, &m.bytes, kind, length(text))
+  m.packer.pack(text, &m.room, &m.bytes)
+  sat(m.count += 1)
+}
+
+positional fn end_pack(m: &Maker) -> [u8] {
+  if let count = &m.bytes.used()[8..12] { store(u32, count, bswap(m.count)) }
+  let n = stack(GitIds.Namer)
+  n.begin(.sha1)
+  n.feed(m.bytes.used())
+  let sum = stack([u8; GitIds.most_bytes])
+  GitIds.write(n.finish() else GitIds.Id(), .sha1, sum)
+  m.room.push_all(&m.bytes, sum[0..GitIds.bytes_of(.sha1)])
+  return m.bytes.used()
+}
+
+/// Brings the branch. If it is there already, nothing comes but files that are wanted only now.
+export positional fn run(
+  f: &Fetch,
+  r: &Git.Repository,
+  refs: &GitRefs.Refs,
+  g: &GitHubRest.Api,
+  j: &Jobs.Job,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  if r.naming != .sha1 { return GitTroubles.refuse(&why, .not_supported, "GitHub has no names of SHA-256", "") }
+  let name = remote(&r.room, f.branch)
+  let trouble = stack(GitTroubles.Trouble)
+  f.before = (refs.read(&r, name, &trouble) else GitRefs.Ref()).id
+  f.commits = 0
+  f.files = 0
+  f.too_large = Lists.List(memory = [])
+  f.tip = tip_of(&g, &j, f.repository, f.branch, &why) else { return false }
+  let m = stack(Maker)
+  m.begin_pack(&from)
+  let cut = stack(Lists.List(GitIds.Id))
+  r.room.push_all(&cut, r.store.shallow.used())
+  var tree = GitIds.Id()
+  if not r.store.has(f.tip) {
+    tree = f.bring_commits(&r, &g, &j, &m, &cut, &from, &why) else { return false }
+  } else {
+    let text = stack(Lists.List(u8))
+    let c = stack(GitObjects.Commit)
+    if not r.store.read_as(f.tip, .commit, &text, &r.room, &why) { return false }
+    if not c.parse(text.used(), r.naming) { return GitTroubles.refuse_id(&why, .damaged, "this is no commit:", f.tip) }
+    tree = c.tree
+  }
+  let all = stack(Lists.List(GitCheckouts.File))
+  let sizes = stack(Maps.Map(GitIds.Id, u64))
+  if not f.bring_trees(&r, &g, &j, &m, tree, &all, &sizes, &why) { return false }
+  if not f.bring_files(&r, &g, &j, &m, all.used(), &sizes, &from, &why) { return false }
+  if m.count != 0 and not receive(&r, &j, &m, cut.used(), f.tip, &from, &why) { return false }
+  if cut.count != r.store.shallow.count and not r.set_shallow(cut.used(), &why) { return false }
+  let change = GitRefs.Change(name = name, before = f.before, after = f.tip)
+  return f.before == f.tip or refs.change(&r, change, f.note, &why)
+}
+
+/// Returns where the [branch] of [repository] stands. If there is no such branch, or the repository has no commit yet,
+/// the kind is [GitTroubles.Kind.absent].
+export positional fn tip_of(
+  g: &GitHubRest.Api,
+  j: &Jobs.Job,
+  repository: [u8],
+  branch: [u8],
+  why: &GitTroubles.Trouble,
+) -> GitIds.Id? {
+  let path = j.room.joined(["/repos/", repository, "/git/ref/heads/", GitHubRest.part(&j, branch, true)])
+  if not g.get(&j, path) {
+    let _ = g.refuse(&j, &why, "the branch cannot be read")
+    // GitHub answers 409 for a repository without any commit.
+    if g.status == 409 { why.kind = .absent }
+    return none
+  }
+  let is_this = g.said.text_of("ref") == j.room.joined(["refs/heads/", branch])
+  let id = id_at(&g.said, g.said.at(0, ["object", "sha"]))
+  if is_this and not GitIds.is_nothing(id) { return id }
+  let _ = GitTroubles.refuse(&why, .absent, "there is no such branch", branch)
+  return none
+}
+
+// The name of an object that the node [at] is, or nothing.
+positional fn id_at(t: &JsonTrees.Tree, at: u32?) -> GitIds.Id {
+  return GitIds.parse(t.text(at) else "", .sha1) else GitIds.Id()
+}
+
+positional fn receive(
+  r: &Git.Repository,
+  j: &Jobs.Job,
+  m: &Maker,
+  cut: [GitIds.Id],
+  tip: GitIds.Id,
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let v = stack(GitReceives.Receiver)
+  let limits = GitReceives.Limits(is_partial = true)
+  let pack = m.end_pack()
+  if m.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if not v.begin(&r.store, &j.system, 1, cut, limits, &from, &why) { return false }
+  if not v.feed(pack, &why) {
+    v.drop()
+    return false
+  }
+  let _ = v.finish(&r.store, stack([tip]), &why) else { return false }
+  return r.store.refresh(&why)
+}
+
+// ---- Commits
+
+const at_once: u32 = 100
+// So many commits can have come since the last time. Behind more of them the history is cut.
+const most_pages: u32 = 20
+
+// Brings the commits from the tip back to those that are here, and returns the tree of the tip.
+positional fn bring_commits(
+  f: &Fetch,
+  r: &Git.Repository,
+  g: &GitHubRest.Api,
+  j: &Jobs.Job,
+  m: &Maker,
+  cut: &Lists.List(GitIds.Id),
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> GitIds.Id? {
+  let texts = stack(Maps.Map(GitIds.Id, [u8]))
+  let way = stack(Lists.List(GitIds.Id))
+  let is_first = r.store.packs.packs.count == 0
+  let tip = r.room.copy(GitIds.digits(f.tip, .sha1, stack([u8; GitIds.most_digits])))
+  let c = stack(GitObjects.Commit)
+  for page in 0..most_pages {
+    let count = if is_first then 1 else at_once
+    let path = j.room.joined([
+      "/repos/",
+      f.repository,
+      "/commits?sha=",
+      tip,
+      "&per_page=",
+      j.room.decimal(count),
+      "&page=",
+      j.room.decimal(page + 1)
+    ])
+    if not g.get(&j, path) {
+      let _ = g.refuse(&j, &why, "the commits cannot be read")
+      return none
+    }
+    for nth in 0..g.said.count_of(0) {
+      let at: u32? = g.said.element(0, nth)
+      let id = id_at(&g.said, g.said.member(at, "sha"))
+      if texts.contains(id) or r.store.has(id) { continue }
+      // Of one that cannot be made again it is known at least that it is there.
+      let text = GitHubCommits.text_of(&r.room, &g.said, at, id) else ""
+      if not Growable.put(into = &texts, key = id, value = text, from = &from) { return no_memory(&why) }
+    }
+    let is_last = is_first or g.said.count_of(0) < count or page + 1 == most_pages
+    if walk(&f, &r, &texts, &way, &cut, is_last, &why) { break }
+    if why.kind != .none { return none }
+  }
+  for id in way.used() { m.put(.commit, texts.get(id) else "") }
+  f.commits = way.count
+  if not c.parse(texts.get(f.tip) else "", .sha1) { return none }
+  return c.tree
+}
+
+positional fn no_memory(why: &GitTroubles.Trouble) -> GitIds.Id? {
+  let _ = GitTroubles.refuse(&why, .no_memory, "", "")
+  return none
+}
+
+// Goes from the tip to all parents through [texts], and has [way] be the commits that are new. Returns `false` if one is
+// missing that another page can bring. With [is_last] the history is cut in front of it.
+positional fn walk(
+  f: &Fetch,
+  r: &Git.Repository,
+  texts: &Maps.Map(GitIds.Id, [u8]),
+  way: &Lists.List(GitIds.Id),
+  cut: &Lists.List(GitIds.Id),
+  is_last: bool,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let c = stack(GitObjects.Commit)
+  let seen = stack(Maps.Map(GitIds.Id, bool))
+  way.clear()
+  r.room.push(&way, f.tip)
+  var at: u32 = 0
+  let ends = stack(Lists.List(GitIds.Id))
+  while at < way.count bound greatest(u32) {
+    let id = way.used()[at] else { break }
+    at += 1
+    let text = texts.get(id) else {
+      if not is_last { return false }
+      return GitTroubles.refuse_id(&why, .absent, "GitHub does not list the commit", id)
+    }
+    if text == "" {
+      let what = if id == f.tip
+          then "the newest commit has something in it that GitHub tells no page, and another commit on top of it helps:"
+          else "a commit has something in it that GitHub tells no page, and a new copy of the branch helps:"
+      return GitTroubles.refuse_id(&why, .not_supported, what, id)
+    }
+    if not c.parse(text, .sha1) { return GitTroubles.refuse_id(&why, .damaged, "this is no commit:", id) }
+    var is_cut = false
+    for i in 0..c.parents {
+      let parent = c.parent(i)
+      if r.store.has(parent) or seen.contains(parent) { continue }
+      if texts.contains(parent) {
+        let _ = r.room.grow((from) { Growable.put(into = &seen, key = parent, value = true, from = &from) })
+        r.room.push(&way, parent)
+        continue
+      }
+      if not is_last { return false }
+      is_cut = true
+    }
+    if is_cut { r.room.push(&ends, id) }
+  }
+  r.room.push_all(&cut, ends.used())
+  return not r.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+}
+
+// ---- Folders
+
+// An entry of a folder, as the API names it: by the path from the top.
+struct Row { folder: [u8] = "" entry: GitObjects.Entry }
+
+positional fn is_before(a: Row, b: Row) -> bool {
+  if a.folder != b.folder { return Views.is_less(a = a.folder, b = b.folder) }
+  return GitObjects.order(a.entry.name, a.entry.mode == .tree, b.entry.name, b.entry.mode == .tree) < 0
+}
+
+positional fn mode_of(word: [u8]) -> GitObjects.Mode {
+  return if word == "040000" then .tree
+      else if word == "100644" then .file
+      else if word == "100755" then .runnable
+      else if word == "120000" then .link
+      else if word == "160000" then .module
+      else .none
+}
+
+// Brings the folders of [tree] that are not here, and puts all of its files behind [to].
+positional fn bring_trees(
+  f: &Fetch,
+  r: &Git.Repository,
+  g: &GitHubRest.Api,
+  j: &Jobs.Job,
+  m: &Maker,
+  tree: GitIds.Id,
+  to: &Lists.List(GitCheckouts.File),
+  sizes: &Maps.Map(GitIds.Id, u64),
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let digits = GitIds.digits(tree, .sha1, stack([u8; GitIds.most_digits]))
+  let path = j.room.joined(["/repos/", f.repository, "/git/trees/", digits, "?recursive=1"])
+  if not g.get(&j, path) { return g.refuse(&j, &why, "the folders cannot be read") }
+  let is_part = g.said.truth(g.said.member(0, "truncated")) else true
+  if is_part {
+    return GitTroubles.refuse(&why, .too_large, "the repository has more files than GitHub tells at once", f.repository)
+  }
+  let rows = stack(Lists.List(Row))
+  let names = stack(Lists.List(GitCheckouts.File))
+  r.room.push(&names, GitCheckouts.File(id = tree))
+  let list: u32? = g.said.member(0, "tree")
+  var one: u32? = g.said.first_of(list)
+  while one != none bound greatest(u32) {
+    let whole = r.room.copy(g.said.text(g.said.member(one, "path")) else "")
+    let slash = Texts.last_position(whole, '/') else greatest(u64)
+    let folder = if slash == greatest(u64) then "" else whole[0..slash]
+    let name = if slash == greatest(u64) then whole else whole[slash + 1..]
+    let id = id_at(&g.said, g.said.member(one, "sha"))
+    let mode = mode_of(g.said.text(g.said.member(one, "mode")) else "")
+    if mode == .none or name == "" { return odd(&why, whole) }
+    r.room.push(&rows, Row(folder = folder, entry = GitObjects.Entry(mode = mode, name = name, id = id)))
+    if mode == .tree {
+      r.room.push(&names, GitCheckouts.File(path = whole, id = id))
+    } else {
+      r.room.push(&to, GitCheckouts.File(path = whole, mode = mode, id = id))
+      let size = g.said.amount(g.said.member(one, "size")) else 0
+      let _ = r.room.grow((from) { Growable.put(into = &sizes, key = id, value = size, from = &from) })
+    }
+    one = g.said.next(list, one)
+  }
+  r.room.sort(items = rows.used(), less = is_before)
+  r.room.sort(items = names.used(), less = (a, b) { Views.is_less(a = a.path, b = b.path) })
+  r.room.sort(items = to.used(), less = (a, b) { Views.is_less(a = a.path, b = b.path) })
+  if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  let made = stack(Maps.Map(GitIds.Id, bool))
+  let text = stack(Lists.List(u8))
+  var at: u32 = 0
+  while at < rows.count bound greatest(u32) {
+    let folder = (rows.used()[at] else Row(entry = GitObjects.Entry())).folder
+    text.clear()
+    while at < rows.count bound greatest(u32) {
+      let row = stack(rows.used()[at] else Row(entry = GitObjects.Entry()))
+      if row.folder != folder { break }
+      GitObjects.put(&r.room, &text, &row.entry, .sha1)
+      at += 1
+    }
+    let id = GitIds.of(.sha1, .tree, text.used()) else GitIds.Id()
+    // So a folder that the API tells only a part of is no folder.
+    if GitIds.is_nothing(id)
+        or (GitCheckouts.find(names.used(), folder) else GitCheckouts.File()).id.number != id.number {
+      return odd(&why, folder)
+    }
+    if r.store.has(id) or made.contains(id) { continue }
+    let _ = r.room.grow((from) { Growable.put(into = &made, key = id, value = true, from = &from) })
+    m.put(.tree, text.used())
+  }
+  // A folder without anything in it has no row of its own. Only the top of an empty repository is one.
+  if rows.count == 0 and not r.store.has(tree) { m.put(.tree, "") }
+  return not r.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+}
+
+positional fn odd(why: &GitTroubles.Trouble, path: [u8]) -> bool {
+  return GitTroubles.refuse(&why, .not_supported, "GitHub tells of this folder something else than is in it", path)
+}
+
+// ---- Files
+
+// What Git goes by in the folders of a file, and what may not be missing for it.
+const rules: [[u8]] = [".gitignore", ".gitattributes"]
+
+positional fn bring_files(
+  f: &Fetch,
+  r: &Git.Repository,
+  g: &GitHubRest.Api,
+  j: &Jobs.Job,
+  m: &Maker,
+  all: [GitCheckouts.File],
+  sizes: &Maps.Map(GitIds.Id, u64),
+  from: &Memory.Source,
+  why: &GitTroubles.Trouble,
+) -> bool {
+  let w = stack(GitWorktrees.Worktree)
+  if not w.open(&r, &from, &why) { return false }
+  let wanted = stack(Lists.List(GitCheckouts.File))
+  for file in all { if file.mode != .module and w.is_wanted(file.path) { r.room.push(&wanted, file) } }
+  // They stand in the order of their paths.
+  let count = wanted.count
+  for file in all {
+    let slash = Texts.last_position(file.path, '/') else greatest(u64)
+    let name = if slash == greatest(u64) then file.path else file.path[slash + 1..]
+    if not any(for it in rules { it == name }) or w.is_wanted(file.path) { continue }
+    let folder = if slash == greatest(u64) then "" else file.path[0..slash + 1]
+    let files: [GitCheckouts.File] = wanted.used()[0..count] else []
+    let place = Views.partition_point(items = files, before = (it) { Views.is_less(a = it.path, b = folder) })
+    if Texts.starts_with(text = (files[place] else GitCheckouts.File()).path, front = folder) and count != 0 {
+      r.room.push(&wanted, file)
+    }
+  }
+  let made = stack(Maps.Map(GitIds.Id, bool))
+  for file in wanted.used() {
+    if r.store.has(file.id) or made.contains(file.id) { continue }
+    let digits = GitIds.digits(file.id, .sha1, stack([u8; GitIds.most_digits]))
+    let path = j.room.joined(["/repos/", f.repository, "/git/blobs/", digits])
+    if (sizes.get(file.id) else 0) > f.most_file {
+      r.room.push(&f.too_large, file.path)
+      continue
+    }
+    let text = g.bytes_of(&j, path, f.most_file) else { return g.refuse(&j, &why, "a file cannot be read") }
+    if (GitIds.of(.sha1, .blob, text) else GitIds.Id()).number != file.id.number {
+      return GitTroubles.refuse_id(&why, .forged, "the bytes are not those of", file.id)
+    }
+    let _ = r.room.grow((more) { Growable.put(into = &made, key = file.id, value = true, from = &more) })
+    m.put(.blob, text)
+    sat(f.files += 1)
+  }
+  return not r.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+}

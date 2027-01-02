@@ -89,6 +89,8 @@ function dress(element, other, flags) {
 // styles in HTML but not these.
 function set_on_grid(element) {
   cut_out(element);
+  if (element.dataset?.tells?.includes('hit')) element.style.cursor = 'pointer';
+  else if (element.style?.cursor === 'pointer') element.style.cursor = '';
   const said = element.dataset?.at ?? '';
   if (said === (grids.get(element) ?? '')) return;
   grids.set(element, said);

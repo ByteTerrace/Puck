@@ -112,7 +112,7 @@ export positional fn write(
     // A blob can disappear after staging. A pack that came since may have it instead. A module lives elsewhere.
     if one.mode != .module and not store.has(one.id) {
       if not store.refresh(&why) { return none }
-      if not store.has(one.id) {
+      if not store.has(one.id) and not store.is_promised(one.id) {
         let _ = GitTroubles.refuse_id(&why, .absent, "cannot find the staged object", one.id)
         return none
       }

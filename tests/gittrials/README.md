@@ -20,6 +20,8 @@ of the user:
 - [git_finding_trials](git_finding_trials.puck): small states in which readers made an earlier client lose something: an
   object that Git is about to clear away, a pack that nothing leads to yet, a reference that stands for another one, the
   modes of a merge, worktrees with parts or without their folder, rules behind links, and paths up from a link.
+- [git_partial_trials](git_partial_trials.puck): a repository that lacks files and knows it. What a server promised may be
+  missing in a checkout, a commit and a merge, and what nobody promised is found.
 - [git_word_trials](git_word_trials.puck): the words of [the tool](../../tools/git/gitcommands.puck), above all the wrong
   ones, and under which name a word of a push goes to the server.
 

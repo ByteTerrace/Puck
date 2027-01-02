@@ -633,7 +633,7 @@ positional fn cross(t: &Talk) {
     "ETag, Content-Range, Content-Length, Last-Modified, Date, Retry-After, WWW-Authenticate, x-ms-error-code, x-ms-request-id, x-ms-version-id, x-ms-meta-maker, x-ms-meta-a, x-ms-meta-a1, x-ms-meta-a_b, x-ms-meta-ab",
   )
   if t.method != "OPTIONS" { return }
-  put_header(&t, "Access-Control-Allow-Methods", "GET, HEAD, PUT, POST, DELETE")
+  put_header(&t, "Access-Control-Allow-Methods", "GET, HEAD, PUT, POST, PATCH, DELETE")
   put_header(&t, "Access-Control-Allow-Headers", header(&t, "Access-Control-Request-Headers"))
   put_header(&t, "Access-Control-Max-Age", "600")
 }

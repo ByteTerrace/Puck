@@ -16,6 +16,10 @@ run in the browser, and the sign-in with the setup of an account. All pages are
 | [`SiteAccount`](site_account.puck) | the element `<puck-account>` in the bar of each page |
 | [`SiteSession`](site_session.puck) | the program that signs in and out and sets up the account |
 | [`SiteOnboarding`](site_onboarding.puck) [`SiteLines`](site_lines.puck) | what to ask `/api/self-onboard` next, and the lines that the program tells the page |
+| [`SiteHub`](site_hub.puck) | the element `<puck-github>`, which publishes a world to GitHub and opens one from there |
+| [`SiteGit`](site_git.puck) [`SiteGitProgram`](site_git_program.puck) | what the element asks for, as a program of its own |
+| [`SiteRepositories`](site_repositories.puck) [`SiteGitLines`](site_git_lines.puck) | a world and its repository of Git, and the lines that the program tells the page |
+| [`github.js`](github.js) [`git_worker.js`](git_worker.js) | put the element into the workshop, and run its program in a worker that alone has the key |
 | [`SiteLooks`](site_looks.puck) | the looks that the pages share |
 | [`account.js`](account.js) [`workshop.js`](workshop.js) [`panel.js`](panel.js) | start the program, load the workshop, and give [`page.js`](../host/web/page.js) its view |
 | [`studio.js`](studio.js) | does what the workshop asks for beside that ([a studio](../../spec/web.md#14-a-panel-of-ones-own)) |
@@ -62,10 +66,13 @@ Shift + right-click opens the browser menu. **Settings** can make that the defau
 Use **Commands** or press **F1** in the editor to search the command palette. The arrow keys
 move the selection, Enter runs it and Escape closes the palette. **Toggle minimap** and **Show minimap**
 in **Settings** share one preference. The minimap appears only when there is room beside the code.
+Click a line on the minimap to move the caret there, or drag to move through the file.
 
 **Settings** in the top right controls how worlds and hover cards open in this browser. By default
 the workshop shows the first frame and waits for **Resume**, and hover cards open expanded.
 **Show less** and **Show more** affect just the current card. Standalone games start playing immediately.
+The **1×** control beside Restart changes preview speed for this tab. Choose a preset or enter
+0.1–4×. **Step** always advances one preview frame while paused. Speed does not change exports.
 
 On wide screens, click a pane grip or the empty part of its header for docking options. Drag to the
 edge of another pane to dock beside it or to its center to swap. Escape cancels a drag.
@@ -73,19 +80,23 @@ edge of another pane to dock beside it or to its center to swap. Escape cancels 
 Use **Format** under the code or press **Shift+Alt+F** to format the current file with Puck.
 The command list calls it **Format Document**. One undo restores the previous formatting.
 
-World edits build as you type. **Build** → **Rebuild world** also works without an edit.
+World edits build as you type. **Build** beside the filename rebuilds the world on demand.
 Select **Compiler** or **Standard library** and open **Changes** to review edits to that source list.
-**Build** → **Build from source** builds both
-with the bundled compiler. You can keep editing while it runs. Reopen **Build** to check progress,
-cancel or show the console. **Use build** switches this tab to the result and rebuilds the world.
-**Use bundled** switches back without discarding edits.
+From either list, or with pending compiler or library edits, **Build** first builds both with
+the bundled compiler. The button becomes **Cancel** while the build runs. See **Console** for output.
+If those sources still match, this tab uses the result to rebuild the world. If you edited them
+while building, build again. **Settings** → **Compiler** lets you save the result and log or
+switch back to the bundled compiler without discarding edits.
 
 ## What a world that is taken out needs
 
-In **Export**, select **Windows**, **Linux**, **UEFI** or **Web**, then use the build button for that platform.
+Under **Export target**, choose **Source**, **Linux**, **UEFI**, **Web** or **Windows**.
+**Source** is selected by default. Choose **Download source ZIP** to save editable files, even if the world has errors.
+Use **Import** in the world menu to open them again. **Copy link** shares an editable copy.
+
+For a playable game, choose a platform and use its build button.
 You can edit or switch worlds while the browser builds the files you started with. Keep the tab open.
 Reopen **Export** to check progress, cancel or download the ZIP. **Back** clears the result for a new build.
-**Copy link** shares an editable copy, and **Save ZIP** in the source row saves the files for importing later.
 
 **Windows** and **Linux** build an x86-64 game from the current world files with the active compiler and library.
 The workshop loads the extra runtime sources from `desktop` on demand. It compiles the game, node, host and launcher
@@ -108,6 +119,70 @@ development builds using the test channel. They carry no publisher signature or 
 folder on a disk, where browsers load no modules. A save goes over to another build of a world by its sources, which such a
 page does not have. So whoever played begins anew when the author puts up another version.
 
+## Worlds on GitHub
+
+Choose **Export** → **GitHub** → **Publish…** to put this world's source in a repository.
+Once connected, **Sync…** offers **Get changes** and **Publish changes**. The world menu also has
+**Publish or sync with GitHub…**. **Open from GitHub…** makes a world of a folder there. All of it happens between the
+browser and GitHub. This website has no server that sees a world, a name or a key.
+
+1. **The repository.** The visitor makes one on GitHub, or names any that they may write to. An empty one gets a README.
+2. **The key.** GitHub lets nobody write without one, and its page for new keys opens with all that is needed filled in: a
+   fine-grained personal access token with **Contents: Read and write** for the repositories that the visitor chooses. To
+   open a world from a public repository takes none.
+3. **The place.** The world goes right into the first branch, into a new branch that the owner can look at first, or into
+   another one that is there. In a repository of somebody else the new branch is what the dialog offers.
+
+[Git](../git/README.md) runs in the page: it keeps the history, compares and merges. Only what it has to send or to get goes
+over the [REST API](../github/README.md#without-a-connection-of-git), since GitHub's addresses for Git turn web pages away.
+The ids are the same on both sides, so a checkout with any other client goes on with the same history.
+
+- Nothing is ever forced. If others changed the branch, their work comes in first. If it changes the world, the visitor
+  plays that before it goes up. If both sides changed the same lines, they choose for each source.
+- The repository of a world stays in this browser at `/repos/<world>`, with the sources of this world and not with what
+  else the repository has. **Disconnect** takes it away, and changes nothing on GitHub.
+- A folder that has something already is never published over. It can be opened.
+
+### The layout of a repository
+
+```
+README.md
+worlds/
+  ice_hockey/
+    ice_hockey.puck
+    rink.puck
+  pond/
+    pond.puck
+```
+
+- Each world is a folder of `worlds`, with its name in small letters, digits and `_`.
+- Its sources lie right in that folder. One of them declares the `world`, and with a checkout `puckc run worlds/pond` plays it.
+- Anything else, such as a license, pictures, tests or a README of the world, can lie beside them and above. The workshop
+  neither shows nor changes it.
+
+That is the layout of this repository too, and what publishing makes. Opening also takes others: where no folder of `worlds`
+has sources, it offers each folder that has some right in it, the top too, and a change goes back to where it came from.
+A name that does not do for a world gets one here that does, and keeps its own there.
+
+The workshop holds sources of up to 512 KiB each and 16 MiB together. A longer one stays on GitHub as it is, and the
+dialog says so.
+
+### Where the key is
+
+The field for the key is empty again once `git_worker.js` has it. From then on it is in a variable of that worker and in the
+memory of a program while it asks GitHub. It is in no file, log, address, link or ZIP, and goes to `api.github.com` alone.
+**Forget it**, a reload and closing the tab take it away. A password manager keeps it only if the visitor has it do so.
+
+Worlds and compilers are WebAssembly without `fetch`, in memories of their own, so they do not reach it. What does not
+protect it: a script that somebody gets onto this website, an extension of the browser that may read its pages, and a
+visitor who types it into a world that draws such a dialog. On GitHub, **Settings** → **Developer settings** → **Personal
+access tokens** shows the key with its last use, and **Delete** there ends it at once.
+
+For trials on this machine, `globalThis.puck_github = { HOST: 'http://127.0.0.1:18507' }` before the workshop loads sends all of
+it to the [stand-in](../../tests/nettrials/README.md) in place of GitHub. At any other address the worker ignores that.
+
+## Signing in
+
 A sign-in works only at an address that the application has registered as a redirect, which is the address of the website
 without a path. For trials the page can set `globalThis.puck_account` to variables of the program before `account.js`
 runs. `AZURE_AUTHORITY_HOST` sends the sign-in to a stand-in.
@@ -123,7 +198,9 @@ runs. `AZURE_AUTHORITY_HOST` sends the sign-in to a stand-in.
 - **Types.** `.wasm` as `application/wasm`, and the scripts as JavaScript.
 - **A content security policy**, if there is one, has to allow `script-src 'self' 'wasm-unsafe-eval' blob:`,
   `worker-src 'self'`, `style-src 'self'`, `img-src 'self' data:` and
-  `connect-src 'self' https://login.microsoftonline.com`.
+  `connect-src 'self' https://login.microsoftonline.com`. `git_worker.js` is the only file whose programs ask GitHub, and a
+  worker goes by the policy that comes with its own file: `default-src 'none'; script-src 'self' 'wasm-unsafe-eval';
+  connect-src 'self' https://api.github.com`. So no other part of the page can send a key anywhere but to this website.
 - **`/api/self-onboard`** at the same address. Without it a visitor can do everything but set up an account.
 
 `puckc page --serve-existing` sends these headers and types. It has no `/api`, so the setup fails there.

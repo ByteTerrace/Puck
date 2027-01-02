@@ -80,6 +80,10 @@ export struct Limits {
   takes_sloppy: bool = false
   /// Whether nobody may clear the pack away yet ([Done.keep]).
   is_kept: bool = false
+  /// Whether files and folders may be missing that the others name, because nobody asked the server for them. The pack
+  /// says so then ([GitStores.promise]), and the repository has to be a partial clone. Of a file that is missing nobody
+  /// has looked whether it harms Git (`.gitmodules`, `.gitattributes`). Whoever brings it later looks at it then.
+  is_partial: bool = false
 }
 
 // The history of Linux has 6 GiB. Who gets more than that knows it.
@@ -807,6 +811,7 @@ positional fn is_connected(
         return GitTroubles.refuse_id(&why, .damaged, "an object is not of the kind that names it:", id)
       }
       if trouble.kind == .absent {
+        if v.limits.is_partial and (of == u32(GitIds.Kind.blob) or of == u32(GitIds.Kind.tree)) { continue }
         return GitTroubles.refuse_id(&why, .damaged, "the server left out the object", id)
       }
       why = trouble
@@ -827,7 +832,7 @@ positional fn are_safe(
   for role in stack([GitObjects.Role.modules, .attributes]) {
     let named = if role == .modules then &v.found.modules else &v.found.attributes
     for id in named.keys.used() {
-      if own.contains(id) { continue }
+      if own.contains(id) or (v.limits.is_partial and not store.has(id)) { continue }
       if not store.read_as(id, .blob, &v.text, &v.room, &why) { return false }
       judge_file(&v.room, &v.found, v.text.used(), id)
     }
@@ -906,6 +911,13 @@ positional fn publish(v: &Receiver, sum: GitIds.Id, done: &Done, why: &GitTroubl
     if FileSystem.write(keep, "a fetch\n", .visible, FileSystem.How(over = .nothing), &disk) {
       done.keep = keep
     } else if disk.kind != .there_already {
+      return GitTroubles.refuse_disk(&why, &disk)
+    }
+  }
+  if v.limits.is_partial {
+    let says = v.room.joined(stack([done.path, GitStores.promise]))
+    if v.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+    if not FileSystem.write(says, "", .visible, FileSystem.How(), &disk) {
       return GitTroubles.refuse_disk(&why, &disk)
     }
   }
