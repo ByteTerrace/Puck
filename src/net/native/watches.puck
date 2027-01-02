@@ -1,0 +1,158 @@
+/// Waits for many sockets at once, and costs nothing for those where nothing happens: `epoll` on Linux. Windows looks
+/// at all of them each time (`WSAPoll`), which is right for some hundred.
+///
+/// Each socket has a tag by which the caller knows it. [wait] tells of a socket again for as long as something is there
+/// to read.
+module Watches
+import Durations
+import Memory
+import Os
+import Sockets
+import Timers
+
+unsafe {
+  foreign c {
+    fn make(flags: i32) -> i32
+    fn control(watch: i32, what: i32, descriptor: i32, event: ptr) -> i32
+    fn wait_events(watch: i32, events: ptr, most: i32, milliseconds: i32) -> i32
+    fn poll_all(all: ptr, count: u32, milliseconds: i32) -> i32
+  }
+}
+
+const is_win: bool = Os.system == "win"
+
+// EPOLL_CLOEXEC, EPOLL_CTL_ADD, _DEL and _MOD.
+const cloexec: i32 = 0x80000
+const adds: i32 = 1
+const drops: i32 = 2
+const changes: i32 = 3
+// EPOLLIN and EPOLLOUT. An error and an end come unasked.
+const linux_reads: u32 = 1
+const linux_sends: u32 = 4
+// The bytes of a `struct epoll_event` of x86-64, which has no gap between its two members, and the most in one wait.
+const event_bytes: u64 = 12
+const events_most: u32 = 256
+// POLLRDNORM, POLLWRNORM and the bytes of a `WSAPOLLFD`.
+const win_reads: u16 = 0x300
+const win_sends: u16 = 0x10
+const polled_bytes: u64 = 16
+
+/// What is watched on Windows.
+export struct Row { socket: u64 = 0 tag: u32 = 0 sends: bool = false }
+
+export struct Watch {
+  number: i32 = -1                   // Linux: the descriptor of the watch.
+  rows: &[Row]                       // Windows: what is watched, one behind the other, and room for the system.
+  count: u32 = 0
+  polled: &[u64]
+}
+
+/// What happened at a socket. An error and an end show when somebody reads.
+export struct Event { tag: u32 = 0 reads: bool = false sends: bool = false }
+
+/// Opens a watch for [most] sockets at a time.
+export positional fn open(w: &Watch, most: u32 in 1..=65536, from: &Memory.Source) -> bool {
+  if is_win {
+    w.rows = alloc([Row; most], &from) else { return false }
+    w.polled = alloc([u64; 2 * most], &from) else { return false }
+    return true
+  }
+  let makes = unsafe { Sockets.net(name = "epoll_create1") }
+  if unsafe { makes == null } { return false }
+  w.number = unsafe { make(at = makes, flags = cloexec) }
+  return w.number >= 0
+}
+
+positional fn tell(w: &Watch, what: i32, socket: u64, tag: u32, sends: bool) -> bool {
+  let controls = unsafe { Sockets.net(name = "epoll_ctl") }
+  if unsafe { controls == null } { return false }
+  let event = unsafe { stack(16) }
+  unsafe { store(u32, event, if sends then linux_reads | linux_sends else linux_reads) }
+  unsafe { store(u64, event + 4, tag) }
+  let descriptor = i32(Sockets.own(socket)) else { return false }
+  return unsafe { control(at = controls, watch = w.number, what = what, descriptor = descriptor, event = event) == 0 }
+}
+
+/// Watches [socket], which [wait] then calls [tag]: for something to read, and if it [sends] also for room to send.
+export positional fn add(w: &Watch, socket: u64, tag: u32, sends: bool) -> bool {
+  if not is_win { return tell(&w, adds, socket, tag, sends) }
+  w.rows[w.count] = Row(socket = socket, tag = tag, sends = sends) else { return false }
+  w.count = sat(w.count + 1)
+  return true
+}
+
+positional fn row_of(w: &Watch, socket: u64) -> u32? {
+  return first(for i in 0..w.count where (w.rows[i].socket else 0) == socket { i })
+}
+
+/// Has the watch for [socket] be also for room to send, or no more.
+export positional fn change(w: &Watch, socket: u64, tag: u32, sends: bool) {
+  if not is_win {
+    let _ = tell(&w, changes, socket, tag, sends)
+    return
+  }
+  let i = row_of(&w, socket) else { return }
+  if let row = &w.rows[i] { row.sends = sends }
+}
+
+/// Watches [socket] no more. Do this before it is closed.
+export positional fn remove(w: &Watch, socket: u64) {
+  if not is_win {
+    let _ = tell(&w, drops, socket, 0, false)
+    return
+  }
+  let i = row_of(&w, socket) else { return }
+  w.count = w.count - 1 else { return }
+  w.rows[i] = w.rows[w.count] else { return }
+}
+
+/// Waits until something happens or the timer is at [until], a minute at most, and calls [f] with each that it was. A
+/// wait that is over already looks once.
+export fn wait(w: &Watch, until: Timers.Reading, f: fn(event: Event)) {
+  let left = Durations.shorter(until.since(Os.timer()), Durations.minutes(1))
+  let milliseconds = i32(min(left.started_milliseconds(), 60000))
+  if is_win {
+    wait_windows(w = &w, milliseconds = milliseconds, f = f)
+  } else {
+    wait_linux(w = &w, milliseconds = milliseconds, f = f)
+  }
+}
+
+fn wait_linux(w: &Watch, milliseconds: i32, f: fn(event: Event)) {
+  let waits = unsafe { Sockets.net(name = "epoll_wait") }
+  if unsafe { waits == null } { return }
+  let all = unsafe { stack(event_bytes * events_most) }
+  let got = unsafe {
+    wait_events(at = waits, watch = w.number, events = all, most = i32(events_most), milliseconds = milliseconds)
+  }
+  for i in 0..clamp(got, 0, i32(events_most)) {
+    let one = unsafe { all + u64(i) * event_bytes }
+    let came = unsafe { load(u32, one) }
+    let tag = unsafe { load(u32, one + 4) }
+    f(event = Event(tag = tag, reads = came & ~linux_sends != 0, sends = came & linux_sends != 0))
+  }
+}
+
+fn wait_windows(w: &Watch, milliseconds: i32, f: fn(event: Event)) {
+  let waits = unsafe { Sockets.net(name = "WSAPoll") }
+  if unsafe { waits == null } { return }
+  let list = unsafe { address(w.polled) }
+  let count = w.count
+  for i in 0..count {
+    let row = &w.rows[i] else { return }
+    let one = unsafe { list + u64(i) * polled_bytes }
+    unsafe { store(u64, one, row.socket) }
+    unsafe { store(u32, one + 8, if row.sends then win_reads | win_sends else win_reads) }
+  }
+  if unsafe { poll_all(at = waits, all = list, count = count, milliseconds = milliseconds) <= 0 } { return }
+  // What [f] does can change the rows, so each is looked for by its socket.
+  for i in 0..count {
+    let one = unsafe { list + u64(i) * polled_bytes }
+    let came = unsafe { load(u16, one + 10) }
+    if came == 0 { continue }
+    let socket = unsafe { load(u64, one) }
+    let k = row_of(&w, socket) else { continue }
+    let tag = w.rows[k].tag else { continue }
+    f(event = Event(tag = tag, reads = came & ~win_sends != 0, sends = came & win_sends != 0))
+  }
+}
