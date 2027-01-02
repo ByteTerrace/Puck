@@ -81,9 +81,29 @@ positional fn whole_text(digits: [u8], is_negative: bool) -> Decimals.Decimal {
   return of
 }
 
+// What stands for no number: `nan` for the quiet one without a payload, `nan_` and the fraction bits for any other.
+const no_number: [u8] = "nan"
+const no_number_with: [u8] = "nan_"
+
+// The bits of what [digits] says is no number, in a `float16` if [half] or else in a `float32`.
+positional fn read_nan(digits: [u8], is_negative: bool, half: bool) -> u128? {
+  let width: u32 = if half then half_fraction_bits else fraction_bits
+  var fraction: u128 = 1 << (width - 1)
+  if digits != no_number {
+    if not Texts.starts_with(text = digits, front = no_number_with) { return none }
+    fraction = Texts.parse_digits(text = digits[length(no_number_with)..] else "") else { return none }
+    // Without a fraction these would be the bits of infinity.
+    if fraction == 0 or fraction >> width != 0 { return none }
+  }
+  let top: u32 = if half then half_infinity else infinity
+  let sign: u32 = if not is_negative then 0 else if half then minus >> 16 else minus
+  return u128(top | sign) | fraction
+}
+
 positional fn read_float(text: [u8], half: bool) -> u128? {
   var bits: u32 = infinity
   let digits = digits_of(text)
+  if Texts.starts_with(text = digits, front = no_number) { return read_nan(digits, is_below_zero(text), half) }
   if digits != "inf" {
     let of = whole_text(digits, is_below_zero(text))
     if of.end == 0 { return none }
@@ -162,14 +182,25 @@ positional fn write_sign(w: &Texts.Writer, bits: u128, kind: Kinds.Kind) -> u128
   return wrap(mask(kind) - own + 1)
 }
 
-// Writes the `float32` with the bits [bits] as [Decimals.bits_text] does, and what has no text there as `inf` or `nan`.
-positional fn write_float(w: &Texts.Writer, bits: u32) {
+// Writes the `float32` with the bits [bits] as [Decimals.bits_text] does, and what has no text there as `inf` or as
+// [read_nan] reads it. The bits are those of a `float16` if [half].
+positional fn write_float(w: &Texts.Writer, bits: u32, half: bool) {
   if let text = Decimals.bits_text(bits, .single, stack([u8; Texts.longest_number])) {
     w.write(text)
     return
   }
   if bits & minus != 0 { w.write("-") }
-  w.write(if bits & (minus - 1) == infinity then "inf" else "nan")
+  if bits & (minus - 1) == infinity {
+    w.write("inf")
+    return
+  }
+  let fraction = (bits & (hidden - 1)) >> (if half then dropped else 0)
+  if fraction == (if half then half_hidden else hidden) >> 1 {
+    w.write(no_number)
+  } else {
+    w.write(no_number_with)
+    w.write_number(u128(fraction))
+  }
 }
 
 /// The length of the longest text of [text], the least `i128`.
@@ -194,7 +225,8 @@ positional fn write(w: &Texts.Writer, bits: u128, kind: Kinds.Kind) {
     }
     floating {
       let low = u32(bits & 0xFFFFFFFF)
-      write_float(&w, if kind == .float16 then whole_of(u16(low & 0xFFFF)) else low)
+      let half = kind == .float16
+      write_float(&w, if half then whole_of(u16(low & 0xFFFF)) else low, half)
     }
     unsigned, signed, normal { w.write_number(write_sign(&w, bits, kind)) }
     other {
@@ -244,7 +276,22 @@ example {
 
 property(bits: u32) {
   let written = text(bits = bits, kind = .float32, to = stack([u8; longest_text]))
-  bits & (minus - 1) > infinity or read(text = written, kind = .float32) == u128(bits)
+  read(text = written, kind = .float32) == u128(bits)
+}
+
+property(bits: u16) {
+  let written = text(bits = bits, kind = .float16, to = stack([u8; longest_text]))
+  read(text = written, kind = .float16) == u128(bits)
+}
+
+// A `property` seldom draws what is no number.
+example {
+  same("nan", .float32, 0x7FC00000) and same("-nan", .float32, 0xFFC00000)
+  same("nan_1", .float32, 0x7F800001) and same("-nan_8388607", .float32, 0xFFFFFFFF)
+  same("nan", .float16, 0x7E00) and same("-nan_1", .float16, 0xFC01) and same("nan_1023", .float16, 0x7FFF)
+  read(text = "nan_0", kind = .float32) == none and read(text = "nan_8388608", kind = .float32) == none
+  read(text = "nan_1024", kind = .float16) == none and read(text = "nana", kind = .float32) == none
+  read(text = "nan_", kind = .float32) == none and read(text = "nan", kind = .fixed64) == none
 }
 
 property(bits: u64) {
