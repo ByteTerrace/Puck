@@ -269,7 +269,9 @@ positional fn system(v: &Versions) -> &[Pages.System] where length(result) == 1 
 
 // Has [count] workers be there. Returns how many of them are.
 positional fn hires(v: &Versions, count: u32) -> u32 {
-  while v.workers.count < count bound most_threads {
+  // Their places come first, so that none is opened for which there is none.
+  v.o.room.reserve(&v.workers, count)
+  while v.workers.count < count and not v.o.room.short bound most_threads {
     let at = unsafe { v.o.kept.take(size(Workers.Worker)) }
     if unsafe { at == null } { break }
     let made = unsafe { &view_from_pointer(&[Workers.Worker], at, 1)[0] }

@@ -397,6 +397,7 @@ export positional fn opens(c: &Writing.Writer, q: &Query, over: Turnings.Range) 
     value = start,
     changes = true,
     grows = way == .sum or way == .count,
+    is_held = way == .first or way == .less or way == .more,
   ))
   q.there = d.declare(Draft.Local(
     type = c.s.plain(.bool),

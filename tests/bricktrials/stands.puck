@@ -48,11 +48,6 @@ export positional fn step(s: &Stand) { BrickSteps.step(&s.brick, s.chips, &s.out
 /// Dots of a picture.
 export const picture_dots: u32 = BrickPictures.picture_dots
 
-/// Goes on until the machine has done so many dots since it was switched on.
-export positional fn run_to(s: &Stand, dots: u64) {
-  while s.brick.now / 2 < dots bound greatest(u32) { step(&s) }
-}
-
 export positional fn peek(s: &Stand, address: u16) -> u8 {
   return BrickMachines.read(&s.brick, s.chips, s.out, address)
 }

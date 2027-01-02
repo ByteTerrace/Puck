@@ -379,6 +379,7 @@ positional fn polish_all(m: &Shell.Shell, h: &Making.Making) -> [bool]? {
   // A hint uses the same reading as a name lookup. Versions still proves the selected code as it lowers it.
   // Skip the source rewrite rules because they require proofs from a full reading.
   h.program.skims = true
+  h.program.links_none = true
   let order = Making.Order(is_library = true, keeps_on = true, crew = crew, all_functions = true)
   if not Making.steps(&h, order) { return none }
   let names = stack(Lists.List([u8]))
