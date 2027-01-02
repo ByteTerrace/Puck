@@ -47,6 +47,7 @@ export struct Ledger {
   all: &[Known] = []
   fits: [bool] = []     // By row what [KnownCalls.Found] has.
   tries: [bool] = []
+  has_apart: bool = false  // Whether [KnownCalls.Apart] has places for returned addresses.
   has_secret: [bool] = []
   callees: [Scouting.Callee] = []
 }
@@ -246,6 +247,9 @@ export positional fn begins(
     scratch.push_all(&text, seen)
     if not other.is_done or known.run == "" { has_run = false }
     if has_run { scratch.push_all(&runs, known.run) }
+  }
+  if has_run and any(for out in (f.gives.view(m.outcomes.used()) else []) { out.type.kind == .ptr }) {
+    CodeKeys.put(&scratch, &runs, stack([bit(l.has_apart)]))
   }
   if room.short or scratch.short { return }
   if has_run { own.run = CacheDigests.digest(&room, runs.used()) }
@@ -596,3 +600,47 @@ positional fn unfolded(n: u64) -> i64 { return wrap(i64(n >> 1)) ^ wrap(i64(0 - 
 property(n: i64) { unfolded(folded(n)) == n }
 
 example { folded(0) == 0 and folded(-1) == 1 and folded(1) == 2 and folded(-64) == 127 }
+
+// A pointer-returning function's `run` digest distinguishes whether `KnownCalls.Apart` has places, while a
+// non-pointer-returning function's does not.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let scratch = stack(Supplies.Supply)
+  scratch.open(&arena.source)
+  let m = stack(Pir.Module)
+  let ptr_out = Pir.Outcome(type = Pir.single(kind = .ptr))
+  let int_out = Pir.Outcome(type = Pir.single(kind = .u32))
+  m.outcomes = Lists.List(memory = stack([ptr_out, int_out]), count = 2)
+  let fp = Pir.Function(name = 0, gives = Spans.Span(at = 0, count = 1))
+  let fi = Pir.Function(name = 1, gives = Spans.Span(at = 1, count = 1))
+  m.functions = Lists.List(memory = stack([fp, fi]), count = 2)
+  m.symbols = Lists.List(memory = stack([Spans.Span(at = 0, count = 1), Spans.Span(at = 1, count = 1)]), count = 2)
+  m.names = Lists.List(memory = stack(['p', 'i']), count = 2)
+  let callees = stack([Scouting.Callee(row = 1), Scouting.Callee(row = 2)])
+  let fits = stack([true, true])
+  let tries = stack([false, false])
+  let secret = stack([false, false])
+  let l0 = stack(Ledger(fits = fits, tries = tries, has_apart = false, has_secret = secret, callees = callees))
+  let l1 = stack(Ledger(fits = fits, tries = tries, has_apart = true, has_secret = secret, callees = callees))
+  open(&l0, &m, &room, [])
+  open(&l1, &m, &room, [])
+  let s = stack(Scribe)
+  begin(&s, &m, &room)
+  let bp = stack(Pir.Body)
+  let bi = stack(Pir.Body)
+  let tp = stack(Trail)
+  let ti = stack(Trail)
+  begins(&l0, &s, &m, &room, &scratch, fp, 0, &bp, &tp)
+  begins(&l0, &s, &m, &room, &scratch, fi, 1, &bi, &ti)
+  begins(&l1, &s, &m, &room, &scratch, fp, 0, &bp, &tp)
+  begins(&l1, &s, &m, &room, &scratch, fi, 1, &bi, &ti)
+  let p0 = (l0.all[0] else Known()).run
+  let p1 = (l1.all[0] else Known()).run
+  let i0 = (l0.all[1] else Known()).run
+  let i1 = (l1.all[1] else Known()).run
+  p0 != "" and p1 != "" and p0 != p1
+  i0 != "" and i0 == i1
+}

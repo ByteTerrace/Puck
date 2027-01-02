@@ -197,7 +197,6 @@ export struct Writer {
   draft: Draft.Draft
   function: u32             /// The function that is written, or [nowhere].
   checks_trials: bool       /// Whether each proof looks whether a step back left all as it found it.
-  differed: u32             /// The name of a function whose proof did not, or 0.
   brought: Maps.Map(u64, u32)  /// The number here of each function of another module that is called, by both numbers.
   fails: u32                /// The [Core.Op.attempt] whose `else` stands for what fails here, or [nowhere].
   /// The one that a member which is gone goes to, where its script is started, stopped or asked: nobody runs then.
