@@ -69,6 +69,7 @@ import Durations
 import StorePaths
 import Arenas
 import Blueprints
+import Boots
 import Bytes
 import CacheDigests
 import Checkouts
@@ -1471,6 +1472,19 @@ positional fn give_data(m: &Shell.Shell, p: &Play, given: [Given], asked: [[u8]]
     m.room.push(&all, ' ')
     m.room.push_all(&all, name)
     m.room.push(&all, '\n')
+  }
+  // The host refuses a store with more, and the names of earlier runs add up here.
+  if has.count > Boots.given_most {
+    return Checkouts.refuse(
+      first = m.room.joined([
+        path,
+        " would have data under ",
+        m.room.decimal(has.count),
+        " names, and a program takes "
+      ]),
+      second = m.room.decimal(Boots.given_most),
+      third = ". Take out the lines that no world needs",
+    ) == 0
   }
   for name in asked {
     if any(for one in has.used() { one == name }) { continue }
