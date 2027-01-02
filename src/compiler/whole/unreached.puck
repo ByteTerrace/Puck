@@ -103,7 +103,14 @@ positional fn checkout(m: &Shell.Shell, scope: &NameBook.Scope, w: &Walk) -> boo
   let paths = stack(Lists.List(Shell.Path))
   for one in scope.paths.used() { if one.text != CommandLine.opt_and.name { m.room.push(&paths, one) } }
   let named = stack(Lists.List(Shell.Path))
-  if (Checkouts.list(&m, paths.used(), &named) else "unread") != "" { return false }
+  let missing = Checkouts.list(&m, paths.used(), &named) else { return false }
+  if missing != "" {
+    return Checkouts.refuse(
+      first = "a list of `programs` names `",
+      second = missing,
+      third = "`, which is not there",
+    ) == 0
+  }
   let known = stack(Interners.Interner)
   for one in named.used() { if known.intern(one.text, &m.room.from) == none { return false } }
   let all = stack(Lists.List(Shell.Path))
