@@ -85,7 +85,15 @@ export fn lay_out_tree(
   let own = stack(Lists.List(u8))
   room.push_all(&own, version)
   for part in parts { for text in stack([" ", room.decimal(length(part))]) { room.push_all(&own, text) } }
-  if let had = FileSystem.read(mark, 256, &room, &no) { if had == own.used() { return true } }
+  let name = Texts.last_part(host, '/')
+  let own_host = room.joined([tree, "/along/host", name[(Texts.last_position(name, '.') else length(name))..]])
+  if let had = FileSystem.read(mark, 256, &room, &no) {
+    if had == own.used() {
+      // Android has the programs of an app in another folder after each update, also where the sources are the same.
+      let _ = FileSystem.remove(own_host, &no)
+      return FileSystem.make_link(own_host, host, &why)
+    }
+  }
   if FileSystem.is_folder(tree) and not FileSystem.remove_all(tree, &room, &why) { return false }
   // A folder is asked for once.
   var last: [u8] = ""
@@ -100,8 +108,6 @@ export fn lay_out_tree(
     if not is_whole { return false }
   }
   if not lay_mine_over(&room, home, &why) { return false }
-  let name = Texts.last_part(host, '/')
-  let own_host = room.joined([tree, "/along/host", name[(Texts.last_position(name, '.') else length(name))..]])
   if not FileSystem.make_link(own_host, host, &why) { return false }
   return FileSystem.write(mark, own.used(), .stored, FileSystem.How(), &why)
 }
