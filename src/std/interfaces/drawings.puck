@@ -145,11 +145,13 @@ export struct Touched {
 export struct Mood { id: u64 = 0 tracks: [Motions.Track; 5] }
 /// When a part with an animation appeared, in milliseconds.
 export struct Start { id: u64 = 0 since: i64 = 0 name: u8 = 0 round: u32 = 0 }
-/// What a picture needs of those before it: the transitions of up to 128 parts and the animations of up to 64.
+/// What a picture needs of those before it: the transitions of up to 128 parts and the animations of up to 64. A part
+/// beyond those is shown as at the end of its animation.
 export struct Moods {
   all: [Mood; 128]
   starts: [Start; 64]
-  round: u32 = 0               // Counts the pictures, so that a part that was gone from one begins anew.
+  round: u32 = 0               // Counts the pictures, so that a part that was gone from one begins anew,
+  was_full: u32 = 0            // and the last one of them in which a part found no place.
 }
 
 /// The conditions for drawing: theme, scale, time and motion settings.
@@ -339,15 +341,19 @@ positional fn branch(
         is_moving = true
       }
       if let a = worn.style.animation {
-        let passed = sat(how.now - began(&moods, worn.id, a.name, how.now))
-        if Motions.goes_on(a, passed) { is_moving = true }
-        let _ = Motions.play(
-          base = &pose,
-          a = a,
-          frames = how.keyframes,
-          passed = passed,
-          ink = (paint) { paint_of(how, paint) },
-        )
+        let since: i64? = began(&moods, worn.id, a, how.now)
+        // One without a place is shown as at its end, and one that goes for ever as its style says.
+        if since != none or a.count != 0 {
+          let passed = if let start = since then sat(how.now - start) else greatest(i64)
+          if Motions.goes_on(a, passed) { is_moving = true }
+          let _ = Motions.play(
+            base = &pose,
+            a = a,
+            frames = how.keyframes,
+            passed = passed,
+            ink = (paint) { paint_of(how, paint) },
+          )
+        }
       }
     }
     var paints: u32x3 = (pose.color, pose.background, pose.border)
@@ -1168,23 +1174,32 @@ positional fn moved(moods: &Moods, id: u64, time: u32, now: i64, pose: &Motions.
   return false
 }
 
-// Returns when the animation [name] of the part [id] began, which is now if the last picture did not have it.
-positional fn began(moods: &Moods, id: u64, name: u8, now: i64) -> i64 {
-  var free: u32 in 0..64 = 0
+// Returns when the animation [a] of the part [id] began, which is now if the last picture did not have it. There are
+// places for 64 parts. A part without one gets `none`. While some have none, nobody can tell one that is new from one
+// that has waited for a place, so whoever gets a place then is taken to have begun long ago.
+positional fn began(moods: &Moods, id: u64, a: Styles.Animation, now: i64) -> i64? {
+  var free: u32 in 0..64? = none
   for k in 0..64 {
     let one = &moods.starts[k]
     if one.id == id {
-      let goes_on = one.name == name and (one.round == moods.round or wrap(one.round + 1) == moods.round)
+      let goes_on = one.name == a.name and (one.round == moods.round or wrap(one.round + 1) == moods.round)
       if not goes_on { one.since = now }
-      one.name = name
+      one.name = a.name
       one.round = moods.round
       return one.since
     }
     // One that two pictures did not have is over.
     if one.id == 0 or (one.round != moods.round and wrap(one.round + 1) != moods.round) { free = k }
   }
-  moods.starts[free] = Start(id = id, since = now, name = name, round = moods.round)
-  return now
+  let at = free else {
+    moods.was_full = moods.round
+    return none
+  }
+  let is_in_doubt = moods.was_full != 0 and (moods.was_full == moods.round or wrap(moods.was_full + 1) == moods.round)
+  // One that goes for ever has no end to stand at.
+  let since = if is_in_doubt and a.count != 0 then least(i64) else now
+  moods.starts[at] = Start(id = id, since = since, name = a.name, round = moods.round)
+  return since
 }
 
 // ---- Glyphs
@@ -2149,14 +2164,38 @@ example {
 // An animation begins when its part appears, and anew when it was gone from a picture.
 example {
   let moods = stack(Moods)
+  let one = Styles.Animation(name = 1, duration = 100)
+  let other = Styles.Animation(name = 2, duration = 100)
   moods.round = 1
-  began(&moods, 7, 1, 100) == 100
+  began(&moods, 7, one, 100) == 100
   moods.round = 2
-  began(&moods, 7, 1, 150) == 100 and began(&moods, 8, 1, 150) == 150
+  began(&moods, 7, one, 150) == 100 and began(&moods, 8, one, 150) == 150
   moods.round = 3
-  began(&moods, 7, 2, 180) == 180
+  began(&moods, 7, other, 180) == 180
   moods.round = 5
-  began(&moods, 7, 2, 200) == 200
+  began(&moods, 7, other, 200) == 200
+}
+
+// More parts than there are places keep theirs, and the others stand at their end. None begins anew in each picture.
+// One that gets the place of a part that is gone does not begin then, for it was there all along.
+example {
+  let moods = stack(Moods)
+  let fades = Styles.Animation(name = 1, duration = 200)
+  for picture in 1..=2u32 {
+    moods.round = picture
+    for id in 1..=80u64 {
+      let placed: i64? = if id <= 64 then 100 else none
+      began(&moods, id, fades, i64(picture) * 100) == placed
+    }
+  }
+  // The first part is gone from here on.
+  for picture in 3..=4u32 {
+    moods.round = picture
+    for id in 2..=64u64 { began(&moods, id, fades, i64(picture) * 100) == 100 }
+    let waited: i64? = if picture == 3 then none else least(i64)
+    began(&moods, 65, fades, i64(picture) * 100) == waited
+  }
+  not Motions.goes_on(fades, sat(400 - least(i64)))
 }
 
 // A picture mark samples RGBA pixels, respects clipping, and blends opacity.
