@@ -118,7 +118,7 @@ export enum Telling: u8 {
   twice = 12
 }
 
-/// The maximum number of events besides those of [Part.has_event] in one tree.
+/// How many more events than parts a tree can have besides those of [Part.has_event].
 export const most_heard: u32 = 160
 
 /// An event that the part with that index triggers, or a part inside it.
@@ -227,9 +227,9 @@ export struct Ui {
   events: [E; N]
   bytes: [u8; B]
   /// What else triggers events, and the event of each ([told_event_of]).
-  heard_count: u32 in 0..=most_heard = 0
-  heard: [Heard; most_heard]
-  heard_events: [E; most_heard]
+  heard_count: u32 in 0..=most_nodes + most_heard = 0
+  heard: [Heard; N + most_heard]
+  heard_events: [E; N + most_heard]
 } where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes
 
 /// The properties of a field besides its class and event.
@@ -342,7 +342,7 @@ export fn told_event_of(
   var i = length(way)
   while i > 0 bound deepest + 1 {
     i -= 1
-    for k in 0..ui.heard_count {
+    for k in 0..min(ui.heard_count, N + most_heard) {
       let one = ui.heard[k]
       if one.part == way[i] and one.what == what and (what != .key or one.chord == chord) { return ui.heard_events[k] }
     }
@@ -1111,7 +1111,7 @@ export positional fn slot(
 }
 /// Triggers [event] when the user presses [key] while the focus is on the previous part or inside it. The key then has
 /// no other effect. For a part with children, call this after that part, so for a whole page after [page]. Sets
-/// [Ui.short] and adds nothing beyond [most_heard] events.
+/// [Ui.short] and adds nothing where a tree has [most_heard] more events than it has room for parts.
 export positional fn on_key(
   ui: &Ui(C, E, N, B),
   key: Key,
@@ -1127,7 +1127,7 @@ export positional fn on_chord(
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
   hear(&ui, Heard(part = last_part(&ui), chord = chord), event)
 }
-/// Triggers [event] when [what] happens in the previous part. Drawn targets tell of keys alone.
+/// Triggers [event] when [what] happens in the previous part.
 export positional fn on(
   ui: &Ui(C, E, N, B),
   what: Telling,
@@ -1155,10 +1155,11 @@ positional fn hear(
   one: Heard,
   event: E,
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
-  if ui.count == 0 or ui.heard_count >= most_heard { ui.short = true return }
-  ui.heard[ui.heard_count] = one
-  ui.heard_events[ui.heard_count] = event
-  ui.heard_count += 1
+  let n = ui.heard_count
+  if ui.count == 0 or n >= N + most_heard { ui.short = true return }
+  ui.heard[n] = one
+  ui.heard_events[n] = event
+  ui.heard_count = n + 1
   if one.part < N { ui.parts[one.part].telling = ui.parts[one.part].telling | bit_of(one.what) }
 }
 

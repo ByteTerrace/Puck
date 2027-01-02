@@ -865,7 +865,7 @@ positional fn place_for(
   if not given.is_there { return none }
   let count: u32 in 0..=N = min(ui.count, N)
   // Few trees have such a part at all.
-  if not any(for k in 0..ui.heard_count { ui.heard[k].what == what }) { return none }
+  if not any(for k in 0..min(ui.heard_count, N + Parts.most_heard) { ui.heard[k].what == what }) { return none }
   let top = top_at(&ui, &screen, &touched, given) else { return none }
   var at: u32 in 0..N = top
   while at < count bound Parts.deepest + 1 {

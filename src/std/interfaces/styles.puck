@@ -34,7 +34,7 @@ export enum Length {
   least
   /// The width of the content without line breaks.
   most
-  /// A percentage of the window height. Valid only for heights.
+  /// A percentage of the window: of its height for a height, and of its width for a width.
   window(fixed64 in 0..=1000)
 }
 
@@ -297,6 +297,9 @@ export struct Style {
   is_sign_alone: bool = false
   /// Whether the sign stands above the middle of a short text, as in a tile.
   is_sign_above: bool = false
+  /// Whether the sign turns around its middle, once in a second, for work that goes on. It stands still if the user
+  /// asked the system for reduced motion.
+  is_sign_turning: bool = false
   // What changes in each state. Later states override earlier ones.
   hover: Look? = none
   pressed: Look? = none

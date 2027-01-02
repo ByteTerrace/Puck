@@ -141,7 +141,7 @@ Each part becomes exactly one element. There are no wrappers.
 | `field` `area` | `input`, `textarea` | text, search, email, password, number, phone, address or code; an area of code can take Tab, and one with `is_read` is `readonly` and brings up no keyboard |
 | `check` `choice` | `input type=checkbox/radio` | |
 | `toggle` | `input type=checkbox role="switch"` | a track with a knob, for what takes effect at once |
-| `pick` `option` | `select`, `option` | |
+| `pick` `option` | `select`, `option` | with `appearance: base-select`, where a browser has it, the open list has the colors of the theme |
 | `range` `file` | `input type=range/file` | the program gets the name of a file, and the page the file |
 | `heading` | `h1` to `h6` | the level is an argument |
 | `paragraph` `passage` | `p` | a passage contains words and inline parts |
@@ -166,7 +166,7 @@ The layout model is a subset of CSS, chosen so that every feature has one exact 
 | `flow = .stack` | block layout | as in CSS, without margins |
 | `.row` `.column`, `wraps`, `grows`, `is_rigid` | flexbox | [CSS Flexbox 1, §9](https://www.w3.org/TR/css-flexbox-1/#layout-algorithm) |
 | `.grid`, `columns`, `columns_wide`, `rows_high` | grid with automatic placement | [CSS Grid 1, §8 and §11](https://www.w3.org/TR/css-grid-1/#algo-track-sizing) |
-| `.layers` | one grid cell for all children | the same |
+| `.layers` | one grid cell for all children, each over those before it | the same |
 | `.shares` with `place_on(.share, …)` | the same, and `position: absolute` with a place and a size in percent | the same, with a line of one pixel between two |
 | `.least` `.most` `.auto`, percentages | `min-content` `max-content` `auto` | [CSS Sizing 3](https://www.w3.org/TR/css-sizing-3/) |
 | line breaks | the browser | [UAX #14](https://www.unicode.org/reports/tr14/) for the scripts without a dictionary |
@@ -177,6 +177,7 @@ The layout model is a subset of CSS, chosen so that every feature has one exact 
 | `is_overlaid` `sticks` `wave` | invisible text over its picture, `position: sticky`, `text-decoration: wavy` | the same |
 | `sign` `chosen_sign` of a [theme](../src/std/interfaces/signs.puck) | a mask over the color of the text | its lines and areas, sharp at every size |
 | `sign_from` `sign_to` `is_sign_above` | `position: absolute`, a column | the sign lies over an end of the text, or stands above its middle |
+| `is_sign_turning` | an animation, only without `prefers-reduced-motion` | the same turn in a second, drawn again with each picture |
 | `sign_color`, and `sign` of a state | the background of the mask | the same |
 | `arrow_from` of a `summary` | two pictures in the background, whose gray suits light and dark | the same arrow in the quiet color |
 | `ruled` | `box-shadow: inset` | a line of one pixel along the bottom edge, which takes no room |

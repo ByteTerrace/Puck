@@ -5,6 +5,7 @@
 /// [paint]. The edges of boxes are rounded to whole pixels, as in a browser. Glyphs keep fractional horizontal
 /// positions.
 module Drawings
+import Angles
 import DotFont
 import FontInks
 import Fonts
@@ -276,10 +277,14 @@ positional fn branch(
     let is_chosen = part.is_chosen
         or worn.is_open
         or (part.kind == .summary and (worn_all[worn.parent] else Screens.Worn()).is_open)
-    let sign = Signs.nth(
+    var sign = Signs.nth(
       how.theme.signs,
       if is_chosen and worn.style.chosen_sign != 0 then worn.style.chosen_sign else worn.style.sign,
     )
+    if worn.style.is_sign_turning and sign.path != "" and not how.still {
+      sign.turn = unit64(fixed64(max(how.now % 1000, 0)) / 1000)
+      is_moving = true
+    }
     let is_live = not part.is_disabled
     let states = stack([
       if is_live and touched.hovered != 0 and touched.hovered == worn.id then worn.style.hover else none,
@@ -492,8 +497,8 @@ positional fn branch(
         }
       }
       write(&ui, &screen, i, &touched, x, y, clip, ink, underlined, seen, how, faces, sign, sign_ink, &to)
-      if part.keys.bytes != 0 {
-        let wide = Screens.keys_wide(&ui, i, faces)
+      let wide = Screens.keys_wide(&ui, i, worn, faces)
+      if wide > 0 {
         let tall = Screens.keys_worn.line + 4 * Placements.step
         // They end where the padding of the style begins, which the room for them went before.
         let end = sat(x + it.size.x - it.border.right - sat(it.padding.right - wide - 10 * Placements.step))
@@ -1093,6 +1098,13 @@ positional fn draw_own_sign(to: &Drawing(M), pen: Pen, how: How) where M in 1..=
   draw_sign(&to, pen.sign, pen.sign_at.x, pen.sign_at.y, pen.sign_side, pen.clip, pen.sign_ink, how)
 }
 
+// Turns [p] clockwise around ([middle], [middle]) by the angle whose sine and cosine are [way].
+positional fn turned(p: fixed64x2, middle: fixed64, way: fixed64x2) -> fixed64x2 {
+  let x = p.x - middle
+  let y = p.y - middle
+  return (middle + x * way.y - y * way.x, middle + x * way.x + y * way.y)
+}
+
 // Draws [sign] in the square with its upper left corner at [x] and [y] and with the side [side], in steps.
 positional fn draw_sign(
   to: &Drawing(M),
@@ -1107,20 +1119,23 @@ positional fn draw_sign(
   let corner: fixed64x2 = (fixed64(px(x, how)), fixed64(px(y, how)))
   let scale = fixed64(px_of(clamp(side, 0, 1 << 20), how)) / sign.side
   let thick = clamp(sign.thick * scale / 2, 0, 16384)
+  let around = Angles.sincos(turns = sign.turn)
+  let way: fixed64x2 = (fixed64(around.x), fixed64(around.y))
+  let middle = fixed64(sign.side) / 2
   // A path with a mistake ends there.
   let _ = Signs.each(sign.path, (line) {
-    let a = corner + line.from * scale
-    let b = corner + line.to * scale
+    let a = corner + turned(line.from, middle, way) * scale
+    let b = corner + turned(line.to, middle, way) * scale
     // One without an area would cover a strip along its line, past both ends.
     let has_area = not line.begins and any(line.from != line.first) and any(line.to != line.first)
     if sign.is_filled and has_area {
-      put_corners(&to, .wedge, corner + line.first * scale, a, b, thick, clip, color)
+      put_corners(&to, .wedge, corner + turned(line.first, middle, way) * scale, a, b, thick, clip, color)
     }
   })
   if sign.thick <= 0 { return }
   let _ = Signs.each(sign.path, (line) {
-    let a = corner + line.from * scale
-    put_corners(&to, .stroke, a, corner + line.to * scale, a, thick, clip, color)
+    let a = corner + turned(line.from, middle, way) * scale
+    put_corners(&to, .stroke, a, corner + turned(line.to, middle, way) * scale, a, thick, clip, color)
   })
 }
 
@@ -1760,6 +1775,13 @@ example {
   draw_sign(&drawing, arrow, 0, 0, 16 * Placements.step, clip, red, how)
   paint(drawing = &drawing, to = &pixels, wide = 16, scale = 1, read = (_) { 0 }, read_image = (_) { 0 })
   pixels[16 * 7 + 8] == red and pixels[16 * 2 + 1] == 0 and pixels[16 * 12 + 9] == 0 and pixels[16 * 13 + 9] == 0
+  // A quarter of a turn has a line at the top stand at the right.
+  for i in 0..256 { pixels[i] = 0 }
+  drawing.count = 0
+  let quarter = Signs.Sign(path = "M2 3h12", thick = 2, side = 16, turn = 0.25)
+  draw_sign(&drawing, quarter, 0, 0, 16 * Placements.step, clip, red, how)
+  paint(drawing = &drawing, to = &pixels, wide = 16, scale = 1, read = (_) { 0 }, read_image = (_) { 0 })
+  all(for y in 3..13 { pixels[16 * y + 12] == red and pixels[16 * y + 3] == 0 })
 }
 
 // Some mark within or across the edges of 40 x 40 pixels.

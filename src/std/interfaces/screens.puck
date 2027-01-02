@@ -138,6 +138,7 @@ export struct Coat {
   sign_color: Styles.Paint? = none
   is_sign_alone: bool = false
   is_sign_above: bool = false
+  is_sign_turning: bool = false
   hover: Styles.Look? = none
   pressed: Styles.Look? = none
   chosen: Styles.Look? = none
@@ -175,6 +176,7 @@ positional fn coat_of(s: Styles.Style, window: Window) -> Coat {
     sign_color = s.sign_color,
     is_sign_alone = s.is_sign_alone,
     is_sign_above = s.is_sign_above,
+    is_sign_turning = s.is_sign_turning,
     hover = s.hover,
     pressed = s.pressed,
     chosen = s.chosen,
@@ -268,6 +270,10 @@ positional fn size_of(of: Styles.Length, window: Window) -> Placements.Size {
     most { .most }
     window(n) { .steps(steps(n * window.high / 100)) }
   }
+}
+
+positional fn breadth_of(of: Styles.Length, window: Window) -> Placements.Size {
+  return match of { window(n) { .steps(steps(n * window.wide / 100)) } else { size_of(of, window) } }
 }
 
 positional fn track_of(of: Styles.Track) -> Placements.Track {
@@ -648,14 +654,16 @@ export const keys_worn: Worn = Worn(size = 12 * Placements.step, line = 18 * Pla
 export const keys_edge: i32 = 7 * Placements.step
 const keys_gap: i32 = 10 * Placements.step
 
-/// How wide the keys at the end of the button [i] are with what is around them, in steps, or 0 without any.
+/// How wide the keys at the end of the button [i] are with what is around them, in steps, or 0 without any, as where
+/// its sign stands alone.
 export positional fn keys_wide(
   ui: &Parts.Ui(C, E, N, B),
   i: u32 in 0..N,
+  worn: Worn,
   faces: Faces,
 ) -> i32 in 0..=Placements.farthest where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let keys = ui.text_of(ui.parts[i].keys)
-  if keys == "" { return 0 }
+  if keys == "" or worn.style.is_sign_alone { return 0 }
   return clamp(i64(width_of(keys, keys_worn, faces)) / Placements.grain + 2 * keys_edge)
 }
 
@@ -675,7 +683,7 @@ positional fn item_of(
   let part = ui.parts[i]
   let border: i32 = steps(s.border_width)
   let gap = edge(s.gap, window)
-  let keys: i64 = keys_wide(&ui, i, faces)
+  let keys: i64 = keys_wide(&ui, i, worn[i], faces)
   items[i] = Placements.Item(
     end = part.end,
     flow = match s.flow {
@@ -695,11 +703,11 @@ positional fn item_of(
         else none,
     own_across = if let own = s.own then Placements.Align(u8(own)) else none,
     is_centered = s.is_centered,
-    width = size_of(s.width, window),
+    width = breadth_of(s.width, window),
     height = size_of(s.height, window),
-    least_width = size_of(s.least_width, window),
+    least_width = breadth_of(s.least_width, window),
     least_height = size_of(s.least_height, window),
-    most_width = size_of(s.most_width, window),
+    most_width = breadth_of(s.most_width, window),
     most_height = size_of(s.most_height, window),
     grows = s.grows,
     shrinks = if s.is_rigid then 0 else 1,

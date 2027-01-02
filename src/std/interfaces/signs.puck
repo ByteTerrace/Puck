@@ -13,6 +13,7 @@ export struct Sign {
   thick: fixed64 in 0..=100 = 1.75       /// How thick its lines are, or 0 for an area without an outline.
   is_filled: bool = false                /// Whether the area in each of its lines is filled as well.
   side: u32 in 1..=1024 = 24
+  turn: unit64 = 0                       /// How far it is turned around its middle, clockwise, in turns.
 }
 
 /// The arrow of [Styles.Style.arrow_from], while the details are closed and while they are open.
