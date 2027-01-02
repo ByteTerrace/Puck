@@ -93,6 +93,7 @@ entry(start: ptr) -> u32 {
   whole_changes(&own, folder)
   one_invitation(&own, folder)
   unknown_ones(&own, folder)
+  empty_files(&own, folder)
   let all = unsafe { load(u64, address(failures)) }
   let w = stack(Texts.Writer(to = stack([u8; 100])))
   w.write("things that did not hold ")
@@ -914,6 +915,49 @@ positional fn unknown_ones(own: &Room, base: [u8]) {
   holds(not Relays.is_over(&own.host, waiter.s, now), "many unknown ones push out who waits")
   holds(not Relays.is_over(&own.host, own.session[0], now), "many unknown ones push out who is known")
   lose_all(&own)
+}
+
+// ---- Files that take no bytes
+
+// Keeps an empty file, and returns whether the host took it.
+positional fn stores(own: &Room, r: &Raw, nth: u8) -> bool {
+  let name = stack([u8; 16])
+  name[0] = nth
+  let w = stack(MlsWires.Writer(to = stack([u8; 128])))
+  w.put8(u8(CircleWire.Ask.store))
+  w.put(name)
+  w.put64(0)
+  w.put64(0)
+  w.put_row("")
+  raw_says(&own, &r, w)
+  let to = stack([u8; 65536])
+  for _ in 0..8 {
+    let count = raw_takes(&own, &r, &to) else { break }
+    let q = stack(MlsWires.Reader(rest = to[0..count] else ""))
+    if q.take8() != u8(CircleWire.Tell.stored) { continue }
+    let _ = q.take(16)
+    return q.take64() == 0
+  }
+  holds(false, "the host says nothing of a file")
+  return false
+}
+
+positional fn empty_files(own: &Room, base: [u8]) {
+  start_in(&own, base, "empty-files", Relays.Limits(circles = 1, files = 3))
+  let secret = stack([u8; Invitations.secret_bytes])
+  let name = stack([u8; 16])
+  may_begin(&own, &secret, &name)
+  let r = stack(Raw)
+  raw_calls(&own, &r)
+  raw_enters(&own, &r, name)
+  let _ = raw_drains(&own, &r)
+  holds(stores(&own, &r, 1) and stores(&own, &r, 2) and stores(&own, &r, 3), "a file is not kept")
+  holds(not stores(&own, &r, 4), "a circle keeps any number of files")
+  own.host.limits.files = 100
+  own.host.limits.space = min(CircleFolders.charge(0), 1 << 20) * 4
+  holds(stores(&own, &r, 4), "a file that fits is not kept")
+  holds(not stores(&own, &r, 5), "empty files take no space")
+  Relays.part(&own.host, r.s)
 }
 
 // Another host at the same address, with the same files and another key.

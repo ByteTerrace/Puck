@@ -70,6 +70,7 @@ export struct Limits {
   space: u64 = 8 << 30                         /// The bytes of the files and the mail of one,
   words: u64 = 1 << 30                         /// and of what was said in it.
   days: u32 in 0..=36500 = 0                   /// After how many days a file goes, or 0 for never.
+  files: u64 = 65536                           /// How many files one circle keeps. A start looks at each of them.
 }
 
 /// A circle that is in memory: its number, and when somebody was last there.
@@ -1330,7 +1331,9 @@ positional fn hand(h: &Host, c: &CircleFolders.Circle, s: u32, q: &MlsWires.Read
   }
   let bytes = q.take_row()
   let to = &c.known[who]
-  if q.is_bad or sat(to.mail_next - to.mail_first) >= CircleFolders.mail_most or not has_space(&h, c, length(bytes)) {
+  if q.is_bad
+      or sat(to.mail_next - to.mail_first) >= CircleFolders.mail_most
+      or not has_space(&h, c, CircleFolders.charge(length(bytes))) {
     refuse(&h, s, .full)
     return
   }
@@ -1386,7 +1389,8 @@ positional fn store_part(h: &Host, c: &CircleFolders.Circle, s: u32, q: &MlsWire
   let is_kept = total <= CircleWire.file_most
       and end <= total
       and length(bytes) <= CircleWire.part_most
-      and has_space(&h, c, length(bytes))
+      and (at != 0 or c.files < h.limits.files)
+      and has_space(&h, c, CircleFolders.charge_more(at, length(bytes)))
       and CircleFolders.store_part(&h.desk, &c, name, at, bytes, end == total)
   tell_stored(&h, s, name, if is_kept then end else greatest(u64))
 }

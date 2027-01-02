@@ -33,6 +33,21 @@ export const strangers_most: u32 = 8
 export const there_most: u32 = CircleWire.devices_most + strangers_most
 /// Pieces of mail that wait for one device.
 export const mail_most: u64 = 64
+// What a file or a piece of mail counts for at least: the block that a disk gives it, so that empty ones are not free.
+const least_charge: u64 = 4096
+
+/// How much of the space of a circle a file or a piece of mail of [bytes] takes.
+export positional fn charge(bytes: u64) -> u64 { return max(bytes, least_charge) }
+
+/// How much more a file takes that had [at] bytes and gets [count] more. With [at] 0 it is not there yet.
+export positional fn charge_more(at: u64, count: u64) -> u64 {
+  return if at == 0 then charge(count) else sat(charge(sat(at + count)) - charge(at))
+}
+
+example {
+  charge(0) == 4096 and charge(5000) == 5000
+  charge_more(0, 0) == 4096 and charge_more(100, 100) == 0 and charge_more(4000, 1000) == 904
+}
 
 export struct Slot { count: u32 in 0..=package_room = 0 bytes: [u8; package_room] }
 
@@ -86,7 +101,8 @@ export struct Circle {
   groups: [Group; CircleWire.groups_most]
   invited: [Invited; CircleWire.invitations_most]
   strangers: [Stranger; strangers_most]                 /// At the door. They ask again after a start of the host.
-  kept: u64 = 0                                         /// The bytes of files and mail,
+  kept: u64 = 0                                         /// What files and mail take ([charge]),
+  files: u64 = 0                                        /// how many files there are,
   words: u64 = 0                                        /// and those of all groups.
   trouble: WholeFiles.Trouble                           /// Why it cannot be opened, or why something new is not kept.
   cannot_keep: bool = false
@@ -339,13 +355,16 @@ export positional fn load(d: &Desk, c: &Circle, id: [u8; 16]) -> bool {
   }
   // Who was taken out, or was to come in by a change that did not come about, is in no group. The state can still have it.
   forget_outsiders(&c, &stack(BitSets.Set(CircleWire.devices_most)))
-  return each_file(d = &d, c = &c, part = "files", f = (_, size) { c.kept = sat(c.kept + size) })
+  return each_file(d = &d, c = &c, part = "files", f = (_, size) {
+    c.kept = sat(c.kept + charge(size))
+    c.files = sat(c.files + 1)
+  })
       and each_file(d = &d, c = &c, part = "mail", f = (at, size) { take_piece(&c, at, size) })
 }
 
 // Notes that a piece of mail lies at [path].
 positional fn take_piece(c: &Circle, path: [u8], size: u64) {
-  c.kept = sat(c.kept + size)
+  c.kept = sat(c.kept + charge(size))
   let file = Texts.last_part(path, '/')
   let name = stack([u8; 16])
   if length(file) < 34 or not Texts.read_hex(text = file[0..32], to = &name) { return }
@@ -829,7 +848,7 @@ export positional fn keep_mail(d: &Desk, c: &Circle, who: u32 in 0..CircleWire.d
   let path = path_of(d, c, "mail", to.name, number, "", &d.path)
   if not Surroundings.keep_file(with_nul(path, d.path), bytes, .stored) { return none }
   to.mail_next = sat(number + 1)
-  c.kept = sat(c.kept + length(bytes))
+  c.kept = sat(c.kept + charge(length(bytes)))
   return number
 }
 
@@ -852,7 +871,7 @@ export positional fn drop_mail(d: &Desk, c: &Circle, who: u32 in 0..CircleWire.d
   let seen = stack(Services.Seen)
   while to.mail_first <= number and to.mail_first < to.mail_next bound 4096 else { return } {
     let path = path_of(d, c, "mail", to.name, to.mail_first, "", &d.path)
-    if FileSystem.look_at(path, false, &seen, &why) { c.kept = sat(c.kept - seen.size) }
+    if FileSystem.look_at(path, false, &seen, &why) { c.kept = sat(c.kept - charge(seen.size)) }
     let _ = FileSystem.remove(path, &why)
     to.mail_first = sat(to.mail_first + 1)
   }
@@ -895,6 +914,7 @@ export positional fn store_part(d: &Desk, c: &Circle, name: [u8], at: u64, bytes
   if at == 0 {
     let how = FileSystem.How(over = .nothing, rights = .private)
     if not FileSystem.write(path, bytes, if last then .stored else .visible, how, &why) { return false }
+    c.files = sat(c.files + 1)
   } else {
     if not FileSystem.open(&file, path, .goes_on, &why) { return false }
     let is_right = (FileSystem.size_of(&file, &why) else greatest(u64)) == at
@@ -903,7 +923,7 @@ export positional fn store_part(d: &Desk, c: &Circle, name: [u8], at: u64, bytes
     let _ = FileSystem.close(&file, &why)
     if not is_right { return false }
   }
-  c.kept = sat(c.kept + length(bytes))
+  c.kept = sat(c.kept + charge_more(at, length(bytes)))
   return true
 }
 
@@ -930,7 +950,10 @@ export positional fn drop_files(d: &Desk, c: &Circle, before: u64) {
   let _ = each_file(d = &d, c = &c, part = "files", f = (path, size) {
     let why = stack(SystemErrors.Failure)
     if FileSystem.look_at(path, false, &seen, &why) and seen.written / 1000000000 < end {
-      if FileSystem.remove(path, &why) { c.kept = sat(c.kept - size) }
+      if FileSystem.remove(path, &why) {
+        c.kept = sat(c.kept - charge(size))
+        c.files = sat(c.files - 1)
+      }
     }
   })
 }
