@@ -92,13 +92,14 @@ there from the start.
 |---|---|
 | circles | 1, or `--circles`; 1,024 of them in memory at a time |
 | connections | 536, or 4,096 with several circles; 8 from one address that have not shown yet whose they are |
+| connections with a key that no circle knows and that wait at no door | 1 minute each; a quarter of all connections; when hardly one is free, the oldest unknown one goes |
 | devices and groups of a circle | 512, 1,024 |
 | invitations, strangers at the door | 16, 8; a stranger waits for 30 days |
 | a message, an entry | 60,000 and 57,344 bytes |
 | what a device can say | 4 MB at once and 1 MB in a second behind that; more ends the connection |
 | what waits for a device | 192 KB on the connection, 64 pieces of mail on the disk |
 | what was said in a circle | 1 GB; then the oldest part of its largest group goes |
-| files and mail of a circle | 64 MiB for each, 8 GB for all or `--files`; they stay for good or for `--days` |
+| files and mail of a circle | 64 MiB for each, 8 GB for all or `--files`, and each counts as 4,096 bytes at least; 65,536 files; they stay for good or for `--days` |
 | a handshake | 10 s |
 | datagrams that wait for the host | 4 MB, or as much as the system allows: `net.core.rmem_max` on Linux |
 
@@ -148,7 +149,7 @@ What cannot be read today can often be read tomorrow, and with a new key nothing
 | File of a host | Made or written | If it cannot be read, or is missing beside others |
 |---|---|---|
 | `key`, `first` | once | the host does not start |
-| `begins/<name>`: an invitation that begins a circle; `doors/<name>`: to which circle one leads | once | nobody comes in by it |
+| `begins/<name>`: an invitation that begins a circle, then the number of that circle while it is begun; `doors/<name>`: to which circle one leads | as a whole; once | nobody comes in by it |
 
 Each circle has a folder `circles/<number>` with all that is its own. It can be copied and put back alone.
 
@@ -165,9 +166,11 @@ Each circle has a folder `circles/<number>` with all that is its own. It can be 
   step. If the program or the machine stops in between, the old one is there.
 - `words` is written before `device`, so after such a stop a device reads the last entries once more and never one too few.
   A last part that is not whole is set aside with the file as `words.old-1`, and all before it is there.
+- An invitation makes one circle. A folder of a circle with no `state`, `groups`, `mail`, `files` or `packages` holds
+  none: the host says so and passes over it.
 - An entry is on the disk before anybody hears of it, and its mark shows whether it is whole. If the machine loses its
   power, what was written of the next one is passed over. For a change of a group the host writes `state` first, with
-  what was so before, and goes back to that if the entry is not there.
+  what was so before, and goes back to that unless the entry is there and its mark is the root of the new epoch.
 - An entry that the host could not bring to its disk nobody hears of. The host says that it is full, and what somebody
   wrote waits with who wrote it and is offered again every 5 seconds.
 - While something new cannot be kept, a red bar says so and why, and it is tried again every few seconds.
