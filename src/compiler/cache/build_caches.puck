@@ -120,6 +120,7 @@ positional fn insert(s: &Cache, key: [u8], bytes: [u8], from: u32) -> u32? {
   ) else { return none }
   if number == next {
     s.room.push(&s.entries, Entry(key = key, bytes = bytes, from = from, pack = 0))
+    if s.room.short { return none }
     if from == 0 { sat(s.made += 1) }
   }
   return number
@@ -142,15 +143,18 @@ positional fn judge(s: &Cache, number: u32, bytes: [u8]) {
   }
   if had == bytes { return }
   s.differed = true
-  one.bytes = s.room.copy(bytes)
+  one.bytes = bytes
   s.fresh = true
 }
 
 /// Puts [bytes] in under [key]. What is there already stays, unless [Cache.verifies] finds it to be something else.
 export positional fn put(s: &Cache, key: [u8], bytes: [u8]) {
   if not s.is_open { return }
-  let number = s.insert(s.room.copy(key), s.room.copy(bytes), 0) else { return }
-  if s.verifies { s.judge(number, bytes) }
+  let own_key = s.room.copy(key)
+  let own_bytes = s.room.copy(bytes)
+  if s.room.short { return }
+  let number = s.insert(own_key, own_bytes, 0) else { return }
+  if s.verifies { s.judge(number, own_bytes) }
   s.note(number)
 }
 
@@ -159,10 +163,13 @@ export positional fn put(s: &Cache, key: [u8], bytes: [u8]) {
 /// its own, which has all that it follows from.
 export positional fn put_guess(s: &Cache, key: [u8], bytes: [u8]) {
   if not s.is_open { return }
-  let number = s.insert(s.room.copy(key), s.room.copy(bytes), 0) else { return }
+  let own_key = s.room.copy(key)
+  let own_bytes = s.room.copy(bytes)
+  if s.room.short { return }
+  let number = s.insert(own_key, own_bytes, 0) else { return }
   if let one = &s.entries.used()[number] {
-    if one.bytes != bytes {
-      one.bytes = s.room.copy(bytes)
+    if one.bytes != own_bytes {
+      one.bytes = own_bytes
       s.fresh = true
     }
   }
@@ -322,4 +329,19 @@ example {
   y3.put_guess(two, "other")
   y3.find(two) == "other" and not y3.differed
   y3.write(&room) != ""
+  // Shortage while copying bytes must neither insert an empty entry nor clobber an existing guess.
+  let tight = stack(Cache)
+  over(&tight, stack([u8; 1024]))
+  tight.begin("x")
+  tight.put(one, "ok")
+  let before_made = tight.made
+  let big = stack([u8; 2048])
+  tight.put(two, big)
+  tight.entries.count == 1 and tight.made == before_made
+  let tight2 = stack(Cache)
+  over(&tight2, stack([u8; 1024]))
+  tight2.begin("x")
+  tight2.put(one, "ok")
+  tight2.put_guess(one, big)
+  tight2.find(one) == "ok"
 }

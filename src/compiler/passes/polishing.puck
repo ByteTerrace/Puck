@@ -322,6 +322,7 @@ positional fn keeps(d: &Desk, m: &Pir.Module, notes: &Supplies.Supply) {
   l.copies = order.copies
   l.fits = d.known.fits
   l.tries = d.known.tries
+  l.has_apart = length(d.known.apart.places) != 0
   l.has_secret = d.has_secret
   l.callees = d.callees
   let words = stack([
@@ -967,6 +968,21 @@ positional fn settles(d: &Desk, h: &Hand, at: u32, body: &Pir.Body) {
       + 6 * Memory.aligned
   let block = alloc([u8; bytes], &h.made) else {
     lacks(&d, &h, at, .made, h.finished.held())
+    Pools.note(&d.is_new, at, false)
+    let nothing = stack(Pir.Body)
+    let m = &d.m[0] else {
+      body = nothing
+      return
+    }
+    let f = m.functions.get(at) else {
+      body = nothing
+      return
+    }
+    if let of = &d.callees[f.name] {
+      of.stays = true
+      of.is_done = false
+    }
+    if not Pir.show(of = &m, function = f, to = &body) { body = nothing }
     return
   }
   let arena = stack(Arenas.Arena)
@@ -976,6 +992,36 @@ positional fn settles(d: &Desk, h: &Hand, at: u32, body: &Pir.Body) {
   let was = stack(body)
   copies(&room, was, &body)
   if let own = &d.blocks[at] { unsafe { own = Block(at = u64(address(block)), bytes = bytes) } }
+}
+
+// When settling a new body runs out of memory, the function must not keep pointers into scratch memory about to reset.
+example {
+  let m = stack([Pir.Module; 1])
+  let orig_steps = stack([Pir.Step(op = .leave)])
+  let f = Pir.Function(name = 0, steps = Spans.Span(count = 1))
+  m[0].functions = Lists.List(memory = stack([f]), count = 1)
+  m[0].steps = Lists.List(memory = orig_steps, count = 1)
+  let scratch_steps = stack([Pir.Step(op = .fault)])
+  let bodies = stack([Pir.Body; 1])
+  bodies[0].steps = scratch_steps
+  let is_new = stack([true])
+  let callees = stack([Scouting.Callee(row = 1, is_done = true)])
+  let d = stack(Desk)
+  d.m = &m
+  d.bodies = &bodies
+  d.is_new = &is_new
+  d.callees = &callees
+  d.blocks = stack([Block; 1])
+  d.short = stack([0u32])
+  d.lacks = stack([Lack; 1])
+  let h = stack(Hand)
+  let empty = stack(Arenas.Arena)
+  empty.over(stack([u8; 1]))
+  h.made = empty.source
+  settles(&d, &h, 0, &bodies[0])
+  scratch_steps[0] = Pir.Step()
+  h.is_short and not is_new[0] and callees[0].stays and not callees[0].is_done
+  length(bodies[0].steps) == 1 and bodies[0].steps[0].op == .leave
 }
 
 // Notes that the function in the row [at] is done: it reads none of the functions that it called any more, and those

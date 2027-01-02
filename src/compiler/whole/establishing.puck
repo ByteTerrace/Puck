@@ -8,23 +8,26 @@
 /// ([Recalling]) hang on that. Heads lead to the other modules, whose code and names the store does not ask about. So
 /// the walk gets them [bare]: of each nothing but its constants and their numbers.
 module Establishing
-import Traces
+import Arenas
 import BuildCaches
 import Core
 import Crews
-import Proven
+import Grammar
+import Lists
 import Memory
 import Modules
 import Overruns
 import Pages
 import Proof
 import Prover
-import Reckoning
+import Proven
 import Recalling
-import Secrecies
+import Reckoning
 import Said
+import Secrecies
 import Shortfalls
 import Supplies
+import Traces
 import Types
 import Writing
 
@@ -123,6 +126,7 @@ positional fn proved(
     let told = c.s.book.mistakes.count
     let from = c.loose.count
     function(&p, &c, k, false)
+    if p.proof.arena.lacks or p.proof.lasting.lacks { return false }
     if not p.is_open or c.s.book.mistakes.count != told or not is_proved(&c, k) { continue }
     if let store = &cache[0] {
       Crews.take(turn)
@@ -131,6 +135,39 @@ positional fn proved(
     }
   }
   return true
+}
+
+// A proof walk that ran out of memory must fail the module and leave nothing in the cache.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let p = stack(Provers)
+  p.is_open = true
+  p.proof.arena.lacks = true
+  let c = stack(Writing.Writer)
+  c.s.kept.open(&arena.source)
+  c.s.tree.nodes = stack([Grammar.Node(0, 0, 0)])
+  let f = Modules.Function(
+    node = 0,
+    role = .plain,
+    state = .known,
+    whole = nowhere,
+    next = nowhere,
+    first = nowhere,
+    twin = nowhere,
+    chooses = nowhere,
+    keeps_from = nowhere,
+  )
+  c.s.m.functions = Lists.List(memory = stack([f]), count = 1)
+  let keys = stack(Recalling.Keys)
+  keys.read.room.open(&arena.source)
+  keys.is_begun = true
+  let cache = stack([BuildCaches.Cache; 1])
+  cache[0].over(stack([u8; 8192]))
+  let _ = cache[0].begin("proof")
+  not proved(&p, &c, &keys, &cache, "stamp", Crews.Turn(), Crews.Crew())
+  cache[0].made == 0
+  not tests(&p, &c, Crews.Crew())
 }
 
 /// Whether the function [at] is one whose body gets proved.
@@ -189,6 +226,7 @@ export positional fn tests(p: &Provers, c: &Writing.Writer, crew: Crews.Crew) ->
   for k in 0..c.s.m.functions.count {
     if not Crews.goes_on(crew) { return false }
     function(&p, &c, k, true)
+    if p.proof.arena.lacks or p.proof.lasting.lacks { return false }
   }
   return true
 }

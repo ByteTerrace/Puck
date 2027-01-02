@@ -286,7 +286,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
     nothing_silent(&c.s)
     Conforming.all(&c.s, node)
   }
-  return has_room(&c.s) and not c.work.short
+  return has_room(&c.s) and not c.work.short and not to.proving.proof.arena.lacks and not to.proving.proof.lasting.lacks
 }
 
 // The calls of constants need the same summaries as calls in function bodies, including through a named callback.
@@ -632,7 +632,7 @@ export positional fn tests(
   let types = &c.s.desk.types[0] else { return false }
   if not checked_constants(&c.s) { return false }
   Effects.isolated(&types, &c.s.m, &tree, &c.s.book)
-  return has_room(&c.s) and not c.work.short
+  return has_room(&c.s) and not c.work.short and not to.proving.proof.arena.lacks and not to.proving.proof.lasting.lacks
 }
 
 // Whether the function [at] chooses among the functions in the constant [of].
