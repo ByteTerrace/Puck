@@ -84,14 +84,17 @@ live web components, each with its own model.
    an event too (`on_key`), for the part that has the focus or one around it.
 3. It builds the next tree and compares it with the last one ([`Patches`](../src/std/interfaces/patches.puck)). List
    items with a key keep their element when they move.
-4. `interface.js` applies the resulting steps. It is about 720 lines and does not depend on the interface.
+4. `interface.js` applies the resulting steps. It is about 890 lines and does not depend on the interface.
 
 **What a part can tell besides its own event** (`on`, [`Telling`](../src/std/interfaces/parts.puck)): a key, alone or with
 others held (`on_chord`), the selection in a field, which piece of a scrolled box shows, where the pointer rests, a click
 with Ctrl or ⌘ held or with Alt held, and the begin and end of an input method's word. Places come in cells of the grid of
 characters, so a program never computes with pixels. A part can also tell where it is
-pressed and dragged, and count in parts of a cell, as the picture of a whole file in an editor does. A field can also give a text of the program to copying and cutting
-(`copies`), which tells of it. In the other direction a view states the selection of a field, scrolls a part into
+pressed and dragged, and count in parts of a cell, as the picture of a whole file in an editor does. It can tell that
+somebody asks what can be done with it, by the other button of a mouse, a long press or the key for that (`.options`), and
+the menu that the program then shows stands there. `details` can tell that they were opened, so that the program keeps
+which ones are. What lies in shares of a box can tell where it is dragged to, in hundredths of that box (`.drag`). A field
+can also give a text of the program to copying and cutting (`copies`), which tells of it. In the other direction a view states the selection of a field, scrolls a part into
 view (`show_by`) and moves the focus (`focus_by`). The element names what it tells in the attribute `data-tells`.
 
 **What survives a change.** Elements that stay are never replaced, so they keep their focus, selection and scroll
@@ -129,13 +132,13 @@ Each part becomes exactly one element. There are no wrappers.
 | `list` `steps` `item` | `ul` `ol` `li` | neither target shows markers; an item can have a key |
 | `details` `summary` | the elements | the author's view decides only the first state |
 | `dialog` | `dialog` | opens over everything while the view has it; Escape is its event |
-| `menu` | `dialog` with `data-beside` | hangs at the part before it, darkens nothing, and a press outside is its event too |
+| `menu` | `dialog` with `data-beside` | hangs at the part before it, darkens nothing, and a press outside is its event too and then goes on to what is there; `menu_over` lies over that part |
 | `log` | `div role="log"` | shows its last line unless somebody scrolled up; [`Logs`](../src/std/interfaces/logs.puck) keeps the lines |
 | `place` `slot` | `div id`, `slot` | filled by the page |
 | `label` | `label` | around one control |
 | `offers` `offer` | `div role="listbox"`, `div role="option"` | for the field with the focus, which keeps it: a screen reader reads the chosen offer through `aria-activedescendant` |
 | `decoration` | `div aria-hidden="true"` | for what another part says already, such as colors behind a text field |
-| `field` `area` | `input`, `textarea` | text, search, email, password, number, phone, address or code; an area of code can take Tab |
+| `field` `area` | `input`, `textarea` | text, search, email, password, number, phone, address or code; an area of code can take Tab, and one with `is_read` is `readonly` and brings up no keyboard |
 | `check` `choice` | `input type=checkbox/radio` | |
 | `toggle` | `input type=checkbox role="switch"` | a track with a knob, for what takes effect at once |
 | `pick` `option` | `select`, `option` | |
@@ -145,8 +148,11 @@ Each part becomes exactly one element. There are no wrappers.
 | `status` | `p role="status"` | screen readers announce its changes |
 | `text` `words` `strong` `emphasis` `code` | `span`, text, `strong`, `em`, `code` | |
 | `link` | `a` | |
-| `button` `press_button` `send` | `button` | `is_chosen` becomes `aria-pressed` |
+| `button` `press_button` `send` | `button` | `is_chosen` becomes `aria-pressed`; `keys` shows the keys for it at its end and is `aria-keyshortcuts` |
 | `image` `rule` `progress` | `img` with its size, `hr`, `progress` | |
+
+`walk_by_arrows` has the arrow keys, Home and End move the focus through the rows of a part, and open and close the
+`details` in it. A `menu` always does that.
 
 A passage and a label hold only text and controls, a list only items, a pick only options, and a form no form. HTML
 would move anything else to another place.
@@ -161,6 +167,7 @@ The layout model is a subset of CSS, chosen so that every feature has one exact 
 | `.row` `.column`, `wraps`, `grows`, `is_rigid` | flexbox | [CSS Flexbox 1, §9](https://www.w3.org/TR/css-flexbox-1/#layout-algorithm) |
 | `.grid`, `columns`, `columns_wide`, `rows_high` | grid with automatic placement | [CSS Grid 1, §8 and §11](https://www.w3.org/TR/css-grid-1/#algo-track-sizing) |
 | `.layers` | one grid cell for all children | the same |
+| `.shares` with `place_on(.share, …)` | the same, and `position: absolute` with a place and a size in percent | the same, with a line of one pixel between two |
 | `.least` `.most` `.auto`, percentages | `min-content` `max-content` `auto` | [CSS Sizing 3](https://www.w3.org/TR/css-sizing-3/) |
 | line breaks | the browser | [UAX #14](https://www.unicode.org/reports/tr14/) for the scripts without a dictionary |
 | `overflow = .scrolled` | `overflow: auto` | wheel, keys, and scrolling to the focused part |

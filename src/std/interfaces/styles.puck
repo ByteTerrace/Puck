@@ -81,6 +81,9 @@ export enum Flow: u8 {
   /// All in the same place, later ones on top. Parts with a place of their own ([Parts.place_on]) count from its
   /// corner.
   layers = 4
+  /// Like [layers], but a part with [Parts.Placed.share] gets a share of this box, and so several lie beside each
+  /// other. A program can move the line between them, and with [Change.flow] they do so only where there is room.
+  shares = 6
   /// Not displayed, and not read by screen readers either.
   gone = 5
 }
@@ -192,6 +195,9 @@ export enum Motion: u16 { none = 0 quick = 120 calm = 240 slow = 480 }
 
 /// The padding on the four sides of a box.
 export struct Edges { top: Length = .px(0) right: Length = .px(0) bottom: Length = .px(0) left: Length = .px(0) }
+/// Returns whether all parts in such a box begin in the same place.
+export positional fn is_layered(flow: Flow) -> bool { return flow == .layers or flow == .shares }
+
 /// Returns the same padding for all sides.
 export positional fn all(by: Length) -> Edges { return Edges(top = by, right = by, bottom = by, left = by) }
 /// Returns one padding for top and bottom and one for left and right.
@@ -216,6 +222,7 @@ export struct Change {
   size: Length? = none
   align: Align? = none
   spread: Spread? = none
+  is_sign_alone: bool? = none
 }
 
 /// The appearance and layout of a class. A member that is left out has the value of a box without a style.

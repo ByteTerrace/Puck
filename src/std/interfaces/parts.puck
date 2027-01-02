@@ -105,6 +105,17 @@ export enum Telling: u8 {
   /// The user pressed there, or moved on with the button or the finger down: [cells_of], counted in the parts of a cell
   /// that the [Cells.per] of the part itself says. It suits a picture of something that the user goes through with it.
   hit = 8
+  /// The user asked what can be done with the part: with the other button of a mouse, by a long press of a finger, or
+  /// with the key for it. The value is that of [cells_of] inside a box that tells [scroll], and else empty. A [menu]
+  /// that the program then shows stands where the pointer is.
+  options = 9
+  /// The user opened [details], and the value is `on`, or closed them.
+  open = 10
+  /// The user pressed the part and moved on by more than a few pixels: [drag_of] says where, and whether that is over.
+  /// A press that stays where it was is none. If the part holds others to press, they come first.
+  drag = 11
+  /// The user pressed twice in one place. Drawn targets do not tell of it.
+  twice = 12
 }
 
 /// The maximum number of events besides those of [Part.has_event] in one tree.
@@ -128,6 +139,10 @@ export enum Placed: u8 {
   at = 2
   /// The same, but it stands on that line: its lower edge is where the line begins.
   above = 3
+  /// In a box with [Styles.Flow.shares] it has the place and the size that the cells say in hundredths of that box. One
+  /// that ends before the edge leaves a pixel free there, where the box shows as a line. Without a size it keeps its
+  /// own and has its middle on that place. In any other box it stands as if it had no place.
+  share = 4
 }
 
 /// What is selected in a field, in bytes of its text. The caret is at [caret], and where both are the same nothing is
@@ -150,6 +165,7 @@ export struct Part {
   /// The accessible name for screen readers, if the text of the part does not provide it.
   label: Span
   tip: Span                        /// A tooltip with more information.
+  keys: Span                       /// The keys that do the same as a button, which shows them ([Press.keys]).
   copied: Span                     /// What the user gets from copying in a field, instead of what is selected there.
   cover: Span                      /// What drawn targets show for a password: one star for each byte.
   level: u8 in 0..=6 = 0           /// The level of a heading.
@@ -181,6 +197,12 @@ export struct Part {
   leaves_focus: bool = false
   /// Whether a dialog hangs at the part before it, as a menu does ([menu]).
   is_beside: bool = false
+  /// Whether a menu lies over the part before it, and not under that ([menu_over]).
+  covers: bool = false
+  /// Whether the arrow keys move the focus through the rows in it ([walk_by_arrows]).
+  walks: bool = false
+  /// Whether a field or an area shows its text and lets nobody change it ([Field.is_read]).
+  is_read: bool = false
   /// Whether screen readers leave it and all inside out, since another part says the same.
   is_decoration: bool = false
   /// What it tells besides its own event, a bit for each [Telling] at its number ([tells]).
@@ -222,6 +244,8 @@ export struct Field {
   is_first: bool = false           /// Whether it gets the focus when it appears.
   /// Whether Tab inserts two spaces in an [area], as in a code editor. Pressing Escape and then Tab leaves the area.
   indents: bool = false
+  /// Whether somebody can only read, select and copy it. A phone then shows no keyboard for it.
+  is_read: bool = false
   /// What is selected, if the program decides that, as an editor does that changes the text itself. The program then
   /// has to hear where the user puts the caret ([Telling.select]), or the caret goes back.
   selection: Selection? = none
@@ -234,6 +258,9 @@ export struct Press {
   is_chosen: bool? = none
   label: [u8] = ""                 /// What it does, if its text is only a symbol.
   tip: [u8] = ""                   /// A tooltip with more information.
+  /// The keys that do the same, such as `Ctrl+P`. They stand at the end of the button, and a view that hears them does
+  /// so by [on_chord].
+  keys: [u8] = ""
   is_first: bool = false           /// Whether it gets the focus when it appears.
 }
 
@@ -805,6 +832,7 @@ positional fn put_button(
       label = ui.keep(how.label),
       is_disabled = how.is_disabled,
       tip = ui.keep(how.tip),
+      keys = ui.keep(how.keys),
       is_chosen = how.is_chosen else false,
       can_be_chosen = how.is_chosen != none,
       is_first = how.is_first,
@@ -881,6 +909,7 @@ positional fn put_field(
       indents = how.indents,
       selects = how.selection != none,
       selection = how.selection else Selection(),
+      is_read = how.is_read,
     ),
   )
 }
@@ -1018,8 +1047,9 @@ export positional fn dialog(
   ui.wrap_in(class, closes, Part(kind = .dialog, label = ui.keep(label)), inside)
 }
 /// Adds a dialog that hangs at the part before it, such as the menu of a button, and covers only what it lies on.
-/// Pressing Escape or anywhere outside triggers [closes], and then the model takes it out of the view. Where there is
-/// no room under the part, it stands over it.
+/// Pressing Escape or anywhere outside triggers [closes], and then the model takes it out of the view. A press outside
+/// then goes on to what is there, but for one on the part that it hangs at. Where there is no room under the part, it
+/// stands over it. The arrow keys go through it ([walk_by_arrows]).
 export positional fn menu(
   ui: &Ui(C, E, N, B),
   class: C?,
@@ -1027,7 +1057,19 @@ export positional fn menu(
   closes: E,
   inside: fn(),
 ) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
-  ui.wrap_in(class, closes, Part(kind = .dialog, label = ui.keep(label), is_beside = true), inside)
+  ui.wrap_in(class, closes, Part(kind = .dialog, label = ui.keep(label), is_beside = true, walks = true), inside)
+}
+/// Adds a menu that lies over the part before it, with its middle there, such as a field in place of the button that
+/// opens it, over what it offers.
+export positional fn menu_over(
+  ui: &Ui(C, E, N, B),
+  class: C?,
+  label: [u8],
+  closes: E,
+  inside: fn(),
+) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  let part = Part(kind = .dialog, label = ui.keep(label), is_beside = true, covers = true, walks = true)
+  ui.wrap_in(class, closes, part, inside)
 }
 /// Adds a list of lines that grows over time, such as the output of a program. Each child needs a key of its own, as in
 /// a [list]. The last line stays in view unless the user scrolls back.
@@ -1191,6 +1233,17 @@ export positional fn leave_focus(
   ui.parts[at].leaves_focus = true
 }
 
+/// Has the arrow keys, Home and End move the focus through the previous part, a list of things to press: from row to
+/// row, and in each to what stands first. In [details] the arrow to the right opens a folder, and the one to the left
+/// closes it or goes to the one around it. Tab goes through all parts as elsewhere.
+export positional fn walk_by_arrows(
+  ui: &Ui(C, E, N, B),
+) where C in zeroed, E in zeroed, N in 1..=most_nodes, B in 1..=most_bytes {
+  let at = last_part(&ui)
+  if at >= ui.count or at >= N { ui.short = true return }
+  ui.parts[at].walks = true
+}
+
 /// Adds a box for what screen readers leave out, since another part says the same, such as colors under a text field.
 export positional fn decoration(
   ui: &Ui(C, E, N, B),
@@ -1237,6 +1290,27 @@ export positional fn selection_of(value: [u8]) -> Selection? {
   let numbers = stack([i64(0), 0, 0, 0])
   if not numbers_of(value, numbers[0..2]) { return none }
   return Selection(anchor = sat(u32(max(numbers[0], 0))), caret = sat(u32(max(numbers[1], 0))))
+}
+
+/// Where a part is dragged to, in hundredths of the box that holds the shares ([Placed.share]), which can be outside of
+/// it, and how far that is.
+export struct Drag { across: i32 = 0 down: i32 = 0 what: Dragging = .moves }
+export enum Dragging: u8 { stops = 0 moves = 1 ends = 2 }
+
+/// Returns what the value of an event for [Telling.drag] says, or `none` for another value.
+export positional fn drag_of(value: [u8]) -> Drag? {
+  let numbers = stack([i64(0), 0, 0, 0])
+  if not numbers_of(value, numbers[0..3]) or numbers[2] < 0 or numbers[2] > 2 { return none }
+  return Drag(
+    across = sat(i32(numbers[0])),
+    down = sat(i32(numbers[1])),
+    what = if numbers[2] == 2 then .ends else if numbers[2] == 1 then .moves else .stops,
+  )
+}
+
+example {
+  drag_of("-3 40 2") == Drag(across = -3, down = 40, what = .ends) and drag_of("1 2") == none
+  drag_of("1 2 3") == none and drag_of("") == none
 }
 
 /// Returns the cells in the value of an event for [Telling.scroll], [Telling.point], [Telling.follow], [Telling.add] or

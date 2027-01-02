@@ -23,6 +23,9 @@ export struct Given {
   is_there: bool = false
   went_down: bool = false       /// Since the last call.
   went_up: bool = false
+  /// Whether the other button of a mouse went down, or a finger has stayed for long at its place, which asks what can
+  /// be done there ([Parts.Telling.options]). [went_down] is not set with it.
+  asks: bool = false
   wheel: i32 = 0                /// 120 per notch, positive when rolled away from the user.
   /// The key that was pressed with those held with it, if it can be a command of the program ([Parts.on_chord]). Who
   /// gives none here has the plain [keys] count as one.
@@ -42,6 +45,7 @@ export flags Keys: u32 {
   shift = 16384                 /// Shift is held.
   all = 32768                   /// Select all.
   copy = 65536 cut = 131072
+  menu = 262144                 /// The key that does what the other button of a mouse does.
   f1 = 0x100000 f2 = 0x200000 f3 = 0x400000 f4 = 0x800000 f5 = 0x1000000 f6 = 0x2000000 f7 = 0x4000000 f8 = 0x8000000
   f9 = 0x10000000 f10 = 0x20000000 f11 = 0x40000000 f12 = 0x80000000
 }
@@ -54,6 +58,9 @@ export struct Done {
   picks: u32? = none
   copies: Parts.Span            /// The text that the user copies, as a range of bytes in the current tree.
   is_changed: bool = false      /// Whether the picture may have changed.
+  /// Whether [event] closes a menu by a press that is also for what lies under it: lay out the new tree and give the
+  /// same input once more.
+  goes_on: bool = false
 } where E in zeroed
 
 /// The text that belongs to an event. It has room for the longest text of a field.
@@ -258,6 +265,7 @@ export fn take(
   done.event = none
   done.follows = none
   done.is_changed = false
+  done.goes_on = false
   value.count = 0
   done.picks = none
   done.copies = Parts.Span()
@@ -273,6 +281,25 @@ export fn take(
   var under: u32? = none
   if given.is_there { under = part_at(ui = &ui, screen = &screen, touched = &touched, x = given.x, y = given.y) }
   let at: u32 in 0..N = clamp(under else 0)
+  // A menu hangs where the user asked for it until the next press that opens one.
+  if given.went_down or given.asks {
+    if let way = dialog_of(&ui) {
+      let place = place_of(given)
+      if ui.parts[way].is_beside and under == none and not lies_at(&ui, &screen, &touched, way, place) {
+        done.event = ui.event_of(way)
+        done.is_changed = true
+        // The part that opened it would open it again.
+        let by = Drawings.opener_of(&screen, way) % N
+        done.goes_on = done.event != none and not lies_at(&ui, &screen, &touched, by, place)
+        return
+      }
+    }
+  }
+  if given.asks or given.keys & .menu != .none {
+    if ask_options(&ui, &screen, &touched, given, faces, &done, &value) { return }
+  } else if (given.went_down or given.keys != .none) and not is_menu_open(&ui) {
+    touched.asked = none
+  }
   let under_id = if under != none then (screen.worn[at] else Screens.Worn()).id else 0
   if under_id != touched.hovered { touched.hovered = under_id done.is_changed = true }
   if given.went_down {
@@ -290,18 +317,17 @@ export fn take(
         return
       }
     }
-    if let way = dialog_of(&ui) {
-      let place: i32x2 = (
-        clamp(floor(clamp(given.x, -16384, 16384) * Placements.step)),
-        clamp(floor(clamp(given.y, -16384, 16384) * Placements.step))
-      )
-      if ui.parts[way].is_beside and under == none and not lies_at(&ui, &screen, &touched, way, place) {
-        done.event = ui.event_of(way)
-        done.is_changed = true
-        return
+    touched.pressed = under_id
+    touched.drags = 0
+    touched.is_dragged = false
+    if let way = place_for(&ui, &screen, &touched, given, .drag) {
+      // What is inside it to press comes first.
+      if under == none or at <= way or at >= ui.parts[way].end {
+        touched.drags = (screen.worn[way] else Screens.Worn()).id
+        touched.drags_from = place_of(given)
+        touched.drags_at = touched.drags_from
       }
     }
-    touched.pressed = under_id
     // A press outside all parts of a dialog keeps the focus, because nothing outside the dialog can have it.
     let keeps = (under == none and dialog_of(&ui) != none) or leaves_focus(&ui, &screen, &touched, given)
     if not keeps { touched.focused = under_id }
@@ -313,6 +339,7 @@ export fn take(
       if not shift { touched.anchor = touched.caret }
     }
   }
+  if touched.drags != 0 and drag(&ui, &screen, &touched, given, &done, &value) { return }
   if touched.hit != 0 {
     if let way = find(&ui, &screen, touched.hit) {
       if given.is_there and not given.went_up {
@@ -381,6 +408,7 @@ export fn take(
   } else if hear_keys(&ui, &screen, &touched, given.keys, &done) {
     return
   }
+  if walk(&ui, &screen, &touched, given.keys, &done, &value) { return }
   if let there = find(&ui, &screen, touched.focused) {
     // What several carets have selected is what the program has to give, and it takes away by itself what is cut.
     if given.keys & (.copy | .cut) != .none and ui.parts[there].copied.bytes != 0 {
@@ -437,6 +465,235 @@ export fn take(
     let to: i32x2 = if given.held & .shift != .none then (i32(by), 0) else (0, i32(by))
     if roll(&ui, &screen, &touched, given, to) { done.is_changed = true }
   }
+}
+
+positional fn place_of(given: Given) -> i32x2 {
+  return (
+    clamp(floor(clamp(given.x, -16384, 16384) * Placements.step)),
+    clamp(floor(clamp(given.y, -16384, 16384) * Placements.step))
+  )
+}
+
+// How far a press goes before it drags, in steps.
+const drags_by: i32 = 4 * Placements.step
+
+// Tells where the pressed part is dragged to, and returns whether the input was for that.
+positional fn drag(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen,
+  touched: &Drawings.Touched,
+  given: Given,
+  done: &Done(E),
+  value: &Value(V),
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, V in 1..=Parts.most_bytes {
+  let stops = not given.is_there or given.keys & .escape != .none
+  let place = if given.is_there then place_of(given) else touched.drags_at
+  if not touched.is_dragged and not stops {
+    let far = sat(place - touched.drags_from)
+    if far.x > drags_by or far.x < -drags_by or far.y > drags_by or far.y < -drags_by {
+      touched.is_dragged = true
+      // What is dragged is not pressed any more.
+      touched.pressed = 0
+      touched.drags_at = touched.drags_from
+      done.is_changed = true
+    }
+  }
+  let is_dragged = touched.is_dragged
+  let ends = given.went_up or stops
+  let way: u32? = find(&ui, &screen, touched.drags)
+  if ends { touched.drags = 0 touched.is_dragged = false }
+  if not is_dragged { return false }
+  let i = way else { return true }
+  if not ends and place == touched.drags_at { return true }
+  touched.drags_at = place
+  // The place counts from the box that holds the shares.
+  var box: u32 in 0..N = i
+  while box != 0 and (screen.worn[box] else Screens.Worn()).style.flow != .shares bound Parts.deepest {
+    box = (screen.worn[box] else Screens.Worn()).parent % N
+  }
+  let pos = sat((screen.at[box] else i32x2(0)) - Drawings.scroll_around(&ui, &screen, &touched, box))
+  let size = max((screen.page.items[box] else Placements.Item()).size, i32x2(1))
+  value.count = 0
+  say_numbers(
+    &value,
+    [
+      floor_by((i64(place.x) - pos.x) * 100, size.x),
+      floor_by((i64(place.y) - pos.y) * 100, size.y),
+      if stops then 0 else if ends then 2 else 1
+    ],
+  )
+  done.event = Parts.told_event_of(ui = &ui, way = [i], what = .drag, chord = Parts.Chord())
+  return true
+}
+
+// Whether the last dialog hangs at a part.
+positional fn is_menu_open(
+  ui: &Parts.Ui(C, E, N, B),
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let at = dialog_of(&ui) else { return false }
+  return ui.parts[at].is_beside
+}
+
+// Asks what can be done with the part under the pointer, or by the key for it with the one that has the focus.
+positional fn ask_options(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen,
+  touched: &Drawings.Touched,
+  given: Given,
+  faces: Screens.Faces,
+  done: &Done(E),
+  value: &Value(V),
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, V in 1..=Parts.most_bytes {
+  var at: u32 in 0..N = 0
+  if given.asks {
+    if let way = place_for(&ui, &screen, &touched, given, .options) { at = way }
+  } else {
+    at = clamp(find(&ui, &screen, touched.focused) else 0)
+    while at != 0 and not ui.tells(at, .options) bound Parts.deepest {
+      at = (screen.worn[at] else Screens.Worn()).parent % N
+    }
+  }
+  let event = Parts.told_event_of(ui = &ui, way = [at], what = .options, chord = Parts.Chord()) else { return false }
+  touched.asked = none
+  if given.asks {
+    touched.asked = place_of(given)
+    // Only on the grid of characters is there a cell to tell of.
+    var up: u32 in 0..N = at
+    while up != 0 bound Parts.deepest {
+      up = (screen.worn[up] else Screens.Worn()).parent % N
+      if ui.tells(up, .scroll) { say_cell(&ui, &screen, &touched, at, given, 0, faces, &value) break }
+    }
+  }
+  done.event = event
+  done.is_changed = true
+  return true
+}
+
+// Where a part that reacts lies in the window, for the arrow keys.
+struct Lies { part: u32 = 0 low: i32x2 = i32x2(0) high: i32x2 = i32x2(0) }
+
+positional fn lies_of(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen,
+  touched: &Drawings.Touched,
+  i: u32 in 0..N,
+) -> Lies where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let low = sat((screen.at[i] else i32x2(0)) - Drawings.scroll_around(&ui, &screen, &touched, i))
+  return Lies(part = i, low = low, high = sat(low + (screen.page.items[i] else Placements.Item()).size))
+}
+
+// Whether two lie beside each other: the middle of one is within the height of the other.
+positional fn is_in_row(a: Lies, b: Lies) -> bool {
+  let middle = i64(b.low.y) + (i64(b.high.y) - b.low.y) / 2
+  return middle >= a.low.y and middle < a.high.y
+}
+
+// Moves the focus by the arrow keys through the rows of the part around it that [Parts.walk_by_arrows] names, and
+// returns whether the keys were for that.
+positional fn walk(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen,
+  touched: &Drawings.Touched,
+  keys: Keys,
+  done: &Done(E),
+  value: &Value(V),
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, V in 1..=Parts.most_bytes {
+  let wants = keys & (.up | .down | .left | .right | .home | .end)
+  if wants == .none or keys & .shift != .none { return false }
+  let own: u32? = find(&ui, &screen, touched.focused)
+  var box: u32 in 0..N = clamp(own else dialog_of(&ui) else 0)
+  if let f = own {
+    let part = ui.parts[f]
+    // A field needs its keys, but for those that lead out of its one line.
+    if part.kind == .area or part.kind == .range or part.kind == .pick { return false }
+    if part.kind == .field and (part.entry == .number or wants & (.up | .down) == .none) { return false }
+    while box != 0 and not ui.parts[box].walks bound Parts.deepest {
+      box = (screen.worn[box] else Screens.Worn()).parent % N
+    }
+  }
+  if not ui.parts[box].walks { return false }
+  let count: u32 in 0..=N = min(ui.parts[box].end, ui.count, N)
+  var ways = wants
+  if let f = own {
+    if wants & (.left | .right) != .none {
+      ways = open_row(&ui, &screen, &touched, f, box, wants, &done, &value) else { return true }
+    }
+  }
+  let here = if let f = own then lies_of(&ui, &screen, &touched, f) else Lies(part = N)
+  let is_inside = own != none
+  var to: Lies? = none
+  for i in box + 1..count bound Parts.most_nodes {
+    if not is_active(ui.parts[i]) or is_gone(&ui, &screen, i) or own == i { continue }
+    let one = lies_of(&ui, &screen, &touched, i)
+    // Whether it lies where the key leads.
+    let fits = if ways & (.home | .end) != .none or not is_inside then true
+        else if ways & .down != .none
+        then one.low.y >= here.low.y and not is_in_row(here, one) and not is_in_row(one, here)
+        else if ways & .up != .none
+        then one.low.y <= here.low.y and not is_in_row(here, one) and not is_in_row(one, here)
+        else if ways & .right != .none then is_in_row(here, one) and one.low.x >= here.high.x
+        else is_in_row(here, one) and one.high.x <= here.low.x
+    if fits { to = nearer(to, one, ways) }
+  }
+  // A menu goes round.
+  if to == none and is_inside and ways & (.up | .down) != .none and ui.parts[box].is_beside {
+    for i in box + 1..count bound Parts.most_nodes {
+      if not is_active(ui.parts[i]) or is_gone(&ui, &screen, i) or own == i { continue }
+      to = nearer(to, lies_of(&ui, &screen, &touched, i), if ways & .down != .none then .home else .end)
+    }
+  }
+  if let one = to { focus(&ui, &screen, &touched, min(one.part, N - 1)) }
+  done.is_changed = true
+  return true
+}
+
+// Which of two comes first in the way that the keys lead. Of two in one row that is the left one, but for a key that
+// goes along the row.
+positional fn nearer(last: Lies?, one: Lies, ways: Keys) -> Lies {
+  let was = last else { return one }
+  if ways & .right != .none { return if one.low.x < was.low.x then one else was }
+  if ways & .left != .none { return if one.high.x > was.high.x then one else was }
+  if is_in_row(was, one) or is_in_row(one, was) { return if one.low.x < was.low.x then one else was }
+  let is_first = one.low.y < was.low.y
+  return if is_first == (ways & (.down | .home) != .none) then one else was
+}
+
+// Opens or closes [Parts.details] by the title [f] that has the focus, or goes from a row to the title of what it is in.
+// Returns the keys that are left to move the focus by, or `none` if that was all.
+positional fn open_row(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen,
+  touched: &Drawings.Touched,
+  f: u32 in 0..N,
+  box: u32 in 0..N,
+  ways: Keys,
+  done: &Done(E),
+  value: &Value(V),
+) -> Keys? where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, V in 1..=Parts.most_bytes {
+  let worn = screen.worn
+  let is_title = ui.parts[f].kind == .summary
+  var up: u32 in 0..N = (worn[f] else Screens.Worn()).parent % N
+  if is_title {
+    let is_open = (worn[up] else Screens.Worn()).is_open
+    if is_open == (ways & .left != .none) { act(&ui, &screen, &touched, f, false, &done, &value) return none }
+    // An open folder leads on to what is in it, as the arrow down does.
+    if ways & .right != .none { return .down }
+    up = (worn[up] else Screens.Worn()).parent % N
+  } else if ways & .right != .none {
+    return ways
+  }
+  while up != 0 and up != box bound Parts.deepest {
+    if ui.parts[up].kind == .details {
+      for i in up + 1..u32(min(ui.parts[up].end, N)) {
+        if ui.parts[i].kind != .summary { continue }
+        focus(&ui, &screen, &touched, i)
+        done.is_changed = true
+        return none
+      }
+    }
+    up = (worn[up] else Screens.Worn()).parent % N
+  }
+  return ways
 }
 
 /// Gives the part [n] the focus, as the keyboard does, and scrolls it into view.
@@ -626,10 +883,7 @@ positional fn top_at(
   touched: &Drawings.Touched,
   given: Given,
 ) -> u32? where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes where result < N {
-  let place: i32x2 = (
-    clamp(floor(clamp(given.x, -16384, 16384) * Placements.step)),
-    clamp(floor(clamp(given.y, -16384, 16384) * Placements.step))
-  )
+  let place = place_of(given)
   let first: u32 in 0..N = clamp(dialog_of(&ui) else 0)
   var i = min(ui.count, ui.parts[first].end, N)
   while i > first bound Parts.most_nodes {
@@ -1009,10 +1263,7 @@ export positional fn roll(
   given: Given,
   by: i32x2,
 ) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
-  let place: i32x2 = (
-    clamp(floor(clamp(given.x, -16384, 16384) * Placements.step)),
-    clamp(floor(clamp(given.y, -16384, 16384) * Placements.step))
-  )
+  let place = place_of(given)
   if given.is_there {
     var i = min(ui.count, N)
     while i > 1 bound Parts.most_nodes {
@@ -1126,6 +1377,12 @@ positional fn act(
     summary {
       let up = (screen.worn[i] else Screens.Worn()).parent % N
       let id = (screen.worn[up] else Screens.Worn()).id
+      // A program that hears of it says itself whether they are open.
+      if ui.tells(up, .open) {
+        if not ui.parts[up].is_chosen { say(&value, "on") }
+        done.event = Parts.told_event_of(ui = &ui, way = [up], what = .open, chord = Parts.Chord())
+        return
+      }
       for k in 0..length(touched.turned) { if touched.turned[k] == id { touched.turned[k] = 0 return } }
       // Reuse the slot of a part that no longer exists. If all slots are in use, the first one is overwritten.
       var free: u32 in 0..64 = 0
@@ -1243,6 +1500,12 @@ positional fn edit(
   var high = max(caret, anchor)
   if low != high and given.keys & (.copy | .cut) != .none and ui.parts[i].entry != .password {
     done.copies = Parts.Span(from = sat(ui.parts[i].text.from + low), bytes = high - low)
+  }
+  if ui.parts[i].is_read {
+    if was != (caret, anchor) { done.is_changed = true }
+    touched.caret = caret
+    touched.anchor = anchor
+    return
   }
   let cuts = given.keys & (.backspace | .delete) != .none or (given.keys & .cut != .none and low != high)
   if cuts and low == high {
@@ -1435,7 +1698,167 @@ fn lay_desk(d: &Desk, screen: &Screens.Screen) {
   )
 }
 
-// A menu hangs at the button before it, and a press outside closes it and does nothing else.
+// The arrow keys go through a tree of folders, whose program keeps which are open, and through a menu that hangs where
+// the user asked for it.
+enum Half { sides one line two }
+enum Moved { dragged pressed }
+enum Tale { fold file asks closed }
+struct Shelf {
+  ui: Parts.Ui(Class, Tale, 16, 256)
+  room: Screens.Room(16, 64, 32)
+  touched: Drawings.Touched
+  done: Done(Tale)
+  value: Value(64)
+  is_open: bool = false
+  has_menu: bool = false
+}
+fn at_shelf(s: &Shelf, screen: &Screens.Screen, given: Given) -> Tale? {
+  for turn in 0..2 {
+    s.ui.clear()
+    s.ui.page(.page, () {
+      s.ui.group(.page, () {
+        s.ui.details(none, s.is_open, () {
+          s.ui.summary(none, "worlds")
+          s.ui.group(.bar, () {
+            s.ui.button(none, "ice", .file)
+            s.ui.button(none, "more", .file)
+          })
+          s.ui.button(none, "snow", .file)
+        })
+        s.ui.on(.open, .fold)
+        s.ui.on(.options, .asks)
+        if s.has_menu {
+          s.ui.menu(.page, "More", .closed, () {
+            s.ui.press_button(none, "One", .file, Parts.Press(keys = "F2"))
+            s.ui.button(none, "Two", .file)
+          })
+        }
+      })
+      s.ui.walk_by_arrows()
+    })
+    Screens.lay(
+      ui = &s.ui,
+      screen = &screen,
+      window = Screens.Window(wide = 400, high = 300),
+      style = (class) { style(class = class) },
+      turned = s.touched.turned,
+      faces = Screens.single(DotFont.metrics, DotFont.font),
+    )
+    if turn == 1 { break }
+    take(
+      ui = &s.ui,
+      screen = &screen,
+      touched = &s.touched,
+      given = given,
+      faces = Screens.single(DotFont.metrics, DotFont.font),
+      value = &s.value,
+      done = &s.done,
+    )
+    let event: Tale = s.done.event else .file
+    match event {
+      fold { s.is_open = text_of(&s.value) == "on" }
+      asks { s.has_menu = true }
+      closed { s.has_menu = false }
+      else { }
+    }
+  }
+  return s.done.event
+}
+fn text_there(s: &Shelf, screen: &Screens.Screen) -> [u8] {
+  let at = find(&s.ui, &screen, s.touched.focused) else { return "" }
+  return s.ui.text_of(s.ui.parts[at].text)
+}
+example {
+  let s = stack(Shelf)
+  let screen = stack(Screens.over(&s.room))
+  at_shelf(s = &s, screen = &screen, given = Given(keys = .tab)) == none
+  text_there(s = &s, screen = &screen) == "worlds"
+  at_shelf(s = &s, screen = &screen, given = Given(keys = .right)) == .fold and s.is_open
+  at_shelf(s = &s, screen = &screen, given = Given(keys = .right)) == none
+  text_there(s = &s, screen = &screen) == "ice"
+  // The second button of a row is not in the way down.
+  at_shelf(s = &s, screen = &screen, given = Given(keys = .down)) == none
+  text_there(s = &s, screen = &screen) == "snow"
+  at_shelf(s = &s, screen = &screen, given = Given(keys = .down)) == none
+  text_there(s = &s, screen = &screen) == "snow"
+  at_shelf(s = &s, screen = &screen, given = Given(keys = .left)) == none
+  text_there(s = &s, screen = &screen) == "worlds"
+  at_shelf(s = &s, screen = &screen, given = Given(keys = .left)) == .fold and not s.is_open
+  at_shelf(s = &s, screen = &screen, given = Given(x = 30, y = 10, is_there = true, asks = true)) == .asks
+  at_shelf(s = &s, screen = &screen, given = Given()) == none
+  let one: u32 in 0..16 = sat(s.ui.count - 2)
+  s.ui.text_of(s.ui.parts[one].keys) == "F2"
+  let moved = Drawings.scroll_around(&s.ui, &screen, &s.touched, one)
+  let lies: i32x2 = (30, 10)
+  sat((screen.at[one] else i32x2(0)) - moved) == lies * Placements.step
+  text_there(s = &s, screen = &screen) == "One"
+  at_shelf(s = &s, screen = &screen, given = Given(keys = .up)) == none
+  text_there(s = &s, screen = &screen) == "Two"
+  at_shelf(s = &s, screen = &screen, given = Given(keys = .escape)) == .closed
+}
+
+// Two shares lie beside each other, and the line between them follows the pointer.
+example {
+  let ui = stack(Parts.Ui(Half, Moved, 8, 64))
+  let room = stack(Screens.Room(8, 16, 8))
+  let screen = stack(Screens.over(&room))
+  let touched = stack(Drawings.Touched)
+  let done = stack(Done(Moved))
+  let value = stack(Value(64))
+  ui.page(none, () {
+    ui.group(.sides, () {
+      ui.button(.one, "a", .pressed)
+      ui.place_on(.share, Parts.Cells(columns = 25, lines = 100))
+      ui.group(.two, () { })
+      ui.place_on(.share, Parts.Cells(column = 25, columns = 75, lines = 100))
+      ui.group(.line, () { })
+      ui.place_on(.share, Parts.Cells(column = 25, lines = 100))
+      ui.on(.drag, .dragged)
+    })
+  })
+  Screens.lay(
+    ui = &ui,
+    screen = &screen,
+    window = Screens.Window(wide = 400, high = 300),
+    style = (class) {
+      match class {
+        sides { Styles.Style(flow = .shares, width = .px(200), height = .px(100)) }
+        line { Styles.Style(width = .px(10)) }
+        else { Styles.Style() }
+      }
+    },
+    turned = touched.turned,
+    faces = Screens.single(DotFont.metrics, DotFont.font),
+  )
+  // The first leaves a pixel free beside the second, and the middle of the line lies there.
+  let size: i32x2 = (49, 100)
+  (screen.page.items[2] else Placements.Item()).size == size * Placements.step
+  let from: i32x2 = (50, 0)
+  (screen.at[3] else i32x2(0)) == from * Placements.step
+  let middle: i32x2 = (45, 0)
+  (screen.at[4] else i32x2(0)) == middle * Placements.step
+  let steps = stack([
+    Given(x = 50, y = 20, is_there = true, went_down = true),
+    Given(x = 52, y = 20, is_there = true),
+    Given(x = 80, y = 30, is_there = true),
+    Given(x = 90, y = 30, is_there = true, went_up = true)
+  ])
+  for n in 0..length(steps) {
+    take(
+      ui = &ui,
+      screen = &screen,
+      touched = &touched,
+      given = steps[n],
+      faces = Screens.single(DotFont.metrics, DotFont.font),
+      value = &value,
+      done = &done,
+    )
+    (done.event == .dragged) == (n >= 2)
+    if n >= 2 { text_of(&value) == (if n == 2 then "40 30 1" else "45 30 2") }
+  }
+}
+
+// A menu hangs at the button before it. A press outside closes it and goes on to what is there, but for that button.
 example {
   let d = stack(Desk)
   let room = stack(Screens.Room(24, 128, 32))
@@ -1454,6 +1877,7 @@ example {
   let x = fixed64(at.x) / Placements.step + 12
   let y = fixed64(at.y + high) / Placements.step + 6
   at_desk(d = &d, screen = &screen, given = Given(x = 2, y = 2, is_there = true, went_down = true)) == .closed
+  d.done.goes_on
   at_desk(d = &d, screen = &screen, given = Given(x = x, y = y, is_there = true, went_down = true)) == none
   at_desk(d = &d, screen = &screen, given = Given(x = x, y = y, is_there = true, went_up = true)) == .answered
 }

@@ -114,6 +114,14 @@ export struct Touched {
   known: Parts.Selection
   told: Parts.Selection
   told_by: u64 = 0
+  /// Where the user asked what can be done with a part, in steps, which is where the menu for it hangs.
+  asked: i32x2? = none
+  /// The part that is pressed and tells of being dragged, where in the window the press began and went last, in steps,
+  /// and whether it has gone far enough to be a drag.
+  drags: u64 = 0
+  drags_from: i32x2 = i32x2(0)
+  drags_at: i32x2 = i32x2(0)
+  is_dragged: bool = false
   hit: u64 = 0                  /// The part that hears each place that the pointer goes through, until it is let go.
   /// The part on which the pointer rested last, and one that it left and that hears it yet.
   pointed: u64 = 0
@@ -484,6 +492,37 @@ positional fn branch(
         }
       }
       write(&ui, &screen, i, &touched, x, y, clip, ink, underlined, seen, how, faces, sign, sign_ink, &to)
+      if part.keys.bytes != 0 {
+        let wide = Screens.keys_wide(&ui, i, faces)
+        let tall = Screens.keys_worn.line + 4 * Placements.step
+        // They end where the padding of the style begins, which the room for them went before.
+        let end = sat(x + it.size.x - it.border.right - sat(it.padding.right - wide - 10 * Placements.step))
+        let down = sat(y + sat(it.size.y - tall) / 2)
+        put(
+          &to,
+          Mark(
+            at = (px(sat(end - wide), how), px(down, how), px(end, how), px(sat(down + tall), how)),
+            clip = pen.clip,
+            fill = faded(paint_of(how, .surface), seen),
+            edge = faded(paint_of(how, .line), seen),
+            round = clamp(px(4 * Placements.step, how)),
+            border = clamp(px(Placements.step, how)),
+          ),
+        )
+        let gray = faded(paint_of(how, .quiet), seen)
+        let front = sat(end - wide + Screens.keys_edge)
+        write_plain(
+          &to,
+          faces,
+          ui.text_of(part.keys),
+          Screens.keys_worn,
+          front,
+          sat(down + 2 * Placements.step),
+          pen.clip,
+          gray,
+          how,
+        )
+      }
       i = max(part.end, i + 1)
     } else {
       let side = worn.style.sign_side
@@ -682,6 +721,17 @@ export positional fn scroll_around(
   return sum
 }
 
+/// Returns the part at which the [Parts.menu] [i] hangs: the one before it, which has the same parent.
+export positional fn opener_of(screen: &Screens.Screen, i: u32) -> u32 where result <= Parts.most_nodes {
+  let worn_all = screen.worn
+  let up = (worn_all[i] else Screens.Worn()).parent
+  var by: u32 in 0..=Parts.most_nodes = clamp(if i > 0 then i - 1 else 0)
+  while by > 0 and (worn_all[by] else Screens.Worn()).parent != up bound Parts.deepest {
+    by = clamp((worn_all[by] else Screens.Worn()).parent)
+  }
+  return by
+}
+
 // How far a [Parts.menu] stands from the corner of the window, in steps.
 positional fn hang(
   ui: &Parts.Ui(C, E, N, B),
@@ -690,12 +740,7 @@ positional fn hang(
   i: u32 in 0..N,
 ) -> i32x2 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let worn_all = screen.worn
-  let up = (worn_all[i] else Screens.Worn()).parent
-  // The part before it, which has the same parent.
-  var by: u32 in 0..N = if i > 0 then i - 1 else 0
-  while by > 0 and (worn_all[by] else Screens.Worn()).parent != up bound Parts.deepest {
-    by = (worn_all[by] else Screens.Worn()).parent % N
-  }
+  let by: u32 in 0..N = opener_of(&screen, i) % N
   var moved = i32x2(0)
   var at: u32 in 0..N = by
   while at != 0 and ui.parts[at].kind != .dialog bound Parts.deepest {
@@ -705,11 +750,18 @@ positional fn hang(
     }
   }
   let size = (screen.page.items[i] else Placements.Item()).size
-  let corner = sat((screen.at[by] else i32x2(0)) - moved)
-  let high = (screen.page.items[by] else Placements.Item()).size.y
+  var corner = sat((screen.at[by] else i32x2(0)) - moved)
+  var high = (screen.page.items[by] else Placements.Item()).size.y
   let room: i32x2 = (screen.window.wide, screen.window.high) * Placements.step
   let edge = 8 * Placements.step
-  let gap = 4 * Placements.step
+  var gap = 4 * Placements.step
+  if let place = touched.asked { corner = place high = 0 gap = 0 }
+  if ui.parts[i].covers {
+    // Over the part, with the middle of both in one place.
+    corner.x = sat(corner.x + ((screen.page.items[by] else Placements.Item()).size.x - size.x) / 2)
+    high = 0
+    gap = 0
+  }
   let under = sat(sat(corner.y + high) + gap)
   let above = sat(sat(corner.y - size.y) - gap)
   let y = if i64(under) + size.y + edge <= room.y or above < edge then under else above

@@ -317,6 +317,7 @@ positional fn changed(s: Styles.Style, change: Styles.Change?, window: Window) -
   if let n = c.size { to.size = n }
   to.align = c.align else s.align
   to.spread = c.spread else s.spread
+  to.is_sign_alone = c.is_sign_alone else s.is_sign_alone
   return to
 }
 
@@ -478,8 +479,13 @@ export fn lay(
       id = id,
       parent = up,
     )
-    item_of(&ui, items, worn_all, s, i, up, window)
-    if part.placed != .no { size_by_cells(&items[i], part, worn_all[i], faces) }
+    item_of(&ui, items, worn_all, s, i, up, window, faces)
+    if part.placed == .share {
+      // It has its place only in a box for that. Its size comes with that of the box.
+      if worn_all[up].style.flow == .shares { items[i].is_apart = true }
+    } else if part.placed != .no {
+      size_by_cells(&items[i], part, worn_all[i], faces)
+    }
     if part.end > i + 1 and depth < Parts.deepest {
       depth += 1
       around[depth] = i
@@ -516,6 +522,23 @@ export fn lay(
   // A part on the grid of characters can hold another one, so each comes after the one around it.
   for i in 1..count {
     let part = ui.parts[i]
+    if part.placed == .share and items[i].is_apart {
+      let up = min(worn_all[i].parent, count - 1)
+      let size = items[up].size
+      let cells = part.cells
+      let low = share_of(size, (cells.column, cells.line))
+      let far = share_of(size, (sat(i32(i64(cells.column) + cells.columns)), sat(i32(i64(cells.line) + cells.lines))))
+      // The line between two is a pixel of the box under them.
+      let free: i32x2 = (if far.x < size.x then Placements.step else 0, if far.y < size.y then Placements.step else 0)
+      let own: i32x2 in 0..=Placements.farthest = clamp(far - low - free)
+      if cells.columns != 0 { items[i].width = .steps(own.x) items[i].least_width = .steps(0) }
+      if cells.lines != 0 { items[i].height = .steps(own.y) items[i].least_height = .steps(0) }
+      let whole: i32x2 in 0..=Placements.farthest = clamp(size)
+      if not screen.page.place_over(n = i, around = whole, at = low, is_above = false) { screen.short = true }
+      if cells.columns == 0 { items[i].at.x = sat(low.x - items[i].size.x / 2) }
+      if cells.lines == 0 { items[i].at.y = sat(low.y - items[i].size.y / 2) }
+      continue
+    }
     if part.placed != .at and part.placed != .above { continue }
     let box: i32x2 in 0..=Placements.farthest = clamp(items[min(worn_all[i].parent, count - 1)].size)
     let at = on_the_grid(part.cells.column, part.cells.line, worn_all[i], faces) / i32(max(part.cells.per, 1))
@@ -535,6 +558,14 @@ export fn lay(
   }
   for i in 0..count { if items[i].flow == .text { set_lines(&ui, &screen, i) } }
   return not screen.short
+}
+
+// Returns a place in hundredths of a box of [size].
+positional fn share_of(size: i32x2, at: i32x2) -> i32x2 {
+  return (
+    clamp(i64(size.x) * clamp(at.x, -1000, 1000) / 100, -Placements.farthest, Placements.farthest),
+    clamp(i64(size.y) * clamp(at.y, -1000, 1000) / 100, -Placements.farthest, Placements.farthest)
+  )
 }
 
 /// Returns where a column and a line of the grid of characters ([Parts.Cells]) begin, in steps: a column is as wide as
@@ -611,6 +642,23 @@ positional fn is_inline(kind: Parts.Kind) -> bool {
   return match kind { words, strong, emphasis, code, link { true } else { false } }
 }
 
+/// How the keys at the end of a button look ([Parts.Press.keys]).
+export const keys_worn: Worn = Worn(size = 12 * Placements.step, line = 18 * Placements.step, face = .code)
+/// How far the edge of what the keys stand in is from them, and its distance from the text before it, in steps.
+export const keys_edge: i32 = 7 * Placements.step
+const keys_gap: i32 = 10 * Placements.step
+
+/// How wide the keys at the end of the button [i] are with what is around them, in steps, or 0 without any.
+export positional fn keys_wide(
+  ui: &Parts.Ui(C, E, N, B),
+  i: u32 in 0..N,
+  faces: Faces,
+) -> i32 in 0..=Placements.farthest where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let keys = ui.text_of(ui.parts[i].keys)
+  if keys == "" { return 0 }
+  return clamp(i64(width_of(keys, keys_worn, faces)) / Placements.grain + 2 * keys_edge)
+}
+
 // Creates the [Placements] item for the part [i], whose parent is [up].
 positional fn item_of(
   ui: &Parts.Ui(C, E, N, B),
@@ -620,20 +668,28 @@ positional fn item_of(
   i: u32 in 0..N,
   up: u32 in 0..N,
   window: Window,
+  faces: Faces,
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes where i < length(items)
     and i < length(worn)
     and up < length(worn) {
   let part = ui.parts[i]
   let border: i32 = steps(s.border_width)
   let gap = edge(s.gap, window)
+  let keys: i64 = keys_wide(&ui, i, faces)
   items[i] = Placements.Item(
     end = part.end,
-    flow = match s.flow { stack { .stack } row { .row } column { .column } grid, layers { .grid } gone { .gone } },
+    flow = match s.flow {
+      stack { .stack }
+      row { .row }
+      column { .column }
+      grid, layers, shares { .grid }
+      gone { .gone }
+    },
     wraps = s.wraps,
     spread = Placements.Spread(u8(s.spread)),
     align = Placements.Align(u8(s.align)),
     // In layers, the alignment of the parent applies to both axes.
-    across = if s.flow == .layers then Placements.Align(u8(s.align)) else .stretch,
+    across = if Styles.is_layered(s.flow) then Placements.Align(u8(s.align)) else .stretch,
     own = if let down = s.own_down then Placements.Align(u8(down))
         else if let own = s.own then Placements.Align(u8(own))
         else none,
@@ -650,7 +706,7 @@ positional fn item_of(
     padding = Placements.Sides(
       // A sign above the text takes its room from there.
       clamp(i64(edge(s.padding.top, window)) + room_above(worn[i].style)),
-      edge(s.padding.right, window),
+      clamp(i64(edge(s.padding.right, window)) + (if part.keys.bytes != 0 then keys + keys_gap else 0)),
       edge(s.padding.bottom, window),
       edge(s.padding.left, window),
     ),
@@ -667,7 +723,7 @@ positional fn item_of(
   if i == 0 { return }
   let it = &items[i]
   let around = ui.parts[up]
-  if worn[up].style.flow == .layers { it.column = 1 it.line = 1 }
+  if Styles.is_layered(worn[up].style.flow) { it.column = 1 it.line = 1 }
   // A part centered with automatic margins is only as wide as its content requires.
   if s.is_centered and worn[up].style.flow == .column { it.own = .center }
   if around.kind == .details and not worn[up].is_open and part.kind != .summary { it.flow = .gone }

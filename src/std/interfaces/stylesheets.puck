@@ -34,9 +34,14 @@ export positional fn kinds_of(
   ui: &Parts.Ui(C, E, N, B),
 ) -> u64 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   var all: u64 = 0
-  for i in 0..ui.count { all = all | (1u64 << (u8(ui.parts[i].kind) & 63)) }
+  for i in 0..ui.count {
+    all = all | (1u64 << (u8(ui.parts[i].kind) & 63))
+    if ui.parts[i].keys.bytes != 0 { all = all | shows_keys }
+  }
   return all
 }
+// A bit beside those of the kinds: some button shows its keys ([Parts.Press.keys]).
+const shows_keys: u64 = 1 << 63
 
 positional fn has(kinds: u64, kind: Parts.Kind) -> bool { return (kinds >> (u8(kind) & 63)) & 1 != 0 }
 
@@ -55,6 +60,7 @@ export fn write(
   if has(sheet.kinds, .field) or has(sheet.kinds, .area) { paints = mark(paints, .quiet) }
   if has(sheet.kinds, .check) { paints = mark(mark(paints, .quiet), .on_accent) }
   if has(sheet.kinds, .rule) or has(sheet.kinds, .range) { paints = mark(paints, .line) }
+  if sheet.kinds & shows_keys != 0 { paints = mark(mark(mark(paints, .quiet), .line), .surface) }
   paints = mark(paints, .accent)
   for n in 0..sheet.classes bound 65536 {
     let s = style(n = n)
@@ -204,6 +210,17 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
   }
   if has(k, .button) {
     w.write("\nbutton {\n  cursor: pointer;\n\n  &:disabled {\n    cursor: default;\n  }\n}\n")
+  }
+  if k & shows_keys != 0 {
+    w.write("\n[data-keys] {\n  display: flex;\n  align-items: center;\n  gap: 0.625rem;\n\n  &::after {\n    content: attr(data-keys);\n    flex: none;\n    margin-left: auto;\n    padding: 0.0625rem 0.375rem;\n    border: 1px solid ")
+    w.write(if sheet.is_part then "var(--_line)" else "var(--line)")
+    w.write(";\n    border-radius: 0.25rem;\n    background: ")
+    w.write(if sheet.is_part then "var(--_surface)" else "var(--surface)")
+    w.write(";\n    color: ")
+    w.write(if sheet.is_part then "var(--_quiet)" else "var(--quiet)")
+    w.write(";\n    font: 400 0.75rem/1.5 ")
+    w.write(font_of(sheet.theme, .code))
+    w.write(";\n  }\n}\n")
   }
   // Browsers give a field a default width, which differs between them.
   if has(k, .field) or has(k, .file) { w.write("\ninput {\n  width: 100%;\n}\n") }
@@ -395,7 +412,7 @@ positional fn flow_of(w: &Texts.Writer, deep: u32, flow: Styles.Flow, was: Style
       says_text(&w, deep, "display", "flex")
       says_text(&w, deep, "flex-direction", "column")
     }
-    grid, layers { says_text(&w, deep, "display", "grid") }
+    grid, layers, shares { says_text(&w, deep, "display", "grid") }
     gone { says_text(&w, deep, "display", "none") }
   }
 }
@@ -407,7 +424,7 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
   if s.columns != .one { says(&w, 1, "grid-template-columns", () { tracks(&w, s.columns) }) }
   if s.spread != .start { says_text(&w, 1, "justify-content", spread_name(s.spread)) }
   if s.align != .stretch {
-    says_text(&w, 1, if s.flow == .layers then "place-items" else "align-items", align_name(s.align))
+    says_text(&w, 1, if Styles.is_layered(s.flow) then "place-items" else "align-items", align_name(s.align))
   }
   if s.gap != .px(0) { says(&w, 1, "gap", () { length_of(&w, s.gap) }) }
   if s.grows != 0 { says(&w, 1, "flex-grow", () { Texts.write_fixed64(w = &w, value = s.grows) }) }
@@ -487,13 +504,13 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
     w.write("\n  &:focus-visible {\n    outline: none;\n  }\n")
     w.write("\n  @supports (-webkit-touch-callout: none) {\n    margin-left: -3px;\n  }\n")
   }
-  if s.flow == .layers {
-    if not s.sticks { says_text(&w, 1, "position", "relative") }
-    w.write("\n  > * {\n    grid-area: 1 / 1;\n  }\n")
+  if Styles.is_layered(s.flow) {
+    layered(&w, 1, s)
+    if s.flow == .shares { shared(&w, 1) }
   }
   if s.sign != 0 {
     let is_over = s.sign_from != .auto or s.sign_to != .auto
-    if is_over and s.flow != .layers and not s.sticks { says_text(&w, 1, "position", "relative") }
+    if is_over and not Styles.is_layered(s.flow) and not s.sticks { says_text(&w, 1, "position", "relative") }
     // The text stands beside the middle of its sign. A browser does that by itself for a button, and not for a link.
     if s.flow == .stack and s.height != .auto { says_text(&w, 1, "align-content", "center") }
     // The name stays for screen readers.
@@ -586,6 +603,36 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
   state(&w, "&:disabled", s.disabled, is_part)
   change(&w, s, s.wide, is_part)
   change(&w, s, s.wider, is_part)
+}
+
+// Writes how the parts in such a box lie, which a wide window can also bring.
+positional fn layered(w: &Texts.Writer, deep: u32, s: Styles.Style) {
+  if not s.sticks { says_text(&w, deep, "position", "relative") }
+  rule(&w, deep, "> *", ["grid-area: 1 / 1"])
+}
+positional fn shared(w: &Texts.Writer, deep: u32) {
+  // `interface.js` gives each its numbers.
+  rule(
+    &w,
+    deep,
+    "> [data-at^=\"share\"]",
+    ["position: absolute", "left: var(--at-left)", "top: var(--at-top)", "translate: var(--at-by)"],
+  )
+  rule(&w, deep, "> [data-at^=\"share\"]:not([data-keeps*=\"wide\"])", ["width: var(--at-wide)", "min-width: 0"])
+  rule(&w, deep, "> [data-at^=\"share\"]:not([data-keeps*=\"high\"])", ["height: var(--at-high)", "min-height: 0"])
+}
+positional fn rule(w: &Texts.Writer, deep: u32, selector: [u8], all: [[u8]]) {
+  w.write("\n")
+  for _ in 0..deep bound 16 { w.write("  ") }
+  w.write(selector)
+  w.write(" {\n")
+  for one in all {
+    for _ in 0..=deep bound 16 { w.write("  ") }
+    w.write(one)
+    w.write(";\n")
+  }
+  for _ in 0..deep bound 16 { w.write("  ") }
+  w.write("}\n")
 }
 
 // Writes a sign as an image whose opaque part is what shows of it.
@@ -692,8 +739,8 @@ positional fn change(w: &Texts.Writer, s: Styles.Style, change: Styles.Change?, 
     says_text(&w, deep, "justify-content", if spread == .start then "normal" else spread_name(spread))
   }
   // In layers the alignment applies to both axes.
-  let is_layers = (c.flow else s.flow) == .layers
-  if c.align != none or (is_layers and s.flow != .layers and s.align != .stretch) {
+  let is_layers = Styles.is_layered(c.flow else s.flow)
+  if c.align != none or (is_layers and not Styles.is_layered(s.flow) and s.align != .stretch) {
     says_text(&w, deep, if is_layers then "place-items" else "align-items", align_name(c.align else s.align))
   }
   if let gap = c.gap { says(&w, deep, "gap", () { length_of(&w, gap) }) }
@@ -702,6 +749,19 @@ positional fn change(w: &Texts.Writer, s: Styles.Style, change: Styles.Change?, 
   if let height = c.height { says(&w, deep, "height", () { length_of(&w, height) }) }
   if let padding = c.padding { edges(&w, deep, padding) }
   if let size = c.size { says(&w, deep, "font-size", () { length_of(&w, size) }) }
+  if let flow = c.flow {
+    if Styles.is_layered(flow) and not Styles.is_layered(s.flow) { layered(&w, deep, s) }
+    if flow == .shares and s.flow != .shares { shared(&w, deep) }
+  }
+  if c.is_sign_alone == false and s.is_sign_alone {
+    // The text shows again, in the size that it has, and away from the sign.
+    if c.size == none {
+      says(&w, deep, "font-size", () { if let size = s.size { length_of(&w, size) } else { w.write("inherit") } })
+    }
+    for part in stack(["\n", "    &::before {\n", "  "]) { w.write(part) }
+    says(&w, deep, "margin-right", () { length_of(&w, s.sign_gap) })
+    w.write("    }\n")
+  }
   w.write(if deep == 3 then "    }\n  }\n" else "  }\n")
 }
 

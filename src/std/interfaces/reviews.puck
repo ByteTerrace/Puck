@@ -242,7 +242,7 @@ export fn check(
     if part.kind == .pick and part.has_class and steps_of(s.padding.right) < arrow {
       tell(fault = .under_the_arrow, part = i)
     }
-    if s.own_down != none and parent_style.flow != .layers { tell(fault = .down_in_no_layers, part = i) }
+    if s.own_down != none and not Styles.is_layered(parent_style.flow) { tell(fault = .down_in_no_layers, part = i) }
     if (parent.kind == .list or parent.kind == .steps) and i > 0 and part.kind != .item {
       tell(fault = .not_an_item, part = i)
     }
@@ -254,7 +254,7 @@ export fn check(
     let holds_text = parent.kind == .passage or (parent.kind == .label and parent_style.flow == .stack)
     let is_block = parent_style.flow != .stack
     if i > 0 and not holds_text and not is_block and is_inline(part.kind) { tell(fault = .inline_in_a_stack, part = i) }
-    if (s.flow == .stack or s.flow == .layers) and s.gap != .px(0) { tell(fault = .gap_in_a_stack, part = i) }
+    if (s.flow == .stack or Styles.is_layered(s.flow)) and s.gap != .px(0) { tell(fault = .gap_in_a_stack, part = i) }
     if s.wraps and s.flow != .row { tell(fault = .wraps_in_a_column, part = i) }
     // ---- The style of its text
     var worn = up
