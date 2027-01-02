@@ -231,8 +231,8 @@ export fn rests(page: Page, given: Gestures.Given, now: i64) -> bool {
 /// Has the page take what was [given], and draws it into [to]. [view] builds the tree and [style] has the looks.
 /// [answer] changes the model by [Gestures.Done.event], whose text is its value, and does what else came of the input
 /// while the tree is still that of before. It is called only if something did. Returns `false` if parts were left out,
-/// since the layout or the drawing had no room for them in this window ([Screens.lay_what_fits], [Drawings.draw]), or if
-/// the view built more than [ui] holds ([Parts.Ui.short]).
+/// since the layout or the drawing had no room for them in this window ([Screens.lay_what_fits], [Drawings.draw]), or
+/// if the view built more than [ui] holds ([Parts.Ui.short]).
 export fn turn(
   page: &Page,
   ui: &Parts.Ui(C, E, N, B),

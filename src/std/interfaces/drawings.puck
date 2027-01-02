@@ -2232,9 +2232,27 @@ example {
     let moods = stack(Moods)
     let faces = Screens.single(DotFont.metrics, DotFont.font)
     if turn == 0 {
-      let _ = draw(ui = &ui, screen = &screen, touched = &touched, moods = &moods, how = how, faces = faces, pictures = [], to = &all)
+      let _ = draw(
+        ui = &ui,
+        screen = &screen,
+        touched = &touched,
+        moods = &moods,
+        how = how,
+        faces = faces,
+        pictures = [],
+        to = &all,
+      )
     } else {
-      let _ = draw(ui = &ui, screen = &screen, touched = &touched, moods = &moods, how = how, faces = faces, pictures = [], to = &few)
+      let _ = draw(
+        ui = &ui,
+        screen = &screen,
+        touched = &touched,
+        moods = &moods,
+        how = how,
+        faces = faces,
+        pictures = [],
+        to = &few,
+      )
     }
   }
   not all.short and few.short

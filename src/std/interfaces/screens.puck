@@ -588,7 +588,9 @@ export fn lay_what_fits(
     style = (class) { style(class = class) },
     turned = turned,
     faces = faces,
-  ) { return true }
+  ) {
+    return true
+  }
   if ui.short { return false }
   // So many parts fit, and so many do not.
   var fit: u32 in 0..=N = 0
