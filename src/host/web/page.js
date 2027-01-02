@@ -14,7 +14,10 @@ const { page, studio, loadBundle } = await import('./panel.js').catch(error => {
 const canvas = document.createElement('canvas');
 canvas.tabIndex = 0;
 canvas.setAttribute('aria-label', 'The world. The arrows or WASD move, the space bar, Enter, E, Q and Shift are buttons.');
-canvas.style.cssText = 'width:100%;height:100%;display:block;touch-action:none;outline:none';
+// It lies over its place and takes no part in the layout: its size follows from that of the place (`Card.next`), rounded to
+// whole pixels, and would else push the place a little larger with each frame.
+canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none';
+document.getElementById('world').style.position = 'relative';
 document.getElementById('world').append(canvas);
 // What the panel says is an event of its own (`Panel.Saying`).
 const hear = (name, does) => document.addEventListener(name, ({ detail }) => does(detail));
