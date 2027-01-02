@@ -92,7 +92,7 @@ entry(start: ptr) -> u32 {
 %font:    p.room.push(&paths, '\n')
 %font:  }
 %font:  let list = p.room.joined([folder, "/made/images.txt"])
-%font:  if p.room.short or not FileSystem.write(list, paths.used(), .stored, FileSystem.How(), &why) {
+%font:  if p.room.short or not FileSystem.write(list, paths.used(), .visible, FileSystem.How(), &why) {
 %font:    Console.write_error("cannot write the list of images\n")
 %font:    return p.end(1)
 %font:  }
@@ -134,8 +134,8 @@ entry(start: ptr) -> u32 {
   let two = p.room.joined([folder, "/{name}.css"])
   let document = html.written() else { Console.write_error("the page is too large\n") return p.end(1) }
   let sheet = css.written() else { Console.write_error("the style sheet is too large\n") return p.end(1) }
-  let is_there = FileSystem.write(one, document, .stored, FileSystem.How(), &why)
-      and FileSystem.write(two, sheet, .stored, FileSystem.How(), &why)
+  let is_there = FileSystem.write(one, document, .visible, FileSystem.How(), &why)
+      and FileSystem.write(two, sheet, .visible, FileSystem.How(), &why)
   if is_there { return p.end(0) }
   for part in stack([why.path, ": ", p.reason(&why), "\n"]) { Console.write_error(part) }
   return p.end(1)

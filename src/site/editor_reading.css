@@ -1,0 +1,6 @@
+/* What a browser adds to the sheet of the editor (`src/editor/editor.puck`) for fingers: the row of keys scrolls, and while
+   the code is only read it keeps Find and More. The tools before these insert or change text. */
+.touch { overflow-x: auto; }
+:host([data-browsing]) .touch > :nth-last-child(n + 3),
+:host([data-browsing]) .foot [aria-label="Format Document"] { display: none; }
+.touch > button { min-height: 2.75rem; flex: 1 0 auto; }
