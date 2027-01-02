@@ -569,6 +569,86 @@ export fn lay(
   return not screen.short
 }
 
+/// Lays out as much of the tree [ui] as fits in [screen], and takes the rest off it: as many of its parts as there is
+/// room for, from the first on, each whole. So a window for which the tree is too much shows less of it and stops
+/// nothing. The same tree and window leave the same parts on every machine. Returns `false` if parts were left out, or
+/// if [Parts.Ui.short] says that the view built more than [ui] holds, which this leaves as it is.
+export fn lay_what_fits(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screen,
+  window: Window,
+  style: fn(class: C) -> Styles.Style,
+  turned: [u64],
+  faces: Faces,
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  if lay(
+    ui = &ui,
+    screen = &screen,
+    window = window,
+    style = (class) { style(class = class) },
+    turned = turned,
+    faces = faces,
+  ) { return true }
+  if ui.short { return false }
+  // So many parts fit, and so many do not.
+  var fit: u32 in 0..=N = 0
+  var over: u32 in 0..=N = ui.count
+  while sat(over - fit) > 1 bound 32 {
+    ui.count = clamp((u64(fit) + over) / 2)
+    if lay(
+      ui = &ui,
+      screen = &screen,
+      window = window,
+      style = (class) { style(class = class) },
+      turned = turned,
+      faces = faces,
+    ) {
+      fit = ui.count
+    } else {
+      over = ui.count
+    }
+  }
+  ui.count = fit
+  let _ = lay(
+    ui = &ui,
+    screen = &screen,
+    window = window,
+    style = (class) { style(class = class) },
+    turned = turned,
+    faces = faces,
+  )
+  return false
+}
+
+// A grid has more columns in a wider window, and here there are lanes for eight of them. The wide window gets the parts
+// in front of the grid, and the narrow one all of it.
+example {
+  let ui = stack(Parts.Ui(Class, bool, 16, 256))
+  let room = stack(Room(16, 32, 8))
+  let screen = stack(over(&room))
+  for turn in 0..2 {
+    ui.clear()
+    ui.page(.page, () {
+      ui.paragraph(none, "above")
+      ui.group(.code, () { for _ in 0..6 { ui.paragraph(none, "in it") } })
+    })
+    let wide: i32 = if turn == 0 then 60 else 2000
+    let fits = lay_what_fits(
+      ui = &ui,
+      screen = &screen,
+      window = Window(wide = wide, high = 100),
+      style = (class) {
+        Styles.Style(flow = if class == .code then .grid else .column, columns = .fill(.px(40)))
+      },
+      turned = [],
+      faces = single(DotFont.metrics, DotFont.font),
+    )
+    fits == (turn == 0)
+    not screen.short
+    if turn == 0 { ui.count == 9 } else { ui.count >= 2 and ui.count < 9 }
+  }
+}
+
 // Returns a place in hundredths of a box of [size].
 positional fn share_of(size: i32x2, at: i32x2) -> i32x2 {
   return (

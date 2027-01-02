@@ -80,6 +80,9 @@ export fn how_of(v: Viewports.Viewport, theme: Styles.Theme, now: i64) -> Drawin
   )
 }
 
+/// How many marks the picture of a world has room for.
+export const world_marks: u32 = 1024
+
 // How long the mouse stays until it rests, and a finger until it asks, and how far that can slip on the way.
 const until_rest = 300
 const until_ask = 500
@@ -227,8 +230,9 @@ export fn rests(page: Page, given: Gestures.Given, now: i64) -> bool {
 
 /// Has the page take what was [given], and draws it into [to]. [view] builds the tree and [style] has the looks.
 /// [answer] changes the model by [Gestures.Done.event], whose text is its value, and does what else came of the input
-/// while the tree is still that of before. It is called only if something did. Returns `false` if the layout or the
-/// drawing had no room.
+/// while the tree is still that of before. It is called only if something did. Returns `false` if parts were left out,
+/// since the layout or the drawing had no room for them in this window ([Screens.lay_what_fits], [Drawings.draw]), or if
+/// the view built more than [ui] holds ([Parts.Ui.short]).
 export fn turn(
   page: &Page,
   ui: &Parts.Ui(C, E, N, B),
@@ -341,7 +345,7 @@ fn lay(
 ) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   ui.clear()
   view(ui = &ui)
-  return Screens.lay(
+  return Screens.lay_what_fits(
     ui = &ui,
     screen = &screen,
     window = window_of(page.window),

@@ -18,6 +18,7 @@ import Screens
 import Signs
 import Styles
 import Utf8
+import Views
 
 /// The number of units in a screen pixel. The coordinates of marks are in these units.
 export const fine: i32 = 64
@@ -199,10 +200,13 @@ struct Pen {
   sign_at: i32x2 = i32x2(0)
   sign_side: i32 = 0
   sign_ink: u32 = 0
+  sign_from: u32 = 0    // Its marks, which are there from when its part was drawn.
+  sign_past: u32 = 0
 }
 
 /// Writes the marks of [screen] to [to] and returns whether a transition is still running, so that a later picture
-/// differs. The blinking caret does not count. Sets [Drawing.short] if not all marks fit.
+/// differs. The blinking caret does not count. Sets [Drawing.short] if not all marks fit: then each part has all of its
+/// marks or none, and what lies over all else, such as an open dialog, has its marks first.
 export fn draw(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen,
@@ -224,19 +228,28 @@ export fn draw(
     px(screen.window.high * Placements.step, how)
   )
   let count: u32 in 0..=N = min(ui.count, Screens.part_room(&screen))
-  var is_moving = if count > 0 then branch(&ui, &screen, &touched, &moods, how, faces, pictures, &to, 0, whole)
-      else false
-  to.over = to.count
+  var is_moving = false
+  // What lies over all else is drawn first, so that it has its marks whatever the page behind it needs, and is moved
+  // behind the page afterwards.
   for i in 0..count {
     if ui.parts[i].kind != .dialog { continue }
     to.ground = page_of(how)
+    let from = to.count
     if not ui.parts[i].is_beside {
       put(&to, Mark(at = whole, clip = whole, fill = 128 << 24))
       to.ground = over(to.ground, 128 << 24, 1)
     }
+    let behind = to.count
     if branch(&ui, &screen, &touched, &moods, how, faces, pictures, &to, i, whole) { is_moving = true }
+    // A dialog of which nothing fits does not dim the page either.
+    if to.short and to.count == behind { to.count = min(from, to.count) }
   }
   if let box = popup(&ui, &screen, &touched) { draw_popup(&ui, &screen, &touched, box, how, faces, &to, whole) }
+  let over_all = to.count
+  to.ground = page_of(how)
+  if count > 0 and branch(&ui, &screen, &touched, &moods, how, faces, pictures, &to, 0, whole) { is_moving = true }
+  Views.rotate(items = &to.marks[0..to.count], middle = min(over_all, to.count)) else { }
+  to.over = to.count - over_all else 0
   return is_moving
 }
 
@@ -254,6 +267,9 @@ positional fn branch(
   whole: i32x4,
 ) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, M in 1..=65536 {
   var is_moving = false
+  // Whether something was left out already, which this branch adds to.
+  let was_short = to.short
+  to.short = false
   let pens = stack([Pen; Parts.deepest + 1])
   var depth: u32 in 0..=Parts.deepest = 0
   let shifts = stack([Shift; Parts.deepest])
@@ -278,7 +294,7 @@ positional fn branch(
         }
       }
       if depth == 0 or i < pens[depth].past { break }
-      draw_own_sign(&to, pens[depth], how)
+      lay_over(&to, pens[depth])
       depth -= 1
     }
     let it = items[i]
@@ -288,6 +304,8 @@ positional fn branch(
       continue
     }
     var pen = pens[depth]
+    // A part has all of its marks or none.
+    let part_from = to.count
     to.ground = pen.ground
     let worn = worn_all[i]
     // ---- Its current style
@@ -615,6 +633,10 @@ positional fn branch(
         next.aside = by.x
       }
       if depth < Parts.deepest {
+        // The sign of a box lies over what is in it. It is drawn here, with its part, and moved there afterwards.
+        next.sign_from = to.count
+        draw_own_sign(&to, next, how)
+        next.sign_past = to.count
         depth += 1
         pens[depth] = next
       }
@@ -633,6 +655,10 @@ positional fn branch(
         ),
       )
     }
+    if to.short {
+      to.count = min(part_from, to.count)
+      break
+    }
   }
   while true bound 2 * Parts.deepest + 1 {
     if effects > 0 and depth <= shifts[effects - 1].depth {
@@ -641,9 +667,10 @@ positional fn branch(
       continue
     }
     if depth == 0 { break }
-    draw_own_sign(&to, pens[depth], how)
+    lay_over(&to, pens[depth])
     depth -= 1
   }
+  to.short = to.short or was_short
   return is_moving
 }
 
@@ -1005,6 +1032,9 @@ positional fn draw_popup(
     let y = i32(clamp(i64(box.y) + popup_edge + i64(k) * box.row, -Placements.farthest, Placements.farthest))
     let font = Screens.cut_of(worn, faces).font
     let is_at = nth == touched.picked
+    let row_from = to.count
+    let was_short = to.short
+    to.short = false
     let row: i32x4 = (sat(at.x + fine), px(y, how), sat(at.z - fine), px(sat(y + box.row), how))
     if is_at { put(&to, Mark(at = row, clip = whole, fill = paint_of(how, .accent))) }
     to.ground = paint_of(how, if is_at then .accent else .raised)
@@ -1019,6 +1049,12 @@ positional fn draw_popup(
       paint_of(how, if is_at then .on_accent else .text),
       how,
     )
+    // A row is there whole or not at all, and no later one takes its place.
+    if to.short {
+      to.count = min(row_from, to.count)
+      break
+    }
+    to.short = was_short
   }
 }
 
@@ -1308,6 +1344,13 @@ positional fn draw_switch(
       round = clamp(side / 2),
     ),
   )
+}
+
+// Moves the marks of the sign of a box behind those of what is in it.
+positional fn lay_over(to: &Drawing(M), pen: Pen) where M in 1..=65536 {
+  let past = min(pen.sign_past, to.count)
+  if pen.sign_from >= past { return }
+  Views.rotate(items = &to.marks[pen.sign_from..to.count], middle = past - pen.sign_from) else { }
 }
 
 positional fn draw_own_sign(to: &Drawing(M), pen: Pen, how: How) where M in 1..=65536 {
@@ -2159,6 +2202,48 @@ example {
   shift(&drawing, Shift(middle = (512, 512), by = (64, 0), scale = 2, clip = (0, 320, 1024, 1024)), all)
   drawing.marks[0].at == (576, 256, 832, 512) and drawing.marks[0].clip == (0, 320, 1024, 1024)
   drawing.marks[0].round == 16
+}
+
+// Where there are marks for a part of a picture only, each part has all of its marks or none, and an open dialog has
+// its own whatever the page behind it needs.
+example {
+  let ui = stack(Parts.Ui(BoldClass, bool, 8, 256))
+  ui.page(.page, () {
+    ui.button(.pic, "ab", true)
+    ui.button(.pic, "ab", true)
+    ui.button(.pic, "ab", true)
+    ui.dialog(.page, "", false, () { ui.button(.pic, "ab", true) })
+  })
+  let room = stack(Screens.Room(8, 16, 16))
+  let screen = stack(Screens.over(&room))
+  let _ = Screens.lay(
+    ui = &ui,
+    screen = &screen,
+    window = Screens.Window(wide = 200, high = 200),
+    style = (class) { Styles.Style(background = if class == .pic then .accent else .clear) },
+    turned = [],
+    faces = Screens.single(DotFont.metrics, DotFont.font),
+  )
+  let all = stack(Drawing(64))
+  let few = stack(Drawing(12))
+  let how = How(theme = Styles.Theme(), still = true)
+  for turn in 0..2 {
+    let touched = stack(Touched)
+    let moods = stack(Moods)
+    let faces = Screens.single(DotFont.metrics, DotFont.font)
+    if turn == 0 {
+      let _ = draw(ui = &ui, screen = &screen, touched = &touched, moods = &moods, how = how, faces = faces, pictures = [], to = &all)
+    } else {
+      let _ = draw(ui = &ui, screen = &screen, touched = &touched, moods = &moods, how = how, faces = faces, pictures = [], to = &few)
+    }
+  }
+  not all.short and few.short
+  // A button has a box and two letters, and the page behind the dialog keeps whole ones from the first on.
+  few.over > 0 and few.over < all.over and few.over % 3 == 0
+  all(for n in 0..few.over { few.marks[n] == (all.marks[n] else Mark()) })
+  let dialog = all.count - all.over else 0
+  few.count - few.over == dialog
+  all(for n in 0..dialog { few.marks[few.over + n] == (all.marks[all.over + n] else Mark()) })
 }
 
 // An animation begins when its part appears, and anew when it was gone from a picture.

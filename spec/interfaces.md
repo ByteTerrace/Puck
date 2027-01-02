@@ -70,8 +70,11 @@ there.
 **How large.** A tree holds up to 16,384 parts and 1 MiB of text. The page writer and native painter allocate the tree
 from the program's memory. The canvas holds it in linear memory. For layout, `ScreenRooms.open` takes a `Memory.Source`
 and reports how many parts fit on refusal. A world keeps `Screens.Room` in its state and builds the tree on its stack.
-Its budget and stack limit still apply. The counts of words, lanes and drawing marks also bound what can be drawn.
-A world and a canvas move 64 animated parts at a time, and show those beyond them as at the end of their animation.
+Its budget and stack limit still apply. The counts of words, lanes and drawing marks also bound what can be drawn:
+where a player's window needs more of them, a world and a canvas show as many parts as fit, each whole, and an open
+dialog before the page behind it. No window stops a world. The picture tool notes the common window sizes at which a
+world leaves parts out. A world and a canvas move 64 animated parts at a time, and show those beyond them as at the end
+of their animation.
 The canvas draws
 up to 8.3 million pixels, which is a 3840 × 2160 window, and enlarges a smaller picture beyond that.
 
