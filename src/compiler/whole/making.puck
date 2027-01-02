@@ -766,7 +766,15 @@ export positional fn polish(h: &Making, names: [[u8]], crew: Crews.Crew) -> bool
     Edited.own_rows(&h.versions.o.room, &h.steps)
     if h.versions.o.room.short { return refuse(&h, no_memory) }
   }
-  let how = Polishing.Order(roots = roots.used(), writes_over = true, crew = crew, cache = kept_in(&h))
+  // [program] links what the first of them calls, and each of them is asked for by its name there ([entry_at]). So none
+  // goes into another.
+  let how = Polishing.Order(
+    roots = roots.used(),
+    apart = roots.used(),
+    writes_over = true,
+    crew = crew,
+    cache = kept_in(&h),
+  )
   if not passed(&h, how) { return false }
   return verified(&h, crew, &told)
 }
