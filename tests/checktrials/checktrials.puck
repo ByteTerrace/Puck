@@ -1740,6 +1740,14 @@ module Island
 export fn mixed() -> u32 { return 0 }
 """
 
+// A program of its own, the module [name] with the function [does].
+positional fn own_program(r: &Run, name: [u8], does: [u8]) -> [u8] {
+  return r.program.room.joined([
+    "module ", name, "\nexport positional fn ", does, "(x: u32) -> u32 { return wrap(x * 2) ^ 5 }\n",
+    "entry(start: ptr) -> u32 { return ", does, "(5) }\n", "program ", name, " { entry ", name, " }\n"
+  ])
+}
+
 positional fn try_uses(r: &Run) {
   says(
     &r,
@@ -1747,6 +1755,16 @@ positional fn try_uses(r: &Run) {
     stack(["check", "--unreached", "tests/edits/late"]),
     true,
     "2 declarations, 0 unreached",
+  )
+  // Nobody links what is only compared, so its sources can hold any number of programs.
+  write(&r, "programs/one.puck", own_program(&r, "One", "doubled"))
+  write(&r, "programs/two.puck", own_program(&r, "Two", "twice"))
+  says(
+    &r,
+    "a function is compared with those of another program",
+    stack(["ask", "One.doubled", "--alike", path(&r, "programs")]),
+    true,
+    "Two.twice",
   )
   let file: [u8] = "uses/main.puck"
   let words = stack(["check", "--unreached", path(&r, file)])
