@@ -489,7 +489,7 @@ positional fn boards(p: &Program.Program, is_plain: bool) -> bool {
     BoardCase(file = "mmc5test_v2/mmc5test.nes", board = .mmc5, reset = 0xE000, expected = 16414189239801546616),
     BoardCase(file = "nrom368/test1.nes", board = .plain, reset = 0x4800, expected = 17022014512314336599),
     BoardCase(file = "other/fceuxd.nes", board = .dreams, reset = 0xFFC1, expected = 10139413833858586561),
-    BoardCase(file = "other/firefly.nes", board = .mmc5, reset = 0xE000, expected = 12863511832361107887),
+    BoardCase(file = "other/firefly.nes", board = .mmc5, reset = 0xE000, expected = 16978216307658197834),
     BoardCase(file = "other/LINUSMUS.NES", board = .plain, reset = 0xC000, expected = 1519337659100282220),
     BoardCase(file = "other/nestopia.nes", board = .dreams, reset = 0xFFC1, expected = 4664834390102959617),
     BoardCase(file = "other/nintendulator.nes", board = .dreams, reset = 0xFFC1, expected = 16979226810643862427),

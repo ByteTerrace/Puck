@@ -182,12 +182,17 @@ export positional fn press(deck: &Machine, port: u32 in 0..2, buttons: Buttons) 
 /// tick and before the next dot.
 export positional fn rise_at(deck: Machine) -> u64 { return if deck.picture.is_pal then 6 else 4 }
 
-/// Changing which layers contribute while rendering stays on does not restart the fetch pipeline. Only the two output
-/// gates change here. Blanking and the other mask bits still follow [DeckPictures.close_write].
+/// The color gates respond to M2 rising even when the fetch pipeline is stopped. When rendering stays on, switching
+/// between layers can also change the output immediately. Blanking waits for [DeckPictures.close_write].
 export positional fn switch_layers(deck: &Machine) {
   let p = &deck.picture
   let layers: u8 = 0x18
-  if p.is_warming or not p.draws() or deck.value & layers == 0 { return }
+  if p.is_warming { return }
+  let colors: u8 = 0xE1
+  p.mask = (p.mask & ~colors) | (deck.value & colors)
+  // On consecutive writes the previous blanking change can still be pending. It must not restore the old colors.
+  if p.mask_waits != 0 { p.mask_written = (p.mask_written & ~colors) | (deck.value & colors) }
+  if not p.draws() or deck.value & layers == 0 { return }
   p.mask = (p.mask & ~layers) | (deck.value & layers)
 }
 
@@ -199,7 +204,7 @@ example {
   d.picture.mask == 0x1E
   d.picture.is_warming = false
   d.switch_layers()
-  d.picture.mask == 0x16 and d.picture.mask_written == 0
+  d.picture.mask == 0xF6 and d.picture.mask_written == 0
   d.value = 0
   d.switch_layers()
   d.picture.mask == 0x16
@@ -231,6 +236,46 @@ example {
   d.picture.mask == 0x1E and to[32] == 0x30
   d.step(chips, &to, &tones, 4)
   d.picture.mask == 0x16 and to[33] == 1 and d.picture.mask_written == 0x1E
+}
+
+// The timed $2001 writes in nmi_sync change monochrome before rendering can be disabled.
+example {
+  let d = stack(Machine)
+  let chips = DeckBoards.Chips(image = [], memory = [])
+  let to = stack([u16; DeckPictures.pixels])
+  let tones = stack(DeckTones.Tones)
+  for pal in stack([false, true]) {
+    d = Machine()
+    let p = &d.picture
+    p.is_pal = pal
+    p.is_warming = false
+    p.mask_written = 0x10
+    p.set_mask()
+    p.line = 121
+    p.dot = 80
+    p.palette[0] = 0x3F
+    d.now = 1
+    d.address = 0x2001
+    d.writes = true
+    d.value = 0x21
+    d.step(chips, &to, &tones, 2 * p.dot_ticks() - 1)
+    to[121 * DeckPictures.wide + 80] == 0x3F
+    to[121 * DeckPictures.wide + 81] == (if pal then 0xB0 else 0x70)
+    p.draws() and p.mask_written == 0x10
+  }
+}
+
+example {
+  let d = stack(Machine)
+  let p = &d.picture
+  p.is_warming = false
+  p.mask = 0x18
+  p.close_write(&d.board, 0x2001, 0, 12)
+  d.value = 0xE1
+  d.switch_layers()
+  p.mask == 0xF9
+  p.set_mask()
+  p.mask == 0xE1
 }
 
 /// Goes [ticks] ticks on, each one for itself. This says what the machine does, and is not the fast way.
