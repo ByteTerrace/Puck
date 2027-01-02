@@ -37,6 +37,7 @@ unsafe fn command(start: ptr) -> u32 {
     Console.write_error("decktrials steps <file>...\ndecktrials log <nestest.nes> <nestest.log>\n")
     Console.write_error("decktrials verdicts <phase> [--mmc6|--mmc3-alt|--pal|--probe|--corrected] <cartridge>...\ndecktrials coin <phase> <AccuracyCoin.nes>\n")
     Console.write_error("decktrials pal-apu <phase> <ten cartridges>\nThe same as verdicts-plain, pal-apu-plain and coin-plain, tick by tick\n")
+    Console.write_error("decktrials reference <phase> or reference-plain <phase> (from the collection directory)\n")
     Console.write_error("decktrials boards or boards-plain (from the collection directory)\n")
     Console.write_error("decktrials lockstep <seed> <pictures> [--pal] <cartridge>...\n")
     Console.write_error("decktrials speed <pictures> <cartridge>...\n")
@@ -52,6 +53,11 @@ unsafe fn command(start: ptr) -> u32 {
   if first.text == "verdicts" { is_right = verdicts(&p, rest, false) }
   if first.text == "pal-apu" or first.text == "pal-apu-plain" {
     is_right = pal_apu(&p, rest, first.text == "pal-apu-plain")
+  }
+  if first.text == "reference" or first.text == "reference-plain" {
+    let phase = Texts.parse_u64(text = rest[0].text else "") else 4
+    if length(rest) != 1 or phase >= 4 { Console.write_error("expected one phase from 0 to 3\n") return p.end(2) }
+    is_right = reference(&p, u32(phase), first.text == "reference-plain")
   }
   if first.text == "boards" or first.text == "boards-plain" {
     is_right = length(rest) == 0 and boards(&p, first.text == "boards-plain")
@@ -450,6 +456,28 @@ positional fn pal_apu(p: &Program.Program, words: [Environment.Argument], is_pla
 }
 
 struct BoardCase { file: [u8] board: DeckCartridges.Board reset: u16 expected: u64 }
+
+// Both scanline paths must be present even though their contents are identical.
+positional fn reference(p: &Program.Program, phase: u32 in 0..4, is_plain: bool) -> bool {
+  let names = stack(["other/test28.nes", "scanline/scanline.nes", "scanline-a1/scanline.nes", "stress/NEStress.NES"])
+  let kinds = stack([DeckReports.Kind.action, .stars, .stars, .stress])
+  let s = stack(Stands.Stand)
+  s.is_plain = is_plain
+  var matched: u32 = 0
+  for i in 0..length(names) {
+    Console.write(names[i])
+    Console.write(": ")
+    let image = read(&p, names[i]) else { return false }
+    if DeckReports.identify(image).kind != kinds[i] { Console.write("wrong reference image\n") continue }
+    if s.begin(image, phase) != none { Console.write("refused\n") continue }
+    if not DeckInteractions.reference(&s, kinds[i]) { Console.write("differs from ares\n") continue }
+    Console.write("matches ares\n")
+    matched += 1
+  }
+  Console.write_number(matched)
+  Console.write(" of 4 original images match ares v148\n")
+  return matched == 4
+}
 
 // The collection includes two different mmc5test files. Read by relative path, with no way to skip a case.
 positional fn boards(p: &Program.Program, is_plain: bool) -> bool {

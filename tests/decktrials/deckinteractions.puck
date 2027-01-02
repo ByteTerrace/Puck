@@ -1,6 +1,7 @@
 /// Drives the controls of diagnostic cartridges and distinguishes their answers from observations of input.
 module DeckInteractions
 import Console
+import Crcs
 import DeckBoards
 import DeckCartridges
 import DeckMachines
@@ -377,9 +378,14 @@ positional fn joy(s: &Stands.Stand) -> bool {
   return held and joy_line(s.deck.picture.memory, false)
 }
 
-positional fn stress(s: &Stands.Stand, corrected: bool) -> bool {
+enum Scoring { original corrected reference }
+
+positional fn stress(s: &Stands.Stand, scoring: Scoring) -> bool {
   let revised = stack([15u8, 29, 42, 48, 11, 16, 17])
-  let possible = if corrected then revised else totals
+  let possible = if scoring == .corrected then revised else totals
+  // ares v148 at each Start prompt, with the same press and release intervals.
+  let expected = stack([15u8, 29, 42, 48, 11, 11, 12])
+  let pictures = stack([2283475364u64, 1204576256, 2906510639, 679019936, 1235524998, 161514233, 1020164168])
   settle(&s)
   tap(&s, .select)
   tap(&s, .select)
@@ -404,9 +410,24 @@ positional fn stress(s: &Stands.Stand, corrected: bool) -> bool {
       Console.write("\n")
       return false
     }
+    if scoring == .reference {
+      let crc = picture_crc(&s)
+      if crc != pictures[page] or points != expected[page] {
+        Console.write("NEStress page ")
+        Console.write_number(page + 1)
+        Console.write(" score ")
+        Console.write_number(points)
+        Console.write(" CRC ")
+        Console.write_number(crc)
+        Console.write(" ")
+        return false
+      }
+      continue
+    }
     scores[page] = points
     if points != possible[page] { right = false }
   }
+  if scoring == .reference { return true }
   Console.write(if right then "passed" else "failed")
   for i in 0..length(scores) {
     Console.write(if i == 0 then " CPU " else if i == 4 then " PPU " else ", ")
@@ -462,10 +483,75 @@ example {
   band(pixels, 0, 0) == none
 }
 
+// CRC-32 over the visible 256 by 240 palette indices in raster order, two little-endian bytes per dot.
+positional fn picture_crc(s: &Stands.Stand) -> u64 {
+  let bytes = unsafe { view_from_pointer([u8], address(s.picture), 2 * DeckPictures.pixels) }
+  return Crcs.of(data = bytes, kind = .crc32)
+}
+
+// ares v148, NTSC-U, frames 91 through 94. The wait loop can be entered at different
+// points in this period. Only a rotation is allowed, including across the two equal frames.
+positional fn scanline_cycle(frames: [u64]) -> bool {
+  let period = stack([1971158078u64, 3446414017, 3446414017, 3190101919])
+  if length(frames) != 3 * length(period) { return false }
+  let start = first(for i in 0..4u32 where frames[i] == period[0]) else { return false }
+  for i in 0..length(frames) {
+    if frames[i] != period[(i + 4 - start) % 4] { return false }
+  }
+  return true
+}
+
+example {
+  let frames = stack([u64; 12])
+  let period = stack([3446414017u64, 3190101919, 1971158078, 3446414017])
+  not scanline_cycle(frames)
+  for i in 0..12 { frames[i] = period[i % 4] }
+  scanline_cycle(frames)
+  not scanline_cycle(frames[0..11])
+  frames[10] = period[0]
+  not scanline_cycle(frames)
+}
+
+// The title, stop loop and mapper state must agree with the failure screen.
+positional fn action_result(s: &Stands.Stand) -> bool {
+  return s.deck.ram[0xFB] == 2
+      and bus_failure(s.deck.processor.pc, s.deck.ram[0xFB], s.deck.picture.memory[0x102..0x107])
+      and s.peek(0xBFF8) == 16
+      and s.peek(0xFFF7) == 255
+      and s.peek(0xFFF8) == 31
+      and picture_crc(&s) == 3111325969
+}
+
+/// Compares original cartridge output with the NTSC-U ares v148 captures, including failures.
+export positional fn reference(s: &Stands.Stand, kind: DeckReports.Kind) -> bool {
+  match kind {
+    stress { return stress(&s, .reference) }
+    action {
+      settle(&s)
+      return s.deck.picture.mask & 8 != 0 and action_result(&s)
+    }
+    stars {
+      settle(&s)
+      let frames = stack([u64; 12])
+      for i in 0..length(frames) {
+        s.go(s.frame_ticks())
+        frames[i] = picture_crc(&s)
+      }
+      if scanline_cycle(frames) { return true }
+      Console.write("unexpected scanline CRCs")
+      for value in frames { Console.write(" ") Console.write_number(value) }
+      Console.write(" ")
+      return false
+    }
+    else { return false }
+  }
+}
+
 positional fn stars(s: &Stands.Stand) -> bool {
   settle(&s)
   let visible = stack([bool; 3])
-  for _ in 0..3 {
+  // A full period includes three clear pictures in a row.
+  for _ in 0..4 {
     s.go(s.frame_ticks())
     if s.deck.picture.mask & 8 == 0 or DeckReports.row(s.deck.picture.memory, 4) != "| Errors" {
       Console.write("no verdict: scanline header missing\n")
@@ -665,7 +751,7 @@ export positional fn corrected(s: &Stands.Stand, image: &[u8], phase: u32 in 0..
   if not ready { Console.write("no matching correction\n") return false }
   if phase >= 4 or s.begin(image, phase) != none { Console.write("cannot start corrected image\n") return false }
   Console.write("corrected diagnostic: ")
-  if kind == .stress { return stress(&s, true) }
+  if kind == .stress { return stress(&s, .corrected) }
   if kind == .stars { return stars(&s) }
   if pairs(&s) { Console.write("passed bus conflicts and bank tables\n") return true }
   Console.write("failed Action 53 checks\n")
@@ -683,7 +769,7 @@ export positional fn run(s: &Stands.Stand, kind: DeckReports.Kind, controls_only
   }
   if controls_only { Console.write("no probe for this image\n") return false }
   match kind {
-    stress { return stress(&s, false) }
+    stress { return stress(&s, .original) }
     stars { return stars(&s) }
     action {
       settle(&s)

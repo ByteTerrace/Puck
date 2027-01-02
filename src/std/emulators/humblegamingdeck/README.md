@@ -177,9 +177,11 @@ This run selects MMC6 for `6-MMC6`, alternate MMC3 for `6-MMC3_alt` and `5.MMC3_
 `pal_apu_tests`. A refusal or a missing verdict fails the command, including measurements without a pass threshold.
 
 - `NEStress` scores 48/48 on the CPU and 12/14 on the PPU. `test28` reports bus conflict code 2 before its menu.
-  Both copies of `scanline` show star pixels in the first band. All four pass the separate
-  [corrected diagnostics](../../../../tests/decktrials/README.md#corrected-diagnostics) on in-memory copies.
-  The collection totals above use only original images.
+  Both copies of `scanline` show two star pixels in the first band once every four pictures. The
+  [reference comparisons](../../../../tests/decktrials/README.md#reference-comparisons) check all four
+  original files against ares v148. Both emulators show these failures. The separate
+  [corrected diagnostics](../../../../tests/decktrials/README.md#corrected-diagnostics) use in-memory
+  copies and do not contribute to the collection totals.
 - The [interactive checks](../../../../tests/decktrials/README.md#interactive-programs-and-rendered-results)
   match on 16 files, including the separate controller page of `NEStress` and the scrolling demo with
   Famicom startup. Each checks a specific behavior.

@@ -44,6 +44,7 @@ No cartridge of anybody is in the checkout. The program takes them by path:
 | `coin <phase> <AccuracyCoin.nes>` | runs all of its tests and names what fails | [AccuracyCoin](https://github.com/100thCoin/AccuracyCoin) (MIT) |
 | `verdicts-plain`, `pal-apu-plain`, `coin-plain` | the same, tick by tick | |
 | `boards`, `boards-plain` | compare the startup and state of 15 cartridges, by relative path | run from the collection directory |
+| `reference <phase>`, `reference-plain <phase>` | compare four original cartridges with the recorded ares v148 results | run from the collection directory |
 | `lockstep <seed> <pictures> [--pal] <cartridge>...` | runs both ways beside each other with buttons by chance, or with only Start for the seed 0 | any |
 | `wild <first seed> <count> <pictures> [--pal]` | the same with cartridges by chance | nothing |
 | `speed <pictures> <cartridge>...`, `speed-heard` | pictures a second on one core, without and with the samples | any |
@@ -109,7 +110,7 @@ Other images without a recognized report get a best-effort dump of the first nam
 - `other/test28.nes` can stop before it accepts input. Require the terminal loop, the encoded failure title
   and the bus conflict code at `$FB`. Other outcomes stay unresolved.
 - `scanline/scanline.nes` and `scanline-a1/scanline.nes` have the same contents. Their name tables always
-  contain stars. The test says visible stars indicate errors. Check the six star columns on three consecutive
+  contain stars. The test says visible stars indicate errors. Check the six star columns on four consecutive
   pictures in each of the three bands. Require the header and the adjacent rendered text as well.
 - `other/2003-test.nes` shows a measurement after rendering. The number must agree with `$02`. The word
   `READY` gives no criterion for accepting that number.
@@ -132,6 +133,32 @@ controller probe is separate from its scored tests.
 | `soundtest/SNDTEST.NES`, `volume_tests/volumes.nes` | Register editing and channel selection in the first, the three DAC baselines and peaks after pressing A in the second |
 | `stress/NEStress.NES` | The I/O page shows A and Right pressed together and released |
 | `tvpassfail/tv.nes` | Start and A cycle through the display tests. The viewer still judges the display |
+
+### Reference comparisons
+
+Run the following from the collection directory, repeating for phases 1, 2 and 3. Each command requires
+all four original files and fails on a missing, refused, unrecognized or mismatched image. The reference
+commands read the same unmodified bytes as the normal verdicts command. A match means the emulators
+agree, even when both display a failure.
+
+    decktrials reference 0
+    decktrials reference-plain 0
+
+The recorded values come from ares v148, NTSC-U. To reproduce them, use the Action 53 board for
+`other/test28.nes` and vertical NROM for the other three. Begin at power-on with a gamepad on port 1.
+Count frames from 1. For each capture, compute IEEE CRC-32 over the 256 by 240 visible palette indices
+in raster order, two little-endian bytes per pixel, before conversion to RGB. In the ares framebuffer
+these are columns 16 through 271 on rows 0 through 239.
+
+| Original cartridge | Reference observation |
+|---|---|
+| `other/test28.nes` | Frame 90 shows the failure title and code 2 at `$FB`. The processor is in the loop at `$C31D`. Check the screen and the bytes at `$BFF8`, `$FFF7` and `$FFF8` together. |
+| `scanline/scanline.nes` and `scanline-a1/scanline.nes` | Frames 91–102 repeat a four-frame sequence. One picture per period shows two star pixels at (200, 59) and (200, 83). Allow a cyclic shift of the starting frame and require all twelve full pictures in order. |
+| `stress/NEStress.NES` | Frames 228, 334, 440, 546, 758, 864 and 970 show cumulative scores 15, 29, 42, 48, 11, 11 and 12. Check the seven pictures, titles, denominators and scores in RAM. |
+
+For NEStress, wait 90 frames, tap Select twice, then tap Start and wait 90 frames for each page.
+Between CPU and PPU, tap Start and wait 90 more frames to return to the menu. Each tap holds the
+button for four frames and releases it for twelve.
 
 ### Corrected diagnostics
 
