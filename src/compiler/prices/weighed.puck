@@ -17,7 +17,6 @@
 module Weighed
 import Arenas
 import BuildCaches
-import ByBlock
 import Coding
 import Cores
 import Costs
@@ -33,6 +32,7 @@ import Pir
 import Placing
 import Polishing
 import Regions
+import Shaping
 import Spans
 import Supplies
 import Texts
@@ -675,12 +675,11 @@ positional fn work(
     }
     to.branches = if is_run then .counted else .long_case
   }
-  if not ByBlock.run(&m, roots.used(), &c.rows, &by, &told) {
+  if not Shaping.run(&m, &c.rows, &by, Shaping.Order(roots = roots.used()), &told) {
     to.why = r.copy(told.shortened())
-    return if told.written() == ByBlock.no_memory or told.written() == Verifier.no_memory then .no_memory
+    return if told.written() == Shaping.no_memory or told.written() == Verifier.no_memory then .no_memory
         else .bad_passes
   }
-  if not Polishing.ways(&m, &c.rows, &by) { return .no_memory }
   let l = &b.linker
   l.prepare(&m)
   if not Placing.link(&l, &m, roots.used(), false, &b.linked, stack(BuildCaches.Cache), &told, &by) {

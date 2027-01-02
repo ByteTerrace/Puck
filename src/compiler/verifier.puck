@@ -10,12 +10,14 @@
 /// has a letter in braces for all that is known only there, and [say] has what each letter stands for.
 module Verifier
 import Arenas
+import Crews
 import Graphs
 import Kinds
 import Lists
 import Literals
 import Measures
 import Memory
+import Pages
 import Pir
 import PirText
 import Spans
@@ -2268,10 +2270,22 @@ positional fn check_shaders(c: &Check) {
 
 /// Whether [of] is right. If it is not, [told] gets the first mistake. What the search works in comes from [from].
 export fn verify(of: &Pir.Module, told: &Texts.Writer, from: &Memory.Source) -> bool {
+  return verify_on(&of, &told, &from, &stack(Pages.System), Crews.Crew())
+}
+
+/// Does what [verify] does and says the same, on the threads of [crew], each of which works in memory of its own that
+/// it takes from [by].
+export positional fn verify_on(
+  of: &Pir.Module,
+  told: &Texts.Writer,
+  from: &Memory.Source,
+  by: &Pages.System,
+  crew: Crews.Crew,
+) -> bool {
   let c = stack(Check)
   c.module = of
   c.told = told
-  let fits = c.supply.run(from = &from, work = () { c.check_module() })
+  let fits = c.supply.run(from = &from, work = () { c.check_module(&by, crew) })
   told = c.told
   if fits and told.used == 0 {
     for k in 0..of.functions.count {
@@ -2289,19 +2303,114 @@ export fn verify(of: &Pir.Module, told: &Texts.Writer, from: &Memory.Source) -> 
 /// What is told where there is no memory to check a module. That says nothing of its code.
 export const no_memory: [u8] = "PIR09 There is no memory left to check the module. Split the module."
 
-positional fn check_module(c: &Check) {
+positional fn check_module(c: &Check, by: &Pages.System, crew: Crews.Crew) {
   c.places = c.supply.zeros(c.module.symbols.count)
   c.declare()
-  for k in 0..c.module.functions.count {
-    let f = c.function_at(k)
-    if c.told.used > 0 { break }
-    if f.sound == .new { c.check_function(f, f.effect) } else { c.check_names(f) }
+  if c.told.used == 0 and not c.check_apart(&by, crew) {
+    for k in 0..c.module.functions.count {
+      if c.told.used > 0 { break }
+      c.check_row(k)
+    }
   }
   if c.told.used == 0 {
     c.note_edges()
     c.check_cycles()
     c.check_shaders()
   }
+}
+
+positional fn check_row(c: &Check, row: u32) {
+  let f = c.function_at(row)
+  if f.sound == .new { c.check_function(f, f.effect) } else { c.check_names(f) }
+}
+
+// What the threads of [check_apart] share: the module with what it declares, which none of them writes.
+struct Shared {
+  main: ptr
+  by: ptr
+  next: u32
+}
+
+// What one of them found: the function with its first mistake, from 1, and what is said of that.
+struct Hand {
+  shared: ptr
+  wrong: u32
+  told: &[u8]
+  used: u64
+  missed: u64
+  is_short: bool
+  is_done: bool
+}
+
+// How many functions a thread takes at once.
+const at_once: u32 = 32
+
+// Checks all functions on the threads of [crew]. The mistake of the first function that has one is told, as where one
+// is checked after the other. Returns `false` where that is not done: without threads, and where one had too little
+// memory.
+positional fn check_apart(c: &Check, by: &Pages.System, crew: Crews.Crew) -> bool {
+  let many = min(min(crew.cores, c.module.functions.count / at_once + 1), Crews.most_hands)
+  if crew.call == 0 or many < 2 { return false }
+  let words: &[u64] = c.supply.zeros(size(Shared) / 8 + 1)
+  let hands: &[u64] = c.supply.zeros(u64(many) * (size(Hand) / 8 + 1))
+  let all = stack(Lists.List(u64))
+  if c.supply.short { return false }
+  let s = unsafe { &view_from_pointer(&[Shared], address(words), 1)[0] }
+  unsafe { s.main = address(c) }
+  unsafe { s.by = address(by) }
+  let rows = unsafe { view_from_pointer(&[Hand], address(hands), many) }
+  for k in 0..length(rows) {
+    let hand = &rows[k]
+    unsafe { hand.shared = address(s) }
+    hand.told = c.supply.zeros(length(c.told.to))
+    unsafe { c.supply.push(&all, u64(address(hand))) }
+  }
+  if c.supply.short { return false }
+  unsafe { Crews.try_run(crew, address(check_some), all.used()) }
+  var first: u32 = 0
+  for k in 0..length(rows) {
+    let hand = &rows[k]
+    // One without memory took functions that it did not check.
+    if hand.is_short or not hand.is_done { return false }
+    if hand.wrong == 0 or (first != 0 and hand.wrong >= first) { continue }
+    first = hand.wrong
+    c.told.clear()
+    c.told.write(hand.told[0..hand.used] else "")
+    c.told.missed = hand.missed
+  }
+  return true
+}
+
+unsafe fn check_some(given: ptr) -> u32 {
+  let hand = &view_from_pointer(&[Hand], given, 1)[0]
+  let s = &view_from_pointer(&[Shared], hand.shared, 1)[0]
+  let main = &view_from_pointer(&[Check], s.main, 1)[0]
+  let by = &view_from_pointer(&[Pages.System], s.by, 1)[0]
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &by, first = 1 << 20) { return 0 }
+  let c = stack(Check)
+  c.module = main.module
+  c.places = main.places
+  c.told = Texts.Writer(to = hand.told)
+  let count = c.module.functions.count
+  let fits = c.supply.run(from = &arena.source, work = () {
+    while c.told.used == 0 bound greatest(u32) {
+      let from = unsafe { atomic_add(u32, address(s.next), at_once) }
+      if from >= count { break }
+      for k in from..min(sat(from + at_once), count) {
+        c.check_row(k)
+        if c.told.used == 0 { continue }
+        hand.wrong = k + 1
+        break
+      }
+    }
+  })
+  hand.used = c.told.used
+  hand.missed = c.told.missed
+  hand.is_short = not fits
+  hand.is_done = true
+  arena.close()
+  return 0
 }
 
 // Checks a module whose one function calls itself without a depth, in [steps] times 64 bytes of memory, and tells what is said into [w].

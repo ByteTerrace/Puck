@@ -2401,7 +2401,7 @@ positional fn take_found(p: &Program, unit: &Unit, c: &Writing.Writer, of: &Vett
 positional fn vets(p: &Program, crew: Crews.Crew, by: &Pages.System) -> bool {
   let many = p.order.count
   let all: &[Vetted] = p.room.zeros(many)
-  // By the place in the order of the reading where the unit stands in [all], from 1.
+  // By the place in the order of the reading where the unit stands in `all`, from 1.
   let places: &[u32] = p.room.zeros(many)
   if p.room.short { return false }
   var count: u32 = 0

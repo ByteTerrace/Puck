@@ -1192,10 +1192,11 @@ export positional fn put_into(to: &Written, m: &Pir.Module, c: &Code, from: &Sup
   from.push_all(&m.names, c.names.used())
 }
 
-// The lists of a module that hold the code of its functions.
-enum Part: u8 { steps = 0 values = 1 regions = 2 operands = 3 numbers = 4 distances = 5 fillers = 6 names = 7 }
+/// The lists of a module that hold the code of its functions.
+export enum Part: u8 { steps = 0 values = 1 regions = 2 operands = 3 numbers = 4 distances = 5 fillers = 6 names = 7 }
 
-positional fn part_of(f: Pir.Function, part: Part) -> Spans.Span {
+/// The rows of [f] in the list [part].
+export positional fn part_of(f: Pir.Function, part: Part) -> Spans.Span {
   match part {
     steps { return f.steps }
     values { return f.values }
@@ -1208,7 +1209,8 @@ positional fn part_of(f: Pir.Function, part: Part) -> Spans.Span {
   }
 }
 
-positional fn set_part(f: &Pir.Function, part: Part, now: Spans.Span) {
+/// Has [f] have the rows [now] of the list [part].
+export positional fn set_part(f: &Pir.Function, part: Part, now: Spans.Span) {
   match part {
     steps { f.steps = now }
     values { f.values = now }

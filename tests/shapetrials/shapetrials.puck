@@ -1,0 +1,126 @@
+/// Trials of the parts of the compiler that several threads do for one program: what they make and what they say is
+/// that of one thread. No example can try this, since a thread takes memory from the system.
+///
+/// From the root of the checkout, for Windows, and for Linux with `src/host/linux` and `--platform linux`:
+///
+///     puckc link tests/shapetrials/shapetrials.puck src/compiler src/puckc src/host/win src/host/store src/host/test-root src/host/letters.puck src/host/installs.puck src/host/terminal.puck src/host/gates.puck src/host/faults.puck --platform windows --out-file out/shapetrials.exe
+///     out/shapetrials.exe
+///
+/// It ends with 0 if all held, and else says what did not. What it holds, of programs of a few hundred functions:
+///
+/// - [Shaping] on one thread and on all makes the same steps, which are not those that it got: a struct goes by its
+///   address, and a chain of questions is a `switch`.
+/// - [Verifier.verify_on] says of a program with mistakes in many functions the one of the first that has one, with the
+///   same words as [Verifier.verify].
+module ShapeTrials
+import Arenas
+import Commands
+import Crews
+import Lists
+import Pir
+import PirText
+import Shaping
+import Shell
+import Supplies
+import Texts
+import Verifier
+
+// How many functions of each kind a program has. Each thread takes some dozens at once, so several get some.
+const many: u32 = 200
+
+entry(start: ptr) -> u32 { return unsafe { Shell.run(work = address(command), start = start) } }
+
+unsafe fn command(start: ptr) -> u32 {
+  let m = stack(Shell.Shell)
+  if not m.open(start = start) { return 1 }
+  var is_right = shapes(&m)
+  for first in [0u32, 1, 77, many - 1] { if not finds(&m, first) { is_right = false } }
+  return if is_right then 0 else 1
+}
+
+positional fn hold(m: &Shell.Shell, holds: bool, what: [[u8]]) -> bool {
+  Shell.say(m.room.joined([if holds then "ok " else "  WRONG: ", m.room.joined(what), "\n"]))
+  return holds
+}
+
+// A program whose functions take a struct of nine words, call one that does, or ask one number for constants. The
+// functions that call have a mistake from the number [wrong] on.
+positional fn program(m: &Shell.Shell, wrong: u32) -> [u8] {
+  let text = stack(Lists.List(u8))
+  let room = &m.room
+  room.push_all(&text, "module m\n")
+  for k in 0..many {
+    let n = room.decimal(k)
+    room.push_all(&text, room.joined(["\nfn @wide", n, "(%n'0: u64"]))
+    for member in ["1", "2", "3", "4", "5", "6", "7", "8"] {
+      room.push_all(&text, room.joined([", %n'", member, ": u64"]))
+    }
+    room.push_all(&text, room.joined([") -> (u64) effect pure {\n  %r = add.wrap %n'0, %n'8\n  return %r\n}\n"]))
+    room.push_all(&text, room.joined(["\nfn @call", n, "(%x: u64) -> (u64) effect pure {\n"]))
+    let type = if k >= wrong then "u32" else "u64"
+    room.push_all(
+      &text,
+      room.joined(["  %r = call @wide", n, "(%x, %x, %x, %x, %x, %x, %x, %x, %x) -> (", type, ")\n"]),
+    )
+    room.push_all(&text, room.joined(["  return %x\n}\n\nfn @ask", n, "(%k: u32) -> (u32) effect pure {\n"]))
+    for at in 0u32..5 {
+      let a = room.decimal(at)
+      room.push_all(&text, room.joined(["%c", a, " = const u32 ", a, "\n%t", a, " = eq %k, %c", a, "\n%r", a]))
+      room.push_all(
+        &text,
+        room.joined([" = if %t", a, " -> (u32) {\n%n", a, " = const u32 ", room.decimal(k + at * 7)]),
+      )
+      room.push_all(&text, room.joined(["\nyield %n", a, "\n} else {\n"]))
+    }
+    room.push_all(&text, "yield %k\n}\n")
+    for back in 0u32..4 { room.push_all(&text, room.joined(["yield %r", room.decimal(4 - back), "\n}\n"])) }
+    room.push_all(&text, "return %r0\n}\n")
+  }
+  return text.used()
+}
+
+// Has [to] be the program [source].
+positional fn read(m: &Shell.Shell, source: [u8], to: &Pir.Module) -> bool {
+  let told = stack(Texts.Writer(to = stack([u8; 512])))
+  let fits = PirText.read(source = source, to = &to, told = &told, from = &m.room.from)
+  return fits or hold(&m, false, ["the program is read: ", Texts.shortened(w = &told)])
+}
+
+// What [Shaping] makes of [source] with [crew], as text, or nothing where it fails.
+positional fn shaped(m: &Shell.Shell, source: [u8], crew: Crews.Crew) -> [u8] {
+  let p = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 512])))
+  if not read(&m, source, &p) { return "" }
+  if not Shaping.run(&p, &m.room, &m.system, Shaping.Order(crew = crew), &told) {
+    let _ = hold(&m, false, ["the program is shaped: ", Texts.shortened(w = &told)])
+    return ""
+  }
+  let text = stack(Lists.List(u8))
+  return if PirText.write(to = &text, of = &p, from = &m.room.from) then text.used() else ""
+}
+
+positional fn shapes(m: &Shell.Shell) -> bool {
+  let source = program(&m, many)
+  let one = shaped(&m, source, Crews.Crew())
+  let all = shaped(&m, source, Commands.deep_crew(&m))
+  let is_same = hold(&m, one != "" and one == all, ["all threads make the steps that one makes"])
+  let has_forks = Texts.find(text = one, part = " = switch %k") != none
+  let has_blocks = Texts.find(text = one, part = "fn @wide0(%n'0'block: ptr 72)") != none
+  return hold(&m, has_forks and has_blocks, ["which has structs by their address and a `switch`"]) and is_same
+}
+
+positional fn finds(m: &Shell.Shell, wrong: u32) -> bool {
+  let p = stack(Pir.Module)
+  if not read(&m, program(&m, wrong), &p) { return false }
+  let one = stack(Texts.Writer(to = stack([u8; 512])))
+  let all = stack(Texts.Writer(to = stack([u8; 512])))
+  let by_one = Verifier.verify(of = &p, told = &one, from = &m.room.from)
+  let by_all = Verifier.verify_on(&p, &all, &m.room.from, &m.system, Commands.deep_crew(&m))
+  let first = m.room.joined(["`@call", m.room.decimal(wrong), "`:"])
+  let words = one.written() else ""
+  return hold(
+    &m,
+    not by_one and not by_all and words == (all.written() else "") and Texts.find(text = words, part = first) != none,
+    ["all threads tell the mistake of the first function that has one: ", words],
+  )
+}

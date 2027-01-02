@@ -15,7 +15,6 @@
 module InPlace
 import Blocks
 import Edited
-import PutBack
 import Lists
 import Pir
 import StructCopies
@@ -27,53 +26,46 @@ const nowhere: u32 = Pir.nowhere
 // The bytes of the largest piece that every processor with registers moves at once.
 const piece: u32 = 32
 
-/// A call whose result goes to one place: the function it stands in, the one it calls, and where it comes from.
-export struct Straight { caller: u32 callee: u32 mark: u32 }
+/// A call whose result goes to one place: the function that it calls, and where it comes from.
+export struct Straight { callee: u32 mark: u32 }
 
 // One word of a result, on its way from the block to its place: the steps that read and write it.
 struct Word { load: u32 = 0 store: u32 = 0 }
 
-/// Lists in [to] the calls of [m] whose result is only stored, all of it, to members that lie behind each other. [rows]
-/// has for each symbol one more than the row of its function, or 0.
+/// Whether [find] has something to look for in the function [f] with the code [body]. Other threads may look at what
+/// code of a node writes, in the order in which it is written.
+export positional fn is_sought(f: Pir.Function, body: Pir.Body) -> bool {
+  return f.effect == .sim and f.stage == .none and any(for s in body.steps { s.op == .call })
+}
+
+/// Lists in [to], in memory of [room], the calls of a function of [m] that [c] has just read, as it was before
+/// [Blocks], whose result is only stored, all of it, to members that lie behind each other. [planned] has of each
+/// symbol which function it is.
 export positional fn find(
   c: &Edited.Code,
-  made: &Edited.Written,
   m: &Pir.Module,
-  rows: [u32],
+  planned: [Blocks.Own],
   room: &Supplies.Supply,
   to: &Lists.List(Straight),
 ) {
-  let body = stack(Pir.Body)
-  for k in 0..m.functions.count {
-    let f = m.functions.get(k) else { break }
-    // Other threads may look at what code of a node writes, in the order in which it is written.
-    if f.effect != .sim or f.stage != .none { continue }
-    if not any(for s in (f.steps.view(m.steps.used()) else []) { s.op == .call }) { continue }
-    if not Pir.show(of = &m, function = f, to = &body) { return }
-    c.renew(&made)
-    c.read(&body)
-    let uses: &[u32] = c.room.zeros(c.values.count)
-    let order = c.order(0)
-    for at in order { for v in c.reads(at) { uses[v] = sat(uses[v] + 1) else { return } } }
-    let calls = stack(Lists.List(Straight))
-    let refused = stack(Lists.List(Straight))
-    for at in order {
-      let step = c.step(at)
-      if step.op != .call { continue }
-      let one = Straight(caller = f.name, callee = step.symbol, mark = step.mark)
-      let row = rows[step.symbol] else { continue }
-      if row == 0 { continue }
-      let callee = m.functions.get(row - 1) else { continue }
-      let reads_nothing = callee.effect == .pure or callee.effect == .floats
-      let is_straight = reads_nothing and is_stored(&c, at, uses)
-      c.room.push(if is_straight then &calls else &refused, one)
-    }
-    // Calls that nothing tells apart behind [Blocks] count only if all of them are.
-    for one in calls.used() {
-      if any(for other in refused.used() { other.callee == one.callee and other.mark == one.mark }) { continue }
-      room.push(&to, one)
-    }
+  let uses: &[u32] = c.room.zeros(c.values.count)
+  let order = c.order(0)
+  for at in order { for v in c.reads(at) { uses[v] = sat(uses[v] + 1) else { return } } }
+  let calls = stack(Lists.List(Straight))
+  let refused = stack(Lists.List(Straight))
+  for at in order {
+    let step = c.step(at)
+    if step.op != .call { continue }
+    let one = Straight(callee = step.symbol, mark = step.mark)
+    let row = (planned[step.symbol] else Blocks.Own()).row
+    if row == 0 { continue }
+    let callee = m.functions.get(row - 1) else { continue }
+    let reads_nothing = callee.effect == .pure or callee.effect == .floats
+    let is_straight = reads_nothing and is_stored(&c, at, uses)
+    c.room.push(if is_straight then &calls else &refused, one)
   }
+  // Calls that nothing tells apart behind [Blocks] count only if all of them are.
+  for one in calls.used() { if not any(for other in refused.used() { other == one }) { room.push(&to, one) } }
 }
 
 // Whether each value that the call at [at] gives is read once, by the stores behind the call, in their order, to one
@@ -106,54 +98,35 @@ positional fn is_stored(c: &Edited.Code, at: u32, uses: [u32]) -> bool {
   return end != 0
 }
 
-/// Mends the calls of [straight] in [m], which [Blocks] has been over with [w], and has each function that holds no
-/// secret copy its structs as a whole.
-export positional fn finish(
-  c: &Edited.Code,
-  made: &Edited.Written,
-  m: &Pir.Module,
-  w: &Blocks.Work,
-  straight: [Straight],
-) {
-  let body = stack(Pir.Body)
-  for k in 0..m.functions.count {
-    let f = m.functions.get(k) else { break }
-    if f.stage != .none or f.effect == .gpu { continue }
-    if not any(for s in (f.steps.view(m.steps.used()) else []) { s.op == .store }) { continue }
-    if not Pir.show(of = &m, function = f, to = &body) { return }
-    c.renew(&made)
-    c.read(&body)
-    var changes = false
-    if any(for one in straight { one.caller == f.name }) {
-      for at in c.order(0) {
-        let step = c.step(at)
-        if step.op != .call { continue }
-        if not any(for one in straight {
-          one.caller == f.name and one.callee == step.symbol and one.mark == step.mark
-        }) {
-          continue
-        }
-        let gives = (w.all[step.symbol] else Blocks.Own()).gives
-        if gives != 0 and writes_there(&c, at, gives) { changes = true }
-      }
-    }
-    if changes { Unused.remove(&c) }
-    // Where a secret is copied in large registers it has to be erased from them, which the encoder does not know of.
-    let had = c.steps.count
-    if not holds_secret(&c, &w, f.name) { let _ = StructCopies.run(&c, f.effect == .node, piece) }
-    if changes or c.steps.count != had {
-      PutBack.write(&c, &made, &m, k)
-      c.tidy(&m, false)
-    }
-  }
+/// Whether [finish] can have something to do in the function [f] with the code [body].
+export positional fn is_stored_to(f: Pir.Function, body: Pir.Body) -> bool {
+  return f.stage == .none and f.effect != .gpu and any(for s in body.steps { s.op == .store })
 }
 
-positional fn holds_secret(c: &Edited.Code, w: &Blocks.Work, name: u32) -> bool {
-  if (w.all[name] else Blocks.Own()).secret { return true }
+/// Mends the calls of [straight] in the function [f], which [c] has just read as [Blocks] left it with [planned], and
+/// has it copy its structs as a whole if it holds no secret. Returns whether [c] has other code for it now.
+export positional fn finish(c: &Edited.Code, planned: [Blocks.Own], f: Pir.Function, straight: [Straight]) -> bool {
+  var changes = false
+  for at in (if length(straight) == 0 then [] else c.order(0)) {
+    let step = c.step(at)
+    if step.op != .call { continue }
+    if not any(for one in straight { one.callee == step.symbol and one.mark == step.mark }) { continue }
+    let gives = (planned[step.symbol] else Blocks.Own()).gives
+    if gives != 0 and writes_there(&c, at, gives) { changes = true }
+  }
+  if changes { Unused.remove(&c) }
+  // Where a secret is copied in large registers it has to be erased from them, which the encoder does not know of.
+  let had = c.steps.count
+  if not holds_secret(&c, planned, f.name) { let _ = StructCopies.run(&c, f.effect == .node, piece) }
+  return changes or c.steps.count != had
+}
+
+positional fn holds_secret(c: &Edited.Code, planned: [Blocks.Own], name: u32) -> bool {
+  if (planned[name] else Blocks.Own()).secret { return true }
   for at in c.order(0) {
     let step = c.step(at)
     if step.op == .stack and step.shape != 0 { return true }
-    if step.op == .call and (w.all[step.symbol] else Blocks.Own()).secret { return true }
+    if step.op == .call and (planned[step.symbol] else Blocks.Own()).secret { return true }
   }
   return false
 }

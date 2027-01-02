@@ -13,7 +13,6 @@ import Arenas
 import Clearings
 import Crews
 import Evaluator
-import Forks
 import Graphs
 import Interpreter
 import KnownCalls
@@ -805,8 +804,8 @@ positional fn orders(m: &Pir.Module, room: &Supplies.Supply, callees: [Scouting.
   if let made = Graphs.postorder(of = &graph, from = &room.from) { room.push_all(&to, made) } else { room.mark_short() }
 }
 
-// Whether [f] is walked through, and what is known of its steps.
-positional fn is_taken(f: Pir.Function, body: &Pir.Body, has_secret: [bool]) -> bool {
+/// Whether the function [f] with the code [body] is walked through, where [has_secret] is what [secrets] gives.
+export positional fn is_taken(f: Pir.Function, body: &Pir.Body, has_secret: [bool]) -> bool {
   if f.stage != .none or f.effect == .gpu or f.takes.count != 0 or (has_secret[f.name] else true) { return false }
   return not holds_secrets(body.steps, has_secret)
 }
@@ -934,40 +933,12 @@ export positional fn takes(m: &Pir.Module, rows: &Supplies.Supply, at: u32, body
   if let row = &m.functions.used()[at] { Pir.take_code(function = &row, rows = code) }
 }
 
-/// Makes one step of the branches that together ask one number for constants ([Forks]), in all functions of [m] that
-/// [run] would take. It comes behind all that changes steps, in front of the target. Returns `false` if there is no
-/// memory.
-export positional fn ways(m: &Pir.Module, rows: &Supplies.Supply, by: &Pages.System) -> bool {
-  let arena = stack(Arenas.Arena)
-  if not arena.open(by = &by, first = first_bytes) { return false }
-  arena.count_as(u32(Purposes.Purpose.polishing))
-  let notes = stack(Supplies.Supply)
-  notes.open(&rows.from)
-  let callees: &[Scouting.Callee] = notes.zeros(m.symbols.count)
-  let has_secret: &[bool] = notes.zeros(m.symbols.count)
-  finds(&m, &notes, callees, has_secret)
-  var fits = true
-  for at in 0..m.functions.count {
-    let one = m.functions.get(at) else { break }
-    let f = stack(Forks.Finder)
-    let to = stack(Pourings.Rows)
-    let body = stack(Pir.Body)
-    if not Pir.show(of = &m, function = one, to = &body) or not is_taken(one, &body, has_secret) { continue }
-    f.room.open(&arena.source)
-    if Forks.run(&f, &m, body, &to) {
-      body.steps = to.steps.used()
-      body.values = to.values.used()
-      body.regions = to.regions.used()
-      body.operands = to.operands.used()
-      body.numbers = to.numbers.used()
-      body.names = to.names.used()
-      takes(&m, &rows, at, &body)
-    }
-    fits = fits and not f.room.short
-    arena.reset(to = 0)
-  }
-  arena.close()
-  return fits and not notes.short and not rows.short
+/// Of each symbol of [m] whether what it names takes or gives a secret, in memory of [room].
+export positional fn secrets(m: &Pir.Module, room: &Supplies.Supply) -> [bool] {
+  let callees: &[Scouting.Callee] = room.zeros(m.symbols.count)
+  let has_secret: &[bool] = room.zeros(m.symbols.count)
+  finds(&m, &room, callees, has_secret)
+  return has_secret
 }
 
 // So many places behind its parameters are said of a function apart. Of one with more it is only said behind which.

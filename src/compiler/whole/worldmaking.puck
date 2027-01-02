@@ -28,7 +28,6 @@
 module Worldmaking
 import Arenas
 import Blueprints
-import ByBlock
 import BuildCaches
 import CodeMaps
 import CardTarget
@@ -64,6 +63,7 @@ import Relied
 import Retelling
 import Said
 import Sha256
+import Shaping
 import SourceDigests
 import Sourcing
 import Spans
@@ -1942,12 +1942,8 @@ positional fn native_code(
   let why = stack(Texts.Writer(to = stack([u8; 4096])))
   // Until here the steps are those of the versions, unless a pass made them anew.
   Edited.own_rows(&v.o.room, &m)
-  if not ByBlock.run(&m, roots, &v.o.room, &system(&w)[0], &why) {
+  if not Shaping.run(&m, &v.o.room, &system(&w)[0], Shaping.Order(roots = roots, crew = order.crew), &why) {
     return refuse(&w, sheet.name, Texts.shortened(w = &why))
-  }
-  // One step of the branches that ask one number, behind all that changes steps.
-  if not Polishing.ways(&m, &v.o.room, &system(&w)[0]) {
-    return refuse(&w, sheet.name, no_memory)
   }
   if w.universal {
     for target in stack([Targets.Which.x64_wide, .arm64]) {
@@ -2341,8 +2337,9 @@ positional fn stage_image(
     return refuse(&w, module, Polishing.lacks_words(&did))
   }
   w.untaken = w.room.joined([w.untaken, did.untaken])
-  if not ByBlock.run(&m, roots, &rows, &by, &told) { return refuse(&w, module, Texts.shortened(w = &told)) }
-  if not Polishing.ways(&m, &rows, &by) { return refuse(&w, module, no_memory) }
+  if not Shaping.run(&m, &rows, &by, Shaping.Order(roots = roots), &told) {
+    return refuse(&w, module, Texts.shortened(w = &told))
+  }
   let l = stack(Placing.Linker)
   var whom = goal(order)
   whom.wider = true
