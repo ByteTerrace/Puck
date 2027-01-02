@@ -44,9 +44,8 @@ const proved: [[u8]] = ["verdicts", "names", "lines", "trials", "lock"]
 positional fn sort_of(name: [u8]) -> Sort {
   // Such a name has the number between that says when it was begun.
   if Texts.ends_with(text = name, end = ".new") {
-    var at = sat(length(name) - 4)
-    let end = at
-    while at > 0 and Texts.is_digit(c = name[(at - 1)]) bound name_bytes * 2 { at -= 1 }
+    let end = sat(length(name) - 4)
+    let at = length(Texts.trimmed_end_where(name[0..end], (c) { Texts.is_digit(c = c) }))
     let is_begun = at != end and name[sat(at - 1)] == '.'
     return if is_begun and named(name[0..sat(at - 1)]) != .other then .draft else .other
   }
@@ -78,6 +77,14 @@ example {
   sort_of(more[0..71]) == .draft
   more[64] = 'x'
   sort_of(more[0..71]) == .other
+  // A stray file can have any number of digits.
+  let long = stack([u8; 213])
+  long = '1'
+  Views.copy(to = &long, from = "verdicts.")
+  Views.copy(to = &long[209..], from = ".new")
+  sort_of(long) == .draft
+  long[0] = 'x'
+  sort_of(long) == .other
 }
 
 struct Options { days: u64 has_days: bool removes: bool }
