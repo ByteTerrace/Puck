@@ -1,0 +1,2 @@
+// The website as an app in a window of a desktop.
+program PuckApp { entry App bind Stage = Desktop bind Panes = DesktopPanes }

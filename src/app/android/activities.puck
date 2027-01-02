@@ -10,8 +10,10 @@
 /// both share, and the system goes on. Three messages take something away: the window, the queue of touches, and the
 /// app itself. The system wants it back when its call returns, so for these its thread waits until the one of the work
 /// has let go of it, which [next] does before it gives the message.
-module Activities
+module Activities implements Stage
 import Float32
+import Javas
+import Stages
 import Startup
 import Supplies
 import Texts
@@ -78,9 +80,6 @@ unsafe {
 // The places in `ANativeActivity` (android/native_activity.h), on a processor with addresses of 64 bits.
 const callbacks_at = 0
 /// Those of the machine for Java, of its environment on the thread of the system, and of the activity as Java has it.
-export const machine_at = 8
-export const environment_at = 16
-export const object_at = 24
 const own_folder_at = 32
 const instance_at = 56
 const assets_at = 64
@@ -107,61 +106,20 @@ enum Call: u32 {
 
 // ---- What the work hears
 
-/// What [next] tells.
-export enum What: u32 {
-  none = 0
-  window = 1          /// There is a window to draw in ([App.window]), or it has another size.
-  no_window = 2       /// There is none any more.
-  content = 3         /// What bars and the keyboard leave free of the window has moved ([App.content]).
-  redraw = 4          /// The system wants the picture again.
-  settings = 5        /// Day or night, the density or a language has changed ([App.density], [App.is_night]).
-  resumed = 6         /// The user looks at the app,
-  paused = 7          /// or at something else. The system can end the process from here on without a word.
-  end = 8             /// The app is to end. Return from the work.
-  touch = 9           /// A finger, a pen or a mouse ([App.touch]).
-  key = 10            /// A key ([App.key]).
-  queue = 11          /// Touches and keys come from here on, or no more of them. Nobody is told of these two.
-  no_queue = 12
-  /// The app is on the screen from here on,
-  started = 13
-  /// or not any more. What goes on meanwhile costs the user's battery, and the system can end the process.
-  stopped = 14
+// What the thread of the system lays down for that of the work.
+struct Note { what: What at: ptr = unsafe { null } box: Stages.Box = Stages.Box() }
+
+// What the system tells, by number: what [Stages.What] has, and these beside it.
+enum What: u32 {
+  none = 0 window = 1 no_window = 2 content = 3 redraw = 4 settings = 5 resumed = 6 paused = 7 end = 8 touch = 9 key = 10
+  queue = 11 no_queue = 12 started = 13 stopped = 14
 }
-
-/// What a finger does, as `AMotionEvent_getAction` has it.
-export enum Does: u8 { down = 0 up = 1 moves = 2 cancelled = 3 hovers = 7 wheel = 8 }
-
-/// One finger, at a place of the window in pixels.
-export struct Touch {
-  does: Does = .moves
-  finger: i32 = 0
-  x: fixed64 = 0
-  y: fixed64 = 0
-  /// When it was there, in nanoseconds of the clock of [Startup.now] without the time asleep.
-  at: i64 = 0
-  /// How far a wheel was turned, in notches, more than 0 away from the user.
-  turned: fixed64 = 0
-}
-
-/// A key by its number (`android/keycodes.h`) and the keys that are held with it.
-export struct Key {
-  is_down: bool = false
-  code: u32 = 0
-  scan: u32 = 0
-  held: u32 = 0
-  device: i32 = 0
-}
-
-/// A part of the window, in pixels.
-export struct Box { left: i32 = 0 top: i32 = 0 past: i32 = 0 below: i32 = 0 }
-
-/// What the thread of the system lays down for that of the work.
-export struct Note { what: What at: ptr = unsafe { null } box: Box = Box() }
 
 const notes: u32 = 64
 
 /// The app, which lasts as long as the process.
-export struct App {
+struct App {
+  front: ptr                 // The [Stages.App] that this is a part of.
   activity: ptr              /// Its `ANativeActivity`.
   work: ptr
   looper: ptr
@@ -173,11 +131,11 @@ export struct App {
   window: ptr                /// The `ANativeWindow`, or `null`.
   queue: ptr
   formatted: ptr             // The window that has the form of the pixels of [paint].
-  content: Box               /// What is free of it, and no area before the system has said so.
+  content: Stages.Box        /// What is free of it, and no area before the system has said so.
   density: u32               /// The dots of an inch, 160 for one pixel of a page.
   is_night: bool             /// Whether the user has dark colors on.
-  touch: Touch
-  key: Key
+  touch: Stages.Touch
+  key: Stages.Key
   // The fingers of an event that are not told yet.
   event: ptr
   nth: u64
@@ -191,19 +149,20 @@ export struct App {
 unsafe { cell own }
 unsafe { foreign puck { fn work_of(app: ptr) } }
 
-/// The app of this process, or `null` before [embark].
-export unsafe fn own_app() -> ptr { return load(ptr, address(own)) }
+// The app of this process, or `null` before [embark].
+unsafe fn own_app() -> ptr { return load(ptr, address(own)) }
 
-/// Starts [work], an exported `fn(app: ptr)`, on a thread with a stack of [stack] bytes, for the app that the system
-/// began with [start]. It gets the address of the [App] in [memory], which has to be zeros and to stay. When [work]
+/// Starts [work] on a thread for the app that the system began with [start]. When it
 /// returns the app goes from the screen, and the process ends. Returns what `entry` is to return.
 export unsafe fn embark(start: ptr, memory: ptr, work: ptr, stack: u64) -> u32 {
   let activity = load(ptr, start)
-  let app = &App(memory)
+  let app = &App(address(Stages.App(memory).own))
+  if size(App) > size([u64; 16384]) { return 1 }
+  app.front = memory
   app.activity = activity
   app.work = work
-  store(ptr, address(own), memory)
-  store(ptr, activity + instance_at, memory)
+  store(ptr, address(own), address(app))
+  store(ptr, activity + instance_at, address(app))
   let calls = load(ptr, activity + callbacks_at)
   store(ptr, calls + 8 * u32(Call.started), address(on_started))
   store(ptr, calls + 8 * u32(Call.stopped), address(on_stopped))
@@ -218,7 +177,7 @@ export unsafe fn embark(start: ptr, memory: ptr, work: ptr, stack: u64) -> u32 {
   store(ptr, calls + 8 * u32(Call.queue_taken), address(on_no_queue))
   store(ptr, calls + 8 * u32(Call.content_moved), address(on_content))
   store(ptr, calls + 8 * u32(Call.settings_changed), address(on_settings))
-  let code = Threads.start(work = address(run), given = memory, stack = stack)
+  let code = Threads.start(work = address(run), given = address(app), stack = stack)
   if code != 0 {
     log("the system gives no thread\0")
     a_finish(activity = activity)
@@ -228,10 +187,7 @@ export unsafe fn embark(start: ptr, memory: ptr, work: ptr, stack: u64) -> u32 {
   return 0
 }
 
-/// Has [next] come back in the thread of the work, from any other one.
-export positional fn wake(app: &App) { unsafe { a_looper_wake(looper = app.looper) } }
-
-/// Writes a line to the log of the system, where `adb logcat -s puck` shows it. [text] ends with a NUL.
+/// `adb logcat -s puck` shows what this writes.
 export positional fn log(text: [u8]) {
   let level_info = 4
   let _ = unsafe { a_log(level = level_info, tag = "puck\0", text = address(text)) }
@@ -261,7 +217,7 @@ unsafe fn run(given: ptr) -> u32 {
   if not app.is_ending {
     // The system answers with the end. What it says on the way there is taken and not told.
     a_finish(activity = app.activity)
-    while not app.is_ending unbounded { let _ = next(&app, -1) }
+    while not app.is_ending unbounded { let _ = awaited(&app, -1) }
   }
   say_so(address(app.is_over))
   return 0
@@ -313,7 +269,7 @@ unsafe {
     fn on_no_queue(activity: ptr, queue: ptr) { lay(activity, Note(what = .no_queue), true) }
     fn on_settings(activity: ptr) { lay(activity, Note(what = .settings), false) }
     fn on_content(activity: ptr, box: ptr) {
-      let at = Box(
+      let at = Stages.Box(
         left = load(i32, box),
         top = load(i32, box + 4),
         past = load(i32, box + 8),
@@ -347,12 +303,9 @@ positional unsafe fn let_go_of_queue(app: &App) {
   app.queue = null
 }
 
-/// Waits up to [milliseconds] for something to happen, or without an end if that is less than 0, and returns what it
-/// was. Ask again with 0 until there is nothing more: many things can come at once.
-///
-/// At [What.no_window] the work has until it asks again to let go of all that it made for the window, such as a surface
-/// of Vulkan: the system takes the window back then.
-export positional fn next(app: &App, milliseconds: i32) -> What {
+// At [What.no_window] the work has until it asks again to let go of all that it made for the window, such as a surface
+// of Vulkan: the system takes the window back then.
+positional fn awaited(app: &App, milliseconds: i32) -> What {
   unsafe {
     if app.is_told { settle(&app) }
     let first = looked(&app)
@@ -413,6 +366,15 @@ const action_bits = 0xFF
 const finger_down = 5
 const finger_up = 6
 const wheel_axis = 9
+const key_back = 4
+// The bits of the keys that are held, as the system has them (`AMETA_SHIFT_ON` and the others).
+positional fn held_of(bits: u32) -> Stages.Held {
+  return (if bits & 1 != 0 then Stages.Held.shift else .none)
+      | (if bits & 2 != 0 then .alt else .none)
+      | (if bits & 0x1000 != 0 then .control else .none)
+      | (if bits & 0x10000 != 0 then .super else .none)
+}
+
 // What goes to the system, which shows how loud it is.
 const volume_keys: [i32] = [24, 25, 164]
 
@@ -430,12 +392,11 @@ positional unsafe fn heard(app: &App) -> What {
       let is_ours = sort == of_key and not any(for one in volume_keys { one == code })
       if is_ours {
         // A key that stays down comes again and again with the same action.
-        app.key = Key(
+        app.key = Stages.Key(
           is_down = a_key_action(event = event) == 0,
-          code = wrap(u32(code)),
-          scan = wrap(u32(a_key_scan(event = event))),
-          held = wrap(u32(a_key_meta(event = event))),
-          device = a_event_device(event = event),
+          place = wrap(u32(a_key_scan(event = event))),
+          held = held_of(wrap(u32(a_key_meta(event = event)))),
+          is_back = code == key_back,
         )
       }
       a_queue_done(queue = app.queue, event = event, handled = if is_ours then 1 else 0)
@@ -460,7 +421,7 @@ positional unsafe fn touched(app: &App) -> bool {
   let nth: u64 = if is_one then wrap(u64(wrap(u32(action)) >> 8)) else app.nth
   if app.nth >= (if is_one then 1 else many) or nth >= many { return false }
   app.nth += 1 else { return false }
-  app.touch = Touch(
+  app.touch = Stages.Touch(
     does = match does {
       0, finger_down { .down }
       1, finger_up { .up }
@@ -484,14 +445,12 @@ positional fn pixels(n: float32) -> fixed64 {
   return fixed64(steps) / 256
 }
 
-/// The width and the height of the window in pixels, or nothing without one.
-export positional fn size(app: &App) -> i32x2 {
+positional fn size_of(app: &App) -> i32x2 {
   if unsafe { app.window == null } { return i32x2(0) }
   return unsafe { (a_window_wide(window = app.window), a_window_high(window = app.window)) }
 }
 
-/// Shows the keyboard of the screen, or puts it away.
-export positional fn show_keyboard(app: &App, is_shown: bool) {
+positional fn set_keyboard(app: &App, is_shown: bool) {
   unsafe {
     if is_shown {
       a_keyboard(activity = app.activity, flags = 0)
@@ -501,14 +460,14 @@ export positional fn show_keyboard(app: &App, is_shown: bool) {
   }
 }
 
-/// The folder in which the app keeps its files, which nobody else can read. It goes when the app is uninstalled.
-export positional fn own_folder(app: &App) -> [u8] {
+// Nobody else can read what lies there, and it goes when the app is uninstalled.
+positional fn files_of(app: &App) -> [u8] {
   return unsafe { text_at(load(ptr, app.activity + own_folder_at)) }
 }
 
-/// The folder of the programs that came with the package, which the system lays out when it installs the app. Only from
-/// there an app may start a program of its own.
-export positional fn library_folder(app: &App) -> [u8] {
+// The folder of the programs that came with the package, which the system lays out when it installs the app. Only from
+// there an app may start a program of its own.
+positional fn library_folder(app: &App) -> [u8] {
   // `Dl_info`, whose first word is the path of the file that the function came from.
   let found = stack([ptr; 4])
   if unsafe { c_where(at = address(on_resumed), to = address(found)) == 0 } { return "" }
@@ -516,9 +475,7 @@ export positional fn library_folder(app: &App) -> [u8] {
   return path[0..(Texts.last_position(path, '/') else 0)]
 }
 
-/// Reads the file [name] from the folder `assets` of the package into [room]. [name] ends with a NUL. Returns `none` if
-/// the package has no such file.
-export positional fn asset(app: &App, name: [u8], room: &Supplies.Supply) -> [u8]? {
+positional fn asset_of(app: &App, name: [u8], room: &Supplies.Supply) -> [u8]? {
   unsafe {
     let at_once = 3
     let file = a_file_open(assets = load(ptr, app.activity + assets_at), name = address(name), mode = at_once)
@@ -542,11 +499,11 @@ export positional fn asset(app: &App, name: [u8], room: &Supplies.Supply) -> [u8
 // `ANativeWindow_Buffer` (android/native_window.h).
 struct Buffer { wide: i32 high: i32 row: i32 format: i32 bits: ptr rest: [u32; 6] }
 
-/// Calls [draw] with the pixels of the window, row by row from the top, each as `0xAABBGGRR`, and shows what it makes
-/// of them. A row has [row] pixels, of which the window shows the first [size].x. What is outside the area [dirty] is
-/// there from the picture before; [draw] gets the area that it has to draw, which can be larger. Returns `false`
-/// without a window.
-export positional fn paint(app: &App, dirty: Box, draw: fn(pixels: &[u32], row: u32, size: i32x2, area: Box)) -> bool {
+positional fn painted(
+  app: &App,
+  dirty: Stages.Box,
+  draw: fn(pixels: &[u32], row: u32, size: i32x2, area: Stages.Box),
+) -> bool {
   if unsafe { app.window == null } { return false }
   let buffer = stack(Buffer)
   let area = stack(dirty)
@@ -573,3 +530,60 @@ positional unsafe fn text_at(at: ptr) -> [u8] {
   while load(u8, at + count) != 0 bound longest_path { count += 1 }
   return view_from_pointer([u8], at, count)
 }
+
+// ---- The stage
+
+positional unsafe fn own_of(app: &Stages.App) -> ptr { return address(app.own) }
+
+export positional fn next(app: &Stages.App, milliseconds: i32) -> Stages.What {
+  let a = unsafe { &App(own_of(&app)) }
+  let what = awaited(&a, milliseconds)
+  app.has_window = unsafe { a.window != null }
+  app.size = size_of(&a)
+  app.content = a.content
+  app.density = a.density
+  app.is_night = a.is_night
+  app.touch = a.touch
+  app.key = a.key
+  return match what {
+    none, resumed, paused, queue, no_queue { .none }
+    window { .window }
+    no_window { .no_window }
+    content { .content }
+    redraw { .redraw }
+    settings { .settings }
+    end { .end }
+    touch { .touch }
+    key { .key }
+    started { .started }
+    stopped { .stopped }
+  }
+}
+export positional fn wake(app: &Stages.App) { unsafe { a_looper_wake(looper = App(own_of(&app)).looper) } }
+export positional fn show_keyboard(app: &Stages.App, is_shown: bool) {
+  set_keyboard(unsafe { &App(own_of(&app)) }, is_shown)
+}
+export positional fn own_folder(app: &Stages.App, room: &Supplies.Supply) -> [u8] {
+  return files_of(unsafe { &App(own_of(&app)) })
+}
+export positional fn program(app: &Stages.App, name: [u8], room: &Supplies.Supply) -> [u8] {
+  return room.joined([library_folder(unsafe { &App(own_of(&app)) }), "/lib", name, ".so\0"])
+}
+export positional fn asset(app: &Stages.App, name: [u8], room: &Supplies.Supply) -> [u8]? {
+  return asset_of(unsafe { &App(own_of(&app)) }, name, &room)
+}
+export positional fn open_link(app: &Stages.App, link: [u8]) -> bool {
+  return unsafe { Javas.open_link(App(own_of(&app)).activity, link) }
+}
+export positional fn paint(
+  app: &Stages.App,
+  dirty: Stages.Box,
+  draw: fn(pixels: &[u32], row: u32, size: i32x2, area: Stages.Box),
+) -> bool {
+  return painted(unsafe { &App(own_of(&app)) }, dirty, (pixels, row, size, area) {
+    draw(pixels = &pixels, row = row, size = size, area = area)
+  })
+}
+
+/// The `ANativeWindow` of the app, or `null`.
+export positional unsafe fn window_of(app: &Stages.App) -> ptr { return App(own_of(&app)).window }

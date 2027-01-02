@@ -1,9 +1,9 @@
 /// What a finger on the screen means for a page, as a browser on a phone takes it: a finger that stays where it came
 /// down presses what is there when it goes up, and one that moves takes the page along, which then glides on by itself.
 module Fingers
-import Activities
 import Placements
 import Powers
+import Stages
 
 // How far a finger moves, in pixels of a page, before it is no press any more (`ViewConfiguration`, `TOUCH_SLOP`).
 const slop: fixed64 = 8
@@ -63,7 +63,7 @@ positional fn given(at: fixed64x2, down: bool, up: bool) -> Press { return Press
 
 /// Takes a [touch] at [at] in pixels of a page. [holds] says whether what lies there is moved by the finger itself, and
 /// [clock] is the time for [glide], which need not be that of the touches.
-export fn hear(f: &Finger, touch: Activities.Touch, at: fixed64x2, holds: bool, clock: i64) -> Step {
+export fn hear(f: &Finger, touch: Stages.Touch, at: fixed64x2, holds: bool, clock: i64) -> Step {
   let now = touch.at / ns_in_ms
   match touch.does {
     down {
@@ -115,7 +115,7 @@ export fn hear(f: &Finger, touch: Activities.Touch, at: fixed64x2, holds: bool, 
       return if was == .none then .none else .lets_go
     }
     wheel { return rolled(&f, clamp(touch.turned, -100, 100) * -48) }
-    hovers { return .none }
+    hovers, leaves { return .none }
   }
 }
 
@@ -208,29 +208,29 @@ example {
   // A third of the time takes the page most of the way.
   spline(0.35) > 0.6 and spline(0.35) < 0.9
   let f = stack(Finger)
-  let down = Activities.Touch(does = .down, at = 0)
+  let down = Stages.Touch(does = .down, at = 0)
   hear(f = &f, touch = down, at = (10, 100), holds = false, clock = 25) == .none
-  let up = Activities.Touch(does = .up, at = 50 * ns_in_ms)
+  let up = Stages.Touch(does = .up, at = 50 * ns_in_ms)
   hear(f = &f, touch = up, at = (10, 101), holds = false, clock = 25) == .does(given((10, 101), true, true))
   // A finger that goes up the screen takes the page down, and it glides on.
   hear(f = &f, touch = down, at = (10, 400), holds = false, clock = 25) == .none
   hear(
     f = &f,
-    touch = Activities.Touch(does = .moves, at = 10 * ns_in_ms),
+    touch = Stages.Touch(does = .moves, at = 10 * ns_in_ms),
     at = (10, 380),
     holds = false,
     clock = 25,
   ) == .lets_go
   hear(
     f = &f,
-    touch = Activities.Touch(does = .moves, at = 20 * ns_in_ms),
+    touch = Stages.Touch(does = .moves, at = 20 * ns_in_ms),
     at = (10, 360),
     holds = false,
     clock = 25,
   ) == .scrolls(Roll(at = (10, 400), steps = 20 * Placements.step))
   hear(
     f = &f,
-    touch = Activities.Touch(does = .up, at = 25 * ns_in_ms),
+    touch = Stages.Touch(does = .up, at = 25 * ns_in_ms),
     at = (10, 360),
     holds = false,
     clock = 25,

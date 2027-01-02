@@ -1,7 +1,10 @@
 /// What Android has for Java alone. An app without Java calls it through the environment of the machine that runs it
 /// (Java Native Interface).
 module Javas
-import Activities
+
+// Of an `ANativeActivity` (android/native_activity.h).
+const machine_at = 8
+const object_at = 24
 
 // The functions of the machine for Java and of its environment, by their places there (jni.h).
 unsafe {
@@ -45,16 +48,16 @@ positional unsafe fn threw(java: ptr) -> bool {
 
 /// Has another app open the web address [link], which ends in a NUL: the browser of the user, or whoever is there for
 /// it. Returns `false` if nobody is.
-export positional fn open_link(app: &Activities.App, link: [u8]) -> bool {
+export positional unsafe fn open_link(activity: ptr, link: [u8]) -> bool {
   unsafe {
-    let machine = load(ptr, app.activity + Activities.machine_at)
+    let machine = load(ptr, activity + machine_at)
     let place = stack([ptr; 1])
     if j_attach(at = function(machine, attach_at), machine = machine, to = address(place), arguments = null) != 0 {
       return false
     }
     let java = place[0]
     if j_frame(at = function(java, frame_at), environment = java, room = 16) != 0 { return not threw(java) and false }
-    let is_open = opened(java, load(ptr, app.activity + Activities.object_at), link)
+    let is_open = opened(java, load(ptr, activity + object_at), link)
     let _ = threw(java)
     let _ = j_end_frame(at = function(java, end_frame_at), environment = java, result = null)
     return is_open

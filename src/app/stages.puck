@@ -1,0 +1,79 @@
+/// What the app and the system that it runs on tell each other ([Stage], [Panes]), the same on a phone and on a desktop.
+module Stages
+
+/// What [Stage.next] tells.
+export enum What: u32 {
+  none = 0
+  window = 1          /// There is a window to draw in ([App.has_window]), or it has another size.
+  no_window = 2       /// There is none any more.
+  content = 3         /// What bars and the keyboard leave free of the window has moved ([App.content]).
+  redraw = 4          /// The system wants the picture again.
+  settings = 5        /// Day or night, the density or a language has changed ([App.density], [App.is_night]).
+  end = 8             /// The app is to end. Return from the work.
+  touch = 9           /// A finger, a pen or a mouse ([App.touch]).
+  key = 10            /// A key ([App.key]).
+  /// The user wrote [App.letter].
+  letter = 11
+  /// The app is on the screen from here on,
+  started = 13
+  /// or not any more. What goes on meanwhile costs the user's battery, and the system can end the process.
+  stopped = 14
+}
+
+/// What a finger does, or the mouse.
+export enum Does: u8 { down = 0 up = 1 moves = 2 cancelled = 3 hovers = 7 wheel = 8 leaves = 9 }
+
+/// One finger, at a place of the window in pixels.
+export struct Touch {
+  does: Does = .moves
+  finger: i32 = 0
+  x: fixed64 = 0
+  y: fixed64 = 0
+  /// When it was there, in nanoseconds of the clock of [Startup.now] without the time asleep.
+  at: i64 = 0
+  /// How far a wheel was turned, in notches, more than 0 away from the user.
+  turned: fixed64 = 0
+  /// Whether this is a mouse, which has a place also while nothing is pressed.
+  is_mouse: bool = false
+  /// Which button of the mouse: 0 the left one, 1 the middle one and 2 the right one.
+  button: u8 = 0
+}
+
+/// The keys that are held with another one.
+export flags Held: u8 { none = 0 shift = 1 control = 2 alt = 4 super = 8 }
+
+/// A key by the place that it has on a keyboard, in the numbers of Linux (`input-event-codes.h`).
+export struct Key {
+  is_down: bool = false
+  place: u32 = 0
+  held: Held = .none
+  /// Whether it goes back, as the system understands it: the gesture or the button of a phone.
+  is_back: bool = false
+}
+
+/// A part of the window, in pixels.
+export struct Box { left: i32 = 0 top: i32 = 0 past: i32 = 0 below: i32 = 0 }
+
+/// The app, as long as the process lasts. It has to stay where it is.
+export struct App {
+  has_window: bool
+  size: i32x2                /// The width and the height of the window in pixels.
+  content: Box               /// What bars and the keyboard leave free of it.
+  density: u32               /// The dots of an inch, 160 for one pixel of a page.
+  is_night: bool             /// Whether the user has dark colors on.
+  has_mouse: bool            /// Whether what points is as fine as a mouse.
+  touch: Touch
+  key: Key
+  letter: u32
+  /// What the system needs beside that, which only its own module reads.
+  own: [u64; 16384]
+}
+
+/// What a world says, as a page of the web has it: an output, or that something is wrong.
+export enum Kind: u8 { output = 1 wrong = 2 }
+
+/// Where a world in a page stands.
+export enum State: u32 { none = 0 runs = 1 over = 2 }
+
+/// A world in a page ([Panes]), or a place for one. It has to stay where it is.
+export struct Pane { own: [u64; 4096] }

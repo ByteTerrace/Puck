@@ -1,0 +1,282 @@
+/// The app in a window of a desktop: Linux and Windows. What the window does comes from [Faces], which each of them has.
+module Desktop implements Stage
+import Devices
+import Durations
+import Faces
+import FileSystem
+import Os
+import Pages
+import Services
+import Stages
+import Startup
+import Supplies
+import SystemErrors
+import Texts
+import Threads
+import Utf8
+
+const first_wide: i32 = 1180
+const first_high: i32 = 800
+// The most pixels of a window, for which addresses are kept. Memory goes to what is touched of them.
+const most_pixels: u64 = 1 << 26
+const most_file: u64 = 1 << 28
+const ring_bytes: u64 = size(Devices.Ring)
+// A thread that has something for the page does not wake a window, so nobody waits longer than this.
+const longest_wait: u32 = 10
+
+struct Own {
+  face: Faces.Face
+  ring: Devices.Ring
+  start: ptr
+  // What the page drew, as it draws, and the same as the window takes it.
+  drawn: ptr
+  given: ptr
+  held: Stages.Held
+  x: i32
+  y: i32
+  is_told: bool              // Whether the page knows of the window.
+  is_awake: u32
+}
+
+positional unsafe fn own_of(app: &Stages.App) -> ptr { return address(app.own) }
+
+unsafe { foreign puck { fn work_of(app: ptr) } }
+
+export positional unsafe fn embark(start: ptr, memory: ptr, work: ptr, stack: u64) -> u32 {
+  if size(Own) > size([u64; 16384]) { return 1 }
+  let app = &Stages.App(memory)
+  let own = &Own(own_of(&app))
+  own.start = start
+  let system = stack(Pages.System)
+  Startup.open_memory(start = start, to = &system)
+  let bytes = Pages.whole(bytes = most_pixels * 8) else { return 1 }
+  own.drawn = system.reserve(bytes)
+  if own.drawn == null or not system.commit(at = own.drawn, bytes = bytes) { return 1 }
+  own.given = own.drawn + most_pixels * 4
+  own.ring.open(Startup.now())
+  if not Faces.open(&own.face, "Puck", first_wide, first_high) {
+    log("there is no desktop to open a window on\n\0")
+    return 1
+  }
+  app.density = min(own.face.scale, 960) * 160 / 96
+  app.has_mouse = true
+  work_of(at = work, app = memory)
+  Faces.close(&own.face)
+  return 0
+}
+
+export positional fn next(app: &Stages.App, milliseconds: i32) -> Stages.What {
+  let own = unsafe { &Own(own_of(&app)) }
+  if not own.is_told {
+    own.is_told = true
+    Faces.reveal(&own.face, true)
+    app.has_window = true
+    take_size(&app, own)
+    return .window
+  }
+  let began = Os.timer()
+  while true unbounded {
+    while own.ring.taken.value != own.ring.written.read() unbounded {
+      let event = own.ring.events[own.ring.taken.value % Devices.events_most]
+      own.ring.taken.publish(wrap(own.ring.taken.value + 1))
+      let what = heard(&app, &own, event)
+      if what != .none { return what }
+    }
+    if not own.face.is_painted { own.face.is_painted = true return .redraw }
+    if unsafe { atomic_exchange(u32, address(own.is_awake), 0) != 0 } { return .none }
+    let now = Os.timer()
+    let gone = now.since(began).whole_milliseconds()
+    if milliseconds >= 0 and gone >= u32(max(milliseconds, 0)) and milliseconds != 0 { return .none }
+    let rest = if milliseconds < 0 then u64(longest_wait) else min(u32(max(milliseconds, 0)) - min(gone, u32(max(milliseconds, 0))), longest_wait)
+    Faces.pump(&own.face, &own.ring, now.plus(Durations.milliseconds(rest)))
+    if milliseconds == 0 and own.ring.taken.value == own.ring.written.read() and own.face.is_painted { return .none }
+  }
+  return .none
+}
+
+positional fn take_size(app: &Stages.App, own: Own) {
+  app.size = (own.face.wide, own.face.high)
+  app.content = Stages.Box(past = own.face.wide, below = own.face.high)
+}
+
+const left_shift = 42
+const right_shift = 54
+const left_control = 29
+const right_control = 97
+const left_alt = 56
+const right_alt = 100
+const left_super = 125
+const right_super = 126
+
+positional fn held_by(place: u32) -> Stages.Held {
+  return match place {
+    left_shift, right_shift { .shift }
+    left_control, right_control { .control }
+    left_alt, right_alt { .alt }
+    left_super, right_super { .super }
+    else { .none }
+  }
+}
+
+positional fn heard(app: &Stages.App, own: &Own, event: Devices.Event) -> Stages.What {
+  let at = i64(Startup.now() & 0x7FFFFFFFFFFFFFFF)
+  match event.kind {
+    window {
+      if event.code == u16(Devices.Told.close) { return .end }
+      if event.code == u16(Devices.Told.size) { take_size(&app, own) return .window }
+      if event.code == u16(Devices.Told.blur) { own.held = .none }
+      return .none
+    }
+    key {
+      let is_down = event.value != 0
+      let bit = held_by(event.code)
+      if bit != .none { own.held = if is_down then own.held | bit else own.held & ~bit }
+      app.key = Stages.Key(is_down = is_down, place = event.code, held = own.held)
+      return .key
+    }
+    text {
+      let bytes = stack([u8; 4])
+      for k in 0..4u32 { bytes[k] = wrap(u8(wrap(u32(event.value)) >> (8 * k))) }
+      app.letter = Utf8.decode(bytes = bytes[0..min(event.code, 4)], at = 0).scalar
+      return .letter
+    }
+    pointer {
+      if event.code == u16(Devices.Pointer.place) {
+        own.x = wrap(i16(wrap(u16(wrap(u32(event.value))))))
+        own.y = event.value >> 16
+      }
+      let is_wheel = event.code == u16(Devices.Pointer.wheel)
+      if not is_wheel and event.code != u16(Devices.Pointer.place) { return .none }
+      app.touch = Stages.Touch(
+        does = if is_wheel then .wheel else .moves,
+        x = own.x,
+        y = own.y,
+        at = at,
+        turned = if is_wheel then fixed64(event.value) / Devices.wheel_step else 0,
+        is_mouse = true,
+      )
+      return .touch
+    }
+    pointer_button {
+      app.touch = Stages.Touch(
+        does = if event.value != 0 then .down else .up,
+        x = own.x,
+        y = own.y,
+        at = at,
+        is_mouse = true,
+        button = if event.code == 2 then 2 else if event.code == 3 then 1 else 0,
+      )
+      return if event.code <= 3 then .touch else .none
+    }
+    contact {
+      let phase = (event.code >> 10) & 3
+      app.touch = Stages.Touch(
+        does = if phase == 0 then .down else if phase == 1 then .moves else if phase == 2 then .up else .cancelled,
+        finger = event.code & 63,
+        x = event.value & 0xFFFF,
+        y = event.value >> 16,
+        at = at,
+      )
+      return .touch
+    }
+    else { return .none }
+  }
+}
+
+export positional fn wake(app: &Stages.App) {
+  unsafe { atomic_exchange(u32, address(Own(own_of(&app)).is_awake), 1) }
+}
+
+export positional fn log(text: [u8]) {
+  let _ = Os.warn(text = text[0..sat(length(text) - 1)])
+  let _ = Os.warn(text = "\n")
+}
+
+export positional fn show_keyboard(app: &Stages.App, is_shown: bool) { }
+
+positional fn variable(own: Own, name: [u8], room: &Supplies.Supply) -> [u8] {
+  let to: &[u8] = room.zeros(4096)
+  let said = unsafe { Startup.variable(start = own.start, name = name, to = &to) }
+  return if said.code == 0 then (to[0..said.value] else "") else ""
+}
+
+positional fn folder_of_program(own: Own, room: &Supplies.Supply) -> [u8] {
+  let to: &[u8] = room.zeros(4096)
+  let said = unsafe { Startup.own_path(start = own.start, to = &to) }
+  let path = if said.code == 0 then (to[0..said.value] else "") else ""
+  return path[0..(Texts.last_position(path, '/') else (Texts.last_position(path, '\\') else 0))]
+}
+
+// Where a desktop wants an app to keep its files: the first of these variables that there is, with what comes behind it.
+struct Kept { name: [u8] more: [u8] }
+const places: [Kept] = [
+  Kept(name = "PUCK_HOME", more = ""),
+  Kept(name = "LOCALAPPDATA", more = "/Puck"),
+  Kept(name = "XDG_DATA_HOME", more = "/puck"),
+  Kept(name = "HOME", more = "/.local/share/puck")
+]
+
+export positional fn own_folder(app: &Stages.App, room: &Supplies.Supply) -> [u8] {
+  let own = unsafe { &Own(own_of(&app)) }
+  for one in places {
+    let at = variable(own, one.name, &room)
+    if at != "" { return room.joined([at, one.more]) }
+  }
+  return "."
+}
+
+export positional fn program(app: &Stages.App, name: [u8], room: &Supplies.Supply) -> [u8] {
+  let own = unsafe { &Own(own_of(&app)) }
+  return room.joined([folder_of_program(own, &room), "/", name, Os.suffix, "\0"])
+}
+
+export positional fn asset(app: &Stages.App, name: [u8], room: &Supplies.Supply) -> [u8]? {
+  let own = unsafe { &Own(own_of(&app)) }
+  let why = stack(SystemErrors.Failure)
+  let path = room.joined([folder_of_program(own, &room), "/assets/", name[0..sat(length(name) - 1)]])
+  return FileSystem.read(path, most_file, &room, &why)
+}
+
+export positional fn open_link(app: &Stages.App, link: [u8]) -> bool {
+  return Faces.open_link(link[0..sat(length(link) - 1)])
+}
+
+export positional fn paint(
+  app: &Stages.App,
+  dirty: Stages.Box,
+  draw: fn(pixels: &[u32], row: u32, size: i32x2, area: Stages.Box),
+) -> bool {
+  let own = unsafe { &Own(own_of(&app)) }
+  let wide: u32 in 1..=8192 = clamp(app.size.x)
+  let high: u32 in 1..=8192 = clamp(app.size.y)
+  let pixels: &[u32] = unsafe { view_from_pointer(&[u32], own.drawn, u64(wide) * high) }
+  let area = Stages.Box(
+    left = clamp(dirty.left, 0, i32(wide)),
+    top = clamp(dirty.top, 0, i32(high)),
+    past = clamp(dirty.past, 0, i32(wide)),
+    below = clamp(dirty.below, 0, i32(high)),
+  )
+  if area.left >= area.past or area.top >= area.below { return true }
+  draw(pixels = &pixels, row = wide, size = (i32(wide), i32(high)), area = area)
+  // The window takes blue first.
+  let to: &[u32] = unsafe { view_from_pointer(&[u32], own.given, u64(wide) * high) }
+  for y in area.top..area.below {
+    let from = u64(u32(max(y, 0))) * wide
+    let line = pixels[from..][0..wide] else { break }
+    let out = &to[from..][0..wide] else { break }
+    for x in u32(max(area.left, 0))..u32(max(area.past, 0)) {
+      let c = line[x]
+      if x < length(out) { out[x] = (c & 0xFF00FF00) | ((c & 0xFF) << 16) | ((c >> 16) & 0xFF) }
+    }
+  }
+  Faces.present(
+    &own.face,
+    to,
+    i32(wide),
+    area.left,
+    area.top,
+    area.past - area.left,
+    area.below - area.top,
+  )
+  return true
+}

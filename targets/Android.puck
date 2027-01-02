@@ -13,4 +13,6 @@ target Android {
   bind Threads = LinuxThreads
   bind LinuxCalls = LinuxCallsArm64
   bind Network = Native
+  bind Stage = Activities
+  bind Panes = AndroidPanes
 }

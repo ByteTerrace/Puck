@@ -1,0 +1,16 @@
+/// Worlds in the pages of the app on a desktop.
+module DesktopPanes implements Panes
+import Stage
+import Stages
+import WebInput
+
+export positional unsafe fn begin(p: &Stages.Pane, app: &Stages.App, host: [u8], store: [u8], size: u32x2) -> bool {
+  return false
+}
+export positional unsafe fn show(p: &Stages.Pane, app: &Stages.App, place: Stages.Box, free: Stages.Box) { }
+export positional fn resize(p: &Stages.Pane, size: u32x2) { }
+export positional fn tell(p: &Stages.Pane, one: WebInput.Heard) { }
+export positional fn take_said(p: &Stages.Pane, does: fn(kind: Stages.Kind, text: [u8])) -> bool { return false }
+export positional fn state_of(p: &Stages.Pane) -> Stages.State { return .none }
+export positional unsafe fn end(p: &Stages.Pane, milliseconds: u32) -> bool { return true }
+export positional unsafe fn clear(p: &Stages.Pane) { }
