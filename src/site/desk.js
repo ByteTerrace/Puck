@@ -103,6 +103,7 @@ export function settings(at) {
     const hint = make(text, 'small', detail);
     hint.id = name + '-hint';
     const toggle = make(row, 'input');
+    toggle.name = name;
     toggle.type = 'checkbox';
     toggle.setAttribute('role', 'switch');
     toggle.setAttribute('aria-label', label);

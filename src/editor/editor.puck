@@ -2435,7 +2435,11 @@ positional fn show_area(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model,
   )
   if model.desk.documents[n].folds.count == 0 {
     let all = model.desk.documents[n].text.shown()
-    ui.area(.area, .typed, Parts.Field(value = all, entry = .code, label = label.shortened(), selection = now))
+    ui.area(
+      .area,
+      .typed,
+      Parts.Field(value = all, entry = .code, name = "source", label = label.shortened(), selection = now),
+    )
   } else {
     show_folded(&ui, model, n, label.shortened(), now)
   }
@@ -2498,7 +2502,7 @@ positional fn show_folded(
 ) {
   let room = stack([u8; EditorTexts.most_bytes])
   let all = EditorFolds.write(model.desk.documents[n].folds, model.desk.documents[n].text, &room)
-  ui.area(.area, .typed, Parts.Field(value = all, entry = .code, label = label, selection = now))
+  ui.area(.area, .typed, Parts.Field(value = all, entry = .code, name = "source", label = label, selection = now))
 }
 
 // ---- The picture of the whole text

@@ -1646,7 +1646,7 @@ positional fn bar_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
 positional fn files_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
   let scope = model.scope.shown()
   ui.group(.strip, () {
-    ui.pick(.scope, .browse, "", "Source files", () {
+    ui.pick(.scope, .browse, "source-scope", "Source files", () {
       ui.option("Compiler", "compiler", scope == "compiler")
       ui.option("Standard library", "std", scope == "std")
       ui.option("World files", "world", scope == "")
@@ -1659,7 +1659,13 @@ positional fn files_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
     ui.field(
       .filter,
       .filter,
-      Parts.Field(value = model.filter.shown(), entry = .search, hint = "Filter files", label = "Filter files"),
+      Parts.Field(
+        value = model.filter.shown(),
+        entry = .search,
+        name = "filter",
+        hint = "Filter files",
+        label = "Filter files",
+      ),
     )
   })
   ui.place(.build, "source-status")
@@ -1890,6 +1896,7 @@ positional fn talk_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
     let how = Parts.Field(
       value = model.panel.command.shown(),
       entry = .code,
+      name = "command",
       hint = "Type a command, such as help or check",
       label = "A command of the compiler",
     )

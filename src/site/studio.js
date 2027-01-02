@@ -37,12 +37,17 @@ class Failed extends Error {}
 function folders(hear, worldMenu) {
   const tree = document.querySelector('.desk .files'), filter = document.querySelector('.desk .filter');
   const scope = document.querySelector('.desk .scope'), opened = new Map();
+  // A sibling remains available even when the disclosure is closed.
+  const more = make(tree, 'button');
+  more.className = 'world-actions';
+  more.onclick = () => worldMenu(more);
   // The native picker puts :focus-visible on its selected option even on a mouse press.
   scope.addEventListener('pointerdown', () => scope.setAttribute('data-pointer', ''));
   scope.addEventListener('keydown', () => scope.removeAttribute('data-pointer'));
   const restore = file => {
     const chosen = file?.replace(/^\/(worlds\/)?/, '');
     const searching = !!filter.value.trim();
+    more.hidden = true;
     for (const folder of tree.querySelectorAll('details')) {
       const summary = folder.firstElementChild, parent = folder.parentElement;
       const path = (parent === tree ? '' : parent.dataset.path) + summary.textContent + '/';
@@ -51,19 +56,10 @@ function folders(hear, worldMenu) {
       const count = folder.querySelectorAll('.file-row').length;
       summary.title = path + ' · ' + count + (count === 1 ? ' file' : ' files');
       summary.dataset.count = String(count);
-      // The glyph is CSS so it never becomes part of the folder path.
-      const actions = summary.querySelector('.world-actions');
-      if (scope.value === 'world' && parent === tree) {
-        const more = actions ?? make(summary, 'button');
+      if (scope.value === 'world' && parent === tree && count) {
+        more.hidden = false;
         more.setAttribute('aria-label', 'Actions for ' + summary.textContent);
-        if (!actions) {
-          more.className = 'world-actions';
-          more.onclick = event => {
-            event.preventDefault();
-            worldMenu(more);
-          };
-        }
-      } else actions?.remove();
+      }
       if (chosen?.startsWith(path)) opened.set(key, true);
       folder.open = searching || (opened.get(key) ?? parent === tree);
     }
@@ -392,6 +388,7 @@ function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
     if (!open(document.querySelector('.world-button'), 'Switch world', 'worlds')) return;
     const current = at.picked();
     const search = make(menu, 'input');
+    search.name = 'world-search';
     search.type = 'search';
     search.onpointerdown = () => menu.setAttribute('data-pointer', '');
     search.placeholder = 'Find a world';
@@ -498,10 +495,10 @@ function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
   tree.parentElement.addEventListener('contextmenu', event => {
     if (browserMenu.checked || event.shiftKey) return;
     const point = event.clientX || event.clientY ? event : undefined;
-    const folder = event.target.closest('summary.folder:has(.world-actions)');
+    const folder = event.target.closest('.files:has(> .world-actions:not([hidden])) > details > summary.folder');
     if (folder) {
       event.preventDefault();
-      return worldMenu(folder.querySelector('.world-actions'), point);
+      return worldMenu(tree.querySelector('.world-actions'), point);
     }
     const row = event.target.closest('.source, .source-wrong');
     if (!row || row.disabled || !row.title) return;
