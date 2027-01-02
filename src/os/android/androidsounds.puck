@@ -1,0 +1,132 @@
+/// The loudspeaker of Android for [SoundWays], by AAudio (aaudio/AAudio.h). A world has no microphone.
+module AndroidSounds
+import SoundWays
+
+unsafe {
+  foreign c {
+    fn make_builder(out: ptr) -> i32
+    fn choose(builder: ptr, what: i32)
+    fn open_stream(builder: ptr, out: ptr) -> i32
+    fn drop_builder(builder: ptr) -> i32
+    fn do_it(stream: ptr) -> i32
+    fn set_size(stream: ptr, frames: i32) -> i32
+    fn count_of(stream: ptr) -> i64
+    fn write(stream: ptr, samples: ptr, frames: i32, wait: i64) -> i32
+  }
+}
+
+enum Entry: u32 {
+  builder = 0 direction = 1 channels = 2 rate = 3 format = 4 speed = 5 usage = 6 open = 7 drop = 8 start = 9 size = 10
+  written = 11 played = 12 write = 13 state = 14 close = 15
+}
+/// How many functions of `libaaudio.so` [begin] needs, which the caller puts into [SoundWays.Ways.entries] first.
+export const needs: u32 in 0..=SoundWays.entries_most = 16
+
+export positional unsafe fn name_of(nth: u32) -> ptr {
+  return match nth {
+    0 { "AAudio_createStreamBuilder" }
+    1 { "AAudioStreamBuilder_setDirection" }
+    2 { "AAudioStreamBuilder_setChannelCount" }
+    3 { "AAudioStreamBuilder_setSampleRate" }
+    4 { "AAudioStreamBuilder_setFormat" }
+    5 { "AAudioStreamBuilder_setPerformanceMode" }
+    6 { "AAudioStreamBuilder_setUsage" }
+    7 { "AAudioStreamBuilder_openStream" }
+    8 { "AAudioStreamBuilder_delete" }
+    9 { "AAudioStream_requestStart" }
+    10 { "AAudioStream_setBufferSizeInFrames" }
+    11 { "AAudioStream_getFramesWritten" }
+    12 { "AAudioStream_getFramesRead" }
+    13 { "AAudioStream_write" }
+    14 { "AAudioStream_getState" }
+    else { "AAudioStream_close" }
+  }
+}
+
+// The numbers of AAudio.
+const output = 0
+const as_float = 2
+const low_latency = 12
+const for_game = 14
+const starting = 3
+const started = 4
+
+// What the stream holds at most, and what it is to have ahead: 40 ms and 20 ms.
+const room_frames: i32 = 1920
+const ahead_frames: u32 = 960
+
+/// Has [w] use the loudspeaker of Android. Returns `false` if the system has no such library.
+export positional fn begin(w: &SoundWays.Ways) -> bool {
+  if not all(for i in 0..needs { unsafe { w.entries[i] != null } }) { return false }
+  w.target = ahead_frames
+  w.begun = true
+  unsafe { SoundWays.put(&w, .open, address(open)) }
+  unsafe { SoundWays.put(&w, .close, address(close)) }
+  unsafe { SoundWays.put(&w, .rest, address(rest)) }
+  unsafe { SoundWays.put(&w, .level, address(level)) }
+  unsafe { SoundWays.put(&w, .play, address(play)) }
+  return true
+}
+
+positional unsafe fn entry(w: SoundWays.Ways, which: Entry) -> ptr { return w.entries[u32(which)] }
+
+unsafe {
+  foreign puck {
+    fn open(ways: ptr, is_mic: u32) -> u32 {
+      if is_mic != 0 { return 0 }
+      let w = &SoundWays.Ways(ways)
+      let place = stack([ptr; 1])
+      if make_builder(at = entry(w, .builder), out = address(place)) != 0 { return 0 }
+      let builder = place[0]
+      choose(at = entry(w, .direction), builder = builder, what = output)
+      choose(at = entry(w, .channels), builder = builder, what = 2)
+      choose(at = entry(w, .rate), builder = builder, what = i32(SoundWays.block * 100))
+      choose(at = entry(w, .format), builder = builder, what = as_float)
+      choose(at = entry(w, .speed), builder = builder, what = low_latency)
+      choose(at = entry(w, .usage), builder = builder, what = for_game)
+      let code = open_stream(at = entry(w, .open), builder = builder, out = address(place))
+      let _ = drop_builder(at = entry(w, .drop), builder = builder)
+      if code != 0 { return 0 }
+      let s = &w.speaker
+      s.device = place[0]
+      let holds = set_size(at = entry(w, .size), stream = s.device, frames = room_frames)
+      s.frames = u32(clamp(holds, 0, 1 << 20))
+      return if s.frames != 0 and do_it(at = entry(w, .start), stream = s.device) == 0 then 1 else 0
+    }
+
+    fn close(ways: ptr, is_mic: u32) {
+      let w = &SoundWays.Ways(ways)
+      if is_mic != 0 { return }
+      if w.speaker.device != null { let _ = do_it(at = entry(w, .close), stream = w.speaker.device) }
+      w.speaker.device = null
+    }
+
+    // The stream has no event to wait for, so somebody looks every 3 ms.
+    fn rest(ways: ptr) -> u64 { return 3000000 }
+
+    // A stream that lost its device, as when somebody puts on headphones, is opened anew.
+    fn level(ways: ptr) -> i64 {
+      let w = &SoundWays.Ways(ways)
+      let s = &w.speaker
+      let state = do_it(at = entry(w, .state), stream = s.device)
+      if state != starting and state != started { return -1 }
+      let ahead = sat(
+        count_of(at = entry(w, .written), stream = s.device) - count_of(at = entry(w, .played), stream = s.device),
+      )
+      return max(ahead, 0)
+    }
+
+    fn play(ways: ptr, from: ptr, count: u32) {
+      let w = &SoundWays.Ways(ways)
+      let s = &w.speaker
+      let done = write(
+        at = entry(w, .write),
+        stream = s.device,
+        samples = from,
+        frames = i32(min(count, 1 << 20)),
+        wait = 0,
+      )
+      if done < 0 { SoundWays.lost(&w, false) }
+    }
+  }
+}

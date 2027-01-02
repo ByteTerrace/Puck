@@ -692,6 +692,11 @@ positional fn target_fields(p: &Program, c: &Composition) {
   let entry = field(&p, &c, "entry")
   let x64 = chip == "x86_64" and (isa == "baseline" or isa == "upper")
   let elf = abi == "sysv" and format == "elf" and entry == "exit"
+  // Android starts programs as Linux does, and loads an app into a process of its own, where `entry` is an event.
+  let android = chip == "arm64"
+      and isa == "baseline"
+      and abi == "sysv"
+      and ((format == "elf_android" and entry == "exit") or (format == "elf_app" and entry == "return"))
   let pe = abi == "win64" and (format == "pe_console" or format == "pe_gui") and entry == "exit"
   let web = chip == "wasm32" and abi == "web" and format == "wasm" and entry == "return" and isa == "baseline"
   let firmware = (chip == "x86_64" or chip == "arm64")
@@ -699,7 +704,7 @@ positional fn target_fields(p: &Program, c: &Composition) {
       and abi == "win64"
       and format == "pe_efi"
       and entry == "return"
-  if (x64 and (elf or pe)) or web or firmware { return }
+  if (x64 and (elf or pe)) or web or firmware or android { return }
   let why = p.room.joined([
     "Unsupported target combination for ", c.name, ": ", chip, " ", isa, " ", abi, " ", format, " ", entry
   ])
@@ -2355,9 +2360,10 @@ positional fn make_keys(p: &Program, to: &Vetted, by: &Pages.System) {
   }
   let joins = stack(Recalling.Joins)
   for n in 0..length(to.all_keys) {
-    // Where a call can hand over one place twice the memory check walks the body of the callee for it.
+    // Where a call can hand over one place twice the memory check walks the body of the callee for it, and asks there
+    // what is known of where views lie.
     let bodies = stack(Lists.List(u8))
-    if not Recalling.put_joined(&c, &room, &bodies, &joins, u32(n), u32(n) + 1, texts) { continue }
+    if not Recalling.put_joined_check(&c, &made.read, &bodies, &joins, u32(n), u32(n) + 1, texts) { continue }
     let key = Recalling.key(&c, &made, "check", to.of, u32(n), bodies.used())
     to.all_keys[n] = key else { break }
   }

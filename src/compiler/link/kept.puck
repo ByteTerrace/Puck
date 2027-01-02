@@ -42,6 +42,7 @@ export positional fn key_of(
     u32(u8(goal.platform)),
     if goal.executable then 1 else 0,
     if goal.returns then 1 else 0,
+    if goal.embarks then 1 else 0,
     if goal.wider then 1 else 0
   ])
   let shape = keys.key_of(&m, names, f, target)

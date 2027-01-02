@@ -1,0 +1,22 @@
+/// What runs first in a program that Android loads into the process of an app. The system looks up one function by its
+/// name in the library and calls it on the thread of the app's window (`android/native_activity.h`). `entry` takes one
+/// address, as for each other system, so this function puts what it got into two words and hands on where they lie.
+///
+/// It is steps in text, which go behind those of the program. Its name has a `'`, so no name of a source is one of
+/// them.
+module Embarking
+import Linked
+import Lists
+import Supplies
+
+/// The function that such a program begins with.
+export const first: [u8] = "embark'begin"
+
+/// Puts behind [to] the steps of the function, which calls [behind] with the address of three words: what
+/// [Linked.embark_takes] says. What `entry` returns is heard by nobody.
+export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), behind: [u8]) {
+  room.push_all(&to, "\nfn @embark'begin(%activity: ptr, %state: ptr, %size: u64) -> () effect node {\n")
+  room.push_all(&to, "  %words = stack 24\n  store %activity, %words + 0\n  store %state, %words + 8\n")
+  room.push_all(&to, "  store %size, %words + 16\n")
+  room.push_all(&to, room.joined(["  %made = call @", behind, "(%words) -> (u32)\n  return\n}\n"]))
+}

@@ -1,0 +1,274 @@
+/// Signs are small pictures made of lines, such as the one for a folder. They have the color of the text around them
+/// and are sharp at every size.
+///
+/// A path is written as in SVG: letters for what to do, each followed by its numbers. A browser draws it itself, and
+/// the drawn targets take the lines and bows that [each] finds in it.
+module Signs
+import Angles
+import Texts
+
+/// A sign, or none where the path is "". Its path lies in a square with the side [side].
+export struct Sign {
+  path: [u8] = ""
+  thick: fixed64 in 0..=100 = 1.75       /// How thick its lines are, or 0 for an area without an outline.
+  is_filled: bool = false                /// Whether the area in each of its lines is filled as well.
+  side: u32 in 1..=1024 = 24
+  turn: unit64 = 0                       /// How far it is turned around its middle, clockwise, in turns.
+}
+
+/// The arrow of [Styles.Style.arrow_from], while the details are closed and while they are open.
+export const arrows: [Sign; 2] = [
+  Sign(path = "m9 4.5 7.5 7.5L9 19.5", thick = 2.4),
+  Sign(path = "m4.5 9 7.5 7.5L19.5 9", thick = 2.4)
+]
+/// The side of that arrow in pixels.
+export const arrow_side: u32 = 13
+
+/// Returns the sign [number] of [all], from 1 on, or none for another number. Each sign is a line of text with its
+/// [Sign.thick], a blank and its [Sign.path], with a `*` in front if it [Sign.is_filled].
+export positional fn nth(all: [u8], number: u32) -> Sign {
+  if number == 0 { return Sign() }
+  let line = Texts.nth_part(all, '\n', number - 1)
+  let is_filled = (line[0] else ' ') == '*'
+  let r = stack(Reader(rest = if is_filled then (line[1..] else "") else line))
+  let thick = number_in(&r)
+  skip(&r)
+  return Sign(path = r.rest, thick = clamp(thick), is_filled = is_filled)
+}
+
+example {
+  let all: [u8] = "1.75 M12 5v14\n*0 M1 1h2v2Z"
+  nth(all, 1).path == "M12 5v14" and nth(all, 1).thick == 1.75 and not nth(all, 1).is_filled
+  nth(all, 2).path == "M1 1h2v2Z" and nth(all, 2).thick == 0 and nth(all, 2).is_filled
+  nth(all, 0).path == "" and nth(all, 3).path == ""
+}
+
+/// A line of a path. [begins] says that it does not go on from the line before, and [first] is where its part began.
+export struct Line {
+  from: fixed64x2
+  to: fixed64x2
+  first: fixed64x2
+  begins: bool
+}
+
+const most_steps: u32 = 4096
+// The lines that a curve or a quarter of a bow becomes.
+const pieces: u32 = 8
+
+// Where a path is read: its rest, and the command that goes on without a letter.
+struct Reader { rest: [u8] way: u8 = 0 }
+
+positional fn skip(r: &Reader) {
+  while ((r.rest[0] else 'x') == ' ' or (r.rest[0] else 'x') == ',') bound greatest(u32) {
+    r.rest = r.rest[1..] else ""
+  }
+}
+
+positional fn number_in(r: &Reader) -> fixed64 {
+  skip(&r)
+  let is_less = (r.rest[0] else '0') == '-'
+  var at: u64 = if is_less then 1 else 0
+  var whole: i64 in 0..=1000000 = 0
+  while at < length(r.rest) bound greatest(u32) {
+    let c = r.rest[at] else { break }
+    if c < '0' or c > '9' { break }
+    whole = min(whole * 10 + (c - '0'), 1000000)
+    at += 1
+  }
+  var n = fixed64(whole)
+  if (r.rest[at] else ' ') == '.' {
+    at += 1
+    var part: i64 in 0..=99999999 = 0
+    var over: i64 in 1..=100000000 = 1
+    for _ in 0..8 {
+      let c = r.rest[at] else { break }
+      if c < '0' or c > '9' { break }
+      part = min(part * 10 + (c - '0'), 99999999)
+      over = min(over * 10, 100000000)
+      at += 1
+    }
+    n += fixed64(part) / over
+  }
+  r.rest = r.rest[at..] else ""
+  return clamp(if is_less then -n else n, -1000000, 1000000)
+}
+// A flag of a bow is one digit, and the next number can follow without a blank.
+positional fn flag(r: &Reader) -> bool {
+  skip(&r)
+  let is_set = (r.rest[0] else '0') == '1'
+  r.rest = r.rest[1..] else ""
+  return is_set
+}
+
+positional fn is_letter(c: u8) -> bool { return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') }
+
+/// Gives each line of [path] to [does], a curve as some lines. Returns `false` if the path has a mistake.
+export positional fn each(path: [u8], does: fn(line: Line)) -> bool {
+  let r = stack(Reader(rest = path))
+  var at: fixed64x2 = (0, 0)
+  var first: fixed64x2 = (0, 0)
+  // The last point that a curve leaned to, for one that goes on smoothly.
+  var lean: fixed64x2 = (0, 0)
+  var was: u8 = 0
+  var begins = true
+  for _ in 0..most_steps {
+    skip(&r)
+    let c = r.rest[0] else { return true }
+    if is_letter(c) { r.way = c r.rest = r.rest[1..] }
+    let way = r.way
+    let is_own = way >= 'a'
+    let from: fixed64x2 = if is_own then at else (0, 0)
+    let kind = if is_own then way else way + 32
+    match kind {
+      'm' {
+        let x = number_in(&r)
+        at = from + (x, number_in(&r))
+        first = at
+        begins = true
+        // More places behind the first one are lines.
+        r.way = if is_own then 'l' else 'L'
+      }
+      'l', 'h', 'v' {
+        var to = at
+        if kind != 'v' { to.x = from.x + number_in(&r) }
+        if kind != 'h' { to.y = from.y + number_in(&r) }
+        does(line = Line(from = at, to = to, first = first, begins = begins))
+        at = to
+        begins = false
+      }
+      'z' {
+        does(line = Line(from = at, to = first, first = first, begins = begins))
+        at = first
+        begins = true
+        r.way = 0
+      }
+      'c', 's', 'q', 't' {
+        let is_four = kind == 'c' or kind == 's'
+        let is_smooth = if is_four then was == 'c' or was == 's' else was == 'q' or was == 't'
+        var a = if is_smooth then 2 * at - lean else at
+        if kind == 'c' or kind == 'q' { let x = number_in(&r) a = from + (x, number_in(&r)) }
+        var b = a
+        if is_four { let x = number_in(&r) b = from + (x, number_in(&r)) }
+        let x = number_in(&r)
+        let to = from + (x, number_in(&r))
+        var last = at
+        for k in 1..=pieces {
+          let t = fixed64(k) / pieces
+          let u = 1 - t
+          let next = if is_four then u * u * u * at + 3 * u * u * t * a + 3 * u * t * t * b + t * t * t * to
+              else u * u * at + 2 * u * t * a + t * t * to
+          does(line = Line(from = last, to = next, first = first, begins = begins))
+          begins = false
+          last = next
+        }
+        lean = b
+        at = to
+      }
+      'a' {
+        let wide = abs(number_in(&r))
+        let high = abs(number_in(&r))
+        let _ = number_in(&r)
+        let is_long = flag(&r)
+        let is_right = flag(&r)
+        let x = number_in(&r)
+        let to = from + (x, number_in(&r))
+        bow(at, to, (wide, high), is_long, is_right, (next_from, next) {
+          does(line = Line(from = next_from, to = next, first = first, begins = begins))
+          begins = false
+        })
+        at = to
+      }
+      else { return false }
+    }
+    was = kind
+  }
+  return false
+}
+
+// Each step has twice as many good digits as the one before (Newton).
+positional fn root(x: fixed64 in 0..=1000000000000) -> fixed64 {
+  if x < 0.000001 { return 0 }
+  var y: fixed64 in 0.0001..=1000000000000 = max(x, 1)
+  for _ in 0..40 { y = clamp((y + x / y) / 2) }
+  return y
+}
+
+// An arc of an ellipse whose axes lie along the two sides, as SVG has it (B.2.4, "Conversion from endpoint to center
+// parameterization").
+positional fn bow(
+  from: fixed64x2,
+  to: fixed64x2,
+  by: fixed64x2,
+  is_long: bool,
+  is_right: bool,
+  does: fn(from: fixed64x2, to: fixed64x2),
+) {
+  if by.x <= 0 or by.y <= 0 or from == to { does(from = from, to = to) return }
+  // On a circle of radius 1.
+  let radius = max(by, (fixed64(0.001), fixed64(0.001)))
+  let a = from / radius
+  let b = to / radius
+  let half = (b - a) / 2
+  let square = half.x * half.x + half.y * half.y
+  // One that is too small for its ends grows until it fits.
+  let grown = max(square, 1)
+  let high = root(clamp(grown / max(square, 0.000001) - 1, 0, 1000000))
+  let side: fixed64 = if is_long == is_right then 1 else -1
+  let middle = (a + b) / 2 + side * high * (half.y, -half.x)
+  let begin = Angles.from_vector(v = a - middle) else 0
+  let end = Angles.from_vector(v = b - middle) else 0
+  // How far it goes, in turns, more than 0 to the right since y goes down.
+  var way = fixed64(end) - fixed64(begin)
+  if is_right and way <= 0 { way += 1 }
+  if not is_right and way >= 0 { way -= 1 }
+  let many = clamp(u32(clamp(floor(abs(way) * 4 * pieces), 0, 64)) + 1, 1, 64)
+  let wide = root(clamp(grown))
+  var last = from
+  for k in 1..=many {
+    let turns = fixed64(begin) + way * k / many
+    let (s, c) = Angles.sincos(turns = unit64(clamp(if turns < 0 then turns + 1 else turns, 0, 1.9)))
+    let next = if k == many then to else (middle + wide * (fixed64(c), fixed64(s))) * by
+    does(from = last, to = next)
+    last = next
+  }
+}
+
+/// The sign for a character that is a sign itself and that the font may lack, or none. Its square is as high as a line.
+export positional fn of_character(scalar: u32) -> Sign {
+  return match scalar {
+    0xD7 { Sign(path = "M8 8 16 16M16 8 8 16") }
+    0x2191 { Sign(path = "M12 19V5M7 10l5-5 5 5") }
+    0x2193 { Sign(path = "M12 5v14M7 14l5 5 5-5") }
+    0x22EF { Sign(path = "M6 12h.01M12 12h.01M18 12h.01", thick = 2.5) }
+    0x25B7 { Sign(path = "M8 6v12l9-6Z") }
+    0x25B8 { Sign(path = "M9 8v8l6-4Z", thick = 1, is_filled = true) }
+    0x25BE { Sign(path = "M8 10h8l-4 6Z", thick = 1, is_filled = true) }
+    0x25CF { Sign(path = "M8 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0Z", thick = 0, is_filled = true) }
+    0x2713 { Sign(path = "M5 13l4 4L19 7", thick = 2) }
+    0x2717 { Sign(path = "M7 7 17 17M17 7 7 17", thick = 2) }
+    else { Sign() }
+  }
+}
+
+example {
+  let said = stack(Texts.Writer(to = stack([u8; 256])))
+  each("M5 4h14q2 0 2 2v.5l-1.5-2.5Z", (line) {
+    if line.begins { said.write("*") }
+    said.write_number(u32(clamp(floor(line.to.x * 10), 0, 1000)))
+    said.write(" ")
+  })
+  said.shortened() == "*190 194 198 202 205 207 208 209 210 210 195 50 "
+  not each("M1 1 X", (line) { }) and each("", (line) { })
+  // Half a circle to the right, whose highest place is its radius above the middle.
+  var top: fixed64 = 100
+  var far: fixed64 = 0
+  each("M2 12A10 10 0 0 1 22 12", (line) {
+    top = min(top, line.to.y)
+    far = max(far, line.to.x)
+  })
+  abs(top - 2) < 0.1 and far == 22
+  // The way around goes below.
+  var below: fixed64 = 0
+  each("M4 10a8.2 8.2 0 1 1 .8 6", (line) { below = max(below, line.to.y) })
+  below > 19 and below < 21
+}

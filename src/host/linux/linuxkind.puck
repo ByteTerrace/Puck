@@ -1,0 +1,89 @@
+/// What tells one system with the kernel of Linux from another: here Linux itself on x86-64 with glibc. The module of
+/// the same name in `host/android` has it for Android.
+module LinuxKind
+import Cpu
+import Faults
+
+/// The number of this system in plans and in the table for the host (`spec/abi.md` §5).
+export const platform: u32 = 2
+
+/// The name of this system in a channel.
+export const system = "linux"
+
+/// What this machine lacks to run programs of the engine, or an empty text.
+export fn lacking() -> [u8] { return Cpu.missing_baseline_feature() }
+
+// Numbers of system calls (asm/unistd_64.h), and the flag of `open` (fcntl.h) whose bit is another one on each processor.
+export const nr_futex: i64 = 202
+export const nr_getpid: i64 = 39
+export const nr_chdir: i64 = 80
+export const nr_getrusage: i64 = 98
+export const nr_setpriority: i64 = 141
+export const nr_prctl: i64 = 157
+export const nr_sched_setaffinity: i64 = 203
+export const nr_sched_getaffinity: i64 = 204
+export const nr_utimensat: i64 = 280
+export const nr_perf_event_open: i64 = 298
+export const nr_process_vm_readv: i64 = 310
+export const nr_getcpu: i64 = 309
+export const nr_statx: i64 = 332
+export const nr_statfs: i64 = 137
+export const o_directory: i32 = 0x10000
+
+// ---- Signals (signal(7))
+
+/// `struct sigaction`.
+export struct Action {
+  handler: ptr
+  waiting: [u64; 16]   // the signals that wait while the handler runs
+  flags: u32
+  restorer: ptr
+}
+
+/// The signal for [Os.stop], which nothing else in the process uses: SIGUSR1.
+export const stop_request: i32 = 10
+
+// Offsets in `ucontext_t` of rsp, rip and the error code of a page fault, whose bit 1 says that it was a write.
+export const stack_pointer_at: u64 = 160
+export const instruction_pointer_at: u64 = 168
+const error_at: u64 = 192
+const page_fault_write = 2
+const flags_at: u64 = 176
+// The general registers are the words of `gregs` from there on, r8 to r15 first and then rdi, rsi, rbp, rbx, rdx, rax,
+// rcx and rsp (glibc, `sys/ucontext.h`, REG_R8 to REG_RSP). This says which word each has, by its number in machine
+// code: rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, and r8 to r15.
+const registers_at: u64 = 40
+const register_order: [u8] = [13, 14, 12, 11, 15, 10, 9, 8, 0, 1, 2, 3, 4, 5, 6, 7]
+// A signal whose context lies this little below the stack pointer of a call came on the stack of that call.
+const same_stack_reach = 1 << 20
+const red_zone_bytes = 128                       // What the ABI keeps below the stack pointer.
+const free_off_stack = 4096                      // What [Faults] may overwrite where the signal has its own stack.
+
+/// Puts into [fault], which has its cause already, what only the [context] of the signal says.
+export positional unsafe fn tell(fault: &Faults.Call, context: ptr) {
+  if fault.cause == .memory { fault.writes = load(u64, context + error_at) & page_fault_write != 0 }
+}
+
+/// Hears that the processor stopped behind an instruction ([Faults.stepped]), which is [thread]'s.
+export positional unsafe fn stepped(thread: u64, context: ptr) -> bool {
+  let now = load(u64, context + stack_pointer_at)
+  // On the stack of the call Linux leaves out the red zone and overwrites what is behind it.
+  let is_there = u64(context) < now and now - u64(context) < same_stack_reach
+  return Faults.stepped(
+    thread = thread,
+    stack = context + stack_pointer_at,
+    next = context + instruction_pointer_at,
+    flags = context + flags_at,
+    free = if is_there then red_zone_bytes else free_off_stack,
+    registers = context + registers_at,
+    order = address(register_order),
+  )
+}
+
+/// Gets ready what protected calls ([Faults]) need before they have their memory: nothing, as their machine code is for
+/// this processor.
+export fn prepare() -> bool { return true }
+
+/// Has every thread see the instructions that the [bytes] at [at] hold from now on, which this processor does by
+/// itself.
+export positional unsafe fn publish(at: ptr, bytes: u64) { }

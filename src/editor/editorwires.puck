@@ -264,22 +264,25 @@ export positional fn byte_at(text: EditorTexts.Text, line: u32, unit: u32) -> u3
   return sat(own.from + sat(u32(Utf16.byte_of(text.bytes_of(own), unit))))
 }
 
-/// Returns the path of the file that a URI names, written to [to], or "" if it names none.
-export positional fn path_of(uri: [u8], to: &[u8]) -> [u8] {
+/// Returns the path of the file that a URI names, written to [to], or "" if it names none. What lies in the folder
+/// [root] counts from there.
+export positional fn path_of(uri: [u8], root: [u8], to: &[u8]) -> [u8] {
   let front: [u8] = "file://"
   if not Texts.starts_with(text = uri, front = front) { return "" }
   var k = length(front)
   // The server writes a path of the library of the page with one slash more.
   while (uri[k] else 0) == '/' and (uri[k + 1] else 0) == '/' bound greatest(u32) { k += 1 }
   // A `%` without its two digits names no file, and neither does a path that does not fit.
-  return Urls.decode(text = uri[k..] else "", form = false, to = &to) else ""
+  let all = Urls.decode(text = uri[k..] else "", form = false, to = &to) else ""
+  let rest = all[length(root)..] else ""
+  return if Texts.starts_with(text = all, front = root) and (rest[0] else 0) == '/' then rest else all
 }
 
-/// Writes the URI of a path.
-export positional fn uri(w: &Json.Writer, path: [u8]) {
+/// Writes the URI of a path that counts from the folder [root].
+export positional fn uri(w: &Json.Writer, root: [u8], path: [u8]) {
   raw(&w, "\"file://")
   let one = stack([u8; 3])
-  for c in path { raw(&w, Urls.encoded(c, true, &one)) }
+  for part in stack([root, path]) { for c in part { raw(&w, Urls.encoded(c, true, &one)) } }
   raw(&w, "\"")
 }
 
@@ -330,12 +333,14 @@ example {
 
 example {
   let to = stack([u8; 64])
-  path_of("file:///worlds/a%20b.puck", &to) == "/worlds/a b.puck"
-      and path_of("file:////src/c.puck", &to) == "/src/c.puck"
-  path_of("untitled:1", &to) == ""
+  path_of("file:///worlds/a%20b.puck", "", &to) == "/worlds/a b.puck"
+      and path_of("file:////src/c.puck", "", &to) == "/src/c.puck"
+  path_of("untitled:1", "", &to) == ""
+  path_of("file:///home/me/a.puck", "/home/me", &to) == "/a.puck"
+  path_of("file:///home/me2/a.puck", "/home/me", &to) == "/home/me2/a.puck"
   let w = stack(Json.Writer(to = stack([u8; 64])))
-  uri(&w, "/worlds/a b.puck")
-  (w.written() else "") == "\"file:///worlds/a%20b.puck\""
+  uri(&w, "/home", "/worlds/a b.puck")
+  (w.written() else "") == "\"file:///home/worlds/a%20b.puck\""
   let text = stack(EditorTexts.Text)
   text.set("a\n\u{1F41F}b\n")
   let p = stack(Json.Writer(to = stack([u8; 64])))
@@ -354,10 +359,12 @@ example {
 // An escape that is none names no file, and a URI of any length is read or names none.
 example {
   let to = stack([u8; 64])
-  path_of("file:///a%zz", &to) == "" and path_of("file:///a%4", &to) == "" and path_of("file:///a%", &to) == ""
-  path_of("file:////////////a", &to) == "/a"
+  path_of("file:///a%zz", "", &to) == ""
+      and path_of("file:///a%4", "", &to) == ""
+      and path_of("file:///a%", "", &to) == ""
+  path_of("file:////////////a", "", &to) == "/a"
   let long = stack([u8; 70000])
   for k in 0..70000 { long[k] = 'a' }
   Views.copy(to = long[0..8], from = "file:///") else { return false }
-  path_of(long, &to) == ""
+  path_of(long, "", &to) == ""
 }

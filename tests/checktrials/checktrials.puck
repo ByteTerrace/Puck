@@ -34,7 +34,8 @@
 ///   nothing can be written into the cache folder, `link` says so.
 /// - Whether a program for the web has no function that nothing calls once its only call has its lines instead.
 /// - Whether a call that hands over one place twice is judged again once the body of the callee, or of what that calls
-///   in turn, is another one, and whether what is known of its module stays where any other body changes.
+///   in turn, is another one, and whether what is known of its module stays where any other body changes. And whether
+///   it is judged again once a module that it does not name learns where a view lies in a struct of such a body.
 /// - Whether `link` proves a caller again where only what its callee says changed, and makes its code again where only
 ///   what is written into it did.
 /// - Whether two files that declare one module are refused with both paths, with and without kept verdicts, and whether
@@ -148,6 +149,7 @@ unsafe fn command(start: ptr) -> u32 {
   try_joined_below(&r)
   try_joined_beside(&r)
   try_joined_apart(&r)
+  try_joined_fact(&r)
   try_run(&r)
   try_names(&r)
   try_damage(&r)
@@ -2216,6 +2218,110 @@ positional fn try_joined_through(r: &Run) {
     "error E019",
   )
 }
+
+const fact_below: [u8] = """
+module Lower
+import Arenas
+export struct Desk { a: Arenas.Arena v: [u8] }
+export struct Pair { x: [u8] y: [u8] }
+export struct Other { a: Arenas.Arena v: [u8] }
+fn inner(p: &Pair, q: &Pair, d: &Desk) -> u8 {
+  p.x = d.v
+  d.a.reset(0)
+  return q.x[0] else 0
+}
+export fn first(p: &Pair, q: &Pair) -> u8 {
+  let d = stack(Desk)
+  return inner(p = &p, q = &q, d = &d)
+}
+export fn stock(d: &Other) {
+  d.v = alloc([u8; 4], &d.a.source) else { return }
+}
+
+"""
+
+const fact_between: [u8] = """
+module Middle
+import Lower
+export fn both(p: &Lower.Pair) -> u8 { return Lower.first(p = &p, q = &p) }
+
+"""
+
+const fact_top: [u8] = """
+module Top
+import Arenas
+import Lower
+import Middle
+struct Held { p: Lower.Pair k: Lower.Desk }
+fn fill(d: &Lower.Desk) -> u8 { return d.v[0] else 0 }
+fn last(d: &Held) -> u8 {
+  d.p = Lower.Pair(x = "", y = "")
+  return Middle.both(p = &d.p) & fill(d = &d.k)
+}
+entry(start: ptr) -> u32 {
+  let d = stack(Held)
+  return unsafe { if start == null then last(d = &d) else 1 }
+}
+
+"""
+
+// The walk of a body that is read beside the function's own asks what is known of where views lie in the structs of
+// that body. Here the middle one hands a place over twice, the lowest has a `Desk` that the middle one never names, and
+// the top, which the middle one does not name either, learns that the view of a `Desk` shows memory of its arena. No
+// text and no stamp that the middle one hangs on changes by that. Something is known of `Other` from the start, so
+// that the first thing that is known at all makes no difference.
+positional fn try_joined_fact(r: &Run) {
+  let system: [u8] = if Environment.is_windows() then "windows" else "linux"
+  let above = path(&r, "fact/top.puck")
+  let between = path(&r, "fact/middle.puck")
+  let below = path(&r, "fact/lower.puck")
+  let out = path(&r, "fact/built.exe")
+  write(&r, "fact/top.puck", fact_top)
+  write(&r, "fact/middle.puck", fact_between)
+  write(&r, "fact/lower.puck", fact_below)
+  let words = stack([
+    "link",
+    "--cores",
+    "4",
+    above,
+    between,
+    below,
+    "--platform",
+    system,
+    "--out-file",
+    out,
+    "--cache-at",
+    path(&r, "fact/kept")
+  ])
+  says(&r, "a place that is handed over twice into a body with a struct of its own is linked", words, true, "")
+  let learns: [u8] = "{\n  d.v = alloc([u8; 4], &d.a.source) else { return 0 }\n  return 1\n}"
+  write(&r, "fact/top.puck", edited(&r, fact_top, "{ return d.v[0] else 0 }", learns))
+  let warm = said_of(&r, words)
+  let is_told = warm.code != 0 and Texts.contains(text = warm.text, part = "error E019")
+  hold(
+    &r,
+    "  and refused once another module puts memory of its arena into the view of that struct",
+    is_told,
+    warm.text,
+  )
+  let anew = stack([
+    "link",
+    "--cores",
+    "4",
+    above,
+    between,
+    below,
+    "--platform",
+    system,
+    "--out-file",
+    out,
+    "--cache-at",
+    path(&r, "fact/anew")
+  ])
+  let cold = said_of(&r, anew)
+  hold(&r, "  in the words of a link with nothing cached", cold.code == warm.code and cold.text == warm.text, cold.text)
+}
+
 // A caller whose text stays while what its callee says changes, so that the proof of before must not be taken, and one
 // into which the callee is written, so that the code of before must not be.
 positional fn try_recall(r: &Run) {

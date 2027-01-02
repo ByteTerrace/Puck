@@ -1,0 +1,234 @@
+/// How the code, the game and the output stand beside each other in the workshop on a wide screen: one of them has a
+/// whole side, and the others share the rest. Somebody drags the lines between them, drags one beside another, or
+/// chooses from [presets].
+module SiteDocks
+import Parts
+import Texts
+
+export enum Pane: u8 { code = 0 game = 1 output = 2 }
+export enum Side: u8 { left = 0 right = 1 top = 2 bottom = 3 }
+
+/// An arrangement. The [first] has the [side], and the others share what is left. There are two or three.
+export struct Docks {
+  side: Side = .left
+  first: Pane = .code
+  next: Pane = .game
+  last: Pane = .output
+  count: u32 in 0..=3 = 3
+  main: i32 in 0..=100 = 56            /// Where the line beside the first is, in hundredths from the left or the top.
+  second: i32 in 0..=100 = 64          /// Where the line between the others is.
+}
+
+/// The pane [n], counted from 0.
+export positional fn nth(of: Docks, n: u32) -> Pane {
+  return if n == 0 then of.first else if n == 1 then of.next else of.last
+}
+positional fn with_pane(of: Docks, n: u32, pane: Pane) -> Docks {
+  var next = of
+  if n == 0 { next.first = pane } else if n == 1 { next.next = pane } else { next.last = pane }
+  return next
+}
+
+export struct Preset { name: [u8] docks: Docks }
+/// The arrangements to choose from. Those with two panes come first.
+export const presets: [Preset] = [
+  Preset(name = "Side by side", docks = Docks(count = 2, second = 50)),
+  Preset(name = "Top and bottom", docks = Docks(side = .top, count = 2, main = 52, second = 50)),
+  Preset(name = "Below game", docks = Docks()),
+  Preset(name = "Below code", docks = Docks(side = .right, first = .game, next = .code, last = .output, second = 66)),
+  Preset(
+    name = "Across bottom",
+    docks = Docks(side = .bottom, first = .output, next = .code, last = .game, main = 70, second = 56),
+  ),
+  Preset(
+    name = "On the right",
+    docks = Docks(side = .right, first = .output, next = .code, last = .game, main = 68, second = 52),
+  )
+]
+
+export positional fn name_of(pane: Pane) -> [u8] {
+  return match pane { code { "Code" } game { "Game" } output { "Output" } }
+}
+export positional fn side_name(side: Side) -> [u8] {
+  return match side { left { "left" } right { "right" } top { "top" } bottom { "bottom" } }
+}
+/// Whether both have the same panes at the same sides, whatever their sizes are.
+export positional fn is_like(a: Docks, b: Docks) -> bool {
+  return a.side == b.side and a.count == b.count and all(for n in 0..a.count { nth(a, n) == nth(b, n) })
+}
+positional fn is_across(side: Side) -> bool { return side == .left or side == .right }
+positional fn is_earlier(side: Side) -> bool { return side == .left or side == .top }
+/// Whether the line [n], 0 for the one beside the first pane, goes from the top to the bottom.
+export positional fn is_upright(of: Docks, n: u32) -> bool { return is_across(of.side) == (n == 0) }
+
+// No pane gets so narrow or so low that it holds nothing.
+positional fn kept(at: i32, is_upright: bool) -> i32 in 0..=100 {
+  return if is_upright then clamp(at, 28, 72) else clamp(at, 16, 84)
+}
+
+/// Returns where the pane stands, in hundredths of the whole, or `none` if it does not show.
+export positional fn box_of(of: Docks, pane: Pane) -> Parts.Cells? {
+  let main = kept(of.main, is_across(of.side))
+  let second = kept(of.second, not is_across(of.side))
+  for n in 0..of.count {
+    if nth(of, n) != pane { continue }
+    // Along the first line, and then across it.
+    let is_first = (n == 0) == is_earlier(of.side)
+    let from: i32 in 0..=100 = if is_first then 0 else main
+    let size = if is_first then main else 100 - main
+    let begins: i32 in 0..=100 = if n == 2 then second else 0
+    let wide = if n == 0 or of.count == 2 then 100 else if n == 1 then second else 100 - second
+    return if is_across(of.side) then Parts.Cells(column = from, line = begins, columns = u32(size), lines = u32(wide))
+        else Parts.Cells(column = begins, line = from, columns = u32(wide), lines = u32(size))
+  }
+  return none
+}
+
+/// Returns where the line [n] stands, with the size along it, or `none` if there is none.
+export positional fn line_of(of: Docks, n: u32) -> Parts.Cells? {
+  if n > 1 or (n == 1 and of.count == 2) { return none }
+  let main = kept(of.main, is_across(of.side))
+  let at = if n == 0 then main else kept(of.second, not is_across(of.side))
+  let from: i32 in 0..=100 = if n == 1 and is_earlier(of.side) then main else 0
+  let size = if n == 0 then 100 else if is_earlier(of.side) then 100 - main else main
+  return if is_upright(of, n) then Parts.Cells(column = at, line = from, lines = u32(size))
+      else Parts.Cells(column = from, line = at, columns = u32(size))
+}
+
+/// Returns the arrangement with the line [n] at the place [at], from the left or from the top.
+export positional fn with_line(of: Docks, n: u32, at: i32) -> Docks {
+  var next = of
+  let to = kept(at, is_upright(of, n))
+  if n == 0 { next.main = to } else { next.second = to }
+  return next
+}
+
+/// Puts the pane [from] to the side [edge] of the pane [to], or has the two change places for `none`.
+export positional fn docked(of: Docks, from: Pane, to: Pane, edge: Side?) -> Docks {
+  var next = of
+  let side = edge else {
+    for n in 0..of.count {
+      if nth(of, n) == to {
+        next = with_pane(next, n, from)
+      } else if nth(of, n) == from {
+        next = with_pane(next, n, to)
+      }
+    }
+    return next
+  }
+  var other: Pane? = none
+  for n in 0..of.count { if nth(of, n) != from and nth(of, n) != to { other = nth(of, n) } }
+  let third = other else {
+    next.side = side
+    next = with_pane(next, 0, from)
+    next = with_pane(next, 1, to)
+    next.main = 50
+    next.second = 50
+    return next
+  }
+  let own = box_of(of, to) else Parts.Cells()
+  let its = box_of(of, third) else Parts.Cells()
+  next.side = if is_across(side) then (if its.line < own.line then .top else .bottom)
+      else if its.column < own.column then .left
+      else .right
+  next.main = if next.side == of.side then of.main
+      else if third == .output then (if is_earlier(next.side) then 30 else 70)
+      else 50
+  next = with_pane(next, 0, third)
+  next = with_pane(next, 1, if is_earlier(side) then from else to)
+  next = with_pane(next, 2, if is_earlier(side) then to else from)
+  next.second = if from != .output then 50 else if is_earlier(side) then 32 else 68
+  return next
+}
+
+/// Where somebody lets a pane go.
+export struct Drop { to: Pane = .code edge: Side? = none docks: Docks = Docks() }
+
+/// Returns what becomes of the pane [from] when somebody lets it go at a place in hundredths of the whole, or `none`
+/// where it stays. Near the edge of another pane it goes to that side, and else the two change places.
+export positional fn drop_at(of: Docks, from: Pane, across: i32, down: i32) -> Drop? {
+  for n in 0..of.count {
+    let to = nth(of, n)
+    if to == from { continue }
+    let box = box_of(of, to) else { continue }
+    let u = (i64(across) - box.column) * 100 / max(i64(box.columns), 1)
+    let v = (i64(down) - box.line) * 100 / max(i64(box.lines), 1)
+    if across < box.column or down < box.line or u > 100 or v > 100 { continue }
+    let nearest = min(u, 100 - u, v, 100 - v)
+    let edge: Side? = if nearest > 28 then none
+        else if nearest == u then .left
+        else if nearest == 100 - u then .right
+        else if nearest == v then .top
+        else .bottom
+    return Drop(to = to, edge = edge, docks = docked(of, from, to, edge))
+  }
+  return none
+}
+
+/// Returns the arrangement with the output beside what shows.
+export positional fn with_output(of: Docks) -> Docks {
+  if of.count == 3 { return of }
+  var next = of
+  next.count = 3
+  next = with_pane(next, 2, .output)
+  next.second = 64
+  return next
+}
+
+positional fn letter_of(pane: Pane) -> u8 { return match pane { code { 'c' } game { 'g' } output { 'o' } } }
+
+/// Writes it as `left cgo 56 64`, for whoever keeps it.
+export positional fn write(to: &Texts.Writer, of: Docks) {
+  to.write(match of.side { left { "left " } right { "right " } top { "top " } bottom { "bottom " } })
+  for n in 0..of.count { to.write(stack([letter_of(nth(of, n))])) }
+  to.write(" ")
+  to.write_number(of.main)
+  to.write(" ")
+  to.write_number(of.second)
+}
+
+/// Reads what [write] wrote, or returns `none` for anything else.
+export positional fn read(text: [u8]) -> Docks? {
+  let r = stack(Texts.Cursor(rest = text))
+  let side = r.read_part(' ')
+  var next = Docks()
+  next.side = if side == "left" then .left
+      else if side == "right" then .right
+      else if side == "top" then .top
+      else .bottom
+  if next.side == .bottom and side != "bottom" { return none }
+  let order = r.read_part(' ')
+  if length(order) != 2 and length(order) != 3 { return none }
+  next.count = clamp(length(order))
+  for n in 0..next.count {
+    let c = order[n] else ' '
+    for k in 0..n { if letter_of(nth(next, k)) == c { return none } }
+    // Without the output there are always the other two.
+    if c != 'c' and c != 'g' and (c != 'o' or next.count == 2) { return none }
+    next = with_pane(next, n, if c == 'c' then .code else if c == 'g' then .game else .output)
+  }
+  let main = Texts.parse_i128(text = r.read_part(' ')) else { return none }
+  let second = Texts.parse_i128(text = r.rest) else { return none }
+  next.main = clamp(main)
+  next.second = clamp(second)
+  return next
+}
+
+example {
+  let own = Docks()
+  let text = stack(Texts.Writer(to = stack([u8; 32])))
+  write(&text, own)
+  text.shortened() == "left cgo 56 64"
+  read("left cgo 56 64") == own and read("left cgc 56 64") == none and read("left co 5 5") == none
+  read("") == none and read("bottom ocg 70 56") == presets[4].docks
+  box_of(own, .code) == Parts.Cells(columns = 56, lines = 100)
+  box_of(own, .output) == Parts.Cells(column = 56, line = 64, columns = 44, lines = 36)
+  box_of(presets[0].docks, .output) == none
+  line_of(own, 1) == Parts.Cells(column = 56, line = 64, columns = 44)
+  // Near the left edge of the code the output goes there, and the game keeps what is left.
+  let drop = drop_at(own, .output, 5, 50) else { return false }
+  drop.to == .code and drop.edge == Side.left and nth(drop.docks, 0) == .game and drop.docks.side == .bottom
+  let swap = drop_at(own, .output, 28, 50) else { return false }
+  swap.edge == none and nth(swap.docks, 0) == .output and nth(swap.docks, 2) == .code
+  drop_at(own, .code, 20, 20) == none
+}

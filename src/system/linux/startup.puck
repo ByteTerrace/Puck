@@ -16,7 +16,6 @@ unsafe {
     fn c_tzset() as "tzset" version "GLIBC_2.2.5"
     fn c_localtime(time: ptr, to: ptr) -> ptr as "localtime_r" version "GLIBC_2.2.5"
     fn c_clock_gettime(clock: i32, time: ptr) -> i32 as "clock_gettime" version "GLIBC_2.17"
-    fn c_dlopen(name: ptr, flags: i32) -> ptr as "dlopen" version "GLIBC_2.34"
     fn c_dlsym(library: ptr, name: ptr) -> ptr as "dlsym" version "GLIBC_2.34"
   }
 }
@@ -29,7 +28,6 @@ const too_long: u32 = 36
 // The other numbers of Linux (errno.h, dlfcn.h, time.h).
 const eio = 5
 const erange = 34
-const rtld_now = 2
 const clock_realtime = 0
 const clock_boottime = 7
 
@@ -101,13 +99,13 @@ export unsafe fn own_path(start: ptr, to: &[u8]) -> Services.Answer {
 }
 
 export unsafe fn open_memory(start: ptr, to: &Pages.System) {
-  let library = c_dlopen(name = "libc.so.6\0", flags = rtld_now)
-  if library == null { return }
+  // Without a library the search goes through all that the program is linked with (RTLD_DEFAULT), whatever the C
+  // library is called.
   to.linux(
-    map = c_dlsym(library = library, name = "mmap\0"),
-    protect = c_dlsym(library = library, name = "mprotect\0"),
-    advise = c_dlsym(library = library, name = "madvise\0"),
-    unmap = c_dlsym(library = library, name = "munmap\0"),
+    map = c_dlsym(library = null, name = "mmap\0"),
+    protect = c_dlsym(library = null, name = "mprotect\0"),
+    advise = c_dlsym(library = null, name = "madvise\0"),
+    unmap = c_dlsym(library = null, name = "munmap\0"),
   )
 }
 
