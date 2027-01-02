@@ -1,6 +1,7 @@
 /// A part of a page of an app of Android as Os. The app started this program and has the window. What the player does
 /// it tells over a socket, and the pictures go back there as buffers that both can read ([PaneWires]).
 module Android implements Os
+import AndroidSounds
 import Bytes
 import Devices
 import InputRequests
@@ -304,4 +305,10 @@ positional unsafe fn show(w: &Block, pixels: ptr, width: u32, height: u32) -> bo
 /// Returns `false`, for the display has its clock in the app.
 export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool { return false }
 
-export unsafe fn sounds(host: Host, ways: ptr) -> bool { return false }
+export unsafe fn sounds(host: Host, ways: ptr) -> bool {
+  let w = &SoundWays.Ways(ways)
+  for i in 0..AndroidSounds.needs {
+    w.entries[i] = host.sym(library = "libaaudio.so", symbol = AndroidSounds.name_of(i))
+  }
+  return AndroidSounds.begin(&w)
+}
