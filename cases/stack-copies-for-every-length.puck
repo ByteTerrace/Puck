@@ -66,6 +66,28 @@ fn kept(x: T, other: T) -> bool where T in any {
   return was == x and own == other
 }
 
+// One that may be `none` is copied as it is, there or not.
+fn perhaps(x: T?, other: T) -> bool where T in any {
+  let own = stack(x)
+  if own != x { return false }
+  own = other
+  return own == other
+}
+
+// A view that may be `none` is taken out first, and then copied as any other.
+fn part(x: &[u32], count: u64) -> &[u32]? {
+  if count > length(x) { return none }
+  return &x[0..count]
+}
+fn taken_out(x: &[u32; 4], count: u64) -> bool {
+  let shown = part(x = x, count = count) else { return count > 4 }
+  let room = stack([u32; 4])
+  Views.copy_items(to = &room, from = shown) else { return false }
+  let first = x[0]
+  room[0] = ~first
+  return x[0] == first and room[3] == (if count == 4 then x[3] else 0)
+}
+
 // The same of a type that holds a view, which only moves.
 fn moved(x: T) -> T where T in any {
   let own = stack(x)
@@ -107,6 +129,9 @@ property(a: u8, b: u8) {
 property(a: u32, b: u32) {
   kept(x = a, other = b)
   kept(x = Pair(low = a, high = b), other = Pair(low = b, high = a))
+  perhaps(x = a, other = b) and perhaps(x = none, other = a)
+  perhaps(x = Pair(low = a, high = b), other = Pair(low = b, high = a))
+  taken_out(x = stack([a, b, a, b]), count = a % 6)
   // A view that is a member of the struct shows the same elements in the copy.
   let numbers = stack([a, b])
   let held = moved(x = Held(text = numbers, count = 2))

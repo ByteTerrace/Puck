@@ -1351,10 +1351,18 @@ positional fn table_copied(c: &Writing.Writer, node: u32, one: u32, given: Writi
   return room_shown(&c, at, whole)
 }
 
+// The type that a value of [type] is where it is there: what all its `?` are of.
+positional fn held_in(c: &Writing.Writer, type: u32) -> u32 {
+  var of = type
+  while c.s.row(of).is.form == .maybe bound Types.most_deep { of = c.s.row(of).is.of }
+  return of
+}
+
 // `stack(x)` where [given], which stands at [one], is an array, a view or a constant table: room for its elements with
 // a copy of them in it, as a view that writes. A view is an address and a length, so room for the view itself would
 // hold those two, and who wrote through the result would write what [given] shows. `none` where [given] is none of
-// these, or a table by an enum, which forms no view. What is wrong with a copy is told.
+// these, or a table by an enum, which forms no view. What is wrong with a copy is told, and so is a view that may be
+// `none`, which is no struct that holds one.
 positional fn ends_copy(c: &Writing.Writer, node: u32, one: u32, given: Writing.Found) -> Writing.Found? {
   let form = c.s.row(given.type).is.form
   if given.is == .constant {
@@ -1364,7 +1372,19 @@ positional fn ends_copy(c: &Writing.Writer, node: u32, one: u32, given: Writing.
   if given.is == .place and form == .array {
     return array_copied(&c, node, one, given.type, given.value, not given.writes)
   }
-  if form != .view or (given.is != .place and given.is != .value) { return none }
+  if given.is != .place and given.is != .value { return none }
+  // Room for a view that may be `none` would hold its address and its length too, where it is there.
+  if form == .maybe and c.s.row(held_in(&c, given.type)).is.form == .view {
+    c.s.tell(
+      .T011,
+      one,
+      "`stack` copies the elements of a view that is there, and `{}` may be `none`\nhelp: Take the view out first with `else` or `if let`, and copy that.",
+      "",
+      "",
+    )
+    return c.broken()
+  }
+  if form != .view { return none }
   // A view that lies in memory is read there.
   let from = Settling.value(&c, given, one)
   return if from.is == .broken then from else view_copied(&c, node, one, from)
@@ -1397,7 +1417,8 @@ positional fn ends_room(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   if found.is != .value { return c.broken() }
   if c.s.row(found.type).traits & .entries != .none { return refused_function(&c, one) }
   // A view that a caller gives for the type would be kept as the address and the length that it is.
-  if c.s.row(found.type).is.form == .open { c.copies(found.type) }
+  let held = held_in(&c, found.type)
+  if c.s.row(held).is.form == .open { c.copies(held) }
   // A whole number here says how many bytes there are, which takes a constant.
   let of = c.s.row(found.type).is
   if of.form == .plain and of.lanes <= 1 and of.kind.is_integer() {

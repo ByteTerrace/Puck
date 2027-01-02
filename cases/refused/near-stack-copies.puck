@@ -39,6 +39,28 @@ fn first(of: &Held) -> u8 {
   return own[0] else 0
 }
 
+// ---- A view that may be none
+
+module MaybeAView
+fn part(x: &[u32], count: u64) -> &[u32]? {
+  if count > length(x) { return none }
+  return &x[0..count]
+}
+fn first(x: &[u32]) -> u32 {
+  // says T011 no edit "`part(x = x, count = 2)` may be `none`", "Take the view out first"
+  let own = stack(part(x = x, count = 2))
+  return 1
+}
+module MaybeAViewBeforeAnElse
+fn part(x: &[u32], count: u64) -> &[u32]? {
+  if count > length(x) { return none }
+  return &x[0..count]
+}
+fn first(x: &[u32]) -> u32 {
+  let own = stack(part(x = x, count = 2)) else { return 0 }  // says T011 "may be `none`"
+  return 1
+}
+
 // ---- A view for an open type
 
 module ViewForAnOpenType
@@ -57,6 +79,19 @@ fn kept(x: T) -> T where T in any {
 fn handed(x: T) -> T where T in any { return kept(x = x) }
 fn first(x: [u8]) -> u64 {
   return length(handed(x = x))  // says T011 "`stack` copies a `T` behind this call"
+}
+
+module ViewForAnOpenTypeThatMayBeNone
+fn part(x: &[u32], count: u64) -> &[u32]? {
+  if count > length(x) { return none }
+  return &x[0..count]
+}
+fn is_there(x: T?) -> bool where T in any {
+  let own = stack(x)
+  return own != none
+}
+fn first(x: &[u32]) -> bool {
+  return is_there(x = part(x = x, count = 1))  // says T011 "`stack` copies a `T` behind this call"
 }
 
 // ---- What is not copied

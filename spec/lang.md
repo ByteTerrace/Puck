@@ -762,7 +762,8 @@ let low = Views.partition_point(items = keys, before = (it) { it < key })
 - Views and structs holding them work when the function only moves values,
   as in `Lists.List([u8])`. Comparing or hashing such a `T`, even through a
   callee, would compare addresses (`T011`). `rank` in a function binds its callers in the same way. So does
-  [`stack(x)`](#access) of a `T`: of a view it would copy the address and the length, and not the elements (`T011`).
+  [`stack(x)`](#access) of a `T`: of a view it would copy the address and the length, and not the elements
+  ([`T011`](../cases/refused/T011-copied-elsewhere.puck)).
   Stored views must outlive the [storage](#proofs-and-lifetimes).
 - Infer `T` from container elements, then values, then the expected result.
   Bare numbers and `none` supply no type. In `list.push(none)` the list supplies it. A result-only `T` needs a typed destination
@@ -1820,8 +1821,9 @@ with its backing integer. It supports `| & ^ ~` within the type.
   a text and of `x[1..3]`. A view of any other length is [refused](../cases/refused/near-stack-copies.puck) (`T011`),
   since room for a view would hold its address and its length, and the elements would stay those of `x`. Make room for
   the most that it shows and copy into it: `let room = stack([u32; 16])`, then
-  `Views.copy_items(to = &room, from = x) else { return }`. A view that is a member of a copied struct, or an element
-  of a copied array or of a list, is copied as the view that it is, and
+  `Views.copy_items(to = &room, from = x) else { return }`. A view that may be `none` is taken out first, with `else`
+  or `if let` (`T011`). A view that is a member of a copied struct, or an element of a copied array or of a list, is
+  copied as the view that it is, and
   [shows the same elements as before](../cases/a-stack-copy-stands-apart.puck). Elements that hold a writable view are
   not copied from an `x` that is only read (`N011`), and none that hold a population (`T048`), a question or a function.
   A constant table by an enum forms no view, and so no copy.
