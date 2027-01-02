@@ -27,7 +27,7 @@ export function menuKeys(menu, event) {
   if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return;
   const key = event.key;
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(key)) return;
-  if (event.target.type === 'search' && (key === 'Home' || key === 'End')) return;
+  if (event.target.type === 'number' || (event.target.type === 'search' && (key === 'Home' || key === 'End'))) return;
   const rows = [...menu.querySelectorAll('button:enabled, [role=switch]:enabled, a[href]')].filter(row => !row.closest('[hidden]'));
   if (!rows.length) return;
   const n = rows.indexOf(document.activeElement);
@@ -40,7 +40,23 @@ export function popover(host, label, title, menu) {
   const trigger = make(host, 'button');
   make(trigger, 'span', label);
   trigger.setAttribute('aria-label', label);
-  menu ??= make(host, 'div');
+  // Export and Help render the same heading in Puck when their panel opens.
+  if (!menu) {
+    menu = make(host, 'div');
+    if (host.closest('.bar')) {
+      const header = make(menu, 'header');
+      header.className = 'row';
+      make(header, 'h2', label).className = 'headline';
+      const close = make(header, 'button', 'Close');
+      close.className = 'sheet-close';
+      close.onclick = () => menu.hidePopover();
+    }
+  }
+  if (host.closest('.bar')) {
+    menu.setAttribute('role', 'dialog');
+    menu.setAttribute('aria-label', label);
+    trigger.setAttribute('aria-haspopup', 'dialog');
+  }
   menu.popover = 'auto';
   trigger.addEventListener('keydown', event => {
     if (menu.matches(':popover-open')) menuKeys(menu, event);
@@ -48,18 +64,21 @@ export function popover(host, label, title, menu) {
   menu.addEventListener('keydown', event => menuKeys(menu, event));
   menu.addEventListener('toggle', event => {
     if (event.newState === 'open' && trigger.matches(':focus-visible')) {
-      menu.querySelector('button:enabled:not([hidden], .export-close), [role=switch], a[href]')?.focus();
+      const target = menu.querySelector('[aria-pressed=true], [aria-current]') ??
+        menu.querySelector('button:enabled:not([hidden], .sheet-close), [role=switch], a[href]');
+      (target ?? menu.querySelector('.sheet-close'))?.focus();
     }
   });
   trigger.popoverTargetElement = menu;
   trigger.title = title;
   const position = () => {
     const box = trigger.getBoundingClientRect();
-    if (menu.classList.contains('dock-options')) {
+    if (menu.classList.contains('dock-options') || host.id === 'speed') {
       const above = box.top > innerHeight - box.bottom;
       menu.style.top = above ? 'auto' : box.bottom + 7 + 'px';
       menu.style.bottom = above ? innerHeight - box.top + 7 + 'px' : 'auto';
       menu.style.setProperty('--left', box.left + 'px');
+      menu.style.maxHeight = Math.max(box.top, innerHeight - box.bottom) - 15 + 'px';
     } else {
       menu.style.top = box.bottom + 7 + 'px';
       menu.style.setProperty('--right', innerWidth - box.right + 'px');
@@ -77,9 +96,6 @@ export function popover(host, label, title, menu) {
 export function settings(at) {
   const storage = 'puck.workshop.defaults';
   const { menu } = popover(document.getElementById('settings'), 'Settings', 'Workshop settings');
-  menu.setAttribute('role', 'group');
-  menu.setAttribute('aria-label', 'Workshop settings');
-  make(menu, 'strong', 'Workshop settings');
   const option = (name, label, detail) => {
     const row = make(menu, 'label');
     const text = make(row, 'span');
@@ -154,10 +170,11 @@ export function desk() {
     try { localStorage.setItem(key, JSON.stringify(state)); } catch { /* Keep this tab's layout. */ }
     if (menu.matches(':popover-open')) menu.hidePopover();
   };
-  menu.setAttribute('aria-label', 'Workspace layout');
-  menu.setAttribute('role', 'group');
   const choices = make(menu, 'div');
-  const buttons = presets.map(([label, side, order, primary, secondary]) => {
+  const buttons = presets.map(([label, side, order, primary, secondary], index) => {
+    if (presets[index - 1]?.[2].length !== order.length) {
+      make(choices, 'h3', order.length === 2 ? 'Code and game' : 'With output');
+    }
     const button = make(choices, 'button'), icon = make(button, 'span');
     const areas = cells(side, order.length === 3);
     [...order].forEach((id, i) => {

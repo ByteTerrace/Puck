@@ -44,6 +44,10 @@ src/git
 src/github
 tools/git/gitcommands.puck
 src/net/native
+src/site/site_git.puck
+src/site/site_git_lines.puck
+src/site/site_looks.puck
+src/site/site_repositories.puck
 src/host/gates.puck
 src/host/faults.puck
 src/host/win

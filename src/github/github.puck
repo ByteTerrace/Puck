@@ -61,11 +61,22 @@ const name: [u8] = "GitHub"
 const usual_patience: u32 = 15 * 60
 const usual_interval: u64 = 5        // Seconds between two polls, and more for each `slow_down` (RFC 8628, section 3.5).
 const longest_code: u64 = 64
+// Those of GitHub have 40 to 93 characters by now, and may become longer.
+const longest_token: u64 = 1024
 const response_bytes: u64 = 1 << 20
 const usual_tries: u32 = 4           // For what can be asked again. A poll goes once.
 const delete = 127                   // The control character above the printable ones of ASCII.
 
-struct Setup { key: [u8] client: [u8] host: [u8] api: [u8] lasts: bool patience: u32 shows_code: u64 }
+struct Setup {
+  key: [u8] = ""
+  client: [u8] = ""
+  host: [u8]
+  api: [u8]
+  lasts: bool = false
+  patience: u32 = 0
+  shows_code: u64 = 0
+  given: Secrets.Secret        // What [token] was told.
+}
 
 /// Has [to] sign a user in to the GitHub App with the id [client] once something is asked of GitHub. The App has to
 /// have the device flow enabled. A page of the web cannot do it, since GitHub answers none there.
@@ -77,11 +88,7 @@ export positional fn device_code(j: &Jobs.Job, to: &Credentials.Credential, clie
   if options.lasts and base.file == "" {
     return j.fail(.wrong, [name, ": to keep the sign-in, name a file with `Credentials.keep_in` before"])
   }
-  let at = stack(Urls.Url)
-  let host = without_slash(if options.host == "" then usual_host else options.host)
-  if not Urls.read(text = host, to = &at) or not Trusted.may_go(&at) or (at.path != "/" and at.path != "") {
-    return j.fail(.wrong, [name, ": `", host, "` cannot be the address of a GitHub"])
-  }
+  let host = host_of(&j, options.host) else { return false }
   // Each user who signs in is one of their own, but for the one that lasts.
   let session = if options.lasts then "one" else j.new_uuid()
   if session == "" { return false }
@@ -90,10 +97,11 @@ export positional fn device_code(j: &Jobs.Job, to: &Credentials.Credential, clie
       key = base.room.copy(key_of(&j, stack([name, host, session, client]))),
       client = base.room.copy(client),
       host = base.room.copy(host),
-      api = if host == usual_host then usual_api else base.room.copy(host),
+      api = base.room.copy(api_of(host)),
       lasts = options.lasts,
       patience = if options.patience == 0 then usual_patience else options.patience,
       shows_code = options.shows_code,
+      given = Secrets.lying(""),
     )
   ]))
   if length(own) != 1 or base.room.short { return j.short() }
@@ -110,6 +118,50 @@ export positional fn device_code(j: &Jobs.Job, to: &Credentials.Credential, clie
   }
   return true
 }
+
+/// Has [to] give the [token] that a user made in the settings of GitHub and handed over, such as a fine-grained
+/// personal access token. It does for Git and for the REST API of the GitHub at [host], or of `https://github.com`
+/// without one, and for no other server. It is never written down here: it lies in the memory of the job's base, and
+/// goes with that. A page can use it too.
+export positional fn token(j: &Jobs.Job, to: &Credentials.Credential, token: [u8], host: [u8]) -> bool {
+  j.clear()
+  if token == "" or length(token) > longest_token or not all(for c in token { c > ' ' and c < delete }) {
+    return j.fail(.wrong, [name, ": this cannot be a token"])
+  }
+  let base = &j.base_of()[0]
+  let there = host_of(&j, host) else { return false }
+  let own: &[Setup] = base.room.copy(stack([
+    Setup(host = base.room.copy(there), api = base.room.copy(api_of(there)), given = Secrets.kept(token, &base.room))
+  ]))
+  if length(own) != 1 or base.room.short { return j.short() }
+  unsafe {
+    to = Credentials.Credential(
+      name = name,
+      gives = u64(address(give_token)),
+      applies = u64(address(put_on)),
+      own = u64(address(own)),
+      is_kept = false,
+    )
+  }
+  return true
+}
+
+/// Returns where the REST API of the GitHub at [host] answers, with the path that all of its addresses begin with.
+export positional fn rest_of(j: &Jobs.Job, host: [u8]) -> [u8]? {
+  let there = host_of(&j, host) else { return none }
+  return if there == usual_host then usual_api else j.room.joined([there, "/api/v3"])
+}
+
+// The origin of the GitHub at [host], or the usual one, if it can be one.
+positional fn host_of(j: &Jobs.Job, host: [u8]) -> [u8]? {
+  let at = stack(Urls.Url)
+  let own = without_slash(if host == "" then usual_host else host)
+  if Urls.read(text = own, to = &at) and Trusted.may_go(&at) and (at.path == "/" or at.path == "") { return own }
+  let _ = j.fail(.wrong, [name, ": `", own, "` cannot be the address of a GitHub"])
+  return none
+}
+
+positional fn api_of(host: [u8]) -> [u8] { return if host == usual_host then usual_api else host }
 
 /// Forgets the user of [who], also in the file of [Credentials.keep_in]. The next request asks them to sign in again.
 /// GitHub itself takes the App back at a user's word alone, in their settings.
@@ -161,6 +213,13 @@ unsafe fn give(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
     return 0
   }
   return if sign_in(&j, s, &grant) then 1 else 0
+}
+
+unsafe fn give_token(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
+  let s = setup_at(own)[0]
+  if not is_ours(&Jobs.at_address(job)[0], s, Credentials.want_at(want)[0].origin) { return 0 }
+  Credentials.grant_at(to)[0].value = s.given
+  return 1
 }
 
 // Git takes the token as a password, and the API as it is.
