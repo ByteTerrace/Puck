@@ -148,7 +148,7 @@ export enum Class: u8 {
   sheet = 119
   sheet_part = 120
   set_row = 121
-  set_words = 122
+  set_toggle = 122
   commands = 123
   exports = 124
   settings = 125
@@ -189,6 +189,28 @@ export enum Class: u8 {
   data_apply = 159
   data_no = 160
   data_pick = 161
+  // What the sheets at the buttons of the bar hold.
+  sheet_wide = 162
+  sheet_title = 163
+  sheet_section = 164
+  sheet_kicker = 165
+  sheet_rows = 166
+  sheet_note = 167
+  sheet_foot = 168
+  sheet_link = 169
+  key_row = 170
+  set_name = 171
+  set_says = 172
+  sheet_plain = 173
+  export_part = 174
+  export_says = 175
+  export_button = 176
+  export_go = 177
+  export_title = 178
+  export_link_sign = 179
+  export_source_sign = 180
+  sheet_ways = 181
+  export_done = 182
 }
 
 // From here on the sources stand beside the world. On a narrower screen one area has the room, and a switch chooses it.
@@ -232,16 +254,44 @@ positional fn playing(
   )
 }
 
+// A button of the bar that shows only a sign. The choice of commands [stands_out].
+positional fn bar_tool(sign: SiteLooks.Sign, stands_out: bool) -> Styles.Style {
+  return Styles.Style(
+    is_rigid = true,
+    width = SiteLooks.control,
+    height = SiteLooks.control,
+    color = if stands_out then .quiet else .text,
+    border = if stands_out then .line else .clear,
+    border_width = 1,
+    round = if stands_out then .px(8) else SiteLooks.round,
+    sign = u8(sign),
+    sign_size = if stands_out then .rem(1) else .rem(1.125),
+    is_sign_alone = true,
+    hover = Styles.Look(
+      color = .text,
+      background = if stands_out then none else .pair(Styles.Shade(0xE3E0E7, 0x343140)),
+      border = if stands_out then .quiet else none,
+    ),
+    chosen = Styles.Look(color = .accent_strong, background = .soft),
+  )
+}
+
 export const styles: [Styles.Style; Class] = [
   page = Styles.Style(flow = .column, height = .window(100), size = .rem(0.875)),
   bar = Styles.Style(
     flow = .row,
     align = .center,
-    gap = .rem(0.375),
+    gap = .rem(0.25),
     is_rigid = true,
     least_height = SiteLooks.bar_high,
-    padding = Styles.sides(.rem(0.375), .rem(0.5)),
-    wide = Styles.Change(from = wide, gap = .rem(0.75), padding = Styles.sides(.rem(0.5), .rem(1))),
+    // The line is not for what it holds.
+    padding = Styles.Edges(top = .rem(0.375), right = .rem(0.5), bottom = .px(7), left = .rem(0.5)),
+    ruled = .line,
+    wide = Styles.Change(
+      from = wide,
+      gap = .rem(0.5),
+      padding = Styles.Edges(top = .rem(0.5), right = .rem(1), bottom = .px(9), left = .rem(1)),
+    ),
   ),
   mark = SiteLooks.mark,
   brand = Styles.Style(
@@ -258,7 +308,7 @@ export const styles: [Styles.Style; Class] = [
   world_button = Styles.Style(
     least_width = .px(0),
     height = SiteLooks.control,
-    padding = Styles.sides(.rem(0.375), .rem(0.75)),
+    padding = Styles.sides(.rem(0.375), .rem(0.5)),
     overflow = .cut,
     weight = .semibold,
     face = .code,
@@ -267,6 +317,7 @@ export const styles: [Styles.Style; Class] = [
     round = SiteLooks.round,
     hover = Styles.Look(background = .soft),
     motion = .quick,
+    wide = Styles.Change(from = wide, padding = Styles.sides(.rem(0.375), .rem(0.75))),
   ),
   kept = Styles.Style(
     flow = .gone,
@@ -319,20 +370,60 @@ export const styles: [Styles.Style; Class] = [
   written_off = hidden_area(12),
   panes = Styles.Style(flow = .column, grows = 1, least_width = .px(0), least_height = .px(0)),
   dividers = Styles.Style(),
-  export_sheet = SiteLooks.dialog,
-  sheet_close = tool(.close),
-  export_targets = Styles.Style(flow = .row, wraps = true, gap = .rem(0.375)),
-  for_windows = target_of(.windows),
-  for_linux = target_of(.linux),
-  for_source = target_of(.code),
-  for_web = target_of(.web),
-  for_uefi = target_of(.uefi),
-  export_link = Styles.Style(flow = .row),
-  export_source = Styles.Style(flow = .row),
-  export_ready = Styles.Style(flow = .column),
-  export_running = Styles.Style(flow = .row),
-  export_world = Styles.Style(color = .quiet),
-  export_build = Styles.Style(flow = .column),
+  export_sheet = sheet_of(.rem(32)),
+  sheet_close = Styles.Style(
+    is_rigid = true,
+    width = .rem(2.5),
+    height = .rem(2.5),
+    color = .quiet,
+    round = .px(6),
+    sign = u8(SiteLooks.Sign.close),
+    sign_size = .rem(1.25),
+    is_sign_alone = true,
+    hover = Styles.Look(color = .text, background = .raised),
+    wide = Styles.Change(from = wide, with_mouse = true, width = .rem(2), height = .rem(2)),
+  ),
+  export_targets = Styles.Style(
+    flow = .grid,
+    gap = .rem(0.375),
+    columns = .equal(6),
+    wide = Styles.Change(from = .rem(28), columns = .equal(5), gap = .rem(0.5)),
+  ),
+  for_windows = target_of(.windows, 3),
+  for_linux = target_of(.linux, 2),
+  for_source = target_of(.code, 2),
+  for_web = target_of(.web, 3),
+  for_uefi = target_of(.uefi, 2),
+  export_link = way_of(),
+  export_source = way_of(),
+  export_ready = Styles.Style(
+    flow = .column,
+    align = .center,
+    gap = .rem(0.75),
+    is_rigid = true,
+    padding = Styles.sides(.rem(2), .rem(1)),
+    lean = .center,
+  ),
+  export_running = Styles.Style(flow = .row, align = .center, gap = .rem(0.75), least_height = .rem(6)),
+  export_world = Styles.Style(
+    least_width = .px(0),
+    padding = Styles.sides(.rem(0.25), .rem(0.5)),
+    overflow = .cut,
+    size = small,
+    weight = .medium,
+    face = .code,
+    blanks = .whole,
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = .px(6),
+  ),
+  export_build = Styles.Style(
+    flow = .column,
+    gap = .rem(0.75),
+    is_rigid = true,
+    padding = Styles.sides(.rem(1), .rem(1)),
+  ),
   strip = Styles.Style(
     flow = .row,
     align = .center,
@@ -341,6 +432,7 @@ export const styles: [Styles.Style; Class] = [
     least_height = strip_high,
     padding = Styles.sides(.rem(0.25), .rem(0.5)),
     size = small,
+    ruled = .line,
   ),
   browser = browser_style(.column),
   browser_off = browser_style(.gone),
@@ -499,7 +591,17 @@ export const styles: [Styles.Style; Class] = [
     round = SiteLooks.round,
   ),
   label = Styles.Style(flow = .column, gap = .rem(0.25), weight = .medium),
-  key = Styles.Style(is_rigid = true, width = .rem(6), face = .code, color = .quiet),
+  key = Styles.Style(
+    is_rigid = true,
+    padding = Styles.sides(.rem(0.125), .rem(0.375)),
+    size = .rem(0.75),
+    face = .code,
+    color = .quiet,
+    background = .surface,
+    border = menu_edge,
+    border_width = 1,
+    round = .px(4),
+  ),
   link = Styles.Style(color = .accent, hover = Styles.Look(color = .text)),
   foot = area(1),
   foot_off = hidden_area(1),
@@ -625,20 +727,32 @@ export const styles: [Styles.Style; Class] = [
     round = .px(4),
   ),
   menu_line = Styles.Style(is_rigid = true, height = .px(1), background = menu_edge),
-  sheet = menu_of(.rem(24), .px(0)),
-  sheet_part = Styles.Style(
-    flow = .column,
-    gap = .rem(0.625),
+  sheet = sheet_of(.rem(24)),
+  sheet_part = Styles.Style(flow = .column, is_rigid = true),
+  // What is set and what it does stand beside the switch.
+  set_row = Styles.Style(
+    flow = .grid,
+    align = .center,
+    gap = .px(2),
+    columns = .these((.part(1), .rem(2.375))),
     is_rigid = true,
-    padding = Styles.Edges(top = .rem(0.25), right = .rem(1), bottom = .rem(1), left = .rem(1)),
+    padding = Styles.sides(.rem(0.375), .rem(0.625)),
+    round = .px(6),
+    hover = Styles.Look(background = .soft),
   ),
-  set_row = Styles.Style(flow = .row, align = .center, gap = .rem(0.75)),
-  set_words = Styles.Style(flow = .column, grows = 1, width = .px(0), least_width = .px(0)),
-  commands = tool(.command),
-  exports = tool(.export),
-  settings = tool(.settings),
-  helps = tool(.help),
-  sheet_head = Styles.Style(flow = .row, spread = .between, align = .center, gap = .rem(0.75), is_rigid = true),
+  commands = bar_tool(.command, true),
+  exports = bar_tool(.export, false),
+  settings = bar_tool(.settings, false),
+  helps = bar_tool(.help, false),
+  // `workshop.css` keeps it in place while the rest of a sheet moves.
+  sheet_head = Styles.Style(
+    flow = .row,
+    align = .center,
+    gap = .rem(0.75),
+    is_rigid = true,
+    padding = Styles.Edges(top = .rem(0.375), right = .rem(0.625), bottom = .rem(0.4375), left = .rem(1)),
+    ruled = menu_edge,
+  ),
   pace = Styles.Style(
     is_rigid = true,
     height = .rem(2.5),
@@ -683,7 +797,109 @@ export const styles: [Styles.Style; Class] = [
   data_local = SiteDataSheet.looks[.local],
   data_apply = SiteDataSheet.looks[.apply],
   data_no = SiteDataSheet.looks[.no],
-  data_pick = SiteDataSheet.looks[.pick]
+  data_pick = SiteDataSheet.looks[.pick],
+  sheet_wide = sheet_of(.rem(32)),
+  sheet_title = Styles.Style(is_rigid = true, size = .rem(1), weight = .semibold),
+  // A part of a sheet, over a line.
+  sheet_section = Styles.Style(
+    flow = .column,
+    is_rigid = true,
+    padding = Styles.Edges(bottom = .rem(0.4375)),
+    ruled = menu_edge,
+  ),
+  sheet_kicker = Styles.Style(
+    padding = Styles.Edges(top = .rem(0.625), right = .rem(1), bottom = .rem(0.25), left = .rem(1)),
+    size = small,
+    weight = .semibold,
+    color = .quiet,
+  ),
+  sheet_rows = Styles.Style(flow = .column, is_rigid = true, padding = Styles.sides(.px(0), .rem(0.375))),
+  sheet_note = Styles.Style(is_rigid = true, padding = Styles.sides(.rem(0.75), .rem(1)), size = small, color = .quiet),
+  sheet_foot = Styles.Style(
+    flow = .row,
+    spread = .between,
+    align = .center,
+    gap = .rem(0.75),
+    is_rigid = true,
+    padding = Styles.Edges(top = .rem(0.375), right = .rem(0.375), bottom = .rem(0.375), left = .rem(1)),
+  ),
+  sheet_link = Styles.Style(
+    is_rigid = true,
+    height = .rem(2.75),
+    padding = Styles.sides(.rem(0.25), .rem(0.625)),
+    color = .text,
+    round = .px(6),
+    underlined = false,
+    sign = u8(SiteLooks.Sign.away),
+    sign_size = .rem(1.125),
+    sign_to = .rem(0.5),
+    sign_color = .quiet,
+    hover = Styles.Look(background = .soft),
+    wide = Styles.Change(from = wide, with_mouse = true, height = .rem(2.25)),
+  ),
+  key_row = Styles.Style(
+    flow = .row,
+    spread = .between,
+    align = .center,
+    gap = .rem(0.75),
+    is_rigid = true,
+    padding = Styles.sides(.rem(0.25), .rem(0.625)),
+  ),
+  set_name = Styles.Style(padding = Styles.Edges(right = .rem(0.625)), weight = .medium),
+  set_says = Styles.Style(padding = Styles.Edges(right = .rem(0.625)), size = small, line = 1.4, color = .quiet),
+  sheet_plain = Styles.Style(
+    is_rigid = true,
+    height = .rem(2.75),
+    padding = Styles.sides(.rem(0.25), .rem(0.625)),
+    round = .px(4),
+    hover = Styles.Look(background = .soft),
+    wide = Styles.Change(from = wide, with_mouse = true, height = .rem(2.25)),
+  ),
+  export_part = Styles.Style(flow = .column, gap = .rem(0.125), grows = 1, width = .px(0), least_width = .px(0)),
+  export_says = Styles.Style(size = .rem(0.84375), line = 1.5, color = .quiet),
+  export_button = Styles.Style(
+    is_rigid = true,
+    width = .rem(5.375),
+    height = SiteLooks.control,
+    padding = Styles.sides(.rem(0.3125), .rem(0.25)),
+    weight = .medium,
+    background = .raised,
+    border = .line,
+    border_width = 1,
+    round = SiteLooks.round,
+    hover = Styles.Look(border = .quiet),
+    disabled = Styles.Look(opacity = 0.5),
+    wide = Styles.Change(from = .rem(28), width = .rem(6.375)),
+  ),
+  export_go = Styles.Style(
+    is_rigid = true,
+    height = .rem(2.625),
+    weight = .semibold,
+    color = .on_accent,
+    background = .accent,
+    round = SiteLooks.round,
+    sign = u8(SiteLooks.Sign.save),
+    sign_size = .rem(1.25),
+    hover = Styles.Look(background = .accent_strong),
+    disabled = Styles.Look(opacity = 0.5),
+    motion = .quick,
+  ),
+  export_title = Styles.Style(size = .rem(0.9375), weight = .semibold),
+  export_link_sign = way_sign(.link),
+  export_source_sign = way_sign(.branch),
+  sheet_ways = Styles.Style(
+    flow = .column,
+    is_rigid = true,
+    padding = Styles.Edges(top = .rem(0.5), right = .rem(0.375), bottom = .px(2), left = .rem(0.375)),
+  ),
+  export_done = Styles.Style(
+    is_rigid = true,
+    color = .good,
+    sign = u8(SiteLooks.Sign.done),
+    sign_size = .rem(2.5),
+    sign_gap = .px(0),
+  ),
+  set_toggle = Styles.Style(rows_high = 2)
 ]
 // The edge of a menu, and the lines in it.
 const menu_edge: Styles.Paint = .pair(Styles.Shade(0xCFCBD8, 0x464054))
@@ -701,6 +917,34 @@ positional fn menu_of(width: Styles.Length, inside: Styles.Length) -> Styles.Sty
     border = menu_edge,
     border_width = 1,
     round = .px(8),
+    shadow = .high,
+  )
+}
+// Its sign, which a small screen has no room for.
+positional fn way_sign(sign: SiteLooks.Sign) -> Styles.Style {
+  return Styles.Style(
+    flow = .gone,
+    is_rigid = true,
+    color = .quiet,
+    sign = u8(sign),
+    sign_size = .rem(1.25),
+    sign_gap = .px(0),
+    wide = Styles.Change(from = .rem(28), flow = .stack),
+  )
+}
+// A sheet that hangs at a button of the bar.
+positional fn sheet_of(width: Styles.Length) -> Styles.Style {
+  return Styles.Style(
+    flow = .column,
+    width = width,
+    most_width = .window(96),
+    most_height = .window(90),
+    overflow = .scrolled,
+    size = .rem(0.875),
+    background = .pair(Styles.Shade(0xF5F3F8, 0x221F2D)),
+    border = menu_edge,
+    border_width = 1,
+    round = .px(12),
     shadow = .high,
   )
 }
@@ -807,23 +1051,38 @@ positional fn place_of(color: Styles.Paint) -> Styles.Style {
   )
 }
 // What a game can be exported for.
-positional fn target_of(sign: SiteLooks.Sign) -> Styles.Style {
+// Five of them stand in a row, and three over two on a small screen.
+positional fn target_of(sign: SiteLooks.Sign, columns: u8 in 1..=6) -> Styles.Style {
   return Styles.Style(
-    grows = 1,
-    least_width = .rem(6),
-    height = .rem(2.625),
+    columns_wide = columns,
+    least_width = .px(0),
+    height = .rem(4.5),
     size = small,
-    weight = .medium,
-    color = .text,
-    background = .raised,
+    weight = .semibold,
+    background = .surface,
     border = .line,
     border_width = 1,
-    round = SiteLooks.round,
+    round = .px(10),
     sign = u8(sign),
-    sign_size = .rem(1.25),
-    hover = Styles.Look(border = .quiet),
+    sign_size = .rem(1.625),
+    sign_gap = .rem(0.25),
+    sign_color = .quiet,
+    is_sign_above = true,
+    hover = Styles.Look(background = .raised, border = .quiet),
     chosen = Styles.Look(color = .accent_strong, background = .soft, border = .accent),
     disabled = Styles.Look(opacity = 0.5),
+    wide = Styles.Change(from = .rem(28), height = .rem(5.75), columns_wide = 1, size = .rem(0.875)),
+  )
+}
+// One of the other ways out of the workshop.
+positional fn way_of() -> Styles.Style {
+  return Styles.Style(
+    flow = .row,
+    align = .center,
+    gap = .rem(0.5),
+    is_rigid = true,
+    padding = Styles.sides(.rem(0.75), .rem(1)),
+    wide = Styles.Change(from = .rem(28), gap = .rem(1), padding = Styles.sides(.rem(1.125), .rem(1))),
   )
 }
 positional fn strip_off() -> Styles.Style {
@@ -834,6 +1093,7 @@ positional fn strip_off() -> Styles.Style {
     is_rigid = true,
     least_height = strip_high,
     size = small,
+    ruled = .line,
     padding = Styles.sides(.rem(0.25), .rem(0.5)),
     wide = Styles.Change(from = wide, flow = .row),
   )
@@ -896,7 +1156,10 @@ export const paces: [Pace] = [
 /// The place of the speed that a world has by itself.
 export const normal_pace: u32 = 2
 /// What somebody can set.
-export enum Setting: u8 { expands = 0 maps = 1 waits = 2 }
+export enum Setting: u8 {
+  expands = 0 maps = 1 waits = 2
+  native = 3                                 /// Whether the browser keeps its own menu for a right click.
+}
 
 /// The selected export target stays selected until the user chooses another.
 export enum ExportTarget: u8 { windows = 0 linux = 1 web = 2 uefi = 3 source = 4 }
@@ -955,6 +1218,7 @@ export struct Model {
   is_sent: bool = false
   // The menus.
   has_menus: bool = false
+  forgets_sets: bool = false
   menu: Menu = .nothing
   menu_row: u32 = 0                    /// The file whose menu that is, by its line.
   find: Parts.Written(64)              /// Which worlds the menu shows.
@@ -976,7 +1240,7 @@ export enum Event {
   ask(Dialog) name send close close_sheet
   choose_target(ExportTarget) game_out cancel_export save_export back_export sources_out link_out github_out
   undo dismiss play
-  menu(Menu) find act(Act) set(Setting) pace(u32)
+  menu(Menu) find act(Act) set(Setting) reset_sets pace(u32)
   data(SiteData.Event) look(u32) close_looks take_file
 }
 
@@ -1132,11 +1396,14 @@ export fn hear_picked(model: &Model, row: u32, name: [u8], bytes: u32) {
 /// Somebody chose the file [name] to import, or "" for none.
 export fn hear_given(model: &Model, name: [u8]) { model.given.set(name) }
 /// What is set, in the order of [Setting].
-export fn hear_sets(model: &Model, expands: bool, maps: bool, waits: bool) {
+export fn hear_sets(model: &Model, expands: bool, maps: bool, waits: bool, native: bool) {
   model.sets[.expands] = expands
   model.sets[.maps] = maps
   model.sets[.waits] = waits
+  model.sets[.native] = native
 }
+/// Whether what is set lasts no longer than the page.
+export fn hear_forgets_sets(model: &Model, is: bool) { model.forgets_sets = is }
 
 /// The browser owns dismissal. Closing a popover leaves a running export and its result alone.
 export fn hear_sheet(model: &Model, name: [u8], visible: bool) {
@@ -1533,6 +1800,7 @@ export fn update(model: &Model, event: Event, value: [u8]) {
     find { model.find.set(value) }
     pace(n) { model.pace = min(n, length(paces) - 1) }
     set(what) { model.sets[what] = not model.sets[what] }
+    reset_sets { hear_sets(model = &model, expands = true, maps = true, waits = true, native = false) }
     act(what) {
       match what {
         rename_world { hear_manage(model = &model, action = "rename-world", path = "") }
@@ -1787,8 +2055,8 @@ export enum Saying {
   menu
   browses
   goes
-  /// Somebody changed what is set ([Model.sets]).
-  sets
+  /// Somebody changed what is set: `text` has a 0 or a 1 for each [Setting].
+  prefers
   /// Has the world play at `line` hundredths of its speed.
   paces
   /// Opens the choice of files of the editor, or that of its commands.
@@ -1860,7 +2128,11 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
         else { }
       }
     }
-    set { say(said = Said(what = .sets)) }
+    set, reset_sets {
+      let to = stack(Texts.Writer(to = stack([u8; 64])))
+      for what in stack([Setting.expands, .maps, .waits, .native]) { to.write(if model.sets[what] then "1" else "0") }
+      say(said = Said(what = .prefers, text = to.shortened()))
+    }
     pace { say(said = Said(what = .paces, line = paces[model.pace % length(paces)].hundredths)) }
     act(what) {
       match what {
@@ -2058,8 +2330,13 @@ positional fn bar_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
   ui.controls(.export_sheet, "Export", () { if model.shows_export { ways_out(&ui, model) } })
   ui.place(.side, "layout")
   ui.place(.build, "settings")
+  ui.controls(.sheet, "Settings", () {
+    settings_of(&ui, model)
+    // What `toolchain.js` has for somebody who changes the compiler.
+    ui.place(none, "compiler-tools")
+  })
   ui.place(.build, "help")
-  ui.controls(.dialog, "Help", () { if model.shows_help { help_of(&ui) } })
+  ui.controls(.sheet, "Help", () { if model.shows_help { help_of(&ui) } })
 }
 
 // The buttons at the end of the bar, each with what hangs at it.
@@ -2068,7 +2345,7 @@ positional fn buttons_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model
   let shows = model.menu
   ui.press_button(.exports, "Export", .menu(.export), Parts.Press(is_chosen = shows == .export, tip = "Export"))
   if shows == .export {
-    ui.menu(.sheet, "Export", .menu(.nothing), () { ui.group(.sheet_part, () { ways_out(&ui, model) }) })
+    ui.menu(.export_sheet, "Export", .menu(.nothing), () { ui.group(.sheet_part, () { ways_out(&ui, model) }) })
   }
   ui.press_button(
     .settings,
@@ -2083,25 +2360,61 @@ positional fn buttons_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model
   if shows == .help { ui.menu(.sheet, "Help", .menu(.nothing), () { ui.group(.sheet_part, () { help_of(&ui) }) }) }
 }
 
-positional fn settings_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+// What a sheet begins with. [inside] comes between its [title] and the button that closes it.
+positional fn sheet_top(ui: &Parts.Ui(Class, Event, 3000, 458752), title: [u8], inside: fn()) {
   ui.group(.sheet_head, () {
-    ui.heading(.headline, 2, "Settings")
-    ui.button(.sheet_close, "Close", .close_sheet)
+    ui.heading(.sheet_title, 2, title)
+    inside()
+    ui.group(.end, () { ui.button(.sheet_close, "Close", .close_sheet) })
   })
-  ui.text(.kicker, "Editor")
-  set_row(&ui, model, .expands, "Expand hover cards", "Show full declarations when you point at code.")
-  set_row(&ui, model, .maps, "Show minimap", "Show a code overview when the editor has room.")
-  ui.text(.kicker, "Preview")
-  set_row(&ui, model, .waits, "Start games paused", "Applies when you open or restart a world.")
+}
+
+positional fn settings_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+  sheet_top(&ui, "Settings", () { })
+  ui.group(.sheet_section, () {
+    ui.heading(.sheet_kicker, 3, "Editor")
+    ui.group(.sheet_rows, () {
+      set_row(&ui, model, .expands, "Expand hover cards", "Show full declarations when you hover over code.")
+      set_row(&ui, model, .maps, "Show minimap", "Show a code overview when the editor has room.")
+    })
+  })
+  ui.group(.sheet_section, () {
+    ui.heading(.sheet_kicker, 3, "Preview")
+    ui.group(.sheet_rows, () {
+      set_row(&ui, model, .waits, "Start games paused", "Applies when you open or restart a world.")
+    })
+  })
+  // An app has no menu of its own for a right click.
+  if not model.has_menus {
+    ui.group(.sheet_section, () {
+      ui.heading(.sheet_kicker, 3, "Right-click")
+      ui.group(.sheet_rows, () {
+        set_row(
+          &ui,
+          model,
+          .native,
+          "Use browser context menu",
+          "Applies to code and files. Shift + right-click always opens the browser menu.",
+        )
+      })
+    })
+  }
+  ui.group(.sheet_foot, () {
+    ui.status(
+      .set_says,
+      if model.has_menus then "Saved on this device"
+          else if model.forgets_sets then "Only for this tab"
+          else "Saved in this browser",
+    )
+    ui.button(.sheet_plain, "Restore defaults", .reset_sets)
+  })
 }
 
 positional fn set_row(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model, what: Setting, name: [u8], says: [u8]) {
   ui.label(.set_row, () {
-    ui.group(.set_words, () {
-      ui.text(none, name)
-      ui.text(.quiet, says)
-    })
-    ui.check(none, .set(what), name, model.sets[what])
+    ui.text(.set_name, name)
+    ui.toggle(.set_toggle, .set(what), name, model.sets[what])
+    ui.text(.set_says, says)
   })
 }
 
@@ -2251,7 +2564,7 @@ example {
   hear_sheet(model = &model, name = "export", visible = true)
   bar_of(&bar, model)
   count(for i in 0..bar.count where bar.parts[i].kind == .dialog) == 0
-  count(for i in 0..bar.count where bar.classes[i] == .first and bar.events[i] == .sources_out) == 1
+  count(for i in 0..bar.count where bar.classes[i] == .export_go and bar.events[i] == .sources_out) == 1
   not bar.short and not bar.misplaced
   count(for i in 0..bar.count where bar.parts[i].kind == .place and bar.text_of(bar.parts[i].name) == "build") == 0
   let code = stack(Parts.Ui(Class, Event, 3000, 458752))
@@ -2369,9 +2682,13 @@ positional fn source_bar(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model
   })
   let path = model.panel.file.shown()
   let file = Texts.last_part(path, '/')
+  let shown = stack(Texts.Writer(to = stack([u8; 300])))
+  shown.write(if file == "" then "Files" else file)
+  // `workshop.css` has the arrow in its own color.
+  if model.has_menus { shown.write("  \u{25BE}") }
   ui.press_button(
     .current,
-    if file == "" then "Files" else file,
+    shown.shortened(),
     .switch_file,
     Parts.Press(is_disabled = file == "", tip = "Switch files or manage this file"),
   )
@@ -2692,20 +3009,19 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
   let how = Parts.Press(is_disabled = model.is_busy or running)
   let target = model.target
   let has_error = target != .source and error_count(model) > 0
-  ui.group(.sheet_head, () {
-    ui.heading(.headline, 2, "Export")
+  sheet_top(&ui, "Export", () {
     ui.text(
       .export_world,
       SiteNames.title_of(if running or model.download.count > 0 then model.export_world.shown()
           else model.panel.world.shown()),
     )
-    ui.button(.sheet_close, "Close", .close_sheet)
   })
   if model.download.count > 0 {
     ui.group(.export_ready, () {
+      ui.text(.export_done, "")
       ui.heading(.headline, 3, "Your build is ready")
       ui.status(.quiet, model.download.shown())
-      ui.paragraph(.quiet, match target {
+      ui.paragraph(.export_says, match target {
         windows { "Extract the ZIP and open launcher.exe. Keep the game files in the same folder." }
         linux { "Extract the ZIP and run ./launcher from the game folder." }
         uefi {
@@ -2721,20 +3037,8 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
     })
     return
   }
-  // The app gives the sources, and builds no game for another machine yet.
-  if model.has_menus {
-    ui.group(.form, () {
-      ui.paragraph(
-        .quiet,
-        "Save the sources of this world as a ZIP file. Import it on another device to continue there.",
-      )
-      ui.press_button(.first, "Save source ZIP", .sources_out, Parts.Press(is_disabled = model.is_busy))
-    })
-    news_of(&ui, model, "Preparing export\u{2026}")
-    return
-  }
   ui.group(.export_build, () {
-    ui.heading(.headline, 3, "Export target")
+    ui.heading(.export_title, 3, "Export target")
     ui.controls(.export_targets, "Export target", () {
       ui.press_button(
         .for_source,
@@ -2776,18 +3080,18 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
       if has_error {
         ui.status(.wrong, "Fix the errors in Problems before building a game.")
       } else {
-        ui.paragraph(.quiet, match target {
-          windows {
-            "Build locally in your browser. The ZIP includes launcher.exe and the game files for Windows x86-64."
-          }
-          linux { "Build locally in your browser. The ZIP includes the launcher and game files for Linux x86-64." }
-          uefi {
-            "Build locally in your browser. An x86-64 PC starts the game from a USB stick, without an operating system."
-          }
+        let here = if model.has_menus then "Build on this device. " else "Build locally in your browser. "
+        let says = stack(Texts.Writer(to = stack([u8; 300])))
+        if target != .source and target != .web { says.write(here) }
+        says.write(match target {
+          windows { "The ZIP includes launcher.exe and the game files for Windows x86-64." }
+          linux { "The ZIP includes the launcher and game files for Linux x86-64." }
+          uefi { "An x86-64 PC starts the game from a USB stick, without an operating system." }
           source { "Download the editable project files as a ZIP. Import them into Workshop to continue development." }
           web { "A playable website with all game files. Upload the extracted ZIP to a web host." }
         })
-        if target == .uefi { ui.paragraph(.quiet, uefi_limits) }
+        ui.paragraph(.export_says, says.shortened())
+        if target == .uefi { ui.paragraph(.export_says, uefi_limits) }
       }
       let action = match target {
         windows { "Build Windows ZIP" }
@@ -2797,30 +3101,40 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
         source { "Download source ZIP" }
       }
       ui.press_button(
-        .first,
+        .export_go,
         action,
         if target == .source then Event.sources_out else Event.game_out,
         Parts.Press(is_disabled = model.is_busy or has_error),
       )
     }
   })
+  // The app has no links and no GitHub yet.
+  if model.has_menus {
+    if model.export_error.count > 0 { ui.status(.wrong, model.export_error.shown()) }
+    news_of(&ui, model, "Preparing export\u{2026}")
+    return
+  }
+  ui.group(.menu_line, () { })
   ui.group(.export_link, () {
-    ui.group(.ways, () {
-      ui.heading(.headline, 3, "Share a link")
-      ui.paragraph(.quiet, "Anyone with the link can play and edit a copy.")
+    ui.text(.export_link_sign, "")
+    ui.group(.export_part, () {
+      ui.heading(.export_title, 3, "Share a link")
+      ui.paragraph(.export_says, "Anyone with the link can play and edit a copy.")
     })
-    ui.press_button(.second, "Copy link", .link_out, how)
+    ui.press_button(.export_button, "Copy link", .link_out, how)
   })
+  ui.group(.menu_line, () { })
   ui.group(.export_source, () {
-    ui.group(.ways, () {
-      ui.heading(.headline, 3, "GitHub")
+    ui.text(.export_source_sign, "")
+    ui.group(.export_part, () {
+      ui.heading(.export_title, 3, "GitHub")
       ui.paragraph(
-        .quiet,
+        .export_says,
         if model.connected then "Get changes or publish local edits to your repository."
             else "Publish this world’s source to a GitHub repository.",
       )
     })
-    ui.press_button(.second, if model.connected then "Sync\u{2026}" else "Publish\u{2026}", .github_out, how)
+    ui.press_button(.export_button, if model.connected then "Sync\u{2026}" else "Publish\u{2026}", .github_out, how)
   })
   if model.export_error.count > 0 { ui.status(.wrong, model.export_error.shown()) }
   if not running { news_of(&ui, model, "Preparing export\u{2026}") }
@@ -2833,10 +3147,10 @@ example {
   ways_out(&ui, model)
   not ui.short and not ui.misplaced
   count(for i in 0..ui.count where ui.classes[i] == .for_web and ui.parts[i].is_chosen) == 1
-  count(for i in 0..ui.count where ui.classes[i] == .first and ui.events[i] == .game_out) == 1
-  count(for i in 0..ui.count where ui.classes[i] == .second and ui.events[i] == .link_out) == 1
+  count(for i in 0..ui.count where ui.classes[i] == .export_go and ui.events[i] == .game_out) == 1
+  count(for i in 0..ui.count where ui.classes[i] == .export_button and ui.events[i] == .link_out) == 1
   count(for i in 0..ui.count where ui.parts[i].has_event and ui.events[i] == .sources_out) == 0
-  count(for i in 0..ui.count where ui.classes[i] == .second and ui.events[i] == .github_out) == 1
+  count(for i in 0..ui.count where ui.classes[i] == .export_button and ui.events[i] == .github_out) == 1
   count(for i in 0..ui.count where ui.text_of(ui.parts[i].text) == "Publish\u{2026}") == 1
   hear_connected(model = &model, connected = true)
   let synced = stack(Parts.Ui(Class, Event, 3000, 458752))
@@ -2858,7 +3172,7 @@ example {
   let ui = stack(Parts.Ui(Class, Event, 3000, 458752))
   ways_out(&ui, model)
   count(for i in 0..ui.count where ui.classes[i] == .for_source and ui.parts[i].is_chosen) == 1
-  count(for i in 0..ui.count where ui.classes[i] == .first
+  count(for i in 0..ui.count where ui.classes[i] == .export_go
       and ui.events[i] == .sources_out
       and not ui.parts[i].is_disabled) == 1
   count(for i in 0..ui.count where ui.parts[i].has_event and ui.events[i] == .game_out) == 0
@@ -2900,24 +3214,25 @@ const keys: [[[u8]; 2]] = [
 ]
 
 positional fn help_of(ui: &Parts.Ui(Class, Event, 3000, 458752)) {
-  ui.group(.sheet_head, () {
-    ui.heading(.headline, 2, "Help")
-    ui.button(.sheet_close, "Close", .close_sheet)
+  sheet_top(&ui, "Help", () { })
+  ui.group(.sheet_section, () {
+    ui.group(.sheet_ways, () {
+      ui.link(.sheet_link, "How to make a world", SiteLooks.guide, false)
+      ui.link(.sheet_link, "Language reference", SiteLooks.language, false)
+    })
   })
-  ui.group(.ways, () {
-    ui.link(.link, "How to make a world", SiteLooks.guide, false)
-    ui.link(.link, "Language reference", SiteLooks.language, false)
+  ui.group(.sheet_section, () {
+    ui.heading(.sheet_kicker, 3, "Keyboard shortcuts")
+    ui.group(.sheet_rows, () {
+      for n in 0..length(keys) {
+        ui.group(.key_row, () {
+          ui.text(none, keys[n][1])
+          ui.text(.key, keys[n][0])
+        })
+      }
+    })
   })
-  ui.group(.ways, () {
-    ui.heading(.headline, 3, "Keyboard shortcuts")
-    for n in 0..length(keys) {
-      ui.group(.row, () {
-        ui.text(.half, keys[n][1])
-        ui.text(.key, keys[n][0])
-      })
-    }
-  })
-  ui.paragraph(.quiet, "Your game keeps its state as you edit. Use Restart to start over.")
+  ui.paragraph(.sheet_note, "Your game keeps its state as you edit. Use Restart to start over.")
 }
 
 positional fn title_of(front: [u8], model: Model, to: &Parts.Written(96)) -> [u8] {

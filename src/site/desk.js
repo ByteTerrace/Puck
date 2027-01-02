@@ -93,58 +93,29 @@ export function popover(host, label, title, menu) {
   return { menu, trigger };
 }
 
+// What somebody set in the sheet `Settings`, which Puck draws, stays in the browser.
 export function settings(at) {
-  const storage = 'puck.workshop.defaults';
-  const { menu } = popover(document.getElementById('settings'), 'Settings', 'Workshop settings');
-  const option = (name, label, detail) => {
-    const row = make(menu, 'label');
-    const text = make(row, 'span');
-    make(text, 'strong', label);
-    const hint = make(text, 'small', detail);
-    hint.id = name + '-hint';
-    const toggle = make(row, 'input');
-    toggle.name = name;
-    toggle.type = 'checkbox';
-    toggle.setAttribute('role', 'switch');
-    toggle.setAttribute('aria-label', label);
-    toggle.setAttribute('aria-describedby', hint.id);
-    toggle.onchange = save;
-    return toggle;
-  };
-  make(menu, 'h3', 'Editor');
-  const expand = option('expand', 'Expand hover cards', 'Show full declarations when you hover over code.');
-  const map = option('map', 'Show minimap', 'Show a code overview when the editor has room.');
-  make(menu, 'h3', 'Preview');
-  const pause = option('pause', 'Start games paused', 'Applies when you open or restart a world.');
-  make(menu, 'h3', 'Right-click');
-  const native = option('native', 'Use browser context menu', 'Applies to code and files. Shift + right-click always opens the browser menu.');
-  const foot = make(menu, 'div');
-  const status = make(foot, 'small', 'Saved in this browser');
-  status.setAttribute('role', 'status');
-  const reset = make(foot, 'button', 'Restore defaults');
-  reset.onclick = () => {
-    pause.checked = expand.checked = map.checked = true;
-    native.checked = false;
-    save();
-  };
-  function save() {
-    const values = { pauseOnLoad: pause.checked, expandHovers: expand.checked, browserMenu: native.checked };
-    at.defaults({ ...values, minimap: map.checked });
-    try {
-      localStorage.setItem(storage, JSON.stringify(values));
-      status.textContent = 'Saved in this browser';
-    } catch { status.textContent = 'Only for this tab'; }
-  }
+  const storage = 'puck.workshop.defaults', host = document.getElementById('settings');
+  popover(host, 'Settings', 'Workshop settings', host.nextElementSibling);
   let saved;
-  try { saved = JSON.parse(localStorage.getItem(storage)); }
-  catch { status.textContent = 'Using defaults'; }
-  pause.checked = saved?.pauseOnLoad !== false;
-  expand.checked = saved?.expandHovers !== false;
-  native.checked = saved?.browserMenu === true;
-  map.checked = at.has_map();
-  at.editor.addEventListener('sets', () => { map.checked = at.has_map(); });
-  at.defaults({ pauseOnLoad: pause.checked, expandHovers: expand.checked, minimap: map.checked });
-  return native;
+  try { saved = JSON.parse(localStorage.getItem(storage)); } catch { at.page.tell('forgets_sets', true); }
+  let sets = {
+    pauseOnLoad: saved?.pauseOnLoad !== false, expandHovers: saved?.expandHovers !== false, browserMenu: saved?.browserMenu === true,
+  };
+  const show = () => at.page.tell('sets', sets.expandHovers, at.has_map(), sets.pauseOnLoad, sets.browserMenu);
+  at.hear('prefers', ({ text }) => {
+    const [expandHovers, minimap, pauseOnLoad, browserMenu] = [...text].map(one => one === '1');
+    sets = { pauseOnLoad, expandHovers, browserMenu };
+    at.defaults({ ...sets, minimap });
+    let forgets = false;
+    try { localStorage.setItem(storage, JSON.stringify(sets)); } catch { forgets = true; }
+    at.page.tell('forgets_sets', forgets);
+    show();
+  });
+  at.editor.addEventListener('sets', show);
+  at.defaults({ ...sets, minimap: at.has_map() });
+  show();
+  return { get checked() { return sets.browserMenu; } };
 }
 
 export function desk() {
@@ -201,7 +172,7 @@ export function desk() {
       const keys = bar.dataset.axis === 'x' ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown'];
       if (!keys.includes(event.key)) return;
       event.preventDefault();
-      choose(state.with(index + 2, state[index + 2] + (event.key === keys[0] ? -3 : 3)));
+      choose(state.with(index + 2, +bar.getAttribute('aria-valuenow') + (event.key === keys[0] ? -3 : 3)));
     };
     return bar;
   });
@@ -223,7 +194,8 @@ export function desk() {
   };
   function draw() {
     const [side, order] = state, pair = order.length === 3, across = vertical(side);
-    const areas = cells(side, pair);
+    // What a small window makes of the sizes is not what somebody chose.
+    const sizes = state.slice(2), areas = cells(side, pair);
     for (const [id, pane] of Object.entries(panes)) {
       pane.style.gridArea = wide.matches ? areas[order.indexOf(id)] ?? '' : '';
       pane.style.display = wide.matches && !order.includes(id) ? 'none' : '';
@@ -236,8 +208,8 @@ export function desk() {
     }
     bars.forEach((bar, i) => {
       const x = i === 0 ? across : !across;
-      const { min, percent, tracks } = split(x, state[i+2]);
-      state[i+2] = percent;
+      const { min, percent, tracks } = split(x, sizes[i]);
+      sizes[i] = percent;
       grid.style[x ? 'gridTemplateColumns' : 'gridTemplateRows'] = tracks;
       bar.hidden = i === 1 && !pair;
       bar.dataset.axis = x ? 'x' : 'y';
@@ -245,7 +217,7 @@ export function desk() {
       bar.setAttribute('aria-valuemin', min);
       bar.setAttribute('aria-valuemax', 100-min);
       bar.setAttribute('aria-valuenow', percent);
-      const start = i && earlier(side) ? state[2] : 0, end = i && !earlier(side) ? 100-state[2] : 0;
+      const start = i && earlier(side) ? sizes[0] : 0, end = i && !earlier(side) ? 100-sizes[0] : 0;
       bar.style.inset = x ? start + '% auto ' + end + '% ' + percent + '%' : percent + '% ' + end + '% auto ' + start + '%';
     });
     buttons.forEach((button,i) => button.setAttribute('aria-pressed', presets[i][1] === side && presets[i][2] === order));

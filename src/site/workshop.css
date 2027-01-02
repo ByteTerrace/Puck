@@ -1,5 +1,4 @@
 /* Browser decorations for the workshop. Keep each button's name in the interface for assistive technology. */
-.page .bar:has(.world-button) { border-bottom: 1px solid var(--line); gap: .5rem; }
 .bar .headline-side { padding-right: 1rem; border-right: 1px solid var(--line); }
 .bar .kept:empty { display: none; }
 .bar .world-button { text-overflow: ellipsis; }
@@ -34,7 +33,7 @@
 .bar #layout { width: 6.5rem; padding-left: .5rem; border-left: 1px solid var(--line); }
 .bar #export { width: 6.125rem; }
 .bar #help { width: 5rem; }
-.bar > :is(.export-sheet, .dialog):not(:popover-open) { display: none; }
+.bar > [popover]:not(:popover-open) { display: none; }
 @media (width >= 88rem) {
   .bar #commands { position: absolute; left: 50%; transform: translateX(-50%); width: min(22vw, 24rem); }
   .bar .title { max-width: calc(39vw - 14rem); margin-right: auto; }
@@ -53,7 +52,6 @@
   .bar #commands span { display: none; }
   .bar #commands { flex-basis: 2.25rem; }
   .bar #commands button { width: 2.25rem; padding: 0; }
-  .page .bar:has(.world-button) { gap: .25rem; }
 }
 @media (width < 42rem) {
   .bar :is(#settings, #export, #help) { width: 2.25rem; }
@@ -89,8 +87,7 @@
 .page [popover]:where(:not(.bar > *)) button:not([hidden], .sheet-close) { display: flex; align-items: center; gap: .625rem; }
 .page [popover] button:disabled { opacity: .5; cursor: default; }
 .page [popover]:where(:not(.bar > *)) button:enabled:is(:hover, :focus-visible), .desk .scope option:hover,
-.desk .scope:not([data-pointer]) option:focus-visible,
-#settings label:hover { background: var(--menu-hover); }
+.desk .scope:not([data-pointer]) option:focus-visible { background: var(--menu-hover); }
 .page [popover] :focus-visible, .desk .scope option:focus-visible {
   outline: 1px solid var(--accent); outline-offset: -1px;
 }
@@ -117,7 +114,6 @@
 .switch-menu kbd { margin-left: auto; font: inherit; color: var(--quiet); }
 .page .switch-menu button.remove { color: var(--danger); }
 .switch-menu small:not([hidden]) { display: block; padding: .625rem; color: var(--quiet); font: inherit; }
-.desk :is(.strip, .strip-game) { box-shadow: inset 0 -1px var(--line); }
 .desk :is(.current, .source, .source-wrong, .folder, .state) { text-overflow: ellipsis; }
 .desk button.current::after { content: "  ▾"; color: var(--quiet); }
 .desk .state-wrong { white-space: normal; }
@@ -393,13 +389,13 @@ dialog.confirm-revert {
 @media (pointer: coarse), (width < 56rem) {
   .page .bar [popover] { --menu-row: 2.75rem; }
 }
-.bar [popover] > :is(.row:first-child, .sheet-head) {
-  position: sticky; top: 0; z-index: 1; background: var(--menu-bg);
+.bar [popover] > :is(.row:first-child, .sheet-head) { position: sticky; top: 0; z-index: 1; background: var(--menu-bg); }
+.bar [popover] > .row:first-child {
   padding: .375rem var(--gutter); gap: .75rem; flex-wrap: nowrap;
   border-bottom: 1px solid var(--menu-line);
 }
 .bar [popover] h2.headline { font: 600 1rem/1.5 system-ui, sans-serif; }
-#settings h3, #layout h3, .bar .dialog[popover] h3.headline {
+#layout h3, .compiler-tools h3 {
   font-size: .8125rem; color: var(--quiet); font-weight: 600;
   padding: .625rem var(--menu-pad) .25rem;
 }
@@ -417,28 +413,6 @@ dialog.confirm-revert {
 #settings > button {
   --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linejoin='round' stroke-width='1.7'%3E%3Cpath d='M10 2h4l.6 2.5 2.1 1.2 2.5-.7 2 3.5-1.9 1.8v3.4l1.9 1.8-2 3.5-2.5-.7-2.1 1.2L14 22h-4l-.6-2.5-2.1-1.2-2.5.7-2-3.5 1.9-1.8v-3.4L2.8 8.5l2-3.5 2.5.7 2.1-1.2z'/%3E%3Ccircle cx='12' cy='12' r='3.5'/%3E%3C/svg%3E");
 }
-#settings h3 { padding-inline: var(--gutter); }
-#settings label + h3 { margin-top: .375rem; border-top: 1px solid var(--menu-line); }
-#settings label, #settings [popover] > div {
-  display: flex; align-items: center; justify-content: space-between; gap: .75rem;
-  padding: .375rem var(--menu-pad);
-}
-#settings label { cursor: pointer; border-radius: .375rem; margin-inline: calc(var(--gutter) - var(--menu-pad)); }
-#settings label strong { display: block; margin-bottom: .125rem; font-weight: 500; }
-#settings small { display: block; font-size: .8125rem; color: var(--quiet); line-height: 1.4; text-wrap: pretty; }
-#settings input[role=switch] {
-  appearance: none; flex: none; display: flex; align-items: center; width: 2.375rem; height: 1.375rem;
-  cursor: pointer; border: 1px solid var(--quiet); border-radius: 1rem; padding: 0 .1875rem;
-  background: var(--surface); color: var(--quiet);
-}
-#settings input[role=switch]::before {
-  content: ""; width: .875rem; height: .875rem; border-radius: 50%; background: currentColor;
-}
-#settings input[role=switch]:checked {
-  justify-content: flex-end; background: var(--accent); color: var(--on-accent); border-color: var(--accent);
-}
-#settings [popover] > div { margin-top: .5rem; padding: .375rem .375rem .375rem var(--gutter); border-top: 1px solid var(--menu-line); }
-#settings [popover] > div button { width: auto; flex: none; }
 @media (width < 24rem) {
   .bar:has(#settings) { gap: .2rem; padding-inline: .25rem; }
   .bar:has(#settings) .mark { display: none; }
@@ -454,9 +428,9 @@ dialog.confirm-revert {
 }
 #build > button::before { width: 1rem; height: 1rem; }
 #build > button[data-state=building] { color: var(--accent-strong); }
-#settings .compiler-tools { padding: 0 .375rem .375rem; border-top: 1px solid var(--menu-line); }
-#settings .compiler-tools h3, #settings .compiler-tools small { padding-inline: var(--menu-pad); }
-#settings .compiler-tools small { margin-bottom: .5rem; }
+#compiler-tools .compiler-tools { padding: 0 .375rem .375rem; border-top: 1px solid var(--menu-line); }
+#compiler-tools .compiler-tools h3, #compiler-tools .compiler-tools small { padding-inline: var(--menu-pad); }
+#compiler-tools .compiler-tools small { display: block; font-size: .8125rem; color: var(--quiet); line-height: 1.4; margin-bottom: .5rem; }
 #speed > button::after { content: "▾"; font-size: .6875rem; }
 #speed [popover] { --width: 13rem; left: clamp(.5rem, var(--left), 100vw - var(--width) - .5rem); }
 #speed strong { display: block; padding: .5rem var(--menu-pad); font-weight: 600; }
@@ -538,73 +512,9 @@ dialog.confirm-revert {
   }
 }
 
-/* Keep the five export targets in reading order, including on narrow screens. */
 .page .bar > .export-sheet[popover] { --width: 32rem; max-width: none; }
-.bar > .dialog[popover] .ways { padding: .5rem .375rem; gap: 0; }
-.bar > .dialog[popover] .ways + .ways, .bar > .dialog[popover] .quiet {
-  border-top: 1px solid var(--menu-line);
-}
-.bar > .dialog[popover] .link {
-  display: flex; align-items: center; justify-content: space-between; min-height: var(--menu-row);
-  padding: .25rem var(--menu-pad); border-radius: .375rem; text-decoration: none; color: var(--text);
-}
-.bar > .dialog[popover] .link::after { content: "→"; color: var(--quiet); font-size: 1rem; }
-.bar > .dialog[popover] .link:hover { background: var(--menu-hover); }
-.bar > .dialog[popover] .ways .row { padding: .25rem var(--menu-pad); flex-wrap: nowrap; }
-.bar > .dialog[popover] .key {
-  width: auto; padding: .125rem .375rem; border-radius: .25rem; border: 1px solid var(--menu-line);
-  background: var(--surface); font-size: .75rem;
-}
-.bar > .dialog[popover] .quiet { padding: .75rem var(--gutter); font-size: .8125rem; }
-.export-sheet .export-world {
-  font: 500 .8125rem "JetBrains Mono", monospace;
-  background: var(--raised);
-  border: 1px solid var(--line);
-  padding: .25rem .5rem;
-  border-radius: .375rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.bar .sheet-close { margin-left: auto; margin-right: -.375rem; }
-.bar .sheet-close::before { width: 1.25rem; height: 1.25rem; }
-.export-sheet :is(.first,.export-link,.export-source,.export-ready)::before {
-  content: "";
-  display: block;
-  flex: none;
-  width: 1.25rem;
-  height: 1.25rem;
-  mask: var(--glyph) center / contain no-repeat;
-  background: currentColor;
-}
-.export-sheet .export-build { padding: 1rem var(--gutter); gap: .75rem; }
-.export-sheet h3.headline { font-size: .9375rem; }
-.export-sheet .export-targets { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .5rem; }
-.export-sheet .export-targets button {
-  position: relative;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: .625rem;
-  height: 5.75rem;
-  padding: .5rem 0;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: .625rem;
-  font-size: .875rem;
-  font-weight: 600;
-}
-.export-sheet .export-targets button::before { width: 1.625rem; height: 1.625rem; margin: 0; color: var(--quiet); }
-.export-sheet .export-targets button:enabled:hover { border-color: var(--quiet); background-color: var(--raised); }
-.export-sheet .export-targets button[aria-pressed=true] {
-  color: var(--accent-strong);
-  background-color: var(--soft);
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 .5px var(--accent);
-}
-.export-sheet .export-targets button[aria-pressed=true]::before { color: inherit; }
+.export-sheet .export-targets button { position: relative; }
+.export-sheet .export-targets button[aria-pressed=true] { box-shadow: inset 0 0 0 .5px var(--accent); }
 .export-sheet .export-targets button[aria-pressed=true]::after {
   content: "";
   position: absolute;
@@ -615,35 +525,8 @@ dialog.confirm-revert {
   background: currentColor;
   mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path fill-rule='evenodd' d='M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM3 8l4 4 6-7-1.4-1.2L7 9.3 4.4 6.7Z'/></svg>") center / contain;
 }
-.export-sheet :is(.quiet, .wrong) { font-size: .84375rem; line-height: 1.5; }
-.export-sheet .export-build > :is(.quiet, .wrong) { min-height: 3em; text-wrap: pretty; }
-.export-sheet .first {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: .5rem;
-  height: 2.625rem;
-  font-weight: 600;
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><path d='M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5'/></svg>");
-}
-.export-sheet :is(.export-link,.export-source) {
-  align-items: center;
-  padding: 1.125rem var(--gutter);
-  border-top: 1px solid var(--line);
-  gap: 1rem;
-}
-.export-sheet .export-link {
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linecap='round' stroke-width='1.8'><path d='m10 13 4-4m-3-2 2-2a4.3 4.3 0 0 1 6 6l-3 3a4.3 4.3 0 0 1-6 0m3 3-2 2a4.3 4.3 0 0 1-6-6l3-3a4.3 4.3 0 0 1 6 0'/></svg>");
-}
-.export-sheet .export-source {
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linecap='round' stroke-width='1.8'><circle cx='6' cy='18' r='3'/><circle cx='18' cy='6' r='3'/><path d='M6 3v12m12-6c0 5-4 9-9 9'/></svg>");
-}
-.export-sheet :is(.export-link,.export-source)::before { color: var(--quiet); }
-.export-sheet .ways { gap: .125rem; }
-.export-sheet :is(.export-link,.export-source) .second { margin-left: auto; width: 6.375rem; padding-inline: .25rem; border-color: var(--line); }
-.export-sheet .second:enabled:hover { border-color: var(--quiet); }
+.export-sheet .export-build > :is(.export-says, .wrong) { min-height: 3em; text-wrap: pretty; }
 .export-sheet > [role=status] { display: block; padding: 0 var(--gutter) 1.25rem; }
-.export-sheet .export-running { align-items: center; gap: .75rem; min-height: 6rem; }
 .export-sheet .export-running .second { margin-left: auto; }
 .export-sheet .export-running::before {
   content: "";
@@ -658,25 +541,8 @@ dialog.confirm-revert {
   .export-sheet .export-running::before, :is(#build, #export) > button[data-state=building]::after { animation: building 1s linear infinite; }
 }
 @keyframes building { to { transform: rotate(1turn); } }
-.export-sheet .export-ready { padding: 2rem var(--gutter); align-items: center; gap: .75rem; text-align: center; }
-.export-sheet .export-ready::before {
-  color: var(--good);
-  width: 2.5rem;
-  height: 2.5rem;
-  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='10'/><path d='m7.5 12 3 3 6-6'/></svg>");
-}
-.export-sheet .export-ready .headline { font-size: 1.125rem; }
-.export-sheet .export-ready [role=status] { font-family: "JetBrains Mono", monospace; overflow-wrap: anywhere; max-width: 100%; }
 .export-sheet .export-ready .row { margin-top: .625rem; justify-content: center; }
-.export-sheet .export-ready .second { height: 2.625rem; }
 @media (width < 28rem) {
-  .bar .world-button { padding-inline: .5rem; text-overflow: ellipsis; }
-  .bar .export-sheet :is(.export-link,.export-source)::before { display: none; }
-  .export-sheet :is(.export-link,.export-source) { padding-block: .75rem; gap: .5rem; }
-  .export-sheet .export-targets { gap: .375rem; grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .export-sheet .export-targets button { grid-column: span 2; height: 4.5rem; gap: .25rem; font-size: .8125rem; }
-  .export-sheet .export-targets button:nth-child(n+4) { grid-column: span 3; }
   .export-sheet .export-targets button[aria-pressed=true]::after { width: .75rem; height: .75rem; right: .25rem; top: .25rem; }
-  .export-sheet :is(.export-link,.export-source) .second { width: 5.375rem; }
   .export-sheet .export-running { flex-wrap: wrap; }
 }

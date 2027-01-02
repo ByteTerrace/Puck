@@ -159,7 +159,7 @@ export function toolchain(at, desk) {
     draw();
   };
   trigger.onclick = () => cancel ? cancel() : build();
-  const files = make(document.querySelector('#settings [popover]'), 'section');
+  const files = make(document.getElementById('compiler-tools'), 'section');
   files.className = 'compiler-tools';
   make(files, 'h3', 'Compiler');
   const result = make(files, 'small');

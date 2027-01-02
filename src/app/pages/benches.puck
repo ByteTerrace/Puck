@@ -216,6 +216,7 @@ positional fn show_settings(b: &Bench) {
     expands = not SiteNames.has_line(all, "hover compact"),
     maps = not SiteNames.has_line(all, "map no"),
     waits = not SiteNames.has_line(all, "wait no"),
+    native = false,
   )
 }
 // Takes what somebody set on the page into the settings of the editor.
@@ -730,7 +731,7 @@ positional fn send_shop(b: &Bench, event: SiteWorkshop.Event, value: [u8], now: 
       command { command(&b, one.text, now) }
       browses { browse(&b, one.text) }
       focuses { listen(&b, .world) }
-      sets { take_sets(&b) }
+      prefers { take_sets(&b) }
       finds {
         Editor.hear_picker(model = &b.editor, list = "files", do = &b.do)
         take_wants(&b, now)
@@ -1575,7 +1576,7 @@ export fn draw(
     panel = &b.desk,
     screen = &inner,
     around = editor_around(&b, around),
-    theme = Editor.theme,
+    theme = Styles.within(Editor.theme, SiteWorkshop.theme),
     pictures = pictures,
     to = &b.shown,
   )
