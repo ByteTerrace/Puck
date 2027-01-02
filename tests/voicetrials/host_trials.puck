@@ -1,5 +1,5 @@
 /// Trials of a host with several circles: that none hears of another, and that each goes on after a new start, a loss
-/// of power, an older copy of its folder, and with the oldest words gone.
+/// of power, an older copy of its folder, and with the oldest words gone. Also that a session is in one circle.
 ///
 ///     host_trials <a folder that is not there yet>
 ///
@@ -13,7 +13,9 @@ import FileSystem
 import Hpke
 import Invitations
 import Lists
+import MlsWires
 import Network
+import NoiseLinks
 import Os
 import Pages
 import Relays
@@ -84,6 +86,7 @@ entry(start: ptr) -> u32 {
   old_words(&own)
   harmed(&own)
   another(&own)
+  one_circle(&own, folder)
   let all = unsafe { load(u64, address(failures)) }
   let w = stack(Texts.Writer(to = stack([u8; 100])))
   w.write("things that did not hold ")
@@ -562,6 +565,163 @@ const harmed_parts: [[u8]] = ["state", "groups"]
 
 // So that the same words can be counted again.
 positional fn clear_lines(c: &Circles.Circle) { c.lines_count = 0 }
+
+// ---- A host of its own for each of what follows, in a folder in that of the trial
+
+positional fn start_in(own: &Room, base: [u8], name: [u8], limits: Relays.Limits) {
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  w.write(base)
+  w.write("/")
+  w.write(name)
+  let folder = w.written() else { return }
+  if length(folder) > 512 { return }
+  for i in 0..devices { lose(&own, i) }
+  for i in 0..devices { fresh(&own, i) }
+  Views.copy(to = &own.folder, from = folder)
+  own.folder_count = u32(length(folder))
+  own.limits = limits
+  let _ = start_host(&own)
+}
+
+// The device [i] is as new: it knows no circle and no host.
+positional fn fresh(own: &Room, i: u32 in 0..devices) {
+  let c = &own.all[i]
+  unsafe { Views.clear(of = &Vaults.bytes_at(address(c), size(c))) }
+  Circles.prepare(&c)
+}
+
+// A new device comes with the invitation [secret].
+positional fn comes_with(own: &Room, i: u32 in 0..devices, secret: [u8; Invitations.secret_bytes]) {
+  fresh(&own, i)
+  let c = &own.all[i]
+  let _ = Circles.begin(&c, "Dora", 10, "")
+  c.secret = secret
+  c.has_invitation = true
+  meet(&own, i)
+  run(&own)
+}
+
+// ---- Somebody without the program of a circle, who says what the trial has him say
+
+struct Raw { link: NoiseLinks.Link s: u32 = 0 }
+
+// Feeds [message] to the host, with its length in front.
+positional fn raw_sends(own: &Room, r: &Raw, message: [u8]) {
+  let front = stack([u8; 2])
+  Views.write_big_number(front, 0, 2, length(message))
+  Relays.feed(&own.host, r.s, front, Os.timer(), Os.now())
+  Relays.feed(&own.host, r.s, message, Os.timer(), Os.now())
+}
+
+// Takes the next message that waits for [r] into [to], and returns how many bytes it has, or `none` if none waits.
+positional fn raw_takes(own: &Room, r: &Raw, to: &[u8]) -> u64? {
+  let all = Relays.waiting(&own.host, r.s)
+  if length(all) < 2 { return none }
+  let count = Views.read_big_number(all, 0, 2, 0u64)
+  let message = all[2..2 + count] else { return none }
+  let got: u64? = if r.link.step < 3 then NoiseLinks.read(&r.link, message, &to) else NoiseLinks.open(&r.link, message, &to)
+  Relays.went(&own.host, r.s, 2 + count)
+  return got
+}
+
+// Connects and shakes hands with a key that nobody knows.
+positional fn raw_calls(own: &Room, r: &Raw) {
+  let keys = stack(Hpke.Pair)
+  let to = stack([u8; 1024])
+  r.s = Relays.meet(&own.host, Os.timer()) else {
+    holds(false, "the host has no room")
+    return
+  }
+  let _ = Hpke.make(&keys)
+  let _ = NoiseLinks.begin(&r.link, true, keys, CircleWire.about)
+  let first = NoiseLinks.write(&r.link, "", &to) else { return }
+  raw_sends(&own, &r, to[0..first] else "")
+  let _ = raw_takes(&own, &r, &to)
+  let w = stack(MlsWires.Writer(to = stack([u8; 20])))
+  w.put16(CircleWire.version)
+  w.put16(CircleWire.oldest_version)
+  w.put(stack([u8; 16]))
+  let last = NoiseLinks.write(&r.link, w.written(), &to) else { return }
+  raw_sends(&own, &r, to[0..last] else "")
+  let _ = raw_takes(&own, &r, &to)
+}
+
+positional fn raw_says(own: &Room, r: &Raw, w: MlsWires.Writer) {
+  let to = stack([u8; 1024])
+  let count = NoiseLinks.seal(&r.link, w.to[0..w.at] else "", &to) else {
+    holds(false, "the trial cannot seal")
+    return
+  }
+  raw_sends(&own, &r, to[0..count] else "")
+}
+
+// Comes in with the invitation of the name [name], or waits at a door with it.
+positional fn raw_enters(own: &Room, r: &Raw, name: [u8]) {
+  let w = stack(MlsWires.Writer(to = stack([u8; 128])))
+  w.put8(u8(CircleWire.Ask.enter))
+  w.put(name)
+  w.put_row("")
+  w.put(stack([u8; 32]))
+  raw_says(&own, &r, w)
+}
+
+// Takes all that waits for [r], and returns how much that was.
+positional fn raw_drains(own: &Room, r: &Raw) -> u32 {
+  let to = stack([u8; 65536])
+  var count: u32 = 0
+  while count < 64 bound 64 {
+    let _ = raw_takes(&own, &r, &to) else { break }
+    count += 1
+  }
+  return count
+}
+
+// A name by which a circle can be begun.
+positional fn may_begin(own: &Room, secret: &[u8; Invitations.secret_bytes], name: &[u8; 16]) {
+  let _ = Surroundings.random(&secret)
+  let _ = Invitations.name_of(secret, &name)
+  holds(Relays.let_begin(&own.host, name), "nobody can begin a circle")
+}
+
+// A member of the circle [k], who is connected, invites somebody, and this is the name of that door.
+positional fn door_of(own: &Room, k: u32 in 0..circles, name: &[u8; 16]) {
+  let secret = stack([u8; Invitations.secret_bytes])
+  let _ = Circles.invite(&own.all[first_of(k)], false, 24, &secret)
+  run(&own)
+  let _ = Invitations.name_of(secret, &name)
+}
+
+// In how many circles the session [s] is.
+positional fn circles_of(own: &Room, s: u32) -> u64 {
+  return count(for i in 0..in_memory where (own.host.places[i].is_there else false)
+      and any(for k in 0..(own.host.circles[i].there_count else 0) { (own.host.circles[i].there[k] else 0) == s }))
+}
+
+// ---- One session, one circle
+
+positional fn one_circle(own: &Room, base: [u8]) {
+  start_in(&own, base, "one-circle", Relays.Limits(circles = 2))
+  begin_circle(&own, 0)
+  bring(&own, 0)
+  let door = stack([u8; 16])
+  door_of(&own, 0, &door)
+  let r = stack(Raw)
+  raw_calls(&own, &r)
+  raw_enters(&own, &r, door)
+  holds(circles_of(&own, r.s) == 1, "somebody does not wait at the door")
+  let secret = stack([u8; Invitations.secret_bytes])
+  let name = stack([u8; 16])
+  may_begin(&own, &secret, &name)
+  raw_enters(&own, &r, name)
+  holds(circles_of(&own, r.s) == 1, "a session is in two circles")
+  run(&own)
+  let _ = raw_drains(&own, &r)
+  says(&own, 0, "only for the first circle")
+  holds(raw_drains(&own, &r) == 0, "a session hears the circle that it has left")
+  Relays.part(&own.host, r.s)
+  holds(circles_of(&own, r.s) == 0, "the place of a session is still in a circle")
+  lose_all(&own)
+}
 
 // Another host at the same address, with the same files and another key.
 positional fn another(own: &Room) {

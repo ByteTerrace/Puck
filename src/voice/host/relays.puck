@@ -207,13 +207,20 @@ positional fn free_place(h: &Host) -> u32? {
   return i
 }
 
-// The session [s] is one of the circle [i] from now on.
+// The session [s] is one of the circle [i] from now on, and of no other one: a session that stayed in the one before
+// would get what that one says, and so would whoever has its place next. Returns `false` if [i] is full, and then the
+// session stays where it was.
 positional fn bind(h: &Host, s: u32, i: u32) -> bool {
   let own = &h.sessions[s] else { return false }
   let c = &h.circles[i] else { return false }
   if own.circle == i { return true }
   if c.there_count >= CircleFolders.there_most { return false }
-  c.there[c.there_count] = s
+  if own.circle != nowhere {
+    unbind(&h, s)
+    own.room = CircleWire.nowhere
+    Calls.leave(&h.calls, s)
+  }
+  c.there[c.there_count] = s else { return false }
   c.there_count = c.there_count + 1
   own.circle = i
   return true
@@ -670,7 +677,6 @@ positional fn enter(h: &Host, s: u32, q: &MlsWires.Reader, seconds: u64) {
       refuse(&h, s, .stranger)
       return
     }
-    if own.circle != led.circle { unbind(&h, s) }
     if not bind(&h, s, led.circle) {
       refuse(&h, s, .full)
       return
