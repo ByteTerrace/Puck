@@ -1677,7 +1677,7 @@ positional fn act(model: &Model, what: Command, do: &Requests.Wants(Event)) {
     aids.rows.clear()
     aids.query.set("")
     let paths = stack(Texts.Cursor(rest = model.files.shown()))
-    while paths.rest != "" bound EditorAids.most_rows {
+    while paths.rest != "" bound greatest(u32) {
       let path = paths.read_part('\n')
       if path != "" { aids.rows.add(Texts.last_part(path, '/'), path, path, EditorLists.Row()) }
     }
@@ -3914,4 +3914,14 @@ positional fn is_told_for(model: Model, path: [u8], text: [u8]) -> bool {
     if said.what == .edited and said.file == path and (text == "" or said.text == text) { found = true }
   })
   return found
+}
+
+// More files than the list has rows: the first ones, and the list says that it is short.
+example {
+  let model = stack(Model)
+  let paths = stack([u8; 10000])
+  for k in 0..10000 { paths[k] = if k % 2 == 0 then 'a' else '\n' }
+  hear_files(model = &model, all = paths)
+  hear_picker(model = &model, list = "files", do = stack(Requests.Wants(Event)))
+  model.aids.rows.count == EditorAids.most_rows and model.aids.rows.is_short
 }
