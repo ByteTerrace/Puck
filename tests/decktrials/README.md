@@ -196,6 +196,27 @@ The MMC5 bank probe checks the [hardware results for 8×8 sprites](https://sourc
 separately. After Start, reads through `$2007` should show banks 0 through 7. ares v148 instead
 reports 8 through 11 twice. The comparison retains that difference.
 
+### Comparing the 74 cartridges accepted by both Puck loaders
+
+    decktrials port
+    decktrials port-plain
+
+Run these from the same directory. Each command compares the recorded C# Puck traces and a fresh
+vNext run with ares v148. Each row with a `previous` triple in `DeckTrials.captures` belongs to this
+set. The three numbers are the old video, CIRAM and sound CRCs in the order described above.
+The command reports each emulator's differences independently and fails unless vNext matches
+all three traces on all 74 original images.
+
+Use the same power-on fills, gamepad inputs and sample frames as for `compare`. Start all three
+machines with dot zero of the first even frame next, and end each frame immediately before
+the next line zero. The C# core counts the next dot and vNext counts the last completed dot.
+Keep the usual power-on position for `compare` and for play.
+
+The C# core runs NTSC only. Use NTSC-U throughout this comparison, including the four PAL files.
+For those rows `ntsc` is the ares control and `expected` remains the PAL reference for `compare`.
+Matching a stalled program counts as a trace match. For example, check MMC1 A12 separately
+with the delay probe to see whether the display responds to the pad.
+
 ### Corrected diagnostics
 
 From the collection directory, run each command at phases 0 through 3, then repeat with `verdicts-plain`.
