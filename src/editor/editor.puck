@@ -1055,7 +1055,12 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
       let one = &shown(&model)[0] else { return }
       let cells = Parts.cells_of(value) else { return }
       let rows = one.folds.rows(one.text.line_count())
-      let row = map_first(model, rows) + i64(cells.line)
+      let row = clamp(map_first(model, rows) + i64(cells.line), 0, i64(sat(rows - 1)))
+      let to = one.text.line(one.folds.line_of(u32(row))).from
+      EditorCarets.drop(&model.desk)
+      one.text.select(to, to)
+      model.aids.close_cards()
+      hear_focus(model = &model)
       model.look_row = u32(clamp(row - model.lines / 2, 0, i64(sat(rows - model.lines))))
       model.looks = max(wrap(model.looks + 1), 1)
     }
@@ -1167,6 +1172,16 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
   }
   if at == model.desk.now and version_of(model) != was { edited(&model, &do) }
   close_event(&model, &do)
+}
+
+example {
+  let model = stack(Model(map_lines = 20, lines = 10))
+  let do = stack(Requests.Wants(Event))
+  hear_show(model = &model, file = "/a.puck", text = "one\ntwo\nthree\nfour", fixed = false, do = &do)
+  does(&model, .map_hit, "0 2 1 1")
+  model.desk.documents[0].text.selection.caret == 8
+  does(&model, .map_hit, "0 100 1 1")
+  model.desk.documents[0].text.selection.caret == 14
 }
 
 positional fn starts_again(model: &Model) {
