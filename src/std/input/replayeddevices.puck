@@ -20,6 +20,7 @@ import ReplayFiles
 import SplitMix64
 import Texts
 import Utf8
+import Viewports
 import Views
 
 /// A gamepad that is played.
@@ -134,7 +135,10 @@ positional fn does(r: &Replay, ring: &Devices.Ring, state: &Devices.Connected, s
       if s.up { let _ = put(&ring, .pointer_button, u16(min(s.number, Focus.clicks)), 0, at) }
     }
     mouse { let _ = put(&ring, .pointer, u16(Devices.Pointer.motion), Controls.pair(x, y), at) }
-    point { let _ = put(&ring, .pointer, u16(Devices.Pointer.place), Controls.pair(x, y), at) }
+    point {
+      let what: Devices.Pointer = if s.up then .away else .place
+      let _ = put(&ring, .pointer, u16(what), Controls.pair(x, y), at)
+    }
     wheel {
       let up = i32(clamp(round(s.at.x * Devices.wheel_step), -Controls.full, Controls.full))
       let across = i32(clamp(round(s.at.y * Devices.wheel_step), -Controls.full, Controls.full))
@@ -152,6 +156,11 @@ positional fn does(r: &Replay, ring: &Devices.Ring, state: &Devices.Connected, s
     }
     size { let _ = put(&ring, .window, u16(Devices.Told.size), Controls.pair(y, x), at) }
     blur { let _ = put(&ring, .window, u16(Devices.Told.blur), 0, at) }
+    scale {
+      let ratio = i32(clamp(round(s.at.x * Viewports.usual_ratio), Viewports.least_ratio, Viewports.finest))
+      let _ = put(&ring, .window, u16(Devices.Told.density), Controls.pair(Viewports.usual_ratio, ratio), at)
+    }
+    media { let _ = put(&ring, .window, u16(Devices.Told.media), i32(min(s.number, greatest(u16))), at) }
     text { put_text(&ring, &state, .text, s.words, at) }
     compose {
       let _ = put(&ring, .composing, 0, i32(min(length(s.words), Devices.composed_most - 1)), at)
@@ -786,6 +795,9 @@ const two_players: [u8] = """
 world any
 seed 1
 1  size 1280 800
+1  scale 1.5
+1  media light
+1  point 1279 0
 1  gamepad 1 deck          # A remark.
 1  gamepad 2
 2  press 1 south left_shoulder
@@ -814,6 +826,8 @@ example {
   is_near(a = slot.sticks[0], b = Controls.pair(16384, -Controls.full), by = 2)
       and t.state.width == 1280
       and t.state.height == 800
+  let sees = t.state.viewport_of(way = 0, is_heard = true)
+  sees.wide == 1280 and sees.ratio == 144 and sees.media == .light and sees.x == 65535
   other.is_here and other.family == .gamepad and other.sticks[0] == Controls.pair(-32767, 0)
   PlayerDevices.is_down(devices = t.state.devices_of(player = 0, now = 50000, moves = false), key = 17)
   t.replay.count == 0
@@ -861,6 +875,11 @@ const hostile: [[u8]] = [
   "touch",
   "pen",
   "size",
+  "scale",
+  "media",
+  "away",
+  "light",
+  "still",
   "text",
   "compose",
   "blur",

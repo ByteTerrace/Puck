@@ -228,13 +228,16 @@ The page says what happened, 40 bytes for each thing, and [`WebInput`](../src/os
 
 ```
 0   u32 sort     1 a key, 2 a finger, pen or mouse, 3 a gamepad, 4 the page is hidden, 5 the mouse, 6 a character, 7 one that is not
-                 decided, 8 a letter of the layout, 9 the size of the picture
-4   u32 way      0 it begins, 1 it moves, 2 it ends, 3 a wheel turns, 4 it is taken away, 5 the pointer is there
-8   u32 id       the finger, gamepad or button of the mouse, the place of a key, where all ones stand for every key, or a character
+                 decided, 8 a letter of the layout, 9 the size of the picture, 10 what the player has chosen for all pages
+4   u32 way      0 it begins, 1 it moves, 2 it ends, 3 a wheel turns, 4 it is taken away, 5 the pointer is there,
+                 6 it has left the picture
+8   u32 id       the finger, gamepad or button of the mouse, the place of a key, where all ones stand for every key, a
+                 character, or the bits of [`Viewports.Media`](../src/std/input/viewports.puck)
 12  u32 age      how many microseconds ago it was: the page and the program have clocks of their own
 16  i32 x, y     a place or a way in CSS pixels, as the size of the picture has them (what is drawn has these times
                  `devicePixelRatio`), or the left stick from -32767 to 32767, +y down
-24  u32 more     the right stick, with y in the upper half, or how hard something is touched
+24  u32 more     the right stick, with y in the upper half, how hard something is touched, or with the size how many
+                 pixels of the display are 96 CSS pixels
 28  u32 buttons  those of a gamepad, by bits in the order of a browser, or 1 the mouse, 2 a finger, 3 a pen
 32  u32 triggers how far they are pulled, the right one in the upper half
 36  u32 device   the numbers of the maker and of the device, if the browser says them

@@ -142,8 +142,8 @@ class Kept {
 
 // What the page tells of, as `WebInput.Heard` has it: what it is, how it goes on, its number, when it was, where, and what
 // else there is to say of a gamepad.
-const sorts = { key: 1, touch: 2, gamepad: 3, leave: 4, mouse: 5, text: 6, compose: 7, letter: 8, size: 9 };
-const begins = 0, moves = 1, ends = 2, turns = 3, cancels = 4, places = 5, every_key = 0xffffffff;
+const sorts = { key: 1, touch: 2, gamepad: 3, leave: 4, mouse: 5, text: 6, compose: 7, letter: 8, size: 9, media: 10 };
+const begins = 0, moves = 1, ends = 2, turns = 3, cancels = 4, places = 5, leaves = 6, every_key = 0xffffffff;
 const heard = [], heard_words = 10;
 // What the world wants of the player, as `InputRequests.Requests` has it.
 const wants_keys = 1, wants_mouse = 2, wants_text = 8;
@@ -160,8 +160,19 @@ const events = (program, to, most, bell) => {
   bells = [[program, bell]];
   return some.length;
 };
-const tell_size = () => tell(sorts.size, begins, 0, canvas.clientWidth, canvas.clientHeight);
+// A browser counts in CSS pixels, and says apart from that how many pixels of the display are one of those.
+const tell_size = () => tell(sorts.size, begins, 0, canvas.clientWidth, canvas.clientHeight, { more: Math.round(devicePixelRatio * 96) });
 new ResizeObserver(tell_size).observe(canvas);
+const follow_density = () => matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => {
+  tell_size();
+  follow_density();
+}, { once: true });
+follow_density();
+// What the player has chosen for all pages, with its bit in `Viewports.Media`.
+const media = ['(prefers-color-scheme: light)', '(prefers-color-scheme: dark)', '(prefers-reduced-motion: reduce)', '(pointer: coarse)']
+  .map(one => matchMedia(one));
+const tell_media = () => tell(sorts.media, begins, media.reduce((all, one, k) => all | one.matches << k, 0));
+for (const one of media) one.addEventListener('change', tell_media);
 
 // What is written goes through a field that nobody sees, so that a phone shows its keyboard, and an input method shows its
 // choices beside the caret of the world.
@@ -249,6 +260,7 @@ const use_keys = (names, wants) => {
   keys = new Map(Array.from({ length: names.length >> 1 }, (_, k) => [names[2 * k], Number(names[2 * k + 1])]));
   requests = wants;
   tell_size();
+  tell_media();
   if (wants & wants_keys && !(had & wants_keys)) tell_letters();
   if ((had ^ wants) & wants_text && steers(document.activeElement)) {
     if (is_composing) compose('');
@@ -268,6 +280,7 @@ canvas.addEventListener('mousemove', event => {
   if (has_mouse()) tell(sorts.mouse, moves, 0, event.movementX, event.movementY, { at: event.timeStamp });
   else tell(sorts.mouse, places, 0, ...place_of(event), { at: event.timeStamp });
 });
+canvas.addEventListener('mouseleave', event => tell(sorts.mouse, leaves, 0, 0, 0, { at: event.timeStamp }));
 // A wheel that tells lines or pages has three lines, or one page, to a step, and one that tells pixels has 100.
 let wheel_x = 0, wheel_y = 0;
 canvas.addEventListener('wheel', event => {

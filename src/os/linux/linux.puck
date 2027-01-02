@@ -15,6 +15,7 @@ import Refusals
 import SoundWays
 import Texts
 import Utf8
+import Viewports
 import Views
 import InputRequests
 
@@ -42,6 +43,8 @@ unsafe {
     ) -> u32
     fn xcb_request_check(c: ptr, cookie: u32) -> ptr
     fn xcb_change_property(c: ptr, mode: u8, window: u32, property: u32, type: u32, format: u8, length: u32, data: ptr)
+    fn xcb_change_window_attributes(c: ptr, window: u32, mask: u32, values: ptr)
+    fn xcb_get_property(c: ptr, delete: u8, window: u32, property: u32, type: u32, from: u32, longs: u32) -> u32
     fn xcb_intern_atom(c: ptr, only_if_exists: u8, length: u16, name: ptr) -> u32
     fn xcb_map_window(c: ptr, window: u32)
     fn xcb_flush(c: ptr)
@@ -151,10 +154,12 @@ const xcb_event_mask_key_press: u32 = 0x1
 const xcb_event_mask_key_release: u32 = 0x2
 const xcb_event_mask_button_press: u32 = 0x4
 const xcb_event_mask_button_release: u32 = 0x8
+const xcb_event_mask_leave_window: u32 = 0x20
 const xcb_event_mask_pointer_motion: u32 = 0x40
 const xcb_event_mask_exposure: u32 = 0x8000
 const xcb_event_mask_structure_notify: u32 = 0x20000
 const xcb_event_mask_focus_change: u32 = 0x200000
+const xcb_event_mask_property_change: u32 = 0x400000
 const xcb_randr_notify_mask_screen_change: u16 = 0x1
 const xcb_randr_notify_mask_crtc_change: u16 = 0x2
 const xcb_randr_notify_mask_output_change: u16 = 0x4
@@ -225,8 +230,8 @@ const second_ns = 1000000000
 
 // X11 protocol event types and structs (xproto.h, randr.h).
 enum Notice: u8 {
-  key_down = 2 key_up = 3 button_down = 4 button_up = 5 moved = 6 focus_got = 9 focus_lost = 10 destroyed = 17
-  configured = 22 client = 33
+  key_down = 2 key_up = 3 button_down = 4 button_up = 5 moved = 6 left = 8 focus_got = 9 focus_lost = 10
+  destroyed = 17 configured = 22 property = 28 client = 33
 }
 struct Pressed {
   notice: u8 detail: u8 sequence: u16 time: u32 root: u32 event: u32 child: u32 root_x: i16 root_y: i16 x: i16 y: i16
@@ -240,6 +245,10 @@ struct XScreen {
   least_maps: u16 most_maps: u16 visual: u32
 }
 struct Extension { kind: u8 pad: u8 sequence: u16 length: u32 present: u8 major: u8 first_event: u8 first_error: u8 }
+struct Changed { notice: u8 pad: u8 sequence: u16 window: u32 atom: u32 time: u32 state: u8 }
+struct PropertyReply {
+  kind: u8 format: u8 sequence: u16 length: u32 type: u32 after: u32 count: u32 rest: [u32; 3] text: [u8; 65536]
+}
 struct AtomReply { kind: u8 pad: u8 sequence: u16 length: u32 atom: u32 }
 struct NameReply { kind: u8 pad: u8 sequence: u16 length: u32 count: u16 rest: [u16; 11] text: [u8; name_most] }
 struct PlaceReply { kind: u8 same: u8 sequence: u16 length: u32 child: u32 x: i16 y: i16 }
@@ -251,7 +260,7 @@ struct MonitorsReply {
 }
 
 // Predefined X11 atoms (Xatom.h) and window creation masks.
-enum Atom: u32 { atom = 4 cardinal = 6 string = 31 wm_name = 39 wm_class = 67 }
+enum Atom: u32 { atom = 4 cardinal = 6 resource_manager = 23 string = 31 wm_name = 39 wm_class = 67 }
 const mask_back_pixel: u32 = 0x2
 const mask_events: u32 = 0x800
 const hears_structure: u32 = 0x20000
@@ -262,6 +271,7 @@ const hears_player: u32 = xcb_event_mask_key_press
     | xcb_event_mask_button_press
     | xcb_event_mask_button_release
     | xcb_event_mask_pointer_motion
+    | xcb_event_mask_leave_window
     | xcb_event_mask_focus_change
 const hears_pointer: u16 = u16(xcb_event_mask_button_press
     | xcb_event_mask_button_release
@@ -331,6 +341,9 @@ struct Block {
   now: u64               // `now_ns` at the start of this [pump],
   time: u32              // and that as the time of the stream, for its events
   is_told: bool          // whether the size was told
+  density: u32 in 0..=Viewports.finest           // how many pixels of the display are 96 of CSS, as the desktop says, or 0
+  lines: u32             // how high the display is that has the window, in pixels
+  told_density: u32      // and what was told of that, or 0
   letters_untold: bool   // the layout changed since the letters of the keys were told
   writes: bool           // whether somebody writes
   xkb: ptr               // The context of libxkbcommon, the layout, what is held in it, and what a dead key waits for.
@@ -474,6 +487,7 @@ fn make_window(host: Host, w: &Block) -> bool {
   // Returns {data, rem, index} in rax:rdx; `data` (the first screen) is in rax.
   let screen = unsafe { &XScreen(xcb_setup_roots_iterator(at = xcb(host, "xcb_setup_roots_iterator"), setup = setup)) }
   w.root = screen.root
+  w.lines = screen.height
   unsafe { w.window = xcb_generate_id(at = xcb(host, "xcb_generate_id"), c = w.conn) }
   let values = stack([screen.black, xcb_event_mask_structure_notify | xcb_event_mask_exposure | hears_player])
   let cookie = unsafe {
@@ -654,6 +668,7 @@ export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr
   hold(host, &w, some & InputRequests.mouse != 0 and w.focused)
   wrap(w.pumps += 1)
   if w.display_dirty { read_display(host = host, w = &w) }
+  w.tell_density()
   if w.cycle != 0 and w.pumps & 255 == 0 {
     w.varies = varies(w = &w, fd = w.cards[w.card & (cards_most - 1)], crtc = w.crtc)
   }
@@ -697,6 +712,14 @@ fn pump_window(host: Host, w: &Block) {
         }
         button_down, button_up { w.button(own.detail, notice == .button_down) }
         moved { w.moved(&own) }
+        left {
+          let _ = w.put(kind = .pointer, code = u16(Devices.Pointer.away), device = 0, value = 0)
+        }
+        property {
+          if unsafe { Changed(e).window == w.root and Changed(e).atom == u32(Atom.resource_manager) } {
+            read_density(host = host, w = &w)
+          }
+        }
         focus_got { w.text_focus(w.writes, true) }
         focus_lost {
           w.text_focus(w.writes, false)
@@ -889,6 +912,15 @@ fn resized(w: &Block, to: &Configured) {
 fn tell_size(w: &Block) {
   let value = i32(((w.width & 0x7FFF) << 16) | (w.height & 0xFFFF))
   w.is_told = w.put(kind = .window, code = u16(Devices.Told.size), device = 0, value = value)
+}
+
+// Tells how large things are to be, if that is something else than before. A television whose system says nothing of it
+// stands farther away than a monitor, so the lines of the display decide then.
+fn tell_density(w: &Block) {
+  let density = if w.density != 0 then w.density else Viewports.ratio_of_display(w.lines)
+  if density == w.told_density { return }
+  let value = Controls.pair(i32(density), i32(density))
+  if w.put(kind = .window, code = u16(Devices.Told.density), device = 0, value = value) { w.told_density = density }
 }
 
 // Appends one event to the ring; returns false when the ring is full.
@@ -1207,6 +1239,17 @@ fn open_device(w: &Block, kind: [u8], n: u32, flags: i32) -> i32 {
 // Subscribes to RandR screen/CRTC/output events, opens /dev/dri/card0..=card3 (without becoming DRM master), and reads
 // the active display.
 fn watch_display(host: Host, w: &Block) {
+  let values = stack([xcb_event_mask_property_change])
+  unsafe {
+    xcb_change_window_attributes(
+      at = xcb(host, "xcb_change_window_attributes"),
+      c = w.conn,
+      window = w.root,
+      mask = xcb_cw_event_mask,
+      values = address(values),
+    )
+  }
+  read_density(host = host, w = &w)
   let id = unsafe { randr(host, "xcb_randr_id") }
   if unsafe { id != null } {
     let get = unsafe { xcb(host, "xcb_get_extension_data") }
@@ -1227,6 +1270,49 @@ fn watch_display(host: Host, w: &Block) {
     w.cards[i] = w.open_device(kind = "/dev/dri/card", n = i, flags = o_rdwr | o_cloexec)
   }
   read_display(host = host, w = &w)
+}
+
+// Reads `Xft.dpi` from the resources of the display: every desktop puts its display scale there for the programs that do
+// not speak with it, and it is the only place that all of them have.
+fn read_density(host: Host, w: &Block) {
+  w.density = 0
+  let asked = unsafe {
+    xcb_get_property(
+      at = xcb(host, "xcb_get_property"),
+      c = w.conn,
+      delete = 0,
+      window = w.root,
+      property = u32(Atom.resource_manager),
+      type = u32(Atom.string),
+      from = 0,
+      longs = size(PropertyReply) / 8,
+    )
+  }
+  let reply = unsafe { w.answer(xcb(host, "xcb_get_property_reply"), asked) }
+  if unsafe { reply == null } { return }
+  let said = unsafe { &PropertyReply(reply) }
+  if said.format == 8 { w.density = density_in(said.text[0..min(said.count, length(said.text))]) }
+  unsafe { libc_free(at = w.fn_free, p = reply) }
+}
+
+// The number behind `Xft.dpi:` in the resources [all], or 0. A part of a dot per inch does not count.
+positional fn density_in(all: [u8]) -> u32 in 0..=Viewports.finest {
+  let r = stack(Texts.Cursor(rest = all))
+  while length(r.rest) > 0 bound 65536 {
+    let line = r.read_part('\n')
+    let value = Texts.without_start(text = line, front = "Xft.dpi:") else { continue }
+    let digits = Texts.trimmed(value)
+    let end = first_position(for c in digits where c < '0' or c > '9') else length(digits)
+    let dpi = Texts.parse_u64(text = digits[0..end]) else { return 0 }
+    return if dpi == 0 then 0 else clamp(dpi, Viewports.least_ratio, Viewports.finest)
+  }
+  return 0
+}
+
+example {
+  density_in("Xcursor.size:\t48\nXft.dpi:\t192\nXft.hinting:\t1\n") == 192
+  density_in("Xft.dpi: 120.5") == 120 and density_in("Xft.dpi:\tmany\n") == 0 and density_in("") == 0
+  density_in("*Xft.dpi:\t192\n") == 0
 }
 
 // Finds the DRM card/CRTC driving the window (by matching monitor name, or the sole active CRTC). Clears `cycle` via
@@ -1357,9 +1443,11 @@ fn monitor_name(host: Host, w: &Block, room: &[u8; name_most + 1]) -> [u8] {
   }
   let all = unsafe { w.answer(randr(host, "xcb_randr_get_monitors_reply"), wanted) }
   if unsafe { all == null } { return "" }
-  let name = unsafe {
+  let on = unsafe {
     monitor_at(monitors = address(MonitorsReply(all).first), count = MonitorsReply(all).monitors, x = x, y = y)
   }
+  let name = unsafe { if on == null then 0 else Monitor(on).name }
+  if unsafe { on != null } { unsafe { w.lines = Monitor(on).height } }
   unsafe { libc_free(at = w.fn_free, p = all) }
   let cookie = unsafe { xcb_get_atom_name(at = xcb(host, "xcb_get_atom_name"), c = w.conn, atom = name) }
   let text = unsafe { w.answer(xcb(host, "xcb_get_atom_name_reply"), cookie) }
@@ -1371,14 +1459,14 @@ fn monitor_name(host: Host, w: &Block, room: &[u8; name_most + 1]) -> [u8] {
   return room[0..count]
 }
 
-// Returns the name atom of the monitor containing (x, y), or the first monitor. Each entry is followed by its outputs.
-unsafe fn monitor_at(monitors: ptr, count: u32, x: i64, y: i64) -> u32 {
-  var first: u32 = 0
+// Returns the monitor containing (x, y), or the first monitor, or null. Each entry is followed by its outputs.
+unsafe fn monitor_at(monitors: ptr, count: u32, x: i64, y: i64) -> ptr {
+  var first: ptr = null
   var at = monitors
   for i in 0..min(count, monitors_most) {
     let m = &Monitor(at)
-    if x >= m.x and x < m.x + m.width and y >= m.y and y < m.y + m.height { return m.name }
-    if first == 0 { first = m.name }
+    if x >= m.x and x < m.x + m.width and y >= m.y and y < m.y + m.height { return at }
+    if first == null { first = at }
     at = at + monitor_bytes + u64(m.outputs) * output_bytes
   }
   return first
