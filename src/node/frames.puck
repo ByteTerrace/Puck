@@ -567,8 +567,7 @@ example {
   t.uneven == 300000000 and t.uneven_count == 1 and t.longest == 20000000
 }
 
-// Writes how the frames came, the newest tick with the first two numbers that its world shows, and how evenly the world
-// went on.
+// Writes how the frames came, the newest tick, and how evenly the world went on.
 unsafe fn report(w: &Texts.Writer, t: Tally, region: ptr, present: u32) {
   w.write("frames: ")
   w.write_number(t.counted)
@@ -590,21 +589,9 @@ unsafe fn report(w: &Texts.Writer, t: Tally, region: ptr, present: u32) {
 // Pins the newest slot of what the world shows while it reads there (`spec/layout.md` §10).
 unsafe fn report_slot(w: &Texts.Writer, region: ptr, present: u32) {
   let slot = PresentBuffers.pin_latest(region = region, count = present)
-  var tick: u64 = 0
-  var x: i64 = 0
-  var y: i64 = 0
-  if slot != null {
-    tick = PresentBuffers.Slot(slot).tick
-    let shown = PresentBuffers.current_state(slot = slot, count = present)
-    if length(shown) >= 16 {
-      x = load(i64, shown)
-      y = load(i64, shown[8..])
-    }
-    PresentBuffers.unpin(slot = slot)
-  }
+  if slot == null { w.write("unavailable") return }
+  // Only the slot header has a common layout. The world chooses what its state bytes mean.
+  let tick = PresentBuffers.Slot(slot).tick
+  PresentBuffers.unpin(slot = slot)
   w.write_number(tick)
-  w.write(" pos ")
-  w.write_number(x)
-  w.write(" ")
-  w.write_number(y)
 }

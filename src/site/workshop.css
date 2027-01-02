@@ -394,12 +394,16 @@ dialog.confirm-revert {
 }
 .desk .files details[open] > .folder::before { color: var(--accent); }
 .desk .files > details > .folder { font-weight: 600; }
-.desk .folder .world-actions {
-  order: 1; flex: none; width: var(--row-height); height: var(--row-height);
-  margin-right: -.5rem; border-radius: .375rem; color: var(--quiet); font-size: 1.125rem;
+.desk .files { position: relative; }
+.desk .files:has(> .world-actions:not([hidden])) > details > .folder { padding-right: var(--row-height); }
+.desk .files .world-actions {
+  position: absolute; top: .375rem; right: .375rem; z-index: 1;
+  width: var(--row-height); height: var(--row-height);
+  border-radius: .375rem; color: var(--quiet); font-size: 1.125rem;
 }
-.desk .folder .world-actions::before { content: "⋯"; }
-.desk .folder .world-actions:is(:hover, [aria-expanded=true]) { color: var(--accent); background: var(--soft); }
+.desk .files .world-actions[hidden] { display: none; }
+.desk .files .world-actions::before { content: "⋯"; }
+.desk .files .world-actions:is(:hover, [aria-expanded=true]) { color: var(--accent); background: var(--soft); }
 .desk .files .folder:hover { background-color: var(--raised); }
 .desk :is(.files, .changes) :is(button, summary):focus-visible { outline-offset: -2px; }
 @media (width < 56rem) {

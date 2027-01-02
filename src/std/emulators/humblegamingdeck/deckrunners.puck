@@ -275,6 +275,11 @@ positional fn cycle(
       and not hears
       and comes_early(deck, lag, address, deck.value)
   let is_port = address & 0xE000 == 0x2000 and not is_status and not is_early
+  if deck.writes and address & 0xE007 == 0x2001 {
+    follow_picture(&deck, chips, &to, &notes, &lag, wrap(deck.now + deck.rise_at()))
+    deck.switch_layers()
+    notes.has_colors = false
+  }
   // An access to $2007 takes longer than its cycle, and $2002 looks in the midst of it.
   let opens = is_port and (address & 7 == 7 or (address & 7 == 2 and not deck.writes))
   if opens or hears { follow_picture(&deck, chips, &to, &notes, &lag, wrap(deck.now + deck.opens_at())) }

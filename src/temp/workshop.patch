@@ -1,0 +1,64 @@
+diff --git a/src/gpu/web/card.puck b/src/gpu/web/card.puck
+index 8f826811e9..6203e26f6c 100644
+--- a/src/gpu/web/card.puck
++++ b/src/gpu/web/card.puck
+@@ -72,3 +72,3 @@ struct Block {
+ // The most bytes that two states of a world show in a page.
+-const most_shown: u64 = 4 << 20
++const most_shown: u64 = 128 << 20
+ // The bytes that the window of the OS keeps ([Os]).
+diff --git a/src/os/web/node.puck b/src/os/web/node.puck
+index e1f8f67f7b..db7fff384b 100644
+--- a/src/os/web/node.puck
++++ b/src/os/web/node.puck
+@@ -14,3 +14,3 @@ node Web {
+   entry Scheduler()
+-  budget { code 16 MiB, gpu 256 MiB, scratch 16 MiB, saves 16 MiB, staging 32 MiB, worlds 64 MiB }
++  budget { code 16 MiB, gpu 256 MiB, scratch 160 MiB, saves 128 MiB, staging 32 MiB, worlds 512 MiB }
+ }
+diff --git a/src/host/web/page.js b/src/host/web/page.js
+index d32a2729a6..49d91c980f 100644
+--- a/src/host/web/page.js
++++ b/src/host/web/page.js
+@@ -496,3 +496,3 @@ class Player {
+     const program = this.program = new Program(this.files, ['puck', ...words], {
+-      say, most: 4096, shared: isolated && !asks.has('alone'), low: asks.has('low'),
++      say, most: this.name === 'venture' ? 65536 : 32768, shared: isolated && !asks.has('alone'), low: asks.has('low'),
+       events: this.shows ? events : undefined, keys: use_keys, write_at, shake, sound: this.shows ? speaker : undefined,
+@@ -827,2 +827,21 @@ async function start() {
+     const is_asked = asks_data || offered.size > 0 || (names.length && names.every(one => !has.get(one)));
++    // Only for the three local source previews. Leave the editor accessible before choosing files.
++    const preview = { game: ['Rogue Squadron', 'N64 cartridge · USA Rev A (.z64)'], venture: ['Pikmin 2', 'GameCube disc image and cave inputs'], doom: ['Doom', 'PC game data (.wad)'] }[name];
++    document.getElementById('preview-data')?.remove();
++    if (preview && studio && asks.has('source') && is_asked && !asks_data && !offered.size) {
++      const panel = document.createElement('section');
++      panel.id = 'preview-data';
++      panel.style.cssText = 'position:absolute;inset:0;display:grid;place-items:center;align-content:center;gap:1rem;text-align:center;padding:1rem;background:var(--page);overflow:auto';
++      const heading = document.createElement('strong'), detail = document.createElement('span'), choose = document.createElement('button');
++      heading.style.fontSize = '1.25rem';
++      heading.textContent = preview[0];
++      detail.textContent = preview[1];
++      choose.className = 'first';
++      choose.textContent = 'Choose game data…';
++      choose.onclick = () => document.dispatchEvent(new CustomEvent('data'));
++      panel.append(heading, detail, choose);
++      canvas.parentElement.style.position = 'relative';
++      canvas.parentElement.append(panel);
++      return;
++    }
+     if (is_asked) {
+@@ -831,3 +850,4 @@ async function start() {
+       const chosen = await ask(`${name} takes these from you. ${stays}${by_link}`, names, 'Play', offered);
+-      for (const [one, bytes] of chosen) await give(files, root, one, bytes);
++      // Submit the disc last so the later small inputs don't requeue a pending gigabyte write.
++      for (const [one, bytes] of [...chosen].sort((a, b) => a[1].length - b[1].length)) await give(files, root, one, bytes);
+     }
+@@ -839,4 +859,7 @@ async function start() {
+     const is_changed = !replay && [...edits.keys()].some(path => path.startsWith(`/worlds/${folder}/`));
++    // A local input alone has no simulation state to migrate. Avoid cloning the disc into a compiler worker.
++    const inputsOnly = preview && asks.has('source') && saved.every(([path]) =>
++      path === root + 'data' || path.startsWith(root + 'objects/'));
+     if (seed) await author('--seed', seed);
+-    else if (!replay && has_sources && (is_own || anew || (saved.length && is_new) || is_changed)) await author();
++    else if (!replay && has_sources && (is_own || anew || (saved.length && is_new && !inputsOnly) || is_changed)) await author();
+     else {

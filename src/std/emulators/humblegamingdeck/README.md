@@ -20,6 +20,10 @@ A file marked PAL selects the PAL console. For a file with a missing or incorrec
 or `--text region=ntsc`. Use `--text region=` to follow the header again. Changing the region restarts the
 machine with the same battery. The processor, picture unit, sound and cartridge all follow the selected clock.
 
+Use `--text region=famicom` for NTSC with independent picture reset. The picture unit is ready when the
+processor starts and keeps running through reset. This models the register behavior, with no analog startup
+delay. In particular, `scrolltest/scroll.nes` enables NMI immediately and needs this setting to boot.
+
 The loader accepts the padded 48 KiB [NROM-368](https://www.nesdev.org/wiki/NROM-368) layout and mirrors
 small AxROM pattern RAM in whole 1 KiB windows. It accepts a damaged fourth signature byte of `$1B` only
 on a plain 32 KiB NROM with no extra header fields, exactly the declared length and all three vectors
@@ -77,7 +81,8 @@ returns `Refusal.board`.
 `DeckMachines.PowerOn(phase = 3, fill = 0xFF)` chooses the clock alignment (0 to 3 on NTSC, 0 to 4 on PAL) and the
 byte in the processor's 2 KiB of work memory. Both default to zero. Reset leaves memory alone.
 Use `DeckMachines.PowerOn(pal = true)` for PAL or `false` for NTSC. Without a choice, a file marked for both
-regions or for the Dendy uses NTSC.
+regions or for the Dendy uses NTSC. For Famicom startup use
+`DeckMachines.PowerOn(pal = false, independent_picture = true)`.
 
 Give `Decks.run_tick` the rate of the world, a divisor of 50,400. The module takes it as an input alongside the world's
 `rate` declaration. Each tick divides the master frequency by the world rate, carrying the exact remainder to the
@@ -172,10 +177,14 @@ This run selects MMC6 for `6-MMC6`, alternate MMC3 for `6-MMC3_alt` and `5.MMC3_
 `pal_apu_tests`. A refusal or a missing verdict fails the command, including measurements without a pass threshold.
 
 - `NEStress` scores 48/48 on the CPU and 12/14 on the PPU. `test28` reports bus conflict code 2 before its menu.
-  Both copies of `scanline` show star pixels in the first band. These observations describe this collection and
-  machine configuration. They do not establish which behavior differs from physical hardware.
+  Both copies of `scanline` show two star pixels in the first band once every four pictures. The
+  [reference comparisons](../../../../tests/decktrials/README.md#reference-comparisons) check all four
+  original files against ares v148. Both emulators show these failures. The separate
+  [corrected diagnostics](../../../../tests/decktrials/README.md#corrected-diagnostics) use in-memory
+  copies and do not contribute to the collection totals.
 - The [interactive checks](../../../../tests/decktrials/README.md#interactive-programs-and-rendered-results)
-  match on 15 files, including the separate controller page of `NEStress`. Each checks a specific behavior.
+  match on 16 files, including the separate controller page of `NEStress` and the scrolling demo with
+  Famicom startup. Each checks a specific behavior.
 - The separate `boards` and `boards-plain` commands check the startup of 15 cartridges. They cover
   BNROM, Color Dreams, VRC2a, Action 53, MMC5, NROM-368, small AxROM pattern RAM and the damaged NROM header.
   Both commands match all 15 recorded states after 120 frame intervals.

@@ -73,6 +73,30 @@ export positional fn refreshing(p: Picture) -> bool {
   return p.is_pal and p.line >= refresh_line and p.line < pal_lines - 1
 }
 
+/// PAL refresh advances the OAM address even with the layers disabled. During sprite fetches with rendering enabled the
+/// address is held at zero, as on visible lines.
+export positional fn refresh(p: &Picture, before: u32 in 0..dots, through: u32 in 0..dots) {
+  if through <= before { return }
+  if draws(p) and through > wide {
+    if before < 320 { p.object_at = 0 }
+    return
+  }
+  wrap(p.object_at += through / 2 - before / 2)
+}
+
+example {
+  let p = stack(Picture(is_pal = true, line = refresh_line, mask = 8, object_at = 8))
+  p.refresh(254, 256)
+  p.object_at == 9
+  p.refresh(256, 257)
+  p.object_at == 0
+  p.refresh(257, 340)
+  p.object_at == 0
+  p.mask = 0
+  p.refresh(256, 340)
+  p.object_at == 42
+}
+
 /// Emphasis bits in the order used by the output palette. The 2C07 exchanges red and green.
 export positional fn emphasis(p: Picture) -> u16 {
   let bits = (u16(p.mask) & 0xE0) << 1
@@ -154,7 +178,7 @@ export struct Picture {
   memory: [u8; 4096]                 // Two pages of tiles, and two more of a board that has them.
   low: u8 = 0                        // The low half of the address that the chip's outer latch holds.
   data: u8 = 0                       // What the last read left on those wires.
-  name: u8 = 0                       // The tile that is being read,
+  tile_address: u16 in 0..0x1FF8 = 0  // Base address of the background tile row being fetched,
   attribute: u8 in 0..4 = 0
   pattern_low: u8 = 0
   pattern_high: u8 = 0
@@ -171,6 +195,7 @@ export struct Picture {
   object: u8 = 0                     // what was last read of them,
   object_shown: u8 = 0               // and what $2004 shows of that, a dot later
   found: [u8; 32]                    // the sprites of the next line
+  rejected: u8 = 0   // Slots where evaluation wrote a Y but did not select the object.
   found_at: u32 in 0..32 = 0
   is_full: bool = false              // [found_at] came round, and stays.
   restarts: bool = false             // It goes back to 0 with the next dot.
@@ -180,6 +205,7 @@ export struct Picture {
   finds_first: bool = false          // The first of [found] is the object that hits.
   shows_first: bool = false          // So is the first of [sprites].
   sprite_y: u8 = 0
+  y_rejected: bool = false
   sprite_tile: u8 = 0
   sprites: [Sprite; 8]
   begins_wait: u32 in 0..4 = 0       // The dots after which all sprites wait for their left edge.
@@ -187,7 +213,7 @@ export struct Picture {
   spoiled: u32 in 0..32 = 0          // which one
 }
 
-// A write to $2001 changes what is drawn two dots later.
+// Starting or stopping the rendering pipeline takes two dots after a $2001 write. Individual layer gates can change earlier.
 const mask_dots: u32 = 2
 // The second write to $2006 changes the address behind the second dot.
 const v_dots: u32 = 2
@@ -297,7 +323,7 @@ export positional fn step(
   }
   let dot = p.dot
   let line = p.line
-  if refreshing(p) and dot != 0 and dot & 1 == 0 { wrap(p.object_at += 1) }
+  if refreshing(p) and dot != 0 { p.refresh(dot - 1, dot) }
   p.object_shown = p.object
   let restarts = p.restarts
   p.restarts = false
@@ -310,7 +336,13 @@ export positional fn step(
   let reads = is_read_line(p) and draws(p)
   if reads {
     if p.spoils { spoil(&p) }
-    if line < tall { look(&p) }
+    if line < tall {
+      look(&p)
+    } else if dot >= 1 and dot <= 8 and p.object_at >= 8 {
+      // During pre-render the selected OAM row replaces the first, one byte per dot.
+      let at = dot - 1
+      p.objects[at] = p.objects[(p.object_at & 0xF8) + at]
+    }
     // The first two tiles belong to the next line. Start its split row before either name is read.
     if board.kind == .mmc5 and dot == 321 {
       let f = &board.five
@@ -372,6 +404,28 @@ export positional fn step(
   if board.watches() { board.see(lines_of(p), now) }
 }
 
+// SNDTEST leaves $2003 at eight after writing two cursors. The low three address bits do not select the row.
+example {
+  let p = stack(Picture(line = ready_line, dot = 0, mask = 8, object_at = 255))
+  let b = stack(DeckBoards.Board)
+  let chips = DeckBoards.Chips(image = [], memory = [])
+  let to = stack([u16; pixels])
+  for i in 0..8 { p.objects[248 + i] = u8(i + 1) }
+  for i in 1..5 { p.step(&b, chips, &to, i * 4) }
+  p.objects[0] == 1 and p.objects[3] == 4 and p.objects[4] == 0
+  p.object_at = 7
+  p.step(&b, chips, &to, 20)
+  p.objects[4] == 0
+  p.object_at = 248
+  for i in 6..10 { p.step(&b, chips, &to, i * 4) }
+  p.objects[5] == 6 and p.objects[7] == 8 and p.object_at == 248
+  p.dot = 0
+  p.mask = 0
+  p.objects[0] = 0
+  p.step(&b, chips, &to, 40)
+  p.objects[0] == 0
+}
+
 /// Does what falls into the middle of a dot.
 export positional fn turn(p: &Picture, board: &DeckBoards.Board, chips: DeckBoards.Chips, now: u64) {
   if p.finds_hit != 0 {
@@ -418,6 +472,10 @@ positional fn spoil(p: &Picture) {
   p.spoils = false
   for i in 0..8 { p.objects[p.spoiled * 8 + i] = p.objects[i] }
   p.found[p.spoiled] = p.found[0]
+  if p.spoiled & 3 == 0 {
+    let bit = 1u8 << (p.spoiled >> 2)
+    p.rejected = if p.rejected & 1 != 0 then p.rejected | bit else p.rejected & ~bit
+  }
 }
 
 // Fetches at dots 321..336 supply columns 0 and 1. Coarse scroll affects only the PPU's own
@@ -698,18 +756,39 @@ export positional fn lines_of(p: Picture) -> u16 {
 // The address that the dot is about: dot 1 puts the first one out and dot 2 reads there, and so on by eights.
 positional fn address_of(p: Picture, dot: u32) -> u16 in 0..0x4000 {
   let name = 0x2000 | (p.v & 0x0FFF)
-  if dot == 0 { return pattern_of(p) }
+  if dot == 0 { return p.tile_address }
   let step = (dot - 1) & 7
   if step < 2 or dot > 336 { return name }
   if dot > wide and dot <= 320 {
     return if step < 4 then name else if step < 6 then sprite_pattern_of(p) else sprite_pattern_of(p) + 8
   }
   if step < 4 { return 0x23C0 | (p.v & 0x0C00) | ((p.v >> 4) & 0x38) | ((p.v >> 2) & 7) }
-  return if step < 6 then pattern_of(p) else pattern_of(p) + 8
+  return if step < 6 then p.tile_address else p.tile_address + 8
 }
 
-positional fn pattern_of(p: Picture) -> u16 in 0..0x1FF8 {
-  return ((u16(p.control) & 0x10) << 8) | (u16(p.name) << 4) | (p.v >> 12)
+/// Select the background pattern row when the name byte arrives. Writes to PPUCTRL or PPUADDR during the attribute and
+/// pattern fetches belong to a later tile. Each plane still reads the cartridge separately so a mapper can change its
+/// banks between reads.
+export positional fn select_tile(p: &Picture, name: u8) {
+  p.tile_address = ((u16(p.control) & 0x10) << 8) | (u16(name) << 4) | (p.v >> 12)
+}
+
+// Switching tables and rows between the name and pattern reads leaves both planes of this tile together.
+example {
+  let p = stack(Picture())
+  let b = stack(DeckBoards.Board)
+  let chips = DeckBoards.Chips(image = [], memory = [])
+  p.dot = 2
+  p.memory[0] = 0x37
+  p.control = 0x10
+  p.v = 0x3000
+  p.fetch(b, chips)
+  p.control = 0
+  p.v = 0x6000
+  address_of(p, 5) == 0x1373 and address_of(p, 8) == 0x137B
+  p.dot = 10
+  p.fetch(b, chips)
+  address_of(p, 13) == 0x376 and address_of(p, 16) == 0x37E
 }
 
 /// Lines of a sprite.
@@ -720,6 +799,73 @@ export positional fn height_of(p: Picture) -> u32 in 8..=16 { return if p.contro
 export positional fn is_on_line(p: Picture, y: u8) -> bool {
   let line = p.line & 0xFF
   return line >= y and line - y < height_of(p)
+}
+
+/// Latch Y and whether evaluation rejected that byte. Interrupted rendering can leave the secondary OAM address out of
+/// step with the sprite that receives it.
+export positional fn take_y(p: &Picture, at: u32 in 0..32) {
+  p.sprite_y = p.found[at]
+  p.y_rejected = at & 3 == 0 and p.rejected & (1u8 << (at >> 2)) != 0
+}
+
+example {
+  let p = stack(Picture)
+  p.rejected = 2
+  p.found[0] = 3
+  p.found[4] = 5
+  p.found_at = 4
+  load(&p, 257)
+  p.sprite_y == 5 and p.y_rejected
+  p.spoiled = 4
+  spoil(&p)
+  p.y_rejected and p.rejected == 0
+  take_y(&p, 4)
+  p.sprite_y == 3 and not p.y_rejected
+  p.rejected = 2
+  take_y(&p, 5)
+  not p.y_rejected
+}
+
+// In manhole the last rejected Y is zero. It survives in secondary OAM and looks in range
+// during pre-render. A complete entry left by an earlier line can still draw on line zero.
+example {
+  let p = stack(Picture)
+  let board = stack(DeckBoards.Board)
+  let image = stack([0x81u8, 0, 0, 0, 0, 0, 0, 0, 0x42])
+  let chips = DeckBoards.Chips(image = image, memory = [])
+  for pal in stack([false, true]) {
+    p = Picture(is_pal = pal)
+    p.line = tall - 1
+    p.object = u8(last_line(p) & 0xFF)
+    p.object_at = 252
+    p.found[0] = 0xFF
+    look_at(&p)
+    p.found[0] == p.object and p.found_at == 0
+    p.line = last_line(p)
+    take_y(&p, 0)
+    p.sprites[0].low = 1
+    p.sprites[0].high = 1
+    p.dot = 261
+    fetch(&p, board, chips)
+    p.dot = 262
+    fetch(&p, board, chips)
+    p.data == 0x81 and p.sprites[0].low == 0
+    p.dot = 263
+    fetch(&p, board, chips)
+    p.dot = 264
+    fetch(&p, board, chips)
+    p.data == 0x42 and p.sprites[0].high == 0
+    p.line = p.sprite_y
+    p.is_looked = false
+    p.object_at = 0
+    look_at(&p)
+    for _ in 0..3 { look_at(&p) }
+    p.found_at == 4
+    take_y(&p, 0)
+    p.line = last_line(p)
+    fetch(&p, board, chips)
+    p.sprites[0].high == 0x42
+  }
 }
 
 positional fn sprite_pattern_of(p: Picture) -> u16 in 0..0x1FF8 {
@@ -753,12 +899,11 @@ export positional fn fetch(p: &Picture, board: DeckBoards.Board, chips: DeckBoar
   if puts(p.reads) or puts(p.writes) { p.low = value }
   let step = (dot - 1) & 7
   if step == 1 or dot > 336 {
-    p.name = value
+    select_tile(&p, value)
   } else if dot > wide and dot <= 320 {
     let slot = ((dot - 1) >> 3) & 7
     let one = &p.sprites[slot]
-    // A slot that nothing was found for has no line in common with this one, and stays empty.
-    let bits: u8 = if not is_on_line(p, p.sprite_y) then 0
+    let bits: u8 = if p.y_rejected or not is_on_line(p, p.sprite_y) then 0
         else if one.attributes & 0x40 != 0 then turned(value)
         else value
     if step == 5 { one.low = bits }
@@ -825,7 +970,7 @@ export positional fn load(p: &Picture, dot: u32 in wide..dots) {
   let one = &p.sprites[((dot - 1) >> 3) & 7]
   let step = (dot - 1) & 7
   match step {
-    0 { p.sprite_y = p.object }
+    0 { take_y(&p, p.found_at) }
     1 { p.sprite_tile = p.object }
     2 { one.attributes = p.object }
     3 { one.wait = p.object }
@@ -853,6 +998,7 @@ export positional fn look(p: &Picture) {
   if dot <= 64 {
     p.object = 0xFF
     if dot & 1 == 0 {
+      if p.found_at & 3 == 0 { p.rejected = p.rejected & ~(1u8 << (p.found_at >> 2)) }
       p.found[p.found_at] = 0xFF
       go_on(&p)
     }
@@ -882,6 +1028,10 @@ positional fn look_at(p: &Picture) {
   }
   let is_there = is_on_line(p, p.object)
   if not p.is_full {
+    if p.found_at & 3 == 0 {
+      let bit = 1u8 << (p.found_at >> 2)
+      p.rejected = if p.copies == 0 and not is_there then p.rejected | bit else p.rejected & ~bit
+    }
     p.found[p.found_at] = p.object
     if p.copies != 0 {
       p.copies -= 1
