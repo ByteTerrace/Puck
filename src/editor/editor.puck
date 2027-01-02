@@ -741,7 +741,8 @@ export struct Motion { how: EditorMoves.Move = .left selects: bool = false }
 ///   begins again when it hears this once more.
 /// - `sets`: the user changed the settings, which are `text` now. [hear_settings] takes them back another day.
 /// - `shows`: the editor shows this `file` now, since the user went there.
-/// - `diagnostics`: the current problems in compiler text format, including an empty list after a correction.
+/// - `diagnostics`: the current problems in compiler text format, including an empty list after a correction. Each is
+///   there whole or not at all, and where not all have room, a last line says how many are not listed.
 /// - `commands`: each matching command and shortcut, separated by a tab, one pair per line.
 export enum Saying { starts server edited saved wants shows gathers sets diagnostics commands }
 export struct Said { what: Saying file: [u8] = "" text: [u8] = "" }
@@ -2332,9 +2333,11 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
   if model.shows_file { say(said = Said(what = .shows, file = path)) }
   if model.desk.problems_changed or model.shows_file {
     let issues = stack(Texts.Writer(to = stack([u8; 65536])))
+    var left_out: u32 = 0
     for k in 0..model.desk.problem_count {
       let one = model.desk.problems[k]
       if not model.desk.shows_problem(one) { continue }
+      let before = issues.used
       issues.write(model.desk.path_of(one))
       issues.write(":")
       issues.write_number(u64(one.line) + 1)
@@ -2347,6 +2350,16 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
       let words = model.desk.words_of(one)
       issues.write(words[0..Texts.end_of_part(words, '\n')])
       issues.write("\n")
+      // The page reads each line as a problem, so no part of one stays. The last line has its room too.
+      if issues.missed != 0 or issues.used > length(issues.to) - 64 {
+        issues.used = min(before, length(issues.to))
+        issues.missed = 0
+        left_out += 1
+      }
+    }
+    if left_out > 0 {
+      issues.write_number(left_out)
+      issues.write(" more problems are not listed\n")
     }
     say(said = Said(what = .diagnostics, file = path, text = issues.shortened()))
   }
@@ -4048,4 +4061,27 @@ example {
   does(&model, .change_files, "")
   not model.aids.rework.is_on and model.desk.documents[0].text.shown() == "cat"
   model.aids.note.shown() == "Too many files have a match to change them all, so none was changed"
+}
+
+// More problems than the text for the page has room for: whole ones only, and how many are left out.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_show(model = &model, file = "/a.puck", text = "a", fixed = false, do = &do)
+  let words = stack([u8; 100])
+  for k in 0..100 { words[k] = if k == 99 then '!' else 'w' }
+  for _ in 0..EditorDesks.most_problems { model.desk.add_problem("/a.puck", words, EditorDesks.Problem()) }
+  var whole: u32 = 0
+  var ends = false
+  says(event = .go_on, model = model, say = (said) {
+    if said.what == .diagnostics {
+      whole = sat(u32(Texts.count_of(said.text, "w!\n")))
+      let left = stack(Texts.Writer(to = stack([u8; 64])))
+      left.write("\n")
+      left.write_number(sat(EditorDesks.most_problems - whole))
+      left.write(" more problems are not listed\n")
+      ends = Texts.ends_with(text = said.text, end = left.shortened())
+    }
+  })
+  whole > 400 and whole < EditorDesks.most_problems and ends
 }
