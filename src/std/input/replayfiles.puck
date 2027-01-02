@@ -20,6 +20,7 @@ import Controls
 import Gamepads
 import PlayerDevices
 import Texts
+import Viewports
 
 /// How many gamepads a replay can have, and how many worlds that run by themselves.
 export const gamepads_most: u32 = 4
@@ -46,7 +47,7 @@ export enum Act: u8 {
   key = 10          /// The key [Step.number] goes [Step.down] or [Step.up], or both.
   click = 11        /// The same for the button [Step.number] of the mouse.
   mouse = 12
-  point = 13
+  point = 13        /// Where the mouse rests, or that it has left the window if [Step.up].
   wheel = 14
   touch = 15        /// The finger [Step.number] on the screen.
   pen = 16
@@ -57,6 +58,10 @@ export enum Act: u8 {
   seat = 21         /// The seat [Step.number] of [Step.world] gets the bytes whose digits are [Step.words].
   holds = 22        /// The state of [Step.world] is to have the fingerprint [Step.words] once the tick is over.
   end = 23
+  /// From now on a pixel of [Act.size] and [Act.point] is so many of the display.
+  scale = 24
+  /// What the system says of the player and the display: [Step.number] has the bits of [Viewports.Media].
+  media = 25
 }
 
 /// Which gamepad somebody holds. The reports of all but the first are made byte by byte and take the way of a real one
@@ -278,7 +283,8 @@ const acts: [Said] = [
   ("gamepad", .gamepad), ("leave", .leave), ("press", .press), ("release", .release), ("stick", .stick),
   ("trigger", .trigger), ("finger", .finger), ("turn", .turn), ("pull", .pull), ("key", .key), ("click", .click),
   ("mouse", .mouse), ("point", .point), ("wheel", .wheel), ("touch", .touch), ("pen", .pen), ("size", .size),
-  ("text", .text), ("compose", .compose), ("blur", .blur), ("seat", .seat), ("holds", .holds), ("end", .end)
+  ("text", .text), ("compose", .compose), ("blur", .blur), ("seat", .seat), ("holds", .holds), ("end", .end),
+  ("scale", .scale), ("media", .media)
 ]
 /// The word for [act] in a text.
 export positional fn word_of(act: Act) -> [u8] { return first(for it in acts where it.act == act { it.word }) else "" }
@@ -353,7 +359,29 @@ positional fn read_act(r: &Reader, s: &Step) -> bool {
       r.pass(name)
       return r.read_ways(&s)
     }
-    mouse, point { s.at = r.place() else { return false } }
+    point {
+      if r.peek() == "away" {
+        s.up = true
+        r.pass("away")
+        return true
+      }
+      s.at = r.place() else { return false }
+    }
+    mouse { s.at = r.place() else { return false } }
+    scale {
+      let why: [u8] = "`scale` takes how many pixels of the display one of the window is, from 0.25 to 8"
+      let by = r.number(least_scale, most_scale, why) else { return false }
+      s.at = (by, 0)
+    }
+    media {
+      while r.peek() != "" bound length(medias) + 1 else { return r.refuse("each of these stands here once") } {
+        let bit = first(for it in medias where it.word == r.peek() { it.bit }) else {
+          return r.refuse("`media` takes `light`, `dark`, `still` and `coarse`, or nothing if the system says nothing")
+        }
+        s.number = s.number | u16(bit)
+        r.pass(r.peek())
+      }
+    }
     size {
       s.at = r.place() else { return false }
       return (s.at.x >= 1 and s.at.y >= 1) or r.refuse("a window has a width and a height of at least 1")
@@ -430,6 +458,20 @@ positional fn read_act(r: &Reader, s: &Step) -> bool {
     blur, none { }
   }
   return true
+}
+
+positional struct Medium { word: [u8] bit: Viewports.Media }
+const medias: [Medium] = [("light", .light), ("dark", .dark), ("still", .still), ("coarse", .coarse)]
+const least_scale: fixed64 = 0.25
+const most_scale: fixed64 = 8
+
+/// What the system says, in the words of a text with a blank in front of each.
+export positional fn media_words(w: &Texts.Writer, media: Viewports.Media) {
+  for it in medias {
+    if media & it.bit == .none { continue }
+    w.write(" ")
+    w.write(it.word)
+  }
 }
 
 const clicks: [[u8]] = ["left", "right", "middle", "back", "forward"]
@@ -581,6 +623,9 @@ example {
   61   key left_shift down
   62   text #1  of two
   70   touch 3 down 100 -4 0.25
+  71   point away
+  71   scale 1.5
+  71   media light still
   80   holds stroll 0123456789abcdef0123456789abcdef
   80   end
   """
@@ -597,6 +642,9 @@ example {
   again.read_step(&s) and s.number == 42 and s.down and not s.up
   again.read_step(&s) and s.words == "#1  of two"
   again.read_step(&s) and s.number == 3 and s.at == (100, -4) and s.force == 0.25
+  again.read_step(&s) and s.act == .point and s.up
+  again.read_step(&s) and s.act == .scale and s.at.x == 1.5
+  again.read_step(&s) and s.act == .media and s.number == u16(Viewports.Media.light | .still)
 }
 // A line knows its number, and a `holds` where its state stands.
 example {
@@ -620,4 +668,6 @@ example {
   wrong_at(text = "world a\nseed 1\n5 end\n6 blur\n", line = 4, column = 1)
   wrong_at(text = "world a\nseed 1\n5 holds b\n", line = 3, column = 1)
   wrong_at(text = "world a\nseed 1\n5 blur now\n", line = 3, column = 8)
+  wrong_at(text = "world a\nseed 1\n5 scale 9\n", line = 3, column = 9)
+  wrong_at(text = "world a\nseed 1\n5 media dark blue\n", line = 3, column = 14)
 }

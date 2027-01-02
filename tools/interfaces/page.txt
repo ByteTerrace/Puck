@@ -49,12 +49,16 @@ entry(start: ptr) -> u32 {
 %begins:%!effects:  {Name}.begin(model = &model)
 %live:  {Name}.view(ui = &ui, model = model)
 %!live:  {Name}.view(ui = &ui)
+%keyframes:  let moments = stack([Styles.Keyframe; length({Name}.keyframes)])
+%keyframes:  for k in 0..length(moments) { moments[k] = {Name}.keyframes[k] }
   // Report all faults before writing any file.
   var faults: u32 = 0
   Reviews.check(
     ui = &ui,
     style = (class) { {Name}.styles[class] },
     theme = theme,
+%keyframes:    keyframes = moments,
+%!keyframes:    keyframes = [],
     is_live = {is_live},
     is_part = {is_part},
     tell = (fault, part) {
@@ -126,6 +130,7 @@ entry(start: ptr) -> u32 {
       is_part = {is_part},
 %font:      text_file = "{font}",
 %bold_font:      bold_text_file = "{bold_font}",
+%keyframes:      keyframes = moments,
     ),
     style = (n) { {Name}.styles[{Name}.Class({class_size}(n % classes))] },
     name = (w, n) { name(&w, {Name}.Class({class_size}(n % classes))) },

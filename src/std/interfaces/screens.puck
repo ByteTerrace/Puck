@@ -145,6 +145,7 @@ export struct Coat {
   chosen: Styles.Look? = none
   disabled: Styles.Look? = none
   motion: Styles.Motion = .none
+  animation: Styles.Animation? = none
 }
 
 /// How much room a sign above a text takes from it, in steps.
@@ -183,6 +184,7 @@ positional fn coat_of(s: Styles.Style, window: Window) -> Coat {
     chosen = s.chosen,
     disabled = s.disabled,
     motion = s.motion,
+    animation = s.animation,
   )
 }
 
@@ -198,6 +200,7 @@ export struct Worn {
   blanks: Styles.Blanks = .joined
   tracking: fixed64 = 0
   color: Styles.Paint = .text
+  has_color: bool = false            /// Whether [color] is its own and not that of the parts around it.
   is_underlined: bool = false
   is_slanted: bool = false
   is_open: bool = false              /// Whether [Parts.details] show their content.
@@ -476,6 +479,7 @@ export fn lay(
           },
       tracking = s.tracking else from.tracking,
       color = s.color else from.color,
+      has_color = s.color != none,
       is_underlined = s.underlined else (is_inline(part.kind) and from.is_underlined),
       is_slanted = from.is_slanted or part.kind == .emphasis,
       is_open = part.kind == .details and part.is_chosen != any(for one in turned { one == id }),
@@ -745,14 +749,6 @@ positional fn item_of(
 
 // ---- Words
 
-/// Returns the advance width of a character in font units. A character missing in the font has the width of the box
-/// that replaces it.
-export positional fn advance_of(letters: [u32], font: Fonts.Font, scalar: u32) -> u32 {
-  let at = Fonts.glyph_of(words = letters, font = font, scalar = scalar) else 0
-  let glyph = Fonts.glyph(words = letters, font = font, at = at) else { return 0 }
-  return glyph.advance
-}
-
 // Converts font units at a font size to units of [Placements.grain]. [between] returns the letter spacing in the same
 // units.
 positional fn grains(units: u64 in 0..=1 << 32, worn: Worn, font: Fonts.Font) -> i32 {
@@ -763,21 +759,86 @@ positional fn between(worn: Worn) -> i64 {
   return clamp(floor(clamp(worn.tracking, -4, 4) * fixed64(min(worn.size, 65535)) * Placements.grain + 0.5))
 }
 
-/// Returns the width of [text] in units of [Placements.grain], in the letters that [cut_of] chooses.
-export positional fn width_of(text: [u8], worn: Worn, faces: Faces) -> i32 {
+/// A letter of a text, and where it stands: from the start of the text to its own one and to its end, in units of
+/// [Placements.grain].
+export struct Letter {
+  at: u32            /// Its first byte, and that of the next one.
+  next: u32
+  scalar: u32
+  x: i32
+  past: i32
+}
+
+/// Calls [does] with each letter of [text] in the letters that [cut_of] chooses, until it returns `false`. The one
+/// place that knows how far letters stand from each other: whoever measures a text, draws it or looks for a place in it
+/// goes this way, so that all three agree. Two letters are kerned as the font says. The places are those of the whole
+/// text up to there, so the rounding does not add up.
+export fn each_letter(text: [u8], worn: Worn, faces: Faces, does: fn(letter: Letter) -> bool) {
   let cut = cut_of(worn, faces)
-  let letters = cut.letters
   let font = cut.font
-  var units: u64 in 0..=1 << 32 = 0
+  let apart = between(worn)
+  let kerns = font.left_classes > 1 or font.right_classes > 1
+  var units: i64 = 0
+  var before: u32? = none
   var many: i64 = 0
   var at: u32 = 0
   while at < length(text) bound longest_text {
     let one = Utf8.decode(bytes = text, at = at)
-    units = clamp(units + advance_of(letters, font, one.scalar))
+    let next = u32(min(u64(at) + max(one.length, 1), length(text)))
+    // What the font lacks has the box of glyph 0.
+    let glyph = Fonts.glyph_of(words = cut.letters, font = font, scalar = one.scalar) else 0
+    if kerns {
+      if let left = before {
+        units = sat(units + (Fonts.kerning(words = cut.letters, font = font, left = left, right = glyph) else 0))
+      }
+    }
+    before = glyph
+    let x = placed(units, many, apart, worn, font)
+    if let row = Fonts.glyph(words = cut.letters, font = font, at = glyph) { units = sat(units + row.advance) }
     wrap(many += 1)
-    at = clamp(u64(at) + max(one.length, 1))
+    let letter = Letter(at = at, next = next, scalar = one.scalar, x = x, past = placed(units, many, apart, worn, font))
+    if not does(letter = letter) { return }
+    at = max(next, at + 1)
   }
-  return clamp(i64(grains(units, worn, font)) + clamp(many, 0, 65536) * between(worn))
+}
+positional fn placed(units: i64, many: i64, apart: i64, worn: Worn, font: Fonts.Font) -> i32 {
+  return clamp(i64(grains(clamp(units, 0, 1 << 32), worn, font)) + clamp(many, 0, 65536) * apart)
+}
+
+/// Returns the width of [text] in units of [Placements.grain].
+export positional fn width_of(text: [u8], worn: Worn, faces: Faces) -> i32 {
+  var wide: i32 = 0
+  each_letter(text = text, worn = worn, faces = faces, does = (letter) { wide = letter.past true })
+  return wide
+}
+/// Returns where the byte [at] of [text] stands, which is between two letters or at the end, in the same units.
+export positional fn place_in(text: [u8], at: u32, worn: Worn, faces: Faces) -> i32 {
+  var x: i32 = 0
+  each_letter(text = text, worn = worn, faces = faces, does = (letter) {
+    x = if letter.at < at then letter.past else letter.x
+    letter.at < at
+  })
+  return x
+}
+
+// A font of three letters, 100 units to an em, in which `b` stands 10 units closer behind `a`. Glyph 0 is the box.
+const close_letters: [u32; 16 + 3 + 3 * 5 + 2] = [
+  0x746E6F66, 100, 8, 1, 80, 0xFFFFFFEC, 100, 70, 50, 0xFFFFFFF6, 5, 1, 3, 2, 2, 0, 'a', 'b', 1,
+  // The box, `a` with the left class 1 and `b` with the right class 1.
+  50, 0, 0, 0, 0, 60, 0, 0, 0, 1, 40, 0, 0, 0, 1 << 16,
+  // The second row has -10 for `b`.
+  0, 0xFFF60000
+]
+const close_font: Fonts.Font = Fonts.sealed(words = close_letters)
+example {
+  let worn = Worn(size = 100 * Placements.step)
+  let faces = single(close_letters, close_font)
+  let one = Placements.step * Placements.grain
+  width_of("a", worn, faces) == 60 * one and width_of("ab", worn, faces) == 90 * one
+  width_of("aab", worn, faces) == 150 * one and width_of("ba", worn, faces) == 100 * one
+  // A caret between the two stands where the second one begins.
+  place_in("ab", 1, worn, faces) == 50 * one and place_in("ab", 0, worn, faces) == 0
+  place_in("ab", 2, worn, faces) == 90 * one and place_in("ab", 9, worn, faces) == 90 * one
 }
 
 positional fn is_white(c: u8) -> bool { return c == ' ' or c == '\n' or c == '\t' or c == '\r' }
@@ -1053,8 +1114,8 @@ export positional fn spot_of(
     if from > at { break }
     let word = page_words[w] else { break }
     let inner = min(at - from, said.bytes)
-    let part = ui.text_of(Parts.Span(from = said.from, bytes = inner))
-    let ink = if inner >= said.bytes then word.wide else width_of(part, worn, faces)
+    let all = ui.text_of(Parts.Span(from = said.from, bytes = said.bytes))
+    let ink = if inner >= said.bytes then word.wide else place_in(all, inner, worn, faces)
     // The spaces after a word belong to it, and what comes after a line break is on the next line.
     let blanks: u32 = sat(at - from - said.bytes)
     let blank = min(i64(blanks) * width_of(" ", worn, faces), word.blank)
@@ -1103,14 +1164,13 @@ export positional fn byte_at(
     let wide = sat(i64(word.wide) + word.blank) / Placements.grain
     if x > sat(i64(said.x) + wide) { continue }
     let all = ui.text_of(Parts.Span(from = said.from, bytes = said.bytes))
-    var at: u32 = 0
-    while at < length(all) bound longest_text {
-      let next = u32(min(u64(at) + max(Utf8.decode(bytes = all, at = at).length, 1), length(all)))
-      let low = width_of(all[0..at] else "", worn, faces) / Placements.grain
-      let high = width_of(all[0..next] else "", worn, faces) / Placements.grain
-      if (i64(x) - said.x) * 2 < i64(low) + high { return min(from + at, text.bytes) }
-      at = next
-    }
+    var found: u32? = none
+    each_letter(text = all, worn = worn, faces = faces, does = (letter) {
+      let middle = i64(letter.x / Placements.grain) + letter.past / Placements.grain
+      if (i64(x) - said.x) * 2 < middle { found = letter.at }
+      found == none
+    })
+    if let here = found { return min(from + here, text.bytes) }
     // The position is in the spaces after the word. A line break is not one of them.
     let blank = max(width_of(" ", worn, faces) / Placements.grain, 1)
     let most = max(i64(word.blank) / blank / Placements.grain, 0)

@@ -33,6 +33,7 @@ export enum Fault {
   gap_in_a_stack         /// A stack or layers have a gap, which has no effect.
   wraps_in_a_column      /// Only a row can wrap.
   down_in_no_layers      /// [Styles.Style.own_down] has an effect only in layers.
+  no_keyframes           /// An animation has a name that no [Styles.Keyframe] has, so nothing moves.
   details_in_a_row       /// Details have a flow other than a stack, which browsers lay out in different ways.
   not_one_field          /// A label contains no control and no slot, or more than one control.
   /// A choice has no name, so a browser does not know which choices belong together.
@@ -92,6 +93,7 @@ export positional fn said(of: Fault) -> [u8] {
     gap_in_a_stack { "a gap does nothing in a stack or in layers: use a column" }
     wraps_in_a_column { "only a row wraps" }
     down_in_no_layers { "`own_down` does nothing here: it is for a part in layers" }
+    no_keyframes { "its animation has a name that no keyframe has" }
     details_in_a_row { "details are a stack: put what they hold into a column of its own" }
     same_key { "two parts of this list have the same key" }
     nobody_hears { "something happens here, but the page has no program that hears it" }
@@ -115,6 +117,7 @@ export fn check(
   ui: &Parts.Ui(C, E, N, B),
   style: fn(class: C) -> Styles.Style,
   theme: Styles.Theme,
+  keyframes: [Styles.Keyframe],
   is_live: bool,
   is_part: bool,
   tell: fn(fault: Fault, part: u32),
@@ -134,6 +137,9 @@ export fn check(
     let up = around[depth]
     let parent = ui.parts[up.at % N]
     let s = if part.has_class then style(class = ui.classes[i]) else Styles.Style()
+    if let a = s.animation {
+      if not any(for f in keyframes { f.name == a.name }) { tell(fault = .no_keyframes, part = i) }
+    }
     let parent_style = if ui.parts[up.at % N].has_class then style(class = ui.classes[up.at % N]) else Styles.Style()
     let text = ui.text_of(part.text)
     let label = ui.text_of(part.label)
@@ -368,7 +374,7 @@ example {
   contrast(theme, .text, .page, false) > 700 and contrast(theme, .text, .page, true) > 700
 }
 
-enum Class: u8 { page = 0 faint = 1 clear = 2 }
+enum Class: u8 { page = 0 faint = 1 clear = 2 still = 3 moves = 4 }
 
 // Returns the faults of an interface as a set of bits.
 positional fn faults(ui: &Parts.Ui(Class, bool, 16, 256), is_live: bool) -> u32 {
@@ -380,9 +386,12 @@ positional fn faults(ui: &Parts.Ui(Class, bool, 16, 256), is_live: bool) -> u32 
         page { Styles.Style(flow = .column) }
         faint { Styles.Style(color = .rgb(0xDDDDDD)) }
         clear { Styles.Style(color = .clear, background = .soft) }
+        still { Styles.Style(animation = Styles.Animation(name = 1, duration = 100)) }
+        moves { Styles.Style(animation = Styles.Animation(name = 2, duration = 100)) }
       }
     },
     theme = Styles.Theme(),
+    keyframes = [Styles.Keyframe(name = 2)],
     is_live = is_live,
     is_part = false,
     tell = (fault, _) {
@@ -397,6 +406,7 @@ positional fn faults(ui: &Parts.Ui(Class, bool, 16, 256), is_live: bool) -> u32 
             low_contrast { 128 }
             no_list { 256 }
             no_pick { 512 }
+            no_keyframes { 1024 }
             else { 1 << 31 }
           }
     },
@@ -411,6 +421,12 @@ example {
     ui.field(none, true, Parts.Field(label = "Find"))
   })
   faults(&ui, true) == 0 and faults(&ui, false) == 64
+  ui.clear()
+  ui.main(.page, () {
+    ui.heading(.moves, 1, "Books")
+    ui.text(.still, "and more")
+  })
+  faults(&ui, true) == 1024
   ui.clear()
   ui.group(.page, () {
     ui.heading(none, 3, "Books")
@@ -446,6 +462,7 @@ fn wrong(view: fn(ui: &Parts.Ui(Class, bool, 16, 256)), is: fn(fault: Fault) -> 
     ui = &ui,
     style = (_) { Styles.Style(flow = .column) },
     theme = Styles.Theme(),
+    keyframes = [],
     is_live = true,
     is_part = true,
     tell = (fault, _) { found = if is(fault = fault) and found < 100 then found + 1 else 100 },

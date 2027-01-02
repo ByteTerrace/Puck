@@ -346,9 +346,9 @@ its place in XInput or in the browser. The keyboard, the mouse and the screen ar
 | 2 button | the bit of [`Gamepads.Buttons`](../src/std/input/gamepads.puck) | `1` down, `0` up |
 | 3 key | the place of the key as evdev numbers it (`KEY_*`, below 256) on every system | `1` down (once per press), `0` up |
 | 4 text | UTF-8 byte count `1..4` | one scalar in memory order, unused bytes zero |
-| 5 pointer / wheel | `0` client position; `1` vertical, `2` horizontal wheel; `3` motion, while the world has the mouse for itself (§8) | signed `x` low 16 and `y` high 16; signed wheel delta, 120 for a step |
+| 5 pointer / wheel | `0` client position; `1` vertical, `2` horizontal wheel; `3` motion, while the world has the mouse for itself (§8); `4` it has left the window | signed `x` low 16 and `y` high 16; signed wheel delta, 120 for a step; `0` |
 | 6 pointer button | `1` left, `2` right, `3` middle, `4` X1, `5` X2, up to 16 | `1` down, `0` up |
-| 7 window | `1` size; `2` close; `3` it may not come back, so save now; `4` it has lost the keyboard, so let everything go | `width × 2^16 + height`; `0`; `1`; `0` |
+| 7 window | `1` size; `2` close; `3` it may not come back, so save now; `4` it has lost the keyboard, so let everything go; `5` how fine the display is; `6` what the player has chosen for all programs | `width × 2^16 + height`; `0`; `1`; `0`; low 16: how many pixels of the size are 96 CSS pixels, high 16: how many of the display are; the bits of [`Viewports.Media`](../src/std/input/viewports.puck) |
 | 8 gamepad | its family ([`GamepadModels`](../src/std/input/gamepadmodels.puck)) | `1` it is there, `0` it has left |
 | 9 contact | number `0..5`, sort `6..9` (1 mouse, 2 finger, 3 pen, 4 right touchpad, 5 left one), phase `10..11` (begins, moves, ends, is taken away) | x low 16 and y high 16, in client pixels, or in 1/65,535 of a touchpad from its upper left corner on |
 | 10 force | that of the contact which comes next | up to 65,535, default 65,535 including the first contact |
@@ -372,6 +372,8 @@ its place in XInput or in the browser. The keyboard, the mouse and the screen ar
 | input methods | IMM32: what is not decided, and where the choices show | none (XIM and IBus are not spoken) | `composition*` |
 | letters of the layout | `MapVirtualKey` | libxkbcommon | Chrome and Edge |
 | fingers and pens | `WM_POINTER`, with force | fingers by XInput 2.2, without force | pointer events, with force |
+| scale of the display | `GetDpiForWindow` | `Xft.dpi` of the X resources, else 96 for each 1,080 lines of the display | `devicePixelRatio` |
+| light or dark, less motion | the theme for apps; animations in windows | `color-scheme` and `reduced-motion` of the settings portal, by D-Bus; none without a desktop | `prefers-color-scheme`, `prefers-reduced-motion`, `pointer: coarse` |
 
 The [drivers](../src/std/input/drivers.puck) touch no system: bytes go in, events and bytes come out. A system layer opens
 devices and moves bytes. On Linux [one rule](../src/std/input/steaminputs.puck) says which of the ways to a controller is
@@ -409,6 +411,7 @@ Only a replay in bytes and a run of counted ticks admit other seat types (`NOD03
 | [`PlayerDevices.State`](../src/std/input/playerdevices.puck) | All devices of the player as they are: keys, mouse, gamepad, fingers and pens, motion, the first eight presses since the last tick with their time in it (`struck`, `clicked` and `pressed` have all), a new letter of the layout, and which device the player took up. A finger still is a stick of its gamepad. |
 | [`Bindings.Given`](../src/std/input/bindings.puck) | What the player wants: up to 32 commands of the world by its table `commands` (§8), each with whether it is on, began or ended, and when in the tick it began. The first four can go in two directions. A replay in bytes has no key that somebody typed. |
 | [`TextInput.Text`](../src/std/input/textinput.puck) | What the first player writes, as text, and what an input method has not decided yet, as long as the world is `writing` (§8). No player sits there. |
+| [`Viewports.Viewport`](../src/std/input/viewports.puck) | What the world has to know of its window to lay out an interface: its size in CSS pixels, how fine the display is, where the mouse rests, and whether the player wants light or dark colors and less motion. No player sits there. |
 | [`Datagrams.Batch`](../src/std/datagrams.puck) | The datagrams that came (§9). No player sits there. |
 
 The first three can also be `[T?; n]`, with one place for each of n players. A place without a player, or whose player has
@@ -419,6 +422,12 @@ in which it left is no press of the next one there, even if it arrives in the sa
 keyboard, mouse and screen. Forget unfinished pad gestures and end commands that depended on the old pad.
 `PlayerDevices.State.pad_left` marks this turn even if the keyboard keeps the seat present.
 This cancellation applies to the player’s own controls too. Unplugging cannot complete a tap to trade places.
+
+A `Viewports.Viewport` has the size rounded up to whole CSS pixels, so that no edge stays empty. It says where the mouse is
+only to the world with the focus of the first player, while that one is not on the way to another world and has not given
+the mouse away. A world that the window does not show gets zeros but for the choices of the player, and so does each where
+nobody has a window. It is a seat like any other, so a replay has it: a text says it with `size`, `scale`, `media` and
+`point`, and there a pixel of `size` is one of CSS.
 
 A tick takes up to 64 bytes of committed UTF-8, ending between characters. The rest waits, up to 8,192 queued
 characters. `TextInput.Text.missed` counts whole characters refused for lack of room since the previous delivery,

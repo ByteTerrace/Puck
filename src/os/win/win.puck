@@ -13,6 +13,7 @@ import SoundWays
 import Texts
 import Utf16
 import Utf8
+import Viewports
 import WinGamepads
 import WinSounds
 import InputRequests
@@ -47,6 +48,9 @@ unsafe {
     fn adjust(rect: ptr, style: u32, menu: i32, ex: u32, dpi: u32) -> i32
     fn get_dpi(window: ptr) -> u32
     fn set_pos(window: ptr, after: ptr, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32
+    fn track(how: ptr) -> i32
+    fn parameter(what: u32, number: u32, out: ptr, flags: u32) -> i32
+    fn read_value(key: ptr, path: ptr, name: ptr, flags: u32, type: ptr, out: ptr, bytes: ptr) -> i32
     fn get_data(window: ptr, index: i32) -> ptr
     fn set_data(window: ptr, index: i32, value: ptr)
     fn default_proc(window: ptr, message: u32, w: u64, l: u64) -> u64
@@ -102,6 +106,10 @@ const sw_show = 5
 const swp_nomove: u32 = 0x2
 const swp_nozorder: u32 = 0x4
 const swp_noactivate: u32 = 0x10
+const tme_leave: u32 = 2
+const spi_getclientareaanimation: u32 = 0x1042
+const hkey_current_user: u64 = 0xFFFFFFFF80000001
+const rrf_rt_reg_dword: u32 = 0x10
 const hid_usage_page_generic = 1
 const hid_usage_generic_mouse = 2
 const ridev_remove = 1
@@ -187,7 +195,8 @@ const vrr_every = 1000                         // ms between two looks at variab
 // Win32 window message IDs and structs (winuser.h).
 enum Message: u32 {
   size = 0x5 layout_changed = 0x51 devices_changed = 0x219 focus_got = 0x7 focus_lost = 0x8 close = 0x10
-  display_changed = 0x7E creating = 0x81 raw_input = 0xFF
+  display_changed = 0x7E creating = 0x81 raw_input = 0xFF settings_changed = 0x1A scale_changed = 0x2E0
+  mouse_left = 0x2A3
   key_down = 0x100 key_up = 0x101 character = 0x102 system_key_down = 0x104 system_key_up = 0x105
   compose_begins = 0x10D compose_ends = 0x10E composes = 0x10F context_shown = 0x281
   pointer_moved = 0x245 pointer_down = 0x246 pointer_up = 0x247 pointer_lost = 0x24C
@@ -225,6 +234,7 @@ struct Path {
 struct Mode { head: [u64; 5] across: u32 shown: u32 whole_across: u32 lines: u32 standard: u32 order: u32 }
 struct SourceName { type: u32 size: u32 adapter: [u32; 2] source: u32 device: [u16; cchdevicename] }
 struct Adapter { device: [u16; cchdevicename] handle: u32 id: [u32; 2] source: u32 }
+struct Tracking { bytes: u32 flags: u32 window: ptr hover: u32 }       // TRACKMOUSEEVENT
 struct Scan { adapter: u32 source: u32 in_blank: u8 line: u32 }
 struct Varying { version: u32 is: u32 rest: [u32; 4] }           // NV_GET_VRR_INFO_V1: bit 0 is 1 while VRR is active
 
@@ -253,6 +263,8 @@ struct Block {
   ring: ptr              // active Devices.Ring pointer during [pump], else null
   size_untold: bool      // pending size event when ring was full or null
   close_untold: bool     // pending close event when ring was full or null
+  look_untold: bool      // whether the scale of the display, the colors or the motion that the player wants may be others
+  is_over: bool          // whether Windows is to say when the mouse leaves the window
   requests: ptr          // [InputRequests.Requests] of the current [pump], or null
   pumped: u32            // `timeGetTime` ms when it began,
   time: u32              // and that as the time of the stream,
@@ -294,6 +306,8 @@ struct Block {
   fn_composition_form: ptr
   fn_candidate_form: ptr
   fn_scan: ptr
+  fn_track: ptr
+  fn_dpi: ptr
   monitor: ptr           // monitor whose timing is below; null forces refresh
   adapter: u32           // kernel adapter handle, or 0,
   source: u32            // and its VidPn source id
@@ -448,6 +462,8 @@ export unsafe fn open(
   s.fn_kill_timer = user(host, "KillTimer")
   s.fn_class_word = user(host, "GetClassWord")
   s.fn_monitor = user(host, "MonitorFromWindow")
+  s.fn_track = user(host, "TrackMouseEvent")
+  s.fn_dpi = user(host, "GetDpiForWindow")
   s.fn_scan = graphics(host, "D3DKMTGetScanLine")
   s.fn_milliseconds = host.sym(library = "winmm.dll", symbol = "timeGetTime")      // ms clock matching host waits (spec/abi.md §5)
   s.fn_pointer_type = user(host, "GetPointerType")
@@ -481,6 +497,7 @@ export unsafe fn open(
       // It makes the window active too.
       if shown { show_window(at = user(host, "ShowWindow"), window = s.window, how = sw_show) }
       s.size_untold = true
+      s.look_untold = true
       s.letters_untold = true
       // Until somebody writes, no input method takes a key: one would take those of a game.
       if s.fn_bind_context != null {
@@ -551,6 +568,7 @@ export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr
   let some = if requests == null then 0u32 else InputRequests.requested(&InputRequests.Requests(requests))
   if s.size_untold { s.tell_size() }
   if s.close_untold { s.tell_close() }
+  if s.look_untold { tell_look(host = host, s = &s) }
   let msg = stack(Posted)
   for i in 0..messages_most {
     if not s.next(msg = &msg, window = s.window, remove = pm_remove) { break }
@@ -648,6 +666,54 @@ fn tell(s: &Block, kind: Devices.Kind, code: u16, value: i32) {
 fn tell_size(s: &Block) {
   let value = wrap(i32(Bits.halves(low = s.height, high = s.width)))
   s.size_untold = not s.put(kind = .window, code = u16(Devices.Told.size), device = 0, value = value)
+}
+
+// Tells how large things are to be, and what the player has chosen for all programs: light or dark colors, and whether
+// anything moves.
+fn tell_look(host: Host, s: &Block) {
+  s.look_untold = false
+  let dpi = unsafe { get_dpi(at = s.fn_dpi, window = s.window) }
+  let density = i32(clamp(dpi, Viewports.least_ratio, Viewports.finest))
+  if dpi != 0 { s.tell(kind = .window, code = u16(Devices.Told.density), value = Controls.pair(density, density)) }
+  var media: Viewports.Media = .none
+  let light = stack([0u32])
+  let bytes = stack([u32(size(u32))])
+  let read = unsafe { host.sym(library = "advapi32.dll", symbol = "RegGetValueW") }
+  let path = stack([u16; 80])
+  let value = stack([u16; 32])
+  let _ = Utf16.from_utf8(text = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", to = &path)
+  let _ = Utf16.from_utf8(text = "AppsUseLightTheme", to = &value)
+  let is_told = unsafe {
+    read != null
+        and read_value(
+          at = read,
+          key = ptr(hkey_current_user),
+          path = address(path),
+          name = address(value),
+          flags = rrf_rt_reg_dword,
+          type = null,
+          out = address(light),
+          bytes = address(bytes),
+        ) == 0
+  }
+  if is_told { media = if light[0] != 0 then .light else .dark }
+  let moves = stack([1i32])
+  let ask = unsafe { user(host, "SystemParametersInfoW") }
+  let has_moves = unsafe {
+    parameter(at = ask, what = spi_getclientareaanimation, number = 0, out = address(moves), flags = 0) != 0
+  }
+  if has_moves and moves[0] == 0 { media = media | .still }
+  s.tell(kind = .window, code = u16(Devices.Told.media), value = u16(media))
+}
+
+// Lets Windows say when the mouse leaves the window. It says so once and has to be asked again.
+positional unsafe fn mind_mouse(s: &Block, window: ptr) {
+  if s.is_over or s.fn_track == null { return }
+  let how = stack(Tracking)
+  how.bytes = size(Tracking)
+  how.flags = tme_leave
+  how.window = window
+  s.is_over = track(at = s.fn_track, how = address(how)) != 0
 }
 
 fn tell_close(s: &Block) {
@@ -845,6 +911,11 @@ unsafe fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -
       if not s.focused { s.tell(kind = .window, code = u16(Devices.Told.blur), value = 0) }
     }
     display_changed { s.monitor = null }
+    settings_changed, scale_changed { s.look_untold = true }
+    mouse_left {
+      s.is_over = false
+      s.tell(kind = .pointer, code = u16(Devices.Pointer.away), value = 0)
+    }
     devices_changed { WinGamepads.look(s = &WinGamepads.State(address(s) + gamepads_at)) }
     layout_changed { s.letters_untold = true }
     pointer_down, pointer_moved, pointer_up, pointer_lost { if s.contact(window, message, wide, long) { return 0 } }
@@ -879,6 +950,7 @@ unsafe fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -
     }
     mouse_moved {
       if s.is_touch() { return 0 }
+      s.mind_mouse(window)
       s.tell(kind = .pointer, code = u16(Devices.Pointer.place), value = wrap(long))
       for n in 1..mouse_buttons_end {
         if (s.taken >> n) & 1 != 0 and wide & mouse_flags[n - 1] != 0 { s.button(window, n, true) }

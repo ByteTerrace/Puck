@@ -24,6 +24,7 @@ export struct Given {
   is_there: bool = false
   went_down: bool = false       /// Since the last call.
   went_up: bool = false
+  was_cancelled: bool = false   /// Whether the system took the press away, so that it does nothing.
   /// Whether the other button of a mouse went down, or a finger has stayed for long at its place, which asks what can
   /// be done there ([Parts.Telling.options]). [went_down] is not set with it.
   asks: bool = false
@@ -92,11 +93,14 @@ export positional fn given_of(devices: PlayerDevices.State, typed: [u8], wide: i
   var g = Given(wheel = devices.wheel, typed = typed)
   for n in 0..PlayerDevices.touches_most {
     let one = PlayerDevices.touch(devices = devices, nth = n) else { continue }
+    // A finger on a gamepad lies on no place of the picture.
+    if one.sort != .mouse and one.sort != .finger and one.sort != .pen { continue }
     g.x = one.x * clamp(wide, 0, 16384)
     g.y = one.y * clamp(high, 0, 16384)
     g.is_there = true
     g.went_down = one.began
     g.went_up = one.ended and not one.cancelled
+    g.was_cancelled = one.cancelled
     break
   }
   for row in rows { if PlayerDevices.is_struck(devices = devices, key = row.key) { g.keys = g.keys | row.means } }
@@ -279,7 +283,8 @@ export fn take(
   let at: u32 in 0..N = clamp(under else 0)
   // A menu hangs where the user asked for it until the next press that opens one.
   if given.went_down or given.asks {
-    if let way = dialog_of(&ui) {
+    if let open = dialog_of(&ui) {
+      let way = open % N
       let place = place_of(given)
       if ui.parts[way].is_beside and under == none and not lies_at(&ui, &screen, &touched, way, place) {
         done.event = ui.event_of(way)
@@ -299,14 +304,16 @@ export fn take(
   let under_id = if under != none then (screen.worn[at] else Screens.Worn()).id else 0
   if under_id != touched.hovered { touched.hovered = under_id done.is_changed = true }
   if given.went_down {
-    if let way = place_for(&ui, &screen, &touched, given, .hit) {
+    if let found = place_for(&ui, &screen, &touched, given, .hit) {
+      let way = found % N
       touched.hit = (screen.worn[way] else Screens.Worn()).id
       say_cell(&ui, &screen, &touched, way, given, 0, faces, &value)
       done.event = Parts.told_event_of(ui = &ui, way = [way], what = .hit, chord = Parts.Chord())
       return
     }
     if given.held & .alt != .none {
-      if let way = place_for(&ui, &screen, &touched, given, .add) {
+      if let found = place_for(&ui, &screen, &touched, given, .add) {
+        let way = found % N
         touched.focused = (screen.worn[way] else Screens.Worn()).id
         say_cell(&ui, &screen, &touched, way, given, 1, faces, &value)
         done.event = Parts.told_event_of(ui = &ui, way = [way], what = .add, chord = Parts.Chord())
@@ -316,7 +323,8 @@ export fn take(
     touched.pressed = under_id
     touched.drags = 0
     touched.is_dragged = false
-    if let way = place_for(&ui, &screen, &touched, given, .drag) {
+    if let found = place_for(&ui, &screen, &touched, given, .drag) {
+      let way = found % N
       // What is inside it to press comes first.
       if under == none or at <= way or at >= ui.parts[way].end {
         touched.drags = (screen.worn[way] else Screens.Worn()).id
@@ -337,7 +345,8 @@ export fn take(
   }
   if touched.drags != 0 and drag(&ui, &screen, &touched, given, &done, &value) { return }
   if touched.hit != 0 {
-    if let way = find(&ui, &screen, touched.hit) {
+    if let found = find(&ui, &screen, touched.hit) {
+      let way = found % N
       if given.is_there and not given.went_up {
         say_cell(&ui, &screen, &touched, way, given, 0, faces, &value)
         done.event = Parts.told_event_of(ui = &ui, way = [way], what = .hit, chord = Parts.Chord())
@@ -352,7 +361,8 @@ export fn take(
     // A part hears that the pointer left it behind what the next one hears, and so knows where the pointer went.
     if touched.pointed != id { touched.left = touched.pointed }
     touched.pointed = id
-    if let way = now {
+    if let found = now {
+      let way = found % N
       say_cell(&ui, &screen, &touched, way, given, 0, faces, &value)
       done.event = Parts.told_event_of(ui = &ui, way = [way], what = .point, chord = Parts.Chord())
       return
@@ -381,6 +391,7 @@ export fn take(
       }
     }
   }
+  if given.was_cancelled and touched.pressed != 0 { touched.pressed = 0 done.is_changed = true }
   if given.went_up and touched.pressed != 0 {
     let same = touched.pressed == under_id
     touched.pressed = 0
@@ -405,7 +416,8 @@ export fn take(
     return
   }
   if walk(&ui, &screen, &touched, given.keys, &done, &value) { return }
-  if let there = find(&ui, &screen, touched.focused) {
+  if let found = find(&ui, &screen, touched.focused) {
+    let there = found % N
     // What several carets have selected is what the program has to give, and it takes away by itself what is cut.
     if given.keys & (.copy | .cut) != .none and ui.parts[there].copied.bytes != 0 {
       done.copies = ui.parts[there].copied
@@ -416,7 +428,8 @@ export fn take(
   }
   // Tab inserts spaces in an area with [Parts.Field.indents], until Escape was pressed.
   var indents = false
-  if let there = find(&ui, &screen, touched.focused) {
+  if let found = find(&ui, &screen, touched.focused) {
+    let there = found % N
     if ui.parts[there % N].indents and not ui.parts[there % N].is_disabled {
       indents = not touched.leaves and not shift
     }
@@ -433,7 +446,8 @@ export fn take(
     }
     return
   }
-  if let there = find(&ui, &screen, touched.focused) {
+  if let found = find(&ui, &screen, touched.focused) {
+    let there = found % N
     let f: u32 in 0..N = clamp(there)
     let kind = ui.parts[f].kind
     let is_text = is_written(kind)
@@ -496,7 +510,8 @@ positional fn drag(
   let way: u32? = find(&ui, &screen, touched.drags)
   if ends { touched.drags = 0 touched.is_dragged = false }
   if not is_dragged { return false }
-  let i = way else { return true }
+  let own = way else { return true }
+  let i = own % N
   if not ends and place == touched.drags_at { return true }
   touched.drags_at = place
   // The place counts from the box that holds the shares.
@@ -524,7 +539,7 @@ positional fn is_menu_open(
   ui: &Parts.Ui(C, E, N, B),
 ) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let at = dialog_of(&ui) else { return false }
-  return ui.parts[at].is_beside
+  return ui.parts[at % N].is_beside
 }
 
 // Asks what can be done with the part under the pointer, or by the key for it with the one that has the focus.
@@ -539,7 +554,7 @@ positional fn ask_options(
 ) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, V in 1..=Parts.most_bytes {
   var at: u32 in 0..N = 0
   if given.asks {
-    if let way = place_for(&ui, &screen, &touched, given, .options) { at = way }
+    if let way = place_for(&ui, &screen, &touched, given, .options) { at = way % N }
   } else {
     at = clamp(find(&ui, &screen, touched.focused) else 0)
     while at != 0 and not ui.tells(at, .options) bound Parts.deepest {
@@ -593,10 +608,11 @@ positional fn walk(
 ) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, V in 1..=Parts.most_bytes {
   let wants = keys & (.up | .down | .left | .right | .home | .end)
   if wants == .none or keys & .shift != .none { return false }
-  let own: u32? = find(&ui, &screen, touched.focused)
+  var own: u32? = none
+  if let found = find(&ui, &screen, touched.focused) { own = found % N }
   var box: u32 in 0..N = clamp(own else dialog_of(&ui) else 0)
   if let f = own {
-    let part = ui.parts[f]
+    let part = ui.parts[f % N]
     // A field needs its keys, but for those that lead out of its one line.
     if part.kind == .area or part.kind == .range or part.kind == .pick { return false }
     if part.kind == .field and (part.entry == .number or wants & (.up | .down) == .none) { return false }
@@ -609,10 +625,10 @@ positional fn walk(
   var ways = wants
   if let f = own {
     if wants & (.left | .right) != .none {
-      ways = open_row(&ui, &screen, &touched, f, box, wants, &done, &value) else { return true }
+      ways = open_row(&ui, &screen, &touched, f % N, box, wants, &done, &value) else { return true }
     }
   }
-  let here = if let f = own then lies_of(&ui, &screen, &touched, f) else Lies(part = N)
+  let here = if let f = own then lies_of(&ui, &screen, &touched, f % N) else Lies(part = N)
   let is_inside = own != none
   var to: Lies? = none
   for i in box + 1..count bound Parts.most_nodes {
@@ -860,7 +876,7 @@ positional fn place_for(
   // Few trees have such a part at all.
   if not any(for k in 0..min(ui.heard_count, N + Parts.most_heard) { ui.heard[k].what == what }) { return none }
   let top = top_at(&ui, &screen, &touched, given) else { return none }
-  var at: u32 in 0..N = top
+  var at: u32 in 0..N = top % N
   while at < count bound Parts.deepest + 1 {
     if ui.tells(at, what) { return at }
     if at == 0 or ui.parts[at].kind == .dialog { return none }
@@ -974,7 +990,8 @@ export positional fn tell(
       if done.event != none { return true }
     }
   }
-  if let there = find(&ui, &screen, touched.focused) {
+  if let own = find(&ui, &screen, touched.focused) {
+    let there = own % N
     let now = Parts.Selection(anchor = touched.anchor, caret = touched.caret)
     if is_written(ui.parts[there].kind) and ui.tells(there, .select) {
       if touched.told_by != touched.focused or touched.told != now {
@@ -1005,7 +1022,8 @@ export positional fn tell(
     }
   }
   // What the program selects counts if it is not what it had before.
-  if let there = find(&ui, &screen, touched.focused) {
+  if let found = find(&ui, &screen, touched.focused) {
+    let there = found % N
     let part = ui.parts[there]
     if part.selects and is_written(part.kind) and part.selection != touched.known {
       touched.known = part.selection
@@ -1538,6 +1556,112 @@ positional fn edit(
   touched.caret = caret
   touched.anchor = anchor
 }
+
+// ---- A gamepad
+
+/// Where somebody steers with the cross or a stick.
+export enum Way: u8 { none = 0 left = 1 right = 2 up = 3 down = 4 }
+
+/// What somebody does with a gamepad, which has neither a pointer nor a Tab key.
+export struct Steer {
+  goes: Way = .none             /// The focus goes to the next part that lies there, or a control takes the step.
+  acts: bool = false            /// Does what a press of the focused part does.
+  leaves: bool = false          /// Does what Escape does.
+}
+
+/// Moves the focus as [steer] says, and adds to [given] what it comes to as keys. Returns whether the focus moved. Call
+/// it before [take].
+export fn steer(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen,
+  touched: &Drawings.Touched,
+  steer: Steer,
+  given: &Given,
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  if steer.leaves { given.keys = given.keys | .escape }
+  if steer.goes == .none and not steer.acts { return false }
+  let arrow: Keys = match steer.goes { none { .none } left { .left } right { .right } up { .up } down { .down } }
+  if touched.opened != 0 {
+    given.keys = given.keys | arrow | (if steer.acts then .enter else .none)
+    return false
+  }
+  let now: u32? = find(&ui, &screen, touched.focused)
+  if steer.acts {
+    if let f = now {
+      let kind = ui.parts[f % N].kind
+      // Enter would send the form of a field, and a keyboard of the system is what writes there.
+      if not is_written(kind) { given.keys = given.keys | (if kind == .link then .enter else .space) }
+    }
+  }
+  if steer.goes == .none { return false }
+  if let f = now {
+    if ui.parts[f % N].kind == .range and (steer.goes == .left or steer.goes == .right) {
+      given.keys = given.keys | arrow
+      return false
+    }
+  }
+  let to = (if let f = now then beside(&ui, &screen, &touched, f % N, steer.goes)
+      else after(&ui, &screen, none, false)) else {
+    // Nothing more lies there, so the page goes on that way.
+    let takes_keys = if let f = now then ui.parts[f % N].kind == .pick or is_written(ui.parts[f % N].kind) else false
+    if not takes_keys { given.keys = given.keys | arrow }
+    return false
+  }
+  focus(&ui, &screen, &touched, to % N)
+  return true
+}
+
+// Where a part is in the window, in steps: its left, top, right and bottom edge.
+positional fn box_of(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen,
+  touched: &Drawings.Touched,
+  i: u32 in 0..N,
+) -> i32x4 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let at = screen.at[i] else i32x2(0)
+  let size = (screen.page.items[i] else Placements.Item()).size
+  let from = sat(at - Drawings.scroll_around(&ui, &screen, &touched, i))
+  return (from.x, from.y, sat(from.x + size.x), sat(from.y + size.y))
+}
+
+// Returns the nearest part that can have the focus and lies on the way [goes] of the part [from]. What lies to the side
+// of it counts twice as far, as in the spatial navigation that browsers on televisions have.
+positional fn beside(
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen,
+  touched: &Drawings.Touched,
+  from: u32 in 0..N,
+  goes: Way,
+) -> u32? where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes where result < N {
+  let own = turned(box_of(&ui, &screen, &touched, from), goes)
+  let first: u32 in 0..N = clamp(dialog_of(&ui) else 0)
+  var found: u32? = none
+  var nearest: i64 = greatest(i64)
+  for i in first..u32(min(ui.parts[first].end, ui.count, N)) {
+    if i == from or not is_active(ui.parts[i]) or is_gone(&ui, &screen, i) { continue }
+    let box = turned(box_of(&ui, &screen, &touched, i), goes)
+    if box.x <= own.x or box.z <= own.z { continue }
+    let ahead = max(i64(box.x) - own.z, 0)
+    let aside = max(i64(box.y) - own.w, i64(own.y) - box.w, 0)
+    // Of those that are as near the one counts whose middle is nearer.
+    let off = abs(i64(box.y) + box.w - own.y - own.w)
+    let far = (ahead + 2 * aside) * 64 + off
+    if far < nearest { nearest = far found = i }
+  }
+  let to = found else { return none }
+  return min(to, N - 1)
+}
+
+// The edges as they are if the picture is turned so that [goes] is to the right.
+positional fn turned(box: i32x4, goes: Way) -> i32x4 {
+  return match goes {
+    left { (neg(box.z), box.y, neg(box.x), box.w) }
+    up { (neg(box.w), box.x, neg(box.y), box.z) }
+    down { (box.y, box.x, box.w, box.z) }
+    else { box }
+  }
+}
+positional fn neg(n: i32) -> i32 { return clamp(-i64(n)) }
 
 // ---- Examples
 
@@ -2270,4 +2394,38 @@ example {
   edits(t = &t, screen = &screen, is_area = true, length = 1, given = Given(keys = .end))
   edits(t = &t, screen = &screen, is_area = true, length = 1, given = Given(keys = .enter | .tab))
   t.value.shown() == "a\n  " and t.touched.caret == 4
+}
+
+// A gamepad moves the focus to what lies beside it, and presses it. Where nothing more lies, the page scrolls.
+example {
+  let t = stack(Table)
+  let screen = stack(Screens.over(&t.room))
+  set(t = &t, screen = &screen, text = "abc")
+  let given = stack(Given)
+  steer(ui = &t.ui, screen = &screen, touched = &t.touched, steer = Steer(goes = .down), given = &given)
+  (t.ui.parts[(find(&t.ui, &screen, t.touched.focused) else 0) % 16]).kind == .field and t.touched.shows_focus
+  steer(ui = &t.ui, screen = &screen, touched = &t.touched, steer = Steer(goes = .right), given = &given)
+  (t.ui.parts[(find(&t.ui, &screen, t.touched.focused) else 0) % 16]).kind == .check
+  not steer(ui = &t.ui, screen = &screen, touched = &t.touched, steer = Steer(acts = true), given = &given)
+  given.keys == .space
+  does(t = &t, screen = &screen, given = given)
+  t.done.event == .turned
+  steer(ui = &t.ui, screen = &screen, touched = &t.touched, steer = Steer(goes = .down), given = &given)
+  (t.ui.parts[(find(&t.ui, &screen, t.touched.focused) else 0) % 16]).kind == .link
+  given.keys = .none
+  not steer(ui = &t.ui, screen = &screen, touched = &t.touched, steer = Steer(goes = .down), given = &given)
+  given.keys == .down
+  steer(ui = &t.ui, screen = &screen, touched = &t.touched, steer = Steer(goes = .up), given = &given)
+  (t.ui.parts[(find(&t.ui, &screen, t.touched.focused) else 0) % 16]).kind != .link
+}
+
+// A press that the system takes away does nothing, and nothing stays pressed.
+example {
+  let t = stack(Table)
+  let screen = stack(Screens.over(&t.room))
+  set(t = &t, screen = &screen, text = "abc")
+  does(t = &t, screen = &screen, given = Given(x = 260, y = 20, is_there = true, went_down = true))
+  t.touched.pressed != 0 or t.touched.focused == 0
+  does(t = &t, screen = &screen, given = Given(x = 260, y = 20, is_there = true, was_cancelled = true))
+  t.touched.pressed == 0 and t.done.event == none
 }

@@ -119,6 +119,18 @@ export positional fn holder(p: &Router, player: u32 in 0..people) -> Part {
   return first(for i in 0..p.count where can_have(part = p.all[i]) { p.all[i] }) else Part()
 }
 
+/// How much of the window the world [number] of those that players sit in takes across and down, or none if it is not
+/// shown.
+export positional fn extent_of(p: &Router, number: u32) -> fixed64x2? {
+  var at = first(for i in 0..p.count where p.all[i].of == .world and p.all[i].number == number) else { return none }
+  var all: fixed64x2 = (1, 1)
+  for _ in 0..most {
+    all = all * p.all[at].pane.extent
+    at = place_of(p = &p, id = p.all[at].within) else { break }
+  }
+  return if all.x > 0 and all.y > 0 then all else none
+}
+
 /// Which of the worlds that players sit in has the focus of [player], or none if no world has it.
 export positional fn world_of(p: &Router, player: u32 in 0..people) -> u32? {
   if p.count == 0 { return 0 }

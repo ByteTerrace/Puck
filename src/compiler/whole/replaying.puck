@@ -28,12 +28,14 @@ import Shell
 import Stores
 import TextInput
 import Texts
+import Viewports
 import Views
 
 const people: u32 = ReplayFiles.gamepads_most
 const gamepad: [u8; 32] = layout(Gamepads.Gamepad)
 const every_device: [u8; 32] = layout(PlayerDevices.State)
 const words: [u8; 32] = layout(TextInput.Text)
+const window: [u8; 32] = layout(Viewports.Viewport)
 
 // Who has a place of a seat.
 struct Place { seat: u32 place: u32 person: u32 in 0..people }
@@ -50,6 +52,7 @@ struct Writing {
   gamepads: [Gamepads.Gamepad; people]
   devices: [PlayerDevices.State; people]
   is_there: [bool; people]
+  seen: Viewports.Viewport         // The window of the world.
   turns: [fixed64x3; people]       // How fast each turns.
   models: [[u8]; people]           // What each holds, which a world hears of once somebody uses it.
   ring: Devices.Ring
@@ -239,6 +242,7 @@ positional fn written(
   m.room.push_all(&again, first)
   w.text = again
   w.places = Lists.List(memory = [])
+  w.seen = Viewports.Viewport()
   for k in 0..people {
     w.gamepads[k] = Gamepads.Gamepad()
     w.devices[k] = PlayerDevices.State()
@@ -459,6 +463,12 @@ positional fn write_all(m: &Shell.Shell, w: &Writing, ticks: [u8], apart: [Apart
         if length(command) != size(TextInput.Text) { continue }
         let typed = unsafe { TextInput.typed(text = TextInput.Text(address(command))) }
         if typed != "" and all(for c in typed { c >= ' ' }) { line(&m, &w, one.number, ["text", typed]) }
+        continue
+      }
+      if is(seat, window) {
+        let command = command_of(&m, one.commands, nth, size(Viewports.Viewport))
+        if length(command) != size(Viewports.Viewport) { continue }
+        unsafe { write_window(&m, &w, one.number, Viewports.Viewport(address(command))) }
         continue
       }
       if not is_gamepad and not is(seat, every_device) { continue }
@@ -683,6 +693,13 @@ positional fn compare(m: &Shell.Shell, w: &Writing, ticks: [u8], apart: &Lists.L
     let seats = w.seats
     for nth in 0..u32(min(length(seats), 65535)) {
       let given = command_of(&m, one.commands, nth, 0)
+      if is(seats[nth], window) {
+        let made = stack(w.heard.viewport_of(way = 0, is_heard = true))
+        let bytes = command_of(&m, one.commands, nth, size(Viewports.Viewport))
+        let is_same = unsafe { view_from_pointer([u8], address(made), size(Viewports.Viewport)) == bytes }
+        if not is_same { m.room.push(&apart, Apart(tick = one.number, seat = nth, bytes = bytes)) }
+        continue
+      }
       let is_same = if is(seats[nth], words) then gives_words(&m, &w, given) else gives(&m, &w, nth, given, now)
       if is_same { continue }
       // A seat that got nothing has no line of its own: its bytes are all zeros.
@@ -690,6 +707,34 @@ positional fn compare(m: &Shell.Shell, w: &Writing, ticks: [u8], apart: &Lists.L
     }
   }
   return true
+}
+
+// Writes what the window tells, where it is something else than in the tick before. A text counts in CSS pixels, so a place
+// of the mouse on a finer display can lie beside what it was, and its bytes stand there then.
+positional fn write_window(m: &Shell.Shell, w: &Writing, tick: u64, now: Viewports.Viewport) {
+  let was = w.seen
+  if now == was { return }
+  w.seen = now
+  if now.media != was.media {
+    let some = stack(Texts.Writer(to = stack([u8; 64])))
+    ReplayFiles.media_words(&some, now.media)
+    line(&m, &w, tick, [m.room.joined(["media", (some.written() else "")])])
+  }
+  if now.wide == 0 or now.high == 0 { return }
+  if now.ratio != was.ratio {
+    line(&m, &w, tick, ["scale", fraction(&m, fixed64(now.ratio) / Viewports.usual_ratio)])
+  }
+  if now.wide != was.wide or now.high != was.high {
+    line(&m, &w, tick, ["size", m.room.decimal(now.wide), m.room.decimal(now.high)])
+  }
+  if not now.is_pointed {
+    if was.is_pointed { line(&m, &w, tick, ["point", "away"]) }
+    return
+  }
+  if was.is_pointed and now.x == was.x and now.y == was.y { return }
+  let x = (u64(now.x) * sat(now.wide - 1) + Viewports.whole - 1) / Viewports.whole
+  let y = (u64(now.y) * sat(now.high - 1) + Viewports.whole - 1) / Viewports.whole
+  line(&m, &w, tick, ["point", m.room.decimal(x), m.room.decimal(y)])
 }
 
 positional fn gives_words(m: &Shell.Shell, w: &Writing, given: [u8]) -> bool {
