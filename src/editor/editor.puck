@@ -851,7 +851,13 @@ export fn hear_gathered(model: &Model, do: &Requests.Wants(Event)) {
 }
 
 /// Takes the paths of all files that the page can open, one on a line.
-export fn hear_files(model: &Model, all: [u8]) { model.files.set(all) }
+export fn hear_files(model: &Model, all: [u8]) {
+  if model.files.set(all) { return }
+  // The last path is cut, and would name another file.
+  let end = if let at = Texts.last_position(model.files.shown(), '\n') then at + 1 else 0
+  model.files.count = u32(min(end, u64(model.files.count)))
+  model.aids.say("There are too many files to list all")
+}
 
 /// Says that a language server runs, which has heard nothing yet.
 export fn hear_up(model: &Model, do: &Requests.Wants(Event)) {
@@ -4003,4 +4009,13 @@ example {
   Views.copy(to = torn[110..113], from = "cat") else { return false }
   hear_texts(model = &model, files = "/c.puck", texts = torn, fixed = false, do = &do)
   model.gatherer.places == 2
+}
+
+// More paths than there is room for: whole ones only are listed, and the editor says so.
+example {
+  let model = stack(Model)
+  let paths = stack([u8; 70000])
+  for k in 0..70000 { paths[k] = "/abcd\n"[k % 6] }
+  hear_files(model = &model, all = paths)
+  model.files.count == 65532 and model.aids.note.shown() == "There are too many files to list all"
 }
