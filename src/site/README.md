@@ -90,10 +90,13 @@ switch back to the bundled compiler without discarding edits.
 
 ## What a world that is taken out needs
 
-In **Export**, select **Windows**, **Linux**, **UEFI** or **Web**, then use the build button for that platform.
+Under **Export target**, choose **Source**, **Linux**, **UEFI**, **Web** or **Windows**.
+**Source** is selected by default. Choose **Download source ZIP** to save editable files, even if the world has errors.
+Use **Import** in the world menu to open them again. **Copy link** shares an editable copy.
+
+For a playable game, choose a platform and use its build button.
 You can edit or switch worlds while the browser builds the files you started with. Keep the tab open.
 Reopen **Export** to check progress, cancel or download the ZIP. **Back** clears the result for a new build.
-**Copy link** shares an editable copy, and **Save ZIP** in the source row saves the files for importing later.
 
 **Windows** and **Linux** build an x86-64 game from the current world files with the active compiler and library.
 The workshop loads the extra runtime sources from `desktop` on demand. It compiles the game, node, host and launcher

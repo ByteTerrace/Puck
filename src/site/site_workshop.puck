@@ -127,6 +127,7 @@ export enum Class: u8 {
   for_linux = 100
   for_web = 101
   for_uefi = 109
+  for_source = 110
   export_link = 102
   export_source = 103
   export_ready = 104
@@ -241,6 +242,7 @@ export const styles: [Styles.Style; Class] = [
   export_targets = Styles.Style(flow = .row),
   for_windows = SiteLooks.second,
   for_linux = SiteLooks.second,
+  for_source = SiteLooks.second,
   for_web = SiteLooks.second,
   for_uefi = SiteLooks.second,
   export_link = Styles.Style(flow = .row),
@@ -641,8 +643,8 @@ export enum Area: u8 { code = 0 game = 1 talk = 2 files = 3 }
 /// Whether the browser has the last edit.
 export enum Kept: u8 { saved = 0 saving = 1 lost = 2 }
 
-/// The selected game build stays selected until the user chooses another.
-export enum ExportTarget: u8 { windows = 0 linux = 1 web = 2 uefi = 3 }
+/// The selected export target stays selected until the user chooses another.
+export enum ExportTarget: u8 { windows = 0 linux = 1 web = 2 uefi = 3 source = 4 }
 
 export struct Model {
   panel: Panel.Model
@@ -681,7 +683,7 @@ export struct Model {
   shows_export: bool = false
   connected: bool = false
   shows_help: bool = false
-  target: ExportTarget = .windows
+  target: ExportTarget = .source
   download: Parts.Written(192)
   exporting: Parts.Written(128)
   export_world: Parts.Written(256)
@@ -1196,10 +1198,10 @@ export fn update(model: &Model, event: Event, value: [u8]) {
     github_out { }
     back_export { model.download.set("") }
     choose_target(target) {
-      if model.exporting.count == 0 { model.target = target model.export_error.set("") }
+      if model.exporting.count == 0 and model.download.count == 0 { model.target = target model.export_error.set("") }
     }
     game_out {
-      if model.exporting.count == 0 and model.download.count == 0 {
+      if model.target != .source and model.exporting.count == 0 and model.download.count == 0 {
         model.is_sent = true
         model.exporting.set("Starting build\u{2026}")
         model.export_world.set(model.panel.world.shown())
@@ -1421,8 +1423,13 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
     choose_target { }
     game_out {
       if model.is_sent {
-        let target = match model.target { windows { "windows" } linux { "linux" } uefi { "uefi" } web { "" } }
-        say(said = Said(what = .exports, text = target))
+        match model.target {
+          windows { say(said = Said(what = .exports, text = "windows")) }
+          linux { say(said = Said(what = .exports, text = "linux")) }
+          uefi { say(said = Said(what = .exports, text = "uefi")) }
+          web { say(said = Said(what = .exports, text = "")) }
+          source { }
+        }
       }
     }
     save_export { if model.download.count > 0 { say(said = Said(what = .downloads)) } }
@@ -1622,7 +1629,7 @@ example {
   hear_sheet(model = &model, name = "export", visible = true)
   bar_of(&bar, model)
   count(for i in 0..bar.count where bar.parts[i].kind == .dialog) == 0
-  count(for i in 0..bar.count where bar.classes[i] == .first and bar.events[i] == .game_out) == 1
+  count(for i in 0..bar.count where bar.classes[i] == .first and bar.events[i] == .sources_out) == 1
   not bar.short and not bar.misplaced
   count(for i in 0..bar.count where bar.parts[i].kind == .place and bar.text_of(bar.parts[i].name) == "build") == 0
   let code = stack(Parts.Ui(Class, Event, 3000, 458752))
@@ -1932,7 +1939,9 @@ positional fn dialog_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
         "Rename",
       )
     }
-    take { name_form(&ui, model, "Import a world", "A ZIP file that you exported, or a single Puck file.", "Import") }
+    take {
+      name_form(&ui, model, "Import a world", "Choose a source ZIP from Export or a single .puck file.", "Import")
+    }
     delete_world {
       sure(
         &ui,
@@ -2038,7 +2047,7 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
   let running = model.exporting.count > 0
   let how = Parts.Press(is_disabled = model.is_busy or running)
   let target = model.target
-  let has_error = error_count(model) > 0
+  let has_error = target != .source and error_count(model) > 0
   ui.group(.row, () {
     ui.heading(.headline, 2, "Export")
     ui.text(
@@ -2057,6 +2066,7 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
         uefi {
           "Extract the ZIP onto an empty FAT32 USB stick, with the folder EFI at its top. Turn Secure Boot off and start the PC from the stick."
         }
+        source { "Import this ZIP into Workshop to continue editing." }
         web { "Extract the ZIP and upload its contents to a web host. Open index.html through the host." }
       })
       ui.group(.row, () {
@@ -2067,13 +2077,13 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
     return
   }
   ui.group(.export_build, () {
-    ui.heading(.headline, 3, "Build a game")
-    ui.controls(.export_targets, "Platform", () {
+    ui.heading(.headline, 3, "Export target")
+    ui.controls(.export_targets, "Export target", () {
       ui.press_button(
-        .for_windows,
-        "Windows",
-        .choose_target(.windows),
-        Parts.Press(is_disabled = running, is_chosen = target == .windows),
+        .for_source,
+        "Source",
+        .choose_target(.source),
+        Parts.Press(is_disabled = running, is_chosen = target == .source),
       )
       ui.press_button(
         .for_linux,
@@ -2093,6 +2103,12 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
         .choose_target(.web),
         Parts.Press(is_disabled = running, is_chosen = target == .web),
       )
+      ui.press_button(
+        .for_windows,
+        "Windows",
+        .choose_target(.windows),
+        Parts.Press(is_disabled = running, is_chosen = target == .windows),
+      )
     })
     if model.exporting.count > 0 {
       ui.group(.export_running, () {
@@ -2111,6 +2127,7 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
           uefi {
             "Build locally in your browser. An x86-64 PC starts the game from a USB stick, without an operating system."
           }
+          source { "Download the editable project files as a ZIP. Import them into Workshop to continue development." }
           web { "A playable website with all game files. Upload the extracted ZIP to a web host." }
         })
         if target == .uefi { ui.paragraph(.quiet, uefi_limits) }
@@ -2120,8 +2137,14 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
         linux { "Build Linux ZIP" }
         uefi { "Build UEFI ZIP" }
         web { "Build web ZIP" }
+        source { "Download source ZIP" }
       }
-      ui.press_button(.first, action, .game_out, Parts.Press(is_disabled = model.is_busy or has_error))
+      ui.press_button(
+        .first,
+        action,
+        if target == .source then Event.sources_out else Event.game_out,
+        Parts.Press(is_disabled = model.is_busy or has_error),
+      )
     }
   })
   ui.group(.export_link, () {
@@ -2142,13 +2165,6 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
     })
     ui.press_button(.second, if model.connected then "Sync\u{2026}" else "Publish\u{2026}", .github_out, how)
   })
-  ui.group(.export_source, () {
-    ui.group(.ways, () {
-      ui.heading(.headline, 3, "Source files")
-      ui.paragraph(.quiet, "Save a copy you can import into the workshop.")
-    })
-    ui.press_button(.second, "Save ZIP", .sources_out, how)
-  })
   if model.export_error.count > 0 { ui.status(.wrong, model.export_error.shown()) }
   if not running { news_of(&ui, model, "Preparing export\u{2026}") }
 }
@@ -2162,7 +2178,7 @@ example {
   count(for i in 0..ui.count where ui.classes[i] == .for_web and ui.parts[i].is_chosen) == 1
   count(for i in 0..ui.count where ui.classes[i] == .first and ui.events[i] == .game_out) == 1
   count(for i in 0..ui.count where ui.classes[i] == .second and ui.events[i] == .link_out) == 1
-  count(for i in 0..ui.count where ui.classes[i] == .second and ui.events[i] == .sources_out) == 1
+  count(for i in 0..ui.count where ui.parts[i].has_event and ui.events[i] == .sources_out) == 0
   count(for i in 0..ui.count where ui.classes[i] == .second and ui.events[i] == .github_out) == 1
   count(for i in 0..ui.count where ui.text_of(ui.parts[i].text) == "Publish\u{2026}") == 1
   hear_connected(model = &model, connected = true)
@@ -2174,6 +2190,23 @@ example {
   ways_out(&running, model)
   not running.short and not running.misplaced
   count(for i in 0..running.count where running.parts[i].has_event and running.events[i] == .cancel_export) == 1
+}
+
+// A broken world can still be backed up without compiling it.
+example {
+  let model = stack(Model)
+  hear_line(model = &model, kind = 2, text = "/worlds/ice/ice.puck:3:1: error T011: No\n")
+  error_count(model) == 1
+  model.target == .source
+  let ui = stack(Parts.Ui(Class, Event, 3000, 458752))
+  ways_out(&ui, model)
+  count(for i in 0..ui.count where ui.classes[i] == .for_source and ui.parts[i].is_chosen) == 1
+  count(for i in 0..ui.count where ui.classes[i] == .first
+      and ui.events[i] == .sources_out
+      and not ui.parts[i].is_disabled) == 1
+  count(for i in 0..ui.count where ui.parts[i].has_event and ui.events[i] == .game_out) == 0
+  update(model = &model, event = .sources_out, value = "")
+  model.is_sent and model.is_busy and model.exporting.count == 0
 }
 
 // Who picks UEFI reads what such a game lacks before the build, and who picks another platform does not.

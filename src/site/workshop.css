@@ -591,8 +591,8 @@ dialog.confirm-revert {
   }
 }
 
-/* Pick a game platform before building. Sharing and source backups do not depend on it. */
-.page .bar > .export-sheet[popover] { --width: 29rem; max-width: none; }
+/* Keep the five export targets in reading order, including on narrow screens. */
+.page .bar > .export-sheet[popover] { --width: 32rem; max-width: none; }
 .bar > .dialog[popover] .ways { padding: .5rem .375rem; gap: 0; }
 .bar > .dialog[popover] .ways + .ways, .bar > .dialog[popover] .quiet {
   border-top: 1px solid var(--menu-line);
@@ -640,7 +640,7 @@ dialog.confirm-revert {
 }
 .export-sheet .export-build { padding: 1rem var(--gutter); gap: .75rem; }
 .export-sheet h3.headline { font-size: .9375rem; }
-.export-sheet .export-targets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .625rem; }
+.export-sheet .export-targets { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .5rem; }
 .export-sheet .export-targets button {
   position: relative;
   display: flex;
@@ -708,10 +708,10 @@ dialog.confirm-revert {
 .export-sheet .export-link {
   --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linecap='round' stroke-width='1.8'><path d='m10 13 4-4m-3-2 2-2a4.3 4.3 0 0 1 6 6l-3 3a4.3 4.3 0 0 1-6 0m3 3-2 2a4.3 4.3 0 0 1-6-6l3-3a4.3 4.3 0 0 1 6 0'/></svg>");
 }
-.export-sheet .export-source {
+.export-sheet .for-source {
   --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.8'><path d='m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16'/></svg>");
 }
-.export-sheet .export-source:has(+ .export-source) {
+.export-sheet .export-source {
   --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linecap='round' stroke-width='1.8'><circle cx='6' cy='18' r='3'/><circle cx='18' cy='6' r='3'/><path d='M6 3v12m12-6c0 5-4 9-9 9'/></svg>");
 }
 .export-sheet :is(.export-link,.export-source)::before { color: var(--quiet); }
@@ -747,9 +747,11 @@ dialog.confirm-revert {
 .export-sheet .export-ready .second { height: 2.625rem; }
 @media (width < 28rem) {
   .bar .world-button { padding-inline: .5rem; text-overflow: ellipsis; }
-  .export-sheet :is(.export-link,.export-source)::before { display: none; }
-  .export-sheet .export-targets { gap: .375rem; }
-  .export-sheet .export-targets button { font-size: .8125rem; }
+  .bar .export-sheet :is(.export-link,.export-source)::before { display: none; }
+  .export-sheet :is(.export-link,.export-source) { padding-block: .75rem; gap: .5rem; }
+  .export-sheet .export-targets { gap: .375rem; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .export-sheet .export-targets button { grid-column: span 2; height: 4.5rem; gap: .25rem; font-size: .8125rem; }
+  .export-sheet .export-targets button:nth-child(n+4) { grid-column: span 3; }
   .export-sheet .export-targets button[aria-pressed=true]::after { width: .75rem; height: .75rem; right: .25rem; top: .25rem; }
   .export-sheet :is(.export-link,.export-source) .second { width: 5.375rem; }
   .export-sheet .export-running { flex-wrap: wrap; }

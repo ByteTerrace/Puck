@@ -51,6 +51,17 @@ try {
       await look(`getComputedStyle(${trigger('layout')}).backgroundColor`), id + ' has the same resting state as Layout');
     await look(`${button}.click()`);
     await until(id + ' panel', () => look(`${menu}.matches(':popover-open') && ${menu}.querySelector('h2')?.textContent.toLowerCase() === '${id}'`));
+    if (id === 'export') {
+      assert.deepEqual(await look(`[...${menu}.querySelectorAll('.export-targets button')].map(b => b.textContent)`),
+        ['Source', 'Linux', 'UEFI', 'Web', 'Windows']);
+      assert.equal(await look(`${menu}.querySelector('.export-targets [aria-pressed=true]').textContent`), 'Source');
+      assert.equal(await look(`${menu}.querySelector('.first').textContent`), 'Download source ZIP');
+      assert.equal(await look(`${menu}.textContent.includes('Save ZIP')`), false);
+      await look(`${menu}.querySelector('.for-web').click()`);
+      assert.equal(await look(`${menu}.querySelector('.first').textContent`), 'Build web ZIP');
+      await look(`${menu}.querySelector('.for-windows').click()`);
+      assert.equal(await look(`${menu}.querySelector('.first').textContent`), 'Build Windows ZIP');
+    }
     await look(`${menu}.querySelector('.sheet-close').click()`);
     await until(id + ' closed', () => look(`!${menu}.matches(':popover-open')`));
   }
