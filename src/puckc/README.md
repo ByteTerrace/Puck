@@ -61,6 +61,12 @@ If the checker stops with neither code nor a message, the command ends with
 `CHK01` and the place. That is a fault of puckc, not of the program. Leave gaps in
 the checker in Reasons.
 
+The memory check does a fixed amount of work on a function and then stops, and a use of released memory behind that
+goes unreported. `check` then does not say that all checks passed: it says how many functions were not judged whole and
+why, also where it reports mistakes. It also counts the functions that call one of these, and those above them, across
+modules but not through a table. `--unjudged` names all of them, and `--memory-work <number>` gives the memory check
+another amount of work for one command. The exit code does not change.
+
 `check --each` gives its files to processes of puckc itself, one for each core
 or as many as `--cores` says. A fault that ends puckc on one file so ends one of these:
 that file fails with the code of the process and the line of the fault, the others are
@@ -751,8 +757,9 @@ line says that count: `check --each` for `cases`, `passes` and `explain`, and ea
 were not judged whole for memory, which only `own` asks for by name. `unheld`: something had nothing to be held against,
 such as a list that the landing before did not keep, or nothing could be compared. Neither fails the landing.
 
-A group that runs a `check` passes it where that ends with 0 and reports either `All checks passed.` or
-`No check failed, but not every block ran every way.`. It asks with `--one-way` for the list of the blocks that did not
+A group that runs a `check` passes it where that ends with 0 and reports `All checks passed.`,
+`No check failed, but not every block ran every way.` or
+`No check failed, but not every function was judged for memory.`. It asks with `--one-way` for the list of the blocks that did not
 run both in the interpreter and as machine code, which names each by its file, function, kind and why, and also for
 those that ran both ways for some of their inputs only, and keeps both. A block that did not run both ways and that the
 landing before did not have among those, or one more of a name, makes the group `BAD`; a landing before that kept no
@@ -768,6 +775,9 @@ names in `own-unjudged.txt`. A function that the landing before did not have on 
 named, until `--unjudged <Module.function>=<why>` says why it is there: the group notes the reason and keeps it in
 `own-unjudged-why.txt`, and a reason that answers no new function is noted. One that left the list is noted. A landing
 before that kept no list leaves the group `unheld`. Where the check does not pass, the list of the landing before is kept as it was.
+The functions that call one of these, and those above them, are counted beside it, and no count of them makes a landing
+`BAD`. `cases` keeps the programs with a function that was not judged in `cases-unjudged.txt` and notes the new ones,
+since such a case tests nothing for memory there.
 
 `lanes` counts, with [`puckc loops`](#loops-in-lanes), how many of the loops of `src/std` and of each world run in
 lanes, and keeps the list of them. A loop of the source that both landings have is `BAD` if fewer of its copies run in

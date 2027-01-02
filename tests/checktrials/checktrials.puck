@@ -13,6 +13,9 @@
 ///   table, and the state that a `migrate` takes over, of which only the first is right; and a function beside the one
 ///   that answers for it, and a script beside the `tick` that is written from it, with `--cache-verify`.
 /// - Whether an example that does not hold is told once where `check --passes` runs it in several ways.
+/// - Whether the functions that the memory check did not judge are said beside a mistake and beside a case that does
+///   not match, whether their callers are named, also from the cache and once only a callee changes, and whether the
+///   report then says that not every function was judged.
 /// - Whether a mistake is told by what is kept beside it: in an example, a property and the body of a function, of a
 ///   module that others import and of one that imports it.
 /// - Whether a source is checked again, and told of its mistake, by each way in which it can lead to another one that
@@ -129,6 +132,7 @@ unsafe fn command(start: ptr) -> u32 {
   try_known(&r)
   try_learned(&r)
   try_taught(&r)
+  try_unjudged(&r)
   try_vetted(&r)
   try_instances(&r)
   try_reaches(&r)
@@ -222,6 +226,10 @@ property(n: u32 in 0..50) { Middle.of(n = n) == 2 * n + 3 }
 example { Deep.many(n = 3) == 6 }
 
 """
+
+// What `check` says of a program in which nothing failed and a function was not judged for memory, as of one that
+// imports `Supplies`, where a function reaches memory that a caller cannot name.
+const doubted: [u8] = "not every function was judged for memory"
 
 // An edit of [deep], and whether the program is still right with it.
 positional struct Edit { what: [u8] was: [u8] now: [u8] is_right: bool = false }
@@ -649,7 +657,7 @@ positional fn try_learned(r: &Run) {
   hold(&r, "  and all of them the next time", is_known, one.text)
   write(&r, "learned/filler.puck", empty)
   write(&r, "learned/reader.puck", late)
-  says(&r, "a view that is read late passes while nobody says what it lies in", words, true, "All checks passed")
+  says(&r, "a view that is read late passes while nobody says what it lies in", words, true, doubted)
   write(&r, "learned/filler.puck", room.joined([filler, "fn more() -> u32 { return 1 }\n"]))
   says(&r, "  and is told as soon as another module does", words, false, "error E019")
   says(&r, "  and told again", words, false, "error E019")
@@ -658,7 +666,7 @@ positional fn try_learned(r: &Run) {
   write(&r, "learned/filler.puck", edited(&r, filler, "u8; 256", "u8; 1024"))
   says(&r, "  and behind a mistake in that one", words, false, "error E019")
   write(&r, "learned/filler.puck", room.joined([empty, "fn less() -> u32 { return 1 }\n"]))
-  says(&r, "  and it passes once nobody does", words, true, "All checks passed")
+  says(&r, "  and it passes once nobody does", words, true, doubted)
 }
 
 // Only the reader changes, and two modules that are known learned something: one of the shelf, that this one reads, and
@@ -783,19 +791,19 @@ positional fn try_vetted(r: &Run) {
   write(&r, "vetted/filler.puck", filler)
   write(&r, "vetted/lower.puck", lower)
   write(&r, "vetted/upper.puck", over_lower)
-  says(&r, "a module over another one passes", words, true, "All checks passed")
+  says(&r, "a module over another one passes", words, true, doubted)
   hold(&r, "  and nothing of it was known", not is_vetted(&r, "vetted/trace.json", "Upper"), "")
   // The new text takes a number in front of those of the table above it.
   let other = edited(&r, lower, "return u32", "return u32(\"a new text\"[3]) & u32")
   write(&r, "vetted/lower.puck", other)
-  says(&r, "  and with another body below it", words, true, "All checks passed")
+  says(&r, "  and with another body below it", words, true, doubted)
   hold(&r, "  its functions are not checked again", is_vetted(&r, "vetted/trace.json", "Upper"), "")
   hold(&r, "  but those of the other are", not is_vetted(&r, "vetted/trace.json", "Lower"), "")
   let ending = edited(&r, lower, "return if own.lacks then 1 else 0", "own.reset(0)\n  return 1")
   write(&r, "vetted/lower.puck", ending)
   says(&r, "  and a body that ends the memory above it is told there", words, false, "error E019")
   write(&r, "vetted/lower.puck", lower)
-  says(&r, "  and it passes without that", words, true, "All checks passed")
+  says(&r, "  and it passes without that", words, true, doubted)
   // A constant that a body gives can be anything after an edit of that, also where it comes out the same.
   let ran = edited(
     &r,
@@ -804,18 +812,18 @@ positional fn try_vetted(r: &Run) {
     "const wide: u32 = Lower.width()\nfn wider() -> u32 { return wide }\nfn last",
   )
   write(&r, "vetted/upper.puck", ran)
-  says(&r, "a module with a constant that runs a function passes", words, true, "All checks passed")
+  says(&r, "a module with a constant that runs a function passes", words, true, doubted)
   write(&r, "vetted/lower.puck", edited(&r, lower, "& n & 1", "& 1 & n"))
-  says(&r, "  and with another body that it does not run", words, true, "All checks passed")
+  says(&r, "  and with another body that it does not run", words, true, doubted)
   hold(&r, "  its functions are not checked again", is_vetted(&r, "vetted/trace.json", "Upper"), "")
   write(&r, "vetted/lower.puck", edited(&r, lower, "return 4", "return 2 + 2"))
-  says(&r, "  and with another body that it runs", words, true, "All checks passed")
+  says(&r, "  and with another body that it runs", words, true, doubted)
   hold(&r, "  they are", not is_vetted(&r, "vetted/trace.json", "Upper"), "")
   // What only the tests of a module name counts as well. Both bodies write.
   let writing = edited(&r, lower, "return if own.lacks then 1 else 0", "own.lacks = false\n  return 1")
   write(&r, "vetted/lower.puck", writing)
   write(&r, "vetted/upper.puck", over_lower_in_a_test)
-  says(&r, "a module passes whose test alone names another one", words, true, "All checks passed")
+  says(&r, "a module passes whose test alone names another one", words, true, doubted)
   write(&r, "vetted/lower.puck", ending)
   says(&r, "  and it is told where that one ends the memory of the test", words, false, "error E019")
   // Both bodies call the same function, so nothing of a key differs but which of the two arenas a summary names. The key
@@ -823,10 +831,140 @@ positional fn try_vetted(r: &Run) {
   for source in stack([over_either, over_either_in_a_test]) {
     write(&r, "vetted/upper.puck", source)
     write(&r, "vetted/lower.puck", lower_of_either)
-    says(&r, "a module passes over one that ends the memory of another arena", words, true, "All checks passed")
+    says(&r, "a module passes over one that ends the memory of another arena", words, true, doubted)
     write(&r, "vetted/lower.puck", edited(&r, lower_of_either, "other.reset(0)", "own.reset(0)"))
     says(&r, "  and is told where it ends that of its own in place of it", words, false, "error E019")
   }
+}
+
+// A function that takes the memory check more work than [little_work], and callers of it, one above the other.
+const heavy: [u8] = """
+module Heavy
+import Arenas
+struct Desk { a: [u8] b: [u8] c: [u8] d: [u8] }
+export fn busy(x: &Arenas.Arena, pick: u32) -> u8 {
+  let desks = stack([Desk; 8])
+  let v1 = alloc([u8; 4], &x.source) else { return 0 }
+  if pick & 2 != 0 { desks[1].a = v1 } else { desks[4].b = v1 }
+  if pick > 1 { desks[6].c = desks[1].b } else { desks[2].d = desks[3].a }
+  let v2 = alloc([u8; 4], &x.source) else { return 0 }
+  if pick & 3 != 0 { desks[2].a = v2 } else { desks[5].b = v2 }
+  if pick > 2 { desks[7].c = desks[2].b } else { desks[3].d = desks[4].a }
+  let v3 = alloc([u8; 4], &x.source) else { return 0 }
+  if pick & 4 != 0 { desks[3].a = v3 } else { desks[6].b = v3 }
+  if pick > 3 { desks[0].c = desks[3].b } else { desks[4].d = desks[5].a }
+  let v4 = alloc([u8; 4], &x.source) else { return 0 }
+  if pick & 5 != 0 { desks[4].a = v4 } else { desks[7].b = v4 }
+  if pick > 4 { desks[1].c = desks[4].b } else { desks[5].d = desks[6].a }
+  let v5 = alloc([u8; 4], &x.source) else { return 0 }
+  if pick & 6 != 0 { desks[5].a = v5 } else { desks[0].b = v5 }
+  if pick > 5 { desks[2].c = desks[5].b } else { desks[6].d = desks[7].a }
+  let v6 = alloc([u8; 4], &x.source) else { return 0 }
+  if pick & 7 != 0 { desks[6].a = v6 } else { desks[1].b = v6 }
+  if pick > 6 { desks[3].c = desks[6].b } else { desks[7].d = desks[0].a }
+  return v6[0]
+}
+export fn direct(x: &Arenas.Arena) -> u8 { return busy(x = &x, pick = 1) }
+export fn higher(x: &Arenas.Arena) -> u8 { return direct(x = &x) }
+
+"""
+
+// The same with a function that takes little.
+const light: [u8] = """
+module Heavy
+import Arenas
+export fn busy(x: &Arenas.Arena, pick: u32) -> u8 { return 0 }
+export fn direct(x: &Arenas.Arena) -> u8 { return busy(x = &x, pick = 1) }
+export fn higher(x: &Arenas.Arena) -> u8 { return direct(x = &x) }
+
+"""
+
+const callers: [u8] = """
+module User
+import Arenas
+import Heavy
+fn far(x: &Arenas.Arena) -> u8 { return Heavy.busy(x = &x, pick = 2) }
+fn farther(x: &Arenas.Arena) -> u8 { return Heavy.higher(x = &x) }
+
+"""
+
+// Enough for every function of these programs and of what they import, but [heavy]'s `busy`.
+const little_work: [u8] = "150"
+
+// Whether [text] names the function that was not judged and all that rest on it, apart by how they do.
+positional fn names_all(text: [u8]) -> bool {
+  return Texts.contains(text = text, part = "Heavy.busy 16\n")
+      and Texts.contains(text = text, part = "directly: 2, and functions above those: 2;")
+      and Texts.contains(text = text, part = "Heavy.direct\n")
+      and Texts.contains(text = text, part = "User.far\n")
+      and Texts.contains(text = text, part = "Above those:\n")
+      and Texts.contains(text = text, part = "Heavy.higher\n")
+      and Texts.contains(text = text, part = "User.farther\n")
+}
+
+// What `check` says of functions that the memory check did not judge: beside a mistake, beside a case whose `// says`
+// does not match, at the end of its report, of callers in the module and in another one, from the cache, and of each
+// program of `--each`.
+positional fn try_unjudged(r: &Run) {
+  let room = &r.program.room
+  let words = stack([
+    "check",
+    path(&r, "unjudged/two"),
+    "--cache-at",
+    path(&r, "unjudged/kept"),
+    "--cache-report",
+    "--memory-work",
+    little_work,
+    "--unjudged"
+  ])
+  write(&r, "unjudged/two/heavy.puck", light)
+  write(&r, "unjudged/two/user.puck", callers)
+  says(&r, "two modules pass of which nothing is left unjudged", words, true, "All checks passed")
+  // Only the callee changes, so the module that is known has to learn that it calls one that is not judged.
+  write(&r, "unjudged/two/heavy.puck", heavy)
+  let cold = said_of(&r, words)
+  hold(
+    &r,
+    "  and its callers are named once the callee is not judged",
+    cold.code == 0 and names_all(cold.text),
+    cold.text,
+  )
+  let ends = Texts.contains(text = cold.text, part = "not every function was judged for memory.")
+      and Texts.contains(text = cold.text, part = " 1 function was not judged whole for memory.")
+      and not Texts.contains(text = cold.text, part = "All checks passed")
+  hold(&r, "  and the report does not say that all checks passed", ends, cold.text)
+  let warm = said_of(&r, words)
+  let is_kept = Texts.contains(text = warm.text, part = "0 files to check") and names_all(warm.text)
+  hold(&r, "  and the cache says the same of them", warm.code == 0 and is_kept, warm.text)
+  write(&r, "unjudged/two/heavy.puck", room.joined([light, "fn more() -> u32 { return 1 }\n"]))
+  says(&r, "  and they are not once the callee is judged again", words, true, "All checks passed")
+  write(&r, "unjudged/two/heavy.puck", heavy)
+  write(&r, "unjudged/two/user.puck", room.joined([callers, "fn wrong() -> u32 { return true }\n"]))
+  let mistaken = said_of(&r, words)
+  let is_told = mistaken.code != 0
+      and Texts.contains(text = mistaken.text, part = "error T001")
+      and Texts.contains(text = mistaken.text, part = "Heavy.busy 16\n")
+  hold(&r, "  and the note is said beside a mistake", is_told, mistaken.text)
+  let spoken = room.joined(["// says R001 3\n", heavy])
+  write(&r, "unjudged/case/heavy.puck", spoken)
+  let case_words = stack([
+    "check",
+    path(&r, "unjudged/case/heavy.puck"),
+    "--cache-at",
+    path(&r, "unjudged/kept"),
+    "--memory-work",
+    little_work
+  ])
+  let other = said_of(&r, case_words)
+  let both = other.code != 0
+      and Texts.contains(text = other.text, part = "missing expected diagnostic R001")
+      and Texts.contains(text = other.text, part = "1 function was not judged whole for memory: ")
+  hold(&r, "  and beside a case whose `// says` does not match", both, other.text)
+  write(&r, "unjudged/case/heavy.puck", room.joined(["// puckc check prints \"All checks passed\"\n", heavy]))
+  let each = said_of(&r, stack(["check", "--each", path(&r, "unjudged/case"), "--memory-work", little_work]))
+  let is_named = Texts.contains(text = each.text, part = "`--unjudged` which they are. The programs:\n  ")
+      and Texts.contains(text = each.text, part = "unjudged/case/heavy.puck")
+  hold(&r, "  and `--each` names a case with such a function", is_named, each.text)
 }
 
 // Its test asks for the code that writes a `Price` as JSON, which nobody knows before it is read.
@@ -960,17 +1098,11 @@ positional fn try_instances(r: &Run) {
   write(&r, "instances/shelf.puck", shelf_of_any)
   write(&r, "instances/filler.puck", filler_of_one)
   write(&r, "instances/reader.puck", late)
-  says(
-    &r,
-    "a view that is read late passes where another instance of its struct is filled",
-    words,
-    true,
-    "All checks passed",
-  )
+  says(&r, "a view that is read late passes where another instance of its struct is filled", words, true, doubted)
   write(&r, "instances/filler.puck", edited(&r, filler_of_one, "u8", "u32"))
   says(&r, "  and is told where its own is filled in place of that", words, false, "error E019")
   write(&r, "instances/filler.puck", filler_of_one)
-  says(&r, "  and passes again where that is filled as before", words, true, "All checks passed")
+  says(&r, "  and passes again where that is filled as before", words, true, doubted)
 }
 
 const desks: [u8] = """
@@ -1059,7 +1191,7 @@ positional fn try_reaches(r: &Run) {
     write(&r, r.program.room.joined([near, "/desks.puck"]), if way.is_open then racks else desks)
     write(&r, r.program.room.joined([near, "/reader.puck"]), way.reader)
     write(&r, filled, "module Filler\n")
-    says(&r, way.what, words, true, "All checks passed")
+    says(&r, way.what, words, true, doubted)
     write(&r, filled, if way.is_open then edited(&r, filler_of_one, "u8", "u32") else filler)
     let warm = said_of(&r, words)
     let is_told = warm.code != 0 and Texts.contains(text = warm.text, part = "error E019")
@@ -1099,7 +1231,7 @@ positional fn try_programs(r: &Run) {
   let one = stack(["check", shelf_at, reader_at, flags[0], flags[1], flags[2]])
   let other = stack(["check", shelf_at, reader_at, filler_at, flags[0], flags[1], flags[2]])
   says(&r, "one of two programs that share modules passes", one, true, "2 files to check")
-  says(&r, "  and the other, which teaches them something", other, true, "All checks passed")
+  says(&r, "  and the other, which teaches them something", other, true, doubted)
   says(&r, "  and the first again has nothing to check", one, true, no_file)
   says(&r, "  nor has the second", other, true, no_file)
 }
@@ -2899,13 +3031,14 @@ positional fn try_chosen(r: &Run) {
     write(&r, room.joined([folder, "/beside.puck"]), one.beside)
     let words = stack(["check", path(&r, folder), "--cache-at", path(&r, room.joined([folder, "-cache"]))])
     write(&r, own, one.right)
-    says(&r, room.joined([one.what, ": right at first"]), words, true, "passed")
-    says(&r, room.joined([one.what, ": right with all of it known"]), words, true, "passed")
+    // One of these rows imports `Supplies`, whose report begins other than that of the rest.
+    says(&r, room.joined([one.what, ": right at first"]), words, true, "check")
+    says(&r, room.joined([one.what, ": right with all of it known"]), words, true, "check")
     write(&r, own, one.wrong)
     says(&r, room.joined([one.what, ": told from a filled cache"]), words, false, one.says)
     says(&r, room.joined([one.what, ": told again"]), words, false, one.says)
     write(&r, own, one.right)
-    says(&r, room.joined([one.what, ": right again"]), words, true, "passed")
+    says(&r, room.joined([one.what, ": right again"]), words, true, "check")
   }
   // What only a binding leads to is no reason to check a source again that does not use the interface.
   write(&r, "spared/main.puck", room.joined([dock, "bind Port = First }\nprogram Trial { target Dock entry Top }\n"]))

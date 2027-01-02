@@ -78,7 +78,7 @@ const file: [u8] = "/verdicts"
 
 // What a result says, and how: another way to make one gets another number.
 const facts_form: u32 = 7
-const lies_form: u32 = 2
+const lies_form: u32 = 3
 const before_form: u32 = 1
 const stamp_form: u32 = 5
 const verdict_form: u32 = 1
@@ -159,14 +159,18 @@ export struct Part { code: [u8] = "" heads: [u8] = "" }
 
 /// What the reading of a source came to beside its verdict, which holds for one that is only named too: whether it is
 /// known, what it learned of the types of others, and the functions that the check of memory did not follow to their
-/// end ([Making.halves_of]), how many and a line for each. While it is not known, [before] is what the last source at
-/// the same path learned.
+/// end, with those that rest on them, a line for each ([Sourcing.Doubts]). While it is not known, [before] is what the
+/// last source at the same path learned.
+///
+/// The key of this has the code of all that the source leads to ([lie_key]), so a function of another module that
+/// starts or stops being judged changes it, as it changes the stamp of the source.
 export struct Learned {
   is_known: bool = false
   all: [Lie] = []
   before: [Lie] = []
-  unjudged: u32 = 0
-  names: [u8] = ""
+  names: [u8] = ""       /// The functions that are not judged whole,
+  calls: [u8] = ""       /// those that call one of them,
+  above: [u8] = ""       /// and those that rest on one through others.
 }
 
 /// Such a sentence, and the name in [Book.names] of the module of the type, or `none` where no source has a page of
@@ -491,9 +495,10 @@ positional fn learned_of(m: &Shell.Shell, v: &Book, words: [u32]) -> Learned {
     if not p.is_whole() { return Learned() }
     m.room.push(&all, Lie(home = v.names.find(home), said = said))
   }
-  let unjudged = p.word(0)
   let names = m.room.copy(p.long_text(""))
-  return if p.is_whole() then Learned(is_known = true, all = all.used(), unjudged = unjudged, names = names)
+  let calls = m.room.copy(p.long_text(""))
+  let above = m.room.copy(p.long_text(""))
+  return if p.is_whole() then Learned(is_known = true, all = all.used(), names = names, calls = calls, above = above)
       else Learned()
 }
 
@@ -1115,8 +1120,7 @@ export positional fn learns(m: &Shell.Shell, v: &Book, h: &Making.Making) {
     let is_in = v.reached[at] else false
     if not is_in { continue }
     said.truncate(0)
-    let names = stack(Lists.List(u8))
-    var unjudged: u32 = 0
+    let found = stack(Sourcing.Doubts)
     var is_right = true
     var is_read = true
     for k in 0..p.units.count {
@@ -1127,7 +1131,7 @@ export positional fn learns(m: &Shell.Shell, v: &Book, h: &Making.Making) {
       }
       if not Sourcing.is_sound(&p, k) { is_right = false }
       Sourcing.learned_of_others(&p, k, &m.room, &said)
-      unjudged = sat(unjudged + Making.halves_of(&h, k, &names))
+      Making.doubts_of(&h, k, &found)
     }
     // One that nothing leads to after all says nothing, and one with a mistake, or that names a module with one, says
     // only a part. What is known of its code holds all the same: the mistake can be in a test, which [lie_key] leaves
@@ -1139,8 +1143,9 @@ export positional fn learns(m: &Shell.Shell, v: &Book, h: &Making.Making) {
       is_known = is_right,
       all = all.used(),
       before = (v.lies[at] else Learned()).before,
-      unjudged = unjudged,
-      names = m.room.copy(names.used()),
+      names = m.room.copy(found.names.used()),
+      calls = m.room.copy(found.calls.used()),
+      above = m.room.copy(found.above.used()),
     )
     if is_right and v.is_on and v.keeps { takes(&m, &v, at, now) }
     v.lies[at] = now else { break }
@@ -1182,8 +1187,9 @@ positional fn learned_words(m: &Shell.Shell, v: &Book, one: Learned) -> [u32] {
     }
     let _ = p.string(lie.said)
   }
-  let _ = p.word(one.unjudged)
   let _ = p.long_text(one.names)
+  let _ = p.long_text(one.calls)
+  let _ = p.long_text(one.above)
   return if p.is_whole() then words_of(&m.room, p.text.used()) else []
 }
 
