@@ -1,9 +1,9 @@
 // Builds what this website is made of from its own sources: the compiler, the standard library and the workshop, this file
 // too. One program makes them, here as for the whole website (`tools/site/site_maker.puck`), and of them only what an edit
-// reaches. The compiler of this page does that, which is the website's own one until somebody has built another.
+// reaches. The compiler of this page does that.
 //
-// A compiler and a library that somebody built are used at once. Another workshop opens in place of this one, below `own/`,
-// where `own/keeper.js` gives out its files. The website itself stays as it is.
+// What was built takes the place of this workshop, below `own/`, where `own/keeper.js` gives out its files and the edited
+// compiler builds what comes next. The website itself stays as it is.
 import { make } from './desk.js';
 import { Files, sameSource, unpack } from './system.js';
 
@@ -53,15 +53,17 @@ export function toolchain(at, desk) {
   const feedback = make(mount, 'span');
   feedback.setAttribute('role', 'status');
   const trigger = make(mount, 'button', 'Build');
-  const prefix = '/draft/' + at.version, cache_at = '/own/cache';
+  // Each edit lies in this browser beside the file that it was made from, since the website can bring another one later.
+  const edits_at = '/edits', from_at = '/edited_from', cache_at = '/own/cache';
   // The sources that are here, with the edits in them; all edits, also of sources that are not here yet; and what each list has.
-  const sources = new Map(), drafts = new Map(), lists = { compiler: new Set(), std: new Set(), workshop: new Set() };
+  const sources = new Map(), drafts = new Map(), from = new Map(), lists = { compiler: new Set(), std: new Set(), workshop: new Set() };
   const log = (kind, text) => page.tell('tool_log', kind, text);
-  let scope = '', base, current, active, built, cancel, message = '', transcript = '', builds;
+  let scope = '', base, current, active, built, cancel, message = '', transcript = '', builds, website;
   let revision = 0, failed = false, pending, dismiss, checking = false;
   // The edits with which everything that runs here was built.
   let used = new Map();
   const is_changed = () => !same_files(drafts, used);
+  const uses = () => `Using your ${active.bytes ? 'compiler' : 'library'}.`;
   const buildLimit = 20 * 60 * 1000;
   const resultDuration = 4000;
   const clearBuild = () => {
@@ -83,7 +85,9 @@ export function toolchain(at, desk) {
 
   const once = work => { let made; return () => made ??= work().catch(error => { made = undefined; throw error; }); };
   const read_drafts = once(async () => {
-    for (const [key, bytes] of await at.kept.read(prefix + '/')) if (!drafts.has(key.slice(prefix.length))) drafts.set(key.slice(prefix.length), bytes);
+    for (const [front, all] of [[edits_at, drafts], [from_at, from]]) {
+      for (const [key, bytes] of await at.kept.read(front + '/')) if (!all.has(key.slice(front.length))) all.set(key.slice(front.length), bytes);
+    }
   });
   const add = (list, files, has) => {
     for (const path of files.all.keys()) {
@@ -109,9 +113,10 @@ export function toolchain(at, desk) {
       return { roots: [], files: [] };
     }),
     workshop: once(async () => {
-      const [bytes] = await Promise.all([load('workshop'), bring.std()]);
-      if (!bytes) throw new Error('This site has no sources of the workshop.');
+      const [bytes, of] = await Promise.all([load('workshop'), load(own + 'of'), bring.std()]);
+      if (!bytes || !of) throw new Error('This site has no sources of the workshop.');
       const files = is_of(unpack(bytes), '/web/workshop-of');
+      website = decode(of);
       // Beside its sources it has the lists that the compiler reads.
       add('workshop', files, path => /^\/(spec|src|tools)\//.test(path));
       return { roots: words_of(files.get('/programs/workshop/Web.sources')), files: files.list() };
@@ -132,7 +137,11 @@ export function toolchain(at, desk) {
     told.add(name);
   };
   const in_scope = path => lists[scope].has(path);
-  const showDrafts = () => at.views.browse(scope, [...drafts.keys()].filter(in_scope).sort());
+  const showDrafts = () => {
+    at.views.browse(scope, [...drafts.keys()].filter(in_scope).sort());
+    const count = [...lists[scope]].filter(path => drafts.has(path) && from.has(path) && !sameSource(from.get(path), at.originals.get(path))).length;
+    status.textContent = count ? `The website has changed ${count === 1 ? 'a file' : count + ' files'} that you edited. Your version is here. Compare it in Changes.` : '';
+  };
   // Put a directory's own files after its subdirectories. The nested view consumes the list
   // once, so every subtree must be contiguous, including paths with a shared prefix.
   const ordered = files => {
@@ -162,7 +171,6 @@ export function toolchain(at, desk) {
         throw new Error('Cannot display the complete source list.');
       }
       tell_server(name, roots);
-      status.textContent = '';
       page.tell('catalog', name, list);
       showDrafts();
       at.restore_folders(current);
@@ -180,7 +188,8 @@ export function toolchain(at, desk) {
     // An edit of the library can reach the compiler too.
     if (edited.some(path => !lists.workshop.has(path))) await wait(bring.compiler());
     const files = [...base.files.list(), ...(await bring.workshop()).files, ...(lists.compiler.size ? (await bring.compiler()).files : []), ...given];
-    const compiler = is_own && active ? active.module : base.module;
+    // A compiler that was built from other sources may not know these.
+    const compiler = is_own && active && builds.builds[builds.now]?.of === website ? active.module : base.module;
     const [maker, cached] = await wait(Promise.all([WebAssembly.compileStreaming(fetch('site_maker.wasm')), at.kept.read(cache_at + '/')]));
     const args = ['--puckc', '/web/puckc.wasm', '--out', '/out/own', '--cache-at', '/out/cache', '--only', 'workshop'];
     if (lists.compiler.size) args.push('--only', 'compiler');
@@ -258,7 +267,6 @@ export function toolchain(at, desk) {
       others.delete('puckc.wasm');
       const module = compiler ? await wait(WebAssembly.compile(compiler)) : base.module;
       const library = [...given].filter(([path]) => is_library(path));
-      const is_workshop_same = is_same || (!is_own && !others.size);
       built = { module, library, bytes: compiler, version };
       const incomplete = transcript.match(/\d+ functions? (?:was|were) not judged whole for memory/);
       if (version !== revision) {
@@ -267,30 +275,32 @@ export function toolchain(at, desk) {
         report('draft', 'Edits pending');
         return;
       }
-      if (is_own && !given.size) {
-        // Nothing is edited any more, so this is the website again.
+      const is_website = !others.size && !compiler && !library.length;
+      if (is_own && is_website) {
+        // Nothing that runs here differs from the website any more.
         await wait(at.all_kept());
         await keeper('drop');
         location.replace(home + location.search);
         return;
       }
-      if (is_own || !is_workshop_same) {
+      used = given;
+      if (!is_website) {
         const files = [...others, [made_drafts, new Uint8Array(await pack(given).arrayBuffer())]];
         if (compiler) files.push([made_compiler, compiler]);
-        message = 'Opening your workshop…';
-        draw();
-        const next = is_workshop_same ? '' : await open_own();
-        builds = await wait(keeper('make', { files, of: at.version }));
+        const next = is_own && is_same ? '' : await open_own();
+        builds = await wait(keeper('make', { files, of: website }));
         if (next) {
+          message = 'Opening your workshop…';
+          draw();
           log(at.own_word, message + '\n');
           if (location.href.split(/[?#]/)[0] === own) { history.replaceState(null, '', next); location.reload(); } else location.assign(next);
           return;
         }
+        // Only the compiler or the library is another one, and this page goes on with it.
         builds = await keeper('keep');
+        active = compiler || library.length ? built : null;
       }
-      active = compiler || library.length ? built : null;
-      used = given;
-      message = (active ? 'Using the ' + (compiler ? 'custom compiler' : 'edited library') + '.' : 'Nothing that runs here differs.') + (incomplete ? ' ' + incomplete[0] + '.' : '');
+      message = (is_website ? 'Nothing that runs here differs.' : active ? uses() : 'This is a workshop that you built.') + (incomplete ? ' ' + incomplete[0] + '.' : '');
       log(at.own_word, message + ' Rebuilding the world.\n');
       rebuild();
     } catch (error) {
@@ -337,10 +347,16 @@ export function toolchain(at, desk) {
     const was = drafts.size;
     sources.set(path, bytes);
     if (same) drafts.delete(path); else drafts.set(path, bytes);
-    at.keep([[prefix + path, same ? null : bytes]]);
+    const kept = [[edits_at + path, same ? null : bytes]];
+    if (same) { if (from.delete(path)) kept.push([from_at + path, null]); }
+    else if (from.get(path) !== original) {
+      from.set(path, original);
+      kept.push([from_at + path, original]);
+    }
+    at.keep(kept);
     // A build belongs to the inputs posted to its worker. Later edits go into the next build.
     revision++;
-    if (scope && was !== drafts.size && in_scope(path)) showDrafts();
+    if (scope && in_scope(path) && (was !== drafts.size || kept.length > 1)) showDrafts();
     at.diff.updated(path);
     if (!pending && !cancel) clearBuild(); else draw();
   };
@@ -350,8 +366,6 @@ export function toolchain(at, desk) {
   make(files, 'h3', 'Website');
   const result = make(files, 'small');
   result.setAttribute('role', 'status');
-  const reset = make(files, 'button', 'Use bundled compiler');
-  reset.onclick = () => { active = null; used = new Map(); message = 'Using the bundled compiler.'; draw(); rebuild(); };
   const open = make(files, 'button', is_own ? 'Open the original workshop' : 'Open your workshop');
   open.onclick = async () => {
     if (!is_own) return location.assign(await open_own());
@@ -369,13 +383,12 @@ export function toolchain(at, desk) {
     result.textContent = hint || (is_own ? 'This is a workshop that you built.' : '');
     save.hidden = !built?.bytes;
     saveLog.hidden = !!cancel || !transcript;
-    reset.hidden = is_own || !active || !!cancel;
     open.hidden = !is_own && !builds?.now;
-    files.hidden = !result.textContent && save.hidden && saveLog.hidden && reset.hidden && open.hidden;
+    files.hidden = !result.textContent && save.hidden && saveLog.hidden && open.hidden;
     const building = feedback.dataset.state === 'building';
     const cancellable = building && cancel && !checking && !pending;
     trigger.disabled = building && !cancellable;
-    reset.disabled = open.disabled = building;
+    open.disabled = building;
     trigger.dataset.state = feedback.dataset.state || (failed ? 'failed' : changed ? 'draft' : active ? 'custom' : '');
     trigger.textContent = cancellable ? 'Cancel' : 'Build';
     trigger.setAttribute('aria-label', trigger.textContent);
@@ -396,7 +409,7 @@ export function toolchain(at, desk) {
     if (!compiler && !library.length) return;
     base = await at.author_parts();
     active = built = { module: compiler ? await WebAssembly.compile(compiler) : base.module, library, bytes: compiler, version: revision };
-    message = `Using ${compiler ? 'your compiler' : 'your library'}.`;
+    message = uses();
     draw();
   };
   // Shows what somebody was at before this workshop took the place of another one.

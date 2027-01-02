@@ -167,7 +167,7 @@ export fn view(ui: &Parts.Ui(Class, bool, 160, 8192)) {
           fact_of(
             &ui,
             "Build in your browser",
-            "Your code stays on your machine. You can edit and rebuild the Puck compiler and standard library in the Workshop.",
+            "Your code stays on your machine. You can edit and rebuild the Puck compiler, its standard library and the Workshop right there.",
           )
           fact_of(
             &ui,

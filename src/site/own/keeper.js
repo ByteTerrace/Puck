@@ -6,16 +6,16 @@
 // from the website.
 
 const here = new URL('./', location.href), site = new URL('../', here);
-const own_files = ['', 'index.html', 'guard.js', 'keeper.js'];
+const own_files = ['guard.js', 'keeper.js', 'of'];
 const shelf = 'puck-own', state_at = new URL('state', here).href;
 // What a visitor can edit, in the database of the page (`Kept` of `page.js`).
-const edited = ['/worlds/', '/draft/', '/settings/'];
+const edited = ['/worlds/', '/edits/', '/edited_from/', '/settings/'];
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
 
 // `now` is the number of the build that shows and `kept` of the last one that somebody kept, or 0 for none. `of` names the
-// website that it was built from, and `paths` what it has.
+// website that it was built from, as the file `of` here does, and `paths` what it has.
 const nothing = { last: 0, now: 0, kept: 0, builds: {} };
 async function read_state(all) {
   const answer = await all.match(state_at);
@@ -32,7 +32,7 @@ self.addEventListener('fetch', event => {
 
 async function answer(request, at) {
   const path = at.pathname.slice(here.pathname.length), is_page = request.mode === 'navigate';
-  if (path === 'guard.js' || path === 'keeper.js') return fetch(request);
+  if (own_files.includes(path)) return fetch(request);
   const all = await caches.open(shelf), { now } = await read_state(all);
   const plain = path || 'index.html';
   const made = now ? await all.match(place(now, plain)) : undefined;

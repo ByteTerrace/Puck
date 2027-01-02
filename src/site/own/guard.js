@@ -79,6 +79,12 @@
   };
   const way_back = () => [state.kept && state.kept !== state.now ? 'Back to the one before' : 'Back to the original', back];
 
+  // What a build did not make comes from the website, which may be another one by now.
+  const is_outdated = async () => {
+    const answer = await fetch('of', { cache: 'no-cache' });
+    return answer.ok && await answer.text() !== state.builds[state.now]?.of;
+  };
+
   const look = async () => {
     state = await ask('state');
     const is_tried = state.now === state.kept;
@@ -95,6 +101,9 @@
       show('The workshop you built hasn’t started.' + (wrong ? ` It says: ${wrong.slice(0, 200)}` : ''), [way_back()]);
       turn();
     } else if (!is_tried) tries();
+    else if (await is_outdated()) show('The website has changed since you built this workshop. Build again to put your edits into the new one.', [
+      ['Open the original', () => location.assign(home.href + location.search)], ['Close', async () => hide()],
+    ]);
     hears = text => {
       if (/ faults: /.test(text)) show(`A part of the workshop you built has stopped. It says: ${text.slice(0, 200)}`, [way_back(), ['Close', async () => hide()]]);
     };

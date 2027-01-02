@@ -22,6 +22,7 @@ import Paths
 import Program
 import Reference
 import Services
+import Sha256
 import SiteHome
 import SiteLooks
 import Supplies
@@ -454,8 +455,15 @@ positional fn workshop_sources(w: &Work) -> bool {
     let bytes = FileSystem.read(path, most_file, &room, &w.why) else { return false }
     add_part(&w, &data, path, bytes)
   }
+  // A workshop that somebody built knows by this whether the website is still the one that it was built from.
+  let digest = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = data.used(), out = &digest)
+  let digits = stack([u8; 2 * Sha256.digest_bytes])
+  let name = stack(Texts.Writer(to = &digits))
+  name.write_hex(digest)
   return not room.short
       and FileSystem.write(room.joined([w.out, "/workshop"]), data.used(), .visible, FileSystem.How(), &w.why)
+      and FileSystem.write(room.joined([w.out, "/own/of"]), digits, .visible, FileSystem.How(), &w.why)
 }
 
 // ---- What an edit reaches
