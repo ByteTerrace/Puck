@@ -373,7 +373,7 @@ its place in XInput or in the browser. The keyboard, the mouse and the screen ar
 | letters of the layout | `MapVirtualKey` | libxkbcommon | Chrome and Edge |
 | fingers and pens | `WM_POINTER`, with force | fingers by XInput 2.2, without force | pointer events, with force |
 | scale of the display | `GetDpiForWindow` | `Xft.dpi` of the X resources, else 96 for each 1,080 lines of the display | `devicePixelRatio` |
-| light or dark, less motion | the theme for apps; animations in windows | none | `prefers-color-scheme`, `prefers-reduced-motion`, `pointer: coarse` |
+| light or dark, less motion | the theme for apps; animations in windows | `color-scheme` and `reduced-motion` of the settings portal, by D-Bus; none without a desktop | `prefers-color-scheme`, `prefers-reduced-motion`, `pointer: coarse` |
 
 The [drivers](../src/std/input/drivers.puck) touch no system: bytes go in, events and bytes come out. A system layer opens
 devices and moves bytes. On Linux [one rule](../src/std/input/steaminputs.puck) says which of the ways to a controller is

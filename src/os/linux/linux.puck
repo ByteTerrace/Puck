@@ -6,6 +6,7 @@ import BitSets
 import Bits
 import Bytes
 import Controls
+import DesktopChoices
 import Devices
 import GamepadSources
 import HostTables
@@ -318,6 +319,8 @@ const none: i32 = -1                     // unopened file descriptor
 
 // Where the state of the gamepads begins in the caller's buffer. In front of it lies the block of the window.
 const gamepads_at: u64 = 4096
+// Behind it lies what the desktop says of its user.
+const choices_at: u64 = 65536 - size(DesktopChoices.State)
 
 // Per-window state stored in the caller's zero-initialized 65,536-byte buffer.
 struct Block {
@@ -344,6 +347,7 @@ struct Block {
   density: u32 in 0..=Viewports.finest           // how many pixels of the display are 96 of CSS, as the desktop says, or 0
   lines: u32             // how high the display is that has the window, in pixels
   told_density: u32      // and what was told of that, or 0
+  told_media: Viewports.Media
   letters_untold: bool   // the layout changed since the letters of the keys were told
   writes: bool           // whether somebody writes
   xkb: ptr               // The context of libxkbcommon, the layout, what is held in it, and what a dead key waits for.
@@ -421,7 +425,7 @@ export unsafe fn open(
   shown: bool,
   gamepads: ptr,
 ) -> u32 {
-  if LinuxGamepads.room() > length(window) - gamepads_at { return u32(Refusals.Why.no_window) }
+  if LinuxGamepads.room() > choices_at - gamepads_at { return u32(Refusals.Why.no_window) }
   let connect = xcb(host, "xcb_connect")
   if connect == null { return u32(Refusals.Why.no_display) }
   let c = xcb_connect(at = connect, display = null, screen = null)
@@ -474,6 +478,7 @@ export unsafe fn open(
     mmap = libc(host, "mmap"),
     munmap = libc(host, "munmap"),
   )
+  DesktopChoices.open(host, &DesktopChoices.State(address(window) + choices_at))
   LinuxGamepads.open(s = &pads, now = host.now_ns(), source = &GamepadSources.Source(gamepads))
   return 0
 }
@@ -669,6 +674,9 @@ export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr
   wrap(w.pumps += 1)
   if w.display_dirty { read_display(host = host, w = &w) }
   w.tell_density()
+  let choices = &DesktopChoices.State(address(window) + choices_at)
+  let _ = DesktopChoices.pump(&choices)
+  w.tell_media(DesktopChoices.media_of(s = &choices))
   if w.cycle != 0 and w.pumps & 255 == 0 {
     w.varies = varies(w = &w, fd = w.cards[w.card & (cards_most - 1)], crtc = w.crtc)
   }
@@ -921,6 +929,11 @@ fn tell_density(w: &Block) {
   if density == w.told_density { return }
   let value = Controls.pair(i32(density), i32(density))
   if w.put(kind = .window, code = u16(Devices.Told.density), device = 0, value = value) { w.told_density = density }
+}
+
+positional fn tell_media(w: &Block, media: Viewports.Media) {
+  if media == w.told_media { return }
+  if w.put(kind = .window, code = u16(Devices.Told.media), device = 0, value = u16(media)) { w.told_media = media }
 }
 
 // Appends one event to the ring; returns false when the ring is full.
@@ -1197,6 +1210,7 @@ export fn close(host: Host, window: &[u8; 65536]) {
   let w = unsafe { &Block(address(window)) }
   if unsafe { w.conn == null } { return }
   unsafe { LinuxGamepads.close(s = &LinuxGamepads.State(address(window) + gamepads_at)) }
+  unsafe { DesktopChoices.close(&DesktopChoices.State(address(window) + choices_at)) }
   w.cycle = 0
   for i in 0..cards_most { if w.cards[i] >= 0 { unsafe { libc_close(at = w.fn_close, fd = w.cards[i]) } } }
   unsafe { xcb_destroy_window(at = xcb(host, "xcb_destroy_window"), c = w.conn, window = w.window) }

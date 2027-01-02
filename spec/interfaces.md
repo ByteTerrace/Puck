@@ -274,7 +274,7 @@ tracks that add up to less than 1 beside a track that the item does not span.
   and any additional paths supplied by `--image`. An unlisted image in a later view gets an outline. Worlds lack runtime image loading and read-only GPU textures, so baked
   image pixels sit in `state` beside the font.
 - **Drawn list markers:** pages hide theirs too, so that both agree. An author writes numbers as text.
-- **Worlds:** on Linux no system says whether the player wants light or dark colors, so they are those of the night there.
+- **Worlds:** on Linux without a desktop that answers for its settings, no system says whether the player wants light or dark colors, so they are those of the night there.
   A world cannot open a link or load an address: `do.load` fails there at once. The GPU blends in linear
   light and a browser in sRGB, so the edges of letters differ slightly. A shader reads no constant table of more than 256 numbers, so the font data lies
   in the state of the world and each pass that reads it needs snapshots.
