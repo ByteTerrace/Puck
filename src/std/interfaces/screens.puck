@@ -97,11 +97,11 @@ example {
   cut_of(Worn(weight = .medium), other).offset == 0
   cut_of(Worn(weight = .bold), other).offset == 1 and not cut_of(Worn(weight = .bold), other).thickened
   cut_of(Worn(face = .code), other).offset == 2
-  cut_of(Worn(face = .code, weight = .medium), other).offset == 3
-  cut_of(Worn(face = .code, weight = .bold), other).offset == 3
-  cut_of(Worn(face = .code, weight = .bold), other).thickened
-  cut_of(Worn(face = .code, weight = .bold), Faces(font = plain)).offset == 0
-  cut_of(Worn(face = .code, weight = .bold), Faces(font = plain)).thickened
+  cut_of(Worn(weight = .medium, face = .code), other).offset == 3
+  cut_of(Worn(weight = .bold, face = .code), other).offset == 3
+  cut_of(Worn(weight = .bold, face = .code), other).thickened
+  cut_of(Worn(weight = .bold, face = .code), Faces(font = plain)).offset == 0
+  cut_of(Worn(weight = .bold, face = .code), Faces(font = plain)).thickened
 }
 
 /// Wraps a single regular font as [Faces] without a separate bold cut.
