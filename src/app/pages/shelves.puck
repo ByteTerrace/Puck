@@ -7,16 +7,20 @@
 /// | Folder | What |
 /// |---|---|
 /// | `tree` | the sources of this release with the edits of the user in them, which can be made anew at any time |
-/// | `mine` | what the user wrote, by the same paths. Nothing of an app ever changes it |
+/// | `mine` | what the user wrote in the samples, by the same paths. Nothing of an app ever changes it |
+/// | `mine/own` | the worlds of the user, which [WorldFolders] describes |
 /// | `out/run/<store>` | the worlds as they play, with their saves |
 /// | `settings` | what the user chose, a file for each |
 module Shelves
+import Arenas
 import FileSystem
 import Lists
 import Sha256
+import SiteNames
 import Supplies
 import SystemErrors
 import Texts
+import WorldFolders
 
 const most_bytes: u64 = 1 << 28
 
@@ -102,19 +106,60 @@ export fn lay_out_tree(
   return FileSystem.write(mark, own.used(), .stored, FileSystem.How(), &why)
 }
 
-// The user's files go over those of the release, and a file that the user took away goes.
+// The user's files go over those of the release. A world of the user takes the whole folder of its name, so that a
+// sample of a later release with that name does not mix with it.
 positional fn lay_mine_over(room: &Supplies.Supply, home: [u8], why: &SystemErrors.Failure) -> bool {
+  let own = room.joined([home, WorldFolders.own_part])
   let front = room.joined([home, "/mine"])
-  if not FileSystem.is_folder(front) { return true }
-  let files = stack(Lists.List(FileSystem.Entry))
-  if not FileSystem.list_all(front, &room, &files, &why) { return false }
-  for one in files.used() {
-    if one.kind != .file { continue }
-    let bytes = FileSystem.read(one.path, most_bytes, &room, &why) else { return false }
-    let rest = one.path[length(front)..] else ""
-    if not put(&room, room.joined([home, "/tree", rest]), bytes, .visible, &why) { return false }
+  if FileSystem.is_folder(front) {
+    let files = stack(Lists.List(FileSystem.Entry))
+    if not FileSystem.list_all(front, &room, &files, &why) { return false }
+    for one in files.used() {
+      if one.kind != .file or Texts.starts_with(text = one.path, front = own) { continue }
+      let bytes = FileSystem.read(one.path, most_bytes, &room, &why) else { return false }
+      let rest = one.path[length(front)..] else ""
+      if not put(&room, room.joined([home, "/tree", rest]), bytes, .visible, &why) { return false }
+    }
+  }
+  let worlds = room.joined([own, "/worlds"])
+  if not FileSystem.is_folder(worlds) { return true }
+  let all = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list(worlds, &room, &all, &why) { return false }
+  for one in all.used() {
+    if one.kind != .folder { continue }
+    let to = room.joined([home, "/tree/worlds/", Texts.last_part(one.path, '/')])
+    if FileSystem.is_folder(to) and not FileSystem.remove_all(to, &room, &why) { return false }
+    if not WorldFolders.copy_folder(one.path, to, &room, &why) { return false }
   }
   return true
+}
+
+/// Writes the lines of [plays] to [to] without the worlds that the user has a world of the same name as, by the lines
+/// of [own]: a line whose folder has such a name goes whole.
+export positional fn without_own(plays: [u8], own: [u8], to: &Lists.List(u8), room: &Supplies.Supply) {
+  let lines = stack(Texts.Cursor(rest = plays))
+  while lines.rest != "" bound greatest(u32) {
+    let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
+    let folder = line.read_part(' ')
+    if SiteNames.has_line(own, folder) { continue }
+    let store = line.read_part(' ')
+    for part in stack([folder, " ", store]) { room.push_all(&to, part) }
+    while line.rest != "" bound greatest(u32) {
+      let name = line.read_part(' ')
+      if not SiteNames.has_line(own, name) { room.push_parts(&to, [" ", name]) }
+    }
+    room.push(&to, '\n')
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let to = stack(Lists.List(u8))
+  without_own("pinball p pinball\nharbor s tide boats\n", "pinball\nboats", &to, &room)
+  to.used() == "harbor s tide\n"
 }
 
 /// Has the store [folder] be that of [play], a file `play/<folder>` of a page, with the node that the tree has in

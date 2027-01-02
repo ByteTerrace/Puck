@@ -308,7 +308,7 @@ positional fn tell_worlds(b: &Bench, room: &Supplies.Supply) {
   b.files.set(all.shortened())
   Editor.hear_files(model = &b.editor, all = b.files.shown())
   let own = stack(Texts.Writer(to = stack([u8; 4096])))
-  BenchFiles.own_worlds(b.home.shown(), b.plays.shown(), &own, &room)
+  BenchFiles.own_worlds(b.home.shown(), &own, &room)
   SiteWorkshop.hear_own(model = &b.model, all = own.shortened())
 }
 
@@ -1040,7 +1040,7 @@ positional fn revert(b: &Bench, path: [u8], now: i64) {
     let is_of_app = Shelves.place_of(b.plays.shown(), b.name.shown()) != none
     let is_written = if not is_back then false
         else if is_of_app
-        then BenchFiles.drop_file(home, path, &room, &why) and BenchFiles.write_tree(home, path, text, &room, &why)
+        then WorldFolders.drop_file(home, path, &room, &why) and BenchFiles.write_tree(home, path, text, &room, &why)
         else BenchFiles.write(home, path, text, &room, &why)
     if is_back and not is_written { tell_missing(&b, "The file could not be written.") }
     if is_written {
@@ -1357,7 +1357,7 @@ positional fn do_step(
   now: i64,
 ) -> bool {
   let home = b.home.shown()
-  let mine = room.joined([home, "/mine"])
+  let mine = room.joined([home, WorldFolders.own_part])
   let tree = room.joined([home, "/tree"])
   let name = b.name.shown()
   let folder = folder_of(&b, name)
@@ -1577,7 +1577,7 @@ positional fn end_move(b: &Bench, room: &Supplies.Supply, why: &SystemErrors.Fai
   }
   let bytes = BenchFiles.read(home, was, &room) else { return false }
   if not BenchFiles.write(home, to, bytes, &room, &why) { return false }
-  for one in stack([was, from]) { if one != to and not BenchFiles.drop_file(home, one, &room, &why) { return false } }
+  for one in stack([was, from]) { if one != to and not WorldFolders.drop_file(home, one, &room, &why) { return false } }
   Editor.hear_gone(model = &b.editor, file = from, do = &b.do)
   take_wants(&b, now)
   tell_worlds(&b, &room)

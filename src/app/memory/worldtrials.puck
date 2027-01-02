@@ -5,6 +5,7 @@ import Arenas
 import FileSystem
 import MemoryDisk
 import MemoryStartup
+import Shelves
 import Supplies
 import SystemErrors
 import Texts
@@ -172,4 +173,23 @@ fn copies_whole(nth: u32 in 1..) -> bool {
 
 example {
   for nth in 1..=40u32 { copies_whole(nth = nth) }
+}
+
+// A sample with the name of a world of the user does not mix with it.
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  put(&b, "/mine/own/worlds/x/x.puck", "mine") and put(&b, "/host", "h")
+  let parts = stack(["/along/none 0\n/worlds/x/other.puck 1\ns"])
+  // A disk of memory has no links, so the last step, the link to the host, is refused. The sources are there by then.
+  not Shelves.lay_out_tree(
+    room = &b.room,
+    home = b.home,
+    version = "1",
+    parts = parts,
+    host = at(&b, "/host"),
+    why = &b.why,
+  )
+  b.why.kind == .not_supported
+  has(&b, "/tree/worlds/x/x.puck", "mine") and is_absent(&b, "/tree/worlds/x/other.puck")
 }

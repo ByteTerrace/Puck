@@ -1,3 +1,5 @@
 @system-memory
+src/app/pages/shelves.puck
 src/app/pages/worldfolders.puck
 src/app/memory/worldtrials.puck
+src/site/site_names.puck
