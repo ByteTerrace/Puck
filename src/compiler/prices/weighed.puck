@@ -631,7 +631,7 @@ positional fn work(
   let roots = stack(Lists.List(u32))
   r.push(&roots, of.name)
   if not Merged.keep_shared(&c, &m, roots.used(), false) { return .no_memory }
-  Edited.own_names(&r, &m)
+  if not Edited.own_reached(&r, &m) { return if r.short then .no_memory else .bad_sides }
   let own = row_of(&m, of.name)
   let line = m.functions.get(wrap(own - 1)) else { return .bad_sides }
   let one = put_side(&r, &m, line, lefts, known, "'left")
