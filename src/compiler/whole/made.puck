@@ -198,6 +198,7 @@ positional fn brought(c: &Writing.Writer, j: &Joined, made: &Made, to: &[u32]) {
     if let row = &c.s.m.functions.used()[at] {
       row.first = function_of(&j, row.first, to)
       row.next = function_of(&j, row.next, to)
+      row.twin = function_of(&j, row.twin, to)
       row.whole = function_of(&j, row.whole, to)
     }
   }

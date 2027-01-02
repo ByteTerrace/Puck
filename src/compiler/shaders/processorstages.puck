@@ -86,7 +86,8 @@ struct Work {
   shown: u32 = nowhere     // The address of the `shown` words, once a step asked for it,
   work: u32 = nowhere      // and that of the words of the kernels.
   made: u32 = 0
-  why: [u8] = ""           // Why there is no code, if so.
+  why: [u8] = ""           // Why there is no code, if so,
+  lacks: [u8] = ""         // and the function of the library that is missing, if that is why.
   outputs: Outputs = Outputs()
 }
 
@@ -172,9 +173,11 @@ positional fn stands_for(op: Pir.Op, kind: Kinds.Kind) -> [u8] {
 positional fn call_library(c: &Edited.Code, w: &Work, m: &Pir.Module, at: u32) {
   let step = c.step(at)
   let type = c.type(c.result(at))
-  let symbol = Pir.find(of = &m, name = stands_for(step.op, type.kind)) else 0
+  let name = stands_for(step.op, type.kind)
+  let symbol = Pir.find(of = &m, name = name) else 0
   if symbol == 0 or Pir.function(of = &m, symbol = symbol) == none {
-    w.why = "takes a `shade` step whose function of the module Float32 is not among the sources."
+    w.lacks = name
+    w.why = "takes a `shade` step for which the code of a library function is missing: "
     return
   }
   let row = Pir.Step(op = .call, symbol = symbol)
@@ -634,6 +637,7 @@ export positional fn run(
     told.write(entry)
     told.write(" ")
     told.write(w.why)
+    told.write(w.lacks)
     return false
   }
   if c.is_short() { return false }
