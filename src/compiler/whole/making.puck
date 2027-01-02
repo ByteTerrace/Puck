@@ -378,7 +378,7 @@ export positional fn steps(h: &Making, order: Order) -> bool {
 export positional fn uphold(h: &Making, room: &Supplies.Supply, told_of: [u64], crew: Crews.Crew) -> Upholding.Found {
   h.decided = true
   Traces.phase(crew.trace, "lines")
-  let found = Upholding.uphold(&room, &h.program, &h.versions, &h.steps, told_of, crew, &system(&h)[0])
+  let found = Upholding.uphold(&room, &h.program, &h.versions, &h.steps, h.aside, told_of, crew, &system(&h)[0])
   // It had the code of the lines made.
   let _ = tells_difference(&h)
   return found

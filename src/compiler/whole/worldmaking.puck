@@ -1849,7 +1849,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   sheet.entries = roots.count
   sheet.forms = w.room.zeros(length(Composing.forms))
   let before = w.program.wrong
-  let _ = Upholding.uphold(&w.room, &w.program, &v, &m, [], order.crew, &system(&w)[0])
+  let _ = Upholding.uphold(&w.room, &w.program, &v, &m, aside, [], order.crew, &system(&w)[0])
   Sourcing.settle(&w.program)
   if w.program.wrong > before { return false }
   // In front of the split, which leaves out the code of the lines.
