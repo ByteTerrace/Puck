@@ -215,7 +215,7 @@ positional fn short_of(text: [u8]) -> [u8] {
 // The first sentence of the comment at the beginning of the source.
 positional fn write_sentence(to: &Texts.Writer, text: [u8]) {
   let r = stack(Texts.Cursor(rest = text))
-  while r.rest != "" bound 64 {
+  while r.rest != "" bound greatest(u32) {
     let line = stack(Texts.Cursor(rest = Texts.trimmed(r.read_line())))
     if not line.consume_prefix("///") and not line.consume_prefix("//") { return }
     let words = Texts.trimmed(line.rest)

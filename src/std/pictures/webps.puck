@@ -615,7 +615,7 @@ positional fn smooth_of(f: &Frame, segment: u32 in 0..4, is_small: bool) -> Smoo
 positional fn part_named(file: [u8], name: [u8]) -> [u8]? {
   if (file[0..4] else "") != "RIFF" or (file[8..12] else "") != "WEBP" { return none }
   var at: u64 = 12
-  while at < length(file) bound 64 {
+  while at < length(file) bound 64 else { return none } {
     let head = file[at..][0..8] else { return none }
     let size: u64 = load(u32, head[4..8])
     if head[0..4] == name { return file[at + 8..][0..size] else none }

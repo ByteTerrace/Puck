@@ -1137,7 +1137,7 @@ positional fn fill_data(b: &Bench, is_first: bool) {
   )
   with_data(&b, (all, objects, room) {
     let r = stack(Texts.Cursor(rest = all))
-    while r.rest != "" bound 256 {
+    while r.rest != "" bound greatest(u32) {
       let line = stack(Texts.Cursor(rest = r.read_part('\n')))
       let key = line.read_part(' ')
       if key == "" { continue }
