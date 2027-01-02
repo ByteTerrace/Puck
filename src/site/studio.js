@@ -7,12 +7,13 @@ import { layout } from './workshop.js';
 import { sameSource, toolchain } from './toolchain.js';
 import { comparison } from './diff.js';
 import { github } from './github.js';
+import { titleOf } from './names.js';
 export { page } from './site_workshop.js';
 
 const encode = text => new TextEncoder().encode(text), decode = bytes => new TextDecoder().decode(bytes);
 // What a page needs that only plays. The program of it is `site_game.puck`.
 const game_parts = [
-  'page.js', 'system.js', 'card.js', 'interface.js', 'host.wasm', 'panel.js', 'site_game.js', 'site_game.css',
+  'page.js', 'system.js', 'card.js', 'interface.js', 'host.wasm', 'panel.js', 'names.js', 'site_game.js', 'site_game.css',
   'site_game.wasm', 'puck-32.png',
 ];
 
@@ -403,7 +404,7 @@ function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
       const names = [...worlds.keys()].filter(name => !!worlds.get(name).own === own);
       if (!names.length) continue;
       section(own ? 'Your worlds' : 'Built-in worlds');
-      for (const name of names) item(name, () => {
+      for (const name of names) item(titleOf(name), () => {
         if (name !== current) at.go(name);
       }, name === current).className = 'world';
     }
@@ -423,7 +424,7 @@ function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
     show();
   };
   const worldMenu = (source, point) => {
-    if (!open(source, 'World actions for ' + at.picked(), 'actions', point)) return;
+    if (!open(source, 'World actions for ' + titleOf(at.picked()), 'actions', point)) return;
     item('Rename…', () => manage('rename-world'));
     item('Duplicate world…', () => manage('copy'));
     make(menu, 'hr');
@@ -709,7 +710,7 @@ export async function studio(at) {
     at.restore([...gone, ...first]);
     // What was built of the edits is in the browser still.
     at.go(at.picked(), true);
-    tells(`${at.picked()} is the sample again.`, () => at.go(undo()));
+    tells(`${titleOf(at.picked())} is the sample again.`, () => at.go(undo()));
   });
 
   // ---- Files

@@ -185,6 +185,9 @@
 .desk .data {
   --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'><path d='M4 15v4h16v-4M12 15V4m-5 5 5-5 5 5'/></svg>");
 }
+@media (width >= 64rem) {
+  .desk .strip button.data { width: auto; padding: 0 .5rem; gap: .375rem; font-size: .85rem; }
+}
 .desk .folder {
   --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'><path d='M3 18V6q0-2 2-2h5l3 3h6q2 0 2 2v9q0 2-2 2H5q-2 0-2-2ZM3 10h18'/></svg>");
 }

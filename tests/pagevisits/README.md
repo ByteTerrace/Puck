@@ -116,7 +116,7 @@ node tests/pagevisits/edits.mjs out/page
 its workshop does, under node: the compiler of the site packages it, and the checks of the workshop read what came. Each
 check has to refuse a build that lacks or changes what it looks at. The files have to be those that `puckc package`
 makes, but for the entries of the worlds, whose seed is chance. It starts no game. The third word names another world than
-`stroll`, and the fourth a folder that gets the ZIPs. The `puckc` has to be of the same sources as the site.
+`pinball`, and the fourth a folder that gets the ZIPs. The `puckc` has to be of the same sources as the site.
 
 ```
 out/sitemaker --out out/site
