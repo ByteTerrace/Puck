@@ -53,7 +53,7 @@ interfaces <module.puck> [--out <folder>] [--letters <font.ttf>] [--tag <name-of
 | Live page | the same, `<name>.wasm`, `<name>.js`, `interface.js` | `update`, `view` and the comparison of two trees | browser |
 | Web component | `part.html`, `<name>.css`, `<name>.wasm`, `<name>.js`, `<name>.d.ts` | the same, once per element | browser |
 | Canvas | `<name>_canvas.wasm`, `canvas.js` | all of it: layout, input and painting on the CPU | Puck |
-| World | `made/<name>_world.puck` | all of it, drawn with one instanced pass | Puck |
+| World | `made/<name>_world.puck` | all of it, drawn with one instanced pass, alone or over the picture of a game | Puck |
 | Picture | `<name>.png` | the painter, natively | Puck |
 
 The canvas, the world and the picture need `--letters`, because Puck measures and draws text with a baked font. The page
@@ -75,6 +75,20 @@ up to 8.3 million pixels, which is a 3840 × 2160 window, and enlarges a smaller
 **Mixing static and live.** A page is complete before its program arrives: it can be read, and its links and forms work.
 The program builds its own first tree with the same `view` and changes nothing until an event. A static page can contain
 live web components, each with its own model.
+
+**In a game.** `made/<name>_world.puck` has two modules and a world that shows both. `<Name>World` is the interface. In a
+world of your own, put it behind the modules that draw the game, with the three seats that it takes, and it draws over
+them. `<Name>Ground` fills the window with the color of the page, which a game leaves out. The interface is laid out for
+the window as it is, in CSS pixels as in a browser, and drawn in the pixels of the display. Where the system gives no
+scale, as on a television, a display of 2,160 lines counts as one of 1,080 that is twice as fine. Under the mouse, parts
+have their `hover`. Colors are those of the day or of the night as the player has chosen for the system, and those of the
+night where nobody says. A gamepad steers: the cross or the left stick moves the focus to the next part that lies there,
+the lowest button presses it, the right one does what Escape does, and the right stick scrolls.
+
+**One loop.** [`DrawnPages`](../src/std/interfaces/drawnpages.puck) does for all that Puck draws what `LivePages` does for a
+page: it keeps what lasts from one picture to the next, and knows in which order the tree, its layout, the input, `update`
+and the drawing follow. A picture depends on the model, the window, the input and the time, and on nothing else. In a world
+all four come with the tick, so a replay draws the same pictures.
 
 ## 3. A live page
 
@@ -166,9 +180,9 @@ The layout model is a subset of CSS, chosen so that every feature has one exact 
 | `Overflow.panned` | `overflow: auto` with room for both scroll bars | vertical only |
 | `place_on` with `Cells` | `position: absolute`, or a least size, in units of `ch` and `lh` | the same grid |
 | `is_overlaid` `sticks` `wave` | invisible text over its picture, `position: sticky`, `text-decoration: wavy` | the wave; not the other two |
-| `motion` | `transition`, only without `prefers-reduced-motion` | the same duration |
+| `motion` | `transition`, only without `prefers-reduced-motion` | the same duration and condition |
 | `wide` `wider` | `@media (width >= …)`, `@container` in a component | the width of the window |
-| `with_mouse` of `wide` and `wider` | `@media (pointer: fine)` | `has_mouse` of the window |
+| `with_mouse` of `wide` and `wider` | `@media (pointer: fine)` | the same, as the window tells it |
 | colors | custom properties with `light-dark()` | the theme |
 
 All boxes include their padding and border (`border-box`). Lengths are rounded to 1/64 pixel, the unit that Chrome uses.
@@ -208,6 +222,7 @@ a size, a value outside its range, and similar mistakes. [`Reviews`](../src/std/
 |---|---|---|
 | Puck's layout is the browser's | 565 layouts measured in Chrome, from the test data of [Taffy](https://github.com/DioxusLabs/taffy), that use only features listed above. They stay outside the repository. | 563 agree. The other two are named in §9. |
 | Lines break where a browser breaks them | ICU 74 on 2,704 lines of prose and 20,000 random lines of difficult characters | prose: all agree; random: 3 differ, where a currency sign stands before a bracket with a point in it |
+| A world shows what the page shows | the settings example in a window of Linux with a card in software, and its page in Chromium 158: at rest, under the mouse and typed into, at 1, 1.5 and 2 pixels for each of CSS | at most 1 % of the pixels differ by more than 32 of 255, at the edges of letters and in the controls that a browser draws by itself |
 | Native and WebAssembly draw the same | the world with both kinds of ticks, and the canvas program against the native painter | every pixel is the same |
 | A whole page agrees with the reader's own browser | the comparison page: every part of two pages at 25 widths | runs in the browser that opens it |
 | The layout stays as it was when it agreed with Chrome | 240 generated pages with a recorded sum of all places | all pass |
@@ -259,9 +274,8 @@ tracks that add up to less than 1 beside a track that the item does not span.
   and any additional paths supplied by `--image`. An unlisted image in a later view gets an outline. Worlds lack runtime image loading and read-only GPU textures, so baked
   image pixels sit in `state` beside the font.
 - **Drawn list markers:** pages hide theirs too, so that both agree. An author writes numbers as text.
-- **Worlds:** no hover, because a tick does not know where the pointer is while no button is down. The layout size is
-  fixed at 1280 × 720 and scaled, because a tick does not know the size of the window, and it always shows the colors of
-  the night. A world cannot open a link or load an address: `do.load` fails there at once. The GPU blends in linear
+- **Worlds:** on Linux no system says whether the player wants light or dark colors, so they are those of the night there.
+  A world cannot open a link or load an address: `do.load` fails there at once. The GPU blends in linear
   light and a browser in sRGB, so the edges of letters differ slightly. A shader reads no constant table of more than 256 numbers, so the font data lies
   in the state of the world and each pass that reads it needs snapshots.
 - **Fields that are drawn:** a password shows a star for each byte. No input method on a canvas.

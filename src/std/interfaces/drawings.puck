@@ -121,6 +121,9 @@ positional fn paint_of(how: How, paint: Styles.Paint) -> u32 {
   return rgba(if Styles.is_night(how.theme, how.is_dark) then shade.dark else shade.light, 255)
 }
 
+/// Returns the color behind everything, as `0xAABBGGRR`.
+export positional fn page_of(how: How) -> u32 { return paint_of(how, .page) }
+
 // Interpolates from [a] to [b] by [t] / 256, separately for each byte. A transparent color takes the color of the
 // other.
 positional fn between(a: u32, b: u32, t: u32 in 0..=256) -> u32 {
@@ -908,7 +911,8 @@ positional fn write(
     let down: i32 = clamp(i64(said.line) * worn.line, 0, Placements.farthest)
     let line = sat(top + down)
     let active_font = if Screens.is_bold(of) then (faces.bold_font else faces.font) else faces.font
-    let base = baseline(of, worn.line, active_font)
+    let rest = if part.kind == .field then rest_of(of, worn.line, active_font) else 0
+    let base = sat(baseline(of, worn.line, active_font) + rest)
     let from = i64(sat(left + said.x - shift)) * Placements.grain
     let text = ui.text_of(Parts.Span(from = said.from, bytes = said.bytes))
     let pen = write_run(&to, faces, text, of, from, sat(line + base), clip, faded(color, seen), how)
@@ -944,12 +948,19 @@ positional fn units(n: i32 in -65535..=65535, size: i32, font: Fonts.Font) -> i3
 }
 
 /// Returns the distance from the top of a line of text to its baseline, in steps. The extra line height is split evenly
-/// above and below the text. Ascent and descent are rounded to whole pixels, as in a browser.
+/// above and below the text. Ascent and descent are rounded to whole pixels, and the half above is without its part of
+/// a pixel, as in a browser.
 export positional fn baseline(worn: Screens.Worn, line: i32, font: Fonts.Font) -> i32 {
   let ascent = whole(units(font.ascent, worn.size, font))
   let descent = whole(units(-font.descent, worn.size, font))
-  let half = sat(sat(line - ascent) - descent) / 2
-  return sat(half + ascent)
+  let half = sat(sat(line - ascent) - descent) >> 1
+  return sat((half & ~(Placements.step - 1)) + ascent)
+}
+// What is over where a browser leaves out the part of a pixel. It does not in a field, whose text it centers.
+positional fn rest_of(worn: Screens.Worn, line: i32, font: Fonts.Font) -> i32 {
+  let ascent = whole(units(font.ascent, worn.size, font))
+  let descent = whole(units(-font.descent, worn.size, font))
+  return (sat(sat(line - ascent) - descent) >> 1) & (Placements.step - 1)
 }
 positional fn whole(steps: i32) -> i32 {
   return clamp((clamp(steps, -Placements.farthest, Placements.farthest) + Placements.step / 2)

@@ -1,9 +1,12 @@
-/// Shows [{Name}] as a world: the same view, styles and events as the page, drawn by the graphics card.
+/// Shows [{Name}] in a world: the same view, styles and events as the page, drawn by the graphics card. To show it over
+/// the picture of a world of your own, put `{Name}World(player = player, words = words, window = window)` behind the
+/// modules that draw that picture. Without it `{Name}Ground` fills the window with the color of the page.
 module {Name}World
+import DrawnPages
 import Drawings
 import FontInks
-import Requests
 import Gestures
+import Requests
 import Parts
 import PlayerDevices
 import Screens
@@ -13,12 +16,12 @@ import {Letters}
 %pictures:import {Pictures}
 import Styles
 import TextInput
+import Viewports
 
 input player: PlayerDevices.State
 input words: TextInput.Text
+input window: Viewports.Viewport
 
-const wide: u32 = 1280
-const high: u32 = 720
 const marks: u32 = 1024
 const texels: u32 = length({Letters}.ink)
 %bold_font:const bold_texels: u32 = length({BoldLetters}.ink)
@@ -44,126 +47,107 @@ positional fn faces() -> Screens.Faces {
 export struct Session {
 %live:  model: {Name}.Model
 %effects:  later: Requests.Later({Name}.Event)
-  touched: Drawings.Touched
-  value: Parts.Written(65536)
+  page: DrawnPages.Page({Event})
 }
 
 export state {
   session: Session
   room: Screens.Room({parts}, {words}, {lanes})
-  moods: Drawings.Moods
   drawing: Drawings.Drawing(marks)
   ink: [u32; texels] = {Letters}.ink
 %bold_font:  bold_ink: [u32; bold_texels] = {BoldLetters}.ink
 %pictures:  images: [u32; picture_pixels] = {Pictures}.pixels
-  is_open: bool = false
-  is_moving: bool = false
+  /// How many pixels the picture is made for. Another window, as where a replay is watched, shows it scaled to fit.
+  made_for: i32x2 = (1280, 720)
   ticks: i64 in 0..=Requests.most_ticks = 0
   writing: TextInput.Writing = TextInput.Writing()
 }
 
-// Builds the tree and computes the layout.
-fn show(
-  ui: &Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}),
-  screen: &Screens.Screen,
-%live:  model: {Name}.Model,
-  touched: Drawings.Touched,
+// Takes what was given, and draws the interface anew.
+fn turn(
+  session: &Session,
+  room: &Screens.Room({parts}, {words}, {lanes}),
+  drawing: &Drawings.Drawing(marks),
+  given: Gestures.Given,
+  now: i64,
+%effects:  is_first: bool,
 ) {
-  ui.clear()
-%live:  {Name}.view(ui = &ui, model = model)
-%!live:  {Name}.view(ui = &ui)
-  if not Screens.lay(
-    ui = &ui,
-    screen = &screen,
-    window = Screens.Window(wide = wide, high = high),
-    style = (class) { {Name}.styles[class] },
-    turned = touched.turned,
-    faces = faces(),
-  ) { fault("the interface did not fit in its layout storage") }
-}
-
-tick {
-  let before = Requests.elapsed(ticks, {rate})
-  ticks += 1 else { fault("the interface ran out of ticks") }
-  let now = Requests.elapsed(ticks, {rate})
-  let given = Gestures.given_of(player, TextInput.typed(text = words), wide, high)
-%effects:  let waits = session.later.is_waiting()
-  let blinks = writing.on and Drawings.caret_is_on(before) != Drawings.caret_is_on(now)
-  // Skip ticks without input, transitions or a blinking caret, so the picture stays unchanged.
-  if is_open
-      and not is_moving
-      and not blinks
-%effects:      and not waits
-      and not given.is_there
-      and given.keys == .none
-      and given.wheel == 0
-      and given.typed == "" {
-    return
-  }
 %effects:  let do = stack(Requests.Wants({Name}.Event))
-%begins:%effects:  if not is_open { {Name}.begin(model = &session.model, do = &do) }
-%begins:%!effects:  if not is_open { {Name}.begin(model = &session.model) }
-  let ui = stack(Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}))
-  let screen = stack(Screens.over(&room))
-%live:  show(ui = &ui, screen = &screen, model = session.model, touched = session.touched)
-%!live:  show(ui = &ui, screen = &screen, touched = session.touched)
-  let done = stack(Gestures.Done({Event}))
-  Gestures.take(
-    ui = &ui,
-    screen = &screen,
-    touched = &session.touched,
-    given = given,
-    faces = faces(),
-    value = &session.value,
-    done = &done,
-  )
-%live:  if let event = done.event {
-%effects:%live:    {Name}.update(model = &session.model, event = event, value = session.value.shown(), do = &do)
-%!effects:%live:    {Name}.update(model = &session.model, event = event, value = session.value.shown())
-%live:  }
-%effects:  if not session.later.take_all(&do, now) { fault("too many pending interface requests") }
+%begins:%effects:  if is_first { {Name}.begin(model = &session.model, do = &do) }
+%effects:  take_all(&session, &do, now)
 %effects:  while true bound Requests.most_open {
 %effects:    let event = session.later.next(now) else { break }
 %effects:    {Name}.update(model = &session.model, event = event, value = "", do = &do)
-%effects:    if not session.later.take_all(&do, now) { fault("too many pending interface requests") }
-%effects:    done.is_changed = true
+%effects:    take_all(&session, &do, now)
 %effects:  }
-%live:  if done.is_changed { show(ui = &ui, screen = &screen, model = session.model, touched = session.touched) }
-%!live:  if done.is_changed { show(ui = &ui, screen = &screen, touched = session.touched) }
+  let ui = stack(Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}))
+  let screen = stack(Screens.over(&room))
 %pictures:  let pics = stack([Drawings.Picture; {Pictures}.count])
 %pictures:  {Pictures}.pictures(&pics)
-  is_moving = Drawings.draw(
+  let fits = DrawnPages.turn(
+    page = &session.page,
     ui = &ui,
     screen = &screen,
-    touched = &session.touched,
-    moods = &moods,
-    how = Drawings.How(theme = theme, is_dark = true, now = now),
+    given = given,
+    theme = theme,
     faces = faces(),
 %pictures:    pictures = pics,
 %!pictures:    pictures = [],
+    now = now,
+%live:    view = (tree) { {Name}.view(ui = &tree, model = session.model) },
+%!live:    view = (tree) { {Name}.view(ui = &tree) },
+    style = (class) { {Name}.styles[class] },
+%effects:    answer = (done, value) { if let event = done.event { {Name}.update(model = &session.model, event = event, value = value, do = &do) } },
+%live:%!effects:    answer = (done, value) { if let event = done.event { {Name}.update(model = &session.model, event = event, value = value) } },
+%!live:    answer = (_, _) { },
     to = &drawing,
   )
-  if drawing.short { fault("the drawing ran out of marks") }
-  is_open = true
-  writing.on = false
-  if let f = Gestures.find(&ui, &screen, session.touched.focused) { writing.on = ui.parts[f].kind == .field or ui.parts[f].kind == .area }
+  if not fits { fault("the interface did not fit in its layout or in its drawing") }
+%effects:  take_all(&session, &do, now)
 }
 
-// Returns the scale at which the interface fills the screen without changing its proportions.
-positional fn fit(size: float32x2) -> float32 { return min(size.x / float32(wide), size.y / float32(high)) }
+%effects:positional fn take_all(session: &Session, do: &Requests.Wants({Name}.Event), now: i64) {
+%effects:  if not session.later.take_all(&do, now) { fault("too many pending interface requests") }
+%effects:}
+%effects:
+tick {
+%begins:%!effects:  if ticks == 0 { {Name}.begin(model = &session.model) }
+%effects:  let is_first = ticks == 0
+  ticks += 1 else { fault("the interface ran out of ticks") }
+  let now = Requests.elapsed(ticks, {rate})
+  let typed = TextInput.typed(text = words)
+  let given = DrawnPages.given_of(page = &session.page, window = window, devices = player, typed = typed, now = now)
+  // A tick in which nothing happens leaves the picture as it is.
+%effects:  if not session.later.is_due(now) and DrawnPages.rests(page = session.page, given = given, now = now) { return }
+%!effects:  if DrawnPages.rests(page = session.page, given = given, now = now) { return }
+%effects:  turn(session = &session, room = &room, drawing = &drawing, given = given, now = now, is_first = is_first)
+%!effects:  turn(session = &session, room = &room, drawing = &drawing, given = given, now = now)
+  writing = session.page.writing
+  made_for = DrawnPages.pixels_of(session.page.window)
+}
 
-pass interface: graphics(screen, blend = over, clear = (0.0075, 0.0065, 0.0116, 1)) {
+// Returns how many pixels of a window of [size] one of the picture takes. The edges of a picture that is made for the
+// window can lie a part of a CSS pixel beside it.
+positional fn fit(size: float32x2, made_for: i32x2) -> float32 {
+  let own: float32x2 = (float32(made_for.x), float32(made_for.y))
+  let over = own - size
+  return if over.x >= 0 and over.y >= 0 and over.x < 8 and over.y < 8 then 1 else min(size.x / own.x, size.y / own.y)
+}
+
+pass interface: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, nth: u32) {
     let mark = latest(drawing.marks[n % marks])
-    let by = fit(screen_size)
+    let size = latest(made_for)
+    let own: float32x2 = (float32(size.x), float32(size.y))
+    let by = fit(screen_size, size)
     let there = Drawings.corner(mark = mark, nth = i)
-    let from = (screen_size - (float32(wide), float32(high)) * by) / 2
+    let from = if by == 1 then float32x2(0) else (screen_size - own * by) / 2
     let on = (from + there * by) / screen_size * 2 - 1
     ((on.x, on.y, if n < i32(latest(drawing.count)) then 0 else 2, 1), there, u32(n % marks))
   }
   fragment(at: float32x2, nth: u32) -> color0 {
     let mark = latest(drawing.marks[nth % marks])
-    let covers = Drawings.cover(at = at, pixel = 1 / fit(screen_size), mark = mark, read = (k) {
+    let covers = Drawings.cover(at = at, pixel = 1 / fit(screen_size, latest(made_for)), mark = mark, read = (k) {
 %bold_font:      let word = if k < reg_texels then latest(ink[(k >> 2) % texels]) else latest(bold_ink[((k - reg_texels) >> 2) % bold_texels])
 %bold_font:      FontInks.from_word(word, k)
 %!bold_font:      FontInks.from_word(latest(ink[(k >> 2) % texels]), k)
@@ -174,11 +158,39 @@ pass interface: graphics(screen, blend = over, clear = (0.0075, 0.0065, 0.0116, 
   draw 6, instances = marks
 }
 
+/// Fills the window with the color of the page, by day or by night.
+module {Name}Ground
+import DrawnPages
+import Drawings
+import {Name}
+import Styles
+import Viewports
+
+input window: Viewports.Viewport
+export state { color: u32 = Drawings.page_of(DrawnPages.how_of(v = Viewports.Viewport(), theme = theme, now = 0)) }
+%theme:const theme: Styles.Theme = {Name}.theme
+%!theme:const theme: Styles.Theme = Styles.Theme()
+
+tick {
+  if window.media != .none { color = Drawings.page_of(DrawnPages.how_of(v = window, theme = theme, now = 0)) }
+}
+
+pass ground: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> (position, nth: u32) {
+    // One triangle, twice as large as the window.
+    ((float32(i & 1) * 4 - 1, float32(i >> 1) * 4 - 1, 0, 1), 0)
+  }
+  fragment(nth: u32) -> color0 { Drawings.linear(latest(color)) }
+  draw 3
+}
+
 world {name} {
   rate {rate}
   seat player
   seat words
-  {Name}World(player = player, words = words)
+  seat window
+  {Name}Ground(window = window)
+  {Name}World(player = player, words = words, window = window)
   export writing = {Name}World.writing
   budget { cpu 8 MiB, gpu 16 MiB }
 }

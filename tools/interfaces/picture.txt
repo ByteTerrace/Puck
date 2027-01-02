@@ -1,8 +1,10 @@
 /// Draws [{Name}] without a browser or a graphics card: `<program> <file.png> [wide] [high] [dark] [places]`.
 module {Name}Picture
 import Console
+import DrawnPages
 import Drawings
 import FontInks
+import Gestures
 %pictures:import {Pictures}
 %effects:import Requests
 import Environment
@@ -21,6 +23,7 @@ import {Letters}
 import Styles
 import SystemErrors
 import Texts
+import Viewports
 
 %bold_font:const reg_texels: u32 = u32(length({Letters}.ink)) * 4
 
@@ -41,7 +44,11 @@ positional fn texel(n: u32) -> u32 {
   return FontInks.from_word(word, n)
 }
 
-struct Rest { ui: Parts.Ui({Name}.Class, {Event}, {parts}, {bytes}) drawing: Drawings.Drawing(4096) }
+struct Rest {
+  page: DrawnPages.Page({Event})
+  ui: Parts.Ui({Name}.Class, {Event}, {parts}, {bytes})
+  drawing: Drawings.Drawing(4096)
+}
 
 entry(start: ptr) -> u32 {
   let p = stack(Program.Program)
@@ -78,45 +85,38 @@ entry(start: ptr) -> u32 {
 %live:  }
 %live:  models[0] = {Name}.Model()
 %live:  let model = &models[0]
-  let moods = stack(Drawings.Moods)
-  let touched = stack(Drawings.Touched)
 %effects:  let do = stack(Requests.Wants({Name}.Event))
 %begins:%effects:  {Name}.begin(model = &model, do = &do)
 %begins:%!effects:  {Name}.begin(model = &model)
-%live:  {Name}.view(ui = &ui, model = model)
-%!live:  {Name}.view(ui = &ui)
-  let window = Screens.Window(wide = wide, high = high)
-  let fits = Screens.lay(
-    ui = &ui,
-    screen = &screen,
-    window = window,
-    style = (class) { {Name}.styles[class] },
-    turned = touched.turned,
-    faces = faces(),
-  )
-  if not fits { Console.write_error("the interface did not fit in its layout storage\n") return p.end(1) }
 %pictures:  let pics = stack([Drawings.Picture; {Pictures}.count])
 %pictures:  {Pictures}.pictures(&pics)
 %theme:  let theme = {Name}.theme
 %!theme:  let theme = Styles.Theme()
-  let _ = Drawings.draw(
+  let page = &rest.page
+  page.window = Viewports.of(wide = wide, high = high, per = 0, ratio = 0)
+  page.window.media = if is_dark then .dark else .light
+  let fits = DrawnPages.turn(
+    page = &page,
     ui = &ui,
     screen = &screen,
-    touched = &touched,
-    moods = &moods,
-    how = Drawings.How(theme = theme, is_dark = is_dark),
+    given = Gestures.Given(),
+    theme = theme,
     faces = faces(),
 %pictures:    pictures = pics,
 %!pictures:    pictures = [],
+    now = 0,
+%live:    view = (tree) { {Name}.view(ui = &tree, model = model) },
+%!live:    view = (tree) { {Name}.view(ui = &tree) },
+    style = (class) { {Name}.styles[class] },
+    answer = (_, _) { },
     to = &drawing,
   )
-  if drawing.short { Console.write_error("the drawing ran out of marks\n") return p.end(1) }
+  if not fits { Console.write_error("the interface did not fit in its layout or in its drawing\n") return p.end(1) }
   let pixels = alloc([u32; u64(wide) * high], &p.room.from) else {
     Console.write_error("not enough memory for the picture pixels\n")
     return p.end(1)
   }
-  let page = if Styles.is_night(theme, is_dark) then theme.page.dark else theme.page.light
-  let back = 0xFF000000 | ((page & 255) << 16) | (page & 0xFF00) | (page >> 16)
+  let back = Drawings.page_of(DrawnPages.how_of(v = page.window, theme = theme, now = 0))
   for i in 0..length(pixels) { pixels[i] = back }
   Drawings.paint(
     drawing = &drawing,

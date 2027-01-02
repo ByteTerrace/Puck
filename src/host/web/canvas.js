@@ -23,6 +23,7 @@ const areas = 8, positions = 12 + 16 * 8;
 // view. [follow] opens a link.
 export async function show(module, canvas, follow = link => { if (link) location.href = link; }, blank = {}) {
   const dark = matchMedia('(prefers-color-scheme: dark)');
+  const still = matchMedia('(prefers-reduced-motion: reduce)'), coarse = matchMedia('(pointer: coarse)');
   const context = canvas.getContext('2d', { alpha: false });
   const given = { x: 0, y: 0, pointer: 0, wheel: 0, keys: 0, typed: '', focused: 0 };
   let waits = false, copied = null, where = 0, page = null, moves = false;
@@ -55,9 +56,11 @@ export async function show(module, canvas, follow = link => { if (link) location
   });
 
   const data = () => new DataView(page.memory.buffer);
-  const is_dark = () => {
+  // What the user has chosen for all pages, as `Viewports.Media` has it. The page around can decide the colors itself.
+  const media = () => {
     const scheme = getComputedStyle(canvas).colorScheme;
-    return scheme === 'dark' || (dark.matches && scheme !== 'light');
+    const is_dark = scheme === 'dark' || (dark.matches && scheme !== 'light');
+    return (is_dark ? 2 : 1) | (still.matches ? 4 : 0) | (coarse.matches ? 8 : 0);
   };
 
   // Runs the program for a window of this size. With a scale of 0 it only computes positions.
@@ -65,7 +68,7 @@ export async function show(module, canvas, follow = link => { if (link) location
     const room = new Uint8Array(page.memory.buffer, page.state + text, told - text);
     const { written } = new TextEncoder().encodeInto(given.typed ?? '', room);
     const numbers = [wide, high, scale, performance.now(), given.x * 64, given.y * 64, given.pointer, given.wheel, given.keys,
-      is_dark(), given.focused, written];
+      media(), given.focused, written];
     numbers.forEach((value, k) => data().setInt32(page.state + 4 * k, value ?? 0, true));
     const focused = given.focused === 1 ? page.way_to(canvas.getRootNode().activeElement) : null;
     return page.ask(draw, focused ?? []);
@@ -133,6 +136,7 @@ export async function show(module, canvas, follow = link => { if (link) location
     given.pointer = 5;
     paint();
   });
+  canvas.addEventListener('pointercancel', () => { given.pointer = 8; paint(); });
   // The program decides which part has the focus. A press outside all parts removes it.
   canvas.addEventListener('mousedown', event => event.preventDefault());
   canvas.addEventListener('wheel', event => {
@@ -179,7 +183,7 @@ export async function show(module, canvas, follow = link => { if (link) location
     paint();
   });
   new ResizeObserver(ask).observe(canvas);
-  dark.addEventListener('change', ask);
+  for (const one of [dark, still, coarse]) one.addEventListener('change', ask);
   paint();
   return {
     ...page,
