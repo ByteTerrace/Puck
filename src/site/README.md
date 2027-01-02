@@ -9,6 +9,7 @@ run in the browser, and the sign-in with the setup of an account. All pages are
 | [`SiteHome`](site_home.puck) | the first page, which has no program of its own, and its [pictures](pictures) |
 | [Language reference](../../tools/site/reference.puck) | builds `reference.html` from [the language rules](../../spec/lang.md) with a section index. The text and links work without JavaScript. |
 | [`SiteWorkshop`](site_workshop.puck) | the view of the workshop, over the model of the [panel](../host/web/panel/panel.puck) of `puckc page` |
+| [`SiteBook`](site_book.puck) | the language reference as pages of the app, a section at a time |
 | [`SiteData`](site_data.puck) | what a world takes beside its sources, and the rows of the app's dialog for it. `panel.js` has the same rules for the page |
 | [`names.js`](names.js) | how the scripts write the name of a world, as `SiteNames` does |
 | [`SiteNames`](site_names.puck) [`SiteProblems`](site_problems.puck) | which names worlds and files can have, and how to read what the compiler tells |

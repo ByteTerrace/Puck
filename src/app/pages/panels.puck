@@ -88,6 +88,14 @@ export fn take(
   }
 }
 
+/// Shows the page from its beginning, as another page would.
+export positional fn rewind(
+  panel: &Panel(C, E, N, B),
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  for k in 0..length(panel.touched.scrolled) { panel.touched.scrolled[k] = Drawings.Scrolled() }
+  panel.touched.focused = 0
+}
+
 /// Whether the part that has the keys is one to write in.
 export positional fn is_writing(panel: &Panel(C, E, N, B), screen: &Screens.Screen) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let own = panel.touched.focused

@@ -218,6 +218,7 @@ positional fn packs(w: &Work) -> bool {
   put(&w, &z, "assets/worlds", offered_sources(&room, worlds), true, 4)
   let first = FileSystem.read(starter, most_file, &room, &w.why) else { return false }
   put(&w, &z, "assets/starter", first, true, 4)
+  if not put_file(&w, &z, "assets/reference", "spec/lang.md") { return false }
   let plays = stack(Lists.List(FileSystem.Entry))
   if not FileSystem.list(room.joined([page, "/play"]), &room, &plays, &w.why) { return false }
   for one in plays.used() {
