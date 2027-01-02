@@ -21,8 +21,8 @@ export positional fn grouped(r: &Supplies.Supply, number: u64) -> [u8] {
 export positional fn few(r: &Supplies.Supply, thousandths: u64, whole: u64) -> [u8] {
   if thousandths == 0 { return "0" }
   if thousandths < 100 { return "<0.1" }
-  if thousandths / 1000 >= whole { return grouped(&r, sat(thousandths + 500) / 1000) }
-  let tenths = (thousandths + 50) / 100
+  let tenths = sat(thousandths + 50) / 100
+  if tenths / 10 >= whole { return grouped(&r, sat(thousandths + 500) / 1000) }
   let all = stack(Lists.List(u8))
   r.push_all(&all, grouped(&r, tenths / 10))
   r.push(&all, '.')
@@ -90,4 +90,16 @@ example {
   pad(&r, &to, from, 5)
   put(&r, &to, "longer", 2)
   to.used() == "ä    bc de  longer"
+}
+
+// What rounds up to `whole` has no place behind the point either.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  few(&r, 9949, 10) == "9.9" and few(&r, 9950, 10) == "10" and few(&r, 9999, 10) == "10"
+  few(&r, 12499, 10) == "12" and few(&r, 99999, 100) == "100" and few(&r, 999999, 1000) == "1,000"
+  few(&r, 1000, 10) == "1.0" and few(&r, 99, 10) == "<0.1" and few(&r, 0, 10) == "0"
+  few(&r, greatest(u64), greatest(u64)) != ""
 }
