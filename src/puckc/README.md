@@ -1080,15 +1080,15 @@ A puckc that was linked by one without this knows no name for itself. It caches 
 and `check --each` does not start. What it links knows itself.
 
 The linker also puts into a program a [digest of the code](../compiler/own_code.puck) of each part of the compiler that
-is in it: what proves a line with `=>`, what prices its two sides, what tries blocks, what makes machine code and what
-makes WebAssembly. It is of the machine code of all that [this part reaches](../compiler/cache/code_reach.puck), as it
+is in it: what proves a line with `=>`, what prices its two sides, what proves a rule of the operators, what tries
+blocks, what makes machine code and what makes WebAssembly. It is of the machine code of all that [this part reaches](../compiler/cache/code_reach.puck), as it
 was linked, so no comment and no other name changes it, and another pass or back end does where it makes other code of
 it. A puckc for another system or processor has other digests. The maker proves the lines with `=>` to rewrite by them,
 so its digest changes with the prover's.
 `link --cache-report` says of each part which modules its digest is of, by which chain of names each of them is reached,
 and whether the puckc that links has the same one. A part for which not all code can be shown has no digest, and `link`
-says why. What is kept of a line goes by two of these, the runs of blocks by that of what tries them, and all else that
-is cached by the whole puckc.
+says why. What is kept of a line goes by two of these, what is kept of a rule by one, the runs of blocks by that of
+what tries them, and all else that is cached by the whole puckc.
 
 #### What is kept of a line
 
@@ -1105,7 +1105,11 @@ a [key](../compiler/cache/cached_lines.puck) of its own:
 
 A line that does not hold is never cached, nor is a price that the model did not come to, and `puckc seed` proves and
 weighs every line anew. `--cache-report` says how many lines and prices were taken and how many were made. Where a module
-declares the `rules` of the operators, `check` proves each for every choice of types that it allows.
+declares the `rules` of the operators, `check` proves each for every choice of types that it allows. That a rule holds
+is cached in the same file, under a [key](../compiler/cache/cached_rules.puck) that has the code that decides a rule, the
+line of the rule with its `when` and what was read from that line. So another puckc takes it as long as that code is
+the same. A rule that does not hold is proved each time, `--cache-verify` proves every rule again, and `--cache-report`
+says how many were known and how many were proved.
 `puckc check src/std/maths/operatorrules.puck` does that for those of the compiler.
 
 `link --reveals` lists each place of the program where a [secret](../../spec/secrets.md) becomes public, by the

@@ -56,13 +56,14 @@ const price_form: u32 = 2
 export enum How: u32 { proved = 0x70726f76 tried = 0x74726965 }
 
 /// The digests by which a compiler is known, each nothing where it has none: that of all of it, which no key here has,
-/// that of what proves a line, and that of what prices its sides.
-export struct Compiler { whole: [u8] = "" prover: [u8] = "" price: [u8] = "" }
+/// that of what proves a line, that of what prices its sides, and that of what proves a rule of the operators
+/// (`CachedRules`).
+export struct Compiler { whole: [u8] = "" prover: [u8] = "" price: [u8] = "" rules: [u8] = "" }
 
-/// The lines that are known, for all programs of one command.
+/// The lines and the rules that are known, for all programs of one command.
 export struct Book {
   results: ResultCaches.Cache
-  by: Compiler       /// The compiler that asks. Without a prover nothing is known and nothing kept.
+  by: Compiler       /// The compiler that asks. Without a prover no line is known and none kept.
   verifies: bool     /// Whether each line is proved and weighed all the same, and held against what is known.
   injects: bool      /// Whether a proof and a price of these are changed on purpose, which has to be found,
   price_mutated: bool  /// whether that of a price was,
@@ -72,6 +73,8 @@ export struct Book {
   anew: u32          /// how many had to be decided, whatever came of them,
   priced: u32        /// how many prices were taken,
   weighed: u32       /// and how many were weighed.
+  rules_known: u32   /// How many rules were taken from here,
+  rules_proved: u32  /// and how many had to be proved.
 }
 
 /// What the keys of the lines of one program are made with.

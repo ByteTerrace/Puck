@@ -44,6 +44,8 @@
 ///   proofs is damaged, cut or empty; and where many commands keep theirs at once, or somebody else has the lock.
 /// - Whether the price of a line that is kept is taken with its proof, whether `--cache-verify` then decides and weighs
 ///   all again and agrees, and whether `--cache-fault` changes a proof and a price and has both found.
+/// - Whether a rule of the operators that is proved is not proved again, whether a changed one is, whether a wrong one
+///   is refused each time, and what `--cache-verify` and `--cache-fault` make of the rules that are kept.
 /// - Whether a run of a block that is kept stands for the same code alone: a comment and another name in what the block
 ///   reaches leave it known, and other code or another table there has it run again, also where that is wrong for the
 ///   block and right for its own module. Nothing that failed is known the next time, and a damaged file is taken for
@@ -161,6 +163,7 @@ unsafe fn command(start: ptr) -> u32 {
   try_in_part(&r)
   try_many(&r)
   try_compared(&r)
+  try_rules(&r)
   try_files(&r)
   try_ended(&r)
   try_unread(&r)
@@ -3456,6 +3459,51 @@ positional fn try_compared(r: &Run) {
   let price = Texts.contains(text = fault.said, part = "the changed word of a cached price was found")
   hold(&r, "  and a changed price", fault.code != 0 and price, fault.said)
   holds_proofs(&r, "  and what was kept is as before behind that", proofs(&r, "compared/kept", program), 0)
+}
+
+// ---- The rules of the operators that are proved
+
+// A module with two rules: the first line, and the second one of the three that follow.
+const ruled: [u8] = "module OperatorRules\nexport rules table(x) {\n  x | 0 => x\n"
+const right_rule: [u8] = "  x + 0 => x when exact(x)\n}\n"
+const narrower_rule: [u8] = "  x + 0 => x when exact(x) and unsigned(x)\n}\n"
+const wrong_rule: [u8] = "  x + 1 => x when exact(x)\n}\n"
+
+// Holds that the check of [got] is right and took [known] rules and proved [proved].
+positional fn holds_rules(r: &Run, what: [u8], got: Proofs, known: u32, proved: u32) {
+  hold(&r, what, got.code == 0 and says_rules(&r, got.said, known, proved), got.said)
+}
+
+positional fn says_rules(r: &Run, said: [u8], known: u32, proved: u32) -> bool {
+  let room = &r.program.room
+  let line = room.joined([
+    "cache: rules: ", room.decimal(known), " known to hold, ", room.decimal(proved), " proved again"
+  ])
+  return Texts.contains(text = said, part = line)
+}
+
+positional fn try_rules(r: &Run) {
+  let file: [u8] = "rules/operatorrules.puck"
+  let kept: [u8] = "rules/kept"
+  let program = stack([file])
+  write(&r, file, r.program.room.joined([ruled, right_rule]))
+  holds_rules(&r, "the first check proves its rules", proofs(&r, kept, program), 0, 2)
+  holds_rules(&r, "  and the next one proves none", proofs(&r, kept, program), 2, 0)
+  let verified = compared(&r, kept, program, "--cache-verify")
+  holds_rules(&r, "  and `--cache-verify` proves them again and agrees", verified, 0, 2)
+  let fault = compared(&r, kept, program, "--cache-fault")
+  let is_found = Texts.contains(text = fault.said, part = "the changed word of a cached proof was found")
+  hold(&r, "  and `--cache-fault` has a changed proof found", fault.code != 0 and is_found, fault.said)
+  holds_rules(&r, "  and what was kept is as before behind that", proofs(&r, kept, program), 2, 0)
+  write(&r, file, r.program.room.joined([ruled, narrower_rule]))
+  holds_rules(&r, "a rule with another `when` is proved again", proofs(&r, kept, program), 1, 1)
+  write(&r, file, r.program.room.joined([ruled, wrong_rule]))
+  for turn in 0..2 {
+    let got = proofs(&r, kept, program)
+    let is_refused = got.code != 0 and got.word == "X012" and says_rules(&r, got.said, 1, 1)
+    let what: [u8] = if turn == 0 then "  and a wrong one is refused" else "  and refused again"
+    hold(&r, what, is_refused, got.said)
+  }
 }
 
 // ---- What the threads have

@@ -1,5 +1,5 @@
-/// The lines with `=>` that commands before this one proved, and their prices ([CachedLines]), for all programs of one
-/// command:
+/// The lines with `=>` that commands before this one proved, their prices ([CachedLines]) and the rules of the operators
+/// that they proved (`CachedRules`), for all programs of one command:
 ///
 ///     h.program.lines_known = LineBooks.of(&m)     // before a line of [h] is decided,
 ///     LineBooks.give(&m)                           // and once what was proved can go to the file.
@@ -18,7 +18,7 @@ const file: [u8] = "/lines"
 // The folder of the checkout that has one that came with it.
 const shipped: [u8] = "/bootstrap/seed"
 
-/// The book of the command [m], one or none: a compiler without a digest of its prover has none, and neither has a
+/// The book of the command [m], one or none: a compiler without a digest of either prover has none, and neither has a
 /// command without a folder for its cache.
 ///
 /// The book lies in the room of [m] from the first call on. So whoever gives that memory back between two pieces of
@@ -32,14 +32,16 @@ export positional fn of(m: &Shell.Shell) -> &[CachedLines.Book] {
     let b = unsafe { &view_from_pointer(&[CachedLines.Book], m.lines, 1)[0] }
     let prover: [u8] = OwnCode.prover() else ""
     let price: [u8] = OwnCode.price() else ""
+    let rules: [u8] = OwnCode.rules() else ""
     b.by = CachedLines.Compiler(
       whole = m.room.copy(OwnCode.digest_of(OwnCode.program, "")),
       prover = m.room.copy(prover),
       price = m.room.copy(price),
+      rules = m.room.copy(rules),
     )
     let home = Checkouts.home(&m)
     let folder = m.cache_in(if home == "" then "" else m.room.joined([home, "/out"]))
-    if b.by.prover != "" and folder != "" and b.results.open(by = &m.system) {
+    if (b.by.prover != "" or b.by.rules != "") and folder != "" and b.results.open(by = &m.system) {
       b.results.folder = b.results.room.copy(folder)
       // Bytes that are not whole give nothing, and then each line is proved.
       let _ = b.results.read(m.read_cached(m.room.joined([folder, file])) else "", false)
@@ -54,7 +56,7 @@ export positional fn of(m: &Shell.Shell) -> &[CachedLines.Book] {
   return if all[0].results.is_open then all else []
 }
 
-/// Writes the lines that this command proved and the prices that it came to, for the next one, and notes whether one
+/// Writes the lines and rules that this command proved and the prices that it came to, for the next one, and notes whether one
 /// that was held against what was kept differed. It does nothing where there is nothing new.
 export positional fn give(m: &Shell.Shell) {
   if unsafe { m.lines == null } { return }
@@ -72,6 +74,13 @@ export positional fn give(m: &Shell.Shell) {
     b.anew = 0
     b.priced = 0
     b.weighed = 0
+    if b.rules_known != 0 or b.rules_proved != 0 {
+      let known = m.room.decimal(b.rules_known)
+      let proved = m.room.decimal(b.rules_proved)
+      Shell.warn(m.room.joined(["cache: rules: ", known, " known to hold, ", proved, " proved again\n"]))
+    }
+    b.rules_known = 0
+    b.rules_proved = 0
   }
   ResultFiles.give(&m, &b.results, file)
 }
