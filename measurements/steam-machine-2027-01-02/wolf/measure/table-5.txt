@@ -1,0 +1,21 @@
+Measured on AMD Custom CPU 1772, on its processor 0, which the system ranks at 196 where this machine has 144 to 196,
+in cycles of the core (APERF, read by `rdpru`). The time-stamp counter counts 3.19 GHz. The system did not let the thread run before others.
+The code is for the upper target.
+A call takes what a loop of 2n calls takes more than one of n. `empty` is the same loop around a function that does
+nothing, and for calls that wait around one that gives its first argument back. `net` is a call without
+that.
+The events are those of the code alone, without the empty loop: `guessed wrong` are jumps, `cache fills` lines that a
+load or a store waited for, and `held up` loads that needed a store before them which had only a part of their bytes.
+
+cycles a call                                  empty     net   empty     net     net  passes  layouts
+                                               alone           waiting         longest
+SweptWolf.short_length usual                    5.00    4.00    5.25   38.65    4.00  0.01 %  1.43 %
+SweptWolf.library_length usual                  5.00    4.00    5.24   39.45    4.00  0.00 %  1.25 %
+SweptWolf.walk_by_loop usual                    5.00    0.00    5.10    3.55    0.00  0.00 %  5.50 %
+SweptWolf.walk_by_each usual                    5.00    0.00    5.09    3.19    0.00  0.00 %  5.40 %
+
+4 rows. Two passes of a row differ by 0.00 % in the middle row and by 0.01 % at most.
+Another run may lie 3.41 % from this one in the middle row, 5.50 % in 1 of 20 and 5.50 % at most, by how far the places of a row are apart.
+Of 4288 samples 186 were thrown away: 0 in which the thread did not run all the time,
+0 in which the system moved it or mended a page, 128 in which the core changed its frequency, 1 in which twice the calls took no longer,
+and 57 beside which the core did other work: a loop of empty calls took longer there.

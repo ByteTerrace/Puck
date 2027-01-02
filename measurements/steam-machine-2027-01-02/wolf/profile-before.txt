@@ -1,0 +1,11 @@
+Functions of: ticks (29108 samples)
+   48.4 %  Howls.tick
+   34.9 %  Wolf.tick
+    7.1 %  Headings.from_angle
+    5.5 %  Wolf.unit
+    0.6 %  ([vdso])
+    0.5 %  Sha256.compress_sha_ni
+    0.4 %  Scheduler.turn
+    0.2 %  Scheduler.next_instant
+
+world wolf a8d69f7f: 1200000 ticks took 23607 ns each, and the slowest 303039

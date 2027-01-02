@@ -1,0 +1,6 @@
+$ out/gen2/puckc link tests/systemtrials/promises.puck tests/systemtrials/childpromises.puck tests/systemtrials/systemtrials.puck --platform linux --out-file out/st --cache-at out/k/st
+(the last lines of 16)
+               Service runtime: 538ms
+             CPU time consumed: 1.281s
+                   Memory peak: 128.8M (swap: 0B)
+== exit 0

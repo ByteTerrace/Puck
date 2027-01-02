@@ -1,0 +1,40 @@
+/// What two lines of the sweep cost: the length of a vector that is known to be short, and a walk over one set bit.
+module SweptWolf
+import Bits
+import Vectors
+
+/// The length as Wolf had it in its line.
+export fn short_length(v: fixed64x3 in -128..=128) -> fixed64 { return sqrt(v.x * v.x + v.y * v.y + v.z * v.z) }
+
+workload(v: fixed64x3 in -128..=128) { short_length(v = v) }
+
+/// The same by the library.
+export fn library_length(v: fixed64x3 in -128..=128) -> fixed64 { return Vectors.magnitude(v = v) }
+
+property(v: fixed64x3 in -128..=128) { short_length(v = v) == library_length(v = v) }
+
+workload(v: fixed64x3 in -128..=128) { library_length(v = v) }
+
+/// The sum of the places of the set bits, as the scheduler walked them.
+export fn walk_by_loop(of: u64) -> u32 {
+  var sum: u32 = 0
+  var rest = of
+  while rest != 0 bound 64 {
+    wrap(sum += tzcnt(rest) & 63)
+    rest = rest & (rest - 1)
+  }
+  return sum
+}
+
+workload(at: u32 in 0..64) { walk_by_loop(of = 1u64 << at) }
+
+/// The same by the library.
+export fn walk_by_each(of: u64) -> u32 {
+  var sum: u32 = 0
+  Bits.each(of = of, do = (bit) { wrap(sum += bit) })
+  return sum
+}
+
+property(of: u64) { walk_by_loop(of = of) == walk_by_each(of = of) }
+
+workload(at: u32 in 0..64) { walk_by_each(of = 1u64 << at) }

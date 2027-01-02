@@ -1,0 +1,28 @@
+cold-middle-1 exit 0 |  Service runtime: 1min 10.643s  Memory peak: 4.6G (swap: 0B) 
+   indexer 00 ms cpu, 46375 to 69000 mC, at 09:26:12
+cold-now-1 exit 0 |  Service runtime: 1min 1.733s  Memory peak: 4.2G (swap: 0B) 
+   indexer 00 ms cpu, 68750 to 69125 mC, at 09:27:13
+cold-middle-2 exit 0 |  Service runtime: 1min 10.492s  Memory peak: 4.6G (swap: 0B) 
+   indexer 00 ms cpu, 68875 to 69000 mC, at 09:28:24
+cold-now-2 exit 0 |  Service runtime: 1min 1.879s  Memory peak: 4.2G (swap: 0B) 
+   indexer 00 ms cpu, 68750 to 69375 mC, at 09:29:26
+cold-middle-3 exit 0 |  Service runtime: 1min 10.971s  Memory peak: 4.6G (swap: 0B) 
+   indexer 00 ms cpu, 69125 to 68375 mC, at 09:30:37
+cold-now-3 exit 0 |  Service runtime: 1min 2.886s  Memory peak: 4.2G (swap: 0B) 
+   indexer 00 ms cpu, 68125 to 68500 mC, at 09:31:40
+ src/std/text/texts.puck | 2 +-
+body-middle-1 exit 0 |  Service runtime: 48.460s  Memory peak: 4.5G (swap: 0B) 
+   indexer 00 ms cpu, 68125 to 63875 mC, at 09:32:29
+body-now-1 exit 0 |  Service runtime: 41.562s  Memory peak: 4.1G (swap: 0B) 
+   indexer 00 ms cpu, 63625 to 64250 mC, at 09:33:10
+body-middle-2 exit 0 |  Service runtime: 49.033s  Memory peak: 4.5G (swap: 0B) 
+   indexer 00 ms cpu, 64000 to 63375 mC, at 09:33:59
+body-now-2 exit 0 |  Service runtime: 41.016s  Memory peak: 4.1G (swap: 0B) 
+   indexer 00 ms cpu, 63125 to 63875 mC, at 09:34:40
+body-middle-3 exit 0 |  Service runtime: 49.058s  Memory peak: 4.5G (swap: 0B) 
+   indexer 00 ms cpu, 63625 to 63750 mC, at 09:35:30
+body-now-3 exit 0 |  Service runtime: 41.171s  Memory peak: 4.1G (swap: 0B) 
+   indexer 00 ms cpu, 63375 to 63375 mC, at 09:36:11
+report-now exit 0 |  Service runtime: 41.540s  Memory peak: 4.2G (swap: 0B) 
+   indexer 00 ms cpu, 63125 to 63750 mC, at 09:36:52
+finished

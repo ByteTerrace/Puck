@@ -1,0 +1,9 @@
+$ out/gen2/puckc states --cache-at out/k/states
+(the last lines of 9840)
+5 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold (5 reached memory that a caller cannot name, as it lies too deep or behind a late parameter). `puckc check .. --unjudged` lists them.
+5 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold (5 reached memory that a caller cannot name, as it lies too deep or behind a late parameter). `puckc check .. --unjudged` lists them.
+all 37 worlds end in the state that spec/states.txt says, as machine code, as both forms of WebAssembly, and with each tick played twice
+               Service runtime: 3min 55.297s
+             CPU time consumed: 12min 3.591s
+                   Memory peak: 3.2G (swap: 0B)
+== exit 0

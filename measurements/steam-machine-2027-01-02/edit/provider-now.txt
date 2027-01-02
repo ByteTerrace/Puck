@@ -1,0 +1,11 @@
+$ ../r-now/out/gen2/puckc check --program puckc --cache-at .worktrees/r-edit/out/kc/q --cache-report
+cache: .worktrees/r-edit/out/kc/q, 968 files to check, 0 known as right, 997 to read for that, 0 only for what they learned, 1 new texts
+329 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold (309 took more work than the check does on one function, 6000; 23 reached memory that a caller cannot name, as it lies too deep or behind a late parameter). `puckc check .. --unjudged` lists them.
+No check failed, but not every block ran every way. Ran 2582 examples, checked 1165 `property` tests and 252 `identity` blocks. All the others ran in the interpreter and as native code, all of it for ISA 2 too. 34 blocks were not run both ways, at src/std/collections/undologs.puck:464, src/std/crypto/p384.puck:487, src/std/hashing/sha384.puck:387, src/std/maths/fits.puck:302, src/std/motion/drives.puck:173 and 29 more: the interpreter gives a call up after 10000000 steps, so only the machine code ran to the end. 299 blocks ran both ways for some of their inputs only, at src/std/collections/atomicbitsets.puck:917, src/std/collections/graphs.puck:1081, src/std/collections/grids.puck:353, src/std/collections/grids.puck:405, src/std/collections/grids.puck:651 and 294 more: the interpreter gives a call up after 10000000 steps, so only the machine code ran the others. All inputs were tried for 321 of the 1417 `property` and `identity` blocks.
+cache: 274 lines with `=>` known to hold, 0 decided anew
+cache: 254 prices of lines known, 0 weighed anew
+cache: 11856 runs of blocks known to hold, 0 made anew, 141 that cannot be kept
+               Service runtime: 41.559s
+             CPU time consumed: 2min 15.293s
+                   Memory peak: 4.1G (swap: 0B)
+== exit 0

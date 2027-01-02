@@ -1,0 +1,8 @@
+$ out/gen2/puckc check --program host-linux --cache-at out/k/host-linux
+(the last lines of 1593)
+2 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold (1 took more work than the check does on one function, 6000; 1 reached memory that a caller cannot name, as it lies too deep or behind a late parameter). `puckc check .. --unjudged` lists them.
+No check failed, but not every block ran every way. Ran 1531 examples, checked 1033 `property` tests and 252 `identity` blocks. All the others ran in the interpreter and as native code, all of it for ISA 2 too. 20 blocks were not run both ways, at src/std/collections/undologs.puck:464, src/std/crypto/p384.puck:487, src/std/hashing/sha384.puck:387, src/std/maths/fits.puck:302, src/std/motion/drives.puck:173 and 15 more: the interpreter gives a call up after 10000000 steps, so only the machine code ran to the end. 210 blocks ran both ways for some of their inputs only, at src/std/collections/atomicbitsets.puck:917, src/std/collections/graphs.puck:1081, src/std/collections/grids.puck:353, src/std/collections/grids.puck:405, src/std/collections/grids.puck:651 and 205 more: the interpreter gives a call up after 10000000 steps, so only the machine code ran the others. All inputs were tried for 280 of the 1285 `property` and `identity` blocks.
+               Service runtime: 46.640s
+             CPU time consumed: 2min 59.361s
+                   Memory peak: 2.6G (swap: 0B)
+== exit 0

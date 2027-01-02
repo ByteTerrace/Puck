@@ -1,0 +1,46 @@
+NOW after the body edit, one traced run. Stages: begin, seconds, name
+   0.00   41.51 puckc check
+   0.34    8.68 read
+   9.02    0.67 check
+   9.69    0.00 open the steps
+   9.69    0.25 what is asked
+   9.94    2.68 steps
+  12.61    0.03 steps of the lines
+  12.64    1.70 verify
+  14.35   12.44 rules
+  26.79    0.89 run the blocks
+  27.67    0.09 lines
+  27.77    7.88 passes
+  35.65    0.31 structs and jumps
+  35.96    1.62 link
+  37.59    0.30 run the blocks as machine code
+  37.89    0.31 structs and jumps
+  38.20    2.90 link
+  41.09    0.42 run the blocks as machine code
+
+Rules of the operators, seconds on one thread, the longest twelve of 125
+  9.86 src/std/maths/operatorrules.puck:11 rule 71
+  8.85 src/std/maths/operatorrules.puck:11 rule 72
+  3.62 src/std/maths/operatorrules.puck:11 rule 50
+  3.10 src/std/maths/operatorrules.puck:11 rule 70
+  2.86 src/std/maths/operatorrules.puck:11 rule 51
+  2.09 src/std/maths/operatorrules.puck:11 rule 69
+  2.01 src/std/maths/operatorrules.puck:11 rule 15
+  1.97 src/std/maths/operatorrules.puck:11 rule 33
+  1.39 src/std/maths/operatorrules.puck:11 rule 47
+  1.35 src/std/maths/operatorrules.puck:11 rule 16
+  1.04 src/std/maths/operatorrules.puck:11 rule 62
+  0.81 src/std/maths/operatorrules.puck:11 rule 106
+
+Pieces by kind, and how many of them say that they were kept
+summary    1582      0
+proof     29016      0
+body      23046      0
+check      4512    861
+steps     29993      0
+passes    38091      0
+code      45097      0
+block      3999   3744
+native     7998   7906
+line        274    274
+rule        125      0

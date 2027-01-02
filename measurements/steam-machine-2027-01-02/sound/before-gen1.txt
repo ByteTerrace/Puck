@@ -1,0 +1,8 @@
+$ bootstrap/seed/puckc seed --make out/gen1
+(the last lines of 6642)
+332 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold (312 took more work than the check does on one function, 6000; 22 reached memory that a caller cannot name, as it lies too deep or behind a late parameter). `puckc check .. --unjudged` lists them.
+331 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold (312 took more work than the check does on one function, 6000; 21 reached memory that a caller cannot name, as it lies too deep or behind a late parameter). `puckc check .. --unjudged` lists them.
+               Service runtime: 45.131s
+             CPU time consumed: 2min 38.558s
+                   Memory peak: 1.1G (swap: 0B)
+== exit 0

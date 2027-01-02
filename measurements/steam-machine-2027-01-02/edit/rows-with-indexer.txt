@@ -1,0 +1,4 @@
+cold-middle-1 exit 0 |  Service runtime: 1min 23.817s  Memory peak: 4.6G (swap: 0B) 
+   indexer 77010 ms cpu, 62625 to 76250 mC, at 09:23:20
+cold-now-1 exit 0 |  Service runtime: 1min 15.875s  Memory peak: 4.2G (swap: 0B) 
+   indexer 69870 ms cpu, 76000 to 71250 mC, at 09:24:36

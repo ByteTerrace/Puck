@@ -1,0 +1,7 @@
+$ out/st out/w-st
+(the last lines of 201)
+192 held, 0 did not.
+               Service runtime: 4.738s
+             CPU time consumed: 5.165s
+                   Memory peak: 976M (swap: 0B)
+== exit 0

@@ -1,0 +1,12 @@
+$ out/gen2/puckc check --each cases --cache-at out/k/cases
+(the last lines of 14)
+No program of 2932 said or did otherwise than it should, but not every block ran every way.
+31 of them are wishes (`missing/`), refused as said there.
+Their blocks ran as native code for ISA 1 and ISA 2.
+29 of them have functions that were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold. `puckc check <file>` says why, and `--unjudged` which they are.
+22 of them have blocks that were not run both ways. `puckc check <file>` names them and says why.
+46 of them have blocks that ran both ways for some of their inputs only. `puckc check <file>` names them and says why.
+               Service runtime: 4min 22.965s
+             CPU time consumed: 25min 54.059s
+                   Memory peak: 1.7G (swap: 0B)
+== exit 0

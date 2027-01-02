@@ -1,0 +1,8 @@
+$ out/gen1/puckc seed --make out/gen2
+(the last lines of 6384)
+330 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold (309 took more work than the check does on one function, 6000; 24 reached memory that a caller cannot name, as it lies too deep or behind a late parameter). `puckc check .. --unjudged` lists them.
+329 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold (309 took more work than the check does on one function, 6000; 23 reached memory that a caller cannot name, as it lies too deep or behind a late parameter). `puckc check .. --unjudged` lists them.
+               Service runtime: 44.432s
+             CPU time consumed: 2min 35.596s
+                   Memory peak: 1.1G (swap: 0B)
+== exit 0

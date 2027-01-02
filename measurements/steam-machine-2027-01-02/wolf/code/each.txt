@@ -1,0 +1,277 @@
+Bits.each'8abf813f2d1e8ba0, 946 bytes, with 0.5 % of the samples
+
+   Share    Offset  Instruction
+   0.0 %       0x0  push rbp
+               0x1  mov rbp, rsp
+   0.0 %       0x4  push rbx
+   0.0 %       0x5  push r12
+   0.0 %       0x7  push r13
+               0x9  push r14
+   0.0 %       0xb  push r15
+   0.0 %       0xd  sub rsp, 184
+              0x14  mov r13, rdi
+              0x17  mov qword ptr [rbp - 0x58], rdx
+   0.0 %      0x1b  mov qword ptr [rbp - 0x60], rcx
+   0.0 %      0x1f  mov qword ptr [rbp - 0x68], r8
+   0.0 %      0x23  mov rax, qword ptr [rbp + 0x10]
+              0x27  mov qword ptr [rbp - 0x70], rax
+   0.0 %      0x2b  mov rbx, qword ptr [rbp + 0x18]
+              0x2f  mov r14, qword ptr [rbp + 0x20]
+              0x33  mov r15, qword ptr [rbp + 0x28]
+
+src/std/maths/bits.puck:360  for _ in 0..popcount(of) {
+              0x37  popcnt rdi, r13
+              0x3c  mov qword ptr [rbp - 0x78], rdi
+   0.0 %      0x40  test rdi, rdi
+              0x43  je 0xf9
+
+src/node/scheduler.puck:5040  let i = b * block_worlds + bit
+              0x49  shl esi, 6  ; b * block_worlds: block_worlds = 64
+              0x4c  mov qword ptr [rbp - 0x80], rsi  ; b * block_worlds: block_worlds = 64
+
+src/node/scheduler.puck:4477  return if node.held.contains(i) and node.worlds[i].waits() then never else node.times[i]
+              0x50  lea r10, [rdx + 0x9f8820]
+              0x57  mov qword ptr [rbp - 0x88], r10
+
+src/node/scheduler.puck:5174  node.called.add(w.index)
+              0x5e  lea r11, [rdx + 0x9f9860]
+              0x65  mov qword ptr [rbp - 0x90], r11
+
+src/node/scheduler.puck:5045  if node.switching.contains(i) { switch_on_time(host, &node, &w) }
+              0x6c  lea r12, [rdx + 0x9f9658]
+              0x73  mov qword ptr [rbp - 0x98], r12
+
+src/node/scheduler.puck:5046  if not edit and length(tape(&w)) == 0 {
+              0x7a  xor r12d, r12d
+              0x7d  xor r9d, 1
+              0x81  mov qword ptr [rbp - 0xa0], r9
+
+src/std/maths/bits.puck:362  do(bit = tzcnt(left) & (word - 1))
+              0x88  tzcnt rcx, r13
+              0x8d  and rcx, 63  ; tzcnt(left) & (word - 1): word = bits(u64)
+              0x91  mov ecx, ecx
+
+src/node/scheduler.puck:5040  let i = b * block_worlds + bit
+              0x93  add ecx, dword ptr [rbp - 0x80]  ; b * block_worlds + bit: block_worlds = 64
+              0x96  mov qword ptr [rbp - 0xa8], rcx  ; b * block_worlds + bit: block_worlds = 64
+
+src/std/collections/atomicbitsets.puck:185  return word(of = &of, at = number / word_bits) & BitWords.bit(number) != 0
+              0x9d  mov rax, rcx
+              0xa0  shr eax, 6  ; number / word_bits: word_bits = BitWords.word_bits, BitWords.word_bits = bits(u64)
+              0xa3  mov qword ptr [rbp - 0xb0], rax  ; number / word_bits: word_bits = BitWords.word_bits, BitWords.word_bits = bits(u64)
+              0xaa  mov rdi, qword ptr [rbp - 0x88]  ; word(of = &of, at = number / word_bits): word_bits = BitWords.word_bits, BitWords.word_bits = bits(u64)
+              0xb1  mov rsi, rax
+              0xb4  call AtomicBitSets.word'fe519b924bb8368c
+
+src/std/collections/bitwords.puck:125  export positional fn bit(number: u32) -> u64 { return 1 << offset(number) }
+              0xb9  mov r10d, 1
+              0xbf  mov r11, qword ptr [rbp - 0xa8]
+   0.0 %      0xc6  shlx rsi, r10, r11
+
+src/node/scheduler.puck:4477  return if node.held.contains(i) and node.worlds[i].waits() then never else node.times[i]
+              0xcb  test rax, rsi
+              0xce  jne 0x114
+              0xd0  mov r10, qword ptr [rbp - 0x58]
+              0xd4  mov rcx, qword ptr [r10 + 8*r11 + 0x9f9e88]
+              0xdc  cmp qword ptr [rbp - 0x60], rcx
+              0xe0  jne 0xea
+              0xe2  cmp ebx, 0x1000
+              0xe8  jne 0x14a
+              0xea  add r12, 1
+              0xee  blsr r13, r13
+              0xf3  cmp r12, qword ptr [rbp - 0x78]
+              0xf7  jb 0x88
+              0xf9  mov rax, rbx
+              0xfc  mov rdx, r14
+              0xff  mov rcx, r15
+             0x102  add rsp, 184
+             0x109  pop r15
+   0.0 %     0x10b  pop r14
+   0.0 %     0x10d  pop r13
+   0.0 %     0x10f  pop r12
+             0x111  pop rbx
+             0x112  pop rbp
+             0x113  ret
+             0x114  imul rcx, r11, 2552
+             0x11b  mov r10, qword ptr [rbp - 0x58]
+             0x11f  lea rdi, [r10 + rcx]
+             0x123  mov qword ptr [rbp - 0x38], rsi
+             0x127  call waits
+             0x12c  mov rsi, qword ptr [rbp - 0x38]
+             0x130  test eax, eax
+             0x132  je 0x13d
+             0x134  mov rcx, -1  ; never = 0xffffffffffffffff
+             0x13b  jmp 0xdc
+
+src/node/scheduler.puck:5042  if node.next_due(i) == next and count != worlds_most and not is_played(host, &node, &w) {
+             0x13d  mov r10, qword ptr [rbp - 0x58]  ; worlds_most = Boots.worlds_most, Boots.worlds_most = Identities.worlds_most, Identities.worlds_most = 409
+             0x141  mov r11, qword ptr [rbp - 0xa8]  ; worlds_most = Boots.worlds_most, Boots.worlds_most = Identities.worlds_most, Identities.worlds_most = 409
+             0x148  jmp 0xd4
+
+src/node/scheduler.puck:5041  let w = &node.worlds[i]
+             0x14a  mov r10, qword ptr [rbp - 0xa8]
+             0x151  imul rcx, r10, 2552
+             0x158  mov r11, qword ptr [rbp - 0x58]
+             0x15c  lea rcx, [r11 + rcx]
+
+src/node/scheduler.puck:863  positional fn tape(w: &World) -> [u8] { return w.tape.bytes_in() }
+             0x160  mov rdi, qword ptr [rcx + 0x828]
+             0x167  mov r8, qword ptr [rcx + 0x830]
+             0x16e  mov qword ptr [rbp - 0x40], rcx
+             0x172  mov qword ptr [rbp - 0x38], rsi
+             0x176  mov rsi, r8
+             0x179  call bytes_in
+             0x17e  mov rcx, qword ptr [rbp - 0x40]
+             0x182  mov rsi, qword ptr [rbp - 0x38]
+
+src/node/scheduler.puck:5042  if node.next_due(i) == next and count != worlds_most and not is_played(host, &node, &w) {
+             0x186  test rdx, rdx
+             0x189  je 0x276
+
+src/node/scheduler.puck:3488  if play == 0 or w.played < play { return false }
+             0x18f  mov rdi, qword ptr [rcx + 0x1a0]
+             0x196  cmp rdi, rdx
+             0x199  jb 0x26d
+
+src/node/scheduler.puck:3489  node.become(&w, .dormant)
+             0x19f  mov qword ptr [rbp - 0x50], rdi
+             0x1a3  mov qword ptr [rbp - 0x48], rdx
+             0x1a7  mov rdi, qword ptr [rbp - 0x58]
+             0x1ab  mov rsi, rcx
+             0x1ae  mov edx, 3
+             0x1b3  call become
+             0x1b8  mov rdi, qword ptr [rbp - 0x50]
+             0x1bc  mov rdx, qword ptr [rbp - 0x48]
+             0x1c0  mov rcx, qword ptr [rbp - 0x40]
+             0x1c4  mov rsi, qword ptr [rbp - 0x38]
+
+src/node/scheduler.puck:5174  node.called.add(w.index)
+             0x1c8  mov r8d, dword ptr [rcx]
+             0x1cb  mov rdi, qword ptr [rbp - 0x90]
+             0x1d2  mov rsi, r8
+             0x1d5  call AtomicBitSets.add'fe519b924bb8368c
+             0x1da  mov rdi, qword ptr [rbp - 0x50]
+             0x1de  mov rdx, qword ptr [rbp - 0x48]
+             0x1e2  mov rcx, qword ptr [rbp - 0x40]
+             0x1e6  mov rsi, qword ptr [rbp - 0x38]
+
+src/node/scheduler.puck:5175  ring_worker(host, &node)
+             0x1ea  mov rdi, qword ptr [rbp - 0x68]
+             0x1ee  mov rsi, qword ptr [rbp - 0x58]
+             0x1f2  call ring_worker
+             0x1f7  mov rdi, qword ptr [rbp - 0x50]
+             0x1fb  mov rdx, qword ptr [rbp - 0x48]
+             0x1ff  mov rcx, qword ptr [rbp - 0x40]
+             0x203  mov rsi, qword ptr [rbp - 0x38]
+
+src/node/scheduler.puck:768  positional fn log_world(host: Host, w: &World, text: [u8]) { say(host, &w, "$", 0, 0, text, "", "") }
+             0x207  mov rdi, qword ptr [rbp - 0x68]
+             0x20b  mov rsi, rcx
+             0x20e  mov ecx, 1
+             0x213  lea rdx, [rip + 'text09fc96082d34c2df]
+             0x21a  xor r8d, r8d
+             0x21d  xor r9d, r9d
+             0x220  lea r10, [rip + 'text7434a13c7c66ecb0]
+             0x227  mov qword ptr [rsp], r10
+             0x22b  mov qword ptr [rsp + 0x8], 37
+             0x234  mov qword ptr [rsp + 0x10], 0
+             0x23d  mov qword ptr [rsp + 0x18], 0
+             0x246  mov qword ptr [rsp + 0x20], 0
+             0x24f  mov qword ptr [rsp + 0x28], 0
+             0x258  call say
+             0x25d  mov rdi, qword ptr [rbp - 0x50]
+             0x261  mov rdx, qword ptr [rbp - 0x48]
+             0x265  mov rcx, qword ptr [rbp - 0x40]
+             0x269  mov rsi, qword ptr [rbp - 0x38]
+             0x26d  cmp rdi, rdx
+             0x270  jae 0xea
+
+src/node/scheduler.puck:5043  node.ticking[count] = i
+             0x276  mov r10, qword ptr [rbp - 0x58]
+             0x27a  mov r11, qword ptr [rbp - 0xa8]
+             0x281  mov dword ptr [r10 + 4*rbx + 0xcea47c], r11d
+
+src/std/collections/atomicbitsets.puck:185  return word(of = &of, at = number / word_bits) & BitWords.bit(number) != 0
+             0x289  mov qword ptr [rbp - 0x40], rcx  ; word(of = &of, at = number / word_bits): word_bits = BitWords.word_bits, BitWords.word_bits = bits(u64)
+             0x28d  mov qword ptr [rbp - 0x38], rsi  ; word(of = &of, at = number / word_bits): word_bits = BitWords.word_bits, BitWords.word_bits = bits(u64)
+             0x291  mov rdi, qword ptr [rbp - 0x98]  ; word(of = &of, at = number / word_bits): word_bits = BitWords.word_bits, BitWords.word_bits = bits(u64)
+             0x298  mov rsi, qword ptr [rbp - 0xb0]  ; word(of = &of, at = number / word_bits): word_bits = BitWords.word_bits, BitWords.word_bits = bits(u64)
+             0x29f  call AtomicBitSets.word'fe519b924bb8368c
+             0x2a4  mov rcx, qword ptr [rbp - 0x40]  ; word(of = &of, at = number / word_bits): word_bits = BitWords.word_bits, BitWords.word_bits = bits(u64)
+             0x2a8  mov rsi, qword ptr [rbp - 0x38]  ; word(of = &of, at = number / word_bits): word_bits = BitWords.word_bits, BitWords.word_bits = bits(u64)
+
+src/node/scheduler.puck:5045  if node.switching.contains(i) { switch_on_time(host, &node, &w) }
+             0x2ac  test rsi, rax
+             0x2af  je 0x2c5
+             0x2b1  mov rdi, qword ptr [rbp - 0x68]
+             0x2b5  mov rsi, qword ptr [rbp - 0x58]
+             0x2b9  mov rdx, rcx
+             0x2bc  call switch_on_time
+             0x2c1  mov rcx, qword ptr [rbp - 0x40]
+
+src/node/scheduler.puck:5046  if not edit and length(tape(&w)) == 0 {
+             0x2c5  cmp dword ptr [rbp - 0xa0], 0
+             0x2cc  je 0x3aa
+
+src/node/scheduler.puck:863  positional fn tape(w: &World) -> [u8] { return w.tape.bytes_in() }
+             0x2d2  mov rdi, qword ptr [rcx + 0x828]
+             0x2d9  mov rsi, qword ptr [rcx + 0x830]
+             0x2e0  mov qword ptr [rbp - 0x40], rcx
+             0x2e4  call bytes_in
+             0x2e9  mov rcx, qword ptr [rbp - 0x40]
+
+src/node/scheduler.puck:5046  if not edit and length(tape(&w)) == 0 {
+             0x2ed  test rdx, rdx
+             0x2f0  jne 0x3aa
+
+src/node/scheduler.puck:5047  t = max(t, sat(w.tick + 1))
+             0x2f6  mov rsi, qword ptr [rcx + 0x140]
+
+src/node/scheduler.puck:5048  for way in 0..max(node.beside, 1) { if i == node.homes[way] { homes = homes | (1 << way) } }
+             0x2fd  mov rax, qword ptr [rbp - 0x58]
+             0x301  mov edi, dword ptr [rax + 0xcea448]
+             0x307  xor r8d, r8d
+             0x30a  cmp edi, 2
+             0x30d  mov r10d, 1
+             0x313  cmovb rdi, r10
+             0x317  nop dword ptr [rax + rax]
+             0x31f  nop dword ptr [rax + rax]
+             0x327  nop dword ptr [rax + rax]
+             0x32f  nop dword ptr [rax + rax]
+             0x337  nop dword ptr [rax + rax]
+             0x33f  nop
+             0x340  mov rax, qword ptr [rbp - 0x58]
+   0.0 %     0x344  mov r10, qword ptr [rbp - 0xa8]
+             0x34b  cmp r10d, dword ptr [rax + 4*r8 + 0xcea438]
+             0x353  jne 0x362
+             0x355  mov eax, 1
+             0x35a  shlx r9d, eax, r8d
+             0x35f  or r15d, r9d
+             0x362  add r8d, 1
+             0x366  cmp r8d, edi
+             0x369  jb 0x340
+
+src/node/scheduler.puck:5049  if length(w.answers_of()) != 0 {
+             0x36b  mov qword ptr [rbp - 0x38], rsi
+             0x36f  mov rdi, rcx
+   0.0 %     0x372  call answers_of
+             0x377  mov rsi, qword ptr [rbp - 0x38]
+             0x37b  test rdx, rdx
+             0x37e  je 0x394
+
+src/node/scheduler.puck:5050  node.asked.add(i)
+             0x380  mov rdi, qword ptr [rbp - 0x70]
+             0x384  mov rsi, qword ptr [rbp - 0xa8]
+             0x38b  call AtomicBitSets.add'fe519b924bb8368c
+             0x390  mov rsi, qword ptr [rbp - 0x38]
+
+src/node/scheduler.puck:5047  t = max(t, sat(w.tick + 1))
+             0x394  add rsi, 1
+             0x398  mov rax, -1
+             0x39f  cmovb rsi, rax
+             0x3a3  cmp rsi, r14
+             0x3a6  cmovae r14, rsi
+
+src/std/maths/bits.puck:363  left = left & wrap(left - 1)
+             0x3aa  add ebx, 1
+             0x3ad  jmp 0xea
