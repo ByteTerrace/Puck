@@ -5,8 +5,8 @@
 /// types that the version puts in place of those that the function leaves open. What the check of a function learned
 /// and the numbers of types do not stand in them, so they hold in another program too.
 ///
-/// The checks that failed are not among them. Who makes the code looks at them where the walk is made, and keeps nothing
-/// where one is a fault.
+/// The checks that failed are not among them. Who makes the code looks at them where the walk is made, and keeps
+/// nothing where one is a fault.
 module KeptFacts
 import Arenas
 import Bounds
