@@ -88,7 +88,7 @@ seed 7
 4+14000 release 2 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
 4+14000 release 3 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
 4+14000 release 4 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
-4+15000 holds gloves 4542fa6faee16517360d80ebc8d0da41
+4+15000 holds gloves 2d8838b7dc242ae277a83eaa9b9bd59e
 5 touch 0 move 80 400
 5 touch 1 move 180 400
 5 touch 2 move 280 400
@@ -153,6 +153,6 @@ seed 7
 7+14000 release 3 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
 7+14000 release 4 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
 8 key backspace
-9 holds gloves b177306a7716695a2bbd0f6d8e3eacf9
-256 holds gloves fba05c933eabfc48e4665278b66f6751
+9 holds gloves a8fe4b6458b59c203b0351a7f46457dd
+256 holds gloves 331119d68b4d2cf2eb75c1f44e16f6d4
 256 end
