@@ -8,6 +8,8 @@ interface Startup {
 
   /// Whose rules the paths go by, and whose numbers say why something was refused.
   fn rules() -> Paths.Rules node
+  /// What `puckc link --platform` calls the system that this program runs on.
+  fn system() -> [u8] node
   /// The word of the command line that begins at [from]. The first one, from 0 on, is what the program was called.
   unsafe fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word node
   /// What a variable that is not there gives is refused with a number for `absent`. An empty one is there.

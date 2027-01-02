@@ -244,7 +244,7 @@ positional fn made(w: &Work) -> bool {
   w.has_effects = Texts.contains(text = w.text, part = "do: &Requests.Wants(")
   w.begins = Texts.contains(text = w.text, part = "export fn begin(")
   w.made = w.p.room.joined([w.out, "/made"])
-  if not FileSystem.create_folders(w.made, .stored, &w.why) { return false }
+  if not FileSystem.create_folders(w.made, .visible, &w.why) { return false }
   // Create the font first, because the drawn targets measure text with it.
   let letters = w.p.room.joined([w.made, "/", w.name, "_letters.puck"])
   let font_name = Paths.name_of(w.letters)
@@ -348,8 +348,8 @@ positional fn bake_pictures(w: &Work) -> bool {
       return false
     }
     let target = room.joined([w.out, "/", src])
-    if not FileSystem.create_folders(Paths.folder_of(target), .stored, &w.why)
-        or not FileSystem.write(target, raw, .stored, FileSystem.How(), &w.why) {
+    if not FileSystem.create_folders(Paths.folder_of(target), .visible, &w.why)
+        or not FileSystem.write(target, raw, .visible, FileSystem.How(), &w.why) {
       return false
     }
     let offset = pixels.count
@@ -395,7 +395,7 @@ positional fn bake_pictures(w: &Work) -> bool {
   out.write("\n]\n")
   let path = room.joined([w.made, "/", w.name, "_pictures.puck"])
   let code = out.written() else { Console.write_error("the image module did not fit\n") return false }
-  return FileSystem.write(path, code, .stored, FileSystem.How(), &w.why)
+  return FileSystem.write(path, code, .visible, FileSystem.How(), &w.why)
 }
 
 // ---- Reading the module
@@ -570,7 +570,7 @@ positional fn written(w: &Work, path: [u8], form: [u8], font: [u8]) -> bool {
     room.push(&to, '\n')
   }
   if room.short { Console.write_error("not enough memory to fill the template\n") return false }
-  return FileSystem.write(path, to.used(), .stored, FileSystem.How(), &w.why)
+  return FileSystem.write(path, to.used(), .visible, FileSystem.How(), &w.why)
 }
 
 // A pair of braces can be part of the source. Only a known placeholder is replaced, even when its value is empty.
@@ -630,7 +630,7 @@ example {
 
 positional fn copied(w: &Work, from: [u8], name: [u8]) -> bool {
   let to = w.p.room.joined([w.out, "/", name])
-  return FileSystem.copy(from, to, 1 << 26, .stored, FileSystem.How(), &w.p.room, &w.why)
+  return FileSystem.copy(from, to, 1 << 26, .visible, FileSystem.How(), &w.p.room, &w.why)
 }
 
 // Compiles [module] with the modules that it needs into a program for the web or for this system.
@@ -656,7 +656,7 @@ positional fn linked(w: &Work, module: [u8], is_web: bool, to: [u8]) -> bool {
     room.push(&words, w.source)
     for one in w.others.used() { room.push(&words, one) }
   }
-  let platform: [u8] = if is_web then "web" else if Environment.is_windows() then "windows" else "linux"
+  let platform: [u8] = if is_web then "web" else Environment.system()
   for one in stack(["--platform", platform, "--out-file", to]) { room.push(&words, one) }
   if w.cores != "" { room.push(&words, "--cores") room.push(&words, w.cores) }
   if w.cache_at != "" { room.push(&words, "--cache-at") room.push(&words, w.cache_at) }
@@ -996,7 +996,7 @@ positional fn types(w: &Work) -> bool {
       )
     }
   }
-  return FileSystem.write(room.joined([w.out, "/", w.name, ".d.ts"]), to.used(), .stored, FileSystem.How(), &w.why)
+  return FileSystem.write(room.joined([w.out, "/", w.name, ".d.ts"]), to.used(), .visible, FileSystem.How(), &w.why)
 }
 
 // Returns the name of the enum of its messages to the page, which is the type of the member `what`.

@@ -158,7 +158,7 @@ entry(start: ptr) -> u32 {
   let bytes = view_as([u8], pixels)
   let file = Pngs.png(&p.room, bytes, wide, high, .red_first)
   if file == "" { Console.write_error("cannot encode the picture\n") return p.end(1) }
-  if FileSystem.write(name, file, .stored, FileSystem.How(), &why) { return p.end(0) }
+  if FileSystem.write(name, file, .visible, FileSystem.How(), &why) { return p.end(0) }
   for part in stack([why.path, ": ", p.reason(&why), "\n"]) { Console.write_error(part) }
   return p.end(1)
 }

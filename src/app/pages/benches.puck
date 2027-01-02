@@ -899,8 +899,8 @@ positional fn send_shop(b: &Bench, event: SiteWorkshop.Event, value: [u8], now: 
         SiteWorkshop.hear_build(model = &b.model, state = "building", do = &b.page_do)
         begin_world(&b, false, now)
       }
-      // The app has one compiler, which nobody changes.
-      ends_build, bundled, saves_compiler, saves_log, shares { }
+      // The app has one workshop and one compiler, which nobody changes.
+      ends_build, leads, saves_compiler, saves_log, shares { }
       edits {
         Editor.hear_reading(model = &b.editor, is = b.model.has_fingers and not one.is_yes)
         b.wants_keyboard = one.is_yes
