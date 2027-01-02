@@ -1048,6 +1048,7 @@ async function start() {
         editor.tell('down', why);
       };
       mine.onmessage = ({ data }) => {
+        if (server !== mine) return;
         if (data.kind === report) editor.tell('server', data.text);
         else if (data.text !== undefined) say(data.kind, data.text);
         else if (data.is_deep) over('The code is nested too deep for the language server in a browser');
@@ -1097,6 +1098,11 @@ async function start() {
       editor.tell('gathered');
     });
     on('shows', shown => { file = shown.file; list(); });
+    on('diagnostics', shown => {
+      if (shown.file !== file) return;
+      const root = '/worlds/' + worlds.get(picked).folder + '/';
+      note('diagnostics', file.startsWith(root) ? shown.text : '');
+    });
     const save_settings = text => { settings = text; kept.write([['/settings/editor', encode(text)]]); };
     const has_map = () => !/^map no$/m.test(settings);
     on('sets', ({ text }) => save_settings(text));
@@ -1106,6 +1112,7 @@ async function start() {
     // A command of `puckc`. What it changes in the sources counts as an edit, and what it writes under /out stays for
     // the next one. A run plays without a picture.
     const command = async line => {
+      const mine = turn;
       // What somebody types while it runs is newer than what it writes.
       const stamp_of = path => files.all.get(path)?.stamp, before = new Map([...files.all.keys()].map(path => [path, stamp_of(path)]));
       say(own_word, `puckc ${line}\n`);
@@ -1138,7 +1145,9 @@ async function start() {
             before.set(path, stamp_of(path));
           } else say(own_word, `${path} has a newer text, which stays\n`);
         }
-      }, undefined, tools?.active);
+      }, undefined, tools?.active, (kind, text) => {
+        if (mine === turn) say(kind, text);
+      });
       own.files.listeners.push(changed => made.worker.postMessage({ files: changed }));
       const code = await made.done;
       made_there.take(own.files.list());
