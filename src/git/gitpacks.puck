@@ -237,8 +237,7 @@ positional fn bucket_of(p: &Packs, nth: u32, first: u32 in 0..buckets, why: &Git
 positional fn position_of(names: [u8], id: GitIds.Id, naming: GitIds.Naming) -> u32 {
   let bytes = GitIds.bytes_of(naming)
   return clamp(Views.partition_of(count = length(names) / bytes, before = (at) {
-    let own = names[at * bytes..at * bytes + bytes] else { return false }
-    return GitIds.is_before(GitIds.read(own, naming), id)
+    if let own = names[at * bytes..at * bytes + bytes] then GitIds.is_before(GitIds.read(own, naming), id) else false
   }))
 }
 

@@ -325,7 +325,7 @@ fn put(w: &Block, kind: Devices.Kind, code: u16, value: i32) -> bool {
 // Tells the size of the picture, and what each key writes: the layout is that of the US, since the firmware has the
 // layouts of its console to itself.
 fn tell_screen(w: &Block) {
-  let size = i32(Bits.halves(low = w.height, high = w.width & 0x7FFF))
+  let size = i32(((w.width & 0x7FFF) << 16) | (w.height & 0xFFFF))
   if not w.put(kind = .window, code = u16(Devices.Told.size), value = size) { return }
   for place in UsLayout.first_place..UsLayout.last_place {
     let scalar = UsLayout.scalar_of(place = place, with_shift = false)

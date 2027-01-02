@@ -30,7 +30,7 @@ import Lists
 import Program
 import SplitMix64
 import SystemErrors
-import Tallies
+import TrialTallies
 import Texts
 
 /// How many cycles are drawn.
@@ -50,7 +50,7 @@ const most_functions: u32 = 4
 
 entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 26) } }
 
-struct Run { program: Program.Program puckc: [u8] folder: [u8] tally: Tallies.Tally why: SystemErrors.Failure }
+struct Run { program: Program.Program puckc: [u8] folder: [u8] tally: TrialTallies.Tally why: SystemErrors.Failure }
 
 // ---- A cycle
 
@@ -419,7 +419,7 @@ unsafe fn command(start: ptr) -> u32 {
   Console.write_number(refused.count)
   Console.write(" of which fault somewhere.\n")
   // The last line is what a landing reads, in the words of every trial program.
-  Console.write(r.tally.summary(stack([u8; Tallies.summary_bytes])))
+  Console.write(r.tally.summary(stack([u8; TrialTallies.summary_bytes])))
   return m.end(if r.tally.failed == 0 then 0 else 1)
 }
 

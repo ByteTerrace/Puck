@@ -123,8 +123,9 @@ positional fn fill(
   if c.branch != "" and own.name == "" {
     return GitTroubles.refuse(&why, .absent, "the server has no such branch", c.branch)
   }
-  let named = Texts.without_start(text = head.target, front = front) else "main"
-  let branch = if c.branch != "" then c.branch else named
+  let named: [u8]? = Texts.without_start(text = head.target, front = front)
+  let is_named = named != none
+  let branch = if c.branch != "" then c.branch else (named else "main")
   let full = s.room.joined(stack([front, branch]))
   if not GitRefs.is_name(full) or branch == "HEAD" {
     return GitTroubles.refuse(&why, .refused, "no branch can have this name", branch)

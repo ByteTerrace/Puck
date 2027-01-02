@@ -148,5 +148,5 @@ export positional fn write(g: &Games.Game, to: &Texts.Writer, tic: u32, shows: b
 }
 
 example {
-  fold(basis, 0) == 0x4B95F515 and fold(basis, 1) == 0xFB69B604
+  fold(Fnv.start32, 0) == 0x4B95F515 and fold(Fnv.start32, 1) == 0xFB69B604
 }

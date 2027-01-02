@@ -108,7 +108,7 @@ export positional fn others(
   j.room.push_all(&all, "/made-up/change?from=")
   let values = stack([repository, branch, file, how, by])
   let names = stack(["repository", "branch", "path", "how", "who"])
-  for i in 0..5 { Urls.push_pair(j.room, &all, names[i], values[i]) }
+  for i in 0..5 { Urls.push_pair(&j.room, &all, names[i], values[i]) }
   let request = stack(HttpRequests.Request(message = Http.Request(method = "POST", url = all.used(), body = text)))
   let response = stack(HttpRequests.Response)
   if not HttpRequests.send(&j, &request, &response) { return GitIds.Id() }

@@ -1261,7 +1261,7 @@ positional fn can_copy(c: &Writing.Writer, whole: u32, reads_only: bool, one: u3
     Dispatching.no_value(&c, one)
     return false
   }
-  if Settling.is_bound(&c, Constructing.cell_of(&c, whole), one) { return false }
+  if Settling.is_bound(&c, c.s.cell_of(whole), one) { return false }
   if c.s.row(whole).traits & .peopled != .none {
     Settling.no_copy_of_people(&c, one)
     return false

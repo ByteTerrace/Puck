@@ -8,7 +8,7 @@ import Os
 import Network
 import Stands
 import Surroundings
-import Tallies
+import TrialTallies
 import TrialRuns
 
 entry(start: ptr) -> u32 {
@@ -38,7 +38,7 @@ entry(start: ptr) -> u32 {
     AzureTrials.leaves(&r)
   }
   side.begin()
-  let line = stack([u8; Tallies.summary_bytes])
+  let line = stack([u8; TrialTallies.summary_bytes])
   Surroundings.say(side.room.joined(["\n", r.tally.summary(line)]))
   return if r.tally.failed == 0 then 0 else 1
 }

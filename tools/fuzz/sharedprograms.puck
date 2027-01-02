@@ -262,7 +262,7 @@ positional fn draw_widths(p: &Program) -> Widths {
   let to: u32 in 1..=8 = 1u32 << p.drawn.below(4)
   let from: u32 in 1..=8 = 1u32 << p.drawn.below(4)
   let most = 1 + p.drawn.below(match p.drawn.below(4) { 0 { 20 } 1, 2 { 140 } 3 { widest_turns } })
-  let far = p.drawn.one_of(distances) else 0
+  let far = distances[p.drawn.below(length(distances))]
   // The one that is written begins there after the start or the end of the other, or before it.
   let where = p.drawn.below(5)
   let middle = 2500

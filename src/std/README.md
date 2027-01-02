@@ -213,7 +213,7 @@ Which of two neighbours to take:
   [Shortages](trials/shortages.puck) refuses one request for memory after the other, to see what code says that runs short.
   [Hands](trials/hands.puck) are random players, each a replay by its seed; `puckc hand` plays a world with many of them.
   [Findings](trials/findings.puck) is what a compute pass found that checked a tick, for `capture` to tell.
-  [Tallies](trials/tallies.puck) counts what held and what did not, and writes the line that a program of trials ends with.
+  [TrialTallies](trials/trialtallies.puck) counts what held and what did not, and writes the line that a program of trials ends with.
   A picture for debugging has to say its verdict beside its data: two people took two equal boards of 64 squares in
   `worlds/wilds` for different ones.
 - A [list](collections/lists.puck) for what is read in order, a [map](collections/maps.puck) for what is found by a

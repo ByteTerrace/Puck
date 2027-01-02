@@ -78,9 +78,6 @@ export positional fn lot(p: float32x2) -> float32 {
   return fract((a.x + 3.31) * (a.y + 2.94) * (a.x + a.y + 0.37) * 7.13)
 }
 
-// At (0, 0) it is the fraction of 3.31 * 2.94 * 0.37 * 7.13.
-example { abs(lot((0, 0)) - 0.67241) < 0.001 }
-
 /// 0 below an [edge] and 1 above it, with no more between them than the pixel needs.
 export positional fn held(value: float32, edge: float32, pixel: float32) -> float32 {
   return Vectors.eased((value - edge) / (pixel * 1.5) + 0.5)

@@ -1,12 +1,12 @@
 /// How many of the things that a program of trials tried held and how many did not, and the line that such a program
 /// ends with. The program says by itself what did not hold:
 ///
-///     let tally = stack(Tallies.Tally)
+///     let tally = stack(TrialTallies.Tally)
 ///     if not tally.hold(got == wanted) { Console.write("FAIL the sum\n") }
 ///     ...
-///     Console.write(tally.summary(stack([u8; Tallies.summary_bytes])))
+///     Console.write(tally.summary(stack([u8; TrialTallies.summary_bytes])))
 ///     return if tally.is_right() then 0 else 1
-module Tallies
+module TrialTallies
 import Texts
 
 /// The counts, which stop at the greatest `u32`.

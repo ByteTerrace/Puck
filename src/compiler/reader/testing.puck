@@ -76,7 +76,7 @@ export positional fn on_its_own(c: &Writing.Writer, node: u32) {
   if node == c.s.first(c.s.tree.parent(node)) { return }
   let first = c.s.tree.node(node).first
   let text = c.s.tree.tokens.source[c.s.tree.tokens.token(sat(first - 1)).end..c.s.tree.span(node).start] else ""
-  if Texts.contains(text, "\n") { return }
+  if Texts.contains(text = text, part = "\n") { return }
   c.s.tell(.X001, node, "This test has several statements on one line\nhelp: Put each on its own line.", "", "")
   c.s.book.more(c.s.tree.tokens.gap(first), c.s.tree.span(node).start, "\nsuggestion: \n  ")
 }

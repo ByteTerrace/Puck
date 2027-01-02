@@ -887,7 +887,7 @@ fn resized(w: &Block, to: &Configured) {
 }
 
 fn tell_size(w: &Block) {
-  let value = i32(Bits.halves(low = w.height, high = w.width & 0x7FFF))
+  let value = i32(((w.width & 0x7FFF) << 16) | (w.height & 0xFFFF))
   w.is_told = w.put(kind = .window, code = u16(Devices.Told.size), device = 0, value = value)
 }
 

@@ -198,7 +198,7 @@ positional fn handed_on(types: &Types.Table, made: &Asked, to: Modules.Function,
   if to.copies != 0 {
     for n in 0..length(given) {
       let row = types.row(given[n])
-      if to.copies & bit(n) != 0 and row.is.form == .open { made.copies = made.copies | row.parameters }
+      if to.copies & SecretShapes.bit(n) != 0 and row.is.form == .open { made.copies = made.copies | row.parameters }
     }
   }
   if to.buries_secret | to.buries_view != 0 {
@@ -399,7 +399,7 @@ positional fn lacks_one(
         return true
       }
     }
-    if to.copies & bit(n) != 0 and types.row(type).is.form == .view {
+    if to.copies & SecretShapes.bit(n) != 0 and types.row(type).is.form == .view {
       let at = tree.span(step.node)
       book.tell(
         .T011,

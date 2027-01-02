@@ -75,14 +75,14 @@ import FileSystem
 import Lists
 import Program
 import SystemErrors
-import Tallies
+import TrialTallies
 import Texts
 import Time
 import Verdicts
 
 entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 26) } }
 
-struct Run { program: Program.Program puckc: [u8] folder: [u8] tally: Tallies.Tally why: SystemErrors.Failure }
+struct Run { program: Program.Program puckc: [u8] folder: [u8] tally: TrialTallies.Tally why: SystemErrors.Failure }
 
 positional fn hold(r: &Run, what: [u8], is_good: bool, said: [u8]) {
   r.tally.hold(is_good)
@@ -161,7 +161,7 @@ unsafe fn command(start: ptr) -> u32 {
   try_seven(&r)
   try_mutate(&r)
   try_profile(&r)
-  Console.write(r.tally.summary(stack([u8; Tallies.summary_bytes])))
+  Console.write(r.tally.summary(stack([u8; TrialTallies.summary_bytes])))
   return m.end(if r.tally.failed == 0 then 0 else 1)
 }
 

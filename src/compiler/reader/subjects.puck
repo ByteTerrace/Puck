@@ -299,7 +299,7 @@ const most_quoted = 40
 /// The text of [node], or [otherwise] if that is long or has several lines.
 export positional fn quoted(s: &Subject, node: u32, otherwise: [u8]) -> [u8] {
   let text = s.tree.text_of(node)
-  if length(text) > most_quoted or text == "" or Texts.contains(text, "\n") { return otherwise }
+  if length(text) > most_quoted or text == "" or Texts.contains(text = text, part = "\n") { return otherwise }
   return s.kept.joined(["`", text, "`"])
 }
 

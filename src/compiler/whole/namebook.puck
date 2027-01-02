@@ -580,10 +580,10 @@ export positional fn parse(m: &Shell.Shell, e: &Edition, marks: [bool]) {
   }
   unsafe { Crews.run(Commands.crew(&m), address(Files.read_one), given.used()) }
   for one in unread.used() {
-    let file = one.reading.file
-    if file == 0 { continue }
-    t.owns(file)
-    if let to = &t.sources.used()[one.at] { to.file = file }
+    let read = one.reading.file
+    if read == 0 { continue }
+    t.owns(read)
+    if let to = &t.sources.used()[one.at] { to.file = read }
   }
 }
 

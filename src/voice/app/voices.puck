@@ -1225,7 +1225,7 @@ positional fn next_target(own: &Room, back: bool) {
   let many = max(v.count, 1)
   if v.count == 0 { return }
   var at: u32 in 0..=Sights.targets_most = 0
-  let focused = Views.last_position(
+  let focused: u64? = Views.last_position(
     items = v.targets[0..v.count],
     matches = (t) { t.act == v.focus.act and t.a == v.focus.a and t.b == v.focus.b },
   )

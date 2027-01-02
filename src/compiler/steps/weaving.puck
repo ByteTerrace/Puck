@@ -272,7 +272,7 @@ export positional fn param_types(w: &Loom, f: Modules.Function, given: u32, to: 
 // Says of the value [at] that the function takes, which is the piece [nth] of [v] of the type [type], whether it is a
 // secret, and if it is an address whether secrets lie behind it.
 export positional fn marks_secret(w: &Loom, v: u32, nth: u32, type: u32, at: u32) {
-  w.l.c.room.extend_with(&w.says, sat(at + 1), Claiming.Said())
+  w.l.c.room.extend_with(&w.says, u64(at) + 1, Claiming.Said())
   let said = &w.says.used()[at] else { return }
   if v != nowhere { said.param.secret = w.secrets.is_secret_atom(&w.l.body, v, nth) }
   let is = w.l.row(type).is
@@ -290,7 +290,7 @@ export positional fn has_bit(bits: u64, nth: u32) -> bool {
 
 // Says that the value [at] that the function takes is a secret.
 export positional fn veils(w: &Loom, at: u32) {
-  w.l.c.room.extend_with(&w.says, sat(at + 1), Claiming.Said())
+  w.l.c.room.extend_with(&w.says, u64(at) + 1, Claiming.Said())
   let said = &w.says.used()[at] else { return }
   said.param.secret = true
 }

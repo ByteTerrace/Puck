@@ -2121,7 +2121,7 @@ positional fn gather(model: &Model, path: [u8], text: [u8], is_fixed: bool, span
       let end = Texts.line_end(text, from)
       if it.from <= end or end >= length(text) { break }
       from = end + 1
-      line += 1
+      sat(line += 1)
     }
     let own = text[from..Texts.line_end(text, from)] else ""
     let at = sat(u32(it.from - i64(from)))

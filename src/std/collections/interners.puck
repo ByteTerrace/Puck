@@ -55,8 +55,8 @@ example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1024]))
   let table = stack(Interner)
-  let first = table.intern("b", &arena.source)
-  let second = table.intern("a", &arena.source)
+  let first: Name? = table.intern("b", &arena.source)
+  let second: Name? = table.intern("a", &arena.source)
   order_of(none) == 0 and order_of(first) == 1 and order_of(second) == 2
 }
 

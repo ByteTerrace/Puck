@@ -8,7 +8,7 @@ import Lists
 import SplitMix64
 import Stands
 import Surroundings
-import Tallies
+import TrialTallies
 import Texts
 import Urls
 import Uuids
@@ -19,7 +19,7 @@ export struct Run {
   origins: [[u8]]                /// The addresses of the doors of [Stands.Door].
   folder: [u8]                   /// A folder for files, without a `/` at its end, or an empty text in a page.
   side: ptr                      /// The job that talks to the stand-ins about the trial itself.
-  tally: Tallies.Tally = Tallies.Tally()
+  tally: TrialTallies.Tally = TrialTallies.Tally()
   left: u32 = 0                  /// How many groups were left out, for want of something on this machine.
   ahead: i64 = 0                 /// How far the clocks of all are ahead.
   is_small: bool = false         /// Whether large things are smaller, as in a page.

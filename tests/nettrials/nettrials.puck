@@ -33,7 +33,7 @@ import StorageTrials
 import StrangerTrials
 import Surroundings
 import SystemErrors
-import Tallies
+import TrialTallies
 import Texts
 import ThingStand
 import TrialRuns
@@ -93,7 +93,7 @@ positional fn wait_for_page(s: &Stands.Stand, side: &Jobs.Job) -> u32 {
 positional fn finish(r: &TrialRuns.Run, side: &Jobs.Job) -> u32 {
   side.begin()
   if r.left > 0 { Surroundings.say(side.room.joined(["\n", side.room.decimal(r.left), " left out, as said above"])) }
-  let line = stack([u8; Tallies.summary_bytes])
+  let line = stack([u8; TrialTallies.summary_bytes])
   Surroundings.say(side.room.joined(["\n", r.tally.summary(line)]))
   return if r.tally.failed == 0 then 0 else 1
 }

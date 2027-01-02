@@ -29,7 +29,7 @@ import Program
 import SystemErrors
 import Texts
 import Time
-import Tallies
+import TrialTallies
 
 entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 26) } }
 
@@ -38,7 +38,7 @@ struct Run {
   puckc: [u8]
   channel: [u8]
   folder: [u8]
-  tally: Tallies.Tally
+  tally: TrialTallies.Tally
   why: SystemErrors.Failure
 }
 
@@ -73,7 +73,7 @@ unsafe fn command(start: ptr) -> u32 {
   try_entries(&r)
   try_key(&r)
   try_channel(&r)
-  Console.write(r.tally.summary(stack([u8; Tallies.summary_bytes])))
+  Console.write(r.tally.summary(stack([u8; TrialTallies.summary_bytes])))
   return m.end(if r.tally.failed == 0 then 0 else 1)
 }
 
