@@ -27,7 +27,7 @@ export function menuKeys(menu, event) {
   if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) return;
   const key = event.key;
   if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(key)) return;
-  if (event.target.type === 'search' && (key === 'Home' || key === 'End')) return;
+  if (event.target.type === 'number' || (event.target.type === 'search' && (key === 'Home' || key === 'End'))) return;
   const rows = [...menu.querySelectorAll('button:enabled, [role=switch]:enabled, a[href]')].filter(row => !row.closest('[hidden]'));
   if (!rows.length) return;
   const n = rows.indexOf(document.activeElement);
@@ -73,11 +73,12 @@ export function popover(host, label, title, menu) {
   trigger.title = title;
   const position = () => {
     const box = trigger.getBoundingClientRect();
-    if (menu.classList.contains('dock-options')) {
+    if (menu.classList.contains('dock-options') || host.id === 'speed') {
       const above = box.top > innerHeight - box.bottom;
       menu.style.top = above ? 'auto' : box.bottom + 7 + 'px';
       menu.style.bottom = above ? innerHeight - box.top + 7 + 'px' : 'auto';
       menu.style.setProperty('--left', box.left + 'px');
+      menu.style.maxHeight = Math.max(box.top, innerHeight - box.bottom) - 15 + 'px';
     } else {
       menu.style.top = box.bottom + 7 + 'px';
       menu.style.setProperty('--right', innerWidth - box.right + 'px');

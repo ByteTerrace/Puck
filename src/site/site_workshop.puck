@@ -679,6 +679,7 @@ export struct Model {
   is_busy: bool = false
   rename_after_copy: Parts.Written(256)
   shows_export: bool = false
+  connected: bool = false
   shows_help: bool = false
   target: ExportTarget = .windows
   download: Parts.Written(192)
@@ -712,6 +713,7 @@ export fn hear_worlds(model: &Model, all: [u8]) { Panel.hear_worlds(model = &mod
 export fn hear_own(model: &Model, all: [u8]) { model.own.set(all) }
 export fn hear_world(model: &Model, name: [u8]) {
   Panel.hear_world(model = &model.panel, name = name)
+  model.connected = false
   model.scope.set("")
   model.catalog.set("")
   model.filter.set("")
@@ -826,6 +828,8 @@ export fn hear_sheet(model: &Model, name: [u8], visible: bool) {
   if name == "export" { model.shows_export = visible }
   if name == "help" { model.shows_help = visible }
 }
+
+export fn hear_connected(model: &Model, connected: bool) { model.connected = connected }
 export fn hear_built(model: &Model, code: u32) {
   model.is_building = false
   if code == 0 { forget_stale(&model) }
@@ -1567,13 +1571,12 @@ positional fn bar_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
     ui.text(.kept, if model.kept == .saved and not model.is_edited and not is_own(model) then "" else kept_in(model))
   })
   ui.place(.build, "commands")
-  ui.place(.build, "build")
   ui.place(.build, "export")
   ui.controls(.export_sheet, "Export", () { if model.shows_export { ways_out(&ui, model) } })
   ui.place(.side, "layout")
+  ui.place(.build, "settings")
   ui.place(.build, "help")
   ui.controls(.dialog, "Help", () { if model.shows_help { help_of(&ui) } })
-  ui.place(.build, "settings")
 }
 
 positional fn files_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
@@ -1621,7 +1624,10 @@ example {
   count(for i in 0..bar.count where bar.parts[i].kind == .dialog) == 0
   count(for i in 0..bar.count where bar.classes[i] == .first and bar.events[i] == .game_out) == 1
   not bar.short and not bar.misplaced
-  count(for i in 0..bar.count where bar.parts[i].kind == .place and bar.text_of(bar.parts[i].name) == "build") == 1
+  count(for i in 0..bar.count where bar.parts[i].kind == .place and bar.text_of(bar.parts[i].name) == "build") == 0
+  let code = stack(Parts.Ui(Class, Event, 3000, 458752))
+  source_bar(&code, model)
+  count(for i in 0..code.count where code.parts[i].kind == .place and code.text_of(code.parts[i].name) == "build") == 1
   let files = stack(Parts.Ui(Class, Event, 3000, 458752))
   files_of(&files, model)
   not files.short and not files.misplaced
@@ -1739,6 +1745,7 @@ positional fn source_bar(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model
     .switch_file,
     Parts.Press(is_disabled = file == "", tip = "Switch files or manage this file"),
   )
+  ui.place(.build, "build")
 }
 
 positional fn play_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
@@ -1751,6 +1758,7 @@ positional fn play_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
     Parts.Press(tip = hold_tip),
   )
   ui.press_button(.restart, "Restart", .again, Parts.Press(label = "Restart", tip = "Restart and discard this run"))
+  ui.place(.build, "speed")
   if model.is_held { ui.press_button(.step, "Step", .step, Parts.Press(label = "Step", tip = "Step one tick")) }
   if model.panel.has_data {
     ui.press_button(
@@ -2126,9 +2134,13 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
   ui.group(.export_source, () {
     ui.group(.ways, () {
       ui.heading(.headline, 3, "GitHub")
-      ui.paragraph(.quiet, "Keep this world with all its versions in a repository of yours.")
+      ui.paragraph(
+        .quiet,
+        if model.connected then "Get changes or publish local edits to your repository."
+            else "Publish this world’s source to a GitHub repository.",
+      )
     })
-    ui.press_button(.second, "Publish\u{2026}", .github_out, how)
+    ui.press_button(.second, if model.connected then "Sync\u{2026}" else "Publish\u{2026}", .github_out, how)
   })
   ui.group(.export_source, () {
     ui.group(.ways, () {
@@ -2152,6 +2164,11 @@ example {
   count(for i in 0..ui.count where ui.classes[i] == .second and ui.events[i] == .link_out) == 1
   count(for i in 0..ui.count where ui.classes[i] == .second and ui.events[i] == .sources_out) == 1
   count(for i in 0..ui.count where ui.classes[i] == .second and ui.events[i] == .github_out) == 1
+  count(for i in 0..ui.count where ui.text_of(ui.parts[i].text) == "Publish\u{2026}") == 1
+  hear_connected(model = &model, connected = true)
+  let synced = stack(Parts.Ui(Class, Event, 3000, 458752))
+  ways_out(&synced, model)
+  count(for i in 0..synced.count where synced.text_of(synced.parts[i].text) == "Sync\u{2026}") == 1
   hear_exporting(model = &model, step = "Building")
   let running = stack(Parts.Ui(Class, Event, 3000, 458752))
   ways_out(&running, model)

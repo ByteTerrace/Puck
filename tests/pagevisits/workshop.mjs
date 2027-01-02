@@ -1,8 +1,37 @@
 // node tests/pagevisits/workshop.mjs <puckc> <built site> <chrome>
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { browse, source } from './chrome.mjs';
 
 const [,, puckc, folder, chrome] = process.argv;
+const { Program, Files } = await import(pathToFileURL(resolve(folder, 'system.js')));
+const preview = new Program(new Files(), []);
+let now = 100;
+mock.method(performance, 'now', () => now);
+mock.method(globalThis, 'setTimeout', (_, delay) => delay);
+try {
+  const wait = { until: 200 };
+  preview.waits.set(0, [wait]);
+  preview.speed(0.5);
+  assert.equal(wait.timer, 200);
+  now += 20;
+  assert.equal(preview.clock(), 110);
+  preview.hold(true);
+  now += 100;
+  preview.speed(2);
+  assert.equal(preview.clock(), 110);
+  preview.step(16);
+  assert.equal(preview.clock(), 126);
+  preview.hold(false);
+  assert.equal(wait.timer, 37);
+  now += 10;
+  assert.equal(preview.clock(), 146);
+  assert.throws(() => preview.speed(0), RangeError);
+} finally { mock.restoreAll(); }
+console.log('Preview speed preserves time and rescales waits without scaling a paused step');
+
 const { home, command, connect, close, until, look } = browse({ puckc, folder, chrome, options: [], most: 30000 });
 const root = "document.querySelector('puck-editor').shadowRoot";
 const dialog = `${root}.querySelector('dialog[open]')`;
@@ -13,16 +42,42 @@ try {
   await command('Page.navigate', { url: new URL('/workshop.html?world=pinball', home).href });
   await until('the file browser', () => look(`Boolean(${source}?.value && document.querySelector('button.source[title$="/field.puck"]'))`));
   const trigger = id => `document.querySelector('#${id} > button')`;
-  for (const id of ['build', 'export', 'layout', 'help', 'settings']) {
+  assert.equal(await look(`document.querySelector('.written #build > button')?.textContent`), 'Build');
+  assert.deepEqual(await look(`[...document.querySelectorAll('.bar > div[id]')].map(e => e.id).slice(-4)`),
+    ['export', 'layout', 'settings', 'help']);
+  for (const id of ['export', 'layout', 'settings', 'help']) {
     const button = trigger(id), menu = `${button}.popoverTargetElement`;
     assert.equal(await look(`getComputedStyle(${button}).backgroundColor`),
-      await look(`getComputedStyle(${trigger('build')}).backgroundColor`), id + ' has the same resting state as Build');
+      await look(`getComputedStyle(${trigger('layout')}).backgroundColor`), id + ' has the same resting state as Layout');
     await look(`${button}.click()`);
     await until(id + ' panel', () => look(`${menu}.matches(':popover-open') && ${menu}.querySelector('h2')?.textContent.toLowerCase() === '${id}'`));
     await look(`${menu}.querySelector('.sheet-close').click()`);
     await until(id + ' closed', () => look(`!${menu}.matches(':popover-open')`));
   }
   console.log('Each toolbar button opens a named panel with a working close control');
+  const speed = trigger('speed');
+  await look(`${speed}.click(); document.querySelector('#speed [popover] button').click()`);
+  assert.equal(await look(`${speed}.textContent`), '0.25×');
+  await look(`${speed}.click(); document.querySelector('#custom-rate').value = '0'; document.querySelector('#speed form').requestSubmit()`);
+  assert.equal(await look(`${speed}.textContent`), '0.25×');
+  await look(`document.querySelector('#custom-rate').value = '0.75'; document.querySelector('#speed form').requestSubmit()`);
+  assert.equal(await look(`${speed}.textContent`), '0.75×');
+  assert.equal(await look(`Boolean(document.querySelector('button.step'))`), true);
+  console.log('Preset and custom speeds leave Step available and reject zero');
+  const map = `${root}.querySelector('.map-sheet')`;
+  const hit = await until('the minimap', () => look(`(() => {
+    const sheet = ${map}, sight = ${root}.querySelector('.map-sight');
+    if (!sight?.clientHeight) return;
+    const rowHeight = sight.getBoundingClientRect().height / Number(sight.dataset.at.split(' ')[4]);
+    const box = sheet.getBoundingClientRect();
+    return { x: box.left + 8, y: box.top + 60.5 * rowHeight, cursor: getComputedStyle(sheet).cursor };
+  })()`));
+  assert.equal(hit.cursor, 'pointer');
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await command('Input.dispatchMouseEvent', { type, x: hit.x, y: hit.y, button: 'left', clickCount: 1 });
+  }
+  await until('the exact line under the pointer', () => look(`${source}.value.slice(0, ${source}.selectionStart).split('\\n').length === 61`));
+  console.log('Minimap row 61 places the caret on line 61');
   await look(`document.querySelector('button.source[title$="/field.puck"]').click()`);
   await until('Field', () => look(`${source}.value.includes('module Field')`));
   const line = await look(`${source}.value.split('\\n').findIndex(row => row.includes('Returns [v],') && row.includes('[most]')) + 1`);
@@ -58,4 +113,17 @@ try {
     assert.equal(await look(`${root}.querySelector('.info-origin').textContent`), 'Field.limited');
     console.log(`[${name}] shows ${declaration} in Field.limited`);
   }
+  await look(`(() => {
+    const scope = document.querySelector('select.scope');
+    scope.value = 'std';
+    scope.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await until('standard library', () => look(`Boolean(document.querySelector('.files button.source[title*="/src/std/"]'))`));
+  const build = trigger('build');
+  await look(`${build}.click()`);
+  await until('compiler worker', () => look(`${build}.dataset.state === 'building' && ${build}.textContent === 'Cancel'`));
+  await look(`${build}.click()`);
+  await until('build cancelled', () => look(`${build}.textContent === 'Build' && ${build}.title.includes('Build cancelled')`));
+  assert.equal(await look(`document.querySelector('.compiler-tools button').hidden`), true);
+  console.log('Cancelling a compiler build leaves the bundled compiler active');
 } finally { await close(); }

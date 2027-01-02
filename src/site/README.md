@@ -66,10 +66,13 @@ Shift + right-click opens the browser menu. **Settings** can make that the defau
 Use **Commands** or press **F1** in the editor to search the command palette. The arrow keys
 move the selection, Enter runs it and Escape closes the palette. **Toggle minimap** and **Show minimap**
 in **Settings** share one preference. The minimap appears only when there is room beside the code.
+Click a line on the minimap to move the caret there, or drag to move through the file.
 
 **Settings** in the top right controls how worlds and hover cards open in this browser. By default
 the workshop shows the first frame and waits for **Resume**, and hover cards open expanded.
 **Show less** and **Show more** affect just the current card. Standalone games start playing immediately.
+The **1×** control beside Restart changes preview speed for this tab. Choose a preset or enter
+0.1–4×. **Step** always advances one preview frame while paused. Speed does not change exports.
 
 On wide screens, click a pane grip or the empty part of its header for docking options. Drag to the
 edge of another pane to dock beside it or to its center to swap. Escape cancels a drag.
@@ -77,12 +80,13 @@ edge of another pane to dock beside it or to its center to swap. Escape cancels 
 Use **Format** under the code or press **Shift+Alt+F** to format the current file with Puck.
 The command list calls it **Format Document**. One undo restores the previous formatting.
 
-World edits build as you type. **Build** → **Rebuild world** also works without an edit.
+World edits build as you type. **Build** beside the filename rebuilds the world on demand.
 Select **Compiler** or **Standard library** and open **Changes** to review edits to that source list.
-**Build** → **Build from source** builds both
-with the bundled compiler. You can keep editing while it runs. Reopen **Build** to check progress,
-cancel or show the console. **Use build** switches this tab to the result and rebuilds the world.
-**Use bundled** switches back without discarding edits.
+From either list, or with pending compiler or library edits, **Build** first builds both with
+the bundled compiler. The button becomes **Cancel** while the build runs. See **Console** for output.
+If those sources still match, this tab uses the result to rebuild the world. If you edited them
+while building, build again. **Settings** → **Compiler** lets you save the result and log or
+switch back to the bundled compiler without discarding edits.
 
 ## What a world that is taken out needs
 
@@ -114,8 +118,9 @@ page does not have. So whoever played begins anew when the author puts up anothe
 
 ## Worlds on GitHub
 
-**Export** → **GitHub** and **Publish to GitHub…** in the menu of the worlds put a world into a repository of the
-visitor, and later send what is new. **Open from GitHub…** makes a world of a folder there. All of it happens between the
+Choose **Export** → **GitHub** → **Publish…** to put this world's source in a repository.
+Once connected, **Sync…** offers **Get changes** and **Publish changes**. The world menu also has
+**Publish or sync with GitHub…**. **Open from GitHub…** makes a world of a folder there. All of it happens between the
 browser and GitHub. This website has no server that sees a world, a name or a key.
 
 1. **The repository.** The visitor makes one on GitHub, or names any that they may write to. An empty one gets a README.

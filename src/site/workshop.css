@@ -32,7 +32,6 @@
 /* These mounts belong to the bar even while the commands are loading. */
 .bar #settings { width: 6.625rem; }
 .bar #layout { width: 6.5rem; padding-left: .5rem; border-left: 1px solid var(--line); }
-.bar #build { width: 5.25rem; }
 .bar #export { width: 6.125rem; }
 .bar #help { width: 5rem; }
 .bar > :is(.export-sheet, .dialog):not(:popover-open) { display: none; }
@@ -57,7 +56,7 @@
   .page .bar:has(.world-button) { gap: .25rem; }
 }
 @media (width < 42rem) {
-  .bar :is(#build, #settings, #export, #help) { width: 2.25rem; }
+  .bar :is(#settings, #export, #help) { width: 2.25rem; }
   .bar .build > button span { display: none; }
   .bar #commands { margin: 0; }
 }
@@ -408,7 +407,7 @@ dialog.confirm-revert {
   .desk .file-tabs button { height: 2.875rem; }
 }
 #source-status:not(:empty) { padding: .6rem .75rem; font-size: .8rem; color: var(--quiet); }
-.bar :is(#build, #layout, #settings, #export, #help) > button::before, #build strong::before {
+.bar :is(#layout, #settings, #export, #help) > button::before, #build > button::before {
   content: ""; display: inline-block; flex: none; width: 1.125rem; height: 1.125rem;
   background: currentColor; mask: var(--icon) center / contain no-repeat;
 }
@@ -458,7 +457,7 @@ dialog.confirm-revert {
   padding: .625rem var(--menu-pad) .25rem;
 }
 .bar [popover] :is(button,a) { scroll-margin-block: .25rem; }
-#layout [popover] > div, #build section, #build footer {
+#layout [popover] > div {
   padding: .5rem calc(var(--gutter) - var(--menu-pad));
 }
 #layout [popover] { --width: 20rem; }
@@ -497,29 +496,28 @@ dialog.confirm-revert {
   .bar:has(#settings) { gap: .2rem; padding-inline: .25rem; }
   .bar:has(#settings) .mark { display: none; }
 }
-#build section + section, #build footer { border-top: 1px solid var(--menu-line); }
-#build section > div:first-child {
-  display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .375rem var(--menu-pad);
+#build { margin-left: auto; padding-right: .375rem; }
+.desk :is(#build, #speed) > button {
+  position: relative; display: flex; align-items: center; justify-content: center; gap: .375rem;
+  height: 2rem; padding: 0 .5rem; background: transparent; color: var(--quiet); border: 0;
+  border-radius: .375rem; font: 500 .8125rem/1 system-ui, sans-serif; font-variant-numeric: tabular-nums;
 }
-#build strong { display: flex; gap: .55rem; align-items: center; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
-#build .world-build strong {
-  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linejoin='round'%3E%3Cpath d='M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5m-9 5v10'/%3E%3C/svg%3E");
+.desk :is(#build, #speed) > button:hover, #speed:has(:popover-open) > button {
+  color: var(--text); background: var(--menu-hover);
 }
-#build .compiler-build strong {
-  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linejoin='round'%3E%3Cpath d='m12 2 10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5'/%3E%3C/svg%3E");
-}
-#build section span {
-  font-size: .75rem; color: var(--quiet); padding: .125rem .5rem; border-radius: 1rem; background: var(--surface);
-}
-#build .world-build span { color: var(--good); }
-#build p:not(:empty) { padding: 0 var(--menu-pad) .625rem; font-size: .8125rem; color: var(--quiet); overflow-wrap: anywhere; }
-#build section > p + div { padding-inline: var(--menu-pad); }
-#build section button:first-child:not([hidden]) {
-  justify-content: center; background: var(--raised); border: 1px solid var(--menu-line);
-  border-radius: .375rem; font-weight: 500;
-}
-#build section button:first-child:not([hidden]):hover { background: var(--menu-hover); }
-#build button.activate { color: var(--accent-strong); }
+#build > button::before { width: 1rem; height: 1rem; }
+#build > button[data-state=building] { color: var(--accent-strong); }
+#settings .compiler-tools { padding: 0 .375rem .375rem; border-top: 1px solid var(--menu-line); }
+#settings .compiler-tools h3, #settings .compiler-tools small { padding-inline: var(--menu-pad); }
+#settings .compiler-tools small { margin-bottom: .5rem; }
+#speed > button::after { content: "▾"; font-size: .6875rem; }
+#speed [popover] { --width: 13rem; left: clamp(.5rem, var(--left), 100vw - var(--width) - .5rem); }
+#speed strong { display: block; padding: .5rem var(--menu-pad); font-weight: 600; }
+#speed [aria-pressed=true] { background: var(--soft); color: var(--accent-strong); }
+#speed form { display: grid; grid-template-columns: 1fr auto; gap: .375rem; padding: .375rem var(--menu-pad); }
+#speed label { grid-column: 1 / -1; color: var(--quiet); font-size: .8125rem; }
+#speed input { min-width: 0; border-radius: .25rem; padding: .375rem; background: var(--page); border: 1px solid var(--line); color: var(--text); }
+#speed form button { color: var(--accent-strong); background: var(--soft); }
 #layout [popover] button span:first-child {
   display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 2px;
   width: 1.375rem; height: 1rem; flex: none;
@@ -712,6 +710,9 @@ dialog.confirm-revert {
 }
 .export-sheet .export-source {
   --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.8'><path d='m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16'/></svg>");
+}
+.export-sheet .export-source:has(+ .export-source) {
+  --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-linecap='round' stroke-width='1.8'><circle cx='6' cy='18' r='3'/><circle cx='18' cy='6' r='3'/><path d='M6 3v12m12-6c0 5-4 9-9 9'/></svg>");
 }
 .export-sheet :is(.export-link,.export-source)::before { color: var(--quiet); }
 .export-sheet .ways { gap: .125rem; }

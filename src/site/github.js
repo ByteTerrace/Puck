@@ -151,6 +151,7 @@ export function github(at, take) {
   };
   at.hear('github', () => opens(false));
   return {
+    has,
     open: () => opens(true).catch(at.say_error),
     publish: () => opens(false).catch(at.say_error),
     files_of: own => kept.read(repos(own)),

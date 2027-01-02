@@ -274,7 +274,15 @@ function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
   ]) {
     const host = document.getElementById(id);
     const { menu } = popover(host, label, title, host.nextElementSibling);
-    menu.addEventListener('beforetoggle', event => page.tell('sheet', id, event.newState === 'open'));
+    menu.addEventListener('beforetoggle', event => {
+      const opening = event.newState === 'open';
+      page.tell('sheet', id, opening);
+      if (id !== 'export' || !opening) return;
+      const name = at.picked();
+      hub.has(worlds.get(name).folder).then(connected => {
+        if (name === at.picked()) page.tell('connected', connected);
+      }).catch(at.say_error);
+    });
   }
   const command = make(document.getElementById('commands'), 'button');
   make(command, 'span', 'Commands');
@@ -391,7 +399,7 @@ function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
     item('New world…', () => page.tell('new'));
     item('Import…', () => manage('import'));
     item('Open from GitHub…', hub.open);
-    item('Publish to GitHub…', hub.publish);
+    item('Publish or sync with GitHub…', hub.publish);
     item('Duplicate world…', () => manage('copy'));
     item('Manage worlds…', manageWorlds);
     for (const own of [true, false]) {
@@ -947,8 +955,40 @@ export async function studio(at) {
     page.tell('held', at.held());
   }, true);
   hear('steps', at.step);
+  playback(at);
   hear('fills', () => at.canvas.parentElement.requestFullscreen?.().then(() => at.canvas.focus()).catch(at.say_error));
   hear('goes', ({ file, line }) => { diff.close(); at.editor.tell('go', file, line, 1); });
   const tools = toolchain({ ...at, save_as, restore_folders, views, diff }, layout);
   return tools;
+}
+
+function playback(at) {
+  const { menu, trigger } = popover(document.getElementById('speed'), '1×', 'Preview speed');
+  menu.setAttribute('role', 'group');
+  menu.setAttribute('aria-label', 'Preview speed');
+  make(menu, 'strong', 'Preview speed');
+  const presets = [0.25, 0.5, 1, 1.5, 2, 4].map(rate => {
+    const button = make(menu, 'button', rate === 1 ? '1×  ·  Normal' : rate + '×');
+    button.onclick = () => choose(rate);
+    return { button, rate };
+  });
+  make(menu, 'hr');
+  const form = make(menu, 'form');
+  const label = make(form, 'label', 'Custom speed (0.1–4×)');
+  const input = make(form, 'input');
+  Object.assign(input, { id: 'custom-rate', type: 'number', min: '0.1', max: '4', step: '0.01', required: true });
+  label.htmlFor = input.id;
+  make(form, 'button', 'Apply');
+  form.onsubmit = event => { event.preventDefault(); choose(input.valueAsNumber); };
+  let current = 1;
+  menu.addEventListener('beforetoggle', () => { input.value = current; });
+  function choose(rate) {
+    current = rate;
+    at.speed(rate);
+    trigger.firstElementChild.textContent = rate + '×';
+    trigger.setAttribute('aria-label', 'Preview speed ' + rate + '×');
+    for (const preset of presets) preset.button.setAttribute('aria-pressed', preset.rate === rate);
+    if (menu.matches(':popover-open')) menu.hidePopover();
+  }
+  choose(current);
 }
