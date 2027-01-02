@@ -1039,6 +1039,7 @@ export struct Model {
   data: SiteData.Model
   /// The files of a folder to choose one from, where no dialog of the system does that.
   looks: Looks
+  given: Parts.Written(200)            /// The name of the file to import, once one is chosen.
 }
 
 export enum Event {
@@ -1051,7 +1052,7 @@ export enum Event {
   choose_target(ExportTarget) game_out cancel_export save_export back_export sources_out link_out github_out
   undo dismiss play
   menu(Menu) find act(Act) set(Setting) pace(u32)
-  data(SiteData.Event) look(u32) close_looks
+  data(SiteData.Event) look(u32) close_looks take_file
 }
 
 // ---- What the page tells
@@ -1173,6 +1174,8 @@ export fn hear_all(model: &Model) { open(&model, .worlds) }
 
 /// The page opens its menus itself. Otherwise its buttons ask for them with [Saying.menu], and they have their places.
 export fn hear_own_menus(model: &Model) { model.has_menus = true }
+/// Somebody chose the file [name] to import, or "" for none.
+export fn hear_given(model: &Model, name: [u8]) { model.given.set(name) }
 /// What is set, in the order of [Setting].
 export fn hear_sets(model: &Model, expands: bool, maps: bool, waits: bool) {
   model.sets[.expands] = expands
@@ -1558,7 +1561,7 @@ positional fn can_send(model: &Model) -> bool {
 // Whether an open menu stays so after [event], which is then one of its own parts, or comes by itself.
 positional fn stays_open(event: Event) -> bool {
   return match event {
-    menu, find, set, panel, data, look, close_looks, choose_target, game_out, cancel_export, save_export, back_export, sources_out, link_out { true }
+    menu, find, set, panel, data, look, close_looks, take_file, choose_target, game_out, cancel_export, save_export, back_export, sources_out, link_out { true }
     else { false }
   }
 }
@@ -1586,7 +1589,7 @@ export fn update(model: &Model, event: Event, value: [u8]) {
       }
     }
     data(own) { SiteData.update(&model.data, own, value) }
-    look { }
+    look, take_file { }
     close_looks { model.looks.is_open = false }
     panel(own) { Panel.update(model = &model.panel, event = own, value = value) }
     world(n) { go_to(&model, nth_line(model.panel.worlds.shown(), n)) }
@@ -1791,7 +1794,7 @@ example {
 /// The first ones are those of [Panel.Saying], and `studio.js` hears the others.
 export enum Saying {
   plays shows command fix data fresh words answer
-  /// Wants a file for the row `line` of [Model.data], and gives the world all that changed there.
+  /// Wants a file for the row `line` of [Model.data], or behind the last of them one to import. And gives the world all that changed there.
   chooses gives
   /// Goes into the folder `text`, which ends with `/`, or takes the file `text`.
   looks
@@ -1884,6 +1887,7 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
       say(said = Said(what = .looks, text = path.shortened()))
     }
     close_looks { }
+    take_file { say(said = Said(what = .chooses, line = SiteData.most_rows)) }
     data(own) {
       match own {
         file(n) { say(said = Said(what = .chooses, line = n)) }
@@ -2742,6 +2746,15 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
     })
     return
   }
+  // The app gives the sources, and builds no game for another machine yet.
+  if model.has_menus {
+    ui.group(.form, () {
+      ui.paragraph(.quiet, "Save the sources of this world as a ZIP file. Import it on another device to continue there.")
+      ui.press_button(.first, "Save source ZIP", .sources_out, Parts.Press(is_disabled = model.is_busy))
+    })
+    news_of(&ui, model, "Preparing export\u{2026}")
+    return
+  }
   ui.group(.export_build, () {
     ui.heading(.headline, 3, "Export target")
     ui.controls(.export_targets, "Export target", () {
@@ -2950,7 +2963,17 @@ positional fn name_form(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model,
     ui.form(.form, "", .send, () {
       ui.heading(.headline, 2, title)
       ui.paragraph(.quiet, says)
-      if model.dialog == .take { ui.file(none, none, "source", "The file", ".zip, .puck") }
+      if model.dialog == .take and not model.has_menus {
+        ui.file(none, none, "source", "The file", ".zip, .puck")
+      } else if model.dialog == .take {
+        ui.group(.data_drop_small, () {
+          ui.group(.data_told, () {
+            ui.text(.data_file, if model.given.count > 0 then model.given.shown() else "Choose a file")
+            ui.text(.data_detail, "A ZIP of sources, or one .puck file")
+          })
+          ui.file(.data_over, .take_file, "source", "The file", ".zip, .puck")
+        })
+      }
       let how = Parts.Field(
         value = model.name.shown(),
         entry = .code,

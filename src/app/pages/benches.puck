@@ -23,6 +23,7 @@ import SiteData
 import SiteNames
 import SiteSources
 import SiteWorkshop
+import SiteZips
 import Stage
 import Stages
 import Styles
@@ -171,8 +172,21 @@ export positional fn hear_file(b: &Bench, file: Stages.File, now: i64) {
   b.needs_lay = true
   let row = b.chooses
   b.chooses = 0
-  if row == 0 { return }
-  if file.is_there { SiteData.hear_picked(&b.model.data, row - 1, file.name[0..file.count], file.bytes) return }
+  if row == 0 {
+    // A copy of the sources went out.
+    let text = if file.has_failed then "The file could not be written." else "Saved the sources."
+    if file.is_there or file.has_failed {
+      SiteWorkshop.hear_notice(model = &b.model, text = text, can_undo = false, stays = false)
+    }
+    return
+  }
+  // An app that gives a file need not say its name.
+  let name = if file.count > 0 then file.name[0..file.count] else "file"
+  if file.is_there and row - 1 == SiteData.most_rows {
+    SiteWorkshop.hear_given(model = &b.model, name = name)
+    return
+  }
+  if file.is_there { SiteData.hear_picked(&b.model.data, row - 1, name, file.bytes) return }
   if file.has_failed {
     SiteWorkshop.hear_notice(model = &b.model, text = "That file could not be read.", can_undo = false, stays = false)
   }
@@ -722,7 +736,7 @@ positional fn send_shop(b: &Bench, event: SiteWorkshop.Event, value: [u8], now: 
         SiteWorkshop.hear_notice(model = &b.model, text = "Copied the path.", can_undo = false, stays = false)
       }
       lists { tell_about(&b) }
-      makes, names, deletes, restores, adds, moves, drops, undoes {
+      makes, names, deletes, restores, adds, moves, drops, undoes, takes {
         b.step.is_there = true
         b.step.what = one.what
         b.step.file.set(one.file)
@@ -738,14 +752,12 @@ positional fn send_shop(b: &Bench, event: SiteWorkshop.Event, value: [u8], now: 
       }
       steps { b.changes_pace = true b.steps = sat(b.steps + 1) }
       paces { b.changes_pace = true }
-      takes, brings {
-        SiteWorkshop.hear_failed(model = &b.model, why = "The app cannot open files yet.")
-        SiteWorkshop.hear_done(model = &b.model, name = "takes")
+      brings { }
+      links {
+        SiteWorkshop.hear_failed(model = &b.model, why = "The app cannot make links yet.")
+        SiteWorkshop.hear_done(model = &b.model, name = "links")
       }
-      packs, links {
-        SiteWorkshop.hear_failed(model = &b.model, why = "The app cannot export or share yet.")
-        SiteWorkshop.hear_done(model = &b.model, name = "packs")
-      }
+      packs { pack(&b) }
       exports { SiteWorkshop.hear_export_error(model = &b.model, why = "The app cannot export yet.") }
       github { tell_missing(&b, "The app cannot reach GitHub yet.") }
       data { open_data(&b) }
@@ -860,7 +872,11 @@ positional fn take_look(b: &Bench, path: [u8]) {
       let why = stack(SystemErrors.Failure)
       let bytes = FileSystem.read(path, BenchFiles.most_bytes, &room, &why) else ""
       if bytes != "" and FileSystem.write(given_path(&b, n, &room), bytes, .stored, FileSystem.How(), &why) {
-        SiteData.hear_picked(&b.model.data, n, Paths.name_of(path), length(bytes))
+        if n == SiteData.most_rows {
+          SiteWorkshop.hear_given(model = &b.model, name = Paths.name_of(path))
+        } else {
+          SiteData.hear_picked(&b.model.data, n, Paths.name_of(path), length(bytes))
+        }
       } else {
         tell_missing(&b, "That file could not be read.")
       }
@@ -885,6 +901,37 @@ positional fn tell_about(b: &Bench) {
       SiteWorkshop.hear_about(model = &b.model, all = to.used())
     }
   })
+}
+
+// Packs the sources of the world and has the user choose where they go, or puts them among the user's files.
+positional fn pack(b: &Bench) {
+  BenchFiles.with_room(&b.start, (room) {
+    let why = stack(SystemErrors.Failure)
+    let name = b.name.shown()
+    let z = stack(SiteZips.Making)
+    let front = room.joined(["/worlds/", folder_of(&b, name), "/"])
+    let all = stack(Texts.Cursor(rest = b.files.shown()))
+    while all.rest != "" bound 1 << 16 {
+      let path = all.read_part('\n')
+      if not Texts.starts_with(text = path, front = front) { continue }
+      let bytes = BenchFiles.read(b.home.shown(), path, &room) else { continue }
+      let to = room.joined([name, "/", Paths.name_of(path)])
+      SiteZips.add(z = &z, room = &room, name = to, bytes = bytes, is_packed = true, is_executable = false)
+    }
+    let zip = SiteZips.end(z = &z, room = &room)
+    let from = room.joined([b.home.shown(), "/out/packed.zip"])
+    let is_packed = FileSystem.write(from, zip, .stored, FileSystem.How(), &why)
+    if is_packed and not Stage.save_file(unsafe { &Stages.App(b.app) }, room.joined([from, "\0"]), room.joined([name, ".zip\0"])) {
+      let to = room.joined([Stage.user_folder(unsafe { &Stages.App(b.app) }, &room), "/", name, ".zip"])
+      let is_there = FileSystem.write(to, zip, .stored, FileSystem.How(), &why)
+      let text = if is_there then room.joined(["Saved the sources as ", to, "."]) else "The file could not be written."
+      SiteWorkshop.hear_notice(model = &b.model, text = text, can_undo = false, stays = false)
+    }
+    if not is_packed { SiteWorkshop.hear_failed(model = &b.model, why = "The sources could not be packed.") }
+  })
+  SiteWorkshop.hear_done(model = &b.model, name = "packs")
+  // What is said of it stands below the sheet.
+  b.model.menu = .nothing
 }
 
 // ---- Steps with worlds and files
@@ -918,6 +965,7 @@ positional fn says_step(b: &Bench) -> [u8] {
     adds { "adds" }
     moves { "moves" }
     drops { "drops" }
+    takes { "takes" }
     else { "undoes" }
   }
 }
@@ -967,6 +1015,27 @@ positional fn do_step(
         show_file(&b, room.joined(["/worlds/", b.name.shown(), "/", was.shown()]), now)
         SiteWorkshop.hear_file(model = &b.model, name = b.file.shown())
       }
+    }
+    takes {
+      let bytes = FileSystem.read(given_path(&b, SiteData.most_rows, &room), BenchFiles.most_bytes, &room, &why) else ""
+      if b.model.given.count == 0 or bytes == "" {
+        SiteWorkshop.hear_failed(model = &b.model, why = "Choose a file first.")
+        return true
+      }
+      let is_one = Texts.ends_with(text = b.model.given.shown(), end = ".puck")
+      for root in stack([mine, tree]) {
+        let said = stack(Texts.Writer(to = stack([u8; 400])))
+        let is_made = if is_one then SiteSources.takes_one(root, bytes, file, &room, &why, &said)
+            else SiteSources.unpacks(root, bytes, file, &room, &why, &said)
+        if not is_made and said.used == 0 { return false }
+        if not is_made {
+          SiteWorkshop.hear_failed(model = &b.model, why = said.shortened())
+          return true
+        }
+      }
+      SiteWorkshop.hear_given(model = &b.model, name = "")
+      tell_worlds(&b, &room)
+      go(&b, file, now)
     }
     names {
       if not BenchFiles.move_world(home, name, text, &room, &why) { return false }
