@@ -602,10 +602,13 @@ positional fn made(h: &Making, order: Order) -> bool {
   var whole = order
   whole.lines = true
   if not prepare(&h, whole, &asked, &told) { return false }
-  Traces.phase(order.crew.trace, "digests of the compiler's parts")
-  // In the steps of the checker, where all that a part reaches is still a function of its own.
-  if not OwnCode.reach(&h.steps, &by, &h.own, &h.room) { return refuse(&h, no_memory) }
   let row = Targets.row(order.target)
+  // In the steps of the checker, where all that a part reaches is still a function of its own. A page has its digests of
+  // the whole ([OwnCode.fill_page]).
+  if row.way != .module {
+    Traces.phase(order.crew.trace, "digests of the compiler's parts")
+    if not OwnCode.reach(&h.steps, &by, &h.own, &h.room) { return refuse(&h, no_memory) }
+  }
   // In front of what goes behind the steps, which calls `entry` and would leave a callee that nobody defines.
   if not order.examples
       and row.way != .module
@@ -1452,6 +1455,9 @@ positional fn web(h: &Making, origins: &Inspecting.Origins, root: u32, start: [u
   let is_written = WebTarget.write(&h.room, &by, &m, exports.used(), WebTarget.Order(), &told, &made)
       and WebModules.holds(&by, made.bytes, exports.count, &m, WebTarget.ranges(&h.room, &made, &m), &told)
   if not is_written { return said(&h, "", &told) }
+  if not OwnCode.fill_page(&m, made.tables_at, made.constants_at, &made.bytes) {
+    return refuse(&h, "puckc bug writing the digest. Report with the smallest failing program")
+  }
   h.image = made.bytes
   return true
 }
