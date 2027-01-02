@@ -56,6 +56,9 @@ stack with `160 + 8 * (parameters + results + locals + v128 locals)` bytes per c
 numbering, with each vector occupying two words. Each stack must fit. The model gives no guarantee about a particular
 browser. [system.js](web.md#2-memory) catches exhaustion and stops the tick.
 
+Where `puckc` [reads the code of a page back](web.md) into machine code, both stacks of the page lie on that of the
+thread, one on the other, so that code may take 1 MiB. Each stack of the page is held to its 512 KiB there too.
+
 A missing form, frame or callee, an unresolved call, overflow or an unfinished walk refuses the plan. When a chain
 exceeds the limit, `BUD07` gives the world, form, bytes needed and allowed and how that chain takes them.
 
@@ -143,8 +146,8 @@ a world's arena, that world plays on but saves only at shutdown.
 
 The [scheduler](../src/node/scheduler.puck) has 512 KiB of stack for a world ([§2](#who-is-admitted)). The table holds [4,096 worlds](../src/std/contracts/boots.puck), and a node does not start with more (`NOD10`).
 Nor does it start without a thread for its worker (`NOD11`). Without one for saves it saves only as the game ends.
-On Windows the launch thread has 1 MiB of stack, so the limit leaves
-512 KiB for the host and node below the tick. Helpers also get 1 MiB.
+A helper gets 512 KiB more for the host and node below the tick, and the launch thread has 8 MiB and more. On a machine
+a helper also has room for [both stacks of a page](#who-is-admitted), which sets addresses aside and no memory.
 [Spawn requests](input.md#a-question-that-starts-a-world) wait for space.
 In live play they also wait when existing worlds take over 75% of elapsed
 time. The scheduler uses observed work for this decision.

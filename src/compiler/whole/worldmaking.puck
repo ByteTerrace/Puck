@@ -1102,6 +1102,7 @@ positional fn planned(w: &Maker, work: &Worlds.Work, order: Order, given: [[u8]]
   asked.processor = row.processor
   asked.graphics = if not row.registers then Composing.graphics_web else Composing.graphics_vulkan
   asked.stages = order.stages
+  asked.has_both_stacks = order.through != .nothing
   asked.cuts = order.cuts
   asked.before = order.before
   asked.before_table = order.before_table
