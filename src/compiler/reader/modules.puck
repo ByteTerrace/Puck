@@ -169,6 +169,9 @@ export struct Function {
   payloads: u64 = 0         /// A bit for each open type that must fit in an enum payload.
   buries_secret: u64 = 0    /// A bit for each open type of which it keeps a view in memory,
   buries_view: u64 = 0      /// and for each that it keeps there itself.
+  /// A bit for each open type of which `stack(x)` copies a value into room of the frame, here or in what it calls. A
+  /// view is only the address and the length of its elements, so none is given for such a type.
+  copies: u64 = 0
   instances: u32 = 0        /// The types containing those payloads, to measure once their arguments are known.
   again: u64 = 0            /// A bit for each of its blocks that it can run twice with the same values ([Reruns]),
   unsure: u64 = 0           /// and of those each for which that is so only since the values are not known.
