@@ -352,6 +352,10 @@ export positional fn other(
     called[first_name] = Routines.called_by(name = name)
     let symbol: u32 = if called[first_name] == "" then 0 else first_name
     Targets.routine(which, name, symbol, &from, &out)
+  } else if name == Linked.process_start and goal.embarks {
+    called[first_name] = if first == "" then "entry" else first
+    let s = stack(Conventions.Signature(convention = goal.platform, takes = Linked.embark_takes))
+    Targets.inbound(which, &s, first_name, &from, &out)
   } else if name == Linked.process_start {
     called[first_name] = if first == "" then "entry" else first
     // A program that returns calls no function of the system to end.

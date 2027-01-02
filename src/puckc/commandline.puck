@@ -176,9 +176,9 @@ export const opt_target: CommandLines.Option = CommandLines.Option(
 )
 const opt_platform_link: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
-  value = "windows|linux|web|uefi",
+  value = "windows|linux|android|web|uefi",
   kind = .choice,
-  says = "Select the target system. UEFI is the firmware of a machine with no system.",
+  says = "Select the target system. UEFI is the firmware of a machine with no system. Android gets the library of an app for ARM64.",
 )
 export const opt_arch: CommandLines.Option = CommandLines.Option(
   name = "--arch",
@@ -1458,6 +1458,9 @@ positional fn link_combinations(parsed: &CommandLines.Parsed, n: u64) -> Command
   }
   if platform == "" { return CommandLines.Problem(fault = .missing_option, word = opt_platform.name) }
   if platform != "uefi" and CommandLines.given(&parsed, opt_arch) { return refused("only UEFI takes", opt_arch.name) }
+  if platform == "android" and CommandLines.given(&parsed, opt_isa) {
+    return refused("Android has one kind of code and takes no", opt_isa.name)
+  }
   if platform == "uefi" and (CommandLines.value(&parsed, opt_isa) else "") == "upper" {
     return refused("a program for UEFI is made for every processor and takes no", opt_isa.name)
   }
@@ -1882,6 +1885,7 @@ example {
   accepts("page", ["--compiler-sources", "--serve"])
   accepts("link", ["a", "--platform", "linux", "--out-file", "b"])
   accepts("link", ["a", "--platform", "uefi", "--arch", "arm64"])
+  accepts("link", ["a", "--platform", "android"]) and not accepts("link", ["a", "--platform", "android", "--isa", "upper"])
   not accepts("link", ["a", "--platform", "linux", "--arch", "arm64"])
   not accepts("link", ["a", "--platform", "uefi", "--isa", "upper"])
   accepts("cache", ["--remove", "--older", "7"])

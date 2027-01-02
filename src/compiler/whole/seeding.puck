@@ -199,7 +199,7 @@ export positional fn linked(
   for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
   let order = stack(Making.Order(
     target = if system == .web then .web else .x64,
-    system = if system == .uefi then .uefi else if system == .windows then .windows else .linux,
+    system = Systems.linked(system),
     crew = Commands.deep_crew(&m),
   ))
   h.counts_rows = m.tells_memory

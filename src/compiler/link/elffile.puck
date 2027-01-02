@@ -1,5 +1,6 @@
-/// The file of a program for Linux: ELF64 for x86-64 or ARM64, linked to the libraries that it names and loaded
-/// anywhere.
+/// The file of a program for Linux or Android: ELF64 for x86-64 or ARM64, linked to the libraries that it names and
+/// loaded anywhere. An app of Android is no program of its own but a library, which a process of the system loads, so
+/// it names no loader and gives its one function a name that can be looked up.
 ///
 /// Every byte that is loaded lies in memory where it lies in the file. The segments are the headers with all that is
 /// only read, the code, and what is written: the dynamic table and the slots of the imports, which the loader fills and
@@ -14,6 +15,7 @@ import Binaries
 import Chips
 import Frametables
 import Integers
+import Linked
 import Memory
 import Spans
 import Texts
@@ -118,7 +120,20 @@ struct Version { hash: u32 flags: u16 = 0 number: u16 name: u32 next: u32 }
 
 // ---- Where everything lies
 
+// The most segments. A library has one less, since it names no loader.
 const segments: u32 = 9
+
+/// Who loads the file.
+export enum As {
+  linux     /// The loader of Linux, as a program.
+  android   /// That of Android, as a program.
+  app       /// That of Android, as a library in the process of an app, where it looks for [Linked.embark_name].
+}
+
+// What the loader of Android is called (`linker/linker_main.cpp` of Bionic).
+const android_loader: [u8] = "/system/bin/linker64\0"
+// The name that an app's library gives itself, which Android asks for from API 23 on and shows in its reports.
+const own_name: [u8] = "libpuck.so"
 
 example {
   size(Header) == 64 and size(Segment) == 56 and size(Section) == 64 and size(Symbol) == 24
@@ -207,6 +222,10 @@ struct File {
   nowhere: [u8; 64]
   chip: Chips.Chip
   page: u64                 // The most that a page can have on the processor.
+  as: As
+  // Where the name of what the library exports lies among the strings, and its own name.
+  exported_at: u32
+  own_at: u32
 }
 
 positional fn at(f: &File, part: Name) -> u64 in 0..=Binaries.far { return f.parts[u32(part)].at }
@@ -338,19 +357,30 @@ positional fn put_parts(f: &File, image: &Binaries.Image, slots: &Binaries.Slots
   let functions = image.functions
   let n = length(imports)
   t.used = size(Header) + segments * size(Segment)
+  let is_app = f.as == .app
   f.next(.interpreter)
-  t.put(Binaries.machine(f.chip).interpreter)
+  if not is_app { t.put(if f.as == .android then android_loader else Binaries.machine(f.chip).interpreter) }
 
-  // The imports are symbols without a place here. No name is looked for in this file, so the table of hashes has one
-  // bucket, which is empty.
+  // The imports are symbols without a place here. The table of hashes has one bucket. In a program nobody looks a name
+  // up, so it is empty. In a library it leads to the one symbol that has a place, which stands behind the imports.
+  let symbols = n + 1 + (if is_app then 1 else 0)
   f.next(.hashes)
   t.put_low(1, 4)
-  t.put_low(n + 1, 4)
-  t.skip(4 * (n + 2))
+  t.put_low(symbols, 4)
+  t.put_low(if is_app then n + 1 else 0, 4)
+  t.skip(4 * symbols)
   f.next(.imports)
   t.skip(size(Symbol))
   // STB_GLOBAL and STT_FUNC.
   for name in f.symbol_at { unsafe { Symbol(f.place(size(Symbol))) = Symbol(name = name, kind = 0x12) } }
+  if is_app {
+    let start = first(for one in functions where one.begin == image.entry { one.size }) else 0
+    let at = f.at(.code) + image.entry
+    let code = f.number(.code)
+    unsafe {
+      Symbol(f.place(size(Symbol))) = Symbol(name = f.exported_at, kind = 0x12, section = code, value = at, size = start)
+    }
+  }
 
   // The strings that the loader reads: a zero byte, the libraries, the functions, then the versions.
   f.next(.strings)
@@ -358,6 +388,10 @@ positional fn put_parts(f: &File, image: &Binaries.Image, slots: &Binaries.Slots
   let libraries = slots.libraries
   for l in 0..length(libraries) { f.library_at[l] = f.put_string(image.text(libraries[l])) else { return } }
   for k in 0..n { f.symbol_at[k] = f.put_string(image.text(imports[k].symbol)) else { return } }
+  if is_app {
+    f.exported_at = f.put_string(Linked.embark_name)
+    f.own_at = f.put_string(own_name)
+  }
   let pairs = f.pairs
   for q in 0..length(pairs) {
     let version = image.text(pairs[q].version)
@@ -406,6 +440,7 @@ positional fn put_parts(f: &File, image: &Binaries.Image, slots: &Binaries.Slots
   // What is written, first what the loader seals, and of that first what it reads first.
   f.next_page(.dynamic)
   for name in f.library_at { say(&t, 1, name) }               // DT_NEEDED
+  if is_app { say(&t, 14, f.own_at) }                         // DT_SONAME
   say(&t, 4, f.at(.hashes))                                   // DT_HASH
   say(&t, 5, f.at(.strings))                                  // DT_STRTAB
   say(&t, 6, f.at(.imports))                                  // DT_SYMTAB
@@ -424,7 +459,7 @@ positional fn put_parts(f: &File, image: &Binaries.Image, slots: &Binaries.Slots
   say(&t, 21, 0)                      // DT_DEBUG, where the loader leaves a debugger the libraries
   say(&t, 24, 0)                      // DT_BIND_NOW
   say(&t, 30, 8)                      // DT_FLAGS: DF_BIND_NOW
-  say(&t, 0x6FFFFFFB, 0x08000001)     // DT_FLAGS_1: DF_1_NOW and DF_1_PIE
+  say(&t, 0x6FFFFFFB, if is_app then 1 else 0x08000001)       // DT_FLAGS_1: DF_1_NOW, and of a program DF_1_PIE
   say(&t, 0, 0)                       // DT_NULL
   f.next(.slots)
   t.skip(8 * n)
@@ -492,26 +527,27 @@ positional fn load(f: &File, kind: Load, access: Access, at: u64, size: u64, mem
 positional fn put_headers(f: &File, entry: u32) {
   f.tape.used = 0
   let titles = f.number(.titles)
+  let count = if f.as == .app then segments - 1 else segments
   unsafe {
     Header(f.place(size(Header))) = Header(
       machine = Binaries.machine(f.chip).elf,
       entry = f.at(.code) + entry,
       segments = size(Header),
       sections = f.sections,
-      segment_count = segments,
+      segment_count = count,
       section_count = titles + 1,
       titles = titles,
     )
   }
   // The loader wants the headers and the interpreter first, and the rest in the order of the addresses.
-  let rows = size(Segment) * segments
+  let rows = size(Segment) * count
   let read = f.end_of(.constants)
   let start = f.at(.dynamic)
   let written = sat(max(f.end_of(.slots), f.end_of(.data)) - start)
   let pages = Integers.align_up(x = f.end_of(.slots), to = max(f.page, 1)) else greatest(u64)
   let sealed = sat(pages - start)
   f.load(.headers, .read, size(Header), rows, rows, 8)
-  f.load_of(.interpreter, .read, .interpreter, 1)
+  if f.as != .app { f.load_of(.interpreter, .read, .interpreter, 1) }
   f.load(.load, .read, 0, read, read, f.page)
   f.load_of(.load, .read | .execute, .code, f.page)
   f.load(.load, .read | .write, start, written, max(written, sealed), f.page)
@@ -521,10 +557,10 @@ positional fn put_headers(f: &File, entry: u32) {
   f.load(.stack, .read | .write, 0, 0, 0, 16)
 }
 
-/// Makes the file of the program [image]. Everything that it needs and the file itself is room from [from], and the
+/// Makes the file of the program [image] for who loads it [as]. Everything that it needs and the file itself is room from [from], and the
 /// file is what was taken last. Returns `none` for a program that has no such file, which it tells to [told], and if
 /// [from] has no room, which it does not tell.
-export fn write(image: &Binaries.Image, from: &Memory.Source, told: &Texts.Writer) -> &[u8]? {
+export fn write(image: &Binaries.Image, as: As, from: &Memory.Source, told: &Texts.Writer) -> &[u8]? {
   let slots = stack(Binaries.Slots)
   if not slots.bind(image = &image, folded = false, from = &from, told = &told) { return none }
   let imports = slots.imports
@@ -533,6 +569,7 @@ export fn write(image: &Binaries.Image, from: &Memory.Source, told: &Texts.Write
   let all = alloc([File; 1], &from) else { return none }
   let f = &all[0]
   f.chip = image.chip
+  f.as = as
   f.page = Binaries.machine(image.chip).page
   f.library_at = alloc([u32; length(slots.libraries)], &from) else { return none }
   f.symbol_at = alloc([u32; n], &from) else { return none }

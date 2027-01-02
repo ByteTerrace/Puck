@@ -1,0 +1,23 @@
+/// The C library of Android under the names that sources for Linux give the one of GNU. Android is a Linux, so a module
+/// that calls the C library serves both systems. What differs is where a function is found: the library has another
+/// file name, its functions have no versions that a program could ask for, and the place of `errno` has another name.
+module Bionic
+
+/// The file name by which sources ask for the C library of GNU.
+const of_gnu: [u8] = "libc.so.6"
+
+/// What Android calls its own.
+export const libc: [u8] = "libc.so"
+
+/// Whether Android has the functions of [library] in its own C library.
+export positional fn stands_in(library: [u8]) -> bool { return library == of_gnu }
+
+/// The name that the function [symbol] of the C library of GNU has on Android.
+export positional fn name_of(symbol: [u8]) -> [u8] {
+  return if symbol == "__errno_location" then "__errno" else symbol
+}
+
+example {
+  stands_in("libc.so.6") and not stands_in("libvulkan.so") and not stands_in(libc)
+  name_of("__errno_location") == "__errno" and name_of("write") == "write"
+}

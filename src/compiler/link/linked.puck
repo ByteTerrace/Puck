@@ -5,6 +5,7 @@ module Linked
 import Depths
 import Emitted
 import FirmwareStack
+import Kinds
 import Lists
 import Pir
 import CodeNames
@@ -22,17 +23,34 @@ export const foreign_stack: u64 = 8 << 20
 /// How much stack the host takes under the steps of a loop that it runs for its caller.
 export const split_stack: u64 = 4096
 
+/// How much of the stack of an app's window thread `entry` may take on Android with all that it calls, beside what the
+/// system takes below that ([foreign_stack]). The thread has 8 MiB, which the program did not choose, and a drawing app
+/// has frames of its own on it.
+export const window_stack: u64 = 1 << 20
+
 /// The name of the function with which a program starts.
 export const process_start: [u8] = "process start"
 
+/// The name by which Android finds a program that it loads into the process of an app (`android/native_activity.h`).
+export const embark_name: [u8] = "ANativeActivity_onCreate"
+
+/// What it hands that function: the address of the `ANativeActivity`, then that of what the app said when it was put
+/// aside, and how many bytes this has.
+export const embark_takes: [Kinds.Kind] = [.ptr, .ptr, .u64]
+
 /// Which system starts a program that is linked for a processor.
-export enum System: u8 { windows = 0 linux = 1 uefi = 2 }
+export enum System: u8 {
+  windows = 0
+  linux = 1
+  uefi = 2
+  android = 3   /// A Linux with a C library and a loader of its own ([Bionic]).
+}
 
 /// The most stack that a program for [system] may take with all that it calls. It is that of the system that runs the
 /// program, whatever system the compiler runs on.
 export positional fn most_stack(system: System) -> u64 in FirmwareStack.bytes..=256 << 20 {
   return match system {
-    windows, linux { 256 << 20 }
+    windows, linux, android { 256 << 20 }
     uefi { FirmwareStack.bytes }
   }
 }
@@ -44,6 +62,7 @@ export struct Goal {
   platform: Pir.Convention = .win64
   executable: bool = false      /// Whether it is a program, which calls the functions of the system by itself.
   returns: bool = false         /// Whether a program returns to who started it, as an application of UEFI does.
+  embarks: bool = false         /// Whether Android calls it in the process of an app, and it returns there.
   wider: bool = false           /// Whether loops and copies of structs are widened ([Wider]), as where the passes ran.
 }
 

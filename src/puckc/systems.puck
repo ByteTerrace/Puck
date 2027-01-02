@@ -1,5 +1,6 @@
 /// System names for the command line and source inventories for checkout checks.
 module Systems
+import Linked
 import Lists
 import Os
 import Paths
@@ -15,14 +16,15 @@ positional struct Row {
 }
 
 /// The systems that puckc makes programs for.
-export enum System: u8 { windows = 0 linux = 1 web = 2 uefi = 3 }
+export enum System: u8 { windows = 0 linux = 1 web = 2 uefi = 3 android = 4 }
 
 // By their numbers in [System].
 const all: [Row; System] = [
   windows = ("windows", "win", ".exe", "Windows"),
   linux = ("linux", "linux", "", "Linux"),
   web = ("web", "web", ".wasm", "Web"),
-  uefi = ("uefi", "uefi", ".efi", "Uefi")
+  uefi = ("uefi", "uefi", ".efi", "Uefi"),
+  android = ("android", "android", ".so", "Android")
 ]
 
 /// The system that puckc runs on.
@@ -30,10 +32,15 @@ export const own: System = (named(Os.system) else .linux)
 
 /// The system that [word] names in either way, or `none`.
 export positional fn named(word: [u8]) -> System? {
-  for system in stack([System.windows, .linux, .web, .uefi]) {
+  for system in stack([System.windows, .linux, .web, .uefi, .android]) {
     if all[system].word == word or all[system].name == word { return system }
   }
   return none
+}
+
+/// Who starts a linked program of [system]. Nobody starts one of the web, and what asks for that reads nothing of this.
+export positional fn linked(system: System) -> Linked.System {
+  return match system { windows { .windows } linux, web { .linux } uefi { .uefi } android { .android } }
 }
 
 /// What `--platform` calls it.
@@ -215,4 +222,5 @@ example {
   (named("win") else .web) == .windows and (named("windows") else .web) == .windows
   (named("web") else .linux) == .web and named("") == none and named("mac") == none
   (named("uefi") else .linux) == .uefi and suffix_of(.uefi) == ".efi"
+  (named("android") else .linux) == .android and linked(.android) == .android and linked(.uefi) == .uefi
 }
