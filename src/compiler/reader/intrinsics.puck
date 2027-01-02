@@ -966,7 +966,7 @@ positional fn size_of(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
 
 // ---- `stack(..)`
 // Room in the frame, which begins as its type says or with what is written. [Invoked.number] says what is made there:
-// 1 a view by its count, 2 a list, 3 what a call makes, 4 a value.
+// 1 a view by its count, 2 a list, 3 what a call makes, 4 a value, which of an array or a view is its elements.
 
 // The most bytes of a buffer whose size the source says, by the thread that runs the code, as for the other rooms of a
 // frame (`whole/establishing.puck`): a test has a deep stack, and any other function may run on a thread with 1 MiB.
@@ -1200,6 +1200,193 @@ positional fn refused_function(c: &Writing.Writer, node: u32) -> Writing.Found {
   return c.broken()
 }
 
+// The type of the array that has room for just the elements which the view [view] shows, or 0 where neither its type
+// nor the code says how many those are. The code says it of a view whose length is a number, and of one that shows an
+// array from its first element to its last, also where the length of that is a number left open.
+positional fn array_shown(c: &Writing.Writer, view: u32) -> u32 {
+  let d = &c.draft
+  let is = c.s.row(d.type_of(view)).is
+  if is.marks & .sized != .none {
+    return c.s.typed(Types.Type(form = .array, of = is.of, count = is.count, by = is.by))
+  }
+  let count = Settling.count_in(&c, view)
+  if let known = d.constant(count) {
+    let many = known.near()
+    if many < 1 or many > Typing.most_of(&c.s, is.of) { return 0 }
+    return c.s.typed(Types.Type(form = .array, of = is.of, count = u32(many)))
+  }
+  let first = d.maker(d.atom(view, 0))
+  if first.op != .element { return 0 }
+  // The elements of an array are counted from the place of all of it, and those of a view from that of one of them.
+  let array = c.s.row(d.type_of(d.reads(first)[0] else nowhere)).is.of
+  let has = c.s.row(array).is
+  let begins = (d.constant(d.reads(first)[1] else nowhere) else Edges.of(1)) == Edges.End()
+  if has.form != .array or has.of != is.of or not begins or c.elements(array) != count { return 0 }
+  return array
+}
+
+// Puts each element of the table [found], which has no bytes in memory and is read element by element, into the array
+// of the type [whole] at [to].
+positional fn table_put(
+  c: &Writing.Writer,
+  to: u32,
+  whole: u32,
+  found: Writing.Found,
+  node: u32,
+) depth Writing.most_nested bound greatest(u32) {
+  let d = &c.draft
+  let of = c.s.row(whole).is.of
+  let long = c.s.plain(.u64)
+  let ends = stack([d.number(long, 0), c.elements(whole)])
+  let at = d.begin_loop(Core.Step(op = .loop, flags = .counts | .made, type = long, node = node), ends, long, [])
+  Settling.leave_unless(&c, at, Stirring.ask(&c, .less, d.counter(at), ends[1]), node)
+  let there = d.pure(Core.Step(op = .element, type = d.place_type(of, true)), stack([to, d.counter(at)]))
+  let one = Constants.element(&c, found, node, d.counter(at))
+  if one.is == .constant {
+    table_put(&c, there, of, one, node) else { return }
+  } else {
+    let made = Settling.stored(&c, one, of, node)
+    if made != nowhere { let _ = d.put(Core.Step(op = .store, flags = .made, type = of), stack([there, made])) }
+  }
+  d.again(at)
+  d.end()
+  let _ = d.close(at, [])
+}
+
+// Whether an array of the type [whole] can be copied into room of the frame, from what is only read where [reads_only].
+// What a struct that is copied may not be, the elements may not be either. What stands against it is told at [one].
+positional fn can_copy(c: &Writing.Writer, whole: u32, reads_only: bool, one: u32) -> bool {
+  let is = c.s.row(whole).is
+  if c.s.row(whole).traits & .entries != .none {
+    Dispatching.no_value(&c, one)
+    return false
+  }
+  if Settling.is_bound(&c, Constructing.cell_of(&c, whole), one) { return false }
+  if c.s.row(whole).traits & .peopled != .none {
+    Settling.no_copy_of_people(&c, one)
+    return false
+  }
+  // The room can be written, so a view in it that writes would write what nobody may write through what was copied.
+  if reads_only and c.s.row(is.of).traits & .writes_through != .none {
+    c.s.tell(
+      .N011,
+      one,
+      "`stack` would make writable the views in `{}`, which is only read here\nhelp: Take `{}` through a writable view, or copy what its views show.",
+      "",
+      "",
+    )
+    return false
+  }
+  let by = c.s.types_in(is.by)
+  return not is_too_large(&c, is.of, by[0] else Amounts.number(&c.s.desk, is.count), one)
+}
+
+// The elements of the array of the type [whole] in the room [at], as the view that `stack` gives of them.
+positional fn room_shown(c: &Writing.Writer, at: u32, whole: u32) -> Writing.Found {
+  let shown = Settling.whole_view(&c, at, whole, true)
+  return Operators.value(&c, shown, c.draft.type_of(shown))
+}
+
+// A view that writes of no element of [of]: there is nothing to copy, and no room to make, since an array has one
+// element at least.
+positional fn nothing_shown(c: &Writing.Writer, of: u32) -> Writing.Found {
+  let d = &c.draft
+  let view = c.s.typed(Types.Type(form = .view, marks = .writes, of = of))
+  let nothing = stack([d.number(d.place_type(of, true), 0), d.number(c.s.plain(.u64), 0)])
+  return Operators.value(&c, d.make(view, nothing), view)
+}
+
+// Room that the call [node] of `stack` makes for an array of the type [whole], with a copy of the one at [there] in
+// it. All of it is copied in one piece: the room is new, so the two have nothing in common.
+positional fn array_copied(
+  c: &Writing.Writer,
+  node: u32,
+  one: u32,
+  whole: u32,
+  there: u32,
+  reads_only: bool,
+) -> Writing.Found {
+  if not can_copy(&c, whole, reads_only, one) { return c.broken() }
+  let d = &c.draft
+  let at = d.work(Core.Step(op = .stack, type = d.place_type(whole, true), node = node), [])
+  let _ = d.put(Core.Step(op = .copy, type = whole), stack([at, there]))
+  return room_shown(&c, at, whole)
+}
+
+// The same of the elements that the view [from] shows, which stands at [one], if something says how many those are.
+positional fn view_copied(c: &Writing.Writer, node: u32, one: u32, from: Writing.Found) -> Writing.Found {
+  let d = &c.draft
+  let is = c.s.row(from.type).is
+  if (d.constant(Settling.count_in(&c, from.value)) else Edges.of(1)) == Edges.End() { return nothing_shown(&c, is.of) }
+  let whole = array_shown(&c, from.value)
+  if whole == 0 {
+    c.s.tell(
+      .T011,
+      one,
+      "`stack` copies an array whose length is known here, and `{}` is a view of any length\nnote: A view is an address and a length, so room for it would leave its elements where they are.\nhelp: Make room with `stack([{a}; n])` for the most that it shows, and copy into it with `Views.copy_items(to = &room, from = {})`, which takes an `else` where that may not fit.",
+      Typing.told(&c.s, is.of),
+      "",
+    )
+    return c.broken()
+  }
+  let there = d.pure(Core.Step(op = .whole, type = d.place_type(whole, false)), stack([d.atom(from.value, 0)]))
+  return array_copied(&c, node, one, whole, there, is.marks & .writes == .none)
+}
+
+// The same of the constant table [given], or of a row of one. A table has the type of its elements, and a row that of
+// the row.
+positional fn table_copied(c: &Writing.Writer, node: u32, one: u32, given: Writing.Found) -> Writing.Found {
+  let d = &c.draft
+  let is_row = given.value != nowhere
+  let count = Constants.count_of(&c, given)
+  let of = if is_row then c.s.row(given.type).is.of else given.type
+  if count == 0 { return nothing_shown(&c, of) }
+  let whole = if is_row then given.type else c.s.typed(Types.Type(form = .array, of = of, count = count))
+  if not can_copy(&c, whole, true, one) { return c.broken() }
+  let at = d.work(Core.Step(op = .stack, type = d.place_type(whole, true), node = node), [])
+  table_put(&c, at, whole, given, one) else { return c.broken() }
+  return room_shown(&c, at, whole)
+}
+
+// The type that a value of [type] is where it is there: what all its `?` are of.
+positional fn held_in(c: &Writing.Writer, type: u32) -> u32 {
+  var of = type
+  while c.s.row(of).is.form == .maybe bound Types.most_deep { of = c.s.row(of).is.of }
+  return of
+}
+
+// `stack(x)` where [given], which stands at [one], is an array, a view or a constant table: room for its elements with
+// a copy of them in it, as a view that writes. A view is an address and a length, so room for the view itself would
+// hold those two, and who wrote through the result would write what [given] shows. `none` where [given] is none of
+// these, or a table by an enum, which forms no view. What is wrong with a copy is told, and so is a view that may be
+// `none`, which is no struct that holds one.
+positional fn ends_copy(c: &Writing.Writer, node: u32, one: u32, given: Writing.Found) -> Writing.Found? {
+  let form = c.s.row(given.type).is.form
+  if given.is == .constant {
+    if Constants.by_of(&c, given) != 0 { return none }
+    return table_copied(&c, node, one, given)
+  }
+  if given.is == .place and form == .array {
+    return array_copied(&c, node, one, given.type, given.value, not given.writes)
+  }
+  if given.is != .place and given.is != .value { return none }
+  // Room for a view that may be `none` would hold its address and its length too, where it is there.
+  if form == .maybe and c.s.row(held_in(&c, given.type)).is.form == .view {
+    c.s.tell(
+      .T011,
+      one,
+      "`stack` copies the elements of a view that is there, and `{}` may be `none`\nhelp: Take the view out first with `else` or `if let`, and copy that.",
+      "",
+      "",
+    )
+    return c.broken()
+  }
+  if form != .view { return none }
+  // A view that lies in memory is read there.
+  let from = Settling.value(&c, given, one)
+  return if from.is == .broken then from else view_copied(&c, node, one, from)
+}
+
 positional fn ends_room(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   let node = state.node
   let one = argument(&c, &state, 0)
@@ -1220,11 +1407,15 @@ positional fn ends_room(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
     let _ = d.put(Core.Step(op = .store, type = type), stack([at, own]))
     return room_made(&c, at, type)
   }
+  if let copy = ends_copy(&c, node, one, given) { return copy }
   // A value: room of its type, with that in it.
   let own = Settling.value(&c, given, one)
   let found = Settling.named_value(&c, Settling.settled(&c, own, 0, one), one)
   if found.is != .value { return c.broken() }
   if c.s.row(found.type).traits & .entries != .none { return refused_function(&c, one) }
+  // A view that a caller gives for the type would be kept as the address and the length that it is.
+  let held = held_in(&c, found.type)
+  if c.s.row(held).is.form == .open { c.copies(held) }
   // A whole number here says how many bytes there are, which takes a constant.
   let of = c.s.row(found.type).is
   if of.form == .plain and of.lanes <= 1 and of.kind.is_integer() {

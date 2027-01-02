@@ -290,6 +290,12 @@ export positional fn ranks(c: &Writer, type: u32) {
   f.ranks = f.ranks | c.s.opens_in(c.opens_of(), type)
 }
 
+/// The same where `stack(x)` copies a value of [type], which is one of the types that it leaves open.
+export positional fn copies(c: &Writer, type: u32) {
+  let f = &c.s.m.functions.used()[c.function] else { return }
+  f.copies = f.copies | c.s.row(type).parameters
+}
+
 /// How many elements an array of the type [type] has, or a view that says it, as a value.
 export positional fn elements(c: &Writer, type: u32) -> u32 {
   let is = c.s.row(type).is

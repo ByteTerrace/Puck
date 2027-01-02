@@ -1,0 +1,21 @@
+/// An array of structs that hold a population is not copied, and still begins anew: by a list of structs that are made
+/// there, whose populations have no member, and by one struct for every element.
+module ArraysOfPopulationsBeginAnew
+struct Unit { hp: u32 = 1 }
+struct Camp { gold: u32 = 0 army: [Unit; ..=8] }
+struct Realm { camps: [Camp; 2] count: u32 = 0 }
+state { camps: [Camp; 2] realm: Realm gold: u32 = 0 units: u32 = 0 }
+tick {
+  let _ = camps[1].army.add(Unit(hp = 3))
+  camps = [Camp(gold = 1), Camp(gold = 2)]
+  units = camps[1].army.count
+  realm = Realm(camps = [Camp(gold = 5), Camp(gold = 6)], count = 1)
+  gold = camps[0].gold + camps[1].gold + realm.camps[1].gold else 0
+  realm.camps = Camp(gold = 4)
+  gold = gold + realm.camps[0].gold + realm.camps[1].gold else 0
+}
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.gold == 17 and own.units == 0
+}

@@ -356,6 +356,37 @@ export positional fn place(c: &Writing.Writer, at: u32, type: u32, writes: bool)
   return Writing.Found(is = .place, type = type, value = at, writes = writes, written = sat(c.draft.writes + 1))
 }
 
+/// Whether what has [type] belongs to where it lies, as a question does and a script, so that nothing takes it from
+/// there as a value. That is told at [node].
+export positional fn is_bound(c: &Writing.Writer, type: u32, node: u32) -> bool {
+  if c.s.row(type).is.marks & .asks != .none {
+    c.s.tell(
+      .T011,
+      node,
+      "A question belongs to its input\nhelp: Ask it directly or read the answer.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return true
+  }
+  if Waiting.is_script(&c, type) {
+    c.s.tell(
+      .T011,
+      node,
+      "A script has no value of its own\nhelp: Check its `running` member.\nplaceholder: {}.running",
+      "",
+      "",
+    )
+    return true
+  }
+  return false
+}
+
+/// Tells at [node] that what stands there holds a population, whose members have their names in that one place.
+export positional fn no_copy_of_people(c: &Writing.Writer, node: u32) {
+  c.s.tell(.T048, node, "A value containing a population cannot be copied\nhelp: Access the members in place.", "", "")
+}
+
 /// What lies at the place [found]. What holds an array stays there.
 export positional fn load(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
   if found.is == .made {
@@ -367,38 +398,13 @@ export positional fn load(c: &Writing.Writer, found: Writing.Found, node: u32) -
     // Whoever works out several parts one after the other reads each in its turn.
     c.s.stop(node, "A read moved past a possible write to the same location")
   }
-  if c.s.row(found.type).is.marks & .asks != .none {
-    c.s.tell(
-      .T011,
-      node,
-      "A question belongs to its input\nhelp: Ask it directly or read the answer.\nplaceholder: 0",
-      "",
-      "",
-    )
-    return c.broken()
-  }
-  if Waiting.is_script(&c, found.type) {
-    c.s.tell(
-      .T011,
-      node,
-      "A script has no value of its own\nhelp: Check its `running` member.\nplaceholder: {}.running",
-      "",
-      "",
-    )
-    return c.broken()
-  }
+  if is_bound(&c, found.type, node) { return c.broken() }
   // A pass is told about its elements, which is more to the point.
   if c.shades and Shading.is_all_results(&c, found.value) { return Shading.read(&c, found, node) }
   if c.s.row(found.type).traits & .in_place != .none {
     let is = c.s.row(found.type).is
     if is.form == .population {
-      c.s.tell(
-        .T048,
-        node,
-        "A value containing a population cannot be copied\nhelp: Access the members in place.",
-        "",
-        "",
-      )
+      no_copy_of_people(&c, node)
       return c.broken()
     }
     // An array has no member to read, and `&` of a row of a constant is refused: its view is what always works.

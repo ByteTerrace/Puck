@@ -492,6 +492,7 @@ positional fn worked_out(
               or asked.payloads != f.payloads
               or asked.buries_secret != f.buries_secret
               or asked.buries_view != f.buries_view
+              or asked.copies != f.copies
               or instances != f.instances
           if is_more {
             if pass == 2 { cycle.group = none }
@@ -502,6 +503,7 @@ positional fn worked_out(
               row.payloads = asked.payloads
               row.buries_secret = asked.buries_secret
               row.buries_view = asked.buries_view
+              row.copies = asked.copies
               row.instances = instances
             }
           }

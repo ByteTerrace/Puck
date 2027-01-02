@@ -1,0 +1,30 @@
+// A function says of the types that it leaves open which ones it copies with `stack(x)`, also through another function
+// and in another module. A view is none of these: the copy would be of its address and its length, and the elements
+// would stay where they are. A struct that holds the view is copied with it, and shows the same elements.
+module Keeps
+
+export fn kept(x: T) -> T where T in any {
+  let own = stack(x)
+  return own
+}
+
+export fn handed(x: T) -> T where T in any { return kept(x = x) }
+
+module Takes
+
+import Keeps
+
+struct Held { text: [u8] }
+
+// says T011 no edit "`stack` copies a `T` behind this call"
+export fn texts(a: [u8]) -> [u8] { return Keeps.kept(x = a) }
+
+// says T011 no edit
+export fn more(a: &[u32]) -> u64 { return length(Keeps.handed(x = a)) }
+
+fn own(x: T) -> T where T in any { return Keeps.handed(x = x) }
+
+// says T011 no edit
+export fn most(a: [u8]) -> [u8] { return own(x = a) }
+
+export fn within(a: [u8]) -> [u8] { return Keeps.handed(x = Held(text = a)).text }
