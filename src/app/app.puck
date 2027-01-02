@@ -4,23 +4,34 @@ module App
 import Activities
 import Arenas
 import Bars
+import Bundles
 import Drawings
 import Fingers
 import Gestures
 import HtmlTexts
+import Javas
 import Letters
 import Pages
 import Panels
+import Panes
 import Pictures
 import ScreenRooms
 import Screens
+import SiteGame
 import SiteHome
 import Startup
 import Styles
 import Supplies
+import SystemErrors
+import Texts
+import WebInput
+import PlayerDevices
 
 /// The pages of the site that the app has.
-export enum Page: u8 { home = 0 }
+export enum Page: u8 {
+  home = 0
+  play = 1             /// A world and nothing else ([Shell.world])
+}
 
 // The most that a page of the site can have.
 const most_parts: u32 = 4096
@@ -28,6 +39,11 @@ const most_words: u32 = 65536
 const most_lanes: u32 = 4096
 const work_stack: u64 = 64 << 20
 const ns_in_ms: u64 = 1000000
+const name_most: u32 = 64
+// How long the end of a world may take before the page goes on without it, in milliseconds.
+const last_wait: u32 = 2000
+// The most pixels that the card on the processors draws (`src/gpu/software/card.puck`).
+const most_pixels: fixed64 = 921600
 // Android counts dots from 160 to the inch, and a page has one pixel for each.
 const dots: fixed64 = 160
 
@@ -35,6 +51,11 @@ export struct Shell {
   app: Activities.App
   finger: Fingers.Finger
   page: Page
+  pane: Panes.Pane
+  world: [u8; name_most]       // The one that plays, with a NUL behind it.
+  wants_world: bool            // Whether it is to play, which needs the app on the screen.
+  is_away: bool
+  is_leaving: bool
   window: Screens.Window       // The free part, in pixels of a page.
   scale: fixed64 in 0.25..=8
   is_dark: bool
@@ -93,19 +114,24 @@ export unsafe fn work(given: ptr) {
 }
 
 positional fn run(s: &Shell, h: &Held) {
-  while true unbounded {
+  while not s.is_leaving unbounded {
     let has_window = unsafe { s.app.window != null }
     let waits = not has_window or not (s.has_to_draw or s.is_moving or s.finger.glides)
     match Activities.next(&s.app, if waits then -1 else 0) {
-      end { return }
+      end { stop_world(&s) return }
+      started { s.is_away = false start_world(&s) continue }
+      // The world saves and goes on from there when the user comes back.
+      stopped { s.is_away = true stop_world(&s) continue }
+      no_window { unsafe { Panes.show(&s.pane, null, Activities.Box()) } continue }
       window, content, settings { s.is_laid = false s.has_to_draw = true s.has_to_paint = true continue }
       redraw { s.has_to_draw = true s.has_to_paint = true continue }
       touch { touched(&s, &h) continue }
       key { pressed(&s, &h) continue }
-      no_window, resumed, paused, queue, no_queue { continue }
+      resumed, paused, queue, no_queue { continue }
       none { }
     }
     if unsafe { s.app.window == null } { continue }
+    if s.page == .play { start_world(&s) }
     if s.finger.glides {
       let step = Fingers.glide(f = &s.finger, now = clock())
       // At its end a page stands still.
@@ -158,9 +184,119 @@ positional fn lay(s: &Shell, h: &Held) {
         },
       )
     }
+    play { place_world(&s) }
   }
   s.is_laid = true
 }
+
+// ---- A world that plays
+
+// How many pixels the world draws for [box] of the window: all of them, or as many as the card can, which the system
+// then draws larger.
+positional fn size_for(box: Activities.Box) -> u32x2 {
+  let wide = fixed64(clamp(i64(box.past) - box.left, 1, 16384))
+  let high = fixed64(clamp(i64(box.below) - box.top, 1, 16384))
+  let share = if wide * high <= most_pixels then 1 else sqrt(most_pixels / (wide * high))
+  return (u32(clamp(floor(wide * share), 1, 16384)), u32(clamp(floor(high * share), 1, 16384)))
+}
+
+positional fn place_world(s: &Shell) {
+  if unsafe { s.app.window == null } { return }
+  let box = free_part(&s)
+  unsafe { Panes.show(&s.pane, s.app.window, box) }
+  Panes.resize(&s.pane, size_for(box))
+}
+
+positional fn name_of(s: Shell) -> [u8] { return s.world[0..(first_position(for c in s.world where c == 0) else 0)] }
+
+// Starts the world of the page, if it is to play and does not.
+positional fn start_world(s: &Shell) {
+  if s.is_away or not s.wants_world or Panes.state_of(&s.pane) != .none or unsafe { s.app.window == null } { return }
+  s.wants_world = false
+  let system = stack(Pages.System)
+  let arena = stack(Arenas.Arena)
+  unsafe {
+    Startup.open_memory(start = address(s), to = &system)
+    if not arena.open(by = &system, first = 1 << 20) { return }
+  }
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let name = name_of(s)
+  let folder = room.joined([Activities.own_folder(&s.app), "/worlds/", name])
+  let why = stack(SystemErrors.Failure)
+  if let bundle = Activities.asset(&s.app, room.joined(["worlds/", name, "\0"]), &room) {
+    if Bundles.lay_out(&room, bundle, folder, &why) {
+      let box = free_part(&s)
+      let host = room.joined([Activities.library_folder(&s.app), "/libpuckhost.so\0"])
+      let is_begun = unsafe { Panes.begin(&s.pane, &s.app, host, room.joined([folder, "\0"]), size_for(box)) }
+      if is_begun { unsafe { Panes.show(&s.pane, s.app.window, box) } }
+    } else {
+      Activities.log("the files of a world could not be written\0")
+    }
+  } else {
+    Activities.log("the app has no such world\0")
+  }
+  arena.close()
+}
+
+// Ends the world, which comes back with [start_world] if the page stays.
+positional fn stop_world(s: &Shell) {
+  if Panes.state_of(&s.pane) == .none { return }
+  let is_over = unsafe { Panes.end(&s.pane, last_wait) }
+  if not is_over { Activities.log("a world does not end\0") return }
+  unsafe { Panes.clear(&s.pane) }
+  s.wants_world = s.page == .play
+}
+
+positional fn open_play(s: &Shell, world: [u8]) {
+  if length(world) >= name_most or world == "" or not all(for c in world { Texts.is_name_byte(c = c) }) { return }
+  for k in 0..name_most { s.world[k] = world[k] else 0 }
+  s.wants_world = true
+  turn_to(&s, .play)
+}
+
+positional fn turn_to(s: &Shell, page: Page) {
+  if page != .play { stop_world(&s) s.wants_world = false }
+  s.page = page
+  s.finger.state = .none
+  s.finger.glides = false
+  s.is_laid = false
+  s.has_to_draw = true
+  s.has_to_paint = true
+}
+
+// What a finger does goes to the world as it is.
+positional fn touch_world(s: &Shell) {
+  let touch = s.app.touch
+  let box = free_part(&s)
+  let size = size_for(box)
+  let way: WebInput.Way = match touch.does {
+    down { .begin }
+    moves { .move }
+    up { .end }
+    cancelled { .cancel }
+    else { return }
+  }
+  let wide = fixed64(clamp(i64(box.past) - box.left, 1, 16384))
+  let high = fixed64(clamp(i64(box.below) - box.top, 1, 16384))
+  let x = (touch.x - clamp(box.left, 0, 16384)) * size.x / wide
+  let y = (touch.y - clamp(box.top, 0, 16384)) * size.y / high
+  Panes.tell(&s.pane, WebInput.Heard(
+    sort = .touch,
+    way = way,
+    id = wrap(u32(touch.finger)) & 63,
+    x = i32(clamp(floor(x), 0, 16384)),
+    y = i32(clamp(floor(y), 0, 16384)),
+    more = PlayerDevices.whole,
+    buttons = u32(PlayerDevices.Sort.finger),
+  ))
+}
+
+const key_back: u32 = 4
+// What a link to a world begins with, whose name follows.
+const play_link: [u8] = "play.html?play="
+// The color of [SiteGame.Class.page].
+const behind_world: u32 = 0x0B0A10
 
 positional fn took(s: &Shell, h: &Held, step: Fingers.Step) -> bool {
   if step == .none { return false }
@@ -179,6 +315,7 @@ positional fn took(s: &Shell, h: &Held, step: Fingers.Step) -> bool {
       if let link = done.follows { follow(&s, &h, s.home.ui.text_of(s.home.ui.parts[link % 160].link)) }
       if done.is_changed { s.is_laid = false }
     }
+    play { }
   }
   if has_changed { s.has_to_draw = true }
   return has_changed
@@ -186,20 +323,38 @@ positional fn took(s: &Shell, h: &Held, step: Fingers.Step) -> bool {
 
 positional fn follow(s: &Shell, h: &Held, link: [u8]) {
   if not HtmlTexts.is_safe(link) { return }
-  Activities.log("a link\0")
+  if Texts.starts_with(text = link, front = play_link) { open_play(&s, link[length(play_link)..] else "") return }
+  if not Texts.starts_with(text = link, front = "https://") { Activities.log("a page that the app has not yet\0") return }
+  let whole = stack([u8; 2048])
+  if length(link) >= length(whole) { return }
+  for k in 0..length(link) { whole[k] = link[k] else 0 }
+  if not Javas.open_link(&s.app, whole) { Activities.log("nobody opens a link\0") }
 }
 
 positional fn touched(s: &Shell, h: &Held) {
   if not s.is_laid { lay(&s, &h) }
+  if s.page == .play { touch_world(&s) return }
   let box = free_part(&s)
   let touch = s.app.touch
   let at: fixed64x2 = ((touch.x - clamp(box.left, 0, 16384)) / s.scale, (touch.y - clamp(box.top, 0, 16384)) / s.scale)
   let _ = took(&s, &h, Fingers.hear(f = &s.finger, touch = touch, at = at, holds = false, clock = clock()))
 }
 
-positional fn pressed(s: &Shell, h: &Held) { }
+positional fn pressed(s: &Shell, h: &Held) {
+  let key = s.app.key
+  if key.code == key_back {
+    // As a browser does it: a page back, and from the first one out of the app.
+    if key.is_down { return }
+    if s.page == .home { s.is_leaving = true } else { turn_to(&s, .home) }
+    return
+  }
+  if s.page != .play or key.scan == 0 { return }
+  Panes.tell(&s.pane, WebInput.Heard(sort = .key, way = if key.is_down then .begin else .end, id = key.scan))
+}
 
-positional fn theme_of(page: Page) -> Styles.Theme { return match page { home { SiteHome.theme } } }
+positional fn theme_of(page: Page) -> Styles.Theme {
+  return match page { home { SiteHome.theme } play { SiteGame.theme } }
+}
 
 // Draws the page where it is another than on the screen. Returns whether it was.
 positional fn draw(s: &Shell, h: &Held) -> bool {
@@ -220,9 +375,12 @@ positional fn draw(s: &Shell, h: &Held) -> bool {
         to = &s.drawing,
       )
     }
+    play { false }
   }
   if s.drawing.short { fault("the picture of a page ran out of marks") }
-  let page = if Styles.is_night(theme, s.is_dark) then theme.page.dark else theme.page.light
+  // Behind a world it is dark, whatever the page has.
+  let page: u32 = if s.page == .play then behind_world
+      else if Styles.is_night(theme, s.is_dark) then theme.page.dark else theme.page.light
   let back = 0xFF000000 | ((page & 255) << 16) | (page & 0xFF00) | (page >> 16)
   let box = free_part(&s)
   let wide: u32 in 1..=16384 = clamp(i64(box.past) - box.left)

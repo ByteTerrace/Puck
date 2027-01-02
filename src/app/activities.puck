@@ -14,6 +14,7 @@ module Activities
 import Float32
 import Startup
 import Supplies
+import Texts
 import Threads
 
 unsafe {
@@ -68,6 +69,7 @@ unsafe {
 unsafe {
   foreign sysv "libc.so.6" {
     fn c_exit_now(code: i32) as "_exit" version "GLIBC_2.2.5"
+    fn c_where(at: ptr, to: ptr) -> i32 as "dladdr" version "GLIBC_2.34"
   }
 }
 
@@ -75,9 +77,10 @@ unsafe {
 
 // The places in `ANativeActivity` (android/native_activity.h), on a processor with addresses of 64 bits.
 const callbacks_at = 0
-const machine_at = 8
-const environment_at = 16
-const object_at = 24
+/// Those of the machine for Java, of its environment on the thread of the system, and of the activity as Java has it.
+export const machine_at = 8
+export const environment_at = 16
+export const object_at = 24
 const own_folder_at = 32
 const instance_at = 56
 const assets_at = 64
@@ -119,6 +122,10 @@ export enum What: u32 {
   key = 10            /// A key ([App.key]).
   queue = 11          /// Touches and keys come from here on, or no more of them. Nobody is told of these two.
   no_queue = 12
+  /// The app is on the screen from here on,
+  started = 13
+  /// or not any more. What goes on meanwhile costs the user's battery, and the system can end the process.
+  stopped = 14
 }
 
 /// What a finger does, as `AMotionEvent_getAction` has it.
@@ -198,6 +205,8 @@ export unsafe fn embark(start: ptr, memory: ptr, work: ptr, stack: u64) -> u32 {
   store(ptr, address(own), memory)
   store(ptr, activity + instance_at, memory)
   let calls = load(ptr, activity + callbacks_at)
+  store(ptr, calls + 8 * u32(Call.started), address(on_started))
+  store(ptr, calls + 8 * u32(Call.stopped), address(on_stopped))
   store(ptr, calls + 8 * u32(Call.resumed), address(on_resumed))
   store(ptr, calls + 8 * u32(Call.paused), address(on_paused))
   store(ptr, calls + 8 * u32(Call.destroyed), address(on_destroyed))
@@ -218,6 +227,9 @@ export unsafe fn embark(start: ptr, memory: ptr, work: ptr, stack: u64) -> u32 {
   wait_for(address(app.is_open))
   return 0
 }
+
+/// Has [next] come back in the thread of the work, from any other one.
+export positional fn wake(app: &App) { unsafe { a_looper_wake(looper = app.looper) } }
 
 /// Writes a line to the log of the system, where `adb logcat -s puck` shows it. [text] ends with a NUL.
 export positional fn log(text: [u8]) {
@@ -291,6 +303,8 @@ positional unsafe fn lay(activity: ptr, note: Note, waits: bool) {
 unsafe {
   foreign sysv {
     fn on_resumed(activity: ptr) { lay(activity, Note(what = .resumed), false) }
+    fn on_started(activity: ptr) { lay(activity, Note(what = .started), false) }
+    fn on_stopped(activity: ptr) { lay(activity, Note(what = .stopped), true) }
     fn on_paused(activity: ptr) { lay(activity, Note(what = .paused), false) }
     fn on_window(activity: ptr, window: ptr) { lay(activity, Note(what = .window, at = window), false) }
     fn on_asked(activity: ptr, window: ptr) { lay(activity, Note(what = .redraw), false) }
@@ -490,6 +504,16 @@ export positional fn show_keyboard(app: &App, is_shown: bool) {
 /// The folder in which the app keeps its files, which nobody else can read. It goes when the app is uninstalled.
 export positional fn own_folder(app: &App) -> [u8] {
   return unsafe { text_at(load(ptr, app.activity + own_folder_at)) }
+}
+
+/// The folder of the programs that came with the package, which the system lays out when it installs the app. Only from
+/// there an app may start a program of its own.
+export positional fn library_folder(app: &App) -> [u8] {
+  // `Dl_info`, whose first word is the path of the file that the function came from.
+  let found = stack([ptr; 4])
+  if unsafe { c_where(at = address(on_resumed), to = address(found)) == 0 } { return "" }
+  let path = unsafe { text_at(found[0]) }
+  return path[0..(Texts.last_position(path, '/') else 0)]
 }
 
 /// Reads the file [name] from the folder `assets` of the package into [room]. [name] ends with a NUL. Returns `none` if

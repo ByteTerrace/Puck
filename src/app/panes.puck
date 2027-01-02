@@ -1,0 +1,505 @@
+/// A world in a page of the app. The host runs as a program of its own, which this starts and ends, and the node in it
+/// draws into buffers that come over a socket ([PaneWires]). The system shows them over the window, at the place that
+/// the page has for the world, so no picture is copied and a world that falls takes nothing along.
+///
+/// The host keeps the world by itself, as on every other system: it saves when this program lets go of the pipe that
+/// both hold ([end]) or is gone, and the next [begin] goes on from there.
+///
+/// A thread for each world takes the pictures and what the host says. All else here is for the one thread that has the
+/// pages.
+module Panes
+import Activities
+import Bytes
+import PaneWires
+import Startup
+import Texts
+import Threads
+import WebInput
+
+unsafe {
+  foreign sysv "libandroid.so" {
+    fn a_buffer_take(socket: i32, out: ptr) -> i32 as "AHardwareBuffer_recvHandleFromUnixSocket"
+    fn a_buffer_drop(buffer: ptr) as "AHardwareBuffer_release"
+    fn a_surface_make(window: ptr, name: ptr) -> ptr as "ASurfaceControl_createFromWindow"
+    fn a_surface_drop(surface: ptr) as "ASurfaceControl_release"
+    fn a_change_make() -> ptr as "ASurfaceTransaction_create"
+    fn a_change_drop(change: ptr) as "ASurfaceTransaction_delete"
+    fn a_change_apply(change: ptr) as "ASurfaceTransaction_apply"
+    fn a_change_parent(change: ptr, surface: ptr, parent: ptr) as "ASurfaceTransaction_reparent"
+    fn a_change_shows(change: ptr, surface: ptr, shows: i8) as "ASurfaceTransaction_setVisibility"
+    fn a_change_order(change: ptr, surface: ptr, order: i32) as "ASurfaceTransaction_setZOrder"
+    fn a_change_buffer(change: ptr, surface: ptr, buffer: ptr, fence: i32) as "ASurfaceTransaction_setBuffer"
+    fn a_change_solid(change: ptr, surface: ptr, how: i8) as "ASurfaceTransaction_setBufferTransparency"
+    fn a_change_place(
+      change: ptr,
+      surface: ptr,
+      from: ptr,
+      to: ptr,
+      turn: i32,
+    ) as "ASurfaceTransaction_setGeometry"
+    fn a_change_done(change: ptr, given: ptr, does: ptr) as "ASurfaceTransaction_setOnComplete"
+    fn a_done_fence(said: ptr, surface: ptr) -> i32 as "ASurfaceTransactionStats_getPreviousReleaseFenceFd"
+  }
+}
+unsafe {
+  foreign sysv "libc.so.6" {
+    fn c_socketpair(family: i32, kind: i32, protocol: i32, to: ptr) -> i32 as "socketpair" version "GLIBC_2.2.5"
+    fn c_pipe(to: ptr, flags: i32) -> i32 as "pipe2" version "GLIBC_2.9"
+    fn c_fcntl(file: i32, what: i32, ...) -> i32 as "fcntl" version "GLIBC_2.2.5"
+    fn c_close(file: i32) -> i32 as "close" version "GLIBC_2.2.5"
+    fn c_send(file: i32, bytes: ptr, count: u64, flags: i32) -> i64 as "send" version "GLIBC_2.2.5"
+    fn c_recv(file: i32, bytes: ptr, count: u64, flags: i32) -> i64 as "recv" version "GLIBC_2.2.5"
+    fn c_read(file: i32, bytes: ptr, count: u64) -> i64 as "read" version "GLIBC_2.2.5"
+    fn c_poll(all: ptr, count: u64, milliseconds: i32) -> i32 as "poll" version "GLIBC_2.2.5"
+    fn c_wait(process: i32, status: ptr, options: i32) -> i32 as "waitpid" version "GLIBC_2.2.5"
+    fn c_spawn(
+      process: ptr,
+      path: ptr,
+      actions: ptr,
+      attributes: ptr,
+      words: ptr,
+      variables: ptr,
+    ) -> i32 as "posix_spawn" version "GLIBC_2.2.5"
+    fn c_actions(actions: ptr) -> i32 as "posix_spawn_file_actions_init" version "GLIBC_2.2.5"
+    fn c_actions_end(actions: ptr) -> i32 as "posix_spawn_file_actions_destroy" version "GLIBC_2.2.5"
+    fn c_action_give(
+      actions: ptr,
+      from: i32,
+      to: i32,
+    ) -> i32 as "posix_spawn_file_actions_adddup2" version "GLIBC_2.2.5"
+    fn c_manners(attributes: ptr) -> i32 as "posix_spawnattr_init" version "GLIBC_2.2.5"
+    fn c_manners_end(attributes: ptr) -> i32 as "posix_spawnattr_destroy" version "GLIBC_2.2.5"
+    fn c_manners_flags(attributes: ptr, flags: i16) -> i32 as "posix_spawnattr_setflags" version "GLIBC_2.2.5"
+    fn c_manners_mask(attributes: ptr, mask: ptr) -> i32 as "posix_spawnattr_setsigmask" version "GLIBC_2.2.5"
+    fn c_find(library: ptr, name: ptr) -> ptr as "dlsym" version "GLIBC_2.34"
+  }
+}
+
+const af_unix = 1
+const sock_packets = 5                // SOCK_SEQPACKET
+const closes_itself = 0x80000         // SOCK_CLOEXEC and O_CLOEXEC
+const copy_above = 1030               // F_DUPFD_CLOEXEC
+const no_signal = 0x4000              // MSG_NOSIGNAL
+const pollin: u16 = 1
+const sets_mask: i16 = 8              // POSIX_SPAWN_SETSIGMASK
+const room_of_spawn = 512             // No C library has more than 336 bytes for what it is told of a start.
+
+// The files of the host by their numbers there: what it says, the socket and the pipe that it ends with.
+const said_at = 1
+const errors_at = 2
+const socket_at = 3
+const bond_at = 4
+// The host counts from 1, so that 0 is none (`Os.Bond`).
+const bond_word: [u8] = "5\0"
+const socket_word: [u8] = "3\0"
+// Numbers from here on are none of these.
+const free_files = 64
+
+/// The most bytes of a path, its NUL among them.
+export const path_most: u32 = 1024
+/// What the host said last, of which the oldest goes first.
+const said_most: u32 = 16384
+
+/// Where a world stands.
+export enum State: u32 { none = 0 runs = 1 over = 2 }
+
+// A picture that took the place of another one. Once the system is done with that its buffer goes back.
+export struct Turn { pane: ptr surface: ptr buffer: u32 process: i32 }
+const turns: u32 = 16
+
+const nobody: u32 = PaneWires.buffers
+
+/// A world in a page. It has to stay where it is.
+export struct Pane {
+  app: ptr                    // The [Activities.App], which is woken when something happened.
+  state: u32                  // A [State], which the thread of the world ends.
+  process: i32
+  socket: i32
+  bond: i32
+  said: i32
+  // Whoever has this has all that follows.
+  lock: u32
+  window: ptr
+  surface: ptr
+  place: Activities.Box
+  buffers: [ptr; PaneWires.buffers]
+  sizes: [u32x2; PaneWires.buffers]
+  shown: u32                  // The buffer that the system shows, or [nobody],
+  waiting: u32                // and the one that would be shown if there were a window.
+  turn: u32
+  all: [Turn; turns]
+  asks: u32                   // What the world wants of the player.
+  pictures: u32
+  /// How the host ended, once [state_of] says that it is over.
+  code: u32
+  text: [u8; said_most]
+  text_count: u32 in 0..=said_most
+  // The variables of the host: those of this process and the one that names the socket.
+  variables: [ptr; 256]
+}
+
+positional unsafe fn take(p: &Pane) {
+  while atomic_compare_exchange(u32, at = address(p.lock), expected = 0, value = 1) != 0 unbounded {
+    let _ = Threads.wait(at = address(p.lock), expected = 1, time = 1000000)
+  }
+}
+
+positional unsafe fn leave(p: &Pane) {
+  store_release(u32, address(p.lock), 0)
+  Threads.wake(at = address(p.lock), count = 1)
+}
+
+/// Where the world stands.
+export positional fn state_of(p: &Pane) -> State {
+  return State(unsafe { load_acquire(u32, address(p.state)) }) else .none
+}
+
+/// How many pictures came so far.
+export positional fn pictures_of(p: &Pane) -> u32 { return unsafe { load_acquire(u32, address(p.pictures)) } }
+
+// ---- The start
+
+positional unsafe fn above(file: i32) -> i32 {
+  let high = c_fcntl(file, copy_above, free_files)
+  let _ = c_close(file = file)
+  return high
+}
+
+positional unsafe fn close_all(files: [i32]) { for one in files { if one >= 0 { let _ = c_close(file = one) } } }
+
+/// Starts the program [host] with the store [store], both paths that end in a NUL, and lets it draw [size] pixels.
+/// Returns `false` once the log of the system has why it does not.
+export positional unsafe fn begin(p: &Pane, app: &Activities.App, host: [u8], store: [u8], size: u32x2) -> bool {
+  p.app = address(app)
+  p.shown = nobody
+  p.waiting = nobody
+  p.text_count = 0
+  p.pictures = 0
+  p.code = 0
+  p.asks = 0
+  let files = stack([i32; 6])
+  for i in 0..6 { files[i] = -1 }
+  let pair = stack([i32; 2])
+  if c_socketpair(family = af_unix, kind = sock_packets | closes_itself, protocol = 0, to = address(pair)) != 0 {
+    return failed(files, "no socket for a world\0")
+  }
+  files[0] = above(pair[0])
+  files[1] = above(pair[1])
+  for i in 1..3u32 {
+    if c_pipe(to = address(pair), flags = closes_itself) != 0 { return failed(files, "no pipe for a world\0") }
+    files[2 * i] = above(pair[0])
+    files[2 * i + 1] = above(pair[1])
+  }
+  if any(for one in files { one < 0 }) { return failed(files, "no files for a world\0") }
+  let actions = stack([u64; room_of_spawn / 8])
+  let manners = stack([u64; room_of_spawn / 8])
+  let mask = stack([u64; 16])
+  let no_actions = c_actions(actions = address(actions)) != 0 or c_manners(attributes = address(manners)) != 0
+  if no_actions { return failed(files, "no way to start a world\0") }
+  var good = c_action_give(actions = address(actions), from = files[5], to = said_at) == 0
+  good = c_action_give(actions = address(actions), from = files[5], to = errors_at) == 0 and good
+  good = c_action_give(actions = address(actions), from = files[1], to = socket_at) == 0 and good
+  good = c_action_give(actions = address(actions), from = files[2], to = bond_at) == 0 and good
+  // The runtime of Android blocks signals in its threads, and a program begins with what its thread had.
+  good = c_manners_mask(attributes = address(manners), mask = address(mask)) == 0 and good
+  good = c_manners_flags(attributes = address(manners), flags = sets_mask) == 0 and good
+  let words = stack([ptr; 6])
+  words[0] = address(host)
+  words[1] = "run"
+  words[2] = address(store)
+  words[3] = "--owner"
+  words[4] = address(bond_word)
+  let named = stack([u8; 64])
+  name_socket(named)
+  take_variables(&p, address(named))
+  let process = stack([0i32])
+  let code = if good then c_spawn(
+    process = address(process),
+    path = address(host),
+    actions = address(actions),
+    attributes = address(manners),
+    words = address(words),
+    variables = address(p.variables),
+  ) else -1
+  let _ = c_actions_end(actions = address(actions))
+  let _ = c_manners_end(attributes = address(manners))
+  if code != 0 { return failed(files, "the system does not start the host\0") }
+  close_all(stack([files[1], files[2], files[5]]))
+  p.process = process[0]
+  p.socket = files[0]
+  p.bond = files[3]
+  p.said = files[4]
+  store_release(u32, address(p.state), u32(State.runs))
+  if Threads.start(work = address(follow), given = address(p), stack = 1 << 20) != 0 {
+    close_all(stack([p.socket, p.bond, p.said]))
+    p.bond = -1
+    p.socket = -1
+    let _ = c_wait(process = p.process, status = null, options = 0)
+    store_release(u32, address(p.state), u32(State.none))
+    Activities.log("no thread for a world\0")
+    return false
+  }
+  resize(&p, size)
+  return true
+}
+
+positional unsafe fn failed(files: [i32], why: [u8]) -> bool {
+  close_all(files)
+  Activities.log(why)
+  return false
+}
+
+// Writes the variable with the number of the socket, and a NUL.
+positional fn name_socket(to: &[u8]) {
+  let w = stack(Texts.Writer(to = &to))
+  w.write(PaneWires.variable[0..sat(length(PaneWires.variable) - 1)] else "")
+  w.write("=")
+  w.write(socket_word)
+}
+
+example {
+  let to = stack([u8; 64])
+  name_socket(to)
+  to[0..12] == "PUCK_PANE=3\0"
+}
+
+// The variables that the host gets: [one], and those of this process as they are now.
+positional unsafe fn take_variables(p: &Pane, one: ptr) {
+  p.variables[0] = one
+  var count: u32 = 1
+  let place = c_find(library = null, name = "environ")
+  let all = if place == null then null else load(ptr, place)
+  for k in 0..length(p.variables) - 2 {
+    let word = if all == null then null else load(ptr, all + 8 * k)
+    if word == null { break }
+    p.variables[count] = word
+    count += 1
+  }
+  p.variables[count] = null
+}
+
+// ---- What the page tells
+
+/// Tells the world what the player did. Nothing comes back: a world that has ended hears nothing.
+export positional fn tell(p: &Pane, one: WebInput.Heard) {
+  if state_of(&p) != .runs { return }
+  let packet = stack(PaneWires.Heard)
+  packet.word = PaneWires.Word(kind = u32(PaneWires.Kind.heard), a = 1)
+  packet.of[0] = one
+  let bytes = size(PaneWires.Word) + size(WebInput.Heard)
+  let _ = unsafe { c_send(file = p.socket, bytes = address(packet), count = bytes, flags = no_signal) }
+}
+
+/// Has the world draw [size] pixels from now on.
+export positional fn resize(p: &Pane, size: u32x2) {
+  tell(&p, WebInput.Heard(sort = .size, x = i32(min(size.x, 16384)), y = i32(min(size.y, 16384))))
+}
+
+// ---- Where it is
+
+/// Shows the world at [place] of [window], in its pixels, or nowhere if [window] is `null`. Call it with `null` before
+/// the window goes.
+export positional unsafe fn show(p: &Pane, window: ptr, place: Activities.Box) {
+  take(&p)
+  if window != p.window { change_window(&p, window) }
+  if p.surface != null and place != p.place and p.shown < PaneWires.buffers {
+    p.place = place
+    let change = a_change_make()
+    put_place(&p, change, p.shown)
+    a_change_apply(change = change)
+    a_change_drop(change = change)
+  }
+  p.place = place
+  if p.surface != null and p.waiting < PaneWires.buffers { let next = p.waiting p.waiting = nobody turn_to(&p, next) }
+  leave(&p)
+}
+
+positional unsafe fn change_window(p: &Pane, window: ptr) {
+  if p.surface != null {
+    let change = a_change_make()
+    a_change_parent(change = change, surface = p.surface, parent = null)
+    a_change_apply(change = change)
+    a_change_drop(change = change)
+    a_surface_drop(surface = p.surface)
+  }
+  p.surface = null
+  p.window = window
+  // What was on the screen comes back with the next window.
+  if p.shown < PaneWires.buffers and p.waiting >= PaneWires.buffers { p.waiting = p.shown } else { give_back(&p, p.shown) }
+  p.shown = nobody
+  if window == null { return }
+  p.surface = a_surface_make(window = window, name = "world")
+  if p.surface == null { Activities.log("the system gives no place for a world\0") }
+}
+
+positional unsafe fn put_place(p: &Pane, change: ptr, buffer: u32) {
+  let size = p.sizes[buffer % PaneWires.buffers]
+  let from = stack([0, 0, i32(min(size.x, 16384)), i32(min(size.y, 16384))])
+  let to = stack([p.place.left, p.place.top, p.place.past, p.place.below])
+  a_change_place(change = change, surface = p.surface, from = address(from), to = address(to), turn = 0)
+}
+
+// Tells the node that it can draw into [buffer] again.
+positional unsafe fn give_back(p: &Pane, buffer: u32) {
+  if buffer >= PaneWires.buffers { return }
+  let word = stack(PaneWires.Word(kind = u32(PaneWires.Kind.free), a = buffer))
+  let _ = c_send(file = p.socket, bytes = address(word), count = size(PaneWires.Word), flags = no_signal)
+}
+
+// Shows [buffer] in place of the one that is shown.
+positional unsafe fn turn_to(p: &Pane, buffer: u32) {
+  let change = a_change_make()
+  let is_opaque: i8 = 2                       // ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE
+  a_change_buffer(change = change, surface = p.surface, buffer = p.buffers[buffer % PaneWires.buffers], fence = -1)
+  a_change_solid(change = change, surface = p.surface, how = is_opaque)
+  put_place(&p, change, buffer)
+  a_change_shows(change = change, surface = p.surface, shows = 1)
+  a_change_order(change = change, surface = p.surface, order = 1)
+  if p.shown < PaneWires.buffers and p.shown != buffer {
+    let one = &p.all[p.turn % turns]
+    p.turn = wrap(p.turn + 1)
+    one = Turn(pane = address(p), surface = p.surface, buffer = p.shown, process = p.process)
+    a_change_done(change = change, given = address(one), does = address(turned))
+  }
+  p.shown = buffer
+  a_change_apply(change = change)
+  a_change_drop(change = change)
+}
+
+unsafe {
+  foreign sysv {
+    // On a thread of the system, once what [turn_to] asked for is on the screen. The buffer before it may still be read
+    // until its fence says so.
+    fn turned(given: ptr, said: ptr) {
+      let one = &Turn(given)
+      let fence = a_done_fence(said = said, surface = one.surface)
+      if fence >= 0 {
+        let _ = c_poll(all = address(stack(Polled(file = fence))), count = 1, milliseconds = 1000)
+        let _ = c_close(file = fence)
+      }
+      // Another world may be there by now.
+      let p = &Pane(one.pane)
+      if p.process == one.process { give_back(&p, one.buffer) }
+    }
+  }
+}
+
+// ---- The thread of the world
+
+// `struct pollfd`.
+struct Polled { file: i32 = -1 asked: u16 = pollin told: u16 = 0 }
+
+/// What the thread of a world does, whose [Pane] is at [given].
+export unsafe fn follow(given: ptr) -> u32 {
+  let p = &Pane(given)
+  let all = stack([Polled; 2])
+  all[0] = Polled(file = p.socket)
+  all[1] = Polled(file = p.said)
+  while all[0].file >= 0 or all[1].file >= 0 unbounded {
+    if c_poll(all = address(all), count = 2, milliseconds = -1) < 0 { continue }
+    if all[0].told != 0 and not hear(&p) { all[0].file = -1 all[0].told = 0 }
+    if all[1].told != 0 and not read_said(&p) { all[1].file = -1 all[1].told = 0 }
+  }
+  let status = stack([0i32])
+  let _ = c_wait(process = p.process, status = address(status), options = 0)
+  let how = wrap(u32(status[0]))
+  p.code = if how & 127 == 0 then (how >> 8) & 255 else 128 + (how & 127)
+  let _ = c_close(file = p.said)
+  store_release(u32, address(p.state), u32(State.over))
+  Threads.wake(at = address(p.state), count = greatest(u32))
+  Activities.wake(&Activities.App(p.app))
+  return 0
+}
+
+// Takes one packet of the node. Returns `false` once it has closed its end.
+positional unsafe fn hear(p: &Pane) -> bool {
+  let word = stack(PaneWires.Word)
+  let came = c_recv(file = p.socket, bytes = address(word), count = size(PaneWires.Word), flags = 0)
+  if came <= 0 { return false }
+  if came != i64(size(PaneWires.Word)) { return true }
+  if word.kind == u32(PaneWires.Kind.asks) { store_release(u32, address(p.asks), word.a) return true }
+  if word.a >= PaneWires.buffers { return true }
+  if word.kind == u32(PaneWires.Kind.buffer) {
+    let place = stack([ptr; 1])
+    if a_buffer_take(socket = p.socket, out = address(place)) != 0 {
+      Activities.log("the system does not hand over a buffer\0")
+      return false
+    }
+    take(&p)
+    let own = word.a % PaneWires.buffers
+    if p.buffers[own] != null { a_buffer_drop(buffer = p.buffers[own]) }
+    p.buffers[own] = place[0]
+    p.sizes[own] = (word.b, word.c)
+    leave(&p)
+    return true
+  }
+  if word.kind != u32(PaneWires.Kind.frame) { return true }
+  take(&p)
+  if p.surface != null {
+    turn_to(&p, word.a)
+  } else {
+    give_back(&p, p.waiting)
+    p.waiting = word.a
+  }
+  store_release(u32, address(p.pictures), wrap(p.pictures + 1))
+  leave(&p)
+  if p.pictures == 1 { Activities.wake(&Activities.App(p.app)) }
+  return true
+}
+
+// Keeps what the host says. Returns `false` once it says nothing more.
+positional unsafe fn read_said(p: &Pane) -> bool {
+  let some = stack([u8; 1024])
+  let came = c_read(file = p.said, bytes = address(some), count = length(some))
+  if came <= 0 { return false }
+  let new = some[0..u64(came)] else { return false }
+  take(&p)
+  if p.text_count + length(new) > said_most {
+    let goes = min(p.text_count, said_most / 2)
+    let stays = sat(p.text_count - goes)
+    for k in 0..stays { p.text[k] = p.text[goes + k] else 0 }
+    p.text_count = stays
+  }
+  for c in new {
+    let at = p.text_count
+    if at < said_most {
+      p.text[at] = c
+      p.text_count = at + 1
+    }
+  }
+  leave(&p)
+  let line = stack([u8; 1025])
+  for k in 0..length(new) { line[k] = new[k] }
+  Activities.log(line)
+  Activities.wake(&Activities.App(p.app))
+  return true
+}
+
+// ---- The end
+
+/// Has the host save and end. With [milliseconds] it waits so long for that, and returns whether it came to pass.
+export positional unsafe fn end(p: &Pane, milliseconds: u32) -> bool {
+  if state_of(&p) == .none { return true }
+  if p.bond >= 0 { let _ = c_close(file = p.bond) }
+  p.bond = -1
+  let until = sat(Startup.now() + u64(milliseconds) * 1000000)
+  while state_of(&p) == .runs unbounded {
+    if Startup.now() >= until { return false }
+    let _ = Threads.wait(at = address(p.state), expected = u32(State.runs), time = 20000000)
+  }
+  return true
+}
+
+/// Gives back all that a world had that is over, so that the next can [begin] here.
+export positional unsafe fn clear(p: &Pane) {
+  show(&p, null, Activities.Box())
+  for k in 0..PaneWires.buffers {
+    if p.buffers[k] != null { a_buffer_drop(buffer = p.buffers[k]) }
+    p.buffers[k] = null
+  }
+  if p.socket >= 0 { let _ = c_close(file = p.socket) }
+  p.socket = -1
+  p.shown = nobody
+  p.waiting = nobody
+  store_release(u32, address(p.state), u32(State.none))
+}

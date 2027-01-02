@@ -1,0 +1,121 @@
+/// What Android has for Java alone. An app without Java calls it through the environment of the machine that runs it
+/// (Java Native Interface).
+module Javas
+import Activities
+
+// The functions of the machine for Java and of its environment, by their places there (jni.h).
+unsafe {
+  foreign c {
+    fn j_attach(machine: ptr, to: ptr, arguments: ptr) -> i32
+    fn j_class(environment: ptr, name: ptr) -> ptr
+    fn j_class_of(environment: ptr, object: ptr) -> ptr
+    fn j_method(environment: ptr, class: ptr, name: ptr, form: ptr) -> ptr
+    fn j_new(environment: ptr, class: ptr, method: ptr, values: ptr) -> ptr
+    fn j_call(environment: ptr, object: ptr, method: ptr, values: ptr) -> ptr
+    fn j_do(environment: ptr, object: ptr, method: ptr, values: ptr)
+    fn j_text(environment: ptr, text: ptr) -> ptr
+    fn j_frame(environment: ptr, room: i32) -> i32
+    fn j_end_frame(environment: ptr, result: ptr) -> ptr
+    fn j_wrong(environment: ptr) -> u8
+    fn j_clear(environment: ptr)
+  }
+}
+const attach_at = 4
+const class_at = 6
+const clear_at = 17
+const frame_at = 19
+const end_frame_at = 20
+const new_at = 30
+const class_of_at = 31
+const method_at = 33
+const do_at = 63
+const static_method_at = 113
+const static_call_at = 116
+const new_text_at = 167
+const wrong_at = 228
+
+positional unsafe fn function(table: ptr, nth: u64) -> ptr { return load(ptr, load(ptr, table) + 8 * nth) }
+
+// Whether Java threw something, which is forgotten.
+positional unsafe fn threw(java: ptr) -> bool {
+  if j_wrong(at = function(java, wrong_at), environment = java) & 1 == 0 { return false }
+  j_clear(at = function(java, clear_at), environment = java)
+  return true
+}
+
+/// Has another app open the web address [link], which ends in a NUL: the browser of the user, or whoever is there for
+/// it. Returns `false` if nobody is.
+export positional fn open_link(app: &Activities.App, link: [u8]) -> bool {
+  unsafe {
+    let machine = load(ptr, app.activity + Activities.machine_at)
+    let place = stack([ptr; 1])
+    if j_attach(at = function(machine, attach_at), machine = machine, to = address(place), arguments = null) != 0 {
+      return false
+    }
+    let java = place[0]
+    if j_frame(at = function(java, frame_at), environment = java, room = 16) != 0 { return not threw(java) and false }
+    let is_open = opened(java, load(ptr, app.activity + Activities.object_at), link)
+    let _ = threw(java)
+    let _ = j_end_frame(at = function(java, end_frame_at), environment = java, result = null)
+    return is_open
+  }
+}
+
+// `activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)))`.
+positional unsafe fn opened(java: ptr, activity: ptr, link: [u8]) -> bool {
+  let class = function(java, class_at)
+  let method = function(java, method_at)
+  let text = function(java, new_text_at)
+  let uris = j_class(at = class, environment = java, name = "android/net/Uri")
+  if uris == null { return false }
+  let parse = j_method(
+    at = function(java, static_method_at),
+    environment = java,
+    class = uris,
+    name = "parse",
+    form = "(Ljava/lang/String;)Landroid/net/Uri;",
+  )
+  if parse == null { return false }
+  let values = stack([ptr; 2])
+  values[0] = j_text(at = text, environment = java, text = address(link))
+  if values[0] == null { return false }
+  let uri = j_call(
+    at = function(java, static_call_at),
+    environment = java,
+    object = uris,
+    method = parse,
+    values = address(values),
+  )
+  if threw(java) or uri == null { return false }
+  let intents = j_class(at = class, environment = java, name = "android/content/Intent")
+  if intents == null { return false }
+  let begin = j_method(
+    at = method,
+    environment = java,
+    class = intents,
+    name = "<init>",
+    form = "(Ljava/lang/String;Landroid/net/Uri;)V",
+  )
+  if begin == null { return false }
+  values[0] = j_text(at = text, environment = java, text = "android.intent.action.VIEW")
+  values[1] = uri
+  let intent = j_new(
+    at = function(java, new_at),
+    environment = java,
+    class = intents,
+    method = begin,
+    values = address(values),
+  )
+  if threw(java) or intent == null { return false }
+  let start = j_method(
+    at = method,
+    environment = java,
+    class = j_class_of(at = function(java, class_of_at), environment = java, object = activity),
+    name = "startActivity",
+    form = "(Landroid/content/Intent;)V",
+  )
+  if start == null { return false }
+  values[0] = intent
+  j_do(at = function(java, do_at), environment = java, object = activity, method = start, values = address(values))
+  return not threw(java)
+}

@@ -6,6 +6,7 @@
 module AndroidMaker
 import AndroidResources
 import AndroidSignatures
+import Bundles
 import Children
 import CommandLines
 import Console
@@ -38,8 +39,6 @@ const package: [u8] = "com.byteterrace.puck"
 // The system that is the oldest to run it, Android 11, and the one that it was made for, Android 14.
 const least_system: u32 = 30
 const meant_system: u32 = 34
-// A phone can have memory pages of this size, and maps the library from the package at such a place.
-const page: u32 = 16384
 
 struct Face { file: [u8] module_name: [u8] }
 const faces: [Face] = [
@@ -141,13 +140,17 @@ positional fn makes(w: &Work) -> bool {
     if not runs(&w, baker, [room.joined(["src/app/fonts/", one.file, ".ttf"]), to, one.module_name]) { return false }
   }
   let library = room.joined([w.made, "/libpuck.so"])
+  for world in worlds { if not makes_world(&w, world) { return false } }
   return compiles(
     &w,
     [
       "link",
       "src/app",
       room.joined([w.made, "/letters"]),
-      "src/os/android",
+      "src/host/web/panel/panel.puck",
+      "src/os/android/panewires.puck",
+      "src/os/web/webinput.puck",
+      "src/site/site_game.puck",
       "src/site/site_home.puck",
       "src/site/site_looks.puck",
       "--platform",
@@ -157,6 +160,42 @@ positional fn makes(w: &Work) -> bool {
     ],
   )
       and packs(&w, library)
+}
+
+// ---- The worlds
+
+/// The worlds that the app has, by their folders below `worlds`.
+const worlds: [[u8]] = ["cells", "pinball"]
+
+// The store of a world, where the compiler leaves it, and the host in there.
+positional fn store_of(w: &Work, world: [u8]) -> [u8] {
+  return w.p.room.joined([w.made, "/", world, "/run/", world])
+}
+const host_name: [u8] = "/puck.so"
+
+positional fn makes_world(w: &Work, world: [u8]) -> bool {
+  let out = w.p.room.joined([w.made, "/", world])
+  // The compiler only makes a game in a new folder.
+  if FileSystem.is_folder(out) and not FileSystem.remove_all(out, &w.p.room, &w.why) { return false }
+  let folder = w.p.room.joined(["worlds/", world])
+  return compiles(&w, ["package", folder, "--platform", "android", "--out", out])
+}
+
+// The store of a world as one file.
+positional fn bundle_of(w: &Work, world: [u8]) -> [u8]? {
+  let room = &w.p.room
+  let store = store_of(&w, world)
+  let found = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list_all(store, &room, &found, &w.why) { return none }
+  let files = stack(Lists.List(Bundles.File))
+  for one in found.used() {
+    let path = one.path[length(store) + 1..] else { continue }
+    if one.kind != .file or not Bundles.is_part(path) { continue }
+    let bytes = FileSystem.read(one.path, most_file, &room, &w.why) else { return none }
+    room.push(&files, Bundles.File(path = path, bytes = bytes))
+  }
+  let bundle = Bundles.pack(&room, files.used())
+  return if bundle == "" then none else bundle
 }
 
 // ---- The package
@@ -182,7 +221,19 @@ positional fn packs(w: &Work, library: [u8]) -> bool {
   put(&w, &z, "res/icon.xml", icon_of(&room), true, 4)
   put(&w, &z, "res/front.xml", front_of(&room), true, 4)
   put(&w, &z, "res/puck.png", icon, false, 4)
-  put(&w, &z, "lib/arm64-v8a/libpuck.so", program, false, page)
+  put(&w, &z, "lib/arm64-v8a/libpuck.so", program, true, 4)
+  // Every store has the same host. It is a program, and only what has the name of a library gets a place where it may run.
+  let host = FileSystem.read(room.joined([store_of(&w, worlds[0]), host_name]), most_file, &room, &w.why) else {
+    return false
+  }
+  put(&w, &z, "lib/arm64-v8a/libpuckhost.so", host, true, 4)
+  for world in worlds {
+    let bundle = bundle_of(&w, world) else {
+      Console.write_error(room.joined(["the store of ", world, " could not be packed\n"]))
+      return false
+    }
+    put(&w, &z, room.joined(["assets/worlds/", world]), bundle, false, 4)
+  }
   let pictures = stack(Lists.List(FileSystem.Entry))
   let folder = "src/site/pictures"
   if not FileSystem.list(folder, &room, &pictures, &w.why) { return false }
@@ -250,7 +301,7 @@ positional fn manifest(room: &Supplies.Supply, number: u32, version: [u8]) -> [u
         ("icon", AndroidResources.reference(AndroidResources.own(of_mipmap, 0))),
         ("hasCode", AndroidResources.flag(false)),
         ("allowBackup", AndroidResources.flag(false)),
-        ("extractNativeLibs", AndroidResources.flag(false))
+        ("extractNativeLibs", AndroidResources.flag(true))
       ], () {
         AndroidResources.element(&room, &x, "activity", [
             ("name", AndroidResources.text("android.app.NativeActivity")),

@@ -6,11 +6,19 @@ module Bionic
 /// The file name by which sources ask for the C library of GNU.
 const of_gnu: [u8] = "libc.so.6"
 
-/// What Android calls its own.
-export const libc: [u8] = "libc.so"
+// What Android calls its own, and where it has the functions that find others. No header says that the first brings the
+// second along.
+const libc: [u8] = "libc.so"
+const libdl: [u8] = "libdl.so"
+const finders: [[u8]] = ["dlopen", "dlsym", "dladdr", "dlclose", "dlerror", "dl_iterate_phdr"]
 
 /// Whether Android has the functions of [library] in its own C library.
 export positional fn stands_in(library: [u8]) -> bool { return library == of_gnu }
+
+/// Which library of Android has the function [symbol] of the C library of GNU.
+export positional fn library_of(symbol: [u8]) -> [u8] {
+  return if any(for one in finders { one == symbol }) then libdl else libc
+}
 
 /// The name that the function [symbol] of the C library of GNU has on Android.
 export positional fn name_of(symbol: [u8]) -> [u8] {
@@ -19,5 +27,6 @@ export positional fn name_of(symbol: [u8]) -> [u8] {
 
 example {
   stands_in("libc.so.6") and not stands_in("libvulkan.so") and not stands_in(libc)
+  library_of("dlsym") == "libdl.so" and library_of("write") == "libc.so"
   name_of("__errno_location") == "__errno" and name_of("write") == "write"
 }

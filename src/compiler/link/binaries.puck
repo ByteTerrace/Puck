@@ -408,7 +408,7 @@ export positional fn fill(
     let from = Pir.text(of = &m, symbol = one.library)
     let called = Pir.text(of = &m, symbol = one.symbol)
     let stands_in = system == .android and Bionic.stands_in(from)
-    let library = room.put_all(&texts, if stands_in then Bionic.libc else from)
+    let library = room.put_all(&texts, if stands_in then Bionic.library_of(called) else from)
     let symbol = room.put_all(&texts, if stands_in then Bionic.name_of(called) else called)
     let asked = one.versioned and not stands_in
     let version = room.put_all(&texts, if asked then Pir.text(of = &m, symbol = one.version) else "")
