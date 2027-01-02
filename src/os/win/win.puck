@@ -334,6 +334,8 @@ positional fn entries_of(host: Host) -> WinGamepads.Entries {
       read = kernel(host, "ReadFile"),
       write = kernel(host, "WriteFile"),
       result = kernel(host, "GetOverlappedResult"),
+      wait = kernel(host, "WaitForSingleObject"),
+      cancel = kernel(host, "CancelIoEx"),
       error = kernel(host, "GetLastError"),
       ids = hid(host, "HidD_GetAttributes"),
       data = hid(host, "HidD_GetPreparsedData"),

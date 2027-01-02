@@ -29,6 +29,8 @@ unsafe {
     fn write_file(handle: ptr, from: ptr, count: u32, done: ptr, overlapped: ptr) -> i32
     fn result(handle: ptr, overlapped: ptr, done: ptr, waits: i32) -> i32
     fn last_error() -> u32
+    fn wait_for(object: ptr, milliseconds: u32) -> u32
+    fn cancel_io(handle: ptr, overlapped: ptr) -> i32
     fn variable(name: ptr, to: ptr, count: u32) -> u32
     fn hid_ids(handle: ptr, to: ptr) -> u8
     fn hid_data(handle: ptr, to: ptr) -> u8
@@ -109,6 +111,7 @@ const generic_both: u32 = generic_read | generic_write
 const share_both: u32 = file_share_read | file_share_write
 const overlapped: u32 = 0x40000000
 const pending: u32 = 997
+const farewell_ms: u32 = 100                   // How long the last words to a device, or a cancel, are waited for.
 const refused: u32 = 5
 const nowhere: u64 = 0xFFFFFFFFFFFFFFFF
 
@@ -131,6 +134,8 @@ export struct Entries {
   read: ptr
   write: ptr
   result: ptr
+  wait: ptr
+  cancel: ptr
   error: ptr
   ids: ptr
   data: ptr
@@ -513,11 +518,28 @@ positional fn drop(s: &State, one: &Opened, is_there: bool) {
       let _ = send(&s, &one, want, out, true)
     }
   }
+  cancel(&s, &one)
   let _ = unsafe { close_handle(at = s.entries.close, handle = one.handle) }
   let _ = unsafe { close_handle(at = s.entries.close, handle = one.reader.event) }
   let _ = unsafe { close_handle(at = s.entries.close, handle = one.writer.event) }
   unsafe { one.handle = null }
   one.path = 0
+}
+
+// Ends what is still on its way to or from [one], and waits for a moment that the system has let go of it: it writes to
+// the [Overlapped] and the report until then, and those are used again for the next device.
+positional fn cancel(s: &State, one: &Opened) {
+  if not one.reads and not one.writes { return }
+  // Without an [Overlapped] that is all that is under way on the handle.
+  let _ = unsafe { cancel_io(at = s.entries.cancel, handle = one.handle, overlapped = null) }
+  if one.reads {
+    let _ = unsafe { wait_for(at = s.entries.wait, object = one.reader.event, milliseconds = farewell_ms) }
+    one.reads = false
+  }
+  if one.writes {
+    let _ = unsafe { wait_for(at = s.entries.wait, object = one.writer.event, milliseconds = farewell_ms) }
+    one.writes = false
+  }
 }
 
 // Sends what a driver wants. [out] has the bytes with the number of the report in front, and a device gets as many as
@@ -568,9 +590,8 @@ positional fn send(
       }
       unsafe { one.writes = sent != 0 or last_error(at = s.entries.error) == pending }
       if last and one.writes {
-        for turn in 0..100 {
-          if not written(&s, &one) { break }
-        }
+        let _ = unsafe { wait_for(at = s.entries.wait, object = one.writer.event, milliseconds = farewell_ms) }
+        let _ = written(&s, &one)
       }
       return one.writes
     }
