@@ -672,12 +672,12 @@ fn tell_size(s: &Block) {
 // anything moves.
 fn tell_look(host: Host, s: &Block) {
   // It stays untold while there is no ring or a full one.
-  var is_told = true
+  var has_ratio = true
   let dpi = unsafe { get_dpi(at = s.fn_dpi, window = s.window) }
   let density = i32(clamp(dpi, Viewports.least_ratio, Viewports.finest))
   if dpi != 0 {
     let value = Controls.pair(density, density)
-    is_told = s.put(kind = .window, code = u16(Devices.Told.density), device = 0, value = value)
+    has_ratio = s.put(kind = .window, code = u16(Devices.Told.density), device = 0, value = value)
   }
   var media: Viewports.Media = .none
   let light = stack([0u32])
@@ -708,7 +708,7 @@ fn tell_look(host: Host, s: &Block) {
   }
   if has_moves and moves[0] == 0 { media = media | .still }
   let has_room = s.put(kind = .window, code = u16(Devices.Told.media), device = 0, value = u16(media))
-  s.look_untold = not (has_room and is_told)
+  s.look_untold = not (has_room and has_ratio)
 }
 
 // Lets Windows say when the mouse leaves the window. It says so once and has to be asked again.
