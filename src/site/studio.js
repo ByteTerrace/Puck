@@ -1,10 +1,10 @@
 // What the workshop does beside writing and playing: worlds and files of one's own, pausing, and taking a world out. The
 // decisions are those of `site_workshop.puck`, and what happens to the files is in `site_files.puck`.
 
-import { Files, unpack } from './system.js';
+import { Files, sameSource, unpack } from './system.js';
 import { make, menuKeys, popover, settings } from './desk.js';
 import { layout } from './workshop.js';
-import { sameSource, toolchain } from './toolchain.js';
+import { toolchain } from './toolchain.js';
 import { comparison } from './diff.js';
 import { github } from './github.js';
 import { titleOf } from './names.js';

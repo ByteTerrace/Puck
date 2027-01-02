@@ -42,7 +42,41 @@ try {
   await command('Page.navigate', { url: new URL('/workshop.html?world=pinball', home).href });
   await until('the file browser', () => look(`Boolean(${source}?.value && document.querySelector('button.source[title$="/field.puck"]'))`));
   const trigger = id => `document.querySelector('#${id} > button')`;
+  const build = trigger('build'), feedback = "document.querySelector('#build [role=status]')";
+  const buildBox = `${build}.getBoundingClientRect().toJSON()`;
+  const resting = await look(buildBox);
   assert.equal(await look(`document.querySelector('.written #build > button')?.textContent`), 'Build');
+  assert.equal(await look(`${build}.click(); ${feedback}.innerText`), 'Building…');
+  await until('world build progress', () => look(`${build}.disabled && ${build}.textContent === 'Build' &&
+    getComputedStyle(${feedback}, '::after').height === '2px' && ${feedback}.offsetWidth > 40`));
+  assert.deepEqual(await look(buildBox), resting);
+  await until('world build finished', () => look(`${build}.dataset.state === 'ready' && !${build}.disabled &&
+    ${feedback}.innerText === 'Succeeded' && ${feedback}.offsetWidth > 0 &&
+    getComputedStyle(${feedback}, '::before').content.includes('✓')`));
+  assert.deepEqual(await look(buildBox), resting);
+  assert.equal(await look("!!document.querySelector('button.step')"), true);
+  console.log('Build shows progress and confirms a paused world started');
+  const commands = "document.querySelector('#commands input[role=combobox]')";
+  const results = "document.querySelector('#command-results:popover-open')";
+  await look(`${commands}.focus()`);
+  await until('commands below the header field', () => look(`(() => {
+    const field = ${commands}.getBoundingClientRect(), box = ${results}?.getBoundingClientRect();
+    return ${commands}.matches(':focus') && ${results}?.querySelector('[role=option]') &&
+      box.top >= field.bottom && box.top < field.bottom + 10 && Math.abs(box.left - field.left) < 1;
+  })()`));
+  await command('Input.insertText', { text: 'go to file' });
+  await until('filtered commands', () => look(`${results}?.querySelectorAll('[role=option]').length === 2 &&
+    ${results}.querySelector('[aria-selected=true]')?.textContent === 'Go to fileCtrl+P'`));
+  await look(`${results}.querySelector('[aria-selected=true]').click()`);
+  const files = `${root}.querySelector('.palette')`;
+  await until('file picker in the center', () => look(`(() => {
+    const box = ${files}?.getBoundingClientRect(), code = ${root}.querySelector('.workspace').getBoundingClientRect();
+    return !${results} && ${files}?.querySelector('input:focus') &&
+      Math.abs(box.top + box.bottom - code.top - code.bottom) < 2 &&
+      Math.abs(box.left + box.right - code.left - code.right) < 2;
+  })()`));
+  await look(`${files}.querySelector('.pick-close').click()`);
+  console.log('The header filters commands and hands focus to Go to file');
   assert.deepEqual(await look(`[...document.querySelectorAll('.bar > div[id]')].map(e => e.id).slice(-4)`),
     ['export', 'layout', 'settings', 'help']);
   for (const id of ['export', 'layout', 'settings', 'help']) {
@@ -133,15 +167,43 @@ try {
     scope.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
   await until('standard library', () => look(`Boolean(document.querySelector('.files button.source[title*="/src/std/"]'))`));
-  const build = trigger('build');
   await look(`${build}.click()`);
   await until('compiler worker', () => look(`${build}.dataset.state === 'building' && ${build}.textContent === 'Cancel'`));
+  assert.equal(await look(`getComputedStyle(${feedback}, '::after').height`), '2px');
   await look(`${build}.click()`);
   await until('build cancelled', () => look(`${build}.textContent === 'Build' && ${build}.title.includes('Build cancelled')`));
+  assert.equal(await look(`${feedback}.innerText`), 'Cancelled');
   assert.equal(await look(`document.querySelector('.compiler-tools button').hidden`), true);
   console.log('Cancelling a compiler build leaves the bundled compiler active');
 
   const data = "document.querySelector('dialog[open]')";
+  await command('Page.navigate', { url: new URL('/workshop.html?world=doom', home).href });
+  await until('Doom data', () => look(`${data}?.querySelector('h2 code')?.textContent === 'doom'`));
+  await until('Doom source', () => look(`!!document.querySelector('button.source[title="/worlds/doom/doom.puck"]')`));
+  assert.equal(await look(`${data}.querySelector('input[type=file]').name`), 'wad');
+  assert.equal(await look(`${data}.querySelector('details').open`), false);
+  assert.equal(await look(`${data}.querySelector('.first').disabled`), true);
+  assert.equal(await look(`${data}.querySelector('input[aria-label="Launch options text"]').hidden`), false);
+  await look(`(() => {
+    const input = ${data}.querySelector('input[aria-label="Launch options text"]');
+    input.value = '-warp 1 3';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  assert.equal(await look(`${data}.querySelector('.first').disabled`), true, 'launch options alone need a WAD');
+  // Even without a WAD, Doom draws instructions at 35 Hz. A clear-only
+  // submission at the first 60 Hz display step used to park it on black.
+  await look(`(() => {
+    const draw = GPURenderPassEncoder.prototype.draw;
+    window.drewScene = false;
+    GPURenderPassEncoder.prototype.draw = function(...args) {
+      window.drewScene = true;
+      return draw.apply(this, args);
+    };
+    document.querySelector('dialog[open] button.second').click();
+  })()`);
+  await until('paused Doom picture', () => look(`window.drewScene && !!document.querySelector('button.step') &&
+    !!document.querySelector('#world .preview-status:empty')`));
+  console.log('Doom draws its first scene without a manual step');
   for (const [world, width] of [['humblegamingbrick', 1641], ['humblegamingdeck', 390]]) {
     await command('Emulation.setDeviceMetricsOverride', { width, height: 740, deviceScaleFactor: 1, mobile: false });
     await command('Page.navigate', { url: new URL('/workshop.html?world=' + world, home).href });
@@ -261,6 +323,23 @@ try {
   await until('the list of worlds', () => look(`document.querySelector('.world-button')?.click() ||
     Boolean(document.querySelector('#workshop-menu button.world'))`));
   assert.deepEqual(await look(`[...document.querySelectorAll('#workshop-menu button.world')].map(one => one.textContent)`),
-    ['pinball', 'humble-gaming-brick', 'humble-gaming-deck']);
-  console.log('The website offers its three worlds');
+    ['doom', 'humble-gaming-brick', 'humble-gaming-deck', 'pinball']);
+  assert.equal(await look("document.querySelector('#workshop-menu button.world[aria-current]')?.textContent"), 'pinball');
+  console.log('The picker sorts world titles alphabetically and marks the current world');
+  // Refuse the player's allocation after the UI has loaded. The Console is
+  // hidden by default, so the recovery instructions must appear in the pane.
+  await command('Page.navigate', { url: new URL('/workshop.html?world=doom', home).href });
+  await until('Doom data before memory failure', () => look(`!!${data}?.querySelector('input[name=wad]')`));
+  await look(`(() => {
+    const Memory = WebAssembly.Memory;
+    WebAssembly.Memory = class extends Memory {
+      constructor(options) {
+        WebAssembly.Memory = Memory;
+        throw new RangeError('WebAssembly.Memory(): could not allocate memory');
+      }
+    };
+    document.querySelector('dialog[open] button.second').click();
+  })()`);
+  await until('memory recovery instructions', () => look(
+    "document.querySelector('#world .preview-status')?.innerText.includes('reopen the game in a new tab')"));
 } finally { await close(); }

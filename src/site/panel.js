@@ -38,7 +38,10 @@ export function prepareData(form, world, inputs, stays) {
   };
   const rows = [...form.querySelectorAll('.row')];
   const hardware = world === 'humblegamingdeck' ? deck : world === 'humblegamingbrick' ? brick : null;
-  const cartridge = hardware && rows.find(row => row.querySelector('input[name=cartridge]'));
+  const doom = world === 'doom';
+  const main = doom ? rows.find(row => row.querySelector('input[name=wad]')) :
+    hardware && rows.find(row => row.querySelector('input[name=cartridge]'));
+  const labels = doom ? { wad: 'Game data (WAD)', pwad: 'Mod (PWAD)', config: 'Configuration', words: 'Launch options' } : {};
   const actions = form.querySelector('.buttons'), apply = actions.querySelector('.first');
   const presets = new Map(), pending = new Set();
   add(form.querySelector('h2'), 'code', 'data-world', titleOf(world));
@@ -47,19 +50,20 @@ export function prepareData(form, world, inputs, stays) {
   const body = add(form, 'div', 'data-inputs');
   actions.before(body);
   let options, count;
-  if (cartridge && rows.length > 1) {
-    body.append(cartridge);
+  if (main && rows.length > 1) {
+    body.append(main);
     options = add(body, 'details', 'data-options');
     const summary = add(options, 'summary', '', 'Optional inputs');
     count = add(summary, 'span', 'data-count');
-    for (const row of rows) if (row !== cartridge) options.append(row);
+    for (const row of rows) if (row !== main) options.append(row);
   } else body.append(...rows);
 
   for (const row of rows) {
     const file = row.querySelector('input[type=file]'), text = row.querySelector('input[type=text]');
     const key = file.name, saved = inputs.get(key);
     const preset = hardware && Object.hasOwn(hardware, key) ? hardware[key] : null;
-    const title = preset?.[0] ?? (cartridge && key === 'battery' ? 'Battery save' : key[0].toUpperCase() + key.slice(1));
+    const title = Object.hasOwn(labels, key) ? labels[key] : preset?.[0] ??
+      (hardware && key === 'battery' ? 'Battery save' : key[0].toUpperCase() + key.slice(1));
     const label = row.querySelector('.name');
     label.textContent = title;
     label.title = key;
@@ -67,7 +71,7 @@ export function prepareData(form, world, inputs, stays) {
     status.setAttribute('aria-live', 'polite');
     const mode = add(row, 'select', 'data-mode');
     mode.setAttribute('aria-label', preset ? title : title + ' input type');
-    let initial = 'file';
+    let initial = doom && key === 'words' ? 'text' : 'file';
     if (preset) {
       mode.add(new Option(preset[1], ''));
       for (const value of preset.slice(2)) mode.add(new Option(value.toUpperCase(), value));
@@ -80,7 +84,7 @@ export function prepareData(form, world, inputs, stays) {
     mode.add(new Option(preset ? 'Choose file…' : 'File', 'file'));
     mode.add(new Option(preset ? 'Enter text…' : 'Text', 'text'));
     mode.value = text.value ? 'text' : initial;
-    if (text.value && options && row !== cartridge) options.open = true;
+    if (text.value && options && row !== main) options.open = true;
     const drop = add(row, 'div', 'data-drop');
     const filename = add(drop, 'span', 'data-file');
     const detail = add(drop, 'span', 'data-detail');
@@ -108,14 +112,16 @@ export function prepareData(form, world, inputs, stays) {
       filename.title = selected?.name ?? '';
       detail.textContent = selected ? sizeOf(selected.size) + ' · Choose another' :
         saved ? sizeOf(saved.size) + ' saved · Leave unchanged to keep it' :
-        row !== cartridge ? '' : hardware === deck ? 'iNES or NES 2.0 cartridge' : 'Game Boy or Game Boy Color cartridge';
+        row !== main ? '' : doom ? 'Choose your Doom or Freedoom WAD file' :
+          hardware === deck ? 'iNES or NES 2.0 cartridge' : 'Game Boy or Game Boy Color cartridge';
       if (options) {
-        const n = pending.size - Number(pending.has(cartridge));
+        const n = pending.size - Number(pending.has(main));
         count.textContent = n ? n + ' pending' :
+          doom ? 'Mod, configuration, launch options' :
           hardware === deck ? 'Battery save, mapper, region' : 'Battery save, firmware, model';
         count.toggleAttribute('data-pending', n > 0);
       }
-      apply.disabled = !pending.size;
+      apply.disabled = !pending.size || (doom && main && !inputs.get('wad') && !pending.has(main));
     };
     const reset = () => {
       for (const input of [file, text]) if (input.value) {

@@ -37,10 +37,12 @@ puckc page --serve-existing --out out/site --port 8080
 On Windows the platform is `windows` and the program `out/sitemaker.exe`. `--puckc` names another compiler than that of
 the seed. Everything in `out/site` but the folder `made` is the website.
 
-The website has the worlds that `SiteHome.cards` names, in that order, and none of the others of the checkout.
+The website includes the worlds listed in `SiteHome.cards`. The first is the default. The Workshop lists them alphabetically.
+Open `./?world=doom` to edit Doom or `play.html?play=doom` to play. Choose your own Doom or Freedoom WAD
+when prompted. The browser stores the file locally. The site build includes no game data.
 
-Each world has two addresses: `workshop.html?world=pinball` opens its source beside it, and `play.html?play=pinball` plays it
-alone. Without a name the workshop goes on with the world that it had last. `?new` asks for the name of a new world, and
+Both `index.html` and `workshop.html` serve the Workshop. Open `./?world=pinball` for the source and preview, or
+`play.html?play=pinball` for the game alone. The Workshop remembers the last world you opened. `?new` asks for the name of a new world, and
 `?worlds` shows all of them.
 
 On a touchscreen, tap or scroll through code to read it. Tap **Edit** beside the file name to type.
@@ -90,6 +92,8 @@ Use **Format** under the code or press **Shift+Alt+F** to format the current fil
 The command list calls it **Format Document**. One undo restores the previous formatting.
 
 World edits build as you type. **Build** beside the filename rebuilds the world on demand.
+The button shows **Building…** until the compiler starts the game. A check mark confirms success.
+If the build fails, see **Problems** or **Console** for details.
 Select **Compiler** or **Standard library** and open **Changes** to review edits to that source list.
 From either list, or with pending compiler or library edits, **Build** first builds both with
 the bundled compiler. The button becomes **Cancel** while the build runs. See **Console** for output.

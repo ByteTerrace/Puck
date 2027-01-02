@@ -32,8 +32,24 @@ const say = (kind, text) => page.tell('line', kind, text);
 const has_sources = !('alone' in document.body.dataset);
 // What only the panel of a studio hears (`studio`).
 const note = (name, ...values) => { if (studio && !only) page.tell(name, ...values); };
-const finish_loading = () => { if (only) page.tell('frames', 'done'); };
-const say_error = error => { finish_loading(); say(wrong, `${error?.stack ?? error}\n`); };
+const loading = document.createElement('div');
+if (studio && !only) {
+  loading.className = 'preview-status';
+  loading.setAttribute('role', 'status');
+  loading.textContent = 'Loading game…';
+  canvas.after(loading);
+}
+const finish_loading = (message = '') => {
+  if (only) page.tell('frames', 'done');
+  else loading.textContent = message;
+};
+const say_error = error => {
+  const memory = error instanceof RangeError && /WebAssembly\.Memory|allocate memory/i.test(error.message);
+  const message = memory ? 'This tab ran out of memory. Close it and reopen the game in a new tab.'
+    : 'Couldn’t load the game. See Console for details.';
+  if (only || loading.textContent) finish_loading(message);
+  say(wrong, only && memory ? message + '\n' : `${error?.stack ?? error}\n`);
+};
 
 // ---- What stays in the browser
 
@@ -495,26 +511,37 @@ class Player {
 
   start(words) {
     const drawn = this.shows ? card : undefined;
-    // The first scene needs a step to publish what it shows. Wait for the pipelines so
-    // a slow load cannot use up that step before the frame thread can draw.
-    const preview = is_held ? () => program.step(display_step) : undefined;
+    // A world may tick less often than the display. Allow up to one second of
+    // program time for its first publication, then leave control with the author.
+    let remaining = Math.ceil(1000 / display_step);
+    const preview = is_held ? () => {
+      if (this.stopped || player !== this || program.held === undefined || remaining < 0) return;
+      if (remaining-- > 0) return program.step(display_step);
+      const message = 'No preview after one second of game time. Press Resume to continue.';
+      finish_loading(message);
+      say(wrong, message + '\n');
+    } : undefined;
     const program = this.program = new Program(this.files, ['puck', ...words], {
       say, most: 4096, shared: isolated && !asks.has('alone'), low: asks.has('low'),
       events: this.shows ? events : undefined, keys: use_keys, write_at, shake, sound: this.shows ? speaker : undefined,
       datagrams: is_networked() ? datagrams : undefined,
-      imports: { gpu: drawn ? drawn.calls(() => program, preview, only ? finish_loading : undefined) : no_picture },
+      imports: { gpu: drawn ? drawn.calls(() => program, preview, () => {
+        if (!this.stopped && player === this) finish_loading();
+      }) : no_picture },
     });
     if (this.shows) {
+      if (drawn) loading.textContent = 'Starting game…';
       // The name of a world of one's own is that of its store, and the author can change it.
       if (this.root.startsWith('/out/own/') && words[1]?.startsWith(this.root + '/')) kept.write([[store_path(this.root), encode(words[1])]]);
       program.speed(previewRate);
       if (is_held) program.hold(true);
       note('began');
+      this.onBuild?.(true);
     }
     this.ended = host_bytes().then(bytes => program.run(bytes)).catch(error => { say_error(error); return 1; });
     this.ended.then(code => {
       this.over = true;
-      if (this.shows && !this.stopped) finish_loading();
+      if (this.shows && !this.stopped) finish_loading(code ? 'Game stopped. See Console for details.' : '');
       if (code !== 0) {
         say(wrong, `the world ended with ${code}\n`);
         if (this.shows && !this.stopped) note('fell', code);
@@ -760,13 +787,13 @@ async function start() {
     try { card = await Card.open(canvas, say); } catch (error) {
       card = undefined;
       picture_fault = error.message;
-      finish_loading();
-      say(wrong, `${error.message}. The worlds go on without a picture.\n`);
+      finish_loading(picture_fault);
+      say(wrong, `${error.message}. Games will run without graphics.\n`);
       return;
     }
     // Another program can make the card reset. The world has saved by then, and goes on from there.
     card.gone = async () => {
-      say(report, 'The card is lost. The world begins again from its save.\n');
+      say(report, 'Lost the graphics device. Restarting the world from its last save.\n');
       await player?.stop();
       await open_card();
       if (world) await play(world);
@@ -794,10 +821,10 @@ async function start() {
     // surface the diagnostic tail if the build exits or goes idle without a game.
     let diagnostics = '', reported = false;
     const failed = () => {
-      if (reported || !only || own.program || mine !== turn || one !== tries) return;
+      if (reported || own.program || mine !== turn || one !== tries) return;
       reported = true;
-      finish_loading();
-      say(wrong, diagnostics.trim() || 'The game could not be built.');
+      finish_loading('Build failed. See Problems for details.');
+      if (only) say(wrong, diagnostics.trim() || 'The game could not be built.');
     };
     const made = await puckc(words, all, own, changed => {
       if (mine !== turn || one !== tries) return;
@@ -811,6 +838,7 @@ async function start() {
       if (mine !== turn || one !== tries) return;
       if (!build) kept.write([['/settings/rebuild/' + world, null]]);
       note('rested');
+      if (!own.program) own.onBuild?.(false);
       failed();
     }, build, (kind, text) => {
       if (mine !== turn || one !== tries) return;
@@ -828,6 +856,7 @@ async function start() {
       if (session !== made || mine !== turn || one !== tries) return;
       session = undefined;
       if (code) failed();
+      if (!own.program) own.onBuild?.(false);
       note('built', code);
     });
   };
@@ -843,7 +872,7 @@ async function start() {
   };
 
   // With [anew] the compiler builds the world though no source is edited.
-  const play = async (next, fresh = false, asks_data = false, anew = false) => {
+  const play = async (next, fresh = false, asks_data = false, anew = false, onBuild) => {
     // Ask before stopping the player. Cancel must leave the current run and its compiler session alone.
     let chosen;
     if (asks_data) {
@@ -852,6 +881,8 @@ async function start() {
       if (!chosen || previous !== turn) return;
     }
     const mine = ++turn;
+    loading.textContent = 'Loading game…';
+    if (!onBuild) tools?.clearBuild?.();
     // One that was asked for before, and did not come to its end, counts too.
     const rebuilds = '/settings/rebuild/' + next;
     if (tools?.active) anew = true;
@@ -865,6 +896,7 @@ async function start() {
     const { store: name, own: is_own } = worlds.get(world), front = is_own ? own_root(folder) : `/out/run/${name}/`;
     const [bundle, was_there] = await Promise.all([is_own ? null : load_bundle(`play/${folder}`), kept.read(front), graphics]);
     if (mine !== turn) return;
+    if (!card) loading.textContent = picture_fault;
     const files = is_own ? new Files() : unpack(bundle);
     // The compiler names the store of a world that was built here after what is in it.
     const last_store = is_own ? decode((await kept.read(store_path(front.slice(0, -1))))[0]?.[1] ?? new Uint8Array()) + '/' : '';
@@ -916,12 +948,19 @@ async function start() {
     if (chosen) for (const [key, bytes] of chosen) data_inputs.set(key, describe_input(bytes));
     page.tell('data', names.length > 0);
     const own = player = new Player(name, files, true, front.slice(0, -1));
+    // Dispatching the worker isn't a successful build. Wait for it to request a game
+    // or go idle without one. Later edits use the same worker and get no manual result.
+    if (onBuild) own.onBuild = success => {
+      own.onBuild = undefined;
+      if (mine === turn) onBuild(success);
+    };
     // A save of an older release goes over to this one by way of its sources, and so does one that an author changed.
     // A replay plays apart from the world that the browser keeps, and leaves that as it is.
-    const is_changed = !replay && [...edits.keys()].some(path => path.startsWith(`/worlds/${folder}/`));
-    if (seed) await author('--seed', seed);
-    else if (!replay && has_sources && (is_own || anew || (saved.length && is_new) || is_changed)) await author();
-    else {
+    if (seed || (!replay && has_sources && (is_own || anew || (saved.length && is_new) || has_edits(folder)))) {
+      if (card) loading.textContent = 'Building game…';
+      if (seed) await author('--seed', seed);
+      else await author();
+    } else {
       const how = replay ? ['--replay', `${root}replays/${replay}.replay`]
         : ['--follow', ...(is_networked() ? ['--network'] : [])];
       const words = ['run', `/out/run/${name}`, ...how];
@@ -955,7 +994,15 @@ async function start() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) leave(); else if (player) player.files.hurries = false;
   });
-  addEventListener('pagehide', leave);
+  addEventListener('pagehide', event => {
+    leave();
+    // Back/forward cache entries have to resume with their workers and device intact.
+    if (event.persisted) return;
+    turn++;
+    session?.stop();
+    player?.program?.stop(true);
+    card?.device.destroy();
+  });
 
   // The page begins with the world that stands first, unless the link names one.
   // A workshop goes on with the world that it had last.
@@ -1332,6 +1379,7 @@ async function start() {
     const restore = all => change(all, true, true);
     const stop = async () => {
       turn++;
+      tools?.clearBuild?.();
       session?.stop();
       session = undefined;
       await player?.stop();
@@ -1348,9 +1396,10 @@ async function start() {
         editor.tell('settings', settings + '\nhover ' + (expandHovers ? 'expanded' : 'compact') + '\n');
       },
       compile,
-      rebuild: () => {
+      rebuild: onBuild => {
+        if (asks.get('replay')) throw new Error('Open the world without a replay to rebuild it.');
         note('builds');
-        return play(picked, false, false, true);
+        return play(picked, false, false, true, onBuild);
       },
       refresh: (sources, names, inputs) => {
         if (inputs) {

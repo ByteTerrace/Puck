@@ -123,6 +123,18 @@ try {
   await until('clean copy', () => look(`!document.body.innerText.includes('Apply ') && !${foot}.includes('note') && document.body.innerText.includes('No problems.')`));
   console.log('Switching to a clean world clears editor notes and fixes');
 
+  // A worker can finish reading the files without producing a game.
+  await until('copy source', () => look(`${source}.value.includes('module ')`));
+  await look(`${source}.focus(); ${source}.setSelectionRange(0, 0)`);
+  await command('Input.insertText', { text: 'module {\n' });
+  await until('syntax error', () => look(`!!document.querySelector('.problem-row')`));
+  const build = "document.querySelector('#build > button')";
+  await look(`${build}.click()`);
+  await until('failed world build', () => look(`${build}.dataset.state === 'failed' && !${build}.disabled &&
+    document.querySelector('#build [role=status]').innerText === 'Build failed' &&
+    getComputedStyle(document.querySelector('#build [role=status]'), '::before').content.includes('!')`));
+  console.log('Build reports a failed world and allows retry');
+
   await visit('play.html?play=unknown_world');
   await until('unknown world', () => look("document.querySelector('[role=log]')?.innerText.includes('no world')"));
   assert.equal(await look("document.querySelector('.loading') === null"), true);

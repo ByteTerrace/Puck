@@ -144,6 +144,11 @@
 .desk button.current::after { content: "  ▾"; color: var(--quiet); }
 .desk .state-wrong { white-space: normal; }
 .desk .frames:empty { display: none; }
+.desk .preview-status:not(:empty) {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  padding: 1rem; text-align: center; pointer-events: none;
+  background: var(--page); color: var(--quiet); font-size: .875rem;
+}
 .desk :is(.strip, .strip-game):has(.state-wrong) { flex-wrap: wrap; }
 .desk .state-wrong { order: 1; flex-basis: 100%; text-align: start; }
 .desk .state-wrong ~ .fullscreen { margin-left: auto; }
@@ -443,17 +448,18 @@ dialog.confirm-revert {
 #build > button {
   --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linejoin='round'%3E%3Cpath d='m14 11-10 10-2-2L12 9M7 6l3-3c2-2 6 0 8 2l4 4-4 4-3-3-2 2z'/%3E%3C/svg%3E");
 }
-:is(#build, #export) > button[data-state]:not([data-state=""])::after {
+#export > button:where([data-state]:not([data-state=""]))::after,
+#build > button:where([data-state=draft], [data-state=custom])::after {
   content: ""; position: absolute; top: -.2rem; right: -.2rem; width: .5rem; height: .5rem;
   border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--page);
 }
-:is(#build, #export) > button:is([data-state=ready],[data-state=failed])::after {
+#export > button:is([data-state=ready],[data-state=failed])::after {
   content: "✓"; display: grid; place-items: center; width: .9375rem; height: .9375rem;
   font: 700 .6875rem/1 system-ui, sans-serif; color: var(--page); background: var(--good);
 }
-:is(#build, #export) > button[data-state=failed]::after { content: "!"; background: var(--accent); }
+#export > button[data-state=failed]::after { content: "!"; background: var(--accent); }
 #build > button[data-state=custom]::after { background: var(--good); }
-:is(#build, #export) > button[data-state=building]::after {
+#export > button[data-state=building]::after {
   width: .875rem; height: .875rem; background: var(--page); border: 2px solid var(--accent); border-right-color: transparent;
 }
 #export > button {
@@ -558,7 +564,27 @@ dialog.confirm-revert {
   color: var(--text); background: var(--menu-hover);
 }
 #build > button::before { width: 1rem; height: 1rem; }
-#build > button[data-state=building] { color: var(--accent-strong); }
+.desk #build > button { width: 5rem; }
+.desk #build > button:disabled { background: transparent; color: var(--quiet); cursor: default; }
+#build > [role=status]:empty + button[data-state=failed] { color: var(--accent-strong); }
+#build > button[data-state=building]:enabled::before {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m6 6 12 12M6 18 18 6'/%3E%3C/svg%3E");
+}
+#build > [role=status][data-state=building] {
+  position: relative; height: 2rem; color: var(--text); background: transparent; opacity: 1; cursor: default;
+}
+#build > [role=status][data-state=building]::after {
+  content: ""; position: absolute; inset: auto 0 .125rem; height: 2px; border-radius: 1px;
+  background: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #build > [role=status][data-state=building]::after {
+    background: linear-gradient(90deg, var(--accent), var(--accent)) 50% / 40% 100% no-repeat,
+      color-mix(in srgb, var(--accent) 24%, transparent);
+    animation: build-progress 1s ease-in-out infinite alternate;
+  }
+}
+@keyframes build-progress { from { background-position: left; } to { background-position: right; } }
 #settings .compiler-tools { padding: 0 .375rem .375rem; border-top: 1px solid var(--menu-line); }
 #settings .compiler-tools h3, #settings .compiler-tools small { padding-inline: var(--menu-pad); }
 #settings .compiler-tools small { margin-bottom: .5rem; }
@@ -783,7 +809,7 @@ dialog.confirm-revert {
   border-top-color: var(--accent);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .export-sheet .export-running::before, :is(#build, #export) > button[data-state=building]::after { animation: building 1s linear infinite; }
+  .export-sheet .export-running::before, #export > button[data-state=building]::after { animation: building 1s linear infinite; }
 }
 @keyframes building { to { transform: rotate(1turn); } }
 .export-sheet .export-ready { padding: 2rem var(--gutter); align-items: center; gap: .75rem; text-align: center; }
