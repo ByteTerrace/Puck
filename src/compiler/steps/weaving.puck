@@ -862,7 +862,6 @@ export positional fn close_loop(w: &Loom, at: u32, row: u32, begins: [u32], para
   let is_several = count > 2
   let truth = Pir.single(kind = .bool)
   let tag = Pir.single(kind = if count == 3 then .bool else .u32)
-  let ends = (slots.count + (if is_several then 1 else 0))
   let last = stack(Lists.List(u32))
   for n in own.exits..max(own.exits, w.exits.count) {
     let one = w.exits.get(n) else { break }
@@ -915,7 +914,6 @@ export positional fn close_loop(w: &Loom, at: u32, row: u32, begins: [u32], para
   let _ = given(&w, row, slots.used())
   let made = w.l.c.room.put_all(&w.values, w.l.c.gives(row))
   cut(&w, own)
-  let _ = ends
   return Closed(
     goals = Spans.Span(at = (goals + 1), count = sat(count - 1)),
     places = Spans.Span(at = made.at, count = if is_several then sat(slots.count - 1) else slots.count),

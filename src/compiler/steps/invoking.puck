@@ -513,8 +513,6 @@ export positional fn calls(w: &Weaving.Loom, at: u32, own: Core.Step) {
       Weaving.gives(&l, v, (takes_[nth] else Types.Part(type = l.body.value(v).type)).type, &operands)
       wrap(nth += 1)
     }
-    let held = one.taken.view(w.taken) else []
-    let _ = held
     for k in 0..one.taken.count {
       l.c.room.push(&operands, w.values.get(i64(w.held.at) + one.taken.at + k) else nowhere)
     }
