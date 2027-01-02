@@ -160,6 +160,8 @@ export struct Making {
   passed: Pir.Module               // what the passes made of them, for who runs them in several ways ([begin_way]).
   is_shared: bool                  // Whether somebody does,
   has_passed: bool                 // and whether [passed] is there.
+  unappended: Pir.Module           // What the versions showed before the first [append] since the last [end_way],
+  is_appended: bool                // and whether there was one.
   again: Edited.Code               // What [through_web] works in, which holds steps until [end_way].
   is_again: bool
   way: Reserves.Reserve
@@ -824,8 +826,10 @@ export positional fn end_way(h: &Making) {
   h.steps = h.written
   h.is_polished = false
   h.is_own = false
-  // [append] has the versions show steps of the way.
-  if h.is_shared { h.versions.o.m = h.written }
+  // [append] has the versions show steps of the way, whose rows go here. Where ways share their steps they show what is
+  // written, and else what they showed before the first [append].
+  if h.is_shared { h.versions.o.m = h.written } else if h.is_appended { h.versions.o.m = h.unappended }
+  h.is_appended = false
   h.way.reset()
   h.way_room.open(&h.way.source)
   h.copied.reset()
@@ -840,6 +844,11 @@ export positional fn append(h: &Making, text: [u8], roots: [[u8]]) -> bool {
   let room = &h.room
   if not PirText.read(source = text, to = &behind, told = &told, from = &room.from) {
     return said(&h, "puckc bug reading generated steps. Report with the smallest failing program. ", &told)
+  }
+  // [end_way] has the versions show this again, since what they show from here on are steps of the way.
+  if not h.is_appended {
+    h.unappended = h.versions.o.m
+    h.is_appended = true
   }
   h.versions.o.m = h.steps
   Merging.module(&h.versions.o, &behind)
