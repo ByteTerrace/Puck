@@ -112,6 +112,7 @@ struct Desk {
   bodies: &[Pir.Body]           // By the row of the function its code, and whether that is new.
   is_new: &[bool]
   blocks: &[Block]              // The block of each that is new, and how often a function that is still to be done or a
+  short: &[u32]                 // One number, which is not 0 once any function had too little memory.
   readers: &[u32]               // code that stays names it ([lets_go]).
   why: &[Why]                   // By row why the walks could not take it,
   lacks: &[Lack]                // and what of it had too little memory. With one such row all of it fails.
@@ -239,6 +240,7 @@ positional fn works(
   d.is_new = notes.zeros(count)
   d.blocks = notes.zeros(count)
   d.readers = notes.zeros(count)
+  d.short = notes.zeros(1)
   d.why = notes.zeros(count)
   d.lacks = notes.zeros(count)
   d.settled = notes.zeros(count)
@@ -496,6 +498,7 @@ positional fn lists(d: &Desk, h: &Hand, f: Pir.Function, at: u32, p: &Pools.Pool
 // Notes that the [part] of the function in the row [at] had too little memory, which was [bytes]. All of it fails then.
 positional fn lacks(d: &Desk, h: &Hand, at: u32, part: Part, bytes: u64) {
   h.is_short = true
+  let _ = unsafe { atomic_or(u32, address(d.short), 1) }
   let row = &d.lacks[at] else { return }
   // What a function lacked first made the rest of it short.
   if row.part == .nothing { row = Lack(part = part, bytes = bytes) }
@@ -945,7 +948,8 @@ positional fn function(d: &Desk, h: &Hand, at: u32) -> bool {
   if not is_found { counts(&d, &h, at, f, &body, &of) }
   // What a claim settled and what the walks could not take is told, so it is found again each time.
   let is_told = (d.settled[at] else Lines(text = "")).text != "" or (d.why[at] else .walk) != .none
-  if is_told or not of.is_done { trail.key = "" }
+  // What lacked memory is not what the walks make, and neither is what read the code of such a function.
+  if is_told or not of.is_done or unsafe { atomic_or(u32, address(d.short), 0) } != 0 { trail.key = "" }
   made.callee = of
   made.body = body
   l.ends(&h.scribe, &m, &kept, &scratch, f, at, &was, &made, &trail)

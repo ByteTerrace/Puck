@@ -5,6 +5,7 @@
 module KeepingTrials
 import Arenas
 import BuildCaches
+import CodeKeys
 import Lists
 import Pir
 import PirText
@@ -82,14 +83,28 @@ positional fn made(
   cache: &[BuildCaches.Cache],
   did: &Polishing.Polish,
 ) -> [u8] {
-  let text = stack(Lists.List(u8))
-  let at = Texts.find(text = source, part = was) else { return "" }
-  room.push_all(&text, source[0..at] else "")
-  room.push_all(&text, now)
-  room.push_all(&text, source[at + length(was)..] else "")
+  let text = replaced(&room, source, was, now) else { return "" }
+  return made_of(&room, text, &stack([u8; RunTrials.lent_bytes]), &cache, &did)
+}
+
+// [text] with [now] in place of the first [was], or `none` without that.
+positional fn replaced(room: &Supplies.Supply, text: [u8], was: [u8], now: [u8]) -> [u8]? {
+  let at = Texts.find(text = text, part = was) else { return none }
+  return room.joined([(text[0..at] else ""), now, (text[at + length(was)..] else "")])
+}
+
+// What the walks make of the program [text], each in the memory [walking]. It is empty where they fail.
+positional fn made_of(
+  room: &Supplies.Supply,
+  text: [u8],
+  walking: &[u8],
+  cache: &[BuildCaches.Cache],
+  did: &Polishing.Polish,
+) -> [u8] {
   let m = stack(Pir.Module)
   let told = stack(Texts.Writer(to = stack([u8; 256])))
-  if not PirText.read(source = text.used(), to = &m, told = &told, from = &room.from) { return "" }
+  if not PirText.read(source = text, to = &m, told = &told, from = &room.from) { return "" }
+  CodeKeys.unname(&m, &room)
   let notes = stack(Supplies.Supply)
   notes.open(&room.from)
   did = Polishing.Polish()
@@ -97,7 +112,7 @@ positional fn made(
     &m,
     &room,
     &notes,
-    &stack([u8; RunTrials.lent_bytes]),
+    &walking,
     &stack([u8; RunTrials.lent_bytes]),
     &stack([u8; RunTrials.lent_bytes]),
     Polishing.Order(cache = &cache),
@@ -186,3 +201,86 @@ example { taken("[1, 2, 3, 4]", "[1, 2, 5, 4]") == 5 }
 example { taken("%p + 8", "%p + 0") == 5 }
 // Another way to the same: what goes into the caller is what it was.
 example { taken("  %a = const u32 7\n", "  %x = const u32 3\n  %y = const u32 4\n  %a = add.wrap %x, %y\n") == 6 }
+
+// A function without parameters whose walk takes a lot of memory, since each call in it goes in.
+const wide: [u8] = """
+module m
+
+fn @main() -> (u32) effect sim {
+  %q = address @c
+  %n = load u32, %q + 0
+  %a = call @g(%n) -> (u32)
+  %b = call @g(%a) -> (u32)
+  %c = call @g(%b) -> (u32)
+  %d = call @g(%c) -> (u32)
+  %e = call @g(%d) -> (u32)
+  %f = call @g(%e) -> (u32)
+  return %f
+}
+
+fn @g(%n: u32) -> (u32) effect pure {
+  %a = add.wrap %n, %n
+  %b = add.wrap %a, %a
+  %c = add.wrap %b, %b
+  %d = add.wrap %c, %c
+  %e = add.wrap %d, %d
+  return %e
+}
+
+cell @c
+
+"""
+
+// Whether the walks of [wide] fail with [walking] bytes each, and what is kept of that is nothing that a run with enough
+// of them takes for its own.
+positional fn leaves_nothing(walking: u32) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let store = stack([BuildCaches.Cache; 1])
+  store[0].over(stack([u8; 1 << 16]))
+  let _ = store[0].begin("trial")
+  let did = stack(Polishing.Polish)
+  let all = stack([u8; RunTrials.lent_bytes])
+  if made_of(&room, wide, &all[0..min(walking, length(all))], &store, &did) != "" { return false }
+  let right = made_of(&room, wide, &all, [], &did)
+  return right != "" and made_of(&room, wide, &all, &store, &did) == right
+}
+
+example { leaves_nothing(4096) and leaves_nothing(8192) and leaves_nothing(16384) }
+
+// A number behind the end of its table is one of another table, which nobody asks for when this one is kept.
+const past: [u8] = """
+module m
+
+table @t u32 [1, 2]
+table @u u32 [7]
+
+fn @main() -> (u32) effect pure {
+  %c = const u32 2
+  %a = call @peek(%c) -> (u32)
+  return %a
+}
+
+fn @peek(%n: u32) -> (u32) effect pure {
+  %a = lookup u32, @t, %n
+  return %a
+}
+
+"""
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let did = stack(Polishing.Polish)
+  let all = stack([u8; RunTrials.lent_bytes])
+  // The run comes to no answer, and one within the table does.
+  Texts.find(text = made_of(&room, past, &all, [], &did), part = "const u32 7") == none
+  let within = replaced(&room, past, "const u32 2", "const u32 1") else { return false }
+  let found = made_of(&room, within, &all, [], &did)
+  let main = found[0..(Texts.find(text = found, part = "}") else 0)] else ""
+  Texts.find(text = main, part = "const u32 2") != none and Texts.find(text = main, part = "lookup") == none
+}

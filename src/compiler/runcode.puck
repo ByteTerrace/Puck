@@ -101,7 +101,8 @@ export enum How: u8 {
   store_2 = 63
   store_4 = 64
   store_8 = 65
-  look_1 = 66           /// Reads the number `x` of the table that begins at the byte [Code.number] of all of them.
+  /// Reads the number `x` of the table that begins at the byte [Code.number] of all of them and has [Code.c] numbers.
+  look_1 = 66
   look_2 = 67
   look_4 = 68
   look_8 = 69
@@ -275,6 +276,7 @@ export struct Function {
 /// What has to be known of the module, and of the run.
 export struct About {
   addresses: [u64]     /// What each symbol stands for.
+  spans: [u64]         /// How many bytes each has that is a table, or 0.
   functions_at: u64    /// Where the addresses of functions begin, one for each row,
   tables_at: u64       /// and those of the tables.
   tables_end: u64
@@ -1596,8 +1598,9 @@ positional fn puts_reach(m: &Maker, b: &Pir.Body, about: &About, step: Pir.Step,
     let tables_at = about.tables_at
     if table < tables_at or table >= about.tables_end or bytes == 16 { return false }
     let offset = table - tables_at
+    let count: u32 = ((about.spans[step.symbol] else 0) / bytes) else { return false }
     let how = if bytes == 1 then How.look_1 else if bytes == 2 then .look_2 else if bytes == 4 then .look_4 else .look_8
-    m.put(k, Code(how = how, to = to, a = m.in_frame(raw_x, &from), number = offset), &from)
+    m.put(k, Code(how = how, to = to, a = m.in_frame(raw_x, &from), number = offset, c = count), &from)
   } else if not m.joins_index(&b, reads[0] else nowhere, bytes, step, to, k) {
     let x = m.in_frame(raw_x, &from)
     if bytes == 16 {
