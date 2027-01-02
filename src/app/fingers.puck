@@ -214,10 +214,27 @@ example {
   hear(f = &f, touch = up, at = (10, 101), holds = false, clock = 25) == .does(given((10, 101), true, true))
   // A finger that goes up the screen takes the page down, and it glides on.
   hear(f = &f, touch = down, at = (10, 400), holds = false, clock = 25) == .none
-  hear(f = &f, touch = Activities.Touch(does = .moves, at = 10 * ns_in_ms), at = (10, 380), holds = false, clock = 25) == .lets_go
-  hear(f = &f, touch = Activities.Touch(does = .moves, at = 20 * ns_in_ms), at = (10, 360), holds = false, clock = 25)
-      == .scrolls(Roll(at = (10, 400), steps = 20 * Placements.step))
-  hear(f = &f, touch = Activities.Touch(does = .up, at = 25 * ns_in_ms), at = (10, 360), holds = false, clock = 25) == .none
+  hear(
+    f = &f,
+    touch = Activities.Touch(does = .moves, at = 10 * ns_in_ms),
+    at = (10, 380),
+    holds = false,
+    clock = 25,
+  ) == .lets_go
+  hear(
+    f = &f,
+    touch = Activities.Touch(does = .moves, at = 20 * ns_in_ms),
+    at = (10, 360),
+    holds = false,
+    clock = 25,
+  ) == .scrolls(Roll(at = (10, 400), steps = 20 * Placements.step))
+  hear(
+    f = &f,
+    touch = Activities.Touch(does = .up, at = 25 * ns_in_ms),
+    at = (10, 360),
+    holds = false,
+    clock = 25,
+  ) == .none
   f.glides and f.far > 300 and f.far < 1500 and f.lasts > 600 and f.lasts < 2500
   let _ = glide(f = &f, now = 25 + f.lasts)
   not f.glides

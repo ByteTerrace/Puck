@@ -1,5 +1,5 @@
-/// The bar at the top of a page on a narrow screen: the mark, the name and the account in one row, and the links in
-/// one of their own below (`base.css`).
+/// The bar at the top of a page on a narrow screen: the mark, the name and the account in one row, and the links in one
+/// of their own below (`base.css`).
 module Bars
 import Panels
 import Parts
@@ -28,7 +28,12 @@ export positional fn bar(style: Styles.Style) -> Styles.Style {
   // The sheet has less space between the rows than between the columns, and a grid here has one gap for both. So the
   // name keeps the rest away from the mark.
   s.gap = .rem(0.4)
-  s.padding = Styles.Edges(top = style.padding.top, right = style.padding.right, bottom = .rem(0.8), left = style.padding.left)
+  s.padding = Styles.Edges(
+    top = style.padding.top,
+    right = style.padding.right,
+    bottom = .rem(0.8),
+    left = style.padding.left,
+  )
   return s
 }
 /// The style of the name in it.

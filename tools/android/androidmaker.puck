@@ -141,7 +141,9 @@ positional fn makes(w: &Work) -> bool {
     if not runs(&w, baker, [room.joined(["src/app/fonts/", one.file, ".ttf"]), to, one.module_name]) { return false }
   }
   let library = room.joined([w.made, "/libpuck.so"])
-  return compiles(&w, [
+  return compiles(
+    &w,
+    [
       "link",
       "src/app",
       room.joined([w.made, "/letters"]),
@@ -152,7 +154,8 @@ positional fn makes(w: &Work) -> bool {
       "android",
       "--out-file",
       library
-    ])
+    ],
+  )
       and packs(&w, library)
 }
 
@@ -232,56 +235,32 @@ positional fn manifest(room: &Supplies.Supply, number: u32, version: [u8]) -> [u
   let only_one = 2
   let makes_room_for_keys = 0x10
   return AndroidResources.xml(&room, (x) {
-    AndroidResources.element(
-      &room,
-      &x,
-      "manifest",
-      [
-        ("versionCode", AndroidResources.number(number)),
-        ("versionName", AndroidResources.text(version)),
-        ("package", AndroidResources.text(package))
-      ],
-      () {
-        AndroidResources.element(
-          &room,
-          &x,
-          "uses-sdk",
-          [
-            ("minSdkVersion", AndroidResources.number(least_system)),
-            ("targetSdkVersion", AndroidResources.number(meant_system))
-          ],
-          () { },
-        )
-        AndroidResources.element(
-          &room,
-          &x,
-          "application",
-          [
-            ("theme", AndroidResources.reference(AndroidResources.own(of_style, 0))),
-            ("label", AndroidResources.text("Puck")),
-            ("icon", AndroidResources.reference(AndroidResources.own(of_mipmap, 0))),
-            ("hasCode", AndroidResources.flag(false)),
-            ("allowBackup", AndroidResources.flag(false)),
-            ("extractNativeLibs", AndroidResources.flag(false))
-          ],
-          () {
-            AndroidResources.element(
-              &room,
-              &x,
-              "activity",
-              [
-                ("name", AndroidResources.text("android.app.NativeActivity")),
-                ("exported", AndroidResources.flag(true)),
-                ("launchMode", AndroidResources.number(only_one)),
-                ("configChanges", AndroidResources.bits(all_changes)),
-                ("windowSoftInputMode", AndroidResources.bits(makes_room_for_keys))
-              ],
-              () { activity(&room, &x) },
-            )
-          },
-        )
-      },
-    )
+    AndroidResources.element(&room, &x, "manifest", [
+      ("versionCode", AndroidResources.number(number)),
+      ("versionName", AndroidResources.text(version)),
+      ("package", AndroidResources.text(package))
+    ], () {
+      AndroidResources.element(&room, &x, "uses-sdk", [
+          ("minSdkVersion", AndroidResources.number(least_system)),
+          ("targetSdkVersion", AndroidResources.number(meant_system))
+        ], () { })
+      AndroidResources.element(&room, &x, "application", [
+        ("theme", AndroidResources.reference(AndroidResources.own(of_style, 0))),
+        ("label", AndroidResources.text("Puck")),
+        ("icon", AndroidResources.reference(AndroidResources.own(of_mipmap, 0))),
+        ("hasCode", AndroidResources.flag(false)),
+        ("allowBackup", AndroidResources.flag(false)),
+        ("extractNativeLibs", AndroidResources.flag(false))
+      ], () {
+        AndroidResources.element(&room, &x, "activity", [
+            ("name", AndroidResources.text("android.app.NativeActivity")),
+            ("exported", AndroidResources.flag(true)),
+            ("launchMode", AndroidResources.number(only_one)),
+            ("configChanges", AndroidResources.bits(all_changes)),
+            ("windowSoftInputMode", AndroidResources.bits(makes_room_for_keys))
+          ], () { activity(&room, &x) })
+      })
+    })
   })
 }
 
@@ -324,13 +303,7 @@ positional fn icon_of(room: &Supplies.Supply) -> [u8] {
 positional fn front_of(room: &Supplies.Supply) -> [u8] {
   return AndroidResources.xml(&room, (x) {
     let puck = AndroidResources.reference(AndroidResources.own(of_drawable, 1))
-    AndroidResources.element(
-      &room,
-      &x,
-      "inset",
-      [("drawable", puck), ("inset", AndroidResources.dp(21))],
-      () { },
-    )
+    AndroidResources.element(&room, &x, "inset", [("drawable", puck), ("inset", AndroidResources.dp(21))], () { })
   })
 }
 
@@ -353,35 +326,40 @@ positional fn resources(room: &Supplies.Supply) -> [u8] {
     (AndroidResources.window_light_navigation_bar, AndroidResources.flag(false))
   ]
   let theme = SiteLooks.theme
-  return AndroidResources.table(room = &room, package = package, types = ["mipmap", "drawable", "color", "style"], all = [
-    AndroidResources.Resource(type_number = of_mipmap, name = "app", is = AndroidResources.text("res/icon.xml")),
-    AndroidResources.Resource(type_number = of_drawable, name = "front", is = AndroidResources.text("res/front.xml")),
-    AndroidResources.Resource(
-      type_number = of_drawable,
-      nth = 1,
-      name = "puck",
-      is = AndroidResources.text("res/puck.png"),
-    ),
-    AndroidResources.Resource(
-      type_number = of_color,
-      name = "page",
-      is = AndroidResources.color(full | theme.page.light),
-    ),
-    AndroidResources.Resource(
-      type_number = of_color,
-      nth = 1,
-      name = "back",
-      is = AndroidResources.color(full | theme.surface.dark),
-    ),
-    AndroidResources.Resource(
-      type_number = of_color,
-      name = "page",
-      when = .night,
-      is = AndroidResources.color(full | theme.page.dark),
-    ),
-    AndroidResources.Resource(type_number = of_style, name = "app", parent = light_theme, rows = day),
-    AndroidResources.Resource(type_number = of_style, name = "app", when = .night, parent = dark_theme, rows = night)
-  ])
+  return AndroidResources.table(
+    room = &room,
+    package = package,
+    types = ["mipmap", "drawable", "color", "style"],
+    all = [
+      AndroidResources.Resource(type_number = of_mipmap, name = "app", is = AndroidResources.text("res/icon.xml")),
+      AndroidResources.Resource(type_number = of_drawable, name = "front", is = AndroidResources.text("res/front.xml")),
+      AndroidResources.Resource(
+        type_number = of_drawable,
+        nth = 1,
+        name = "puck",
+        is = AndroidResources.text("res/puck.png"),
+      ),
+      AndroidResources.Resource(
+        type_number = of_color,
+        name = "page",
+        is = AndroidResources.color(full | theme.page.light),
+      ),
+      AndroidResources.Resource(
+        type_number = of_color,
+        nth = 1,
+        name = "back",
+        is = AndroidResources.color(full | theme.surface.dark),
+      ),
+      AndroidResources.Resource(
+        type_number = of_color,
+        name = "page",
+        when = .night,
+        is = AndroidResources.color(full | theme.page.dark),
+      ),
+      AndroidResources.Resource(type_number = of_style, name = "app", parent = light_theme, rows = day),
+      AndroidResources.Resource(type_number = of_style, name = "app", when = .night, parent = dark_theme, rows = night)
+    ],
+  )
 }
 
 // ---- The programs

@@ -70,12 +70,7 @@ positional fn public_info(room: &Supplies.Supply, public: [u8; public_bytes]) ->
 }
 
 // Signs [bytes] in the form of a certificate: both numbers of the signature in one list.
-positional fn signed(
-  room: &Supplies.Supply,
-  key: [u8; key_bytes],
-  public: [u8; public_bytes],
-  bytes: [u8],
-) -> [u8]? {
+positional fn signed(room: &Supplies.Supply, key: [u8; key_bytes], public: [u8; public_bytes], bytes: [u8]) -> [u8]? {
   let digest = stack([u8; Sha256.digest_bytes])
   Sha256.hash(data = bytes, out = digest)
   let both = stack([u8; 64])

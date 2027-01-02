@@ -629,18 +629,7 @@ positional fn write_plain(
   while at < length(text) bound Screens.longest_text {
     let one = Utf8.decode(bytes = text, at = at)
     let next = u32(min(u64(at) + max(one.length, 1), length(text)))
-    letter(
-      &to,
-      cut,
-      one.scalar,
-      clamp(pen / Placements.grain),
-      base,
-      worn.size,
-      worn.is_slanted,
-      clip,
-      color,
-      how,
-    )
+    letter(&to, cut, one.scalar, clamp(pen / Placements.grain), base, worn.size, worn.is_slanted, clip, color, how)
     pen = sat(from + Screens.width_of(text[0..next], worn, faces))
     at = max(next, at + 1)
   }

@@ -533,7 +533,8 @@ positional fn settle(
     }
     stack {
       content = (if it.picture.x > 0 then capped((i64(room) * it.picture.y + it.picture.x / 2) / it.picture.x)
-          else settle_stack(items, words, lanes, &run, n, room, sure, final)) else too_deep(&run)
+          else settle_stack(items, words, lanes, &run, n, room, sure, final))
+          else too_deep(&run)
     }
     row { content = settle_row(items, words, lanes, &run, n, room, inner, sure, low, most, final) else too_deep(&run) }
     column {

@@ -85,7 +85,9 @@ export unsafe fn work(given: ptr) {
     words = most_words,
     lanes = most_lanes,
     from = &arena.source,
-  ) { fault("the system gives no memory to lay out pages") }
+  ) {
+    fault("the system gives no memory to lay out pages")
+  }
   Pictures.load(&h.pictures, &room, (name) { Activities.asset(&s.app, name, &room) })
   run(&s, &h)
 }
@@ -148,7 +150,9 @@ positional fn lay(s: &Shell, h: &Held) {
         },
         style = (class) {
           let own = SiteHome.styles[class]
-          if not is_narrow { own } else {
+          if not is_narrow {
+            own
+          } else {
             match class { bar { Bars.bar(own) } brand { Bars.brand(own) } links { Bars.links(own) } else { own } }
           }
         },
@@ -164,7 +168,14 @@ positional fn took(s: &Shell, h: &Held, step: Fingers.Step) -> bool {
   match s.page {
     home {
       let done = stack(Gestures.Done(bool))
-      has_changed = Panels.take(panel = &s.home, screen = &h.screen, around = around(&s), step = step, value = &s.value, done = &done)
+      has_changed = Panels.take(
+        panel = &s.home,
+        screen = &h.screen,
+        around = around(&s),
+        step = step,
+        value = &s.value,
+        done = &done,
+      )
       if let link = done.follows { follow(&s, &h, s.home.ui.text_of(s.home.ui.parts[link % 160].link)) }
       if done.is_changed { s.is_laid = false }
     }
@@ -182,10 +193,7 @@ positional fn touched(s: &Shell, h: &Held) {
   if not s.is_laid { lay(&s, &h) }
   let box = free_part(&s)
   let touch = s.app.touch
-  let at: fixed64x2 = (
-    (touch.x - clamp(box.left, 0, 16384)) / s.scale,
-    (touch.y - clamp(box.top, 0, 16384)) / s.scale
-  )
+  let at: fixed64x2 = ((touch.x - clamp(box.left, 0, 16384)) / s.scale, (touch.y - clamp(box.top, 0, 16384)) / s.scale)
   let _ = took(&s, &h, Fingers.hear(f = &s.finger, touch = touch, at = at, holds = false, clock = clock()))
 }
 
@@ -202,7 +210,16 @@ positional fn draw(s: &Shell, h: &Held) -> bool {
   s.drawing.short = false
   let held = h.pictures.all[0..h.pictures.count]
   s.is_moving = match s.page {
-    home { Panels.draw(panel = &s.home, screen = &h.screen, around = around(&s), theme = theme, pictures = held, to = &s.drawing) }
+    home {
+      Panels.draw(
+        panel = &s.home,
+        screen = &h.screen,
+        around = around(&s),
+        theme = theme,
+        pictures = held,
+        to = &s.drawing,
+      )
+    }
   }
   if s.drawing.short { fault("the picture of a page ran out of marks") }
   let page = if Styles.is_night(theme, s.is_dark) then theme.page.dark else theme.page.light

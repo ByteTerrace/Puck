@@ -4,9 +4,11 @@ import Drawings
 import Lists
 import Pngs
 import Supplies
+import Texts
+import Webps
 
 /// Each by the name that a page calls it by, with a NUL behind it.
-const names: [[u8]] = ["puck-48.png\0"]
+const names: [[u8]] = ["puck-48.png\0", "pinball.webp\0"]
 const most_pixels: u64 = 1 << 20
 export const most: u32 = 32
 
@@ -16,13 +18,16 @@ export struct Set {
   pixels: [u32]
 }
 
-/// Reads all of them into [room]. [file] gives the bytes of one. What is not there or cannot be read is left out, and
-/// a page then has an empty place there.
+/// Reads all of them into [room]. [file] gives the bytes of one. What is not there or cannot be read is left out, and a
+/// page then has an empty place there.
 export positional fn load(set: &Set, room: &Supplies.Supply, file: fn(name: [u8]) -> [u8]?) {
   let pixels = stack(Lists.List(u32))
   for name in names {
     let bytes = file(name = name) else { continue }
-    let one = Pngs.read(&room, bytes, most_pixels) else { continue }
+    let is_webp = Texts.ends_with(text = name, end = ".webp\0")
+    let one = (if is_webp then Webps.read(&room, bytes, most_pixels) else Pngs.read(&room, bytes, most_pixels)) else {
+      continue
+    }
     if set.count >= most { break }
     set.all[set.count] = Drawings.Picture(
       source = name[0..sat(length(name) - 1)],

@@ -153,18 +153,14 @@ export positional fn xml(room: &Supplies.Supply, inside: fn(x: &Xml)) -> [u8] {
 
 /// Writes the element [name] with [attributes]. Those that the system knows take its numbers, and the others are of no
 /// space. [inside] writes what is in it.
-export positional fn element(
-  room: &Supplies.Supply,
-  x: &Xml,
-  name: [u8],
-  attributes: [Attribute],
-  inside: fn(),
-) {
+export positional fn element(room: &Supplies.Supply, x: &Xml, name: [u8], attributes: [Attribute], inside: fn()) {
   let list = stack(Lists.List(u8))
   for one in known {
     for a in attributes { if a.name == one.name { put_attribute(&room, &x, &list, a, true) } }
   }
-  for a in attributes { if not any(for one in known { one.name == a.name }) { put_attribute(&room, &x, &list, a, false) } }
+  for a in attributes {
+    if not any(for one in known { one.name == a.name }) { put_attribute(&room, &x, &list, a, false) }
+  }
   let rest = stack(Lists.List(u8))
   let own_name = told(&room, &x.strings, name)
   put32(&room, &rest, nothing)
@@ -180,13 +176,7 @@ export positional fn element(
   put_node(&room, &x, of_element_end, end.used())
 }
 
-positional fn put_attribute(
-  room: &Supplies.Supply,
-  x: &Xml,
-  to: &Lists.List(u8),
-  a: Attribute,
-  is_known: bool,
-) {
+positional fn put_attribute(room: &Supplies.Supply, x: &Xml, to: &Lists.List(u8), a: Attribute, is_known: bool) {
   put32(&room, &to, if is_known then told(&room, &x.strings, android) else nothing)
   put32(&room, &to, told(&room, &x.strings, a.name))
   let said = if a.is.sort == .text then told(&room, &x.strings, a.is.text) else a.is.number
@@ -205,9 +195,9 @@ positional fn put_value(room: &Supplies.Supply, to: &Lists.List(u8), sort: Sort,
 /// When a resource is taken: always, or while the phone has dark colors on.
 export enum When: u8 { always = 0 night = 1 }
 
-/// One value of a resource, or for a style the attributes [rows] that it sets beside those of its [parent], in the order
-/// of their numbers. The resources of a type stand
-/// together with the types in their order, and among them those of [When.always] first.
+/// One value of a resource, or for a style the attributes [rows] that it sets beside those of its [parent], in the
+/// order of their numbers. The resources of a type stand together with the types in their order, and among them those
+/// of [When.always] first.
 export struct Resource {
   type_number: u32 in 1..=255 = 1
   nth: u32 in 0..=255 = 0        /// Its place in its type, which its [own] name has.

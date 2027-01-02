@@ -663,8 +663,9 @@ positional fn scroll_by_keys(
   if by != 0 and slide(&ui, &screen, &touched, 0, by) { done.is_changed = true }
 }
 
-/// Scrolls the innermost part under the pointer of [given] that can still scroll in this direction, or else the page, by
-/// [by] steps. Returns whether anything moved. [take] does so for a wheel, and a program for a finger that it follows.
+/// Scrolls the innermost part under the pointer of [given] that can still scroll in this direction, or else the page,
+/// by [by] steps. Returns whether anything moved. [take] does so for a wheel, and a program for a finger that it
+/// follows.
 export positional fn roll(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen,

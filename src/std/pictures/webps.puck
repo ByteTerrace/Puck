@@ -1,0 +1,941 @@
+/// Reads pictures in WebP (Google, "WebP Container Specification") with the lossy coding of VP8 (RFC 6386), which is
+/// what the website has for its pictures. What is without loss, sees through or moves is refused.
+///
+/// A picture is one whole frame of a video. It is made of blocks of 16 × 16 pixels for the brightness and two of 8 × 8
+/// for the color. Each block is guessed from the pixels above and to the left, and the file says by how much the guess
+/// is off, as the sum of waves. At the end a filter takes the edges of the blocks away.
+module Webps
+import Arenas
+import Crcs
+import Lists
+import Pngs
+import Supplies
+
+const chances: u64 = 4 * 8 * 3 * 11
+const small_ways: u64 = 10
+
+// ---- Bits
+
+// A part of the file that gives one bit at a time, each with the chance in 256 that it is 0 (§7). Behind the end come
+// zeros.
+struct Reader { at: u64 end: u64 value: u64 = 0 have: i32 = -8 range: u32 in 1..=255 = 255 }
+
+positional fn bit(r: &Reader, bytes: [u8], chance: u32 in 0..=255) -> bool {
+  while r.have < 0 bound 8 {
+    let next: u64 = if r.at < r.end then (bytes[r.at] else 0) else 0
+    sat(r.at += 1)
+    r.value = (r.value << 8) | next
+    r.have += 8
+  }
+  let split = 1 + (((r.range - 1) * chance) >> 8)
+  let have = u32(clamp(r.have, 0, 7))
+  let edge = u64(split) << have
+  let is_one = r.value >= edge
+  let left = if is_one then sat(r.range - split) else split
+  if is_one { r.value = sat(r.value - edge) }
+  // As many places as it takes until the range has eight bits again.
+  let by = lzcnt(u8(clamp(left, 1, 255)))
+  r.range = clamp(left << by, 1, 255)
+  r.have -= i32(by)
+  return is_one
+}
+
+positional fn even(r: &Reader, bytes: [u8]) -> bool { return bit(&r, bytes, 128) }
+
+positional fn number(r: &Reader, bytes: [u8], many: u32 in 0..=16) -> u32 in 0..=65535 {
+  var n: u32 = 0
+  for _ in 0..many { n = ((n << 1) | (if even(&r, bytes) then 1 else 0)) & 65535 }
+  return n
+}
+
+// A number that is 0 unless a bit says otherwise, with its sign behind it.
+positional fn change(r: &Reader, bytes: [u8], many: u32 in 0..=16) -> i32 in -65535..=65535 {
+  if not even(&r, bytes) { return 0 }
+  let n = i32(number(&r, bytes, many))
+  return if even(&r, bytes) then -n else n
+}
+
+// ---- The tables
+
+// How likely the chance of a coefficient is given anew (§13.4), and what it is before (§13.5): for each of 4 kinds of
+// block, 8 bands of coefficients and 3 kinds of neighbors, the 11 chances of the tree of tokens.
+const renewed: [u8; chances] = [
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 176, 246, 255, 255, 255, 255, 255, 255, 255, 255, 255, 223, 241,
+  252, 255, 255, 255, 255, 255, 255, 255, 255, 249, 253, 253, 255, 255, 255, 255, 255, 255, 255, 255, 255, 244, 252,
+  255, 255, 255, 255, 255, 255, 255, 255, 234, 254, 254, 255, 255, 255, 255, 255, 255, 255, 255, 253, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 246, 254, 255, 255, 255, 255, 255, 255, 255, 255, 239, 253, 254, 255, 255,
+  255, 255, 255, 255, 255, 255, 254, 255, 254, 255, 255, 255, 255, 255, 255, 255, 255, 255, 248, 254, 255, 255, 255,
+  255, 255, 255, 255, 255, 251, 255, 254, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 253, 254, 255, 255, 255, 255, 255, 255, 255, 255, 251, 254, 254, 255, 255, 255, 255, 255,
+  255, 255, 255, 254, 255, 254, 255, 255, 255, 255, 255, 255, 255, 255, 255, 254, 253, 255, 254, 255, 255, 255, 255,
+  255, 255, 250, 255, 254, 255, 254, 255, 255, 255, 255, 255, 255, 254, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 217, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 225,
+  252, 241, 253, 255, 255, 254, 255, 255, 255, 255, 234, 250, 241, 250, 253, 255, 253, 254, 255, 255, 255, 255, 254,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 223, 254, 254, 255, 255, 255, 255, 255, 255, 255, 255, 238, 253, 254,
+  254, 255, 255, 255, 255, 255, 255, 255, 255, 248, 254, 255, 255, 255, 255, 255, 255, 255, 255, 249, 254, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 253, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 247, 254, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 253, 254, 255, 255, 255, 255, 255, 255, 255, 255, 252, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 254, 254, 255, 255, 255, 255, 255,
+  255, 255, 255, 253, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 254, 253, 255, 255, 255, 255, 255, 255, 255, 255, 250, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 254, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 186,
+  251, 250, 255, 255, 255, 255, 255, 255, 255, 255, 234, 251, 244, 254, 255, 255, 255, 255, 255, 255, 255, 251, 251,
+  243, 253, 254, 255, 254, 255, 255, 255, 255, 255, 253, 254, 255, 255, 255, 255, 255, 255, 255, 255, 236, 253, 254,
+  255, 255, 255, 255, 255, 255, 255, 255, 251, 253, 253, 254, 254, 255, 255, 255, 255, 255, 255, 255, 254, 254, 255,
+  255, 255, 255, 255, 255, 255, 255, 254, 254, 254, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 254, 255, 255, 255, 255, 255, 255, 255, 255, 255, 254, 254, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 254, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 254, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 248, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 250, 254,
+  252, 254, 255, 255, 255, 255, 255, 255, 255, 248, 254, 249, 253, 255, 255, 255, 255, 255, 255, 255, 255, 253, 253,
+  255, 255, 255, 255, 255, 255, 255, 255, 246, 253, 253, 255, 255, 255, 255, 255, 255, 255, 255, 252, 254, 251, 254,
+  254, 255, 255, 255, 255, 255, 255, 255, 254, 252, 255, 255, 255, 255, 255, 255, 255, 255, 248, 254, 253, 255, 255,
+  255, 255, 255, 255, 255, 255, 253, 255, 254, 254, 255, 255, 255, 255, 255, 255, 255, 255, 251, 254, 255, 255, 255,
+  255, 255, 255, 255, 255, 245, 251, 254, 255, 255, 255, 255, 255, 255, 255, 255, 253, 253, 254, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 251, 253, 255, 255, 255, 255, 255, 255, 255, 255, 252, 253, 254, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 254, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 252, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 249, 255, 254, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 254, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 253, 255, 255, 255, 255, 255, 255, 255, 255, 250, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 254,
+  255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255
+]
+const usual: [u8; chances] = [
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 253, 136, 254, 255, 228, 219, 128, 128, 128, 128, 128, 189, 129,
+  242, 255, 227, 213, 255, 219, 128, 128, 128, 106, 126, 227, 252, 214, 209, 255, 255, 128, 128, 128, 1, 98, 248, 255,
+  236, 226, 255, 255, 128, 128, 128, 181, 133, 238, 254, 221, 234, 255, 154, 128, 128, 128, 78, 134, 202, 247, 198, 180,
+  255, 219, 128, 128, 128, 1, 185, 249, 255, 243, 255, 128, 128, 128, 128, 128, 184, 150, 247, 255, 236, 224, 128, 128,
+  128, 128, 128, 77, 110, 216, 255, 236, 230, 128, 128, 128, 128, 128, 1, 101, 251, 255, 241, 255, 128, 128, 128, 128,
+  128, 170, 139, 241, 252, 236, 209, 255, 255, 128, 128, 128, 37, 116, 196, 243, 228, 255, 255, 255, 128, 128, 128, 1,
+  204, 254, 255, 245, 255, 128, 128, 128, 128, 128, 207, 160, 250, 255, 238, 128, 128, 128, 128, 128, 128, 102, 103,
+  231, 255, 211, 171, 128, 128, 128, 128, 128, 1, 152, 252, 255, 240, 255, 128, 128, 128, 128, 128, 177, 135, 243, 255,
+  234, 225, 128, 128, 128, 128, 128, 80, 129, 211, 255, 194, 224, 128, 128, 128, 128, 128, 1, 1, 255, 128, 128, 128,
+  128, 128, 128, 128, 128, 246, 1, 255, 128, 128, 128, 128, 128, 128, 128, 128, 255, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 198, 35, 237, 223, 193, 187, 162, 160, 145, 155, 62, 131, 45, 198, 221, 172, 176, 220, 157, 252, 221,
+  1, 68, 47, 146, 208, 149, 167, 221, 162, 255, 223, 128, 1, 149, 241, 255, 221, 224, 255, 255, 128, 128, 128, 184, 141,
+  234, 253, 222, 220, 255, 199, 128, 128, 128, 81, 99, 181, 242, 176, 190, 249, 202, 255, 255, 128, 1, 129, 232, 253,
+  214, 197, 242, 196, 255, 255, 128, 99, 121, 210, 250, 201, 198, 255, 202, 128, 128, 128, 23, 91, 163, 242, 170, 187,
+  247, 210, 255, 255, 128, 1, 200, 246, 255, 234, 255, 128, 128, 128, 128, 128, 109, 178, 241, 255, 231, 245, 255, 255,
+  128, 128, 128, 44, 130, 201, 253, 205, 192, 255, 255, 128, 128, 128, 1, 132, 239, 251, 219, 209, 255, 165, 128, 128,
+  128, 94, 136, 225, 251, 218, 190, 255, 255, 128, 128, 128, 22, 100, 174, 245, 186, 161, 255, 199, 128, 128, 128, 1,
+  182, 249, 255, 232, 235, 128, 128, 128, 128, 128, 124, 143, 241, 255, 227, 234, 128, 128, 128, 128, 128, 35, 77, 181,
+  251, 193, 211, 255, 205, 128, 128, 128, 1, 157, 247, 255, 236, 231, 255, 255, 128, 128, 128, 121, 141, 235, 255, 225,
+  227, 255, 255, 128, 128, 128, 45, 99, 188, 251, 195, 217, 255, 224, 128, 128, 128, 1, 1, 251, 255, 213, 255, 128, 128,
+  128, 128, 128, 203, 1, 248, 255, 255, 128, 128, 128, 128, 128, 128, 137, 1, 177, 255, 224, 255, 128, 128, 128, 128,
+  128, 253, 9, 248, 251, 207, 208, 255, 192, 128, 128, 128, 175, 13, 224, 243, 193, 185, 249, 198, 255, 255, 128, 73,
+  17, 171, 221, 161, 179, 236, 167, 255, 234, 128, 1, 95, 247, 253, 212, 183, 255, 255, 128, 128, 128, 239, 90, 244,
+  250, 211, 209, 255, 255, 128, 128, 128, 155, 77, 195, 248, 188, 195, 255, 255, 128, 128, 128, 1, 24, 239, 251, 218,
+  219, 255, 205, 128, 128, 128, 201, 51, 219, 255, 196, 186, 128, 128, 128, 128, 128, 69, 46, 190, 239, 201, 218, 255,
+  228, 128, 128, 128, 1, 191, 251, 255, 255, 128, 128, 128, 128, 128, 128, 223, 165, 249, 255, 213, 255, 128, 128, 128,
+  128, 128, 141, 124, 248, 255, 255, 128, 128, 128, 128, 128, 128, 1, 16, 248, 255, 255, 128, 128, 128, 128, 128, 128,
+  190, 36, 230, 255, 236, 255, 128, 128, 128, 128, 128, 149, 1, 255, 128, 128, 128, 128, 128, 128, 128, 128, 1, 226,
+  255, 128, 128, 128, 128, 128, 128, 128, 128, 247, 192, 255, 128, 128, 128, 128, 128, 128, 128, 128, 240, 128, 255,
+  128, 128, 128, 128, 128, 128, 128, 128, 1, 134, 252, 255, 255, 128, 128, 128, 128, 128, 128, 213, 62, 250, 255, 255,
+  128, 128, 128, 128, 128, 128, 55, 93, 255, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128,
+  128, 128, 128, 202, 24, 213, 235, 186, 191, 220, 160, 240, 175, 255, 126, 38, 182, 232, 169, 184, 228, 174, 255, 187,
+  128, 61, 46, 138, 219, 151, 178, 240, 170, 255, 216, 128, 1, 112, 230, 250, 199, 191, 247, 159, 255, 255, 128, 166,
+  109, 228, 252, 211, 215, 255, 174, 128, 128, 128, 39, 77, 162, 232, 172, 180, 245, 178, 255, 255, 128, 1, 52, 220,
+  246, 198, 199, 249, 220, 255, 255, 128, 124, 74, 191, 243, 183, 193, 250, 221, 255, 255, 128, 24, 71, 130, 219, 154,
+  170, 243, 182, 255, 255, 128, 1, 182, 225, 249, 219, 240, 255, 224, 128, 128, 128, 149, 150, 226, 252, 216, 205, 255,
+  171, 128, 128, 128, 28, 108, 170, 242, 183, 194, 254, 223, 255, 255, 128, 1, 81, 230, 252, 204, 203, 255, 192, 128,
+  128, 128, 123, 102, 209, 247, 188, 196, 255, 233, 128, 128, 128, 20, 95, 153, 243, 164, 173, 255, 203, 128, 128, 128,
+  1, 222, 248, 255, 216, 213, 128, 128, 128, 128, 128, 168, 175, 246, 252, 235, 205, 255, 255, 128, 128, 128, 47, 116,
+  215, 255, 211, 212, 255, 255, 128, 128, 128, 1, 121, 236, 253, 212, 214, 255, 255, 128, 128, 128, 141, 84, 213, 252,
+  201, 202, 255, 219, 128, 128, 128, 42, 80, 160, 240, 162, 185, 255, 205, 128, 128, 128, 1, 1, 255, 128, 128, 128, 128,
+  128, 128, 128, 128, 244, 1, 255, 128, 128, 128, 128, 128, 128, 128, 128, 238, 1, 255, 128, 128, 128, 128, 128, 128,
+  128, 128
+]
+// How likely each step to the way of a small block is, by the way of the one above and then of the one to the left
+// (§11.5).
+const ways_by: [u8; small_ways * small_ways * 9] = [
+  231, 120, 48, 89, 115, 113, 120, 152, 112, 152, 179, 64, 126, 170, 118, 46, 70, 95, 175, 69, 143, 80, 85, 82, 72, 155,
+  103, 56, 58, 10, 171, 218, 189, 17, 13, 152, 114, 26, 17, 163, 44, 195, 21, 10, 173, 121, 24, 80, 195, 26, 62, 44, 64,
+  85, 144, 71, 10, 38, 171, 213, 144, 34, 26, 170, 46, 55, 19, 136, 160, 33, 206, 71, 63, 20, 8, 114, 114, 208, 12, 9,
+  226, 81, 40, 11, 96, 182, 84, 29, 16, 36, 134, 183, 89, 137, 98, 101, 106, 165, 148, 72, 187, 100, 130, 157, 111, 32,
+  75, 80, 66, 102, 167, 99, 74, 62, 40, 234, 128, 41, 53, 9, 178, 241, 141, 26, 8, 107, 74, 43, 26, 146, 73, 166, 49,
+  23, 157, 65, 38, 105, 160, 51, 52, 31, 115, 128, 104, 79, 12, 27, 217, 255, 87, 17, 7, 87, 68, 71, 44, 114, 51, 15,
+  186, 23, 47, 41, 14, 110, 182, 183, 21, 17, 194, 66, 45, 25, 102, 197, 189, 23, 18, 22, 88, 88, 147, 150, 42, 46, 45,
+  196, 205, 43, 97, 183, 117, 85, 38, 35, 179, 61, 39, 53, 200, 87, 26, 21, 43, 232, 171, 56, 34, 51, 104, 114, 102, 29,
+  93, 77, 39, 28, 85, 171, 58, 165, 90, 98, 64, 34, 22, 116, 206, 23, 34, 43, 166, 73, 107, 54, 32, 26, 51, 1, 81, 43,
+  31, 68, 25, 106, 22, 64, 171, 36, 225, 114, 34, 19, 21, 102, 132, 188, 16, 76, 124, 62, 18, 78, 95, 85, 57, 50, 48,
+  51, 193, 101, 35, 159, 215, 111, 89, 46, 111, 60, 148, 31, 172, 219, 228, 21, 18, 111, 112, 113, 77, 85, 179, 255, 38,
+  120, 114, 40, 42, 1, 196, 245, 209, 10, 25, 109, 88, 43, 29, 140, 166, 213, 37, 43, 154, 61, 63, 30, 155, 67, 45, 68,
+  1, 209, 100, 80, 8, 43, 154, 1, 51, 26, 71, 142, 78, 78, 16, 255, 128, 34, 197, 171, 41, 40, 5, 102, 211, 183, 4, 1,
+  221, 51, 50, 17, 168, 209, 192, 23, 25, 82, 138, 31, 36, 171, 27, 166, 38, 44, 229, 67, 87, 58, 169, 82, 115, 26, 59,
+  179, 63, 59, 90, 180, 59, 166, 93, 73, 154, 40, 40, 21, 116, 143, 209, 34, 39, 175, 47, 15, 16, 183, 34, 223, 49, 45,
+  183, 46, 17, 33, 183, 6, 98, 15, 32, 183, 57, 46, 22, 24, 128, 1, 54, 17, 37, 65, 32, 73, 115, 28, 128, 23, 128, 205,
+  40, 3, 9, 115, 51, 192, 18, 6, 223, 87, 37, 9, 115, 59, 77, 64, 21, 47, 104, 55, 44, 218, 9, 54, 53, 130, 226, 64, 90,
+  70, 205, 40, 41, 23, 26, 57, 54, 57, 112, 184, 5, 41, 38, 166, 213, 30, 34, 26, 133, 152, 116, 10, 32, 134, 39, 19,
+  53, 221, 26, 114, 32, 73, 255, 31, 9, 65, 234, 2, 15, 1, 118, 73, 75, 32, 12, 51, 192, 255, 160, 43, 51, 88, 31, 35,
+  67, 102, 85, 55, 186, 85, 56, 21, 23, 111, 59, 205, 45, 37, 192, 55, 38, 70, 124, 73, 102, 1, 34, 98, 125, 98, 42, 88,
+  104, 85, 117, 175, 82, 95, 84, 53, 89, 128, 100, 113, 101, 45, 75, 79, 123, 47, 51, 128, 81, 171, 1, 57, 17, 5, 71,
+  102, 57, 53, 41, 49, 38, 33, 13, 121, 57, 73, 26, 1, 85, 41, 10, 67, 138, 77, 110, 90, 47, 114, 115, 21, 2, 10, 102,
+  255, 166, 23, 6, 101, 29, 16, 10, 85, 128, 101, 196, 26, 57, 18, 10, 102, 102, 213, 34, 20, 43, 117, 20, 15, 36, 163,
+  128, 68, 1, 26, 102, 61, 71, 37, 34, 53, 31, 243, 192, 69, 60, 71, 38, 73, 119, 28, 222, 37, 68, 45, 128, 34, 1, 47,
+  11, 245, 171, 62, 17, 19, 70, 146, 85, 55, 62, 70, 37, 43, 37, 154, 100, 163, 85, 160, 1, 63, 9, 92, 136, 28, 64, 32,
+  201, 85, 75, 15, 9, 9, 64, 255, 184, 119, 16, 86, 6, 28, 5, 64, 255, 25, 248, 1, 56, 8, 17, 132, 137, 255, 55, 116,
+  128, 58, 15, 20, 82, 135, 57, 26, 121, 40, 164, 50, 31, 137, 154, 133, 25, 35, 218, 51, 103, 44, 131, 131, 123, 31, 6,
+  158, 86, 40, 64, 135, 148, 224, 45, 183, 128, 22, 26, 17, 131, 240, 154, 14, 1, 209, 45, 16, 21, 91, 64, 222, 7, 1,
+  197, 56, 21, 39, 155, 60, 138, 23, 102, 213, 83, 12, 13, 54, 192, 255, 68, 47, 28, 85, 26, 85, 85, 128, 128, 32, 146,
+  171, 18, 11, 7, 63, 144, 171, 4, 4, 246, 35, 27, 10, 146, 174, 171, 12, 26, 128, 190, 80, 35, 99, 180, 80, 126, 54,
+  45, 85, 126, 47, 87, 176, 51, 41, 20, 32, 101, 75, 128, 139, 118, 146, 116, 128, 85, 56, 41, 15, 176, 236, 85, 37, 9,
+  62, 71, 30, 17, 119, 118, 255, 17, 18, 138, 101, 38, 60, 138, 55, 70, 43, 26, 142, 146, 36, 19, 30, 171, 255, 97, 27,
+  20, 138, 45, 61, 62, 219, 1, 81, 188, 64, 32, 41, 20, 117, 151, 142, 20, 21, 163, 112, 19, 12, 61, 195, 128, 48, 4, 24
+]
+// What the first coefficient of a block and the others are multiplied by (§14.1).
+const first_steps: [u16; 128] = [
+  4, 5, 6, 7, 8, 9, 10, 10, 11, 12, 13, 14, 15, 16, 17, 17, 18, 19, 20, 20, 21, 21, 22, 22, 23, 23, 24, 25, 25, 26, 27,
+  28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 46, 47, 48, 49, 50, 51, 52, 53, 54,
+  55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 76, 77, 78, 79, 80, 81, 82,
+  83, 84, 85, 86, 87, 88, 89, 91, 93, 95, 96, 98, 100, 101, 102, 104, 106, 108, 110, 112, 114, 116, 118, 122, 124, 126,
+  128, 130, 132, 134, 136, 138, 140, 143, 145, 148, 151, 154, 157
+]
+const other_steps: [u16; 128] = [
+  4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34,
+  35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 60, 62, 64, 66, 68,
+  70, 72, 74, 76, 78, 80, 82, 84, 86, 88, 90, 92, 94, 96, 98, 100, 102, 104, 106, 108, 110, 112, 114, 116, 119, 122,
+  125, 128, 131, 134, 137, 140, 143, 146, 149, 152, 155, 158, 161, 164, 167, 170, 173, 177, 181, 185, 189, 193, 197,
+  201, 205, 209, 213, 217, 221, 225, 229, 234, 239, 245, 249, 254, 259, 264, 269, 274, 279, 284
+]
+
+// Which of the 8 bands a coefficient is in. The last one stands for what follows the last coefficient.
+const bands: [u8; 17] = [0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7, 0]
+const zigzag: [u8; 16] = [0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15]
+// The chances of the bits behind the four large kinds of token, each ended by a 0.
+const large: [u8; 48] = [
+  173, 148, 140, 0, 0, 0, 0, 0, 0, 0, 0, 0, 176, 155, 140, 135, 0, 0, 0, 0, 0, 0, 0, 0, 180, 157, 141, 134, 130, 0, 0,
+  0, 0, 0, 0, 0, 254, 254, 243, 230, 196, 177, 153, 140, 133, 130, 129, 0
+]
+
+// The ways to guess a small block, and with the first four a large one.
+enum Way: u8 {
+  even = 0             // All as bright as the neighbors are together.
+  slope = 1            // From above and from the left, less the corner.
+  above = 2
+  left = 3
+  right_down = 4
+  down_right = 5
+  left_down = 6
+  down_left = 7
+  right_up = 8
+  up_right = 9
+}
+
+// What of the six slanted ways stands where, row by row. A number below 16 is the mean of that neighbor and the next
+// one, and above that a mean of three with that neighbor in the middle. The neighbors are counted from the lowest at
+// the left up to the corner and then to the right.
+const slanted: [u8; 96] = [
+  21, 22, 23, 24, 20, 21, 22, 23, 19, 20, 21, 22, 18, 19, 20, 21, 5, 6, 7, 8, 21, 22, 23, 24, 20, 5, 6, 7, 19, 21, 22,
+  23, 23, 24, 25, 26, 24, 25, 26, 27, 25, 26, 27, 28, 26, 27, 28, 29, 6, 7, 8, 9, 23, 24, 25, 26, 7, 8, 9, 27, 24, 25,
+  26, 28, 4, 21, 22, 23, 3, 20, 4, 21, 2, 19, 3, 20, 1, 18, 2, 19, 3, 19, 2, 18, 2, 18, 1, 17, 1, 17, 0, 0, 0, 0, 0, 0
+]
+
+// ---- The frame
+
+// A third of the picture: brightness, or one of the two colors. It has a row above and a column to the left that no
+// file gives, so that each block has neighbors, and a few pixels more to the right.
+struct Rows { bright: u64 in 24..=16400 color: u64 in 16..=8208 }
+// The most blocks beside one another.
+const most_blocks: u32 = 1024
+
+// What the filter does with a block: how different two pixels at an edge are at most, and two beside it, and from
+// where on only the nearest ones change.
+struct Smooth {
+  level: i32 in 0..=200 = 0
+  inner: i32 in 0..=63 = 0
+  steep: i32 in 0..=2 = 0
+  inside: bool = false
+}
+
+// The neighbors of a block: which of its small blocks had something but zeros, and the ways of the small ones.
+struct Beside { has: [u8; 8] has_sums: u8 ways: [Way; 4] }
+
+struct Frame {
+  is_cut: bool                    // Whether the blocks have a segment of their own.
+  has_map: bool
+  adds: bool                      // Whether a segment changes the values of the frame and does not replace them.
+  steps: [i32 in -65535..=65535; 4]
+  levels: [i32 in -65535..=65535; 4]
+  cut_by: [u8; 3]
+  is_simple: bool
+  level: i32 in 0..=63
+  sharp: i32 in 0..=7
+  has_changes: bool
+  for_whole: i32 in -65535..=65535
+  for_small: i32 in -65535..=65535
+  by: [Steps; 4]
+  chances: [u8; chances]
+  skips: bool
+  skip_chance: u8
+}
+// What coefficients are multiplied by, the first and the others: of brightness, of its sums, and of color.
+struct Steps { bright: u32x2 sums: u32x2 color: u32x2 }
+
+positional fn step_of(table: [u16; 128], at: i32) -> u32 in 0..=65535 { return table[u32(clamp(at, 0, 127))] }
+
+// Reads what stands at the head of the first part (§9.2 to §9.11), and puts the other parts into [parts].
+positional fn read_head(f: &Frame, r: &Reader, bytes: [u8], rest: u64, parts: &[Reader; 8]) -> u32? {
+  let _ = even(&r, bytes)
+  let _ = even(&r, bytes)
+  f.is_cut = even(&r, bytes)
+  for k in 0..3 { f.cut_by[k] = 255 }
+  if f.is_cut {
+    f.has_map = even(&r, bytes)
+    if even(&r, bytes) {
+      f.adds = not even(&r, bytes)
+      for k in 0..4 { f.steps[k] = change(&r, bytes, 7) }
+      for k in 0..4 { f.levels[k] = change(&r, bytes, 6) }
+    }
+    if f.has_map { for k in 0..3 { if even(&r, bytes) { f.cut_by[k] = u8(number(&r, bytes, 8) & 255) } } }
+  }
+  f.is_simple = even(&r, bytes)
+  f.level = i32(number(&r, bytes, 6) & 63)
+  f.sharp = i32(number(&r, bytes, 3) & 7)
+  f.has_changes = even(&r, bytes)
+  if f.has_changes and even(&r, bytes) {
+    for k in 0..8u32 {
+      let by = change(&r, bytes, 6)
+      // The others are for what a frame takes from another one.
+      if k == 0 { f.for_whole = by }
+      if k == 4 { f.for_small = by }
+    }
+  }
+  let many = 1u32 << (number(&r, bytes, 2) & 3)
+  var at: u64 = sat(rest + 3 * (u64(many) - 1))
+  for k in 0..min(many, 8) {
+    let sizes = bytes[sat(rest + 3 * k)..][0..3] else ""
+    let size: u64 = if k + 1 == many then sat(length(bytes) - at)
+        else (sizes[0] else 0) + 256 * u64(sizes[1] else 0) + 65536 * u64(sizes[2] else 0)
+    if at > length(bytes) or size > length(bytes) - at { return none }
+    parts[k] = Reader(at = at, end = at + size)
+    at += size
+  }
+  let base = i32(number(&r, bytes, 7))
+  let changes = stack([i32 in -65535..=65535; 5])
+  for k in 0..5 { changes[k] = change(&r, bytes, 4) }
+  for k in 0..4 {
+    let q = if f.is_cut then (if f.adds then base + f.steps[k] else f.steps[k]) else base
+    f.by[k] = Steps(
+      bright = (step_of(first_steps, q + changes[0]), step_of(other_steps, q)),
+      sums = (step_of(first_steps, q + changes[1]) * 2, max(step_of(other_steps, q + changes[2]) * 155 / 100, 8)),
+      color = (min(step_of(first_steps, q + changes[3]), 132), step_of(other_steps, q + changes[4])),
+    )
+  }
+  let _ = even(&r, bytes)
+  for k in 0..chances { f.chances[k] = if bit(&r, bytes, renewed[k]) then u8(number(&r, bytes, 8) & 255) else usual[k] }
+  f.skips = even(&r, bytes)
+  if f.skips { f.skip_chance = u8(number(&r, bytes, 8) & 255) }
+  return many
+}
+
+// Reads the coefficients of a small block (§13) in their order from [first] on, and returns whether there are any.
+// [near] says how many of the two neighbors have some.
+positional fn read_block(
+  f: &Frame,
+  r: &Reader,
+  bytes: [u8],
+  kind: u32 in 0..4,
+  near: u32 in 0..=2,
+  by: u32x2,
+  first: u32 in 0..=1,
+  to: &[i32; 16],
+) -> bool {
+  let front: u64 = u64(kind) * (8 * 3 * 11)
+  var n = first
+  var at: u64 = front + u64(bands[n]) * 33 + near * 11
+  if not bit(&r, bytes, f.chances[at] else 0) { return false }
+  while n < 16 bound 16 {
+    n += 1
+    let next = front + u64(bands[n]) * 33
+    let p = f.chances[at..][0..11] else { return true }
+    if not bit(&r, bytes, p[1]) { at = next continue }
+    var v: u32 in 0..=65535 = 1
+    if not bit(&r, bytes, p[2]) {
+      at = next + 11
+    } else {
+      at = next + 22
+      if not bit(&r, bytes, p[3]) {
+        v = if not bit(&r, bytes, p[4]) then 2 else if bit(&r, bytes, p[5]) then 4 else 3
+      } else if not bit(&r, bytes, p[6]) {
+        if not bit(&r, bytes, p[7]) {
+          v = if bit(&r, bytes, 159) then 6 else 5
+        } else {
+          v = 7 + (if bit(&r, bytes, 165) then 2 else 0)
+          if bit(&r, bytes, 145) { v += 1 }
+        }
+      } else {
+        let high = bit(&r, bytes, p[8])
+        let low = bit(&r, bytes, if high then p[10] else p[9])
+        let sort: u32 in 0..=3 = (if high then 2 else 0) + (if low then 1 else 0)
+        var more: u32 in 0..=65535 = 0
+        for k in 0..12u32 {
+          let chance = large[sort * 12 + k] else 0
+          if chance == 0 { break }
+          more = ((more << 1) | (if bit(&r, bytes, chance) then 1 else 0)) & 2047
+        }
+        v = more + 3 + (8 << sort)
+      }
+    }
+    let place = zigzag[(n - 1) % 16] % 16
+    let size = i32(clamp(v * (if place > 0 then by.y else by.x), 0, 1 << 26))
+    to[place] = if even(&r, bytes) then -size else size
+    if n == 16 or not bit(&r, bytes, f.chances[at] else 0) { return true }
+  }
+  return true
+}
+
+// ---- Waves
+
+positional fn byte(n: i32) -> u8 { return u8(clamp(n, 0, 255)) }
+positional fn at_cos(n: i32) -> i32 { return i32(clamp((i64(n) * 85627) >> 16, -(1 << 28), 1 << 28)) }
+positional fn at_sin(n: i32) -> i32 { return i32(clamp((i64(n) * 35468) >> 16, -(1 << 28), 1 << 28)) }
+
+// Adds the waves of [from] to the small block at [at] (§14.3).
+positional fn add_waves(from: [i32; 16], pixels: &[u8], at: u64 in 0..=1 << 30, row: u64 in 16..=16400) {
+  let m = stack([i32x4; 4])
+  for i in 0..4u32 {
+    let a = wrap(from[i] + from[i + 8])
+    let b = wrap(from[i] - from[i + 8])
+    let c = wrap(at_sin(from[i + 4]) - at_cos(from[i + 12]))
+    let d = wrap(at_cos(from[i + 4]) + at_sin(from[i + 12]))
+    m[i] = (wrap(a + d), wrap(b + c), wrap(b - c), wrap(a - d))
+  }
+  for j in 0..4u32 {
+    let first = wrap(m[0][j] + 4)
+    let a = wrap(first + m[2][j])
+    let b = wrap(first - m[2][j])
+    let c = wrap(at_sin(m[1][j]) - at_cos(m[3][j]))
+    let d = wrap(at_cos(m[1][j]) + at_sin(m[3][j]))
+    let by: i32x4 = (wrap(a + d), wrap(b + c), wrap(b - c), wrap(a - d))
+    let line = pixels[at + j * row..][0..4] else { return }
+    for i in 0..4 { line[i] = byte(wrap(i32(line[i]) + (by[i] >> 3))) }
+  }
+}
+
+// Makes the first coefficients of the 16 small blocks of their sums (§14.3).
+positional fn spread_sums(from: [i32; 16], to: &[[i32; 16]; 24]) {
+  let m = stack([i32; 16])
+  for i in 0..4u32 {
+    let a = wrap(from[i] + from[i + 12])
+    let b = wrap(from[i + 4] + from[i + 8])
+    let c = wrap(from[i + 4] - from[i + 8])
+    let d = wrap(from[i] - from[i + 12])
+    m[i] = wrap(a + b)
+    m[i + 8] = wrap(a - b)
+    m[i + 4] = wrap(d + c)
+    m[i + 12] = wrap(d - c)
+  }
+  for i in 0..4u32 {
+    let first = wrap(m[i * 4] + 3)
+    let a = wrap(first + m[i * 4 + 3])
+    let b = wrap(m[i * 4 + 1] + m[i * 4 + 2])
+    let c = wrap(m[i * 4 + 1] - m[i * 4 + 2])
+    let d = wrap(first - m[i * 4 + 3])
+    to[i * 4][0] = wrap(a + b) >> 3
+    to[i * 4 + 1][0] = wrap(d + c) >> 3
+    to[i * 4 + 2][0] = wrap(a - b) >> 3
+    to[i * 4 + 3][0] = wrap(d - c) >> 3
+  }
+}
+
+// ---- Guesses (§12)
+
+positional fn pixel(pixels: [u8], at: u64) -> i32 in 0..=255 { return pixels[at] else 0 }
+
+// Guesses a block of [side] × [side] pixels at [at] from its neighbors. What lies outside the picture is no neighbor
+// for the mean.
+positional fn guess(
+  pixels: &[u8],
+  at: u64 in 0..=1 << 30,
+  row: u64 in 16..=16400,
+  side: u32 in 8..=16,
+  way: Way,
+  has_above: bool,
+  has_left: bool,
+) {
+  let corner = pixel(pixels, sat(sat(at - row) - 1))
+  var sum: i32 = 0
+  for k in 0..side {
+    if has_above { sum += pixel(pixels, sat(at - row) + k) else { return } }
+    if has_left { sum += pixel(pixels, sat(at + k * row - 1)) else { return } }
+  }
+  let both: i32 = i32(side) * (if has_above and has_left then 2 else 1)
+  let mean = if has_above or has_left then (sum + both / 2) / both else 128
+  for y in 0..side {
+    let left = pixel(pixels, sat(at + y * row - 1))
+    for x in 0..side {
+      let above = pixel(pixels, sat(at - row) + x)
+      let n = match way { above { above } left { left } slope { left + above - corner } else { mean } }
+      pixels[at + y * row + x] = byte(n) else { return }
+    }
+  }
+}
+
+// Guesses a small block, with [right] the four pixels above and to the right of it.
+positional fn guess_small(pixels: &[u8], at: u64 in 0..=1 << 30, row: u64 in 16..=16400, way: Way, right: [u8; 4]) {
+  // The neighbors in one line, with the first and the last one twice.
+  let e = stack([i32; 15])
+  for k in 0..4u32 {
+    e[4 - k] = pixel(pixels, sat(at + k * row - 1))
+    e[6 + k] = pixel(pixels, sat(at - row) + k)
+    e[10 + k] = right[k]
+  }
+  e[0] = e[1]
+  e[5] = pixel(pixels, sat(sat(at - row) - 1))
+  e[14] = e[13]
+  var sum: i32 = 4
+  for k in 0..4u32 { wrap(sum += e[1 + k] + e[6 + k]) }
+  for y in 0..4u32 {
+    for x in 0..4u32 {
+      let code: u32 = match way {
+        above { 22 + x }
+        left { 20 - y }
+        even, slope { 0 }
+        else { slanted[sat(u32(u8(way)) - 4) * 16 + y * 4 + x] else 0 }
+      }
+      let k = code % 16
+      let n = match way {
+        even { sum >> 3 }
+        slope { wrap(e[4 - y] + e[6 + x] - e[5]) }
+        else {
+          if code < 16 then wrap(e[min(k, 14)] + e[min(k + 1, 14)] + 1) >> 1
+              else wrap(e[min(sat(k - 1), 14)] + 2 * e[min(k, 14)] + e[min(k + 1, 14)] + 2) >> 2
+        }
+      }
+      pixels[at + y * row + x] = byte(n) else { return }
+    }
+  }
+}
+
+positional fn way_of_large(r: &Reader, bytes: [u8]) -> Way {
+  if not bit(&r, bytes, 156) { return if bit(&r, bytes, 163) then .above else .even }
+  return if bit(&r, bytes, 128) then .slope else .left
+}
+positional fn way_of_color(r: &Reader, bytes: [u8]) -> Way {
+  if not bit(&r, bytes, 142) { return .even }
+  if not bit(&r, bytes, 114) { return .above }
+  return if bit(&r, bytes, 183) then .slope else .left
+}
+positional fn way_of_small(r: &Reader, bytes: [u8], above: Way, left: Way) -> Way {
+  let p = ways_by[(u64(u8(above)) * small_ways + u8(left)) * 9..][0..9] else { return .even }
+  if not bit(&r, bytes, p[0]) { return .even }
+  if not bit(&r, bytes, p[1]) { return .slope }
+  if not bit(&r, bytes, p[2]) { return .above }
+  if not bit(&r, bytes, p[3]) {
+    if not bit(&r, bytes, p[4]) { return .left }
+    return if bit(&r, bytes, p[5]) then .down_right else .right_down
+  }
+  if not bit(&r, bytes, p[6]) { return .left_down }
+  if not bit(&r, bytes, p[7]) { return .down_left }
+  return if bit(&r, bytes, p[8]) then .up_right else .right_up
+}
+
+// ---- The filter (§15)
+
+positional fn near(n: i32) -> i32 in -128..=127 { return clamp(n, -128, 127) }
+positional fn nearer(n: i32) -> i32 in -16..=15 { return clamp(n, -16, 15) }
+
+// Takes an edge away between the pixels at [at] and the ones before it, for [many] of them that lie [along] from one
+// another. Across the edge the pixels lie [across] from one another.
+positional fn smooth(
+  pixels: &[u8],
+  at: u64 in 0..=1 << 30,
+  many: u32 in 0..=16,
+  along: u64 in 0..=16400,
+  across: u64 in 0..=16400,
+  level: i32 in 0..=300,
+  by: Smooth,
+  is_simple: bool,
+  is_between: bool,
+) {
+  let p = stack([i32 in 0..=255; 8])
+  for k in 0..many {
+    let from = sat(at + k * along)
+    for i in 0..8u32 { p[i] = pixel(pixels, sat(sat(from + i * across) - 4 * across)) }
+    if abs(p[3] - p[4]) * 2 + (abs(p[2] - p[5]) >> 1) > level { continue }
+    var is_steep = is_simple
+    if not is_simple {
+      var is_rough = false
+      for i in 0..7u32 { if i != 3 and abs(p[i] - p[i + 1]) > by.inner { is_rough = true } }
+      if is_rough { continue }
+      is_steep = abs(p[2] - p[3]) > by.steep or abs(p[5] - p[4]) > by.steep
+    }
+    let over: i32 in -765..=765 = clamp(3 * (p[4] - p[3]))
+    if is_steep or is_between {
+      let a = if is_steep then over + near(p[2] - p[5]) else over
+      let back = nearer((a + 4) >> 3)
+      let forth = nearer((a + 3) >> 3)
+      pixels[sat(from - across)] = byte(p[3] + forth) else { return }
+      pixels[from] = byte(p[4] - back) else { return }
+      if not is_steep {
+        let half = (back + 1) >> 1
+        pixels[sat(from - 2 * across)] = byte(p[2] + half) else { return }
+        pixels[from + across] = byte(p[5] - half) else { return }
+      }
+      continue
+    }
+    let a = near(over + near(p[2] - p[5]))
+    for i in 0..3u32 {
+      let by_this = (a * (27 - 9 * i32(i)) + 63) >> 7
+      pixels[sat(from - (i + 1) * across)] = byte(p[3 - i] + by_this) else { return }
+      pixels[from + i * across] = byte(p[4 + i] - by_this) else { return }
+    }
+  }
+}
+
+positional fn smooth_of(f: &Frame, segment: u32 in 0..4, is_small: bool) -> Smooth {
+  var level = if f.is_cut then (if f.adds then f.level + f.levels[segment] else f.levels[segment]) else f.level
+  if f.has_changes { level = wrap(level + f.for_whole + (if is_small then f.for_small else 0)) }
+  if level <= 0 { return Smooth() }
+  level = min(level, 63)
+  var inner = level
+  if f.sharp > 0 {
+    inner = min(if f.sharp > 4 then inner >> 2 else inner >> 1, 9 - f.sharp)
+  }
+  inner = max(inner, 1)
+  return Smooth(
+    level = 2 * level + inner,
+    inner = inner,
+    steep = if level < 15 then 0 else if level < 40 then 1 else 2,
+    inside = is_small,
+  )
+}
+
+// ---- The whole
+
+positional fn part_named(file: [u8], name: [u8]) -> [u8]? {
+  if (file[0..4] else "") != "RIFF" or (file[8..12] else "") != "WEBP" { return none }
+  var at: u64 = 12
+  while at < length(file) bound 64 {
+    let head = file[at..][0..8] else { return none }
+    let size: u64 = load(u32, head[4..8])
+    if head[0..4] == name { return file[at + 8..][0..size] else none }
+    at += 8 + size + size % 2 else { return none }
+  }
+  return none
+}
+
+/// Decodes the lossy WebP [file] into room of [r], as a browser shows it. Returns `none` for anything else, a damaged
+/// head, or a picture of more than [most_pixels].
+export positional fn read(r: &Supplies.Supply, file: [u8], most_pixels: u64) -> Pngs.Picture? {
+  let bytes = part_named(file, "VP8 ") else { return none }
+  let head = bytes[0..10] else { return none }
+  let tag = u32(head[0]) | (u32(head[1]) << 8) | (u32(head[2]) << 16)
+  if tag & 1 != 0 or head[3..6] != "\x9D\x01\x2A" { return none }
+  let wide = u32(load(u16, head[6..8])) & 0x3FFF
+  let high = u32(load(u16, head[8..10])) & 0x3FFF
+  if wide == 0 or high == 0 or u64(wide) * high > most_pixels { return none }
+  let first_end = 10 + u64(tag >> 5)
+  if first_end > length(bytes) { return none }
+  let across = (wide + 15) / 16
+  let down = (high + 15) / 16
+  let f = stack(Frame)
+  let front = stack(Reader(at = 10, end = first_end))
+  let parts = stack([Reader; 8])
+  let many = read_head(&f, &front, bytes, first_end, parts) else { return none }
+  // The three planes, each with its row above and its column to the left.
+  let rows = Rows(bright = u64(across) * 16 + 8, color = u64(across) * 8 + 8)
+  let bright: &[u8] = r.zeros(rows.bright * (u64(down) * 16 + 1))
+  let blue: &[u8] = r.zeros(rows.color * (u64(down) * 8 + 1))
+  let red: &[u8] = r.zeros(rows.color * (u64(down) * 8 + 1))
+  let smooths: &[Smooth] = r.zeros(u64(across) * down)
+  let above = stack([Beside; most_blocks])
+  if r.short { return none }
+  border(&bright, rows.bright)
+  border(&blue, rows.color)
+  border(&red, rows.color)
+  for y in 0..down {
+    let left = stack(Beside)
+    if y > 0 {
+      // To the right of the last block its neighbor above goes on.
+      let last = u64(y) * 16 * rows.bright + u64(across) * 16
+      for k in 1..=4u64 { bright[last + k] = bright[last] else 0 else { return none } }
+    }
+    for x in 0..across {
+      let way = block(
+        &f,
+        &front,
+        &parts[(y & sat(many - 1)) % 8],
+        bytes,
+        x,
+        y,
+        rows,
+        &bright,
+        &blue,
+        &red,
+        &above[x],
+        &left,
+      )
+      smooths[u64(y) * across + x] = way else { return none }
+    }
+  }
+  if f.level != 0 { smooth_all(&f, smooths, across, down, rows, &bright, &blue, &red) }
+  return painted(&r, wide, high, rows, bright, blue, red)
+}
+
+positional fn border(pixels: &[u8], row: u64 in 16..=16400) {
+  for k in 0..min(row, length(pixels)) { pixels[k] = 127 }
+  var at = row
+  while at < length(pixels) bound 1 << 15 {
+    pixels[at] = 129
+    sat(at += max(row, 1))
+  }
+}
+
+// Reads the block at [x], [y] and puts it into the planes. Returns what the filter is to do with it.
+positional fn block(
+  f: &Frame,
+  front: &Reader,
+  part: &Reader,
+  bytes: [u8],
+  x: u32 in 0..most_blocks,
+  y: u32 in 0..most_blocks,
+  rows: Rows,
+  bright: &[u8],
+  blue: &[u8],
+  red: &[u8],
+  above: &Beside,
+  left: &Beside,
+) -> Smooth {
+  var segment: u32 in 0..4 = 0
+  if f.has_map {
+    segment = if bit(&front, bytes, f.cut_by[0]) then (if bit(&front, bytes, f.cut_by[2]) then 3 else 2)
+        else if bit(&front, bytes, f.cut_by[1]) then 1
+        else 0
+  }
+  let is_empty = f.skips and bit(&front, bytes, f.skip_chance)
+  let is_large = bit(&front, bytes, 145)
+  var way: Way = .even
+  let ways = stack([Way; 16])
+  if is_large {
+    way = way_of_large(&front, bytes)
+    for k in 0..4 { above.ways[k] = way left.ways[k] = way }
+  } else {
+    for k in 0..16u32 {
+      let one = way_of_small(&front, bytes, above.ways[k % 4], left.ways[k / 4])
+      ways[k] = one
+      above.ways[k % 4] = one
+      left.ways[k / 4] = one
+    }
+  }
+  let way_color = way_of_color(&front, bytes)
+  let waves = stack([[i32; 16]; 24])
+  var has_any = false
+  if is_empty {
+    for k in 0..8 { above.has[k] = 0 left.has[k] = 0 }
+    if is_large { above.has_sums = 0 left.has_sums = 0 }
+  } else {
+    let by = f.by[segment]
+    if is_large {
+      let sums = stack([i32; 16])
+      let near = u32(above.has_sums & 1) + (left.has_sums & 1)
+      let has = read_block(&f, &part, bytes, 1, near, by.sums, 0, sums)
+      above.has_sums = if has then 1 else 0
+      left.has_sums = above.has_sums
+      spread_sums(sums, waves)
+      if has { has_any = true }
+    }
+    for k in 0..24u32 {
+      // The first four of the neighbors are for brightness, two each for the colors.
+      let is_bright = k < 16
+      let a: u32 in 0..8 = if is_bright then k % 4 else 4 + (k - 16) / 4 * 2 % 4 + k % 2
+      let b: u32 in 0..8 = if is_bright then k / 4 else 4 + (k - 16) / 4 * 2 % 4 + k / 2 % 2
+      let near = u32(above.has[a] & 1) + (left.has[b] & 1)
+      let kind: u32 in 0..4 = if not is_bright then 2 else if is_large then 0 else 3
+      let has = read_block(
+        &f,
+        &part,
+        bytes,
+        kind,
+        near,
+        if is_bright then by.bright else by.color,
+        if is_bright and is_large then 1 else 0,
+        waves[k],
+      )
+      above.has[a] = if has then 1 else 0
+      left.has[b] = above.has[a]
+      if has { has_any = true }
+    }
+  }
+  let at = (u64(y) * 16 + 1) * rows.bright + u64(x) * 16 + 1
+  if is_large { guess(&bright, at, rows.bright, 16, way, y > 0, x > 0) }
+  let beyond = stack([u8; 4])
+  for i in 0..4u32 { beyond[i] = bright[sat(at - rows.bright) + 16 + i] else 0 }
+  for k in 0..16u32 {
+    let small = at + u64(k / 4) * 4 * rows.bright + k % 4 * 4
+    if not is_large {
+      let right = stack([u8; 4])
+      for i in 0..4u32 {
+        right[i] = if k % 4 == 3 then beyond[i] else (bright[sat(small - rows.bright) + 4 + i] else 0)
+      }
+      guess_small(&bright, small, rows.bright, ways[k], right)
+    }
+    add_waves(waves[k], &bright, small, rows.bright)
+  }
+  let at_color = (u64(y) * 8 + 1) * rows.color + u64(x) * 8 + 1
+  guess(&blue, at_color, rows.color, 8, way_color, y > 0, x > 0)
+  guess(&red, at_color, rows.color, 8, way_color, y > 0, x > 0)
+  for k in 0..4u32 {
+    let small = at_color + u64(k / 2) * 4 * rows.color + k % 2 * 4
+    add_waves(waves[16 + k], &blue, small, rows.color)
+    add_waves(waves[20 + k], &red, small, rows.color)
+  }
+  var how = smooth_of(&f, segment, not is_large)
+  if has_any { how.inside = true }
+  return how
+}
+
+positional fn smooth_all(
+  f: &Frame,
+  smooths: [Smooth],
+  across: u32 in 0..=most_blocks,
+  down: u32 in 0..=most_blocks,
+  rows: Rows,
+  bright: &[u8],
+  blue: &[u8],
+  red: &[u8],
+) {
+  for y in 0..down {
+    for x in 0..across {
+      let by = smooths[u64(y) * across + x] else { return }
+      if by.level == 0 { continue }
+      let at = (u64(y) * 16 + 1) * rows.bright + u64(x) * 16 + 1
+      let at_color = (u64(y) * 8 + 1) * rows.color + u64(x) * 8 + 1
+      // First the edges from above to below, then the others, each with the ones inside after that of the block.
+      for side in 0..2u32 {
+        let along = if side == 0 then rows.bright else 1
+        let over = if side == 0 then 1 else rows.bright
+        let along_color = if side == 0 then rows.color else 1
+        let over_color = if side == 0 then 1 else rows.color
+        if (if side == 0 then x else y) > 0 {
+          smooth(&bright, at, 16, along, over, by.level + 4, by, f.is_simple, false)
+          if not f.is_simple {
+            smooth(&blue, at_color, 8, along_color, over_color, by.level + 4, by, false, false)
+            smooth(&red, at_color, 8, along_color, over_color, by.level + 4, by, false, false)
+          }
+        }
+        if not by.inside { continue }
+        for k in 1..4u32 { smooth(&bright, at + k * 4 * over, 16, along, over, by.level, by, f.is_simple, true) }
+        if not f.is_simple {
+          smooth(&blue, at_color + 4 * over_color, 8, along_color, over_color, by.level, by, false, true)
+          smooth(&red, at_color + 4 * over_color, 8, along_color, over_color, by.level, by, false, true)
+        }
+      }
+    }
+  }
+}
+
+// ---- Colors
+
+// Makes the pixels of the planes, in the numbers of BT.601. The colors have half as many pixels each way, and one
+// between four of them takes nine parts of the nearest, three of each beside it and one of the far one, as libwebp has
+// it ("fancy upsampling").
+positional fn painted(
+  r: &Supplies.Supply,
+  wide: u32,
+  high: u32,
+  rows: Rows,
+  bright: [u8],
+  blue: [u8],
+  red: [u8],
+) -> Pngs.Picture? {
+  let to: &[u32] = r.zeros(u64(wide) * high)
+  if r.short { return none }
+  let half_wide = (wide + 1) / 2
+  let half_high = (high + 1) / 2
+  for y in 0..high {
+    let near_y = y / 2
+    let far_y = if y % 2 == 0 then sat(near_y - 1) else min(near_y + 1, half_high - 1)
+    for x in 0..wide {
+      let near_x = x / 2
+      let far_x = if x % 2 == 0 then sat(near_x - 1) else min(near_x + 1, half_wide - 1)
+      let b = between(blue, rows.color, near_x, near_y, far_x, far_y)
+      let c = between(red, rows.color, near_x, near_y, far_x, far_y)
+      let light = pixel(bright, (u64(y) + 1) * rows.bright + 1 + x)
+      to[u64(y) * wide + x] = color(light, b, c) else { return none }
+    }
+  }
+  return Pngs.Picture(wide = wide, high = high, pixels = to)
+}
+
+positional fn between(plane: [u8], row: u64 in 16..=16400, x: u32, y: u32, far_x: u32, far_y: u32) -> i32 in 0..=255 {
+  let near = (u64(y) + 1) * row + 1
+  let far = (u64(far_y) + 1) * row + 1
+  let a = pixel(plane, near + x)
+  let b = pixel(plane, near + far_x)
+  let c = pixel(plane, far + x)
+  let d = pixel(plane, far + far_x)
+  // The mean of all four comes first, and then that of it and the near one, which is how the last bit comes out.
+  let all = a + b + c + d + 8
+  let slant = (all + 2 * (b + c)) >> 3
+  return clamp((slant + a) >> 1, 0, 255)
+}
+
+positional fn color(light: i32 in 0..=255, blue: i32 in 0..=255, red: i32 in 0..=255) -> u32 {
+  let y = (light * 19077) >> 8
+  let r = y + ((red * 26149) >> 8) - 14234
+  let g = y - ((blue * 6419) >> 8) - ((red * 13320) >> 8) + 8708
+  let b = y + ((blue * 33050) >> 8) - 17685
+  return 0xFF000000 | u32(byte(r >> 6)) | (u32(byte(g >> 6)) << 8) | (u32(byte(b >> 6)) << 16)
+}
+
+// Two pieces of a picture of the site, with the checksum of what libwebp makes of them. Together they take every way
+// to guess a block.
+struct Trial { wide: u32 high: u32 sum: u64 file: [u8] }
+const trials: [Trial] = [
+  Trial(
+    wide = 37,
+    high = 21,
+    sum = 0x39E18D75,
+    file = [
+      82, 73, 70, 70, 208, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 32, 196, 0, 0, 0, 16, 6, 0, 157, 1, 42, 37, 0, 21, 0,
+      62, 165, 70, 153, 73, 166, 36, 34, 161, 58, 179, 56, 0, 192, 20, 137, 64, 23, 96, 49, 117, 201, 68, 7, 239, 217,
+      48, 136, 255, 231, 193, 230, 75, 250, 105, 123, 189, 141, 61, 251, 153, 128, 194, 205, 98, 14, 80, 0, 254, 248,
+      175, 85, 211, 226, 29, 34, 255, 141, 88, 196, 168, 219, 214, 218, 12, 162, 148, 57, 29, 88, 24, 42, 146, 156, 98,
+      97, 180, 137, 232, 149, 231, 191, 24, 67, 38, 161, 15, 111, 232, 118, 41, 1, 176, 94, 59, 248, 245, 186, 98, 47,
+      111, 215, 168, 99, 214, 184, 74, 206, 40, 166, 172, 38, 67, 109, 88, 206, 132, 163, 7, 222, 10, 98, 238, 64, 58,
+      133, 90, 205, 96, 21, 194, 226, 162, 159, 131, 17, 239, 46, 183, 253, 91, 131, 225, 166, 127, 226, 178, 55, 126,
+      125, 119, 183, 11, 245, 104, 142, 0, 81, 220, 110, 165, 42, 128, 60, 48, 106, 140, 145, 6, 195, 239, 177, 0, 229,
+      131, 56, 96, 64, 122, 32, 96, 217, 30, 111, 136, 0
+    ],
+  ),
+  Trial(
+    wide = 18,
+    high = 35,
+    sum = 0xC599921E,
+    file = [
+      82, 73, 70, 70, 102, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 32, 90, 0, 0, 0, 16, 4, 0, 157, 1, 42, 18, 0, 35, 0, 63,
+      153, 184, 208, 93, 185, 47, 169, 164, 181, 84, 8, 3, 32, 51, 9, 64, 0, 3, 243, 243, 139, 221, 236, 141, 24, 77,
+      33, 151, 56, 0, 0, 254, 174, 29, 106, 211, 208, 83, 247, 146, 9, 75, 40, 12, 253, 151, 63, 36, 142, 158, 2, 158,
+      187, 138, 105, 101, 230, 109, 240, 14, 210, 49, 19, 180, 121, 39, 244, 59, 160, 237, 245, 52, 183, 128, 242, 37,
+      128, 0, 0
+    ],
+  )
+]
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  for one in trials {
+    let picture = read(&room, one.file, 4096) else fault("no picture")
+    picture.wide == one.wide and picture.high == one.high
+    let bytes = stack(Lists.List(u8))
+    for n in picture.pixels { room.push_bytes(&bytes, n) }
+    Crcs.of(data = bytes.used(), kind = .crc32) == one.sum
+    // A picture that is too large, and what is no picture or ends within its head.
+    read(&room, one.file, 100) == none
+    read(&room, one.file[1..], 4096) == none
+    read(&room, one.file[0..25], 4096) == none
+  }
+}

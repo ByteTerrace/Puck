@@ -299,7 +299,12 @@ unsafe {
     fn on_no_queue(activity: ptr, queue: ptr) { lay(activity, Note(what = .no_queue), true) }
     fn on_settings(activity: ptr) { lay(activity, Note(what = .settings), false) }
     fn on_content(activity: ptr, box: ptr) {
-      let at = Box(left = load(i32, box), top = load(i32, box + 4), past = load(i32, box + 8), below = load(i32, box + 12))
+      let at = Box(
+        left = load(i32, box),
+        top = load(i32, box + 4),
+        past = load(i32, box + 8),
+        below = load(i32, box + 12),
+      )
       lay(activity, Note(what = .content, box = at), false)
     }
     // Once this returns nothing of the activity is there any more, and the library stays loaded for the next one with
@@ -473,7 +478,13 @@ export positional fn size(app: &App) -> i32x2 {
 
 /// Shows the keyboard of the screen, or puts it away.
 export positional fn show_keyboard(app: &App, is_shown: bool) {
-  unsafe { if is_shown { a_keyboard(activity = app.activity, flags = 0) } else { a_no_keyboard(activity = app.activity, flags = 0) } }
+  unsafe {
+    if is_shown {
+      a_keyboard(activity = app.activity, flags = 0)
+    } else {
+      a_no_keyboard(activity = app.activity, flags = 0)
+    }
+  }
 }
 
 /// The folder in which the app keeps its files, which nobody else can read. It goes when the app is uninstalled.
@@ -507,15 +518,11 @@ export positional fn asset(app: &App, name: [u8], room: &Supplies.Supply) -> [u8
 // `ANativeWindow_Buffer` (android/native_window.h).
 struct Buffer { wide: i32 high: i32 row: i32 format: i32 bits: ptr rest: [u32; 6] }
 
-/// Calls [draw] with the pixels of the window, row by row from the top, each as `0xAABBGGRR`, and shows what it makes of
-/// them. A row has [row] pixels, of which the window shows the first [size].x. What is outside the area [dirty] is there
-/// from the picture before; [draw] gets the area that it has to draw, which can be larger. Returns `false` without a
-/// window.
-export positional fn paint(
-  app: &App,
-  dirty: Box,
-  draw: fn(pixels: &[u32], row: u32, size: i32x2, area: Box),
-) -> bool {
+/// Calls [draw] with the pixels of the window, row by row from the top, each as `0xAABBGGRR`, and shows what it makes
+/// of them. A row has [row] pixels, of which the window shows the first [size].x. What is outside the area [dirty] is
+/// there from the picture before; [draw] gets the area that it has to draw, which can be larger. Returns `false`
+/// without a window.
+export positional fn paint(app: &App, dirty: Box, draw: fn(pixels: &[u32], row: u32, size: i32x2, area: Box)) -> bool {
   if unsafe { app.window == null } { return false }
   let buffer = stack(Buffer)
   let area = stack(dirty)
