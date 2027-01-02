@@ -329,6 +329,132 @@ function fileViews(at, fileMenu, diff) {
   };
 }
 
+// The editor ranks the commands and runs the chosen one. Keep keyboard focus in the
+// header while a screen reader follows the active option in the list below it.
+function commandPalette(at, diff) {
+  const { editor, page } = at;
+  const host = document.getElementById('commands');
+  const field = make(host, 'input');
+  field.name = 'command';
+  field.placeholder = 'Commands';
+  field.autocomplete = 'off';
+  field.spellcheck = false;
+  field.setAttribute('role', 'combobox');
+  field.setAttribute('aria-label', 'Command palette');
+  field.setAttribute('aria-autocomplete', 'list');
+  field.setAttribute('aria-expanded', 'false');
+  field.title = 'Command palette (F1 or Ctrl+Shift+P)';
+  const key = make(host, 'kbd', 'F1');
+  const list = make(document.body, 'div');
+  list.id = 'command-results';
+  list.popover = 'manual';
+  list.setAttribute('role', 'listbox');
+  list.setAttribute('aria-label', 'Commands');
+  field.setAttribute('aria-controls', list.id);
+  let selected, waiting = false;
+  const opened = () => list.matches(':popover-open');
+  const place = () => {
+    if (!opened()) return;
+    const box = host.getBoundingClientRect();
+    list.style.setProperty('--width', Math.max(box.width, 360) + 'px');
+    list.style.left = Math.max(8, Math.min(box.left + (box.width - list.offsetWidth) / 2,
+      innerWidth - list.offsetWidth - 8)) + 'px';
+    list.style.top = box.bottom + 5 + 'px';
+  };
+  const open = () => {
+    if (opened()) return;
+    diff.close();
+    page.tell('code');
+    key.textContent = 'Esc';
+    field.placeholder = 'Search commands…';
+    field.setAttribute('aria-expanded', 'true');
+    list.showPopover({ source: field });
+    place();
+  };
+  const close = () => {
+    if (!opened()) return;
+    list.hidePopover();
+    list.replaceChildren();
+    selected = undefined;
+    field.removeAttribute('aria-activedescendant');
+    field.setAttribute('aria-expanded', 'false');
+    field.placeholder = 'Commands';
+    field.value = '';
+    key.textContent = 'F1';
+  };
+  const select = row => {
+    selected?.setAttribute('aria-selected', 'false');
+    selected = row;
+    if (!row) { field.removeAttribute('aria-activedescendant'); return; }
+    row.setAttribute('aria-selected', 'true');
+    field.setAttribute('aria-activedescendant', row.id);
+    row.scrollIntoView({ block: 'nearest' });
+  };
+  const take = row => {
+    if (waiting || !row) return;
+    close();
+    field.blur();
+    editor.tell('command', 'take', row.dataset.index);
+  };
+  editor.addEventListener('commands', event => {
+    event.stopPropagation();
+    open();
+    field.focus({ preventScroll: true });
+    waiting = false;
+    list.replaceChildren();
+    const text = event.detail.text;
+    if (!text.includes('\t')) {
+      make(list, 'div', text || 'No matching commands').setAttribute('role', 'status');
+    } else {
+      for (const line of text.trimEnd().split('\n')) {
+        const [title, shortcut] = line.split('\t');
+        const index = list.childElementCount;
+        const row = make(list, 'div', title);
+        row.id = 'command-' + index;
+        row.dataset.index = index;
+        row.setAttribute('role', 'option');
+        if (shortcut) make(row, 'kbd', shortcut);
+        row.onclick = () => take(row);
+      }
+    }
+    list.scrollTop = 0;
+    select(list.querySelector('[role=option]'));
+  });
+  editor.tell('picker', 'header');
+  field.onfocus = () => {
+    if (opened()) return;
+    open();
+    waiting = true;
+    editor.tell('picker', 'commands');
+  };
+  field.oninput = () => {
+    waiting = true;
+    editor.tell('command', 'filter', field.value);
+  };
+  field.onblur = () => {
+    if (!opened()) return;
+    close();
+    editor.tell('picker', 'dismiss');
+  };
+  list.onmousedown = event => event.preventDefault();
+  field.onkeydown = event => {
+    if (event.isComposing) return;
+    if (event.key === 'Escape') {
+      field.blur();
+      editor.tell('focus');
+    } else if (event.key === 'Enter') take(selected);
+    else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      if (!waiting && selected) select(event.key === 'ArrowUp'
+        ? selected.previousElementSibling ?? list.lastElementChild
+        : selected.nextElementSibling ?? list.firstElementChild);
+    } else return;
+    event.preventDefault();
+  };
+  window.addEventListener('resize', place);
+  new ResizeObserver(place).observe(host);
+  return () => field.focus({ preventScroll: true });
+}
+
 // One transient menu for the two switchers and the file tree. A context click never
 // opens a different document just to set the target of a destructive operation.
 function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
@@ -351,21 +477,12 @@ function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
       }).catch(at.say_error);
     });
   }
-  const command = make(document.getElementById('commands'), 'button');
-  make(command, 'span', 'Commands');
-  make(command, 'kbd', 'F1');
-  command.setAttribute('aria-label', 'Command palette');
-  command.title = 'Command palette (F1 or Ctrl+Shift+P)';
-  command.onclick = () => {
-    diff.close();
-    page.tell('code');
-    editor.tell('picker', 'commands');
-  };
+  const commands = commandPalette(at, diff);
   document.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.target === editor || at.is_played() || document.querySelector('dialog[open]')) return;
     if (event.key === 'F1' || ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'p')) {
       event.preventDefault();
-      command.click();
+      commands();
     }
   });
 
@@ -599,7 +716,7 @@ function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
     make(menu, 'hr');
     action('Rename symbol…', 'F2', 'rename');
     make(menu, 'hr');
-    make(item('Command palette…', () => command.click()), 'kbd', 'F1');
+    make(item('Command palette…', commands), 'kbd', 'F1');
     show(point);
   });
   return { fileMenu, worldMenu, exportButton: document.querySelector('#export > button') };

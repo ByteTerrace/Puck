@@ -1002,13 +1002,43 @@ async function start() {
     // The page is by night only, and so is the editor in it.
     editor.style.cssText = `display:block;height:100%;color-scheme:${getComputedStyle(document.body).colorScheme || 'dark'}`;
     document.getElementById('editor').append(editor);
-    // Let the browser distinguish a backdrop click from a drag that starts inside.
-    // The editor cancels its palette and prompts through the same path as Escape.
-    editor.shadowRoot.addEventListener('beforetoggle', event => {
-      if (event.newState === 'open' && event.target.matches('dialog')) {
-        event.target.setAttribute('closedby', 'any');
-      }
+    // Close a floating tool before the press reaches its destination. Leave that press
+    // and the resulting focus alone so a single click can place the caret or switch files.
+    document.addEventListener('pointerdown', event => {
+      const panel = editor.shadowRoot.querySelector('.workspace > :is(.palette,.tools,.rename-panel)');
+      if (!panel || event.composedPath().includes(panel)) return;
+      if (panel.matches('.tools') && event.composedPath().some(node => node.matches?.('.foot .status-action[title="Go to a line"]'))) return;
+      editor.tell('picker', 'dismiss');
     }, true);
+    // A match can be under Find, especially when its controls wrap. Scroll the code
+    // first. At the start of the file the remaining space has to come from the pane.
+    const uncoverMatch = () => {
+      const root = editor.shadowRoot, bar = root.querySelector('.tools');
+      const panes = root.querySelector('.panes'), code = panes?.querySelector('.scroller');
+      if (!bar || !code) {
+        if (panes) panes.style.marginTop = '';
+        return;
+      }
+      const match = code.querySelector('.current');
+      if (!match) return;
+      const hidden = bar.getBoundingClientRect().bottom - match.getBoundingClientRect().top + 4;
+      if (hidden <= 0) return;
+      const room = hidden - code.scrollTop;
+      code.scrollTop -= hidden;
+      if (room > 0) panes.style.marginTop = Math.ceil(room + panes.offsetTop) + 'px';
+    };
+    const finderSize = new ResizeObserver(entries => {
+      for (const { target } of entries) if (!target.isConnected || !target.matches('.tools')) finderSize.unobserve(target);
+      uncoverMatch();
+    });
+    editor.shadowRoot.addEventListener('focusin', event => {
+      const bar = event.target.closest('.tools');
+      if (bar) finderSize.observe(bar);
+      if (event.target.matches('.rename-panel input[autofocus]')) event.target.select();
+    });
+    for (const name of ['input', 'keydown', 'click']) editor.shadowRoot.addEventListener(name, event => {
+      if (event.target.closest('.tools')) requestAnimationFrame(uncoverMatch);
+    });
     const on = (name, does) => editor.addEventListener(name, event => { event.stopPropagation(); does(event.detail); });
 
     // The files that the editor has, each with the bytes that it knows. It works with line feeds alone, so a file that has

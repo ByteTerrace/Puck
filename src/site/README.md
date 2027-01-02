@@ -66,7 +66,8 @@ Use **F7** and **Shift+F7** to move between changes, then **Open file** to edit 
 **Revert** asks before replacing a file, restoring a deletion or removing a newly added file.
 Escape closes the comparison and returns to the editor.
 
-Right-click a name in the code to go to its definition, find references or **Rename symbol** (F2).
+Right-click a name in the code or a linked name in a comment to go to its definition, find references
+or **Rename symbol** (F2). Type the new name and press Enter. Escape or a click outside cancels the rename.
 Shift + right-click opens the browser menu. **Settings** can make that the default for code and files.
 
 Use **Commands** or press **F1** in the editor to search the command palette. The arrow keys
