@@ -1,0 +1,38 @@
+/// Functions of the libraries of the system, each looked for once. The system takes half a microsecond for a name,
+/// which is longer than much of what these functions do.
+module Symbols
+import Os
+
+unsafe { cell table }
+
+// Each place has three words: 1 once somebody has taken it, the address of the name, and the function.
+const places: u64 = 1024
+const place_bytes: u64 = 24
+
+/// The function [name] of the [library], or `null` where the machine does not have one of them. Both are texts that
+/// stay where they are, as literals do, for a place in the table knows a name by its address.
+export positional unsafe fn find(library: ptr, name: ptr) -> ptr {
+  var all = ptr(atomic_add(u64, address(table), 0))
+  if all == null {
+    all = Os.reserve(bytes = places * place_bytes)
+    if all == null { return Os.symbol(library = library, name = name) }
+    // Who was later takes the table of the first one. The page that is left over is one in the life of a program.
+    let before = atomic_compare_exchange(u64, at = address(table), expected = 0, value = u64(all))
+    if before != 0 { all = ptr(before) }
+  }
+  let scattered: u64 = wrap(u64(name) * 0x9E3779B97F4A7C15)
+  let first = scattered >> 54
+  for k in 0..8u64 {
+    let place = all + u64((first + k) % places) * place_bytes
+    let known = load_acquire(u64, place + 8)
+    if known == u64(name) { return load(ptr, place + 16) }
+    if known != 0 { continue }
+    let found = Os.symbol(library = library, name = name)
+    if found != null and atomic_compare_exchange(u64, at = place, expected = 0, value = 1) == 0 {
+      store(ptr, place + 16, found)
+      store_release(u64, place + 8, u64(name))
+    }
+    return found
+  }
+  return Os.symbol(library = library, name = name)
+}

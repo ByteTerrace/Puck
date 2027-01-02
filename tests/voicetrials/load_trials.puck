@@ -1,0 +1,399 @@
+/// Many circles at one host, to see how many it carries: devices without anything behind them, which come in, go into a
+/// room, and send frames of the size and at the pace of a voice or a screen. It tells what was lost and how long the
+/// way through the host took.
+///
+///     load_trials <port> <folder of the host> [circles] [people] [talkers] [seconds] [pictures] [words]
+///
+/// The host has to run with `--near --circles` and room for so many. In each circle [people] are in one room and
+/// [talkers] of them speak all the time. With [pictures] one of them shows a screen of 1.5 Mbit/s as well, and with
+/// [words] so many messages are written in each circle in a second. Run several at once if one cannot send enough. What
+/// the host needs for it stands in what the system says of that process.
+module LoadTrials
+import Arenas
+import CircleDatagrams
+import CircleWire
+import Durations
+import FileSystem
+import Hpke
+import MlsWires
+import Network
+import NoiseLinks
+import Os
+import Pages
+import Surroundings
+import SystemErrors
+import Texts
+import Timers
+import Views
+
+// A frame of 20 ms at 48 kbit/s with what is around it.
+const voice_bytes: u32 = 158
+const screen_bytes: u32 = 1100
+const room_bytes: u32 = 65536
+
+struct Device {
+  link: NoiseLinks.Link
+  way: u64 = 0
+  id: u32 = 0
+  up: [u8; 16]
+  down: [u8; 16]
+  sent: u64 = 0
+  next: u64 = 0                      // When its next frame goes, in nanoseconds of the timer, and what comes between two.
+  pause: u64 = 0
+  bytes: u32 = 0
+  keys: Hpke.Pair
+  is_heard: bool = false             // Whether a datagram of it was answered.
+}
+
+struct Group { id: [u8; 16] home: [u8; 16] next: u64 = 0 }
+
+struct Room {
+  devices: &[Device]
+  groups: &[Group]
+  by_id: &[u32]                      // For the lower 12 bits of an id, which device has it.
+  box: u64 = 0
+  place: [u8; 18]
+  input: [u8; room_bytes]
+  plain: [u8; room_bytes]
+  sealed: [u8; room_bytes]
+  taken: u64 = 0
+  steps: [u64; 2000]                 // How many frames took so many steps of 50 microseconds.
+  sent: u64 = 0
+  wanted: u64 = 0
+  got: u64 = 0
+  longest: u64 = 0
+  knocked: u64 = 0
+  said: u64 = 0
+}
+
+positional fn told(text: [u8], count: u64) {
+  let w = stack(Texts.Writer(to = stack([u8; 200])))
+  w.write(text)
+  w.write_number(count)
+  w.write("\n")
+  let _ = Os.out(text = w.written() else "")
+}
+
+positional fn soon() -> Timers.Reading { return Os.timer().plus(Durations.seconds(10)) }
+
+entry(start: ptr) -> u32 {
+  Network.begin()
+  let kept = stack([[u8; 1024]; 8])
+  let numbers = stack([u32; 8])
+  let usual = stack([0u32, 0, 10, 5, 1, 10, 0, 0])
+  for i in 0..8 {
+    let word = unsafe { Os.argument(start = start, index = i + 1, to = &kept[i]) } else ""
+    numbers[i] = u32(Texts.parse_u64(text = word) else usual[i]) else 0
+  }
+  let folder = unsafe { Os.argument(start = start, index = 2, to = &kept[1]) } else { return 2 }
+  let port = numbers[0]
+  let circles = clamp(numbers[2], 1, 4096)
+  let people = clamp(numbers[3], 1, 512)
+  let talkers = min(numbers[4], people)
+  let seconds = clamp(numbers[5], 1, 3600)
+  let system = stack(Pages.System)
+  Os.open_memory(to = &system)
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &system, first = 1 << 24) { return 1 }
+  let own = &alloc([Room; 1], &arena.source)[0] else { return 1 }
+  own.devices = alloc([Device; min(circles * people, 4096)], &arena.source) else { return 1 }
+  own.groups = alloc([Group; circles], &arena.source) else { return 1 }
+  own.by_id = alloc([u32; 4096], &arena.source) else { return 1 }
+  let began = Os.timer()
+  for k in 0..circles {
+    if not begin_circle(&own, folder, port, k, people) {
+      told("circles that came in before one did not ", k)
+      return 1
+    }
+  }
+  told("microseconds for a device to come in ", Os.timer().since(began).nanoseconds / 1000 / (circles * people))
+  let got = stack([u32; 1])
+  own.box = Surroundings.open_door(true, 0, false, got)
+  if own.box == 0 { return 1 }
+  // Until all of them have an answer, as a device does it.
+  for _ in 0..40 {
+    knock(&own)
+    for _ in 0..10 {
+      Os.sleep_ms(milliseconds = 10)
+      take_what_came(&own)
+    }
+    if all(for i in 0..length(own.devices) { own.devices[i].is_heard else true }) { break }
+  }
+  let now = Os.timer().nanoseconds
+  for i in 0..u32(length(own.devices)) {
+    let one = &own.devices[i] else { break }
+    let n = i % people
+    if n < talkers {
+      one.pause = 20000000
+      one.bytes = voice_bytes
+    } else if n == talkers and numbers[6] > 0 {
+      one.pause = 5860000
+      one.bytes = screen_bytes
+    }
+    // Not all at the same moment.
+    one.next = sat(now + 200000000 + u64(i) * 7919000 % max(one.pause, 1))
+  }
+  for k in 0..circles {
+    if let g = &own.groups[k] { g.next = sat(now + 200000000 + u64(k) * 7919000 % 1000000000) }
+  }
+  own.knocked = now
+  talk(&own, people, seconds, numbers[7])
+  tell(&own, seconds)
+  return 0
+}
+
+// ---- Coming in
+
+positional fn take_message(own: &Room, d: &Device, to: &[u8]) -> u64? {
+  let front = stack([u8; 2])
+  if not take_all(&d, front) { return none }
+  let count = Views.read_big_number(front, 0, 2, 0u16)
+  let all = &to[0..count] else { return none }
+  return if take_all(&d, all) then count else none
+}
+positional fn take_all(d: &Device, to: &[u8]) -> bool {
+  var at: u64 = 0
+  while at < length(to) unbounded {
+    let rest = &to[at..] else { return false }
+    let some = Surroundings.receive(d.way, &rest, soon()) else { return false }
+    if some == 0 { return false }
+    at = sat(at + some)
+  }
+  return true
+}
+
+positional fn push(d: &Device, bytes: [u8]) -> bool {
+  let front = stack([u8; 2])
+  Views.write_big_number(front, 0, 2, length(bytes))
+  return Surroundings.send(d.way, front, soon()) and Surroundings.send(d.way, bytes, soon())
+}
+
+positional fn say(own: &Room, d: &Device, w: MlsWires.Writer) -> bool {
+  let count = NoiseLinks.seal(&d.link, w.to[0..w.at] else "", &own.sealed) else { return false }
+  return push(&d, own.sealed[0..count] else "")
+}
+
+// Waits for a message of the sort [what], whose fields lie in [Room.plain] then. Others are passed over.
+positional fn wait_for(own: &Room, d: &Device, what: CircleWire.Tell) -> bool {
+  for _ in 0..1000 {
+    let count = take_message(&own, &d, &own.input) else { return false }
+    let some = NoiseLinks.open(&d.link, own.input[0..count] else "", &own.plain) else { return false }
+    if some > 0 and own.plain[0] == u8(what) { return true }
+  }
+  return false
+}
+
+positional fn call(own: &Room, d: &Device, port: u32, home: [u8; 16]) -> bool {
+  let why = stack([Surroundings.Met.there])
+  d.way = Surroundings.connect("127.0.0.1", port, soon(), why)
+  if d.way == 0 or not NoiseLinks.begin(&d.link, true, d.keys, CircleWire.about) { return false }
+  let first = NoiseLinks.write(&d.link, "", &own.sealed) else { return false }
+  if not push(&d, own.sealed[0..first] else "") { return false }
+  let count = take_message(&own, &d, &own.input) else { return false }
+  if NoiseLinks.read(&d.link, own.input[0..count] else "", &own.plain) == none { return false }
+  let w = stack(MlsWires.Writer(to = stack([u8; 20])))
+  w.put16(CircleWire.version)
+  w.put16(CircleWire.oldest_version)
+  w.put(home)
+  let third = NoiseLinks.write(&d.link, w.written(), &own.sealed) else { return false }
+  if not push(&d, own.sealed[0..third] else "") or not wait_for(&own, &d, .here) { return false }
+  let q = stack(MlsWires.Reader(rest = own.plain[1..]))
+  let _ = q.take(2 + 1 + 8)
+  d.id = q.take32()
+  CircleWire.copy_field(&d.up, q.take(16))
+  CircleWire.copy_field(&d.down, q.take(16))
+  return true
+}
+
+positional fn begin_circle(own: &Room, folder: [u8], port: u32, k: u32, people: u32) -> bool {
+  let g = &own.groups[k] else { return false }
+  let name = stack([u8; 16])
+  let why = stack(SystemErrors.Failure)
+  if not Surroundings.random(&g.id) or not Surroundings.random(&name) { return false }
+  let path = stack(Texts.Writer(to = stack([u8; 1024])))
+  path.write(folder)
+  path.write("/begins/")
+  path.write_hex(name)
+  if not FileSystem.write(path.written() else "", "", .visible, FileSystem.How(), &why) { return false }
+  let a = k * people
+  for n in 0..people {
+    let d = &own.devices[a + n] else { return false }
+    if not Hpke.make(&d.keys) { return false }
+  }
+  let first = &own.devices[a] else { return false }
+  if not call(&own, &first, port, g.home) { return false }
+  let enter = stack(MlsWires.Writer(to = stack([u8; 64])))
+  enter.put8(u8(CircleWire.Ask.enter))
+  enter.put(name)
+  enter.put_row("")
+  enter.put(stack([u8; 32]))
+  if not say(&own, &first, enter) or not wait_for(&own, &first, .entered) { return false }
+  CircleWire.copy_field(&g.home, own.plain[2..18])
+  let w = stack(MlsWires.Writer(to = &own.plain))
+  w.put8(u8(CircleWire.Ask.begin))
+  w.put(g.id)
+  let row = w.at
+  for n in 0..people {
+    let d = &own.devices[a + n] else { return false }
+    w.put(d.keys.public)
+  }
+  w.end_row(row)
+  if not say(&own, &first, w) or not wait_for(&own, &first, .present) { return false }
+  for n in 0..people {
+    let d = &own.devices[a + n] else { return false }
+    if n > 0 and not call(&own, &d, port, g.home) { return false }
+    let talk = stack(MlsWires.Writer(to = stack([u8; 64])))
+    talk.put8(u8(CircleWire.Ask.talk))
+    talk.put(g.id)
+    talk.put16(1)
+    if not say(&own, &d, talk) { return false }
+  }
+  let _ = Surroundings.address_of(first.way, &own.place)
+  for n in 0..people {
+    // By its id a datagram finds its device.
+    if let d = &own.devices[a + n] { own.by_id[d.id & 4095] = a + n else { return false } }
+  }
+  return true
+}
+
+// ---- Talking
+
+positional fn send(own: &Room, d: &Device, sort: CircleDatagrams.Sort, bytes: [u8]) {
+  let to = stack([u8; CircleWire.datagram_most])
+  let count = CircleDatagrams.write(d.id, d.up, d.sent, sort, bytes, &to) else { return }
+  d.sent = sat(d.sent + 1)
+  let _ = Surroundings.post(own.box, own.place, to[0..count] else "")
+}
+
+// Keeps the way for datagrams open, for all.
+positional fn knock(own: &Room) {
+  for i in 0..length(own.devices) {
+    let d = &own.devices[i] else { break }
+    if own.knocked == 0 and d.is_heard { continue }
+    send(&own, &d, .knock, "12345678")
+    if i % 64 == 0 { take_what_came(&own) }
+  }
+}
+
+positional fn take_what_came(own: &Room) {
+  let bytes = stack([u8; CircleWire.datagram_most + 1])
+  let from = stack([u8; 18])
+  let plain = stack([u8; 1 + CircleWire.frame_most])
+  for _ in 0..1024 {
+    let count = Surroundings.take_post(own.box, &from, &bytes, Os.timer()) else { return }
+    let front = CircleDatagrams.front_of(bytes[0..count] else "") else { continue }
+    let i = own.by_id[front.id & 4095] else { continue }
+    let d = &own.devices[i] else { continue }
+    let said = CircleDatagrams.read(d.down, bytes[0..count] else "", &plain) else { continue }
+    d.is_heard = true
+    if said.sort != .frame or said.count < 8 { continue }
+    let took = Os.timer().nanoseconds - Views.read_big_number(plain, 1, 8, 0u64) else 0
+    own.got = sat(own.got + 1)
+    own.longest = max(own.longest, took)
+    let step = min(took / 50000, 1999)
+    own.steps[step] = sat(own.steps[step] + 1)
+  }
+}
+
+// What comes over the connections is not read, but it has to go.
+positional fn empty(own: &Room) {
+  for i in 0..length(own.devices) {
+    let d = &own.devices[i] else { break }
+    while d.way != 0 and not Surroundings.is_calm(d.way) bound 64 else { break } {
+      if (Surroundings.receive(d.way, &own.input, soon()) else 0) == 0 { d.way = 0 }
+    }
+  }
+}
+
+// Writes something in the circle [k]. Only its front means anything to the host.
+positional fn write(own: &Room, k: u32, people: u32) {
+  let g = &own.groups[k] else { return }
+  let d = &own.devices[k * people] else { return }
+  let message = stack(MlsWires.Writer(to = stack([u8; 500])))
+  message.put16(1)
+  message.put16(2)
+  message.put_row(g.id)
+  message.put64(0)
+  message.put8(1)
+  message.put(stack([u8; 400]))
+  let w = stack(MlsWires.Writer(to = stack([u8; 700])))
+  w.put8(u8(CircleWire.Ask.post))
+  w.put32(1)
+  w.put(g.id)
+  w.put8(0)
+  w.put_row(message.written())
+  if say(&own, &d, w) { own.said = sat(own.said + 1) }
+}
+
+positional fn talk(own: &Room, people: u32, seconds: u32, words: u32) {
+  let frame = stack([u8; screen_bytes])
+  let start = Os.timer().nanoseconds
+  let end = sat(start + 200000000 + u64(seconds) * 1000000000)
+  var looked = start
+  while true unbounded {
+    let now = Os.timer().nanoseconds
+    if now > end { break }
+    var next = sat(now + 1000000)
+    for i in 0..length(own.devices) {
+      let d = &own.devices[i] else { break }
+      if d.pause == 0 { continue }
+      if d.next > now {
+        next = min(next, d.next)
+        continue
+      }
+      d.next = sat(d.next + d.pause)
+      Views.write_big_number(frame, 0, 8, Os.timer().nanoseconds)
+      send(&own, &d, .frame, frame[0..d.bytes] else "")
+      own.sent = sat(own.sent + 1)
+      own.wanted = sat(own.wanted + people - 1)
+    }
+    if words > 0 {
+      for k in 0..u32(length(own.groups)) {
+        let g = &own.groups[k] else { break }
+        if g.next > now { continue }
+        g.next = sat(g.next + 1000000000 / words)
+        write(&own, k, people)
+      }
+    }
+    take_what_came(&own)
+    if now > sat(looked + 1000000000) {
+      looked = now
+      empty(&own)
+      if sat(now - own.knocked) > 5000000000 {
+        own.knocked = now
+        knock(&own)
+      }
+    }
+    Surroundings.wait_links([own.box], Timers.Reading(nanoseconds = next))
+  }
+  // What is still on its way.
+  for _ in 0..20 {
+    take_what_came(&own)
+    Os.sleep_ms(milliseconds = 10)
+  }
+}
+
+positional fn part_of(own: &Room, per_thousand: u64) -> u64 {
+  var count: u64 = 0
+  for i in 0..length(own.steps) {
+    count = sat(count + own.steps[i])
+    if count * 1000 >= own.got * per_thousand { return (i + 1) * 50 }
+  }
+  return 0
+}
+
+positional fn tell(own: &Room, seconds: u32 in 1..=3600) {
+  told("frames sent in a second ", own.sent / seconds)
+  told("frames that should have come in a second ", own.wanted / seconds)
+  told(
+    "lost of a million ",
+    if own.wanted == 0 then 0 else min(sat(own.wanted - own.got), 1 << 40) * 1000000 / own.wanted,
+  )
+  told("microseconds through the host, half of them at most ", part_of(&own, 500))
+  told("99 of 100 ", part_of(&own, 990))
+  told("999 of 1000 ", part_of(&own, 999))
+  told("the longest ", own.longest / 1000)
+  told("messages written ", own.said)
+}
+
+program LoadTrials { entry LoadTrials }

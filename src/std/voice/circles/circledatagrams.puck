@@ -1,0 +1,56 @@
+/// Datagrams between a device and its host, for sound that is no use when it comes late. Each has the number of its
+/// link, a count and AES-GCM with a key that the connection gave, so nobody else can send in its name
+/// (`spec/voice.md`).
+module CircleDatagrams
+import CircleWire
+import MlsWires
+import Surroundings
+import Views
+
+/// What a datagram carries.
+export enum Sort: u8 {
+  knock = 0                /// Something that comes back as it is, by which a device finds out that this way works.
+  frame = 1                /// A frame for the room or from it.
+}
+
+/// The front of a datagram: whose link it is, and its count.
+export struct Front { id: u32 = 0 count: u64 = 0 }
+
+/// Reads the front of [datagram], or returns `none` if it is too short or too long for one.
+export positional fn front_of(datagram: [u8]) -> Front? {
+  if length(datagram) < CircleWire.datagram_front or length(datagram) > CircleWire.datagram_most { return none }
+  return Front(id = Views.read_big_number(datagram, 0, 4, 0u32), count = Views.read_big_number(datagram, 4, 8, 0u64))
+}
+
+/// Writes the datagram [count] with [bytes] for the link [id] to [to], and returns its length. Both sides do it alike.
+/// A key and a count together are used once.
+export positional fn write(id: u32, key: [u8; 16], count: u64, sort: Sort, bytes: [u8], to: &[u8]) -> u64? {
+  let w = stack(MlsWires.Writer(to = stack([u8; CircleWire.datagram_front])))
+  w.put32(id)
+  w.put64(count)
+  let front = w.written()
+  let plain = stack([u8; 1 + CircleWire.frame_most])
+  if length(bytes) > CircleWire.frame_most { return none }
+  Views.copy(to = to, from = front) else { return none }
+  plain[0] = u8(sort)
+  Views.copy(to = &plain[1..], from = bytes)
+  let nonce = stack([u8; 12])
+  Views.copy(to = nonce, from = front) else { return none }
+  let sealed = &to[CircleWire.datagram_front..] else { return none }
+  let made = Surroundings.seal(false, key, nonce, "", plain[0..1 + length(bytes)], &sealed) else { return none }
+  return sat(made + CircleWire.datagram_front)
+}
+
+/// What a datagram said: its sort, and how many bytes of the room behind the first one are its own.
+export struct Said { sort: Sort = .knock count: u64 = 0 }
+
+/// Opens what [write] wrote into [to], where its bytes begin at 1. Returns `none` if the key is another one.
+export positional fn read(key: [u8; 16], datagram: [u8], to: &[u8; 1 + CircleWire.frame_most]) -> Said? {
+  let sealed = datagram[CircleWire.datagram_front..] else { return none }
+  let nonce = stack([u8; 12])
+  for i in 0..12 { nonce[i] = datagram[i] else { return none } }
+  let got = Surroundings.seal(true, key, nonce, "", sealed, &to) else { return none }
+  if got == 0 or got > length(to) { return none }
+  let sort = Sort(to[0]) else { return none }
+  return Said(sort = sort, count = got - 1)
+}

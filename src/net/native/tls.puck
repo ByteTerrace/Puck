@@ -12,6 +12,7 @@ import NetCurves
 import Os
 import Sha1
 import Sockets
+import Symbols
 import Texts
 import Timers
 import Utf16
@@ -129,7 +130,7 @@ const around_most = 1024
 // The most times that a handshake is taken a step further.
 const rounds_most = 64
 
-unsafe fn security(name: ptr) -> ptr { return Os.symbol(library = "secur32.dll", name = name) }
+unsafe fn security(name: ptr) -> ptr { return Symbols.find("secur32.dll", name) }
 
 // SEQUENCE_DETECT, REPLAY_DETECT, CONFIDENTIALITY, ALLOCATE_MEMORY, STREAM and USE_SUPPLIED_CREDS.
 const asks: u32 = 0x8 | 0x4 | 0x10 | 0x100 | 0x8000 | 0x80
@@ -402,7 +403,7 @@ unsafe {
   }
 }
 
-unsafe fn ssl(name: ptr) -> ptr { return Os.symbol(library = "libssl.so.3", name = name) }
+unsafe fn ssl(name: ptr) -> ptr { return Symbols.find("libssl.so.3", name) }
 
 // SSL_CTRL_SET_MIN_PROTO_VERSION, TLS1_2_VERSION and SSL_CTRL_SET_TLSEXT_HOSTNAME.
 const set_least_version: i32 = 123

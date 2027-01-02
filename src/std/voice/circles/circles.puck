@@ -2,8 +2,8 @@
 /// rooms and words. Every device of everybody comes to the same, since all of them take the same entries in the same
 /// order. What the host gets is encrypted before it leaves here (`spec/voice.md`).
 ///
-/// Like [Relays] this moves no bytes itself: [feed] takes what came over the connection, and [waiting] is what has to
-/// go.
+/// Like the host (`src/voice/host/relays.puck`) this moves no bytes itself: [feed] takes what came over the connection,
+/// and [waiting] is what has to go.
 module Circles
 import Bits
 import CircleWire
@@ -12,6 +12,7 @@ import Hmac
 import Hpke
 import Instants
 import Invitations
+import MlsEpochs
 import MlsGroups
 import MlsTrees
 import MlsWires
@@ -103,8 +104,12 @@ export struct Own {
   is_there: bool = false
   id: [u8; 16]
   group: MlsGroups.Group
-  after: u64 = 0                     /// The last entry that was taken in.
+  /// The last entry that was taken in, and the mark up to it ([CircleWire.next_mark]).
+  after: u64 = 0
+  mark: CircleWire.Mark
+  root: CircleWire.Mark                     /// The mark of the entry that began the epoch.
   fetches: bool = false
+  is_behind: bool = false            /// The host has other keys than this device, as far as it says.
 }
 
 // Something that was sent and is not confirmed yet. It goes again after a loss of the connection, with new keys.
@@ -156,6 +161,10 @@ export struct Circle {
   way: Way = .apart
   link: NoiseLinks.Link
   link_id: u32 = 0
+  /// The key of the host, once it is known, and the number that the circle has there.
+  host: [u8; 65]
+  home: [u8; 16]
+  host_is_other: bool = false        /// Somebody answered in the place of the host who has not its key.
   up: [u8; 16]
   down: [u8; 16]
   taken: u32 in 0..=65537 = 0
@@ -273,7 +282,10 @@ export positional fn call(c: &Circle) -> bool {
   c.sending.first = 0
   c.sending.last = 0
   for i in 0..people_most { c.people[i].is_on = false }
-  for i in 0..groups_most { c.groups[i].fetches = false }
+  for i in 0..groups_most {
+    c.groups[i].fetches = false
+    c.groups[i].is_behind = false
+  }
   // Whether what was on its way got there shows once this device has caught up.
   for i in 0..outbox_most { c.outbox[i].number = 0 }
   c.pending_number = 0
@@ -309,8 +321,16 @@ positional fn take(c: &Circle, size: u32 in 0..=65537) {
       c.way = .refused
       return
     }
-    let w = stack(MlsWires.Writer(to = stack([u8; 2])))
+    // Another key is another host, whatever its address is. It hears nothing of who calls.
+    c.host_is_other = any(for b in c.host { b != 0 }) and c.host != c.link.other
+    if c.host_is_other {
+      c.way = .apart
+      return
+    }
+    let w = stack(MlsWires.Writer(to = stack([u8; 20])))
     w.put16(CircleWire.version)
+    w.put16(CircleWire.oldest_version)
+    w.put(c.home)
     let count = NoiseLinks.write(&c.link, w.written(), &c.more) else {
       c.way = .refused
       return
@@ -342,23 +362,24 @@ positional fn take(c: &Circle, size: u32 in 0..=65537) {
       let own = &c.groups[g]
       own.fetches = false
       if q.is_bad { return }
-      // A host that has less than this device has seen was set back, or somebody lied about the numbers before. It goes on
-      // from what there is: nothing old can be opened twice.
-      if own.after > last { own.after = last }
       if own.after < last and sent > 0 and own.after >= sent {
         fetch(&c, g)
-      } else if own.after < last and own.after < sent {
-        // What could not be opened is behind us, or else this would never end.
-        own.after = sent
-        fetch(&c, g)
+      } else if own.after < last {
+        // The host says that it sent more than what came. It is asked again after a while.
+        c.way = .apart
       } else {
         if c.pending_number == 0 and c.pending_group == g { c.pending = .nothing }
         go_on(&c)
       }
     }
+    apart { apart(&c, &q) }
     stranger { meet_stranger(&c, &q) }
     entered {
       let is_first = q.take8() == 1
+      let home = q.take(16)
+      // Only who was at the door has come in by this. Whoever is inside has its circle already.
+      if q.is_bad or c.way == .inside { return }
+      CircleWire.copy_field(&c.home, home)
       c.way = .inside
       if c.groups[0].is_there { catch_up(&c) } else if c.has_invitation and is_first { found(&c) }
       see(&c)
@@ -374,6 +395,7 @@ positional fn take(c: &Circle, size: u32 in 0..=65537) {
     }
     package { begin_direct_with(&c, &q) }
     present { present(&c, &q) }
+    moved { moved(&c, &q) }
     refused {
       let why = CircleWire.Verdict(q.take8()) else { return }
       if why == .stranger and c.way == .waiting { c.way = .refused }
@@ -458,10 +480,11 @@ positional fn here(c: &Circle, q: &MlsWires.Reader) {
   c.link_id = q.take32()
   CircleWire.copy_field(&c.up, q.take(16))
   CircleWire.copy_field(&c.down, q.take(16))
-  if q.is_bad or theirs != CircleWire.version {
+  if q.is_bad or theirs < CircleWire.oldest_version or theirs > CircleWire.version {
     c.way = .refused
     return
   }
+  c.host = c.link.other
   see(&c)
   if is_known {
     c.way = .inside
@@ -522,12 +545,67 @@ positional fn catch_up(c: &Circle) {
 }
 
 positional fn fetch(c: &Circle, g: u32 in 0..groups_most) {
-  if c.groups[g].fetches or c.way != .inside { return }
+  if c.groups[g].fetches or c.groups[g].is_behind or c.way != .inside { return }
   c.groups[g].fetches = true
   let w = stack(ask(&c, .fetch))
   w.put(c.groups[g].id)
   w.put64(c.groups[g].after)
+  CircleWire.put_mark(&w, c.groups[g].mark)
   say(&c, w)
+}
+
+// The host has another group than this device, or does not have what came behind. Whoever is further counts: a host that
+// was put back to an older copy takes over from a device, and a device that is behind goes on with the host. If its keys
+// are those of an epoch that is over, it has to be let in anew.
+positional fn apart(c: &Circle, q: &MlsWires.Reader) {
+  let g = own_group(c, q.take(16)) else { return }
+  let epoch = q.take64()
+  let root = CircleWire.take_mark(&q)
+  let last = q.take64()
+  let mark = CircleWire.take_mark(&q)
+  let own = &c.groups[g]
+  own.fetches = false
+  if q.is_bad { return }
+  let has_same_keys = own.root == root and last >= own.after
+  let is_further = own.group.number > epoch or (own.group.number == epoch and own.after > last)
+  if is_further {
+    stand(&c, g)
+  } else if has_same_keys and last - own.after <= MlsEpochs.skipped_most {
+    // What was said in between is with nobody who could give it on. With more than that missing, the next message of who
+    // said it could not be opened.
+    if own.after == last and own.mark == mark and c.pending_group == g { c.pending = .nothing }
+    own.after = last
+    own.mark = mark
+    fetch(&c, g)
+  } else {
+    fall_behind(&c, g)
+  }
+  see(&c)
+}
+
+positional fn stand(c: &Circle, g: u32 in 0..groups_most) {
+  let own = &c.groups[g]
+  let keys = stack([[u8; 65]; people_most])
+  let all = members(own.group, &keys)
+  own.fetches = true
+  let w = stack(ask(&c, .stand))
+  w.put(own.id)
+  w.put64(own.group.number)
+  CircleWire.put_mark(&w, own.root)
+  w.put64(own.after)
+  CircleWire.put_mark(&w, own.mark)
+  let row = w.at
+  Bits.each(of = all, do = (bit) { w.put(keys[bit]) })
+  w.end_row(row)
+  say(&c, w)
+}
+
+// The keys of the group [g] are of no use as long as the host is right. Into the circle the others let this device again.
+// It keeps what it has until then, for a host can be wrong, and the next call asks anew. Two who talk alone begin anew.
+positional fn fall_behind(c: &Circle, g: u32 in 0..groups_most) {
+  c.groups[g].is_behind = true
+  if c.pending_group == g { c.pending = .nothing }
+  if g == 0 { enter(&c) }
 }
 
 positional fn own_group(c: Circle, id: [u8]) -> u32 in 0..groups_most? {
@@ -541,6 +619,26 @@ positional fn free_group(c: Circle) -> u32 in 0..groups_most? {
   return none
 }
 
+// Has nothing be left of the group that had the place [g] before, for what was said there was for others.
+positional fn clear_place(c: &Circle, g: u32 in 0..groups_most) {
+  for i in 0..rooms_most { if c.rooms[i].group == g { c.rooms[i].is_there = false } }
+  for i in 0..outbox_most { if c.outbox[i].group == g { c.outbox[i].is_there = false } }
+  var count: u32 in 0..=lines_most = 0
+  for i in 0..c.lines_count {
+    let line = &c.lines[i]
+    if line.group == g {
+      for k in 0..line.count { c.words[line.at + k] = 0 else { break } }
+      for k in 0..line.more_count { c.words[line.more_at + k] = 0 else { break } }
+      continue
+    }
+    if count != i { c.lines[count & (lines_most - 1)] = c.lines[i] }
+    count = min(count + 1, lines_most)
+  }
+  if count == c.lines_count { return }
+  c.lines_count = count
+  c.lines_dirty = true
+}
+
 // ---- The first one
 
 positional fn begin_group(c: &Circle, g: u32 in 0..groups_most) -> bool {
@@ -549,7 +647,10 @@ positional fn begin_group(c: &Circle, g: u32 in 0..groups_most) -> bool {
   if not MlsGroups.begin(g = &own.group, id = own.id, own = c.signer, name = c.who) { return false }
   own.is_there = true
   own.after = 0
+  own.mark = CircleWire.Mark()
+  own.root = CircleWire.Mark()
   own.fetches = false
+  own.is_behind = false
   let w = stack(ask(&c, .begin))
   w.put(own.id)
   w.put_row(c.signer.public)
@@ -597,7 +698,7 @@ positional fn send(c: &Circle, g: u32 in 0..groups_most, bytes: [u8]) {
     one.count = u32(length(bytes))
     // It is kept on the disk until the host has it.
     see(&c)
-    if c.way == .inside and not c.host_is_full and not c.groups[g].fetches and c.pending == .nothing { post(&c, i) }
+    if c.way == .inside and not c.host_is_full and is_ready(c, g) and c.pending == .nothing { post(&c, i) }
     return
   }
 }
@@ -632,7 +733,11 @@ positional fn post(c: &Circle, i: u32 in 0..outbox_most) {
   say(&c, w)
 }
 
-// Goes on with what is wanted and could not be done before, one change of a group at a time, and then with what is said.
+// Whether this device has all that the host has of the group [g], and the same keys.
+positional fn is_ready(c: Circle, g: u32 in 0..groups_most) -> bool {
+  return not c.groups[g].fetches and not c.groups[g].is_behind
+}
+
 /// Asks a host that could keep nothing whether it can again.
 export positional fn try_again(c: &Circle) {
   if not c.host_is_full { return }
@@ -646,8 +751,9 @@ export positional fn waits(c: Circle) -> u32 { return count(for i in 0..outbox_m
 /// Whether nothing more can wait.
 export positional fn is_waiting_full(c: Circle) -> bool { return waits(c) == outbox_most }
 
+// Goes on with what is wanted and could not be done before, one change of a group at a time, and then with what is said.
 positional fn go_on(c: &Circle) {
-  if c.host_is_full or c.way != .inside or c.pending != .nothing or c.groups[0].fetches { return }
+  if c.host_is_full or c.way != .inside or c.pending != .nothing or not is_ready(c, 0) { return }
   if c.wants_out { take_them_out(&c) }
   for i in 0..doors_most { if c.pending == .nothing and c.doors[i].is_there { let_in(&c, i) } }
   if c.pending == .nothing and c.wants_direct { finish_direct(&c) }
@@ -657,7 +763,7 @@ positional fn go_on(c: &Circle) {
   }
   if c.pending != .nothing { return }
   for i in 0..outbox_most {
-    if c.outbox[i].is_there and c.outbox[i].number == 0 and not c.groups[c.outbox[i].group].fetches { post(&c, i) }
+    if c.outbox[i].is_there and c.outbox[i].number == 0 and is_ready(c, c.outbox[i].group) { post(&c, i) }
   }
 }
 
@@ -678,7 +784,7 @@ positional fn posted(c: &Circle, q: &MlsWires.Reader) {
       return
     }
     if verdict == .done and entry == sat(own.after + 1) {
-      finish_change(&c, entry)
+      finish_change(&c, entry, seconds)
     } else {
       // Somebody was faster. What they did comes first, and then this one is asked again if it is still needed.
       c.pending = .nothing
@@ -707,7 +813,7 @@ positional fn posted(c: &Circle, q: &MlsWires.Reader) {
     }
     if entry == sat(own.after + 1) {
       one.is_there = false
-      own.after = entry
+      go_past(&own, entry, seconds, one.digest)
       take_said(&c, one.group, entry, seconds, c.who, c.signer.public, one.bytes[0..one.count])
     } else if entry <= own.after {
       one.is_there = false
@@ -723,21 +829,20 @@ positional fn take_entry(c: &Circle, id: [u8], number: u64, seconds: u64, messag
   let g = own_group(c, id) else { return }
   let own = &c.groups[g]
   c.seconds = max(c.seconds else 0, seconds)
-  if number <= own.after { return }
+  if number <= own.after or own.is_behind { return }
   if number != sat(own.after + 1) {
     fetch(&c, g)
     return
   }
-  own.after = number
   // What this device sent itself comes back after a loss of the connection.
   let digest = stack([u8; 32])
   Sha256.hash(data = message, out = digest)
   if c.pending != .nothing and c.pending_group == g and digest == c.pending_digest {
-    own.after = number - 1
-    finish_change(&c, number)
+    finish_change(&c, number, seconds)
     go_on(&c)
     return
   }
+  go_past(&own, number, seconds, digest)
   for i in 0..outbox_most {
     let one = &c.outbox[i]
     if one.is_there and one.group == g and one.digest == digest {
@@ -774,7 +879,10 @@ positional fn take_entry(c: &Circle, id: [u8], number: u64, seconds: u64, messag
       for i in 0..came.count { bytes[i] = c.room[i] else { return } }
       take_said(&c, g, number, seconds, from, key, bytes[0..came.count] else "")
     }
-    changed { regroup(&c, g, came.place, before, had, number, seconds) }
+    changed {
+      own.root = own.mark
+      regroup(&c, g, came.place, before, had, number, seconds)
+    }
     removed {
       own.is_there = false
       if g == 0 {
@@ -785,6 +893,12 @@ positional fn take_entry(c: &Circle, id: [u8], number: u64, seconds: u64, messag
     }
     asked, nothing { }
   }
+}
+
+// The entry [number] with this [digest] is the last one that this device has of the group.
+positional fn go_past(own: &Own, number: u64, seconds: u64, digest: [u8; 32]) {
+  own.after = number
+  own.mark = CircleWire.next_mark(own.mark, number, seconds, digest)
 }
 
 // ---- What an entry does
@@ -1249,14 +1363,15 @@ positional fn change(c: &Circle, g: u32 in 0..groups_most, why: Pending, wish: M
 }
 
 // The change that this device asked for came first.
-positional fn finish_change(c: &Circle, entry: u64) {
+positional fn finish_change(c: &Circle, entry: u64, seconds: u64) {
   let g = c.pending_group
   let own = &c.groups[g]
   let why = c.pending
   let before = stack([[u8; 65]; people_most])
   let had = members(own.group, &before)
   MlsGroups.take_over(&own.group, c.next)
-  own.after = entry
+  go_past(&own, entry, seconds, c.pending_digest)
+  own.root = own.mark
   c.pending = .nothing
   regroup(&c, g, own.group.own, before, had, entry, clock(c))
   if why != .adding { return }
@@ -1267,6 +1382,7 @@ positional fn finish_change(c: &Circle, entry: u64) {
   let inner = stack(MlsWires.Writer(to = c.text))
   inner.put8(if g == 0 then 0 else 1)
   inner.put64(entry)
+  CircleWire.put_mark(&inner, own.mark)
   inner.put(proof)
   inner.put_row(welcome)
   for i in 0..c.newcomers_count {
@@ -1283,6 +1399,7 @@ positional fn take_mail(c: &Circle, bytes: [u8]) {
   let q = stack(MlsWires.Reader(rest = bytes))
   let sort = q.take8()
   let entry = q.take64()
+  let mark = CircleWire.take_mark(&q)
   let proof = q.take(32)
   let welcome = q.take_row()
   if q.is_bad or sort > 1 { return }
@@ -1318,11 +1435,16 @@ positional fn take_mail(c: &Circle, bytes: [u8]) {
     if known < 2 { return }
   }
   let g = if sort == 0 then 0 else free_group(c) else { return }
+  if sort == 1 { clear_place(&c, g) }
   let own = &c.groups[g]
   own.is_there = true
   own.group = c.next
   own.after = entry
+  // The entry that let this device in began the epoch.
+  own.mark = mark
+  own.root = own.mark
   own.fetches = false
+  own.is_behind = false
   for i in 0..16 { own.id[i] = c.next.id[i] }
   wrap(c.keys_changed += 1)
   if sort == 0 {
@@ -1352,7 +1474,7 @@ positional fn present(c: &Circle, q: &MlsWires.Reader) {
     if g == 0 { c.people[i].is_on = false }
     if c.people[i].group == g { c.people[i].room = CircleWire.nowhere }
   }
-  while length(list.rest) > 0 and not list.is_bad bound 256 else { return } {
+  while length(list.rest) > 0 and not list.is_bad bound CircleWire.devices_most else { return } {
     let device = list.take(16)
     let room = list.take16()
     for i in 0..people_most {
@@ -1363,6 +1485,27 @@ positional fn present(c: &Circle, q: &MlsWires.Reader) {
         one.group = g
         one.room = room
       }
+    }
+  }
+}
+
+// One of them came, went or is in another room.
+positional fn moved(c: &Circle, q: &MlsWires.Reader) {
+  let g = own_group(c, q.take(16)) else { return }
+  let device = q.take(16)
+  let is_there = q.take8() == 1
+  let room = q.take16()
+  if q.is_bad { return }
+  see(&c)
+  for i in 0..people_most {
+    let one = &c.people[i]
+    if not one.is_there or one.device[0..16] != device { continue }
+    if is_there or g == 0 { one.is_on = is_there }
+    if room != CircleWire.nowhere {
+      one.group = g
+      one.room = room
+    } else if one.group == g {
+      one.room = CircleWire.nowhere
     }
   }
 }
@@ -1622,7 +1765,9 @@ export positional fn begin_direct(c: &Circle, who: [u8; 16]) -> u32 in 0..groups
 
 /// The group in which the one here talks with [who] alone.
 export positional fn direct_with(c: Circle, who: [u8; 16]) -> u32 in 0..groups_most? {
-  for g in 1..groups_most { if c.groups[g].is_there and other_in(c, g) == who[0..16] { return g } }
+  for g in 1..groups_most {
+    if c.groups[g].is_there and not c.groups[g].is_behind and other_in(c, g) == who[0..16] { return g }
+  }
   return none
 }
 
@@ -1673,6 +1818,7 @@ positional fn finish_direct(c: &Circle) {
   })
   if not has_other { return }
   let g = free_group(c) else { return }
+  clear_place(&c, g)
   if not begin_group(&c, g) { return }
   begin_direct_room(&c, g)
   c.newcomers = c.direct_keys

@@ -44,7 +44,8 @@ with your downloads. Everybody in the room sees both.
 - On Linux: `libssl.so.3`, `libX11`, `libpangocairo` and `libasound`, a keyring for the keys (`libsecret`), and `zenity` or
   `kdialog` for choosing files.
 
-`--near` keeps the host on this machine, and `--files 20` lets it keep 20 GB of files.
+`--near` keeps the host on this machine, `--files 20` lets a circle keep 20 GB of files there, and with `--days 30` a
+file goes after 30 days. `--circles 50` has the host take 50 circles.
 
 ### Try it alone
 
@@ -114,7 +115,7 @@ server has to give the page by `https` or on this machine.
 | [`engine`](engine) | the threads, the disk, files on their way, recordings and letters with worlds |
 | [`ways`](ways) | what each system has: a window, words and the windows of worlds |
 | [`SoundWays`](../os/soundways.puck), [`Mixes`](../std/sounds/mixes.puck) | the microphone, the loudspeaker and what is heard, for all of the engine |
-| [`host`](host) | the host of a circle |
+| [`host`](host) | the host of circles |
 | [`src/std/voice`](../std/voice) | Opus, circles, and the sound of a room |
 | [`src/std/faces`](../std/faces) | painting, the tree of parts and previews |
 | [`tests/voicetrials`](../../tests/voicetrials) | trials with published numbers, chance and several programs |

@@ -1,0 +1,577 @@
+/// Trials of a host with several circles: that none hears of another, and that each goes on after a new start, a loss
+/// of power, an older copy of its folder, and with the oldest words gone.
+///
+///     host_trials <a folder that is not there yet>
+///
+/// It ends with 0 if all held.
+module HostTrials
+import Arenas
+import CircleFolders
+import CircleWire
+import Circles
+import FileSystem
+import Hpke
+import Invitations
+import Lists
+import Network
+import Os
+import Pages
+import Relays
+import Supplies
+import Surroundings
+import SystemErrors
+import Texts
+import Vaults
+import Views
+import WholeFiles
+
+const circles: u32 = 5
+const each_has: u32 = 3
+const devices: u32 = circles * each_has
+// How many circles fit in the memory of the host: fewer than there are.
+const in_memory: u32 = 3
+const snaps: u32 = each_has
+
+struct Room {
+  host: Relays.Host
+  keys: Hpke.Pair
+  all: [Circles.Circle; devices]
+  session: [u32; devices]
+  is_met: [bool; devices]
+  snap: [Circles.Circle; snaps]
+  folder: [u8; 512]
+  folder_count: u32 in 0..=512 = 0
+  limits: Relays.Limits
+  system: Pages.System
+  arena: Arenas.Arena
+  supply: Supplies.Supply
+}
+
+unsafe { cell failures }
+
+positional fn holds(is_so: bool, what: [u8]) {
+  if is_so { return }
+  unsafe { store(u64, address(failures), wrap(load(u64, address(failures)) + 1)) }
+  let _ = Os.out(text = what)
+  let _ = Os.out(text = "\n")
+}
+
+entry(start: ptr) -> u32 {
+  Network.begin()
+  let kept = stack([u8; 1024])
+  let folder = unsafe { Os.argument(start = start, index = 1, to = &kept) } else { return 2 }
+  let system = stack(Pages.System)
+  Os.open_memory(to = &system)
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &system, first = 1 << 24) { return 1 }
+  let own = &alloc([Room; 1], &arena.source)[0] else { return 1 }
+  Os.open_memory(to = &own.system)
+  if length(folder) > 512 or not Hpke.make(&own.keys) or not own.arena.open(by = &own.system, first = 1 << 24) {
+    return 1
+  }
+  Views.copy(to = &own.folder, from = folder)
+  own.folder_count = u32(length(folder))
+  own.limits = Relays.Limits(circles = circles)
+  if not start_host(&own) { return 1 }
+
+  for k in 0..circles { begin_circle(&own, k) }
+  sixth(&own)
+  strangers(&own)
+  again(&own)
+  cut(&own)
+  put_back(&own)
+  put_back_late(&own)
+  old_words(&own)
+  harmed(&own)
+  another(&own)
+  let all = unsafe { load(u64, address(failures)) }
+  let w = stack(Texts.Writer(to = stack([u8; 100])))
+  w.write("things that did not hold ")
+  w.write_number(all)
+  w.write("\n")
+  let _ = Os.out(text = w.written() else "")
+  return if all == 0 then 0 else 1
+}
+
+// ---- The host
+
+positional fn start_host(own: &Room) -> bool {
+  for i in 0..devices { lose(&own, i) }
+  Views.clear(of = unsafe { &Vaults.bytes_at(address(own.host), size(own.host)) })
+  let h = &own.host
+  let is_open = Relays.open(
+    h = &h,
+    folder = own.folder[0..own.folder_count],
+    own = own.keys,
+    limits = own.limits,
+    sessions = 32,
+    circles = in_memory,
+    from = &own.arena.source,
+    by = &own.system,
+  )
+  holds(is_open, "the host does not open")
+  return is_open
+}
+
+positional fn first_of(k: u32) -> u32 in 0..=devices - each_has { return min(k * each_has, devices - each_has) }
+
+positional fn meet(own: &Room, i: u32 in 0..devices) {
+  if own.is_met[i] { return }
+  let s = Relays.meet(&own.host, Os.timer()) else {
+    holds(false, "the host has no room")
+    return
+  }
+  own.session[i] = s
+  own.is_met[i] = true
+  let _ = Circles.call(&own.all[i])
+}
+
+positional fn lose(own: &Room, i: u32 in 0..devices) {
+  if own.is_met[i] { Relays.part(&own.host, own.session[i]) }
+  own.is_met[i] = false
+  own.all[i].way = .apart
+}
+
+positional fn lose_all(own: &Room) { for i in 0..devices { lose(&own, i) } }
+
+positional fn run(own: &Room) {
+  var is_quiet = false
+  while not is_quiet bound 20000 else {
+    holds(false, "it does not come to rest")
+    return
+  } {
+    is_quiet = true
+    for i in 0..devices {
+      if not own.is_met[i] { continue }
+      let s = own.session[i]
+      let up = Circles.waiting(own.all[i])
+      if length(up) > 0 {
+        is_quiet = false
+        Relays.feed(&own.host, s, up, Os.timer(), Os.now())
+        Circles.went(&own.all[i], length(up))
+      }
+      let down = Relays.waiting(&own.host, s)
+      if length(down) > 0 {
+        is_quiet = false
+        Circles.feed(&own.all[i], down)
+        Relays.went(&own.host, s, length(down))
+      }
+      if Relays.is_over(&own.host, s, Os.timer()) { lose(&own, i) }
+    }
+  }
+}
+
+// ---- Circles
+
+positional fn says(own: &Room, i: u32 in 0..devices, words: [u8]) {
+  let _ = Circles.write(&own.all[i], 0, 1, 0, words, "")
+  run(&own)
+}
+
+positional fn has(own: &Room, i: u32 in 0..devices, words: [u8]) -> u32 {
+  let c = &own.all[i]
+  return count(for k in 0..c.lines_count where Circles.words_of(c, c.lines[k]) == words)
+}
+
+positional fn begin_circle(own: &Room, k: u32 in 0..circles) {
+  let a = first_of(k)
+  let first = &own.all[a]
+  let name = stack([u8; 16])
+  let _ = Circles.begin(&first, "Ada", 10, "")
+  let _ = Surroundings.random(&first.secret)
+  let _ = Invitations.name_of(first.secret, &name)
+  first.has_invitation = true
+  holds(Relays.let_begin(&own.host, name), "nobody can begin a circle")
+  meet(&own, a)
+  run(&own)
+  holds(first.way == .inside, "a circle did not begin")
+  for n in 1..each_has {
+    let i = a + n
+    let one = &own.all[i]
+    let _ = Circles.begin(&one, if n == 1 then "Bela" else "Cora", 10, "")
+    let _ = Circles.invite(&first, false, 24, &one.secret)
+    run(&own)
+    one.has_invitation = true
+    meet(&own, i)
+    run(&own)
+    holds(one.way == .inside, "somebody did not come into a circle")
+  }
+  let w = stack(Texts.Writer(to = stack([u8; 40])))
+  w.write("circle ")
+  w.write_number(k)
+  says(&own, a, w.written() else "")
+  lose_all(&own)
+}
+
+positional fn bring(own: &Room, k: u32) {
+  let a = first_of(k)
+  for n in 0..each_has { meet(&own, a + n) }
+  run(&own)
+}
+
+// Whether what the first of the circle [k] says comes to the others, and what the last one says to the first.
+positional fn goes_on(own: &Room, k: u32, words: [u8]) -> bool {
+  let a = first_of(k)
+  says(&own, a, words)
+  var is_right = true
+  for n in 0..each_has { if has(&own, a + n, words) != 1 { is_right = false } }
+  let w = stack(Texts.Writer(to = stack([u8; 100])))
+  w.write(words)
+  w.write(", says Cora")
+  let answer = w.written() else ""
+  says(&own, a + 2, answer)
+  for n in 0..each_has { if has(&own, a + n, answer) != 1 { is_right = false } }
+  return is_right
+}
+
+// ---- How many, and nobody of another
+
+positional fn sixth(own: &Room) {
+  // A host that has as many circles as it may have takes no more. It borrows the last device for that.
+  let i: u32 = devices - 1
+  freeze(&own, i, 0)
+  let c = &own.all[i]
+  unsafe { Views.clear(of = &Vaults.bytes_at(address(c), size(c))) }
+  Circles.prepare(&c)
+  let name = stack([u8; 16])
+  let _ = Circles.begin(&c, "Mallory", 10, "")
+  let _ = Surroundings.random(&c.secret)
+  let _ = Invitations.name_of(c.secret, &name)
+  c.has_invitation = true
+  let _ = Relays.let_begin(&own.host, name)
+  meet(&own, i)
+  run(&own)
+  holds(c.way != .inside, "the host takes more circles than it may")
+  lose_all(&own)
+  thaw(&own, i, 0)
+}
+
+positional fn strangers(own: &Room) {
+  let c = &own.all[0]
+  let home = stack([u8; 16])
+  let id = stack([u8; 16])
+  home = c.home
+  id = c.groups[0].id
+  // It comes for a circle that is not its own.
+  c.home = own.all[3].home
+  bring(&own, 1)
+  meet(&own, 0)
+  run(&own)
+  holds(c.way == .refused, "a device of one circle comes into another")
+  lose_all(&own)
+  c.home = home
+  // And it asks for what a group of another circle said.
+  c.groups[0].id = own.all[3].groups[0].id
+  bring(&own, 1)
+  meet(&own, 0)
+  run(&own)
+  says(&own, 3, "only for the second circle")
+  holds(has(&own, 0, "circle 1") == 0 and c.strange == 0, "a device gets what another circle said")
+  holds(has(&own, 4, "only for the second circle") == 1, "a stranger disturbs a circle")
+  lose_all(&own)
+  c.groups[0].id = id
+  // Each has only its own, also after it was out of memory.
+  for k in 0..circles {
+    bring(&own, k)
+    holds(goes_on(&own, k, "still here"), "a circle does not go on")
+    let w = stack(Texts.Writer(to = stack([u8; 40])))
+    w.write("circle ")
+    w.write_number(k)
+    for i in 0..devices {
+      let expects: u32 = if i / each_has == k then 1 else 0
+      holds(has(&own, i, w.written() else "") == expects, "words are in the wrong circle")
+    }
+    lose_all(&own)
+  }
+}
+
+positional fn again(own: &Room) {
+  let _ = start_host(&own)
+  for k in 0..circles {
+    bring(&own, k)
+    holds(goes_on(&own, k, "after a new start"), "a circle does not go on after a new start")
+    lose_all(&own)
+  }
+}
+
+// ---- What is on the disk
+
+positional fn path_of(own: &Room, k: u32, part: [u8], ending: [u8], to: &[u8; 1024]) -> [u8] {
+  let c = &own.all[first_of(k)]
+  let w = stack(Texts.Writer(to = to))
+  w.write(own.folder[0..own.folder_count])
+  w.write("/circles/")
+  w.write_hex(c.home)
+  if part != "" {
+    w.write("/")
+    w.write(part)
+  }
+  if part == "groups" {
+    w.write("/")
+    w.write_hex(c.groups[0].id)
+    w.write("-1")
+  }
+  w.write(ending)
+  return w.written() else ""
+}
+
+positional fn cut(own: &Room) {
+  let why = stack(SystemErrors.Failure)
+  let file = stack(FileSystem.File)
+  let words = path_of(&own, 0, "groups", "", stack([u8; 1024]))
+  let places = path_of(&own, 0, "groups", ".at", stack([u8; 1024]))
+  let state = path_of(&own, 0, "state", "", stack([u8; 1024]))
+  // The last entry is there only in part.
+  let is_open = FileSystem.open(&file, words, .goes_on, &why)
+  let size = FileSystem.size_of(&file, &why) else 0
+  holds(is_open and FileSystem.write_at(&file, size, "\0\0\0\u{40}half of", &why), "the trial cannot write")
+  let _ = FileSystem.close(&file, &why)
+  let _ = start_host(&own)
+  bring(&own, 0)
+  holds(goes_on(&own, 0, "after half of an entry"), "half of an entry stops a circle")
+  // Where the entries are is gone.
+  let _ = start_host(&own)
+  holds(FileSystem.remove(places, &why), "the trial cannot remove")
+  bring(&own, 0)
+  holds(goes_on(&own, 0, "without the places"), "a circle needs its places")
+  lose_all(&own)
+  // The state is there for a change whose entry is not. Nobody has heard of that change.
+  own.supply.open(&own.arena.source)
+  for n in 0..each_has { freeze(&own, n, n) }
+  let before = FileSystem.read_whole(words, &own.supply, &why) else ""
+  bring(&own, 0)
+  Circles.renew(&own.all[1])
+  run(&own)
+  let ahead = FileSystem.read_whole(state, &own.supply, &why) else ""
+  lose_all(&own)
+  let how = FileSystem.How()
+  holds(
+    length(before) > 0
+        and length(ahead) > 0
+        and FileSystem.write(words, before, .visible, how, &why)
+        and FileSystem.write(state, ahead, .visible, how, &why),
+    "the trial cannot write",
+  )
+  for n in 0..each_has { thaw(&own, n, n) }
+  let _ = start_host(&own)
+  bring(&own, 0)
+  holds(goes_on(&own, 0, "after a change that was not"), "a change without its entry stops a circle")
+  Circles.renew(&own.all[1])
+  run(&own)
+  holds(goes_on(&own, 0, "after one that was"), "no change goes any more")
+  for n in 0..each_has { holds(own.all[n].strange == 0, "something could not be opened") }
+  lose_all(&own)
+}
+
+positional fn freeze(own: &Room, i: u32 in 0..devices, to: u32 in 0..snaps) { same(&own.snap[to], own.all[i]) }
+positional fn thaw(own: &Room, i: u32 in 0..devices, from: u32 in 0..snaps) { same(&own.all[i], own.snap[from]) }
+positional fn same(to: &Circles.Circle, from: Circles.Circle) {
+  let bytes = unsafe { &Vaults.bytes_at(address(to), size(to)) }
+  Views.copy(to = &bytes, from = unsafe { Vaults.bytes_at(address(from), size(from)) }) else { }
+}
+
+// Copies all files of the folder [from] to [to].
+positional fn copy_all(own: &Room, from: [u8], to: [u8]) -> bool {
+  let why = stack(SystemErrors.Failure)
+  let all = stack(Lists.List(FileSystem.Entry))
+  own.supply.open(&own.arena.source)
+  if not FileSystem.make_empty(to, &own.supply, &why) { return false }
+  if not FileSystem.list_all(from, &own.supply, &all, &why) { return false }
+  var is_right = true
+  for one in all.used() {
+    let w = stack(Texts.Writer(to = stack([u8; 1024])))
+    w.write(to)
+    w.write(one.path[length(from)..] else "")
+    let path = w.written() else ""
+    if one.kind == .folder {
+      if not FileSystem.create_folders(path, .visible, &why) { is_right = false }
+      continue
+    }
+    let bytes = FileSystem.read_whole(one.path, &own.supply, &why) else {
+      is_right = false
+      continue
+    }
+    if not FileSystem.write(path, bytes, .visible, FileSystem.How(), &why) { is_right = false }
+  }
+  return is_right
+}
+
+// The folder of a circle is put back to what it was some changes ago.
+positional fn put_back(own: &Room) {
+  let folder = path_of(&own, 1, "", "", stack([u8; 1024]))
+  let copy = path_of(&own, 1, "", ".copy", stack([u8; 1024]))
+  let a = first_of(1)
+  holds(copy_all(&own, folder, copy), "the trial cannot copy")
+  bring(&own, 1)
+  says(&own, a, "said before the disk was lost")
+  Circles.renew(&own.all[a + 1])
+  run(&own)
+  Circles.renew(&own.all[a])
+  run(&own)
+  // Somebody who was taken out after the copy does not come back by it.
+  let gone = stack([u8; 16])
+  gone = own.all[a + 2].who
+  let i = a + 2
+  lose(&own, i)
+  Circles.take_out(&own.all[a], gone)
+  run(&own)
+  lose_all(&own)
+  holds(copy_all(&own, copy, folder), "the trial cannot copy back")
+  let _ = start_host(&own)
+  // The one who is out comes first, and the host takes it for one of the circle.
+  meet(&own, i)
+  run(&own)
+  meet(&own, a)
+  meet(&own, a + 1)
+  run(&own)
+  says(&own, a, "after an older copy")
+  says(&own, a + 1, "and an answer")
+  for n in 0..2 {
+    let k = a + n
+    holds(
+      has(&own, k, "said before the disk was lost") == 1
+          and has(&own, k, "after an older copy") == 1
+          and has(&own, k, "and an answer") == 1,
+      "a circle does not go on from an older copy",
+    )
+    holds(own.all[k].strange == 0, "something could not be opened after an older copy")
+  }
+  holds(has(&own, i, "after an older copy") == 0, "who was taken out reads again by an older copy")
+  Circles.renew(&own.all[a])
+  run(&own)
+  says(&own, a + 1, "with new keys")
+  holds(has(&own, a, "with new keys") == 1, "no change goes after an older copy")
+  lose_all(&own)
+}
+
+// The same, and somebody who was away all the time comes first and changes the keys.
+positional fn put_back_late(own: &Room) {
+  let folder = path_of(&own, 2, "", "", stack([u8; 1024]))
+  let copy = path_of(&own, 2, "", ".copy", stack([u8; 1024]))
+  let a = first_of(2)
+  let b = a + 1
+  let late = a + 2
+  holds(copy_all(&own, folder, copy), "the trial cannot copy")
+  meet(&own, a)
+  meet(&own, b)
+  run(&own)
+  says(&own, a, "while Cora was away")
+  Circles.renew(&own.all[a])
+  run(&own)
+  Circles.renew(&own.all[b])
+  run(&own)
+  lose_all(&own)
+  holds(copy_all(&own, copy, folder), "the trial cannot copy back")
+  let _ = start_host(&own)
+  meet(&own, late)
+  run(&own)
+  says(&own, late, "Cora is first")
+  Circles.renew(&own.all[late])
+  run(&own)
+  meet(&own, a)
+  meet(&own, b)
+  run(&own)
+  holds(goes_on(&own, 2, "all are back"), "two ways to go on did not become one")
+  Circles.renew(&own.all[late])
+  run(&own)
+  holds(goes_on(&own, 2, "with new keys"), "no change goes after that")
+  lose_all(&own)
+  // All of them know that this is how it is, also after one more start.
+  let _ = start_host(&own)
+  bring(&own, 2)
+  holds(goes_on(&own, 2, "once more"), "it does not stay so")
+  lose_all(&own)
+}
+
+// A host that is full of words lets go of the oldest ones. Who was away for all of that is let in anew.
+positional fn old_words(own: &Room) {
+  own.limits.words = 400000
+  let _ = start_host(&own)
+  let a = first_of(3)
+  let b = a + 1
+  let late = a + 2
+  meet(&own, a)
+  meet(&own, b)
+  run(&own)
+  let long = stack([u8; 3000])
+  for i in 0..length(long) { long[i] = 'a' }
+  for n in 0..400 {
+    Views.write_big_number(long, 0, 8, u64(n) + 0x6161616161616161)
+    let _ = Circles.write(&own.all[a], 0, 1, 0, long, "")
+    run(&own)
+  }
+  holds(Circles.waits(own.all[a]) == 0 and has(&own, b, long) == 1, "a host that is full takes nothing new")
+  var most: u64 = 0
+  for c in 0..in_memory { most = max(most, own.host.circles[c].words else 0) }
+  holds(most > 0 and most <= own.limits.words, "a host keeps more words than it may")
+  meet(&own, late)
+  run(&own)
+  holds(goes_on(&own, 3, "after a long time"), "who was away for long is not let in again")
+  lose_all(&own)
+  let _ = start_host(&own)
+  bring(&own, 3)
+  holds(goes_on(&own, 3, "and after a new start"), "a circle without its oldest words does not open")
+  lose_all(&own)
+}
+
+// What a circle keeps is damaged. It does not open, says why, nothing is written there, its devices do not hear that they
+// are strangers, and the other circles go on.
+positional fn harmed(own: &Room) {
+  let why = stack(SystemErrors.Failure)
+  let how = FileSystem.How()
+  let a = first_of(4)
+  let seen = stack(WholeFiles.Trouble)
+  for part in harmed_parts {
+    let path = path_of(&own, 4, part, "", stack([u8; 1024]))
+    own.supply.open(&own.arena.source)
+    let whole = FileSystem.read_whole(path, &own.supply, &why) else ""
+    holds(length(whole) > 0, "the trial cannot read")
+    for harm in 0..3 {
+      let _ = start_host(&own)
+      let left: [u8] = match harm {
+        0 { "" }
+        1 { whole[0..min(length(whole), 50)] }
+        else { whole }
+      }
+      let is_done = if harm == 2 then FileSystem.remove(path, &why)
+          else FileSystem.write(path, left, .visible, how, &why)
+      holds(is_done, "the trial cannot write")
+      meet(&own, a)
+      run(&own)
+      holds(own.all[a].way == .apart, "a damaged circle opens, or takes its devices for strangers")
+      seen = WholeFiles.Trouble()
+      let id = stack([u8; 16])
+      id = own.all[a].home
+      holds(Relays.circle_of(&own.host, id, 0, &seen) == none and seen.why != .none, "a damaged circle has no reason")
+      bring(&own, 0)
+      holds(goes_on(&own, 0, "beside a damaged one"), "a damaged circle stops another")
+      lose_all(&own)
+      let is = FileSystem.read_whole(path, &own.supply, &why) else ""
+      let expects: [u8] = if harm == 2 then "" else left
+      holds(is == expects, "a damaged circle was written over")
+      holds(FileSystem.write(path, whole, .visible, how, &why), "the trial cannot write")
+      for n in 0..3 { clear_lines(&own.all[n]) }
+    }
+    let _ = start_host(&own)
+    bring(&own, 4)
+    holds(goes_on(&own, 4, part), "a circle that was mended does not go on")
+    lose_all(&own)
+  }
+}
+const harmed_parts: [[u8]] = ["state", "groups"]
+
+// So that the same words can be counted again.
+positional fn clear_lines(c: &Circles.Circle) { c.lines_count = 0 }
+
+// Another host at the same address, with the same files and another key.
+positional fn another(own: &Room) {
+  let _ = Hpke.make(&own.keys)
+  let _ = start_host(&own)
+  meet(&own, 0)
+  run(&own)
+  holds(own.all[0].host_is_other and own.all[0].way == .apart, "a device talks to another host")
+  holds(own.host.count == circles, "circles are missing")
+  lose_all(&own)
+}
+
+program HostTrials { entry HostTrials }

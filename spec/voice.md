@@ -9,7 +9,7 @@ There is no account. A person is whoever holds a key that the others have let in
 when it begins, and the key never leaves it.
 
 A *host* carries everything between the devices and keeps it for those that are away. It is a small program that any of
-the friends can run. It is not trusted:
+the friends can run, or somebody for many circles. None of them hears of another. It is not trusted:
 
 | The host knows | It never gets |
 |---|---|
@@ -57,13 +57,31 @@ each message has its length in front, and its first byte says what it is.
 Frames of a room go as UDP datagrams at the same port once one has gone there and back, and over the connection
 otherwise. A datagram has a number, a count and AES-GCM of its own with a key that the connection gave, so nobody else
 can send in the name of a session. A frame is at most 1,100 bytes. With 48 kb/s and all fronts a voice takes 9 KB a second.
+The host passes frames on in a thread of its own, so they wait neither for its disk nor for words or files.
 
 A host answers to IPv6 and IPv4 at that port, and to IPv4 alone on a system that has no IPv6. Nobody whose only address is
 one of IPv6 reaches it then. A host that does not get its port says why and ends.
 
 A device looks for a lost host again after 1 s, 2 s and so on up to 30 s, and at once while somebody looks at the
 program. It says again what has no answer yet. An entry that comes twice counts once.
-If a host has less than a device has seen, the device goes on from what there is: nothing old can be opened twice.
+
+A device knows its host by the key that it met there first, and hangs up on any other. In the last message of the
+handshake it says the newest and the oldest version that it speaks, and for which circle it comes. The newest version
+that both know counts. What a host does not know it refuses with `unknown`, and the connection goes on.
+
+### A host that is behind
+
+A group has a *mark* after each entry: the first 16 bytes of the SHA-256 of the mark before it, the number of the entry, its
+second and its own SHA-256. The mark after the last change is the *root* of the epoch. Who asks for entries says the
+number and the mark of its last one. If the host has another mark there, or does not have that entry any more, it
+answers with its epoch, root, number and mark. Of the two, whoever has the higher epoch counts, or in the same epoch the
+higher number:
+
+- **The device:** the host was put back to an older copy. The device says how far the group is and who is in it, and the
+  host goes on behind that in a new file. Words of the time between are only on the devices that had them.
+- **The host, with the same root and at most 64 entries missing:** the device goes on from there without them.
+- **The host otherwise:** the keys of the device are of no use, and the others let it in anew. It keeps what it has until
+  then, because a host can be wrong.
 
 ### Limits
 
@@ -72,14 +90,17 @@ there from the start.
 
 | Of a host | |
 |---|---|
-| devices, groups, connections | 64, 64, 32; 8 connections from one address |
+| circles | 1, or `--circles`; 1,024 of them in memory at a time |
+| connections | 536, or 4,096 with several circles; 8 from one address that have not shown yet whose they are |
+| devices and groups of a circle | 512, 1,024 |
 | invitations, strangers at the door | 16, 8; a stranger waits for 30 days |
 | a message, an entry | 60,000 and 57,344 bytes |
 | what a device can say | 4 MB at once and 1 MB in a second behind that; more ends the connection |
 | what waits for a device | 192 KB on the connection, 64 pieces of mail on the disk |
-| a group on the disk | 1 GB |
-| files | 64 MiB for each, 8 GB for all or `--files` |
+| what was said in a circle | 1 GB; then the oldest part of its largest group goes |
+| files and mail of a circle | 64 MiB for each, 8 GB for all or `--files`; they stay for good or for `--days` |
 | a handshake | 10 s |
+| datagrams that wait for the host | 4 MB, or as much as the system allows: `net.core.rmem_max` on Linux |
 
 A device has 64 people, 32 rooms, 8 groups, 32,768 lines and 8,000 bytes in one message. Older lines go first.
 
@@ -89,7 +110,8 @@ An invitation is 96 random bits with the address of the host, as a link or as si
 The host knows a hash of it, by which it lets one stranger wait at the door. The stranger proves with a key from the
 secret that its own key goes with it, and any member's device that is there opens. Everybody sees who came in.
 
-The first invitation is made by a new host, which prints it. Who comes in by it begins the circle.
+The first invitation is made by a new host, which prints it. Who comes in by it begins the circle. The host draws 16 random
+bytes as the number of a circle, and tells them to whoever comes in.
 
 With each invitation the host keeps a note of 32 bytes that only the words open. It says whose device is invited, or
 nobody's for a friend, and the host cannot tell the two apart. A new device proves that as well. Each device is a member of its own, with the
@@ -126,22 +148,33 @@ What cannot be read today can often be read tomorrow, and with a new key nothing
 | File of a host | Made or written | If it cannot be read, or is missing beside others |
 |---|---|---|
 | `key`, `first` | once | the host does not start |
-| `state`: devices, who is in which group, mail that waits, invitations | as a whole | the host does not start, also if only `groups` has something |
-| `groups/*`: the entries | behind what is there | nothing new goes in, and no device is told that it has everything |
+| `begins/<name>`: an invitation that begins a circle; `doors/<name>`: to which circle one leads | once | nobody comes in by it |
+
+Each circle has a folder `circles/<number>` with all that is its own. It can be copied and put back alone.
+
+| File of a circle | Made or written | If it cannot be read, or is missing beside others |
+|---|---|---|
+| `state`: devices, who is in which group, invitations | as a whole | the circle does not open, and the others do |
+| `groups/<group>-<first>`: the entries from that number on | behind what is there | the same, if less is there than `state` says |
+| `groups/<group>-<first>.at`: where each of them begins | behind what is there | it is made again |
 | `mail/*` | one for each piece | it stays, and the later ones wait behind it |
 | `files/*` | once for each name, then behind what is there | a part for it is refused |
+| `packages/*` | one for each package of a device | nobody begins to talk with that device alone until it has left new ones |
 
 - What is written as a whole goes into a new file beside the old one, is brought to the disk, and takes its place in one
   step. If the program or the machine stops in between, the old one is there.
 - `words` is written before `device`, so after such a stop a device reads the last entries once more and never one too few.
   A last part that is not whole is set aside with the file as `words.old-1`, and all before it is there.
+- An entry is on the disk before anybody hears of it, and its mark shows whether it is whole. If the machine loses its
+  power, what was written of the next one is passed over. For a change of a group the host writes `state` first, with
+  what was so before, and goes back to that if the entry is not there.
 - An entry that the host could not bring to its disk nobody hears of. The host says that it is full, and what somebody
   wrote waits with who wrote it and is offered again every 5 seconds.
 - While something new cannot be kept, a red bar says so and why, and it is tried again every few seconds.
 - One program works with a folder at a time. A second one says that and ends, as does a second tab of a page.
 
 A page keeps the same files in IndexedDB. If the browser has lost the key that seals them, they are refused like any other.
-`tests/voicetrials/keeping_trials.puck` and `circle_trials.puck` hold all of this.
+`keeping_trials`, `circle_trials` and `host_trials` in [`tests/voicetrials`](../tests/voicetrials) hold all of this.
 
 ## 6. Files and pictures
 

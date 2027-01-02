@@ -179,6 +179,8 @@ positional fn pack(e: &Engine) -> u64 {
   w.put8(if c.has_invitation then 1 else 0)
   w.put(c.secret)
   unsafe { put_raw(&w, address(c.package), size(c.package)) }
+  w.put(c.host)
+  w.put(c.home)
   w.put_row(e.caller.host[0..e.caller.host_count])
   w.put32(e.caller.port)
   for g in 0..Circles.groups_most {
@@ -401,6 +403,8 @@ positional fn read_device(e: &Engine, bytes: [u8]) -> bool {
   c.has_invitation = r.take8() == 1
   unsafe { take_raw(&r, address(c.secret), size(c.secret)) }
   unsafe { take_raw(&r, address(c.package), size(c.package)) }
+  unsafe { take_raw(&r, address(c.host), size(c.host)) }
+  unsafe { take_raw(&r, address(c.home), size(c.home)) }
   let host = r.take_row()
   Callers.open(&e.caller, host, r.take32())
   for g in 0..Circles.groups_most {

@@ -1,22 +1,30 @@
-/// The host of a circle of friends, a small program for a machine that is always on. It brings what the devices say to
+/// The host of circles of friends, a small program for a machine that is always on. It brings what the devices say to
 /// each other and can read none of it (`spec/voice.md`).
 ///
-///     voicehost <folder> [--port 18777] [--near] [--name <address>] [--files <GB>] [--once]
+///     voicehost <folder> [--port 18777] [--near] [--name <address>] [--circles <number>] [--files <GB>]
+///               [--days <number>] [--once]
 ///
-/// The folder has all that it keeps. With `--near` only this machine reaches it, for trials. `--name` is the address by
-/// which others find it, for the invitation that it shows until the first one has come in. `--files` is how much of the
-/// disk the files of the circle can take, 8 if nobody says. `--once` opens the folder and the port, says what is wrong
-/// if they do not open, and ends. Ctrl+C ends it at any moment.
+/// The folder has all that it keeps, each circle in a folder of its own. With `--near` only this machine reaches it,
+/// for trials. `--name` is the address by which others find it, for the invitation that it shows until the first one
+/// has come in. It takes one circle unless `--circles` says more. `--files` is how much of the disk the files of one
+/// circle can take, 8 if nobody says, and `--days` after how many days a file goes, which none does otherwise. `--once`
+/// opens the folder with all its circles and the port, says what is wrong if they do not open, and ends. Ctrl+C ends it
+/// at any moment.
 ///
-/// Everything happens in one thread that waits for all connections at once, so it costs nothing while nobody talks.
+/// One thread waits for all connections at once, and another one passes on the sound, so that no voice waits for the
+/// disk. Both cost nothing while nobody talks.
 module VoiceHost
 import Arenas
+import Calls
+import CircleFolders
 import CircleWire
 import Doors
 import Durations
+import FileSystem
 import Hpke
 import Instants
 import Invitations
+import Memory
 import Native
 import Network
 import Os
@@ -27,21 +35,25 @@ import SystemErrors
 import Texts
 import Timers
 import Views
+import Watches
 import WebSockets
 import WholeFiles
 
-const connections_most: u32 = CircleWire.sessions_most
-// How many connections one address can have, so that one machine cannot take all.
+// How many connections one address can have that have not shown yet whose they are, so that one machine cannot take all.
 const near_most: u32 = 8
+// What the system keeps of datagrams while the thread of the sound has no processor: some 0.1 s of 400 calls.
+const box_bytes: u32 = 4 << 20
+// The tags of the door and of the bell. All others are sessions.
+const door_tag: u32 = greatest(u32)
+const bell_tag: u32 = door_tag - 1
 
 enum Sort { unknown plain web }
 
 struct Connection {
   is_there: bool = false
   socket: u64 = 0
-  session: u32 = 0
+  sends: bool = false                           // Whether the watch waits for room to send.
   sort: Sort = .unknown
-  place: [u8; 18]
   asked: [u8; WebSockets.request_most]          // The request of a page, until all of it is there.
   asked_count: u32 in 0..=WebSockets.request_most = 0
   front: [u8; 14]                               // The front of the frame that comes, and how much of it is there.
@@ -57,26 +69,33 @@ struct Connection {
   ends: bool = false
 }
 
+// Where a connection is from, beside the others so that all can be looked through at once.
+struct Near { is_there: bool = false place: [u8; 18] }
+
 struct Room {
-  relay: Relays.Relay
-  told: bool                                    // Whether it was said that nothing can be kept.
-  all: [Connection; connections_most]
+  host: Relays.Host
+  all: &[Connection]                            // Each has the number of its session.
+  nears: &[Near]
+  watch: Watches.Watch
+  door_rests: bool                              // Whether nobody is let in until the next second.
+  bell: u64                                     // By it the thread of the sound wakes the other one.
   room: [u8; 65536]
-  watched: [Doors.Watched; connections_most + 2]
+  told: bool                                    // Whether it was said that nothing can be kept.
+  next: u32                                     // The place of the circle that is tidied next.
 }
 
 struct Wishes {
   folder: [u8] = "" port: u32 = Invitations.usual_port near: bool = false name: [u8] = ""
-  files: u64 = Relays.files_usual once: bool = false
+  limits: Relays.Limits once: bool = false
 }
 
 positional fn say(parts: [u8]) { let _ = Os.out(text = parts) }
 
 entry(start: ptr) -> u32 {
   Network.begin()
-  let kept = stack([[u8; 1024]; 10])
+  let kept = stack([[u8; 1024]; 14])
   let wishes = stack(Wishes)
-  for i in 0..10 {
+  for i in 0..14 {
     let word = unsafe { Os.argument(start = start, index = i + 1, to = &kept[i]) } else { break }
     let before: [u8] = unsafe {
       if i > 0 then (Os.argument(start = start, index = i, to = &kept[i - 1]) else "") else ""
@@ -89,14 +108,19 @@ entry(start: ptr) -> u32 {
       wishes.port = u32(clamp(Texts.parse_u64(text = word) else 0, 1, 65535))
     } else if before == "--name" {
       wishes.name = word
+    } else if before == "--circles" {
+      wishes.limits.circles = u32(clamp(Texts.parse_u64(text = word) else 1, 1, 1000000))
     } else if before == "--files" {
-      wishes.files = clamp(Texts.parse_u64(text = word) else 8, 1, 65536) << 30
+      wishes.limits.space = clamp(Texts.parse_u64(text = word) else 8, 1, 65536) << 30
+    } else if before == "--days" {
+      wishes.limits.days = u32(clamp(Texts.parse_u64(text = word) else 0, 0, 36500))
     } else if i == 0 {
       wishes.folder = word
     }
   }
   if wishes.folder == "" {
-    say("voicehost <folder> [--port 18777] [--near] [--name <address>] [--files <GB>] [--once]\n")
+    say("voicehost <folder> [--port 18777] [--near] [--name <address>] [--circles <number>] [--files <GB>] ")
+    say("[--days <number>] [--once]\n")
     return 2
   }
   let system = stack(Pages.System)
@@ -105,19 +129,33 @@ entry(start: ptr) -> u32 {
   if not arena.open(by = &system, first = 1 << 24) { return 1 }
   let own = &alloc([Room; 1], &arena.source)[0] else { return 1 }
   let _ = Os.listen_quit()
-  return serve(&own, wishes)
+  Watches.let_many()
+  return serve(&own, wishes, &arena, &system)
 }
 
 // ---- What it keeps of its own: its key, and the invitation for the first one
 
-positional fn tell_keeping(r: Relays.Relay) {
-  if not r.cannot_keep {
+// Says once that circles cannot keep what is new, and once that they can again.
+positional fn tell_keeping(own: &Room) {
+  let h = &own.host
+  var place: u32? = none
+  for i in 0..u32(length(h.places)) {
+    let c = &h.circles[i] else { break }
+    if (h.places[i].is_there else false) and c.cannot_keep { place = i }
+  }
+  let cannot = place != none
+  if cannot == own.told { return }
+  own.told = cannot
+  let i = place else {
     say("The host can keep what is new again.\n")
     return
   }
-  let w = stack(Texts.Writer(to = stack([u8; 300])))
-  w.write("The host takes no new words, for ")
-  WholeFiles.write(&w, r.trouble, Os.system == "win")
+  let c = &h.circles[i] else { return }
+  let w = stack(Texts.Writer(to = stack([u8; 400])))
+  w.write("The circle ")
+  w.write_hex(c.id)
+  w.write(" takes no new words, for ")
+  WholeFiles.write(&w, c.trouble, Os.system == "win")
   w.write(".\n")
   let _ = Os.warn(text = w.shortened())
 }
@@ -142,48 +180,25 @@ positional fn refuse(folder: [u8], t: WholeFiles.Trouble) -> u32 {
   return 1
 }
 
-positional fn is_there(folder: [u8], name: [u8]) -> WholeFiles.Found {
+// Whether nothing of a host lies in [folder] but the key, which is missing. The friends know a host by its key, so it is
+// only made where nobody was before.
+positional fn is_new(folder: [u8], t: &WholeFiles.Trouble) -> bool {
   let place = stack([u8; 1024])
-  return WholeFiles.is_there(WholeFiles.path_in(folder, name, &place))
-}
-
-unsafe { cell found_one }
-const beside_a_key: [[u8]] = ["state", "first"]
-const folders: [[u8]] = ["groups", "files"]
-unsafe fn note_one(given: ptr, path: ptr) { store(u64, address(found_one), 1) }
-
-// Whether nothing of a circle lies in [folder] beside the file [name], which is missing. The friends know a host by its
-// key, and the state says who they are, so either is only made where nobody was before. The key comes first, then the
-// invitation and then the state, so a state may be missing beside those two: that start ended in between.
-positional fn is_new(folder: [u8], name: [u8], t: &WholeFiles.Trouble) -> bool {
+  let why = stack(SystemErrors.Failure)
   for other in beside_a_key {
-    if name != "key" { continue }
-    match is_there(folder, other) {
-      none { }
-      closed {
-        WholeFiles.say(&t, .closed, Surroundings.why_not(), other)
-        return false
-      }
-      else {
-        WholeFiles.say(&t, .orphan, 0, name)
-        return false
-      }
-    }
-  }
-  for kind in folders {
-    let place = stack([u8; 1024])
-    let own = WholeFiles.path_in(folder, kind, &place)
-    if unsafe { not Os.each_file(path = address(own), given = null, visit = address(note_one)) } {
-      WholeFiles.say(&t, .closed, Os.last_error(), kind)
+    let path = WholeFiles.path_in(folder, other, &place)
+    let kind = FileSystem.kind_of(path[0..length(path) - 1] else "", &why) else {
+      WholeFiles.say(&t, .closed, why.code, other)
       return false
     }
-    if unsafe { load(u64, address(found_one)) != 0 } {
-      WholeFiles.say(&t, .orphan, 0, name)
+    if kind != .absent {
+      WholeFiles.say(&t, .orphan, 0, "key")
       return false
     }
   }
   return true
 }
+const beside_a_key: [[u8]] = ["first", "circles", "begins", "doors"]
 
 // The key of the host. Where the system can seal it for this user alone, it does. Else the file is for this user alone. It
 // is made once, where nothing is yet, and never again: whoever cannot read it does not start.
@@ -206,7 +221,7 @@ positional fn read_key(folder: [u8], to: &Hpke.Pair, t: &WholeFiles.Trouble) -> 
       }
       none { }
     }
-    if not is_new(folder, "key", &t) { return false }
+    if not is_new(folder, &t) { return false }
     if not Hpke.make(&to) { return false }
     let record = WholeFiles.pack_key(to.private, &kept)
     let code = stack([u32; 1])
@@ -311,7 +326,31 @@ positional fn refuse_port(port: u32, sort: [u8], code: u32) -> u32 {
   return 1
 }
 
-positional fn serve(own: &Room, wishes: Wishes) -> u32 {
+// Opens every circle once and says which ones do not open. Returns whether all did.
+positional fn open_all(own: &Room, folder: [u8], from: &Memory.Source) -> bool {
+  var is_whole = true
+  let t = stack(WholeFiles.Trouble)
+  let ids = alloc([[u8; 16]; own.host.count], &from) else { return false }
+  var count: u64 = 0
+  // The list lies in memory that opening one takes as well.
+  let _ = CircleFolders.each(d = &own.host.desk, f = (id) {
+    if let to = &ids[count] { to = id }
+    count = sat(count + 1)
+  })
+  for i in 0..min(count, length(ids)) {
+    t = WholeFiles.Trouble()
+    if Relays.circle_of(&own.host, ids[i], 0, &t) != none { continue }
+    let w = stack(Texts.Writer(to = stack([u8; 400])))
+    w.write(folder)
+    w.write("/circles/")
+    w.write_hex(ids[i])
+    let _ = refuse(w.shortened(), t)
+    is_whole = false
+  }
+  return is_whole
+}
+
+positional fn serve(own: &Room, wishes: Wishes, arena: &Arenas.Arena, system: &Pages.System) -> u32 {
   let key = stack(Hpke.Pair)
   let secret = stack([u8; Invitations.secret_bytes])
   let name = stack([u8; 16])
@@ -321,109 +360,186 @@ positional fn serve(own: &Room, wishes: Wishes) -> u32 {
       or not read_secret(wishes.folder, &secret, &t) {
     return refuse(wishes.folder, t)
   }
-  // Groups without the state that says whose they are.
-  if is_there(wishes.folder, "state") == .none and not is_new(wishes.folder, "state", &t) {
-    return refuse(wishes.folder, t)
-  }
   if not Invitations.name_of(secret, &name) { return 1 }
-  if not Relays.open(&own.relay, wishes.folder, key, name) { return refuse(wishes.folder, own.relay.trouble) }
-  own.relay.files_most = wishes.files
+  // One circle has as many connections as it has devices, and room for strangers. Of many, few are full at a time.
+  let is_one = wishes.limits.circles == 1
+  let sessions: u32 in 1..=Relays.sessions_most = if is_one then CircleFolders.there_most + 2 * near_most
+      else Relays.sessions_most
+  let circles: u32 in 1..=65536 = if is_one then 1 else clamp(wishes.limits.circles, 1, 1024)
+  let h = &own.host
+  if not Relays.open(
+    h = &h,
+    folder = wishes.folder,
+    own = key,
+    limits = wishes.limits,
+    sessions = sessions,
+    circles = circles,
+    from = &arena.source,
+    by = &system,
+  ) {
+    return refuse(wishes.folder, h.trouble)
+  }
+  own.all = alloc([Connection; sessions], &arena.source) else { return 1 }
+  own.nears = alloc([Near; sessions], &arena.source) else { return 1 }
+  // A host for one circle that does not open has nothing to do. One for many goes on with the others.
+  if not open_all(&own, wishes.folder, &arena.source) and (is_one or wishes.once) { return 1 }
   let port = stack([u32; 1])
   let code = stack([u32; 1])
   let door = Doors.open(false, wishes.port, wishes.near, port, code)
   if door == 0 { return refuse_port(wishes.port, "connections", code[0]) }
-  own.relay.box = Surroundings.open_door(true, wishes.port, wishes.near, port)
-  let box = Native.socket_of(own.relay.box)
+  h.calls.box = Surroundings.open_door(true, wishes.port, wishes.near, port)
+  let box = Native.socket_of(h.calls.box)
   if box == 0 { return refuse_port(wishes.port, "datagrams", Surroundings.why_not()) }
+  if not Watches.open(&own.watch, sessions + 2, &arena.source)
+      or not Watches.add(&own.watch, door, door_tag, false)
+      or not start_sound(&own, port[0]) {
+    return 1
+  }
   let w = stack(Texts.Writer(to = stack([u8; 200])))
   w.write("The host is at port ")
   w.write_number(port[0])
   w.write(", TCP and UDP.\n")
   say(w.shortened())
-  if not own.relay.has_founder { show_way_in(wishes, port[0], secret) }
+  if h.count == 0 {
+    if not Relays.may_begin(&h, name) and not Relays.let_begin(&h, name) {
+      WholeFiles.say(&t, .full, Surroundings.why_not(), "begins")
+      return refuse(wishes.folder, t)
+    }
+    show_way_in(wishes, port[0], secret)
+  }
   if wishes.once { return 0 }
 
-  var tidied: Timers.Reading? = none
+  var looked: Timers.Reading? = none
   while Os.times_asked() == 0 unbounded {
-    var count: u32 in 0..=connections_most + 2 = 2
-    own.watched[0] = Doors.Watched(socket = door)
-    own.watched[1] = Doors.Watched(socket = box)
-    let which = stack([u8; connections_most + 2])
-    for i in 0..connections_most {
-      let c = &own.all[i]
-      if not c.is_there or count >= connections_most + 2 { continue }
-      own.watched[count] = Doors.Watched(socket = c.socket, sends = has_more(own, i))
-      which[count] = u8(i)
-      count = count + 1
-    }
-    Doors.wait(&own.watched[0..count], Os.timer().plus(Durations.seconds(1)))
+    Watches.wait(w = &own.watch, until = Os.timer().plus(Durations.seconds(1)), f = (event) {
+      let now = Os.timer()
+      match event.tag {
+        door_tag { greet(&own, door, now) }
+        bell_tag { hush(own.bell) }
+        else {
+          if event.reads { read_from(&own, event.tag, now, Os.now()) }
+          settle(&own, event.tag, now)
+        }
+      }
+    })
     let now = Os.timer()
-    let clock = Os.now()
-    if own.relay.cannot_keep != own.told {
-      own.told = own.relay.cannot_keep
-      tell_keeping(own.relay)
+    Relays.say_passed(&h)
+    Relays.take_touched(h = &h, f = (s) { settle(&own, s, now) })
+    if not now.has_passed(looked, Durations.seconds(1)) { continue }
+    looked = now
+    if own.door_rests { own.door_rests = not Watches.add(&own.watch, door, door_tag, false) }
+    for s in 0..sessions {
+      let is_there = own.nears[s].is_there else false
+      if is_there and Relays.is_over(&h, s, now) { hang_up(&own, s) }
     }
-    if own.watched[1].reads { take_datagrams(&own, box, now) }
-    for k in 2..count {
-      let i = which[k] & 31
-      if own.watched[k].reads { read_from(&own, i, now, clock) }
-    }
-    if own.watched[0].reads { greet(&own, door, now) }
-    for i in 0..connections_most {
-      if not own.all[i].is_there { continue }
-      flush(&own, i)
-      if own.all[i].ends or Relays.is_over(own.relay, own.all[i].session & 31, now) { hang_up(&own, i) }
-    }
-    if now.has_passed(tidied, Durations.minutes(1)) {
-      tidied = now
-      Relays.tidy(&own.relay, clock)
-    }
+    tell_keeping(&own)
+    Relays.tidy(&h, own.next, Os.now())
+    own.next = if own.next + 1 < length(h.places) then own.next + 1 else 0
+  }
+  h.calls.ends.publish(1)
+  for _ in 0..200 {
+    if h.calls.has_ended.read() == 1 { break }
+    Surroundings.sleep(5)
   }
   say("The host ends.\n")
   return 0
 }
 
-positional fn take_datagrams(own: &Room, box: u64, now: Timers.Reading) {
+// Starts the thread of the sound, and opens the bell by which it wakes this one.
+positional fn start_sound(own: &Room, port: u32) -> bool {
+  let c = &own.host.calls
+  let got = stack([u32; 1])
+  let code = stack([u32; 1])
+  own.bell = Doors.open(true, 0, true, got, code)
+  if own.bell == 0 or not Watches.add(&own.watch, own.bell, bell_tag, false) { return false }
+  Doors.make_roomy(Native.socket_of(c.box), box_bytes)
+  Views.copy(to = &c.bell[0..16], from = own_v4)
+  Views.copy(to = &c.place[0..16], from = own_v4)
+  Views.write_big_number(c.bell, 16, 2, got[0])
+  Views.write_big_number(c.place, 16, 2, port)
+  c.has_bells = true
+  return unsafe { Surroundings.thread(address(run_sound), address(own.host.calls), 1 << 20) }
+}
+
+// What came to the bell says nothing but that it rang.
+positional fn hush(bell: u64) {
+  let from = stack([u8; 18])
+  let bytes = stack([u8; 16])
+  for _ in 0..1024 { if Doors.take(bell, &from, &bytes) == none { return } }
+}
+
+unsafe fn run_sound(given: ptr) -> u32 {
+  let c = &Calls.Calls(given)
+  let box = Native.socket_of(c.box)
   let from = stack([u8; 18])
   let bytes = stack([u8; CircleWire.datagram_most + 1])
-  // Not without an end, so that datagrams cannot keep the connections from their turn.
-  for _ in 0..512 {
-    let count = Doors.take(box, &from, &bytes) else { return }
-    if count <= CircleWire.datagram_most { Relays.take_datagram(&own.relay, from, bytes[0..count], now) }
+  let all = stack([Doors.Watched; 1])
+  while c.ends.read() == 0 unbounded {
+    all[0].socket = box
+    Doors.wait(&all, Os.timer().plus(Durations.milliseconds(500)))
+    let now = Os.timer()
+    Calls.work(&c, now)
+    // Not without an end, so that the other thread is heard in between.
+    for _ in 0..256 {
+      let count = Doors.take(box, &from, &bytes) else { break }
+      if count <= CircleWire.datagram_most { Calls.take_datagram(&c, from, bytes[0..count], now) }
+    }
   }
+  c.has_ended.publish(1)
+  return 0
 }
 
 positional fn greet(own: &Room, door: u64, now: Timers.Reading) {
   for _ in 0..8 {
-    let s = Os.accept(s = door)
-    if s == 0 { return }
-    Os.send_at_once(s = s)
+    let socket = Os.accept(s = door)
+    if socket == 0 {
+      // If the system has no more for this program, the door would wake it again and again.
+      own.door_rests = not Os.unfinished()
+      if own.door_rests { Watches.remove(&own.watch, door) }
+      return
+    }
+    Os.send_at_once(s = socket)
     let place = stack([u8; 18])
-    let _ = Doors.address_of(s, &place)
-    let near = count(for i in 0..connections_most where own.all[i].is_there and own.all[i].place[0..16] == place[0..16])
-    let free = first(for i in 0..connections_most where not own.all[i].is_there { i }) else connections_most
-    if free >= connections_most or (near >= near_most and not is_own(place)) {
-      Os.close_socket(s = s)
-      continue
+    let _ = Doors.address_of(socket, &place)
+    if (count_near(&own, place) >= near_most and not is_own(place)) or not take_in(&own, socket, place, now) {
+      Os.close_socket(s = socket)
     }
-    let session = Relays.meet(&own.relay, now) else {
-      Os.close_socket(s = s)
-      continue
-    }
-    let c = &own.all[free]
-    c.is_there = true
-    c.socket = s
-    c.session = session
-    c.sort = .unknown
-    c.place = place
-    c.asked_count = 0
-    c.front_count = 0
-    c.left = 0
-    c.control_count = 0
-    c.sent_count = 0
-    c.frame = 0
-    c.ends = false
   }
+}
+
+positional fn take_in(own: &Room, socket: u64, place: [u8; 18], now: Timers.Reading) -> bool {
+  let s = Relays.meet(&own.host, now) else { return false }
+  let c = &own.all[s] else { return false }
+  let near = &own.nears[s] else { return false }
+  if not Watches.add(&own.watch, socket, s, false) {
+    Relays.part(&own.host, s)
+    return false
+  }
+  near.is_there = true
+  near.place = place
+  c.is_there = true
+  c.socket = socket
+  c.sends = false
+  c.sort = .unknown
+  c.asked_count = 0
+  c.front_count = 0
+  c.left = 0
+  c.control_count = 0
+  c.sent_count = 0
+  c.frame = 0
+  c.ends = false
+  return true
+}
+
+// How many connections from the same place as [place] have not shown yet that they belong to a circle. One who has IPv6
+// has all addresses with the same first half.
+positional fn count_near(own: &Room, place: [u8; 18]) -> u64 {
+  let is_v4 = place[0..12] == own_v4[0..12]
+  let some: u64 in 0..=16 = if is_v4 then 16 else 8
+  return count(for s in 0..u32(length(own.nears)) where (own.nears[s].is_there
+      and own.nears[s].place[0..some] == place[0..some]
+      and not Relays.is_member(&own.host, s)
+      else false))
 }
 
 // Whether [place], an address as [Doors.address_of] writes it, is one of this machine: ::1, or 127.x.x.x as IPv6 has it.
@@ -449,17 +565,35 @@ example {
   not is_own(far) and not is_own(near)
 }
 
-positional fn hang_up(own: &Room, i: u32 in 0..connections_most) {
-  let c = &own.all[i]
-  Relays.part(&own.relay, c.session & 31)
+positional fn hang_up(own: &Room, i: u32) {
+  let c = &own.all[i] else { return }
+  if not c.is_there { return }
+  Relays.part(&own.host, i)
+  Watches.remove(&own.watch, c.socket)
   Os.close_socket(s = c.socket)
   c.is_there = false
+  if let near = &own.nears[i] { near.is_there = false }
+}
+
+// Sends what waits for the connection [i], ends it if it is over, and has the watch tell when more can go.
+positional fn settle(own: &Room, i: u32, now: Timers.Reading) {
+  let c = &own.all[i] else { return }
+  if not c.is_there { return }
+  flush(&own, i)
+  if c.ends or Relays.is_over(&own.host, i, now) {
+    hang_up(&own, i)
+    return
+  }
+  let sends = has_more(&own, i)
+  if sends == c.sends { return }
+  c.sends = sends
+  Watches.change(&own.watch, c.socket, i, sends)
 }
 
 // ---- What comes in
 
-positional fn read_from(own: &Room, i: u32 in 0..connections_most, now: Timers.Reading, clock: Instants.Instant) {
-  let c = &own.all[i]
+positional fn read_from(own: &Room, i: u32, now: Timers.Reading, clock: Instants.Instant) {
+  let c = &own.all[i] else { return }
   for _ in 0..8 {
     let got = Os.receive(s = c.socket, to = &own.room)
     if got < 0 and Os.unfinished() { return }
@@ -472,14 +606,8 @@ positional fn read_from(own: &Room, i: u32 in 0..connections_most, now: Timers.R
   }
 }
 
-positional fn take_bytes(
-  own: &Room,
-  i: u32 in 0..connections_most,
-  bytes: [u8],
-  now: Timers.Reading,
-  clock: Instants.Instant,
-) {
-  let c = &own.all[i]
+positional fn take_bytes(own: &Room, i: u32, bytes: [u8], now: Timers.Reading, clock: Instants.Instant) {
+  let c = &own.all[i] else { return }
   var rest = bytes
   if c.sort == .unknown {
     // The first message of a handshake has 65 bytes, so its first byte is 0. A page begins with `GET `.
@@ -488,7 +616,7 @@ positional fn take_bytes(
     if c.sort == .unknown { rest = take_request(&c, rest) }
   }
   if c.sort == .plain {
-    Relays.feed(&own.relay, c.session & 31, rest, now, clock)
+    Relays.feed(&own.host, i, rest, now, clock)
     return
   }
   while length(rest) > 0 and not c.ends bound 65537 else { return } {
@@ -585,16 +713,10 @@ example { gets_all(8000, 16384) and gets_all(8000, 20) and gets_all(5000, u32(le
 
 positional fn mask_of(c: Connection, k: u64) -> u8 { return c.front[(c.turn + k) & 3] }
 
-positional fn take_part(
-  own: &Room,
-  i: u32 in 0..connections_most,
-  bytes: [u8],
-  now: Timers.Reading,
-  clock: Instants.Instant,
-) {
-  let c = &own.all[i]
+positional fn take_part(own: &Room, i: u32, bytes: [u8], now: Timers.Reading, clock: Instants.Instant) {
+  let c = &own.all[i] else { return }
   match c.kind {
-    bytes, more { Relays.feed(&own.relay, c.session & 31, bytes, now, clock) }
+    bytes, more { Relays.feed(&own.host, i, bytes, now, clock) }
     ping {
       for k in 0..length(bytes) {
         let place = c.control_count
@@ -619,13 +741,12 @@ positional fn take_part(
 
 // ---- What goes out
 
-positional fn has_more(own: Room, i: u32 in 0..connections_most) -> bool {
-  return own.all[i].sent_count > 0 or length(Relays.waiting(own.relay, own.all[i].session & 31)) > 0
+positional fn has_more(own: &Room, i: u32) -> bool {
+  return (own.all[i].sent_count > 0 else false) or length(Relays.waiting(&own.host, i)) > 0
 }
 
-positional fn flush(own: &Room, i: u32 in 0..connections_most) {
-  let c = &own.all[i]
-  let s = c.session & 31
+positional fn flush(own: &Room, i: u32) {
+  let c = &own.all[i] else { return }
   for _ in 0..64 {
     if c.sent_count > 0 {
       let done = Os.send(s = c.socket, bytes = c.sent[0..c.sent_count])
@@ -639,7 +760,7 @@ positional fn flush(own: &Room, i: u32 in 0..connections_most) {
       c.sent_count = min(left, 256)
       continue
     }
-    let out = Relays.waiting(own.relay, s)
+    let out = Relays.waiting(&own.host, i)
     if length(out) == 0 { return }
     if c.sort == .web and c.frame == 0 {
       // As much as is there goes as one frame.
@@ -657,7 +778,7 @@ positional fn flush(own: &Room, i: u32 in 0..connections_most) {
       if not Os.unfinished() { c.ends = true }
       return
     }
-    Relays.went(&own.relay, s, u64(done))
+    Relays.went(&own.host, i, u64(done))
     if c.sort == .web { c.frame = sat(c.frame - u64(done)) }
   }
 }

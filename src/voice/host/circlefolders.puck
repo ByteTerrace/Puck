@@ -1,0 +1,876 @@
+/// What a host keeps of one circle, in a folder that no other circle shares. So a circle moves to another host with its
+/// folder, and what goes wrong with one stays there (`spec/voice.md`).
+///
+///     circles/<number>/state            who may come in, which groups there are, invitations
+///                      groups/<id>-<n>      what a group said from its entry n on, one behind the other
+///                      groups/<id>-<n>.at   where each of them begins, which can be made again
+///                      mail/<device>-<n>
+///                      files/<name>
+///                      packages/<device>-<n>
+///
+/// An entry is on the disk before [append] says so. Nothing else of the circle is written for it. What a loss of power
+/// cuts short at the end of a group nobody has heard of, and [load] lets it go.
+module CircleFolders
+import Arenas
+import BitSets
+import CircleWire
+import FileSystem
+import Lists
+import MlsWires
+import Services
+import Sha256
+import Supplies
+import Surroundings
+import SystemErrors
+import Texts
+import Views
+import WholeFiles
+
+export const packages_most: u32 = 4
+export const package_room: u32 = 1280
+export const strangers_most: u32 = 8
+/// Who of a circle can be there at once: each device, and who waits at the door.
+export const there_most: u32 = CircleWire.devices_most + strangers_most
+/// Pieces of mail that wait for one device.
+export const mail_most: u64 = 64
+
+export struct Slot { count: u32 in 0..=package_room = 0 bytes: [u8; package_room] }
+
+/// A device that may come in.
+export struct Known {
+  is_there: bool = false
+  key: [u8; 65]
+  name: [u8; 16]
+  /// The numbers of the first piece of mail that waits and of the next one.
+  mail_first: u64 = 1
+  mail_next: u64 = 1
+}
+
+/// A group: its epoch, its members by their places in [Circle.known], and how far it is.
+export struct Group {
+  is_there: bool = false
+  id: [u8; 16]
+  epoch: u64 = 0
+  members: BitSets.Set(CircleWire.devices_most)
+  root: CircleWire.Mark                        /// The mark of the entry that began the epoch, and of the last one.
+  mark: CircleWire.Mark
+  last: u64 = 0                                /// The number of the last entry, and of the first one that is kept.
+  first: u64 = 1
+  part: u64 = 1                                /// The first number of the newest part, how many parts there are,
+  parts: u32 = 0
+  size: u64 = 0                                /// and the bytes of the newest one and of the others.
+  older: u64 = 0
+  /// The entry that changed the group last, and what was so before it. The state is written ahead of that entry, so a
+  /// start that does not find it goes back to this.
+  changed: u64 = 0
+  epoch_before: u64 = 0
+  root_before: CircleWire.Mark
+  members_before: BitSets.Set(CircleWire.devices_most)
+}
+
+export struct Invited { is_there: bool = false name: [u8; 16] ends: u64 = 0 note: [u8; 32] }
+
+export struct Stranger {
+  is_there: bool = false
+  since: u64 = 0
+  key: [u8; 65]
+  name: [u8; 16]
+  proof: [u8; 32]
+  package: Slot
+}
+
+/// A circle that is in use. Zeros are none.
+export struct Circle {
+  id: [u8; 16]
+  known: [Known; CircleWire.devices_most]
+  groups: [Group; CircleWire.groups_most]
+  invited: [Invited; CircleWire.invitations_most]
+  strangers: [Stranger; strangers_most]                 /// At the door. They ask again after a start of the host.
+  kept: u64 = 0                                         /// The bytes of files and mail,
+  words: u64 = 0                                        /// and those of all groups.
+  trouble: WholeFiles.Trouble                           /// Why it cannot be opened, or why something new is not kept.
+  cannot_keep: bool = false
+  there: [u32; there_most]                              /// The sessions that are in it or at its door.
+  there_count: u32 in 0..=there_most = 0
+}
+
+/// Where the circles of a host lie, and room to work in.
+export struct Desk {
+  folder: [u8; 256]
+  folder_count: u32 in 0..=256 = 0
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  path: [u8; 512]
+  more: [u8; 512]
+  text: [u8; 65536]
+  state: [u8; 524288]
+}
+
+// ---- Paths
+
+// The path of [part] in the folder of [c], with a NUL behind it that is not counted. [name] goes behind it in
+// hexadecimal, then [number] if it is not 0, then [ending].
+positional fn path_of(d: Desk, c: Circle, part: [u8], name: [u8], number: u64, ending: [u8], to: &[u8; 512]) -> [u8] {
+  let w = stack(Texts.Writer(to = to))
+  write_folder(&w, d, c.id)
+  w.write("/")
+  w.write(part)
+  if length(name) > 0 {
+    w.write("/")
+    w.write_hex(name)
+  }
+  if number > 0 {
+    w.write("-")
+    w.write_number(number)
+  }
+  w.write(ending)
+  return closed(&w)
+}
+
+positional fn write_folder(w: &Texts.Writer, d: Desk, id: [u8; 16]) {
+  w.write(d.folder[0..d.folder_count])
+  w.write("/circles/")
+  w.write_hex(id)
+}
+
+// What [w] has, and a NUL behind it. Nothing if that had no room.
+positional fn closed(w: &Texts.Writer) -> [u8] {
+  w.write("\0")
+  let all = w.written() else { return "" }
+  return all[0..length(all) - 1] else ""
+}
+
+// The same bytes with the NUL, as the system takes them.
+positional fn with_nul(path: [u8], room: [u8; 512]) -> [u8] { return room[0..length(path) + 1] else "\0" }
+
+positional fn note(c: &Circle, why: SystemErrors.Failure, name: [u8]) {
+  WholeFiles.say(&c.trouble, if why.kind == .absent then .strange else .closed, why.code, name)
+}
+
+// ---- Which circles there are
+
+/// Whether a circle with the number [id] lies here. `none` says that the system does not tell.
+export positional fn is_there(d: &Desk, id: [u8; 16]) -> bool? {
+  let w = stack(Texts.Writer(to = &d.path))
+  write_folder(&w, d, id)
+  let why = stack(SystemErrors.Failure)
+  let kind = FileSystem.kind_of(closed(&w), &why) else { return none }
+  return kind == .folder
+}
+
+/// Calls [f] with the number of each circle that lies here. Returns `false` if the system does not give them all.
+export fn each(d: &Desk, f: fn(id: [u8; 16])) -> bool {
+  let w = stack(Texts.Writer(to = &d.path))
+  w.write(d.folder[0..d.folder_count])
+  w.write("/circles")
+  let path = closed(&w)
+  let why = stack(SystemErrors.Failure)
+  let kind = FileSystem.kind_of(path, &why) else { return false }
+  if kind == .absent { return true }
+  d.arena.reset(0)
+  d.room.open(&d.arena.source)
+  let all = stack(Lists.List(FileSystem.Entry))
+  let is_whole = FileSystem.list(path, &d.room, &all, &why)
+  let id = stack([u8; 16])
+  for one in all.used() {
+    if one.kind == .folder and Texts.read_hex(text = Texts.last_part(one.path, '/'), to = &id) { f(id = id) }
+  }
+  return is_whole
+}
+
+// ---- The state
+
+const magic: [u8] = "puck circle 1\n"
+
+/// Writes who may come in and which groups there are. What the groups said is in files of its own, and how far these go
+/// shows there: what stands here of that is the least that has to be there.
+export positional fn save(d: &Desk, c: &Circle) -> bool {
+  let w = stack(MlsWires.Writer(to = &d.state))
+  w.put(magic)
+  for i in 0..CircleWire.devices_most {
+    let one = &c.known[i]
+    if not one.is_there { continue }
+    w.put8(1)
+    w.put16(u16(i))
+    w.put(one.key)
+  }
+  for i in 0..CircleWire.groups_most {
+    let one = &c.groups[i]
+    if not one.is_there { continue }
+    w.put8(2)
+    w.put16(u16(i))
+    w.put(one.id)
+    w.put64(one.epoch)
+    for word in one.members.words { w.put64(word) }
+    CircleWire.put_mark(&w, one.root)
+    w.put64(one.last)
+    w.put64(one.first)
+    w.put64(one.part)
+    w.put64(one.changed)
+    w.put64(one.epoch_before)
+    CircleWire.put_mark(&w, one.root_before)
+    for word in one.members_before.words { w.put64(word) }
+  }
+  for i in 0..CircleWire.invitations_most {
+    let one = &c.invited[i]
+    if not one.is_there { continue }
+    w.put8(3)
+    w.put(one.name)
+    w.put64(one.ends)
+    w.put(one.note)
+  }
+  let path = path_of(d, c, "state", "", 0, "", &d.path)
+  let is_kept = not w.is_full and Surroundings.keep_file(with_nul(path, d.path), w.written(), .stored)
+  if not is_kept { WholeFiles.say(&c.trouble, .full, Surroundings.why_not(), "state") }
+  c.cannot_keep = not is_kept
+  return is_kept
+}
+
+positional fn read_state(c: &Circle, bytes: [u8]) -> bool {
+  let all = stack(MlsWires.Reader(rest = bytes))
+  if all.take(length(magic)) != magic { return false }
+  while length(all.rest) > 0 and not all.is_bad bound 4096 else { return false } {
+    match all.take8() {
+      1 {
+        let one = &c.known[all.take16()] else { return false }
+        one = Known(is_there = true)
+        CircleWire.copy_field(&one.key, all.take(65))
+        CircleWire.name_of(one.key, &one.name)
+      }
+      2 {
+        let one = &c.groups[all.take16()] else { return false }
+        one = Group(is_there = true)
+        CircleWire.copy_field(&one.id, all.take(16))
+        one.epoch = all.take64()
+        for k in 0..length(one.members.words) { one.members.words[k] = all.take64() }
+        one.root = CircleWire.take_mark(&all)
+        one.last = all.take64()
+        one.first = all.take64()
+        one.part = max(all.take64(), 1)
+        one.changed = all.take64()
+        one.epoch_before = all.take64()
+        one.root_before = CircleWire.take_mark(&all)
+        for k in 0..length(one.members_before.words) { one.members_before.words[k] = all.take64() }
+      }
+      3 {
+        let name = all.take(16)
+        let ends = all.take64()
+        let note = all.take(32)
+        for i in 0..CircleWire.invitations_most {
+          if c.invited[i].is_there { continue }
+          c.invited[i].is_there = true
+          c.invited[i].ends = ends
+          CircleWire.copy_field(&c.invited[i].name, name)
+          CircleWire.copy_field(&c.invited[i].note, note)
+          break
+        }
+      }
+      else { all.is_bad = true }
+    }
+  }
+  return not all.is_bad
+}
+
+/// Keeps [bytes] in [s] if they fit.
+export positional fn put_slot(s: &Slot, bytes: [u8]) {
+  if length(bytes) > package_room { return }
+  Views.copy(to = &s.bytes, from = bytes)
+  s.count = u32(length(bytes))
+}
+
+/// Reads the circle [id] into [c]. If that cannot be, [Circle.trouble] says why, and nothing was changed.
+export positional fn load(d: &Desk, c: &Circle, id: [u8; 16]) -> bool {
+  c = Circle(id = id)
+  let path = path_of(d, c, "state", "", 0, "", &d.path)
+  let got = WholeFiles.read(with_nul(path, d.path), &d.state)
+  if got.found != .there {
+    let why: WholeFiles.Why = match got.found {
+      closed { .closed }
+      none { .orphan }
+      else { .strange }
+    }
+    WholeFiles.say(&c.trouble, why, got.code, "state")
+    return false
+  }
+  if not read_state(&c, d.state[0..got.count] else "") {
+    WholeFiles.say(&c.trouble, .strange, 0, "state")
+    return false
+  }
+  for g in 0..CircleWire.groups_most {
+    if not c.groups[g].is_there { continue }
+    if not recover(&d, &c, g) { return false }
+    c.words = sat(c.words + c.groups[g].size + c.groups[g].older)
+  }
+  return each_file(d = &d, c = &c, part = "files", f = (_, size) { c.kept = sat(c.kept + size) })
+      and each_file(d = &d, c = &c, part = "mail", f = (at, size) { take_piece(&c, at, size) })
+}
+
+// Notes that a piece of mail lies at [path].
+positional fn take_piece(c: &Circle, path: [u8], size: u64) {
+  c.kept = sat(c.kept + size)
+  let file = Texts.last_part(path, '/')
+  let name = stack([u8; 16])
+  if length(file) < 34 or not Texts.read_hex(text = file[0..32], to = &name) { return }
+  let number = Texts.parse_u64(text = file[33..]) else { return }
+  for i in 0..CircleWire.devices_most {
+    let one = &c.known[i]
+    if not one.is_there or one.name != name { continue }
+    one.mail_first = if one.mail_first == one.mail_next then number else min(one.mail_first, number)
+    one.mail_next = max(one.mail_next, sat(number + 1))
+  }
+}
+
+/// Begins a circle with the number [id] that has nobody yet. [save] makes it.
+export positional fn begin(c: &Circle, id: [u8; 16]) { c = Circle(id = id) }
+
+// Calls [f] with the path of each file in the folder [part] of [c] and its bytes.
+fn each_file(d: &Desk, c: &Circle, part: [u8], f: fn(path: [u8], size: u64)) -> bool {
+  let path = path_of(d, c, part, "", 0, "", &d.path)
+  let why = stack(SystemErrors.Failure)
+  let kind = FileSystem.kind_of(path, &why) else {
+    note(&c, why, part)
+    return false
+  }
+  if kind == .absent { return true }
+  d.arena.reset(0)
+  d.room.open(&d.arena.source)
+  let all = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list(path, &d.room, &all, &why) {
+    note(&c, why, part)
+    return false
+  }
+  let seen = stack(Services.Seen)
+  for one in all.used() {
+    if one.kind == .file and FileSystem.look_at(one.path, false, &seen, &why) { f(path = one.path, size = seen.size) }
+  }
+  return true
+}
+
+// ---- What the groups said
+
+// A group writes into parts, each a file of its own, so that the oldest can go when a circle has too much. In front of a
+// part stands the number of its first entry, that of the part before it, and the mark up to there.
+const part_front: u32 = 40
+const part_magic: [u8] = "puckpart"
+
+// In front of an entry: how many bytes it has, its number, the second in which it came, and the mark up to it.
+const entry_front: u32 = 36
+
+/// The mark of a group up to the entry with this [number], from the mark [before] it. Who has the same mark has the
+/// same entries, from the first one on. It finds what was damaged or comes from an older copy, and is no secret.
+export positional fn mark_of(before: CircleWire.Mark, number: u64, seconds: u64, message: [u8]) -> CircleWire.Mark {
+  let digest = stack([u8; 32])
+  Sha256.hash(data = message, out = digest)
+  return CircleWire.next_mark(before, number, seconds, digest)
+}
+
+struct Entry { count: u32 in 0..=CircleWire.entry_most = 0 number: u64 = 0 seconds: u64 = 0 mark: CircleWire.Mark }
+
+positional fn front_at(file: &FileSystem.File, at: u64, number: u64) -> Entry? {
+  let why = stack(SystemErrors.Failure)
+  let bytes = stack([u8; entry_front])
+  if FileSystem.read_at(&file, at, &bytes, &why) != entry_front { return none }
+  let r = stack(MlsWires.Reader(rest = bytes))
+  let count = r.take32()
+  if count > CircleWire.entry_most or r.take64() != number { return none }
+  let seconds = r.take64()
+  return Entry(count = count, number = number, seconds = seconds, mark = CircleWire.take_mark(&r))
+}
+
+// Reads the entry at [at] into [to], if it is whole and follows on the mark [before].
+positional fn entry_at(
+  file: &FileSystem.File,
+  at: u64,
+  number: u64,
+  before: CircleWire.Mark,
+  to: &[u8; 65536],
+) -> Entry? {
+  let why = stack(SystemErrors.Failure)
+  let e = front_at(&file, at, number) else { return none }
+  let some = FileSystem.read_at(&file, sat(at + entry_front), &to[0..e.count], &why) else { return none }
+  if some != e.count or mark_of(before, number, e.seconds, to[0..e.count]) != e.mark { return none }
+  return e
+}
+
+positional fn behind(at: u64, e: Entry) -> u64 { return sat(at + entry_front + e.count) }
+
+// A part that is open.
+struct Roll {
+  data: FileSystem.File
+  places: FileSystem.File
+  has_places: bool = false
+  first: u64 = 1
+  previous: u64 = 0                            // The first number of the part before, or 0.
+  mark: CircleWire.Mark                        // Up to the entry before the first one.
+}
+
+positional fn open_roll(
+  d: &Desk,
+  c: Circle,
+  id: [u8; 16],
+  first: u64,
+  how: Services.Use,
+  r: &Roll,
+  why: &SystemErrors.Failure,
+) -> bool {
+  r = Roll(first = first)
+  why = SystemErrors.Failure()
+  if not FileSystem.open(&r.data, path_of(d, c, "groups", id, first, "", &d.path), how, &why) { return false }
+  let bytes = stack([u8; part_front])
+  let q = stack(MlsWires.Reader(rest = bytes))
+  if FileSystem.read_at(&r.data, 0, &bytes, &why) == part_front and q.take(8) == part_magic and q.take64() == first {
+    r.previous = q.take64()
+    r.mark = CircleWire.take_mark(&q)
+    let path = path_of(d, c, "groups", id, first, ".at", &d.path)
+    let more = stack(SystemErrors.Failure)
+    r.has_places = FileSystem.open(&r.places, path, how, &more)
+        or (how == .goes_on and more.kind == .absent and FileSystem.open(&r.places, path, .creates, &more))
+    return true
+  }
+  let _ = FileSystem.close(&r.data, &why)
+  return false
+}
+
+positional fn close_roll(r: &Roll) {
+  let why = stack(SystemErrors.Failure)
+  if r.has_places { let _ = FileSystem.close(&r.places, &why) }
+  let _ = FileSystem.close(&r.data, &why)
+}
+
+positional fn place_of(r: &Roll, number: u64) -> u64? {
+  let why = stack(SystemErrors.Failure)
+  let bytes = stack([u8; 8])
+  let i = number - r.first else { return none }
+  if i == 0 { return part_front }
+  if not r.has_places or FileSystem.read_at(&r.places, sat(i * 8), &bytes, &why) != 8 { return none }
+  return Views.read_big_number(bytes, 0, 8, 0u64)
+}
+
+positional fn put_place(r: &Roll, number: u64, at: u64) {
+  let why = stack(SystemErrors.Failure)
+  let bytes = stack([u8; 8])
+  Views.write_big_number(bytes, 0, 8, at)
+  let i = number - r.first else { return }
+  if r.has_places { let _ = FileSystem.write_at(&r.places, sat(i * 8), bytes, &why) }
+}
+
+// The mark up to the entry [number] as it stands in the part.
+positional fn mark_in(r: &Roll, number: u64) -> CircleWire.Mark? {
+  if sat(number + 1) == r.first { return r.mark }
+  let place = place_of(&r, number) else { return none }
+  let e = front_at(&r.data, place, number) else { return none }
+  return e.mark
+}
+
+// Finds out how far the newest part of the group [g] goes. It begins with the last entry whose place is written down, and
+// goes on from there for as long as whole ones come. So it reads all of them only where the places are gone.
+positional fn recover(d: &Desk, c: &Circle, g: u32 in 0..CircleWire.groups_most) -> bool {
+  let own = &c.groups[g]
+  let least = own.last
+  let why = stack(SystemErrors.Failure)
+  let r = stack(Roll)
+  if not open_roll(&d, c, own.id, own.part, .goes_on, &r, &why) {
+    note(&c, why, "groups")
+    return false
+  }
+  var number: u64 = sat(own.part - 1)
+  var at: u64 = part_front
+  own.mark = r.mark
+  if r.has_places {
+    var last: u64 = sat(own.part - 1 + (FileSystem.size_of(&r.places, &why) else 0) / 8)
+    while last >= own.part unbounded {
+      if let place = place_of(&r, last) {
+        if let before = mark_in(&r, sat(last - 1)) {
+          if let e = entry_at(&r.data, place, last, before, &d.text) {
+            number = last
+            at = behind(place, e)
+            own.mark = e.mark
+            break
+          }
+        }
+      }
+      last = last - 1 else { break }
+    }
+  }
+  var found: u64 = 0
+  while true unbounded {
+    let next = sat(number + 1)
+    let e = entry_at(&r.data, at, next, own.mark, &d.text) else { break }
+    number = next
+    put_place(&r, number, at)
+    at = behind(at, e)
+    own.mark = e.mark
+    found = sat(found + 1)
+  }
+  // The program can have ended before it knew that these are on the disk.
+  let is_stored = found == 0 or FileSystem.store_file(&r.data, &why)
+  let previous = r.previous
+  close_roll(&r)
+  own.last = number
+  own.size = at
+  // The host ended between the state and the entry that it was written for. Nobody has heard of either.
+  if own.changed == sat(number + 1) { go_back(&own) }
+  if not is_stored {
+    note(&c, why, "groups")
+    return false
+  }
+  // Entries of which somebody has heard are gone.
+  if number < least or not measure(&d, &c, g, previous) {
+    WholeFiles.say(&c.trouble, .strange, 0, "groups")
+    return false
+  }
+  return true
+}
+
+/// Has the group be as it was before its last change, which did not come about.
+export positional fn go_back(g: &Group) {
+  g.epoch = g.epoch_before
+  g.root = g.root_before
+  g.members.words = g.members_before.words
+  g.changed = 0
+}
+
+// Counts the older parts of a group and their bytes. All down to the first that is kept have to be there.
+positional fn measure(d: &Desk, c: &Circle, g: u32 in 0..CircleWire.groups_most, previous: u64) -> bool {
+  let own = &c.groups[g]
+  let why = stack(SystemErrors.Failure)
+  let r = stack(Roll)
+  own.parts = 1
+  own.older = 0
+  var next = previous
+  while next >= max(own.first, 1) unbounded {
+    if not open_roll(&d, c, own.id, next, .reads, &r, &why) { return false }
+    own.older = sat(own.older + (FileSystem.size_of(&r.data, &why) else 0))
+    own.parts = sat(own.parts + 1)
+    let is_before = r.previous < next
+    next = r.previous
+    close_roll(&r)
+    if not is_before { return false }
+  }
+  return true
+}
+
+// Makes the files of a part that begins with the entry [first].
+positional fn make_roll(
+  d: &Desk,
+  c: &Circle,
+  id: [u8; 16],
+  first: u64,
+  previous: u64,
+  mark: CircleWire.Mark,
+  over: FileSystem.Over,
+) -> bool {
+  let why = stack(SystemErrors.Failure)
+  let how = FileSystem.How(over = over, rights = .private)
+  let w = stack(MlsWires.Writer(to = stack([u8; part_front])))
+  w.put(part_magic)
+  w.put64(first)
+  w.put64(previous)
+  CircleWire.put_mark(&w, mark)
+  let is_made = FileSystem.write(path_of(d, c, "groups", id, first, "", &d.path), w.written(), .stored, how, &why)
+      and FileSystem.write(path_of(d, c, "groups", id, first, ".at", &d.path), "", .stored, how, &why)
+  if not is_made { WholeFiles.say(&c.trouble, .full, why.code, "groups") }
+  return is_made
+}
+
+/// Makes the first file of the group [g], whose number and [Group.part] and mark are set. One of that name that is
+/// there already has the words of others, and is left alone.
+export positional fn begin_group(d: &Desk, c: &Circle, g: u32 in 0..CircleWire.groups_most) -> bool {
+  let own = &c.groups[g]
+  own.parts = 1
+  own.first = own.part
+  own.size = part_front
+  return make_roll(&d, &c, own.id, own.part, 0, own.mark, .nothing)
+}
+
+/// Has the group [g] go on in a new part behind its last entry. [save] has to come next, which makes it count: a part
+/// that the state does not name was never in use.
+export positional fn begin_part(d: &Desk, c: &Circle, g: u32 in 0..CircleWire.groups_most) -> bool {
+  let own = &c.groups[g]
+  let first = own.last + 1 else { return false }
+  if first == own.part { return true }
+  if not make_roll(&d, &c, own.id, first, own.part, own.mark, .anything) { return false }
+  own.older = sat(own.older + own.size)
+  own.parts = sat(own.parts + 1)
+  own.part = first
+  own.size = part_front
+  return true
+}
+
+/// Lets go of the oldest part of the group [g], if that is not the newest one as well. Who did not have it yet has to
+/// be let in anew.
+export positional fn drop_part(d: &Desk, c: &Circle, g: u32 in 0..CircleWire.groups_most) -> bool {
+  let own = &c.groups[g]
+  let why = stack(SystemErrors.Failure)
+  let r = stack(Roll)
+  var oldest = own.part
+  var next = own.part
+  var follower = own.part
+  while true unbounded {
+    if not open_roll(&d, c, own.id, next, .reads, &r, &why) { return false }
+    let previous = r.previous
+    let size = FileSystem.size_of(&r.data, &why) else 0
+    close_roll(&r)
+    oldest = next
+    if previous < max(own.first, 1) or previous >= next {
+      if oldest == own.part { return false }
+      let was = own.first
+      own.first = follower
+      if not save(&d, &c) {
+        own.first = was
+        return false
+      }
+      own.older = sat(own.older - size)
+      own.parts = sat(own.parts - 1)
+      c.words = sat(c.words - size)
+      let _ = FileSystem.remove(path_of(d, c, "groups", own.id, oldest, "", &d.path), &why)
+      let _ = FileSystem.remove(path_of(d, c, "groups", own.id, oldest, ".at", &d.path), &why)
+      return true
+    }
+    follower = next
+    next = previous
+  }
+  return false
+}
+
+/// Puts [message] behind the entries of the group [g] and returns once it is on the disk. On `false` nothing counts of
+/// it.
+export positional fn append(
+  d: &Desk,
+  c: &Circle,
+  g: u32 in 0..CircleWire.groups_most,
+  message: [u8],
+  seconds: u64,
+) -> bool {
+  let own = &c.groups[g]
+  if length(message) > CircleWire.entry_most { return false }
+  let number = own.last + 1 else { return false }
+  let mark = mark_of(own.mark, number, seconds, message)
+  let w = stack(MlsWires.Writer(to = &d.text))
+  w.put32(u32(min(length(message), CircleWire.entry_most)))
+  w.put64(number)
+  w.put64(seconds)
+  CircleWire.put_mark(&w, mark)
+  w.put(message)
+  let why = stack(SystemErrors.Failure)
+  let r = stack(Roll)
+  var is_kept = not w.is_full and open_roll(&d, c, own.id, own.part, .goes_on, &r, &why)
+  if is_kept {
+    // A file that is shorter than it was is not gone on with, for that would hide what is missing.
+    let there = FileSystem.size_of(&r.data, &why) else 0
+    is_kept = there >= own.size
+        and FileSystem.write_at(&r.data, own.size, w.written(), &why)
+        and FileSystem.store_file(&r.data, &why)
+    if is_kept { put_place(&r, number, own.size) }
+    close_roll(&r)
+  }
+  if not is_kept {
+    WholeFiles.say(&c.trouble, .full, why.code, "groups")
+    c.cannot_keep = true
+    return false
+  }
+  own.last = number
+  own.mark = mark
+  own.size = sat(own.size + w.at)
+  c.words = sat(c.words + w.at)
+  c.cannot_keep = false
+  return true
+}
+
+/// What [find_mark] says: the mark, that the entry is not kept or never was, or that it cannot be read now.
+export enum Found { mark(CircleWire.Mark) gone closed }
+
+/// The mark of the group [g] up to the entry [number].
+export positional fn find_mark(d: &Desk, c: &Circle, g: u32 in 0..CircleWire.groups_most, number: u64) -> Found {
+  let own = &c.groups[g]
+  if number == own.last { return .mark(own.mark) }
+  if number > own.last or sat(number + 1) < own.first { return .gone }
+  let why = stack(SystemErrors.Failure)
+  let r = stack(Roll)
+  if not find_roll(&d, &c, g, sat(number + 1), &r, &why) { return .closed }
+  // The number before the first one of a part can lie far behind the last one of the part before it.
+  let mark: CircleWire.Mark? = mark_in(&r, number)
+  let is_hole = mark == none and r.has_places and place_of(&r, number) == none
+  close_roll(&r)
+  if let it = mark { return .mark(it) }
+  return if is_hole then .gone else .closed
+}
+
+// Opens the part in which the entry [number] has to be.
+positional fn find_roll(
+  d: &Desk,
+  c: &Circle,
+  g: u32 in 0..CircleWire.groups_most,
+  number: u64,
+  r: &Roll,
+  why: &SystemErrors.Failure,
+) -> bool {
+  let own = &c.groups[g]
+  var first = own.part
+  while true unbounded {
+    if not open_roll(&d, c, own.id, first, .reads, &r, &why) { return false }
+    if r.first <= number { return true }
+    let previous = r.previous
+    close_roll(&r)
+    if previous < max(own.first, 1) or previous >= first { return false }
+    first = previous
+  }
+  return false
+}
+
+/// Calls [f] with each entry of the group [g] behind the number [after], in their order, until it returns `false`.
+/// Returns `false` if one of them cannot be read. [find_mark] says first whether there is one with that number.
+export fn each_entry(
+  d: &Desk,
+  c: &Circle,
+  g: u32 in 0..CircleWire.groups_most,
+  after: u64,
+  f: fn(number: u64, seconds: u64, message: [u8]) -> bool,
+) -> bool {
+  let own = &c.groups[g]
+  let why = stack(SystemErrors.Failure)
+  let r = stack(Roll)
+  var number = sat(after + 1)
+  while number <= own.last unbounded {
+    if not find_roll(&d, &c, g, number, &r, &why) { return false }
+    let first = r.first
+    var mark: CircleWire.Mark? = mark_in(&r, sat(number - 1))
+    var at: u64? = place_of(&r, number)
+    var goes_on = true
+    while number <= own.last unbounded {
+      // A part that ends before the last entry has another one behind it.
+      let before = mark else { break }
+      let place = at else { break }
+      let e = entry_at(&r.data, place, number, before, &d.text) else { break }
+      goes_on = f(number = number, seconds = e.seconds, message = d.text[0..e.count])
+      if not goes_on { break }
+      mark = e.mark
+      at = behind(place, e)
+      number = sat(number + 1)
+    }
+    close_roll(&r)
+    if not goes_on { return true }
+    if number > own.last { return true }
+    // The next one begins another part, or cannot be read.
+    if not find_roll(&d, &c, g, number, &r, &why) { return false }
+    let is_next = r.first == number and r.first != first
+    close_roll(&r)
+    if not is_next { return false }
+  }
+  return true
+}
+
+// ---- Mail for one device
+
+/// Keeps [bytes] as the next piece of mail for the device [who], and returns its number once it is on the disk.
+export positional fn keep_mail(d: &Desk, c: &Circle, who: u32 in 0..CircleWire.devices_most, bytes: [u8]) -> u64? {
+  let to = &c.known[who]
+  let number = to.mail_next
+  let path = path_of(d, c, "mail", to.name, number, "", &d.path)
+  if not Surroundings.keep_file(with_nul(path, d.path), bytes, .stored) { return none }
+  to.mail_next = sat(number + 1)
+  c.kept = sat(c.kept + length(bytes))
+  return number
+}
+
+/// Reads the piece [number] of the mail for [who] into [to].
+export positional fn read_mail(
+  d: &Desk,
+  c: Circle,
+  who: u32 in 0..CircleWire.devices_most,
+  number: u64,
+  to: &[u8],
+) -> WholeFiles.Read {
+  let path = path_of(d, c, "mail", c.known[who].name, number, "", &d.path)
+  return WholeFiles.read(with_nul(path, d.path), &to)
+}
+
+/// Lets go of the mail for [who] up to [number].
+export positional fn drop_mail(d: &Desk, c: &Circle, who: u32 in 0..CircleWire.devices_most, number: u64) {
+  let to = &c.known[who]
+  let why = stack(SystemErrors.Failure)
+  let seen = stack(Services.Seen)
+  while to.mail_first <= number and to.mail_first < to.mail_next bound 4096 else { return } {
+    let path = path_of(d, c, "mail", to.name, to.mail_first, "", &d.path)
+    if FileSystem.look_at(path, false, &seen, &why) { c.kept = sat(c.kept - seen.size) }
+    let _ = FileSystem.remove(path, &why)
+    to.mail_first = sat(to.mail_first + 1)
+  }
+}
+
+// ---- Packages, by which others begin a group with a device that is away
+
+/// Keeps [bytes] as a package of the device [who], if it has not as many there as it can have.
+export positional fn leave_package(d: &Desk, c: &Circle, who: u32 in 0..CircleWire.devices_most, bytes: [u8]) -> bool {
+  let why = stack(SystemErrors.Failure)
+  let how = FileSystem.How(over = .nothing, rights = .private)
+  for k in 1..=packages_most {
+    let path = path_of(d, c, "packages", c.known[who].name, k, "", &d.path)
+    if FileSystem.write(path, bytes, .stored, how, &why) { return true }
+    if why.kind != .there_already { return false }
+  }
+  return false
+}
+
+/// Takes a package of the device [who] into [to], and returns how many bytes it has. Nobody gets the same one again.
+export positional fn take_package(d: &Desk, c: &Circle, who: u32 in 0..CircleWire.devices_most, to: &[u8]) -> u64? {
+  let why = stack(SystemErrors.Failure)
+  for k in 1..=packages_most {
+    let path = path_of(d, c, "packages", c.known[who].name, k, "", &d.path)
+    let got = WholeFiles.read(with_nul(path, d.path), &to)
+    if got.found == .there and FileSystem.remove(path, &why) { return got.count }
+  }
+  return none
+}
+
+// ---- Files, which only the devices can read
+
+/// Puts [bytes] at the byte [at] of the file [name]. The first part makes it, nobody writes over one that is there, and
+/// each part has to begin where the last one ended. The [last] one is on the disk with all before it when this returns.
+export positional fn store_part(d: &Desk, c: &Circle, name: [u8], at: u64, bytes: [u8], last: bool) -> bool {
+  let why = stack(SystemErrors.Failure)
+  let path = path_of(d, c, "files", name, 0, "", &d.path)
+  if length(name) != 16 or path == "" { return false }
+  let file = stack(FileSystem.File)
+  if at == 0 {
+    let how = FileSystem.How(over = .nothing, rights = .private)
+    if not FileSystem.write(path, bytes, if last then .stored else .visible, how, &why) { return false }
+  } else {
+    if not FileSystem.open(&file, path, .goes_on, &why) { return false }
+    let is_right = (FileSystem.size_of(&file, &why) else greatest(u64)) == at
+        and FileSystem.write_at(&file, at, bytes, &why)
+        and (not last or FileSystem.store_file(&file, &why))
+    let _ = FileSystem.close(&file, &why)
+    if not is_right { return false }
+  }
+  c.kept = sat(c.kept + length(bytes))
+  return true
+}
+
+/// A part of a file: how many bytes came, and how many the whole file has.
+export struct Part { count: u64 = 0 total: u64 = 0 }
+
+/// Reads what the file [name] has from [at] on into [to]. A file that is not there has no bytes.
+export positional fn load_part(d: &Desk, c: Circle, name: [u8], at: u64, to: &[u8]) -> Part {
+  let why = stack(SystemErrors.Failure)
+  let file = stack(FileSystem.File)
+  if length(name) != 16 or not FileSystem.open(&file, path_of(d, c, "files", name, 0, "", &d.path), .reads, &why) {
+    return Part()
+  }
+  let total = FileSystem.size_of(&file, &why) else 0
+  let count = FileSystem.read_at(&file, at, &to, &why) else 0
+  let _ = FileSystem.close(&file, &why)
+  return Part(count = count, total = total)
+}
+
+/// Takes away the files to which nothing came since the second [before].
+export positional fn drop_files(d: &Desk, c: &Circle, before: u64) {
+  let seen = stack(Services.Seen)
+  let end = i64(before) else { return }
+  let _ = each_file(d = &d, c = &c, part = "files", f = (path, size) {
+    let why = stack(SystemErrors.Failure)
+    if FileSystem.look_at(path, false, &seen, &why) and seen.written / 1000000000 < end {
+      if FileSystem.remove(path, &why) { c.kept = sat(c.kept - size) }
+    }
+  })
+}

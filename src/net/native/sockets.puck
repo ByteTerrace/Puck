@@ -3,6 +3,7 @@
 module Sockets
 import Durations
 import Os
+import Symbols
 import Texts
 import Timers
 
@@ -19,7 +20,7 @@ unsafe {
 unsafe fn library() -> ptr { return if Os.system == "win" then "ws2_32.dll" else "libc.so.6" }
 
 /// The function [name] of the library of the system that has its sockets, or null.
-export unsafe fn net(name: ptr) -> ptr { return Os.symbol(library = library(), name = name) }
+export unsafe fn net(name: ptr) -> ptr { return Symbols.find(library(), name) }
 
 /// The number by which that library knows the socket [s] of [Os]: on Linux a handle is one more than the descriptor.
 export positional fn own(s: u64) -> u64 { return if Os.system == "win" then s else wrap(s - 1) }
