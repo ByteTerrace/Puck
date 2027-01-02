@@ -2021,8 +2021,8 @@ export fn view(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
       })
     })
     if model.data.is_open { data_of(&ui, model.data) }
-    if model.looks.is_open { looks_of(&ui, model.looks) }
     if model.panel.is_asked { question_of(&ui, model.panel) } else if model.dialog != .nothing { dialog_of(&ui, model) }
+    if model.looks.is_open { looks_of(&ui, model.looks) }
   })
   ui.on_key(.f6, .hold)
 }
