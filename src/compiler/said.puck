@@ -755,7 +755,7 @@ const rules: [[u8]; Code] = [
   W006 = "A world needs `cpu` and `gpu` budgets, and a node needs a size for each pool.",
   W007 = "Specify each budget item in `B`, `KiB`, `MiB` or `GiB`.",
   W008 = "World modules reach the host through the node and cannot import native code.",
-  W009 = "Choose a node platform with `os windows`, `os linux`, `os web` or `os uefi`.",
+  W009 = "Choose a node platform with `os windows`, `os linux`, `os web`, `os uefi` or `os android`.",
   W010 = "A node's `entry` instance must export `run`.",
   W011 = "A node's world and retiring plan limits must each be in `1..=65536`.",
   W012 = "Bind each required interface once to a module that implements it or to a named image of that module.",

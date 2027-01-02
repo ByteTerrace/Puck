@@ -195,7 +195,7 @@ A mismatch [prevents linking](image.md#6-what-the-host-refuses) (`PKM23`).
 off        field
 0          32   hash: SHA-256(tag("puck.host.v1") ‖ entries)
 32         u32  version = 1
-36         u32  platform: 1 Windows, 2 Linux, 3 a page of the web, 4 UEFI
+36         u32  platform: 1 Windows, 2 Linux, 3 a page of the web, 4 UEFI, 5 Android
 40         u32  processor: 1 x86-64, 2 arm64, 3 web (spec/plan.md §3)
 44         u32  page size = 4096
 48         u32  capabilities: bit 0 'maps code'

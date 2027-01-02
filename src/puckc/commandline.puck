@@ -901,9 +901,9 @@ export const verb_emulate: [u8] = "emulate"
 const verb_package: [u8] = "package"
 const opt_platform_package: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
-  value = "windows|linux|uefi",
+  value = "windows|linux|android|uefi",
   kind = .choice,
-  says = "Build a portable x86-64 game for this system, or for a machine that starts it with no system.",
+  says = "Build a portable game for this system, or for a machine that starts it with no system.",
 )
 
 /// The names of the commands, in the order of the general and compiler help pages.
@@ -1108,7 +1108,7 @@ export positional fn with_command(
       name = verb_package,
       operands = "<folder>",
       summary = "Build a game that runs without puckc, and start nothing.",
-      details = "Give --platform and a new --out directory. The portable store is under run in that directory, with its launcher. For UEFI the folder there that ends in -uefi holds what goes onto a FAT32 drive.",
+      details = "Give --platform and a new --out directory. The portable store is under run in that directory, with its launcher. For UEFI the folder there that ends in -uefi holds what goes onto a FAT32 drive. For Android the store has no launcher, because an app starts its host.",
       least = 1,
       most = 1,
       options = [opt_platform_package, opt_out],

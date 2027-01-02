@@ -2,3 +2,4 @@
 module LinuxCallsArm64 implements LinuxCalls
 
 export fn futex() -> i64 { return 98 }
+export fn directory_only() -> i32 { return 0x4000 }

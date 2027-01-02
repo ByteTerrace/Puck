@@ -18,7 +18,7 @@ export const rel_codes_end = 100
 /// Whom the code is for that runs here.
 export fn processor() -> Processors.Processor {
   if Os.system == "web" { return .web }
-  return if Os.system == "uefi" and not Cpu.is_there() then .arm64 else .x86_64
+  return if not Cpu.is_there() then .arm64 else .x86_64
 }
 /// What a manifest and the store call it.
 export fn own_name() -> [u8] { return Processors.names[u32(processor())] }

@@ -1,5 +1,8 @@
-/// The numbers of the calls of Linux for which the C library has no name. They differ from one processor to the other,
-/// so the target of a program binds them.
+/// The numbers of the calls of Linux that go past the C library, which has no name for them or not everywhere, and the
+/// flag of `open` whose bit is another one. They differ from one processor to the other, so the target of a program
+/// binds them.
 interface LinuxCalls {
   fn futex() -> i64
+  /// `O_DIRECTORY`.
+  fn directory_only() -> i32
 }

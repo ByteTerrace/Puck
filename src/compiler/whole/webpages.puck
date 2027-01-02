@@ -99,6 +99,10 @@ export positional fn package(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u3
   Shell.say("Building the game\n")
   let root = Performing.prepare(&m, folder, out, system) else { return 1 }
   if system == .uefi { return lays_out(&m, root) }
+  if system == .android {
+    Shell.say(m.room.joined([root, "\n"]))
+    return 0
+  }
   Shell.say("Building the launcher\n")
   let paths = stack(Lists.List(Shell.Path))
   Systems.sources(&m, home, "launcher/shared", &paths)

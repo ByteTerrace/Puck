@@ -1,0 +1,207 @@
+/// What tells one system with the kernel of Linux from another: here Android on ARM64 with its own C library. The module
+/// of the same name in `host/linux` has it for Linux itself.
+module LinuxKind
+import Bytes
+import Faults
+
+/// The number of this system in plans and in the table for the host (`spec/abi.md` §5).
+export const platform: u32 = 5
+
+/// The name of this system in a channel.
+export const system = "android"
+
+/// What this machine lacks to run programs of the engine: nothing, as each of these processors has it all.
+export fn lacking() -> [u8] { return "" }
+
+// Numbers of system calls (asm-generic/unistd.h), and the flag of `open` (fcntl.h) whose bit is another one on each processor.
+export const nr_futex: i64 = 98
+export const nr_getpid: i64 = 172
+export const nr_chdir: i64 = 49
+export const nr_getrusage: i64 = 165
+export const nr_setpriority: i64 = 140
+export const nr_prctl: i64 = 167
+export const nr_sched_setaffinity: i64 = 122
+export const nr_sched_getaffinity: i64 = 123
+export const nr_utimensat: i64 = 88
+export const nr_perf_event_open: i64 = 241
+export const nr_getcpu: i64 = 168
+export const nr_statx: i64 = 291
+export const nr_statfs: i64 = 43
+export const o_directory: i32 = 0x4000
+
+// ---- Signals (signal(7))
+
+/// `struct sigaction` of bionic for 64 bits, whose `sigset_t` has 64 bits.
+export struct Action {
+  flags: u32
+  handler: ptr
+  waiting: [u64; 1]    // the signals that wait while the handler runs
+  restorer: ptr
+}
+
+/// The signal for [Os.stop], which nothing else in the process uses: SIGUSR2. The runtime of Android keeps SIGUSR1 for
+/// itself and blocks it in every thread.
+export const stop_request: i32 = 12
+
+unsafe {
+  foreign sysv "libc.so.6" {
+    fn c_mmap(
+      at: ptr,
+      length: u64,
+      protection: i32,
+      flags: i32,
+      fd: i32,
+      offset: i64,
+    ) -> ptr as "mmap" version "GLIBC_2.2.5"
+    fn c_mprotect(at: ptr, length: u64, protection: i32) -> i32 as "mprotect" version "GLIBC_2.2.5"
+    fn c_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
+  }
+}
+unsafe { foreign puck { fn sync(first: ptr, past: ptr) } }
+
+// Offsets in `ucontext_t` (`asm/ucontext.h`, `asm/sigcontext.h`): the registers of the thread, and behind them records,
+// each with its kind and how long it is. The one of a memory fault holds the syndrome of the processor.
+const registers_at: u64 = 184
+export const stack_pointer_at: u64 = registers_at + 31 * 8
+export const instruction_pointer_at: u64 = stack_pointer_at + 8
+const records_at: u64 = 464
+const most_record_bytes: u64 = 4096
+const syndrome_record: u32 = 0x45535201
+const writes_bit: u64 = 1 << 6
+
+example { stack_pointer_at == 432 and instruction_pointer_at == 440 }
+
+/// Puts into [fault], which has its cause already, what only the [context] of the signal says. A stop of the program is
+/// `UDF #1` with the distance from there to its text, or with the text in x16 where that is zero, and a division by
+/// zero is `UDF #2` (`spec/arm64.md` §4).
+export positional unsafe fn tell(fault: &Faults.Call, context: ptr) {
+  if fault.cause == .memory {
+    fault.writes = syndrome(context) & writes_bit != 0
+    return
+  }
+  let word = load(u32, fault.instruction)
+  if word == 2 { fault.cause = .division }
+  if word != 1 { return }
+  fault.cause = .program
+  let by = load(i32, fault.instruction + 4)
+  fault.text = if by == 0 then load(ptr, context + registers_at + 16 * 8) else fault.instruction + 4 + by
+}
+
+positional unsafe fn syndrome(context: ptr) -> u64 {
+  var at: u64 = 0
+  while at < most_record_bytes bound most_record_bytes / 16 {
+    let record = context + records_at + at
+    let long = load(u32, record + 4)
+    if load(u32, record) == syndrome_record { return load(u64, record + 8) }
+    if long < 16 { return 0 }
+    at += long
+  }
+  return 0
+}
+
+/// Hears that the processor stopped behind an instruction. No protected call runs its instructions one at a time here.
+export positional unsafe fn stepped(thread: u64, context: ptr) -> bool { return false }
+
+// What a protected call ([Faults]) needs of machine code, and what the caches do.
+const code: [u32] = [
+  // protect at 0. Keep the stack and the address to go on at in the first two words of Faults.Call, then call x1 with x2 to x5.
+  0xA9BA53F3,                  // `stp x19, x20, [sp, #-96]!`
+  0xA9015BF5,                  // `stp x21, x22, [sp, #16]`
+  0xA90263F7,                  // `stp x23, x24, [sp, #32]`
+  0xA9036BF9,                  // `stp x25, x26, [sp, #48]`
+  0xA90473FB,                  // `stp x27, x28, [sp, #64]`
+  0xA9057BFD,                  // `stp x29, x30, [sp, #80]`
+  0x910003E6,                  // `mov x6, sp`
+  0x10000107,                  // `adr x7, 0x3c`
+  0xA9001C06,                  // `stp x6, x7, [x0]`
+  0xAA0103E6,                  // `mov x6, x1`
+  0xAA0203E0,                  // `mov x0, x2`
+  0xAA0303E1,                  // `mov x1, x3`
+  0xAA0403E2,                  // `mov x2, x4`
+  0xAA0503E3,                  // `mov x3, x5`
+  0xD63F00C0,                  // `blr x6`
+  0xA9457BFD,                  // `ldp x29, x30, [sp, #80]`
+  0xA94473FB,                  // `ldp x27, x28, [sp, #64]`
+  0xA9436BF9,                  // `ldp x25, x26, [sp, #48]`
+  0xA94263F7,                  // `ldp x23, x24, [sp, #32]`
+  0xA9415BF5,                  // `ldp x21, x22, [sp, #16]`
+  0xA8C653F3,                  // `ldp x19, x20, [sp], #96`
+  0xD65F03C0,                  // `ret`
+  // leave at 88. Go on behind the call at x0.
+  0xA9401C06,                  // `ldp x6, x7, [x0]`
+  0x910000DF,                  // `mov sp, x6`
+  0xD61F00E0,                  // `br x7`
+  // publish at 100. Clean the data caches over x0 to x1, and then drop what the instruction caches hold of it.
+  0xD53B0022,                  // `mrs x2, ctr_el0`
+  0x52800085,                  // `mov w5, #0x4`
+  0xD3504C44,                  // `ubfx x4, x2, #16, #4`
+  0x9AC420A4,                  // `lsl x4, x5, x4`
+  0xD1000483,                  // `sub x3, x4, #0x1`
+  0x8A230003,                  // `bic x3, x0, x3`
+  0xD50B7B23,                  // `dc cvau, x3`
+  0x8B040063,                  // `add x3, x3, x4`
+  0xEB01007F,                  // `cmp x3, x1`
+  0x54FFFFA3,                  // `b.cc 7c`
+  0xD5033B9F,                  // `dsb ish`
+  0xD3400C44,                  // `ubfx x4, x2, #0, #4`
+  0x9AC420A4,                  // `lsl x4, x5, x4`
+  0xD1000483,                  // `sub x3, x4, #0x1`
+  0x8A230003,                  // `bic x3, x0, x3`
+  0xD50B7523,                  // `ic ivau, x3`
+  0x8B040063,                  // `add x3, x3, x4`
+  0xEB01007F,                  // `cmp x3, x1`
+  0x54FFFFA3,                  // `b.cc a0`
+  0xD5033B9F,                  // `dsb ish`
+  0xD5033FDF,                  // `isb`
+  0xD65F03C0                   // `ret`
+]
+const protect_at: u64 = 0
+const leave_at: u64 = 88
+const publish_at: u64 = 100
+example {
+  (code[leave_at / 4] else 0) == 0xA9401C06
+  (code[publish_at / 4] else 0) == 0xD53B0022
+}
+
+// Where [code] can run, or null.
+unsafe { cell place }
+
+const page: u64 = 16384                  // The largest that a phone has.
+const prot_read_write: i32 = 3
+const prot_read_exec: i32 = 5
+const map_private_anonymous: i32 = 0x22
+const sys_membarrier: i64 = 283
+const register_sync_core: i64 = 1 << 6
+const sync_core: i64 = 1 << 5
+
+/// Gets ready what protected calls ([Faults]) need before they have their memory: their machine code. Returns `false`
+/// if Android gives no memory that can run it.
+export fn prepare() -> bool {
+  if unsafe { load(ptr, address(place)) != null } { return true }
+  let at = unsafe { 
+    c_mmap(
+      at = null,
+      length = page,
+      protection = prot_read_write,
+      flags = map_private_anonymous,
+      fd = -1,
+      offset = 0,
+    )
+   }
+  if unsafe { u64(at) == greatest(u64) } { return false }
+  unsafe { Bytes.copy(to = at, from = address(code), count = length(code) * size(u32)) }
+  // The kernel cleans the caches of a page that it lets run for the first time.
+  if unsafe { c_mprotect(at = at, length = page, protection = prot_read_exec) != 0 } { return false }
+  let _ = unsafe { c_syscall(sys_membarrier, register_sync_core, 0) }
+  unsafe { Faults.through(run = at + protect_at, tick = at + protect_at, leave = at + leave_at) }
+  unsafe { store(ptr, address(place), at) }
+  return true
+}
+
+/// Has every thread see the instructions that the [bytes] at [at] hold from now on.
+export positional unsafe fn publish(at: ptr, bytes: u64) {
+  let routine = load(ptr, address(place))
+  if routine == null or bytes == 0 { return }
+  sync(at = routine + publish_at, first = at, past = at + bytes)
+  let _ = c_syscall(sys_membarrier, sync_core, 0)
+}

@@ -1,0 +1,48 @@
+/// What an app of Android and the node that draws in it say to each other. The app starts the host as a program of its
+/// own and keeps one end of a pair of sockets (`AF_UNIX`, `SOCK_SEQPACKET`). The number of the other one stands in the
+/// environment of the host as [variable]. A packet is a [Word], which the app follows with what the player did and the
+/// node with nothing. Behind [Kind.buffer] the node hands over the buffer itself, as the system does that
+/// (`AHardwareBuffer_sendHandleToUnixSocket`).
+///
+/// The app owns the window, and the node owns the buffers and draws into them. The app shows the last one that it was
+/// told of and gives each back once the display has let go of it. So a world is a part of a page like a picture, and
+/// one that falls takes nothing along.
+module PaneWires
+import WebInput
+
+/// The variable of the environment with the number of the socket, which ends in a NUL.
+export const variable: [u8] = "PUCK_PANE\0"
+
+export enum Kind: u32 {
+  none = 0
+  /// From the app: [Word.a] of [WebInput.Heard] stand behind this, up to [most_heard].
+  heard = 1
+  /// From the app: nobody needs the buffer [Word.a] any more.
+  free = 2
+  /// From the node: the next packet is a buffer of [Word.b] by [Word.c] pixels, which is called [Word.a] from now on.
+  buffer = 3
+  /// From the node: the buffer [Word.a] holds the next picture.
+  frame = 4
+  /// From the node: what the world wants of the player ([InputRequests.Requests.some]) is [Word.a]. Where somebody
+  /// writes is [Word.b], with y in the upper half, and [Word.c] is how high that is, in 1/65,535 of the picture.
+  asks = 5
+  /// From the node: the gamepad [Word.a] has its motors go as [Word.b] says, a byte for each.
+  rumble = 6
+}
+
+/// What each packet begins with.
+export struct Word { kind: u32 = 0 a: u32 = 0 b: u32 = 0 c: u32 = 0 }
+
+/// What the player did stands behind the [Word] of a packet.
+export const most_heard: u32 = 32
+export struct Heard { word: Word of: [WebInput.Heard; most_heard] }
+
+/// The buffers that a node has at a time: one is shown, one waits to be, and one is drawn.
+export const buffers: u32 = 3
+
+// Both ends are of one app, but they agree in any case.
+example {
+  size(Word) == 16 and size(WebInput.Heard) == 40
+  let one = stack(Heard)
+  unsafe { address(one.of) == address(one) + 16 and address(one.of[1]) == address(one) + 56 }
+}
