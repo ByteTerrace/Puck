@@ -115,7 +115,11 @@ positional fn has_host(rest: [u8]) -> bool {
   let port = Texts.last_position(host, ':') else greatest(u64)
   if port != greatest(u64) and port >= start {
     let digits = host[port + 1..]
-    if digits != "" and (Texts.parse_u64(text = digits) else 1 << 16) >= 1 << 16 { return false }
+    // Git reads it in decimal, with any zeros in front, and takes none that is 0 or above 65535.
+    if digits != "" {
+      let number = Texts.parse_digits(text = digits) else 0
+      if number == 0 or number > 65535 { return false }
+    }
     host = host[0..port]
   }
   return host != "" and not any(for c in host { c <= ' ' or c == '\\' or c == 127 })
@@ -155,6 +159,8 @@ example {
     "[submodule \"a\"]\n\turl = https://me@[::1]:80/a\n\tupdate = none\n",
     "[core]\n\turl = -a\n",
     "module A\n[submodule \"a\"]\n\turl = -a\n",
+    "[submodule \"a\"]\n\turl = https://h:080/a\n",
+    "[submodule \"a\"]\n\turl = https://h:000000000000000000000000065535/a\n",
   ])
   all(for it in good { fault_of(it, &arena.source) == "" })
   let bad = stack([
@@ -174,6 +180,10 @@ example {
     "[submodule \"a\"]\n\tbranch = -a\n",
     "[submodule \"a\"]\n\tupdate = !a\n",
     "[submodule \"a\"]\n\turl = -a\n[[[\n",
+    "[submodule \"a\"]\n\turl = https://h:065536/a\n",
+    "[submodule \"a\"]\n\turl = https://h:8o/a\n",
+    "[submodule \"a\"]\n\turl = https://h:0/a\n",
+    "[submodule \"a\"]\n\turl = https://h:000/a\n",
   ])
   all(for it in bad { fault_of(it, &arena.source) != "" })
 }
