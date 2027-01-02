@@ -11,7 +11,8 @@ run in the browser, and the sign-in with the setup of an account. All pages are
 | [`SiteWorkshop`](site_workshop.puck) | the view of the workshop, over the model of the [panel](../host/web/panel/panel.puck) of `puckc page` |
 | [`SiteBook`](site_book.puck) | the language reference as pages of the app, a section at a time |
 | [`SitePads`](site_pads.puck) | the buttons of a world on a screen for fingers, which the app shows |
-| [`SiteData`](site_data.puck) | what a world takes beside its sources, and the rows of the app's dialog for it. `panel.js` has the same rules for the page |
+| [`SiteData`](site_data.puck) | what a world takes beside its sources: the rows of the dialog for it, and what changed in them |
+| [`SiteDataSheet`](site_data_sheet.puck) | that dialog, for the workshop, `play.html`, a world that somebody took out, and the app |
 | [`names.js`](names.js) | how the scripts write the name of a world, as `SiteNames` does |
 | [`SiteNames`](site_names.puck) [`SiteProblems`](site_problems.puck) | which names worlds and files can have, and how to read what the compiler tells |
 | [`SiteFiles`](site_files.puck) [`SiteSources`](site_sources.puck) [`SiteZips`](site_zips.puck) | the program that makes, copies, packs and unpacks worlds, and what the app does of that on the disk |

@@ -13,7 +13,7 @@ export { page } from './site_workshop.js';
 const encode = text => new TextEncoder().encode(text), decode = bytes => new TextDecoder().decode(bytes);
 // What a page needs that only plays. The program of it is `site_game.puck`.
 const game_parts = [
-  'page.js', 'system.js', 'card.js', 'interface.js', 'host.wasm', 'panel.js', 'names.js', 'site_game.js', 'site_game.css',
+  'page.js', 'system.js', 'card.js', 'interface.js', 'host.wasm', 'panel.js', 'site_game.js', 'site_game.css',
   'site_game.wasm', 'puck-32.png',
 ];
 

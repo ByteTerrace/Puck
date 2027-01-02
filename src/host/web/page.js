@@ -6,7 +6,7 @@ import { Card } from './card.js';
 import { Files, Program, Sound, isolated, unpack } from './system.js';
 
 // What stands around the world is `panel.puck`. A browser without the program of it shows why in place of what others say.
-const { page, studio, loadBundle, prepareData } = await import('./panel.js').catch(error => {
+const { page, studio, loadBundle, has_data_sheet } = await import('./panel.js').catch(error => {
   const log = document.querySelector('[role=log]') ?? document.body.appendChild(document.createElement('p'));
   log.textContent = String(error) + ' Try reopening the workshop in a new tab.';
   throw error;
@@ -558,6 +558,20 @@ async function give(files, root, name, bytes) {
   if (!asks.has('replay')) kept.write(all);
 }
 
+// A press outside of the open dialog closes it. A drag from inside isn't one.
+const shuts_outside = () => {
+  const dialog = page.root.querySelector('dialog[open]');
+  if (!dialog) return;
+  if ('closedBy' in dialog) { dialog.closedBy = 'any'; return; }
+  const outside = event => {
+    const box = dialog.getBoundingClientRect();
+    return event.target === dialog && (event.clientX < box.left || event.clientX >= box.right ||
+      event.clientY < box.top || event.clientY >= box.bottom);
+  };
+  let backdrop = false;
+  dialog.addEventListener('pointerdown', event => { backdrop = outside(event); });
+  dialog.addEventListener('click', event => { if (backdrop && outside(event)) dialog.close(); });
+};
 // Asks [text] with a field for each of [names], and resolves to what was chosen: bytes by name. The fields begin with the
 // words that [offered] has for them. With [other] there is a second button to say no, for which this resolves to null.
 const words = new Map();
@@ -567,21 +581,8 @@ const ask = (text, names, press, offered = new Map(), other = '') => new Promise
   words.clear();
   page.tell('ask', text, press, other);
   for (const name of names) page.tell('field', name, offered.get(name) ?? '');
-  // A drag from inside isn't a click outside. Leave one-answer prompts (Play again) alone.
-  if (other) {
-    const dialog = page.root.querySelector('dialog[open]');
-    if ('closedBy' in dialog) dialog.closedBy = 'any';
-    else {
-      const outside = event => {
-        const box = dialog.getBoundingClientRect();
-        return event.target === dialog && (event.clientX < box.left || event.clientX >= box.right ||
-          event.clientY < box.top || event.clientY >= box.bottom);
-      };
-      let backdrop = false;
-      dialog.addEventListener('pointerdown', event => { backdrop = outside(event); });
-      dialog.addEventListener('click', event => { if (backdrop && outside(event)) dialog.close(); });
-    }
-  }
+  // Leave one-answer prompts (Play again) alone.
+  if (other) shuts_outside();
   document.addEventListener('answer', async ({ detail }) => {
     try {
       if (!detail.is_yes) return done(null);
@@ -602,19 +603,44 @@ const ask = (text, names, press, offered = new Map(), other = '') => new Promise
     }
   }, { once: true });
 });
-// Presets fit inside the panel's 64-byte input name limit. Do not retain binary files between runs.
+// Values of a few words fit inside the 64 bytes that the panel keeps of one. Do not retain binary files between runs.
 const describe_input = bytes => bytes?.length
   ? { size: bytes.length, value: bytes.length <= 64 ? decode(bytes) : null } : null;
+// What the dialog for the data of a world says: a file that the user chose, each row that changed, and that it is over.
+const picked = new Map(), given = new Map();
+let gives = null;
+hear('chooses', ({ file, line }) => {
+  const one = file && page.files.get(file);
+  if (!one) return;
+  picked.set(file, one);
+  // The browser tells of no change when the same file is chosen again behind an undo.
+  const field = [...page.root.querySelectorAll('dialog input[type=file]')].find(({ name }) => name === file);
+  if (field) field.value = '';
+  page.tell('picked', line, one.name, one.size);
+});
+hear('given', ({ file, text, is_yes }) => given.set(file, is_yes ? picked.get(file) : text));
+hear('gives', ({ is_yes }) => gives?.(is_yes));
 const ask_data = async (name, inputs, offered, again) => {
   const source = offered.size ? `Review text from the link for ${[...offered.keys()].join(' and ')}.` : '';
   const stays = asks.has('replay') ? 'Only for this replay' : 'Stays in this browser';
-  const text = prepareData ? source : `Add files or text for ${name}. ${stays}. ${source}`;
-  const answer = ask(text, [...inputs.keys()], studio && !only ? (again ? 'Apply and restart' : 'Apply data') : 'Play',
-    offered, again ? 'Cancel' : 'Skip for now');
-  const presets = prepareData?.(data_form(), name, inputs, stays);
-  const chosen = await answer;
-  // Blank fields keep existing data. Only an explicit return to the default clears a saved setting.
-  if (chosen && presets) for (const [key, value] of presets) chosen.set(key, encode(value));
+  const yes = studio && !only ? (again ? 'Apply and restart' : 'Apply data') : 'Play', no = again ? 'Cancel' : 'Skip for now';
+  if (!has_data_sheet) return ask(`Add files or text for ${name}. ${stays}. ${source}`, [...inputs.keys()], yes, offered, no);
+  page.files.clear();
+  for (const all of [picked, given]) all.clear();
+  page.tell('takes', name, yes, no, stays, source);
+  for (const [key, has] of inputs) page.tell('row', key, !!has, has?.size ?? 0, has?.value ?? '', offered.get(key) ?? '');
+  shuts_outside();
+  const is_yes = await new Promise(done => { gives = done; });
+  gives = null;
+  let chosen = null;
+  if (is_yes) {
+    speaker.wake();
+    chosen = new Map();
+    for (const [key, one] of given) chosen.set(key, typeof one === 'string' ? encode(one) : new Uint8Array(await one.arrayBuffer()));
+    canvas.focus();
+  }
+  page.files.clear();
+  for (const all of [picked, given]) all.clear();
   return chosen;
 };
 const data_form = () => page.root.querySelector('dialog[open] .row input[type=file]')?.form;
@@ -629,12 +655,25 @@ for (const type of ['input', 'change']) document.addEventListener(type, ({ targe
   other.dispatchEvent(new Event(file ? 'input' : 'change', { bubbles: true }));
 });
 // A drop fills just its own row. Never submit a multi-input form or guess which input takes the file.
-document.addEventListener('dragover', event => { if (data_form()) event.preventDefault(); });
+const drop_form = () => page.root.querySelector('dialog[open] :is(.row, .data-row) input[type=file]')?.form;
+let under = null;
+const drags_over = place => {
+  if (under !== place) under?.classList.remove('over');
+  under = place;
+  place?.classList.add('over');
+};
+document.addEventListener('dragover', event => {
+  if (!drop_form()) return;
+  event.preventDefault();
+  drags_over(event.target.closest?.('.data-drop, .data-drop-small') ?? null);
+});
+document.addEventListener('dragleave', event => { if (!event.relatedTarget) drags_over(null); });
 document.addEventListener('drop', event => {
-  const form = data_form();
+  drags_over(null);
+  const form = drop_form();
   if (!form || !event.dataTransfer.files.length) return;
   event.preventDefault();
-  const field = event.target.closest('.row')?.querySelector('input[type=file]') ??
+  const field = event.target.closest('.row, .data-row')?.querySelector('input[type=file]') ??
     (form.querySelectorAll('input[type=file]').length === 1 && form.querySelector('input[type=file]'));
   if (!field || field.form !== form) return;
   field.files = event.dataTransfer.files;

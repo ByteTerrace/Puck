@@ -773,7 +773,8 @@ positional fn send_shop(b: &Bench, event: SiteWorkshop.Event, value: [u8], now: 
       data { open_data(&b) }
       words, answer { }
       chooses { choose_file(&b, one.line) }
-      gives { give_data(&b) }
+      given { }
+      gives { if one.is_yes { give_data(&b) } }
       looks { take_look(&b, one.text) }
       downloads, cancels_export, forgets_export, forgets { }
     }
@@ -812,17 +813,26 @@ positional fn look_for_data(b: &Bench) {
   b.has_asked = true
   with_data(&b, (all, objects, room) { SiteWorkshop.hear_data(model = &b.model, has = all != "") })
   if not b.model.panel.has_data or b.model.data.is_open { return }
-  fill_data(&b)
+  fill_data(&b, true)
   if let n = SiteData.first_of(b.model.data) {
     b.model.data.is_open = not b.model.data.rows[n % SiteData.most_rows].is_saved
   }
 }
 
-positional fn open_data(b: &Bench) { fill_data(&b) b.needs_lay = true }
+positional fn open_data(b: &Bench) { fill_data(&b, false) b.needs_lay = true }
 
-positional fn fill_data(b: &Bench) {
+positional fn fill_data(b: &Bench, is_first: bool) {
   let data = &b.model.data
-  SiteData.open(&data, b.name.shown(), SiteNames.title_of(b.name.shown()), b.model.has_begun)
+  SiteData.open(
+    &data,
+    SiteData.Opening(
+      name = b.name.shown(),
+      title = SiteNames.title_of(b.name.shown()),
+      yes = if is_first then "Apply data" else "Apply and restart",
+      no = if is_first then "Skip for now" else "Cancel",
+      stays = "Stays on this device",
+    ),
+  )
   with_data(&b, (all, objects, room) {
     let r = stack(Texts.Cursor(rest = all))
     while r.rest != "" bound 256 {
@@ -832,7 +842,8 @@ positional fn fill_data(b: &Bench) {
       let path = room.joined([objects, line.rest])
       let why = stack(SystemErrors.Failure)
       let saved = if line.rest == "" then "" else (FileSystem.read(path, BenchFiles.most_bytes, &room, &why) else "")
-      SiteData.hear_row(&data, key, line.rest != "", saved)
+      let has = SiteData.Saved(bytes = length(saved), saved = if length(saved) <= 64 then saved else "")
+      let _ = SiteData.hear_row(&data, key, has, line.rest != "")
     }
   })
 }

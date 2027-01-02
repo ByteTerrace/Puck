@@ -9,6 +9,7 @@ import Logs
 import Panel
 import Parts
 import SiteData
+import SiteDataSheet
 import SiteLooks
 import SiteNames
 import SiteProblems
@@ -154,32 +155,40 @@ export enum Class: u8 {
   helps = 126
   sheet_head = 127
   pace = 128
-  // The dialog for what a world takes.
+  // The dialog for what a world takes: those of [SiteDataSheet.Look], in their order.
   data_sheet = 129
-  data_head = 130
-  data_world = 131
-  data_rows = 132
-  data_row = 133
-  data_line = 134
-  data_name = 135
-  data_saved = 136
-  data_pending = 137
-  data_undo = 138
-  data_mode = 139
-  data_drop = 140
-  data_drop_small = 141
-  data_file = 142
-  data_detail = 143
-  data_words = 144
-  data_form = 145
-  data_summary = 146
-  data_count = 147
-  data_foot = 148
-  data_local = 149
-  data_give = 150
-  data_over = 151
-  data_told = 152
-  data_mode_wide = 153
+  data_form = 130
+  data_head = 131
+  data_headline = 132
+  data_world = 133
+  data_close = 134
+  data_end = 135
+  data_line = 136
+  data_note = 137
+  data_rows = 138
+  data_row = 139
+  data_words = 140
+  data_name = 141
+  data_saved = 142
+  data_pending = 143
+  data_undo = 144
+  data_mode = 145
+  data_drop = 146
+  data_drop_small = 147
+  data_told = 148
+  data_give = 149
+  data_file = 150
+  data_detail = 151
+  data_over = 152
+  data_text = 153
+  data_more = 154
+  data_more_open = 155
+  data_count = 156
+  data_foot = 157
+  data_local = 158
+  data_apply = 159
+  data_no = 160
+  data_pick = 161
 }
 
 // From here on the sources stand beside the world. On a narrower screen one area has the room, and a switch chooses it.
@@ -642,129 +651,40 @@ export const styles: [Styles.Style; Class] = [
     chosen = Styles.Look(color = .text, background = .raised),
     wide = Styles.Change(from = wide, height = .rem(2)),
   ),
-  data_sheet = Styles.Style(
-    width = .percent(100),
-    most_width = .rem(36),
-    most_height = .window(94),
-    overflow = .scrolled,
-    background = .raised,
-    border = .line,
-    border_width = 1,
-    round = .px(14),
-    shadow = .high,
-  ),
-  data_head = Styles.Style(
-    flow = .row,
-    align = .center,
-    gap = .rem(0.875),
-    is_rigid = true,
-    padding = Styles.Edges(top = .rem(0.75), right = .rem(0.75), bottom = .rem(0.75), left = .rem(1.25)),
-  ),
-  data_world = Styles.Style(
-    padding = Styles.sides(.rem(0.125), .rem(0.5)),
-    overflow = .cut,
-    size = small,
-    face = .code,
-    color = .quiet,
-    background = .page,
-    border = .line,
-    border_width = 1,
-    round = .px(6),
-  ),
-  data_rows = Styles.Style(flow = .column, gap = .rem(1), padding = Styles.sides(.rem(1), .rem(1.25))),
-  data_row = Styles.Style(flow = .column, gap = .rem(0.625)),
-  data_line = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.625)),
-  data_name = Styles.Style(is_rigid = true, weight = .semibold),
-  data_saved = Styles.Style(grows = 1, size = small, weight = .medium, color = .good),
-  data_pending = Styles.Style(grows = 1, size = small, weight = .medium, color = .accent_strong),
-  data_undo = Styles.Style(
-    is_rigid = true,
-    padding = Styles.all(.rem(0.375)),
-    size = small,
-    color = .accent_strong,
-    hover = Styles.Look(color = .text),
-  ),
-  data_mode = mode_of(.rem(8)),
-  data_mode_wide = mode_of(.rem(11)),
-  data_drop = drop_of(.rem(1.25)),
-  data_drop_small = drop_of(.rem(0.75)),
-  data_file = Styles.Style(weight = .semibold, lean = .center),
-  data_detail = Styles.Style(size = small, lean = .center, color = .quiet),
-  data_words = Styles.Style(
-    width = .percent(100),
-    padding = Styles.all(.rem(0.75)),
-    background = .page,
-    border = .line,
-    border_width = 1,
-    round = .px(10),
-  ),
-  data_form = Styles.Style(flow = .column),
-  data_summary = Styles.Style(
-    is_rigid = true,
-    padding = Styles.Edges(top = .rem(0.5), bottom = .rem(0.5)),
-    weight = .semibold,
-    lean = .start,
-    hover = Styles.Look(color = .accent_strong),
-  ),
-  data_count = Styles.Style(grows = 1, size = small, lean = .end, color = .quiet),
-  data_foot = Styles.Style(
-    flow = .row,
-    wraps = true,
-    spread = .end,
-    align = .center,
-    gap = .rem(0.5),
-    is_rigid = true,
-    padding = Styles.sides(.rem(0.875), .rem(1.25)),
-    background = .page,
-    round = .px(14),
-  ),
-  data_local = Styles.Style(
-    grows = 1,
-    width = .percent(100),
-    size = small,
-    color = .quiet,
-    sign = u8(SiteLooks.Sign.lock),
-    sign_size = .rem(1),
-    sign_gap = .rem(0.375),
-    wide = Styles.Change(from = .rem(34), width = .auto),
-  ),
-  data_give = Styles.Style(
-    color = .accent_strong,
-    sign = u8(SiteLooks.Sign.give),
-    sign_size = .rem(1.75),
-    sign_gap = .px(0),
-  ),
-  data_over = Styles.Style(width = .percent(100), height = .percent(100)),
-  data_told = Styles.Style(flow = .column, align = .center, gap = .rem(0.25), width = .percent(100))
+  data_sheet = SiteDataSheet.looks[.sheet],
+  data_form = SiteDataSheet.looks[.form],
+  data_head = SiteDataSheet.looks[.head],
+  data_headline = SiteDataSheet.looks[.headline],
+  data_world = SiteDataSheet.looks[.world],
+  data_close = SiteDataSheet.looks[.close],
+  data_end = SiteDataSheet.looks[.end],
+  data_line = SiteDataSheet.looks[.line],
+  data_note = SiteDataSheet.looks[.note],
+  data_rows = SiteDataSheet.looks[.rows],
+  data_row = SiteDataSheet.looks[.row],
+  data_words = SiteDataSheet.looks[.words],
+  data_name = SiteDataSheet.looks[.name],
+  data_saved = SiteDataSheet.looks[.saved],
+  data_pending = SiteDataSheet.looks[.pending],
+  data_undo = SiteDataSheet.looks[.undo],
+  data_mode = SiteDataSheet.looks[.mode],
+  data_drop = SiteDataSheet.looks[.drop],
+  data_drop_small = SiteDataSheet.looks[.drop_small],
+  data_told = SiteDataSheet.looks[.told],
+  data_give = SiteDataSheet.looks[.give],
+  data_file = SiteDataSheet.looks[.file],
+  data_detail = SiteDataSheet.looks[.detail],
+  data_over = SiteDataSheet.looks[.over],
+  data_text = SiteDataSheet.looks[.text],
+  data_more = SiteDataSheet.looks[.more],
+  data_more_open = SiteDataSheet.looks[.more_open],
+  data_count = SiteDataSheet.looks[.count],
+  data_foot = SiteDataSheet.looks[.foot],
+  data_local = SiteDataSheet.looks[.local],
+  data_apply = SiteDataSheet.looks[.apply],
+  data_no = SiteDataSheet.looks[.no],
+  data_pick = SiteDataSheet.looks[.pick]
 ]
-// What a row takes: a file, words, or one of its values.
-positional fn mode_of(width: Styles.Length) -> Styles.Style {
-  return Styles.Style(
-    is_rigid = true,
-    width = width,
-    height = .rem(2.5),
-    padding = Styles.Edges(right = .rem(1.75), left = .rem(0.625)),
-    background = .page,
-    border = .line,
-    border_width = 1,
-    round = .px(6),
-    hover = Styles.Look(border = .quiet),
-  )
-}
-// The place for a file. The part that takes the press lies over its words.
-positional fn drop_of(inside: Styles.Length) -> Styles.Style {
-  return Styles.Style(
-    flow = .layers,
-    width = .percent(100),
-    padding = Styles.sides(inside, .rem(1)),
-    background = .page,
-    border = .quiet,
-    border_width = 1,
-    round = .px(10),
-    hover = Styles.Look(background = .soft, border = .accent),
-  )
-}
-
 // The edge of a menu, and the lines in it.
 const menu_edge: Styles.Paint = .pair(Styles.Shade(0xCFCBD8, 0x464054))
 // What hangs at a button: a list of things to do, or a sheet.
@@ -1179,6 +1099,36 @@ export fn hear_all(model: &Model) { open(&model, .worlds) }
 
 /// The page opens its menus itself. Otherwise its buttons ask for them with [Saying.menu], and they have their places.
 export fn hear_own_menus(model: &Model) { model.has_menus = true }
+/// Opens the dialog for what the world [name] takes, without its rows. [yes] and [no] are its buttons, [stays] says
+/// where what it gets goes, and [note] is what else there is to say.
+export fn hear_takes(model: &Model, name: [u8], yes: [u8], no: [u8], stays: [u8], note: [u8]) {
+  SiteData.open(
+    &model.data,
+    SiteData.Opening(
+      name = name,
+      title = SiteNames.title_of(name),
+      yes = yes,
+      no = no,
+      stays = stays,
+      note = note,
+      is_dropped = true,
+    ),
+  )
+}
+/// Adds the row [key] to it. The world has [bytes] of it if it [is_saved], which are [saved] if they are a few words,
+/// and a link offers [words] for it.
+export fn hear_row(model: &Model, key: [u8], is_saved: bool, bytes: u32, saved: [u8], words: [u8]) {
+  if SiteData.hear_row(&model.data, key, SiteData.Saved(bytes = bytes, saved = saved, words = words), is_saved) {
+    return
+  }
+  hear_line(model = &model, kind = 2, text = "The page has no room for all that it was to ask for `")
+  hear_line(model = &model, kind = 2, text = key)
+  hear_line(model = &model, kind = 2, text = "`.\n")
+}
+/// The user chose the file [name] for the row [row].
+export fn hear_picked(model: &Model, row: u32, name: [u8], bytes: u32) {
+  SiteData.hear_picked(&model.data, row, name, bytes)
+}
 /// Somebody chose the file [name] to import, or "" for none.
 export fn hear_given(model: &Model, name: [u8]) { model.given.set(name) }
 /// What is set, in the order of [Setting].
@@ -1800,9 +1750,11 @@ example {
 /// The first ones are those of [Panel.Saying], and `studio.js` hears the others.
 export enum Saying {
   plays shows command fix data fresh words answer
-  /// Wants a file for the row `line` of [Model.data], or behind the last of them one to import. And gives the world all
-  /// that changed there.
-  chooses gives
+  /// Wants a file for the row `line` of [Model.data], which is `file`, or behind the last of them one to import.
+  chooses
+  /// What changed in the row `file`: the words `text`, or the file that was chosen. And then that this was all, or that
+  /// nothing changes.
+  given gives
   /// Goes into the folder `text`, which ends with `/`, or takes the file `text`.
   looks
   /// Makes the world `file`, as a copy of `text` if that is not "".
@@ -1897,8 +1849,14 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
     take_file { say(said = Said(what = .chooses, line = SiteData.most_rows)) }
     data(own) {
       match own {
-        file(n) { say(said = Said(what = .chooses, line = n)) }
-        apply { say(said = Said(what = .gives)) }
+        file(n) { say(said = Said(what = .chooses, line = n, file = SiteData.key_of(model.data, n))) }
+        apply {
+          SiteData.gives(model.data, (n, key, words, is_file) {
+            say(said = Said(what = .given, file = key, text = words, line = n, is_yes = is_file))
+          })
+          say(said = Said(what = .gives, is_yes = true))
+        }
+        close { say(said = Said(what = .gives)) }
         else { }
       }
     }
@@ -2027,7 +1985,9 @@ export fn view(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
         ui.place(.dividers, "dividers")
       })
     })
-    if model.data.is_open { data_of(&ui, model.data) }
+    if model.data.is_open {
+      SiteDataSheet.view(&ui, model.data, (look) { Class(u8(Class.data_sheet) + u8(look)) }, (event) { .data(event) })
+    }
     if model.panel.is_asked { question_of(&ui, model.panel) } else if model.dialog != .nothing { dialog_of(&ui, model) }
     if model.looks.is_open { looks_of(&ui, model.looks) }
   })
@@ -3049,97 +3009,6 @@ positional fn looks_of(ui: &Parts.Ui(Class, Event, 3000, 458752), looks: Looks) 
         }
       })
     })
-  })
-}
-
-// The dialog for what a world takes, with the row that it is there for above the others.
-positional fn data_of(ui: &Parts.Ui(Class, Event, 3000, 458752), data: SiteData.Model) {
-  ui.dialog(.data_sheet, "World data", .data(.close), () {
-    ui.form(.data_form, "", .data(.apply), () {
-      ui.group(.data_head, () {
-        ui.heading(.headline, 2, "World data")
-        ui.text(.data_world, data.title.shown())
-        ui.group(.end, () {
-          let close = Parts.Press(label = "Close", tip = "Close")
-          ui.press_button(.sheet_close, "Close", .data(.close), close)
-        })
-      })
-      ui.group(.data_rows, () {
-        let first = SiteData.first_of(data) else SiteData.most_rows
-        if first < data.count { data_row(&ui, data, first, true) }
-        if first < data.count and data.count > 1 {
-          let more = stack(Texts.Writer(to = stack([u8; 80])))
-          SiteData.more_of(data, &more)
-          ui.group(.data_line, () {
-            ui.button(.data_summary, if data.shows_more then "Fewer inputs" else "Optional inputs", .data(.more))
-            ui.text(.data_count, more.shortened())
-          })
-        }
-        if first >= data.count or data.shows_more {
-          for n in 0..data.count { if n != first { data_row(&ui, data, n, false) } }
-        }
-      })
-      ui.group(.data_foot, () {
-        ui.text(.data_local, "Stays on this device")
-        ui.button(.second, "Cancel", .data(.close))
-        let apply = Parts.Press(is_disabled = not SiteData.has_changed(data))
-        ui.press_send(.first, if data.is_again then "Apply and restart" else "Play", apply)
-      })
-    })
-  })
-}
-
-positional fn data_row(
-  ui: &Parts.Ui(Class, Event, 3000, 458752),
-  data: SiteData.Model,
-  n: u32 in 0..SiteData.most_rows,
-  is_first: bool,
-) {
-  let w = stack(Texts.Writer(to = stack([u8; 900])))
-  SiteData.name_of(data, n, &w)
-  let name = w.shortened()
-  let is_changed = SiteData.is_changed(data, n)
-  ui.group(.data_row, () {
-    ui.group(.data_line, () {
-      ui.text(.data_name, name)
-      ui.text(
-        if is_changed then Class.data_pending else .data_saved,
-        if is_changed then "Pending" else if data.rows[n].is_saved then "Saved" else "",
-      )
-      if is_changed {
-        ui.press_button(.data_undo, "Undo", .data(.undo(n)), Parts.Press(label = "Undo the changes here"))
-      }
-      ui.pick(
-        if SiteData.has_values(data, n) then Class.data_mode_wide else .data_mode,
-        .data(.mode(n)),
-        name,
-        name,
-        () {
-          SiteData.modes_of(data, n, (mode, title, is_on) {
-            let value = stack(Texts.Writer(to = stack([u8; 8])))
-            value.write_number(mode)
-            ui.option(title, value.shortened(), is_on)
-          })
-        },
-      )
-    })
-    if data.rows[n].mode == u32(SiteData.Mode.words) {
-      let how = Parts.Field(value = data.rows[n].words.shown(), hint = "Enter text", label = name)
-      ui.field(.data_words, .data(.words(n)), how)
-    } else if not SiteData.is_choice(data, n) {
-      let file = stack(Texts.Writer(to = stack([u8; 256])))
-      let more = stack(Texts.Writer(to = stack([u8; 128])))
-      SiteData.file_of(data, n, &file)
-      SiteData.detail_of(data, n, &more)
-      ui.group(if is_first then Class.data_drop else .data_drop_small, () {
-        ui.group(.data_told, () {
-          if is_first { ui.text(.data_give, "") }
-          ui.text(.data_file, file.shortened())
-          if more.used > 0 { ui.text(.data_detail, more.shortened()) }
-        })
-        ui.file(.data_over, .data(.file(n)), name, name, "")
-      })
-    }
   })
 }
 

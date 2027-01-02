@@ -142,37 +142,38 @@ try {
   for (const [world, width] of [['humblegamingbrick', 1641], ['humblegamingdeck', 390]]) {
     await command('Emulation.setDeviceMetricsOverride', { width, height: 740, deviceScaleFactor: 1, mobile: false });
     await command('Page.navigate', { url: new URL('/workshop.html?world=' + world, home).href });
-    await until(world + ' data', () => look(`${data}?.querySelectorAll('input[type=file]').length === 4`));
-    assert.equal(await look(`${data}.querySelector('h2 code').textContent`), world.replace('gaming', '-gaming-'));
+    await until(world + ' data', () => look(`${data}?.querySelectorAll('input[type=file]').length === 1`));
+    assert.equal(await look(`${data}.querySelector('.data-world').textContent`), world.replace('gaming', '-gaming-'));
     assert.equal(await look(`${data}.querySelector('input[type=file]').name`), 'cartridge');
-    assert.equal(await look(`${data}.querySelector('.first').disabled`), true);
-    assert.equal(await look(`${data}.querySelector('details').open`), false);
+    assert.equal(await look(`${data}.querySelector('.data-apply').disabled`), true);
+    assert.equal(await look(`${data}.querySelector('.data-more').getAttribute('aria-pressed')`), 'false');
+    await look(`${data}.querySelector('.data-more').click()`);
+    assert.equal(await look(`${data}.querySelectorAll('.data-row').length`), 4);
     assert.equal(await look(`${data}.scrollWidth <= ${data}.clientWidth && ${data}.offsetWidth < innerWidth`), true);
     await look(`(() => {
-      const row = ${data}.querySelector('input[name=cartridge]').closest('.row');
+      const row = ${data}.querySelector('input[name=cartridge]').closest('.data-row');
       const items = new DataTransfer();
       items.items.add(new File(['test'], 'cartridge.bin'));
       row.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: items }));
     })()`);
-    assert.equal(await look(`${data}.querySelector('input[name=cartridge]').files[0].name`), 'cartridge.bin');
-    assert.equal(await look(`${data}.querySelector('input[name=battery]').files.length`), 0);
-    assert.equal(await look(`${data}.querySelector('.first').disabled`), false);
     assert.equal(await look(`${data}.querySelector('.data-file').textContent`), 'cartridge.bin');
+    assert.equal(await look(`${data}.querySelectorAll('.data-pending').length`), 1);
+    assert.equal(await look(`${data}.querySelector('.data-apply').disabled`), false);
     await look(`(() => {
-      const row = ${data}.querySelector('input[name=cartridge]').closest('.row');
+      const row = ${data}.querySelector('input[name=cartridge]').closest('.data-row');
       row.querySelector('.data-undo').click();
       const mode = row.querySelector('select');
-      mode.value = 'text';
+      mode.value = [...mode.options].find(one => one.text === 'Text').value;
       mode.dispatchEvent(new Event('change', { bubbles: true }));
-      const input = row.querySelector('input[type=text]');
-      if (!input.clientWidth) throw new Error('Missing text input');
-      if (row.querySelector('.data-drop').clientWidth) throw new Error('File and text controls overlap');
+      const input = row.querySelector('input.data-text');
+      if (!input?.clientWidth) throw new Error('Missing text input');
+      if (row.querySelector('.data-drop')) throw new Error('File and text controls overlap');
       input.value = 'discard me';
       input.dispatchEvent(new Event('input', { bubbles: true }));
       window.answers = [];
-      document.addEventListener('answer', event => window.answers.push(event.detail.is_yes));
+      document.addEventListener('gives', event => window.answers.push(event.detail.is_yes));
     })()`);
-    assert.equal(await look(`${data}.querySelector('input[name=cartridge]').files.length`), 0);
+    assert.equal(await look(`${data}.querySelector('input[name=cartridge]')`), null);
     if (world === 'humblegamingbrick') {
       for (const type of ['mousePressed', 'mouseReleased']) {
         await command('Input.dispatchMouseEvent', { type, x: 4, y: 4, button: 'left', clickCount: 1 });
@@ -183,7 +184,7 @@ try {
       }
     }
     await until('the data prompt to close', () => look(`!${data} && Boolean(document.querySelector('button.data'))`));
-    for (const close of ['button[aria-label="Close"]', 'button.second']) {
+    for (const close of ['button[aria-label="Close"]', 'button.data-no']) {
       await look(`document.querySelector('button.data').click()`);
       await until('data reopened', () => look(`Boolean(${data}?.querySelector('input[name=cartridge]'))`));
       assert.equal(await look(`[...${data}.querySelectorAll('input')].every(input => !input.value)`), true);
@@ -193,12 +194,13 @@ try {
     assert.deepEqual(await look('window.answers'), [false, false, false]);
     console.log(world + ' dismisses and reopens World data without keeping unsubmitted inputs');
     const [field, value] = world === 'humblegamingbrick' ? ['model', 'dmg-b'] : ['region', 'pal'];
-    const mode = `${data}.querySelector('input[name=${field}]').closest('.row').querySelector('select')`;
-    await look(`document.querySelector('button.data').click(); ${data}.querySelector('summary').click()`);
-    assert.equal(await look(`${mode}.closest('.row').querySelector('.data-drop').clientWidth`), 0);
-    await look(`${mode}.value = '${value}'; ${mode}.dispatchEvent(new Event('change', { bubbles: true }))`);
+    const title = field[0].toUpperCase() + field.slice(1);
+    const mode = `${data}.querySelector('select[aria-label=${title}]')`;
+    await look(`document.querySelector('button.data').click(); ${data}.querySelector('.data-more').click()`);
+    assert.equal(await look(`${mode}.closest('.data-row').querySelector('input[type=file]')`), null);
+    await look(`${mode}.value = [...${mode}.options].find(one => one.text === '${value.toUpperCase()}').value; ${mode}.dispatchEvent(new Event('change', { bubbles: true }))`);
     assert.equal(await look(`${data}.querySelector('.data-count').textContent`), '1 pending');
-    await look(`${data}.querySelector('.first').click()`);
+    await look(`${data}.querySelector('.data-apply').click()`);
     // Check the value after a reload so an update to just the control cannot pass.
     await until('stored ' + field, () => look(`new Promise(resolve => {
       const open = indexedDB.open('puck', 1);
@@ -212,10 +214,10 @@ try {
     })`));
     await command('Page.reload');
     await until('reloaded ' + world, () => look(`!window.answers && Boolean(document.querySelector('button.data'))`));
-    await look(`document.querySelector('button.data').click()`);
-    assert.equal(await look(`${mode}.value`), value);
-    assert.equal(await look(`${mode}.closest('.row').querySelector('.data-status').textContent`), 'Saved');
-    await look(`${data}.querySelector('.second').click()`);
+    await look(`document.querySelector('button.data').click(); ${data}.querySelector('.data-more').click()`);
+    assert.equal(await look(`${mode}.selectedOptions[0].text`), value.toUpperCase());
+    assert.equal(await look(`${mode}.closest('.data-row').querySelector('.data-saved').textContent`), 'Saved');
+    await look(`${data}.querySelector('.data-no').click()`);
     console.log(world + ' remembers the applied ' + field);
   }
   // The window of a phone has no whole number of pixels, and the canvas has. The place must not follow the canvas.
