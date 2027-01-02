@@ -60,15 +60,13 @@ export positional fn field(head: [u8], name: [u8]) -> [u8] {
     rest = rest[end + 2..] else ""
     let colon = Texts.find(text = line, part = ":") else { continue }
     if not Texts.is_same_word(a = line[0..colon], b = name) { continue }
-    var value = line[colon + 1..]
-    while length(value) > 0 and value[0] == ' ' bound 100 else { return "" } { value = value[1..] }
-    while length(value) > 0 and value[length(value) - 1] == ' ' bound 100 else { return "" } {
-      value = value[0..length(value) - 1]
-    }
-    return value
+    return Texts.trimmed_start_where(Texts.trimmed_end_where(line[colon + 1..], is_space), is_space)
   }
   return ""
 }
+
+// What can stand around a value without being part of it (OWS of RFC 9110, section 5.6.3).
+fn is_space(c: u8) -> bool { return c == ' ' or c == '\t' }
 
 /// What a frame is.
 export enum Kind { more bytes text close ping pong }
@@ -147,4 +145,19 @@ example {
   let front = stack([u8; 10])
   write(.bytes, 65535, &front) == 4 and front[1] == 126 and front[2] == 0xFF
   write(.bytes, 65536, &front) == 10 and front[7] == 1
+}
+
+// Spaces and tabs around a value are not part of it, however many there are (RFC 9110, section 5.5).
+example {
+  let many = stack([u8; 400])
+  let w = stack(Texts.Writer(to = many))
+  w.write("GET / HTTP/1.1\r\nA:")
+  w.write_repeated(byte = ' ', count = 150)
+  w.write("\t x \t")
+  w.write_repeated(byte = ' ', count = 150)
+  w.write("\r\nB:\t13\r\n")
+  let head = w.written() else ""
+  field(head, "a") == "x" and field(head, "b") == "13"
+  let request: [u8] = "GET /puck HTTP/1.1\r\nSec-WebSocket-Key:\tdGhlIHNhbXBsZSBub25jZQ==\t\r\nSec-WebSocket-Version:\t13\r\nSec-WebSocket-Protocol: chat\r\n\r\n"
+  answer(request, "chat", stack([u8; 300])).what == .answered
 }
