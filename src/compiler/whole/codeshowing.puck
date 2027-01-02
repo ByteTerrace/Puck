@@ -445,7 +445,7 @@ positional fn size(r: &Supplies.Supply, m: &Pir.Module, p: &Linked.Program, name
 }
 
 // A function with no calls to it has to keep its external signature. Give each listed function
-// a caller before ByBlock chooses the internal one. The callers are outside the linker's roots.
+// a caller before Shaping chooses the internal one. The callers are outside the linker's roots.
 positional fn callers(r: &Supplies.Supply, m: &Pir.Module, names: [[u8]]) -> bool {
   let wanted: &[bool] = r.zeros(m.symbols.count)
   for name in names {

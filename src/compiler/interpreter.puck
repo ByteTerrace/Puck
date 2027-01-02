@@ -205,6 +205,7 @@ export struct Run {
   sizes: &[Size]
   apart: &[bool]            // Whether calls of a function go the other way.
   addresses: &[u64]          // what each symbol stands for, or 0
+  spans: &[u64]              // and how many bytes each has that is a table, or 0
   words: Lists.List(u64)     // The values of the open calls, one behind the other ([Runcode]).
   frames: Lists.List(Frame)
   sides: Lists.List(Side)
@@ -244,6 +245,7 @@ export fn open(r: &Run, from: &Memory.Source) -> bool {
   r.sizes = alloc([Size; m.functions.count], &from) else { return false }
   r.apart = alloc([bool; m.functions.count], &from) else { return false }
   r.addresses = alloc([u64; m.symbols.count], &from) else { return false }
+  r.spans = alloc([u64; m.symbols.count], &from) else { return false }
   r.cells = alloc([u8; u64(m.cells.count) * cell_bytes], &from) else { return false }
   r.scratch = []
   r.widest = 0
@@ -255,6 +257,7 @@ export fn open(r: &Run, from: &Memory.Source) -> bool {
   for k in 0..m.tables.count {
     let table = m.tables.get(k) else { return false }
     r.addresses[table.name] = tables_at + table.at else { return false }
+    r.spans[table.name] = Pir.table_bytes(of = table) else { return false }
   }
   var on_cycle = false
   for k in 0..m.functions.count {
@@ -314,6 +317,7 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
   if not Growable.reserve(of = &r.handing, least = 3 * u64(widest), from = &from) { return false }
   let about = stack(Runcode.About)
   about.addresses = r.addresses
+  about.spans = r.spans
   about.functions_at = functions_at
   about.tables_at = tables_at
   about.tables_end = cells_at
@@ -1090,11 +1094,15 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           wrap(here += 1)
         }
         look_1 {
+          // Behind its table lies another one.
+          if frame[one.a & mask] >= one.c { break }
           let made = r.module.data.used()[wrap(frame[one.a & mask] + one.number)] else { break }
           frame[one.to & mask] = made
           wrap(here += 1)
         }
         look_2 {
+          // Behind its table lies another one.
+          if frame[one.a & mask] >= one.c { break }
           let some = r.module.data.used()[wrap(wrap(frame[one.a & mask] * 2) + one.number)..] else {
             break
           }
@@ -1103,6 +1111,8 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           wrap(here += 1)
         }
         look_4 {
+          // Behind its table lies another one.
+          if frame[one.a & mask] >= one.c { break }
           let some = r.module.data.used()[wrap(wrap(frame[one.a & mask] * 4) + one.number)..] else {
             break
           }
@@ -1111,6 +1121,8 @@ positional discrete fn fast(r: &Run, entry: u32) -> bool {
           wrap(here += 1)
         }
         look_8 {
+          // Behind its table lies another one.
+          if frame[one.a & mask] >= one.c { break }
           let some = r.module.data.used()[wrap(wrap(frame[one.a & mask] * 8) + one.number)..] else {
             break
           }
@@ -2383,7 +2395,10 @@ positional fn reaches(r: &Run) -> Stop {
     let table = r.addresses[step.symbol] else 0
     let at = if op == .load then moved(x, step.number) else wrap(wrap(x * type.kind.bytes()) + table)
     let out = &r.scratch[0..type.lanes] else { return .unknown }
-    if not r.reads(at, type.kind, &out) {
+    // Behind the end of its table lies another one, which nobody who reads the code could tell from it.
+    let span = r.spans[step.symbol] else 0
+    let is_in = op == .load or (x <= span and x * type.kind.bytes() + type.lanes * type.kind.bytes() <= span)
+    if not is_in or not r.reads(at, type.kind, &out) {
       r.asked = at
       return .astray
     }

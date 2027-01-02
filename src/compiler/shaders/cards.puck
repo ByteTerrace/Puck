@@ -804,6 +804,10 @@ positional fn tell(told: &Texts.Writer, w: &Work, name: [u8], code: [u8], why: [
         if let own = value.name.view(w.body.names) {
           told.write(", at result `%")
           told.write(own)
+          if own == "" {
+            told.write("v..")
+            told.write_number(step.results.at)
+          }
           told.write("`,")
         }
       }

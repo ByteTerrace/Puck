@@ -438,14 +438,17 @@ export positional fn fill(f: &File, to: &[u8]) -> bool {
 }
 
 /// What the file at [path] holds, or `none` if it cannot be read ([why]).
-export positional fn read(m: &Shell, path: [u8]) -> [u8]? {
+export positional fn read(m: &Shell, path: [u8]) -> [u8]? { return m.read_into(path, &m.room) }
+
+/// The same in memory of [room], for what lasts as long as that.
+export positional fn read_into(m: &Shell, path: [u8], room: &Supplies.Supply) -> [u8]? {
   let file = stack(File)
   if not file.open_file(path) {
     m.refused = file.refused
     return none
   }
   let bytes = file.left
-  let made: &[u8] = m.room.zeros(bytes)
+  let made: &[u8] = room.zeros(bytes)
   let is_whole = length(made) == bytes and file.fill(&made)
   file.close_file()
   if not is_whole {
@@ -520,8 +523,11 @@ export positional fn unused(path: [u8]) -> u64? {
 }
 
 /// Does [read] for a file of the cache, and [mark]s it.
-export positional fn read_cached(m: &Shell, path: [u8]) -> [u8]? {
-  let bytes = m.read(path) else { return none }
+export positional fn read_cached(m: &Shell, path: [u8]) -> [u8]? { return m.read_cached_into(path, &m.room) }
+
+/// The same in memory of [room].
+export positional fn read_cached_into(m: &Shell, path: [u8], room: &Supplies.Supply) -> [u8]? {
+  let bytes = m.read_into(path, &room) else { return none }
   mark(path)
   return bytes
 }

@@ -137,7 +137,7 @@ positional fn identities(m: &Shell.Shell, h: &Making.Making, calls: bool) -> boo
   if not Making.steps(&h, order) { return false }
   let uses: &[Uses] = h.room.zeros(h.steps.symbols.count)
   let report = stack([Lists.List(Upholding.Report); 1])
-  let _ = Upholding.inspect(&h.room, &h.program, &h.versions, &h.steps, [], crew, &m.system, &report)
+  let _ = Upholding.inspect(&h.room, &h.program, &h.versions, &h.steps, [], [], crew, &m.system, &report)
   for claim in report[0].used() { describe(&h, claim, uses) }
   Sourcing.settle(&h.program)
   if h.program.wrong != 0 or h.room.short { return false }
@@ -328,7 +328,7 @@ positional fn passes(m: &Shell.Shell, h: &Making.Making, folder: [u8]) -> bool {
   if roots.count == 0 { Shell.say("No functions to prove.\n") return false }
   // polish takes its own rows. Keep the original module and index each by symbol only once.
   let before = stack(PassProofs.Side(code = h.steps, rows = Merged.by_symbol(&h.room, &h.steps)))
-  if h.room.short or not Making.polish(&h, names.used(), crew) or not Making.finish_branches(&h) { return false }
+  if h.room.short or not Making.polish(&h, names.used(), crew) or not Making.finish_branches(&h, crew) { return false }
   Traces.phase(crew.trace, "pass proofs")
   Shell.warn(Swaps.kept_line(&h.room, h.kept_calls))
   Shell.warn(Polishing.untaken_words(&h.room, h.untaken))

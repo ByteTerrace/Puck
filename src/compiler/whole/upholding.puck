@@ -19,7 +19,7 @@
 ///
 /// A program uses the lines of the modules that it only names too ([ask_lines]). Of those only what holds is found out:
 /// whoever asks for such a module is told what is wrong with it, and one of its lines that nothing shows to hold
-/// changes no code here.
+/// changes no code here. So one that no code of the program could use is left open without a look at it ([spare]).
 ///
 /// A line that a command before this one proved is not proved again, and one that it weighed is not weighed again
 /// ([Sourcing.Program.lines_known], [CachedLines]). All else here is worked out each time.
@@ -61,6 +61,7 @@ import Spelling
 import Steps
 import Supplies
 import Texts
+import Swaps
 import Types
 import Versions
 import Weighed
@@ -113,6 +114,7 @@ struct Claim {
   is_along: bool = false        /// Whether its module is only named: then nothing is weighed or told of it.
   bounds: [Bounded] = []        /// The values whose range a use has to show,
   unshown: [u8] = ""            /// and why no use can show what the line asks for, or nothing where one can.
+  is_spared: bool = false       /// Whether nobody asks if it holds ([spare]). It stays open then, and is not told of.
 }
 
 /// The value [param] among those that the code of a line takes lies from [low] to [high], in the bits of its type.
@@ -162,6 +164,23 @@ positional fn list(
   }
   if room.short { Sourcing.complain(&p, "puckc", no_memory) }
   return not room.short
+}
+
+// Spares those of [claims] whose answer changes nothing: no module that was asked has them, and `Swaps` could use them
+// nowhere in [m] if they held ([Swaps.find_wanted]). [aside] has what [ask_lines] gave. All versions of a line have one
+// answer, so one that has to be decided has the others be decided too. Without memory nobody knows what is used, and
+// none is spared.
+positional fn spare(room: &Supplies.Supply, m: &Pir.Module, by: &Pages.System, aside: [u32], claims: &[Claim]) {
+  let lines = stack(Lists.List(u32))
+  for c in claims { if c.fit.why == .none and not c.fit.is_left_out { room.push(&lines, c.row) } }
+  let wants: &[bool] = room.zeros(lines.count)
+  if not Swaps.find_wanted(&m, &room, &by, aside, lines.used(), wants) or room.short { return }
+  for k in 0..length(claims) { claims[k].is_spared = claims[k].is_along }
+  for k in 0..length(claims) {
+    let row = claims[k].row
+    if not any(for n in 0..length(wants) { wants[n] and (lines.get(n) else nowhere) == row }) { continue }
+    for n in 0..length(claims) { if is_one(&claims[n], &claims[k]) { claims[n].is_spared = false } }
+  }
 }
 
 // What is said where the system gives no memory.
@@ -621,16 +640,18 @@ export struct Found { proved: u32 = 0 tried: u32 = 0 wrong: u32 = 0 open: u32 = 
 
 /// Decides each line with `=>` of the modules of [p] that were asked, whose steps are [m], and tells of those that are
 /// wrong or that nothing shows to hold. Of a block that is one of [told_of] ([key]) it is told already what is wrong.
+/// [aside] has what [ask_lines] gave. With nothing there each line is decided, whether the program could use it or not.
 export positional fn uphold(
   room: &Supplies.Supply,
   p: &Sourcing.Program,
   v: &Versions.Versions,
   m: &Pir.Module,
+  aside: [u32],
   told_of: [u64],
   crew: Crews.Crew,
   by: &Pages.System,
 ) -> Found {
-  return inspect(&room, &p, &v, &m, told_of, crew, &by, [])
+  return inspect(&room, &p, &v, &m, aside, told_of, crew, &by, [])
 }
 
 /// A verdict without the witnesses and explanations that live in worker memory.
@@ -650,6 +671,7 @@ export positional fn inspect(
   p: &Sourcing.Program,
   v: &Versions.Versions,
   m: &Pir.Module,
+  aside: [u32],
   told_of: [u64],
   crew: Crews.Crew,
   by: &Pages.System,
@@ -658,6 +680,7 @@ export positional fn inspect(
   let claims = stack(Lists.List(Claim))
   let found = stack(Found)
   if not list(&room, &p, &v, &m, &claims) or claims.count == 0 { return found }
+  if length(aside) != 0 { spare(&room, &m, &by, aside, &claims.used()) }
   let asked = remember(&room, &p, &m, &claims.used())
   let is_whole = decide(&room, &m, &claims.used(), crew, &by, () {
     tell(&room, &p, &m, &claims.used(), told_of, &found)
@@ -706,7 +729,7 @@ positional fn remember(room: &Supplies.Supply, p: &Sourcing.Program, m: &Pir.Mod
   keys.begin(&m, front, &room)
   for k in 0..length(asked) {
     let one = &all[k] else { break }
-    if one.verdict != .open { continue }
+    if one.verdict != .open or one.is_spared { continue }
     let key = keys.key_of(&m, (m.functions.get(one.row) else Pir.Function()).name, &one.inputs)
     let had: CachedLines.How? = CachedLines.find(&book, key)
     let words = bound_words(&room, one.bounds)
@@ -926,6 +949,7 @@ unsafe fn work_on(given: ptr) -> u32 {
   var is_whole = is_open
   while is_whole bound most_claims {
     let one = &claims[atomic_add(u32, address(s.next), 1)] else { break }
+    if one.is_spared { continue }
     let begun = Traces.begin(s.trace)
     let is_kept = one.verdict == .proved or one.verdict == .tried
     is_whole = settle(&own, &m, rows, &one) and price(&own, &by, &m, &one)

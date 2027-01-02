@@ -1307,7 +1307,8 @@ A floating-point overload immediately follows its fixed-point function with iden
 ### What makes a constant
 
 A constant can call functions of its module and of others, and hand them tables as
-views or blocks. The limit is 4,194,304 steps per call. All of it runs in the compiler, and only the value
+views or blocks. The limit is 4,194,304 steps for a value. The elements that a
+loop in a list gives can take 16 times as many together, and past that each has the limit by itself. All of it runs in the compiler, and only the value
 stays: none of these functions is in the image of a module for it. So a world keeps, as a constant, the
 [table of a pattern](../src/std/text/patterntables.puck) that [Patterns](../src/std/text/patterns.puck) made of its text, and matches by it in a tick.
 

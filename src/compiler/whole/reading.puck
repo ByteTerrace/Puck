@@ -81,11 +81,11 @@ export struct Read {
   /// What the results of an earlier build hang on beside the text of a function ([Recalling]), or nothing without a
   /// store.
   stamp: [u8] = ""
-  /// The digest of the whole text of the module and of all that it imports, or nothing without a store of summaries.
-  whole: [u8] = ""
-  /// What this reading sees and learns of where views lie. Its rows lie in [kept], so they go with it.
+  /// What this reading sees and learns of where views lie. What it learns lies in [kept], and what it sees with what it
+  /// works in, until [rests].
   lies: Summaries.Shapes
-  seen_lies: u32             // How many of its rows came from other modules.
+  /// What the walks for the summaries saw.
+  walks: Auditing.Walks = Auditing.Walks()
   is_too_deep: bool          // Whether it is nested too deep for any walk over it ([Entering.all]).
   /// The word of this that may still lead into memory that the reading is done with, as `Clearing` last found. Then
   /// that memory stays.
@@ -103,6 +103,7 @@ export struct Given {
   types: &[Types.Table]
   others: &[Modules.Shown]
   here: u32
+  names: Subjects.Names                    /// What names stand for in every module of the program.
   /// Whether what its constants ask is proved. Who only calls it needs no more than its heads.
   proves: bool = true
   /// Whether a mistake was told of its text or of what it names, so that something may be missing here.
@@ -120,11 +121,11 @@ export struct Given {
   /// What the modules that this one sees learned of where views lie ([learned]).
   lies: [Summaries.Lies] = []
   cache: &[BuildCaches.Cache] = []  /// The store of results between builds, one or none,
-  turn: Recalling.Turn = Recalling.Turn()  /// and how its turn is taken where modules are read side by side.
+  turn: Crews.Turn = Crews.Turn()  /// and how its turn is taken where modules are read side by side.
+  board: Auditing.Board = Auditing.Board()  /// Where the work on its summaries is shown to threads without a module.
   stamps: bool = false              /// Whether somebody keeps results by the stamp of the module ([Read.stamp]),
   compiler: [u8] = ""               /// and the digest of whoever makes them, or nothing.
   imported: [u8] = ""               /// The stamps of the modules that it imports, one behind the other.
-  imported_whole: [u8] = ""         /// Their [Read.whole], the same way.
   texts: [Recalling.Text] = []      /// With [stamps], where the text of each of [others] stands that this one sees.
   /// Room for the digits of the numbers without a type, [Spreading.exact_words] of them, whatever they hold. The module
   /// has its own once it is read, so the next one can take the same room.
@@ -146,8 +147,6 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   c.s.desk.room.open(&to.kept.source)
   c.s.work.open(&to.work.source)
   c.work.open(&to.work.source)
-  for row in given.lies { to.lies.note(&c.s.kept, row) }
-  to.seen_lies = to.lies.rows.count
   c.s.tree = given.tree
   c.s.desk.types = given.types
   c.s.book = given.book
@@ -167,11 +166,14 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   c.missed = nowhere
   room_for_digits(&c, given.digits)
   c.s.desk.unknown = c.s.typed(Types.Type(form = .special, name = c.s.run("unknown")))
+  let seen = stack(Summaries.Shapes)
+  for row in given.lies { seen.note(&c.s.work, row) }
+  to.lies.copy(&seen, &c.s.kept)
   c.s.m.name = (given.others[given.here] else Modules.Shown(name = 0)).name
   c.s.m.is_broken = given.is_wrong
   c.s.m.lacks_text = given.is_wrong
+  c.s.names = given.names
   c.s.see(given.others)
-  c.s.speak()
   let node = given.node
   c.s.m.is_interface = c.s.kind(node) == .Interface
   c.s.node = node
@@ -213,13 +215,11 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
     var key: [u8] = ""
     var had: [Auditing.Found] = []
     if let cache = &store[0] {
-      if cache.is_open {
+      if cache.is_open and given.stamps {
         let rests = KeptSummaries.Rests(
           compiler = cache.compiler,
           imported = given.imported,
-          // All of it, whatever ran: for a call that can hand over one place twice the walk reads the body of the
-          // callee, also one of another module, and the stamps of the imports leave bodies out.
-          imported_whole = given.imported_whole,
+          texts = given.texts,
           lies = given.lies,
           beside = given.beside,
           effort = given.effort,
@@ -228,6 +228,8 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
         had = KeptSummaries.find(&c, &cache, key, &to.lies, given.turn)
       }
     }
+    to.walks.all = c.s.kept.zeros(c.s.m.functions.count)
+    if c.s.kept.short { return false }
     if not Auditing.summaries(
       given.types,
       &c.s.m,
@@ -240,6 +242,8 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
       given.effort,
       given.crew,
       had,
+      &to.walks,
+      given.board,
       &by,
     ) {
       return false
@@ -262,8 +266,6 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
     }
     to.stamp = Recalling.stamp(&c, node, given.imported, given.compiler, ran.used(), given.texts)
   }
-  // The summaries are kept by the whole texts ([KeptSummaries]), which the stamps leave the bodies out of.
-  if any(for cache in given.cache { cache.is_open }) { to.whole = Recalling.whole(&c, node, given.imported_whole) }
   Cycles.number(&c)
   // Loops and calls are counted by what was proved of them.
   if given.proves and cores > 1 {
@@ -431,8 +433,24 @@ positional fn ordered(
   let mark = work.mark()
   for item in items {
     if not Crews.goes_on(crew) { return false }
+    let told = c.s.book.mark()
+    let calls = c.s.constant_calls.count
+    let before = c.s.m.constants.get(item.at) else Modules.Constant()
+    c.s.gathers = item.sort == .constant
+    c.s.has_gathered = false
     worked_out(&c, &machine, item)
     Establishing.constants(&proving, &c)
+    // One reading for all turns of a loop knows less than one for each. What it tells may be wrong of every turn, or
+    // right of one alone, so the constant is read turn by turn then, and only what that tells is told.
+    if c.s.has_gathered and c.s.book.mistakes.count != told.mistakes {
+      c.s.book.cut(told)
+      c.s.constant_calls.truncate(calls)
+      c.s.gathers = false
+      let _ = c.s.m.constants.set(index = item.at, item = before)
+      worked_out(&c, &machine, item)
+      Establishing.constants(&proving, &c)
+    }
+    c.s.gathers = false
     // This stands behind the proofs: they read the rows of [Modules.Asked.refused], whose texts can lie in [work].
     Spreading.renew(&c)
     work.reset(mark)
@@ -555,16 +573,24 @@ export positional fn heads_only(to: &Read, room: &Supplies.Supply) -> bool {
   m.bytes = Lists.List(memory = [])
   m.exacts.pool = BigIntegers.Pool(words = [])
   to.stamp = ""
-  to.whole = ""
   let lies = stack(Summaries.Shapes)
   to.lies = lies
-  to.seen_lies = 0
   to.kept.close()
   return true
 }
 
 /// What the module of [to] learned of where views lie, beside what it was given. It goes with [close].
-export positional fn learned(to: &Read) -> [Summaries.Lies] { return to.lies.rows.used()[to.seen_lies..] else [] }
+export positional fn learned(to: &Read) -> [Summaries.Lies] { return to.lies.rows.used() }
+
+/// Ends what only [all] needs of the other modules: what they learned of views, and the rows by which this one saw
+/// them. From here it sees them as [others] has them, all of which has to last as long as it.
+export positional fn rests(to: &Read, others: &[Modules.Shown]) {
+  let none = stack(Summaries.Shapes)
+  to.lies.lent = []
+  to.lies.lent_heads = none.lent_heads
+  to.writer.s.others = others
+  to.machine.sees(others)
+}
 
 /// Gives back all memory of [to].
 export positional fn close(to: &Read) {

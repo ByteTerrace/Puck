@@ -171,6 +171,19 @@ export positional fn ring(c: Crew, g: &Gate) {
   unsafe { rouse(c, address(g.rung), greatest(u32)) }
 }
 
+/// Whose turn it is at something that threads share, such as the store of results: whoever works with it while others
+/// may takes the turn. Without a gate nobody else is there.
+export struct Turn { crew: Crew = Crew() gate: &[Gate] = [] }
+
+export positional fn take(t: Turn) { if let gate = &t.gate[0] { hold(t.crew, &gate) } }
+
+export positional fn give_up(t: Turn) { if let gate = &t.gate[0] { let_go(t.crew, &gate) } }
+
+/// [wait] and [ring] for who has the turn. Without a gate nothing changes while one waits, so nobody may.
+export positional fn wait_turn(t: Turn) { if let gate = &t.gate[0] { wait(t.crew, &gate) } }
+
+export positional fn ring_turn(t: Turn) { if let gate = &t.gate[0] { ring(t.crew, &gate) } }
+
 positional unsafe fn rest(c: Crew, at: ptr, is: u32) {
   if c.sleep != 0 { sleep(at = ptr(c.sleep), word = at, is = is) }
 }

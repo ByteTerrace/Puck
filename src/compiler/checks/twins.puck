@@ -10,6 +10,9 @@ import Abodes
 import Modules
 import Summaries
 
+/// How many calls that hand one place to two parameters [Lifetimes] follows into each other.
+export const most_within: u32 = 3
+
 /// That the parameter [param] is the place at [way] in what the parameter [of] leads to, a way as a caller writes it,
 /// or without [is_all] maybe another one.
 export struct Twin { param: u32 = 0 of: u32 = 0 way: u128 = 0 is_all: bool = true }

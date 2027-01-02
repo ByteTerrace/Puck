@@ -36,6 +36,11 @@
 /// A part for which [CodeReach] cannot show all code has no digest, and then nothing is cached that follows from it.
 /// The same holds for a program that was linked by a compiler without this.
 ///
+/// **A page.** In a module of WebAssembly a number in the code of one function says where another one stands, so that
+/// code changes with every function in front of it. There each digest is made of that of the whole program
+/// ([fill_page]), and a page takes from a cache only what the same `puckc` put there. That is never wrong, and a page
+/// has no use for more: it begins another cache for each version.
+///
 /// The whole program has a place of its own ([program]), which gets the digest of the whole file as it is with the mark
 /// there. So a compiler knows which one it is without a look at any file: another one can lie at its path by the time
 /// that it looks, and what it caches would then count as made by that one. It is the digest of what was linked. Whoever
@@ -82,6 +87,9 @@ struct Entry { part: [u8] function: [u8] }
 
 // The parts, in the order in which they are told of.
 const parts: [[u8]] = ["prover", "price", "trier", "maker", "web"]
+
+// The most bytes that the name of a part has.
+const longest_part: u64 = 16
 
 // What each part is: all that these functions reach, in every version that they have.
 const entries: [Entry] = [
@@ -161,6 +169,33 @@ positional fn put_digest(constants: &[u8], start: u32, digest: [u8]) -> bool {
   let from = u64(start) - 1
   let to = &constants[from..from + length(digest)] else { return false }
   Views.copy(to = to, from = digest)
+  return true
+}
+
+/// Puts digests into all places of the page [file], the WebAssembly of [m] as it is without them: that of the file into
+/// [program], and into the place of each part one of that and its name. The constants begin at the byte [constants_at]
+/// of [file], and there the table with the symbol `k` at the byte `at[k]`, counted from 1. Returns `false` if a place
+/// is not in the file.
+export positional fn fill_page(m: &Pir.Module, at: [u32], constants_at: u32, file: &[u8]) -> bool {
+  // In front of its part, whose digest is of both.
+  let whole = stack([u8; Pens.digest_bytes + longest_part])
+  let digest = &whole[0..Pens.digest_bytes]
+  CacheDigests.hash(file, digest)
+  for one in m.tables.used() {
+    let part = waited(&m, one)
+    if part == "" { continue }
+    let start = at[one.name] else 0
+    let constants = &file[constants_at..] else { return false }
+    if part == whole_program {
+      if not put_digest(&constants, start, whole[0..Pens.digest_bytes]) { return false }
+      continue
+    }
+    let name = &whole[Pens.digest_bytes..Pens.digest_bytes + length(part)] else { return false }
+    Views.copy(to = name, from = part)
+    let own = stack([u8; Pens.digest_bytes])
+    CacheDigests.hash(whole[0..Pens.digest_bytes + length(part)] else "", own)
+    if not put_digest(&constants, start, own) { return false }
+  }
   return true
 }
 
@@ -819,6 +854,44 @@ example {
   // The arena held all of it: without that some of what is asked above can hold of nothing.
   not room.short
 }
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  read_sample(&m, &room, "", "")
+  // A page with 5 bytes in front of its constants, where the two places of [sample] lie 64 bytes apart.
+  let at: &[u32] = room.zeros(m.symbols.count)
+  var next: u32 = 1
+  for one in m.tables.used() {
+    if waited(&m, one) == "" { continue }
+    at[one.name] = next else { return false }
+    next = sat(next + 64)
+  }
+  next == 129
+  let file = stack([u8; 101])
+  fill_page(&m, at, 5, &file)
+  let prover = stack([u8; Pens.digest_bytes])
+  Views.copy(to = prover, from = file[5..37])
+  let price = stack([u8; Pens.digest_bytes])
+  Views.copy(to = price, from = file[69..101])
+  prover != price and any(for c in prover { c != 0 }) and any(for c in price { c != 0 })
+  all(for k in 0..69 { (k >= 5 and k < 37) or file[k] == 0 })
+  // The same page has the same digests, and one other byte in it changes each of them.
+  let again = stack([u8; 101])
+  fill_page(&m, at, 5, &again) and again == file
+  let other = stack([u8; 101])
+  other[0] = 1
+  fill_page(&m, at, 5, &other) and other[5..37] != prover and other[69..101] != price
+  // A place behind the end is refused, and so is a table that the page does not have.
+  not fill_page(&m, at, 6, &other)
+  not fill_page(&m, room.zeros(m.symbols.count), 5, &other)
+  not room.short
+}
+
+example { all(for one in parts { length(one) <= longest_part }) }
 
 /// The line of PIR for a table [name] that holds the mark and [behind]. It is [is_unwritten] unless [behind] is empty.
 /// It is for trials of the passes.

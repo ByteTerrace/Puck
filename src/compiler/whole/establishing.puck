@@ -97,7 +97,7 @@ export positional fn bodies(
   c: &Writing.Writer,
   cache: &[BuildCaches.Cache],
   of: [u8],
-  turn: Recalling.Turn,
+  turn: Crews.Turn,
   crew: Crews.Crew,
   by: &Pages.System,
 ) -> bool {
@@ -114,7 +114,7 @@ positional fn proved(
   keys: &Recalling.Keys,
   cache: &[BuildCaches.Cache],
   of: [u8],
-  turn: Recalling.Turn,
+  turn: Crews.Turn,
   crew: Crews.Crew,
 ) -> bool {
   for k in 0..c.s.m.functions.count {
@@ -126,9 +126,9 @@ positional fn proved(
     function(&p, &c, k, false)
     if not p.is_open or c.s.book.mistakes.count != told or not is_proved(&c, k) { continue }
     if let store = &cache[0] {
-      Recalling.take(turn)
+      Crews.take(turn)
       Recalling.keep_proof(&c, &store, name, k, from)
-      Recalling.give_up(turn)
+      Crews.give_up(turn)
     }
   }
   return true
@@ -150,7 +150,12 @@ export positional fn key_of(
   at: u32,
 ) -> [u8] {
   if length(cache) == 0 or length(of) == 0 or not is_proved(&c, at) { return "" }
-  return Recalling.key(&c, &keys, "proof", of, at)
+  let name = Recalling.key(&c, &keys, "proof", of, at, "")
+  // Whoever makes the code of the function asks for what its proof found by the same name.
+  let all = &c.s.m.proofs
+  while all.count <= at and not c.s.kept.short bound greatest(u32) { c.s.kept.push(&all, "") }
+  let _ = all.set(index = at, item = name)
+  return name
 }
 
 /// Does for the function [at], whose [key_of] is [name], what its proof would, if the store has that.
@@ -159,14 +164,14 @@ export positional fn recalls(
   cache: &[BuildCaches.Cache],
   name: [u8],
   at: u32,
-  turn: Recalling.Turn,
+  turn: Crews.Turn,
 ) -> bool {
   if length(name) == 0 { return false }
   if let store = &cache[0] {
     let begun = Traces.begin(turn.crew.trace)
-    Recalling.take(turn)
+    Crews.take(turn)
     let had = Recalling.proof(&c, &store, name, at)
-    Recalling.give_up(turn)
+    Crews.give_up(turn)
     if had {
       let f = c.s.m.functions.get(at) else Modules.Function()
       Traces.end(

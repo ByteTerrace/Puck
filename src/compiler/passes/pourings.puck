@@ -356,15 +356,7 @@ positional fn is_given(p: &Pools.Pool, q: &Pour, item: Pools.Item, k: u32) -> bo
 // Writes a new value, in the region [r] of the code that is written, and returns its number.
 positional fn fresh(p: &Pools.Pool, to: &Rows, type: Pir.Type, step: u32, r: u32, name: [u8]) -> u32 {
   let at = to.values.count
-  let first = to.names.count
-  if name != "" {
-    p.room.push_all(&to.names, name)
-  } else {
-    // No source has a name with two dots.
-    p.room.push_all(&to.names, "v..")
-    p.room.push_number(&to.names, at)
-  }
-  let span = Spans.between(at = first, end = to.names.count)
+  let span = if name == "" then Spans.Span() else p.room.put_all(&to.names, name)
   p.room.push(&to.values, Pir.Value(type = type, name = span, step = step, region = r))
   return at
 }

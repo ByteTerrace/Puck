@@ -60,6 +60,44 @@ export positional fn open(g: &Grounds, from: &Memory.Source) {
 /// The place [at].
 export positional fn abode(g: &Grounds, at: u32) -> Abodes.Abode { return g.all.get(at) else Abodes.Abode() }
 
+// What is asked most of a place has a question of its own. [abode] copies all of a row, which is two cache lines and more.
+
+/// The start of the memory that the place [at] lies in, by its number.
+export positional fn base_at(g: &Grounds, at: u32) -> u32 {
+  if let one = &g.all.used()[at] { return one.base }
+  return outer
+}
+
+/// The way to the place [at] from the start of its memory.
+export positional fn path_at(g: &Grounds, at: u32) -> u128 {
+  if let one = &g.all.used()[at] { return one.path }
+  return 0
+}
+
+/// What the memory is that the place [at] lies in.
+export positional fn kind_at(g: &Grounds, at: u32) -> Abodes.Kind {
+  if let one = &g.all.used()[at] { return one.kind }
+  return .nothing
+}
+
+/// The type at the start of the memory [at], or 0.
+export positional fn type_of(g: &Grounds, at: u32) -> u32 {
+  if let one = &g.all.used()[at] { return one.type }
+  return 0
+}
+
+/// Where the place [at] stands among the ways of all places.
+export positional fn shape_of(g: &Grounds, at: u32) -> u32 {
+  if let one = &g.all.used()[at] { return one.shape }
+  return 0
+}
+
+/// One more than the next place at the shape of the place [at] of which something was said, or 0.
+export positional fn next_at(g: &Grounds, at: u32) -> u32 {
+  if let one = &g.all.used()[at] { return one.next }
+  return 0
+}
+
 /// The start of the memory that the place [at] lies in.
 export positional fn base_of(g: &Grounds, at: u32) -> Abodes.Abode { return abode(&g, abode(&g, at).base) }
 
@@ -104,7 +142,7 @@ export positional fn memory(g: &Grounds, of: Abodes.Abode) -> u32 depth 2 {
   if of.nth & Abodes.still != 0 and not of.is_sum {
     var first = of
     first.nth = of.nth & ~Abodes.still
-    stands = abode(&g, memory(&g, first)).shape
+    stands = shape_of(&g, memory(&g, first))
   }
   let next: u32 in 0..=Indexes.most = g.all.count else { return outer }
   var one = of
@@ -114,7 +152,7 @@ export positional fn memory(g: &Grounds, of: Abodes.Abode) -> u32 depth 2 {
   one.is_met = false
   one.is_seen = false
   one.shape = if stands != nowhere then stands
-      else if of.kind == .found and not of.is_sum then shape_at(&g, sat(abode(&g, of.root).shape + 1), Abodes.through)
+      else if of.kind == .found and not of.is_sum then shape_at(&g, sat(shape_of(&g, of.root) + 1), Abodes.through)
       else new_shape(&g, 0, 0)
   let made = added(&g, one)
   if made == outer { return outer }
@@ -154,9 +192,9 @@ export positional fn within(g: &Grounds, base: u32, path: u128) -> u32 {
   if found == none { g.room.mark_short() }
   let number = found else next
   if number != next { return number }
-  var at = sat(abode(&g, base).shape + 1)
+  var at = sat(shape_of(&g, base) + 1)
   for k in 0..Abodes.steps(path) { at = sat(shape_at(&g, at, Abodes.step(path, k)) + 1) }
-  let one = Abodes.Abode(kind = abode(&g, base).kind, path = path, base = base, shape = (at - 1))
+  let one = Abodes.Abode(kind = kind_at(&g, base), path = path, base = base, shape = (at - 1))
   let made = added(&g, one)
   return made
 }
@@ -200,13 +238,14 @@ export positional fn meets(g: &Grounds, a: u32, b: u32) -> Abodes.Along depth mo
 
 /// How the place [n] lies to the place [k]: along the same way in the same memory.
 export positional fn along(g: &Grounds, n: u32, k: u32) -> Abodes.Along {
-  if n == k and Abodes.is_one(abode(&g, n).path) { return .sure }
-  let a = abode(&g, n)
-  let b = abode(&g, k)
-  if a.kind != b.kind { return .apart }
-  let there = if a.base == b.base then Abodes.Along.sure else meets(&g, a.base, b.base)
+  let a = path_at(&g, n)
+  if n == k and Abodes.is_one(a) { return .sure }
+  if kind_at(&g, n) != kind_at(&g, k) { return .apart }
+  let base = base_at(&g, n)
+  let other = base_at(&g, k)
+  let there = if base == other then Abodes.Along.sure else meets(&g, base, other)
   if there == .apart { return .apart }
-  let how = Abodes.along(a.path, b.path)
+  let how = Abodes.along(a, path_at(&g, k))
   return if how == .sure then there else how
 }
 
@@ -258,7 +297,7 @@ export positional fn meet(g: &Grounds, k: u32) {
 /// One more than the first place of which something was said that stands where the way to [k] is without its last [up]
 /// steps, or 0. [Abodes.Abode.next] is the one behind it.
 export positional fn met_above(g: &Grounds, k: u32, up: u32) -> u32 {
-  var at: u32 = abode(&g, k).shape
+  var at: u32 = shape_of(&g, k)
   for _ in 0..min(up, 8) { at = sat((g.shapes.get(at) else Shape()).parent - 1) }
   return (g.shapes.get(at) else Shape()).first
 }
@@ -267,7 +306,7 @@ export positional fn met_above(g: &Grounds, k: u32, up: u32) -> u32 {
 export positional fn below(g: &Grounds, k: u32, to: &Lists.List(u32), room: &Supplies.Supply) {
   if k == outer { return }
   let from = g.todo.count
-  g.room.push(&g.todo, abode(&g, k).shape)
+  g.room.push(&g.todo, shape_of(&g, k))
   while g.todo.count > from bound greatest(u32) {
     let shape = g.todo.pop() else { break }
     let one = g.shapes.get(shape) else { break }
@@ -275,7 +314,7 @@ export positional fn below(g: &Grounds, k: u32, to: &Lists.List(u32), room: &Sup
     while at != 0 bound greatest(u32) {
       let own = (at - 1)
       if along(&g, own, k) != .apart { room.push(&to, own) }
-      at = abode(&g, own).next
+      at = next_at(&g, own)
     }
     var next = one.below
     while next != 0 bound greatest(u32) {

@@ -70,7 +70,7 @@ export struct Made {
   stops_at: u32 = 0
 }
 
-/// What all joins of a module share.
+/// What all joins of a module share. Its maps lie with what the writer works in, and go with that.
 export struct Joined {
   base: Base = Base()
   /// The number of each constant of another module that has a row here, by the name of that module and its number
@@ -85,11 +85,11 @@ export positional fn begin(j: &Joined, c: &Writing.Writer) {
   j.base = base(&c.s.m)
   for k in 0..c.s.m.constants.count {
     let own = c.s.m.constants.get(k) else { break }
-    if own.there != nowhere { c.s.kept.put_key(&j.constants, Integers.u64_of(high = own.home, low = own.there), k) }
+    if own.there != nowhere { c.work.put_key(&j.constants, Integers.u64_of(high = own.home, low = own.there), k) }
   }
   for k in 0..min(length(c.s.others), 1 << 30) {
     let one = &c.s.others[k] else { break }
-    c.s.kept.put_key(&j.homes, if one.own == 0 then one.name else one.own, sat(u32(k)))
+    c.work.put_key(&j.homes, if one.own == 0 then one.name else one.own, sat(u32(k)))
   }
 }
 
@@ -159,7 +159,7 @@ positional fn constants(c: &Writing.Writer, j: &Joined, made: &Made, to: &[u32])
     }
     let row = c.s.kept.put(&c.s.m.constants, own)
     to[k] = row else { continue }
-    if is_brought { c.s.kept.put_key(&j.constants, Integers.u64_of(high = own.home, low = own.there), row) }
+    if is_brought { c.work.put_key(&j.constants, Integers.u64_of(high = own.home, low = own.there), row) }
   }
 }
 
