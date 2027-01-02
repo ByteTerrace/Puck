@@ -2127,7 +2127,7 @@ positional fn gather(model: &Model, path: [u8], text: [u8], is_fixed: bool, span
   var from: u64 = 0
   for it in spans {
     // The matches come in order, so each goes on from the one before it.
-    while true bound EditorTexts.most_lines {
+    while true bound greatest(u32) {
       let end = Texts.line_end(text, from)
       if it.from <= end or end >= length(text) { break }
       from = end + 1
@@ -2137,9 +2137,9 @@ positional fn gather(model: &Model, path: [u8], text: [u8], is_fixed: bool, span
     let at = sat(u32(it.from - i64(from)))
     let blanks = u32(first_position(for c in own where not Texts.is_blank(c = c)) else 0)
     var start = min(if at > row_front + blanks then at - row_front else blanks, at)
-    while start < at and Utf8.is_tail(own[start] else 0) bound 4 { start += 1 }
+    if start < at and Utf8.is_tail(own[start] else 0) { start = u32(min(Utf8.next_start(own, start), at)) }
     var end = min(u64(start) + row_bytes, length(own))
-    while end < length(own) and end > start and Utf8.is_tail(own[end]) bound 4 { end -= 1 }
+    end = max(Utf8.start_at(own, end), start)
     let words = own[start..end] else ""
     let w = stack(Texts.Writer(to = stack([u8; 300])))
     w.write(Texts.last_part(path, '/'))
@@ -3982,4 +3982,25 @@ example {
   let bars = stack(Bars)
   let _ = add_bars(&bars, model, 0, 0, EditorPictures.Start())
   bars.count == 1 and bars.all[0].column == 0 and u32(bars.all[0].columns) == 7
+}
+
+// A match far down a file that the page brings, and one behind bytes that are no UTF-8.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  hear_show(model = &model, file = "/a.puck", text = "a", fixed = false, do = &do)
+  does(&model, .act(.find_all), "")
+  does(&model, .query, "cat")
+  does(&model, .gather(model.gatherer.nth), "")
+  let far = stack([u8; 70003])
+  for k in 0..70000 { far[k] = '\n' }
+  Views.copy(to = far[70000..70003], from = "cat") else { return false }
+  hear_texts(model = &model, files = "/b.puck", texts = far, fixed = false, do = &do)
+  (model.aids.rows.shown_row(0) else EditorLists.Row()).line == 70000
+  let torn = stack([u8; 400])
+  for k in 0..400 { torn[k] = 0x80 }
+  Views.copy(to = torn[0..10], from = "xxxxxxxxxx") else { return false }
+  Views.copy(to = torn[110..113], from = "cat") else { return false }
+  hear_texts(model = &model, files = "/c.puck", texts = torn, fixed = false, do = &do)
+  model.gatherer.places == 2
 }
