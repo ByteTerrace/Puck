@@ -133,7 +133,13 @@ positional fn run(s: &Shell, h: &Held) {
       end { stop_world(&s, last_wait) return }
       started { s.is_away = false start_world(&s) continue }
       // The world saves and goes on from there when the user comes back.
-      stopped { s.is_away = true stop_world(&s, last_wait) s.wants_world = s.page == .play Benches.again(&s.bench) continue }
+      stopped {
+        s.is_away = true
+        stop_world(&s, last_wait)
+        s.wants_world = s.page == .play
+        Benches.again(&s.bench)
+        continue
+      }
       no_window { unsafe { Panes.show(&s.pane, &s.app, Stages.Box(), Stages.Box()) } continue }
       window, content, settings { s.is_laid = false s.has_to_draw = true s.has_to_paint = true continue }
       redraw { s.has_to_draw = true s.has_to_paint = true continue }
@@ -449,7 +455,9 @@ positional fn place_bench(s: &Shell) {
   if not s.app.has_window { return }
   let box = bench_box(&s)
   let shows = Benches.shows_world(&s.bench)
-  unsafe { Panes.show(&s.pane, &s.app, if shows then box else Stages.Box(), if shows then free_part(&s) else Stages.Box()) }
+  unsafe {
+    Panes.show(&s.pane, &s.app, if shows then box else Stages.Box(), if shows then free_part(&s) else Stages.Box())
+  }
   if shows { Panes.resize(&s.pane, PlayerHands.size_for(box)) }
 }
 

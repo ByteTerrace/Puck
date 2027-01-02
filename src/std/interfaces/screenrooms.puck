@@ -108,7 +108,7 @@ export fn close(screen: &Screens.Screen, from: &Memory.Source) {
 // A screen opened from a caller's source can hold more parts than fit on a 1 MiB stack, and refuses cleanly with how
 // many parts fit when the source is too small.
 example {
-  let backing = stack([u8; 820000])
+  let backing = stack([u8; 840000])
   let arena = stack(Arenas.Arena)
   arena.over(memory = backing)
   bytes_needed(600, 600, 64) <= length(backing)

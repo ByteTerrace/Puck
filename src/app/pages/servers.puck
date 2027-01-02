@@ -26,7 +26,9 @@ export struct Server {
 }
 
 /// Where the program stands.
-export positional fn state_of(s: &Server) -> State { return State(unsafe { load_acquire(u32, address(s.state)) }) else .none }
+export positional fn state_of(s: &Server) -> State {
+  return State(unsafe { load_acquire(u32, address(s.state)) }) else .none
+}
 
 // The program as [Children] has it, whose path only a failure tells.
 positional fn take_child(s: &Server, to: &Children.Child) { to.running = s.running }
@@ -46,7 +48,13 @@ export positional fn begin(
   why: &SystemErrors.Failure,
 ) -> bool {
   let child = stack(Children.Child)
-  let order = Children.Order(path = program, folder = folder, input = .pipe, output = .pipe, errors = if merges then .pipe else .nothing)
+  let order = Children.Order(
+    path = program,
+    folder = folder,
+    input = .pipe,
+    output = .pipe,
+    errors = if merges then .pipe else .nothing,
+  )
   if not Children.start(&child, order, words, &why) { return false }
   s.running = child.running
   s.came = 0

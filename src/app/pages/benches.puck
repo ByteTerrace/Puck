@@ -94,16 +94,9 @@ export struct Bench {
 
 // ---- The page
 
-/// Opens the workshop, whose [Bench.start] is there, with the world [name], or the one of last time for "". The files of the app are laid out already.
-export fn open(
-  b: &Bench,
-  app: &Stages.App,
-  home: [u8],
-  compiler: [u8],
-  plays: [u8],
-  name: [u8],
-  now: i64,
-) {
+/// Opens the workshop, whose [Bench.start] is there, with the world [name], or the one of last time for "". The files
+/// of the app are laid out already.
+export fn open(b: &Bench, app: &Stages.App, home: [u8], compiler: [u8], plays: [u8], name: [u8], now: i64) {
   unsafe { b.app = address(app) }
   b.home.set(home)
   b.compiler.set(compiler)
@@ -214,7 +207,13 @@ positional fn show_file(b: &Bench, path: [u8], now: i64) {
   BenchFiles.with_room(&b.start, (room) {
     if let text = BenchFiles.read(b.home.shown(), path, &room) {
       b.file.set(path)
-      Editor.hear_show(model = &b.editor, file = path, text = text, fixed = not BenchFiles.is_editable(path), do = &b.do)
+      Editor.hear_show(
+        model = &b.editor,
+        file = path,
+        text = text,
+        fixed = not BenchFiles.is_editable(path),
+        do = &b.do,
+      )
       take_wants(&b, now)
     }
   })
@@ -561,7 +560,9 @@ positional fn send_shop(b: &Bench, event: SiteWorkshop.Event, value: [u8], now: 
       command { command(&b, one.text, now) }
       browses { browse(&b, one.text) }
       focuses { listen(&b, .world) }
-      else { SiteWorkshop.hear_notice(model = &b.model, text = "The app has not this yet.", can_undo = false, stays = false) }
+      else {
+        SiteWorkshop.hear_notice(model = &b.model, text = "The app has not this yet.", can_undo = false, stays = false)
+      }
     }
   })
 }
@@ -677,7 +678,9 @@ positional fn is_covered(b: &Bench) -> bool {
 }
 
 /// Whether the world shows, and is not under a dialog of the page.
-export positional fn shows_world(b: &Bench) -> bool { return b.stage.wide > 0 and b.stage.high > 0 and not is_covered(&b) }
+export positional fn shows_world(b: &Bench) -> bool {
+  return b.stage.wide > 0 and b.stage.high > 0 and not is_covered(&b)
+}
 
 positional fn owner_at(b: &Bench, at: fixed64x2) -> Ears {
   if is_covered(&b) { return .shop }
@@ -850,13 +853,7 @@ positional fn copy(b: &Bench, text: [u8]) { b.copied.set(text) }
 
 /// Takes a [key] for the page or the editor. The caller gives those for the world to it while it [plays], but for F6,
 /// which is the page's own.
-export fn pressed(
-  b: &Bench,
-  screen: &Screens.Screen,
-  inner: &Screens.Screen,
-  around: Panels.Around,
-  key: Stages.Key,
-) {
+export fn pressed(b: &Bench, screen: &Screens.Screen, inner: &Screens.Screen, around: Panels.Around, key: Stages.Key) {
   b.holds = Keymaps.held_of(key.held)
   if not key.is_down { return }
   var given = Keymaps.given_of(key)
@@ -880,13 +877,7 @@ export positional fn went_back(
 }
 
 /// Takes a [letter] that the user wrote.
-export fn wrote(
-  b: &Bench,
-  screen: &Screens.Screen,
-  inner: &Screens.Screen,
-  around: Panels.Around,
-  letter: u32,
-) {
+export fn wrote(b: &Bench, screen: &Screens.Screen, inner: &Screens.Screen, around: Panels.Around, letter: u32) {
   // What keys write beside letters comes as keys.
   if letter < 32 or letter == 127 or b.holds & .command != .none { return }
   if letter >= Utf8.scalar_end { return }

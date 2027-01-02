@@ -7,6 +7,7 @@
 /// syntax in media queries.
 module StyleSheets
 import Parts
+import Signs
 import Styles
 import Texts
 
@@ -56,7 +57,7 @@ export fn write(
   paints = mark(paints, .accent)
   for n in 0..sheet.classes bound 65536 {
     let s = style(n = n)
-    paints = mark(mark(mark(paints, s.color else .clear), s.background), s.border)
+    paints = mark(mark(mark(mark(paints, s.color else .clear), s.background), s.border), s.sign_color else .clear)
     shadows = shadows | (1u32 << (u8(s.shadow) & 3))
     paints = mark_look(paints, s.hover)
     paints = mark_look(paints, s.pressed)
@@ -467,6 +468,39 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
     if not s.sticks { says_text(&w, 1, "position", "relative") }
     w.write("\n  > * {\n    grid-area: 1 / 1;\n  }\n")
   }
+  if s.sign != 0 {
+    let is_over = s.sign_from != .auto
+    if is_over and s.flow != .layers and not s.sticks { says_text(&w, 1, "position", "relative") }
+    // The name stays for screen readers.
+    if s.is_sign_alone { says_text(&w, 1, "font-size", "0") }
+    w.write("\n  &::before, [open] > &::before {\n    content: \"\";\n    display: inline-block;\n    flex: none;\n")
+    says(&w, 2, "width", () { length_of(&w, s.sign_size) })
+    says(&w, 2, "height", () { length_of(&w, s.sign_size) })
+    if is_over {
+      says_text(&w, 2, "position", "absolute")
+      says(&w, 2, "left", () { length_of(&w, s.sign_from) })
+      says(&w, 2, "top", () { w.write("calc(50% - ") length_of(&w, s.sign_size) w.write(" / 2)") })
+      says_text(&w, 2, "pointer-events", "none")
+    } else if not s.is_sign_alone {
+      says(&w, 2, "margin-right", () { length_of(&w, s.sign_gap) })
+    }
+    w.write("    vertical-align: middle;\n")
+    says(&w, 2, "background", () {
+      if let color = s.sign_color { paint(&w, color, is_part) } else { w.write("currentcolor") }
+    })
+    says(&w, 2, "mask", () {
+      sign_image(&w, Signs.nth(sheet.theme.signs, s.sign))
+      w.write(" center / contain no-repeat")
+    })
+    w.write("  }\n")
+    if s.chosen_sign != 0 {
+      w.write("\n  ")
+      chosen(&w, sheet.kinds)
+      w.write("::before {\n")
+      says(&w, 2, "mask-image", () { sign_image(&w, Signs.nth(sheet.theme.signs, s.chosen_sign)) })
+      w.write("  }\n")
+    }
+  }
   if s.motion != .none and moves(s, (l) { l != Styles.Look() }) {
     w.write("\n  @media (prefers-reduced-motion: no-preference) {\n    transition: ")
     w.write_number(u16(s.motion))
@@ -505,6 +539,23 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
   change(&w, s, s.wider, is_part)
 }
 
+// Writes a sign as an image whose opaque part is what shows of it.
+positional fn sign_image(w: &Texts.Writer, sign: Signs.Sign) {
+  w.write("url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ")
+  w.write_number(sign.side)
+  w.write(" ")
+  w.write_number(sign.side)
+  w.write(if sign.is_filled then "' fill='black'" else "' fill='none'")
+  if sign.thick > 0 {
+    w.write(" stroke='black' stroke-linecap='round' stroke-linejoin='round' stroke-width='")
+    Texts.write_fixed64(w = &w, value = sign.thick)
+    w.write("'")
+  }
+  w.write("%3E%3Cpath d='")
+  w.write(sign.path)
+  w.write("'/%3E%3C/svg%3E\")")
+}
+
 positional fn shadow_name(of: Styles.Shadow) -> [u8] {
   return match of { none { "none" } low { "var(--shadow-low)" } high { "var(--shadow-high)" } }
 }
@@ -521,7 +572,8 @@ positional fn chosen(w: &Texts.Writer, kinds: u64) {
     if has(kinds, .link) then "[aria-current=\"page\"]" else "",
     if has(kinds, .button) then "[aria-pressed=\"true\"]" else "", if has(kinds, .details) then "[open]" else "",
     if has(kinds, .offer) then "[aria-selected=\"true\"]" else "",
-    if has(kinds, .check) or has(kinds, .choice) then ":checked" else ""
+    if has(kinds, .check) or has(kinds, .choice) then ":checked" else "",
+    if has(kinds, .summary) then ":is([open] > summary)" else ""
   ])
   let many = count(for way in ways where way != "")
   w.write(if many > 1 then "&:is(" else "&")
@@ -653,4 +705,24 @@ example {
   Texts.find(text = all, part = "font-family: InterfaceText;") != none
   Texts.find(text = all, part = "url(\"two.ttf\");\n  font-weight: 700;") != none
   Texts.find(text = all, part = "InterfaceText, sans-serif;") != none
+}
+
+// A sign in place of the text of a button, and one over the edge of a box.
+example {
+  let to = stack(Texts.Writer(to = stack([u8; 8192])))
+  write(
+    to = &to,
+    sheet = Sheet(theme = Styles.Theme(signs = "1.75 M12 5v14\n*0 M1 1h2v2Z"), classes = 2, kinds = 0),
+    style = (n) {
+      if n == 0 then Styles.Style(sign = 1, is_sign_alone = true)
+          else Styles.Style(sign = 2, sign_from = .rem(1), sign_color = .quiet)
+    },
+    name = (w, n) { w.write_number(n) },
+  )
+  let all = to.written() else { return false }
+  Texts.find(text = all, part = "  font-size: 0;\n") != none
+  Texts.find(text = all, part = "stroke-width='1.75'%3E%3Cpath d='M12 5v14'/%3E") != none
+  Texts.find(text = all, part = "    left: 1rem;\n    top: calc(50% - 1rem / 2);\n") != none
+  Texts.find(text = all, part = "fill='black'%3E%3Cpath d='M1 1h2v2Z'") != none
+  Texts.find(text = all, part = "--quiet:") != none
 }

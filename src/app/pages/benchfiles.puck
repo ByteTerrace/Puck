@@ -36,7 +36,8 @@ export positional fn read(home: [u8], path: [u8], room: &Supplies.Supply) -> [u8
   return FileSystem.read(room.joined([home, "/tree", path]), most_bytes, &room, stack(SystemErrors.Failure))
 }
 
-/// Writes [bytes] to the file [path]. The user's own comes first, so that what the compiler takes is never all there is.
+/// Writes [bytes] to the file [path]. The user's own comes first, so that what the compiler takes is never all there
+/// is.
 export positional fn write(
   home: [u8],
   path: [u8],

@@ -155,6 +155,8 @@ export struct Theme {
   /// The font families, as CSS writes them, including the fallback fonts of the system. "" selects default fonts.
   text_font: [u8] = ""
   code_font: [u8] = ""
+  /// The signs of the interface, as [Signs.nth] takes them, which a style names by their numbers ([Style.sign]).
+  signs: [u8] = ""
 }
 
 /// The size of the shadow under a part, which makes it look raised.
@@ -257,10 +259,21 @@ export struct Style {
   is_overlaid: bool = false
   /// Whether it stays at the left edge when its box is scrolled sideways.
   sticks: bool = false
+  // Its sign.
+  /// A sign in front of its text. In the title of [Parts.details] it stands for their arrow. In a box with other parts
+  /// it takes no room, and lies [sign_from] from the left edge in the middle of the height.
+  sign: u8 = 0                                /// Its number in [Theme.signs], from 1 on, or 0 for none.
+  chosen_sign: u8 = 0                         /// The one in its place while the part is [chosen], if that is one.
+  sign_size: Length = .rem(1)                 /// The side of its square, in `rem` or `px`.
+  sign_gap: Length = .rem(0.5)                /// The space between it and the text.
+  sign_from: Length = .auto
+  sign_color: Paint? = none                   /// Its color, if it is not that of the text.
+  /// Whether the sign shows in place of the text, which screen readers still read.
+  is_sign_alone: bool = false
   // What changes in each state. Later states override earlier ones.
   hover: Look? = none
   pressed: Look? = none
-  chosen: Look? = none                    /// Checked, open, pressed, or the current page.
+  chosen: Look? = none                    /// Checked, open, pressed, the current page, or the title of open details.
   disabled: Look? = none
   motion: Motion = .none
   // What changes with the width of the interface, and for somebody with a mouse.

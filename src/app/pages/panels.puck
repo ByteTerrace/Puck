@@ -83,14 +83,7 @@ export fn take(
         went_down = press.down,
         went_up = press.up,
       )
-      return give(
-        panel = &panel,
-        screen = &screen,
-        around = around,
-        given = given,
-        value = &value,
-        done = &done,
-      )
+      return give(panel = &panel, screen = &screen, around = around, given = given, value = &value, done = &done)
     }
   }
 }
@@ -133,8 +126,8 @@ export positional fn holds(box: Box, at: fixed64x2) -> bool {
   return at.x >= box.x and at.y >= box.y and at.x < i64(box.x) + box.wide and at.y < i64(box.y) + box.high
 }
 
-/// Where the [Parts.place] with the name [name] is that the program fills itself, in whole pixels. One that does not show
-/// has no size.
+/// Where the [Parts.place] with the name [name] is that the program fills itself, in whole pixels. One that does not
+/// show has no size.
 export positional fn place_of(
   panel: &Panel(C, E, N, B),
   screen: &Screens.Screen,

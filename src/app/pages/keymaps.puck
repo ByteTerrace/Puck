@@ -9,18 +9,15 @@ positional struct Row { place: u32 key: Parts.Key does: Gestures.Keys }
 const rows: [Row] = [
   (1, .escape, .escape), (14, .none, .backspace), (15, .tab, .tab), (28, .enter, .enter), (57, .none, .space),
   (96, .enter, .enter), (102, .home, .home), (103, .up, .up), (104, .page_up, .page_up), (105, .left, .left),
-  (106, .right, .right), (107, .end, .end), (108, .down, .down), (109, .page_down, .page_down),
-  (111, .none, .delete), (59, .f1, .f1), (60, .f2, .f2), (61, .f3, .f3), (62, .f4, .f4), (63, .f5, .f5),
-  (64, .f6, .f6), (65, .f7, .f7), (66, .f8, .f8), (67, .f9, .f9), (68, .f10, .f10), (87, .f11, .f11),
-  (88, .f12, .f12)
+  (106, .right, .right), (107, .end, .end), (108, .down, .down), (109, .page_down, .page_down), (111, .none, .delete),
+  (59, .f1, .f1), (60, .f2, .f2), (61, .f3, .f3), (62, .f4, .f4), (63, .f5, .f5), (64, .f6, .f6), (65, .f7, .f7),
+  (66, .f8, .f8), (67, .f9, .f9), (68, .f10, .f10), (87, .f11, .f11), (88, .f12, .f12)
 ]
 
 positional struct Line { first: u32 letters: [u8] }
 // What the keys write alone on a keyboard of the United States, by the place of the first of each line. A chord is one
 // of these, as a browser takes it where a layout writes no letter of this alphabet.
-const lines: [Line] = [
-  (2, "1234567890-="), (16, "qwertyuiop[]"), (30, "asdfghjkl;'`"), (43, "\\zxcvbnm,./"), (57, " ")
-]
+const lines: [Line] = [(2, "1234567890-="), (16, "qwertyuiop[]"), (30, "asdfghjkl;'`"), (43, "\\zxcvbnm,./"), (57, " ")]
 
 /// The character that the key at [place] writes alone, or 0.
 export positional fn letter_at(place: u32) -> u8 {

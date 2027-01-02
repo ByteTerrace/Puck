@@ -12,6 +12,7 @@ import Parts
 import Pcg32
 import Placements
 import Screens
+import Signs
 import Styles
 import Utf8
 
@@ -33,7 +34,10 @@ const ring_gap: i32 = 2
 const ring: i32 = 3
 
 /// The shape of a mark.
-export enum Sort: u32 { box = 0 letter = 1 shadow = 2 tick = 3 picture = 4 }
+///
+/// A stroke is a line with round ends, and a wedge a triangle. The corners of both are in [Mark.ink], [Mark.wide] and
+/// [Mark.high], each with x in the lower half, from the upper left corner of the mark.
+export enum Sort: u32 { box = 0 letter = 1 shadow = 2 tick = 3 picture = 4 stroke = 5 wedge = 6 }
 
 /// A decoded RGBA image (`0xAABBGGRR`, row-major from the top) supplied to drawn targets. [source] matches the
 /// [Parts.Part.link] text of a [Parts.Kind.image] part, and [offset] is the index of pixel (0, 0) in the caller's pixel
@@ -55,7 +59,9 @@ export struct Mark {
   /// left, and the next bits are the number of texels below the baseline.
   edge: u32 = 0
   sort: Sort = .box
-  round: u32 = 0                /// The corner radius of a box, or the blur radius of a shadow.
+  /// The corner radius of a box, the blur radius of a shadow, half the thickness of a stroke, or how far a wedge goes
+  /// over its edges.
+  round: u32 = 0
   /// The width of the border, the corner radius of the box that casts a shadow, or the additional thickness of a glyph
   /// in 1/256 texels.
   border: u32 = 0
@@ -249,12 +255,18 @@ positional fn branch(
     var underlined = worn.is_underlined
     var opacity: fixed64 = 1
     var lift: fixed64 = 0
+    let is_chosen = part.is_chosen
+        or worn.is_open
+        or (part.kind == .summary and (worn_all[worn.parent] else Screens.Worn()).is_open)
+    let sign = Signs.nth(
+      how.theme.signs,
+      if is_chosen and worn.style.chosen_sign != 0 then worn.style.chosen_sign else worn.style.sign,
+    )
     let is_live = not part.is_disabled
     let states = stack([
       if is_live and touched.hovered != 0 and touched.hovered == worn.id then worn.style.hover else none,
       if is_live and touched.pressed != 0 and touched.pressed == worn.id then worn.style.pressed else none,
-      if part.is_chosen or worn.is_open then worn.style.chosen else none,
-      if part.is_disabled then worn.style.disabled else none
+      if is_chosen then worn.style.chosen else none, if part.is_disabled then worn.style.disabled else none
     ])
     for one in states {
       let l = one else { continue }
@@ -428,12 +440,19 @@ positional fn branch(
         )
       }
     }
+    let sign_ink = if let own = worn.style.sign_color then paint_of(how, own) else paints.x
     if it.flow == .text or worn.style.is_overlaid {
       let ink = if (part.kind == .field or part.kind == .area) and part.text.bytes == 0 then paint_of(how, .quiet)
           else paints.x
-      write(&ui, &screen, i, &touched, x, y, clip, ink, underlined, seen, how, faces, &to)
+      write(&ui, &screen, i, &touched, x, y, clip, ink, underlined, seen, how, faces, sign, sign_ink, &to)
       i = max(part.end, i + 1)
     } else {
+      if sign.path != "" {
+        let side = worn.style.sign_side
+        let down = max(sat(it.size.y - side), 0) / 2
+        let from_left = sat(x + worn.style.sign_from)
+        draw_sign(&to, sign, from_left, sat(y + down), side, clip, faded(sign_ink, seen), how)
+      }
       var next = Pen(
         x = sat(pen.x + (pen.aside - aside)),
         y = sat(pen.y - floor_steps(high - pen.lift)),
@@ -844,7 +863,20 @@ positional fn letter(
 ) where M in 1..=65536 {
   let letters = cut.letters
   let font = cut.font
-  let at = Fonts.glyph_of(words = letters, font = font, scalar = scalar) else 0
+  let found: u32? = Fonts.glyph_of(words = letters, font = font, scalar = scalar)
+  if found == none {
+    let sign = Signs.of_character(scalar)
+    if sign.path != "" {
+      // Its square has the height of a line around the middle of small letters.
+      let box = Fonts.glyph(words = letters, font = font, at = 0) else { return }
+      let wide = clamp(i64(box.advance) * size / font.units, 0, 1 << 20)
+      let side = clamp(i64(size) * 5 / 4, 0, 1 << 20)
+      let left = sat(x + i32((wide - side) / 2))
+      draw_sign(&to, sign, left, sat(y - i32(size * 11 / 32 + side / 2)), i32(side), clip, color, how)
+      return
+    }
+  }
+  let at = found else 0
   let glyph = Fonts.glyph(words = letters, font = font, at = at) else { return }
   if glyph.wide == 0 or glyph.high == 0 { return }
   // `texel` is the size of a texel, and the horizontal position keeps its fraction. The baseline is on a whole pixel.
@@ -878,6 +910,78 @@ positional fn letter(
   )
 }
 
+// Draws [sign] in the square with its upper left corner at [x] and [y] and with the side [side], in steps.
+positional fn draw_sign(
+  to: &Drawing(M),
+  sign: Signs.Sign,
+  x: i32,
+  y: i32,
+  side: i32,
+  clip: i32x4,
+  color: u32,
+  how: How,
+) where M in 1..=65536 {
+  let corner: fixed64x2 = (fixed64(px(x, how)), fixed64(px(y, how)))
+  let scale = fixed64(px_of(clamp(side, 0, 1 << 20), how)) / sign.side
+  let thick = clamp(sign.thick * scale / 2, 0, 16384)
+  // A path with a mistake ends there.
+  let _ = Signs.each(sign.path, (line) {
+    let a = corner + line.from * scale
+    let b = corner + line.to * scale
+    if sign.is_filled and not line.begins {
+      put_corners(&to, .wedge, corner + line.first * scale, a, b, thick, clip, color)
+    }
+  })
+  if sign.thick <= 0 { return }
+  let _ = Signs.each(sign.path, (line) {
+    let a = corner + line.from * scale
+    put_corners(&to, .stroke, a, corner + line.to * scale, a, thick, clip, color)
+  })
+}
+
+// A place from [low] on, as a mark has its corners.
+positional fn corner_in(low: i64x2, p: fixed64x2) -> u32 {
+  let x: u32 = clamp(floor(p.x - fixed64(clamp(low.x, -(1 << 30), 1 << 30)) + 0.5), 0, 65535)
+  let y: u32 = clamp(floor(p.y - fixed64(clamp(low.y, -(1 << 30), 1 << 30)) + 0.5), 0, 65535)
+  return x | (y << 16)
+}
+
+// Puts a stroke or a wedge whose corners are in units of a mark. [more] is how far it goes over them.
+positional fn put_corners(
+  to: &Drawing(M),
+  sort: Sort,
+  a: fixed64x2,
+  b: fixed64x2,
+  c: fixed64x2,
+  more: fixed64,
+  clip: i32x4,
+  color: u32,
+) where M in 1..=65536 {
+  // The outline of an area hides the edges of its wedges, which overlap under it so that no seam shows.
+  let over = if sort == .wedge then min(more, fine / 2) else more
+  let low = floor(min(a, b, c) - over - fine)
+  let high = floor(max(a, b, c) + over + 2 * fine)
+  let is_turned = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) < 0
+  put(
+    &to,
+    Mark(
+      at = (
+        i32(clamp(low.x, -(1 << 30), 1 << 30)),
+        i32(clamp(low.y, -(1 << 30), 1 << 30)),
+        i32(clamp(high.x, -(1 << 30), 1 << 30)),
+        i32(clamp(high.y, -(1 << 30), 1 << 30))
+      ),
+      clip = clip,
+      fill = color,
+      sort = sort,
+      round = clamp(floor(over + 0.5)),
+      ink = corner_in(low, a),
+      wide = corner_in(low, if is_turned then c else b),
+      high = corner_in(low, if is_turned then b else c),
+    ),
+  )
+}
+
 // Draws the text of the part [i], whose upper left corner is at [x] and [y].
 positional fn write(
   ui: &Parts.Ui(C, E, N, B),
@@ -892,6 +996,8 @@ positional fn write(
   seen: fixed64,
   how: How,
   faces: Screens.Faces,
+  sign: Signs.Sign,
+  sign_ink: u32,
   to: &Drawing(M),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, M in 1..=65536 {
   let it = screen.page.items[i] else { return }
@@ -968,6 +1074,14 @@ positional fn write(
     let color = if is_own then ink else paint_of(how, of.color)
     let down: i32 = clamp(i64(said.line) * worn.line, 0, Placements.farthest)
     let line = sat(top + down)
+    if said.is_sign {
+      if sign.path != "" {
+        let side = worn.style.sign_side
+        let y_of = sat(line + sat(worn.line - side) / 2)
+        draw_sign(&to, sign, sat(left + said.x), y_of, side, clip, faded(sign_ink, seen), how)
+      }
+      continue
+    }
     let cut = Screens.cut_of(of, faces)
     let active_font = cut.font
     let base = baseline(of, worn.line, active_font)
@@ -1069,6 +1183,16 @@ export fn cover(at: Tx2, pixel: T, mark: Mark, read: fn(n: u32) -> u32) -> Tx2 w
       to_stroke(place, (T(8.5), T(13.5)), (T(14.5), T(7))),
     )
     return (clamp(0.5 + (1.25 - near) * size.x / 20 / one, 0, 1), 0)
+  }
+  if mark.sort == .stroke or mark.sort == .wedge {
+    let place = at - low
+    let a: Tx2 = (T(mark.ink & 65535) / fine, T(mark.ink >> 16) / fine)
+    let b: Tx2 = (T(mark.wide & 65535) / fine, T(mark.wide >> 16) / fine)
+    let more = T(mark.round) / fine
+    if mark.sort == .stroke { return (clamp(0.5 + (more - to_stroke(place, a, b)) / one, 0, 1), 0) }
+    let c: Tx2 = (T(mark.high & 65535) / fine, T(mark.high >> 16) / fine)
+    let far = max(beside(place, a, b), beside(place, b, c), beside(place, c, a))
+    return (clamp(0.5 + (more - far) / one, 0, 1), 0)
   }
   let middle = (low + high) / 2
   let half = size / 2
@@ -1193,6 +1317,13 @@ positional fn to_stroke(at: Tx2, from: Tx2, to: Tx2) -> T where T in fixed64, fl
   let along = clamp((on.x * way.x + on.y * way.y) / max(way.x * way.x + way.y * way.y, T(0.0009765625)), 0, 1)
   let off = on - way * along
   return sqrt(max(off.x * off.x + off.y * off.y, 0))
+}
+
+// Returns how far a point is on the left of the way from one corner of a wedge to the next, which is outside.
+positional fn beside(at: Tx2, from: Tx2, to: Tx2) -> T where T in fixed64, float32 {
+  let way = to - from
+  let on = at - from
+  return (way.y * on.x - way.x * on.y) / max(sqrt(max(way.x * way.x + way.y * way.y, 0)), T(0.0009765625))
 }
 
 // Returns the distance of a point from a rounded box, negative inside, given its position relative to the center of a
@@ -1414,6 +1545,25 @@ example {
   paint(drawing = &drawing, to = &pixels, wide = 8, scale = 1, read = (_) { 0 }, read_image = (_) { 0 })
   pixels[0] == 0xFFFFFFFF and pixels[9] == blue and pixels[12] == blue and pixels[13] == 0xFFFFFFFF
   pixels[18] == red and pixels[27] == red and pixels[36] == blue
+}
+
+// A stroke is as thick as it says, and a filled sign leaves no seam between its wedges.
+example {
+  let drawing = stack(Drawing(16))
+  let how = How(theme = Styles.Theme())
+  let clip: i32x4 = (0, 0, 1024, 1024)
+  let red: u32 = 0xFF0000FF
+  let pixels = stack([u32; 256])
+  draw_sign(&drawing, Signs.Sign(path = "M8 2v12", thick = 4, side = 16), 0, 0, 16 * Placements.step, clip, red, how)
+  paint(drawing = &drawing, to = &pixels, wide = 16, scale = 1, read = (_) { 0 }, read_image = (_) { 0 })
+  drawing.count == 1
+  all(for y in 2..14 { pixels[16 * y + 6] == red and pixels[16 * y + 9] == red and pixels[16 * y + 5] & 255 < 8 })
+  for i in 0..256 { pixels[i] = 0 }
+  drawing.count = 0
+  let box = Signs.Sign(path = "M2 2h12v12H2Z", thick = 1, is_filled = true, side = 16)
+  draw_sign(&drawing, box, 0, 0, 16 * Placements.step, clip, red, how)
+  paint(drawing = &drawing, to = &pixels, wide = 16, scale = 1, read = (_) { 0 }, read_image = (_) { 0 })
+  all(for i in 0..256 where i % 16 >= 2 and i % 16 < 14 and i / 16 >= 2 and i / 16 < 14 { pixels[i] == red })
 }
 
 // Some mark within or across the edges of 40 x 40 pixels.

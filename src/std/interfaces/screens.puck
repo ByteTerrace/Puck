@@ -124,6 +124,13 @@ export struct Coat {
   wave: Styles.Paint? = none
   is_overlaid: bool = false
   sticks: bool = false
+  sign: u8 = 0
+  chosen_sign: u8 = 0
+  sign_side: i32 = 0                 /// The side of its square and its place from the left edge, in steps.
+  sign_from: i32 = 0
+  sign_gap: i32 = 0
+  sign_color: Styles.Paint? = none
+  is_sign_alone: bool = false
   hover: Styles.Look? = none
   pressed: Styles.Look? = none
   chosen: Styles.Look? = none
@@ -131,7 +138,7 @@ export struct Coat {
   motion: Styles.Motion = .none
 }
 
-positional fn coat_of(s: Styles.Style) -> Coat {
+positional fn coat_of(s: Styles.Style, window: Window) -> Coat {
   return Coat(
     flow = s.flow,
     overflow = s.overflow,
@@ -143,6 +150,13 @@ positional fn coat_of(s: Styles.Style) -> Coat {
     wave = s.wave,
     is_overlaid = s.is_overlaid,
     sticks = s.sticks,
+    sign = s.sign,
+    chosen_sign = s.chosen_sign,
+    sign_side = steps_of(s.sign_size, window) else 0,
+    sign_from = steps_of(s.sign_from, window) else 0,
+    sign_gap = steps_of(s.sign_gap, window) else 0,
+    sign_color = s.sign_color,
+    is_sign_alone = s.is_sign_alone,
     hover = s.hover,
     pressed = s.pressed,
     chosen = s.chosen,
@@ -176,6 +190,7 @@ export struct Said {
   from: u32 = 0
   bytes: u32 = 0
   part: u32 = 0
+  is_sign: bool = false              /// Whether this is no word but the sign of the part.
   x: i32 = 0                         /// From the left edge of the content box of its text, in steps.
   line: u32 = 0
 }
@@ -423,7 +438,7 @@ export fn lay(
     let id = if i == 0 then 1 else SplitMix64.at(seed = from.id, index = own)
     wrap(nth[depth] += 1)
     worn_all[i] = Worn(
-      style = coat_of(s),
+      style = coat_of(s, window),
       size = size,
       line = line,
       line_by = line_by,
@@ -713,7 +728,22 @@ positional fn speak(
     items[i].past_words = screen.words
     return
   }
-  if part.kind == .summary {
+  let coat = worn_all[i].style
+  if coat.sign != 0 {
+    put(
+      &ui,
+      &screen,
+      i,
+      0,
+      0,
+      i32(clamp(i64(coat.sign_side) * Placements.grain, 0, 1 << 30)),
+      if coat.is_sign_alone then 0 else i32(clamp(i64(coat.sign_gap) * Placements.grain, 0, 1 << 30)),
+      false,
+      false,
+    )
+    if start < length(screen.said) { screen.said[start].is_sign = true }
+    if coat.is_sign_alone { items[i].past_words = screen.words return }
+  } else if part.kind == .summary {
     let up = min(worn_all[i].parent, limit - 1)
     let is_open = worn_all[up].is_open
     let sign = Parts.Span(
@@ -726,7 +756,7 @@ positional fn speak(
       if last < length(page_words) { page_words[last].blank = width_of(" ", worn_all[i], faces) }
     }
   }
-  say(&ui, &screen, i, shown(&ui, i), false, faces)
+  say(&ui, &screen, i, shown(&ui, i), coat.sign != 0, faces)
   items[i].past_words = screen.words
 }
 
