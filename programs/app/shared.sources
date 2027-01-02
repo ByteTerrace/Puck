@@ -9,6 +9,7 @@ src/site/site_home.puck
 src/site/site_book.puck
 src/site/site_data.puck
 src/site/site_data_sheet.puck
+src/site/site_exports.puck
 src/site/site_looks.puck
 src/site/site_pads.puck
 src/host/gates.puck

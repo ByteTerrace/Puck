@@ -1,0 +1,185 @@
+/// A game for another machine, as the compiler leaves it (`puckc package`), checked and packed as the ZIP file that
+/// somebody gets: for Windows and Linux a folder with a program to start, and for UEFI the files of a boot medium.
+module SiteExports
+import FileSystem
+import Lists
+import Sha256
+import SiteZips
+import Supplies
+import SystemErrors
+import Texts
+
+/// The machines, by the names that `puckc package` has for them. All are x86-64.
+export enum Target: u8 { windows = 0 linux = 1 uefi = 2 }
+/// The word of the compiler for each.
+export const names: [[u8]; Target] = [windows = "windows", linux = "linux", uefi = "uefi"]
+
+/// Returns the target with this name.
+export positional fn target_of(name: [u8]) -> Target? {
+  for target in stack([Target.windows, .linux, .uefi]) { if names[target] == name { return target } }
+  return none
+}
+
+const most_file: u64 = 1 << 28
+// The subsystem of an application that the firmware starts.
+const efi_application: u16 = 10
+
+// The files of what the compiler made, and where the game begins among them.
+struct Made { all: Lists.List(FileSystem.Entry) root: [u8] = "" }
+
+/// Packs the game [name] that lies somewhere under [folder], and returns the ZIP file. Without one, [said] has why, or
+/// [why] has what the disk said. A game that is not whole is refused, because a compiler that stopped in the middle
+/// leaves one behind that does not start.
+export fn packs(
+  folder: [u8],
+  name: [u8],
+  target: Target,
+  room: &Supplies.Supply,
+  why: &SystemErrors.Failure,
+  said: &Texts.Writer,
+) -> [u8]? {
+  let made = stack(Made)
+  if not FileSystem.list_all(folder, &room, &made.all, &why) { return none }
+  let starts = match target { windows { "/launcher.exe" } linux { "/launcher" } uefi { "/EFI/BOOT/BOOTx64.EFI" } }
+  for one in made.all.used() {
+    if one.kind == .file and Texts.ends_with(text = one.path, end = starts) {
+      made.root = one.path[0..length(one.path) - length(starts)] else ""
+      break
+    }
+  }
+  if made.root == "" {
+    said.write(if target == .uefi then "The compiler did not produce a boot program."
+        else "The compiler did not produce a launcher.")
+    return none
+  }
+  let is_good = if target == .uefi then is_boot(&made, &room, &said) else is_store_for(&made, target, &room, &said)
+  if not is_good { return none }
+  let z = stack(SiteZips.Making)
+  for one in made.all.used() {
+    let path = below(made.root, one.path) else { continue }
+    if one.kind != .file { continue }
+    let is_medium = target == .uefi
+    if is_medium
+        and not Texts.starts_with(text = path, front = "EFI/")
+        and not Texts.starts_with(text = path, front = "puck/") {
+      continue
+    }
+    if is_of_machine(Texts.last_part(path, '/')) and Texts.find(text = path, part = "objects/") == none { continue }
+    let bytes = FileSystem.read(one.path, most_file, &room, &why) else { return none }
+    SiteZips.add(
+      z = &z,
+      room = &room,
+      name = if is_medium then path else room.joined([name, "/", path]),
+      bytes = bytes,
+      is_packed = true,
+      is_executable = path == "launcher" or Texts.ends_with(text = path, end = "/puck"),
+    )
+  }
+  return SiteZips.end(z = &z, room = &room)
+}
+
+// What [path] is from [root] on, if it lies there.
+positional fn below(root: [u8], path: [u8]) -> [u8]? {
+  if not Texts.starts_with(text = path, front = root) { return none }
+  let rest = path[length(root)..] else { return none }
+  return if (rest[0] else ' ') == '/' then rest[1..] else none
+}
+
+// Whether a file of a store is of the machine that runs it, and of no use to another.
+positional fn is_of_machine(name: [u8]) -> bool { return name == "running" or name == "open" or name == "lock" }
+
+// Whether a store lies in the folder [front] of the game: its record, its objects and the code of its worlds.
+positional fn has_store(made: &Made, front: [u8], room: &Supplies.Supply) -> bool {
+  let no = stack(SystemErrors.Failure)
+  var parts: u32 = 0
+  for one in made.all.used() {
+    if one.kind != .file { continue }
+    let path = below(made.root, one.path) else { continue }
+    let own = if front == "" then path else below(front, path) else { continue }
+    if own == "install-a" and length(FileSystem.read(one.path, 1 << 20, &room, &no) else "") > 0 { parts = parts | 1 }
+    if Texts.starts_with(text = own, front = "objects/") { parts = parts | 2 }
+    if Texts.starts_with(text = own, front = "code/x86-64/") { parts = parts | 4 }
+  }
+  return parts == 7
+}
+
+// A store for a desktop has its launcher at its root, and the host by its digest.
+positional fn is_store_for(made: &Made, target: Target, room: &Supplies.Supply, said: &Texts.Writer) -> bool {
+  let no = stack(SystemErrors.Failure)
+  let end = if target == .windows then ".exe" else ""
+  var host: [u8] = ""
+  for one in made.all.used() {
+    let path = below(made.root, one.path) else { continue }
+    if one.kind == .file
+        and Texts.starts_with(text = path, front = "hosts/")
+        and Texts.last_part(path, '/') == room.joined(["puck", end]) {
+      host = path
+    }
+  }
+  if host == "" or not has_store(&made, "", &room) { said.write("The game store is incomplete.") return false }
+  for path in stack([host, room.joined(["launcher", end])]) {
+    let bytes = FileSystem.read(room.joined([made.root, "/", path]), most_file, &room, &no) else ""
+    if not (if target == .windows then is_pe(bytes, none) else is_elf(bytes)) {
+      for part in stack(["Unexpected executable format for ", path, "."]) { said.write(part) }
+      return false
+    }
+    if path == host and digest_of(bytes, &room) != Texts.nth_part(host, '/', 1) {
+      said.write("The host does not match the build.")
+      return false
+    }
+  }
+  return true
+}
+
+// The firmware starts the host itself, and the host plays only the store whose record names it.
+positional fn is_boot(made: &Made, room: &Supplies.Supply, said: &Texts.Writer) -> bool {
+  let no = stack(SystemErrors.Failure)
+  let words = FileSystem.read(room.joined([made.root, "/EFI/BOOT/arguments.txt"]), 65536, &room, &no) else ""
+  if not has_store(&made, "puck", &room)
+      or Texts.nth_part(words, ' ', 0) != "run"
+      or Texts.nth_part(words, ' ', 1) != "/puck" {
+    said.write("The game store is incomplete.")
+    return false
+  }
+  let host = FileSystem.read(room.joined([made.root, "/EFI/BOOT/BOOTx64.EFI"]), most_file, &room, &no) else ""
+  if not is_pe(host, efi_application) {
+    said.write("Unexpected executable format for /EFI/BOOT/BOOTx64.EFI.")
+    return false
+  }
+  let record = FileSystem.read(room.joined([made.root, "/puck/install-a"]), 1 << 20, &room, &no) else ""
+  let own = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = host, out = &own)
+  if Texts.find(text = record, part = own) == none { said.write("The host does not match the build.") return false }
+  return true
+}
+
+positional fn digest_of(bytes: [u8], room: &Supplies.Supply) -> [u8] {
+  let own = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = bytes, out = &own)
+  let w = stack(Texts.Writer(to = stack([u8; 80])))
+  Texts.write_hex(w = &w, bytes = own)
+  return room.joined([w.shortened()])
+}
+
+positional fn half(from: [u8], at: u64) -> u32 { return u32(from[at] else 0) | (u32(from[wrap(at + 1)] else 0) << 8) }
+
+// Whether [bytes] are a program of Windows or the firmware for x86-64, with this subsystem if that matters.
+positional fn is_pe(bytes: [u8], subsystem: u16?) -> bool {
+  if (bytes[0] else 0) != 'M' or (bytes[1] else 0) != 'Z' { return false }
+  let at = u64(half(bytes, 60)) | (u64(half(bytes, 62)) << 16)
+  let head = bytes[at..] else ""
+  if length(head) < 94 or not Texts.starts_with(text = head, front = "PE\0\0") or half(head, 4) != 0x8664 {
+    return false
+  }
+  return if let own = subsystem then half(head, 92) == own else true
+}
+// Whether they are one of Linux for x86-64.
+positional fn is_elf(bytes: [u8]) -> bool {
+  return length(bytes) >= 20 and Texts.starts_with(text = bytes, front = "\x7FELF\x02\x01") and half(bytes, 18) == 62
+}
+
+example {
+  target_of("linux") == .linux and target_of("web") == none
+  below("/a/b", "/a/b/c/d") == "c/d" and below("/a/b", "/a/bc") == none and below("/a/b", "/a") == none
+  is_elf("\x7FELF\x02\x01\x01\0\0\0\0\0\0\0\0\0\x02\0\x3E\0") and not is_elf("\x7FELF") and not is_pe("MZ", none)
+}

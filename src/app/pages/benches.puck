@@ -5,6 +5,7 @@ module Benches
 import BenchFiles
 import Drawings
 import Editor
+import Exporters
 import FileSystem
 import Fingers
 import Gestures
@@ -20,6 +21,7 @@ import Servers
 import Lists
 import Shelves
 import SiteData
+import SiteExports
 import SiteNames
 import SiteSources
 import SiteWorkshop
@@ -92,6 +94,7 @@ export struct Bench {
   rests_at: i64                             // When the pointer will have rested, or 0.
   server: Servers.Server
   tool: Servers.Server                      // A command of the user.
+  exporter: Exporters.Exporter
   lines: [Line; 2]
   tool_line: Line
   marks: [u64; most_marked]                 // What was in the sources before a command, by their lines.
@@ -243,6 +246,7 @@ positional fn take_sets(b: &Bench) {
 export positional fn close(b: &Bench) {
   Servers.end(&b.server)
   Servers.end(&b.tool)
+  Exporters.end(&b.exporter)
   if b.is_open { Editor.hear_down(model = &b.editor, why = "") }
   b.is_open = false
   b.wants_world = false
@@ -660,6 +664,10 @@ export positional fn tend(b: &Bench, screen: &Screens.Screen, inner: &Screens.Sc
     }
     has_done = true
   }
+  if Exporters.tend(&b.exporter, &b.start, b.home.shown(), &b.model, now) {
+    b.needs_lay = true
+    has_done = true
+  }
   if b.rests_at != 0 and now >= b.rests_at {
     b.rests_at = 0
     let at = b.pointer - corner_of(&b, .editor)
@@ -676,6 +684,7 @@ export positional fn due(b: &Bench) -> i64? {
   var first: i64? = b.later.first_due()
   if b.needs_lay or b.link.count > 0 or b.step.is_there or b.changes_pace { return 0 }
   if b.rests_at != 0 { first = min(first else b.rests_at, b.rests_at) }
+  if let at = Exporters.due(&b.exporter) { first = min(first else at, at) }
   if b.is_due { first = min(first else b.begins_at, b.begins_at) }
   return first
 }
@@ -769,7 +778,12 @@ positional fn send_shop(b: &Bench, event: SiteWorkshop.Event, value: [u8], now: 
         SiteWorkshop.hear_done(model = &b.model, name = "links")
       }
       packs { pack(&b) }
-      exports { SiteWorkshop.hear_export_error(model = &b.model, why = "The app cannot export yet.") }
+      exports { export_game(&b, one.text, now) }
+      downloads { save_game(&b) }
+      cancels_export, forgets_export {
+        Exporters.end(&b.exporter)
+        SiteWorkshop.hear_exporting(model = &b.model, step = "")
+      }
       github { tell_missing(&b, "The app cannot reach GitHub yet.") }
       data { open_data(&b) }
       words, answer { }
@@ -777,7 +791,7 @@ positional fn send_shop(b: &Bench, event: SiteWorkshop.Event, value: [u8], now: 
       given { }
       gives { if one.is_yes { give_data(&b) } }
       looks { take_look(&b, one.text) }
-      downloads, cancels_export, forgets_export, forgets { }
+      forgets { }
     }
   })
 }
@@ -927,6 +941,51 @@ positional fn tell_about(b: &Bench) {
   })
 }
 
+// ---- A game for another machine
+
+positional fn export_game(b: &Bench, platform: [u8], now: i64) {
+  let target = SiteExports.target_of(platform) else {
+    SiteWorkshop.hear_export_error(model = &b.model, why = "The app cannot make a website yet.")
+    return
+  }
+  let compiler = b.compiler.shown()
+  let name = stack(Parts.Written(64))
+  name.set(b.name.shown())
+  let is_begun = Exporters.begin(
+    e = &b.exporter,
+    app = unsafe { &Stages.App(b.app) },
+    start = &b.start,
+    compiler = compiler[0..sat(length(compiler) - 1)],
+    home = b.home.shown(),
+    folder = folder_of(&b, name.shown()),
+    name = name.shown(),
+    target = target,
+    now = now,
+  )
+  if not is_begun { SiteWorkshop.hear_export_error(model = &b.model, why = "The compiler could not start.") }
+}
+
+// Gives the user the file that was made.
+positional fn save_game(b: &Bench) {
+  BenchFiles.with_room(&b.start, (room) {
+    let name = stack(Texts.Writer(to = stack([u8; 128])))
+    save(&b, Exporters.file_name, Exporters.saved_name(&b.exporter, &name), "the game", &room)
+  })
+}
+
+// Lets the user say where the file [own] of the app goes. Where the system has no dialog, it goes to their files.
+positional fn save(b: &Bench, own: [u8], name: [u8], what: [u8], room: &Supplies.Supply) {
+  let app = unsafe { &Stages.App(b.app) }
+  let from = room.joined([b.home.shown(), own])
+  if Stage.save_file(&app, room.joined([from, "\0"]), room.joined([name, "\0"])) { return }
+  let why = stack(SystemErrors.Failure)
+  let to = room.joined([Stage.user_folder(&app, &room), "/", name])
+  let bytes: [u8]? = FileSystem.read(from, 1 << 28, &room, &why)
+  let is_there = bytes != none and FileSystem.write(to, bytes else "", .stored, FileSystem.How(), &why)
+  let text = if is_there then room.joined(["Saved ", what, " as ", to, "."]) else "The file could not be written."
+  SiteWorkshop.hear_notice(model = &b.model, text = text, can_undo = false, stays = false)
+}
+
 // Packs the sources of the world and has the user choose where they go, or puts them among the user's files.
 positional fn pack(b: &Bench) {
   BenchFiles.with_room(&b.start, (room) {
@@ -945,17 +1004,7 @@ positional fn pack(b: &Bench) {
     let zip = SiteZips.end(z = &z, room = &room)
     let from = room.joined([b.home.shown(), "/out/packed.zip"])
     let is_packed = FileSystem.write(from, zip, .stored, FileSystem.How(), &why)
-    if is_packed
-        and not Stage.save_file(
-          unsafe { &Stages.App(b.app) },
-          room.joined([from, "\0"]),
-          room.joined([name, ".zip\0"]),
-        ) {
-      let to = room.joined([Stage.user_folder(unsafe { &Stages.App(b.app) }, &room), "/", name, ".zip"])
-      let is_there = FileSystem.write(to, zip, .stored, FileSystem.How(), &why)
-      let text = if is_there then room.joined(["Saved the sources as ", to, "."]) else "The file could not be written."
-      SiteWorkshop.hear_notice(model = &b.model, text = text, can_undo = false, stays = false)
-    }
+    if is_packed { save(&b, "/out/packed.zip", room.joined([name, ".zip"]), "the sources", &room) }
     if not is_packed { SiteWorkshop.hear_failed(model = &b.model, why = "The sources could not be packed.") }
   })
   SiteWorkshop.hear_done(model = &b.model, name = "packs")

@@ -7,6 +7,7 @@
 /// | `file <path>` | Writes a new source with its module. |
 /// | `module <path>` | Says the name of the module in that source. |
 /// | `game <name> <store>` | Puts the store under `/store` into `/pack`, as `puckc page` has the worlds of a page. |
+/// | `export <name> <platform>` | Makes `/out/packed.zip` of the game that the compiler left under `/made`. |
 /// | `pack` | Makes `/out/packed.zip` of everything under `/pack`. |
 /// | `unpack <name>` | Takes the sources out of `/given.zip` into the folder of a new world. |
 /// | `single <name>` | Takes `/given.puck` in as such a folder. |
@@ -17,6 +18,7 @@ import Environment
 import FileSystem
 import Lists
 import Program
+import SiteExports
 import SiteSources
 import SiteZips
 import SystemErrors
@@ -40,6 +42,7 @@ entry(start: ptr) -> u32 {
       else if first == "file" then writes_file(&w, a)
       else if first == "module" then says_module(&w, a)
       else if first == "game" then puts_game(&w, a, b)
+      else if first == "export" then exports(&w, a, b)
       else if first == "pack" then packs(&w)
       else if first == "unpack" then unpacks(&w, a)
       else if first == "single" then takes_one(&w, a)
@@ -91,6 +94,23 @@ positional fn puts_game(w: &Work, name: [u8], store: [u8]) -> bool {
   return FileSystem.create_folders("/pack/play", .visible, &w.why)
       and writes(&w, room.joined(["/pack/play/", name]), to.used())
       and writes(&w, "/pack/plays", room.joined([name, " ", store, " ", name, "\n"]))
+}
+
+positional fn exports(w: &Work, name: [u8], platform: [u8]) -> bool {
+  let target = SiteExports.target_of(platform) else { return false }
+  let said = stack(Texts.Writer(to = stack([u8; 400])))
+  let zip = SiteExports.packs(
+    folder = "/made",
+    name = name,
+    target = target,
+    room = &w.p.room,
+    why = &w.why,
+    said = &said,
+  ) else {
+    Console.write_error(said.shortened())
+    return false
+  }
+  return FileSystem.create_folders("/out", .visible, &w.why) and writes(&w, "/out/packed.zip", zip)
 }
 
 positional fn packs(w: &Work) -> bool {

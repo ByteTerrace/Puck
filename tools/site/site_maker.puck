@@ -18,6 +18,7 @@ import Lists
 import Paths
 import Program
 import Reference
+import RuntimeSources
 import Services
 import SiteHome
 import SiteLooks
@@ -180,6 +181,7 @@ positional fn makes(w: &Work) -> bool {
         ])
       and links(&w, "site_files", [
           "src/site/site_files.puck",
+          "src/site/site_exports.puck",
           "src/site/site_home.puck",
           "src/site/site_looks.puck",
           "src/site/site_names.puck",
@@ -487,48 +489,13 @@ example {
 }
 
 // The native backends share the page's library. Only an author exporting a game for a system or for UEFI needs
-// these additional sources. Keep the inventories so the browser builds the same programs.
+// these additional sources.
 positional fn desktop_sources(w: &Work) -> bool {
   let room = &w.p.room
   let data = stack(Lists.List(u8))
-  let seen = stack(Interners.Interner)
   let version = FileSystem.read(room.joined([w.out, "/version"]), most_file, &room, &w.why) else { return false }
   add_part(&w, &data, "web/desktop-of", version)
-  for name in stack([
-    "runtime",
-    "host/Windows",
-    "host/Linux",
-    "host/Uefi",
-    "targets/Windows",
-    "targets/Linux",
-    "targets/Uefi",
-    "launcher/shared",
-  ]) {
-    let file = room.joined(["programs/", name, ".sources"])
-    let text = FileSystem.read(file, most_file, &room, &w.why) else { return false }
-    add_part(&w, &data, file, text)
-    let lines = stack(Texts.Cursor(rest = text))
-    while lines.rest != "" bound greatest(u32) {
-      let path = Texts.trimmed(lines.read_part('\n'))
-      if path == "" { continue }
-      let had = seen.count()
-      if seen.intern(path, &room.from) == none { return false }
-      if seen.count() == had { continue }
-      if FileSystem.is_folder(path) {
-        let files = stack(Lists.List(FileSystem.Entry))
-        if not FileSystem.list_all(path, &room, &files, &w.why) { return false }
-        for one in files.used() {
-          if one.kind != .file or not Texts.ends_with(text = one.path, end = ".puck") { continue }
-          let bytes = FileSystem.read(one.path, most_file, &room, &w.why) else { return false }
-          add_part(&w, &data, one.path, bytes)
-        }
-      } else {
-        let bytes = FileSystem.read(path, most_file, &room, &w.why) else { return false }
-        add_part(&w, &data, path, bytes)
-      }
-    }
-  }
-  return not room.short
+  return RuntimeSources.gather(&data, &room, &w.why)
       and FileSystem.write(room.joined([w.out, "/desktop"]), data.used(), .stored, FileSystem.How(), &w.why)
 }
 

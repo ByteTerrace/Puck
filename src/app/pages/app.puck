@@ -522,11 +522,13 @@ positional fn lay_out_tree(
   let version = Stage.asset(&s.app, "version\0", &room) else { return false }
   let sources = Stage.asset(&s.app, "sources\0", &room) else { return false }
   let worlds = Stage.asset(&s.app, "worlds\0", &room) else { return false }
+  // What the compiler builds a game for another machine with.
+  let others = Stage.asset(&s.app, "desktop\0", &room) else { return false }
   return Shelves.lay_out_tree(
     room = &room,
     home = home,
     version = version,
-    parts = stack([sources, worlds]),
+    parts = stack([sources, worlds, others]),
     host = host[0..sat(length(host) - 1)],
     why = &why,
   )

@@ -17,6 +17,7 @@ import FileSystem
 import Lists
 import Paths
 import Program
+import RuntimeSources
 import SiteHome
 import SiteLooks
 import SiteZips
@@ -216,6 +217,9 @@ positional fn packs(w: &Work) -> bool {
   }
   let worlds = FileSystem.read(room.joined([page, "/worlds"]), most_file, &room, &w.why) else { return false }
   put(&w, &z, "assets/worlds", offered_sources(&room, worlds), true, 4)
+  let others = stack(Lists.List(u8))
+  if not RuntimeSources.gather(&others, &room, &w.why) { return false }
+  put(&w, &z, "assets/desktop", others.used(), true, 4)
   let first = FileSystem.read(starter, most_file, &room, &w.why) else { return false }
   put(&w, &z, "assets/starter", first, true, 4)
   if not put_file(&w, &z, "assets/reference", "spec/lang.md") { return false }

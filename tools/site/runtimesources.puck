@@ -1,0 +1,57 @@
+/// What the compiler builds a game for another machine with (`puckc package`), beside the library that it always has:
+/// the nodes, the hosts and the launcher with their lists. The website and the app each bring it along.
+module RuntimeSources
+import FileSystem
+import Interners
+import Lists
+import Supplies
+import SystemErrors
+import Texts
+
+const most_file: u64 = 1 << 28
+const lists: [[u8]; 8] = [
+  "runtime",
+  "host/Windows",
+  "host/Linux",
+  "host/Uefi",
+  "targets/Windows",
+  "targets/Linux",
+  "targets/Uefi",
+  "launcher/shared",
+]
+
+/// Puts each file behind [to] as the files of a page have them: a line with its path and its size, and then its bytes.
+/// The program runs at the top of the checkout.
+export positional fn gather(to: &Lists.List(u8), room: &Supplies.Supply, why: &SystemErrors.Failure) -> bool {
+  let seen = stack(Interners.Interner)
+  for name in lists {
+    let file = room.joined(["programs/", name, ".sources"])
+    let text = FileSystem.read(file, most_file, &room, &why) else { return false }
+    add(&to, &room, file, text)
+    let lines = stack(Texts.Cursor(rest = text))
+    while lines.rest != "" bound greatest(u32) {
+      let path = Texts.trimmed(lines.read_part('\n'))
+      if path == "" { continue }
+      let had = seen.count()
+      if seen.intern(path, &room.from) == none { return false }
+      if seen.count() == had { continue }
+      if not FileSystem.is_folder(path) {
+        let bytes = FileSystem.read(path, most_file, &room, &why) else { return false }
+        add(&to, &room, path, bytes)
+        continue
+      }
+      let files = stack(Lists.List(FileSystem.Entry))
+      if not FileSystem.list_all(path, &room, &files, &why) { return false }
+      for one in files.used() {
+        if one.kind != .file or not Texts.ends_with(text = one.path, end = ".puck") { continue }
+        let bytes = FileSystem.read(one.path, most_file, &room, &why) else { return false }
+        add(&to, &room, one.path, bytes)
+      }
+    }
+  }
+  return not room.short
+}
+
+positional fn add(to: &Lists.List(u8), room: &Supplies.Supply, path: [u8], bytes: [u8]) {
+  for part in stack(["/", path, " ", room.decimal(length(bytes)), "\n", bytes]) { room.push_all(&to, part) }
+}

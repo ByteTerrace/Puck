@@ -527,64 +527,6 @@ function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
 }
 
 const sha256 = async bytes => new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-// Whether [bytes] is a PE program for x86-64. The firmware starts only one whose subsystem is that of an EFI application.
-const is_pe = (bytes, subsystem) => {
-  const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
-  const at = bytes.length >= 64 && header.getUint16(0) === 0x4d5a ? header.getUint32(60, true) : bytes.length;
-  return at + 94 <= bytes.length && header.getUint32(at, true) === 0x4550 && header.getUint16(at + 4, true) === 0x8664 &&
-    (!subsystem || header.getUint16(at + 92, true) === subsystem);
-};
-const efi_application = 10;
-// Files of a store that are of the machine that runs it.
-const of_machine = ['running', 'open', 'lock'];
-const is_store = store => store.get('install-a')?.length && [...store.keys()].some(path => path.startsWith('objects/')) &&
-  [...store.keys()].some(path => path.startsWith('code/x86-64/'));
-
-// The files of the boot folder, as they lie at the top of the medium. The firmware starts the host itself, and the host
-// plays only the store whose install record names it.
-async function boot_files(files) {
-  const program = '/EFI/BOOT/BOOTx64.EFI';
-  const root = files.find(([path]) => path.endsWith(program))?.[0].slice(0, -program.length);
-  if (!root) throw new Failed('The compiler did not produce a boot program.');
-  const medium = files.filter(([path]) => path.startsWith(root + '/EFI/') || path.startsWith(root + '/puck/'))
-    .map(([path, bytes]) => [path.slice(root.length + 1), bytes]);
-  const store = new Map(medium.filter(([path]) => path.startsWith('puck/')).map(([path, bytes]) => [path.slice(5), bytes]));
-  const all = new Map(medium), host = all.get(program.slice(1)), words = all.get('EFI/BOOT/arguments.txt');
-  if (!is_store(store) || !words || decode(words).split(' ').slice(0, 2).join(' ') !== 'run /puck') {
-    throw new Failed('The game store is incomplete.');
-  }
-  if (!is_pe(host, efi_application)) throw new Failed('Unexpected executable format for ' + program + '.');
-  const digest = await sha256(host), record = store.get('install-a');
-  if (!record.some((_, at) => digest.every((byte, n) => record[at + n] === byte))) {
-    throw new Failed('The host does not match the build.');
-  }
-  return medium.filter(([path]) => !of_machine.includes(path.replace(/^puck\//, ''))).map(([path, bytes]) => ['/pack/' + path, bytes]);
-}
-
-// A portable store is rooted at the launcher. Keep the install records and their relative
-// paths together. A compiler that stopped after writing only some of them has no game to ship.
-async function desktop_files(name, platform, files) {
-  const windows = platform === 'windows', suffix = windows ? '.exe' : '';
-  const root = files.find(([path]) => path.endsWith('/launcher' + suffix))?.[0].split('/').slice(0, -1).join('/');
-  if (!root) throw new Failed('The compiler did not produce a launcher.');
-  const store = new Map(files.filter(([path]) => path.startsWith(root + '/'))
-    .map(([path, bytes]) => [path.slice(root.length + 1), bytes]));
-  const paths = [...store.keys()];
-  const host = paths.find(path => path.startsWith('hosts/') && path.endsWith('/puck' + suffix));
-  if (!host || !is_store(store)) throw new Failed('The game store is incomplete.');
-  for (const path of [host, 'launcher' + suffix]) {
-    const bytes = store.get(path);
-    const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
-    const valid = windows ? is_pe(bytes) : bytes.length >= 20 && header.getUint32(0) === 0x7f454c46 &&
-      bytes[4] === 2 && bytes[5] === 1 && header.getUint16(18, true) === 62;
-    if (!valid) throw new Failed('Unexpected executable format for ' + path + '.');
-  }
-  if (Array.from(await sha256(store.get(host)), n => n.toString(16).padStart(2, '0')).join('') !== host.split('/')[1]) {
-    throw new Failed('The host does not match the build.');
-  }
-  return [...store].filter(([path]) => !of_machine.includes(path))
-    .map(([path, bytes]) => [`/pack/${name}/${path}`, bytes]);
-}
 
 export async function studio(at) {
   const { page, hear, say, worlds, kept } = at;
@@ -852,12 +794,13 @@ export async function studio(at) {
       for (const line of new Set(transcript.split('\n').filter(line => line.includes('not judged whole')))) {
         page.tell('tool_log', 2, line + '\n');
       }
-      status('Checking the game files…');
-      const made = output.list();
-      const all = await wait(platform === 'uefi' ? boot_files(made) : desktop_files(name, platform, made));
-      const bytes = await pack(all);
+      status('Packing the ZIP…');
+      const made = output.list().map(([path, bytes]) => ['/made' + path.slice(out.length), bytes]);
+      const { written } = await work(['export', name, platform], made, task);
+      const bytes = written.find(([path]) => path === '/out/packed.zip')?.[1];
+      if (!bytes?.length) throw new Failed('Could not pack the game files.');
       ready(`${name}_${platform}_x86-64.zip`, bytes);
-      page.tell('tool_log', at.own_word, `Packed ${all.length} files for ${platform} (${bytes.length} bytes).\n`);
+      page.tell('tool_log', at.own_word, `Packed the game for ${platform} (${bytes.length} bytes).\n`);
     } catch (error) {
       const why = error instanceof Failed ? error.message : 'Export failed. See Console for details.';
       if (!(error instanceof Failed)) at.say_error(error);

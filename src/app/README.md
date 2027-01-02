@@ -28,7 +28,7 @@ version. Everything else can be made anew.
 ## Making it
 
 ```
-puckc link tools/android src/site/site_home.puck src/site/site_zips.puck src/site/site_looks.puck src/net/native/curves.puck src/host/linux src/host/gates.puck src/host/faults.puck --platform linux --out-file out/androidmaker
+puckc link tools/android tools/site/runtimesources.puck src/site/site_home.puck src/site/site_zips.puck src/site/site_looks.puck src/net/native/curves.puck src/host/linux src/host/gates.puck src/host/faults.puck --platform linux --out-file out/androidmaker
 out/androidmaker --key <file> --version <number>
 ```
 

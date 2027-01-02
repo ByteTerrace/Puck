@@ -1144,7 +1144,7 @@ positional fn target_of(sign: SiteLooks.Sign, columns: u8 in 1..=6) -> Styles.St
     sign_color = .quiet,
     is_sign_above = true,
     hover = Styles.Look(background = .raised, border = .quiet),
-    chosen = Styles.Look(color = .accent_strong, background = .soft, border = .accent),
+    chosen = Styles.Look(color = .accent_strong, background = .soft, border = .accent, sign = .accent_strong),
     disabled = Styles.Look(opacity = 0.5),
     wide = Styles.Change(from = .rem(28), height = .rem(5.75), columns_wide = 1, size = .rem(0.875)),
   )
