@@ -526,19 +526,41 @@ positional fn find(p: &DeckPictures.Picture, notes: Notes, line: u32 in 0..DeckP
     left = left & (left - 1)
     count += 1
   }
+  p.rejected = 0
   p.finds_first = row & 1 != 0
   p.is_first = false
   p.is_looked = true
   p.copies = 0
   if count < 8 {
     // The chip writes the first byte of the last object before it knows whether it wants it.
-    if row >> 63 == 0 { p.found[4 * count] = p.objects[252] }
+    if row >> 63 == 0 {
+      p.found[4 * count] = p.objects[252]
+      p.rejected = 1u8 << count
+    }
     return
   }
   let step = step_past(p, line, last)
   if step == steps { return }
   p.overflows = true
   p.copies = sat(3 - (95 - step)) & 3
+}
+
+// A rejected Y can follow a full entry. When the last object itself qualifies there is no trailing Y.
+example {
+  let p = stack(DeckPictures.Picture)
+  let notes = stack(Notes)
+  for i in 0..64 { p.objects[4 * i] = 255 }
+  p.objects[0] = 239
+  p.objects[252] = 5
+  note_rows(p, &notes)
+  find(&p, notes, 239)
+  p.found[0] == 239 and p.found[4] == 5 and p.rejected == 2
+  p.line = p.last_line()
+  p.take_y(4)
+  p.y_rejected
+  find(&p, notes, 5)
+  p.take_y(0)
+  p.rejected == 0 and not p.y_rejected and DeckPictures.is_on_line(p, p.sprite_y)
 }
 
 const steps: u32 = 96
@@ -673,15 +695,15 @@ positional fn load_sprite(
   keeps: bool,
 ) {
   let one = &p.sprites[slot]
-  let y = p.found[4 * slot]
+  p.take_y(4 * slot)
+  let y = p.sprite_y
   let name = u16(p.found[4 * slot + 1])
   one.attributes = p.found[4 * slot + 2]
   one.wait = p.found[4 * slot + 3]
-  p.sprite_y = y
   p.sprite_tile = u8(name)
   one.low = 0
   one.high = 0
-  let shows = DeckPictures.is_on_line(p, y)
+  let shows = not p.y_rejected and DeckPictures.is_on_line(p, y)
   if not shows and not keeps { return }
   let down = u16(wrap((p.line & 0xFF) - y) & 15)
   let turned = if one.attributes & 0x80 != 0 then down ^ 15 else down
