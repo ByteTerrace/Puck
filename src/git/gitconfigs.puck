@@ -380,15 +380,54 @@ export positional fn is_on(c: &Config, name: [u8], usual: bool) -> bool {
   return (c.number(name) else if usual then 1 else 0) != 0
 }
 
-/// Returns the number that the setting [name] is, with `k`, `m` or `g` behind it for 1024 and its powers.
-export positional fn number(c: &Config, name: [u8]) -> u64? {
+/// Returns the number that the setting [name] is, as Git reads one (`git-config`): a sign, then decimal digits,
+/// hexadecimal ones behind `0x` or octal ones behind a `0`, and `k`, `m` or `g` behind them for 1024 and its powers.
+/// Returns `none` if there is none, if it is no such number, or if it is further from 0 than the greatest `i64`.
+export positional fn number(c: &Config, name: [u8]) -> i64? {
   let setting = c.find(name) else { return none }
-  let own = setting.value
+  let r = stack(Texts.Cursor(rest = Texts.trimmed_start(setting.value)))
+  let is_below = r.consume_prefix("-")
+  if not is_below { let _ = r.consume_prefix("+") }
+  let own = r.rest
   let last = Texts.lowercase(c = own[sat(length(own) - 1)] else 0)
   let shift: u32 in 0..=30 = if last == 'k' then 10 else if last == 'm' then 20 else if last == 'g' then 30 else 0
   let digits = (if shift == 0 then own else own[0..sat(length(own) - 1)])
-  let value = Texts.parse_u64(text = digits) else { return none }
-  return sat(value * (u64(1) << shift))
+  let units = magnitude(digits) else { return none }
+  if units > u128(greatest(i64)) >> shift { return none }
+  let size: i64 = (units << shift) else { return none }
+  return if is_below then 0 - size else size
+}
+
+// The number that [digits] are in the base that their front says: 16 behind `0x`, 8 behind a `0`, and else 10.
+positional fn magnitude(digits: [u8]) -> u128? {
+  let front = digits[0..2] else ""
+  if Texts.is_same_word(a = front, b = "0x") { return Texts.parse_hexadecimal(text = digits[2..] else "") }
+  if (digits[0] else 0) != '0' { return Texts.parse_digits(text = digits) }
+  var n: u128 = 0
+  for c in digits {
+    if c < '0' or c > '7' { return none }
+    n = n * 8 + (c - '0') else { return none }
+  }
+  return n
+}
+
+// What `git config --type=int` says of each.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let c = stack(Config)
+  c.open(&arena.source)
+  let why = stack(GitTroubles.Trouble)
+  let text: [u8] = "[a]\na = 010\nb = 0x1F\nc = -010\nd = +5\ne = \" 7\"\nf = -1\ng = 010K\nh = 0X10m\ni = -1k\nj = 0\n"
+  let more: [u8] = "k = 9223372036854775807\nl = 9223372036854775808\nm = -9223372036854775808\nn = 8589934592g\n"
+  let wrong: [u8] = "o = 08\np = 0x\nq = 1kb\nr = \"\"\ns\nt = +-5\nu = k\n"
+  c.add(c.room.joined(stack([text, more, wrong])), "", &why)
+  c.number("a.a") == 8 and c.number("a.b") == 31 and c.number("a.c") == -8 and c.number("a.d") == 5
+  c.number("a.e") == 7 and c.number("a.f") == -1 and c.number("a.g") == 8192 and c.number("a.h") == 16777216
+  c.number("a.i") == -1024 and c.number("a.j") == 0 and c.number("a.k") == greatest(i64)
+  all(for name in stack(["a.l", "a.m", "a.n", "a.o", "a.p", "a.q", "a.r", "a.s", "a.t", "a.u", "a.none"]) {
+    c.number(name) == none
+  })
 }
 
 /// Puts the head of the section [name] behind [to], of the part [part] if that is not empty. The part can be any name
