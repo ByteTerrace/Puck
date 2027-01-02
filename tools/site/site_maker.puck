@@ -189,7 +189,7 @@ positional fn makes(w: &Work) -> bool {
       and copies_all(&w, "src/site/pictures", "", [])
       and copies_all(&w, "src/site/fonts", "", ["LICENSE.txt"])
       and copies(&w, "src/site/fonts/LICENSE.txt", "fonts_license.txt")
-      and has_base(&w, ["site_home.css", "site_workshop.css"])
+      and has_base(&w)
 }
 
 // Keep the reference in the static site. A missing template slot or truncated output fails the build.
@@ -271,17 +271,19 @@ example {
   not w.p.room.short
 }
 
-// Puts the rules of the fonts before the sheets [names] of the website. An interface names its fonts and has no files
-// of its own.
-positional fn has_base(w: &Work, names: [[u8]]) -> bool {
+// Share the input dialog with the standalone player without bundling Workshop fonts in a web export.
+positional fn has_base(w: &Work) -> bool {
   let room = &w.p.room
   let base = FileSystem.read("src/site/base.css", most_file, &room, &w.why) else { return false }
   let workshop = FileSystem.read("src/site/workshop.css", most_file, &room, &w.why) else { return false }
-  for name in names {
-    let extra = if name == "site_workshop.css" then workshop else ""
+  let data = FileSystem.read("src/site/world_data.css", most_file, &room, &w.why) else { return false }
+  for name in stack(["site_home.css", "site_workshop.css", "site_game.css"]) {
+    let extra = if name == "site_workshop.css" then room.joined([base, workshop, data])
+        else if name == "site_game.css" then data
+        else base
     let path = room.joined([w.out, "/", name])
     let sheet = FileSystem.read(path, most_file, &room, &w.why) else { return false }
-    if not FileSystem.write(path, room.joined([base, extra, sheet]), .stored, FileSystem.How(), &w.why) { return false }
+    if not FileSystem.write(path, room.joined([extra, sheet]), .stored, FileSystem.How(), &w.why) { return false }
   }
   return true
 }
