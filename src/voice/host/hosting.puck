@@ -11,9 +11,11 @@
 /// opens the folder with all its circles and the port, says what is wrong if they do not open, and ends. Ctrl+C ends it
 /// at any moment.
 ///
-/// Everything happens in one thread that waits for all connections at once, so it costs nothing while nobody talks.
+/// One thread waits for all connections at once, and another one passes on the sound, so that no voice waits for the
+/// disk. Both cost nothing while nobody talks.
 module VoiceHost
 import Arenas
+import Calls
 import CircleFolders
 import CircleWire
 import Doors
@@ -39,9 +41,11 @@ import WholeFiles
 
 // How many connections one address can have that have not shown yet whose they are, so that one machine cannot take all.
 const near_most: u32 = 8
-// The tags of the door and of the box for datagrams. All others are sessions.
+// What the system keeps of datagrams while the thread of the sound has no processor: some 0.1 s of 400 calls.
+const box_bytes: u32 = 4 << 20
+// The tags of the door and of the bell. All others are sessions.
 const door_tag: u32 = greatest(u32)
-const box_tag: u32 = door_tag - 1
+const bell_tag: u32 = door_tag - 1
 
 enum Sort { unknown plain web }
 
@@ -73,6 +77,8 @@ struct Room {
   all: &[Connection]                            // Each has the number of its session.
   nears: &[Near]
   watch: Watches.Watch
+  door_rests: bool                              // Whether nobody is let in until the next second.
+  bell: u64                                     // By it the thread of the sound wakes the other one.
   room: [u8; 65536]
   told: bool                                    // Whether it was said that nothing can be kept.
   next: u32                                     // The place of the circle that is tidied next.
@@ -123,6 +129,7 @@ entry(start: ptr) -> u32 {
   if not arena.open(by = &system, first = 1 << 24) { return 1 }
   let own = &alloc([Room; 1], &arena.source)[0] else { return 1 }
   let _ = Os.listen_quit()
+  Watches.let_many()
   return serve(&own, wishes, &arena, &system)
 }
 
@@ -380,12 +387,12 @@ positional fn serve(own: &Room, wishes: Wishes, arena: &Arenas.Arena, system: &P
   let code = stack([u32; 1])
   let door = Doors.open(false, wishes.port, wishes.near, port, code)
   if door == 0 { return refuse_port(wishes.port, "connections", code[0]) }
-  h.box = Surroundings.open_door(true, wishes.port, wishes.near, port)
-  let box = Native.socket_of(h.box)
+  h.calls.box = Surroundings.open_door(true, wishes.port, wishes.near, port)
+  let box = Native.socket_of(h.calls.box)
   if box == 0 { return refuse_port(wishes.port, "datagrams", Surroundings.why_not()) }
   if not Watches.open(&own.watch, sessions + 2, &arena.source)
       or not Watches.add(&own.watch, door, door_tag, false)
-      or not Watches.add(&own.watch, box, box_tag, false) {
+      or not start_sound(&own, port[0]) {
     return 1
   }
   let w = stack(Texts.Writer(to = stack([u8; 200])))
@@ -408,7 +415,7 @@ positional fn serve(own: &Room, wishes: Wishes, arena: &Arenas.Arena, system: &P
       let now = Os.timer()
       match event.tag {
         door_tag { greet(&own, door, now) }
-        box_tag { take_datagrams(&own, box, now) }
+        bell_tag { hush(own.bell) }
         else {
           if event.reads { read_from(&own, event.tag, now, Os.now()) }
           settle(&own, event.tag, now)
@@ -416,9 +423,11 @@ positional fn serve(own: &Room, wishes: Wishes, arena: &Arenas.Arena, system: &P
       }
     })
     let now = Os.timer()
+    Relays.say_passed(&h)
     Relays.take_touched(h = &h, f = (s) { settle(&own, s, now) })
     if not now.has_passed(looked, Durations.seconds(1)) { continue }
     looked = now
+    if own.door_rests { own.door_rests = not Watches.add(&own.watch, door, door_tag, false) }
     for s in 0..sessions {
       let is_there = own.nears[s].is_there else false
       if is_there and Relays.is_over(&h, s, now) { hang_up(&own, s) }
@@ -427,24 +436,68 @@ positional fn serve(own: &Room, wishes: Wishes, arena: &Arenas.Arena, system: &P
     Relays.tidy(&h, own.next, Os.now())
     own.next = if own.next + 1 < length(h.places) then own.next + 1 else 0
   }
+  h.calls.ends.publish(1)
+  for _ in 0..200 {
+    if h.calls.has_ended.read() == 1 { break }
+    Surroundings.sleep(5)
+  }
   say("The host ends.\n")
   return 0
 }
 
-positional fn take_datagrams(own: &Room, box: u64, now: Timers.Reading) {
+// Starts the thread of the sound, and opens the bell by which it wakes this one.
+positional fn start_sound(own: &Room, port: u32) -> bool {
+  let c = &own.host.calls
+  let got = stack([u32; 1])
+  let code = stack([u32; 1])
+  own.bell = Doors.open(true, 0, true, got, code)
+  if own.bell == 0 or not Watches.add(&own.watch, own.bell, bell_tag, false) { return false }
+  Doors.make_roomy(Native.socket_of(c.box), box_bytes)
+  Views.copy(to = &c.bell[0..16], from = own_v4)
+  Views.copy(to = &c.place[0..16], from = own_v4)
+  Views.write_big_number(c.bell, 16, 2, got[0])
+  Views.write_big_number(c.place, 16, 2, port)
+  c.has_bells = true
+  return unsafe { Surroundings.thread(address(run_sound), address(own.host.calls), 1 << 20) }
+}
+
+// What came to the bell says nothing but that it rang.
+positional fn hush(bell: u64) {
+  let from = stack([u8; 18])
+  let bytes = stack([u8; 16])
+  for _ in 0..1024 { if Doors.take(bell, &from, &bytes) == none { return } }
+}
+
+unsafe fn run_sound(given: ptr) -> u32 {
+  let c = &Calls.Calls(given)
+  let box = Native.socket_of(c.box)
   let from = stack([u8; 18])
   let bytes = stack([u8; CircleWire.datagram_most + 1])
-  // Not without an end, so that datagrams cannot keep the connections from their turn.
-  for _ in 0..512 {
-    let count = Doors.take(box, &from, &bytes) else { return }
-    if count <= CircleWire.datagram_most { Relays.take_datagram(&own.host, from, bytes[0..count], now) }
+  let all = stack([Doors.Watched; 1])
+  while c.ends.read() == 0 unbounded {
+    all[0].socket = box
+    Doors.wait(&all, Os.timer().plus(Durations.milliseconds(500)))
+    let now = Os.timer()
+    Calls.work(&c, now)
+    // Not without an end, so that the other thread is heard in between.
+    for _ in 0..256 {
+      let count = Doors.take(box, &from, &bytes) else { break }
+      if count <= CircleWire.datagram_most { Calls.take_datagram(&c, from, bytes[0..count], now) }
+    }
   }
+  c.has_ended.publish(1)
+  return 0
 }
 
 positional fn greet(own: &Room, door: u64, now: Timers.Reading) {
   for _ in 0..8 {
     let socket = Os.accept(s = door)
-    if socket == 0 { return }
+    if socket == 0 {
+      // If the system has no more for this program, the door would wake it again and again.
+      own.door_rests = not Os.unfinished()
+      if own.door_rests { Watches.remove(&own.watch, door) }
+      return
+    }
     Os.send_at_once(s = socket)
     let place = stack([u8; 18])
     let _ = Doors.address_of(socket, &place)

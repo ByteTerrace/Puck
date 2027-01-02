@@ -57,6 +57,7 @@ each message has its length in front, and its first byte says what it is.
 Frames of a room go as UDP datagrams at the same port once one has gone there and back, and over the connection
 otherwise. A datagram has a number, a count and AES-GCM of its own with a key that the connection gave, so nobody else
 can send in the name of a session. A frame is at most 1,100 bytes. With 48 kb/s and all fronts a voice takes 9 KB a second.
+The host passes frames on in a thread of its own, so they wait neither for its disk nor for words or files.
 
 A host answers to IPv6 and IPv4 at that port, and to IPv4 alone on a system that has no IPv6. Nobody whose only address is
 one of IPv6 reaches it then. A host that does not get its port says why and ends.
@@ -99,6 +100,7 @@ there from the start.
 | what was said in a circle | 1 GB; then the oldest part of its largest group goes |
 | files and mail of a circle | 64 MiB for each, 8 GB for all or `--files`; they stay for good or for `--days` |
 | a handshake | 10 s |
+| datagrams that wait for the host | 4 MB, or as much as the system allows: `net.core.rmem_max` on Linux |
 
 A device has 64 people, 32 rooms, 8 groups, 32,768 lines and 8,000 bytes in one message. Older lines go first.
 

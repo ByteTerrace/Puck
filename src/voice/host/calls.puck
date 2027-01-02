@@ -1,0 +1,308 @@
+/// The passing on of sound and pictures, which has a thread of its own: it never waits for a disk, and nobody who
+/// writes or comes in holds up a voice.
+///
+/// The thread of the circles says who is in which room by [begin], [enter], [leave] and [end], and gives on frames that
+/// came over a connection by [give]. The thread of the sound takes all of that in [work], takes datagrams in
+/// [take_datagram], and leaves frames for those who have no datagrams, which the first thread then gets by
+/// [take_passed]. Both go through rings, so neither waits for the other. Without bells one thread does both, which is
+/// for trials.
+module Calls
+import CircleDatagrams
+import CircleWire
+import Durations
+import SFrames
+import SharedWords
+import Surroundings
+import TimesOfDay
+import Timers
+import Views
+
+/// The most sessions. The number of one is the lower part of what its datagrams begin with.
+export const sessions_most: u32 = 4096
+const orders_most: u64 = 512
+const passed_most: u64 = 512
+const nobody: u32 = greatest(u32)
+
+export enum What { begin end enter leave frame }
+
+/// What one thread says to the other.
+export struct Order {
+  what: What = .end
+  s: u32 = 0
+  beside: u32 = nobody                         // Somebody who is in the room that [s] enters.
+  id: u32 = 0
+  up: [u8; 16]
+  down: [u8; 16]
+  count: u32 in 0..=CircleWire.frame_most = 0
+  bytes: [u8; CircleWire.frame_most]
+}
+
+/// A frame for the session [s] that has to go over its connection.
+export struct Passed {
+  s: u32 = 0 id: u32 = 0 count: u32 in 0..=CircleWire.frame_most = 0 bytes: [u8; CircleWire.frame_most]
+}
+
+/// A session as the sound knows it. Those of one room stand in a ring.
+export struct Talker {
+  is_there: bool = false
+  is_in: bool = false
+  id: u32 = 0
+  next: u32 = nobody
+  before: u32 = nobody
+  up: [u8; 16]                                 // The keys for datagrams from the device and to it.
+  down: [u8; 16]
+  sent: u64 = 0
+  seen: SFrames.Seen
+  has_place: bool = false
+  place: [u8; 18]
+  heard: Timers.Reading? = none
+  allowance: Allowance
+}
+
+export struct Calls {
+  /// Where datagrams go in and out, a box of [Surroundings.open_door], or 0.
+  box: u64 = 0
+  place: [u8; 18]                              /// Where that is reached from here, which wakes the thread of the sound,
+  bell: [u8; 18]                               /// and the box that wakes the thread of the circles.
+  has_bells: bool = false
+  talkers: [Talker; sessions_most]
+  orders: [Order; orders_most]
+  orders_put: SharedWords.Word
+  orders_taken: SharedWords.Word
+  passed: [Passed; passed_most]
+  passed_put: SharedWords.Word
+  passed_taken: SharedWords.Word
+  sent: SharedWords.Word                       /// Frames that went on to somebody, and those that had to be left out.
+  dropped: SharedWords.Word
+  ends: SharedWords.Word                       /// 1 once the thread of the sound has to end, and once it has.
+  has_ended: SharedWords.Word
+}
+
+// ---- How much somebody can say
+
+// A device can say 4 MB at once and 1 MB in each second after: enough for a screen, and too little to drown the others.
+const allowance_most: u64 = 4 << 20
+const allowance_rate: u64 = 1 << 20
+
+/// What somebody can say right now, and since when.
+export struct Allowance { left: u64 = allowance_most at: Timers.Reading? = none }
+
+/// Takes [count] bytes from [a], and a little more for the work. Returns `false` if that is too much.
+export positional fn pay(a: &Allowance, now: Timers.Reading, count: u64) -> bool {
+  // More than the time in which all of it comes back makes no difference.
+  let passed = min(now.since(a.at else now).nanoseconds, Durations.seconds(10).nanoseconds)
+  a.at = now
+  a.left = min(sat(a.left + passed * allowance_rate / TimesOfDay.nanoseconds_of_second), allowance_most)
+  let price = sat(count + 200)
+  if a.left < price { return false }
+  a.left = sat(a.left - price)
+  return true
+}
+
+example {
+  let a = stack(Allowance)
+  let start = Timers.Reading(nanoseconds = 1)
+  pay(&a, start, 3 << 20) and not pay(&a, start, 1 << 20)
+  pay(&a, start.plus(Durations.seconds(1)), 1 << 20)
+}
+
+// ---- What the thread of the circles says
+
+// Waits for a place for an order. If there is none the other thread is at work, and has one soon.
+positional fn has_place(c: &Calls) -> bool {
+  for _ in 0..20000 {
+    if wrap(c.orders_put.value - c.orders_taken.read()) < orders_most { return true }
+    Surroundings.sleep(1)
+  }
+  return false
+}
+
+positional fn hand_over(c: &Calls) {
+  c.orders_put.publish(wrap(c.orders_put.value + 1))
+  if c.has_bells { let _ = Surroundings.post(c.box, c.place, "!") } else { work(&c, Surroundings.timer()) }
+}
+
+positional fn order(c: &Calls, what: What, s: u32, beside: u32) {
+  if not has_place(&c) { return }
+  let o = &c.orders[c.orders_put.value % orders_most]
+  o.what = what
+  o.s = s
+  o.beside = beside
+  hand_over(&c)
+}
+
+/// The session [s] is there, with the number [id] and keys for its datagrams [up] and [down].
+export positional fn begin(c: &Calls, s: u32, id: u32, up: [u8; 16], down: [u8; 16]) {
+  if not has_place(&c) { return }
+  let o = &c.orders[c.orders_put.value % orders_most]
+  o.what = .begin
+  o.s = s
+  o.id = id
+  o.up = up
+  o.down = down
+  hand_over(&c)
+}
+/// The session [s] is over.
+export positional fn end(c: &Calls, s: u32) { order(&c, .end, s, nobody) }
+/// The session [s] is in the room of [beside] from now on, or with `none` in one where nobody is yet.
+export positional fn enter(c: &Calls, s: u32, beside: u32?) { order(&c, .enter, s, beside else nobody) }
+/// The session [s] is in no room any more.
+export positional fn leave(c: &Calls, s: u32) { order(&c, .leave, s, nobody) }
+
+/// Has the [frame], which came over the connection of [s], go to the others in its room.
+export positional fn give(c: &Calls, s: u32, frame: [u8]) {
+  if length(frame) == 0 or length(frame) > CircleWire.frame_most { return }
+  // Sound that comes late is no use, so it does not wait for a place.
+  if wrap(c.orders_put.value - c.orders_taken.read()) >= orders_most { return }
+  let o = &c.orders[c.orders_put.value % orders_most]
+  o.what = .frame
+  o.s = s
+  o.count = u32(length(frame))
+  Views.copy(to = &o.bytes, from = frame)
+  hand_over(&c)
+}
+
+/// Calls [f] with each frame that has to go over a connection.
+export fn take_passed(c: &Calls, f: fn(one: Passed)) {
+  while c.passed_taken.value != c.passed_put.read() bound 1 << 20 else { return } {
+    f(one = c.passed[c.passed_taken.value % passed_most])
+    c.passed_taken.publish(wrap(c.passed_taken.value + 1))
+  }
+}
+
+// ---- What the thread of the sound does
+
+/// Takes in what the other thread has said.
+export positional fn work(c: &Calls, now: Timers.Reading) {
+  while c.orders_taken.value != c.orders_put.read() bound 1 << 20 else { return } {
+    let o = &c.orders[c.orders_taken.value % orders_most]
+    follow(&c, o, now)
+    c.orders_taken.publish(wrap(c.orders_taken.value + 1))
+  }
+}
+
+positional fn follow(c: &Calls, o: Order, now: Timers.Reading) {
+  let one = &c.talkers[o.s] else { return }
+  match o.what {
+    begin {
+      step_out(&c, o.s)
+      one = Talker(is_there = true, id = o.id)
+      one.up = o.up
+      one.down = o.down
+    }
+    end {
+      step_out(&c, o.s)
+      one.is_there = false
+    }
+    enter {
+      step_out(&c, o.s)
+      one.is_in = one.is_there
+      one.next = o.s
+      one.before = o.s
+      let other = &c.talkers[o.beside] else { return }
+      if o.beside == o.s or not other.is_in or not one.is_in { return }
+      let last = other.before
+      one.next = o.beside
+      one.before = last
+      other.before = o.s
+      if let it = &c.talkers[last] { it.next = o.s }
+    }
+    leave { step_out(&c, o.s) }
+    frame { pass(&c, o.s, o.bytes[0..o.count], now) }
+  }
+}
+
+positional fn step_out(c: &Calls, s: u32) {
+  let one = &c.talkers[s] else { return }
+  if not one.is_in { return }
+  one.is_in = false
+  let before = one.before
+  let next = one.next
+  if let it = &c.talkers[before] { it.next = next }
+  if let it = &c.talkers[next] { it.before = before }
+}
+
+// Brings a frame to all others in the room, by a datagram where that works and over the connection where not.
+positional fn pass(c: &Calls, s: u32, frame: [u8], now: Timers.Reading) {
+  let own = &c.talkers[s] else { return }
+  if not own.is_in or length(frame) == 0 { return }
+  var i = own.next
+  while i != s bound sessions_most else { return } {
+    let to = &c.talkers[i] else { return }
+    let next = to.next
+    if to.has_place and not now.has_passed(to.heard, Durations.seconds(30)) {
+      send(&c, i, .frame, frame)
+    } else {
+      pass_on(&c, i, to.id, frame)
+    }
+    c.sent.publish(wrap(c.sent.value + 1))
+    i = next
+  }
+}
+
+positional fn pass_on(c: &Calls, s: u32, id: u32, frame: [u8]) {
+  if wrap(c.passed_put.value - c.passed_taken.read()) >= passed_most {
+    c.dropped.publish(wrap(c.dropped.value + 1))
+    return
+  }
+  let one = &c.passed[c.passed_put.value % passed_most]
+  one.s = s
+  one.id = id
+  one.count = u32(min(length(frame), CircleWire.frame_most))
+  Views.copy(to = &one.bytes, from = frame[0..one.count] else "")
+  c.passed_put.publish(wrap(c.passed_put.value + 1))
+  if c.has_bells { let _ = Surroundings.post(c.box, c.bell, "!") }
+}
+
+positional fn send(c: &Calls, s: u32, sort: CircleDatagrams.Sort, bytes: [u8]) {
+  let own = &c.talkers[s] else { return }
+  let to = stack([u8; CircleWire.datagram_most])
+  let count = CircleDatagrams.write(own.id, own.down, own.sent, sort, bytes, &to) else { return }
+  own.sent = sat(own.sent + 1)
+  // Who cannot be reached so gets the next ones over the connection.
+  if not Surroundings.post(c.box, own.place, to[0..count] else "") { own.has_place = false }
+}
+
+/// Takes a [datagram] that came from the address [from]. Who cannot prove it with the key of its session is not
+/// answered.
+export positional fn take_datagram(c: &Calls, from: [u8; 18], datagram: [u8], now: Timers.Reading) {
+  let front = CircleDatagrams.front_of(datagram) else { return }
+  let s = front.id & (sessions_most - 1)
+  let own = &c.talkers[s] else { return }
+  if not own.is_there or front.id != own.id { return }
+  let plain = stack([u8; 1 + CircleWire.frame_most])
+  let said = CircleDatagrams.read(own.up, datagram, &plain) else { return }
+  if not SFrames.is_new(&own.seen, front.count) or not pay(&own.allowance, now, said.count) { return }
+  // Where it came from last is where answers go to, also if that has changed.
+  own.has_place = true
+  own.place = from
+  own.heard = now
+  let bytes = plain[1..1 + said.count] else { return }
+  match said.sort {
+    knock { send(&c, s, .knock, bytes) }
+    frame { pass(&c, s, bytes, now) }
+  }
+}
+
+// Three in a room and one in another: each frame goes to the others of its room, and to nobody after they have left.
+example {
+  let c = stack(Calls)
+  let keys = stack([u8; 16])
+  for s in 0..4 { begin(&c, s, s, keys, keys) }
+  enter(&c, 0, none)
+  enter(&c, 1, 0)
+  enter(&c, 2, 1)
+  enter(&c, 3, none)
+  give(&c, 1, "hello")
+  var heard: u64 = 0
+  take_passed(c = &c, f = (one) { heard = wrap(heard * 10 + one.s + 1) })
+  heard == 13
+  leave(&c, 2)
+  give(&c, 1, "hello")
+  end(&c, 0)
+  give(&c, 1, "nobody")
+  give(&c, 2, "nobody")
+  heard = 0
+  take_passed(c = &c, f = (one) { heard = wrap(heard * 10 + one.s + 1) })
+  heard == 1
+}

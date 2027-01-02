@@ -15,6 +15,8 @@ unsafe {
     fn make(flags: i32) -> i32
     fn control(watch: i32, what: i32, descriptor: i32, event: ptr) -> i32
     fn wait_events(watch: i32, events: ptr, most: i32, milliseconds: i32) -> i32
+    fn ask_limit(which: i32, to: ptr) -> i32
+    fn set_limit(which: i32, to: ptr) -> i32
     fn poll_all(all: ptr, count: u32, milliseconds: i32) -> i32
   }
 }
@@ -36,6 +38,24 @@ const events_most: u32 = 256
 const win_reads: u16 = 0x300
 const win_sends: u16 = 0x10
 const polled_bytes: u64 = 16
+
+// RLIMIT_NOFILE.
+const open_files: i32 = 7
+
+/// Has this program have as many sockets and files open at a time as the system lets its user have. A Linux often gives
+/// a program 1,024 at first and lets it ask for more. Windows has no such number.
+export fn let_many() {
+  if is_win { return }
+  let asks = unsafe { Sockets.net(name = "getrlimit") }
+  let sets = unsafe { Sockets.net(name = "setrlimit") }
+  // What it has now, and what it can have.
+  let limit = stack([u64; 2])
+  if unsafe { asks == null or sets == null or ask_limit(at = asks, which = open_files, to = address(limit)) != 0 } {
+    return
+  }
+  limit[0] = limit[1]
+  let _ = unsafe { set_limit(at = sets, which = open_files, to = address(limit)) }
+}
 
 /// What is watched on Windows.
 export struct Row { socket: u64 = 0 tag: u32 = 0 sends: bool = false }

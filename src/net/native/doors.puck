@@ -124,7 +124,7 @@ positional fn open_for(family: u32, is_box: bool, port: u32, near: bool, got: &[
         or asks == null
         or bind_to(at = binds, s = Sockets.own(s), at_place = address(place), count = if is_v4 then 16 else 28) != 0
         or place_of_socket(at = asks, s = Sockets.own(s), to = address(place), count = count) != 0
-        or (not is_box and wait_at(at = waits, s = Sockets.own(s), waiting = 64) != 0)
+        or (not is_box and wait_at(at = waits, s = Sockets.own(s), waiting = 1024) != 0)
   } {
     code[0] = Os.last_error()
     Os.close_socket(s = s)
@@ -132,6 +132,23 @@ positional fn open_for(family: u32, is_box: bool, port: u32, near: bool, got: &[
   }
   got[0] = bswap(place.port)
   return s
+}
+
+/// Asks the system to keep up to so many [bytes] of datagrams for the box [s] until somebody takes them, and until they
+/// have gone. It can give less: on Linux no more than `net.core.rmem_max` and `net.core.wmem_max` say.
+export positional fn make_roomy(s: u64, bytes: u32) {
+  let chooses = unsafe { Sockets.net(name = "setsockopt") }
+  if unsafe { chooses == null } { return }
+  let count = stack([u32; 1])
+  count[0] = bytes
+  // SOL_SOCKET, and SO_SNDBUF and SO_RCVBUF, of which the second number is one more.
+  let level: i32 = if is_win then 0xFFFF else 1
+  let first: i32 = if is_win then 0x1001 else 7
+  for i in 0..2 {
+    let _ = unsafe {
+      choose(at = chooses, s = Sockets.own(s), level = level, name = first + i32(i), value = address(count), count = 4)
+    }
+  }
 }
 
 positional fn write_address(place: Place, to: &[u8; 18]) {

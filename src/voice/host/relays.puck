@@ -11,7 +11,7 @@
 /// start.
 module Relays
 import BitSets
-import CircleDatagrams
+import Calls
 import CircleFolders
 import CircleWire
 import Durations
@@ -22,19 +22,17 @@ import Memory
 import MlsWires
 import NoiseLinks
 import Pages
-import SFrames
 import Surroundings
 import SystemErrors
 import Texts
 import Timers
-import TimesOfDay
 import Views
 import WholeFiles
 
 /// What waits to go out to one device, at most.
 export const out_most: u32 = 196608
-/// The most sessions that a host can have. The number of one is the lower part of what its datagrams begin with.
-export const sessions_most: u32 = 4096
+/// The most sessions that a host can have.
+export const sessions_most: u32 = Calls.sessions_most
 // For how long a stranger can wait at the door, in seconds, and a handshake can last.
 const patience: u64 = 30 * 86400
 // How many parts of what a group said are kept, at most.
@@ -54,17 +52,10 @@ export struct Session {
   who: u32 in 0..CircleWire.devices_most = 0   /// and among the devices of that.
   group: u32 in 0..CircleWire.groups_most = 0
   room: u16 = CircleWire.nowhere
+  id: u32 = 0                                  /// Its number for datagrams.
   link: NoiseLinks.Link
-  allowance: u64 = 0                           /// How many bytes it can say right now, and since when.
-  at: Timers.Reading? = none
-  up: [u8; 16]                                 /// The keys for datagrams from the device and to it.
-  down: [u8; 16]
-  sent: u64 = 0
+  allowance: Calls.Allowance                   /// How much it can say right now over its connection.
   mailed: u64 = 0                              /// The number of the mail that it gets next.
-  seen: SFrames.Seen
-  has_place: bool = false
-  place: [u8; 18]
-  heard: Timers.Reading? = none
   taken: u32 in 0..=65537 = 0                  /// Bytes of a message that is not whole yet.
   input: [u8; 65537]
   sending: CircleWire.Outbox(out_most)
@@ -90,11 +81,9 @@ export struct Host {
   places: &[Place]                             /// For each of [circles], what it takes to find it.
   touched: &[u32]
   touched_count: u32 = 0
-  box: u64 = 0                                 /// Where datagrams go out, a box of [Surroundings.open_door], or 0.
+  calls: Calls.Calls                           /// The sound, which can have a thread of its own.
   salt: u32 = 0
   trouble: WholeFiles.Trouble                  /// Why the host could not be opened.
-  passed: u64 = 0                              /// Frames that went on to somebody, and those that had to be left out.
-  dropped: u64 = 0
   room: [u8; 65536]                            /// For what is being written or read.
   more: [u8; 65536]
   text: [u8; 65536]
@@ -336,12 +325,7 @@ export positional fn meet(h: &Host, now: Timers.Reading) -> u32? {
   one.taken = 0
   one.sending.first = 0
   one.sending.last = 0
-  one.allowance = allowance_most
-  one.at = now
-  one.sent = 0
-  one.seen = SFrames.Seen()
-  one.has_place = false
-  one.heard = none
+  one.allowance = Calls.Allowance()
   if not NoiseLinks.begin(&one.link, false, h.own, CircleWire.about) {
     one.step = .free
     one.since = none
@@ -356,6 +340,7 @@ export positional fn part(h: &Host, s: u32) {
   own.step = .free
   own.since = none
   own.link = NoiseLinks.Link()
+  Calls.end(&h.calls, s)
   let i = own.circle
   unbind(&h, s)
   let c = &h.circles[i] else { return }
@@ -378,22 +363,6 @@ export positional fn is_over(h: &Host, s: u32, now: Timers.Reading) -> bool {
   return one.step == .free or (one.step == .shaking and now.has_passed(one.since, shaking_most))
 }
 
-// A device can say 4 MB at once and 1 MB in each second after: enough for a screen, and too little to drown the others.
-const allowance_most: u64 = 4 << 20
-const allowance_rate: u64 = 1 << 20
-
-positional fn pay(s: &Session, now: Timers.Reading, count: u64) -> bool {
-  // More than the time in which all of it comes back makes no difference.
-  let passed = min(now.since(s.at else now).nanoseconds, Durations.seconds(10).nanoseconds)
-  s.at = now
-  s.allowance = min(sat(s.allowance + passed * allowance_rate / TimesOfDay.nanoseconds_of_second), allowance_most)
-  // A small message costs something as well.
-  let price = sat(count + 200)
-  if s.allowance < price { return false }
-  s.allowance = sat(s.allowance - price)
-  return true
-}
-
 /// Takes [bytes] that came over the connection of [s]. [now] is the timer, and [clock] the moment that the entries of
 /// the groups get.
 export positional fn feed(h: &Host, s: u32, bytes: [u8], now: Timers.Reading, clock: Instants.Instant) {
@@ -403,7 +372,7 @@ export positional fn feed(h: &Host, s: u32, bytes: [u8], now: Timers.Reading, cl
     var wants: u32 in 2..=65537 = 2
     if own.taken >= 2 { wants = 2 + u32(Views.read_big_number(own.input, 0, 2, 0u16)) }
     if own.taken >= 2 and own.taken >= wants {
-      if not pay(&own, now, wants - 2) {
+      if not Calls.pay(&own.allowance, now, wants - 2) {
         refuse(&h, s, .often)
         end(&h, s)
         return
@@ -494,18 +463,30 @@ positional fn take(h: &Host, s: u32, size: u32 in 2..=65537, now: Timers.Reading
       let was_in = own.room != CircleWire.nowhere
       own.group = g
       own.room = room
+      if room == CircleWire.nowhere { Calls.leave(&h.calls, s) } else { Calls.enter(&h.calls, s, beside(&h, c, s)) }
       if was_in and was != g { tell_moved(&h, c, was, own.who, true, CircleWire.nowhere) }
       tell_moved(&h, c, g, own.who, true, room)
     }
     hush {
       if own.room == CircleWire.nowhere { return }
       own.room = CircleWire.nowhere
+      Calls.leave(&h.calls, s)
       tell_moved(&h, c, own.group, own.who, true, CircleWire.nowhere)
     }
-    media { pass(&h, s, q.rest, now) }
+    media { Calls.give(&h.calls, s, q.rest) }
     store { store_part(&h, &c, s, &q) }
     load { load_part(&h, c, s, &q) }
   }
+}
+
+// Somebody else who is in the room of [s].
+positional fn beside(h: &Host, c: CircleFolders.Circle, s: u32) -> u32? {
+  let own = &h.sessions[s] else { return none }
+  for k in 0..c.there_count {
+    let one = &h.sessions[c.there[k]] else { continue }
+    if c.there[k] != s and one.step == .known and one.room == own.room and one.group == own.group { return c.there[k] }
+  }
+  return none
 }
 
 positional fn known_of(c: CircleFolders.Circle, key: [u8]) -> u32 in 0..CircleWire.devices_most? {
@@ -559,11 +540,18 @@ positional fn shake(h: &Host, s: u32, message: [u8], seconds: u64) {
       return
     }
   }
-  if not Surroundings.random(&own.up) or not Surroundings.random(&own.down) {
+  let up = stack([u8; 16])
+  let down = stack([u8; 16])
+  if not Surroundings.random(&up) or not Surroundings.random(&down) {
     end(&h, s)
     return
   }
-  tell_here(&h, s, min(newest, CircleWire.version), seconds)
+  // No two sessions behind each other have the same number. Its two highest bits are 0, by which other datagrams at the
+  // same port can be told apart.
+  h.salt = wrap(h.salt + sessions_most)
+  own.id = (h.salt & 0x3FFFFFFF & ~(sessions_most - 1)) | (s & (sessions_most - 1))
+  Calls.begin(&h.calls, s, own.id, up, down)
+  tell_here(&h, s, min(newest, CircleWire.version), seconds, up, down)
   if own.step == .known { settle(&h, s) }
 }
 
@@ -588,15 +576,15 @@ positional fn come_in(h: &Host, s: u32, i: u32) {
   own.is_member = true
 }
 
-positional fn tell_here(h: &Host, s: u32, version: u16, seconds: u64) {
+positional fn tell_here(h: &Host, s: u32, version: u16, seconds: u64, up: [u8; 16], down: [u8; 16]) {
   let own = &h.sessions[s] else { return }
   let w = stack(begin_saying(&h, .here))
   w.put16(version)
   w.put8(if own.step == .known then 1 else 0)
   w.put64(seconds)
-  w.put32(id_of(&h, s))
-  w.put(own.up)
-  w.put(own.down)
+  w.put32(own.id)
+  w.put(up)
+  w.put(down)
   say(&h, s, w)
 }
 
@@ -1063,6 +1051,7 @@ positional fn forget_gone(h: &Host, c: &CircleFolders.Circle) {
     one.step = .stranger
     one.is_member = false
     one.room = CircleWire.nowhere
+    Calls.leave(&h.calls, s)
   }
 }
 
@@ -1271,64 +1260,19 @@ positional fn want(h: &Host, c: &CircleFolders.Circle, s: u32, q: &MlsWires.Read
 
 // ---- Sound and pictures
 
-/// The number of session [s] for datagrams. It changes with every start of the host. Its two highest bits are 0, by
-/// which other datagrams at the same port can be told apart.
-export positional fn id_of(h: &Host, s: u32) -> u32 {
-  return ((h.salt & 0x3FFFFFFF) & ~(sessions_most - 1)) | (s & (sessions_most - 1))
+/// Sends the frames that the sound has left for those who have no datagrams. They are left out if much waits there
+/// already, since sound that comes late is no use.
+export positional fn say_passed(h: &Host) {
+  Calls.take_passed(c = &h.calls, f = (one) { say_frame(&h, one) })
 }
 
-// Brings a frame to all others in the room, by a datagram where that works and over the connection where not. There it is
-// left out if much waits already, since sound that comes late is no use.
-positional fn pass(h: &Host, s: u32, frame: [u8], now: Timers.Reading) {
-  let own = &h.sessions[s] else { return }
-  let c = &h.circles[own.circle] else { return }
-  if own.room == CircleWire.nowhere or length(frame) == 0 or length(frame) > CircleWire.frame_most { return }
-  for k in 0..c.there_count {
-    let i = c.there[k]
-    let to = &h.sessions[i] else { continue }
-    if i == s or to.step != .known or to.room != own.room or to.group != own.group { continue }
-    if to.has_place and not now.has_passed(to.heard, Durations.seconds(30)) {
-      send_datagram(&h, i, .frame, frame)
-    } else if CircleWire.backlog(to.sending) < 32768 {
-      let w = stack(begin_saying(&h, .media))
-      w.put(frame)
-      say(&h, i, w)
-    } else {
-      h.dropped = sat(h.dropped + 1)
-      continue
-    }
-    h.passed = sat(h.passed + 1)
-  }
-}
-
-positional fn send_datagram(h: &Host, s: u32, sort: CircleDatagrams.Sort, bytes: [u8]) {
-  let own = &h.sessions[s] else { return }
-  let to = stack([u8; CircleWire.datagram_most])
-  let count = CircleDatagrams.write(id_of(&h, s), own.down, own.sent, sort, bytes, &to) else { return }
-  own.sent = sat(own.sent + 1)
-  // Who cannot be reached so gets the next ones over the connection.
-  if not Surroundings.post(h.box, own.place, to[0..count] else "") { own.has_place = false }
-}
-
-/// Takes a [datagram] that came from the address [from]. Who cannot prove it with the key of its session is not
-/// answered.
-export positional fn take_datagram(h: &Host, from: [u8; 18], datagram: [u8], now: Timers.Reading) {
-  let front = CircleDatagrams.front_of(datagram) else { return }
-  let s = front.id & (sessions_most - 1)
-  let own = &h.sessions[s] else { return }
-  if front.id != id_of(&h, s) or own.step != .known { return }
-  let plain = stack([u8; 1 + CircleWire.frame_most])
-  let said = CircleDatagrams.read(own.up, datagram, &plain) else { return }
-  if not SFrames.is_new(&own.seen, front.count) or not pay(&own, now, said.count) { return }
-  // Where it came from last is where answers go to, also if that has changed.
-  own.has_place = true
-  own.place = from
-  own.heard = now
-  let bytes = plain[1..1 + said.count] else { return }
-  match said.sort {
-    knock { send_datagram(&h, s, .knock, bytes) }
-    frame { pass(&h, s, bytes, now) }
-  }
+positional fn say_frame(h: &Host, one: Calls.Passed) {
+  let to = &h.sessions[one.s] else { return }
+  // Another one can have that place by now.
+  if to.step != .known or to.id != one.id or CircleWire.backlog(to.sending) >= 32768 { return }
+  let w = stack(begin_saying(&h, .media))
+  w.put(one.bytes[0..one.count])
+  say(&h, one.s, w)
 }
 
 // ---- Files, which only the devices can read
