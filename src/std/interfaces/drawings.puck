@@ -178,6 +178,11 @@ struct Pen {
   opacity: fixed64 = 1
   lift: fixed64 = 0
   past: u32 = 0
+  // The sign of its box, which lies over what is in it.
+  sign: Signs.Sign
+  sign_at: i32x2 = i32x2(0)
+  sign_side: i32 = 0
+  sign_ink: u32 = 0
 }
 
 /// Writes the marks of [screen] to [to] and returns whether a transition is still running, so that a later picture
@@ -239,7 +244,10 @@ positional fn branch(
   pens[0] = Pen(x = sat(-from.x), y = sat(-from.y), clip = whole, past = count)
   var i: u32 = first
   while i < count bound Parts.most_nodes {
-    while depth > 0 and i >= pens[depth].past bound Parts.deepest { depth -= 1 }
+    while depth > 0 and i >= pens[depth].past bound Parts.deepest {
+      draw_own_sign(&to, pens[depth], how)
+      depth -= 1
+    }
     let it = items[i]
     let part = ui.parts[i]
     if it.flow == .gone or (part.kind == .dialog and i != first) {
@@ -448,12 +456,7 @@ positional fn branch(
       write(&ui, &screen, i, &touched, x, y, clip, ink, underlined, seen, how, faces, sign, sign_ink, &to)
       i = max(part.end, i + 1)
     } else {
-      if sign.path != "" {
-        let side = worn.style.sign_side
-        let down = max(sat(it.size.y - side), 0) / 2
-        let from_left = sat(x + worn.style.sign_from)
-        draw_sign(&to, sign, from_left, sat(y + down), side, clip, faded(sign_ink, seen), how)
-      }
+      let side = worn.style.sign_side
       var next = Pen(
         x = sat(pen.x + (pen.aside - aside)),
         y = sat(pen.y - floor_steps(high - pen.lift)),
@@ -462,6 +465,10 @@ positional fn branch(
         opacity = seen,
         lift = 0,
         past = part.end,
+        sign = sign,
+        sign_at = (sat(x + worn.style.sign_from), sat(y + max(sat(it.size.y - side), 0) / 2)),
+        sign_side = side,
+        sign_ink = faded(sign_ink, seen),
       )
       if Styles.scrolls(worn.style.overflow) or i == 0 {
         let by = scrolled_by(&ui, &screen, &touched, i)
@@ -488,6 +495,10 @@ positional fn branch(
         ),
       )
     }
+  }
+  while depth > 0 bound Parts.deepest {
+    draw_own_sign(&to, pens[depth], how)
+    depth -= 1
   }
   return is_moving
 }
@@ -949,6 +960,11 @@ positional fn letter(
       high = glyph.high,
     ),
   )
+}
+
+positional fn draw_own_sign(to: &Drawing(M), pen: Pen, how: How) where M in 1..=65536 {
+  if pen.sign.path == "" { return }
+  draw_sign(&to, pen.sign, pen.sign_at.x, pen.sign_at.y, pen.sign_side, pen.clip, pen.sign_ink, how)
 }
 
 // Draws [sign] in the square with its upper left corner at [x] and [y] and with the side [side], in steps.

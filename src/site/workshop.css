@@ -136,7 +136,7 @@
 }
 .desk .search { position: relative; align-items: center; }
 @media (width >= 64rem) {
-  .desk .strip button.data { width: auto; padding: 0 .5rem; gap: .375rem; font-size: .85rem; }
+  .desk .strip button.data { display: flex; align-items: center; justify-content: center; width: auto; padding: 0 .5rem; gap: .375rem; font-size: .85rem; }
 }
 .desk .scope { height: 2rem; font-weight: 600; color: var(--text); cursor: pointer; }
 /* Draw the native picker in the page's top layer where supported, including in an embedded browser. */
@@ -335,7 +335,7 @@ dialog.confirm-revert {
 .desk .files details[open] > .folder {
   --arrow: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='m3 6 5 5 5-5' fill='none' stroke='%239e96ad' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>");
 }
-.desk .files details[open] > .folder::before { color: var(--accent); }
+.desk .files details[open] > .folder::before { background: var(--accent); }
 .desk .files > details > .folder { font-weight: 600; }
 .desk .files { position: relative; }
 .desk .files:has(> .world-actions:not([hidden])) > details > .folder { padding-right: var(--row-height); }
@@ -567,6 +567,7 @@ dialog.confirm-revert {
   text-overflow: ellipsis;
 }
 .bar .sheet-close { margin-left: auto; margin-right: -.375rem; }
+.bar .sheet-close::before { width: 1.25rem; height: 1.25rem; }
 .export-sheet :is(.first,.export-link,.export-source,.export-ready)::before {
   content: "";
   display: block;
@@ -581,6 +582,7 @@ dialog.confirm-revert {
 .export-sheet .export-targets { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .5rem; }
 .export-sheet .export-targets button {
   position: relative;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -594,7 +596,7 @@ dialog.confirm-revert {
   font-size: .875rem;
   font-weight: 600;
 }
-.export-sheet .export-targets button::before { width: 1.625rem; height: 1.625rem; color: var(--quiet); }
+.export-sheet .export-targets button::before { width: 1.625rem; height: 1.625rem; margin: 0; color: var(--quiet); }
 .export-sheet .export-targets button:enabled:hover { border-color: var(--quiet); background-color: var(--raised); }
 .export-sheet .export-targets button[aria-pressed=true] {
   color: var(--accent-strong);
@@ -624,7 +626,6 @@ dialog.confirm-revert {
   font-weight: 600;
   --glyph: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'><path d='M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5'/></svg>");
 }
-.export-sheet .first::before { width: 1.125rem; height: 1.125rem; }
 .export-sheet :is(.export-link,.export-source) {
   align-items: center;
   padding: 1.125rem var(--gutter);

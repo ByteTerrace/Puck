@@ -236,6 +236,9 @@ export const styles: [Styles.Style; Class] = [
   file_row = Styles.Style(flow = .row, align = .center, is_rigid = true),
   more = Styles.Style(
     is_rigid = true,
+    width = .rem(2.75),
+    height = .rem(2.75),
+    lean = .center,
     color = .quiet,
     round = SiteLooks.round,
     hover = Styles.Look(color = .accent, background = .soft),
@@ -668,7 +671,10 @@ positional fn browser_style(flow: Styles.Flow) -> Styles.Style {
 positional fn file_style(color: Styles.Paint) -> Styles.Style {
   let active: Styles.Paint = if color == .danger then .danger else .accent
   return Styles.Style(
+    grows = 1,
     is_rigid = true,
+    width = .px(0),
+    least_width = .px(0),
     height = .rem(2.75),
     padding = Styles.Edges(right = .rem(0.5), left = .rem(1.375)),
     overflow = .cut,
@@ -985,8 +991,12 @@ export fn hear_all(model: &Model) { open(&model, .worlds) }
 
 /// The page opens its menus itself. Otherwise its buttons ask for them with [Saying.menu], and they have their places.
 export fn hear_own_menus(model: &Model) { model.has_menus = true }
-/// Whether [what] is set.
-export fn hear_set(model: &Model, what: Setting, is: bool) { model.sets[what] = is }
+/// What is set, in the order of [Setting].
+export fn hear_sets(model: &Model, expands: bool, maps: bool, waits: bool) {
+  model.sets[.expands] = expands
+  model.sets[.maps] = maps
+  model.sets[.waits] = waits
+}
 
 /// The browser owns dismissal. Closing a popover leaves a running export and its result alone.
 export fn hear_sheet(model: &Model, name: [u8], visible: bool) {

@@ -165,8 +165,12 @@ positional fn tell_settings(b: &Bench) {
 }
 positional fn show_settings(b: &Bench) {
   let all = b.settings.shown()
-  SiteWorkshop.hear_set(model = &b.model, what = .expands, is = not SiteNames.has_line(all, "hover compact"))
-  SiteWorkshop.hear_set(model = &b.model, what = .maps, is = not SiteNames.has_line(all, "map no"))
+  SiteWorkshop.hear_sets(
+    model = &b.model,
+    expands = not SiteNames.has_line(all, "hover compact"),
+    maps = not SiteNames.has_line(all, "map no"),
+    waits = b.model.sets[.waits],
+  )
 }
 // Takes what somebody set on the page into the settings of the editor.
 positional fn take_sets(b: &Bench) {
