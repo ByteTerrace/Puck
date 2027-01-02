@@ -98,7 +98,7 @@ const shut_wr = 1
 const msg_nosignal = 0x4000
 const pollin = 1
 const pollout = 4
-// LinuxKind (signal(7)), besides those that stand with the faults.
+// Signals (signal(7)), besides those that stand with the faults.
 const sighup = 1
 const sigint = 2
 const sigbus = 7
@@ -1563,7 +1563,7 @@ unsafe {
 
 unsafe { foreign sysv { fn earlier_action(signal: i32, information: ptr, context: ptr) } }
 
-// LinuxKind (signal(7)), and the flags of an action.
+// Signals (signal(7)), and the flags of an action.
 const with_information: u32 = 4             // SA_SIGINFO
 const restart_calls: u32 = 0x10000000       // SA_RESTART
 const on_own_stack: u32 = 0x08000000        // SA_ONSTACK, for a thread that has one ([hear_on])

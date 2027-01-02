@@ -100,7 +100,8 @@ example {
   module_in("module  Ice takes Snow\n") == "Ice" and module_in("modules\n") == ""
 }
 
-/// Takes the sources out of the ZIP file [zip] into the folder of the new world [name].
+/// Takes the sources out of the ZIP file [zip] into the folder of the new world [name]. It looks at all of them before
+/// it writes the first one, and if one cannot be written, the folder that it made goes again.
 export positional fn unpacks(
   root: [u8],
   zip: [u8],
@@ -109,15 +110,15 @@ export positional fn unpacks(
   why: &SystemErrors.Failure,
   said: &Texts.Writer,
 ) -> bool {
-  let count = stack([0u32])
-  let seen = stack(Lists.List([u8]))
+  let is_long = stack([false])
+  let files = stack(Lists.List([u8]))
+  let texts = stack(Lists.List([u8]))
   let bad = stack(Texts.Writer(to = stack([u8; 300])))
   let is_read = SiteZips.read(zip = zip, room = &room, most = most_unpacked, each = (path, bytes) {
     // The folders in the file do not count: a world has one folder.
     let file = Texts.last_part(path, '/')
     if Texts.ends_with(text = file, end = ".puck") {
-      let is_double = any(for other in seen.used() where other == file)
-      room.push(&seen, file)
+      let is_double = any(for other in files.used() where other == file)
       if bad.used > 0 {
       } else if is_double {
         bad.write("The ZIP contains two files named ")
@@ -126,16 +127,25 @@ export positional fn unpacks(
         bad.write("Invalid filename. Start with a lowercase letter and use up to 40 lowercase letters, digits or underscores before .puck. Rename ")
         bad.write(file)
       } else if length(bytes) > most_edited {
-        count[0] = count[0] | 2
-      } else if puts(root, name, file, bytes, &room, &why) {
-        count[0] = count[0] | 1
+        is_long[0] = true
+      } else {
+        room.push(&files, room.joined([file]))
+        room.push(&texts, room.joined([bytes]))
       }
     }
   })
   if not is_read { said.write("The ZIP file is invalid or incomplete.\n") return false }
-  if count[0] & 2 != 0 { said.write(long) return false }
+  if is_long[0] { said.write(long) return false }
   if bad.used > 0 { said.write(bad.shortened()) return false }
-  if count[0] == 0 { said.write("The ZIP contains no .puck files.\n") return false }
+  if files.count == 0 { said.write("The ZIP contains no .puck files.\n") return false }
+  let folder = room.joined([root, "/worlds/", name])
+  let was_there = FileSystem.is_folder(folder)
+  for n in 0..files.count {
+    if not puts(root, name, files.get(n) else "", texts.get(n) else "", &room, &why) {
+      if not was_there { let _ = FileSystem.remove_all(folder, &room, stack(SystemErrors.Failure)) }
+      return false
+    }
+  }
   return true
 }
 
@@ -205,7 +215,7 @@ positional fn short_of(text: [u8]) -> [u8] {
 // The first sentence of the comment at the beginning of the source.
 positional fn write_sentence(to: &Texts.Writer, text: [u8]) {
   let r = stack(Texts.Cursor(rest = text))
-  while r.rest != "" bound 64 {
+  while r.rest != "" bound greatest(u32) {
     let line = stack(Texts.Cursor(rest = Texts.trimmed(r.read_line())))
     if not line.consume_prefix("///") and not line.consume_prefix("//") { return }
     let words = Texts.trimmed(line.rest)

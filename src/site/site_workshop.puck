@@ -3196,6 +3196,8 @@ export enum Saying {
   copies saves
   /// Wants the file with that path as it was and as it is ([hear_compared]), or to have it again as it was.
   compares reverts
+  /// The user is asked whether to revert `file`, which is to be the same when they say yes.
+  reviews
   /// The panes stand as the `text` says, for [hear_docks] another day.
   arranges
   /// Builds the world as it is now, with the compiler of the user if that has edits, or ends that.
@@ -3255,7 +3257,10 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
     build { say(said = Said(what = .builds)) }
     files_tab, changes_tab, change_options, asks_change { }
     change { say(said = Said(what = .compares, file = model.from.shown())) }
-    diff(own) { if own == .open_file { say(said = Said(what = .goes, file = model.from.shown(), line = model.line)) } }
+    diff(own) {
+      if own == .open_file { say(said = Said(what = .goes, file = model.from.shown(), line = model.line)) }
+      if own == .revert { say(said = Said(what = .reviews, file = model.from.shown())) }
+    }
     end_build { say(said = Said(what = .ends_build)) }
     edit { say(said = Said(what = .edits, is_yes = model.is_editing)) }
     look(n) {
@@ -3307,7 +3312,7 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
         save_log { say(said = Said(what = .saves_log)) }
         compare { say(said = Said(what = .compares, file = model.from.shown())) }
         open_changed { say(said = Said(what = .goes, file = model.from.shown(), line = 1)) }
-        revert { }
+        revert { say(said = Said(what = .reviews, file = model.from.shown())) }
       }
     }
     world_options, options { }
@@ -3377,6 +3382,19 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
     }
     show, problems, log, toggle_files, filter, name, dismiss, close { }
   }
+}
+
+// Who is asked about a revert hears first which file it is about.
+example {
+  let model = stack(Model)
+  let do = stack(Requests.Wants(Event))
+  model.from.set("/worlds/ice/ice.puck")
+  update(model = &model, event = .act(.revert), value = "", do = &do)
+  var told = false
+  says(event = .act(.revert), model = model, say = (one) {
+    if one.what == .reviews and one.file == "/worlds/ice/ice.puck" { told = true }
+  })
+  told and model.dialog == .revert
 }
 
 // ---- The view

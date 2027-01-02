@@ -200,7 +200,7 @@ example {
 /// Returns whether [folder] can stand in the lines of `git sparse-checkout` as it is, and leads nowhere else.
 export positional fn is_folder(folder: [u8]) -> bool {
   let r = stack(Texts.Cursor(rest = folder))
-  while r.rest != "" bound 64 {
+  while r.rest != "" bound 64 else { return false } {
     let part = r.read_part('/')
     if part == "" or part == "." or part == ".." or Texts.is_same_word(a = part, b = ".git") { return false }
   }

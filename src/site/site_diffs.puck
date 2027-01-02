@@ -189,14 +189,14 @@ struct Span { from: u64 = 0 past: u64 = 0 }
 positional fn own_part(line: [u8], other: [u8]) -> Span {
   var from: u64 = 0
   while from < length(line) and from < length(other) and line[from] == other[from] bound greatest(u32) { from += 1 }
-  while from > 0 and from < length(line) and Utf8.is_tail(line[from]) bound Utf8.longest { from -= 1 }
+  while from > 0 and from < length(line) and Utf8.is_tail(line[from]) bound greatest(u32) { from -= 1 }
   var past: u64 = length(line)
   var tail: u64 = length(other)
   while past > from and tail > from and line[past - 1] == other[tail - 1] bound greatest(u32) {
     past -= 1
     tail -= 1
   }
-  while past < length(line) and Utf8.is_tail(line[past]) bound Utf8.longest { past += 1 }
+  while past < length(line) and Utf8.is_tail(line[past]) bound greatest(u32) { past += 1 }
   return Span(from = from, past = past)
 }
 
