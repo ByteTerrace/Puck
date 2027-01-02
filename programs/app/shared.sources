@@ -9,3 +9,7 @@ src/site/site_home.puck
 src/site/site_looks.puck
 src/host/gates.puck
 src/host/faults.puck
+src/site/site_names.puck
+src/site/site_problems.puck
+src/site/site_workshop.puck
+src/editor

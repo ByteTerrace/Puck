@@ -149,6 +149,17 @@ export positional fn next(later: &Later(E), now: i64) -> E? where E in zeroed {
   return event
 }
 
+/// Returns when the next event is due, so that a program can sleep until then, or `none` if no request is pending.
+export positional fn first_due(later: &Later(E)) -> i64? where E in zeroed {
+  var first: i64? = none
+  for at in 0..most_open {
+    if later.events[at] == none { continue }
+    if let f = first { if f <= later.due[at] { continue } }
+    first = later.due[at]
+  }
+  return first
+}
+
 /// Returns whether a request is still pending.
 export positional fn is_waiting(later: &Later(E)) -> bool where E in zeroed {
   for one in later.events { if one != none { return true } }
@@ -172,8 +183,11 @@ example {
   do.after(20, 2)
   do.load("a.txt", 3, 4)
   later.take_all(&do, 100) and do.count == 0
+  later.first_due() == 100
   later.next(100) == 4 and later.next(100) == none and later.is_waiting()
+  later.first_due() == 120
   later.next(200) == 2 and later.next(200) == 1 and later.next(200) == none and not later.is_waiting()
+  later.first_due() == none
 }
 
 example {

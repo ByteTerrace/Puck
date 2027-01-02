@@ -67,6 +67,9 @@ export struct Mark {
 /// The marks from back to front.
 export struct Drawing {
   count: u32 in 0..=M = 0
+  /// Where the marks of open dialogs and lists begin, which lie over all else. What a program draws at a [Parts.place]
+  /// of its own goes before them.
+  over: u32 in 0..=M = 0
   marks: [Mark; M]
   short: bool = false
 } where M in 1..=65536
@@ -194,6 +197,7 @@ export fn draw(
   let count: u32 in 0..=N = min(ui.count, Screens.part_room(&screen))
   var is_moving = if count > 0 then branch(&ui, &screen, &touched, &moods, how, faces, pictures, &to, 0, whole)
       else false
+  to.over = to.count
   for i in 0..count {
     if ui.parts[i].kind != .dialog { continue }
     put(&to, Mark(at = whole, clip = whole, fill = 128 << 24))

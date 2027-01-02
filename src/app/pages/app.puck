@@ -3,7 +3,10 @@
 module App
 import Arenas
 import Bars
+import BenchFiles
+import Benches
 import Drawings
+import Editor
 import Fingers
 import Gestures
 import HtmlTexts
@@ -12,8 +15,10 @@ import Logs
 import Pages
 import Panels
 import Panes
+import Parts
 import Pictures
 import Placements
+import PlayerHands
 import ScreenRooms
 import Screens
 import Shelves
@@ -22,17 +27,17 @@ import SiteHome
 import Stage
 import Stages
 import Startup
+import SiteWorkshop
 import Styles
 import Supplies
 import SystemErrors
 import Texts
-import WebInput
-import PlayerDevices
 
 /// The pages of the site that the app has.
 export enum Page: u8 {
   home = 0
   play = 1             /// A world and nothing else ([Shell.world])
+  bench = 2            /// The workshop
 }
 
 // The most that a page of the site can have.
@@ -65,7 +70,8 @@ export struct Shell {
   home: Panels.Panel(SiteHome.Class, bool, 160, 8192)
   game: Panels.Panel(SiteGame.Class, SiteGame.Event, 2100, 393216)
   said: SiteGame.Model
-  value: Gestures.Value
+  bench: Benches.Bench
+  value: Gestures.Value(65536)
   // The picture on the screen, and the one that is made.
   shown: Drawings.Drawing(Panels.most_marks)
   drawing: Drawings.Drawing(Panels.most_marks)
@@ -79,7 +85,7 @@ export struct Shell {
 }
 
 /// What the work holds besides, which has views of memory that it took.
-export struct Held without == { screen: Screens.Screen pictures: Pictures.Set }
+export struct Held without == { screen: Screens.Screen inner: Screens.Screen pictures: Pictures.Set }
 
 entry(start: ptr) -> u32 {
   let system = stack(Pages.System)
@@ -105,14 +111,15 @@ export unsafe fn work(given: ptr) {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let h = stack(Held)
-  if let _ = ScreenRooms.open(
-    screen = &h.screen,
-    parts = most_parts,
-    words = most_words,
-    lanes = most_lanes,
-    from = &arena.source,
-  ) {
-    fault("the system gives no memory to lay out pages")
+  for one in stack([false, true]) {
+    let missing: ScreenRooms.Refusal? = ScreenRooms.open(
+      screen = if one then &h.inner else &h.screen,
+      parts = if one then Editor.nodes else most_parts,
+      words = most_words,
+      lanes = most_lanes,
+      from = &arena.source,
+    )
+    if missing != none { fault("the system gives no memory to lay out pages") }
   }
   Pictures.load(&h.pictures, &room, (name) { Stage.asset(&s.app, name, &room) })
   run(&s, &h)
@@ -121,23 +128,24 @@ export unsafe fn work(given: ptr) {
 positional fn run(s: &Shell, h: &Held) {
   while not s.is_leaving unbounded {
     let has_window = s.app.has_window
-    let waits = not has_window or not (s.has_to_draw or s.is_moving or s.finger.glides)
-    match Stage.next(&s.app, if waits then -1 else 0) {
+    let waits = not has_window or not (s.has_to_draw or s.is_moving or s.finger.glides or s.bench.finger.glides)
+    match Stage.next(&s.app, if waits then wait_of(&s) else 0) {
       end { stop_world(&s, last_wait) return }
       started { s.is_away = false start_world(&s) continue }
       // The world saves and goes on from there when the user comes back.
-      stopped { s.is_away = true stop_world(&s, last_wait) s.wants_world = s.page == .play continue }
+      stopped { s.is_away = true stop_world(&s, last_wait) s.wants_world = s.page == .play Benches.again(&s.bench) continue }
       no_window { unsafe { Panes.show(&s.pane, &s.app, Stages.Box(), Stages.Box()) } continue }
       window, content, settings { s.is_laid = false s.has_to_draw = true s.has_to_paint = true continue }
       redraw { s.has_to_draw = true s.has_to_paint = true continue }
       touch { touched(&s, &h) continue }
       key { pressed(&s, &h) continue }
-      letter { continue }
+      letter { wrote(&s, &h) continue }
       none { }
     }
     end_slowly(&s, 0)
     if not s.app.has_window { continue }
     if s.page == .play { start_world(&s) hear_world(&s) }
+    if s.page == .bench { tend_bench(&s, &h) }
     if s.finger.glides {
       let step = Fingers.glide(f = &s.finger, now = clock())
       // At its end a page stands still.
@@ -147,6 +155,13 @@ positional fn run(s: &Shell, h: &Held) {
       if not draw(&s, &h) { Startup.pause(milliseconds = 8) }
     }
   }
+}
+
+// How long the app can sleep, in milliseconds, or less than 0 until something happens.
+positional fn wait_of(s: &Shell) -> i32 {
+  if s.page != .bench { return -1 }
+  let due = Benches.due(&s.bench) else { return -1 }
+  return i32(clamp(sat(due - clock()), 0, 60000))
 }
 
 // The free part of the window, in its pixels.
@@ -200,16 +215,15 @@ positional fn lay(s: &Shell, h: &Held) {
       )
       place_world(&s, &h)
     }
+    bench {
+      Benches.lay(&s.bench, &h.screen, &h.inner, around(&s))
+      place_bench(&s)
+    }
   }
   s.is_laid = true
 }
 
 // ---- A world that plays
-
-// How many pixels the world draws for [box] of the window.
-positional fn size_for(box: Stages.Box) -> u32x2 {
-  return (u32(clamp(i64(box.past) - box.left, 1, 16384)), u32(clamp(i64(box.below) - box.top, 1, 16384)))
-}
 
 positional fn place_world(s: &Shell, h: &Held) {
   if not s.app.has_window { return }
@@ -226,7 +240,7 @@ positional fn place_world(s: &Shell, h: &Held) {
     )
   }
   unsafe { Panes.show(&s.pane, &s.app, box, free) }
-  Panes.resize(&s.pane, size_for(box))
+  Panes.resize(&s.pane, PlayerHands.size_for(box))
 }
 
 // Takes what the world says.
@@ -279,7 +293,7 @@ positional fn begin_world(s: &Shell, room: &Supplies.Supply, name: [u8]) -> bool
   if not is_there { return tell_wrong(&s, "The files of the world could not be written. Is the storage full?\n") }
   let words = stack(["run\0", room.joined([store, "\0"]), "--follow\0"])
   let is_begun = unsafe {
-    Panes.begin(&s.pane, &s.app, host, words, room.joined([tree, "\0"]), size_for(free_part(&s)))
+    Panes.begin(&s.pane, &s.app, host, words, room.joined([tree, "\0"]), PlayerHands.size_for(free_part(&s)))
   }
   if not is_begun { return tell_wrong(&s, "The world could not start.\n") }
   s.is_laid = false
@@ -348,7 +362,9 @@ positional fn open_play(s: &Shell, world: [u8]) {
 }
 
 positional fn turn_to(s: &Shell, page: Page) {
-  if page != .play { stop_world(&s, 0) s.wants_world = false }
+  if s.page != page { stop_world(&s, 0) }
+  if page != .play { s.wants_world = false }
+  if s.page == .bench { Benches.close(&s.bench) }
   s.page = page
   s.finger.state = .none
   s.finger.glides = false
@@ -357,37 +373,98 @@ positional fn turn_to(s: &Shell, page: Page) {
   s.has_to_paint = true
 }
 
-// What a finger does goes to the world as it is.
-positional fn touch_world(s: &Shell) {
-  let touch = s.app.touch
-  let box = free_part(&s)
-  let size = size_for(box)
-  let way: WebInput.Way = match touch.does {
-    down { .begin }
-    moves { .move }
-    up { .end }
-    cancelled { .cancel }
-    hovers, wheel, leaves { return }
-  }
-  let wide = fixed64(clamp(i64(box.past) - box.left, 1, 16384))
-  let high = fixed64(clamp(i64(box.below) - box.top, 1, 16384))
-  let x = (touch.x - clamp(box.left, 0, 16384)) * size.x / wide
-  let y = (touch.y - clamp(box.top, 0, 16384)) * size.y / high
-  Panes.tell(
-    &s.pane,
-    WebInput.Heard(
-      sort = .touch,
-      way = way,
-      id = wrap(u32(touch.finger)) & 63,
-      x = i32(clamp(floor(x), 0, 16384)),
-      y = i32(clamp(floor(y), 0, 16384)),
-      more = PlayerDevices.whole,
-      buttons = u32(PlayerDevices.Sort.finger),
-    ),
-  )
+// ---- The workshop
+
+// Opens the workshop with the world [name], or with the one of last time for "".
+positional fn open_bench(s: &Shell, name: [u8]) {
+  let why = stack(SystemErrors.Failure)
+  turn_to(&s, .bench)
+  unsafe { s.bench.start.at = s.start }
+  BenchFiles.with_room(&s.bench.start, (room) {
+    let home = Stage.own_folder(&s.app, &room)
+    let is_there = lay_out_tree(&s, &room, home, Stage.program(&s.app, "puckhost", &room), &why)
+    if not is_there { Stage.log("the files of the workshop could not be written\0") }
+    Benches.open(
+      b = &s.bench,
+      app = &s.app,
+      home = home,
+      compiler = Stage.program(&s.app, "puckc", &room),
+      plays = Stage.asset(&s.app, "plays\0", &room) else "",
+      name = name,
+      now = clock(),
+    )
+  })
 }
 
+// Does what is due in the workshop, and has its world play.
+positional fn tend_bench(s: &Shell, h: &Held) {
+  let b = &s.bench
+  s.now = clock()
+  let _ = Benches.glide(&b, &h.screen, &h.inner, around(&s))
+  let _ = Benches.tend(&b, &h.screen, &h.inner, around(&s))
+  if not s.is_ending and Panes.state_of(&s.pane) != .none {
+    let is_over = Panes.state_of(&s.pane) == .over
+    let _ = Panes.take_said(&s.pane, (kind, text) { Benches.hear_said(&b, kind, text) })
+    if is_over { unsafe { Panes.clear(&s.pane) } Benches.hear_over(&b, 1) }
+  }
+  let is_over = Panes.state_of(&s.pane) == .none
+  if not s.is_away and Benches.needs_world(&b, is_over, clock()) {
+    if is_over { begin_bench(&s) } else if not s.is_ending { stop_world(&s, 0) }
+  }
+  if b.link.count > 0 {
+    let link = stack(Parts.Written(2048))
+    link.set(b.link.shown())
+    b.link.set("")
+    follow(&s, link.shown())
+  }
+  if s.page == .bench and b.needs_lay { s.is_laid = false s.has_to_draw = true }
+}
+
+positional fn begin_bench(s: &Shell) {
+  BenchFiles.with_room(&s.bench.start, (room) {
+    let program = Stage.program(&s.app, "puckc", &room)
+    let words = Benches.words_of(&s.bench, &room, stack([[u8]; 6]))
+    let folder = room.joined([Stage.own_folder(&s.app, &room), "/tree\0"])
+    let is_begun = unsafe { Panes.begin(&s.pane, &s.app, program, words, folder, PlayerHands.size_for(bench_box(&s))) }
+    Benches.hear_begun(&s.bench, is_begun)
+  })
+}
+
+// Where the world of the workshop is, in pixels of the window.
+positional fn bench_box(s: &Shell) -> Stages.Box {
+  let box = free_part(&s)
+  let at = s.bench.stage
+  return Stages.Box(
+    left = scaled(s, box.left, at.x),
+    top = scaled(s, box.top, at.y),
+    past = scaled(s, box.left, sat(at.x + at.wide)),
+    below = scaled(s, box.top, sat(at.y + at.high)),
+  )
+}
+positional fn scaled(s: Shell, from: i32, to: i32) -> i32 {
+  return i32(clamp(clamp(from, 0, 16384) + floor(fixed64(clamp(to, -16384, 32768)) * s.scale + 0.5), 0, 32768))
+}
+
+positional fn place_bench(s: &Shell) {
+  if not s.app.has_window { return }
+  let box = bench_box(&s)
+  let shows = Benches.shows_world(&s.bench)
+  unsafe { Panes.show(&s.pane, &s.app, if shows then box else Stages.Box(), if shows then free_part(&s) else Stages.Box()) }
+  if shows { Panes.resize(&s.pane, PlayerHands.size_for(box)) }
+}
+
+positional fn wrote(s: &Shell, h: &Held) {
+  if s.page != .bench { return }
+  if not s.is_laid { lay(&s, &h) }
+  s.now = clock()
+  if Benches.plays(&s.bench) { PlayerHands.letter(&s.pane, s.app.letter) return }
+  Benches.wrote(b = &s.bench, screen = &h.screen, inner = &h.inner, around = around(&s), letter = s.app.letter)
+}
+
+// What a link to the workshop begins with.
+const bench_link: [u8] = "workshop.html"
 // What a link to a world begins with, whose name follows.
+const key_f6: u32 = 64
 const play_link: [u8] = "play.html?play="
 // The color of [SiteGame.Class.page].
 const behind_world: u32 = 0x0B0A10
@@ -406,18 +483,25 @@ positional fn took(s: &Shell, h: &Held, step: Fingers.Step) -> bool {
         value = &s.value,
         done = &done,
       )
-      if let link = done.follows { follow(&s, &h, s.home.ui.text_of(s.home.ui.parts[link % 160].link)) }
+      if let link = done.follows { follow(&s, s.home.ui.text_of(s.home.ui.parts[link % 160].link)) }
       if done.is_changed { s.is_laid = false }
     }
-    play { }
+    play, bench { }
   }
   if has_changed { s.has_to_draw = true }
   return has_changed
 }
 
-positional fn follow(s: &Shell, h: &Held, link: [u8]) {
+positional fn follow(s: &Shell, link: [u8]) {
   if not HtmlTexts.is_safe(link) { return }
   if Texts.starts_with(text = link, front = play_link) { open_play(&s, link[length(play_link)..] else "") return }
+  if link == "./" { turn_to(&s, .home) return }
+  if Texts.starts_with(text = link, front = bench_link) {
+    let world = "?world="
+    let rest = link[length(bench_link)..] else ""
+    open_bench(&s, if Texts.starts_with(text = rest, front = world) then (rest[length(world)..] else "") else "")
+    return
+  }
   if not Texts.starts_with(text = link, front = "https://") {
     Stage.log("a page that the app has not yet\0")
     return
@@ -430,10 +514,23 @@ positional fn follow(s: &Shell, h: &Held, link: [u8]) {
 
 positional fn touched(s: &Shell, h: &Held) {
   if not s.is_laid { lay(&s, &h) }
-  if s.page == .play { touch_world(&s) return }
+  if s.page == .play { PlayerHands.touch(&s.pane, free_part(&s), s.app.touch) return }
   let box = free_part(&s)
   let touch = s.app.touch
   let at: fixed64x2 = ((touch.x - clamp(box.left, 0, 16384)) / s.scale, (touch.y - clamp(box.top, 0, 16384)) / s.scale)
+  if s.page == .bench {
+    s.now = clock()
+    let is_world = Benches.touched(
+      b = &s.bench,
+      screen = &h.screen,
+      inner = &h.inner,
+      around = around(&s),
+      touch = touch,
+      at = at,
+    )
+    if is_world { PlayerHands.touch(&s.pane, bench_box(&s), touch) }
+    return
+  }
   let _ = took(&s, &h, Fingers.hear(f = &s.finger, touch = touch, at = at, holds = false, clock = clock()))
 }
 
@@ -442,15 +539,23 @@ positional fn pressed(s: &Shell, h: &Held) {
   if key.is_back {
     // As a browser does it: a page back, and from the first one out of the app.
     if key.is_down { return }
-    if s.page == .home { s.is_leaving = true } else { turn_to(&s, .home) }
+    if s.page == .home { s.is_leaving = true return }
+    if s.page != .bench or not Benches.went_back(&s.bench, &h.screen, &h.inner, around(&s)) { turn_to(&s, .home) }
+    return
+  }
+  if s.page == .bench {
+    if not s.is_laid { lay(&s, &h) }
+    s.now = clock()
+    if Benches.plays(&s.bench) and key.place != key_f6 { PlayerHands.key(&s.pane, key) return }
+    Benches.pressed(b = &s.bench, screen = &h.screen, inner = &h.inner, around = around(&s), key = key)
     return
   }
   if s.page != .play or key.place == 0 { return }
-  Panes.tell(&s.pane, WebInput.Heard(sort = .key, way = if key.is_down then .begin else .end, id = key.place))
+  PlayerHands.key(&s.pane, key)
 }
 
 positional fn theme_of(page: Page) -> Styles.Theme {
-  return match page { home { SiteHome.theme } play { SiteGame.theme } }
+  return match page { home { SiteHome.theme } play { SiteGame.theme } bench { SiteWorkshop.theme } }
 }
 
 // Draws the page where it is another than on the screen. Returns whether it was.
@@ -478,6 +583,16 @@ positional fn draw(s: &Shell, h: &Held) -> bool {
         screen = &h.screen,
         around = around(&s),
         theme = theme,
+        pictures = held,
+        to = &s.drawing,
+      )
+    }
+    bench {
+      Benches.draw(
+        b = &s.bench,
+        screen = &h.screen,
+        inner = &h.inner,
+        around = around(&s),
         pictures = held,
         to = &s.drawing,
       )

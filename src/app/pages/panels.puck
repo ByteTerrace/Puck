@@ -6,11 +6,12 @@ import Drawings
 import Fingers
 import Gestures
 import Parts
+import Placements
 import Screens
 import Styles
 
 /// The most marks of a picture.
-export const most_marks: u32 = 8192
+export const most_marks: u32 = 32768
 
 export struct Panel {
   ui: Parts.Ui(C, E, N, B)
@@ -54,9 +55,14 @@ export fn take(
   screen: &Screens.Screen,
   around: Around,
   step: Fingers.Step,
-  value: &Gestures.Value,
+  value: &Gestures.Value(V),
   done: &Gestures.Done(E),
-) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, V in 1..=Parts.most_bytes {
+  done.event = none
+  done.follows = none
+  done.picks = none
+  done.copies = Parts.Span()
+  done.is_changed = false
   match step {
     none { return false }
     lets_go {
@@ -70,24 +76,122 @@ export fn take(
       return Gestures.roll(&panel.ui, &screen, &panel.touched, at, by.steps)
     }
     does(press) {
-      Gestures.take(
-        ui = &panel.ui,
+      let given = Gestures.Given(
+        x = press.at.x,
+        y = press.at.y,
+        is_there = true,
+        went_down = press.down,
+        went_up = press.up,
+      )
+      return give(
+        panel = &panel,
         screen = &screen,
-        touched = &panel.touched,
-        given = Gestures.Given(
-          x = press.at.x,
-          y = press.at.y,
-          is_there = true,
-          went_down = press.down,
-          went_up = press.up,
-        ),
-        faces = around.faces,
+        around = around,
+        given = given,
         value = &value,
         done = &done,
       )
-      return done.is_changed or done.event != none
     }
   }
+}
+
+/// Takes what the mouse and the keyboard did, and returns whether the picture can differ.
+export fn give(
+  panel: &Panel(C, E, N, B),
+  screen: &Screens.Screen,
+  around: Around,
+  given: Gestures.Given,
+  value: &Gestures.Value(V),
+  done: &Gestures.Done(E),
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, V in 1..=Parts.most_bytes {
+  Gestures.take(
+    ui = &panel.ui,
+    screen = &screen,
+    touched = &panel.touched,
+    given = given,
+    faces = around.faces,
+    value = &value,
+    done = &done,
+  )
+  return done.is_changed or done.event != none
+}
+
+/// Finds what the page has to tell of itself ([Gestures.tell]).
+export fn tell(
+  panel: &Panel(C, E, N, B),
+  screen: &Screens.Screen,
+  around: Around,
+  value: &Gestures.Value(V),
+  done: &Gestures.Done(E),
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, V in 1..=Parts.most_bytes {
+  return Gestures.tell(&panel.ui, &screen, &panel.touched, around.faces, &value, &done)
+}
+
+/// A rectangle in pixels of a page.
+export struct Box { x: i32 = 0 y: i32 = 0 wide: i32 in 0..=16384 = 0 high: i32 in 0..=16384 = 0 }
+export positional fn holds(box: Box, at: fixed64x2) -> bool {
+  return at.x >= box.x and at.y >= box.y and at.x < i64(box.x) + box.wide and at.y < i64(box.y) + box.high
+}
+
+/// Where the [Parts.place] with the name [name] is that the program fills itself, in whole pixels. One that does not show
+/// has no size.
+export positional fn place_of(
+  panel: &Panel(C, E, N, B),
+  screen: &Screens.Screen,
+  name: [u8],
+) -> Box where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  for i in 0..panel.ui.count {
+    let part = panel.ui.parts[i]
+    if part.kind != .place or panel.ui.text_of(part.name) != name { continue }
+    var at = i
+    while true bound Parts.deepest + 1 {
+      if (screen.page.items[at] else Placements.Item(flow = .gone)).flow == .gone { return Box() }
+      if at == 0 { break }
+      at = (screen.worn[at] else Screens.Worn()).parent % N
+    }
+    let pos = sat((screen.at[i] else i32x2(0)) - Drawings.scroll_around(&panel.ui, &screen, &panel.touched, i))
+    let size = (screen.page.items[i] else Placements.Item()).size
+    let low: i32x2 = (pos.x / Placements.step, pos.y / Placements.step)
+    return Box(
+      x = low.x,
+      y = low.y,
+      wide = clamp((i64(pos.x) + size.x) / Placements.step - low.x),
+      high = clamp((i64(pos.y) + size.y) / Placements.step - low.y),
+    )
+  }
+  return Box()
+}
+
+/// Puts the picture [one] of a page that lies at [box] into [to], under the open dialogs of that.
+export positional fn lay_in(
+  to: &Drawings.Drawing(most_marks),
+  one: &Drawings.Drawing(most_marks),
+  box: Box,
+  scale: fixed64 in 0.25..=8,
+) {
+  let many = one.count
+  let past = to.count
+  let from = to.over
+  if many > most_marks - past { to.short = true return }
+  for k in 0..sat(past - from) {
+    let n = past - 1 - k
+    to.marks[n + many] = to.marks[n]
+  }
+  let by: i32x2 = (fine_of(box.x, scale), fine_of(box.y, scale))
+  let most: i32x4 = (by.x, by.y, fine_of(sat(box.x + box.wide), scale), fine_of(sat(box.y + box.high), scale))
+  for k in 0..many {
+    var mark = one.marks[k]
+    mark.at = sat(mark.at + (by.x, by.y, by.x, by.y))
+    mark.clip = sat(mark.clip + (by.x, by.y, by.x, by.y))
+    mark.clip = (max(mark.clip.x, most.x), max(mark.clip.y, most.y), min(mark.clip.z, most.z), min(mark.clip.w, most.w))
+    to.marks[min(from + k, most_marks - 1)] = mark
+  }
+  to.count = past + many
+  to.over = min(from + many, most_marks)
+}
+// Whole pixels of the window, in the units of a mark.
+positional fn fine_of(n: i32, scale: fixed64 in 0.25..=8) -> i32 {
+  return i32(clamp(floor(fixed64(clamp(n, -16384, 32768)) * scale + 0.5), -(1 << 20), 1 << 20)) * Drawings.fine
 }
 
 /// Writes the picture of the page to [to], and returns whether it goes on changing by itself.

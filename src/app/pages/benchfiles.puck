@@ -1,0 +1,103 @@
+/// The sources of the workshop on the disk ([Shelves]), by the paths that the site has for them, such as
+/// `/worlds/cells/cells.puck`. What the user writes goes where the compiler reads it and to what is the user's own.
+module BenchFiles
+import Arenas
+import FileSystem
+import Lists
+import Pages
+import Sha256
+import Startup
+import Supplies
+import SystemErrors
+import Texts
+
+/// The most bytes of a file that the workshop reads.
+export const most_bytes: u64 = 1 << 24
+
+/// What the program began with, by which the system gives memory.
+export struct Start { at: ptr }
+
+/// Gives [does] room for what it reads, which is gone behind it.
+export positional fn with_room(start: &Start, does: fn(room: &Supplies.Supply)) {
+  let system = stack(Pages.System)
+  let arena = stack(Arenas.Arena)
+  unsafe { Startup.open_memory(start = start.at, to = &system) }
+  if not arena.open(by = &system, first = 1 << 20) { fault("the system gives no memory") }
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  does(room = &room)
+  arena.close()
+}
+
+/// Whether the user can change the file [path].
+export positional fn is_editable(path: [u8]) -> bool { return Texts.starts_with(text = path, front = "/worlds/") }
+
+export positional fn read(home: [u8], path: [u8], room: &Supplies.Supply) -> [u8]? {
+  return FileSystem.read(room.joined([home, "/tree", path]), most_bytes, &room, stack(SystemErrors.Failure))
+}
+
+/// Writes [bytes] to the file [path]. The user's own comes first, so that what the compiler takes is never all there is.
+export positional fn write(
+  home: [u8],
+  path: [u8],
+  bytes: [u8],
+  room: &Supplies.Supply,
+  why: &SystemErrors.Failure,
+) -> bool {
+  for place in stack(["/mine", "/tree"]) {
+    let to = room.joined([home, place, path])
+    let cut = Texts.last_position(to, '/') else { return false }
+    let is_there = FileSystem.create_folders(to[0..cut], .visible, &why)
+        and FileSystem.write(to, bytes, .visible, FileSystem.How(), &why)
+    if not is_there { return false }
+  }
+  return true
+}
+
+/// A number for what is in the file [path], which another text of it does not have, or 0 if there is none.
+export positional fn mark_of(home: [u8], path: [u8], room: &Supplies.Supply) -> u64 {
+  let bytes = read(home, path, &room) else { return 0 }
+  let digest = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = bytes, out = digest)
+  return load(u64, digest) | 1
+}
+
+/// What the user chose for [name], or "".
+export positional fn read_setting(home: [u8], name: [u8], room: &Supplies.Supply) -> [u8] {
+  let path = room.joined([home, "/settings/", name])
+  return FileSystem.read(path, 65536, &room, stack(SystemErrors.Failure)) else ""
+}
+export positional fn write_setting(home: [u8], name: [u8], text: [u8], room: &Supplies.Supply) -> bool {
+  let why = stack(SystemErrors.Failure)
+  return FileSystem.create_folders(room.joined([home, "/settings"]), .visible, &why)
+      and FileSystem.write(room.joined([home, "/settings/", name]), text, .visible, FileSystem.How(), &why)
+}
+
+/// Writes the paths of all sources below the folder [front] to [to], sorted, each on a line.
+export positional fn list(home: [u8], front: [u8], to: &Texts.Writer, room: &Supplies.Supply) {
+  let tree = room.joined([home, "/tree"])
+  let files = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list_all(room.joined([tree, front]), &room, &files, stack(SystemErrors.Failure)) { return }
+  for one in files.used() {
+    if one.kind != .file or not Texts.ends_with(text = one.path, end = ".puck") { continue }
+    if to.used > 0 { to.write("\n") }
+    to.write(one.path[length(tree)..] else "")
+  }
+}
+
+/// Whether [text] has the world [name], so that its file is the one to begin with.
+export positional fn declares(text: [u8], name: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = text))
+  while r.rest != "" bound greatest(u32) {
+    let line = stack(Texts.Cursor(rest = r.read_line()))
+    let _ = line.consume_prefix("export ")
+    if not line.consume_prefix("world ") or not line.consume_prefix(name) { continue }
+    if not Texts.is_name_byte(c = line.rest[0] else ' ') { return true }
+  }
+  return false
+}
+
+example {
+  declares("module A\nexport world ice {\n", "ice") and not declares("world iced {\n// world ice\n", "ice")
+  is_editable("/worlds/a/a.puck") and not is_editable("/src/std/a.puck")
+}

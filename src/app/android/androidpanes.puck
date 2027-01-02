@@ -273,7 +273,7 @@ export positional unsafe fn begin(
   folder: [u8],
   size: u32x2,
 ) -> bool {
-  if size(Pane) > size([u64; 4096]) { return false }
+  if size(Pane) > size(Stages.Pane) { return false }
   let own = &Pane(own_of(&p))
   own.shown = nobody
   own.waiting = nobody

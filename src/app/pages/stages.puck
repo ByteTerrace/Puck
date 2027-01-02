@@ -77,4 +77,4 @@ export enum Kind: u8 { output = 1 wrong = 2 }
 export enum State: u32 { none = 0 runs = 1 over = 2 }
 
 /// A world in a page ([Panes]), or a place for one. It has to stay where it is.
-export struct Pane { own: [u64; 4096] }
+export struct Pane { own: [u64; 20480] }

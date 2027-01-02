@@ -463,7 +463,12 @@ export fn lay(
     if items[i].flow != .gone { items[i].flow = .text }
     speak(&ui, &screen, i, faces)
   }
-  if not screen.page.place(wide = clamp(i32(window.wide) * Placements.step), high = none) { screen.short = true }
+  // The window is what holds the interface, so a share of a height is one of it.
+  var high: i32? = none
+  if count > 0 {
+    match items[0].height { percent(n) { high = steps(n * window.high / 100) } else { } }
+  }
+  if not screen.page.place(wide = clamp(i32(window.wide) * Placements.step), high = high) { screen.short = true }
   let all: i32x2 in 0..=Placements.farthest = clamp((window.wide, window.high) * Placements.step)
   for i in 0..count {
     if ui.parts[i].kind != .dialog { continue }

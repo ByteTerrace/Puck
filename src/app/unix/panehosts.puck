@@ -69,7 +69,7 @@ const socket_word: [u8] = "3\0"
 const free_files = 64
 
 // What the host said and the page has not taken yet: pieces, each with its [Stages.Kind] and two bytes for its length.
-const said_most: u32 = 16384
+const said_most: u32 = 1 << 17
 const piece_most: u32 = 1024
 const most_words: u32 = 32
 

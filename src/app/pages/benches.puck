@@ -1,0 +1,918 @@
+/// The workshop of the site in the app: the page is that of the site ([SiteWorkshop]) with the editor of the site in it
+/// ([Editor]), and what a browser does for them there is done here. The sources lie on the disk, the compiler builds
+/// what the user writes, and the world that plays takes each edit.
+module Benches
+import BenchFiles
+import Drawings
+import Editor
+import Fingers
+import Gestures
+import HtmlTexts
+import Keymaps
+import Panels
+import Panes
+import Parts
+import Requests
+import Screens
+import Servers
+import Shelves
+import SiteWorkshop
+import Stage
+import Stages
+import Styles
+import Supplies
+import SystemErrors
+import Texts
+import Utf8
+
+/// The parts that the page and the editor in it can have.
+export const shop_parts: u32 = 3000
+const shop_bytes: u32 = 458752
+const most_value: u32 = 1 << 19
+const most_line: u32 = 16384
+// How long a pointer rests before the editor says what is under it, in milliseconds.
+const rest: i64 = 350
+// How long after the last key an edit has the compiler begin anew, where it does not run.
+const late: i64 = 300
+const most_marked: u32 = 256
+
+/// Who has the keys.
+export enum Ears: u8 { shop = 0 editor = 1 world = 2 }
+
+// What a program says and has not ended with a line yet.
+export struct Line { kind: Stages.Kind count: u32 in 0..=most_line = 0 bytes: [u8; most_line] }
+
+export struct Bench {
+  app: ptr
+  start: BenchFiles.Start
+  home: Parts.Written(1024)
+  compiler: Parts.Written(1024)             // Its path, with a NUL behind it.
+  plays: Parts.Written(8192)                // The worlds of the app, as [Shelves.place_of] takes them.
+  shop: Panels.Panel(SiteWorkshop.Class, SiteWorkshop.Event, shop_parts, shop_bytes)
+  model: SiteWorkshop.Model
+  desk: Panels.Panel(Editor.Class, Editor.Event, Editor.nodes, Editor.bytes)
+  editor: Editor.Model
+  later: Requests.Later(Editor.Event)
+  do: Requests.Wants(Editor.Event)
+  value: Gestures.Value(most_value)
+  shown: Drawings.Drawing(Panels.most_marks)    // The picture of the editor.
+  finger: Fingers.Finger
+  ears: Ears
+  holds: Parts.Held                         // The keys that are held with another.
+  over: Ears                                // Where the mouse was last.
+  glides_in: Ears
+  copied: Parts.Written(262144)
+  /// Where the editor and the world are, in pixels of the page.
+  place: Panels.Box
+  stage: Panels.Box
+  held_by: Ears                             // Who has the pointer until it is let go.
+  is_held: bool
+  pointer: fixed64x2
+  rests_at: i64                             // When the pointer will have rested, or 0.
+  server: Servers.Server
+  tool: Servers.Server                      // A command of the user.
+  lines: [Line; 2]
+  tool_line: Line
+  marks: [u64; most_marked]                 // What was in the sources before a command, by their lines.
+  settings: Parts.Written(8192)
+  files: Parts.Written(65536)               // All sources, a line for each.
+  name: Parts.Written(64)                   // The world of the page.
+  file: Parts.Written(256)
+  // What the editor asked for, which is done once it has said all.
+  wants: Parts.Written(1024)
+  starts: bool
+  gathers: bool
+  is_open: bool
+  /// The world is to play, and from its beginning.
+  wants_world: bool
+  is_fresh: bool
+  begins_at: i64
+  is_due: bool                              // Whether that is still to come.
+  needs_lay: bool
+  link: Parts.Written(2048)                 // Where the user wants to go.
+}
+
+// ---- The page
+
+/// Opens the workshop, whose [Bench.start] is there, with the world [name], or the one of last time for "". The files of the app are laid out already.
+export fn open(
+  b: &Bench,
+  app: &Stages.App,
+  home: [u8],
+  compiler: [u8],
+  plays: [u8],
+  name: [u8],
+  now: i64,
+) {
+  unsafe { b.app = address(app) }
+  b.home.set(home)
+  b.compiler.set(compiler)
+  b.plays.set(plays)
+  let worlds = stack(Texts.Writer(to = stack([u8; 4096])))
+  let folders = stack(Texts.Writer(to = stack([u8; 4096])))
+  let lines = stack(Texts.Cursor(rest = plays))
+  while lines.rest != "" bound 1 << 16 {
+    let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
+    if folders.used > 0 { folders.write("\n") }
+    folders.write(line.read_part(' '))
+    let _ = line.read_part(' ')
+    while line.rest != "" bound 1 << 16 {
+      if worlds.used > 0 { worlds.write("\n") }
+      worlds.write(line.read_part(' '))
+    }
+  }
+  SiteWorkshop.hear_worlds(model = &b.model, all = worlds.shortened())
+  SiteWorkshop.hear_folders(model = &b.model, all = folders.shortened())
+  SiteWorkshop.hear_held(model = &b.model, is = false)
+  let asked = stack(Parts.Written(64))
+  asked.set(name)
+  BenchFiles.with_room(&b.start, (room) {
+    let all = stack(Texts.Writer(to = stack([u8; 65536])))
+    BenchFiles.list(home, "/", &all, &room)
+    b.files.set(all.shortened())
+    b.settings.set(setting(&b, "editor", &room))
+    if name == "" { asked.set(setting(&b, "world", &room)) }
+  })
+  tell_settings(&b)
+  Editor.hear_files(model = &b.editor, all = b.files.shown())
+  let is_there = Shelves.place_of(plays, asked.shown()) != none
+  b.is_open = true
+  b.ears = .editor
+  go(&b, if is_there then asked.shown() else Texts.nth_part(b.model.panel.worlds.shown(), '\n', 0), now)
+}
+
+positional fn setting(b: &Bench, name: [u8], room: &Supplies.Supply) -> [u8] {
+  return BenchFiles.read_setting(b.home.shown(), name, &room)
+}
+
+// Tells the editor the settings and where the files are.
+positional fn tell_settings(b: &Bench) {
+  let w = stack(Texts.Writer(to = stack([u8; 16384])))
+  for part in stack([b.settings.shown(), "\nroot ", b.home.shown(), "/tree\n"]) { w.write(part) }
+  Editor.hear_settings(model = &b.editor, all = w.shortened())
+}
+
+/// Leaves the page: the world saves, and the server and a command end.
+export positional fn close(b: &Bench) {
+  Servers.end(&b.server)
+  Servers.end(&b.tool)
+  if b.is_open { Editor.hear_down(model = &b.editor, why = "") }
+  b.is_open = false
+  b.wants_world = false
+}
+
+/// The world is to play again, once the app is back on the screen.
+export positional fn again(b: &Bench) { if b.is_open { begin_world(&b, false, 0) } }
+
+// The sources of the world of the page.
+positional fn tell_sources(b: &Bench) {
+  let place = Shelves.place_of(b.plays.shown(), b.name.shown()) else Shelves.Place(folder = b.name.shown())
+  let front = stack(Texts.Writer(to = stack([u8; 128])))
+  for part in stack(["/worlds/", place.folder, "/"]) { front.write(part) }
+  let own = stack(Texts.Writer(to = stack([u8; 8192])))
+  let all = stack(Texts.Cursor(rest = b.files.shown()))
+  var has_it = false
+  while all.rest != "" bound 1 << 16 {
+    let path = all.read_part('\n')
+    if not Texts.starts_with(text = path, front = front.shortened()) { continue }
+    if own.used > 0 { own.write("\n") }
+    own.write(path)
+    if path == b.file.shown() { has_it = true }
+  }
+  // The editor can go to a file of the library, which the choice then has beside those of the world.
+  if not has_it and b.file.count > 0 and b.model.scope.count == 0 { own.write("\n") own.write(b.file.shown()) }
+  SiteWorkshop.hear_files(model = &b.model, all = own.shortened())
+  SiteWorkshop.hear_file(model = &b.model, name = b.file.shown())
+}
+
+// Turns to the world [name].
+positional fn go(b: &Bench, name: [u8], now: i64) {
+  let own = stack(Parts.Written(64))
+  own.set(name)
+  b.name.set(own.shown())
+  b.file.set("")
+  SiteWorkshop.hear_world(model = &b.model, name = own.shown())
+  tell_sources(&b)
+  BenchFiles.with_room(&b.start, (room) {
+    let all = stack(Texts.Cursor(rest = b.model.panel.files.shown()))
+    while all.rest != "" bound 4096 {
+      let path = all.read_part('\n')
+      if b.file.count == 0 { b.file.set(path) }
+      if BenchFiles.declares(BenchFiles.read(b.home.shown(), path, &room) else "", own.shown()) {
+        b.file.set(path)
+        break
+      }
+    }
+    let _ = BenchFiles.write_setting(b.home.shown(), "world", own.shown(), &room)
+  })
+  SiteWorkshop.hear_file(model = &b.model, name = b.file.shown())
+  show_file(&b, b.file.shown(), now)
+  begin_world(&b, false, now)
+}
+
+positional fn show_file(b: &Bench, path: [u8], now: i64) {
+  BenchFiles.with_room(&b.start, (room) {
+    if let text = BenchFiles.read(b.home.shown(), path, &room) {
+      b.file.set(path)
+      Editor.hear_show(model = &b.editor, file = path, text = text, fixed = not BenchFiles.is_editable(path), do = &b.do)
+      take_wants(&b, now)
+    }
+  })
+  b.needs_lay = true
+}
+
+positional fn take_wants(b: &Bench, now: i64) { b.later.take_all(&b.do, now) }
+
+// ---- The world
+
+positional fn begin_world(b: &Bench, fresh: bool, now: i64) {
+  b.wants_world = true
+  b.is_fresh = fresh
+  b.begins_at = now
+  b.is_due = true
+}
+
+/// What the compiler is called with for the world of the page, each word with a NUL behind it: the folder, and the one
+/// for what is built.
+export positional fn words_of(b: &Bench, room: &Supplies.Supply, to: &[[u8]; 6]) -> [[u8]] {
+  let place: Shelves.Place? = Shelves.place_of(b.plays.shown(), b.name.shown())
+  let folder = if let p = place then p.folder else b.name.shown()
+  let home = b.home.shown()
+  to[0] = "run\0"
+  to[1] = room.joined([home, "/tree/worlds/", folder, "\0"])
+  to[2] = "--out\0"
+  to[3] = if place != none then room.joined([home, "/out\0"]) else room.joined([home, "/out/own/", folder, "\0"])
+  to[4] = "--fresh\0"
+  return to[0..if b.is_fresh then 5 else 4]
+}
+
+/// The world of the page runs from here on, or does not.
+export positional fn hear_begun(b: &Bench, is_begun: bool) {
+  b.wants_world = false
+  b.is_fresh = false
+  for k in 0..2 { b.lines[k].count = 0 }
+  b.lines[1].kind = .wrong
+  b.needs_lay = true
+  if not is_begun { SiteWorkshop.hear_line(model = &b.model, kind = 2, text = "The compiler could not start.\n") }
+}
+
+/// Takes what the compiler and the world say.
+export positional fn hear_said(b: &Bench, kind: Stages.Kind, text: [u8]) {
+  hear_text(&b, &b.lines[if kind == .wrong then 1 else 0], kind, text)
+}
+
+// Gives the page whole lines alone, with the paths as the site has them.
+positional fn hear_text(b: &Bench, own: &Line, kind: Stages.Kind, text: [u8]) {
+  own.kind = kind
+  for c in text {
+    if own.count >= most_line - 1 { hear_whole(&b, &own) }
+    own.bytes[min(own.count, most_line - 1)] = c
+    own.count = min(own.count + 1, most_line)
+    if c == '\n' { hear_whole(&b, &own) }
+  }
+}
+
+positional fn hear_whole(b: &Bench, own: &Line) {
+  let line = own.bytes[0..own.count]
+  own.count = 0
+  let tree = stack(Texts.Writer(to = stack([u8; 1100])))
+  tree.write(b.home.shown())
+  tree.write("/tree/")
+  let w = stack(Texts.Writer(to = stack([u8; most_line + 64])))
+  w.write_replaced(text = line, part = tree.shortened(), with = "/")
+  let text = w.shortened()
+  b.needs_lay = true
+  if Texts.starts_with(text = text, front = "frames: ") {
+    SiteWorkshop.hear_frames(model = &b.model, text = text)
+    return
+  }
+  SiteWorkshop.hear_line(model = &b.model, kind = u32(own.kind), text = text)
+  if Texts.starts_with(text = text, front = "world ") and Texts.find(text = text, part = " accepted ") != none {
+    SiteWorkshop.hear_began(model = &b.model)
+  }
+  if Texts.find(text = text, part = "edit applied") != none { SiteWorkshop.hear_rested(model = &b.model) }
+}
+
+/// The compiler ended, with [code], and the world with it.
+export positional fn hear_over(b: &Bench, code: u32) {
+  if b.model.has_begun and not b.model.has_fallen { SiteWorkshop.hear_fell(model = &b.model, code = code) }
+  if b.model.is_building { SiteWorkshop.hear_built(model = &b.model, code = code) }
+  if b.ears == .world { listen(&b, .editor) }
+  b.needs_lay = true
+}
+
+// ---- What the editor says
+
+positional fn send_editor(b: &Bench, event: Editor.Event, value: [u8], now: i64) {
+  Editor.update(model = &b.editor, event = event, value = value, do = &b.do)
+  take_wants(&b, now)
+  let home = b.home.shown()
+  Editor.says(event = event, model = b.editor, say = (one) {
+    match one.what {
+      starts { b.starts = true }
+      server { Servers.send(&b.server, one.text) }
+      edited { keep(&b, one.file, one.text, now) }
+      saved { }
+      wants { b.wants.set(one.file) }
+      shows { b.file.set(one.file) tell_sources(&b) }
+      gathers { b.gathers = true }
+      sets {
+        b.settings.set(one.text)
+        BenchFiles.with_room(&b.start, (room) { let _ = BenchFiles.write_setting(home, "editor", one.text, &room) })
+      }
+      diagnostics {
+        if one.file == b.file.shown() {
+          SiteWorkshop.hear_diagnostics(
+            model = &b.model,
+            text = if BenchFiles.is_editable(one.file) then one.text else "",
+          )
+        }
+      }
+    }
+  })
+  b.needs_lay = true
+}
+
+// Writes an edit, which the compiler takes from there.
+positional fn keep(b: &Bench, path: [u8], text: [u8], now: i64) {
+  if not BenchFiles.is_editable(path) { return }
+  BenchFiles.with_room(&b.start, (room) {
+    let is_kept = BenchFiles.write(b.home.shown(), path, text, &room, stack(SystemErrors.Failure))
+    SiteWorkshop.hear_builds(model = &b.model)
+    SiteWorkshop.hear_kept(model = &b.model, how = if is_kept then "saved" else "lost")
+    SiteWorkshop.hear_edited(model = &b.model, is = true)
+  })
+  // A compiler that is over begins anew a moment after the last key ([needs_world]).
+  b.begins_at = sat(now + late)
+  b.is_due = true
+  b.needs_lay = true
+}
+
+// Does what the editor asked for.
+positional fn serve(b: &Bench, now: i64) {
+  if b.starts {
+    b.starts = false
+    start_server(&b, now)
+  }
+  if b.wants.count > 0 {
+    let path = stack(Parts.Written(1024))
+    path.set(b.wants.shown())
+    b.wants.set("")
+    BenchFiles.with_room(&b.start, (room) {
+      if let text = BenchFiles.read(b.home.shown(), path.shown(), &room) {
+        Editor.hear_file(
+          model = &b.editor,
+          file = path.shown(),
+          text = text,
+          fixed = not BenchFiles.is_editable(path.shown()),
+          do = &b.do,
+        )
+      } else {
+        Editor.hear_missing(model = &b.editor, file = path.shown())
+      }
+    })
+    take_wants(&b, now)
+    b.needs_lay = true
+  }
+  if b.gathers {
+    b.gathers = false
+    for is_own in stack([true, false]) { gather(&b, is_own, now) }
+    Editor.hear_gathered(model = &b.editor, do = &b.do)
+    take_wants(&b, now)
+    b.needs_lay = true
+  }
+}
+
+const most_gathered: u32 = 1 << 18
+
+// Gives the editor the files that the user can change, or the others, some at a time.
+positional fn gather(b: &Bench, is_own: bool, now: i64) {
+  let all = stack(Texts.Cursor(rest = b.files.shown()))
+  while all.rest != "" bound 1 << 16 {
+    BenchFiles.with_room(&b.start, (room) {
+      let names = stack(Texts.Writer(to = room.zeros(65536)))
+      let texts = stack(Texts.Writer(to = room.zeros(BenchFiles.most_bytes + most_gathered)))
+      while all.rest != "" and texts.used < most_gathered bound 1 << 16 {
+        let path = all.read_part('\n')
+        if BenchFiles.is_editable(path) != is_own { continue }
+        let text = BenchFiles.read(b.home.shown(), path, &room) else { continue }
+        if names.used > 0 { names.write("\n") texts.write("\0") }
+        names.write(path)
+        texts.write(text)
+      }
+      if names.used > 0 {
+        Editor.hear_texts(
+          model = &b.editor,
+          files = names.shortened(),
+          texts = texts.shortened(),
+          fixed = not is_own,
+          do = &b.do,
+        )
+        take_wants(&b, now)
+      }
+    })
+  }
+}
+
+positional fn start_server(b: &Bench, now: i64) {
+  Servers.end(&b.server)
+  var is_up = false
+  BenchFiles.with_room(&b.start, (room) {
+    let home = b.home.shown()
+    let program = b.compiler.shown()
+    let words = stack(["language", "--out", room.joined([home, "/out/editor"])])
+    is_up = Servers.begin(
+      &b.server,
+      unsafe { &Stages.App(b.app) },
+      program[0..sat(length(program) - 1)],
+      words,
+      room.joined([home, "/tree"]),
+      false,
+      stack(SystemErrors.Failure),
+    )
+  })
+  if is_up {
+    Editor.hear_up(model = &b.editor, do = &b.do)
+  } else {
+    Editor.hear_down(model = &b.editor, why = "The language server did not start")
+  }
+  take_wants(&b, now)
+}
+
+/// Does what is due: what the editor wanted later, and what the programs say. Returns whether there was anything.
+export positional fn tend(b: &Bench, screen: &Screens.Screen, inner: &Screens.Screen, around: Panels.Around) -> bool {
+  if not b.is_open { return false }
+  let now = around.now
+  var has_done = false
+  for _ in 0..64u32 {
+    let event = b.later.next(now) else { break }
+    send_editor(&b, event, "", now)
+    serve(&b, now)
+    has_done = true
+  }
+  let piece = stack([u8; 65536])
+  for _ in 0..16u32 {
+    let count = Servers.take(&b.server, piece)
+    if count == 0 { break }
+    Editor.hear_server(model = &b.editor, piece = piece[0..count] else "", do = &b.do)
+    take_wants(&b, now)
+    b.needs_lay = true
+    has_done = true
+  }
+  if Servers.state_of(&b.server) == .over and Servers.is_heard(&b.server) {
+    Servers.end(&b.server)
+    Editor.hear_down(model = &b.editor, why = "")
+    b.needs_lay = true
+    has_done = true
+  }
+  for _ in 0..16u32 {
+    let count = Servers.take(&b.tool, piece)
+    if count == 0 { break }
+    hear_text(&b, &b.tool_line, .output, piece[0..count] else "")
+    has_done = true
+  }
+  if Servers.state_of(&b.tool) == .over and Servers.is_heard(&b.tool) {
+    Servers.end(&b.tool)
+    if b.tool_line.count > 0 { hear_whole(&b, &b.tool_line) }
+    hear_changes(&b, now)
+    has_done = true
+  }
+  if b.rests_at != 0 and now >= b.rests_at {
+    b.rests_at = 0
+    let at = b.pointer - corner_of(&b, .editor)
+    let given = Gestures.Given(x = at.x, y = at.y, is_there = true, rests = true)
+    hear_given(&b, &screen, &inner, around, .editor, given)
+    has_done = true
+  }
+  return has_done
+}
+
+/// When there is something to do again by the clock, or `none`.
+export positional fn due(b: &Bench) -> i64? {
+  if not b.is_open { return none }
+  var first: i64? = b.later.first_due()
+  if b.needs_lay or b.link.count > 0 { return 0 }
+  if b.rests_at != 0 { first = min(first else b.rests_at, b.rests_at) }
+  if b.is_due { first = min(first else b.begins_at, b.begins_at) }
+  return first
+}
+
+/// Whether the world has to begin: the user turned to it, or edited one that is over.
+export positional fn needs_world(b: &Bench, is_over: bool, now: i64) -> bool {
+  if not b.is_open or now < b.begins_at { return false }
+  b.is_due = false
+  return b.wants_world or (is_over and b.model.is_building)
+}
+
+// Keeps what is in the sources of the world before a command.
+positional fn mark_files(b: &Bench) {
+  BenchFiles.with_room(&b.start, (room) {
+    let all = stack(Texts.Cursor(rest = b.model.panel.files.shown()))
+    for k in 0..most_marked { b.marks[k] = BenchFiles.mark_of(b.home.shown(), all.read_part('\n'), &room) }
+  })
+}
+
+// Takes what a command changed in them as an edit of the user.
+positional fn hear_changes(b: &Bench, now: i64) {
+  BenchFiles.with_room(&b.start, (room) {
+    let all = stack(Texts.Cursor(rest = b.model.panel.files.shown()))
+    for k in 0..most_marked {
+      let path = all.read_part('\n')
+      if not BenchFiles.is_editable(path) or b.marks[k] == 0 { continue }
+      if BenchFiles.mark_of(b.home.shown(), path, &room) == b.marks[k] { continue }
+      let text = BenchFiles.read(b.home.shown(), path, &room) else { continue }
+      keep(&b, path, text, now)
+      Editor.hear_file(model = &b.editor, file = path, text = text, fixed = false, do = &b.do)
+      take_wants(&b, now)
+    }
+  })
+}
+
+// ---- What the page says
+
+positional fn send_shop(b: &Bench, event: SiteWorkshop.Event, value: [u8], now: i64) {
+  SiteWorkshop.update(model = &b.model, event = event, value = value)
+  b.needs_lay = true
+  SiteWorkshop.says(event = event, model = b.model, say = (one) {
+    match one.what {
+      plays { go(&b, one.text, now) }
+      shows { show_file(&b, one.file, now) listen(&b, .editor) }
+      goes {
+        show_file(&b, one.file, now)
+        Editor.hear_go(model = &b.editor, file = one.file, line = one.line, column = 1, do = &b.do)
+        take_wants(&b, now)
+        listen(&b, .editor)
+      }
+      fresh { begin_world(&b, true, now) }
+      fix { command(&b, "check --fix", now) }
+      command { command(&b, one.text, now) }
+      browses { browse(&b, one.text) }
+      focuses { listen(&b, .world) }
+      else { SiteWorkshop.hear_notice(model = &b.model, text = "The app has not this yet.", can_undo = false, stays = false) }
+    }
+  })
+}
+
+// Runs a command of the compiler beside the world, whose sources it gets where it names none.
+positional fn command(b: &Bench, line: [u8], now: i64) {
+  let own = stack(Parts.Written(1200))
+  own.set(if Texts.starts_with(text = line, front = "puckc ") then (line[6..] else "") else line)
+  let said = stack(Texts.Writer(to = stack([u8; 1300])))
+  for part in stack(["puckc ", own.shown(), "\n"]) { said.write(part) }
+  SiteWorkshop.hear_line(model = &b.model, kind = 3, text = said.shortened())
+  Servers.end(&b.tool)
+  b.tool_line.count = 0
+  mark_files(&b)
+  BenchFiles.with_room(&b.start, (room) {
+    let words = stack([[u8]; 40])
+    var count: u32 in 0..=40 = 0
+    let r = stack(Texts.Cursor(rest = own.shown()))
+    while r.rest != "" and count < 32 bound 1200 {
+      if r.consume_prefix(" ") { continue }
+      let is_quoted = r.consume_prefix("\"")
+      let word = r.read_part(if is_quoted then '"' else ' ')
+      // A path begins where that of the site does.
+      let is_path = Texts.starts_with(text = word, front = "/")
+      words[count] = if is_path then room.joined([b.home.shown(), "/tree", word]) else word
+      count += 1
+    }
+    if own.shown() == "check --fix" {
+      let folder = Shelves.place_of(b.plays.shown(), b.name.shown()) else Shelves.Place(folder = b.name.shown())
+      words[min(count, 39)] = room.joined([b.home.shown(), "/tree/worlds/", folder.folder])
+      count = min(count + 1, 40)
+    }
+    let program = b.compiler.shown()
+    let is_begun = Servers.begin(
+      &b.tool,
+      unsafe { &Stages.App(b.app) },
+      program[0..sat(length(program) - 1)],
+      words[0..count],
+      room.joined([b.home.shown(), "/tree"]),
+      true,
+      stack(SystemErrors.Failure),
+    )
+    if not is_begun { SiteWorkshop.hear_line(model = &b.model, kind = 2, text = "The compiler could not start.\n") }
+  })
+}
+
+positional fn browse(b: &Bench, scope: [u8]) {
+  if scope == "" { tell_sources(&b) return }
+  let w = stack(Texts.Writer(to = stack([u8; 65536])))
+  let all = stack(Texts.Cursor(rest = b.files.shown()))
+  while all.rest != "" bound 1 << 16 {
+    let path = all.read_part('\n')
+    let is_std = Texts.starts_with(text = path, front = "/src/std/")
+    if Texts.starts_with(text = path, front = "/worlds/") or is_std != (scope == "std") { continue }
+    if w.used > 0 { w.write("\n") }
+    w.write(path)
+  }
+  SiteWorkshop.hear_catalog(model = &b.model, scope = scope, files = w.shortened())
+}
+
+// ---- What the user does
+
+positional fn editor_around(b: &Bench, around: Panels.Around) -> Panels.Around {
+  var own = around
+  own.window.wide = max(b.place.wide, 1)
+  own.window.high = max(b.place.high, 1)
+  return own
+}
+
+/// Lays out the page on [screen] and the editor in it on [inner].
+export positional fn lay(b: &Bench, screen: &Screens.Screen, inner: &Screens.Screen, around: Panels.Around) {
+  for _ in 0..8u32 {
+    lay_once(&b, &screen, &inner, around)
+    // What the editor is told of its own picture can change it once more.
+    let done = stack(Gestures.Done(Editor.Event))
+    if b.place.wide == 0 { break }
+    let has_told = Panels.tell(
+      panel = &b.desk,
+      screen = &inner,
+      around = editor_around(&b, around),
+      value = &b.value,
+      done = &done,
+    )
+    if not has_told and not done.is_changed { break }
+    if let event = done.event { send_editor(&b, event, b.value.text_of(), around.now) serve(&b, around.now) }
+  }
+  b.needs_lay = false
+}
+
+positional fn lay_once(b: &Bench, screen: &Screens.Screen, inner: &Screens.Screen, around: Panels.Around) {
+  Panels.lay(
+    panel = &b.shop,
+    screen = &screen,
+    around = around,
+    view = (ui) { SiteWorkshop.view(ui = &ui, model = b.model) },
+    style = (class) { SiteWorkshop.styles[class] },
+  )
+  b.place = Panels.place_of(&b.shop, &screen, "editor")
+  b.stage = Panels.place_of(&b.shop, &screen, "world")
+  if b.place.wide == 0 or b.place.high == 0 { return }
+  Panels.lay(
+    panel = &b.desk,
+    screen = &inner,
+    around = editor_around(&b, around),
+    view = (ui) { Editor.view(ui = &ui, model = b.editor) },
+    style = (class) { Editor.styles[class] },
+  )
+}
+
+// Whether something of the page lies over the editor and the world.
+positional fn is_covered(b: &Bench) -> bool {
+  return b.shop.touched.opened != 0 or any(for k in 0..b.shop.ui.count { b.shop.ui.parts[k].kind == .dialog })
+}
+
+/// Whether the world shows, and is not under a dialog of the page.
+export positional fn shows_world(b: &Bench) -> bool { return b.stage.wide > 0 and b.stage.high > 0 and not is_covered(&b) }
+
+positional fn owner_at(b: &Bench, at: fixed64x2) -> Ears {
+  if is_covered(&b) { return .shop }
+  if Panels.holds(b.stage, at) { return .world }
+  return if Panels.holds(b.place, at) then .editor else .shop
+}
+
+// Gives the keys to [who].
+positional fn listen(b: &Bench, who: Ears) {
+  if b.ears == who { return }
+  let was = b.ears
+  b.ears = who
+  b.needs_lay = true
+  if who != .shop { b.shop.touched.focused = 0 }
+  if who != .editor { b.desk.touched.focused = 0 }
+  if who == .world or was == .world { SiteWorkshop.hear_played(model = &b.model, is = who == .world) }
+  if who == .editor { Editor.hear_focus(model = &b.editor) }
+}
+
+/// Whether the keys go to the world.
+export positional fn plays(b: &Bench) -> bool { return b.ears == .world }
+
+/// Takes a [touch] at [at] in pixels of the page. Returns whether it is for the world, which hears it from the caller.
+export fn touched(
+  b: &Bench,
+  screen: &Screens.Screen,
+  inner: &Screens.Screen,
+  around: Panels.Around,
+  touch: Stages.Touch,
+  at: fixed64x2,
+) -> bool {
+  let owner = if b.is_held then b.held_by else owner_at(&b, at)
+  if touch.does == .down {
+    b.is_held = true
+    b.held_by = owner
+    // A finger that scrolls takes the keys from nobody, so those go by what it pressed.
+    if touch.is_mouse or owner == .world { listen(&b, owner) }
+  }
+  if touch.does == .up or touch.does == .cancelled { b.is_held = false }
+  // What the pointer left shows no more that it is there.
+  if b.over != owner and touch.is_mouse {
+    let gone = Gestures.Given()
+    if b.over == .shop or b.over == .editor { hear_given(&b, &screen, &inner, around, b.over, gone) }
+    b.over = owner
+  }
+  b.pointer = at
+  b.rests_at = if touch.is_mouse and (touch.does == .hovers or touch.does == .moves) and owner == .editor
+      then sat(around.now + rest)
+      else 0
+  if owner == .world { return true }
+  let from = at - corner_of(&b, owner)
+  if touch.is_mouse and touch.does != .wheel {
+    let given = Gestures.Given(
+      x = from.x,
+      y = from.y,
+      is_there = touch.does != .leaves and touch.does != .cancelled,
+      went_down = touch.does == .down and touch.button == 0,
+      went_up = touch.does == .up and touch.button == 0,
+      held = b.holds,
+    )
+    hear_given(&b, &screen, &inner, around, owner, given)
+    return false
+  }
+  if touch.does == .wheel { b.finger.from = from }
+  let step = Fingers.hear(f = &b.finger, touch = touch, at = from, holds = false, clock = around.now)
+  b.glides_in = owner
+  let _ = hear_step(&b, &screen, &inner, around, owner, step)
+  return false
+}
+
+positional fn corner_of(b: &Bench, owner: Ears) -> fixed64x2 {
+  return if owner == .editor then (fixed64(b.place.x), fixed64(b.place.y)) else (0, 0)
+}
+
+/// Goes on with what a finger left moving. Returns whether it goes on.
+export positional fn glide(b: &Bench, screen: &Screens.Screen, inner: &Screens.Screen, around: Panels.Around) -> bool {
+  if not b.finger.glides { return false }
+  let step = Fingers.glide(f = &b.finger, now = around.now)
+  if not hear_step(&b, &screen, &inner, around, b.glides_in, step) and step != .none { Fingers.stop(f = &b.finger) }
+  return b.finger.glides
+}
+
+positional fn hear_step(
+  b: &Bench,
+  screen: &Screens.Screen,
+  inner: &Screens.Screen,
+  around: Panels.Around,
+  owner: Ears,
+  step: Fingers.Step,
+) -> bool {
+  if step == .none { return false }
+  if let press = pressed_in(step) { if press { listen(&b, owner) } }
+  if owner == .editor {
+    let done = stack(Gestures.Done(Editor.Event))
+    let has_moved = Panels.take(
+      panel = &b.desk,
+      screen = &inner,
+      around = editor_around(&b, around),
+      step = step,
+      value = &b.value,
+      done = &done,
+    )
+    take_editor(&b, &done, around.now)
+    if has_moved { b.needs_lay = true }
+    return has_moved
+  }
+  let done = stack(Gestures.Done(SiteWorkshop.Event))
+  let has_moved = Panels.take(
+    panel = &b.shop,
+    screen = &screen,
+    around = around,
+    step = step,
+    value = &b.value,
+    done = &done,
+  )
+  take_shop(&b, &done, around.now)
+  if has_moved { b.needs_lay = true }
+  return has_moved
+}
+positional fn pressed_in(step: Fingers.Step) -> bool? { return match step { does(press) { press.down } else { none } } }
+
+// Gives what the mouse or the keyboard did to the page or to the editor.
+positional fn hear_given(
+  b: &Bench,
+  screen: &Screens.Screen,
+  inner: &Screens.Screen,
+  around: Panels.Around,
+  owner: Ears,
+  given: Gestures.Given,
+) -> bool extra {
+  if owner == .editor {
+    let done = stack(Gestures.Done(Editor.Event))
+    let has_changed = Panels.give(
+      panel = &b.desk,
+      screen = &inner,
+      around = editor_around(&b, around),
+      given = given,
+      value = &b.value,
+      done = &done,
+    )
+    take_editor(&b, &done, around.now)
+    if has_changed { b.needs_lay = true }
+    return done.event != none
+  }
+  let done = stack(Gestures.Done(SiteWorkshop.Event))
+  let has_changed = Panels.give(
+    panel = &b.shop,
+    screen = &screen,
+    around = around,
+    given = given,
+    value = &b.value,
+    done = &done,
+  )
+  take_shop(&b, &done, around.now)
+  if has_changed { b.needs_lay = true }
+  return done.event != none
+}
+
+positional fn take_editor(b: &Bench, done: &Gestures.Done(Editor.Event), now: i64) {
+  if done.copies.bytes > 0 { copy(&b, b.desk.ui.text_of(done.copies)) }
+  if let link = done.follows { b.link.set(b.desk.ui.text_of(b.desk.ui.parts[link % Editor.nodes].link)) }
+  if let event = done.event { send_editor(&b, event, b.value.text_of(), now) serve(&b, now) }
+}
+positional fn take_shop(b: &Bench, done: &Gestures.Done(SiteWorkshop.Event), now: i64) {
+  if done.copies.bytes > 0 { copy(&b, b.shop.ui.text_of(done.copies)) }
+  if let link = done.follows { b.link.set(b.shop.ui.text_of(b.shop.ui.parts[link % shop_parts].link)) }
+  if let event = done.event { send_shop(&b, event, b.value.text_of(), now) serve(&b, now) }
+}
+positional fn copy(b: &Bench, text: [u8]) { b.copied.set(text) }
+
+/// Takes a [key] for the page or the editor. The caller gives those for the world to it while it [plays], but for F6,
+/// which is the page's own.
+export fn pressed(
+  b: &Bench,
+  screen: &Screens.Screen,
+  inner: &Screens.Screen,
+  around: Panels.Around,
+  key: Stages.Key,
+) {
+  b.holds = Keymaps.held_of(key.held)
+  if not key.is_down { return }
+  var given = Keymaps.given_of(key)
+  let is_paste = given.chord.character == 'v' and given.chord.held == Parts.Held.command
+  if is_paste { given = Gestures.Given(typed = b.copied.shown()) }
+  let owner: Ears = if is_covered(&b) or b.ears == .shop or given.chord.key == .f6 then .shop else .editor
+  hear_given(&b, &screen, &inner, around, owner, given)
+}
+
+/// The user goes back, as the system understands it. Returns whether there was something to go back from in the page.
+export positional fn went_back(
+  b: &Bench,
+  screen: &Screens.Screen,
+  inner: &Screens.Screen,
+  around: Panels.Around,
+) -> bool {
+  if b.ears == .world { listen(&b, .editor) return true }
+  if not is_covered(&b) { return false }
+  hear_given(&b, &screen, &inner, around, .shop, Gestures.Given(chord = Parts.Chord(key = .escape), keys = .escape))
+  return true
+}
+
+/// Takes a [letter] that the user wrote.
+export fn wrote(
+  b: &Bench,
+  screen: &Screens.Screen,
+  inner: &Screens.Screen,
+  around: Panels.Around,
+  letter: u32,
+) {
+  // What keys write beside letters comes as keys.
+  if letter < 32 or letter == 127 or b.holds & .command != .none { return }
+  if letter >= Utf8.scalar_end { return }
+  let one = Utf8.encode(scalar = letter)
+  let bytes = stack([u8; 4])
+  store(u32, bytes, one.bytes)
+  let owner: Ears = if is_covered(&b) or b.ears == .shop then .shop else .editor
+  hear_given(&b, &screen, &inner, around, owner, Gestures.Given(typed = bytes[0..one.length]))
+}
+
+/// Draws the page to [to], with the editor in it. Returns whether it goes on changing by itself.
+export fn draw(
+  b: &Bench,
+  screen: &Screens.Screen,
+  inner: &Screens.Screen,
+  around: Panels.Around,
+  pictures: [Drawings.Picture],
+  to: &Drawings.Drawing(Panels.most_marks),
+) -> bool {
+  let moves = Panels.draw(
+    panel = &b.shop,
+    screen = &screen,
+    around = around,
+    theme = SiteWorkshop.theme,
+    pictures = pictures,
+    to = &to,
+  )
+  if b.place.wide == 0 or b.place.high == 0 { return moves }
+  b.shown.count = 0
+  b.shown.short = false
+  let moves_too = Panels.draw(
+    panel = &b.desk,
+    screen = &inner,
+    around = editor_around(&b, around),
+    theme = Editor.theme,
+    pictures = pictures,
+    to = &b.shown,
+  )
+  if b.shown.short { fault("the picture of the editor ran out of marks") }
+  Panels.lay_in(&to, &b.shown, b.place, around.scale)
+  return moves or moves_too
+}

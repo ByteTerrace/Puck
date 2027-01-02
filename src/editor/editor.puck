@@ -896,10 +896,12 @@ positional fn turned(model: &Model, at: u32) {
 /// - `map yes` or `map no`: whether a picture of the whole text is beside it.
 /// - `program <path>`: a folder or file of the program that the files belong to, as `puckc check` takes it. May repeat.
 ///   The next server hears of it.
+/// - `root <path>`: the folder from which the paths of the files count, where that is not the one of the whole disk.
 ///
 /// A name that this editor does not know is left alone, so older and newer pages understand each other.
 export fn hear_settings(model: &Model, all: [u8]) {
   model.desk.programs.set("")
+  model.desk.root.set("")
   let programs = stack(Texts.Writer(to = stack([u8; 4096])))
   let lines = stack(Texts.Cursor(rest = all))
   while lines.rest != "" bound 1024 {
@@ -912,6 +914,7 @@ export fn hear_settings(model: &Model, all: [u8]) {
     }
     if name == "map" { model.has_map = value != "no" }
     if name == "tries" { model.desk.tries_on_save = value != "no" }
+    if name == "root" { model.desk.root.set(value) }
     if name == "program" { programs.write(value) programs.write("\n") }
   }
   model.desk.programs.set(programs.shortened())

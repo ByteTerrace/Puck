@@ -34,8 +34,9 @@ export struct Finger {
   id: i32
   from: fixed64x2
   last: fixed64x2
-  /// What the page has not moved by yet, less than a step.
-  left: fixed64
+  /// What the page has not moved by yet, less than a step, and in which ways it goes at all.
+  left: fixed64x2
+  way: fixed64x2
   count: u32
   seen: [Place; places]
   glides: bool
@@ -45,8 +46,8 @@ export struct Finger {
   gone: fixed64
 }
 
-/// By how many steps of [Placements.step] to scroll what is at a place, in pixels of a page.
-export struct Roll { at: fixed64x2 steps: i32 }
+/// By how many steps of [Placements.step] to scroll what is at a place, to the left and up, in pixels of a page.
+export struct Roll { at: fixed64x2 steps: i32x2 }
 
 /// A finger that comes down or goes up at a place.
 export struct Press { at: fixed64x2 down: bool up: bool }
@@ -74,7 +75,7 @@ export fn hear(f: &Finger, touch: Stages.Touch, at: fixed64x2, holds: bool, cloc
       f.id = touch.finger
       f.from = at
       f.last = at
-      f.left = 0
+      f.left = fixed64x2(0)
       f.count = 0
       note(&f, at.y, now)
       if holds { f.state = .holds return .does(given(at, true, false)) }
@@ -92,10 +93,13 @@ export fn hear(f: &Finger, touch: Stages.Touch, at: fixed64x2, holds: bool, cloc
         // The page starts under the finger, and does not jump by what it took to tell.
         f.state = .scrolls
         f.last = at
+        // A finger that goes nearly along one side goes along that alone.
+        let far = abs(off)
+        f.way = (if far.y > 2 * far.x then 0 else 1, if far.x > 2 * far.y then 0 else 1)
         return .lets_go
       }
       if f.state != .scrolls { return .none }
-      let by = f.last.y - at.y
+      let by = (f.last - at) * f.way
       f.last = at
       return rolled(&f, by)
     }
@@ -106,7 +110,7 @@ export fn hear(f: &Finger, touch: Stages.Touch, at: fixed64x2, holds: bool, cloc
       if was == .holds { return .does(given(at, false, true)) }
       if was == .waits { return .does(given(at, true, true)) }
       let speed = speed_of(f, now)
-      if abs(speed) >= slowest { begin_glide(&f, clamp(speed, -fastest, fastest), clock) }
+      if f.way.y != 0 and abs(speed) >= slowest { begin_glide(&f, clamp(speed, -fastest, fastest), clock) }
       return .none
     }
     cancelled {
@@ -114,16 +118,16 @@ export fn hear(f: &Finger, touch: Stages.Touch, at: fixed64x2, holds: bool, cloc
       f.state = .none
       return if was == .none then .none else .lets_go
     }
-    wheel { return rolled(&f, clamp(touch.turned, -100, 100) * -48) }
+    wheel { return rolled(&f, (0, clamp(touch.turned, -100, 100) * -48)) }
     hovers, leaves { return .none }
   }
 }
 
-positional fn rolled(f: &Finger, by: fixed64) -> Step {
+positional fn rolled(f: &Finger, by: fixed64x2) -> Step {
   let all = f.left + by * Placements.step
-  let steps = i32(clamp(floor(all), -(1 << 24), 1 << 24))
-  f.left = all - steps
-  return if steps == 0 then .none else .scrolls(Roll(at = f.from, steps = steps))
+  let steps: i32x2 = (i32(clamp(floor(all.x), -(1 << 24), 1 << 24)), i32(clamp(floor(all.y), -(1 << 24), 1 << 24)))
+  f.left = all - (fixed64(steps.x), fixed64(steps.y))
+  return if steps == i32x2(0) then .none else .scrolls(Roll(at = f.from, steps = steps))
 }
 
 positional fn note(f: &Finger, y: fixed64, now: i64) {
@@ -165,7 +169,7 @@ positional fn begin_glide(f: &Finger, speed: fixed64, now: i64) {
   f.lasts = i64(clamp(floor(fixed64(Powers.pow(x = share, p = lasts_by)) * eighth_lasts * second_ms), 1, 20000))
   f.far = if speed < 0 then -far else far
   f.gone = 0
-  f.left = 0
+  f.left = fixed64x2(0)
   f.glide_from = now
   f.glides = true
 }
@@ -197,7 +201,7 @@ export fn glide(f: &Finger, now: i64) -> Step {
   let by = gone - f.gone
   f.gone = gone
   if is_over { f.glides = false }
-  return rolled(&f, by)
+  return rolled(&f, (0, by))
 }
 
 /// Ends the glide, when the page cannot go further.

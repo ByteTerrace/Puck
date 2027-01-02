@@ -147,9 +147,11 @@ export positional fn begin(desk: &EditorDesks.Desk) {
   desk.changes_used = 0
   desk.is_whole = false
   desk.wire.ask(EditorWires.Asked(what = .initialize), "initialize", (w) {
+    EditorWires.raw(&w, "{\"processId\":null,\"rootUri\":")
+    EditorWires.uri(&w, desk.root.shown(), "/")
     EditorWires.raw(
       &w,
-      "{\"processId\":null,\"rootUri\":\"file:///\",\"capabilities\":{\"workspace\":{\"semanticTokens\":{\"refreshSupport\":true}},\"window\":{\"workDoneProgress\":true},\"textDocument\":{\"completion\":{\"completionItem\":{\"snippetSupport\":true}}}},\"initializationOptions\":{\"programs\":[",
+      ",\"capabilities\":{\"workspace\":{\"semanticTokens\":{\"refreshSupport\":true}},\"window\":{\"workDoneProgress\":true},\"textDocument\":{\"completion\":{\"completionItem\":{\"snippetSupport\":true}}}},\"initializationOptions\":{\"programs\":[",
     )
     var rest = desk.programs.shown()
     var is_first = true
@@ -453,7 +455,7 @@ positional fn hear(desk: &EditorDesks.Desk, aids: &Aids, method: [u8], params: J
 // Takes what is wrong with a file. Problems of a text that was edited since keep the places that they had and moved to.
 positional fn take_problems(desk: &EditorDesks.Desk, params: Json.Value, name: [u8], is_trial: bool) {
   let uri = params.member("uri").text_of(stack([u8; 1024])) else ""
-  let path = EditorWires.path_of(uri, stack([u8; EditorDesks.most_path]))
+  let path = EditorWires.path_of(uri, desk.root.shown(), stack([u8; EditorDesks.most_path]))
   let n = desk.find(path)
   if n < EditorDesks.most_documents {
     if let told = params.member("version").whole() { if told != desk.documents[n].text.version { return } }
@@ -536,7 +538,7 @@ positional fn end_trial(desk: &EditorDesks.Desk, k: u32) {
 // Takes the results of tests.
 positional fn take_trials(desk: &EditorDesks.Desk, aids: &Aids, result: Json.Value) {
   let uri = result.member("uri").text_of(stack([u8; 1024])) else ""
-  let n = desk.find(EditorWires.path_of(uri, stack([u8; EditorDesks.most_path])))
+  let n = desk.find(EditorWires.path_of(uri, desk.root.shown(), stack([u8; EditorDesks.most_path])))
   if n >= EditorDesks.most_documents { return }
   let text = &desk.documents[n].text
   let version = result.member("version").whole() else 0
@@ -681,7 +683,7 @@ positional fn take_places(desk: &EditorDesks.Desk, aids: &Aids, asked: EditorWir
     let uri = one.member("uri").text_of(stack([u8; 1024])) else ""
     if uri == "" { say(&aids, "Nothing is known of this name") return }
     let start = one.member("range").member("start")
-    go_to(&aids, EditorWires.path_of(uri, &path), number_of(start, "line"), number_of(start, "character"))
+    go_to(&aids, EditorWires.path_of(uri, desk.root.shown(), &path), number_of(start, "line"), number_of(start, "character"))
     return
   }
   let is_symbols = asked.what == .symbols
@@ -692,7 +694,7 @@ positional fn take_places(desk: &EditorDesks.Desk, aids: &Aids, asked: EditorWir
   while all.next() bound Views.most {
     let location = if is_symbols then all.value.member("location") else all.value
     let uri = location.member("uri").text_of(stack([u8; 1024])) else ""
-    let file = EditorWires.path_of(uri, &path)
+    let file = EditorWires.path_of(uri, desk.root.shown(), &path)
     let start = location.member("range").member("start")
     let row = EditorLists.Row(line = number_of(start, "line"), unit = number_of(start, "character"))
     if is_symbols {
@@ -890,7 +892,7 @@ export positional fn step(desk: &EditorDesks.Desk, aids: &Aids, room: &[u8; Edit
   while all.next() bound Views.most {
     nth += 1
     if nth <= of.done { continue }
-    let path = EditorWires.path_of(all.name, &room)
+    let path = EditorWires.path_of(all.name, desk.root.shown(), &room)
     let n = desk.find(path)
     if n >= EditorDesks.most_documents { return path }
     sat(of.edits += put_edits(&desk, &aids, n, all.value))

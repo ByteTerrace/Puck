@@ -273,8 +273,9 @@ export positional fn byte_at(text: EditorTexts.Text, line: u32, unit: u32) -> u3
   return sat(own.from + sat(u32(Utf16.byte_of(text.bytes_of(own), unit))))
 }
 
-/// Returns the path of the file that a URI names, written to [to], or "" if it names none.
-export positional fn path_of(uri: [u8], to: &[u8]) -> [u8] {
+/// Returns the path of the file that a URI names, written to [to], or "" if it names none. What lies in the folder
+/// [root] counts from there.
+export positional fn path_of(uri: [u8], root: [u8], to: &[u8]) -> [u8] {
   let front: [u8] = "file://"
   if not Texts.starts_with(text = uri, front = front) { return "" }
   let w = stack(Texts.Writer(to = to))
@@ -291,22 +292,27 @@ export positional fn path_of(uri: [u8], to: &[u8]) -> [u8] {
     w.write([c])
     k += 1
   }
-  return w.written() else ""
+  let all = w.written() else ""
+  let rest = all[length(root)..] else ""
+  return if Texts.starts_with(text = all, front = root) and (rest[0] else 0) == '/' then rest else all
 }
 
-/// Writes the URI of a path.
-export positional fn uri(w: &Json.Writer, path: [u8]) {
+/// Writes the URI of a path that counts from the folder [root].
+export positional fn uri(w: &Json.Writer, root: [u8], path: [u8]) {
   raw(&w, "\"file://")
-  for c in path {
-    let is_plain = Texts.is_name_byte(c = c) or c == '/' or c == '.' or c == '-' or c == '~'
-    if is_plain {
-      raw(&w, [c])
-    } else {
-      raw(&w, "%")
-      raw(&w, Texts.hexadecimal(value = c, least = 2, capitals = true, to = stack([u8; Texts.longest_number])))
-    }
-  }
+  for c in root { escape(&w, c) }
+  for c in path { escape(&w, c) }
   raw(&w, "\"")
+}
+
+positional fn escape(w: &Json.Writer, c: u8) {
+  let is_plain = Texts.is_name_byte(c = c) or c == '/' or c == '.' or c == '-' or c == '~'
+  if is_plain {
+    raw(&w, [c])
+  } else {
+    raw(&w, "%")
+    raw(&w, Texts.hexadecimal(value = c, least = 2, capitals = true, to = stack([u8; Texts.longest_number])))
+  }
 }
 
 // ---- Examples
@@ -356,12 +362,14 @@ example {
 
 example {
   let to = stack([u8; 64])
-  path_of("file:///worlds/a%20b.puck", &to) == "/worlds/a b.puck"
-      and path_of("file:////src/c.puck", &to) == "/src/c.puck"
-  path_of("untitled:1", &to) == ""
+  path_of("file:///worlds/a%20b.puck", "", &to) == "/worlds/a b.puck"
+      and path_of("file:////src/c.puck", "", &to) == "/src/c.puck"
+  path_of("untitled:1", "", &to) == ""
+  path_of("file:///home/me/a.puck", "/home/me", &to) == "/a.puck"
+  path_of("file:///home/me2/a.puck", "/home/me", &to) == "/home/me2/a.puck"
   let w = stack(Json.Writer(to = stack([u8; 64])))
-  uri(&w, "/worlds/a b.puck")
-  (w.written() else "") == "\"file:///worlds/a%20b.puck\""
+  uri(&w, "/home", "/worlds/a b.puck")
+  (w.written() else "") == "\"file:///home/worlds/a%20b.puck\""
   let text = stack(EditorTexts.Text)
   text.set("a\n\u{1F41F}b\n")
   let p = stack(Json.Writer(to = stack([u8; 64])))
