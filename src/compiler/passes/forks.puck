@@ -961,7 +961,7 @@ positional fn values(f: &Finder, to: &Pourings.Rows, span: Spans.Span, step: u32
     row.step = step
     row.region = r
     // Where two ways have one region, the second copy of a value needs a name of its own.
-    if (f.now[v] else nowhere) != nowhere { row.name = own_name(&f, &to) }
+    if (f.now[v] else nowhere) != nowhere { row.name = Spans.Span() }
     Pools.note(&f.now, v, f.room.put(&to.values, row))
   }
   return Spans.between(at = at, end = to.values.count)
@@ -1029,20 +1029,10 @@ positional fn joins(to: &Pourings.Rows, step: u32, last: u32, made: u32) {
   one.other = made
 }
 
-// A name for the next value of the copy, in [to].
-positional fn own_name(f: &Finder, to: &Pourings.Rows) -> Spans.Span {
-  let first = to.names.count
-  // No other name has these two dots.
-  f.room.push_all(&to.names, "k..")
-  f.room.push_number(&to.names, to.values.count)
-  return Spans.between(at = first, end = to.names.count)
-}
-
 // Writes a step [row] that gives one number of [type] from [reads], in the region [r] of the copy, and returns that.
 positional fn step(f: &Finder, to: &Pourings.Rows, row: &Pir.Step, type: Pir.Type, reads: [u32], r: u32) -> u32 {
   let at = to.values.count
-  let name = own_name(&f, &to)
-  f.room.push(&to.values, Pir.Value(type = type, name = name, step = to.steps.count, region = r))
+  f.room.push(&to.values, Pir.Value(type = type, step = to.steps.count, region = r))
   row.operands = f.room.put_all(&to.operands, reads)
   row.results = Spans.Span(at = at, count = 1)
   f.room.push(&to.steps, row)

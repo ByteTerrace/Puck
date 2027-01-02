@@ -516,7 +516,15 @@ positional fn name_here(s: &Scribe) -> [u8] {
 positional fn value(s: &Scribe, number: u32) -> u32 {
   if s.is_writing {
     s.put("%")
-    s.put(s.name_of(number))
+    let own = s.name_of(number)
+    s.put(own)
+    if own == "" {
+      let to = stack(Texts.Writer(to = stack([u8; 16])))
+      to.write_number(number)
+      // No source has a name with two dots.
+      s.put("v..")
+      s.put(to.written() else "")
+    }
     return number
   }
   let name = s.name_here()

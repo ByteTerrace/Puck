@@ -432,7 +432,13 @@ positional fn put_symbol(c: &Check, symbol: u32) { c.told.write(Pir.text(of = &c
 
 positional fn put_value(c: &Check, number: u32) {
   c.told.write("%")
-  c.told.write(Spans.view(span = c.value_of(number).name, items = c.body.names) else "")
+  let own: [u8] = Spans.view(span = c.value_of(number).name, items = c.body.names) else ""
+  c.told.write(own)
+  // As [PirText] writes one without a name.
+  if own == "" {
+    c.told.write("v..")
+    c.told.write_number(number)
+  }
 }
 
 // Writes what [letter] stands for in a text.

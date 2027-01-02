@@ -806,6 +806,10 @@ positional fn tell(told: &Texts.Writer, w: &Work, name: [u8], code: [u8], why: [
         if let own = value.name.view(w.body.names) {
           CardRules.say(&told, ", at result `%")
           CardRules.say(&told, own)
+          if own == "" {
+            CardRules.say(&told, "v..")
+            told.write_number(step.results.at)
+          }
           CardRules.say(&told, "`,")
         }
       }
