@@ -86,12 +86,14 @@ export enum QueryType: i32 { occlusion = 0 timestamp = 2 }
 
 export flags QueueFlags: u32 { none = 0 graphics = 1 compute = 2 }
 
+export flags ResolveModeFlags: u32 { none = 0 average = 2 }
+
 export enum Result: i32 {
   error_out_of_date_khr = -1000001004 error_native_window_in_use_khr = -1000000001 error_surface_lost_khr = -1000000000
   error_unknown = -13 error_device_lost = -4 success = 0 not_ready = 1 timeout = 2 suboptimal_khr = 1000001003
 }
 
-export flags SampleCountFlags: u32 { none = 0 count_1 = 1 }
+export flags SampleCountFlags: u32 { none = 0 count_1 = 1 count_4 = 4 }
 
 export flags ShaderStageFlags: u32 { none = 0 vertex = 1 fragment = 0x10 compute = 0x20 }
 
@@ -129,15 +131,13 @@ export struct PipelineExecutableStatisticValueKHR { u64: u64 = 0 }
 
 export struct ApplicationInfo {
   sType: StructureType = .application_info pNext: ptr = unsafe { null } pApplicationName: ptr = unsafe { null }
-  applicationVersion: u32 = 0
-  pEngineName: ptr = unsafe { null } engineVersion: u32 = 0 apiVersion: u32 = 0
+  applicationVersion: u32 = 0 pEngineName: ptr = unsafe { null } engineVersion: u32 = 0 apiVersion: u32 = 0
 }
 
 export struct InstanceCreateInfo {
   sType: StructureType = .instance_create_info pNext: ptr = unsafe { null } flags: u32 = 0
-  pApplicationInfo: ptr = unsafe { null }
-  enabledLayerCount: u32 = 0 ppEnabledLayerNames: ptr = unsafe { null } enabledExtensionCount: u32 = 0
-  ppEnabledExtensionNames: ptr = unsafe { null }
+  pApplicationInfo: ptr = unsafe { null } enabledLayerCount: u32 = 0 ppEnabledLayerNames: ptr = unsafe { null }
+  enabledExtensionCount: u32 = 0 ppEnabledExtensionNames: ptr = unsafe { null }
 }
 
 export positional struct ExtensionProperties { extensionName: [u8; 256] specVersion: u32 = 0 }
@@ -339,8 +339,7 @@ export struct DescriptorSetLayoutBinding {
 
 export struct DescriptorSetLayoutCreateInfo {
   sType: StructureType = .descriptor_set_layout_create_info pNext: ptr = unsafe { null } flags: u32 = 0
-  bindingCount: u32 = 0
-  pBindings: ptr = unsafe { null }
+  bindingCount: u32 = 0 pBindings: ptr = unsafe { null }
 }
 
 export positional struct DescriptorPoolSize { type: DescriptorType = .sampler descriptorCount: u32 = 0 }
@@ -360,8 +359,7 @@ export positional struct DescriptorBufferInfo { buffer: u64 = 0 offset: u64 = 0 
 export struct WriteDescriptorSet {
   sType: StructureType = .write_descriptor_set pNext: ptr = unsafe { null } dstSet: u64 = 0 dstBinding: u32 = 0
   dstArrayElement: u32 = 0 descriptorCount: u32 = 0 descriptorType: DescriptorType = .sampler
-  pImageInfo: ptr = unsafe { null }
-  pBufferInfo: ptr = unsafe { null } pTexelBufferView: ptr = unsafe { null }
+  pImageInfo: ptr = unsafe { null } pBufferInfo: ptr = unsafe { null } pTexelBufferView: ptr = unsafe { null }
 }
 
 export positional struct MemoryType { propertyFlags: MemoryPropertyFlags = .none heapIndex: u32 = 0 }
@@ -393,8 +391,7 @@ export struct ImageCreateInfo {
 
 export struct QueryPoolCreateInfo {
   sType: StructureType = .query_pool_create_info pNext: ptr = unsafe { null } flags: u32 = 0
-  queryType: QueryType = .occlusion
-  queryCount: u32 = 0 pipelineStatistics: u32 = 0
+  queryType: QueryType = .occlusion queryCount: u32 = 0 pipelineStatistics: u32 = 0
 }
 
 export positional struct Offset3D { x: i32 = 0 y: i32 = 0 z: i32 = 0 }
@@ -429,8 +426,8 @@ export positional struct PushConstantRange { stageFlags: ShaderStageFlags = .non
 
 export struct PipelineLayoutCreateInfo {
   sType: StructureType = .pipeline_layout_create_info pNext: ptr = unsafe { null } flags: u32 = 0
-  setLayoutCount: u32 = 0
-  pSetLayouts: ptr = unsafe { null } pushConstantRangeCount: u32 = 0 pPushConstantRanges: ptr = unsafe { null }
+  setLayoutCount: u32 = 0 pSetLayouts: ptr = unsafe { null } pushConstantRangeCount: u32 = 0
+  pPushConstantRanges: ptr = unsafe { null }
 }
 
 export struct PipelineShaderStageCreateInfo {
@@ -442,8 +439,7 @@ export struct PipelineShaderStageCreateInfo {
 export struct PipelineVertexInputStateCreateInfo {
   sType: StructureType = .pipeline_vertex_input_state_create_info pNext: ptr = unsafe { null } flags: u32 = 0
   vertexBindingDescriptionCount: u32 = 0 pVertexBindingDescriptions: ptr = unsafe { null }
-  vertexAttributeDescriptionCount: u32 = 0
-  pVertexAttributeDescriptions: ptr = unsafe { null }
+  vertexAttributeDescriptionCount: u32 = 0 pVertexAttributeDescriptions: ptr = unsafe { null }
 }
 
 export struct PipelineInputAssemblyStateCreateInfo {
@@ -453,8 +449,7 @@ export struct PipelineInputAssemblyStateCreateInfo {
 
 export struct PipelineViewportStateCreateInfo {
   sType: StructureType = .pipeline_viewport_state_create_info pNext: ptr = unsafe { null } flags: u32 = 0
-  viewportCount: u32 = 0
-  pViewports: ptr = unsafe { null } scissorCount: u32 = 0 pScissors: ptr = unsafe { null }
+  viewportCount: u32 = 0 pViewports: ptr = unsafe { null } scissorCount: u32 = 0 pScissors: ptr = unsafe { null }
 }
 
 export struct PipelineRasterizationStateCreateInfo {
@@ -485,32 +480,29 @@ export struct PipelineColorBlendAttachmentState {
 
 export struct PipelineColorBlendStateCreateInfo {
   sType: StructureType = .pipeline_color_blend_state_create_info pNext: ptr = unsafe { null } flags: u32 = 0
-  logicOpEnable: u32 = 0
-  logicOp: i32 = 0 attachmentCount: u32 = 0 pAttachments: ptr = unsafe { null } blendConstants: [float32; 4]
+  logicOpEnable: u32 = 0 logicOp: i32 = 0 attachmentCount: u32 = 0 pAttachments: ptr = unsafe { null }
+  blendConstants: [float32; 4]
 }
 
 export struct PipelineDynamicStateCreateInfo {
   sType: StructureType = .pipeline_dynamic_state_create_info pNext: ptr = unsafe { null } flags: u32 = 0
-  dynamicStateCount: u32 = 0
-  pDynamicStates: ptr = unsafe { null }
+  dynamicStateCount: u32 = 0 pDynamicStates: ptr = unsafe { null }
 }
 
 export struct PipelineRenderingCreateInfo {
   sType: StructureType = .pipeline_rendering_create_info pNext: ptr = unsafe { null } viewMask: u32 = 0
   colorAttachmentCount: u32 = 0 pColorAttachmentFormats: ptr = unsafe { null }
-  depthAttachmentFormat: Format = .undefined
-  stencilAttachmentFormat: Format = .undefined
+  depthAttachmentFormat: Format = .undefined stencilAttachmentFormat: Format = .undefined
 }
 
 export struct GraphicsPipelineCreateInfo {
   sType: StructureType = .graphics_pipeline_create_info pNext: ptr = unsafe { null } flags: PipelineCreateFlags = .none
   stageCount: u32 = 0 pStages: ptr = unsafe { null } pVertexInputState: ptr = unsafe { null }
-  pInputAssemblyState: ptr = unsafe { null }
-  pTessellationState: ptr = unsafe { null } pViewportState: ptr = unsafe { null }
-  pRasterizationState: ptr = unsafe { null }
+  pInputAssemblyState: ptr = unsafe { null } pTessellationState: ptr = unsafe { null }
+  pViewportState: ptr = unsafe { null } pRasterizationState: ptr = unsafe { null }
   pMultisampleState: ptr = unsafe { null } pDepthStencilState: ptr = unsafe { null }
-  pColorBlendState: ptr = unsafe { null } pDynamicState: ptr = unsafe { null }
-  layout: u64 = 0 renderPass: u64 = 0 subpass: u32 = 0 basePipelineHandle: u64 = 0 basePipelineIndex: i32 = 0
+  pColorBlendState: ptr = unsafe { null } pDynamicState: ptr = unsafe { null } layout: u64 = 0 renderPass: u64 = 0
+  subpass: u32 = 0 basePipelineHandle: u64 = 0 basePipelineIndex: i32 = 0
 }
 
 export struct PipelineInfoKHR {
@@ -524,8 +516,7 @@ export struct PipelineExecutableInfoKHR {
 
 export struct PipelineExecutableStatisticKHR {
   sType: StructureType = .pipeline_executable_statistic_khr pNext: ptr = unsafe { null } name: [u8; 256]
-  description: [u8; 256]
-  format: i32 = 0 value: PipelineExecutableStatisticValueKHR
+  description: [u8; 256] format: i32 = 0 value: PipelineExecutableStatisticValueKHR
 }
 
 export struct ImageMemoryBarrier2 {
@@ -537,24 +528,22 @@ export struct ImageMemoryBarrier2 {
 
 export struct DependencyInfo {
   sType: StructureType = .dependency_info pNext: ptr = unsafe { null } dependencyFlags: u32 = 0
-  memoryBarrierCount: u32 = 0
-  pMemoryBarriers: ptr = unsafe { null } bufferMemoryBarrierCount: u32 = 0 pBufferMemoryBarriers: ptr = unsafe { null }
-  imageMemoryBarrierCount: u32 = 0 pImageMemoryBarriers: ptr = unsafe { null }
+  memoryBarrierCount: u32 = 0 pMemoryBarriers: ptr = unsafe { null } bufferMemoryBarrierCount: u32 = 0
+  pBufferMemoryBarriers: ptr = unsafe { null } imageMemoryBarrierCount: u32 = 0
+  pImageMemoryBarriers: ptr = unsafe { null }
 }
 
 export struct RenderingAttachmentInfo {
   sType: StructureType = .rendering_attachment_info pNext: ptr = unsafe { null } imageView: u64 = 0
-  imageLayout: ImageLayout = .undefined resolveMode: u32 = 0 resolveImageView: u64 = 0
+  imageLayout: ImageLayout = .undefined resolveMode: ResolveModeFlags = .none resolveImageView: u64 = 0
   resolveImageLayout: ImageLayout = .undefined loadOp: AttachmentLoadOp = .load storeOp: AttachmentStoreOp = .store
   clearValue: ClearValue
 }
 
 export struct RenderingInfo {
   sType: StructureType = .rendering_info pNext: ptr = unsafe { null } flags: u32 = 0 renderArea: Rect2D
-  layerCount: u32 = 0
-  viewMask: u32 = 0 colorAttachmentCount: u32 = 0 pColorAttachments: ptr = unsafe { null }
-  pDepthAttachment: ptr = unsafe { null }
-  pStencilAttachment: ptr = unsafe { null }
+  layerCount: u32 = 0 viewMask: u32 = 0 colorAttachmentCount: u32 = 0 pColorAttachments: ptr = unsafe { null }
+  pDepthAttachment: ptr = unsafe { null } pStencilAttachment: ptr = unsafe { null }
 }
 
 export struct SemaphoreSubmitInfo {
@@ -575,9 +564,8 @@ export struct SubmitInfo2 {
 
 export struct PresentInfoKHR {
   sType: StructureType = .present_info_khr pNext: ptr = unsafe { null } waitSemaphoreCount: u32 = 0
-  pWaitSemaphores: ptr = unsafe { null }
-  swapchainCount: u32 = 0 pSwapchains: ptr = unsafe { null } pImageIndices: ptr = unsafe { null }
-  pResults: ptr = unsafe { null }
+  pWaitSemaphores: ptr = unsafe { null } swapchainCount: u32 = 0 pSwapchains: ptr = unsafe { null }
+  pImageIndices: ptr = unsafe { null } pResults: ptr = unsafe { null }
 }
 
 export struct PresentId2KHR {

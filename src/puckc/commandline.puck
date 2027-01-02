@@ -967,8 +967,8 @@ export positional fn with_command(
       options = [
         opt_out, opt_fresh, opt_headless, opt_ticks, opt_seed, opt_frames, opt_platform_run, opt_arch, opt_isa,
         opt_data, opt_text, opt_network, opt_find, opt_split_screen, opt_record, opt_verify_replay, opt_replay,
-        opt_export, opt_console, opt_paused, opt_json, opt_devices, opt_owner, opt_joins, opt_card, opt_emulator,
-        opt_at, opt_power_off, opt_volume
+        opt_export, opt_console, opt_paused, opt_json, opt_devices, opt_owner, opt_joins, opt_msaa, opt_card,
+        opt_emulator, opt_at, opt_power_off, opt_volume
       ],
       notes = [
         noted(opt_isa, upper_on_web),
@@ -1540,6 +1540,12 @@ positional fn run_combinations(name: [u8], parsed: &CommandLines.Parsed) -> Comm
     if CommandLines.given(&parsed, opt_ticks) { return conflict(opt_devices, opt_ticks) }
     if Os.system == "web" { return refused("a page does not take", opt_devices.name) }
   }
+  if CommandLines.given(&parsed, opt_msaa) {
+    for o in stack([opt_headless, opt_ticks, opt_card, opt_platform_run]) {
+      if CommandLines.given(&parsed, o) { return conflict(opt_msaa, o) }
+    }
+    if Os.system == "web" { return refused("a page does not take", opt_msaa.name) }
+  }
   // The card on the processors is drawn with in frames, by a node of this system whose window it takes away.
   if CommandLines.given(&parsed, opt_card) {
     for o in stack([opt_headless, opt_ticks, opt_devices, opt_platform_run]) {
@@ -1933,6 +1939,14 @@ example {
   }
 }
 
+example {
+  accepts("run", ["a", "--msaa", "--frames", "2"]) == (Os.system != "web")
+  not accepts("run", ["a", "--msaa", "--card", "software"])
+  not accepts("run", ["a", "--msaa", "--ticks", "1"])
+  not accepts("run", ["a", "--msaa", "--headless"])
+  not accepts("run", ["a", "--msaa", "--platform", "web"])
+}
+
 // Each entry the help prints must parse, and each incomplete value or repeated switch must fail.
 positional fn tries(command: CommandLines.Command, shared: [CommandLines.Option], o: CommandLines.Option) -> bool {
   let parts = stack(Texts.Cursor(rest = o.value))
@@ -2059,3 +2073,9 @@ example {
   accepts("help", ["run"])
   accepts("help", ["compiler"])
 }
+
+/// Use four samples only on a run that explicitly requests them.
+export const opt_msaa: CommandLines.Option = CommandLines.Option(
+  name = "--msaa",
+  says = "Use 4x multisampling on the Vulkan card.",
+)

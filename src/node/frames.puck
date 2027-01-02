@@ -129,7 +129,7 @@ positional fn unreached_title(failure: Udp.Failure) -> [u8] {
 /// Opens the window, 1280 by 720 where the system asks, and the card, before the other two threads begin. With [most]
 /// frames to draw none waits for the display, and the window is not shown. If the card does not open, the window is
 /// closed again, once [ring] has what happened there. [gamepads] is what [Os.open] takes of that name.
-export unsafe fn open(host: Host, a: &Area, ring: ptr, most: u64, gamepads: ptr) -> Refusals.Why {
+export unsafe fn open(host: Host, a: &Area, ring: ptr, most: u64, msaa: bool, gamepads: ptr) -> Refusals.Why {
   a.most = most
   let refused = Os.open(
     host = host,
@@ -147,7 +147,7 @@ export unsafe fn open(host: Host, a: &Area, ring: ptr, most: u64, gamepads: ptr)
   // If the size changes while the card opens, the first pump says so to the card.
   a.size_seen = Os.client_size(window = a.os)
   if Cards.memory() { Cards.lend(card = card(&a), memory = a.pool, bytes = a.pool_bytes) }
-  let why = Cards.open(host = host, card = card(&a), os = a.os, free = most != 0)
+  let why = Cards.open(host = host, card = card(&a), os = a.os, free = most != 0, msaa = msaa)
   if why != 0 {
     let _ = Os.pump(host = host, window = a.os, ring = ring, requests = null)
     Os.close(host = host, window = a.os)

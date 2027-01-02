@@ -45,6 +45,7 @@ export struct View {
   frame: u32                         // Frame-in-flight slot index (0 or 1).
   image: u64
   view: u64
+  multisample: Device.Attachment
   depth: u64                         // Depth image handle, or 0 when absent.
   depth_view: u64
   width: u32
@@ -393,7 +394,7 @@ struct States {
   format: Vk.Format
 }
 
-// A graphics pipeline: vertex-bufferless triangle list, dynamic viewport/scissor, no culling, 1 sample.
+// A graphics pipeline: vertex-bufferless triangle list, dynamic viewport/scissor, no culling, samples fixed at device open.
 unsafe fn make_drawing(
   d: &Device.Block,
   pass: &FramePrograms.Pass,
@@ -409,7 +410,7 @@ unsafe fn make_drawing(
   a.assembly = Vk.PipelineInputAssemblyStateCreateInfo(topology = .triangle_list)
   a.viewport = Vk.PipelineViewportStateCreateInfo(viewportCount = 1, scissorCount = 1)
   a.raster = Vk.PipelineRasterizationStateCreateInfo(lineWidth = 1)
-  a.multisample = Vk.PipelineMultisampleStateCreateInfo(rasterizationSamples = .count_1)
+  a.multisample = Vk.PipelineMultisampleStateCreateInfo(rasterizationSamples = d.samples)
   // Reverse-Z depth test (0 is infinitely far; greater_or_equal lets later passes overwrite coplanar geometry).
   // Blended passes disable depth writes so geometry drawn later remains visible.
   a.depth = Vk.PipelineDepthStencilStateCreateInfo(
@@ -811,6 +812,17 @@ fn begin_rendering(d: &Device.Block, v: &View, deep: bool, clear: &[float32; 4])
     loadOp = .clear,
     storeOp = .store,
   ))
+  if d.samples != .count_1 {
+    // Reuse one color image per chain. Finish the preceding resolve before discarding its source.
+    unsafe {
+      transition(d = &d, commands = v.commands, image = v.multisample.image, before = .acquired, after = .color_write)
+    }
+    color.imageView = v.multisample.view
+    color.storeOp = .dont_care
+    color.resolveMode = .average
+    color.resolveImageView = v.view
+    color.resolveImageLayout = .color_attachment_optimal
+  }
   color.clearValue.color.float32 = clear
   // Reverse-Z depth clears to 0 (infinitely far) and is not stored after the frame.
   let depth = stack(Vk.RenderingAttachmentInfo(

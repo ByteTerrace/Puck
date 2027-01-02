@@ -44,7 +44,7 @@ export struct Boot {
   /// [records]: record what the players do; [following]: each world adopts composer plans; [networked]: the world in
   /// the window may send and get datagrams; [beside]: the first four worlds that run by themselves are parts of the
   /// window, with places that the players can trade; [apart]: a replay leaves no save; [paused]: no world ticks before
-  /// the console says so; other bits must be zero
+  /// the console says so; [twice] verifies replay; [msaa] requests four samples; other bits must be zero
   flags: u32
   /// unpaced ticks since its start or resume at which the first world ends the run, or 0 until quit
   ticks: u64
@@ -108,7 +108,7 @@ export fn is_valid(boot: &Boot) -> bool {
       or boot.given > given_most
       or boot.zero != 0
       or not GamepadSources.is_valid(&boot.gamepads)
-      or boot.flags & ~(records | following | networked | beside | apart | paused | twice) != 0 {
+      or boot.flags & ~(records | following | networked | beside | apart | paused | twice | msaa) != 0 {
     return false
   }
   let all = boot.switches()
@@ -168,7 +168,7 @@ example {
   length(boot.switches_of(&a)) == 2 and length(boot.switches_of(&b)) == 1
   unsafe { address(boot.switches_of(&b)) == address(all[2..]) }
   unsafe { length(boot.data()) == 1 and address(boot.data()) == address(all) + 3 * size(Scheduled) }
-  boot.flags = records | following
+  boot.flags = records | following | twice | msaa
   boot.is_valid() and boot.record() and boot.follow()
 }
 
@@ -184,7 +184,7 @@ property(kind: u32 in 0..=21) {
   if kind == 0 { boot.version = version - 1 }
   if kind == 1 { boot.reason = 0 }
   if kind == 2 { boot.reason = in_place + 1 }
-  if kind == 3 { boot.flags = twice << 1 }
+  if kind == 3 { boot.flags = msaa << 1 }
   if kind == 4 { boot.bytes = wrap(u32(tried_bytes - 1)) }
   if kind == 5 { boot.worlds = 1 }
   if kind == 6 { a.plan[0] = 0 }
@@ -221,3 +221,6 @@ export fn is_twice(boot: &Boot) -> bool { return boot.flags & twice != 0 }
 
 /// Returns `true` if [boot] has the [following] flag set.
 export fn follow(boot: &Boot) -> bool { return boot.flags & following != 0 }
+
+/// Requests four-sample Vulkan rendering for the lifetime of the window.
+export const msaa: u32 = 128

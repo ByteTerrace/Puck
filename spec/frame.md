@@ -171,6 +171,13 @@ and its draws to avoid reading stale results.
 Clear once, then draw in module instance order and pass order within
 each module instance, all in one rendering. Use the first declared clear colour or black.
 
+Vulkan normally takes one sample per pixel. With the `msaa` boot flag, require four samples
+for both colour and depth when choosing a device. All graphics pipelines and attachments keep
+that count for the life of the card. Each swapchain and still has a separate colour image for the
+four samples. Finish the preceding colour writes and resolve before reusing it. Clear it at the
+start of rendering and resolve by average into the single-sample present or readback image at
+the end. Discard the four samples after the resolve.
+
 At first depth use and on each swapchain replacement thereafter, the
 worker creates one shared swapchain-sized `D32_SFLOAT` image. Wait for
 the previous frame's depth, clear to zero and discard after use.

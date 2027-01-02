@@ -74,9 +74,9 @@ export unsafe fn lend(card: ptr, memory: ptr, bytes: u64) { }
 
 // Opens Vulkan and builds the first swapchain, unless the window has no size or the surface is lost. With free, frames
 // wait neither for the display nor for a present before them.
-export unsafe fn open(host: Host, card: ptr, os: &[u8; Device.os_room], free: bool) -> u32 {
+export unsafe fn open(host: Host, card: ptr, os: &[u8; Device.os_room], free: bool, msaa: bool) -> u32 {
   let g = &Block(card)
-  let opened = Device.open(host = host, d = &g.device, os = os, free = free)
+  let opened = Device.open(host = host, d = &g.device, os = os, free = free, msaa = msaa)
   if opened != .none {
     g.device.close()
     return u32(opened)
@@ -366,6 +366,7 @@ fn begin_view(g: &Block, c: &Swapchains.Chain, s: &Slot) -> bool {
       frame = g.slot & 1,
       image = c.images[g.image & 7],
       view = c.views[g.image & 7],
+      multisample = c.multisample,
       depth = c.depth.image,
       depth_view = c.depth.view,
       width = c.width,

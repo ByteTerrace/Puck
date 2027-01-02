@@ -3,7 +3,7 @@
 /// the host table, arena, and boot record. When [run] returns `1`, the host hot-swaps to the next node plan; the host
 /// itself exits with `2` so the launcher restarts into a staged host.
 ///
-///     puck run <store> [<server>] [--record] [--verify-replay] [--follow] [--network] [--split-screen] [--console] [--paused]
+///     puck run <store> [<server>] [--record] [--verify-replay] [--follow] [--network] [--split-screen] [--console] [--paused] [--msaa]
 ///       [--ticks <count>] [--frames <count>] [--cores <count>] [--isa baseline] [--owner <bond>] [--devices none|<name>]
 ///       [--replay <file> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 ///
@@ -126,7 +126,7 @@ fn ended(code: u32, trial: bool) -> u32 {
 fn usage() -> u32 {
   Terminal.say(
     text = """
-    puck run <store> [<server>] [--record] [--verify-replay] [--follow] [--network] [--split-screen] [--console] [--paused]
+    puck run <store> [<server>] [--record] [--verify-replay] [--follow] [--network] [--split-screen] [--console] [--paused] [--msaa]
       [--ticks <count>] [--frames <count>] [--cores <count>] [--isa baseline] [--owner <bond>] [--devices none|<name>]
       [--replay <file> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 
@@ -167,6 +167,7 @@ fn read_asked(to: &Asked) -> bool {
         else if word == "--follow" then Boots.following
         else if word == "--network" then Boots.networked
         else if word == "--split-screen" then Boots.beside
+        else if word == "--msaa" then Boots.msaa
         else if word == "--paused" then Boots.paused
         else if word == "--verify-replay" then Boots.twice
         else if word == "--console" then consoled

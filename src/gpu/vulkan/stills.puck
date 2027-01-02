@@ -13,8 +13,9 @@ import Vk
 export struct Block {
   width: u32 = 0
   height: u32 = 0
-  color: Device.Depth                // The image, its memory and its view.
-  depth: Device.Depth                // No image unless a program tests depth.
+  color: Device.Attachment                // The image, its memory and its view.
+  multisample: Device.Attachment
+  depth: Device.Attachment                // No image unless a program tests depth.
   buffer: Drawing.Buffer
   bytes: ptr                         /// The pixels, a row behind the other from the top, once [draw] returned true,
   told: u32                          /// and so many bytes behind them that [Drawing.tell_results] has written.
@@ -52,7 +53,9 @@ fn make_parts(d: &Device.Block, b: &Block) -> bool {
     not d.allocate(needs = &needs, wants = .device_local, rather_not = .none, out = address(b.color.memory))
         or d.vk.bindImageMemory(b.color.image, b.color.memory, 0) != .success
         or not d.make_view(image = b.color.image, out = address(b.color.view))
-        or (d.depth and not d.make_depth(width = b.width, height = b.height, out = &b.depth))
+        or (d.samples != .count_1
+            and not d.make_attachment(width = b.width, height = b.height, depth = false, out = &b.multisample))
+        or (d.depth and not d.make_attachment(width = b.width, height = b.height, depth = true, out = &b.depth))
   } {
     return false
   }
@@ -85,8 +88,9 @@ fn make_parts(d: &Device.Block, b: &Block) -> bool {
 
 /// Gives back what [make] made. The card is done with it.
 export fn free(d: &Device.Block, b: &Block) {
-  d.free_depth(&b.color)
-  d.free_depth(&b.depth)
+  d.free_attachment(&b.color)
+  d.free_attachment(&b.multisample)
+  d.free_attachment(&b.depth)
   if b.buffer.handle != 0 { d.vk.destroyBuffer(b.buffer.handle) }
   if b.buffer.memory != 0 { d.vk.freeMemory(b.buffer.memory) }
   if b.pool != 0 { d.vk.destroyCommandPool(b.pool) }
@@ -113,6 +117,7 @@ export unsafe fn draw(
     frame = frame,
     image = b.color.image,
     view = b.color.view,
+    multisample = b.multisample,
     depth = b.depth.image,
     depth_view = b.depth.view,
     width = b.width,

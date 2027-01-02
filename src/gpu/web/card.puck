@@ -100,7 +100,8 @@ export fn memory() -> bool { return false }
 
 export unsafe fn lend(card: ptr, memory: ptr, bytes: u64) { }
 
-export unsafe fn open(host: Host, card: ptr, os: &[u8; os_room], free: bool) -> u32 {
+export unsafe fn open(host: Host, card: ptr, os: &[u8; os_room], free: bool, msaa: bool) -> u32 {
+  if msaa { return u32(Refusals.Why.gpu_refused) }
   let b = &Block(card)
   let all = host.sym(library = "page", symbol = "find")
   if all == null { return u32(Refusals.Why.no_web_gpu) }

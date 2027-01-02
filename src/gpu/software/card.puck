@@ -192,7 +192,8 @@ example {
   picture_bytes(.screen, 921600, 1920, 1080) == 0
 }
 
-export unsafe fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u32 {
+export unsafe fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool, msaa: bool) -> u32 {
+  if msaa { return u32(Refusals.Why.gpu_refused) }
   let b = &Block(card)
   b.send = null
   b.failed = false

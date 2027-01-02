@@ -551,6 +551,10 @@ zeros behind it. To keep an exact number of bytes, have the same world also expo
 `name_export_bytes`. For example, `kept_export_bytes` gives the size of `kept`, including any trailing zeros.
 The command fails if the count occupies anything other than four bytes or exceeds the export's capacity.
 
+`--msaa` asks the native Vulkan card for four samples per pixel in the window and in console captures.
+It requires support for four samples in both colour and depth. Without it, the card takes one sample.
+The option cannot go with `--ticks`, `--headless`, `--card software` or `--platform`.
+
 `--card software` has the node draw with [SoftwareCard](../gpu/software/card.puck), the card that draws on the
 processors, in the place of `VulkanCard()`. No window opens: the node gets [Offscreen](../os/offscreen.puck) in the
 place of that of the system, and the picture stays in memory, 1280 by 720. With `--frames n` it draws n frames with no

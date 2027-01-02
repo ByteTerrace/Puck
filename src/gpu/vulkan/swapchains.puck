@@ -30,7 +30,8 @@ export struct Chain {
   surface: u64                       // Kept alive until the last swapchain referencing it is destroyed.
   images: [u64; most_images]
   views: [u64; most_images]
-  depth: Device.Depth                // Shared depth attachment when enabled by a frame program.
+  multisample: Device.Attachment
+  depth: Device.Attachment                // Shared depth attachment when enabled by a frame program.
   semaphores: [u64; most_images]     // Per-image present-ready semaphores.
   presented: [u64; most_images]      // Present ID of each image's last successful presentation.
   count: u32                         // Number of swapchain images.
@@ -169,7 +170,13 @@ fn fill(d: &Device.Block, c: &Chain) -> Vk.Result {
   let images = stack([most_images])
   let got = unsafe { d.vk.getSwapchainImagesKHR(c.handle, address(images), address(c.images)) }
   if got != .success { return got }
-  if d.depth and not d.make_depth(width = c.width, height = c.height, out = &c.depth) { return .not_ready }
+  if d.samples != .count_1
+      and not d.make_attachment(width = c.width, height = c.height, depth = false, out = &c.multisample) {
+    return .not_ready
+  }
+  if d.depth and not d.make_attachment(width = c.width, height = c.height, depth = true, out = &c.depth) {
+    return .not_ready
+  }
   for i in 0..min(images[0], most_images) {
     if unsafe { not d.make_view(image = c.images[i], out = address(c.views[i])) } { return .not_ready }
     let ready = unsafe { d.vk.createSemaphore(Vk.SemaphoreCreateInfo(), address(c.semaphores[i])) }
@@ -226,7 +233,7 @@ export fn give_depth(d: &Device.Block, s: &Block) -> bool {
   for i in 0..4 {
     let c = &s.chains[i]
     if c.state != .live or c.depth.image != 0 { continue }
-    if not d.make_depth(width = c.width, height = c.height, out = &c.depth) { return false }
+    if not d.make_attachment(width = c.width, height = c.height, depth = true, out = &c.depth) { return false }
   }
   return true
 }
@@ -243,7 +250,8 @@ fn clear(d: &Device.Block, c: &Chain) {
     d.vk.destroyImageView(c.views[i])
     d.vk.destroySemaphore(c.semaphores[i])
   }
-  d.free_depth(&c.depth)
+  d.free_attachment(&c.multisample)
+  d.free_attachment(&c.depth)
   d.vk.destroySwapchainKHR(c.handle)
   c.state = .free
 }

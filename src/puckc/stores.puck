@@ -438,6 +438,7 @@ export struct Options {
   // Whether the console is open from the start ([LineChannel]), whether no world ticks before that says so, whether the
   // answers are lines of JSON.
   console: bool = false
+  msaa: bool = false
   paused: bool = false
   json: bool = false
   // What `--devices` says of the gamepads of the window, or empty for those of the machine.
@@ -875,6 +876,7 @@ export positional fn launch(m: &Shell.Shell, o: &Options, p: &Play, f: &Flight) 
   if o.record { add(&m, &p, "--record") }
   if o.twice { add(&m, &p, "--verify-replay") }
   if o.console { add(&m, &p, "--console") }
+  if o.msaa { add(&m, &p, "--msaa") }
   if o.paused { add(&m, &p, "--paused") }
   if o.devices != "" {
     add(&m, &p, "--devices")
@@ -1042,6 +1044,7 @@ export positional fn read_options(
   to.beside = CommandLines.given(&typed, CommandLine.opt_split_screen)
   to.fresh = CommandLines.given(&typed, CommandLine.opt_fresh)
   to.joins = CommandLines.given(&typed, CommandLine.opt_joins)
+  to.msaa = CommandLines.given(&typed, CommandLine.opt_msaa)
   to.paused = CommandLines.given(&typed, CommandLine.opt_paused)
   to.console = to.paused or CommandLines.given(&typed, CommandLine.opt_console)
   to.json = CommandLines.given(&typed, CommandLine.opt_json)

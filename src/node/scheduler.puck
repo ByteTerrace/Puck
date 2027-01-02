@@ -6887,6 +6887,7 @@ export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
           a = window_area(),
           ring = events(),
           most = Boots.Boot(boot()).frames,
+          msaa = Boots.Boot(boot()).flags & Boots.msaa != 0,
           gamepads = address(Boots.Boot(boot()).gamepads),
         )
         else Refusals.Why.none
