@@ -53,6 +53,29 @@ positional fn own_world(b: &Bench) -> bool {
       and put(&b, "/out/own/x/save", "s1")
 }
 
+// What a command changed, made and took away reaches the user's own, and only that.
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  put(&b, "/tree/worlds/p/same.puck", "1") and put(&b, "/tree/worlds/p/edit.puck", "1")
+  put(&b, "/tree/worlds/p/drop.puck", "1") and put(&b, "/mine/worlds/p/drop.puck", "1")
+  WorldFolders.keep_sources(b.home, "p", "/before", &b.room, &b.why)
+  put(&b, "/tree/worlds/p/edit.puck", "2") and put(&b, "/tree/worlds/p/made.puck", "3")
+  FileSystem.remove(at(&b, "/tree/worlds/p/drop.puck"), &b.why)
+  let seen = stack([0u32, 0])
+  WorldFolders.take_changes(
+    home = b.home,
+    folder = "p",
+    room = &b.room,
+    why = &b.why,
+    changed = (path, bytes) { seen[0] = sat(seen[0] + 1) },
+    gone = (path) { seen[1] = sat(seen[1] + 1) },
+  )
+  seen[0] == 2 and seen[1] == 1
+  has(&b, "/mine/worlds/p/edit.puck", "2") and has(&b, "/mine/worlds/p/made.puck", "3")
+  is_absent(&b, "/mine/worlds/p/same.puck") and is_absent(&b, "/mine/worlds/p/drop.puck")
+}
+
 // A deleted world comes back with its saves, which move and are not read.
 example {
   let b = stack(Bench)

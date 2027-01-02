@@ -47,7 +47,6 @@ const most_line: u32 = 16384
 const rest: i64 = 350
 // How long after the last key an edit has the compiler begin anew, where it does not run.
 const late: i64 = 300
-const most_marked: u32 = 256
 // The most bytes of a file that somebody gives a world.
 const most_given: u64 = 1 << 30
 // The most bytes of a file that the app saves among the files of the user.
@@ -117,7 +116,7 @@ export struct Bench {
   exporter: Exporters.Exporter
   lines: [Line; 2]
   tool_line: Line
-  marks: [u64; most_marked]                 // What was in the sources before a command, by their lines.
+  ran: Parts.Written(64)                    // The folder of the world in which a command runs, or "".
   settings: Parts.Written(8192)
   files: Parts.Written(65536)               // All sources, a line for each.
   name: Parts.Written(64)                   // The world of the page.
@@ -266,6 +265,21 @@ positional fn take_sets(b: &Bench) {
 export positional fn close(b: &Bench) {
   Servers.end(&b.server)
   Servers.end(&b.tool)
+  if b.ran.count > 0 {
+    // What a command wrote until now is the user's too.
+    BenchFiles.with_room(&b.start, (room) {
+      let why = stack(SystemErrors.Failure)
+      let _ = WorldFolders.take_changes(
+        home = b.home.shown(),
+        folder = b.ran.shown(),
+        room = &room,
+        why = &why,
+        changed = (path, bytes) { },
+        gone = (path) { },
+      )
+    })
+    b.ran.set("")
+  }
   Exporters.end(&b.exporter)
   if b.is_open { Editor.hear_down(model = &b.editor, why = "") }
   b.is_open = false
@@ -780,28 +794,31 @@ export positional fn needs_world(b: &Bench, is_over: bool, now: i64) -> bool {
   return b.wants_world or (is_over and b.model.is_building)
 }
 
-// Keeps what is in the sources of the world before a command.
-positional fn mark_files(b: &Bench) {
-  BenchFiles.with_room(&b.start, (room) {
-    let all = stack(Texts.Cursor(rest = b.model.panel.files.shown()))
-    for k in 0..most_marked { b.marks[k] = BenchFiles.mark_of(b.home.shown(), all.read_part('\n'), &room) }
-  })
-}
-
-// Takes what a command changed in them as an edit of the user.
+// Makes what a command changed in the world that it began on the user's own, and gives the editor the same.
 positional fn hear_changes(b: &Bench, now: i64) {
+  if b.ran.count == 0 { return }
   BenchFiles.with_room(&b.start, (room) {
-    let all = stack(Texts.Cursor(rest = b.model.panel.files.shown()))
-    for k in 0..most_marked {
-      let path = all.read_part('\n')
-      if not BenchFiles.is_editable(path) or b.marks[k] == 0 { continue }
-      if BenchFiles.mark_of(b.home.shown(), path, &room) == b.marks[k] { continue }
-      let text = BenchFiles.read(b.home.shown(), path, &room) else { continue }
-      keep(&b, path, text, now)
-      Editor.hear_file(model = &b.editor, file = path, text = text, fixed = false, do = &b.do)
-      take_wants(&b, now)
+    let why = stack(SystemErrors.Failure)
+    let is_kept = WorldFolders.take_changes(
+      home = b.home.shown(),
+      folder = b.ran.shown(),
+      room = &room,
+      why = &why,
+      changed = (path, bytes) {
+        keep(&b, path, bytes, now)
+        Editor.hear_file(model = &b.editor, file = path, text = bytes, fixed = false, do = &b.do)
+        take_wants(&b, now)
+      },
+      gone = (path) {
+        Editor.hear_gone(model = &b.editor, file = path, do = &b.do)
+        take_wants(&b, now)
+      },
+    )
+    if not is_kept {
+      SiteWorkshop.hear_line(model = &b.model, kind = 2, text = "What the command changed could not all be kept.\n")
     }
   })
+  b.ran.set("")
 }
 
 // ---- What the page says
@@ -1520,36 +1537,43 @@ positional fn command(b: &Bench, line: [u8], now: i64) {
   SiteWorkshop.hear_line(model = &b.model, kind = 3, text = said.shortened())
   Servers.end(&b.tool)
   b.tool_line.count = 0
-  mark_files(&b)
+  // A command that this one ends has changed what it has changed.
+  hear_changes(&b, now)
   BenchFiles.with_room(&b.start, (room) {
-    let words = stack([[u8]; 40])
-    var count: u32 in 0..=40 = 0
-    let r = stack(Texts.Cursor(rest = own.shown()))
-    while r.rest != "" and count < 32 bound 1200 {
-      if r.consume_prefix(" ") { continue }
-      let is_quoted = r.consume_prefix("\"")
-      let word = r.read_part(if is_quoted then '"' else ' ')
-      // A path begins where that of the site does.
-      let is_path = Texts.starts_with(text = word, front = "/")
-      words[count] = if is_path then room.joined([b.home.shown(), "/tree", word]) else word
-      count += 1
+    let folder = folder_of(&b, b.name.shown())
+    let no = stack(SystemErrors.Failure)
+    if not WorldFolders.keep_sources(b.home.shown(), folder, "/before", &room, &no) {
+      SiteWorkshop.hear_line(model = &b.model, kind = 2, text = "The sources could not be kept, so nothing ran.\n")
+    } else {
+      b.ran.set(folder)
+      let words = stack([[u8]; 40])
+      var count: u32 in 0..=40 = 0
+      let r = stack(Texts.Cursor(rest = own.shown()))
+      while r.rest != "" and count < 32 bound 1200 {
+        if r.consume_prefix(" ") { continue }
+        let is_quoted = r.consume_prefix("\"")
+        let word = r.read_part(if is_quoted then '"' else ' ')
+        // A path begins where that of the site does.
+        let is_path = Texts.starts_with(text = word, front = "/")
+        words[count] = if is_path then room.joined([b.home.shown(), "/tree", word]) else word
+        count += 1
+      }
+      if own.shown() == "check --fix" {
+        words[min(count, 39)] = room.joined([b.home.shown(), "/tree/worlds/", folder])
+        count = min(count + 1, 40)
+      }
+      let program = b.compiler.shown()
+      let is_begun = Servers.begin(
+        &b.tool,
+        unsafe { &Stages.App(b.app) },
+        program[0..sat(length(program) - 1)],
+        words[0..count],
+        room.joined([b.home.shown(), "/tree"]),
+        true,
+        stack(SystemErrors.Failure),
+      )
+      if not is_begun { SiteWorkshop.hear_line(model = &b.model, kind = 2, text = "The compiler could not start.\n") }
     }
-    if own.shown() == "check --fix" {
-      let folder = Shelves.place_of(b.plays.shown(), b.name.shown()) else Shelves.Place(folder = b.name.shown())
-      words[min(count, 39)] = room.joined([b.home.shown(), "/tree/worlds/", folder.folder])
-      count = min(count + 1, 40)
-    }
-    let program = b.compiler.shown()
-    let is_begun = Servers.begin(
-      &b.tool,
-      unsafe { &Stages.App(b.app) },
-      program[0..sat(length(program) - 1)],
-      words[0..count],
-      room.joined([b.home.shown(), "/tree"]),
-      true,
-      stack(SystemErrors.Failure),
-    )
-    if not is_begun { SiteWorkshop.hear_line(model = &b.model, kind = 2, text = "The compiler could not start.\n") }
   })
 }
 
