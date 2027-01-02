@@ -45,7 +45,7 @@ positional fn texel(n: u32) -> u32 {
 }
 
 struct Rest {
-  page: DrawnPages.Page({Event})
+  page: DrawnPages.Page
   ui: Parts.Ui({Name}.Class, {Event}, {parts}, {bytes})
   drawing: Drawings.Drawing(4096)
 }

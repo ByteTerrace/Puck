@@ -67,10 +67,11 @@ export async function show(module, canvas, follow = link => { if (link) location
   function tell(wide, high, scale, given) {
     const room = new Uint8Array(page.memory.buffer, page.state + text, told - text);
     const { written } = new TextEncoder().encodeInto(given.typed ?? '', room);
+    const holder = given.focused === 1 ? canvas.getRootNode().activeElement : null;
     const numbers = [wide, high, scale, performance.now(), given.x * 64, given.y * 64, given.pointer, given.wheel, given.keys,
-      media(), given.focused, written];
+      media(), holder && !holder.matches(':focus-visible') ? 3 : given.focused, written];
     numbers.forEach((value, k) => data().setInt32(page.state + 4 * k, value ?? 0, true));
-    const focused = given.focused === 1 ? page.way_to(canvas.getRootNode().activeElement) : null;
+    const focused = holder && page.way_to(holder);
     return page.ask(draw, focused ?? []);
   }
   // Returns the size of the window for which the program draws. If the canvas has more pixels than the program can
@@ -122,8 +123,21 @@ export async function show(module, canvas, follow = link => { if (link) location
     given.x = (event.clientX - box.left) * wide / box.width;
     given.y = (event.clientY - box.top) * high / box.height;
   };
-  canvas.addEventListener('pointermove', event => { at(event); given.pointer |= 1; ask(); });
-  canvas.addEventListener('pointerleave', () => { given.pointer = 0; ask(); });
+  // The mouse rests where it has stayed for a moment.
+  let resting = 0;
+  const rests = () => { given.pointer |= 33; ask(); };
+  canvas.addEventListener('pointermove', event => {
+    at(event); given.pointer |= 1; ask();
+    clearTimeout(resting);
+    if (event.pointerType === 'mouse') resting = setTimeout(rests, 300);
+  });
+  canvas.addEventListener('pointerleave', () => { clearTimeout(resting); given.pointer = 0; ask(); });
+  // What can be done with a part. Shift always leads to the menu of the browser. The key for it has no place.
+  canvas.addEventListener('contextmenu', event => {
+    if (event.shiftKey) return;
+    if (event.button === 2 && (event.clientX || event.clientY)) { at(event); given.pointer = 17; } else { given.keys |= 1 << 18; }
+    if (paint()) event.preventDefault();
+  });
   canvas.addEventListener('pointerdown', event => {
     if (event.button) return;
     at(event); given.pointer = 3;

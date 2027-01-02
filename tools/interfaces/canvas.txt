@@ -69,11 +69,13 @@ struct Told {
   now: u32 = 0                       // In milliseconds.
   x: i32 = 0                         // In 1/64 CSS pixel.
   y: i32 = 0
-  pointer: u32 = 0                   // Bits: 1 is present, 2 went down, 4 went up.
+  // Bits: 1 is present, 2 went down, 4 went up, 8 was taken away, 16 asks what can be done, 32 came to rest.
+  pointer: u32 = 0
   wheel: i32 = 0
   keys: u32 = 0                      // `Gestures.Keys`
   media: u32 = 0                     // `Viewports.Media`
-  // 1 if a part in the canvas received the focus, with its path in `LivePages.Told.way`. 2 if the canvas lost it.
+  // 1 if a part in the canvas received the focus, with its path in `LivePages.Told.way`, and 3 if the browser would show
+  // no ring for it, as after a press of the mouse. 2 if the canvas lost it.
   is_focused: u32 = 0
   count: u32 = 0
   typed: [u8; 4048]
@@ -85,7 +87,7 @@ struct Shown {
   told: Told
   is_open: bool
   live: {Name}Steps.Live
-  page: DrawnPages.Page({Event})
+  page: DrawnPages.Page
   way: [u32; Parts.deepest]
   ui: Parts.Ui({Name}.Class, {Event}, {parts}, {bytes})
   screen_memory: [u8; screen_bytes]
@@ -158,10 +160,13 @@ fn draw_frame(s: &Shown, screen: &Screens.Screen) -> u32 {
   window.media = Viewports.Media(u16(told.media & greatest(u16)))
   s.page.window = window
   if told.is_focused == 2 { touched.focused = 0 }
-  if told.is_focused == 1 {
+  if told.is_focused & 1 != 0 {
     show(s = &s, ui = &ui, screen = &screen, window = DrawnPages.window_of(window))
     let at = Patches.part_at(&ui, s.live.page.told.way[0..s.live.page.told.depth]) else 0
-    if at > 0 { Gestures.focus(&ui, &screen, &touched, at % parts) }
+    if at > 0 {
+      Gestures.focus(&ui, &screen, &touched, at % parts)
+      touched.shows_focus = told.is_focused == 1
+    }
   }
   let had = touched.focused
   let given = Gestures.Given(
@@ -171,7 +176,9 @@ fn draw_frame(s: &Shown, screen: &Screens.Screen) -> u32 {
     went_down = told.pointer & 2 != 0,
     went_up = told.pointer & 4 != 0,
     was_cancelled = told.pointer & 8 != 0,
+    asks = told.pointer & 16 != 0,
     wheel = told.wheel,
+    rests = told.pointer & 32 != 0,
     keys = Gestures.Keys(told.keys),
     typed = told.typed[0..min(told.count, 4048)],
   )
@@ -196,7 +203,6 @@ fn draw_frame(s: &Shown, screen: &Screens.Screen) -> u32 {
     to = &drawing,
   )
   if not fits { fault("the interface did not fit in its layout or in its drawing") }
-  let was_used = s.page.done.is_changed or s.page.done.event != none
   if touched.focused != had and touched.focused != 0 {
     if let part = Gestures.find(&ui, &screen, touched.focused) {
       let many = screen.way_of(part % parts, &s.way)
@@ -210,7 +216,7 @@ fn draw_frame(s: &Shown, screen: &Screens.Screen) -> u32 {
     let is = (screen.page.items[i] else Placements.Item()).size
     s.places[i] = Place(x = at.x, y = at.y, wide = is.x, high = is.y)
   }
-  let used: u32 = if was_used then 4 else 0
+  let used: u32 = if s.page.was_used then 4 else 0
   if told.scale == 0 { return used }
   let scale: u32 in 1..=8 = clamp(told.scale)
   let wide: u32 in 1..=16384 = clamp(u64(told.wide) * scale)

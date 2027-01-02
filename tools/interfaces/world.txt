@@ -47,7 +47,7 @@ positional fn faces() -> Screens.Faces {
 export struct Session {
 %live:  model: {Name}.Model
 %effects:  later: Requests.Later({Name}.Event)
-  page: DrawnPages.Page({Event})
+  page: DrawnPages.Page
 }
 
 export state {

@@ -37,7 +37,7 @@ export struct Page {
   writing: TextInput.Writing = TextInput.Writing()
   touched: Drawings.Touched
   moods: Drawings.Moods
-  done: Gestures.Done(E)
+  was_used: bool = false        /// Whether the input of the last picture had an effect.
   value: Parts.Written(65536)
   steer: Gestures.Steer = Gestures.Steer()
   is_other: bool = false        // Whether the window is another one than in the last picture.
@@ -48,7 +48,11 @@ export struct Page {
   x: fixed64 = 0                // Where the pointer was in the last picture.
   y: fixed64 = 0
   was_there: bool = false
-} where E in zeroed
+  has_other: bool = false       // Whether the other button of the mouse is down.
+  rests_at: i64 = 0             // When the mouse will have rested, or 0.
+  asks_at: i64 = 0              // When a finger will have stayed for long, or 0,
+  from: fixed64x2 = fixed64x2(0)  // and where it went down.
+}
 
 /// The window that an interface is laid out for. Where nobody knows one, as without a display, it has the usual size.
 export positional fn window_of(v: Viewports.Viewport) -> Screens.Window {
@@ -76,6 +80,11 @@ export fn how_of(v: Viewports.Viewport, theme: Styles.Theme, now: i64) -> Drawin
   )
 }
 
+// How long the mouse stays until it rests, and a finger until it asks, and how far that can slip on the way.
+const until_rest = 300
+const until_ask = 500
+const slip = 10
+
 // How far a stick goes before it counts, and when it counts again while somebody holds it.
 const pushes_from: fixed64 = 0.5
 const first_pause = 400
@@ -93,12 +102,12 @@ positional fn way_of(push: fixed64x2) -> Gestures.Way {
 /// point, and without any of them the cross, the left stick, and the lowest and the right button of a gamepad do what
 /// Tab, a press and Escape do. The right stick scrolls.
 export fn given_of(
-  page: &Page(E),
+  page: &Page,
   window: Viewports.Viewport,
   devices: PlayerDevices.State,
   typed: [u8],
   now: i64,
-) -> Gestures.Given where E in zeroed {
+) -> Gestures.Given {
   let v = &page.window
   let before = page.window
   // Without a size the world is not shown, and nobody points at it.
@@ -110,13 +119,15 @@ export fn given_of(
   if window.media != .none { v.media = window.media }
   page.is_other = page.is_other or page.window != before
   let size = window_of(page.window)
-  var given = Gestures.given_of(devices, typed, size.wide, size.high)
+  let given = stack(Gestures.given_of(devices, typed, size.wide, size.high))
   let has_touch = given.is_there
   if not has_touch and window.is_pointed {
     given.is_there = true
     given.x = fixed64(window.x) * size.wide / Viewports.whole
     given.y = fixed64(window.y) * size.high / Viewports.whole
   }
+  given.held = held_of(devices)
+  page.mind_pointer(&given, devices, now)
   let passed = clamp(now - page.heard_at, 0, 100)
   page.heard_at = now
   page.steer = Gestures.Steer()
@@ -148,9 +159,58 @@ export fn given_of(
   return given
 }
 
+positional fn held_of(devices: PlayerDevices.State) -> Parts.Held {
+  var held: Parts.Held = .none
+  if PlayerDevices.is_down(devices = devices, key = 29) or PlayerDevices.is_down(devices = devices, key = 97) {
+    held = held | .command | .control
+  }
+  if PlayerDevices.is_down(devices = devices, key = 42) or PlayerDevices.is_down(devices = devices, key = 54) {
+    held = held | .shift
+  }
+  if PlayerDevices.is_down(devices = devices, key = 56) { held = held | .alt }
+  return held
+}
+
+// Finds what takes more than one tick: that the mouse rests, and that the other button or a finger that stays asks what
+// can be done there.
+positional fn mind_pointer(page: &Page, given: &Gestures.Given, devices: PlayerDevices.State, now: i64) {
+  // A short click can be over before the tick.
+  let has_other = devices.buttons & 2 != 0
+  given.asks = (devices.clicked & 2 != 0 or (has_other and not page.has_other)) and given.is_there
+  page.has_other = has_other
+  let has_moved = not page.was_there or given.x != page.x or given.y != page.y
+  var is_finger = false
+  for n in 0..PlayerDevices.touches_most {
+    let one = PlayerDevices.touch(devices = devices, nth = n) else { continue }
+    if one.sort == .finger { is_finger = true }
+  }
+  if not given.is_there or is_finger {
+    page.rests_at = 0
+  } else if has_moved {
+    page.rests_at = sat(now + until_rest)
+  } else if page.rests_at != 0 and now >= page.rests_at {
+    page.rests_at = 0
+    given.rests = true
+  }
+  let at: fixed64x2 = (given.x, given.y)
+  if given.went_down and is_finger {
+    page.asks_at = sat(now + until_ask)
+    page.from = at
+  }
+  let off = abs(at - page.from)
+  if given.went_up or given.was_cancelled or not given.is_there or max(off.x, off.y) > slip { page.asks_at = 0 }
+  if page.asks_at != 0 and now >= page.asks_at {
+    page.asks_at = 0
+    given.asks = true
+    // It is no press any more when it is let go.
+    page.touched.pressed = 0
+    page.touched.drags = 0
+  }
+}
+
 /// Returns whether the next picture is the one that is there: nobody did anything, the window is the same, and nothing
 /// moves or blinks. Call it behind [given_of], and not where the model changes by itself.
-export fn rests(page: Page(E), given: Gestures.Given, now: i64) -> bool where E in zeroed {
+export fn rests(page: Page, given: Gestures.Given, now: i64) -> bool {
   return page.is_open
       and not page.is_moving
       and not page.is_other
@@ -159,6 +219,7 @@ export fn rests(page: Page(E), given: Gestures.Given, now: i64) -> bool where E 
       and given.wheel == 0
       and given.typed == ""
       and not (given.went_down or given.went_up or given.was_cancelled)
+      and not (given.asks or given.rests)
       and given.is_there == page.was_there
       and (not given.is_there or (given.x == page.x and given.y == page.y))
       and not (page.writing.on and Drawings.caret_is_on(page.drawn_at) != Drawings.caret_is_on(now))
@@ -169,7 +230,7 @@ export fn rests(page: Page(E), given: Gestures.Given, now: i64) -> bool where E 
 /// while the tree is still that of before. It is called only if something did. Returns `false` if the layout or the
 /// drawing had no room.
 export fn turn(
-  page: &Page(E),
+  page: &Page,
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen,
   given: Gestures.Given,
@@ -182,45 +243,67 @@ export fn turn(
   answer: fn(done: &Gestures.Done(E), value: [u8]),
   to: &Drawings.Drawing(M),
 ) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, M in 1..=65536 {
-  let window = window_of(page.window)
   let touched = &page.touched
-  ui.clear()
-  view(ui = &ui)
-  var fits = Screens.lay(
-    ui = &ui,
-    screen = &screen,
-    window = window,
-    style = (class) { style(class = class) },
-    turned = touched.turned,
-    faces = faces,
-  )
+  let done = stack(Gestures.Done(E))
   let own = stack(given)
-  let has_moved = Gestures.steer(ui = &ui, screen = &screen, touched = &touched, steer = page.steer, given = &own)
-  let done = &page.done
-  Gestures.take(
+  var fits = lay(
+    page = &page,
     ui = &ui,
     screen = &screen,
-    touched = &touched,
-    given = own,
     faces = faces,
-    value = &page.value,
-    done = &done,
+    view = (tree) { view(ui = &tree) },
+    style = (class) { style(class = class) },
   )
-  if done.event != none or done.follows != none or done.picks != none or done.copies.bytes > 0 {
-    answer(done = &done, value = page.value.shown())
-  }
-  if has_moved { done.is_changed = true }
-  if done.is_changed {
-    ui.clear()
-    view(ui = &ui)
-    fits = Screens.lay(
+  let has_moved = Gestures.steer(ui = &ui, screen = &screen, touched = &touched, steer = page.steer, given = &own)
+  // A press that closes a menu is for what lies under that too.
+  for again in 0..2 {
+    Gestures.take(
       ui = &ui,
       screen = &screen,
-      window = window,
-      style = (class) { style(class = class) },
-      turned = touched.turned,
+      touched = &touched,
+      given = own,
       faces = faces,
+      value = &page.value,
+      done = &done,
     )
+    if done.event != none or done.follows != none or done.picks != none or done.copies.bytes > 0 {
+      answer(done = &done, value = page.value.shown())
+    }
+    if done.is_changed or done.event != none or has_moved {
+      fits = lay(
+        page = &page,
+        ui = &ui,
+        screen = &screen,
+        faces = faces,
+        view = (tree) { view(ui = &tree) },
+        style = (class) { style(class = class) },
+      )
+    }
+    if not done.goes_on or again == 1 { break }
+  }
+  page.was_used = has_moved or done.is_changed or done.event != none
+  // What a part tells of itself can change the page, and that can make another one tell something.
+  let told = stack(Gestures.Done(E))
+  for _ in 0..most_told {
+    let has_told = Gestures.tell(&ui, &screen, &touched, faces, &page.value, &told)
+    if told.event != none { answer(done = &told, value = page.value.shown()) }
+    if told.event == none and not told.is_changed { break }
+    fits = lay(
+      page = &page,
+      ui = &ui,
+      screen = &screen,
+      faces = faces,
+      view = (tree) { view(ui = &tree) },
+      style = (class) { style(class = class) },
+    )
+    if not has_told { break }
+  }
+  // What came or went can lie between the pointer and what it was over.
+  if given.is_there {
+    touched.hovered = 0
+    if let i = Gestures.part_at(ui = &ui, screen = &screen, touched = &touched, x = given.x, y = given.y) {
+      touched.hovered = (screen.worn[i] else Screens.Worn()).id
+    }
   }
   page.is_moving = Drawings.draw(
     ui = &ui,
@@ -240,6 +323,29 @@ export fn turn(
   page.x = given.x
   page.y = given.y
   return fits and not to.short
+}
+
+// So often a page is made anew for one picture. Two parts that answer each other would never end.
+const most_told = 8
+
+fn lay(
+  page: &Page,
+  ui: &Parts.Ui(C, E, N, B),
+  screen: &Screens.Screen,
+  faces: Screens.Faces,
+  view: fn(ui: &Parts.Ui(C, E, N, B)),
+  style: fn(class: C) -> Styles.Style,
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  ui.clear()
+  view(ui = &ui)
+  return Screens.lay(
+    ui = &ui,
+    screen = &screen,
+    window = window_of(page.window),
+    style = (class) { style(class = class) },
+    turned = page.touched.turned,
+    faces = faces,
+  )
 }
 
 // Where the caret is, if a field has the focus, in 1/65,535 of the window.
@@ -290,7 +396,7 @@ const styles: [Styles.Style; Class] = [
 ]
 
 struct Trial {
-  page: Page(Event)
+  page: Page
   ui: Parts.Ui(Class, Event, 8, 256)
   room: Screens.Room(8, 32, 32)
   drawing: Drawings.Drawing(64)
@@ -393,4 +499,88 @@ example {
   plays(t = &t, window = window, now = 600) and not t.page.writing.on
   t.devices.gamepad.pressed = .south
   plays(t = &t, window = window, now = 616) and t.count == 1
+}
+
+// The other button of the mouse and a finger that stays open the menu of a part. A press beside that closes it, and does
+// what lies there too.
+enum Act { nothing opens closes counts }
+struct Model { has_menu: bool = false count: u32 = 0 }
+struct Menus {
+  page: Page
+  ui: Parts.Ui(Class, Act, 8, 256)
+  room: Screens.Room(8, 32, 32)
+  drawing: Drawings.Drawing(64)
+  devices: PlayerDevices.State
+  model: Model
+}
+fn menu_view(ui: &Parts.Ui(Class, Act, 8, 256), model: Model) {
+  ui.page(.page, () {
+    ui.button(.button, "Count", .counts)
+    ui.button(.button, "Ask", .nothing)
+    ui.on(.options, .opens)
+    if model.has_menu { ui.menu(none, "Menu", .closes, () { ui.button(.button, "Count", .counts) }) }
+  })
+}
+fn acts(t: &Menus, window: Viewports.Viewport, now: i64) -> bool {
+  let given = given_of(page = &t.page, window = window, devices = t.devices, typed = "", now = now)
+  if rests(page = t.page, given = given, now = now) { return false }
+  let screen = stack(Screens.over(&t.room))
+  return turn(
+    page = &t.page,
+    ui = &t.ui,
+    screen = &screen,
+    given = given,
+    theme = Styles.Theme(),
+    faces = Screens.single(DotFont.metrics, DotFont.font),
+    pictures = [],
+    now = now,
+    view = (ui) { menu_view(ui = &ui, model = t.model) },
+    style = (class) { styles[class] },
+    answer = (done, _) {
+      if done.event == .opens { t.model.has_menu = true }
+      if done.event == .closes { t.model.has_menu = false }
+      if done.event == .counts { t.model.count = sat(t.model.count + 1) }
+    },
+    to = &t.drawing,
+  )
+}
+// A finger at 1/65,535 of the window, or none.
+fn touches(t: &Menus, began: bool, ended: bool, y: u16) {
+  t.devices.touches.x = PlayerDevices.packed(
+    sort = .finger,
+    id = 0,
+    begins = began,
+    ends = ended,
+    x = 6000,
+    y = y,
+    force = PlayerDevices.whole,
+    cancelled = false,
+  )
+}
+example {
+  let t = stack(Menus)
+  var window = Viewports.Viewport(wide = 400, high = 300, media = .light)
+  // Over the second button, which reaches from 50 to 90.
+  window.is_pointed = true
+  window.x = 6000
+  window.y = 15000
+  acts(t = &t, window = window, now = 0) and not acts(t = &t, window = window, now = 16)
+  let over = t.page.touched.hovered
+  over != 0
+  t.devices.buttons = 2
+  acts(t = &t, window = window, now = 32) and t.model.has_menu and t.page.touched.hovered != over
+  t.devices.buttons = 0
+  // Over the first one.
+  window.y = 2000
+  touches(t = &t, began = true, ended = true, y = 2000)
+  acts(t = &t, window = window, now = 48) and not t.model.has_menu and t.model.count == 1
+  // A finger does not click where it stayed.
+  window.is_pointed = false
+  touches(t = &t, began = true, ended = false, y = 15000)
+  acts(t = &t, window = window, now = 1000) and not t.model.has_menu
+  touches(t = &t, began = false, ended = false, y = 15000)
+  not acts(t = &t, window = window, now = 1400) and acts(t = &t, window = window, now = 1500) and t.model.has_menu
+  touches(t = &t, began = false, ended = true, y = 15000)
+  let _ = acts(t = &t, window = window, now = 1516)
+  t.model.has_menu and t.model.count == 1
 }

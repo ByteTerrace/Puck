@@ -106,7 +106,7 @@ with Ctrl or ⌘ held or with Alt held, and the begin and end of an input method
 characters, so a program never computes with pixels. A part can also tell where it is
 pressed and dragged, and count in parts of a cell, as the picture of a whole file in an editor does. It can tell that
 somebody asks what can be done with it, by the other button of a mouse, a long press or the key for that (`.options`), and
-the menu that the program then shows stands there. `details` can tell that they were opened, so that the program keeps
+the menu that the program then shows stands there. In a world a finger asks after half a second, and the mouse rests after 0.3. `details` can tell that they were opened, so that the program keeps
 which ones are. What lies in shares of a box can tell where it is dragged to, in hundredths of that box (`.drag`). A field
 can also give a text of the program to copying and cutting (`copies`), which tells of it. In the other direction a view states the selection of a field, scrolls a part into
 view (`show_by`) and moves the focus (`focus_by`). The element names what it tells in the attribute `data-tells`.
