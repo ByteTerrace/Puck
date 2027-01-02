@@ -9,7 +9,8 @@
 ///   that is written anew loses the numbers of a `switch`.
 ///
 /// This says which functions keep what they take: those that are called from outside, those whose address is taken, and
-/// all that a shader reaches, since a card has no addresses.
+/// all that a shader reaches, since a card has no addresses. Nor has it a `switch`, so what a shader reaches keeps its
+/// branches too.
 ///
 /// What comes of a function hangs on its steps and on what is planned of those that it calls before any is changed. So
 /// threads can take the functions in any order, each with memory of its own, and [Recoded] puts what they made into the
@@ -54,7 +55,8 @@ struct Desk {
   by: &[Pages.System]
   order: Order
   plan: &[Blocks.Work]   // What each function takes and gives. Each thread works with a copy.
-  secrets: [bool]        // That of [Polishing.secrets].
+  secrets: [bool]        // That of [Polishing.secrets],
+  shaded: [bool]         // and that of [shaded].
   next: u32
 }
 
@@ -124,7 +126,8 @@ positional fn changes(
   unsafe { d.plan = view_from_pointer(&[Blocks.Work], address(plans), 1) }
   d.order = order
   let plan = &d.plan[0] else { return false }
-  if order.structs { Blocks.plan_all(&notes, &m, stays(&notes, &m, order.roots), &plan) }
+  d.shaded = shaded(&notes, &m)
+  if order.structs { Blocks.plan_all(&notes, &m, stays(&notes, &m, order.roots, d.shaded), &plan) }
   if order.forks { d.secrets = Polishing.secrets(&m, &notes) }
   let hands = unsafe { view_from_pointer(&[Hand], address(room), cores) }
   let all = stack(Lists.List(u64))
@@ -159,39 +162,48 @@ positional fn changes(
   return fits
 }
 
-// Of each symbol of [m] whether the function that it names keeps what it takes. [roots] are called from outside.
-positional fn stays(room: &Supplies.Supply, m: &Pir.Module, roots: [u32]) -> [bool] {
-  let stays: &[bool] = room.zeros(m.symbols.count)
-  let called: &[bool] = room.zeros(m.symbols.count)
+// Of each symbol of [m] whether it names a shader, or a function that one reaches.
+positional fn shaded(room: &Supplies.Supply, m: &Pir.Module) -> [bool] {
+  let is_shaded: &[bool] = room.zeros(m.symbols.count)
   let rows: &[u32] = room.zeros(m.symbols.count)    // Of each symbol one more than its function.
-  if room.short { return stays }
+  let found = stack(Lists.List(u32))
+  if room.short { return is_shaded }
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { break }
     rows[f.name] = (k + 1) else { continue }
+    if f.stage == .none and f.effect != .gpu { continue }
+    is_shaded[f.name] = true else { continue }
+    room.push(&found, f.name)
   }
+  var next: u32 = 0
+  while next < found.count bound greatest(u32) {
+    let symbol = found.get(next) else { break }
+    next = (next + 1)
+    let row = rows[symbol] else 0
+    if row == 0 { continue }
+    let f = m.functions.get(row - 1) else { continue }
+    for one in (f.steps.view(m.steps.used()) else []) {
+      if one.op != .call or (is_shaded[one.symbol] else true) { continue }
+      is_shaded[one.symbol] = true else { continue }
+      room.push(&found, one.symbol)
+    }
+  }
+  return is_shaded
+}
+
+// Of each symbol of [m] whether the function that it names keeps what it takes. [roots] are called from outside, and
+// [is_shaded] is what [shaded] gives.
+positional fn stays(room: &Supplies.Supply, m: &Pir.Module, roots: [u32], is_shaded: [bool]) -> [bool] {
+  let stays: &[bool] = room.zeros(m.symbols.count)
+  let called: &[bool] = room.zeros(m.symbols.count)
+  if room.short { return stays }
+  for k in 0..min(length(stays), length(is_shaded)) { stays[k] = is_shaded[k] }
   for one in roots { stays[one] = true else { continue } }
-  let shaded = stack(Lists.List(u32))
   for f in m.functions.used() {
-    if f.stage != .none or f.effect == .gpu { room.push(&shaded, f.name) }
     for one in (f.steps.view(m.steps.used()) else []) {
       if one.op == .address { stays[one.symbol] = true else { continue } }
       if one.op == .call or one.op == .split { called[one.symbol] = true else { continue } }
     }
-  }
-  // What a shader calls, and what that calls.
-  var next: u32 = 0
-  while next < shaded.count bound greatest(u32) {
-    let symbol = shaded.get(next) else { break }
-    next = (next + 1)
-    let row = rows[symbol] else { continue }
-    if row == 0 { continue }
-    let f = m.functions.get(row - 1) else { continue }
-    for one in (f.steps.view(m.steps.used()) else []) {
-      if one.op != .call or (stays[one.symbol] else true) { continue }
-      stays[one.symbol] = true else { continue }
-      room.push(&shaded, one.symbol)
-    }
-    stays[symbol] = true else { continue }
   }
   // What nobody here calls is there for somebody else.
   for f in m.functions.used() { if not (called[f.name] else true) { stays[f.name] = true else { continue } } }
@@ -294,6 +306,7 @@ positional fn function(
   // Nobody reads what [c] has of this function any more.
   c.renew(&written)
   let is_forked = d.order.forks
+      and not (d.shaded[f.name] else true)
       and Polishing.is_taken(now, &body, d.secrets)
       and forks(room = &c.room, m = &m, body = &body)
   if made == none and not is_forked { return }

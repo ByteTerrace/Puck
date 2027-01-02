@@ -9,7 +9,7 @@
 /// It ends with 0 if all held, and else says what did not. What it holds, of programs of a few hundred functions:
 ///
 /// - [Shaping] on one thread and on all makes the same steps, which are not those that it got: a struct goes by its
-///   address, and a chain of questions is a `switch`.
+///   address, and a chain of questions is a `switch`. What a shader reaches keeps both as they are.
 /// - [Verifier.verify_on] says of a program with mistakes in many functions the one of the first that has one, with the
 ///   same words as [Verifier.verify].
 module ShapeTrials
@@ -44,7 +44,7 @@ positional fn hold(m: &Shell.Shell, holds: bool, what: [[u8]]) -> bool {
 }
 
 // A program whose functions take a struct of nine words, call one that does, or ask one number for constants. The
-// functions that call have a mistake from the number [wrong] on.
+// functions that call have a mistake from the number [wrong] on. A function for a card calls the last that asks.
 positional fn program(m: &Shell.Shell, wrong: u32) -> [u8] {
   let text = stack(Lists.List(u8))
   let room = &m.room
@@ -76,6 +76,12 @@ positional fn program(m: &Shell.Shell, wrong: u32) -> [u8] {
     for back in 0u32..4 { room.push_all(&text, room.joined(["yield %r", room.decimal(4 - back), "\n}\n"])) }
     room.push_all(&text, "return %r0\n}\n")
   }
+  let last = room.decimal(many - 1)
+  room.push_all(
+    &text,
+    room.joined(["\nfn @shade(%k: u32) -> (u32) effect gpu {\n  %r = call @ask", last, "(%k) -> (u32)\n"]),
+  )
+  room.push_all(&text, "  return %r\n}\n")
   return text.used()
 }
 
@@ -106,7 +112,10 @@ positional fn shapes(m: &Shell.Shell) -> bool {
   let is_same = hold(&m, one != "" and one == all, ["all threads make the steps that one makes"])
   let has_forks = Texts.find(text = one, part = " = switch %k") != none
   let has_blocks = Texts.find(text = one, part = "fn @wide0(%n'0'block: ptr 72)") != none
-  return hold(&m, has_forks and has_blocks, ["which has structs by their address and a `switch`"]) and is_same
+  let last = Texts.find(text = one, part = m.room.joined(["fn @ask", m.room.decimal(many - 1), "("])) else length(one)
+  let is_kept = Texts.find(text = one[last..], part = " = switch %k") == none
+  let has_both = hold(&m, has_forks and has_blocks, ["which has structs by their address and a `switch`"])
+  return hold(&m, is_kept, ["and none of them where a shader goes"]) and has_both and is_same
 }
 
 positional fn finds(m: &Shell.Shell, wrong: u32) -> bool {
