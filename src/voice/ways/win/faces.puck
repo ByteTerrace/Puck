@@ -966,7 +966,30 @@ export positional fn copy(f: &Face, text: [u8]) {
   let _ = unsafe { clip_none(at = user("CloseClipboard")) }
 }
 
-/// Writes what another program has copied to [to] and returns its bytes.
+// Writes the text at the front of [held], which a NUL ends, to [to] and returns its bytes. One that is longer than [to]
+// holds, or is no text, has none.
+positional fn take_text(held: [u16], to: &[u8]) -> u64 {
+  var end: u64 = 0
+  while end < length(held) and held[end] != 0 bound Views.most { end += 1 }
+  let made = Utf16.to_utf8(units = held[0..end] else [], to = &to) else { return 0 }
+  return length(made)
+}
+
+// A text of any length comes whole, also with a letter of two units where the 8000th unit is.
+example {
+  let held = stack([u16; 9001])
+  for i in 0..9000 { held[i] = 'a' }
+  held[7999] = 0xD83D
+  held[8000] = 0xDE00
+  take_text(held, &stack([u8; 65536])) == 9002
+}
+// One that does not fit is nothing.
+example {
+  take_text(['a', 'b', 'c', 'd', 0], &stack([u8; 4])) == 4
+      and take_text(['a', 'b', 'c', 'd', 'e'], &stack([u8; 4])) == 0
+}
+
+/// Writes what another program has copied to [to] and returns its bytes, whole: one that does not fit in [to] gives 0.
 export positional fn paste(f: &Face, to: &[u8]) -> u64 {
   if unsafe { clip_open(at = user("OpenClipboard"), window = f.window) == 0 } { return 0 }
   let own = unsafe { clip_get(at = user("GetClipboardData"), format = 13) }
@@ -974,13 +997,8 @@ export positional fn paste(f: &Face, to: &[u8]) -> u64 {
   if unsafe { own != null } {
     let at_place = unsafe { p1(at = kernel("GlobalLock"), a = own) }
     if unsafe { at_place != null } {
-      var units: u64 = 0
-      for i in 0..8000u64 {
-        if unsafe { load(u16, at_place + 2 * i) == 0 } { break }
-        units = i + 1
-      }
-      let made = unsafe { Utf16.to_utf8(units = view_from_pointer([u16], at_place, units), to = &to) else "" }
-      count = length(made)
+      // One unit more than [to] has bytes is enough to tell that a text does not fit.
+      count = unsafe { take_text(view_from_pointer([u16], at_place, min(length(to), 1 << 30) + 1), &to) }
       let _ = unsafe { u1(at = kernel("GlobalUnlock"), a = own) }
     }
   }
