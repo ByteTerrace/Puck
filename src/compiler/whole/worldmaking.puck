@@ -54,6 +54,7 @@ import Output
 import Pages
 import Pens
 import Pir
+import PirText
 import Polishing
 import Placing
 import Planfaces
@@ -1670,7 +1671,7 @@ positional fn code(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
 positional fn relocate(w: &Maker, m: &Pir.Module, room: &Supplies.Supply, offsets: [u32]) -> bool {
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { return false }
-    if f.stage == .none { continue }
+    // A read can be in a callback that a shader calls. Only the entry has a stage.
     let b = stack(Pir.Body)
     if not Pir.show(of = &m, function = f, to = &b) { return false }
     if not any(for step in b.steps { step.op == .shown }) { continue }
@@ -1699,6 +1700,35 @@ positional fn relocate(w: &Maker, m: &Pir.Module, room: &Supplies.Supply, offset
     if room.short { return false }
   }
   return true
+}
+
+// A lambda reading a fixed atlas alongside moving fields has no stage of its own.
+// The first read must now fetch the atlas base, the second its texel.
+example {
+  let source = """
+  module m
+  push P size 4 {
+    0 now: u32
+  }
+  fn @texel() -> (u32) effect gpu {
+    %base = push P.now: u32
+    %tag = const u32 536870912
+    %address = add.wrap %base, %tag
+    %word = shown %address
+    return %word
+  }
+  """
+  let w = stack(Maker)
+  w.kept.over(stack([u8; 1 << 18]))
+  w.room.open(&w.kept.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = source, to = &m, told = &told, from = &w.kept.source)
+  relocate(&w, &m, &w.room, [0])
+  let f = m.functions.get(0) else { return false }
+  let body = stack(Pir.Body)
+  Pir.show(of = &m, function = f, to = &body)
+  count(for step in body.steps where step.op == .shown) == 2
 }
 
 positional fn fixed_address(c: &Edited.Code, offsets: [u32], add: u32, at: u32) -> bool {
