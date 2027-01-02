@@ -1,12 +1,12 @@
 # The website
 
-The website of Puck: a first page, the workshop, in which the compiler, the [editor](../editor/README.md) and the worlds
-run in the browser, and the sign-in with the setup of an account. All pages are
+The site opens in the Workshop. The compiler, the [editor](../editor/README.md) and the worlds
+run in the browser. The site also handles sign-in and account setup. All pages are
 [interfaces](../../spec/interfaces.md) in Puck, and the sign-in is a Puck program. A few scripts connect them.
 
 | File | Content |
 |---|---|
-| [`SiteHome`](site_home.puck) | the first page, which has no program of its own, and its [pictures](pictures) |
+| [`SiteHome`](site_home.puck) | the world catalog and the stylesheet used by the reference page |
 | [Language reference](../../tools/site/reference.puck) | builds `reference.html` from [the language rules](../../spec/lang.md) with a section index. The text and links work without JavaScript. |
 | [`SiteWorkshop`](site_workshop.puck) | the view of the workshop, over the model of the [panel](../host/web/panel/panel.puck) of `puckc page` |
 | [`names.js`](names.js) | how the scripts write the name of a world, as `SiteNames` does |

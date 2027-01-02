@@ -17,8 +17,10 @@ const named = async () => {
 try {
   await connect();
   await command('Emulation.setDeviceMetricsOverride', { width: 1641, height: 900, deviceScaleFactor: 1, mobile: false });
-  await visit('index.html');
-  assert.equal(await look("document.querySelector('header').getBoundingClientRect().left === document.querySelector('main').getBoundingClientRect().left && document.body.innerText.includes('UEFI')"), true);
+  await command('Page.navigate', { url: new URL('/', home).href });
+  await until('Workshop at the site root', () => look(`location.pathname === '/' && ${source}?.value &&
+    !!document.querySelector('#world canvas')`));
+  assert.equal(await look(`${source}.readOnly || !!document.querySelector('#editing button')?.offsetWidth`), false);
   await visit('reference.html');
   await named();
   for (const word of ['unsafe', 'tick', 'pass', 'world', 'state']) {
