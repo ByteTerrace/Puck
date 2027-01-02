@@ -96,7 +96,7 @@ export struct Drawing {
 export struct Scrolled {
   id: u64 = 0
   by: i32 in 0..=Placements.farthest = 0
-  across: i32 in 0..=Placements.farthest = 0      /// To the right, in a part that is [Styles.Overflow.panned].
+  across: i32 in 0..=Placements.farthest = 0      /// To the right, in a part that is [Styles.Overflow.scroll].
 }
 
 /// What a part wanted or told last, so that each is done once: the numbers of [Parts.show_by] and [Parts.focus_by], and
@@ -318,7 +318,7 @@ positional fn branch(
       let l = one else { continue }
       color = l.color else color
       background = l.background else background
-      border = l.border else border
+      border = l.border_color else border
       if let own = l.sign { sign_color = own }
       shadow = l.shadow else shadow
       underlined = l.underlined else underlined
@@ -500,7 +500,7 @@ positional fn branch(
     }
     // ---- Its content
     var clip = pen.clip
-    if worn.style.overflow != .shown or part.kind == .field or part.kind == .area or part.kind == .pick {
+    if worn.style.overflow != .visible or part.kind == .field or part.kind == .area or part.kind == .pick {
       let edge = px(floor_steps(worn.style.border_width), how)
       let is_field = part.kind == .field or part.kind == .pick
       let front = if is_field then px(it.padding.left, how) else 0
@@ -807,7 +807,7 @@ export positional fn reach_of(
     return (0, clamp(lines * it.line_height - Screens.inside(it).high))
   }
   // The padding scrolls with the content.
-  let is_panned = (screen.worn[i] else Screens.Worn()).style.overflow == .panned
+  let is_panned = (screen.worn[i] else Screens.Worn()).style.overflow == .scroll
   let across = if is_panned then i64(it.inside.x) - Screens.inside(it).wide else 0
   return (clamp(across), clamp(i64(it.inside.y) - Screens.inside(it).high))
 }

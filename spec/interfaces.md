@@ -175,20 +175,23 @@ would move anything else to another place.
 
 ## 5. Layout and styles
 
-The layout model is a subset of CSS, chosen so that every feature has one exact meaning on every target.
+The layout model is a subset of CSS, chosen so that every feature has one exact meaning on every target. A style that
+means what a property of CSS means has its name, with `_` for `-`: `border_radius`, `max_width`, `justify_content`. One with
+another name does something that CSS has no single property for, such as `flow`, `chosen` and `sign`.
 
 | Feature | CSS | Drawn |
 |---|---|---|
 | `flow = .stack` | block layout | as in CSS, without margins |
-| `.row` `.column`, `wraps`, `grows`, `is_rigid` | flexbox | [CSS Flexbox 1, §9](https://www.w3.org/TR/css-flexbox-1/#layout-algorithm) |
-| `.grid`, `columns`, `columns_wide`, `rows_high` | grid with automatic placement | [CSS Grid 1, §8 and §11](https://www.w3.org/TR/css-grid-1/#algo-track-sizing) |
+| `.row` `.column`, `wraps`, `grow`, `is_rigid`, `justify_content`, `align_items`, `align_self` | flexbox | [CSS Flexbox 1, §9](https://www.w3.org/TR/css-flexbox-1/#layout-algorithm) |
+| `.grid`, `columns`, `column_span`, `row_span` | grid with automatic placement | [CSS Grid 1, §8 and §11](https://www.w3.org/TR/css-grid-1/#algo-track-sizing) |
 | `.layers` | one grid cell for all children, each over those before it | the same |
+| `justify_items`, `justify_self` of a grid and of layers | the same | the same |
 | `.shares` with `place_on(.share, …)` | the same, and `position: absolute` with a place and a size in percent | the same, with a line of one pixel between two |
-| `.least` `.most` `.auto`, percentages | `min-content` `max-content` `auto` | [CSS Sizing 3](https://www.w3.org/TR/css-sizing-3/) |
+| `.min_content` `.max_content` `.auto`, percentages | `min-content` `max-content` `auto` | [CSS Sizing 3](https://www.w3.org/TR/css-sizing-3/) |
 | line breaks | the browser | [UAX #14](https://www.unicode.org/reports/tr14/) for the scripts without a dictionary |
-| `overflow = .scrolled` | `overflow: auto` | wheel, keys, and scrolling to the focused part |
-| `hover` `pressed` `chosen` `disabled` | `:hover` `:active` the state attributes `:disabled` | the same order |
-| `Overflow.panned` | `overflow: auto` with room for both scroll bars | both ways, without bars |
+| `overflow = .scroll_y` | `overflow: auto` | wheel, keys, and scrolling to the focused part |
+| `hover` `active` `chosen` `disabled` | `:hover` `:active` the state attributes `:disabled` | the same order |
+| `overflow = .scroll` | `overflow: auto` with room for both scroll bars | both ways, without bars |
 | `place_on` with `Cells` | `position: absolute`, or a least size, in units of `ch` and `lh` | the same grid |
 | `is_overlaid` `sticks` `wave` | invisible text over its picture, `position: sticky`, `text-decoration: wavy` | the same |
 | `sign` `chosen_sign` of a [theme](../src/std/interfaces/signs.puck) | a mask over the color of the text | its lines and areas, sharp at every size |
@@ -198,7 +201,7 @@ The layout model is a subset of CSS, chosen so that every feature has one exact 
 | `arrow_from` of a `summary` | two pictures in the background, whose gray suits light and dark | the same arrow in the quiet color |
 | `ruled` | `box-shadow: inset` | a line of one pixel along the bottom edge, which takes no room |
 | a height in percent of the outermost part | the height of the window | the same |
-| `motion` | `transition`, only without `prefers-reduced-motion` | the same curve, duration and condition, and as in [CSS Transitions 1](https://www.w3.org/TR/css-transitions-1/#reversing) a change that turns around takes only as long back as it came |
+| `transition` | `transition`, only without `prefers-reduced-motion` | the same curve, duration and condition, and as in [CSS Transitions 1](https://www.w3.org/TR/css-transitions-1/#reversing) a change that turns around takes only as long back as it came |
 | `animation` with `keyframes` | `animation` and `@keyframes`, under the same condition. `x`, `y`, `scale` and `turn` become one `transform`. | [CSS Animations 1](https://www.w3.org/TR/css-animations-1/), for the part with all that is in it |
 | `wide` `wider` | `@media (width >= …)`, `@container` in a component | the width of the window |
 | `with_mouse` of `wide` and `wider` | `@media (pointer: fine)` | the same, as the window tells it |
@@ -219,8 +222,8 @@ mark on a dialog lies over the page, for a page within a page. `Faces.offset` le
 - *Visual reordering* (`order`, reversed rows). Reading order, Tab order and visual order are always the same.
 - *States that change sizes.* A `Look` holds only paint, so nothing moves under the pointer and hover needs no layout.
 - *Selectors.* A class belongs to one part. The generated sheet has no specificity conflicts.
-- *Floats, tables, free absolute positions, writing modes, `calc()`.* `layers` covers overlays, with `own` and
-  `own_down` for where a part stands in them, and `place_on` for a place on the grid of a monospaced font.
+- *Floats, tables, free absolute positions, writing modes, `calc()`.* `layers` covers overlays, with
+  `justify_self` and `align_self` for where a part stands in them, and `place_on` for a place on the grid of a monospaced font.
 
 **Checked at build time** ([`Reviews`](../src/std/interfaces/reviews.puck)). The tool refuses to write a page with a
 control without a name, a field without a label, a missing or second `h1`, a skipped heading level, an unsafe link, text

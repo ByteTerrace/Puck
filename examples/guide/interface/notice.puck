@@ -26,14 +26,14 @@ export enum Class: u8 { page = 0 save = 1 notice = 2 leaving = 3 dot = 4 }
 positional fn notice(animation: Styles.Animation) -> Styles.Style {
   return Styles.Style(
     flow = .row,
-    align = .center,
+    align_items = .center,
     gap = .rem(0.75),
-    own = .start,
+    align_self = .start,
     padding = Styles.sides(.rem(0.75), .rem(1.25)),
     background = .raised,
-    border = .line,
+    border_color = .line,
     border_width = 1,
-    round = .rem(0.75),
+    border_radius = .rem(0.75),
     shadow = .high,
     animation = animation,
   )
@@ -41,13 +41,13 @@ positional fn notice(animation: Styles.Animation) -> Styles.Style {
 export const styles: [Styles.Style; Class] = [
   page = Styles.Style(flow = .column, gap = .rem(1.5), padding = Styles.all(.rem(2))),
   save = Styles.Style(
-    own = .start,
+    align_self = .start,
     padding = Styles.sides(.rem(0.625), .rem(1.25)),
     color = .on_accent,
     background = .accent,
-    round = .rem(0.5),
+    border_radius = .rem(0.5),
     hover = Styles.Look(background = .accent_strong, lift = 1),
-    motion = .quick,
+    transition = .quick,
   ),
   notice = notice(Styles.Animation(name = comes, duration = 320, ease = .cubic_bezier((0.2, 0.9, 0.3, 1.2)))),
   leaving = notice(Styles.Animation(name = leaves, duration = leaves_in, ease = .ease_in, fill = .forwards)),
@@ -55,7 +55,7 @@ export const styles: [Styles.Style; Class] = [
     width = .rem(0.5),
     height = .rem(0.5),
     background = .accent,
-    round = .rem(0.25),
+    border_radius = .rem(0.25),
     animation = Styles.Animation(name = beats, duration = 900, ease = .ease_in_out, count = 0),
   )
 ]

@@ -42,12 +42,12 @@ export enum Size {
   auto
   steps(i32 in 0..=farthest)
   percent(fixed64 in 0..=1000)
-  least                /// The narrowest width that its content allows: `min-content`.
-  most                 /// The width of its content without line breaks: `max-content`.
+  min_content          /// The narrowest width that its content allows: `min-content`.
+  max_content          /// The width of its content without line breaks: `max-content`.
 }
 
 /// The distribution of children along the main axis of a row or column, or of the tracks in a grid.
-export enum Spread: u8 { start = 0 center = 1 end = 2 between = 3 around = 4 evenly = 5 }
+export enum Justify: u8 { start = 0 center = 1 end = 2 between = 3 around = 4 evenly = 5 }
 
 /// The alignment of a box across its row or column, or in its grid cell.
 export enum Align: u8 { stretch = 0 start = 1 center = 2 end = 3 }
@@ -57,10 +57,10 @@ export enum Track {
   auto
   steps(i32 in 0..=farthest)
   percent(fixed64 in 0..=1000)
-  least
-  most
+  min_content
+  max_content
   /// A share of the free space, but never less than its content: `1fr`.
-  part(fixed64 in 0..=1000)
+  fr(fixed64 in 0..=1000)
   /// A share of the free space, regardless of its content: `minmax(0, 1fr)`.
   share(fixed64 in 0..=1000)
 }
@@ -90,22 +90,23 @@ export struct Item {
   end: u32 = 0                                /// The index after its last descendant.
   flow: Flow = .stack
   wraps: bool = false                         /// Whether a full row continues on the next line.
-  spread: Spread = .start
-  align: Align = .stretch                     /// The alignment of its children across the main axis.
-  across: Align = .stretch                    /// The horizontal alignment of its children in the cells of a grid.
-  lines: Spread? = none                       /// The distribution of lines in a wrapping row. `none` stretches them.
-  own: Align? = none                          /// Its own alignment, instead of [align] of the parent.
-  own_across: Align? = none
+  justify_content: Justify = .start
+  align_items: Align = .stretch                     /// The alignment of its children across the main axis.
+  /// The horizontal alignment of its children in the cells of a grid.
+  justify_items: Align = .stretch
+  lines: Justify? = none                      /// The distribution of lines in a wrapping row. `none` stretches them.
+  align_self: Align? = none                          /// Its own alignment, instead of [align_items] of the parent.
+  justify_self: Align? = none
   is_centered: bool = false                   /// In a stack or column: whether it is centered horizontally.
   width: Size = .auto
   height: Size = .auto
-  least_width: Size = .auto
-  least_height: Size = .auto
-  most_width: Size = .auto                    /// `auto` for no limit.
-  most_height: Size = .auto
+  min_width: Size = .auto
+  min_height: Size = .auto
+  max_width: Size = .auto                    /// `auto` for no limit.
+  max_height: Size = .auto
   basis: Size = .auto
-  grows: fixed64 in 0..=1000 = 0
-  shrinks: fixed64 in 0..=1000 = 1
+  grow: fixed64 in 0..=1000 = 0
+  shrink: fixed64 in 0..=1000 = 1
   padding: Sides
   border: Sides
   gap: i32x2 in 0..=farthest = i32x2(0)       /// The space between columns and between rows.
@@ -115,8 +116,8 @@ export struct Item {
   more_rows: Track = .auto                    /// The size of the rows after those in [rows].
   column: u32 in 0..=most_tracks = 0          /// Its first column, counted from 1, or 0 for automatic placement.
   line: u32 in 0..=most_tracks = 0            /// Its first row, in the same way.
-  columns_wide: u32 in 0..=most_tracks = 1
-  rows_high: u32 in 0..=most_tracks = 1
+  column_span: u32 in 0..=most_tracks = 1
+  row_span: u32 in 0..=most_tracks = 1
   words: u32 = 0                              /// The indices of its first word and after its last.
   past_words: u32 = 0
   line_height: i32 = 0                        /// The height of a line of its text.
@@ -242,14 +243,14 @@ positional fn held(size: i64, low: i32, high: i32, frame: i32) -> i32 in 0..=far
 // Returns a declared width, including `min-content` and `max-content`, or [nothing].
 positional fn width_of(it: &Item, size: Size, of: i32) -> i32 in -1..=farthest {
   return match size {
-    least { capped(it.narrow) }
-    most { capped(it.broad) }
+    min_content { capped(it.narrow) }
+    max_content { capped(it.broad) }
     else { asked_for(size, of) }
   }
 }
 
 positional fn limited(it: &Item, wide: i64, of: i32) -> i32 in 0..=farthest {
-  return held(wide, width_of(&it, it.least_width, of), width_of(&it, it.most_width, of), frame_wide(&it))
+  return held(wide, width_of(&it, it.min_width, of), width_of(&it, it.max_width, of), frame_wide(&it))
 }
 
 // Returns the declared height of a box within its limits, or [nothing].
@@ -259,7 +260,7 @@ positional fn height_of(it: &Item, of: i32) -> i32 in -1..=farthest {
 }
 
 positional fn tall(it: &Item, high: i64, of: i32) -> i32 in 0..=farthest {
-  return held(high, asked_for(it.least_height, of), asked_for(it.most_height, of), frame_high(&it))
+  return held(high, asked_for(it.min_height, of), asked_for(it.max_height, of), frame_high(&it))
 }
 
 // Returns what a box contributes to the min-content and max-content width of its parent. A percentage of an unknown
@@ -278,11 +279,11 @@ positional fn gives_in_row(it: &Item) -> i32x2 in 0..=farthest {
   let basis = width_of(&it, it.basis, nothing)
   if basis < 0 { return by }
   let base = i32x2(max(basis, frame_wide(&it)))
-  let below = if it.grows == 0 then min(by, base) else by
-  let both = if it.shrinks == 0 then max(below, base) else below
+  let below = if it.grow == 0 then min(by, base) else by
+  let both = if it.shrink == 0 then max(below, base) else below
   // Its content still sets a minimum width, unless declared otherwise.
   let own = width_of(&it, it.width, nothing)
-  let floor_by = if it.clips or it.least_width != .auto then 0
+  let floor_by = if it.clips or it.min_width != .auto then 0
       else if own >= 0 then min(it.narrow, own)
       else i32(it.narrow)
   return (limited(&it, max(both.x, floor_by), nothing), limited(&it, max(both.y, floor_by), nothing))
@@ -412,8 +413,8 @@ positional fn widths(items: &[Item], words: [Word], lanes: &[Lane], run: &Run, n
       if not items[n].wraps { low = sat(low + gaps) }
     }
     grid {
-      low = grid_width(items, words, lanes, &run, n, .least)
-      high = grid_width(items, words, lanes, &run, n, .most)
+      low = grid_width(items, words, lanes, &run, n, .min_content)
+      high = grid_width(items, words, lanes, &run, n, .max_content)
     }
   }
   let it = &items[n]
@@ -514,8 +515,8 @@ positional fn settle(
   let room = capped(i64(wide) - frame_wide(&it))
   let inner: i32 in -1..=farthest = if high >= 0 then capped(i64(high) - frame) else nothing
   // The minimum and maximum height of the content, for a box without a given height.
-  let low = capped(i64(max(asked_for(it.least_height, of), 0)) - frame)
-  let limit = asked_for(it.most_height, of)
+  let low = capped(i64(max(asked_for(it.min_height, of), 0)) - frame)
+  let limit = asked_for(it.max_height, of)
   let most: i32 in -1..=farthest = if limit >= 0 then capped(i64(limit) - frame) else nothing
   // The height that percentages in this box refer to.
   let sure = if final and it.is_loose then nothing else inner
@@ -605,7 +606,7 @@ const most_pull: i128 = i128(most_weight) * farthest
 // Returns the weight of a child when space is distributed: its factor, and for shrinking also multiplied by its size,
 // so that a small child does not disappear first.
 positional fn pull(it: &Item, grows: bool, wide: bool) -> i128 in 0..=most_pull {
-  let by: i64 in 0..=most_weight = clamp(floor((if grows then it.grows else it.shrinks) * 1048576))
+  let by: i64 in 0..=most_weight = clamp(floor((if grows then it.grow else it.shrink) * 1048576))
   if grows { return by }
   let content = clamp(i64(it.main) - (if wide then frame_wide(&it) else frame_high(&it)), 0, farthest)
   return i128(by) * content
@@ -631,7 +632,7 @@ positional fn share_out(items: &[Item], from: u32, past: u32, line: u32, inner: 
   c = child(items, from, past)
   while c < length(items) bound most_items {
     let it = &items[c]
-    let by = if grows then it.grows else it.shrinks
+    let by = if grows then it.grow else it.shrink
     it.is_frozen = it.row_at != line or by == 0 or (if grows then it.main > it.target else it.main < it.target)
     c = child(items, items[c].end, past)
   }
@@ -648,7 +649,7 @@ positional fn share_out(items: &[Item], from: u32, past: u32, line: u32, inner: 
       if it.row_at == line { left = sat(left - (if it.is_frozen then it.target else it.main)) }
       if not it.is_frozen {
         is_any = true
-        plain = sat(plain + i64(floor((if grows then it.grows else it.shrinks) * 1048576)))
+        plain = sat(plain + i64(floor((if grows then it.grow else it.shrink) * 1048576)))
         pulls = sat(pulls + pull(&it, grows, wide))
       }
       c = child(items, items[c].end, past)
@@ -696,7 +697,7 @@ positional fn part_of(left: i64 in -(1 << 48)..=1 << 48, own: i128 in 0..=most_p
 
 // Returns the start of the first of [many] objects, and the additional space between two of them, if [left] steps are
 // free.
-positional fn spread_out(how: Spread, left: i64, many: u32) -> i64x2 {
+positional fn spread_out(how: Justify, left: i64, many: u32) -> i64x2 {
   let free = max(left, 0)
   return match how {
     start { (0, 0) }
@@ -750,9 +751,9 @@ positional fn settle_row(
     let frame = frame_wide(&it)
     let own = width_of(&it, it.width, room)
     let basis = width_of(&it, it.basis, room)
-    let limit = width_of(&it, it.most_width, room)
+    let limit = width_of(&it, it.max_width, room)
     let high: i32 = if limit >= 0 then max(limit, frame) else nothing
-    var low: i32 = width_of(&it, it.least_width, room)
+    var low: i32 = width_of(&it, it.min_width, room)
     if low < 0 {
       // Unless declared otherwise, a box that does not clip is never narrower than its content.
       low = if it.clips then 0 else if own >= 0 then min(it.narrow, own) else it.narrow
@@ -806,7 +807,7 @@ positional fn settle_row(
   if not final { return capped(all) }
   // Free height goes to the lines, or between them.
   let left = sat(whole - all)
-  let lines: Spread? = items[n].lines
+  let lines: Justify? = items[n].lines
   let between = if let how = lines then spread_out(how, left, last_line + 1) else i64x2(0)
   let more = if lines == none and wraps then max(left, 0) / (i64(last_line) + 1) else 0
   var y = between.x
@@ -824,12 +825,12 @@ positional fn settle_row(
       c = child(items, items[c].end, past)
     }
     let free = sat(i64(room) - used - max(i64(many) - 1, 0) * gap.x)
-    let by = spread_out(items[n].spread, free, many)
+    let by = spread_out(items[n].justify_content, free, many)
     var x = by.x
     c = first
     while c < length(items) bound most_items {
       if items[c].row_at == line {
-        let how = items[c].own else items[n].align
+        let how = items[c].align_self else items[n].align_items
         let own = height_of(&items[c], sure)
         let given = if how == .stretch and own < 0 then i32(tall(&items[c], high, sure)) else own
         let took = settle(items, words, lanes, &run, c, items[c].target, given, sure, true) else too_deep(&run)
@@ -860,7 +861,7 @@ positional fn settle_column(
   let first = child(items, n + 1, past)
   if first >= length(items) { return 0 }
   let gap = items[n].gap.y
-  let align = items[n].align
+  let align = items[n].align_items
   var many: u32 in 0..=most_items = 0
   var all: i64 = 0
   var c = first
@@ -869,9 +870,9 @@ positional fn settle_column(
     let frame = frame_high(&items[c])
     let own = height_of(&items[c], sure)
     let basis = asked_for(items[c].basis, sure)
-    let limit = asked_for(items[c].most_height, sure)
+    let limit = asked_for(items[c].max_height, sure)
     let high: i32 = if limit >= 0 then max(limit, frame) else nothing
-    var low: i32 = asked_for(items[c].least_height, sure)
+    var low: i32 = asked_for(items[c].min_height, sure)
     var content: i32 = 0
     if (basis < 0 and own < 0) or (low < 0 and not items[c].clips) {
       // The height of the content, regardless of any declared height.
@@ -901,7 +902,7 @@ positional fn settle_column(
     used = sat(used + items[c].target)
     c = child(items, items[c].end, past)
   }
-  let by = spread_out(items[n].spread, sat(whole - used), many)
+  let by = spread_out(items[n].justify_content, sat(whole - used), many)
   var y = by.x
   c = first
   while c < length(items) bound most_items {
@@ -910,7 +911,7 @@ positional fn settle_column(
         and asked_for(items[c].basis, sure) < 0
         and (items[c].basis != .auto or height_of(&items[c], sure) < 0)
     let took = settle(items, words, lanes, &run, c, wide, items[c].target, sure, true) else too_deep(&run)
-    let how = if items[c].is_centered then .center else (items[c].own else align)
+    let how = if items[c].is_centered then .center else (items[c].align_self else align)
     put(items, n, c, beside(how, i64(room) - wide), y)
     y = sat(y + took + gap + by.y)
     c = child(items, items[c].end, past)
@@ -920,7 +921,7 @@ positional fn settle_column(
 
 // Returns the width of a child of a column: the available width, or that of its content.
 positional fn across_width(align: Align, it: &Item, room: i32) -> i32 in 0..=farthest {
-  let how = it.own else align
+  let how = it.align_self else align
   return if how == .stretch and not it.is_centered then filled(&it, room, room) else fitted(&it, room, room)
 }
 
@@ -935,17 +936,17 @@ positional fn content_height(
   wide: i32,
   of: i32,
 ) -> i32 in 0..=farthest depth 4 * deepest bound greatest(u32) where c < length(items) {
-  let low = items[c].least_height
-  let high = items[c].most_height
+  let low = items[c].min_height
+  let high = items[c].max_height
   if low == .auto and high == .auto {
     return settle(items, words, lanes, &run, c, wide, nothing, of, false) else too_deep(&run)
   }
-  items[c].least_height = .auto
-  items[c].most_height = .auto
+  items[c].min_height = .auto
+  items[c].max_height = .auto
   items[c].measured = i32x2(nothing)
   let took = settle(items, words, lanes, &run, c, wide, nothing, of, false) else too_deep(&run)
-  items[c].least_height = low
-  items[c].most_height = high
+  items[c].min_height = low
+  items[c].max_height = high
   // Discard this result, because it ignores the limits.
   items[c].measured = i32x2(nothing)
   return took
@@ -1013,8 +1014,8 @@ positional fn seat(
       let it = &items[c]
       let kind: u32 = if it.line > 0 and it.column > 0 then 0 else if it.line > 0 then 1 else 2
       if kind == turn {
-        let wide = min(max(it.columns_wide, 1), columns)
-        let high = max(it.rows_high, 1)
+        let wide = min(max(it.column_span, 1), columns)
+        let high = max(it.row_span, 1)
         let mask: u64 = Bits.low_mask(count = wide)
         if it.line > 0 { row = it.line - 1 column = 0 }
         if it.column > 0 {
@@ -1052,13 +1053,13 @@ positional fn seat(
 
 // Whether the minimum size of a track depends on its content, and whether the track takes a share of the free space.
 positional fn is_by_content(t: Track) -> bool {
-  return match t { auto, least, most { true } part(_) { true } else { false } }
+  return match t { auto, min_content, max_content { true } fr(_) { true } else { false } }
 }
 positional fn is_shared(t: Track) -> bool {
-  return match t { part(_) { true } share(_) { true } else { false } }
+  return match t { fr(_) { true } share(_) { true } else { false } }
 }
 positional fn shares_of(t: Track) -> i64 in 0..=most_weight {
-  return match t { part(f) { clamp(floor(f * 1048576)) } share(f) { clamp(floor(f * 1048576)) } else { 0 } }
+  return match t { fr(f) { clamp(floor(f * 1048576)) } share(f) { clamp(floor(f * 1048576)) } else { 0 } }
 }
 
 // The input for sizing the tracks of a grid along one axis.
@@ -1121,7 +1122,7 @@ positional fn ask_all(items: &[Item], words: [Word], lanes: &[Lane], run: &Run, 
       it.target = by.y
       let bare = if width_of(&it, it.width, nothing) >= 0 then by.x else limited(&it, 0, nothing)
       it.main_and = bare
-      it.low = if it.least_width != .auto or it.clips then bare else by.x
+      it.low = if it.min_width != .auto or it.clips then bare else by.x
     } else {
       let wide = area_width(items, lanes, n, c, columns)
       let own = height_of(&items[c], nothing)
@@ -1132,7 +1133,7 @@ positional fn ask_all(items: &[Item], words: [Word], lanes: &[Lane], run: &Run, 
       it.target = took
       let bare: i32 = if own < 0 then tall(&it, 0, nothing) else took
       it.main_and = bare
-      it.low = if it.clips or it.least_height != .auto then bare else took
+      it.low = if it.clips or it.min_height != .auto then bare else took
     }
     c = child(items, items[c].end, past)
   }
@@ -1147,8 +1148,8 @@ positional fn area_width(
   columns: u32,
 ) -> i32 in 0..=farthest where n < length(items) and c < length(items) {
   let it = &items[c]
-  let cell = area_of(lanes, u64(columns) + it.column_at, max(it.columns_wide, 1))
-  let how = it.own_across else items[n].across
+  let cell = area_of(lanes, u64(columns) + it.column_at, max(it.column_span, 1))
+  let how = it.justify_self else items[n].justify_items
   return if how == .stretch then filled(&it, cell.y, cell.y) else fitted(&it, cell.y, cell.y)
 }
 
@@ -1176,7 +1177,7 @@ positional fn size_lanes(items: [Item], lanes: &[Lane], n: u32, s: Sizing) -> i6
     var widest: u32 = 1
     var c = child(items, n + 1, past)
     while c < length(items) bound most_items {
-      widest = max(widest, max(if s.is_across then items[c].columns_wide else items[c].rows_high, 1))
+      widest = max(widest, max(if s.is_across then items[c].column_span else items[c].row_span, 1))
       c = child(items, items[c].end, past)
     }
     for span in 1..=widest + 1 bound most_tracks + 1 {
@@ -1185,7 +1186,7 @@ positional fn size_lanes(items: [Item], lanes: &[Lane], n: u32, s: Sizing) -> i6
         for i in from..end { lanes[i].extra = 0 }
         c = child(items, n + 1, past)
         while c < length(items) bound most_items {
-          let wide = max(if s.is_across then items[c].columns_wide else items[c].rows_high, 1)
+          let wide = max(if s.is_across then items[c].column_span else items[c].row_span, 1)
           let at = u64(from) + (if s.is_across then items[c].column_at else items[c].row_at)
           if at < end {
             let last = min(at + wide, end)
@@ -1212,7 +1213,7 @@ positional fn size_lanes(items: [Item], lanes: &[Lane], n: u32, s: Sizing) -> i6
   for i in from..end { if lanes[i].limit == none { lanes[i].limit = lanes[i].base } }
   // Distribute the free space evenly among all tracks below their limits.
   var all = sat(sum_lanes(lanes, from, end) + gaps)
-  let is_most = s.how == .most
+  let is_most = s.how == .max_content
   for _ in from..end {
     let left = sat(s.room - all)
     if s.room < 0 and not is_most { break }
@@ -1236,7 +1237,8 @@ positional fn size_lanes(items: [Item], lanes: &[Lane], n: u32, s: Sizing) -> i6
   all = sat(sum_lanes(lanes, from, end) + gaps)
   // With the default `normal`, `auto` tracks stretch into the space that is still free.
   let whole = if s.room >= 0 then s.room else s.low
-  let how: Spread? = if s.is_across then (if items[n].spread == .start then none else items[n].spread)
+  let how: Justify? = if s.is_across
+      then (if items[n].justify_content == .start then none else items[n].justify_content)
       else items[n].lines
   if s.how == .auto and whole > all and how == none {
     let many = count(for i in from..end where lanes[i].kind == .auto)
@@ -1265,10 +1267,14 @@ positional fn sum_lanes(lanes: [Lane], from: u32, end: u32) -> i64 where end <= 
 positional fn takes(lane: Lane, stage: Stage, how: Track) -> bool {
   return match stage {
     minimum { is_by_content(lane.kind) }
-    least_floor { lane.kind == .least or lane.kind == .most or (how != .auto and is_by_content(lane.kind)) }
-    most_floor { lane.kind == .most or (how == .most and is_by_content(lane.kind) and lane.kind != .least) }
-    least_limit { lane.kind == .least or lane.kind == .most or lane.kind == .auto }
-    most_limit { lane.kind == .most or lane.kind == .auto }
+    least_floor {
+      lane.kind == .min_content or lane.kind == .max_content or (how != .auto and is_by_content(lane.kind))
+    }
+    most_floor {
+      lane.kind == .max_content or (how == .max_content and is_by_content(lane.kind) and lane.kind != .min_content)
+    }
+    least_limit { lane.kind == .min_content or lane.kind == .max_content or lane.kind == .auto }
+    most_limit { lane.kind == .max_content or lane.kind == .auto }
   }
 }
 
@@ -1371,7 +1377,7 @@ positional fn share_lanes(
   end: u32,
   gaps: i64,
 ) where n < length(items) and end <= length(lanes) {
-  if not any(for i in from..end { shares_of(lanes[i].kind) > 0 }) or s.how == .least { return }
+  if not any(for i in from..end { shares_of(lanes[i].kind) > 0 }) or s.how == .min_content { return }
   var room: i64 = s.room
   if s.room < 0 {
     // The space is unknown. One share is as large as the lane or child that requires the most per share.
@@ -1384,7 +1390,7 @@ positional fn share_lanes(
     let past = u32(min(items[n].end, length(items)))
     var c = child(items, n + 1, past)
     while c < length(items) bound most_items {
-      let wide = max(if s.is_across then items[c].columns_wide else items[c].rows_high, 1)
+      let wide = max(if s.is_across then items[c].column_span else items[c].row_span, 1)
       let at = u64(from) + (if s.is_across then items[c].column_at else items[c].row_at)
       if at < end {
         let last = min(at + wide, end)
@@ -1510,11 +1516,11 @@ positional fn settle_grid(
     let past = u32(min(items[n].end, length(items)))
     var c = child(items, n + 1, past)
     while c < length(items) bound most_items {
-      let x = area_of(lanes, u64(across) + items[c].column_at, max(items[c].columns_wide, 1))
-      let y = area_of(lanes, u64(along) + items[c].row_at, max(items[c].rows_high, 1))
+      let x = area_of(lanes, u64(across) + items[c].column_at, max(items[c].column_span, 1))
+      let y = area_of(lanes, u64(along) + items[c].row_at, max(items[c].row_span, 1))
       let wide = area_width(items, lanes, n, c, across)
-      let how = items[c].own else items[n].align
-      let how_across = items[c].own_across else items[n].across
+      let how = items[c].align_self else items[n].align_items
+      let how_across = items[c].justify_self else items[n].justify_items
       let own = height_of(&items[c], y.y)
       let given = if how == .stretch and own < 0 then i32(tall(&items[c], y.y, y.y)) else own
       let took = settle(items, words, lanes, &run, c, wide, given, y.y, true) else too_deep(&run)
@@ -1567,8 +1573,8 @@ example {
   let p = stack(over(&room))
   box(p = &p, of = Item(flow = .row, gap = (10 * step, 0)))
   box(p = &p, of = Item(width = .steps(100 * step), height = .steps(20 * step)))
-  box(p = &p, of = Item(height = .steps(40 * step), grows = 1))
-  box(p = &p, of = Item(grows = 3))
+  box(p = &p, of = Item(height = .steps(40 * step), grow = 1))
+  box(p = &p, of = Item(grow = 3))
   place(page = &p, wide = 520 * step, high = none)
   is_at(p = p, n = 0, x = 0, y = 0, wide = 520, high = 40)
   is_at(p = p, n = 1, x = 0, y = 0, wide = 100, high = 20)
@@ -1583,7 +1589,7 @@ example {
   let room = stack(Room(8, 8, 8))
   let p = stack(over(&room))
   box(p = &p, of = Item(flow = .grid, gap = (10 * step, 10 * step), columns = .fill(100 * step)))
-  for i in 0..3 { box(p = &p, of = Item(least_height = .steps((i32(i) + 1) * 10 * step))) }
+  for i in 0..3 { box(p = &p, of = Item(min_height = .steps((i32(i) + 1) * 10 * step))) }
   place(page = &p, wide = 230 * step, high = none)
   is_at(p = p, n = 1, x = 0, y = 0, wide = 110, high = 20)
   is_at(p = p, n = 2, x = 120, y = 0, wide = 110, high = 20)
@@ -1613,8 +1619,8 @@ property(a: u32 in 0..=300, b: u32 in 0..=300, wide: u32 in 0..=600, grows: bool
   let room = stack(Room(8, 8, 8))
   let p = stack(over(&room))
   box(p = &p, of = Item(flow = .row, wraps = true))
-  box(p = &p, of = Item(width = .steps(i32(a) * step), height = .steps(step), grows = if grows then 1 else 0))
-  box(p = &p, of = Item(width = .steps(i32(b) * step), height = .steps(step), grows = if grows then 1 else 0))
+  box(p = &p, of = Item(width = .steps(i32(a) * step), height = .steps(step), grow = if grows then 1 else 0))
+  box(p = &p, of = Item(width = .steps(i32(b) * step), height = .steps(step), grow = if grows then 1 else 0))
   place(page = &p, wide = i32(wide) * step, high = none)
   let one = room.items[1]
   let two = room.items[2]
@@ -1628,8 +1634,8 @@ fn some_size(from: &SplitMix64.Stream) -> Size {
   return match from.next_below(8) {
     0 { .steps(i32(from.next_below(200)) * step) }
     1 { .percent(fixed64(from.next_below(120))) }
-    2 { .least }
-    3 { .most }
+    2 { .min_content }
+    3 { .max_content }
     else { .auto }
   }
 }
@@ -1638,9 +1644,9 @@ fn some_track(from: &SplitMix64.Stream) -> Track {
   return match from.next_below(7) {
     0 { .steps(i32(from.next_below(150)) * step) }
     1 { .percent(fixed64(from.next_below(60))) }
-    2 { .least }
-    3 { .most }
-    4 { .part(fixed64(from.next_below(4)) / 2) }
+    2 { .min_content }
+    3 { .max_content }
+    4 { .fr(fixed64(from.next_below(4)) / 2) }
     5 { .share(fixed64(1 + from.next_below(3))) }
     else { .auto }
   }
@@ -1656,7 +1662,7 @@ fn some_tracks(from: &SplitMix64.Stream) -> Tracks {
 }
 
 const aligns: [Align] = [.stretch, .start, .center, .end]
-const spreads: [Spread] = [.start, .center, .end, .between, .around, .evenly]
+const spreads: [Justify] = [.start, .center, .end, .between, .around, .evenly]
 const flows: [Flow] = [.stack, .row, .column, .grid, .row, .grid, .text, .gone]
 
 // Twelve boxes, some nested, with random properties.
@@ -1674,30 +1680,30 @@ fn some_page(p: &Page, from: &SplitMix64.Stream) {
       end = if n == 0 then 12 else if has_some then n + 5 else n + 1,
       flow = if has_some and (picked == .text or picked == .gone) then .row else picked,
       wraps = from.next_below(2) == 0,
-      spread = spreads[from.next_below(6)],
-      align = aligns[from.next_below(4)],
-      across = aligns[from.next_below(4)],
+      justify_content = spreads[from.next_below(6)],
+      align_items = aligns[from.next_below(4)],
+      justify_items = aligns[from.next_below(4)],
       width = some_size(from = &from),
       height = some_size(from = &from),
-      least_width = if from.next_below(4) == 0 then some_size(from = &from) else .auto,
-      most_width = if from.next_below(4) == 0 then some_size(from = &from) else .auto,
-      least_height = if from.next_below(4) == 0 then some_size(from = &from) else .auto,
-      most_height = if from.next_below(4) == 0 then some_size(from = &from) else .auto,
+      min_width = if from.next_below(4) == 0 then some_size(from = &from) else .auto,
+      max_width = if from.next_below(4) == 0 then some_size(from = &from) else .auto,
+      min_height = if from.next_below(4) == 0 then some_size(from = &from) else .auto,
+      max_height = if from.next_below(4) == 0 then some_size(from = &from) else .auto,
       basis = some_size(from = &from),
-      grows = fixed64(from.next_below(5)) / 2,
-      shrinks = fixed64(from.next_below(3)),
+      grow = fixed64(from.next_below(5)) / 2,
+      shrink = fixed64(from.next_below(3)),
       gap = (i32(from.next_below(20)) * step, i32(from.next_below(20)) * step),
       clips = from.next_below(4) == 0,
       columns = some_tracks(from = &from),
       rows = some_tracks(from = &from),
       more_rows = some_track(from = &from),
-      columns_wide = 1 + from.next_below(3),
-      rows_high = 1 + from.next_below(2),
+      column_span = 1 + from.next_below(3),
+      row_span = 1 + from.next_below(2),
       line_height = 20 * step,
     )
     it.is_centered = from.next_below(4) == 0
-    if from.next_below(3) == 0 { it.own = aligns[from.next_below(4)] }
-    if from.next_below(3) == 0 { it.own_across = aligns[from.next_below(4)] }
+    if from.next_below(3) == 0 { it.align_self = aligns[from.next_below(4)] }
+    if from.next_below(3) == 0 { it.justify_self = aligns[from.next_below(4)] }
     if from.next_below(3) == 0 { it.lines = spreads[from.next_below(6)] }
     if from.next_below(3) == 0 {
       it.padding = Sides(i32(from.next_below(9)) * step, i32(from.next_below(9)) * step, step, 2 * step)

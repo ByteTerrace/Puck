@@ -32,7 +32,7 @@ export enum Fault {
   inline_in_a_stack
   gap_in_a_stack         /// A stack or layers have a gap, which has no effect.
   wraps_in_a_column      /// Only a row can wrap.
-  down_in_no_layers      /// [Styles.Style.own_down] has an effect only in layers.
+  across_in_no_grid      /// [Styles.Style.justify_self] has an effect only in a grid or in layers.
   no_keyframes           /// An animation has a name that no [Styles.Keyframe] has, so nothing moves.
   details_in_a_row       /// Details have a flow other than a stack, which browsers lay out in different ways.
   not_one_field          /// A label contains no control and no slot, or more than one control.
@@ -92,7 +92,7 @@ export positional fn said(of: Fault) -> [u8] {
     inline_in_a_stack { "put this into a row or a column: in a stack a browser puts it into a line of text" }
     gap_in_a_stack { "a gap does nothing in a stack or in layers: use a column" }
     wraps_in_a_column { "only a row wraps" }
-    down_in_no_layers { "`own_down` does nothing here: it is for a part in layers" }
+    across_in_no_grid { "`justify_self` does nothing here: it is for a part of a grid or of layers" }
     no_keyframes { "its animation has a name that no keyframe has" }
     details_in_a_row { "details are a stack: put what they hold into a column of its own" }
     same_key { "two parts of this list have the same key" }
@@ -103,7 +103,7 @@ export positional fn said(of: Fault) -> [u8] {
 
 struct Worn {
   color: Styles.Paint = .text behind: Styles.Paint = .page size: fixed64 = Styles.text_size weight: u16 = 400
-  blanks: Styles.Blanks = .joined
+  blanks: Styles.WhiteSpace = .normal
   past: u32 = 0 at: u32 = 0
   /// Whether screen readers leave it out. Text in no color has a use only there, to put a line or a background under
   /// letters that another part shows.
@@ -250,12 +250,14 @@ export fn check(
     if part.kind == .pick and part.has_class and steps_of(s.padding.right) < arrow {
       tell(fault = .under_the_arrow, part = i)
     }
-    if s.own_down != none and not Styles.is_layered(parent_style.flow) { tell(fault = .down_in_no_layers, part = i) }
+    if s.justify_self != none and parent_style.flow != .grid and not Styles.is_layered(parent_style.flow) {
+      tell(fault = .across_in_no_grid, part = i)
+    }
     if (parent.kind == .list or parent.kind == .steps) and i > 0 and part.kind != .item {
       tell(fault = .not_an_item, part = i)
     }
-    let blanks = s.blanks else up.blanks
-    if part.kind != .area and blanks == .joined {
+    let blanks = s.white_space else up.blanks
+    if part.kind != .area and blanks == .normal {
       if any(for c in text { c == '\n' }) { tell(fault = .line_break, part = i) }
     }
     if part.has_event and not is_live { tell(fault = .nobody_hears, part = i) }
@@ -270,14 +272,14 @@ export fn check(
     worn.is_decoration = up.is_decoration or part.is_decoration
     worn.color = s.color else up.color
     if s.background != .clear { worn.behind = s.background }
-    if let size = s.size {
+    if let size = s.font_size {
       worn.size = match size { px(n) { n } rem(n) { min(n * Styles.text_size, 100000) } else { up.size } }
     }
-    if let weight = s.weight { worn.weight = u16(weight) }
+    if let weight = s.font_weight { worn.weight = u16(weight) }
     if (text != "" or part.hint.bytes != 0) and not (worn.is_decoration and worn.color == .clear) {
       let least: u32 = if worn.size >= 24 or (worn.size >= 18.66 and worn.weight >= 700) then 300 else 450
       var is_plain = true
-      for look in stack([none, s.hover, s.pressed, s.chosen]) {
+      for look in stack([none, s.hover, s.active, s.chosen]) {
         if look == none and not is_plain { continue }
         is_plain = false
         let color = if let l = look then (l.color else worn.color) else worn.color

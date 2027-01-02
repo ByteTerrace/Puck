@@ -6,7 +6,7 @@
 ///     export enum Class: u8 { page = 0 card = 1 primary = 2 }
 ///     export const styles: [Styles.Style; Class] = [
 ///       page = Styles.Style(flow = .column, gap = .rem(2), padding = Styles.all(.rem(2))),
-///       card = Styles.Style(background = .surface, round = .px(12)),
+///       card = Styles.Style(background = .surface, border_radius = .px(12)),
 ///       primary = Styles.Style(
 ///         background = .accent,
 ///         color = .on_accent,
@@ -31,9 +31,9 @@ export enum Length {
   /// A percentage of the containing box.
   percent(fixed64 in 0..=1000)
   /// The narrowest width that the content allows.
-  least
+  min_content
   /// The width of the content without line breaks.
-  most
+  max_content
   /// A percentage of the window: of its height for a height, and of its width for a width.
   window(fixed64 in 0..=1000)
 }
@@ -44,10 +44,10 @@ export enum Track {
   px(fixed64 in 0..=100000)
   rem(fixed64 in 0..=1000)
   percent(fixed64 in 0..=1000)
-  least
-  most
+  min_content
+  max_content
   /// A share of the remaining space, but never less than the minimum width of its content.
-  part(fixed64 in 1..=1000)
+  fr(fixed64 in 1..=1000)
   /// A share of the remaining space, regardless of its content. Two tracks of `share(1)` always have the same width.
   share(fixed64 in 1..=1000)
 }
@@ -89,16 +89,16 @@ export enum Flow: u8 {
 }
 
 /// The treatment of content larger than its box: visible, clipped, scrolled vertically, or scrolled in both directions.
-export enum Overflow: u8 { shown = 0 cut = 1 scrolled = 2 panned = 3 }
+export enum Overflow: u8 { visible = 0 hidden = 1 scroll_y = 2 scroll = 3 }
 /// Returns whether the user can scroll a box.
-export positional fn scrolls(how: Overflow) -> bool { return how == .scrolled or how == .panned }
-export enum Lean: u8 { start = 0 center = 1 end = 2 }
+export positional fn scrolls(how: Overflow) -> bool { return how == .scroll_y or how == .scroll }
+export enum TextAlign: u8 { start = 0 center = 1 end = 2 }
 export enum Weight: u16 { regular = 400 medium = 500 semibold = 600 bold = 700 }
 /// The treatment of spaces and line breaks in a text.
-export enum Blanks: u16 {
-  joined = 0      /// Collapses a sequence of spaces and line breaks into one space.
-  kept = 1        /// Keeps each of them, and still wraps lines at the edge of the box.
-  whole = 2       /// Keeps each of them, and never wraps a line.
+export enum WhiteSpace: u16 {
+  normal = 0          /// Collapses a sequence of spaces and line breaks into one space.
+  pre_wrap = 1        /// Keeps each of them, and still wraps lines at the edge of the box.
+  pre = 2             /// Keeps each of them, and never wraps a line.
 }
 /// The font for text, or the monospaced font for code.
 export enum Face: u8 { text = 0 code = 1 }
@@ -175,7 +175,7 @@ export enum Shadow: u8 { none = 0 low = 1 high = 2 }
 export struct Look {
   color: Paint? = none
   background: Paint? = none
-  border: Paint? = none
+  border_color: Paint? = none
   sign: Paint? = none                /// The color of [Style.sign], instead of [Style.sign_color].
   shadow: Shadow? = none
   underlined: bool? = none
@@ -187,7 +187,7 @@ export struct Look {
 
 /// The duration of a change of [Look], in milliseconds. The change is immediate if the user asked the system for
 /// reduced motion.
-export enum Motion: u16 { none = 0 quick = 120 calm = 240 slow = 480 }
+export enum Transition: u16 { none = 0 quick = 120 calm = 240 slow = 480 }
 
 /// A moment of an animation, as a rule in the `@keyframes` of CSS is. An interface has those of all its animations in
 /// one list, `export const keyframes: [Styles.Keyframe]`:
@@ -206,7 +206,7 @@ export struct Keyframe {
   ease: Easings.Ease? = none       /// How it goes on from here, if not as [Animation.ease] says.
   color: Paint? = none
   background: Paint? = none
-  border: Paint? = none
+  border_color: Paint? = none
   opacity: fixed64? = none         /// From 0, invisible, to 1, opaque.
   // Where the part is drawn with all that is in it. One that gives any of these has all four.
   x: fixed64? = none               /// How many pixels further to the right, 0 if it is left out,
@@ -261,56 +261,61 @@ export struct Change {
   padding: Edges? = none
   width: Length? = none
   height: Length? = none
-  columns_wide: u8? = none
-  size: Length? = none
-  align: Placements.Align? = none
-  spread: Placements.Spread? = none
+  column_span: u8? = none
+  font_size: Length? = none
+  align_items: Placements.Align? = none
+  justify_items: Placements.Align? = none
+  justify_content: Placements.Justify? = none
   is_sign_alone: bool? = none
 }
 
 /// The appearance and layout of a class. A member that is left out has the value of a box without a style.
+///
+/// A member with the name of a property of CSS means what that property means. The others have a name of their own
+/// because CSS has no such thing, or they say less or more than its property.
 export struct Style {
   // The layout of its children.
   flow: Flow = .stack
   wraps: bool = false                 /// Whether a full row continues on the next line.
-  spread: Placements.Spread = .start
-  align: Placements.Align = .stretch
+  justify_content: Placements.Justify = .start
+  /// Their alignment across a row or column, and down in a grid or layers.
+  align_items: Placements.Align = .stretch
+  justify_items: Placements.Align = .stretch        /// Their horizontal alignment in a grid or in layers.
   gap: Length = .px(0)                /// The space between its children, except in a stack or layers.
   columns: Columns = .one
   // Its layout in its parent.
   /// Its share of the free space of a row or column, relative to that of its siblings.
-  grows: fixed64 in 0..=1000 = 0
+  grow: fixed64 in 0..=1000 = 0
   is_rigid: bool = false              /// Whether it keeps its size when space is short.
-  own: Placements.Align? = none                  /// Its own alignment, instead of [align] of the parent.
-  /// Its vertical alignment in layers, where [own] is then the horizontal one.
-  own_down: Placements.Align? = none
+  align_self: Placements.Align? = none              /// Its own alignment, instead of [align_items] of the parent.
+  justify_self: Placements.Align? = none            /// The same for [justify_items], so in a grid or in layers.
   /// Whether it is centered horizontally in a stack or column, with the space left over split between both sides.
   is_centered: bool = false
-  columns_wide: u8 in 1..=64 = 1      /// How many columns and rows of a grid it spans.
-  rows_high: u8 in 1..=64 = 1
+  column_span: u8 in 1..=64 = 1       /// How many columns and rows of a grid it spans.
+  row_span: u8 in 1..=64 = 1
   // Its size, including padding and border.
   width: Length = .auto
-  least_width: Length = .auto
-  most_width: Length = .auto
+  min_width: Length = .auto
+  max_width: Length = .auto
   height: Length = .auto
-  least_height: Length = .auto
-  most_height: Length = .auto
+  min_height: Length = .auto
+  max_height: Length = .auto
   padding: Edges
-  overflow: Overflow = .shown
+  overflow: Overflow = .visible
   // Its text, and that of its descendants unless they set their own.
-  size: Length? = none                /// In `rem` or `px`.
-  weight: Weight? = none
-  line: fixed64? = none               /// The line height, as a multiple of the font size.
-  tracking: fixed64? = none           /// The space between characters, as a multiple of the font size.
+  font_size: Length? = none           /// In `rem` or `px`.
+  font_weight: Weight? = none
+  line_height: fixed64? = none        /// The line height, as a multiple of the font size.
+  letter_spacing: fixed64? = none     /// The space between characters, as a multiple of the font size.
   face: Face? = none
-  lean: Lean? = none
-  blanks: Blanks? = none
+  text_align: TextAlign? = none
+  white_space: WhiteSpace? = none
   color: Paint? = none
   // Its paint.
   background: Paint = .clear
-  border: Paint = .clear
-  border_width: fixed64 in 0..=64 = 0     /// In pixels, on all sides, even if [border] is clear.
-  round: Length = .px(0)                  /// The corner radius.
+  border_color: Paint = .clear
+  border_width: fixed64 in 0..=64 = 0     /// In pixels, on all sides, even if [border_color] is clear.
+  border_radius: Length = .px(0)                  /// The corner radius.
   shadow: Shadow = .none
   /// A line of a pixel along the inside of its bottom edge, which takes no room from what it holds.
   ruled: Paint = .clear
@@ -345,10 +350,10 @@ export struct Style {
   is_sign_turning: bool = false
   // What changes in each state. Later states override earlier ones.
   hover: Look? = none
-  pressed: Look? = none
+  active: Look? = none
   chosen: Look? = none                    /// Checked, open, pressed, the current page, or the title of open details.
   disabled: Look? = none
-  motion: Motion = .none
+  transition: Transition = .none
   animation: Animation? = none            /// What it does by itself from when it appears.
   // What changes with the width of the interface, and for somebody with a mouse.
   wide: Change? = none

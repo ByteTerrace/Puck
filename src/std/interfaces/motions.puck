@@ -186,7 +186,7 @@ export fn play(
 }
 
 positional fn paint_in(f: Styles.Keyframe, nth: u32) -> Styles.Paint? {
-  return if nth == 0 then f.color else if nth == 1 then f.background else f.border
+  return if nth == 0 then f.color else if nth == 1 then f.background else f.border_color
 }
 positional fn part_way(from: fixed64, to: fixed64, t: fixed64) -> fixed64 {
   return from + (to - from) * t

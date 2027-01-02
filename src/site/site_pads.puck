@@ -49,7 +49,7 @@ export enum Class: u8 {
   key_right = 17
 }
 
-const held: Styles.Look = Styles.Look(color = .on_accent, background = .accent, border = .accent)
+const held: Styles.Look = Styles.Look(color = .on_accent, background = .accent, border_color = .accent)
 
 positional fn key_of(
   wide: Styles.Length,
@@ -61,13 +61,13 @@ positional fn key_of(
     is_rigid = true,
     width = wide,
     height = high,
-    size = size,
-    weight = .semibold,
+    font_size = size,
+    font_weight = .semibold,
     color = .text,
     background = .raised,
-    border = .line,
+    border_color = .line,
     border_width = 1,
-    round = round,
+    border_radius = round,
     chosen = held,
   )
 }
@@ -76,14 +76,14 @@ export const styles: [Styles.Style; Class] = [
   page = Styles.Style(flow = .stack, width = .percent(100), height = .percent(100)),
   low = Styles.Style(
     flow = .row,
-    spread = .between,
-    align = .center,
+    justify_content = .between,
+    align_items = .center,
     width = .percent(100),
     height = .percent(100),
     padding = Styles.sides(.rem(0.5), .rem(1)),
   ),
-  side = Styles.Style(flow = .column, align = .center, gap = .rem(1.25), is_rigid = true),
-  middle = Styles.Style(grows = 1, width = .px(0), least_width = .px(0)),
+  side = Styles.Style(flow = .column, align_items = .center, gap = .rem(1.25), is_rigid = true),
+  middle = Styles.Style(grow = 1, width = .px(0), min_width = .px(0)),
   cross = Styles.Style(flow = .grid, columns = .equal(3), is_rigid = true, width = .rem(9.5), height = .rem(9.5)),
   key_up = arm_of(.up),
   gap = Styles.Style(is_rigid = true, width = .rem(3.16), height = .rem(3.16)),
@@ -94,7 +94,7 @@ export const styles: [Styles.Style; Class] = [
   smalls = Styles.Style(flow = .row, gap = .rem(0.75), is_rigid = true),
   bat = key_of(.rem(7), .rem(6), .px(18), .rem(1)),
   plunger = key_of(.rem(6), .rem(4.5), .px(18), .rem(1)),
-  bats = Styles.Style(flow = .column, align = .center, gap = .rem(0.75), is_rigid = true),
+  bats = Styles.Style(flow = .column, align_items = .center, gap = .rem(0.75), is_rigid = true),
   key_down = arm_of(.down),
   key_left = arm_of(.left),
   key_right = arm_of(.right)

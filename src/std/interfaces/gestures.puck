@@ -221,7 +221,7 @@ positional fn lies_at(
   // The position must also be inside every ancestor that clips its content.
   var at: u32 in 0..N = i
   while true bound Parts.deepest + 1 {
-    if at == i or (worn[at] else Screens.Worn()).style.overflow != .shown {
+    if at == i or (worn[at] else Screens.Worn()).style.overflow != .visible {
       let pos = at_all[at] else { return false }
       let moved = Drawings.scroll_around(&ui, &screen, &touched, at)
       let x = i64(pos.x) - moved.x
@@ -1336,7 +1336,7 @@ positional fn show(
     let window: i32x2 = (screen.window.wide * Placements.step, screen.window.high * Placements.step)
     let size = if at == 0 then window else (items[at] else Placements.Item()).size
     // A box that goes sideways is as the program has it, without a margin of its own.
-    let is_panned = at != 0 and (worn[at] else Screens.Worn()).style.overflow == .panned
+    let is_panned = at != 0 and (worn[at] else Screens.Worn()).style.overflow == .scroll
     let edge = if at == 0 then 16 * Placements.step else if is_panned then 0 else 4 * Placements.step
     let down = way_into(low.y, it_i.size.y, size.y, edge)
     let _ = slide(&ui, &screen, &touched, at, (if is_panned then way_into(low.x, it_i.size.x, size.x, 0) else 0, down))
@@ -1673,7 +1673,7 @@ fn style(class: Class) -> Styles.Style {
     page { Styles.Style(flow = .column, gap = .px(10)) }
     bar { Styles.Style(flow = .row, gap = .px(10)) }
     field { Styles.Style(width = .px(200), height = .px(40)) }
-    list { Styles.Style(flow = .column, height = .px(100), overflow = .scrolled) }
+    list { Styles.Style(flow = .column, height = .px(100), overflow = .scroll_y) }
   }
 }
 
@@ -2162,7 +2162,7 @@ example {
         Styles.Style(
           height = .px(100),
           padding = Styles.Edges(top = .px(20), right = .px(0), bottom = .px(10), left = .px(0)),
-          overflow = .scrolled,
+          overflow = .scroll_y,
         )
       } else if class == .field {
         Styles.Style(height = .px(200))
@@ -2223,11 +2223,11 @@ fn lay_code(c: &Code, screen: &Screens.Screen) {
     window = Screens.Window(wide = 200, high = 200),
     style = (class) {
       match class {
-        page { Styles.Style(flow = .column, align = .start, size = .px(8), line = 1.5) }
-        box { Styles.Style(width = .px(60), height = .px(60), overflow = .panned) }
+        page { Styles.Style(flow = .column, align_items = .start, font_size = .px(8), line_height = 1.5) }
+        box { Styles.Style(width = .px(60), height = .px(60), overflow = .scroll) }
         sheet { Styles.Style(flow = .layers) }
-        area { Styles.Style(blanks = .whole, is_overlaid = true) }
-        side { Styles.Style(own = .start, own_down = .start, sticks = true) }
+        area { Styles.Style(white_space = .pre, is_overlaid = true) }
+        side { Styles.Style(align_self = .start, justify_self = .start, sticks = true) }
       }
     },
     turned = c.touched.turned,
