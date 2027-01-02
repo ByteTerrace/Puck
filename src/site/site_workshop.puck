@@ -1507,7 +1507,9 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
       if model.is_sent {
         let name = model.name.shown()
         say(said = match model.dialog {
-          create, copy { Said(what = .makes, file = name, text = model.from.shown()) }
+          create, copy {
+            Said(what = .makes, file = name, text = model.from.shown(), was = model.rename_after_copy.shown())
+          }
           name_world {
             if is_own(model) then Said(what = .names, text = name)
                 else Said(what = .makes, file = name, text = model.panel.world.shown())
@@ -2352,6 +2354,8 @@ positional fn name_form(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model,
       ui.label(.label, () {
         ui.text(none, "Name")
         ui.field(.field, .name, how)
+        // Copy and rename can share the same open dialog, so autofocus alone misses the transition.
+        if model.dialog == .name_file { ui.focus_by(1) }
       })
       if let wrong = model.wrong { ui.status(.wrong, SiteNames.told(wrong)) }
       news_of(&ui, model, "One moment\u{2026}")

@@ -989,9 +989,10 @@ async function start() {
       page.tell('file', file);
       tools?.selected(file);
     };
-    const show = () => {
+    const show = preferred => {
       const declares = new RegExp(`^(export )?world ${picked}\\b`, 'm'), own = own_sources();
-      file = own.find(path => declares.test(decode(files.get(path)))) ?? own[0] ?? '';
+      file = own.find(path => preferred && path.endsWith('/' + preferred))
+        ?? own.find(path => declares.test(decode(files.get(path)))) ?? own[0] ?? '';
       list();
       if (file) give_editor('show', file, files.get(file));
     };
@@ -1163,11 +1164,11 @@ async function start() {
       history.replaceState(null, '', `?${asks}`);
     };
     let switching = 0;
-    const go = (name, anew = false) => {
+    const go = (name, anew = false, preferred) => {
       const request = ++switching, folder = worlds.get(name).folder;
       if (split_sources && folders.has(folder) && !loaded.has(folder)) {
         prepare(folder).then(() => {
-          if (request === switching) go(name, anew);
+          if (request === switching) go(name, anew, preferred);
         }).catch(error => {
           if (request !== switching) return;
           page.tell('world', picked);
@@ -1181,7 +1182,7 @@ async function start() {
       page.tell('world', name);
       tools?.world();
       tell_edited();
-      show();
+      show(preferred);
       open_world(name, false, anew).catch(say_error);
     };
     hear('plays', ({ text }) => go(text));

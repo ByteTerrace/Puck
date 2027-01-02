@@ -635,12 +635,12 @@ export async function studio(at) {
       if (!(error instanceof Failed)) at.say_error(error);
     }).finally(() => page.tell('done', name));
   });
-  const take = (name, made) => {
+  const take = (name, made, preferred) => {
     at.add_own(name);
     views.begin(name, made.written);
     at.change(made.written, true);
     at.tell_worlds();
-    at.go(name);
+    at.go(name, false, preferred);
   };
   const hub = github(at, take);
 
@@ -671,9 +671,9 @@ export async function studio(at) {
 
   // ---- Worlds
 
-  does('makes', async ({ file, text }) => {
+  does('makes', async ({ file, text, was }) => {
     if (text) await at.prepare(worlds.get(text).folder);
-    if (text) take(file, await work(['copy', worlds.get(text).folder, file], sources_of(text)));
+    if (text) take(file, await work(['copy', worlds.get(text).folder, file], sources_of(text)), was);
     else take(file, await work(['new', file], [['/starter.puck', await at.load('starter.puck')]]));
   });
   // The world moves with its save. Its sources stay as they are.
