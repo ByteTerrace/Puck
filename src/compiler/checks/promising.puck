@@ -9,9 +9,11 @@
 ///     if not p.ends() { return false }
 ///     Lastcheck.check(&p.promise, length(code), read, &found, from)
 module Promising
+import Arenas
 import ArmReading
 import BitWords
 import Chips
+import Integers
 import Lastcheck
 import Lists
 import Modules
@@ -653,19 +655,49 @@ export positional fn routine(p: &Maker, name: [u8], next: u32) -> bool {
 /// Where the buffers lie only whoever laid the frame out knows; nothing of secrets is taken from that.
 export positional fn buffers(p: &Maker, at: i64, bytes: i64) {
   p.room.push(&p.laid, Laying(at = at, bytes = bytes))
-  var from = sat(at + i64(Lastcheck.words_below) * 8)
+  let from = sat(at + i64(Lastcheck.words_below) * 8)
   let end = sat(from + bytes)
-  let first = from / 8
+  // The word that the first byte lies in, which is one below the followed ones for a byte below them.
+  let first = Integers.floor_divide(a = from, b = 8)
   if first >= 0 and first < i64(Lastcheck.most_words) {
     BitWords.add(to = p.started, number = wrap(u32(first))) else { return }
   }
-  while from < end bound greatest(u32) {
-    let word = from / 8
-    if word >= 0 and word < i64(Lastcheck.most_words) {
-      BitWords.add(to = p.buffered, number = wrap(u32(word))) else { return }
-    }
-    from = sat(from + 8)
-  }
+  if from >= end { return }
+  // Each word that has a byte of the buffer, of those that are followed.
+  let low: u32 = wrap(u32(clamp(first, 0, i64(Lastcheck.most_words))))
+  let high: u32 = wrap(u32(clamp(
+    sat(Integers.floor_divide(a = sat(end - 1), b = 8) + 1),
+    0,
+    i64(Lastcheck.most_words),
+  )))
+  BitWords.add_range(to = p.buffered, at = low, count = sat(high - low)) else { return }
+}
+
+// Whether a buffer of [bytes] bytes from the byte [from] of the followed ones on makes buffers of the words
+// [low]..[high] and of no others, and has its beginning at [low] if [starts] and else none.
+positional fn marks(from: i64, bytes: i64, low: u32, high: u32, starts: bool) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let maker = stack(Maker)
+  begin(&maker, .x64, &room)
+  buffers(&maker, sat(from - i64(Lastcheck.words_below) * 8), bytes)
+  if not ends(&maker) { return false }
+  return all(for word in 0..Lastcheck.most_words {
+    BitWords.contains(of = maker.promise.buffers, number = word) == (word >= low and word < high)
+        and BitWords.contains(of = maker.promise.starts, number = word) == (starts and word == low)
+  })
+}
+
+example {
+  marks(0, 16, 0, 2, true) and marks(8, 9, 1, 3, true) and marks(4, 8, 0, 2, true)
+  // Bytes below the followed ones are no part of any word, also where they are fewer than a word.
+  marks(-4, 2, 0, 0, false) and marks(-16, 16, 0, 0, false) and marks(-7, 7, 0, 0, false)
+  marks(-4, 16, 0, 2, false) and marks(-8, 12, 0, 1, false)
+  let past = i64(Lastcheck.most_words) * 8
+  marks(past - 4, 16, Lastcheck.most_words - 1, Lastcheck.most_words, true)
+  marks(past, 16, Lastcheck.most_words, Lastcheck.most_words, false)
 }
 
 /// Says that the instruction at the byte [at] names memory of the buffer [nth] of those told before. Of a buffer that
