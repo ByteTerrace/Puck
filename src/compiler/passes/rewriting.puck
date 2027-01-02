@@ -599,15 +599,7 @@ positional fn item(w: &Walker, g: &Frame, step: Pir.Step, reads: [u32], gives_on
   }
   if let one = &p.items.used()[made] { one.gives = p.room.put_all(&p.kids, gives) }
   if not gives_only { p.acts() }
-  if step.op == .call { claims_of(&w, step, gives) }
   wrap(w.still += 1)
-}
-
-// What the types of a called function say of its results holds of what the call gives. It says no more yet.
-positional fn claims_of(w: &Walker, step: Pir.Step, gives: [u32]) {
-  let _ = w
-  let _ = step
-  let _ = gives
 }
 
 // ---- Memory
