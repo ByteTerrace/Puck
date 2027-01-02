@@ -882,7 +882,19 @@ export positional fn copy(c: &Code, renaming: Renaming, first: u32, end: u32, to
       c.defined(at)
       if step.region != 0 {
         let inner = c.twin(renaming, step.region, made, tag, number)
-        let other = if step.other == 0 then 0 else c.twin(renaming, step.other, made, tag, number)
+        var other: u32 = 0
+        // A `switch` has any number of regions, each of which leads to the one beside it.
+        var copied_ = step.region
+        var last = inner
+        while true bound nowhere {
+          let was = c.regions.get(copied_) else { return }
+          let behind = Pir.next_region(step, copied_, was)
+          if behind == 0 { break }
+          other = c.twin(renaming, behind, made, tag, number)
+          if was.beside != 0 { if let one = &c.regions.used()[last] { one.beside = other } }
+          copied_ = behind
+          last = other
+        }
         let row = &c.steps.used()[made] else { return }
         row.region = inner
         row.other = other
