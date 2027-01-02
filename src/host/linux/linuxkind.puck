@@ -87,3 +87,6 @@ export fn prepare() -> bool { return true }
 /// Has every thread see the instructions that the [bytes] at [at] hold from now on, which this processor does by
 /// itself.
 export positional unsafe fn publish(at: ptr, bytes: u64) { }
+
+/// The file of the library that callers ask for as [name].
+export positional unsafe fn library_named(name: ptr) -> ptr { return name }
