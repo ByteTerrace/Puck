@@ -7,9 +7,7 @@
 /// An [Id] is one number, whose first byte is the highest. So ids compare, sort and serve as keys as they are, in the
 /// order that Git has them.
 module GitIds
-import Growable
 import Lists
-import Sets
 import Sha1
 import Sha256
 import Supplies
@@ -77,11 +75,6 @@ export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), id: Id, na
   room.push_all(&to, bytes[0..bytes_of(naming)])
 }
 
-/// Adds [id] to the set [to], which grows from [room]. A shortage is noted there.
-export positional fn keep(room: &Supplies.Supply, to: &Sets.Set(Id), id: Id) {
-  let _ = room.grow((from) { Growable.add(to = &to, key = id, from = &from) != none })
-}
-
 /// Returns the name that the hexadecimal digits [text] are, or `none` if they are not those of a whole name.
 export positional fn parse(text: [u8], naming: Naming) -> Id? {
   let bytes = stack([u8; most_bytes])
@@ -97,6 +90,11 @@ export positional fn digits(id: Id, naming: Naming, to: &[u8; most_digits]) -> [
   let w = stack(Texts.Writer(to = to))
   w.write_hex(bytes[0..bytes_of(naming)])
   return w.shortened()
+}
+
+/// Returns the digits of [id] in [room], where they stay. A shortage is noted there, and the text is then not whole.
+export positional fn digits_in(room: &Supplies.Supply, id: Id, naming: Naming) -> [u8] {
+  return room.copy(digits(id, naming, stack([u8; most_digits])))
 }
 
 /// Returns the word that Git has for [kind] in front of an object.

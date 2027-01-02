@@ -3,6 +3,7 @@
 /// and no atomics.
 module CardRules
 import ByteWords
+import Integers
 import Memory
 import Pir
 import CardSpirv
@@ -259,7 +260,7 @@ positional fn learn(w: &Walk, facts: &[Fact], code: CardSpirv.Code, type: Fact) 
   }
   var made = Fact(.none, type.width)
   if code == .constant {
-    made = constant(u64(b) | (u64(w.operand(3)) << 32), type.width)
+    made = constant(Integers.u64_of(high = w.operand(3), low = b), type.width)
   } else if code == .constant_composite or code == .composite_construct {
     let parts = w.operands[2..] else { return true }
     made = lanes(&facts, type.width, parts)

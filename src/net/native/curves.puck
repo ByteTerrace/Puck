@@ -5,6 +5,7 @@
 module NetCurves
 import Bytes
 import Os
+import Utf16
 
 unsafe {
   foreign c {
@@ -47,8 +48,7 @@ const ecdh_p256: u64 = 0x2A1
 const ecdsa_p256: u64 = 0x2E1
 
 positional unsafe fn wide(text: [u8], to: &[u16; 32]) -> ptr {
-  for i in 0..31 { to[i] = text[i] else 0 }
-  to[31] = 0
+  Utf16.widen(text = text, to = to)
   return address(to)
 }
 
@@ -128,7 +128,8 @@ unsafe {
   }
 }
 
-unsafe fn crypto(name: ptr) -> ptr { return Os.symbol(library = "libcrypto.so.3", name = name) }
+/// The function [name] of libcrypto (OpenSSL 3), or `null` where the machine has no such library or function.
+export unsafe fn crypto(name: ptr) -> ptr { return Os.symbol(library = "libcrypto.so.3", name = name) }
 
 positional unsafe fn let_go(name: ptr, object: ptr) {
   let frees = crypto(name = name)

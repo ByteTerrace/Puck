@@ -11,6 +11,7 @@ import Edited
 import Emitted
 import Excerpts
 import Instructions
+import Integers
 import Linked
 import Listing
 import Lists
@@ -192,7 +193,7 @@ positional fn statement_at(told: [Emitted.Told], at: u32) -> u32? {
 
 // [part] of all that was met, in a column of [width], or blanks for nothing.
 positional fn write_share(p: &Excerpts.Page, total: u64, part: u64, width: u32) {
-  let steps = if part == 0 then 0u64 else wrap(u64(u128(part) * 1000 / max(total, 1)))
+  let steps = if part == 0 then 0u64 else Integers.scale(x = part, by = 1000, over = max(total, 1))
   let text = if part == 0 then ""
       else p.room.joined([Texts.decimal_steps(steps, 1, stack([u8; Texts.longest_number])), " %"])
   Columns.put_right(&p.room, &p.text, text, width)

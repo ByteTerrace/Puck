@@ -103,14 +103,14 @@ positional fn spot(train: &Train, along: fixed64) -> Spot {
   let b = point(&train, k)
   let c = point(&train, k + 1)
   let d = point(&train, k + 2)
-  return Spot(at = b + (c - b) * part, way = Flat.unit((c - a) + ((d - b) - (c - a)) * part))
+  return Spot(at = Vectors.lerp(a = b, b = c, t = part), way = Flat.unit(Vectors.lerp(a = c - a, b = d - b, t = part)))
 }
 
 // One more point beyond the end at the front or at the back, turned by [turn] to the right.
 positional fn lay(train: &Train, at_front: bool, turn: fixed64) {
   let last = if at_front then point(&train, train.high) else point(&train, train.low)
   let d = end_way(&train, at_front)
-  let next = last + Flat.unit(d + Flat.right(d) * turn) * step
+  let next = last + Flat.unit(d + Vectors.quarter_turn(v = d) * turn) * step
   if at_front {
     train.high = min(train.high + 1, farthest)
     train.path[u32(train.high & (points - 1))] = next
@@ -152,10 +152,10 @@ export positional fn tend(train: &Train) {
 export positional fn steer(train: &Train, stick: fixed64 in -1..=1) {
   let fast = pace(&train)
   let asks: fixed64 = stick * min(sharpest, 10 / max(fast * fast, 1))
-  train.bend = clamp(train.bend + clamp(asks - train.bend, -0.004, 0.004))
+  train.bend = clamp(Vectors.approach(from = train.bend, to = asks, by = 0.004))
   // Backing up, the tail lays the path. It looks the other way than the camera, so its right is the left of the picture.
   let backs: fixed64 = if fast < -0.05 then -asks else 0
-  train.back_bend = clamp(train.back_bend + clamp(backs - train.back_bend, -0.004, 0.004))
+  train.back_bend = clamp(Vectors.approach(from = train.back_bend, to = backs, by = 0.004))
   if fast >= -0.05 { return }
   let c = tail(&train)
   let needs = train.cars[c].along - Cars.axle(train.cars[c].kind) - 1.5
@@ -179,7 +179,7 @@ export positional fn seat(train: &Train, c: u32 in 0..most) {
   train.cars[c].nudge = train.cars[c].nudge * 0.9
   let at = (front.at + back.at) / 2 + train.cars[c].nudge
   train.cars[c].skew = clamp(train.cars[c].skew * 0.92)
-  let way = Flat.unit(dir * sign + Flat.right(dir * sign) * train.cars[c].skew)
+  let way = Flat.unit(dir * sign + Vectors.quarter_turn(v = dir * sign) * train.cars[c].skew)
   // A car that leans is not as wide from above.
   let lean = 1 / max(sqrt(1 + train.cars[c].roll * train.cars[c].roll), 1)
   train.cars[c].at = at
@@ -192,11 +192,12 @@ export positional fn seat(train: &Train, c: u32 in 0..most) {
     let bend = Vectors.cross(a = spot(&train, there - 0.5).way, b = spot(&train, there + 0.5).way)
     let w = &train.cars[c].wheels[k]
     let goes = here.way - way * (bend * aside)
-    w.at = at + way * ahead + Flat.right(way) * (aside * lean)
+    w.at = at + way * ahead + Vectors.quarter_turn(v = way) * (aside * lean)
     w.way = Flat.unit(goes) * sign
     // The outer wheel has the longer way.
     let turns: fixed64 = train.cars[c].speed * sign * Flat.long(goes) / 9.42
-    w.spins = if w.load > 0.05 then clamp(turns) else clamp(w.spins + (train.pull * sign * 3.5 - w.spins) * 0.04)
+    w.spins = if w.load > 0.05 then clamp(turns)
+        else clamp(Vectors.lerp(a = w.spins, b = train.pull * sign * 3.5, t = 0.04))
     w.spin = wrap(w.spin + unit64(clamp(w.spins / rate, -0.1, 0.1)))
   }
 }
@@ -214,7 +215,7 @@ example {
     tend(&train)
     for i in 0..2 { seat(&train, i) }
   }
-  Vectors.dot(a = train.cars[1].at - train.cars[0].at, b = Flat.right(train.cars[0].way)) > 1
+  Vectors.dot(a = train.cars[1].at - train.cars[0].at, b = Vectors.quarter_turn(v = train.cars[0].way)) > 1
 }
 
 // ---- The springs
@@ -348,7 +349,7 @@ export positional fn put(train: &Train, c: u32 in 0..most, at: fixed64x2, way: f
   for k in 0..Cars.wheels(kind) {
     let w = &train.cars[c].wheels[k]
     let aside = if k % 2 == 0 then Cars.track else -Cars.track
-    w.at = at + way * Cars.wheel_ahead(kind, k) + Flat.right(way) * aside
+    w.at = at + way * Cars.wheel_ahead(kind, k) + Vectors.quarter_turn(v = way) * aside
     w.way = way
     touch(w = &w, seed = train.seed)
     w.hub = w.stand
@@ -477,7 +478,7 @@ export positional fn heel(train: &Train, c: u32 in 0..most, calls: fixed64) -> D
   let goal = train.cars[e].at + back * between_cars(train.cars[e].kind, car.kind)
   // It comes from behind, as it would have to go through the others else.
   let off = goal - at
-  let beside = Vectors.dot(a = off, b = Flat.right(back))
+  let beside = Vectors.dot(a = off, b = Vectors.quarter_turn(v = back))
   let before = Vectors.dot(a = off, b = back)
   let to = goal + back * clamp(before * 0.8 + abs(beside) * 0.7, 0, 14)
   let train_goes = train.cars[e].speed
@@ -491,9 +492,10 @@ export positional fn heel(train: &Train, c: u32 in 0..most, calls: fixed64) -> D
   if before > 7 {
     // Beside the train it makes room, and falls back until the tail is in front of it.
     let on = train.cars[next].way * (if train.cars[next].is_turned then -1 else 1)
-    let aside = Vectors.dot(a = at - train.cars[next].at, b = Flat.right(on))
+    let aside = Vectors.dot(a = at - train.cars[next].at, b = Vectors.quarter_turn(v = on))
     let lane: fixed64 = if aside > 0 then 9.5 else -9.5
-    wants = Flat.right(on) * clamp((lane - aside) * 2, -swiftest, swiftest) + on * clamp(train_goes - 14, -9, 5)
+    wants = Vectors.quarter_turn(v = on) * clamp((lane - aside) * 2, -swiftest, swiftest)
+        + on * clamp(train_goes - 14, -9, 5)
   }
   for i in 0..train.count {
     let other = train.order[i]
@@ -512,21 +514,21 @@ export positional fn heel(train: &Train, c: u32 in 0..most, calls: fixed64) -> D
     // Of two that come, the one that is nearer to the tail does not make room.
     if train.cars[other].mood == .comes and Flat.long(off) < Flat.long(goal - train.cars[other].at) { continue }
     let much = 13 - Flat.long(gap)
-    if much > 0 { wants = wants + (Flat.unit(gap) + Flat.right(Flat.unit(gap)) * 0.3) * (much * 2) }
+    if much > 0 { wants = wants + (Flat.unit(gap) + Vectors.quarter_turn(v = Flat.unit(gap)) * 0.3) * (much * 2) }
   }
-  car.goes = clamp(car.goes + clamp(wants - car.goes, -0.6, 0.6), -45, 45)
+  car.goes = clamp(Vectors.approach(from = car.goes, to = wants, by = 0.6), -45, 45)
   car.at = at + car.goes / rate
   let line = if Vectors.dot(a = car.way, b = back) >= 0 then back else -back
-  car.way = Flat.unit(car.way + (line - car.way) * 0.05)
+  car.way = Flat.unit(Vectors.lerp(a = car.way, b = line, t = 0.05))
   car.awake = 240
   let fast = Flat.long(car.goes)
   for k in 0..Cars.wheels(car.kind) {
     let w = &car.wheels[k]
     let aside = if k % 2 == 0 then Cars.track else -Cars.track
-    w.at = car.at + car.way * Cars.wheel_ahead(car.kind, k) + Flat.right(car.way) * aside
+    w.at = car.at + car.way * Cars.wheel_ahead(car.kind, k) + Vectors.quarter_turn(v = car.way) * aside
     if fast > 0.5 {
       let sign: fixed64 = if Vectors.dot(a = car.goes, b = w.way) >= 0 then 1 else -1
-      w.way = Flat.unit(w.way + (car.goes / max(fast, 0.5) * sign - w.way) * 0.2)
+      w.way = Flat.unit(Vectors.lerp(a = w.way, b = car.goes / max(fast, 0.5) * sign, t = 0.2))
       w.spins = clamp(fast * sign / 9.42)
       w.spin = wrap(w.spin + unit64(clamp(w.spins / rate, -0.1, 0.1)))
     }
@@ -641,7 +643,7 @@ export positional fn is_in(train: &Train, c: u32 in 0..most, at: fixed64x2) -> b
   let reach: fixed64 = 5.2
   let off = at - train.cars[c].at
   return abs(Vectors.dot(a = off, b = train.cars[c].way)) < Cars.tip(train.cars[c].kind)
-      and abs(Vectors.dot(a = off, b = Flat.right(train.cars[c].way))) < reach
+      and abs(Vectors.dot(a = off, b = Vectors.quarter_turn(v = train.cars[c].way))) < reach
 }
 
 // Throws the whole train back and says how hard it hit. Whoever only leans against something stops: thrown back in each

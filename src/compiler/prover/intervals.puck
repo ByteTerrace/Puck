@@ -5,7 +5,6 @@ module Intervals
 import Bits
 import Bounds
 import Core
-import Divisors
 import Edges
 
 // Between which numbers the low bits of a number of [x] lie at the set bits of one of [mask]: these are some of its
@@ -69,9 +68,9 @@ positional fn bits_in(n: Edges.End) -> i256 in 0..=256 {
 /// The numbers of [range], of whose steps [from] are the number 1, in steps of which [to] are, rounded outward.
 export positional fn in_steps(range: Bounds.Range, from: Edges.End, to: Edges.End) -> Bounds.Range {
   if from == to or range.is_empty() { return range }
-  // [Edges.common_divisor] does not end for a unit that is past what an end holds.
+  // A unit that is past what an end holds has no steps to count in.
   if from.is_far() or to.is_far() { return Bounds.any }
-  let by = Divisors.common(from, to)
+  let by = Edges.common_divisor(from, to)
   let up = to.quotient(by)
   let down = from.quotient(by)
   let whole = Bounds.Range(low = range.low.times(up), high = range.high.times(up)).sure()
@@ -123,9 +122,9 @@ export positional fn quotients(
   var all = Bounds.nothing
   // a / p over b / q, in steps of which [unit] are 1: a * times over b * down.
   if p.is_far() or q.is_far() or unit.is_far() { return Bounds.any }
-  let by = Divisors.common(q, p)
+  let by = Edges.common_divisor(q, p)
   let left = p.quotient(by)
-  let more = Divisors.common(unit, left)
+  let more = Edges.common_divisor(unit, left)
   let times = q.quotient(by).times(unit.quotient(more))
   let down = left.quotient(more)
   // Below zero and above it the ends of the divisor say where the ends lie.

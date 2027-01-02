@@ -73,7 +73,7 @@ positional fn refuses(r: &TrialRuns.Run, what: [u8], came: Came, word: [u8], par
   TrialRuns.hold(&r, what, is_good, came.said)
 }
 
-positional fn has(came: Came, part: [u8]) -> bool { return Texts.find(text = came.said, part = part) != none }
+positional fn has(came: Came, part: [u8]) -> bool { return Texts.contains(text = came.said, part = part) }
 
 // Whether a line tells of [what].
 positional fn has_line(came: Came, what: SiteGitLines.Told) -> bool { return count_lines(came, what) != 0 }
@@ -115,11 +115,11 @@ positional fn has_key(r: &TrialRuns.Run, top: [u8]) -> bool {
   if not FileSystem.list_all(top, &room, &all, &why) { return true }
   var count: u32 = 0
   for one in all.used() {
-    if Texts.find(text = one.path, part = GitHubRestStand.token_front) != none { return true }
+    if Texts.contains(text = one.path, part = GitHubRestStand.token_front) { return true }
     if one.kind != .file { continue }
     sat(count += 1)
     let text = FileSystem.read(one.path, 1 << 22, &room, &why) else ""
-    if Texts.find(text = text, part = GitHubRestStand.token_front) != none { return true }
+    if Texts.contains(text = text, part = GitHubRestStand.token_front) { return true }
   }
   return count == 0
 }
@@ -247,8 +247,7 @@ positional fn clashes(r: &TrialRuns.Run, from: &Memory.Source) {
   let both = does(&r, "two", "", ["settle", "pool", "pond.puck", "both"], &from)
   tells(&r, "both of them one below the other", both, ["x\tpond.puck\tthere\tthere\tboth\n"])
   let text = text_of(&r, "two/worlds/pool/pond.puck")
-  let has_both = Texts.find(text = text, part = "let a = 3\n") != none
-      and Texts.find(text = text, part = "let a = 4\n") != none
+  let has_both = Texts.contains(text = text, part = "let a = 3\n") and Texts.contains(text = text, part = "let a = 4\n")
   TrialRuns.hold(&r, "stand in the world", has_both, text)
   refuses(
     &r,

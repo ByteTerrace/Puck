@@ -127,14 +127,14 @@ positional fn checked(r: &Run, kept: [u8]) -> Answer? {
   let words = stack(Lists.List([u8]))
   room.push_all(&words, stack(["check", "--in", r.folder, "--cache-at", kept, "--cache-report"]))
   room.push_all(&words, r.words)
-  let said = stack(Lists.List(u8))
   let order = Children.Order(path = r.puckc, output = .pipe, errors = .pipe)
-  let end = Children.run(order, words.used(), Children.Within(), &room, &said, &r.why) else {
+  let got = Children.output(order, words.used(), Children.Within(), &room, &r.why)
+  let end = got.end else {
     Console.write_error(room.joined(["edittrials: cannot run `", r.why.path, "`: ", r.program.reason(&r.why), "\n"]))
     return none
   }
   if end.code > last_verdict {
-    Console.write(said.used())
+    Console.write(got.text)
     let how = if end.signal != 0 then room.joined(["by signal ", room.decimal(end.signal)])
         else room.joined(["with exit ", room.decimal(end.code)])
     let what = " and not with a verdict, so this run counts for nothing\n"
@@ -143,7 +143,7 @@ positional fn checked(r: &Run, kept: [u8]) -> Answer? {
   }
   let text = stack(Lists.List(u8))
   var known: u64 = 0
-  let lines = stack(Texts.Cursor(rest = said.used()))
+  let lines = stack(Texts.Cursor(rest = got.text))
   while lines.rest != "" bound greatest(u32) {
     let line = lines.read_part('\n')
     if Texts.starts_with(text = line, front = "cache: ") {
@@ -183,7 +183,9 @@ positional fn try_round(r: &Run) -> bool {
     if not edit(&r, &told) { return refused(&r) }
   }
   let one = checked(&r, "kept") else { return false }
-  if not empty(&r) { return refused(&r) }
+  if not FileSystem.remove_files(r.program.room.joined([r.folder, "/cold"]), &r.program.room, &r.why) {
+    return refused(&r)
+  }
   let other = checked(&r, "cold") else { return false }
   let is_same = one.code == other.code and one.text == other.text
   if is_same { r.agreed = sat(r.agreed + 1) } else { r.apart = sat(r.apart + 1) }
@@ -230,7 +232,7 @@ positional fn say_more(room: &Supplies.Supply, front: [u8], text: [u8], other: [
       room.mark_short()
       return true
     }
-    if left.count < lines.count() { room.push(&left, 0) }
+    room.extend_with(&left, lines.count(), 0)
     if let many = &left.used()[sat(rank(name) - 1)] { many = sat(many + 1) }
   }
   var is_any = false
@@ -254,16 +256,6 @@ positional fn say_more(room: &Supplies.Supply, front: [u8], text: [u8], other: [
 positional fn refused(r: &Run) -> bool {
   Console.write_error(r.program.room.joined(["cannot write `", r.why.path, "`: ", r.program.reason(&r.why), "\n"]))
   return false
-}
-
-// Takes away what the last cold check kept.
-positional fn empty(r: &Run) -> bool {
-  let room = &r.program.room
-  let folder = room.joined([r.folder, "/cold"])
-  let all = stack(Lists.List(FileSystem.Entry))
-  if not FileSystem.list_all(folder, &room, &all, &r.why) { return r.why.kind == .absent and r.why.path == folder }
-  for one in all.used() { if one.kind != .folder and not FileSystem.remove(one.path, &r.why) { return false } }
-  return true
 }
 
 // ---- An edit
@@ -334,7 +326,7 @@ positional fn edit(r: &Run, told: &Lists.List(u8)) -> bool {
     let head = heads[below(&r, length(heads))] else { return true }
     let at = place_of(&r, one.text, head) else { return true }
     let from = sat(at + length(head))
-    let name = name_at(one.text[from..] else "")
+    let name = Texts.name_at(one.text, from)
     let text = replaced(&r, one.text, sat(from + length(name)), 0, "x")
     return made(&r, &told, one.path, room.joined(["another name for ", name]), text)
   }
@@ -347,9 +339,8 @@ positional fn edit(r: &Run, told: &Lists.List(u8)) -> bool {
     return made(&r, &told, one.path, "another digit", replaced(&r, one.text, sat(from + at), 1, digit))
   }
   let from = Texts.line_start(one.text, below(&r, length(one.text)))
-  let rest = one.text[from..] else ""
-  let end = first_position(for c in rest where c == '\n') else length(rest)
-  return made(&r, &told, one.path, "a line less", replaced(&r, one.text, from, end, ""))
+  let end = Texts.line_end(one.text, from)
+  return made(&r, &told, one.path, "a line less", replaced(&r, one.text, from, sat(end - from), ""))
 }
 
 // [text] with [now] for the [count] bytes from the place [at] on.
@@ -359,17 +350,12 @@ positional fn replaced(r: &Run, text: [u8], at: u64, count: u64, now: [u8]) -> [
   return r.program.room.joined([front, now, rest])
 }
 
-// The name that [text] begins with.
-positional fn name_at(text: [u8]) -> [u8] {
-  return text[0..(first_position(for c in text where not Texts.is_name_byte(c = c)) else length(text))] else ""
-}
-
 // The next name with a capital in [text] behind a blank, or nothing.
 positional fn capital_in(text: [u8]) -> [u8] {
   for k in 1..length(text) {
-    let is_name = Texts.is_blank(c = text[k - 1]) and text[k] >= 'A' and text[k] <= 'Z'
+    let is_name = Texts.is_blank(c = text[k - 1]) and Texts.is_capital(c = text[k])
     if not is_name { continue }
-    return name_at(text[k..])
+    return Texts.name_at(text, k)
   }
   return ""
 }

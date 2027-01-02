@@ -12,6 +12,7 @@
 module CommentCode
 import Alterations
 import Grammar
+import Integers
 import Lists
 import NameBook
 import Refactors
@@ -64,7 +65,7 @@ positional fn mask(text: [u8], to: &[u8]) {
   var is_ticked = false
   var from: u64 = 0
   while from < length(text) bound Views.most {
-    let end = from + Texts.end_of_part(text[from..], '\n')
+    let end = Texts.line_end(text, from)
     let line = text[from..end] else ""
     let start = from
     from = end + 1
@@ -104,9 +105,7 @@ example {
 
 // The name that ends in front of the byte [at] of [code].
 positional fn name_ending(code: [u8], at: u64) -> [u8] {
-  var from = min(at, length(code))
-  while from > 0 and Texts.is_name_byte(c = code[from - 1] else ' ') bound Views.most { from -= 1 }
-  return code[from..at] else ""
+  return code[Texts.name_start(code, at)..at] else ""
 }
 
 // The place of the first byte of [code] from [at] on that is no blank.
@@ -174,7 +173,7 @@ positional fn type_said(code: [u8], at: u64) -> [u8] {
     end += 1
   }
   let first = code[last] else ' '
-  return if first >= 'A' and first <= 'Z' then (code[from..end] else "") else ""
+  return if Texts.is_capital(c = first) then (code[from..end] else "") else ""
 }
 
 // The type that [code] gives the variable [name]: none where it declares none of that name, and nothing where it does
@@ -216,13 +215,9 @@ example {
 
 // ---- What the program declares
 
-positional fn page(w: &Refactors.Work, at: u32) -> Symbols.Page {
-  return w.names.now.table.pages.get(at) else Symbols.Page()
-}
-
 // Whether [name] is what others call the page [at]: its own name or that of the interface that it implements.
 positional fn is_home(w: &Refactors.Work, at: u32, name: [u8]) -> bool {
-  let own = page(&w, at)
+  let own = Refactors.page(&w, at)
   return name != "" and (name == own.name or name == own.implements)
 }
 
@@ -233,14 +228,14 @@ positional fn is_module(w: &Refactors.Work, name: [u8]) -> bool {
 // Whether the module [home] declares [name]: an item, or with [member] not empty that member of it.
 positional fn has(w: &Refactors.Work, every: [Symbols.Name], home: [u8], name: [u8], member: [u8]) -> bool {
   return any(for n in every where not n.is_parameter and n.of == name and n.member == member {
-    page(&w, n.page).name == home
+    Refactors.page(&w, n.page).name == home
   })
 }
 
 // Whether the module [home] declares something that is called [word], by itself or as a member.
 positional fn has_own(w: &Refactors.Work, every: [Symbols.Name], home: [u8], word: [u8]) -> bool {
   return any(for n in every where not n.is_parameter and (n.member == word or (n.member == "" and n.of == word)) {
-    page(&w, n.page).name == home
+    Refactors.page(&w, n.page).name == home
   })
 }
 
@@ -254,7 +249,7 @@ positional fn type_named(w: &Refactors.Work, every: [Symbols.Name], here: [u8], 
 
 // The type of the variable [name] in the comment [c].
 positional fn type_of(w: &Refactors.Work, every: [Symbols.Name], c: Comment, name: [u8]) -> Named {
-  let here = page(&w, c.page).name
+  let here = Refactors.page(&w, c.page).name
   if let said = declared(c.code, name) { return type_named(&w, every, here, said) }
   if c.item == nowhere { return Named() }
   let tree = &w.tree(c.page)[0].tree
@@ -277,7 +272,7 @@ positional fn declaration(w: &Refactors.Work, every: [Symbols.Name], c: Comment,
   let end = sat(at + length(t.was))
   // `s.n = 1` sets a member: only a bare name in front of `=` is a label.
   if is_label(c.code, end) and not is_dotted(c.code, at) { return .keep }
-  let here = page(&w, c.page).name
+  let here = Refactors.page(&w, c.page).name
   if not is_dotted(c.code, at) {
     return if not is_home(&w, t.page, here) and has_own(&w, every, here, t.was) then .left else .look
   }
@@ -295,15 +290,13 @@ positional fn declaration(w: &Refactors.Work, every: [Symbols.Name], c: Comment,
 // Whether the name at [at] of the comment [c] is the member [t].
 positional fn member(w: &Refactors.Work, every: [Symbols.Name], c: Comment, t: Target, at: u64) -> Verdict {
   let end = sat(at + length(t.was))
-  let here = page(&w, c.page).name
+  let here = Refactors.page(&w, c.page).name
   if is_label(c.code, end) and not is_dotted(c.code, at) {
     let start = callee_at(c.code, at) else { return .look }
-    var stop = start
-    while Texts.is_name_byte(c = c.code[stop] else ' ') bound Views.most { sat(stop += 1) }
-    let callee = c.code[start..stop] else ""
+    let callee = Texts.name_at(c.code, start)
     let first = callee[0] else ' '
     // What is called with a small letter is a function, whose parameter this is.
-    if first < 'A' or first > 'Z' { return .keep }
+    if not Texts.is_capital(c = first) { return .keep }
     let front: [u8] = if is_dotted(c.code, start) then name_ending(c.code, sat(start - 1)) else ""
     let type = if front == "" then type_named(&w, every, here, callee)
         else type_named(&w, every, here, w.names.now.table.room.joined([front, ".", callee]))
@@ -325,7 +318,7 @@ positional fn member(w: &Refactors.Work, every: [Symbols.Name], c: Comment, t: T
 
 // Whether the comment [c] belongs to the item that declares what stands at the byte [start] of the page [of].
 positional fn is_within(w: &Refactors.Work, c: Comment, of: u32, start: u32) -> bool {
-  if c.item == nowhere or page(&w, of).source != c.source { return false }
+  if c.item == nowhere or Refactors.page(&w, of).source != c.source { return false }
   let span = w.tree(c.page)[0].tree.span(c.item)
   return start >= span.start and start < span.end
 }
@@ -333,7 +326,7 @@ positional fn is_within(w: &Refactors.Work, c: Comment, of: u32, start: u32) -> 
 // Whether the name at [at] of the comment [c] is the parameter [t]. It can be named where its function is called, and
 // by that function's own comments.
 positional fn parameter(w: &Refactors.Work, every: [Symbols.Name], c: Comment, t: Target, at: u64) -> Verdict {
-  let here = page(&w, c.page).name
+  let here = Refactors.page(&w, c.page).name
   let is_own = is_within(&w, c, t.page, t.start)
   if is_label(c.code, sat(at + length(t.was))) and not is_dotted(c.code, at) {
     if let start = callee_at(c.code, at) {
@@ -358,20 +351,21 @@ positional fn parameter(w: &Refactors.Work, every: [Symbols.Name], c: Comment, t
 
 // Whether the comment [c] lies in what moves, and so goes to the other module with it.
 positional fn is_carried(w: &Refactors.Work, c: Comment, t: Target) -> bool {
-  return page(&w, t.page).source == c.source and any(for one in t.spans { one.start <= c.byte and c.byte < one.end })
+  return Refactors.page(&w, t.page).source == c.source
+      and any(for one in t.spans { one.start <= c.byte and c.byte < one.end })
 }
 
 // Whether the name at [at] of the comment [c] can lead elsewhere once [t], or what stands around it, has moved.
 positional fn moved(w: &Refactors.Work, every: [Symbols.Name], c: Comment, t: Target, at: u64) -> Verdict {
   let end = sat(at + length(t.was))
   if is_label(c.code, end) and not is_dotted(c.code, at) { return .keep }
-  let home = page(&w, t.page).name
-  let here = page(&w, c.page).name
+  let home = Refactors.page(&w, t.page).name
+  let here = Refactors.page(&w, c.page).name
   if not is_dotted(c.code, at) {
     // A bare name leads to what the module of its text declares: it has to be in one module with that before and after.
     if here != home { return .keep }
-    let after: [u8] = if is_carried(&w, c, t) then page(&w, t.to).name else home
-    let declares: [u8] = if t.goes then page(&w, t.to).name else home
+    let after: [u8] = if is_carried(&w, c, t) then Refactors.page(&w, t.to).name else home
+    let declares: [u8] = if t.goes then Refactors.page(&w, t.to).name else home
     return if after == declares then .keep else .look
   }
   // What is not called behind a dot is a member, and no member moves.
@@ -413,7 +407,7 @@ positional fn judge(w: &Refactors.Work, every: [Symbols.Name], c: Comment, t: Ta
 // Whether the source [at] can have something to say of [t]: the standard library knows nothing of other programs, a
 // local is named in its own file alone, and so is what stays where no type moves.
 positional fn can_name(w: &Refactors.Work, at: u32, t: Target) -> bool {
-  let own = page(&w, t.page).source
+  let own = Refactors.page(&w, t.page).source
   if t.sort == .local or (t.sort == .moved and not t.goes and not t.takes_type) { return at == own }
   let source = w.names.now.table.sources.get(at) else { return false }
   let home = w.names.now.table.sources.get(own) else { return false }
@@ -426,10 +420,10 @@ positional fn place(w: &Refactors.Work, source: u32, at: u32) -> Comment {
   var made = Comment(source = source, page = from.pages.at)
   let tree = &w.tree(made.page)[0].tree
   while made.page + 1 < from.pages.end() bound nowhere {
-    if tree.span(page(&w, made.page).node).end > at { break }
+    if tree.span(Refactors.page(&w, made.page).node).end > at { break }
     made.page += 1
   }
-  let node = page(&w, made.page).node
+  let node = Refactors.page(&w, made.page).node
   if at < tree.span(node).start { return made }
   var item = Symbols.next_item(&tree, node, nowhere)
   while item != nowhere and tree.span(item).end <= at bound nowhere { item = Symbols.next_item(&tree, node, item) }
@@ -453,7 +447,7 @@ export positional fn go_along(w: &Refactors.Work, every: [Symbols.Name], targets
   // The places that are written already, by source and byte.
   let done = stack(Lists.List(u64))
   for edit in w.edits.list.used() {
-    if not edit.gone { room.push(&done, (u64(edit.source) << 32) | edit.start) }
+    if not edit.gone { room.push(&done, Integers.u64_of(high = edit.source, low = edit.start)) }
   }
   let written = done.used()
   room.sort(items = written)
@@ -472,7 +466,7 @@ export positional fn go_along(w: &Refactors.Work, every: [Symbols.Name], targets
     let tokens = &w.names.now.table.tree(k)[0].tree.tokens
     for i in 0..length(tokens.kinds) {
       let text = tokens.trivia(sat(u32(i)))
-      if Texts.find(text = text, part = "//") == none { continue }
+      if not Texts.contains(text = text, part = "//") { continue }
       let code: &[u8] = room.zeros(length(text))
       mask(text, code)
       let seen: [u8] = code
@@ -480,15 +474,14 @@ export positional fn go_along(w: &Refactors.Work, every: [Symbols.Name], targets
       var next: u64 = 0
       while next < length(code) bound Views.most {
         let at = next
-        var end = at
-        while Texts.is_name_byte(c = code[end] else ' ') bound Views.most { sat(end += 1) }
+        let end = Texts.name_end(code, at)
         next = max(end, sat(at + 1))
         if end == at { continue }
         let word = seen[at..end] else ""
         var n = Views.partition_point(items = sorted, before = (it) { Views.is_less(a = it.was, b = word) })
         if (sorted[n] else Target()).was != word { continue }
         let start: u32 = sat(from + u32(min(at, greatest(u32))))
-        let key = (u64(k) << 32) | start
+        let key = Integers.u64_of(high = k, low = start)
         let there = Views.partition_point(items = written, before = (it) { it < key })
         if (written[there] else greatest(u64)) == key { continue }
         var c = place(&w, k, start)

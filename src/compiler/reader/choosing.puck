@@ -536,7 +536,7 @@ positional fn open_type(c: &Writing.Writer, found: Writing.Found) -> u32 {
 positional fn fitted_number(c: &Writing.Writer, own: Writing.Found, place: u32, node: u32) -> Writing.Found {
   if own.is != .value and own.is != .exact { return own }
   // Where `none` can stand it has to fit what else can.
-  let want = if c.s.row(place).is.form == .maybe then c.s.row(place).is.of else place
+  let want = c.s.inner_of(place)
   let kind = Operators.kind_of(&c, want)
   let from = Operators.kind_of(&c, own.type)
   if want != 0 and kind != .none and (own.is == .exact or from != .none) {

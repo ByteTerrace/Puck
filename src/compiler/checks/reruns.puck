@@ -173,7 +173,7 @@ positional fn handed_on(
 // The outermost region of a block that is written out in which the step [at] stands, or 0.
 positional fn root_of(body: &Core.Body, at: u32) -> u32 {
   var found: u32 = 0
-  var region = region_of(&body, at)
+  var region = body.region_of(at)
   while region != 0 bound greatest(u32) {
     if owner_of(&body, region).op == .call { found = region }
     region = parent_of(&body, region)
@@ -360,14 +360,14 @@ positional fn stays(body: &Core.Body, one: Run, region: u32) -> bool {
 // Whether the run [one] alone comes again with the same: in two turns of a loop around it, or in two runs of a block
 // around it that a callee runs twice.
 positional fn repeats_alone(types: &Types.Table, m: &Modules.Module, body: &Core.Body, one: Run) -> bool {
-  var region = region_of(&body, one.at)
+  var region = body.region_of(one.at)
   while region != 0 bound greatest(u32) {
     let loop = (body.regions[region] else Core.Region()).owner
     let own = owner_of(&body, region)
     if own.op == .loop
         and turns_twice(&body, own)
         and stays(&body, one, region)
-        and not leaves(&body, region_of(&body, one.at), region, loop) {
+        and not leaves(&body, body.region_of(one.at), region, loop) {
       return true
     }
     if own.op == .call and runs_again(&types, &m, &body, own, region) and stays(&body, one, region) { return true }
@@ -377,22 +377,6 @@ positional fn repeats_alone(types: &Types.Table, m: &Modules.Module, body: &Core
 }
 
 // ---- Regions
-
-// The region in which the step [at] stands.
-positional fn region_of(body: &Core.Body, at: u32) -> u32 {
-  var found: u32 = 0
-  for k in 1..length(body.regions) {
-    let one = body.regions[k] else { break }
-    if at >= one.first and at < one.end and (found == 0 or one.first >= first_of(&body, found)) {
-      found = sat(u32(k))
-    }
-  }
-  return found
-}
-
-positional fn first_of(body: &Core.Body, region: u32) -> u32 {
-  return (body.regions[region] else Core.Region()).first
-}
 
 positional fn parent_of(body: &Core.Body, region: u32) -> u32 {
   return (body.regions[region] else Core.Region()).parent
@@ -428,7 +412,7 @@ positional fn is_within(body: &Core.Body, region: u32, construct: u32) -> bool {
 positional fn ends_at(body: &Core.Body, region: u32) -> u32? {
   let last = sat((body.regions[region] else Core.Region()).end - 1)
   let step = body.steps[last] else { return none }
-  if (step.op != .leave and step.op != .again) or region_of(&body, last) != region { return none }
+  if (step.op != .leave and step.op != .again) or body.region_of(last) != region { return none }
   return step.to
 }
 
@@ -496,10 +480,10 @@ positional fn never_together(types: &Types.Table, body: &Core.Body, a: Guard, b:
 
 // Whether a condition around the step [a] and one around the step [b] cannot both be so.
 positional fn ruled_out(types: &Types.Table, body: &Core.Body, a: u32, b: u32) -> bool {
-  var at = region_of(&body, a)
+  var at = body.region_of(a)
   while at != 0 bound greatest(u32) {
     if let one = guard_of(&body, at) {
-      var beside = region_of(&body, b)
+      var beside = body.region_of(b)
       while beside != 0 bound greatest(u32) {
         if let two = guard_of(&body, beside) {
           if never_together(&types, &body, one, two) { return true }
@@ -514,8 +498,8 @@ positional fn ruled_out(types: &Types.Table, body: &Core.Body, a: u32, b: u32) -
 
 // Whether a way runs the step [a] and then the step [b], which stands behind it.
 positional fn both_run(body: &Core.Body, a: u32, b: u32) -> bool {
-  let from = region_of(&body, a)
-  let until = region_of(&body, b)
+  let from = body.region_of(a)
+  let until = body.region_of(b)
   // The region that has both, and the one below it on the way to [b].
   var below: u32 = 0
   var shared = until
@@ -556,14 +540,14 @@ positional fn turns_twice(body: &Core.Body, own: Core.Step) -> bool {
 // Whether a loop around the call of a block [at] can hand it the same in two turns.
 positional fn comes_again(body: &Core.Body, at: u32) -> bool {
   let call = body.steps[at] else { return false }
-  var region = region_of(&body, at)
+  var region = body.region_of(at)
   while region != 0 bound greatest(u32) {
     let loop = (body.regions[region] else Core.Region()).owner
     let own = owner_of(&body, region)
     if own.op == .loop
         and turns_twice(&body, own)
         and all(for k in 0..call.operands.count { not varies(&body, body.read(call, k), region) })
-        and not leaves(&body, region_of(&body, at), region, loop) {
+        and not leaves(&body, body.region_of(at), region, loop) {
       return true
     }
     region = parent_of(&body, region)
@@ -590,7 +574,7 @@ positional fn leaves(body: &Core.Body, from: u32, turn: u32, loop: u32) -> bool 
 // Whether the call of a block [at] stands in a block that a callee runs twice, and hands over what both runs have.
 positional fn handed_again(types: &Types.Table, m: &Modules.Module, body: &Core.Body, at: u32) -> bool {
   let call = body.steps[at] else { return false }
-  var region = region_of(&body, at)
+  var region = body.region_of(at)
   while region != 0 bound greatest(u32) {
     let own = owner_of(&body, region)
     if own.op == .call and runs_again(&types, &m, &body, own, region) {

@@ -5,6 +5,7 @@
 /// files, and one of the second is found before one of the same name in the first.
 module Wads
 import Texts
+import Multipliers
 
 /// The files: that of the game, and one that changes it or nothing. A place in one of them is proved nowhere, so
 /// whoever reads gets 0 from outside.
@@ -16,7 +17,9 @@ export struct Files {
 
 /// The length of an index.
 export const index_most: u32 = 16384
-positional fn slot_of(name: u64) -> u32 in 0..index_most { return wrap(u32((name ^ (name >> 29)) * 0x9E3779B1) >> 18) }
+positional fn slot_of(name: u64) -> u32 in 0..index_most {
+  return wrap(u32((name ^ (name >> 29)) * u64(Multipliers.golden_prime)) >> 18)
+}
 
 /// Makes the index of [of]: at the place that a name leads to, or behind it, the number of its last lump and one more.
 export positional fn note_names(to: &[u16; index_most], of: &Files) {

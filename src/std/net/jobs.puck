@@ -22,6 +22,7 @@ import Heaps
 import Http
 import Instants
 import Lists
+import Locks
 import Surroundings
 import Pages
 import Secrets
@@ -64,16 +65,12 @@ export struct Base {
   ahead: i64                         /// How many seconds the clock of the services is ahead of that of the machine.
   agent: [u8]                        /// What requests say of who sends them.
   spare: Lists.List(u64)             // The addresses of jobs that were closed.
-  word: u32                          // The lock: [unlocked], [taken] or [awaited].
+  guard: Locks.Lock                  // Taken and let go by [lock] and [unlock].
   file: [u8]                         /// Where grants are kept that last longer than the program, or nothing.
   is_open_file: bool                 /// Whether that file may be unsealed, where the system seals nothing.
   turns: u32                         // Counts what happens to grants, for those who wait for one.
 }
 
-// What the lock of a base holds: nobody has it, one has it, or one has it and others wait.
-const unlocked = 0
-const taken = 1
-const awaited = 2
 // The first memory that the arena of a job takes, in bytes, and the one for what lasts as long as the job.
 const first_block = 1 << 20
 const first_lasting = 1 << 18
@@ -166,19 +163,12 @@ positional fn put_setting(b: &Base, name: [u8], value: [u8]) {
 
 /// Takes the lock of [b], for a few steps in memory and never for a request.
 export positional fn lock(b: &Base) {
-  if unsafe { atomic_compare_exchange(u32, at = address(b.word), expected = unlocked, value = taken) == unlocked } {
-    return
-  }
-  while unsafe { atomic_exchange(u32, address(b.word), awaited) != unlocked } unbounded {
-    unsafe { Surroundings.wait(address(b.word), awaited, Durations.seconds(1)) }
-  }
+  Locks.lock(&b.guard, (at, expected) { unsafe { Surroundings.wait(at, expected, Durations.seconds(1)) } })
 }
 
 /// Lets go of the lock.
 export positional fn unlock(b: &Base) {
-  if unsafe { atomic_exchange(u32, address(b.word), unlocked) == awaited } {
-    unsafe { Surroundings.wake(address(b.word)) }
-  }
+  Locks.unlock(&b.guard, (at) { unsafe { Surroundings.wake(at) } })
 }
 
 /// Lets go of the lock, waits until another thread calls [tell], for [milliseconds] at most, and takes the lock again.
@@ -364,7 +354,7 @@ export positional fn is_over(j: &Job) -> bool { return left(&j, 1) == 0 }
 positional fn made_setting(j: &Job, name: [u8]) -> [u8]? {
   let b = &base_of(&j)[0]
   lock(&b)
-  let own = first(for one in b.settings.used() where one.name == name { one.value })
+  let own: [u8]? = first(for one in b.settings.used() where one.name == name { one.value })
   unlock(&b)
   return own
 }

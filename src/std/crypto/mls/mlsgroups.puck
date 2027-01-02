@@ -14,6 +14,7 @@
 ///     g.take_over(next)                                           // once it is known that it came first
 ///     g.open(next, message, ...)                                  // on every other machine
 module MlsGroups
+import Bits
 import Hkdf
 import Hmac
 import Hpke
@@ -952,12 +953,11 @@ export fn change(g: &Group, next: &Group, wish: Wish, seconds: u64, message: &[u
   if not g.is_there or not begin_next(g, &next) { return false }
   // The proposals, all in the message itself.
   let list = stack(MlsWires.Writer(to = stack([u8; adds_most * (package_most + 8) + 1024])))
-  for i in 0..MlsTrees.leaves_most {
-    if (wish.removes >> i) & 1 == 0 { continue }
+  Bits.each(of = wish.removes, do = (i) {
     list.put8(1)
     list.put16(3)
     list.put32(i)
-  }
+  })
   let packages = stack(MlsWires.Reader(rest = wish.adds))
   var count: u32 = 0
   while length(packages.rest) > 0 and not packages.is_bad bound adds_most + 1 else { return false } {

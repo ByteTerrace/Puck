@@ -287,8 +287,7 @@ positional fn takes_parts(c: &Writing.Writer, state: &Invoked, parts: u64) {
 /// these ([is_query]).
 export positional fn begins(c: &Writing.Writer, node: u32, at: u32, args: u32, want: u32) -> Invoked {
   let is_placed = c.in_place == node
-  let ends = if c.sense.ends != 0 or not is_placed then c.sense.ends
-      else Operators.bare(&c, Settling.inner_of(&c, want))
+  let ends = if c.sense.ends != 0 or not is_placed then c.sense.ends else Operators.bare(&c, c.s.inner_of(want))
   let own = Builtins.row(at)
   let state = stack(Invoked(node = node, at = at, args = args, want = want, ends = ends, is_placed = is_placed))
   if own.does == .address and own.needs_scope and c.plays and not c.s.permits(node) {
@@ -664,7 +663,7 @@ positional fn tells_idle(c: &Writing.Writer, node: u32, one: u32, found: Writing
   if want != 0 {
     if c.s.row(want).traits & .open != .none { return }
     // What becomes a `T?` goes to a `T`.
-    let due = Operators.kind_of(&c, if c.s.row(want).is.form == .maybe then c.s.row(want).is.of else want)
+    let due = Operators.kind_of(&c, c.s.inner_of(want))
     if due.is_integer() and not Bounds.full(own).within(Bounds.full(due)) { return }
   }
   let text = c.s.tree.text_of(one)
@@ -889,9 +888,7 @@ positional fn ends_values(c: &Writing.Writer, state: &Invoked) -> Writing.Found 
   }
   // `clamp(x)` takes the ends of the place that it is all of, and in a formula those of the type of that.
   let is_alone = own.does == .clamp and length(taken) == 1
-  let want = if not is_alone then state.want
-      else if state.is_placed then Settling.inner_of(&c, state.want)
-      else state.ends
+  let want = if not is_alone then state.want else if state.is_placed then c.s.inner_of(state.want) else state.ends
   // The steps from here on are those of the call, not of the argument that was read last.
   c.draft.node = state.node
   return Natives.made(&c, state.node, own, taken, want)
@@ -1649,25 +1646,25 @@ export positional fn asked_there(c: &Writing.Writer, node: u32, line: Writing.Fo
     let atoms = stack(Lists.List(u32))
     d.room.push(&atoms, d.number(bool_type, 1))
     for one in values {
-      for k in 0..length(d.atoms_of(d.type_of(one))) { d.room.push(&atoms, d.atom(one, sat(u32(k)))) }
+      d.push_atoms(one, 0, d.type_of(one), &atoms)
     }
     let _ = d.put(Core.Step(op = .store, type = to.type), stack([to.value, d.make(to.type, atoms.used())]))
   }
   d.leave(way, stack([d.number(bool_type, 1)]))
   d.end()
   let given = d.close(way, stack([bool_type]))
-  var made = Operating.truth(&c, d.operands.get(given.at) else nowhere)
+  var made = Operators.truth(&c, d.operands.get(given.at) else nowhere)
   made.can_drop = true
   return made
 }
 
 /// The entry of the table of the host that the name behind the dot in [callee] asks for, or [nowhere], which is told.
 export positional fn host_entry(c: &Writing.Writer, node: u32, callee: u32) -> u32 {
-  let name = c.s.tree.tokens.text(Settling.last_token(&c, callee))
+  let name = Naming.last_name(&c.s, callee)
   let at = first_position(for one in HostTables.entries where one.name == name) else {
     c.s.tell_at(
       .N010,
-      Settling.last_token(&c, callee),
+      Naming.last_token(&c.s, callee),
       "`host` has no entry `{a}`\nhelp: Check the entry name against the host interface.",
       name,
       "",

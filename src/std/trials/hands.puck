@@ -121,7 +121,7 @@ positional fn some_bit(all: u32, from: u32) -> u32 in 0..32 {
 /// another world. [digits] has room for it.
 export positional fn seed_of(seed: u64, digits: &[u8; 16]) -> [u8] {
   let w = stack(Texts.Writer(to = digits[..]))
-  w.write(Texts.hexadecimal(value = seed, least = 1, capitals = false, to = stack([u8; Texts.longest_number])))
+  w.write_hexadecimal(value = seed, least = 1)
   return w.to[0..w.used]
 }
 
@@ -136,7 +136,7 @@ example {
   let text = stack([u8; room])
   let to = stack(Texts.Writer(to = text))
   write(&to, Plan(world = "moon+twin", seed = 1, ticks = 2))
-  Texts.find(text = to.written() else "", part = "\nworld moon\nworld twin\nseed 1\n") != none
+  Texts.contains(text = to.written() else "", part = "\nworld moon\nworld twin\nseed 1\n")
 }
 
 /// Writes the replay of [plan].

@@ -71,6 +71,17 @@ identity(seed: u32, x: i32x4, y: i32x4) {
 
 workload(seed: u32, x: i32, y: i32) { hash2(seed = seed, x = x, y = y) }
 
+/// A number from 0 to 1, both of them among the ones it gives, that follows from [seed] and [n]: the lowest 12 bits of
+/// [hash2] at ([n], 0), as a share of the greatest of them. For the dice of a picture, such as where shard [n] flies.
+export positional fn chance(seed: u32, n: i32) -> float32 {
+  return float32(hash2(seed = seed, x = n, y = 0) % 4096) / 4095
+}
+
+property(seed: u32, n: i32) {
+  let share = chance(seed, n)
+  share >= 0 and share <= 1
+}
+
 /// The number at ([x], [y], [z]) for [seed], for up to four places at once.
 export fn hash3(seed: u32, x: i32xN, y: i32xN, z: i32xN) -> u32xN where N in 1..=4 {
   return along(row = row(seed = row(seed = u32xN(seed), y = z), y = y), x = x)
@@ -148,14 +159,12 @@ export struct Lattice { seed: u32 = 0 x: i32 = -1 y: i32 = -1 z: i32 = -1 }
 export fn octave(of: Lattice, k: u32 in 0..bits(u32)) -> Lattice {
   let more: i32 = wrap((1i32 << k) - 1)
   return Lattice(
-    seed = wrap(of.seed + k * golden),
+    seed = wrap(of.seed + k * Multipliers.golden_word),
     x = (of.x << k) | more,
     y = (of.y << k) | more,
     z = (of.z << k) | more,
   )
 }
-
-const golden: u32 = Multipliers.golden >> bits(u32)
 
 /// Another grid that repeats where [of] does, for a second noise beside the first: [k] says which of them.
 export fn beside(of: Lattice, k: u32) -> Lattice {
@@ -165,7 +174,7 @@ export fn beside(of: Lattice, k: u32) -> Lattice {
 property(seed: u32, m: u32 in 0..16, k: u32 in 0..16, x: i32) {
   let of = Lattice(seed = seed, x = (1i32 << m) - 1)
   octave(of = of, k = 0) == of
-  octave(of = Lattice(seed = seed), k = k) == Lattice(seed = wrap(seed + k * golden))
+  octave(of = Lattice(seed = seed), k = k) == Lattice(seed = wrap(seed + k * Multipliers.golden_word))
   // A cell of the octave lies in the cell of `of` that the mask gives.
   (x & octave(of = of, k = k).x) >> k == ((x >> k) & of.x)
 }

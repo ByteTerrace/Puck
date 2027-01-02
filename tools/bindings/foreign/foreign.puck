@@ -73,7 +73,7 @@ positional fn compared(m: &Program.Program, why: &SystemErrors.Failure) -> u32 {
   let words = given.used()
   for i in 0..length(words) {
     if words[i].text == "--all" { is_all = true }
-    if words[i].text == "--linux" { linux = (words[i + 1] else Environment.Argument()).text }
+    if words[i].text == "--linux" { linux = Environment.word(words, i + 1) }
   }
   for headers in w.pairs.headers.used() {
     if not compare_system(&m, &w, home, headers, linux, is_all) { return 2 }
@@ -276,12 +276,12 @@ positional fn read_headers(
   while rest.rest != "" bound 1024 {
     let one = Pairs.cut(&rest, ' ')
     if not Texts.starts_with(text = one, front = "-") {
-      Phrases.add(&m, &before, ["#include <", one, ">\n"])
+      m.room.push_parts(&before, ["#include <", one, ">\n"])
       continue
     }
     let value = stack(Texts.Cursor(rest = one[1..] else ""))
     let name = Pairs.cut(&value, '=')
-    Phrases.add(&m, &before, ["#define ", name, " ", value.rest, "\n"])
+    m.room.push_parts(&before, ["#define ", name, " ", value.rest, "\n"])
   }
   s.source = "headers"
   return Headers.read(&m, &c, before.used(), &wanted, &s)

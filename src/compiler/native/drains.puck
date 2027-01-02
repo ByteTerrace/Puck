@@ -22,7 +22,6 @@ import PirText
 import RunTrials
 import Supplies
 import Texts
-import Verifier
 
 const nowhere: u32 = Pir.nowhere
 const most_deep: u32 = 6
@@ -355,26 +354,19 @@ positional fn tries(source: [u8], had: u64, turns: u64, ordered: bool) -> Lanewi
   let m = &t.m
   let from = &t.from
   let room = &t.room
-  let told = stack(Texts.Writer(to = stack([u8; 256])))
   if not run(&c, ordered) { return .refused }
   let written = stack(Edited.Written)
   if not c.write(0, &written) or c.is_short() { return .unread }
 
   let memory = stack([u8; trial_bytes])
   let other = stack([u8; trial_bytes])
-  for k: u32 in 0..trial_bytes {
-    memory[k] = wrap(u8(wrap(k * 2654435761) >> 21))
-    other[k] = memory[k]
-  }
+  RunTrials.same_bytes(&memory, &other)
   let first = RunTrials.trial_base
   let given = stack([first + trial_row, first + 64, had, turns])
   let right = Lanewise.ran(&m, &memory, given, &from) else { return .unread }
-  let now = stack(Pir.begin(of = &m))
-  written.put_into(&m, &c, &room)
-  Pir.finish(of = &m, function = &now)
-  if let own = &m.functions.used()[0] { Pir.take_code(function = &own, rows = now) }
+  written.replace_code(&m, 0, &c, &room)
   if room.short { return .unread }
-  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return .broken }
+  if not RunTrials.verifies(&m, &from) { return .broken }
   let split = Lanewise.ran(&m, &other, given, &from) else { return .astray }
   return if split == right and all(for k in 0..trial_bytes { memory[k] == other[k] }) then .same else .other
 }

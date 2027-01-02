@@ -1622,7 +1622,7 @@ positional fn places(w: &Work, of: Type) -> u32 {
 // Whether a key says a `wait`, as `until_dawn_2_of_3`, `seconds_1_of_1` and `ticks_1_of_2` do.
 positional fn is_wait(key: [u8]) -> bool {
   let first = Texts.nth_part(key, '_', 0)
-  return (first == "until" or first == "seconds" or first == "ticks") and Texts.find(text = key, part = "_of_") != none
+  return (first == "until" or first == "seconds" or first == "ticks") and Texts.contains(text = key, part = "_of_")
 }
 
 // The place [v] of a script among [places], if it is still there and keeps no more than before, so that no local begins

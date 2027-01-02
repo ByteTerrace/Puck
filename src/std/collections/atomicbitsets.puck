@@ -50,13 +50,13 @@
 module AtomicBitSets
 import BitSets
 import BitWords
+import Bits
+import Pages
 
 const all_bits: u64 = greatest(u64)
 const word_bits = BitWords.word_bits
-// The bytes of a cache line, which a walk loads at once. The words of a set without a summary fit in it.
-const line_bytes: u32 = 64
-// The most numbers that such a set can have.
-const dense: u32 = line_bytes * bits(u8)
+// The most numbers that such a set can have: its words fit in one cache line, which a walk loads at once.
+const dense: u32 = u32(Pages.cache_line) * bits(u8)
 
 /// The largest number of possible values, as in [BitSets]. A `Set(most)` here holds 16 KiB of summary words beside its
 /// members, 1,064,960 bytes in all, which is more than one buffer from `stack` can hold (1 MiB).
@@ -263,14 +263,10 @@ export fn each(of: &Set(N), do: fn(number: u32 in 0..N)) where N in 1..=most {
   var at: u32 in 0..=words_of(N) = used_word(of = &of, from = 0)
   for _ in 0..words_of(N) {
     if at >= words_of(N) { return }
-    var left = word(of = &of, at = at)
-    // The word says how many turns it takes. A test of `left` in each turn would need a bound and its check beside it.
-    let members = popcount(left)
-    for _ in 0..members {
-      let number: u32 = word_bits * at + tzcnt(left)
+    Bits.each(of = word(of = &of, at = at), do = (bit) {
+      let number: u32 = word_bits * at + bit
       if number < N { do(number = number) }
-      left = left & wrap(left - 1)
-    }
+    })
     at = used_word(of = &of, from = at + 1)
   }
 }

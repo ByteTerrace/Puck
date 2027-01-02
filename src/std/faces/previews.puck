@@ -44,22 +44,9 @@ export positional fn pack(pixels: [u32], size: Size, to: &[u8]) -> u32 {
   let count = size.wide * size.high
   if count == 0 or length(pixels) < count { return 0 }
   var at: u64 = 14
-  let front = stack([
-    u8('q'),
-    'o',
-    'i',
-    'f',
-    0,
-    0,
-    u8(size.wide >> 8),
-    u8(size.wide & 255),
-    0,
-    0,
-    u8(size.high >> 8),
-    u8(size.high & 255),
-    4,
-    0
-  ])
+  let front = stack([u8('q'), 'o', 'i', 'f', 0, 0, 0, 0, 0, 0, 0, 0, 4, 0])
+  Views.write_big_number(front, 4, 4, u32(size.wide))
+  Views.write_big_number(front, 8, 4, u32(size.high))
   Views.copy(to = to, from = front) else { return 0 }
   let seen = stack([u32; 64])
   var last: u32 = 0xFF000000

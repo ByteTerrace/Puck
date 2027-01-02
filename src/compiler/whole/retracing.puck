@@ -289,10 +289,6 @@ positional fn answers_of(h: &History, at: u32) -> bool {
   return any(for a in answers { a.block == at })
 }
 
-positional fn round_up(at: u32, to: u32) -> u32 {
-  return Integers.align_up(x = at, to = max(to, 1)) else greatest(u32)
-}
-
 // How many bytes the environment of the block [b] takes.
 positional fn env_bytes(b: Blueprints.Block) -> u64 { return TickEnvs.input_at(nth = clamp(length(b.inputs))) }
 
@@ -300,20 +296,20 @@ positional fn env_bytes(b: Blueprints.Block) -> u64 { return TickEnvs.input_at(n
 positional fn wire(h: &History, w: &Worldmaking.Maker) -> bool {
   let blocks = h.plan.blocks
   let answers = h.plan.answers
-  let envs = round_up(h.arena_bytes, 8)
+  let envs = Integers.align_up_sat(x = h.arena_bytes, to = 8)
   var end = u64(envs)
   for b in blocks { end = wrap(end + env_bytes(b)) }
   h.question_at = sat(u32(end))
   var most: u32 = 0
   for a in answers { most = max(most, h.bytes_of(a.question)) }
   // Behind the room for a question lie a view for each data, and then the bytes of all that is given.
-  h.views_at = round_up(sat(h.question_at + most), 8)
+  h.views_at = Integers.align_up_sat(x = sat(h.question_at + most), to = 8)
   end = u64(h.views_at) + view_bytes * length(h.plan.data)
   for k in 0..length(h.given) {
     let one = &h.given[k] else { break }
     one.at = sat(u32(end))
-    end = u64(round_up(one.at, 16)) + length(one.bytes)
-    one.at = round_up(one.at, 16)
+    end = u64(Integers.align_up_sat(x = one.at, to = 16)) + length(one.bytes)
+    one.at = Integers.align_up_sat(x = one.at, to = 16)
     if end >= greatest(u32) { return h.refuse(["the data of the world is too large to be played here"]) }
   }
   h.memory = h.room.zeros(end)
@@ -580,7 +576,7 @@ struct Shown { tag: u32 value: u32 }
 positional fn port_of(h: &History, port: Blueprints.Port) -> Shown {
   let v = stack(Layouts.Layout)
   let align = if h.layout_of(port.layout, &v) then max(v.align, 1) else 1
-  let tag = wrap(port.offset + round_up(40, align))
+  let tag = wrap(port.offset + Integers.align_up_sat(x = 40, to = align))
   return Shown(tag = tag, value = wrap(tag + align))
 }
 
@@ -1018,7 +1014,7 @@ positional fn bytes_of_step(r: &Interpreter.Run, step: Pir.Step) -> u32 {
   let nth = if step.op == .store or step.op == .store_lanes then 0 else 1
   let handed = step.operands.get(r.body.operands, nth) else nowhere
   if step.op == .erase { return sat(u32(r.value_at(handed))) }
-  let type = (r.body.values[if stores(step.op) then handed else step.results.at] else Pir.Value()).type
+  let type = r.body.type_of(if stores(step.op) then handed else step.results.at)
   return u32(type.lanes) * type.kind.bytes()
 }
 
@@ -1088,8 +1084,7 @@ positional fn look(h: &History, c: &Code, step: Pir.Step, at: u32) {
   )
   while open.count > 0 and seen.count < most_seen bound nowhere {
     let value = open.pop() else { break }
-    if value == nowhere or any(for had in seen.used() { had == value }) { continue }
-    h.room.push(&seen, value)
+    if value == nowhere or not h.room.push_new(&seen, value) { continue }
     goes_back(&h, &c, value, &open)
   }
 }

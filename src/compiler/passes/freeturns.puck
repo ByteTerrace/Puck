@@ -14,7 +14,6 @@ import Edited
 import Facts
 import Lists
 import Pir
-import Scouting
 import Spans
 
 const nowhere: u32 = Pir.nowhere
@@ -332,8 +331,7 @@ export positional fn origins(l: &Loop, c: &Edited.Code, p: u32, to: &Lists.List(
   c.room.push(&open, p)
   while open.count != 0 bound nowhere {
     let v = open.pop() else { break }
-    if any(for one in seen.used() { one == v }) { continue }
-    c.room.push(&seen, v)
+    if not c.room.push_new(&seen, v) { continue }
     let at = c.maker(v)
     let step = c.step(at)
     if at == nowhere {
@@ -373,7 +371,7 @@ export positional fn origins(l: &Loop, c: &Edited.Code, p: u32, to: &Lists.List(
     } else if step.op != .stack and step.op != .address and (step.op != .load or l.is_inside(&c, v)) {
       return false
     }
-    if not any(for one in to.used() { one == v }) { c.room.push(&to, v) }
+    c.room.push_new(&to, v)
   }
   return not c.room.short
 }
@@ -691,7 +689,7 @@ export positional fn ask(l: &Loop, c: &Edited.Code, at: u32) -> bool {
     if step.op == .load or step.op == .store {
       let writes = step.op == .store
       let type = c.type(if writes then c.read_at(here, 0) else c.result(here))
-      let long: i256 = Scouting.bytes_of(type)
+      let long: i256 = Pir.bytes_of(type)
       if not reach_at(&c, &l, c.read_at(here, if writes then 1 else 0), writes, step.number, long) { return false }
     } else if step.op == .call {
       let does = summary_of(&c, &l, here)
@@ -757,7 +755,7 @@ positional fn reach_at(c: &Edited.Code, l: &Loop, p: u32, writes: bool, from: i2
 // Learns what the conditions around the loop say, and what is proved in front of it.
 positional fn learn_around(c: &Edited.Code, l: &Loop) {
   l.facts.known.count = 0
-  for one in l.facts.always.used() { c.room.push(&l.facts.known, one) }
+  c.room.push_all(&l.facts.known, l.facts.always.used())
   var here = l.at
   while here != nowhere bound nowhere {
     // What stands in front of the loop, or of what holds it, has run on each way to it, and no turn changes a value

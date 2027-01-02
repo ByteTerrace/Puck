@@ -33,6 +33,7 @@ import StorageTrials
 import StrangerTrials
 import Surroundings
 import SystemErrors
+import Tallies
 import Texts
 import ThingStand
 import TrialRuns
@@ -92,9 +93,9 @@ positional fn wait_for_page(s: &Stands.Stand, side: &Jobs.Job) -> u32 {
 positional fn finish(r: &TrialRuns.Run, side: &Jobs.Job) -> u32 {
   side.begin()
   if r.left > 0 { Surroundings.say(side.room.joined(["\n", side.room.decimal(r.left), " left out, as said above"])) }
-  let end = side.room.joined(["\n", side.room.decimal(r.good), " held, ", side.room.decimal(r.bad), " did not.\n"])
-  Surroundings.say(end)
-  return if r.bad == 0 then 0 else 1
+  let line = stack([u8; Tallies.summary_bytes])
+  Surroundings.say(side.room.joined(["\n", r.tally.summary(line)]))
+  return if r.tally.failed == 0 then 0 else 1
 }
 
 entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 23) } }
@@ -108,18 +109,14 @@ unsafe fn command(start: ptr) -> u32 {
   return p.end(tried(&p, words.used()))
 }
 
-positional fn word(all: [Environment.Argument], nth: u32) -> [u8] {
-  return (all[nth] else Environment.Argument()).text
-}
-
 positional fn tried(p: &Program.Program, words: [Environment.Argument]) -> u32 {
   let _ = Os.hear_faults()
   Network.begin()
   let base = &Jobs.open_base()[0] else { return 2 }
   let side = &Jobs.open(&base)[0] else { return 2 }
-  let first = word(words, 0)
-  let second = word(words, 1)
-  let third = word(words, 2)
+  let first = Environment.word(words, 0)
+  let second = Environment.word(words, 1)
+  let third = Environment.word(words, 2)
   let is_kept = first == "serve"
   let is_live = first == "live"
   let folder = whole_folder(&p, if is_kept or is_live then second else first)
@@ -150,7 +147,7 @@ positional fn tried(p: &Program.Program, words: [Environment.Argument]) -> u32 {
   ThingStand.open_box(&s, .vault, "vault")
   if is_kept {
     Surroundings.say("The stand-ins are open.\n")
-    if word(words, 3) == "once" {
+    if Environment.word(words, 3) == "once" {
       return wait_for_page(&s, &side)
     }
     while true unbounded { Surroundings.sleep(60000) }

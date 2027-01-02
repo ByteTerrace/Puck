@@ -48,11 +48,6 @@ export positional fn open(w: &Work, m: &Shell.Shell, scope: &NameBook.Scope) -> 
   return w.names.open(&m, &scope)
 }
 
-fn no_memory() -> bool {
-  let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
-  return false
-}
-
 /// The page [at] of the programs as they are, or an empty one.
 export positional fn page(w: &Work, at: u32) -> Symbols.Page {
   return w.names.now.table.pages.get(at) else Symbols.Page()
@@ -130,7 +125,8 @@ export positional fn text_of(w: &Work, n: &Symbols.Name) -> [u8] {
   return if n.member != "" then w.names.now.table.room.joined([made, ".", n.member]) else made
 }
 
-positional fn ends(text: [u8], asked: [u8]) -> bool {
+/// Whether [text] is [asked] or ends with it behind a dot.
+export positional fn ends(text: [u8], asked: [u8]) -> bool {
   if length(asked) > length(text) or not Texts.ends_with(text = text, end = asked) { return false }
   let before = length(text) - length(asked)
   return before == 0 or text[before - 1] == '.'
@@ -145,9 +141,6 @@ export positional fn is_meant(w: &Work, n: &Symbols.Name, asked: [u8]) -> bool {
   short.member = n.member
   return ends(text_of(&w, &short), asked)
 }
-
-/// The last word of the name [asked].
-export positional fn last_word(asked: [u8]) -> [u8] { return Texts.last_part(asked, '.') }
 
 /// Puts the one declaration of a module that [asked] names, among the sources that [marks] has, into [to]. Returns
 /// `false` once it said why there is none.
@@ -314,7 +307,7 @@ export positional fn put_comments(w: &Work, module: [u8], home: [u8], names: [Sa
         at = max(dot, at + 1)
         let is_whole = before != '.' and before != '[' and not Texts.is_name_byte(c = before)
         if not is_whole or (text[dot] else ' ') != '.' { continue }
-        let name = word_at(text, (dot + 1))
+        let name = Texts.name_at(text, dot + 1)
         let one = first(for one in names where one.was == name) else { continue }
         let part = behind(start, length(module))
         if home != module { w.put_in(k, start, part, home) }
@@ -341,17 +334,10 @@ positional fn behind(at: u32, bytes: u64) -> u32 {
   return sat(u32(all))
 }
 
-/// The bytes of names that stand in [text] from [from] on, or nothing.
-export positional fn word_at(text: [u8], from: u64) -> [u8] {
-  let rest = text[min(from, length(text))..]
-  let end = first_position(for c in rest where not Texts.is_name_byte(c = c)) else length(rest)
-  return rest[0..end] else ""
-}
-
 /// Finds what all names stand for in the pages [also] and in those that have one of [words]. Each has to be right, with
 /// all that it needs, and the others may be as they are. Returns `false` once it said which is not.
 export positional fn check(w: &Work, m: &Shell.Shell, words: [[u8]], also: [u32]) -> bool {
-  if not w.names.gather_all(&m, also, words) { return no_memory() }
+  if not w.names.gather_all(&m, also, words) { return Checkouts.no_memory() }
   var is_whole = true
   for at in w.names.asked_pages() {
     let kind = page(&w, at).kind
@@ -410,10 +396,10 @@ export positional fn finish(w: &Work, m: &Shell.Shell) -> u32? {
   w.next = t.room.zeros(t.sources.count)
   for one in layouts.used() {
     let to = &w.next[one.at] else { break }
-    to = Symbols.Source(text = unsafe { KeptFiles.text_at(one.file) }, file = one.file)
+    to = Symbols.Source(text = unsafe { Files.text_at(one.file) }, file = one.file)
   }
   if any(for one in layouts.used() { one.file == 0 }) or t.room.short {
-    let _ = no_memory()
+    let _ = Checkouts.no_memory()
     return none
   }
   return layouts.count
@@ -449,8 +435,8 @@ export positional fn is_same(w: &Work, m: &Shell.Shell, all: [Carrying.Renamed],
   let t = &w.names.now.table
   let marks = w.names.having(&m, words)
   for at in edited(&w) { marks[at] = true else { break } }
-  if not w.names.learn(&m, &w.names.now, marks) { return no_memory() }
-  if not w.names.edited(&m, w.next, &w.after) or not w.names.learn(&m, &w.after, marks) { return no_memory() }
+  if not w.names.learn(&m, &w.names.now, marks) { return Checkouts.no_memory() }
+  if not w.names.edited(&m, w.next, &w.after) or not w.names.learn(&m, &w.after, marks) { return Checkouts.no_memory() }
   let room = &w.after.table.room
   // What is wrong now says more than which name stands for something else, and most of all where that is declared.
   for others in 0..2 {
@@ -545,7 +531,9 @@ export positional fn is_moved(
   let t = &w.names.now.table
   let marks: &[bool] = m.room.zeros(t.sources.count)
   for at in edited(&w) { marks[at] = true else { break } }
-  if not w.names.learn(&m, &w.names.now, marks) or not w.names.learn(&m, &w.after, marks) { return no_memory() }
+  if not w.names.learn(&m, &w.names.now, marks) or not w.names.learn(&m, &w.after, marks) {
+    return Checkouts.no_memory()
+  }
   let room = &w.after.table.room
   for program in 0..t.programs.count {
     let was = stack(Lists.List(Carrying.Side))
@@ -713,10 +701,10 @@ positional fn mistake_of(m: &Shell.Shell, one: Sourcing.Told) -> Mistake {
 /// is wrong. Returns `false` if anything is, and [Work.errors] has how much.
 export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
   w.errors = 1
-  if not w.names.edited(&m, w.next, &w.after) { return no_memory() }
+  if not w.names.edited(&m, w.next, &w.after) { return Checkouts.no_memory() }
   let asked = edited_marks(&w, &m)
   let found = stack(Lists.List(Mistake))
-  if not look_over(&w, &m, &w.after, asked, &found) { return no_memory() }
+  if not look_over(&w, &m, &w.after, asked, &found) { return Checkouts.no_memory() }
   w.errors = found.count
   for one in found.used() { Shell.say(one.shown) }
   return w.errors == 0
@@ -726,12 +714,12 @@ export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
 /// behind [said]. [Work.errors] has how much that is, and [Work.known] how much was wrong already. Returns `false` once
 /// it said that the system gives no memory.
 export positional fn check_new(w: &Work, m: &Shell.Shell, asked: [bool], said: &Lists.List(u8)) -> bool {
-  if not w.names.edited(&m, w.next, &w.after) { return no_memory() }
+  if not w.names.edited(&m, w.next, &w.after) { return Checkouts.no_memory() }
   let now = stack(Lists.List(Mistake))
   let was = stack(Lists.List(Mistake))
-  if not look_over(&w, &m, &w.after, asked, &now) { return no_memory() }
+  if not look_over(&w, &m, &w.after, asked, &now) { return Checkouts.no_memory() }
   // Only who finds something asks whether it was there.
-  if now.count != 0 and not look_over(&w, &m, &w.names.now, asked, &was) { return no_memory() }
+  if now.count != 0 and not look_over(&w, &m, &w.names.now, asked, &was) { return Checkouts.no_memory() }
   let had: &[bool] = m.room.zeros(was.count)
   w.errors = 0
   w.known = 0
@@ -800,7 +788,7 @@ export positional fn say_done(w: &Work, what: [u8], end: [u8]) {
 
 /// Gives back the memory of [w], and keeps for the next command what was found out.
 export positional fn close(w: &Work, m: &Shell.Shell) {
-  for one in w.next { if one.file != 0 { unsafe { KeptFiles.tree_at(one.file)[0].arena.close() } } }
+  for one in w.next { if one.file != 0 { unsafe { Files.file_at(one.file)[0].arena.close() } } }
   if unsafe { u64(w.after.table.by) != 0 } { NameBook.close_edition(&w.after) }
   w.names.close(&m)
 }

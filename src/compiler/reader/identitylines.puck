@@ -230,8 +230,7 @@ positional fn target(c: &Writing.Writer, node: u32) -> u32 {
   if there.means == .function { return Calling.imported(&c, there.home, there.at) }
   if there.means != .nothing { return nowhere }
   // A method, on whatever stands in front of the dot.
-  var type = Calling.hint(&c, c.s.first(callee))
-  if c.s.row(type).is.form == .reference { type = c.s.row(type).is.of }
+  let type = c.s.referred(Calling.hint(&c, c.s.first(callee)))
   let is = c.s.row(type).is
   if is.form != .record and is.form != .choice { return nowhere }
   return Calling.function_of(&c, is.home, Naming.last_name(&c.s, callee))

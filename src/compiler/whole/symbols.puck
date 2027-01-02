@@ -300,7 +300,7 @@ export positional fn settle(t: &Table, marks: [bool]) {
   follow(&t, marks)
   let order: &[u32] = t.room.zeros(t.references.count)
   let spare: &[u32] = t.room.zeros(length(order))
-  for k in 0..length(order) { order[k] = wrap(u32(k)) }
+  Views.count_up(to = order)
   let all = t.references.used()
   if length(order) > length(spare) { t.room.mark_short() return }
   Sorts.sort(items = &order, scratch = &spare, less = (a, b) { is_before(all, a, b) })
@@ -316,7 +316,7 @@ export positional fn settle(t: &Table, marks: [bool]) {
   t.references = kept
   let now = kept.used()
   let leaving = &order[0..kept.count] else { return }
-  for k in 0..length(leaving) { leaving[k] = wrap(u32(k)) }
+  Views.count_up(to = leaving)
   if length(leaving) > length(spare) { t.room.mark_short() return }
   Sorts.sort(items = &leaving, scratch = &spare, less = (a, b) { leaves_before(now, a, b) })
   t.leaving = leaving
@@ -325,15 +325,15 @@ export positional fn settle(t: &Table, marks: [bool]) {
 /// The references to what the page [to] declares, by page and place.
 export positional fn incoming(t: &Table, to: u32) -> [Reference] {
   let all = t.references.used()
-  let first = Views.partition_point(items = all, before = (it) { it.to < to })
-  let last = Views.partition_point(items = all, before = (it) { it.to <= to })
-  return all[first..last] else all[0..0]
+  return Views.equal_range(items = all, before = (it) { it.to < to }, until = (it) { it.to <= to })
 }
 
 /// The references that stand in the page [from], by their place, as numbers of [Table.references].
 export positional fn outgoing(t: &Table, from: u32) -> [u32] {
   let all = t.references.used()
-  let first = Views.partition_point(items = t.leaving, before = (it) { (all[it] else Reference()).from < from })
-  let last = Views.partition_point(items = t.leaving, before = (it) { (all[it] else Reference()).from <= from })
-  return t.leaving[first..last] else t.leaving[0..0]
+  return Views.equal_range(
+    items = t.leaving,
+    before = (it) { (all[it] else Reference()).from < from },
+    until = (it) { (all[it] else Reference()).from <= from },
+  )
 }

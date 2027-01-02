@@ -152,8 +152,7 @@ positional fn changes_local(c: &Writing.Writer, block: u32) -> bool {
 
 // The population that [node] is or leads to, or 0.
 positional fn people_of(c: &Writing.Writer, node: u32) -> u32 {
-  var type = Calling.hint(&c, node)
-  if c.s.row(type).is.form == .reference { type = c.s.row(type).is.of }
+  let type = c.s.referred(Calling.hint(&c, node))
   return if c.s.row(type).is.form == .population then type else 0
 }
 

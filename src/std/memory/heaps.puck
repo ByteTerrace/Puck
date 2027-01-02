@@ -33,7 +33,9 @@
 /// address: the header is looked for up to 4 MiB below it, and where no memory is mapped there, reading it is the
 /// fault. Mimalloc calls the word a cookie.
 module Heaps
+import Bits
 import Bytes
+import Integers
 import Memory
 import Pages
 import Views
@@ -67,16 +69,13 @@ const segment: u64 = 1 << 22
 // Since [Pages.reserve] aligns to [Pages.step], at most [segment] - [Pages.step] bytes precede the aligned segment.
 const segment_range: u64 = 2 * segment - Pages.step
 
-// Two cores that write to one cache line wait for each other, so what they write lies on lines of its own.
-const cache_line: u64 = 64
-
 // Segment metadata layout: [Segment] at 0, [slots] (64) [Page] headers at [pages_at], blocks from [area] (64 KiB). A
 // [Page] fills two cache lines, and [Segment] takes as much room as one [Page].
 const area: u64 = Pages.step
-const page_bytes: u64 = 2 * cache_line
+const page_bytes: u64 = 2 * Pages.cache_line
 const pages_at: u64 = page_bytes
 const slots: u64 = segment / area
-const header: u64 = (pages_at + slots * page_bytes + (Pages.page - 1)) / Pages.page * Pages.page
+const header: u64 = Integers.round_up(x = pages_at + slots * page_bytes, to = Pages.page)
 
 // Pages commit in [commit_step] (64 KiB) chunks and carve [ahead] bytes (at least 1 block) onto [Page.free]. Both are
 // choices.
@@ -168,7 +167,7 @@ export struct Heap {
   /// This sentinel has no free blocks, so [take] needs no separate check for an empty ring.
   nothing: [u64; page_bytes / size(u64)]
   /// Cache-line padding separating owner-hot and atomic fields.
-  before: [u64; cache_line / size(u64)]
+  before: [u64; Pages.cache_line / size(u64)]
   /// This counts all bytes committed to the heap, including metadata and unused space.
   committed: u64
   /// Lock-free stack of woken sleeping pages (linked via [Page.told]).
@@ -176,7 +175,7 @@ export struct Heap {
   /// Cross-thread freed large blocks awaiting release via [Large.told]; only headers remain committed.
   returned: u64
   /// Padding separates the shared fields from the next heap.
-  after: [u64; cache_line / size(u64)]
+  after: [u64; Pages.cache_line / size(u64)]
 }
 
 /// Opens [of] as an empty heap without reserving any memory. Keep [by] at a fixed address until [close]. Returns
@@ -427,12 +426,8 @@ unsafe fn cool(of: &Heap, home: ptr, index: u64 in 0..slots) {
 // Releases a segment whose pages are all free. Only its header and its warm pages still count as committed.
 unsafe fn drop(of: &Heap, home: ptr) {
   let s = &Segment(home)
-  var warm = s.warm
   var idle: u64 = 0
-  while warm != 0 bound slots {
-    wrap(idle += Page(numbered(home = home, index = tzcnt(warm) & (slots - 1))).ready)
-    warm = warm & wrap(warm - 1)
-  }
+  Bits.each(of = s.warm, do = (bit) { unsafe { wrap(idle += Page(numbered(home = home, index = bit)).ready) } })
   wrap(of.idle -= idle)
   less(of = address(of), bytes = wrap(header + idle))
   unlink(list = address(of.roomy[s.kind]), item = home)
@@ -508,7 +503,7 @@ fn extend(of: &Heap, page: &Page) -> bool {
   let to = from + count * size
   let ready = page.ready
   if to > ready {
-    let goal = (to + (commit_step - 1)) / commit_step * commit_step
+    let goal = Integers.round_up(x = to, to = commit_step)
     let extra = goal - ready
     if unsafe { not Pages.commit(by = &Pages.System(of.by), at = page.base + ready, bytes = extra) } { return false }
     unsafe { more(of = address(of), bytes = extra) }

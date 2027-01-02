@@ -44,7 +44,7 @@ positional fn fixed_ends(s: &Leaves.Work, a: Lir.Arg, kind: Kinds.Kind) -> Lir.A
 // What the low bytes of [a] make of a whole number of [kind] that is narrower than the registers.
 positional fn narrowed(s: &Leaves.Work, a: Lir.Arg, kind: Kinds.Kind) -> Lir.Arg {
   if kind.bytes() >= 4 or kind == .bool { return a }
-  return s.extend(a, kind.bytes(), Leaves.has_sign(kind), 4)
+  return s.extend(a, kind.bytes(), kind.has_sign(), 4)
 }
 
 // The ends of whole numbers of [kind], which has less than 64 bits.
@@ -520,7 +520,7 @@ export positional fn binary(
   reach: IselRanges.Reach,
 ) -> Lir.Arg {
   let size = Leaves.size_of(kind)
-  let signed = Leaves.has_sign(kind)
+  let signed = kind.has_sign()
   return match op {
     add { add_or_subtract(&s, 0, mode, kind, a, b, reach) }
     subtract { add_or_subtract(&s, 5, mode, kind, a, b, reach) }

@@ -105,7 +105,7 @@ export positional fn symbols(d: &OpenTexts.Desk, at: u32) -> bool {
     d.reply.write("]")
     return true
   }
-  let tree = unsafe { &OpenTexts.file_at(own.file)[0].tree }
+  let tree = unsafe { &Files.file_at(own.file)[0].tree }
   var is_first = true
   var top: u32 = 1
   while top < tree.node(0).next bound nowhere {
@@ -172,7 +172,7 @@ export positional fn find_symbols(d: &OpenTexts.Desk, asked: [u8]) -> bool {
   var found: u32 = 0
   for rank in 0..3 {
     for one in seen.used() {
-      let tree = unsafe { &OpenTexts.file_at(one.file)[0].tree }
+      let tree = unsafe { &Files.file_at(one.file)[0].tree }
       var uri: [u8] = ""
       var top: u32 = 1
       while top < tree.node(0).next and found < most_found bound nowhere {
@@ -216,7 +216,7 @@ positional fn rank_of(name: [u8], asked: [u8]) -> u32 {
   }
   if k < length(asked) { return 3 }
   if ends == length(asked) { return 0 }
-  return if Texts.find(text = name, part = asked) != none then 1 else 2
+  return if Texts.contains(text = name, part = asked) then 1 else 2
 }
 
 positional fn put_found(d: &OpenTexts.Desk, tree: &Grammar.Tree, node: u32, name: [u8], home: [u8], uri: [u8]) {
@@ -254,7 +254,7 @@ export positional fn folds(d: &OpenTexts.Desk, at: u32) -> bool {
     d.reply.write("]")
     return true
   }
-  let tree = unsafe { &OpenTexts.file_at(own.file)[0].tree }
+  let tree = unsafe { &Files.file_at(own.file)[0].tree }
   let starts = d.shell()[0].room.line_starts(tree.tokens.source)
   var is_first = true
   var last = nowhere
@@ -315,10 +315,10 @@ export positional fn format(d: &OpenTexts.Desk, at: u32) -> bool {
     d.reply.write("]")
     return true
   }
-  let text = unsafe { OpenTexts.text_at(own.file) }
+  let text = unsafe { Files.text_at(own.file) }
   let made = unsafe { u64(Files.read(source = text, asked = .text, by = &d.shell()[0].system)) }
   if made != 0 {
-    let file = unsafe { &OpenTexts.file_at(made)[0] }
+    let file = unsafe { &Files.file_at(made)[0] }
     if length(file.mistakes) == 0 and file.text != text { put_edits(&d, text, file.text) }
     file.arena.close()
   }
@@ -353,7 +353,7 @@ positional fn put_blocks(d: &OpenTexts.Desk, at: u32, as_lens: bool) -> bool {
     d.reply.write("]")
     return true
   }
-  let tree = unsafe { &OpenTexts.file_at(own.file)[0].tree }
+  let tree = unsafe { &Files.file_at(own.file)[0].tree }
   let text = tree.tokens.source
   let starts = d.shell()[0].room.line_starts(text)
   var is_first = true

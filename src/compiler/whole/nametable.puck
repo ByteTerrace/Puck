@@ -10,14 +10,14 @@
 /// It goes over the nodes twice and over the tokens twice, and asks no list from its beginning.
 module NameTable
 import Grammar
-import Growable
 import Lists
 import Maps
 import Modules
+import Naming
+import Readers
 import Subjects
 import Supplies
 import Texts
-import Types
 import Writing
 
 const nowhere: u32 = greatest(u32)
@@ -36,9 +36,6 @@ struct Work {
 }
 
 positional fn token_of(c: &Writing.Writer, node: u32) -> u32 { return c.s.tree.node(node).first }
-
-// The last token of [node], such as the name of the member in `x.member`.
-positional fn last(c: &Writing.Writer, node: u32) -> u32 { return sat(c.s.tree.node(node).end - 1) }
 
 positional fn put(w: &Work, at: u32, mark: Mark) { w.marks[at] = mark else { return } }
 
@@ -190,7 +187,7 @@ positional fn module_at(c: &Writing.Writer, w: &Work, node: u32) -> u32 {
 
 // The member [name] of what has the type [type].
 positional fn member_of(c: &Writing.Writer, type: u32, name: u32) -> Mark {
-  let is = led_to(&c, type)
+  let is = c.s.led_to(type)
   let of = if is.form == .owner then c.s.run("State") else name_in(&c, is.name)
   let home = if is.form == .owner then is.name else is.home
   if is.form != .record and is.form != .choice and is.form != .owner { return Mark() }
@@ -225,9 +222,9 @@ positional fn mark_all(c: &Writing.Writer, w: &Work) {
         if is_marked or is_local(&w, at) { continue }
         put_open(&c, &w, node, own_item(&c, run, false))
       }
-      Select { put(&w, last(&c, node), selected(&c, &w, node)) }
+      Select { put(&w, Naming.last_token(&c.s, node), selected(&c, &w, node)) }
       Dotted {
-        let at = last(&c, node)
+        let at = Naming.last_token(&c.s, node)
         put(&w, at, member_of(&c, c.s.notes[node].type else 0, c.s.run(c.s.tree.tokens.text(at))))
       }
       NamedType { mark_type(&c, &w, node) }
@@ -243,7 +240,7 @@ positional fn mark_rows(c: &Writing.Writer, w: &Work, node: u32) {
   let type = c.s.child(c.s.tree.parent(node), .ArrayType)
   if type == nowhere { return }
   let many = c.s.part(type, (max(c.s.count(type), 1) - 1))
-  let of = w.marks[last(&c, many)] else Mark()
+  let of = w.marks[Naming.last_token(&c.s, many)] else Mark()
   if many == nowhere or of.use != .types { return }
   var one = c.s.first(node)
   while one != nowhere bound nowhere {
@@ -293,7 +290,7 @@ positional fn is_callee(c: &Writing.Writer, node: u32) -> bool {
 // What the name behind the dot of [node] stands for.
 positional fn selected(c: &Writing.Writer, w: &Work, node: u32) -> Mark {
   let front = c.s.first(node)
-  let run = c.s.run(c.s.tree.tokens.text(last(&c, node)))
+  let run = c.s.run(Naming.last_name(&c.s, node))
   let home = module_at(&c, &w, front)
   if home != 0 { return item_of(&c, home, run) }
   // A variant of an enum or a function of a type, by the name of that.
@@ -305,7 +302,7 @@ positional fn selected(c: &Writing.Writer, w: &Work, node: u32) -> Mark {
     return made
   }
   let type = c.s.notes[front].type else 0
-  let of = led_to(&c, type)
+  let of = c.s.led_to(type)
   if is_callee(&c, node) {
     // `tide.ask(..)` asks the question that the world of the input has by the name of the type.
     if of.marks & .asks != .none {
@@ -324,7 +321,7 @@ positional fn selected(c: &Writing.Writer, w: &Work, node: u32) -> Mark {
     if let script = script_in(&c, if of.form == .owner then of.name else of.home, run) { return script }
   }
   // The place of a script has the name of that, and what the language says of one that runs has none.
-  let made = led_to(&c, c.s.notes[node].type else 0)
+  let made = c.s.led_to(c.s.notes[node].type else 0)
   if is_script(&c, made.name) {
     return Mark(use = .reads, home = if made.home == c.s.m.name then 0 else made.home, name = run)
   }
@@ -343,17 +340,6 @@ positional fn script_in(c: &Writing.Writer, home: u32, run: u32) -> Mark? {
   return Mark(use = .calls, home = if is_own then 0 else home, name = run)
 }
 
-// What the type [type] is, or what it leads to.
-positional fn led_to(c: &Writing.Writer, type: u32) -> Types.Type {
-  var is = c.s.row(type).is
-  for _ in 0..4 {
-    let leads = is.form == .reference or is.form == .maybe or (is.form == .view and is.marks & .one != .none)
-    if not leads { break }
-    is = c.s.row(is.of).is
-  }
-  return is
-}
-
 // The name of the declaration of which [name] is one: `Box` of `Box(3)`.
 positional fn name_in(c: &Writing.Writer, name: u32) -> u32 {
   return c.s.run(Texts.nth_part(c.s.text(name), '(', 0))
@@ -369,7 +355,7 @@ positional fn type_at(c: &Writing.Writer, w: &Work, node: u32) -> Mark {
   if c.s.kind(node) != .Select { return Mark() }
   let home = module_at(&c, &w, c.s.first(node))
   if home == 0 { return Mark() }
-  let one = item_of(&c, home, c.s.run(c.s.tree.tokens.text(last(&c, node))))
+  let one = item_of(&c, home, c.s.run(Naming.last_name(&c.s, node)))
   return if one.use == .types then one else Mark()
 }
 
@@ -469,7 +455,7 @@ positional fn turn(c: &Writing.Writer, w: &Work, node: u32, use: Use) {
   while at != nowhere bound nowhere {
     let kind = c.s.kind(at)
     if kind == .Name or kind == .Select {
-      let token = if kind == .Select then last(&c, at) else token_of(&c, at)
+      let token = if kind == .Select then Naming.last_token(&c.s, at) else token_of(&c, at)
       if is_local(&w, token) {
         if let one = &w.marks[token] { if one.use != .writes { one.use = use } }
         return
@@ -505,7 +491,7 @@ positional fn follow(c: &Writing.Writer, w: &Work) {
       Invoke {
         mark_labels(&c, &w, node)
         let callee = c.s.first(node)
-        let lends = w.marks[last(&c, callee)].lends else false
+        let lends = w.marks[Naming.last_token(&c.s, callee)].lends else false
         if lends { turn(&c, &w, c.s.first(callee), .addresses) }
         if c.s.word(node, 0) == "address" { turn(&c, &w, c.s.first(c.s.first(c.s.part(node, 1))), .addresses) }
       }
@@ -517,7 +503,7 @@ positional fn follow(c: &Writing.Writer, w: &Work) {
 
 // The names of the members that a struct is made with.
 positional fn mark_labels(c: &Writing.Writer, w: &Work, node: u32) {
-  var callee = w.marks[last(&c, c.s.first(node))] else Mark()
+  var callee = w.marks[Naming.last_token(&c.s, c.s.first(node))] else Mark()
   // `State(..)` makes the state of the module anew.
   if callee.use == .none and c.s.kind(c.s.first(node)) == .Name and c.s.word(node, 0) == "State" {
     callee = Mark(use = .types, name = c.s.name(node, 0))
@@ -605,7 +591,7 @@ export positional fn write(c: &Writing.Writer, bytes: u32, to: &Lists.List(u8), 
     let known = places.get(key) else nowhere
     if known == nowhere {
       room.push(&named, one)
-      if not Growable.put(into = &places, key = key, value = named.count, from = &room.from) { room.mark_short() }
+      room.put_key(&places, key, named.count)
     }
     room.push_leb(&rest, if known == nowhere then named.count else known)
   }
@@ -613,8 +599,7 @@ export positional fn write(c: &Writing.Writer, bytes: u32, to: &Lists.List(u8), 
   for one in named.used() {
     for run in stack([one.home, one.name, one.member]) {
       let text = c.s.text(run)
-      room.push_leb(&to, length(text))
-      room.push_all(&to, text)
+      room.push_counted(&to, text)
     }
   }
   room.push_leb(&to, count)
@@ -623,46 +608,27 @@ export positional fn write(c: &Writing.Writer, bytes: u32, to: &Lists.List(u8), 
 
 struct Named { home: [u8] = "" name: [u8] = "" member: [u8] = "" }
 
-/// Takes a number that [Supplies.push_leb] wrote off the front of [from].
-export positional fn number(from: &Texts.Cursor) -> u64 {
-  var made: u64 = 0
-  for k in 0..10u32 {
-    let byte = from.rest[0] else { return made }
-    from.rest = from.rest[1..]
-    made = made | (u64(byte & 0x7F) << (7 * k))
-    if byte < 0x80 { break }
-  }
-  return made
-}
-
-/// Takes the next [count] bytes off the front of [from], or all that are left.
-export positional fn taken(from: &Texts.Cursor, count: u64) -> [u8] {
-  let made = from.rest[0..min(count, length(from.rest))]
-  from.rest = from.rest[length(made)..]
-  return made
-}
-
 /// What [write] wrote to [bytes], of the module whose text is [text]. The names lie in both.
 export positional fn lines(bytes: [u8], text: [u8], room: &Supplies.Supply) -> [Line] {
-  let from = stack(Texts.Cursor(rest = bytes))
+  let from = stack(Readers.Reader(rest = bytes))
   // Each takes three bytes at least.
-  let named: &[Named] = room.zeros(min(number(&from), length(bytes)))
+  let named: &[Named] = room.zeros(min(from.leb(64), length(bytes)))
   for k in 0..length(named) {
-    let home = taken(&from, number(&from))
-    let name = taken(&from, number(&from))
-    named[k] = Named(home = home, name = name, member = taken(&from, number(&from)))
+    let home = from.take(from.leb(64))
+    let name = from.take(from.leb(64))
+    named[k] = Named(home = home, name = name, member = from.take(from.leb(64)))
   }
-  let all: &[Line] = room.zeros(min(number(&from), length(bytes)))
+  let all: &[Line] = room.zeros(min(from.leb(64), length(bytes)))
   var last: u32 = 0
   for k in 0..length(all) {
-    let start = number(&from)
+    let start = from.leb(64)
     last = sat(last + u32(min(start, greatest(u32))))
-    let form = number(&from)
+    let form = from.leb(64)
     var one = Line(start = last, end = sat(last + u32(min(form >> 3, greatest(u32)))))
     one.use = Use(u32(form & 7)) else .none
-    let place = number(&from)
+    let place = from.leb(64)
     if place == 0 {
-      one.declared = u32(min(number(&from), greatest(u32)))
+      one.declared = u32(min(from.leb(64), greatest(u32)))
       one.member = text[one.start..one.end] else ""
     } else if let it = named[place - 1] {
       one.home = it.home

@@ -22,7 +22,6 @@ import Lists
 import Looks
 import Os
 import Packs
-import Pages
 import Paths
 import Remarks
 import Replies
@@ -168,16 +167,6 @@ export positional fn open(d: &Desk, m: &Shell.Shell) -> bool {
 
 // ---- Texts
 
-/// Keep the file at [at] alive while the view is in use. Zero is no file.
-export positional unsafe fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
-  return view_from_pointer(&[Files.File], ptr(at), 1)
-}
-
-/// Keep the file alive until the text is no longer in use. Zero gives empty text.
-export positional unsafe fn text_at(at: u64) -> [u8] {
-  return if at == 0 then "" else file_at(at)[0].tree.tokens.source
-}
-
 // Counts one more who needs the file at [at].
 positional fn use(d: &Desk, at: u64) {
   for k in 0..d.stored.count { if let own = &d.stored.used()[k] { if own.file == at { sat(own.uses += 1) } } }
@@ -191,7 +180,7 @@ positional fn leave(d: &Desk, at: u64) {
     if own.file != at { continue }
     sat(own.uses -= 1)
     if own.uses == 0 and own.is_old {
-      unsafe { file_at(at)[0].arena.close() }
+      unsafe { Files.file_at(at)[0].arena.close() }
       let _ = d.stored.swap_remove(k)
     }
     return
@@ -217,7 +206,7 @@ export positional fn forget_text(d: &Desk, path: [u8]) {
     if own.path == path and not own.is_old {
       own.is_old = true
       if own.uses == 0 {
-        unsafe { file_at(own.file)[0].arena.close() }
+        unsafe { Files.file_at(own.file)[0].arena.close() }
         let _ = d.stored.swap_remove(k)
         continue
       }
@@ -229,7 +218,7 @@ export positional fn forget_text(d: &Desk, path: [u8]) {
 /// The text of [path] as it is now: that of an open document, or else that of the disk, in memory of the shell. None if
 /// there is no such file.
 export positional fn text_now(d: &Desk, path: [u8]) -> [u8]? {
-  if let own = &document(&d, find_path(&d, path))[0] { if own.file != 0 { return unsafe { text_at(own.file) } } }
+  if let own = &document(&d, find_path(&d, path))[0] { if own.file != 0 { return unsafe { Files.text_at(own.file) } } }
   return shell(&d)[0].read(path)
 }
 
@@ -319,7 +308,7 @@ export positional fn unread(d: &Desk) {
 /// gives no memory.
 export positional fn change(d: &Desk, at: u32, version: [u8], text: [u8]) -> bool {
   let own = &document(&d, at)[0] else { return false }
-  let same = own.file != 0 and unsafe { text_at(own.file) } == text
+  let same = own.file != 0 and unsafe { Files.text_at(own.file) } == text
   let made = unsafe {
     if same then own.file else u64(Files.read(source = text, asked = .tree, by = &shell(&d)[0].system))
   }
@@ -558,13 +547,7 @@ positional fn put_listed(room: &Supplies.Supply, to: &Lists.List(Listed), path: 
 
 // ---- The files of a check
 
-struct Unread { path: [u8] text: [u8] by: u64 version: u128 = 0 file: u64 = 0 }
-
-unsafe fn read_one(given: ptr) -> u32 {
-  let own = &view_from_pointer(&[Unread], given, 1)[0]
-  own.file = u64(Files.read(source = own.text, asked = .tree, by = &Pages.System(ptr(own.by))))
-  return 0
-}
+struct Unread { path: [u8] version: u128 = 0 reading: Files.Reading = Files.Reading() }
 
 // Has each of [files] that can be read be stored in its newest text. Returns `false` if the system gives no memory.
 positional fn read_files(d: &Desk, files: [Listed]) -> bool {
@@ -580,22 +563,22 @@ positional fn read_files(d: &Desk, files: [Listed]) -> bool {
     let had = newest(&d, path)
     if had != 0 and any(for one in d.stored.used() { one.file == had and one.version == version }) { continue }
     let one = &all[k] else { return false }
-    one.text = m.read(path) else {
+    one.reading.text = m.read(path) else {
       forget_text(&d, path)
       continue
     }
     one.path = path
-    unsafe { one.by = u64(address(m.system)) }
+    unsafe { one.reading.by = u64(address(m.system)) }
     one.version = version
-    unsafe { m.room.push(&tasks, u64(address(one))) }
+    unsafe { m.room.push(&tasks, u64(address(one.reading))) }
     m.room.push(&which, k)
   }
   if m.room.short { return false }
-  unsafe { Commands.together(&m, address(read_one), tasks.used()) }
+  unsafe { Commands.together(&m, address(Files.read_one), tasks.used()) }
   for k in which.used() {
     let one = all[k] else { break }
-    if one.file == 0 { return false }
-    store_text(&d, one.path, one.file, one.version)
+    if one.reading.file == 0 { return false }
+    store_text(&d, one.path, one.reading.file, one.version)
   }
   return true
 }
@@ -786,14 +769,14 @@ unsafe fn check_all(given: ptr) -> u32 {
 
 // A partial answer is not a clean bill of health. Only the whole check can publish an empty list.
 positional fn show_one(d: &Desk, job: &Held, doc: &Document) {
-  let file = unsafe { &file_at(job.file)[0] }
+  let file = unsafe { &Files.file_at(job.file)[0] }
   let p = &job.looks.program
   // In a cycle the order of the roots decides which declarations a reader can see. Leave that to the program.
   let names = not p.goes_round
       and not p.lacks_file
       and not any(for unit in p.units.used() { unit.closes })
       and not any(for one in p.told.used() { one.said.code == .N013 })
-  let change = TextChanges.change_of(unsafe { text_at(doc.whole.file) }, unsafe { text_at(job.file) })
+  let change = TextChanges.change_of(unsafe { Files.text_at(doc.whole.file) }, unsafe { Files.text_at(job.file) })
   if not open_facts(&d, &doc.early) {
     tell_failed(&d, d.programs.get(job.program) else Program(), "There is no memory.")
     return
@@ -1127,7 +1110,9 @@ export positional fn take_trial(d: &Desk, at: u32, from: &Remarks.Facts) {
     r.push(&own.trial.remarks, made)
   }
   // What the last check said of this text is shown with it. Before that check a publication would say too little.
-  if not own.pending and unsafe { text_at(own.whole.file) } == unsafe { text_at(own.file) } { publish(&d, at) }
+  if not own.pending and unsafe { Files.text_at(own.whole.file) } == unsafe { Files.text_at(own.file) } {
+    publish(&d, at)
+  }
 }
 
 /// The name that the editor uses for the file [path], if it has it open.
@@ -1143,8 +1128,8 @@ export positional fn remarks_of(d: &Desk, at: u32, room: &Supplies.Supply) -> [R
   if own.pending and own.is_open {
     room.push_all(&all, own.early.remarks.used())
   } else if own.whole.file != 0 {
-    let text = unsafe { text_at(if own.file != 0 then own.file else own.whole.file) }
-    let by = TextChanges.change_of(unsafe { text_at(own.whole.file) }, text)
+    let text = unsafe { Files.text_at(if own.file != 0 then own.file else own.whole.file) }
+    let by = TextChanges.change_of(unsafe { Files.text_at(own.whole.file) }, text)
     for one in own.whole.remarks.used() {
       // What was said of bytes that are gone is said of nothing.
       if not TextChanges.is_touched(by, one.start, one.end) { Remarks.put_moved(&room, &all, one, by) }
@@ -1160,7 +1145,7 @@ export positional fn publish(d: &Desk, at: u32) {
   let m = &shell(&d)[0]
   let mark = m.arena.mark()
   let all = remarks_of(&d, at, &m.room)
-  let text = unsafe { text_at(if own.file != 0 then own.file else own.whole.file) }
+  let text = unsafe { Files.text_at(if own.file != 0 then own.file else own.whole.file) }
   d.reply.begin()
   d.reply.write("\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":")
   d.reply.write_text(own.uri)

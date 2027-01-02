@@ -206,21 +206,21 @@ positional fn note_promises(s: &Store, kind: GitIds.Kind, text: [u8]) -> bool {
     commit {
       let c = stack(GitObjects.Commit)
       if not c.parse(text, s.naming) { return false }
-      GitIds.keep(&s.room, &s.promised, c.tree)
-      for i in 0..c.parents { GitIds.keep(&s.room, &s.promised, c.parent(i)) }
+      s.room.add_key(&s.promised, c.tree)
+      for i in 0..c.parents { s.room.add_key(&s.promised, c.parent(i)) }
     }
     tree {
       let entries = stack(GitObjects.Entries(rest = text, naming = s.naming))
       let one = stack(GitObjects.Entry)
       while entries.next(&one) bound greatest(u32) {
-        if one.mode != .module { GitIds.keep(&s.room, &s.promised, one.id) }
+        if one.mode != .module { s.room.add_key(&s.promised, one.id) }
       }
       if entries.is_damaged { return false }
     }
     tag {
       let t = stack(GitObjects.Tag)
       if not t.parse_tag(text, s.naming) { return false }
-      GitIds.keep(&s.room, &s.promised, t.target)
+      s.room.add_key(&s.promised, t.target)
     }
     blob, none { }
   }
@@ -429,7 +429,7 @@ export positional fn write(s: &Store, kind: GitIds.Kind, bytes: [u8], why: &GitT
 /// Has all objects that [write] made lie on the disk.
 export positional fn flush(s: &Store, why: &GitTroubles.Trouble) -> bool {
   let disk = stack(SystemErrors.Failure)
-  if s.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if s.room.short { return GitTroubles.no_memory(&why) }
   for one in s.fresh.used() {
     let file = stack(FileSystem.File)
     // Another program can have packed it since, and taken its file away.

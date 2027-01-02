@@ -9,9 +9,9 @@ import Constants
 import Core
 import Desks
 import Draft
+import Integers
 import Kinds
 import Lists
-import Growable
 import Modules
 import Naming
 import Opens
@@ -754,8 +754,8 @@ positional fn reads_as_secret(c: &Writing.Writer, to: u32, given: u32) -> bool {
 positional fn takes(c: &Writing.Writer, to: u32, given: u32) -> bool {
   var a = to
   var b = given
-  if c.s.row(a).is.form == .reference { a = c.s.row(a).is.of }
-  if c.s.row(b).is.form == .reference { b = c.s.row(b).is.of }
+  a = c.s.referred(a)
+  b = c.s.referred(b)
   if c.s.row(a).is.form == .maybe {
     a = c.s.row(a).is.of
     if c.s.row(b).is.form == .maybe { b = c.s.row(b).is.of }
@@ -830,16 +830,16 @@ positional fn chosen(c: &Writing.Writer, at: u32, all: [u32], heards: [Heard], w
   for nth in 0..length(heards) {
     let own = heards[nth]
     if own.lanes == 0 or not differs(&c, f, nth) { continue }
-    let fit = those(&c, all, (one) { Operators.lanes_of(&c, opened(&c, c.s.param_of(one, nth).type)) == own.lanes })
+    let fit = those(&c, all, (one) { Operators.lanes_of(&c, c.s.inner_of(c.s.param_of(one, nth).type)) == own.lanes })
     if left.all & fit != 0 { left.all = left.all & fit }
   }
   if want != 0 and not is_one(left.all) {
-    let fit = those(&c, all, (one) { one.gives != 0 and takes(&c, want, opened(&c, one.gives)) })
+    let fit = those(&c, all, (one) { one.gives != 0 and takes(&c, want, c.s.inner_of(one.gives)) })
     if left.all & fit != 0 { left.all = left.all & fit }
     let is = c.s.row(want).is
     if is.form == .plain and is.lanes > 1 and not is_one(left.all) {
       let lane = Operators.spread(&c, want, 1)
-      let near = those(&c, all, (one) { one.gives != 0 and takes(&c, lane, opened(&c, one.gives)) })
+      let near = those(&c, all, (one) { one.gives != 0 and takes(&c, lane, c.s.inner_of(one.gives)) })
       if left.all & near != 0 { left.all = left.all & near }
     }
   }
@@ -889,11 +889,6 @@ positional fn have_one_kind(c: &Writing.Writer, all: [u32], nth: u64) -> bool {
 positional fn kind_for(c: &Writing.Writer, one: Modules.Function) -> Kinds.Kind {
   let given = c.s.types_in(one.given)
   return if one.marks & .floats != .none then .float32 else Operators.kind_of(&c, given[0] else 0)
-}
-
-positional fn opened(c: &Writing.Writer, type: u32) -> u32 {
-  let is = c.s.row(type).is
-  return if is.form == .maybe then is.of else type
 }
 
 /// Whether no `float32` can occur here: in what a world runs, in a test and in a constant.
@@ -1078,7 +1073,7 @@ positional fn reads_variant(
   type: u32,
   node: u32,
 ) depth Desks.most_down bound greatest(u32) {
-  let inner = opened(&c, type)
+  let inner = c.s.inner_of(type)
   if c.s.row(inner).is.form != .choice { return }
   let one = Typing.ungrouped(&c.s, node)
   if c.s.kind(one) == .Conditional {
@@ -1340,12 +1335,12 @@ export positional fn function_of(c: &Writing.Writer, home: u32, name: [u8]) -> u
 /// gives, and what it says of that.
 export positional fn imported(c: &Writing.Writer, home: u32, at: u32) -> u32 {
   if home == c.s.here or home == nowhere { return at }
-  let key = (u64(home) << 32) | at
+  let key = Integers.u64_of(high = home, low = at)
   if let known = c.brought.get(key) { return known }
   let m = &c.s.home_of(home)[0] else { return nowhere }
   let own = m.functions.get(at) else { return nowhere }
   let made = brought(&c, &m, home, own, at, nowhere)
-  if not Growable.put(into = &c.brought, key = key, value = made, from = &c.s.kept.from) { c.s.kept.mark_short() }
+  c.s.kept.put_key(&c.brought, key, made)
   // Its versions come along.
   var one = own.first
   var last = nowhere
@@ -1560,7 +1555,7 @@ positional fn nested_names(c: &Writing.Writer, node: u32) -> u32 depth Desks.mos
     let local = if c.s.kind(part) == .Name then d.find(c.s.name(part, 0)) else nowhere
     var own = d.locals.get(local) else Draft.Local()
     if local == nowhere or own.stands != .block {
-      var type = inner(&c, nested_hint(&c, part) else 0)
+      var type = c.s.referred(nested_hint(&c, part) else 0)
       let is = c.s.row(type).is
       if is.form == .maybe { type = is.of }
       own = Draft.Local(type = if Typing.is_type(c.s.kind(c.s.first(head))) then 0 else type, stands = .value)
@@ -1652,13 +1647,13 @@ positional fn nested_hint(c: &Writing.Writer, node: u32) -> u32 depth Desks.most
     }
     Select { return of_select(&c, node, one) else 0 }
     Element {
-      let is = c.s.row(inner(&c, nested_hint(&c, one) else 0)).is
+      let is = c.s.row(c.s.referred(nested_hint(&c, one) else 0)).is
       return if is.form == .view or is.form == .array or is.form == .population then is.of
           else if is.form == .plain and is.lanes > 1 then Operators.spread(&c, c.s.typed(is), 1)
           else 0
     }
     Part {
-      let is = c.s.row(inner(&c, nested_hint(&c, one) else 0)).is
+      let is = c.s.row(c.s.referred(nested_hint(&c, one) else 0)).is
       return if is.form != .view and is.form != .array then 0
           else c.s.typed(Types.Type(form = .view, marks = is.marks & .writes, of = is.of))
     }
@@ -1728,12 +1723,6 @@ positional fn chain_lanes(c: &Writing.Writer, node: u32) -> u32 {
     if c.s.kind(at) != .Binary or (nested_hint(&c, at) else 0) != 0 { break }
   }
   return max(most, nested_lanes(&c, at) else 1)
-}
-
-// The struct behind the reference [type], or that itself.
-positional fn inner(c: &Writing.Writer, type: u32) -> u32 {
-  let is = c.s.row(type).is
-  return if is.form == .reference then is.of else type
 }
 
 positional fn type_of_name(c: &Writing.Writer, run: u32) -> u32 {
@@ -1855,7 +1844,7 @@ positional fn of_select(c: &Writing.Writer, node: u32, base: u32) -> u32 depth D
           else 0
     }
   }
-  let type = inner(&c, nested_hint(&c, base) else 0)
+  let type = c.s.referred(nested_hint(&c, base) else 0)
   let is = c.s.row(type).is
   if is.form == .plain and is.lanes > 1 { return Operators.spread(&c, type, 1) }
   if is.form != .record { return 0 }
@@ -1893,7 +1882,7 @@ positional fn of_call(c: &Writing.Writer, node: u32, callee: u32) -> u32 depth D
       at = imported(&c, there.home, there.at)
     } else if there.means == .nothing {
       led = nested_hint(&c, c.s.first(callee)) else 0
-      let is = c.s.row(inner(&c, led)).is
+      let is = c.s.row(c.s.referred(led)).is
       if is.form != .record and is.form != .choice { return 0 }
       at = function_of(&c, is.home, Naming.last_name(&c.s, callee))
       leads = 1
@@ -2171,7 +2160,7 @@ export positional fn makes(c: &Writing.Writer, node: u32) -> u32 {
 
 /// Whether [node] is a population, by its look.
 export positional fn is_population(c: &Writing.Writer, node: u32) -> bool {
-  return c.s.row(inner(&c, hint(&c, node))).is.form == .population
+  return c.s.row(c.s.referred(hint(&c, node))).is.form == .population
 }
 
 /// What an expression says of its type where all in it are numbers: nothing of that sort, that it is known without one,

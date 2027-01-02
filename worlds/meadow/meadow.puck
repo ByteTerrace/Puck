@@ -38,6 +38,7 @@ import Histories
 import Random
 import SplitMix64
 import Vectors
+import Cels
 
 /// How many sheep there are in all. Each has a number that nobody else has, painted on its back.
 export const marks: u32 = 8192
@@ -988,17 +989,17 @@ pass sky: graphics(screen, clear = (0, 0, 0, 1)) {
   fragment(p: float32x2) -> color0 {
     let s = Basin.sun_of(shared[1], shared[2], shared[3])
     let v = Basin.view_of(shared[0], shared[1], screen_size)
-    let way = Basin.unit3(Cameras.ray(v, p))
+    let way = Vectors.unit_or_short(v = Cameras.ray(v, p), least = 0.00001)
     let toward = Vectors.dot(a = (way.x, way.y), b = (s.way.x, s.way.y))
-    let noon = Basin.mix((0.1, 0.42, 0.88), (0.42, 0.68, 0.86), clamp(1 - way.z * 5, 0, 1))
-    let evening = Basin.mix((0.5, 0.19, 0.16), (0.96, 0.34, 0.075), clamp(toward * 0.7 + 0.45, 0, 1))
-    var c = Basin.mix(Basin.mix(noon, evening, s.evening), (0.012, 0.018, 0.07), s.night)
+    let noon = Vectors.lerp(a = (0.1, 0.42, 0.88), b = (0.42, 0.68, 0.86), t = clamp(1 - way.z * 5, 0, 1))
+    let evening = Vectors.lerp(a = (0.5, 0.19, 0.16), b = (0.96, 0.34, 0.075), t = clamp(toward * 0.7 + 0.45, 0, 1))
+    var c = Vectors.lerp(a = Vectors.lerp(a = noon, b = evening, t = s.evening), b = (0.012, 0.018, 0.07), t = s.night)
     let near = Vectors.dot(a = way, b = s.way)
     if near > 0.9984 { c = if s.night > 0.5 then (0.75, 0.82, 0.9) else (1, 0.83, 0.32) }
     // Stars, for whoever looks up.
     if s.night > 0.5 and way.z > 0.04 {
       let q = (angle_turns((way.x, way.y)) * 300, way.z * 60)
-      if Basin.lot(q - fract(q)) > 0.988 and Vectors.magnitude(v = fract(q) - (0.5, 0.5)) < 0.12 {
+      if Cels.lot(q - fract(q)) > 0.988 and Vectors.magnitude(v = fract(q) - (0.5, 0.5)) < 0.12 {
         c = (0.7, 0.75, 0.8)
       }
     }
@@ -1010,8 +1011,8 @@ pass sky: graphics(screen, clear = (0, 0, 0, 1)) {
         + abs(fract(turn * 61 + 0.3) - 0.5) * 0.018
     let near_range = 0.03 + sin_turns(turn * 5 + 0.7) * 0.02 + abs(fract(turn * 17 + 0.4) - 0.5) * 0.05
     let haze = Basin.air(s, toward)
-    if way.z < far_range { c = Basin.mix((0.16, 0.08, 0.22), haze, 0.62) * (1 - 0.6 * s.night) }
-    if way.z < near_range { c = Basin.mix((0.09, 0.04, 0.14), haze, 0.36) * (1 - 0.5 * s.night) }
+    if way.z < far_range { c = Vectors.lerp(a = (0.16, 0.08, 0.22), b = haze, t = 0.62) * (1 - 0.6 * s.night) }
+    if way.z < near_range { c = Vectors.lerp(a = (0.09, 0.04, 0.14), b = haze, t = 0.36) * (1 - 0.5 * s.night) }
     // No land lies so low. This shows only in slivers at the edge of a tear, as the planes of the land are coarser than
     // the land that decides about it, and there it is the dark inside of the rock.
     if way.z < -0.07 { c = Basin.seen(Basin.cast, s, 0, 0) }
@@ -1028,7 +1029,7 @@ pass net: compute(Basin.points) {
     let side = shared[1].w
     // The same for a point of the land from whichever pasture it is seen.
     let whole = fract((column + side * 40) / 160) * 160
-    let off = (Basin.lot((whole, row)), Basin.lot((row + 31, whole + 17))) - (0.5, 0.5)
+    let off = (Cels.lot((whole, row)), Cels.lot((row + 31, whole + 17))) - (0.5, 0.5)
     let at = (Basin.west_end, Basin.north_end) + ((column, row) + off * 0.7) * Basin.step
     let high = Highland.height(at, side)
     let s = shared[2]
@@ -1051,7 +1052,7 @@ pass land: graphics(screen, depth) {
     let column = u32(n) % Basin.across
     let row = u32(n) / Basin.across
     // The square is cut along one line or the other, by chance.
-    let is_other = Basin.lot((float32(column) + 5, float32(row))) > 0.5
+    let is_other = Cels.lot((float32(column) + 5, float32(row))) > 0.5
     let k = u32(i) % 3
     let is_second = i >= 3
     let c0 = column + (if is_other then 1 else 0)
@@ -1061,7 +1062,10 @@ pass land: graphics(screen, depth) {
     let c = net[min((row + 1) * (Basin.across + 1) + c0, Basin.points - 1)]
     let e = (b.x - a.x, b.y - a.y, b.z - a.z)
     let f = (c.x - a.x, c.y - a.y, c.z - a.z)
-    let raw_up = Basin.unit3((e.y * f.z - e.z * f.y, e.z * f.x - e.x * f.z, e.x * f.y - e.y * f.x))
+    let raw_up = Vectors.unit_or_short(
+      v = (e.y * f.z - e.z * f.y, e.z * f.x - e.x * f.z, e.x * f.y - e.y * f.x),
+      least = 0.00001,
+    )
     let up = if raw_up.z < 0 then -raw_up else raw_up
     let own = if k == 0 then a else if k == 1 then b else c
     let v = Basin.view_of(shared[0], shared[1], screen_size)
@@ -1086,7 +1090,7 @@ pass land: graphics(screen, depth) {
         let way = (at - from) / max(deep, 0.05)
         var is_open = false
         for k in 1..13u32 {
-          let far = deep + (v.far + 1 - deep) * float32(k) / 12
+          let far = Vectors.lerp(a = deep, b = v.far + 1, t = float32(k) / 12)
           let there = from + way * far
           if there.z > Highland.height((there.x, there.y), shared[1].w) + 0.08 { is_open = true }
         }
@@ -1094,18 +1098,21 @@ pass land: graphics(screen, depth) {
       }
     }
     let eye = Cameras.place(v)
-    let toward = Vectors.dot(a = Basin.unit2((at.x - eye.x, at.y - eye.y)), b = (s.way.x, s.way.y))
+    let toward = Vectors.dot(
+      a = Vectors.unit_or_short(v = (at.x - eye.x, at.y - eye.y), least = 0.00001),
+      b = (s.way.x, s.way.y),
+    )
     var c: float32x3 = if is_lit then Basin.grass_light else Basin.grass_shade
     if is_rock {
       // Rock stands in columns, each with a light and a dark side.
       let on = (at.x - at.y * 0.7) * 1.9 + torn * 0.16
-      let part = fract(on) - 0.3 * Basin.lot((on - fract(on), 5))
-      c = if is_lit then Basin.mix(Basin.rock_light, Basin.stone, if part > 0.45 then 0.55 else 0)
-          else Basin.mix(Basin.rock_shade, Basin.rock_light, if part < 0.12 then 0.07 else 0)
+      let part = fract(on) - 0.3 * Cels.lot((on - fract(on), 5))
+      c = if is_lit then Vectors.lerp(a = Basin.rock_light, b = Basin.stone, t = if part > 0.45 then 0.55 else 0)
+          else Vectors.lerp(a = Basin.rock_shade, b = Basin.rock_light, t = if part < 0.12 then 0.07 else 0)
     } else {
       // Each plane is one of a few near colours, and the way to the pass is trodden.
-      let shift = Basin.lot((normal.x * 91, normal.y * 57))
-      if is_lit { c = Basin.mix(Basin.grass_light, Basin.grass_dry, shift * 0.45) }
+      let shift = Cels.lot((normal.x * 91, normal.y * 57))
+      if is_lit { c = Vectors.lerp(a = Basin.grass_light, b = Basin.grass_dry, t = shift * 0.45) }
       let x = at.x + shared[1].w * 20
       let way = abs(at.y - 4.5 - sin_turns(x / 20) * 0.9) + torn * 0.14
       if way < 0.3 { c = if is_lit then Basin.sand else Basin.cast * 1.7 }
@@ -1168,13 +1175,14 @@ pass shadows: graphics(screen, depth) {
     if not is_there { return (Basin.none_at, (0, 0), kind, 0) }
     let s = Basin.sun_of(shared[1], shared[2], shared[3])
     let v = Basin.view_of(shared[0], shared[1], screen_size)
-    let flat = Basin.unit2((s.way.x, s.way.y))
+    let flat = Vectors.unit_or_short(v = (s.way.x, s.way.y), least = 0.00001)
     // The shadow that gives a sheep away draws itself up when the shadow of the crook comes down on it.
     var long = min(s.long, 11)
     if is_wrong and latest(wish.is_there) {
       if Basin.wish_at(float32(latest(wish.age))).z > 0 { long = max(long * 1.5, 2.2) }
     }
-    let away = if is_wrong then flat else Basin.unit2(-flat * (1 - longing) + home * longing)
+    let away = if is_wrong then flat
+        else Vectors.unit_or_short(v = -flat * (1 - longing) + home * longing, least = 0.00001)
     let beside: float32x2 = (away.y, -away.x)
     let seen_from = Basin.turned(face, beside)
     let end = Basin.corner(u32(i) % 6)
@@ -1230,7 +1238,7 @@ pass glows: graphics(screen, depth) {
     let far = Vectors.magnitude(v = p) + Basin.tear(p) * 0.35
     let edge = 0.85 + 0.75 * much.x
     if far > edge { discard }
-    let c = if far < edge * 0.5 then Basin.mix(Basin.glow_grass, Basin.glow, 0.3) else Basin.glow_grass
+    let c = if far < edge * 0.5 then Vectors.lerp(a = Basin.glow_grass, b = Basin.glow, t = 0.3) else Basin.glow_grass
     (c * (0.4 + 0.6 * much.x), 1)
   }
   draw 6, instances = room
@@ -1244,8 +1252,8 @@ pass stones: graphics(screen, depth) {
     let r = Basin.run_at(k)
     let whole = r.to - r.from
     let long = Vectors.magnitude(v = whole)
-    let way = Basin.unit2(whole)
-    let side: float32x2 = (-way.y, way.x)
+    let way = Vectors.unit_or_short(v = whole, least = 0.00001)
+    let side = Vectors.quarter_turn(v = way)
     let s = Basin.sun_of(shared[1], shared[2], shared[3])
     let v = Basin.view_of(shared[0], shared[1], screen_size)
     let c = Basin.box_corner(u32(i))
@@ -1254,8 +1262,8 @@ pass stones: graphics(screen, depth) {
     let place = float32((nth - min(nth, 1)) % Basin.along_most)
     let count = max(Basin.sat_floor(long / 0.23), 1)
     if nth > 0 and place >= count { return (Basin.none_at, (0, 0, 0), 0) }
-    let luck = Basin.lot((place + float32(k) * 17, course + 3))
-    let more = Basin.lot((place + 9, course + float32(k) * 5))
+    let luck = Cels.lot((place + float32(k) * 17, course + 3))
+    let more = Cels.lot((place + 9, course + float32(k) * 5))
     let shift = (if course == 1 then 0.5 else 0.12) + luck * 0.25
     let is_cap = course == 2
     let is_ours = k == Basin.rims and is_cap and nth > 0
@@ -1289,9 +1297,10 @@ pass stones: graphics(screen, depth) {
     let faces: float32x3 = (turn, normal.z)
     let bright = Vectors.dot(a = faces, b = s.way)
     let is_wanted = latest(shut_for) > 0
-    let lit: float32x3 = if is_cap then Basin.wool else Basin.mix(Basin.stone, Basin.rock_light, 0.28 + luck * 0.2)
+    let lit: float32x3 = if is_cap then Basin.wool
+        else Vectors.lerp(a = Basin.stone, b = Basin.rock_light, t = 0.28 + luck * 0.2)
     var paint: float32x3 = if bright > 0.05 or (is_cap and normal.z > 0.5) then lit
-        else Basin.mix(Basin.stone * 0.42, Basin.rock_shade, 0.35 + luck * 0.3)
+        else Vectors.lerp(a = Basin.stone * 0.42, b = Basin.rock_shade, t = 0.35 + luck * 0.3)
     if nth == 0 { paint = Paints.ink }
     // A stone of the middle wall turns to brass for each double that was found, from the middle on to both sides.
     if is_ours and rank < found { paint = Paints.brass }
@@ -1314,8 +1323,8 @@ pass wall_shadows: graphics(screen, depth) {
     let end = Basin.corner(u32(i) % 6)
     let on = (float32(cell % 24) + end.x * 0.5 + 0.5) / 24
     let part = (float32(cell / 24) + end.y) / 4
-    let flat = Basin.unit2((s.way.x, s.way.y))
-    let there = r.from + (r.to - r.from) * on - flat * part * r.tall * min(s.long, 11)
+    let flat = Vectors.unit_or_short(v = (s.way.x, s.way.y), least = 0.00001)
+    let there = Vectors.lerp(a = r.from, b = r.to, t = on) - flat * part * r.tall * min(s.long, 11)
     let p = Cameras.project(v, (there, Highland.height(there, shared[1].w) + 0.012))
     ((p.x, p.y, p.z * (1.012 + 0.02 / max(p.w, 0.5)), p.w), p.w)
   }
@@ -1339,12 +1348,12 @@ pass farm: graphics(screen, depth) {
     let off = c * b.half
     let there = b.middle + (off.x, off.y, off.z + off.y * lean)
     let p = Cameras.project(v, (there.x, there.y, there.z + ground))
-    let up = Basin.unit3((normal.x, normal.y - lean * normal.z, normal.z))
+    let up = Vectors.unit_or_short(v = (normal.x, normal.y - lean * normal.z, normal.z), least = 0.00001)
     let is_lit = Vectors.dot(a = up, b = s.way) > 0.04
     let is_door = k == 1
-    let paint = if is_door then Basin.mix(b.paint, (1, 0.6, 0.16), s.night)
+    let paint = if is_door then Vectors.lerp(a = b.paint, b = (1, 0.6, 0.16), t = s.night)
         else if is_lit then b.paint * (if k >= 7 then 1.8 else 1.15)
-        else Basin.mix(b.paint * 0.4, Basin.cast, 0.4)
+        else Vectors.lerp(a = b.paint * 0.4, b = Basin.cast, t = 0.4)
     (p, if is_door and s.night > 0.5 then paint else Basin.seen(paint, s, p.w, 0))
   }
   fragment(paint: float32x3) -> color0 { (paint, 1) }
@@ -1395,13 +1404,13 @@ pass sheep: graphics(screen, depth) {
     if part == 0 { discard }
     let s = Basin.sun_of(shared[1], shared[2], shared[3])
     let deep = far.x
-    let dark = Basin.mix(Paints.ink, Basin.wool_shade * 0.35, clamp((deep - 8) / 16, 0, 0.8))
+    let dark = Vectors.lerp(a = Paints.ink, b = Basin.wool_shade * 0.35, t = clamp((deep - 8) / 16, 0, 0.8))
     let paint = if part == 1 then ink else if part == 2 then ink * (0.64, 0.52, 0.46) else dark
     // The light comes from below, through the wool.
     if far.z > 0 and part != 3 {
       let warm = clamp(1.25 - p.y * 1.7, 0, 1) * far.z
       let share = Basin.sat_floor(warm * 4 + 0.5) / 4
-      if share > 0 { return (Basin.mix(Basin.seen(paint, s, deep, 0), Basin.glow, share), 1) }
+      if share > 0 { return (Vectors.lerp(a = Basin.seen(paint, s, deep, 0), b = Basin.glow, t = share), 1) }
     }
     (if far.y > 0.5 and part != 3 then paint else Basin.seen(paint, s, deep, 0), 1)
   }
@@ -1449,7 +1458,7 @@ pass shepherds: graphics(screen, depth) {
       else { Paints.ink }
     }
     // The one loud colour stays loud by night.
-    (Basin.mix(Basin.seen(paint, s, deep.x, 0), paint, 0.35), 1)
+    (Vectors.lerp(a = Basin.seen(paint, s, deep.x, 0), b = paint, t = 0.35), 1)
   }
   draw 6, instances = Dogs.most
 }
@@ -1467,7 +1476,8 @@ pass crooks: graphics(screen, depth) {
     let q: float32x2 = (end.x * 0.26, end.y * 0.52 - 0.26)
     let on = Headings.rotate_vector(h = Headings.from_angle(turns = turn), v = q)
     let is_cast = n % 2 == 1
-    let there = if is_cast then at + on - Basin.unit2((s.way.x, s.way.y)) * 0.2 * min(s.long, 11)
+    let there = if is_cast
+        then at + on - Vectors.unit_or_short(v = (s.way.x, s.way.y), least = 0.00001) * 0.2 * min(s.long, 11)
         else at + v.right * on.x + (v.right.y, -v.right.x) * on.y
     let high: float32 = if is_cast then 0.014 else 0.2
     let p = Cameras.project(v, (there, Highland.height(there, shared[1].w) + high))
@@ -1491,8 +1501,8 @@ pass wishes: graphics(screen, depth) {
     let from = shown(dogs.bodies[latest(wish.who)].at)
     let to: float32x2 = (float32(latest(wish.at.x)), float32(latest(wish.at.y)))
     let whole = to - from
-    let way = Basin.unit2(whole)
-    let side: float32x2 = (-way.y, way.x)
+    let way = Vectors.unit_or_short(v = whole, least = 0.00001)
+    let side = Vectors.quarter_turn(v = way)
     let end = Basin.corner(u32(i))
     let part = float32(u32(n)) / 12
     if n == 0 {
@@ -1536,8 +1546,8 @@ pass lights: graphics(screen, depth) {
     let r = Basin.run_at(Basin.rims)
     // The stones turn from the middle on to both sides, and one is this long.
     let beside = Basin.sat_floor((rank + 1) / 2) * (if fract(rank / 2) > 0.1 then 1 else -1) * 0.23
-    let to = (r.from + r.to) / 2 + Basin.unit2(r.to - r.from) * beside
-    let there = from + (to - from) * on
+    let to = (r.from + r.to) / 2 + Vectors.unit_or_short(v = r.to - r.from, least = 0.00001) * beside
+    let there = Vectors.lerp(a = from, b = to, t = on)
     let end = Basin.corner(u32(i))
     let high = Highland.height(there, shared[1].w) + 0.16 + 2.2 * on * (1 - on)
     // As large far away as it is near, since that is where the eye has to follow it.
@@ -1563,7 +1573,7 @@ pass scraps: graphics(screen, depth) {
     let s = Basin.sun_of(shared[1], shared[2], shared[3])
     let age = 1 - left
     let at: float32x2 = (float32(latest(burst.at.x)), float32(latest(burst.at.y)))
-    let luck: float32x2 = (Basin.lot((float32(n), 5)), Basin.lot((float32(n) + 41, 9)))
+    let luck: float32x2 = (Cels.lot((float32(n), 5)), Cels.lot((float32(n) + 41, 9)))
     let way = Headings.from_angle(turns = luck.x)
     let there = at + way * age * (0.35 + luck.y * 0.75)
     let high = 0.14 + age * (1.1 + luck.y) - age * age * (1.5 + luck.y)
@@ -1584,21 +1594,21 @@ pass scraps: graphics(screen, depth) {
 // Blades of dry grass, three to a tuft, where nobody walks.
 pass blades: graphics(screen, depth) {
   vertex(i: vertex_index, n: instance_index) -> (position, paint: float32x3) {
-    let luck: float32x2 = (Basin.lot((float32(n), 3)), Basin.lot((float32(n) + 77, 11)))
+    let luck: float32x2 = (Cels.lot((float32(n), 3)), Cels.lot((float32(n) + 77, 11)))
     let at = (-4, -1.2) + luck * (24, 13)
     let blade = float32(u32(i) / 3) - 1
     let k = u32(i) % 3
     let v = Basin.view_of(shared[0], shared[1], screen_size)
     let s = Basin.sun_of(shared[1], shared[2], shared[3])
     if abs(at.y - 4.5) < 0.9 { return (Basin.none_at, (0, 0, 0)) }
-    let tall = 0.07 + 0.08 * Basin.lot((float32(n), blade))
+    let tall = 0.07 + 0.08 * Cels.lot((float32(n), blade))
     let lean = blade * 0.035 + sin_turns(shared[3].y * 40 + at.x * 0.1) * 0.012
     let off = if k == 2 then lean * 2 else blade * 0.03 + (if k == 0 then -0.008 else 0.008)
     let high: float32 = if k == 2 then tall else 0
     let ground = Highland.height(at, shared[1].w)
     if ground > 0.25 { return (Basin.none_at, (0, 0, 0)) }
     let p = Cameras.project(v, (at + v.right * off, ground + high))
-    (p, Basin.seen(Basin.mix(Paints.brass, Basin.grass_dry, 0.35), s, p.w, 0))
+    (p, Basin.seen(Vectors.lerp(a = Paints.brass, b = Basin.grass_dry, t = 0.35), s, p.w, 0))
   }
   fragment(paint: float32x3) -> color0 { (paint, 1) }
   draw 9, instances = Basin.tufts

@@ -271,8 +271,8 @@ struct Word { name: [u8] = "" value: [u8] = "" is: Is = .on }
 enum Is { on off unset valued }
 
 positional fn word_of(text: [u8]) -> Word {
-  if Texts.starts_with(text = text, front = "-") { return Word(name = text[1..] else "", is = .off) }
-  if Texts.starts_with(text = text, front = "!") { return Word(name = text[1..] else "", is = .unset) }
+  if let name = Texts.without_start(text = text, front = "-") { return Word(name = name, is = .off) }
+  if let name = Texts.without_start(text = text, front = "!") { return Word(name = name, is = .unset) }
   let at = Texts.end_of_part(text, '=')
   if at == length(text) { return Word(name = text) }
   return Word(name = text[0..at], value = text[at + 1..], is = .valued)

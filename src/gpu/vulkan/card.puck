@@ -6,6 +6,7 @@ import Device
 import Drawing
 import FramePrograms
 import FrameTimes
+import HostTables
 import Os
 import Pacer
 import Plans
@@ -484,10 +485,10 @@ export unsafe fn tell(host: Host, card: ptr, which: u32) {
   line.write_number(g.swapchains.builds)
   line.write("; ")
   g.times.report(w = &line, p = &g.pacer)
-  host.log(text = address(line.shortened()), length = length(line.shortened()))
+  HostTables.say(host, line.shortened())
   line.clear()
   if g.drawing.times.taken.report(w = &line, schema = g.drawing.programs[which & 1].schema) {
-    host.log(text = address(line.shortened()), length = length(line.shortened()))
+    HostTables.say(host, line.shortened())
   }
 }
 

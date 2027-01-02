@@ -77,9 +77,6 @@ positional fn flag(of: u32) -> Lir.Arg { return Lir.Arg.flag(of) }
 
 positional fn at(c: &Lir.Code, n: u32) -> Lir.Ins { return c.ins.used()[n] else Lir.Ins(op = .leave) }
 
-// The operand [k] that [i] defines.
-positional fn definition(c: &Lir.Code, i: Lir.Ins, k: u32) -> Lir.Arg { return c.defined(i)[k] else Lir.Arg.absent }
-
 positional fn set_use(c: &Lir.Code, i: Lir.Ins, k: u32, to: Lir.Arg) {
   c.args.used()[u64(i.first) + i.defines + k] = to else { return }
 }
@@ -208,7 +205,7 @@ positional fn keep(c: &Lir.Code, n: u32) {
 // choices that follow one another and ask it and nothing else.
 positional fn hands_on(w: &Work, c: &Lir.Code, n: u32) {
   let own = at(&c, n)
-  let over = definition(&c, own, 1).register() else { return }
+  let over = c.definition(own, 1).register() else { return }
   if w.writes.must_get(over) != 1 { return }
   let asked = w.reads.must_get(over)
   var found: u32 = 0
@@ -284,7 +281,7 @@ positional fn is_sum(w: &Work, c: &Lir.Code, one: Lir.Loop, t: &Turns) -> bool {
         return false
       }
       t.last = n
-      let made = definition(&c, i, 1).register() else { return false }
+      let made = c.definition(i, 1).register() else { return false }
       if w.reads.must_get(made) != 1 or w.writes.must_get(made) != 1 { return false }
       carry = made
     } else if i.op == .compare {
@@ -320,7 +317,7 @@ positional fn is_sum(w: &Work, c: &Lir.Code, one: Lir.Loop, t: &Turns) -> bool {
     if made_by(&c, i, initial) {
       if i.op != .moves or is_carried or n < t.last { return false }
       for k in 0..i.defines {
-        if is_value(definition(&c, i, k), initial) and is_value(c.operand(i, k), final) { is_carried = true }
+        if is_value(c.definition(i, k), initial) and is_value(c.operand(i, k), final) { is_carried = true }
       }
       if not is_carried { return false }
     }
@@ -332,7 +329,7 @@ positional fn is_sum(w: &Work, c: &Lir.Code, one: Lir.Loop, t: &Turns) -> bool {
     if not made_by(&c, i, counter) { continue }
     if i.op != .moves or is_counted or n < t.counted { return false }
     for k in 0..i.defines {
-      if is_value(definition(&c, i, k), counter) and is_value(c.operand(i, k), next) { is_counted = true }
+      if is_value(c.definition(i, k), counter) and is_value(c.operand(i, k), next) { is_counted = true }
     }
     if not is_counted { return false }
   }
@@ -361,7 +358,7 @@ positional fn are_of_counter(w: &Work, c: &Lir.Code, t: &Turns) -> bool {
   for n in sat(t.head + 1)..t.end {
     let i = at(&c, n)
     if keeps(&c, i) or can_keep(&c, i) or not is_multiple(&c, i) { continue }
-    let made = definition(&c, i, 0)
+    let made = c.definition(i, 0)
     if not is_value(c.operand(i, 0), counter) or at(&c, t.counted).size != 8 { return false }
     let id = made.register() else { return false }
     if w.writes.must_get(id) != 1 or reads_in(&c, n, t.end, id) != w.reads.must_get(id) { return false }
@@ -385,7 +382,7 @@ positional fn is_begun(w: &Work, c: &Lir.Code, t: &Turns) -> bool {
     if t.from == .absent {
       if i.op == .moves {
         for k in 0..i.defines {
-          let to = definition(&c, i, k)
+          let to = c.definition(i, k)
           let had = c.operand(i, k)
           if is_value(to, counter) { t.from = had }
           if is_value(to, carry) and not is_settled {
@@ -461,7 +458,7 @@ positional fn roll(w: &Work, c: &Lir.Code, room: &Supplies.Supply, t: &Turns) {
       continue
     }
     let by = factor(&c, i) else { continue }
-    let made = definition(&c, i, 0)
+    let made = c.definition(i, 0)
     if t.from.is_immediate() {
       let begins = Lir.number(wrap(t.from.immediate() * u64(by)))
       add(&w, &c, &room, t.head, Lir.Ins(op = .moves), [made], [begins])
@@ -488,7 +485,7 @@ positional fn roll(w: &Work, c: &Lir.Code, room: &Supplies.Supply, t: &Turns) {
     let i = at(&c, n)
     if i.op != .moves { continue }
     for k in 0..i.defines {
-      let to = definition(&c, i, k)
+      let to = c.definition(i, k)
       if is_value(to, carry) or (not is_read and is_value(to, counter)) {
         set_definition(&c, i, k, Lir.Arg.absent)
         set_use(&c, i, k, Lir.Arg.absent)
@@ -536,7 +533,7 @@ positional fn steps(c: &Lir.Code, n: u32, from: u32 in 0..most_long, to: &[bool;
     if begins != (made.count == 0) or (not begins and had.flag_of() == none) { return Steps() }
     made = Steps(count = (made.count + 1), last = k)
     to[k] = true
-    let over = definition(&c, i, 1)
+    let over = c.definition(i, 1)
     if over == .absent { return made }
     if over.flag_of() == none { return Steps() }
   }
@@ -599,7 +596,7 @@ positional fn find_woven(p: &Pair, w: &Work, c: &Lir.Code, n: u32) -> bool {
       begun += 1
     }
     if of == 0 { p.one[k] = true } else { p.two[k] = true }
-    let over = definition(&c, i, 1)
+    let over = c.definition(i, 1)
     if let id = over.register() {
       if w.reads.must_get(id) != 1 or w.writes.must_get(id) != 1 { return false }
     }
@@ -640,7 +637,7 @@ positional fn turn_over(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) 
     add(&w, &c, &room, n, Lir.Ins(op = .invert), [turned], [turned])
   }
   set_use(&c, i, 0, turned)
-  let to = definition(&c, i, 0)
+  let to = c.definition(i, 0)
   if to.register() != none {
     let sum = c.word(&room)
     set_definition(&c, i, 0, sum)
@@ -706,7 +703,7 @@ positional fn goes_by(c: &Lir.Code, i: Lir.Ins, free: Lir.Arg, of: u32) {
     if a == .number(0) { set_use(&c, i, k, free) }
   }
   set_use(&c, i, 2, flag(of))
-  if definition(&c, i, 1) != .absent { set_definition(&c, i, 1, flag(of)) }
+  if c.definition(i, 1) != .absent { set_definition(&c, i, 1, flag(of)) }
 }
 
 // ---- The list
@@ -824,6 +821,6 @@ example {
   let turn = c.loop_of(loop)
   at(&c, turn.head).op == .label and at(&c, turn.end).cond == .unequal
   for i in (c.ins.used()[turn.head..turn.end] else []) {
-    if i.op == .overflows { c.operand(i, 2).flag_of() != none and definition(&c, i, 1).flag_of() != none }
+    if i.op == .overflows { c.operand(i, 2).flag_of() != none and c.definition(i, 1).flag_of() != none }
   }
 }

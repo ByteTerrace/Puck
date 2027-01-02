@@ -119,6 +119,67 @@ property(drawn: u32, count: u32 in 0..=8) {
   rest == name or (is_between(c = rest[0], rules = rules) and rest[1..] == name)
 }
 
+/// Writes the path of [name] in [folder] to the front of [to] and returns it: [name] alone for an empty folder, and
+/// else the folder, a `/` and the name, without a second `/` where the folder ends with one, as a root does. Neither is
+/// looked into further, so a [name] that goes from a root on stands behind the folder too: [whole] takes such a one for
+/// what it is. Returns `none` if [to] is too short, and then [to] begins with what fit.
+export fn beside(folder: [u8], name: [u8], to: &[u8]) -> [u8]? {
+  let w = stack(Texts.Writer(to = to))
+  w.write(folder)
+  if folder != "" and (folder[sat(length(folder) - 1)] else ' ') != '/' { w.write("/") }
+  w.write(name)
+  return w.written()
+}
+
+example {
+  let to = stack([u8; 16])
+  (beside(folder = "a/b", name = "c", to = &to) else "") == "a/b/c"
+  (beside(folder = "", name = "c", to = &to) else "") == "c"
+      and (beside(folder = "/", name = "c", to = &to) else "") == "/c"
+  (beside(folder = "C:/", name = "c", to = &to) else "") == "C:/c"
+  (beside(folder = "a/", name = "b/c", to = &to) else "") == "a/b/c"
+  (beside(folder = "a", name = "", to = &to) else "") == "a/"
+      and (beside(folder = "", name = "", to = &to) else "?") == ""
+  beside(folder = "abc", name = "d", to = &to[0..4]) == none
+  (beside(folder = "abc", name = "d", to = &to[0..5]) else "") == "abc/d"
+}
+
+// The folder of a name in a folder is that folder again, and its name that name.
+property(drawn: u32, count: u32 in 1..=4, which: u32 in 0..length(folders)) {
+  let text = stack([u8; 4])
+  for i in 0..4 { text[i] = if (drawn >> i) & 1 == 1 then 'a' else 'b' }
+  let name: [u8] = text[0..count]
+  let folder = folders[which]
+  let both = beside(folder = folder, name = name, to = stack([u8; 24])) else { return false }
+  if name_of(both) != name { return false }
+  let back = folder_of(both)
+  starts_alike(back = back, folder = folder)
+}
+
+// Whether [back] is [folder], but for a `/` or a `\` that [folder] ends with and [back] has not.
+fn starts_alike(back: [u8], folder: [u8]) -> bool {
+  return back == folder or Texts.trimmed_end_where(folder, (c) { c == '/' }) == back
+}
+
+/// Returns whether [path] is [folder] or lies in it, as their texts say: both from the root on, with `/` between their
+/// parts, as [whole] makes them. By the [rules] of Windows capitals count as small letters, those of ASCII alone. So
+/// `a/bc` is not within `a/b`, and what has a `..` is not looked through. A [folder] may end with `/`, as a root does.
+export positional fn is_within(path: [u8], folder: [u8], rules: Rules) -> bool {
+  let n = length(folder)
+  let front = path[0..n] else { return false }
+  let is_front = if rules == .windows then Texts.is_same_word(a = front, b = folder) else front == folder
+  if not is_front { return false }
+  return (path[n] else '/') == '/' or (n > 0 and folder[n - 1] == '/')
+}
+
+example {
+  is_within("/a/b", "/a/b", .linux) and is_within("/a/b/c", "/a/b", .linux) and is_within("/a", "/", .linux)
+  not is_within("/a/bc", "/a/b", .linux) and not is_within("/a", "/a/b", .linux)
+  not is_within("/a/B", "/a/b", .linux) and is_within("d:/A/b", "D:/a", .windows)
+  is_within("C:/a", "C:/", .windows) and is_within("//s/t/a", "//s/t/", .windows)
+  not is_within("D:/a", "C:/", .windows) and is_within("", "", .linux) and not is_within("a", "", .linux)
+}
+
 /// Returns whether a system with these [rules] takes [name] for that of a new file or folder, and gives it to no other
 /// one. Windows knows some names from devices, such as `NUL` and `com1.txt`, takes `:` for a part of a file, and drops
 /// a `.` and a space at the end. A space at the beginning stays, so ` .x` and ` nul` name files. By the exact path such

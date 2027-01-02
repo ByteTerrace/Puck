@@ -122,7 +122,7 @@ positional fn write_value(
       r.push(&to, '.')
       var is_named = false
       for k in 0..length(parts) {
-        if Enrolling.number_of_variant(&t, is, parts[k], k) == number and not is_named {
+        if Types.number_of_variant(&t, is, parts[k], k).bits() == number and not is_named {
           r.push_all(&to, t.run(parts[k].name))
           is_named = true
         }
@@ -133,7 +133,7 @@ positional fn write_value(
     for k in 0..length(parts) {
       let part = parts[k]
       if part.type == 0 { continue }
-      let is_it = shows and Enrolling.number_of_variant(&t, is, part, k) == number
+      let is_it = shows and Types.number_of_variant(&t, is, part, k).bits() == number
       if is_it { r.push(&to, '(') }
       write_value(&t, &r, &to, &from, &at, part.type, is_it)
       if is_it { r.push(&to, ')') }

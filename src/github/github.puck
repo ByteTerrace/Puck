@@ -13,7 +13,6 @@
 ///
 module GitHub
 import Admissions
-import Base64
 import Credentials
 import Http
 import HttpMessages
@@ -65,7 +64,6 @@ const longest_code: u64 = 64
 const longest_token: u64 = 1024
 const response_bytes: u64 = 1 << 20
 const usual_tries: u32 = 4           // For what can be asked again. A poll goes once.
-const delete = 127                   // The control character above the printable ones of ASCII.
 
 struct Setup {
   key: [u8] = ""
@@ -125,7 +123,7 @@ export positional fn device_code(j: &Jobs.Job, to: &Credentials.Credential, clie
 /// goes with that. A page can use it too.
 export positional fn token(j: &Jobs.Job, to: &Credentials.Credential, token: [u8], host: [u8]) -> bool {
   j.clear()
-  if token == "" or length(token) > longest_token or not all(for c in token { c > ' ' and c < delete }) {
+  if token == "" or length(token) > longest_token or not all(for c in token { Texts.is_graphic(c = c) }) {
     return j.fail(.wrong, [name, ": this cannot be a token"])
   }
   let base = &j.base_of()[0]
@@ -175,12 +173,7 @@ export positional fn sign_out(j: &Jobs.Job, who: &Credentials.Credential) -> boo
 
 positional fn key_of(j: &Jobs.Job, parts: [[u8]]) -> [u8] {
   let h = stack(Sha256.Hasher(u8))
-  for one in parts {
-    let count = stack([u8; 8])
-    store(u64, count, length(one))
-    h.update(count)
-    h.update(one)
-  }
+  for one in parts { h.update_sized(one) }
   let digest = stack([u8; Sha256.digest_bytes])
   h.finish(digest)
   return j.room.hex(digest)
@@ -230,9 +223,7 @@ unsafe fn put_on(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u32
   var value = j.room.joined(["Bearer ", token])
   if not is_api {
     let both = j.room.joined(["x-access-token:", token])
-    let to: &[u8] = j.room.zeros(Base64.encoded_length(length(both), .plain))
-    let word = Base64.encode(bytes = both, to = &to, form = .plain) else ""
-    value = j.room.joined(["Basic ", word])
+    value = j.room.joined(["Basic ", j.room.base64(both, .plain)])
   }
   Credentials.put_header(&j, &asked, "Authorization", value)
   return if j.room.short then 0 else 1
@@ -253,14 +244,6 @@ unsafe fn hear(job: ptr, own: ptr, want: ptr, response: ptr) -> u32 {
 }
 
 // ---- What goes to GitHub
-
-positional fn put(j: &Jobs.Job, form: &Lists.List(u8), key: [u8], value: [u8]) {
-  if form.count > 0 { j.room.push(&form, '&') }
-  j.room.push_all(&form, key)
-  j.room.push(&form, '=')
-  let one = stack([u8; 3])
-  for c in value { j.room.push_all(&form, Urls.encoded(c, false, &one)) }
-}
 
 // Posts [form], and reads the object that comes back into [to]. GitHub says a no with the status of a yes, so only the
 // member `error` tells them apart.
@@ -298,7 +281,7 @@ positional fn why_of(code: [u8], other: Jobs.Why) -> Jobs.Why {
 
 // Asks for a token with [form].
 positional fn ask(j: &Jobs.Job, s: Setup, form: &Lists.List(u8), tries: u32, to: &Admissions.Grant) -> bool {
-  put(&j, &form, "client_id", s.client)
+  Urls.push_pair(&j.room, &form, "client_id", s.client)
   let d = stack(JsonTrees.Tree)
   if not post(&j, s, "/login/oauth/access_token", &form, tries, &d) { return false }
   let token = d.text_of("access_token") else ""
@@ -334,8 +317,8 @@ positional fn go_on(j: &Jobs.Job, s: Setup, to: &Admissions.Grant) -> bool? {
   let refresh = stack(Admissions.Grant)
   if not Credentials.recall(&j, refresh_name(s), &refresh) { return none }
   let form = stack(Lists.List(u8))
-  put(&j, &form, "grant_type", "refresh_token")
-  put(&j, &form, "refresh_token", Secrets.disclosed(refresh.value))
+  Urls.push_pair(&j.room, &form, "grant_type", "refresh_token")
+  Urls.push_pair(&j.room, &form, "refresh_token", Secrets.disclosed(refresh.value))
   // One that went through and whose answer was lost is spent, so it is not sent again.
   if ask(&j, s, &form, 1, &to) { return true }
   if j.why != .signed_out { return false }
@@ -353,8 +336,8 @@ positional fn can_show(host: [u8], place: [u8], code: [u8]) -> bool {
       and Urls.same_origin(a = &at, b = &own)
       and code != ""
       and length(code) <= longest_code
-      and all(for c in code { c > ' ' and c < delete })
-      and all(for c in place { c > ' ' and c < delete })
+      and all(for c in code { Texts.is_graphic(c = c) })
+      and all(for c in place { Texts.is_graphic(c = c) })
 }
 
 example {
@@ -368,7 +351,7 @@ example {
 // Shows the code and polls as slowly as GitHub wants, until the user is in, says no, or the time is over.
 positional fn sign_in(j: &Jobs.Job, s: Setup, to: &Admissions.Grant) -> bool {
   let form = stack(Lists.List(u8))
-  put(&j, &form, "client_id", s.client)
+  Urls.push_pair(&j.room, &form, "client_id", s.client)
   let d = stack(JsonTrees.Tree)
   if not post(&j, s, "/login/device/code", &form, usual_tries, &d) { return false }
   let from = Surroundings.timer()
@@ -403,8 +386,8 @@ positional fn poll(j: &Jobs.Job, s: Setup, code: Secrets.Secret, first: u64, to:
     if pause >= j.left(greatest(u32)) { break }
     Surroundings.sleep(u32(pause))
     let form = stack(Lists.List(u8))
-    put(&j, &form, "grant_type", "urn:ietf:params:oauth:grant-type:device_code")
-    put(&j, &form, "device_code", Secrets.disclosed(code))
+    Urls.push_pair(&j.room, &form, "grant_type", "urn:ietf:params:oauth:grant-type:device_code")
+    Urls.push_pair(&j.room, &form, "device_code", Secrets.disclosed(code))
     j.clear()
     if ask(&j, s, &form, 1, &to) { return true }
     let told = Jobs.code(&j)

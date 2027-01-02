@@ -48,11 +48,6 @@ export positional fn hysteresis_decision(val: i16, thresholds: [i16], hysteresis
   return i
 }
 
-/// See `celt_lcg_rand` of the reference.
-export positional fn lcg_rand(seed: u32) -> u32 {
-  return wrap(1664525 * seed + 1013904223)
-}
-
 // This is a cos() approximation designed to be bit-exact on any platform. Bit exactness
 // with this approximation is important because it has an impact on the bit allocation
 positional fn bitexact_cos(x: i16) -> i16 {
@@ -303,7 +298,7 @@ export positional fn anti_collapse(
         if is_1 {
           // Fill with noise
           for j in 0..n0 {
-            seed = lcg_rand(seed)
+            seed = Lcg32.next(seed)
             x_[x_at + ((j << (lm & 31)) + k)] = wrap(if seed & 32768 != 0 then r else wrap(-i32(r))) else { return }
           }
           renormalize = 1
@@ -990,14 +985,14 @@ positional fn quant_partition(
           if length(lowband) == 0 {
             // Noise
             for j in 0..n {
-              ctx.seed = lcg_rand(ctx.seed)
+              ctx.seed = Lcg32.next(ctx.seed)
               x[j] = wrap(wrap(i32(ctx.seed)) >> 20) else { return 0 }
             }
             cm = cm_mask
           } else {
             // Folded spectrum
             for j in 0..n {
-              ctx.seed = lcg_rand(ctx.seed)
+              ctx.seed = Lcg32.next(ctx.seed)
               // About 48 dB below the "normal" folding level
               var tmp: i16 = 4        // 4 is 0.00390625 in Q10
               tmp = wrap(if ctx.seed & 32768 != 0 then tmp else wrap(-i32(tmp)))

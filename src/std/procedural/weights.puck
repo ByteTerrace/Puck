@@ -39,7 +39,7 @@ positional fn next_of(weights: [u32], total: u64, from: u64, is_heavy: bool) -> 
 // How much of a column [own] fills, in parts of 2^32.
 positional fn part_of(own: u64, total: u64) -> u32 {
   if own >= total { return greatest(u32) }
-  return u32((u128(own) << bits(u32)) / total) else greatest(u32)
+  return u32(Integers.scale(x = own, by = 1 << bits(u32), over = max(total, 1))) else greatest(u32)
 }
 
 /// Makes the table of [weights] in [columns], and returns whether it could: there are as many columns as weights, up to
@@ -117,7 +117,7 @@ workload(seed: u32x4) {
 /// Takes one of the things of a table, by two uniform draws.
 export fn pick(from: [Column], draw: u32x2) -> u64 in 0..length(from) where length(from) >= 1 {
   // The column and the place in it are the whole number and the fraction of one product.
-  let all = (u64(draw.y) << bits(u32)) | draw.x
+  let all = Integers.u64_of(high = draw.y, low = draw.x)
   let at: u64 = (all * length(from)) >> bits(u64)
   let column = from[at]
   if wrap(all * length(from)) >> bits(u32) < column.keeps { return at }
@@ -135,7 +135,7 @@ workload(draw: u32x2, keeps: u32x4, other: u32x4 in 0..4) {
 
 /// Takes one of the things by their weights and two uniform draws, or none if all weigh nothing.
 export fn once(weights: [u32], draw: u32x2) -> u64 in 0..length(weights)? {
-  let all = (u64(draw.y) << bits(u32)) | draw.x
+  let all = Integers.u64_of(high = draw.y, low = draw.x)
   var left = Integers.high_product(a = all, b = total_of(weights))
   for at in 0..length(weights) {
     if left < weights[at] { return at }

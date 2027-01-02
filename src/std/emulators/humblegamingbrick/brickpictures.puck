@@ -743,8 +743,8 @@ positional fn fetch_back(p: &Picture, memory: BrickMemories.Memory) {
       return
     }
     let turns = p.kind & flips_x != 0
-    p.queue_low = if turns then reversed(p.low) else p.low
-    p.queue_high = if turns then reversed(p.high) else p.high
+    p.queue_low = if turns then Bits.reverse(x = p.low) else p.low
+    p.queue_high = if turns then Bits.reverse(x = p.high) else p.high
     p.queue_kind = p.kind
     p.queued = 8
     wrap(p.tile_x += 1)
@@ -775,9 +775,6 @@ positional fn fetch_back(p: &Picture, memory: BrickMemories.Memory) {
     }
   }
 }
-
-// The points of a row of a tile from right to left.
-positional fn reversed(row: u8) -> u8 { return u8(Bits.reverse(x = u64(row)) >> 56) }
 
 // Finds the place of the next tile in its map. The column follows from the point that comes next, so that a write to
 // the scroll in the midst of a line moves the rest of it.

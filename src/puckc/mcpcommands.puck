@@ -146,7 +146,7 @@ positional fn open_log(m: &Shell.Shell, c: &Command) -> bool {
 
 positional fn joined(m: &Shell.Shell, words: [[u8]]) -> [u8] {
   let all = stack(Lists.List(u8))
-  for one in words { m.room.push_all(&all, m.room.joined([one, "\0"])) }
+  for one in words { m.room.push_terminated(&all, one) }
   return all.used()
 }
 

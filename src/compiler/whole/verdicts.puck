@@ -194,7 +194,7 @@ struct Unread {
 
 unsafe fn read_one(given: ptr) -> u32 {
   let own = &view_from_pointer(&[Unread], given, 1)[0]
-  let by = &view_from_pointer(&[Pages.System], ptr(own.by), 1)[0]
+  let by = &Pages.system_at(own.by)[0]
   let begun = Traces.begin(own.trace)
   own.file = u64(Files.read(source = own.text, asked = .tree, by = &by))
   Traces.end(own.trace, begun, Traces.Piece(stage = .file, name = own.path, amount = length(own.text)))
@@ -306,15 +306,9 @@ positional fn led_to(m: &Shell.Shell, v: &Book, names: [[u8]], own: u32) -> Span
   return Spans.between(at = from, end = v.ways.count)
 }
 
-// Where a name stands among those of its table, with 0 for none of them.
-positional fn order_of(name: Interners.Name?) -> u64 {
-  let own = name else { return 0 }
-  return rank(own)
-}
-
 // The homes of the name [run], which stand one behind the other.
 positional fn homes_of(v: &Book, run: Interners.Name) -> [Home] {
-  let from = Views.partition_point(items = v.homes.used(), before = (it) { order_of(it.name) < rank(run) })
+  let from = Views.partition_point(items = v.homes.used(), before = (it) { Interners.order_of(it.name) < rank(run) })
   let rest = v.homes.used()[from..] else []
   let end = first_position(for home in rest where home.name != run) else length(rest)
   return rest[0..end] else []
@@ -605,7 +599,7 @@ export positional fn open(
   let _ = p.long_text(own)
   let _ = p.list(items = processor, each = (one) { p.word(one) })
   // What a source was found to be hangs on how hard it was looked at.
-  for at in 0..Effort.marked { let _ = p.word(Effort.mark(effort, at)) }
+  Effort.write_marks(&p, effort)
   v.front = CacheDigests.digest(&m.room, p.text.used())
 }
 
@@ -629,7 +623,7 @@ positional fn connect(m: &Shell.Shell, v: &Book) {
     if (v.facts[k] else SourceFacts.Facts()).configures { m.room.push(&v.relied, k) }
   }
   m.room.sort(items = &v.homes.used(), less = (a, b) {
-    order_of(a.name) < order_of(b.name) or (a.name == b.name and a.source < b.source)
+    Interners.order_of(a.name) < Interners.order_of(b.name) or (a.name == b.name and a.source < b.source)
   })
   for k in 0..count_of(&v) {
     let facts = v.facts[k] else { break }

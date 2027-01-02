@@ -58,8 +58,8 @@ export positional fn try(stand: &Stands.Stand, one: Case) -> Verdict {
     match one.kind {
       text {
         let said = heard[0..count]
-        if Texts.find(text = said, part = "Passed") != none { return .passed }
-        if Texts.find(text = said, part = "Failed") != none { return .failed }
+        if Texts.contains(text = said, part = "Passed") { return .passed }
+        if Texts.contains(text = said, part = "Failed") { return .failed }
         if stand.peek(0xA001) == 0xDE and stand.peek(0xA002) == 0xB0 and stand.peek(0xA003) == 0x61 {
           let status = stand.peek(0xA000)
           if status == 0x80 { has_begun = true } else if has_begun { return if status == 0 then .passed else .failed }

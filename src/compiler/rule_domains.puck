@@ -156,7 +156,7 @@ positional fn push_number(of: RuleProofs.Number, room: &Supplies.Supply, to: &Li
   if is_below { room.push(&to, '-') }
   // More than 64 bits are told by their digits in base 16.
   if size <= greatest(u64) {
-    room.push_all(&to, room.decimal(wrap(u64(size))))
+    room.push_number(&to, wrap(u64(size)))
   } else {
     room.push_all(&to, "0x")
     let digits = stack([u8; Texts.longest_number])

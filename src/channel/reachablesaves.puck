@@ -20,6 +20,7 @@ import Publishing
 import Sha256
 import Supplies
 import SystemErrors
+import Views
 
 /// The most plans that [check] follows from one of a release.
 const most_plans: u32 = 65536
@@ -209,11 +210,11 @@ positional fn is_held(p: &Publishing.Publisher, m: &Program.Program, folder: [u8
   }
   let names = &needed.used()
   Papers.sort(&m.room, &names)
-  var last: [u8] = ""
-  for one in names {
-    if one.text == last { continue }
-    last = one.text
-    let is_object_there = has(&p, &m, last) else { return none }
+  let kept = Views.drop_repeats(items = names, same = (a, b) { a.text == b.text })
+  for one in names[0..kept] {
+    // An empty name is no object.
+    if one.text == "" { continue }
+    let is_object_there = has(&p, &m, one.text) else { return none }
     if not is_object_there { return false }
   }
   return true

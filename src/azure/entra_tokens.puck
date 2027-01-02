@@ -48,22 +48,13 @@ const response_bytes: u64 = 1 << 20
 const usual_tries: u32 = 4                 // That of [HttpRequests.Request].
 const token_path: [u8] = "/oauth2/v2.0/token"
 
-/// Puts `name=value` behind [form], encoded (RFC 6749, appendix B).
-export positional fn put(j: &Jobs.Job, form: &Lists.List(u8), name: [u8], value: [u8]) {
-  if form.count > 0 { j.room.push(&form, '&') }
-  j.room.push_all(&form, name)
-  j.room.push(&form, '=')
-  let one = stack([u8; 3])
-  for c in value { j.room.push_all(&form, Urls.encoded(c, false, &one)) }
-}
-
 /// Puts the claims of [want] behind [form], if there are any to ask for. Returns `false` if they are none.
 export positional fn put_claims(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, form: &Lists.List(u8)) -> bool {
   if want.claims != "" and not EntraTenants.is_claims(&j, want.claims) {
     return j.fail(.wrong, [s.name, ": the claims that are asked for have to be an object of JSON"])
   }
   let claims = EntraTenants.claims_with(&j, want.claims, s.has_cae)
-  if claims != "" { put(&j, &form, "claims", claims) }
+  if claims != "" { Urls.push_pair(&j.room, &form, "claims", claims) }
   return true
 }
 
@@ -124,15 +115,15 @@ export positional fn ask_at_most(
   to: &Admissions.Grant,
 ) -> bool {
   let tenant = tenant_of(&j, &s, &want) else { return false }
-  put(&j, &form, "client_id", s.app.client)
-  if scope != "" { put(&j, &form, "scope", scope) }
+  Urls.push_pair(&j.room, &form, "client_id", s.app.client)
+  if scope != "" { Urls.push_pair(&j.room, &form, "scope", scope) }
   if not put_claims(&j, &s, &want, &form) { return false }
   if s.app.source.gives != 0 {
     let proof = stack(Admissions.Grant)
     let wanted = stack(Credentials.Want(scope = s.app.scope, is_chained = want.is_chained))
     if not Credentials.get(&j, &s.app.source, &wanted, &proof) { return false }
-    put(&j, &form, "client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:jwt-bearer")
-    put(&j, &form, "client_assertion", Secrets.disclosed(proof.value))
+    Urls.push_pair(&j.room, &form, "client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:jwt-bearer")
+    Urls.push_pair(&j.room, &form, "client_assertion", Secrets.disclosed(proof.value))
   }
   let response = stack(HttpRequests.Response)
   if not post(&j, j.room.joined([s.authority, "/", tenant, token_path]), &form, tries, &response) { return false }
@@ -272,8 +263,8 @@ export positional fn go_on(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to:
   let refresh = stack(Admissions.Grant)
   if not Credentials.recall(&j, refresh_name(&s), &refresh) { return none }
   let form = stack(Lists.List(u8))
-  put(&j, &form, "grant_type", "refresh_token")
-  put(&j, &form, "refresh_token", Secrets.disclosed(refresh.value))
+  Urls.push_pair(&j.room, &form, "grant_type", "refresh_token")
+  Urls.push_pair(&j.room, &form, "refresh_token", Secrets.disclosed(refresh.value))
   if ask(&j, &s, &want, &form, user_scope(&j, want.scope), "", &to) { return true }
   if j.why != .signed_out { return false }
   // Neither a service that wants more of the user nor another tenant ends the sign-in for the others.

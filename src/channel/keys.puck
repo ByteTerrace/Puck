@@ -38,9 +38,9 @@ const magic_public: u32 = 0x33534345
 
 unsafe fn cng(name: ptr) -> ptr { return Os.symbol(library = "bcrypt.dll", name = name) }
 
-// Writes the ASCII [text] to [to] in UTF-16 with a NUL behind it.
+// Writes the ASCII [text] to [to] in UTF-16 with a NUL behind it, and returns where.
 positional unsafe fn wide(text: [u8], to: &[u16; wide_units]) -> ptr {
-  let _ = Utf16.from_utf8(text = text, to = &to[0..wide_units - 1])
+  Utf16.widen(text = text, to = to)
   return address(to)
 }
 
@@ -272,5 +272,5 @@ export positional fn has_test_root(bytes: [u8]) -> bool {
   Sha384.hash(data = "puck.test.root.ecdsa\0", out = secret)
   let root = stack([u8; P384.key_bytes])
   if not public_key(secret, root) { return true }
-  return Texts.find(text = bytes, part = root[..]) != none
+  return Texts.contains(text = bytes, part = root[..])
 }

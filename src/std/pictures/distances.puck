@@ -1,0 +1,61 @@
+/// Signed distances in the plane for what a pass draws by its outline: below 0 within a shape, 0 on its edge and above
+/// 0 outside. The nearer of two shapes is the `min` of their distances, and `-off` turns a shape inside out. For a
+/// shape that stands at a place, take that place from `p`.
+///
+/// These are `float32` for shaders. A tick that needs an exact nearest place takes `Segments`.
+module Distances
+import Vectors
+
+/// The distance from [p] to a box around (0, 0) that reaches [half] to each side, with corners that are round by the
+/// radius [round]: 0 for sharp ones, at most the smaller half.
+export positional fn to_box(p: float32x2, half: float32x2, round: float32) -> float32 {
+  let past = abs(p) - half + float32x2(round)
+  return Vectors.magnitude(v = max(past, float32x2(0))) + min(max(past.x, past.y), 0) - round
+}
+
+/// About the distance from [p] to an ellipse around (0, 0) with the half widths [size]. The sign and the edge are
+/// exact, and for a circle the distance is too; for a long ellipse the number is too small along its long side. A half
+/// width of 0 divides by zero.
+export positional fn to_ellipse(p: float32x2, size: float32x2) -> float32 {
+  return (Vectors.magnitude(v = p / size) - 1) * min(size.x, size.y)
+}
+
+/// The distance from [p] to the segment from [a] to [b], never below 0. Where [a] is [b] it is the distance to that
+/// point: the squared length is taken as 0.00001 longer, which also draws the nearest place of a segment about as short
+/// as 0.003 towards [a].
+export positional fn to_segment(p: float32x2, a: float32x2, b: float32x2) -> float32 {
+  let d = b - a
+  let q = p - a
+  let t = clamp((q.x * d.x + q.y * d.y) / (d.x * d.x + d.y * d.y + 0.00001), 0, 1)
+  return Vectors.magnitude(v = q - d * t)
+}
+
+/// The distance from [p] to a stroke along the segment from [a] to [b] with the radius [ra] at [a] and [rb] at [b].
+/// With one radius it is a capsule, and where [a] is [b] a disc of the radius [ra]. The radius is the one beside the
+/// nearest place of the segment, so the distance is a little off where the two differ much. The squared length is taken
+/// as 0.0001 longer.
+export positional fn to_rod(p: float32x2, a: float32x2, b: float32x2, ra: float32, rb: float32) -> float32 {
+  let d = b - a
+  let q = p - a
+  let t = clamp((q.x * d.x + q.y * d.y) / (d.x * d.x + d.y * d.y + 0.0001), 0, 1)
+  let to = q - d * t
+  return Vectors.magnitude(v = to) - (ra + (rb - ra) * t)
+}
+
+example {
+  // Beside a box, in its middle and off its corner.
+  to_box((5, 0), (2, 1), 0) == 3 and to_box((0, 0), (2, 1), 0) == -1 and to_box((5, 5), (2, 1), 0) == 5
+  to_box((5, 0), (2, 1), 0.5) == 3 and to_box((2, 1), (2, 1), 0) == 0
+  // Off the long side of an ellipse the true distance is 2.
+  to_ellipse((4, 0), (2, 1)) == 1 and to_ellipse((0, 0), (2, 1)) == -1 and to_ellipse((0, 1), (2, 1)) == 0
+  to_ellipse((6, 0), (3, 3)) == 3
+}
+
+example {
+  abs(to_segment((2, 3), (0, 0), (4, 0)) - 3) < 0.0001
+  abs(to_segment((7, 4), (0, 0), (4, 0)) - 5) < 0.0001
+  to_segment((3, 4), (0, 0), (0, 0)) == 5
+  to_rod((3, 4), (0, 0), (0, 0), 1, 2) == 4
+  abs(to_rod((8, 0), (0, 0), (4, 0), 1, 2) - 2) < 0.0001
+  abs(to_rod((2, 3), (0, 0), (4, 0), 1, 2) - 1.5) < 0.0001
+}

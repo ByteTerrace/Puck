@@ -208,7 +208,7 @@ example {
   for _ in 0..most_fields { hear_field(model = &model, name = "map", words = "") }
   model.field_count == most_fields and model.said.count == 0
   hear_field(model = &model, name = "one too many", words = "")
-  model.field_count == most_fields and Texts.find(text = model.said.text_at(0), part = "one too many") != none
+  model.field_count == most_fields and Texts.contains(text = model.said.text_at(0), part = "one too many")
   let long = stack(Model)
   hear_field(
     model = &long,

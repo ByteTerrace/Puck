@@ -18,7 +18,6 @@ import Types
 import Views
 import ConstantTables
 import Weaving
-import Widths
 
 const nowhere: u32 = Lowered.nowhere
 
@@ -201,7 +200,7 @@ export positional fn tested(w: &Weaving.Loom, at: u32, own: Core.Step) -> u32 {
 
 // Whether both numbers fall on whole steps of the type of the check [own].
 positional fn whole_steps(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
-  let due = Widths.steps_in_one(l.plain(own.type).kind)
+  let due = Edges.one_of(l.plain(own.type).kind)
   var found = l.truth(true)
   for v in stack([a, b]) {
     if v == nowhere { continue }
@@ -430,7 +429,7 @@ positional fn fits(l: &Lowered.Lowered, at: u32, own: Core.Step, v: u32) -> u32 
   }
   // A formula counts finer steps than the type that it goes to, whose ends are then the last of these within it.
   let has = l.unit(v)
-  let due = Widths.steps_in_one(type.kind)
+  let due = Edges.one_of(type.kind)
   if has == due { return within(&l, v, all) }
   let by = due.held() else {
     l.lack(at)

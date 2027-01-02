@@ -5,6 +5,7 @@
 /// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
 module Scheduler
 import AtomicBitSets
+import Bits
 import BitWords
 import Boots
 import Bytes
@@ -52,6 +53,7 @@ import ReplayFiles
 import RunRecords
 import Udp
 import Xxh128
+import Pages
 
 // Lifecycle states documented in src/node/README.md.
 enum GenerationState { free made running retiring }
@@ -468,7 +470,6 @@ const console_ask: u32 = 0xfffffffe
 const endless = 4294967295
 // Added to a u32, it takes one away.
 const less_one: u32 = greatest(u32)
-const cache_line: u64 = 64
 // Bytes of the longest reason that a candidate keeps, of a line of the log, and of the text of a refusal.
 const reason_room: u32 = 256
 const line_room = 1024
@@ -627,7 +628,7 @@ struct Replaying {
   now: u32         // and the time of that in the stream.
   of_text: [u8; 32]     // The SHA-256 of the text of the replay, which each record of a `holds` names.
 }
-const replaying_bytes: u64 = Integers.align_down(x = size(Replaying) + (cache_line - 1), to = cache_line)
+const replaying_bytes: u64 = Integers.round_up(x = size(Replaying), to = Pages.cache_line)
 fn replaying() -> &[Replaying] where length(result) == 1 {
   return unsafe { view_from_pointer(&[Replaying], events() + size(Devices.Ring), 1) }
 }
@@ -687,7 +688,7 @@ positional fn take(host: Host, node: &State, pool: Pool, room: &Piece, count: u6
       return true
     }
     let held = &spans.all[i] else { break }
-    at = Integers.align_up(x = wrap(held.at + held.bytes), to = cache_line) else { break }
+    at = Integers.align_up(x = wrap(held.at + held.bytes), to = Pages.cache_line) else { break }
   }
   return false
 }
@@ -736,8 +737,6 @@ positional unsafe fn processor(table: ptr) -> Processors.Processor {
   return Processors.Processor(HostTables.Head(table).processor) else .none
 }
 
-positional fn log(host: Host, text: [u8]) { unsafe { host.log(text = address(text), length = length(text)) } }
-
 // Appends form to w. Its marks stand for the values that follow: each # for the next number, each $ for the next text, and
 // each % for the next text in hex.
 positional fn fill(w: &Texts.Writer, form: [u8], n: u64, m: u64, a: [u8], b: [u8], c: [u8]) {
@@ -763,7 +762,7 @@ positional fn say(host: Host, w: &World, form: [u8], n: u64, m: u64, a: [u8], b:
   let line = stack(Texts.Writer(to = stack([u8; line_room])))
   fill(&line, "world $ %: ", 0, 0, w.family(), w.id[0..4], "")
   fill(&line, form, n, m, a, b, c)
-  log(host, line.shortened())
+  HostTables.say(host, line.shortened())
 }
 
 positional fn log_world(host: Host, w: &World, text: [u8]) { say(host, &w, "$", 0, 0, text, "", "") }
@@ -773,7 +772,7 @@ positional fn log_record(host: Host, record: RunRecords.Record) {
   // A why that fills a line stands behind the other fields.
   let line = stack(Texts.Writer(to = stack([u8; line_room + RunRecords.fixed_most])))
   RunRecords.put_logged(&line, record)
-  log(host, line.shortened())
+  HostTables.say(host, line.shortened())
 }
 
 // Returns the hex digits of [bytes], written into [room].
@@ -1089,7 +1088,10 @@ positional fn assemble(
   }
   why = gathered(host, &node, &first, node.mapping_of(g.plan) != none)
   if why != .none { return why }
-  let index = Integers.align_down(x = wrap(plain - first.plan.spare_bytes + (cache_line - 1)), to = cache_line)
+  let index = Integers.align_down(
+    x = wrap(plain - first.plan.spare_bytes + (Pages.cache_line - 1)),
+    to = Pages.cache_line,
+  )
   why = kitted(host, &node, &g, wrap(index + first.beside), bytes)
   if why != .none { return why }
   let k = unsafe { &view_from_pointer(&[Kit], kit(&g), 1)[0] }
@@ -1440,17 +1442,14 @@ positional fn chain_first(w: &World, g: &Generation) {
 }
 
 positional fn chain_next(w: &World, g: &Generation, t: u64, input: [u8]) {
-  let words = stack([u8; 16])
-  store(u32, words, w.epoch)
-  store(u64, words[4..], t)
-  store(u32, words[12..], u32(length(input)))
   let h = stack(Sha256.Hasher(u8))
   h.update("puck.chain.v2\0")
   h.update(w.chain)
   h.update(w.id)
-  h.update(words[0..12])
+  h.update_number(number = w.epoch)
+  h.update_number(number = t)
   h.update(g.rules)
-  h.update(words[12..])
+  h.update_number(number = u32(length(input)))
   h.update(input)
   h.finish(w.chain)
 }
@@ -2066,7 +2065,7 @@ positional fn open_all_data(host: Host, room: &[u8]) -> [u8] {
         else "the data `$` cannot be read: its object % is missing or damaged; give it again with `--data`"
     fill(&line, form, 0, 0, name[0..ends], given[i].digest, "")
     last = line.shortened()
-    if not replays() { log(host, last) }
+    if not replays() { HostTables.say(host, last) }
   }
   return last
 }
@@ -2137,7 +2136,8 @@ positional fn find_all_data(host: Host, node: &State, w: &World, t: u64) -> Refu
 
 // Returns the tick of the first switch after tick t that the boot record schedules for w, or never.
 positional fn switch_after(w: &World, t: u64) -> u64 {
-  return min(for one in w.switches_of() where one.at > t { one.at }) else never
+  let switches = w.switches_of()
+  return min(for k in 0..length(switches) where switches[k].at > t { switches[k].at }) else never
 }
 
 // Finds the data that the [ticks] of a replay after tick [after] and before tick [until] name, all on the plan p.
@@ -2864,6 +2864,8 @@ positional fn serve_capture(
 // A world that asks, and what lot drew for it.
 struct Turn { drawn: u64 world: u32 in 0..worlds_most }
 
+fn is_before(a: Turn, b: Turn) -> bool { return a.drawn < b.drawn or (a.drawn == b.drawn and a.world < b.world) }
+
 // Collects the questions that wait for the worlds which take some at this instant ([node.asked]), in one pass over the
 // worlds that ask. A place without a row gets one ([take_row]). The worlds take turns in the order that lot draws for tick
 // t, so that no world always gets the last rows. A question for which no row is left waits. New players come first, if the
@@ -2901,8 +2903,7 @@ positional fn collect_questions(node: &State, t: u64, homes: u32) {
     node.turns[count] = Turn(drawn = lot(x.id, t, 0, 0), world = at)
     count += 1
   }
-  // The turns came in the order of the places, which the sort keeps where two drew the same number.
-  Sorts.sort_by_key(items = node.turns[0..count], scratch = stack([Turn; worlds_most]), key = (one) { one.drawn })
+  Sorts.sort(items = node.turns[0..count], scratch = stack([Turn; worlds_most]), less = is_before)
   for turn in 0..count { node.ask_all(&node.worlds[node.turns[turn].world]) }
   // The worlds come first, so the console takes no row from one of them.
   node.ask_for_console()
@@ -3795,7 +3796,7 @@ positional fn holds_replay(host: Host, node: &State) -> bool {
     )
     let i = node.called_so(one.world) else {
       log_record(host, record)
-      log(host, "the replay says what a world holds that is not there")
+      HostTables.say(host, "the replay says what a world holds that is not there")
       node.parted = true
       continue
     }
@@ -3869,7 +3870,7 @@ positional fn leave_replay(host: Host, node: &State) {
             "",
             "",
           )
-          log(host, text.shortened())
+          HostTables.say(host, text.shortened())
         }
       }
     }
@@ -4376,7 +4377,7 @@ positional fn time_of(ticks: u64, rate: u32) -> u64 {
 
 // Returns how many ticks of this rate it takes until [time] nanoseconds have passed.
 positional fn ticks_until(time: u64, rate: u32) -> u64 {
-  return wrap((u128(time) * rate + (second - 1)) / second)
+  return Integers.scale_up(x = time, by = rate, over = second)
 }
 
 positional fn rate_of(w: &World) -> u32 { return w.generations[w.current].rate }
@@ -4463,7 +4464,7 @@ positional fn start_boot(host: Host, node: &State, now: u64) {
     activate(host, &node, &w, now)
   }
   if behind {
-    log(
+    HostTables.say(
       host,
       "the saves of the worlds are not of one instant, or a world had stopped; those behind go on with the others",
     )
@@ -4485,15 +4486,14 @@ positional fn awake_of(node: &State, b: u32 in 0..set_blocks) -> u64 {
 positional fn next_instant(node: &State) -> u64 {
   var next = never
   for b in 0..set_blocks {
-    var rest = node.awake_of(b)
-    if rest == 0 or node.first[b] >= next { continue }
+    let awake = node.awake_of(b)
+    if awake == 0 or node.first[b] >= next { continue }
     var first = never
-    while rest != 0 bound block_worlds {
-      let i = b * block_worlds + (tzcnt(rest) & (block_worlds - 1))
-      rest = rest & (rest - 1)
+    Bits.each(of = awake, do = (bit) {
+      let i = b * block_worlds + bit
       first = min(first, node.times[i])      // One that waits now can stop to wait at any time.
       next = min(next, node.next_due(i))
-    }
+    })
     node.first[b] = first
   }
   return next
@@ -5036,23 +5036,22 @@ positional unsafe fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 
     var count: u32 in 0..=worlds_most = 0
     for b in 0..set_blocks {
       if node.first[b] > next { continue }
-      var rest = node.awake_of(b)
-      while rest != 0 bound block_worlds {
-        let i = b * block_worlds + (tzcnt(rest) & (block_worlds - 1))
-        rest = rest & (rest - 1)
+      Bits.each(of = node.awake_of(b), do = (bit) {
+        let i = b * block_worlds + bit
         let w = &node.worlds[i]
-        if node.next_due(i) != next or count == worlds_most { continue }
-        if is_played(host, &node, &w) { continue }
-        node.ticking[count] = i
-        count += 1
-        if node.switching.contains(i) { switch_on_time(host, &node, &w) }
-        if edit or length(tape(&w)) != 0 { continue }
-        t = max(t, sat(w.tick + 1))
-        for way in 0..max(node.beside, 1) { if i == node.homes[way] { homes = homes | (1 << way) } }
-        if length(w.answers_of()) != 0 {
-          node.asked.add(i)
+        if node.next_due(i) == next and count != worlds_most and not is_played(host, &node, &w) {
+          node.ticking[count] = i
+          count += 1
+          if node.switching.contains(i) { switch_on_time(host, &node, &w) }
+          if not edit and length(tape(&w)) == 0 {
+            t = max(t, sat(w.tick + 1))
+            for way in 0..max(node.beside, 1) { if i == node.homes[way] { homes = homes | (1 << way) } }
+            if length(w.answers_of()) != 0 {
+              node.asked.add(i)
+            }
+          }
         }
-      }
+      })
     }
     node.link()
     sat(node.instants += 1)
@@ -5115,7 +5114,7 @@ positional fn tell_times(host: Host, node: &State) {
   }
   let line = stack(Texts.Writer(to = stack([u8; 256])))
   fill(&line, "# instants took # ns each", node.instants, node.spent / max(node.instants, 1), "", "", "")
-  log(host, line.shortened())
+  HostTables.say(host, line.shortened())
 }
 
 // Returns true if the next tick of w must wait for a switch of the boot schedule: the first tick of this run, and any of a
@@ -5907,7 +5906,7 @@ positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
     return "PLN03 the node's own plan is not a node plan this node reads; recompose it"
   }
   let upper = (host.cpu() >> 32) & 0xFF == 2
-  log(host, if upper then "runs code for ISA 2 where a module has it" else "runs code for ISA 1")
+  HostTables.say(host, if upper then "runs code for ISA 2 where a module has it" else "runs code for ISA 1")
   let pools = unsafe { &Shared(address(shared)) }
   let worlds = reserve(host, &own, "worlds")
   pools.scratch = reserve(host, &own, "scratch")
@@ -5928,8 +5927,8 @@ positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
   node.spans[u32(Pool.worlds)].from = worlds.at
   node.spans[u32(Pool.worlds)].end = wrap(worlds.at + worlds.bytes)
   node.spans[u32(Pool.scratch)].from = Integers.align_down(
-    x = wrap(pools.scratch.at + first + (cache_line - 1)),
-    to = cache_line,
+    x = wrap(pools.scratch.at + first + (Pages.cache_line - 1)),
+    to = Pages.cache_line,
   )
   node.spans[u32(Pool.scratch)].end = wrap(pools.scratch.at + pools.scratch.bytes)
   unsafe { Devices.open(ring = &Devices.Ring(events()), now = host.now_ns()) }
@@ -5995,13 +5994,15 @@ positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
     if not Os.headless() { give_up(host, &node, .no_thread) }
   }
   if host.thread(ordinal = wrap(boot.ordinal + save_after), argument = 0, stack = small_stack) == 0 {
-    log(host, "NOD11 the host gave no thread for the node's saves; a world is saved only as the game ends")
+    HostTables.say(host, "NOD11 the host gave no thread for the node's saves; a world is saved only as the game ends")
     node.saver.absent = true
     pools.saves.bytes = 0
     let absent = unsafe { atomic_add(u32, address(node.ended), 1) }
   }
   if host.thread(ordinal = wrap(boot.ordinal + sound_after), argument = 0, stack = small_stack) == 0 {
-    if not Os.headless() { log(host, "NOD11 no sound thread is available. The game will continue without audio") }
+    if not Os.headless() {
+      HostTables.say(host, "NOD11 no sound thread is available. The game will continue without audio")
+    }
     let absent = unsafe { atomic_add(u32, address(node.ended), 1) }
   }
   // As many as the host sees fit. Without any, a tick runs its loops alone. The host has 16 places for threads that
@@ -6070,7 +6071,7 @@ export unsafe fn run(host: Host, node: &State, boot: ptr) -> u32 {
   Shared(address(shared)).data = address(node.data)
   let bad = begin(host, &node, stack([u8; why_room]))
   if length(bad) != 0 {
-    log(host, bad)
+    HostTables.say(host, bad)
     return if node.unplayable then exit_failed else exit_no_start
   }
   node.paused = Boots.Boot(boot).flags & Boots.paused != 0
@@ -6143,7 +6144,7 @@ export unsafe fn run(host: Host, node: &State, boot: ptr) -> u32 {
   // Whoever follows a run reads the states from the log and judges them himself.
   if node.unshown == .none { return if node.parted and not follows() then Boots.replay_parted else 0 }
   // Log what the player is told last so the host can show it without a console.
-  log(host, explained(node.unshown, stack([u8; why_room])))
+  HostTables.say(host, explained(node.unshown, stack([u8; why_room])))
   return exit_failed
 }
 
@@ -6301,14 +6302,14 @@ example {
   w.ahead = 3
   w.from[1] = 7
   w.replay[0] = 1
-  let memory = stack([u8; 2 * cache_line + size(PresentBuffers.Region) + Xxh128.digest_bytes])
+  let memory = stack([u8; 2 * Pages.cache_line + size(PresentBuffers.Region) + Xxh128.digest_bytes])
   w.generations[0].memory = piece_of(memory)
-  w.generations[0].arena = u32(cache_line)
+  w.generations[0].arena = u32(Pages.cache_line)
   w.late.count = 1
   unsafe { w.add_save(2, address(memory), &one) }
   one.place == 2 and one.loose and one.from[1] == 7
   one.body.tick == 19 and one.body.moment == 22 and w.late.count == 0
-  unsafe { one.bytes == cache_line and one.state == u64(address(memory)) }
+  unsafe { one.bytes == Pages.cache_line and one.state == u64(address(memory)) }
   // At quit a world can leave the index while its last ticks still await hashing.
   w.replay[0] = 0
   w.identity.nonce[0] = 5
@@ -6434,7 +6435,7 @@ positional fn withdraw_saves(node: &State) {
 // Commits saves pool pages for w's copy beside those of the other worlds before activating a plan. A world without room
 // is left out, so that its arena does not break the saves of the others.
 positional fn saves_room(host: Host, node: &State, w: &World, arena_bytes: u32) {
-  let need = Integers.align_down(x = Snapshots.room(bytes = arena_bytes) + (page - 1), to = page)
+  let need = Integers.round_up(x = Snapshots.room(bytes = arena_bytes), to = page)
   if need <= w.save_room { return }
   let more = wrap(need - w.save_room)
   let room = node.saver.room
@@ -6623,7 +6624,7 @@ positional fn offers(host: Host, node: &State) -> bool {
   }
   if answer != node.heard {
     node.heard = answer
-    log(
+    HostTables.say(
       host,
       if answer == 0 then "the file edit can be read again, and the worlds take edits from it"
           else if answer == 1
@@ -7024,7 +7025,7 @@ positional fn play_sound(host: Host, ways: &SoundWays.Ways, mix: &Mixes.Mix, wor
 }
 
 positional fn say_no_sound(host: Host) {
-  if not Os.headless() { log(host, "audio output is unavailable. The game will continue without it") }
+  if not Os.headless() { HostTables.say(host, "audio output is unavailable. The game will continue without it") }
 }
 
 /// Runs the thread that hands the sound of the world in the window to the loudspeakers. A machine without any plays on.

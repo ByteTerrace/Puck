@@ -239,22 +239,21 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
         wrap(wrong += 1)
         continue
       }
-      if Texts.find(text = said, part = Sourcing.untold) != none { wrap(halves += 1) }
-      if Texts.find(text = said, part = Examining.untried_here) != none { wrap(untried += 1) }
-      if Texts.find(text = said, part = Examining.unended_here) != none { wrap(unended += 1) }
-      if Texts.find(text = said, part = Examining.unpaired_here) != none { wrap(unpaired += 1) }
-      if Texts.find(text = said, part = Examining.unread_here) != none { wrap(unread += 1) }
-      if Texts.find(text = said, part = Examining.one_way_here) != none { wrap(partial += 1) }
-      if Texts.find(text = said, part = Examining.in_part_here) != none { wrap(parted += 1) }
+      if Texts.contains(text = said, part = Sourcing.untold) { wrap(halves += 1) }
+      if Texts.contains(text = said, part = Examining.untried_here) { wrap(untried += 1) }
+      if Texts.contains(text = said, part = Examining.unended_here) { wrap(unended += 1) }
+      if Texts.contains(text = said, part = Examining.unpaired_here) { wrap(unpaired += 1) }
+      if Texts.contains(text = said, part = Examining.unread_here) { wrap(unread += 1) }
+      if Texts.contains(text = said, part = Examining.one_way_here) { wrap(partial += 1) }
+      if Texts.contains(text = said, part = Examining.in_part_here) { wrap(parted += 1) }
       // These are no JSON, so they are taken out and told with those of the other files.
       let kept = stack(Lists.List(u8))
       let lines = stack(Texts.Cursor(rest = said))
       while lines.rest != "" bound greatest(u32) {
         let line = lines.read_part('\n')
-        if Texts.starts_with(text = line, front = Expectations.not_run) {
+        if let which = Texts.without_start(text = line, front = Expectations.not_run) {
           wrap(missed += 1)
           let path = m.shown((own.used()[k] else Shell.Path()).text)
-          let which = line[length(Expectations.not_run)..] else ""
           m.room.push_all(&unrun, m.room.joined(["  ", path, ": ", which, "\n"]))
         } else {
           m.room.push_all(&kept, line)

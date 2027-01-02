@@ -226,8 +226,8 @@ example {
       ])
 }
 
-// So many picoseconds as nanoseconds with two digits behind the point.
-positional fn ns(room: &Supplies.Supply, time: u64) -> [u8] {
+/// So many picoseconds as nanoseconds with two digits behind the point, in memory of [room].
+export positional fn ns(room: &Supplies.Supply, time: u64) -> [u8] {
   if time == greatest(u64) { return "no limit known" }
   let all: u64 = sat(time + 5) / 10
   return room.copy(Texts.decimal_steps(all, 2, stack([u8; Texts.longest_number])))

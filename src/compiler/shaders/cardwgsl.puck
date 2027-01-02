@@ -590,7 +590,7 @@ positional fn read_at(w: &Writer, g: &CardCode.Graph, v: u32, block: u32) {
 
 // Finds the values that more than one block has to do with.
 positional fn find_far(w: &Writer, g: &CardCode.Graph) {
-  for _ in 0..g.values.count { w.supply.push(&w.homes, nowhere) }
+  w.supply.push_repeated(&w.homes, nowhere, g.values.count)
   w.supply.extend_zeroed(&w.crosses, g.values.count)
   w.supply.extend_zeroed(&w.is_met, g.blocks.count)
   for k in 0..g.blocks.count {
@@ -683,8 +683,7 @@ positional fn write_all(w: &Writer, g: &CardCode.Graph, o: &CardWords.Outside) {
   }
   later(&w, 0, "")
   while w.todo.count > 0 bound nowhere {
-    let next = w.todo.last() else { break }
-    w.todo.truncate(sat(w.todo.count - 1))
+    let next = w.todo.pop() else { break }
     if next.block == nowhere { say(&w, next.text) } else { block(&w, &g, &o, next.block) }
   }
   say(&w, "}\n")

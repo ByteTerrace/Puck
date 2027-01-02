@@ -7,6 +7,7 @@
 /// or says when to begin a frame.
 module WebCard implements Cards
 import FramePrograms
+import HostTables
 import Integers
 import Plans
 import PresentBuffers
@@ -77,8 +78,6 @@ const os_room = 65536
 const pipelines_longest: u64 = 20000000000
 const work_wait: u64 = 1000000000
 const microsecond = 1000
-// The steps in which the time of a frame counts a tick.
-const tick_steps = 65536
 
 positional unsafe fn shown_at(b: &Block) -> ptr { return address(b) + size(Block) }
 
@@ -136,8 +135,6 @@ export unsafe fn work(host: Host, card: ptr, asks: ptr, seen: u32) {
   let _ = host.wait(word = asks, expected = seen, timeout = work_wait)
 }
 
-positional fn say(host: Host, text: [u8]) { unsafe { host.log(text = address(text), length = length(text)) } }
-
 export unsafe fn make(
   host: Host,
   card: ptr,
@@ -162,7 +159,7 @@ export unsafe fn make(
     p.program = program
     return true
   }
-  say(
+  HostTables.say(
     host,
     "FRM10: this frame program is not drawn: a shader is missing, or the card makes no pipeline of it; the one before it is drawn on",
   )
@@ -253,8 +250,7 @@ export unsafe fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -
   )
   let is_whole = copy.read == .whole
   let half = PresentBuffers.half_bytes(count = p.fields)
-  let from = wrap(copy.tick << 16)
-  let alpha = u32(min(sat(at - from), tick_steps))
+  let shown = PresentBuffers.shown_time(&copy, at)
   var count: u32 in 0..=2 * FramePrograms.most_passes = 0
   // The kernels first, since every pass can read what they give.
   for kernels in stack([true, false]) {
@@ -281,7 +277,7 @@ export unsafe fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -
       to.pushed = FramePrograms.Pushed(
         now = offsets.x,
         before = offsets.y,
-        between = float32(alpha) / 65536.0,
+        between = float32(shown.alpha) / 65536.0,
         width = float32(b.wanted.width & 0xFFFFFF),
         height = float32(b.wanted.height & 0xFFFFFF),
         work = own,
@@ -300,7 +296,7 @@ export unsafe fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -
     clear = FramePrograms.Program(p.program).clear,
   )
   p.fresh = false
-  return if is_whole then wrap(from + alpha) else 0
+  return shown.time
 }
 
 export unsafe fn show(host: Host, card: ptr) -> bool {
@@ -324,7 +320,7 @@ export unsafe fn tell(host: Host, card: ptr, which: u32) {
   line.write("the page: each frame written in ")
   line.write_number(b.busy / max(b.counted, 1) / microsecond)
   line.write(" us")
-  say(host, line.shortened())
+  HostTables.say(host, line.shortened())
   b.counted = 0
   b.busy = 0
 }

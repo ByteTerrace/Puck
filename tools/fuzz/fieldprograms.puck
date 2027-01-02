@@ -94,8 +94,7 @@ positional fn draw_number(p: &Program) -> u64 {
   if q < 4 { return u64(1 + p.drawn.below(9)) }
   if q == 4 { return cut(&p, greatest(u64)) }
   if q == 5 { return cut(&p, 1 << p.drawn.below(clamp(p.bits, 1, 64))) }
-  let high = p.drawn.word()
-  return cut(&p, (u64(high) << 32) | u64(p.drawn.word()))
+  return cut(&p, p.drawn.long_word())
 }
 
 // A leaf of a tree if it [ends], and else mostly something made of two others.

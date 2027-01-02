@@ -145,7 +145,7 @@ positional fn is_without(names: [u8], host: [u8]) -> bool {
   while r.rest != "" bound greatest(u32) {
     var name = Texts.trimmed(r.read_part(','))
     if name == "*" { return true }
-    if Texts.starts_with(text = name, front = ".") { name = name[1..] else "" }
+    name = Texts.without_start(text = name, front = ".") else name
     if name == "" or length(name) > length(host) { continue }
     let at = length(host) - length(name)
     let is_end = Texts.is_same_word(a = host[at..], b = name)

@@ -119,8 +119,7 @@ export fn halton(index: u32, base: u32 in 2..=256) -> u32 {
     left = left / base
   }
   // Rounded up, so that [Random.below] finds a whole number of parts again.
-  let up = max(scale, 1)
-  return u32(Integers.ceil_divide(a = u128(digits) << bits(u32), b = u128(up))) else greatest(u32)
+  return u32(Integers.scale_up(x = digits, by = 1 << bits(u32), over = max(scale, 1))) else greatest(u32)
 }
 
 example {
@@ -143,9 +142,6 @@ property(rank: u32 in 0..=5) {
 
 workload(index: u32 in 0..65536) { halton(index = index, base = 3) }
 
-// Turns the bits of a word around.
-positional fn reversed(x: u32) -> u32 { return u32(Bits.reverse(x = u64(x)) >> bits(u32)) }
-
 /// Number [index] of the first two dimensions of the sequence of Sobol (1967). Of the first 2^m, and of any 2^m that
 /// begin at a multiple of that, each box of the area 1/2^m has exactly one, for each shape of box that halves make.
 export positional fn sobol(index: u32) -> u32x2 {
@@ -157,7 +153,7 @@ export positional fn sobol(index: u32) -> u32x2 {
   y = y ^ ((y & 0xF0F0F0F0) >> 4)
   y = y ^ ((y & 0xFF00FF00) >> 8)
   y = y ^ ((y & 0xFFFF0000) >> 16)
-  return (reversed(index), reversed(y))
+  return (Bits.reverse(x = index), Bits.reverse(x = y))
 }
 
 // Two to this power are the most points that are tried.
@@ -200,13 +196,13 @@ const third_factor: u32 = 0x53A22864
 /// another one, and of its points others (Burley, "Practical Hash-Based Owen Scrambling", 2020).
 export fn scrambled(x: u32, seed: u32) -> u32 {
   // In the hash no bit reaches a lower one, and between two turns no higher one.
-  var h = reversed(x)
+  var h = Bits.reverse(x = x)
   h = h ^ wrap(h * first_factor)
   h = wrap(h + seed)
   h = wrap(h * ((seed >> 16) | 1))
   h = h ^ wrap(h * second_factor)
   h = h ^ wrap(h * third_factor)
-  return reversed(h)
+  return Bits.reverse(x = h)
 }
 
 // Two words that share their first bits do so afterwards, and no more of them.

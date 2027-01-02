@@ -136,7 +136,7 @@ positional fn counted(
   let kept = stack(Lists.List([u8]))
   for one in h.steps.functions.used() {
     let name = Pir.text(of = &h.steps, symbol = one.name)
-    if Texts.find(text = name, part = "'test") == none { m.room.push(&kept, m.room.copy(name)) }
+    if not Texts.contains(text = name, part = "'test") { m.room.push(&kept, m.room.copy(name)) }
   }
   if not Making.polish(&h, kept.used(), order.crew) {
     Shell.say(h.program.messages.used())
@@ -149,7 +149,7 @@ positional fn counted(
   var is_whole = true
   for f in h.steps.functions.used() {
     let name = Pir.text(of = &h.steps, symbol = f.name)
-    if Texts.find(text = name, part = "'test") != none { continue }
+    if Texts.contains(text = name, part = "'test") { continue }
     let body = stack(Pir.Body)
     if not Pir.show(of = &h.steps, function = f, to = &body) {
       is_whole = false
@@ -164,7 +164,7 @@ positional fn counted(
     if places {
       let added = sat(found.judged.count - before)
       put_marks(&m, &bench, &body, added, &found.marks)
-      for _ in 0..added { m.room.push(&found.made, name) }
+      m.room.push_repeated(&found.made, name, added)
     }
   }
   Wider.close(&bench)
@@ -204,7 +204,7 @@ positional fn put_gone(room: &Supplies.Supply, all: [u32], kept: [u32], count: u
     room.push(&to, one)
     wrap(put += 1)
   }
-  for _ in put..count { room.push(&to, no_mark) }
+  room.push_repeated(&to, no_mark, sat(count - put))
 }
 
 example {

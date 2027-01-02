@@ -5,6 +5,7 @@
 /// Like [Relays] this moves no bytes itself: [feed] takes what came over the connection, and [waiting] is what has to
 /// go.
 module Circles
+import Bits
 import CircleWire
 import Hkdf
 import Hmac
@@ -287,7 +288,7 @@ export positional fn feed(c: &Circle, bytes: [u8]) {
   var rest = bytes
   while c.way != .apart and c.way != .refused bound 1 << 20 else { return } {
     var wants: u32 in 0..=65537 = 2
-    if c.taken >= 2 { wants = min(((u32(c.input[0]) << 8) | c.input[1]) + 2, 65537) }
+    if c.taken >= 2 { wants = min(u32(Views.read_big_number(c.input, 0, 2, 0u16)) + 2, 65537) }
     if c.taken >= 2 and c.taken >= wants {
       take(&c, wants)
       c.taken = 0
@@ -1241,7 +1242,7 @@ positional fn change(c: &Circle, g: u32 in 0..groups_most, why: Pending, wish: M
   w.put(own.id)
   w.put8(1)
   let row = w.at
-  for i in 0..people_most { if (all >> i) & 1 == 1 { w.put(keys[i]) } }
+  Bits.each(of = all, do = (bit) { w.put(keys[bit]) })
   w.end_row(row)
   w.put_row(message)
   say(&c, w)
@@ -1425,7 +1426,7 @@ export positional fn make_room(c: &Circle, g: u32 in 0..groups_most, name: [u8])
     // Rooms that are still under way have numbers as well.
     let one = &c.outbox[i]
     if one.is_there and one.bytes[0] == u8(Say.room) {
-      id = max(id, sat(((u16(one.bytes[1]) << 8) | one.bytes[2]) + 1))
+      id = max(id, sat(Views.read_big_number(one.bytes, 1, 2, 0u16) + 1))
     }
   }
   let own = stack(Name)

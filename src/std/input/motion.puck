@@ -44,7 +44,7 @@ const longest: u32 = 20000
 export fn add_sample(t: &Tracker, rate: fixed64x3 in -16..=16, pull: fixed64x3 in -16..=16, micros: u32) -> fixed64x3 {
   let heavy = Vectors.magnitude(v = pull)
   if Vectors.magnitude(v = rate) < still and abs(heavy - 1) < still_pull {
-    t.bias = clamp(t.bias + (rate * bias_steps - t.bias) * trust, -most_bias, most_bias)
+    t.bias = clamp(Vectors.lerp(a = t.bias, b = rate * bias_steps, t = trust), -most_bias, most_bias)
   }
   // The first one says from where on to count.
   if not t.begun or micros == 0 {

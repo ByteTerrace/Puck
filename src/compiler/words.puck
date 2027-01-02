@@ -326,7 +326,7 @@ positional fn past_grouped(source: [u8], from: u32, class: Class) -> u32 {
 
 // The end of the line that [from] stands in.
 positional fn line_end(source: [u8], from: u32) -> u32 {
-  return wrap(u32(from + Texts.end_of_part(source[from..] else "", '\n')))
+  return wrap(u32(Texts.line_end(source, from)))
 }
 
 // The controls that turn the direction of text, by their names in Unicode (UAX #9), some of which are first and last

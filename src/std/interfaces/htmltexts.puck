@@ -109,7 +109,7 @@ export fn write_parts(
   }
 }
 
-positional fn indent(w: &Texts.Writer, depth: u32) { for _ in 0..depth bound Parts.deepest { w.write("  ") } }
+positional fn indent(w: &Texts.Writer, depth: u32) { w.write_repeated(byte = ' ', count = 2 * u64(depth)) }
 
 /// Returns whether a part of this kind can contain other parts.
 export positional fn has_parts(kind: Parts.Kind) -> bool {

@@ -239,8 +239,7 @@ export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), entry: &En
     module { "160000 " }
     none { "" }
   })
-  room.push_all(&to, entry.name)
-  room.push(&to, 0)
+  room.push_terminated(&to, entry.name)
   GitIds.put(&room, &to, entry.id, naming)
 }
 
@@ -301,7 +300,7 @@ positional fn commit_fault(text: [u8], naming: GitIds.Naming, is_strict: bool) -
 
 // Whether the lines in front of the message end, with an empty line or with the text.
 positional fn has_end(text: [u8]) -> bool {
-  return Texts.ends_with(text = text, end = "\n") or Texts.find(text = text, part = "\n\n") != none
+  return Texts.ends_with(text = text, end = "\n") or Texts.contains(text = text, part = "\n\n")
 }
 
 positional fn tag_fault(text: [u8], naming: GitIds.Naming, is_strict: bool) -> [u8] {

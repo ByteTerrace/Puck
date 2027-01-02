@@ -67,12 +67,6 @@ export positional fn is_one(c: &Writing.Writer, own: Modules.Function) -> bool {
   return any(for open in c.s.types_in(own.opens) { c.s.row(open).is.marks & .data != .none })
 }
 
-// The type that [type] is or leads to.
-positional fn led(c: &Writing.Writer, type: u32) -> u32 {
-  let is = c.s.row(type).is
-  return if is.form == .reference then is.of else type
-}
-
 /// The function that is called in place of the function [at] of one of these, which the call [node] calls with the
 /// types [opens], or [nowhere] while there is none. Then it is noted, [write] makes it, and the module is read again.
 /// Where the type is no data that is told, and it is [nowhere] too.
@@ -95,7 +89,7 @@ export positional fn stand_in(c: &Writing.Writer, at: u32, opens: u32, node: u32
   }
   let asks = stack(Work)
   asks.does = does
-  let is_struct = c.s.row(led(&c, type)).is.form == .record
+  let is_struct = c.s.row(c.s.referred(type)).is.form == .record
   let why = if reads(does) and not is_struct then "it is no struct: read one that has it as a member"
       else why_not(&asks, &c, type)
   if why != "" {
@@ -175,7 +169,7 @@ positional fn own_place(c: &Writing.Writer, type: u32, name: [u8]) -> u32 {
   let at = Calling.function_of(&c, is.home, name)
   let to = c.s.m.functions.get(at) else { return nowhere }
   if to.params.count < 2 { return nowhere }
-  return if led(&c, c.s.param_of(to, 1).type) == type then at else nowhere
+  return if c.s.referred(c.s.param_of(to, 1).type) == type then at else nowhere
 }
 
 // Its name, if it has the right form.
@@ -280,7 +274,7 @@ positional fn why_not_zeroed(w: &Work, c: &Writing.Writer, types: [u32]) -> [u8]
 }
 
 positional fn nested_why(w: &Work, c: &Writing.Writer, type: u32) -> [u8] depth Desks.most_nested bound Views.most {
-  let it = led(&c, type)
+  let it = c.s.referred(type)
   let row = c.s.row(it)
   if row.traits & .open != .none { return "a type that is left open is known only where the function is called" }
   let own = own_name(w.does)
@@ -368,7 +362,7 @@ export positional fn called(c: &Writing.Writer, one: Types.Part) -> [u8] {
 // ---- Writing source
 
 export positional fn put(w: &Work, c: &Writing.Writer, parts: [[u8]]) {
-  for part in parts { c.s.kept.push_all(&w.text, part) }
+  c.s.kept.push_parts(&w.text, parts)
 }
 
 positional fn number(c: &Writing.Writer, n: T) -> [u8] where T in integer { return c.s.kept.decimal(n) }
@@ -381,16 +375,14 @@ positional fn fresh(w: &Work, c: &Writing.Writer, first: [u8]) -> [u8] {
 
 // The name of [type] in the source.
 export positional fn type_name(w: &Work, c: &Writing.Writer, type: u32) -> [u8] {
-  let at = first_position(for one in w.types.used() where one == type) else w.types.count
-  if at == w.types.count { c.s.kept.push(&w.types, type) }
-  return c.s.kept.joined(["json__type_", number(&c, at + 1)])
+  let at = c.s.kept.place_of(&w.types, type)
+  return c.s.kept.joined(["json__type_", number(&c, u64(at) + 1)])
 }
 
 // The name of the function that does [job], which is made if it is not there.
 positional fn function(w: &Work, c: &Writing.Writer, job: Job) -> [u8] {
-  let at = first_position(for one in w.jobs.used() where one == job) else w.jobs.count
-  if at == w.jobs.count { c.s.kept.push(&w.jobs, job) }
-  return c.s.kept.joined([prefix(w.does), number(&c, at + 1)])
+  let at = c.s.kept.place_of(&w.jobs, job)
+  return c.s.kept.joined([prefix(w.does), number(&c, u64(at) + 1)])
 }
 
 positional fn prefix(does: Does) -> [u8] {
@@ -429,7 +421,7 @@ positional fn named(c: &Writing.Writer, name: [u8]) -> [u8] {
 
 // What may stand for a [type], as a message says it.
 export positional fn wanted(w: &Work, c: &Writing.Writer, type: u32) -> [u8] {
-  let it = led(&c, type)
+  let it = c.s.referred(type)
   let is = c.s.row(it).is
   return match shape_of(&w, &c, it) {
     whole, wide { c.s.kept.joined(["a whole number in ", ends(&c, it)]) }
@@ -565,7 +557,7 @@ positional fn is_there(w: &Work, c: &Writing.Writer, type: u32, one: Types.Part,
   let shape = shape_of(&w, &c, one.type)
   if c.s.row(one.type).is.form == .view { return c.s.kept.joined(["length(", place, ") != 0"]) }
   if shape != .optional and shape != .perhaps { return "" }
-  if any(for b in c.s.text(one.start) { b != 0 }) { return "" }
+  if not Views.is_zero(of = c.s.text(one.start)) { return "" }
   return if shape == .optional then c.s.kept.joined([place, " != none"])
       else c.s.kept.joined(["length(", place, ".of) != 0"])
 }
@@ -1138,7 +1130,7 @@ positional fn name_arm(w: &Work, c: &Writing.Writer, name: [u8], nth: u32) {
 // form that of their names.
 positional fn in_order(w: &Work, c: &Writing.Writer, all: [Types.Part]) -> [u32] {
   let order: &[u32] = c.s.kept.zeros(length(all))
-  for k in 0..length(order) { order[k] = wrap(u32(k)) }
+  Views.count_up(to = order)
   if w.does != .write_canonical { return order }
   c.s.kept.sort(items = order, less = (a, b) {
     Json.is_name_before(called(&c, all[a] else Types.Part()), called(&c, all[b] else Types.Part()))
@@ -1153,7 +1145,7 @@ positional fn write_from(
   place: [u8],
   type: u32,
 ) depth Desks.most_nested bound Views.most {
-  let it = led(&c, type)
+  let it = c.s.referred(type)
   let is = c.s.row(it).is
   match shape_of(&w, &c, it) {
     nothing { return }
@@ -1509,12 +1501,12 @@ export positional fn plain_decimal(c: &Writing.Writer, of: Decimals.Shortest, is
   if is_negative { c.s.kept.push(&to, '-') }
   let front = i64(length(digits)) + of.power
   if front <= 0 { c.s.kept.push_all(&to, "0.") }
-  for _ in 0..clamp(-front, 0, 400) { c.s.kept.push(&to, '0') }
+  c.s.kept.push_repeated(&to, '0', u64(clamp(-front, 0, 400)))
   for k in 0..length(digits) {
     if k != 0 and i64(k) == front { c.s.kept.push(&to, '.') }
     c.s.kept.push(&to, digits[k])
   }
-  for _ in 0..clamp(of.power, 0, 400) { c.s.kept.push(&to, '0') }
+  c.s.kept.push_repeated(&to, '0', u64(clamp(of.power, 0, 400)))
   if of.power >= 0 { c.s.kept.push_all(&to, ".0") }
   return to.used()
 }
@@ -1522,7 +1514,7 @@ export positional fn plain_decimal(c: &Writing.Writer, of: Decimals.Shortest, is
 // Writes the function that is called, which does [own] with a value of the type of [one].
 positional fn top(w: &Work, c: &Writing.Writer, one: Subjects.Derived, own: Does) {
   let type = type_name(&w, &c, one.type)
-  let it = led(&c, one.type)
+  let it = c.s.referred(one.type)
   if not reads(own) {
     let part = c.s.kept.joined([one.made, "_value"])
     put(&w, &c, ["positional fn ", part, "(w: &Json.Writer, value: ", type, ", from: u64) -> u64 {\nvar at = from\n"])

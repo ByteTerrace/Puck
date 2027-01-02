@@ -88,15 +88,13 @@ positional fn room_of(b: &Bench) -> &[Supplies.Supply] where length(result) == 1
 
 // ---- The text of the loops
 
-positional fn put(r: &Supplies.Supply, t: &Lists.List(u8), parts: [[u8]]) { for one in parts { r.push_all(&t, one) } }
-
 positional fn type_of(r: &Supplies.Supply, type: Pir.Type) -> [u8] {
   let room = stack([u8; PirText.longest_type])
   return r.joined([PirText.type_text(of = type, to = room)])
 }
 
 positional fn put_types(r: &Supplies.Supply, t: &Lists.List(u8), types: [Pir.Type]) {
-  for k in 0..length(types) { put(&r, &t, [if k > 0 then ", " else "", type_of(&r, types[k])]) }
+  for k in 0..length(types) { r.push_parts(&t, [if k > 0 then ", " else "", type_of(&r, types[k])]) }
 }
 
 // Whether a value of [type] can be in a record, and become a number of 64 bits.
@@ -116,7 +114,7 @@ positional fn folded(r: &Supplies.Supply, t: &Lists.List(u8), type: Pir.Type, va
   var now = value
   if type.lanes > 1 {
     let lane = r.joined(["%", tag, ".l"])
-    put(&r, &t, ["    ", lane, " = extract ", now, ", 0\n"])
+    r.push_parts(&t, ["    ", lane, " = extract ", now, ", 0\n"])
     now = lane
   }
   let kind = type.kind
@@ -124,21 +122,21 @@ positional fn folded(r: &Supplies.Supply, t: &Lists.List(u8), type: Pir.Type, va
   let made = r.joined(["%", tag, ".f"])
   let raw = r.joined(["%", tag, ".r"])
   if kind == .bool {
-    put(&r, &t, ["    ", made, " = select ", now, ", %one, %zero\n"])
+    r.push_parts(&t, ["    ", made, " = select ", now, ", %one, %zero\n"])
   } else if kind == .ptr or (kind.is_integer() and not kind.is_signed() and kind.bytes() < 8) {
-    put(&r, &t, ["    ", made, " = convert u64, ", now, "\n"])
+    r.push_parts(&t, ["    ", made, " = convert u64, ", now, "\n"])
   } else if kind.is_integer() {
-    put(&r, &t, ["    ", made, " = wrap u64, ", now, "\n"])
+    r.push_parts(&t, ["    ", made, " = wrap u64, ", now, "\n"])
   } else if kind == .fixed64 or kind == .unit64 {
-    put(&r, &t, ["    ", raw, " = raw i64, ", now, "\n    ", made, " = wrap u64, ", raw, "\n"])
+    r.push_parts(&t, ["    ", raw, " = raw i64, ", now, "\n    ", made, " = wrap u64, ", raw, "\n"])
   } else if kind == .fixed32 {
-    put(&r, &t, ["    ", raw, " = raw i32, ", now, "\n    ", made, " = wrap u64, ", raw, "\n"])
+    r.push_parts(&t, ["    ", raw, " = raw i32, ", now, "\n    ", made, " = wrap u64, ", raw, "\n"])
   } else if kind == .snorm16 {
     let wide = r.joined(["%", tag, ".w"])
-    put(&r, &t, ["    ", wide, " = convert fixed32, ", now, "\n    ", raw, " = raw i32, ", wide, "\n"])
-    put(&r, &t, ["    ", made, " = wrap u64, ", raw, "\n"])
+    r.push_parts(&t, ["    ", wide, " = convert fixed32, ", now, "\n    ", raw, " = raw i32, ", wide, "\n"])
+    r.push_parts(&t, ["    ", made, " = wrap u64, ", raw, "\n"])
   } else {
-    put(&r, &t, ["    ", raw, " = raw u32, ", now, "\n    ", made, " = convert u64, ", raw, "\n"])
+    r.push_parts(&t, ["    ", raw, " = raw u32, ", now, "\n    ", made, " = convert u64, ", raw, "\n"])
   }
   return made
 }
@@ -147,18 +145,18 @@ positional fn folded(r: &Supplies.Supply, t: &Lists.List(u8), type: Pir.Type, va
 // first argument back as a number.
 positional fn put_empty(b: &Bench, t: &Lists.List(u8), name: [u8], gives: bool) {
   let r = &room_of(&b)[0]
-  put(&r, &t, ["\nfn @", name, "("])
+  r.push_parts(&t, ["\nfn @", name, "("])
   for j in 0..b.takes.count {
     let type = b.takes.get(j) else { break }
-    put(&r, &t, [if j > 0 then ", " else "", "%a", r.decimal(j), ": ", type_of(&r, type)])
+    r.push_parts(&t, [if j > 0 then ", " else "", "%a", r.decimal(j), ": ", type_of(&r, type)])
   }
   if not gives {
-    put(&r, &t, [") -> () effect node {\n  return\n}\n"])
+    r.push_parts(&t, [") -> () effect node {\n  return\n}\n"])
     return
   }
-  put(&r, &t, [") -> (u64) effect node {\n  %zero = const u64 0\n  %one = const u64 1\n"])
+  r.push_parts(&t, [") -> (u64) effect node {\n  %zero = const u64 0\n  %one = const u64 1\n"])
   let made = folded(&r, &t, b.takes.get(0) else Pir.Type(), "%a0", "a0")
-  put(&r, &t, ["  return ", made, "\n}\n"])
+  r.push_parts(&t, ["  return ", made, "\n}\n"])
 }
 
 // Puts steps behind [t] that say of the argument [j], of [type], what the function that gets it rests on, and
@@ -173,21 +171,21 @@ positional fn proved(r: &Supplies.Supply, t: &Lists.List(u8), j: u32, type: Pir.
     let made = r.joined([now, ".r"])
     let low = clamp(Literals.value(bits = param.ends.low, kind = kind), least(i64), greatest(u64))
     let high = clamp(Literals.value(bits = param.ends.high, kind = kind), least(i64), greatest(u64))
-    put(&r, &t, ["    ", made, " = prove ", now, ", ", r.decimal(low), ", ", r.decimal(high), "\n"])
+    r.push_parts(&t, ["    ", made, " = prove ", now, ", ", r.decimal(low), ", ", r.decimal(high), "\n"])
     now = made
   }
   for top in stack([param.top, param.second_top]) {
     if top.of == Pir.nowhere { continue }
     let made = r.joined([now, ".p"])
-    put(&r, &t, ["    ", made, " = prove ", now, ", ", r.decimal(least), ", ", r.decimal(past - 1)])
-    put(&r, &t, [" at most %a", r.decimal(top.of), " less ", r.decimal(top.less), "\n"])
+    r.push_parts(&t, ["    ", made, " = prove ", now, ", ", r.decimal(least), ", ", r.decimal(past - 1)])
+    r.push_parts(&t, [" at most %a", r.decimal(top.of), " less ", r.decimal(top.less), "\n"])
     now = made
   }
   if param.holds != 0 {
     let made = r.joined([now, ".h"])
-    put(&r, &t, ["    ", made, " = offset ", now, " + 0 holds ", r.decimal(param.holds)])
-    if param.times != Pir.nowhere { put(&r, &t, [" by %a", r.decimal(param.times)]) }
-    put(&r, &t, ["\n"])
+    r.push_parts(&t, ["    ", made, " = offset ", now, " + 0 holds ", r.decimal(param.holds)])
+    if param.times != Pir.nowhere { r.push_parts(&t, [" by %a", r.decimal(param.times)]) }
+    r.push_parts(&t, ["\n"])
     now = made
   }
   return now
@@ -233,53 +231,55 @@ positional fn put_loop(
 ) {
   let r = &room_of(&b)[0]
   let takes = if bare then 0 else b.takes.count
-  put(&r, &t, ["\nfn @", name, "(%frame: ptr) -> (u32) effect node {\n"])
-  put(&r, &t, ["  %cases = load ptr, %frame + ", r.decimal(cases_at), "\n"])
-  put(&r, &t, ["  %count = load u64, %frame + ", r.decimal(count_at), "\n"])
-  if chains { put(&r, &t, ["  %mask = load u64, %frame + ", r.decimal(mask_at), "\n"]) }
-  put(&r, &t, ["  %zero = const u64 0\n  %one = const u64 1\n"])
+  r.push_parts(&t, ["\nfn @", name, "(%frame: ptr) -> (u32) effect node {\n"])
+  r.push_parts(&t, ["  %cases = load ptr, %frame + ", r.decimal(cases_at), "\n"])
+  r.push_parts(&t, ["  %count = load u64, %frame + ", r.decimal(count_at), "\n"])
+  if chains { r.push_parts(&t, ["  %mask = load u64, %frame + ", r.decimal(mask_at), "\n"]) }
+  r.push_parts(&t, ["  %zero = const u64 0\n  %one = const u64 1\n"])
   for k in 0..most_events {
     if b.events[k] == 0 { continue }
-    put(&r, &t, ["  %n", r.decimal(k), " = const u64 ", r.decimal(b.events[k]), "\n"])
+    r.push_parts(&t, ["  %n", r.decimal(k), " = const u64 ", r.decimal(b.events[k]), "\n"])
     let place = r.decimal(events_before_at + 8 * k)
-    put(&r, &t, ["  %e", r.decimal(k), " = stamp u64, %frame + ", place, ", %n", r.decimal(k), "\n"])
+    r.push_parts(&t, ["  %e", r.decimal(k), " = stamp u64, %frame + ", place, ", %n", r.decimal(k), "\n"])
   }
   if counts {
-    put(&r, &t, ["  %two = const u64 2\n"])
+    r.push_parts(&t, ["  %two = const u64 2\n"])
     // The cycles before the other time at both ends, so that the two are counted for as long.
-    put(&r, &t, ["  %c0 = stamp u64, %frame + ", r.decimal(before_at + 8), ", %two\n"])
-    put(&r, &t, ["  %m0 = stamp u64, %frame + ", r.decimal(before_at), ", %one\n"])
+    r.push_parts(&t, ["  %c0 = stamp u64, %frame + ", r.decimal(before_at + 8), ", %two\n"])
+    r.push_parts(&t, ["  %m0 = stamp u64, %frame + ", r.decimal(before_at), ", %one\n"])
   }
-  put(&r, &t, ["  %t0 = stamp u64, %frame + ", r.decimal(before_at + 16), ", %zero\n"])
+  r.push_parts(&t, ["  %t0 = stamp u64, %frame + ", r.decimal(before_at + 16), ", %zero\n"])
   if chains {
-    put(
-      &r,
+    r.push_parts(
       &t,
       ["  %k.e, %p.e, %s.e = loop bound 4294967295 carry(%k: u64 = %zero, %p: ptr = %cases, %s: u64 = %zero)"],
     )
-    put(&r, &t, [" -> (u64, ptr, u64) {\n    %z = and %s, %mask\n    %q = index %p, %z, 1\n"])
+    r.push_parts(&t, [" -> (u64, ptr, u64) {\n    %z = and %s, %mask\n    %q = index %p, %z, 1\n"])
   } else {
-    put(&r, &t, ["  %k.e, %p.e = loop bound 4294967295 carry(%k: u64 = %zero, %p: ptr = %cases) -> (u64, ptr) {\n"])
+    r.push_parts(
+      &t,
+      ["  %k.e, %p.e = loop bound 4294967295 carry(%k: u64 = %zero, %p: ptr = %cases) -> (u64, ptr) {\n"],
+    )
   }
   let from: [u8] = if chains then "%q" else "%p"
   for j in 0..takes {
     let type = b.takes.get(j) else { break }
     let at = b.places.get(j) else 0
-    put(&r, &t, ["    %a", r.decimal(j), " = load ", type_of(&r, type), ", ", from, " + ", r.decimal(at), "\n"])
+    r.push_parts(&t, ["    %a", r.decimal(j), " = load ", type_of(&r, type), ", ", from, " + ", r.decimal(at), "\n"])
   }
   let args = stack(Lists.List([u8]))
   for j in 0..takes { r.push(&args, proved(&r, &t, j, b.takes.get(j) else Pir.Type(), params[j] else Pir.Param())) }
-  put(&r, &t, ["    "])
-  for j in 0..length(gives) { put(&r, &t, [if j > 0 then ", " else "", "%r", r.decimal(j)]) }
-  put(&r, &t, [if length(gives) > 0 then " = " else "", "call @", callee, "("])
-  for j in 0..takes { put(&r, &t, [if j > 0 then ", " else "", (args.get(j) else "")]) }
-  put(&r, &t, [")"])
+  r.push_parts(&t, ["    "])
+  for j in 0..length(gives) { r.push_parts(&t, [if j > 0 then ", " else "", "%r", r.decimal(j)]) }
+  r.push_parts(&t, [if length(gives) > 0 then " = " else "", "call @", callee, "("])
+  for j in 0..takes { r.push_parts(&t, [if j > 0 then ", " else "", (args.get(j) else "")]) }
+  r.push_parts(&t, [")"])
   if length(gives) > 0 {
-    put(&r, &t, [" -> ("])
+    r.push_parts(&t, [" -> ("])
     put_types(&r, &t, gives)
-    put(&r, &t, [")"])
+    r.push_parts(&t, [")"])
   }
-  put(&r, &t, ["\n"])
+  r.push_parts(&t, ["\n"])
   var sum: [u8] = "%zero"
   if chains {
     for j in 0..length(gives) {
@@ -289,25 +289,28 @@ positional fn put_loop(
         continue
       }
       let more = r.joined(["%x", r.decimal(j)])
-      put(&r, &t, ["    ", more, " = xor ", sum, ", ", one, "\n"])
+      r.push_parts(&t, ["    ", more, " = xor ", sum, ", ", one, "\n"])
       sum = more
     }
   }
-  put(&r, &t, ["    %p.2 = offset %p + ", r.decimal(b.stride), "\n"])
-  put(&r, &t, ["    %k.2 = add.wrap %k, %one\n    %more = lt %k.2, %count\n"])
-  put(&r, &t, ["    next %k.2, %p.2", if chains then ", " else "", if chains then sum else "", " while %more\n  }\n"])
-  put(&r, &t, ["  %t1 = stamp u64, %frame + ", r.decimal(after_at), ", %zero\n"])
+  r.push_parts(&t, ["    %p.2 = offset %p + ", r.decimal(b.stride), "\n"])
+  r.push_parts(&t, ["    %k.2 = add.wrap %k, %one\n    %more = lt %k.2, %count\n"])
+  r.push_parts(
+    &t,
+    ["    next %k.2, %p.2", if chains then ", " else "", if chains then sum else "", " while %more\n  }\n"],
+  )
+  r.push_parts(&t, ["  %t1 = stamp u64, %frame + ", r.decimal(after_at), ", %zero\n"])
   if counts {
-    put(&r, &t, ["  %c1 = stamp u64, %frame + ", r.decimal(after_at + 8), ", %two\n"])
-    put(&r, &t, ["  %m1 = stamp u64, %frame + ", r.decimal(after_at + 16), ", %one\n"])
+    r.push_parts(&t, ["  %c1 = stamp u64, %frame + ", r.decimal(after_at + 8), ", %two\n"])
+    r.push_parts(&t, ["  %m1 = stamp u64, %frame + ", r.decimal(after_at + 16), ", %one\n"])
   }
   for k in 0..most_events {
     if b.events[k] == 0 { continue }
     let place = r.decimal(events_after_at + 8 * k)
-    put(&r, &t, ["  %f", r.decimal(k), " = stamp u64, %frame + ", place, ", %n", r.decimal(k), "\n"])
+    r.push_parts(&t, ["  %f", r.decimal(k), " = stamp u64, %frame + ", place, ", %n", r.decimal(k), "\n"])
   }
-  if chains { put(&r, &t, ["  store %s.e, %frame + ", r.decimal(sum_at), "\n"]) }
-  put(&r, &t, ["  %done = const u32 0\n  return %done\n}\n"])
+  if chains { r.push_parts(&t, ["  store %s.e, %frame + ", r.decimal(sum_at), "\n"]) }
+  r.push_parts(&t, ["  %done = const u32 0\n  return %done\n}\n"])
 }
 
 // The text of a `stamp` is that of an atomic step, and the verifier takes it in code of a node alone.
@@ -349,13 +352,16 @@ export positional fn put_common(b: &Bench, t: &Lists.List(u8), first: [u8], guar
   let r = &room_of(&b)[0]
   for name in stack([first, guard]) {
     if name == "" { continue }
-    put(&r, &t, ["\nfn @", name, "(%start: ptr) -> (u32) effect node {\n  %none = const u32 0\n  return %none\n}\n"])
+    r.push_parts(
+      &t,
+      ["\nfn @", name, "(%start: ptr) -> (u32) effect node {\n  %none = const u32 0\n  return %none\n}\n"],
+    )
   }
-  put(&r, &t, ["\nfn @'probe.none() -> () effect node {\n  return\n}\n"])
+  r.push_parts(&t, ["\nfn @'probe.none() -> () effect node {\n  return\n}\n"])
   put_loop(&b, &t, witness, "'probe.none", [], [], false, b.is_counted, true)
-  put(&r, &t, ["\nfn @", reads_time, "(%frame: ptr) -> (u32) effect node {\n  %zero = const u64 0\n"])
-  put(&r, &t, ["  %t0 = stamp u64, %frame + ", r.decimal(before_at + 16), ", %zero\n"])
-  put(&r, &t, ["  %done = const u32 0\n  return %done\n}\n"])
+  r.push_parts(&t, ["\nfn @", reads_time, "(%frame: ptr) -> (u32) effect node {\n  %zero = const u64 0\n"])
+  r.push_parts(&t, ["  %t0 = stamp u64, %frame + ", r.decimal(before_at + 16), ", %zero\n"])
+  r.push_parts(&t, ["  %done = const u32 0\n  return %done\n}\n"])
 }
 
 /// Puts behind [t] the loops of the row [nth] around the functions [names] of [to]. All of them take the same, and
@@ -542,7 +548,7 @@ export positional fn elsewhere(
   let inside = stack(Lists.List(Linked.Fixup))
   let lines = page / line
   let ahead = (u64(nth) * 13 + SplitMix64.at(seed = seed, index = 0) % lines) % lines * line
-  for _ in 0..ahead { room.push(&to.text, 0xCC) }
+  room.push_repeated(&to.text, 0xCC, ahead)
   for k in 0..from.functions.count {
     var one = from.functions.get(k) else { break }
     if not one.stands {

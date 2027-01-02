@@ -40,10 +40,8 @@ export positional fn insert(desk: &EditorDesks.Desk, start: u32, end: u32, code:
   if n >= EditorDesks.most_documents { return false }
   let one = &desk.documents[n]
   let text = &one.text
-  let indent = stack([u8; 64])
   let line = text.front_of(start)
-  var many: u32 in 0..=64 = 0
-  while many < 64 and (line[many] else 0) == ' ' bound 64 { indent[many] = ' ' many += 1 }
+  let indent = min(length(line) - length(Texts.trimmed_start_where(line, (c) { c == ' ' })), 64)
   let w = stack(Texts.Writer(to = desk.scratch))
   // The places in the order of their numbers, with 0 behind all others.
   let places = stack([Place; 16])
@@ -60,7 +58,7 @@ export positional fn insert(desk: &EditorDesks.Desk, start: u32, end: u32, code:
     }
     if c == '\n' {
       w.write("\n")
-      w.write(indent[0..many])
+      w.write_repeated(byte = ' ', count = indent)
       continue
     }
     if c != '$' { w.write([c]) continue }

@@ -4,6 +4,7 @@
 module PassTimes
 import Device
 import FramePrograms
+import HostTables
 import Sorts
 import Texts
 import Vk
@@ -62,7 +63,7 @@ export fn open(t: &Block, host: Host, d: &Device.Block) {
   let info = Vk.QueryPoolCreateInfo(queryType = .timestamp, queryCount = 2 * 2 * entries)
   if unsafe { bits == 0 or not Device.created(d.vk.createQueryPool(info, address(t.pool)), address(t.pool)) } {
     let line = "this card has no timestamps, so nothing tells how long a pass takes"
-    unsafe { host.log(text = address(line), length = length(line)) }
+    HostTables.say(host, line)
   }
 }
 

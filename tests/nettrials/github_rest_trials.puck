@@ -30,6 +30,7 @@ import Services
 import SystemErrors
 import Texts
 import TrialRuns
+import Urls
 
 const who = "Ada <ada@example.org> 1700000500 +0000"
 const wanted = "/worlds/pond/*.puck\n"
@@ -81,8 +82,8 @@ positional fn refused(
   let words = GitTroubles.said_of(&why, .sha1, stack([u8; GitTroubles.longest]))
   let is_good = not is_done
       and why.kind == kind
-      and Texts.find(text = words, part = word) != none
-      and Texts.find(text = words, part = GitHubRestStand.token_front) == none
+      and Texts.contains(text = words, part = word)
+      and not Texts.contains(text = words, part = GitHubRestStand.token_front)
   TrialRuns.hold(&r, what, is_good, if is_done then "it worked" else words)
   why = GitTroubles.Trouble()
 }
@@ -104,13 +105,10 @@ export positional fn others(
   let j = &TrialRuns.side(&r)[0]
   let all = stack(Lists.List(u8))
   j.room.push_all(&all, TrialRuns.origin(&r, .github))
-  j.room.push_all(&all, "/made-up/change?from=&repository=")
+  j.room.push_all(&all, "/made-up/change?from=")
   let values = stack([repository, branch, file, how, by])
-  let names = stack(["", "&branch=", "&path=", "&how=", "&who="])
-  for i in 0..5 {
-    j.room.push_all(&all, names[i])
-    j.room.push_all(&all, TrialRuns.encoded(&r, values[i]))
-  }
+  let names = stack(["repository", "branch", "path", "how", "who"])
+  for i in 0..5 { Urls.push_pair(j.room, &all, names[i], values[i]) }
   let request = stack(HttpRequests.Request(message = Http.Request(method = "POST", url = all.used(), body = text)))
   let response = stack(HttpRequests.Response)
   if not HttpRequests.send(&j, &request, &response) { return GitIds.Id() }

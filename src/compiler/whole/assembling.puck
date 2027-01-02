@@ -29,7 +29,6 @@ import PlanDigests
 import Polishing
 import Processors
 import Readers
-import Sha256
 import Shell
 import SourceFacts
 import Sourcing
@@ -117,7 +116,9 @@ export positional fn build(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   let folder = m.room.joined([asked.out, "/o"])
   Shell.make_folders(folder)
   let w = stack(Worldmaking.Maker)
-  if not Worldmaking.open(&w, &m.system) { return refuse("the system gives no memory", "", 1) }
+  if not Worldmaking.open(&w, &m.system) {
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+  }
   add_all(&m, &w, sources.used())
   let order = stack(Worldmaking.Order(target = asked.target, windows = asked.is_windows, crew = Commands.deep_crew(&m)))
   let system: [u8] = if asked.is_windows then "windows" else "linux"
@@ -140,15 +141,6 @@ export positional fn build(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   if not is_made { return m.cache_judged(1) }
   Shell.say(m.room.joined(["object directory ", folder, "\n"]))
   return m.cache_judged(0)
-}
-
-/// Says why a command does nothing, and returns its exit code [code].
-export positional fn refuse(first: [u8], second: [u8], code: u32) -> u32 {
-  Shell.warn("puckc: ")
-  Shell.warn(first)
-  Shell.warn(second)
-  Shell.warn("\n")
-  return code
 }
 
 /// The folder of the code tables of the processor that [asked] makes for.
@@ -177,7 +169,9 @@ export positional fn gather_for(
     } else if Shell.is_file(path) {
       m.room.push(&files, Shell.Path(text = path))
     } else {
-      if not m.room.short { let _ = refuse("file or directory not found: ", one.text, 2) }
+      if not m.room.short {
+        let _ = Checkouts.refuse(first = "file or directory not found: ", second = one.text, third = "")
+      }
       return false
     }
   }
@@ -198,6 +192,21 @@ export positional fn gather_for(
     m.room.push(&to, Source(path = file.text, text = text))
   }
   return true
+}
+
+/// Reads behind [to] the sources of the system's program that `--program` names in [typed], if it names one. They are
+/// there for what the named files import, so none of them is asked. Returns the exit code where the command ends here,
+/// once it said why.
+export positional fn gather_program(m: &Shell.Shell, typed: &CommandLines.Parsed, to: &Lists.List(Source)) -> u32? {
+  let word = CommandLines.value(&typed, CommandLine.opt_program) else { return none }
+  let beside = stack(Lists.List(Shell.Path))
+  if let why = Systems.put_program(&m, Checkouts.home(&m), word, &beside) {
+    return Checkouts.refuse(first = why, second = "", third = "")
+  }
+  let named = to.count
+  if not gather(&m, beside.used(), &to) { return CommandLine.failed }
+  for k in named..max(named, to.count) { if let one = &to.used()[k] { one.is_asked = false } }
+  return none
 }
 
 // Has [w] take each of [sources] and the files beside them that their constants name.
@@ -290,9 +299,7 @@ positional fn object(m: &Shell.Shell, folder: [u8], digest: [u8]) -> [u8]? {
 
 /// The digest of [bytes] as text.
 export positional fn digest_of(m: &Shell.Shell, bytes: [u8]) -> [u8] {
-  let digest = stack([u8; 32])
-  Sha256.hash(data = bytes, out = &digest)
-  return m.room.hex(digest)
+  return m.room.hex(m.room.sha256(bytes))
 }
 
 /// Writes [bytes] into [folder] under their digest, and returns that as text, or nothing once it said that it cannot.
@@ -385,7 +392,7 @@ export positional fn made(
 ) -> bool {
   let w = stack(Worldmaking.Maker)
   if not Worldmaking.open(&w, &m.system) {
-    let _ = refuse("out of memory", "", 1)
+    let _ = Checkouts.refuse(first = "out of memory", second = "", third = "")
     return false
   }
   add_all(&m, &w, sources)

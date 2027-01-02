@@ -5,6 +5,7 @@
 /// the check has no row for a name, nobody knows what it means: that is not the same as that nothing uses it.
 module Goals
 import Comments
+import Files
 import Grammar
 import Lists
 import Looks
@@ -15,6 +16,7 @@ import Shell
 import Supplies
 import Symbols
 import TextChanges
+import Texts
 import Views
 
 const nowhere: u32 = greatest(u32)
@@ -50,7 +52,7 @@ export struct Known {
 /// How one comes from the text that [known] was checked in to the newest.
 export positional fn since(known: Known) -> TextChanges.Change {
   if known.was == known.file { return TextChanges.Change(start = nowhere, end = nowhere, now_end = nowhere) }
-  return TextChanges.change_of(unsafe { OpenTexts.text_at(known.was) }, unsafe { OpenTexts.text_at(known.file) })
+  return TextChanges.change_of(unsafe { Files.text_at(known.was) }, unsafe { Files.text_at(known.file) })
 }
 
 // Puts the modules of the program [program] that were read behind [to], with their names, or those in the text at [path]
@@ -102,7 +104,7 @@ export positional fn is_known(d: &OpenTexts.Desk, of: u32) -> bool {
   let from = &d.held(own.program)[0] else { return false }
   if any(for one in from.parts { one.path == own.path and one.is_read }) { return true }
   if not any(for one in from.entries.used() { one.path == own.path }) { return false }
-  let tree = unsafe { &OpenTexts.file_at(own.file)[0].tree }
+  let tree = unsafe { &Files.file_at(own.file)[0].tree }
   var top: u32 = 1
   while top < tree.node(0).next bound nowhere {
     let kind = tree.kind(top)
@@ -129,7 +131,7 @@ export positional fn token_at(tree: &Grammar.Tree, at: u32) -> u32 {
 /// Where the name at the byte [at] of the document [of] begins, or [at] if there is none.
 export positional fn name_start(d: &OpenTexts.Desk, of: u32, at: u32) -> u32 {
   let own = &d.document(of)[0] else { return at }
-  let tree = unsafe { &OpenTexts.file_at(own.file)[0].tree }
+  let tree = unsafe { &Files.file_at(own.file)[0].tree }
   let token = token_at(&tree, at)
   return if token == nowhere then at else tree.tokens.token(token).start
 }
@@ -175,7 +177,7 @@ positional fn module_in(d: &OpenTexts.Desk, path: [u8], had: u64, name: [u8]) ->
   let newest = d.newest(path)
   let file = if newest == 0 then had else newest
   if file == 0 { return Goal() }
-  let tree = unsafe { &OpenTexts.file_at(file)[0].tree }
+  let tree = unsafe { &Files.file_at(file)[0].tree }
   var top: u32 = 1
   while top < tree.node(0).next bound nowhere {
     let kind = tree.kind(top)
@@ -212,7 +214,7 @@ positional fn marked(tree: &Grammar.Tree, goal: Goal) -> Goal {
 // The item [name] of the module of [of], or its member [member] if that says something.
 positional fn item(of: Goal, name: [u8], member: [u8]) -> Goal {
   if not of.is_there or name == "" { return of }
-  let tree = unsafe { &OpenTexts.file_at(of.file)[0].tree }
+  let tree = unsafe { &Files.file_at(of.file)[0].tree }
   var made = of
   made.name = name
   made.member = member
@@ -254,7 +256,7 @@ export positional fn find(d: &OpenTexts.Desk, of: u32, at: u32, to: &Goal) { to 
 // The parameter [name] of the function [of], as the variable that it is there.
 positional fn parameter(of: Goal, name: [u8]) -> Goal {
   if not of.is_there or of.is_local or of.node == of.top { return Goal() }
-  let tree = unsafe { &OpenTexts.file_at(of.file)[0].tree }
+  let tree = unsafe { &Files.file_at(of.file)[0].tree }
   // Whoever plays an instance itself, as an `example` does, gives `begin` and `tick` its inputs.
   if tree.kind(of.node) == .Begin or tree.kind(of.node) == .Tick {
     return item(of, if name == "own" then "state" else name, "")
@@ -282,7 +284,7 @@ positional fn parameter(of: Goal, name: [u8]) -> Goal {
 positional fn goal_at(d: &OpenTexts.Desk, of: u32, at: u32) -> Goal {
   let own = &d.document(of)[0] else { return Goal() }
   if own.file == 0 { return Goal() }
-  let tree = unsafe { &OpenTexts.file_at(own.file)[0].tree }
+  let tree = unsafe { &Files.file_at(own.file)[0].tree }
   let token = token_at(&tree, at)
   if token == nowhere or (tree.tokens.kinds[token] else .End) != .Name { return in_comment(&d, of, at) }
   let place = tree.tokens.token(token)
@@ -370,13 +372,13 @@ export positional fn is_open_type(tree: &Grammar.Tree, at: u32) -> bool {
   let before = tree.tokens.text(wrap(at - 1))
   if before != "where" and before != "," { return false }
   let first = tree.tokens.text(at)[0] else 0
-  return first >= 'A' and first <= 'Z'
+  return Texts.is_capital(c = first)
 }
 
 // What the last check says of the token [token] of the document [of], which lies in the module [here].
 positional fn noted_at(d: &OpenTexts.Desk, of: u32, here: Goal, token: u32) -> Goal {
   let own = &d.document(of)[0] else { return Goal() }
-  let place = unsafe { OpenTexts.file_at(own.file)[0].tree.tokens.token(token) }
+  let place = unsafe { Files.file_at(own.file)[0].tree.tokens.token(token) }
   let r = &d.shell()[0].room
   let all = stack(Lists.List(Known))
   put_document(&d, of, &r, &all)
@@ -396,7 +398,7 @@ positional fn noted_at(d: &OpenTexts.Desk, of: u32, here: Goal, token: u32) -> G
 
 // What the name [token] most likely stands for where nobody looked at it: in a world, an import, or a new text.
 positional fn guessed_at(d: &OpenTexts.Desk, program: u32, here: Goal, token: u32) -> Goal {
-  let tree = unsafe { &OpenTexts.file_at(here.file)[0].tree }
+  let tree = unsafe { &Files.file_at(here.file)[0].tree }
   let text = tree.tokens.text(token)
   // The word that an item begins with, such as `script`, names nothing that is called so.
   let within = item_at(&tree, tree.tokens.token(token).start)
@@ -446,7 +448,7 @@ positional fn is_of_world(kind: Grammar.SyntaxKind) -> bool {
 
 // The part of the world [here] that it calls [name]: a port, a seat, an instance or, with [is_export], what it exports.
 positional fn part_of(here: Goal, name: [u8], is_export: bool) -> Goal {
-  let tree = unsafe { &OpenTexts.file_at(here.file)[0].tree }
+  let tree = unsafe { &Files.file_at(here.file)[0].tree }
   var node = wrap(here.top + 1)
   while node < tree.node(here.top).next bound nowhere {
     let kind = tree.kind(node)
@@ -464,7 +466,7 @@ positional fn part_of(here: Goal, name: [u8], is_export: bool) -> Goal {
 
 // What holds items and is called [name] in the text that [here] lies in, which nobody has to have checked.
 positional fn beside(here: Goal, name: [u8], is_world: bool) -> Goal {
-  let tree = unsafe { &OpenTexts.file_at(here.file)[0].tree }
+  let tree = unsafe { &Files.file_at(here.file)[0].tree }
   var top: u32 = 1
   while top < tree.node(0).next bound nowhere {
     let kind = tree.kind(top)
@@ -495,7 +497,7 @@ positional fn world(d: &OpenTexts.Desk, program: u32, here: Goal, name: [u8]) ->
     let newest = d.newest(entry.path)
     let file = if newest == 0 then entry.file else newest
     if file == 0 { continue }
-    let tree = unsafe { &OpenTexts.file_at(file)[0].tree }
+    let tree = unsafe { &Files.file_at(file)[0].tree }
     var top: u32 = 1
     while top < tree.node(0).next bound nowhere {
       if tree.kind(top) == .World and tree.own_name(top, 1) == name and not is_gone(&d, entry.path) {
@@ -509,7 +511,7 @@ positional fn world(d: &OpenTexts.Desk, program: u32, here: Goal, name: [u8]) ->
 
 // What the token [token] of the world or node [here] names.
 positional fn in_world(d: &OpenTexts.Desk, program: u32, here: Goal, token: u32) -> Goal {
-  let tree = unsafe { &OpenTexts.file_at(here.file)[0].tree }
+  let tree = unsafe { &Files.file_at(here.file)[0].tree }
   let text = tree.tokens.text(token)
   var node = wrap(here.top + 1)
   while node < tree.node(here.top).next and tree.node(node).end <= token bound nowhere { node = tree.node(node).next }
@@ -558,7 +560,7 @@ positional fn has_own_name(tree: &Grammar.Tree, node: u32) -> bool {
 
 // The module that the world [here] plays under the name [name].
 positional fn played(d: &OpenTexts.Desk, program: u32, here: Goal, name: [u8]) -> Goal {
-  let tree = unsafe { &OpenTexts.file_at(here.file)[0].tree }
+  let tree = unsafe { &Files.file_at(here.file)[0].tree }
   let own = part_of(here, name, false)
   if own.is_there {
     let first = tree.node(own.node).first
@@ -580,7 +582,7 @@ positional fn put_in_worlds(d: &OpenTexts.Desk, path: [u8], goal: &Goal, room: &
       let newest = d.newest(entry.path)
       let file = if newest == 0 then entry.file else newest
       if file == 0 { continue }
-      let tree = unsafe { &OpenTexts.file_at(file)[0].tree }
+      let tree = unsafe { &Files.file_at(file)[0].tree }
       var top: u32 = 1
       while top < tree.node(0).next bound nowhere {
         let at = top
@@ -621,7 +623,7 @@ positional fn tops_of(
   room: &Supplies.Supply,
 ) -> [Comments.Top] {
   let all = stack(Lists.List(Comments.Top))
-  let tree = unsafe { &OpenTexts.file_at(file)[0].tree }
+  let tree = unsafe { &Files.file_at(file)[0].tree }
   var top: u32 = 1
   while top < tree.node(0).next bound nowhere {
     let kind = tree.kind(top)
@@ -654,7 +656,7 @@ positional fn in_comment(d: &OpenTexts.Desk, of: u32, at: u32) -> Goal {
   let tops = tops_of(&d, own.program, own.path, own.file, &r)
   for one in Comments.links(room = &r, file = own.file, tops = tops) {
     if at < one.start or at > one.end { continue }
-    let tree = unsafe { &OpenTexts.file_at(one.file)[0].tree }
+    let tree = unsafe { &Files.file_at(one.file)[0].tree }
     let path = path_of(&d, own.program, one.file, own.file, own.path)
     let whole = Goal(is_there = true, path = path, file = one.file, top = one.top, node = one.top)
     var made = whole
@@ -729,7 +731,7 @@ positional fn uses_everywhere(d: &OpenTexts.Desk, goal: &Goal, room: &Supplies.S
 
 // The function whose parameter the variable [goal] is, or nothing if it is another one.
 positional fn owner_of(goal: &Goal) -> Goal {
-  let tree = unsafe { &OpenTexts.file_at(goal.file)[0].tree }
+  let tree = unsafe { &Files.file_at(goal.file)[0].tree }
   let node = item_at(&tree, goal.start)
   if node == 0 { return Goal() }
   let is_one = any(for one in node..max(node, tree.node(node).next) where tree.kind(one) == .Parameter {
@@ -751,7 +753,7 @@ positional fn owner_of(goal: &Goal) -> Goal {
 // Puts what [calls] call a value by the name [name] behind [to].
 positional fn put_arguments(room: &Supplies.Supply, to: &Lists.List(Use), calls: [Use], name: [u8]) {
   for call in calls {
-    let tree = unsafe { &OpenTexts.file_at(call.file)[0].tree }
+    let tree = unsafe { &Files.file_at(call.file)[0].tree }
     let callee = token_at(&tree, call.end)
     if callee == nowhere or tree.tokens.text(wrap(callee + 1)) != "(" { continue }
     var depth: u32 = 0
@@ -801,7 +803,7 @@ positional fn put_guessed(d: &OpenTexts.Desk, known: Known, goal: &Goal, room: &
   if goal.member != "" { return }
   let here = beside(Goal(path = known.path, file = known.file), known.part, false)
   if not here.is_there { return }
-  let tree = unsafe { &OpenTexts.file_at(known.file)[0].tree }
+  let tree = unsafe { &Files.file_at(known.file)[0].tree }
   let by = since(known)
   var next: u64 = 0
   var one = NameTable.Line()
@@ -838,7 +840,7 @@ positional fn put_guessed(d: &OpenTexts.Desk, known: Known, goal: &Goal, room: &
 
 // Puts the places in the module [known] that name the module [name] behind [to]: imports, and what stands before a dot.
 positional fn put_naming(room: &Supplies.Supply, to: &Lists.List(Use), known: Known, name: [u8]) {
-  let tree = unsafe { &OpenTexts.file_at(known.file)[0].tree }
+  let tree = unsafe { &Files.file_at(known.file)[0].tree }
   var top: u32 = 1
   while top < tree.node(0).next and tree.own_name(top, 1) != known.part bound nowhere { top = tree.node(top).next }
   if top >= tree.node(0).next { return }
@@ -897,7 +899,7 @@ export positional fn uses_in(d: &OpenTexts.Desk, of: u32, goal: &Goal, room: &Su
   let all = stack(Lists.List(Known))
   put_document(&d, of, &room, &all)
   if not goal.is_local {
-    let tree = unsafe { &OpenTexts.file_at(own.file)[0].tree }
+    let tree = unsafe { &Files.file_at(own.file)[0].tree }
     var top: u32 = 1
     while top < tree.node(0).next bound nowhere {
       let span = tree.span(top)
@@ -926,7 +928,7 @@ export positional fn uses_in(d: &OpenTexts.Desk, of: u32, goal: &Goal, room: &Su
   if goal.path != own.path { return }
   for known in all.used() { put_locals(&room, &to, known, &goal) }
   // The types that an item leaves open.
-  let tree = unsafe { &OpenTexts.file_at(own.file)[0].tree }
+  let tree = unsafe { &Files.file_at(own.file)[0].tree }
   if goal.file != own.file or not is_open_type(&tree, token_at(&tree, goal.end)) { return }
   let whole = tree.node(item_at(&tree, goal.start))
   for k in whole.first..max(whole.first, whole.end) {

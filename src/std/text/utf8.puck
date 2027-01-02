@@ -372,15 +372,66 @@ fn ill_formed() -> Scalar { return Scalar(scalar = 0, length = 1, valid = false)
 
 /// Returns the longest front of [text] of at most [most] bytes that ends between two scalars: what of a text goes into
 /// a room of so many bytes. It goes back over [longest] - 1 tails at most, which is all that a well-formed scalar has,
-/// so ill-formed text may be cut among its tails.
-export positional fn front(text: [u8], most: u64) -> [u8] where length(result) <= length(text) {
-  if length(text) <= most { return text }
-  var at = most
+/// so ill-formed text may be cut among its tails. It is `text[0..Utf8.start_at(text, most)]`.
+export positional fn front(text: [u8], most: u64) -> [u8] where length(result) <= length(text)
+    and length(result) <= most {
+  return text[0..start_at(text, most)]
+}
+
+/// Returns the last place at or before [at] where a letter begins, which is where a text can be cut without splitting
+/// one. The end of [text] is such a place, so a place past it gives the length. It goes back over [longest] - 1 tails
+/// at most, which is all that a well-formed scalar has, so in ill-formed text the place can be a tail. It takes no
+/// memory and reads nothing outside of [text].
+export positional fn start_at(text: [u8], at: u64) -> u64 where result <= length(text) and result <= at {
+  if at >= length(text) { return length(text) }
+  var place = at
   for _ in 1..longest {
-    if at == 0 or not is_tail(text[at] else 0) { break }
-    at -= 1
+    if place == 0 or not is_tail(text[place]) { break }
+    place -= 1
   }
-  return text[0..min(at, length(text))]
+  return place
+}
+
+/// Returns the first place behind [at] where a letter begins, or the length of [text] if none does or [at] is no place
+/// within it. So it steps over one letter from where that begins, and the first such place from [at] itself on is
+/// `next_start(text, at - 1)`. It passes [longest] - 1 tails at most, as [start_at] does, and reads nothing outside of
+/// [text].
+export positional fn next_start(text: [u8], at: u64) -> u64 where result <= length(text) {
+  if at >= length(text) { return length(text) }
+  var place = at + 1
+  for _ in 1..longest {
+    if place >= length(text) or not is_tail(text[place]) { break }
+    place += 1
+  }
+  return min(place, length(text))
+}
+
+// A letter of each length from every place, and tails without a lead, of which three are passed.
+example {
+  let text = "aé€😀"
+  let starts: [u64] = [0, 1, 1, 3, 3, 3, 6, 6, 6, 6, 10, 10]
+  let nexts: [u64] = [1, 3, 3, 6, 6, 6, 10, 10, 10, 10, 10, 10]
+  for i in 0..u32(length(starts)) {
+    start_at(text, i) == starts[i] and next_start(text, i) == nexts[i]
+  }
+  start_at(text, greatest(u64)) == 10 and next_start(text, greatest(u64)) == 10
+  start_at("", 0) == 0 and next_start("", 0) == 0
+  let tails: [u8] = [0x80, 0x80, 0x80, 0x80, 0x80, 0x80]
+  start_at(tails, 5) == 2 and start_at(tails, 2) == 0 and next_start(tails, 0) == 4 and next_start(tails, 4) == 6
+}
+
+// Of well-formed text they are the places where [decode] begins a scalar, and its end.
+property(a: u32 in 0..scalar_end, b: u32 in 0..scalar_end, at: u32 in 0..=2 * longest) {
+  let text = stack([u8; 2 * longest])
+  let first = encode(scalar = a)
+  let second = encode(scalar = b)
+  for i in 0..first.length { text[i] = first.byte(i) }
+  for i in 0..second.length { text[first.length + i] = second.byte(i) }
+  let middle = u64(first.length)
+  let whole = middle + second.length
+  let own = text[0..whole]
+  start_at(own, at) == (if at >= whole then whole else if at >= middle then middle else 0)
+  next_start(own, at) == (if at < middle then middle else whole)
 }
 
 // A letter of each length, cut in every room, and tails without a lead, of which three go back.

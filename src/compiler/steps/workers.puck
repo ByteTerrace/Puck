@@ -1488,11 +1488,6 @@ positional fn arm_name(t: &Worker, of: u32, nth: u32) -> u32 {
   return t.o.symbol(to.used())
 }
 
-positional fn queues_block(t: &Worker, blocks: &Lists.List(Block), one: Block) {
-  if any(for had in blocks.used() { had.member == one.member and had.region == one.region }) { return }
-  t.o.now.push(&blocks, one)
-}
-
 // Whether the calls of the member [nth] of [circle] are counted against the depth.
 positional fn counts_of(m: &Modules.Module, circle: Circle, nth: u32) -> bool {
   let member = circle.members[nth] else { return false }
@@ -1567,7 +1562,7 @@ positional fn writes_loop(
       resolves(&t, &k, as_, base, link)
     }
     for nth in regions..t.w.blocks.count {
-      queues_block(&t, &blocks, Block(member = n, region = t.w.blocks.get(nth) else 0))
+      t.o.now.push_new(&blocks, Block(member = n, region = t.w.blocks.get(nth) else 0))
     }
   }
   Lowering.closes_loop(&t.w, loop_turns(&m, circle, cycle))
@@ -1600,7 +1595,7 @@ positional fn writes_loop(
       name,
       base,
     )
-    for inner in t.w.blocks.used() { queues_block(&t, &blocks, Block(member = later.member, region = inner)) }
+    for inner in t.w.blocks.used() { t.o.now.push_new(&blocks, Block(member = later.member, region = inner)) }
   }
 }
 

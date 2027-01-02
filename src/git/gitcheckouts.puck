@@ -223,7 +223,7 @@ positional fn plan(
   if not c.is_apart(c.files.used(), w.places.folds, &why) { return false }
   let entries = w.index.entries.used()
   c.olds = c.room.zeros(length(entries))
-  if c.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if c.room.short { return GitTroubles.no_memory(&why) }
   if not c.is_forced {
     for entry in entries { if entry.stage != 0 { c.note(entry.path) } }
     if c.in_the_way.count != 0 { return c.refuse(&why, "a merge has left files that nobody has settled") }
@@ -235,7 +235,7 @@ positional fn plan(
   for i in 0..length(files) {
     if files[i].fate == .comes and not c.is_free(&w, &r, &files[i]) { c.note(files[i].path) }
   }
-  if c.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if c.room.short { return GitTroubles.no_memory(&why) }
   if not w.is_sure(&why) { return false }
   if c.in_the_way.count != 0 { return c.refuse(&why, "changes that no commit has would be lost") }
   for one in c.files.used() {
@@ -281,7 +281,7 @@ export positional fn read_tree(
     }
     c.room.push(&to, File(path = path, mode = walk.entry.mode, id = walk.entry.id))
   }
-  if trouble.kind == .none { return not c.room.short or GitTroubles.refuse(&why, .no_memory, "", "") }
+  if trouble.kind == .none { return not c.room.short or GitTroubles.no_memory(&why) }
   why = trouble
   return false
 }

@@ -10,6 +10,7 @@ import Readers
 import Sha256
 import Texts
 import Views
+import Secrets
 
 /// The version of all of this. An end that has another one says so and stops. So that it can, three things are the same
 /// in each version: a [Notice], the bytes of [Kind.hello] from a channel, and [Kind.refused].
@@ -439,21 +440,17 @@ export positional fn proof(
   h.finish(to)
 }
 
-/// Whether two proofs are the same, in a time that says nothing of where they differ.
-export positional fn is_same(a: [u8; 32], b: [u8; 32]) -> bool {
-  return reveal(Views.equal_secret(a = a[..], b = b[..]))
-}
-
+// Two ends do not prove the same, and a proof with one bit changed is another. Compare proofs with [Secrets.same].
 property(secret: [u8; secret_bytes], channel: [u8; secret_bytes], node: [u8; secret_bytes], at: u32 in 0..32) {
   let one = stack([u8; 32])
   let other = stack([u8; 32])
   proof(.node, secret, channel, node, one)
   proof(.channel, secret, channel, node, other)
-  not is_same(one, other)
+  not Secrets.same(one[..], other[..])
   other = one
-  is_same(one, other)
+  Secrets.same(one[..], other[..])
   other[at] = other[at] ^ 1
-  not is_same(one, other)
+  not Secrets.same(one[..], other[..])
 }
 
 /// An operation as [Kind.recent] tells it.
@@ -508,9 +505,8 @@ export positional fn write_notice(w: &Texts.Writer, it: &Notice) {
 export positional fn read_notice(text: [u8], to: &Notice) -> bool {
   let r = stack(Texts.Cursor(rest = text))
   let first = r.read_until('\n') else { return false }
-  let rest = stack(Texts.Cursor(rest = first))
-  if not rest.consume_prefix("puck-console ") { return false }
-  let speaks = Texts.parse_u64(text = rest.rest) else { return false }
+  let said = Texts.without_start(text = first, front = "puck-console ") else { return false }
+  let speaks = Texts.parse_u64(text = said) else { return false }
   to.version = speaks else { return false }
   let process = number_after(&r, "process ") else { return false }
   to.process = process else { return false }

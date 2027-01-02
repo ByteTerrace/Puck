@@ -254,10 +254,7 @@ example {
 // The numbers [parts] of what the member or payload [of] begins with, read from the bytes: of its value, or of each of
 // the [times] elements of an array that says one for each. One value for all elements is laid once.
 positional fn worded(s: &Subjects.Subject, of: Types.Part, parts: [Interfaces.Part], times: u32) -> [u256] {
-  var type = of.type
-  if times == 1 {
-    while s.row(type).is.form == .array bound Desks.most_nested { type = s.row(type).is.of }
-  }
+  let type = if times == 1 then s.cell_of(of.type) else of.type
   let image = begun(&s, type, of.start)
   let stride = length(image) / max(times, 1)
   let all: &[u256] = s.kept.zeros(u64(times) * Interfaces.lanes(parts))
@@ -378,8 +375,7 @@ positional fn lay(
     let align = max(of.align, 1)
     let stride = Integers.align_down(x = sat(of.bytes + (align - 1)), to = align)
     let bytes = s.text(run)
-    var inner = row.is.of
-    while s.row(inner).is.form == .array bound Desks.most_nested { inner = s.row(inner).is.of }
+    let inner = s.cell_of(row.is.of)
     // Of one value for all elements each has the same.
     let is_each = run == 0 or length(bytes) <= run_bytes(&s, inner)
     let room = length(bytes) / max(row.is.count, 1)

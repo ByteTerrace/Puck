@@ -3,6 +3,8 @@
 module Murmurs
 import Courts
 import Tides
+import Synths
+import Lcg32
 input coast: Ambertide
 
 const samples: u32 = 400
@@ -51,12 +53,6 @@ positional fn swell(place: i64) -> i64 in 0..=1024 {
   let t = ((place % long) + long) % long
   let up = long / 5
   return clamp(if t < up then t * 1024 / up else (long - t) * 1024 / (long - up))
-}
-
-// A soft bow in place of a sine, from -1024 to 1024.
-positional fn bow(phase: u32) -> i64 in -1024..=1024 {
-  let x = i64(phase >> 16) - 32768
-  return clamp(x * (32768 - abs(x)) * 4 / 1048576)
 }
 
 // How far the shadow of the moth is over the ford, from 0 to 256.
@@ -123,7 +119,7 @@ tick {
   let hum = hum_at(coast.sea.steps)
   let flap = abs(i64(coast.ticks % 44) - 22) + 4
   for i in 0..samples {
-    bits = wrap(1664525 * bits + 1013904223)
+    bits = Lcg32.next(bits)
     let air = i32(bits >> 18) - 8192
     // Water that goes back is thinner.
     deep = sat(deep + sat(air - deep) / (if coast.is_back then 5 else 16))
@@ -132,7 +128,7 @@ tick {
     var right = i64(deep) * swell(sat(heard + 13000)) * moving / 2048
     if hum > 0 {
       let on = wrap(coast.ticks * samples + i)
-      let wings = bow(wrap(on * (55 * hertz))) + bow(wrap(on * (83 * hertz))) / 2
+      let wings = Synths.bow(wrap(on * (55 * hertz))) + Synths.bow(wrap(on * (83 * hertz))) / 2
       wrap(left += wings * hum * flap / 9000)
       wrap(right += wings * hum * (30 - flap) / 9000)
     }
@@ -142,7 +138,7 @@ tick {
         continue
       }
       if voices[v].level < 4096 { continue }
-      let tone = bow(voices[v].phase) * voices[v].level / 262144
+      let tone = Synths.bow(voices[v].phase) * voices[v].level / 262144
       wrap(left += tone * (8 - voices[v].pan) / 8)
       wrap(right += tone * (8 + voices[v].pan) / 8)
       wrap(voices[v].phase += voices[v].pace)
@@ -159,6 +155,5 @@ example {
   swell(0) == 0 and swell(wave * samples / 5) == 1024
   // The same wave, one way and the other.
   swell(-1) == swell(wave * samples - 1)
-  bow(0) == 0 and bow(0x40000000) == -1024 and bow(0xc0000000) == 1024
   hum_at(0) == 0 and hum_at(3000) == 256
 }

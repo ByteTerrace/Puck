@@ -7,6 +7,7 @@
 module StepPrograms
 import Bits
 import Decisions
+import Integers
 import Lists
 import Supplies
 import WideNumbers
@@ -998,7 +999,7 @@ positional fn round_to(p: &Program, frac: u32, over: u32, to: u32 in 0..=62, rou
 positional fn stopped(p: &Program, kind: Kind) -> u64 {
   let least: u64 = if kind == .fixed then (1 << 63) + 1 else 1 << 63
   let most: u64 = (1 << 63) - 1
-  let own = u64(p.desk.to[0]) | (u64(p.desk.to[1]) << 32)
+  let own = Integers.u64_of(high = p.desk.to[1], low = p.desk.to[0])
   take(&p)
   spread(&p.desk.b, least)
   if p.desk.is_less(exact) { return least }
@@ -1167,7 +1168,7 @@ positional fn answer(p: &Program, whole: u32) -> u64? {
     if is_number then 0 else fraction_of(p.kind),
     if p.form == .under then .down else .nearest,
   )
-  if p.form == .low { return u64(p.desk.to[0]) | (u64(p.desk.to[1]) << 32) }
+  if p.form == .low { return Integers.u64_of(high = p.desk.to[1], low = p.desk.to[0]) }
   return stopped(&p, if is_number then .unit else p.kind)
 }
 
@@ -1212,7 +1213,7 @@ positional fn draw_raw(p: &Program, at: u32, mood: Mood) -> u64 {
     return if kind == .unit then (1 << 62) - 1 + near else (((k * k) << 16) + k + near % 2) & end
   }
   if q == 9 { return signed(&p, near * near + (if mood == .tiny then u64(p.drawn.below(24)) else 0)) }
-  let any = (u64(p.drawn.word()) << 32) | p.drawn.word()
+  let any = p.drawn.long_word()
   return signed(&p, (any & end) >> p.drawn.below(63))
 }
 

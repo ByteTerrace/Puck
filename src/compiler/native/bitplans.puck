@@ -9,6 +9,8 @@
 module BitPlans
 import Bits
 import Integers
+import Multipliers
+import ByteWords
 
 const every_bit: u64 = greatest(u64)
 // Every other bit, from the lowest.
@@ -431,16 +433,13 @@ property(x: u64, level: u32 in 0..6, by: u32 in 0..64, count: u32 in 0..=64) {
   }
 }
 
-// A one in each byte of a word.
-const each_byte: u64 = 0x0101010101010101
-
 example {
-  let x: u64 = 0x9E3779B97F4A7C15
+  let x: u64 = Multipliers.golden
   all_agree(x, 0, every_bit)
   all_agree(x, every_bit, every_bit)
   all_agree(x, low_ones(32), every_bit)
-  all_agree(x, each_byte, every_bit)
-  all_agree(x, 255 * each_byte, every_bit)
+  all_agree(x, ByteWords.ones, every_bit)
+  all_agree(x, 255 * ByteWords.ones, every_bit)
   all_agree(x, 1 << 63, every_bit)
 }
 
@@ -454,7 +453,7 @@ positional fn length_of(up: bool, mask: u64, may: u64, wanted: u64) -> u32 {
 
 example {
   length_of(true, evens, low_ones(32), every_bit) == 1
-  length_of(false, each_byte, every_bit, every_bit) == 3
+  length_of(false, ByteWords.ones, every_bit, every_bit) == 3
   length_of(true, every_bit, every_bit, every_bit) == 0
   // Four bits of which eight places are read take two steps and no square.
   length_of(true, evens, 15 | (1 << 31), 255) == 6

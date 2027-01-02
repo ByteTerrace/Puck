@@ -1,6 +1,7 @@
 /// A page of the web as Os. Its canvas is the window, which is there before the program and stays behind it. What the
 /// player does there the page tells ([WebInput]), and what it does for the player this asks of it (`spec/web.md` §5).
 module Web implements Os
+import Bits
 import Devices
 import Refusals
 import SoundWays
@@ -131,7 +132,9 @@ positional fn follow(w: &Block, requests: &InputRequests.Requests) {
   let writing = requests.writing
   if some & InputRequests.text == 0 or writing == w.writing { return }
   w.writing = writing
-  unsafe { write_at(at = w.write_at, place = (u32(writing.y) << 16) | writing.x, height = writing.height) }
+  unsafe {
+    write_at(at = w.write_at, place = Bits.halves(low = u32(writing.x), high = u32(writing.y)), height = writing.height)
+  }
 }
 
 /// Waits for the page to signal an event with a timeout of 20 ms. Returns immediately if [pump] filled its event buffer

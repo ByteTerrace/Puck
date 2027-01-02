@@ -57,8 +57,7 @@ export positional fn open(g: &Api, j: &Jobs.Job, host: [u8], token: [u8]) -> boo
 /// Returns [text] as one part of a path, or as a path of several with [has_slashes].
 export positional fn part(j: &Jobs.Job, text: [u8], has_slashes: bool) -> [u8] {
   let to = stack(Lists.List(u8))
-  let one = stack([u8; 3])
-  for c in text { j.room.push_all(&to, Urls.encoded(c, has_slashes, &one)) }
+  Urls.push_encoded(&j.room, &to, text, has_slashes)
   return to.used()
 }
 
@@ -149,7 +148,7 @@ positional fn note_limit(g: &Api, j: &Jobs.Job, response: &HttpRequests.Response
       or response.status == u32(HttpMessages.Status.too_many_requests)
   let pause: u64? = HttpRequests.retry_after(&response, j.now())
   let is_used_up = HttpRequests.header(&response, "x-ratelimit-remaining") == "0"
-  if not is_no or (pause == none and not is_used_up and Texts.find(text = words, part = "rate limit") == none) {
+  if not is_no or (pause == none and not is_used_up and not Texts.contains(text = words, part = "rate limit")) {
     return
   }
   g.is_limited = true

@@ -75,7 +75,3 @@ export positional fn write(
   }
   return at
 }
-
-/// What stands before the first zero of [text].
-export positional fn until_zero(text: [u8]) -> [u8] { return text[0..Texts.end_of_part(text, 0)] }
-example { until_zero("ab\0c") == "ab" }

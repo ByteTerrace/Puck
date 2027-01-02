@@ -21,8 +21,6 @@ const bits: u32 = 1500000
 // The most bytes of one picture.
 const packed_most: u32 = 262144
 const pieces_most: u32 = 256
-/// Three seconds of samples: what a device has not said of itself for so long holds no more.
-export const patience: u64 = 48000 * 3
 
 // How many pictures are kept on each side.
 const kept: u32 = 8
@@ -86,7 +84,7 @@ export positional fn is_busy(s: Shares) -> bool {
 export positional fn watchers(t: &VoiceTalks.Talk) -> u32 {
   return count(for i in 0..VoiceTalks.voices_most where t.voices[i].is_there
       and u32(t.voices[i].watches & 255) == t.own + 1
-      and t.clock < sat(t.voices[i].marked + patience))
+      and VoiceTalks.marks_hold(t.voices[i].marked, t.clock))
 }
 
 // Whether somebody who watches needs a whole picture. The caller holds the lock of the talk.

@@ -15,6 +15,7 @@ module Dogs
 import Cameras
 import Gamepads
 import Highland
+import Vectors
 
 /// How many players there can be on a pasture.
 export const most: u32 = 4
@@ -140,7 +141,7 @@ fn gather(own: &State, lead: u32 in 0..most, rate: u32 in 1..=240) {
     if long <= leash and long > max(abs(far.x), abs(far.y)) { far = off }
   }
   let apart = own.bodies[lead].apart
-  own.bodies[lead].apart = clamp(apart + (far - apart) * min(4 / fixed64(rate), 1), -32, 32)
+  own.bodies[lead].apart = clamp(Vectors.lerp(a = apart, b = far, t = min(4 / fixed64(rate), 1)), -32, 32)
 }
 
 /// Takes a shepherd in with the player. The place stays that of the player for as long as they are here.
@@ -188,7 +189,7 @@ fn run(
   let pace = if is_open then top * lift else top
   let wish = if is_going then body.way else Cameras.along(body.camera, clamp(push / hard, -1, 1)) * pace
   let change: fixed64 = (if is_down then grip else float) / rate
-  b.way = clamp(body.way + clamp(wish - body.way, -change, change), -8, 8)
+  b.way = clamp(Vectors.approach(from = body.way, to = wish, by = max(change, 0)), -8, 8)
   let speed = sqrt(b.way.x * b.way.x + b.way.y * b.way.y)
   if speed > 0.2 { b.face = b.way }
 
@@ -256,7 +257,7 @@ fn fly(crook: Crook, home: fixed64x2 in -4..=20, rate: u32 in 1..=240) -> Crook 
   if c.left < flight / 2 {
     // So fast that it is in the hand when its time is over.
     let share = clamp(1 / (max(c.left, 1 / fixed64(rate)) * rate), 0, 1)
-    c.at = clamp(crook.at + (home - crook.at) * share, -32, 32)
+    c.at = clamp(Vectors.lerp(a = crook.at, b = home, t = share), -32, 32)
   } else {
     c.at = clamp(crook.at + crook.way / rate, -32, 32)
   }

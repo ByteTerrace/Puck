@@ -273,7 +273,7 @@ positional fn take_whole(w: &Work, c: &Edited.Code, type: u8) -> u32 { return w.
 // Takes a value for each of [types], the last one first, to [to].
 positional fn take_all(w: &Work, c: &Edited.Code, types: [u8], to: &Lists.List(u32)) {
   let from = to.count
-  for _ in types { c.room.push(&to, nowhere) }
+  c.room.push_repeated(&to, nowhere, length(types))
   for k in 0..length(types) {
     let back = length(types) - 1 - k
     let value = w.take_whole(&c, types[back])
@@ -448,13 +448,9 @@ positional fn go_on(w: &Work, c: &Edited.Code, exit: Exit, depth: u32) {
 // ---- Blocks
 
 positional fn next_label(w: &Work) -> u32 {
-  var at = w.frames.count
-  while at > 0 bound nowhere {
-    at -= 1
-    let one = w.frames.get(at) else { break }
-    if one.sort != .way { return sat(one.label + 1) }
-  }
-  return 0
+  let frames = w.frames.used()
+  let at = Views.last_position(items = frames, matches = (one) { one.sort != .way }) else { return 0 }
+  return sat(frames[at].label + 1)
 }
 
 positional fn open(w: &Work, c: &Edited.Code, sort: Sort) {
@@ -700,13 +696,9 @@ positional fn close_way(w: &Work, c: &Edited.Code, frame: Frame) {
 
 // The label behind the innermost ways that are open.
 positional fn around_ways(w: &Work) -> u32 {
-  var at = w.frames.count
-  while at > 0 bound nowhere {
-    at -= 1
-    let one = w.frames.get(at) else { break }
-    if one.sort == .ways { return one.label }
-  }
-  return most_labels
+  let frames = w.frames.used()
+  let at = Views.last_position(items = frames, matches = (one) { one.sort == .ways }) else { return most_labels }
+  return frames[at].label
 }
 
 // Ends a loop, whose last turn ended as [own] and [tag] say, and returns the labels that it leaves for.
@@ -1402,7 +1394,7 @@ positional fn read_locals(room: &Supplies.Supply, b: &Readers.Reader, takes: [u8
       b.refuse()
       return
     }
-    for _ in 0..count { room.push(&to, type) }
+    room.push_repeated(&to, type, count)
   }
 }
 
@@ -1463,7 +1455,7 @@ export positional fn read_function(
     c.room.push(&params, end)
   }
   w.put_local(stack_at, end)
-  for _ in params.used() { room.push(&m.params, Pir.Param()) }
+  room.push_repeated(&m.params, Pir.Param(), params.count)
   for k in 0..length(gives) {
     w.put_local(wrap(stack_at + 1 + u32(k)), w.constant(&c, 0, type_of(gives[k])))
     room.push(&m.outcomes, Pir.Outcome(type = type_of(gives[k])))

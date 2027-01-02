@@ -21,7 +21,6 @@
 ///
 module Entra
 import Admissions
-import Base64
 import Credentials
 import EntraApps
 import EntraBrowser
@@ -35,6 +34,7 @@ import Secrets
 import Sha256
 import Supplies
 import Surroundings
+import Urls
 
 /// What the credentials here take beside the application.
 export struct Options {
@@ -93,8 +93,7 @@ export positional fn on_behalf_of(
 export positional fn challenge_for_caller(j: &Jobs.Job) -> [u8] {
   let claims = j.wanted_claims()
   if claims == "" { return "Bearer" }
-  let to: &[u8] = j.room.zeros(Base64.encoded_length(length(claims), .plain))
-  let text = Base64.encode(bytes = claims, to = &to, form = .plain) else ""
+  let text = j.room.base64(claims, .plain)
   return j.room.joined(["Bearer error=\"insufficient_claims\", claims=\"", text, "\""])
 }
 
@@ -269,20 +268,12 @@ positional fn key_of(
     if options.no_cae then "" else "cp1",
     Secrets.disclosed(caller)
   ]) {
-    put_text(&h, one)
+    h.update_sized(one)
   }
-  for one in options.allowed_tenants { put_text(&h, one) }
+  for one in options.allowed_tenants { h.update_sized(one) }
   let digest = stack([u8; Sha256.digest_bytes])
   h.finish(digest)
   return j.room.hex(digest)
-}
-
-// With its length in front, so that no two lists of texts give the same bytes.
-positional fn put_text(h: &Sha256.Hasher(u8), text: [u8]) {
-  let count = stack([u8; 8])
-  store(u64, count, length(text))
-  h.update(count)
-  h.update(text)
 }
 
 // ---- What a credential does
@@ -307,11 +298,11 @@ unsafe fn give(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
   if EntraTokens.is_for_user(s.way) { return if for_user(&j, &s, &wanted, &grant) then 1 else 0 }
   let form = stack(Lists.List(u8))
   if s.way == .on_behalf_of {
-    EntraTokens.put(&j, &form, "grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer")
-    EntraTokens.put(&j, &form, "requested_token_use", "on_behalf_of")
-    EntraTokens.put(&j, &form, "assertion", Secrets.disclosed(s.caller))
+    Urls.push_pair(&j.room, &form, "grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer")
+    Urls.push_pair(&j.room, &form, "requested_token_use", "on_behalf_of")
+    Urls.push_pair(&j.room, &form, "assertion", Secrets.disclosed(s.caller))
   } else {
-    EntraTokens.put(&j, &form, "grant_type", "client_credentials")
+    Urls.push_pair(&j.room, &form, "grant_type", "client_credentials")
   }
   return if EntraTokens.ask(&j, &s, &wanted, &form, wanted.scope, "", &grant) then 1 else 0
 }

@@ -8,7 +8,6 @@
 module McpServing
 import CommandLine
 import CommandLines
-import Base64
 import Checkouts
 import Consoles
 import Consoling
@@ -539,7 +538,7 @@ positional fn picture(m: &Shell.Shell, of: Consoling.Answer) -> [u8] {
   let path = value.member("file").text_of(&m.room.zeros(Shell.longest)) else { return "" }
   let bytes = m.read(path) else { return "" }
   if length(bytes) > picture_most { return "" }
-  return Base64.encode(bytes = bytes, to = &m.room.zeros(length(bytes) * 4 / 3 + 4), form = .plain) else ""
+  return m.room.base64(bytes, .plain)
 }
 
 // ---- Operations of before
@@ -653,8 +652,8 @@ positional fn paths_in(m: &Shell.Shell, of: Mcp.Message, to: &Lists.List(Shell.P
 // The words of the `puckc run` that a start asks for.
 positional fn words_for(m: &Shell.Shell, of: Mcp.Message, paths: [Shell.Path], out: [u8], bond: u64) -> [u8] {
   let words = stack(Lists.List(u8))
-  m.room.push_all(&words, m.room.joined([CommandLine.verb_run, "\0"]))
-  for one in paths { m.room.push_all(&words, m.room.joined([one.text, "\0"])) }
+  m.room.push_terminated(&words, CommandLine.verb_run)
+  for one in paths { m.room.push_terminated(&words, one.text) }
   m.room.push_all(
     &words,
     m.room.joined([
@@ -676,9 +675,9 @@ positional fn words_for(m: &Shell.Shell, of: Mcp.Message, paths: [Shell.Path], o
   if Mcp.truth_given(of, "window") {
     m.room.push_all(&words, m.room.joined([CommandLine.opt_devices.name, "\0none\0"]))
   } else {
-    m.room.push_all(&words, m.room.joined([CommandLine.opt_headless.name, "\0"]))
+    m.room.push_terminated(&words, CommandLine.opt_headless.name)
   }
-  if Mcp.truth_given(of, "paused") { m.room.push_all(&words, m.room.joined([CommandLine.opt_paused.name, "\0"])) }
+  if Mcp.truth_given(of, "paused") { m.room.push_terminated(&words, CommandLine.opt_paused.name) }
   let seed = Mcp.text_given(&m.room, of, "seed")
   if seed != "" { m.room.push_all(&words, m.room.joined([CommandLine.opt_seed.name, "\0", seed, "\0"])) }
   // Each run has a store of its own, but the compiler takes what any of them made.

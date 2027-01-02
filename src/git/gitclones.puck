@@ -123,9 +123,8 @@ positional fn fill(
   if c.branch != "" and own.name == "" {
     return GitTroubles.refuse(&why, .absent, "the server has no such branch", c.branch)
   }
-  let is_named = Texts.starts_with(text = head.target, front = front)
-  let named = head.target[length(front)..] else ""
-  let branch = if c.branch != "" then c.branch else if is_named then named else "main"
+  let named = Texts.without_start(text = head.target, front = front) else "main"
+  let branch = if c.branch != "" then c.branch else named
   let full = s.room.joined(stack([front, branch]))
   if not GitRefs.is_name(full) or branch == "HEAD" {
     return GitTroubles.refuse(&why, .refused, "no branch can have this name", branch)
@@ -240,7 +239,7 @@ export positional fn add_origin(
   }
   if r.room.short {
     lock.drop()
-    return GitTroubles.refuse(&why, .no_memory, "", "")
+    return GitTroubles.no_memory(&why)
   }
   // Not the lock itself takes its place: a file that only its user may read stays one, as with Git.
   let disk = stack(SystemErrors.Failure)

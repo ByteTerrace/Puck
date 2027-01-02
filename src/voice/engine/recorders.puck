@@ -4,11 +4,11 @@
 /// The thread of the sound only leaves blocks here ([hear]). Packing them and writing goes with the thread of the
 /// network ([work]), so no sound waits for a disk.
 module Recorders
+import Mixes
 import MlsWires
 import OpusEncoder
 import Os
 import SharedWords
-import Spectra
 import Views
 import Webm
 
@@ -81,8 +81,8 @@ export positional fn hear(r: &Recorder, left: [float32; block], right: [float32;
   }
   let to = &r.blocks[r.put.value % waiting_most]
   for i in 0..block {
-    to[2 * i] = i16(clamp(Spectra.nearest((left[i] + own[i]) * 32767.0), -32768, 32767))
-    to[2 * i + 1] = i16(clamp(Spectra.nearest((right[i] + own[i]) * 32767.0), -32768, 32767))
+    to[2 * i] = Mixes.sample16(left[i] + own[i])
+    to[2 * i + 1] = Mixes.sample16(right[i] + own[i])
   }
   r.put.publish(wrap(r.put.value + 1))
 }

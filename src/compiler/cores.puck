@@ -7,6 +7,7 @@
 /// microarchitecture of Intel, AMD and VIA CPUs). Where the two machines measured something else, that stands here.
 module Cores
 import Instructions
+import Integers
 
 /// What an instruction reads and writes.
 export flags Uses: u32 {
@@ -769,8 +770,7 @@ export positional fn fuses(on: &Core, i: &Instructions.Step) -> bool {
 
 /// So many cycles as picoseconds, rounded down, or the greatest number.
 export positional fn time(on: &Core, cycles: u64) -> u64 {
-  let all = u128(cycles) * on.picoseconds / max(on.cycles, 1)
-  return u64(min(all, greatest(u64)))
+  return Integers.scale(x = cycles, by = on.picoseconds, over = max(on.cycles, 1))
 }
 
 // The three ways to read a counter: `rdpru`, `rdtsc` and `rdpmc`, one of which is in every loop that a clock times.

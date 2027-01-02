@@ -133,7 +133,7 @@ positional fn folder_of(t: &Stands.Talk, name: [u8]) -> [u8] {
 // Opens the repository of [a], if who asks may see it: those that are called `private` only with a token for them.
 positional fn open(t: &Stands.Talk, a: &Ask) -> bool {
   let why = stack(GitTroubles.Trouble)
-  let is_shut = Texts.find(text = a.name, part = "private") != none and (a.token == "" or a.token == elsewhere)
+  let is_shut = Texts.contains(text = a.name, part = "private") and (a.token == "" or a.token == elsewhere)
   a.refs.open(&room_of(&t)[0].from)
   return not is_shut and a.r.open(folder_of(&t, a.name), Git.User(), &room_of(&t)[0].from, &why)
 }
@@ -166,7 +166,7 @@ positional fn create(t: &Stands.Talk, a: &Ask, name: [u8]) -> bool {
 positional fn can_write(a: &Ask) -> bool { return a.token == makes or a.token == writes }
 
 positional fn describe(t: &Stands.Talk, a: &Ask, status: u32) {
-  let is_private = Texts.find(text = a.name, part = "private") != none
+  let is_private = Texts.contains(text = a.name, part = "private")
   // What the user may do, which is more than what this token may.
   let rights = if a.token == "" then "" else ",\"permissions\":{\"admin\":true,\"push\":true,\"pull\":true}"
   give(
@@ -486,7 +486,7 @@ positional fn blob(t: &Stands.Talk, a: &Ask, name: [u8]) {
     return
   }
   Stands.tally(&t, "github files")
-  if Texts.find(text = Stands.header(&t, "Accept"), part = "raw") == none {
+  if not Texts.contains(text = Stands.header(&t, "Accept"), part = "raw") {
     give(&t, 200, ["{\"encoding\":\"base64\",\"content\":\"", Stands.base64(&t, text), "\"}"])
     return
   }
@@ -535,7 +535,7 @@ positional fn new_tree(t: &Stands.Talk, a: &Ask) {
     let sha: u32? = b.member(one, "sha")
     let is_bad = path == ""
         or Texts.starts_with(text = path, front = "/")
-        or Texts.find(text = path, part = "//") != none
+        or Texts.contains(text = path, part = "//")
         or Texts.starts_with(text = path, front = ".git/")
         or (content == none and b.kind(sha) == .nothing)
     if is_bad {

@@ -109,9 +109,6 @@ export struct Step { letter: u32 width: u32 in 0..=4 }
 // How many bytes of ASCII there are.
 const ascii_letters: u32 = 128
 
-// What stands from the place [from] on, and nothing behind the end.
-positional fn from_on(text: [u8], from: u64) -> [u8] { return text[from..] else "" }
-
 // The letter of the character [c]: that of the last run that does not begin behind it.
 positional fn letter_of(starts: [u32], of_run: [T], c: u32) -> u32 where T in u8, u32 {
   return of_run[sat(Views.partition_point(items = starts, before = (start) { start <= c }) - 1)] else 0
@@ -127,7 +124,7 @@ export positional fn forward(
 ) -> Step where T in u8, u32 {
   let byte = text[from] else { return Step(letter = 0, width = 0) }
   if byte < ascii_letters { return Step(letter = of_ascii[byte] else 0, width = 1) }
-  let read = Utf8.decode(bytes = from_on(text, from), at = 0)
+  let read = Utf8.decode(bytes = text[from..] else "", at = 0)
   if not read.valid or read.length == 0 {
     return Step(letter = letter_of(starts, of_run, Utf8.scalar_end), width = 1)
   }
@@ -163,7 +160,7 @@ export positional fn boundary(text: [u8], from: u64) -> u64 {
   if not Utf8.is_tail(text[from]) { return from }
   for back: u32 in 1..=3 {
     if from < back { break }
-    let read = Utf8.decode(bytes = from_on(text, from - back), at = 0)
+    let read = Utf8.decode(bytes = text[from - back..] else "", at = 0)
     if read.valid and read.length > back { return from - back + read.length }
   }
   return from

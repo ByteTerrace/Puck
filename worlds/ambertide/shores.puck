@@ -4,9 +4,9 @@
 ///
 /// Heights are whole numbers, and [cell] of them are as high as a cell is wide.
 module Shores
-import Framings
 import Lattices
 import Perlin
+import Vectors
 
 export const across = 128
 const last = across - 1
@@ -31,7 +31,7 @@ export const ford: fixed64x2 = (63.5, 63.5)
 
 // 1 where [x] is 0 or less, 0 from 1 on, and round at both ends.
 positional fn round_down(x: fixed64) -> fixed64 in 0..=1 {
-  return Framings.eased(part = clamp(1 - x, 0, 1))
+  return Vectors.eased(clamp(1 - x, 0, 1))
 }
 
 // The same for a place and the one that half a turn brings there, or the opposite for both.
@@ -60,20 +60,20 @@ export positional fn height(seed: u32, x: i32 in 0..across, y: i32 in 0..across)
   // The creeks are where a noise goes through 0, so they branch and never end. None crosses the way to the ford.
   let thread = abs(odd(Lattices.beside(of = on, k = 3), p / 13))
   let creek = clamp(round_down((thread - 0.03) / 0.11) * (1 - round_down((away - 3) / 4)), 0, 1)
-  h = min(h, h + (1500 - h) * creek)
+  h = min(h, Vectors.lerp(a = h, b = 1500, t = creek))
   // The channel winds through the middle. Where the ford is it is shallow and straight.
   let bar = round_down((away - 4) / 7)
   let bend = odd(Lattices.beside(of = on, k = 4), (clamp(b / 19), 0)) * 6 * (1 - bar)
   let off = abs(a - bend)
   let bed = 150 + bar * 1130
-  h = min(h, h + (bed - h) * round_down((off - 3) / 5))
+  h = min(h, Vectors.lerp(a = h, b = bed, t = round_down((off - 3) / 5)))
   // The headlands, steep all around but for the ramp towards the ford.
   let to: fixed64x2 = ((side - 45) / 17, b / 23)
   let round = sqrt(to.x * to.x + to.y * to.y) + broad * 0.07 + small * 0.04
   let ramp = if side < 45 then round_down((away - 3) / 2) else 0
   let steep: fixed64 = 0.07 + ramp * 0.8
   let up = round_down((round - 1 + steep * 0.5) / steep)
-  h = max(h, h + (top + broad * 500 - h) * up)
+  h = max(h, Vectors.lerp(a = h, b = top + broad * 500, t = up))
   // Stacks of basalt on the pan, to go around and to hide behind, but none on the way to the ford. Each has its twin.
   for k in 0..stacks {
     let word = Lattices.hash2(seed = seed, x = k, y = 77)

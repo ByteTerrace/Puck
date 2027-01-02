@@ -181,7 +181,7 @@ export positional fn put_logged(w: &Texts.Writer, r: Record) {
 positional fn digits_next(c: &Texts.Cursor, digits: u64, may_lack: bool) -> [u8]? {
   let word = c.read_part(' ')
   if may_lack and word == "-" { return "" }
-  if length(word) != digits or not all(for x in word { Texts.is_lower_hex(c = x) }) { return none }
+  if length(word) != digits or not Texts.is_all_lower_hex(word) { return none }
   return word
 }
 
@@ -292,8 +292,8 @@ export positional fn body(line: [u8]) -> [u8] { return line[min(length(front), l
 /// Reads the line [line] of a log as a record, or returns `none` for a line that is none that can be read. Whoever gets
 /// `none` for a line that [is_logged] has to say so.
 export positional fn read_logged(line: [u8]) -> Record? {
-  if not Texts.starts_with(text = line, front = front) { return none }
-  return read(body(line))
+  let text = Texts.without_start(text = line, front = front) else { return none }
+  return read(text)
 }
 
 // Whether [line] of a log reads as a record.

@@ -35,9 +35,12 @@ example {
   let own = all.used()
   (own[0] else Environment.Argument()).text == "one" and (own[1] else Environment.Argument()).text == ""
   (own[2] else Environment.Argument()).text == long
+  Environment.word(own, 0) == "one" and Environment.word(own, 2) == long and Environment.word(own, 3) == ""
+  Environment.word([], 0) == "" and Environment.word(own, greatest(u64)) == ""
   e.variable("HOME", &room, &why) == "/home/a" and e.variable("EMPTY", &room, &why) == ""
   e.variable("HOM", &room, &why) == none and why.kind == .absent and why.path == "HOM"
   e.working_folder(&room, &why) == "/work" and e.own_path(&room, &why) == "/bin/tool"
+  e.own_path_or_empty(&room) == "/bin/tool"
   e.whole_path("../a/./b", &room, &why) == "/a/b" and e.whole_path("/c", &room, &why) == "/c"
   given.folder = "C:/work"
   e.whole_path("a\\b", &room, &why) == "C:/work/a/b"
@@ -45,6 +48,7 @@ example {
   given.code = 13
   e.whole_path("a", &room, &why) == none and why.kind == .no_permission
   e.own_path(&room, &why) == none and why.kind == .no_permission
+  e.own_path_or_empty(&room) == ""
   given.code = 0
   // Without memory nothing is cut.
   let small = stack(Arenas.Arena)

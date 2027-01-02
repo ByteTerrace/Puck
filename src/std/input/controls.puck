@@ -1,6 +1,7 @@
 /// One vocabulary for all that a player can touch: each key, button, half of a stick, turn of a wheel and finger has a
 /// number and a name, whatever device it lies on. Bindings (`Bindings`) and pictures ([Glyphs]) name them by it.
 module Controls
+import Bits
 import Gamepads
 
 /// How many numbers there are.
@@ -57,8 +58,9 @@ export struct Change { control: u16 = 0 value: i32 = 0 time: u32 = 0 }
 
 /// Puts two numbers into one value of a [Change], or of an event.
 export positional fn pair(x: i32, y: i32) -> i32 {
-  return wrap(i32((u32(clamp(y, least(i16), greatest(i16)) & greatest(u16)) << 16)
-      | u32(clamp(x, least(i16), greatest(i16)) & greatest(u16))))
+  let low = wrap(u32(clamp(x, least(i16), greatest(i16))))
+  let high = wrap(u32(clamp(y, least(i16), greatest(i16))))
+  return wrap(i32(Bits.halves(low = low, high = high)))
 }
 
 /// The two numbers in [value].

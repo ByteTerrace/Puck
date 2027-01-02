@@ -4,6 +4,8 @@ module DeckLines
 import DeckBoards
 import DeckPictures
 import Views
+import Bits
+import ByteWords
 
 /// What follows from the objects and the colors and is worth keeping between lines. Whoever changes these says so by
 /// [forget].
@@ -31,7 +33,6 @@ export positional fn forget(notes: &Notes, objects: bool, colors: bool) {
   if colors { notes.has_colors = false }
 }
 
-const every: u64 = 0x0101010101010101
 // A byte of ones for each bit of a number, the highest bit first.
 const spread: [u64; 256] = [for i in 0..256u32 { spread_of(i) }]
 
@@ -52,21 +53,21 @@ positional fn note_colors(p: DeckPictures.Picture, notes: &Notes) {
   notes.has_colors = true
   let kept: u8 = if p.mask & 1 != 0 then 0x30 else 0x3F
   let first = p.palette[0] & kept
-  notes.ground = first * every
+  notes.ground = first * ByteWords.ones
   notes.emphasis = p.emphasis()
   for set in 0..4 {
     let one = p.palette[4 * set + 1] & kept
     let two = p.palette[4 * set + 2] & kept
     let three = p.palette[4 * set + 3] & kept
-    notes.mixes[3 * set] = (first ^ one) * every
-    notes.mixes[3 * set + 1] = (first ^ two) * every
-    notes.mixes[3 * set + 2] = (first ^ one ^ two ^ three) * every
+    notes.mixes[3 * set] = (first ^ one) * ByteWords.ones
+    notes.mixes[3 * set + 1] = (first ^ two) * ByteWords.ones
+    notes.mixes[3 * set + 2] = (first ^ one ^ two ^ three) * ByteWords.ones
     let red = p.palette[4 * set + 17] & kept
     let green = p.palette[4 * set + 18] & kept
     let blue = p.palette[4 * set + 19] & kept
-    notes.sprite_mixes[3 * set] = red * every
-    notes.sprite_mixes[3 * set + 1] = green * every
-    notes.sprite_mixes[3 * set + 2] = (red ^ green ^ blue) * every
+    notes.sprite_mixes[3 * set] = red * ByteWords.ones
+    notes.sprite_mixes[3 * set + 1] = green * ByteWords.ones
+    notes.sprite_mixes[3 * set + 2] = (red ^ green ^ blue) * ByteWords.ones
   }
 }
 
@@ -90,7 +91,7 @@ positional fn tile(notes: Notes, low: u8, high: u8, set: u32 in 0..4) -> u64 {
       ^ (ones & notes.mixes[3 * set])
       ^ (twos & notes.mixes[3 * set + 1])
       ^ (ones & twos & notes.mixes[3 * set + 2])
-      ^ ((ones | twos) & (solid * every))
+      ^ ((ones | twos) & (solid * ByteWords.ones))
 }
 
 // Whether nothing is under way that a later dot would end.
@@ -434,7 +435,7 @@ const shown_bit: u8 = 0x80
 const hidden_bit: u8 = 0x40
 
 // Turns the lowest bit of each byte into all of it.
-positional fn bytes_of(bits: u64) -> u64 { return wrap((bits & every) * 0xFF) }
+positional fn bytes_of(bits: u64) -> u64 { return wrap((bits & ByteWords.ones) * 0xFF) }
 
 // Lays the sprites over [count] dots of the line from [from] on, which stand in [row] from [at] on, and moves them on.
 positional fn draw_sprites(
@@ -484,14 +485,14 @@ positional fn draw_sprites(
     let colors = (ones & notes.sprite_mixes[3 * set])
         ^ (twos & notes.sprite_mixes[3 * set + 1])
         ^ (ones & twos & notes.sprite_mixes[3 * set + 2])
-    let marks = (shown_bit | (if one.attributes & 0x20 != 0 then hidden_bit else 0)) * every
+    let marks = (shown_bit | (if one.attributes & 0x20 != 0 then hidden_bit else 0)) * ByteWords.ones
     let before = load(u64, over[start..])
     store(u64, &over[start..], (before & ~seen) | ((colors | marks) & seen))
     places[many & 7] = start
     many += 1
     if i == 0 and p.shows_first and not p.hits and p.finds_hit == 0 {
       // The first dot of it that lies over a tile counts, unless it is the last of the line.
-      var meets = seen & (load(u64, row[start..]) & (solid * every))
+      var meets = seen & (load(u64, row[start..]) & (solid * ByteWords.ones))
       if x > 247 { meets = meets & ((1u64 << (8 * (sat(255 - x) & 7))) - 1) }
       if meets != 0 {
         // The flag comes two middles of a dot later.
@@ -505,7 +506,7 @@ positional fn draw_sprites(
     let dots = load(u64, over[start..])
     let tiles = load(u64, row[start..])
     let wins = bytes_of(dots >> 7) & ~(bytes_of(dots >> 6) & bytes_of(tiles >> 7))
-    store(u64, &row[start..], (tiles & ~wins) | (dots & (0x3F * every) & wins))
+    store(u64, &row[start..], (tiles & ~wins) | (dots & (0x3F * ByteWords.ones) & wins))
   }
 }
 
@@ -712,8 +713,8 @@ positional fn load_sprite(
   }
   if not shows { return }
   let is_turned = one.attributes & 0x40 != 0
-  one.low = if is_turned then DeckPictures.turned(low) else low
-  one.high = if is_turned then DeckPictures.turned(high) else high
+  one.low = if is_turned then Bits.reverse(x = low) else low
+  one.high = if is_turned then Bits.reverse(x = high) else high
 }
 
 // Tells the board which halves of the patterns the line was read from. Its first dot was over at [now].

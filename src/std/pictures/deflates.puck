@@ -55,7 +55,7 @@ export positional fn open(p: &Packer, r: &Supplies.Supply) {
   p.tries = usual_tries
   p.heads = r.zeros(slots)
   p.before = r.zeros(farthest)
-  p.signs.memory = r.zeros(most_signs)
+  p.signs = Lists.List(memory = r.zeros(most_signs))
 }
 
 /// How often each sign of an alphabet came, and what is written for it.
@@ -211,7 +211,7 @@ positional fn number(c: &Code, count: u32 in 1..=symbols) {
     let own = c.counts[i] % 16
     if own == 0 { continue }
     // The bits of a code with the last one first.
-    c.bits[i] = wrap(u16(Bits.reverse(x = u64(next[own])) >> ((64 - u32(own)) % 64)))
+    c.bits[i] = wrap(u16(Bits.reverse_low(x = next[own], count = u32(own))))
     next[own] = wrap(next[own] + 1)
   }
 }
@@ -280,7 +280,7 @@ positional fn add_letter(p: &Packer, letter: u8) {
 
 positional fn add_copy(p: &Packer, copy: Copy) {
   let back = sat(copy.back - 1)
-  let sign: u32 = wrap(copy.count << 16) | (back & 0xFFFF)
+  let sign = Bits.halves(low = back, high = copy.count)
   let _ = p.signs.push(sign)
   let own = first_length + u32(group_of_length[min(copy.count, Inflates.longest)])
   p.letters.often[own % symbols] = sat(p.letters.often[own % symbols] + 1)
@@ -470,7 +470,7 @@ export positional fn pack(p: &Packer, bytes: [u8], r: &Supplies.Supply, to: &Lis
   if r.short { return }
   b.fill()
   to.count = u32(min(b.at, length(to.memory)))
-  r.push_bytes(&to, bswap(Adler32.of(bytes)))
+  r.push_big_number(&to, Adler32.of(bytes), 4)
 }
 
 /// Returns [bytes] in the form of zlib, in room of [r], which notes a shortage.

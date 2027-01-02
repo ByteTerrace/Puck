@@ -127,8 +127,8 @@ export positional fn note_call(s: &Subject, node: u32, f: Modules.Function) {
   one.changes = if first.form == .reference then first.marks & .one == .none else first.marks & .writes != .none
 }
 
-// What the type [type] is, or what it leads to.
-positional fn led_to(s: &Subject, type: u32) -> Types.Type {
+/// What the type [type] is, or what it leads to through references, `T?` and views of one.
+export positional fn led_to(s: &Subject, type: u32) -> Types.Type {
   var is = s.row(type).is
   for _ in 0..4 {
     let leads = is.form == .reference or is.form == .maybe or (is.form == .view and is.marks & .one != .none)
@@ -299,7 +299,7 @@ const most_quoted = 40
 /// The text of [node], or [otherwise] if that is long or has several lines.
 export positional fn quoted(s: &Subject, node: u32, otherwise: [u8]) -> [u8] {
   let text = s.tree.text_of(node)
-  if length(text) > most_quoted or text == "" or any(for byte in text where byte == '\n') { return otherwise }
+  if length(text) > most_quoted or text == "" or Texts.contains(text, "\n") { return otherwise }
   return s.kept.joined(["`", text, "`"])
 }
 
@@ -316,6 +316,25 @@ export positional fn name(s: &Subject, node: u32, at: u32) -> u32 { return s.run
 
 /// What is known of the type [type].
 export positional fn row(s: &Subject, type: u32) -> Types.Row { return s.desk.row(type) }
+
+/// The type of what a place of the type [type] takes if that may be none, or [type] itself.
+export positional fn inner_of(s: &Subject, type: u32) -> u32 {
+  let is = s.row(type).is
+  return if is.form == .maybe then is.of else type
+}
+
+/// The type of what an array of arrays has in the end, or [type] itself where it is no array.
+export positional fn cell_of(s: &Subject, type: u32) -> u32 {
+  var of = type
+  while s.row(of).is.form == .array bound Desks.most_nested { of = s.row(of).is.of }
+  return of
+}
+
+/// What the reference type [type] leads to, or [type] itself.
+export positional fn referred(s: &Subject, type: u32) -> u32 {
+  let is = s.row(type).is
+  return if is.form == .reference then is.of else type
+}
 
 /// The number of the type [it].
 export positional fn typed(s: &Subject, it: Types.Type) -> u32 { return s.desk.typed(it) }

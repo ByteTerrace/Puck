@@ -210,8 +210,7 @@ positional fn given_by(wad: [u8], pwad: [u8], config: [u8], words: [u8]) -> u64 
 positional fn word_of(words: [u8], nth: u32) -> [u8] {
   var left = words
   for turn in 0..256 {
-    let begin = first_position(for c in left where c > ' ') else { return "" }
-    let own = left[begin..]
+    let own = Texts.trimmed_start_where(left, (c) { c <= ' ' })
     let end = first_position(for c in own where c <= ' ') else { return if turn == nth then own else "" }
     if turn == nth { return own[0..end] }
     left = own[end..]
@@ -318,7 +317,7 @@ positional fn begin(p: &Program, k: &Shelf, g: &Games.Game, of: &Wads.Files, con
   Wads.note_names(&p.index, &of)
   p.works = Rounds.open(&g, &of, read_version(words))
   Menus.begin(&p.menu)
-  for i in 0..6 { if k.counts[i] != 0 { Menus.set_name(&p.menu, i, Letters.until_zero(k.saves[i][0..24])) } }
+  for i in 0..6 { if k.counts[i] != 0 { Menus.set_name(&p.menu, i, Texts.nth_part(k.saves[i][0..24], 0, 0)) } }
   take_choices(&k, &p.menu, &g)
   Settings.read(&p.settings, config)
   take_settings(&k, &p.menu, &g, &p.settings, config)
@@ -537,11 +536,6 @@ positional fn cheat_level(p: &Program, g: &Games.Game) {
   g.action = .new_game
 }
 
-// Writes [n] in hexadecimals with no zeros in front.
-positional fn write_hexadecimal(to: &Texts.Writer, n: u32) {
-  to.write(Texts.hexadecimal(value = n, least = 1, capitals = false, to = stack([u8; Texts.longest_number])))
-}
-
 positional fn cheat(p: &Program, g: &Games.Game, sign: u8) {
   let key = Texts.lowercase(c = sign)
   let own = &g.players[g.console]
@@ -589,11 +583,11 @@ positional fn cheat(p: &Program, g: &Games.Game, sign: u8) {
     } else if typed(&p, PLACE, key) {
       let text = stack(Texts.Writer(to = stack([u8; 80])))
       text.write("ang=0x")
-      write_hexadecimal(&text, mo.angle)
+      text.write_hexadecimal(value = mo.angle, least = 1)
       text.write(";x,y=(0x")
-      write_hexadecimal(&text, wrap(mo.x))
+      text.write_hexadecimal(value = wrap(u32(mo.x)), least = 1)
       text.write(",0x")
-      write_hexadecimal(&text, wrap(mo.y))
+      text.write_hexadecimal(value = wrap(u32(mo.y)), least = 1)
       text.write(")")
       Heads.say(&g, &p.head, g.console, text.shortened())
     }
@@ -691,7 +685,7 @@ positional fn take_devices(p: &Program, g: &Games.Game, of: &Wads.Files, d: Play
     }
     if not down and p.at_place[place] { stroke(&p, &g, &of, Keys.Stroke(key = key, sign = sign, goes_down = false)) }
     // A key that is up again already counts for one tic.
-    p.at_place[place] = down or PlayerDevices.is_struck(devices = d, key = place)
+    p.at_place[place] = PlayerDevices.holds_key(devices = d, key = place)
   }
   let pressed = u32(d.gamepad.pressed)
   if pressed & pad_start != 0 {
@@ -859,7 +853,7 @@ positional fn save_now(p: &Program, k: &Shelf, g: &Games.Game) {
   let slot = min(g.slot, 5)
   let name = stack([u8; 24])
   name = p.menu.names[slot]
-  k.counts[slot] = Saves.write(&g, &k.saves[slot], Letters.until_zero(name))
+  k.counts[slot] = Saves.write(&g, &k.saves[slot], Texts.nth_part(name, 0, 0))
   g.action = .nothing
   g.players[g.console].message = Sayings.GGSAVED
 }
@@ -1134,7 +1128,7 @@ positional fn say_digest(to: &[u8; Pictures.frame_bytes], y: u32 in 0..180, name
   let line = stack(Texts.Writer(to = stack([u8; 64])))
   line.write(name)
   line.write(" ")
-  line.write(Texts.hexadecimal(value = digest, least = 16, capitals = false, to = stack([u8; Texts.longest_number])))
+  line.write_hexadecimal(value = digest, least = 16)
   Plates.write(&to, y, line.shortened(), 1)
 }
 

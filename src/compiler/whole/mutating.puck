@@ -33,7 +33,6 @@ import Pir
 import Shell
 import Sourcing
 import Supplies
-import Systems
 import Texts
 import Timers
 import Trying
@@ -104,16 +103,8 @@ export positional fn mutate(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32
   let begun = Os.timer()
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return CommandLine.failed }
-  if let word = CommandLines.value(&typed, CommandLine.opt_program) {
-    let beside = stack(Lists.List(Shell.Path))
-    if let why = Systems.put_program(&m, Checkouts.home(&m), word, &beside) {
-      return Checkouts.refuse(first = why, second = "", third = "")
-    }
-    let named = sources.count
-    if not Assembling.gather(&m, beside.used(), &sources) { return CommandLine.failed }
-    // They are there for what the named files import. Their own tests do not run, and nothing in them is mutated.
-    for k in named..max(named, sources.count) { if let one = &sources.used()[k] { one.is_asked = false } }
-  }
+  // The tests of the system's program do not run, and nothing in it is mutated.
+  if let code = Assembling.gather_program(&m, &typed, &sources) { return code }
   let first = stack(Making.Making)
   if not Making.open(&first, &m.system) { return no_memory() }
   for one in sources.used() { Examining.add(&m, &first, m.shown(one.path), one.text, one.is_asked) }
@@ -659,7 +650,7 @@ positional fn asks(
           ]),
         )
         let same = room.joined(["a_", own, "[0..n_", own, "] == b_", own, "[0..n_", own, "]"])
-        let is_secret = Texts.find(text = type, part = "secret ") != none
+        let is_secret = Texts.contains(text = type, part = "secret ")
         room.push_all(&holds, room.joined(if is_secret then ["  reveal(", same, ")\n"] else ["  ", same, "\n"]))
       } else if is_place {
         room.push_all(

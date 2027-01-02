@@ -22,7 +22,7 @@ export positional fn unknown(wanted: [u8]) -> u32 {
   Shell.say("Unknown diagnostic code `")
   Shell.say(wanted)
   let letters = wanted[0..3] else ""
-  if length(wanted) == 5 and not any(for c in letters { c < 'A' or c > 'Z' }) {
+  if length(wanted) == 5 and all(for c in letters { Texts.is_capital(c = c) }) {
     Shell.say("`. One of three letters and two digits refuses a file and is told of in the specification of its format, not here.\n")
   } else {
     Shell.say("`. Run `puckc explain` to list all codes.\n")
@@ -51,14 +51,14 @@ export positional fn upper(m: &Shell.Shell, text: [u8]) -> [u8] {
 /// All codes by their names, each with its cases in the order of its rule.
 export positional fn entries(m: &Shell.Shell) -> [Entry] {
   let order: &[u32] = m.room.zeros(Said.codes)
-  for k in 0..length(order) { order[k] = k }
+  Views.count_up(to = order)
   m.room.sort(items = &order, less = (a, b) { Views.is_less(a = name_at(a), b = name_at(b)) })
   let all = stack(Lists.List(Entry))
   for k in order {
     if k >= Said.codes { break }
     let code = name_at(k)
     let rule = stack(Texts.Cursor(rest = Said.rule_of(Said.Code(k))))
-    if Texts.find(text = rule.rest, part = "\n") == none {
+    if not Texts.contains(text = rule.rest, part = "\n") {
       m.room.push(&all, Entry(key = code, code = code, says = rule.rest))
       continue
     }

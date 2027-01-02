@@ -128,9 +128,8 @@ export positional fn number_text(w: &Work, n: u64) -> [u8] { return w.book.suppl
 
 /// The names in a row, each in backticks.
 export positional fn list_text(w: &Work, names: [[u8]]) -> [u8] {
-  var all: [u8] = ""
-  for name in names { all = w.text([all, if all == "" then "`" else ", `", name, "`"]) }
-  return all
+  if length(names) == 0 { return "" }
+  return w.text(["`", w.book.supply.joined_with(names, "`, `"), "`"])
 }
 
 positional fn counted(w: &Work, n: u32, one: [u8]) -> [u8] {
@@ -714,7 +713,7 @@ positional fn starts(w: &Work, from: u32, family: [u8]) -> bool {
     for port in w.parts(&of.tree, of.at, .Port) {
       let to = link_of(&of.tree, port)
       let other = if to.new then w.home_of(to.world) else Blueprints.none
-      if other != Blueprints.none and all(for it in way.used() { it != other }) { w.book.supply.push(&way, other) }
+      if other != Blueprints.none { w.book.supply.push_new(&way, other) }
     }
   }
   return false

@@ -7,6 +7,7 @@
 module Voices
 import Arenas
 import Bindings
+import Bits
 import Circles
 import Dates
 import CircleWire
@@ -427,7 +428,7 @@ positional fn give_file(own: &Room, path: [u8]) {
   let pixels = unsafe { view_from_pointer(&[u32], own.preview, Previews.pixels_most) }
   let size = Faces.look_at(&own.face, path, &pixels)
   var called = path
-  for i in 0..length(path) { if path[i] == '/' or path[i] == '\\' { called = path[i + 1..] } }
+  if let cut = Views.last_position(items = path, matches = (c) { c == '/' or c == '\\' }) { called = path[cut + 1..] }
   let room = stack(Circles.Room)
   room = e.circle.rooms[v.room]
   Engines.take(&e.lock)
@@ -681,7 +682,7 @@ positional fn tend_world(own: &Room, is_talking: bool) {
   if f.hot != 0 {
     let hot = f.hot
     f.hot = 0
-    for i in 0..32u32 { if (hot >> i) & 1 != 0 { command(&own, i) } }
+    Bits.each(of = hot, do = (bit) { command(&own, bit) })
     v.is_new = true
   }
   if v.world_there and not Guests.is_there(&g, f) {
@@ -1224,9 +1225,11 @@ positional fn next_target(own: &Room, back: bool) {
   let many = max(v.count, 1)
   if v.count == 0 { return }
   var at: u32 in 0..=Sights.targets_most = 0
-  for i in 0..v.count {
-    if v.targets[i].act == v.focus.act and v.targets[i].a == v.focus.a and v.targets[i].b == v.focus.b { at = i }
-  }
+  let focused = Views.last_position(
+    items = v.targets[0..v.count],
+    matches = (t) { t.act == v.focus.act and t.a == v.focus.a and t.b == v.focus.b },
+  )
+  if let i = focused { at = u32(min(i, Sights.targets_most)) }
   for _ in 0..Sights.targets_most {
     at = if back then (at + many - 1) % many else (at + 1) % many
     if at < v.count and v.targets[at].act != .edge { break }

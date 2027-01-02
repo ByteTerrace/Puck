@@ -8,6 +8,7 @@ import Lists
 import SplitMix64
 import Stands
 import Surroundings
+import Tallies
 import Texts
 import Urls
 import Uuids
@@ -18,8 +19,7 @@ export struct Run {
   origins: [[u8]]                /// The addresses of the doors of [Stands.Door].
   folder: [u8]                   /// A folder for files, without a `/` at its end, or an empty text in a page.
   side: ptr                      /// The job that talks to the stand-ins about the trial itself.
-  good: u32 = 0
-  bad: u32 = 0
+  tally: Tallies.Tally = Tallies.Tally()
   left: u32 = 0                  /// How many groups were left out, for want of something on this machine.
   ahead: i64 = 0                 /// How far the clocks of all are ahead.
   is_small: bool = false         /// Whether large things are smaller, as in a page.
@@ -89,7 +89,7 @@ export positional fn begin(r: &Run, name: [u8]) {
 
 /// Notes whether [is_good] holds, and says [why] it does not.
 export positional fn hold(r: &Run, what: [u8], is_good: bool, why: [u8]) {
-  if is_good { r.good = sat(r.good + 1) } else { r.bad = sat(r.bad + 1) }
+  r.tally.hold(is_good)
   let is_told = is_good or why == ""
   say(&r, [if is_good then "ok   " else "FAIL ", what, if is_told then "" else ": ", if is_told then "" else why])
 }
@@ -109,10 +109,10 @@ export positional fn works(r: &Run, j: &Jobs.Job, what: [u8], is_done: bool) {
 /// reason.
 export positional fn fails(r: &Run, j: &Jobs.Job, what: [u8], is_done: bool, why: Jobs.Why, word: [u8]) {
   let told = j.reason()
-  var is_good = not is_done and j.why == why and Texts.find(text = told, part = word) != none
+  var is_good = not is_done and j.why == why and Texts.contains(text = told, part = word)
   // Nothing that opens a door may stand in what a program may print.
-  for one in r.spoken.used() { if Texts.find(text = told, part = one) != none { is_good = false } }
-  if Texts.find(text = told, part = "eyJ") != none { is_good = false }
+  for one in r.spoken.used() { if Texts.contains(text = told, part = one) { is_good = false } }
+  if Texts.contains(text = told, part = "eyJ") { is_good = false }
   hold(&r, what, is_good, if is_done then "it worked" else told)
   if is_good { say(&r, ["       says: ", told]) }
 }

@@ -69,8 +69,7 @@ export positional fn sources(m: &Shell.Shell, root: [u8], name: [u8], to: &Lists
     while lines.rest != "" bound greatest(u32) {
       let line = Texts.trimmed(lines.read_part('\n'))
       if line == "" { continue }
-      if Texts.starts_with(text = line, front = "@") {
-        let which = line[1..] else ""
+      if let which = Texts.without_start(text = line, front = "@") {
         let item = if Texts.ends_with(text = which, end = "/") then m.room.joined([which, node_of(own)]) else which
         if not any(for other in names.used() { other == item }) { m.room.push(&names, item) }
         continue

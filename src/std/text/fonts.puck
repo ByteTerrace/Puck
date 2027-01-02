@@ -467,7 +467,7 @@ property(
 ) {
   let words = stack([u32; 16 + 5 * 3 + 4 * 5 + 5])
   let size = 16 + ranges * 3 + glyphs * 5 + (left * right + 1) / 2
-  for i in 0..length(words) { words[i] = wrap(u32(SplitMix64.at(seed = seed, index = i))) }
+  SplitMix64.fill(to = words, seed = seed, of = (draw) { wrap(u32(draw)) })
   words[0] = mark
   for i in 1..11 { words[i] = 1 + words[i] % 1000 }
   words[11] = ranges

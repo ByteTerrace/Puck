@@ -94,7 +94,7 @@ export struct Tool {
   w: GitWorktrees.Worktree
 }
 
-positional fn word(t: &Tool, at: u32) -> [u8] { return (t.words.used()[at] else Environment.Argument()).text }
+positional fn word(t: &Tool, at: u32) -> [u8] { return Environment.word(t.words.used(), at) }
 
 /// Does what [Tool.words] say in the folder [here], and puts what there is to say behind [Tool.out].
 export positional fn run(
@@ -137,7 +137,7 @@ positional fn put_warning(p: &Program.Program, t: &Tool, to: &Lists.List(u8), on
   let own = stack(one)
   let words = GitTroubles.said_of(&own, t.r.naming, stack([u8; GitTroubles.longest]))
   // One fault can stand in the way of several steps.
-  if Texts.find(text = to.used(), part = words) != none { return }
+  if Texts.contains(text = to.used(), part = words) { return }
   p.room.push_all(&to, "gittool: warning: ")
   p.room.push_all(&to, words)
   p.room.push(&to, '\n')
@@ -550,8 +550,8 @@ positional fn fetch(p: &Program.Program, t: &Tool, heap: &Memory.Source, why: &G
   f.most_bytes = take_most(&p, &t, &why) else { return false }
   let depth = number_at(&t, 2, 0, &why) else { return false }
   f.depth = u32(min(depth, 1 << 30))
-  let base = &Jobs.open_base()[0] else { return GitTroubles.refuse(&why, .no_memory, "", "") }
-  let j = &Jobs.open(&base)[0] else { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  let base = &Jobs.open_base()[0] else { return GitTroubles.no_memory(&why) }
+  let j = &Jobs.open(&base)[0] else { return GitTroubles.no_memory(&why) }
   let who = stack(Credentials.Credential)
   if not let_in(&j, &who, &why) { return false }
   let spec = GitFetches.spec_of(origin_spec) else GitFetches.Spec()
@@ -627,8 +627,8 @@ positional fn clone(
   c.top = GitFiles.whole(&p.room, word(&t, 2), here)
   let depth = number_at(&t, 3, 0, &why) else { return false }
   c.depth = u32(min(depth, 1 << 30))
-  let base = &Jobs.open_base()[0] else { return GitTroubles.refuse(&why, .no_memory, "", "") }
-  let j = &Jobs.open(&base)[0] else { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  let base = &Jobs.open_base()[0] else { return GitTroubles.no_memory(&why) }
+  let j = &Jobs.open(&base)[0] else { return GitTroubles.no_memory(&why) }
   let anyone = stack(Credentials.Credential)
   if not let_in(&j, &anyone, &why) { return false }
   let is_right = GitClones.run(&c, &t.r, &t.refs, &j, &anyone, user, &p.system, &heap, &why)
@@ -1009,8 +1009,8 @@ positional fn push(p: &Program.Program, t: &Tool, why: &GitTroubles.Trouble) -> 
   if own.moves.count == 0 { return GitTroubles.refuse(&why, .refused, "it is not said what goes there", own.url) }
   let spec = GitFetches.spec_of(origin_spec) else GitFetches.Spec()
   own.specs = if is_ours then stack([spec]) else []
-  let base = &Jobs.open_base()[0] else { return GitTroubles.refuse(&why, .no_memory, "", "") }
-  let j = &Jobs.open(&base)[0] else { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  let base = &Jobs.open_base()[0] else { return GitTroubles.no_memory(&why) }
+  let j = &Jobs.open(&base)[0] else { return GitTroubles.no_memory(&why) }
   let anyone = stack(Credentials.Credential)
   if not let_in(&j, &anyone, &why) { return false }
   let is_right = GitPushes.run(&own, &t.r, &t.refs, &j, &anyone, &p.arena.source, &why)
@@ -1111,8 +1111,8 @@ export positional fn forget_sign_in(j: &Jobs.Job, why: &GitTroubles.Trouble) -> 
 }
 
 positional fn sign_out_command(why: &GitTroubles.Trouble) -> bool {
-  let base = &Jobs.open_base()[0] else { return GitTroubles.refuse(&why, .no_memory, "", "") }
-  let j = &Jobs.open(&base)[0] else { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  let base = &Jobs.open_base()[0] else { return GitTroubles.no_memory(&why) }
+  let j = &Jobs.open(&base)[0] else { return GitTroubles.no_memory(&why) }
   // The words of a refusal lie in the memory of the job, so that stays for them.
   if not forget_sign_in(&j, &why) { return false }
   j.close()

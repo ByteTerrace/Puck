@@ -258,7 +258,7 @@ positional fn texts(o: &Ours, node: u32, to: &Sought) {
   for one in node..o.next(node) {
     if o.kind(one) != .Text { continue }
     let text = o.quoted(one)
-    let is_file = Texts.find(text = text, part = ".dll") != none or Texts.find(text = text, part = ".so") != none
+    let is_file = Texts.contains(text = text, part = ".dll") or Texts.contains(text = text, part = ".so")
     if is_file and to.library == "" { to.library = text }
     if not is_file and to.name == "" { to.name = text }
   }
@@ -307,7 +307,7 @@ export positional fn structure(
         let inner = stack(Lists.List(Member))
         let own = if bytes != 0 then Size(bytes = bytes, align = min(bytes, 8))
             else structure(&m, &o, o.parsed.tree.text_of(type), &inner)
-        let offset = rounded(made.bytes, own.align)
+        let offset = Integers.align_up_sat(x = made.bytes, to = own.align)
         let all = sat(own.bytes * times)
         m.room.push(
           &to,
@@ -323,15 +323,10 @@ export positional fn structure(
       }
       one = o.part(item, one)
     }
-    made.bytes = rounded(made.bytes, made.align)
+    made.bytes = Integers.align_up_sat(x = made.bytes, to = made.align)
     return made
   }
   return made
-}
-
-/// [n] rounded up to a multiple of [to], or the greatest number if none is left.
-export positional fn rounded(n: u32, to: u32) -> u32 {
-  return Integers.align_up(x = n, to = max(to, 1)) else greatest(u32)
 }
 
 positional fn number_bytes(type: [u8]) -> u32 {

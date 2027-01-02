@@ -387,7 +387,7 @@ export positional fn unary(s: &Leaves.Work, op: Pir.Op, kind: Kinds.Kind, x: Pai
 /// The number [a] of [from], which is a word or less, as two words.
 export positional fn widened(s: &Leaves.Work, from: Kinds.Kind, a: Lir.Arg) -> Pair {
   let low = s.whole(a, from)
-  if not Leaves.has_sign(from) { return Pair(low = low, high = Lir.number(0)) }
+  if not from.has_sign() { return Pair(low = low, high = Lir.number(0)) }
   // A number stays one in both words, so that a division by it sees it.
   let high = if low.is_immediate() then Lir.number(if low.immediate() >> 63 != 0 then greatest(u64) else 0)
       else s.shifted(2, 8, low, Lir.number(63))

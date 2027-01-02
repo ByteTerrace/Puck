@@ -165,7 +165,7 @@ export fn meant(word: [u8], unary: bool) -> Term? {
     term.number = if word == "true" then 1 else 0
     return term
   }
-  if length(word) == 1 and first >= 'a' and first <= 'z' {
+  if length(word) == 1 and Texts.is_small(c = first) {
     term.number = first - 'a'
     term.is = if first - 'a' < constants then .constant else .value
     return term

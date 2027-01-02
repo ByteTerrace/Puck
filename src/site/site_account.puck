@@ -7,6 +7,7 @@ import SiteLines
 import SiteLooks
 import Styles
 import Texts
+import Utf8
 
 export enum Class: u8 {
   account = 0 first = 1 second = 2 danger = 3 state = 4 dialog = 5 about = 6 name = 7 quiet = 8 buttons = 9
@@ -193,9 +194,7 @@ export fn view(ui: &Parts.Ui(Class, Event, 32, 4096), model: Model) {
 
 // The first letter of a name, which in UTF-8 has one to four bytes.
 positional fn first_letter(name: [u8]) -> [u8] {
-  var end: u64 = min(1, length(name))
-  while end < length(name) and name[end] & 0xC0 == 0x80 bound 4 { end += 1 }
-  return name[0..end]
+  return name[0..Utf8.next_start(name, 0)]
 }
 
 example { first_letter("Ada") == "A" and first_letter("\u{C9}va") == "\u{C9}" and first_letter("") == "" }

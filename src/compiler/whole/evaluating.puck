@@ -9,7 +9,6 @@ module Evaluating
 import Constants
 import Core
 import Cycles
-import Desks
 import Edges
 import Interpreter
 import Kinds
@@ -194,7 +193,7 @@ positional fn has_numbers(c: &Writing.Writer, type: u32) -> bool {
     if c.s.row(of).is.marks & .sized == .none { return false }
     of = c.s.row(of).is.of
   }
-  while c.s.row(of).is.form == .array bound Desks.most_nested { of = c.s.row(of).is.of }
+  of = c.s.cell_of(of)
   return all(for one in c.draft.atoms_of(of) { is_number(c.s.row(one).is.form) })
 }
 
@@ -232,7 +231,8 @@ positional fn finds(
       if there {
         finds(&c, is.of, at, bytes, &to)
       } else {
-        for _ in 0..Constants.atoms_in(&c, is.of) { c.s.work.push(&to, Edges.End()) }
+        let many = Constants.atoms_in(&c, is.of)
+        c.s.work.push_repeated(&to, Edges.End(), many)
       }
       return
     }
@@ -250,7 +250,8 @@ positional fn finds(
         finds(&c, parts[k].type, sat(at + row.room), bytes, &to)
         continue
       }
-      for _ in 0..Constants.atoms_in(&c, parts[k].type) { c.s.work.push(&to, Edges.End()) }
+      let many = Constants.atoms_in(&c, parts[k].type)
+      c.s.work.push_repeated(&to, Edges.End(), many)
     }
     return
   }

@@ -21,7 +21,6 @@ module Widths
 import BigWords
 import Bounds
 import Core
-import Divisors
 import Edges
 import Kinds
 import Lists
@@ -165,12 +164,7 @@ positional fn range(w: &Widths, v: u32) -> Bounds.Range {
 export positional fn unit(w: &Widths, v: u32) -> Edges.End {
   let own = w.body.value(v)
   if own.unit != 0 { return w.body.numbers[own.unit] else Edges.of(1) }
-  return steps_in_one(w.plain(own.type).kind)
-}
-
-/// How many steps are the number 1 in a number that is stored as one of [kind].
-export positional fn steps_in_one(kind: Kinds.Kind) -> Edges.End {
-  return if kind.is_fixed() then Edges.power(clamp(kind.fraction(), 0, 255)) else Edges.of(1)
+  return Edges.one_of(w.plain(own.type).kind)
 }
 
 /// The least type that has all numbers of [range], for one that was meant as [kind], or `none` where no type has them.
@@ -596,7 +590,7 @@ property(a: u256, b: u256, c: u256) {
 /// which [unit] are.
 export positional fn rounding(range: Bounds.Range, has: Edges.End, unit: Edges.End) -> Bounds.Range {
   if has == unit { return range }
-  let by = Divisors.common(has, unit)
+  let by = Edges.common_divisor(has, unit)
   let up = unit.quotient(by)
   let down = has.quotient(by)
   return Bounds.Range(low = range.low.times(up).minus(down), high = range.high.times(up).plus(down))
@@ -619,7 +613,7 @@ positional fn formula(w: &Widths, own: Core.Step) -> Bounds.Range? {
       if not w.plain(own.type).kind.is_fixed() { return none }
       // a / p over b / q is a * q over b * p, whose rest is compared with half of what divides.
       let q = w.unit(b).times(w.unit(own.value))
-      let by = Divisors.common(w.unit(a), q)
+      let by = Edges.common_divisor(w.unit(a), q)
       let y = w.range(b)
       let up = q.quotient(by)
       let down = w.unit(a).quotient(by).times(twice)
@@ -629,7 +623,7 @@ positional fn formula(w: &Widths, own: Core.Step) -> Bounds.Range? {
     root {
       if not w.plain(own.type).kind.is_fixed() { return none }
       let square = w.unit(own.value).times(w.unit(own.value))
-      let up = square.quotient(Divisors.common(square, w.unit(a))).times(twice).times(twice)
+      let up = square.quotient(Edges.common_divisor(square, w.unit(a))).times(twice).times(twice)
       return Bounds.Range(low = Edges.End(), high = w.range(a).high.times(up))
     }
     equal, unequal, less, at_most, greater, at_least {

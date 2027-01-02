@@ -37,19 +37,18 @@ positional fn to_monic(coefs_q24: &[i32], lambda_q16: i32, order: i32) -> i32? {
 // Convert warped filter coefficients to monic pseudo-warped coefficients and limit maximum
 // amplitude of monic warped coefficients by using bandwidth expansion on the true coefficients
 positional fn limit_warped_coefs(coefs_q24: &[i32], lambda_q16: i32, limit_q24: i32, order: i32) {
-  var ind: i32 = 0
   var gain_q16: i32 = to_monic(&coefs_q24, lambda_q16, order) else { return }
   let limit_q20: i32 = limit_q24 >> 4
   for iter in 0..10 {
     // Find maximum absolute value
-    var maxabs_q24: i32 = -1
-    for i in 0..order {
-      let tmp: i32 = wrap(abs(coefs_q24[i])) else 0
-      if tmp > maxabs_q24 {
-        maxabs_q24 = tmp
-        ind = i
-      }
-    }
+    let found: u64? = Views.greatest_position(
+      count = u64(max(order, 0)),
+      zero = 0i32,
+      key = (i) { wrap(abs(coefs_q24[i])) else 0 },
+    )
+    let at: u64 = found else 0
+    let ind: i32 = wrap(at)
+    let maxabs_q24: i32 = if found == none then -1 else max(wrap(abs(coefs_q24[at])) else 0, -1)
     // Use Q20 to avoid any overflow when multiplying by (ind + 1) later.
     let maxabs_q20: i32 = maxabs_q24 >> 4
     if maxabs_q20 <= limit_q20 {

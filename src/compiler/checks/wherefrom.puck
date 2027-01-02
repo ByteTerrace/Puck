@@ -6,7 +6,6 @@
 /// out once, and who asks goes over a short list. They last until more is known of the shapes.
 module WhereFrom
 import Abodes
-import Growable
 import Lists
 import Maps
 import Memory
@@ -71,7 +70,7 @@ export positional fn givers(k: &Known, types: &Types.Table, facts: &Summaries.Sh
   for one in views(&k, &types, &facts, type, path) { along_facts(&k, &types, &facts, type, one, .taken, &taken) }
   let all = stack(Lists.List(u128))
   for one in taken.used() {
-    for way in copies(&k, &types, &facts, type, one) { if not has(&all, way) { k.room.push(&all, way) } }
+    for way in copies(&k, &types, &facts, type, one) { k.room.push_new(&all, way) }
   }
   return note(&k, type, path, .givers, all.used())
 }
@@ -115,12 +114,10 @@ positional fn along_facts(
       // What is said of a member of the view says nothing of the whole.
       if how != .copy and Abodes.steps(fact.view) > Abodes.steps(rest) { continue }
       let way = Abodes.joined(around, fact.source)
-      if not has(&to, way) { k.room.push(&to, way) }
+      k.room.push_new(&to, way)
     }
   }
 }
-
-positional fn has(all: &Lists.List(u128), way: u128) -> bool { return any(for one in all.used() { one == way }) }
 
 positional fn question(type: u32, path: u128, which: Which) -> Question {
   return Question(low = wrap(path), high = wrap(path >> 64), type = type, which = u32(which))
@@ -138,8 +135,6 @@ positional fn known(k: &Known, facts: &Summaries.Shapes, type: u32, path: u128, 
 
 positional fn note(k: &Known, type: u32, path: u128, which: Which, all: [u128]) -> [u128] {
   let ways = k.room.put_all(&k.ways, all)
-  if not Growable.put(into = &k.answers, key = question(type, path, which), value = ways, from = &k.room.from) {
-    k.room.mark_short()
-  }
+  k.room.put_key(&k.answers, question(type, path, which), ways)
   return all
 }

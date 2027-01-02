@@ -269,7 +269,7 @@ export positional fn name_of(w: &Worktree, path: [u8]) -> [u8]? {
   if rest == "" { return "" }
   if not is_alike(rest[0] else ' ', '/', w.rules) { return none }
   let name: &[u8] = w.room.copy(rest[1..] else "")
-  if w.rules == .windows { for i in 0..length(name) { if name[i] == '\\' { name[i] = '/' } } }
+  if w.rules == .windows { Views.replace(items = name, value = '\\', with = '/') }
   return name
 }
 
@@ -686,7 +686,7 @@ export positional fn is_aside(name: [u8]) -> bool {
   let is_draft = length(name) == 21 and Texts.ends_with(text = name, end = ".new")
   if not c.consume_prefix(aside_front) and not (is_draft and c.consume_prefix(".")) { return false }
   let digits = c.rest[0..16] else { return false }
-  return all(for it in digits { Texts.is_lower_hex(c = it) })
+  return Texts.is_all_lower_hex(digits)
 }
 
 example {

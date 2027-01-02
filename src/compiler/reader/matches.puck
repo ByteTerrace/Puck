@@ -319,9 +319,7 @@ export positional fn held(c: &Writing.Writer, at: u32, type: u32, nth: u32) -> u
   let d = &c.draft
   let part = c.s.parts(type)[nth] else Types.Part()
   let first = d.firsts_of(type)[nth] else 1
-  let all = stack(Lists.List(u32))
-  for k in 0..length(d.atoms_of(part.type)) { d.room.push(&all, d.atom(at, sat(first + u32(k)))) }
-  return d.make(part.type, all.used())
+  return d.made_from(at, first, part.type)
 }
 
 // Tells `A014` for each arm of [all] with a number that one before it takes too. Each is held against all before it,

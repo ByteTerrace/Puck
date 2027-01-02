@@ -160,7 +160,7 @@ positional fn hostile(r: &TrialRuns.Run, j: &Jobs.Job, system: &Pages.System, fr
     for is_bare in stack([false, true]) {
       let is_done = clones(&r, &j, one.what, folder, is_bare, &system, &from, &why)
       let said = GitTroubles.said_of(&why, .sha1, stack([u8; GitTroubles.longest]))
-      let is_right = not is_done and why.kind == one.kind and Texts.find(text = said, part = one.says) != none
+      let is_right = not is_done and why.kind == one.kind and Texts.contains(text = said, part = one.says)
       hold(&r, j2.room.joined(["a clone: ", one.what, if is_bare then ", bare" else ""]), is_right, &why)
       TrialRuns.hold(&r, "  leaves nothing", not is_there(folder), folder)
       why = GitTroubles.Trouble()
@@ -274,7 +274,7 @@ positional fn names(r: &TrialRuns.Run, j: &Jobs.Job, system: &Pages.System, from
   hold(&r, "a branch from before", refs.change(&own, known, GitRefs.Note(), &why), &why)
   let is_done = fetches(&r, &j, "next-more", &own, &refs, &system, &from, &why)
   hold(&r, "a fetch where one is in the way", not is_done and why.kind == .refused, &why)
-  TrialRuns.hold(&r, "  says which", Texts.find(text = why.what, part = "origin/old/x did not move") != none, why.what)
+  TrialRuns.hold(&r, "  says which", Texts.contains(text = why.what, part = "origin/old/x did not move"), why.what)
   TrialRuns.hold(&r, "  has the others", count_of(&own, &refs, "refs/remotes/origin/more", &from) == 2, "")
   TrialRuns.hold(&r, "  also the first one", count_of(&own, &refs, far_main, &from) == 2, "")
   refs.close()

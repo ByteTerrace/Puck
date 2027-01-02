@@ -164,7 +164,7 @@ positional fn ask_named(m: &Menu, text: u16, after: After) {
   name = m.names[slot]
   let shown = stack(Texts.Writer(to = &m.text))
   shown.write(own[0..cut])
-  shown.write(Letters.until_zero(name))
+  shown.write(Texts.nth_part(name, 0, 0))
   shown.write(own[cut + 2..] else "")
 }
 
@@ -312,14 +312,16 @@ positional fn choose(g: &Games.Game, m: &Menu, h: &Heads.Head, more: bool) {
       }
     }
     load {
-      if nth < 6 and Sayings.texts[Sayings.EMPTYSTRING] != Letters.until_zero(name_view(&m, nth)) { load(&g, &m, nth) }
+      if nth < 6 and Sayings.texts[Sayings.EMPTYSTRING] != Texts.nth_part(name_view(&m, nth), 0, 0) {
+        load(&g, &m, nth)
+      }
     }
     save {
       if nth >= 6 { return }
       m.writes = true
       m.slot = nth
       m.old_name = m.names[nth]
-      if Letters.until_zero(name_view(&m, nth)) == Sayings.texts[Sayings.EMPTYSTRING] { m.names[nth][0] = 0 }
+      if Texts.nth_part(name_view(&m, nth), 0, 0) == Sayings.texts[Sayings.EMPTYSTRING] { m.names[nth][0] = 0 }
     }
   }
 }
@@ -329,7 +331,7 @@ positional fn name_view(m: &Menu, nth: u32 in 0..6) -> [u8] { return m.names[nth
 
 positional fn write_name(g: &Games.Game, m: &Menu, of: &Wads.Files, s: Keys.Stroke) {
   let own = &m.names[m.slot]
-  let count = u32(length(Letters.until_zero(name_view(&m, m.slot))))
+  let count = u32(length(Texts.nth_part(name_view(&m, m.slot), 0, 0)))
   match s.key {
     Keys.backspace { if count > 0 and count <= 24 { own[count - 1] = 0 } }
     Keys.escape {
@@ -347,7 +349,7 @@ positional fn write_name(g: &Games.Game, m: &Menu, of: &Wads.Files, s: Keys.Stro
     else {
       let c = Texts.uppercase(c = s.sign)
       if c < ' ' or c > '_' { return }
-      if count < 23 and Letters.width(&of, Letters.until_zero(name_view(&m, m.slot))) < 176 {
+      if count < 23 and Letters.width(&of, Texts.nth_part(name_view(&m, m.slot), 0, 0)) < 176 {
         own[count] = c
         own[count + 1] = 0
       }
@@ -551,7 +553,7 @@ export positional fn covers(m: &Menu) -> bool {
 /// Draws the menu.
 export positional fn draw(g: &Games.Game, m: &Menu, of: &Wads.Files, to: &[u8; Pictures.frame_bytes]) {
   if m.asks {
-    draw_text(&to, &of, Letters.until_zero(m.text))
+    draw_text(&to, &of, Texts.nth_part(m.text, 0, 0))
     return
   }
   if not m.is_on { return }
@@ -598,7 +600,7 @@ export positional fn draw(g: &Games.Game, m: &Menu, of: &Wads.Files, to: &[u8; P
         Pictures.draw_named(&to, &of, 72, y + 7, "M_LSLEFT")
         for k in 0..24 { Pictures.draw_named(&to, &of, 80 + i32(k) * 8, y + 7, "M_LSCNTR") }
         Pictures.draw_named(&to, &of, 272, y + 7, "M_LSRGHT")
-        let end = Letters.write(&to, &of, 80, y, 0, Letters.until_zero(name_view(&m, i)))
+        let end = Letters.write(&to, &of, 80, y, 0, Texts.nth_part(name_view(&m, i), 0, 0))
         if m.writes and i == m.slot { let _ = Letters.write(&to, &of, end, y, 0, "_") }
       }
     }

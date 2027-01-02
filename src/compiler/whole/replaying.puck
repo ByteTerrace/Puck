@@ -14,6 +14,7 @@ import GamepadModels
 import Gamepads
 import Holdings
 import Identities
+import Integers
 import Layouts
 import Lists
 import Paths
@@ -403,14 +404,15 @@ positional fn tidy(m: &Shell.Shell, value: fixed64) -> [u8] {
   return m.room.copy(Texts.without_zeros(Texts.rounded_fixed64(value, 4, stack([u8; Texts.longest_number]))))
 }
 positional fn model_of(family: GamepadModels.Family) -> [u8] {
-  return match family {
-    dualsense { "dualsense" }
-    switch_pro { "switch" }
-    steam { "steam" }
-    triton { "triton" }
-    deck { "deck" }
-    else { "" }
+  let model: ReplayFiles.Model = match family {
+    dualsense { .dualsense }
+    switch_pro { .switch_pro }
+    steam { .steam }
+    triton { .triton }
+    deck { .deck }
+    else { .plain }
   }
+  return ReplayFiles.model_word(model)
 }
 
 // Looks up in all ticks which gamepad each player holds.
@@ -634,7 +636,7 @@ positional fn write_presses(m: &Shell.Shell, w: &Writing, tick: u64, name: [u8],
     let bits = if nth < 4 then now.presses[nth & 3] else now.presses_more[nth & 3]
     if bits == 0 { break }
     let control = bits & 511
-    last = max(last, u32(min((u64(bits >> 16) * min(span, 1000000) + 65535) / 65536, 999999)))
+    last = max(last, u32(min(Integers.scale_up(x = u64(bits >> 16), by = min(span, 1000000), over = 65536), 999999)))
     if control < Controls.keys_end {
       line_at(&m, &w, tick, last, ["key", key_name(&m, control), "down"])
       if not PlayerDevices.is_down(devices = now, key = control) {

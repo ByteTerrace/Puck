@@ -11,6 +11,7 @@ import Circles
 import Durations
 import Fnv
 import Invitations
+import Locks
 import MlsGroups
 import MlsWires
 import Mixes
@@ -38,26 +39,22 @@ const frames_most: u32 = 128
 const played_most: u32 = 4096              // A power of two.
 const file_room: u32 = 16 << 20
 
-/// A lock that a thread takes for a short time. 0 is free, 1 is taken, and 2 says that somebody waits.
-export struct Lock { word: u32 = 0 }
-
-export positional fn take(l: &Lock) {
-  if unsafe { atomic_compare_exchange(u32, at = address(l.word), expected = 0, value = 1) == 0 } { return }
-  while unsafe { atomic_exchange(u32, address(l.word), 2) != 0 } unbounded {
-    unsafe { Surroundings.wait(address(l.word), 2, Durations.seconds(1)) }
-  }
+/// Takes a lock that a thread holds for a short time.
+export positional fn take(l: &Locks.Lock) {
+  Locks.lock(&l, (at, expected) { unsafe { Surroundings.wait(at, expected, Durations.seconds(1)) } })
 }
 
-export positional fn let_go(l: &Lock) {
-  if unsafe { atomic_exchange(u32, address(l.word), 0) == 2 } { unsafe { Surroundings.wake(address(l.word)) } }
+/// Lets go of a lock that [take] took.
+export positional fn let_go(l: &Locks.Lock) {
+  Locks.unlock(&l, (at) { unsafe { Surroundings.wake(at) } })
 }
 
 export struct Frame { count: u32 in 0..=CircleWire.frame_most = 0 bytes: [u8; CircleWire.frame_most] }
 
 export struct Engine {
-  lock: Lock                         /// For the circle and its connection.
-  sound_lock: Lock                   /// For the talk.
-  save_lock: Lock                    /// For what is written to the disk.
+  lock: Locks.Lock                   /// For the circle and its connection.
+  sound_lock: Locks.Lock             /// For the talk.
+  save_lock: Locks.Lock              /// For what is written to the disk.
   circle: Circles.Circle
   caller: Callers.Caller
   talk: VoiceTalks.Talk

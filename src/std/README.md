@@ -22,7 +22,8 @@ A plan has its [bytes](contracts/blueprints.puck), the [bytes of the code table]
 [boot record](contracts/boots.puck), the [identity](contracts/identities.puck) of a world, the
 [fingerprint](contracts/fingerprints.puck) of its state and the [buffers](contracts/presentbuffers.puck) of what
 it shows. The [console](contracts/consoles.puck) has its steps and outcomes, and its
-[messages](contracts/consolewires.puck) on the way.
+[messages](contracts/consolewires.puck) on the way. A release goes out by the
+[name of a channel](contracts/channelnames.puck).
 
 Use [P384](crypto/p384.puck) only on public data. Its operations take variable time.
 What takes a secret key goes to the library of the system by [Surroundings](net/surroundings.puck): AES-GCM, and
@@ -31,6 +32,7 @@ agreement and signatures with P-256. On top of that stand [HKDF](crypto/hkdf.puc
 
 [Mixes](sounds/mixes.puck) makes what is heard of the sound of a world and of voices, and
 [SoundRings](sounds/soundrings.puck) brings the samples of a world from its clock and rate to those of a sound card.
+For a world that makes its sounds itself, [Synths](sounds/synths.puck) has waves in whole numbers.
 
 [Voice](voice/) has what a room of friends is made of ([contract](../../spec/voice.md)): [Opus](voice/opus/opusdecoder.puck),
 the [sound of a room](voice/sounds/voicetalks.puck) with echo and noise taken out, a [circle](voice/circles/circles.puck) and its
@@ -57,12 +59,19 @@ Which of two neighbours to take:
 
 - The language finds, counts, sums and compares in a view, and fills an array with `all = 0`.
   [Views](memory/views.puck) does what goes beyond that: `copy`, `clear`, `is_zero` and `is_less` for bytes,
-  `read_number` and `write_number` for a number of a width that is known only as the program runs, and
-  `copy_items`, `copy_within`, `fill`, `reverse` and `partition_point` for elements of any type. A `copy`,
-  `copy_items` or `copy_within` that is not known to fit needs an `else`. [Bytes](memory/bytes.puck)
-  takes pointers in `unsafe` code, with counts that nothing checks.
+  `read_number` and `write_number` for a number of a width that is known only as the program runs, and with `big` in
+  their names for the highest byte first. For elements of any type it has `copy_items`, `copy_within`, `fill`,
+  `count_up`, `replace`, `reverse`, `rotate` and `drop_repeats`, and for sorted ones `partition_point` and
+  `equal_range`. `partition_of` searches places that lie in no view, and `last_position`, `greatest_position` and
+  `least_position` give a place that no query gives. A `copy`, `copy_items` or `copy_within` that is not known to fit
+  needs an `else`. [Bytes](memory/bytes.puck) takes pointers in `unsafe` code, with counts that nothing checks.
 - `push_all` of [Lists](collections/lists.puck) to put views one behind the other, and `copy` of
   [Supplies](collections/supplies.puck) for a copy in new memory.
+- [Supplies](collections/supplies.puck) also for what goes into a list that grows: an element only if it is not there
+  (`push_new`, `place_of`), several views or joined words (`push_parts`, `push_joined`), one element many times
+  (`push_repeated`, `extend_with`), and a number by its bytes from either end or a length in front of bytes
+  (`push_each_bytes`, `push_big_number`, `push_counted`). It makes the joined, replaced, small-lettered, Base64 and
+  SHA-256 forms of a text in new memory. `push_new` of [Lists](collections/lists.puck) is for a list that does not grow.
 - [Patterns](text/patterns.puck) for what one literal or a cursor cannot find: regular expressions in the style of RE#,
   with `&` for what two patterns both match, `~(...)` for what one does not, `_` for any letter and lookarounds. A match
   is the leftmost and longest one, and no pattern takes more than time in step with the text. `read` takes all memory
@@ -120,7 +129,8 @@ Which of two neighbours to take:
   Generic code takes any of them as a
   [source](memory/memory.puck), and one that frees the old block on a resize says so there.
 - Two threads hand something on by a [shared word](memory/sharedwords.puck), written behind what it stands for and read in
-  front of that. Plain loads and stores of two threads have no order.
+  front of that. Plain loads and stores of two threads have no order. A [lock](memory/locks.puck) keeps them apart where
+  one has to wait for the other, and sleeps by blocks of the caller's.
 - [OperatorRules](maths/operatorrules.puck) for what an expression with the operators can become, such as `x * 8` with
   `x << 3`. The compiler makes all code simpler by these rules, so nobody imports them to calculate. What a function
   gives, such as `gcd(a = a, b = 0) => a`, is an `identity` behind that function.
@@ -147,6 +157,7 @@ Which of two neighbours to take:
   [Pcg32.Stream](procedural/pcg32.puck). [Weights](procedural/weights.puck) choose what is to come more often,
   [Permutations](procedural/permutations.puck) deal without a deck, and [Sequences](procedural/sequences.puck) take the
   place of draws where these should lie evenly. [Philox](procedural/philox.puck) is the function behind the sources.
+  [Lcg32](procedural/lcg32.puck) is one multiplication for each number, for the noise of a sound.
 - For what a place decides, [Lattices](procedural/lattices.puck) has a number for each cell of a grid.
   [Noise](procedural/noise.puck) says which of the smooth fields to take, [Perlin](procedural/perlin.puck),
   [Simplex](procedural/simplex.puck) or [Cellular](procedural/cellular.puck), and [Octaves](procedural/octaves.puck) and
@@ -159,8 +170,15 @@ Which of two neighbours to take:
   [Transforms](maths/transforms.puck) for a frame within another. [Angles](maths/angles.puck) count in full turns, and
   [Headings](maths/headings.puck) are directions in the plane. [Rates](maths/rates.puck) divide a change per second among
   ticks without drift, and [Powers](maths/powers.puck) has logarithms and powers of numbers from 0 to 1.
-- For whole numbers, [Integers](maths/integers.puck) divides with each way of rounding, [Bits](maths/bits.puck) masks and
-  permutes, also the bits of a square of 64 words, [Morton](maths/morton.puck) puts the cells of a grid in Z-order, and
+  [Vectors](maths/vectors.puck) also has for single numbers the blend that is not clamped (`lerp`), the cubic ease
+  (`eased`) and a step toward a target (`approach`), and [Wraps](maths/wraps.puck) keeps a place on a ring and finds the
+  shorter way round it.
+- For what a pass draws, [Quads](pictures/quads.puck) gives the corners of a square of two triangles,
+  [Distances](pictures/distances.puck) the signed distances by which its outline is cut, [Paints](pictures/paints.puck)
+  its colours and [Cameras](pictures/cameras.puck) its place on the screen, for a flat field or for a camera over ground.
+- For whole numbers, [Integers](maths/integers.puck) divides with each way of rounding, takes a ratio of a number and
+  rounds up to multiples. [Bits](maths/bits.puck) masks, walks the set bits of a word and permutes, also the bits of a
+  square of 64 words, [Morton](maths/morton.puck) puts the cells of a grid in Z-order, and
   [Primes](maths/primes.puck) tests and factors 64 bits. [BigWords](maths/bigwords.puck) calculates with long numbers
   in the memory of its caller, and [BigIntegers](maths/bigintegers.puck) with signed ones as if they were small.
 - For bodies in a world, start with [Boxes](physics/boxes.puck). [Broadphase](physics/broadphase.puck) finds the pairs that
@@ -195,6 +213,7 @@ Which of two neighbours to take:
   [Shortages](trials/shortages.puck) refuses one request for memory after the other, to see what code says that runs short.
   [Hands](trials/hands.puck) are random players, each a replay by its seed; `puckc hand` plays a world with many of them.
   [Findings](trials/findings.puck) is what a compute pass found that checked a tick, for `capture` to tell.
+  [Tallies](trials/tallies.puck) counts what held and what did not, and writes the line that a program of trials ends with.
   A picture for debugging has to say its verdict beside its data: two people took two equal boards of 64 squares in
   `worlds/wilds` for different ones.
 - A [list](collections/lists.puck) for what is read in order, a [map](collections/maps.puck) for what is found by a
@@ -223,6 +242,11 @@ Which of two neighbours to take:
   rewind or a correction. Rows that will not come a second time go by `drop_step`, or `drop_from` for all from a step
   on.
 - [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
+  `lay_end_to_end` places groups of known sizes one behind the other, `holding` finds the run that holds an element, and
+  `group` of [Sorts](collections/sorts.puck) sorts the numbers of things into groups by a small key, by counting.
+- [PriorityQueues](collections/priorityqueues.puck) for what is taken by its urgency and not in the order it came: a
+  binary heap in a list, by a rule of the caller's. [DisjointSets](collections/disjointsets.puck) for numbers that are
+  joined into sets two at a time, and asked whether they are in one.
 - [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, which each
   reach the other and in what order such groups come, what is
   reached from some of them, the shortest way from one to another, how many edges away each is, and an order with each
@@ -273,7 +297,9 @@ Which of two neighbours to take:
   be missing. [HttpMessages](net/httpmessages.puck) reads the head of a request or a response for clients and servers of
   any kind, and refuses what two readers could understand in two ways. [JsonRpc](net/jsonrpc.puck) reads and writes the
   messages of JSON-RPC 2.0, also for a server that leaves out the version, and refuses a message in which a name stands
-  twice. Who writes a credential fills a
+  twice. [ContentFrames](net/contentframes.puck) has the head with `Content-Length` before each message of the Language
+  Server Protocol, and [Addresses](net/addresses.puck) reads and writes IPv4 addresses, with a port or without one. Who
+  writes a credential fills a
   [Grant](net/admissions.puck), keeps keys as [Secrets](net/secrets.puck), and has [Pkce](net/pkce.puck) and
   [Jwts](net/jwts.puck) for a sign-in.
 - [Cameras](pictures/cameras.puck) follow a body over ground, as state that a tick keeps, and project places for passes.

@@ -129,10 +129,6 @@ export fn rests_on(at: fixed64x2, block: Block) -> bool {
   return block.hi.y == at.y and block.lo.x < at.x + half and block.hi.x > at.x - half
 }
 
-fn towards(v: fixed64, to: fixed64, by: fixed64) -> fixed64 {
-  return if v < to then min(v + by, to) else max(v - by, to)
-}
-
 /// How she looks as she moves.
 export fn pose(of: Motion) -> Pose {
   if of.stands { return if of.is_low then .duck else if of.v.x == 0 then .still else .run }
@@ -183,7 +179,7 @@ fn go(own: &Motion, way: fixed64 in -1..=1, down: bool, holds: bool, presses: bo
     let to = way * (if own.is_low and own.stands then crawl else pace)
     if own.stands and own.v.x * to < 0 { own.v.x = 0 }
     let by = if not own.stands then steers else if to == 0 then stops else starts
-    own.v.x = towards(v = own.v.x, to = to, by = by)
+    own.v.x = Vectors.approach(from = own.v.x, to = to, by = by)
     if way > 0 { own.faces = 1 } else if way < 0 { own.faces = -1 }
   }
   let tallness = height(of = own)

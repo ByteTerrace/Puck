@@ -2,12 +2,14 @@
 /// of the editor, which knows nothing of names. What a name stands for is what the last whole check noted: one that it
 /// says nothing of has no colour but what the text alone gives it.
 module Tints
+import Files
 import Goals
 import Grammar
 import Lists
 import OpenTexts
 import Replies
 import TextChanges
+import Texts
 import Views
 
 const nowhere: u32 = greatest(u32)
@@ -43,7 +45,7 @@ export positional fn tokens(d: &OpenTexts.Desk, of: u32, within: Grammar.Span) -
     return true
   }
   let r = &d.shell()[0].room
-  let tree = unsafe { &OpenTexts.file_at(own.file)[0].tree }
+  let tree = unsafe { &Files.file_at(own.file)[0].tree }
   let count = length(tree.tokens.kinds)
   let all: &[Tint] = r.zeros(count)
   Views.fill(to = all, value = Tint(nothing, 0))
@@ -134,7 +136,7 @@ positional fn declared(tree: &Grammar.Tree, to: &[Tint]) {
 // What the last check found out of the names of the document [of].
 positional fn named(d: &OpenTexts.Desk, of: u32, to: &[Tint]) {
   let own = &d.document(of)[0] else { return }
-  let tree = unsafe { &OpenTexts.file_at(own.file)[0].tree }
+  let tree = unsafe { &Files.file_at(own.file)[0].tree }
   let r = &d.shell()[0].room
   let seen = stack(Lists.List(Seen))
   let all = stack(Lists.List(Goals.Known))
@@ -175,7 +177,7 @@ positional fn named(d: &OpenTexts.Desk, of: u32, to: &[Tint]) {
         if kind == .Error {
           let goal = stack(Goals.Goal)
           Goals.find_item(&d, own.program, home, one.name, "", &goal)
-          kind = if goal.is_there then unsafe { OpenTexts.file_at(goal.file)[0].tree.kind(goal.node) } else .File
+          kind = if goal.is_there then unsafe { Files.file_at(goal.file)[0].tree.kind(goal.node) } else .File
           r.push(&seen, Seen(home = home, name = one.name, kind = kind))
         }
         if one.member != "" {
@@ -198,7 +200,7 @@ positional fn named(d: &OpenTexts.Desk, of: u32, to: &[Tint]) {
     }
     let text = tree.tokens.text(sat(u32(k)))
     let first = text[0] else 0
-    if first < 'A' or first > 'Z' { continue }
+    if not Texts.is_capital(c = first) { continue }
     if any(for part in from.parts { part.name == text }) { to[k] = Tint(is_namespace, 0) }
   }
 }

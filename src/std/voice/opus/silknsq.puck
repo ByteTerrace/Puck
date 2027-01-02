@@ -29,29 +29,6 @@ export struct Sample {
   lpc_exc_q14: i32 = 0
 }
 
-positional fn noise_shape_quantizer_short_prediction(buf32: [i32], buf32_at: i32, coef16: [i16], order: i32) -> i32 {
-  var out: i32 = order >> 1
-  out = OpusMaths.smlawb(out, buf32[buf32_at], coef16[0]) else 0
-  out = OpusMaths.smlawb(out, buf32[buf32_at - 1], coef16[1]) else 0
-  out = OpusMaths.smlawb(out, buf32[buf32_at - 2], coef16[2]) else 0
-  out = OpusMaths.smlawb(out, buf32[buf32_at - 3], coef16[3]) else 0
-  out = OpusMaths.smlawb(out, buf32[buf32_at - 4], coef16[4]) else 0
-  out = OpusMaths.smlawb(out, buf32[buf32_at - 5], coef16[5]) else 0
-  out = OpusMaths.smlawb(out, buf32[buf32_at - 6], coef16[6]) else 0
-  out = OpusMaths.smlawb(out, buf32[buf32_at - 7], coef16[7]) else 0
-  out = OpusMaths.smlawb(out, buf32[buf32_at - 8], coef16[8]) else 0
-  out = OpusMaths.smlawb(out, buf32[buf32_at - 9], coef16[9]) else 0
-  if order == 16 {
-    out = OpusMaths.smlawb(out, buf32[buf32_at - 10], coef16[10]) else 0
-    out = OpusMaths.smlawb(out, buf32[buf32_at - 11], coef16[11]) else 0
-    out = OpusMaths.smlawb(out, buf32[buf32_at - 12], coef16[12]) else 0
-    out = OpusMaths.smlawb(out, buf32[buf32_at - 13], coef16[13]) else 0
-    out = OpusMaths.smlawb(out, buf32[buf32_at - 14], coef16[14]) else 0
-    out = OpusMaths.smlawb(out, buf32[buf32_at - 15], coef16[15]) else 0
-  }
-  return out
-}
-
 // I
 // I    Spectral tilt
 // I
@@ -76,19 +53,6 @@ positional fn nsq_noise_shape_feedback_loop(data0: [i32], data1: &[i32], coef: [
   data1[order - 1] = tmp1 else { return 0 }
   out = OpusMaths.smlawb(out, tmp1, coef[order - 1]) else 0
   out = wrap(out << 1)
-  return out
-}
-
-// The long-term prediction of one sample, by the five taps of [b_q14] and the five samples that end at [at].
-positional fn long_term_prediction(s_ltp_q15: [i32], at: i32, b_q14: [i16]) -> i32 {
-  // Unrolled loop
-  // Starting at 2 avoids a bias, since silk_SMLAWB() always rounds to -inf
-  var out: i32 = 2
-  out = OpusMaths.smlawb(out, s_ltp_q15[at], b_q14[0]) else 0
-  out = OpusMaths.smlawb(out, s_ltp_q15[at - 1], b_q14[1]) else 0
-  out = OpusMaths.smlawb(out, s_ltp_q15[at - 2], b_q14[2]) else 0
-  out = OpusMaths.smlawb(out, s_ltp_q15[at - 3], b_q14[3]) else 0
-  out = OpusMaths.smlawb(out, s_ltp_q15[at - 4], b_q14[4]) else 0
   return out
 }
 
@@ -161,16 +125,12 @@ positional fn candidates(r_q10: i32, offset_q10: i32, lambda_q10: i32) -> Candid
 
 // Which of the first [count] paths has cost the least so far, and of equals the first.
 positional fn cheapest(paths: [Path], count: i32) -> i32 {
-  var least: i32 = paths[0].rd_q10 else 0
-  var found: i32 = 0
-  for i in 1..count {
-    let is_cheaper = (paths[i].rd_q10 < least) else false
-    if is_cheaper {
-      least = paths[i].rd_q10 else 0
-      found = i
-    }
-  }
-  return found
+  return wrap(Views.least_position(
+    count = u64(max(count, 0)),
+    zero = 0i32,
+    key = (i) { paths[i].rd_q10 else greatest(i32) },
+  )
+      else 0)
 }
 
 /// I Architecture
@@ -322,18 +282,13 @@ positional fn noise_shape_quantizer(
   var ps_lpc_q14_at: i32 = 15
   for i in 0..length_ {
     // Generate dither
-    nsq.rand_seed = wrap(907633515 + nsq.rand_seed * 196314165)
+    nsq.rand_seed = SilkMaths.rand(nsq.rand_seed)
     // Short-term prediction
-    let lpc_pred_q10: i32 = noise_shape_quantizer_short_prediction(
-      nsq.s_lpc_q14,
-      ps_lpc_q14_at,
-      a_q12,
-      predict_lpcorder,
-    )
+    let lpc_pred_q10: i32 = SilkMaths.short_prediction(nsq.s_lpc_q14, ps_lpc_q14_at, a_q12, predict_lpcorder)
     var ltp_pred_q13: i32
     // Long-term prediction
     if signal_type == OpusSizes.type_voiced {
-      ltp_pred_q13 = long_term_prediction(s_ltp_q15, pred_lag_ptr_at, b_q14)
+      ltp_pred_q13 = SilkMaths.long_prediction(s_ltp_q15, pred_lag_ptr_at, b_q14, 0)
       wrap(pred_lag_ptr_at += 1)
     } else {
       ltp_pred_q13 = 0
@@ -727,7 +682,7 @@ positional fn noise_shape_quantizer_del_dec(
     // Long-term prediction
     if signal_type == OpusSizes.type_voiced {
       // Q13 -> Q14
-      ltp_pred_q14 = wrap(long_term_prediction(s_ltp_q15, pred_lag_ptr_at, b_q14) << 1)
+      ltp_pred_q14 = wrap(SilkMaths.long_prediction(s_ltp_q15, pred_lag_ptr_at, b_q14, 0) << 1)
       wrap(pred_lag_ptr_at += 1)
     } else {
       ltp_pred_q14 = 0
@@ -756,16 +711,11 @@ positional fn noise_shape_quantizer_del_dec(
       // Sample state
       let ps_ss = &ps_sample_state[k] else { return }
       // Generate dither
-      ps_dd.seed = wrap(907633515 + ps_dd.seed * 196314165)
+      ps_dd.seed = SilkMaths.rand(ps_dd.seed)
       // Pointer used in short term prediction and shaping
       let ps_lpc_q14_at: i32 = wrap(15 + i)
       // Short-term prediction
-      var lpc_pred_q14: i32 = noise_shape_quantizer_short_prediction(
-        ps_dd.s_lpc_q14,
-        ps_lpc_q14_at,
-        a_q12,
-        predict_lpcorder,
-      )
+      var lpc_pred_q14: i32 = SilkMaths.short_prediction(ps_dd.s_lpc_q14, ps_lpc_q14_at, a_q12, predict_lpcorder)
       // Q10 -> Q14
       lpc_pred_q14 = wrap(lpc_pred_q14 << 4)
       // Noise shape feedback
@@ -875,15 +825,13 @@ positional fn noise_shape_quantizer_del_dec(
     }
     let last_smple_idx: i32 = wrap(smpl_buf_idx[0] + decision_delay) % OpusSizes.decision_delay
     // Find winner
-    var rdmin_q10: i32 = ps_sample_state[0][0].rd_q10
-    var winner_ind: i32 = 0
-    for k in 1..n_states_delayed_decision {
-      let is_1 = (ps_sample_state[k][0].rd_q10 < rdmin_q10) else false
-      if is_1 {
-        rdmin_q10 = ps_sample_state[k][0].rd_q10 else 0
-        winner_ind = k
-      }
-    }
+    let cheapest_state: u64 = Views.least_position(
+      count = u64(max(n_states_delayed_decision, 0)),
+      zero = 0i32,
+      key = (k) { ps_sample_state[k][0].rd_q10 else greatest(i32) },
+    )
+        else 0
+    let winner_ind: i32 = wrap(cheapest_state)
     // Increase RD values of expired states
     let winner_rand_state: i32 = ps_del_dec[winner_ind].rand_state[last_smple_idx] else 0
     for k in 0..n_states_delayed_decision {
@@ -895,7 +843,7 @@ positional fn noise_shape_quantizer_del_dec(
     }
     // Find worst in first set and best in second set
     var rdmax_q10: i32 = ps_sample_state[0][0].rd_q10
-    rdmin_q10 = ps_sample_state[0][1].rd_q10
+    var rdmin_q10: i32 = ps_sample_state[0][1].rd_q10
     var rdmax_ind: i32 = 0
     var rdmin_ind: i32 = 0
     for k in 1..n_states_delayed_decision {

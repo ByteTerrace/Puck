@@ -1103,7 +1103,7 @@ positional fn skip(p: &Parser, place: u32 in 0..length(places)) {
   let meant = if place == in_module then nearest_item(p.word, "") else Spellings.nearest(p.word, words)
   // The name of a module begins with a capital, and no word of a world or a node does.
   let first = p.word[0] else 'a'
-  let bare = place >= in_world and meant == "" and first >= 'A' and first <= 'Z'
+  let bare = place >= in_world and meant == "" and Texts.is_capital(c = first)
   let named = p.word
   var level: i32 = 0
   while p.kind != .End bound Views.most {
@@ -1735,7 +1735,7 @@ positional fn lacks_name(p: &Parser) -> bool {
   let first = p.word[0] else { return false }
   // A vector such as `u32x4` goes by the kind of its lanes.
   let kind = first(for k in 1..length(p.word) where p.word[k] == 'x' { p.word[0..k] }) else p.word
-  return p.next == .Dot or (first >= 'A' and first <= 'Z') or Kinds.named(text = kind) != none
+  return p.next == .Dot or Texts.is_capital(c = first) or Kinds.named(text = kind) != none
 }
 
 // Parses a list of parameters. [within] says that it belongs to the type of a parameter, whose own list may close next.
@@ -1967,7 +1967,7 @@ positional fn muddle(p: &Parser, began: u32) {
   var to = p.at
   while to + 1 < p.count and not p.begins_line(wrap(to + 1)) bound Views.most { to += 1 }
   let one = Span(p.token(from).start, p.token(to).end)
-  if all(for it in p.muddled.used() { it != one }) { p.book.supply.push(&p.muddled, one) }
+  p.book.supply.push_new(&p.muddled, one)
 }
 
 positional fn while_statement(p: &Parser) {

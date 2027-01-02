@@ -68,8 +68,8 @@ positional fn guard(w: &WebDesk.Work, place: WebDesk.Slot, more: i64, bytes: u32
 
 // Reads the slots of the value [v] at the address [place] and [more] bytes.
 positional fn load_value(w: &WebDesk.Work, v: u32, place: WebDesk.Slot, more: i64) {
-  let type = w.value_type(v)
-  let step: i64 = type.kind.bytes() / WebDesk.parts(type.kind)
+  let type = w.body.type_of(v)
+  let step: i64 = type.kind.bytes() / type.kind.lane_words()
   guard(&w, place, more, type.kind.bytes() * type.lanes)
   if type.kind == .float16 { w.refuse("only shaders can read `float16`") }
   if WebDesk.is_packed(type) {
@@ -88,8 +88,8 @@ positional fn load_value(w: &WebDesk.Work, v: u32, place: WebDesk.Slot, more: i6
 }
 
 positional fn store_value(w: &WebDesk.Work, v: u32, place: WebDesk.Slot, more: i64) {
-  let type = w.value_type(v)
-  let step: i64 = type.kind.bytes() / WebDesk.parts(type.kind)
+  let type = w.body.type_of(v)
+  let step: i64 = type.kind.bytes() / type.kind.lane_words()
   guard(&w, place, more, type.kind.bytes() * type.lanes)
   if type.kind == .float16 { w.refuse("only shaders can write `float16`") }
   if WebDesk.is_packed(type) {
@@ -178,11 +178,11 @@ positional fn stack_room(w: &WebDesk.Work, step: Pir.Step) {
 // ---- calls
 
 positional fn get_all(w: &WebDesk.Work, v: u32) {
-  for k in 0..WebDesk.count_of(w.value_type(v)) { w.get(w.slot_of(v, k)) }
+  for k in 0..WebDesk.count_of(w.body.type_of(v)) { w.get(w.slot_of(v, k)) }
 }
 
 positional fn set_all(w: &WebDesk.Work, v: u32) {
-  let n = WebDesk.count_of(w.value_type(v))
+  let n = WebDesk.count_of(w.body.type_of(v))
   for k in 0..n { w.set(w.slot_of(v, wrap(n - 1 - k))) }
 }
 
@@ -350,7 +350,7 @@ positional fn open_switch(w: &WebDesk.Work, step: Pir.Step, k: u32) {
   }
   for _ in 0..=min(arms, Pir.most_ways) { w.begin(.block) }
   w.get(place)
-  if w.value_type(index).kind.bytes() == 8 {
+  if w.body.type_of(index).kind.bytes() == 8 {
     // A number past 32 bits is one of the others, also where a promise says that none comes.
     w.op(.i32_wrap_i64)
     w.word(wrap(i32(count)))
@@ -401,8 +401,8 @@ positional fn close_region(w: &WebDesk.Work, yielded: Pir.Step, k: u32) {
 // Gives the result of [step], which [WebDesk.shares], the slots of its operands.
 positional fn share(w: &WebDesk.Work, step: Pir.Step) {
   let v = step.results.at
-  let type = w.value_type(v)
-  let each = WebDesk.parts(type.kind)
+  let type = w.body.type_of(v)
+  let each = type.kind.lane_words()
   let first = w.operand(step, 0)
   let at = w.slots.count
   if step.op == .constant {
@@ -453,11 +453,11 @@ positional fn share(w: &WebDesk.Work, step: Pir.Step) {
 positional fn each_lane(w: &WebDesk.Work, step: Pir.Step) {
   let op = step.op
   let v = step.results.at
-  let type = w.value_type(v)
+  let type = w.body.type_of(v)
   let (a, b, c) = (w.operand(step, 0), w.operand(step, 1), w.operand(step, 2))
   if WebDesk.is_packed(type) and WebVectors.on_halves(&w, step) { return }
-  let from = w.value_type(a).kind
-  let other = w.value_type(b).kind
+  let from = w.body.type_of(a).kind
+  let other = w.body.type_of(b).kind
   let made: &[WebDesk.Slot] = w.room.zeros(if WebDesk.is_packed(type) then type.lanes else 0)
   for k in 0..length(made) { made[k] = w.scratch(WebDesk.type_of(type.kind)) }
   for k in 0..type.lanes {
@@ -496,7 +496,7 @@ positional fn each_lane(w: &WebDesk.Work, step: Pir.Step) {
 
 // Adds with a carry, and the like: the word, and whether it is past an end.
 positional fn carry(w: &WebDesk.Work, step: Pir.Step) {
-  let kind = w.value_type(w.operand(step, 0)).kind
+  let kind = w.body.type_of(w.operand(step, 0)).kind
   let signed = kind.has_sign()
   let x = w.lane_of(w.operand(step, 0), 0)
   let y = w.lane_of(w.operand(step, 1), 0)
@@ -539,13 +539,13 @@ positional fn carry(w: &WebDesk.Work, step: Pir.Step) {
 // A step on words that gives one or two, by a helper.
 positional fn by_help(w: &WebDesk.Work, step: Pir.Step, name: [u8]) {
   let v = step.results.at
-  let kind = w.value_type(v).kind
+  let kind = w.body.type_of(v).kind
   for k in 0..step.operands.count {
     let a = w.operand(step, k)
     if step.op == .checksum {
       w.get(w.slot_of(a, 0))
     } else {
-      w.get_long(w.slot_of(a, 0), w.value_type(a).kind)
+      w.get_long(w.slot_of(a, 0), w.body.type_of(a).kind)
     }
   }
   w.help(name)
@@ -556,7 +556,7 @@ positional fn by_help(w: &WebDesk.Work, step: Pir.Step, name: [u8]) {
 // Each lane as it points, by the sum of the squares of all.
 positional fn direct(w: &WebDesk.Work, step: Pir.Step) {
   let a = w.operand(step, 0)
-  let type = w.value_type(a)
+  let type = w.body.type_of(a)
   let low = w.scratch(.i64)
   let high = w.scratch(.i64)
   for k in 0..type.lanes {
@@ -584,7 +584,7 @@ positional fn direct(w: &WebDesk.Work, step: Pir.Step) {
 // What the other steps on lanes give, lane by lane.
 positional fn across(w: &WebDesk.Work, step: Pir.Step) {
   let a = w.operand(step, 0)
-  if WebDesk.is_packed(w.value_type(a)) {
+  if WebDesk.is_packed(w.body.type_of(a)) {
     WebVectors.across_packed(&w, step)
     return
   }
@@ -594,7 +594,7 @@ positional fn across(w: &WebDesk.Work, step: Pir.Step) {
   }
   if step.op.within(.lanes_and, .lanes_xor) {
     // A `u32x4` and an `i64x4` are a number for each lane here.
-    let from = w.value_type(a)
+    let from = w.body.type_of(a)
     let is_word = WebDesk.type_of(from.kind) == .i32
     let joins: WebRules.Op = if step.op == .lanes_and then (if is_word then .i32_and else .i64_and)
         else if step.op == .lanes_or then (if is_word then .i32_or else .i64_or)
@@ -612,7 +612,7 @@ positional fn across(w: &WebDesk.Work, step: Pir.Step) {
     w.refuse("this lane operation requires a 32-byte vector")
     return
   }
-  let from = w.value_type(a)
+  let from = w.body.type_of(a)
   let kind = from.kind
   let v = step.results.at
   let is_word = WebDesk.type_of(kind) == .i32
@@ -684,7 +684,7 @@ positional fn across(w: &WebDesk.Work, step: Pir.Step) {
 // Reads and writes a word in one step. Its address is a multiple of its size, or the page stops.
 positional fn exchange(w: &WebDesk.Work, step: Pir.Step) {
   let v = step.results.at
-  let is_word = WebDesk.type_of(w.value_type(v).kind) == .i32
+  let is_word = WebDesk.type_of(w.body.type_of(v).kind) == .i32
   get_place(&w, w.lane_of(w.operand(step, 0), 0).low, step.number)
   w.get(w.lane_of(w.operand(step, 1), 0).low)
   if step.op == .exchange_if { w.get(w.lane_of(w.operand(step, 2), 0).low) }
@@ -709,7 +709,7 @@ positional fn exchange(w: &WebDesk.Work, step: Pir.Step) {
 positional fn in_order(w: &WebDesk.Work, step: Pir.Step) {
   let reads = step.op == .load_acquire
   let v = if reads then step.results.at else w.operand(step, 1)
-  let bytes = w.value_type(v).kind.bytes()
+  let bytes = w.body.type_of(v).kind.bytes()
   get_place(&w, w.lane_of(w.operand(step, 0), 0).low, step.number)
   if not reads { w.get(w.lane_of(v, 0).low) }
   let op: WebRules.Op = if bytes == 1 then (if reads then .i32_atomic_load8_u else .i32_atomic_store8)
@@ -732,7 +732,7 @@ positional fn shared(w: &WebDesk.Work, op: WebRules.Op, is_word: bool, more: u64
 // for all turns, but for an atomic instruction. That one stops at an address that is no multiple of the size, where a
 // plain one reads.
 positional fn load_again(w: &WebDesk.Work, v: u32, place: WebDesk.Slot, more: i64) {
-  let is_word = WebDesk.type_of(w.value_type(v).kind) == .i32
+  let is_word = WebDesk.type_of(w.body.type_of(v).kind) == .i32
   let at = w.scratch(.i64)
   w.get(place)
   w.long(more)
@@ -798,7 +798,7 @@ positional fn bit_matrix_step(w: &WebDesk.Work, step: Pir.Step) {
   let a = w.operand(step, 0)
   let b = w.operand(step, 1)
   let v = step.results.at
-  if not WebDesk.is_packed(w.value_type(a)) {
+  if not WebDesk.is_packed(w.body.type_of(a)) {
     bit_matrix_word(&w, w.slot_of(a, 0), w.slot_of(b, 0), w.slot_of(v, 0))
     return
   }
@@ -872,7 +872,7 @@ positional fn take(w: &WebDesk.Work, step: Pir.Step, k: u32) {
     }
     root {
       // That of 128 bits has 64.
-      if w.value_type(w.operand(step, 0)).kind.bytes() == 16 {
+      if w.body.type_of(w.operand(step, 0)).kind.bytes() == 16 {
         by_whole(&w, step, "near_root")
       } else {
         each_lane(&w, step)
@@ -919,7 +919,7 @@ positional fn take(w: &WebDesk.Work, step: Pir.Step, k: u32) {
     lookup {
       let place = w.scratch(.i64)
       get_address(&w, step.symbol)
-      go_to_element(&w, w.operand(step, 0), w.value_type(step.results.at).kind.bytes(), place)
+      go_to_element(&w, w.operand(step, 0), w.body.type_of(step.results.at).kind.bytes(), place)
       load_value(&w, step.results.at, place, 0)
     }
     fault {
@@ -938,7 +938,7 @@ positional fn take(w: &WebDesk.Work, step: Pir.Step, k: u32) {
     }
     add_carry, subtract_borrow, multiply_carry { carry(&w, step) }
     multiply_wide {
-      by_help(&w, step, if w.value_type(w.operand(step, 0)).kind.has_sign() then "mul_wide_s" else "mul_wide")
+      by_help(&w, step, if w.body.type_of(w.operand(step, 0)).kind.has_sign() then "mul_wide_s" else "mul_wide")
     }
     multiply_carryless { by_help(&w, step, "clmul") }
     deposit { by_help(&w, step, "deposit") }
@@ -991,7 +991,7 @@ positional fn take(w: &WebDesk.Work, step: Pir.Step, k: u32) {
 positional fn squeeze(w: &WebDesk.Work, step: Pir.Step) {
   let a = w.operand(step, 0)
   let mask = w.operand(step, 1)
-  let type = w.value_type(a)
+  let type = w.body.type_of(a)
   if not WebDesk.is_packed(type) {
     w.refuse("this lane operation requires a 32-byte vector")
     return
@@ -999,7 +999,7 @@ positional fn squeeze(w: &WebDesk.Work, step: Pir.Step) {
   let bytes = type.kind.bytes()
   let lanes: u32 = 8 / clamp(bytes, 1, 8)
   let which = w.lane_of(mask, 0).low
-  let which_kind = w.value_type(mask).kind
+  let which_kind = w.body.type_of(mask).kind
   let out = stack([WebDesk.Slot; 4])
   for j in 0..4 {
     out[j] = w.scratch(.i64)
@@ -1100,7 +1100,7 @@ positional fn leave(w: &WebDesk.Work, step: Pir.Step) {
 positional fn read(w: &WebDesk.Work, step: Pir.Step) {
   let v = step.results.at
   let place = w.lane_of(w.operand(step, 0), 0).low
-  let type = w.value_type(v)
+  let type = w.body.type_of(v)
   let is_word = type.lanes == 1 and (type.kind == .u32 or type.kind == .u64)
   if is_word and w.has_atomics and w.waits != 0 and step.traits & .loose != .loose {
     load_again(&w, v, place, step.number)
@@ -1111,7 +1111,7 @@ positional fn read(w: &WebDesk.Work, step: Pir.Step) {
 
 // Sets [to] to the address on the stack and [each] times the number [of] bytes.
 positional fn go_to_element(w: &WebDesk.Work, of: u32, each: i64, to: WebDesk.Slot) {
-  w.get_long(w.slot_of(of, 0), w.value_type(of).kind)
+  w.get_long(w.slot_of(of, 0), w.body.type_of(of).kind)
   if each != 1 {
     w.long(each)
     w.op(.i64_mul)
@@ -1123,7 +1123,7 @@ positional fn go_to_element(w: &WebDesk.Work, of: u32, each: i64, to: WebDesk.Sl
 // Sets the result of [step] to zero.
 positional fn set_nothing(w: &WebDesk.Work, step: Pir.Step) {
   let v = step.results.at
-  for i in 0..WebDesk.count_of(w.value_type(v)) {
+  for i in 0..WebDesk.count_of(w.body.type_of(v)) {
     let to = w.slot_of(v, i)
     w.get(WebDesk.Slot(type = to.type, known = true))
     w.set(to)
@@ -1143,7 +1143,7 @@ export positional fn write(w: &WebDesk.Work, f: Pir.Function, body: &Pir.Body, t
   w.body = body
   w.prepare()
   for v in 0..f.params.count {
-    let type = w.value_type(v)
+    let type = w.body.type_of(v)
     let of = WebDesk.number_of(type)
     WebDesk.put_at(w.at, v, w.slots.count)
     w.owned[v] = true else { break }
@@ -1189,7 +1189,7 @@ export positional fn write(w: &WebDesk.Work, f: Pir.Function, body: &Pir.Body, t
   WebFolds.fold(&w.room, w.code.used(), w.takes, w.locals.used(), w.taken.used(), effects, shapes, hints, &frame, &all)
   w.locals = frame.locals
   w.frame = frame.bytes
-  WebBytes.text(&w.room, &to, all.used())
+  w.room.push_counted(&to, all.used())
 }
 
 // The switch hands both results straight to the outer branch. The other branch reverses them, so its yield must

@@ -50,11 +50,6 @@ positional fn joined(a: [u8], b: [u8; 10], to: &[u8; 33]) -> [u8] {
   return to[0..count + 10]
 }
 
-// The number with the high byte first in [count] bytes.
-positional fn put(value: u64, count: u32 in 0..=8, to: &[u8]) {
-  for i in 0..count { to[i] = u8((value >> (8 * (count - 1 - i))) & 255) else { return } }
-}
-
 positional fn bytes_for(value: u64) -> u32 in 1..=8 { return max((71 - lzcnt(value)) / 8, 1) }
 
 // Writes the header (§4.3) and returns its length.
@@ -68,11 +63,11 @@ positional fn put_header(kid: u64, count: u64, to: &[u8; 17]) -> u32 in 1..=17 {
   to[0] = u8((high | low) & 255)
   var at: u32 in 1..=17 = 1
   if is_long_kid {
-    put(kid, k, &to[1..])
+    Views.write_big_number(&to, 1, k, kid)
     at = 1 + k
   }
   if is_long_count {
-    put(count, c, &to[at..])
+    Views.write_big_number(&to, at, c, count)
     at = min(at + c, 17)
   }
   return at
@@ -87,10 +82,8 @@ export positional fn read_header(frame: [u8]) -> Header {
   let k: u32 = if first & 0x80 != 0 then ((first >> 4) & 7) + 1 else 0
   let c: u32 = if first & 8 != 0 then (first & 7) + 1 else 0
   if length(frame) < u64(1 + k + c) { return Header() }
-  var kid: u64 = if k == 0 then (first >> 4) & 7 else 0
-  var count: u64 = if c == 0 then first & 7 else 0
-  for i in 0..k { kid = (kid << 8) | frame[1 + i] else { return Header() } }
-  for i in 0..c { count = (count << 8) | frame[1 + k + i] else { return Header() } }
+  let kid: u64 = if k == 0 then u64((first >> 4) & 7) else Views.read_big_number(frame, 1, k, 0u64)
+  let count: u64 = if c == 0 then u64(first & 7) else Views.read_big_number(frame, 1 + k, c, 0u64)
   return Header(kid = kid, count = count, size = min(1 + k + c, 17))
 }
 

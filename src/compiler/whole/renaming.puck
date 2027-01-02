@@ -18,6 +18,7 @@ import Shell
 import Supplies
 import Symbols
 import Texts
+import Views
 
 const nowhere: u32 = Grammar.nowhere
 
@@ -91,7 +92,7 @@ positional fn prepared(
   let first = stack(Lists.List([u8]))
   for one in wanted.used() {
     let there = spot(&w, one.name)
-    let last = if there.page == nowhere then Refactors.last_word(one.name) else there.word
+    let last = if there.page == nowhere then Texts.last_part(one.name, '.') else there.word
     for word in stack([last, one.now]) { t.room.push(&first, word) }
   }
   let near = w.names.having(&m, first.used())
@@ -311,11 +312,8 @@ positional fn spot(w: &Refactors.Work, asked: [u8]) -> Spot {
   if not Texts.ends_with(text = file, end = ".puck") { return Spot() }
   let line = Texts.parse_u64(text = asked[first + 1..second]) else 0
   let column = Texts.parse_u64(text = asked[second + 1..]) else 0
-  let path: &[u8] = w.names.now.table.room.zeros(length(file))
-  for k in 0..length(path) {
-    let c = file[k] else ' '
-    path[k] = if c == '\\' then '/' else c
-  }
+  let path = w.names.now.table.room.copy(file)
+  Views.replace(items = path, value = '\\', with = '/')
   for k in 0..w.names.now.table.pages.count {
     let source = w.names.now.table.sources.get(Refactors.page(&w, k).source) else { continue }
     if not Texts.ends_with(text = source.path, end = path) { continue }
@@ -474,7 +472,7 @@ positional fn prepare(
   let there = spot(&w, asked.name)
   // What can be meant ends with the last word of it.
   let near = stack(Lists.List(Symbols.Name))
-  let last = Refactors.last_word(asked.name)
+  let last = Texts.last_part(asked.name, '.')
   for n in every { if last_of(&w, n) == last { room.push(&near, n) } }
   if there.page != nowhere {
     if not w.names.gather_all(&m, stack([there.page]), stack([there.word])) { return .failed }
@@ -887,12 +885,7 @@ positional fn put_module(w: &Refactors.Work, every: [Symbols.Name], was: [u8], n
 // ---- Files
 
 positional fn file_of(w: &Refactors.Work, module: [u8]) -> [u8] {
-  let made: &[u8] = w.names.now.table.room.zeros(length(module))
-  for k in 0..length(made) {
-    let c = module[k] else ' '
-    made[k] = Texts.lowercase(c = c)
-  }
-  return w.names.now.table.room.joined([made, ".puck"])
+  return w.names.now.table.room.joined([w.names.now.table.room.lowercased(module), ".puck"])
 }
 
 // Has the file of a module that is alone in it, under its name, get the new one.
@@ -1068,7 +1061,7 @@ positional fn names_module(text: [u8], module: [u8], declared: [[u8]]) -> bool {
     let at = Texts.find_word(text = text, word = module, from = from) else { return false }
     let after = at + length(module)
     if (text[after..after + 1] else "") == "." {
-      let name = Refactors.word_at(text, after + 1)
+      let name = Texts.name_at(text, after + 1)
       if any(for one in declared { one == name }) { return true }
     }
     from = at + 1

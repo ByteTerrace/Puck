@@ -118,11 +118,11 @@ positional fn decoded(text: [u8], room: &Supplies.Supply) -> [u8]? {
 
 positional fn number_of(name: [u8]) -> u32 {
   if length(name) > 9 { return 0 }
-  if Texts.starts_with(text = name, front = "#x") {
-    return u32(Texts.parse_hexadecimal(text = name[2..] else "") else 0) else 0
+  if let digits = Texts.without_start(text = name, front = "#x") {
+    return u32(Texts.parse_hexadecimal(text = digits) else 0) else 0
   }
-  if Texts.starts_with(text = name, front = "#") {
-    return u32(Texts.parse_digits(text = name[1..] else "") else 0) else 0
+  if let digits = Texts.without_start(text = name, front = "#") {
+    return u32(Texts.parse_digits(text = digits) else 0) else 0
   }
   return 0
 }

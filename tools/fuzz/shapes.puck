@@ -14,7 +14,7 @@ export struct Seen { shapes: [[u8]] found: u32 = 0 }
 export positional fn look(seen: &Seen, text: [u8]) {
   for i: u32 in 0..u32(min(length(seen.shapes), bits(u32))) {
     let own = 1u32 << i
-    if seen.found & own == 0 and Texts.find(text = text, part = seen.shapes[i]) != none {
+    if seen.found & own == 0 and Texts.contains(text = text, part = seen.shapes[i]) {
       seen.found = seen.found | own
     }
   }
@@ -43,7 +43,7 @@ export positional fn all_come(
     room.open(&arena.source)
     d.begin(room, 1, k)
     let text = stack(Lists.List(u8))
-    draw(&d, &room, &text)
+    draw(d = &d, room = &room, to = &text)
     look(&seen, text.used())
   }
   return has_all(&seen)

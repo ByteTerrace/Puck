@@ -157,8 +157,7 @@ export positional fn failed(
 export positional fn says_cut_off(s: &Subjects.Subject, from: u32, cuts: Proven.Cuts) {
   let digits = stack([u8; Texts.longest_number])
   if cuts & .joined != .none {
-    notes(
-      &s,
+    s.book.adds_notes(
       from,
       s.kept.joined([
         "The search for what is known was cut off at a depth of ",
@@ -168,8 +167,7 @@ export positional fn says_cut_off(s: &Subjects.Subject, from: u32, cuts: Proven.
     )
   }
   if cuts & .spent != .none {
-    notes(
-      &s,
+    s.book.adds_notes(
       from,
       s.kept.joined([
         "The search for what is known was cut off after ",
@@ -179,8 +177,7 @@ export positional fn says_cut_off(s: &Subjects.Subject, from: u32, cuts: Proven.
     )
   }
   if cuts & .choices != .none {
-    notes(
-      &s,
+    s.book.adds_notes(
       from,
       s.kept.joined([
         "The search for what is known was cut off: only the last ",
@@ -188,15 +185,6 @@ export positional fn says_cut_off(s: &Subjects.Subject, from: u32, cuts: Proven.
         " choices were asked again, so more may be true than was found"
       ]),
     )
-  }
-}
-
-// Puts the note [say] behind each mistake from [from] on that is no remark.
-positional fn notes(s: &Subjects.Subject, from: u32, say: [u8]) {
-  let mistakes = s.book.mistakes.used()
-  for nth in u64(from)..length(mistakes) {
-    let one = mistakes[nth] else { break }
-    if not Said.remarks(one) { s.book.adds_note(nth, say) }
   }
 }
 

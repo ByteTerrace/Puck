@@ -115,10 +115,6 @@ positional fn set(s: &Settings, key: [u8], value: [u8]) {
   if key == "timestamp" { s.timestamp = value }
 }
 
-positional fn variable(m: &Program.Program, name: [u8]) -> [u8] {
-  return m.environment.variable(name, &m.room, stack(SystemErrors.Failure)) else ""
-}
-
 // [text] with the values of the variables that it names as `%NAME%`. An unknown one stays as it is.
 positional fn expanded(m: &Program.Program, text: [u8]) -> [u8] {
   let to = stack(Lists.List(u8))
@@ -132,7 +128,7 @@ positional fn expanded(m: &Program.Program, text: [u8]) -> [u8] {
       r.rest = rest
       break
     }
-    let value = variable(&m, name)
+    let value = m.environment.variable_or_empty(name, &m.room)
     if value == "" {
       m.room.push_all(&to, "%")
       m.room.push_all(&to, name)
@@ -148,7 +144,7 @@ positional fn expanded(m: &Program.Program, text: [u8]) -> [u8] {
 // A path for a file with [end] that nobody else has and nobody can guess, or an empty text once it said that there is
 // none.
 positional fn draft(m: &Program.Program, name: [u8], end: [u8]) -> [u8] {
-  let own = variable(&m, "TEMP")
+  let own = m.environment.variable_or_empty("TEMP", &m.room)
   let bytes = stack([u8; 16])
   let made = drawn_name(&m.room, bytes, end, () { Environment.random(bytes, stack(SystemErrors.Failure)) })
   if made == "" {
@@ -228,13 +224,13 @@ positional fn signed(m: &Program.Program, name: [u8], program: [u8], by: &Settin
     m.room.push(&words, if by.thumbprint != "" then by.thumbprint else by.certificate)
   }
   m.room.push(&words, path)
-  let said = stack(Lists.List(u8))
   let order = Children.Order(path = by.tool, output = .pipe, errors = .pipe)
-  let end = Children.run(order, words.used(), Children.Within(), &m.room, &said, &why) else {
+  let got = Children.output(order, words.used(), Children.Within(), &m.room, &why)
+  let end = got.end else {
     return failed(name, "cannot run SignTool: ", m.reason(&why))
   }
   // Also 2 is a failure: SignTool warns with it that there is no time stamp.
-  if end.code != 0 { return failed(name, "REL28 SignTool failed and said:\n", said.used()) }
+  if end.code != 0 { return failed(name, "REL28 SignTool failed and said:\n", got.text) }
   let now = read_back(&m, path, &why) else { return failed(name, "cannot read the signed program: ", m.reason(&why)) }
   let told = stack(Texts.Writer)
   let bare = Pefile.stamp(file = now, version = "", text = "", from = &m.room.from, told = &told) else {
@@ -296,7 +292,7 @@ positional fn trust(m: &Program.Program, path: [u8]) -> u32 {
   let verify = unsafe { Os.symbol(library = "wintrust.dll", name = "WinVerifyTrust") }
   if unsafe { verify == null } { return nothing }
   let units: &[u16] = m.room.zeros(length(path) + 1)
-  let _ = Utf16.from_utf8(text = path, to = &units) else { return nothing }
+  let _ = Utf16.terminated(text = path, to = &units) else { return nothing }
   let file = stack(TrustFile)
   file.bytes = size(TrustFile)
   unsafe { file.path = address(units) }

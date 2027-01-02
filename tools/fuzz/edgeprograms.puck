@@ -128,8 +128,7 @@ positional fn draw_number(p: &Program) -> u64 {
   if q == 5 { return lowest(&p) }
   if q == 6 { return cut(&p, wrap(0 - u64(1 + p.drawn.below(4)))) }
   if q < 9 { return cut(&p, u64(p.drawn.below(100))) }
-  let high = p.drawn.word()
-  return cut(&p, (u64(high) << 32) | u64(p.drawn.word()))
+  return cut(&p, p.drawn.long_word())
 }
 
 // ---- Values
@@ -430,7 +429,7 @@ positional fn are_so(p: &Program, one: Step) -> bool {
 
 // ---- Steps
 
-positional fn indent(p: &Program, level: u32) { for _ in 0..1 + min(level, 6) { p.room.push_all(&p.body, "  ") } }
+positional fn indent(p: &Program, level: u32) { p.room.push_repeated(&p.body, ' ', u64(2 * (1 + min(level, 6)))) }
 
 positional fn draw_steps(p: &Program, count: u32 in 0..=6, level: u32 in 0..=3) depth 12
     - level
@@ -791,7 +790,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   }
   p.is_far = not p.drawn.is_so(25)
   p.room.push_all(&p.sheet, "/// Drawn by tools/fuzz.\nmodule Made\n")
-  for _ in 0..params { p.room.push(&p.values, Value(least = lowest(&p), most = highest(&p))) }
+  p.room.push_repeated(&p.values, Value(least = lowest(&p), most = highest(&p)), u64(params))
   for _ in 0..2 + p.drawn.below(5) { draw_value(&p) }
   draw_steps(&p, 2 + p.drawn.below(4), 0)
   write_head(&p, "fn all")

@@ -12,6 +12,7 @@ import Arm64Instructions
 import Arm64Moves
 import IdLists
 import IdMaps
+import Integers
 import Lir
 import Lists
 import Shuffles
@@ -195,7 +196,7 @@ positional fn key(s: Spot) -> u64 {
   if s.at == .vector { return vector_mark | u64(s.reg) }
   if s.at != .memory { return 0 }
   let down: u64 = wrap(s.off)
-  return slot_mark | (u64(s.reg) << 32) | (down & 0xFFFFFFFF)
+  return slot_mark | Integers.u64_of(high = s.reg, low = wrap(down))
 }
 
 /// Makes all the moves of [list] at once: each reads what was there before any of them, in the order of [Shuffles].

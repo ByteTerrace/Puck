@@ -53,7 +53,7 @@ export positional fn place_of(m: &Program.Program, store: [u8], id: [u8]) -> Pla
 export positional fn is_name(name: [u8]) -> bool {
   let first = name[0] else { return false }
   return length(name) <= 64 and Texts.is_word_byte(c = first) and all(for c in name {
-        (Texts.is_letter(c = c) and c == Texts.lowercase(c = c)) or Texts.is_digit(c = c) or c == '-'
+        Texts.is_small(c = c) or Texts.is_digit(c = c) or c == '-'
       })
 }
 
@@ -287,18 +287,12 @@ export positional fn texts_of(m: &Program.Program, p: Place, numbers: [u32]) -> 
 /// The system that this runs on, as a record of a process names it.
 export fn own_system() -> [u8] { return if Environment.is_windows() then "win" else "linux" }
 
-/// Whether [process] runs, and not a later one that has its number.
-export positional fn runs(process: Children.Process) -> bool {
-  let now = Children.at(process.number) else { return false }
-  return now == process
-}
-
 /// Whether the process that is written down in the file [name] of the turn lives. One of another system is not asked.
 positional fn is_alive(m: &Program.Program, p: Place, turn: u32, name: [u8]) -> bool {
   let own = stack(Records.Process)
   return read_process(&m, p, turn, name, &own)
       and own.system == own_system()
-      and runs(Children.Process(number = own.process, started = own.started))
+      and Children.runs(Children.Process(number = own.process, started = own.started))
 }
 
 /// Ends the process that is written down there, if it is still that one.
@@ -349,7 +343,7 @@ positional fn tail(m: &Program.Program, path: [u8], count: u64) -> [u8] {
   let text = Texts.trimmed(FileSystem.read_whole(path, &m.room, stack(SystemErrors.Failure)) else "")
   let from = sat(length(text) - count)
   let own = m.room.copy(JsonSupplies.as_text(text[from..], &m.room))
-  Readings.blank_controls(&own)
+  Texts.blank_controls(&own)
   return own
 }
 

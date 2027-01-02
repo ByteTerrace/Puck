@@ -869,16 +869,10 @@ const game_text: [u8] = file("eclipse.puck")
 const field_text: [u8] = file("field.puck")
 const table_text: [u8] = file("table.puck")
 const cushion_text: [u8] = file("cushions.puck")
-fn stamp(text: [u8]) -> u64 {
-  var x = Fnv.start
-  for b in text { x = Fnv.word(hash = x, word = b) }
-  return x
-}
-
-const game_key = stamp(text = game_text)
-const table_key = stamp(text = table_text)
-const field_key = stamp(text = field_text)
-const rubber_key = stamp(text = cushion_text)
+const game_key = Fnv.bytes(hash = Fnv.start, data = game_text)
+const table_key = Fnv.bytes(hash = Fnv.start, data = table_text)
+const field_key = Fnv.bytes(hash = Fnv.start, data = field_text)
+const rubber_key = Fnv.bytes(hash = Fnv.start, data = cushion_text)
 export const rules: u64 = game_key ^ rotl(table_key, 14) ^ field_key ^ rubber_key
 
 tick {

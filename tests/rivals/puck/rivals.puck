@@ -906,14 +906,14 @@ unsafe fn command(start: ptr) -> u32 {
   let h = stack(Harness(quick = false, clock = false, only = ""))
   var i: u64 = 0
   while i < words.count bound 16 {
-    let word = (words.used()[i] else Environment.Argument()).text
+    let word = Environment.word(words.used(), i)
     if word == "--quick" {
       h.quick = true
     } else if word == "--clock" {
       h.clock = true
     } else if word == "--only" {
       i += 1
-      h.only = (words.used()[i] else Environment.Argument()).text
+      h.only = Environment.word(words.used(), i)
     } else {
       Console.write_error("rivals [--quick] [--clock] [--only <start of a name>]\n")
       return p.end(2)

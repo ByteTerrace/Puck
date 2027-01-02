@@ -6,6 +6,7 @@
 module CourtGhosts
 import Bounces
 import CourtWindow
+import Cameras
 
 input court: Court
 
@@ -93,7 +94,7 @@ pass frames: graphics(screen) {
     let middle = (float32(k % Court.columns) * 1.9 - 14.25, float32(k / Court.columns) * 0.9 - 7.6)
     let p = CourtWindow.square[i] * (0.95, 0.45)
     let near = 1 - clamp(float32(when - clock) / 60, 0, 1)
-    return (CourtWindow.on_screen(p = middle + p, size = screen_size), p, 0.6 + 0.4 * near)
+    return (Cameras.fitted(middle + p, (32, 18), screen_size), p, 0.6 + 0.4 * near)
   }
   fragment(p: float32x2, much: float32) -> color0 {
     // Ink under the luminous wire keeps it legible on bright glass.
@@ -115,7 +116,7 @@ pass rings: graphics(screen, blend = add) {
     let spot = shown(now[k])
     if spot.x > 50 { return ((2, 2, 0, 1), (0, 0)) }
     let p = CourtWindow.square[i] * 0.6
-    return (CourtWindow.on_screen(p = spot + p, size = screen_size), p)
+    return (Cameras.fitted(spot + p, (32, 18), screen_size), p)
   }
   fragment(p: float32x2) -> color0 {
     let r = sqrt(sum(p * p))

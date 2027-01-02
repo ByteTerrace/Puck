@@ -8,11 +8,6 @@ import Cars
 import Cameras
 import Vectors
 
-export positional fn unit3(a: float32x3) -> float32x3 { return a / max(Vectors.magnitude(v = a), 0.00001) }
-
-export positional fn unit2(a: float32x2) -> float32x2 { return a / max(Vectors.magnitude(v = a), 0.00001) }
-export positional fn mix1(a: float32, b: float32, t: float32) -> float32 { return a + (b - a) * t }
-
 /// What a vertex stage returns for a triangle that is not to be seen.
 export const none_at: float32x4 = (2, 2, 0, 1)
 
@@ -54,11 +49,6 @@ export positional fn ink_at(deep: float32) -> float32 { return clamp(deep * 0.00
 export positional fn square(i: u32) -> u32x2 in 0..=1 {
   return match i { 0 { (0, 0) } 1 { (1, 0) } 2 { (1, 1) } 3 { (0, 0) } 4 { (1, 1) } else { (0, 1) } }
 }
-/// The corners of a plane before the eye, from -1 to 1.
-export positional fn flat(i: u32) -> float32x2 {
-  let q = square(i % 6)
-  return (float32(q.x) * 2 - 1, float32(q.y) * 2 - 1)
-}
 
 // ---- Boxes
 
@@ -70,8 +60,8 @@ positional fn box_point(half: float32x3, top: float32x2, cut: float32, seg: u32,
   let z = if ring == 0 then -half.z else if ring == 1 then -half.z + cut else if ring == 2 then half.z - cut else half.z
   let part = clamp((z / max(half.z, 0.001) + 1) * 0.5, 0, 1)
   let less = if is_in then cut * 0.9 else 0
-  let x = max(half.x * mix1(1, top.x, part) - less, 0.001)
-  let y = max(half.y * mix1(1, top.y, part) - less, 0.001)
+  let x = max(half.x * Vectors.lerp(a = 1, b = top.x, t = part) - less, 0.001)
+  let y = max(half.y * Vectors.lerp(a = 1, b = top.y, t = part) - less, 0.001)
   let c = min(cut * 1.3, min(x, y) * 0.9)
   let k = seg % 8
   let _ = high
@@ -113,7 +103,7 @@ export positional fn box_corner(half: float32x3, top: float32x2, i: u32) -> Corn
   let k = i % 3
   return Corner(
     at = if k == 0 then a else if k == 1 then b else c,
-    normal = unit3(Vectors.cross3(a = b - a, b = c - a)),
+    normal = Vectors.unit_or_short(v = Vectors.cross3(a = b - a, b = c - a), least = 0.00001),
     on = a,
   )
 }
@@ -194,14 +184,14 @@ export positional fn round_corner(half: float32, radius: float32x2, along: u32, 
   let from = outline(shape, strip)
   let to = outline(shape, strip + 1)
   let wide = (
-    from.y * (if shape == 3 then radius.y else mix1(radius.x, radius.y, from.x * 0.5 + 0.5)),
-    to.y * (if shape == 3 then radius.y else mix1(radius.x, radius.y, to.x * 0.5 + 0.5))
+    from.y * (if shape == 3 then radius.y else Vectors.lerp(a = radius.x, b = radius.y, t = from.x * 0.5 + 0.5)),
+    to.y * (if shape == 3 then radius.y else Vectors.lerp(a = radius.x, b = radius.y, t = to.x * 0.5 + 0.5))
   )
   let turn = float32((seg + q.x) % round_sides) / float32(u32(round_sides))
   let ring: float32x2 = (cos_turns(turn), sin_turns(turn))
   let r = if q.y == 1 then wide.y else wide.x
   let t = (if q.y == 1 then to.x else from.x) * half
-  let slope = unit2(((to.x - from.x) * half, wide.y - wide.x))
+  let slope = Vectors.unit_or_short(v = ((to.x - from.x) * half, wide.y - wide.x), least = 0.00001)
   var p: float32x3 = (ring.x * r, ring.y * r, t)
   var n: float32x3 = (ring.x * slope.x, ring.y * slope.x, -slope.y)
   let mid = (float32(seg) + 0.5) / float32(u32(round_sides))
@@ -244,7 +234,7 @@ export positional fn wheel_corner(more: float32, spin: float32, outward: float32
   let q = square(i % 6)
   let from = tread(strip)
   let to = tread(strip + 1)
-  let slope = unit2(to - from)
+  let slope = Vectors.unit_or_short(v = to - from, least = 0.00001)
   let here = if q.y == 1 then to else from
   let part = (float32(seg) + float32(q.x)) / float32(u32(wheel_sides))
   let ring: float32x2 = (cos_turns(part - spin), sin_turns(part - spin))
@@ -268,9 +258,11 @@ export const bar_corners = bar_sides * 12
 
 /// Corner [i] of [bar_corners] of a bar with six sides.
 export positional fn bar_corner(a: float32x3, b: float32x3, radius: float32x2, i: u32) -> Corner {
-  let way = unit3(b - a)
-  let side = unit3(if abs(way.z) > 0.9 then Vectors.cross3(a = way, b = (1, 0, 0))
-      else Vectors.cross3(a = way, b = (0, 0, 1)))
+  let way = Vectors.unit_or_short(v = b - a, least = 0.00001)
+  let side = Vectors.unit_or_short(
+    v = if abs(way.z) > 0.9 then Vectors.cross3(a = way, b = (1, 0, 0)) else Vectors.cross3(a = way, b = (0, 0, 1)),
+    least = 0.00001,
+  )
   let up = Vectors.cross3(a = side, b = way)
   if i < bar_sides * 6 {
     let q = square(i % 6)
@@ -308,8 +300,8 @@ export positional fn stone_corner(radius: float32, tall: float32, twist: float32
   let b = stone_point(radius, tall, twist, if k < 3 then 1 else 0, t)
   let c = stone_point(radius, tall, twist, if k < 3 then 1 else 0, t + 1)
   let d = stone_point(radius, tall, twist, 1, t + 1)
-  let n = if k < 3 or k < 6 then unit3(Vectors.cross3(a = b - a, b = c - a))
-      else unit3(Vectors.cross3(a = c - a, b = d - a))
+  let n = if k < 3 or k < 6 then Vectors.unit_or_short(v = Vectors.cross3(a = b - a, b = c - a), least = 0.00001)
+      else Vectors.unit_or_short(v = Vectors.cross3(a = c - a, b = d - a), least = 0.00001)
   let out = if n.z < 0 then -n else n
   let p = match k { 0 { a } 1 { b } 2 { c } 3 { a } 4 { b } 5 { c } 6 { a } 7 { c } else { d } }
   return Corner(at = p, normal = out, on = p)

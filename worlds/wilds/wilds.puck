@@ -42,6 +42,7 @@ import Histories
 import Land
 import Lattices
 import Noise
+import Paints
 import UndoLogs
 import Pcg32
 import Perlin
@@ -53,6 +54,7 @@ import Cellular
 import Weights
 import Cels
 import Vectors
+import Wraps
 
 const across = Rivers.across
 const last = across - 1
@@ -223,14 +225,9 @@ const float_unit = 1.0 / 65536
 const no_cell: u32 = 0xFFFFFFFF
 
 // Back onto the map from beyond its edge.
-positional fn around(x: fixed64) -> fixed64 { return Skies.around(x, across) }
+positional fn around(x: fixed64) -> fixed64 { return Wraps.wrapped_once(x, across) }
 positional fn around2(at: fixed64x2) -> fixed64x2 { return (around(at.x), around(at.y)) }
 positional fn cell_of(x: fixed64) -> i32 in 0..across { return Lattices.whole(x) & last }
-
-// The shorter way from one place to another over the edges.
-positional fn shorter(x: fixed64) -> fixed64 {
-  return if x > across / 2 then x - across else if x < -across / 2 then x + across else x
-}
 
 // ---- The beginning
 
@@ -752,7 +749,7 @@ positional fn to_chest(own: &State) -> fixed64x2? {
   for i in 0..most_chests {
     if own.chests[i].holds == .nothing { continue }
     let to = own.chests[i].at - own.boat.at
-    let short: fixed64x2 = (shorter(to.x), shorter(to.y))
+    let short: fixed64x2 = (Wraps.shortest_way(to.x, across), Wraps.shortest_way(to.y, across))
     let far = short.x * short.x + short.y * short.y
     if far < least {
       least = far
@@ -826,13 +823,14 @@ positional fn move(own: &State, push: fixed64x2 in -1..=1, rewinding: bool) {
       own.boat.way.y = 0
     }
   }
-  let went = abs(shorter(own.boat.at.x - was.x)) + abs(shorter(own.boat.at.y - was.y))
+  let went = abs(Wraps.shortest_way(own.boat.at.x - was.x, across))
+      + abs(Wraps.shortest_way(own.boat.at.y - was.y, across))
   own.boat.blocked = if went < 0.01 and push != (0, 0) then sat(own.boat.blocked + 1) else 0
   if not floats(&own, own.boat.at) { own.boat.way = own.boat.way * 0.5 }
   for i in 0..most_chests {
     if own.chests[i].holds == .nothing { continue }
     let to = own.chests[i].at - own.boat.at
-    if abs(shorter(to.x)) > 1.6 or abs(shorter(to.y)) > 1.6 { continue }
+    if abs(Wraps.shortest_way(to.x, across)) > 1.6 or abs(Wraps.shortest_way(to.y, across)) > 1.6 { continue }
     let what = match own.chests[i].holds { nothing { 0 } copper { 1 } silver { 2 } gold { 3 } }
     own.boat.seeking = 0
     let prize = if rewinding then min(3, what + 1) else what
@@ -865,10 +863,9 @@ example {
 // One order may wait for the next step. A held button repeats when there is room.
 // A tap counts even if released between ticks. Dam wins over dig, dig over rain.
 positional fn steer(own: &State, pad: Gamepads.Gamepad) {
-  let buttons = pad.buttons | pad.pressed
-  let action: Order = if buttons & .north != .none then .dam
-      else if buttons & .east != .none then .dig
-      else if buttons & .south != .none then .rain
+  let action: Order = if Gamepads.holds(gamepad = pad, some = .north) then .dam
+      else if Gamepads.holds(gamepad = pad, some = .east) then .dig
+      else if Gamepads.holds(gamepad = pad, some = .south) then .rain
       else .nothing
   own.idle = if pad.push != (0, 0) or action != .nothing then 0 else sat(own.idle + 1)
   if action != .nothing and own.order == .nothing {
@@ -958,7 +955,10 @@ tick {
   var push: fixed64x2 in -1..=1 = (helm.push.x, -helm.push.y)
   if idle >= 600 { push = sail(&state) } else { boat.seeking = 0 }
   move(&state, push, is_turned)
-  let to_boat: fixed64x2 = (shorter(boat.at.x - eye.x), shorter(boat.at.y - eye.y))
+  let to_boat: fixed64x2 = (
+    Wraps.shortest_way(boat.at.x - eye.x, across),
+    Wraps.shortest_way(boat.at.y - eye.y, across)
+  )
   eye = (around(eye.x + to_boat.x / 32), around(eye.y + to_boat.y / 32))
   for i in 0..8 { probe(&state, i32((ticks & 7) * 8) + i) }
 
@@ -1405,11 +1405,6 @@ positional fn sunward(steps: u32) -> float32x2 {
 // How far around the boat the floor below shows, in cells.
 positional fn opening(under: float32) -> float32 { return under * under * 84 }
 
-// The colour that a direction has, all round the wheel.
-positional fn wheel(turns: float32) -> float32x3 {
-  let x = fract(turns) * 6
-  return (clamp(abs(x - 3) - 1, 0, 1), clamp(2 - abs(x - 2), 0, 1), clamp(2 - abs(x - 4), 0, 1))
-}
 // An amount up to 65536 as 0 to 1, so that a sixteenth of it still gives a half.
 positional fn strength(much: float32) -> float32 { return pow(clamp(much / 65536, 0, 1), 0.25) }
 
@@ -1538,7 +1533,7 @@ fn seen(
       float32(wrap(went(it, east) - went(it, west))),
       float32(wrap(went(it, north) - went(it, south)))
     )
-    return Cels.mix(grey * 0.25, wheel(angle_turns(way)), strength(Vectors.magnitude(v = way)) * 2.5)
+    return Cels.mix(grey * 0.25, Paints.hue(angle_turns(way)), strength(Vectors.magnitude(v = way)) * 2.5)
   }
   if look == .soil {
     let moved = float32(wrap(it.ground - it.made))

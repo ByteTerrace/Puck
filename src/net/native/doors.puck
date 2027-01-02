@@ -146,9 +146,7 @@ positional fn write_address(place: Place, to: &[u8; 18]) {
   } else {
     Views.copy(to = to, from = place.bytes)
   }
-  let port = bswap(place.port)
-  to[16] = u8(port >> 8)
-  to[17] = u8(port & 255)
+  Views.write_big_number(&to, 16, 2, bswap(place.port))
 }
 
 /// Writes the address of the machine at the other end of the connection [s] to [to].
@@ -187,7 +185,7 @@ positional fn is_v4_alone(s: u64) -> bool {
 export positional fn send(s: u64, to: [u8; 18], bytes: [u8]) -> Sent {
   let sends = unsafe { Sockets.net(name = "sendto") }
   if unsafe { sends == null } { return .lost }
-  let place = stack(Place(family = u16(family_v6), port = bswap((u16(to[16]) << 8) | to[17])))
+  let place = stack(Place(family = u16(family_v6), port = bswap(Views.read_big_number(to, 16, 2, 0u16))))
   let is_v4 = is_v4_alone(s)
   if is_v4 {
     if not (all(for i in 0..10 { to[i] == 0 }) and to[10] == 0xFF and to[11] == 0xFF) { return .no_way }

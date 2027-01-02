@@ -7,6 +7,7 @@ import Integers
 import Kinds
 import Pir
 import Sha256Words
+import ByteWords
 
 /// The most lanes that a value has.
 export const most_lanes: u32 = 64
@@ -25,10 +26,9 @@ positional fn width(kind: Kinds.Kind) -> u32 in 8..=128 { return clamp(kind.byte
 /// The number that [bits] are in a lane of [kind].
 export positional fn number(kind: Kinds.Kind, bits: u128) -> i256 {
   let wide = width(kind)
-  let low = bits & Bits.low_mask(count = wide)
   let sort = kind.sort()
-  let negative = sort != .unsigned and sort != .other and (low >> (wide - 1)) & 1 == 1
-  return if negative then i256(low) - (1i256 << wide) else i256(low)
+  return if sort != .unsigned and sort != .other then i256(Bits.signed(bits, wide))
+      else i256(bits & Bits.low_mask(count = wide))
 }
 
 /// The bits of [value] in a lane of [kind]: its lowest ones.
@@ -635,11 +635,11 @@ export positional fn worded(op: Pir.Op, x: u128, y: u128) -> u128 {
     var acc: u64 = 0
     for i: u32 in 0..8 {
       let row: u64 = (mw >> (56 - 8 * i)) & 0xFF
-      var p: u64 = xw & wrap(row * 0x0101010101010101)
+      var p: u64 = xw & wrap(row * ByteWords.ones)
       p = p ^ (p >> 4)
       p = p ^ (p >> 2)
       p = p ^ (p >> 1)
-      acc = acc | ((p & 0x0101010101010101) << i)
+      acc = acc | ((p & ByteWords.ones) << i)
     }
     return u128(acc)
   }

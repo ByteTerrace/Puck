@@ -7,17 +7,16 @@
 /// It is FNV-1a of 32 bits over words of 32 bits, the lowest byte first. A line has the tic, the digest of all words,
 /// and those of four parts: the random numbers and the time, the players, the things, and the sectors, lines and sides.
 module Traces
+import Fnv
 import Games
 import States
 import Texts
 
-const basis: u32 = 2166136261
-
-struct Fold { all: u32 = basis part: u32 = basis shows: bool = false }
+struct Fold { all: u32 = Fnv.start32 part: u32 = Fnv.start32 shows: bool = false }
 
 positional fn fold(h: u32, w: u32) -> u32 {
   var out = h
-  for i in 0..4 { out = wrap((out ^ ((w >> (i * 8)) & 255)) * 16777619) }
+  for i in 0..4 { out = Fnv.word32(hash = out, word = (w >> (i * 8)) & 255) }
   return out
 }
 
@@ -37,13 +36,13 @@ positional fn word(f: &Fold, to: &Texts.Writer, group: [u8], name: [u8], nth: u3
 
 positional fn end(f: &Fold) -> u32 {
   let part = f.part
-  f.part = basis
+  f.part = Fnv.start32
   return part
 }
 
 positional fn write_hex(to: &Texts.Writer, n: u32) {
   to.write(" ")
-  to.write(Texts.hexadecimal(value = n, least = 8, capitals = false, to = stack([u8; Texts.longest_number])))
+  to.write_hexadecimal(value = n, least = 8)
 }
 
 /// Writes the line of the tic [tic] to [to], or with [shows] each word that is folded.

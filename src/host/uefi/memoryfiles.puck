@@ -389,7 +389,7 @@ export fn remove(path: [u8]) -> bool {
 // Where the name of [path] begins if it lies in [folder] itself, and not deeper.
 positional fn lies_in(path: [u8], folder: [u8]) -> u64? {
   let from = length(folder) + 1
-  if length(path) <= from or path[0..length(folder)] != folder or path[length(folder)] != '/' { return none }
+  if length(path) <= from or not Paths.is_within(path, folder, .linux) { return none }
   if any(for k in from..length(path) { path[k] == '/' }) { return none }
   return from
 }
@@ -405,7 +405,7 @@ export fn rename_if(from: [u8], to: [u8], replaces: bool) -> bool {
     return false
   }
   if before == name { return true }
-  if lies_under(name, before) or not f.is_folder(plain(Paths.folder_by(name, .linux))) {
+  if Paths.is_within(name, before, .linux) or not f.is_folder(plain(Paths.folder_by(name, .linux))) {
     f.failed = .absent
     return false
   }
@@ -419,7 +419,7 @@ export fn rename_if(from: [u8], to: [u8], replaces: bool) -> bool {
   for k in 0..min(f.used, length(rows)) {
     let e = &rows[k]
     let path = unsafe { Bytes.borrow_c_string(p = e.path) } else { continue }
-    if k != place and not lies_under(path, before) { continue }
+    if not Paths.is_within(path, before, .linux) { continue }
     unsafe { e.moved = f.joined(name, path[min(length(before), length(path))..]) }
     if unsafe { e.moved == null } {
       for j in 0..min(f.used, length(rows)) {
@@ -446,12 +446,6 @@ export fn rename_if(from: [u8], to: [u8], replaces: bool) -> bool {
 /// Has the file or the folder at [from] be at [to], in the place of a file that is there, and what lies in a folder go
 /// with it. A folder does not go into itself. Returns `false` on failure, and then every path is as it was.
 export fn rename(from: [u8], to: [u8]) -> bool { return rename_if(from = from, to = to, replaces = true) }
-
-// Whether [path] lies in [folder], however deep.
-positional fn lies_under(path: [u8], folder: [u8]) -> bool {
-  let n = length(folder)
-  return length(path) > n and path[0..n] == folder and path[n] == '/'
-}
 
 // A path of [folder] with [rest] behind it, in memory of its own, or null: then [Files.failed] says why.
 positional unsafe fn joined(f: &Files, folder: [u8], rest: [u8]) -> ptr {

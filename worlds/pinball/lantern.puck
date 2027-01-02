@@ -4,6 +4,9 @@ import DotLetters
 import Field
 import Table
 import Vectors
+import Distances
+import Quads
+import Cameras
 input game: Eclipse
 input umpire: Umpire
 
@@ -223,11 +226,8 @@ pass pools: compute(cells) {
   }
 }
 
-// Two triangles.
-const square: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
-
 fn position_of(p: float32x2, size: float32x2) -> float32x4 {
-  return ((p - (2, 0)) * min(size.x / 51, size.y / 29) / size, 0, 1)
+  return Cameras.fitted(p - (2, 0), (102, 58), size)
 }
 
 // ---- The paints of a toybox, as light. Big plain masses, few colours at full strength, shadows that are violet, and one
@@ -273,12 +273,6 @@ fn brushed(ink: float32x3, p: float32x2) -> float32x3 {
 }
 
 fn mixed(a: float32x3, b: float32x3, share: float32) -> float32x3 { return a * (1 - share) + b * share }
-
-// How far [p] is outside of a box with round corners.
-fn box(p: float32x2, half: float32x2, round: float32) -> float32 {
-  let q = abs(p) - half + float32x2(round)
-  return Vectors.magnitude(v = max(q, float32x2(0))) + min(max(q.x, q.y), 0) - round
-}
 
 // How dark it is, from 0 by day to 1 in the middle of an eclipse. The sun goes and comes back within half a second.
 fn darkness(left: float32) -> float32 {
@@ -406,7 +400,7 @@ pass looks: compute(solids * 2) {
 
 pass room: graphics(screen, clear = (0.2, 0.5, 0.7, 1)) {
   vertex(i: vertex_index) -> (position, p: float32x2) {
-    let p = square[i] * (120, 60)
+    let p = Quads.corner(i) * (120, 60)
     (position_of(p = p, size = screen_size), p)
   }
   fragment(p: float32x2) -> color0 {
@@ -431,7 +425,7 @@ pass cases: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, which: u32) {
     let half: float32x2 = if n == 0 then (20, 30) else if n == 1 then (16, 22) else (12, 28)
     let at: float32x2 = if n == 0 then (2, 0) else if n == 1 then toy_at + (2, 0) * toy_scale else (-33.5, 0)
-    let p = square[i] * half
+    let p = Quads.corner(i) * half
     (position_of(p = at + p, size = screen_size), p, n)
   }
   fragment(p: float32x2, which: u32) -> color0 {
@@ -441,10 +435,10 @@ pass cases: graphics(screen, blend = over) {
         else (9.8, 24.6)
     let scale: float32 = if which == 1 then toy_scale else 1
     let wobble = (hand(p = p * 0.5 + (float32(which) * 9, 0)) - 0.5) * 0.12
-    let edge = box(p = p, half = half, round = 1.6 * scale) + wobble
+    let edge = Distances.to_box(p, half, 1.6 * scale) + wobble
     if edge > 0 {
       let fall = 1.3 * scale + 0.3
-      let shade = box(p = p - (fall, fall * 1.15), half = half, round = 1.6 * scale) + wobble
+      let shade = Distances.to_box(p - (fall, fall * 1.15), half, 1.6 * scale) + wobble
       let share = (1 - smoothstep(-0.06, 0.06, shade)) * 0.55
       return (violet * (0.55 - 0.4 * dark) * share, share)
     }
@@ -490,7 +484,7 @@ pass cases: graphics(screen, blend = over) {
         if abs(q.y - 25.2) < 0.5 and abs(x) < 11 * float32(left) / Eclipse.duration { c = tangerine }
       }
       // The frame stands higher than the board.
-      let low = box(p = p - float32x2(0.75 * scale), half = half - float32x2(1.05 * scale), round = 1.2 * scale)
+      let low = Distances.to_box(p - float32x2(0.75 * scale), half - float32x2(1.05 * scale), 1.2 * scale)
       if low > 0 { c *= mixed(a = (1, 1, 1), b = violet * 2.2, share = 0.6) }
     }
     c = dimmed(ink = c, dark = dark)
@@ -533,7 +527,7 @@ pass shadows: graphics(screen, blend = over) {
     let a: float32x2 = (s.x, s.y)
     let d = (s.z, s.w) - a
     let fall = (0.62, 0.8) * (look.w * (if n >= solids then toy_scale else 1))
-    let p = d * 0.5 + square[i] * (abs(d) * 0.5 + float32x2(look.x + 0.2))
+    let p = d * 0.5 + Quads.corner(i) * (abs(d) * 0.5 + float32x2(look.x + 0.2))
     (position_of(p = a + p + fall, size = screen_size), p, d, look.x, look.w)
   }
   fragment(p: float32x2, d: float32x2, width: float32, high: float32) -> color0 {
@@ -555,7 +549,8 @@ pass solid: graphics(screen, blend = over) {
     let scale: float32 = if n >= solids then toy_scale else 1
     let a: float32x2 = (s.x, s.y)
     let d = (s.z, s.w) - a
-    let p = d * 0.5 + square[i] * (abs(d) * 0.5 + float32x2(look.x * (if look.y == sun_look then 1.35 else 1) + 0.3))
+    let p = d * 0.5
+        + Quads.corner(i) * (abs(d) * 0.5 + float32x2(look.x * (if look.y == sun_look then 1.35 else 1) + 0.3))
     (position_of(p = a + p, size = screen_size), p, d, look.x, look.y, look.z, scale)
   }
   fragment(p: float32x2, d: float32x2, width: float32, look: float32, glow: float32, scale: float32) -> color0 {
@@ -647,7 +642,7 @@ pass solid: graphics(screen, blend = over) {
 // The tubes in front of their moons: a clear one, and a strip of the window in it.
 pass glass: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2) {
-    let q = square[i]
+    let q = Quads.corner(i)
     var p: float32x2 = (if n % 2 == 0 then -16.55 else 20.55, 4) + q * (0.92, 16)
     if n >= 2 { p = p * toy_scale + toy_at }
     (position_of(p = p, size = screen_size), q)
@@ -728,7 +723,7 @@ pass thread: graphics(screen, blend = over) {
     let long = Vectors.magnitude(v = d)
     // Who left the hole, or came to the table meanwhile, did not fly there.
     if long > 18 or long < 0.01 { return (nowhere, plum, 0) }
-    let at = a + d * (square[i].x * 0.5 + 0.5) + (-d.y, d.x) / long * (square[i].y * 0.135)
+    let at = a + d * (Quads.corner(i).x * 0.5 + 0.5) + Vectors.quarter_turn(v = d) / long * (Quads.corner(i).y * 0.135)
     let share: float32 = if is_old then 1 - since / stays * 0.6 else 1
     (position_of(p = at * toy_scale + toy_at, size = screen_size), ink, share)
   }
@@ -750,8 +745,8 @@ pass marks: graphics(screen, blend = over) {
     if not is_there { return ((2, 2, 0, 1), (0, 0), 0) }
     let p = if is_cut then latest(game.cut.balls[ball]) else latest(game.here.balls[ball])
     let size: float32 = if is_cut then 1.1 + since * 0.05 else 0.62
-    let at = (float32(p.x), float32(p.y)) * toy_scale + toy_at + square[i] * size
-    (position_of(p = at, size = screen_size), square[i], if is_cut then 1 - since / 24 else -1)
+    let at = (float32(p.x), float32(p.y)) * toy_scale + toy_at + Quads.corner(i) * size
+    (position_of(p = at, size = screen_size), Quads.corner(i), if is_cut then 1 - since / 24 else -1)
   }
   fragment(q: float32x2, share: float32) -> color0 {
     if share < 0 {
@@ -802,7 +797,12 @@ pass string: graphics(screen, blend = over) {
         size = 0.42 - 0.24 * min(far, 1)
       }
     }
-    (position_of(p = at + square[i] * (size + 0.1), size = screen_size), square[i] * (size + 0.1) / size, ink, share)
+    (
+      position_of(p = at + Quads.corner(i) * (size + 0.1), size = screen_size),
+      Quads.corner(i) * (size + 0.1) / size,
+      ink,
+      share
+    )
   }
   fragment(q: float32x2, ink: float32x3, share: float32) -> color0 {
     let r = Vectors.magnitude(v = q)
@@ -835,11 +835,11 @@ positional fn crack(at: float32x2, through: float32x2) -> float32x4 {
 pass key: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, cracks: u32) {
     if n == 1 {
-      let q = square[i] * (23, 28)
+      let q = Quads.corner(i) * (23, 28)
       if not shown(broke) { return ((2, 2, 0, 1), q, 1) }
       return (position_of(p = (q + (2, 0)) * toy_scale + toy_at, size = screen_size), q, 1)
     }
-    let p = square[i] * (3, 2.6)
+    let p = Quads.corner(i) * (3, 2.6)
     (position_of(p = toy_at + (14.6, 4) + p, size = screen_size), p, 0)
   }
   fragment(p: float32x2, cracks: u32) -> color0 {
@@ -847,7 +847,7 @@ pass key: graphics(screen, blend = over) {
     let dark = darkness(left = float32(shown(game.now.time_left)))
     let flat = cos_turns(float32(shown(turned)) / 1024)
     let q: float32x2 = (p.x - 0.5, p.y / max(abs(flat), 0.16))
-    let shaft = box(p = p + (1.5, 0), half = (1.1, 0.3), round = 0.1)
+    let shaft = Distances.to_box(p + (1.5, 0), (1.1, 0.3), 0.1)
     let wing = abs(Vectors.magnitude(v = (q.x, abs(q.y) - 1.05)) - 0.72) - 0.34
     let edge = min(shaft, wing)
     if edge > 0.14 { discard }
@@ -870,7 +870,7 @@ pass overlay: graphics(screen, blend = over) {
         and u32(n) < Eclipse.kept(told = latest(game.now.told)) {
       let leg = latest(game.legs[min(n, Eclipse.ways - 1)])
       if shown(item) != 0 and shown(item) != u32(leg.who) + 1 {
-        return ((2, 2, 0, 1), ink, square[i], 0)
+        return ((2, 2, 0, 1), ink, Quads.corner(i), 0)
       }
       // What ended it: a gate, a rail, a flipper, another body, the scoop, the drain, or the tick.
       ink = match leg.what {
@@ -911,10 +911,10 @@ pass overlay: graphics(screen, blend = over) {
     let long = Vectors.magnitude(v = along)
     let way: float32x2 = if long > 0.0001 then along / long else (1, 0)
     let path = which == .ways or which == .normals or which == .speeds
-    if path and long < 0.001 { return ((2, 2, 0, 1), ink, square[i], 0) }
+    if path and long < 0.001 { return ((2, 2, 0, 1), ink, Quads.corner(i), 0) }
     if path { half = if which == .ways and shown(item) > 0 then 0.31 else 0.196 }
-    let side = (-way.y, way.x)
-    let s = square[i]
+    let side = Vectors.quarter_turn(v = way)
+    let s = Quads.corner(i)
     let p = a + along * (s.x * 0.5 + 0.5) + way * (s.x * half) + side * (s.y * half)
     (position_of(p = p, size = screen_size), ink, s, if path then 1 else 0)
   }
@@ -1033,7 +1033,7 @@ pass cabinet: graphics(screen) {
     // In the dark the letters are chalk, but what is wrong stays red.
     let dark = darkness(left = float32(shown(game.now.time_left)))
     let ink = if shown(broke) and row >= 11 then tomato else mixed(a = line.ink, b = white * 0.8, share = dark * 0.85)
-    let local = square[i]
+    let local = Quads.corner(i)
     let p = (line.x + (float32(col) - 5.5) * line.scale * 6, y) + local * (2.5, 3.0) * line.scale
     (position_of(p = p, size = screen_size), local, mask, ink)
   }

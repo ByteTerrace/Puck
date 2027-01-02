@@ -280,8 +280,9 @@ positional fn takes_closer(text: &EditorTexts.Text, caret: u32, c: u8) -> bool {
 // Returns the blanks at the start of a line, at most 64 of them, written to [to].
 positional fn blanks_of(text: &EditorTexts.Text, line: u32, to: &[u8; 64]) -> [u8] {
   let all = text.line_text(line)
-  var n: u32 in 0..=64 = 0
-  while n < 64 and ((all[n] else 0) == ' ' or (all[n] else 0) == '\t') bound 64 { to[n] = all[n] else ' ' n += 1 }
+  let blanks = length(all) - length(Texts.trimmed_start_where(all, (c) { c == ' ' or c == '\t' }))
+  let n = min(blanks, 64)
+  for k in 0..n { to[k] = all[k] else ' ' }
   return to[0..n]
 }
 
@@ -415,8 +416,7 @@ positional fn comment_here(desk: &EditorDesks.Desk) {
     let rest = Texts.trimmed(all)
     if rest == "" { continue }
     is_any = true
-    let front = first_position(for c in all where not Texts.is_blank(c = c)) else 0
-    column = min(column, u32(front))
+    column = min(column, sat(u32(length(all) - length(Texts.trimmed_start(all)))))
     if not Texts.starts_with(text = rest, front = "//") { is_all = false }
   }
   if not is_any { column = 0 is_all = false }
@@ -564,8 +564,8 @@ export positional fn home(desk: &EditorDesks.Desk, selects: bool) {
 /// Returns where that is for a caret at [at].
 export positional fn home_of(text: EditorTexts.Text, at: u32) -> u32 {
   let own = text.line(text.line_at(at))
-  let front = first_position(for c in text.bytes_of(own) where not Texts.is_blank(c = c)) else own.bytes
-  let first = sat(u32(own.from + front))
+  let all = text.bytes_of(own)
+  let first = sat(u32(own.from + (length(all) - length(Texts.trimmed_start(all)))))
   return if at == first then own.from else first
 }
 
@@ -605,11 +605,9 @@ export positional fn pair_at(desk: EditorDesks.Desk) -> u32x2? {
 /// Returns the word around a place, which can be empty.
 export positional fn word_at(text: EditorTexts.Text, at: u32) -> Parts.Span {
   let all = text.shown()
-  var from = min(at, text.count)
-  while from > 0 and Texts.is_name_byte(c = all[from - 1] else 0) bound EditorTexts.most_bytes { from -= 1 }
-  var end = min(at, text.count)
-  while Texts.is_name_byte(c = all[end] else 0) bound EditorTexts.most_bytes { end = end + 1 }
-  return Parts.Span(from = from, bytes = end - from)
+  let from = sat(u32(Texts.name_start(all, at)))
+  let end = sat(u32(Texts.name_end(all, at)))
+  return Parts.Span(from = from, bytes = sat(end - from))
 }
 
 // ---- Examples

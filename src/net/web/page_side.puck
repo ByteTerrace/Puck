@@ -154,7 +154,7 @@ unsafe fn thread(start: ptr, given: ptr, bytes: u64) -> u32 {
   }
   let own = &Stacks(load(ptr, address(stacks)))
   let held = max(min(bytes, most_stack), least_stack)
-  let wanted = Integers.align_down(x = held + (stack_align - 1), to = stack_align)
+  let wanted = Integers.round_up(x = held, to = stack_align)
   for i in 0..most_stacks {
     let one = &own.all[i]
     if one.top != null and not (one.is_free and one.bytes >= wanted) { continue }

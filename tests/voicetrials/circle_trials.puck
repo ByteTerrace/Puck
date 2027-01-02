@@ -203,13 +203,13 @@ entry(start: ptr) -> u32 {
 
   // The host has seen all of it, and none of it.
   let seen: [u8] = own.seen[0..own.seen_count] else { return 1 }
-  holds(Texts.find(text = seen, part = "a word that nobody") == none, "the host read words ")
+  holds(not Texts.contains(text = seen, part = "a word that nobody"), "the host read words ")
   holds(
-    Texts.find(text = seen, part = "Cora") == none and Texts.find(text = seen, part = "Fireside") == none,
+    not Texts.contains(text = seen, part = "Cora") and not Texts.contains(text = seen, part = "Fireside"),
     "the host read names ",
   )
-  holds(Texts.find(text = seen, part = secret) == none, "the host has an invitation ")
-  holds(Texts.find(text = seen, part = c.signer.private) == none, "the host has a key ")
+  holds(not Texts.contains(text = seen, part = secret), "the host has an invitation ")
+  holds(not Texts.contains(text = seen, part = c.signer.private), "the host has a key ")
   told("bytes that the host saw ", own.seen_count)
   told("lines on each device ", c.lines_count)
   unsafe { told("things that did not hold ", load(u64, address(failures))) }
@@ -459,7 +459,8 @@ positional fn harm(own: &Room) {
     let count = make_up(&plain)
     if count > 17 and chance() % 2 == 0 { Views.copy(to = &plain[1..17], from = d.groups[0].id) }
     let made = NoiseLinks.seal(&own.relay.sessions[s].link, plain[0..count] else "", &sealed) else { break }
-    let front = stack([u8((made >> 8) & 255), u8(made & 255)])
+    let front = stack([u8; 2])
+    Views.write_big_number(front, 0, 2, made)
     Circles.feed(&d, front)
     Circles.feed(&d, sealed[0..made] else "")
   }
@@ -480,7 +481,8 @@ positional fn harm(own: &Room) {
     // What it may do anyway, such as going or saying that somebody is out, is no harm by accident.
     if plain[0] == 4 or plain[0] == 5 or plain[0] == 9 { continue }
     let made = NoiseLinks.seal(&c.link, plain[0..count] else "", &sealed) else { break }
-    let front = stack([u8((made >> 8) & 255), u8(made & 255)])
+    let front = stack([u8; 2])
+    Views.write_big_number(front, 0, 2, made)
     Relays.feed(&own.relay, s, front, Os.timer(), Os.now())
     Relays.feed(&own.relay, s, sealed[0..made] else "", Os.timer(), Os.now())
   }

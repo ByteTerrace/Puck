@@ -49,6 +49,7 @@ import Views
 import Boots
 import Identities
 import Installs
+import ChannelNames
 
 unsafe { foreign puck { fn run(host: ptr, arena: ptr, boot: ptr) -> u32 } }
 
@@ -143,7 +144,7 @@ fn first_install() -> u32 {
   if not ChannelDownloads.is_server_address(text = server) or not Texts.read_hex(text = digest, to = own) {
     return usage()
   }
-  if not ChannelDownloads.is_channel_name(text = channel) {
+  if not ChannelNames.is_valid(name = channel) {
     Terminal.say(text = "refused REL05\n")
     return u32(Exit.refused)
   }

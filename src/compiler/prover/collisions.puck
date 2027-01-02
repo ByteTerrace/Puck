@@ -149,16 +149,9 @@ positional fn repeated(s: &Subjects.Subject, node: u32, other: u32) {
   }
 }
 
-// Puts the note [say] behind each mistake from [from] on.
-positional fn notes(s: &Subjects.Subject, from: u32, say: [u8]) {
-  let mistakes = s.book.mistakes.used()
-  for nth in u64(from)..length(mistakes) { s.book.adds_note(nth, say) }
-}
-
 // Notes at each refusal from the mistake [from] on that it rests on values that are not known.
 positional fn says_unsure(s: &Subjects.Subject, from: u32) {
-  notes(
-    &s,
+  s.book.adds_notes(
     from,
     "Which values the functions that the block is handed to run it with is not known here, so they count as the same",
   )
@@ -173,7 +166,7 @@ positional fn says_cut_off(s: &Subjects.Subject, from: u32) {
     Texts.decimal(most_tried, digits),
     " turns were tried, so there may be none"
   ])
-  notes(&s, from, note)
+  s.book.adds_notes(from, note)
 }
 
 // ---- What an index is made of

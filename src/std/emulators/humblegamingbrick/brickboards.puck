@@ -169,7 +169,7 @@ export positional fn tilt(
 // The number that keeps a bank inside a memory of so many: one less than there are, if these are a power of two.
 positional fn bank_mask(bytes: u32, bank: u32 in 1..) -> u32 {
   let count = bytes / bank
-  return if Bits.is_power_of_two(x = count) then count - 1 else 0
+  return if count > 1 and Bits.is_power_of_two(x = count) then count - 1 else 0
 }
 
 positional fn program_at(of: Board, bank: u32) -> u32 {

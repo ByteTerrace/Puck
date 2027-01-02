@@ -197,7 +197,7 @@ positional fn spell(p: &Program, one: Step, own: u32, text: [u8]) {
   }
 }
 
-positional fn indent(p: &Program, level: u32) { for _ in 0..3 + min(level, 3) { p.room.push_all(&p.body, "  ") } }
+positional fn indent(p: &Program, level: u32) { p.room.push_repeated(&p.body, ' ', u64(2 * (3 + min(level, 3)))) }
 
 positional fn line(p: &Program, level: u32, one: Step, own: u32, text: [u8]) {
   indent(&p, level)
@@ -664,7 +664,7 @@ positional fn put_question(p: &Program, first: u32, more: u32, count: u32) {
 
 // Draws the arms and writes them to the body. An arm can stand for more than one operation, and be empty.
 positional fn draw_arms(p: &Program, count: u32) {
-  for _ in 0..count { p.room.push(&p.arms, Arm()) }
+  p.room.push_repeated(&p.arms, Arm(), u64(count))
   // From any operation on, with a step that reaches all, so that the arms do not stand in the order of the numbers.
   let first = p.drawn.below(clamp(count, 1, 200))
   var k: u32 = 0

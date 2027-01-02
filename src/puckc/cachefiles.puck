@@ -38,10 +38,6 @@ positional fn add(to: &Count, bytes: u64) {
   sat(to.bytes += bytes)
 }
 
-positional fn is_hex(text: [u8]) -> bool {
-  return all(for c in text { Texts.is_lower_hex(c = c) })
-}
-
 const proved: [[u8]] = ["verdicts", "names", "lines", "trials", "lock"]
 
 // Which file one with the [name] is.
@@ -59,7 +55,7 @@ positional fn sort_of(name: [u8]) -> Sort {
 
 positional fn named(name: [u8]) -> Sort {
   if any(for one in proved where one == name) { return .proved }
-  if length(name) != name_bytes or not is_hex(name) { return .other }
+  if length(name) != name_bytes or not Texts.is_all_lower_hex(name) { return .other }
   // The other digest is half as long, with zeros behind it.
   return if all(for c in name[name_bytes / 2..] { c == '0' }) then .own else .object
 }

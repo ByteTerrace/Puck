@@ -46,8 +46,7 @@ positional fn known_as(k: &Proof.Knowledge, v: u32, is_so: bool) depth most_join
   if k.r.is_idle { return }
   let own = k.body.value(k.r.root(v))
   let value = if k.r.root(v) < length(k.body.values) then own else k.body.value(v)
-  if value.is != .result or any(for had in k.following.used() { had == value.of }) { return }
-  k.room.push(&k.following, value.of)
+  if value.is != .result or not k.room.push_new(&k.following, value.of) { return }
   let step = k.body.step(value.of)
   let a = k.body.read(step, 0)
   let b = k.body.read(step, 1)
@@ -388,8 +387,7 @@ positional fn from_ways(
 // Notes that it is open which way gave the choice [value].
 positional fn opens(k: &Proof.Knowledge, value: Core.Value) {
   let v = sat(k.body.step(value.of).value + value.nth)
-  if any(for had in k.open_choices.used() { had == v }) { return }
-  k.room.push(&k.open_choices, v)
+  k.room.push_new(&k.open_choices, v)
 }
 
 // Whether the truth value [v] cannot be [is_so] by how two numbers are to each other here. Their ranges say it where it

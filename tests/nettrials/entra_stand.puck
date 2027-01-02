@@ -164,7 +164,7 @@ positional fn token(t: &Stands.Talk, whose: [u8]) {
     let _ = Stands.refuse_grant(&t, 400, "invalid_request", "the body is no form")
     return
   }
-  if Texts.find(text = claims, part = "nbf") != none {
+  if Texts.contains(text = claims, part = "nbf") {
     let requested = stack(JsonTrees.Tree)
     if not requested.read_from(claims, &j.room)
         or requested.text(requested.find(0, "/access_token/xms_cc/values/0")) != "cp1" {
@@ -206,7 +206,7 @@ positional fn token(t: &Stands.Talk, whose: [u8]) {
       return
     }
     let why = &Stands.count_of(&s, "second factor")
-    if length(why) > 0 and why[0].text != "" and Texts.find(text = claims, part = "acrs") == none {
+    if length(why) > 0 and why[0].text != "" and not Texts.contains(text = claims, part = "acrs") {
       let _ = Stands.answer(
         &t,
         400,

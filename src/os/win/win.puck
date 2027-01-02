@@ -2,8 +2,10 @@
 /// gamepads are in [WinGamepads]. The platform thread owns the window.
 module Win implements Os
 import BitSets
+import Bits
 import Controls
 import GamepadSources
+import HostTables
 import PlayerDevices
 import Refusals
 import Devices
@@ -574,7 +576,7 @@ export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr
   for turn in 0..lines_most {
     if length(lines.rest) == 0 { break }
     let line = lines.read_part('\n')
-    host.log(text = address(line), length = length(line))
+    HostTables.say(host, line)
   }
   gamepads.said_count = 0
   s.ring = null
@@ -642,7 +644,7 @@ fn tell(s: &Block, kind: Devices.Kind, code: u16, value: i32) {
 
 // Reports the current size; keeps it pending when no ring is active or the ring is full.
 fn tell_size(s: &Block) {
-  let value = wrap(i32((s.width << 16) | s.height))
+  let value = wrap(i32(Bits.halves(low = s.height, high = s.width)))
   s.size_untold = not s.put(kind = .window, code = u16(Devices.Told.size), device = 0, value = value)
 }
 

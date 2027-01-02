@@ -6,6 +6,7 @@
 module Resources
 import Arenas
 import Executables
+import Integers
 import Memory
 import Texts
 import Utf8
@@ -334,7 +335,7 @@ export fn read(section: [u8], who: &Identity, from: &Memory.Source) -> bool {
   let high = load(u32, section[file_version..]) else { return false }
   let low = load(u32, section[file_version + 4..]) else { return false }
   let version = alloc([u8; longest_version], &from) else { return false }
-  who.version = version_text(numbers = (u64(high) << 32) | low, to = version)
+  who.version = version_text(numbers = Integers.u64_of(high = high, low = low), to = version)
   let blocks = stack(Texts.Cursor)
   blocks.rest = section[first_text..] else { return false }
   who.company = next_text(&blocks, &from) else { return false }

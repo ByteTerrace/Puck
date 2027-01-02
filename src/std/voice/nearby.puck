@@ -10,6 +10,7 @@
 /// A world hears of a color and a place and never of a name or a word.
 module Nearby
 import Datagrams
+import Views
 
 export const friends_most: u32 = 20
 /// Where the voice program listens if nobody says otherwise, and only for this machine.
@@ -46,7 +47,7 @@ export struct Friends {
 
 positional fn byte(b: [u8], at: u32) -> u32 in 0..256 { return b[at] else 0 }
 positional fn meters(b: [u8], at: u32) -> fixed64 in -128..128 {
-  let n = i32((byte(b, at) << 8) | byte(b, sat(at + 1)))
+  let n = i32(Views.read_big_number(b, at, 2, 0u16))
   return fixed64(if n >= 32768 then n - 65536 else n) / 256
 }
 
@@ -79,7 +80,7 @@ export fn take(f: &Friends, box: Datagrams.Batch) {
         level = u8(byte(b, at + 2)),
         has_place = flags & 2 != 0,
         place = (meters(b, at + 4), meters(b, at + 6), meters(b, at + 8)),
-        zone = u16((byte(b, at + 10) << 8) | byte(b, at + 11)),
+        zone = Views.read_big_number(b, at + 10, 2, 0u16),
         hue = u8(byte(b, at + 3)),
         heard = before,
       )
@@ -147,8 +148,7 @@ export positional fn say(
   put(&b, 21, at.x)
   put(&b, 23, at.y)
   put(&b, 25, at.z)
-  b[27] = u8(zone >> 8)
-  b[28] = u8(zone & 255)
+  Views.write_big_number(&b, 27, 2, zone)
   var count: u32 in 0..=friends_most = 0
   for i in 0..friends_most {
     let one = f.all[i]
@@ -169,8 +169,7 @@ export positional fn say(
 positional fn put(b: &[u8; Datagrams.bytes_most], at: u32 in 0..=100, meters_: fixed64 in -128..=128) {
   let n = i32(clamp(floor(meters_ * 256 + 0.5), -32768, 32767))
   let raw_ = u32(if n < 0 then n + 65536 else n)
-  b[at] = u8((raw_ >> 8) & 255)
-  b[at + 1] = u8(raw_ & 255)
+  Views.write_big_number(&b, at, 2, raw_)
 }
 
 positional fn tried(from: fixed64x3 in -128..=128, facing: fixed64x2 in -1..=1, walls: u32) -> Heard {

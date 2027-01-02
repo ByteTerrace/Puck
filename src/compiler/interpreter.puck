@@ -301,7 +301,7 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
   if not Pir.show(of = &r.module, function = f, to = &b) { return false }
   let params = (b.regions[0] else Pir.Region()).params
   size.lanes = 0
-  for v in params.at..params.end() { size.lanes = wrap(size.lanes + (b.values[v] else Pir.Value()).type.lanes) }
+  for v in params.at..params.end() { size.lanes = wrap(size.lanes + b.type_of(v).lanes) }
   if any(for one in b.steps { one.op == .stack }) {
     size.rooms = alloc([u32; length(b.steps)], &from) else { return false }
   }
@@ -2034,7 +2034,7 @@ positional fn first(r: &Run) -> u32 { return (r.module.functions.get(r.now.funct
 // The bits of the lane [nth] of the value [value] of the current call, whose lanes are of [kind].
 positional fn lane(r: &Run, value: u32, kind: Kinds.Kind, nth: u32) -> u128 {
   let size = &r.sizes[r.now.function] else { return 0 }
-  let each = Runcode.lane_words(kind)
+  let each = kind.lane_words()
   let slot = u64(size.made.places[value] else 0) + u64(nth) * each
   if slot >= size.made.words and slot >= size.made.pool_at {
     let at = slot - size.made.pool_at
@@ -2049,7 +2049,7 @@ positional fn lane(r: &Run, value: u32, kind: Kinds.Kind, nth: u32) -> u128 {
 // Puts the bits of a lane there.
 positional fn put_lane(r: &Run, value: u32, kind: Kinds.Kind, nth: u32, bits: u128) {
   let size = &r.sizes[r.now.function] else { return }
-  let each = Runcode.lane_words(kind)
+  let each = kind.lane_words()
   let slot = u64(size.made.places[value] else 0) + u64(nth) * each
   if slot >= size.made.words { return }
   let place = u64(r.now.low) + slot
@@ -2070,7 +2070,7 @@ positional fn word(r: &Run, step: Pir.Step, nth: u32) -> u64 {
 positional fn known(r: &Run, step: Pir.Step, nth: u32 in 0..3, to: &Evaluator.Known) {
   let last: u32 = sat(step.operands.count - 1)
   let value = step.operands.get(r.body.operands, min(nth, last)) else { return }
-  to.type = (r.body.values[value] else Pir.Value()).type
+  to.type = r.body.type_of(value)
   let room = &r.scratch[u64(nth) * r.widest..][0..to.type.lanes] else { return }
   for k in 0..length(room) { room[k] = r.lane(value, to.type.kind, wrap(u32(k))) }
   to.lanes = room
@@ -2180,10 +2180,10 @@ export positional fn note(m: &Pir.Module, seen: [Seen]) {
       }
       continue
     }
-    let bits = (u128(did.part) << 16) / did.whole
+    let bits = Integers.scale(x = did.part, by = 1 << 16, over = max(did.whole, 1))
     let mean: fixed64 = from_raw(i64(min(bits, 1 << 48)))
     step.mean = mean + 1
-    step.wrong = u16(min(1 + u128(did.wrong) * 65534 / did.whole, 65535))
+    step.wrong = u16(min(sat(1 + Integers.scale(x = did.wrong, by = 65534, over = max(did.whole, 1))), 65535))
     if step.op == .loop { step.spread = spread_of(did) }
   }
 }
@@ -2193,7 +2193,8 @@ positional fn spread_of(did: Seen) -> Pir.Spread {
   var fewer: u64 = 0
   for k in 0..length(Spreads.lines) {
     fewer = wrap(fewer + u64((did.spread >> (32 * k)) & greatest(u32)))
-    made.below = made.below | (u64(min(u128(fewer) * 255 / max(min(did.whole, greatest(u32)), 1), 255)) << (8 * k))
+    let share = Integers.scale(x = fewer, by = 255, over = max(min(did.whole, greatest(u32)), 1))
+    made.below = made.below | (min(share, 255) << (8 * k))
   }
   return made
 }
@@ -2208,7 +2209,7 @@ positional fn run(r: &Run, from: &Memory.Source) -> Stop {
   if u8(op) >= u8(Pir.Op.vector) {
     var lanes: u64 = 1
     for value in (step.operands.view(r.body.operands) else []) {
-      lanes = wrap(lanes + (r.body.values[value] else Pir.Value()).type.lanes)
+      lanes = wrap(lanes + r.body.type_of(value).lanes)
     }
     if not Growable.reserve(of = &r.handing, least = lanes, from = &from) { return .full }
   }
@@ -2299,7 +2300,7 @@ positional fn works(r: &Run) -> Stop {
   r.known(step, 0, &a)
   r.known(step, 1, &b)
   r.known(step, 2, &c)
-  let type = (r.body.values[step.results.at] else Pir.Value()).type
+  let type = r.body.type_of(step.results.at)
   let proved = step.extra.view(r.body.numbers) else []
   if step.op == .prove and step.operands.count > 1 and not is_below(&a, step.number, &b) { return .refused }
   // The carry of a sum is the value behind it.
@@ -2363,7 +2364,7 @@ positional fn reaches(r: &Run) -> Stop {
   let step = r.body.steps[r.now.at] else { return .unknown }
   let op = step.op
   let to = step.results.at
-  let type = (r.body.values[to] else Pir.Value()).type
+  let type = r.body.type_of(to)
   let x = r.word(step, 0)
   let y = r.word(step, 1)
   if op == .constant {
@@ -2443,7 +2444,7 @@ positional fn reaches_lanes(r: &Run, step: Pir.Step, own: Pir.Type) -> Stop {
   let reads = step.op == .load_lanes
   let value = if reads then step.results.at else (step.operands.get(r.body.operands, 0) else 0)
   let mask = step.operands.get(r.body.operands, if reads then 1 else 2) else { return .unknown }
-  let type = if reads then own else (r.body.values[value] else Pir.Value()).type
+  let type = if reads then own else r.body.type_of(value)
   let from = moved(r.word(step, if reads then 0 else 1), step.number)
   for k in 0..u32(type.lanes) {
     let holds = r.lane(mask, .bool, k) != 0
@@ -2623,7 +2624,7 @@ positional fn hands_over(r: &Run, from: &Memory.Source) -> Stop {
   var reads: u32 = 0
   for k in 0..around {
     let value = step.operands.get(r.body.operands, first + k) else { return .unknown }
-    let lanes = (r.body.values[value] else Pir.Value()).type.lanes
+    let lanes = r.body.type_of(value).lanes
     if k < step.carried { wrap(changes += lanes) } else { wrap(reads += lanes) }
   }
   r.handing.truncate(sat(r.handing.count - wrap(changes + reads)))
@@ -2779,7 +2780,7 @@ positional fn returns(r: &Run, from: &Memory.Source) -> Stop {
   if not is_right { return .unknown }
   if r.calls_here() {
     let results = (r.body.steps[r.now.at] else Pir.Step()).results
-    let gives: u64 = sum(for v in results.at..results.end() { u64((r.body.values[v] else Pir.Value()).type.lanes) })
+    let gives: u64 = sum(for v in results.at..results.end() { u64(r.body.type_of(v).lanes) })
     if gives != r.handing.count { return .unknown }
   }
   if not r.settle() { return .unknown }

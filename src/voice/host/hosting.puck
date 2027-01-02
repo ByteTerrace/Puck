@@ -110,15 +110,6 @@ entry(start: ptr) -> u32 {
 
 // ---- What it keeps of its own: its key, and the invitation for the first one
 
-positional fn path_in(folder: [u8], name: [u8], to: &[u8; 1024]) -> [u8] {
-  let w = stack(Texts.Writer(to = to))
-  w.write(folder)
-  w.write("/")
-  w.write(name)
-  w.write("\0")
-  return w.written() else ""
-}
-
 positional fn tell_keeping(r: Relays.Relay) {
   if not r.cannot_keep {
     say("The host can keep what is new again.\n")
@@ -153,7 +144,7 @@ positional fn refuse(folder: [u8], t: WholeFiles.Trouble) -> u32 {
 
 positional fn is_there(folder: [u8], name: [u8]) -> WholeFiles.Found {
   let place = stack([u8; 1024])
-  return WholeFiles.is_there(path_in(folder, name, &place))
+  return WholeFiles.is_there(WholeFiles.path_in(folder, name, &place))
 }
 
 unsafe { cell found_one }
@@ -181,7 +172,7 @@ positional fn is_new(folder: [u8], name: [u8], t: &WholeFiles.Trouble) -> bool {
   }
   for kind in folders {
     let place = stack([u8; 1024])
-    let own = path_in(folder, kind, &place)
+    let own = WholeFiles.path_in(folder, kind, &place)
     if unsafe { not Os.each_file(path = address(own), given = null, visit = address(note_one)) } {
       WholeFiles.say(&t, .closed, Os.last_error(), kind)
       return false
@@ -198,7 +189,7 @@ positional fn is_new(folder: [u8], name: [u8], t: &WholeFiles.Trouble) -> bool {
 // is made once, where nothing is yet, and never again: whoever cannot read it does not start.
 positional fn read_key(folder: [u8], to: &Hpke.Pair, t: &WholeFiles.Trouble) -> bool {
   let place = stack([u8; 1024])
-  let path = path_in(folder, "key", &place)
+  let path = WholeFiles.path_in(folder, "key", &place)
   // If another program makes it at the same moment, the second turn reads that one.
   for turn in 0..2 {
     let kept = stack([u8; 1024])
@@ -217,20 +208,11 @@ positional fn read_key(folder: [u8], to: &Hpke.Pair, t: &WholeFiles.Trouble) -> 
     }
     if not is_new(folder, "key", &t) { return false }
     if not Hpke.make(&to) { return false }
-    var size: u64 = 32
-    kept[0] = 1
-    var is_weak = false
-    if let sealed = Surroundings.protect(false, to.private, &kept[1..]) {
-      size = sealed
-    } else {
-      is_weak = true
-      kept[0] = 0
-      Views.copy(to = &kept[1..], from = to.private)
-    }
+    let record = WholeFiles.pack_key(to.private, &kept)
     let code = stack([u32; 1])
-    match Surroundings.make_file(path, kept[0..size + 1] else "", code) {
+    match Surroundings.make_file(path, record, code) {
       made {
-        if is_weak {
+        if (record[0] else 0) == 0 {
           say("This system has no place for secrets, so the key of the host lies in a file for this user alone.\n")
         }
         return true
@@ -247,22 +229,7 @@ positional fn read_key(folder: [u8], to: &Hpke.Pair, t: &WholeFiles.Trouble) -> 
 }
 
 positional fn take_key(bytes: [u8], to: &Hpke.Pair, t: &WholeFiles.Trouble) -> bool {
-  let plain = stack([u8; 64])
-  let front = bytes[0] else 2
-  let rest = bytes[1..] else ""
-  if front == 1 and length(rest) > 0 {
-    let count = Surroundings.protect(true, rest, &plain) else 0
-    if count != 32 {
-      WholeFiles.say(&t, .sealed, 0, "key")
-      return false
-    }
-  } else if front == 0 and length(rest) == 32 {
-    Views.copy(to = &plain, from = rest)
-  } else {
-    WholeFiles.say(&t, .strange, 0, "key")
-    return false
-  }
-  Views.copy(to = &to.private, from = plain[0..32])
+  if WholeFiles.unpack_key(bytes, &to.private, &t) == none { return false }
   if Surroundings.public_of(to.private, &to.public) { return true }
   WholeFiles.say(&t, .strange, 0, "key")
   return false
@@ -271,7 +238,7 @@ positional fn take_key(bytes: [u8], to: &Hpke.Pair, t: &WholeFiles.Trouble) -> b
 // The invitation for the first one, which is made once as well.
 positional fn read_secret(folder: [u8], to: &[u8; Invitations.secret_bytes], t: &WholeFiles.Trouble) -> bool {
   let place = stack([u8; 1024])
-  let path = path_in(folder, "first", &place)
+  let path = WholeFiles.path_in(folder, "first", &place)
   for turn in 0..2 {
     let kept = stack([u8; 64])
     let got = WholeFiles.read(path, &kept)
@@ -302,18 +269,8 @@ positional fn read_secret(folder: [u8], to: &[u8; Invitations.secret_bytes], t: 
 // there: a host that keeps nothing would take words and lose them.
 positional fn hold(folder: [u8], t: &WholeFiles.Trouble) -> bool {
   let place = stack([u8; 1024])
-  let chance = stack([u8; 8])
-  let _ = Surroundings.random(&chance)
-  let name = stack(Texts.Writer(to = stack([u8; 24])))
-  name.write("try.")
-  name.write_hex(chance)
-  let code = stack([u32; 1])
-  if Surroundings.make_file(path_in(folder, name.shortened(), &place), "", code) != .made {
-    WholeFiles.say(&t, .full, code[0], "")
-    return false
-  }
-  let _ = Surroundings.remove_file(path_in(folder, name.shortened(), &place))
-  let path = path_in(folder, "open", &place)
+  if not WholeFiles.can_write(folder, &place, &t) { return false }
+  let path = WholeFiles.path_in(folder, "open", &place)
   if unsafe { Os.lock_file(path = address(path)) != 0 } { return true }
   let is_taken = Os.in_use()
   WholeFiles.say(&t, if is_taken then .taken else .full, Os.last_error(), "")
@@ -323,7 +280,7 @@ positional fn hold(folder: [u8], t: &WholeFiles.Trouble) -> bool {
 positional fn show_way_in(wishes: Wishes, port: u32, secret: [u8; Invitations.secret_bytes]) {
   let place = stack(Texts.Writer(to = stack([u8; 300])))
   place.write(if wishes.name != "" then wishes.name else if wishes.near then "127.0.0.1" else "<this machine>")
-  if wishes.name == "" or Texts.find(text = wishes.name, part = ":") == none {
+  if wishes.name == "" or not Texts.contains(text = wishes.name, part = ":") {
     place.write(":")
     place.write_number(port)
   }

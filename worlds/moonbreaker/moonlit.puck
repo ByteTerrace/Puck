@@ -1,15 +1,16 @@
 /// One light that moves, and everything that is in its way. A map by angle around the lantern says how far the light
 /// gets, and each point of the air asks it, so hundreds of moths each throw a shadow through the whole picture.
 module Moonlit
+import Distances
 import Headings
 import Lattices
 import Perlin
 import Cels
+import Quads
 import Vectors
 
 input game: Moonbreaker
 
-const square: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
 const grain: Lattices.Lattice = Lattices.Lattice(seed = 0x51ab)
 const rays = 2048
 const ember: float32x3 = (1.0, 0.36, 0.07)
@@ -22,8 +23,6 @@ fn rough(at: float32x2) -> float32 {
   return Perlin.value(on = grain, cell = cell, at = at - (float32(cell.x), float32(cell.y)))
 }
 
-fn chance(n: i32) -> float32 { return float32(Lattices.hash2(seed = 9, x = n, y = 0) % 4096) / 4095 }
-
 // The picture is 32 wide and 18 high, with the ground at 0, and shakes as a whole.
 fn jolt(shake: float32, clock: float32) -> float32x2 {
   return (sin_turns(clock * 0.37), cos_turns(clock * 0.29)) * shake * shake * 0.5
@@ -35,9 +34,7 @@ fn on_screen(p: float32x2, size: float32x2, jolt: float32x2) -> float32x4 {
 }
 
 fn capsule(p: float32x2, a: float32x2, b: float32x2, r: float32) -> float32 {
-  let d = b - a
-  let t = clamp(sum((p - a) * d) / (sum(d * d) + 0.0001), 0, 1)
-  return Vectors.magnitude(v = p - a - d * t) - r
+  return Distances.to_rod(p, a, b, r, r)
 }
 
 // The hills before and behind: the near ones are black.
@@ -51,7 +48,7 @@ fn hill(x: float32, k: float32) -> float32 {
 // Where the [k]th piece of the moon has its middle.
 fn piece(k: i32) -> float32x2 {
   let r = sqrt((float32(k) + 0.5) / float32(pieces)) * 0.97
-  let a = float32(k) * 0.381966 + chance(n = k) * 0.06
+  let a = float32(k) * 0.381966 + Lattices.chance(9, k) * 0.06
   return (cos_turns(a), sin_turns(a)) * r
 }
 
@@ -106,7 +103,7 @@ fn colour_of(heat: float32) -> float32x3 {
 }
 
 pass air: graphics(screen, clear = (0, 0, 0, 1)) {
-  vertex(i: vertex_index) -> (position, on: float32x2) { ((square[i], 0, 1), square[i]) }
+  vertex(i: vertex_index) -> (position, on: float32x2) { ((Quads.corner(i), 0, 1), Quads.corner(i)) }
   fragment(on: float32x2) -> color0 {
     let clock = float32(shown(game.clock) % 100000)
     let scale = min(32 / screen_size.x, 18 / screen_size.y) / 2
@@ -135,7 +132,7 @@ pass air: graphics(screen, clear = (0, 0, 0, 1)) {
       ink = ink + Cels.mix(ice * 0.16, (0.42, 0.012, 0.05), hostile) / (0.5 + mr * mr * 1.3)
       if mr < 1 {
         let to = lamp - moon
-        let look = to / max(Vectors.magnitude(v = to), 0.1)
+        let look = Vectors.unit_or_short(v = to, least = 0.1)
         ink = moonstone(q = m, look = look, open = open, sore = max(float32(shown(game.sore)) / 34 - 0.4, 0))
         // The cracks run along the borders of the pieces that it will break into.
         let hurt = float32(latest(game.hurt)) / float32(Moonbreaker.strong)
@@ -223,9 +220,10 @@ pass rubble: graphics(screen, blend = over) {
     let age = (min(real, 150) / 3 + max(real - 150, 0)) / 60
     let size = float32(Moonbreaker.moon_size)
     let c = piece(k = n)
-    let local = square[i] * 0.3
-    let turn = age * (chance(n = n + 100) - 0.5) * 0.9
-    let out = c * (3 + 6 * chance(n = n + 200)) + ((chance(n = n + 300) - 0.5) * 5, 3 * chance(n = n + 400))
+    let local = Quads.corner(i) * 0.3
+    let turn = age * (Lattices.chance(9, n + 100) - 0.5) * 0.9
+    let out = c * (3 + 6 * Lattices.chance(9, n + 200))
+        + ((Lattices.chance(9, n + 300) - 0.5) * 5, 3 * Lattices.chance(9, n + 400))
     let at = shown(game.moon)
         + c * size
         + out * age
@@ -267,7 +265,7 @@ pass moths: graphics(screen, blend = over) {
     let fast = max(Vectors.magnitude(v = v), 0.01)
     let up: float32x2 = v / fast
     let size = 0.24 + 0.26 * float32(kind / 64 % 32) / 32
-    let p = square[i]
+    let p = Quads.corner(i)
     let turned = (up.y, -up.x) * p.x + up * p.y
     let beat = abs(sin_turns(float32(shown(game.clock) % 6000) * 0.11 + float32(kind % 97) * 0.13))
     let by = shown(game.lamp) - at
@@ -300,7 +298,7 @@ pass moths: graphics(screen, blend = over) {
 
 // She, black before her own light.
 pass she: graphics(screen, blend = over) {
-  vertex(i: vertex_index) -> (position, on: float32x2) { ((square[i], 0, 1), square[i]) }
+  vertex(i: vertex_index) -> (position, on: float32x2) { ((Quads.corner(i), 0, 1), Quads.corner(i)) }
   fragment(on: float32x2) -> color0 {
     let clock = float32(shown(game.clock) % 100000)
     let scale = min(32 / screen_size.x, 18 / screen_size.y) / 2
@@ -382,8 +380,8 @@ pass wake: graphics(screen, blend = add) {
     let d = a - b
     let long = max(Vectors.magnitude(v = d), 0.001)
     if long < 0.12 { return ((2, 2, 0, 1), 0, 0) }
-    let across = (-d.y, d.x) / long
-    let at = square[i]
+    let across = Vectors.quarter_turn(v = d) / long
+    let at = Quads.corner(i)
     let worn = (float32(k) + (if at.x > 0 then float32(0) else 1)) / float32(Moonbreaker.trail)
     let p = (if at.x > 0 then a else b) + across * at.y * 0.85 * (1 - worn)
     (
@@ -411,12 +409,12 @@ pass sparks: graphics(screen, blend = add) {
     let at = latest(game.burst[b].at)
     let kind = latest(game.burst[b].kind)
     let age = (float32(shown(game.clock)) - float32(at)) / 60
-    let lasts = (0.35 + 0.75 * chance(n = n)) * (if kind == 1 then float32(1.8) else 1)
+    let lasts = (0.35 + 0.75 * Lattices.chance(9, n)) * (if kind == 1 then float32(1.8) else 1)
     if at == 0 or age < 0 or age > lasts { return ((2, 2, 0, 1), (0, 0), (0, 0, 0)) }
-    let turn = chance(n = n + 7000)
-    let hard = 2 + 9 * chance(n = n + 14000) * chance(n = n + 21000)
+    let turn = Lattices.chance(9, n + 7000)
+    let hard = 2 + 9 * Lattices.chance(9, n + 14000) * Lattices.chance(9, n + 21000)
     let from = latest(game.burst[b].v)
-    let v = (float32(from.x), float32(from.y)) * (0.35 + 0.5 * chance(n = n + 28000))
+    let v = (float32(from.x), float32(from.y)) * (0.35 + 0.5 * Lattices.chance(9, n + 28000))
         + (cos_turns(turn), sin_turns(turn)) * hard
     // The air takes the speed out of it.
     let slow = (1 - exp(-age * 3.2)) / 3.2
@@ -426,12 +424,12 @@ pass sparks: graphics(screen, blend = add) {
     let fast = max(Vectors.magnitude(v = now), 0.01)
     let ahead = now / fast
     let left = 1 - age / lasts
-    let q = square[i]
+    let q = Quads.corner(i)
     let size: float32x2 = (0.07 + fast * 0.022, 0.055) * (0.4 + 0.6 * left) * (if kind == 1 then float32(1.7) else 1)
     let hot = if kind == 1 then ice * 1.5 + float32x3(0.4) else Cels.mix(ember, (1, 0.95, 0.75), left * left)
     (
       on_screen(
-        p = p + ahead * q.x * size.x + (-ahead.y, ahead.x) * q.y * size.y,
+        p = p + ahead * q.x * size.x + Vectors.quarter_turn(v = ahead) * q.y * size.y,
         size = screen_size,
         jolt = jolt(shake = shown(game.shake), clock = float32(shown(game.clock) % 100000)),
       ),

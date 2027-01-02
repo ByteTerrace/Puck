@@ -761,14 +761,11 @@ const members = [
   "c o no b ae e ne be a s ns p np l ge le g ",
 ]
 
-/// Word number [k] of [text], whose words end with a space.
-export positional fn word(text: [u8], k: u32) -> [u8] { return Texts.nth_part(text, ' ', k) }
-
 /// What the member [member] of the family [letter] puts in place of that in its name.
 export positional fn member_name(letter: u8, member: u8) -> [u8] {
   for j in 0..length(members) {
     let own = members[j]
-    if own[0] == letter { return word(own, 1 + u32(member)) }
+    if own[0] == letter { return Texts.nth_part(own, ' ', 1 + u32(member)) }
   }
   return ""
 }
@@ -820,6 +817,9 @@ export const no_row: u16 = greatest(u16)
 
 /// Does what [find] does, and gives [no_row] where the table has no such name.
 export positional fn named(name: [u8]) -> Named { return find(name = name) else Named(row = no_row, member = 0) }
+
+/// The number of the row of the instruction called [name], or [no_row] where the table has no such name.
+export positional fn row_of(name: [u8]) -> u16 { return named(name).row }
 
 /// Which member of its family has the opcode [opcode] in [r], or `none` if none has.
 positional fn member(r: Row, opcode: u8) -> u8? {

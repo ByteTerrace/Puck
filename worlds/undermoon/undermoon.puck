@@ -33,6 +33,7 @@ import GamepadModels
 import Hero
 import Small
 import Stampede
+import Vectors
 
 const walk = 0
 const jump = 1
@@ -162,7 +163,7 @@ export fn advance(own: &Game, wish: Hero.Wish) {
   if own.found > 0 {
     // She comes to her egg, and nobody has to hide.
     own.found -= 1
-    own.light = clamp(own.light + clamp(Canyon.egg - own.light, -0.2, 0.2))
+    own.light = clamp(Vectors.approach(from = own.light, to = Canyon.egg, by = 0.2))
     if own.found == 0 { own.anew() }
     return
   }

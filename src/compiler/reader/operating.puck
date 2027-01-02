@@ -20,10 +20,6 @@ import Written
 
 const nowhere: u32 = Writing.nowhere
 
-export positional fn truth(c: &Writing.Writer, at: u32) -> Writing.Found {
-  return Operators.value(&c, at, c.s.plain(.bool))
-}
-
 /// The other truth value than [at].
 export positional fn opposite(c: &Writing.Writer, at: u32) -> u32 {
   let d = &c.draft
@@ -31,27 +27,6 @@ export positional fn opposite(c: &Writing.Writer, at: u32) -> u32 {
   let step = d.maker(at)
   if step.op == .complement { return d.reads(step)[0] else at }
   return d.pure(Core.Step(op = .complement, type = c.s.plain(.bool)), stack([at]))
-}
-
-/// The step that the sign [text] stands for.
-export positional fn signed(text: [u8]) -> Core.Op {
-  return if text == "+" then .add
-      else if text == "-" then .subtract
-      else if text == "*" then .multiply
-      else if text == "/" then .divide
-      else if text == "%" then .remainder
-      else if text == "&" then .bits_and
-      else if text == "|" then .bits_or
-      else if text == "^" then .bits_xor
-      else if text == "<<" then .shift_left
-      else if text == ">>" then .shift_right
-      else if text == "==" then .equal
-      else if text == "!=" then .unequal
-      else if text == "<" then .less
-      else if text == "<=" then .at_most
-      else if text == ">" then .greater
-      else if text == ">=" then .at_least
-      else .nothing
 }
 
 /// The type [type] if it is a `fixed64`, or 0.
@@ -332,7 +307,7 @@ export positional fn unary(c: &Writing.Writer, state: &Sign, given: Writing.Foun
 
 /// `not x`, of which [one] is what the condition `x` says.
 export positional fn denied(c: &Writing.Writer, one: u32) -> Writing.Found {
-  return if one == nowhere then c.broken() else truth(&c, opposite(&c, one))
+  return if one == nowhere then c.broken() else Operators.truth(&c, opposite(&c, one))
 }
 
 /// What the operand of the `&` in `node` is wanted as: the place says what a call gives that leaves that open.
@@ -463,8 +438,8 @@ export struct Sum {
 /// Begins the sum in [node], where a [want] is due. `and`, `or` and comparisons have halves of their own.
 export positional fn begins_sum(c: &Writing.Writer, node: u32, want: u32) -> Sum {
   // Where one may be missing the sum is one that is there.
-  let due = Settling.inner_of(&c, want)
-  return Sum(node = node, want = due, op = signed(c.s.own(node)), sense = c.sense)
+  let due = c.s.inner_of(want)
+  return Sum(node = node, want = due, op = Core.of_sign(c.s.own(node)), sense = c.sense)
 }
 
 /// What the left side is wanted as.
@@ -703,7 +678,7 @@ export positional fn is_joined(c: &Writing.Writer, node: u32) -> bool {
 }
 
 export positional fn is_compared(c: &Writing.Writer, node: u32) -> bool {
-  return not is_joined(&c, node) and signed(c.s.own(node)).is_comparison()
+  return not is_joined(&c, node) and Core.of_sign(c.s.own(node)).is_comparison()
 }
 
 /// Begins with [one], which the first condition says. The second is read right behind this.
@@ -738,7 +713,7 @@ export positional fn joined(c: &Writing.Writer, state: &Joined, other: u32) -> W
   }
   let given = d.close(state.at, stack([c.s.plain(.bool)]))
   if other == nowhere { return c.broken() }
-  return truth(&c, d.operands.get(given.at) else nowhere)
+  return Operators.truth(&c, d.operands.get(given.at) else nowhere)
 }
 
 // ---- Comparisons
@@ -765,7 +740,7 @@ export positional fn begins_compared(c: &Writing.Writer, op: Core.Op, x: u32, y:
 /// products beside it.
 export positional fn wants_first(c: &Writing.Writer, state: &Compared) -> u32 {
   let is_led = Calling.waits(&c, state.x) and not Calling.waits(&c, state.y)
-  if is_led { return Settling.inner_of(&c, state.said) }
+  if is_led { return c.s.inner_of(state.said) }
   return formula_in(&c, state.said)
 }
 
@@ -773,7 +748,7 @@ export positional fn wants_first(c: &Writing.Writer, state: &Compared) -> u32 {
 /// behind the comparison may write what it reads.
 export positional fn rests_first(c: &Writing.Writer, state: &Compared, first: Writing.Found) -> u32 {
   let said = state.said
-  let type = Settling.inner_of(&c, said)
+  let type = c.s.inner_of(said)
   if type == 0 { return 0 }
   return beside_due(&c, first, Writing.Found(is = .value, type = type), 0, formula_in(&c, said))
 }
@@ -859,7 +834,7 @@ export positional fn member_there(
 ) -> Writing.Found {
   if id == nowhere { return c.broken() }
   let is_there = People.lives(&c, people, id, node)
-  return truth(&c, if op == .unequal then is_there else opposite(&c, is_there))
+  return Operators.truth(&c, if op == .unequal then is_there else opposite(&c, is_there))
 }
 
 /// Whether [found], which [node] gave, is `none`, or is not for `!=`. [around] is the comparison.
@@ -897,7 +872,7 @@ export positional fn is_missing(
     return c.broken()
   }
   let is_there = c.draft.atom(found.value, 0)
-  let made = truth(&c, if op == .unequal then is_there else opposite(&c, is_there))
+  let made = Operators.truth(&c, if op == .unequal then is_there else opposite(&c, is_there))
   if c.is_test {
     let nobody = Settling.nothing_of(&c, found.type, node)
     c.test.pair = Writing.Pair(made = made.value, op = op, a = found, b = nobody)

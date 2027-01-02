@@ -3,6 +3,7 @@
 module Notes
 import Assembler
 import Instructions
+import Integers
 import Lists
 import Supplies
 
@@ -86,40 +87,35 @@ export struct Notes {
   has_copies: bool     /// Whether [ThreadedJumps] made some.
 }
 
-/// The row of the instruction that [name] names, or [Instructions.no_row].
-export positional fn row_of(name: [u8]) -> u16 {
-  return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
-}
-
 /// The instructions that code asks for by itself.
-export const mov: u16 = row_of("mov")
-const lea: u16 = row_of("lea")
-const movd: u16 = row_of("movd")
-const movss: u16 = row_of("movss")
-const movups: u16 = row_of("movups")
-const movupd: u16 = row_of("movupd")
-const movaps: u16 = row_of("movaps")
-const movdqa: u16 = row_of("movdqa")
-const movdqa64: u16 = row_of("movdqa64")
-const movdqu64: u16 = row_of("movdqu64")
-const kmovq: u16 = row_of("kmovq")
-const movzx: u16 = row_of("movzx")
-const movsx: u16 = row_of("movsx")
-const movsxd: u16 = row_of("movsxd")
-const call_near: u16 = row_of("call")
-const xchg: u16 = row_of("xchg")
+export const mov: u16 = Instructions.row_of("mov")
+const lea: u16 = Instructions.row_of("lea")
+const movd: u16 = Instructions.row_of("movd")
+const movss: u16 = Instructions.row_of("movss")
+const movups: u16 = Instructions.row_of("movups")
+const movupd: u16 = Instructions.row_of("movupd")
+const movaps: u16 = Instructions.row_of("movaps")
+const movdqa: u16 = Instructions.row_of("movdqa")
+const movdqa64: u16 = Instructions.row_of("movdqa64")
+const movdqu64: u16 = Instructions.row_of("movdqu64")
+const kmovq: u16 = Instructions.row_of("kmovq")
+const movzx: u16 = Instructions.row_of("movzx")
+const movsx: u16 = Instructions.row_of("movsx")
+const movsxd: u16 = Instructions.row_of("movsxd")
+const call_near: u16 = Instructions.row_of("call")
+const xchg: u16 = Instructions.row_of("xchg")
 /// What [exchange] has in a function with secrets beside `mov`.
-export const push: u16 = row_of("push")
-export const pop: u16 = row_of("pop")
-export const jump_always: u16 = row_of("jmp")
-const jump_if: u16 = row_of("jo")
+export const push: u16 = Instructions.row_of("push")
+export const pop: u16 = Instructions.row_of("pop")
+export const jump_always: u16 = Instructions.row_of("jmp")
+const jump_if: u16 = Instructions.row_of("jo")
 /// Stands for no instruction. A jump through the table at its offset can go to its label. The low half of the number is
 /// its place among the ways, the high half how often the jump goes there, in parts of 2^31. The last way has member 1.
 export const table_way: u16 = Instructions.no_row
 /// Goes on if rcx is 0, whatever the flags say. It has the short form alone, so its label has to be near.
-export const jump_near: u16 = row_of("jrcxz")
-const ret: u16 = row_of("ret")
-const undefined: u16 = row_of("ud1")
+export const jump_near: u16 = Instructions.row_of("jrcxz")
+const ret: u16 = Instructions.row_of("ret")
+const undefined: u16 = Instructions.row_of("ud1")
 
 /// Whether what follows [n] can run behind it.
 export positional fn goes_on(n: Assembler.Note) -> bool {
@@ -133,6 +129,13 @@ export fn here(of: &Notes) -> u32 { return if of.aside then of.cold.count | behi
 /// Adds a note.
 export positional fn add(w: &Notes, note: Assembler.Note) {
   if w.aside { w.supply.push(&w.cold, note) } else { w.supply.push(&w.body, note) }
+}
+
+/// A note of the instruction [name] that works on the registers [a] and [b], 8 bytes of each. A name that the table
+/// does not have gives a note of no instruction.
+export positional fn on_two(name: [u8], a: u8, b: u8) -> Assembler.Note {
+  let own = Instructions.named(name)
+  return Assembler.Note(row = own.row, member = own.member, size = 8, a = a, b = b, count = 2)
 }
 
 /// The notes of the part that the next one goes to.
@@ -158,7 +161,7 @@ export positional fn reach_table(w: &Notes, number: u32) {
 /// Notes that the jump through the table [table] in front of it can go to [label], as its way [nth].
 export positional fn may_go(w: &Notes, label: u32, table: u32, nth: u32, share: u32, is_last: bool) {
   w.add(Assembler.Note(
-    number = wrap((u64(share) << 32) | nth),
+    number = wrap(Integers.u64_of(high = share, low = nth)),
     disp = wrap(i32(table)),
     label = label,
     what = .jump,

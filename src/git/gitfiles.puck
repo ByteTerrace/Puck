@@ -178,7 +178,7 @@ export positional fn kind_at(path: [u8], why: &GitTroubles.Trouble) -> Services.
   let disk = stack(SystemErrors.Failure)
   // An empty path is one that there was no memory for.
   if path == "" {
-    let _ = GitTroubles.refuse(&why, .no_memory, "", "")
+    let _ = GitTroubles.no_memory(&why)
     return none
   }
   if let own = FileSystem.kind_behind(path, &disk) { return own }

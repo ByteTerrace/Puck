@@ -44,20 +44,15 @@ export flags Keys: u32 {
 
 /// The effects of the input.
 export struct Done {
-  event: E? = none              /// The event for the model, with the text of [Value].
+  /// The event for the model. [take] writes the text that belongs to it: the new content of a field, the value of what
+  /// was chosen, or `on` for a checked box.
+  event: E? = none
   follows: u32? = none          /// The index of the link that the user follows.
   /// The [Parts.file] for which the user wants to choose a file, if the program can offer files.
   picks: u32? = none
   copies: Parts.Span            /// The text that the user copies, as a range of bytes in the current tree.
   is_changed: bool = false      /// Whether the picture may have changed.
 } where E in zeroed
-
-/// The text that belongs to an event.
-export struct Value { count: u32 in 0..=65536 = 0 bytes: [u8; 65536] }
-
-/// Returns the text of the last event: the new content of a field, the value of what was chosen, or `on` for a checked
-/// box.
-export positional fn text_of(v: &Value) -> [u8] { return v.bytes[0..v.count] }
 
 struct Row { key: u8 means: Keys }
 // The keys by their evdev codes.
@@ -246,7 +241,7 @@ export fn take(
   touched: &Drawings.Touched,
   given: Given,
   faces: Screens.Faces,
-  value: &Value,
+  value: &Parts.Written(65536),
   done: &Done(E),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   done.event = none
@@ -487,7 +482,7 @@ positional fn pick(
   i: u32 in 0..N,
   nth: u32,
   done: &Done(E),
-  value: &Value,
+  value: &Parts.Written(65536),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let many = sat(ui.parts[i].end - i - 1)
   if nth >= many { return }
@@ -514,7 +509,7 @@ positional fn step_pick(
   i: u32 in 0..N,
   keys: Keys,
   done: &Done(E),
-  value: &Value,
+  value: &Parts.Written(65536),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let many = sat(ui.parts[i].end - i - 1)
   if many == 0 { return }
@@ -541,7 +536,7 @@ positional fn choose(
   box: Drawings.Popup,
   given: Given,
   done: &Done(E),
-  value: &Value,
+  value: &Parts.Written(65536),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let i: u32 in 0..N = clamp(box.part)
   let many = max(sat(ui.parts[i].end - i - 1), 1)
@@ -573,7 +568,7 @@ positional fn set_range(
   i: u32 in 0..N,
   share: i64,
   done: &Done(E),
-  value: &Value,
+  value: &Parts.Written(65536),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let part = ui.parts[i]
   let far = i64(part.most) - part.least
@@ -594,7 +589,7 @@ positional fn step_range(
   i: u32 in 0..N,
   keys: Keys,
   done: &Done(E),
-  value: &Value,
+  value: &Parts.Written(65536),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let part = ui.parts[i]
   let far = i64(part.most) - part.least
@@ -768,7 +763,7 @@ positional fn act(
   i: u32 in 0..N,
   by_enter: bool,
   done: &Done(E),
-  value: &Value,
+  value: &Parts.Written(65536),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let part = ui.parts[i]
   if part.is_disabled { return }
@@ -819,7 +814,7 @@ positional fn form_of(
   return none
 }
 
-positional fn say(v: &Value, text: [u8]) {
+positional fn say(v: &Parts.Written(65536), text: [u8]) {
   let many = min(length(text), 65536 - v.count)
   Views.copy(to = v.bytes[v.count..], from = text[0..many]) else { return }
   v.count = clamp(v.count + many)
@@ -828,14 +823,8 @@ positional fn say(v: &Value, text: [u8]) {
 // Returns the position of the next code point in [text], or of the previous one.
 positional fn step_from(text: [u8], from: u32, back: bool) -> u32 {
   let end = u32(min(length(text), 65535))
-  var at = min(from, end)
-  if back {
-    while at > 0 bound Utf8.longest {
-      at -= 1
-      if at < length(text) and not Utf8.is_tail(text[at]) { break }
-    }
-    return at
-  }
+  let at = min(from, end)
+  if back { return if at == 0 then 0 else u32(Utf8.start_at(text, at - 1)) }
   if at >= end { return end }
   return min(at + max(Utf8.decode(bytes = text, at = at).length, 1), end)
 }
@@ -848,7 +837,7 @@ positional fn edit(
   given: Given,
   faces: Screens.Faces,
   done: &Done(E),
-  value: &Value,
+  value: &Parts.Written(65536),
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let is_area = ui.parts[i].kind == .area
   let text = ui.text_of(ui.parts[i].text)
@@ -938,7 +927,7 @@ struct Table {
   room: Screens.Room(16, 64, 32)
   touched: Drawings.Touched
   done: Done(Event)
-  value: Value
+  value: Parts.Written(65536)
 }
 
 // A form with a field, a checkbox and a button, and a long list to scroll.
@@ -985,19 +974,19 @@ example {
   t.ui.parts[field % 16].kind == .field and t.touched.shows_focus
   // The whole text of the field is selected, so typed text replaces it.
   does(t = &t, screen = &screen, given = Given(typed = "xy"))
-  t.done.event == .typed and text_of(&t.value) == "xy" and t.touched.caret == 2
+  t.done.event == .typed and t.value.shown() == "xy" and t.touched.caret == 2
   set(t = &t, screen = &screen, text = "xy")
   does(t = &t, screen = &screen, given = Given(keys = .left))
   does(t = &t, screen = &screen, given = Given(typed = "é"))
-  text_of(&t.value) == "xéy" and t.touched.caret == 3
+  t.value.shown() == "xéy" and t.touched.caret == 3
   set(t = &t, screen = &screen, text = "xéy")
   does(t = &t, screen = &screen, given = Given(keys = .backspace))
-  text_of(&t.value) == "xy" and t.touched.caret == 1
+  t.value.shown() == "xy" and t.touched.caret == 1
   does(t = &t, screen = &screen, given = Given(keys = .enter))
   t.done.event == .sent
   does(t = &t, screen = &screen, given = Given(keys = .tab))
   does(t = &t, screen = &screen, given = Given(keys = .space))
-  t.done.event == .turned and text_of(&t.value) == "on"
+  t.done.event == .turned and t.value.shown() == "on"
   does(t = &t, screen = &screen, given = Given(keys = .tab))
   does(t = &t, screen = &screen, given = Given(keys = .enter))
   t.done.event == .pressed
@@ -1041,7 +1030,7 @@ struct Desk {
   room: Screens.Room(24, 128, 32)
   touched: Drawings.Touched
   done: Done(Does)
-  value: Value
+  value: Parts.Written(65536)
   color: Parts.Written(8)
   number: i32 in 0..=100 = 40
   text: Parts.Written(64)
@@ -1091,9 +1080,9 @@ fn at_desk(d: &Desk, screen: &Screens.Screen, given: Given) -> Does? {
   )
   let event = d.done.event else { return none }
   match event {
-    chose { d.color.set(text_of(&d.value)) }
-    moved { d.number = clamp(Texts.parse_i128(text = text_of(&d.value)) else 0) }
-    wrote { d.text.set(text_of(&d.value)) }
+    chose { d.color.set(d.value.shown()) }
+    moved { d.number = clamp(Texts.parse_i128(text = d.value.shown()) else 0) }
+    wrote { d.text.set(d.value.shown()) }
     asked { d.is_asked = true }
     answered, closed { d.is_asked = false }
     else { }

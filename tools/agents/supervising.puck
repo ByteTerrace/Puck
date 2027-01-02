@@ -108,7 +108,8 @@ unsafe fn speak(given: ptr) -> u32 {
 
 // Whether [seconds] have gone by from [since] to [now]. Nothing has from what has not come yet.
 positional fn has_passed(since: Timers.Reading?, now: Timers.Reading, seconds: u64) -> bool {
-  return since != none and Timers.has_passed(now, since, Durations.seconds(seconds))
+  let from = since else { return false }
+  return now.since(from).whole_seconds() >= seconds
 }
 
 struct Work {
@@ -438,7 +439,7 @@ positional fn one_turn(m: &Program.Program, p: Stores.Place, turn: u32, log: &Fi
     process = number.number,
     started = number.started,
     system = Stores.own_system(),
-    program = own_path(&m),
+    program = m.environment.own_path_or_empty(&m.room),
   )
   if not Stores.write_process(&m, p, turn, ".supervisor.json", own, &w.why) {
     note(&m, ["cannot write down the supervisor: ", m.reason(&w.why)])
@@ -495,10 +496,6 @@ export positional fn program_of(m: &Program.Program, cli: Clis.Cli) -> [u8] {
   return FileSystem.find_program(Clis.name_of(cli), folders, &m.room, &why) else ""
 }
 
-positional fn own_path(m: &Program.Program) -> [u8] {
-  return m.environment.own_path(&m.room, stack(SystemErrors.Failure)) else ""
-}
-
 /// What to say of a CLI that is not there.
 export positional fn missing(m: &Program.Program, cli: Clis.Cli) -> [u8] {
   return m.room.joined([
@@ -517,7 +514,7 @@ export positional fn launch(m: &Program.Program, store: [u8], id: [u8], turn: u3
   let why = stack(SystemErrors.Failure)
   let arguments = stack(["supervise", store, id, m.room.decimal(turn)])
   // Its folder is the store, since Windows lets nobody take away a folder that a process works in.
-  let order = Children.Order(path = own_path(&m), folder = store)
+  let order = Children.Order(path = m.environment.own_path_or_empty(&m.room), folder = store)
   if let made = Children.detach(order, arguments, &why) {
     let until = Time.timer().plus(Durations.seconds(30))
     while Time.timer().is_before(until) unbounded {
@@ -527,7 +524,7 @@ export positional fn launch(m: &Program.Program, store: [u8], id: [u8], turn: u3
         return if made.is_apart then ""
             else "nothing that is started here goes on by itself, so the run ends with this shell or agent"
       }
-      if not Stores.runs(made.process) { break }
+      if not Children.runs(made.process) { break }
       Time.pause(Durations.milliseconds(10))
     }
     let _ = Children.end_process(made.process)

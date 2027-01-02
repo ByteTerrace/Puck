@@ -166,9 +166,9 @@ positional fn put_codes(r: &Supplies.Supply, to: &Lists.List(u8), steps: [Unwind
     if bytes < alloc_s_below {
       r.push(&to, u8(units & 0x1F))
     } else if bytes < alloc_m_below {
-      r.push_all(&to, [u8(alloc_m | ((units >> 8) & 7)), u8(units & 0xFF)])
+      r.push_big_number(&to, u16((alloc_m << 8) | (units & 0x7FF)), 2)
     } else {
-      r.push_all(&to, [alloc_l, u8((units >> 16) & 0xFF), u8((units >> 8) & 0xFF), u8(units & 0xFF)])
+      r.push_big_number(&to, (u32(alloc_l) << 24) | (units & 0xFFFFFF), 4)
     }
     return
   }
@@ -268,7 +268,7 @@ positional fn record(
         epilogue_at = c.from
         last = c.from
       }
-      for _ in 0..(sat(c.from - last)) / instruction_bytes { r.push(&epilogue, nop) }
+      r.push_repeated(&epilogue, nop, sat(c.from - last) / instruction_bytes)
       if now < stands { put_codes(&r, &epilogue, steps, now, stands) }
       last = c.at
       is_body = true

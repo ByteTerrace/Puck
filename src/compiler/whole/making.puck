@@ -532,13 +532,12 @@ positional fn whole_key(h: &Making, order: Order) -> [u8] {
   put_counted(&h.room, &all, order.also)
   let who = h.who
   // What is said of functions that were not judged whole hangs on it.
-  for at in 0..Effort.marked { h.room.push_number(&all, u64(Effort.mark(h.program.effort, at))) }
+  Effort.push_marks(&h.room, &all, h.program.effort)
   for part in stack([who.product, who.company, who.description, who.file, who.version, who.text]) {
     put_counted(&h.room, &all, part)
   }
   // A key of a store is a digest.
-  Sha256.hash(data = all.used(), out = &digest)
-  return h.room.copy(digest)
+  return h.room.sha256(all.used())
 }
 
 // Takes what an earlier [make] left under [key]: the messages, what is revealed, and the bytes.
@@ -568,9 +567,7 @@ positional fn recalls(h: &Making, key: [u8]) -> bool {
 // The digest of the file at [path] as it is, comments and all, or nothing if [note_code] noted none.
 positional fn digest_of(h: &Making, path: [u8]) -> [u8] {
   let text = first(for one in h.coded.used() where one.path == path { one.text }) else { return "" }
-  let digest = stack([u8; Sha256.digest_bytes])
-  Sha256.hash(data = text, out = &digest)
-  return h.room.copy(digest)
+  return h.room.sha256(text)
 }
 
 positional fn keeps(h: &Making, key: [u8]) {
@@ -969,8 +966,8 @@ struct Asked {
   hear: u32 = 0    // [Hearing.hears], by its symbol, or 0 where no handler is put in front of the program.
 }
 
-// Where a reason is written: in memory of [room], since what it keeps would show a buffer of the stack.
-positional fn room_for_telling(room: &Supplies.Supply) -> &[u8] {
+/// Where a reason is written: in memory of [room], since what it keeps would show a buffer of the stack.
+export positional fn room_for_telling(room: &Supplies.Supply) -> &[u8] {
   let made: &[u8] = room.zeros(4096)
   return made
 }

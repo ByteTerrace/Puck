@@ -183,7 +183,7 @@ example {
 
 // The files are of the version that the module of the classes names.
 example {
-  Texts.find(text = read_me, part = "version 18.0.0") != none
+  Texts.contains(text = read_me, part = "version 18.0.0")
 }
 
 // A line of [TextLayouts] breaks at each white space but the three that keep their neighbours together.

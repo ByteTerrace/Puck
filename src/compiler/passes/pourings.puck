@@ -31,6 +31,16 @@ export struct Rows {
   names: Lists.List(u8)
 }
 
+/// Has [body] show the rows that were poured into [of]. Its parameters, distances and fillers stay as they are.
+export positional fn show_in(of: &Rows, body: &Pir.Body) {
+  body.steps = of.steps.used()
+  body.values = of.values.used()
+  body.regions = of.regions.used()
+  body.operands = of.operands.used()
+  body.numbers = of.numbers.used()
+  body.names = of.names.used()
+}
+
 /// Where a value is needed first, and which region holds all of its uses.
 struct Need { region: u32 = nowhere first: u32 = nowhere inner: u32 = 0 }
 

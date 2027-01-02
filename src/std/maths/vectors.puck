@@ -1,6 +1,6 @@
-/// Operations on vectors with two to four components. Fixed-point results agree bit for bit across machines. They round
-/// to the nearest step (2^-16 for `fixed64`, 2^-62 for `unit64`), breaking ties to even, then saturate at the type
-/// limits. Shader rounding can vary by device.
+/// Operations on vectors with two to four components, and the blends, curves and steps that take single numbers too.
+/// Fixed-point results agree bit for bit across machines. They round to the nearest step (2^-16 for `fixed64`, 2^-62
+/// for `unit64`), breaking ties to even, then saturate at the type limits. Shader rounding can vary by device.
 module Vectors
 
 const raw_step: fixed64 = from_raw(1)
@@ -161,6 +161,119 @@ example {
   mix(a = 1, b = 3, t = 0.5) == 2
   mix(a = (-2, 1), b = (2, 5), t = 0.25) == (-1, 2)
 }
+
+/// Returns `a + (b - a) * t`, on from [a] by [t] times the way to [b]. [t] is not clamped: below 0 and above 1 the
+/// result goes on along the line. Also takes single numbers. Fixed point rounds once, and saturates. A `float32` need
+/// not give [b] itself at `t = 1`. [mix] clamps [t] and rounds differently.
+export fn lerp(a: TxN, b: TxN, t: T) -> TxN where T in fractional, N in 1..=4 { return a + (b - a) * t }
+
+identity(a: TxN, t: T) { lerp(a = a, b = a, t = t) == a }
+
+property(a: TxN, b: TxN) { lerp(a = a, b = b, t = 0) == a and lerp(a = a, b = b, t = 1) == b }
+
+example {
+  lerp(a = 1, b = 3, t = 1.5) == 4 and lerp(a = 1, b = 3, t = -0.5) == 0
+  lerp(a = (-2, 1), b = (2, 5), t = 0.25) == (-1, 2)
+}
+
+/// Returns the cubic ease `u * u * (3 - 2 * u)` of [t] clamped to `0..=1`: a slow start and a slow end, from 0 to 1.
+/// Fixed point rounds the polynomial once. In a longer formula this result is rounded before the rest goes on.
+export positional fn eased(t: fixed64) -> fixed64 in 0..=1 {
+  let u: fixed64 in 0..=1 = clamp(t)
+  return clamp(u * u * (3 - 2 * u))
+}
+
+/// The same for `float32`, each lane by itself. What is no number gives 0.
+export positional fn eased(t: float32xN) -> float32xN where N in 1..=4 {
+  let u = clamp(t, 0, 1)
+  return u * u * (3 - 2 * u)
+}
+
+// What is still to go at a share from one end is what was gone at that share from the other.
+property(t: fixed64) { eased(t) + eased(1 - t) == 1 }
+
+property(a: fixed64, b: fixed64) { a > b or eased(a) <= eased(b) }
+
+example {
+  eased(-1) == 0 and eased(0) == 0 and eased(0.25) == 0.15625 and eased(0.5) == 0.5 and eased(1) == 1 and eased(2) == 1
+  let quarter: float32 = 0.25
+  eased(quarter) == 0.15625 and eased(-quarter) == 0.0
+}
+
+/// Returns [from] moved toward [to] by at most [by], never past it. It gives [to] itself once that is within reach.
+/// Each lane goes by itself, by the same [by]. Also takes single numbers.
+export fn approach(from: TxN, to: TxN, by: T in 0..) -> TxN where T in fixed64, i32, i64, N in 1..=4 {
+  return clamp(to, from - by, from + by)
+}
+
+property(from: TxN, to: TxN, by: T in 0..) {
+  let at = approach(from = from, to = to, by = by)
+  all(at >= min(from, to)) and all(at <= max(from, to))
+  all(abs(at - from) <= by)
+  if all(abs(to - from) <= by) { at == to }
+  if all(abs(to - from) >= by) { all(abs(at - from) >= by) }
+}
+
+example {
+  let start: fixed64 = 0
+  approach(from = start, to = 10, by = 3) == 3 and approach(from = start + 9, to = 10, by = 3) == 10
+  approach(from = (start + 1, -1), to = (-1, -1.25), by = 0.5) == (0.5, -1.25)
+  let level: i64 = 5
+  approach(from = level, to = -100, by = 3) == 2 and approach(from = level, to = 6, by = 3) == 6
+}
+
+/// The same for `float32`. Give [by] as 0 or more: a negative one leads away from [to].
+export fn approach(from: float32xN, to: float32xN, by: float32) -> float32xN where N in 1..=4 {
+  return clamp(to, from - by, from + by)
+}
+
+/// Returns `v / max(magnitude(v), least)`: the direction of [v] with the length 1, and where [v] is shorter than
+/// [least] a shorter vector along it. The zero vector stays zero. Use [unit] for `none` instead.
+export fn unit_or_short(v: fixed64xN, least: fixed64 in raw_step..) -> fixed64xN where N in 2..=4 {
+  return v / max(magnitude(v = v), least)
+}
+
+/// The same for `float32`, as in a shader. Give [least] above 0, or the zero vector gives no number.
+export fn unit_or_short(v: float32xN, least: float32) -> float32xN where N in 2..=4 {
+  return v / max(magnitude(v = v), least)
+}
+
+example {
+  unit_or_short(v = (3, 4), least = 1) == (0.6, 0.8)
+  unit_or_short(v = (0.25, 0), least = 0.5) == (0.5, 0)
+  unit_or_short(v = (0, 0, 0), least = 0.5) == (0, 0, 0)
+}
+
+/// Returns [v] if its length is at most [most], else the vector of that length along it. The test is the exact one of
+/// [within_distance], and the zero vector stays zero.
+export fn capped(v: fixed64xN, most: fixed64 in 0..) -> fixed64xN where N in 2..=4 {
+  if within_distance(a = fixed64xN(0), b = v, radius = most) { return v }
+  let along = unit(v = v) else { return v }
+  return along * most
+}
+
+property(v: fixed64x2 in -64..=64, most: fixed64 in 0..=32) {
+  let w = capped(v = v, most = most)
+  sum(v * v) > most * most or w == v
+  abs(sum(w * w) - min(sum(v * v), most * most)) < 0.002
+}
+
+example {
+  capped(v = (3, 4), most = 5) == (3, 4) and capped(v = (6, 8), most = 5) == (3, 4)
+  capped(v = (2, 3, 6), most = 14) == (2, 3, 6)
+  capped(v = (1, 0), most = 0) == (0, 0) and capped(v = (0, 0), most = 0) == (0, 0)
+}
+
+workload(v: fixed64x2 in -64..=64) { capped(v = v, most = 32) }
+
+/// Returns `(-v.y, v.x)`: [v] turned a quarter from `+x` toward `+y`, which is to the right where `y` goes south. The
+/// least `fixed64` saturates as negation does.
+export fn quarter_turn(v: Tx2) -> Tx2 where T in fixed64, float32 { return (-v.y, v.x) }
+
+// Two quarters are a half.
+property(v: fixed64x2) { quarter_turn(v = quarter_turn(v = v)) == -v }
+
+example { quarter_turn(v = (1, 0)) == (0, 1) and quarter_turn(v = (0, 1)) == (-1, 0) }
 
 // One million per axis is a round limit that keeps [rebound] within 192 bits. The formula needs about 181
 // bits at this limit.

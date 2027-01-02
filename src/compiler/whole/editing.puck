@@ -23,7 +23,6 @@ import Checkouts
 import CommandLine
 import Files
 import Grammar
-import KeptFiles
 import LineDiffs
 import Lists
 import Mentions
@@ -202,10 +201,6 @@ positional fn read_head(line: [u8], to: &Edit) -> bool {
 
 // ---- Which declarations are meant
 
-positional fn page(e: &Work, at: u32) -> Symbols.Page {
-  return e.own.names.now.table.pages.get(at) else Symbols.Page()
-}
-
 positional fn is_plan(kind: Grammar.SyntaxKind) -> bool { return kind == .World or kind == .Node }
 
 // Notes that [one] cannot be made, and says why.
@@ -222,8 +217,8 @@ positional fn look_up(e: &Work, one: &Edit, marks: [bool]) {
   let all = stack(Lists.List(Passages.Found))
   if one.verb == .to {
     for k in 0..t.pages.count {
-      if page(&e, k).name != one.name or page(&e, k).kind != .Module { continue }
-      room.push(&all, Passages.Found(page = k, item = page(&e, k).node))
+      if Refactors.page(&e.own, k).name != one.name or Refactors.page(&e.own, k).kind != .Module { continue }
+      room.push(&all, Passages.Found(page = k, item = Refactors.page(&e.own, k).node))
     }
   } else {
     Passages.find(&t, one.name, marks, &all)
@@ -268,7 +263,7 @@ positional fn look_up(e: &Work, one: &Edit, marks: [bool]) {
 // a world or a node. Its lines have the numbers that they have among the edits.
 positional fn read_text(e: &Work, m: &Shell.Shell, one: &Edit) {
   let t = &e.own.names.now.table
-  let own = page(&e, one.at.page)
+  let own = Refactors.page(&e.own, one.at.page)
   let tree = &t.tree(own.source)[0].tree
   let is_beside = one.verb != .replace
   if Texts.trimmed(one.text) == "" {
@@ -293,7 +288,7 @@ positional fn read_text(e: &Work, m: &Shell.Shell, one: &Edit) {
     }
   }
   let source = stack(Lists.List(u8))
-  for _ in 1..max(one.line, 1) { t.room.push(&source, '\n') }
+  t.room.push_repeated(&source, '\n', max(one.line, 1) - 1)
   t.room.push_all(&source, front)
   t.room.push(&source, '\n')
   one.from = source.count
@@ -306,7 +301,7 @@ positional fn read_text(e: &Work, m: &Shell.Shell, one: &Edit) {
     return
   }
   t.owns(one.file)
-  let file = unsafe { &KeptFiles.tree_at(one.file)[0] }
+  let file = unsafe { &Files.file_at(one.file)[0] }
   if length(file.mistakes) != 0 {
     say_mistakes(&e, &m, source.used())
     refuse(&e, &one, "The text cannot be read")
@@ -352,7 +347,7 @@ positional fn read_text(e: &Work, m: &Shell.Shell, one: &Edit) {
 positional fn is_taken_away(e: &Work, own: [u8], name: [u8]) -> bool {
   return any(for one in e.edits.used() {
     one.verb == .remove
-        and Passages.last_in(one.name) == name
+        and Texts.last_part(one.name, '.') == name
         and (Passages.module_in(one.name) == "" or Passages.module_in(one.name) == own)
   })
 }
@@ -399,10 +394,10 @@ positional fn say_mistakes(e: &Work, m: &Shell.Shell, text: [u8]) {
 // The text of [one] with the parts of the declaration before that it leaves out.
 positional fn whole_text(e: &Work, one: &Edit) -> [u8] {
   let t = &e.own.names.now.table
-  let now = unsafe { &KeptFiles.tree_at(one.file)[0].tree }
+  let now = unsafe { &Files.file_at(one.file)[0].tree }
   let source = now.tokens.source
-  let had = page(&e, one.at.page)
-  if one.verb != .replace or is_plan(had.kind) or one.is_whole { return Passages.part(source, one.from, one.end) }
+  let had = Refactors.page(&e.own, one.at.page)
+  if one.verb != .replace or is_plan(had.kind) or one.is_whole { return source[one.from..one.end] else "" }
   let before = t.text_of(one.at.page)
   let was = one.own
   let own = Passages.of(&now, item_in(&now, one.page, t.tree(had.source)[0].tree.titled(one.at.item)))
@@ -411,13 +406,10 @@ positional fn whole_text(e: &Work, one: &Edit) -> [u8] {
   one.keeps_comment = is_silent and (was.start < was.own or was.last < was.tests)
   one.keeps_tests = own.end == own.tests and was.tests < was.end
   return t.room.joined([
-    Passages.part(source, one.from, own.own),
-    if one.keeps_comment then Passages.part(before, was.start, was.own) else "",
-    Passages.part(source, own.own, own.last),
-    if one.keeps_comment then Passages.part(before, was.last, was.tests)
-        else Passages.part(source, own.last, own.tests),
-    if one.keeps_tests then Passages.part(before, was.tests, was.end) else "",
-    Passages.part(source, own.tests, one.end)
+    (source[one.from..own.own] else ""), if one.keeps_comment then (before[was.start..was.own] else "") else "",
+    (source[own.own..own.last] else ""),
+    if one.keeps_comment then (before[was.last..was.tests] else "") else (source[own.last..own.tests] else ""),
+    if one.keeps_tests then (before[was.tests..was.end] else "") else "", (source[own.tests..one.end] else "")
   ])
 }
 
@@ -434,7 +426,7 @@ positional fn is_same_head(a: &Grammar.Tree, x: u32, b: &Grammar.Tree, y: u32) -
 // Puts what [one] does to its source among the edits.
 positional fn put(e: &Work, one: &Edit) {
   let t = &e.own.names.now.table
-  let had = page(&e, one.at.page)
+  let had = Refactors.page(&e.own, one.at.page)
   let tree = &t.tree(had.source)[0].tree
   let is_seen = had.kind == .Interface or is_plan(had.kind) or tree.is_exported(one.at.item)
   if one.verb == .remove {
@@ -444,7 +436,7 @@ positional fn put(e: &Work, one: &Edit) {
   }
   let text = Texts.trimmed(whole_text(&e, &one))
   if one.verb == .replace {
-    let now = unsafe { &KeptFiles.tree_at(one.file)[0].tree }
+    let now = unsafe { &Files.file_at(one.file)[0].tree }
     let is_same = not is_plan(had.kind)
         and is_same_head(&tree, one.at.item, &now, item_in(&now, one.page, tree.titled(one.at.item)))
     one.reaches = is_seen and not is_same
@@ -471,7 +463,7 @@ positional fn is_added(verb: Verb) -> bool { return verb != .replace and verb !=
 // The byte at which [one] adds its text.
 positional fn place_of(e: &Work, one: Edit) -> u32 {
   if one.verb == .to {
-    let had = page(&e, one.at.page)
+    let had = Refactors.page(&e.own, one.at.page)
     return e.own.names.now.table.tree(had.source)[0].tree.span(had.node).end
   }
   return if one.verb == .before then one.own.start else one.own.end
@@ -514,12 +506,12 @@ positional fn settle_imports(e: &Work, m: &Shell.Shell) -> bool {
     }
     if file == 0 { return false }
     t.owns(file)
-    let now = unsafe { &KeptFiles.tree_at(file)[0].tree }
+    let now = unsafe { &Files.file_at(file)[0].tree }
     let was = &t.tree(source)[0].tree
     let pages = (t.sources.get(source) else Symbols.Source()).pages
     var node: u32 = 1
     for at in pages.at..pages.end() {
-      let own = page(&e, at)
+      let own = Refactors.page(&e.own, at)
       let here = node
       node = now.node(node).next
       if own.kind != .Module or now.kind(here) != .Module { continue }
@@ -554,21 +546,23 @@ positional fn asked(e: &Work, m: &Shell.Shell) -> &[bool] {
   for k in 0..length(marks) { marks[k] = e.own.is_edited(wrap(u32(k))) }
   let words = stack(Lists.List([u8]))
   for one in e.edits.used() {
-    if not one.reaches or is_plan(page(&e, one.at.page).kind) { continue }
-    let name = t.tree(page(&e, one.at.page).source)[0].tree.titled(one.at.item)
+    if not one.reaches or is_plan(Refactors.page(&e.own, one.at.page).kind) { continue }
+    let name = t.tree(Refactors.page(&e.own, one.at.page).source)[0].tree.titled(one.at.item)
     m.room.push(&words, name)
     if name == "state" { m.room.push(&words, "State") }
   }
   if words.count != 0 and not e.own.names.gather(&m, words.used()) { return [] }
   for one in e.edits.used() {
     if not one.reaches { continue }
-    let own = page(&e, one.at.page)
+    let own = Refactors.page(&e.own, one.at.page)
     if not is_plan(own.kind) {
       let name = t.tree(own.source)[0].tree.titled(one.at.item)
       let n = stack(Symbols.Name(page = one.at.page, item = one.at.item, of = name))
       for r in t.incoming(one.at.page) {
         let use = stack(r)
-        if r.use != .links and Symbols.means(&n, &use) { marks[page(&e, r.from).source] = true else { continue } }
+        if r.use != .links and Symbols.means(&n, &use) {
+          marks[Refactors.page(&e.own, r.from).source] = true else { continue }
+        }
       }
     }
     if own.kind == .Interface {
@@ -612,13 +606,13 @@ positional fn mark_plans(e: &Work, m: &Shell.Shell, own: Symbols.Page, marks: &[
 positional fn edited(e: &Work, m: &Shell.Shell) -> u32 {
   let t = &e.own.names.now.table
   let words = stack(Lists.List([u8]))
-  for one in e.edits.used() { if one.verb != .to { t.room.push(&words, Passages.last_in(one.name)) } }
+  for one in e.edits.used() { if one.verb != .to { t.room.push(&words, Texts.last_part(one.name, '.')) } }
   let marks = e.own.names.having(&m, words.used())
   for k in 0..e.edits.count {
     let one = &e.edits.used()[k] else { break }
     look_up(&e, &one, marks)
     if not one.is_found { continue }
-    let own = page(&e, one.at.page)
+    let own = Refactors.page(&e.own, one.at.page)
     if one.verb != .to { one.own = Passages.of(&t.tree(own.source)[0].tree, one.at.item) }
     if is_plan(own.kind) and is_added(one.verb) {
       refuse(&e, &one, "A text can be added to a module, and not beside a world or a node")
@@ -676,7 +670,7 @@ positional fn tell(e: &Work, m: &Shell.Shell, checked: [bool], wrong: [u8]) {
   let bodies = stack(Lists.List(u8))
   for k in 0..e.edits.count {
     let one = &e.edits.used()[k] else { break }
-    let own = page(&e, one.at.page)
+    let own = Refactors.page(&e.own, one.at.page)
     if one.verb == .remove {
       m.room.push_all(&to, m.room.joined(["removed ", Passages.name_of(&t, one.at), "\n"]))
       continue
@@ -753,7 +747,7 @@ positional fn ended(room: &Supplies.Supply, text: [u8]) -> [u8] {
 positional fn put_codes(e: &Work, m: &Shell.Shell, one: &Edit, to: &Lists.List(u8)) {
   let t = &e.own.names.now.table
   let after = &e.own.after.table
-  let own = page(&e, one.at.page)
+  let own = Refactors.page(&e.own, one.at.page)
   if is_plan(own.kind) {
     put_code(
       &m,
@@ -770,7 +764,7 @@ positional fn put_codes(e: &Work, m: &Shell.Shell, one: &Edit, to: &Lists.List(u
       else if one.keeps_comment then ", with the comment that it had"
       else if one.keeps_tests then ", with the tests that it had"
       else ""
-  let now = unsafe { &KeptFiles.tree_at(one.file)[0].tree }
+  let now = unsafe { &Files.file_at(one.file)[0].tree }
   let tree = &after.tree(own.source)[0].tree
   var item = Symbols.next_item(&tree, page_node(&after, one.at.page), nowhere)
   while item != nowhere bound nowhere {

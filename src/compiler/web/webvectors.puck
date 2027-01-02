@@ -13,7 +13,7 @@ const long_lanes = 4
 
 /// Puts together the vector [v] of its lanes.
 export positional fn pack(w: &WebDesk.Work, v: u32, lanes: [WebDesk.Slot]) {
-  let kind = w.value_type(v).kind
+  let kind = w.body.type_of(v).kind
   let is_short = kind.bytes() < 4
   let each: u32 = max(8 / max(kind.bytes(), 1), 1)
   for half in 0..2 {
@@ -43,7 +43,7 @@ export positional fn pack(w: &WebDesk.Work, v: u32, lanes: [WebDesk.Slot]) {
 
 // Gets one half of a vector of the packed value [v], or of one that has a single number in all lanes.
 positional fn get_half(w: &WebDesk.Work, v: u32, half: u32) {
-  let type = w.value_type(v)
+  let type = w.body.type_of(v)
   w.get(w.slot_of(v, if WebDesk.is_packed(type) then half else 0))
   if not WebDesk.is_packed(type) { spread(&w, type.kind) }
 }
@@ -115,7 +115,7 @@ positional fn code_for(op: Pir.Op, stops: bool, kind: Kinds.Kind) -> WebRules.Op
 
 // The number that all lanes of [v] have, if that is known.
 positional fn known_all(w: &WebDesk.Work, v: u32) -> u64? {
-  let type = w.value_type(v)
+  let type = w.body.type_of(v)
   let first = w.slot_of(v, 0)
   if not first.known { return none }
   if type.lanes == 1 { return first.number }
@@ -133,10 +133,10 @@ positional fn known_all(w: &WebDesk.Work, v: u32) -> u64? {
 export positional fn on_halves(w: &WebDesk.Work, step: Pir.Step) -> bool {
   let op = step.op
   let v = step.results.at
-  let kind = w.value_type(v).kind
+  let kind = w.body.type_of(v).kind
   let size = nth_size(kind)
   let (a, b, c) = (w.operand(step, 0), w.operand(step, 1), w.operand(step, 2))
-  let is_picked = op == .select and w.value_type(a).lanes == 1
+  let is_picked = op == .select and w.body.type_of(a).lanes == 1
   if op == .complement or is_picked {
     let holds = if is_picked then w.lane_of(a, 0).low else WebDesk.Slot()
     for half in 0..2 {
@@ -209,7 +209,7 @@ export positional fn on_halves(w: &WebDesk.Work, step: Pir.Step) -> bool {
 /// Makes a packed vector of single numbers, or puts one into it.
 export positional fn assemble(w: &WebDesk.Work, step: Pir.Step) {
   let v = step.results.at
-  let type = w.value_type(v)
+  let type = w.body.type_of(v)
   let first = w.operand(step, 0)
   if step.op == .vector and all(for one in w.body.reads(step) { one == first }) {
     for half in 0..2 {
@@ -231,7 +231,7 @@ export positional fn assemble(w: &WebDesk.Work, step: Pir.Step) {
 /// What the steps on 32 bytes give where these are packed.
 export positional fn across_packed(w: &WebDesk.Work, step: Pir.Step) {
   let a = w.operand(step, 0)
-  let kind = w.value_type(a).kind
+  let kind = w.body.type_of(a).kind
   let v = step.results.at
   match step.op {
     lanes_equal, lanes_above { let _ = on_halves(&w, step) }
@@ -449,9 +449,9 @@ positional fn spread_bits(w: &WebDesk.Work, a: u32, half: u32, v: u32) {
 export positional fn widened(w: &WebDesk.Work, step: Pir.Step) {
   let a = w.operand(step, 0)
   let v = step.results.at
-  let from = w.value_type(a)
-  let wide: u32 = clamp(w.value_type(v).kind.bytes(), 1, 8)
-  let each: u32 = max(Pir.narrow_bytes(w.value_type(v), from), 1)
+  let from = w.body.type_of(a)
+  let wide: u32 = clamp(w.body.type_of(v).kind.bytes(), 1, 8)
+  let each: u32 = max(Pir.narrow_bytes(w.body.type_of(v), from), 1)
   let held = w.scratch(.v128)
   if from.lanes == 4 {
     for word: u32 in 0..2 {
@@ -520,9 +520,9 @@ export positional fn widened(w: &WebDesk.Work, step: Pir.Step) {
 positional fn shortened(w: &WebDesk.Work, step: Pir.Step) {
   let a = w.operand(step, 0)
   let v = step.results.at
-  let to = w.value_type(v)
-  let wide: u32 = clamp(w.value_type(a).kind.bytes(), 1, 8)
-  let each: u32 = max(Pir.narrow_bytes(w.value_type(a), to), 1)
+  let to = w.body.type_of(v)
+  let wide: u32 = clamp(w.body.type_of(a).kind.bytes(), 1, 8)
+  let each: u32 = max(Pir.narrow_bytes(w.body.type_of(a), to), 1)
   let lanes = v128_bytes / wide
   let held = w.scratch(.v128)
   w.get(w.slot_of(a, 0))
@@ -544,7 +544,7 @@ positional fn shortened(w: &WebDesk.Work, step: Pir.Step) {
 
 // The square roots of the lanes, rounded down, or the zero bits from the top of each word, one after the other.
 positional fn one_by_one(w: &WebDesk.Work, a: u32, v: u32, is_root: bool) {
-  let type = w.value_type(v)
+  let type = w.body.type_of(v)
   let is_long = nth_size(type.kind) == 3
   let made: &[WebDesk.Slot] = w.room.zeros(type.lanes)
   for k in 0..length(made) { made[k] = w.scratch(WebDesk.type_of(type.kind)) }

@@ -8,8 +8,8 @@
 /// low bit of the first word. Keep unused bits clear. Extra words waste work. [clear], [snapshot_ids] and [count] take
 /// at most [most_words] words, and their callers prove it.
 module Populations
-import Multipliers
 import Views
+import BitWords
 
 // Retire exhausted slots permanently. Wrapping the generation to zero would eventually revive stale IDs.
 const spent: u32 = greatest(u32)
@@ -25,11 +25,6 @@ const tried_size = 3
 const filled: u8 = 7
 // The bytes of a member of a workload.
 const usual_size: u32 = 16
-
-// Takes about half of the slots, for a workload.
-fn scatter(to: &[u64], seed: u64) {
-  for i in 0..length(to) { to[i] = wrap(wrap(seed + i) * Multipliers.golden) }
-}
 
 /// Claims the lowest free slot whose generation can still increase, or returns `none` if no slot qualifies. Increments
 /// that counter in [generation] and sets the corresponding bit in [occupancy]. A freed slot at the maximum generation
@@ -75,7 +70,7 @@ example {
 workload(seed: u64, n: u32 in 1..=8) {
   let occupancy = stack([u64; 8])
   let generation = stack([u32; 8 * word_bits])
-  scatter(to = occupancy[0..n], seed = seed)
+  BitWords.fill_sample(to = occupancy[0..n], seed = seed)
   allocate(occupancy = occupancy[0..n], generation = generation[0..n * word_bits])
 }
 
@@ -89,7 +84,7 @@ export fn is_live(occupancy: [u64], generation: [u32], place: u32, of: u32) -> b
 workload(seed: u64, n: u32 in 1..=8, place: u32 in 0..8 * word_bits, of: u32 in 0..4) {
   let occupancy = stack([u64; 8])
   let generation = stack([u32; 8 * word_bits])
-  scatter(to = occupancy[0..n], seed = seed)
+  BitWords.fill_sample(to = occupancy[0..n], seed = seed)
   for i in 0..length(generation) { generation[i] = u32(i % 4) }
   is_live(occupancy = occupancy[0..n], generation = generation[0..n * word_bits], place = place, of = of)
 }
@@ -115,7 +110,7 @@ example {
 workload(seed: u64, place: u32 in 0..8 * word_bits, size: u32 in 1..=usual_size) {
   let occupancy = stack([u64; 8])
   let bytes = stack([u8; usual_size])
-  scatter(to = occupancy, seed = seed)
+  BitWords.fill_sample(to = occupancy, seed = seed)
   free(occupancy = occupancy, place = place, bytes = bytes[0..size])
 }
 
@@ -162,7 +157,7 @@ workload(seed: u64, n: u32 in 1..=8) {
   let occupancy = stack([u64; 8])
   let generation = stack([u32; 8 * word_bits])
   let bytes = stack([u8; 8 * word_bits * usual_size])
-  scatter(to = occupancy[0..n], seed = seed)
+  BitWords.fill_sample(to = occupancy[0..n], seed = seed)
   clear(
     occupancy = occupancy[0..n],
     generation = generation[0..n * word_bits],
@@ -207,7 +202,7 @@ workload(seed: u64, n: u32 in 1..=8) {
   let occupancy = stack([u64; 8])
   let generation = stack([u32; 8 * word_bits])
   let to = stack([u32; 2 * 8 * word_bits])
-  scatter(to = occupancy[0..n], seed = seed)
+  BitWords.fill_sample(to = occupancy[0..n], seed = seed)
   snapshot_ids(to = to, occupancy = occupancy[0..n], generation = generation[0..n * word_bits])
 }
 
@@ -220,7 +215,7 @@ export fn count(occupancy: [u64]) -> u32 where length(occupancy) <= most_words {
 // The slots of a small population.
 workload(seed: u64, n: u32 in 1..=8) {
   let occupancy = stack([u64; 8])
-  scatter(to = occupancy[0..n], seed = seed)
+  BitWords.fill_sample(to = occupancy[0..n], seed = seed)
   count(occupancy = occupancy[0..n])
 }
 

@@ -109,7 +109,7 @@ positional fn put_near(
   let front = text[0..whole] else text
   let behind = text[whole..] else ""
   let sign = behind[0] else 'a'
-  if sign >= 'a' and sign <= 'z' {
+  if Texts.is_small(c = sign) {
     let wide = Texts.parse_grouped(text = front) else { return }
     let number: u64 = wide else { return }
     if number < greatest(u64) { put_instead(&room, &l, &to, &tree, token, numbered(&room, "", number + 1, 1, behind)) }

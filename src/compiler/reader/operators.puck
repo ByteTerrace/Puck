@@ -82,6 +82,9 @@ export positional fn value(c: &Writing.Writer, at: u32, type: u32) -> Writing.Fo
   return Writing.Found(is = .value, type = type, value = at)
 }
 
+/// The value at [at] of the code, which is a truth value.
+export positional fn truth(c: &Writing.Writer, at: u32) -> Writing.Found { return value(&c, at, c.s.plain(.bool)) }
+
 /// The number [number] without a type.
 export positional fn exact(number: Exacts.Number) -> Writing.Found {
   return Writing.Found(is = .exact, exact = number)

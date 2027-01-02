@@ -11,6 +11,7 @@ import Interpreter
 import Lists
 import Pir
 import PirText
+import RunTrials
 import Shares
 import SplitMix64
 import Supplies
@@ -29,7 +30,6 @@ enum Trial: u8 {
 }
 
 const trial_bytes: u32 = 8192
-const trial_base: u64 = 4096
 // So many bytes into the memory the first row begins, and the second one unless a trial says where.
 const first_row: u32 = 1024
 const second_row: u32 = 4096
@@ -41,40 +41,31 @@ const most_turns: u32 = 500
 // The places that the cores of one loop have.
 const places: u32 = 16
 
-// How a run ended: what it gave, or at which fault.
-struct Ended { how: Interpreter.Stop count: u32 gives: [u128; 4] fault: u64 splits: u32 }
-
-// Runs the first function of [m] with the numbers [given]. Each `split` is cut and mixed by [seed].
-positional fn ran(m: &Pir.Module, memory: &[u8], given: [u64; 4], seed: u64, from: &Arenas.Arena, made: &Ended) {
+// Runs the first function of [m] with the numbers [given], as [RunTrials.ran] does, but each `split` is cut and mixed by
+// [seed]. Returns how often the run came to one.
+positional fn ran(
+  m: &Pir.Module,
+  memory: &[u8],
+  given: [u64; 4],
+  seed: u64,
+  from: &Arenas.Arena,
+  made: &RunTrials.Ended,
+) -> u32 {
+  var splits: u32 = 0
   let r = stack(Interpreter.Run)
-  made.how = .unknown
-  r.module = m
-  r.memory = memory
-  r.base = trial_base
   r.left = 1 << 22
   r.splits = true
-  if not Interpreter.open(r = &r, from = &from.source) { return }
-  let own = r.arguments(4, &from.source) else { return }
-  for k in 0..4 { own[k] = given[k] else { return } }
-  let begun = r.enter(0, &from.source)
-  if begun != .none {
-    made.how = begun
-    return
-  }
+  if not RunTrials.entered(&r, &m, memory, given, &from, &made) { return splits }
   let chance = stack(SplitMix64.Stream(seed = seed))
   for _ in 0..4 {
     made.how = r.go(&from.source)
     if made.how != .asks_split { break }
-    sat(made.splits += 1)
+    sat(splits += 1)
     made.how = spread(&r, &chance, &made, &from)
-    if made.how != .none { return }
+    if made.how != .none { return splits }
   }
-  if made.how == .fault { made.fault = r.asked }
-  if made.how == .done {
-    let gives = r.handed()
-    made.count = u32(length(gives))
-    for k in 0..min(length(gives), 4) { made.gives[k] = gives[k] }
-  }
+  RunTrials.ended(&r, &made)
+  return splits
 }
 
 struct Piece { from: u32 to: u32 place: u32 }
@@ -84,7 +75,7 @@ struct Piece { from: u32 to: u32 place: u32 }
 positional fn spread(
   r: &Interpreter.Run,
   chance: &SplitMix64.Stream,
-  made: &Ended,
+  made: &RunTrials.Ended,
   from: &Arenas.Arena,
 ) -> Interpreter.Stop {
   let step = r.module.steps.get(r.step) else { return .unknown }
@@ -166,9 +157,9 @@ positional fn tries(source: [u8], b: u32, first: u64, until: u64, seed: u64) -> 
     store(u32, memory[4 * u64(k)..], word) else { break }
     store(u32, other[4 * u64(k)..], word) else { break }
   }
-  let given = stack([trial_base + first_row, trial_base + b, first, until])
-  let right = stack(Ended)
-  ran(&m, &memory, given, seed, &from, &right)
+  let given = stack([RunTrials.trial_base + first_row, RunTrials.trial_base + b, first, until])
+  let right = stack(RunTrials.Ended)
+  let _ = ran(&m, &memory, given, seed, &from, &right)
   if right.how != .done and right.how != .fault { return .unread }
 
   let c = stack(Edited.Code)
@@ -181,13 +172,12 @@ positional fn tries(source: [u8], b: u32, first: u64, until: u64, seed: u64) -> 
   if c.is_short() or room.short { return .unread }
   if trials.count == 0 { return .refused }
   if not Verifier.verify(of = &m, told = &told, from = &from.source) { return .broken }
-  let now = stack(Ended)
-  ran(&m, &other, given, seed, &from, &now)
-  if now.how != right.how { return .astray }
-  // What a fault leaves behind is taken back (`spec/plan.md` §5).
-  if now.how == .fault { return if now.fault == right.fault then .same else .other }
-  if memory != other or now.count != right.count or now.gives != right.gives { return .other }
-  return if now.splits == 0 then .whole else .same
+  let now = stack(RunTrials.Ended)
+  let splits = ran(&m, &other, given, seed, &from, &now)
+  let came = RunTrials.alike(&right, &now, memory, other)
+  if came == .astray { return .astray }
+  if came != .same { return .other }
+  return if splits == 0 and now.how != .fault then .whole else .same
 }
 
 // A loop over rows from the third argument up to the fourth, which carries `%s` of [kind], from [begins] on, beside its

@@ -18,7 +18,6 @@ import Lists
 import Measures
 import Modules
 import Opens
-import Pir
 import Spellings
 import Subjects
 import Types
@@ -1301,6 +1300,12 @@ export positional fn has_parts(s: &Subjects.Subject, type: u32) -> bool {
   return type != 0 and not s.row(type).is.kind.is_integer()
 }
 
+/// The number that [made] is, if it is there, is whole, and has a type of whole numbers or none ([has_parts]).
+export positional fn whole_of(s: &Subjects.Subject, made: Constant) -> Edges.End? {
+  if not made.is_there or has_parts(&s, made.type) or not s.m.exacts.is_whole(made.number) { return none }
+  return s.m.exacts.end(made.number)
+}
+
 positional fn of_constant(s: &Subjects.Subject, node: u32, most: u32) -> u32 {
   let made = constant(&s, node, .u32) else Constant(is_broken = false)
   if made.is_broken { return 0 }
@@ -1415,21 +1420,6 @@ export positional fn ungrouped(s: &Subjects.Subject, node: u32) -> u32 {
   return at
 }
 
-/// The operation of whole numbers that the sign [text] stands for.
-positional fn operation(text: [u8]) -> Pir.Op {
-  return if text == "+" then .add
-      else if text == "-" then .subtract
-      else if text == "*" then .multiply
-      else if text == "/" then .divide
-      else if text == "%" then .remainder
-      else if text == "&" then .bits_and
-      else if text == "|" then .bits_or
-      else if text == "^" then .bits_xor
-      else if text == "<<" then .shift_left
-      else if text == ">>" then .shift_right
-      else .nothing
-}
-
 positional fn amount_by(
   s: &Subjects.Subject,
   node: u32,
@@ -1493,7 +1483,7 @@ positional fn amount_of_chain(s: &Subjects.Subject, node: u32, loose: bool) -> u
     }
     if open {
       let other = amount_by(&s, right, loose)
-      let op = operation(s.own(at))
+      let op = Core.of_sign(s.own(at)).machine()
       let is_known = op == .add or op == .subtract or op == .multiply or op == .divide or op == .remainder
       made = if is_known then Amounts.worked(&s.desk, op, made, other, loose) else 0
     }
@@ -1626,7 +1616,7 @@ positional fn operated(s: &Subjects.Subject, node: u32, a: Constant, b: Constant
   let r = &s.m.exacts
   if a.is_broken or b.is_broken { return Constant(is_broken = true) }
   if not a.is_there or not b.is_there { return none }
-  let op = operation(s.own(node))
+  let op = Core.of_sign(s.own(node)).machine()
   let type = if a.type != 0 then a.type else b.type
   let both_whole = r.is_whole(a.number) and r.is_whole(b.number)
   if op == .add { return Constant(number = r.add(a.number, b.number), type = type, is_there = true) }

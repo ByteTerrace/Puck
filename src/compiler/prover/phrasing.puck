@@ -48,7 +48,7 @@ positional fn unit_of(s: &Subjects.Subject, body: &Core.Body, v: u32) -> Edges.E
   let own = body.value(v)
   if own.unit != 0 { return body.numbers[own.unit] else Edges.of(1) }
   let kind = kind_of(&s, own.type)
-  return if kind.is_fixed() then Edges.power(clamp(kind.fraction(), 0, 255)) else Edges.of(1)
+  return Edges.one_of(kind)
 }
 
 /// The range [range] of the value [v] in steps of [kind].
@@ -59,8 +59,7 @@ export positional fn in_steps(
   range: Bounds.Range,
   kind: Kinds.Kind,
 ) -> Bounds.Range {
-  let to = if kind.is_fixed() then Edges.power(clamp(kind.fraction(), 0, 255)) else Edges.of(1)
-  return Intervals.in_steps(range, unit_of(&s, &body, v), to)
+  return Intervals.in_steps(range, unit_of(&s, &body, v), Edges.one_of(kind))
 }
 
 export positional fn kind_at(s: &Subjects.Subject, body: &Core.Body, v: u32) -> Kinds.Kind {

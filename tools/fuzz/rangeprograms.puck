@@ -94,7 +94,7 @@ export positional fn draw(
   p.room.push_all(&to, "struct Kept {\n")
   for n in parameters..most_names {
     for kind in forms {
-      p.room.push_all(&to, p.room.joined(["  ", kind.letter, p.room.decimal(n), ": ", kind.type, "\n"]))
+      p.room.push_parts(&to, ["  ", kind.letter, p.room.decimal(n), ": ", kind.type, "\n"])
     }
   }
   p.room.push_all(&to, "}\n")
@@ -461,7 +461,7 @@ positional fn draw_plain(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u
 // ---- Steps
 
 positional fn write_front(p: &Program, to: &Lists.List(u8), depth_: u32) {
-  for _ in 0..min(depth_, 8) + 1 { write(&p, &to, "  ") }
+  p.room.push_repeated(&to, ' ', u64(2 * (min(depth_, 8) + 1)))
 }
 
 positional fn draw_block(

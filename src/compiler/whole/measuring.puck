@@ -774,7 +774,7 @@ positional fn rounds(w: &Work, b: &Probing.Bench, r: &Supplies.Supply, took: [u6
   for k in 0..length(took) { if took[k] == most { r.push(&longest, wrap(u32(k))) } }
   let apart = longest.count < b.cases
   let places = stack(Lists.List(Place))
-  for _ in 0..w.places { r.push(&places, Place()) }
+  r.push_repeated(&places, Place(), w.places)
   row.cases = b.cases
   row.longest = longest.count
   let probes = stack(Lists.List(Probe))
@@ -1042,7 +1042,7 @@ positional fn spun(now: u64, clock: u64) -> u64 {
   }
   let ticks = unsafe { wrap(load(u64, frame + (Probing.before_at + 16)) - first) }
   let spent = max(last.since(from).nanoseconds, 1)
-  return max(wrap(u64(u128(ticks) * TimesOfDay.nanoseconds_of_second / spent)), 1)
+  return max(Integers.scale(x = ticks, by = TimesOfDay.nanoseconds_of_second, over = spent), 1)
 }
 
 // How many of the event [k] the loop had that wrote into the frame at [frame].
@@ -1117,7 +1117,7 @@ positional fn judged(run: Run) -> Why {
 // counts neither.
 positional fn pace(run: Run) -> u64 {
   if run.other == 0 { return 0 }
-  return wrap(u64(min(u128(run.cycles) * 1000000 / run.other, 1 << 40)))
+  return min(Integers.scale(x = run.cycles, by = 1000000, over = run.other), 1 << 40)
 }
 
 // What a call took in a sample, in thousandths of a cycle and of a tick, or [nothing] twice, and what its two loops
@@ -1241,8 +1241,8 @@ positional fn sample(w: &Work, b: &Probing.Bench, code: u64, order: [u32], room:
     last = w.more_of(one, two, calls, 4),
   )
   return Call(
-    cycles = wrap(i64(min(u128(sat(two.cycles - one.cycles)) * 1000 / max(calls, 1), 1 << 62))),
-    ticks = wrap(i64(min(u128(sat(two.ticks - one.ticks)) * 1000 / max(calls, 1), 1 << 62))),
+    cycles = wrap(i64(min(Integers.scale(x = sat(two.cycles - one.cycles), by = 1000, over = max(calls, 1)), 1 << 62))),
+    ticks = wrap(i64(min(Integers.scale(x = sat(two.ticks - one.ticks), by = 1000, over = max(calls, 1)), 1 << 62))),
     loops = (one.cycles, two.cycles, one.ticks, two.ticks),
     beside = max(before, after),
     events = more,
@@ -1426,7 +1426,7 @@ positional fn loop_of(r: &Supplies.Supply, t: Taken, k: u32, beside: i64, middle
     // the core only makes a loop longer.
     let low = lows_of(t, k, place)
     // Where the core changed its frequency from one to the other, that can be more than what a call usually took.
-    let own: i64 = wrap(i64(min(u128(sat(low.y - low.x)) * 1000 / max(t.batch, 1), 1 << 62)))
+    let own: i64 = wrap(i64(min(Integers.scale(x = sat(low.y - low.x), by = 1000, over = max(t.batch, 1)), 1 << 62)))
     if is_uneven(own, middle, beside) {
       uneven = true
       continue
@@ -1436,7 +1436,7 @@ positional fn loop_of(r: &Supplies.Supply, t: Taken, k: u32, beside: i64, middle
     least_ticks = min(
       least_ticks,
       middle_ticks,
-      wrap(i64(min(u128(sat(low.w - low.z)) * 1000 / max(t.batch, 1), 1 << 62))),
+      wrap(i64(min(Integers.scale(x = sat(low.w - low.z), by = 1000, over = max(t.batch, 1)), 1 << 62))),
     )
     let _ = all.set(index = nth, item = middle)
     let _ = ticks.set(index = nth, item = middle_ticks)

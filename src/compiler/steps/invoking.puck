@@ -52,7 +52,7 @@ export positional fn takes_params(w: &Weaving.Loom) {
   let closed_types = stack(Lists.List(u32))
   Weaving.param_types(&w, w.l.f, w.given, &closed_types)
   let first = params.count
-  Weaving.says_of(&w, first)
+  w.l.c.room.extend_with(&w.says, first, Claiming.Said())
   Claiming.list(&w.l, w.l.f, closed_types.used(), first, w.is_bare, &w.says)
   for nth in 0..heads.count {
     let param = w.l.heads.params[i64(heads.at) + nth] else { break }

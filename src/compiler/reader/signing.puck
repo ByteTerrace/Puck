@@ -25,7 +25,6 @@ import Opens
 import Operators
 import Pir
 import Reckoning
-import Settling
 import Spans
 import Stating
 import Subjects
@@ -521,14 +520,14 @@ positional fn is_clause(kind: Grammar.SyntaxKind) -> bool {
 // not, it is told.
 positional fn shares_type(c: &Writing.Writer, node: u32, gives: u32) -> bool {
   let has = Operators.kind_of(&c, Calling.hint(&c, node))
-  let due = Operators.kind_of(&c, Settling.inner_of(&c, gives))
+  let due = Operators.kind_of(&c, c.s.inner_of(gives))
   if has == .none or due == .none or has == due { return true }
   c.s.tell(
     .T035,
     node,
     "The upper bound `{a}` has a different type from the `{b}` result\nplaceholder: 0",
     c.s.tree.text_of(node),
-    Typing.told(&c.s, Settling.inner_of(&c, gives)),
+    Typing.told(&c.s, c.s.inner_of(gives)),
   )
   return false
 }

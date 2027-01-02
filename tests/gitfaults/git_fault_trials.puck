@@ -178,9 +178,7 @@ positional fn is_whole(b: &Bench, id: GitIds.Id, to: &Lists.List(u8), room: &Sup
   let c = stack(GitObjects.Commit)
   var at = id
   for _ in 0..4 {
-    if not b.r.store.read_as(at, .commit, &text, &b.room, &b.why) or not c.parse(text.used(), b.r.naming) {
-      return false
-    }
+    if not b.r.store.read_commit(at, &c, &text, &b.room, &b.why) { return false }
     room.push_all(&to, b.room.copy(c.message))
     let tree = stack(Lists.List(u8))
     if not b.r.store.read_as(c.tree, .tree, &tree, &b.room, &b.why) { return false }

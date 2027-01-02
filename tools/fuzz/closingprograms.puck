@@ -80,8 +80,7 @@ positional fn draw_number(p: &Program, bits: u32 in 0..=64) -> u64 {
   let q = p.drawn.below(6)
   if q < 3 { return u64(1 + p.drawn.below(9)) }
   if q == 3 { return Bits.low_mask(count = bits) }
-  let high = p.drawn.word()
-  return ((u64(high) << 32) | u64(p.drawn.word())) & Bits.low_mask(count = bits)
+  return p.drawn.long_word() & Bits.low_mask(count = bits)
 }
 
 positional fn draw_leaf(p: &Program, l: &Loop, is_place: bool) -> Leaf {

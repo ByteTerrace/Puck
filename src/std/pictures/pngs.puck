@@ -7,6 +7,7 @@ import Inflates
 import Lists
 import Supplies
 import Texts
+import Views
 
 /// How the four bytes of a pixel lie. The fourth one says nothing.
 export enum Order { red_first blue_first }
@@ -15,12 +16,12 @@ const signature: [u8; 8] = [0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n']
 
 // A chunk: how long it is, what it is, what it holds, and the checksum of the last two.
 positional fn put_chunk(r: &Supplies.Supply, to: &Lists.List(u8), name: [u8; 4], holds: [u8]) {
-  r.push_bytes(&to, bswap(u32(min(length(holds), greatest(u32)))))
+  r.push_big_number(&to, u32(min(length(holds), greatest(u32))), 4)
   let from = to.count
   r.push_all(&to, name)
   r.push_all(&to, holds)
   let check: u32 = wrap(u32(Crcs.of(data = to.used()[from..] else "", kind = .crc32)))
-  r.push_bytes(&to, bswap(check))
+  r.push_big_number(&to, check, 4)
 }
 
 // How the bytes of a row are written: as they are, less the pixel in front, or less the one above.
@@ -81,8 +82,8 @@ export positional fn png(
   let all = stack(Lists.List(u8))
   r.push_all(&all, signature)
   let head = stack([u8; 13])
-  store(u32, head, bswap(width))
-  store(u32, head[4..], bswap(height))
+  Views.write_big_number(head, 0, 4, width)
+  Views.write_big_number(head, 4, 4, height)
   head[8] = 8      // bits
   head[9] = 2      // red, green and blue
   put_chunk(&r, &all, "IHDR", head)
@@ -98,10 +99,6 @@ export struct Picture {
   wide: u32 = 0
   high: u32 = 0
   pixels: [u32] = []
-}
-
-positional fn be32(bytes: [u8], at: u64) -> u32 {
-  return bswap(load(u32, bytes[at..at + 4] else stack([u8; 4])))
 }
 
 positional fn paeth(a: u8, b: u8, c: u8) -> u8 {
@@ -131,14 +128,14 @@ export positional fn read(r: &Supplies.Supply, bytes: [u8], most_pixels: u64) ->
   var alpha_table: [u8] = ""
   let idat = stack(Lists.List(u8))
   while at + 12 <= length(bytes) bound 65536 else { return none } {
-    let size = u64(be32(bytes, at))
+    let size = u64(Views.read_big_number(bytes, at, 4, 0u32))
     let body_start = at + 4
     let data_start = at + 8
     let crc_at = sat(data_start + size)
     if sat(crc_at + 4) > length(bytes) { return none }
     let kind = bytes[body_start..data_start] else { return none }
     let data = bytes[data_start..crc_at] else { return none }
-    let want_crc = be32(bytes, crc_at)
+    let want_crc = Views.read_big_number(bytes, crc_at, 4, 0u32)
     let got_crc = wrap(u32(Crcs.of(data = bytes[body_start..crc_at] else "", kind = .crc32)))
     if want_crc != got_crc { return none }
     at = crc_at + 4
@@ -147,8 +144,8 @@ export positional fn read(r: &Supplies.Supply, bytes: [u8], most_pixels: u64) ->
     if has_data and kind != "IDAT" { past_data = true }
     if kind == "IHDR" {
       if size != 13 or has_head { return none }
-      wide = be32(data, 0)
-      high = be32(data, 4)
+      wide = Views.read_big_number(data, 0, 4, 0u32)
+      high = Views.read_big_number(data, 4, 4, 0u32)
       let depth = data[8] else 0
       color_type = data[9] else 255
       let comp = data[10] else 255

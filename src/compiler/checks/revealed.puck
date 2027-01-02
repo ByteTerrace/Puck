@@ -400,20 +400,9 @@ positional fn note(
 
 // ---- How long what was shown can be read
 
-// The value that [v] is, or is an atom of.
-positional fn whole_of(b: &Core.Body, v: u32) -> u32 {
-  var at = v
-  while true bound greatest(u32) {
-    let one = b.values[at] else { break }
-    if one.is != .atom { break }
-    at = one.of
-  }
-  return at
-}
-
 // Notes that what was shown can be read by the value [v]. Returns whether that is new.
 positional fn mark(r: &Revealed, types: &Types.Table, b: &Core.Body, v: u32) -> bool {
-  let own = whole_of(&b, v)
+  let own = Core.whole_of(&b, v)
   if v == nowhere or (r.reads[own] else true) { return false }
   if not can_show(&types, b.value(own).type) and not is_place(b.maker(own).op) { return false }
   r.reads[own] = true else { return false }
@@ -544,7 +533,7 @@ positional fn follow_else(r: &Revealed, types: &Types.Table, b: &Core.Body, at: 
   var is_more = false
   for n in 0..second.params.count {
     let v = b.operands[sat(step.extra + n)] else { continue }
-    if not (r.reads[whole_of(&b, v)] else false) { continue }
+    if not (r.reads[Core.whole_of(&b, v)] else false) { continue }
     if mark(&r, &types, &b, sat(second.params.at + n)) { is_more = true }
   }
   return is_more
@@ -572,7 +561,7 @@ positional fn watch(r: &Revealed, types: &Types.Table, m: &Modules.Module, b: &C
         let v = b.read(next, nth)
         // To ask how long a view is reads nothing of it.
         if v == nowhere or Secrecies.is_count(&types, &b, v) { continue }
-        if not (r.reads[whole_of(&b, v)] else false) { continue }
+        if not (r.reads[Core.whole_of(&b, v)] else false) { continue }
         if follow(&r, &types, &m, &b, at, nth, &one) { is_more = true }
       }
       if follow_else(&r, &types, &b, at, &one) { is_more = true }

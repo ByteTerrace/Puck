@@ -64,8 +64,8 @@ const other_way: [u8] = "// Right as well: "
 
 /// Whether the drawn program [text] says of itself that the compiler may refuse it with [word].
 export positional fn may_say(text: [u8], word: [u8]) -> bool {
-  if word == "" or not Texts.starts_with(text = text, front = other_way) { return false }
-  return Texts.trimmed(Texts.nth_part(text[length(other_way)..] else "", '\n', 0)) == word
+  let said = Texts.without_start(text = text, front = other_way) else { return false }
+  return word != "" and Texts.trimmed(Texts.nth_part(said, '\n', 0)) == word
 }
 
 const mark: [u8] = "error "
@@ -80,7 +80,7 @@ positional fn first_with(text: [u8], part: [u8]) -> [u8] {
   let lines = stack(Texts.Cursor(rest = text))
   while lines.rest != "" bound greatest(u32) {
     let line = Texts.trimmed(lines.read_part('\n'))
-    if Texts.find(text = line, part = part) != none { return line }
+    if Texts.contains(text = line, part = part) { return line }
   }
   return ""
 }

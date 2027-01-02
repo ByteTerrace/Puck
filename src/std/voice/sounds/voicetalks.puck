@@ -10,6 +10,7 @@
 module VoiceTalks
 import Cleaners
 import Echoes
+import Mixes
 import MlsWires
 import OpusDecoder
 import OpusEncoder
@@ -17,6 +18,8 @@ import OpusPackets
 import SFrames
 import Spectra
 import Views
+import Float32
+import Vectors
 
 export const block: u32 = Echoes.block
 /// The samples of a frame, 20 ms.
@@ -36,6 +39,17 @@ export const muted: u8 = 16
 export const deaf: u8 = 32
 /// Shows a screen or a camera to whoever watches.
 export const shows: u8 = 128
+/// Three seconds of samples: what a device has not said of itself for so long holds no more.
+export const marks_last: u64 = 48000 * 3
+
+/// Whether what a device said of itself at [marked] ([Voice.marked]) still holds at [clock], both in samples of this
+/// device.
+export positional fn marks_hold(marked: u64, clock: u64) -> bool { return clock < sat(marked + marks_last) }
+
+example {
+  marks_hold(0, 0) and marks_hold(10, marks_last + 9) and not marks_hold(10, marks_last + 10)
+  not marks_hold(greatest(u64), greatest(u64))
+}
 
 /// The most bytes of a picture in one frame, and the front of such a frame.
 export const piece_most: u32 = 1024
@@ -220,7 +234,7 @@ export positional fn speak(t: &Talk, heard: [float32; block], played: [float32; 
   t.clean = clean
   if not t.speaks { t.clean = 0.0 }
   let at = if t.collected_count >= block then block else 0u32
-  for i in 0..block { t.collected[at + i] = i16(clamp(Spectra.nearest(clean[i] * 32767.0), -32768, 32767)) }
+  for i in 0..block { t.collected[at + i] = Mixes.sample16(clean[i]) }
   t.collected_count = at + block
   t.time = wrap(t.time + block)
   if at == 0 { return 0 }
@@ -262,7 +276,7 @@ positional fn write_frame(t: &Talk, time: u32, sound: [i16; frame], ends: bool, 
   let w = stack(MlsWires.Writer(to = stack([u8; 900])))
   w.put8((if ends then 1u8 else 0) | (if t.has_position then 2 else 0) | t.marks)
   w.put32(time)
-  w.put8(u8(clamp(Spectra.nearest(t.level * 255.0), 0, 255)))
+  w.put8(u8(clamp(Float32.nearest_bounded(t.level * 255.0), 0, 255)))
   if t.has_position { for i in 0..4 { w.put16(wrap(u16(t.position[i]))) } }
   w.put16(u16(min(count, 700)))
   w.put(packet[0..count] else "")
@@ -326,17 +340,12 @@ export positional fn take(t: &Talk, bytes: [u8]) {
   let count = SFrames.open(keys, h, "", bytes, &plain) else { return }
   // It is somebody of the group. The quietest place is for it: that of the same one before, a free one, or the oldest.
   let who = SFrames.place_of(h.kid)
-  var place: u32 in 0..voices_most = 0
-  var oldest: u64 = greatest(u64)
-  for i in 0..voices_most {
-    let age: u64 = if not t.voices[i].is_there then 1
-        else if t.voices[i].who == who then 0
-        else sat(t.voices[i].heard + 2)
-    if age < oldest {
-      oldest = age
-      place = i
-    }
-  }
+  let quietest: u64 = Views.least_position(count = u64(voices_most), zero = 0u64, key = (i) {
+    if not (t.voices[i].is_there else false) then 1u64
+        else if (t.voices[i].who else 0) == who then 0u64
+        else sat((t.voices[i].heard else 0) + 2)
+  }) else 0
+  let place: u32 in 0..voices_most = u32(quietest)
   let v = &t.voices[place]
   let is_same = v.is_there and v.who == who
   if not is_same {
@@ -562,7 +571,7 @@ export positional fn hear(t: &Talk, left: &[float32; block], right: &[float32; b
   for i in 0..block { most = max(most, abs(left[i]) * loud, abs(right[i]) * loud) }
   // What would go beyond the end gets quieter as a whole, at once, and comes back slowly.
   let wanted = if most > 0.95 then 0.95 / most else 1.0
-  t.most = if t.most == 0.0 then 1.0 else min(t.most + 0.02 * (1.0 - t.most), 1.0)
+  t.most = if t.most == 0.0 then 1.0 else min(Vectors.lerp(a = t.most, b = 1.0, t = 0.02), 1.0)
   t.most = min(t.most, wanted)
   for i in 0..block {
     left[i] = left[i] * loud * t.most
@@ -622,13 +631,13 @@ positional fn place_voice(v: &Voice, sound: [float32; block], left: &[float32; b
     let side = clamp(v.now.side, -1.0, 1.0)
     // A wall lets the low tones through.
     let dull = 1.0 - 0.94 * clamp(v.now.muffled, 0.0, 1.0)
-    v.low[0] = v.low[0] + dull * (sound[i] * v.now.loud - v.low[0])
+    v.low[0] = Vectors.lerp(a = v.low[0], b = sound[i] * v.now.loud, t = dull)
     v.delayed[v.delayed_at % 32] = v.low[0]
     let far = abs(side)
-    let later = u32(clamp(Spectra.nearest(far * 29.0), 0, 29))
+    let later = u32(clamp(Float32.nearest_bounded(far * 29.0), 0, 29))
     let heard_later = v.delayed[wrap(v.delayed_at + 32 - later) % 32]
     v.delayed_at = wrap(v.delayed_at + 1)
-    v.low[1] = v.low[1] + (1.0 - 0.6 * far) * (heard_later - v.low[1])
+    v.low[1] = Vectors.lerp(a = v.low[1], b = heard_later, t = 1.0 - 0.6 * far)
     let near_ear = v.low[0] * (0.7071 + 0.25 * far)
     let far_ear = v.low[1] * (0.7071 - 0.35 * far)
     if side >= 0.0 {
@@ -651,6 +660,7 @@ export positional fn voice_at(t: &Talk, who: u32) -> u32 in 0..=voices_most {
 
 /// Whether the member at the place [who] is heard right now, and how loud.
 export positional fn level_of(t: &Talk, who: u32) -> float32 {
-  return max(for i in 0..voices_most where t.voices[i].is_there and t.voices[i].who == who { t.voices[i].level })
-      else 0.0
+  var most: float32 = 0.0
+  for i in 0..voices_most { if t.voices[i].is_there and t.voices[i].who == who { most = max(most, t.voices[i].level) } }
+  return most
 }

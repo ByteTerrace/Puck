@@ -135,9 +135,7 @@ positional fn reads_twice(
   let op = op_of(step.op)
   if op == .read {
     let name = known.root(v)
-    if any(for had in r.names.used() { had == name }) { return true }
-    room.push(&r.names, name)
-    return false
+    return not room.push_new(&r.names, name)
   }
   for other in reads[min(if op == .select then 1 else 0, length(reads))..] {
     let is_twice = reads_twice(&r, &known, types, &room, other) else false

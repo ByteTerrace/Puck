@@ -8,6 +8,7 @@ import Decisions
 import Lists
 import RoomPrograms
 import Supplies
+import Multipliers
 
 // Where a number lies. The first five are members, the others are in a view or a row, at a place that may not be there.
 export enum Base: u8 {
@@ -261,7 +262,7 @@ positional fn draw_widths(p: &Program) -> Widths {
   let to: u32 in 1..=8 = 1u32 << p.drawn.below(4)
   let from: u32 in 1..=8 = 1u32 << p.drawn.below(4)
   let most = 1 + p.drawn.below(match p.drawn.below(4) { 0 { 20 } 1, 2 { 140 } 3 { widest_turns } })
-  let far = distances[p.drawn.below(length(distances))]
+  let far = p.drawn.one_of(distances) else 0
   // The one that is written begins there after the start or the end of the other, or before it.
   let where = p.drawn.below(5)
   let middle = 2500
@@ -543,7 +544,7 @@ positional fn put_value(p: &Program, one: Value) {
   }
 }
 
-positional fn indent(p: &Program, level: u32) { for _ in 0..1 + min(level, 6) { p.room.push_all(&p.body, "  ") } }
+positional fn indent(p: &Program, level: u32) { p.room.push_repeated(&p.body, ' ', u64(2 * (1 + min(level, 6)))) }
 
 // Writes that the place [one] gets [value], and before that what it holds already if it [adds]. A value for a view gets
 // a name first, because behind the question whether the place is there nothing asks it again.
@@ -1124,7 +1125,7 @@ positional fn write_widths(p: &Program, one: Widths, at: u32) {
 // What that returns: a byte after the other, so that no loop here is like the one that is tried.
 positional fn run_widths(n: u32, one: Widths) -> u64 {
   let row = stack([u8; 2 * widest_row])
-  for i: u32 in 0..2 * widest_row { row[i] = wrap(u8(wrap(wrap(n + i) * 0x9E3779B1) >> 24)) }
+  for i: u32 in 0..2 * widest_row { row[i] = wrap(u8(wrap(wrap(n + i) * Multipliers.golden_prime) >> 24)) }
   let all = if one.is_known then one.most else one.most - min(one.less, one.most)
   for i: u32 in 0..all {
     let x = number_in(row, one.from_at + one.from * (if one.from_back then all - 1 - i else i), one.from)

@@ -24,7 +24,6 @@ import Kinds
 import Lists
 import Pir
 import Pools
-import Scouting
 
 const nowhere: u32 = Pir.nowhere
 // Of a larger buffer it is not noted which bytes are written. A block of the frame for a struct is smaller, and an
@@ -250,7 +249,7 @@ positional fn covers(p: &Pools.Pool, u: &Uses, one: Pools.Item) -> u32 {
   if buffer == 0 { return 0 }
   let made = p.items.get(u.made[buffer] else nowhere) else { return 0 }
   if made.reads.count != 0 or base != p.stand(p.listed(made.gives)[0] else nowhere) { return 0 }
-  let bytes = Scouting.bytes_of(p.type(p.stand(given[0] else nowhere)))
+  let bytes = Pir.bytes_of(p.type(p.stand(given[0] else nowhere)))
   let is_all = i128(element.number) * turns == i128(made.step.number)
   return if element.number == i64(bytes) and is_all then buffer else 0
 }
@@ -376,7 +375,7 @@ positional fn writes(p: &Pools.Pool, w: &Work, value: u32, address: u32, by: i64
   let place = Folds.place(&p, address)
   let own = p.listed((p.items.get(room.item) else Pools.Item()).gives)[0] else nowhere
   let from: i64 = wrap(place.at + by)
-  let bytes = Scouting.bytes_of(p.type(p.stand(value)))
+  let bytes = Pir.bytes_of(p.type(p.stand(value)))
   if place.base != p.stand(own) or from < 0 or from > most_bytes or from + bytes > room.bytes {
     room.is_done = true
     return

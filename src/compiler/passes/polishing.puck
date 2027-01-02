@@ -464,9 +464,14 @@ positional fn names(d: &Desk, m: &Pir.Module, rows: &Supplies.Supply, told: &Pol
     rows.push_all(&lines, Pir.text(of = &m, symbol = f.name))
     match why {
       deep {
-        rows.push_all(&lines, ": more than ")
-        rows.push_all(&lines, rows.decimal(Pir.most_regions))
-        rows.push_all(&lines, " ways stand one inside another, as deep as the walks go. A build refuses it (R013)\n")
+        rows.push_parts(
+          &lines,
+          [
+            ": more than ",
+            rows.decimal(Pir.most_regions),
+            " ways stand one inside another, as deep as the walks go. A build refuses it (R013)\n"
+          ],
+        )
       }
       else { rows.push_all(&lines, ": the walks met what they cannot take. Report with a minimal program\n") }
     }
@@ -514,7 +519,7 @@ positional fn joins(d: &Desk, m: &Pir.Module, rows: &Supplies.Supply, notes: &Su
     let f = m.functions.get(k) else { break }
     // Who asked for all functions gets all, and what a shader has is called by no step. The code of a test is for who
     // calls it: that of a line with `=>`, which `Swaps` reads in front of this, is called by nobody.
-    let is_root = (not has_roots and Texts.find(text = Pir.text(of = &m, symbol = f.name), part = "'test") == none)
+    let is_root = (not has_roots and not Texts.contains(text = Pir.text(of = &m, symbol = f.name), part = "'test"))
         or f.stage != .none
         or f.effect == .gpu
         or f.inbound != .puck
@@ -644,7 +649,7 @@ positional fn sort_rules(room: &Supplies.Supply, table: &Pools.Table) {
     next[number] = count
     wrap(count += many)
   }
-  for _ in 0..count { room.push(&table.rows, 0) }
+  room.push_repeated(&table.rows, 0, count)
   if room.short { return }
   let rows = table.rows.used()
   at = 0
@@ -944,12 +949,7 @@ export positional fn ways(m: &Pir.Module, rows: &Supplies.Supply, by: &Pages.Sys
     if not Pir.show(of = &m, function = one, to = &body) or not is_taken(one, &body, has_secret) { continue }
     f.room.open(&arena.source)
     if Forks.run(&f, &m, body, &to) {
-      body.steps = to.steps.used()
-      body.values = to.values.used()
-      body.regions = to.regions.used()
-      body.operands = to.operands.used()
-      body.numbers = to.numbers.used()
-      body.names = to.names.used()
+      to.show_in(&body)
       takes(&m, &rows, at, &body)
     }
     fits = fits and not f.room.short
@@ -1016,7 +1016,7 @@ positional fn counts(d: &Desk, h: &Hand, at: u32, f: Pir.Function, body: &Pir.Bo
       }
       let row = if round == 0 then Scouting.Touch(param = one.base, at = one.at, bytes = one.bytes)
           else Scouting.Touch(param = one.base)
-      if not any(for it in touches.used() { it == row }) { room.push(&touches, row) }
+      room.push_new(&touches, row)
       if round == 0 and touches.count > most_touches { break }
     }
     if touches.count <= most_touches { break }

@@ -4,6 +4,7 @@ import Bytes
 import ContentStore
 import Durations
 import FileErrors
+import Locks
 import Os
 import RunRecords
 import StorePaths
@@ -32,9 +33,8 @@ const status_control_c_exit = 0xC000013A
 // The host's exit code where another process has all worlds.
 const already_running = 3
 
-// How long [write] waits for the other writer at a time, and the state of its mutex with a waiter.
+// How long [write] waits for the other writer at a time.
 const turn_wait: Durations.Duration = Durations.seconds(1)
-const waited_for = 2
 
 // What a refusal starts with.
 const refusal_word: [u8] = "refused"
@@ -160,8 +160,7 @@ export fn tell_end(code: u32) {
     w.write(")\n")
   } else if code != already_running {
     w.write("\n(0x")
-    let digits = stack([u8; Texts.longest_number])
-    w.write(Texts.hexadecimal(value = code, least = 8, capitals = false, to = digits))
+    w.write_hexadecimal(value = code, least = 8)
     w.write(")\n")
   }
   forget()
@@ -347,19 +346,16 @@ export fn turn_aside() { unsafe { atomic_exchange(u32, address(aside), 1) } }
 /// Writes [text] to stdout ([turn_aside]) and the log file under a mutex, so lines from different threads do not mix.
 /// With [newline], the added newline is a second write.
 export fn write(text: [u8], newline: bool) {
-  // Drepper's second mutex (Futexes Are Tricky, 2011, section 5): 0 free, 1 held, 2 held and waited for.
-  let held = unsafe { address(writing) }
-  if unsafe { atomic_compare_exchange(u32, at = held, expected = 0, value = 1) != 0 } {
-    while unsafe { atomic_exchange(u32, held, waited_for) != 0 } unbounded {
-      let _ = unsafe { Os.wait_u32(at = held, expected = waited_for, timeout = turn_wait.nanoseconds) }
-    }
-  }
+  let held = unsafe { &Locks.Lock(address(writing)) }
+  Locks.lock(&held, (at, expected) {
+    let _ = unsafe { Os.wait_u32(at = at, expected = expected, timeout = turn_wait.nanoseconds) }
+  })
   let is_aside = unsafe { load(u32, address(aside)) != 0 }
   for part in stack([text, if newline then "\n" else ""]) {
     let _ = if is_aside then Os.warn(text = part) else Os.out(text = part)
   }
   remember(text = text, newline = newline)
-  if unsafe { atomic_exchange(u32, held, 0) == waited_for } { unsafe { Os.wake(at = held, count = 1) } }
+  Locks.unlock(&held, (at) { unsafe { Os.wake(at = at, count = 1) } })
 }
 
 // Captures multi-part "refused" lines for exit dialogs and forwards every line to the log file.

@@ -600,9 +600,7 @@ positional fn enter_call(w: &Work, m: &Pir.Module, callee: Pir.Function, step: P
 // parameters.
 positional fn begin(w: &Work, m: &Pir.Module, function: Pir.Function, base: u32) {
   w.show(&m, function)
-  for _ in u64(sat(w.values.count - base))..length(w.body.values) bound greatest(u32) {
-    w.graph.supply.push(&w.values, CardCode.nowhere)
-  }
+  w.graph.supply.extend_with(&w.values, u64(base) + length(w.body.values), CardCode.nowhere)
   w.base = base
   w.at = 0
 }

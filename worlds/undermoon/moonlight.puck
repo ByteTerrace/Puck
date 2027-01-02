@@ -10,10 +10,11 @@ import Lattices
 import Perlin
 import Pilot
 import Vectors
+import Distances
+import Quads
 
 input game: Undermoon
 
-const corners: [float32x2; 6] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
 const stone: Lattices.Lattice = Lattices.Lattice(seed = 0x7531)
 const column_far: float32 = 12
 const light_far: float32 = 40
@@ -75,7 +76,7 @@ fn reaches(p: float32x2, depth: float32, light: float32, soft: float32) -> float
 
 pass behind: graphics(screen, clear = (0, 0, 0, 1)) {
   vertex(i: vertex_index) -> (position, on: float32x2) {
-    ((if latest(game.is_rush) then float32x2(2) else corners[i], 0, 1), corners[i])
+    ((if latest(game.is_rush) then float32x2(2) else Quads.corner(i), 0, 1), Quads.corner(i))
   }
   fragment(on: float32x2) -> color0 {
     let view = Layers.View(eye = (float32(shown(game.view.x)), float32(shown(game.view.y))))
@@ -229,7 +230,7 @@ pass lane: graphics(screen) {
     let b = Canyon.blocks[n]
     let lo: float32x2 = (float32(b.lo.x), float32(b.lo.y))
     let hi: float32x2 = (float32(b.hi.x), float32(b.hi.y))
-    let at = (lo + hi) / 2 + corners[i] * ((hi - lo) / 2 + (0.35, 0.25))
+    let at = (lo + hi) / 2 + Quads.corner(i) * ((hi - lo) / 2 + (0.35, 0.25))
     (
       (
         Layers.seen(
@@ -284,7 +285,10 @@ pass rafts: graphics(screen, blend = over) {
     let right = min(min(light + (float32(c.right) - light) * grows, light + sight), float32(Canyon.hollow.right))
     if left >= right { return ((2, 2, 0, 1), (0, 0), 0, 0) }
     let top = float32(Canyon.hollow.top)
-    let at: float32x2 = ((left + right) / 2 + corners[i].x * ((right - left) / 2 + 0.4), top - 0.7 + corners[i].y * 1.1)
+    let at: float32x2 = (
+      (left + right) / 2 + Quads.corner(i).x * ((right - left) / 2 + 0.4),
+      top - 0.7 + Quads.corner(i).y * 1.1
+    )
     (
       (
         Layers.seen(
@@ -330,7 +334,7 @@ pass living: graphics(screen, blend = over) {
       let b = Canyon.blocks[j]
       if not b.is_slat and x > float32(b.lo.x) + 0.3 and x < float32(b.hi.x) - 0.3 { y = max(y, float32(b.hi.y)) }
     }
-    let p = corners[i] * 1.6
+    let p = Quads.corner(i) * 1.6
     let red = reaches(p = (x, y + 0.5), depth = 0, light = float32(shown(game.now.light)), soft = 1.2)
         * (1 - morning_of(found = shown(game.now.found)))
     let view = Layers.View(eye = (float32(shown(game.view.x)), float32(shown(game.view.y))))
@@ -369,7 +373,7 @@ pass living: graphics(screen, blend = over) {
 
 // A rod that is [r] thick all along.
 fn capsule(p: float32x2, a: float32x2, b: float32x2, r: float32) -> float32 {
-  return Pilot.rod(p = p, a = a, b = b, ra = r, rb = r)
+  return Distances.to_rod(p, a, b, r, r)
 }
 
 // The egg, the husk of one who fell, the one who plays, and in her night the egg that the small one carries.
@@ -379,7 +383,7 @@ pass figures: graphics(screen, blend = over) {
     let hero = (float32(shown(game.now.hero.now.at.x)), float32(shown(game.now.hero.now.at.y)))
         + (float32(shown(game.now.hero.eased.x)), float32(shown(game.now.hero.eased.y)))
     let shell: float32x2 = (float32(latest(game.now.hero.husk.at.x)), float32(latest(game.now.hero.husk.at.y)))
-    let p = corners[i] * 2.4
+    let p = Quads.corner(i) * 2.4
     // Once it is home, it lies beside the first.
     let is_laid = not shown(game.is_hers) and not shown(game.is_hers_next) and shown(game.now.found) > 0
     if n == 3 and not shown(game.is_hers) and not is_laid { return ((2, 2, 0, 1), p, 3) }
@@ -472,7 +476,7 @@ pass figures: graphics(screen, blend = over) {
 // What stands before the lane, nearly black.
 pass before: graphics(screen, blend = over) {
   vertex(i: vertex_index) -> (position, on: float32x2) {
-    ((if latest(game.is_rush) then float32x2(2) else corners[i], 0, 1), corners[i])
+    ((if latest(game.is_rush) then float32x2(2) else Quads.corner(i), 0, 1), Quads.corner(i))
   }
   fragment(on: float32x2) -> color0 {
     let p = Layers.behind(

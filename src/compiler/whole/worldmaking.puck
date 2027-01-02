@@ -63,7 +63,6 @@ import Referents
 import Relied
 import Retelling
 import Said
-import Sha256
 import SourceDigests
 import Sourcing
 import Spans
@@ -222,7 +221,7 @@ export positional fn close(w: &Maker) {
 }
 
 positional fn system(w: &Maker) -> &[Pages.System] where length(result) == 1 {
-  return unsafe { view_from_pointer(&[Pages.System], ptr(w.by), 1) }
+  return unsafe { Pages.system_at(u64(w.by)) }
 }
 
 /// Takes the file [path] with its [text]: its modules, and the worlds and nodes that it declares. The text has to stay
@@ -481,9 +480,9 @@ positional fn by_itself(w: &Maker, k: u32, known: &[Worlds.Known], order: Order)
   let sheet = stack(Composing.Sheet)
   if not fill(&w, k, order, &sheet) or not code(&w, k, order, &sheet) { return false }
   let face = known[k] else { return true }
-  let interface = digest(&w, face.bytes)
+  let interface = w.room.sha256(face.bytes)
   keep_once(&w, interface, face.bytes)
-  if length(sheet.state) != 0 { keep_once(&w, digest(&w, sheet.state), sheet.state) }
+  if length(sheet.state) != 0 { keep_once(&w, w.room.sha256(sheet.state), sheet.state) }
   w.room.push(
     &w.said,
     Built(name = sheet.name, given = "", image = sheet.image, upper = sheet.upper, interface = interface),
@@ -832,7 +831,7 @@ positional fn running(w: &Maker, own: u32, order: Order) -> bool {
   if not Blueprints.pass(&p, &plan) { return refuse(&w, "puckc", "cannot read the running plan") }
   w.blocks = length(plan.blocks)
   let layouts: &[[u8]] = w.room.zeros(length(order.layouts))
-  for k in 0..length(layouts) { layouts[k] = digest(&w, order.layouts[k] else "") }
+  for k in 0..length(layouts) { layouts[k] = w.room.sha256(order.layouts[k] else "") }
   let t = &Sourcing.table(&w.program)[0] else { return refuse(&w, "puckc", no_memory) }
   let home = w.homes.get(own) else { return false }
   let tree = stack(home.tree)
@@ -928,7 +927,7 @@ positional fn migrated_mark(w: &Maker, key: [u8], said: [u8]) -> [u8] {
   mark.write(&w.room.from)
   Composing.write_mark(&mark, key, said)
   if not mark.is_whole() { w.room.mark_short() }
-  return digest(&w, mark.text.used())
+  return w.room.sha256(mark.text.used())
 }
 
 // Tells what is wrong with the declaration of the home number [own], among the messages of the program.
@@ -953,9 +952,7 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
   let modules = stack(Lists.List(u32))
   let chosen = stack(Lists.List(u32))
   for one in instances {
-    var at = first_position(for k in modules.used() where k == one.module) else length(modules.used())
-    if at == length(modules.used()) { w.room.push(&modules, one.module) }
-    w.room.push(&chosen, u32(at))
+    w.room.push(&chosen, w.room.place_of(&modules, one.module))
   }
   // Before any code is made, since that notes what these reach.
   w.rooted.clear()
@@ -1125,7 +1122,7 @@ positional fn note_built(w: &Maker, work: &Worlds.Work, sheets: [Composing.Sheet
         given = numbers[n] else "",
         image = sheets[n].image,
         upper = sheets[n].upper,
-        interface = digest(&w, face.bytes),
+        interface = w.room.sha256(face.bytes),
       ),
     )
   }
@@ -1276,8 +1273,7 @@ positional fn numbers_said(w: &Maker, own: [Change]) -> [u8] {
   let said = stack(Lists.List(u8))
   for one in sorted {
     w.room.push(&said, 0)
-    w.room.push_all(&said, one.name)
-    w.room.push(&said, 0)
+    w.room.push_terminated(&said, one.name)
     w.room.push_number(&said, wrap(u32(length(one.values))))
     w.room.push(&said, 0)
     // As many bytes for each number, so that where one ends does not hang on it.
@@ -1475,12 +1471,6 @@ positional fn digest_of_sources(
   return made
 }
 
-positional fn digest(w: &Maker, bytes: [u8]) -> [u8] {
-  let made: &[u8] = w.room.zeros(Pens.digest_bytes)
-  if let out = &made[0..Pens.digest_bytes] { Sha256.hash(data = bytes, out = out) }
-  return made
-}
-
 // ---- A sheet
 
 // Fills [sheet] with what the module of the unit [k] says of itself, without its code.
@@ -1493,7 +1483,7 @@ positional fn fill(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
   if not face_of(&w.program, k, &shown, &state) { return false }
   sheet.name = name
   sheet.implements = s.text(s.m.implements)
-  sheet.binding = digest(&w, shown.used())
+  sheet.binding = w.room.sha256(shown.used())
   // Others import a module that implements an interface by that of the interface.
   if s.m.implements != 0 {
     for n in 0..w.program.units.count {
@@ -1504,7 +1494,7 @@ positional fn fill(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
       let bytes = stack(Lists.List(u8))
       let none_of_it = stack(Lists.List(u8))
       if not face_of(&w.program, n, &bytes, &none_of_it) { return false }
-      sheet.binding = digest(&w, bytes.used())
+      sheet.binding = w.room.sha256(bytes.used())
     }
   }
   let uses = stack(Lists.List([u8]))
@@ -1622,7 +1612,7 @@ positional fn shows(w: &Maker, s: &Subjects.Subject, sheet: &Composing.Sheet) {
         continue
       }
       let one = s.m.shown.get(k) else { break }
-      let at = Integers.align_up(x = next, to = u64(max(4, s.row(one.type).align))) else greatest(u64)
+      let at = Integers.align_up_sat(x = next, to = u64(max(4, s.row(one.type).align)))
       all[k].offset = clamp(at)
       next = sat(at + all[k].bytes)
     }
@@ -1673,13 +1663,8 @@ positional fn relocate(w: &Maker, m: &Pir.Module, room: &Supplies.Supply, offset
       if not fixed_address(&c, offsets, add, at) { return false }
     }
     let made = stack(Edited.Written)
-    let rows = stack(Pir.begin(of = &m))
     if c.is_short() or not c.write(0, &made) { return false }
-    Edited.put_into(&made, &m, &c, &room)
-    Pir.finish(of = &m, function = &rows)
-    let own = &m.functions.used()[k] else { return false }
-    Pir.take_code(function = &own, rows = rows)
-    if room.short { return false }
+    if not made.replace_code(&m, k, &c, &room) or room.short { return false }
   }
   return true
 }
@@ -2224,7 +2209,7 @@ positional fn shader(w: &Maker, v: &Versions.Versions, symbol: u32, order: Order
   }
   let bytes: [u8] = if text then made.text else view_as([u8], made.words)
   let own = w.room.copy(bytes)
-  let name_of = digest(&w, own)
+  let name_of = w.room.sha256(own)
   keep_once(&w, name_of, own)
   return name_of
 }
@@ -2377,12 +2362,12 @@ positional fn stage_linked(
     return refuse(&w, module, line)
   }
   let low = w.room.copy(image.low)
-  made.low = digest(&w, low)
+  made.low = w.room.sha256(low)
   keep_once(&w, made.low, low)
   made.upper = made.low
   if two {
     let wide = w.room.copy(image.wide)
-    made.upper = digest(&w, wide)
+    made.upper = w.room.sha256(wide)
     keep_once(&w, made.upper, wide)
   }
   return true
@@ -2390,7 +2375,7 @@ positional fn stage_linked(
 
 positional fn keep_image(w: &Maker, bytes: [u8], sheet: &Composing.Sheet) {
   let own = w.room.copy(bytes)
-  sheet.image = digest(&w, own)
+  sheet.image = w.room.sha256(own)
   sheet.upper = sheet.image
   w.room.push(&w.images, Image(digest = sheet.image, bytes = own))
 }
@@ -2516,7 +2501,7 @@ positional fn web(
     return refuse(&w, sheet.name, Texts.shortened(w = &told))
   }
   let own = w.room.copy(wide.bytes)
-  sheet.upper = digest(&w, own)
+  sheet.upper = w.room.sha256(own)
   if not web_frames(&w, &sheet, &m, roots, &wide, true) { return refuse(&w, sheet.name, no_slot) }
   w.room.push(&w.images, Image(digest = sheet.upper, bytes = own))
   return true
@@ -2540,7 +2525,7 @@ positional fn others(w: &Maker, m: &Pir.Module, module: [u8]) -> [Modimage.Other
       let shown = stack(Lists.List(u8))
       let state = stack(Lists.List(u8))
       if not face_of(&w.program, k, &shown, &state) { return none }
-      binding = digest(&w, shown.used())
+      binding = w.room.sha256(shown.used())
       ordinal = Planfaces.ordinal_of(&read.writer.s, symbol)
       break
     }
@@ -2620,7 +2605,7 @@ positional fn written(
   if w.maps_code { w.room.push(&w.maps, CodeMaps.of(&w.room, sheet.image, &m, &made.low_code)) }
   if two {
     let own = w.room.copy(made.wide)
-    sheet.upper = digest(&w, own)
+    sheet.upper = w.room.sha256(own)
     if w.maps_code { w.room.push(&w.maps, CodeMaps.of(&w.room, sheet.upper, &m, &made.wide_code)) }
     w.room.push(&w.images, Image(digest = sheet.upper, bytes = own))
   }

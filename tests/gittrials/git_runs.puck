@@ -75,7 +75,7 @@ export positional fn path(t: &Run, name: [u8]) -> [u8] { return t.room.joined(st
 
 /// The digits of [id], which stay as long as [Run.room].
 export positional fn digits(t: &Run, id: GitIds.Id) -> [u8] {
-  return t.room.copy(GitIds.digits(id, t.r.naming, stack([u8; GitIds.most_digits])))
+  return GitIds.digits_in(&t.room, id, t.r.naming)
 }
 
 /// The text of a commit of [tree] by [who], with [what] as its message. It has no parent if [parent] is nothing.

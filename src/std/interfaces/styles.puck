@@ -85,10 +85,6 @@ export enum Flow: u8 {
   gone = 5
 }
 
-/// The distribution of children along a row or column, or of the columns in a grid.
-export enum Spread: u8 { start = 0 center = 1 end = 2 between = 3 around = 4 evenly = 5 }
-/// The alignment of children across a row or column, or in a grid cell.
-export enum Align: u8 { stretch = 0 start = 1 center = 2 end = 3 }
 /// The treatment of content larger than its box: visible, clipped, scrolled vertically, or scrolled in both directions.
 export enum Overflow: u8 { shown = 0 cut = 1 scrolled = 2 panned = 3 }
 /// Returns whether the user can scroll a box.
@@ -201,8 +197,8 @@ export struct Change {
   height: Length? = none
   columns_wide: u8? = none
   size: Length? = none
-  align: Align? = none
-  spread: Spread? = none
+  align: Placements.Align? = none
+  spread: Placements.Spread? = none
 }
 
 /// The appearance and layout of a class. A member that is left out has the value of a box without a style.
@@ -210,17 +206,17 @@ export struct Style {
   // The layout of its children.
   flow: Flow = .stack
   wraps: bool = false                 /// Whether a full row continues on the next line.
-  spread: Spread = .start
-  align: Align = .stretch
+  spread: Placements.Spread = .start
+  align: Placements.Align = .stretch
   gap: Length = .px(0)                /// The space between its children, except in a stack or layers.
   columns: Columns = .one
   // Its layout in its parent.
   /// Its share of the free space of a row or column, relative to that of its siblings.
   grows: fixed64 in 0..=1000 = 0
   is_rigid: bool = false              /// Whether it keeps its size when space is short.
-  own: Align? = none                  /// Its own alignment, instead of [align] of the parent.
+  own: Placements.Align? = none                  /// Its own alignment, instead of [align] of the parent.
   /// Its vertical alignment in layers, where [own] is then the horizontal one.
-  own_down: Align? = none
+  own_down: Placements.Align? = none
   /// Whether it is centered horizontally in a stack or column, with the space left over split between both sides.
   is_centered: bool = false
   columns_wide: u8 in 1..=64 = 1      /// How many columns and rows of a grid it spans.

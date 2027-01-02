@@ -48,8 +48,8 @@ unsafe fn take(given: ptr, text: ptr, count: u64) -> bool {
       let _ = atomic_add(u32, address(t.torn), 1)
       continue
     }
-    if Texts.find(text = line, part = "\"cat\":\"code\"") != none { let _ = atomic_add(u64, address(t.codes), 1) }
-    if Texts.find(text = line, part = "\"name\":\"for the others\"") != none {
+    if Texts.contains(text = line, part = "\"cat\":\"code\"") { let _ = atomic_add(u64, address(t.codes), 1) }
+    if Texts.contains(text = line, part = "\"name\":\"for the others\"") {
       let _ = atomic_add(u64, address(t.waits), 1)
     }
   }

@@ -218,7 +218,7 @@ example {
 // A field of a line.
 workload(nth: u32 in 0..=3, seed: u64) {
   let text = stack([u8; 64])
-  for i in 0..64 { text[i] = if (SplitMix64.at(seed = seed, index = i) >> 32) % 8 == 0 then ',' else 'a' }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { if (draw >> 32) % 8 == 0 then ',' else 'a' })
   nth_part(text, ',', nth)
 }
 
@@ -335,6 +335,33 @@ example {
   (without_end(text = "a", end = "") else "") == "a" and (without_end(text = "", end = "") else "?") == ""
 }
 
+/// Returns [text] without [front], or `none` if [text] does not begin with it. It is what [starts_with] asks, and gives
+/// what stands behind: the length of what it returns and of [front] is that of [text]. Capitals differ from small
+/// letters. A [Cursor] that is to go past it takes [consume_prefix].
+export fn without_start(text: [u8], front: [u8]) -> [u8]? where length(result) + length(front) == length(text) {
+  let count = length(text) - length(front) else { return none }
+  if text[0..length(front)] != front { return none }
+  return text[length(text) - count..]
+}
+
+// Every text of up to four of two letters, and every front of up to three.
+property(a: u32 in 0..16, b: u32 in 0..8, n: u32 in 0..=4, m: u32 in 0..=3) {
+  let text = stack([u8; 4])
+  for i in 0..4u32 { text[i] = if (a >> i) & 1 == 1 then 'b' else 'a' }
+  let front = stack([u8; 3])
+  for i in 0..3u32 { front[i] = if (b >> i) & 1 == 1 then 'b' else 'a' }
+  let is_there = m <= n and all(for i in 0..m { text[i] == front[i] })
+  let part = without_start(text = text[0..n], front = front[0..m]) else { return not is_there }
+  is_there and part == text[m..max(m, n)]
+}
+
+example {
+  (without_start(text = "a.puck", front = "a.") else "") == "puck"
+  without_start(text = "a.puck", front = "A") == none and without_start(text = "a", front = "ab") == none
+  (without_start(text = "ab", front = "ab") else "?") == "" and (without_start(text = "a", front = "") else "") == "a"
+  (without_start(text = "", front = "") else "?") == "" and without_start(text = "", front = "a") == none
+}
+
 /// Returns how many bytes [a] and [b] have in common at their start.
 export fn shared_prefix_length(a: [u8], b: [u8]) -> u64 {
   let n = min(length(a), length(b))
@@ -364,6 +391,45 @@ property(n: u32 in 0..=tried, m: u32 in 0..=tried, at: u32 in 0..=tried) {
 // Two short names, of which one goes on.
 workload(n: u32 in 1..=most_in_words, m: u32 in 1..=most_in_words) {
   shared_prefix_length(a = stack([u8; most_in_words])[0..n], b = stack([u8; most_in_words])[0..m])
+}
+
+/// Returns how many bytes [a] and [b] have in common at their end, 0 where one of them is empty. Where a common front
+/// and a common end must not overlap, take the lesser of this and of what the front leaves. It takes time in step with
+/// what it returns, and no memory.
+export fn shared_suffix_length(a: [u8], b: [u8]) -> u64 where result <= length(a) and result <= length(b) {
+  let n = min(length(a), length(b))
+  // The last `n` bytes of each, so that one place stands in both.
+  let x = a[length(a) - n..]
+  let y = b[length(b) - n..]
+  var end = n
+  while end >= ByteWords.size_of_word bound Views.most {
+    let differ = load(u64, x[end - ByteWords.size_of_word..]) ^ load(u64, y[end - ByteWords.size_of_word..])
+    // The last byte of a word is its highest.
+    if differ != 0 { return min(n - end + lzcnt(differ) / ByteWords.byte_bits, n) }
+    end -= ByteWords.size_of_word
+  }
+  while end > 0 bound ByteWords.size_of_word {
+    end -= 1
+    if x[end] != y[end] { return n - 1 - end }
+  }
+  return n
+}
+
+// The two are the same from their ends but for one byte, which has no other value of theirs.
+property(n: u32 in 0..=tried, m: u32 in 0..=tried, at: u32 in 0..=tried) {
+  let x = stack([u8; tried])
+  let y = stack([u8; tried])
+  for i in 0..n { x[i] = u8(n - 1 - i) }
+  for i in 0..m {
+    let back = m - 1 - i
+    y[i] = if back == at then greatest(u8) else u8(back)
+  }
+  shared_suffix_length(a = x[0..n], b = y[0..m]) == min(at, min(n, m))
+}
+
+// Two short names, of which one has more in front.
+workload(n: u32 in 1..=most_in_words, m: u32 in 1..=most_in_words) {
+  shared_suffix_length(a = stack([u8; most_in_words])[0..n], b = stack([u8; most_in_words])[0..m])
 }
 
 // Whether [part], of which the first and the middle byte were found, stands at [at].
@@ -454,7 +520,7 @@ property(
 ) {
   let text = stack([u8; searched])
   let part = stack([u8; ByteWords.least_in_blocks + ByteWords.size_of_word])
-  for i in 0..searched { text[i] = 'a' + u8((SplitMix64.at(seed = seed, index = i) >> 32) % letters) }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { 'a' + u8((draw >> 32) % letters) })
   for i in 0..length(part) { part[i] = text[from + i] else 'b' }
   let all = text[0..n]
   let own = part[0..m]
@@ -530,6 +596,67 @@ workload long(at: u32 in 2000..2040) {
   text[at + 1] = 't'
   text[at] = ' '
   find(text = text, part = " t")
+}
+
+/// Returns whether [part] stands anywhere in [text], which is `find(..) != none`. An empty [part] stands in every text.
+/// It takes the time of [find].
+export fn contains(text: [u8], part: [u8]) -> bool { return find(text = text, part = part) != none }
+
+example {
+  contains(text = "a.puck", part = ".puck") and contains(text = "a.puck", part = "a") and contains(text = "", part = "")
+  contains(text = "a", part = "") and not contains(text = "a", part = "ab") and not contains(text = "", part = "a")
+}
+
+/// Does what [find] does where capitals count as small letters, as [is_same_word] compares them: returns the first
+/// place where [part] stands so, or `none`. An empty [part] stands at 0. It looks for the first byte of [part] in both
+/// its forms and compares the rest where that stands, so at worst it takes as many steps as the product of the two
+/// lengths.
+export fn find_any_case(text: [u8], part: [u8]) -> u64? where result + length(part) <= length(text) {
+  let last = length(text) - length(part) else { return none }
+  let head = part[0] else { return 0 }
+  let small = lowercase(c = head)
+  let large = uppercase(c = head)
+  var at: u64 = 0
+  while at <= last bound Views.most {
+    let rest = text[at..]
+    let next = first_position(for c in rest where c == small or c == large) else { return none }
+    let here = at + next
+    if here > last { return none }
+    if is_same_word(a = text[here..here + length(part)], b = part) { return here }
+    at = here + 1
+  }
+  return none
+}
+
+// Every text and part of a few letters in both forms, and of a byte that has one form, against a look at each place.
+property(letters: u32, large: u32, n: u32 in 0..=most_letters, from: u32 in 0..=most_letters, m: u32 in 0..=most_part) {
+  let text = stack([u8; 2 * most_letters])
+  for i in 0..2 * most_letters {
+    let small = if (letters >> i) & 1 == 1 then 'b' else '.'
+    text[i] = if (large >> i) & 1 == 1 then uppercase(c = small) else small
+  }
+  let all = text[0..n]
+  let part = text[from..from + m]
+  let want = first(for k in 0..=n where k + m <= n
+      and all(for i in 0..m { lowercase(c = all[k + i]) == lowercase(c = part[i]) })) else {
+    return find_any_case(text = all, part = part) == none
+  }
+  find_any_case(text = all, part = part) == u64(want)
+}
+
+example {
+  find_any_case(text = "Desk/ICE.puck", part = "ice") == 5 and find_any_case(text = "ice", part = "ICE") == 0
+  find_any_case(text = "ic", part = "ice") == none and find_any_case(text = "", part = "") == 0
+  find_any_case(text = "a[b", part = "{") == none and find_any_case(text = "a", part = "") == 0
+}
+
+// A word of a name in a list, in other capitals.
+workload(at: u32 in 0..50) {
+  let text = stack([u8; 64])
+  for i in 0..64 { text[i] = if i % 7 == 6 then ' ' else 'a' }
+  text[at] = 'T'
+  text[at + 1] = 'i'
+  find_any_case(text = text, part = "ti")
 }
 
 /// Returns the last place in [text] where [byte] stands, or `none` if it stands nowhere. So what stands behind the last
@@ -616,12 +743,47 @@ example {
 export fn is_blank(c: u8) -> bool { return c == ' ' or c == '\n' or c == '\r' or c == '\t' }
 
 /// Returns [text] without the spaces, tabs and ends of line (`\r` and `\n`) at both its ends. It takes time in step
-/// with what it takes away, and no memory. To keep the front, such as the indent of a line, take [trimmed_end].
-export positional fn trimmed(text: [u8]) -> [u8] {
-  let kept = trimmed_end(text)
+/// with what it takes away, and no memory. To keep the front, such as the indent of a line, take [trimmed_end], and to
+/// keep the end [trimmed_start].
+export positional fn trimmed(text: [u8]) -> [u8] { return trimmed_start(trimmed_end(text)) }
+
+/// Returns [text] without the spaces, tabs and ends of line (`\r` and `\n`) at its start ([is_blank]), and nothing of a
+/// text that is all of them. So the length of [text] less that of what is returned is the indent of a line in bytes. It
+/// takes time in step with what it takes away, and no memory. For other bytes than these, take [trimmed_start_where].
+export positional fn trimmed_start(text: [u8]) -> [u8] where length(result) <= length(text) {
+  return trimmed_start_where(text, is_blank)
+}
+
+/// Returns [text] without the bytes at its start of which [is_gone] says so, as [trimmed_end_where] does at the end. It
+/// takes time in step with what it takes away, and no memory.
+export positional fn trimmed_start_where(
+  text: [u8],
+  is_gone: fn(c: u8) -> bool,
+) -> [u8] where length(result) <= length(text) {
   var from: u64 = 0
-  while from < length(kept) and is_blank(c = kept[from]) bound greatest(u32) { from += 1 }
-  return kept[from..]
+  while from < length(text) and is_gone(c = text[from]) bound greatest(u32) { from += 1 }
+  return text[from..]
+}
+
+// Every short text of a byte of each kind, by two sets that [is_blank] is not: what is left is the end of the text from
+// its first byte outside of the set on.
+property(which: u32, n: u32 in 0..=most_near) {
+  let text = stack([u8; most_near])
+  for i in 0..most_near { text[i] = near_blanks[(which >> (near_bits * i)) & (length(near_blanks) - 1)] }
+  var returns: u32 = 0
+  var low: u32 = 0
+  for i in 0..n {
+    if returns == i and text[i] == '\r' { returns = i + 1 }
+    if low == i and text[i] <= ' ' { low = i + 1 }
+  }
+  trimmed_start_where(text[0..n], (c) { c == '\r' }) == text[returns..max(returns, n)]
+  trimmed_start_where(text[0..n], (c) { c <= ' ' }) == text[low..max(low, n)]
+}
+
+example {
+  trimmed_start(" \t a b \r\n") == "a b \r\n" and trimmed_start("\r\n a") == "a"
+  trimmed_start("\n\r\t ") == "" and trimmed_start("") == ""
+  trimmed_start("\0 ") == "\0 " and trimmed_start("\u{A0}") == "\u{A0}"
 }
 
 /// Returns [text] without the spaces, tabs and ends of line (`\r` and `\n`) at its end ([is_blank]). It takes time in
@@ -672,7 +834,7 @@ property(which: u32, n: u32 in 0..=most_near) {
   // It begins and ends with what is no blank, and holds all of those.
   not is_blank(c = part[0] else ' ') and not is_blank(c = part[length(part) - 1] else ' ')
   count(for c in part where not is_blank(c = c)) == stays
-  find(text = all, part = part) != none
+  contains(text = all, part = part)
 }
 
 // What is left is the front of the text up to its last byte that is no blank.
@@ -888,6 +1050,42 @@ export positional fn line_start(text: [u8], at: u64) -> u64 where result <= leng
 
 example { line_start("ab\ncd", 4) == 3 and line_start("ab\ncd", 2) == 0 and line_start("ab\n", 9) == 3 }
 
+/// Returns the place of the `\n` that ends the line which has the byte [at] of [text], or the length of [text] if no
+/// `\n` stands at or after [at]. So a `\n` ends its own line, a `\r` in front of it belongs to the line, and a place
+/// past the end gives the length. The line is `text[Texts.line_start(text, at)..Texts.line_end(text, at)]`.
+export positional fn line_end(text: [u8], at: u64) -> u64 where result <= length(text) {
+  let from = min(at, length(text))
+  return from + end_of_part(text[from..], '\n')
+}
+
+example {
+  line_end("ab\r\ncd", 0) == 3 and line_end("ab\r\ncd", 3) == 3 and line_end("ab\r\ncd", 4) == 6
+  line_end("ab\n", 3) == 3 and line_end("ab", 9) == 2 and line_end("", 0) == 0
+}
+
+/// Returns the number of the line of the byte [at], from 1, by where the lines begin, as [line_starts] writes it: how
+/// many of [starts] lie at or before [at]. So it is 0 where [starts] is empty, and past the last of them the number of
+/// the last, also past the end of the text. It halves [starts] and reads no text: ask [line_of] for a single place.
+export positional fn line_at(starts: [u32], at: u64) -> u32 {
+  return sat(u32(Views.partition_point(items = starts, before = (it) { it <= at })))
+}
+
+// The same number as counted in the text, at each place of texts of a few lines and behind them.
+property(which: u32 in 0..1 << most_near, n: u32 in 0..=most_near, at: u32 in 0..=most_near + 1) {
+  let text = stack([u8; most_near])
+  for i in 0..most_near { text[i] = if (which >> i) & 1 == 1 then '\n' else 'a' }
+  let starts = stack([u32; most_near + 1])
+  line_starts(text[0..n], &starts)
+  let many = line_of(text[0..n], n)
+  line_at(starts[0..min(many, most_near + 1)], at) == line_of(text[0..n], at)
+}
+
+example {
+  let starts = stack([0u32, 3, 4])
+  line_at(starts, 0) == 1 and line_at(starts, 2) == 1 and line_at(starts, 3) == 2 and line_at(starts, 4) == 3
+  line_at(starts, greatest(u64)) == 3 and line_at(starts[0..0], 5) == 0
+}
+
 /// Writes where each line of [text] begins into [to], or as many as fit, the first one 0. [line_of] says for the end of
 /// [text] how many there are.
 export positional fn line_starts(text: [u8], to: &[u32]) {
@@ -915,7 +1113,7 @@ export positional fn line_starts(text: [u8], to: &[u32]) {
 // for one that must not come.
 property(seed: u64, n: u32 in 0..=lined, many: u32 in 1..=Views.size_of_block, most: u32 in 0..=lined + 1) {
   let text = stack([u8; lined])
-  for i in 0..lined { text[i] = if (SplitMix64.at(seed = seed, index = i) >> 32) % many == 0 then '\n' else 'a' }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { if (draw >> 32) % many == 0 then '\n' else 'a' })
   let starts = stack([u32; lined + 2])
   for i in 0..lined + 2 { starts[i] = greatest(u32) }
   line_starts(text[0..n], &starts[0..most])
@@ -1041,20 +1239,56 @@ export fn is_word_byte(c: u8) -> bool { return is_letter(c = c) or is_digit(c = 
 /// Returns whether [c] is a hexadecimal digit as [write_hex] writes it: `0` to `9` or `a` to `f`.
 export fn is_lower_hex(c: u8) -> bool { return nibble(c = c) != none }
 
+/// Returns whether every byte of [text] is such a digit ([is_lower_hex]), which an empty text is too: how many digits
+/// are right, the caller says.
+export positional fn is_all_lower_hex(text: [u8]) -> bool { return all(for c in text { is_lower_hex(c = c) }) }
+
+example {
+  is_all_lower_hex("") and is_all_lower_hex("09af") and not is_all_lower_hex("09aF") and not is_all_lower_hex("0g")
+}
+
+/// Returns whether [c] is one of `A` to `Z`. No byte past ASCII is.
+export fn is_capital(c: u8) -> bool { return c >= 'A' and c <= 'Z' }
+
+/// Returns whether [c] is one of `a` to `z`. No byte past ASCII is.
+export fn is_small(c: u8) -> bool { return c >= 'a' and c <= 'z' }
+
+/// Returns whether [c] is a byte of ASCII that shows a mark, `!` to `~`: no space, no control, not DEL (127) and no
+/// byte past ASCII.
+export fn is_graphic(c: u8) -> bool { return c > ' ' and c < 0x7F }
+
+/// Makes a space of every byte of [text] below one, such as an end of line, a tab or a NUL, so that a text from others
+/// stands in one line and ends no field of a line. DEL and the bytes of a longer character of UTF-8 stay.
+export positional fn blank_controls(text: &[u8]) {
+  for i in 0..length(text) { if text[i] < ' ' { text[i] = ' ' } }
+}
+
+example {
+  let text = stack([u8; 8])
+  for i in 0..8 { text[i] = "a\n\t\0\u{1F} é"[i] }
+  blank_controls(&text[0..0])
+  text[1] == '\n'
+  blank_controls(&text)
+  text == "a     é"
+}
+
 // Each byte against the bytes of its kind as they are written down.
 property(c: u8) {
-  let is_small = any(for d in "abcdefghijklmnopqrstuvwxyz" where d == c)
-  let is_large = any(for d in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" where d == c)
+  let small = any(for d in "abcdefghijklmnopqrstuvwxyz" where d == c)
+  let large = any(for d in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" where d == c)
   let is_number = any(for d in "0123456789" where d == c)
   is_digit(c = c) == is_number
-  is_letter(c = c) == (is_small or is_large)
-  is_name_start(c = c) == (is_small or is_large or c == '_')
-  is_name_byte(c = c) == (is_small or is_large or is_number or c == '_')
-  is_word_byte(c = c) == (is_small or is_large or is_number or c > 127)
+  is_letter(c = c) == (small or large)
+  is_name_start(c = c) == (small or large or c == '_')
+  is_name_byte(c = c) == (small or large or is_number or c == '_')
+  is_word_byte(c = c) == (small or large or is_number or c > 127)
   is_blank(c = c) == any(for d in " \t\r\n" where d == c)
   is_lower_hex(c = c) == any(for d in "0123456789abcdef" where d == c)
-  lowercase(c = c) == (if is_large then c + 32 else c)
-  uppercase(c = c) == (if is_small then c - 32 else c)
+  is_capital(c = c) == large
+  is_small(c = c) == small
+  is_graphic(c = c) == (c >= 33 and c <= 126)
+  lowercase(c = c) == (if large then c + 32 else c)
+  uppercase(c = c) == (if small then c - 32 else c)
 }
 
 /// Returns the number that the hexadecimal digit [c] is, in letters of either case, or `none` for another byte.
@@ -1064,6 +1298,56 @@ export fn hex_digit(c: u8) -> u8 in 0..16? { return nibble(c = lowercase(c = c))
 property(c: u8) {
   let at = first_position(for d in "0123456789abcdefABCDEF" where d == c) else { return hex_digit(c = c) == none }
   u32(hex_digit(c = c) else 16) == (if at < 16 then at else at - 6)
+}
+
+// ---- Names in a text
+
+/// Returns the first place at or after [at] where no name goes on: the first byte that is none of a name
+/// ([is_name_byte]), or the length of [text]. So it is [at] itself where no byte of a name stands there, and the length
+/// for a place past the end. It takes time in step with what it passes, and no memory.
+export positional fn name_end(text: [u8], at: u64) -> u64 where result <= length(text) {
+  let from = min(at, length(text))
+  let rest = text[from..]
+  return from + min(first_position(for c in rest where not is_name_byte(c = c)) else length(rest), length(rest))
+}
+
+/// Returns where the bytes of a name ([is_name_byte]) begin that stand in front of [at]. So it is [at] itself where
+/// none does, and a place past the end counts as the length of [text]. The name around a place is
+/// `text[Texts.name_start(text, at)..Texts.name_end(text, at)]`. It takes time in step with what it passes, and no
+/// memory. Whether what it finds can begin a name, [is_name_start] says.
+export positional fn name_start(text: [u8], at: u64) -> u64 where result <= length(text) and result <= at {
+  var from = min(at, length(text))
+  while from > 0 and is_name_byte(c = text[from - 1]) bound Views.most { from -= 1 }
+  return from
+}
+
+/// Returns the bytes of a name ([is_name_byte]) that stand in [text] from [from] on: empty where none stands there, and
+/// for a place past the end. It does not ask what stands in front of [from].
+export positional fn name_at(text: [u8], from: u64) -> [u8] where length(result) <= length(text) {
+  return text[min(from, length(text))..name_end(text, from)] else ""
+}
+
+// A letter of each kind that a name has, and two that it has not, at every place and past the end.
+property(which: u32, n: u32 in 0..=most_near, at: u32 in 0..=most_near + 1) {
+  let text = stack([u8; most_near])
+  for i in 0..most_near { text[i] = name_marks[(which >> (near_bits * i)) & (length(name_marks) - 1)] }
+  let all = text[0..n]
+  let here = u64(min(at, n))
+  let from = name_start(all, at)
+  let end = name_end(all, at)
+  if from > here or end < here { return false }
+  all(for c in all[from..end] { is_name_byte(c = c) })
+  from == 0 or not is_name_byte(c = all[from - 1])
+  end == n or not is_name_byte(c = all[end])
+  name_at(all, at) == all[here..end]
+}
+
+const name_marks: [u8; 8] = ['a', 'Z', '0', '_', ' ', '.', '-', 0xC3]
+
+example {
+  name_at("a.bc_1 d", 2) == "bc_1" and name_at("a.bc", 1) == "" and name_at("ab", 2) == "" and name_at("ab", 9) == ""
+  name_start("a.bc_1 d", 5) == 2 and name_start("a.bc", 2) == 2 and name_start("ab", 9) == 0 and name_start("", 0) == 0
+  name_end("a.bc_1 d", 3) == 6 and name_end("a.bc", 1) == 1 and name_end("ab", 9) == 2 and name_end("", 0) == 0
 }
 
 // ---- Numbers from text
@@ -1083,7 +1367,7 @@ export fn parse_u64(text: [u8]) -> u64? {
 // Numbers of 1 to 19 digits.
 workload(n: u32 in 1..=19, seed: u64) {
   let text = stack([u8; 19])
-  for i in 0..19 { text[i] = '1' + u8((SplitMix64.at(seed = seed, index = i) >> 32) % 9) }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { '1' + u8((draw >> 32) % 9) })
   parse_u64(text = text[0..n])
 }
 
@@ -1113,7 +1397,7 @@ identity(n: u128) { parse_digits(text = decimal(n, stack([u8; longest_number])))
 
 workload(n: u32 in 1..=19, seed: u64) {
   let text = stack([u8; 19])
-  for i in 0..19 { text[i] = '1' + u8((SplitMix64.at(seed = seed, index = i) >> 32) % 9) }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { '1' + u8((draw >> 32) % 9) })
   parse_digits(text = text[0..n])
 }
 
@@ -1325,7 +1609,7 @@ export fn read_hex(text: [u8], to: &[u8]) -> bool {
 // A digest of 32 bytes.
 workload(seed: u64) {
   let text = stack([u8; 64])
-  for i in 0..64 { text[i] = "0123456789abcdef"[SplitMix64.at(seed = seed, index = i) >> 60] }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { "0123456789abcdef"[draw >> 60] })
   read_hex(text = text, to = stack([u8; 32]))
 }
 
@@ -1781,6 +2065,78 @@ property(room: u32 in 0..=length(piece), used: u32 in 0..=length(piece), n: u32 
   w.used == start + n and w.missed == 0 and kept == piece[0..n] and kept == (all[start..start + n] else "")
 }
 
+/// Writes [byte] [count] times, such as blanks that fill a column, or as many as fit, and counts the rest as [write]
+/// does. It takes time in step with what goes in, not with [count].
+export fn write_repeated(w: &Writer, byte: u8, count: u64) {
+  let own = w
+  let free = &own.to[own.used..]
+  let n = min(length(free), count)
+  for i in 0..n { free[i] = byte }
+  w = Writer(to = own.to, used = own.used + n, missed = sat(own.missed + (count - n)))
+}
+
+// Into a room of any size up to that of [piece], some of which is used.
+property(room: u32 in 0..=length(piece), used: u32 in 0..=length(piece), count: u32 in 0..=length(piece)) {
+  let to = stack([u8; length(piece)])
+  let start = min(used, room)
+  let w = stack(Writer(to = &to[0..room], used = start))
+  w.write_repeated(byte = '-', count = count)
+  w.used == min(start + count, room) and w.used + w.missed == start + count
+  for i in 0..u32(length(piece)) { to[i] == (if i >= start and i < w.used then '-' else 0) }
+}
+
+example {
+  let w = stack(Writer(to = stack([u8; 4])))
+  w.write_repeated(byte = ' ', count = 0)
+  w.write_repeated(byte = '^', count = greatest(u64))
+  w.written() == none and w.used == 4 and w.missed == greatest(u64) - 4
+  w.write_repeated(byte = '^', count = 9)
+  w.missed == greatest(u64)
+}
+
+/// Writes those of [parts] that are not empty, with [between] between each two of them. An empty part leaves no trace,
+/// so a list of which some do not apply can be written as it is, and where all are empty nothing is written. What does
+/// not fit is counted as with [write].
+export fn write_joined(w: &Writer, parts: [[u8]], between: [u8]) {
+  var is_first = true
+  for part in parts {
+    if part == "" { continue }
+    if not is_first { w.write(between) }
+    w.write(part)
+    is_first = false
+  }
+}
+
+/// Writes [text] with a space for each byte below one, so that a text from others ends neither a line nor a field of a
+/// protocol of lines and tabs. Every other byte goes as it is. What does not fit is counted as with [write].
+export fn write_plain(w: &Writer, text: [u8]) {
+  for c in text { w.write(stack([if c < ' ' then ' ' else c])) }
+}
+
+example {
+  let w = stack(Writer(to = stack([u8; 8])))
+  w.write_plain("a\tb\nc\0d é")
+  w.written() == none and w.used == 8 and w.missed == 2
+  w.clear()
+  w.write_plain("a\r\n é")
+  w.written() == "a   é"
+}
+
+example {
+  let w = stack(Writer(to = stack([u8; 16])))
+  w.write_joined(parts = ["", "a", "", "bc", "d", ""], between = ", ")
+  w.written() == "a, bc, d"
+  w.clear()
+  w.write_joined(parts = ["", ""], between = ", ")
+  w.write_joined(parts = [], between = ", ")
+  w.written() == ""
+  w.write_joined(parts = ["one"], between = ", ")
+  w.written() == "one"
+  // 3 bytes stand in the room already, and 13 are left for 16.
+  w.write_joined(parts = ["0123456789abc", "de"], between = " ")
+  w.written() == none and w.used == 16 and w.missed == 3
+}
+
 /// Writes [text] with [with] in place of each [part] of it, the ones that [count_of] counts: from the start and without
 /// overlaps, and what was put in is not searched again. An empty [part] stands nowhere, so [text] is written as it is.
 /// What does not fit is counted as with [write]: into a room of no bytes, `missed` says how long all of it would be.
@@ -1876,6 +2232,22 @@ export fn write_padded(w: &Writer, value: T, least: u32 in 1..longest_number) wh
   w.write(padded(value, least, stack([u8; longest_number])))
 }
 
+/// Writes what [hexadecimal] returns for [value] and [least] in small letters: its digits, with zeros in front up to
+/// [least].
+export fn write_hexadecimal(w: &Writer, value: T, least: u32 in 1..=longest_hexadecimal) where T in unsigned {
+  w.write(hexadecimal(value = value, least = least, capitals = false, to = stack([u8; longest_number])))
+}
+
+example {
+  let w = stack(Writer(to = stack([u8; 12])))
+  w.write_hexadecimal(value = 0u32, least = 1)
+  w.write_hexadecimal(value = 0xAB0Fu16, least = 6)
+  w.write_hexadecimal(value = 0x12u8, least = 1)
+  w.written() == "000ab0f12"
+  w.write_hexadecimal(value = greatest(u64), least = 1)
+  w.written() == none and w.used == 12 and w.missed == 13
+}
+
 /// Writes what [decimal_steps] returns for [steps] and [places].
 export positional fn write_steps(
   w: &Writer,
@@ -1946,7 +2318,7 @@ property(room: u32 in 0..=cut_digits + 1) {
 // One to 32 bytes.
 workload(n: u32 in 1..=32, seed: u64) {
   let bytes = stack([u8; 32])
-  for i in 0..32 { bytes[i] = u8(SplitMix64.at(seed = seed, index = i) >> 56) }
+  SplitMix64.fill(to = bytes, seed = seed, of = (draw) { u8(draw >> 56) })
   let w = stack(Writer(to = stack([u8; 64])))
   write_hex(w = &w, bytes = bytes[0..n])
 }
@@ -2261,7 +2633,7 @@ example {
 // Numbers such as 3.25 and 17.5.
 workload(front: u32 in 1..=3, n: u32 in 1..=5, seed: u64) {
   let text = stack([u8; 9])
-  for i in 0..9 { text[i] = '1' + u8((SplitMix64.at(seed = seed, index = i) >> 32) % 9) }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { '1' + u8((draw >> 32) % 9) })
   text[front] = '.'
   parse_fixed64(text = text[0..front + 1 + n])
 }

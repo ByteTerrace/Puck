@@ -317,7 +317,7 @@ positional fn choose(model: &Model, n: u32) {
   let name = stack(Texts.Writer(to = stack([u8; 64])))
   for c in if folder == "" then Texts.last_part(model.repository.shown(), '/') else folder {
     let own = Texts.lowercase(c = c)
-    let is_good = (own >= 'a' and own <= 'z') or Texts.is_digit(c = own)
+    let is_good = Texts.is_small(c = own) or Texts.is_digit(c = own)
     if length(name.shortened()) < SiteNames.longest - 4 { name.write(stack([if is_good then own else '_'])) }
   }
   let own = name.shortened()

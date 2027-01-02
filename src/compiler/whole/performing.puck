@@ -639,7 +639,7 @@ positional fn play_uefi(
   let counts = stack(Lists.List(u8))
   var ticks = o.ticks
   if o.replay != "" {
-    let name = m.room.hex(Stores.digest_of(&m, o.bytes))
+    let name = m.room.hex(m.room.sha256(o.bytes))
     let file = m.room.joined([p.root, "/saves/", name])
     Shell.make_folders(m.room.joined([p.root, "/saves/"]))
     if not m.write(file, o.bytes, false) { return Checkouts.cannot(&m, "write", file) }

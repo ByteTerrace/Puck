@@ -58,7 +58,7 @@ positional fn bytes_of(t: &Stands.Talk, id: GitIds.Id) -> [u8] {
 
 /// Returns the hexadecimal digits of [id], which stay as long as the memory of [t].
 export positional fn digits_of(t: &Stands.Talk, id: GitIds.Id) -> [u8] {
-  return Stands.job_of(&t)[0].room.copy(GitIds.digits(id, .sha1, stack([u8; GitIds.most_digits])))
+  return GitIds.digits_in(&Stands.job_of(&t)[0].room, id, .sha1)
 }
 
 // Makes the one commit of the repository [what].
@@ -151,7 +151,7 @@ export positional fn repository(t: &Stands.Talk) {
   } else if r.rest == "info/refs" {
     abilities(&t, what)
   } else if r.rest == "git-upload-pack" {
-    if Texts.find(text = t.body, part = "command=ls-refs") != none {
+    if Texts.contains(text = t.body, part = "command=ls-refs") {
       references(&t, &own, what)
     } else {
       gives(&t, &own, what)
@@ -229,7 +229,7 @@ positional fn gives(t: &Stands.Talk, own: &Shown, what: [u8]) {
     return
   }
   // It sends only what comes before the commits that were asked for.
-  if what == "next-alone" and Texts.find(text = t.body, part = digits_of(&t, own.main)) == none {
+  if what == "next-alone" and not Texts.contains(text = t.body, part = digits_of(&t, own.main)) {
     own.objects.truncate(3)
   }
   put_ends(&t, &own, what, &to)

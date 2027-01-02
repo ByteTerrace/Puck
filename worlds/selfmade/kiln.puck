@@ -109,7 +109,7 @@ pass ground: graphics(screen, depth, clear = (0.0012, 0.0016, 0.0044, 1)) {
       way = (0, -1)
     }
     let o = (q - (0.5, 0.5)) * 2
-    let p = at - (far, far) + way * o.x * half.x + (-way.y, way.x) * o.y * half.y
+    let p = at - (far, far) + way * o.x * half.x + Vectors.quarter_turn(v = way) * o.y * half.y
     (seen(eye, (p, 0), screen_size), ink_of(latest(play.hue)) * 0.36)
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }
@@ -270,7 +270,7 @@ pass arcs: graphics(screen, blend = add) {
         else if a.ink == Reels.behind then 1.6
         else if a.ink == Reels.imported then 2
         else 2.6
-    let p = here + (-way.y, way.x) / far * (c.y - 0.5) * 2 * half
+    let p = here + Vectors.quarter_turn(v = way) / far * (c.y - 0.5) * 2 * half
     let ink = if a.ink >= Reels.followed then ink_of(a.ink - Reels.followed)
         else if a.ink == Reels.behind then ink_of(5)
         else ink_of(0)

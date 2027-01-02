@@ -233,7 +233,7 @@ positional fn put_type(p: &Program) {
   p.room.push_number(&p.sheet, p.width)
 }
 
-positional fn put_indent(p: &Program, deep: u32 in 0..=3) { for _ in 0..deep + 1 { p.room.push_all(&p.sheet, "  ") } }
+positional fn put_indent(p: &Program, deep: u32 in 0..=3) { p.room.push_repeated(&p.sheet, ' ', u64(2 * (deep + 1))) }
 
 // Writes one statement, which runs in the calls that [runs] says.
 positional fn put_statement(p: &Program, runs: u32, deep: u32 in 0..=2) depth deep + deep + 2 bound 4096 {
@@ -295,7 +295,7 @@ positional fn put_statement(p: &Program, runs: u32, deep: u32 in 0..=2) depth de
     put_block(&p, runs & ~asks, deep)
   }
   put_indent(&p, 2 - deep)
-  for _ in 0..inner { p.room.push_all(&to, "}") }
+  p.room.push_repeated(&to, '}', u64(inner))
   p.room.push_all(&to, "}\n")
 }
 

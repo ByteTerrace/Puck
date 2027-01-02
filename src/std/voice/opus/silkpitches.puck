@@ -96,10 +96,10 @@ positional fn pitch_analysis_core(
     cross_corr = xcorr32[64]
     let target_ptr_3 = target_ptr[target_ptr_at..] else { return 0 }
     let target_ptr_4 = target_ptr[target_ptr_at..] else { return 0 }
-    var normalizer: i32 = SilkMaths.inner_prod_aligned(target_ptr_3, target_ptr_4, OpusSizes.sf_length_8khz)
+    var normalizer: i32 = OpusPitches.inner_prod(target_ptr_3, target_ptr_4, OpusSizes.sf_length_8khz)
     let target_ptr_5 = target_ptr[basis_ptr_at..] else { return 0 }
     let target_ptr_6 = target_ptr[basis_ptr_at..] else { return 0 }
-    normalizer = wrap(normalizer + SilkMaths.inner_prod_aligned(target_ptr_5, target_ptr_6, OpusSizes.sf_length_8khz))
+    normalizer = wrap(normalizer + OpusPitches.inner_prod(target_ptr_5, target_ptr_6, OpusSizes.sf_length_8khz))
     normalizer = wrap(normalizer + OpusMaths.smulbb(OpusSizes.sf_length_8khz, 4000))
     c[k * 65 + 0] = wrap(OpusMaths.div32_var_q(cross_corr, normalizer, 14)) else { return 0 }
     // Q13
@@ -222,18 +222,18 @@ positional fn pitch_analysis_core(
     // Check that we are within range of the array
     let target_ptr_8 = target_ptr[target_ptr_at..] else { return 0 }
     let target_ptr_9 = target_ptr[target_ptr_at..] else { return 0 }
-    energy_target = wrap(SilkMaths.inner_prod_aligned(target_ptr_8, target_ptr_9, OpusSizes.sf_length_8khz) + 1)
+    energy_target = wrap(OpusPitches.inner_prod(target_ptr_8, target_ptr_9, OpusSizes.sf_length_8khz) + 1)
     for j in 0..length_d_comp {
       d = d_comp[j]
       basis_ptr_at = wrap(target_ptr_at - d)
       // Check that we are within range of the array
       let target_ptr_10 = target_ptr[target_ptr_at..]
       let target_ptr_11 = target_ptr[basis_ptr_at..] else { return 0 }
-      cross_corr = SilkMaths.inner_prod_aligned(target_ptr_10, target_ptr_11, OpusSizes.sf_length_8khz)
+      cross_corr = OpusPitches.inner_prod(target_ptr_10, target_ptr_11, OpusSizes.sf_length_8khz)
       if cross_corr > 0 {
         let target_ptr_12 = target_ptr[basis_ptr_at..] else { return 0 }
         let target_ptr_13 = target_ptr[basis_ptr_at..]
-        let energy_basis: i32 = SilkMaths.inner_prod_aligned(target_ptr_12, target_ptr_13, OpusSizes.sf_length_8khz)
+        let energy_basis: i32 = OpusPitches.inner_prod(target_ptr_12, target_ptr_13, OpusSizes.sf_length_8khz)
         c[k * 132 + (d - 14)] = wrap(OpusMaths.div32_var_q(cross_corr, wrap(energy_target + energy_basis), 14)) else {
           return 0
         }
@@ -297,17 +297,14 @@ positional fn pitch_analysis_core(
       }
     }
     // Find best codebook
-    ccmax_new = -2147483648
-    var cbimax_new: i32 = 0
-    i = 0
-    while i < nb_cbk_search bound 65536 else { return 0 } {
-      let is_14 = (cc[i] > ccmax_new)
-      if is_14 {
-        ccmax_new = cc[i]
-        cbimax_new = i
-      }
-      wrap(i += 1) else { return 0 }
-    }
+    let best: u64 = Views.greatest_position(
+      count = u64(max(nb_cbk_search, 0)),
+      zero = 0i32,
+      key = (at) { cc[at] else -2147483648 },
+    )
+        else 0
+    let cbimax_new: i32 = wrap(best)
+    ccmax_new = cc[best]
     // Bias towards shorter lags
     // Q7
     let lag_log2_q7: i32 = SilkMaths.lin2log(d)
@@ -326,7 +323,7 @@ positional fn pitch_analysis_core(
     // Find maximum biased correlation
     if ccmax_new_b > ccmax_b
         and ccmax_new > OpusMaths.smulbb(nb_subfr, search_thres2_q13)
-        and ((SilkTables.cb_lags_stage2[0][cbimax_new] <= 16) else false) {
+        and ((SilkTables.cb_lags_stage2_flat[cbimax_new] <= 16) else false) {
       // Correlation needs to be high enough to be voiced
       // Lag must be in range
       ccmax_b = ccmax_new_b
@@ -368,7 +365,8 @@ positional fn pitch_analysis_core(
     ccmax = -2147483648
     // pitch lags according to second stage
     for k in 0..nb_subfr {
-      pitch_out[k] = wrap(lag + 2 * i32(SilkTables.cb_lags_stage2[k][cbimax_old])) else { return 0 }
+      pitch_out[k] = wrap(lag
+          + 2 * i32(SilkTables.cb_lags_stage2_flat[k * OpusSizes.pe_nb_cbks_stage2_ext + cbimax_old])) else { return 0 }
     }
     // Set up codebook parameters according to complexity setting and frame length
     if nb_subfr == OpusSizes.pe_max_nb_subfr {
@@ -391,7 +389,7 @@ positional fn pitch_analysis_core(
     target_ptr_at = wrap(OpusSizes.pe_ltp_mem_length_ms * fs_k_hz)
     let target_ptr_15 = target_ptr[target_ptr_at..] else { return 0 }
     let target_ptr_16 = target_ptr[target_ptr_at..]
-    energy_target = wrap(SilkMaths.inner_prod_aligned(target_ptr_15, target_ptr_16, wrap(nb_subfr * sf_length)) + 1)
+    energy_target = wrap(OpusPitches.inner_prod(target_ptr_15, target_ptr_16, wrap(nb_subfr * sf_length)) + 1)
     d = start_lag
     while d <= end_lag bound 65536 else { return 0 } {
       for j in 0..nb_cbk_search {
@@ -412,7 +410,7 @@ positional fn pitch_analysis_core(
         } else {
           ccmax_new = 0
         }
-        if ccmax_new > ccmax and d + SilkTables.cb_lags_stage3[0][j] <= max_lag {
+        if ccmax_new > ccmax and d + SilkTables.cb_lags_stage3_flat[j] <= max_lag {
           ccmax = ccmax_new
           lag_new = d
           cbimax = j
@@ -535,7 +533,7 @@ positional fn p_ana_calc_energy_st3(
     let basis_ptr_at: i32 = wrap(target_ptr_at - (start_lag + lag_range_ptr[k * 2 + 0])) else 0
     let frame_1 = frame[basis_ptr_at..] else { return }
     let frame_2 = frame[basis_ptr_at..] else { return }
-    var energy: i32 = SilkMaths.inner_prod_aligned(frame_1, frame_2, sf_length)
+    var energy: i32 = OpusPitches.inner_prod(frame_1, frame_2, sf_length)
     scratch_mem[lag_counter] = energy
     wrap(lag_counter += 1)
     let lag_diff: i32 = wrap(i32(lag_range_ptr[k * 2 + 1]) - lag_range_ptr[k * 2 + 0] + 1) else 0

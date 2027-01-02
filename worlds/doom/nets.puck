@@ -135,16 +135,13 @@ positional fn command(text: [u8], at: u64 in 0..=1024) -> Games.Command {
   )
 }
 
-// Which of the other machines has this address and port, or `none`.
-positional fn sender(n: &Net, address: u32, port: u16) -> u32 in 1..4? {
-  return first(for i in 1..4 where i < n.count and n.addresses[i] == address and n.ports[i] == port)
-}
-
 /// Takes the datagrams [came]. Returns the player who left the game with one of them, or 4.
 export positional fn take(n: &Net, came: Datagrams.Batch) -> u32 in 0..=4 {
   var gone: u32 in 0..=4 = 4
   for k in 0..came.count {
-    let from = sender(&n, came.datagrams[k].address, came.datagrams[k].port) else { continue }
+    let from = first(for i in 1..4 where i < n.count
+        and n.addresses[i] == came.datagrams[k].address
+        and n.ports[i] == came.datagrams[k].port) else { continue }
     let text = came.datagrams[k].bytes[0..came.datagrams[k].length]
     if length(text) < 8 { continue }
     let what = bswap(load(u32, text[0..4]))
@@ -202,7 +199,9 @@ export positional fn agree(n: &Net, came: Datagrams.Batch, batch: &Datagrams.Bat
     return n.begun
   }
   for k in 0..came.count {
-    let from = sender(&n, came.datagrams[k].address, came.datagrams[k].port) else { continue }
+    let from = first(for i in 1..4 where i < n.count
+        and n.addresses[i] == came.datagrams[k].address
+        and n.ports[i] == came.datagrams[k].port) else { continue }
     if came.datagrams[k].length >= 8 and bswap(load(u32, came.datagrams[k].bytes[0..4])) & setup == 0 {
       n.got[from] = true
     }

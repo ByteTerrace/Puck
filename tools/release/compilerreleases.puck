@@ -14,6 +14,7 @@ import Supplies
 import Texts
 import VersionNumbers
 import Views
+import ChannelNames
 
 /// The most bytes of a list, some ten times what a release has now.
 export const text_most: u64 = 1 << 20
@@ -23,7 +24,6 @@ const path_most: u64 = 88
 export const bytes_most: u64 = 1 << 30
 
 const title: [u8] = "puckc-release 1\n"
-const channel_most = 32
 
 /// Whom a file is for.
 export enum Platform: u32 { all = 0 download = 1 linux_x64 = 2 win_x64 = 3 }
@@ -89,7 +89,7 @@ export positional fn goes_to(of: Platform, platform: Platform) -> bool {
 /// both systems take as they are. A blank would end the word.
 positional fn is_path(path: [u8]) -> bool {
   if length(path) > path_most { return false }
-  if any(for c in path { c <= ' ' or c > '~' }) { return false }
+  if any(for c in path { not Texts.is_graphic(c = c) }) { return false }
   let rest = stack(Texts.Cursor(rest = path))
   for _ in 0..=path_most {
     let is_last = not any(for c in rest.rest { c == '/' })
@@ -126,12 +126,6 @@ example {
   is_path(long[0..path_most]) and not is_path(long)
 }
 
-positional fn is_channel(name: [u8]) -> bool {
-  return name != ""
-      and length(name) <= channel_most
-      and all(for c in name { (c >= 'a' and c <= 'z') or Texts.is_digit(c = c) or c == '-' })
-}
-
 /// Reads the next line of [rest], which stands behind the files that were read before, into [to]. Returns `false` at
 /// the end. It is for [Head.files] of a list that [read] took.
 export positional fn next_file(rest: &Texts.Cursor, to: &File) -> bool {
@@ -161,7 +155,7 @@ export positional fn read(text: [u8], to: &Head) -> Refusal {
   if not rest.consume_prefix(title) { return .form }
   if not rest.consume_prefix("channel ") { return .form }
   let channel = rest.read_part('\n')
-  if not is_channel(channel) { return .channel }
+  if not ChannelNames.is_valid(name = channel) { return .channel }
   if not rest.consume_prefix("version ") { return .form }
   let digits = rest.read_part('\n')
   let version = VersionNumbers.parse(text = digits) else { return .number }

@@ -33,7 +33,6 @@
 /// written. So an upload also fails if somebody else writes the same name meanwhile (`InvalidBlockList`).
 module AzureBlobs
 import Admissions
-import Base64
 import BlobLinks
 import Crcs
 import Credentials
@@ -80,8 +79,8 @@ positional fn is_container(name: [u8]) -> bool {
           and length(name) <= 63
           and not Texts.starts_with(text = name, front = "-")
           and not Texts.ends_with(text = name, end = "-")
-          and Texts.find(text = name, part = "--") == none
-          and all(for c in name { (c >= 'a' and c <= 'z') or Texts.is_digit(c = c) or c == '-' }))
+          and not Texts.contains(text = name, part = "--")
+          and all(for c in name { Texts.is_small(c = c) or Texts.is_digit(c = c) or c == '-' }))
 }
 
 // Whether the service takes [name] for that name. It drops the dots at the end of each part between slashes, takes a
@@ -91,8 +90,8 @@ positional fn is_blob(name: [u8]) -> bool {
   return name != ""
       and not any(for c in name { c < ' ' or c == 127 })
       and not Texts.ends_with(text = name, end = ".")
-      and Texts.find(text = name, part = "./") == none
-      and Texts.find(text = name, part = "\\") == none
+      and not Texts.contains(text = name, part = "./")
+      and not Texts.contains(text = name, part = "\\")
 }
 
 example {
@@ -275,11 +274,10 @@ struct Sent {
 
 positional fn address_of(j: &Jobs.Job, s: &Service, name: [u8], query: [u8]) -> [u8] {
   let all = stack(Lists.List(u8))
-  for text in stack([s.endpoint, "/", s.container]) { j.room.push_all(&all, text) }
+  j.room.push_parts(&all, [s.endpoint, "/", s.container])
   if name != "" {
     j.room.push(&all, '/')
-    let one = stack([u8; 3])
-    for c in name { j.room.push_all(&all, Urls.encoded(c, true, &one)) }
+    Urls.push_encoded(&j.room, &all, name, true)
   }
   if query != "" {
     j.room.push(&all, '?')
@@ -290,8 +288,7 @@ positional fn address_of(j: &Jobs.Job, s: &Service, name: [u8], query: [u8]) -> 
 
 positional fn encoded(j: &Jobs.Job, text: [u8]) -> [u8] {
   let all = stack(Lists.List(u8))
-  let one = stack([u8; 3])
-  for c in text { j.room.push_all(&all, Urls.encoded(c, false, &one)) }
+  Urls.push_encoded(&j.room, &all, text, false)
   return all.used()
 }
 
@@ -347,8 +344,7 @@ positional fn put_metadata(j: &Jobs.Job, q: &Sent, how: &Storage.How) -> bool {
 positional fn sum_of(j: &Jobs.Job, bytes: [u8]) -> [u8] {
   let sum = stack([u8; size(u64)])
   store(u64, sum, Crcs.of(data = bytes, kind = .crc64nvme))
-  let to: &[u8] = j.room.zeros(Base64.encoded_length(length(sum), .plain))
-  return Base64.encode(bytes = sum, to = &to, form = .plain) else ""
+  return j.room.base64(sum, .plain)
 }
 
 // Sends [q], and returns `true` for an answer below 300.
@@ -367,7 +363,7 @@ positional fn send(j: &Jobs.Job, s: &Service, q: &Sent) -> bool {
     // Behind the message stands what it is about, in an element of its own.
     for name in stack(["Message", "AuthenticationErrorDetail", "HeaderName", "QueryParameterName"]) {
       let text = Texts.nth_part(d.text_of(0, name) else "", '\n', 0)
-      if text != "" { for part in stack([if all.count > 0 then " " else "", text]) { j.room.push_all(&all, part) } }
+      if text != "" { j.room.push_parts(&all, [if all.count > 0 then " " else "", text]) }
     }
   }
   let _ = HttpRequests.fail_with_status(&j, &q.response, q.what, code, all.used())
@@ -505,8 +501,7 @@ positional fn look(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
 positional fn listed_name(j: &Jobs.Job, d: &Xml.Document, at: u32) -> [u8] {
   let text = d.text_of(at, "Name") else ""
   if d.attribute(d.child(at, "Name"), "Encoded") != "true" { return text }
-  let to: &[u8] = j.room.zeros(length(text))
-  return Urls.decode(text = text, form = false, to = &to) else ""
+  return Urls.decoded(&j.room, text, false) else ""
 }
 
 positional fn list(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
@@ -515,13 +510,11 @@ positional fn list(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   j.room.push_all(&query, "restype=container&comp=list&maxresults=")
   j.room.push_number(&query, if page.most == 0 then page_size else page.most)
   for one in stack([
-    Storage.Pair(name = "&prefix=", value = page.prefix),
-    Storage.Pair(name = "&delimiter=", value = page.delimiter),
-    Storage.Pair(name = "&marker=", value = page.marker)
+    Storage.Pair(name = "prefix", value = page.prefix),
+    Storage.Pair(name = "delimiter", value = page.delimiter),
+    Storage.Pair(name = "marker", value = page.marker)
   ]) {
-    if one.value == "" { continue }
-    j.room.push_all(&query, one.name)
-    j.room.push_all(&query, encoded(&j, one.value))
+    if one.value != "" { Urls.push_pair(&j.room, &query, one.name, one.value) }
   }
   let q = stack(Sent)
   prepare(&j, &q, "listing a container", "GET", address_of(&j, &s, "", query.used()), "")
@@ -627,8 +620,7 @@ positional fn begin(j: &Jobs.Job, c: &Storage.Call) -> bool {
 // All names of the blocks of a blob have to be of one length.
 positional fn block_name(j: &Jobs.Job, upload: [u8], number: u32) -> [u8] {
   let text = j.room.joined([upload, Texts.padded(number, 5, &stack([u8; Texts.longest_number]))])
-  let to: &[u8] = j.room.zeros(Base64.encoded_length(length(text), .plain))
-  return Base64.encode(bytes = text, to = &to, form = .plain) else ""
+  return j.room.base64(text, .plain)
 }
 
 positional fn stage(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
@@ -868,6 +860,5 @@ export positional fn open_link(
   let endpoint = place[0..sat(length(place) - length(path.rest))]
   let container = path.read_part('/')
   if not open(&j, &to, endpoint, container, &who, &stack(Options)) { return none }
-  let name: &[u8] = j.room.zeros(length(path.rest))
-  return Urls.decode(text = path.rest, form = false, to = &name)
+  return Urls.decoded(&j.room, path.rest, false)
 }

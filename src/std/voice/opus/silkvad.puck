@@ -286,13 +286,13 @@ positional fn lp_interpolate_filter_taps(b_q28: &[i32], a_q28: &[i32], ind: i32,
       let is_lower: bool = fac_q16 < 32768
       let near: i32 = if is_lower then ind else wrap(ind + 1)
       let by_q16: i32 = if is_lower then fac_q16 else wrap(fac_q16 - 65536)
-      let b_from = SilkTables.transition_lp_b_q28[near] else { return }
-      let b_below = SilkTables.transition_lp_b_q28[ind] else { return }
-      let b_above = SilkTables.transition_lp_b_q28[ind + 1] else { return }
+      let b_from = SilkTables.transition_lp_b_q28[near][0..] else { return }
+      let b_below = SilkTables.transition_lp_b_q28[ind][0..] else { return }
+      let b_above = SilkTables.transition_lp_b_q28[ind + 1][0..] else { return }
       if not move_taps(&b_q28, b_from, b_below, b_above, by_q16) { return }
-      let a_from = SilkTables.transition_lp_a_q28[near] else { return }
-      let a_below = SilkTables.transition_lp_a_q28[ind] else { return }
-      let a_above = SilkTables.transition_lp_a_q28[ind + 1] else { return }
+      let a_from = SilkTables.transition_lp_a_q28[near][0..] else { return }
+      let a_below = SilkTables.transition_lp_a_q28[ind][0..] else { return }
+      let a_above = SilkTables.transition_lp_a_q28[ind + 1][0..] else { return }
       if not move_taps(&a_q28, a_from, a_below, a_above, by_q16) { return }
     } else {
       OpusMaths.copy(&b_q28, SilkTables.transition_lp_b_q28[ind], OpusSizes.transition_nb) else { return }

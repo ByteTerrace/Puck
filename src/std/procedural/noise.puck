@@ -14,6 +14,7 @@
 /// end at its limits. With a mask in the [Lattices.Lattice] the picture comes again without a seam.
 module Noise
 import Lattices
+import Vectors
 
 // The distance over which the properties estimate a slope, a choice.
 const step: fixed64 = 1.0 / 64
@@ -160,7 +161,7 @@ fn value_in3(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> Tx4 where T in fixed
   let low = blend(of = T(a >> dropped) / middle - 1, weights = weights, slopes = slopes)
   let high = blend(of = T(b >> dropped) / middle - 1, weights = weights, slopes = slopes)
   let up = in_unit(at.z)
-  return (low + (high - low) * fade(up), rise(up) * (high.x - low.x))
+  return (Vectors.lerp(a = low, b = high, t = fade(up)), rise(up) * (high.x - low.x))
 }
 
 /// Returns (value noise, d/dx, d/dy, d/dz) at `cell + at`.

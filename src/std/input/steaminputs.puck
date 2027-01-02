@@ -6,6 +6,7 @@
 /// What Steam asks of a game stands in variables, and which controller is behind each of its gamepads in a file. Both
 /// are read as SDL does it (`SDL_gamepad.c`, `SDL_steam_virtual_gamepad.c`), whose licence stands in [Steams].
 module SteamInputs
+import Bits
 import GamepadModels
 import Texts
 
@@ -50,7 +51,7 @@ export fn read_list(to: &[u32; named_most], text: [u8]) -> u32 in 0..=named_most
     }
     rest.rest = from[digits..]
     if let first = vendor {
-      to[count] = (first << 16) | value
+      to[count] = Bits.halves(low = value, high = first)
       count += 1
       vendor = none
     } else {
@@ -89,10 +90,10 @@ export fn read_behind(s: &Said, text: [u8]) {
   }
 }
 positional fn number(text: [u8]) -> u64 {
-  let is_hex = Texts.starts_with(text = text, front = "0x")
-  let value = if is_hex then (Texts.parse_hexadecimal(text = text[2..] else "") else 0)
-      else (Texts.parse_u64(text = text) else 0)
-  return wrap(u64(value))
+  if let digits = Texts.without_start(text = text, front = "0x") {
+    return wrap(u64(Texts.parse_hexadecimal(text = digits) else 0))
+  }
+  return Texts.parse_u64(text = text) else 0
 }
 example {
   number("0x28de") == 0x28DE
@@ -121,7 +122,7 @@ export fn family_behind(s: &Said, slot: u32) -> GamepadModels.Family {
 /// Whether Steam has asked to leave a controller alone.
 export fn withholds(s: &Said, vendor: u16, product: u16) -> bool {
   if s.is_off { return false }
-  let both = (u32(vendor) << 16) | product
+  let both = Bits.halves(low = product, high = vendor)
   if s.only_count != 0 { return not any(for it in s.only[0..s.only_count] where it == both) }
   return any(for it in s.ignored[0..s.ignored_count] where it == both)
 }

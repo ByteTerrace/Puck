@@ -563,7 +563,7 @@ property(steps: [u32; 64], capacity: u32 in 0..=9, start: u32 in 0..=9) {
       let gone = min(item % 12, list.count)
       ring.drop_first(gone)
       for i in 0..gone { list.remove(0) != none }
-      for i in 0..length(places.first) { places.first[i] = i }
+      Views.count_up(to = places.first)
       for i in 0..length(places.second) { places.second[i] = length(places.first) + i else { return false } }
       let filled = min(n, free)
       ring.commit(filled)

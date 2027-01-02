@@ -102,7 +102,7 @@ export positional fn judge(
     let before = loops_of(&c)
     let _ = Positions.run(&c, masks, body.params, m.tables.used(), m.data.used(), ordered)
     // Such a loop is no loop any more, and all its turns ran in lanes.
-    for _ in loops_of(&c)..before { room.push(&to, Lanewise.Judged()) }
+    room.push_repeated(&to, Lanewise.Judged(), u64(sat(before - loops_of(&c))))
     let _ = readies(&c, f, masks, body.params, true, true, stores)
     Lanewise.judge(&c, masks, body.params, &room, &to, ordered)
   }

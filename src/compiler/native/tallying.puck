@@ -5,6 +5,7 @@ module Tallying
 import Arenas
 import Assembler
 import Instructions
+import Integers
 import Lir
 import Notes
 import Operations
@@ -87,7 +88,7 @@ example {
 export positional fn jump(of: Odds, holds: bool) -> u64 {
   if of.holds == Operations.unknown { return Lir.uncounted }
   let goes: u32 = if holds then of.holds else sat(Operations.always - of.holds)
-  return (u64(of.wrong) << 32) | u64(goes)
+  return Integers.u64_of(high = of.wrong, low = goes)
 }
 
 example {
@@ -109,7 +110,7 @@ example { turned_round((7 << 32) | (1 << 29)) == (7 << 32) | (3 << 29) }
 export positional fn turns(step: Pir.Step) -> u64 {
   let mean = raw(step.mean)
   if mean <= 0 { return Lir.uncounted }
-  return (u64(step.wrong) << 32) | u64(clamp(mean - 65536, 0, 0xFFFFFFFE))
+  return Integers.u64_of(high = step.wrong, low = u32(clamp(mean - 65536, 0, 0xFFFFFFFE)))
 }
 
 example {

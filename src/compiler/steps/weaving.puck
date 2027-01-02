@@ -272,7 +272,7 @@ export positional fn param_types(w: &Loom, f: Modules.Function, given: u32, to: 
 // Says of the value [at] that the function takes, which is the piece [nth] of [v] of the type [type], whether it is a
 // secret, and if it is an address whether secrets lie behind it.
 export positional fn marks_secret(w: &Loom, v: u32, nth: u32, type: u32, at: u32) {
-  says_of(&w, sat(at + 1))
+  w.l.c.room.extend_with(&w.says, sat(at + 1), Claiming.Said())
   let said = &w.says.used()[at] else { return }
   if v != nowhere { said.param.secret = w.secrets.is_secret_atom(&w.l.body, v, nth) }
   let is = w.l.row(type).is
@@ -290,14 +290,9 @@ export positional fn has_bit(bits: u64, nth: u32) -> bool {
 
 // Says that the value [at] that the function takes is a secret.
 export positional fn veils(w: &Loom, at: u32) {
-  says_of(&w, sat(at + 1))
+  w.l.c.room.extend_with(&w.says, sat(at + 1), Claiming.Said())
   let said = &w.says.used()[at] else { return }
   said.param.secret = true
-}
-
-/// Has [Loom.says] have [count] rows at least. Each that is new says nothing of its value.
-export positional fn says_of(w: &Loom, count: u32) {
-  while w.says.count < count bound greatest(u32) { w.l.c.room.push(&w.says, Claiming.Said()) }
 }
 
 // How many variables the blocks of the call [own] change.
@@ -495,7 +490,7 @@ export positional fn close(w: &Loom) -> Closed {
     let nth = goal_of(&w, goals, one.to)
     let there = (w.goals.get(nth) else Goal()).at
     // What the goal has goes to its places, and the others are zeros.
-    for _ in 0..slots.count { w.l.c.room.push(&row, nowhere) }
+    w.l.c.room.push_repeated(&row, nowhere, slots.count)
     for which in 0..(if one.to == nowhere then 0 else there.count) {
       let place = w.values.get(i64(there.at) + which) else nowhere
       let _ = row.set(index = place, item = w.values.get(i64(one.values.at) + which) else nowhere)
@@ -668,7 +663,8 @@ positional fn zeros_atom(w: &Loom, as_: u32, to: &Lists.List(u32)) {
     w.l.c.room.push(&to, w.l.zero(class))
     return
   }
-  for _ in 0..w.l.words_in(as_) * max(class.lanes, 1) { w.l.c.room.push(&to, w.l.zero(Pir.single(kind = .u64))) }
+  let words = w.l.words_in(as_) * max(class.lanes, 1)
+  w.l.c.room.push_repeated(&to, w.l.zero(Pir.single(kind = .u64)), words)
 }
 
 // Puts behind [to] what stands for the atom [v] where a way hands it on as the atom [as_], a number or a place.
@@ -694,7 +690,7 @@ export positional fn held_as(w: &Loom, v: u32, to: &Lists.List(Pir.Type)) {
   let class = w.l.class(v)
   let word = Pir.single(kind = .u64)
   if class.kind.bytes() == 32 {
-    for _ in 0..w.l.words_in(v) * max(class.lanes, 1) { w.l.c.room.push(&to, word) }
+    w.l.c.room.push_repeated(&to, word, w.l.words_in(v) * max(class.lanes, 1))
     return
   }
   if class.kind != .none {
@@ -713,7 +709,7 @@ export positional fn held_as(w: &Loom, v: u32, to: &Lists.List(Pir.Type)) {
     if is_marked(&w, atom) {
       let own = if w.l.type_at(atom) != 0 then Pir.single(kind = .ptr) else w.l.class(atom)
       let words = if own.kind.bytes() == 32 then w.l.words_in(atom) * max(own.lanes, 1) else 0
-      for _ in 0..words { w.l.c.room.push(&to, word) }
+      w.l.c.room.push_repeated(&to, word, words)
       if words == 0 { w.l.c.room.push(&to, own) }
     }
     atom = one.next

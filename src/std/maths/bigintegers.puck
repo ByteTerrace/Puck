@@ -94,7 +94,7 @@ positional fn taken(pool: &Pool, room: [u64], negative: bool) -> Integer {
 // An operand of [n] words for a workload. Its words and its sign come from [seed].
 positional fn drawn(pool: &Pool, n: u64 in 1..=priced, seed: u64) -> Integer {
   let all = stack([u64; priced])
-  for i in 0..n { all[i] = SplitMix64.at(seed = seed, index = i) }
+  SplitMix64.fill(to = all[0..n], seed = seed, of = (draw) { draw })
   return pool.of(words = all[0..n], is_negative = (seed & 1) != 0)
 }
 
@@ -554,13 +554,13 @@ example {
 workload short(seed: u64) {
   let pool = stack(Pool(words = stack([u64; scratch])))
   let text = stack([u8; BigWords.digits])
-  for i in 0..BigWords.digits { text[i] = '0' + SplitMix64.at(seed = seed, index = i) % 10 }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { '0' + draw % 10 })
   pool.read_decimal(text)
 }
 workload words_16(seed: u64) {
   let pool = stack(Pool(words = stack([u64; scratch])))
   let text = stack([u8; priced * BigWords.digits])
-  for i in 0..priced * BigWords.digits { text[i] = '0' + SplitMix64.at(seed = seed, index = i) % 10 }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { '0' + draw % 10 })
   pool.read_decimal(text)
 }
 

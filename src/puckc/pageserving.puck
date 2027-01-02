@@ -102,21 +102,14 @@ positional fn target_of(target: [u8]) -> [u8] {
   return if path == "/" then "/index.html" else path
 }
 
-// The names of a page are plain, so no other path leads out of the folder.
-positional fn is_plain(path: [u8]) -> bool {
-  return (path[0] else 0) == '/' and Texts.find(text = path, part = "..") == none and all(for c in path {
-        (c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c == '/' or c == '.' or c == '-' or c == '_'
-      })
-}
-
 example {
-  is_plain("/play/pinball") and is_plain(target_of("/?world=cells")) and target_of("/page.js?x") == "/page.js"
-  not is_plain("/../seed") and not is_plain("page.js") and not is_plain("/a\\b") and not is_plain("/%2e%2e/x")
+  HttpConnections.is_plain_path(target_of("/?world=cells"), false) and target_of("/page.js?x") == "/page.js"
 }
 
 positional fn file_of(m: &Shell.Shell, target: [u8]) -> [u8]? {
   let path = target_of(target)
-  if not is_plain(path) { return none }
+  // The names of a page are small, so no other path leads out of the folder.
+  if not HttpConnections.is_plain_path(path, false) { return none }
   let own = unsafe { &Server(address(server)) }
   return unsafe { m.read(m.room.joined([view_from_pointer([u8], own.folder, min(own.count, Shell.longest)), path])) }
 }

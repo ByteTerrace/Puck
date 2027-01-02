@@ -9,6 +9,7 @@
 /// comparisons unless the operation specifies how it handles unequal widths.
 module Circuits
 import Arenas
+import Bits
 import Growable
 import Indexes
 import Lists
@@ -552,7 +553,7 @@ property(x: u16, y: u16, known_x: u16, known_y: u16) {
   let free = divided(&c, m, n)
   let times = product(&c, m, number(&c, by, 16), 16)
   let squared = product(&c, m, n, 16)
-  let given = u32(x) | (u32(y) << 16)
+  let given = Bits.halves(low = x, high = y)
   let gates = stack(Lists.List(bool))
   while follow(&c, &gates, &c.room) bound 33 {
     let nth = gates.count - 1 else 0

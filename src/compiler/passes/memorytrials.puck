@@ -6,6 +6,7 @@
 /// with branches, loops and calls.
 module MemoryTrials
 import Arenas
+import Integers
 import Lists
 import Pir
 import Polishing
@@ -375,7 +376,13 @@ positional fn tried(
   let b = RunTrials.trial_base + u64(256 + 4 * one)
   let c = RunTrials.trial_base + u64(256 + 4 * two)
   let given = stack([a, b, c, RunTrials.trial_base + answers_at, u64(x), u64(y)])
-  return RunTrials.held(source, given, (u64(x) << 32) | u64(y), Polishing.Order(calls = calls), RunTrials.Stages())
+  return RunTrials.held(
+    source,
+    given,
+    Integers.u64_of(high = x, low = y),
+    Polishing.Order(calls = calls),
+    RunTrials.Stages(),
+  )
 }
 
 // Every shape with its addresses at every place, with each side of the questions, with and without the calls going in.
@@ -778,7 +785,7 @@ positional fn make(d: &Drawn, seed: u64) {
   say(&d, "  %p2 = offset %c + 0\n  %p3 = stack 64\n")
   for k in 0..2 { d.room.push(&d.values, k) }
   // The buffer counts twice.
-  for k in stack([0u32, 1, 2, 3, 3]) { d.room.push(&d.where_, k) }
+  d.room.push_all(&d.where_, stack([0u32, 1, 2, 3, 3]))
   region(&d, 4)
   // Whoever has the same memory in the end and the same values did the same.
   for k in 0..min(d.values.count, 48) {

@@ -298,9 +298,9 @@ export positional fn draw(p: &Program, room: Supplies.Supply, kind: Kind) {
 }
 
 positional fn draw_function(p: &Program, number: u32) {
-  p.type = if p.kind == .bits then any_type[p.drawn.below(clamp(length(any_type)))]
-      else if p.kind == .checked then any_type[p.drawn.below(10)]
-      else wide_type[p.drawn.below(clamp(length(wide_type)))]
+  p.type = (if p.kind == .bits then p.drawn.one_of(any_type)
+      else if p.kind == .checked then p.drawn.one_of(any_type[0..10])
+      else p.drawn.one_of(wide_type)) else { return }
   p.values = Lists.List(memory = [])
   p.numbers = Lists.List(memory = [])
   p.steps = Lists.List(memory = [])
@@ -369,7 +369,7 @@ positional fn draw_function(p: &Program, number: u32) {
 
 positional fn put_value(p: &Program, one: Value) -> u32 {
   let own = p.room.put(&p.values, one)
-  for _ in 0..words { p.room.push(&p.numbers, 0) }
+  p.room.push_repeated(&p.numbers, 0, u64(words))
   return own
 }
 
@@ -586,7 +586,7 @@ positional fn draw_asked(p: &Program, level: u32) -> u32 {
   }
   let one = stack(Value)
   let from = if p.kind == .compared then asked_of_compared else asked_of_bits
-  one.makes = from[p.drawn.below(clamp(length(from), 1, 64))]
+  one.makes = p.drawn.one_of(from) else one.makes
   if p.turns != 0 and p.drawn.is_so(15) {
     one.makes = .is_turn
     one.k = p.drawn.below(max(p.turns, 1))
@@ -595,7 +595,7 @@ positional fn draw_asked(p: &Program, level: u32) -> u32 {
   one.a = pick(&p, false)
   one.b = pick(&p, true)
   if p.bit != 0 and p.drawn.is_so(70) {
-    one.makes = asked_of_shared[p.drawn.below(clamp(length(asked_of_shared), 1, 64))]
+    one.makes = p.drawn.one_of(asked_of_shared) else one.makes
     one.b = p.bit
   }
   if one.makes == .is_set or one.makes == .is_clear { draw_counts(&p, &one) }
@@ -620,11 +620,11 @@ positional fn draw_value(p: &Program, level: u32, named: bool) -> u32 {
       else if p.kind == .pressed then of_pressed
       else if p.kind == .checked then of_checked
       else of_compared
-  one.makes = from[p.drawn.below(clamp(length(from), 1, 64))]
+  one.makes = p.drawn.one_of(from) else one.makes
   one.a = pick(&p, false)
   one.b = pick(&p, one.makes != .not_second)
   if p.bit != 0 and p.drawn.is_so(70) {
-    one.makes = of_shared[p.drawn.below(clamp(length(of_shared), 1, 64))]
+    one.makes = p.drawn.one_of(of_shared) else one.makes
     one.b = p.bit
   }
   draw_counts(&p, &one)
@@ -660,7 +660,7 @@ positional fn draw_values(p: &Program, level: u32) -> u32 {
   return last
 }
 
-positional fn indent(p: &Program, level: u32) { for _ in 0..=min(level, 3) { p.room.push_all(&p.body, "  ") } }
+positional fn indent(p: &Program, level: u32) { p.room.push_repeated(&p.body, ' ', u64(2 * (1 + min(level, 3)))) }
 
 positional fn say(p: &Program, level: u32, text: [u8]) {
   indent(&p, level)
@@ -688,7 +688,7 @@ const places: [[u8]] = ["row[1]", "row[n & 3]", "own[2].word", "own[m & 3].word"
 // Draws a change of a place in memory that reads what lies there.
 positional fn draw_stored(p: &Program, level: u32) {
   let at = p.drawn.below(clamp(length(places), 1, 8))
-  let one = stack(Value(makes = stored_makes[p.drawn.below(clamp(length(stored_makes), 1, 64))]))
+  let one = stack(Value(makes = p.drawn.one_of(stored_makes) else .low_sum))
   one.b = pick(&p, true)
   draw_counts(&p, &one)
   draw_low(&p, &one)

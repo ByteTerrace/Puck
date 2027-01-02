@@ -39,8 +39,7 @@ positional fn keep(w: &Wrong, line: [u8]) { w.kept.push(&w.all, Shell.Path(text 
 positional fn joined(w: &Wrong) -> [u8] {
   let all = stack(Lists.List(u8))
   for one in w.all.used() {
-    w.kept.push_all(&all, one.text)
-    w.kept.push(&all, '\0')
+    w.kept.push_terminated(&all, one.text)
   }
   return all.used()
 }

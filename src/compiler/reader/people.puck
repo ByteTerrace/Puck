@@ -709,8 +709,7 @@ positional fn can_move(c: &Writing.Writer, node: u32, type: u32) -> bool {
     } else {
       let base = Calling.hint(&c, c.s.first(callee))
       if base == 0 { return true }
-      let is = c.s.row(base).is
-      let of = if is.form == .reference then is.of else base
+      let of = c.s.referred(base)
       let name = Naming.last_name(&c.s, callee)
       if c.s.row(of).is.form == .population {
         return of == type and (name == "add" or name == "remove" or name == "clear")

@@ -140,11 +140,6 @@ example {
   cut("abc", 5) == 3 and cut("abc", 2) == 2 and cut("a\u{E9}b", 2) == 1 and cut("a\u{E9}b", 3) == 3 and cut("", 0) == 0
 }
 
-/// Makes a blank of every byte of [text] below one, such as an end of line, so that it stands in one line.
-export positional fn blank_controls(text: &[u8]) {
-  for i in 0..length(text) { if text[i] < ' ' { text[i] = ' ' } }
-}
-
 /// Notes what the agent does: [what] and, behind a colon, [of], in one line that is cut if it is long.
 export positional fn note(to: &Reading, what: [u8], of: [u8], more: &Supplies.Supply) {
   let line = &to.activity
@@ -154,7 +149,7 @@ export positional fn note(to: &Reading, what: [u8], of: [u8], more: &Supplies.Su
   let own = Texts.trimmed(of)
   more.push_all(&line, own[0..cut(own, most_shown)])
   if length(own) > most_shown { more.push_all(&line, "...") }
-  blank_controls(&line.used())
+  Texts.blank_controls(&line.used())
 }
 
 // What a provider says when an account has used up what it may.
@@ -175,9 +170,8 @@ const limits: [[u8]] = [
 
 /// Whether [text] says that a quota or a rate is used up.
 export positional fn says_limit(text: [u8], more: &Supplies.Supply) -> bool {
-  let small = more.copy(text)
-  for i in 0..length(small) { small[i] = Texts.lowercase(c = small[i]) }
-  return any(for one in limits { Texts.find(text = small, part = one) != none })
+  let small = more.lowercased(text)
+  return any(for one in limits { Texts.contains(text = small, part = one) })
 }
 
 /// Notes that the turn failed with [why], and that the provider refused the account if [why] says so.

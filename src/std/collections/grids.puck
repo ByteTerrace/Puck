@@ -45,7 +45,6 @@
 ///     let attacked = Grids.reach_diagonal_8x8(cell = 27, taken = pieces)
 module Grids
 import BitWords
-import Multipliers
 import Rings
 import SplitMix64
 
@@ -179,7 +178,7 @@ const most_rectangle_words = most_cells / bits(u64)
 
 /// Returns how many words a set of the rectangle's cells takes.
 export fn words_for(rectangle: Rectangle) -> u32 in 1..=most_rectangle_words {
-  return u32(BitWords.words_for(count = rectangle.rows * rectangle.columns))
+  return (rectangle.rows * rectangle.columns + word - 1) / word
 }
 
 // The number of shift records that [lay_out] writes for each direction: one without wrapping, four when both axes wrap
@@ -481,9 +480,6 @@ const board_memory: u32 = 64
 const small_side: u32 = 22
 const small_words: u32 = BitWords.words_for(count = small_side * small_side)
 
-// Set roughly half the bits.
-fn fill_half(to: &[u64], seed: u64) { for i in 0..length(to) { to[i] = wrap(wrap(seed + i) * Multipliers.golden) } }
-
 fn is_set(of: [u64], cell: u32) -> bool { return ((of[cell / word] else 0) >> (cell % word)) % 2 == 1 }
 
 fn mark_cell(to: &[u64], cell: u32) {
@@ -692,9 +688,9 @@ workload short(seed: u64, rows: u32 in 1..=small_side, columns: u32 in 1..=small
   let small = Rectangle(rows = rows, columns = columns)
   let grid = stack(Shape)
   if not grid.lay_out(rectangle = small, memory = stack([u64; board_memory])) { return }
-  let words = words_for(rectangle = small)
+  let words = (rows * columns + word - 1) / word
   let cells = stack([u64; small_words])
-  fill_half(to = cells, seed = seed)
+  BitWords.fill_sample(to = cells, seed = seed)
   shift(on = &grid, to = stack([u64; small_words])[0..words], cells = cells[0..words], direction = direction)
 }
 
@@ -870,13 +866,13 @@ workload short(
   let small = Rectangle(rows = rows, columns = columns)
   let grid = stack(Shape)
   if not grid.lay_out(rectangle = small, memory = stack([u64; board_memory])) { return }
-  let words = words_for(rectangle = small)
+  let words = (rows * columns + word - 1) / word
   let one = stack([u64; small_words])
   BitWords.add(to = one, number = cell % (rows * columns))
   let taken = stack([u64; small_words])
-  fill_half(to = taken, seed = seed)
+  BitWords.fill_sample(to = taken, seed = seed)
   let more = stack([u64; small_words])
-  fill_half(to = more, seed = ~seed)
+  BitWords.fill_sample(to = more, seed = ~seed)
   BitWords.intersect_with(of = taken, other = more)
   trace(
     on = &grid,
@@ -973,11 +969,11 @@ workload short(seed: u64, rows: u32 in 1..=small_side, columns: u32 in 1..=small
   let small = Rectangle(rows = rows, columns = columns)
   let grid = stack(Shape)
   if not grid.lay_out(rectangle = small, memory = stack([u64; board_memory])) { return }
-  let words = words_for(rectangle = small)
+  let words = (rows * columns + word - 1) / word
   let group = stack([u64; small_words])
   BitWords.add(to = group, number = cell % (rows * columns))
   let through = stack([u64; small_words])
-  fill_half(to = through, seed = seed)
+  BitWords.fill_sample(to = through, seed = seed)
   flood(on = &grid, cells = group[0..words], through = through[0..words])
 }
 
@@ -2004,8 +2000,6 @@ fn add_number(to: &[u64], cells: T) where T in u64, u128 {
   if length(to) > 1 { to[1] = to[1] | high }
 }
 
-fn word_at(cells: [u64], at: u64) -> u64 { return cells[at] else 0 }
-
 // Word [at] of [cells] moved up by [distance] bit places, or down where it is negative. A shift by one and then by
 // `rest` takes the other word's bits without ever shifting by 64.
 fn moved_word(cells: [u64], at: u64, distance: i32 in -most_jump..=most_jump) -> u64 {
@@ -2013,13 +2007,13 @@ fn moved_word(cells: [u64], at: u64, distance: i32 in -most_jump..=most_jump) ->
   let (skip, turn) = (by / word, by % word)
   let rest = word - 1 - turn
   if distance < 0 {
-    let near = word_at(cells = cells, at = wrap(at + skip))
-    let far = word_at(cells = cells, at = wrap(at + skip + 1))
+    let near = BitWords.word_at(cells, wrap(at + skip))
+    let far = BitWords.word_at(cells, wrap(at + skip + 1))
     return (near >> turn) | wrap(wrap(far << 1) << rest)
   }
   if at < skip { return 0 }
-  let near = word_at(cells = cells, at = at - skip)
-  let far = if at > skip then word_at(cells = cells, at = at - skip - 1) else 0
+  let near = BitWords.word_at(cells, at - skip)
+  let far = if at > skip then BitWords.word_at(cells, at - skip - 1) else 0
   return wrap(near << turn) | (far >> 1 >> rest)
 }
 
@@ -2367,7 +2361,7 @@ positional fn trace_holds(
 
 // Set roughly half the cells of a board, for the workloads.
 fn half_board(to: &Grid(R, C), seed: u64) where R in 1..=most_side, C in 1..=most_side {
-  fill_half(to = to.words, seed = seed)
+  BitWords.fill_sample(to = to.words, seed = seed)
   for i in 0..length(to.words) {
     to.words[i] = to.words[i] & arrivals(rows = R, columns = C, right_by = 0, at = i)
   }
@@ -2404,8 +2398,8 @@ export fn trace_grid(
   let open = stack([u64; BitWords.words_for(count = R * C)])
   let arriving = stack([u64; BitWords.words_for(count = R * C)])
   arrivals_words(to = arriving, rows = R, columns = C, right_by = right_by)
-  for i in 0..length(reached) { reached[i] = word_at(cells = of.words, at = i) }
-  for i in 0..min(length(open), length(arriving)) { open[i] = ~word_at(cells = taken.words, at = i) & arriving[i] }
+  for i in 0..length(reached) { reached[i] = BitWords.word_at(of.words, i) }
+  for i in 0..min(length(open), length(arriving)) { open[i] = ~BitWords.word_at(taken.words, i) & arriving[i] }
   let distance = step_distance(direction = direction, columns = C)
   let run = longest_ray(direction = direction, rows = R, columns = C)
   for stage in 0..most_stages {

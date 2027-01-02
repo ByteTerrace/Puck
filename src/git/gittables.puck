@@ -50,11 +50,6 @@ const most_levels: u32 = 32
 
 positional fn head_of(naming: GitIds.Naming) -> u32 in 24..=28 { return if naming == .sha1 then 24 else 28 }
 
-// The number of the [count] bytes from [at] on, the highest first, with zeros for those behind the end.
-positional fn big(bytes: [u8], at: u64, count: u32 in 1..=8) -> u64 {
-  return bswap(Views.read_number(bytes, at, count, 0u64)) >> (64 - 8 * count)
-}
-
 // Where a number of the form that `reftable` and packs share ends, and what it is.
 struct Number { value: u64 = 0 end: u64 = 0 }
 
@@ -170,15 +165,15 @@ positional fn read_ends(t: &Table, disk: &SystemErrors.Failure) -> bool {
   let got = FileSystem.read_at(&t.file, t.end, &back[0..foot], &disk) else { return false }
   if had != head + 1 or got != foot or not Views.equals(a = front[0..head], b = back[0..head]) { return false }
   let is_new = t.is_sha256
-  if big(front, 0, 4) != magic or front[4] != (if is_new then 2 else 1) { return false }
-  if is_new and big(front, 24, 4) != sha256_sign { return false }
-  if big(back, foot - 4, 4) != Crcs.of(data = back[0..foot - 4], kind = .crc32) { return false }
-  t.block = u32(big(front, 5, 3) & most_block)
-  t.first = big(front, 8, 8)
-  t.last = big(front, 16, 8)
-  t.refs_index = big(back, head, 8)
-  t.logs_at = big(back, head + 24, 8)
-  t.logs_index = big(back, head + 32, 8)
+  if Views.read_big_number(front, 0, 4, 0u64) != magic or front[4] != (if is_new then 2 else 1) { return false }
+  if is_new and Views.read_big_number(front, 24, 4, 0u64) != sha256_sign { return false }
+  if Views.read_big_number(back, foot - 4, 4, 0u64) != Crcs.of(data = back[0..foot - 4], kind = .crc32) { return false }
+  t.block = u32(Views.read_big_number(front, 5, 3, 0u64) & most_block)
+  t.first = Views.read_big_number(front, 8, 8, 0u64)
+  t.last = Views.read_big_number(front, 16, 8, 0u64)
+  t.refs_index = Views.read_big_number(back, head, 8, 0u64)
+  t.logs_at = Views.read_big_number(back, head + 24, 8, 0u64)
+  t.logs_index = Views.read_big_number(back, head + 32, 8, 0u64)
   t.has_refs = front[head] == refs and t.end > head
   t.has_logs = t.logs_at != 0 or (front[head] == logs and t.end > head)
   return t.first <= t.last and max(t.refs_index, t.logs_at, t.logs_index) <= t.end
@@ -244,7 +239,7 @@ positional fn load_block(t: &Table, c: &Cursor, part: u8, at: u64, by: &Reader, 
     c.is_over = true
     return letter == refs or letter == logs or letter == steps or letter == 'o' or letter == 0 or damaged(&t, &why)
   }
-  let count = big(c.bytes.used(), head + 1, 3)
+  let count = Views.read_big_number(c.bytes.used(), head + 1, 3, 0u64)
   if count < start + 2 { return damaged(&t, &why) }
   if part == logs {
     // The length is that of the rows before they were packed, which hardly makes them longer.
@@ -268,7 +263,7 @@ positional fn load_block(t: &Table, c: &Cursor, part: u8, at: u64, by: &Reader, 
     let is_close = t.block == 0 or (count < t.block and (c.bytes.used()[count] else 0) != 0)
     c.behind = sat(at + (if is_close then count else max(count, t.block)))
   }
-  let marks = big(c.bytes.used(), count - 2, 2)
+  let marks = Views.read_big_number(c.bytes.used(), count - 2, 2, 0u64)
   if marks == 0 or 3 * marks + 2 > count - start { return damaged(&t, &why) }
   c.rows_end = count - 2 - 3 * marks
   c.bytes.truncate(count)
@@ -412,14 +407,14 @@ positional fn skip_to_mark(t: &Table, c: &Cursor, key: [u8], by: &Reader, why: &
   var high = (length(all) - 2 - min(c.rows_end, length(all) - 2)) / 3
   while low < high bound 1 << 16 {
     let middle = low + (high - low) / 2
-    let place = big(all, c.rows_end + 3 * middle, 3)
+    let place = Views.read_big_number(all, c.rows_end + 3 * middle, 3, 0u64)
     let shared = number_at(all, place) else { return damaged(&t, &why) }
     let own = number_at(all, shared.end) else { return damaged(&t, &why) }
     let whole = all[own.end..own.end + (own.value >> 3)] else { return damaged(&t, &why) }
     if shared.value != 0 or place >= c.rows_end { return damaged(&t, &why) }
     if Views.is_less(a = whole, b = key) { low = middle + 1 } else { high = middle }
   }
-  if low != 0 { c.place = big(all, c.rows_end + 3 * (low - 1), 3) }
+  if low != 0 { c.place = Views.read_big_number(all, c.rows_end + 3 * (low - 1), 3, 0u64) }
   c.key.clear()
   return true
 }
@@ -490,17 +485,13 @@ export positional fn begin(m: &Maker, naming: GitIds.Naming, first: u64, last: u
   m.put_head()
 }
 
-positional fn put_big(m: &Maker, number: u64, count: u32 in 1..=8) {
-  m.room.push_low_bytes(&m.bytes, bswap(number) >> (64 - 8 * count), count)
-}
-
 positional fn put_head(m: &Maker) {
-  m.put_big(magic, 4)
-  m.put_big(if m.naming == .sha1 then 1 else 2, 1)
-  m.put_big(m.how.block, 3)
-  m.put_big(m.first, 8)
-  m.put_big(m.last, 8)
-  if m.naming == .sha256 { m.put_big(sha256_sign, 4) }
+  m.room.push_big_number(&m.bytes, u64(magic), 4)
+  m.room.push_big_number(&m.bytes, if m.naming == .sha1 then 1u64 else 2, 1)
+  m.room.push_big_number(&m.bytes, u64(m.how.block), 3)
+  m.room.push_big_number(&m.bytes, m.first, 8)
+  m.room.push_big_number(&m.bytes, m.last, 8)
+  if m.naming == .sha256 { m.room.push_big_number(&m.bytes, u64(sha256_sign), 4) }
 }
 
 /// Adds a row to [part], behind all that are there: [refs] come before [logs], and each key is behind the last one. A
@@ -554,7 +545,7 @@ positional fn put_row(
       m.key.clear()
       m.room.push_all(&m.key, key)
       m.rows = sat(m.rows + 1)
-      return not m.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+      return not m.room.short or GitTroubles.no_memory(&why)
     }
     if turn == 1 or m.rows == 0 { break }
     if not m.end_block(&why) { return false }
@@ -570,7 +561,7 @@ positional fn begin_block(m: &Maker, letter: u8) {
   m.start = if m.bytes.count == head_of(m.naming) then 0 else m.bytes.count
   if letter == logs and m.logs_at == 0 { m.logs_at = m.start }
   m.room.push(&m.bytes, letter)
-  m.put_big(0, 3)
+  m.room.push_big_number(&m.bytes, 0u64, 3)
   m.marks.clear()
   m.rows = 0
   m.is_open = true
@@ -578,8 +569,8 @@ positional fn begin_block(m: &Maker, letter: u8) {
 
 positional fn end_block(m: &Maker, why: &GitTroubles.Trouble) -> bool {
   let head: u32 = if m.start == 0 then head_of(m.naming) else 0
-  for one in m.marks.used() { m.put_big(one, 3) }
-  m.put_big(m.marks.count, 2)
+  for one in m.marks.used() { m.room.push_big_number(&m.bytes, u64(one), 3) }
+  m.room.push_big_number(&m.bytes, u64(m.marks.count), 2)
   let count = m.bytes.count - min(m.start, m.bytes.count)
   let place = u64(m.start) + head
   for k in 0..3 { let _ = m.bytes.set(index = i64(place + 1 + k), item = wrap(u8(count >> (16 - 8 * k)))) }
@@ -595,7 +586,7 @@ positional fn end_block(m: &Maker, why: &GitTroubles.Trouble) -> bool {
   m.room.push(&m.steps, Step(from = m.keys.count, count = m.key.count, at = m.start))
   m.room.push_all(&m.keys, m.key.used())
   m.is_open = false
-  return not m.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+  return not m.room.short or GitTroubles.no_memory(&why)
 }
 
 // So many blocks are looked through one after the other. For more there is an index.
@@ -639,11 +630,11 @@ export positional fn finish(m: &Maker, why: &GitTroubles.Trouble) -> bool {
   if m.part != 0 and not m.end_part(&why) { return false }
   let from = m.bytes.count
   m.put_head()
-  m.put_big(m.refs_index, 8)
-  m.put_big(0, 8)
-  m.put_big(0, 8)
-  m.put_big(m.logs_at, 8)
-  m.put_big(m.logs_index, 8)
-  m.put_big(Crcs.of(data = m.bytes.used()[from..] else "", kind = .crc32), 4)
-  return not m.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+  m.room.push_big_number(&m.bytes, m.refs_index, 8)
+  m.room.push_big_number(&m.bytes, 0u64, 8)
+  m.room.push_big_number(&m.bytes, 0u64, 8)
+  m.room.push_big_number(&m.bytes, m.logs_at, 8)
+  m.room.push_big_number(&m.bytes, m.logs_index, 8)
+  m.room.push_big_number(&m.bytes, Crcs.of(data = m.bytes.used()[from..] else "", kind = .crc32), 4)
+  return not m.room.short or GitTroubles.no_memory(&why)
 }

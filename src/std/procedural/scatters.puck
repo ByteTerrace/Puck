@@ -4,6 +4,7 @@
 /// the more it moves them. [spaced] fills a rectangle until no place is left that is far enough from all others, for
 /// what must not touch. For a plane without an end, or more of them here than there, take [BlueNoise].
 module Scatters
+import Integers
 import Lattices
 import Random
 import SplitMix64
@@ -149,7 +150,7 @@ export fn spaced(
   let room = min(length(to), greatest(u32) - 1)
   if u64(wide) * high > length(grid) or room == 0 or size.x == 0 or size.y == 0 { return 0 }
   Views.fill(to = &grid, value = 0)
-  let from = stack(SplitMix64.Stream(seed = (u64(seed.y) << bits(u32)) | seed.x))
+  let from = stack(SplitMix64.Stream(seed = Integers.u64_of(high = seed.y, low = seed.x)))
   let words = from.next()
   let first = (u32(words >> bits(u32)), wrap(u32(words)))
   let start = (

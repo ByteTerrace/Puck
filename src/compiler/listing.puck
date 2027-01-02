@@ -38,8 +38,8 @@ positional fn name_of(i: Instructions.Step, to: &[u8; longest_name]) -> [u8] {
   return w.shortened()
 }
 
-// [value] in lowercase hexadecimal digits after 0x.
-positional fn put_offset(r: &Supplies.Supply, to: &Lists.List(u8), value: u64) {
+/// Puts [value] behind [to] in lowercase hexadecimal digits after 0x, with no zeros in front.
+export positional fn put_hex(r: &Supplies.Supply, to: &Lists.List(u8), value: u64) {
   r.push_all(&to, "0x")
   let digits = stack([u8; Texts.longest_number])
   r.push_all(&to, Texts.hexadecimal(value = value, least = 1, capitals = false, to = digits))
@@ -55,7 +55,7 @@ positional fn put_number(r: &Supplies.Supply, to: &Lists.List(u8), value: i64, s
       else if size == 4 then 0xFFFFFFFF
       else if size == 2 then 0xFFFF
       else 0xFF
-  put_offset(&r, &to, whole & mask)
+  put_hex(&r, &to, whole & mask)
 }
 
 // The mask of [i] that says which lanes it gives, and whether the others become zero.
@@ -75,9 +75,9 @@ positional fn put_register(r: &Supplies.Supply, to: &Lists.List(u8), number: u8,
     r.push_number(&to, number)
     r.push_all(&to, if bytes == 1 then "b" else if bytes == 2 then "w" else if bytes == 4 then "d" else "")
   } else if bytes == 1 {
-    r.push_all(&to, Instructions.word(low_names, number))
+    r.push_all(&to, Texts.nth_part(low_names, ' ', number))
   } else {
-    let name = Instructions.word(names, number)
+    let name = Texts.nth_part(names, ' ', number)
     if bytes == 4 { r.push_all(&to, "e") }
     r.push_all(&to, if bytes == 8 then name else name[min(1, length(name))..])
   }
@@ -85,7 +85,7 @@ positional fn put_register(r: &Supplies.Supply, to: &Lists.List(u8), number: u8,
 
 // Where an operand leads: by [name], if the code refers to something that has one, or by its distance from [origin].
 positional fn put_place(r: &Supplies.Supply, to: &Lists.List(u8), place: i64, origin: u32, name: [u8]) {
-  if length(name) > 0 { r.push_all(&to, name) } else { put_offset(&r, &to, wrap(place - origin)) }
+  if length(name) > 0 { r.push_all(&to, name) } else { put_hex(&r, &to, wrap(place - origin)) }
 }
 
 // The memory that [i] names, of [bytes] bytes, or 0 for an address alone.
@@ -128,7 +128,7 @@ positional fn put_memory(
     }
     if i.disp != 0 {
       r.push_all(&to, if i.disp < 0 then " - " else " + ")
-      put_offset(&r, &to, u64(abs(i128(i.disp)) & 0xFFFFFFFFFFFFFFFF))
+      put_hex(&r, &to, u64(abs(i128(i.disp)) & 0xFFFFFFFFFFFFFFFF))
     }
   }
   r.push_all(&to, "]")

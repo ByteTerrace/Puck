@@ -1,7 +1,6 @@
 /// What a user of GitHub can see of repositories before anything of them is fetched: who the user is, what a repository
 /// is like, its branches and its files, and how a new one begins. All of it goes by the REST API ([GitHubRest]).
 module GitHubRepositories
-import Base64
 import GitHubRest
 import GitIds
 import GitTroubles
@@ -124,10 +123,8 @@ export positional fn begin(
   text: [u8],
   why: &GitTroubles.Trouble,
 ) -> bool {
-  let to: &[u8] = j.room.zeros(Base64.encoded_length(clamp(length(text)), .plain))
-  let coded = Base64.encode(bytes = text, to = &to, form = .plain) else {
-    return GitTroubles.refuse(&why, .no_memory, "", "")
-  }
+  let coded = j.room.base64(text, .plain)
+  if j.room.short { return GitTroubles.no_memory(&why) }
   let said = GitHubRest.quoted(&j, message)
   let body = j.room.joined(["{\"message\":", said, ",\"content\":\"", coded, "\"}"])
   let path = j.room.joined(["/repos/", name, "/contents/README.md"])
@@ -156,7 +153,7 @@ export positional fn branches(
     }
     if count < 100 { break }
   }
-  return not j.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+  return not j.room.short or GitTroubles.no_memory(&why)
 }
 
 /// Puts the files of [branch] behind [to], without what is in them.
@@ -189,5 +186,5 @@ export positional fn files(
     }
     one = g.said.next(list, one)
   }
-  return not j.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+  return not j.room.short or GitTroubles.no_memory(&why)
 }

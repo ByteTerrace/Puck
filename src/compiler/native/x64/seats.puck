@@ -11,6 +11,7 @@ import Assembler
 import Chips
 import Features
 import Instructions
+import Integers
 import IdLists
 import IdMaps
 import Lir
@@ -486,7 +487,7 @@ positional fn key(s: Notes.Spot) -> u64 {
   if s.at == .register { return 1 + u64(s.register) }
   if not Notes.is_slot(s) { return 0 }
   let down: u64 = wrap(i64(s.disp))
-  return slot_mark | (u64(s.register) << 32) | (down & 0xFFFFFFFF)
+  return slot_mark | Integers.u64_of(high = s.register, low = wrap(down))
 }
 
 /// The move that gives the value [d] what [a] is, or one that does nothing where both are one.

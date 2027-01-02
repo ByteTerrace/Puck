@@ -5,6 +5,7 @@
 /// file can also have a standard MIDI file in its place, whose tracks go by a tempo of their own.
 module Songs
 import Opls
+import PriorityQueues
 import Views
 import Wads
 
@@ -393,12 +394,12 @@ positional fn begin(s: &Song, score: [u8], now: u64) {
   s.track_count = 0
   s.running = 0
   if Wads.u32_at(score, 0) != 0x6468544D { return }
-  let division = big(score, 12, 2)
+  let division = Views.read_big_number(score, 12, 2, 0u32)
   s.division = if division == 0 or division >= 0x8000 then 96 else division
   var at: u64 in 0..=0xFFFFFFFF = 14
-  for i in 0..min(big(score, 10, 2), tracks_most) {
-    let long = big(score, at + 4, 4)
-    if big(score, at, 4) != 0x4D54726B or at + long > length(score) { return }
+  for i in 0..min(Views.read_big_number(score, 10, 2, 0u32), tracks_most) {
+    let long = Views.read_big_number(score, at + 4, 4, 0u32)
+    if Views.read_big_number(score, at, 4, 0u32) != 0x4D54726B or at + long > length(score) { return }
     let track = &s.tracks[i]
     track = Track(at = at + 8, end = at + 8 + long, over = false)
     s.track_count = i + 1
@@ -406,13 +407,6 @@ positional fn begin(s: &Song, score: [u8], now: u64) {
     push(&s, wrap(now + long_of(&s, number(score, &track))), i)
     at = min(at + 8 + long, 0xFFFFFFFF)
   }
-}
-
-// The number of [bytes] bytes at [at], the highest first.
-positional fn big(score: [u8], at: u64 in 0..1 << 40, bytes: u32 in 1..=4) -> u32 {
-  var n: u32 = 0
-  for i in 0..bytes { n = (n << 8) | Wads.u8_at(score, at + i) }
-  return n
 }
 
 // The next number of a track, of which each byte has seven bits.
@@ -449,17 +443,12 @@ positional fn long_of(s: &Song, ticks: u32) -> u64 { return u64(ticks) * s.beat 
 // decides which notes get a voice, it is that of the source.
 positional fn push(s: &Song, time: u64, track: u32) {
   if s.queue_count >= tracks_most { return }
-  var at: u32 in 0..tracks_most = s.queue_count
-  s.queue_count = at + 1
-  for turn in 0..8 {
-    if at == 0 { break }
-    let above = (at - 1) / 2
-    if time >= s.queue[above].time { break }
-    s.queue[at] = s.queue[above]
-    at = above
-  }
+  let at: u32 in 0..tracks_most = s.queue_count
   s.queue[at] = Due(time = time, track = track)
+  s.queue_count = at + 1
+  PriorityQueues.sift_up(&s.queue, u64(at), (a, b) { a.time < b.time })
 }
+
 // Takes the first out of the queue.
 positional fn pop(s: &Song) -> Due {
   let first = s.queue[0]
@@ -534,7 +523,7 @@ positional fn play_event(s: &Song, bank: [u8], score: [u8], track: &Track) {
     if first == 0xFF { sat(track.at += 1) }
     let long = number(score, &track)
     if first == 0xFF and kind == 0x2F { track.over = true }
-    if first == 0xFF and kind == 0x51 and long == 3 { s.beat = big(score, min(track.at, 0xFFFFFFFF), 3) }
+    if first == 0xFF and kind == 0x51 and long == 3 { s.beat = Views.read_big_number(score, track.at, 3, 0u32) }
     sat(track.at += long)
     return
   }

@@ -27,8 +27,8 @@ export positional fn wrong_in(name: [u8]) -> Wrong? {
   if name == "" { return Wrong.empty }
   if length(name) > longest { return Wrong.too_long }
   let front = name[0] else ' '
-  if front < 'a' or front > 'z' { return Wrong.first }
-  if any(for c in name { not ((c >= 'a' and c <= 'z') or Texts.is_digit(c = c) or c == '_') }) { return Wrong.letters }
+  if not Texts.is_small(c = front) { return Wrong.first }
+  if any(for c in name { not (Texts.is_small(c = c) or Texts.is_digit(c = c) or c == '_') }) { return Wrong.letters }
   return none
 }
 

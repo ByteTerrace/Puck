@@ -89,7 +89,7 @@ export positional fn draw_slice(
   return View(first = buffer * most + from, count = count)
 }
 
-/// The function of a drawn program that takes a number [x] into the answer [h], and [folded] works out the same.
+/// The function of a drawn program that takes a number `x` into the answer `h`, and [folded] works out the same.
 export const with_text: [u8] = "fn with(h: u32, x: u64) -> u32 { return wrap(h * 31 + wrap(u32(x ^ (x >> 32)))) }\n"
 
 export positional fn folded(h: u32, x: u64) -> u32 { return wrap(h * 31 + wrap(u32(x ^ (x >> 32)))) }
@@ -138,8 +138,7 @@ positional fn draw_number(p: &Program) -> u64 {
   let q = p.drawn.below(6)
   if q < 3 { return u64(1 + p.drawn.below(9)) }
   if q == 3 { return cut(&p, greatest(u64)) }
-  let high = p.drawn.word()
-  return cut(&p, (u64(high) << 32) | u64(p.drawn.word()))
+  return cut(&p, p.drawn.long_word())
 }
 
 positional fn draw_leaf(p: &Program, near: u32 in 0..3) -> Leaf {

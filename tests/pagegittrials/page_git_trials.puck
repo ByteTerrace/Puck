@@ -26,7 +26,7 @@ unsafe fn command(start: ptr) -> u32 {
   let side = &Jobs.open(&base)[0] else { return p.end(2) }
   let origins: &[[u8]] = base.room.zeros(words.count)
   for i in 0..u32(min(length(origins), words.count)) {
-    origins[i] = base.room.copy((words.used()[i] else Environment.Argument()).text)
+    origins[i] = base.room.copy(Environment.word(words.used(), i))
   }
   let r = stack(TrialRuns.Run(
     origins = origins,
@@ -42,14 +42,14 @@ unsafe fn command(start: ptr) -> u32 {
   side.begin()
   Surroundings.say(side.room.joined([
     "\n",
-    side.room.decimal(r.good),
+    side.room.decimal(r.tally.held),
     " held, ",
-    side.room.decimal(r.bad),
+    side.room.decimal(r.tally.failed),
     " did not, ",
     side.room.decimal(r.left),
     " left out.\n"
   ]))
-  return p.end(if r.bad == 0 then 0 else 1)
+  return p.end(if r.tally.failed == 0 then 0 else 1)
 }
 
 program PageGitTrials { entry PageGitTrials }

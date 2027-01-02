@@ -376,7 +376,7 @@ positional fn decode_lost(st: &State, n: i32, lm: i32) {
             else 0
         j = 0
         while j < blen bound 65536 else { return } {
-          seed = OpusBands.lcg_rand(seed)
+          seed = Lcg32.next(seed)
           x[boffs + j] = wrap(wrap(i32(seed)) >> 20) else { return }
           wrap(j += 1)
         }

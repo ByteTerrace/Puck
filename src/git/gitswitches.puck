@@ -115,7 +115,7 @@ positional fn short(r: &Git.Repository, at: GitRefs.Ref) -> [u8] {
   let own = stack(Texts.Cursor(rest = at.target))
   if own.consume_prefix("refs/heads/") { return own.rest }
   if at.target != "" { return at.target }
-  return r.room.copy(GitIds.digits(at.id, r.naming, stack([u8; GitIds.most_digits])))
+  return GitIds.digits_in(&r.room, at.id, r.naming)
 }
 
 positional fn tree_of(r: &Git.Repository, id: GitIds.Id, why: &GitTroubles.Trouble) -> GitIds.Id? {

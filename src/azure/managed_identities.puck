@@ -175,16 +175,11 @@ unsafe fn give(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
   return if is_done then 1 else 0
 }
 
-positional fn put_encoded(j: &Jobs.Job, to: &Lists.List(u8), text: [u8]) {
-  let one = stack([u8; 3])
-  for c in text { j.room.push_all(&to, Urls.encoded(c, false, &one)) }
-}
-
 // An address with the parameters of a request.
 positional fn address_of(j: &Jobs.Job, endpoint: [u8], pairs: [[u8]]) -> [u8] {
   let all = stack(Lists.List(u8))
   j.room.push_all(&all, endpoint)
-  var sign: u8 = if Texts.find(text = endpoint, part = "?") == none then '?' else '&'
+  var sign: u8 = if Texts.contains(text = endpoint, part = "?") then '&' else '?'
   for i in 0..length(pairs) / 2 {
     let name = pairs[2 * i]
     if name == "" { continue }
@@ -192,7 +187,7 @@ positional fn address_of(j: &Jobs.Job, endpoint: [u8], pairs: [[u8]]) -> [u8] {
     sign = '&'
     j.room.push_all(&all, name)
     j.room.push(&all, '=')
-    put_encoded(&j, &all, pairs[2 * i + 1])
+    Urls.push_encoded(&j.room, &all, pairs[2 * i + 1], false)
   }
   return all.used()
 }
@@ -429,7 +424,7 @@ positional fn take(
     // Cloud Shell has both one deeper.
     if code == "" and is_read { code = d.text(d.find(0, "/error/code")) else "" }
     if text == "" and is_read { text = d.text(d.find(0, "/error/message")) else "" }
-    if word != "" and Texts.find(text = text, part = word) != none { text = "" }
+    if word != "" and Texts.contains(text = text, part = word) { text = "" }
     return HttpRequests.fail_with_status(&j, &response, what, code, text)
   }
   let token = if is_read then (d.text_of("access_token") else "") else ""
@@ -473,8 +468,7 @@ positional fn by_service_fabric(j: &Jobs.Job, s: &Setup, resource: [u8], to: &Ad
   let word = j.variable("IDENTITY_HEADER")
   if not can_ask(&j, "IDENTITY_ENDPOINT", endpoint) { return false }
   let pin: &[u8] = j.room.zeros(thumbprint_bytes)
-  let digits = j.room.copy(j.variable("IDENTITY_SERVER_THUMBPRINT"))
-  for i in 0..length(digits) { digits[i] = Texts.lowercase(c = digits[i]) }
+  let digits = j.room.lowercased(j.variable("IDENTITY_SERVER_THUMBPRINT"))
   let at = stack(Urls.Url)
   let has_tls = Urls.read(text = endpoint, to = &at) and Urls.has_scheme(url = &at, scheme = "https")
   if has_tls and (length(digits) != 2 * thumbprint_bytes or not Texts.read_hex(text = digits, to = &pin)) {

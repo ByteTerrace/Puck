@@ -25,10 +25,10 @@ const rbp: u8 = 5
 // The registers that a call may change: rax, rcx, rdx, rsi, rdi and r8 to r11.
 const of_calls: u32 = 0xFC7
 const mov: u8 = Notes.mov
-const lea: u16 = Notes.row_of("lea")
-const call: u16 = Notes.row_of("call")
-const test: u16 = Notes.row_of("test")
-const ret: u16 = Notes.row_of("ret")
+const lea: u16 = Instructions.row_of("lea")
+const call: u16 = Instructions.row_of("call")
+const test: u16 = Instructions.row_of("test")
+const ret: u16 = Instructions.row_of("ret")
 const with_compare: u8 = 7
 const every_register = 0xFFFF         // the 16 general ones, a bit each
 // How far in front of a zero the comparison can stand.

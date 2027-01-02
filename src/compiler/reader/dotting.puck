@@ -59,7 +59,7 @@ positional fn of_module(c: &Writing.Writer, node: u32) -> Writing.Found {
   c.s.book.c = near
   c.s.tell_at(
     .N010,
-    Settling.last_token(&c, node),
+    Naming.last_token(&c.s, node),
     if near == "" then "Module `{a}` does not export constant `{b}`"
         else "Module `{a}` does not export constant `{b}`\nhelp: Did you mean `{c}`?\nsuggestion: {c}",
     c.s.word(node, 0),
@@ -71,7 +71,7 @@ positional fn of_module(c: &Writing.Writer, node: u32) -> Writing.Found {
 
 /// The member of [found] that `.name` of [node] names.
 positional fn member(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
-  let name = c.s.tree.tokens.text(Settling.last_token(&c, node))
+  let name = Naming.last_name(&c.s, node)
   let is = c.s.row(found.type).is
   let d = &c.draft
   if Waiting.is_script(&c, found.type) { return of_script(&c, node, found, name) }
@@ -157,7 +157,7 @@ positional fn is_hidden(c: &Writing.Writer, type: u32) -> bool {
 
 /// What the member [name] of the [script] gives, of a field or of a copy, which [node] asks.
 positional fn of_script(c: &Writing.Writer, node: u32, script: Writing.Found, name: [u8]) -> Writing.Found {
-  if name == "running" { return Operating.truth(&c, Scripting.is_running(&c, script)) }
+  if name == "running" { return Operators.truth(&c, Scripting.is_running(&c, script)) }
   if name == Waiting.answer_name and length(c.s.parts(script.type)) > Waiting.answer {
     if script.is == .place {
       // Only what the script returns is written there.
@@ -181,7 +181,7 @@ positional fn of_script(c: &Writing.Writer, node: u32, script: Writing.Found, na
 }
 
 positional fn no_member(c: &Writing.Writer, node: u32, found: Writing.Found) -> Writing.Found {
-  let name = c.s.tree.tokens.text(Settling.last_token(&c, node))
+  let name = Naming.last_name(&c.s, node)
   if found.is == .exact {
     c.s.tell(.N010, node, "`{a}` has no member `{b}`", "integer", name)
     return c.broken()
@@ -332,7 +332,7 @@ export positional fn selects(c: &Writing.Writer, node: u32, want: u32) -> Behind
       return Behind(made = Constructing.begins_variant(&c, node, nowhere, type, want).made)
     }
   }
-  let last = c.s.tree.tokens.text(Settling.last_token(&c, node))
+  let last = Naming.last_name(&c.s, node)
   if (last == "running" or last == "ticks_left") and may_name_nobody(&c, base) {
     return Behind(what = .nobody, part = base)
   }

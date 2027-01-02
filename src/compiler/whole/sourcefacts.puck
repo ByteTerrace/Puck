@@ -49,11 +49,6 @@ export struct Facts {
   has_mistakes: bool = false  /// Whether it could not be read whole, which whoever adds it is told.
 }
 
-positional fn is_capital(text: [u8]) -> bool {
-  let first = text[0] else ' '
-  return first >= 'A' and first <= 'Z'
-}
-
 positional fn put_name(room: &Supplies.Supply, to: &Interners.Interner, name: [u8]) {
   if name == "" { return }
   if to.intern_copy(name, &room.from) == none { room.mark_short() }
@@ -77,9 +72,9 @@ export positional fn is_line_at(tree: &Grammar.Tree, at: u32) -> bool {
 /// Whether the byte [at] of the source of [tree] lies in a test of any kind.
 export positional fn is_test_at(tree: &Grammar.Tree, at: u32) -> bool { return test_at(&tree, at) != none }
 
-// The node of the test in which the byte [at] lies. The byte right behind it counts too: that is where the end of a test
-// is missed that nothing closes.
-positional fn test_at(tree: &Grammar.Tree, at: u32) -> u32? {
+/// The node of the test in which the byte [at] lies, or `none`. The byte right behind it counts too: that is where the
+/// end of a test is missed that nothing closes.
+export positional fn test_at(tree: &Grammar.Tree, at: u32) -> u32? {
   for id in 1..max(u32(min(length(tree.kinds), greatest(u32))), 1) {
     if tree.kind(id) != .Example { continue }
     let span = tree.span(id)
@@ -158,9 +153,9 @@ positional fn of_tree(tree: &Grammar.Tree, is_cut: bool, room: &Supplies.Supply)
     if (tree.tokens.kinds[k] else .End) == .Name {
       let lead = leads[k] else 0
       // One that leads can have any name, and in a world or a node nobody says which do.
-      if lead == 2 or (lead == 0 and is_capital(text)) {
+      if lead == 2 or (lead == 0 and Texts.is_capital(c = text[0] else ' ')) {
         if sort == 2 { put_name(&room, &tests, text) } else { put_name(&room, &names, text) }
-      } else if is_capital(text) {
+      } else if Texts.is_capital(c = text[0] else ' ') {
         if sort == 2 { put_name(&room, &bare_tests, text) } else { put_name(&room, &bare, text) }
       }
     }
@@ -208,10 +203,8 @@ positional fn of_tree(tree: &Grammar.Tree, is_cut: bool, room: &Supplies.Supply)
 positional fn put_links(room: &Supplies.Supply, text: [u8], to: &Interners.Interner) {
   for k in 0..length(text) {
     if text[k] != '[' { continue }
-    let rest = text[k + 1..]
-    if not is_capital(rest) { continue }
-    let end = first_position(for c in rest where not Texts.is_name_byte(c = c)) else length(rest)
-    put_name(&room, &to, rest[0..end] else "")
+    if not Texts.is_capital(c = text[k + 1] else ' ') { continue }
+    put_name(&room, &to, Texts.name_at(text, k + 1))
   }
 }
 

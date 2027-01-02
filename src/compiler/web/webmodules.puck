@@ -328,7 +328,7 @@ positional fn put_bytes(room: &Supplies.Supply, m: &Pir.Module, name: [u8], byte
   room.push(&m.tables, Pir.Table(name = symbol, type = WebReader.long, count = words, at = m.data.count))
   let at = m.data.count
   room.push_all(&m.data, bytes)
-  room.extend_zeroed(&m.data, sat(at + 8 * words))
+  room.extend_zeroed(&m.data, u64(sat(at + 8 * words)))
   return symbol
 }
 
@@ -353,7 +353,7 @@ positional fn put_constants(
   room.push_all(&m.data, bytes)
   // One byte more than there are, so that a table with nothing in it at the very end has a place too.
   let last = sat(w.need + 1)
-  room.extend_zeroed(&m.data, sat(base + last))
+  room.extend_zeroed(&m.data, u64(sat(base + last)))
   let order = room.copy(ranges)
   // Of two that begin at one place only the last has something in it.
   room.sort(items = order, less = (a, b) { a.at < b.at or (a.at == b.at and a.count < b.count) })
@@ -393,7 +393,8 @@ positional fn read_code(
     let depth = d.word()
     own.depth = depth & ~ModuleHeads.counted
     own.counted = depth & ModuleHeads.counted != 0
-    own.calls = d.word() | (u64(d.word()) << 32)
+    let low = d.word()
+    own.calls = Integers.u64_of(high = d.word(), low = low)
   }
   // The twins come behind the functions of the module.
   w.first_twin = w.functions.count

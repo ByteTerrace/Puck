@@ -180,8 +180,8 @@ positional fn length_at(c: &Writing.Writer, node: u32) -> Length? {
     }
   }
   let made = Typing.constant(&c.s, node, .u64) else Typing.Constant()
-  if made.is_there and not Typing.has_parts(&c.s, made.type) and c.s.m.exacts.is_whole(made.number) {
-    let n = c.s.m.exacts.end(made.number).near()
+  if let whole = Typing.whole_of(&c.s, made) {
+    let n = whole.near()
     if n >= 0 and n <= greatest(u32) { return Length(count = clamp(n, 0, greatest(u32))) }
   }
   c.s.tell(

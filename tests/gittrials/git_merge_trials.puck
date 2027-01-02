@@ -290,7 +290,7 @@ positional fn special(t: &GitRuns.Run, p: &Program.Program, from: &Memory.Source
     not run(&t, &p, stack(["merge", "side"]), &why)
         and why.kind == .not_supported
         and why.at == "part"
-        and Texts.find(text = why.what, part = "submodule") != none
+        and Texts.contains(text = why.what, part = "submodule")
         and at(&t, "HEAD") == part,
   )
 }

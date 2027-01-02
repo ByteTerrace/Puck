@@ -114,9 +114,6 @@ export positional fn type_of(kind: Kinds.Kind) -> WebBytes.Type {
   return if kind.is_float() then .f32 else if kind.bytes() >= 8 then .i64 else .i32
 }
 
-/// How many numbers a lane of [kind] is.
-export positional fn parts(kind: Kinds.Kind) -> u32 in 1..=2 { return if kind.bytes() == 16 then 2 else 1 }
-
 /// Whether a value of [type] is two `v128`, the one with the first lanes first.
 export positional fn is_packed(type: Pir.Type) -> bool {
   let sort = type.kind.sort()
@@ -127,7 +124,7 @@ export positional fn is_packed(type: Pir.Type) -> bool {
 
 /// How many numbers a value of [type] is.
 export positional fn count_of(type: Pir.Type) -> u32 {
-  return if is_packed(type) then 2 else type.lanes * parts(type.kind)
+  return if is_packed(type) then 2 else type.lanes * type.kind.lane_words()
 }
 
 /// What each of these is.
@@ -137,7 +134,7 @@ export positional fn number_of(type: Pir.Type) -> WebBytes.Type {
 
 /// Puts the numbers of a value of [type] behind [to], each as the byte of its type.
 export positional fn put_types(room: &Supplies.Supply, to: &Lists.List(u8), type: Pir.Type) {
-  for _ in 0..count_of(type) { room.push(&to, u8(number_of(type))) }
+  room.push_repeated(&to, u8(number_of(type)), count_of(type))
 }
 
 /// Puts what the indirect call [step] of [body] takes behind [takes] and what it gives behind [gives], as [put_types]
@@ -151,9 +148,9 @@ export positional fn put_pointer_types(
 ) {
   let all = body.reads(step)
   let others = all[1..] else []
-  for v in others { put_types(&room, &takes, (body.values[v] else Pir.Value()).type) }
+  for v in others { put_types(&room, &takes, body.type_of(v)) }
   for j in 0..step.results.count {
-    put_types(&room, &gives, (body.values[wrap(step.results.at + j)] else Pir.Value()).type)
+    put_types(&room, &gives, body.type_of(wrap(step.results.at + j)))
   }
 }
 
@@ -254,7 +251,7 @@ export positional fn get(w: &Work, slot: Slot) {
     w.get_local((w.empty_vector - 1))
   } else if slot.type == .v128 {
     w.op(.v128_const)
-    for half in stack([slot.number, slot.high]) { Supplies.push_bytes(&w.room, &w.code, half) }
+    w.room.push_each_bytes(&w.code, stack([slot.number, slot.high]))
   } else if slot.type == .i32 {
     w.word(wrap(slot.number))
   } else if slot.type == .i64 {
@@ -359,7 +356,7 @@ export positional fn release(w: &Work, k: u32) {
     let is_owned = w.owned[value] else false
     if is_owned {
       let first = w.at[value] else 0
-      for i in 0..count_of((w.body.values[value] else Pir.Value()).type) {
+      for i in 0..count_of(w.body.type_of(value)) {
         let slot = w.slots.get(u64(first) + i) else { break }
         w.give_back(clamp(slot.number), slot.type)
       }
@@ -375,7 +372,7 @@ export positional fn own(w: &Work, v: u32) {
 
 // The arms of a branch need names to write to before we know which locals they can use.
 positional fn name_slots(w: &Work, v: u32, later: bool) {
-  let type = (w.body.values[v] else Pir.Value()).type
+  let type = w.body.type_of(v)
   if type.is_broad() or type.is_mask() { w.refuse("WebAssembly does not support 64-byte vectors") }
   let of = number_of(type)
   put_at(w.at, v, w.slots.count)
@@ -416,7 +413,7 @@ export positional fn place_results(w: &Work, step: Pir.Step, k: u32) {
     let v: u32 = wrap(step.results.at + j)
     if (w.ends[v] else k) <= k { continue }
     w.owned[v] = true else { return }
-    for i in 0..count_of(w.value_type(v)) {
+    for i in 0..count_of(w.body.type_of(v)) {
       let slot = w.slot_of(v, i)
       let own = w.take_local(slot.type)
       let _ = w.taken.set(index = i64(wrap(u32(slot.number))) - w.takes, item = own)
@@ -447,8 +444,6 @@ example {
   w.owned == stack([true, false, true]) and not w.room.short
 }
 
-export positional fn value_type(w: &Work, v: u32) -> Pir.Type { return (w.body.values[v] else Pir.Value()).type }
-
 export positional fn slot_of(w: &Work, v: u32, nth: u32) -> Slot {
   let first = w.at[v] else { return Slot() }
   return w.slots.get(u64(first) + nth) else Slot()
@@ -456,15 +451,15 @@ export positional fn slot_of(w: &Work, v: u32, nth: u32) -> Slot {
 
 /// Lane [k] of the value [v], which stands for all lanes where it has one.
 export positional fn lane_of(w: &Work, v: u32, k: u32) -> Lane {
-  let type = w.value_type(v)
-  let each = parts(type.kind)
+  let type = w.body.type_of(v)
+  let each = type.kind.lane_words()
   let first = if type.lanes == 1 then 0 else sat(k * each)
   return Lane(low = w.slot_of(v, first), high = w.slot_of(v, sat(first + (each - 1))))
 }
 
 /// The same for a value that can be packed: then the lane goes into a local for the step.
 export positional fn any_lane(w: &Work, v: u32, k: u32) -> Lane {
-  let type = w.value_type(v)
+  let type = w.body.type_of(v)
   if not is_packed(type) { return w.lane_of(v, k) }
   let to = w.scratch(type_of(type.kind))
   w.get_packed_lane(v, k)
@@ -473,7 +468,7 @@ export positional fn any_lane(w: &Work, v: u32, k: u32) -> Lane {
 }
 
 export positional fn get_packed_lane(w: &Work, v: u32, k: u32) {
-  let kind = w.value_type(v).kind
+  let kind = w.body.type_of(v).kind
   let bytes = max(kind.bytes(), 1)
   let at: u32 = wrap(k * bytes)
   w.get(w.slot_of(v, (at >> 4) & 1))
@@ -489,12 +484,12 @@ export positional fn get_packed_lane(w: &Work, v: u32, k: u32) {
 
 export positional fn get_lane(w: &Work, lane: Lane, kind: Kinds.Kind) {
   w.get(lane.low)
-  if parts(kind) == 2 { w.get(lane.high) }
+  if kind.lane_words() == 2 { w.get(lane.high) }
 }
 
 /// Sets a lane from the stack, whose last number is the high one.
 export positional fn set_lane(w: &Work, lane: Lane, kind: Kinds.Kind) {
-  if parts(kind) == 2 { w.set(lane.high) }
+  if kind.lane_words() == 2 { w.set(lane.high) }
   w.set(lane.low)
 }
 
@@ -505,7 +500,7 @@ export positional fn operand(w: &Work, step: Pir.Step, k: u32) -> u32 { return w
 // Whether the conversion [op] from [from] to [to] leaves the numbers of a lane as they are.
 positional fn is_same(op: Pir.Op, from: Kinds.Kind, to: Kinds.Kind) -> bool {
   if op != .convert and op != .wrap and op != .raw { return false }
-  if type_of(from) != type_of(to) or parts(from) != parts(to) or from.is_float() { return false }
+  if type_of(from) != type_of(to) or from.lane_words() != to.lane_words() or from.is_float() { return false }
   let whole_from = from.is_integer() or from == .bool or from == .ptr
   let whole_to = to.is_integer() or to == .bool or to == .ptr
   if op == .raw { return to != .fixed64 }
@@ -517,11 +512,11 @@ positional fn is_same(op: Pir.Op, from: Kinds.Kind, to: Kinds.Kind) -> bool {
 export positional fn shares(w: &Work, step: Pir.Step) -> bool {
   let op = step.op
   if op == .constant or op == .prove { return true }
-  let to = w.value_type(step.results.at)
+  let to = w.body.type_of(step.results.at)
   if op == .vector or op == .insert { return not is_packed(to) }
-  if op == .extract { return not is_packed(w.value_type(w.operand(step, 0))) }
+  if op == .extract { return not is_packed(w.body.type_of(w.operand(step, 0))) }
   if step.results.count != 1 or step.operands.count != 1 { return false }
-  let from = w.value_type(w.operand(step, 0))
+  let from = w.body.type_of(w.operand(step, 0))
   if is_packed(from) or is_packed(to) {
     // With a sign or without one the bits are the same.
     return is_packed(from) and is_packed(to) and from.lanes == to.lanes and op.within(.convert, .raw)

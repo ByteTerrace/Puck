@@ -3,6 +3,9 @@
 /// the lantern at the end is bells.
 module Thunder
 import Stampede
+import Synths
+import Lcg32
+import Vectors
 input game: Undermoon
 
 const samples: u32 = 400
@@ -44,12 +47,6 @@ const bells: [u32; 6] = [880, 988, 1109, 1319, 1480, 1760]
 fn begin_voice(own: &State, voice: Voice) {
   own.voices[own.next % voices_most] = voice
   wrap(own.next += 1)
-}
-
-// A soft bow in place of a sine, from -1024 to 1024.
-positional fn bow(phase: u32) -> i64 in -1024..=1024 {
-  let x = i64(phase >> 16) - 32768
-  return clamp(x * (32768 - abs(x)) * 4 / 1048576)
 }
 
 tick {
@@ -154,14 +151,14 @@ tick {
       else 0
   let base: u32 = if slowly then 31 else 41 + u32(floor(near / 3))
   for i in 0..samples {
-    bits = wrap(1664525 * bits + 1013904223)
+    bits = Lcg32.next(bits)
     let air = i32(bits >> 18) - 8192
     // Two that let only the low through, one behind the other: stone, and not a hiss.
     low = sat(low + sat(air - low) / (if slowly then 60 else 9))
     lower = sat(lower + sat(low - lower) / 4)
     if i % 8 == 0 {
-      drone_level = clamp(drone_level + clamp(wants * 16 - drone_level, -3, 3))
-      chord_level = clamp(chord_level + clamp(sings * 16 - chord_level, -2, 2))
+      drone_level = clamp(Vectors.approach(from = drone_level, to = wants * 16, by = 3))
+      chord_level = clamp(Vectors.approach(from = chord_level, to = sings * 16, by = 2))
     }
     var left: i64 = 0
     var right: i64 = 0
@@ -169,20 +166,22 @@ tick {
     wrap(drone[1] += base * hertz + 90000)
     wrap(drone[2] += base * hertz * 3 / 2 + 40000)
     // It is torn, as if a bow were drawn over a rope.
-    let growl = clamp((bow(drone[0]) + bow(drone[1]) + bow(drone[2]) / 2) * 3, -1500, 1500) * drone_level / 6000
+    let growl = clamp((Synths.bow(drone[0]) + Synths.bow(drone[1]) + Synths.bow(drone[2]) / 2) * 3, -1500, 1500)
+        * drone_level
+        / 6000
     left = growl
     right = growl
     if chord_level > 0 {
       for c in 0..5 {
         wrap(chord[c] += chord_notes[c] * hertz + c * 9000)
-        let tone = bow(chord[c]) * chord_level / 14000
+        let tone = Synths.bow(chord[c]) * chord_level / 14000
         wrap(left += tone * (6 - i64(c)) / 4)
         wrap(right += tone * (2 + i64(c)) / 4)
       }
     }
     for v in 0..voices_most {
       if voices[v].tone < 2048 and voices[v].rough < 2048 { continue }
-      let both = bow(voices[v].phase) * voices[v].tone / 262144 + i64(lower) * voices[v].rough / 1048576
+      let both = Synths.bow(voices[v].phase) * voices[v].tone / 262144 + i64(lower) * voices[v].rough / 1048576
       wrap(left += both * (8 - voices[v].pan) / 8)
       wrap(right += both * (8 + voices[v].pan) / 8)
       wrap(voices[v].phase += voices[v].pace)

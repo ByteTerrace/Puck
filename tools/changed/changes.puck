@@ -116,14 +116,11 @@ export positional fn split(room: &Supplies.Supply, text: [u8], to: &Lists.List(P
       count = end_of_text(rest)
     } else if Texts.is_name_byte(c = b) {
       kind = if Texts.is_digit(c = b) then .number else .word
-      count = first(for i in 0..length(rest) where not Texts.is_name_byte(c = rest[i])) else length(rest)
+      count = Texts.name_end(rest, 0)
       // `0.5` is one number, and `0..5` is two.
       let is_part = kind == .number and (rest[count] else 0) == '.' and Texts.is_digit(c = rest[count + 1] else 0)
       if is_part {
-        let behind = rest[count + 1..]
-        count = count
-            + 1
-            + (first(for i in 0..length(behind) where not Texts.is_name_byte(c = behind[i])) else length(behind))
+        count = count + 1 + Texts.name_end(rest[count + 1..], 0)
       }
     } else if b == ' ' or b == '\n' {
       kind = .space

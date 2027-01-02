@@ -164,12 +164,8 @@ export positional fn mask(s: &Secrecies, b: &Core.Body, at: u32) -> u64 {
 
 /// What is known of the value [at], also of one that is an atom of another.
 export positional fn held(s: &Secrecies, b: &Core.Body, at: u32) -> Held {
-  var v = at
-  while true bound greatest(u32) {
-    let one = b.values[v] else { return Held() }
-    if one.is != .atom { break }
-    v = one.of
-  }
+  let v = Core.whole_of(&b, at)
+  if v >= length(b.values) { return Held() }
   var made = s.values[v] else Held()
   if v != at {
     made.mask = mask(&s, &b, at)

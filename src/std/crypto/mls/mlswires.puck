@@ -2,6 +2,8 @@
 /// one, two or four bytes. What is read comes from others, so a [Reader] goes bad and gives nothing once something does
 /// not fit.
 module MlsWires
+import Bits
+import Integers
 import Views
 
 /// Writes into [to]. [is_full] says that something had no room, and then nothing of it counts.
@@ -107,11 +109,11 @@ export positional fn take16(r: &Reader) -> u16 {
 }
 export positional fn take32(r: &Reader) -> u32 {
   let high = take16(&r)
-  return (u32(high) << 16) | take16(&r)
+  return Bits.halves(low = take16(&r), high = high)
 }
 export positional fn take64(r: &Reader) -> u64 {
   let high = take32(&r)
-  return (u64(high) << 32) | take32(&r)
+  return Integers.u64_of(high = high, low = take32(&r))
 }
 
 /// The next row. A length that could have been written in fewer bytes is refused, as §2.1.2 has it.

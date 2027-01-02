@@ -131,8 +131,9 @@ fn meet(own: &State) {
     let off = own.land.sleepers[i].at - nose
     if abs(off.x) < 20 and abs(off.y) < 20 and Flat.long(off) < 13 and Vectors.dot(a = off, b = out) > 0 {
       // It rolls aside in its sleep, so nobody is held up for long.
-      let side: fixed64 = if Vectors.dot(a = off, b = Flat.right(out)) < 0 then -1 else 1
-      own.land.sleepers[i].at = own.land.sleepers[i].at + (Flat.right(out) * side + out * 0.3) * rolls_aside
+      let side: fixed64 = if Vectors.dot(a = off, b = Vectors.quarter_turn(v = out)) < 0 then -1 else 1
+      own.land.sleepers[i].at = own.land.sleepers[i].at
+          + (Vectors.quarter_turn(v = out) * side + out * 0.3) * rolls_aside
       own.bump()
       return
     }
@@ -416,15 +417,15 @@ fn lead(own: &State) {
     // Between the train and the sleeper, but never so far ahead that one loses sight of them.
     let ahead: fixed64 = min(far, 60)
     let beside: fixed64 = (fixed64(one.place) - fixed64(sleeper.count - 1) / 2) * 6.5
-    let spot = way * ahead + Flat.right(way) * beside
+    let spot = way * ahead + Vectors.quarter_turn(v = way) * beside
     let sways: fixed64 = fixed64((own.ticks + one.place * 23) % 128) / 64 - 1
     let up: fixed64 = match one.does {
       rises { high + 9 }
       leads { max(Dunes.hills(own.train.seed, head + spot) + 11, high + 5) }
       joins { one.high + 40 }
     }
-    one.off = one.off + (spot - one.off) * 0.06
-    one.high = one.high + (up + abs(sways) * 1.5 - one.high) * 0.06
+    one.off = Vectors.lerp(a = one.off, b = spot, t = 0.06)
+    one.high = Vectors.lerp(a = one.high, b = up + abs(sways) * 1.5, t = 0.06)
   }
 }
 

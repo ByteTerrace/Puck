@@ -57,11 +57,6 @@ export positional fn is_view(l: &Lowered.Lowered, type: u32) -> bool {
   return is.form == .view and is.marks & .sized == .none
 }
 
-// Whether [type] is one whole number of at most 64 bits.
-positional fn is_word(type: Pir.Type) -> bool {
-  return type.lanes == 1 and type.kind.is_integer() and type.kind.bytes() <= 8
-}
-
 /// Puts behind [to] what the head of [f] says of each value that it takes for its parameters, of which [types_] are the
 /// types with 0 for a function. The first of these values is the one [first] of all. With [bare] nothing is said but
 /// what an address has behind it for whoever writes about secrets.
@@ -103,7 +98,7 @@ export positional fn list(
       l.c.room.push(&to, said)
     }
     let own = all.get(0) else Pir.Type()
-    if all.count != 1 or not is_word(own) { continue }
+    if all.count != 1 or not Pir.is_word(own) { continue }
     at[nth] = here else { break }
     if bare or is.form != .plain { continue }
     let full = Bounds.full(own.kind)
@@ -181,7 +176,7 @@ export positional fn vouches(l: &Lowered.Lowered, said: [Said], operands: &Lists
     if not one.ends.is_said and one.top.of == nowhere { continue }
     var x = operands.get(k) else { continue }
     let type = l.c.type(x)
-    if not is_word(type) { continue }
+    if not Pir.is_word(type) { continue }
     let full = Bounds.full(type.kind)
     let range = if one.ends.is_said then Bounds.between(number_of(type, one.ends.low), number_of(type, one.ends.high))
         else full

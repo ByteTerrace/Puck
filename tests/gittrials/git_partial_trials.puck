@@ -54,7 +54,7 @@ positional fn takes(
   from: &Memory.Source,
   why: &GitTroubles.Trouble,
 ) -> bool {
-  let system = unsafe { &view_from_pointer(&[Pages.System], t.system, 1)[0] }
+  let system = unsafe { &Pages.system_at(u64(t.system))[0] }
   let pack = stack(Lists.List(u8))
   let sum = stack([u8; GitIds.most_bytes])
   GitIds.write(GitIds.of_whole(t.r.naming, m.bytes.used()), t.r.naming, sum)

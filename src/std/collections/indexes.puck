@@ -32,6 +32,7 @@ import Bits
 import Lists
 import MulCrc
 import Views
+import Pages
 
 /// A table in caller-supplied memory. Copies share the slots but have separate counts. A change through one copy
 /// invalidates the others. Pass `&index` to share changes.
@@ -354,10 +355,9 @@ fn close_gap(of: &Index, gap: u32) {
   }
 }
 
-const line_bytes: u64 = 64
 /// How many slots one cache line holds. A sequential pass over a table touches `length(slots) / slots_per_line` lines,
 /// which the owner of an index can weigh against one random line for each lookup.
-export const slots_per_line: u64 = line_bytes / size(u64)
+export const slots_per_line: u64 = Pages.cache_line / size(u64)
 
 /// Removes the key as [remove] does and subtracts one from every larger number. Returns the old number, or `none`
 /// without changes if absent. Call this before shifting the keys in their list.

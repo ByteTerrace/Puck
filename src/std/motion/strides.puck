@@ -63,7 +63,7 @@ fn place(
   apart: fixed64 in 0..=16,
 ) -> fixed64x2 {
   let side = if foot == 0 then -apart else apart
-  return at + (-on.y, on.x) * side
+  return at + Vectors.quarter_turn(v = on) * side
 }
 
 /// What it is told in a tick.
@@ -150,8 +150,8 @@ export fn step(s: &Stride, style: Style, told: Told, ticks_per_second: u32 in 1.
       // It comes down as far before the body as it will leave behind it.
       let there = if is_going then home + velocity * (due + share * seconds / 2) else home
       foot.part = if steps <= 1.5 then 1 else clamp(foot.part + (1 - foot.part) / steps, 0, 1)
-      let part = foot.part * foot.part * (3 - 2 * foot.part)
-      foot.at = clamp(foot.from + (there - foot.from) * part, -farthest, farthest)
+      let part = Vectors.eased(foot.part)
+      foot.at = clamp(Vectors.lerp(a = foot.from, b = there, t = part), -farthest, farthest)
       if foot.part >= 1 { s.fell = min(s.fell + 1, 2) }
     }
     s.feet[i] = foot

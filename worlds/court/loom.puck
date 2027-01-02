@@ -11,6 +11,7 @@
 module CourtLoom
 import BitWords
 import StateDiffs
+import Integers
 
 input court: Court
 
@@ -100,7 +101,7 @@ fn row_of(
   for k in 0..Court.bricks {
     let r = panes_at + k / Court.columns
     let col = k % Court.columns
-    let value = rotl(u64(gone[k]) | (u64(met[k]) << 32), u64(col))
+    let value = rotl(Integers.u64_of(high = met[k], low = gone[k]), u64(col))
     to[r] = to[r] ^ value
     if value != 0 { tag(to = &to, group = col, value = value) }
   }

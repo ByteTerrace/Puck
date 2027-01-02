@@ -4,7 +4,6 @@
 /// is given. Each connection has a thread, and one lock orders what changes records.
 module Serving
 import Bytes
-import ChannelDownloads
 import Console
 import ContentStore
 import DurableFiles
@@ -26,6 +25,8 @@ import StorePaths
 import SystemErrors
 import Texts
 import Timers
+import Views
+import ChannelNames
 
 /// The most bytes of a manifest, an association or a report.
 const most_text: u64 = 1 << 20
@@ -166,7 +167,7 @@ positional fn route(target: [u8], to: &Asked) -> Route {
   let r = stack(Texts.Cursor(rest = target))
   if r.consume_prefix("/c/") {
     to.key = r.read_until('/') else { return .nothing }
-    return if ChannelDownloads.is_channel_name(text = to.key) and r.rest == "head" then .head else .nothing
+    return if ChannelNames.is_valid(name = to.key) and r.rest == "head" then .head else .nothing
   }
   if r.consume_prefix("/o/") { return if Texts.read_hex(text = r.rest, to = to.name) then .object else .nothing }
   if r.consume_prefix("/d/") { return if Texts.read_hex(text = r.rest, to = to.name) then .build else .nothing }
@@ -181,9 +182,9 @@ positional fn route(target: [u8], to: &Asked) -> Route {
     to.key = channel
     to.number = r.rest
     let number = Texts.parse_u64(text = r.rest) else 0
-    return if ChannelDownloads.is_channel_name(text = channel) and number > 0 then .one else .nothing
+    return if ChannelNames.is_valid(name = channel) and number > 0 then .one else .nothing
   }
-  return if ChannelDownloads.is_channel_name(text = to.key) then .reports else .nothing
+  return if ChannelNames.is_valid(name = to.key) then .reports else .nothing
 }
 
 // Which methods a path takes.
@@ -625,14 +626,9 @@ positional fn missing(m: &Program.Program, listed: [u8]) -> [u8]? {
   }
   let sorted = &names.used()
   Papers.sort(&m.room, &sorted)
+  let kept = Views.drop_repeats(items = sorted, same = (a, b) { a.text == b.text })
   let to = stack(Lists.List(u8))
-  var last: [u8] = ""
-  for one in sorted {
-    if one.text == last { continue }
-    last = one.text
-    m.room.push_all(&to, one.text)
-    m.room.push_all(&to, "\n")
-  }
+  for one in sorted[0..kept] { m.room.push_parts(&to, [one.text, "\n"]) }
   return to.used()
 }
 
@@ -871,12 +867,9 @@ positional fn give_reports(w: &Work, a: &Asked, h: &HttpConnections.Head) -> boo
           // Whoever asks goes on behind the last one that it got, and would never hear of this one.
           unread { return w.fail() }
         }
-        m.room.push_all(&to, "report ")
-        m.room.push_all(&to, number)
-        m.room.push_all(&to, " ")
+        m.room.push_parts(&to, ["report ", number, " "])
         m.room.push_number(&to, length(one))
-        m.room.push_all(&to, "\n")
-        m.room.push_all(&to, one)
+        m.room.push_parts(&to, ["\n", one])
       }
       w.put(plain)
       return w.reply(u32(HttpMessages.Status.ok), to.used())

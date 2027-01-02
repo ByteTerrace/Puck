@@ -5,6 +5,7 @@
 /// [Walker.turn] is in turns, 0 to the north and a quarter to the east, and never wraps, as the turn of a camera.
 module Walkers
 import Halvings
+import Rates
 import Turns
 import Vectors
 
@@ -40,10 +41,6 @@ export struct Wish {
 /// One tick: the walker, and the way that it wants to go in it.
 export struct Step { walker: Walker way: fixed64x2 }
 
-fn ticks_of(seconds: fixed64 in 0..=2, hz: u32 in 1..=most_ticks) -> u32 in 0..=2 * most_ticks {
-  return round(seconds * hz)
-}
-
 /// One tick on.
 export fn step(w: Walker, style: Style, asked: Wish, ticks_per_second: u32 in 1..=most_ticks) -> Step {
   var next = w
@@ -51,8 +48,16 @@ export fn step(w: Walker, style: Style, asked: Wish, ticks_per_second: u32 in 1.
   let holds = asked.holds
   let pushes = wish != (0, 0)
   let speed = Vectors.magnitude(v = w.velocity)
-  let skids = ticks_of(seconds = style.skid, hz = ticks_per_second)
-  let spins = ticks_of(seconds = style.spin, hz = ticks_per_second)
+  let skids: u32 in 0..=2 * most_ticks = clamp(
+    Rates.ticks(seconds = style.skid, hz = ticks_per_second),
+    0,
+    2 * most_ticks,
+  )
+  let spins: u32 in 0..=2 * most_ticks = clamp(
+    Rates.ticks(seconds = style.spin, hz = ticks_per_second),
+    0,
+    2 * most_ticks,
+  )
   let off = if let to = Turns.along(way = wish) then Turns.nearest(from = w.turn, to = to) else 0fixed64
 
   if not holds or asked.target != none { next.around = 0 }

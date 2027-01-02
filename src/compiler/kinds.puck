@@ -146,6 +146,9 @@ export fn is_float(of: Kind) -> bool { return of.sort() == .floating }
 /// The bits of a lane of [of]: 1 for `bool`.
 export fn width(of: Kind) -> u32 in 0..=256 { return if of == .bool then 1 else 8 * of.bytes() }
 
+/// The words of a processor that hold a lane of [of]: 2 for one of 16 bytes, else 1.
+export fn lane_words(of: Kind) -> u32 in 1..=2 { return if of.bytes() == 16 then 2 else 1 }
+
 /// Whether the highest bit of a number of [of] is its sign.
 export fn has_sign(of: Kind) -> bool {
   let sort = of.sort()

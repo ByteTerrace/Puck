@@ -3,6 +3,7 @@
 /// script come from Pango, which draws into a mask by Cairo, and pads from [LinuxGamepads].
 ///
 module Faces
+import Bits
 import Devices
 import Durations
 import GamepadSources
@@ -430,9 +431,7 @@ positional fn tell(ring: &Devices.Ring, kind: Devices.Kind, code: u16, value: i3
 }
 
 positional fn spot(x: i32, y: i32) -> i32 {
-  let low: u32 = wrap(x)
-  let high: u32 = wrap(y)
-  return wrap((low & 0xFFFF) | ((high & 0xFFFF) << 16))
+  return wrap(Bits.halves(low = wrap(x), high = wrap(y)))
 }
 
 positional unsafe fn heard(f: &Face, ring: &Devices.Ring, e: ptr) {
@@ -974,7 +973,7 @@ unsafe fn choose_file(given: ptr) -> u32 {
     // The first line that is a path, for these programs also tell what they do not like.
     var from: u64 = 0
     while from < got bound 4096 {
-      let end = from + Texts.end_of_part(g.bytes[from..got], '\n')
+      let end = Texts.line_end(g.bytes[0..got], from)
       if g.bytes[from] == '/' {
         let long = u32(min(sat(end - from), 4095))
         for i in 0..long { g.bytes[i] = g.bytes[from + i] }

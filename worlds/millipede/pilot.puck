@@ -107,8 +107,8 @@ export positional fn drive(pilot: &Pilot, land: &Land.Land, train: &Convoy.Train
   let clear: fixed64 = if is_car then 11 else 34
   let toward = Flat.unit(off)
   let side: fixed64 = if Vectors.cross(a = out, b = toward) > 0 then 1 else -1
-  let to = at - Flat.right(toward) * (side * clear)
-  let want = if not is_car and far < clear + 6 then -Flat.right(toward) * side else Flat.unit(to - here)
+  let to = at - Vectors.quarter_turn(v = toward) * (side * clear)
+  let want = if not is_car and far < clear + 6 then -Vectors.quarter_turn(v = toward) * side else Flat.unit(to - here)
   // Of some ways it takes the one that is near to where it wants, not steep, and free of sleepers.
   let level = Dunes.hills(train.seed, here)
   var best: fixed64 = -1000
@@ -116,7 +116,7 @@ export positional fn drive(pilot: &Pilot, land: &Land.Land, train: &Convoy.Train
   if far > 45 {
     for i in 0..9 {
       let turn: fixed64 = (fixed64(i) - 4) * 0.35
-      let way_on = Flat.unit(want + Flat.right(want) * turn)
+      let way_on = Flat.unit(want + Vectors.quarter_turn(v = want) * turn)
       let climb = max(
         abs(Dunes.hills(train.seed, here + way_on * 22) - level) / 22,
         abs(Dunes.hills(train.seed, here + way_on * 48) - level) / 48,
@@ -126,7 +126,7 @@ export positional fn drive(pilot: &Pilot, land: &Land.Land, train: &Convoy.Train
         let to_it = land.sleepers[a].at - here
         let ahead = Vectors.dot(a = to_it, b = way_on)
         if land.sleepers[a].is_awake or ahead < -10 or ahead > 90 { continue }
-        if abs(Vectors.dot(a = to_it, b = Flat.right(way_on))) < 26 { good = good - 3 }
+        if abs(Vectors.dot(a = to_it, b = Vectors.quarter_turn(v = way_on))) < 26 { good = good - 3 }
       }
       // A car that nobody asked for would come along, too.
       for c in 1..Convoy.most {
@@ -134,7 +134,9 @@ export positional fn drive(pilot: &Pilot, land: &Land.Land, train: &Convoy.Train
         if (is_car and c == pilot.car) or mood == .coupled or mood == .sulks { continue }
         let to_it = train.cars[c].at - here
         let ahead = Vectors.dot(a = to_it, b = way_on)
-        if ahead > 0 and ahead < 110 and abs(Vectors.dot(a = to_it, b = Flat.right(way_on))) < 32 { good = good - 1 }
+        if ahead > 0 and ahead < 110 and abs(Vectors.dot(a = to_it, b = Vectors.quarter_turn(v = way_on))) < 32 {
+          good = good - 1
+        }
       }
       if good > best { best = good chosen = way_on }
     }

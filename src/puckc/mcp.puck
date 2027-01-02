@@ -28,7 +28,7 @@ const server: [u8] = "{\"name\":\"puck\",\"title\":\"Puck\",\"version\":\"2\"}"
 const instructions_heard: u64 = 512
 const instructions: [u8] = "Does what `puckc` does with Puck code, and runs Puck worlds. Code: `ask` (what a name is, who uses it, its `source`), `edit` (declarations by name), `rename`, `check`, and `puckc` for any other command. Each names the `folder` that it works in. Worlds: `start` your own (headless, away from the user's devices), `describe` what they export, `exec` lines at them, `capture` a picture, `stop`. An answer `pending` has an `operation`: call `wait` with it, never ask again. A line is Puck: `Boats.hold` reads a field, `tide.cast(size = 20)` calls an export, `wait 10`, `at(600, <line>)`, `pause`, `resume`, `step(3)`, `log(20)`. Send a sequence in one `exec`: its lines run on successive ticks."
 
-example { Texts.find(text = instructions[0..instructions_heard], part = "never ask again.") != none }
+example { Texts.contains(text = instructions[0..instructions_heard], part = "never ask again.") }
 
 /// What a message is.
 export enum Kind: u8 {
@@ -142,14 +142,14 @@ example {
   r.open(&arena.source)
   let m = read(&r, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\"}")
   let refused = told(&r, m, "{\n}", "", false)
-  has(refused, "\"id\":4,") and has(refused, "-32603")
+  Texts.contains(text = refused, part = "\"id\":4,") and Texts.contains(text = refused, part = "-32603")
   let small = stack(Arenas.Arena)
   small.over(stack([u8; 512]))
   let little = stack(Supplies.Supply)
   little.open(&small.source)
   let list = read(&little, "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/list\"}")
   let short = answer(&little, list)
-  little.short and has(short, "\"id\":5,") and has(short, "-32603")
+  little.short and Texts.contains(text = short, part = "\"id\":5,") and Texts.contains(text = short, part = "-32603")
   let none_left = read(&little, "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"ping\"}")
   answer(&little, none_left) == unwritten
 }
@@ -754,8 +754,6 @@ example {
 
 // ---- Trials
 
-positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
-
 // Each session reads the whole list, so it stays short.
 const most_listed: u64 = 14000
 
@@ -773,26 +771,32 @@ example {
   )
   first.kind == .request and first.id == "\"a\"" and first.client == "codex-mcp-client" and not first.is_modern
   let opened = answer(&r, first)
-  has(opened, "\"id\":\"a\",\"result\":{\"protocolVersion\":\"2025-06-18\"") and has(opened, "\"tools\":{}")
+  Texts.contains(text = opened, part = "\"id\":\"a\",\"result\":{\"protocolVersion\":\"2025-06-18\"")
+      and Texts.contains(text = opened, part = "\"tools\":{}")
   Json.check(&stack(Json.Reader(text = opened)))
   // A version that nobody knows gets the newest of those with a handshake.
-  has(
-    answer(
+  Texts.contains(
+    text = answer(
       &r,
       read(
         &r,
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2031-01-01\"}}",
       ),
     ),
-    "2025-11-25",
+    part = "2025-11-25",
   )
   read(&r, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}").kind == .notice
   let own = read(&r, listing)
   own.is_modern
   let all = answer(&r, own)
-  has(all, "\"resultType\":\"complete\"") and has(all, "\"ttlMs\"") and has(all, "\"cacheScope\":\"public\"")
-  has(all, "\"required\":[\"lines\"]") and has(all, "\"additionalProperties\":false")
-  has(all, "\"enum\":[\"web\"]") and has(all, "\"enum\":[\"baseline\",\"upper\"]") and has(all, "\"minimum\":1")
+  Texts.contains(text = all, part = "\"resultType\":\"complete\"")
+      and Texts.contains(text = all, part = "\"ttlMs\"")
+      and Texts.contains(text = all, part = "\"cacheScope\":\"public\"")
+  Texts.contains(text = all, part = "\"required\":[\"lines\"]")
+      and Texts.contains(text = all, part = "\"additionalProperties\":false")
+  Texts.contains(text = all, part = "\"enum\":[\"web\"]")
+      and Texts.contains(text = all, part = "\"enum\":[\"baseline\",\"upper\"]")
+      and Texts.contains(text = all, part = "\"minimum\":1")
   Json.check(&stack(Json.Reader(text = all)))
   length(all) < most_listed
 }
@@ -806,14 +810,23 @@ example {
     &r,
     "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"1900-01-01\"}}}",
   )
-  other.kind == .wrong and has(other.fault, "-32022") and has(other.fault, "\"requested\":\"1900-01-01\"")
-  read(&r, "[]").kind == .wrong and has(read(&r, "[]").fault, "-32600")
-  has(read(&r, "{\"jsonrpc\":\"2.0\",\"id\":4}").fault, "\"id\":4,\"error\":{\"code\":-32600")
-  has(read(&r, "{\"id\":4,\"method\":\"ping\"}").fault, "-32600")
-  has(read(&r, "{nothing").fault, "-32700") and has(read(&r, [0xFF, 0xFE]).fault, "UTF-8")
+  other.kind == .wrong
+      and Texts.contains(text = other.fault, part = "-32022")
+      and Texts.contains(text = other.fault, part = "\"requested\":\"1900-01-01\"")
+  read(&r, "[]").kind == .wrong and Texts.contains(text = read(&r, "[]").fault, part = "-32600")
+  Texts.contains(text = read(&r, "{\"jsonrpc\":\"2.0\",\"id\":4}").fault, part = "\"id\":4,\"error\":{\"code\":-32600")
+  Texts.contains(text = read(&r, "{\"id\":4,\"method\":\"ping\"}").fault, part = "-32600")
+  Texts.contains(text = read(&r, "{nothing").fault, part = "-32700")
+      and Texts.contains(text = read(&r, [0xFF, 0xFE]).fault, part = "UTF-8")
   read(&r, "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{}}").kind == .nothing and read(&r, "  ").kind == .nothing
-  has(answer(&r, read(&r, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"resources/list\"}")), "-32601")
-  has(answer(&r, read(&r, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ping\"}")), "\"result\":{}")
+  Texts.contains(
+    text = answer(&r, read(&r, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"resources/list\"}")),
+    part = "-32601",
+  )
+  Texts.contains(
+    text = answer(&r, read(&r, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ping\"}")),
+    part = "\"result\":{}",
+  )
 }
 
 positional fn call(r: &Supplies.Supply, name: [u8], given: [u8]) -> Message {
@@ -837,7 +850,7 @@ example {
   text_given(&r, good, "lines") == "Boats.hold\nwait 3" and number_given(good, "run") == 12
   number_given(good, "wait_ms") == none
   wrong_with(&r, call(&r, "exec", "{\"line\":\"a\"}"), .exec) == "there is no argument `line`; is it `lines`?"
-  has(wrong_with(&r, call(&r, "exec", "{}"), .exec), "`lines` is missing")
+  Texts.contains(text = wrong_with(&r, call(&r, "exec", "{}"), .exec), part = "`lines` is missing")
   wrong_with(
     &r,
     call(&r, "exec", "{\"lines\":\"a\",\"run\":-1}"),
@@ -848,15 +861,22 @@ example {
     call(&r, "exec", "{\"lines\":\"a\",\"run\":1.5}"),
     .exec,
   ) == "`run` takes a whole number from 0 on, not 1.5"
-  has(wrong_with(&r, call(&r, "worlds", "{\"all\":true}"), .worlds), "takes none")
+  Texts.contains(text = wrong_with(&r, call(&r, "worlds", "{\"all\":true}"), .worlds), part = "takes none")
   wrong_with(&r, call(&r, "worlds", "null"), .worlds) == ""
-  has(wrong_with(&r, call(&r, "start", "{\"paths\":[\"a\"],\"window\":\"yes\"}"), .start), "`true` or `false`")
-  has(wrong_with(&r, call(&r, "puckc", "{\"folder\":\".\",\"words\":\"check\"}"), .puckc), "a list of texts")
-  has(
-    wrong_with(&r, call(&r, "puckc", "{\"folder\":\".\",\"words\":[\"check\",\"--links\",7]}"), .puckc),
-    "a list of texts",
+  Texts.contains(
+    text = wrong_with(&r, call(&r, "start", "{\"paths\":[\"a\"],\"window\":\"yes\"}"), .start),
+    part = "`true` or `false`",
   )
-  tool_of(&r, call(&r, "exce", "{}")) == none and has(no_tool(&r, call(&r, "exce", "{}")), "is it `exec`?")
+  Texts.contains(
+    text = wrong_with(&r, call(&r, "puckc", "{\"folder\":\".\",\"words\":\"check\"}"), .puckc),
+    part = "a list of texts",
+  )
+  Texts.contains(
+    text = wrong_with(&r, call(&r, "puckc", "{\"folder\":\".\",\"words\":[\"check\",\"--links\",7]}"), .puckc),
+    part = "a list of texts",
+  )
+  tool_of(&r, call(&r, "exce", "{}")) == none
+      and Texts.contains(text = no_tool(&r, call(&r, "exce", "{}")), part = "is it `exec`?")
 }
 
 positional fn words_said(r: &Supplies.Supply, tool: Tool, name: [u8], given: [u8]) -> [u8] {
@@ -902,7 +922,7 @@ example {
     "edit",
     "{\"folder\":\"a\",\"edits\":\"=== add to Shop\\nfn f() { }\",\"paths\":[\"b\",\"--and\",\"c\"]}",
   ) == "edit|b|--and|c|"
-  has(wrong_with(&r, call(&r, "edit", "{\"folder\":\"a\"}"), .edit), "`edits` is missing")
+  Texts.contains(text = wrong_with(&r, call(&r, "edit", "{\"folder\":\"a\"}"), .edit), part = "`edits` is missing")
   words_said(&r, .check, "check", "{\"folder\":\"a\",\"paths\":[\"--fix\"]}") == "refused"
   words_said(
     &r,
@@ -914,32 +934,42 @@ example {
   words_said(&r, .check, "check", "{\"folder\":\"a\",\"fix\":true,\"paths\":[\"b\"]}") == "check|--json|--fix|b|"
   words_said(&r, .puckc, "puckc", "{\"folder\":\"a\",\"words\":[\"check\",\"--links\"]}") == "check|--links|"
   words_said(&r, .puckc, "puckc", "{\"words\":[\"check\",\"--links\"]}") == "refused"
-  has(
-    wrong_with(&r, call(&r, "ask", "{\"folder\":\"a\",\"name\":\"Lists\",\"code\":true,\"isa\":\"uppr\"}"), .ask),
-    "Try `upper`",
+  Texts.contains(
+    text = wrong_with(
+      &r,
+      call(&r, "ask", "{\"folder\":\"a\",\"name\":\"Lists\",\"code\":true,\"isa\":\"uppr\"}"),
+      .ask,
+    ),
+    part = "Try `upper`",
   )
-  has(
-    wrong_with(&r, call(&r, "check", "{\"folder\":\"a\",\"each\":true,\"fix\":true,\"paths\":[\"b\"]}"), .check),
-    "incompatible options",
+  Texts.contains(
+    text = wrong_with(&r, call(&r, "check", "{\"folder\":\"a\",\"each\":true,\"fix\":true,\"paths\":[\"b\"]}"), .check),
+    part = "incompatible options",
   )
-  has(
-    wrong_with(&r, call(&r, "check", "{\"folder\":\"a\",\"platform\":\"linux\",\"paths\":[\"b\"]}"), .check),
-    "invalid value",
+  Texts.contains(
+    text = wrong_with(&r, call(&r, "check", "{\"folder\":\"a\",\"platform\":\"linux\",\"paths\":[\"b\"]}"), .check),
+    part = "invalid value",
   )
-  has(wrong_with(&r, call(&r, "check", "{\"folder\":\"a\"}"), .check), "supply paths")
-  has(wrong_with(&r, call(&r, "start", "{\"paths\":[]}"), .start), "at least one")
-  has(wrong_with(&r, call(&r, "start", "{\"paths\":[\"a\"],\"seed\":\"gg\"}"), .start), "hexadecimal")
-  has(wrong_with(&r, call(&r, "capture", "{\"tick\":0}"), .capture), "from 1 on")
-  has(
-    wrong_with(&r, call(&r, "puckc", "{\"folder\":\"a\",\"words\":[\"format\",\"--bogus\",\"a\"]}"), .puckc),
-    "unknown option",
+  Texts.contains(text = wrong_with(&r, call(&r, "check", "{\"folder\":\"a\"}"), .check), part = "supply paths")
+  Texts.contains(text = wrong_with(&r, call(&r, "start", "{\"paths\":[]}"), .start), part = "at least one")
+  Texts.contains(
+    text = wrong_with(&r, call(&r, "start", "{\"paths\":[\"a\"],\"seed\":\"gg\"}"), .start),
+    part = "hexadecimal",
   )
-  has(wrong_with(&r, call(&r, "puckc", "{\"folder\":\"a\",\"words\":[\"links\"]}"), .puckc), "unknown command")
-  has(
-    wrong_with(&r, call(&r, "puckc", "{\"folder\":\"a\",\"words\":[\"run\",\"--end\",\"wide\"]}"), .puckc),
-    "unknown option",
+  Texts.contains(text = wrong_with(&r, call(&r, "capture", "{\"tick\":0}"), .capture), part = "from 1 on")
+  Texts.contains(
+    text = wrong_with(&r, call(&r, "puckc", "{\"folder\":\"a\",\"words\":[\"format\",\"--bogus\",\"a\"]}"), .puckc),
+    part = "unknown option",
   )
-  has(wrong_with(&r, call(&r, "start", "{\"paths\":[\"--and\"]}"), .start), "named argument")
+  Texts.contains(
+    text = wrong_with(&r, call(&r, "puckc", "{\"folder\":\"a\",\"words\":[\"links\"]}"), .puckc),
+    part = "unknown command",
+  )
+  Texts.contains(
+    text = wrong_with(&r, call(&r, "puckc", "{\"folder\":\"a\",\"words\":[\"run\",\"--end\",\"wide\"]}"), .puckc),
+    part = "unknown option",
+  )
+  Texts.contains(text = wrong_with(&r, call(&r, "start", "{\"paths\":[\"--and\"]}"), .start), part = "named argument")
   words_said(&r, .puckc, "puckc", "{\"folder\":\"a\",\"words\":[\"run\",\"-h\"]}") == "help|run|"
   words_said(&r, .check, "check", "{\"folder\":\"a\",\"links\":true}") == "check|--links|"
   words_said(&r, .check, "check", "{\"folder\":\"a\",\"links\":true,\"fix\":true}") == "refused"

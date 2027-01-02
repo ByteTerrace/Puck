@@ -16,7 +16,6 @@ import Callorder
 import Core
 import Desks
 import Grammar
-import Growable
 import Kinds
 import Modules
 import Opens
@@ -422,8 +421,7 @@ positional fn called(m: &Modules.Module, body: &Core.Body, step: Core.Step, nth:
 }
 
 positional fn remember(desk: &Desks.Desk, all: &Sets.Set(u32), type: u32) {
-  if desk.row(type).payloads == 0 or desk.room.short { return }
-  if Growable.add(to = &all, key = type, from = &desk.room.from) == none { desk.room.mark_short() }
+  if desk.row(type).payloads != 0 { desk.room.add_key(&all, type) }
 }
 
 /// A bit says whether an enum must hold a type, but not how many times. Keep the open types that need measuring until a

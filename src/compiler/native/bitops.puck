@@ -118,7 +118,7 @@ positional fn ones_at(w: &Work, c: &Lir.Code, k: u32) -> Ones? {
   }
   if i.op != .shift or i.member != 1 or not a.is_immediate() { return none }
   let ones = a.immediate() & all
-  if ones == 0 or ones & wrap(ones + 1) != 0 { return none }
+  if ones == 0 or not Bits.is_low_mask(x = ones) { return none }
   let inner = only(&w, &c, k, b) else { return none }
   let less = c.instruction(inner)
   let count = c.operand(less, 1)
@@ -245,7 +245,7 @@ positional fn bits_of_and(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32
     // A field of a number: `bextr` takes the place of a shift and an `and` that holds its mask in 4 bytes or more.
     // Behind the shift `movzx` or `mov` takes a field of 1, 2 or 4 bytes.
     if mask >= least_field
-        and mask & wrap(mask + 1) == 0
+        and Bits.is_low_mask(x = mask)
         and mask != 0xFF
         and mask != 0xFFFF
         and mask != most_short_mask

@@ -14,7 +14,6 @@
 /// have their room before.
 module JsonSupplies
 import Arenas
-import Growable
 import Json
 import JsonCodecs
 import Lists
@@ -158,8 +157,7 @@ export positional fn put_in(
   value: V,
   more: &Supplies.Supply,
 ) where K in zeroed, V in zeroed {
-  if into.put(key = key, value = value) { return }
-  if more.short or not Growable.put(into = &into, key = key, value = value, from = &more.from) { more.mark_short() }
+  if not into.put(key = key, value = value) { more.put_key(&into, key, value) }
 }
 
 /// Returns [value] as a text in memory of [more], with [indent] blanks for each level or in one line for 0, or `none`

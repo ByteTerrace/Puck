@@ -7,6 +7,7 @@ module Thunks
 import Arenas
 import Assembler
 import ByteWords
+import Chips
 import Conventions
 import Handmade
 import Instructions
@@ -59,14 +60,10 @@ positional fn spot(place: Operations.Place, inside: bool) -> Notes.Spot {
 }
 
 // Gives the slots of [places] on the stack that a call takes.
-positional fn stacked(places: [Operations.Place]) -> u32 in 0..=most {
-  var count: u32 = 0
-  for p in places { if not p.in_register { count = max(count, sat(p.number + 1)) } }
-  return min(count, most)
-}
+positional fn stacked(places: [Operations.Place]) -> u32 in 0..=most { return min(Operations.stacked(places), most) }
 
 positional fn locate(convention: Pir.Convention, takes: [Kinds.Kind], to: &[Operations.Place]) {
-  let l = stack(Conventions.Locator)
+  let l = stack(Chips.locator(.x64))
   for k in 0..min(length(takes), length(to)) { to[k] = l.take(convention, takes[k]) }
 }
 
@@ -981,7 +978,7 @@ positional fn sim_run(steps: [Instructions.Step], s: &Simulated) -> bool {
       regs[rdx] = s.xcr0 >> 32
     } else if st.map == 1 and st.opcode == 0x01 and st.rm == 1 {
       // xsetbv
-      s.xcr0 = (regs[rax] & 0xFFFFFFFF) | ((regs[rdx] & 0xFFFFFFFF) << 32)
+      s.xcr0 = Integers.u64_of(high = wrap(u32(regs[rdx])), low = wrap(u32(regs[rax])))
     } else if (st.map == 0 and st.opcode == 0x90)
         or (st.map == 1
             and (st.opcode == 0x10

@@ -107,7 +107,7 @@ fn is_windows() -> bool { return Startup.rules() == .windows }
 positional fn kind_from(code: u32) -> SystemErrors.Kind { return SystemErrors.kind_of(code, is_windows()) }
 
 positional fn refused(why: &SystemErrors.Failure, code: u32, path: [u8]) -> bool {
-  why = SystemErrors.Failure(kind = kind_from(code), code = code, is_windows = is_windows(), path = path)
+  why = SystemErrors.of_code(code, is_windows(), path)
   return false
 }
 
@@ -339,6 +339,27 @@ positional fn hears(
   return true
 }
 
+/// How a program of [output] ended, and what it said.
+export struct Said {
+  end: End? = none      /// `none` where [run] returns that.
+  text: [u8] = ""
+}
+
+/// Does [run], and returns what the program wrote to its pipe together with how it ended. [order] says which of output
+/// and errors are a `pipe`: without one [Said.text] is empty. The text has its memory from [room]. Where there is no
+/// [Said.end], it has what came until then, and [why] says what was wrong.
+export positional fn output(
+  order: Order,
+  arguments: [[u8]],
+  within: Within,
+  room: &Supplies.Supply,
+  why: &SystemErrors.Failure,
+) -> Said {
+  let said = stack(Lists.List(u8))
+  let end: End? = run(order, arguments, within, &room, &said, &why)
+  return Said(end = end, text = said.used())
+}
+
 // ---- One that outlives this program
 
 /// Starts [order] with [arguments] so that it goes on when this program ends. It can have no pipe, and has no console
@@ -377,6 +398,12 @@ export positional fn at(number: u32) -> Process? {
   let own = Processes.began(process = number)
   if own.code != 0 { return none }
   return Process(number = number, started = own.value)
+}
+
+/// Returns whether [process] still runs, and not a later one that has its number.
+export positional fn runs(process: Process) -> bool {
+  let now = at(process.number) else { return false }
+  return now == process
 }
 
 /// Ends [process], and nothing that it started. Returns whether it is gone, also if it was before. A later one that has

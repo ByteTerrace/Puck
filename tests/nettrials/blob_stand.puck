@@ -357,47 +357,40 @@ positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool 
     }
   }
   let all = stack(Lists.List(u8))
-  for part in stack([
-    Stands.asked(&t, "sp"),
-    "\n",
-    Stands.asked(&t, "st"),
-    "\n",
-    Stands.asked(&t, "se"),
-    "\n",
-    place,
-    "\n"
-  ]) {
-    j.room.push_all(&all, part)
-  }
+  j.room.push_parts(
+    &all,
+    [Stands.asked(&t, "sp"), "\n", Stands.asked(&t, "st"), "\n", Stands.asked(&t, "se"), "\n", place, "\n"],
+  )
   for name in stack(["skoid", "sktid", "skt", "ske", "sks", "skv", "saoid", "suoid", "scid", "skdutid", "sduoid"]) {
     j.room.push_all(&all, Stands.asked(&t, name))
     j.room.push(&all, '\n')
   }
-  for part in stack([
-    Stands.asked(&t, "sip"),
-    "\n",
-    Stands.asked(&t, "spr"),
-    "\n",
-    Stands.asked(&t, "sv"),
-    "\n",
-    kind,
-    "\n",
-    is_one,
-    "\n",
-    Stands.asked(&t, "ses"),
-    "\n",
-    Stands.asked(&t, "rscc"),
-    "\n",
-    Stands.asked(&t, "rscd"),
-    "\n",
-    Stands.asked(&t, "rsce"),
-    "\n",
-    Stands.asked(&t, "rscl"),
-    "\n",
-    Stands.asked(&t, "rsct")
-  ]) {
-    j.room.push_all(&all, part)
-  }
+  j.room.push_parts(
+    &all,
+    [
+      Stands.asked(&t, "sip"),
+      "\n",
+      Stands.asked(&t, "spr"),
+      "\n",
+      Stands.asked(&t, "sv"),
+      "\n",
+      kind,
+      "\n",
+      is_one,
+      "\n",
+      Stands.asked(&t, "ses"),
+      "\n",
+      Stands.asked(&t, "rscc"),
+      "\n",
+      Stands.asked(&t, "rscd"),
+      "\n",
+      Stands.asked(&t, "rsce"),
+      "\n",
+      Stands.asked(&t, "rscl"),
+      "\n",
+      Stands.asked(&t, "rsct")
+    ],
+  )
   let key = key_for(&t, Stands.asked(&t, "skoid"), Stands.asked(&t, "ske"))
   if Stands.asked(&t, "sig") != sign(&t, key, all.used()) {
     return Stands.refuse_xml(&t, 403, "AuthenticationFailed", "Signature did not match.")
@@ -428,7 +421,7 @@ positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool 
       "This request is not authorized to perform this operation using this source IP.",
     )
   }
-  if Texts.find(text = Stands.asked(&t, "sp"), part = does) == none {
+  if not Texts.contains(text = Stands.asked(&t, "sp"), part = does) {
     return Stands.refuse_xml(
       &t,
       403,

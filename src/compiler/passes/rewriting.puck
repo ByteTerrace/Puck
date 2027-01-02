@@ -446,7 +446,7 @@ positional fn through(w: &Walker, t: &Todo, of: &[Frame], r: u32) {
 positional fn plain(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
   let p = &w.p
   let result = step.results.at
-  let type = (g.body.values[result] else Pir.Value()).type
+  let type = g.body.type_of(result)
   let op = step.op
   if op == .constant {
     set(&g, result, p.constant(type, step.extra.view(g.body.numbers) else []))
@@ -593,7 +593,7 @@ positional fn item(w: &Walker, g: &Frame, step: Pir.Step, reads: [u32], gives_on
   let gives: &[u32] = p.room.zeros(count)
   for k in 0..length(gives) {
     let v = wrap(u32(step.results.at + k))
-    let n = p.given((g.body.values[v] else Pir.Value()).type, p.here, made)
+    let n = p.given(g.body.type_of(v), p.here, made)
     gives[k] = n
     set(&g, v, n)
   }
@@ -667,14 +667,14 @@ positional fn forgets(w: &Walker) {
 positional fn reads_again(w: &Walker, way: Scouting.Write) {
   for k in 0..w.carried.count {
     let kept = w.carried.get(k) else { break }
-    if not reaches(&w, way, kept.base, kept.at, Scouting.bytes_of(kept.type)) { continue }
+    if not reaches(&w, way, kept.base, kept.at, Pir.bytes_of(kept.type)) { continue }
     set_cell(&w, kept.cell, loads(&w, Pir.Step(op = .load), kept.type, kept.base, kept.at, w.p.here))
   }
 }
 
 // Forgets what the write [way] can have changed.
 positional fn drops(w: &Walker, way: Scouting.Write) {
-  let _ = w.held.remove_where((one) { reaches(&w, way, one.base, one.at, Scouting.bytes_of(one.type)) })
+  let _ = w.held.remove_where((one) { reaches(&w, way, one.base, one.at, Pir.bytes_of(one.type)) })
 }
 
 positional fn hold(w: &Walker, base: u32, at: i64, type: Pir.Type, value: u32, item: u32) {
@@ -723,12 +723,11 @@ positional fn load(w: &Walker, g: &Frame, step: Pir.Step, type: Pir.Type, addres
   for k in 0..w.held.count {
     let one = &w.held.used()[k] else { break }
     if one.base == place.base and one.at == by and one.type == type { return p.stand(one.value) }
-    if one.item != nowhere
-        and meets(&w, one.base, one.at, Scouting.bytes_of(one.type), place.base, by, Scouting.bytes_of(type)) {
+    if one.item != nowhere and meets(&w, one.base, one.at, Pir.bytes_of(one.type), place.base, by, Pir.bytes_of(type)) {
       one.item = nowhere
     }
   }
-  let value = loads(&w, step, type, place.base, by, in_front(&w, place.base, by, Scouting.bytes_of(type)))
+  let value = loads(&w, step, type, place.base, by, in_front(&w, place.base, by, Pir.bytes_of(type)))
   hold(&w, place.base, by, type, value, nowhere)
   return value
 }
@@ -760,13 +759,13 @@ positional fn store(w: &Walker, g: &Frame, step: Pir.Step, value: u32, address: 
   let place = Folds.place(&p, address)
   let by: i64 = wrap(place.at + step.number)
   let type = p.type(plain)
-  let bytes = Scouting.bytes_of(type)
+  let bytes = Pir.bytes_of(type)
   for k in 0..w.held.count {
     let one = w.held.get(k) else { break }
     if one.base != place.base or one.at != by { continue }
     // What lies there already is not written again, and what nobody read was written for nothing.
     if one.type == type and p.stand(one.value) == plain { return }
-    if one.item != nowhere and one.still == w.still and Scouting.bytes_of(one.type) == bytes {
+    if one.item != nowhere and one.still == w.still and Pir.bytes_of(one.type) == bytes {
       if let before = &p.items.used()[one.item] { if before.region == p.here { before.is_gone = true } }
     }
   }
@@ -1595,7 +1594,7 @@ positional fn core(g: &Frame, v: u32) -> u32 {
     let step = g.body.steps[value.step] else { return at }
     if step.op != .prove and step.op != .convert { return at }
     let from = Pir.reads(of = &g.body, step = step)[0] else { return at }
-    let had = (g.body.values[from] else Pir.Value()).type
+    let had = g.body.type_of(from)
     if had.kind == .ptr or not had.kind.is_integer() or had.lanes != 1 { return at }
     at = from
   }
@@ -2226,7 +2225,7 @@ positional fn hands_on_some(w: &Walker, g: &Frame, r: u32, param: u32, next: u32
     v = gives[v - made.results.at] else { return false }
   }
   if v == param { return true }
-  let type = (g.body.values[v] else Pir.Value()).type
+  let type = g.body.type_of(v)
   if type.lanes != 1 or not type.kind.is_integer() or type.kind.is_signed() { return false }
   for term in terms.used() {
     let made = maker(&g, term)
@@ -2284,8 +2283,8 @@ positional fn carries(w: &Walker, g: &Frame, r: u32, region: Pir.Region, ways: W
     let base = outside(&g, from.base, r)
     if not from.is_fixed or base == nowhere { continue }
     let value = if op == .load then step.results.at else (reads[0] else nowhere)
-    let type = (g.body.values[value] else Pir.Value()).type
-    let bytes = Scouting.bytes_of(type)
+    let type = g.body.type_of(value)
+    let bytes = Pir.bytes_of(type)
     let place = Folds.place(&p, base)
     let by: i64 = wrap(place.at + from.at + step.number)
     if bytes == 0 or any(for had in to.used() { had.base == place.base and had.at == by }) { continue }
@@ -2357,7 +2356,7 @@ positional fn limits(w: &Walker, g: &Frame, r: u32, n: u32, start: u32, by: Coun
         else Folds.two(&p, test, .proved, bool_type, end, start)
     if not p.is_truth(is_before, true) { return }
   }
-  let ends = if end != nowhere then p.node(end).range else Pools.full((g.body.values[by.end] else Pir.Value()).type)
+  let ends = if end != nowhere then p.node(end).range else Pools.full(g.body.type_of(by.end))
   if not ends.is_known { return }
   if by.is_up {
     let last = if by.inclusive then ends.high else sat(ends.high - 1)
@@ -2463,7 +2462,7 @@ positional fn waits(w: &Walker, g: &Frame, r: u32, region: Pir.Region) -> bool {
       continue
     }
     let maker = g.body.steps[value.step] else { return true }
-    for n in Pir.reads(of = &g.body, step = maker) { w.p.room.push(&open, n) }
+    w.p.room.push_all(&open, Pir.reads(of = &g.body, step = maker))
     if maker.op != .branch { continue }
     for side in 0..2 {
       let inner = g.body.regions[if side == 0 then maker.region else maker.other] else { continue }
@@ -2506,7 +2505,7 @@ positional fn is_worked_out(w: &Walker, g: &Frame, step: Pir.Step) -> bool {
   let results: &[u32] = p.room.zeros(step.results.count)
   var at: u64 = 0
   for k in 0..length(results) {
-    let type = (g.body.values[u64(step.results.at) + k] else Pir.Value()).type
+    let type = g.body.type_of(wrap(u64(step.results.at) + k))
     let lanes = gives[at..at + max(type.lanes, 1)] else { return false }
     results[k] = if type.kind == .ptr then place_known(&w, lanes[0] else 0) else p.constant(type, lanes)
     if results[k] == nowhere { return false }

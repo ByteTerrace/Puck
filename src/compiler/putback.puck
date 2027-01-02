@@ -26,7 +26,7 @@ export positional fn end_early(c: &Edited.Code, to: &Edited.Written, m: &Pir.Mod
     c.read(&body)
     Regions.carry(&c)
     Loops.share(&c)
-    Loops.unroll(&c, false)
+    Loops.unroll(&c)
     if Loops.leave(&c) and not c.is_short() { write(&c, &to, &m, k) }
   }
 }

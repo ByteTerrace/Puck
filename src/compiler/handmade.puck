@@ -4,6 +4,7 @@
 module Handmade
 import Arenas
 import Assembler
+import Bits
 import Instructions
 import Jumps
 import Lists
@@ -66,12 +67,12 @@ export struct Walk {
   cramped: bool        /// Whether moves need room in the frame that is not there.
 }
 
-const push: u16 = Instructions.named("push").row
-const pop: u16 = Instructions.named("pop").row
-const ret: u16 = Instructions.named("ret").row
-const test: u16 = Instructions.named("test").row
-const lea: u16 = Instructions.named("lea").row
-const add: u16 = Instructions.named("add").row
+const push: u16 = Instructions.row_of("push")
+const pop: u16 = Instructions.row_of("pop")
+const ret: u16 = Instructions.row_of("ret")
+const test: u16 = Instructions.row_of("test")
+const lea: u16 = Instructions.row_of("lea")
+const add: u16 = Instructions.row_of("add")
 const with_subtract: u8 = 5
 const with_compare: u8 = 7
 const rsp: u8 = 4
@@ -113,7 +114,7 @@ positional fn list_steps(k: &Walk) {
   let supply = &k.notes.supply
   supply.push(&k.steps, Unwinding.Step(register = rbp))
   supply.push(&k.steps, Unwinding.Step(does = .base))
-  for r: u8 in 0..16 { if (k.saved >> r) & 1 != 0 { supply.push(&k.steps, Unwinding.Step(register = r)) } }
+  Bits.each(of = k.saved & 0xFFFF, do = (r) { supply.push(&k.steps, Unwinding.Step(register = wrap(r))) })
   if k.room > 0 { supply.push(&k.steps, Unwinding.Step(does = .room, bytes = k.room)) }
 }
 

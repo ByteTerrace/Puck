@@ -347,12 +347,6 @@ positional fn by_note(n: &Notes.Notes) {
   n.supply.sort(items = n.outside.used(), less = (a, b) { a.note < b.note })
 }
 
-// A note that works on two registers.
-positional fn on(name: [u8], a: u8, b: u8) -> Assembler.Note {
-  let own = Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)
-  return Assembler.Note(row = own.row, member = own.member, size = 8, a = a, b = b, count = 2)
-}
-
 // A loop with a jump through a table of two ways. The first one jumps to the end of the loop, and the second one too,
 // or it [runs] into that. With [checked] the head asks first whether to leave, as that of a loop with a bound does. With
 // [asked] it asks for a way ahead of the table, which jumps to the end of the loop on its own. With [guarded] a check
@@ -372,25 +366,25 @@ positional fn two_ways(n: &Notes.Notes, runs: bool, checked: bool, asked: bool, 
   if asked {
     let past = n.new_label()
     n.jump_if_so(.unequal, past)
-    n.add(on("add", 3, 1))
+    n.add(Notes.on_two("add", 3, 1))
     n.jump(end)
     n.bind(past, 0)
   }
   n.reach_table(0)
-  n.add(on("mov", 3, 2))
+  n.add(Notes.on_two("mov", 3, 2))
   n.put(Notes.jump_always, 8, 1, 3, 0)
   n.mark(.missed, 9)
   for k in 0..2 { n.may_go(ways[k], 0, k, 0, k == 1) }
   for k in 0..2 {
     n.bind(ways[k], 0)
-    n.add(on("add", 1, k))
+    n.add(Notes.on_two("add", 1, k))
     if k == 0 or not runs { n.jump(end) }
   }
   if not runs { n.put(ret, 4, 0, 0, 0) }
   n.bind(end, 0)
   let out = n.new_label()
   if guarded { n.jump_if_so(.above, out) }
-  n.add(on("cmp", 1, 2))
+  n.add(Notes.on_two("cmp", 1, 2))
   n.jump_if_so(.below, head)
   if guarded { n.jump(out) } else { n.put(ret, 4, 0, 0, 0) }
   if guarded {
@@ -399,7 +393,7 @@ positional fn two_ways(n: &Notes.Notes, runs: bool, checked: bool, asked: bool, 
   }
   n.gather()
 }
-const ret: u16 = (Instructions.find(name = "ret") else Instructions.Named(row = Instructions.no_row, member = 0)).row
+const ret: u16 = Instructions.row_of("ret")
 
 positional fn note(notes: [Assembler.Note], at: u64) -> Assembler.Note { return notes[at] else Assembler.Note() }
 
@@ -421,9 +415,9 @@ example {
     if not made or jumps_through(notes) != 2 { return false }
     // The copy: cmp, jae out, mov, jmp and its two ways.
     let at = first(for one in n.marks.used() where one.mark == .again { one.note }) else { return false }
-    if note(notes, u64(at)) != on("cmp", 1, 2) or note(notes, u64(at) + 1).what != .jump { return false }
+    if note(notes, u64(at)) != Notes.on_two("cmp", 1, 2) or note(notes, u64(at) + 1).what != .jump { return false }
     if note(notes, u64(at) + 1).member != u8(Notes.Condition.above_or_equal)
-        or note(notes, u64(at) + 2) != on("mov", 3, 2) {
+        or note(notes, u64(at) + 2) != Notes.on_two("mov", 3, 2) {
       return false
     }
     // It leaves the loop to what stands behind that, reads the same table, and is said to be the same step.

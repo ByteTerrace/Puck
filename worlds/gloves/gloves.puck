@@ -31,6 +31,7 @@ import Controls
 import PlayerDevices
 import Haptics
 import Gamepads
+import Quads
 import Glyphs
 import GamepadModels
 import Texts
@@ -646,7 +647,6 @@ fn reach(size: float32x2) -> float32x2 {
   let step = min(0.1142857, 0.1739130 * size.y / size.x) * 0.44
   return (step, step * size.x / size.y)
 }
-const corners: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
 
 // Four belts, the gate and a strip of paper coming out below.
 const paper: float32x3 = (0.98, 0.83, 0.54)
@@ -660,7 +660,7 @@ fn tint(k: u32) -> float32x3 {
 pass belts: graphics(screen, clear = (0.009, 0.015, 0.036, 1)) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, k: u32) {
     if u32(latest(views)) & 1 != 0 { return (hidden, (0, 0), 0) }
-    let p = corners[i]
+    let p = Quads.corner(i)
     if n == 4 and u32(latest(views)) & 8 != 0 { return (hidden, (0, 0), 0) }
     if n == 4 { return (((0, 0.75) + p * (0.82, 0.099), 0, 1), p, 4) }
     return (((0, -0.435 + float32(n) * 0.29) + p * (0.86, 0.127), 0, 1), p, u32(n))
@@ -690,7 +690,7 @@ pass belts: graphics(screen, clear = (0.009, 0.015, 0.036, 1)) {
 pass sorts: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, k: u32) {
     if u32(latest(views)) & 1 != 0 { return (hidden, (0, 0), 0) }
-    let p = corners[i]
+    let p = Quads.corner(i)
     let x = 0.086 + (float32(latest(beat)) - 36) * 0.018
     let y = -0.435 + float32(n) * 0.29
     return (((x, y) + p * (0.068, 0.12), 0, 1), p, u32(n))
@@ -711,7 +711,7 @@ pass sorts: graphics(screen, blend = over) {
 pass tray: graphics(screen) {
   vertex(i: vertex_index) -> position {
     if u32(latest(views)) & 8 == 0 { return hidden }
-    return ((corners[i] * (0.37, 0.16) + (0, 0.80), 0, 1))
+    return ((Quads.corner(i) * (0.37, 0.16) + (0, 0.80), 0, 1))
   }
   fragment -> color0 { (black, 1) }
   draw 6
@@ -724,8 +724,12 @@ pass buttons: graphics(screen) {
     }
     let scale: float32 = if u32(latest(views)) & 10 == 0 then 1 else 0.64
     return (
-      (scale * (place(k = n / 32, nth = n % 32, size = screen_size) + corners[i] * reach(size = screen_size)), 0, 1),
-      corners[i],
+      (
+        scale * (place(k = n / 32, nth = n % 32, size = screen_size) + Quads.corner(i) * reach(size = screen_size)),
+        0,
+        1
+      ),
+      Quads.corner(i),
       n
     )
   }
@@ -765,12 +769,13 @@ pass sticks: graphics(screen, blend = over) {
     let dot = middle + held * unit * 0.9
     let bar = row + (unit.x * (13 + right * 3), 0)
     let finger = row + ((shown(seen[k].touch) - (0.5, 0.5)) * (4, 2) + (22, 0)) * unit
-    let to = if part < 2 then middle + corners[i] * unit * 1.1
-        else if part < 4 then dot + corners[i] * unit * 0.35
-        else if part < 6 then bar + (corners[i].x * 0.9, 1 - (corners[i].y * 0.5 + 0.5) * 2 * max(far, 0.04)) * unit
-        else finger + corners[i] * unit * (if part == 6 and shown(seen[k].touches) then 0.4 else 0)
+    let to = if part < 2 then middle + Quads.corner(i) * unit * 1.1
+        else if part < 4 then dot + Quads.corner(i) * unit * 0.35
+        else if part < 6
+        then bar + (Quads.corner(i).x * 0.9, 1 - (Quads.corner(i).y * 0.5 + 0.5) * 2 * max(far, 0.04)) * unit
+        else finger + Quads.corner(i) * unit * (if part == 6 and shown(seen[k].touches) then 0.4 else 0)
     let scale: float32 = if u32(latest(views)) & 10 == 0 then 1 else 0.64
-    return ((scale * to, 0, 1), corners[i], part / 2)
+    return ((scale * to, 0, 1), Quads.corner(i), part / 2)
   }
   fragment(at: float32x2, sort: u32) -> color0 {
     let far = sqrt(at.x * at.x + at.y * at.y)
@@ -804,7 +809,7 @@ pass traces: graphics(screen, blend = over) {
           else (0.11, 0.14, 0.18)
       let x = (float32(col) - 127.5) * 0.00625
       let y = -0.93 + float32(k) * 0.074
-      return (((x, y) + corners[i] * (0.003125, 0.031), 0, 1), (colour, 1))
+      return (((x, y) + Quads.corner(i) * (0.003125, 0.031), 0, 1), (colour, 1))
     }
     if flags_now & 4 == 0 { return (hidden, (0, 0, 0, 0)) }
     let dot = u32(n - 1024)
@@ -817,7 +822,7 @@ pass traces: graphics(screen, blend = over) {
     if point == 0 { return (hidden, (0, 0, 0, 0)) }
     let p: float32x2 = (float32(point & 4095), float32((point >> 12) & 4095))
     let bright = 1 - float32(age) / 12
-    let side = corners[i] * (6 + bright * 15) / screen_size
+    let side = Quads.corner(i) * (6 + bright * 15) / screen_size
     let colour = if age == 0 then paper else tint(k = k)
     return ((p * (2 / 4095.0) - (1, 1) + side, 0, 1), (colour * bright, bright))
   }

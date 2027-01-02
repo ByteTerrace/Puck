@@ -8,8 +8,8 @@
 ///
 /// Places in a text are lines and columns from 0, with columns in units of UTF-16.
 module EditorWires
+import ContentFrames
 import EditorTexts
-import HttpMessages
 import Json
 import Parts
 import Texts
@@ -162,9 +162,7 @@ positional fn send(wire: &Wire, method: [u8], id: [u8], params: fn(w: &Json.Writ
 // Puts the message in [Wire.written], which has [bytes] bytes, behind what waits for the server.
 positional fn finish(wire: &Wire, bytes: u64) {
   let head = stack(Texts.Writer(to = stack([u8; 64])))
-  head.write("Content-Length: ")
-  head.write_number(bytes)
-  head.write("\r\n\r\n")
+  ContentFrames.write_head(&head, bytes)
   let front = head.shortened()
   let from = wire.used
   let middle = from + length(front)
@@ -214,29 +212,22 @@ export positional fn receive(wire: &Wire, from: &Texts.Cursor) -> bool {
 
 // Finds a whole message at the front of the bytes that came.
 positional fn find(wire: &Wire) -> bool {
-  match HttpMessages.find_head(wire.received[0..wire.come], most_head) {
+  match ContentFrames.next_message(wire.received[0..wire.come], most_head) {
     incomplete { return false }
-    too_long {
+    too_long, no_length {
       wire.come = 0
       wire.is_torn = true
       return false
     }
-    complete(head) {
-      let fields = wire.received[0..sat(head - 2)] else { return false }
-      let size = (if let said = HttpMessages.field(fields, "Content-Length") then HttpMessages.content_length(said)
-          else none) else {
-        wire.come = 0
-        wire.is_torn = true
-        return false
-      }
-      let end = head + u128(size)
+    message(m) {
+      let end = m.from + u128(m.bytes)
       if end > most_received {
         wire.left_out = sat(u64(end - wire.come))
         wire.come = 0
         return false
       }
       if end > wire.come { return false }
-      wire.start = sat(u32(head))
+      wire.start = sat(u32(m.from))
       wire.end = sat(u32(end))
       return true
     }

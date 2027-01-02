@@ -594,7 +594,7 @@ export positional fn unit_of(r: &Relations, v: u32) -> Edges.End {
   if own.unit != 0 { return r.body.numbers[own.unit] else Edges.of(1) }
   let types = &r.types[0] else { return Edges.of(1) }
   let is = types.row(own.type).is
-  return if is.form == .plain and is.kind.is_fixed() then Edges.power(is.kind.fraction()) else Edges.of(1)
+  return if is.form == .plain then Edges.one_of(is.kind) else Edges.of(1)
 }
 
 /// Adds how far the value [a] is past [b] to [s]. Two that count in different units have no difference, and the sum

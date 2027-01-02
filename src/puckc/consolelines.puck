@@ -382,12 +382,7 @@ positional fn path(r: &Supplies.Supply, s: &Script, tree: &Grammar.Tree, node: u
     if kind == .Select {
       // The name behind the last dot.
       let text = tree.text_of(at)
-      var from = length(text)
-      while from > 0 bound 256 {
-        if not Texts.is_name_byte(c = text[from - 1]) { break }
-        from -= 1
-      }
-      r.push(&back, Valued.Part(name = r.copy(text[from..])))
+      r.push(&back, Valued.Part(name = r.copy(text[Texts.name_start(text, length(text))..])))
     } else if kind == .Element {
       let index = tree.node(inner).next
       let index_text = whole(tree.text_of(index)) else greatest(u64)

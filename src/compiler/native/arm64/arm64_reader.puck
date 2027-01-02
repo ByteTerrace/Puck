@@ -18,6 +18,7 @@ import Arm64Instructions
 import Bits
 import Crcs
 import Texts
+import ByteWords
 
 /// How a call ended. Up to [instruction] the numbers are those of `Faults.Cause`.
 export const returned: u32 = 0
@@ -225,7 +226,7 @@ const v_umaxv: u8 = 179
 
 // What a row on vectors does, beyond those that [class_of] knows by itself.
 positional fn vector_class(name: [u8], operands: [u8]) -> Does {
-  let general = (Texts.find(text = operands, part = "Xn") != none) or (Texts.find(text = operands, part = "Wn") != none)
+  let general = Texts.contains(text = operands, part = "Xn") or Texts.contains(text = operands, part = "Wn")
   if name == "dup" { return if general then .lanes_copy else .unknown }
   if name == "ins" { return if general then .lanes_put else .unknown }
   if name == "umov" or name == "smov" { return .lanes_take }
@@ -268,10 +269,10 @@ positional fn class_of(row: u16) -> Does {
   if name == "not" { return .lanes_not }
   if name == "movi" { return .lanes_number }
   if name == "tbl" and operands == "Vd.b,Tn,Vm.b" { return .lanes_table }
-  if (Texts.find(text = operands, part = "V") != none)
-      or (Texts.find(text = operands, part = "G") != none)
-      or (Texts.find(text = operands, part = "Z") != none)
-      or (Texts.find(text = operands, part = "T") != none) {
+  if Texts.contains(text = operands, part = "V")
+      or Texts.contains(text = operands, part = "G")
+      or Texts.contains(text = operands, part = "Z")
+      or Texts.contains(text = operands, part = "T") {
     return vector_class(name, operands)
   }
   let first = operands[0] else ' '
@@ -299,13 +300,13 @@ positional fn class_of(row: u16) -> Does {
     return .float_move
   }
   if name == "add" or name == "adds" or name == "sub" or name == "subs" {
-    return if (Texts.find(text = operands, part = "Ui") != none) then .sum_number
-        else if (Texts.find(text = operands, part = "Em") != none) then .sum_extended
+    return if Texts.contains(text = operands, part = "Ui") then .sum_number
+        else if Texts.contains(text = operands, part = "Em") then .sum_extended
         else .sum_shifted
   }
   if name == "adc" or name == "adcs" or name == "sbc" or name == "sbcs" { return .sum_carry }
   if name == "and" or name == "orr" or name == "eor" or name == "ands" {
-    return if (Texts.find(text = operands, part = "Ki") != none) then .bits_number else .bits_shifted
+    return if Texts.contains(text = operands, part = "Ki") then .bits_number else .bits_shifted
   }
   if name == "bic" or name == "orn" or name == "eon" or name == "bics" { return .bits_shifted }
   if name == "movn" or name == "movz" or name == "movk" { return .number }
@@ -347,8 +348,7 @@ positional fn class_of(row: u16) -> Does {
   }
   if name == "mrs" or name == "msr" { return .system }
   if name == "stp" or name == "ldp" {
-    return if (Texts.find(text = operands, part = "X") != none) or (Texts.find(text = operands, part = "W") != none)
-        then .pair
+    return if Texts.contains(text = operands, part = "X") or Texts.contains(text = operands, part = "W") then .pair
         else .unknown
   }
   if Texts.starts_with(text = name, front = "ldax")
@@ -361,8 +361,7 @@ positional fn class_of(row: u16) -> Does {
     return .shared
   }
   if Texts.starts_with(text = name, front = "ld") or Texts.starts_with(text = name, front = "st") {
-    return if (Texts.find(text = operands, part = "X") != none) or (Texts.find(text = operands, part = "W") != none)
-        then .move
+    return if Texts.contains(text = operands, part = "X") or Texts.contains(text = operands, part = "W") then .move
         else .unknown
   }
   return .unknown
@@ -421,12 +420,12 @@ positional fn access_of(row: u16) -> Access {
       else if narrow and last == 'w' then 4
       else if moved == 'W' then 4
       else 8
-  a.signed = (Texts.find(text = name, part = "rs") != none)
+  a.signed = Texts.contains(text = name, part = "rs")
   a.scale = digit_behind(operands, '*')
-  a.before = (Texts.find(text = operands, part = "]!") != none)
-  a.after = (Texts.find(text = operands, part = "]+") != none)
-  a.indexed = (Texts.find(text = operands, part = "+m") != none)
-  a.has_sign = (Texts.find(text = operands, part = "I*") != none)
+  a.before = Texts.contains(text = operands, part = "]!")
+  a.after = Texts.contains(text = operands, part = "]+")
+  a.indexed = Texts.contains(text = operands, part = "+m")
+  a.has_sign = Texts.contains(text = operands, part = "I*")
   return a
 }
 
@@ -770,7 +769,8 @@ positional fn shifted(value: u64, how: u32, by: u32, wide: bool) -> u64 {
 // The low 8, 16, 32 or 64 bits of [value] as 64, with zeros above or with their sign, as [option] says.
 positional fn extended(value: u64, option: u32) -> u64 {
   let bits: u32 = 8u32 << (option & 3)
-  return if option & 4 == 0 then value & Bits.low_mask(count = bits) else wrap(Bits.signed(value, bits))
+  if option & 4 == 0 { return value & Bits.low_mask(count = bits) }
+  return wrap(Bits.signed(value, bits))
 }
 
 // Whether the [bytes] at [at] lie in the [count] bytes at [from].
@@ -886,19 +886,6 @@ positional fn field(row: u16, word: u32, letter: u8) -> u32 { return Arm64Instru
 
 // ---- Floating point, of 32 bits and as `FPCR` 0 has it: to the nearest, a NaN of an operand goes on, and no trap.
 
-struct Word { bits: u32 }
-struct Real { value: float32 }
-
-positional fn real(bits: u32) -> float32 {
-  let word = stack(Word(bits = bits))
-  return unsafe { Real(address(word)).value }
-}
-
-positional fn bits_of(value: float32) -> u32 {
-  let one = stack(Real(value = value))
-  return unsafe { Word(address(one)).bits }
-}
-
 const default_nan: u32 = 0x7FC00000
 const quiet: u32 = 0x00400000
 const size_bits: u32 = 0x7FFFFFFF
@@ -942,9 +929,9 @@ positional fn float_two(name: u8, a: u32, b: u32) -> u32 {
     if (a | b) & size_bits == 0 { return if takes_least then a | b else a & b }
     return if is_below(a, b) == takes_least then a else b
   }
-  let x = real(a)
-  let y = real(b)
-  let made = bits_of(
+  let x = float32_from_raw(a)
+  let y = float32_from_raw(b)
+  let made = raw(
     if name == n_fadd then x + y else if name == n_fsub then x - y else if name == n_fmul then x * y else x / y,
   )
   return if is_nan(made) then default_nan else made
@@ -984,7 +971,7 @@ positional fn float_one(name: u8, a: u32) -> u32 {
   if is_nan(a) { return a | quiet }
   if name == n_fsqrt {
     if a >> 31 == 1 and a & size_bits != 0 { return default_nan }
-    return bits_of(sqrt(real(a)))
+    return raw(sqrt(float32_from_raw(a)))
   }
   return float_whole(name, a)
 }
@@ -1306,7 +1293,7 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       let bits = width(wide)
       var made: u64 = 0
       if name == n_rbit {
-        made = Bits.reverse(x = a) >> (64 - bits)
+        made = Bits.reverse_low(x = a, count = bits)
       } else if name == n_rev or name == n_rev16 or name == n_rev32 {
         // The bytes of each part of 2, 4 or 8 bytes change places.
         let part: u32 = if name == n_rev16 then 2 else if name == n_rev32 then 4 else bits / 8
@@ -1589,7 +1576,7 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       // The byte stands in two fields, three bits above five (Arm ARM C7.2.204).
       let both = (word >> q_bit) & 1 == 1
       let byte: u64 = u64((field(row, word, 'x') << 5) | field(row, word, 'i')) & 0xFF
-      let every: u64 = wrap(byte * 0x0101010101010101)
+      let every: u64 = wrap(byte * ByteWords.ones)
       s.set_vector(d, every, if both then every else 0)
     }
     lanes_table {
@@ -1964,7 +1951,7 @@ positional fn each_lane(s: &State, name: u8, word: u32, d: u32, n: u32) -> u32 {
         if bits > 32 { return instruction }
         found = if x == 0 then bits else sat(lzcnt(x) - (64 - bits))
       } else {
-        found = Bits.reverse(x = x) >> 56
+        found = Bits.reverse_low(x = x, count = 8)
       }
       set_lane(&made, bits, at, found)
     }
@@ -2157,7 +2144,7 @@ export positional fn explain(c: &Call, w: &Texts.Writer) {
       w.write("a call of a function of the system, which nothing binds here, by ")
     } else {
       w.write("a jump to address 0x")
-      put_address(&w, c.address)
+      w.write_hexadecimal(value = c.address, least = 16)
       w.write(", where no code is, by ")
     }
     put_instruction(&c, &w)
@@ -2166,7 +2153,7 @@ export positional fn explain(c: &Call, w: &Texts.Writer) {
     w.write(if c.writes then " wrote " else " read ")
     w.write_number(c.touched)
     w.write(if c.touched == 1 then " byte at address 0x" else " bytes at address 0x")
-    put_address(&w, c.address)
+    w.write_hexadecimal(value = c.address, least = 16)
     w.write(", which the call was not given")
   } else {
     w.write("an instruction that the ARM64 reader does not run: ")
@@ -2174,18 +2161,12 @@ export positional fn explain(c: &Call, w: &Texts.Writer) {
   }
 }
 
-positional fn put_address(w: &Texts.Writer, value: u64) {
-  let digits = stack([u8; 8])
-  store(u64, digits, bswap(value))
-  w.write_hex(digits)
-}
-
 // Writes the instruction at [Call.at]: its name and operands, its word and where it lies in the code.
 positional fn put_instruction(c: &Call, w: &Texts.Writer) {
   let offset = wrap(c.at - c.text)
   if offset / 4 >= c.count or c.at & 3 != 0 {
     w.write("the instruction at address 0x")
-    put_address(&w, c.at)
+    w.write_hexadecimal(value = c.at, least = 16)
     return
   }
   let word = unsafe { load(u32, view_from_pointer([u8], ptr(c.at), 4)) }
@@ -2197,9 +2178,7 @@ positional fn put_instruction(c: &Call, w: &Texts.Writer) {
     w.write("`, ")
   }
   w.write("word 0x")
-  let digits = stack([u8; 4])
-  store(u32, digits, bswap(word))
-  w.write_hex(digits)
+  w.write_hexadecimal(value = word, least = 8)
   w.write(" at byte ")
   w.write_number(offset)
   w.write(" of the code")

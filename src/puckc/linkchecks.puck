@@ -110,7 +110,7 @@ positional fn check_page(m: &Shell.Shell, j: &Job, path: [u8], text: [u8]) {
       at = l.next
       let target = line[l.from..l.until] else { break }
       // A comment can have code that looks like a link.
-      if is_source and Texts.find(text = target, part = ".md") == none { continue }
+      if is_source and not Texts.contains(text = target, part = ".md") { continue }
       check_link(&m, &j, path, number, target)
     }
   }

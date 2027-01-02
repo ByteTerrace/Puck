@@ -28,6 +28,7 @@ import SiteLines
 import SiteOnboarding
 import Surroundings
 import Texts
+import Urls
 
 // The application of ByteTerrace, its directory, and the right to call its functions as the user. None is a secret.
 const tenant: [u8] = "e09734be-ca09-41ec-b70d-98f5536fb774"
@@ -193,7 +194,7 @@ positional fn leave(j: &Jobs.Job, s: &Session) -> bool {
   tell(.signed_out, "", "")
   let authority = EntraTenants.authority_of(&j, "")
   let query = stack(Lists.List(u8))
-  EntraTokens.put(&j, &query, "post_logout_redirect_uri", s.origin)
+  Urls.push_pair(&j.room, &query, "post_logout_redirect_uri", s.origin)
   let address = j.room.joined([authority, "/", tenant, "/oauth2/v2.0/logout?", query.used()])
   let _ = Surroundings.visit(.leave, address, s.origin, &j.room.zeros(1), 0)
   return true

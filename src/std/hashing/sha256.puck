@@ -247,6 +247,34 @@ property(seed: u64, count: u32 in 0..=longest, cut: u32 in 0..=longest, known: u
   plain == reveal(kept)
 }
 
+/// Feeds the bytes of [number] into [h], the lowest first.
+export fn update_number(h: &Hasher(u8), number: T) where T in u16, u32, u64 {
+  let all = stack([u8; size(T)])
+  store(T, all, number)
+  h.update(all)
+}
+
+/// Feeds the length of [bytes] into [h] as 8 bytes, the lowest first, and then the bytes, so that no two lists of parts
+/// give the same input. An empty part feeds eight zeros.
+export fn update_sized(h: &Hasher(u8), bytes: [u8]) {
+  h.update_number(number = length(bytes))
+  h.update(bytes)
+}
+
+// The length goes in front as 8 bytes, and a number goes in as its bytes, the lowest first.
+example {
+  let row = stack([3u8, 0, 0, 0, 0, 0, 0, 0, 'a', 'b', 'c', 2, 1, 6, 5, 4, 3])
+  let one = stack([u8; digest_bytes])
+  let other = stack([u8; digest_bytes])
+  hash(data = row, out = one)
+  let h = stack(Hasher(u8))
+  h.update_sized("abc")
+  h.update_number(u16(0x0102))
+  h.update_number(u32(0x03040506))
+  h.finish(other)
+  one == other
+}
+
 fn feed(h: &Hasher(B), data: [B], has: fn() -> bool) where B in u8, secret u8 {
   wrap(h.total_bytes += length(data))
   var rest = data

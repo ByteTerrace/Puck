@@ -8,6 +8,7 @@ import Interpreter
 import Framing
 import Lists
 import Memory
+import Multipliers
 import Pcg32
 import Pir
 import PirText
@@ -128,12 +129,11 @@ positional fn put_behind(r: &Supplies.Supply, m: &Pir.Module, before: [u8], to: 
 positional fn last_call(m: &Pir.Module, f: u32, to: u32) -> u32 {
   let block = m.functions.get(f) else Pir.Function()
   let symbol = (m.functions.get(to) else Pir.Function()).name
-  var at: u32 = nowhere
-  for k in 0..block.steps.count {
-    let step = m.steps.used()[u64(block.steps.at) + k] else { break }
-    if step.op == .call and step.symbol == symbol { at = wrap(u32(k)) }
+  let steps = (m.steps.used()[u64(block.steps.at)..] else [])[0..block.steps.count] else []
+  let at = Views.last_position(items = steps, matches = (step) { step.op == .call and step.symbol == symbol }) else {
+    return nowhere
   }
-  return at
+  return wrap(u32(at))
 }
 
 // Runs the block [f] in [run] from the numbers [now] on until it comes to its step [last], a call of a function that
@@ -291,7 +291,7 @@ positional fn draws_of(name: [u8], seed: u64) -> Pcg32.Stream {
   Sha256.hash(data = name, out = digest)
   let d = stack(Pcg32.stream(seed = load(u64, digest), id = 1))
   if seed != 0 {
-    d.state = wrap(d.state + wrap(seed * 0x9E3779B97F4A7C15))
+    d.state = wrap(d.state + wrap(seed * Multipliers.golden))
     let _ = d.next()
   }
   return d

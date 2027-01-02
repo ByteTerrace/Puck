@@ -66,7 +66,7 @@ unsafe fn read_some(given: ptr) -> u32 {
   let hand = &view_from_pointer(&[Hand], given, 1)[0]
   let s = &view_from_pointer(&[Shared], hand.shared, 1)[0]
   let main = &view_from_pointer(&[Writing.Writer], s.main, 1)[0]
-  let by = &view_from_pointer(&[Pages.System], s.by, 1)[0]
+  let by = &Pages.system_at(u64(s.by))[0]
   let todo = view_from_pointer([Apart], s.todo, min(s.count, most))
   let made = view_from_pointer(&[Made.Made], s.made, min(s.count, most))
   if not hand.kept.open(by = &by, first = first_bytes) or not hand.work.open(by = &by, first = first_bytes) {

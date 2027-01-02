@@ -8,6 +8,8 @@ module Cleaners
 import Echoes
 import Spectra
 import Views
+import Float32
+import Vectors
 
 export const block: u32 = Echoes.block
 const places: u32 = Spectra.places
@@ -73,7 +75,7 @@ export positional fn clean(
     // slowly, and where it is much louder than the quietest somebody speaks and the noise stays as it was.
     if c.count < 100 { c.noise[i] = 1.5 * c.least[i] }
     let rate: float32 = if c.count < 100 or c.smooth[i] > 5.0 * c.least[i] + 0.0000001 then 0.0 else 0.05
-    c.noise[i] = c.noise[i] + rate * (power - c.noise[i])
+    c.noise[i] = Vectors.lerp(a = c.noise[i], b = power, t = rate)
   }
 
   // Where voices are, from 200 Hz to 4 kHz, by bands of nearly equal width for the ear.
@@ -124,9 +126,9 @@ export positional fn clean(
 positional fn rise(t: Spectra.Turns, i: u32 in 0..tail) -> float32 {
   // A quarter of a turn has 256 steps of 1/1024.
   let at = float32(i32(2 * i + 1)) * 0.533333
-  let k = u32(clamp(Spectra.nearest(at - 0.5), 0, 255))
+  let k = u32(clamp(Float32.nearest_bounded(at - 0.5), 0, 255))
   let part = at - float32(i32(k))
-  return t.sin[k] + part * (t.sin[k + 1] - t.sin[k])
+  return Vectors.lerp(a = t.sin[k], b = t.sin[k + 1], t = part)
 }
 
 // Brings the voice to a level of about -20 dB, slowly and only while somebody speaks, and never above the end.
@@ -136,10 +138,10 @@ positional fn bring(c: &Cleaner, wishes: Wishes, to: &[float32; block]) {
   power = power / float32(i32(block))
   // An echo that is still there is no voice to go by.
   if c.speech > 0.5 {
-    c.loud = if c.loud == 0.0 then power else c.loud + 0.02 * (power - c.loud)
+    c.loud = if c.loud == 0.0 then power else Vectors.lerp(a = c.loud, b = power, t = 0.02)
     let wanted = clamp(sqrt(0.01 / (c.loud + 0.0000001)), 0.25, 8.0)
     let step: float32 = if wanted < c.gain then 0.05 else 0.01
-    if wishes.levels { c.gain = c.gain + step * (wanted - c.gain) }
+    if wishes.levels { c.gain = Vectors.lerp(a = c.gain, b = wanted, t = step) }
   }
   if not wishes.levels { c.gain = 1.0 }
   var most: float32 = 0.0

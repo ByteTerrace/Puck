@@ -228,8 +228,8 @@ example {
   let more = stack(Supplies.Supply)
   more.open(&arena.source)
   let line = stack(Lists.List(u8))
-  for _ in 0..63 { more.push(&line, '[') }
-  for _ in 0..63 { more.push(&line, ']') }
+  more.push_repeated(&line, '[', 63)
+  more.push_repeated(&line, ']', 63)
   fits(&more, line.used(), 1) and not fits(&more, line.used(), 2)
   fits(&more, "1", 2) and not fits(&more, "", 1) and not fits(&more, "1\n", 1) and not fits(&more, "\r1", 1)
   read(&more, result(&more, "1", line.used(), .standard) else "", .standard).kind == .result
@@ -434,8 +434,8 @@ example {
   more.open(&arena.source)
   let deep = stack(Lists.List(u8))
   more.push_all(&deep, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"a\",\"params\":")
-  for _ in 0..64 { more.push(&deep, '[') }
-  for _ in 0..64 { more.push(&deep, ']') }
+  more.push_repeated(&deep, '[', 64)
+  more.push_repeated(&deep, ']', 64)
   more.push(&deep, '}')
   let m = read(&more, deep.used(), .standard)
   m.kind == .wrong and m.fault == invalid_request

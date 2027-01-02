@@ -3,6 +3,7 @@
 /// swapchain views and depth images.
 module Device
 import Bytes
+import HostTables
 import Os
 import Refusals
 import Vk
@@ -63,7 +64,7 @@ export fn open(host: Host, d: &Block, os: &[u8; os_room], free: bool) -> Refusal
   d.mode = if free and d.presents_at_once() then .immediate else .fifo
   if free and d.mode == .fifo {
     let line = "this window shows no frame before the display takes it, so frames wait for the display"
-    unsafe { host.log(text = address(line), length = length(line)) }
+    HostTables.say(host, line)
   }
   // What waits for no display has no present to wait for either.
   unsafe {
@@ -196,7 +197,7 @@ fn choose(d: &Block, host: Host) -> bool {
   unsafe { host.log(text = address(d.name), length = Bytes.c_string_length(text = address(d.name), limit = 255)) }
   if fit > 1 {
     let more = "several cards can show the window, and this is the first of the fastest kind"
-    unsafe { host.log(text = address(more), length = length(more)) }
+    HostTables.say(host, more)
   }
   return true
 }

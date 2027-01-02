@@ -36,6 +36,7 @@ import StoredHosts
 import Terminal
 import Texts
 import Views
+import ChannelNames
 
 // Maximum program size (256 MiB) placed or fetched by the launcher.
 const program_most: u64 = 268435456
@@ -257,7 +258,7 @@ fn first_install(alone: bool) -> u32 {
   let channel = Terminal.argument(index = 4, to = stack([u8; path_room])) else { return usage() }
   let digest = Terminal.argument(index = 5, to = stack([u8; path_room])) else { return usage() }
   if not Terminal.take_store(root = store) { return 1 }
-  if not ChannelDownloads.is_server_address(text = server) or not ChannelDownloads.is_channel_name(text = channel) {
+  if not ChannelDownloads.is_server_address(text = server) or not ChannelNames.is_valid(name = channel) {
     return refused(text = "refused: give an IPv4 address and port and a channel of 1 to 32 of a-z, 0-9 and -")
   }
   unsafe { ChannelDownloads.set_server(at = address(server)) }
@@ -283,15 +284,12 @@ fn usage() -> u32 {
 // Writes the directory containing this executable as a NUL-terminated path into [to].
 fn own_directory(to: &[u8; path_room]) -> [u8]? {
   let own = Os.own_path(to = &to) else { return none }
-  for back in 1..length(own) {
-    let at = wrap(length(own) - back)
-    let c = to[at] else { return none }
-    if c == '/' or c == '\\' {
-      to[at] = '\0'
-      return to[0..at]
-    }
-  }
-  return none
+  // A separator that begins the path does not count.
+  let behind = own[1..] else { return none }
+  let last = Views.last_position(items = behind, matches = (c) { c == '/' or c == '\\' }) else { return none }
+  let at = last + 1
+  to[at] = '\0' else { return none }
+  return to[0..at]
 }
 
 // Copies this executable into the store as launcher (Linux) or launcher.exe (Windows).

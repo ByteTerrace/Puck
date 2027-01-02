@@ -192,7 +192,7 @@ fn find(w: &World, parent: u32, text: [u8]) -> u32 in 0..most_names? {
 
 // The folder in which the first name of [node] stands, or [node] itself if it has no name.
 fn above_of(w: &World, node: u32 in 0..most_names) -> u32 in 0..most_names {
-  return first(for one in w.now where one.is_there and one.node == node { one.parent }) else node
+  return first(for i in 0..most_names where w.now[i].is_there and w.now[i].node == node { w.now[i].parent }) else node
 }
 
 // The world that [path] begins with, whose root is [root_bytes] long.

@@ -144,8 +144,7 @@ export positional fn queue(of: &Outbox(N), bytes: [u8]) -> bool where N in 1..=m
   }
   if length(bytes) + 2 > N - of.last or length(bytes) > 65535 { return false }
   let to = &of.bytes[of.last..]
-  to[0] = u8((length(bytes) >> 8) & 255) else { return true }
-  to[1] = u8(length(bytes) & 255) else { return true }
+  Views.write_big_number(to, 0, 2, length(bytes))
   for i in 0..length(bytes) { to[2 + i] = bytes[i] else { return true } }
   of.last = u32(min(of.last + length(bytes) + 2, N))
   return true
@@ -154,12 +153,12 @@ export positional fn queue(of: &Outbox(N), bytes: [u8]) -> bool where N in 1..=m
 // Messages wait in their order, what went makes room, and one that does not fit is refused.
 example {
   let box = stack(Outbox(10))
-  queue(box, "abc") and queue(box, "de") and unsent(box) == "\0\u{3}abc\0\u{2}de" and backlog(box) == 9
-  not queue(box, "f")
-  went(box, 5)
-  queue(box, "gh") and unsent(box) == "\0\u{2}de\0\u{2}gh"
-  went(box, 99)
-  backlog(box) == 0 and unsent(box) == "" and not queue(box, "123456789")
+  queue(&box, "abc") and queue(&box, "de") and unsent(box) == "\0\u{3}abc\0\u{2}de" and backlog(box) == 9
+  not queue(&box, "f")
+  went(&box, 5)
+  queue(&box, "gh") and unsent(box) == "\0\u{2}de\0\u{2}gh"
+  went(&box, 99)
+  backlog(box) == 0 and unsent(box) == "" and not queue(&box, "123456789")
 }
 
 /// The seconds from the start of 1970 to [at], as messages and files have a moment. A clock that stands before that

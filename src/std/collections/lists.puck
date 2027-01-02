@@ -210,6 +210,30 @@ workload(used: u32 in 0..=100, n: u32 in 1..=16) {
   push_all(to = &text, items = stack([u8; 16])[0..n])
 }
 
+/// Appends [item] unless the list already holds an equal element, and returns whether it appended it. This is for a
+/// short list that is used as a set, in the order of first appearance: it looks at each element, by `==`, which the
+/// elements must support in generic code, as with [equals]. Views, such as texts, do not. Use a [Sets] set for many.
+/// `false` says that the element is there, or that it is absent and the list is full. A full list is not changed.
+export fn push_new(to: &List(T), item: T) -> bool extra where T in any {
+  if any(for had in to.used() { had == item }) { return false }
+  return to.push(item)
+}
+
+example {
+  let list = stack(List(memory = stack([u32; 2])))
+  list.push_new(7) and not list.push_new(7) and list.count == 1
+  list.push_new(8) and list.used() == stack([7u32, 8])
+  // Full: the one that is there and the one that does not fit both give `false` and change nothing.
+  not list.push_new(8) and not list.push_new(9) and list.used() == stack([7u32, 8])
+}
+
+// A handful of names or numbers, some of them already there.
+workload(used: u32 in 0..=16, item: u32 in 0..24) {
+  let list = stack(List(memory = stack([u32; 24]), count = used))
+  for i in 0..used { list.set(index = i, item = i) }
+  push_new(to = &list, item = item)
+}
+
 /// Inserts [item] at [index] and shifts later elements one slot to the right, returning `false` without changes if the
 /// list is full or [index] is outside zero through [List.count]. An index equal to [List.count] appends. The cost is
 /// proportional to the number of elements shifted.

@@ -352,7 +352,7 @@ positional fn extend(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
   let a = c.used(i)[0] else { return }
   let to = w.target_over(d, a)
-  let bytes: u8 = if i.number >= 8 then 8 else if i.number >= 4 then 4 else if i.number >= 2 then 2 else 1
+  let bytes = clamp(Bits.floor_power_of_two(x = u8(clamp(i.number, 1, 8))), 1, 8)
   if a.is_immediate() {
     let bits = 8 * u32(bytes)
     let whole: u64 = a.immediate()

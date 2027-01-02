@@ -1036,7 +1036,9 @@ positional fn summed(p: &Pools.Pool, row: &Pools.Node, a: u32, b: u32) -> u32 {
     if op == .divide and x.low >= 0 and x.high < y.low { return zero(&p, type) }
     if op == .bits_and and x.low >= 0 {
       // A mask that takes nothing away.
-      if let mask = p.value(b) { if mask > 0 and ones(mask) == mask and x.high <= mask { return a } }
+      if let mask = p.value(b) {
+        if mask > 0 and Bits.is_low_mask(x = wrap(u128(mask))) and x.high <= mask { return a }
+      }
     }
     if op == .shift_right and x.low >= 0 and y.low == y.high and y.low >= 0 and y.low < 126 {
       if x.high >> y.low == 0 { return zero(&p, type) }

@@ -18,6 +18,7 @@ module PatternTerms
 import Arenas
 import Bits
 import BitWords
+import Integers
 import Memory
 import Sorts
 import Views
@@ -228,7 +229,7 @@ positional fn intern(s: &Store, kind: Kind, a: u32, b: u32, c: u32, count: u32) 
   } else if kind == .letters {
     for w in 0..words { h = hash(s.mask[w], h) }
   } else {
-    h = hash(u64(a) | (u64(b) << 32), h)
+    h = hash(Integers.u64_of(high = b, low = a), h)
     h = hash(u64(c), h)
   }
   let slots = length(s.buckets)
@@ -476,14 +477,7 @@ positional fn order(s: &Store, count: u32) -> u32 {
     s.full = .terms
     return 0
   }
-  var kept: u32 = 0
-  for i in 0..count {
-    let one = s.gathered[i] else { break }
-    if kept > 0 and s.gathered[kept - 1] == one { continue }
-    if not put_number(s.gathered, kept, one) { break }
-    kept += 1
-  }
-  return kept
+  return clamp(Views.drop_repeats(items = all, same = (a, b) { a == b }))
 }
 
 // Whether [t] is among the first [count] of the flat parts, which are in order.
@@ -504,7 +498,7 @@ positional fn holds_opposites(s: &Store, count: u32) -> bool {
 // Takes the part at [at] out of the flat parts and keeps the order. Returns how many are left.
 positional fn drop_part(s: &Store, count: u32, at: u32) -> u32 {
   if count == 0 { return 0 }
-  Views.copy_within(items = s.gathered, to = at, from = sat(at + 1), count = sat(count - 1 - at)) else { }
+  Views.copy_within(items = s.gathered, to = at, from = u64(sat(at + 1)), count = sat(count - 1 - at)) else { }
   return count - 1
 }
 

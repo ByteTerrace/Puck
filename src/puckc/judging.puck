@@ -266,8 +266,6 @@ positional fn verdict_of(first: i64, second: i64) -> Verdict {
 const words_of: [[u8]; 4] = ["chance", "too little", "first", "second"]
 const side_names: [[u8]; 2] = ["the first", "the second"]
 
-positional fn cell(p: &Excerpts.Page, text: [u8], width: u32) { Columns.right(&p.room, &p.text, text, width) }
-
 // [steps] of so many places behind the point.
 positional fn steps(p: &Excerpts.Page, steps: i64, places: u32 in 0..=9) -> [u8] {
   return p.room.copy(Texts.decimal_steps(steps, places, stack([u8; Texts.longest_number])))
@@ -307,14 +305,14 @@ positional fn say(p: &Excerpts.Page, w: &Work, all: [Question], runs: u32, share
     if counts[2] + counts[3] == 1 {
       let counts_what = if w.unit == "" then "cycles a call" else w.unit
       Columns.put(&p.room, &p.text, p.room.joined([counts_what, ", and what takes less"]), 88)
-      for head in stack([side_names[0], side_names[1], "", "chance"]) { cell(&p, head, 11) }
+      for head in stack([side_names[0], side_names[1], "", "chance"]) { p.write_right(head, 11) }
       p.write("\n")
     }
     Columns.put(&p.room, &p.text, one.name, 88)
-    cell(&p, cycles_text(&p, one.first), 11)
-    cell(&p, cycles_text(&p, one.second), 11)
-    cell(&p, apart_text(&p, one), 11)
-    cell(&p, chance_text(&p, one.chance), 11)
+    p.write_right(cycles_text(&p, one.first), 11)
+    p.write_right(cycles_text(&p, one.second), 11)
+    p.write_right(apart_text(&p, one), 11)
+    p.write_right(chance_text(&p, one.chance), 11)
     p.write("  ")
     p.write(if one.verdict == .first then side_names[0] else side_names[1])
     p.write("\n")

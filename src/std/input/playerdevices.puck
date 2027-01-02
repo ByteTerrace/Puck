@@ -166,6 +166,18 @@ export fn is_struck(devices: State, key: u32 in 0..Controls.keys_end) -> bool {
   return (devices.struck[key >> 6] >> (key & 63)) & 1 != 0
 }
 
+/// Whether the key [key] is down, or went down since the last tick: so a key that is up again already counts for one
+/// tick, and no short press is lost.
+export fn holds_key(devices: State, key: u32 in 0..Controls.keys_end) -> bool {
+  return ((devices.down[key >> 6] | devices.struck[key >> 6]) >> (key & 63)) & 1 != 0
+}
+
+property(down: u64x4, struck: u64x4, key: u32 in 0..256) {
+  let devices = State(down = down, struck = struck)
+  holds_key(devices = devices, key = key) == (is_down(devices = devices, key = key)
+          or is_struck(devices = devices, key = key))
+}
+
 /// Returns [keys] with the key [key] in it, or without it.
 export fn with_key(keys: u64x4, key: u32 in 0..Controls.keys_end, down: bool) -> u64x4 {
   let bit = 1u64 << (key & 63)

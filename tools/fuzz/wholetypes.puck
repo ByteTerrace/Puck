@@ -130,7 +130,7 @@ positional fn add(t: &Types, shape: &Shape, type: Type) {
 positional fn member(t: &Types, d: &Decisions.Decisions, k: u32, style: u32) -> Type {
   let which = d.below(100)
   let few = styles[style] else []
-  let plain = if length(few) != 0 then few[d.below(clamp(length(few)))] else d.below(length(plains))
+  let plain = d.one_of(few) else d.below(length(plains))
   if k == 0 or which < 56 {
     return Type(sort = if which >= 50 and which < 56 and plain < scalars then .maybe else .plain, of = plain)
   }
@@ -181,7 +181,7 @@ export positional fn draw_value(
         t.room.push(&to, 1)
         t.room.push(&to, literal(&t, &d, type.of))
       } else {
-        put_nothing(&t, 2, &to)
+        t.room.push_repeated(&to, 0, 2)
       }
     }
     maybe_whole {
@@ -189,7 +189,7 @@ export positional fn draw_value(
         t.room.push(&to, 1)
         draw_value(&t, &d, Type(sort = .whole, of = type.of), &to)
       } else {
-        put_nothing(&t, cells_of(&t, type), &to)
+        t.room.push_repeated(&to, 0, u64(cells_of(&t, type)))
       }
     }
     either {
@@ -201,15 +201,13 @@ export positional fn draw_value(
       } else if which == 2 {
         t.room.push(&to, 1)
         t.room.push(&to, literal(&t, &d, 0))
-        put_nothing(&t, sat(cells_of(&t, type) - 2), &to)
+        t.room.push_repeated(&to, 0, u64(sat(cells_of(&t, type) - 2)))
       } else {
-        put_nothing(&t, cells_of(&t, type), &to)
+        t.room.push_repeated(&to, 0, u64(cells_of(&t, type)))
       }
     }
   }
 }
-
-positional fn put_nothing(t: &Types, count: u32, to: &Lists.List(u32)) { for _ in 0..count { t.room.push(&to, 0) } }
 
 // Draws a literal of the plain type [of] and returns its number.
 positional fn literal(t: &Types, d: &Decisions.Decisions, of: u32) -> u32 {

@@ -4,6 +4,7 @@
 /// The same numbers in give the same arrangement, so an arrangement can be kept and sent to another device as it is.
 module Docks
 import Painters
+import Views
 
 export const nodes_most: u32 = 32
 export const parts_most: u32 = 16
@@ -141,16 +142,11 @@ export positional fn move(d: &Dock, e: Edge, x: i32, y: i32) {
 
 /// The part that takes the most room, which is the one on the stage.
 export positional fn stage(p: Places) -> u8 {
-  var best: u8 = 0
-  var most: i64 = -1
-  for i in 0..parts_most {
-    let size = i64(p.all[i].w) * p.all[i].h
-    if size > most {
-      most = size
-      best = u8(i)
-    }
-  }
-  return best
+  let best = Views.greatest_position(count = parts_most, zero = 0i64, key = (at) {
+    let one = p.all[at % parts_most]
+    i64(one.w) * one.h
+  }) else 0
+  return u8(best)
 }
 
 example {
@@ -194,8 +190,7 @@ export positional fn pack(d: Dock, to: &[u8; packed_most]) -> u32 in 0..=packed_
     if at > packed_most - 3 { return 0 }
     to[at] = u8(n.cut)
     if n.cut == .beside or n.cut == .below {
-      to[at + 1] = u8(n.share >> 8)
-      to[at + 2] = u8(n.share & 255)
+      Views.write_big_number(to, at + 1, 2, u16(n.share))
       at = at + 3
       if count > nodes_most - 2 { return 0 }
       open[count] = n.second

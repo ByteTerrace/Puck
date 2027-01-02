@@ -6,10 +6,10 @@
 /// has.
 module Tides
 import BitWords
-import Framings
 import UndoLogs
 import Rivers
 import Shores
+import Vectors
 
 export const across = Shores.across
 const highest = Rivers.highest
@@ -48,7 +48,7 @@ export positional fn level(step: u32) -> i32 in Shores.low_water..=Shores.high_w
       else if t < low_until then 0
       else if t < rises_until then clamp(fixed64(t - low_until) / (rises_until - low_until))
       else 1
-  let smooth = Framings.eased(part = part)
+  let smooth = Vectors.eased(part)
   return clamp(Shores.low_water + floor(smooth * (Shores.high_water - Shores.low_water)))
 }
 /// Whether the sea rises, falls, or stands.

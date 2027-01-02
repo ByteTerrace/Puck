@@ -3,6 +3,7 @@
 module GitDeltas
 import Arenas
 import Lists
+import Multipliers
 import Readers
 import Supplies
 import Texts
@@ -38,7 +39,7 @@ export positional fn is_whole(delta: [u8], base: u64) -> bool {
       r.rest = r.rest[own..] else { return false }
       continue
     }
-    let one = r.part(own)
+    let one = part(&r, own)
     if one.from + one.count > base { return false }
     made = made + one.count
   }
@@ -70,7 +71,7 @@ export positional fn apply(base: [u8], delta: [u8], to: &[u8]) -> bool {
   while r.rest != "" bound Views.most {
     let own = r.byte()
     if own >= 128 {
-      let one = r.part(own)
+      let one = part(&r, own)
       let bytes = base[one.from..one.from + one.count] else { return false }
       let room = to[at..at + one.count] else { return false }
       put(&room, bytes)
@@ -121,7 +122,7 @@ export struct Maker {
 positional fn slot_of(m: &Maker, bytes: [u8]) -> u64 where length(bytes) >= 16 {
   let a = load(u64, bytes)
   let b = load(u64, bytes[8..])
-  let own = wrap((wrap(a * 0x9E3779B97F4A7C15) ^ b) * 0xC2B2AE3D27D4EB4F)
+  let own = wrap((wrap(a * Multipliers.golden) ^ b) * 0xC2B2AE3D27D4EB4F)
   return own >> ((64 - m.bits) % 64)
 }
 
@@ -168,7 +169,7 @@ export positional fn make(
       at += 1
       continue
     }
-    let front = shared_back(target[done..at], base[0..there] else "")
+    let front = Texts.shared_suffix_length(a = target[done..at], b = base[0..there] else "")
     let count = sat(16 + Texts.shared_prefix_length(a = base[there + 16..] else "", b = target[at + 16..]))
     add(&room, &to, target[done..at - front] else "")
     copy(&room, &to, sat(there - front), sat(count + front))
@@ -178,13 +179,6 @@ export positional fn make(
   }
   add(&room, &to, target[done..])
   return not room.short and to.count - start < most
-}
-
-// How many bytes two texts end with that are the same.
-positional fn shared_back(a: [u8], b: [u8]) -> u64 {
-  let most = min(length(a), length(b))
-  for i in 0..most { if a[length(a) - 1 - i] != b[length(b) - 1 - i] { return i } }
-  return most
 }
 
 positional fn add(room: &Supplies.Supply, to: &Lists.List(u8), bytes: [u8]) {

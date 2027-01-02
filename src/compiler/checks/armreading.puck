@@ -294,7 +294,7 @@ positional fn scale(token: [u8]) -> i64 {
   for c in token {
     if c == '*' {
       is_behind = true
-    } else if is_behind and c >= '0' and c <= '9' {
+    } else if is_behind and Texts.is_digit(c) {
       made = sat(sat(made * 10) + i64(c - '0'))
     }
   }

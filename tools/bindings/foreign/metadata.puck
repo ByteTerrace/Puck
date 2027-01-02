@@ -8,6 +8,8 @@ import Ours
 import Phrases
 import Program
 import Texts
+import Integers
+import Views
 
 // The columns of the tables 0 to 0x29, by their number. A digit is a number of as many bytes; S, G and B are places in
 // the strings, the GUIDs and the blobs; a small letter is a row of the table of that number, `a` for 0, with `_` for 0x1A
@@ -125,31 +127,25 @@ positional fn fail(m: &Program.Program, d: &Metadata, what: [[u8]]) {
   d.failed = true
 }
 
-positional fn number_at(bytes: [u8], at: u64, count: u32) -> u32 {
-  var made: u32 = 0
-  for i in 0..min(count, 4) { made = made | (u32(bytes[sat(at + i)] else 0) << (8 * i)) }
-  return made
-}
-
 /// Adds the file in [bytes]. Returns `false` if it is no metadata.
 export positional fn open(m: &Program.Program, d: &Metadata, bytes: [u8]) -> bool {
   // The program header, then the directory of the CLI in it, then the metadata that this names.
-  let program: u64 = number_at(bytes, 0x3C, 4)
-  let sections = number_at(bytes, sat(program + 6), 2)
+  let program: u64 = Views.read_number(bytes, 0x3C, 4, 0u32)
+  let sections = Views.read_number(bytes, sat(program + 6), 2, 0u32)
   let optional = sat(program + 24)
-  let table = sat(optional + number_at(bytes, sat(program + 20), 2))
-  let directories: u64 = if number_at(bytes, optional, 2) == 0x20B then 112 else 96
-  let cli = placed(bytes, table, sections, number_at(bytes, sat(sat(optional + directories) + 14 * 8), 4))
+  let table = sat(optional + Views.read_number(bytes, sat(program + 20), 2, 0u32))
+  let directories: u64 = if Views.read_number(bytes, optional, 2, 0u32) == 0x20B then 112 else 96
+  let cli = placed(bytes, table, sections, Views.read_number(bytes, sat(sat(optional + directories) + 14 * 8), 4, 0u32))
   if cli == 0 { return false }
-  let root = placed(bytes, table, sections, number_at(bytes, sat(cli + 8), 4))
-  if root == 0 or number_at(bytes, root, 4) != 0x424A5342 { return false }
-  var at = sat(sat(root + 16) + number_at(bytes, sat(root + 12), 4))
-  let streams = number_at(bytes, sat(at + 2), 2)
+  let root = placed(bytes, table, sections, Views.read_number(bytes, sat(cli + 8), 4, 0u32))
+  if root == 0 or Views.read_number(bytes, root, 4, 0u32) != 0x424A5342 { return false }
+  var at = sat(sat(root + 16) + Views.read_number(bytes, sat(root + 12), 4, 0u32))
+  let streams = Views.read_number(bytes, sat(at + 2), 2, 0u32)
   at = sat(at + 4)
   var one = File(bytes = bytes)
   var tables: u64 = 0
   for _ in 0..min(streams, 16) {
-    let from = sat(root + number_at(bytes, at, 4))
+    let from = sat(root + Views.read_number(bytes, at, 4, 0u32))
     let name = bytes[sat(at + 8)..sat(at + 24)] else ""
     if Texts.starts_with(text = name, front = "#~\0") { tables = from }
     if Texts.starts_with(text = name, front = "#Strings\0") { one.strings = from }
@@ -167,20 +163,22 @@ export positional fn open(m: &Program.Program, d: &Metadata, bytes: [u8]) -> boo
 positional fn placed(bytes: [u8], table: u64, sections: u32, address: u32) -> u64 {
   for i in 0..min(sections, 96) {
     let one = sat(table + u64(i) * 40)
-    let from = number_at(bytes, sat(one + 12), 4)
-    let count = number_at(bytes, sat(one + 16), 4)
-    if address >= from and address - from < count { return u64(address - from) + number_at(bytes, sat(one + 20), 4) }
+    let from = Views.read_number(bytes, sat(one + 12), 4, 0u32)
+    let count = Views.read_number(bytes, sat(one + 16), 4, 0u32)
+    if address >= from and address - from < count {
+      return u64(address - from) + Views.read_number(bytes, sat(one + 20), 4, 0u32)
+    }
   }
   return 0
 }
 
 positional fn read_tables(m: &Program.Program, d: &Metadata, bytes: [u8], start: u64) {
-  let wide = number_at(bytes, sat(start + 6), 1)
+  let wide = Views.read_number(bytes, sat(start + 6), 1, 0u32)
   let base: u32 = sat(sat(d.files.count - 1) * tables_each)
   var at = sat(start + 24)
   for number in 0..tables_each {
-    let here = (number_at(bytes, sat(start + (8 + number / 8)), 1) >> (number % 8)) & 1 == 1
-    m.room.push(&d.tables, Table(rows = if here then number_at(bytes, at, 4) else 0))
+    let here = (Views.read_number(bytes, sat(start + (8 + number / 8)), 1, 0u32) >> (number % 8)) & 1 == 1
+    m.room.push(&d.tables, Table(rows = if here then Views.read_number(bytes, at, 4, 0u32) else 0))
     if here { at = sat(at + 4) }
   }
   for number in 0..tables_each {
@@ -230,7 +228,7 @@ positional fn cell(d: &Metadata, file: u32, table: u32, row: u32, column: u32) -
   if row == 0 or row > own.rows { return 0 }
   let part = d.columns.get(number * columns_each + column) else { return 0 }
   let all = d.files.get(file) else { return 0 }
-  return number_at(all.bytes, sat(sat(own.at + u64(row - 1) * own.bytes) + part.at), part.bytes)
+  return Views.read_number(all.bytes, sat(sat(own.at + u64(row - 1) * own.bytes) + part.at), part.bytes, 0u32)
 }
 
 // The bytes from [at] of the strings of a file on.
@@ -280,12 +278,11 @@ positional fn blob(d: &Metadata, file: u32, at: u32, to: &Cursor) {
 
 // The first row of a table that is sorted by [column] whose number there is [value], or 0.
 positional fn row_with(d: &Metadata, file: u32, table: u32, column: u32, value: u32) -> u32 {
-  var low: u32 = 1
-  var high: u32 = sat(rows(&d, file, table) + 1)
-  while low < high bound 33 {
-    let middle = low + (high - low) / 2
-    if cell(&d, file, table, middle, column) < value { low = middle + 1 } else { high = middle }
-  }
+  let before = Views.partition_of(
+    count = rows(&d, file, table),
+    before = (at) { cell(&d, file, table, wrap(u32(at + 1)), column) < value },
+  )
+  let low: u32 = sat(wrap(u32(before)) + 1)
   return if cell(&d, file, table, low, column) == value then low else 0
 }
 
@@ -313,13 +310,10 @@ positional fn attribute_of(d: &Metadata, file: u32, parent: u32, name: [u8], to:
 
 // The type whose fields (column 4) or methods (column 5) hold the row [row]: the last that begins at or before it.
 positional fn owner(d: &Metadata, file: u32, column: u32, row: u32) -> u32 {
-  var low: u32 = 1
-  var high: u32 = sat(rows(&d, file, type_def) + 1)
-  while low < high bound 33 {
-    let middle = low + (high - low) / 2
-    if cell(&d, file, type_def, middle, column) <= row { low = middle + 1 } else { high = middle }
-  }
-  return sat(low - 1)
+  return wrap(u32(Views.partition_of(
+    count = rows(&d, file, type_def),
+    before = (at) { cell(&d, file, type_def, wrap(u32(at + 1)), column) <= row },
+  )))
 }
 
 // Whether what [parent] says is there for x64.
@@ -503,7 +497,7 @@ positional fn measure(
     let laid = type(&m, &d, &c, true)
     let step = min(laid.align, pack)
     let here = if is_union then cell(&d, at.file, place, row_with(&d, at.file, place, 1, one), 0)
-        else Ours.rounded(made.bytes, step)
+        else Integers.align_up_sat(x = made.bytes, to = step)
     made.bytes = max(made.bytes, sat(here + laid.kind.bytes))
     made.align = max(made.align, step)
     if not collects { continue }
@@ -519,7 +513,7 @@ positional fn measure(
     }
   }
   // CONTEXT and the like ask for more than their members do, which the metadata does not say; the headers do.
-  made.bytes = Ours.rounded(made.bytes, made.align)
+  made.bytes = Integers.align_up_sat(x = made.bytes, to = made.align)
   return made
 }
 
@@ -640,8 +634,7 @@ positional fn read_constant(m: &Program.Program, d: &Metadata, name: [u8], s: &M
       if code < 0x04 or code > 0x0B { return }
       // The signed kinds are the even ones.
       let bytes = 1 << ((code - 4) / 2)
-      let low: u64 = number_at(c.rest, 0, min(bytes, 4))
-      let bits = low | (if bytes == 8 then u64(number_at(c.rest, 4, 4)) << 32 else 0)
+      let bits = Views.read_number(c.rest, 0, bytes, 0u64)
       let is_less = code & 1 == 0 and (bits >> (8 * bytes - 1)) & 1 == 1
       let number = i128(bits) - (if is_less then i128(1) << (8 * bytes) else 0)
       m.room.push(&s.constants, Models.Constant(name = name, number = number))

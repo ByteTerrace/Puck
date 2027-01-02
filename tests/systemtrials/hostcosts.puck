@@ -67,14 +67,14 @@ unsafe fn command(start: ptr) -> u32 {
   if not p.open(start, &r.why) { return p.end(1) }
   let words = stack(Lists.List(Environment.Argument))
   if not p.environment.arguments(&p.room, &words, &r.why) { return p.end(2) }
-  let first = Promises.word(&words, 0)
+  let first = Environment.word(words.used(), 0)
   if first == "--work" { return p.end(work(number(&words, 1), number(&words, 2))) }
   if first == "--parent" { return p.end(parent(&r)) }
-  if first == "--forever" { return p.end(forever(&r, Promises.word(&words, 1))) }
-  if first == "--leave" { return p.end(leave(&r, Promises.word(&words, 1))) }
+  if first == "--forever" { return p.end(forever(&r, Environment.word(words.used(), 1))) }
+  if first == "--leave" { return p.end(leave(&r, Environment.word(words.used(), 1))) }
   if first == "--late" {
     Os.sleep_ms(milliseconds = 1500)
-    let _ = FileSystem.write(Promises.word(&words, 1), "late", .visible, FileSystem.How(), &r.why)
+    let _ = FileSystem.write(Environment.word(words.used(), 1), "late", .visible, FileSystem.How(), &r.why)
     return p.end(0)
   }
   if words.count != 1 {
@@ -95,7 +95,7 @@ unsafe fn command(start: ptr) -> u32 {
 }
 
 positional fn number(all: &Lists.List(Environment.Argument), at: u32) -> u64 {
-  return Texts.parse_u64(text = Promises.word(&all, at)) else 0
+  return Texts.parse_u64(text = Environment.word(all.used(), at)) else 0
 }
 
 // The processor time that the calling thread has used, or `none` if neither system tells it.

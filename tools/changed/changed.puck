@@ -95,7 +95,7 @@ positional fn understood(m: &Program.Program, wish: &Wish) -> bool {
   let given = stack(Lists.List(Environment.Argument))
   if not m.environment.arguments(&m.room, &given, &wish.why) { return false }
   let all = given.used()
-  wish.folder = (all[0] else Environment.Argument()).text
+  wish.folder = Environment.word(all, 0)
   wish.seed = 1
   wish.count = 100
   wish.out = "out/changed"
@@ -115,7 +115,7 @@ positional fn understood(m: &Program.Program, wish: &Wish) -> bool {
       wish.is_plain = true
       continue
     }
-    let next = (all[at] else Environment.Argument()).text
+    let next = Environment.word(all, at)
     at += 1
     if next == "" { return false }
     if word == "--puckc" {

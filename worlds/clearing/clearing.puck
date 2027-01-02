@@ -10,6 +10,8 @@ import Gamepads
 import Datagrams
 import Nearby
 import Texts
+import Cameras
+import Quads
 
 input steer: Gamepads.Gamepad
 input received: Datagrams.Batch
@@ -137,13 +139,6 @@ example {
 
 // ---- The picture
 
-// The middle of the picture is the middle of the clearing, which fits into any window.
-fn on_screen(p: float32x2, size: float32x2) -> float32x4 {
-  let unit = min(size.x / 24, size.y / 13.5) * 2
-  return (p.x * unit / size.x, p.y * unit / size.y, 0, 1)
-}
-const corners: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
-
 // Goes from 1 to 0 and back while [turn] goes on by 1.
 positional fn wave(turn: float32) -> float32 { return abs((turn - float32(sat(floor(turn)))) * 2 - 1) }
 
@@ -160,8 +155,8 @@ fn fire(p: float32x2, turn: float32) -> float32 {
 
 pass ground: graphics(screen, clear = (0.01, 0.015, 0.02, 1)) {
   vertex(i: vertex_index) -> (position, p: float32x2) {
-    let p = corners[i] * (12, 6.75)
-    return (on_screen(p = p, size = screen_size), p)
+    let p = Quads.corner(i) * (12, 6.75)
+    return (Cameras.fitted(p, (24, 13.5), screen_size), p)
   }
   fragment(p: float32x2) -> color0 {
     let light = fire(p = p, turn = float32(latest(ticks) % 100000))
@@ -176,8 +171,8 @@ pass ground: graphics(screen, clear = (0.01, 0.015, 0.02, 1)) {
 pass huts: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2) {
     let w = walls[n]
-    let p = (float32(w.x), float32(w.y)) + corners[i] * (float32(w.wide), float32(w.high))
-    return (on_screen(p = p, size = screen_size), p)
+    let p = (float32(w.x), float32(w.y)) + Quads.corner(i) * (float32(w.wide), float32(w.high))
+    return (Cameras.fitted(p, (24, 13.5), screen_size), p)
   }
   fragment(p: float32x2) -> color0 {
     let light = fire(p = p, turn = float32(latest(ticks) % 100000))
@@ -197,7 +192,8 @@ pass people: graphics(screen, blend = over) {
     let p: float32x2 = if is_me then shown(at) else (float32(one.place.x), float32(one.place.y))
     let loud: float32 = if is_me or not one.speaks then 0 else 0.3 + float32(one.level) / 365
     let tone: float32x3 = if is_me then (0.95, 0.93, 0.88) else hue_color(hue = one.hue)
-    return (on_screen(p = p + corners[i], size = screen_size), corners[i], tone, loud)
+    let corner = Quads.corner(i)
+    return (Cameras.fitted(p + corner, (24, 13.5), screen_size), corner, tone, loud)
   }
   fragment(at_: float32x2, tone: float32x3, loud: float32) -> color0 {
     let far = sqrt(at_.x * at_.x + at_.y * at_.y)

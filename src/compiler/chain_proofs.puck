@@ -13,6 +13,7 @@
 module ChainProofs
 import Arenas
 import Circuits
+import Integers
 import Lists
 import Multipliers
 import Solver
@@ -162,7 +163,7 @@ positional fn plan(c: &Solver.Clauses, w: &Walk, order: [u32]) {
       }
       put(levels, at, level)
       if level > own.place { put(waiting, of(awaited, at), of(waiting, of(awaited, at)) + 1 else 0) }
-      c.room.push(&keys, (u64(level) << 32) | k)
+      c.room.push(&keys, Integers.u64_of(high = level, low = wrap(u32(k))))
     }
     // The one for which the most wait is the next, and of several the first, which stands below the others.
     var next: u32 = 0

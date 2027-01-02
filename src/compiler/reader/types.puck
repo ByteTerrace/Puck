@@ -14,6 +14,7 @@
 /// compared, and never ordered or shown.
 module Types
 import Arenas
+import Bits
 import Bounds
 import Edges
 import Growable
@@ -24,6 +25,7 @@ import Measures
 import Pages
 import Pir
 import Purposes
+import Spans
 import Views
 
 /// What a type is. The members of a [Type] mean what is said here in backticks.
@@ -451,15 +453,20 @@ export positional fn limits(t: &Table, type: u32) -> Bounds.Range {
 export positional fn number_of(kind: Kinds.Kind, bytes: [u8]) -> Edges.End {
   let number: u256 = Views.read_number(bytes, 0, 32, 0u256)
   let has = 8 * u32(min(length(bytes), 32))
-  let is_below = kind != .u256 and has < 256 and has > 0 and (number >> (has - 1)) & 1 != 0
-  let whole = if is_below then number | (greatest(u256) << has) else number
-  return Edges.read(kind, wrap(i256(whole)))
+  let whole: i256 = if kind != .u256 and has > 0 then Bits.signed(number, has) else wrap(i256(number))
+  return Edges.read(kind, whole)
 }
 
 /// The parts that the run [number] lists.
 export positional fn parts(t: &Table, number: u32) -> [Part] {
   let bytes = t.run(number)
   return unsafe { view_from_pointer([Part], address(bytes), length(bytes) / size(Part)) }
+}
+
+/// The number that says that a value of the enum [is] is its variant [nth], which is [part]: the one that the source
+/// gives it, or else its place.
+export positional fn number_of_variant(t: &Table, is: Type, part: Part, nth: u64) -> Edges.End {
+  return if is.marks & .numbered == .none then Edges.of(nth) else number_of(.i256, t.run(part.number))
 }
 
 /// The numbers and vectors that the run [number] lists.
@@ -1184,17 +1191,11 @@ export positional fn is_held(t: &Table, type: u32, nth: u32) -> bool {
     if is.form == .choice or is.form == .maybe { return left != 0 }
     if is.form != .record { return false }
     let firsts = t.firsts(of)
-    let which = holding(firsts, left)
+    let which = Spans.holding(starts = firsts, nth = left)
     left = sat(left - (firsts[which] else 0))
     of = (t.parts(is.parts)[which] else Part()).type
   }
   return false
-}
-
-// Which part holds the atom [nth], where the atoms of each begin at [firsts]. One that has none begins where the next
-// one does.
-positional fn holding(firsts: [u32], nth: u32) -> u64 {
-  return max(Views.partition_point(items = firsts, before = (at) { at <= nth }), 1) - 1
 }
 
 /// Whether the atom [nth] of a value of [type] is there, where [numbers] has the number of each atom in front of it:
@@ -1213,7 +1214,7 @@ export positional fn is_there(t: &Table, type: u32, nth: u32, numbers: [Edges.En
     }
     if (is.form == .choice and left == 0) or (is.form != .record and is.form != .choice) { return true }
     let firsts = t.firsts(of)
-    let which = holding(firsts, left)
+    let which = Spans.holding(starts = firsts, nth = left)
     if is.form == .choice and (numbers[nth - left] else Edges.End()) != Edges.of(which) { return false }
     left = sat(left - (firsts[which] else 0))
     of = (t.parts(is.parts)[which] else Part()).type
@@ -1237,7 +1238,7 @@ export positional fn is_folded(t: &Table, type: u32, nth: u32) -> bool {
     }
     if is.form != .record { return false }
     let firsts = t.firsts(of)
-    let which = holding(firsts, left)
+    let which = Spans.holding(starts = firsts, nth = left)
     left = sat(left - (firsts[which] else 0))
     of = (t.parts(is.parts)[which] else Part()).type
   }
@@ -1293,7 +1294,7 @@ export positional fn atom_in(t: &Table, open: u32, type: u32, nth: u32) -> u32 {
     }
     if x.form != .record and x.form != .choice { break }
     let firsts = t.firsts(a)
-    let which = holding(firsts, left)
+    let which = Spans.holding(starts = firsts, nth = left)
     found = sat(found + (t.firsts(b)[which] else 0))
     left = sat(left - (firsts[which] else 0))
     a = (t.parts(x.parts)[which] else Part()).type

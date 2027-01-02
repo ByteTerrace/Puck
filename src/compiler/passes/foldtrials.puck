@@ -75,7 +75,7 @@ positional fn drawn(s: &Sheet, kind: Kinds.Kind) -> i128 {
   let small = i128((roll >> 4) % 5) - 1
   let end = 8 * clamp(kind.bytes(), 1, 16) - 1
   let bit = 1i128 << ((roll >> 8) % (end + 1))
-  let one = if way < 2 then small
+  let one: i128 = if way < 2 then small
       else if way < 4 then i128((roll >> 8) % 74) - 9
       else if way == 4 then -1
       else if way == 5 then bit
@@ -90,7 +90,7 @@ positional fn drawn(s: &Sheet, kind: Kinds.Kind) -> i128 {
       else if way == 14 then wrap(s.last + bit)
       else wrap(i128(u128(s.chance.next()) << ((roll >> 8) % 65)))
   let made = Evaluator.bits(kind, one)
-  return sat(Evaluator.number(kind, if kind == .bool then made & 1 else made))
+  return sat(i128(Evaluator.number(kind, if kind == .bool then made & 1 else made)))
 }
 
 // A step that gives the constant [number] of [kind]. There is none where the type has no such number.
@@ -312,13 +312,10 @@ positional fn tried(nth: u32, seed: u64) -> RunTrials.Came {
   let root = emit(&s, 1, gives, main, 8)
   if s.failed { return .invalid }
   let text = stack(Lists.List(u8))
-  s.room.push_all(&text, "module m\n\nfn @main(")
-  s.room.push_all(&text, s.head.used())
-  s.room.push_all(&text, ") -> (")
-  s.room.push_all(&text, gives.name())
-  s.room.push_all(&text, ") effect pure {\n")
-  s.room.push_all(&text, s.body.used())
-  s.room.push_all(&text, "  return ")
+  s.room.push_parts(
+    &text,
+    ["module m\n\nfn @main(", s.head.used(), ") -> (", gives.name(), ") effect pure {\n", s.body.used(), "  return "],
+  )
   refer(&s, &text, root)
   s.room.push_all(&text, "\n}\n")
   if s.room.short { return .unread }

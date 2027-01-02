@@ -80,7 +80,7 @@ positional fn put(m: &Maker, kind: GitIds.Kind, text: [u8]) {
 }
 
 positional fn end_pack(m: &Maker) -> [u8] {
-  if let count = &m.bytes.used()[8..12] { store(u32, count, bswap(m.count)) }
+  Views.write_big_number(m.bytes.used(), 8, 4, m.count)
   let n = stack(GitIds.Namer)
   n.begin(.sha1)
   n.feed(m.bytes.used())
@@ -118,8 +118,7 @@ export positional fn run(
   } else {
     let text = stack(Lists.List(u8))
     let c = stack(GitObjects.Commit)
-    if not r.store.read_as(f.tip, .commit, &text, &r.room, &why) { return false }
-    if not c.parse(text.used(), r.naming) { return GitTroubles.refuse_id(&why, .damaged, "this is no commit:", f.tip) }
+    if not r.store.read_commit(f.tip, &c, &text, &r.room, &why) { return false }
     tree = c.tree
   }
   let all = stack(Lists.List(GitCheckouts.File))
@@ -172,7 +171,7 @@ positional fn receive(
   let v = stack(GitReceives.Receiver)
   let limits = GitReceives.Limits(is_partial = true)
   let pack = m.end_pack()
-  if m.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if m.room.short { return GitTroubles.no_memory(&why) }
   if not v.begin(&r.store, &j.system, 1, cut, limits, &from, &why) { return false }
   if not v.feed(pack, &why) {
     v.drop()
@@ -202,7 +201,7 @@ positional fn bring_commits(
   let texts = stack(Maps.Map(GitIds.Id, [u8]))
   let way = stack(Lists.List(GitIds.Id))
   let is_first = r.store.packs.packs.count == 0
-  let tip = r.room.copy(GitIds.digits(f.tip, .sha1, stack([u8; GitIds.most_digits])))
+  let tip = GitIds.digits_in(&r.room, f.tip, .sha1)
   let c = stack(GitObjects.Commit)
   for page in 0..most_pages {
     let count = if is_first then 1 else at_once
@@ -226,7 +225,10 @@ positional fn bring_commits(
       if texts.contains(id) or r.store.has(id) { continue }
       // Of one that cannot be made again it is known at least that it is there.
       let text = GitHubCommits.text_of(&r.room, &g.said, at, id) else ""
-      if not Growable.put(into = &texts, key = id, value = text, from = &from) { return no_memory(&why) }
+      if not Growable.put(into = &texts, key = id, value = text, from = &from) {
+        let _ = GitTroubles.no_memory(&why)
+        return none
+      }
     }
     let is_last = is_first or g.said.count_of(0) < count or page + 1 == most_pages
     if walk(&f, &r, &texts, &way, &cut, is_last, &why) { break }
@@ -236,11 +238,6 @@ positional fn bring_commits(
   f.commits = way.count
   if not c.parse(texts.get(f.tip) else "", .sha1) { return none }
   return c.tree
-}
-
-positional fn no_memory(why: &GitTroubles.Trouble) -> GitIds.Id? {
-  let _ = GitTroubles.refuse(&why, .no_memory, "", "")
-  return none
 }
 
 // Goes from the tip to all parents through [texts], and has [way] be the commits that are new. Returns `false` if one is
@@ -279,7 +276,7 @@ positional fn walk(
       let parent = c.parent(i)
       if r.store.has(parent) or seen.contains(parent) { continue }
       if texts.contains(parent) {
-        let _ = r.room.grow((from) { Growable.put(into = &seen, key = parent, value = true, from = &from) })
+        r.room.put_key(&seen, parent, true)
         r.room.push(&way, parent)
         continue
       }
@@ -289,7 +286,7 @@ positional fn walk(
     if is_cut { r.room.push(&ends, id) }
   }
   r.room.push_all(&cut, ends.used())
-  return not r.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+  return not r.room.short or GitTroubles.no_memory(&why)
 }
 
 // ---- Folders
@@ -348,14 +345,14 @@ positional fn bring_trees(
     } else {
       r.room.push(&to, GitCheckouts.File(path = whole, mode = mode, id = id))
       let size = g.said.amount(g.said.member(one, "size")) else 0
-      let _ = r.room.grow((from) { Growable.put(into = &sizes, key = id, value = size, from = &from) })
+      r.room.put_key(&sizes, id, size)
     }
     one = g.said.next(list, one)
   }
   r.room.sort(items = rows.used(), less = is_before)
   r.room.sort(items = names.used(), less = (a, b) { Views.is_less(a = a.path, b = b.path) })
   r.room.sort(items = to.used(), less = (a, b) { Views.is_less(a = a.path, b = b.path) })
-  if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if r.room.short { return GitTroubles.no_memory(&why) }
   let made = stack(Maps.Map(GitIds.Id, bool))
   let text = stack(Lists.List(u8))
   var at: u32 = 0
@@ -375,12 +372,12 @@ positional fn bring_trees(
       return odd(&why, folder)
     }
     if r.store.has(id) or made.contains(id) { continue }
-    let _ = r.room.grow((from) { Growable.put(into = &made, key = id, value = true, from = &from) })
+    r.room.put_key(&made, id, true)
     m.put(.tree, text.used())
   }
   // A folder without anything in it has no row of its own. Only the top of an empty repository is one.
   if rows.count == 0 and not r.store.has(tree) { m.put(.tree, "") }
-  return not r.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+  return not r.room.short or GitTroubles.no_memory(&why)
 }
 
 positional fn odd(why: &GitTroubles.Trouble, path: [u8]) -> bool {
@@ -432,9 +429,9 @@ positional fn bring_files(
     if (GitIds.of(.sha1, .blob, text) else GitIds.Id()).number != file.id.number {
       return GitTroubles.refuse_id(&why, .forged, "the bytes are not those of", file.id)
     }
-    let _ = r.room.grow((more) { Growable.put(into = &made, key = file.id, value = true, from = &more) })
+    r.room.put_key(&made, file.id, true)
     m.put(.blob, text)
     sat(f.files += 1)
   }
-  return not r.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+  return not r.room.short or GitTroubles.no_memory(&why)
 }

@@ -3,10 +3,12 @@
 /// libraries prevent window creation without stopping execution.
 module Linux implements Os
 import BitSets
+import Bits
 import Bytes
 import Controls
 import Devices
 import GamepadSources
+import HostTables
 import LinuxGamepads
 import LinuxSounds
 import Refusals
@@ -661,7 +663,7 @@ export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr
   for turn in 0..lines_most {
     if length(lines.rest) == 0 { break }
     let line = lines.read_part('\n')
-    host.log(text = address(line), length = length(line))
+    HostTables.say(host, line)
   }
   gamepads.said_count = 0
   return Devices.Ring(ring).written.value != before
@@ -885,7 +887,7 @@ fn resized(w: &Block, to: &Configured) {
 }
 
 fn tell_size(w: &Block) {
-  let value = i32(((w.width & 0x7FFF) << 16) | (w.height & 0xFFFF))
+  let value = i32(Bits.halves(low = w.height, high = w.width & 0x7FFF))
   w.is_told = w.put(kind = .window, code = u16(Devices.Told.size), device = 0, value = value)
 }
 
@@ -909,7 +911,7 @@ fn tell_close(host: Host, w: &Block) {
   let text: [u8] = if w.close == .lost
       then "the X server's connection is gone, and the window with it; the node ends as if the window was closed"
       else "another client destroyed the window; the node ends as if it was closed"
-  unsafe { host.log(text = address(text), length = length(text)) }
+  HostTables.say(host, text)
   w.close = .told
 }
 

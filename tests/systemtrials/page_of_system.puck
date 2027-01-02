@@ -23,7 +23,7 @@ unsafe fn command(start: ptr) -> u32 {
   if not p.open(start, &r.why) { return p.end(1) }
   let words = stack(Lists.List(Environment.Argument))
   if not p.environment.arguments(&p.room, &words, &r.why) { return p.end(2) }
-  let word = (words.used()[0] else Environment.Argument()).text
+  let word = Environment.word(words.used(), 0)
   r.is_page = true
   r.folder = "/kept"
   if word == "all" {

@@ -12,6 +12,7 @@ module Invitations
 import Hkdf
 import Surroundings
 import Texts
+import Views
 
 export const secret_bytes: u32 = 12
 /// The bytes of all six words with a line between each two.
@@ -25,7 +26,7 @@ const vowels: [u8] = "aiou"
 /// Writes the words for [secret] to [to].
 export positional fn write(secret: [u8; secret_bytes], to: &[u8; words_bytes]) {
   for i in 0..6 {
-    let n = (u32(secret[2 * i]) << 8) | secret[2 * i + 1]
+    let n = u32(Views.read_big_number(secret, 2 * i, 2, 0u16))
     let at = 6 * i
     to[at] = consonants[(n >> 12) & 15]
     to[at + 1] = vowels[(n >> 10) & 3]
@@ -57,8 +58,7 @@ export positional fn read(text: [u8], to: &[u8; secret_bytes]) -> bool {
       let own = place_of(if k & 1 == 0 then consonants else vowels, letters[5 * i + k]) else { return false }
       n = if k & 1 == 0 then ((n & 0xFFF) << 4) | own else ((n & 0x3FFF) << 2) | own
     }
-    to[2 * i] = u8((n >> 8) & 255)
-    to[2 * i + 1] = u8(n & 255)
+    Views.write_big_number(&to, 2 * i, 2, n)
   }
   return true
 }
@@ -70,8 +70,8 @@ export struct Invitation { host: [u8] = "" port: u32 in 1..=65535 = usual_port s
 export positional fn read_all(text: [u8], to: &Invitation) -> bool {
   var rest = Texts.trimmed(text)
   var place: [u8] = ""
-  if Texts.starts_with(text = rest, front = "puck:") {
-    rest = rest[5..] else ""
+  if let behind = Texts.without_start(text = rest, front = "puck:") {
+    rest = behind
     while Texts.starts_with(text = rest, front = "/") bound 4 else { return false } { rest = rest[1..] else "" }
     let slash = Texts.find(text = rest, part = "/") else { return false }
     place = rest[0..slash]
@@ -107,7 +107,7 @@ export positional fn read_place(place: [u8], to: &Invitation) -> bool {
   }
   if length(host) == 0 or length(host) > 253 { return false }
   // Nothing that could be read as something else in a request or a file.
-  for c in host { if c <= ' ' or c >= 127 or c == '/' or c == '@' or c == '"' or c == '\\' { return false } }
+  for c in host { if not Texts.is_graphic(c = c) or c == '/' or c == '@' or c == '"' or c == '\\' { return false } }
   to.host = host
   to.port = usual_port
   if length(port) == 0 { return true }

@@ -439,7 +439,7 @@ positional fn check_step(a: &Audit, c: &Circuits.Circuit, values: [Spans.Span], 
     return
   }
   let reads = step.operands.view(a.body.operands) else { return }
-  let type = (a.body.values[gives.at] else Pir.Value()).type
+  let type = a.body.type_of(gives.at)
   let wide = type.kind.width()
   let numbers = step.extra.view(a.body.numbers) else []
   if step.op == .constant or step.op == .vector {
@@ -463,7 +463,7 @@ positional fn check_step(a: &Audit, c: &Circuits.Circuit, values: [Spans.Span], 
   let o = stack(Operands)
   for k in 0..min(length(reads), 3) {
     slice(&a, &c, values[u64(place.values) + reads[k]] else Spans.Span(), &o.words[k])
-    o.types[k] = (a.body.values[reads[k]] else Pir.Value()).type
+    o.types[k] = a.body.type_of(reads[k])
   }
   let own = stack(Slices)
   slice(&a, &c, result, &own)

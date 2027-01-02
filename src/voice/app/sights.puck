@@ -16,6 +16,7 @@ import Guests
 import Instants
 import Invitations
 import MlsWires
+import Multipliers
 import Os
 import Painters
 import Parcels
@@ -235,8 +236,8 @@ export positional fn tell(v: &Ui, text: [u8]) {
 
 positional fn hash_of(text: [u8], size: u32, bold: bool) -> u64 {
   // The size goes through the mill first, or a letter at one size would be another letter at the next.
-  var h: u64 = wrap((0xCBF29CE484222325 ^ (u64(size) * 2 + (if bold then 1 else 0))) * 0x9E3779B97F4A7C15)
-  for c in text { h = Fnv.word(hash = h, word = c) }
+  var h: u64 = wrap((0xCBF29CE484222325 ^ (u64(size) * 2 + (if bold then 1 else 0))) * Multipliers.golden)
+  h = Fnv.bytes(hash = h, data = text)
   return h | 1
 }
 
@@ -876,7 +877,7 @@ export positional fn who_shows(e: &Engines.Engine, i: u32 in 0..Circles.people_m
     let v = VoiceTalks.voice_at(&e.talk, k)
     if v >= VoiceTalks.voices_most { continue }
     let one = &e.talk.voices[v]
-    if one.marks & VoiceTalks.shows != 0 and e.talk.clock < sat(one.marked + Shares.patience) { return k }
+    if one.marks & VoiceTalks.shows != 0 and VoiceTalks.marks_hold(one.marked, e.talk.clock) { return k }
   }
   return none
 }
@@ -949,7 +950,7 @@ positional fn marks_of(e: &Engines.Engine, i: u32 in 0..Circles.people_most) -> 
     let v = VoiceTalks.voice_at(&e.talk, k)
     if v >= VoiceTalks.voices_most { continue }
     let one = &e.talk.voices[v]
-    if e.talk.clock < sat(one.marked + Shares.patience) { all = all | one.marks }
+    if VoiceTalks.marks_hold(one.marked, e.talk.clock) { all = all | one.marks }
   }
   return all
 }
@@ -1445,7 +1446,9 @@ positional fn list_found(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters
   for k in 0..c.lines_count {
     let i: u32 in 0..Circles.lines_most = clamp(c.lines_count - 1 - k, 0, Circles.lines_most - 1)
     if y > a.y + a.h { break }
-    if c.lines[i].sort != .text or c.lines[i].is_gone or not has_words(Circles.words_of(c, c.lines[i]), words) {
+    if c.lines[i].sort != .text
+        or c.lines[i].is_gone
+        or Texts.find_any_case(text = Circles.words_of(c, c.lines[i]), part = words) == none {
       continue
     }
     let row = at(a.x, y, a.w, u(v, 44))
@@ -1478,15 +1481,6 @@ positional fn list_found(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters
   }
   Painters.leave(&v.painter)
   if y == a.y { let _ = write(&v, &f, a, "Nobody has written that.", u(v, 14), false, dim, .middle) }
-}
-
-// Whether [text] has [part] in it, where large and small letters of the first 128 are the same.
-positional fn has_words(text: [u8], part: [u8]) -> bool {
-  if length(part) == 0 or length(text) < length(part) { return false }
-  for i in 0..=length(text) - length(part) {
-    if Texts.is_same_word(a = text[i..i + length(part)], b = part) { return true }
-  }
-  return false
 }
 
 // ---- The one here

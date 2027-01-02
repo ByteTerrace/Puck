@@ -1,6 +1,7 @@
 /// Implements [DatagramSockets] on Linux with a nonblocking IPv4 UDP socket from `libc.so.6`.
 module LinuxDatagramSockets implements DatagramSockets
 import Datagrams
+import HostTables
 import Udp
 
 unsafe {
@@ -77,7 +78,7 @@ export fn open(host: Host, socket: &[u8; 64], port: u16 in 1.., loopback: bool) 
   let place = stack(Udp.local(port, loopback))
   if unsafe { libc_bind(at = bind, s = fd, place = address(place), length = address_bytes) != 0 } {
     let failure = failure_of(s.error())
-    if unsafe { libc_close(at = s.close, fd = fd) != 0 } { report_close(host) }
+    if unsafe { libc_close(at = s.close, fd = fd) != 0 } { HostTables.say(host, "datagrams: close failed") }
     return u32(failure)
   }
   s.fd = fd
@@ -142,11 +143,6 @@ export unsafe fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
 export fn close(host: Host, socket: &[u8; 64]) {
   let s = unsafe { &Socket(address(socket)) }
   if not s.is_open { return }
-  if unsafe { libc_close(at = s.close, fd = s.fd) != 0 } { report_close(host) }
+  if unsafe { libc_close(at = s.close, fd = s.fd) != 0 } { HostTables.say(host, "datagrams: close failed") }
   s.is_open = false
-}
-
-positional fn report_close(host: Host) {
-  let text: [u8] = "datagrams: close failed"
-  unsafe { host.log(text = address(text), length = length(text)) }
 }

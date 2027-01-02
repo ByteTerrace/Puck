@@ -509,7 +509,7 @@ positional fn put_headers(f: &File, entry: u32) {
   let read = f.end_of(.constants)
   let start = f.at(.dynamic)
   let written = sat(max(f.end_of(.slots), f.end_of(.data)) - start)
-  let pages = Integers.align_up(x = f.end_of(.slots), to = max(f.page, 1)) else greatest(u64)
+  let pages = Integers.align_up_sat(x = f.end_of(.slots), to = f.page)
   let sealed = sat(pages - start)
   f.load(.headers, .read, size(Header), rows, rows, 8)
   f.load_of(.interpreter, .read, .interpreter, 1)
@@ -559,7 +559,7 @@ export fn write(image: &Binaries.Image, from: &Memory.Source, told: &Texts.Write
   f.pairs = &pairs[0..count]
 
   f.put_parts(&image, &slots)
-  let pages = Integers.align_up(x = f.end_of(.slots), to = max(f.page, 1)) else greatest(u64)
+  let pages = Integers.align_up_sat(x = f.end_of(.slots), to = f.page)
   if max(f.end_of(.data), pages) >= Binaries.most_bytes {
     Binaries.too_large(told = &told)
     return none

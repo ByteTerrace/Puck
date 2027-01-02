@@ -123,7 +123,7 @@ positional fn tried(m: &Shell.Shell, home: [u8]) -> [u8] {
   }
   let log = m.read(m.room.joined([store, "/log.txt"])) else ""
   let refusal = m.room.joined([" of the plan ", stranger.plan, ", which is neither this release's"])
-  if Texts.find(text = log, part = refusal) == none { return "the host took a plan that no release goes back to" }
+  if not Texts.contains(text = log, part = refusal) { return "the host took a plan that no release goes back to" }
   return switched(&m, store, m.room.joined([folder, "left.replay"]), stranger.plan)
 }
 
@@ -296,10 +296,10 @@ positional fn keeps_every_record(m: &Shell.Shell, home: [u8]) -> [u8] {
   let log = m.read(m.room.joined([store, "/log.txt"])) else ""
   let full: [u8] = "the log is full"
   let first = Texts.find(text = log, part = full) else { return "a full log does not say that it is" }
-  if Texts.find(text = log[first + length(full)..] else "", part = full) != none {
+  if Texts.contains(text = log[first + length(full)..] else "", part = full) {
     return "a full log says more than once that it is"
   }
-  if Texts.find(text = Saves.records_of(&m, store), part = " stopped fuse ") == none {
+  if not Texts.contains(text = Saves.records_of(&m, store), part = " stopped fuse ") {
     return "there is no record of a world that stopped after the log was full"
   }
   // By the host, which holds each state.
@@ -453,11 +453,11 @@ positional fn misses_data(m: &Shell.Shell, home: [u8]) -> [u8] {
   let world = m.room.joined([home, "/cases/given-data.puck"])
   let out = m.room.joined([root, "/given"])
   let asked = m.room.joined(["why\0", world, "\0Level.walls\0--tick\0", "9\0--replay\0", file, "\0--out\0", out, "\0"])
-  if Texts.find(text = said(&m, asked), part = "Level.walls = 2 after tick 9 ") == none {
+  if not Texts.contains(text = said(&m, asked), part = "Level.walls = 2 after tick 9 ") {
     return "`puckc why` does not have the data that the replay names"
   }
   let made = said(&m, m.room.joined(["replay\0", recorded_at(told.used(), "level"), "\0"]))
-  if Texts.find(text = made, part = "\n# played with the data map, whose SHA-256 is 6dfb532e") == none {
+  if not Texts.contains(text = made, part = "\n# played with the data map, whose SHA-256 is 6dfb532e") {
     return "`puckc replay` does not say which data the replay had"
   }
   if give(&m, home, "/other", ["--text", "map=###", "--headless", "--replay", file], &told) == 0 {

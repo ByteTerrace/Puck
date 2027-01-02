@@ -69,11 +69,7 @@ export positional fn signed_text(m: &Program.Program, text: [u8], secret: [u8; K
   if not Keys.sign(secret, text, signature) { return none }
   let to = stack(Lists.List(u8))
   m.room.push_all(&to, text)
-  m.room.push_all(&to, "signature ")
-  m.room.push_all(&to, scheme)
-  m.room.push_all(&to, " ")
-  m.room.push_all(&to, m.room.hex(signature))
-  m.room.push_all(&to, "\n")
+  m.room.push_parts(&to, ["signature ", scheme, " ", m.room.hex(signature), "\n"])
   return to.used()
 }
 

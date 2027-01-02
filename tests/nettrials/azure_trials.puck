@@ -180,7 +180,7 @@ positional fn authorities(r: &TrialRuns.Run, j: &Jobs.Job) {
     let options = stack(Entra.Options(authority = host))
     let is_made = Entra.client_credentials(&j, &who, &app, &options)
     TrialRuns.fails(&r, &j, host, is_made, .wrong, "has to be `https://<host>`")
-    TrialRuns.hold(&r, "is not repeated", Texts.find(text = j.reason(), part = "short") == none, "")
+    TrialRuns.hold(&r, "is not repeated", not Texts.contains(text = j.reason(), part = "short"), "")
   }
 }
 
@@ -465,7 +465,7 @@ positional fn kept_user(r: &TrialRuns.Run) {
     counts[run] = TrialRuns.count(&r, by_code)
     if run == 0 {
       let sealed = j.file(path, 1 << 20) else ""
-      let is_shut = is_open or Texts.find(text = sealed, part = "grants") == none
+      let is_shut = is_open or not Texts.contains(text = sealed, part = "grants")
       TrialRuns.works(&r, &j, "a user whose sign-in lasts, in a sealed file", is_in and sealed != "" and is_shut)
     } else if run == 1 {
       TrialRuns.works(&r, &j, "the next start finds it", is_in and counts[1] == counts[0])
@@ -530,7 +530,7 @@ positional fn on_behalf(r: &TrialRuns.Run) {
       and gets_in(&r, &j, &first)
   let claims = j.room.copy(j.wanted_claims())
   TrialRuns.fails(&r, &j, "a downstream service that wants a second factor", is_enough, .signed_out, "AADSTS50076")
-  TrialRuns.hold(&r, "the claims for the caller come along", Texts.find(text = claims, part = "acrs") != none, claims)
+  TrialRuns.hold(&r, "the claims for the caller come along", Texts.contains(text = claims, part = "acrs"), claims)
   // The caller hears them as it would hear a service of Azure.
   let headers = stack([Http.Header(name = "WWW-Authenticate", value = Entra.challenge_for_caller(&j))])
   let answer = stack(HttpRequests.Response(status = 401, headers = headers))
@@ -623,8 +623,8 @@ positional fn chains(r: &TrialRuns.Run) {
   let is_any = AzureChains.usual(&j, &who, &stack(AzureChains.Options)) and gets_in(&r, &j, &who)
   let told = j.room.copy(j.reason())
   TrialRuns.fails(&r, &j, "a machine that has nothing", is_any, .unavailable, "workload identity")
-  let is_told = Texts.find(text = told, part = "managed identity") != none
-      and Texts.find(text = told, part = "device code") == none
+  let is_told = Texts.contains(text = told, part = "managed identity")
+      and not Texts.contains(text = told, part = "device code")
   TrialRuns.hold(&r, "the reason names each and what it said", is_told, told)
   let options = unsafe {
     stack(AzureChains.Options(
@@ -972,7 +972,7 @@ positional fn delegated(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
       and response.status == 200
       and length(response.body) == 5
   let has_all = all(for part in stack(["saoid=7777", "scid=6666", "sip=127.0.0.1-127.0.0.9", "skoid="]) {
-    Texts.find(text = link, part = part) != none
+    Texts.contains(text = link, part = part)
   })
   TrialRuns.works(
     &r,
@@ -987,7 +987,7 @@ positional fn delegated(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   TrialRuns.hold(
     &r,
     "a user-bound link alone grants nothing",
-    Texts.find(text = restricted, part = "sduoid=8888") != none
+    Texts.contains(text = restricted, part = "sduoid=8888")
         and HttpRequests.send(&j, &request, &response)
         and response.status == 403,
     "",
@@ -999,7 +999,7 @@ positional fn delegated(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
     &r,
     &j,
     "its letters are put in order",
-    Texts.find(text = request.message.url, part = "sp=rw&") != none
+    Texts.contains(text = request.message.url, part = "sp=rw&")
         and HttpRequests.send(&j, &request, &response)
         and response.status == 200,
   )
@@ -1276,7 +1276,7 @@ positional fn vaults(r: &TrialRuns.Run) {
     &r,
     &j,
     "an answer that repeats the secret",
-    reflected or Texts.find(text = j.reason(), part = "brief") != none,
+    reflected or Texts.contains(text = j.reason(), part = "brief"),
     .wrong,
     "BadParameter",
   )
@@ -1567,9 +1567,9 @@ export positional fn leaves(r: &TrialRuns.Run) {
   let j = &TrialRuns.new_job(&r)[0] else { return }
   let own = &TrialRuns.side(&r)[0]
   Surroundings.say(own.room.joined([
-    own.room.decimal(r.good),
+    own.room.decimal(r.tally.held),
     " held and ",
-    own.room.decimal(r.bad),
+    own.room.decimal(r.tally.failed),
     " failed up to here\n"
   ]))
   // What the page has said is still on its way to the stand-in.

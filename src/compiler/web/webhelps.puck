@@ -559,7 +559,7 @@ export positional fn write(
     if word != "" { put(&room, &code, word, all, &index, first, wide) }
   }
   WebRules.put(&room, &code, .end)
-  WebBytes.text(&room, &to, code.used())
+  room.push_counted(&to, code.used())
 }
 
 /// Puts the body of a helper that nobody calls behind [to]. It keeps its number, and stops.
@@ -568,7 +568,7 @@ export positional fn write_unasked(room: &Supplies.Supply, to: &Lists.List(u8)) 
   room.push_leb(&code, 0)
   WebRules.put(&room, &code, .unreachable)
   WebRules.put(&room, &code, .end)
-  WebBytes.text(&room, &to, code.used())
+  room.push_counted(&to, code.used())
 }
 
 // What a word says, but for the call of another helper.
@@ -585,8 +585,8 @@ positional fn meaning(word: [u8]) -> Meaning {
   if word == "store" { return Meaning(sort = .store, op = .i64_store) }
   if word == "store8" { return Meaning(sort = .store, op = .i32_store8) }
   for one in numbered {
-    if not Texts.starts_with(text = word, front = one.text) { continue }
-    if let number = Texts.parse_u64(text = word[length(one.text)..] else "") {
+    let digits = Texts.without_start(text = word, front = one.text) else { continue }
+    if let number = Texts.parse_u64(text = digits) {
       return Meaning(sort = .numbered, op = one.op, number = number)
     }
   }
@@ -662,8 +662,8 @@ positional fn put(
 
 // The number that [text] says in decimal digits or behind `0x` in others, with a sign or without, in 64 bits.
 positional fn value_of(text: [u8]) -> u64? {
-  if Texts.starts_with(text = text, front = "0x") {
-    let number = Texts.parse_hexadecimal(text = text[2..] else "") else { return none }
+  if let digits = Texts.without_start(text = text, front = "0x") {
+    let number = Texts.parse_hexadecimal(text = digits) else { return none }
     return u64(number) else none
   }
   if (text[0] else 0) != '-' { return Texts.parse_u64(text = text) }

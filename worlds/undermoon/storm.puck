@@ -7,6 +7,7 @@ import Pilot
 import Stampede
 import Cels
 import Vectors
+import Quads
 
 input game: Undermoon
 
@@ -29,14 +30,6 @@ const ember: float32x3 = (1, 0.27, 0.07)
 const gold: float32x3 = (1, 0.58, 0.2)
 const moonlight: float32x3 = (0.2, 0.33, 0.62)
 const nowhere: float32x4 = (2, 2, 0, 1)
-const corners: [float32x2; 6] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
-
-fn unit3(a: float32x3) -> float32x3 { return a / max(Vectors.magnitude(v = a), 0.0001) }
-
-// The same corners for a function, which can have no table.
-fn corner_of(k: i32) -> float32x2 {
-  return (if k == 0 or k == 3 or k == 5 then -1 else 1, if k == 2 or k >= 4 then 1 else -1)
-}
 
 // A number from 0 to 1 that looks like chance.
 fn luck(a: float32, b: float32) -> float32 {
@@ -87,8 +80,8 @@ pass frame: compute(f_all) {
     let eye = shown(game.rush.eye)
         + (sin_turns(clock * 9.1), sin_turns(clock * 11.3 + 0.2), sin_turns(clock * 7.7 + 0.6)) * shake * 0.22
     let look = shown(game.rush.look) + (0, sin_turns(clock * 13.7) * 0.35 * shake, 0)
-    let ahead = unit3(a = look - eye)
-    let right = unit3(a = (ahead.z, 0, -ahead.x))
+    let ahead = Vectors.unit_or_short(v = look - eye, least = 0.0001)
+    let right = Vectors.unit_or_short(v = (ahead.z, 0, -ahead.x), least = 0.0001)
     let up = Vectors.cross3(a = ahead, b = right)
     let zoom: float32 = 1.32
     if n == f_eye { return (eye.x, eye.y, eye.z, 0) }
@@ -134,7 +127,7 @@ pass frame: compute(f_all) {
     let reach = row * 3.4 + 4.6
     let is_up = u > 0.62
     let s = (u - 0.62) / 0.38
-    let along = if is_up then reach - 0.62 * stride * (1 - s * s * (3 - 2 * s)) else reach - u * stride
+    let along = if is_up then reach - 0.62 * stride * (1 - Vectors.eased(s)) else reach - u * stride
     let lift = if is_up then sin_turns(s * 0.5) * 5.2 else 0
     // At the end those before her make room for the one who looks.
     let room = if side < 0 then ends * smoothstep(20, 80, since) else 0
@@ -256,7 +249,7 @@ struct Corner { at: float32x3 normal: float32x3 }
 // The corner [i] of a prism with six sides.
 fn prism(i: i32, r: float32, half: float32) -> Corner {
   if i < 36 {
-    let c = corner_of(k = max(i, 0) % 6)
+    let c = Quads.corner(max(i, 0))
     let k = float32(i / 6)
     let a = (k + (if c.x > 0 then 1 else 0)) / 6
     let m = (k + 0.5) / 6
@@ -286,12 +279,13 @@ fn stone_corner(i: i32, n: i32, pose: float32x4) -> Corner {
     half = tall / 2 * (if is_great then great_tall else 1),
   )
   let axis: float32x3 = if is_great then (-1, 0, 0)
-      else unit3(
-        a = (
+      else Vectors.unit_or_short(
+        v = (
           luck(a = float32(n), b = 21.3) - 0.5,
           (luck(a = float32(n), b = 25.7) - 0.5) * 0.5,
           luck(a = float32(n), b = 29.9) - 0.5
         ),
+        least = 0.0001,
       )
   return Corner(
     at = (pose.x, pose.y, pose.z) + turned(v = c.at, axis = axis, turns = pose.w),
@@ -308,13 +302,14 @@ pass shade: compute(shade_side * shade_side) {
     if not latest(game.is_rush) { return 0 }
     let e = ((float32(n % shade_side), float32(n / shade_side)) + 0.5) / float32(shade_side) * 2 - 1
     let up = 1 - abs(e.x) - abs(e.y)
-    let d = unit3(
-      a = if up >= 0 then (e.x, up, e.y)
+    let d = Vectors.unit_or_short(
+      v = if up >= 0 then (e.x, up, e.y)
           else (
             (1 - abs(e.y)) * (if e.x >= 0 then float32(1) else -1),
             up,
             (1 - abs(e.x)) * (if e.y >= 0 then float32(1) else -1)
           ),
+      least = 0.0001,
     )
     let lamp = frame[f_lamp]
     let from: float32x3 = (lamp.x, lamp.y, lamp.z)
@@ -519,11 +514,11 @@ fn solid(
   let d = (lamp.x, lamp.y, lamp.z) - at
   let r2 = Vectors.dot(a = d, b = d)
   let way = d / sqrt(r2)
-  let see = unit3(a = (a.x, a.y, a.z) - at)
+  let see = Vectors.unit_or_short(v = (a.x, a.y, a.z) - at, least = 0.0001)
   let open = lit(d = -d, soft = 0.9, map = map)
   let falls = lamp.w * 60 / (5 + r2)
   let bright = max(Vectors.dot(a = normal, b = way), 0)
-  let half = unit3(a = way + see)
+  let half = Vectors.unit_or_short(v = way + see, least = 0.0001)
   let shine = pow(max(Vectors.dot(a = normal, b = half), 0), 40) * gloss
   let moonward: float32x3 = (0.5, 0.62, -0.6)
   let edge = pow(1 - max(Vectors.dot(a = normal, b = see), 0), 3)
@@ -538,10 +533,10 @@ fn solid(
 
 // How the sky is in a direction. Of the water one sees the same.
 fn sky_at(ray: float32x3, clock: float32) -> float32x3 {
-  let d = unit3(a = (ray.x, abs(ray.y), ray.z))
+  let d = Vectors.unit_or_short(v = (ray.x, abs(ray.y), ray.z), least = 0.0001)
   let up = d.y
   var c = Cels.mix((0.05, 0.095, 0.21), (0.006, 0.01, 0.034), up * 1.9)
-  let m = d - unit3(a = (-0.36, 0.62, 0.72))
+  let m = d - Vectors.unit_or_short(v = (-0.36float32, 0.62, 0.72), least = 0.0001)
   let r = Vectors.magnitude(v = m)
   c = c + (0.55, 0.62, 0.78) * (0.05 / (0.05 + r * r * 12) * 0.35)
   if r < 0.13 {
@@ -560,7 +555,7 @@ fn sky_at(ray: float32x3, clock: float32) -> float32x3 {
 
 pass sky: graphics(screen, depth) {
   vertex(i: vertex_index) -> (position, on: float32x2) {
-    ((if latest(game.is_rush) then corners[i] else float32x2(2), 0.0000001, 1), corners[i])
+    ((if latest(game.is_rush) then Quads.corner(i) else float32x2(2), 0.0000001, 1), Quads.corner(i))
   }
   fragment(on: float32x2) -> color0 {
     let v = eyes_of(a = frame[f_eye], b = frame[f_right], c = frame[f_up], d = frame[f_ahead])
@@ -631,11 +626,14 @@ const bone_corners = 504
 // The corner [i] of a bone, which is round at both ends.
 fn bone_corner(i: i32, a: float32x4, b: float32x4) -> Corner {
   let band = i / 72
-  let c = corner_of(k = max(i, 0) % 6)
+  let c = Quads.corner(max(i, 0))
   let ring = band + (if c.y > 0 then 1 else 0)
   let turn = (float32((max(i, 0) % 72) / 6) + (if c.x > 0 then 1 else 0)) / 12
-  let axis = unit3(a = (b.x - a.x, b.y - a.y + 0.0001, b.z - a.z))
-  let one = unit3(a = Vectors.cross3(a = axis, b = if abs(axis.y) > 0.9 then (1, 0, 0) else (0, 1, 0)))
+  let axis = Vectors.unit_or_short(v = (b.x - a.x, b.y - a.y + 0.0001, b.z - a.z), least = 0.0001)
+  let one = Vectors.unit_or_short(
+    v = Vectors.cross3(a = axis, b = if abs(axis.y) > 0.9 then (1, 0, 0) else (0, 1, 0)),
+    least = 0.0001,
+  )
   let other = Vectors.cross3(a = axis, b = one)
   let is_first = ring < 4
   let lean = (if is_first then float32(ring) / 3 - 1 else float32(ring - 4) / 3) * 0.25
@@ -725,7 +723,7 @@ fn bone_light(
   map: fn(n: i32 in 0..shade_side * shade_side) -> float32,
 ) -> float32x3 {
   let e = by.eye
-  let see = unit3(a = (e.x, e.y, e.z) - at)
+  let see = Vectors.unit_or_short(v = (e.x, e.y, e.z) - at, least = 0.0001)
   if k == 24 { return lantern(normal = normal, see = see, at = at, lamp = by.lamp, mood = by.mood) }
   let edge = 1 - max(Vectors.dot(a = normal, b = see), 0)
   if k == 26 or k == 27 { return hue(open = by.mood.y) * (2.2 + 3 * pow(1 - edge, 2)) + (0.8, 0.5, 0.3) }
@@ -774,7 +772,7 @@ pass water: graphics(screen, depth, blend = over) {
   vertex(i: vertex_index) -> (position, at: float32x3) {
     if not latest(game.is_rush) { return (nowhere, (0, 0, 0)) }
     let v = eyes_of(a = frame[f_eye], b = frame[f_right], c = frame[f_up], d = frame[f_ahead])
-    let at: float32x3 = (v.eye.x + corners[i].x * 160, 0, v.eye.z + corners[i].y * 160)
+    let at: float32x3 = (v.eye.x + Quads.corner(i).x * 160, 0, v.eye.z + Quads.corner(i).y * 160)
     (seen(v = v, at = at), at)
   }
   fragment(at: float32x3) -> color0 {
@@ -803,14 +801,14 @@ pass water: graphics(screen, depth, blend = over) {
     }
     let h: float32x2 = (at.x - hero.x, at.z)
     if hero.y < 0.05 { foam += exp(-Vectors.dot(a = h, b = h) * 3) * 0.4 * noise(p = (at.x, at.z) * 9 + mood.x * 3) }
-    let normal = unit3(a = (-slope.x, 1, -slope.y))
-    let see = unit3(a = v.eye - at)
+    let normal = Vectors.unit_or_short(v = (-slope.x, 1, -slope.y), least = 0.0001)
+    let see = Vectors.unit_or_short(v = v.eye - at, least = 0.0001)
     let d = (lamp.x, lamp.y, lamp.z) - at
     let r2 = Vectors.dot(a = d, b = d)
     let way = d / sqrt(r2)
     let open = lit(d = -d, soft = 0.4, map = (at_it) { shade[at_it] })
     let falls = lamp.w * 60 / (5 + r2)
-    let half = unit3(a = way + see)
+    let half = Vectors.unit_or_short(v = way + see, least = 0.0001)
     let toward = max(Vectors.dot(a = normal, b = half), 0)
     let light = hue(open = mood.y)
     let glint = light * (pow(toward, 420) * 7 + pow(toward, 60) * 0.22) * open * falls
@@ -902,8 +900,8 @@ pass runner: graphics(screen, depth, blend = over) {
     if not latest(game.is_rush) { return (nowhere, (0, 0), (0, 0, 0), 0) }
     let v = eyes_of(a = frame[f_eye], b = frame[f_right], c = frame[f_up], d = frame[f_ahead])
     let hero = frame[f_hero]
-    let p = corners[i] * 2.4
-    let flat = unit3(a = (v.right.x, 0, v.right.z))
+    let p = Quads.corner(i) * 2.4
+    let flat = Vectors.unit_or_short(v = (v.right.x, 0, v.right.z), least = 0.0001)
     let at = (hero.x, hero.y + 1 + p.y, 0) + flat * p.x
     let is_below = n == 0
     let there = if is_below then mirrored(at = at, clock = frame[f_mood].x) else at
@@ -932,7 +930,7 @@ pass runner: graphics(screen, depth, blend = over) {
     let falls = lamp.w * 60 / (5 + r2)
     // Which way the lantern is on the screen: that side of her burns.
     let q = (Vectors.dot(a = d, b = v.right), Vectors.dot(a = d, b = v.up))
-    let way = q / max(Vectors.magnitude(v = q), 0.01)
+    let way = Vectors.unit_or_short(v = q, least = 0.01)
     let beside = p + way * 0.085
     let other = Pilot.drawn(p = (beside.x * side, beside.y + 1), look = look, sharp = 40)
     let rim = clamp(she.cover - other.cover, 0, 1)
@@ -961,7 +959,7 @@ pass glows: graphics(screen, depth, blend = add) {
     let v = eyes_of(a = frame[f_eye], b = frame[f_right], c = frame[f_up], d = frame[f_ahead])
     let lamp = frame[f_lamp]
     let mood = frame[f_mood]
-    let p = corners[i]
+    let p = Quads.corner(i)
     let light = hue(open = mood.y)
     let none_at: float32x3 = (0, 0, 0)
     let l1 = luck(a = float32(n), b = 51.3)
@@ -1064,15 +1062,18 @@ pass glows: graphics(screen, depth, blend = add) {
 
 fn streak(v: Eyes, a: float32x3, b: float32x3, p: float32x2, size: float32) -> float32x4 {
   let way = a - b
-  let across = unit3(a = Vectors.cross3(a = way, b = v.ahead))
+  let across = Vectors.unit_or_short(v = Vectors.cross3(a = way, b = v.ahead), least = 0.0001)
   let middle = if p.y > 0 then a else b
-  return seen(v = v, at = middle + across * (p.x * size) + unit3(a = way) * (p.y * size))
+  return seen(
+    v = v,
+    at = middle + across * (p.x * size) + Vectors.unit_or_short(v = way, least = 0.0001) * (p.y * size),
+  )
 }
 
 // It comes out of the dark, and goes back there. Whoever is caught sees red first.
 pass veil: graphics(screen, blend = over) {
   vertex(i: vertex_index) -> (position, on: float32x2) {
-    ((if latest(game.is_rush) then corners[i] else float32x2(2), 0, 1), corners[i])
+    ((if latest(game.is_rush) then Quads.corner(i) else float32x2(2), 0, 1), Quads.corner(i))
   }
   fragment(on: float32x2) -> color0 {
     let since = float32(shown(game.rush.since))

@@ -65,7 +65,7 @@ unsafe fn command(start: ptr) -> u32 {
     is_right = pal_apu(&p, rest, first.text == "pal-apu-plain")
   }
   if first.text == "reference" or first.text == "reference-plain" {
-    let phase = Texts.parse_u64(text = rest[0].text else "") else 4
+    let phase = Texts.parse_u64(text = Environment.word(rest, 0)) else 4
     if length(rest) != 1 or phase >= 4 { Console.write_error("expected one phase from 0 to 3\n") return p.end(2) }
     is_right = reference(&p, u32(phase), first.text == "reference-plain")
   }
@@ -164,8 +164,8 @@ positional fn number_behind(line: [u8], label: [u8], is_hex: bool) -> u32 {
 // Runs nestest from its automation entry beside the published log: registers, line, dot and cycle in front of each
 // instruction.
 positional fn log(p: &Program.Program, files: [Environment.Argument]) -> bool {
-  let image = read(&p, files[0].text else "") else { return false }
-  let text = read(&p, files[1].text else "") else { return false }
+  let image = read(&p, Environment.word(files, 0)) else { return false }
+  let text = read(&p, Environment.word(files, 1)) else { return false }
   let stand = stack(Stands.Stand)
   if stand.begin(image, 0) != none { return false }
   let deck = &stand.deck
@@ -244,12 +244,12 @@ example {
 
 // Runs cartridges that write what they found to $6000, or else on the screen.
 positional fn verdicts(p: &Program.Program, words: [Environment.Argument], is_plain: bool) -> bool {
-  let phase = Texts.parse_u64(text = words[0].text else "") else { return false }
+  let phase = Texts.parse_u64(text = Environment.word(words, 0)) else { return false }
   if phase > 4 { Console.write_error("phase must be 0 to 4\n") return false }
   var are_right = true
   let stand = stack(Stands.Stand)
   stand.is_plain = is_plain
-  let option = words[1].text else ""
+  let option = Environment.word(words, 1)
   if option == "--mmc6" { stand.mapper4 = DeckCartridges.Mapper4.mmc6 }
   if option == "--mmc3-alt" { stand.mapper4 = DeckCartridges.Mapper4.alternate }
   if option == "--pal" { stand.pal = true }
@@ -432,7 +432,7 @@ example {
 }
 
 positional fn pal_apu(p: &Program.Program, words: [Environment.Argument], is_plain: bool) -> bool {
-  let phase = Texts.parse_u64(text = words[0].text else "") else { return false }
+  let phase = Texts.parse_u64(text = Environment.word(words, 0)) else { return false }
   if phase > 4 { Console.write_error("phase must be 0 to 4\n") return false }
   let files = words[1..] else []
   if length(files) != pal_cases { Console.write_error("expected all ten PAL APU tests\n") return false }
@@ -1184,8 +1184,8 @@ positional fn boards(p: &Program.Program, is_plain: bool) -> bool {
 // Has AccuracyCoin run all its tests, and prints what each came to. The table of its tests in the file has the name of
 // each, $FF, where its verdict goes and where it begins.
 positional fn coin(p: &Program.Program, words: [Environment.Argument], is_plain: bool) -> bool {
-  let phase = Texts.parse_u64(text = words[0].text else "") else { return false }
-  let image = read(&p, words[1].text else "") else { return false }
+  let phase = Texts.parse_u64(text = Environment.word(words, 0)) else { return false }
+  let image = read(&p, Environment.word(words, 1)) else { return false }
   let stand = stack(Stands.Stand)
   stand.is_plain = is_plain
   if stand.begin(image, u32(phase & 3)) != none { return false }
@@ -1434,12 +1434,12 @@ example {
 }
 
 positional fn lockstep(p: &Program.Program, words: [Environment.Argument]) -> bool {
-  let seed = Texts.parse_u64(text = words[0].text else "") else { return false }
-  let pictures = Texts.parse_u64(text = words[1].text else "") else { return false }
+  let seed = Texts.parse_u64(text = Environment.word(words, 0)) else { return false }
+  let pictures = Texts.parse_u64(text = Environment.word(words, 1)) else { return false }
   let plain = stack(Stands.Stand)
   let fast = stack(Stands.Stand)
   var are_right = true
-  let pal = (words[2].text else "") == "--pal"
+  let pal = Environment.word(words, 2) == "--pal"
   if pal { plain.pal = true fast.pal = true }
   let start: u32 = if pal then 3 else 2
   let files = words[start..] else []
@@ -1458,16 +1458,16 @@ positional fn lockstep(p: &Program.Program, words: [Environment.Argument]) -> bo
 
 // The same with cartridges that [WildCartridges] makes.
 positional fn wild(words: [Environment.Argument]) -> bool {
-  let first = Texts.parse_u64(text = words[0].text else "") else { return false }
-  let requested = Texts.parse_u64(text = words[1].text else "") else { return false }
-  let pictures = Texts.parse_u64(text = words[2].text else "") else { return false }
+  let first = Texts.parse_u64(text = Environment.word(words, 0)) else { return false }
+  let requested = Texts.parse_u64(text = Environment.word(words, 1)) else { return false }
+  let pictures = Texts.parse_u64(text = Environment.word(words, 2)) else { return false }
   let count = comparison_count(requested, pictures) else {
     Console.write_error("expected 1 to 1000000 cartridges and 1 to 100000 pictures\n")
     return false
   }
   let plain = stack(Stands.Stand)
   let fast = stack(Stands.Stand)
-  if (words[3].text else "") == "--pal" { plain.pal = true fast.pal = true }
+  if Environment.word(words, 3) == "--pal" { plain.pal = true fast.pal = true }
   let image = stack([u8; WildCartridges.most])
   var right: u64 = 0
   for i in 0..count {
@@ -1488,7 +1488,7 @@ positional fn wild(words: [Environment.Argument]) -> bool {
 // Plays each cartridge for so many pictures without measuring, and then for as many again, and tells how many the fast
 // way does in a second.
 positional fn speed(p: &Program.Program, words: [Environment.Argument], is_heard: bool) -> bool {
-  let asked = Texts.parse_u64(text = words[0].text else "") else { return false }
+  let asked = Texts.parse_u64(text = Environment.word(words, 0)) else { return false }
   let pictures = u32(clamp(asked, 1, 100000))
   let stand = stack(Stands.Stand)
   let files = words[1..] else []
@@ -1524,8 +1524,8 @@ positional fn speed(p: &Program.Program, words: [Environment.Argument], is_heard
 const rate: u32 = 60
 const heard: u32 = 48000 / rate
 positional fn hear(p: &Program.Program, words: [Environment.Argument]) -> bool {
-  let ticks = Texts.parse_u64(text = words[0].text else "") else { return false }
-  let image = read(&p, words[1].text else "") else { return false }
+  let ticks = Texts.parse_u64(text = Environment.word(words, 0)) else { return false }
+  let image = read(&p, Environment.word(words, 1)) else { return false }
   let stand = stack(Stands.Stand)
   if stand.begin(image, 0) != none { return false }
   stand.tones.is_on = true

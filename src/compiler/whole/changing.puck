@@ -38,10 +38,6 @@ export positional fn change(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32
   return code
 }
 
-positional fn page(w: &Refactors.Work, at: u32) -> Symbols.Page {
-  return w.names.now.table.pages.get(at) else Symbols.Page()
-}
-
 // Takes [text], a list in brackets, apart. Returns `false` if it is none.
 positional fn split(w: &Refactors.Work, m: &Shell.Shell, text: [u8], to: &Lists.List(Param)) -> bool {
   if (text[0] else ' ') != '(' or (text[(length(text) - 1)] else ' ') != ')' or length(text) < 2 { return false }
@@ -117,7 +113,7 @@ positional fn has(all: [Param], name: [u8]) -> bool { return any(for one in all 
 
 positional fn changed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], list: [u8]) -> u32 {
   let t = &w.names.now.table
-  let words: [[u8]] = stack([Refactors.last_word(asked)])
+  let words: [[u8]] = stack([Texts.last_part(asked, '.')])
   let near = w.names.having(&m, words)
   let f = stack(Symbols.Name)
   if not w.only(asked, near, &f) { return 1 }
@@ -153,10 +149,10 @@ positional fn changed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], list: [u
     return 1
   }
   if not w.check(&m, words, []) { return 1 }
-  let own = page(&w, f.page)
+  let own = Refactors.page(&w, f.page)
   let pages: &[bool] = t.room.zeros(t.pages.count)
   for k in 0..length(pages) {
-    let one = page(&w, wrap(u32(k)))
+    let one = Refactors.page(&w, wrap(u32(k)))
     pages[k] = k == f.page
         or (one.implements != "" and (one.implements == own.name or one.implements == own.implements))
         or (own.implements != "" and one.name == own.implements)
@@ -272,7 +268,7 @@ positional fn put_call(w: &Refactors.Work, one: Place, f: &Symbols.Name, was: [B
   let r = stack(one.of)
   let room = &w.names.now.table.room
   let from = r.from
-  let source = page(&w, from).source
+  let source = Refactors.page(&w, from).source
   let tree = &w.tree(from)[0].tree
   if r.use == .addresses { w.look_at(from, r.start, "takes the function's address") }
   if one.call == nowhere { return }
@@ -311,7 +307,7 @@ positional fn put_call(w: &Refactors.Work, one: Place, f: &Symbols.Name, was: [B
   room.push(&made, ')')
   let whole = tree.span(args)
   let said = tree.text_of(args)
-  if Texts.find(text = said, part = "//") != none {
+  if Texts.contains(text = said, part = "//") {
     w.look_at(from, r.start, "check whether the argument rewrite removed a comment")
   }
   var last: u32 = 0
@@ -368,7 +364,7 @@ positional fn value_for(
     return w.referred(from, x, had)
   }
   let span = tree.span(value)
-  let text = Alterations.slice(&w.names.now.table, &w.edits, page(&w, from).source, span.start, span.end)
+  let text = Alterations.slice(&w.names.now.table, &w.edits, Refactors.page(&w, from).source, span.start, span.end)
   if before != "ptr" or type == "ptr" { return text }
   // One that is gone behind a pointer said how many elements there are.
   var size: [u8] = ""

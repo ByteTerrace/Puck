@@ -5,6 +5,7 @@ import EditorDesks
 import EditorTexts
 import Parts
 import Sorts
+import Views
 
 /// Lets the other carets go.
 export positional fn drop(desk: &EditorDesks.Desk) { desk.other_count = 0 }
@@ -114,18 +115,16 @@ export positional fn one_by_line(desk: &EditorDesks.Desk, is_back: bool) {
   let all = stack([Parts.Selection; EditorDesks.most_others + 1])
   let many = in_order(desk, &all)
   desk.other_count = 0
-  var last: u32? = none
-  for k in 0..many {
-    let it = all[(if is_back then many - 1 - k else k) % (EditorDesks.most_others + 1)]
-    let line = text.line_at(it.caret)
-    if last == line { continue }
-    if last == none {
+  if is_back { Views.reverse(items = all[0..many]) }
+  let kept = Views.drop_repeats(items = all[0..many], same = (a, b) { text.line_at(a.caret) == text.line_at(b.caret) })
+  for k in 0..kept {
+    let it = all[k % (EditorDesks.most_others + 1)]
+    if k == 0 {
       text.select(it.anchor, it.caret)
     } else if desk.other_count < EditorDesks.most_others {
       desk.others[desk.other_count] = it
       desk.other_count += 1
     }
-    last = line
   }
 }
 

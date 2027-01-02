@@ -1819,7 +1819,7 @@ example { are_long_names(90, used_names(script_begins)) }
 // The names of the scripts are of the same version, there is room for them, and none of them is also a name that is
 // asked for first. Beside the scripts of `Scripts.txt` the property has `Unknown` and `Katakana_Or_Hiragana`.
 example {
-  Texts.find(text = alias_file, part = "PropertyValueAliases-18.0.0") != none
+  Texts.contains(text = alias_file, part = "PropertyValueAliases-18.0.0")
   length(alias_file) <= u64(alias_parts) * part_bytes
   let held = stack([u8; most_alias_bytes])
   for part in 0..alias_parts { gather_aliases(held, alias_file, part) != none }

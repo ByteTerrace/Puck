@@ -13,6 +13,7 @@
 module Marks
 import Bits
 import Gamepads
+import Integers
 import Press
 import Random
 import Weights
@@ -449,8 +450,8 @@ fn check_offer(own: &State, i: u32 in 0..slots, index: u64, words: u32x2) {
     own.note(
       what = .draws,
       number = i,
-      expected = (u64(words.y) << 32) | words.x,
-      got = (u64(strip.words.y) << 32) | strip.words.x,
+      expected = Integers.u64_of(high = words.y, low = words.x),
+      got = Integers.u64_of(high = strip.words.y, low = strip.words.x),
     )
     return
   }

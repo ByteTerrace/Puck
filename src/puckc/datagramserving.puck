@@ -155,7 +155,7 @@ positional fn send_control(c: &HttpConnections.Connection, kind: WebSockets.Kind
 // Says why this end closes. The caller then ends the connection, and reads nothing more from it.
 positional fn end(c: &HttpConnections.Connection, code: u32 in 1000..5000) {
   let bytes = stack([u8; 2])
-  store(u16, bytes, bswap(u16(code)))
+  Views.write_big_number(bytes, 0, 2, u16(code))
   let _ = send_control(&c, .close, bytes)
 }
 
@@ -243,7 +243,7 @@ positional fn carry(c: &HttpConnections.Connection, datagrams: u64) {
       WebSockets.unmask(mask, bytes)
       if f.kind == .close {
         // The answer has the same reason, or none if there was none.
-        let code = if length(bytes) >= 2 then u32(bswap(load(u16, bytes[0..2]))) else 0
+        let code = if length(bytes) >= 2 then u32(Views.read_big_number(bytes, 0, 2, 0u16)) else 0
         if length(bytes) == 0 {
           let _ = send_control(&c, .close, "")
         } else {

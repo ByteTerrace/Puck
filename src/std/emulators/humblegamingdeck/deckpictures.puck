@@ -912,7 +912,7 @@ export positional fn fetch(p: &Picture, board: DeckBoards.Board, chips: DeckBoar
     let slot = ((dot - 1) >> 3) & 7
     let one = &p.sprites[slot]
     let bits: u8 = if p.y_rejected or not is_on_line(p, p.sprite_y) then 0
-        else if one.attributes & 0x40 != 0 then turned(value)
+        else if one.attributes & 0x40 != 0 then Bits.reverse(x = value)
         else value
     if step == 5 { one.low = bits }
     if step == 7 { one.high = bits }
@@ -924,9 +924,6 @@ export positional fn fetch(p: &Picture, board: DeckBoards.Board, chips: DeckBoar
     p.pattern_high = value
   }
 }
-
-/// Returns the dots of a sprite from right to left.
-export positional fn turned(row: u8) -> u8 { return u8(Bits.reverse(x = u64(row)) >> 56) }
 
 // Moves the counters and the two tiles that are shown.
 positional fn move(p: &Picture) {

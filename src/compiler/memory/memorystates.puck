@@ -166,13 +166,6 @@ positional fn is_in(list: &Lists.List(u32), one: u32) -> bool {
   return any(for other in list.used() where other == one)
 }
 
-// Puts [one] behind [list] unless it is there, and returns whether it was not.
-positional fn add(s: &State, list: &Lists.List(T), one: T) -> bool where T in zeroed {
-  if any(for other in list.used() where other == one) { return false }
-  s.room.push(&list, one)
-  return true
-}
-
 positional fn drop(list: &Lists.List(u32), one: u32) { let _ = list.remove_where(predicate = (it) { it == one }) }
 
 // Whether a place of [s] shows [version] live.
@@ -212,7 +205,7 @@ positional fn shares(w: &World, one: u32, other: u32) -> bool {
 positional fn leads_to(w: &World, inner: u32, outer: u32, back: fn(one: Version) -> u32?) -> bool {
   var at = inner
   for _ in 0..w.versions.count {
-    let next = back(w.versions.get(at) else Version()) else { break }
+    let next = back(one = w.versions.get(at) else Version()) else { break }
     if next == outer { return true }
     at = next
   }
@@ -278,7 +271,7 @@ export positional fn part(w: &World, s: &State, to: u32, of: u32, number: u32?) 
     if one.within == whole_one and one.part == number and number != none { found = v }
   }
   let made = found else w.room.put(&w.versions, Version(within = whole_one, part = number))
-  let _ = add(&s, &s.given, made)
+  s.room.push_new(&s.given, made)
   hold(&s, to, made)
   return true
 }
@@ -320,7 +313,11 @@ positional fn breaks(w: &World, s: &State, memory: u32, surely: bool) {
       if one.opening != o or one.stands != .open { continue }
       was_open = true
       let dead = Standing(holder = one.holder, stands = .dead, opening = o)
-      if is_sure { let _ = s.standings.set(index = k, item = dead) } else { let _ = add(&s, &s.standings, dead) }
+      if is_sure {
+        let _ = s.standings.set(index = k, item = dead)
+      } else {
+        let _ = s.room.push_new(&s.standings, dead)
+      }
     }
     if was_open { end_opening(&w, &s, o, is_sure) }
   }
@@ -357,7 +354,7 @@ export positional fn put_too(s: &State, to: u32, from: u32) {
   for k in 0..count {
     let f = s.facts.get(k) else { break }
     if f.place == from {
-      let _ = add(&s, &s.facts, Fact(place = to, version = f.version, is = f.is, choice = f.choice, value = f.value))
+      s.room.push_new(&s.facts, Fact(place = to, version = f.version, is = f.is, choice = f.choice, value = f.value))
     }
   }
 }
@@ -551,10 +548,10 @@ export positional fn take_at(w: &World, s: &State, holder: u32, step: u32) -> u3
     it.version == known.earlier and had and not with_now
   })
   let _ = s.befores.remove_where(predicate = (it) { it.version == known.now })
-  if is_in(&s.given, known.now) { let _ = add(&s, &s.given, known.earlier) }
-  if stays_whole { let _ = add(&s, &s.whole, known.earlier) } else { drop(&s.whole, known.earlier) }
-  let _ = add(&s, &s.given, known.now)
-  let _ = add(&s, &s.whole, known.now)
+  if is_in(&s.given, known.now) { s.room.push_new(&s.given, known.earlier) }
+  if stays_whole { let _ = s.room.push_new(&s.whole, known.earlier) } else { drop(&s.whole, known.earlier) }
+  s.room.push_new(&s.given, known.now)
+  s.room.push_new(&s.whole, known.now)
   return known.now
 }
 
@@ -584,7 +581,7 @@ positional fn end(w: &World, s: &State, version: u32, surely: bool) depth 16 bou
     if f.version != version or f.is != .live or is_aside(&s, f) { continue }
     let gone = Fact(place = f.place, version = version, is = .over, choice = f.choice, value = f.value)
     if not surely or is_many {
-      let _ = add(&s, &s.facts, gone)
+      s.room.push_new(&s.facts, gone)
       continue
     }
     let now = s.under else {
@@ -597,14 +594,13 @@ positional fn end(w: &World, s: &State, version: u32, surely: bool) depth 16 bou
       // It is gone on the ways of this outcome, and as it was on those of the other.
       let stays = Fact(place = f.place, version = version, is = .live, choice = now.choice, value = not now.value)
       let _ = s.facts.set(index = k, item = stays)
-      let _ = add(
-        &s,
+      s.room.push_new(
         &s.facts,
         Fact(place = f.place, version = version, is = .over, choice = now.choice, value = now.value),
       )
     } else {
       // A fact of another choice says nothing of this one: it may be gone.
-      let _ = add(&s, &s.facts, gone)
+      s.room.push_new(&s.facts, gone)
     }
   }  // A place that was written both ways above can say the same thing twice.
   dedupe(&s)
@@ -619,7 +615,11 @@ positional fn end(w: &World, s: &State, version: u32, surely: bool) depth 16 bou
       let one = s.standings.get(k) else { break }
       if one.opening == o and (one.stands == .open or not surely) {
         let dead = Standing(holder = one.holder, stands = .dead, opening = o)
-        if surely { let _ = s.standings.set(index = k, item = dead) } else { let _ = add(&s, &s.standings, dead) }
+        if surely {
+          let _ = s.standings.set(index = k, item = dead)
+        } else {
+          let _ = s.room.push_new(&s.standings, dead)
+        }
       }
     }
     end_opening(&w, &s, o, surely)
@@ -803,11 +803,11 @@ export positional fn join(s: &State, other: &State) -> bool {
 
   // A holder with a standing on one side alone is closed on the other.
   let before = s.forked.count
-  for one in s.standings.used() { if is_closed(&other, one.holder) { let _ = add(&s, &s.forked, one.holder) } }
-  for one in other.standings.used() { if is_closed(&s, one.holder) { let _ = add(&s, &s.forked, one.holder) } }
-  for one in other.forked.used() { let _ = add(&s, &s.forked, one) }
+  for one in s.standings.used() { if is_closed(&other, one.holder) { s.room.push_new(&s.forked, one.holder) } }
+  for one in other.standings.used() { if is_closed(&s, one.holder) { s.room.push_new(&s.forked, one.holder) } }
+  for one in other.forked.used() { s.room.push_new(&s.forked, one) }
   if s.forked.count != before { changed = true }
-  for one in other.standings.used() { if add(&s, &s.standings, one) { changed = true } }
+  for one in other.standings.used() { if s.room.push_new(&s.standings, one) { changed = true } }
   let had = s.alive.count + s.befores.count + s.earliers.count + s.whole.count
   let _ = s.alive.remove_where(predicate = (it) { not is_in(&other.alive, it) })
   // What a side says of a block that no place of it shows live any more is said of nothing.
@@ -821,12 +821,12 @@ export positional fn join(s: &State, other: &State) -> bool {
   }
   let _ = s.earliers.remove_where(predicate = (it) { not any(for e in other.earliers.used() where e == it) })
   let _ = s.whole.remove_where(predicate = (it) { lives(&other, it) and not is_in(&other.whole, it) })
-  for v in other.whole.used() { if not lives(&s, v) { let _ = add(&s, &s.whole, v) } }
+  for v in other.whole.used() { if not lives(&s, v) { s.room.push_new(&s.whole, v) } }
   if had != s.alive.count + s.befores.count + s.earliers.count + s.whole.count { changed = true }
-  for v in other.given.used() { if add(&s, &s.given, v) { changed = true } }
-  for one in other.faults.used() { if add(&s, &s.faults, one) { changed = true } }
+  for v in other.given.used() { if s.room.push_new(&s.given, v) { changed = true } }
+  for one in other.faults.used() { if s.room.push_new(&s.faults, one) { changed = true } }
   // Last, as what lives on this side alone was asked above.
-  for f in other.facts.used() { if add(&s, &s.facts, f) { changed = true } }
+  for f in other.facts.used() { if s.room.push_new(&s.facts, f) { changed = true } }
   return changed
 }
 

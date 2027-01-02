@@ -334,8 +334,7 @@ positional unsafe fn held(
   while length(lines.rest) > 0 bound greatest(u32) {
     let line = lines.read_part('\n')
     let name = Texts.nth_part(line, ' ', 0)
-    let next = name[length(o.watch)..] else { continue }
-    if not Texts.starts_with(text = name, front = o.watch) { continue }
+    let next = Texts.without_start(text = name, front = o.watch) else { continue }
     let behind = next[0] else ' '
     if behind != ' ' and behind != '.' and behind != '[' { continue }
     m.room.push_all(&own, m.room.joined(["  ", line, "\n"]))

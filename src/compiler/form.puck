@@ -176,15 +176,9 @@ positional fn comment(fm: &Formatter, op: Op, i: u32, from: u32) -> u32 {
   return wrap(from + one.length)
 }
 
-// The byte behind the line of [text] in which the byte [at] lies.
-positional fn line_end(text: [u8], at: u64) -> u64 {
-  // Behind the end of [text] the part is empty, so the sum never saturates.
-  return sat(at + Texts.end_of_part(text[at..] else "", '\n'))
-}
-
 // What the comment says that begins at the byte [at] of [text], without the spaces behind it.
 positional fn line_said(text: [u8], at: u64) -> [u8] {
-  return Texts.trimmed_end_where(text[at..line_end(text, at)] else "", (c) { c <= ' ' })
+  return Texts.trimmed_end_where(text[at..Texts.line_end(text, at)] else "", (c) { c <= ' ' })
 }
 
 // Where the comment `///` begins that stands on the line of the token before [i], in what stands before [i], or `none`.
@@ -211,7 +205,7 @@ positional fn further(fm: &Formatter, i: u32, at: u64) -> u64? {
   let note = fm.note_at(i) else { return none }
   let column = fm.source_column(i, note)
   let text = fm.trivia(i)
-  let first = sat(line_end(text, at) + 1)
+  let first = sat(Texts.line_end(text, at) + 1)
   var next = first
   while next < length(text) and text[next] == ' ' bound Views.most { next += 1 }
   if sat(next - first) != u64(column) or not is_doc(text[next..length(text)] else "") { return none }
@@ -226,7 +220,7 @@ positional fn past_further(fm: &Formatter, i: u32) -> u64 {
   while true bound Views.most {
     let next = fm.further(i, at) else { break }
     at = next
-    past = line_end(fm.trivia(i), at)
+    past = Texts.line_end(fm.trivia(i), at)
   }
   return past
 }
@@ -668,7 +662,7 @@ positional fn bytes(fm: &Formatter, text: [u8]) {
 positional fn byte(fm: &Formatter, one: u8) {
   fm.supply.push(&fm.out, one)
 }
-positional fn spaces(fm: &Formatter, count: u32) { for _ in 0..count { fm.byte(' ') } }
+positional fn spaces(fm: &Formatter, count: u32) { fm.supply.push_repeated(&fm.out, ' ', count) }
 
 // Writes [text], [wide] columns, on a line that begins [by] columns in.
 positional fn write(fm: &Formatter, text: [u8], wide: u32, by: u32) {
@@ -786,9 +780,7 @@ positional fn move_up(fm: &Formatter, text: [u8], start: Start) {
   let since = &fm.out.used()[start.line..fm.out.count] else { return }
   let middle: u32 = from - start.line else { return }
   if middle > length(since) { return }
-  Views.reverse(items = &since[0..middle])
-  Views.reverse(items = &since[middle..length(since)])
-  Views.reverse(items = &since)
+  Views.rotate(items = &since, middle = middle)
 }
 
 // Whether [word] at the start of a line begins the item of a list: a dash, a star, a plus, or a number with a point.
@@ -807,10 +799,8 @@ positional fn is_row(word: [u8]) -> bool {
 
 // The first word of [words] from the byte [from] on.
 positional fn word_in(words: [u8], from: u64) -> [u8] {
-  var at = from
-  while at < length(words) and words[at] == ' ' bound Views.most { at += 1 }
-  if at > length(words) { return "" }
-  return words[at..Texts.end_of_word(words, at)]
+  let rest = Texts.trimmed_start_where(words[from..] else "", (c) { c == ' ' })
+  return rest[0..Texts.end_of_word(rest, 0)] else ""
 }
 
 // Writes the words of a line of a comment `///`, as many on a line as fit. An empty line, one that is indented, a row of

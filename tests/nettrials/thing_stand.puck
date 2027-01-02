@@ -104,8 +104,7 @@ export positional fn headers_of(t: &Stands.Talk, front: [u8]) -> [Http.Header] {
   let j = &Stands.job_of(&t)[0]
   let all = stack(Lists.List(Http.Header))
   for one in t.headers {
-    let name = j.room.copy(one.name)
-    for i in 0..length(name) { name[i] = Texts.lowercase(c = name[i]) }
+    let name = j.room.lowercased(one.name)
     if Texts.starts_with(text = name, front = front) { j.room.push(&all, Http.Header(name = name, value = one.value)) }
   }
   return all.used()

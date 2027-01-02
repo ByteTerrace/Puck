@@ -468,7 +468,7 @@ positional fn commit_held(
     r.room.push_all(&text, part)
   }
   if r.room.short {
-    let _ = GitTroubles.refuse(&why, .no_memory, "", "")
+    let _ = GitTroubles.no_memory(&why)
     return none
   }
   let fault = GitObjects.fault_of(.commit, text.used(), r.naming, true)

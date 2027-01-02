@@ -26,6 +26,7 @@ import Maps
 import Memory
 import Supplies
 import Texts
+import Views
 
 /// An object to send. [base] is one that both sides have by then and that is probably much like it, or nothing.
 export struct Item {
@@ -105,7 +106,7 @@ export positional fn collect(
     let id = commits.used()[commits.count - 1 - i] else { break }
     if not s.collect_commit(&store, id, &why) { return false }
   }
-  return not s.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+  return not s.room.short or GitTroubles.no_memory(&why)
 }
 
 positional fn collect_commit(s: &Sender, store: &GitStores.Store, id: GitIds.Id, why: &GitTroubles.Trouble) -> bool {
@@ -230,7 +231,7 @@ export positional fn write(
   // The checksum of a pack is no name, so nobody gains from two that share one.
   let sum = n.finish() else GitIds.Id()
   GitIds.put(&s.room, &to, sum, store.naming)
-  return not s.room.short or GitTroubles.refuse(&why, .no_memory, "", "")
+  return not s.room.short or GitTroubles.no_memory(&why)
 }
 
 // GitHub takes no more in one push either.
@@ -241,8 +242,8 @@ positional fn store_head(to: &[u8; 12], count: u32) {
   to[1] = 'A'
   to[2] = 'C'
   to[3] = 'K'
-  store(u32, to[4..], bswap(2u32))
-  store(u32, to[8..], bswap(count))
+  Views.write_big_number(to, 4, 4, 2u32)
+  Views.write_big_number(to, 8, 4, count)
 }
 
 // Writes [item] as what changed since its base, if that is shorter.

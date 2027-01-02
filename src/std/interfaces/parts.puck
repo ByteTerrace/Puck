@@ -346,7 +346,7 @@ export positional fn set_by_hand(
     choice {
       // Like a browser, uncheck the other choices with that name in the same form.
       if is_on {
-        let form = ancestor_of(&ui, at, .form)
+        let form: u32? = ancestor_of(&ui, at, .form)
         for k in 0..ui.count {
           if ui.parts[k].kind != .choice or ui.text_of(ui.parts[k].name) != ui.text_of(part.name) { continue }
           if ancestor_of(&ui, k, .form) == form { ui.parts[k].is_chosen = false }

@@ -16,6 +16,7 @@ module SoftwareCard implements Cards
 import Bytes
 import Float32
 import FramePrograms
+import HostTables
 import Integers
 import Os
 import PassTimes
@@ -52,8 +53,6 @@ const corner: u64 = slot_bytes * (1 + most_outputs)
 const parts: i32 = 256
 // The times of a frame as a whole, and then of each pass.
 const entries: u32 = most_passes + 1
-// The steps in which the time of a frame counts a tick.
-const tick_steps = 65536
 // The time between two frames that wait for no display, in nanoseconds.
 const frame_time: u64 = 16666667
 // The bytes of a page of the pool.
@@ -135,8 +134,6 @@ struct Block {
 // A `float32` in memory, which is read and written by its bits.
 positional unsafe fn real(at: ptr) -> float32 { return float32_from_raw(load(u32, at)) }
 positional unsafe fn put_real(at: ptr, x: float32) { store(u32, at, raw(x)) }
-
-positional fn say(host: Host, text: [u8]) { unsafe { host.log(text = address(text), length = length(text)) } }
 
 export fn target() -> u32 { return u32(FramePrograms.Target.processor) }
 
@@ -226,7 +223,7 @@ export unsafe fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u3
     height = s.height
   }
   if width == 0 or height == 0 or width > 16384 or height > 16384 {
-    say(host, "FRM11: the system names no size for the picture, so nothing is drawn")
+    HostTables.say(host, "FRM11: the system names no size for the picture, so nothing is drawn")
     return u32(Refusals.Why.gpu_refused)
   }
   var square: u32 = 1
@@ -244,7 +241,7 @@ export unsafe fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u3
   let still = pages(pixels * 4 + u64(FramePrograms.told_bytes))
   let fixed = sat(sat(sat(colour + deep) + sat(sat(bands * row) + picture)) + still)
   if b.memory == null or b.bytes < sat(fixed + (1 << 20)) or host.commit(pages = b.memory, bytes = fixed) != 0 {
-    say(
+    HostTables.say(
       host,
       "BUD04 the node's gpu pool is missing or too small for a picture that the processors draw; raise it in the node's budget",
     )
@@ -326,7 +323,7 @@ export unsafe fn make(
   line.write("FRM10: this frame program is not drawn: ")
   line.write(why)
   line.write("; the one before it is drawn on")
-  say(host, line.shortened())
+  HostTables.say(host, line.shortened())
   return false
 }
 
@@ -368,7 +365,7 @@ positional unsafe fn take(
     line.write(if refused < 10 then "PKM0" else "PKM")
     line.write_number(refused)
     line.write(" for the stages of a frame program")
-    say(host, line.shortened())
+    HostTables.say(host, line.shortened())
     p.handle = 0
     return "the launcher does not map the images of its stages"
   }
@@ -430,7 +427,7 @@ positional fn keep(b: &Block, host: Host) {
   line.write_number(b.width)
   line.write(" by ")
   line.write_number(b.height)
-  say(host, line.shortened())
+  HostTables.say(host, line.shortened())
 }
 
 // ---- A frame
@@ -481,15 +478,14 @@ export unsafe fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -
     into = p.shown,
     found = &copy,
   )
-  let from = wrap(copy.tick << 16)
-  let alpha = u32(min(sat(at - from), tick_steps))
+  let shown = PresentBuffers.shown_time(&copy, at)
   b.is_still = false
-  b.render(host, &p, &copy, alpha)
-  return if copy.read == .whole then wrap(from + alpha) else 0
+  b.render(host, &p, &copy, shown.alpha)
+  return shown.time
 }
 
 // Draws the program [p] with the words that [copy] says are there, [alpha] of the way from the tick before to the
-// last one, of [tick_steps].
+// last one, of [PresentBuffers.tick_steps].
 positional fn render(b: &Block, host: Host, p: &Program, copy: &PresentBuffers.Copied, alpha: u32) {
   let is_whole = copy.read == .whole
   let half = PresentBuffers.half_bytes(count = p.fields)
@@ -596,7 +592,7 @@ export unsafe fn show(host: Host, card: ptr) -> bool {
         height = b.screen.height,
       ) {
     b.failed = true
-    say(host, "the display refused the picture")
+    HostTables.say(host, "the display refused the picture")
     return false
   }
   b.spent[0] = sat(host.now_ns() - b.began)
@@ -619,7 +615,7 @@ export unsafe fn still(host: Host, card: ptr, which: u32, slot: ptr) -> u32 {
   b.count = 0
   b.is_still = true
   // What the slot has after its tick.
-  b.render(host, &p, &copy, tick_steps)
+  b.render(host, &p, &copy, PresentBuffers.tick_steps)
   b.is_still = false
   b.snap(b.still)
   b.told = b.tell_results(
@@ -645,7 +641,7 @@ export unsafe fn end_still(host: Host, card: ptr) { }
 export unsafe fn tell(host: Host, card: ptr, which: u32) {
   let b = &Block(card)
   let w = stack(Texts.Writer(to = stack([u8; 1024])))
-  if b.taken.report(w = &w, schema = b.programs[which & 1].schema) { say(host, w.shortened()) }
+  if b.taken.report(w = &w, schema = b.programs[which & 1].schema) { HostTables.say(host, w.shortened()) }
 }
 
 // Writes the picture to [to] in 4 bytes a pixel: red, green and blue of sRGB, and alpha as it is.

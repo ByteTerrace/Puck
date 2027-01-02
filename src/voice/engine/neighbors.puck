@@ -9,11 +9,11 @@ import Circles
 import CircleWire
 import Durations
 import MlsWires
-import Spectra
 import Surroundings
 import Timers
 import Views
 import VoiceTalks
+import Float32
 
 export const usual_port: u32 = 18778
 const letter_most: u32 = 120
@@ -148,7 +148,7 @@ positional fn answer(n: &Neighbors, c: Circles.Circle, t: &VoiceTalks.Talk, to: 
     let has_place = v < VoiceTalks.voices_most and (t.voices[v % VoiceTalks.voices_most].has_position)
     w.put8(u8(i))
     w.put8((if level > 0.06 then 1u8 else 0) | (if has_place then 2 else 0))
-    w.put8(u8(clamp(Spectra.nearest(level * 255.0), 0, 255)))
+    w.put8(u8(clamp(Float32.nearest_bounded(level * 255.0), 0, 255)))
     w.put8(c.people[i].hue)
     for p in 0..4 {
       let at: i32 = if has_place then t.voices[v % VoiceTalks.voices_most].position[p] else 0

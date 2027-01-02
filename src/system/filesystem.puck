@@ -87,7 +87,7 @@ positional fn kind_from(code: u32) -> SystemErrors.Kind { return SystemErrors.ki
 
 // Notes that the system refused [path] with [code]. Returns `false`.
 positional fn refused(why: &SystemErrors.Failure, code: u32, path: [u8]) -> bool {
-  why = SystemErrors.Failure(kind = kind_from(code), code = code, is_windows = is_windows(), path = path)
+  why = SystemErrors.of_code(code, is_windows(), path)
   return false
 }
 
@@ -582,6 +582,22 @@ export positional fn move(from: [u8], to: [u8], lasts: Lasts, over: Over, why: &
   return false
 }
 
+/// Has the file at [to] hold what the file at [from] holds, with the promises of [write] for [lasts] and [how]. Only
+/// the bytes go along: the rights of [from] do not. It takes them whole into memory from [room] first, as [read] does,
+/// so more than [most] bytes are refused as `too_large` and [to] stays as it was.
+export positional fn copy(
+  from: [u8],
+  to: [u8],
+  most: u64,
+  lasts: Lasts,
+  how: How,
+  room: &Supplies.Supply,
+  why: &SystemErrors.Failure,
+) -> bool {
+  let bytes = read(from, most, &room, &why) else { return false }
+  return write(to, bytes, lasts, how, &why)
+}
+
 /// Takes the file at [path] away. Of a link it takes the link and not what that leads to. A folder is refused with
 /// `is_folder`.
 export positional fn remove(path: [u8], why: &SystemErrors.Failure) -> bool {
@@ -643,6 +659,33 @@ export positional fn remove_all(folder: [u8], room: &Supplies.Supply, why: &Syst
     if not is_gone { return false }
   }
   return remove_folder(folder, &why)
+}
+
+/// Takes away all below [folder] that is not a folder, links among it, and leaves the folders. It goes into no link
+/// below [folder], but unlike [remove_all] it follows one in the place of [folder]. It returns `true` if [folder] is
+/// `absent`. It takes nothing if it cannot read all of the names, and else stops at the first thing that stays, which
+/// [why] names. What it took until then is gone.
+export positional fn remove_files(folder: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> bool {
+  let all = stack(Lists.List(Entry))
+  let refusal = stack(SystemErrors.Failure)
+  if not list_all(folder, &room, &all, &refusal) {
+    if refusal.kind == .absent and refusal.path == folder { return true }
+    why = refusal
+    return false
+  }
+  for one in all.used() { if one.kind != .folder and not remove(one.path, &why) { return false } }
+  return true
+}
+
+/// Has [folder] be there and empty: takes away all that lies in it, as [remove_all] does, and makes it anew with the
+/// folders above it. A link in the place of [folder] is refused with `is_link`, and a file with `is_no_folder`. What is
+/// made is only [Lasts.visible]. If it returns `false`, some of what was there can be gone.
+export positional fn make_empty(folder: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> bool {
+  let there = kind_of(folder, &why) else { return false }
+  // [create_folders] would take it, with all that lies behind it.
+  if there == .link { return refuse(&why, .is_link, folder) }
+  if there == .folder and not remove_all(folder, &room, &why) { return false }
+  return create_folders(folder, .visible, &why)
 }
 
 // Makes [folder] and all above it, and writes to [old_part] how many bytes the path of the last one has that was there.

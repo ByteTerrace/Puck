@@ -102,11 +102,7 @@ fn arm(place: fixed64, right: bool) -> Transforms.Transform {
 
 /// Returns [v], or if a disc of the radius [most] does not hold it, what is left of it there.
 export fn limited(v: fixed64x2, most: fixed64 in 0..=32) -> fixed64x2 in -32..=32 {
-  if any(abs(v) > most) or sum(v * v) > most * most {
-    let n = Vectors.unit(v = v) else { return (0, 0) }
-    return clamp(n * most)
-  }
-  return clamp(v)
+  return clamp(Vectors.capped(v = v, most = most))
 }
 
 property(v: fixed64x2 in -64..=64, most: fixed64 in 0..=32) {

@@ -1,0 +1,21 @@
+/// The name of a release channel (`spec/release.md`, REL05). Whoever makes a release and whoever fetches or serves one
+/// hold it to the same rule: 1 to 32 of `a-z`, `0-9` and `-`.
+module ChannelNames
+import Texts
+
+/// The most bytes of a channel's name.
+export const most = 32
+
+/// Returns whether [name] can be the name of a channel: 1..=[most] bytes, each of `a-z`, `0-9` or `-`.
+export fn is_valid(name: [u8]) -> bool {
+  return name != ""
+      and length(name) <= most
+      and all(for c in name { Texts.is_small(c = c) or Texts.is_digit(c = c) or c == '-' })
+}
+
+example {
+  is_valid(name = "stable") and is_valid(name = "vnext-2") and is_valid(name = "0")
+  not is_valid(name = "") and not is_valid(name = "Stable") and not is_valid(name = "a b")
+  not is_valid(name = "a/b") and not is_valid(name = "a_b") and not is_valid(name = "a.b")
+  is_valid(name = "abcdefghijklmnopqrstuvwxyz012345") and not is_valid(name = "abcdefghijklmnopqrstuvwxyz0123456")
+}

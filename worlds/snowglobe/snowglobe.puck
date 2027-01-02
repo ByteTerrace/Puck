@@ -7,6 +7,8 @@
 module Globe
 import Gamepads
 import Headings
+import Paints
+import Vectors
 
 const count: u32 = 384           // flakes in the glass
 const columns: u32 = 64          // heaps of snow across the floor
@@ -91,7 +93,7 @@ tick {
   // The penguin goes six seconds and looks at the snow for two. While the globe turns it holds on to the floor.
   let goes = upright and age % 480 < 360
   let heel = heap[column(x = penguin.at)]
-  penguin.up = clamp(penguin.up + clamp(fixed64(heel) * layer - penguin.up, -0.002, 0.002), 0, 1)
+  penguin.up = clamp(Vectors.approach(from = penguin.up, to = fixed64(heel) * layer, by = 0.002), 0, 1)
   penguin.faces = clamp(penguin.faces + (if penguin.left then -0.08 else 0.08), -1, 1)
   if goes {
     penguin.steps = (penguin.steps + 1) % 48
@@ -160,7 +162,7 @@ fn seen(p: float32x2, lean: float32x2, size: float32x2) -> float32x2 {
   return ((p.x * lean.y + p.y * lean.x) * fits.x, (p.x * lean.x - p.y * lean.y) * fits.y)
 }
 fn hue(turns: float32) -> float32x3 {
-  return (0.55, 0.55, 0.55) + (0.45, 0.45, 0.45) * cos_turns((turns, turns + 0.67, turns + 0.33))
+  return Paints.wheel(turns, 0.55, 0.45)
 }
 // How far `p` is from the nearest of three lines through the middle, 60 degrees apart: the six arms of a flake.
 fn arms(p: float32x2) -> float32 {

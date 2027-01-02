@@ -59,7 +59,7 @@ positional fn split_names(c: &Writing.Writer, block: u32) {
     while c.s.kind(one) == .Select bound nowhere { one = c.s.first(one) }
     if c.s.kind(one) != .Name { continue }
     let name = c.s.name(one, 0)
-    if not any(for had in c.split.used() { had == name }) { c.work.push(&c.split, name) }
+    c.work.push_new(&c.split, name)
   }
 }
 

@@ -731,6 +731,14 @@ export positional fn is_broad(of: Type) -> bool {
   return of.lanes >= 8 and of.kind.is_integer() and bytes <= 8 and bytes * of.lanes == 64
 }
 
+/// The bytes that a value of [of] takes in memory: its lanes, of which there is at least one, side by side.
+export positional fn bytes_of(of: Type) -> u32 in 0..=32 * 255 { return of.kind.bytes() * max(u32(of.lanes), 1) }
+
+/// Whether [of] is one whole number of at most 64 bits.
+export positional fn is_word(of: Type) -> bool {
+  return of.lanes == 1 and of.kind.is_integer() and of.kind.bytes() <= 8
+}
+
 /// Whether [of] is a mask over the lanes of such a value.
 export positional fn is_mask(of: Type) -> bool { return of.kind == .bool and of.lanes >= 8 }
 
@@ -956,6 +964,9 @@ export fn function(of: &Module, symbol: u32) -> Function? {
   let all = of.functions.used()
   return first(for it in all where it.name == symbol)
 }
+
+/// The type of the value [value] of [of], or that of no value for a number that it does not have.
+export positional fn type_of(of: &Body, value: u32) -> Type { return (of.values[value] else Value()).type }
 
 /// The values that [step] reads.
 export fn reads(of: &Body, step: Step) -> [u32] {

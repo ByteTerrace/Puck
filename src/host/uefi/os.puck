@@ -6,7 +6,9 @@
 /// in [wait_u32], [sleep_ms] or [step_aside]. Then another one runs whose wait is over. The files are those of the
 /// volume that the image came from, and those of [MemoryFiles] where it came over the network.
 module Os
+import Addresses
 import ArmFirmware
+import Bits
 import Bytes
 import Cpu
 import Datagrams
@@ -16,6 +18,7 @@ import Firmware
 import Gates
 import HttpMessages
 import Instants
+import Integers
 import MemoryFiles
 import MulCrc
 import Pages
@@ -633,7 +636,10 @@ fn write_entries() -> bool {
   for k in 0..6 {
     let gate = unsafe { own + 16 * u64(vectors[k]) }
     unsafe {
-      s.firmware_entries[k] = u64(load(u16, gate)) | (u64(load(u16, gate + 6)) << 16) | (u64(load(u32, gate + 8)) << 32)
+      s.firmware_entries[k] = Integers.u64_of(
+        high = load(u32, gate + 8),
+        low = Bits.halves(low = load(u16, gate), high = load(u16, gate + 6)),
+      )
     }
     let entry = unsafe { u64(code + entries_at + 16 * k) }
     unsafe { store(u16, gate, wrap(u16(entry & 0xFFFF))) }
@@ -971,10 +977,8 @@ positional fn read_address(text: [u8]) {
 positional fn boot_place(to: &[u8; 24]) -> [u8] {
   let s = unsafe { &Machine(m()) }
   let w = stack(Texts.Writer(to = to))
-  for part in 0..4 {
-    w.write_number(s.boot_address[part])
-    w.write(if part < 3 then "." else ":")
-  }
+  Addresses.write_ipv4(&w, bswap(load(u32, s.boot_address)))
+  w.write(":")
   w.write_number(s.boot_port)
   return w.shortened()
 }
@@ -1192,10 +1196,9 @@ example {
 // interface takes some for its address.
 fn fetched(path: [u8], to: &[u8]) -> u64 {
   let s = unsafe { &Machine(m()) }
-  let place = unsafe { stack(16) }
-  unsafe { store(u16, place, 2) }
-  unsafe { store(u16, place + 2, bswap(wrap(u16(s.boot_port)))) }
-  unsafe { Bytes.copy(to = place + 4, from = address(s.boot_address), count = 4) }
+  let place = unsafe { stack(Addresses.socket_bytes) }
+  // The address of the machine is kept with its bytes in the order that they are sent.
+  unsafe { Addresses.write_socket_address(place, bswap(load(u32, s.boot_address)), wrap(u16(s.boot_port))) }
   let socket = open_socket()
   if socket == 0 { return 0 }
   let until = timer().plus(Durations.seconds(20))
@@ -2371,7 +2374,7 @@ export unsafe fn thread(start: ptr, given: ptr, stack: u64) -> bool {
   if s.code == null { return false }
   let place = first(for k in 1..most_threads_here where s.threads[k].state == 0) else { return false }
   let t = &s.threads[place]
-  let bytes = (clamp(stack, 65536, 1 << 30) + page - 1) / page * page
+  let bytes = Integers.round_up(x = clamp(stack, 65536, 1 << 30), to = page)
   // A thread that ended left its stack, which the next one of that size takes.
   if t.low == 0 or t.bytes != bytes {
     if t.low != 0 { release_stack(low = ptr(t.low)) }
@@ -2421,7 +2424,7 @@ export unsafe fn helper(start: ptr, given: ptr, stack: u64) -> bool {
   // The numbers of the processors run from 0, and the first one is whichever the firmware started with.
   let ahead = u64(s.helping)
   let number = if ahead < load(u64, first) then ahead else ahead + 1
-  let bytes = (clamp(stack, 65536, 1 << 30) + page - 1) / page * page
+  let bytes = Integers.round_up(x = clamp(stack, 65536, 1 << 30), to = page)
   let low = reserve_stack(bytes = bytes)
   if low == null { return false }
   let h = &s.helpers[min(s.helping, 14)]

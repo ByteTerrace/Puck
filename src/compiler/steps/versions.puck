@@ -533,9 +533,9 @@ positional fn orders(v: &Versions) {
     return
   }
   let places_ = v.places.used()
+  Views.count_up(to = ids)
   for k in 0..count {
     keys[k] = places_[k] else 0
-    ids[k] = wrap(u32(k))
     had[k] = all[k]
   }
   Sorts.sort_pairs(keys = keys, ids = ids, scratch = room, scratch_ids = room_ids)

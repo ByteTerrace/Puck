@@ -1,6 +1,7 @@
 /// The ratchet tree of a group (RFC 9420 §4, §7): who is in it, with the public keys of the members and of the subtrees
 /// that they form. Leaf `i` is the node `2 × i`, and the parents stand between them.
 module MlsTrees
+import Bits
 import Hpke
 import MlsKeys
 import MlsWires
@@ -226,7 +227,7 @@ export positional fn resolve(t: Tree, node: u32, to: &Nodes) {
       push(&to, one)
       if one & 1 == 1 {
         let late = t.parents[one / 2].unmerged else 0
-        for i in 0..leaves_most { if (late >> i) & 1 == 1 { push(&to, 2 * i) } }
+        Bits.each(of = late, do = (i) { push(&to, 2 * i) })
       }
     } else if one & 1 == 1 {
       // What is on the left comes first, so it goes in last.
@@ -316,7 +317,7 @@ positional fn put_parent(w: &MlsWires.Writer, own: Parent, without: u64) {
   w.put_row(own.key)
   put_hash(&w, own)
   let from = w.at
-  for i in 0..leaves_most { if ((own.unmerged & ~without) >> i) & 1 == 1 { w.put32(i) } }
+  Bits.each(of = own.unmerged & ~without, do = (i) { w.put32(i) })
   w.end_row(from)
 }
 

@@ -38,6 +38,7 @@ module Warden
 import BitWords
 import Histories
 import Meadow
+import Quads
 
 /// What is wrong.
 export enum Verdict {
@@ -355,7 +356,6 @@ property(trouble: Trouble) {
 
 // The west, the east, the moor and the fell.
 const inks: [float32x3; pastures] = [(0.3, 0.42, 0.14), (0.05, 0.36, 0.38), (0.82, 0.55, 0.18), (0.42, 0.3, 0.52)]
-const corners: [float32x2; 6] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
 const across: u32 = 64
 const down: u32 = 32
 
@@ -386,7 +386,7 @@ pass cloth: graphics(screen, clear = (0.1, 0.08, 0.1, 1)) {
     let y = float32(place / across) - (if is_low then -1.5 else float32(down) + 0.5)
     let step = min(1.9 / 132, 1.9 / 68 * screen_size.y / screen_size.x)
     let half: float32 = if is_wanted then 1.6 else 0.42
-    let at = ((x, y) + corners[i] * half) * step
+    let at = ((x, y) + Quads.corner(i) * half) * step
     ((at.x, at.y * screen_size.x / screen_size.y, 0, 1), ink)
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }

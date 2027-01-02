@@ -139,18 +139,6 @@ example {
   not a.equals(&longer) and not longer.equals(&a)
 }
 
-// Turns spans that say only how many each group has into empty spans at the places where the groups start, one behind
-// the other, and returns how many there are in all.
-fn lay_end_to_end(ways: &[Spans.Span]) -> u32 {
-  var next: u32 = 0
-  for k in 0..length(ways) {
-    let count = ways[k].count
-    ways[k] = Spans.Span(at = next)
-    next = next + count else { break }
-  }
-  return next
-}
-
 /// Builds a graph of [count] vertices, returning `false` without replacing [to] if allocation fails. Supply [edges] in
 /// any order. Duplicate edges and their order within each source are preserved. Edges with an endpoint outside
 /// `0..count` are ignored. Counts above [most_vertices] fail. [from] supplies 8 bytes per vertex and 4 per edge that is
@@ -164,7 +152,7 @@ export fn build(to: &Graph, edges: [Edge], count: u32, from: &Memory.Source) -> 
     let way = &ways[edge.from] else { continue }
     way.count = way.count + 1 else { continue }
   }
-  let held = lay_end_to_end(ways = ways)
+  let held = Spans.lay_end_to_end(spans = ways)
   let ends = alloc([u32; held], &from) else {
     Growable.free_block(block = ways, from = &from)
     return false
@@ -219,7 +207,7 @@ export fn reverse(to: &Graph, of: &Graph, from: &Memory.Source) -> bool {
       way.count = way.count + 1 else { continue }
     }
   }
-  let held = lay_end_to_end(ways = ways)
+  let held = Spans.lay_end_to_end(spans = ways)
   let ends = alloc([u32; held], &from) else {
     Growable.free_block(block = ways, from = &from)
     return false

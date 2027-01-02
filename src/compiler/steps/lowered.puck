@@ -496,7 +496,7 @@ export positional fn widened(l: &Lowered, x: u32, words: u32) -> [u32] {
   let zero = l.zero(word)
   if not is_signed and l.c.type(steps).kind.bytes() <= 8 {
     l.c.room.push(&to, l.into(steps, word))
-    for _ in 1..max(words, 1) { l.c.room.push(&to, zero) }
+    l.c.room.extend_with(&to, words, zero)
     return to.used()
   }
   let wide = l.into(steps, long)
@@ -504,7 +504,7 @@ export positional fn widened(l: &Lowered, x: u32, words: u32) -> [u32] {
   l.c.room.push(&to, l.of_one(.wrap, l.both(.shift_right, .proved, wide, l.constant(long, 64)), word))
   let sign = if is_signed then l.of_one(.wrap, l.both(.shift_right, .proved, wide, l.constant(long, 127)), word)
       else zero
-  for _ in 2..max(words, 2) { l.c.room.push(&to, sign) }
+  l.c.room.extend_with(&to, words, sign)
   return to.used()
 }
 
@@ -514,7 +514,7 @@ export positional fn extended(l: &Lowered, a: [u32], words: u32, is_signed: bool
   let to = stack(Lists.List(u32))
   l.c.room.push_all(&to, a)
   let fill = if is_signed then l.sign_of(a) else l.zero(Pir.single(kind = .u64))
-  while to.count < words bound greatest(u32) { l.c.room.push(&to, fill) }
+  l.c.room.extend_with(&to, words, fill)
   return to.used()
 }
 
@@ -983,7 +983,7 @@ export positional fn spot(l: &Lowered, type: u32, nth: u32) -> Spot {
     let firsts = types.firsts(of)
     if is.form == .record {
       let parts = types.parts(is.parts)
-      let which = holding(firsts[0..min(length(parts), length(firsts))], left)
+      let which = Spans.holding(starts = firsts[0..min(length(parts), length(firsts))], nth = left)
       let part = parts[which] else { return found }
       let at = types.types(row.offsets)[which] else 0
       if not found.in_words { for k in 0..which { found.piece = sat(found.piece + l.piece_count(parts[k].type)) } }
@@ -1026,7 +1026,7 @@ export positional fn spot(l: &Lowered, type: u32, nth: u32) -> Spot {
         return found
       }
       let parts = types.parts(is.parts)
-      let which = holding(firsts[0..min(length(parts), length(firsts))], left)
+      let which = Spans.holding(starts = firsts[0..min(length(parts), length(firsts))], nth = left)
       moves(&found, row.room)
       left = sat(left - (firsts[which] else 0))
       of = (parts[which] else Types.Part()).type
@@ -1057,18 +1057,12 @@ export positional fn is_always(l: &Lowered, type: u32, nth: u32) -> bool {
     if is.form != .record { return is.form == .plain }
     let parts = types.parts(is.parts)
     let firsts = types.firsts(of)
-    let which = holding(firsts[0..min(length(parts), length(firsts))], left)
+    let which = Spans.holding(starts = firsts[0..min(length(parts), length(firsts))], nth = left)
     let part = parts[which] else { return false }
     left = sat(left - (firsts[which] else 0))
     of = part.type
   }
   return false
-}
-
-// The part that holds the atom [nth], where [firsts] says for each part where its atoms begin, which never goes back.
-// One that has none begins where the next one does.
-positional fn holding(firsts: [u32], nth: u32) -> u64 {
-  return max(Views.partition_point(items = firsts, before = (it) { it <= nth }), 1) - 1
 }
 
 // Goes [bytes] on: in memory, and in the words of an enum by as many bits.

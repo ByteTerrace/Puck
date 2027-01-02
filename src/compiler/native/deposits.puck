@@ -21,6 +21,7 @@ import Kinds
 import Leaves
 import Lir
 import Pir
+import ByteWords
 
 const every_bit: u64 = greatest(u64)
 
@@ -38,7 +39,7 @@ positional fn maker(s: &Leaves.Work, v: u32) -> Pir.Step {
 // The number that [v] is, if it is a constant.
 positional fn known(s: &Leaves.Work, v: u32) -> u64? {
   let step = maker(&s, v)
-  if step.op != .constant or not is_plain(s.type_of(v)) { return none }
+  if step.op != .constant or not is_plain(s.body.type_of(v)) { return none }
   let all = step.extra.view(s.body.numbers) else { return none }
   let number = all[0] else { return none }
   return wrap(u64(number))
@@ -47,7 +48,7 @@ positional fn known(s: &Leaves.Work, v: u32) -> u64? {
 // How far [step] shifts, if that is a constant.
 positional fn far_of(s: &Leaves.Work, step: Pir.Step) -> u32? {
   let by = known(&s, s.body.reads(step)[1] else Pir.nowhere) else { return none }
-  return if by < 8 * s.type_of(step.results.at).kind.bytes() then by else none
+  return if by < 8 * s.body.type_of(step.results.at).kind.bytes() then by else none
 }
 
 /// The bits that the number [v] can have, for [placed]. A processor that needs no plan is told of all.
@@ -60,7 +61,7 @@ export positional fn bits_of(s: &Leaves.Work, v: u32) -> u64 {
 
 // The same by what [look] found so far.
 positional fn may_have(s: &Leaves.Work, v: u32) -> u64 {
-  let type = s.type_of(v)
+  let type = s.body.type_of(v)
   if not is_plain(type) { return every_bit }
   return BitPlans.low_ones(8 * type.kind.bytes()) & ~(s.never[v] else 0)
 }
@@ -71,7 +72,7 @@ positional fn made_by(s: &Leaves.Work, step: Pir.Step) -> u64 {
   let first = reads[0] else Pir.nowhere
   let second = reads[1] else Pir.nowhere
   if step.op == .constant { return known(&s, step.results.at) else every_bit }
-  if not is_plain(s.type_of(first)) { return every_bit }
+  if not is_plain(s.body.type_of(first)) { return every_bit }
   let one = may_have(&s, first)
   match step.op {
     convert, wrap { return one }
@@ -95,12 +96,12 @@ positional fn made_by(s: &Leaves.Work, step: Pir.Step) -> u64 {
 // Which bits of its first operands [step] reads, if of its result the bits [asked] are read.
 positional fn read_by(s: &Leaves.Work, step: Pir.Step, asked: u64) -> u64 {
   let reads = s.body.reads(step)
-  if step.results.count != 1 or not is_plain(s.type_of(step.results.at)) { return every_bit }
+  if step.results.count != 1 or not is_plain(s.body.type_of(step.results.at)) { return every_bit }
   match step.op {
     // It takes no instruction, so what it claims of the bits that nobody reads is asked by nobody either.
     prove, bits_or, bits_xor { return asked }
     bits_and { return asked & (known(&s, reads[1] else Pir.nowhere) else every_bit) }
-    wrap { return BitPlans.low_ones(8 * s.type_of(step.results.at).kind.bytes()) }
+    wrap { return BitPlans.low_ones(8 * s.body.type_of(step.results.at).kind.bytes()) }
     shift_left, shift_right {
       let by = far_of(&s, step) else { return every_bit }
       return BitPlans.moved(asked, by, step.op == .shift_right)
@@ -147,7 +148,7 @@ export positional fn chosen(s: &Leaves.Work, step: Pir.Step) -> Lir.Arg {
   let reads = s.body.reads(step)
   let a = reads[0] else 0
   let result = step.results.at
-  let size = Leaves.size_of(s.type_of(result).kind)
+  let size = Leaves.size_of(s.body.type_of(result).kind)
   let up = step.op == .deposit
   let mask = s.leaf(reads[1] else 0, 0)
   // A loop asks nothing of the numbers.
@@ -231,16 +232,13 @@ positional fn by_turns(s: &Leaves.Work, up: bool, size: u8, a: Lir.Arg, mask: Li
   return sum
 }
 
-// A one in each byte of a word.
-const each_byte: u64 = 0x0101010101010101
-
 /// The bytes of the word [x] whose bit of [bits] is set, side by side from the lowest. [bits] has no bits but [may],
 /// and those above the eighth say nothing.
 ///
 /// The steps are those of `BitPlans.halve`, with bytes for bits and distances that are worked out here: how many bytes
 /// below each one are left out. They are the same whatever [bits] is, which may be a secret.
 export positional fn bytes_chosen(s: &Leaves.Work, x: Lir.Arg, bits: Lir.Arg, may: u64) -> Lir.Arg {
-  let ones = Lir.number(each_byte)
+  let ones = Lir.number(ByteWords.ones)
   let spread = placed(&s, true, 8, bits, ones, may, every_bit)
   let taken = s.make(Lir.Ins(op = .multiply), [spread, Lir.number(255)])
   if s.has(.places_bits) { return s.make(Lir.Ins(op = .gather), [x, taken]) }

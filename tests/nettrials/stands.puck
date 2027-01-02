@@ -146,8 +146,7 @@ export positional fn header(t: &Talk, name: [u8]) -> [u8] { return Http.header_o
 
 /// Returns what [text] of an address means, or of a form in a body if [form] says so, or an empty text.
 export positional fn decoded(t: &Talk, text: [u8], form: bool) -> [u8] {
-  let to: &[u8] = job_of(&t)[0].room.zeros(length(text))
-  return Urls.decode(text = text, form = form, to = &to) else ""
+  return Urls.decoded(&job_of(&t)[0].room, text, form) else ""
 }
 
 /// Returns the value of [name] in [pairs], decoded, or an empty text.
@@ -172,7 +171,7 @@ export positional fn put_header(t: &Talk, name: [u8], value: [u8]) {
 }
 
 /// Puts [parts] behind the body of the answer.
-export positional fn put(t: &Talk, parts: [[u8]]) { for text in parts { job_of(&t)[0].room.push_all(&t.out, text) } }
+export positional fn put(t: &Talk, parts: [[u8]]) { job_of(&t)[0].room.push_parts(&t.out, parts) }
 
 /// Answers with [status] and a body of [kind]. Returns `false`, for whoever refuses with it.
 export positional fn answer(t: &Talk, status: u32, kind: [u8], body: [u8]) -> bool {
@@ -286,8 +285,7 @@ struct Claims {
 
 positional fn put_base64(t: &Talk, to: &Lists.List(u8), bytes: [u8]) {
   let j = &job_of(&t)[0]
-  let space: &[u8] = j.room.zeros(Base64.encoded_length(length(bytes), .url))
-  j.room.push_all(&to, Base64.encode(bytes = bytes, to = &space, form = .url) else "")
+  j.room.push_all(&to, j.room.base64(bytes, .url))
 }
 
 /// The seconds since 1970, as tokens say when they hold.
@@ -347,14 +345,12 @@ export positional fn is_ticket(t: &Talk, token: [u8], d: &JsonTrees.Tree) -> boo
 /// Returns the token that a request has behind `Bearer`, or an empty text.
 export positional fn bearer(t: &Talk) -> [u8] {
   let text = header(&t, "Authorization")
-  return if Texts.starts_with(text = text, front = "Bearer ") then (text[7..] else "") else ""
+  return Texts.without_start(text = text, front = "Bearer ") else ""
 }
 
 /// Returns [bytes] in Base64.
 export positional fn base64(t: &Talk, bytes: [u8]) -> [u8] {
-  let j = &job_of(&t)[0]
-  let space: &[u8] = j.room.zeros(Base64.encoded_length(length(bytes), .plain))
-  return Base64.encode(bytes = bytes, to = &space, form = .plain) else ""
+  return job_of(&t)[0].room.base64(bytes, .plain)
 }
 
 /// Returns the bytes of [text], or nothing if it is no Base64.
@@ -544,23 +540,12 @@ positional fn attend_one(s: &Stand, door: Door, link: u64, j: &Jobs.Job) -> bool
   let kept = if Texts.is_same_word(a = header(&t, "Connection"), b = "close") then "close" else "keep-alive"
   j.room.reserve(&answer, sat(length(t.out.used()) + 4096))
   let has_size = any(for one in t.heads.used() { one.name == "Content-Length" })
-  for part in stack([
-    "HTTP/1.1 ",
-    j.room.decimal(t.status),
-    " ",
-    reason_of(t.status),
-    "\r\nConnection: ",
-    kept,
-    "\r\n"
-  ]) {
-    j.room.push_all(&answer, part)
-  }
-  if not has_size {
-    for part in stack(["Content-Length: ", j.room.decimal(t.out.count), "\r\n"]) { j.room.push_all(&answer, part) }
-  }
-  for one in t.heads.used() {
-    for part in stack([one.name, ": ", one.value, "\r\n"]) { j.room.push_all(&answer, part) }
-  }
+  j.room.push_parts(
+    &answer,
+    ["HTTP/1.1 ", j.room.decimal(t.status), " ", reason_of(t.status), "\r\nConnection: ", kept, "\r\n"],
+  )
+  if not has_size { j.room.push_parts(&answer, ["Content-Length: ", j.room.decimal(t.out.count), "\r\n"]) }
+  for one in t.heads.used() { j.room.push_parts(&answer, [one.name, ": ", one.value, "\r\n"]) }
   j.room.push_all(&answer, "\r\n")
   if t.method != "HEAD" {
     let whole = t.out.used()
@@ -679,7 +664,7 @@ positional fn control(s: &Stand, t: &Talk) {
     if is_bad or Texts.starts_with(text = t.body, front = "ok ") {
       tally(&t, if is_bad then "page failed" else "page held")
     }
-    if Texts.find(text = t.body, part = " did not.\n") != none { tally(&t, "page is over") }
+    if Texts.contains(text = t.body, part = " did not.\n") { tally(&t, "page is over") }
   } else if act == "issue" {
     // The issuer of a federation, or whoever signed the caller of a server in.
     let ticket = stack(Ticket(

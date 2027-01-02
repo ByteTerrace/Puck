@@ -143,7 +143,7 @@ export struct Slots {
 }
 
 // Whether [name] has a character, and none but the printable ones of ASCII without the space.
-fn is_name(name: [u8]) -> bool { return name != "" and all(for c in name { c > ' ' and c <= '~' }) }
+fn is_name(name: [u8]) -> bool { return name != "" and all(for c in name { Texts.is_graphic(c = c) }) }
 
 // Whether two names are the same, with [folded] also if they differ in capitals.
 fn same_name(a: [u8], b: [u8], folded: bool) -> bool { return a == b or (folded and Texts.is_same_word(a = a, b = b)) }

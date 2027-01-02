@@ -187,7 +187,7 @@ positional fn apart_by_arguments(room: &Supplies.Supply, m: &Pir.Module) {
       let given = body.reads(step)
       if not one.variadic or length(given) <= one.takes.count { continue }
       let at = m.types.count
-      for v in given { room.push(&m.types, (body.values[v] else Pir.Value()).type) }
+      for v in given { room.push(&m.types, body.type_of(v)) }
       let takes = Spans.between(at = at, end = m.types.count)
       let types = takes.view(m.types.used()) else []
       let had: u32? = first(for row in first..m.externals.count where is_same(&m, row, one, types) { row })
@@ -284,7 +284,7 @@ positional fn number_code(p: &Plan, room: &Supplies.Supply, m: &Pir.Module) {
     if not Pir.show(of = &m, function = f, to = &body) { continue }
     let takes = stack(Lists.List(u8))
     let gives = stack(Lists.List(u8))
-    for v in 0..f.params.count { WebDesk.put_types(&room, &takes, (body.values[v] else Pir.Value()).type) }
+    for v in 0..f.params.count { WebDesk.put_types(&room, &takes, body.type_of(v)) }
     for one in (f.gives.view(m.outcomes.used()) else []) { WebDesk.put_types(&room, &gives, one.type) }
     let _ = d.signatures.add(&room, takes.used(), gives.used())
     for step in body.steps {
@@ -490,8 +490,8 @@ positional fn types_of(room: &Supplies.Supply, m: &Pir.Module, span: Spans.Span)
 }
 
 positional fn put_name(p: &Plan, room: &Supplies.Supply, of: [u8], name: [u8]) {
-  WebBytes.text(&room, &p.imports, of)
-  WebBytes.text(&room, &p.imports, name)
+  room.push_counted(&p.imports, of)
+  room.push_counted(&p.imports, name)
 }
 
 positional fn take_function(p: &Plan, room: &Supplies.Supply, of: [u8], name: [u8], takes: [u8], gives: [u8]) {
@@ -783,7 +783,7 @@ positional fn put_exports(w: &Whole, p: &Plan, m: &Pir.Module, exports: [Export]
       told.write("`. Include the module that exports it")
       return false
     }
-    WebBytes.text(&w.room, &w.shown, one.name)
+    w.room.push_counted(&w.shown, one.name)
     w.room.push(&w.shown, u8(WebBytes.Sort.function))
     w.room.push_leb(&w.shown, p.desk.first_function + what.row)
   }
@@ -912,7 +912,7 @@ positional fn assemble(w: &Whole, p: &Plan, m: &Pir.Module, made: &Made) {
   let out = stack(Lists.List(u8))
   room.push_all(&out, WebBytes.first_bytes)
   let head = stack(Lists.List(u8))
-  WebBytes.text(&room, &head, ModuleHeads.name)
+  room.push_counted(&head, ModuleHeads.name)
   let numbers = stack([u8; 20])
   room.push_all(&head, numbers)
   Supplies.push_bytes(&room, &head, count(for f in m.functions.used() where f.depth != 0))
@@ -939,7 +939,7 @@ positional fn assemble(w: &Whole, p: &Plan, m: &Pir.Module, made: &Made) {
   if w.hinted > 0 {
     // Which way a jump nearly always goes. A browser that knows nothing of it reads on.
     let all = stack(Lists.List(u8))
-    WebBytes.text(&room, &all, "metadata.code.branch_hint")
+    room.push_counted(&all, "metadata.code.branch_hint")
     room.push_leb(&all, w.hinted)
     room.push_all(&all, w.hints.used())
     WebBytes.section(&room, &out, .named, all.used())
@@ -948,7 +948,7 @@ positional fn assemble(w: &Whole, p: &Plan, m: &Pir.Module, made: &Made) {
   if p.constants.count > 0 {
     let all = stack(Lists.List(u8))
     w.put_place(&all, WebBytes.global_base)
-    WebBytes.text(&room, &all, p.constants.used())
+    room.push_counted(&all, p.constants.used())
     WebBytes.section(&room, &out, .constants, all.used())
     made.constants_at = sat(out.count - p.constants.count)
   }
@@ -975,8 +975,8 @@ positional fn signatures(w: &Whole, p: &Plan) -> [u8] {
   w.room.push_leb(&types, all.list.count)
   for k in 0..all.list.count {
     w.room.push(&types, WebBytes.function_type)
-    WebBytes.text(&w.room, &types, all.takes_of(k))
-    WebBytes.text(&w.room, &types, all.gives_of(k))
+    w.room.push_counted(&types, all.takes_of(k))
+    w.room.push_counted(&types, all.gives_of(k))
   }
   return types.used()
 }
@@ -988,19 +988,19 @@ positional fn put_names(w: &Whole, p: &Plan, m: &Pir.Module, to: &Lists.List(u8)
   w.room.push_leb(&names, u64(m.functions.count) + count(for called in w.asked where called))
   for k in 0..m.functions.count {
     w.room.push_leb(&names, u64(c.first_function) + k)
-    WebBytes.text(&w.room, &names, Pir.text(of = &m, symbol = (m.functions.get(k) else Pir.Function()).name))
+    w.room.push_counted(&names, Pir.text(of = &m, symbol = (m.functions.get(k) else Pir.Function()).name))
   }
   let helps = c.helps
   for k in 0..length(helps) {
     if not (w.asked[k] else false) { continue }
     w.room.push_leb(&names, u64(c.first_help) + k)
-    WebBytes.text(&w.room, &names, helps[k].name)
+    w.room.push_counted(&names, helps[k].name)
   }
   let all = stack(Lists.List(u8))
-  WebBytes.text(&w.room, &all, names_of_functions)
+  w.room.push_counted(&all, names_of_functions)
   // The names of the functions are the part with the number 1.
   w.room.push(&all, 1)
-  WebBytes.text(&w.room, &all, names.used())
+  w.room.push_counted(&all, names.used())
   WebBytes.section(&w.room, &to, .named, all.used())
 }
 

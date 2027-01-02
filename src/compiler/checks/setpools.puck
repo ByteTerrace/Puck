@@ -7,6 +7,7 @@ module SetPools
 import Arenas
 import Growable
 import Indexes
+import Integers
 import Lists
 import Memory
 import Supplies
@@ -125,7 +126,7 @@ export positional fn both(p: &Pool, a: u32, b: u32) -> u32 {
   let x = min(a, b)
   let y = max(a, b)
   if length(p.answers) == 0 { p.answers = p.room.zeros(kept_answers) }
-  let slot = u32(hash((u64(x) << 32) | y) >> (64 - answer_bits))
+  let slot = u32(hash(Integers.u64_of(high = x, low = y)) >> (64 - answer_bits))
   let had = p.answers[slot] else Answer()
   if had.a == x and had.b == y { return had.made }
   let at = p.members.count
@@ -155,13 +156,8 @@ export positional fn gathered(p: &Pool, items: [u32]) -> u32 {
   let mine: &[u32] = p.members.used()[at..] else []
   if not all(for n in 1..length(mine) { mine[n - 1] < mine[n] }) {
     p.room.sort(mine)
-    var last: u32 = 0
-    for n in 1..length(mine) {
-      if mine[n] == (mine[last] else 0) { continue }
-      last = (last + 1)
-      mine[last] = mine[n] else { break }
-    }
-    p.members.truncate(((at + last) + 1))
+    let kept = Views.drop_repeats(items = mine, same = (a, b) { a == b })
+    p.members.truncate(sat(u64(at) + kept))
   }
   return settle(&p, at)
 }

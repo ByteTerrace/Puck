@@ -36,7 +36,6 @@ import OwnBuffers
 import Pir
 import PirText
 import RunTrials
-import Scouting
 import Supplies
 import Texts
 import Verifier
@@ -125,7 +124,7 @@ positional fn address_of(c: &Edited.Code, at: u32) -> Spot {
   let step = c.step(at)
   let is_store = step.op == .store
   let type = c.type(if is_store then c.read_at(at, 0) else c.result(at))
-  let bytes = Scouting.bytes_of(type)
+  let bytes = Pir.bytes_of(type)
   var base = c.stand(c.read_at(at, if is_store then 1 else 0))
   var past = step.number
   while c.maker(base) != nowhere bound nowhere {
@@ -728,35 +727,21 @@ positional fn apart(c: &Edited.Code, before: u32, spot: Spot, there: u32, long: 
 
 // ---- Trials
 
-// What the pass does to a loop.
-enum Trial: u8 {
-  same = 1      // It gives what it gave, and leaves the same in memory, also where both end at a fault.
-  other = 2     // It does not.
-  broken = 4    // The verifier refuses what the pass made.
-  unread = 5    // The trial itself is wrong: its source is no right code, or takes more room.
-}
-
 const trial_bytes: u32 = 2048
 // So many bytes into the memory the row begins. The places lie where a trial says.
 const trial_row: u32 = 512
 
 // Has [c], whose memory the caller gives, hold the first function of [source] as the pass leaves it.
 positional fn kept_of(c: &Edited.Code, m: &Pir.Module, source: [u8], ordered: bool, from: &Arenas.Arena) -> bool {
-  let told = stack(Texts.Writer(to = stack([u8; 256])))
-  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return false }
-  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return false }
-  c.room.open(&c.arena.source)
   let body = stack(Pir.Body)
-  let f = m.functions.get(0) else { return false }
-  if not Pir.show(of = &m, function = f, to = &body) { return false }
-  c.read(&body)
+  if not RunTrials.opens(&c, &m, &body, source, &from) { return false }
   let _ = run(&c, ordered, false, body.params)
   return not c.is_short()
 }
 
-// Holds the loop of [source] against what the pass makes of it, with the places [b] bytes into the memory.
-
-positional fn tries(source: [u8], b: u32, first: u64, until: u64) -> Trial {
+// Holds the loop of [source] against what the pass makes of it, with the places [b] bytes into the memory. It is the
+// same only where the memory is too when both runs end at a fault.
+positional fn tries(source: [u8], b: u32, first: u64, until: u64) -> Lanewise.Trial {
   let from = stack(Arenas.Arena)
   from.over(stack([u8; 1 << 19]))
   let room = stack(Supplies.Supply)
@@ -774,13 +759,9 @@ positional fn tries(source: [u8], b: u32, first: u64, until: u64) -> Trial {
   let right = stack(RunTrials.Ended)
   RunTrials.ran(&m, &memory, given, &from, &right)
   if right.how != .done and right.how != .fault { return .unread }
-  let now = stack(Pir.begin(of = &m))
-  written.put_into(&m, &c, &room)
-  Pir.finish(of = &m, function = &now)
-  if let own = &m.functions.used()[0] { Pir.take_code(function = &own, rows = now) }
+  written.replace_code(&m, 0, &c, &room)
   if room.short { return .unread }
-  let told = stack(Texts.Writer(to = stack([u8; 256])))
-  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return .broken }
+  if not RunTrials.verifies(&m, &from) { return .broken }
   let kept = stack(RunTrials.Ended)
   RunTrials.ran(&m, &other, given, &from, &kept)
   let is_alike = kept.how == right.how and kept.gives[0] == right.gives[0] and all(for k in 0..trial_bytes {
@@ -1200,10 +1181,7 @@ positional fn answers(source: [u8], behind: i64) -> bool? {
   let _ = c.add(Pir.Step(op = .store), [holds, to], c.no_values(), at)
   let written = stack(Edited.Written)
   if not c.write(0, &written) or c.is_short() { return none }
-  let now = stack(Pir.begin(of = &m))
-  written.put_into(&m, &c, &room)
-  Pir.finish(of = &m, function = &now)
-  if let one = &m.functions.used()[0] { Pir.take_code(function = &one, rows = now) }
+  written.replace_code(&m, 0, &c, &room)
   if room.short or not Verifier.verify(of = &m, told = &told, from = &from.source) { return none }
   let memory = stack([u8; trial_bytes])
   let place = wrap(u64(sat(i64(RunTrials.trial_base + trial_row) + behind)) else 0)

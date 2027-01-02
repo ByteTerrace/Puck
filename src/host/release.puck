@@ -8,6 +8,7 @@ import P384
 import Processors
 import Texts
 import Views
+import ChannelNames
 
 // The most bytes of the name of a world family.
 const family_most = 64
@@ -260,7 +261,7 @@ fn read_manifest(text: [u8], is_signed: bool, m: &Manifest) -> Refusal {
   let l = stack(Lines)
   l.open(text = text, title = "puck-release 1")
   m.channel = l.one("channel ")
-  if not ChannelDownloads.is_channel_name(text = m.channel) { l.refuse(.channel) }
+  if not ChannelNames.is_valid(name = m.channel) { l.refuse(.channel) }
   let sequence = l.one("sequence ")
   m.sequence = l.number(sequence)
   let parent = l.one("parent ")
@@ -316,7 +317,7 @@ export fn certificate(text: [u8], c: &Certificate) -> Refusal {
   let r = stack(Texts.Cursor(rest = c.channels))
   while length(r.rest) > 0 bound greatest(u32) {
     let channel = r.read_part(',')
-    if not ChannelDownloads.is_channel_name(text = channel) { l.refuse(.channel) }
+    if not ChannelNames.is_valid(name = channel) { l.refuse(.channel) }
     if not Views.is_less(a = previous, b = channel) { l.refuse(.unsorted) }
     previous = channel
   }
@@ -335,7 +336,7 @@ export fn association(text: [u8], is_body: bool, b: &Association) -> Refusal {
   let l = stack(Lines)
   l.open(text = text, title = "puck-build 1")
   b.channel = l.one("channel ")
-  if not ChannelDownloads.is_channel_name(text = b.channel) { l.refuse(.channel) }
+  if not ChannelNames.is_valid(name = b.channel) { l.refuse(.channel) }
   let key = l.one("key ")
   if not Texts.read_hex(text = key, to = b.key) { l.refuse(.hash) }
   let lines = l.after.rest

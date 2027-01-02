@@ -94,7 +94,7 @@ positional fn captured(w: &Weaving.Loom, own: Core.Region, v: u32, to: &Lists.Li
     if around.owner == nowhere { break }
     inner = around.parent
   }
-  if not any(for had in to.used() { had == v }) { w.l.c.room.push(&to, v) }
+  w.l.c.room.push_new(&to, v)
 }
 
 // The value that has to be there where [made] is put together of [part] among others. The words of an enum with a payload
@@ -265,9 +265,7 @@ positional fn reads_at(
     let around = Weaving.region(&w, region)
     if around.owner == nowhere or (at >= around.first and at < around.end) { return }
     if has_all(&leaves, around.owner, there.used()) {
-      if not any(for had in to.used() { had.of == around.owner and had.v == v }) {
-        w.l.c.room.push(&to, Brought(of = around.owner, v = v))
-      }
+      w.l.c.room.push_new(&to, Brought(of = around.owner, v = v))
       let outer = Weaving.region(&w, around.parent)
       w.l.c.room.push(&there, Reach(from = Weaving.behind(&w, around.owner), end = outer.end))
     }

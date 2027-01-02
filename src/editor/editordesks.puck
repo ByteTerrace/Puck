@@ -712,16 +712,16 @@ example {
   desk.server = .ready
   let n = desk.open("/a.puck", "a\nb", false)
   desk.show(n)
-  Texts.find(text = desk.wire.sent(), part = "\"version\":2,\"text\":\"a\\nb\"") != none
+  Texts.contains(text = desk.wire.sent(), part = "\"version\":2,\"text\":\"a\\nb\"")
   desk.wire.clear_sent()
   desk.put(n, 2, 2, "x\n", .other)
   desk.put(n, 4, 5, "c", .other)
   desk.ask_at(.hover, "textDocument/hover", 2, "")
-  Texts.find(
+  Texts.contains(
     text = desk.wire.sent(),
     part = "\"version\":4},\"contentChanges\":[{\"range\":{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":1,\"character\":0}},\"text\":\"x\\n\"},{\"range\":{\"start\":{\"line\":2,\"character\":0},\"end\":{\"line\":2,\"character\":1}},\"text\":\"c\"}]",
-  ) != none
-  Texts.find(text = desk.wire.sent(), part = "\"position\":{\"line\":1,\"character\":0}}") != none
+  )
+  Texts.contains(text = desk.wire.sent(), part = "\"position\":{\"line\":1,\"character\":0}}")
 }
 
 // The text that was shown longest ago makes room, and the shown one stays.

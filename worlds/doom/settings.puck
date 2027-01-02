@@ -91,9 +91,9 @@ export positional fn read(s: &Settings, file: [u8]) {
     let line = lines.read_part('\n')
     let gap = first_position(for c in line where c <= ' ') else { continue }
     let name = line[0..gap]
-    let rest = line[gap..]
-    let from = first_position(for c in rest where c > ' ') else { continue }
-    take(&s, name, Texts.trimmed(rest[from..]))
+    let rest = Texts.trimmed_start_where(line[gap..], (c) { c <= ' ' })
+    if rest == "" { continue }
+    take(&s, name, Texts.trimmed(rest))
   }
 }
 

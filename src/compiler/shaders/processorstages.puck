@@ -525,7 +525,7 @@ positional fn row_of(
   made.push = 0
   made.local = u32x3(0)
   made.params.at = m.params.count
-  for _ in 0..4 { c.rows.push(&m.params, Pir.Param()) }
+  c.rows.push_repeated(&m.params, Pir.Param(), 4)
   made.params.count = 4
   made.gives = Spans.Span(at = m.outcomes.count)
   return if keeps(&c, &to, &m, &made) then made else f

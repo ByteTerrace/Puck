@@ -11,6 +11,7 @@ module DotFont
 import DotLetters
 import FontInks
 import Fonts
+import Bits
 
 const dot_units: i32 = 100
 const texels_per_dot: i32 = 2
@@ -177,13 +178,6 @@ const range_count: u32 = u32(length(ranges)) / Fonts.range_words
 // A font without kerning has one class on each side and one word 0.
 const metrics_words: u32 = Fonts.head_words + u32(length(ranges)) + glyphs * Fonts.glyph_words + 1
 
-// Two numbers of 16 bits in a word, [low] in the lower half.
-fn halves(low: i32, high: i32) -> u32 {
-  let lower: u32 = wrap(low)
-  let upper: u32 = wrap(high)
-  return (lower & 0xFFFF) | (upper << 16)
-}
-
 /// The metrics of the font, as [Fonts] reads them.
 export const metrics: [u32; metrics_words] = {
   let to = stack([u32; metrics_words])
@@ -216,8 +210,8 @@ export const metrics: [u32; metrics_words] = {
     var box = Box()
     if let found = box_of(dots = DotLetters.dots(code = code_of(glyph = g))) { box = found }
     to[at] = advance | (cell.wide << 16) | (cell.high << 24)
-    to[at + 1] = halves(low = wrap(box.left * dot_units), high = wrap(box.right * dot_units))
-    to[at + 2] = halves(low = cell.left, high = cell.bottom)
+    to[at + 1] = Bits.halves(low = wrap(box.left * dot_units), high = wrap(box.right * dot_units))
+    to[at + 2] = Bits.halves(low = wrap(cell.left), high = wrap(cell.bottom))
     to[at + 3] = firsts[g]
   }
   to

@@ -53,12 +53,7 @@ export struct Facts {
 
 /// Makes room for what is known of [value].
 export positional fn reach(f: &Facts, value: u32, room: &Supplies.Supply) {
-  while f.about.count <= value and not room.short bound nowhere { room.push(&f.about, About()) }
-}
-
-/// Whether [type] is one whole number of at most 64 bits.
-export positional fn is_word(type: Pir.Type) -> bool {
-  return type.lanes == 1 and type.kind.bytes() <= 8 and type.kind.is_integer()
+  room.extend_with(&f.about, u64(value) + 1, About())
 }
 
 /// The value that has the bits of [value], for all that have them.
@@ -196,7 +191,7 @@ export positional fn hold(f: &Facts, c: &Edited.Code, at: u32) {
   f.tie(&c, at)
   let value = c.read_at(at, 0)
   let full = Bounds.whole(c.type(value)) else { return }
-  if not is_word(c.type(value)) { return }
+  if not Pir.is_word(c.type(value)) { return }
   let own = f.term(&c, value)
   let low: i128 = c.claimed(at, 0) else { return }
   let high: i128 = c.claimed(at, 1) else { return }
@@ -218,7 +213,7 @@ export positional fn describe(f: &Facts, c: &Edited.Code, at: u32) {
   let step = c.step(at)
   let result = c.result(at)
   let type = c.type(result)
-  if step.mode != .proved or (step.op != .add and step.op != .subtract) or not is_word(type) {
+  if step.mode != .proved or (step.op != .add and step.op != .subtract) or not Pir.is_word(type) {
     return
   }
   let x = f.term(&c, c.read_at(at, 0))
@@ -256,7 +251,7 @@ export positional fn learn(f: &Facts, c: &Edited.Code, condition: u32, held: boo
     let op = c.step(at).op
     let x = c.read_at(at, 0)
     let y = c.read_at(at, 1)
-    if op.is_comparison() and is_word(c.type(x)) {
+    if op.is_comparison() and Pir.is_word(c.type(x)) {
       let says = if truth == 1 then op else op.opposite()
       if says == .unequal {
         c.room.push(&apart, at)

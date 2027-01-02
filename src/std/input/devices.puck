@@ -468,9 +468,7 @@ positional fn note(s: &Slot, control: u32 in 0..Controls.most, value: i32, time:
       return
     }
   } else if control >= Controls.left_trigger and control <= Controls.right_stick {
-    var last: u32? = none
-    for i in 0..s.count { if s.changes[i].control == control { last = i } }
-    if let i = last {
+    if let i = Views.last_position(items = s.changes[0..s.count], matches = (it) { it.control == control }) {
       if i >= changes_most { return }
       let was = s.changes[i].value
       if (sides(was) == sides(value) or s.count + spare_changes > changes_most) {
@@ -1280,21 +1278,12 @@ export fn words_of(state: &Connected, words: &TextInput.Text) {
     if scalar < Utf8.scalar_end and not words.type(scalar) { break }
     let _ = k.type_from()
   }
-  var count = min(k.composed_count, TextInput.composed_most)
   // What does not fit ends in front of a character.
-  for turn in 0..Utf8.longest - 1 {
-    if count > 0 and count < k.composed_count and count < composed_most and Utf8.is_tail(k.composed[count]) {
-      count -= 1
-    }
-  }
+  let most = min(k.composed_count, TextInput.composed_most)
+  let count = min(Utf8.start_at(k.composed[0..k.composed_count], most), TextInput.composed_most)
   Views.copy(to = words.composed_bytes, from = k.composed[0..count])
   words.composed_count = u8(count)
-  var caret = min(k.caret, count)
-  for i in 0..Utf8.longest - 1 {
-    if caret == 0 or caret >= count or caret >= composed_most or not Utf8.is_tail(k.composed[caret]) { break }
-    caret -= 1
-  }
-  words.caret = u8(caret)
+  words.caret = u8(min(Utf8.start_at(k.composed[0..count], min(k.caret, count)), count))
 }
 
 /// Forgets what was typed, where nobody wrote.

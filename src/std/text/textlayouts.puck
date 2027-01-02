@@ -820,7 +820,7 @@ property(seed: u64, count: u32 in 0..=16, width: u32 in 0..=30) {
   small_words(to = &words)
   let bytes: [u8] = ['a', 'b', 'w', ' ', '\n', '\r', '\t', 0xC2, 0xA0, 0xFF]
   let text = stack([u8; 16])
-  for i in 0..16 { text[i] = bytes[SplitMix64.at(seed = seed, index = i) % length(bytes)] }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { bytes[draw % length(bytes)] })
   let run = stack(Run(16))
   let took = lay(
     to = &run,

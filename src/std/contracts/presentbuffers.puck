@@ -18,6 +18,7 @@
 module PresentBuffers
 import Bytes
 import Integers
+import Pages
 
 /// The most slots of a region.
 export const most_slots: u64 = 4
@@ -26,8 +27,10 @@ export const default_slots: u64 = 3
 // The low bits of a publication's word name a slot.
 const slot_bits: u64 = 2
 const in_slot: u64 = (1 << slot_bits) - 1
-// Slots begin at a multiple of this.
-const cache_line: u64 = 64
+// A time counts ticks in the bits above so many, and the way from one tick to the next in the bits below.
+const tick_bits: u64 = 16
+/// The steps of a time from one tick to the next.
+export const tick_steps = 1 << tick_bits
 
 /// Region header; the slots follow. One of zeros is not made yet: the writer finds no slot in it, and readers nothing.
 export struct Region {
@@ -49,7 +52,10 @@ export struct Slot {
 export fn half_bytes(count: u32) -> u64 in 0..=greatest(u32) + 7 { return Integers.align_down(x = count + 7, to = 8) }
 
 fn stride(count: u32) -> u64 in 0..=3 << bits(u32) {
-  return Integers.align_down(x = size(Slot) + half_bytes(count = count) + count + (cache_line - 1), to = cache_line)
+  return Integers.align_down(
+    x = size(Slot) + half_bytes(count = count) + count + (Pages.cache_line - 1),
+    to = Pages.cache_line,
+  )
 }
 
 /// Returns the size in bytes of a region of [slots] slots with [count] bytes per half, including headers and padding.
@@ -167,7 +173,7 @@ export unsafe fn copy_for_time(region: ptr, schema: [u8; 32], count: u32, at: u6
     let n = newest >> slot_bits
     if n == 0 { return }
     copy_slot(region = region, schema = schema, count = count, i = newest & in_slot, n = n, into = into, found = &found)
-    if found.read == .whole and at >> 16 < found.tick {
+    if found.read == .whole and at >> tick_bits < found.tick {
       let slots = Region(region).slots
       for k in 1..slots {
         let i = downwards(newest = newest & in_slot, k = k, slots = slots)
@@ -208,6 +214,30 @@ export unsafe fn copy_pinned(slot: ptr, schema: [u8; 32], count: u32, into: ptr,
   let halves = both_states(slot = slot, count = count)
   Bytes.copy(to = into, from = address(halves), count = length(halves))
   found = Copied(read = .whole, previous = from.flags & 1 != 0, tick = from.tick)
+}
+
+/// What a frame shows of a copied slot: [alpha] of the way from the tick before to that of the slot, of which
+/// [tick_steps] are the whole way, and the time that this is.
+export struct Shown { alpha: u32 in 0..=tick_steps = 0 time: u64 = 0 }
+
+/// Returns what a frame for the time [at] shows of [copy]: no more than the whole way, and none of it before the slot's
+/// tick. Without [at] it is the whole way, as for a slot that the caller chose by itself. Where the copy is not
+/// [Read.whole] the time is 0, and [Shown.alpha] still follows from [Copied.tick].
+export positional fn shown_time(copy: &Copied, at: u64?) -> Shown {
+  let from = wrap(copy.tick << tick_bits)
+  let alpha = if let time = at then u32(min(sat(time - from), tick_steps)) else tick_steps
+  return Shown(alpha = alpha, time = if copy.read == .whole then wrap(from + alpha) else 0)
+}
+
+example {
+  let copy = stack(Copied(read = .whole, tick = 3))
+  shown_time(&copy, (3 << 16) + 9) == Shown(alpha = 9, time = (3 << 16) + 9)
+  shown_time(&copy, 5 << 16) == Shown(alpha = 65536, time = 4 << 16)
+  shown_time(&copy, 2 << 16) == Shown(alpha = 0, time = 3 << 16)
+  shown_time(&copy, none) == Shown(alpha = 65536, time = 4 << 16)
+  copy.read = .mismatched
+  shown_time(&copy, (3 << 16) + 9) == Shown(alpha = 9, time = 0)
+  shown_time(&copy, none) == Shown(alpha = 65536, time = 0)
 }
 
 /// Releases one reader pin held on [slot].

@@ -216,24 +216,6 @@ export positional fn insertion_sort_decreasing_int16(a_: &[i16], idx: &[i32], l:
   }
 }
 
-/// See `silk_insertion_sort_increasing_all_values_int16` of the reference.
-export positional fn insertion_sort_increasing_all_values_int16(a_: &[i16], l: i32) {
-  // Safety checks
-  // Sort vector elements by value, increasing order
-  for i in 1..l {
-    let value: i32 = a_[i] else 0
-    var j: i32
-    j = wrap(i - 1)
-    while j >= 0 and ((value < a_[j]) else false) bound 65536 else { return } {
-      // Shift value
-      a_[j + 1] = a_[j] else { return }
-      wrap(j -= 1)
-    }
-    // Write value
-    a_[j + 1] = wrap(value) else { return }
-  }
-}
-
 /// Chirp (bandwidth expand) LP AR filter
 export positional fn bwexpander(ar: &[i16], d: i32, given_chirp_q16: i32) {
   var chirp_q16 = given_chirp_q16
@@ -363,12 +345,6 @@ export positional fn scale_copy_vector16(data_out: &[i16], data_in: [i16], gain_
     let tmp32: i32 = OpusMaths.smulwb(gain_q16, data_in[i]) else 0
     data_out[i] = wrap(tmp32) else { return }
   }
-}
-
-/// Note for ARM asm: inVec1 and inVec2 should be at least 2 byte aligned. len should be positive 16bit integer. only
-/// when len>6, memory access can be reduced by half.
-export positional fn inner_prod_aligned(in_vec1: [i16], in_vec2: [i16], len: i32) -> i32 {
-  return OpusPitches.inner_prod(in_vec1, in_vec2, len)
 }
 
 /// See `silk_RAND` of the reference.

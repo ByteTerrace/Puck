@@ -85,7 +85,7 @@ positional fn address_of(
     prompt
   ])
   for i in 0..length(pairs) / 2 {
-    if pairs[2 * i + 1] != "" { EntraTokens.put(&j, &query, pairs[2 * i], pairs[2 * i + 1]) }
+    if pairs[2 * i + 1] != "" { Urls.push_pair(&j.room, &query, pairs[2 * i], pairs[2 * i + 1]) }
   }
   if not EntraTokens.put_claims(&j, &s, &want, &query) { return "" }
   if j.room.short {
@@ -97,8 +97,7 @@ positional fn address_of(
 
 positional fn decoded(j: &Jobs.Job, pairs: [u8], name: [u8]) -> [u8] {
   let text = Urls.value_of(pairs = pairs, name = name) else ""
-  let to: &[u8] = j.room.zeros(length(text))
-  return Urls.decode(text = text, form = true, to = &to) else ""
+  return Urls.decoded(&j.room, text, true) else ""
 }
 
 // What came back in [url], if it is [redirect] and not another address that begins like it. A redirect without a path
@@ -145,10 +144,10 @@ positional fn take_answer(
   let code = decoded(&j, pairs, "code")
   if code == "" { return j.fail(.failed, [s.name, ": the answer has no code in it"]) }
   let form = stack(Lists.List(u8))
-  EntraTokens.put(&j, &form, "grant_type", "authorization_code")
-  EntraTokens.put(&j, &form, "code", code)
-  EntraTokens.put(&j, &form, "redirect_uri", a.redirect)
-  EntraTokens.put(&j, &form, "code_verifier", Secrets.disclosed(a.verifier))
+  Urls.push_pair(&j.room, &form, "grant_type", "authorization_code")
+  Urls.push_pair(&j.room, &form, "code", code)
+  Urls.push_pair(&j.room, &form, "redirect_uri", a.redirect)
+  Urls.push_pair(&j.room, &form, "code_verifier", Secrets.disclosed(a.verifier))
   return EntraTokens.ask(&j, &s, &want, &form, EntraTokens.user_scope(&j, want.scope), a.nonce, &to)
 }
 

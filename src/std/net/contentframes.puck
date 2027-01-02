@@ -1,0 +1,83 @@
+/// The framing of the Language Server Protocol, which the Debug Adapter Protocol has too: before each body stands a
+/// head of field lines as HTTP has them, of which `Content-Length` says how many bytes the body has, and an empty line.
+/// The bytes come and go by whoever has the connection.
+///
+///     match ContentFrames.next_message(held, most_head) {
+///       incomplete { ... }                  // receive more
+///       too_long, no_length { ... }         // give up: where the next message begins is lost
+///       message(m) { ... }                  // the body begins at held[m.from] and has m.bytes
+///     }
+module ContentFrames
+import HttpMessages
+import Texts
+
+const length_field: [u8] = "Content-Length"
+
+/// The most bytes that [write_head] writes.
+export const head_most: u32 = 40
+
+/// Writes the head of a message whose body has [bytes] bytes, with the empty line behind it. The body follows. What
+/// does not fit is missing, as with `write`.
+export positional fn write_head(w: &Texts.Writer, bytes: u64) {
+  w.write(length_field)
+  w.write(": ")
+  w.write_number(bytes)
+  w.write("\r\n\r\n")
+}
+
+/// Where the body of a message lies in the bytes that have come: from [from] on, which is what the head takes, and
+/// [bytes] long, as the head says. Not all of the body need have come, and the head can say any number, so ask both
+/// `from` and `bytes` before a view is taken.
+export struct Message { from: u64 = 0 bytes: u64 = 0 }
+
+/// What [next_message] found at the front of the bytes.
+export enum Found {
+  incomplete                   /// The head is not all there yet.
+  too_long                     /// The head cannot end within the bytes that it may have.
+  no_length                    /// The head is whole, and no `Content-Length` in it is a number that can be read.
+  message(Message)
+}
+
+/// Looks for the message that [held] begins with, whose head has [most_head] bytes at most, the empty line with it. A
+/// head is asked for its first `Content-Length` only, in capitals or not, and for nothing else that it says.
+export positional fn next_message(held: [u8], most_head: u64) -> Found {
+  match HttpMessages.find_head(held, most_head) {
+    incomplete { return .incomplete }
+    too_long { return .too_long }
+    complete(head) {
+      // The fields are all of the head but the empty line at its end.
+      let fields = held[0..sat(head - 2)] else ""
+      let said = HttpMessages.field(fields, length_field) else { return .no_length }
+      let bytes = HttpMessages.content_length(said) else { return .no_length }
+      return .message(Message(from = head, bytes = bytes))
+    }
+  }
+}
+
+example {
+  next_message("", 64) == .incomplete and next_message("Content-Length: 2\r\n\r", 64) == .incomplete
+  next_message("Content-Length: 2\r\n\r\n{}", 64) == .message(Message(from = 21, bytes = 2))
+  // The body need not be there, and what stands behind it is another message.
+  next_message("content-length: 900\r\nX: y\r\n\r\n{", 64) == .message(Message(from = 29, bytes = 900))
+  next_message("Content-Length: 2\r\n\r\n", 21) == .message(Message(from = 21, bytes = 2))
+  next_message("Content-Length: 2\r\n\r\n", 20) == .too_long and next_message("Content-Len", 11) == .too_long
+  next_message("\r\n\r\n", 64) == .no_length and next_message("Content-Type: a\r\n\r\n", 64) == .no_length
+  next_message("Content-Length: 02\r\n\r\n", 64) == .no_length
+  next_message("Content-Length: -1\r\n\r\n", 64) == .no_length
+}
+
+// A head that is written is found, and no shorter part of it is taken for one.
+property(bytes: u64, cut: u32 in 0..head_most) {
+  let w = stack(Texts.Writer(to = stack([u8; head_most])))
+  write_head(&w, bytes)
+  let head = w.written() else { return false }
+  next_message(head, head_most) == .message(Message(from = length(head), bytes = bytes))
+  if cut < length(head) { next_message(head[0..cut], head_most) == .incomplete }
+}
+
+// The longest head takes all of [head_most].
+example {
+  let w = stack(Texts.Writer(to = stack([u8; head_most])))
+  write_head(&w, greatest(u64))
+  length(w.written() else "") == head_most
+}

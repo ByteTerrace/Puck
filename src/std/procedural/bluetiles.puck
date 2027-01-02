@@ -1,6 +1,7 @@
 /// The tiles of [BlueNoise]: 16 squares with 64 points each, that fit beside each other where they have the same
 /// colours at the corners they share, and how they are made.
 module BlueTiles
+import Bits
 import Pcg32
 import Views
 
@@ -205,7 +206,7 @@ fn make(nth: u32 in 0..count, to: &[u32; points]) {
   for rank in 0..256u32 {
     for one in all {
       if one.rank != rank or one.x < 0 or one.x >= wide or one.y < 0 or one.y >= wide { continue }
-      to[made] = (u32(one.x) << 16) | u32(one.y) else { return }
+      to[made] = Bits.halves(low = u32(one.y), high = u32(one.x)) else { return }
       made = made + 1
     }
   }

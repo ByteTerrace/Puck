@@ -9,6 +9,7 @@ module Pipelines
 import Bits
 import Cores
 import Instructions
+import Integers
 import Lists
 import Supplies
 import Views
@@ -223,7 +224,7 @@ export positional fn grows_both(a: u64, b: u64) -> u64 {
 
 // How many elements [count] of what grows by [by] are, in 65536ths.
 positional fn elements_of(count: u64, by: u64) -> u64 {
-  return if by == 0 or by == never then 0 else u64(min(u128(count) * 65536 * 65536 / by, greatest(u64)))
+  return if by == 0 or by == never then 0 else Integers.scale(x = count, by = 1 << 32, over = by)
 }
 
 // A value that is [x] or [y]. A number says nothing against the other one, as the zero at which a loop begins that did not

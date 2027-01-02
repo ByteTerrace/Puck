@@ -260,6 +260,14 @@ example {
   piece("\u{9}\u{0}\u{0}\u{0}ab", 0) == none and piece("ab", 0) == none and piece("", 0) == none
 }
 
+/// Returns the piece number [nth] of the values in a message from the page, or an empty text where there is none.
+export positional fn text_of(all: [u8], nth: u32) -> [u8] { return piece(all, nth) else "" }
+
+example {
+  let all = "\u{2}\u{0}\u{0}\u{0}ab"
+  text_of(all, 0) == "ab" and text_of(all, 1) == "" and text_of("", 0) == ""
+}
+
 positional fn part_for(
   ui: &Parts.Ui(C, E, N, B),
   told: &Told(B),
@@ -327,7 +335,7 @@ example {
   page.told.act = .press
   page.told.depth = 1
   page.told.way[0] = 1
-  Texts.find(text = act(page = &page, shop = &shop) else "", part = "one") != none and shop.many == 1
+  Texts.contains(text = act(page = &page, shop = &shop) else "", part = "one") and shop.many == 1
   // The page part has no event.
   page.told.depth = 0
   act(page = &page, shop = &shop) == none and shop.many == 1
@@ -347,7 +355,7 @@ example {
   act(page = &page, shop = &shop) == "" and Parts.shown(shop.name) == "Ada."
   page.told.many = 2
   page.told.value[1] = 'l'
-  Texts.find(text = act(page = &page, shop = &shop) else "", part = "Ada.") != none
+  Texts.contains(text = act(page = &page, shop = &shop) else "", part = "Ada.")
 }
 
 // An empty container receives the whole tree in a single step.
@@ -356,7 +364,7 @@ example {
   let shop = stack(Shop)
   page.told.act = .begin
   let steps = act(page = &page, shop = &shop) else ""
-  (steps[0] else 0) == 8 and Texts.find(text = steps, part = "<button type=\"button\">Add</button>") != none
+  (steps[0] else 0) == 8 and Texts.contains(text = steps, part = "<button type=\"button\">Add</button>")
 }
 
 fn say(page: &Page(Class, Event, 16, 256), said: [u8]) -> [u8] {
@@ -377,7 +385,7 @@ example {
   say(page = &page, said = "a") == ""
   say(page = &page, said = stack([u8; 300])) == "\u{9}\u{1}"
   say(page = &page, said = "a") == ""
-  Texts.find(text = say(page = &page, said = "b"), part = "b") != none
+  Texts.contains(text = say(page = &page, said = "b"), part = "b")
 }
 
 // A browser unchecks the other choices when the user picks one. The tree records this, so the first one is checked

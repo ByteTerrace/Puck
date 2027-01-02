@@ -236,14 +236,10 @@ positional fn bucket_of(p: &Packs, nth: u32, first: u32 in 0..buckets, why: &Git
 // Where [id] stands or would stand in [names].
 positional fn position_of(names: [u8], id: GitIds.Id, naming: GitIds.Naming) -> u32 {
   let bytes = GitIds.bytes_of(naming)
-  var low: u32 = 0
-  var high = length(names) / bytes
-  while low < high bound 40 {
-    let middle = low / 2 + high / 2 + (low & high & 1)
-    let own = names[u64(middle) * bytes..u64(middle) * bytes + bytes] else { break }
-    if GitIds.is_before(GitIds.read(own, naming), id) { low = middle + 1 } else { high = middle }
-  }
-  return low
+  return clamp(Views.partition_of(count = length(names) / bytes, before = (at) {
+    let own = names[at * bytes..at * bytes + bytes] else { return false }
+    return GitIds.is_before(GitIds.read(own, naming), id)
+  }))
 }
 
 // The place of the object [nth] of the part [own] of the pack [pack].
@@ -255,7 +251,7 @@ positional fn place_of(p: &Packs, pack: u32, own: Bucket, nth: u32, why: &GitTro
   let bytes = GitIds.bytes_of(p.naming)
   let table = index_head + u64(there[0].count) * (bytes + 2 * word)
   if not read_file(&there[0].index, table + 8 * u64(near & ~is_far), far, &why) { return none }
-  return (u64(GitFiles.big_word(far, 0)) << 32) | GitFiles.big_word(far, 4)
+  return Views.read_big_number(far, 0, 8, 0u64)
 }
 
 /// Returns where the object [id] lies, or `none`, with [GitTroubles.Trouble.kind] left as it was if no pack has it.

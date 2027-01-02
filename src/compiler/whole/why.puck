@@ -126,7 +126,7 @@ positional fn choose(m: &Shell.Shell, p: &Program, family: [u8]) -> bool {
   if not is_made or not Worldmaking.world_of(&p.w, name, &p.work) { return false }
   p.pen.read(p.w.made.plan, &m.room.from)
   if not Blueprints.pass(&p.pen, &p.plan) { return refuse(&m, ["The plan that was made cannot be read."]) }
-  p.digest = m.room.hex(Stores.digest_of(&m, p.w.made.plan))
+  p.digest = m.room.hex(m.room.sha256(p.w.made.plan))
   PlanDigests.rules(plan = p.w.made.plan, out = p.rules)
   for one in p.w.made.layouts { m.room.push(&p.layouts, Holdings.Layout(name = one.name, text = one.text)) }
   return true
@@ -875,7 +875,7 @@ positional fn stopped_at(m: &Shell.Shell, h: &Retracing.History, path: [u8]) -> 
 struct Stopped { world: [u8] id: [u8] tick: u64 plan: [u8] cause: [u8] input: [u8] }
 
 positional fn is_hex(text: [u8], digits: u64) -> bool {
-  return length(text) == digits and all(for c in text { Texts.is_lower_hex(c = c) })
+  return length(text) == digits and Texts.is_all_lower_hex(text)
 }
 
 const input_front: [u8] = "; its input is "

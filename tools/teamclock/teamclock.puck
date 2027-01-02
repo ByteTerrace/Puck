@@ -92,10 +92,6 @@ positional fn say_times(times: &[u64], room: &[u64; most_rounds], rounds: u32 in
   Console.write("\n")
 }
 
-positional fn word(all: &Lists.List(Environment.Argument), at: u32) -> [u8] {
-  return (all.used()[at] else Environment.Argument()).text
-}
-
 unsafe fn command(start: ptr) -> u32 {
   let p = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
@@ -115,9 +111,9 @@ unsafe fn command(start: ptr) -> u32 {
     best = min(best, Os.timer().since(before).nanoseconds)
   }
   let own = clamp(3200000 / max(best, 1), 1, 10000)
-  let length = u32(min(Texts.parse_u64(text = word(&given, 1)) else own, 10000))
+  let length = u32(min(Texts.parse_u64(text = Environment.word(given.used(), 1)) else own, 10000))
   store(u32, context, length)
-  Team.limit(cores = u32(min(Texts.parse_u64(text = word(&given, 0)) else 8, 16)))
+  Team.limit(cores = u32(min(Texts.parse_u64(text = Environment.word(given.used(), 0)) else 8, 16)))
   let helpers = Team.begin(helpers = 14, stack = 1 << 18)
   Console.write_number(helpers + 1)
   Console.write(" threads, a step of ")

@@ -13,6 +13,7 @@ import Program
 import Services
 import Startup
 import SystemErrors
+import Tallies
 import Threads
 import Texts
 import Time
@@ -24,15 +25,14 @@ export struct Run {
   program: Program.Program
   folder: [u8]              /// Where all of it lies. [begin] empties it.
   why: SystemErrors.Failure
-  good: u32
-  bad: u32
+  tally: Tallies.Tally
   /// Whether the disk takes what was made for others only: rights and links.
   is_page: bool
 }
 
 /// Notes whether [is_good] holds of [what], and says it with the last refusal if not.
 export positional fn hold(r: &Run, what: [u8], is_good: bool) {
-  if is_good { sat(r.good += 1) } else { sat(r.bad += 1) }
+  r.tally.hold(is_good)
   Console.write(if is_good then "ok   " else "FAIL ")
   Console.write(what)
   if not is_good {
@@ -50,16 +50,8 @@ export positional fn hold(r: &Run, what: [u8], is_good: bool) {
 
 /// Says how many held and how many did not, and returns what the program ends with.
 export positional fn summary(r: &Run) -> u32 {
-  Console.write_number(r.good)
-  Console.write(" held, ")
-  Console.write_number(r.bad)
-  Console.write(" did not.\n")
-  return if r.bad == 0 then 0 else 1
-}
-
-/// The word [at] of those that the program was started with, or an empty text.
-export positional fn word(all: &Lists.List(Environment.Argument), at: u32) -> [u8] {
-  return (all.used()[at] else Environment.Argument()).text
+  Console.write(r.tally.summary(stack([u8; Tallies.summary_bytes])))
+  return if r.tally.failed == 0 then 0 else 1
 }
 
 /// The path [name] in the folder of the run.

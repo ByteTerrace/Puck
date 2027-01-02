@@ -249,7 +249,7 @@ export positional fn open(r: &Relay, folder: [u8], own: Hpke.Pair, founding: [u8
   if not r.has_founder { r.founding = founding }
   let salt = stack([u8; 4])
   if not Surroundings.random(&salt) { return false }
-  for i in 0..4 { r.salt = (r.salt << 8) | salt[i] }
+  r.salt = Views.read_big_number(salt, 0, 4, 0u32)
   return is_there or save(&r)
 }
 
@@ -373,7 +373,7 @@ export positional fn feed(
   var rest = bytes
   while own.step != .free bound 1 << 20 else { return } {
     if own.taken >= 2 {
-      let count = (u32(own.input[0]) << 8) | own.input[1]
+      let count = u32(Views.read_big_number(own.input, 0, 2, 0u16))
       if own.taken >= count + 2 {
         if not pay(&own, now, count) {
           refuse(&r, s, .often)

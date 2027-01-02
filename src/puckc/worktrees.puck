@@ -42,7 +42,7 @@ positional fn is_name(name: [u8]) -> bool {
     if not all(for c in part { Texts.is_name_byte(c = c) or c == '-' or c == '.' }) { return false }
     // Windows keeps the names of its devices, even with an extension. Refuse them before Git creates a branch on another
     // system. The lines above leave nothing else that [Paths.is_fit] would refuse.
-    if not Paths.is_fit(part, .windows) or Texts.find(text = part, part = "..") != none { return false }
+    if not Paths.is_fit(part, .windows) or Texts.contains(text = part, part = "..") { return false }
     if rest.rest == "" { break }
   }
   return name[length(name) - 1] != '/' else false

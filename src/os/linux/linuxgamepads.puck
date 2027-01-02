@@ -394,7 +394,7 @@ fn place_of(path: [u8]) -> u64 {
     let part = rest.read_part('/')
     let to = from + length(part) else { return 0 }
     // `3-3:1.2`, and `0005:054C:0CE6.0007`, where 5 is Bluetooth.
-    let is_interface = Texts.find(text = part, part = ":1.") != none and Texts.find(text = part, part = "-") != none
+    let is_interface = Texts.contains(text = part, part = ":1.") and Texts.contains(text = part, part = "-")
     let is_hid = length(part) == hid_name_bytes and part[4] == ':' and part[9] == ':' and part[14] == '.'
     if is_hid { is_air = Texts.starts_with(text = part, front = "0005") }
     if (is_interface and not is_air) or (is_hid and is_air) { end = to }

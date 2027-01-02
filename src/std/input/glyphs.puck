@@ -12,6 +12,7 @@ import PlayerDevices
 import GamepadModels
 import Utf8
 import Vectors
+import Distances
 
 // ---- Words
 
@@ -592,25 +593,20 @@ fn far(shape: u32, at: float32x2) -> float32 {
   match shape {
     0 { return 1 }
     1 { return Vectors.magnitude(v = at) - 0.8 }
-    2 { return box(at = at, half = (0.88, 0.5), round = 0.25) }
-    3 { return box(at = at - (0, 0.05), half = (0.72, 0.8), round = 0.4) }
+    2 { return Distances.to_box(at, (0.88, 0.5), 0.25) }
+    3 { return Distances.to_box(at - (0, 0.05), (0.72, 0.8), 0.4) }
     4 { return Vectors.magnitude(v = at) - 0.88 }
-    5 { return max(Vectors.magnitude(v = at) - 0.88, -box(at = at - (0, 0.98), half = (0.2, 0.2), round = 0.02)) }
+    5 { return max(Vectors.magnitude(v = at) - 0.88, -Distances.to_box(at - (0, 0.98), (0.2, 0.2), 0.02)) }
     6 {
-      let across = box(at = at, half = (0.88, 0.36), round = 0.08)
-      return min(across, box(at = at, half = (0.36, 0.88), round = 0.08))
+      let across = Distances.to_box(at, (0.88, 0.36), 0.08)
+      return min(across, Distances.to_box(at, (0.36, 0.88), 0.08))
     }
-    7 { return box(at = at, half = (0.8, 0.5), round = 0.45) }
-    8 { return box(at = at, half = (0.5, 0.88), round = 0.35) }
-    9 { return box(at = at, half = (0.82, 0.82), round = 0.16) }
-    10 { return box(at = at, half = (0.6, 0.88), round = 0.55) }
-    else { return box(at = at, half = (0.9, 0.62), round = 0.1) }
+    7 { return Distances.to_box(at, (0.8, 0.5), 0.45) }
+    8 { return Distances.to_box(at, (0.5, 0.88), 0.35) }
+    9 { return Distances.to_box(at, (0.82, 0.82), 0.16) }
+    10 { return Distances.to_box(at, (0.6, 0.88), 0.55) }
+    else { return Distances.to_box(at, (0.9, 0.62), 0.1) }
   }
-}
-
-fn box(at: float32x2, half: float32x2, round: float32) -> float32 {
-  let past = abs(at) - half + float32x2(round)
-  return Vectors.magnitude(v = max(past, float32x2(0))) + min(max(past.x, past.y), 0) - round
 }
 
 // Each sign that a picture has can be drawn, and no two are the same but for O and X, which are buttons and letters.

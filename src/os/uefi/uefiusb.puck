@@ -434,7 +434,7 @@ positional fn reads_as(one: &Opened, family: GamepadModels.Family) -> bool {
     if length < 2 or at + length > total { break }
     if kind == descriptor_interface { is_ours = (all[at + 2] else 0) == one.interface }
     if kind == descriptor_hid and is_ours and length >= 9 {
-      count = clamp(u16(all[at + 7]) | (u16(all[at + 8]) << 8), 0, 4096)
+      count = clamp(Views.read_number(all, u64(at) + 7, 2, 0u16), 0, 4096)
       break
     }
     at = at + length

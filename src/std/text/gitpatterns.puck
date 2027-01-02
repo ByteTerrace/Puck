@@ -162,12 +162,12 @@ positional fn is_class(name: [u8]) -> bool {
 }
 
 positional fn is_of_class(name: [u8], c: u8) -> bool {
-  let is_shown = c > ' ' and c < 127
+  let is_shown = Texts.is_graphic(c = c)
   return if name == "alpha" then Texts.is_letter(c = c)
       else if name == "digit" then Texts.is_digit(c = c)
       else if name == "alnum" then Texts.is_letter(c = c) or Texts.is_digit(c = c)
-      else if name == "upper" then c >= 'A' and c <= 'Z'
-      else if name == "lower" then c >= 'a' and c <= 'z'
+      else if name == "upper" then Texts.is_capital(c = c)
+      else if name == "lower" then Texts.is_small(c = c)
       else if name == "space" then c == ' ' or (c >= 9 and c <= 13)
       else if name == "blank" then c == ' ' or c == '\t'
       else if name == "punct" then is_shown and not Texts.is_letter(c = c) and not Texts.is_digit(c = c)

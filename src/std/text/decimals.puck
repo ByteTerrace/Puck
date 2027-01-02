@@ -112,7 +112,7 @@ example {
 // Whole numbers of 1 to 9 digits, as most are.
 workload whole(n: u32 in 1..=9, seed: u64) {
   let text = stack([u8; 24])
-  for i in 0..24 { text[i] = '1' + u8((SplitMix64.at(seed = seed, index = i) >> 32) % 9) }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { '1' + u8((draw >> 32) % 9) })
   text[n] = ','
   read(text, 0)
 }
@@ -120,7 +120,7 @@ workload whole(n: u32 in 1..=9, seed: u64) {
 // Places on a map: two digits, a point and 15 digits.
 workload place(n: u32 in 14..=16, seed: u64) {
   let text = stack([u8; 24])
-  for i in 0..24 { text[i] = '1' + u8((SplitMix64.at(seed = seed, index = i) >> 32) % 9) }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { '1' + u8((draw >> 32) % 9) })
   text[2] = '.'
   text[3 + n] = ','
   read(text, 0)
@@ -294,7 +294,7 @@ example {
 
 workload(n: u32 in 1..=30, seed: u64) {
   let text = stack([u8; 40])
-  for i in 0..40 { text[i] = '1' + u8((SplitMix64.at(seed = seed, index = i) >> 32) % 9) }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { '1' + u8((draw >> 32) % 9) })
   text[n] = ','
   whole_of(text, read(text, 0))
 }
@@ -456,7 +456,7 @@ export positional fn fixed64_of(text: [u8], of: Decimal) -> fixed64? {
 // Numbers such as 3.25 and 17.5.
 workload few_digits(front: u32 in 1..=3, n: u32 in 1..=5, seed: u64) {
   let text = stack([u8; 16])
-  for i in 0..16 { text[i] = '1' + u8((SplitMix64.at(seed = seed, index = i) >> 32) % 9) }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { '1' + u8((draw >> 32) % 9) })
   text[front] = '.'
   text[front + 1 + n] = ','
   let of = read(text, 0)
@@ -466,7 +466,7 @@ workload few_digits(front: u32 in 1..=3, n: u32 in 1..=5, seed: u64) {
 // So many digits that shifting them by [fixed_bits] can take more than a word.
 workload many_digits(n: u32 in 15..=18, seed: u64) {
   let text = stack([u8; 24])
-  for i in 0..24 { text[i] = '1' + u8((SplitMix64.at(seed = seed, index = i) >> 32) % 9) }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { '1' + u8((draw >> 32) % 9) })
   text[2] = '.'
   text[n + 1] = ','
   let of = read(text, 0)
@@ -484,7 +484,7 @@ export positional fn unit64_of(text: [u8], of: Decimal) -> unit64? {
 
 workload(n: u32 in 1..=17, seed: u64) {
   let text = stack([u8; 24])
-  for i in 0..24 { text[i] = '1' + u8((SplitMix64.at(seed = seed, index = i) >> 32) % 9) }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { '1' + u8((draw >> 32) % 9) })
   store(u16, text, '0' | ('.' << 8))
   text[n + 2] = ','
   unit64_of(text, read(text, 0))
@@ -732,7 +732,7 @@ export positional fn bits_of(text: [u8], of: Decimal, as: Format) -> u64? {
 // Numbers of 14 to 17 digits with two in front of the point, as places on a map are.
 workload places(n: u32 in 14..=17, seed: u64) {
   let text = stack([u8; 24])
-  for i in 0..24 { text[i] = '1' + u8((SplitMix64.at(seed = seed, index = i) >> 32) % 9) }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { '1' + u8((draw >> 32) % 9) })
   text[2] = '.'
   text[n + 1] = ','
   bits_of(text, read(text, 0), .double)
@@ -741,7 +741,7 @@ workload places(n: u32 in 14..=17, seed: u64) {
 // Short numbers such as 3.25.
 workload short_numbers(n: u32 in 2..=5, seed: u64) {
   let text = stack([u8; 16])
-  for i in 0..16 { text[i] = '1' + u8((SplitMix64.at(seed = seed, index = i) >> 32) % 9) }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { '1' + u8((draw >> 32) % 9) })
   text[1] = '.'
   text[n + 1] = ','
   bits_of(text, read(text, 0), .double)
@@ -750,7 +750,7 @@ workload short_numbers(n: u32 in 2..=5, seed: u64) {
 // More digits than are kept.
 workload cut(n: u32 in 20..=40, seed: u64) {
   let text = stack([u8; 48])
-  for i in 0..48 { text[i] = '1' + u8((SplitMix64.at(seed = seed, index = i) >> 32) % 9) }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { '1' + u8((draw >> 32) % 9) })
   text[2] = '.'
   text[n + 1] = ','
   bits_of(text, read(text, 0), .double)

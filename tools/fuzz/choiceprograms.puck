@@ -121,8 +121,7 @@ positional fn draw_number(p: &Program, type: WideNumbers.Type) -> u64 {
   if q == 7 { return cut(type, wrap(u64(wrap(u128(lowest(type)))))) }
   if q == 8 { return cut(type, wrap(0 - u64(1 + p.drawn.below(4)))) }
   if q == 9 { return cut(type, u64(p.drawn.below(200))) }
-  let high = p.drawn.word()
-  return cut(type, (u64(high) << 32) | u64(p.drawn.word()))
+  return cut(type, p.drawn.long_word())
 }
 
 // A number to choose by: one of an arm, or one that lies far from all of them.

@@ -101,7 +101,7 @@ export positional fn open(k: &Keeper, book: &[Book], effort: Effort.Effort, room
   let _ = p.word(form)
   let _ = p.long_text(own.trier)
   let _ = p.list(items = own.words, each = (one) { p.word(one) })
-  for at in 0..Effort.marked { let _ = p.word(Effort.mark(effort, at)) }
+  Effort.write_marks(&p, effort)
   if p.is_whole() { k.front = CacheDigests.digest(&k.room, p.text.used()) }
 }
 
@@ -474,7 +474,7 @@ positional fn made_key(room: &Supplies.Supply, book: &[Book], made: Made) -> [u8
   ]))
   let constants = room.copy(stack([Linked.Constant(symbol = t, bytes = made.constant)]))
   let p = stack(Linked.Program)
-  for _ in 0..m.symbols.count { room.push(&p.placed_at, 0) }
+  room.push_repeated(&p.placed_at, 0, m.symbols.count)
   let _ = p.placed_at.set(index = f, item = 1)
   let _ = p.placed_at.set(index = g, item = 2)
   let first = Linked.Piece(

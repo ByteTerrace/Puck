@@ -318,7 +318,7 @@ positional fn packed(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 positional fn broadcast(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
   let a = c.used(i)[0] else { return }
-  let width: i32 = if i.number >= 8 then 8 else if i.number >= 4 then 4 else if i.number >= 2 then 2 else 1
+  let width = i32(Bits.floor_power_of_two(x = u8(clamp(i.number, 1, 8))))
   // Zero in each lane takes no number from anywhere.
   if a.is_immediate() and a.immediate() == 0 {
     let cleared = w.vector_target(d)
@@ -384,7 +384,7 @@ positional fn half(w: &Seats.Work, to: u8, uses: [Lir.Arg], first: u64, width: u
 positional fn build(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
   let uses = c.used(i)
-  let width: u32 in 1..=8 = if i.disp >= 8 then 8 else if i.disp >= 4 then 4 else if i.disp >= 2 then 2 else 1
+  let width = clamp(Bits.floor_power_of_two(x = u32(clamp(i.disp, 1, 8))), 1, 8)
   let to = w.vector_target(d)
   half(&w, to, uses, 0, width)
   // Each 16 bytes above the first ones are made beside it and put in.
@@ -399,7 +399,7 @@ positional fn build(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 positional fn lane_get(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
   let a = c.used(i)[0] else { return }
-  let width: u32 in 1..=8 = if i.disp >= 8 then 8 else if i.disp >= 4 then 4 else if i.disp >= 2 then 2 else 1
+  let width = clamp(Bits.floor_power_of_two(x = u32(clamp(i.disp, 1, 8))), 1, 8)
   var from = w.vector_held(a, Seats.xmm15)
   var at = u32(i.number & 63) * width
   if at >= 16 {

@@ -221,7 +221,8 @@ positional fn words_of(type: Pir.Type) -> u32 {
   return max(Integers.ceil_divide(a = type.kind.bytes() * type.lanes, b = 8), 1)
 }
 
-positional fn bytes_of(type: Pir.Type) -> u32 { return max(type.kind.bytes() * type.lanes, 1) }
+// A value takes at least one byte of a block.
+positional fn bytes_of(type: Pir.Type) -> u32 { return max(Pir.bytes_of(type), 1) }
 
 // Where a value of [type] lies in a block behind one that ends at [end]: as a member does in a struct, so that what lies
 // beside each other in memory does so here and is copied as a whole. The place of all that follow from one is the same
@@ -238,14 +239,14 @@ positional fn plan(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, o
   let signed = own.secret
   var k: u32 = 0
   while k < params.count bound nowhere {
-    let first = (w.body.values[wrap(params.at + k)] else Pir.Value()).type
+    let first = w.body.type_of(wrap(params.at + k))
     var words = words_of(first)
     var bytes = bytes_of(first)
     var count: u32 = 1
     while not signed and wrap(k + count) < params.count bound nowhere {
       let value = wrap(params.at + k + count)
       if not Pir.joins(&w.body, value) { break }
-      let type = (w.body.values[value] else Pir.Value()).type
+      let type = w.body.type_of(value)
       wrap(words += words_of(type))
       bytes = wrap(place_for(type, bytes) + bytes_of(type))
       wrap(count += 1)
@@ -325,10 +326,8 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Modul
   w.passed = c.room.zeros(c.steps.count)
   w.read_from = c.room.zeros(u64(c.values.count) + 1)
   let order = c.order(0)
-  for k in order {
-    if is_call(c.step(k).op) { calls_in(&c, &w, k) }
-    for v in c.reads(k) { w.left[v] = wrap(w.left[v] + 1) else { break } }
-  }
+  for k in order { if is_call(c.step(k).op) { calls_in(&c, &w, k) } }
+  c.count_reads(w.left)
   var sum: u32 = 0
   for v in 0..length(w.read_from) {
     wrap(sum += (w.left[v] else 0))
@@ -338,8 +337,8 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Modul
   for k in order {
     for v in c.reads(k) {
       let place = wrap((w.read_from[v] else 0) - 1)
-      w.read_from[v] = place else { break }
-      w.readers[place] = k else { break }
+      w.read_from[v] = place else { continue }
+      w.readers[place] = k else { continue }
     }
   }
 
@@ -1554,8 +1553,7 @@ positional fn leads_to(c: &Edited.Code, w: &Work, number: u32, to: u32) -> bool 
   while open.count != 0 bound nowhere {
     let one = whole(&w, open.pop() else 0).block
     if one == to { return true }
-    if any(for had in seen.used() { had == one }) { continue }
-    c.room.push(&seen, one)
+    if not c.room.push_new(&seen, one) { continue }
     var row = block(&w, one).flows
     while row != 0 bound nowhere {
       let flow = w.flows.get(wrap(row - 1)) else { break }
@@ -1593,8 +1591,7 @@ positional fn is_late(c: &Edited.Code, w: &Work, number: u32, into: u32, at: u32
     if whole(&w, uses[j].block).block != root { continue }
     let first = uses[j].step
     let side = c.place(first).region
-    if any(for had in sides.used() { had == side }) { continue }
-    c.room.push(&sides, side)
+    if not c.room.push_new(&sides, side) { continue }
     if not is_over(&c, &w, to, first) { return false }
     // The loop within the turn that this write stands in, the outermost of them.
     var around = nowhere
@@ -1762,8 +1759,7 @@ positional fn walked_late(c: &Edited.Code, w: &Work, number: u32, into: u32, at:
     if whole(&w, uses[j].block).block != root { continue }
     let first = uses[j].step
     let side = c.place(first).region
-    if any(for had in sides.used() { had == side }) { continue }
-    c.room.push(&sides, side)
+    if not c.room.push_new(&sides, side) { continue }
     if not is_over(&c, &w, to, first) { return false }
     var around = nowhere
     here = first

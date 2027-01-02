@@ -245,9 +245,10 @@ positional fn selves(c: &Writing.Writer, calls: [Call]) {
         if own.comes and (by.function != own.function or not names_own(&c, one.node, own)) { continue }
         self_change(&c, one.node, own, by)
       }
-      let theirs = Views.partition_point(items = calls, before = (one) { one.from < by.function })
-      for call in calls[theirs..] {
-        if call.from != by.function { break }
+      let theirs = Views.equal_range(items = calls, before = (one) { one.from < by.function }, until = (one) {
+        one.from <= by.function
+      })
+      for call in theirs {
         let step = if by.step == nowhere then call.step else by.step
         c.work.push(&way, Reached(function = call.to, step = step))
       }

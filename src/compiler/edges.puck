@@ -54,6 +54,12 @@ export positional fn read(kind: Kinds.Kind, bits: i256) -> End {
 /// 2 to the power of [by].
 export positional fn power(by: u32 in 0..256) -> End { return positive(1u256 << by) }
 
+/// How many steps are the number 1 in a number that is stored as one of [kind]: 1 for a kind that is no fixed-point
+/// one, and for none.
+export positional fn one_of(kind: Kinds.Kind) -> End {
+  return if kind.is_fixed() then power(kind.fraction()) else of(1)
+}
+
 /// The number of `i256` that is the nearest to [a].
 export positional fn near(a: End) -> i256 {
   return if a.laps == 0 then a.at else if a.laps > 0 then greatest(i256) else least(i256)
@@ -166,8 +172,11 @@ export positional fn rest(a: End, b: End) -> End {
   return a.minus(a.quotient(b).times(b))
 }
 
-/// The greatest number that divides both [a] and [b], which are above zero.
+/// The greatest number that divides both [a] and [b], or 1 where one of the two is far or not above zero. Dividing both
+/// by it is right either way, and a far one stays far.
 export positional fn common_divisor(a: End, b: End) -> End {
+  // Past what an end holds the loop below would not end.
+  if a.is_far() or b.is_far() or not End().is_below(a) or not End().is_below(b) { return of(1) }
   var x = a
   var y = b
   while y != End() bound 1024 {
@@ -294,6 +303,9 @@ example {
   least.is_ratio_below(of(1), of(0), of(1)) and of(0).is_ratio_below(of(1), most, of(1))
   far.turned().is_ratio_within(of(1), far, of(8191)) and far.is_ratio_within(far, of(1), of(1))
   common_divisor(power(240), of(3000)) == of(8) and common_divisor(of(7), of(1)) == of(1)
+  common_divisor(most, of(6)) == of(1)
+      and common_divisor(of(6), of(0)) == of(1)
+      and common_divisor(of(6), of(-4)) == of(1)
   // Past the last number there is no telling how far.
   most.as_low().is_below(most) and most.as_low().more(1) == most and most.as_high() == most
   least.is_below(least.as_high()) and least.as_high().more(-2) == least and of(-7).as_low() == of(-7)

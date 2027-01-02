@@ -35,6 +35,7 @@ import Shell
 import Sourcing
 import Supplies
 import Texts
+import Weighed
 import Workloading
 
 const nowhere: u32 = Pir.nowhere
@@ -226,22 +227,15 @@ export positional fn price(m: &Shell.Shell, h: &Making.Making, name: [u8], core:
   return made
 }
 
-// So many picoseconds as nanoseconds with two digits behind the point.
-positional fn ns(r: &Supplies.Supply, time: u64) -> [u8] {
-  if time == greatest(u64) { return "no limit known" }
-  let all: u64 = sat(time + 5) / 10
-  return r.copy(Texts.decimal_steps(all, 2, stack([u8; Texts.longest_number])))
-}
-
 /// [of] in words, such as "1.20 ns, longest 4.00 ns".
 positional fn words(r: &Supplies.Supply, of: Price) -> [u8] {
   if of.mark == .no_time { return "no time that is known" }
   if of.mark == .no_memory { return "no time: out of memory asking the price model" }
   return r.joined([
-    if of.mark == .depth then "depth not known" else ns(&r, of.usual),
+    if of.mark == .depth then "depth not known" else Weighed.ns(&r, of.usual),
     if of.mark == .depth or of.usual == greatest(u64) then "" else " ns",
     ", longest ",
-    ns(&r, of.longest),
+    Weighed.ns(&r, of.longest),
     if of.longest == greatest(u64) then "" else " ns",
     if of.mark == .guess then " (guess: loops that nobody counted)"
         else if of.mark == .elements then " (for 100 elements)"
@@ -347,7 +341,7 @@ positional fn is_whole(h: &Making.Making) -> bool {
   if why == "" { return true }
   // What is no file's says `puckc: ` in front, as the line does.
   let front = "puckc: "
-  let rest = if Texts.starts_with(text = why, front = front) then (why[length(front)..] else why) else why
+  let rest = Texts.without_start(text = why, front = front) else why
   let _ = Checkouts.refuse(first = no_time, second = rest, third = "")
   return false
 }

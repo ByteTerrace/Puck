@@ -1,6 +1,8 @@
 /// The glass roof and everything seen through it. Only this last instance contains the settings of the picture.
 module NightGlass
 import Headings
+import Quads
+import Vectors
 input tour: Tour
 input watch: Watch
 input house: Greenhouse
@@ -163,7 +165,6 @@ example {
   shift.age == 0 and shift.seed == seed
 }
 
-const square: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
 const honey: float32x3 = (1, 0.44, 0.085)
 const moon: float32x3 = (0.29, 0.78, 1)
 const ice: float32x3 = (0.12, 1, 0.74)
@@ -341,7 +342,7 @@ pass mistY: compute(pixels) {
 }
 
 pass blueHour: graphics(screen, clear = (0.003, 0.008, 0.021, 1)) {
-  vertex(i: vertex_index) -> (position, uv: float32x2) { ((square[i], 0, 1), square[i]) }
+  vertex(i: vertex_index) -> (position, uv: float32x2) { ((Quads.corner(i), 0, 1), Quads.corner(i)) }
   fragment(uv: float32x2) -> color0 {
     let sky: float32x3 = (0.015, 0.044, 0.086)
     let v = (uv + (1, 1)) * screen_size * 0.5
@@ -353,7 +354,7 @@ pass blueHour: graphics(screen, clear = (0.003, 0.008, 0.021, 1)) {
 
 pass paving: graphics(screen, depth) {
   vertex(i: vertex_index) -> (position, p: float32x2) {
-    let p = (square[i] + (1, 1)) * (18.5, 10.5)
+    let p = (Quads.corner(i) + (1, 1)) * (18.5, 10.5)
     (place(p, screen_size, 0.1), p)
   }
   fragment(p: float32x2) -> color0 {
@@ -437,11 +438,11 @@ pass beds: graphics(screen, depth) {
     let x = n % w
     let y = n / w
     let blade = (x == 15 and (y == 3 or y == 5)) or (x == 21 and (y == 13 or y == 15))
-    if panes[n] != 16 and not blade { return ((2, 2, 0, 1), square[i], 0, 0) }
+    if panes[n] != 16 and not blade { return ((2, 2, 0, 1), Quads.corner(i), 0, 0) }
     let edge = x == 0 or y == 0 or x == w - 1 or y == h - 1
     let kind: u32 = if blade then (if panes[n] == 16 then 2 else 3) else if edge then 1 else 0
     let at = (float32(x) + 0.5, float32(y) + 0.5)
-    (place(at + square[i] * 0.5, screen_size, 0.4), square[i], kind, float32(n))
+    (place(at + Quads.corner(i) * 0.5, screen_size, 0.4), Quads.corner(i), kind, float32(n))
   }
   fragment(q: float32x2, kind: u32, seed: float32) -> color0 {
     let r = max(abs(q.x), abs(q.y))
@@ -487,7 +488,14 @@ pass sockets: graphics(screen, depth) {
       value = float32(shown(stores.stock[n - 6]))
     }
     let flash: float32 = if u32(n) == shown(lamps.warning) and shown(shift.age) % 30 < 14 then 1 else 0
-    (place(at + square[i] * 0.68, screen_size, 0.53), square[i], u32(n), value, flash, focus(at, shown(keeper.pos)))
+    (
+      place(at + Quads.corner(i) * 0.68, screen_size, 0.53),
+      Quads.corner(i),
+      u32(n),
+      value,
+      flash,
+      focus(at, shown(keeper.pos))
+    )
   }
   fragment(q: float32x2, kind: u32, level: float32, flash: float32, nearby: float32) -> color0 {
     let r = Vectors.magnitude(v = q)
@@ -530,9 +538,11 @@ pass sockets: graphics(screen, depth) {
 
 pass walkers: graphics(screen, depth) {
   vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, bug: u32) {
-    if n < 6 { return (place(shown(beetles.bugs[n].pos) + square[i] * 0.47, screen_size, 0.65), square[i], 1) }
+    if n < 6 {
+      return (place(shown(beetles.bugs[n].pos) + Quads.corner(i) * 0.47, screen_size, 0.65), Quads.corner(i), 1)
+    }
     let tremor = (1 - smoothstep(0, 250, float32(shown(keeper.heat)))) * sin_turns(float32(shown(shift.age)) * 0.37)
-    (place(shown(keeper.pos) + (tremor * 0.054, 0) + square[i] * 0.72, screen_size, 0.8), square[i], 0)
+    (place(shown(keeper.pos) + (tremor * 0.054, 0) + Quads.corner(i) * 0.72, screen_size, 0.8), Quads.corner(i), 0)
   }
   fragment(q: float32x2, bug: u32) -> color0 {
     if bug != 0 {
@@ -562,23 +572,23 @@ pass walkers: graphics(screen, depth) {
 
 pass flight: graphics(screen, depth) {
   vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, links: u32) {
-    if u32(n) >= shown(moths.active) { return ((2, 2, 0, 1), square[i], 0) }
+    if u32(n) >= shown(moths.active) { return ((2, 2, 0, 1), Quads.corner(i), 0) }
     let l = wings[n]
     if shown(mode) == .speeds {
       let v = (l.z, l.w)
-      let p = (l.x, l.y) + (v.x, v.y) * ((square[i].x + 1) * 0.44) + (-v.y, v.x) * square[i].y * 0.05
-      return (place(p, screen_size, 0.49), square[i], 0)
+      let p = (l.x, l.y) + (v.x, v.y) * ((Quads.corner(i).x + 1) * 0.44) + (-v.y, v.x) * Quads.corner(i).y * 0.05
+      return (place(p, screen_size, 0.49), Quads.corner(i), 0)
     }
     let span = clamp(8 / sqrt(float32(shown(moths.active))), 0.46, 1)
     if shown(mode) == .parliament {
       let mask: u32 = sat(floor(l.z))
       let links: u32 = if mask == 0 then 0 else if (mask & (max(mask, 1) - 1)) == 0 then 1 else 2
-      let p = square[i] * (if links == 0 then (0.22, 0.34) else (0.4, 0.32)) * span
-      return (place((l.x, l.y) + p, screen_size, 0.88), square[i], links)
+      let p = Quads.corner(i) * (if links == 0 then (0.22, 0.34) else (0.4, 0.32)) * span
+      return (place((l.x, l.y) + p, screen_size, 0.88), Quads.corner(i), links)
     }
-    let p = square[i] * (l.z, 0.18) * span
+    let p = Quads.corner(i) * (l.z, 0.18) * span
     let shift_by = Headings.rotate_vector(h = Headings.from_angle(turns = l.w), v = p)
-    (place((l.x, l.y) + shift_by, screen_size, 0.56), square[i], 0)
+    (place((l.x, l.y) + shift_by, screen_size, 0.56), Quads.corner(i), 0)
   }
   fragment(q: float32x2, links: u32) -> color0 {
     if shown(mode) == .speeds { return (ice, 1) }
@@ -608,10 +618,10 @@ pass flight: graphics(screen, depth) {
 
 pass aureoles: graphics(screen, depth, blend = add) {
   vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, ink: float32x3) {
-    if shown(mode) != .play or u32(n) >= shown(lights) { return ((2, 2, 0, 1), square[i], float32x3(0)) }
+    if shown(mode) != .play or u32(n) >= shown(lights) { return ((2, 2, 0, 1), Quads.corner(i), float32x3(0)) }
     let l = wicks[n]
     let c = if n < 6 then honey else if n == 6 then moon else if n < 13 then ruby else ice
-    (place((l.x, l.y) + square[i] * 1.7, screen_size, 0.46), square[i], c * l.z)
+    (place((l.x, l.y) + Quads.corner(i) * 1.7, screen_size, 0.46), Quads.corner(i), c * l.z)
   }
   fragment(q: float32x2, ink: float32x3) -> color0 { (ink * exp(-sum(q * q) * 4) * 0.26, 0) }
   draw 6, instances = banks
@@ -621,25 +631,25 @@ pass pollen: graphics(screen, depth, blend = add) {
   vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, ink: float32x3) {
     let slot = n % Moths.count
     let lamp = n / Moths.count
-    if u32(slot) >= shown(moths.active) { return ((2, 2, 0, 1), square[i], honey) }
+    if u32(slot) >= shown(moths.active) { return ((2, 2, 0, 1), Quads.corner(i), honey) }
     let m = wings[slot]
     if shown(mode) == .parliament and lamp < 6 {
       let mask: u32 = sat(floor(m.z))
-      if (mask & (1u32 << lamp)) == 0 { return ((2, 2, 0, 1), square[i], honey) }
+      if (mask & (1u32 << lamp)) == 0 { return ((2, 2, 0, 1), Quads.corner(i), honey) }
       let l = wicks[lamp]
       let d = (m.x - l.x, m.y - l.y)
-      let normal = (-d.y, d.x) / max(Vectors.magnitude(v = d), 0.01)
-      let p = (l.x, l.y) + d * (0.5 + 0.5 * square[i].x) + normal * square[i].y * 0.052
+      let normal = Vectors.quarter_turn(v = Vectors.unit_or_short(v = d, least = 0.01))
+      let p = (l.x, l.y) + d * (0.5 + 0.5 * Quads.corner(i).x) + normal * Quads.corner(i).y * 0.052
       let colour = if (mask & (max(mask, 1) - 1)) == 0 then honey else ice
-      return (place(p, screen_size, 0.57), square[i], colour)
+      return (place(p, screen_size, 0.57), Quads.corner(i), colour)
     }
-    if shown(mode) != .play or u32(lamp) >= shown(copies) { return ((2, 2, 0, 1), square[i], honey) }
+    if shown(mode) != .play or u32(lamp) >= shown(copies) { return ((2, 2, 0, 1), Quads.corner(i), honey) }
     let a = m.w + float32(n) * 0.577
     let r = 0.14 + float32(n / Moths.count) * 0.046
     let at = (m.x, m.y) + (sin_turns(a), cos_turns(a)) * r
     (
-      place(at + square[i] * (0.31 * max(0.27, 8 / sqrt(float32(shown(moths.active))))), screen_size, 0.46),
-      square[i],
+      place(at + Quads.corner(i) * (0.31 * max(0.27, 8 / sqrt(float32(shown(moths.active))))), screen_size, 0.46),
+      Quads.corner(i),
       honey
     )
   }
@@ -656,7 +666,7 @@ pass pollen: graphics(screen, depth, blend = add) {
 pass roof: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2) {
     let at = (float32(n % 6) * 6 + 3.5, float32(n / 6) * 10 + 5.5)
-    (place(at + square[i] * (3, 5), screen_size, 0), square[i])
+    (place(at + Quads.corner(i) * (3, 5), screen_size, 0), Quads.corner(i))
   }
   fragment(q: float32x2) -> color0 {
     let d = abs(q.x + q.y * 0.57 + 0.21)
@@ -681,7 +691,7 @@ pass gauges: graphics(screen) {
       ratio = 1
     }
     let at = (5 + float32(n) * 9, 22)
-    (place(at + square[i] * (4, 0.44), screen_size, 0), square[i], c, ratio, u32(n))
+    (place(at + Quads.corner(i) * (4, 0.44), screen_size, 0), Quads.corner(i), c, ratio, u32(n))
   }
   fragment(q: float32x2, ink: float32x3, f: float32, id: u32) -> color0 {
     if q.x < -0.75 {

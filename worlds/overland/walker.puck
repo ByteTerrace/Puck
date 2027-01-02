@@ -282,7 +282,7 @@ export positional fn walk(w: &Person, r: &Train.Rig, h: &Rooms.Home, pad: Gamepa
   let moved = Vectors.magnitude(v = delta)
   if w.grounded and before == w.car { w.velocity = delta }
   if moved > 0.001 {
-    w.facing = (-delta.y, delta.x) / moved
+    w.facing = Vectors.quarter_turn(v = delta) / moved
     if w.grounded {
       let phase = floor(w.gait)
       w.gait += moved / (if w.car == none then 1.28 else 0.88)

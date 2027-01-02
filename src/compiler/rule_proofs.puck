@@ -1680,7 +1680,7 @@ property(seed: u64) {
     let place = Circuits.at(&r.w.c, word, 0) >> 1
     a.room.push(&widths, sat(place - at))
     a.room.push(&widths, word.count)
-    for _ in 0..most_drawn { a.room.push(&given, 0) }
+    a.room.push_repeated(&given, 0, most_drawn)
     for k in 0..most_drawn { a.room.push(&given, drawn(seed, wrap(place * most_drawn + k), word.count)) }
     at = sat(place + word.count)
   }

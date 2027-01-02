@@ -441,7 +441,7 @@ property(of: u128, capitals: u64, at: u32 in 0..size_of_text, c: u8) {
   let was = text[at]
   text[at] = c
   let is_hyphen = any(for place in hyphens { at == place })
-  let is_hex = (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f') or (c >= 'A' and c <= 'F')
+  let is_hex = Texts.hex_digit(c = c) != none
   (read(text) != none) == (if is_hyphen then c == '-' else is_hex)
   text[at] = was
   read(text[0..at]) == none

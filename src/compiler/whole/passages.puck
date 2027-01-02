@@ -71,28 +71,20 @@ positional fn comment_in(text: [u8], line: u64, end: u64) -> u64? {
   return at
 }
 
-// The end of the line that has the byte [at].
-positional fn line_end(text: [u8], at: u64) -> u64 {
-  return sat(at + Texts.end_of_part(text[at..] else "", '\n'))
-}
-
 // Where the comment ends that stands behind the byte [end] on its line, with the lines below it that go on with it
 // further in than [column], or [end] without one.
 positional fn behind(text: [u8], end: u32, column: u64) -> u32 {
-  var last = line_end(text, end)
+  var last = Texts.line_end(text, end)
   if comment_in(text, end, last) == none { return end }
   while last < length(text) bound Views.most {
     let next = last + 1
-    let next_end = line_end(text, next)
+    let next_end = Texts.line_end(text, next)
     let there = comment_in(text, next, next_end) else { break }
     if there <= column { break }
     last = next_end
   }
   return sat(u32(last))
 }
-
-/// The bytes [start] to [end] of [text].
-export positional fn part(text: [u8], start: u32, end: u32) -> [u8] { return text[start..end] else "" }
 
 /// The code of a declaration whose [Passage] has the bytes [text]: comments and tests count too.
 export positional fn code(room: &Supplies.Supply, text: [u8]) -> [u8] {
@@ -109,19 +101,15 @@ export struct Found { page: u32 = 0 item: u32 = 0 }
 /// The name [asked] without what stands behind its last dot, or nothing if it has none.
 export positional fn module_in(asked: [u8]) -> [u8] { return asked[0..(Texts.last_position(asked, '.') else 0)] }
 
-/// What stands behind the last dot of [asked].
-export positional fn last_in(asked: [u8]) -> [u8] { return Texts.last_part(asked, '.') }
-
 example {
-  module_in("Shop.price") == "Shop" and last_in("Shop.price") == "price"
-  module_in("price") == "" and last_in("price") == "price" and module_in("") == ""
+  module_in("Shop.price") == "Shop" and module_in("price") == "" and module_in("") == ""
 }
 
 /// Puts all that [asked] names behind [to], in the sources that [marks] has: an item as `Shop.price`, or `price` where
 /// any module will do, a block as `Shop.tick`, and a world or a node by its name.
 export positional fn find(t: &Symbols.Table, asked: [u8], marks: [bool], to: &Lists.List(Found)) {
   let module = module_in(asked)
-  let last = last_in(asked)
+  let last = Texts.last_part(asked, '.')
   for k in 0..t.pages.count {
     let page = t.pages.get(k) else { break }
     let is_marked = marks[page.source] else false
@@ -156,7 +144,7 @@ export positional fn name_of(t: &Symbols.Table, one: Found) -> [u8] {
 export positional fn text_of(t: &Symbols.Table, one: Found) -> [u8] {
   let page = t.pages.get(one.page) else { return "" }
   let own = of(&t.tree(page.source)[0].tree, one.item)
-  return part(t.text_of(one.page), own.start, own.end)
+  return t.text_of(one.page)[own.start..own.end] else ""
 }
 
 /// The place of [one] as `path:line`, where its comment begins.
@@ -191,7 +179,7 @@ export positional fn show(t: &Symbols.Table, one: Found, to: &Lists.List(u8)) {
 /// says, or of any that was read before if there is no such module.
 export positional fn meant(t: &Symbols.Table, asked: [u8]) -> [u8] {
   let module = module_in(asked)
-  let last = last_in(asked)
+  let last = Texts.last_part(asked, '.')
   let has_module = any(for page in t.pages.used() { page.name == module })
   var near: [u8] = ""
   var made: [u8] = ""
@@ -250,7 +238,7 @@ positional fn said(b: &Bench, name: [u8], nth: u32) -> [u8] {
   while item != nowhere and tree.titled(item) != name bound nowhere { item = Symbols.next_item(&tree, page, item) }
   let own = of(&tree, item)
   let ends = stack([own.start, own.own, own.last, own.tests, own.end])
-  return part(source, ends[nth] else 0, ends[u64(nth) + 1] else 0)
+  return source[(ends[nth] else 0)..(ends[u64(nth) + 1] else 0)] else ""
 }
 
 example {

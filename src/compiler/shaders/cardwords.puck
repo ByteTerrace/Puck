@@ -462,7 +462,5 @@ positional fn write_all(w: &Writer, g: &CardCode.Graph, outside: &Outside, out: 
   } else if is_compute {
     w.say(&out, .execution_mode, [entry, local_size, outside.local.x, outside.local.y, outside.local.z])
   }
-  w.supply.push_all(&out, w.notes.used())
-  w.supply.push_all(&out, w.globals.used())
-  w.supply.push_all(&out, w.code.used())
+  w.supply.push_parts(&out, [w.notes.used(), w.globals.used(), w.code.used()])
 }

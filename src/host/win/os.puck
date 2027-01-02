@@ -12,6 +12,7 @@ import StopWords
 import Texts
 import Timers
 import Utf16
+import Utf8
 import Uuids
 
 // The numbers of the Windows API, by the names that its headers give them.
@@ -396,8 +397,7 @@ export const too_long: u32 = 206
 // end within what [Bytes.borrow_c_string] takes, or is ill formed, or if [to] is too short.
 positional unsafe fn wide(text: ptr, to: &[u16]) -> ptr {
   let from = Bytes.borrow_c_string(p = text) else { return null }
-  let units = Utf16.from_utf8(text = from, to = &to) else { return null }
-  to[length(units)] = '\0' else { return null }
+  if Utf16.terminated(text = from, to = &to) == none { return null }
   return address(to)
 }
 
@@ -457,7 +457,7 @@ positional fn framed(whole: [u16], to: &[u16; path_room]) -> u32 in 0..=path_roo
 // Whether [framed] makes [made] of the path [whole], both of bytes below 128.
 fn is_framed(whole: [u8], made: [u8]) -> bool {
   let units = stack([u16; 64])
-  for i in 0..64 { units[i] = whole[i] else 0 }
+  Utf16.widen(text = whole, to = units)
   let to = stack([u16; path_room])
   let count = framed(units[0..min(length(whole), 64)], &to)
   return count == length(made) + 1 and all(for i in 0..length(made) { (to[i] else 0) == made[i] })
@@ -521,7 +521,7 @@ export fn show(text: [u8]) -> bool {
   while length(rest) > 0 bound greatest(u32) {
     // A part ends where a character does. Bytes that are no UTF-8 end the text.
     var count = min(length(rest), console_part)
-    while count > 1 and count < length(rest) bound 4 { if rest[count] & 0xC0 != 0x80 { break } count -= 1 }
+    while count > 1 and count < length(rest) bound 4 { if not Utf8.is_tail(rest[count]) { break } count -= 1 }
     let part = Utf16.from_utf8(text = rest[0..count], to = &units) else { break }
     let _ = unsafe {
       WriteConsoleW(
@@ -743,7 +743,7 @@ positional unsafe fn attribute_data(path: ptr, told: ptr) -> bool {
 
 // The number of 64 bits whose halves stand at [high_at] and [low_at] of [told].
 positional unsafe fn halves(told: ptr, high_at: u64, low_at: u64) -> u64 {
-  return (u64(load(u32, told + high_at)) << 32) | u64(load(u32, told + low_at))
+  return Integers.u64_of(high = load(u32, told + high_at), low = load(u32, told + low_at))
 }
 
 /// Returns when the file at [path] was written or [mark]ed last, in seconds since the Unix epoch, or `none` if there is
@@ -1954,7 +1954,7 @@ export fn thread_id() -> u64 { return unsafe { GetCurrentThreadId() } }
 /// the others.
 export fn name_thread(name: [u8]) {
   let units = stack([u16; thread_name_bytes + 1])
-  for i in 0..thread_name_bytes { units[i] = name[i] else 0 }
+  Utf16.widen(text = name, to = units)
   let _ = unsafe { SetThreadDescription(thread = GetCurrentThread(), name = address(units)) }
 }
 

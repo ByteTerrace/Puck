@@ -37,9 +37,9 @@ entry(start: ptr) -> u32 {
   let words = stack(Lists.List(Environment.Argument))
   if not w.p.environment.arguments(&w.p.room, &words, &w.why) { return w.p.end(2) }
   let what = words.used()
-  let a = what[1].text else ""
-  let b = what[2].text else ""
-  let first = what[0].text else ""
+  let a = Environment.word(what, 1)
+  let b = Environment.word(what, 2)
+  let first = Environment.word(what, 0)
   let is_done = if first == "new" then begins(&w, a)
       else if first == "copy" then copies(&w, a, b)
       else if first == "file" then writes_file(&w, a)
@@ -118,9 +118,7 @@ positional fn module_in(text: [u8]) -> [u8] {
   while r.rest != "" bound greatest(u32) {
     let line = stack(Texts.Cursor(rest = r.read_line()))
     if not line.consume_prefix("module ") { continue }
-    let name = Texts.trimmed(line.rest)
-    let count: u64 = first_position(for c in name where not Texts.is_name_byte(c = c)) else length(name)
-    return name[0..count]
+    return Texts.name_at(Texts.trimmed(line.rest), 0)
   }
   return ""
 }
@@ -142,9 +140,7 @@ positional fn puts_game(w: &Work, name: [u8], store: [u8]) -> bool {
     if one.kind != .file { continue }
     let bytes = FileSystem.read(one.path, most_file, &room, &w.why) else { return false }
     let path = one.path[length("/store")..] else { continue }
-    for part in stack(["/out/run/", store, path, " ", room.decimal(length(bytes)), "\n", bytes]) {
-      room.push_all(&to, part)
-    }
+    room.push_parts(&to, ["/out/run/", store, path, " ", room.decimal(length(bytes)), "\n", bytes])
   }
   return FileSystem.create_folders("/pack/play", .visible, &w.why)
       and writes(&w, room.joined(["/pack/play/", name]), to.used())
@@ -233,7 +229,7 @@ positional fn tells(w: &Work, words: [Environment.Argument]) -> bool {
       // The first page says it better of the worlds that it has.
       said.write(first(for card in SiteHome.cards where card.name == name { card.says }) else "")
       if said.used == 0 { write_sentence(&said, text) }
-      for part in stack([name, "\t", short_of(said.shortened()), "\n"]) { room.push_all(&to, part) }
+      room.push_parts(&to, [name, "\t", short_of(said.shortened()), "\n"])
     }
   }
   return Console.write(to.used())

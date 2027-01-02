@@ -51,6 +51,22 @@ export positional fn kind_of(code: u32, is_windows: bool) -> Kind {
   return if is_windows then kind_on_windows(code) else kind_on_linux(code)
 }
 
+/// Returns the failure that the number [code] of a system stands for, with its [kind_of], for what was refused at
+/// [path]. [Failure.left] is `as_it_was`, and with the code 0 the kind is `nothing`: who knows better sets both on what
+/// is returned. The failure shows [path] and does not copy it.
+export positional fn of_code(code: u32, is_windows: bool, path: [u8]) -> Failure {
+  return Failure(kind = kind_of(code, is_windows), code = code, is_windows = is_windows, path = path)
+}
+
+example {
+  let windows = of_code(5, true, "a/b")
+  windows.kind == .no_permission and windows.code == 5 and windows.is_windows and windows.path == "a/b"
+  windows.left == .as_it_was
+  let linux = of_code(5, false, "")
+  linux.kind == .other and not linux.is_windows and linux.path == ""
+  of_code(0, true, "a").kind == .nothing
+}
+
 positional fn kind_on_linux(code: u32) -> Kind {
   return match code {
     1, 13, 30 { .no_permission }

@@ -5,6 +5,7 @@ module WinSounds
 import SoundLinks
 import SoundWays
 import Texts
+import Utf16
 import Uuids
 import Views
 
@@ -352,7 +353,7 @@ positional fn write_name(number: u32, to: &[u16; 40]) {
   let w = stack(Texts.Writer(to = bytes))
   w.write("Local\\puck.sound.")
   w.write_number(number)
-  for i in 0..40 { to[i] = bytes[i] }
+  Utf16.widen(text = w.written() else "", to = to)
 }
 example {
   let to = stack([u16; 40])

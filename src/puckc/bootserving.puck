@@ -8,6 +8,7 @@
 /// from here over the network installs from it. It is not the server of a channel (`src/channel/serving.puck`): that
 /// one keeps heads that publishers signed, and takes none without a signature.
 module BootServing
+import Addresses
 import BootFiles
 import Booting
 import Bytes
@@ -53,17 +54,11 @@ example {
 
 // [ipv4] and [port] as `a.b.c.d:port`.
 positional fn named(m: &Shell.Shell, ipv4: u32, port: u32) -> [u8] {
-  return m.room.joined([
-    m.room.decimal(ipv4 >> 24),
-    ".",
-    m.room.decimal((ipv4 >> 16) & 255),
-    ".",
-    m.room.decimal((ipv4 >> 8) & 255),
-    ".",
-    m.room.decimal(ipv4 & 255),
-    ":",
-    m.room.decimal(port)
-  ])
+  let w = stack(Texts.Writer(to = stack([u8; length("255.255.255.255:4294967295")])))
+  Addresses.write_ipv4(&w, ipv4)
+  w.write(":")
+  w.write_number(port)
+  return m.room.copy(w.shortened())
 }
 
 /// Answers for the files in [folder], and as the channel `test` whose head is the manifest with the 64 digits [head] as
@@ -223,7 +218,7 @@ positional fn answer(c: &HttpConnections.Connection, m: &Shell.Shell) -> bool {
   } else if Texts.starts_with(text = path, front = "/o/") {
     // An object by its hash (`spec/channel.md` §4), whole: no part of one is asked for by a launcher.
     let name: [u8] = path[3..] else ""
-    if length(name) != 64 or not all(for digit in name { Texts.is_lower_hex(c = digit) }) {
+    if length(name) != 64 or not Texts.is_all_lower_hex(name) {
       return c.send_response_head(&m.room, 404, "", 0) and stays
     }
     bytes = m.read(m.room.joined([objects, "/", name])) else {
@@ -245,7 +240,8 @@ positional fn answer(c: &HttpConnections.Connection, m: &Shell.Shell) -> bool {
       launch,
     )
   } else {
-    if not is_plain(path) { return c.send_response_head(&m.room, 404, "", 0) and stays }
+    // The names of a medium are plain, so no other path leads out of the folder.
+    if not HttpConnections.is_plain_path(path, true) { return c.send_response_head(&m.room, 404, "", 0) and stays }
     let folder = unsafe { view_from_pointer([u8], own.folder, min(own.count, Shell.longest)) }
     bytes = m.read(m.room.joined([folder, path])) else {
       return c.send_response_head(&m.room, 404, "", 0) and stays
@@ -254,22 +250,4 @@ positional fn answer(c: &HttpConnections.Connection, m: &Shell.Shell) -> bool {
   if not Texts.starts_with(text = path, front = "/o/") { Shell.say(m.room.joined(["gave ", path, "\n"])) }
   if not c.send_response_head(&m.room, 200, fields, length(bytes)) { return false }
   return (h.method == "HEAD" or c.send(bytes)) and stays
-}
-
-// The names of a medium are plain, so no other path leads out of the folder.
-positional fn is_plain(path: [u8]) -> bool {
-  return (path[0] else 0) == '/' and Texts.find(text = path, part = "..") == none and all(for c in path {
-        (c >= 'a' and c <= 'z')
-            or (c >= 'A' and c <= 'Z')
-            or (c >= '0' and c <= '9')
-            or c == '/'
-            or c == '.'
-            or c == '-'
-            or c == '_'
-      })
-}
-
-example {
-  is_plain("/EFI/BOOT/BOOTx64.EFI") and is_plain("/puck/manifest")
-  not is_plain("/../seed") and not is_plain("boot.ipxe") and not is_plain("/a\\b") and not is_plain("/%2e%2e/x")
 }

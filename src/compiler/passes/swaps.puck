@@ -277,7 +277,7 @@ positional fn read_lines(d: &Desk, room: &Supplies.Supply, m: &Pir.Module, body:
     let first = verdict.lefts[0] else { continue }
     let line = Line(
       row = k,
-      root = maker(&body, first),
+      root = Replacing.maker(&body, first),
       lefts = room.copy(verdict.lefts),
       rights = room.copy(verdict.rights),
       asks = verdict.asks,
@@ -296,44 +296,9 @@ positional fn shown(m: &Pir.Module, row: u32, to: &Pir.Body) -> bool {
   return Pir.show(of = &m, function = one, to = &to)
 }
 
-// Whether [step] only says something of its first operand: between which numbers it lies, or how much lies behind it.
-positional fn only_says(step: Pir.Step) -> bool {
-  if step.op == .prove or step.op == .reveal { return true }
-  return step.op == .offset and step.number == 0 and step.extra.count == 0 and (step.holds != 0 or step.shape != 0)
-}
-
-// The step that makes [value] in [body], or [nowhere] for a parameter.
-positional fn maker(body: &Pir.Body, value: u32) -> u32 {
-  return (body.values[Replacing.plain(&body, value)] else Pir.Value(step = nowhere)).step
-}
-
-positional fn step_of(body: &Pir.Body, value: u32) -> Pir.Step {
-  return body.steps[(body.values[value] else Pir.Value(step = nowhere)).step] else Pir.Step()
-}
-
 // Which result of the step that makes it [value] is.
-positional fn place_of(body: &Pir.Body, value: u32) -> u32 { return wrap(value - step_of(&body, value).results.at) }
-
-positional fn type_in(body: &Pir.Body, value: u32) -> Pir.Type { return (body.values[value] else Pir.Value()).type }
-
-// The number that [value] is in [body], if that is a constant of one lane.
-positional fn number_in(body: &Pir.Body, value: u32) -> u128? {
-  let step = step_of(&body, Replacing.plain(&body, value))
-  if step.op != .constant or step.extra.count != 1 { return none }
-  return body.numbers[step.extra.at] else 0
-}
-
-// What the region [region] of [body] hands on as its result [nth].
-positional fn ended(body: &Pir.Body, region: u32, nth: u32) -> u32 {
-  let own = body.regions[region] else { return nowhere }
-  if region == 0 { return nowhere }
-  var at = own.first
-  var last = nowhere
-  while at < own.end bound nowhere {
-    last = at
-    at = Pir.after(of = &body, at = at)
-  }
-  return Pir.reads(of = &body, step = body.steps[last] else Pir.Step())[nth] else nowhere
+positional fn place_of(body: &Pir.Body, value: u32) -> u32 {
+  return wrap(value - Replacing.step_of(&body, value).results.at)
 }
 
 // ---- One function
@@ -452,7 +417,7 @@ positional fn known_of(c: &Edited.Code, here: &Here, value: u32) -> Weighed.Give
     return Weighed.Given(knows = .number, numbers = c.room.copy(step.extra.view(c.numbers.used()) else []))
   }
   let type = c.type(value)
-  if not Facts.is_word(type) { return Weighed.Given() }
+  if not Pir.is_word(type) { return Weighed.Given() }
   let range = here.facts.range(&c, value)
   let full = Bounds.whole(type) else { return Weighed.Given() }
   if range.is_empty() or full.within(range) { return Weighed.Given() }
@@ -541,7 +506,7 @@ positional fn put(c: &Edited.Code, body: &Pir.Body, line: Line, at: u32, meant: 
 
 positional fn plain_here(c: &Edited.Code, value: u32) -> u32 {
   var now = c.stand(value)
-  while c.maker(now) != nowhere and only_says(c.step(c.maker(now))) bound nowhere {
+  while c.maker(now) != nowhere and Replacing.only_says(c.step(c.maker(now))) bound nowhere {
     now = c.stand(c.read_at(c.maker(now), 0))
   }
   return now
@@ -573,8 +538,8 @@ positional fn fits(
   let from = Replacing.plain(&body, side)
   let had = first(for one in meant.used() where one.of == from { one.to }) else nowhere
   if had != nowhere { return is_same(&c, had, value, &cut) else gives_up(&cut) }
-  if c.type(value) != type_in(&body, from) { return false }
-  let row = maker(&body, from)
+  if c.type(value) != Pir.type_of(&body, from) { return false }
+  let row = Replacing.maker(&body, from)
   let step = body.steps[row] else {
     c.room.push(&meant, Meant(of = from, to = c.stand(value)))
     return true
@@ -636,11 +601,11 @@ positional fn is_twin(body: &Pir.Body, a: u32, b: u32, cut: &Cut) -> bool depth 
   let x = Replacing.plain(&body, a)
   let y = Replacing.plain(&body, b)
   if x == y { return true }
-  if maker(&body, x) == nowhere or maker(&body, y) == nowhere { return false }
-  let one = step_of(&body, x)
-  let two = step_of(&body, y)
+  if Replacing.maker(&body, x) == nowhere or Replacing.maker(&body, y) == nowhere { return false }
+  let one = Replacing.step_of(&body, x)
+  let two = Replacing.step_of(&body, y)
   if not does_same(one, two) or place_of(&body, x) != place_of(&body, y) { return false }
-  if type_in(&body, x) != type_in(&body, y) { return false }
+  if Pir.type_of(&body, x) != Pir.type_of(&body, y) { return false }
   if one.op == .constant {
     return (one.extra.view(body.numbers) else []) == (two.extra.view(body.numbers) else [])
   }
@@ -682,8 +647,8 @@ positional fn added(
     room.push(&reused, had)
     return true
   }
-  if maker(&body, from) == nowhere { return false }
-  let step = step_of(&body, from)
+  if Replacing.maker(&body, from) == nowhere { return false }
+  let step = Replacing.step_of(&body, from)
   // A choice among many has regions that [made] does not copy.
   if step.op == .switch { return false }
   if step.op == .call { room.push(&to, step.symbol) }
@@ -737,8 +702,8 @@ positional fn made(
   let from = Replacing.plain(&body, side)
   let had = standing(&body, from, &meant, &cut)
   if had != nowhere { return had }
-  if maker(&body, from) == nowhere { return nowhere }
-  let step = step_of(&body, from)
+  if Replacing.maker(&body, from) == nowhere { return nowhere }
+  let step = Replacing.step_of(&body, from)
   if step.op == .switch { return nowhere }
   if step.region != 0 {
     // What its regions read stands in front of it.
@@ -765,7 +730,7 @@ positional fn made(
   let gives = stack(Lists.List(u32))
   let like = c.result(at)
   for k in 0..step.results.count {
-    let value = c.fresh(type_in(&body, wrap(step.results.at + k)), like, ".same", 0)
+    let value = c.fresh(Pir.type_of(&body, wrap(step.results.at + k)), like, ".same", 0)
     c.room.push(&gives, value)
     c.room.push(&meant, Meant(of = wrap(step.results.at + k), to = value))
   }
@@ -835,7 +800,7 @@ positional fn copy(
 
 // A value of the code for the one [of] of a line, named like what the step [now] gives.
 positional fn twin(c: &Edited.Code, body: &Pir.Body, of: u32, now: u32, meant: &Lists.List(Meant)) -> u32 {
-  let value = c.fresh(type_in(&body, of), c.result(now), ".same", 0)
+  let value = c.fresh(Pir.type_of(&body, of), c.result(now), ".same", 0)
   c.room.push(&meant, Meant(of = of, to = value))
   return value
 }
@@ -854,8 +819,8 @@ positional fn said_again(
   meant: &Lists.List(Meant),
   cut: &Cut,
 ) -> u32 depth deepest bound most_looked {
-  let step = step_of(&body, part)
-  if not only_says(step) { return now }
+  let step = Replacing.step_of(&body, part)
+  if not Replacing.only_says(step) { return now }
   let all = Pir.reads(of = &body, step = step)
   let inner = all[0] else { return now }
   let below = said_again(&c, &body, inner, now, at, &meant, &cut) else gives_none(&cut)
@@ -866,7 +831,7 @@ positional fn said_again(
     other = made(&c, &body, second, at, &meant, &cut) else gives_none(&cut)
   }
   if below == nowhere or (length(all) == 2 and other == nowhere) { return nowhere }
-  let value = c.fresh(type_in(&body, part), below, ".same", 0)
+  let value = c.fresh(Pir.type_of(&body, part), below, ".same", 0)
   var row = step
   row.mark = c.step(at).mark
   row.extra = c.room.put_all(&c.numbers, step.extra.view(body.numbers) else [])
@@ -913,7 +878,10 @@ positional fn leaving(
   var all: u32 = 0
   var goes: u32 = 0
   for one in meant.used() {
-    if maker(&body, one.of) == nowhere or step_of(&body, Replacing.plain(&body, one.of)).op != .call { continue }
+    if Replacing.maker(&body, one.of) == nowhere
+        or Replacing.step_of(&body, Replacing.plain(&body, one.of)).op != .call {
+      continue
+    }
     let own = c.maker(plain_here(&c, one.to))
     let was = met[own] else true
     if was { continue }
@@ -1091,7 +1059,7 @@ positional fn holds(
   cut: &Cut,
 ) -> bool depth deepest bound most_looked {
   let from = Replacing.plain(&body, value)
-  if let number = number_in(&body, from) { return (number != 0) == wanted }
+  if let number = Replacing.number_in(&body, from) { return (number != 0) == wanted }
   let mark = meant.count
   for one in here.truths.used() {
     if not is_truth(&c, one.of) { continue }
@@ -1099,8 +1067,8 @@ positional fn holds(
     meant.truncate(mark)
     if same and ((one.number == 1) == one.holds) == wanted { return true }
   }
-  if maker(&body, from) == nowhere { return false }
-  let step = step_of(&body, from)
+  if Replacing.maker(&body, from) == nowhere { return false }
+  let step = Replacing.step_of(&body, from)
   let reads = Pir.reads(of = &body, step = step)
   let x = reads[0] else { return false }
   let y = reads[1] else x
@@ -1112,8 +1080,10 @@ positional fn holds(
   }
   if step.op == .branch and step.other != 0 {
     let nth = place_of(&body, from)
-    let a = holds(&c, &here, &body, ended(&body, step.region, nth), wanted, at, &meant, &cut) else gives_up(&cut)
-    let b = holds(&c, &here, &body, ended(&body, step.other, nth), wanted, at, &meant, &cut) else gives_up(&cut)
+    let a = holds(&c, &here, &body, Replacing.ended(&body, step.region, nth), wanted, at, &meant, &cut)
+        else gives_up(&cut)
+    let b = holds(&c, &here, &body, Replacing.ended(&body, step.other, nth), wanted, at, &meant, &cut)
+        else gives_up(&cut)
     if a and b { return true }
     if a { return holds(&c, &here, &body, x, true, at, &meant, &cut) else gives_up(&cut) }
     return b and (holds(&c, &here, &body, x, false, at, &meant, &cut) else gives_up(&cut))
@@ -1160,7 +1130,7 @@ positional fn compares(
   cut: &Cut,
 ) -> bool {
   let mark = meant.count
-  let number: u128? = number_in(&body, y)
+  let number: u128? = Replacing.number_in(&body, y)
   for one in here.truths.used() {
     // That it is this number, or another.
     if let own = number {
@@ -1204,7 +1174,7 @@ positional fn compares(
     }
   }
   var is_so = false
-  if a != nowhere and b != nowhere and Facts.is_word(c.type(a)) and Facts.is_word(c.type(b)) {
+  if a != nowhere and b != nowhere and Pir.is_word(c.type(a)) and Pir.is_word(c.type(b)) {
     is_so = lies(op, f.range(&c, a), f.range(&c, b))
         or (f.decided(op, f.term(&c, a), f.term(&c, b), not c.type(a).kind.is_signed()) else false)
   }

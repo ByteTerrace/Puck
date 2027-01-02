@@ -406,7 +406,7 @@ unsafe fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
   for _ in 0..100 {
     let number = max(wrap(s.number + 1), 1)
     s.turn = to.turn
-    s.block = if to.block == 0 then 0 else (u64(s.entered) << 32) | u64(to.block)
+    s.block = if to.block == 0 then 0 else Integers.u64_of(high = s.entered, low = to.block)
     s.is_overdue = 0
     atomic_exchange(u32, address(s.number), number)
     atomic_exchange(u32, address(s.busy), 1)

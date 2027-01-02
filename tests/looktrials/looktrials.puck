@@ -180,7 +180,7 @@ positional fn tries(m: &Shell.Shell, name: [u8], sources: [Source], code: [u8]) 
 // that is nothing, and keeps no addresses.
 positional fn holds_whole(m: &Shell.Shell, name: [u8], whole: Found, code: [u8]) -> bool {
   let is_told = if code == "" then whole.has_right
-      else not whole.has_right and occurs(whole.said, m.room.joined([" ", code, " at "]))
+      else not whole.has_right and Texts.contains(text = whole.said, part = m.room.joined([" ", code, " at "]))
   let is_said = hold(&m, whole.came == .whole and is_told, [name, ": the whole check says `", whole.said, "`"])
   return hold(&m, whole.ranges == 0, [name, ": the whole check keeps addresses"]) and is_said
 }
@@ -237,8 +237,6 @@ positional fn ends_everywhere(
   return is_right
 }
 
-positional fn occurs(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
-
 // Zeroed memory for a check, or none.
 positional fn shelf(m: &Shell.Shell) -> &[Looks.Held] {
   let words: &[u64] = m.room.zeros(size(Looks.Held) / 8 + 1)
@@ -278,7 +276,7 @@ positional fn looks(m: &Shell.Shell, name: [u8], path: [u8], now: [u8], how: Loo
   let is_low = path == "low.puck"
   var is_right = holds_both(&m, name, &held, &all, is_low, files)
   let whole = told(&m, &all, path)
-  let is_told = if code == "" then Looks.is_right(&all, path) else occurs(whole, code)
+  let is_told = if code == "" then Looks.is_right(&all, path) else Texts.contains(text = whole, part = code)
   is_right = hold(&m, how != .whole or is_told, [name, ": the check of all says `", whole, "`"]) and is_right
   for cores in stack([false, true]) {
     if not looks_to_end(&m, name, &held, path, files[2], how, whole, code == "", cores) { is_right = false }

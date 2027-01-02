@@ -32,6 +32,7 @@
 /// The cost is that of reading the program, of each block the steps that it runs, and for machine code that of linking
 /// the program once in each way. Each instruction that runs alone takes some µs.
 module Examining
+import Integers
 import Traces
 import Arenas
 import Binaries
@@ -1375,7 +1376,7 @@ positional fn steps_of_words(words: [u32]) -> Outcome? {
     stop = if words[1] & 4 != 0 then .tired else .done,
     line = words[2],
     meets = Needs(sha = words[1] & 1 != 0, aes = words[1] & 2 != 0),
-    steps = u64(words[3]) | (u64(words[4]) << 32),
+    steps = Integers.u64_of(high = words[4], low = words[3]),
     came = Trying.Progress(done = u64(words[5]), all = u64(words[6])),
     is_known = true,
   )
@@ -1448,7 +1449,7 @@ positional fn described(room: &Supplies.Supply, said: [u8]) -> [u8] {
   let fault = stack(Faults.Call)
   fault.cause = .program
   unsafe { fault.text = address(said) }
-  let w = stack(Texts.Writer(to = words_of(&room)))
+  let w = stack(Texts.Writer(to = Making.room_for_telling(&room)))
   Faults.describe(w = &w, fault = &fault)
   return room.copy(w.shortened())
 }
@@ -1962,7 +1963,7 @@ unsafe fn run_some(given: ptr) -> u32 {
   let results = view_from_pointer(&[Ran], all.results, min(all.count, most_blocks))
   let report: &[u8] = room.zeros(report_bytes)
   let ended = stack(Hosting.Ended)
-  ended.text = words_of(&room)
+  ended.text = Making.room_for_telling(&room)
   ended.seat = one.seat
   ended.seconds = all.seconds
   Hosting.enter_seat(host, one.seat)
@@ -2503,7 +2504,7 @@ positional fn run_coded(
   }
   laying.count_as(u32(Purposes.Purpose.running))
   for k in 0..many {
-    let reason = stack(Texts.Writer(to = words_of(&room)))
+    let reason = stack(Texts.Writer(to = Making.room_for_telling(&room)))
     laying.reset(0)
     let scratch = stack(Supplies.Supply)
     scratch.open(&laying.source)
@@ -2664,12 +2665,6 @@ positional fn run_coded(
     let spot = spots[k] else { break }
     Hosting.close(host, spot)
   }
-}
-
-// Room for the words of a reason, in memory of the run.
-positional fn words_of(room: &Supplies.Supply) -> &[u8] {
-  let made: &[u8] = room.zeros(4096)
-  return made
 }
 
 // Runs the function in row [row] on cells that are zeros, to its end or to what stops it.

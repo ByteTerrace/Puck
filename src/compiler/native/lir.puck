@@ -613,6 +613,9 @@ export positional fn instruction(c: &Code, n: u32) -> Ins { return c.ins.used()[
 /// The operand [k] that [i] uses, or [Arg.absent] where it uses no more.
 export positional fn operand(c: &Code, i: Ins, k: u32) -> Arg { return c.used(i)[k] else Arg.absent }
 
+/// The operand [k] that [i] defines, or [Arg.absent] where it defines no more.
+export positional fn definition(c: &Code, i: Ins, k: u32) -> Arg { return c.defined(i)[k] else Arg.absent }
+
 /// Writes for each instruction into [to] the innermost loop of [c] that holds it. One that no loop holds stays as it
 /// was.
 export positional fn innermost_loops(c: &Code, to: &[LoopId?]) {

@@ -334,11 +334,11 @@ export fn begin(w: &Walk, module: [u8], numbers: [u8], order: [[u8]], names: [[u
   if of == none { return }
   let sorted = w.room.copy(names)
   w.room.sort(items = sorted, less = (a, b) { Views.is_less(a = a, b = b) })
-  for k in 0..length(sorted) {
-    if k > 0 and sorted[k] == sorted[k - 1] { continue }
-    let item = w.meet(of, w.intern(sorted[k]), .whole)
+  let kept = Views.drop_repeats(items = sorted, same = (a, b) { a == b })
+  for name in sorted[0..kept] {
+    let item = w.meet(of, w.intern(name), .whole)
     if item == 0 { continue }
-    w.room.push(&w.roots, Root(instance = instance, item = item, name = w.intern(sorted[k])))
+    w.room.push(&w.roots, Root(instance = instance, item = item, name = w.intern(name)))
     if let one = &w.items.used()[item - 1] { one.is_asked = true }
   }
   if any(for one in names { one == "tick" }) { w.begin_all(.Script) }

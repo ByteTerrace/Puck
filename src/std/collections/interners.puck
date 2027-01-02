@@ -44,6 +44,22 @@ export fn count(of: &Interner) -> u32 { return of.texts.count }
 /// Returns whether the table holds no text.
 export fn is_empty(of: &Interner) -> bool { return of.texts.count == 0 }
 
+/// Returns where [name] stands among the names of its table, from 1, and 0 for `none`: what a list is sorted and
+/// searched by, whose entries are in the order of their names and some of which have none.
+export positional fn order_of(name: Name?) -> u64 {
+  let own = name else { return 0 }
+  return rank(own)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let table = stack(Interner)
+  let first = table.intern("b", &arena.source)
+  let second = table.intern("a", &arena.source)
+  order_of(none) == 0 and order_of(first) == 1 and order_of(second) == 2
+}
+
 /// Returns whether both tables hold the same texts in the same order, whatever their capacities or seeds.
 export fn equals(a: &Interner, b: &Interner) -> bool {
   let left = a.texts.used()

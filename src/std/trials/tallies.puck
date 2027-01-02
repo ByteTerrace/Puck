@@ -1,0 +1,56 @@
+/// How many of the things that a program of trials tried held and how many did not, and the line that such a program
+/// ends with. The program says by itself what did not hold:
+///
+///     let tally = stack(Tallies.Tally)
+///     if not tally.hold(got == wanted) { Console.write("FAIL the sum\n") }
+///     ...
+///     Console.write(tally.summary(stack([u8; Tallies.summary_bytes])))
+///     return if tally.is_right() then 0 else 1
+module Tallies
+import Texts
+
+/// The counts, which stop at the greatest `u32`.
+export struct Tally { held: u32 = 0 failed: u32 = 0 }
+
+/// Counts one that held if it [is_so], and else one that did not, and returns [is_so].
+export positional fn hold(t: &Tally, is_so: bool) -> bool extra {
+  if is_so { sat(t.held += 1) } else { sat(t.failed += 1) }
+  return is_so
+}
+
+/// Returns whether something held and nothing failed: a run that compared nothing has failed.
+export positional fn is_right(t: Tally) -> bool { return t.failed == 0 and t.held != 0 }
+
+/// The most bytes of [summary].
+export const summary_bytes: u32 = 37
+
+/// Writes `N held, M did not.` and the end of the line to [to], and returns it. A landing reads this line, so it is the
+/// last one of a program of trials.
+export positional fn summary(t: Tally, to: &[u8; summary_bytes]) -> [u8] {
+  let w = stack(Texts.Writer(to = to))
+  w.write_number(t.held)
+  w.write(" held, ")
+  w.write_number(t.failed)
+  w.write(" did not.\n")
+  return w.shortened()
+}
+
+example {
+  let t = stack(Tally)
+  let to = stack([u8; summary_bytes])
+  not t.is_right() and t.summary(to) == "0 held, 0 did not.\n"
+  t.hold(true) and t.is_right()
+  not t.hold(false) and not t.is_right()
+  t.hold(true)
+  t == Tally(held = 2, failed = 1) and t.summary(to) == "2 held, 1 did not.\n"
+}
+
+// The counts stop at their end, and the longest line takes all of [summary_bytes].
+example {
+  let t = stack(Tally(held = greatest(u32), failed = greatest(u32)))
+  t.hold(true)
+  not t.hold(false)
+  t == Tally(held = greatest(u32), failed = greatest(u32))
+  let line = t.summary(stack([u8; summary_bytes]))
+  line == "4294967295 held, 4294967295 did not.\n" and length(line) == summary_bytes
+}

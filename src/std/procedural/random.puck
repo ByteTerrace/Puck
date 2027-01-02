@@ -17,6 +17,7 @@ import Bits
 import Integers
 import Philox
 import Powers
+import Views
 
 // How many bits of a `fixed64` lie after the point.
 const fraction_bits: u32 = Bits.fixed64_fraction
@@ -47,7 +48,7 @@ example {
 /// Returns an integer in `0..n` from two uniform draws, the high word in `y`. No integer is more than 1 + 2^-31 times
 /// as likely as another, whatever [n] is.
 export fn below_large(draw: u32x2, n: u32 in 1..) -> u32 in 0..n {
-  return (((u64(draw.y) << bits(u32)) | draw.x) * n) >> bits(u64)
+  return (Integers.u64_of(high = draw.y, low = draw.x) * n) >> bits(u64)
 }
 
 example {
@@ -91,12 +92,25 @@ example {
   unit_fraction(0) == 0 and unit_fraction(0x80000000) == 0.5 and unit_fraction(0x40000000) == 0.25
 }
 
+/// Returns a number from -1 up to 1 - 2^-15 from one uniform [draw], by its high 16 bits, each such step as likely as
+/// any other: a push to one side or the other.
+export positional fn signed_fraction(draw: u32) -> fixed64 in -1..=1 {
+  return clamp(fixed64(draw >> 16) / 32768 - 1)
+}
+
+example {
+  signed_fraction(0) == -1 and signed_fraction(0x80000000) == 0 and signed_fraction(0xC0000000) == 0.5
+  signed_fraction(greatest(u32)) == 1 - from_raw(2)
+}
+
+property(draw: u32) { signed_fraction(draw) == 2 * fraction(draw) - 1 }
+
 /// Returns a number in `low..high` from two uniform draws, each step of a `fixed64` as likely as any other, or [low] if
 /// `high <= low`.
 export fn between(draw: u32x2, low: fixed64, high: fixed64) -> fixed64 {
   if high <= low { return low }
   let width: u64 = wrap(u64(raw(high)) - u64(raw(low)))
-  let all = (u64(draw.y) << bits(u32)) | draw.x
+  let all = Integers.u64_of(high = draw.y, low = draw.x)
   return from_raw(wrap(raw(low) + i64(wrap(Integers.high_product(a = all, b = width)))))
 }
 
@@ -229,7 +243,7 @@ property(seed: u32) {
   let usual: u32 = 200
   for draw in 0..6 * usual {
     let mixed = stack([u32; 3])
-    for i in 0..3 { mixed[i] = i }
+    Views.count_up(to = mixed)
     shuffle(items = mixed[0..3], seed = (seed, draw))
     let order = min(mixed[0], 2) * 2 + (if mixed[1] < mixed[2] then 0 else 1)
     orders[order] = wrap(orders[order] + 1)

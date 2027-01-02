@@ -187,7 +187,7 @@ export positional fn run_or_ask(c: &Writing.Writer, at: u32, from: u32, node: u3
   if calls or hands { c.s.kept.push(&c.s.constant_calls, code) }
   d.end_whole(mark)
   c.s.kept.push(&c.s.wanted, Subjects.Wanted(code = code, type = type, node = node))
-  for _ in 0..numbers_in(&c, type) { c.s.work.push(&to, Edges.End()) }
+  c.s.work.push_repeated(&to, Edges.End(), numbers_in(&c, type))
   return true
 }
 
@@ -265,7 +265,7 @@ export positional fn start(c: &Writing.Writer, node: u32, type: u32) -> u32 {
   // An array begins with what a list says of each element, as a table that has a name, or with one value for all.
   let inner = Typing.ungrouped(&c.s, node)
   let is_named = c.s.kind(inner) == .Name or c.s.kind(inner) == .Select
-  if not can_begin(&c, node, inner, cell_of(&c, type), is_named) { return 0 }
+  if not can_begin(&c, node, inner, c.s.cell_of(type), is_named) { return 0 }
   if is_named {
     let found = Bodies.expression(&c, inner, 0)
     if of_table(&c, found, type, &all) { return Constants.run_of(&c, all.used()) }
@@ -276,7 +276,7 @@ export positional fn start(c: &Writing.Writer, node: u32, type: u32) -> u32 {
     }
   }
   let is_right = if c.s.kind(inner) == .List then listed(&c, inner, type, &all)
-      else value(&c, node, cell_of(&c, type), &all)
+      else value(&c, node, c.s.cell_of(type), &all)
   return if is_right then Constants.run_of(&c, all.used()) else 0
 }
 
@@ -328,13 +328,6 @@ positional fn of_table(c: &Writing.Writer, found: Writing.Found, type: u32, to: 
   if is_plain and not all(for number in numbers { Bounds.only(number).within(c.s.limits(is.of)) }) { return false }
   c.s.work.push_all(&to, numbers)
   return true
-}
-
-// The type of what an array of arrays has in the end.
-positional fn cell_of(c: &Writing.Writer, type: u32) -> u32 {
-  var of = type
-  while c.s.row(of).is.form == .array bound Desks.most_nested { of = c.s.row(of).is.of }
-  return of
 }
 
 // ---- Lists
@@ -751,7 +744,7 @@ positional fn holds(
 
 // Whether a constant can hold elements of the type [of], which is told if not.
 positional fn can_hold(c: &Writing.Writer, of: u32, node: u32) -> bool {
-  let cell = cell_of(&c, of)
+  let cell = c.s.cell_of(of)
   let row = c.s.row(cell)
   if row.traits & (.constant | .entries) != .none { return Typing.keeps(&c.s, cell, node, .constant) }
   c.s.tell(
@@ -929,9 +922,8 @@ positional fn unnamed(c: &Writing.Writer, node: u32, by: u32) {
   var from = whole.start
   for k in 0..count {
     let start = c.s.tree.span(c.s.part(node, k)).start
-    c.s.kept.push_all(&to, source[from..start] else "")
-    c.s.kept.push_all(&to, c.s.text(parts[k].name))
-    c.s.kept.push_all(&to, " = ")
+    let before = source[from..start] else ""
+    c.s.kept.push_parts(&to, [before, c.s.text(parts[k].name), " = "])
     from = start
   }
   c.s.kept.push_all(&to, source[from..whole.end] else "")

@@ -1492,7 +1492,7 @@ unsafe fn timed_cycles(run: ptr, records: ptr, size: u64 in 32..=4096, count: u6
 positional fn measure(m: &Bench, test: Test, value: u32, other: u32, tally: &Tally) {
   let count = clamp(room / test.record, left_out + 1, batch)
   let wanted = max(m.wanted / test.fewer, fewest)
-  let rounds = Integers.ceil_divide(a = wanted, b = count - left_out)
+  let rounds = (wanted + count - left_out - 1) / (count - left_out)
   let times = unsafe { view_from_pointer(&[u64], m.times, count) }
   let classes = unsafe { view_from_pointer(&[u8], m.classes, count) }
   // The first batch warms the code and the caches up, and the second sets the cut-offs: dudect has one for both.
@@ -1541,13 +1541,13 @@ const shown_width: u64 = 46
 // [text] and spaces behind it up to [width] bytes, and one more.
 positional fn column(w: &Texts.Writer, text: [u8], width: u64) {
   w.write(text)
-  for _ in 0..min(sat(width - length(text)), 80) { w.write(" ") }
+  w.write_repeated(byte = ' ', count = min(sat(width - length(text)), 80))
   w.write(" ")
 }
 
 // The same with the spaces in front, and two behind.
 positional fn column_right(w: &Texts.Writer, text: [u8], width: u64) {
-  for _ in 0..min(sat(width - length(text)), 80) { w.write(" ") }
+  w.write_repeated(byte = ' ', count = min(sat(width - length(text)), 80))
   w.write(text)
   w.write("  ")
 }
@@ -1738,7 +1738,7 @@ positional fn name_processor(w: &Texts.Writer) {
 positional fn microcode(more: &Supplies.Supply) -> [u8] {
   let text = FileSystem.read("/proc/cpuinfo", 1 << 24, &more, stack(SystemErrors.Failure)) else { return "" }
   let at = Texts.find(text = text, part = "microcode") else { return "" }
-  let line = text[at..at + Texts.end_of_part(text[at..], '\n')]
+  let line = text[at..Texts.line_end(text, at)]
   let colon = first_position(for it in line where it == ':') else { return "" }
   return Texts.trimmed(line[colon + 1..])
 }
@@ -1913,8 +1913,7 @@ positional fn measured(p: &Program.Program, given: [Environment.Argument]) -> u3
   let named = stack(Texts.Writer(to = stack([u8; 4096])))
   for i in 0..t.count {
     let test = t.list[i]
-    if words.count != 0
-        and not any(for word in words.used() { Texts.find(text = test.name, part = word.text) != none }) {
+    if words.count != 0 and not any(for word in words.used() { Texts.contains(text = test.name, part = word.text) }) {
       continue
     }
     run_test(&m, test, &all, &named)

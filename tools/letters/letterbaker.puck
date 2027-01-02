@@ -16,6 +16,7 @@ import SystemErrors
 import Texts
 import TrueTypes
 import Views
+import Bits
 
 struct Run { first: u32 last: u32 }
 // In their order, one behind the other.
@@ -48,7 +49,7 @@ entry(start: ptr) -> u32 {
     return p.end(2)
   }
   let given = words.used()
-  let bytes = FileSystem.read(given[0].text else "", 1 << 26, &p.room, &why) else { return failed(&p, &why) }
+  let bytes = FileSystem.read(Environment.word(given, 0), 1 << 26, &p.room, &why) else { return failed(&p, &why) }
   let face = TrueTypes.open(bytes) else {
     Console.write_error("this is no font with quadratic curves\n")
     return p.end(1)
@@ -110,7 +111,7 @@ entry(start: ptr) -> u32 {
   to.write("/// The letters of a font, baked by `tools/letters`: ")
   to.write_number(texels)
   to.write(" texels to the em. Bake it anew and change nothing here.\nmodule ")
-  to.write(given[2].text else "")
+  to.write(Environment.word(given, 2))
   to.write("\nimport Fonts\n\n/// What a layout asks ([Fonts]).\nexport const metrics: [u32] = [")
   for i in 0..all.count { list(&to, i, all.get(i) else 0) }
   to.write("\n]\nexport const font: Fonts.Font = Fonts.sealed(words = metrics)\n\n/// The distances, four texels to a word with the first one lowest.\nexport const ink: [u32] = [")
@@ -119,7 +120,7 @@ entry(start: ptr) -> u32 {
   }
   to.write("\n]\n")
   let code = to.written() else { Console.write_error("the module did not fit\n") return p.end(1) }
-  if not FileSystem.write(given[1].text else "", code, .stored, FileSystem.How(), &why) {
+  if not FileSystem.write(Environment.word(given, 1), code, .stored, FileSystem.How(), &why) {
     return failed(&p, &why)
   }
   return p.end(0)
@@ -140,12 +141,6 @@ positional fn list(to: &Texts.Writer, i: u32, n: u32) {
   to.write(if i % 12 == 0 then "\n  " else " ")
   to.write_number(n)
   to.write(",")
-}
-
-positional fn pair(a: i32, b: i32) -> u32 {
-  let low: u32 = wrap(a)
-  let high: u32 = wrap(b)
-  return (low & 0xFFFF) | (high << 16)
 }
 
 positional fn scaled(at: i32x2, scale: fixed64) -> fixed64x2 {
@@ -189,7 +184,13 @@ positional fn bake(
   let tall: u32 in 0..=255 = clamp(past.y - corner.y)
   p.room.push_all(
     &rows,
-    [advance | (wide << 16) | (tall << 24), pair(low.x, high.x), pair(corner.x, corner.y), ink.count, 0],
+    [
+      advance | (wide << 16) | (tall << 24),
+      Bits.halves(low = wrap(low.x), high = wrap(high.x)),
+      Bits.halves(low = wrap(corner.x), high = wrap(corner.y)),
+      ink.count,
+      0
+    ],
   )
   for y in 0..tall {
     for x in 0..wide {

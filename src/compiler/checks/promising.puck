@@ -267,7 +267,7 @@ positional fn words(p: &Maker, types: &Types.Table, type: u32, to: &Lists.List(W
     let is_vector = kind == .float32
     let each: u32 = if kind == .i128 or kind == .u128 then 2 else if kind == .i256 or kind == .u256 then 4 else 1
     let count: u32 = (each * max(u32(row.is.lanes), 1))
-    for _ in 0..count { p.room.push(&to, Word(is_vector = is_vector, secret = secret)) }
+    p.room.push_repeated(&to, Word(is_vector = is_vector, secret = secret), count)
   }
 }
 
@@ -493,7 +493,7 @@ export struct Plain { general: u32 = 0 vector: u32 = 0 }
 // there.
 positional fn plain_words(p: &Maker, count: Plain, to: &Lists.List(Word)) {
   p.room.extend_zeroed(&to, count.general)
-  for _ in 0..count.vector { p.room.push(&to, Word(is_vector = true)) }
+  p.room.push_repeated(&to, Word(is_vector = true), count.vector)
 }
 
 /// Says that the function takes and gives so many words, all of them public, as one does of which no source declares

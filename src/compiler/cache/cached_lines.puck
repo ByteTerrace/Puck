@@ -90,7 +90,7 @@ export positional fn front_of(room: &Supplies.Supply, by: Compiler, effort: Effo
   p.write(&room.from)
   let _ = p.word(form)
   let _ = p.long_text(by.prover)
-  for at in 0..Effort.marked { let _ = p.word(Effort.mark(effort, at)) }
+  Effort.write_marks(&p, effort)
   return if p.is_whole() then CacheDigests.digest(&room, p.text.used()) else ""
 }
 

@@ -2375,7 +2375,7 @@ property(
 // that property.
 positional fn is_made_whole(seed: u64) -> bool {
   let ops = stack([u8; 12])
-  for i in 0..12 { ops[i] = u8(SplitMix64.at(seed = seed, index = i) >> 56) }
+  SplitMix64.fill(to = ops, seed = seed, of = (draw) { u8(draw >> 56) })
   let one = stack(Texts.Writer(to = stack([u8; 512])))
   let two = stack(Texts.Writer(to = stack([u8; 512])))
   spell(ops[0..6], &one)

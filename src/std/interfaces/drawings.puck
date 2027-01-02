@@ -8,6 +8,7 @@ module Drawings
 import DotFont
 import FontInks
 import Fonts
+import Paints
 import Parts
 import Pcg32
 import Placements
@@ -1095,10 +1096,7 @@ export fn ink_at(at: float32x2, mark: Mark, covers: float32x2, read_image: fn(n:
 /// Converts a color with three sRGB bytes and an alpha byte, red lowest, to linear light.
 export positional fn linear(color: u32) -> float32x4 {
   let one: float32x3 = (float32(color & 255), float32((color >> 8) & 255), float32((color >> 16) & 255)) / 255
-  return (light(one.x), light(one.y), light(one.z), float32(color >> 24) / 255)
-}
-positional fn light(n: float32) -> float32 {
-  return if n <= 0.04045 then n / 12.92 else pow((n + 0.055) / 1.055, 2.4)
+  return (Paints.linear_of(one.x), Paints.linear_of(one.y), Paints.linear_of(one.z), float32(color >> 24) / 255)
 }
 
 // Returns the distance of a point from a straight stroke.

@@ -189,11 +189,11 @@ positional fn parse(x: &Index, text: [u8], path: [u8], why: &GitTroubles.Trouble
     let one = text[at..end] else { return damaged(&why, path) }
     var taken = fixed_bytes + bytes + 2
     if length(one) < taken { return damaged(&why, path) }
-    let flags = (u32(one[taken - 2]) << 8) | (one[taken - 1])
+    let flags = u32(Views.read_big_number(one, taken - 2, 2, 0u16))
     var more: u32 = 0
     if flags & has_more_bit != 0 {
       if version < 3 { return damaged(&why, path) }
-      more = (u32(one[taken] else 0) << 8) | (one[taken + 1] else 0)
+      more = u32(Views.read_big_number(one, taken, 2, 0u16))
       taken = taken + 2
     }
     var name: [u8] = ""
@@ -255,7 +255,7 @@ positional fn parse(x: &Index, text: [u8], path: [u8], why: &GitTroubles.Trouble
   while at + 8 <= end bound greatest(u32) {
     // A small letter in front says that no reader may pass over it.
     let first = text[at]
-    if first < 'A' or first > 'Z' {
+    if not Texts.is_capital(c = first) {
       return GitTroubles.refuse(&why, .not_supported, "the index has a part that this library does not read", path)
     }
     let next = at + 8 + GitFiles.big_word(text, at + 4)
@@ -305,8 +305,7 @@ export positional fn find(x: &Index, path: [u8]) -> Entry? {
 positional fn keep_versions(x: &Index, path: [u8]) {
   let from = x.place_of(path)
   if (x.entries.used()[from] else Entry()).path != path or (x.entries.used()[from] else Entry()).stage == 0 { return }
-  x.room.push_all(&x.settled, path)
-  x.room.push(&x.settled, 0)
+  x.room.push_terminated(&x.settled, path)
   let ids = stack(Lists.List(u8))
   for stage in 1..4 {
     var mode: u32 = 0
@@ -318,8 +317,7 @@ positional fn keep_versions(x: &Index, path: [u8]) {
     }
     let digits = stack([u8; 6])
     for i in 0..6 { digits[5 - i] = wrap('0' + u8((mode >> (3 * i)) & 7)) }
-    x.room.push_all(&x.settled, if mode == 0 then "0" else digits[..])
-    x.room.push(&x.settled, 0)
+    x.room.push_terminated(&x.settled, if mode == 0 then "0" else digits[..])
   }
   x.room.push_all(&x.settled, ids.used())
 }
@@ -411,8 +409,8 @@ positional fn make(x: &Index, to: &Lists.List(u8), path: [u8], why: &GitTroubles
   let needs_more = any(for it in x.entries.used() { it.is_skipped or it.is_intended })
   x.room.reserve(&to, u64(x.entries.count) * 160 + 64)
   x.room.push_all(&to, "DIRC")
-  x.room.push_bytes(&to, bswap(if needs_more then 3u32 else 2u32))
-  x.room.push_bytes(&to, bswap(x.entries.count))
+  x.room.push_big_number(&to, if needs_more then 3u32 else 2, 4)
+  x.room.push_big_number(&to, x.entries.count, 4)
   for i in 0..x.entries.count {
     let one = &x.entries.used()[i..] else { break }
     if length(one) == 0 { break }
@@ -438,24 +436,24 @@ positional fn make(x: &Index, to: &Lists.List(u8), path: [u8], why: &GitTroubles
       stat.user,
       stat.group,
       stat.size
-    ]) { x.room.push_bytes(&to, bswap(word)) }
+    ]) { x.room.push_big_number(&to, word, 4) }
     GitIds.put(&x.room, &to, own.id, x.naming)
     let flags = (if own.is_assumed then is_assumed_bit else 0)
         | (if has_more then has_more_bit else 0)
         | (own.stage << 12)
         | u32(min(length(own.path), long_name))
-    x.room.push_bytes(&to, bswap(wrap(u16(flags))))
+    x.room.push_big_number(&to, wrap(u16(flags)), 2)
     if has_more {
       let more = (if own.is_skipped then is_skipped_bit else 0) | (if own.is_intended then is_intended_bit else 0)
-      x.room.push_bytes(&to, bswap(wrap(u16(more))))
+      x.room.push_big_number(&to, wrap(u16(more)), 2)
     }
     x.room.push_all(&to, own.path)
     let count = to.count - from
-    for _ in 0..8 - count % 8 { x.room.push(&to, 0) }
+    x.room.push_repeated(&to, 0, 8 - count % 8)
   }
   if x.settled.count != 0 {
     x.room.push_all(&to, "REUC")
-    x.room.push_bytes(&to, bswap(x.settled.count))
+    x.room.push_big_number(&to, x.settled.count, 4)
     x.room.push_all(&to, x.settled.used())
   }
   let sum = GitIds.of_whole(x.naming, to.used())
