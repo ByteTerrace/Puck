@@ -167,14 +167,24 @@ try {
     scope.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
   await until('standard library', () => look(`Boolean(document.querySelector('.files button.source[title*="/src/std/"]'))`));
+  // Only an edit gives Build something to do there. It goes again at the end.
+  const library = '/src/std/hashing/fnv.puck';
+  await look(`document.querySelector('.files button.source[title="${library}"]').click()`);
+  await until(library, () => look(`document.querySelector('.desk .current').textContent.includes('fnv') && ${source}.value.includes('module Fnv')`));
+  await look(`${source}.focus(); ${source}.setSelectionRange(0, 0); document.dispatchEvent(new Event('selectionchange'))`);
+  await command('Input.insertText', { text: ' ' });
+  await until('an edit', () => look(`${source}.value.startsWith(' ')`));
   await look(`${build}.click()`);
-  await until('compiler worker', () => look(`${build}.dataset.state === 'building' && ${build}.textContent === 'Cancel'`));
+  await until('a build', () => look(`${build}.dataset.state === 'building' && ${build}.textContent === 'Cancel'`));
   assert.equal(await look(`getComputedStyle(${feedback}, '::after').height`), '2px');
   await look(`${build}.click()`);
   await until('build cancelled', () => look(`${build}.textContent === 'Build' && ${build}.title.includes('Build cancelled')`));
   assert.equal(await look(`${feedback}.innerText`), 'Cancelled');
   assert.equal(await look(`document.querySelector('.compiler-tools button').hidden`), true);
-  console.log('Cancelling a compiler build leaves the bundled compiler active');
+  console.log('Cancelling a build leaves the workshop as it is');
+  await look(`${source}.focus(); ${source}.setSelectionRange(1, 1); document.dispatchEvent(new Event('selectionchange'))`);
+  for (const type of ['keyDown', 'keyUp']) await command('Input.dispatchKeyEvent', { type, key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 });
+  await until('no edit', () => look(`!${source}.value.startsWith(' ')`));
 
   const data = "document.querySelector('dialog[open]')";
   await command('Page.navigate', { url: new URL('/workshop.html?world=doom', home).href });
