@@ -2521,6 +2521,7 @@ positional fn try_names(r: &Run) {
   try_clauses(&r)
   try_open_types(&r)
   try_choices(&r)
+  try_chosen(&r)
   try_faces(&r)
 }
 
@@ -2785,6 +2786,138 @@ positional fn try_faces(r: &Run) {
     "LAY09: This function cannot be part of the interface",
   )
 }
+
+// A file that chooses for all others, as it is right and as an edit makes it, and what a check says of that then.
+positional struct Chosen { what: [u8] file: [u8] right: [u8] wrong: [u8] says: [u8] beside: [u8] }
+
+const dock: [u8] = "target Dock { chip x86_64 isa baseline abi win64 format pe_console entry exit "
+const quay: [u8] = "target Quay { chip x86_64 isa baseline abi win64 format pe_console entry exit "
+const two_ports: [u8] = """
+interface Port { fn size() -> u32 pure }
+module First implements Port
+export fn size() -> u32 { return 5 }
+module Second implements Port
+export fn size() -> u32 { return 6 }
+"""
+const asks_port: [u8] = "module Top\nfn asked() -> u32 { return Port.size() }\nexample { asked() == 5 }\nentry(start: ptr) -> u32 { return Port.size() }\n"
+
+// What a target or a program chooses counts for a source that names neither. Each row has a cache of its own. The
+// right one is checked first, then the wrong one twice, since a wrong verdict could be kept the first time, and then the
+// right one again.
+positional fn try_chosen(r: &Run) {
+  let room = &r.program.room
+  let asks_constant: [u8] = "module Top\nimport Target\nfn asked() -> u32 { return Target.size }\nexample { asked() == 5 }\nentry(start: ptr) -> u32 { return 0 }\n"
+  let asks_instance: [u8] = "module Top\nimport mine\nfn asked() -> u32 { return mine.held() }\nexample { asked() == 5 }\nentry(start: ptr) -> u32 { return 0 }\n"
+  let ports = room.joined([dock, "bind Port = First }\n", quay, "bind Port = Second }\n"])
+  let sizes = room.joined([dock, "const size: u32 = 5 }\n", quay, "const size: u32 = 6 }\n"])
+  let small: [u8] = "module numbers\nexport fn number() -> u32 { return 5 }\n"
+  let store: [u8] = "module Store\nexport fn held() -> u32 { return Port.size() }\n"
+  let rows = stack([
+    Chosen(
+      "a program that chooses another target",
+      "main.puck",
+      "program Trial { target Dock entry Top }",
+      "program Trial { target Quay entry Top }",
+      "Observed 6 is not 5",
+      room.joined([ports, two_ports, asks_port]),
+    ),
+    Chosen(
+      "a program that chooses the target of a constant",
+      "main.puck",
+      "program Trial { target Dock entry Top }",
+      "program Trial { target Quay entry Top }",
+      "Observed 6 is not 5",
+      room.joined([sizes, asks_constant]),
+    ),
+    Chosen(
+      "a program that binds one interface twice",
+      "main.puck",
+      "program Trial { entry Top bind Port = First }",
+      "program Trial { entry Top bind Port = First bind Port = Second }",
+      "binds Port twice",
+      room.joined([two_ports, asks_port]),
+    ),
+    Chosen(
+      "a program whose instance gets another provider",
+      "main.puck",
+      "program Trial { entry Top mine = Store(Port = First) }",
+      "program Trial { entry Top mine = Store(Port = Second) }",
+      "Observed 6 is not 5",
+      room.joined([two_ports, store, asks_instance]),
+    ),
+    Chosen(
+      "a module behind the constant of a target",
+      "numbers.puck",
+      small,
+      "module numbers\nexport fn number() -> u32 { return 6 }\n",
+      "Observed 6 is not 5",
+      room.joined([
+        dock, "const size: u32 = numbers.number() }\nprogram Trial { target Dock entry Top }\n", asks_constant
+      ]),
+    ),
+    Chosen(
+      "a provider that tells where a view of a shared struct lies",
+      "first.puck",
+      "module First implements Fills\nexport fn is_filled() -> bool { return true }\n",
+      room.joined([
+        "module First implements Fills\nimport Shelf\nexport fn is_filled() -> bool {\n  let own = stack(Shelf.Rows)\n",
+        "  own.arena.over(stack([u8; 256]))\n  own.room.open(&own.arena.source)\n  return not own.room.short\n}\n",
+      ]),
+      "E019",
+      taught,
+    )
+  ])
+  for k in 0..length(rows) {
+    let one = rows[k]
+    let folder = room.joined(["chosen/", room.decimal(k)])
+    let own = room.joined([folder, "/", one.file])
+    // Each in a file of its own, so that nothing is checked again only for where it stands.
+    write(&r, room.joined([folder, "/beside.puck"]), one.beside)
+    let words = stack(["check", path(&r, folder), "--cache-at", path(&r, room.joined([folder, "-cache"]))])
+    write(&r, own, one.right)
+    says(&r, room.joined([one.what, ": right at first"]), words, true, "passed")
+    says(&r, room.joined([one.what, ": right with all of it known"]), words, true, "passed")
+    write(&r, own, one.wrong)
+    says(&r, room.joined([one.what, ": told from a filled cache"]), words, false, one.says)
+    says(&r, room.joined([one.what, ": told again"]), words, false, one.says)
+    write(&r, own, one.right)
+    says(&r, room.joined([one.what, ": right again"]), words, true, "passed")
+  }
+  // What only a binding leads to is no reason to check a source again that does not use the interface.
+  write(&r, "spared/main.puck", room.joined([dock, "bind Port = First }\nprogram Trial { target Dock entry Top }\n"]))
+  write(&r, "spared/ports.puck", two_ports)
+  write(&r, "spared/top.puck", asks_port)
+  write(&r, "spared/alone.puck", "module Alone\nexport fn one() -> u32 { return 1 }\nexample { one() == 1 }\n")
+  let words = stack(["check", path(&r, "spared"), "--cache-at", path(&r, "spared-cache"), "--cache-report"])
+  says(&r, "a source beside a binding: nothing known at first", words, true, "4 files to check, 0 known as right")
+  write(&r, "spared/ports.puck", room.joined([two_ports, "export fn more() -> u32 { return 7 }\n"]))
+  says(&r, "a provider changes, and who does not use it stays known", words, true, "1 known as right")
+}
+
+// A reader of a struct whose code is right until somebody says that the view in it lies in the arena beside it.
+const taught: [u8] = """
+interface Fills { fn is_filled() -> bool }
+program Trial { entry Top bind Fills = First }
+module Top
+import Reader
+import Shelf
+entry(start: ptr) -> u32 {
+  let own = stack(Shelf.Rows)
+  return if Fills.is_filled() then Reader.first(own = &own) else 9
+}
+module Shelf
+import Arenas
+import Supplies
+export struct Rows { arena: Arenas.Arena room: Supplies.Supply }
+module Reader
+import Shelf
+export fn first(own: &Shelf.Rows) -> u32 {
+  let all: &[u32] = own.room.zeros(2)
+  let had = all[0] else 0
+  own.arena.reset(0)
+  return all[0] else had
+}
+"""
 
 // The provider's name decides. A folder name has no bearing on a binding or a duplicate declaration.
 positional fn try_choices(r: &Run) {

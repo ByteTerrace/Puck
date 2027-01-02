@@ -45,10 +45,12 @@ export struct Facts {
   code: [u8] = ""          /// The digest of its code without comments, blanks and tests but for lines with `=>`,
   heads: [u8] = ""         /// and of that without the bodies of its functions.
   tokens: [u8] = ""        /// The digest of all of it but the comments and the blanks.
-  configures: bool = false  /// Whether this file can change the meaning of names in other files.
-  /// The digest of its targets and its bindings, which count for every file, and the names in its targets outside of
-  /// the bindings.
-  binds: [u8] = ""
+  /// The digest of its targets, its programs and its other bindings, or nothing without any. They can change what a
+  /// name means in every file: which target a program chooses, what is bound, the constants of a target and the
+  /// instances.
+  choices: [u8] = ""
+  /// The names by which these lead to what other files can use without naming it: those in the constants of a target
+  /// and in the instances of a program. What is bound is not among them, since only the interface leads there.
   settings: [[u8]] = []
   has_mistakes: bool = false  /// Whether it could not be read whole, which whoever adds it is told.
 }
@@ -98,15 +100,19 @@ positional fn of_tree(tree: &Grammar.Tree, is_cut: bool, room: &Supplies.Supply)
   let count = u32(min(length(tree.tokens.kinds), greatest(u32) - 1))
   // What a token stands in: 0 for the code of a head, 1 for the body of a function, 2 for a test.
   let sorts: &[u8] = room.zeros(count)
-  let binds: &[u8] = room.zeros(count)
+  // Of each token 1 where it is a choice that [Facts.settings] has the names of, and 2 in any other choice.
+  let chosen: &[u8] = room.zeros(count)
   let pages = stack(Lists.List(Page))
-  var configures = false
+  // The last target or program, in which a node can stand.
+  var target: u32 = 0
   for id in 1..max(u32(min(length(tree.kinds), greatest(u32))), 1) {
     let kind = tree.kind(id)
     let whole = tree.node(id)
-    if kind == .Binding or kind == .Target { configures = true }
-    if kind == .Target { mark(binds, whole, 1) }
-    if kind == .Binding { mark(binds, whole, 2) }
+    // A node is there before its parts, so these write over it.
+    if kind == .Program or kind == .Target or kind == .Binding { mark(chosen, whole, 2) }
+    if kind == .Constant and tree.kind(target) == .Target and id < tree.node(target).next { mark(chosen, whole, 1) }
+    if kind == .Instance and tree.kind(target) == .Program and id < tree.node(target).next { mark(chosen, whole, 1) }
+    if kind == .Program or kind == .Target { target = id }
     if kind == .Module or kind == .Interface or kind == .World or kind == .Node {
       let implements = if tree.own_name(id, 2) == "implements" then tree.own_name(id, 3) else ""
       room.push(
@@ -153,7 +159,7 @@ positional fn of_tree(tree: &Grammar.Tree, is_cut: bool, room: &Supplies.Supply)
   }
   let code = stack(Lists.List(u8))
   let tested = stack(Lists.List(u8))
-  let given = stack(Lists.List(u8))
+  let choices = stack(Lists.List(u8))
   let heads = stack(Lists.List(u8))
   for k in 0..count {
     put_links(&room, tree.tokens.trivia(k), &links)
@@ -164,7 +170,6 @@ positional fn of_tree(tree: &Grammar.Tree, is_cut: bool, room: &Supplies.Supply)
       // One that leads can have any name, and in a world or a node nobody says which do.
       if lead == 2 or (lead == 0 and Texts.is_capital(c = text[0] else ' ')) {
         if sort == 2 { put_name(&room, &tests, text) } else { put_name(&room, &names, text) }
-        if (binds[k] else 0) == 1 { put_name(&room, &settings, text) }
       } else if Texts.is_capital(c = text[0] else ' ') {
         if sort == 2 { put_name(&room, &bare_tests, text) } else { put_name(&room, &bare, text) }
       }
@@ -174,9 +179,15 @@ positional fn of_tree(tree: &Grammar.Tree, is_cut: bool, room: &Supplies.Supply)
     // Whether a token begins a line can say how it is read, and where, and whether it stands at the one before it.
     let is_first = k == 0 or tree.tokens.begins_line(k)
     let front: u8 = if is_first then '\n' else if tree.tokens.token(k).start == tree.tokens.gap(k) then 1 else ' '
-    if (binds[k] else 0) != 0 {
-      room.push(&given, ' ')
-      room.push_all(&given, text)
+    let choice = chosen[k] else 0
+    if choice != 0 {
+      room.push(&choices, ' ')
+      room.push_all(&choices, text)
+    }
+    // Nobody says which names lead there, and one that leads can have any.
+    if choice == 1 and (tree.tokens.kinds[k] else .End) == .Name {
+      put_name(&room, &names, text)
+      put_name(&room, &settings, text)
     }
     let to = if sort == 2 then &tested else &code
     room.push(&to, front)
@@ -208,8 +219,7 @@ positional fn of_tree(tree: &Grammar.Tree, is_cut: bool, room: &Supplies.Supply)
     code = of_code,
     tokens = CacheDigests.digest(&room, all),
     heads = CacheDigests.digest(&room, heads.used()),
-    configures = configures,
-    binds = CacheDigests.digest(&room, given.used()),
+    choices = if choices.count == 0 then "" else CacheDigests.digest(&room, choices.used()),
     settings = settings.used(),
     has_mistakes = is_cut,
   )
@@ -245,8 +255,7 @@ export positional fn go(p: &Pens.Pen, facts: &Facts) {
   facts.code = p.digest(facts.code)
   facts.heads = p.digest(facts.heads)
   facts.tokens = p.digest(facts.tokens)
-  facts.configures = p.flag(facts.configures)
-  facts.binds = p.digest(facts.binds)
+  facts.choices = p.long_text(facts.choices)
   facts.settings = p.strings(facts.settings)
   facts.has_mistakes = p.flag(facts.has_mistakes)
 }

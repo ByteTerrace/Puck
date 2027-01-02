@@ -160,7 +160,7 @@ positional fn system(h: &Held) -> &[Pages.System] where length(result) == 1 {
 /// open until [close].
 export positional fn add(h: &Held, path: [u8], file: u64, is_asked: bool) {
   let used = take_torn(&h, path, file, &system(&h)[0])
-  Sourcing.add_read(&h.program, path, used, is_asked)
+  Sourcing.add_read(&h.program, path, used, is_asked, is_asked)
   if used != 0 { h.room.push(&h.lent, Lent(path = h.room.copy(path), file = used, is_asked = is_asked)) }
 }
 
