@@ -1451,7 +1451,7 @@ example {
   let hangs = sat((screen.at[one] else i32x2(0)) - moved)
   hangs.x == max(at.x, 8 * Placements.step)
   hangs.y == at.y + high + 4 * Placements.step
-  let x = fixed64(at.x) / Placements.step + 2
+  let x = fixed64(at.x) / Placements.step + 12
   let y = fixed64(at.y + high) / Placements.step + 6
   at_desk(d = &d, screen = &screen, given = Given(x = 2, y = 2, is_there = true, went_down = true)) == .closed
   at_desk(d = &d, screen = &screen, given = Given(x = x, y = y, is_there = true, went_down = true)) == none
