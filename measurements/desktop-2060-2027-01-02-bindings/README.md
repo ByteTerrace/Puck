@@ -33,7 +33,7 @@ Smallest program: 65, three files. What was said: [kept](65-kept.txt), [empty](6
 The bound provider begins to say where a view in `Shelf.Rows` lies. That makes `Reader` wrong, which names neither the provider nor
 the interface. The kept cache ends with 0, also the second time. An empty one gives E019, and so does BASE. `link` refuses it with either.
 
-**The correction in c4b8235ce8 brought this pass.** With FIRST `check` refused it with E019, and only the line on what was not judged was missing.
+**The correction in c4b8235ce8 brought this pass.** With FIRST `check` refused it with E019, and only the line "nothing is tried of what names a module with a mistake" was missing, as in the old row 23.
 
 Cause, from `--cache-report` and reading: `Reader` falls as it should, and is checked again alone. `decide` now marks each file with a binding as
 reached, and with it the provider. `taught` is only for sources that are *not* reached, since those that are reached were taken to be
