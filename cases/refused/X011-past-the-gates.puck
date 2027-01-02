@@ -13,6 +13,6 @@ fn off(x: u64, n: u32 in 0..64) -> u64 {
 }
 example { off(x = 0x123456789ABCDEF ^ 0xFEDCBA987654321, n = 0) == 1 }
 identity(x: u64, n: u32 in 0..64) {
-  // says X011 "Nothing shows that this `=>` holds for every input", "more bits to work out than it takes"
+  // says X011 "Nothing shows that this `=>` holds for every input", "more bits to work out than the compiler takes"
   off(x = x, n = n) => 0
 }

@@ -65,7 +65,7 @@ fn left(bag: u32, taken: u32) -> u32 {
   `// says` applies to the next line without one, or to end of file.
 - After the code, optionally specify `fix`, `suggestion`, `placeholder` or
   `no edit`, then quoted fragments of the problem, note, help or what is said
-  of another place. Separate multiple expectations with commas.
+  of another place, with or without commas between them. Separate multiple expectations with commas.
 - Where the check finds nothing wrong and another command does, that stands
   right behind the code: `// says W012 by compose fix` composes the worlds, and
   `// says X010 by measure` weighs the blocks of `workload` as `puckc measure`
