@@ -255,6 +255,7 @@ export struct Reader {
   scratch: Supplies.Supply  /// and of [work].
   digits: &[u64]           /// [Reading.Given.digits], for one module after the other.
   is_open: bool
+  open: Auditing.Open      /// What others can help it with.
 }
 
 // What the threads share. [gate] guards the jobs and all of the program that more than one module writes.
@@ -1846,7 +1847,7 @@ unsafe fn read_jobs(given: ptr) -> u32 {
       longest = job.size
     }
     if best == nowhere {
-      Crews.wait(wave.crew, &wave.gate)
+      if not helps(&p, &reader, &wave) { Crews.wait(wave.crew, &wave.gate) }
       continue
     }
     let job = p.jobs.get(best) else { break }
@@ -1878,6 +1879,21 @@ unsafe fn read_jobs(given: ptr) -> u32 {
   Crews.ring(wave.crew, &wave.gate)
   Crews.let_go(wave.crew, &wave.gate)
   return 0
+}
+
+// Takes one turn in the work on a module that another thread of [wave] has under way, with the gate taken. Returns
+// `false` if there is none to take now.
+positional fn helps(p: &Program, reader: &Reader, wave: &Wave) -> bool {
+  let turn = unsafe { Crews.Turn(crew = wave.crew, gate = view_from_pointer(&[Crews.Gate], address(wave.gate), 1)) }
+  for k in 0..length(p.readers) {
+    let other = &p.readers[k] else { break }
+    let begun = Traces.begin(wave.crew.trace)
+    if Auditing.help(&other.open, &reader.work, turn) {
+      Traces.end(wave.crew.trace, begun, Traces.Piece(stage = .summary, name = "for another thread"))
+      return true
+    }
+  }
+  return false
 }
 
 positional fn name_of(p: &Program, k: u32) -> [u8] {
@@ -1992,7 +2008,11 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
           cache = p.cache,
           stamps = stamps,
           compiler = compiler_of(&p),
-          turn = Recalling.Turn(crew = wave.crew, gate = view_from_pointer(&[Crews.Gate], address(wave.store), 1)),
+          turn = Crews.Turn(crew = wave.crew, gate = view_from_pointer(&[Crews.Gate], address(wave.store), 1)),
+          board = Auditing.Board(
+            turn = Crews.Turn(crew = wave.crew, gate = view_from_pointer(&[Crews.Gate], address(wave.gate), 1)),
+            open = view_from_pointer(&[Auditing.Open], address(reader.open), 1),
+          ),
           imported = imported.used(),
           texts = texts,
           before = before,

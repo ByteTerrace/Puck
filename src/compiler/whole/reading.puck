@@ -120,7 +120,8 @@ export struct Given {
   /// What the modules that this one sees learned of where views lie ([learned]).
   lies: [Summaries.Lies] = []
   cache: &[BuildCaches.Cache] = []  /// The store of results between builds, one or none,
-  turn: Recalling.Turn = Recalling.Turn()  /// and how its turn is taken where modules are read side by side.
+  turn: Crews.Turn = Crews.Turn()  /// and how its turn is taken where modules are read side by side.
+  board: Auditing.Board = Auditing.Board()  /// Where the work on its summaries is shown to threads without a module.
   stamps: bool = false              /// Whether somebody keeps results by the stamp of the module ([Read.stamp]),
   compiler: [u8] = ""               /// and the digest of whoever makes them, or nothing.
   imported: [u8] = ""               /// The stamps of the modules that it imports, one behind the other.
@@ -241,6 +242,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
       given.crew,
       had,
       &to.walks,
+      given.board,
       &by,
     ) {
       return false

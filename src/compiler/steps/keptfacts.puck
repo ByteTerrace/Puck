@@ -26,7 +26,7 @@ import Views
 /// Where facts are kept, for threads that take turns, or nowhere.
 export struct Store {
   cache: &[BuildCaches.Cache] = []
-  turn: Recalling.Turn = Recalling.Turn()
+  turn: Crews.Turn = Crews.Turn()
 }
 
 /// The name of the facts of the version of a function for the types [given], or nothing where its proof has no name.
@@ -61,9 +61,9 @@ export positional fn name(
 export positional fn find(s: Store, name: [u8], values: u32, steps: u32, from: &Memory.Source) -> Proven.Facts? {
   let store = &s.cache[0] else { return none }
   if length(name) == 0 or store.verifies { return none }
-  Recalling.take(s.turn)
+  Crews.take(s.turn)
   let had = store.find(name)
-  Recalling.give_up(s.turn)
+  Crews.give_up(s.turn)
   if length(had) == 0 { return none }
   let p = stack(Pens.Pen)
   p.read(had, &from)
@@ -81,9 +81,9 @@ export positional fn keep(s: Store, name: [u8], facts: &Proven.Facts, from: &Mem
   p.write(&from)
   passes(&p, &facts, stack(Proven.Facts))
   if not p.is_whole() { return }
-  Recalling.take(s.turn)
+  Crews.take(s.turn)
   store.put(name, p.text.used())
-  Recalling.give_up(s.turn)
+  Crews.give_up(s.turn)
 }
 
 // Passes [it] and has [to] be what comes of that. What is only for the words of a mistake, and for who proves, is left

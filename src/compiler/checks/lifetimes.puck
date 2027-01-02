@@ -343,6 +343,10 @@ export struct Lifetimes {
   joined: Lists.List(Joined)
   effort: Effort.Effort = Effort.Effort()  /// How hard it looks. Said before the walk.
   within_calls: u32 = 0         // How many calls this walk is for, one in the other ([walk_joined]).
+  /// Whether other functions of its module are walked beside it that what it calls can lead to. Then it does not go on
+  /// into what it calls there, which reads what those say. It sets [is_held] instead, and what it found is nothing.
+  is_beside: bool = false
+  is_held: bool = false
 }
 
 /// The answer to one of [Forkings]: the condition holds, or it does not.
@@ -5588,6 +5592,10 @@ positional fn rows_at(
   for had in l.joined.used() { if had.at == at and had.key == key { one = had } }
   if one.key == 0 {
     if f.marks & .imported == .none {
+      if l.is_beside {
+        l.is_held = true
+        return all
+      }
       one = walk_joined(&l, &types, &m, others, at, key, step.number, twins, &facts)
     } else {
       let whose = Summaries.home(others, f) else { return all }
@@ -7388,6 +7396,7 @@ positional fn walk_steps(
       l.gaps = l.gaps | .work
       break
     }
+    if l.is_held { break }
     if let nth = parting_at(&l, region, k) {
       let one = l.parts.all.get(nth) else Forkings.Parting()
       let until = clamp(one.end, k + 1, end)

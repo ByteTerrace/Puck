@@ -51,14 +51,6 @@ import Writing
 
 const nowhere: u32 = Core.nowhere
 
-/// The store is one for all threads: whoever finds or puts in it while others read modules takes a turn. Without a gate
-/// nobody else is there.
-export struct Turn { crew: Crews.Crew = Crews.Crew() gate: &[Crews.Gate] = [] }
-
-export positional fn take(t: Turn) { if let gate = &t.gate[0] { Crews.hold(t.crew, &gate) } }
-
-export positional fn give_up(t: Turn) { if let gate = &t.gate[0] { Crews.let_go(t.crew, &gate) } }
-
 // Puts the digest of [bytes] behind [to].
 positional fn digest(room: &Supplies.Supply, to: &Lists.List(u8), bytes: [u8]) {
   let made = stack([u8; Pens.digest_bytes])

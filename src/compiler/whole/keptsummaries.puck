@@ -161,7 +161,7 @@ export positional fn keep(
   cache: &BuildCaches.Cache,
   name: [u8],
   learned: [Summaries.Lies],
-  turn: Recalling.Turn,
+  turn: Crews.Turn,
 ) {
   if length(name) == 0 { return }
   let m = &c.s.m
@@ -180,9 +180,9 @@ export positional fn keep(
   let _ = p.word(u32(min(length(learned), greatest(u32))))
   for one in learned { put_lie(&c, &read, &p, one) }
   if not p.is_whole() { return }
-  Recalling.take(turn)
+  Crews.take(turn)
   cache.put(name, p.text.used())
-  Recalling.give_up(turn)
+  Crews.give_up(turn)
 }
 
 /// The summaries under [name], the [key], one or none. What was learned of where views lie is put behind [lies]. There
@@ -192,12 +192,12 @@ export positional fn find(
   cache: &BuildCaches.Cache,
   name: [u8],
   lies: &Summaries.Shapes,
-  turn: Recalling.Turn,
+  turn: Crews.Turn,
 ) -> [Auditing.Found] {
   if cache.verifies or length(name) == 0 { return [] }
-  Recalling.take(turn)
+  Crews.take(turn)
   let had = cache.find(name)
-  Recalling.give_up(turn)
+  Crews.give_up(turn)
   if length(had) == 0 { return [] }
   let m = &c.s.m
   let p = stack(Pens.Pen)
