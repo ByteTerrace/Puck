@@ -148,6 +148,8 @@ positional fn learn(h: &History, store: &GitStores.Store, node: u32, why: &GitTr
 
 /// Reads the commit [id] into [History.commit].
 export positional fn load(h: &History, store: &GitStores.Store, id: GitIds.Id, why: &GitTroubles.Trouble) -> bool {
+  // A commit that cannot be read or parsed leaves its parts there, which are those of none.
+  h.id = GitIds.Id()
   if not store.read_commit(id, &h.commit, &h.text, &h.room, &why) { return false }
   h.id = id
   return true

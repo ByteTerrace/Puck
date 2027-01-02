@@ -424,8 +424,8 @@ fn lead(own: &State) {
       leads { max(Dunes.hills(own.train.seed, head + spot) + 11, high + 5) }
       joins { one.high + 40 }
     }
-    one.off = Vectors.lerp(a = one.off, b = spot, t = 0.06)
-    one.high = Vectors.lerp(a = one.high, b = up + abs(sways) * 1.5, t = 0.06)
+    one.off = one.off + (spot - one.off) * 0.06
+    one.high = one.high + (up + abs(sways) * 1.5 - one.high) * 0.06
   }
 }
 

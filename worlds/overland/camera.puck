@@ -163,7 +163,7 @@ export positional fn film(e: &Eye, w: Walker.Person, r: Train.Rig, stick: fixed6
       e.spot = feet + (0, 0, 1.85)
       e.pitch += r.units[0].ride.position.z * 0.14
     } else {
-      e.spot = if changed then middle else Vectors.lerp(a = e.spot, b = middle, t = 0.145)
+      e.spot = if changed then middle else e.spot + (middle - e.spot) * 0.145
     }
   } else {
     if w.used == Rooms.Action.stand { e.yaw += offset(r.units[0].frame.right, e.yaw) }

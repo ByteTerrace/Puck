@@ -73,7 +73,7 @@ export state {
   broken: u32 = 0                        /// the clock as it broke, or 0
 }
 
-begin { Views.copy_items(to = &commands, from = usual) }
+begin { for i in 0..length(usual) { commands[i] = usual[i] } }
 
 fn add_burst(own: &State, p: fixed64x2, v: fixed64x2, kind: u32) {
   own.burst[own.next] = Burst(p = clamp(p), v = clamp(v), at = own.clock, kind = kind)
@@ -120,7 +120,7 @@ tick {
   her_v = clamp(her_v * 0.87 + way * 2.3)
   her = (clamp(her.x + her_v.x / 60, -13, 13), clamp(her.y + her_v.y / 60, 5, 13.5))
   let was = rope
-  rope = clamp(Vectors.lerp(a = rope, b = if pulls then short else long, t = 0.13))
+  rope = clamp(rope + ((if pulls then short else long) - rope) * 0.13)
   lamp_v = clamp((lamp_v - (0, 0.42)) * 0.9985)
   var to = lamp + lamp_v / 60
   let d = to - her
@@ -153,7 +153,7 @@ tick {
   sore = sat(sore - 1)
   if broken == 0 {
     let rests: fixed64x2 = if is_open then (5 + sin_like(at = round % 256 * 2) * 1.5, 11.6) else (8, 13.6)
-    moon = clamp(Vectors.lerp(a = moon, b = rests, t = 0.02))
+    moon = clamp(moon + (rests - moon) * 0.02)
     let by = lamp - moon
     let gap = max(Vectors.magnitude(v = by), 0.1)
     if is_open and gap < moon_size + 0.8 and sore == 0 {
@@ -245,8 +245,8 @@ fn flown(m: Moth, lamp: fixed64x2 in -64..=64, clock: u32, is_free: bool) -> fix
 // Goes from -1 to 1 and back in 512 ticks, softly.
 fn sin_like(at: u32) -> fixed64 in -1..=1 {
   let t = fixed64(at % 512) / 256
-  let u: fixed64 in 0..=1 = clamp(if t > 1 then 2 - t else t)
-  return clamp(Vectors.eased(u) * 2 - 1)
+  let u: fixed64 = if t > 1 then 2 - t else t
+  return clamp(u * u * (3 - 2 * u) * 2 - 1)
 }
 
 world moonbreaker {

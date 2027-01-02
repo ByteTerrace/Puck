@@ -254,10 +254,10 @@ export positional fn walk(land: &Land, train: &Convoy.Train, is_seen_from_right:
     let off = (Wraps.shortest_way(gone.x, Dunes.size), Wraps.shortest_way(gone.y, Dunes.size))
     let fast: fixed64 = clamp(Flat.long(off) * 0.4, 0, 30)
     if Flat.long(off) < 4 { continue }
-    one.way = Flat.unit(Vectors.lerp(a = one.way, b = Flat.unit(off), t = 0.02))
+    one.way = Flat.unit(one.way + (Flat.unit(off) - one.way) * 0.02)
     one.at = one.at + one.way * fast / 60
     one.step = one.step + fast / 60
-    one.high = Vectors.lerp(a = one.high, b = Dunes.hills(train.seed, one.at), t = 0.04)
+    one.high = one.high + (Dunes.hills(train.seed, one.at) - one.high) * 0.04
   }
 }
 
@@ -405,9 +405,9 @@ positional fn creep(land: &Land, train: &Convoy.Train) {
   let off = train.cars[0].at - one.at
   let far = Flat.long(off)
   if far < earshot - 20 { return }
-  one.way = Flat.unit(Vectors.lerp(a = one.way, b = Flat.unit(off), t = 0.03))
+  one.way = Flat.unit(one.way + (Flat.unit(off) - one.way) * 0.03)
   one.at = one.at + Flat.unit(off) * (clamp(far * 0.12, 9, 30) / 60)
-  one.high = Vectors.lerp(a = one.high, b = Dunes.hills(train.seed, one.at), t = 0.2)
+  one.high = one.high + (Dunes.hills(train.seed, one.at) - one.high) * 0.2
 }
 
 // The nearest car of the kind that is asked for comes to the train, if need be from the way ahead.

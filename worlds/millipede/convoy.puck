@@ -196,8 +196,7 @@ export positional fn seat(train: &Train, c: u32 in 0..most) {
     w.way = Flat.unit(goes) * sign
     // The outer wheel has the longer way.
     let turns: fixed64 = train.cars[c].speed * sign * Flat.long(goes) / 9.42
-    w.spins = if w.load > 0.05 then clamp(turns)
-        else clamp(Vectors.lerp(a = w.spins, b = train.pull * sign * 3.5, t = 0.04))
+    w.spins = if w.load > 0.05 then clamp(turns) else clamp(w.spins + (train.pull * sign * 3.5 - w.spins) * 0.04)
     w.spin = wrap(w.spin + unit64(clamp(w.spins / rate, -0.1, 0.1)))
   }
 }
@@ -519,7 +518,7 @@ export positional fn heel(train: &Train, c: u32 in 0..most, calls: fixed64) -> D
   car.goes = clamp(Vectors.approach(from = car.goes, to = wants, by = 0.6), -45, 45)
   car.at = at + car.goes / rate
   let line = if Vectors.dot(a = car.way, b = back) >= 0 then back else -back
-  car.way = Flat.unit(Vectors.lerp(a = car.way, b = line, t = 0.05))
+  car.way = Flat.unit(car.way + (line - car.way) * 0.05)
   car.awake = 240
   let fast = Flat.long(car.goes)
   for k in 0..Cars.wheels(car.kind) {
@@ -528,7 +527,7 @@ export positional fn heel(train: &Train, c: u32 in 0..most, calls: fixed64) -> D
     w.at = car.at + car.way * Cars.wheel_ahead(car.kind, k) + Vectors.quarter_turn(v = car.way) * aside
     if fast > 0.5 {
       let sign: fixed64 = if Vectors.dot(a = car.goes, b = w.way) >= 0 then 1 else -1
-      w.way = Flat.unit(Vectors.lerp(a = w.way, b = car.goes / max(fast, 0.5) * sign, t = 0.2))
+      w.way = Flat.unit(w.way + (car.goes / max(fast, 0.5) * sign - w.way) * 0.2)
       w.spins = clamp(fast * sign / 9.42)
       w.spin = wrap(w.spin + unit64(clamp(w.spins / rate, -0.1, 0.1)))
     }

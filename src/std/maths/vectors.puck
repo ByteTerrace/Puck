@@ -163,8 +163,9 @@ example {
 }
 
 /// Returns `a + (b - a) * t`, on from [a] by [t] times the way to [b]. [t] is not clamped: below 0 and above 1 the
-/// result goes on along the line. Also takes single numbers. Fixed point rounds once, and saturates. A `float32` need
-/// not give [b] itself at `t = 1`. [mix] clamps [t] and rounds differently.
+/// result goes on along the line. Also takes single numbers. Fixed point rounds once, and saturates: each argument is
+/// rounded to a step before, so `t = 0.07` in `fixed64` is not the exact 0.07 that the written formula has. A `float32`
+/// need not give [b] itself at `t = 1`. [mix] clamps [t] and rounds differently.
 export fn lerp(a: TxN, b: TxN, t: T) -> TxN where T in fractional, N in 1..=4 { return a + (b - a) * t }
 
 identity(a: TxN, t: T) { lerp(a = a, b = a, t = t) == a }

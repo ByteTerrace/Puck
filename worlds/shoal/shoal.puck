@@ -48,7 +48,7 @@ pass school: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3, place: float32x2) {
     let at = corner(i)
     // Compute heading in pixels and scale by window height so proportions survive aspect-ratio changes.
-    let ahead = Vectors.unit(v = shown(fish[n].speed) * screen_size) else (0, 1)
+    let ahead: float32x2 = Vectors.unit(v = shown(fish[n].speed) * screen_size) else (0, 1)
     let across = at.x * 0.6
     let turned = (at.y * ahead.x - across * ahead.y, at.y * ahead.y + across * ahead.x)
     let body = turned * 0.16 * screen_size.y / screen_size

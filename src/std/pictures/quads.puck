@@ -2,8 +2,8 @@
 ///
 /// Both functions go the same way round: the lower half `(-1, -1)`, `(1, -1)`, `(1, 1)`, and then `(-1, -1)`, `(1, 1)`,
 /// `(-1, 1)`, which share the diagonal from the first corner to the third. The number is taken by 6, so a draw of many
-/// squares in a row takes its vertex index as it is. A vertex index is an `i32` and is never negative; a negative
-/// number gives no particular corner.
+/// squares in a row takes its vertex index as it is. A vertex index is an `i32` and is never negative. It is taken as a
+/// `u32` first, since the remainder of a signed number went wrong on cards.
 ///
 /// A square whose corners do not lie on one flat, such as a cell of a land of heights, looks different with the other
 /// diagonal.
@@ -11,13 +11,15 @@ module Quads
 
 /// The corner of the vertex [i] of a square from -1 to 1.
 export positional fn corner(i: T) -> float32x2 where T in i32, u32 {
-  let k = i % 6
+  let n: u32 = wrap(i)
+  let k = n % 6
   return (if k == 0 or k == 3 or k == 5 then -1 else 1, if k == 2 or k >= 4 then 1 else -1)
 }
 
 /// The same corner of a square from 0 to 1, as for a place within a picture.
 export positional fn unit_corner(i: T) -> float32x2 where T in i32, u32 {
-  let k = i % 6
+  let n: u32 = wrap(i)
+  let k = n % 6
   return (if k == 1 or k == 2 or k == 4 then 1 else 0, if k == 2 or k >= 4 then 1 else 0)
 }
 

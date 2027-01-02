@@ -41,6 +41,11 @@ struct Bones {
   bend: float32x2
 }
 
+fn step(from: float32, to: float32, x: float32) -> float32 {
+  let t = clamp((x - from) / (to - from), 0, 1)
+  return t * t * (3 - 2 * t)
+}
+
 fn mixed(a: Bones, b: Bones, share: float32) -> Bones {
   return Bones(
     hip = Vectors.lerp(a = a.hip, b = b.hip, t = share),
@@ -148,10 +153,10 @@ fn posed(look: Look) -> Bones {
     bend = (0.42, -0.1),
   )
   let pace = clamp(abs(look.v.x) / 7.5, 0, 1)
-  var ground = mixed(a = stand, b = run, share = smoothstep(0, 0.5, pace))
+  var ground = mixed(a = stand, b = run, share = step(from = 0, to = 0.5, x = pace))
   ground = mixed(a = ground, b = land, share = look.landed)
   ground = mixed(a = ground, b = duck, share = look.low)
-  var air = mixed(a = rise, b = fall, share = smoothstep(5, -9, look.v.y))
+  var air = mixed(a = rise, b = fall, share = step(from = 5, to = -9, x = look.v.y))
   air = mixed(a = air, b = slide, share = look.wall)
   air = mixed(a = air, b = duck, share = look.low)
   var bones = mixed(a = air, b = ground, share = look.stands)
@@ -192,7 +197,7 @@ struct Ink { color: float32x3 glows: float32x3 cover: float32 line: float32 near
 // Lays a part over what is there. At its edge it is dark, so that plates that lie on plates can be told.
 fn laid(on: Ink, d: float32, color: float32x3, sharp: float32) -> Ink {
   let cover = clamp(0.5 - d * sharp, 0, 1)
-  let inner = smoothstep(-0.012, -0.045, d)
+  let inner = step(from = -0.012, to = -0.045, x = d)
   let shaded = color * (0.22 + 0.78 * inner)
   return Ink(
     color = on.color + (shaded - on.color) * cover,

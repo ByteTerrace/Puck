@@ -172,7 +172,7 @@ tick {
 
   // ---- The shepherd: forwards is towards the wolf.
   let to_wolf = unit(clamp(den - at, -128, 128))
-  aim = clamp(Vectors.lerp(a = aim, b = to_wolf, t = 0.07), -2, 2)
+  aim = clamp(aim + (to_wolf - aim) * 0.07, -2, 2)
   let ahead = unit(aim)
   let wish = clamp((ahead * -hand.push.y + (ahead.y, -ahead.x) * hand.push.x) * 7.5, -30, 30)
   let grip: fixed64 = if up > 0 then 0.03 else 0.16
@@ -222,11 +222,7 @@ tick {
           to = unit(from_wolf)
           pace = 8
         }
-        v = clamp(
-          (Vectors.lerp(a = v.x, b = to.x * pace, t = 0.1), Vectors.lerp(a = v.y, b = to.y * pace, t = 0.1), 0),
-          -60,
-          60,
-        )
+        v = clamp((v.x + (to.x * pace - v.x) * 0.1, v.y + (to.y * pace - v.y) * 0.1, 0), -60, 60)
         p.z = 0
       }
       whirls {
@@ -263,7 +259,7 @@ tick {
         let off = clamp(goal - p, -128, 128)
         let far = Vectors.magnitude(v = off)
         let pull_in = min(0.05 + since[i] * 0.008, 0.6)
-        v = clamp(Vectors.lerp(a = v, b = off / max(far, nearest) * 34, t = pull_in), -60, 60)
+        v = clamp(v + (off / max(far, nearest) * 34 - v) * pull_in, -60, 60)
         if far < 0.8 and mood != .gone {
           sat(struck += 1)
           last_hit = p
@@ -379,8 +375,7 @@ tick {
     }
     stalks {
       let round: fixed64x2 = if turnings % 2 == 0 then (to_us.y, -to_us.x) else Vectors.quarter_turn(v = to_us)
-      let goal = round * 5.5 + to_us * (far - 12.5) * 1.4
-      run = clamp(Vectors.lerp(a = run, b = goal, t = 0.05), -30, 30)
+      run = clamp(run + (round * 5.5 + to_us * (far - 12.5) * 1.4 - run) * 0.05, -30, 30)
       want_low = 0.25
       if timer > 80 + turnings * 37 % 60 { turn_to(&state, .crouches) }
     }
@@ -463,9 +458,9 @@ tick {
   den = clamp(den + run * step, -45, 45)
   high = clamp(high + climb * step, 0, 20)
   climb = if high == 0 then 0 else clamp(climb - pull * step, -30, 30)
-  low = clamp(Vectors.lerp(a = low, b = want_low, t = 0.12), 0, 1)
-  rear = clamp(Vectors.lerp(a = rear, b = want_rear, t = 0.1), -1, 1)
-  jaw = clamp(Vectors.lerp(a = jaw, b = want_jaw, t = 0.16), 0, 1)
+  low = clamp(low + (want_low - low) * 0.12, 0, 1)
+  rear = clamp(rear + (want_rear - rear) * 0.1, -1, 1)
+  jaw = clamp(jaw + (want_jaw - jaw) * 0.16, 0, 1)
   let before = stride
   stride = stride + Vectors.magnitude(v = clamp(run, -128, 128)) * step * 0.2
   if floor(before * 2) != floor(stride * 2) and high == 0 and size == 1 {
