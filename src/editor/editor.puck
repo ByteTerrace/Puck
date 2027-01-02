@@ -3163,7 +3163,7 @@ positional fn widest_line(all: [[u8]]) -> u32 {
   var most: u32 = 16
   for words in all {
     let lines = stack(Texts.Cursor(rest = words))
-    while lines.rest != "" bound 4096 { most = max(most, EditorPictures.columns_of(lines.read_part('\n'))) }
+    while lines.rest != "" bound greatest(u32) { most = max(most, EditorPictures.columns_of(lines.read_part('\n'))) }
   }
   return sat(most + 3)
 }
@@ -3216,7 +3216,7 @@ positional fn show_offers(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Mode
 positional fn show_says(ui: &Parts.Ui(Class, Event, nodes, bytes), text: [u8]) {
   var rest = text
   var is_code = false
-  while rest != "" bound 4096 {
+  while rest != "" bound greatest(u32) {
     let end = Texts.find(text = rest, part = "```") else u32(min(length(rest), greatest(u32)))
     let piece = Texts.trimmed(rest[0..end])
     rest = rest[u64(end) + 3..] else ""
@@ -3235,7 +3235,7 @@ positional fn show_words(ui: &Parts.Ui(Class, Event, nodes, bytes), text: [u8]) 
   ui.passage(.card_text, () {
     let parts = stack(Texts.Cursor(rest = text))
     var is_code = false
-    while parts.rest != "" bound 4096 {
+    while parts.rest != "" bound greatest(u32) {
       let piece = parts.read_part('`')
       if piece != "" { if is_code { ui.text(.info_word, piece) } else { ui.words(piece) } }
       is_code = not is_code
@@ -3957,4 +3957,16 @@ example {
   length(model.desk.programs.shown()) == 4095 and model.aids.note.shown() == "The list of programs is too long"
   hear_settings(model = &model, all = many[0..11 * 1200])
   length(model.desk.programs.shown()) == 3600
+}
+
+// Words of the server with any number of lines, fences and marks of code.
+example {
+  let words = stack([u8; 16384])
+  for k in 0..16384 { words[k] = '\n' }
+  widest_line([words]) == 19
+  for k in 0..16384 { words[k] = '`' }
+  let ui = stack(Parts.Ui(Class, Event, nodes, bytes))
+  show_says(&ui, words)
+  show_words(&ui, words)
+  not ui.misplaced
 }
