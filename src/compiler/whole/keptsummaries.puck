@@ -56,7 +56,9 @@ export positional fn key(c: &Writing.Writer, node: u32, of: Rests) -> [u8] {
   for at in 0..Effort.marked { let _ = p.word(Effort.mark(of.effort, at)) }
   let _ = p.long_text(of.imported)
   let bodies = stack(Lists.List(u8))
-  if not Recalling.put_joined(&c, &c.s.work, &bodies, 0, c.s.m.functions.count, of.texts) { return "" }
+  if not Recalling.put_joined(&c, &c.s.work, &bodies, &stack(Recalling.Joins), 0, c.s.m.functions.count, of.texts) {
+    return ""
+  }
   let _ = p.long_text(bodies.used())
   let _ = p.long_text(Recalling.whole(&c, node))
   let _ = p.word(u32(min(length(of.beside), greatest(u32))))

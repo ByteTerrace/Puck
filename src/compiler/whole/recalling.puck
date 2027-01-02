@@ -305,6 +305,10 @@ export positional fn begin(k: &Keys, by: &Pages.System) -> bool {
 
 export positional fn end(k: &Keys) { k.arena.close() }
 
+/// What [put_joined] found of each function that is called, by the number of the module that calls it and its own
+/// there, for all the keys that are made while the modules stay as they are: nearly all call the same ones.
+export struct Joins { callees: Maps.Map(u64, Ran) }
+
 /// Puts behind [to] the texts of the functions whose bodies the memory check of the functions from [first] to [end] can
 /// read beside their own: where a call hands over one place twice, it walks what is called with the two as one place
 /// (`walk_joined` in [Lifetimes]), and the calls in there again, as deep as [Twins.most_within]. No stamp has a body,
@@ -316,24 +320,25 @@ export positional fn put_joined(
   c: &Writing.Writer,
   room: &Supplies.Supply,
   to: &Lists.List(u8),
+  joins: &Joins,
   first: u32,
   end: u32,
   texts: [Text],
 ) -> bool {
   let met = stack(Sets.Set(Ran))
-  for at in first..max(first, end) { note_joined(&c.s.m, c.s.here, c.s.others, at, &room, &met) }
+  for at in first..max(first, end) { note_joined(&c.s.m, c.s.here, c.s.others, at, &joins, &room, &met) }
   var from: u32 = 0
   for _ in 1..Twins.most_within {
     let last = met.count()
     for k in from..last {
       let one = met.used()[k] else { break }
       if one.home == c.s.here {
-        note_joined(&c.s.m, one.home, c.s.others, one.function, &room, &met)
+        note_joined(&c.s.m, one.home, c.s.others, one.function, &joins, &room, &met)
         continue
       }
       let shown = &c.s.others[one.home] else { continue }
       let m = &shown.module[0] else { continue }
-      note_joined(&m, one.home, c.s.others, one.function, &room, &met)
+      note_joined(&m, one.home, c.s.others, one.function, &joins, &room, &met)
     }
     from = last
   }
@@ -347,6 +352,7 @@ positional fn note_joined(
   home: u32,
   others: &[Modules.Shown],
   at: u32,
+  joins: &Joins,
   room: &Supplies.Supply,
   met: &Sets.Set(Ran),
 ) {
@@ -354,14 +360,27 @@ positional fn note_joined(
   let body = stack(Core.Body)
   if f.code.steps.count == 0 or not m.core.show(f.code, &body) { return }
   for step in body.steps {
-    if step.op != .call or step.operands.count < 2 or not may_join(&m, others, step.number) { continue }
-    let to = m.functions.get(step.number) else { continue }
-    var one = Ran(home = home, function = step.number)
-    if to.marks & .imported != .none {
-      one = Ran(home = Summaries.home(others, to) else nowhere, function = to.there)
+    if step.op != .call or step.operands.count < 2 { continue }
+    let place = (u64(home) << 32) | step.number
+    var one = Ran()
+    if let known = joins.callees.get(place) {
+      one = known
+    } else {
+      one = joined(&m, home, others, step.number)
+      if not Growable.put(into = &joins.callees, key = place, value = one, from = &room.from) { room.mark_short() }
     }
+    if one.function == nowhere { continue }
     if Growable.add(to = &met, key = one, from = &room.from) == none { room.mark_short() }
   }
+}
+
+// Which function the one [at] of [m], the module number [home], is, or none where two of its parameters that are one
+// place cannot matter.
+positional fn joined(m: &Modules.Module, home: u32, others: &[Modules.Shown], at: u32) -> Ran {
+  let to = m.functions.get(at) else { return Ran() }
+  if not may_join(&m, others, at) { return Ran() }
+  if to.marks & .imported == .none { return Ran(home = home, function = at) }
+  return Ran(home = Summaries.home(others, to) else nowhere, function = to.there)
 }
 
 // Whether two parameters of the function [at] of [m] that are one place could matter, by what its summary says.

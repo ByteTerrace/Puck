@@ -2329,10 +2329,11 @@ positional fn make_keys(p: &Program, to: &Vetted, by: &Pages.System) {
     let one = &p.units.used()[j] else { break }
     if one.file != 0 { texts[j] = Recalling.Text(tree = tree_of(one), node = one.node) }
   }
+  let joins = stack(Recalling.Joins)
   for n in 0..length(to.all_keys) {
     // Where a call can hand over one place twice the memory check walks the body of the callee for it.
     let bodies = stack(Lists.List(u8))
-    if not Recalling.put_joined(&c, &room, &bodies, u32(n), u32(n) + 1, texts) { continue }
+    if not Recalling.put_joined(&c, &room, &bodies, &joins, u32(n), u32(n) + 1, texts) { continue }
     let key = Recalling.key(&c, &made, "check", to.of, u32(n), bodies.used())
     to.all_keys[n] = key else { break }
   }

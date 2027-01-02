@@ -2037,6 +2037,16 @@ entry(start: ptr) -> u32 {
 
 """
 
+// Calls with two arguments in front of [joined_upon], in which nothing can matter. Their functions have the numbers in
+// `Upper` that those of `Deep` have in `Onto`, and a number says which function it is only in one module.
+const joined_numbers: [u8] = """
+positional fn one(a: u8, b: u8) -> u8 { return a & b }
+positional fn two(a: u8, b: u8) -> u8 { return a | b }
+positional fn three(a: u8, b: u8) -> u8 { return a ^ b }
+positional fn four(a: u8, b: u8) -> u8 { return max(a, b) }
+export fn all(a: u8, b: u8) -> u8 { return one(a, b) ^ two(a, b) ^ three(a, b) ^ four(a, b) }
+"""
+
 // The walk of the callee walks what that calls in turn, so the body that matters is two calls below the one that hands
 // the place over twice, and the one between stays as it is.
 positional fn try_joined_below(r: &Run) {
@@ -2046,7 +2056,8 @@ positional fn try_joined_below(r: &Run) {
   let below = path(&r, "deep/deep.puck")
   let out = path(&r, "deep/built.exe")
   let kept = path(&r, "deep/kept")
-  write(&r, "deep/upper.puck", joined_upon)
+  let head: [u8] = "struct Desk {"
+  write(&r, "deep/upper.puck", edited(&r, joined_upon, head, r.program.room.joined([joined_numbers, head])))
   write(&r, "deep/onto.puck", joined_onto)
   write(&r, "deep/deep.puck", joined_deep)
   let words = stack(["link", above, between, below, "--platform", system, "--out-file", out, "--cache-at", kept])
