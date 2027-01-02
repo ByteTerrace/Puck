@@ -1,0 +1,14 @@
+Functions of: ticks (12163 samples)
+   26.3 %  Dunes.noise
+   24.2 %  Millipede.tick
+   16.6 %  Waves.flow'c8aca489d0b13701'steps1
+   11.3 %  Musicbox.tick
+    4.6 %  Dunes.hills
+    4.2 %  Convoy.ride
+    2.1 %  Dunes.floor_at
+    1.6 %  Vectors.lerp'f77
+    1.6 %  Flat.unit
+    1.5 %  Convoy.seat
+    1.4 %  Convoy.touch
+    0.5 %  Convoy.near
+

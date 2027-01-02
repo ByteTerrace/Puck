@@ -1,0 +1,9 @@
+world	side	round	ticks	ns	slowest_ns	holds	note
+wolf	before	1	100000	44715	361137	bb13c0e66f5fa8e045cfef69d74b74c1	exit0 75C
+millipede-replay	before	1	2200	231120	1499367	36c1ac987ebe4a2ef6a892b1d30be35e	exit0 76C
+millipede-idle	before	1	15000	270689	1848884	e9ef506e4b42d86dabdc60ee673be1ba	exit0 74C
+brick	before	1	3000	3753597	5327457	80fd4c8f2b322d0a3a35864c259acd7a	exit0 77C
+wolf	now	1	100000	45374	379907	bb13c0e66f5fa8e045cfef69d74b74c1	exit0 77C
+millipede-replay	now	1	2200	233351	1766202	36c1ac987ebe4a2ef6a892b1d30be35e	exit0 77C
+millipede-idle	now	1	15000	273813	1697051	e9ef506e4b42d86dabdc60ee673be1ba	exit0 78C
+brick	now	1	3000	3777251	5658753	80fd4c8f2b322d0a3a35864c259acd7a	exit0 79C

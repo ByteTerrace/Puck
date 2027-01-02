@@ -1,0 +1,13 @@
+round	side	what	seconds	peak_rss_MiB	cpu_seconds	exit	temp_C
+1	middle	cold	125.9	4290	531.7	0	76
+1	middle	edit	83.0	4265	308.7	0	73
+1	now	cold	101.9	4024	513.5	0	76
+1	now	edit	71.4	3949	284.5	0	73
+2	now	cold	102.6	4015	514.7	0	77
+2	now	edit	71.4	3952	284.1	0	74
+2	middle	cold	113.0	4358	530.1	0	77
+2	middle	edit	82.9	4290	310.2	0	73
+3	middle	cold	112.9	4365	529.4	0	76
+3	middle	edit	82.8	4273	309.5	0	74
+3	now	cold	102.1	4020	512.8	0	75
+3	now	edit	70.7	3949	283.4	0	73

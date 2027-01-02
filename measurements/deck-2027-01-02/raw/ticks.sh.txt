@@ -1,0 +1,17 @@
+#!/bin/bash
+# ticks.sh <rounds> <out.tsv>: both sides in turns, whole process on cpu 2 (its other thread, 3, left idle)
+S=/path/to/scratch; W=/path/to/checkout/.worktrees
+one() { # side label args...
+  side=$1; label=$2; shift 2; cd $W/measure-$side; o=$S/runs/$side-$label; rm -rf "$o"
+  log=$(taskset -c 2 out/gen2/puckc run "$@" --headless --fresh --out $o --cache-at $S/cache-$side 2>&1); code=$?
+  ns=$(grep -oE 'ticks took [0-9]+' <<<"$log" | head -1 | grep -oE '[0-9]+'); slow=$(grep -oE 'the slowest [0-9]+' <<<"$log" | head -1 | grep -oE '[0-9]+')
+  holds=$(grep -oE 'holds [0-9a-f]{32}' <<<"$log" | tail -1 | cut -d' ' -f2); n=$(grep -oE '[0-9]+ ticks took' <<<"$log" | head -1 | cut -d' ' -f1)
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' $label $side $r $n $ns $slow $holds "exit$code $(($(cat /sys/class/hwmon/hwmon5/temp1_input)/1000))C" | tee -a $OUT
+}
+OUT=$2; printf 'world\tside\tround\tticks\tns\tslowest_ns\tholds\tnote\n' > $OUT; mkdir -p $S/runs
+for r in $(seq 1 $1); do for side in before now; do
+  one $side wolf worlds/wolf --ticks ${WOLF:-100000} --seed 7
+  one $side millipede-replay worlds/millipede --replay worlds/millipede/coupling.replay
+  one $side millipede-idle worlds/millipede --ticks ${MILL:-15000} --seed 7
+  one $side brick worlds/humblegamingbrick --ticks ${BRICK:-3000} --seed 7 --data cartridge=$S/roms/cpu_instrs.gb
+done; done

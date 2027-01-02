@@ -1,0 +1,23 @@
+# Three rounds, sides in turns: an empty cache, `check --program puckc`, then one line of texts.puck edited and the same again.
+import os,re,resource,shutil,subprocess,sys,time
+S='/path/to/scratch'; W='/path/to/checkout/.worktrees'
+OLD='  let n = min(length(free), length(text))\n  for i in 0..n { free[i] = text[i] }'
+NEW='  let n = min(length(text), length(free))\n  for i in 0..n { free[i] = text[i] }'
+out=open(S+'/checks.tsv','w')
+def say(*a):
+    l='\t'.join(map(str,a)); print(l,flush=True); out.write(l+'\n'); out.flush()
+def run(side,cache,log):
+    t=time.monotonic(); p=subprocess.Popen(['out/gen2/puckc','check','--program','puckc','--memory','--cores','8','--cache-at',cache],cwd=f'{W}/measure-{side}',stdout=open(log,'w'),stderr=subprocess.STDOUT)
+    _,st,ru=os.wait4(p.pid,0); p.returncode=st
+    return time.monotonic()-t,ru.ru_maxrss/1024,ru.ru_utime+ru.ru_stime,os.waitstatus_to_exitcode(st)
+say('round','side','what','seconds','peak_rss_MiB','cpu_seconds','exit','temp_C')
+for r in (1,2,3):
+    for side in (('middle','now') if r%2 else ('now','middle')):
+        cache=f'{S}/check-cache-{side}'; shutil.rmtree(cache,ignore_errors=True)
+        f=f'{W}/measure-{side}/src/std/text/texts.puck'; text=open(f,newline='').read(); assert text.count(OLD)==1
+        for what in ('cold','edit'):
+            if what=='edit': open(f,'w',newline='').write(text.replace(OLD,NEW))
+            try: s,m,c,e=run(side,cache,f'{S}/check-{side}-{what}-{r}.txt')
+            finally: open(f,'w',newline='').write(text)
+            say(r,side,what,f'{s:.1f}',f'{m:.0f}',f'{c:.1f}',e,int(open('/sys/class/hwmon/hwmon5/temp1_input').read())//1000)
+        shutil.rmtree(cache,ignore_errors=True)

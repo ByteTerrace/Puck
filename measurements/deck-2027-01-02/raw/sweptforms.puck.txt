@@ -1,0 +1,27 @@
+/// What the written formulas took that the sweep replaced by calls of `Vectors`, beside those calls.
+module SweptForms
+import Vectors
+
+/// The length as wolf wrote it, of a way that is known to be short.
+export positional fn short_length(v: fixed64x3 in -128..=128) -> fixed64 {
+  return sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+}
+workload(v: fixed64x3 in -20..=20) { short_length(v) }
+
+/// The same by the library.
+export positional fn any_length(v: fixed64x3 in -128..=128) -> fixed64 { return Vectors.magnitude(v = v) }
+
+identity(v: fixed64x3 in -128..=128) { short_length(v) == any_length(v) }
+
+/// The place between two points as millipede wrote it.
+export positional fn written_between(a: fixed64x2, b: fixed64x2, t: fixed64 in 0..=1) -> fixed64x2 {
+  return a + (b - a) * t
+}
+workload(a: fixed64x2 in -4096..=4096, b: fixed64x2 in -4096..=4096, t: fixed64 in 0..=1) { written_between(a, b, t) }
+
+/// The same by the library.
+export positional fn called_between(a: fixed64x2, b: fixed64x2, t: fixed64 in 0..=1) -> fixed64x2 {
+  return Vectors.lerp(a = a, b = b, t = t)
+}
+
+identity(a: fixed64x2, b: fixed64x2, t: fixed64 in 0..=1) { written_between(a, b, t) == called_between(a, b, t) }
