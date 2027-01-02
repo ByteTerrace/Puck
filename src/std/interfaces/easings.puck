@@ -1,0 +1,118 @@
+/// How a change goes on over its time: the timing functions of CSS, with the same names and the same results. A style
+/// sheet names one of them, and what Puck draws computes it in fixed point, so that both move alike and a world moves
+/// the same on every machine.
+module Easings
+import Texts
+
+/// The points that a curve is drawn to, between (0, 0) and (1, 1). The time [x1] and [x2] stay in between, and the
+/// progress can go beyond, for a change that swings over.
+export positional struct Curve {
+  x1: fixed64 in 0..=1
+  y1: fixed64 in -8..=8
+  x2: fixed64 in 0..=1
+  y2: fixed64 in -8..=8
+}
+
+/// A timing function.
+export enum Ease {
+  ease                    /// Fast at first and slow at last, but not at once.
+  linear
+  ease_in
+  ease_out
+  ease_in_out
+  cubic_bezier(Curve)
+  steps(u8 in 1..)        /// So many jumps, each at the end of its part of the time.
+}
+
+positional fn curve_of(ease: Ease) -> Curve? {
+  return match ease {
+    ease { Curve(0.25, 0.1, 0.25, 1) }
+    ease_in { Curve(0.42, 0, 1, 1) }
+    ease_out { Curve(0, 0, 0.58, 1) }
+    ease_in_out { Curve(0.42, 0, 0.58, 1) }
+    cubic_bezier(c) { c }
+    linear, steps(_) { none }
+  }
+}
+
+// A coordinate of the curve at [s], whose points are 0, [a], [b] and 1.
+positional fn along(a: fixed64, b: fixed64, s: fixed64) -> fixed64 {
+  let rest = 1 - s
+  return 3 * rest * rest * s * a + 3 * rest * s * s * b + s * s * s
+}
+
+/// Returns how far a change is when the share [time] of its time is over. Both go from 0 to 1.
+export positional fn at(ease: Ease, time: fixed64) -> fixed64 {
+  let t = clamp(time, 0, 1)
+  if t <= 0 { return 0 }
+  if t >= 1 { return 1 }
+  let jumps: u8 = match ease { steps(n) { n } else { 0 } }
+  if jumps > 0 { return fixed64(floor(t * jumps)) / jumps }
+  let c = curve_of(ease) else { return t }
+  // The time never goes back along the curve, so halving finds its place.
+  var low: fixed64 = 0
+  var high: fixed64 = 1
+  for _ in 0..32 {
+    let middle = (low + high) / 2
+    if along(c.x1, c.x2, middle) < t { low = middle } else { high = middle }
+  }
+  return along(c.y1, c.y2, high)
+}
+
+/// Writes the timing function as CSS does.
+export positional fn write(w: &Texts.Writer, ease: Ease) {
+  match ease {
+    ease { w.write("ease") }
+    linear { w.write("linear") }
+    ease_in { w.write("ease-in") }
+    ease_out { w.write("ease-out") }
+    ease_in_out { w.write("ease-in-out") }
+    steps(n) {
+      w.write("steps(")
+      w.write_number(n)
+      w.write(")")
+    }
+    cubic_bezier(c) {
+      w.write("cubic-bezier(")
+      for k in 0..4 {
+        if k > 0 { w.write(", ") }
+        Texts.write_fixed64(w = &w, value = match k { 0 { c.x1 } 1 { c.y1 } 2 { c.x2 } else { c.y2 } })
+      }
+      w.write(")")
+    }
+  }
+}
+
+// What Chromium 158 says at these times of an animation that is paused there.
+struct Seen { ease: Ease at: [fixed64] }
+const times: [fixed64] = [0.1, 0.25, 0.5, 0.75, 0.9]
+const seen: [Seen] = [
+  Seen(ease = .ease, at = [0.094796, 0.408511, 0.802403, 0.960459, 0.994316]),
+  Seen(ease = .ease_in, at = [0.017027, 0.093465, 0.315357, 0.621862, 0.839428]),
+  Seen(ease = .ease_out, at = [0.160572, 0.378138, 0.684643, 0.906535, 0.982973]),
+  Seen(ease = .ease_in_out, at = [0.019723, 0.129162, 0.5, 0.870838, 0.980278]),
+  Seen(ease = .cubic_bezier(Curve(0.3, 1.5, 0.7, -0.4)), at = [0.374283, 0.597818, 0.5375, 0.459793, 0.654508]),
+  Seen(ease = .steps(4), at = [0, 0.25, 0.5, 0.75, 0.75]),
+  Seen(ease = .linear, at = [0.1, 0.25, 0.5, 0.75, 0.9])
+]
+example {
+  for one in seen {
+    for k in 0..5 { abs(at(one.ease, times[k]) - (one.at[k] else 9)) < 0.0001 }
+    at(one.ease, 0) == 0 and at(one.ease, 1) == 1
+  }
+}
+
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 64])))
+  write(&w, .cubic_bezier(Curve(0.3, 1.5, 0.7, -0.5)))
+  w.write(" ")
+  write(&w, .ease_in_out)
+  w.written() == "cubic-bezier(0.3, 1.5, 0.7, -0.5) ease-in-out"
+}
+
+// A curve that only goes on never goes back, and never further than it should.
+property(x1: fixed64 in 0..=1, x2: fixed64 in 0..=1, y1: fixed64 in 0..=1, y2: fixed64 in 0..=1, t: fixed64 in 0..=1) {
+  let ease: Ease = .cubic_bezier(Curve(x1, y1, x2, y2))
+  let now = at(ease, t)
+  now >= 0 and now <= 1 and at(ease, min(t + 0.01, 1)) >= now - 0.00001
+}

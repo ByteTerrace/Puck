@@ -9,5 +9,5 @@ seed 7
 60   press 2 south
 60+8000 leave 2
 200  gamepad 2 switch
-240  holds gloves f1d11b3d060c6d338a473a1031684e34
+240  holds gloves 6dc772df221818a8da35bb9fd024b9eb
 240  end

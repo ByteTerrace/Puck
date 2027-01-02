@@ -157,6 +157,12 @@ export positional fn first_due(later: &Later(E)) -> i64? where E in zeroed {
   return first
 }
 
+/// Returns whether an event is due at [now].
+export positional fn is_due(later: &Later(E), now: i64) -> bool where E in zeroed {
+  let first = first_due(&later) else { return false }
+  return first <= now
+}
+
 /// Returns whether a request is still pending.
 export positional fn is_waiting(later: &Later(E)) -> bool where E in zeroed {
   return any(for one in later.events { one != none })
@@ -167,7 +173,7 @@ example {
   let do = stack(Wants(u8))
   do.after(1000, 1)
   later.take_all(&do, elapsed(1, 60))
-  later.next(elapsed(60, 60)) == none
+  later.next(elapsed(60, 60)) == none and not later.is_due(elapsed(60, 60)) and later.is_due(elapsed(61, 60))
   later.next(elapsed(61, 60)) == 1
   elapsed(60, 60) == 1000 and elapsed(30, 60) == 500
 }

@@ -6,6 +6,7 @@
 /// parts that the interface has. It uses CSS that current browsers support: nested rules, `light-dark()` and range
 /// syntax in media queries.
 module StyleSheets
+import Easings
 import Parts
 import Signs
 import Styles
@@ -25,6 +26,8 @@ export struct Sheet {
   text_file: [u8] = ""
   bold_text_file: [u8] = ""
   code_file: [u8] = ""
+  /// The moments of all animations.
+  keyframes: [Styles.Keyframe] = []
 }
 
 /// All kinds of parts, for the sheet of a live interface, which can add any kind later.
@@ -57,6 +60,7 @@ export fn write(
   var paints: u64 = 0
   var shadows: u32 = 0
   var turns = false
+  let used = stack([bool; 256])
   // The colors that the base rules use.
   paints = mark(mark(paints, .page), .text)
   if has(sheet.kinds, .field) or has(sheet.kinds, .area) { paints = mark(paints, .quiet) }
@@ -67,15 +71,21 @@ export fn write(
   paints = mark(paints, .accent)
   for n in 0..sheet.classes bound 65536 {
     let s = style(n = n)
-    paints = mark(mark(mark(mark(paints, s.color else .clear), s.background), s.border), s.sign_color else .clear)
+    paints = mark(mark(mark(mark(paints, s.color else .clear), s.background), s.border_color), s.sign_color else .clear)
     paints = mark(paints, s.ruled)
     if s.is_sign_turning { turns = true }
+    if let a = s.animation { used[a.name] = true }
     shadows = shadows | (1u32 << (u8(s.shadow) & 3))
     paints = mark_look(paints, s.hover)
-    paints = mark_look(paints, s.pressed)
+    paints = mark_look(paints, s.active)
     paints = mark_look(paints, s.chosen)
     paints = mark_look(paints, s.disabled)
-    shadows = shadows | shadow_bit(s.hover) | shadow_bit(s.pressed) | shadow_bit(s.chosen) | shadow_bit(s.disabled)
+    shadows = shadows | shadow_bit(s.hover) | shadow_bit(s.active) | shadow_bit(s.chosen) | shadow_bit(s.disabled)
+  }
+  for one in sheet.keyframes {
+    if used[one.name] {
+      paints = mark(mark(mark(paints, one.color else .clear), one.background else .clear), one.border_color else .clear)
+    }
   }
   let fonts = stack(sheet)
   if fonts.theme.text_font == "" and fonts.text_file != "" { fonts.theme.text_font = "InterfaceText, sans-serif" }
@@ -85,6 +95,7 @@ export fn write(
   root(&to, fonts, paints, shadows)
   base(&to, fonts)
   if turns { to.write("\n@keyframes sign-turns {\n  to {\n    rotate: 1turn;\n  }\n}\n") }
+  for n in 1..256u32 { if used[n] { keyframes_of(&to, sheet, u8(n)) } }
   for n in 0..fonts.classes bound 65536 {
     let s = style(n = n)
     // A class with the default style gets no rule.
@@ -103,7 +114,7 @@ positional fn mark(paints: u64, paint: Styles.Paint) -> u64 {
 }
 positional fn mark_look(paints: u64, look: Styles.Look?) -> u64 {
   let l = look else { return paints }
-  let most = mark(mark(mark(paints, l.color else .clear), l.background else .clear), l.border else .clear)
+  let most = mark(mark(mark(paints, l.color else .clear), l.background else .clear), l.border_color else .clear)
   return mark(most, l.sign else .clear)
 }
 positional fn shadow_bit(look: Styles.Look?) -> u32 {
@@ -203,8 +214,9 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
     w.write(font_of(sheet.theme, .text))
   }
   w.write(";\n  overflow-wrap: break-word;\n")
-  // Without kerning and ligatures, characters have the same positions as in drawn targets that use the same font file.
-  if sheet.text_file != "" { w.write("  font-kerning: none;\n  font-variant-ligatures: none;\n") }
+  // Without ligatures, characters have the same positions as in drawn targets that use the same font file. A browser kerns
+  // small text only if it is asked to.
+  if sheet.text_file != "" { w.write("  font-kerning: normal;\n  font-variant-ligatures: none;\n") }
   w.write("}\n")
   if has(k, .heading) { w.write("\nh1, h2, h3, h4, h5, h6 {\n  font: inherit;\n}\n") }
   if has(k, .list) or has(k, .steps) {
@@ -319,8 +331,8 @@ positional fn length_of(w: &Texts.Writer, of: Styles.Length) {
     px(n) { Texts.write_fixed64(w = &w, value = n) if n != 0 { w.write("px") } }
     rem(n) { Texts.write_fixed64(w = &w, value = n) if n != 0 { w.write("rem") } }
     percent(n) { Texts.write_fixed64(w = &w, value = n) w.write("%") }
-    least { w.write("min-content") }
-    most { w.write("max-content") }
+    min_content { w.write("min-content") }
+    max_content { w.write("max-content") }
     window(n) { Texts.write_fixed64(w = &w, value = n) w.write("dvh") }
   }
 }
@@ -336,9 +348,9 @@ positional fn track(w: &Texts.Writer, of: Styles.Track) {
     px(n) { length_of(&w, .px(n)) }
     rem(n) { length_of(&w, .rem(n)) }
     percent(n) { length_of(&w, .percent(n)) }
-    least { w.write("min-content") }
-    most { w.write("max-content") }
-    part(n) { Texts.write_fixed64(w = &w, value = n) w.write("fr") }
+    min_content { w.write("min-content") }
+    max_content { w.write("max-content") }
+    fr(n) { Texts.write_fixed64(w = &w, value = n) w.write("fr") }
     share(n) { w.write("minmax(0, ") Texts.write_fixed64(w = &w, value = n) w.write("fr)") }
   }
 }
@@ -410,7 +422,7 @@ positional fn edges(w: &Texts.Writer, deep: u32, of: Styles.Edges) {
   })
 }
 
-positional fn spread_name(of: Placements.Spread) -> [u8] {
+positional fn justify_name(of: Placements.Justify) -> [u8] {
   return match of {
     start { "start" }
     center { "center" }
@@ -446,44 +458,38 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
   flow_of(&w, 1, s.flow, .stack)
   if s.wraps { says_text(&w, 1, "flex-wrap", "wrap") }
   if s.columns != .one { says(&w, 1, "grid-template-columns", () { tracks(&w, s.columns) }) }
-  if s.spread != .start { says_text(&w, 1, "justify-content", spread_name(s.spread)) }
-  if s.align != .stretch {
-    says_text(&w, 1, if Styles.is_layered(s.flow) then "place-items" else "align-items", align_name(s.align))
-  }
+  if s.justify_content != .start { says_text(&w, 1, "justify-content", justify_name(s.justify_content)) }
+  if s.align_items != .stretch { says_text(&w, 1, "align-items", align_name(s.align_items)) }
+  if s.justify_items != .stretch { says_text(&w, 1, "justify-items", align_name(s.justify_items)) }
   if s.gap != .px(0) { says(&w, 1, "gap", () { length_of(&w, s.gap) }) }
-  if s.grows != 0 { says(&w, 1, "flex-grow", () { Texts.write_fixed64(w = &w, value = s.grows) }) }
+  if s.grow != 0 { says(&w, 1, "flex-grow", () { Texts.write_fixed64(w = &w, value = s.grow) }) }
   if s.is_rigid { says_text(&w, 1, "flex-shrink", "0") }
-  if let down = s.own_down {
-    says_text(&w, 1, "align-self", align_name(down))
-    if let own = s.own { says_text(&w, 1, "justify-self", align_name(own)) }
-  } else if let own = s.own {
-    says_text(&w, 1, "place-self", align_name(own))
-  }
+  if let how = s.align_self { says_text(&w, 1, "align-self", align_name(how)) }
+  if let how = s.justify_self { says_text(&w, 1, "justify-self", align_name(how)) }
   if s.is_centered { says_text(&w, 1, "margin-inline", "auto") }
-  if s.columns_wide != 1 { says(&w, 1, "grid-column", () { w.write("span ") w.write_number(s.columns_wide) }) }
-  if s.rows_high != 1 { says(&w, 1, "grid-row", () { w.write("span ") w.write_number(s.rows_high) }) }
+  if s.column_span != 1 { says(&w, 1, "grid-column", () { w.write("span ") w.write_number(s.column_span) }) }
+  if s.row_span != 1 { says(&w, 1, "grid-row", () { w.write("span ") w.write_number(s.row_span) }) }
   if s.width != .auto { says(&w, 1, "width", () { width_of(&w, s.width) }) }
-  if s.least_width != .auto { says(&w, 1, "min-width", () { width_of(&w, s.least_width) }) }
-  if s.most_width != .auto { says(&w, 1, "max-width", () { width_of(&w, s.most_width) }) }
+  if s.min_width != .auto { says(&w, 1, "min-width", () { width_of(&w, s.min_width) }) }
+  if s.max_width != .auto { says(&w, 1, "max-width", () { width_of(&w, s.max_width) }) }
   if s.height != .auto { says(&w, 1, "height", () { length_of(&w, s.height) }) }
-  if s.least_height != .auto { says(&w, 1, "min-height", () { length_of(&w, s.least_height) }) }
-  if s.most_height != .auto { says(&w, 1, "max-height", () { length_of(&w, s.most_height) }) }
+  if s.min_height != .auto { says(&w, 1, "min-height", () { length_of(&w, s.min_height) }) }
+  if s.max_height != .auto { says(&w, 1, "max-height", () { length_of(&w, s.max_height) }) }
   if s.padding != Styles.Edges() { edges(&w, 1, s.padding) }
   match s.overflow {
-    shown { }
-    cut { says_text(&w, 1, "overflow", "hidden") }
-    scrolled { says_text(&w, 1, "overflow", "hidden auto") }
-    panned { says_text(&w, 1, "overflow", "auto") }
+    visible { }
+    hidden { says_text(&w, 1, "overflow", "hidden") }
+    scroll_y { says_text(&w, 1, "overflow", "hidden auto") }
+    scroll { says_text(&w, 1, "overflow", "auto") }
   }
   if s.border_width != 0 {
-    says(
-      &w,
-      1,
-      "border",
-      () { Texts.write_fixed64(w = &w, value = s.border_width) w.write("px solid ") paint(&w, s.border, is_part) },
-    )
+    says(&w, 1, "border", () {
+      Texts.write_fixed64(w = &w, value = s.border_width)
+      w.write("px solid ")
+      paint(&w, s.border_color, is_part)
+    })
   }
-  if s.round != .px(0) { says(&w, 1, "border-radius", () { length_of(&w, s.round) }) }
+  if s.border_radius != .px(0) { says(&w, 1, "border-radius", () { length_of(&w, s.border_radius) }) }
   if s.background != .clear { says(&w, 1, "background-color", () { paint(&w, s.background, is_part) }) }
   if s.ruled != .clear {
     says(&w, 1, "box-shadow", () {
@@ -496,15 +502,17 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
   }
   if let color = if s.is_overlaid then none else s.color { says(&w, 1, "color", () { paint(&w, color, is_part) }) }
   if let face = s.face { says_text(&w, 1, "font-family", font_of(sheet.theme, face)) }
-  if let size = s.size { says(&w, 1, "font-size", () { length_of(&w, size) }) }
-  if let weight = s.weight { says(&w, 1, "font-weight", () { w.write_number(u16(weight)) }) }
-  if let line = s.line { says(&w, 1, "line-height", () { Texts.write_fixed64(w = &w, value = line) }) }
-  if let by = s.tracking { says(&w, 1, "letter-spacing", () { Texts.write_fixed64(w = &w, value = by) w.write("em") }) }
-  if let lean = s.lean {
+  if let size = s.font_size { says(&w, 1, "font-size", () { length_of(&w, size) }) }
+  if let weight = s.font_weight { says(&w, 1, "font-weight", () { w.write_number(u16(weight)) }) }
+  if let line = s.line_height { says(&w, 1, "line-height", () { Texts.write_fixed64(w = &w, value = line) }) }
+  if let by = s.letter_spacing {
+    says(&w, 1, "letter-spacing", () { Texts.write_fixed64(w = &w, value = by) w.write("em") })
+  }
+  if let lean = s.text_align {
     says_text(&w, 1, "text-align", match lean { start { "start" } center { "center" } end { "end" } })
   }
-  if let blanks = s.blanks {
-    says_text(&w, 1, "white-space", match blanks { joined { "normal" } kept { "pre-wrap" } whole { "pre" } })
+  if let blanks = s.white_space {
+    says_text(&w, 1, "white-space", match blanks { normal { "normal" } pre_wrap { "pre-wrap" } pre { "pre" } })
   }
   if let is_so = s.underlined { says_text(&w, 1, "text-decoration", if is_so then "underline" else "none") }
   if let c = s.wave {
@@ -583,13 +591,16 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
       w.write("  }\n")
     }
   }
-  if s.motion != .none and moves(s, (l) { l != Styles.Look() }) {
-    w.write("\n  @media (prefers-reduced-motion: no-preference) {\n    transition: ")
-    w.write_number(u16(s.motion))
+  let is_changing = s.transition != .none and moves(s, (l) { l != Styles.Look() })
+  if is_changing or s.animation != none { w.write("\n  @media (prefers-reduced-motion: no-preference) {\n") }
+  if let a = s.animation { says(&w, 2, "animation", () { animation(&w, a) }) }
+  if is_changing {
+    w.write("    transition: ")
+    w.write_number(u16(s.transition))
     w.write("ms ease-out;\n    transition-property: ")
     w.write_joined(
       parts = stack([
-        if moves(s, (l) { l.border != none }) then "border-color" else "",
+        if moves(s, (l) { l.border_color != none }) then "border-color" else "",
         if moves(s, (l) { l.background != none }) then "background-color" else "",
         if moves(s, (l) { l.shadow != none }) then "box-shadow" else "",
         if moves(s, (l) { l.color != none }) then "color" else "",
@@ -598,8 +609,9 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
       ]),
       between = ", ",
     )
-    w.write(";\n  }\n")
+    w.write(";\n")
   }
+  if is_changing or s.animation != none { w.write("  }\n") }
   if let look = s.hover {
     w.write("\n  @media (hover: hover) {\n    &:hover {\n")
     look_of(&w, 3, look, is_part)
@@ -619,7 +631,7 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
       w.write("  }\n")
     }
   }
-  state(&w, "&:active", s.pressed, is_part)
+  state(&w, "&:active", s.active, is_part)
   if let look = s.chosen {
     w.write("\n  ")
     chosen(&w, sheet.kinds)
@@ -630,6 +642,85 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
   state(&w, "&:disabled", s.disabled, is_part)
   change(&w, s, s.wide, is_part, sheet.kinds & shows_keys != 0)
   change(&w, s, s.wider, is_part, sheet.kinds & shows_keys != 0)
+}
+
+// Writes what is not as CSS has it anyway, in the order that CSS reads.
+positional fn animation(w: &Texts.Writer, a: Styles.Animation) {
+  w.write("moves-")
+  w.write_number(a.name)
+  w.write(" ")
+  w.write_number(a.duration)
+  w.write("ms")
+  if a.ease != .ease { w.write(" ") Easings.write(&w, a.ease) }
+  if a.delay != 0 {
+    w.write(if a.delay < 0 then " -" else " ")
+    w.write_number(u32(abs(a.delay)))
+    w.write("ms")
+  }
+  if a.count == 0 { w.write(" infinite") } else if a.count != 1 { w.write(" ") w.write_number(a.count) }
+  w.write(match a.direction {
+    normal { "" }
+    reverse { " reverse" }
+    alternate { " alternate" }
+    alternate_reverse { " alternate-reverse" }
+  })
+  w.write(match a.fill { none { "" } forwards { " forwards" } backwards { " backwards" } both { " both" } })
+}
+
+// Writes the `@keyframes` of the animation [name].
+positional fn keyframes_of(w: &Texts.Writer, sheet: Sheet, name: u8) {
+  // Each of its rules has the same functions, so that a browser goes from one to the next by each of them.
+  let goes = any(for f in sheet.keyframes where f.name == name { f.x != none or f.y != none })
+  let grows = any(for f in sheet.keyframes where f.name == name { f.scale != none })
+  let turns = any(for f in sheet.keyframes where f.name == name { f.turn != none })
+  w.write("\n@keyframes moves-")
+  w.write_number(name)
+  w.write(" {\n")
+  for f in sheet.keyframes {
+    if f.name != name { continue }
+    w.write("  ")
+    if f.at == 0 {
+      w.write("from")
+    } else if f.at == 100 {
+      w.write("to")
+    } else {
+      Texts.write_fixed64(w = &w, value = f.at)
+      w.write("%")
+    }
+    w.write(" {\n")
+    if let ease = f.ease { says(&w, 2, "animation-timing-function", () { Easings.write(&w, ease) }) }
+    if let c = f.border_color { says(&w, 2, "border-color", () { paint(&w, c, sheet.is_part) }) }
+    if let c = f.background { says(&w, 2, "background-color", () { paint(&w, c, sheet.is_part) }) }
+    if let c = f.color { says(&w, 2, "color", () { paint(&w, c, sheet.is_part) }) }
+    if let o = f.opacity { says(&w, 2, "opacity", () { Texts.write_fixed64(w = &w, value = o) }) }
+    if Styles.is_placed(f) {
+      says(&w, 2, "transform", () {
+        if goes {
+          w.write("translate(")
+          pixels(&w, f.x else 0)
+          w.write(", ")
+          pixels(&w, f.y else 0)
+          w.write(")")
+        }
+        if grows {
+          w.write(if goes then " scale(" else "scale(")
+          Texts.write_fixed64(w = &w, value = f.scale else 1)
+          w.write(")")
+        }
+        if turns {
+          w.write(if goes or grows then " rotate(" else "rotate(")
+          Texts.write_fixed64(w = &w, value = f.turn else 0)
+          w.write("turn)")
+        }
+      })
+    }
+    w.write("  }\n")
+  }
+  w.write("}\n")
+}
+positional fn pixels(w: &Texts.Writer, n: fixed64) {
+  Texts.write_fixed64(w = &w, value = n)
+  if n != 0 { w.write("px") }
 }
 
 // Writes how the parts in such a box lie, which a wide window can also bring.
@@ -690,7 +781,7 @@ positional fn shadow_name(of: Styles.Shadow) -> [u8] {
 
 // Returns whether [asks] holds for the changes of any state.
 positional fn moves(s: Styles.Style, asks: fn(l: Styles.Look) -> bool) -> bool {
-  for look in stack([s.hover, s.pressed, s.chosen, s.disabled]) { if let l = look { if asks(l = l) { return true } } }
+  for look in stack([s.hover, s.active, s.chosen, s.disabled]) { if let l = look { if asks(l = l) { return true } } }
   return false
 }
 
@@ -719,7 +810,7 @@ positional fn state(w: &Texts.Writer, selector: [u8], look: Styles.Look?, is_par
 }
 
 positional fn look_of(w: &Texts.Writer, deep: u32, l: Styles.Look, is_part: bool) {
-  if let c = l.border { says(&w, deep, "border-color", () { paint(&w, c, is_part) }) }
+  if let c = l.border_color { says(&w, deep, "border-color", () { paint(&w, c, is_part) }) }
   if let c = l.background { says(&w, deep, "background-color", () { paint(&w, c, is_part) }) }
   if let s = l.shadow { says_text(&w, deep, "box-shadow", shadow_name(s)) }
   if let c = l.color { says(&w, deep, "color", () { paint(&w, c, is_part) }) }
@@ -757,28 +848,25 @@ positional fn change(w: &Texts.Writer, s: Styles.Style, change: Styles.Change?, 
   if c.with_mouse { w.write(if has_width then "    @media (pointer: fine) {\n" else "  @media (pointer: fine) {\n") }
   if let flow = c.flow { flow_of(&w, deep, flow, s.flow) }
   if let columns = c.columns { says(&w, deep, "grid-template-columns", () { tracks(&w, columns) }) }
-  if let spread = c.spread {
-    says_text(&w, deep, "justify-content", if spread == .start then "normal" else spread_name(spread))
+  if let spread = c.justify_content {
+    says_text(&w, deep, "justify-content", if spread == .start then "normal" else justify_name(spread))
   }
-  // In layers the alignment applies to both axes.
-  let is_layers = Styles.is_layered(c.flow else s.flow)
-  if c.align != none or (is_layers and not Styles.is_layered(s.flow) and s.align != .stretch) {
-    says_text(&w, deep, if is_layers then "place-items" else "align-items", align_name(c.align else s.align))
-  }
+  if let how = c.align_items { says_text(&w, deep, "align-items", align_name(how)) }
+  if let how = c.justify_items { says_text(&w, deep, "justify-items", align_name(how)) }
   if let gap = c.gap { says(&w, deep, "gap", () { length_of(&w, gap) }) }
-  if let n = c.columns_wide { says(&w, deep, "grid-column", () { w.write("span ") w.write_number(n) }) }
+  if let n = c.column_span { says(&w, deep, "grid-column", () { w.write("span ") w.write_number(n) }) }
   if let width = c.width { says(&w, deep, "width", () { width_of(&w, width) }) }
   if let height = c.height { says(&w, deep, "height", () { length_of(&w, height) }) }
   if let padding = c.padding { edges(&w, deep, padding) }
-  if let size = c.size { says(&w, deep, "font-size", () { length_of(&w, size) }) }
+  if let size = c.font_size { says(&w, deep, "font-size", () { length_of(&w, size) }) }
   if let flow = c.flow {
     if Styles.is_layered(flow) and not Styles.is_layered(s.flow) { layered(&w, deep, s) }
     if flow == .shares and s.flow != .shares { shared(&w, deep) }
   }
   if c.is_sign_alone == false and s.is_sign_alone {
     // The text shows again, in the size that it has, and away from the sign.
-    if c.size == none {
-      says(&w, deep, "font-size", () { if let size = s.size { length_of(&w, size) } else { w.write("inherit") } })
+    if c.font_size == none {
+      says(&w, deep, "font-size", () { if let size = s.font_size { length_of(&w, size) } else { w.write("inherit") } })
     }
     for part in stack(["\n", "    &::before {\n", "  "]) { w.write(part) }
     says(&w, deep, "margin-right", () { length_of(&w, s.sign_gap) })
@@ -790,15 +878,9 @@ positional fn change(w: &Texts.Writer, s: Styles.Style, change: Styles.Change?, 
 
 example {
   let w = stack(Texts.Writer(to = stack([u8; 256])))
-  let wide = Styles.Change(from = .px(9), align = .end)
+  let wide = Styles.Change(from = .px(9), align_items = .end, justify_items = .center)
   change(&w, Styles.Style(flow = .layers), wide, false, true)
-  Texts.contains(text = w.shortened(), part = "    place-items: end;\n")
-  w.used = 0
-  change(&w, Styles.Style(flow = .row), wide, false, true)
-  Texts.contains(text = w.shortened(), part = "    align-items: end;\n")
-  w.used = 0
-  change(&w, Styles.Style(align = .center), Styles.Change(from = .px(9), flow = .layers), false, true)
-  Texts.contains(text = w.shortened(), part = "    place-items: center;\n")
+  Texts.contains(text = w.shortened(), part = "    align-items: end;\n    justify-items: center;\n")
 }
 
 // The change of somebody with a mouse, at any width and from some width on.
@@ -821,7 +903,7 @@ example {
     width = .percent(50),
     background = .surface,
     hover = Styles.Look(background = .soft, lift = 1),
-    motion = .quick,
+    transition = .quick,
     wide = Styles.Change(from = .rem(40), gap = .rem(1)),
   )
   write(
@@ -892,4 +974,27 @@ example {
   Texts.find(text = all, part = "stroke='%239e96ad'") != none
       and Texts.find(text = all, part = "0.25rem center;\n") != none
   Texts.find(text = all, part = "box-shadow: inset 0 -1px var(--line);\n") != none
+}
+
+// An animation as an author would write it. What is as CSS has it anyway is left out, and so is what no class uses.
+const frames: [Styles.Keyframe] = [
+  Styles.Keyframe(name = 1, at = 0, ease = .ease_in, opacity = 0, y = 12),
+  Styles.Keyframe(name = 1, at = 62.5, background = .danger, scale = 1.25),
+  Styles.Keyframe(name = 2, at = 100, background = .good)
+]
+example {
+  let to = stack(Texts.Writer(to = stack([u8; 4096])))
+  let all = stack([Styles.Keyframe; length(frames)])
+  for k in 0..length(frames) { all[k] = frames[k] }
+  let a = Styles.Animation(name = 1, duration = 200, ease = .steps(3), delay = -50, count = 0, fill = .both)
+  write(
+    to = &to,
+    sheet = Sheet(theme = Styles.Theme(), classes = 1, kinds = 0, keyframes = all),
+    style = (_) { Styles.Style(animation = a) },
+    name = (w, _) { w.write("card") },
+  )
+  let sheet = to.written() else ""
+  let from = Texts.find(text = sheet, part = "\n@keyframes") else 0
+  sheet[from..] == "\n@keyframes moves-1 {\n  from {\n    animation-timing-function: ease-in;\n    opacity: 0;\n    transform: translate(0, 12px) scale(1);\n  }\n  62.5% {\n    background-color: var(--danger);\n    transform: translate(0, 0) scale(1.25);\n  }\n}\n\n.card {\n\n  @media (prefers-reduced-motion: no-preference) {\n    animation: moves-1 200ms steps(3) -50ms infinite both;\n  }\n}\n"
+  Texts.contains(text = sheet, part = "--danger:") and not Texts.contains(text = sheet, part = "--good:")
 }

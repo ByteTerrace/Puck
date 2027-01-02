@@ -1,0 +1,249 @@
+/// Computes how a part looks on its way: the transitions and the animations of CSS, for what Puck draws. Everything
+/// here is a function of numbers and of the time, in fixed point, so a picture of an interface that moves is the same
+/// on every machine.
+module Motions
+import Easings
+import Styles
+
+// How much of a thing there is: 65,536 stands for all of it.
+const whole: u32 = 65536
+
+/// Mixes two colors with red in the lowest byte and alpha in the highest one, [t] of 65,536 on the way from [a] to [b].
+/// As in a browser a color counts as much as it can be seen, so what comes out of nothing has its own color at once.
+export positional fn mix(a: u32, b: u32, t: u32 in 0..=whole) -> u32 {
+  let of_a = u64(a >> 24) * (whole - t)
+  let of_b = u64(b >> 24) * t
+  let all = of_a + of_b
+  if all == 0 { return 0 }
+  var mixed: u32 = clamp((all + whole / 2) / whole) << 24
+  for i in 0..3 {
+    let x = u64((a >> (8 * i)) & 255) * of_a + u64((b >> (8 * i)) & 255) * of_b
+    mixed = mixed | (u32(clamp((x + all / 2) / all, 0, 255)) << (8 * i))
+  }
+  return mixed
+}
+
+// ---- Transitions
+
+/// One property of a part on its way to what its style says. A track of zeros is at no place yet.
+export struct Track {
+  since: i64 = 0       // When it went off from [from], in milliseconds.
+  from: u32 = 0
+  to: u32 = 0
+  // What it would be at without what came before, and how much of its time it takes. A change that turns around on its
+  // way takes as long back as it has come, which both tell.
+  base: u32 = 0
+  share: u32 in 0..=whole = 0
+}
+
+// How far a change is, of 65,536.
+positional fn gone(track: Track, time: u32, now: i64) -> u32 in 0..=whole {
+  let long = i64(time) * track.share / whole
+  let passed = sat(now - track.since)
+  if passed >= long { return whole }
+  return clamp(floor(Easings.at(.ease_out, fixed64(max(passed, 0)) / max(long, 1)) * whole))
+}
+positional fn between(from: u32, to: u32, t: u32 in 0..=whole, is_color: bool) -> u32 {
+  if t >= whole or from == to { return to }
+  if is_color { return mix(from, to, t) }
+  return clamp((i64(from) * (whole - t) + i64(to) * t) / whole)
+}
+
+/// Begins a track at [value], without a way there, as the style of a part that just appeared.
+export positional fn rest(track: &Track, value: u32) { track = Track(from = value, to = value, base = value) }
+
+/// Returns the value of [track] at [now], on its way to [to] in [time] milliseconds. A new [to] makes it go there from
+/// where it is. Call [is_moving] behind it.
+export fn follow(track: &Track, to: u32, time: u32, now: i64, is_color: bool) -> u32 {
+  let t = gone(track, time, now)
+  let here = between(track.from, track.to, t, is_color)
+  if track.to == to { return here }
+  // https://www.w3.org/TR/css-transitions-1/#reversing
+  var next = Track(since = now, from = here, to = to, base = here, share = whole)
+  if t < whole and to == track.base {
+    next.base = track.to
+    next.share = clamp(((u64(t) * track.share) >> 16) + (whole - track.share))
+  }
+  track = next
+  return here
+}
+
+/// Returns whether [track] is still on its way.
+export fn is_moving(track: Track, time: u32, now: i64) -> bool {
+  return track.from != track.to and gone(track, time, now) < whole
+}
+
+// ---- Animations
+
+/// What a style and its animation say together.
+export struct Pose {
+  color: u32 = 0
+  background: u32 = 0
+  border: u32 = 0
+  opacity: fixed64 = 1
+  lift: fixed64 = 0            /// How many pixels higher it is drawn, as a [Styles.Look] says.
+  by: fixed64x2 = (0, 0)       /// How far it is drawn from its place, in pixels to the right and down.
+  scale: fixed64 = 1
+  turn: fixed64 = 0
+}
+
+/// Returns how far an animation is that began [passed] milliseconds ago, in percent of one time through, or `none` if
+/// it does not count then.
+export positional fn place_of(a: Styles.Animation, passed: i64) -> fixed64? {
+  let local = sat(passed - a.delay)
+  let is_reverse = a.direction == .reverse or a.direction == .alternate_reverse
+  let turns = a.direction == .alternate or a.direction == .alternate_reverse
+  var round: i64 = 0
+  var at: fixed64 = 0
+  if local < 0 {
+    if a.fill != .backwards and a.fill != .both { return none }
+  } else if a.count != 0 and local >= i64(a.duration) * a.count {
+    if a.fill != .forwards and a.fill != .both { return none }
+    round = i64(a.count) - 1
+    at = 100
+  } else {
+    round = local / a.duration
+    at = fixed64(clamp(local % a.duration, 0, 3600000)) * 100 / a.duration
+  }
+  let goes_back = is_reverse != (turns and round % 2 == 1)
+  return if goes_back then 100 - at else at
+}
+
+/// Returns whether the picture still changes by [a] after [passed] milliseconds, or will.
+export positional fn goes_on(a: Styles.Animation, passed: i64) -> bool {
+  return a.count == 0 or sat(passed - a.delay) < i64(a.duration) * a.count
+}
+
+// The two moments between which an animation is, and how far between them. A number past the end of the
+// list is what the style says. A curve that swings over leads [t] below 0 or above 1.
+struct Between { from: u32 to: u32 t: fixed64 }
+
+positional fn between_frames(
+  frames: [Styles.Keyframe],
+  a: Styles.Animation,
+  at: fixed64,
+  has: fn(frame: Styles.Keyframe) -> bool,
+) -> Between {
+  let none_of: u32 = clamp(length(frames))
+  var from = none_of
+  var to = none_of
+  var begins: fixed64 = 0
+  var ends: fixed64 = 100
+  for k in 0..none_of {
+    let one = frames[k] else { break }
+    if one.name != a.name or not has(frame = one) { continue }
+    if one.at <= at and (from == none_of or one.at >= begins) {
+      from = k
+      begins = one.at
+    } else if one.at > at and (to == none_of or one.at < ends) {
+      to = k
+      ends = one.at
+    }
+  }
+  if from == none_of and to == none_of { return Between(from = none_of, to = none_of, t = 0) }
+  let first = frames[from] else Styles.Keyframe()
+  // The last moment has nothing behind it.
+  if ends <= begins { return Between(from = from, to = from, t = 0) }
+  let part = (at - begins) / max(ends - begins, 0.0001)
+  return Between(from = from, to = to, t = Easings.at(first.ease else a.ease, part))
+}
+
+/// Applies to [base], which is what the style says, what the animation [a] with its [frames] makes of it after [passed]
+/// milliseconds. [ink] returns the color of a paint. Returns whether it counts at all then.
+export fn play(
+  base: &Pose,
+  a: Styles.Animation,
+  frames: [Styles.Keyframe],
+  passed: i64,
+  ink: fn(paint: Styles.Paint) -> u32,
+) -> bool {
+  let at = place_of(a, passed) else { return false }
+  let was = base
+  let look = stack([was.color, was.background, was.border])
+  for k in 0..3u32 {
+    let b = between_frames(frames, a, at, (f) { paint_in(f, k) != none })
+    var ends = stack([look[k], look[k]])
+    if let f = frames[b.from] { if let paint = paint_in(f, k) { ends[0] = ink(paint = paint) } }
+    if let f = frames[b.to] { if let paint = paint_in(f, k) { ends[1] = ink(paint = paint) } }
+    look[k] = mix(ends[0], ends[1], clamp(floor(clamp(b.t, 0, 1) * whole)))
+  }
+  base.color = look[0]
+  base.background = look[1]
+  base.border = look[2]
+  let seen = between_frames(frames, a, at, (f) { f.opacity != none })
+  base.opacity = part_way(
+    (frames[seen.from] else Styles.Keyframe()).opacity else was.opacity,
+    (frames[seen.to] else Styles.Keyframe()).opacity else was.opacity,
+    seen.t,
+  )
+  let moved = between_frames(frames, a, at, (f) { Styles.is_placed(f) })
+  let p = frames[moved.from] else Styles.Keyframe()
+  let q = frames[moved.to] else Styles.Keyframe()
+  base.by = (part_way(p.x else 0, q.x else 0, moved.t), part_way(p.y else 0, q.y else 0, moved.t))
+  base.scale = part_way(p.scale else 1, q.scale else 1, moved.t)
+  base.turn = part_way(p.turn else 0, q.turn else 0, moved.t)
+  return true
+}
+
+positional fn paint_in(f: Styles.Keyframe, nth: u32) -> Styles.Paint? {
+  return if nth == 0 then f.color else if nth == 1 then f.background else f.border_color
+}
+positional fn part_way(from: fixed64, to: fixed64, t: fixed64) -> fixed64 {
+  return from + (to - from) * t
+}
+
+// ---- Examples
+
+// A color that comes out of nothing has its own hue from the beginning.
+example {
+  mix(0, 0xFF0000FF, whole / 2) == 0x800000FF and mix(0xFF000000, 0xFF0000FF, whole) == 0xFF0000FF
+  mix(0xFF000000, 0xFF0000C8, whole / 2) == 0xFF000064 and mix(5, 7, 100) == 0
+}
+
+// What comes back before it has arrived takes as long as it took to get there, as in a browser. After half of its time
+// `ease-out` is at 0.6846, and so the way back takes that share of the time.
+example {
+  let t = stack(Track)
+  rest(&t, 0)
+  follow(track = &t, to = 1000, time = 200, now = 0, is_color = false) == 0
+  follow(track = &t, to = 1000, time = 200, now = 100, is_color = false) == 684
+  is_moving(track = t, time = 200, now = 100) and not is_moving(track = t, time = 200, now = 200)
+  follow(track = &t, to = 0, time = 200, now = 100, is_color = false) == 684
+  is_moving(track = t, time = 200, now = 235) and not is_moving(track = t, time = 200, now = 236)
+  // Another aim takes the whole time.
+  follow(track = &t, to = 500, time = 200, now = 300, is_color = false) == 0
+  is_moving(track = t, time = 200, now = 499)
+}
+
+const fades: u8 = 1
+const swings: u8 = 2
+const moments: [Styles.Keyframe] = [
+  Styles.Keyframe(name = fades, at = 0, opacity = 0, y = 20),
+  Styles.Keyframe(name = swings, at = 50, background = .rgb(0xFF0000), scale = 2),
+  Styles.Keyframe(name = swings, at = 75, x = 8)
+]
+positional fn pose_at(a: Styles.Animation, passed: i64) -> Pose {
+  let all = stack([Styles.Keyframe; length(moments)])
+  for k in 0..length(moments) { all[k] = moments[k] }
+  let pose = stack(Pose(background = 0xFF000000, opacity = 0.5))
+  let _ = play(base = &pose, a = a, frames = all, passed = passed, ink = (_) { 0xFF0000FF })
+  return pose
+}
+
+// Where the last moment is missing it goes to what the style says, and before it begins it is there already if it fills
+// backwards.
+example {
+  let a = Styles.Animation(name = fades, duration = 100, ease = .linear, delay = 50, fill = .backwards)
+  pose_at(a, 0).opacity == 0 and pose_at(a, 0).by.y == 20 and pose_at(a, 50).opacity == 0
+  pose_at(a, 100).opacity == 0.25 and pose_at(a, 100).by == (0, 10)
+  pose_at(a, 150) == Pose(background = 0xFF000000, opacity = 0.5) and goes_on(a, 149) and not goes_on(a, 150)
+}
+
+// Each member goes by the moments that have it: the color from and to the style, and the place on from half of the time.
+example {
+  let a = Styles.Animation(name = swings, duration = 100, ease = .linear, count = 0, direction = .alternate)
+  pose_at(a, 25).scale == 1.5 and pose_at(a, 50).scale == 2 and pose_at(a, 50).background == 0xFF0000FF
+  pose_at(a, 75).by.x == 8 and pose_at(a, 75).scale == 1 and pose_at(a, 75).background == pose_at(a, 25).background
+  pose_at(a, 125) == pose_at(a, 75) and goes_on(a, 1 << 40) and place_of(a, 250) == 50
+  place_of(Styles.Animation(name = fades, duration = 10, direction = .reverse, fill = .forwards), 99) == 0
+}

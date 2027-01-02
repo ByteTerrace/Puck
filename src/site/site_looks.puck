@@ -75,27 +75,32 @@ export const round: Styles.Length = .px(6)
 /// The bar at the top of a page.
 export const bar: Styles.Style = Styles.Style(
   flow = .row,
-  align = .center,
+  align_items = .center,
   gap = .rem(0.75),
   is_rigid = true,
-  least_height = bar_high,
+  min_height = bar_high,
   padding = Styles.sides(.rem(0.375), .rem(1)),
 )
 /// The name of the website in the bar, which leads to the first page.
 export const brand: Styles.Style = Styles.Style(
   is_rigid = true,
-  size = .rem(1.125),
-  weight = .bold,
+  font_size = .rem(1.125),
+  font_weight = .bold,
   color = .text,
   underlined = false,
   hover = Styles.Look(color = .accent),
 )
 /// The mark before it.
-export const mark: Styles.Style = Styles.Style(is_rigid = true, width = .px(28), height = .px(28), round = .px(6))
+export const mark: Styles.Style = Styles.Style(
+  is_rigid = true,
+  width = .px(28),
+  height = .px(28),
+  border_radius = .px(6),
+)
 /// A link in the bar.
 export const way: Styles.Style = Styles.Style(
   is_rigid = true,
-  weight = .medium,
+  font_weight = .medium,
   color = .quiet,
   underlined = false,
   hover = Styles.Look(color = .text),
@@ -108,71 +113,71 @@ export const first: Styles.Style = Styles.Style(
   is_rigid = true,
   height = control,
   padding = Styles.sides(.rem(0.375), .rem(1)),
-  weight = .semibold,
+  font_weight = .semibold,
   color = .on_accent,
   background = .accent,
-  round = round,
+  border_radius = round,
   underlined = false,
   hover = Styles.Look(background = .accent_strong),
   disabled = Styles.Look(opacity = 0.5),
-  motion = .quick,
+  transition = .quick,
 )
 /// A button or link beside it.
 export const second: Styles.Style = Styles.Style(
   is_rigid = true,
   height = control,
   padding = Styles.sides(.rem(0.3125), .rem(1)),
-  weight = .medium,
+  font_weight = .medium,
   color = .text,
   background = .raised,
-  border = edge,
+  border_color = edge,
   border_width = 1,
-  round = round,
+  border_radius = round,
   underlined = false,
-  hover = Styles.Look(border = .accent),
+  hover = Styles.Look(border_color = .accent),
   disabled = Styles.Look(opacity = 0.5),
-  motion = .quick,
+  transition = .quick,
 )
 /// A button that is only its words until the pointer is on it.
 export const plain: Styles.Style = Styles.Style(
   is_rigid = true,
   height = control,
   padding = Styles.sides(.rem(0.375), .rem(0.625)),
-  weight = .medium,
+  font_weight = .medium,
   color = .quiet,
-  round = round,
+  border_radius = round,
   hover = Styles.Look(color = .text, background = .raised),
   chosen = Styles.Look(color = .text, background = .surface),
   disabled = Styles.Look(opacity = 0.5),
-  motion = .quick,
+  transition = .quick,
 )
 /// A button for what cannot be taken back.
 export const risky: Styles.Style = Styles.Style(
   is_rigid = true,
   height = control,
   padding = Styles.sides(.rem(0.3125), .rem(1)),
-  weight = .medium,
+  font_weight = .medium,
   color = .danger,
   background = .raised,
-  border = .danger,
+  border_color = .danger,
   border_width = 1,
-  round = round,
+  border_radius = round,
   hover = Styles.Look(color = .on_danger, background = .danger),
-  motion = .quick,
+  transition = .quick,
 )
 /// A question or a notice over the page.
 export const dialog: Styles.Style = Styles.Style(
   width = .percent(100),
-  most_width = .rem(28),
+  max_width = .rem(28),
   padding = Styles.all(.rem(1.25)),
   background = .page,
-  border = .line,
+  border_color = .line,
   border_width = 1,
-  round = .px(10),
+  border_radius = .px(10),
   shadow = .high,
 )
 /// The headline of one.
-export const headline: Styles.Style = Styles.Style(size = .rem(1.125), weight = .semibold)
+export const headline: Styles.Style = Styles.Style(font_size = .rem(1.125), font_weight = .semibold)
 /// A field of one.
 export const field: Styles.Style = Styles.Style(
   width = .percent(100),
@@ -180,7 +185,7 @@ export const field: Styles.Style = Styles.Style(
   padding = Styles.sides(.rem(0.3125), .rem(0.625)),
   face = .code,
   background = .raised,
-  border = edge,
+  border_color = edge,
   border_width = 1,
-  round = round,
+  border_radius = round,
 )

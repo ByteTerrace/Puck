@@ -220,13 +220,13 @@ const wide: Styles.Length = .rem(56)
 positional fn tool_of(color: Styles.Paint, sign: SiteLooks.Sign) -> Styles.Style {
   return Styles.Style(
     is_rigid = true,
-    least_width = .rem(2.75),
+    min_width = .rem(2.75),
     height = .rem(2.75),
     padding = Styles.sides(.px(0), .rem(0.5)),
-    size = small,
-    weight = .medium,
+    font_size = small,
+    font_weight = .medium,
     color = color,
-    round = .px(5),
+    border_radius = .px(5),
     sign = u8(sign),
     is_sign_alone = sign != .none,
     hover = Styles.Look(background = .raised),
@@ -235,39 +235,41 @@ positional fn tool_of(color: Styles.Paint, sign: SiteLooks.Sign) -> Styles.Style
   )
 }
 positional fn side_of(ground: Styles.Paint) -> Styles.Style {
-  return Styles.Style(flow = .row, least_width = .px(0), background = ground)
+  return Styles.Style(flow = .row, min_width = .px(0), background = ground)
 }
-positional fn cell_of(wide_by: Styles.Length, color: Styles.Paint, lean: Styles.Lean) -> Styles.Style {
-  return Styles.Style(is_rigid = true, width = wide_by, lean = lean, color = color)
+positional fn cell_of(wide_by: Styles.Length, color: Styles.Paint, lean: Styles.TextAlign) -> Styles.Style {
+  return Styles.Style(is_rigid = true, width = wide_by, text_align = lean, color = color)
 }
-positional fn mark_of(ground: Styles.Paint) -> Styles.Style { return Styles.Style(background = ground, round = .px(2)) }
+positional fn mark_of(ground: Styles.Paint) -> Styles.Style {
+  return Styles.Style(background = ground, border_radius = .px(2))
+}
 
 /// The style of each.
 export const looks: [Styles.Style; Look] = [
-  sheet = Styles.Style(flow = .column, least_width = .px(0), background = .surface),
+  sheet = Styles.Style(flow = .column, min_width = .px(0), background = .surface),
   tools = Styles.Style(
     flow = .row,
     wraps = true,
-    align = .center,
+    align_items = .center,
     gap = .rem(0.25),
     is_rigid = true,
     padding = Styles.sides(.rem(0.25), .rem(0.5)),
-    size = small,
+    font_size = small,
     color = .quiet,
     background = .page,
     ruled = .line,
   ),
   name = Styles.Style(
-    least_width = .px(0),
+    min_width = .px(0),
     padding = Styles.sides(.px(0), .rem(0.375)),
-    overflow = .cut,
-    weight = .medium,
+    overflow = .hidden,
+    font_weight = .medium,
     face = .code,
-    blanks = .whole,
+    white_space = .pre,
     color = .text,
   ),
-  added = Styles.Style(is_rigid = true, weight = .medium, face = .code, color = added_ink),
-  removed = Styles.Style(is_rigid = true, weight = .medium, face = .code, color = removed_ink),
+  added = Styles.Style(is_rigid = true, font_weight = .medium, face = .code, color = added_ink),
+  removed = Styles.Style(is_rigid = true, font_weight = .medium, face = .code, color = removed_ink),
   place = Styles.Style(is_rigid = true, padding = Styles.sides(.px(0), .rem(0.25))),
   tool = tool_of(.text, .none),
   strong_tool = tool_of(.accent_strong, .none),
@@ -278,8 +280,8 @@ export const looks: [Styles.Style; Look] = [
     flow = .grid,
     columns = .equal(2),
     is_rigid = true,
-    size = small,
-    weight = .medium,
+    font_size = small,
+    font_weight = .medium,
     color = .quiet,
     background = .page,
     ruled = .line,
@@ -287,19 +289,19 @@ export const looks: [Styles.Style; Look] = [
   label = Styles.Style(padding = Styles.sides(.rem(0.375), .rem(0.75))),
   note = Styles.Style(is_rigid = true, padding = Styles.sides(.rem(0.5), .rem(1)), color = .quiet),
   rows = Styles.Style(
-    grows = 1,
+    grow = 1,
     height = .px(0),
     padding = Styles.sides(.rem(0.5), .px(0)),
-    overflow = .scrolled,
-    size = small,
-    line = 1.55,
+    overflow = .scroll_y,
+    font_size = small,
+    line_height = 1.55,
     face = .code,
     background = .surface,
   ),
   fold = Styles.Style(
     width = .percent(100),
     padding = Styles.sides(.rem(0.3125), .rem(0.5)),
-    size = .rem(0.75),
+    font_size = .rem(0.75),
     face = .text,
     color = .quiet,
     background = .raised,
@@ -316,19 +318,19 @@ export const looks: [Styles.Style; Look] = [
   sign_removed = cell_of(.rem(1.125), removed_ink, .center),
   sign_added = cell_of(.rem(1.125), added_ink, .center),
   code = Styles.Style(
-    grows = 1,
+    grow = 1,
     width = .px(0),
-    least_width = .px(0),
+    min_width = .px(0),
     padding = Styles.Edges(right = .rem(0.5)),
-    blanks = .kept,
+    white_space = .pre_wrap,
   ),
   mark_removed = mark_of(removed_mark),
   mark_added = mark_of(added_mark),
-  ending = Styles.Style(size = .rem(0.6875), color = .quiet, background = .raised),
+  ending = Styles.Style(font_size = .rem(0.6875), color = .quiet, background = .raised),
   block = Styles.Style(padding = Styles.Edges(left = .px(3))),
   block_now = Styles.Style(padding = Styles.Edges(left = .px(3)), background = .accent),
-  words = Styles.Style(grows = 1),
-  end = Styles.Style(flow = .row, spread = .end, align = .center, gap = .rem(0.25), grows = 1)
+  words = Styles.Style(grow = 1),
+  end = Styles.Style(flow = .row, justify_content = .end, align_items = .center, gap = .rem(0.25), grow = 1)
 ]
 
 /// Adds the comparison. [class] says which class of the page has a look, and [hears] which of its events is one of

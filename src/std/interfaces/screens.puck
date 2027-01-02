@@ -118,7 +118,7 @@ export positional fn is_bold(worn: Worn) -> bool { return u16(worn.weight else .
 /// The visual and clipping properties of a resolved style that drawing and interaction read after layout.
 export struct Coat {
   flow: Styles.Flow = .stack
-  overflow: Styles.Overflow = .shown
+  overflow: Styles.Overflow = .visible
   background: Styles.Paint = .clear
   border: Styles.Paint = .clear
   border_width: fixed64 = 0
@@ -144,7 +144,8 @@ export struct Coat {
   pressed: Styles.Look? = none
   chosen: Styles.Look? = none
   disabled: Styles.Look? = none
-  motion: Styles.Motion = .none
+  motion: Styles.Transition = .none
+  animation: Styles.Animation? = none
 }
 
 /// How much room a sign above a text takes from it, in steps.
@@ -158,9 +159,9 @@ positional fn coat_of(s: Styles.Style, window: Window) -> Coat {
     flow = s.flow,
     overflow = s.overflow,
     background = s.background,
-    border = s.border,
+    border = s.border_color,
     border_width = s.border_width,
-    round = s.round,
+    round = s.border_radius,
     shadow = s.shadow,
     ruled = s.ruled,
     wave = s.wave,
@@ -179,10 +180,11 @@ positional fn coat_of(s: Styles.Style, window: Window) -> Coat {
     is_sign_above = s.is_sign_above,
     is_sign_turning = s.is_sign_turning,
     hover = s.hover,
-    pressed = s.pressed,
+    pressed = s.active,
     chosen = s.chosen,
     disabled = s.disabled,
-    motion = s.motion,
+    motion = s.transition,
+    animation = s.animation,
   )
 }
 
@@ -194,10 +196,11 @@ export struct Worn {
   line_by: fixed64 = 1.5
   weight: Styles.Weight? = .regular
   face: Styles.Face = .text
-  lean: Styles.Lean = .start
-  blanks: Styles.Blanks = .joined
+  lean: Styles.TextAlign = .start
+  blanks: Styles.WhiteSpace = .normal
   tracking: fixed64 = 0
   color: Styles.Paint = .text
+  has_color: bool = false            /// Whether [color] is its own and not that of the parts around it.
   is_underlined: bool = false
   is_slanted: bool = false
   is_open: bool = false              /// Whether [Parts.details] show their content.
@@ -267,8 +270,8 @@ positional fn size_of(of: Styles.Length, window: Window) -> Placements.Size {
     px(n) { .steps(steps(n)) }
     rem(n) { .steps(steps(n * Styles.text_size)) }
     percent(n) { .percent(n) }
-    least { .least }
-    most { .most }
+    min_content { .min_content }
+    max_content { .max_content }
     window(n) { .steps(steps(n * window.high / 100)) }
   }
 }
@@ -283,9 +286,9 @@ positional fn track_of(of: Styles.Track) -> Placements.Track {
     px(n) { .steps(steps(n)) }
     rem(n) { .steps(steps(n * Styles.text_size)) }
     percent(n) { .percent(n) }
-    least { .least }
-    most { .most }
-    part(n) { .part(n) }
+    min_content { .min_content }
+    max_content { .max_content }
+    fr(n) { .fr(n) }
     share(n) { .share(n) }
   }
 }
@@ -320,10 +323,11 @@ positional fn changed(s: Styles.Style, change: Styles.Change?, window: Window) -
   to.padding = c.padding else s.padding
   to.width = c.width else s.width
   to.height = c.height else s.height
-  if let n = c.columns_wide { to.columns_wide = clamp(n) }
-  if let n = c.size { to.size = n }
-  to.align = c.align else s.align
-  to.spread = c.spread else s.spread
+  if let n = c.column_span { to.column_span = clamp(n) }
+  if let n = c.font_size { to.font_size = n }
+  to.align_items = c.align_items else s.align_items
+  to.justify_items = c.justify_items else s.justify_items
+  to.justify_content = c.justify_content else s.justify_content
   to.is_sign_alone = c.is_sign_alone else s.is_sign_alone
   return to
 }
@@ -362,9 +366,9 @@ positional fn by_kind(part: Parts.Part, given: Styles.Style) -> Styles.Style {
       if s.height == .auto { s.height = .rem(0.5) }
     }
     code { if s.face == none { s.face = .code } }
-    strong { if s.weight == none { s.weight = .bold } }
+    strong { if s.font_weight == none { s.font_weight = .bold } }
     link { if s.underlined == none { s.underlined = true } }
-    button { if s.lean == none { s.lean = .center } }
+    button { if s.text_align == none { s.text_align = .center } }
     else { }
   }
   return s
@@ -452,9 +456,10 @@ export fn lay(
     let given = if part.has_class then style(class = ui.classes[i]) else Styles.Style()
     let s = by_kind(part, changed(changed(given, given.wide, window), given.wider, window))
     let from = if i == 0 then Worn() else worn_all[up]
-    let size: i32 in 0..=Placements.farthest = if let want = s.size then clamp(steps_of(want, window) else from.size)
+    let size: i32 in 0..=Placements.farthest = if let want = s.font_size
+        then clamp(steps_of(want, window) else from.size)
         else from.size
-    let line_by = s.line else from.line_by
+    let line_by = s.line_height else from.line_by
     let line: i32 in 0..=Placements.farthest = clamp(floor(fixed64(size) * clamp(line_by, 0, 64) + 0.5))
     let own = (u64(u8(part.kind)) << 56) | (if part.key != 0 then u64(part.key) << 24 else u64(nth[depth]))
     let id = if i == 0 then 1 else SplitMix64.at(seed = from.id, index = own)
@@ -464,18 +469,19 @@ export fn lay(
       size = size,
       line = line,
       line_by = line_by,
-      weight = s.weight else from.weight,
+      weight = s.font_weight else from.weight,
       face = s.face else from.face,
-      lean = s.lean else from.lean,
+      lean = s.text_align else from.lean,
       // Browsers have their own rules for white space in these parts.
-      blanks = s.blanks else match part.kind {
-            field { .whole }
-            area { .kept }
-            button, pick, file { .joined }
+      blanks = s.white_space else match part.kind {
+            field { .pre }
+            area { .pre_wrap }
+            button, pick, file { .normal }
             else { from.blanks }
           },
-      tracking = s.tracking else from.tracking,
+      tracking = s.letter_spacing else from.tracking,
       color = s.color else from.color,
+      has_color = s.color != none,
       is_underlined = s.underlined else (is_inline(part.kind) and from.is_underlined),
       is_slanted = from.is_slanted or part.kind == .emphasis,
       is_open = part.kind == .details and part.is_chosen != any(for one in turned { one == id }),
@@ -534,8 +540,8 @@ export fn lay(
       // The line between two is a pixel of the box under them.
       let free: i32x2 = (if far.x < size.x then Placements.step else 0, if far.y < size.y then Placements.step else 0)
       let own: i32x2 in 0..=Placements.farthest = clamp(far - low - free)
-      if cells.columns != 0 { items[i].width = .steps(own.x) items[i].least_width = .steps(0) }
-      if cells.lines != 0 { items[i].height = .steps(own.y) items[i].least_height = .steps(0) }
+      if cells.columns != 0 { items[i].width = .steps(own.x) items[i].min_width = .steps(0) }
+      if cells.lines != 0 { items[i].height = .steps(own.y) items[i].min_height = .steps(0) }
       let whole: i32x2 in 0..=Placements.farthest = clamp(size)
       if not screen.page.place_over(n = i, around = whole, at = low, is_above = false) { screen.short = true }
       if cells.columns == 0 { items[i].at.x = sat(low.x - items[i].size.x / 2) }
@@ -632,8 +638,8 @@ positional fn size_by_cells(it: &Placements.Item, part: Parts.Part, worn: Worn, 
     on_the_grid(part.cells.columns, part.cells.lines, worn, faces) / i32(max(part.cells.per, 1)),
   )
   if part.placed == .large {
-    it.least_width = .steps(size.x)
-    it.least_height = .steps(size.y)
+    it.min_width = .steps(size.x)
+    it.min_height = .steps(size.y)
     return
   }
   it.is_apart = true
@@ -691,21 +697,20 @@ positional fn item_of(
       gone { .gone }
     },
     wraps = s.wraps,
-    spread = s.spread,
-    align = s.align,
-    // In layers, the alignment of the parent applies to both axes.
-    across = if Styles.is_layered(s.flow) then s.align else .stretch,
-    own = if s.own_down != none then s.own_down else s.own,
-    own_across = s.own,
+    justify_content = s.justify_content,
+    align_items = s.align_items,
+    justify_items = s.justify_items,
+    align_self = s.align_self,
+    justify_self = s.justify_self,
     is_centered = s.is_centered,
     width = breadth_of(s.width, window),
     height = size_of(s.height, window),
-    least_width = breadth_of(s.least_width, window),
-    least_height = size_of(s.least_height, window),
-    most_width = breadth_of(s.most_width, window),
-    most_height = size_of(s.most_height, window),
-    grows = s.grows,
-    shrinks = if s.is_rigid then 0 else 1,
+    min_width = breadth_of(s.min_width, window),
+    min_height = size_of(s.min_height, window),
+    max_width = breadth_of(s.max_width, window),
+    max_height = size_of(s.max_height, window),
+    grow = s.grow,
+    shrink = if s.is_rigid then 0 else 1,
     padding = Placements.Sides(
       // A sign above the text takes its room from there.
       clamp(i64(edge(s.padding.top, window)) + room_above(worn[i].style)),
@@ -715,12 +720,12 @@ positional fn item_of(
     ),
     border = Placements.Sides(border, border, border, border),
     gap = (clamp(gap), clamp(gap)),
-    clips = s.overflow != .shown,
+    clips = s.overflow != .visible,
     columns = if s.flow == .grid then tracks_of(s.columns, window) else .one,
-    columns_wide = s.columns_wide,
-    rows_high = s.rows_high,
+    column_span = s.column_span,
+    row_span = s.row_span,
     line_height = worn[i].line,
-    is_whole = worn[i].blanks == .whole or part.kind == .pick,
+    is_whole = worn[i].blanks == .pre or part.kind == .pick,
     is_apart = part.kind == .dialog,
   )
   if i == 0 { return }
@@ -728,30 +733,22 @@ positional fn item_of(
   let around = ui.parts[up]
   if Styles.is_layered(worn[up].style.flow) { it.column = 1 it.line = 1 }
   // A part centered with automatic margins is only as wide as its content requires.
-  if s.is_centered and worn[up].style.flow == .column { it.own = .center }
+  if s.is_centered and worn[up].style.flow == .column { it.align_self = .center }
   if around.kind == .details and not worn[up].is_open and part.kind != .summary { it.flow = .gone }
   if part.kind == .option { it.flow = .gone }
   // An empty field is as high as one with text.
-  if part.kind == .field and s.height == .auto and s.least_height == .auto {
+  if part.kind == .field and s.height == .auto and s.min_height == .auto {
     let edges = i64(it.padding.top) + it.padding.bottom + 2 * i64(border)
-    it.least_height = .steps(clamp(edges + it.line_height))
+    it.min_height = .steps(clamp(edges + it.line_height))
   }
   if part.kind == .image {
     if s.width == .auto { it.width = .steps(steps(part.size.x)) }
-    if s.most_width == .auto { it.most_width = .percent(100) }
+    if s.max_width == .auto { it.max_width = .percent(100) }
     if s.height == .auto { it.picture = (steps(part.size.x), steps(part.size.y)) }
   }
 }
 
 // ---- Words
-
-/// Returns the advance width of a character in font units. A character missing in the font has the width of the box
-/// that replaces it.
-export positional fn advance_of(letters: [u32], font: Fonts.Font, scalar: u32) -> u32 {
-  let at = Fonts.glyph_of(words = letters, font = font, scalar = scalar) else 0
-  let glyph = Fonts.glyph(words = letters, font = font, at = at) else { return 0 }
-  return glyph.advance
-}
 
 // Converts font units at a font size to units of [Placements.grain]. [between] returns the letter spacing in the same
 // units.
@@ -763,21 +760,86 @@ positional fn between(worn: Worn) -> i64 {
   return clamp(floor(clamp(worn.tracking, -4, 4) * fixed64(min(worn.size, 65535)) * Placements.grain + 0.5))
 }
 
-/// Returns the width of [text] in units of [Placements.grain], in the letters that [cut_of] chooses.
-export positional fn width_of(text: [u8], worn: Worn, faces: Faces) -> i32 {
+/// A letter of a text, and where it stands: from the start of the text to its own one and to its end, in units of
+/// [Placements.grain].
+export struct Letter {
+  at: u32            /// Its first byte, and that of the next one.
+  next: u32
+  scalar: u32
+  x: i32
+  past: i32
+}
+
+/// Calls [does] with each letter of [text] in the letters that [cut_of] chooses, until it returns `false`. The one
+/// place that knows how far letters stand from each other: whoever measures a text, draws it or looks for a place in it
+/// goes this way, so that all three agree. Two letters are kerned as the font says. The places are those of the whole
+/// text up to there, so the rounding does not add up.
+export fn each_letter(text: [u8], worn: Worn, faces: Faces, does: fn(letter: Letter) -> bool) {
   let cut = cut_of(worn, faces)
-  let letters = cut.letters
   let font = cut.font
-  var units: u64 in 0..=1 << 32 = 0
+  let apart = between(worn)
+  let kerns = font.left_classes > 1 or font.right_classes > 1
+  var units: i64 = 0
+  var before: u32? = none
   var many: i64 = 0
   var at: u32 = 0
   while at < length(text) bound longest_text {
     let one = Utf8.decode(bytes = text, at = at)
-    units = clamp(units + advance_of(letters, font, one.scalar))
+    let next = u32(min(u64(at) + max(one.length, 1), length(text)))
+    // What the font lacks has the box of glyph 0.
+    let glyph = Fonts.glyph_of(words = cut.letters, font = font, scalar = one.scalar) else 0
+    if kerns {
+      if let left = before {
+        units = sat(units + (Fonts.kerning(words = cut.letters, font = font, left = left, right = glyph) else 0))
+      }
+    }
+    before = glyph
+    let x = placed(units, many, apart, worn, font)
+    if let row = Fonts.glyph(words = cut.letters, font = font, at = glyph) { units = sat(units + row.advance) }
     wrap(many += 1)
-    at = clamp(u64(at) + max(one.length, 1))
+    let letter = Letter(at = at, next = next, scalar = one.scalar, x = x, past = placed(units, many, apart, worn, font))
+    if not does(letter = letter) { return }
+    at = max(next, at + 1)
   }
-  return clamp(i64(grains(units, worn, font)) + clamp(many, 0, 65536) * between(worn))
+}
+positional fn placed(units: i64, many: i64, apart: i64, worn: Worn, font: Fonts.Font) -> i32 {
+  return clamp(i64(grains(clamp(units, 0, 1 << 32), worn, font)) + clamp(many, 0, 65536) * apart)
+}
+
+/// Returns the width of [text] in units of [Placements.grain].
+export positional fn width_of(text: [u8], worn: Worn, faces: Faces) -> i32 {
+  var wide: i32 = 0
+  each_letter(text = text, worn = worn, faces = faces, does = (letter) { wide = letter.past true })
+  return wide
+}
+/// Returns where the byte [at] of [text] stands, which is between two letters or at the end, in the same units.
+export positional fn place_in(text: [u8], at: u32, worn: Worn, faces: Faces) -> i32 {
+  var x: i32 = 0
+  each_letter(text = text, worn = worn, faces = faces, does = (letter) {
+    x = if letter.at < at then letter.past else letter.x
+    letter.at < at
+  })
+  return x
+}
+
+// A font of three letters, 100 units to an em, in which `b` stands 10 units closer behind `a`. Glyph 0 is the box.
+const close_letters: [u32; 16 + 3 + 3 * 5 + 2] = [
+  0x746E6F66, 100, 8, 1, 80, 0xFFFFFFEC, 100, 70, 50, 0xFFFFFFF6, 5, 1, 3, 2, 2, 0, 'a', 'b', 1,
+  // The box, `a` with the left class 1 and `b` with the right class 1.
+  50, 0, 0, 0, 0, 60, 0, 0, 0, 1, 40, 0, 0, 0, 1 << 16,
+  // The second row has -10 for `b`.
+  0, 0xFFF60000
+]
+const close_font: Fonts.Font = Fonts.sealed(words = close_letters)
+example {
+  let worn = Worn(size = 100 * Placements.step)
+  let faces = single(close_letters, close_font)
+  let one = Placements.step * Placements.grain
+  width_of("a", worn, faces) == 60 * one and width_of("ab", worn, faces) == 90 * one
+  width_of("aab", worn, faces) == 150 * one and width_of("ba", worn, faces) == 100 * one
+  // A caret between the two stands where the second one begins.
+  place_in("ab", 1, worn, faces) == 50 * one and place_in("ab", 0, worn, faces) == 0
+  place_in("ab", 2, worn, faces) == 90 * one and place_in("ab", 9, worn, faces) == 90 * one
 }
 
 positional fn is_white(c: u8) -> bool { return c == ' ' or c == '\n' or c == '\t' or c == '\r' }
@@ -802,7 +864,7 @@ positional fn speak(
     for k in i + 1..min(part.end, ui.count, limit) {
       let text = ui.text_of(ui.parts[k].text)
       if text == "" { continue }
-      let is_joined = worn_all[i].blanks == .joined
+      let is_joined = worn_all[i].blanks == .normal
       // A line break of the text is a space like any other there.
       let begins_blank = is_joined and is_white(text[0] else 0)
       let first = if begins_blank then LineBreaks.Class.blank
@@ -902,7 +964,7 @@ positional fn say(
   let text = ui.text_of(span)
   if length(text) > longest_text { screen.short = true return }
   let blank = width_of(" ", worn, faces)
-  let keeps = worn.blanks != .joined
+  let keeps = worn.blanks != .normal
   // The text of these parts never wraps, so its words can be joined.
   let is_one_line = ui.parts[i].kind == .field or ui.parts[i].kind == .pick
   var at: u32 = 0
@@ -1053,8 +1115,8 @@ export positional fn spot_of(
     if from > at { break }
     let word = page_words[w] else { break }
     let inner = min(at - from, said.bytes)
-    let part = ui.text_of(Parts.Span(from = said.from, bytes = inner))
-    let ink = if inner >= said.bytes then word.wide else width_of(part, worn, faces)
+    let all = ui.text_of(Parts.Span(from = said.from, bytes = said.bytes))
+    let ink = if inner >= said.bytes then word.wide else place_in(all, inner, worn, faces)
     // The spaces after a word belong to it, and what comes after a line break is on the next line.
     let blanks: u32 = sat(at - from - said.bytes)
     let blank = min(i64(blanks) * width_of(" ", worn, faces), word.blank)
@@ -1103,14 +1165,13 @@ export positional fn byte_at(
     let wide = sat(i64(word.wide) + word.blank) / Placements.grain
     if x > sat(i64(said.x) + wide) { continue }
     let all = ui.text_of(Parts.Span(from = said.from, bytes = said.bytes))
-    var at: u32 = 0
-    while at < length(all) bound longest_text {
-      let next = u32(min(u64(at) + max(Utf8.decode(bytes = all, at = at).length, 1), length(all)))
-      let low = width_of(all[0..at] else "", worn, faces) / Placements.grain
-      let high = width_of(all[0..next] else "", worn, faces) / Placements.grain
-      if (i64(x) - said.x) * 2 < i64(low) + high { return min(from + at, text.bytes) }
-      at = next
-    }
+    var found: u32? = none
+    each_letter(text = all, worn = worn, faces = faces, does = (letter) {
+      let middle = i64(letter.x / Placements.grain) + letter.past / Placements.grain
+      if (i64(x) - said.x) * 2 < middle { found = letter.at }
+      found == none
+    })
+    if let here = found { return min(from + here, text.bytes) }
     // The position is in the spaces after the word. A line break is not one of them.
     let blank = max(width_of(" ", worn, faces) / Placements.grain, 1)
     let most = max(i64(word.blank) / blank / Placements.grain, 0)
@@ -1133,9 +1194,9 @@ fn style(class: Class) -> Styles.Style {
         wide = Styles.Change(from = .px(400), padding = Styles.all(.px(20))),
       )
     }
-    lead { Styles.Style(size = .px(8), line = 2, lean = .end) }
+    lead { Styles.Style(font_size = .px(8), line_height = 2, text_align = .end) }
     hidden { Styles.Style(flow = .gone) }
-    code { Styles.Style(size = .px(8), blanks = .whole) }
+    code { Styles.Style(font_size = .px(8), white_space = .pre) }
   }
 }
 

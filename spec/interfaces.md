@@ -7,7 +7,8 @@ source of its own.
 - Examples: [the shelf](../examples/guide/interface/shelf.puck), a live page, and
   [settings](../examples/guide/interface/settings.puck), one with every kind of control.
   [About](../examples/guide/interface/about.puck) is a page without a program, and
-  [Amount](../examples/guide/interface/amount.puck) a web component.
+  [Amount](../examples/guide/interface/amount.puck) a web component. [Notice](../examples/guide/interface/notice.puck)
+  has something come and go with an animation.
 - In use: the [page of the web player](../src/host/web/panel/panel.puck), the
   [upload form](../examples/guide/page/upload_form.puck), the [code editor](../src/editor/README.md), and the
   [signs](../worlds/gloves/signs.puck) of the world `gloves`.
@@ -24,6 +25,7 @@ source of its own.
 | `enum Event` and `fn update(model, event, value)` | Everything that can happen, and what it does. `value` is the text of the field, or `on` for a checked box. | live interfaces |
 | `const page: HtmlTexts.Document` | Title, language and description of the page, its icon, and its own script if it has one. | pages |
 | `const theme: Styles.Theme` | Colors by day and by night, and the font families. | optional |
+| `const keyframes: [Styles.Keyframe]` | The moments of its animations, which a style names by their numbers ([`Keyframe`](../src/std/interfaces/styles.puck)). | optional |
 | `fn begin(model)` | Runs once, before the first tree. | optional |
 | a parameter `do: &Requests.Wants(Event)` of `update` and `begin` | What takes time: `do.after(2000, .hide)` and `do.load("prices.txt", .came, .failed)`. The answer is an event like any other. | timers and loading |
 | `fn hear_<name>(model, …)` | What the surrounding page can tell the program: `page.tell('<name>', …)`. With a parameter `do` like that of `update` it can request an event. | optional |
@@ -53,7 +55,7 @@ interfaces <module.puck> [--out <folder>] [--letters <font.ttf>] [--tag <name-of
 | Live page | the same, `<name>.wasm`, `<name>.js`, `interface.js` | `update`, `view` and the comparison of two trees | browser |
 | Web component | `part.html`, `<name>.css`, `<name>.wasm`, `<name>.js`, `<name>.d.ts` | the same, once per element | browser |
 | Canvas | `<name>_canvas.wasm`, `canvas.js` | all of it: layout, input and painting on the CPU | Puck |
-| World | `made/<name>_world.puck` | all of it, drawn with one instanced pass | Puck |
+| World | `made/<name>_world.puck` | all of it, drawn with one instanced pass, alone or over the picture of a game | Puck |
 | Picture | `<name>.png` | the painter, natively | Puck |
 
 The canvas, the world and the picture need `--letters`, because Puck measures and draws text with a baked font. The page
@@ -76,6 +78,20 @@ up to 8.3 million pixels, which is a 3840 × 2160 window, and enlarges a smaller
 The program builds its own first tree with the same `view` and changes nothing until an event. A static page can contain
 live web components, each with its own model.
 
+**In a game.** `made/<name>_world.puck` has two modules and a world that shows both. `<Name>World` is the interface. In a
+world of your own, put it behind the modules that draw the game, with the three seats that it takes, and it draws over
+them. `<Name>Ground` fills the window with the color of the page, which a game leaves out. The interface is laid out for
+the window as it is, in CSS pixels as in a browser, and drawn in the pixels of the display. Where the system gives no
+scale, as on a television, a display of 2,160 lines counts as one of 1,080 that is twice as fine. Under the mouse, parts
+have their `hover`. Colors are those of the day or of the night as the player has chosen for the system, and those of the
+night where nobody says. A gamepad steers: the cross or the left stick moves the focus to the next part that lies there,
+the lowest button presses it, the right one does what Escape does, and the right stick scrolls.
+
+**One loop.** [`DrawnPages`](../src/std/interfaces/drawnpages.puck) does for all that Puck draws what `LivePages` does for a
+page: it keeps what lasts from one picture to the next, and knows in which order the tree, its layout, the input, `update`
+and the drawing follow. A picture depends on the model, the window, the input and the time, and on nothing else. In a world
+all four come with the tick, so a replay draws the same pictures.
+
 ## 3. A live page
 
 1. The browser reports an event by the child numbers on the path to the element. The HTML therefore needs no ids or data
@@ -92,7 +108,7 @@ with Ctrl or ⌘ held or with Alt held, and the begin and end of an input method
 characters, so a program never computes with pixels. A part can also tell where it is
 pressed and dragged, and count in parts of a cell, as the picture of a whole file in an editor does. It can tell that
 somebody asks what can be done with it, by the other button of a mouse, a long press or the key for that (`.options`), and
-the menu that the program then shows stands there. `details` can tell that they were opened, so that the program keeps
+the menu that the program then shows stands there. In a world a finger asks after half a second, and the mouse rests after 0.3. `details` can tell that they were opened, so that the program keeps
 which ones are. What lies in shares of a box can tell where it is dragged to, in hundredths of that box (`.drag`). A field
 can also give a text of the program to copying and cutting (`copies`), which tells of it. In the other direction a view states the selection of a field, scrolls a part into
 view (`show_by`) and moves the focus (`focus_by`). The element names what it tells in the attribute `data-tells`.
@@ -159,20 +175,23 @@ would move anything else to another place.
 
 ## 5. Layout and styles
 
-The layout model is a subset of CSS, chosen so that every feature has one exact meaning on every target.
+The layout model is a subset of CSS, chosen so that every feature has one exact meaning on every target. A style that
+means what a property of CSS means has its name, with `_` for `-`: `border_radius`, `max_width`, `justify_content`. One with
+another name does something that CSS has no single property for, such as `flow`, `chosen` and `sign`.
 
 | Feature | CSS | Drawn |
 |---|---|---|
 | `flow = .stack` | block layout | as in CSS, without margins |
-| `.row` `.column`, `wraps`, `grows`, `is_rigid` | flexbox | [CSS Flexbox 1, §9](https://www.w3.org/TR/css-flexbox-1/#layout-algorithm) |
-| `.grid`, `columns`, `columns_wide`, `rows_high` | grid with automatic placement | [CSS Grid 1, §8 and §11](https://www.w3.org/TR/css-grid-1/#algo-track-sizing) |
+| `.row` `.column`, `wraps`, `grow`, `is_rigid`, `justify_content`, `align_items`, `align_self` | flexbox | [CSS Flexbox 1, §9](https://www.w3.org/TR/css-flexbox-1/#layout-algorithm) |
+| `.grid`, `columns`, `column_span`, `row_span` | grid with automatic placement | [CSS Grid 1, §8 and §11](https://www.w3.org/TR/css-grid-1/#algo-track-sizing) |
 | `.layers` | one grid cell for all children, each over those before it | the same |
+| `justify_items`, `justify_self` of a grid and of layers | the same | the same |
 | `.shares` with `place_on(.share, …)` | the same, and `position: absolute` with a place and a size in percent | the same, with a line of one pixel between two |
-| `.least` `.most` `.auto`, percentages | `min-content` `max-content` `auto` | [CSS Sizing 3](https://www.w3.org/TR/css-sizing-3/) |
+| `.min_content` `.max_content` `.auto`, percentages | `min-content` `max-content` `auto` | [CSS Sizing 3](https://www.w3.org/TR/css-sizing-3/) |
 | line breaks | the browser | [UAX #14](https://www.unicode.org/reports/tr14/) for the scripts without a dictionary |
-| `overflow = .scrolled` | `overflow: auto` | wheel, keys, and scrolling to the focused part |
-| `hover` `pressed` `chosen` `disabled` | `:hover` `:active` the state attributes `:disabled` | the same order |
-| `Overflow.panned` | `overflow: auto` with room for both scroll bars | both ways, without bars |
+| `overflow = .scroll_y` | `overflow: auto` | wheel, keys, and scrolling to the focused part |
+| `hover` `active` `chosen` `disabled` | `:hover` `:active` the state attributes `:disabled` | the same order |
+| `overflow = .scroll` | `overflow: auto` with room for both scroll bars | both ways, without bars |
 | `place_on` with `Cells` | `position: absolute`, or a least size, in units of `ch` and `lh` | the same grid |
 | `is_overlaid` `sticks` `wave` | invisible text over its picture, `position: sticky`, `text-decoration: wavy` | the same |
 | `sign` `chosen_sign` of a [theme](../src/std/interfaces/signs.puck) | a mask over the color of the text | its lines and areas, sharp at every size |
@@ -182,9 +201,10 @@ The layout model is a subset of CSS, chosen so that every feature has one exact 
 | `arrow_from` of a `summary` | two pictures in the background, whose gray suits light and dark | the same arrow in the quiet color |
 | `ruled` | `box-shadow: inset` | a line of one pixel along the bottom edge, which takes no room |
 | a height in percent of the outermost part | the height of the window | the same |
-| `motion` | `transition`, only without `prefers-reduced-motion` | the same duration |
+| `transition` | `transition`, only without `prefers-reduced-motion` | the same curve, duration and condition, and as in [CSS Transitions 1](https://www.w3.org/TR/css-transitions-1/#reversing) a change that turns around takes only as long back as it came |
+| `animation` with `keyframes` | `animation` and `@keyframes`, under the same condition. `x`, `y`, `scale` and `turn` become one `transform`. | [CSS Animations 1](https://www.w3.org/TR/css-animations-1/), for the part with all that is in it |
 | `wide` `wider` | `@media (width >= …)`, `@container` in a component | the width of the window |
-| `with_mouse` of `wide` and `wider` | `@media (pointer: fine)` | `has_mouse` of the window |
+| `with_mouse` of `wide` and `wider` | `@media (pointer: fine)` | the same, as the window tells it |
 | colors | custom properties with `light-dark()` | the theme; `Styles.within` gives a component the colors around it, as custom properties do by themselves |
 
 All boxes include their padding and border (`border-box`). Lengths are rounded to 1/64 pixel, the unit that Chrome uses.
@@ -202,8 +222,8 @@ mark on a dialog lies over the page, for a page within a page. `Faces.offset` le
 - *Visual reordering* (`order`, reversed rows). Reading order, Tab order and visual order are always the same.
 - *States that change sizes.* A `Look` holds only paint, so nothing moves under the pointer and hover needs no layout.
 - *Selectors.* A class belongs to one part. The generated sheet has no specificity conflicts.
-- *Floats, tables, free absolute positions, writing modes, `calc()`.* `layers` covers overlays, with `own` and
-  `own_down` for where a part stands in them, and `place_on` for a place on the grid of a monospaced font.
+- *Floats, tables, free absolute positions, writing modes, `calc()`.* `layers` covers overlays, with
+  `justify_self` and `align_self` for where a part stands in them, and `place_on` for a place on the grid of a monospaced font.
 
 **Checked at build time** ([`Reviews`](../src/std/interfaces/reviews.puck)). The tool refuses to write a page with a
 control without a name, a field without a label, a missing or second `h1`, a skipped heading level, an unsafe link, text
@@ -231,6 +251,9 @@ a size, a value outside its range, and similar mistakes. [`Reviews`](../src/std/
 |---|---|---|
 | Puck's layout is the browser's | 565 layouts measured in Chrome, from the test data of [Taffy](https://github.com/DioxusLabs/taffy), that use only features listed above. They stay outside the repository. | 563 agree. The other two are named in §9. |
 | Lines break where a browser breaks them | ICU 74 on 2,704 lines of prose and 20,000 random lines of difficult characters | prose: all agree; random: 3 differ, where a currency sign stands before a bracket with a point in it |
+| An animation is where a browser has it | a trial whose seven animations stand at some place of an hour, as a world, a canvas and a page in Chromium 158, and seven timing functions at five times each | 0.15 % of the pixels differ by more than 32 of 255, and the functions by less than 0.0001 |
+| Texts are as on the page | six texts in Inter with many pairs that it kerns, from 12 to 48 pixels high, wrapped and in a field, as a world and as a page in Chromium 158; and the distance of every pair of the 222 characters | 0.11 % of the pixels differ by more than 32 of 255; 49,168 of 49,284 pairs are the same, and the others have a dagger |
+| A world shows what the page shows | the settings example in a window of Linux with a card in software, and its page in Chromium 158: at rest, under the mouse and typed into, at 1, 1.5 and 2 pixels for each of CSS | at most 1 % of the pixels differ by more than 32 of 255, and 0.2 % at 1 and at rest: at the edges of letters and in the controls that a browser draws by itself |
 | Native and WebAssembly draw the same | the world with both kinds of ticks, and the canvas program against the native painter | every pixel is the same |
 | A whole page agrees with the reader's own browser | the comparison page: every part of two pages at 25 widths | runs in the browser that opens it |
 | The layout stays as it was when it agreed with Chrome | 240 generated pages with a recorded sum of all places | all pass |
@@ -275,18 +298,20 @@ Two layouts of 565 differ: the width that a wrapping row with several items asks
 tracks that add up to less than 1 beside a track that the item does not span.
 
 - **Drawn text:** regular and optional bold baked fonts (`--letters` and `--bold-letters`); without a bold cut, bold is
-  thickened synthetically, and emphasis is slanted by the painter. No kerning, ligatures, right-to-left text, combining
+  thickened synthetically, and emphasis is slanted by the painter. Letters are kerned as the font says, as the page with the same file kerns them. No ligatures, right-to-left text, combining
   marks, Thai, or Chinese and Japanese fonts. Pages have all of these.
 - **Drawn images:** PNG images (`Pngs.read`) are drawn with bilinear sampling, rounded corners, borders and opacity
   (`Drawings.Sort.picture`). The three drawn targets use the same baked pixels. The tool reads the first view
   and any additional paths supplied by `--image`. An unlisted image in a later view gets an outline. Worlds lack runtime image loading and read-only GPU textures, so baked
   image pixels sit in `state` beside the font.
 - **Drawn list markers:** pages hide theirs too, so that both agree. An author writes numbers as text.
-- **Worlds:** no hover, because a tick does not know where the pointer is while no button is down. The layout size is
-  fixed at 1280 × 720 and scaled, because a tick does not know the size of the window, and it always shows the colors of
-  the night. A world cannot open a link or load an address: `do.load` fails there at once. The GPU blends in linear
-  light and a browser in sRGB, so the edges of letters differ slightly. A shader reads no constant table of more than 256 numbers, so the font data lies
+- **Worlds:** on Linux without a desktop that answers for its settings, no system says whether the player wants light or dark colors, so they are those of the night there.
+  A world cannot open a link or load an address: `do.load` fails there at once. The GPU blends in linear
+  light and a browser in sRGB. Each mark knows the color under it ([`ink`](../src/std/interfaces/drawings.puck)), so text and what is see-through look as on a page, but
+  not where that is no single color, as over the picture of a game. A shader reads no constant table of more than 256 numbers, so the font data lies
   in the state of the world and each pass that reads it needs snapshots.
+- **Animations:** a press counts where the part has its place and not where it is drawn on its way. A browser moves both.
+  The shadow and the sizes of a part have no keyframes.
 - **Fields that are drawn:** a password shows a star for each byte. No input method on a canvas.
 - **Controls:** no date or color field.
 - **Numbers:** a `u64` or `i64` beyond 2⁵³ is rounded in an event of the page.

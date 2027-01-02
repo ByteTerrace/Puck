@@ -3279,6 +3279,7 @@ positional fn seal(host: Host, node: &State, w: &World) {
         players = &node.players,
         world = w.index,
         held = node.leaving_players(&w),
+        way = node.way_to(w.index),
         p = &p,
         state = state,
         datagrams = if has_received then view_from_pointer([u8], address(received), size(Datagrams.Batch)) else "",
@@ -3675,6 +3676,12 @@ positional fn close_datagrams(host: Host) {
 positional fn shown_by(node: &State, way: u32 in 0..Players.ways) -> u32 in 0..worlds_most {
   let first = &node.players.places[Players.player_in(0, way)]
   return if first.mark != 0 then min(first.world, worlds_most - 1) else node.homes[way]
+}
+
+// On which way the window shows the world [at], or none if it does not.
+positional fn way_to(node: &State, at: u32) -> u32 in 0..Players.ways? {
+  let count = if node.connected.focus.count == 0 then 1 else Players.ways
+  return first(for way in 0u32..Players.ways where way < count and node.shown_by(way) == at)
 }
 
 // Hands on what w asks of the devices of its players.
