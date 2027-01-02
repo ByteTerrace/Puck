@@ -7,13 +7,14 @@
 /// section tells ([ModuleHeads]).
 ///
 /// It is made in three steps, of which [write] takes all. [plan] gives everything that has a number in the module its
-/// number, in the order of the source. [make] writes the code of one function, reads the plan only and can thus run for
-/// any number of functions at once. [join] puts the module together. The bytes hang on nothing but the module of PIR
-/// and the [Order].
+/// number, in the order of the source. [make] writes the code of one function and reads the plan only, so the threads
+/// of a crew take the functions in any order. [join] puts the module together. The bytes hang on nothing but the module
+/// of PIR and the [Order], and not on its crew.
 module WebTarget
 import Arenas
 import BuildCaches
 import CachedCode
+import Crews
 import Depths
 import Edited
 import Evaluator
@@ -64,6 +65,8 @@ export struct Order {
   /// unless the word whose address lies [turn_at] bytes behind it, in which the code counts turns of its own, has moved
   /// since the `u64` behind it was noted: then the count is filled with the one behind that.
   counts: bool = false
+  /// Who writes the functions. Each thread works in memory of its own.
+  crew: Crews.Crew = Crews.Crew()
 }
 
 /// How much of the two stacks of a page a function takes with all that it calls: of the one in memory, where what a
@@ -237,23 +240,85 @@ export positional fn write(
     told.write(no_memory)
     return false
   }
-  let work = stack(Arenas.Arena)
-  if not work.open(by = &by, first = 1 << 22) {
+  let parts: &[Part] = room.zeros(m.functions.count)
+  let many = min(max(order.crew.cores, 1), min(m.functions.count / at_once + 1, Crews.most_hands))
+  let hands: &[u64] = room.zeros(u64(many) * (size(Hand) / 8 + 1))
+  let all = stack(Lists.List(u64))
+  if room.short {
     told.write(no_memory)
     return false
   }
-  work.count_as(u32(Purposes.Purpose.making))
-  let parts: &[Part] = room.zeros(m.functions.count)
-  for k in 0..m.functions.count {
-    work.reset(0)
-    let scratch = stack(Supplies.Supply)
-    scratch.open(&work.source)
-    let part = &parts[k] else { break }
-    make(&p, &m, k, &scratch, &room, &part)
-    if part.refusal != "" or part.short { break }
+  let d = stack(Desk)
+  unsafe { d.plan = view_from_pointer(&[Plan], address(p), 1) }
+  unsafe { d.m = view_from_pointer(&[Pir.Module], address(m), 1) }
+  unsafe { d.by = view_from_pointer(&[Pages.System], address(by), 1) }
+  d.parts = parts
+  let rows = unsafe { view_from_pointer(&[Hand], address(hands), many) }
+  for k in 0..length(rows) {
+    let hand = &rows[k]
+    unsafe { hand.desk = address(d) }
+    unsafe { room.push(&all, u64(address(hand))) }
+  }
+  unsafe { Crews.try_run(order.crew, address(make_some), all.used()) }
+  var is_begun = false
+  for k in 0..length(rows) { is_begun = is_begun or rows[k].is_open }
+  if not is_begun { told.write(no_memory) }
+  let is_joined = is_begun and join(&p, &room, &m, exports, parts, &told, &made)
+  for k in 0..length(rows) {
+    let hand = &rows[k]
+    hand.kept.close()
+  }
+  return is_joined
+}
+
+// What the threads of [write] share. They write [next] and a part each.
+struct Desk {
+  plan: &[Plan]           // Alone in a view, as the next two are.
+  m: &[Pir.Module]
+  by: &[Pages.System]
+  parts: &[Part]
+  next: u32
+}
+
+// What one of them has. What it wrote lies in [kept] until the module is put together. One that had no memory to begin
+// took none of the functions.
+struct Hand { desk: ptr kept: Arenas.Arena is_open: bool }
+
+// How many functions a thread takes at once.
+const at_once: u32 = 16
+
+// Writes some functions after the others until all are taken, or up to one that cannot be written: those in front of it
+// are taken by then, so the first of these in the module is always found.
+unsafe fn make_some(given: ptr) -> u32 {
+  let hand = &view_from_pointer(&[Hand], given, 1)[0]
+  let d = &view_from_pointer(&[Desk], hand.desk, 1)[0]
+  let by = &d.by[0] else { return 0 }
+  let p = &d.plan[0] else { return 0 }
+  let m = &d.m[0] else { return 0 }
+  let work = stack(Arenas.Arena)
+  hand.is_open = hand.kept.open(by = &by, first = 1 << 20) and work.open(by = &by, first = 1 << 22)
+  if hand.is_open {
+    hand.kept.count_as(u32(Purposes.Purpose.making))
+    work.count_as(u32(Purposes.Purpose.making))
+    let keep = stack(Supplies.Supply)
+    keep.open(&hand.kept.source)
+    var goes_on = true
+    while goes_on bound greatest(u32) {
+      let from = atomic_add(u32, address(d.next), at_once)
+      if from >= m.functions.count { break }
+      for row in from..min(sat(from + at_once), m.functions.count) {
+        work.reset(0)
+        let scratch = stack(Supplies.Supply)
+        scratch.open(&work.source)
+        let part = &d.parts[row] else { break }
+        make(&p, &m, row, &scratch, &keep, &part)
+        goes_on = part.refusal == "" and not part.short
+        if not goes_on { break }
+      }
+    }
   }
   work.close()
-  return join(&p, &room, &m, exports, parts, &told, &made)
+  return 0
 }
 
 /// Gives everything of [m] that has a number in the module of WebAssembly its number, in room from [room]. Returns

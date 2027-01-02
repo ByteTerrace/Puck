@@ -12,6 +12,9 @@
 ///   address, and a chain of questions is a `switch`. What a shader reaches keeps both as they are.
 /// - [Verifier.verify_on] says of a program with mistakes in many functions the one of the first that has one, with the
 ///   same words as [Verifier.verify].
+/// - [WebTarget.write] on one thread and on all writes the same module, and [WebModules.holds] says the same of it. Of
+///   the module with two bytes of its code changed, at many places in turn, it says the same words too, and refuses
+///   some. Where many functions cannot be written, both tell the first.
 module ShapeTrials
 import Arenas
 import Commands
@@ -24,6 +27,8 @@ import Shell
 import Supplies
 import Texts
 import Verifier
+import WebModules
+import WebTarget
 
 // How many functions of each kind a program has. Each thread takes some dozens at once, so several get some.
 const many: u32 = 200
@@ -35,6 +40,7 @@ unsafe fn command(start: ptr) -> u32 {
   if not m.open(start = start) { return 1 }
   var is_right = shapes(&m)
   for first in [0u32, 1, 77, many - 1] { if not finds(&m, first) { is_right = false } }
+  if not writes(&m) { is_right = false }
   return if is_right then 0 else 1
 }
 
@@ -132,4 +138,71 @@ positional fn finds(m: &Shell.Shell, wrong: u32) -> bool {
     not by_one and not by_all and words == (all.written() else "") and Texts.find(text = words, part = first) != none,
     ["all threads tell the mistake of the first function that has one: ", words],
   )
+}
+
+// What is told where the functions that call one of this program call one that nobody has, from some on.
+positional fn lacks(m: &Shell.Shell, crew: Crews.Crew) -> [u8] {
+  let source = program(&m, many)
+  let from = Texts.find(text = source, part = "fn @call77(") else 0
+  let text = stack(Texts.Writer(to = m.room.zeros(length(source))))
+  text.write(source[0..from] else "")
+  text.write_replaced(text = source[from..] else "", part = "call @wide", with = "call @gone")
+  let p = stack(Pir.Module)
+  if not read(&m, text.written() else "", &p) { return "" }
+  let made = stack(WebTarget.Made)
+  let told = stack(Texts.Writer(to = stack([u8; 512])))
+  if WebTarget.write(&m.room, &m.system, &p, [], WebTarget.Order(crew = crew), &told, &made) { return "" }
+  return m.room.copy(told.written() else "")
+}
+
+// How many places of a module are changed in turn, each [stride] bytes behind the one before, and with each one that
+// lies [apart] bytes further.
+const places: u32 = 64
+const stride: u64 = 977
+const apart: u64 = 5003
+
+positional fn writes(m: &Shell.Shell) -> bool {
+  let crew = Commands.deep_crew(&m)
+  let p = stack(Pir.Module)
+  let q = stack(Pir.Module)
+  let source = program(&m, many)
+  if not read(&m, source, &p) or not read(&m, source, &q) { return false }
+  let one = stack(WebTarget.Made)
+  let all = stack(WebTarget.Made)
+  let told = stack(Texts.Writer(to = stack([u8; 512])))
+  let first: u32 = Pir.find(of = &p, name = "call0") else 0
+  let shown = WebTarget.numbered(&m.room, stack([first]))
+  let is_written = WebTarget.write(&m.room, &m.system, &p, shown, WebTarget.Order(), &told, &one)
+      and WebTarget.write(&m.room, &m.system, &q, shown, WebTarget.Order(crew = crew), &told, &all)
+  if not hold(&m, is_written, ["a module is written: ", Texts.shortened(w = &told)]) { return false }
+  let is_same = hold(&m, one.bytes == all.bytes, ["all threads write the module that one writes"])
+  let words = judged(&m, one.bytes, &p, Crews.Crew())
+  let is_taken = hold(&m, words == "" and judged(&m, one.bytes, &p, crew) == "", ["and find it right: ", words])
+  var refused: u32 = 0
+  var is_told = true
+  for k in 0..places {
+    // Behind the middle lies code alone.
+    let at = length(one.bytes) / 2 + u64(k) * stride % (length(one.bytes) / 4 + 1)
+    one.bytes[at] = (one.bytes[at] else 0) ^ 1 else { break }
+    one.bytes[at + apart] = (one.bytes[at + apart] else 0) ^ 1 else { break }
+    let by_one = judged(&m, one.bytes, &p, Crews.Crew())
+    if by_one != "" { wrap(refused += 1) }
+    if by_one != judged(&m, one.bytes, &p, crew) { is_told = false }
+    one.bytes[at] = (one.bytes[at] else 0) ^ 1 else { break }
+    one.bytes[at + apart] = (one.bytes[at + apart] else 0) ^ 1 else { break }
+  }
+  let number: [u8] = m.room.decimal(refused)
+  let lack = lacks(&m, Crews.Crew())
+  let is_first = lack == lacks(&m, crew) and Texts.find(text = lack, part = "`@call77`") != none
+  return hold(&m, is_first, ["all threads tell the first function that cannot be written: ", lack])
+      and hold(&m, is_told and refused != 0, ["all threads tell what one tells of a wrong module, for ", number])
+      and is_same
+      and is_taken
+}
+
+// What is said of the module [bytes], which was written of [of], or nothing where it is right.
+positional fn judged(m: &Shell.Shell, bytes: [u8], of: &Pir.Module, crew: Crews.Crew) -> [u8] {
+  let told = stack(Texts.Writer(to = stack([u8; 512])))
+  if WebModules.holds(&m.system, crew, bytes, 1, &of, [], &told) { return "" }
+  return m.room.copy(told.written() else "")
 }

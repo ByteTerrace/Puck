@@ -42,7 +42,6 @@ export struct Function {
   depth: u32 = 0
   counted: bool = false
   calls: u64 = 0
-  asked: bool = false  // Whether anything calls it, if it is one of [WebLanes].
 }
 
 // Where the way through the code goes on.
@@ -119,6 +118,7 @@ export struct Work {
   twins: [WebHelps.Help]
   twin_names: Indexes.Index
   first_twin: u32
+  asked: &[bool]       /// By function, whether anything calls it, for those of [WebLanes].
   need: u32            // The bytes of its constants and cells, and those of its stack.
   stack: u32
   starts: [u32]        // Where in the constants each table and each cell begins, in order,
@@ -1151,6 +1151,9 @@ positional fn take_step(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WebRu
   }
 }
 
+/// Notes that something calls the function [at].
+export positional fn ask(w: &Work, at: u32) { w.asked[at] = true else { return } }
+
 positional fn call(w: &Work, c: &Edited.Code, n: &WebRules.Next) {
   let own = w.functions.get(clamp(n.number)) else Function()
   w.must(n.number < w.functions.count, "a call targets a missing function")
@@ -1170,9 +1173,7 @@ positional fn call(w: &Work, c: &Edited.Code, n: &WebRules.Next) {
     w.call_shape(&c, body.shape, Pir.Step(op = .call, symbol = body.name), nowhere, body.stacks)
     return
   }
-  if n.number >= w.first_twin and w.first_twin != 0 {
-    if let one = &w.functions.used()[n.number] { one.asked = true }
-  }
+  if n.number >= w.first_twin and w.first_twin != 0 { w.ask(clamp(n.number)) }
   w.call_shape(&c, own.shape, Pir.Step(op = .call, symbol = own.name), nowhere, own.stacks)
 }
 
@@ -1204,11 +1205,12 @@ positional fn use_local(w: &Work, c: &Edited.Code, n: &WebRules.Next) {
 // The symbol of the function of [WebLanes] with this name.
 positional fn twin(w: &Work, name: [u8]) -> u32 {
   let at = WebHelps.place(w.twins, &w.twin_names, name)
-  let own = &w.functions.used()[sat(w.first_twin + at)] else {
+  let row: u32 = clamp(u64(w.first_twin) + at)
+  let own = w.functions.get(row) else {
     w.refuse("a vector instruction has no scalar equivalent")
     return 0
   }
-  own.asked = true
+  w.ask(row)
   return own.name
 }
 
@@ -1407,7 +1409,8 @@ positional fn read_locals(room: &Supplies.Supply, b: &Readers.Reader, takes: [u8
   }
 }
 
-// Reads the function [at] and puts it behind those of [m], whose rows lie in memory of [room].
+/// Reads the function [at] and puts it behind those of [m], whose rows lie in memory of [room], where
+/// [Work.only_judges] does not say otherwise. Of what [w] has of the module it writes [Work.asked] alone.
 export positional fn read_function(
   w: &Work,
   room: &Supplies.Supply,

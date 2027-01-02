@@ -653,9 +653,12 @@ positional fn made(h: &Making, order: Order) -> bool {
   Traces.phase(order.crew.trace, "verify the passes")
   if not verified(&h, order.crew, &told) { return false }
   // The web takes its structs as they are, so what comes behind that for a processor comes here.
-  if row.way == .module and not shaped(&h, "", false, order.crew, &told) { return false }
+  if row.way == .module {
+    Traces.phase(order.crew.trace, "jumps")
+    if not shaped(&h, "", false, order.crew, &told) { return false }
+  }
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
-  if row.way == .module { return web(&h, &origins, asked.root, begins(order), &told) }
+  if row.way == .module { return web(&h, &origins, asked.root, begins(order), order.crew, &told) }
   if row.way == .none { return refuse(&h, "this target does not support code generation") }
   if not h.press.open(order.target, order.system, h.is_polished, order.crew, &by) {
     return refuse(&h, no_memory)
@@ -1422,7 +1425,15 @@ positional fn count_list(h: &Making, what: [u8], each: u64, before: u32, behind:
 }
 
 // The page calls what it finds under the name `entry`: the function [start] of the steps.
-positional fn web(h: &Making, origins: &Inspecting.Origins, root: u32, start: [u8], told: &Texts.Writer) -> bool {
+positional fn web(
+  h: &Making,
+  origins: &Inspecting.Origins,
+  root: u32,
+  start: [u8],
+  crew: Crews.Crew,
+  told: &Texts.Writer,
+) -> bool {
+  Traces.phase(crew.trace, "what the page calls")
   let by = &system(&h)[0]
   let m = &h.steps
   if not Inspecting.web(&h.program, &origins, &h.versions, &m, &by) { return false }
@@ -1457,9 +1468,14 @@ positional fn web(h: &Making, origins: &Inspecting.Origins, root: u32, start: [u
   h.again.rows.open(&h.kept.source)
   if not Merged.keep_shared(&h.again, &m, roots.used(), false) { return refuse(&h, no_memory) }
   let made = stack(WebTarget.Made)
-  let is_written = WebTarget.write(&h.room, &by, &m, exports.used(), WebTarget.Order(), &told, &made)
-      and WebModules.holds(&by, made.bytes, exports.count, &m, WebTarget.ranges(&h.room, &made, &m), &told)
-  if not is_written { return said(&h, "", &told) }
+  Traces.phase(crew.trace, "write the module")
+  if not WebTarget.write(&h.room, &by, &m, exports.used(), WebTarget.Order(crew = crew), &told, &made) {
+    return said(&h, "", &told)
+  }
+  Traces.phase(crew.trace, "read the module back")
+  if not WebModules.holds(&by, crew, made.bytes, exports.count, &m, WebTarget.ranges(&h.room, &made, &m), &told) {
+    return said(&h, "", &told)
+  }
   if not OwnCode.fill_page(&m, made.tables_at, made.constants_at, &made.bytes) {
     return refuse(&h, "puckc bug writing the digest. Report with the smallest failing program")
   }
