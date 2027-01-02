@@ -361,20 +361,35 @@ positional fn head_of(m: &Program.Program, channel: [u8], to: &Kept) -> Found {
   return not_whole(head, "the manifest that it names is damaged")
 }
 
-const wait_mark: [u8] = "wait="
-
 // The seconds of `Prefer: wait=N`, at most [most_wait].
 positional fn wait_of(h: &HttpConnections.Head) -> u64 in 0..=most_wait {
-  let prefer = h.header("Prefer") else ""
-  let at = Texts.find(text = prefer, part = wait_mark) else { return 0 }
-  let r = stack(Texts.Cursor(rest = prefer))
-  let _ = r.read_bytes(at + length(wait_mark))
-  var n: u64 in 0..=most_wait = 0
-  for c in r.rest {
-    if not Texts.is_digit(c = c) { break }
-    n = min(sat(sat(n * 10) + sat(c - '0')), most_wait)
+  return seconds_of(h.header("Prefer") else "")
+}
+
+// The seconds that the first preference `wait` of [prefer] asks for (RFC 7240), at most [most_wait], and 0 if none
+// does.
+positional fn seconds_of(prefer: [u8]) -> u64 in 0..=most_wait {
+  let all = stack(Texts.Cursor(rest = prefer))
+  while all.rest != "" bound greatest(u32) {
+    // What stands behind a `;` is a parameter of the preference, and no preference.
+    let one = stack(Texts.Cursor(rest = Texts.nth_part(all.read_part(','), ';', 0)))
+    let name = one.read_until('=') else { continue }
+    if not Texts.is_same_word(a = Texts.trimmed(name), b = "wait") { continue }
+    var n: u64 in 0..=most_wait = 0
+    for c in Texts.trimmed(one.rest) {
+      if not Texts.is_digit(c = c) { break }
+      n = min(sat(sat(n * 10) + sat(c - '0')), most_wait)
+    }
+    return n
   }
-  return n
+  return 0
+}
+
+example {
+  seconds_of("wait=5") == 5 and seconds_of("respond-async, wait=7") == 7 and seconds_of("Wait=3;x=1 , a") == 3
+  seconds_of("wait=100000") == most_wait and seconds_of("") == 0 and seconds_of("wait=") == 0
+  // Neither another preference that ends in the word nor a parameter of one asks for a wait.
+  seconds_of("nowait=5") == 0 and seconds_of("handling=lenient; wait=5") == 0
 }
 
 // Waits for news after [seen] until [until]. Returns false if it is that late already.
