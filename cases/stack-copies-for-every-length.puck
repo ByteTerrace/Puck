@@ -1,0 +1,115 @@
+/// `stack(x)` copies an array whose length is a number that the function leaves open, as it copies one of four: the
+/// length is known to the type, and each number has code of its own. A struct given for an open type is copied as any
+/// struct is.
+// puckc check --platform web --passes
+module StackCopiesForEveryLength
+
+struct Rows { of: [u8; N] count: u32 = 0 } where N in 2..=64
+struct Pair { low: u32 = 1 high: u32 = 2 }
+struct Held { text: &[u32] count: u32 = 0 }
+
+// A parameter that can be written, of any length.
+fn writable(x: &[u32; N]) -> bool where N in 1..=8 {
+  let first = x[0]
+  let last = x[N - 1]
+  let own = stack(x)
+  own[0] = ~first
+  x[N - 1] = ~last
+  return length(own) == N and (N == 1 or (x[0] == first and own[N - 1] == last)) and own[0] == ~first
+}
+
+// One that is only read, of elements of any type.
+fn read_only(x: [T; N], through: &[T; N], other: T) -> bool where T in any, N in 1..=8 {
+  let first = x[0]
+  let was = x[N - 1]
+  let own = stack(x)
+  through[N - 1] = other
+  let copied = own[N - 1]
+  own[0] = other
+  return length(own) == N and copied == was and x[N - 1] == other and (N == 1 or x[0] == first)
+}
+
+// A member, whose struct says the length.
+fn member(rows: &Rows(N)) -> bool where N in 2..=64 {
+  let first = rows.of[0]
+  let last = rows.of[N - 1]
+  let own = stack(rows.of)
+  own[0] = ~first
+  rows.of[N - 1] = ~last
+  return length(own) == N and rows.of[0] == first and own[N - 1] == last and own[0] == ~first
+}
+
+// An array of the frame with so many elements.
+fn local(x: &[u32; N]) -> bool where N in 1..=8 {
+  let room = stack([u32; N])
+  room[0] = x[0]
+  let own = stack(room)
+  own[0] = ~x[0]
+  let copied = own[N - 1]
+  room[N - 1] = wrap(x[0] + 7)
+  return length(own) == N and own[0] == ~x[0] and room[N - 1] == wrap(x[0] + 7) and own[N - 1] == copied
+}
+
+// An array of structs whose own length is left open.
+fn structs(all: &[Rows(N); 2]) -> bool where N in 2..=64 {
+  let own = stack(all)
+  own[1].of[0] = ~all[1].of[0]
+  all[0].count = ~all[0].count
+  return own[1].of[0] != all[1].of[0] and own[0].count != all[0].count and own[0].of[N - 1] == all[0].of[N - 1]
+}
+
+// A value of an open type: the room holds it, and what is written there changes no other.
+fn kept(x: T, other: T) -> bool where T in any {
+  let own = stack(x)
+  let was = own
+  own = other
+  return was == x and own == other
+}
+
+// The same of a type that holds a view, which only moves.
+fn moved(x: T) -> T where T in any {
+  let own = stack(x)
+  return own
+}
+
+property(a: u32, b: u32, c: u32) {
+  writable(x = stack([a]))
+  writable(x = stack([a, b]))
+  writable(x = stack([a, b, c, a, b, c, a, b]))
+  local(x = stack([a]))
+  local(x = stack([a, b, c]))
+}
+
+property(a: u32, b: u32, c: u32) {
+  let one = stack([a])
+  read_only(x = one, through = one, other = b)
+  let three = stack([a, b, c])
+  read_only(x = three, through = three, other = ~c)
+  let pairs = stack([Pair(low = a, high = b), Pair(low = c, high = a)])
+  read_only(x = pairs, through = pairs, other = Pair(low = b, high = c))
+}
+
+property(a: u8, b: u8) {
+  let two = stack(Rows(2))
+  two.of[0] = a
+  two.of[1] = b
+  member(rows = &two)
+  let many = stack(Rows(64))
+  many.of[0] = a
+  many.of[63] = b
+  member(rows = &many)
+  let all = stack([Rows(3); 2])
+  all[1].of[0] = a
+  all[0].of[2] = b
+  structs(all = &all)
+}
+
+property(a: u32, b: u32) {
+  kept(x = a, other = b)
+  kept(x = Pair(low = a, high = b), other = Pair(low = b, high = a))
+  // A view that is a member of the struct shows the same elements in the copy.
+  let numbers = stack([a, b])
+  let held = moved(x = Held(text = numbers, count = 2))
+  held.text[0] = ~a else { return false }
+  numbers[0] == ~a and held.count == 2
+}

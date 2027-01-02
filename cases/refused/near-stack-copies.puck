@@ -1,0 +1,161 @@
+// `stack(x)` gives new memory with a copy of `x`. Where it cannot, it is refused, and never gives room for a view in
+// place of the elements. What holds for a struct that is copied holds for the elements of an array. Each module is a
+// program of its own, and has to be refused.
+
+// ---- A view of any length
+
+module ReadOfAnyLength
+fn first(x: [u32]) -> u32 {
+  // says T011 no edit "`x` is a view of any length", "stack([u32; n])", "Views.copy_items(to = &room, from = x)"
+  let own = stack(x)
+  return own[0] else 0
+}
+module WrittenOfAnyLength
+fn first(x: &[u32]) -> u32 {
+  let own = stack(x)  // says T011 "`x` is a view of any length"
+  return own[0] else 0
+}
+module RoomByACount
+fn first(count: u32 in 1..=8) -> u32 {
+  let room = stack([u32; count])
+  let own = stack(room)  // says T011 "`room` is a view of any length"
+  return own[0] else 0
+}
+module PartByANumber
+fn first(x: [u32; 8], count: u64 in 1..=8) -> u32 {
+  let own = stack(x[0..count])  // says T011 "`x[0..count]` is a view of any length"
+  return own[0] else 0
+}
+module GivenByACall
+fn same(x: &[u32]) -> &[u32] { return x }
+fn first(x: &[u32; 4]) -> u32 {
+  let own = stack(same(x = x))  // says T011 "`same(x = x)` is a view of any length"
+  return own[0] else 0
+}
+module MemberOfAnyLength
+struct Held { text: [u8] }
+fn first(of: &Held) -> u8 {
+  let own = stack(of.text)  // says T011 "`of.text` is a view of any length"
+  return own[0] else 0
+}
+
+// ---- A view for an open type
+
+module ViewForAnOpenType
+fn kept(x: T) -> T where T in any {
+  let own = stack(x)
+  return own
+}
+fn first(x: &[u32]) -> u64 {
+  return length(kept(x = x))  // says T011 no edit "`stack` copies a `T` behind this call"
+}
+module ViewHandedOn
+fn kept(x: T) -> T where T in any {
+  let own = stack(x)
+  return own
+}
+fn handed(x: T) -> T where T in any { return kept(x = x) }
+fn first(x: [u8]) -> u64 {
+  return length(handed(x = x))  // says T011 "`stack` copies a `T` behind this call"
+}
+
+// ---- What is not copied
+
+module People
+struct Unit { hp: u32 = 1 }
+struct Camp { gold: u32 = 0 army: [Unit; ..=8] }
+fn gold(all: &[Camp; 2]) -> u32 {
+  let own = stack(all)  // says T048 "A value containing a population cannot be copied"
+  return own[0].gold
+}
+module PeopleOfAState
+struct Unit { hp: u32 = 1 }
+struct Camp { gold: u32 = 0 army: [Unit; ..=8] }
+state { camps: [Camp; 2] gold: u32 = 0 }
+tick {
+  let own = stack(camps)  // says T048
+  gold = own[0].gold
+}
+module Questions
+export state { n: u32 = 0 }
+export fn cast(own: &State, who: asker in 0..4) -> u32 { return who }
+input nets: [cast; 2]
+tick {
+  let own = stack(nets)  // says T011 "A question belongs to its input"
+  n = 1
+}
+module Functions
+struct Pair { low: u32 = 1 high: u32 = 2 }
+fn walk(m: &Pair) { m.low = 2 }
+fn fire(m: &Pair) { m.high = 3 }
+const actions: [fn(m: &Pair); 2] = [walk, fire]
+fn first() -> u32 {
+  let own = stack(actions)  // says T045
+  return 0
+}
+module ByAnEnum
+enum Op { add sub }
+const weights: [u32; Op] = [add = 1, sub = 2]
+fn first() -> u32 {
+  let own = stack(weights)  // says T011 "Table `weights` cannot form a view"
+  return own[0]
+}
+
+// ---- Views that are only read
+
+module ViewsOnlyRead
+fn first(all: [&[u32]; 2]) -> u32 {
+  let own = stack(all)  // says N011 "the views in `all`, which is only read here"
+  own[0][0] = 7 else { return 0 }
+  return 1
+}
+module StructsOnlyRead
+struct Held { text: &[u32] count: u32 = 0 }
+fn first(all: [Held; 2]) -> u32 {
+  let own = stack(all)  // says N011 "the views in `all`, which is only read here"
+  own[0].text[0] = 7 else { return 0 }
+  return 1
+}
+
+// ---- Room of a frame
+
+module TooLarge
+struct Big { all: [u8; 2000000] }
+fn count(of: &Big) -> u64 {
+  let own = stack(of.all)  // says R008 "may exceed 1048576 bytes"
+  return length(own)
+}
+module TooLargeForSomeLength
+fn count(x: [u64; N]) -> u64 where N in 1..=200000 {
+  let own = stack(x)  // says R008 "At most 131072 elements fit"
+  return length(own)
+}
+module Returned
+fn copy(x: &[u32; 4]) -> &[u32] {
+  return stack(x)  // says E011 "The result may contain a view of a local buffer"
+}
+module KeptPastItsFrame
+struct Kept { all: &[u32] }
+fn keep(to: &Kept, x: &[u32; 4]) {
+  to.all = stack(x)  // says E011
+}
+
+// ---- Secrets and shaders
+
+module SecretsLeft
+// says SEC04 "A secret flows into a result"
+fn first(key: [secret u8; 4]) -> u8 {
+  let own = stack(key)
+  return own[0]
+}
+module InAShader
+const shades: [float32; 3] = [1.0, 2.0, 3.0]
+fn shade(i: u32 in 0..3) -> float32 {
+  let own = stack(shades)
+  return own[i]
+}
+pass lamps: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  fragment -> color0 { (shade(i = 1), 0, 0, 1) }  // says E003 placeholder "memory of `stack`"
+  draw 3
+}

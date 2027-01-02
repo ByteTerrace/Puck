@@ -336,13 +336,7 @@ export positional fn fill(
   if found.is == .place
       and (found.type == to.type or (c.older != 0 and Successors.are_same(&c.s, found.type, to.type))) {
     if c.s.row(to.type).traits & .peopled != .none and not is_copied_whole(&c, to.type) {
-      c.s.tell(
-        .T048,
-        node,
-        "A value containing a population cannot be copied\nhelp: Access the members in place.",
-        "",
-        "",
-      )
+      Settling.no_copy_of_people(&c, node)
       return
     }
     // Keeping asks and tells nothing for what says nothing of its fields.

@@ -761,8 +761,9 @@ let low = Views.partition_point(items = keys, before = (it) { it < key })
   So [a list of optionals](../cases/optional-elements.puck) distinguishes a missing index from a stored `none`.
 - Views and structs holding them work when the function only moves values,
   as in `Lists.List([u8])`. Comparing or hashing such a `T`, even through a
-  callee, would compare addresses (`T011`). `rank` in a function binds its callers in the same way. Stored views must outlive the
-  [storage](#proofs-and-lifetimes).
+  callee, would compare addresses (`T011`). `rank` in a function binds its callers in the same way. So does
+  [`stack(x)`](#access) of a `T`: of a view it would copy the address and the length, and not the elements (`T011`).
+  Stored views must outlive the [storage](#proofs-and-lifetimes).
 - Infer `T` from container elements, then values, then the expected result.
   Bare numbers and `none` supply no type. In `list.push(none)` the list supplies it. A result-only `T` needs a typed destination
   such as `let x: &[Part] = w.zeros(n)` (`T041`).
@@ -836,8 +837,8 @@ state { orders: Queue(Order, 32) }
 - Arguments determine `N` by the lengths and limits in their types, then the expected result (`T041`). A number outside
   its range is refused at the call (`R015`), also one that the caller has left open itself.
 - An array whose length is left open is written one element at a time (`T049`): no copy, no fill and no constructor.
-  `==` compares two of them as it does any others. A `u32 in 0..N?` is a result or a member, and code that leaves `N`
-  open keeps a `u32?` in its place (`T049`).
+  `==` compares two of them as it does any others, and [`stack(x)`](#access) makes a copy of one in the frame. A
+  `u32 in 0..N?` is a result or a member, and code that leaves `N` open keeps a `u32?` in its place (`T049`).
 - A property stands for `N = 100`, or the nearest number that is allowed. Each number has code of its
   own.
 
@@ -1810,6 +1811,20 @@ with its backing integer. It supports `| & ^ ~` within the type.
 - `stack(value)` allocates and initializes a struct or list, even without
   defaults. `stack([a, b])` gives a writable `&[T; 2]`. Context can supply
   the element type, as in `let counts: &[u64] = stack([1, 2])`.
+- `stack(x)` of a value `x` is new memory with a copy of `x`, which nobody else has: what is written to the
+  one is not written to the other. Of a struct that is the struct. Of an array it is all of its elements, as a writable
+  `&[T; N]`, also where `x` is only read: [a parameter `[T; N]` or `&[T; N]`, an array that `stack` made, an array
+  member, an array in an array and a constant](../cases/stack-copies-an-array.puck), also where `N` is
+  [a number that the function leaves open](../cases/stack-copies-for-every-length.puck). The length is known where the
+  type of `x` says it, where `x` is all of an array that `stack` made, and where it is a number in the code, as that of
+  a text and of `x[1..3]`. A view of any other length is [refused](../cases/refused/near-stack-copies.puck) (`T011`),
+  since room for a view would hold its address and its length, and the elements would stay those of `x`. Make room for
+  the most that it shows and copy into it: `let room = stack([u32; 16])`, then
+  `Views.copy_items(to = &room, from = x) else { return }`. A view that is a member of a copied struct, or an element
+  of a copied array or of a list, is copied as the view that it is, and
+  [shows the same elements as before](../cases/a-stack-copy-stands-apart.puck). Elements that hold a writable view are
+  not copied from an `x` that is only read (`N011`), and none that hold a population (`T048`), a question or a function.
+  A constant table by an enum forms no view, and so no copy.
 - For a read-only view use a list directly, as in `let items: [i64] = [5, 1, 4]`,
   `total(of = [a, 2, b])` or `Part(key = key, was = ["then", "before"])`. Elements determine an
   open `T` and evaluate in order in caller storage. Constant numbers may

@@ -1,0 +1,5 @@
+module M
+fn f(v: [u32]) -> u32 {
+  let room = stack(v)  // says T011
+  return room[0] else 0
+}
