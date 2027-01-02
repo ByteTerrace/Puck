@@ -11,7 +11,6 @@ import Pkm
 import Plan
 import Pool
 import Readers
-import Release
 import Team
 import Terminal
 import Texts
@@ -83,7 +82,7 @@ fn check(plan: &Plan.Plan, entries: &[Entry]) -> HostTables.Refusal {
     let refused = Pkm.read(file = e.file, image = &e.image)
     if refused != .none { return refused }
     // Code for ISA 2 under another number would run on a processor without it.
-    if e.image.isa != next.isa or e.image.arm64 != (Release.processor() == .arm64) { return .header }
+    if e.image.isa != next.isa or e.image.arm64 == Cpu.is_there() { return .header }
     if e.image.needs_node and not plan.node { return .node_effect }
     if not e.paired(plan.codes) { return .slot }
   }
