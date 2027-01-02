@@ -116,7 +116,7 @@ async function editor_visit() {
 async function compiler_visit() {
   const path = '/src/puckc/commandline.puck', was = 'List commands or show the options of one.';
   const helps = async text => {
-    await look(`[...document.querySelectorAll('button')].find(one => one.textContent === 'Console').click()`);
+    await look(`[...document.querySelectorAll('button.pane')].find(one => one.textContent === 'Console').click()`);
     await until('the console', () => look(`!!document.querySelector('[aria-label="Compiler command"]')`));
     // What a command says is dropped once a world begins, so it is asked again.
     await until(text, async () => {
