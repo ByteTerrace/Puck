@@ -835,6 +835,8 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
     v.how[at] = how else { break }
   }
   if v.left == 0 { return }
+  // A binding in any of these decides for every source, so each is read, with what it binds.
+  mark(v.settings.used(), v.reached)
   // All that the code of what is reached leads to is reached with it.
   spread(&m, &v, v.reached)
   // What the others learned of the types of these counts here too. The store has it, so nobody reads them for it: each
