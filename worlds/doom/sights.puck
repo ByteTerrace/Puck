@@ -6,6 +6,8 @@ import Fixeds
 import Games
 import Reach
 
+const open_most: u32 = 256  // of the nodes one inside another
+
 // The line of sight, and how far up and down it can still go.
 struct Look {
   way: Games.Way = Games.Way()
@@ -60,15 +62,37 @@ positional fn crosses_part(g: &Games.Game, look: &Look, at: u32) -> bool {
   return true
 }
 
-positional fn crosses(g: &Games.Game, look: &Look, at: u32 in 0..=65535) -> bool depth 256 bound 65536 {
-  if at & 0x8000 != 0 { return crosses_part(&g, &look, if at == 65535 then 0 else at & 0x7FFF) }
-  let n = &g.nodes[at & (Games.nodes_most - 1)]
-  let own = Games.Way(x = n.x, y = n.y, dx = n.dx, dy = n.dy)
-  let near = side(look.way.x, look.way.y, own) & 1
-  if not crosses(&g, &look, n.child[near]) { return false }
-  if near == side(look.to_x, look.to_y, own) { return true }
-  return crosses(&g, &look, n.child[near ^ 1])
+// Goes through the parts of the map that the sight crosses, the nearest first, from the node [from]. It keeps the nodes
+// whose far side is still to be looked at itself, since calls that are open would take a hundred times the stack.
+positional fn crosses(g: &Games.Game, look: &Look, from: u32 in 0..=65535) -> bool {
+  let open = stack([u16; open_most])
+  var count: u32 in 0..=open_most = 0
+  var at: u32 in 0..=65535 = from
+  while true bound 65536 else { fault("the nodes of this map go round") } {
+    if at & 0x8000 == 0 {
+      if count >= open_most { fault("the nodes of this map are too deep") }
+      let n = &g.nodes[at & (Games.nodes_most - 1)]
+      open[count] = u16(at)
+      count += 1
+      at = n.child[side(look.way.x, look.way.y, way_of(n)) & 1]
+      continue
+    }
+    if not crosses_part(&g, &look, if at == 65535 then 0 else at & 0x7FFF) { return false }
+    // Back to the last node that the sight crosses. Where it ends on the near side there is nothing behind.
+    var goes_on = false
+    while count > 0 and not goes_on bound open_most else { break } {
+      count -= 1
+      let n = &g.nodes[open[count] & (Games.nodes_most - 1)]
+      let near = side(look.way.x, look.way.y, way_of(n)) & 1
+      if near == side(look.to_x, look.to_y, way_of(n)) { continue }
+      at = n.child[near ^ 1]
+      goes_on = true
+    }
+    if not goes_on { return true }
+  }
+  return true
 }
+positional fn way_of(n: Games.Node) -> Games.Way { return Games.Way(x = n.x, y = n.y, dx = n.dx, dy = n.dy) }
 
 /// Whether [from] can see [to]: no line between them leaves too little open.
 export positional fn sees(g: &Games.Game, from: &Games.Thing, to: &Games.Thing) -> bool {

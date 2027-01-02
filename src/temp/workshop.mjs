@@ -13,7 +13,6 @@ const paths = execFileSync('git', ['ls-files', '-z', '--', 'bootstrap/seed', 'ex
 const worlds = [
   ['n64/000', 'rogue', 'games.puck'],
   ['gcn/000/play', 'pikmin', 'ventures.puck'],
-  ['pc/000', 'doom', 'doom.puck'],
 ];
 mkdirSync('out', { recursive: true });
 const root = mkdtempSync('out/workshop-');

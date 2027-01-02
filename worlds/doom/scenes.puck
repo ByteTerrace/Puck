@@ -93,7 +93,7 @@ export positional fn size_view(v: &View, blocks: i32, low: bool) {
 
 // A floor or a ceiling: the columns where it is seen, and from where to where in each. A place more on both sides is
 // for the end.
-struct Plane {
+export struct Plane {
   height: i32 = 0
   flat: u16 = 0
   light: i32 = 0
@@ -141,6 +141,9 @@ const fuzzy: u8 = 255
 
 struct Range { first: i32 = 0 last: i32 = 0 }
 
+/// The floors and ceilings of a frame, for which the stack has no room. They say nothing from one frame to the next.
+export struct Flats { planes: [Plane; planes_most] }
+
 // All that a frame needs while it is drawn.
 struct Scene {
   files: Wads.Files
@@ -157,7 +160,6 @@ struct Scene {
   exact: bool = false          // whether it draws as the released source: floors with all bits of a place, and a line for some walls
   fuzz: u32 in 0..50 = 0
   time: i32 = 0
-  planes: [Plane; planes_most]
   plane_count: u32 in 0..=planes_most = 0
   floor: u32 in 0..=planes_most = planes_most      // that of the sector, or none
   ceiling: u32 in 0..=planes_most = planes_most
@@ -408,58 +410,67 @@ positional fn joined(x: i32, y: i32) -> u32 {
   return ((a << 10) & 0xFFFF0000) | ((b >> 6) & 0xFFFF)
 }
 
-positional fn find_plane(g: &Games.Game, s: &Scene, height: i32, flat: u16, light: i32) -> u32 in 0..=planes_most {
+positional fn find_plane(
+  g: &Games.Game,
+  s: &Scene,
+  flats: &Flats,
+  height: i32,
+  flat: u16,
+  light: i32,
+) -> u32 in 0..=planes_most {
   let sky = flat == g.catalog.sky_flat
   let own_height = if sky then 0 else height
   let own_light = if sky then 0 else light
   for i in 0..s.plane_count {
-    let p = &s.planes[i]
+    let p = &flats.planes[i]
     if p.height == own_height and p.flat == flat and p.light == own_light { return i }
   }
-  return new_plane(&s, own_height, flat, own_light)
+  return new_plane(&s, &flats, own_height, flat, own_light)
 }
-positional fn new_plane(s: &Scene, height: i32, flat: u16, light: i32) -> u32 in 0..=planes_most {
+positional fn new_plane(s: &Scene, flats: &Flats, height: i32, flat: u16, light: i32) -> u32 in 0..=planes_most {
   let at = s.plane_count
   if at >= planes_most { return planes_most }
   s.plane_count = at + 1
-  let p = &s.planes[at]
+  let p = &flats.planes[at]
   p.height = height
   p.flat = flat
   p.light = light
   p.least = 320
   p.most = -1
   p.top = 255
+  p.bottom = 0
   return at
 }
 
 // The plane [of] for the columns from [first] to [last], or a new one like it if it is seen in one of them already.
 positional fn stretch_plane(
   s: &Scene,
+  flats: &Flats,
   of: u32 in 0..=planes_most,
   first: i32 in 0..320,
   last: i32 in 0..320,
 ) -> u32 in 0..=planes_most {
   if of >= planes_most { return of }
-  let p = &s.planes[of]
+  let p = &flats.planes[of]
   let taken = any(for x in max(first, p.least)..=min(last, p.most) where p.top[x + 1] != 255)
   if not taken {
     p.least = min(first, p.least)
     p.most = max(last, p.most)
     return of
   }
-  let new = new_plane(&s, p.height, p.flat, p.light)
+  let new = new_plane(&s, &flats, p.height, p.flat, p.light)
   if new < planes_most {
-    s.planes[new].least = first
-    s.planes[new].most = last
+    flats.planes[new].least = first
+    flats.planes[new].most = last
   }
   return new
 }
 
-positional fn draw_planes(g: &Games.Game, v: &View, s: &Scene) {
+positional fn draw_planes(g: &Games.Game, v: &View, s: &Scene, flats: &Flats) {
   let room = stack([u8; 128])
   let starts = stack([i32; 256])
   for i in 0..s.plane_count {
-    let p = &s.planes[i]
+    let p = &flats.planes[i]
     if p.least > p.most { continue }
     if p.flat == g.catalog.sky_flat {
       let wide = max(v.wide, 1)
@@ -579,6 +590,7 @@ positional fn store_wall(
   g: &Games.Game,
   v: &View,
   s: &Scene,
+  flats: &Flats,
   at: u32 in 0..Games.segs_most,
   first: i32,
   last: i32,
@@ -699,9 +711,9 @@ positional fn store_wall(
       r.low_step = wrap(-Fixeds.mul(r.step, low >> 4))
     }
   }
-  if r.marks_ceiling { s.ceiling = stretch_plane(&s, s.ceiling, first, last) }
-  if r.marks_floor { s.floor = stretch_plane(&s, s.floor, first, last) }
-  draw_wall(&g, &v, &s, &r, first, last, w.masked)
+  if r.marks_ceiling { s.ceiling = stretch_plane(&s, &flats, s.ceiling, first, last) }
+  if r.marks_floor { s.floor = stretch_plane(&s, &flats, s.floor, first, last) }
+  draw_wall(&g, &v, &s, &flats, &r, first, last, w.masked)
   if (w.hides & 2 != 0 or r.masked) and w.top_clip == no_opening { w.top_clip = keep_clip(&s, false, first, last) }
   if (w.hides & 1 != 0 or r.masked) and w.bottom_clip == no_opening { w.bottom_clip = keep_clip(&s, true, first, last) }
   if r.masked and w.hides & 2 == 0 {
@@ -737,6 +749,7 @@ positional fn draw_wall(
   g: &Games.Game,
   v: &View,
   s: &Scene,
+  flats: &Flats,
   r: &Run,
   first: i32 in 0..320,
   last: i32 in 0..320,
@@ -751,16 +764,18 @@ positional fn draw_wall(
     if r.marks_ceiling and s.ceiling < planes_most {
       let end = min(wrap(top - 1), below - 1)
       if above + 1 <= end {
-        s.planes[s.ceiling].top[x + 1] = u8(above + 1) else 255
-        s.planes[s.ceiling].bottom[x + 1] = u8(end) else 0
+        let p = &flats.planes[s.ceiling]
+        p.top[x + 1] = u8(above + 1) else 255
+        p.bottom[x + 1] = u8(end) else 0
       }
     }
     let bottom: i32 = min(r.bottom >> 12, below - 1)
     if r.marks_floor and s.floor < planes_most {
       let begin = max(wrap(bottom + 1), above + 1)
       if begin <= below - 1 {
-        s.planes[s.floor].top[x + 1] = u8(begin) else 255
-        s.planes[s.floor].bottom[x + 1] = u8(below - 1) else 0
+        let p = &flats.planes[s.floor]
+        p.top[x + 1] = u8(begin) else 255
+        p.bottom[x + 1] = u8(below - 1) else 0
       }
     }
     var column: i32 = 0
@@ -827,6 +842,7 @@ positional fn clip_solid(
   g: &Games.Game,
   v: &View,
   s: &Scene,
+  flats: &Flats,
   seg: u32 in 0..Games.segs_most,
   first: i32,
   last: i32,
@@ -835,7 +851,7 @@ positional fn clip_solid(
   let at = first_solid(&s, first)
   if first < s.solids[at].first {
     if last < s.solids[at].first - 1 {
-      store_wall(&g, &v, &s, seg, first, last, begin)
+      store_wall(&g, &v, &s, &flats, seg, first, last, begin)
       let count = s.solid_count
       if count >= spans_most { return }
       for i in 0..count {
@@ -847,7 +863,7 @@ positional fn clip_solid(
       s.solid_count = count + 1
       return
     }
-    store_wall(&g, &v, &s, seg, first, wrap(s.solids[at].first - 1), begin)
+    store_wall(&g, &v, &s, &flats, seg, first, wrap(s.solids[at].first - 1), begin)
     s.solids[at].first = first
   }
   if last <= s.solids[at].last { return }
@@ -855,11 +871,11 @@ positional fn clip_solid(
   for turn in 0..spans_most {
     if next + 1 >= spans_most { return }
     if last < s.solids[next + 1].first - 1 {
-      store_wall(&g, &v, &s, seg, wrap(s.solids[next].last + 1), last, begin)
+      store_wall(&g, &v, &s, &flats, seg, wrap(s.solids[next].last + 1), last, begin)
       s.solids[at].last = last
       break
     }
-    store_wall(&g, &v, &s, seg, wrap(s.solids[next].last + 1), wrap(s.solids[next + 1].first - 1), begin)
+    store_wall(&g, &v, &s, &flats, seg, wrap(s.solids[next].last + 1), wrap(s.solids[next + 1].first - 1), begin)
     next += 1
     if last <= s.solids[next].last {
       s.solids[at].last = s.solids[next].last
@@ -886,6 +902,7 @@ positional fn clip_open(
   g: &Games.Game,
   v: &View,
   s: &Scene,
+  flats: &Flats,
   seg: u32 in 0..Games.segs_most,
   first: i32,
   last: i32,
@@ -894,20 +911,20 @@ positional fn clip_open(
   var at: u32 in 0..spans_most = first_solid(&s, first)
   if first < s.solids[at].first {
     if last < s.solids[at].first - 1 {
-      store_wall(&g, &v, &s, seg, first, last, begin)
+      store_wall(&g, &v, &s, &flats, seg, first, last, begin)
       return
     }
-    store_wall(&g, &v, &s, seg, first, wrap(s.solids[at].first - 1), begin)
+    store_wall(&g, &v, &s, &flats, seg, first, wrap(s.solids[at].first - 1), begin)
   }
   if last <= s.solids[at].last { return }
   for turn in 0..spans_most {
     if at + 1 >= spans_most { return }
     if last < s.solids[at + 1].first - 1 { break }
-    store_wall(&g, &v, &s, seg, wrap(s.solids[at].last + 1), wrap(s.solids[at + 1].first - 1), begin)
+    store_wall(&g, &v, &s, &flats, seg, wrap(s.solids[at].last + 1), wrap(s.solids[at + 1].first - 1), begin)
     at += 1
     if last <= s.solids[at].last { return }
   }
-  store_wall(&g, &v, &s, seg, wrap(s.solids[at].last + 1), last, begin)
+  store_wall(&g, &v, &s, &flats, seg, wrap(s.solids[at].last + 1), last, begin)
 }
 
 // The columns between two angles, or none where all of them are outside of the view.
@@ -932,7 +949,7 @@ positional fn columns_between(v: &View, s: &Scene, from: u32, to: u32, span: u32
   return Columns(seen = first != last, first = first, last = wrap(last - 1))
 }
 
-positional fn add_seg(g: &Games.Game, v: &View, s: &Scene, at: u32 in 0..Games.segs_most) {
+positional fn add_seg(g: &Games.Game, v: &View, s: &Scene, flats: &Flats, at: u32 in 0..Games.segs_most) {
   let seg = g.segs[at]
   let begin = angle_to(&s, seg.x, seg.y)
   let end = angle_to(&s, seg.to_x, seg.to_y)
@@ -948,11 +965,11 @@ positional fn add_seg(g: &Games.Game, v: &View, s: &Scene, at: u32 in 0..Games.s
           and back.floor_flat == front.floor_flat
           and back.light == front.light
       if same and plain and g.sides[seg.side].middle == 0 { return }
-      clip_open(&g, &v, &s, at, c.first, c.last, begin)
+      clip_open(&g, &v, &s, &flats, at, c.first, c.last, begin)
       return
     }
   }
-  clip_solid(&g, &v, &s, at, c.first, c.last, begin)
+  clip_solid(&g, &v, &s, &flats, at, c.first, c.last, begin)
 }
 
 // The two corners of a box that one sees furthest to the left and right, by where one stands.
@@ -988,14 +1005,14 @@ positional fn can_see(v: &View, s: &Scene, box: [i32; 4]) -> bool {
   return own.first < s.solids[solid].first or own.last > s.solids[solid].last
 }
 
-positional fn draw_part(g: &Games.Game, v: &View, s: &Scene, at: u32) {
+positional fn draw_part(g: &Games.Game, v: &View, s: &Scene, flats: &Flats, at: u32) {
   let part = g.subsectors[at & (Games.nodes_most - 1)]
   let sector = &g.sectors[part.sector]
   let sky = sector.ceiling_flat == g.catalog.sky_flat
-  s.floor = if sector.floor < s.view_z then find_plane(&g, &s, sector.floor, sector.floor_flat, sector.light)
+  s.floor = if sector.floor < s.view_z then find_plane(&g, &s, &flats, sector.floor, sector.floor_flat, sector.light)
       else planes_most
   s.ceiling = if sector.ceiling > s.view_z or sky
-      then find_plane(&g, &s, sector.ceiling, sector.ceiling_flat, sector.light)
+      then find_plane(&g, &s, &flats, sector.ceiling, sector.ceiling_flat, sector.light)
       else planes_most
   add_things(&g, &v, &s, part.sector)
   let floor = s.floor
@@ -1003,19 +1020,25 @@ positional fn draw_part(g: &Games.Game, v: &View, s: &Scene, at: u32) {
   for i in 0..part.count {
     let seg = u32(part.first) + i
     if seg >= Games.segs_most { break }
-    add_seg(&g, &v, &s, seg)
+    add_seg(&g, &v, &s, &flats, seg)
   }
 }
 
-positional fn draw_node(g: &Games.Game, v: &View, s: &Scene, at: u32 in 0..=65535) depth 256 bound 65536 {
+positional fn draw_node(
+  g: &Games.Game,
+  v: &View,
+  s: &Scene,
+  flats: &Flats,
+  at: u32 in 0..=65535,
+) depth 256 bound 65536 {
   if at & 0x8000 != 0 {
-    draw_part(&g, &v, &s, if at == 65535 then 0 else at & 0x7FFF)
+    draw_part(&g, &v, &s, &flats, if at == 65535 then 0 else at & 0x7FFF)
     return
   }
   let n = &g.nodes[at & (Games.nodes_most - 1)]
   let near = Reach.side_of_node(s.view_x, s.view_y, &n)
-  draw_node(&g, &v, &s, n.child[near])
-  if can_see(&v, &s, n.boxes[near ^ 1]) { draw_node(&g, &v, &s, n.child[near ^ 1]) }
+  draw_node(&g, &v, &s, &flats, n.child[near])
+  if can_see(&v, &s, n.boxes[near ^ 1]) { draw_node(&g, &v, &s, &flats, n.child[near ^ 1]) }
 }
 
 // ---- Things
@@ -1281,6 +1304,7 @@ export positional fn draw(
   v: &View,
   of: &Wads.Files,
   screen: &[u8; Pictures.frame_bytes],
+  flats: &Flats,
   p: u32 in 0..4,
   fuzz: u32 in 0..50,
 ) -> u32 in 0..50 {
@@ -1315,8 +1339,8 @@ export positional fn draw(
   s.solids[1] = Range(first = v.wide, last = 0x7FFFFFFF)
   s.solid_count = 2
   for i in 2..spans_most { s.solids[i] = Range(first = 0x7FFFFFFF, last = 0x7FFFFFFF) }
-  if g.node_count == 0 { draw_part(&g, &v, &s, 0) } else { draw_node(&g, &v, &s, g.node_count - 1) }
-  draw_planes(&g, &v, &s)
+  if g.node_count == 0 { draw_part(&g, &v, &s, &flats, 0) } else { draw_node(&g, &v, &s, &flats, g.node_count - 1) }
+  draw_planes(&g, &v, &s, &flats)
   draw_things(&g, &v, &s, p)
   return s.fuzz
 }
