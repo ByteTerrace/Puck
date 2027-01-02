@@ -94,9 +94,12 @@ export positional fn mixed(x: u32) -> u32 {
 positional fn luck(n: u32) -> fixed64 in 0..1 {
   return Random.fraction(mixed(wrap(n * Multipliers.golden_prime + 0x7f4a7c15)))
 }
+// The length of a short vector, which takes no more than 64 bits on the way, unlike that of any vector.
+positional fn long(v: fixed64x2 in -128..=128) -> fixed64 { return sqrt(v.x * v.x + v.y * v.y) }
 
 positional fn unit(v: fixed64x2 in -128..=128) -> fixed64x2 in -2..=2 {
-  return clamp(Vectors.unit_or_short(v = v, least = 0.01), -2, 2)
+  let far = max(long(v), 0.01)
+  return clamp(v / far, -2, 2)
 }
 
 fn mark(own: &State, at: fixed64x3 in -90..=90, kind: Kind) {
@@ -114,7 +117,7 @@ fn scatter(own: &State, at: fixed64x2 in -60..=60, wide: fixed64 in 0..=40, hard
   for i in 0..herd {
     if own.does[i] == .flies { continue }
     let off = (own.spots[i].x - at.x, own.spots[i].y - at.y)
-    let far = Vectors.magnitude(v = clamp(off, -128, 128))
+    let far = long(clamp(off, -128, 128))
     if far > wide { continue }
     let way = unit(clamp(off, -128, 128))
     let force = hard * (1 - far / max(wide, 1) * 0.6)
@@ -215,8 +218,8 @@ tick {
         let goal = (at.x + round.x * far, at.y + round.y * far)
         let off = clamp((goal.x - p.x, goal.y - p.y), -128, 128)
         let from_wolf = clamp((p.x - den.x, p.y - den.y), -128, 128)
-        let near = Vectors.magnitude(v = from_wolf)
-        var pace: fixed64 = if Vectors.magnitude(v = off) > 3 then 4.5 else 0.7
+        let near = long(from_wolf)
+        var pace: fixed64 = if long(off) > 3 then 4.5 else 0.7
         var to = unit(off)
         if near < 7 and mood != .hidden {
           to = unit(from_wolf)
@@ -302,7 +305,7 @@ tick {
   var want_rear: fixed64 = 0
   var want_jaw: fixed64 = 0.12
   let to_us = unit(clamp(at - den, -128, 128))
-  let far = Vectors.magnitude(v = clamp(at - den, -128, 128))
+  let far = long(clamp(at - den, -128, 128))
   if mood != .hidden and mood != .gone and mood != .dies {
     let quick: fixed64 = if mood == .leaps then 0.01 else 0.07
     // It howls in profile, before the moon.
@@ -462,7 +465,7 @@ tick {
   rear = clamp(rear + (want_rear - rear) * 0.1, -1, 1)
   jaw = clamp(jaw + (want_jaw - jaw) * 0.16, 0, 1)
   let before = stride
-  stride = stride + Vectors.magnitude(v = clamp(run, -128, 128)) * step * 0.2
+  stride = stride + long(clamp(run, -128, 128)) * step * 0.2
   if floor(before * 2) != floor(stride * 2) and high == 0 and size == 1 {
     mark(own = &state, at = (den.x, den.y, 0), kind = .step)
     shake = min(shake + 0.1, 1)
