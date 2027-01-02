@@ -459,7 +459,12 @@ positional fn callee(p: &Pens.Pen, it: Scouting.Callee) -> Scouting.Callee {
     Scouting.Touch(param = p.leb_word(one.param), at = wrap(p.long(wrap(one.at))), bytes = p.leb_word(one.bytes))
   })
   made.shares = p.list(items = it.shares, each = (one) {
-    Scouting.Share(on = p.long(one.on), size = p.leb_word(one.size), more = p.leb_word(one.more))
+    Scouting.Share(
+      on = p.long(one.on),
+      size = p.leb_word(one.size),
+      more = p.leb_word(one.more),
+      is_wide = p.flag(one.is_wide),
+    )
   })
   return made
 }

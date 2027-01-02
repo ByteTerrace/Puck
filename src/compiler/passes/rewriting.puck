@@ -67,6 +67,8 @@ export struct Order {
   copies: u32 = 0              /// and how many steps all copies of a larger one may add.
   /// How many steps may be left of one of whose arguments some are known, once what hangs on these is worked out.
   known: u32 = 0
+  /// How many steps cost about as much as a call.
+  common: u32 = 0
   /// How many steps a function may have with what goes in. Registers are chosen for all of it at once, so a loop loses
   /// them to code beside it. One of at most [most] steps goes in all the same.
   whole: u32 = 2048
@@ -2568,6 +2570,10 @@ positional fn goes_in(w: &Walker, g: &Frame, step: Pir.Step) -> bool {
   if one.short_way { return w.p.nodes.count <= most_nodes and sat(w.size + one.size) <= w.order.whole }
   let rest = rest_of(&w, &g, step, one)
   let is_worth = rest.gone > 0 and rest.gone >= sat(rest.left + rest.gone) / least_share
+  // What is left costs no more than the call, so it goes in like a small function, also where the caller is long.
+  if is_worth and one.buffers == 0 and not one.has_loops and not one.has_calls and rest.left <= w.order.common {
+    return w.p.nodes.count <= most_nodes
+  }
   if is_worth and one.buffers == 0 and rest.left <= w.order.known {
     if w.p.nodes.count <= most_nodes and sat(w.size + rest.left) <= w.order.whole { return true }
   }
@@ -2584,18 +2590,36 @@ positional fn goes_in(w: &Walker, g: &Frame, step: Pir.Step) -> bool {
 /// How many steps of a called function are left where its arguments are what they are, and how many are gone.
 struct Rest { left: u32 = 0 gone: u32 = 0 }
 
+// A product of two such numbers has room in 64 bits, and so has the sum of a few of them.
+const short_bits = 30
+
+positional fn has_few_bits(range: Pools.Range) -> bool {
+  return range.is_known and range.low >= -(1 << short_bits) and range.high <= 1 << short_bits
+}
+
 positional fn rest_of(w: &Walker, g: &Frame, step: Pir.Step, one: Scouting.Callee) -> Rest {
   if length(one.shares) == 0 { return Rest(left = one.size) }
   let reads = Pir.reads(of = &g.body, step = step)
   var known: u64 = 0
+  var short: u64 = 0
   for k in 0..min(length(reads), Scouting.most_noted) {
     let n = node_of(&g, reads[k])
+    if n != nowhere and has_few_bits(w.p.each(w.p.known(n))) { short = short | (1u64 << (k & (Scouting.most_noted - 1))) }
     if n != nowhere and w.p.is_constant(w.p.bare(w.p.stand(n))) {
       known = known | (1u64 << (k & (Scouting.most_noted - 1)))
     }
   }
   var rest = Rest(left = one.size)
   for share in one.shares {
+    if share.is_wide {
+      // Known numbers have taken these away already.
+      if share.on & ~known == 0 or share.on & ~short != 0 { continue }
+      // About a quarter of them stays, in half the width.
+      let goes = share.size - share.size / 4
+      rest.left = sat(rest.left - goes)
+      rest.gone = sat(rest.gone + goes)
+      continue
+    }
     if share.on & ~known != 0 { continue }
     rest.left = sat(rest.left - share.size)
     rest.gone = sat(sat(rest.gone + share.size) + share.more)
