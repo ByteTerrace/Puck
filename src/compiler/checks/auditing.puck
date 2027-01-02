@@ -202,9 +202,86 @@ positional fn publish(
   return says(&m, at, all.used(), &keep, &room)
 }
 
-// Whether a fact came since the walk that began with [since] of them, about a type that it [asked] about.
-positional fn is_stale(facts: &Summaries.Shapes, asked: u64, since: u32) -> bool {
-  return any(for nth in since..facts.count_of() { asked & Summaries.type_bit(facts.row(nth + 1).type) != 0 })
+// What the walks of a function asked, each walk a row: the numbers of its questions in [Asked], or with [is_any] more
+// than were written down, so that only the types are known. [next] is one more than the row before of the function.
+struct Rest { asked: [u32] is_any: bool = false next: u32 = 0 }
+
+// Whether a fact that came after the first [since] is one that the walks asked for, whose types are [types] and whose
+// questions are the [rests] from [first] on, one more than their row. All other facts change nothing of what they say.
+positional fn is_stale(
+  facts: &Summaries.Shapes,
+  questions: [Summaries.Question],
+  rests: [Rest],
+  types: u64,
+  first: u32,
+  since: u32,
+) -> bool {
+  for nth in since..facts.count_of() {
+    let row = facts.row(nth + 1)
+    if types & Summaries.type_bit(row.type) == 0 { continue }
+    // Who asked without a word of it here asked for anything.
+    if first == 0 { return true }
+    var at = first
+    while at != 0 bound greatest(u32) {
+      let rest = rests[at - 1] else { return true }
+      if rest.is_any { return true }
+      for k in rest.asked {
+        let one = questions[k] else { return true }
+        if one.type == row.type and Summaries.meets(one, row) { return true }
+      }
+      at = rest.next
+    }
+  }
+  return false
+}
+
+// Puts the row [earlier] of a function, one more than its place, and those behind it behind the ones from [first] on, and
+// returns the first of all, or 0 where that leads nowhere, which says nothing of what was asked ([is_stale]).
+positional fn behind(rests: &[Rest], first: u32, earlier: u32) -> u32 {
+  if first == 0 { return earlier }
+  var last = first
+  while true bound greatest(u32) {
+    let row = &rests[last - 1] else { return 0 }
+    if row.next == 0 {
+      row.next = earlier
+      return first
+    }
+    last = row.next
+  }
+  return 0
+}
+
+example {
+  let rests = stack([Rest(asked = []), Rest(asked = [], next = 1), Rest(asked = []), Rest(asked = [], next = 3)])
+  behind(&rests, 2, 4) == 2 and rests[1].next == 1 and rests[0].next == 4 and rests[3].next == 3 and rests[2].next == 0
+  behind(&rests, 0, 2) == 2 and behind(&rests, 2, 0) == 2 and rests[2].next == 0
+  behind(&rests, 9, 2) == 0
+}
+
+// Of two types with one bit, and of two members of one type, only what was asked for counts.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let facts = stack(Summaries.Shapes)
+  let questions = stack([Summaries.Question(type = 3, way = 1), Summaries.Question(type = 9, way = 2)])
+  let rests = stack([
+    Rest(asked = stack([0u32])),
+    Rest(asked = stack([1u32]), next = 1),
+    Rest(asked = [], is_any = true)
+  ])
+  let bits = Summaries.type_bit(3) | Summaries.type_bit(9)
+  facts.note(&room, Summaries.Lies(type = 3, view = 1))
+  is_stale(&facts, questions, rests, bits, 1, 0) and is_stale(&facts, questions, rests, bits, 2, 0)
+  not is_stale(&facts, questions, rests, bits, 2, 1)
+  is_stale(&facts, questions, rests, bits, 0, 0) and not is_stale(&facts, questions, rests, 0, 0, 0)
+  facts.note(&room, Summaries.Lies(type = 67, view = 1))
+  facts.note(&room, Summaries.Lies(type = 3, view = 2))
+  facts.note(&room, Summaries.Lies(type = 3, how = .kin, view = 1))
+  not is_stale(&facts, questions, rests, bits, 2, 1) and is_stale(&facts, questions, rests, bits, 3, 1)
+  facts.note(&room, Summaries.Lies(type = 9, view = 2))
+  is_stale(&facts, questions, rests, bits, 2, 1) and not is_stale(&facts, questions, rests, bits, 1, 1)
 }
 
 // Whether the rows [a] and [b] of [m] say the same, in the same order.
@@ -500,9 +577,12 @@ positional fn worked_out(
   let walked: &[u32] = room.zeros(m.functions.count)
   let grown: &[u32] = room.zeros(m.functions.count)
   let knew: &[u32] = room.zeros(m.functions.count)
-  // What a summary rests on of the facts about views: what its walks asked ([Summaries.Shapes.asked]), and how many
-  // facts there were when it was begun. A fact can come from any function, also from one that is walked later.
+  // What a summary rests on of the facts about views: what its walks asked ([Summaries.Shapes.asked] and [Rest]), and how
+  // many facts there were when it was begun. A fact can come from any function, also from one that is walked later.
   let asked_of: &[u64] = room.zeros(m.functions.count)
+  let rests = stack(Lists.List(Rest))
+  let rests_of: &[u32] = room.zeros(m.functions.count)
+  let rested_before: &[u32] = room.zeros(m.functions.count)
   let since: &[u32] = room.zeros(m.functions.count)
   // What each function said before it was begun anew, and in which pass it last came to say something else.
   let said_before: &[Spans.Span] = room.zeros(m.functions.count)
@@ -524,7 +604,14 @@ positional fn worked_out(
       // A summary that rests on too few facts, or on one of a callee that says something else now, is made anew from
       // nothing: what it said stands beside nothing that is said now.
       let is_due_anew = pass == 1 or any(for at in group {
-            is_stale(&facts, asked_of[at] else 0, since[at] else 0)
+            is_stale(
+              &facts,
+              questions.all.used(),
+              rests.used(),
+              asked_of[at] else 0,
+              rests_of[at] else 0,
+              since[at] else 0,
+            )
                 or any(for to in order.callees(at) { (changed[to] else 0) == pass })
           })
       if not is_due_anew { continue }
@@ -537,6 +624,8 @@ positional fn worked_out(
         walked[at] = 0 else { return false }
         grown[at] = 0 else { return false }
         asked_of[at] = 0 else { return false }
+        rested_before[at] = rests_of[at] else { return false }
+        rests_of[at] = 0 else { return false }
         since[at] = facts.count_of() else { return false }
       }
       let is_cycle = is_round(&order, group)
@@ -605,6 +694,13 @@ positional fn worked_out(
             ) else {
               return false
             }
+            // A walk that asked nothing rests on no fact.
+            let is_any = facts.questions() == none
+            if facts.asked != 0 {
+              let own = &rests_of[at] else { return false }
+              rows.push(&rests, Rest(asked = if is_any then [] else walk.asked, is_any = is_any, next = own))
+              own = rests.count
+            }
           }
           work.reset(mark)
           asked_of[at] = asked_of[at] | facts.asked else { return false }
@@ -641,8 +737,12 @@ positional fn worked_out(
               return false
             }
             if reused {
-              // The round that the pass before ended with stands for this one, with what it found.
-              for at in group { if let walk = &seen.all[at] { walk = was[at] else Walk() } }
+              // The round that the pass before ended with stands for this one, with what it found and what it asked.
+              for at in group {
+                if let walk = &seen.all[at] { walk = was[at] else Walk() }
+                let own = &rests_of[at] else { return false }
+                own = behind(rests.used(), own, rested_before[at] else 0)
+              }
               break
             }
           }
@@ -660,7 +760,9 @@ positional fn worked_out(
         }
       }
     }
-    is_again = any(for at in 0..m.functions.count { is_stale(&facts, asked_of[at] else 0, since[at] else 0) })
+    is_again = any(for at in 0..m.functions.count {
+      is_stale(&facts, questions.all.used(), rests.used(), asked_of[at] else 0, rests_of[at] else 0, since[at] else 0)
+    })
   }
   facts.listens([])
   for at in 0..m.functions.count {
