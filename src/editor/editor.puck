@@ -1019,7 +1019,10 @@ export fn hear_go(model: &Model, file: [u8], line: u32, column: u32, do: &Reques
 
 /// Whether the user only reads the code now. Then it takes no letters, a phone shows no keyboard for it, and the
 /// buttons that change it are gone.
-export fn hear_reading(model: &Model, is: bool) { model.is_reading = is }
+export fn hear_reading(model: &Model, is: bool) {
+  if is and not model.is_reading { model.aids.close_cards() }
+  model.is_reading = is
+}
 
 /// Gives the text the focus.
 export fn hear_focus(model: &Model) { model.focuses = wrap(model.focuses + 1) }

@@ -31,6 +31,8 @@ interface Panes {
   /// Gives what the host said since the last time to [does], piece by piece. Returns whether that was anything.
   positional fn take_said(p: &Stages.Pane, does: fn(kind: Stages.Kind, text: [u8])) -> bool node
   positional fn state_of(p: &Stages.Pane) -> Stages.State node
+  /// Whether the world has its first picture there. Time that passes at once ([pace]) counts for it only from then on.
+  positional fn has_drawn(p: &Stages.Pane) -> bool node
   /// Has the host save and end. With [milliseconds] it waits so long for that, and returns whether it came to pass.
   positional unsafe fn end(p: &Stages.Pane, milliseconds: u32) -> bool node
   /// Gives back all that a world had that is over, so that the next can [begin] here.

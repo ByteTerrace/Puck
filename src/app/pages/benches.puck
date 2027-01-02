@@ -91,6 +91,9 @@ export struct Bench {
   open: Panels.Box
   // The world is to go on otherwise than until now, or its time by some steps.
   changes_pace: bool
+  finds_old: bool                           // The world of before, when the app was closed, has not ended yet.
+  old_times: u32                            // How often that came one after the other.
+  begins_held: bool                         // The world is held from its beginning on, and has not taken a step yet.
   builds: bool                              // The user asked for a build, and waits for what comes of it.
   goes_on: bool                             // A press closed a menu and is also for what lies under it.
   /// A finger wants the keyboard of the screen, for the editor that gets the focus.
@@ -415,6 +418,7 @@ export positional fn words_of(b: &Bench, room: &Supplies.Supply, to: &[[u8]; mos
 export positional fn hear_begun(b: &Bench, is_begun: bool) {
   b.wants_world = false
   b.is_fresh = false
+  b.begins_held = false
   b.gives = false
   b.changes_pace = true
   for k in 0..2 { b.lines[k].count = 0 }
@@ -466,10 +470,14 @@ positional fn hear_whole(b: &Bench, own: &Line) {
   for front in stack(["the display: ", "passes: "]) {
     if Texts.starts_with(text = text, front = front) { return }
   }
+  if b.old_times < 100 and Texts.find(text = text, part = "worlds already running from ") != none {
+    b.finds_old = true
+    return
+  }
   SiteWorkshop.hear_line(model = &b.model, kind = u32(own.kind), text = text)
   if Texts.starts_with(text = text, front = "world ") and Texts.find(text = text, part = " accepted ") != none {
-    // One that is held shows how it begins, which its first steps draw.
-    if b.model.is_held and not b.model.has_begun { b.changes_pace = true b.steps = 2 }
+    b.old_times = 0
+    b.begins_held = b.model.is_held and not b.model.has_begun
     SiteWorkshop.hear_began(model = &b.model)
     SiteWorkshop.hear_loading(model = &b.model, text = "")
     end_build(&b, "ready")
@@ -478,8 +486,17 @@ positional fn hear_whole(b: &Bench, own: &Line) {
   if Texts.find(text = text, part = "edit applied") != none { SiteWorkshop.hear_rested(model = &b.model) }
 }
 
-/// The compiler ended, with [code], and the world with it.
-export positional fn hear_over(b: &Bench, code: u32) {
+/// The compiler ended, with [code], and the world with it. It is [now].
+export positional fn hear_over(b: &Bench, code: u32, now: i64) {
+  // Somebody closed the app and opens it again at once. The old world still saves, so the new one begins a bit later.
+  if b.finds_old {
+    b.finds_old = false
+    b.old_times = sat(b.old_times + 1)
+    b.wants_world = true
+    b.is_due = true
+    b.begins_at = sat(now + late)
+    return
+  }
   if (b.model.has_begun or code != 0) and not b.model.has_fallen {
     SiteWorkshop.hear_fell(model = &b.model, code = code)
   }
@@ -1235,6 +1252,13 @@ positional fn pack(b: &Bench) {
 
 /// At which rate a world goes on, and how many nanoseconds later it is at once.
 export struct Pace { rate: fixed64 in 0..=16 more: u64 }
+
+/// The world has a picture. One that is held shows how it begins, which its first steps draw.
+export positional fn hear_drawn(b: &Bench) {
+  if not b.begins_held { return }
+  b.begins_held = false
+  if b.model.is_held { b.changes_pace = true b.steps = 2 }
+}
 
 /// How the world is to go on, if that changed.
 export positional fn take_pace(b: &Bench) -> Pace? {

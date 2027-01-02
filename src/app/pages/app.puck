@@ -598,7 +598,7 @@ positional fn tend_bench(s: &Shell, h: &Held) {
   if not s.is_ending and Panes.state_of(&s.pane) != .none {
     let is_over = Panes.state_of(&s.pane) == .over
     let _ = Panes.take_said(&s.pane, (kind, text) { Benches.hear_said(&b, kind, text) })
-    if is_over { unsafe { Panes.clear(&s.pane) } Benches.hear_over(&b, 1) }
+    if is_over { unsafe { Panes.clear(&s.pane) } Benches.hear_over(&b, 1, s.now) }
   }
   if Benches.has_step(&b) {
     if Benches.step_ends_world(&b) { stop_world(&s, 3000) }
@@ -615,6 +615,7 @@ positional fn tend_bench(s: &Shell, h: &Held) {
     b.wants_keyboard = false
     Stage.show_keyboard(&s.app, Benches.writes(&b, &h.screen, &h.inner))
   }
+  if Panes.has_drawn(&s.pane) { Benches.hear_drawn(&b) }
   if let pace = Benches.take_pace(&b) { Panes.pace(&s.pane, pace.rate, pace.more) }
   if b.link.count > 0 {
     let link = stack(Parts.Written(2048))
@@ -658,7 +659,7 @@ positional fn scaled(s: Shell, from: i32, to: i32) -> i32 {
 positional fn place_bench(s: &Shell) {
   if not s.app.has_window { return }
   let box = bench_box(&s)
-  let shows = Benches.shows_world(&s.bench)
+  let shows = Benches.shows_world(&s.bench) and Panes.state_of(&s.pane) != .none
   unsafe {
     Panes.show(
       &s.pane,

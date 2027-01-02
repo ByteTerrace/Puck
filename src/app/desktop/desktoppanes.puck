@@ -191,6 +191,8 @@ export positional fn take_said(p: &Stages.Pane, does: fn(kind: Stages.Kind, text
 export positional fn state_of(p: &Stages.Pane) -> Stages.State {
   return PaneHosts.state_of(unsafe { &Pane(own_of(&p)).host })
 }
+// Its pictures go to the system and not through here, and it starts at once.
+export positional fn has_drawn(p: &Stages.Pane) -> bool { return state_of(&p) == .runs }
 export positional unsafe fn end(p: &Stages.Pane, milliseconds: u32) -> bool {
   return PaneHosts.end(&Pane(own_of(&p)).host, milliseconds)
 }
