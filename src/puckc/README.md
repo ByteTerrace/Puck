@@ -775,6 +775,9 @@ names in `own-unjudged.txt`. A function that the landing before did not have on 
 named, until `--unjudged <Module.function>=<why>` says why it is there: the group notes the reason and keeps it in
 `own-unjudged-why.txt`, and a reason that answers no new function is noted. One that left the list is noted. A landing
 before that kept no list leaves the group `unheld`. Where the check does not pass, the list of the landing before is kept as it was.
+The functions that call one of these, and those above them, are counted beside it, and no count of them makes a landing
+`BAD`. `cases` keeps the programs with a function that was not judged in `cases-unjudged.txt` and notes the new ones,
+since such a case tests nothing for memory there.
 
 `lanes` counts, with [`puckc loops`](#loops-in-lanes), how many of the loops of `src/std` and of each world run in
 lanes, and keeps the list of them. A loop of the source that both landings have is `BAD` if fewer of its copies run in

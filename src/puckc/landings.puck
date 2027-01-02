@@ -99,7 +99,7 @@ export const rows: [Row; Group] = [
     3,
     true,
     "check --each cases",
-    "cases-new.txt",
+    "cases-new.txt cases-unjudged.txt",
     "what each failing program says",
     "a program that fails anew or says something else, another number of programs than files, or a case that names a cache of its own"
   ),
@@ -944,6 +944,81 @@ example {
   told.count == 0
 }
 
+/// Puts behind [to] how many functions [said], what a `check` of one program said, says call one that was not judged
+/// whole for memory, and how many are above those. Puts nothing where it says none. This is told and no more.
+export positional fn put_resting(room: &Supplies.Supply, said: [u8], to: &Lists.List(u8)) {
+  let line = line_with(said, Sourcing.resting_here)
+  let at = Texts.find(text = line, part = Sourcing.resting_here) else { return }
+  let rest = line[min(at, length(line))..]
+  let end: u64 = first_position(for c in rest where c == ';') else length(rest)
+  room.push_all(&to, room.joined([rest[0..min(end, length(rest))], "\n"]))
+}
+
+/// The file that `cases` keeps: the programs with a function that the memory check did not judge whole, one in a line.
+export const doubted_file: [u8] = "cases-unjudged.txt"
+
+/// Puts behind [to] the name of each program that [said], what `check --each` said, names as one with a function that
+/// was not judged whole for memory, a line each.
+export positional fn put_doubted(room: &Supplies.Supply, said: [u8], to: &Lists.List(u8)) {
+  let r = stack(Texts.Cursor(rest = said))
+  var is_listing = false
+  while r.rest != "" bound greatest(u32) {
+    let line = r.read_part('\n')
+    if is_listing and Texts.starts_with(text = line, front = "  ") {
+      room.push_all(&to, room.joined([Texts.trimmed(line), "\n"]))
+      continue
+    }
+    // The line of the summary begins with a number. What one program says stands behind two blanks.
+    is_listing = line != ""
+        and Texts.is_digit(c = line[0] else 0)
+        and Texts.find(text = line, part = Sourcing.untold) != none
+  }
+}
+
+/// Puts behind [notes] the programs of [now] ([put_doubted]) that [before], the list of the landing before, does not
+/// have, where there is one ([has_before]). It is told and no more.
+export positional fn put_newly_doubted(
+  room: &Supplies.Supply,
+  before: [u8],
+  has_before: bool,
+  now: [u8],
+  notes: &Lists.List(u8),
+) {
+  if not has_before {
+    room.push_all(&notes, "no list of the programs with a function not judged whole was kept before: kept\n")
+    return
+  }
+  let anew = stack(Lists.List(u8))
+  put_surplus(&room, now, before, &anew)
+  if anew.count == 0 { return }
+  room.push_all(&notes, "programs with a function not judged whole for memory, not listed before: ")
+  put_named(&room, anew.used(), most_named, &notes)
+  room.push_all(&notes, room.joined([" (", doubted_file, ")\n"]))
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let said = room.joined([
+    "cases/b.puck:\n  x\n2 of them have functions that were", Sourcing.untold,
+    ". The programs:\n  cases/a.puck\n  cases/b.puck\nAll 2 programs say\n"
+  ])
+  let now = stack(Lists.List(u8))
+  put_doubted(&room, said, &now)
+  now.used() == "cases/a.puck\ncases/b.puck\n"
+  let notes = stack(Lists.List(u8))
+  put_newly_doubted(&room, "cases/a.puck\n", true, now.used(), &notes)
+  notes.used() == "programs with a function not judged whole for memory, not listed before: cases/b.puck (cases-unjudged.txt)\n"
+  notes.clear()
+  put_newly_doubted(&room, now.used(), true, now.used(), &notes)
+  notes.count == 0
+  let resting = stack(Lists.List(u8))
+  put_resting(&room, room.joined(["x. ", Sourcing.resting_here, "3, and functions above those: 4; more\n"]), &resting)
+  resting.used() == room.joined([Sourcing.resting_here, "3, and functions above those: 4\n"])
+}
+
 // What stands in a line of the summary of `check --each` that counts programs with something in them that was not
 // judged. The line about wishes says `of them is a wish` or `of them are wishes`.
 const some_with: [[u8]] = [" of them has ", " of them have "]
@@ -1634,7 +1709,7 @@ example {
   room.open(&arena.source)
   let names = stack(Lists.List(u8))
   put_kept(&room, bit_of(.cases) | bit_of(.links) | bit_of(.explain), &names)
-  names.used() == "cases-new.txt\nexplain.out\n"
+  names.used() == "cases-new.txt\ncases-unjudged.txt\nexplain.out\n"
   must_have(names.used(), true, false, "explain.out") and not must_have(names.used(), true, true, "format.out")
   must_have("", false, true, "explain.out") and not must_have("", false, false, "explain.out")
 }
