@@ -76,6 +76,13 @@ export class Files {
     this.all.set(path, { bytes, count: bytes.length, stamp: ++this.stamps, ...this.mark() });
   }
 
+  // Puts a program there whose code the browser has made already. Its file is empty, for nobody reads it.
+  put_program(path, module) {
+    this.put(path, new Uint8Array());
+    const file = this.all.get(this.whole(path));
+    file.made = { stamp: file.stamp, module: Promise.resolve(module) };
+  }
+
   get(path) {
     const file = this.all.get(this.whole(path));
     return file && file.bytes.subarray(0, file.count);
@@ -1397,19 +1404,21 @@ function help({ module, memory, base, places, start, given, end, id }) {
 
 // The sleep after which a command has looked at its files often enough to have seen the last change.
 const rest_ms = 1500;
-// Runs a command of `puckc` over the files that come along. What it changes goes back as it changes. With [hears] it
+// Runs a command of `puckc` over the files that come along. With [programs], pairs of a path and a module, it can start
+// these and what it builds itself, as the maker of the website does. What it changes goes back as it changes. With [hears] it
 // reads what the page sends it, as a language server does.
 let here;
-async function command({ module, args, files: given, variables, hears }) {
+async function command({ module, args, files: given, variables, hears, programs }) {
   const files = new Files();
   files.take(given);
+  for (const [path, one] of programs ?? []) files.put_program(path, one);
   // SiteFiles stages playable web exports under /pack before the ZIP worker takes over.
   const goes_back = ([path]) => path.startsWith('/out/') || path.startsWith('/worlds/')
     || (args[0] === 'site_files' && path.startsWith('/pack/'));
   files.listeners.push(all => postMessage({ files: all.filter(goes_back) }));
   const input = hears ? new Input() : undefined;
   const program = new Program(files, args, {
-    variables, input,
+    variables, input, starts: !!programs,
     say: (kind, text) => postMessage({ kind, text }),
     run: (path, words) => new Promise(done => { here.ended = done; files.tell(); postMessage({ run: words }); }),
     end: hard => postMessage({ end: hard ? 'hard' : 'soft' }),

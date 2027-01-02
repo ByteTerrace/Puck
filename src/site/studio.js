@@ -4,7 +4,7 @@
 import { Files, sameSource, unpack } from './system.js';
 import { make, menuKeys, popover, settings } from './desk.js';
 import { layout } from './workshop.js';
-import { toolchain } from './toolchain.js';
+import { home, toolchain } from './toolchain.js';
 import { comparison } from './diff.js';
 import { github } from './github.js';
 import { titleOf } from './names.js';
@@ -950,7 +950,7 @@ export async function studio(at) {
   const packed_sources = name => packed(sources_of(name).map(([path, bytes]) => [`/pack/${name}/${last(path)}`, bytes]));
   does('packs', async () => save_as(`${at.picked()}.zip`, await packed_sources(at.picked())));
   does('links', async () => {
-    const name = at.picked(), front = location.origin + location.pathname, is_edited = sources_of(name).some(([path]) => at.is_edited(path));
+    const name = at.picked(), front = home, is_edited = sources_of(name).some(([path]) => at.is_edited(path));
     // A sample as the page has it needs no more than its name.
     const link = is_edited ? `${front}#world=${name}.${to_text(await packed_sources(name))}` : `${front}?world=${name}`;
     try { await navigator.clipboard.writeText(link); } catch { throw new Failed('The browser blocked clipboard access.'); }
@@ -1145,6 +1145,7 @@ export async function studio(at) {
   hear('fills', () => at.canvas.parentElement.requestFullscreen?.().then(() => at.canvas.focus()).catch(at.say_error));
   hear('goes', ({ file, line }) => { diff.close(); at.editor.tell('go', file, line, 1); });
   const tools = toolchain({ ...at, save_as, restore_folders, views, diff }, layout);
+  await tools.ready;
   return tools;
 }
 

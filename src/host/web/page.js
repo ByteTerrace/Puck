@@ -698,7 +698,8 @@ function compile({ module, library }, args, files, changed, log, player, rests) 
   return run_command(module, ['puckc', ...args], files, changed, log, player, rests);
 }
 
-function run_command(module, args, files, changed, log, player, rests) {
+// With [programs], which are pairs of a path and a module, the command can start these and what it builds itself.
+function run_command(module, args, files, changed, log, player, rests, programs) {
   const worker = new Worker(new URL('system.js', import.meta.url), { type: 'module' });
   const play = async words => {
     const code = await (player.program && !player.over ? player.ended : player.start(words));
@@ -724,7 +725,7 @@ function run_command(module, args, files, changed, log, player, rests) {
     };
     worker.onerror = event => { worker.terminate(); log(wrong, `${event.message}\n`); end(1); };
   });
-  try { worker.postMessage({ command: { module, args, files } }); }
+  try { worker.postMessage({ command: { module, args, files, programs } }); }
   catch (error) { worker.terminate(); throw error; }
   return { worker, done };
 }
@@ -748,6 +749,7 @@ async function start() {
   let begins_anew = is_new && !has_sources;
   if (is_new) {
     kept.clear('/out/cache/');
+    kept.clear('/own/cache/');
     kept.write([['/version', encode(version)]]);
   }
   // Edits of the sources that the browser kept.
@@ -1192,8 +1194,8 @@ async function start() {
     let server, program, known = paths;
     let settings = decode(preferences[0]?.[1] ?? new Uint8Array());
     const tell_files = () => {
-      const paths = [...files.all.keys(), ...known, ...(tools?.sources.keys() ?? [])];
-      editor.tell('files', [...new Set(paths)].filter(path => path.endsWith('.puck') && !gone.has(path)).sort().join('\n'));
+      const paths = [...files.all.keys(), ...known].filter(path => path.endsWith('.puck') && !gone.has(path));
+      editor.tell('files', [...new Set([...paths, ...(tools?.sources.keys() ?? [])])].sort().join('\n'));
     };
     const serve = async () => {
       server?.terminate();
@@ -1235,7 +1237,8 @@ async function start() {
     let gathering = 0;
     on('gathers', async () => {
       const mine = ++gathering, { files: all } = await author_parts(), piece = 1 << 18;
-      const paths = [...new Set([...files.all.keys(), ...all.all.keys(), ...(tools?.sources.keys() ?? [])])].filter(path => path.endsWith('.puck')).sort();
+      const puck = [...files.all.keys(), ...all.all.keys()].filter(path => path.endsWith('.puck'));
+      const paths = [...new Set([...puck, ...(tools?.sources.keys() ?? [])])].sort();
       for (const is_own of [true, false]) {
         let names = [], texts = [], size = 0;
         const give = async () => {
@@ -1342,15 +1345,15 @@ async function start() {
       open_world(name, false, anew).catch(say_error);
     };
     hear('plays', ({ text }) => go(text));
-    hear('shows', shown => {
-      file = shown.file;
-      bytes_of(file).then(bytes => {
-        if (file !== shown.file) return;
-        if (!bytes) throw new Error('Missing source ' + file);
-        give_editor('show', file, bytes);
-        tools?.selected(file);
-      }).catch(say_error);
-    });
+    const open_file = async path => {
+      file = path;
+      const bytes = await bytes_of(path);
+      if (file !== path) return;
+      if (!bytes) throw new Error('Missing source ' + path);
+      give_editor('show', path, bytes);
+      tools?.selected(path);
+    };
+    hear('shows', shown => open_file(shown.file).catch(say_error));
     hear('fresh', () => open_world(picked, true).catch(say_error));
     hear('data', () => play(picked, false, true).catch(say_error));
     hear('fix', () => command(`check --fix /worlds/${worlds.get(picked).folder}`).catch(say_error));
@@ -1419,16 +1422,20 @@ async function start() {
         return play(picked, false, false, true, onBuild);
       },
       refresh: (sources, names, inputs) => {
-        if (inputs) {
-          known = [...names];
+        if (names) known = [...names];
+        tell_files();
+        if (inputs && program !== inputs.join(' ')) {
           program = inputs.join(' ');
           if (server) start_server();
-          tell_files();
         } else server?.postMessage({ files: [...sources] });
         for (const path of open.keys()) if (sources.has(path)) give_editor('file', path, sources.get(path));
       },
       page, hear, say, say_error, load, worlds, kept, editor, change, command, go, stop, restore, store_of, tell_worlds, own_root, add_own, drop_own, own_word,
       prepare, originals, edits, editable,
+      open_file: path => { page.tell('file', path); return open_file(path); },
+      // The file that shows, and everything kept that an author did here.
+      shown: () => file,
+      all_kept: () => new Promise((done, fail) => (kept.mine ? kept.write([], done, fail, 'strict') : done())),
       list: () => files.list(),
       picked: () => picked,
       is_edited: path => edits.has(path),
@@ -1459,6 +1466,7 @@ async function start() {
       focus,
     });
     show();
+    await tools?.goes_on?.();
   }
 }
 

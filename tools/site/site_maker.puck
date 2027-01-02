@@ -39,11 +39,15 @@ struct Work {
   only_compiler: bool              // Whether somebody asked for just `puckc.wasm`, and
   only_workshop: bool              // for just what stands around the worlds: pages, programs, scripts and style sheets.
   changed: Lists.List([u8])        // Where somebody edited something. Only what that reaches is made then.
+  given: [[u8]]                    // The words of the command.
+  is_anew: bool                    // Whether another one, whose sources are older, has made and started this one.
+  has_compiler: bool
   has_tool: bool
   has_modules: bool
   modules: Modules
 }
 
+const is_anew: [u8] = "--made-anew"
 const most_file: u64 = 1 << 28
 const most_ms: u32 = 30 * 60 * 1000
 
@@ -76,6 +80,10 @@ entry(start: ptr) -> u32 {
         multiple = true,
         says = "Make just what an edit of this source reaches. May repeat.",
       ),
+      CommandLines.Option(
+        name = is_anew,
+        says = "Do not begin with this program itself, which it does where an edit reaches that.",
+      ),
       CommandLines.Option(name = "--puckc", value = "<compiler>", kind = .text, says = "Use this compiler."),
       CommandLines.Option(
         name = "--cores",
@@ -87,6 +95,7 @@ entry(start: ptr) -> u32 {
     ],
   ))
   let parsed = stack(CommandLines.Parsed)
+  w.given = given.used()
   let problem = stack(CommandLines.Problem)
   let text = stack(Texts.Writer(to = stack([u8; 4096])))
   match CommandLines.parse(command, [], given.used(), &parsed, &problem) {
@@ -109,6 +118,8 @@ entry(start: ptr) -> u32 {
       w.out = it.value
     } else if it.name == "--puckc" {
       w.puckc = it.value
+    } else if it.name == is_anew {
+      w.is_anew = true
     } else if it.name == "--changed" {
       w.p.room.push(&w.changed, it.value)
     } else if it.name == "--only" and it.value == "compiler" {
@@ -135,15 +146,16 @@ positional fn makes(w: &Work) -> bool {
   w.made = room.joined([w.out, "/made"])
   if not FileSystem.create_folders(w.made, .visible, &w.why) { return false }
   w.tool = room.joined([w.made, "/interfaces", Environment.program_end()])
-  if w.only_compiler or w.only_workshop {
-    return (not w.only_compiler or compiler(&w)) and (not w.only_workshop or workshop(&w))
-  }
+  if w.only_compiler or w.only_workshop { return parts(&w) }
   let worlds = room.joined([w.made, "/page"])
   return compiles(&w, ["page", "--compiler-sources", "--out", worlds])
       and has_the_cards(&w, worlds)
       and copies_page(&w, worlds)
       and desktop_sources(&w)
       and workshop(&w)
+      and maker(&w)
+      and FileSystem.create_folders(room.joined([w.out, "/own"]), .visible, &w.why)
+      and copies_all(&w, way_back, "own/", [])
       and copies_all(&w, "src/site/pictures", "", [])
       and copies_all(&w, "src/site/fonts", "", ["LICENSE.txt"])
       and copies(&w, "src/site/fonts/LICENSE.txt", "fonts_license.txt")
@@ -152,6 +164,45 @@ positional fn makes(w: &Work) -> bool {
 
 // ---- What can be made by itself
 
+// Makes the parts that somebody asked for. An edit of this program comes first: then the edited one does the rest. And what
+// the edited compiler makes comes from that one, where it runs: then no part can be left as it is, for it can put anything
+// otherwise.
+positional fn parts(w: &Work) -> bool {
+  if not w.is_anew and w.changed.count > 0 and is_changed(&w, maker_sources) { return anew(&w) }
+  if w.only_compiler {
+    if not compiler(&w) { return false }
+    if w.has_compiler and Environment.system() == "web" {
+      w.puckc = compiler_of(&w)
+      w.changed.clear()
+    }
+  }
+  return not w.only_workshop or workshop(&w)
+}
+
+const maker_sources: [u8] = "tools/site src/site/site_home.puck src/site/site_looks.puck"
+
+positional fn anew(w: &Work) -> bool {
+  let room = &w.p.room
+  say_step(&w, "maker")
+  let program = room.joined([w.made, "/maker", Environment.program_end()])
+  let all = stack(Lists.List([u8]))
+  room.push(&all, "link")
+  for path in paths_of(&room, maker_sources) { room.push(&all, path) }
+  for word in stack(["--platform", Environment.system(), "--out-file", program]) { room.push(&all, word) }
+  if not compiles(&w, all.used()) { return false }
+  all.clear()
+  for word in w.given { room.push(&all, word) }
+  room.push(&all, is_anew)
+  let order = Children.Order(path = program, output = .own, errors = .own)
+  let said = stack(Lists.List(u8))
+  let end = Children.run(order, all.used(), Children.Within(milliseconds = most_ms), &room, &said, &w.why) else {
+    return false
+  }
+  return end.code == 0
+}
+
+positional fn compiler_of(w: &Work) -> [u8] { return w.p.room.joined([w.out, "/puckc.wasm"]) }
+
 // The compiler of a page, from the modules that its own list names.
 const compiler_sources: [u8] = "programs/compiler/Web.sources"
 
@@ -159,12 +210,13 @@ positional fn compiler(w: &Work) -> bool {
   let room = &w.p.room
   let sources = FileSystem.read(compiler_sources, most_file, &room, &w.why) else { return false }
   if not is_changed(&w, sources) { return true }
-  say_step("compiler")
+  say_step(&w, "compiler")
   let all = stack(Lists.List([u8]))
   room.push(&all, "link")
   for path in paths_of(&room, sources) { room.push(&all, path) }
-  for word in stack(["--platform", "web", "--out-file", room.joined([w.out, "/puckc.wasm"])]) { room.push(&all, word) }
-  return compiles(&w, all.used())
+  for word in stack(["--platform", "web", "--out-file", compiler_of(&w)]) { room.push(&all, word) }
+  w.has_compiler = compiles(&w, all.used())
+  return w.has_compiler
 }
 
 // Returns the paths of [text], which has blanks or line ends between them.
@@ -192,7 +244,7 @@ example {
 }
 
 // Whoever builds in a page waits and sees how far it is.
-positional fn say_step(name: [u8]) { for text in stack([name, "\n"]) { Console.write(text) } }
+positional fn say_step(w: &Work, name: [u8]) { Console.write(w.p.room.joined([name, "\n"])) }
 
 enum Form: u8 {
   page = 0      /// An interface that is a page: its program, script, style sheet and HTML.
@@ -320,14 +372,14 @@ positional fn workshop(w: &Work) -> bool {
 positional fn interface_of(w: &Work, one: Product) -> bool {
   let room = &w.p.room
   if not w.has_tool {
-    say_step("interfaces")
+    say_step(&w, "interfaces")
     let system = Environment.system()
     if not compiles(&w, ["link", "tools/interfaces/interfaces.puck", "--platform", system, "--out-file", w.tool]) {
       return false
     }
     w.has_tool = true
   }
-  say_step(one.name)
+  say_step(&w, one.name)
   let made = room.joined([w.made, "/", one.name])
   let all = stack(Lists.List([u8]))
   for path in paths_of(&room, one.sources) {
@@ -356,6 +408,9 @@ positional fn interface_of(w: &Work, one: Product) -> bool {
   return copies(&w, room.joined([made, "/index.html"]), one.html)
 }
 
+// This program for a page, with which the workshop makes itself.
+positional fn maker(w: &Work) -> bool { return links(&w, "site_maker", maker_sources) }
+
 // What the workshop is made of, for who edits that in the workshop itself: a file of its own, since no other visitor needs
 // it. The library and the modules of the system come along in `sources`, and the compiler in `tree`.
 const source_folders: [[u8]] = [
@@ -369,11 +424,15 @@ const source_folders: [[u8]] = [
   "tools/site",
 ]
 const source_files: [[u8]] = [
-  compiler_sources, "programs/workshop/Web.sources", "spec/lang.md", "src/host/faults.puck", "src/host/gates.puck",
-  "src/host/web/card.js", "src/host/web/element.js", "src/host/web/interface.js", "src/host/web/os.puck",
-  "src/host/web/page.js", "src/host/web/system.js", "src/host/web/panel/panel.puck"
+  compiler_sources, "programs/targets/Web.sources", "programs/workshop/Web.sources", "spec/lang.md",
+  "src/host/faults.puck", "src/host/gates.puck", "src/host/web/card.js", "src/host/web/element.js",
+  "src/host/web/interface.js", "src/host/web/os.puck", "src/host/web/page.js", "src/host/web/system.js",
+  "src/host/web/panel/panel.puck", "targets/Web.puck"
 ]
 const source_ends: [[u8]] = [".puck", ".js", ".css", ".txt", ".html"]
+
+// What gives out a workshop that somebody built, and leads back from it. So nobody edits this there.
+const way_back: [u8] = "src/site/own"
 
 positional fn workshop_sources(w: &Work) -> bool {
   let room = &w.p.room
@@ -383,7 +442,11 @@ positional fn workshop_sources(w: &Work) -> bool {
   let version = FileSystem.read(room.joined([w.out, "/version"]), most_file, &room, &w.why) else { return false }
   add_part(&w, &data, "web/workshop-of", version)
   for one in files.used() {
-    if one.kind != .file or not any(for end in source_ends { Texts.ends_with(text = one.path, end = end) }) { continue }
+    if one.kind != .file
+        or is_below(one.path, way_back)
+        or not any(for end in source_ends { Texts.ends_with(text = one.path, end = end) }) {
+      continue
+    }
     let bytes = FileSystem.read(one.path, most_file, &room, &w.why) else { return false }
     add_part(&w, &data, one.path, bytes)
   }
@@ -630,7 +693,7 @@ positional fn compiles(w: &Work, words: [[u8]]) -> bool {
 positional fn links(w: &Work, name: [u8], parts: [u8]) -> bool {
   let room = &w.p.room
   let file = room.joined([name, ".wasm"])
-  say_step(name)
+  say_step(&w, name)
   let all = stack(Lists.List([u8]))
   room.push(&all, "link")
   for path in paths_of(&room, parts) { room.push(&all, path) }

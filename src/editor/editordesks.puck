@@ -480,11 +480,15 @@ export positional fn document_of(w: &Json.Writer, desk: &Desk, n: u32, rest: [u8
   EditorWires.raw(&w, rest)
 }
 
-/// Tells the server of a text, unless it has it or is not ready.
+/// Returns whether the file at [path] is a source in Puck.
+export positional fn is_puck(path: [u8]) -> bool { return Texts.ends_with(text = path, end = ".puck") }
+
+/// Tells the server of a text, unless it has it or is not ready. It knows Puck alone, and a page can show other files
+/// too.
 export positional fn tell_open(desk: &Desk, n: u32) {
   if n >= most_documents or desk.server != .ready { return }
   let one = &desk.documents[n]
-  if one.is_told or one.used == 0 { return }
+  if one.is_told or one.used == 0 or not is_puck(one.path.shown()) { return }
   desk.flush()
   one.is_told = true
   desk.wire.tell("textDocument/didOpen", (w) {

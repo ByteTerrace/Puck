@@ -735,6 +735,13 @@ export fn hear_world(model: &Model, name: [u8]) {
 export fn hear_files(model: &Model, all: [u8]) { Panel.hear_files(model = &model.panel, all = all) }
 export fn hear_file(model: &Model, name: [u8]) { Panel.hear_file(model = &model.panel, name = name) }
 
+/// Chooses a list of sources, as the field for it does.
+export fn hear_scope(model: &Model, scope: [u8]) {
+  model.scope.set(scope)
+  model.catalog.set("")
+  model.filter.set("")
+}
+
 /// A response may arrive after a change of source or world.
 export fn hear_catalog(model: &Model, scope: [u8], files: [u8]) {
   if model.scope.shown() == scope { model.catalog.set(files) }
@@ -1272,9 +1279,7 @@ export fn update(model: &Model, event: Event, value: [u8]) {
     world(n) { go_to(&model, Texts.nth_part(model.panel.worlds.shown(), '\n', n)) }
     own_world(n) { go_to(&model, Texts.nth_part(model.own.shown(), '\n', n)) }
     browse {
-      model.scope.set(if value == "world" then "" else value)
-      model.catalog.set("")
-      model.filter.set("")
+      hear_scope(model = &model, scope = if value == "world" then "" else value)
     }
     file(n) {
       model.panel.file.set(Texts.nth_part(
@@ -1717,6 +1722,7 @@ positional fn files_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
     ui.pick(.scope, .browse, "source-scope", "Source files", () {
       ui.option("Compiler", "compiler", scope == "compiler")
       ui.option("Standard library", "std", scope == "std")
+      ui.option("Workshop", "workshop", scope == "workshop")
       ui.option("World files", "world", scope == "")
     })
     if scope == "" {
@@ -1777,7 +1783,7 @@ example {
       choices.write("\n")
     }
   }
-  choices.shortened() == "Compiler\nStandard library\nWorld files\n"
+  choices.shortened() == "Compiler\nStandard library\nWorkshop\nWorld files\n"
   count(for i in 0..files.count where files.parts[i].kind == .place
       and files.text_of(files.parts[i].name) == "build") == 0
   count(for i in 0..files.count where files.parts[i].kind == .place
