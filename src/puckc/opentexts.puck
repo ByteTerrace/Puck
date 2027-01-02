@@ -366,7 +366,14 @@ positional fn program_with(d: &Desk, words: [Shell.Path]) -> u32 {
 }
 
 positional fn is_under(path: [u8], folder: [u8]) -> bool {
-  return path == folder or (Texts.starts_with(text = path, front = folder) and (path[length(folder)] else 0) == '/')
+  return Paths.is_within(path, folder, Paths.rules_of(folder))
+}
+
+example {
+  is_under("/a/b", "/a/b") and is_under("/a/b/c", "/a/b") and not is_under("/a/bc", "/a/b")
+  not is_under("/a/B", "/a/b")
+  // Windows takes names in any case.
+  is_under("C:/Puck/src/a.puck", "c:/puck") and not is_under("C:/Pucks/a.puck", "c:/puck")
 }
 
 // The paths of the program of the checkout that [path] belongs to: of a world its folder, of the library that alone,
