@@ -402,8 +402,7 @@ positional fn greet(own: &Room, door: u64, now: Timers.Reading) {
     let _ = Doors.address_of(s, &place)
     let near = count(for i in 0..connections_most where own.all[i].is_there and own.all[i].place[0..16] == place[0..16])
     let free = first(for i in 0..connections_most where not own.all[i].is_there { i }) else connections_most
-    let is_local = place[12] == 127 and place[10] == 0xFF
-    if free >= connections_most or (near >= near_most and not is_local) {
+    if free >= connections_most or (near >= near_most and not is_own(place)) {
       Os.close_socket(s = s)
       continue
     }
@@ -425,6 +424,29 @@ positional fn greet(own: &Room, door: u64, now: Timers.Reading) {
     c.frame = 0
     c.ends = false
   }
+}
+
+// Whether [place], an address as [Doors.address_of] writes it, is one of this machine: ::1, or 127.x.x.x as IPv6 has it.
+positional fn is_own(place: [u8]) -> bool {
+  let front = place[0..16] else { return false }
+  return (front[0..12] == own_v4[0..12] and front[12] == 127) or front == own_v6
+}
+
+const own_v4: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 127, 0, 0, 1]
+const own_v6: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+
+example { is_own(own_v4) and is_own(own_v6) }
+// Others, among them one of IPv6 whose bytes only look like 127 behind 0xFF.
+example {
+  let far = stack([u8; 18])
+  far[0] = 0x20
+  far[10] = 0xFF
+  far[12] = 127
+  let near = stack([u8; 18])
+  near[10] = 0xFF
+  near[11] = 0xFF
+  near[12] = 192
+  not is_own(far) and not is_own(near)
 }
 
 positional fn hang_up(own: &Room, i: u32 in 0..connections_most) {
