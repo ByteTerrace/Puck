@@ -1,9 +1,0 @@
-2 of 58 loops run in lanes
-  14 stay: a turn has a branch or a loop of its own
-  3 stay: the turns are not counted by one
-  1 stay: something carried is not gathered by one operator
-  3 stay: a step has no lanes
-    1 at `shl`
-    1 at `call`
-  4 stay: values of several widths, or vectors
-  31 stay: code of a node

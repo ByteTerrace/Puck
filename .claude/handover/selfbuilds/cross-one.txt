@@ -1,7 +1,0 @@
-{'governor': 'powersave', 'preference': 'balance_performance', 'mains': ['1'], 'swap': ['1022396', '0'], 'load': '2.54 2.45 1.95 2/895 1065161', 'free': ['MemAvailable:   11593768 kB'], 'at': '2026-12-29 02:04:04'}
-{'E': 'b2b1a2d6ea51bc17574fa0e4418e8d3c1c43265e183af4957f9d8bf196550e16', 'F': 'b2b1a2d6ea51bc17574fa0e4418e8d3c1c43265e183af4957f9d8bf196550e16'}
-{"by": "E", "run": 0, "way": "one", "code": 0, "wall": 148.27295994758606, "user": 138.971533, "system": 8.293337, "processor": 147.26487, "rss": 1049.01953125, "together": 1048.51953125, "processes": 1, "minor": 3513337, "major": 0, "clock": 3.499853, "sibling": 0.012746761113207073, "machine": 1.1765462837031608, "made": {"puckc": "a464ddc1d34e", "puckc.exe": "cf5693157073"}}
-{"by": "F", "run": 1, "way": "one", "code": 1, "wall": 0.7905545234680176, "user": 0.607328, "system": 0.144309, "processor": 0.751637, "rss": 39.6640625, "together": 23.6484375, "processes": 1, "minor": 41530, "major": 0, "clock": 2.424914, "sibling": 0.025298697820693848, "machine": 1.176389448662264, "made": {}}
-FAULT, code 1 made {}
-puckc: file or directory not found: /home/deck/Source/Puck/.worktrees/t-137/src/system/win/stops.puck
-
