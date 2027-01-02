@@ -150,11 +150,17 @@ positional fn first_time(r: &TrialRuns.Run, from: &Memory.Source) {
   puts(&r, "one/worlds/pond/pond.puck", "module Pond\nlet a = 1\n\n\n\n\n\nlet z = 1\n")
   puts(&r, "one/worlds/pond/frog.puck", "module Frog\n")
   puts(&r, "one/worlds/pond/puck.png", "no source")
-  refuses(&r, "no repository of that name", does(&r, "one", key, ["look", "meadow"], &from), "a", "does not see it")
+  refuses(
+    &r,
+    "no repository of that name",
+    does(&r, "one", key, ["look", "meadow"], &from),
+    "a",
+    "can access the repository",
+  )
   refuses(&r, "no name at all", does(&r, "one", key, ["look", "a/b/c"], &from), "a", "owner/name")
   let over = does(&r, "one", "github_pat_made-up-other", ["look", "meadow"], &from)
-  refuses(&r, "a key that is over", over, "k", "new one")
-  refuses(&r, "what is no key", does(&r, "one", "a key", ["look", "meadow"], &from), "k", "no key")
+  refuses(&r, "a key that is over", over, "k", "new token")
+  refuses(&r, "what is no key", does(&r, "one", "a key", ["look", "meadow"], &from), "k", "Invalid GitHub token")
   makes(&r, "meadow")
   let looked = does(&r, "one", key, ["look", "meadow"], &from)
   tells(&r, "an empty repository", looked, ["u\tsomebody\t", "r\tsomebody/meadow\tpublic writes empty\tmain\t"])
@@ -242,8 +248,20 @@ positional fn clashes(r: &TrialRuns.Run, from: &Memory.Source) {
     [clash],
   )
   is_text(&r, "the world keeps its own", "two/worlds/pool/pond.puck", "module Pond\nlet a = 4\n")
-  refuses(&r, "nothing goes up by then", does(&r, "two", key, ["publish", "pool", ""], &from), "o", "settle")
-  refuses(&r, "nor ends it without a choice", does(&r, "two", key, ["finish", "pool"], &from), "o", "Choose first")
+  refuses(
+    &r,
+    "nothing goes up by then",
+    does(&r, "two", key, ["publish", "pool", ""], &from),
+    "o",
+    "merge conflicts first",
+  )
+  refuses(
+    &r,
+    "nor ends it without a choice",
+    does(&r, "two", key, ["finish", "pool"], &from),
+    "o",
+    "Choose which version",
+  )
   let both = does(&r, "two", "", ["settle", "pool", "pond.puck", "both"], &from)
   tells(&r, "both of them one below the other", both, ["x\tpond.puck\tthere\tthere\tboth\n"])
   let text = text_of(&r, "two/worlds/pool/pond.puck")
@@ -254,7 +272,7 @@ positional fn clashes(r: &TrialRuns.Run, from: &Memory.Source) {
     "and have to be put right",
     does(&r, "two", key, ["finish", "pool"], &from),
     "o",
-    "There is still a place",
+    "remaining conflict markers",
   )
   puts(&r, "two/worlds/pool/pond.puck", "module Pond\nlet a = 34\n")
   let over = does(&r, "two", key, ["finish", "pool"], &from)
@@ -305,14 +323,14 @@ positional fn branches(r: &TrialRuns.Run, from: &Memory.Source) {
   puts(&r, "one/worlds/lake/lake.puck", "module Lake\nlet a = 1\n")
   tells(&r, "and goes on", does(&r, "one", key, ["publish", "lake", ""], &from), ["s\thttp"])
   puts(&r, "two/worlds/lake/lake.puck", "module Lake\n")
-  refuses(&r, "a name that is taken", does(&r, "two", key, begin, &from), "t", "branch of that name")
+  refuses(&r, "a name that is taken", does(&r, "two", key, begin, &from), "t", "branch already exists")
   // Somebody removes the branch.
   let here = TrialRuns.path(&r, "github/somebody/meadow.git/refs/heads/puck/lake")
   let is_gone = FileSystem.remove(here, stack(SystemErrors.Failure))
   puts(&r, "one/worlds/lake/lake.puck", "module Lake\nlet a = 2\n")
   let after = does(&r, "one", key, ["publish", "lake", ""], &from)
   TrialRuns.hold(&r, "a branch that is gone there", is_gone, here)
-  refuses(&r, "does not come back by itself", after, "a", "no such repository or branch")
+  refuses(&r, "does not come back by itself", after, "a", "Repository or branch not found")
   is_text(&r, "and nothing is lost here", "one/worlds/lake/lake.puck", "module Lake\nlet a = 2\n")
 }
 
@@ -348,7 +366,7 @@ positional fn strangers(r: &TrialRuns.Run, from: &Memory.Source) {
   )
   is_text(&r, "with its source alone", "two/worlds/three/three.puck", "module Three\n")
   let none_there = does(&r, "two", "", ["open", "none", repository, "other", "notes/"], &from)
-  refuses(&r, "a folder without sources", none_there, "o", "no sources")
+  refuses(&r, "a folder without sources", none_there, "o", "at least one .puck file")
   refuses(
     &r,
     "a world that is on no GitHub",
