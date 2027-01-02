@@ -1226,11 +1226,13 @@ positional fn numbers_of(value: [u8], all: &[i64]) -> bool {
   var rest = value
   for k in 0..length(all) {
     let end = Texts.end_of_part(rest, ' ')
+    // A space stands behind each number but the last one.
+    if (end < length(rest)) != (k + 1 < length(all)) { return false }
     let number = Texts.parse_i128(text = rest[0..end]) else { return false }
     all[k] = sat(i64(number))
     rest = rest[end + 1..] else ""
   }
-  return rest == ""
+  return true
 }
 
 example {
@@ -1238,6 +1240,7 @@ example {
   selection_of("3") == none and selection_of("3 x") == none and selection_of("3 4 5") == none
   cells_of("-1 7 80 24") == Cells(column = -1, line = 7, columns = 80, lines = 24)
   cells_of("") == none
+  selection_of("3 12 ") == none and cells_of("1 2 3 4 ") == none and selection_of("3  12") == none
 }
 
 enum Look: u8 { plain = 0 loud = 1 }
