@@ -249,9 +249,16 @@ positional fn class_in(f: Face, at: u64 in 0..=far, glyph: u32) -> u32 {
 /// that, as moving one of them upward, is passed over and noted in [Kerns.has_more].
 export positional fn kerning(f: Face, kerns: &Kerns, left: u32, right: u32) -> i32 {
   if kerns.pairs != 0 {
-    for i in 0..kerns.many {
-      let row = min(kerns.pairs + u64(i) * 6, far)
-      if f.half(row) == left and f.half(row + 2) == right { return f.signed(row + 4) }
+    // The pairs are sorted by the left glyph and then the right one, as the table has to be.
+    let wanted = (u64(left) << 32) | right
+    var low: u32 = 0
+    var high: u32 = kerns.many
+    while low < high bound 33 {
+      let middle = low + (high - low) / 2
+      let row = min(kerns.pairs + u64(middle) * 6, far)
+      let here = (u64(f.half(row)) << 32) | f.half(row + 2)
+      if here == wanted { return f.signed(row + 4) }
+      if wanted < here { high = middle } else { low = middle + 1 }
     }
     return 0
   }

@@ -18,6 +18,7 @@ import Screens
 import Signs
 import Styles
 import Utf8
+import Views
 
 /// The number of units in a screen pixel. The coordinates of marks are in these units.
 export const fine: i32 = 64
@@ -145,11 +146,13 @@ export struct Touched {
 export struct Mood { id: u64 = 0 tracks: [Motions.Track; 5] }
 /// When a part with an animation appeared, in milliseconds.
 export struct Start { id: u64 = 0 since: i64 = 0 name: u8 = 0 round: u32 = 0 }
-/// What a picture needs of those before it: the transitions of up to 128 parts and the animations of up to 64.
+/// What a picture needs of those before it: the transitions of up to 128 parts and the animations of up to 64. A part
+/// beyond those is shown as at the end of its animation.
 export struct Moods {
   all: [Mood; 128]
   starts: [Start; 64]
-  round: u32 = 0               // Counts the pictures, so that a part that was gone from one begins anew.
+  round: u32 = 0               // Counts the pictures, so that a part that was gone from one begins anew,
+  was_full: u32 = 0            // and the last one of them in which a part found no place.
 }
 
 /// The conditions for drawing: theme, scale, time and motion settings.
@@ -197,10 +200,13 @@ struct Pen {
   sign_at: i32x2 = i32x2(0)
   sign_side: i32 = 0
   sign_ink: u32 = 0
+  sign_from: u32 = 0    // Its marks, which are there from when its part was drawn.
+  sign_past: u32 = 0
 }
 
 /// Writes the marks of [screen] to [to] and returns whether a transition is still running, so that a later picture
-/// differs. The blinking caret does not count. Sets [Drawing.short] if not all marks fit.
+/// differs. The blinking caret does not count. Sets [Drawing.short] if not all marks fit: then each part has all of its
+/// marks or none, and what lies over all else, such as an open dialog, has its marks first.
 export fn draw(
   ui: &Parts.Ui(C, E, N, B),
   screen: &Screens.Screen,
@@ -222,19 +228,28 @@ export fn draw(
     px(screen.window.high * Placements.step, how)
   )
   let count: u32 in 0..=N = min(ui.count, Screens.part_room(&screen))
-  var is_moving = if count > 0 then branch(&ui, &screen, &touched, &moods, how, faces, pictures, &to, 0, whole)
-      else false
-  to.over = to.count
+  var is_moving = false
+  // What lies over all else is drawn first, so that it has its marks whatever the page behind it needs, and is moved
+  // behind the page afterwards.
   for i in 0..count {
     if ui.parts[i].kind != .dialog { continue }
     to.ground = page_of(how)
+    let from = to.count
     if not ui.parts[i].is_beside {
       put(&to, Mark(at = whole, clip = whole, fill = 128 << 24))
       to.ground = over(to.ground, 128 << 24, 1)
     }
+    let behind = to.count
     if branch(&ui, &screen, &touched, &moods, how, faces, pictures, &to, i, whole) { is_moving = true }
+    // A dialog of which nothing fits does not dim the page either.
+    if to.short and to.count == behind { to.count = min(from, to.count) }
   }
   if let box = popup(&ui, &screen, &touched) { draw_popup(&ui, &screen, &touched, box, how, faces, &to, whole) }
+  let over_all = to.count
+  to.ground = page_of(how)
+  if count > 0 and branch(&ui, &screen, &touched, &moods, how, faces, pictures, &to, 0, whole) { is_moving = true }
+  Views.rotate(items = &to.marks[0..to.count], middle = min(over_all, to.count)) else { }
+  to.over = to.count - over_all else 0
   return is_moving
 }
 
@@ -252,6 +267,9 @@ positional fn branch(
   whole: i32x4,
 ) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes, M in 1..=65536 {
   var is_moving = false
+  // Whether something was left out already, which this branch adds to.
+  let was_short = to.short
+  to.short = false
   let pens = stack([Pen; Parts.deepest + 1])
   var depth: u32 in 0..=Parts.deepest = 0
   let shifts = stack([Shift; Parts.deepest])
@@ -276,7 +294,7 @@ positional fn branch(
         }
       }
       if depth == 0 or i < pens[depth].past { break }
-      draw_own_sign(&to, pens[depth], how)
+      lay_over(&to, pens[depth])
       depth -= 1
     }
     let it = items[i]
@@ -286,6 +304,8 @@ positional fn branch(
       continue
     }
     var pen = pens[depth]
+    // A part has all of its marks or none.
+    let part_from = to.count
     to.ground = pen.ground
     let worn = worn_all[i]
     // ---- Its current style
@@ -339,15 +359,19 @@ positional fn branch(
         is_moving = true
       }
       if let a = worn.style.animation {
-        let passed = sat(how.now - began(&moods, worn.id, a.name, how.now))
-        if Motions.goes_on(a, passed) { is_moving = true }
-        let _ = Motions.play(
-          base = &pose,
-          a = a,
-          frames = how.keyframes,
-          passed = passed,
-          ink = (paint) { paint_of(how, paint) },
-        )
+        let since: i64? = began(&moods, worn.id, a, how.now)
+        // One without a place is shown as at its end, and one that goes for ever as its style says.
+        if since != none or a.count != 0 {
+          let passed = if let start = since then sat(how.now - start) else greatest(i64)
+          if Motions.goes_on(a, passed) { is_moving = true }
+          let _ = Motions.play(
+            base = &pose,
+            a = a,
+            frames = how.keyframes,
+            passed = passed,
+            ink = (paint) { paint_of(how, paint) },
+          )
+        }
       }
     }
     var paints: u32x3 = (pose.color, pose.background, pose.border)
@@ -609,6 +633,10 @@ positional fn branch(
         next.aside = by.x
       }
       if depth < Parts.deepest {
+        // The sign of a box lies over what is in it. It is drawn here, with its part, and moved there afterwards.
+        next.sign_from = to.count
+        draw_own_sign(&to, next, how)
+        next.sign_past = to.count
         depth += 1
         pens[depth] = next
       }
@@ -627,6 +655,10 @@ positional fn branch(
         ),
       )
     }
+    if to.short {
+      to.count = min(part_from, to.count)
+      break
+    }
   }
   while true bound 2 * Parts.deepest + 1 {
     if effects > 0 and depth <= shifts[effects - 1].depth {
@@ -635,9 +667,10 @@ positional fn branch(
       continue
     }
     if depth == 0 { break }
-    draw_own_sign(&to, pens[depth], how)
+    lay_over(&to, pens[depth])
     depth -= 1
   }
+  to.short = to.short or was_short
   return is_moving
 }
 
@@ -999,6 +1032,9 @@ positional fn draw_popup(
     let y = i32(clamp(i64(box.y) + popup_edge + i64(k) * box.row, -Placements.farthest, Placements.farthest))
     let font = Screens.cut_of(worn, faces).font
     let is_at = nth == touched.picked
+    let row_from = to.count
+    let was_short = to.short
+    to.short = false
     let row: i32x4 = (sat(at.x + fine), px(y, how), sat(at.z - fine), px(sat(y + box.row), how))
     if is_at { put(&to, Mark(at = row, clip = whole, fill = paint_of(how, .accent))) }
     to.ground = paint_of(how, if is_at then .accent else .raised)
@@ -1013,6 +1049,12 @@ positional fn draw_popup(
       paint_of(how, if is_at then .on_accent else .text),
       how,
     )
+    // A row is there whole or not at all, and no later one takes its place.
+    if to.short {
+      to.count = min(row_from, to.count)
+      break
+    }
+    to.short = was_short
   }
 }
 
@@ -1168,23 +1210,32 @@ positional fn moved(moods: &Moods, id: u64, time: u32, now: i64, pose: &Motions.
   return false
 }
 
-// Returns when the animation [name] of the part [id] began, which is now if the last picture did not have it.
-positional fn began(moods: &Moods, id: u64, name: u8, now: i64) -> i64 {
-  var free: u32 in 0..64 = 0
+// Returns when the animation [a] of the part [id] began, which is now if the last picture did not have it. There are
+// places for 64 parts. A part without one gets `none`. While some have none, nobody can tell one that is new from one
+// that has waited for a place, so whoever gets a place then is taken to have begun long ago.
+positional fn began(moods: &Moods, id: u64, a: Styles.Animation, now: i64) -> i64? {
+  var free: u32 in 0..64? = none
   for k in 0..64 {
     let one = &moods.starts[k]
     if one.id == id {
-      let goes_on = one.name == name and (one.round == moods.round or wrap(one.round + 1) == moods.round)
+      let goes_on = one.name == a.name and (one.round == moods.round or wrap(one.round + 1) == moods.round)
       if not goes_on { one.since = now }
-      one.name = name
+      one.name = a.name
       one.round = moods.round
       return one.since
     }
     // One that two pictures did not have is over.
     if one.id == 0 or (one.round != moods.round and wrap(one.round + 1) != moods.round) { free = k }
   }
-  moods.starts[free] = Start(id = id, since = now, name = name, round = moods.round)
-  return now
+  let at = free else {
+    moods.was_full = moods.round
+    return none
+  }
+  let is_in_doubt = moods.was_full != 0 and (moods.was_full == moods.round or wrap(moods.was_full + 1) == moods.round)
+  // One that goes for ever has no end to stand at.
+  let since = if is_in_doubt and a.count != 0 then least(i64) else now
+  moods.starts[at] = Start(id = id, since = since, name = a.name, round = moods.round)
+  return since
 }
 
 // ---- Glyphs
@@ -1293,6 +1344,13 @@ positional fn draw_switch(
       round = clamp(side / 2),
     ),
   )
+}
+
+// Moves the marks of the sign of a box behind those of what is in it.
+positional fn lay_over(to: &Drawing(M), pen: Pen) where M in 1..=65536 {
+  let past = min(pen.sign_past, to.count)
+  if pen.sign_from >= past { return }
+  Views.rotate(items = &to.marks[pen.sign_from..to.count], middle = past - pen.sign_from) else { }
 }
 
 positional fn draw_own_sign(to: &Drawing(M), pen: Pen, how: How) where M in 1..=65536 {
@@ -2146,17 +2204,83 @@ example {
   drawing.marks[0].round == 16
 }
 
+// Where there are marks for a part of a picture only, each part has all of its marks or none, and an open dialog has
+// its own whatever the page behind it needs.
+example {
+  let ui = stack(Parts.Ui(BoldClass, bool, 8, 256))
+  ui.page(.page, () {
+    ui.button(.pic, "ab", true)
+    ui.button(.pic, "ab", true)
+    ui.button(.pic, "ab", true)
+    ui.dialog(.page, "", false, () { ui.button(.pic, "ab", true) })
+  })
+  let room = stack(Screens.Room(8, 16, 16))
+  let screen = stack(Screens.over(&room))
+  let _ = Screens.lay(
+    ui = &ui,
+    screen = &screen,
+    window = Screens.Window(wide = 200, high = 200),
+    style = (class) { Styles.Style(background = if class == .pic then .accent else .clear) },
+    turned = [],
+    faces = Screens.single(DotFont.metrics, DotFont.font),
+  )
+  let all = stack(Drawing(64))
+  let few = stack(Drawing(12))
+  let how = How(theme = Styles.Theme(), still = true)
+  for turn in 0..2 {
+    let touched = stack(Touched)
+    let moods = stack(Moods)
+    let faces = Screens.single(DotFont.metrics, DotFont.font)
+    if turn == 0 {
+      let _ = draw(ui = &ui, screen = &screen, touched = &touched, moods = &moods, how = how, faces = faces, pictures = [], to = &all)
+    } else {
+      let _ = draw(ui = &ui, screen = &screen, touched = &touched, moods = &moods, how = how, faces = faces, pictures = [], to = &few)
+    }
+  }
+  not all.short and few.short
+  // A button has a box and two letters, and the page behind the dialog keeps whole ones from the first on.
+  few.over > 0 and few.over < all.over and few.over % 3 == 0
+  all(for n in 0..few.over { few.marks[n] == (all.marks[n] else Mark()) })
+  let dialog = all.count - all.over else 0
+  few.count - few.over == dialog
+  all(for n in 0..dialog { few.marks[few.over + n] == (all.marks[all.over + n] else Mark()) })
+}
+
 // An animation begins when its part appears, and anew when it was gone from a picture.
 example {
   let moods = stack(Moods)
+  let one = Styles.Animation(name = 1, duration = 100)
+  let other = Styles.Animation(name = 2, duration = 100)
   moods.round = 1
-  began(&moods, 7, 1, 100) == 100
+  began(&moods, 7, one, 100) == 100
   moods.round = 2
-  began(&moods, 7, 1, 150) == 100 and began(&moods, 8, 1, 150) == 150
+  began(&moods, 7, one, 150) == 100 and began(&moods, 8, one, 150) == 150
   moods.round = 3
-  began(&moods, 7, 2, 180) == 180
+  began(&moods, 7, other, 180) == 180
   moods.round = 5
-  began(&moods, 7, 2, 200) == 200
+  began(&moods, 7, other, 200) == 200
+}
+
+// More parts than there are places keep theirs, and the others stand at their end. None begins anew in each picture.
+// One that gets the place of a part that is gone does not begin then, for it was there all along.
+example {
+  let moods = stack(Moods)
+  let fades = Styles.Animation(name = 1, duration = 200)
+  for picture in 1..=2u32 {
+    moods.round = picture
+    for id in 1..=80u64 {
+      let placed: i64? = if id <= 64 then 100 else none
+      began(&moods, id, fades, i64(picture) * 100) == placed
+    }
+  }
+  // The first part is gone from here on.
+  for picture in 3..=4u32 {
+    moods.round = picture
+    for id in 2..=64u64 { began(&moods, id, fades, i64(picture) * 100) == 100 }
+    let waited: i64? = if picture == 3 then none else least(i64)
+    began(&moods, 65, fades, i64(picture) * 100) == waited
+  }
+  not Motions.goes_on(fades, sat(400 - least(i64)))
 }
 
 // A picture mark samples RGBA pixels, respects clipping, and blends opacity.

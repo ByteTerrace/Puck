@@ -22,7 +22,7 @@ input player: PlayerDevices.State
 input words: TextInput.Text
 input window: Viewports.Viewport
 
-const marks: u32 = 1024
+const marks: u32 = DrawnPages.world_marks
 const texels: u32 = length({Letters}.ink)
 %bold_font:const bold_texels: u32 = length({BoldLetters}.ink)
 %bold_font:const reg_texels: u32 = texels * 4
@@ -86,7 +86,7 @@ fn turn(
 %pictures:  {Pictures}.pictures(&pics)
 %keyframes:  let moments = stack([Styles.Keyframe; length({Name}.keyframes)])
 %keyframes:  for k in 0..length(moments) { moments[k] = {Name}.keyframes[k] }
-  let fits = DrawnPages.turn(
+  let _ = DrawnPages.turn(
     page = &session.page,
     ui = &ui,
     screen = &screen,
@@ -106,7 +106,9 @@ fn turn(
 %!live:    answer = (_, _) { },
     to = &drawing,
   )
-  if not fits { fault("the interface did not fit in its layout or in its drawing") }
+  // A window can be too small or too large for all of it. That leaves parts out and stops nothing, since a player
+  // chooses the window. A view that builds more than it declares is a fault of the program.
+  if ui.short { fault("the view builds more parts or text than it declares") }
 %effects:  take_all(&session, &do, now)
 }
 

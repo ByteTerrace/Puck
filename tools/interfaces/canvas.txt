@@ -113,14 +113,15 @@ fn show(
   ui.clear()
 %live:  {Name}.view(ui = &ui, model = s.live.model)
 %!live:  {Name}.view(ui = &ui)
-  if not Screens.lay(
+  let _ = Screens.lay_what_fits(
     ui = &ui,
     screen = &screen,
     window = window,
     style = (class) { {Name}.styles[class] },
     turned = s.page.touched.turned,
     faces = faces(),
-  ) { fault("the interface did not fit in its layout storage") }
+  )
+  if ui.short { fault("the view builds more parts or text than it declares") }
 }
 
 /// Handles all input except requests for a picture as a live page does. Without an address, returns the size of the
@@ -188,7 +189,7 @@ fn draw_frame(s: &Shown, screen: &Screens.Screen) -> u32 {
 %pictures:  {Pictures}.pictures(&pics)
 %keyframes:  let moments = stack([Styles.Keyframe; length({Name}.keyframes)])
 %keyframes:  for k in 0..length(moments) { moments[k] = {Name}.keyframes[k] }
-  let fits = DrawnPages.turn(
+  let _ = DrawnPages.turn(
     page = &s.page,
     ui = &ui,
     screen = &screen,
@@ -206,7 +207,8 @@ fn draw_frame(s: &Shown, screen: &Screens.Screen) -> u32 {
     answer = (done, value) { answer(s = &s, screen = &screen, done = done, value = value) },
     to = &drawing,
   )
-  if not fits { fault("the interface did not fit in its layout or in its drawing") }
+  // A window can be too small or too large for all of it, which leaves parts out and stops nothing.
+  if ui.short { fault("the view builds more parts or text than it declares") }
   if touched.focused != had and touched.focused != 0 {
     if let part = Gestures.find(&ui, &screen, touched.focused) {
       let many = screen.way_of(part % parts, &s.way)

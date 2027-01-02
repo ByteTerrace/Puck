@@ -671,10 +671,14 @@ fn tell_size(s: &Block) {
 // Tells how large things are to be, and what the player has chosen for all programs: light or dark colors, and whether
 // anything moves.
 fn tell_look(host: Host, s: &Block) {
-  s.look_untold = false
+  // It stays untold while there is no ring or a full one.
+  var is_told = true
   let dpi = unsafe { get_dpi(at = s.fn_dpi, window = s.window) }
   let density = i32(clamp(dpi, Viewports.least_ratio, Viewports.finest))
-  if dpi != 0 { s.tell(kind = .window, code = u16(Devices.Told.density), value = Controls.pair(density, density)) }
+  if dpi != 0 {
+    let value = Controls.pair(density, density)
+    is_told = s.put(kind = .window, code = u16(Devices.Told.density), device = 0, value = value)
+  }
   var media: Viewports.Media = .none
   let light = stack([0u32])
   let bytes = stack([u32(size(u32))])
@@ -703,7 +707,8 @@ fn tell_look(host: Host, s: &Block) {
     parameter(at = ask, what = spi_getclientareaanimation, number = 0, out = address(moves), flags = 0) != 0
   }
   if has_moves and moves[0] == 0 { media = media | .still }
-  s.tell(kind = .window, code = u16(Devices.Told.media), value = u16(media))
+  let has_room = s.put(kind = .window, code = u16(Devices.Told.media), device = 0, value = u16(media))
+  s.look_untold = not (has_room and is_told)
 }
 
 // Lets Windows say when the mouse leaves the window. It says so once and has to be asked again.
