@@ -118,6 +118,9 @@ positional fn put_asked(m: &Shell.Shell, typed: &CommandLines.Parsed, asked: &As
   // Without a program the reader of `puckc` runs the ARM64 code.
   asked.tries.reads = CommandLines.given(&typed, CommandLine.opt_arm64) and asked.tries.arm64 == ""
   asked.tries.least = m.lessens
+  if let work = CommandLines.number(&typed, CommandLine.opt_memory_work) {
+    asked.tries.effort.memory_work = max(u32(min(work, greatest(u32))), 1)
+  }
 }
 
 // Makes of the operands in [paths] the files to check, with what `--worker` and `--program` say. Returns the

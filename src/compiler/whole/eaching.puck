@@ -7,6 +7,7 @@ module Eaching
 import Apart
 import Arenas
 import Checkouts
+import Effort
 import Examining
 import Expectations
 import Hosting
@@ -185,8 +186,8 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
     if not m.make_folder(folder) or not m.mark_made(folder) {
       return Checkouts.cannot(&m, "make a folder for this run in", root)
     }
-    // The cores are not handed on: each process gets one. [Examining.Tries.effort] has no words yet: every process
-    // looks as hard as the compiler does by itself, and words that say otherwise have to stand here too.
+    // The cores are not handed on: each process gets one. Of [Examining.Tries.effort] only the work of the memory
+    // check has words, which go on: words for another limit have to stand here too.
     let within: [u8] = if m.within == "" then "" else m.room.joined(["--within\0", m.within, "\0"])
     let held = m.room.joined([
       within,
@@ -197,6 +198,8 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       if tries.both then "--isa\0both\0" else if tries.upper then "--isa\0upper\0" else "--isa\0baseline\0",
       if tries.scribbles then "--scribble\0" else "",
       if tries.web then "--platform\0web\0" else "",
+      if tries.effort.memory_work == Effort.Effort().memory_work then ""
+          else m.room.joined(["--memory-work\0", m.room.decimal(tries.effort.memory_work), "\0"]),
       if tries.arm64 != "" then m.room.joined(["--arm64\0", tries.arm64, "\0"]) else "",
       // An option stands behind it, so no word is taken for its program.
       if tries.reads then "--arm64\0" else "",

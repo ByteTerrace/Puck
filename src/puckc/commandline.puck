@@ -542,7 +542,15 @@ export const opt_each: CommandLines.Option = CommandLines.Option(
 )
 export const opt_unjudged: CommandLines.Option = CommandLines.Option(
   name = "--unjudged",
-  says = "List the functions that the memory check left before their end, each with the module it is in.",
+  says = "List the functions that the memory check did not judge whole, and those that call them or rest on them.",
+)
+export const opt_memory_work: CommandLines.Option = CommandLines.Option(
+  name = "--memory-work",
+  value = "<number>",
+  kind = .number,
+  low = 1,
+  high = u64(greatest(u32)),
+  says = "Give the memory check this much work for each function, in place of what it has by itself.",
 )
 export const opt_one_way: CommandLines.Option = CommandLines.Option(
   name = "--one-way",
@@ -1068,7 +1076,7 @@ export positional fn with_command(
       details = "For sources, supply paths or a program. Use check --links [<path>...] for documents. JSON Lines contain diagnostics. Files with // says pass when the messages match. Separate programs cannot share a trace.",
       options = [
         opt_links, opt_unreached, opt_program, opt_fix, opt_json, opt_each, opt_platform_web_check, opt_unjudged,
-        opt_one_way, opt_passes, check_isa, opt_scribble, opt_arm64, opt_update_cases, opt_worker
+        opt_memory_work, opt_one_way, opt_passes, check_isa, opt_scribble, opt_arm64, opt_update_cases, opt_worker
       ],
       rules = [wants(opt_worker, opt_each)],
     ))
