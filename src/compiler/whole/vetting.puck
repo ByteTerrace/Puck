@@ -166,7 +166,8 @@ export positional fn all(
   room: &Supplies.Supply,
   by: &Pages.System,
 ) -> bool {
-  let count: u32 = u32(min(length(asked.todo), most))
+  if length(asked.todo) > most { return false }
+  let count: u32 = length(asked.todo) else { return false }
   if count == 0 { return true }
   let many = min(min(max(crew.cores, 1), count), u32(min(length(hands), most_hands)))
   // The threads are waited for here, but what each works with names it, so it lies where those do.

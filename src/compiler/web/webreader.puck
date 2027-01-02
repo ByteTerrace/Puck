@@ -1422,6 +1422,7 @@ export positional fn read_function(
   c.renew(&to)
   let f = w.functions.get(at) else { return }
   w.at = at
+  w.named = nowhere
   w.locals = Lists.List(memory = [])
   w.items = Lists.List(memory = [])
   w.frames = Lists.List(memory = [])
