@@ -67,6 +67,8 @@ export function browse({ puckc, folder, chrome, options, most, under = dirname(r
       else heard?.(method, params);
     };
     for (const part of ['Runtime', 'Page', 'Network', 'Inspector']) await command(`${part}.enable`);
+    // Else a field gets no event for its focus while another window of this machine has it.
+    await command('Emulation.setFocusEmulationEnabled', { enabled: true });
     await until('the server', async () => (await fetch(home, { signal: AbortSignal.timeout(most) })).ok);
   };
 

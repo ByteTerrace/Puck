@@ -147,12 +147,12 @@ const steps = async () => {
   }`);
   // An accepted plan can still be at the checkpoint from which it resumed.
   const dropped = await until('a step with a save', async () => {
-    const all = await look(`if (!dropped.length) dispatchEvent(new Event('pagehide')); dropped`);
+    const all = await look(`if (!dropped.length) dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })); dropped`);
     return all.length && all;
   });
   await until('what the page says of it', async () => (await log()).includes('The browser couldn’t save your changes'));
   await sleep(500);
-  await look(`dispatchEvent(new Event('pagehide'))`);
+  await look(`dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))`);
   await sleep(1500);
   const kept = await files_kept();
   const handed = await look(`[...handed].map(([path, bytes]) =>
