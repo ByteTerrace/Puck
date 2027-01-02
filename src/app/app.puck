@@ -3,6 +3,7 @@
 module App
 import Activities
 import Arenas
+import Bars
 import Drawings
 import Fingers
 import Gestures
@@ -134,14 +135,23 @@ positional fn lay(s: &Shell, h: &Held) {
   s.window.wide = clamp(floor(fixed64(clamp(i64(box.past) - box.left, 0, 16384)) / s.scale))
   s.window.high = clamp(floor(fixed64(clamp(i64(box.below) - box.top, 0, 16384)) / s.scale))
   s.window.has_mouse = false
+  let is_narrow = s.window.wide < Bars.narrow_below
   match s.page {
     home {
       Panels.lay(
         panel = &s.home,
         screen = &h.screen,
         around = around(&s),
-        view = (ui) { SiteHome.view(ui = &ui) },
-        style = (class) { SiteHome.styles[class] },
+        view = (ui) {
+          SiteHome.view(ui = &ui)
+          if is_narrow { Bars.reorder(&ui) }
+        },
+        style = (class) {
+          let own = SiteHome.styles[class]
+          if not is_narrow { own } else {
+            match class { bar { Bars.bar(own) } brand { Bars.brand(own) } links { Bars.links(own) } else { own } }
+          }
+        },
       )
     }
   }

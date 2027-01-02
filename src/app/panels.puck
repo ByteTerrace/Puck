@@ -110,3 +110,56 @@ export fn draw(
     to = &to,
   )
 }
+
+enum Trial: u8 { some = 0 }
+
+/// Puts the part [late] and all in it before the part [early], which has the same parent and comes earlier. The sheet
+/// of a page can place a part anywhere, and a drawn one stands where it is in the tree.
+export positional fn bring_before(
+  ui: &Parts.Ui(C, E, N, B),
+  late: u32,
+  early: u32,
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let past = min(ui.parts[late % N].end, ui.count, N)
+  if early >= late or late >= past { return }
+  let many = past - late
+  let over = late - early
+  for k in 0..many {
+    let from: u32 in 0..N = min(late + k, N - 1)
+    var part = ui.parts[from]
+    let class = ui.classes[from]
+    let event = ui.events[from]
+    part.end = sat(part.end - over)
+    var at = from
+    while at > early + k and at > 0 bound Parts.most_nodes {
+      ui.parts[at] = ui.parts[at - 1]
+      ui.parts[at].end = wrap(ui.parts[at].end + 1)
+      ui.classes[at] = ui.classes[at - 1]
+      ui.events[at] = ui.events[at - 1]
+      at -= 1
+    }
+    ui.parts[at] = part
+    ui.classes[at] = class
+    ui.events[at] = event
+  }
+  for k in 0..ui.heard_count {
+    let on = ui.heard[k].part
+    if on >= early and on < past { ui.heard[k].part = if on < late then wrap(on + many) else wrap(on - over) }
+  }
+}
+
+example {
+  let ui = stack(Parts.Ui(Trial, bool, 16, 256))
+  ui.page(none, () {
+    ui.nav(none, "a", () {
+      ui.paragraph(none, "one")
+      ui.paragraph(none, "two")
+    })
+    ui.group(none, () { ui.paragraph(none, "three") })
+    ui.paragraph(none, "four")
+  })
+  bring_before(&ui, 4, 1)
+  ui.parts[1].kind == .group and ui.parts[1].end == 3 and ui.text_of(ui.parts[2].text) == "three"
+  ui.parts[3].kind == .nav and ui.parts[3].end == 6 and ui.text_of(ui.parts[5].text) == "two"
+  ui.parts[0].end == 7 and ui.text_of(ui.parts[6].text) == "four"
+}

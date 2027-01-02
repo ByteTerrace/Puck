@@ -585,7 +585,7 @@ positional fn item_of(
   if part.kind == .image {
     if s.width == .auto { it.width = .steps(steps(part.size.x)) }
     if s.most_width == .auto { it.most_width = .percent(100) }
-    if s.height == .auto { it.height = .steps(steps(part.size.y)) }
+    if s.height == .auto { it.picture = (steps(part.size.x), steps(part.size.y)) }
   }
 }
 
@@ -999,6 +999,19 @@ example {
   room.at[1].x == 8 * Placements.step
   show(ui = &ui, screen = &screen, wide = 400)
   room.at[1].x == 20 * Placements.step
+}
+
+// A picture keeps its shape: as wide as it is where there is room, no wider than its parent, and as high as that makes
+// it.
+example {
+  let ui = stack(Parts.Ui(Class, bool, 16, 256))
+  let room = stack(Room(4, 8, 8))
+  let screen = stack(over(&room))
+  ui.page(none, () { ui.image(none, "a.png", "", 640, 360) })
+  show(ui = &ui, screen = &screen, wide = 800)
+  room.page.items[1].size == (640, 360) * Placements.step
+  show(ui = &ui, screen = &screen, wide = 320)
+  room.page.items[1].size == (320, 180) * Placements.step
 }
 
 // Where each space counts, one between two pieces of a passage is as wide as any, whichever piece has it.
