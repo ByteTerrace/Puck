@@ -1,0 +1,30 @@
+01-constant-by-a-function: same same same | the edit shows | a: check 0 link 0 the program 1 | b: E019 check 1 link 1 
+02-constant-of-the-middle: same same same | the edit shows | a: check 0 link 0 the program 1 | b: E019 check 1 link 1 
+03-body-takes-memory-back: same same same | the edit shows | a: check 0 link 0 the program 0 | b: E019 check 1 link 1 
+04-effect: same same same | the edit shows | a: check 0 link 0 the program 1 | b: E010 check 1 link 1 
+05-open-type-is-compared: same same same | the edit shows | a: check 0 link 0 the program 1 | b: T011 check 1 link 1 
+07-head-gives-more: same same same | the edit shows | a: check 0 link 0 the program 5 | b: R005 check 1 link 1 
+12-table-below-a-call: same same same | the edit shows | a: check 0 link 0 the program 12 | b: check 0 link 0 the program 102 
+13-table-of-functions: same same same | the edit shows | a: check 0 link 0 the program 0 | b: E019 check 1 link 1 
+15-names-change-places: same same same | the edit shows | a: check 0 link 0 the program 26 | b: check 0 link 0 the program 38 
+16-name-in-a-fault: same same same | the edit shows | a: check 0 link 0 the program 70 | b: check 0 link 0 the program 70 
+17-function-moves: same same same | the edit shows | a: check 0 link 0 the program 38 | b: check 0 link 0 the program 62 
+18-line-comes: same same same | the edit shows | a: check 0 link 0 the program 6 | b: check 0 link 0 the program 6 
+19-line-stops-being-true: same same same | the edit shows | a: check 0 link 0 the program 1 | b: X004 check 1 link 0 the program 2 
+20-file-beside: same same same | the edit shows | a: check 0 link 0 the program 51 | b: check 0 link 0 the program 81 
+21-binding: same same same | the edit shows | a: check 0 link 0 the program 5 | b: check 0 link 0 the program 6 
+22-secret-is-asked: same same same | the edit shows | a: check 0 link 0 the program 3 | b: SEC01 check 1 link 1 
+23-what-another-learned: same DIFFERS same | the edit shows | a: check 0 link 0 the program 70 | b: E019 check 1 link 1 
+25-constant-through-two-bodies: same same same | the edit shows | a: check 0 link 0 the program 1 | b: E019 check 1 link 1 
+06-head-asks-more: same same same | the edit shows | a: check 0 link 0 the program 0 | b: R020 check 1 link 1 
+08-default-of-a-member: same same same | the edit shows | a: check 0 link 0 the program 6 | b: check 0 link 0 the program 7 
+09-range-of-a-member-in-a-generic: same same same | the edit shows | a: check 0 link 0 the program 7 | b: R005 check 1 link 1 
+10-members-change-places: same same same | the edit shows | a: check 0 link 0 the program 43 | b: check 0 link 0 the program 43 
+11-enum-numbers: same same same | the edit shows | a: check 0 link 0 the program 16 | b: check 0 link 0 the program 34 
+14-length-by-a-formula: same same same | the edit shows | a: check 0 link 0 the program 6 | b: R011 check 1 link 1 
+24-lines-move: same same same | THE EDIT CHANGES NOTHING | a: check 0 link 0 the program 70 | b: check 0 link 0 the program 70 
+26-constant-through-a-binding: same same same | the edit shows | a: check 0 link 0 the program 1 | b: E019 check 1 link 1 
+27-frame-grows: same same same | the edit shows | a: check 0 link 0 the program 18 | b: check 0 link 0 the program 18 
+28-depth: same same same | the edit shows | a: check 0 link 0 the program 28 | b: check 0 link 0 the program 70 
+29-foreign-name: same same same | the edit shows | a: check 0 link 0 the program 187 | b: check 0 link 0 the program 2 
+30-block-runs-twice: same same same | the edit shows | a: check 0 link 0 the program 1 | b: E019 check 1 link 1 

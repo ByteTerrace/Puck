@@ -1,0 +1,19 @@
+puckc: nothing is tried of what names a module with a mistake, which leaves out 2 modules: C:/Source/ByteTerrace/Puck/.worktrees/d2060/w-mended/now/first.puck, C:/Source/ByteTerrace/Puck/.worktrees/d2060/w-mended/now/main.puck
+C:/Source/ByteTerrace/Puck/.worktrees/d2060/w-mended/now/reader.puck:11:14: error E019: This view outlives the memory released by `own.arena.reset(0)`
+   11 |   return all[0] else had
+      |              ^
+  10:3: The memory becomes unavailable here
+   10 |   own.arena.reset(0)
+      |   ^^^^^^^^^^^^^^^^^^
+  help: Copy the elements you need before releasing the memory.
+1 function was not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold (1 reached memory that a caller cannot name, as it lies too deep or behind a late parameter). `puckc check .. --unjudged` lists them.
+check ends with 1
+puckc: nothing is tried of what names a module with a mistake, which leaves out 2 modules: C:/Source/ByteTerrace/Puck/.worktrees/d2060/w-mended/now/first.puck, C:/Source/ByteTerrace/Puck/.worktrees/d2060/w-mended/now/main.puck
+C:/Source/ByteTerrace/Puck/.worktrees/d2060/w-mended/now/reader.puck:11:14: error E019: This view outlives the memory released by `own.arena.reset(0)`
+   11 |   return all[0] else had
+      |              ^
+  10:3: The memory becomes unavailable here
+   10 |   own.arena.reset(0)
+      |   ^^^^^^^^^^^^^^^^^^
+  help: Copy the elements you need before releasing the memory.
+link ends with 1

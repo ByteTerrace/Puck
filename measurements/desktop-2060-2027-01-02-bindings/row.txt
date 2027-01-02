@@ -1,0 +1,884 @@
+#### 31-other-provider | binding: a program binds another provider, and the reader names the interface
+## a/main.puck
+program Trial { entry Top bind Port = First }
+## b/main.puck
+program Trial { entry Top bind Port = Second }
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## a/second.puck
+module Second implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 2) }
+## a/top.puck
+module Top
+import Port
+fn asked() -> u32 { return Port.size(n = 4) }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+#### 32-provider-body | provider: the body of the bound one changes
+## a/main.puck
+program Trial { entry Top bind Port = First }
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## b/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 2) }
+## a/top.puck
+module Top
+import Port
+fn asked() -> u32 { return Port.size(n = 4) }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+#### 33-provider-range | provider: its result has a wider range than the contract, and the reader indexes with it
+## a/main.puck
+program Trial { entry Top bind Port = First }
+## a/face.puck
+interface Port { fn place(n: u32) -> u32 in 0..4 pure }
+## a/first.puck
+module First implements Port
+export fn place(n: u32) -> u32 in 0..4 { return n % 4 }
+## b/first.puck
+module First implements Port
+export fn place(n: u32) -> u32 in 0..5 { return n % 5 }
+## a/top.puck
+module Top
+import Port
+const all: [u32; 4] = [3, 5, 7, 9]
+fn asked(n: u32) -> u32 { return all[Port.place(n = n)] }
+example { asked(n = 4) == 3 }
+entry(start: ptr) -> u32 { return asked(n = 4) }
+#### 34-provider-effect | provider: it begins to read the clock, two modules below a contract that says pure
+## a/main.puck
+program Trial { entry Top bind Port = First }
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+import Deep
+export fn size(n: u32) -> u32 { return wrap(n + Deep.more()) }
+## a/deep.puck
+module Deep
+export fn more() -> u32 { return 1 }
+## b/deep.puck
+module Deep
+export fn more() -> u32 { return u32(time_stamp() & 1) }
+## a/top.puck
+module Top
+import Port
+fn asked() -> u32 { return Port.size(n = 4) }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+#### 35-provider-fills-a-struct | provider: it puts a view of other memory into the struct of its caller, who ends that memory
+## a/main.puck
+program Trial { entry Top bind Port = First }
+## a/shelf.puck
+module Shelf
+export struct Box { seen: [u32] = [] }
+## a/face.puck
+interface Port {
+  import Arenas
+  import Shelf
+  fn fill(box: &Shelf.Box, a: &Arenas.Arena, b: &Arenas.Arena)
+}
+## a/first.puck
+module First implements Port
+import Arenas
+import Shelf
+export fn fill(box: &Shelf.Box, a: &Arenas.Arena, b: &Arenas.Arena) {
+  let _ = b.lacks
+  box.seen = alloc([u32; 2], &a.source) else { return }
+}
+## b/first.puck
+module First implements Port
+import Arenas
+import Shelf
+export fn fill(box: &Shelf.Box, a: &Arenas.Arena, b: &Arenas.Arena) {
+  let _ = a.lacks
+  box.seen = alloc([u32; 2], &b.source) else { return }
+}
+## a/top.puck
+module Top
+import Arenas
+import Port
+import Shelf
+fn used(a: &Arenas.Arena, b: &Arenas.Arena) -> u32 {
+  let box = stack(Shelf.Box)
+  Port.fill(box = &box, a = &a, b = &b)
+  b.reset(0)
+  return box.seen[0] else 8
+}
+entry(start: ptr) -> u32 {
+  let a = stack(Arenas.Arena)
+  let b = stack(Arenas.Arena)
+  a.over(stack([u8; 64]))
+  b.over(stack([u8; 64]))
+  return used(a = &a, b = &b)
+}
+#### 36-target-constant | target: a constant of the only target changes
+## a/dock.puck
+target Dock {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  const size: u32 = 5
+}
+## b/dock.puck
+target Dock {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  const size: u32 = 6
+}
+## a/main.puck
+program Trial { target Dock entry Top }
+## a/top.puck
+module Top
+import Target
+fn asked() -> u32 { return Target.size }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+#### 37-target-constant-by-another | target: its constant is worked out two modules away, and the last body changes
+## a/dock.puck
+target Dock {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  const size: u32 = Middle.number()
+}
+## a/main.puck
+program Trial { target Dock entry Top }
+## a/middle.puck
+module Middle
+import Deep
+export fn number() -> u32 { return Deep.number() }
+## a/deep.puck
+module Deep
+export fn number() -> u32 { return 5 }
+## b/deep.puck
+module Deep
+export fn number() -> u32 { return 6 }
+## a/top.puck
+module Top
+import Target
+fn asked() -> u32 { return Target.size }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+#### 38-target-constant-by-its-own-file | target: as 37, and the module that works it out stands in the file of the target
+## a/dock.puck
+target Dock {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  const size: u32 = Numbers.number()
+}
+module Numbers
+export fn number() -> u32 { return 5 }
+## b/dock.puck
+target Dock {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  const size: u32 = Numbers.number()
+}
+module Numbers
+export fn number() -> u32 { return 6 }
+## a/main.puck
+program Trial { target Dock entry Top }
+## a/top.puck
+module Top
+import Target
+fn asked() -> u32 { return Target.size }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+#### 41-program-overrides | binding: a program begins to override what its target binds
+## a/dock.puck
+target Dock {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  bind Port = First
+}
+## a/main.puck
+program Trial { target Dock entry Top }
+## b/main.puck
+program Trial { target Dock entry Top bind Port = Second }
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## a/second.puck
+module Second implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 2) }
+## a/top.puck
+module Top
+import Port
+fn asked() -> u32 { return Port.size(n = 4) }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+#### 42-override-changes | binding: a program overrides what its target binds with another one
+## a/dock.puck
+target Dock {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  bind Port = First
+}
+## a/main.puck
+program Trial { target Dock entry Top bind Port = Second }
+## b/main.puck
+program Trial { target Dock entry Top bind Port = Third }
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## a/second.puck
+module Second implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 2) }
+## a/third.puck
+module Third implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 3) }
+## a/top.puck
+module Top
+import Port
+fn asked() -> u32 { return Port.size(n = 4) }
+example { asked() == 6 }
+entry(start: ptr) -> u32 { return asked() }
+#### 43-binding-goes | binding: the only one goes away
+## a/main.puck
+program Trial { entry Top bind Port = First }
+## b/main.puck
+program Trial { entry Top }
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## a/second.puck
+module Second implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 2) }
+## a/top.puck
+module Top
+import Port
+fn asked() -> u32 { return Port.size(n = 4) }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+#### 44-binding-twice | binding: a second one for the same interface comes to the program
+## a/main.puck
+program Trial { entry Top bind Port = First }
+## b/main.puck
+program Trial { entry Top bind Port = First bind Port = Second }
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## a/second.puck
+module Second implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 2) }
+## a/top.puck
+module Top
+import Port
+fn asked() -> u32 { return Port.size(n = 4) }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+#### 45-other-target | target: of two a program chooses the other one, and binds something of its own too
+## a/dock.puck
+target Dock {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  const size: u32 = 5
+}
+## a/quay.puck
+target Quay {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  const size: u32 = 6
+}
+## a/main.puck
+program Trial { target Dock entry Top bind Port = First }
+## b/main.puck
+program Trial { target Quay entry Top bind Port = First }
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## a/top.puck
+module Top
+import Target
+fn asked() -> u32 { return Target.size }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+#### 46-other-target-without-a-binding | target: as 45, and the program binds nothing
+## a/dock.puck
+target Dock {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  const size: u32 = 5
+}
+## a/quay.puck
+target Quay {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  const size: u32 = 6
+}
+## a/main.puck
+program Trial { target Dock entry Top }
+## b/main.puck
+program Trial { target Quay entry Top }
+## a/top.puck
+module Top
+import Target
+fn asked() -> u32 { return Target.size }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+#### 47-other-target-binds | target: of two that bind another provider each a program chooses the other one, and overrides another interface
+## a/dock.puck
+target Dock {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  bind Port = First
+}
+## a/quay.puck
+target Quay {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  bind Port = Second
+}
+## a/main.puck
+program Trial { target Dock entry Top bind Side = Left }
+## b/main.puck
+program Trial { target Quay entry Top bind Side = Left }
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## a/second.puck
+module Second implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 2) }
+## a/side.puck
+interface Side { fn way() -> u32 pure }
+module Left implements Side
+export fn way() -> u32 { return 1 }
+## a/top.puck
+module Top
+import Port
+fn asked() -> u32 { return Port.size(n = 4) }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+#### 48-target-by-the-command | target: two in one command, and `link --target` names the other one
+## a/dock.puck
+target Dock {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  bind Port = First
+}
+## a/quay.puck
+target Quay {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  bind Port = Second
+}
+## a/link
+--target Dock
+## b/link
+--target Quay
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## a/second.puck
+module Second implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 2) }
+## a/top.puck
+module Top
+import Port
+entry(start: ptr) -> u32 { return Port.size(n = 4) }
+#### 49-provider-through-two | provider: it reaches the reader only through two other modules, and its body changes
+## a/main.puck
+program Trial { entry Top bind Port = First }
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## b/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 2) }
+## a/low.puck
+module Low
+import Port
+export fn low() -> u32 { return Port.size(n = 4) }
+## a/middle.puck
+module Middle
+import Low
+export fn middle() -> u32 { return Low.low() }
+## a/top.puck
+module Top
+import Middle
+fn asked() -> u32 { return Middle.middle() }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return Middle.middle() }
+#### 50-interface-by-a-callee | interface: the reader reaches it only by a callee, and another provider is bound
+## a/main.puck
+program Trial { entry Top bind Port = First }
+## b/main.puck
+program Trial { entry Top bind Port = Second }
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## a/second.puck
+module Second implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 2) }
+## a/low.puck
+module Low
+import Port
+export fn low() -> u32 { return Port.size(n = 4) }
+## a/top.puck
+module Top
+import Low
+fn asked() -> u32 { return Low.low() }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return Low.low() }
+#### 51-interface-by-a-test | interface: only a test of the reader names it, and the body of the provider changes
+## a/main.puck
+program Trial { entry Top bind Port = First }
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## b/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 2) }
+## a/top.puck
+module Top
+import Port
+fn three() -> u32 { return 3 }
+example { three() + Port.size(n = 4) == 8 }
+entry(start: ptr) -> u32 { return 3 }
+#### 52-interface-by-a-link | interface: only a link in a comment names it, and the function that it links to gets another name
+## a/main.puck
+program Trial { entry Top bind Port = First }
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## b/face.puck
+interface Port { fn room(n: u32) -> u32 pure }
+## b/first.puck
+module First implements Port
+export fn room(n: u32) -> u32 { return wrap(n + 1) }
+## a/top.puck
+/// The size is that of [Port.size].
+module Top
+entry(start: ptr) -> u32 { return 3 }
+#### 53-provider-behind-a-link | interface: as 52, and only the body of the provider changes, which may not show
+## a/main.puck
+program Trial { entry Top bind Port = First }
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## b/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 2) }
+## a/top.puck
+/// The size is that of [Port.size].
+module Top
+entry(start: ptr) -> u32 { return 3 }
+#### 54-instance | binding: an instance of a module in a program gets another provider, and the reader names the instance
+## a/main.puck
+program Trial { entry Top mine = Store(Port = First) }
+## b/main.puck
+program Trial { entry Top mine = Store(Port = Second) }
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## a/second.puck
+module Second implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 2) }
+## a/store.puck
+module Store
+import Port
+export fn held() -> u32 { return Port.size(n = 4) }
+## a/top.puck
+module Top
+import mine
+fn asked() -> u32 { return mine.held() }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+#### 55-instance-beside-a-binding | binding: as 54, and the program binds another interface too
+## a/main.puck
+program Trial { entry Top bind Side = Left mine = Store(Port = First) }
+## b/main.puck
+program Trial { entry Top bind Side = Left mine = Store(Port = Second) }
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## a/second.puck
+module Second implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 2) }
+## a/side.puck
+interface Side { fn way() -> u32 pure }
+module Left implements Side
+export fn way() -> u32 { return 1 }
+## a/store.puck
+module Store
+import Port
+export fn held() -> u32 { return Port.size(n = 4) }
+## a/top.puck
+module Top
+import mine
+fn asked() -> u32 { return mine.held() }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+#### 56-provider-teaches | provider: a bound one begins to say where a view in a shared struct lies, and the reader names neither it nor the interface
+## a/main.puck
+program Trial { entry Top bind Port = First }
+## a/shelf.puck
+module Shelf
+import Arenas
+import Supplies
+export struct Rows { arena: Arenas.Arena room: Supplies.Supply }
+## a/reader.puck
+module Reader
+import Shelf
+export fn first(own: &Shelf.Rows) -> u32 {
+  let all: &[u32] = own.room.zeros(2)
+  let had = all[0] else 0
+  own.arena.reset(0)
+  return all[0] else had
+}
+## a/face.puck
+interface Port { fn is_filled() -> bool }
+## a/first.puck
+module First implements Port
+export fn is_filled() -> bool { return true }
+## b/first.puck
+module First implements Port
+import Shelf
+export fn is_filled() -> bool {
+  let own = stack(Shelf.Rows)
+  own.arena.over(stack([u8; 256]))
+  own.room.open(&own.arena.source)
+  return not own.room.short
+}
+## a/top.puck
+module Top
+import Port
+import Reader
+import Shelf
+entry(start: ptr) -> u32 {
+  let own = stack(Shelf.Rows)
+  return if Port.is_filled() then Reader.first(own = &own) else 9
+}
+#### 57-second-target-comes | target: a second one is declared, and no program says which is meant
+## a/dock.puck
+target Dock {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  bind Port = First
+}
+## b/quay.puck
+target Quay {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  bind Port = Second
+}
+## a/link
+--target Dock
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## a/second.puck
+module Second implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 2) }
+## a/top.puck
+module Top
+import Port
+fn asked() -> u32 { return Port.size(n = 4) }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+#### 58-reader-under-a-target | reader: only its own body changes, and a target binds what it asks
+## a/dock.puck
+target Dock {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  bind Port = First
+}
+## a/link
+--target Dock
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## a/top.puck
+module Top
+import Port
+fn asked() -> u32 { return Port.size(n = 4) }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+## b/top.puck
+module Top
+import Port
+fn asked() -> u32 { return wrap(Port.size(n = 3) + 1) }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+#### 59-reader-under-a-program-with-a-target | reader: as 58, and a program names the target
+## a/dock.puck
+target Dock {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  bind Port = First
+}
+## a/main.puck
+program Trial { target Dock entry Top }
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## a/top.puck
+module Top
+import Port
+fn asked() -> u32 { return Port.size(n = 4) }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+## b/top.puck
+module Top
+import Port
+fn asked() -> u32 { return wrap(Port.size(n = 3) + 1) }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+#### 60-reader-stays-wrong | reader: it is wrong and checked again after its line with what it expects changes, and the program that binds is known
+## a/main.puck
+program Trial { entry Top bind Port = First }
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## a/top.puck
+module Top
+import Port
+fn asked() -> u32 { return Port.size(n = 4) }
+example { asked() == 7 }
+entry(start: ptr) -> u32 { return asked() }
+## b/top.puck
+module Top
+import Port
+fn asked() -> u32 { return Port.size(n = 4) }
+example { asked() == 8 }
+entry(start: ptr) -> u32 { return asked() }
+#### 61-target-constant-by-a-small-name | target: as 37, and the module has a name without a capital
+## a/dock.puck
+target Dock {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  const size: u32 = numbers.number()
+}
+## a/main.puck
+program Trial { target Dock entry Top }
+## a/numbers.puck
+module numbers
+export fn number() -> u32 { return 5 }
+## b/numbers.puck
+module numbers
+export fn number() -> u32 { return 6 }
+## a/top.puck
+module Top
+import Target
+fn asked() -> u32 { return Target.size }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+#### 62-other-target-binds-and-no-more | target: as 47, and the program binds nothing of its own
+## a/dock.puck
+target Dock {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  bind Port = First
+}
+## a/quay.puck
+target Quay {
+  chip x86_64
+  isa baseline
+  abi win64
+  format pe_console
+  entry exit
+  bind Port = Second
+}
+## a/main.puck
+program Trial { target Dock entry Top }
+## b/main.puck
+program Trial { target Quay entry Top }
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## a/second.puck
+module Second implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 2) }
+## a/top.puck
+module Top
+import Port
+fn asked() -> u32 { return Port.size(n = 4) }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+#### 63-instance-tries-its-own-test | binding: an instance gets another provider, and a test of the module that it is made from counts on the first
+## a/main.puck
+program Trial { entry Top bind Port = First mine = Store(Port = First) }
+## b/main.puck
+program Trial { entry Top bind Port = First mine = Store(Port = Second) }
+## a/face.puck
+interface Port { fn size(n: u32) -> u32 pure }
+## a/first.puck
+module First implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 1) }
+## a/second.puck
+module Second implements Port
+export fn size(n: u32) -> u32 { return wrap(n + 2) }
+## a/store.puck
+module Store
+import Port
+export fn held() -> u32 { return Port.size(n = 4) }
+example { held() == 5 }
+## a/top.puck
+module Top
+import mine
+entry(start: ptr) -> u32 { return mine.held() }
+#### 64-smallest-of-47 | target: a program chooses the other one of two that stand in its file
+## a/main.puck
+target Dock { chip x86_64 isa baseline abi win64 format pe_console entry exit bind Port = First }
+target Quay { chip x86_64 isa baseline abi win64 format pe_console entry exit bind Port = Second }
+program Trial { target Dock entry Top }
+## b/main.puck
+target Dock { chip x86_64 isa baseline abi win64 format pe_console entry exit bind Port = First }
+target Quay { chip x86_64 isa baseline abi win64 format pe_console entry exit bind Port = Second }
+program Trial { target Quay entry Top }
+## a/top.puck
+interface Port { fn size() -> u32 pure }
+module First implements Port
+export fn size() -> u32 { return 5 }
+module Second implements Port
+export fn size() -> u32 { return 6 }
+module Top
+import Port
+fn asked() -> u32 { return Port.size() }
+example { asked() == 5 }
+entry(start: ptr) -> u32 { return asked() }
+#### 65-smallest-of-56 | provider: as 56, in three files
+## a/reader.puck
+module Shelf
+import Arenas
+import Supplies
+export struct Rows { arena: Arenas.Arena room: Supplies.Supply }
+module Reader
+import Shelf
+export fn first(own: &Shelf.Rows) -> u32 {
+  let all: &[u32] = own.room.zeros(2)
+  let had = all[0] else 0
+  own.arena.reset(0)
+  return all[0] else had
+}
+## a/first.puck
+interface Port { fn is_filled() -> bool }
+module First implements Port
+export fn is_filled() -> bool { return true }
+## b/first.puck
+interface Port { fn is_filled() -> bool }
+module First implements Port
+import Shelf
+export fn is_filled() -> bool {
+  let own = stack(Shelf.Rows)
+  own.arena.over(stack([u8; 256]))
+  own.room.open(&own.arena.source)
+  return not own.room.short
+}
+## a/main.puck
+program Trial { entry Top bind Port = First }
+module Top
+import Port
+import Reader
+import Shelf
+entry(start: ptr) -> u32 {
+  let own = stack(Shelf.Rows)
+  return if Port.is_filled() then Reader.first(own = &own) else 9
+}

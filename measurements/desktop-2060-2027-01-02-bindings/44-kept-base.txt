@@ -1,0 +1,6 @@
+All checks passed. Ran 1 example. All ran in the interpreter and as native code for ISA 1. This processor has nothing of ISA 2, so no block ran as code for it.
+check ends with 0
+C:/Source/ByteTerrace/Puck/.worktrees/d2060/w-base/now/main.puck:1:45: error W012: Trial binds Port twice, to First and Second
+    1 | program Trial { entry Top bind Port = First bind Port = Second }
+      |                                             ^^^^^^^^^^^^^^^^^^
+link ends with 1

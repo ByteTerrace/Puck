@@ -1,0 +1,8 @@
+C:/Source/ByteTerrace/Puck/.worktrees/d2060/w-base/now/main.puck:1:45: error W012: Trial binds Port twice, to First and Second
+    1 | program Trial { entry Top bind Port = First bind Port = Second }
+      |                                             ^^^^^^^^^^^^^^^^^^
+check ends with 1
+C:/Source/ByteTerrace/Puck/.worktrees/d2060/w-base/now/main.puck:1:45: error W012: Trial binds Port twice, to First and Second
+    1 | program Trial { entry Top bind Port = First bind Port = Second }
+      |                                             ^^^^^^^^^^^^^^^^^^
+link ends with 1

@@ -1,0 +1,7 @@
+All checks passed. Ran 1 example. All ran in the interpreter and as native code for ISA 1. This processor has nothing of ISA 2, so no block ran as code for it.
+check ends with 0
+1 function was not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold (1 reached memory that a caller cannot name, as it lies too deep or behind a late parameter). `puckc check .. --unjudged` lists them.
+../w-mended/x.exe
+link ends with 0
+1da62f362f088d31cbe750d00eaf9536a2035c27009fccce65d3ee736c282fb1 *-
+the program ends with 6
