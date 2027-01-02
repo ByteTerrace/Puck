@@ -6,6 +6,8 @@ import FileSystem
 import MemoryDisk
 import MemoryStartup
 import Shelves
+import SiteSources
+import SiteZips
 import Supplies
 import SystemErrors
 import Texts
@@ -173,6 +175,40 @@ fn copies_whole(nth: u32 in 1..) -> bool {
 
 example {
   for nth in 1..=40u32 { copies_whole(nth = nth) }
+}
+
+positional fn zip_of(b: &Bench, first: [u8], second: [u8]) -> [u8] {
+  let z = stack(SiteZips.Making)
+  for name in stack([first, second]) {
+    SiteZips.add(z = &z, room = &b.room, name = name, bytes = name, is_packed = false, is_executable = false)
+  }
+  return SiteZips.end(z = &z, room = &b.room)
+}
+
+// A ZIP with a name that does not do writes nothing.
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  let said = stack(Texts.Writer(to = stack([u8; 400])))
+  not SiteSources.unpacks(b.home, zip_of(&b, "a.puck", "B.puck"), "w", &b.room, &b.why, &said)
+  said.used > 0 and is_absent(&b, "/worlds")
+}
+
+// An import that cannot write a file leaves no folder of the world.
+fn imports_whole(nth: u32 in 1..) -> bool {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  let zip = zip_of(&b, "a.puck", "b.puck")
+  let said = stack(Texts.Writer(to = stack([u8; 400])))
+  MemoryDisk.refuse(&b.world, nth, 28, 1)
+  let is_taken = SiteSources.unpacks(b.home, zip, "w", &b.room, &b.why, &said)
+  b.world.refuses_for = 0
+  if is_taken { return has(&b, "/worlds/w/a.puck", "a.puck") and has(&b, "/worlds/w/b.puck", "b.puck") }
+  return is_absent(&b, "/worlds/w")
+}
+
+example {
+  for nth in 1..=40u32 { imports_whole(nth = nth) }
 }
 
 // A sample with the name of a world of the user does not mix with it.

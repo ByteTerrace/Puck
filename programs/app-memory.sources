@@ -2,4 +2,8 @@
 src/app/pages/shelves.puck
 src/app/pages/worldfolders.puck
 src/app/memory/worldtrials.puck
+src/site/site_home.puck
+src/site/site_looks.puck
 src/site/site_names.puck
+src/site/site_sources.puck
+src/site/site_zips.puck

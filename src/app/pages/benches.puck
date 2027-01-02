@@ -1373,7 +1373,10 @@ positional fn do_step(
       for root in stack([mine, tree]) {
         let is_made = if text == "" then SiteSources.begins(root, starter, file, &room, &why)
             else SiteSources.copies(root, tree, folder_of(&b, text), file, &room, &why)
-        if not is_made { return false }
+        if not is_made {
+          WorldFolders.drop_new(home, file, &room)
+          return false
+        }
       }
       let was = stack(Parts.Written(256))
       was.set(b.step.was.shown())
@@ -1385,9 +1388,12 @@ positional fn do_step(
       }
     }
     takes {
-      let bytes = FileSystem.read(given_path(&b, SiteData.most_rows, &room), BenchFiles.most_bytes, &room, &why) else ""
-      if b.model.given.count == 0 or bytes == "" {
+      if b.model.given.count == 0 {
         SiteWorkshop.hear_failed(model = &b.model, why = "Choose a file first.")
+        return true
+      }
+      let bytes = FileSystem.read(given_path(&b, SiteData.most_rows, &room), BenchFiles.most_bytes, &room, &why) else {
+        SiteWorkshop.hear_failed(model = &b.model, why = "That file could not be read. Is it larger than 16 MiB?")
         return true
       }
       let is_one = Texts.ends_with(text = b.model.given.shown(), end = ".puck")
@@ -1395,6 +1401,7 @@ positional fn do_step(
         let said = stack(Texts.Writer(to = stack([u8; 400])))
         let is_made = if is_one then SiteSources.takes_one(root, bytes, file, &room, &why, &said)
             else SiteSources.unpacks(root, bytes, file, &room, &why, &said)
+        if not is_made { WorldFolders.drop_new(home, file, &room) }
         if not is_made and said.used == 0 { return false }
         if not is_made {
           SiteWorkshop.hear_failed(model = &b.model, why = said.shortened())
