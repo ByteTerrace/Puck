@@ -285,23 +285,9 @@ export positional fn begins_anew(k: &Proof.Knowledge, found: Proof.Found, over: 
 // begin at the row [first], and its guesses at [from].
 export positional fn guesses(k: &Proof.Knowledge, at: u32, end: u32, own: Core.Step, from: u32, first: u32) {
   if k.moving.count == first { return }
-  // Few numbers can count alike, whether something compares them or not. The limit counts the variables of the step
-  // apart from the numbers in memory. Otherwise, knowing more memory removes a guess between two variables, and a proof
-  // that needs it fails.
+  // Few numbers can count alike, whether something compares them or not.
   let is_few = k.moving.count - first <= most_alike
-  let variables = count(for x in first..k.moving.count where is_variable(&k, x))
-  if variables <= most_alike {
-    for x in first..k.moving.count {
-      for y in first..k.moving.count {
-        if x == y or not is_counted(&k, x) or not is_counted(&k, y) { continue }
-        if not is_few and not (is_variable(&k, x) and is_variable(&k, y)) { continue }
-        guess_at(&k, from, stack([
-            Relations.Term(atom = x | from_moving, times = 1),
-            Relations.Term(atom = y | from_moving, times = -1)
-          ]))
-      }
-    }
-  }
+  if is_few { guess_pairs(&k, from, first, false) }
   // A number that takes the place of the counter, as the best place so far, stays below the end of that.
   if is_counting(own) { stays_below(&k, k.body.read(own, sat(own.operands.count - 1)), at, end, own, from, first) }
   for step in sat(at + 1)..max(sat(at + 1), end) {
@@ -347,6 +333,26 @@ export positional fn guesses(k: &Proof.Knowledge, at: u32, end: u32, own: Core.S
           ]))
         if one >= from_moving and other < from_moving { stays_below(&k, other, at, end, own, from, first) }
       }
+    }
+  }
+  // Numbers in memory can be what makes them many. Then each two of the variables get a guess, if these alone are few.
+  // It comes last, so that it takes no place from what a comparison asks for.
+  if not is_few and count(for x in first..k.moving.count where is_variable(&k, x)) <= most_alike {
+    guess_pairs(&k, from, first, true)
+  }
+}
+
+// Guesses that each two of the numbers from [first] on that are counted stay beside each other, or with
+// [variables_only] each two that no memory holds.
+positional fn guess_pairs(k: &Proof.Knowledge, from: u32, first: u32, variables_only: bool) {
+  for x in first..k.moving.count {
+    for y in first..k.moving.count {
+      if x == y or not is_counted(&k, x) or not is_counted(&k, y) { continue }
+      if variables_only and not (is_variable(&k, x) and is_variable(&k, y)) { continue }
+      guess_at(&k, from, stack([
+          Relations.Term(atom = x | from_moving, times = 1),
+          Relations.Term(atom = y | from_moving, times = -1)
+        ]))
     }
   }
 }
