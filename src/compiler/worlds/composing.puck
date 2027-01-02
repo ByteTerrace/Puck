@@ -168,6 +168,9 @@ export struct Order {
   /// Whether the passes have their stages as machine code too ([Pass.stages]). The code table then names a second frame
   /// program, for a card that draws on the processors.
   stages: bool = false
+  /// Whether the machine code is that of a page read back, which has both stacks of a page on one
+  /// ([Processors.both_stacks_most]).
+  has_both_stacks: bool = false
   before: [u8]
   before_table: [u8]   /// The digest of the code table of that plan for this processor, or nothing,
   before_before: [u8]  /// and of the one that this names as the table before it.
@@ -442,6 +445,13 @@ positional fn enter(w: &Work, number: u32) -> u32 {
   return w.code[number] else Blueprints.none
 }
 
+// The most that the form [which] of a world may take. The stacks of a page stay apart where they are the page's own.
+positional fn stack_most(w: &Work, which: u32) -> u64 {
+  let form = forms[which] else { return Processors.stack_most }
+  return if w.order.has_both_stacks and form.processor != .web then Processors.both_stacks_most
+      else Processors.stack_most
+}
+
 // Bind each external to the selected instance before measuring. A web call can then add only like stacks.
 positional fn deepest(w: &Work, which: u32, trace: &Lists.List(u8)) -> u64? {
   let first: &[u32] = w.supply.zeros(length(w.sheets))
@@ -520,7 +530,7 @@ positional fn deepest(w: &Work, which: u32, trace: &Lists.List(u8)) -> u64? {
       at = root
     }
   }
-  if most > Processors.stack_most and w.plan.kind == .world {
+  if most > w.stack_most(which) and w.plan.kind == .world {
     let chain = d.chain(names.used(), at) else { return none }
     w.supply.push_all(&trace, chain)
   }
@@ -1625,7 +1635,7 @@ export fn compose(of: &Worlds.Work, order: &Order, to: &Composed, from: &Memory.
   to = w.to
 }
 
-struct Excess { form: [u8] bytes: u64 chain: [u8] }
+struct Excess { form: [u8] bytes: u64 most: u64 chain: [u8] }
 
 // A node needs its own processor's figure. A world must fit every form, including each stack of a page.
 positional fn stand(w: &Work) {
@@ -1641,7 +1651,7 @@ positional fn stand(w: &Work) {
       w.plan.family,
       excess.form,
       c.number_text(excess.bytes),
-      w.supply.joined([c.number_text(Processors.stack_most), "\nnote: ", excess.chain])
+      w.supply.joined([c.number_text(excess.most), "\nnote: ", excess.chain])
     ],
   )
 }
@@ -1669,8 +1679,9 @@ positional fn examine(w: &Work) -> Excess? {
       measured = true
       w.table.stack = max(w.table.stack, size)
     }
-    if world and size > Processors.stack_most {
-      return Excess(form = form.name, bytes = size, chain = witness.used())
+    let most = w.stack_most(wrap(u32(k)))
+    if world and size > most {
+      return Excess(form = form.name, bytes = size, most = most, chain = witness.used())
     }
     w.supply.push_all(&report, ", ")
     w.supply.push_all(&report, form.name)
@@ -1683,15 +1694,16 @@ positional fn examine(w: &Work) -> Excess? {
 }
 
 // Put one form exactly at the limit and then one byte over. The choice of code to write changes only the table.
-positional fn one_over(processor: Processors.Processor, which: u32, name: [u8]) -> bool {
+positional fn one_over(processor: Processors.Processor, which: u32, name: [u8], has_both: bool, most: u64) -> bool {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 65536]))
   let w = stack(Work)
   w.supply.open(&arena.source)
   w.plan.kind = .world
   w.order.processor = processor
+  w.order.has_both_stacks = has_both
   let pictures: &[Image] = w.supply.zeros(length(forms))
-  let row = stack([Depths.Frame(bytes = 524288)])
+  let row = stack([Depths.Frame(bytes = most)])
   let small = stack([Depths.Frame(bytes = 1)])
   for k in 0..length(pictures) {
     pictures[k] = Image(
@@ -1711,20 +1723,26 @@ positional fn one_over(processor: Processors.Processor, which: u32, name: [u8]) 
   w.supply.push(&w.entered, 0)
   if w.examine() != none or w.is_stopped() { return false }
   let own = forms[which] else { return false }
-  if w.table.stack != (if own.processor == processor then 524288 else 1) { return false }
-  row[0].bytes = 524289
+  if w.table.stack != (if own.processor == processor then most else 1) { return false }
+  row[0].bytes = sat(most + 1)
   let excess = w.examine() else { return false }
-  if excess.form != name or excess.bytes != 524289 or excess.chain != "tick 524289 x 1" { return false }
+  if excess.form != name or excess.bytes != sat(most + 1) or excess.most != most { return false }
+  if excess.chain != w.supply.joined(["tick ", w.supply.decimal(sat(most + 1)), " x 1"]) { return false }
   pictures[which].ready = false else { return false }
   return w.examine() == none and w.to.stop == .order
 }
 
 example {
   for processor in stack([Processors.Processor.x86_64, .arm64, .web]) {
-    one_over(processor, x64_wide, "x64 wide")
-    one_over(processor, arm, "arm64")
-    one_over(processor, web + 1, "web base browser model")
-    one_over(processor, wide + 1, "web wide browser model")
+    one_over(processor, x64_wide, "x64 wide", false, 524288)
+    one_over(processor, arm, "arm64", false, 524288)
+    one_over(processor, web + 1, "web base browser model", false, 524288)
+    one_over(processor, wide + 1, "web wide browser model", false, 524288)
+    // A page that became machine code again has room for both of its stacks there, and for no more in either of them.
+    one_over(processor, x64, "x64", true, 1048576)
+    one_over(processor, x64_wide, "x64 wide", true, 1048576)
+    one_over(processor, web, "web base linear", true, 524288)
+    one_over(processor, wide + 1, "web wide browser model", true, 524288)
   }
   let w = stack(Work)
   w.order.processor = .none

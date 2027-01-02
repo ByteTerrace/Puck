@@ -123,6 +123,7 @@ export struct Program {
   was_covered: bool = false
   was_covered_before: bool = false
   fuzz: u32 in 0..50 = 0
+  flats: Scenes.Flats
   palette: i32 = -1
   report: Report = Report()
   // How much [Traces] wrote of a timed demo.
@@ -1039,7 +1040,7 @@ positional fn draw_stage(p: &Program, g: &Games.Game, of: &Wads.Files, to: &[u8;
         )
       }
       p.was_full = is_full
-      if not g.automap { p.fuzz = Scenes.draw(&g, &p.view, &of, &to, g.display, p.fuzz) }
+      if not g.automap { p.fuzz = Scenes.draw(&g, &p.view, &of, &to, &p.flats, g.display, p.fuzz) }
       Heads.draw(&g, &p.head, &of, &to, g.plutonia)
       // The source draws the border once more over the messages for three pictures, and while there is a menu.
       if not g.automap {
@@ -1106,7 +1107,7 @@ positional fn say_nothing_there(wad: [u8], to: &[u8; Pictures.frame_bytes], colo
   colors[0] = 0
   colors[1] = 0xC0C0C0
   Plates.write(&to, 80, if wad == "" then "no data file" else "this is no data file of the game", 1)
-  Plates.write(&to, 100, "puckc run src/temp/pc/000 --data wad=doom1.wad", 1)
+  Plates.write(&to, 100, "puckc run worlds/doom --data wad=doom1.wad", 1)
 }
 
 positional fn say_report(r: Report, to: &[u8; Pictures.frame_bytes], colors: &[u32; 256]) {

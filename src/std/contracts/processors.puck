@@ -17,6 +17,10 @@ export positional fn named(name: [u8]) -> Processor {
 /// The bytes of stack that a thread has for the code of a world. The node and its helpers have some beside them.
 export const stack_most: u64 = 512 << 10
 
+/// The same for the code of a page that became machine code again (`puckc run --platform web`). A page has two stacks,
+/// the one in memory and that of the browser, and each may take [stack_most]. Here both lie on that of the thread.
+export const both_stacks_most: u64 = 2 * stack_most
+
 example {
   named("x86-64") == .x86_64 and named("arm64") == .arm64 and named("web") == .web
   named("") == .none and named("x64") == .none
