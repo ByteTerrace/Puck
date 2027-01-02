@@ -66,7 +66,9 @@ positional fn banks(s: &Stands.Stand) -> bool {
   tap(&s, .b)
   if p.control != 0xA8 { return false }
   tap(&s, .start)
+  // In 8x8 mode $2007 uses set A even after a write to set B. Each 1 KiB bank ends with its index.
   if p.control != 0x88 { return false }
+  for i in 0..8 { if s.deck.ram[10 + i] != i { return false } }
   tap(&s, .select)
   if s.deck.board.five.extra_mode != 1 { return false }
   tap(&s, .up)
@@ -484,7 +486,7 @@ example {
 }
 
 // CRC-32 over the visible 256 by 240 palette indices in raster order, two little-endian bytes per dot.
-positional fn picture_crc(s: &Stands.Stand) -> u64 {
+export positional fn picture_crc(s: &Stands.Stand) -> u64 {
   let bytes = unsafe { view_from_pointer([u8], address(s.picture), 2 * DeckPictures.pixels) }
   return Crcs.of(data = bytes, kind = .crc32)
 }

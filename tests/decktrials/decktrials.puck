@@ -2,6 +2,7 @@
 /// file of theirs is in the checkout, so each command takes them by path. [The page beside this](README.md) says which.
 module DeckTrials
 import Console
+import Crcs
 import DeckBoards
 import DeckCartridges
 import DeckInteractions
@@ -38,6 +39,7 @@ unsafe fn command(start: ptr) -> u32 {
     Console.write_error("decktrials verdicts <phase> [--mmc6|--mmc3-alt|--pal|--probe|--corrected] <cartridge>...\ndecktrials coin <phase> <AccuracyCoin.nes>\n")
     Console.write_error("decktrials pal-apu <phase> <ten cartridges>\nThe same as verdicts-plain, pal-apu-plain and coin-plain, tick by tick\n")
     Console.write_error("decktrials reference <phase> or reference-plain <phase> (from the collection directory)\n")
+    Console.write_error("decktrials compare or compare-plain (from the collection directory)\n")
     Console.write_error("decktrials boards or boards-plain (from the collection directory)\n")
     Console.write_error("decktrials lockstep <seed> <pictures> [--pal] <cartridge>...\n")
     Console.write_error("decktrials speed <pictures> <cartridge>...\n")
@@ -48,6 +50,9 @@ unsafe fn command(start: ptr) -> u32 {
   }
   var is_right = false
   let rest = words.used()[1..] else []
+  if first.text == "compare" or first.text == "compare-plain" {
+    is_right = length(rest) == 0 and compare(&p, first.text == "compare-plain")
+  }
   if first.text == "steps" { is_right = steps(&p, rest) }
   if first.text == "log" { is_right = log(&p, rest) }
   if first.text == "verdicts" { is_right = verdicts(&p, rest, false) }
@@ -456,6 +461,259 @@ positional fn pal_apu(p: &Program.Program, words: [Environment.Argument], is_pla
 }
 
 struct BoardCase { file: [u8] board: DeckCartridges.Board reset: u16 expected: u64 }
+
+struct Capture { path: [u8] image: u32 expected: [u32] pal: bool = false }
+
+struct Traces { video: u32 tiles: u32 audio: u32 }
+
+// ares v148. Each row binds a whole file to the ordered video, CIRAM and sound traces described in README.md.
+const captures: [Capture; 102] = [
+  Capture(path = "240pee/240pee-bnrom.nes", image = 1507855423, expected = [393506347, 1243460924, 3368059489]),
+  Capture(path = "240pee/240pee.nes", image = 946349262, expected = [726700843, 1243460924, 3368059489]),
+  Capture(
+    path = "blargg_litewall/blargg_litewall-10c.nes",
+    image = 1540588745,
+    expected = [760530997, 4066705007, 3368059489],
+  ),
+  Capture(
+    path = "blargg_litewall/blargg_litewall-9.nes",
+    image = 2634894720,
+    expected = [760530997, 3614739421, 3368059489],
+  ),
+  Capture(path = "blargg_litewall/litewall2.nes", image = 2489883281, expected = [965687035, 676187781, 3368059489]),
+  Capture(path = "blargg_litewall/litewall3.nes", image = 216769635, expected = [1555677394, 1671214175, 3368059489]),
+  Capture(path = "blargg_litewall/litewall5.nes", image = 3501083019, expected = [1480348440, 1671214175, 3368059489]),
+  Capture(path = "dmc_tests/buffer_retained.nes", image = 788953792, expected = [1827202329, 3739530229, 2951289953]),
+  Capture(path = "dmc_tests/latency.nes", image = 2617551196, expected = [1827202329, 3739530229, 2951289953]),
+  Capture(path = "dmc_tests/status_irq.nes", image = 2118829039, expected = [1827202329, 3739530229, 2951289953]),
+  Capture(path = "dmc_tests/status.nes", image = 563528080, expected = [1827202329, 3739530229, 2951289953]),
+  Capture(
+    path = "dpcmletterbox/dpcmletterbox.nes",
+    image = 3711260290,
+    expected = [2550031002, 2874087281, 2022001663],
+  ),
+  Capture(path = "exram/mmc5exram.nes", image = 779462220, expected = [664386295, 2147714805, 3368059489]),
+  Capture(path = "full_palette/flowing_palette.nes", image = 1847068631, expected = [3612968276, 3739530229, 12043027]),
+  Capture(
+    path = "full_palette/full_palette_smooth.nes",
+    image = 752432305,
+    expected = [1010543052, 433889501, 3368059489],
+  ),
+  Capture(path = "full_palette/full_palette.nes", image = 3623432138, expected = [3373938644, 433889501, 3368059489]),
+  Capture(path = "m22chrbankingtest/0-127.nes", image = 1212154311, expected = [4047077364, 3595279127, 3368059489]),
+  Capture(path = "MMC1_A12/mmc1_a12.nes", image = 2812741878, expected = [4088424279, 2669947980, 3368059489]),
+  Capture(path = "mmc5test/mmc5test.nes", image = 2166131666, expected = [2319970733, 834018285, 3368059489]),
+  Capture(path = "mmc5test_v2/mmc5test.nes", image = 3510502, expected = [2111463748, 723074032, 3368059489]),
+  Capture(path = "nes15-1.0.0/nes15-NTSC.nes", image = 1939460593, expected = [1062054058, 3431772914, 3696486802]),
+  Capture(
+    path = "nes15-1.0.0/nes15-PAL.nes",
+    image = 2926358412,
+    expected = [3565069582, 2637868892, 3800232487],
+    pal = true,
+  ),
+  Capture(path = "nmi_sync/demo_ntsc.nes", image = 2721346678, expected = [4197657431, 3739530229, 3368059489]),
+  Capture(
+    path = "nmi_sync/demo_pal.nes",
+    image = 1709889222,
+    expected = [1987387065, 3739530229, 2256976803],
+    pal = true,
+  ),
+  Capture(path = "nrom368/fail368.nes", image = 2612005336, expected = [506786460, 3044104119, 3368059489]),
+  Capture(path = "nrom368/test1.nes", image = 2835776391, expected = [2579755944, 2616316888, 2703826041]),
+  Capture(path = "ny2011/ny2011.nes", image = 3174020811, expected = [3811469748, 1955429089, 3477888362]),
+  Capture(path = "other/2003-test.nes", image = 1242407517, expected = [3893876886, 2778574063, 3368059489]),
+  Capture(
+    path = "other/8bitpeoples_-_deadline_console_invitro.nes",
+    image = 2711968658,
+    expected = [3564086178, 3755573815, 302411999],
+  ),
+  Capture(path = "other/apocalypse.nes", image = 3257768575, expected = [2614053268, 3209601142, 3368059489]),
+  Capture(path = "other/BladeBuster.nes", image = 930316251, expected = [2638002188, 4154884242, 3368059489]),
+  Capture(path = "other/blargg_litewall-2.nes", image = 257445960, expected = [495138731, 3933227967, 3368059489]),
+  Capture(path = "other/blargg_litewall-9.nes", image = 2634894720, expected = [760530997, 3614739421, 3368059489]),
+  Capture(path = "other/BLOCKS.NES", image = 96224298, expected = [2877597016, 1611322032, 3368059489]),
+  Capture(path = "other/CMC80s.NES", image = 20295912, expected = [3470868590, 4087156294, 3368059489]),
+  Capture(path = "other/demo jitter.nes", image = 689083026, expected = [845748570, 2283242735, 3368059489]),
+  Capture(path = "other/demo.nes", image = 3717206709, expected = [4169695939, 2283242735, 3368059489]),
+  Capture(path = "other/DROPOFF7.NES", image = 1111526211, expected = [983980799, 3109055882, 596671426]),
+  Capture(path = "other/Duelito.nes", image = 4182349005, expected = [547158585, 2801680130, 3368059489]),
+  Capture(path = "other/fceuxd.nes", image = 2689568912, expected = [3178106873, 3739530229, 3368059489]),
+  Capture(path = "other/firefly.nes", image = 2495179200, expected = [1744658828, 2868010269, 3368059489]),
+  Capture(path = "other/FLAME.NES", image = 2919860171, expected = [2195633409, 3635928852, 3368059489]),
+  Capture(path = "other/GENIE.NES", image = 2781892956, expected = [106781680, 1045298093, 3368059489]),
+  Capture(path = "other/GREYS.NES", image = 1604640597, expected = [1766891163, 921133229, 3368059489]),
+  Capture(path = "other/high-hopes.nes", image = 2634021381, expected = [853621319, 3370864621, 3368059489]),
+  Capture(path = "other/LINUSMUS.NES", image = 1432304697, expected = [3783497768, 3739530229, 4011292957]),
+  Capture(path = "other/logo (E).nes", image = 154793233, expected = [4141643480, 598033295, 3368059489]),
+  Capture(path = "other/manhole.nes", image = 4279767147, expected = [1826713952, 2444200407, 2555258166]),
+  Capture(path = "other/max-300.nes", image = 1012714667, expected = [971079978, 2228309871, 958291512]),
+  Capture(path = "other/midscanline.nes", image = 2028257198, expected = [1495863033, 961846423, 3368059489]),
+  Capture(path = "other/minipack.nes", image = 4184058435, expected = [1300873576, 1412443994, 3388925240]),
+  Capture(path = "other/MOTION.NES", image = 3925750311, expected = [2040918971, 2253433035, 3368059489]),
+  Capture(path = "other/nescafe.nes", image = 430617564, expected = [1509985257, 2838472810, 3368059489]),
+  Capture(path = "other/nestopia.nes", image = 112217772, expected = [3178106873, 3739530229, 3368059489]),
+  Capture(path = "other/new-game.nes", image = 1031582559, expected = [3856017668, 4101118247, 3368059489]),
+  Capture(path = "other/nintendulator.nes", image = 1771153698, expected = [3178106873, 3739530229, 3368059489]),
+  Capture(path = "other/oam3.nes", image = 39101674, expected = [2334785509, 715297276, 3368059489]),
+  Capture(path = "other/oc.nes", image = 662544705, expected = [258918693, 296121850, 3368059489]),
+  Capture(path = "other/PCM.demo.wgraphics.nes", image = 3866999742, expected = [451304796, 19088363, 129915999]),
+  Capture(path = "other/physics.0.1.nes", image = 1665928684, expected = [2395501160, 3723488546, 3368059489]),
+  Capture(path = "other/pulsar.nes", image = 366359475, expected = [3760635547, 1717305883, 1206598317]),
+  Capture(
+    path = "other/quantum_disco_brothers_by_wAMMA.nes",
+    image = 2440125857,
+    expected = [163987445, 469314539, 4199029369],
+  ),
+  Capture(path = "other/RasterChromaLuma.NES", image = 2984383547, expected = [1892923938, 394760355, 3368059489]),
+  Capture(path = "other/RasterDemo.NES", image = 2021699988, expected = [1551216803, 3727826885, 3368059489]),
+  Capture(path = "other/RasterTest1.NES", image = 890787551, expected = [1409352387, 3286231575, 3368059489]),
+  Capture(path = "other/RasterTest2.NES", image = 3916737471, expected = [2999914697, 1086056003, 3368059489]),
+  Capture(path = "other/RasterTest3.NES", image = 2837126556, expected = [1642160080, 1740838490, 3368059489]),
+  Capture(path = "other/RasterTest3a.NES", image = 1324864261, expected = [2779920546, 2749288953, 3368059489]),
+  Capture(path = "other/RasterTest3b.NES", image = 649217090, expected = [3453290356, 1953312988, 3368059489]),
+  Capture(path = "other/RasterTest3c.NES", image = 649624970, expected = [4157719729, 956534847, 3368059489]),
+  Capture(path = "other/RasterTest3d.NES", image = 3789951316, expected = [604545126, 8123607, 3368059489]),
+  Capture(path = "other/RasterTest3e.NES", image = 1360115404, expected = [613795464, 4067255175, 3368059489]),
+  Capture(path = "other/rastesam4.nes", image = 3555176804, expected = [3979700040, 3526116000, 1432037086]),
+  Capture(path = "other/read2004.nes", image = 3813850715, expected = [1221281880, 1209400309, 3368059489]),
+  Capture(
+    path = "other/Retrocoders - Years behind.NES",
+    image = 949404006,
+    expected = [703592282, 1444109458, 3368059489],
+  ),
+  Capture(path = "other/S0.NES", image = 1234490365, expected = [1873641058, 3209710566, 3368059489]),
+  Capture(path = "other/Sayoonara!.NES", image = 1841864471, expected = [2158789119, 618237976, 3368059489]),
+  Capture(path = "other/SimpleParallaxDemo.nes", image = 1051756389, expected = [2361701253, 3424042520, 3368059489]),
+  Capture(path = "other/snow.nes", image = 1565707346, expected = [82467111, 2967386662, 3198281347]),
+  Capture(path = "other/SPRITE.NES", image = 3718864099, expected = [1486633501, 1853667872, 3807912820]),
+  Capture(path = "other/Streemerz_bundle.nes", image = 868417813, expected = [1859941372, 3842820597, 1514338734]),
+  Capture(path = "other/TANESPOT.NES", image = 1697090329, expected = [1617983255, 419607345, 736078256]),
+  Capture(path = "other/TEST.NES", image = 2342970656, expected = [3510960155, 808163815, 547880996]),
+  Capture(path = "other/test001.nes", image = 1355313520, expected = [183011108, 3739530229, 3368059489]),
+  Capture(path = "other/window_old_ntsc.nes", image = 4208534801, expected = [1261378574, 72831568, 3368059489]),
+  Capture(
+    path = "other/window_old_pal.nes",
+    image = 2797564628,
+    expected = [1516073263, 72831568, 2256976803],
+    pal = true,
+  ),
+  Capture(path = "other/window2_ntsc.nes", image = 3125956326, expected = [3929825371, 969073952, 3368059489]),
+  Capture(
+    path = "other/window2_pal.nes",
+    image = 2220516723,
+    expected = [4191437991, 969073952, 2256976803],
+    pal = true,
+  ),
+  Capture(path = "PaddleTest3/PaddleTest.nes", image = 635730911, expected = [3521074383, 702728450, 3368059489]),
+  Capture(path = "read_joy3/count_errors_fast.nes", image = 401642813, expected = [1557671511, 3667395875, 1127106985]),
+  Capture(path = "read_joy3/count_errors.nes", image = 2480941058, expected = [4191525244, 1551046738, 1127106985]),
+  Capture(path = "scrolltest/scroll.nes", image = 3290214350, expected = [1973535091, 2371632307, 3368059489]),
+  Capture(path = "soundtest/SNDTEST.NES", image = 2853093124, expected = [2493640696, 1630594010, 3368059489]),
+  Capture(path = "spritecans-2011/spritecans.nes", image = 1910213400, expected = [2755282323, 1219593611, 1241541740]),
+  Capture(path = "stars_se/StarsSE.NES", image = 101354220, expected = [306130129, 3766203804, 3368059489]),
+  Capture(path = "stomper/smwstomp.nes", image = 3340099860, expected = [1599567969, 3987929601, 3368059489]),
+  Capture(path = "tutor/tutor.nes", image = 3535084667, expected = [4232160984, 899885166, 3471305517]),
+  Capture(path = "tvpassfail/tv.nes", image = 832841935, expected = [1001081987, 3326403823, 3368059489]),
+  Capture(path = "vaus-test/vaus-test.nes", image = 1485552020, expected = [1401158703, 2684301408, 3368059489]),
+  Capture(path = "volume_tests/volumes.nes", image = 439861198, expected = [306130129, 3739530229, 4076910894]),
+  Capture(path = "window5/colorwin_ntsc.nes", image = 1440780314, expected = [3377405099, 1627588549, 3368059489]),
+  Capture(
+    path = "window5/colorwin_pal.nes",
+    image = 3147259846,
+    expected = [3073929490, 1627588549, 2256976803],
+    pal = true,
+  )
+]
+
+const first_sample: u32 = 80
+const last_sample: u32 = 150
+const sample_count: u32 = last_sample - first_sample + 1
+
+positional fn trace_crc(words: [u32]) -> u32 where length(words) > 0 {
+  let bytes = unsafe { view_from_pointer([u8], address(words[0]), length(words) * size(u32)) }
+  return u32(Crcs.of(data = bytes, kind = .crc32) & 0xFFFFFFFF)
+}
+
+example {
+  let values = stack([1u32, 2, 3])
+  let before = trace_crc(values)
+  values[1] = 3
+  values[2] = 2
+  trace_crc(values) != before
+}
+
+// Stop before dot zero of the next frame. A nominal frame duration drifts when rendering is off.
+positional fn observe(s: &Stands.Stand) -> Traces {
+  let video = stack([u32; sample_count])
+  let tiles = stack([u32; sample_count])
+  let audio = stack([u32; sample_count * 6])
+  for n in 1..=last_sample {
+    if n == 98 { s.deck.press(0, .start) }
+    if n == 122 { s.deck.press(0, .a) }
+    if n == 102 or n == 126 { s.deck.press(0, .none) }
+    let span = s.deck.picture.dot_ticks()
+    let dots = (s.deck.picture.last_line() + 1) * DeckPictures.dots
+    let start = if n == 1 then s.deck.picture.dot + 1 else 0
+    s.go((dots - start - 1) * span)
+    if not s.deck.picture.skips { s.go(span) }
+    if n < first_sample { continue }
+    let i = n - first_sample
+    video[i] = u32(DeckInteractions.picture_crc(&s) & 0xFFFFFFFF)
+    tiles[i] = u32(Crcs.of(data = s.deck.picture.memory[0..2048], kind = .crc32) & 0xFFFFFFFF)
+    let sound = &s.deck.sound
+    audio[i * 6] = sound.one.period
+    audio[i * 6 + 1] = sound.two.period
+    audio[i * 6 + 2] = sound.triangle.period
+    audio[i * 6 + 3] = sound.noise.period
+    audio[i * 6 + 4] = sound.samples.period
+    audio[i * 6 + 5] = sound.samples.level
+  }
+  return Traces(video = trace_crc(video), tiles = trace_crc(tiles), audio = trace_crc(audio))
+}
+
+positional fn compare(p: &Program.Program, is_plain: bool) -> bool {
+  let s = stack(Stands.Stand)
+  s.is_plain = is_plain
+  s.independent_picture = true
+  let labels = stack([" video", " CIRAM", " sound"])
+  var matched: u32 = 0
+  for item in captures {
+    Console.write(item.path)
+    Console.write(": ")
+    let image = read(&p, item.path) else { return false }
+    if Crcs.of(data = image, kind = .crc32) != item.image { Console.write("wrong image\n") continue }
+    s.pal = item.pal
+    if s.begin(image, 0) != none { Console.write("refused\n") continue }
+    // Match the reference console's power-on fill before the first CPU cycle.
+    Views.fill(to = &s.deck.picture.memory, value = 255)
+    Views.fill(to = &s.deck.picture.objects, value = 255)
+    Views.fill(to = &s.deck.picture.found, value = 255)
+    Views.fill(to = &s.deck.ram, value = 255)
+    if DeckReports.identify(image).kind == .delay { s.deck.board.guards = true }
+    let trace = observe(&s)
+    let seen = stack([trace.video, trace.tiles, trace.audio])
+    if length(item.expected) != length(labels) { Console.write("incomplete reference\n") continue }
+    if all(for i in 0..length(labels) { seen[i] == item.expected[i] }) {
+      Console.write("matches ares\n")
+      matched += 1
+      continue
+    }
+    Console.write("differs from ares")
+    for i in 0..length(labels) {
+      if seen[i] != item.expected[i] {
+        Console.write(labels[i])
+        Console.write("=")
+        Console.write_number(seen[i])
+      }
+    }
+    Console.write("\n")
+  }
+  Console.write_number(matched)
+  Console.write(" of ")
+  Console.write_number(length(captures))
+  Console.write(" captures match ares v148\n")
+  return matched > 0 and matched == length(captures)
+}
 
 // Both scanline paths must be present even though their contents are identical.
 positional fn reference(p: &Program.Program, phase: u32 in 0..4, is_plain: bool) -> bool {

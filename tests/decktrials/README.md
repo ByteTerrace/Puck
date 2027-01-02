@@ -45,6 +45,7 @@ No cartridge of anybody is in the checkout. The program takes them by path:
 | `verdicts-plain`, `pal-apu-plain`, `coin-plain` | the same, tick by tick | |
 | `boards`, `boards-plain` | compare the startup and state of 15 cartridges, by relative path | run from the collection directory |
 | `reference <phase>`, `reference-plain <phase>` | compare four original cartridges with the recorded ares v148 results | run from the collection directory |
+| `compare`, `compare-plain` | compare 71 frames of video, CIRAM and audio register state for each of the 102 images without a verdict | run from the collection directory |
 | `lockstep <seed> <pictures> [--pal] <cartridge>...` | runs both ways beside each other with buttons by chance, or with only Start for the seed 0 | any |
 | `wild <first seed> <count> <pictures> [--pal]` | the same with cartridges by chance | nothing |
 | `speed <pictures> <cartridge>...`, `speed-heard` | pictures a second on one core, without and with the samples | any |
@@ -159,6 +160,41 @@ these are columns 16 through 271 on rows 0 through 239.
 For NEStress, wait 90 frames, tap Select twice, then tap Start and wait 90 frames for each page.
 Between CPU and PPU, tap Start and wait 90 more frames to return to the menu. Each tap holds the
 button for four frames and releases it for twelve.
+
+### Comparing the 102 cartridges without a verdict
+
+Run these in the collection directory. Each command checks the entire list in `DeckTrials.captures`.
+A different file, a refusal, or any difference in the three traces fails the command. A missing file
+stops it. The output names every differing trace and gives its observed CRC in decimal. A match is
+an observation over a particular interval and input sequence. These commands leave `verdicts` unchanged.
+
+    decktrials compare
+    decktrials compare-plain
+
+The references come from the Famicom core of ares v148. Use a fresh machine, two gamepads,
+phase zero in Puck, early video writes enabled and CPU RAM, CIRAM and sprite RAM filled with
+`$FF`. Use PAL for the five rows marked `pal`, NTSC-U for the rest. Select the iNES mapper,
+with SNROM for `MMC1_A12` and EWROM for MMC5 in ares. For the 48 KiB NROM image, the capture
+host maps `$4800–$FFFF` to program offsets `$0800–$BFFF` because stock HVC-NROM lacks this window.
+That case compares the CPU and PPU with the supplied wiring. It cannot verify the wiring independently.
+
+Number frames from 1. Press Start on port 1 during frames 98–101 and A during 122–125.
+Release everything else. At the end of every frame from 80 through 150 inclusive, record
+
+- The picture CRC as above. For PAL take columns 18 through 273, exchange emphasis bits 6 and 7,
+  and use palette index `$0F` for the blank top row and outer two columns on both sides.
+- The CRC of the first 2048 bytes of physical nametable RAM (CIRAM).
+- The two pulse timer periods after sweep, triangle period, noise period in CPU cycles, DMC period
+  in CPU cycles and DMC output level, in that order. These samples do not compare audio waveforms.
+
+For each stream compute IEEE CRC-32 over all values in order as unsigned little-endian 32-bit words.
+Each row contains the CRC of the original file including its header, then the three stream CRCs.
+Do not shift animations or ignore changed pixels. Different reset timing, sampling instants or
+board models can give different traces even when the software reaches the same result.
+
+The MMC5 bank probe checks the [hardware results for 8×8 sprites](https://sourceforge.net/p/fceultra/bugs/787/)
+separately. After Start, reads through `$2007` should show banks 0 through 7. ares v148 instead
+reports 8 through 11 twice. The comparison retains that difference.
 
 ### Corrected diagnostics
 
