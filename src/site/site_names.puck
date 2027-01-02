@@ -37,8 +37,8 @@ export positional fn told(why: Wrong) -> [u8] {
   return match why {
     empty { "Give it a name." }
     too_long { "At most 40 characters." }
-    first { "Begin with a small letter." }
-    letters { "Use small letters, digits and _." }
+    first { "Start with a lowercase letter." }
+    letters { "Use lowercase letters, digits and underscores." }
     taken { "That name is taken." }
   }
 }

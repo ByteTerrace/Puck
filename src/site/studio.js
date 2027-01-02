@@ -585,11 +585,13 @@ function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
     item('Import…', () => manage('import'));
     item('Open from GitHub…', hub.open);
     item('Publish or sync with GitHub…', hub.publish);
-    item('Duplicate world…', () => manage('copy'));
+    item('Copy world…', () => manage('copy'));
     item('Manage worlds…', manageWorlds);
+    const alphabet = new Intl.Collator('en', { numeric: true });
     for (const own of [true, false]) {
       const names = [...worlds.keys()].filter(name => !!worlds.get(name).own === own);
       if (!names.length) continue;
+      names.sort((a, b) => alphabet.compare(titleOf(a), titleOf(b)));
       section(own ? 'Your worlds' : 'Built-in worlds');
       for (const name of names) item(titleOf(name), () => {
         if (name !== current) at.go(name);
@@ -613,7 +615,7 @@ function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
   const worldMenu = (source, point) => {
     if (!open(source, 'World actions for ' + titleOf(at.picked()), 'actions', point)) return;
     item('Rename…', () => manage('rename-world'));
-    item('Duplicate world…', () => manage('copy'));
+    item('Copy world…', () => manage('copy'));
     make(menu, 'hr');
     item('Manage worlds…', manageWorlds);
     show(point);
@@ -668,8 +670,6 @@ function menus(at, browserMenu, save_as, manageWorlds, diff, hub) {
         remove.title = 'A world needs at least one file.';
         remove.setAttribute('aria-description', remove.title);
       }
-    } else if (here) {
-      item('Duplicate world…', () => manage('copy'));
     }
     show(point);
   };
@@ -795,7 +795,7 @@ export async function studio(at) {
     const worker = at.run_command(module, ['site_files', ...words], given,
       all => written.push(...all), (kind, text) => (kind === 1 ? said : wrong).push(text));
     const ended = await (task ? task.run(worker) : worker.done);
-    if (ended !== 0) throw new Failed(wrong.join('').trim() || 'That did not work.');
+    if (ended !== 0) throw new Failed(wrong.join('').trim() || 'The file operation failed.');
     return { written, said: said.join('') };
   };
   const sources_of = name => at.list().filter(([path]) => path.startsWith(`/worlds/${worlds.get(name).folder}/`) && path.endsWith('.puck'));
@@ -816,7 +816,7 @@ export async function studio(at) {
       await act(detail);
       if (name === 'links' || name === 'packs') document.querySelector('.export-sheet:popover-open')?.hidePopover();
     }).catch(error => {
-      page.tell('failed', error instanceof Failed ? error.message : 'That did not work. The console says more.');
+      page.tell('failed', error instanceof Failed ? error.message : 'The Workshop couldn’t finish this action. See Console for details.');
       if (!(error instanceof Failed)) at.say_error(error);
     }).finally(() => page.tell('done', name));
   });
@@ -846,7 +846,7 @@ export async function studio(at) {
   // The editor shows files of other worlds and of the library too, and those are not for renaming or deleting.
   const only_own = path => {
     const { folder, own } = worlds.get(at.picked());
-    if (!own || !path.startsWith(`/worlds/${folder}/`)) throw new Failed('This file is not one of this world.');
+    if (!own || !path.startsWith(`/worlds/${folder}/`)) throw new Failed('Choose a file in a world you own.');
   };
   hear('undoes', () => {
     const undo = back;
@@ -897,7 +897,7 @@ export async function studio(at) {
     at.restore([...gone, ...first]);
     // What was built of the edits is in the browser still.
     at.go(at.picked(), true);
-    tells(`${titleOf(at.picked())} is the sample again.`, () => at.go(undo()));
+    tells(`Restored the built-in version of ${titleOf(at.picked())}.`, () => at.go(undo()));
   });
 
   // ---- Files
@@ -920,7 +920,7 @@ export async function studio(at) {
     at.change([...(moved ? [[moved[0], null]] : []), [file, null], [text, bytes]]);
     at.removed(file, text);
     const others = all().filter(([path, bytes]) => path !== text && before.some(([other, were]) => other === path && decode(were) !== decode(bytes)));
-    const too = others.length ? `, and the module in ${others.length} other file${others.length > 1 ? 's' : ''}` : '';
+    const too = others.length ? `. Updated references in ${others.length} other file${others.length > 1 ? 's' : ''}` : '';
     tells(`Renamed ${last(file)} to ${last(text)}${too}.`, () => { undo(); at.show(file); });
   });
   does('drops', async ({ file }) => {
@@ -953,9 +953,9 @@ export async function studio(at) {
     const name = at.picked(), front = location.origin + location.pathname, is_edited = sources_of(name).some(([path]) => at.is_edited(path));
     // A sample as the page has it needs no more than its name.
     const link = is_edited ? `${front}#world=${name}.${to_text(await packed_sources(name))}` : `${front}?world=${name}`;
-    try { await navigator.clipboard.writeText(link); } catch { throw new Failed('The browser did not let me copy the link.'); }
-    const many = link.length > long_link ? ` It has ${link.length.toLocaleString('en')} characters, which some messengers cut. A ZIP file always arrives whole.` : '';
-    tells(`Copied a link to ${name} as it is now.${many}`);
+    try { await navigator.clipboard.writeText(link); } catch { throw new Failed('The browser blocked clipboard access.'); }
+    const many = link.length > long_link ? ` Some messaging apps cut off links this long (${link.length.toLocaleString('en')} characters). Send the source ZIP instead.` : '';
+    tells(`Copied a link to this version of ${titleOf(name)}.${many}`);
   });
   let cancel_export, download;
   const mark = (state, title) => {
@@ -1078,7 +1078,7 @@ export async function studio(at) {
 
   does('brings', async ({ file }) => {
     let bytes;
-    try { bytes = from_text(brought[2]); } catch { throw new Failed('The link is not whole.'); }
+    try { bytes = from_text(brought[2]); } catch { throw new Failed('The world link is invalid or incomplete.'); }
     take(file, await work(['unpack', file], [['/given.zip', bytes]]));
   });
   // What each world is, in the first sentence of its source.
@@ -1117,9 +1117,9 @@ export async function studio(at) {
   const views = fileViews(at, fileMenu, diff);
   hear('forgets', () => page.files.clear());
   at.picture_fault.then(fault => {
-    if (fault) tells(`${fault}. The game runs, and nobody sees it.`);
+    if (fault) tells(`${fault}. The game is running without graphics.`);
   });
-  // The first page leads here to begin a world, and a link brings one.
+  // A link can start a new world or bring its sources.
   if (brought) page.tell('brought', brought[1]);
   else if (is_new) page.tell('new');
   else if (shows_all) manageWorlds();

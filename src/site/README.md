@@ -53,6 +53,8 @@ The world name switches worlds. **Manage worlds** opens the full list with descr
 to rename, reset or delete a world. The file name switches files. Right-click a file or the world
 folder, or tap **⋯**, and choose **Rename**. Renaming a built-in world saves a personal copy.
 For a file in a built-in world, name the copy first, then rename the file in it.
+**Copy world** copies all source files, including your edits. Your saved game stays with the original.
+Use the world menu or the world folder’s actions to make a copy.
 
 Use **Files** and **Changes** at the bottom of the sidebar to switch between the whole tree and
 changed files in the selected source list. The count includes added (A), modified (M) and deleted (D)
@@ -130,15 +132,14 @@ page does not have. So whoever played begins anew when the author puts up anothe
 
 Choose **Export** → **GitHub** → **Publish…** to put this world's source in a repository.
 Once connected, **Sync…** offers **Get changes** and **Publish changes**. The world menu also has
-**Publish or sync with GitHub…**. **Open from GitHub…** makes a world of a folder there. All of it happens between the
-browser and GitHub. This website has no server that sees a world, a name or a key.
+**Publish or sync with GitHub…**. Use **Open from GitHub…** to open a folder as a world.
+Your browser exchanges files and credentials directly with GitHub.
 
-1. **The repository.** The visitor makes one on GitHub, or names any that they may write to. An empty one gets a README.
-2. **The key.** GitHub lets nobody write without one, and its page for new keys opens with all that is needed filled in: a
-   fine-grained personal access token with **Contents: Read and write** for the repositories that the visitor chooses. To
-   open a world from a public repository takes none.
-3. **The place.** The world goes right into the first branch, into a new branch that the owner can look at first, or into
-   another one that is there. In a repository of somebody else the new branch is what the dialog offers.
+1. Create a repository or choose one you can write to. The Workshop adds a README to an empty repository.
+2. To publish, create a fine-grained personal access token with **Contents: Read and write** for that repository.
+   You can open a public repository without a token.
+3. Publish directly to the default branch, create a branch for review or choose another existing branch.
+   For someone else's repository, the Workshop suggests a new branch.
 
 [Git](../git/README.md) runs in the page: it keeps the history, compares and merges. Only what it has to send or to get goes
 over the [REST API](../github/README.md#without-a-connection-of-git), since GitHub's addresses for Git turn web pages away.
@@ -178,7 +179,8 @@ dialog says so.
 
 The field for the key is empty again once `git_worker.js` has it. From then on it is in a variable of that worker and in the
 memory of a program while it asks GitHub. It is in no file, log, address, link or ZIP, and goes to `api.github.com` alone.
-**Forget it**, a reload and closing the tab take it away. A password manager keeps it only if the visitor has it do so.
+Select **Forget token**, reload the page or close the tab to clear the token from memory.
+Your password manager can save a separate copy if you ask it to.
 
 Worlds and compilers are WebAssembly without `fetch`, in memories of their own, so they do not reach it. What does not
 protect it: a script that somebody gets onto this website, an extension of the browser that may read its pages, and a

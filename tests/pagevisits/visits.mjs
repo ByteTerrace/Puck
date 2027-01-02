@@ -150,7 +150,7 @@ const steps = async () => {
     const all = await look(`if (!dropped.length) dispatchEvent(new Event('pagehide')); dropped`);
     return all.length && all;
   });
-  await until('what the page says of it', async () => (await log()).includes('The browser kept no save'));
+  await until('what the page says of it', async () => (await log()).includes('The browser couldn’t save your changes'));
   await sleep(500);
   await look(`dispatchEvent(new Event('pagehide'))`);
   await sleep(1500);

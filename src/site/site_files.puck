@@ -187,10 +187,10 @@ positional fn unpacks(w: &Work, name: [u8]) -> bool {
       w.p.room.push(&seen, file)
       if bad.used > 0 {
       } else if is_double {
-        bad.write("It has two files of the name ")
+        bad.write("The ZIP contains two files named ")
         bad.write(file)
       } else if SiteNames.wrong_in(SiteNames.file_name(file)) != none {
-        bad.write("The name of this file needs small letters, digits and _: ")
+        bad.write("Invalid filename. Start with a lowercase letter and use up to 40 lowercase letters, digits or underscores before .puck. Rename ")
         bad.write(file)
       } else if length(bytes) > most_edited {
         count[0] = count[0] | 2
@@ -199,15 +199,15 @@ positional fn unpacks(w: &Work, name: [u8]) -> bool {
       }
     }
   })
-  if not is_read { Console.write_error("This is not a whole ZIP file.\n") return false }
+  if not is_read { Console.write_error("The ZIP file is invalid or incomplete.\n") return false }
   if count[0] & 2 != 0 { return says_long() }
   if bad.used > 0 { Console.write_error(bad.shortened()) return false }
-  if count[0] == 0 { Console.write_error("There is no Puck source in this file.\n") return false }
+  if count[0] == 0 { Console.write_error("The ZIP contains no .puck files.\n") return false }
   return true
 }
 
 fn says_long() -> bool {
-  Console.write_error("A source in it has more than 512 KiB, which the editor does not open.\n")
+  Console.write_error("A source file exceeds the editor’s 512 KiB limit.\n")
   return false
 }
 

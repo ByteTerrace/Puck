@@ -202,20 +202,20 @@ example { first_letter("Ada") == "A" and first_letter("\u{C9}va") == "\u{C9}" an
 
 positional fn about(ui: &Parts.Ui(Class, Event, 32, 4096), model: Model) {
   let is_in = is_in(model.step)
-  ui.dialog(.dialog, if is_in then "Your account" else "The sign-in did not work", .close, () {
+  ui.dialog(.dialog, if is_in then "Your account" else "Sign-in failed", .close, () {
     ui.group(.about, () {
       if is_in {
         ui.paragraph(.name, model.name.shown())
         ui.paragraph(.quiet, model.user.shown())
         ui.paragraph(none, match model.step {
-          sets_up { "Your account is being set up. That can take a few minutes the first time." }
+          sets_up { "Setting up your account. This can take a few minutes." }
           failed { "Your account could not be set up." }
           ready { "Your account is ready." }
           else { "You are signed in." }
         })
-        ui.paragraph(.quiet, "Your worlds are saved in this browser alone, not in your account.")
+        ui.paragraph(.quiet, "This browser saves your worlds locally. Signing in won’t sync them across devices.")
       } else {
-        ui.paragraph(.name, "The sign-in did not work")
+        ui.paragraph(.name, "Sign-in failed")
       }
       if model.step == .failed or model.step == .refused { ui.paragraph(.quiet, model.reason.shown()) }
       ui.group(.buttons, () {

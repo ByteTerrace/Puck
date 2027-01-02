@@ -13,7 +13,7 @@ const { page, studio, loadBundle, prepareData } = await import('./panel.js').cat
 });
 const canvas = document.createElement('canvas');
 canvas.tabIndex = 0;
-canvas.setAttribute('aria-label', 'The world. The arrows or WASD move, the space bar, Enter, E, Q and Shift are buttons.');
+canvas.setAttribute('aria-label', 'Game controls. Move with the arrow keys or WASD. Use Space, Enter, E, Q and Shift for actions.');
 // It lies over its place and takes no part in the layout: its size follows from that of the place (`Card.next`), rounded to
 // whole pixels, and would else push the place a little larger with each frame.
 canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none';
@@ -65,7 +65,7 @@ class Kept {
       kept.base = await done_of(ask);
     } catch { kept.mine = false; }
     if (!kept.mine) {
-      say(wrong, 'This page keeps nothing: another one has the game open, or the browser gives no place for it.\n');
+      say(wrong, 'This tab can’t save changes. Another tab may be using the same storage, or browser storage may be unavailable.\n');
     }
     storage?.persist?.();
     return kept;
@@ -85,7 +85,7 @@ class Kept {
     const change = this.base.transaction('files', 'readwrite', { durability });
     change.oncomplete = then;
     change.onabort = () => {
-      say(wrong, `The browser kept no save: ${change.error?.message}\n`);
+      say(wrong, `The browser couldn’t save your changes. ${change.error?.message}\n`);
       failed(change.error);
     };
     work(change.objectStore('files'));
@@ -152,7 +152,7 @@ new ResizeObserver(tell_size).observe(canvas);
 const writer = document.createElement('textarea');
 writer.name = 'world-input';
 Object.assign(writer, { tabIndex: -1, autocapitalize: 'sentences', autocomplete: 'off', spellcheck: false });
-writer.setAttribute('aria-label', 'What is written in the world');
+writer.setAttribute('aria-label', 'Game text input');
 writer.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1em;opacity:0;border:0;padding:0;resize:none;pointer-events:none';
 canvas.after(writer);
 const write_text = text => { for (const one of text) tell(sorts.text, begins, one === '\n' ? 0 : one.codePointAt(0)); };
@@ -647,7 +647,7 @@ document.addEventListener('drop', event => {
 // before. After a no the page goes on as if the link had not said it. What the player took lies beside the world as the
 // file `link`.
 const taken_by = async (text, press, other, name) => {
-  if (await ask(`The link that you followed ${text}`, [], press, undefined, other)) return true;
+  if (await ask(text, [], press, undefined, other)) return true;
   asks.delete(name);
   return false;
 };
@@ -752,7 +752,7 @@ async function start() {
     for (const [one, bytes] of moved) if (one.startsWith('/worlds/')) { if (bytes) edits.set(one, bytes); else edits.delete(one); }
     kept.write([...moved, [path, null]]);
     add_own(now);
-    say(report, `The page has a sample ${was} now, so your world of that name is ${now}.\n`);
+    say(report, `Renamed your world to ${now} because a built-in world now uses the name ${was}.\n`);
   }
   let session, tries = 0, turn = 0, world, folder, picture_fault = '';
 
@@ -879,16 +879,16 @@ async function start() {
     const has_save = saved.some(([path]) => path.startsWith(root + 'saves/'));
     let seed = replay || !has_sources ? null : asks.get('seed');
     if (seed && !is_seed(seed)) {
-      say(wrong, `\`${seed}\` is no seed, which has 1 to 32 hexadecimal digits, so nothing begins again.\n`);
+      say(wrong, `Ignored invalid seed \`${seed}\`. A seed must contain 1 to 32 hexadecimal digits.\n`);
       seed = null;
     }
     if (seed && has_save) {
-      const text = `begins ${name} again with the seed ${seed}. What you played of it is gone then.`;
+      const text = `This link restarts ${name} with seed ${seed}. Starting over deletes your saved progress. Continue with your save or begin again?`;
       if (took.get('seed') === seed_of(seed) || !await taken_by(text, 'Begin again', 'Go on', 'seed')) seed = null;
       if (mine !== turn) return;
     }
     if (is_networked() && !took.has('network')) {
-      const text = `lets ${name} send datagrams to other machines and get theirs.`;
+      const text = `This link requests network access. Allow ${name} to send and receive datagrams over the network?`;
       if (await taken_by(text, 'Allow', 'Play without', 'network')) took.set('network', 'yes');
       if (mine !== turn) return;
     }
@@ -964,7 +964,7 @@ async function start() {
   const first = wanted && is_known ? wanted : worlds.has(last) ? last : [...worlds.keys()][0];
   if (!is_known) {
     if (!studio) finish_loading();
-    say(wrong, `This page has no world ${JSON.stringify(wanted)}.${studio ? '' : ` It has ${[...worlds.keys()].join(', ')}.`}\n`);
+    say(wrong, `This page has no world ${JSON.stringify(wanted)}.${studio ? '' : ` Available worlds: ${[...worlds.keys()].join(', ')}.`}\n`);
     if (!studio) return;
   }
   // A graphics driver can take much longer to open than the source files.
@@ -1218,11 +1218,11 @@ async function start() {
       }
       const tree = words[0] === 'page' ? await tree_parts() : new Files();
       if (!tree) {
-        say(wrong, 'This page was made without the sources of the compiler, which `page` needs: make it with `puckc page --compiler-sources`.\n');
+        say(wrong, 'The `page` command needs the compiler source files. Rebuild this page with `puckc page --compiler-sources`.\n');
         return;
       }
       if (words[0] === 'page' && decode(tree.get('/web/tree-of') ?? new Uint8Array()) !== version) {
-        say(wrong, 'The server has the sources of another build of this page: reload it.\n');
+        say(wrong, 'The server has source files for another build of this page. Reload the page.\n');
         return;
       }
       const all = await author_parts(), own = new Player('', new Files(), false);
@@ -1236,7 +1236,7 @@ async function start() {
           if (stamp_of(path) === before.get(path)) {
             edit_outside(path, bytes);
             before.set(path, stamp_of(path));
-          } else say(own_word, `${path} has a newer text, which stays\n`);
+          } else say(own_word, `Kept newer edits to ${path}.\n`);
         }
       }, undefined, tools?.active, (kind, text) => {
         if (mine === turn) say(kind, text);

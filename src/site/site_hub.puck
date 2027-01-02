@@ -443,7 +443,7 @@ export fn view(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) {
       let title = match model.screen {
         start, place { if model.is_opening then "Open a world from GitHub" else "Publish to GitHub" }
         home { "Your world on GitHub" }
-        clash { "Both sides changed something" }
+        clash { "Resolve merge conflicts" }
         leaves { "Disconnect from GitHub" }
       }
       ui.dialog(.dialog, title, .close, () {
@@ -457,7 +457,7 @@ export fn view(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) {
             leaves {
               ui.paragraph(
                 none,
-                "The world stays here and on GitHub, and nothing there changes. Only this browser forgets that they belong together.",
+                "Disconnecting removes the link to this repository in this browser. Your world and the files on GitHub stay where they are.",
               )
             }
           }
@@ -489,7 +489,7 @@ positional fn buttons_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model
       }
       clash {
         ui.press_send(.first, "Finish", goes)
-        ui.press_button(.second, "Undo the joining", .leave, waits)
+        ui.press_button(.second, "Abort merge", .leave, waits)
       }
       leaves {
         ui.press_send(.risky, "Disconnect", goes)
@@ -507,9 +507,8 @@ const keys_page: [u8] = "https://github.com/settings/personal-access-tokens"
 positional fn start_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) {
   ui.paragraph(
     .quiet,
-    if model.is_opening
-        then "Any repository with worlds will do. What you change here goes back only if you publish it."
-        else "GitHub keeps your world with all its versions in a repository, which is a folder of yours there.",
+    if model.is_opening then "Open a copy in the Workshop. Your changes stay in this browser until you publish them."
+        else "Choose a GitHub repository for your world’s source files and revision history.",
   )
   ui.group(.step, () {
     ui.label(.label, () {
@@ -518,7 +517,7 @@ positional fn start_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) 
         value = model.typed.shown(),
         entry = .code,
         name = "repository",
-        hint = "owner/name, or the address of its page",
+        hint = "owner/name or repository URL",
         label = "Repository",
         is_first = true,
       )
@@ -529,38 +528,41 @@ positional fn start_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) 
       page.write("https://github.com/new?name=")
       page.write(model.world.shown())
       ui.passage(.quiet, () {
-        ui.words("None yet? ")
-        ui.link(.link, "Make one on GitHub", page.shortened(), false)
-        ui.words(", leave it empty, and type its name here.")
+        ui.words("Need a repository? ")
+        ui.link(.link, "Create one on GitHub", page.shortened(), false)
+        ui.words(", leave it empty, then enter its name here.")
       })
     }
   })
   ui.group(.step, () {
     if model.has_key {
-      ui.text(.kicker, "Key")
+      ui.text(.kicker, "Personal access token")
       ui.group(.row, () {
         let text = stack(Texts.Writer(to = stack([u8; 128])))
-        text.write("This tab has the key")
-        if model.login.shown() != "" { for part in stack([" of ", model.login.shown()]) { text.write(part) } }
+        text.write("This tab has a token")
+        if model.login.shown() != "" { for part in stack([" for ", model.login.shown()]) { text.write(part) } }
         text.write(".")
         ui.text(none, text.shortened())
-        ui.press_button(.plain, "Forget it", .forget, Parts.Press(is_disabled = model.is_busy))
+        ui.press_button(.plain, "Forget token", .forget, Parts.Press(is_disabled = model.is_busy))
       })
     } else {
-      ui.text(.kicker, if model.is_opening then "Key, for a private repository only" else "Key")
+      ui.text(
+        .kicker,
+        if model.is_opening then "Personal access token (private repositories only)" else "Personal access token",
+      )
       ui.passage(.quiet, () {
-        ui.link(.link, "Make a key on GitHub", key_page, false)
+        ui.link(.link, "Create a token on GitHub", key_page, false)
         ui.words(". Under ")
         ui.strong("Repository access")
-        ui.words(" take ")
+        ui.words(", choose ")
         ui.strong("Only select repositories")
-        ui.words(" and choose this one. Generate the token at the end of the page, and paste it here:")
+        ui.words(" and select this repository. Generate the token and paste it here.")
       })
       // The field is one of the page, so that the key is never in the memory of this program.
       ui.place(none, "key")
       ui.passage(.quiet, () {
-        ui.words("The key can read and change the files of the repositories you chose, and nothing else. It goes to GitHub alone, and this tab forgets it when you close or reload it. You can ")
-        ui.link(.link, "take it back", keys_page, false)
+        ui.words("This token grants read and write access to files in the selected repositories. The Workshop sends it only to GitHub and discards it when you reload or close this tab. You can ")
+        ui.link(.link, "revoke the token", keys_page, false)
         ui.words(" at any time.")
       })
     }
@@ -591,14 +593,14 @@ positional fn branches_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Mode
       ui.option(name, name, name == model.other.shown())
     }
   })
-  if model.has_more_branches { ui.text(.quiet, "There are more branches than this list has room for.") }
+  if model.has_more_branches { ui.text(.quiet, "This list shows only some of the branches.") }
 }
 
 positional fn repository_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) {
   ui.passage(none, () {
     ui.link(.link, model.repository.shown(), model.page.shown(), false)
-    ui.words(if model.is_private then " is private: only who you let in sees it."
-        else " is public: everybody can see it.")
+    ui.words(if model.is_private then " is private. Only people with access can see it."
+        else " is public. Anyone can see it.")
   })
 }
 
@@ -607,33 +609,26 @@ positional fn place_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) 
   if not can_publish(model) {
     ui.paragraph(
       .wrong,
-      if model.is_archived then "It is archived, so nothing in it can change."
-          else "You may not write to it. Ask its owner to let you, or take a repository of your own.",
+      if model.is_archived then "This repository is archived and read-only."
+          else "You need write access. Ask the owner for access or choose another repository.",
     )
     return
   }
   if model.is_empty {
-    ui.paragraph(.quiet, "It is empty, so it gets a README too, which tells what is in it.")
+    ui.paragraph(.quiet, "The Workshop adds a README when you publish to an empty repository.")
   } else {
     ui.controls(.step, "Branch", () {
       let text = stack(Texts.Writer(to = stack([u8; 256])))
-      text.write("Right into ")
+      text.write("Publish to ")
       text.write(model.main.shown())
-      choice_of(
-        &ui,
-        "way",
-        .to_first,
-        model.way == .first,
-        text.shortened(),
-        "Everybody who opens the repository sees it there.",
-      )
+      choice_of(&ui, "way", .to_first, model.way == .first, text.shortened(), "Publish directly to the default branch.")
       choice_of(
         &ui,
         "way",
         .to_new,
         model.way == .new,
-        "On a branch of its own",
-        "A version beside the main one, which you or the owner can look at first and take over on GitHub.",
+        "Create a branch",
+        "Review the changes on GitHub before merging them into the default branch.",
       )
       if model.way == .new {
         let how = Parts.Field(
@@ -645,16 +640,16 @@ positional fn place_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) 
         ui.field(.field, .branch_name, how)
       }
       if model.branch_count > 1 {
-        choice_of(&ui, "way", .to_other, model.way == .other, "Into another branch that is there", "")
+        choice_of(&ui, "way", .to_other, model.way == .other, "Choose another existing branch", "")
         if model.way == .other { branches_of(&ui, model) }
       }
     })
   }
   let text = stack(Texts.Writer(to = stack([u8; 200])))
   for part in stack([
-    "The world goes into the folder worlds/",
+    "The Workshop publishes your files to worlds/",
     model.world.shown(),
-    ". All that is there already stays as it is."
+    ". Existing files stay unchanged."
   ]) {
     text.write(part)
   }
@@ -664,15 +659,15 @@ positional fn place_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) 
 
 positional fn message_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) {
   ui.label(.label, () {
-    ui.text(none, "What is new, in a few words")
-    ui.field(.field, .message, Parts.Field(value = model.message.shown(), name = "message", label = "What is new"))
+    ui.text(none, "Commit message")
+    ui.field(.field, .message, Parts.Field(value = model.message.shown(), name = "message", label = "Commit message"))
   })
 }
 
 positional fn folders_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) {
   repository_of(&ui, model)
   if model.is_empty {
-    ui.paragraph(.wrong, "It is empty.")
+    ui.paragraph(.wrong, "This repository is empty.")
     return
   }
   ui.label(.label, () {
@@ -681,58 +676,58 @@ positional fn folders_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model
   })
   if model.folder_count == 0 {
     if not model.is_busy and model.failed.shown() == "" {
-      ui.paragraph(.wrong, "No folder of this branch has sources of Puck in it.")
+      ui.paragraph(.wrong, "No Puck source files found on this branch.")
     }
     return
   }
-  ui.controls(.list, "Which world", () {
+  ui.controls(.list, "World to open", () {
     for n in 0..model.folder_count { folder_of(&ui, model.folders[n], n, model.folder == n) }
   })
   ui.label(.label, () {
-    ui.text(none, "Its name here")
+    ui.text(none, "Name in the Workshop")
     ui.field(
       .field,
       .name,
-      Parts.Field(value = model.name.shown(), entry = .code, name = "name", label = "Its name here"),
+      Parts.Field(value = model.name.shown(), entry = .code, name = "name", label = "Name in the Workshop"),
     )
   })
   if let wrong = model.wrong { ui.status(.wrong, SiteNames.told(wrong)) }
 }
 
 positional fn folder_of(ui: &Parts.Ui(Class, Event, 1400, 131072), one: Folder, n: u32, is_on: bool) {
-  let path = if one.path.shown() == "" then "The top of the repository" else one.path.shown()
+  let path = if one.path.shown() == "" then "Repository root" else one.path.shown()
   let says = stack(Texts.Writer(to = stack([u8; 160])))
   says.write(one.count.shown())
-  says.write(if one.count.shown() == "1" then " source" else " sources")
-  if one.is_large { says.write(", which is more than the workshop can hold") }
-  if one.is_part { says.write(", some too long for the workshop. Those stay on GitHub as they are") }
+  says.write(if one.count.shown() == "1" then " source file" else " source files")
+  if one.is_large { says.write(". Too large to open in the Workshop.") }
+  if one.is_part { says.write(". Files over 512 KiB stay on GitHub.") }
   choice_of(&ui, "folder", .pick_folder(n), is_on, path, says.shortened())
 }
 
 positional fn home_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) {
   if model.is_sent {
     ui.passage(.notice, () {
-      ui.words("It is on GitHub. ")
+      ui.words("Published to GitHub. ")
       ui.link(.link, "See what changed", model.sent_page.shown(), false)
       if model.compare_page.shown() != "" {
-        ui.words(", or ")
-        ui.link(.link, "ask to take it over", model.compare_page.shown(), false)
-        ui.words(" into the main branch with a pull request")
+        ui.words(" or ")
+        ui.link(.link, "open a pull request", model.compare_page.shown(), false)
+        ui.words(" to merge into the default branch")
       }
       ui.words(".")
     })
   }
   if let count = model.joined {
     let text = stack(Texts.Writer(to = stack([u8; 200])))
-    text.write("The work of others came in and changed ")
+    text.write("Updates from GitHub changed ")
     text.write_number(count)
-    text.write(if count == 1 then " source" else " sources")
-    text.write(if model.waiting > 0 then " here. Play the world, and if all is well, publish." else " here.")
+    text.write(if count == 1 then " source file" else " source files")
+    text.write(if model.waiting > 0 then ". Test the world before publishing your changes." else ".")
     ui.paragraph(.notice, text.shortened())
   }
   ui.passage(none, () {
     ui.strong(model.world.shown())
-    ui.words(" is kept in ")
+    ui.words(" is in ")
     ui.link(.link, model.repository.shown(), model.kept_page.shown(), false)
     ui.words(", branch ")
     ui.code(model.branch.shown())
@@ -744,11 +739,11 @@ positional fn home_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) {
   })
   if model.left.shown() != "" {
     let text = stack(Texts.Writer(to = stack([u8; 400])))
-    for part in stack(["Too long for the workshop, so only on GitHub: ", model.left.shown(), "."]) { text.write(part) }
+    for part in stack(["Files over 512 KiB left on GitHub: ", model.left.shown(), "."]) { text.write(part) }
     ui.paragraph(.quiet, text.shortened())
   }
   if model.changed_count > 0 {
-    ui.text(.kicker, "Changed since the last time")
+    ui.text(.kicker, "Local changes")
     ui.list(.list, () {
       for n in 0..min(model.changed_count, most_names) {
         ui.item(none, n + 1, () { ui.code(model.changed[n].shown()) })
@@ -756,17 +751,17 @@ positional fn home_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) {
       if model.changed_count > most_names { ui.item(none, most_names + 1, () { ui.text(.quiet, "and more") }) }
     })
   } else if model.waiting > 0 {
-    ui.paragraph(none, "What you have here is not on GitHub yet.")
+    ui.paragraph(none, "You have unpublished changes.")
   } else if not model.is_busy and not model.is_sent {
-    ui.paragraph(.quiet, "Nothing changed here since the last time.")
+    ui.paragraph(.quiet, "No local changes.")
   }
   if model.changed_count > 0 { message_of(&ui, model) }
   if not model.has_key {
     ui.group(.step, () {
-      ui.text(.kicker, "Key")
+      ui.text(.kicker, "Personal access token")
       ui.passage(.quiet, () {
-        ui.words("This tab has no key yet. Paste yours to publish, or ")
-        ui.link(.link, "make one", key_page, false)
+        ui.words("Paste your token to publish or ")
+        ui.link(.link, "create one", key_page, false)
         ui.words(" for this repository.")
       })
       ui.place(none, "key")
@@ -780,13 +775,10 @@ positional fn home_of(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) {
 
 positional fn clash_of_all(ui: &Parts.Ui(Class, Event, 1400, 131072), model: Model) {
   if model.clash_count == 0 {
-    ui.paragraph(none, "All is settled. Finish, play the world, and publish it.")
+    ui.paragraph(none, "All conflicts resolved. Select Finish, then test the world before publishing.")
     return
   }
-  ui.paragraph(
-    none,
-    "You and somebody else changed the same lines. Choose for each source. Nothing is lost: both versions stay in the history.",
-  )
+  ui.paragraph(none, "Choose which changes to keep in each file. Git keeps both versions in the commit history.")
   ui.list(.list, () {
     for n in 0..model.clash_count { clash_row(&ui, model.clashes[n], n, model.is_busy) }
   })
@@ -806,7 +798,7 @@ positional fn clash_row(ui: &Parts.Ui(Class, Event, 1400, 131072), one: Clash, n
     if one.is_both {
       ui.text(
         .quiet,
-        "Both versions stand in the editor now, between <<<<<<< and >>>>>>>. Leave there what you want, and take the marks away. Yours is above =======, and theirs below. Then come back here and finish.",
+        "In the editor, your changes appear above ======= and theirs below. Keep the code you want and remove the <<<<<<<, ======= and >>>>>>> lines. Then return here and select Finish.",
       )
     }
   })

@@ -73,6 +73,9 @@ try {
 
   await look(`document.querySelector('button.source[title$="/field.puck"]').dispatchEvent(
     new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+  const fileActions = await look(`[...document.querySelectorAll('#workshop-menu button')].map(b => b.textContent)`);
+  assert.ok(fileActions.includes('Copy path') && fileActions.includes('Rename…'));
+  assert.ok(!fileActions.some(action => /world/i.test(action)), 'file actions only affect files');
   await look(`[...document.querySelectorAll('#workshop-menu button')].find(b => b.textContent.startsWith('Rename')).click()`);
   const field = "document.querySelector('dialog[open] input[name=name]')";
   await until('copy', () => look(`Boolean(${field})`));
@@ -133,7 +136,7 @@ try {
   await visit('play.html?play=pinball');
   await until('player with save warning', () => look("draws > 0 && !!document.querySelector('[role=log]')"));
   const message = await look("document.querySelector('[role=log]').innerText");
-  assert.match(message, /keeps nothing/);
+  assert.match(message, /This tab can’t save changes/);
   assert.doesNotMatch(message, /T019|fix:|frames:/);
   await named();
   assert.equal(await look("!!window.sawLoading && !document.querySelector('.loading')"), true);
