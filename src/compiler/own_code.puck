@@ -18,6 +18,8 @@
 ///   ranges. A result is no other while this is the same: whether there is an answer at all can hang on memory, and
 ///   which answer does not.
 /// - [price]: what prices the two sides of such a line.
+/// - [rules]: what decides whether a rule of the operators holds: the lemmas that all rules share, the proof for each
+///   choice of types and the verdict on those.
 /// - [trier]: what lays out the inputs of `example`, `property` and `identity` blocks, runs them in the interpreter or
 ///   as code that is there, and judges them. It does not make that code.
 /// - [maker]: what turns steps into machine code: the passes, the back end and the linker.
@@ -71,6 +73,7 @@ const mark: [u8] = "puckc puts a digest here, for > "
 // The places of the parts: [mark] and the name of the part.
 const prover_mark: [u8] = "puckc puts a digest here, for > prover"
 const price_mark: [u8] = "puckc puts a digest here, for > price"
+const rules_mark: [u8] = "puckc puts a digest here, for > rules"
 const trier_mark: [u8] = "puckc puts a digest here, for > trier"
 const maker_mark: [u8] = "puckc puts a digest here, for > maker"
 const web_mark: [u8] = "puckc puts a digest here, for > web"
@@ -86,7 +89,7 @@ const whole_program: [u8] = "the program"
 struct Entry { part: [u8] function: [u8] }
 
 // The parts, in the order in which they are told of.
-const parts: [[u8]] = ["prover", "price", "trier", "maker", "web"]
+const parts: [[u8]] = ["prover", "price", "rules", "trier", "maker", "web"]
 
 // The most bytes that the name of a part has.
 const longest_part: u64 = 16
@@ -97,6 +100,9 @@ const entries: [Entry] = [
   Entry(part = "prover", function = "Upholding.list_limits"),
   Entry(part = "prover", function = "Upholding.settle"),
   Entry(part = "price", function = "Upholding.price"),
+  Entry(part = "rules", function = "RuleProofs.begin"),
+  Entry(part = "rules", function = "RuleDomains.ask"),
+  Entry(part = "rules", function = "RuleDomains.verdict"),
   Entry(part = "trier", function = "Examining.lay_out"),
   Entry(part = "trier", function = "Examining.run_all"),
   Entry(part = "trier", function = "Examining.run_coded"),
@@ -115,6 +121,9 @@ export fn prover() -> [u8]? { return filled(prover_mark) }
 
 /// That of what prices the two sides of a line,
 export fn price() -> [u8]? { return filled(price_mark) }
+
+/// of what proves a rule of the operators,
+export fn rules() -> [u8]? { return filled(rules_mark) }
 
 /// of what tries blocks,
 export fn trier() -> [u8]? { return filled(trier_mark) }
@@ -140,7 +149,7 @@ export positional fn digest_of(of: [u8], whole: [u8]) -> [u8] {
 
 example {
   length(mark) == Pens.digest_bytes
-  for one in stack([prover_mark, price_mark, trier_mark, maker_mark, web_mark, program]) {
+  for one in stack([prover_mark, price_mark, rules_mark, trier_mark, maker_mark, web_mark, program]) {
     Texts.starts_with(text = one, front = mark) and length(one) > length(mark)
   }
   digest_of(mark, "whole") == "whole"
@@ -223,6 +232,7 @@ positional fn is_waited(m: &Pir.Module, part: [u8]) -> bool {
 positional fn running(part: [u8]) -> [u8]? {
   let found: [u8]? = if part == "prover" then prover()
       else if part == "price" then price()
+      else if part == "rules" then rules()
       else if part == "trier" then trier()
       else if part == "maker" then maker()
       else web()

@@ -1,0 +1,528 @@
+/// A part of a page of an app of Android as Os. The app started this program and has the window. What the player does
+/// it tells over a socket, and the pictures go back there as buffers that both can read ([PaneWires]).
+///
+/// A card draws into the window of an `AImageReader`, whose pictures come back to this program as soon as they are
+/// presented. So the swapchain is an ordinary one of Android. A card that draws on the processors gets buffers of its
+/// own ([frame_buffer]).
+module Android implements Os
+import AndroidSounds
+import Bytes
+import Devices
+import InputRequests
+import PaneWires
+import Refusals
+import SoundWays
+import TextInput
+import WebInput
+
+unsafe {
+  foreign sysv {
+    fn get_word(name: ptr) -> ptr
+    fn receive_letter(socket: i32, head: ptr, flags: i32) -> i64
+    fn send_letter(socket: i32, head: ptr, flags: i32) -> i64
+    fn close_file(file: i32) -> i32
+    fn send(socket: i32, from: ptr, bytes: u64, flags: i32) -> i64
+    fn poll(all: ptr, count: u64, milliseconds: i32) -> i32
+    fn buffer_make(description: ptr, out: ptr) -> i32
+    fn buffer_say(buffer: ptr, to: ptr)
+    fn buffer_lock(buffer: ptr, usage: u64, fence: i32, area: ptr, out: ptr) -> i32
+    fn buffer_unlock(buffer: ptr, fence: ptr) -> i32
+    fn buffer_send(buffer: ptr, socket: i32) -> i32
+    fn buffer_drop(buffer: ptr)
+    fn buffer_hold(buffer: ptr)
+    fn reader_make(width: i32, height: i32, format: i32, usage: u64, most: i32, out: ptr) -> i32
+    fn reader_window(reader: ptr, out: ptr) -> i32
+    fn reader_take(reader: ptr, image: ptr, fence: ptr) -> i32
+    fn reader_drop(reader: ptr)
+    fn image_buffer(image: ptr, out: ptr) -> i32
+    fn image_drop(image: ptr, fence: i32)
+    fn window_size(window: ptr, width: i32, height: i32, format: i32) -> i32
+    fn vk_get_instance_proc_addr(instance: ptr, name: ptr) -> ptr
+    fn vk_create_surface(instance: ptr, info: ptr, allocator: ptr, out: ptr) -> i32
+  }
+}
+unsafe {
+  foreign puck {
+    fn present(display: ptr, pixels: ptr, width: u32, height: u32) -> bool {
+      return show(&Block(display), pixels, width, height)
+    }
+  }
+}
+
+// `AHardwareBuffer_Desc`, its format and its usage (android/hardware_buffer.h).
+struct Description {
+  width: u32
+  height: u32
+  layers: u32
+  format: u32
+  usage: u64
+  line: u32        // How many pixels a line takes, which only the system says.
+  kept: u32
+  kept_too: u64
+}
+const red_first: u32 = 1                     // AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM
+const written_often: u64 = 3 << 4            // ..._USAGE_CPU_WRITE_OFTEN
+const seen: u64 = (1 << 8) | (1 << 11)       // ..._USAGE_GPU_SAMPLED_IMAGE and ..._COMPOSER_OVERLAY
+
+const no_wait: i32 = 0x40                    // MSG_DONTWAIT
+const no_signal: i32 = 0x4000                // MSG_NOSIGNAL
+const closes_itself: i32 = 0x40000000        // MSG_CMSG_CLOEXEC
+const pollin: u16 = 1
+
+// `struct pollfd`.
+struct Polled { socket: i32 asked: u16 = pollin told: u16 = 0 }
+
+// A buffer that the app knows, and the picture of the reader that is in it.
+struct Buffer { at: ptr image: ptr width: u32 height: u32 }
+
+// What the threads of the node keep here. The one that has the window takes what comes, and the one of the frames sends
+// pictures. Only [taken] is for both: the buffers that the app has, one bit for each.
+struct Block {
+  get_word: ptr send: ptr poll: ptr
+  send_letter: ptr receive_letter: ptr close_file: ptr
+  make: ptr say: ptr lock: ptr unlock: ptr hand: ptr drop: ptr hold: ptr
+  gipa: ptr
+  cards: [ptr; card_functions]
+  reader: ptr
+  window: ptr
+  window_size: u32x2   // How large the pictures in [window] are.
+  next: u32            // Where [hand_over] looks for a place first.
+  socket: i32
+  taken: u32
+  size: u64            // Width and height, in the lower and the upper half, whole at any time.
+  is_over: bool        // Whether the app closed its end.
+  requests: u32
+  writing: TextInput.Writing
+  told: WebInput.State
+  buffers: [Buffer; PaneWires.buffers]
+}
+
+positional unsafe fn libc(host: Host, name: ptr) -> ptr { return host.sym(library = "libc.so", symbol = name) }
+positional unsafe fn of_android(host: Host, name: ptr) -> ptr {
+  return host.sym(library = "libandroid.so", symbol = name)
+}
+
+// What a card needs beside the buffers, by the order of [Card].
+enum Card: u32 { make = 0 window = 1 take = 2 drop = 3 buffer = 4 image_drop = 5 size = 6 }
+const card_functions: u32 = 7
+positional unsafe fn card_name(nth: u32) -> ptr {
+  return match nth {
+    0 { "AImageReader_newWithUsage" }
+    1 { "AImageReader_getWindow" }
+    2 { "AImageReader_acquireNextImageAsync" }
+    3 { "AImageReader_delete" }
+    4 { "AImage_getHardwareBuffer" }
+    5 { "AImage_deleteAsync" }
+    else { "ANativeWindow_setBuffersGeometry" }
+  }
+}
+
+example {
+  size(Description) == 40
+  let kept = stack([Block; 2])
+  unsafe { u64(address(kept[1])) <= u64(address(kept)) + 65536 }
+}
+
+export unsafe fn vulkan(host: Host) -> ptr {
+  return host.sym(library = "libvulkan.so", symbol = "vkGetInstanceProcAddr")
+}
+
+export unsafe fn surface_extension() -> ptr { return "VK_KHR_android_surface" }
+
+export fn headless() -> bool { return false }
+
+// How long the app may take to say how large the picture is, in ms.
+const opening_most: u32 = 10000
+
+/// Takes the socket that the app left and waits until the app says how large the picture is.
+export unsafe fn open(
+  host: Host,
+  window: &[u8; 65536],
+  width: u32,
+  height: u32,
+  title: [u8],
+  shown: bool,
+  gamepads: ptr,
+) -> u32 {
+  let w = &Block(address(window))
+  w.get_word = libc(host, "getenv")
+  w.send = libc(host, "send")
+  w.poll = libc(host, "poll")
+  w.make = of_android(host, "AHardwareBuffer_allocate")
+  w.say = of_android(host, "AHardwareBuffer_describe")
+  w.lock = of_android(host, "AHardwareBuffer_lock")
+  w.unlock = of_android(host, "AHardwareBuffer_unlock")
+  w.hand = of_android(host, "AHardwareBuffer_sendHandleToUnixSocket")
+  w.drop = of_android(host, "AHardwareBuffer_release")
+  w.hold = of_android(host, "AHardwareBuffer_acquire")
+  w.send_letter = libc(host, "sendmsg")
+  w.receive_letter = libc(host, "recvmsg")
+  w.close_file = libc(host, "close")
+  if w.get_word == null
+      or w.send == null
+      or w.poll == null
+      or w.make == null
+      or w.say == null
+      or w.lock == null
+      or w.unlock == null
+      or w.hand == null
+      or w.drop == null
+      or w.hold == null
+      or w.send_letter == null
+      or w.receive_letter == null
+      or w.close_file == null {
+    return u32(Refusals.Why.no_window)
+  }
+  let word = get_word(at = w.get_word, name = address(PaneWires.variable))
+  if word == null { return u32(Refusals.Why.no_display) }
+  w.socket = number(Bytes.borrow_c_string(p = word) else "") else { return u32(Refusals.Why.no_display) }
+  for _ in 0..opening_most / 20 {
+    let _ = w.take(host, null)
+    if w.size != 0 { return 0 }
+    if w.is_over { break }
+    w.rest(20)
+  }
+  return u32(Refusals.Why.no_display)
+}
+
+// The number that [text] writes, or `none`.
+positional fn number(text: [u8]) -> i32? {
+  if text == "" or length(text) > 9 { return none }
+  var all: i32 = 0
+  for c in text {
+    if c < '0' or c > '9' { return none }
+    all = wrap(all * 10 + i32(c - '0'))
+  }
+  return all
+}
+
+example { number("37") == 37 and number("") == none and number("3x") == none }
+
+// Waits up to [milliseconds] for the app to say something.
+positional fn rest(w: &Block, milliseconds: i32) {
+  let one = stack(Polled(socket = w.socket))
+  let _ = unsafe { poll(at = w.poll, all = address(one), count = 1, milliseconds = milliseconds) }
+}
+
+// The numbers of the NDK (media/NdkImage.h) and of Vulkan (vulkan_android.h).
+const any_format: i32 = 0x22                 // AIMAGE_FORMAT_PRIVATE: the card says which.
+const android_surface = 1000008000           // VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR
+// How many pictures the app can have at a time: the one on the screen, the next, and one that only its fence still holds.
+const most_out: i32 = 4
+
+// `VkAndroidSurfaceCreateInfoKHR`.
+struct SurfaceWish { sort: u32 rest: u32 next: ptr flags: u32 more: u32 window: ptr }
+
+/// Opens the reader whose pictures the app gets, and returns a surface of its window.
+export unsafe fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? {
+  let w = &Block(address(window))
+  for nth in 0..card_functions {
+    w.cards[nth] = if nth == u32(Card.size) then of_android(host, card_name(nth))
+        else host.sym(library = "libmediandk.so", symbol = card_name(nth))
+    if w.cards[nth] == null { return none }
+  }
+  let make = vk_get_instance_proc_addr(at = gipa, instance = instance, name = "vkCreateAndroidSurfaceKHR")
+  if make == null or w.reader != null { return none }
+  let size = client_size(window = window)
+  let place = stack([ptr; 1])
+  if reader_make(
+    at = w.cards[u32(Card.make)],
+    width = i32(clamp(size.x, 1, 16384)),
+    height = i32(clamp(size.y, 1, 16384)),
+    format = any_format,
+    usage = seen,
+    most = most_out,
+    out = address(place),
+  ) != 0 {
+    return none
+  }
+  w.reader = place[0]
+  if reader_window(at = w.cards[u32(Card.window)], reader = w.reader, out = address(place)) != 0 {
+    return none
+  }
+  w.window = place[0]
+  w.window_size = size
+  let wish = stack(SurfaceWish(sort = android_surface, rest = 0, next = null, flags = 0, more = 0, window = w.window))
+  let out = stack([u64; 1])
+  let code = vk_create_surface(
+    at = make,
+    instance = instance,
+    info = address(wish),
+    allocator = null,
+    out = address(out),
+  )
+  return if code == 0 then out[0] else none
+}
+
+// Hands the pictures that the card presented over to the app. Only the thread of the window calls this, each time that it
+// looks for input. Android would also call a function for each picture, but it ends a process whose function is not in a
+// file that the system loaded, and the code of a node is not.
+positional unsafe fn hand_over(w: &Block) {
+  let reader = w.reader
+  if reader == null { return }
+  for _ in 0..PaneWires.buffers {
+    let place = stack([ptr; 1])
+    let fence = stack([-1i32])
+    let taken = reader_take(
+      at = w.cards[u32(Card.take)],
+      reader = reader,
+      image = address(place),
+      fence = address(fence),
+    )
+    if taken != 0 { return }
+    let image = place[0]
+    let good = image_buffer(at = w.cards[u32(Card.buffer)], image = image, out = address(place)) == 0
+    let is_sent = good and w.sends_picture(image, place[0], fence[0])
+    if is_sent {
+      // The app has its own number for the file now.
+      if fence[0] >= 0 { let _ = close_file(at = w.close_file, file = fence[0]) }
+    } else {
+      image_drop(at = w.cards[u32(Card.image_drop)], image = image, fence = fence[0])
+    }
+  }
+}
+
+positional unsafe fn sends_picture(w: &Block, image: ptr, buffer: ptr, fence: i32) -> bool {
+  let out = atomic_add(u32, address(w.taken), 0)
+  let nobody = PaneWires.buffers
+  let known = first(for k in 0..nobody where w.buffers[k].at == buffer { k }) else nobody
+  let said = stack(Description)
+  buffer_say(at = w.say, buffer = buffer, to = address(said))
+  // A buffer that the app does not know takes the place of the one that was not seen for the longest time.
+  let oldest = first(for turn in 0..nobody where (out >> ((w.next % nobody + turn) % nobody)) & 1 == 0 {
+    (w.next % nobody + turn) % nobody
+  }) else nobody
+  let nth = if known != nobody then known else oldest
+  if nth >= nobody { return false }
+  let own = &w.buffers[nth]
+  if known == nobody {
+    w.next = (nth + 1) % nobody
+    if own.at != null { buffer_drop(at = w.drop, buffer = own.at) }
+    buffer_hold(at = w.hold, buffer = buffer)
+    own = Buffer(at = buffer, image = null, width = said.width, height = said.height)
+    if not w.names(nth) { return false }
+  }
+  own.image = image
+  atomic_or(u32, address(w.taken), 1u32 << nth)
+  let word = PaneWires.Word(kind = u32(PaneWires.Kind.frame), a = nth, b = own.width, c = own.height)
+  let letter = stack(PaneWires.Letter)
+  let head = PaneWires.write(&letter, word, fence)
+  if send_letter(at = w.send_letter, socket = w.socket, head = head, flags = no_signal) > 0 { return true }
+  own.image = null
+  atomic_and(u32, address(w.taken), ~(1u32 << nth))
+  return false
+}
+
+// Has the app know the buffer [nth].
+positional unsafe fn names(w: &Block, nth: u32 in 0..PaneWires.buffers) -> bool {
+  let own = w.buffers[nth]
+  return w.says(PaneWires.Word(kind = u32(PaneWires.Kind.buffer), a = nth, b = own.width, c = own.height))
+      and buffer_send(at = w.hand, buffer = own.at, socket = w.socket) == 0
+}
+
+// Takes the buffer [nth] back from the app. What it did with it ends with [fence].
+positional unsafe fn get_back(w: &Block, nth: u32 in 0..PaneWires.buffers, fence: i32) {
+  let own = &w.buffers[nth]
+  let image = own.image
+  if image != null {
+    own.image = null
+    // The reader takes the file, and the card waits for it before it draws there.
+    image_drop(at = w.cards[u32(Card.image_drop)], image = image, fence = fence)
+  } else if fence >= 0 {
+    let one = stack(Polled(socket = fence))
+    let _ = poll(at = w.poll, all = address(one), count = 1, milliseconds = 100)
+    let _ = close_file(at = w.close_file, file = fence)
+  }
+  atomic_and(u32, address(w.taken), ~(1u32 << nth))
+}
+
+// Takes all that the app said, and puts what the player did into the [Devices.Ring] at [ring], unless that is null.
+// Returns whether the player did something.
+positional unsafe fn take(w: &Block, host: Host, ring: ptr) -> bool {
+  let packet = stack(PaneWires.Heard)
+  var any = false
+  for _ in 0..1024u32 {
+    let letter = stack(PaneWires.Letter)
+    let head = PaneWires.clear(&letter, address(packet), size(PaneWires.Heard))
+    let came = receive_letter(at = w.receive_letter, socket = w.socket, head = head, flags = no_wait | closes_itself)
+    if came == 0 { w.is_over = true }
+    if came < i64(size(PaneWires.Word)) { return any }
+    let fence = PaneWires.fence_of(&letter)
+    let more = (u64(came) - size(PaneWires.Word)) / size(WebInput.Heard)
+    let which = packet.word.a
+    if packet.word.kind == u32(PaneWires.Kind.free) and which < PaneWires.buffers {
+      w.get_back(which, fence)
+    } else if fence >= 0 {
+      let _ = close_file(at = w.close_file, file = fence)
+    }
+    if packet.word.kind != u32(PaneWires.Kind.heard) { continue }
+    for k in 0..u32(min(u64(packet.word.a), more, PaneWires.most_heard)) {
+      let one = packet.of[k]
+      if one.sort == .size {
+        atomic_exchange(u64, address(w.size), u64(max(one.x, 0)) | (u64(max(one.y, 0)) << 32))
+      }
+      if ring == null { continue }
+      let to = &Devices.Ring(ring)
+      w.told.hear(one, &to, to.time_at(host.now_ns()))
+      any = true
+    }
+  }
+  return any
+}
+
+export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
+  let w = &Block(address(window))
+  let any = w.take(host, ring)
+  w.hand_over()
+  let size = client_size(window = window)
+  if w.window != null and size != w.window_size and size.x != 0 and size.y != 0 {
+    w.window_size = size
+    // 0 leaves the form of the pixels to the card.
+    let _ = window_size(
+      at = w.cards[u32(Card.size)],
+      window = w.window,
+      width = i32(min(size.x, 16384)),
+      height = i32(min(size.y, 16384)),
+      format = 0,
+    )
+  }
+  if requests == null { return any }
+  let all = &InputRequests.Requests(requests)
+  w.follow(&all)
+  for k in 0u32..WebInput.gamepads_most {
+    if not w.told.next_haptics(k, &all, host.now_ns()) { continue }
+    let it = w.told.haptics[k]
+    let motors = it.low | (u32(it.high) << 8) | (u32(it.left) << 16) | (u32(it.right) << 24)
+    let _ = w.says(PaneWires.Word(kind = u32(PaneWires.Kind.rumble), a = k, b = motors))
+  }
+  return any
+}
+
+// Tells the app what is asked for, if that is something else than before.
+positional fn follow(w: &Block, requests: &InputRequests.Requests) {
+  let some = InputRequests.requested(&requests)
+  let writing = if some & InputRequests.text != 0 then requests.writing else w.writing
+  if w.requests == some and writing == w.writing { return }
+  w.requests = some
+  w.writing = writing
+  let place = (u32(writing.y) << 16) | writing.x
+  let _ = w.says(PaneWires.Word(kind = u32(PaneWires.Kind.asks), a = some, b = place, c = writing.height))
+}
+
+// Sends [word]. Returns `false` if the app does not take it.
+positional fn says(w: &Block, word: PaneWires.Word) -> bool {
+  let one = stack(word)
+  return unsafe {
+    send(at = w.send, socket = w.socket, from = address(one), bytes = size(PaneWires.Word), flags = no_signal)
+  } == i64(size(PaneWires.Word))
+}
+
+/// Waits up to 4 ms, or until the app says something. A picture waits no longer than that for [pump].
+export fn wait_events(host: Host, window: &[u8; 65536]) {
+  let w = unsafe { &Block(address(window)) }
+  w.rest(4)
+}
+
+/// Leaves reporting to the log, which the app shows.
+export fn retitle(host: Host, window: &[u8; 65536], title: [u8]) { }
+
+export fn client_size(window: [u8; 65536]) -> u32x2 {
+  let now = unsafe { atomic_add(u64, address(Block(address(window)).size), 0) }
+  return (u32(now & greatest(u32)), u32(now >> 32))
+}
+
+/// Gives the buffers back. The app keeps what it shows.
+export fn close(host: Host, window: &[u8; 65536]) {
+  let w = unsafe { &Block(address(window)) }
+  if unsafe { w.reader != null } {
+    unsafe { reader_drop(at = w.cards[u32(Card.drop)], reader = w.reader) }
+    unsafe { w.reader = null }
+    unsafe { w.window = null }
+  }
+  for k in 0..PaneWires.buffers {
+    let one = &w.buffers[k]
+    if unsafe { one.at != null } { unsafe { buffer_drop(at = w.drop, buffer = one.at) } }
+    unsafe { one.at = null }
+  }
+}
+
+/// Says that a complete picture is taken as it is.
+export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool {
+  let wide = client_size(window = window)
+  unsafe { to[0] = u64(address(window)) }
+  to[1] = wide.x
+  to[2] = wide.x
+  to[3] = wide.y
+  to[4] = 3
+  unsafe { to[5] = u64(address(present)) }
+  return true
+}
+
+// One is shown, one waits to be, and one is drawn.
+const own_buffers: u32 = 3
+
+// Draws [pixels], which have blue first, into a buffer that the app has not, and tells the app of it. If it has all of
+// them the picture is left out, and the next one is newer. Returns `false` if the system has no buffer.
+positional unsafe fn show(w: &Block, pixels: ptr, width: u32, height: u32) -> bool {
+  let taken = atomic_add(u32, address(w.taken), 0)
+  let nth = first(for k in 0..own_buffers where (taken >> k) & 1 == 0 { k }) else { return true }
+  let own = &w.buffers[nth]
+  if own.width != width or own.height != height {
+    if own.at != null { buffer_drop(at = w.drop, buffer = own.at) }
+    own = Buffer(at = null, image = null, width = 0, height = 0)
+    let wanted = stack(Description(
+      width = width,
+      height = height,
+      layers = 1,
+      format = red_first,
+      usage = written_often | seen,
+      line = 0,
+      kept = 0,
+      kept_too = 0,
+    ))
+    let place = stack([u64; 1])
+    if buffer_make(at = w.make, description = address(wanted), out = address(place)) != 0 { return false }
+    own = Buffer(at = ptr(place[0]), image = null, width = width, height = height)
+    // If the app is gone nobody misses the picture.
+    if not w.names(nth) { return true }
+  }
+  let said = stack(Description)
+  buffer_say(at = w.say, buffer = own.at, to = address(said))
+  let place = stack([u64; 1])
+  if buffer_lock(
+    at = w.lock,
+    buffer = own.at,
+    usage = written_often,
+    fence = -1,
+    area = null,
+    out = address(place),
+  ) != 0 {
+    return false
+  }
+  for y in 0..height {
+    let from = pixels + u64(y) * u64(width) * 4
+    let to = ptr(place[0]) + u64(y) * u64(said.line) * 4
+    for x in 0..width {
+      let one = load(u32, from + u64(x) * 4)
+      // Blue and red change their places, and all is opaque.
+      store(u32, to + u64(x) * 4, 0xFF000000 | (one & 0xFF00) | ((one >> 16) & 0xFF) | ((one & 0xFF) << 16))
+    }
+  }
+  if buffer_unlock(at = w.unlock, buffer = own.at, fence = null) != 0 { return false }
+  atomic_or(u32, address(w.taken), 1u32 << nth)
+  if not w.says(PaneWires.Word(kind = u32(PaneWires.Kind.frame), a = nth, b = width, c = height)) {
+    atomic_and(u32, address(w.taken), ~(1u32 << nth))
+  }
+  return true
+}
+
+/// Returns `false`, for the display has its clock in the app.
+export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool { return false }
+
+export unsafe fn sounds(host: Host, ways: ptr) -> bool {
+  let w = &SoundWays.Ways(ways)
+  for i in 0..AndroidSounds.needs {
+    w.entries[i] = host.sym(library = "libaaudio.so", symbol = AndroidSounds.name_of(i))
+  }
+  return AndroidSounds.begin(&w)
+}

@@ -128,6 +128,22 @@ export enum Why: u8 {
   silent_put = 10      /// The same of one that is put into a source that is there.
 }
 
+/// In place of a parameter of a callee where a fault is about none that somebody can name.
+export const no_param: u32 = greatest(u32)
+
+// The parameter that [of] speaks of. Of memory that is outside of all of them, as what the callee took itself, and of
+// what it gives, the place of the number holds something else, so the name of a parameter would be another one's.
+positional fn param_of(of: Summaries.Entry) -> u32 {
+  return if of.rest & (Summaries.outside | Summaries.result) != 0 then no_param else Summaries.param(of)
+}
+
+example {
+  param_of(Summaries.Entry(rest = 2)) == 2
+  param_of(Summaries.Entry(rest = Summaries.outside | Summaries.site)) == no_param
+  param_of(Summaries.Entry(rest = Summaries.outside)) == no_param
+  param_of(Summaries.Entry(rest = Summaries.result)) == no_param
+}
+
 /// One fault: at the step [at], by what the step [by] did, in the call of [callee] about its parameters [param] and
 /// [into].
 export struct Fault {
@@ -212,8 +228,27 @@ export struct Ran { step: u32 = 0 is_known: bool = false state: State = State() 
 /// What the block is handed that the step [step] runs, as a sentence.
 export struct Lent { step: u32 = 0 said: Summaries.Said = Summaries.Said() }
 
-/// What a function says to one call that hands one place to two of its parameters, by a hash of which these are.
-export struct Joined { at: u32 = 0 key: u64 = 0 rows: [Modules.Kept] = [] faulty: u32 = nowhere }
+/// What a function says to one call that hands one place to two of its parameters.
+export struct Joined {
+  at: u32 = 0 twins: [Twins.Twin] = [] knew: u32 = 0 rows: [Modules.Kept] = [] faulty: u32 = nowhere
+}
+
+// A loop can reach the same call again with more places for an argument or more facts about their types.
+positional fn matches(had: Joined, at: u32, twins: [Twins.Twin], knew: u32) -> bool {
+  return had.at == at
+      and had.knew == knew
+      and length(had.twins) == length(twins)
+      and all(for k in 0..length(twins) { had.twins[k] == twins[k] })
+}
+
+example {
+  let all = stack([Twins.Twin(param = 1)])
+  let maybe = stack([Twins.Twin(param = 1, is_all = false)])
+  let had = Joined(at = 4, twins = all, knew = 1)
+  matches(had, 4, all, 1)
+  not matches(had, 4, maybe, 1)
+  not matches(had, 4, all, 2)
+}
 
 // Place and set numbers last for the walk. Only the way to a place can be remembered this way, never what lies there.
 export struct Reached { path: u128 = 0 places: u32 = 0 is_new: bool = false there: u32 = 0 }
@@ -341,6 +376,7 @@ export struct Lifetimes {
   answered: u32 = 0
   room: Supplies.Supply         /// What lasts as long as this function is walked.
   joined: Lists.List(Joined)
+  entered: Lists.List(u32)  /// Local bodies walked with parameters joined, also inside one another.
   effort: Effort.Effort = Effort.Effort()  /// How hard it looks. Said before the walk.
   within_calls: u32 = 0         // How many calls this walk is for, one in the other ([walk_joined]).
   /// Whether other functions of its module are walked beside it that what it calls can lead to. Then it does not go on
@@ -4897,7 +4933,7 @@ positional fn put_group(
       why = .kept,
       at = at,
       callee = step.number,
-      param = Summaries.param(one.by),
+      param = param_of(one.by),
       into = Summaries.param(what),
       has_into = what.rest & Summaries.outside == 0,
       is_shown = one.by.rest & Summaries.shown != 0,
@@ -5136,7 +5172,7 @@ positional fn end_all(
         l.now.ended = SetPools.common(&l.sets, earlier, of)
       }
       if SetPools.without(&l.sets, over_of(&l, &types, &lies, there), before) != empty {
-        fault(&l, Fault(why = .inside, at = at, by = at, callee = step.number, param = Summaries.param(one.what)))
+        fault(&l, Fault(why = .inside, at = at, by = at, callee = step.number, param = param_of(one.what)))
       }
       // Whether what ended is what is read here only a caller may know.
       note_read(&l, there, since(&l, noted(&l, times + k)), empty)
@@ -5354,7 +5390,7 @@ positional fn calls(
     if verb == u32(Summaries.Verb.reads) {
       if gone != empty {
         let by = ender_of(&l, &types, &lies, gone)
-        fault(&l, Fault(why = .inside, at = at, by = by, callee = step.number, param = Summaries.param(one.what)))
+        fault(&l, Fault(why = .inside, at = at, by = by, callee = step.number, param = param_of(one.what)))
       }
       note_read(&l, there, since(&l, time), shared_now(&l))
     }
@@ -5583,24 +5619,22 @@ positional fn rows_at(
   if Summaries.is_lost(all) { return all }
   let twins = twins_at(&l, &types, &m, step, f, all)
   if length(twins) == 0 { return all }
-  var key: u64 = 0
-  for one in twins {
-    let words: u64x4 = (wrap(one.way & greatest(u64)), wrap(one.way >> 64), one.param, one.of)
-    key = hash(words, key)
-  }
-  var one = Joined()
-  for had in l.joined.used() { if had.at == at and had.key == key { one = had } }
-  if one.key == 0 {
+  let known: Joined? = first(for had in l.joined.used() where matches(had, at, twins, facts.count_of()) { had })
+  var one = known else Joined()
+  if known == none {
     if f.marks & .imported == .none {
       if l.is_beside {
         l.is_held = true
         return all
       }
-      one = walk_joined(&l, &types, &m, others, at, key, step.number, twins, &facts)
+      one = walk_joined(&l, &types, &m, others, at, step.number, twins, &facts)
     } else {
       let whose = Summaries.home(others, f) else { return all }
       let home = &others[whose].module[0] else { return all }
-      one = walk_joined(&l, &types, &home, others, at, key, f.there, twins, &facts)
+      // The summaries of an imported module already stand. Its function numbers have no meaning in this one.
+      let before = l.entered.count
+      one = walk_joined(&l, &types, &home, others, at, f.there, twins, &facts)
+      l.entered.truncate(before)
     }
   }
   if one.faulty != nowhere {
@@ -5617,12 +5651,11 @@ positional fn walk_joined(
   home: &Modules.Module,
   others: &[Modules.Shown],
   at: u32,
-  key: u64,
   nth: u32,
   twins: [Twins.Twin],
   facts: &Summaries.Shapes,
 ) -> Joined {
-  var made = Joined(at = at, key = key)
+  var made = Joined(at = at, twins = twins, knew = facts.count_of())
   let own = home.functions.get(nth) else { return made }
   let body = stack(Core.Body)
   let is_there = own.code.regions.count > 0 and Core.show(&home.core, own.code, &body)
@@ -5641,7 +5674,8 @@ positional fn walk_joined(
     l.room.mark_short()
     return made
   }
-  facts.hears_of(&told)
+  l.room.push(&l.entered, nth)
+  l.room.push_all(&l.entered, inner.entered.used())
   // What it could not know the caller does not know either.
   if inner.gaps != .none { l.gaps = l.gaps | .deep | (inner.gaps & .unread) }
   let rows = stack(Lists.List(Modules.Kept))
@@ -5656,8 +5690,11 @@ positional fn walk_joined(
     if not alone.walk(&types, &home, others, nth, &body, [], sat(l.within_calls + 1), &told, &l.room, &l.room.from) {
       l.room.mark_short()
     }
+    l.room.push_all(&l.entered, alone.entered.used())
     if faults > uses_of(&alone) { made.faulty = (twins[0] else Twins.Twin()).param }
   }
+  // The comparison with separate places can ask other questions too.
+  facts.hears_of(&told)
   l.room.push(&l.joined, made)
   return made
 }

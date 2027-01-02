@@ -44,7 +44,8 @@ struct Found {
   edits: [Said.Edit] = []
   words: [u8] = []
   loose: [Writing.Loose] = []  // The calls in cycles that no walk could place, for [Cycles].
-  differed: u32 = 0            // As [Writing.Writer.differed], which a core cannot tell the module itself.
+  stops: u32 = 0               // The first fault of the compiler in this proof, as in [Modules.Module.stops].
+  stops_at: u32 = 0
 }
 
 unsafe fn prove_some(given: ptr) -> u32 {
@@ -98,14 +99,31 @@ unsafe fn prove_some(given: ptr) -> u32 {
         edits = edits.used(),
         words = words.used(),
         loose = loose.used(),
-        differed = c.differed,
+        stops = c.s.m.stops,
+        stops_at = c.s.m.stops_at,
       )
     }
-    c.differed = 0
+    c.s.m.stops = 0
     c.s.book.cut(clean)
   }
   Establishing.close(&prover)
   return 0
+}
+
+// In source order, as if one core had proved all the functions.
+positional fn tell(c: &Writing.Writer, one: Found) {
+  if c.s.m.stops == 0 and one.stops != 0 {
+    c.s.m.stops = one.stops
+    c.s.m.stops_at = one.stops_at
+  }
+  Made.mistakes(&c, one.mistakes, one.edits, one.words)
+}
+
+example {
+  let c = stack(Writing.Writer)
+  tell(&c, Found(stops = 7, stops_at = 4))
+  tell(&c, Found(stops = 9, stops_at = 6))
+  c.s.m.stops == 7 and c.s.m.stops_at == 4
 }
 
 /// Does [Establishing.bodies] for the module of [c] on the cores of [crew], which take their memory from [by]. Returns
@@ -167,8 +185,7 @@ export positional fn bodies(
       break
     }
     if one.is_wrong { if let own = &c.s.m.functions.used()[k] { own.is_wrong = true } }
-    Made.mistakes(&c, one.mistakes, one.edits, one.words)
-    if one.differed != 0 { Establishing.differed(&c, one.differed) }
+    tell(&c, one)
     let from = c.loose.count
     for loose in one.loose { c.s.kept.push(&c.loose, loose) }
     let name = names[k]

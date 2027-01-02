@@ -116,6 +116,8 @@ export unsafe fn pool_give(memory: ptr) {
 
 export fn rules() -> Paths.Rules { return .linux }
 
+export fn system() -> [u8] { return "uefi" }
+
 /// Switches the machine off (UEFI §8.5.1). It returns only before the start, or where the firmware cannot.
 export fn switch_off() {
   let p = unsafe { state_ptr() }

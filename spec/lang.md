@@ -2398,8 +2398,8 @@ clearly worse now is told as any mistake. Whoever changes the model mends it wit
 change. For that the difference has to grow past the margin, which a small correction does
 not do to a line that pays.
 
-This is decided whenever the module of the line is checked, so also by `run`, `build`,
-`compose` and `link`. It goes by the source alone. The limits count steps and gates, never time,
+This is decided whenever the module of the line is checked. `run`, `build`, `compose` and
+`link` decide it too, for each function that the program has. It goes by the source alone. The limits count steps and gates, never time,
 so every machine makes the same code.
 
 `puckc check` tells a line that nothing shows to hold, and asks the same of the

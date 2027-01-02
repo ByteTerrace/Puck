@@ -257,7 +257,7 @@ export const words: [Word] = [
   ),
   ("export", .world, "export name = Module.item", "Lets other worlds read a field or call a function of an instance."),
   ("budget", .world, "budget { cpu 256 KiB, gpu 1 MiB }", "How much memory it may take at most."),
-  ("os", .world, "os windows", "The system that the node is for: `windows`, `linux` or `web`."),
+  ("os", .world, "os windows", "The system that the node is for: `windows`, `linux`, `web`, `uefi` or `android`."),
   ("worlds", .world, "worlds 4096", "How many worlds can run at once."),
   (
     "retiring",

@@ -15,13 +15,15 @@ import Texts
 import Views
 import InputRequests
 import TextInput
+import Viewports
 
 // What a seat can take: a gamepad, all devices of a player, or commands of one player or of several, what the first
-// player writes, and datagrams.
+// player writes, what the world has to know of its window, and datagrams.
 const gamepad: [u8; 32] = layout(Gamepads.Gamepad)
 const every_device: [u8; 32] = layout(PlayerDevices.State)
 const given: [u8; 32] = layout(Bindings.Given)
 const words: [u8; 32] = layout(TextInput.Text)
+const window: [u8; 32] = layout(Viewports.Viewport)
 const batch: [u8; 32] = layout(Datagrams.Batch)
 
 /// Returns [Refusals.Why.none] if every seat in [p] takes something of these, or [Refusals.Why.seat] otherwise.
@@ -30,7 +32,7 @@ export fn reaches(p: &Plans.Plan) -> Refusals.Why {
     seat.record == gamepad[..]
         or seat.record == every_device[..]
         or seat.record == given[..]
-        or (seat.places == 0 and (seat.record == words[..] or seat.record == batch[..]))
+        or (seat.places == 0 and (seat.record == words[..] or seat.record == window[..] or seat.record == batch[..]))
   }) then .none else .seat
 }
 
@@ -38,7 +40,9 @@ export fn reaches(p: &Plans.Plan) -> Refusals.Why {
 export fn takes_keys(seat: &Plans.Seat) -> bool { return seat.record == every_device[..] or seat.record == given[..] }
 
 /// Returns true if no player sits at [seat].
-export fn takes_nobody(seat: &Plans.Seat) -> bool { return seat.record == words[..] or seat.record == batch[..] }
+export fn takes_nobody(seat: &Plans.Seat) -> bool {
+  return seat.record == words[..] or seat.record == window[..] or seat.record == batch[..]
+}
 
 /// What was heard of a player by the table of the world where that one is.
 export struct Meaning {
@@ -113,11 +117,11 @@ fn binds_of(p: &Plans.Plan, state: [u8]) -> [Bindings.Bind] {
 }
 
 /// Appends the seat commands of [world] to [w] in plan seat order: what the devices of the players give who have a
-/// place there, what the first one wrote, and [datagrams] or none. Where one of [lines] says what a seat of the world
-/// [name] gets, as a replay can, it gets that. The device of a player with a bit in [held] is at rest, whatever it
-/// does, and so is that of one whose focus is on another part of the window. Omits a seat of a single record that is
-/// all zeros, and one of optional records without a device (INP05). Whoever was told of something at [now] is not told
-/// of it again.
+/// place there, what the first one wrote, what the world that the window shows at [way] has to know of that, and
+/// [datagrams] or none. Where one of [lines] says what a seat of the world [name] gets, as a replay can, it gets that.
+/// The device of a player with a bit in [held] is at rest, whatever it does, and so is that of one whose focus is on
+/// another part of the window. Omits a seat of a single record that is all zeros, and one of optional records without a
+/// device (INP05). Whoever was told of something at [now] is not told of it again.
 export fn commands(
   w: &Texts.Writer,
   devices: &Devices.Connected,
@@ -125,6 +129,7 @@ export fn commands(
   players: &Players.Table,
   world: u32,
   held: u32,
+  way: u32 in 0..Players.ways?,
   p: &Plans.Plan,
   state: [u8],
   datagrams: [u8],
@@ -146,6 +151,12 @@ export fn commands(
     if seat.record == batch[..] {
       if length(datagrams) == bytes { Views.copy(to = to, from = datagrams) }
       is_told = length(datagrams) == bytes
+    } else if seat.record == window[..] {
+      if let at = way {
+        let is_heard = held & (1 << Players.player_in(0, at)) == 0
+        unsafe { Viewports.Viewport(address(to)) = devices.viewport_of(way = at, is_heard = is_heard) }
+      }
+      is_told = not Views.is_zero(of = to)
     } else if seat.record == words[..] {
       unsafe {
         write_for(

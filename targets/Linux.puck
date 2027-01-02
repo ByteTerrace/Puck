@@ -9,5 +9,6 @@ target Linux {
   bind Processes = LinuxProcesses
   bind Streams = LinuxStreams
   bind Threads = LinuxThreads
+  bind LinuxCalls = LinuxCallsX64
   bind Network = Native
 }

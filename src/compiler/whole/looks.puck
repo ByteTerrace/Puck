@@ -160,7 +160,7 @@ positional fn system(h: &Held) -> &[Pages.System] where length(result) == 1 {
 /// open until [close].
 export positional fn add(h: &Held, path: [u8], file: u64, is_asked: bool) {
   let used = take_torn(&h, path, file, &system(&h)[0])
-  Sourcing.add_read(&h.program, path, used, is_asked)
+  Sourcing.add_read(&h.program, path, used, is_asked, is_asked)
   if used != 0 { h.room.push(&h.lent, Lent(path = h.room.copy(path), file = used, is_asked = is_asked)) }
 }
 
@@ -361,14 +361,14 @@ export positional fn look(
 /// What the memory check of [path] left unjudged, to tell beside its messages in the editor.
 export positional fn unjudged(h: &Held, path: [u8], room: &Supplies.Supply) -> [u8] {
   let p = &h.program
-  var count: u32 = 0
-  let names = stack(Lists.List(u8))
+  let found = stack(Sourcing.Doubts)
   for k in 0..p.units.count {
     let one = p.units.get(k) else { break }
-    if one.path == path { count = sat(count + Sourcing.halves_of(&p, k, &room, &names)) }
+    if one.path == path { Sourcing.doubts_of(&p, k, &room, &found) }
   }
+  let count = Sourcing.lines_of(found.names.used())
   if count == 0 { return "" }
-  return Sourcing.unjudged_words(&room, count, names.used(), p.effort.memory_work, p.effort.memory_walks)
+  return Sourcing.unjudged_words(&room, count, found.names.used(), p.effort.memory_work, p.effort.memory_walks)
 }
 
 // Takes what the program of [h] says of the file [path], or of all files for nothing.

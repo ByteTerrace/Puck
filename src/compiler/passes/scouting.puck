@@ -92,6 +92,8 @@ export struct Share {
   on: u64 = 0
   size: u32 = 0                /// How many stand in the function itself,
   more: u32 = 0                /// and how many in those that it calls with these alone.
+  /// Whether these are steps on numbers of 128 bits, which numbers of few bits in these parameters make cheap.
+  is_wide: bool = false
 }
 
 // The mark of what hangs on more than parameters, as on memory.
@@ -504,7 +506,8 @@ export positional fn shares(room: &Supplies.Supply, b: &Pir.Body, known: [Callee
     if step.op == .yield and owner != 0 { marks(&on, (b.steps[owner - 1] else Pir.Step()).results, mine) }
     if mine == 0 or mine == on_more or not takes_time(step.op) or step.op == .loop or step.op == .branch { continue }
     let more = if step.op == .call then (known[step.symbol] else Callee()).size else 0
-    if let had = first_position(for it in to.used() where it.on == mine) {
+    if is_wide(&b, step) { note_wide(&room, &to, mine) }
+    if let had = first_position(for it in to.used() where it.on == mine and not it.is_wide) {
       if let share = &to.used()[had] {
         share.size = sat(share.size + 1)
         share.more = sat(share.more + more)
@@ -513,6 +516,24 @@ export positional fn shares(room: &Supplies.Supply, b: &Pir.Body, known: [Callee
       room.push(&to, Share(on = mine, size = 1, more = more))
     }
   }
+}
+
+// Whether the step [step] works on a number of 128 bits, or on a half of one.
+positional fn is_wide(b: &Pir.Body, step: Pir.Step) -> bool {
+  if step.op == .multiply_wide or step.op == .add_carry { return true }
+  for v in Pir.reads(of = &b, step = step) {
+    let kind = b.type_of(v).kind
+    if kind == .i128 or kind == .u128 { return true }
+  }
+  return false
+}
+
+positional fn note_wide(room: &Supplies.Supply, to: &Lists.List(Share), mine: u64) {
+  if let had = first_position(for it in to.used() where it.on == mine and it.is_wide) {
+    if let share = &to.used()[had] { share.size = sat(share.size + 1) }
+    return
+  }
+  if to.count < most_shares { room.push(&to, Share(on = mine, size = 1, is_wide = true)) }
 }
 
 positional fn marks(on: &[u64], span: Spans.Span, mine: u64) {

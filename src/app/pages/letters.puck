@@ -1,0 +1,48 @@
+/// The letters of the site for the app: Lora for what is read, Inter for the pages to work and play in, where a browser
+/// has the letters of the system, and JetBrains Mono for code, each in two weights. They are baked from the files in
+/// `fonts`.
+module Letters
+import FontInks
+import Fonts
+import Inter400
+import Inter600
+import Lora400
+import Lora600
+import Mono400
+import Mono500
+import Screens
+
+const strong_from: u32 = u32(length(Lora400.ink)) * 4
+const code_from: u32 = strong_from + u32(length(Lora600.ink)) * 4
+const code_strong_from: u32 = code_from + u32(length(Mono400.ink)) * 4
+const plain_from: u32 = code_strong_from + u32(length(Mono500.ink)) * 4
+const plain_strong_from: u32 = plain_from + u32(length(Inter400.ink)) * 4
+
+/// The faces that measure and draw the text of a page, which somebody reads or works in.
+export positional fn faces(is_read: bool) -> Screens.Faces {
+  return Screens.Faces(
+    regular = if is_read then Lora400.metrics else Inter400.metrics,
+    font = if is_read then Lora400.font else Inter400.font,
+    offset = if is_read then 0 else plain_from,
+    bold = if is_read then Lora600.metrics else Inter600.metrics,
+    bold_font = if is_read then Lora600.font else Inter600.font,
+    bold_offset = if is_read then strong_from else plain_strong_from,
+    code = Mono400.metrics,
+    code_font = Mono400.font,
+    code_offset = code_from,
+    code_strong = Mono500.metrics,
+    code_strong_font = Mono500.font,
+    code_strong_offset = code_strong_from,
+  )
+}
+
+/// The texel [n] of all their ink, one behind the other.
+export positional fn texel(n: u32) -> u32 {
+  let word = if n < strong_from then Lora400.ink[n >> 2]
+      else if n < code_from then Lora600.ink[(n - strong_from) >> 2]
+      else if n < code_strong_from then Mono400.ink[(n - code_from) >> 2]
+      else if n < plain_from then Mono500.ink[(n - code_strong_from) >> 2]
+      else if n < plain_strong_from then Inter400.ink[(n - plain_from) >> 2]
+      else (Inter600.ink[(n - plain_strong_from) >> 2] else 0)
+  return FontInks.from_word(word, n)
+}

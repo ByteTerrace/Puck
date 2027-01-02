@@ -33,6 +33,8 @@ unsafe { foreign win64 { fn gen_random(algorithm: ptr, bytes: ptr, count: u32, f
 
 export fn rules() -> Paths.Rules { return .windows }
 
+export fn system() -> [u8] { return "windows" }
+
 // The most units of a command line, of a variable and of a path, each with the NUL behind it.
 export const longest: u32 = 32768
 const no_memory: u32 = 8

@@ -153,8 +153,13 @@ export positional fn own_path_or_empty(e: &Environment, room: &Supplies.Supply) 
   return own_path(&e, &room, stack(SystemErrors.Failure)) else ""
 }
 
+/// What `puckc link --platform` calls this system: `linux`, `windows`, `uefi`, or `web` in a page.
+export fn system() -> [u8] { return Startup.system() }
+
 /// What the names of programs end in.
-export fn program_end() -> [u8] { return if is_windows() then ".exe" else "" }
+export fn program_end() -> [u8] {
+  return if is_windows() then ".exe" else if system() == "web" then ".wasm" else ""
+}
 
 /// Fills all of [to] with bytes that nobody can guess: for keys, and for names that must not meet.
 export positional fn random(to: &[u8], why: &SystemErrors.Failure) -> bool {

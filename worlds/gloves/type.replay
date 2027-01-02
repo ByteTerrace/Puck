@@ -10,7 +10,7 @@ seed 7
 2 text 123456789012345678901234567890123456789012345678901234567890123
 3 text 🐟é
 4 key backspace
-5 holds gloves 852d815c2864ac2f4e16e6b7f0fdeecf
+5 holds gloves 59128bad59fb2854a3351c6a5d9d8d0c
 6 text 海
 7 compose café
 8 key tab
@@ -18,7 +18,7 @@ seed 7
 15 press 2 south
 15+1000 leave 2
 15+2000 gamepad 2
-16 holds gloves e8feeff4cf6af31f2df10c48948a3bcd
+16 holds gloves 58b7b74af177ec2d433a73361233a579
 20 touch 1 down 100 200
 21 touch 1 up 100 200
 21+1 touch 1 down 110 210
@@ -34,10 +34,10 @@ seed 7
 37 release 2 east
 37 release 3 north
 37 release 4 west
-38 holds gloves 57765ecb5cd7404ca1c688a77e59f661
+38 holds gloves f7cf58143a3da0bef35c42fa61ad5e37
 96 press 1 south north west left_shoulder right_shoulder back left right
 96+8333 press 1 east
 97 release 1 south north west left_shoulder right_shoulder back left right east
-100 holds gloves 3a2cb7e27176d259a313ce71119b764c
-420 holds gloves e1dac0fa2726e71b0bf906939e5b011f
+100 holds gloves bb1910c86a01903e8079f5e02b2a0652
+420 holds gloves 07450f779fb34378eafb458aaea42c34
 420 end

@@ -14,8 +14,9 @@
 /// calls the system.
 module LinuxProcesses implements Processes
 import Durations
-import Services
+import LinuxCalls
 import LinuxStartup
+import Services
 import Sorts
 import Texts
 import Time
@@ -50,7 +51,6 @@ unsafe {
     fn c_sigpending(to: ptr) -> i32 as "sigpending" version "GLIBC_2.2.5"
     fn c_sigtimedwait(set: ptr, told: ptr, time: ptr) -> i32 as "sigtimedwait" version "GLIBC_2.2.5"
     fn c_signalfd(fd: i32, set: ptr, flags: i32) -> i32 as "signalfd" version "GLIBC_2.7"
-    fn c_getdents(fd: i32, to: ptr, count: u64) -> i64 as "getdents64" version "GLIBC_2.30"
     fn c_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
   }
 }
@@ -69,7 +69,6 @@ const e2big = 7
 const eagain = 11
 const erange = 34
 const o_rdwr = 0x2
-const o_directory = 0x10000      // that of x86-64
 const f_dupfd_cloexec = 1030
 const stderr_fileno = 2
 const behind_standard = stderr_fileno + 1
@@ -464,9 +463,9 @@ const between: u32 = 2
 fn are_gone(own: i32, program: i32, status: i32) -> bool {
   let bytes = stack([u8; rows_bytes])
   for _ in 0..last_wait / between {
-    let all = unsafe { c_open("/proc", o_directory | ends_with_exec) }
+    let all = unsafe { c_open("/proc", LinuxCalls.directory_only() | ends_with_exec) }
     while true unbounded {
-      let count = unsafe { c_getdents(fd = all, to = address(bytes), count = length(bytes)) }
+      let count = unsafe { c_syscall(LinuxCalls.getdents64(), i64(all), address(bytes), length(bytes)) }
       if count <= 0 { break }
       end_those(rows = bytes[0..count] else "", parent = wrap(u32(own)))
     }

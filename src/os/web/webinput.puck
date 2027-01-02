@@ -11,6 +11,7 @@ import GamepadReports
 import Texts
 import Utf8
 import InputRequests
+import Viewports
 
 /// What the page tells of. An end is that somebody let a thing go, or that it left.
 export enum Sort: u32 {
@@ -23,9 +24,11 @@ export enum Sort: u32 {
   text = 6      /// The character [Heard.id] was written.
   compose = 7   /// The character [Heard.id] of what an input method has not decided yet, which begins with its caret.
   letter = 8    /// The key at the place [Heard.id] writes the character [Heard.x].
-  size = 9      /// The picture has [Heard.x] by [Heard.y] pixels.
+  /// The picture has [Heard.x] by [Heard.y] CSS pixels, and [Heard.more] pixels of the display are 96 of those.
+  size = 9
+  media = 10    /// [Heard.id] has the bits of [Viewports.Media].
 }
-export enum Way: u32 { begin = 0 move = 1 end = 2 turn = 3 cancel = 4 place = 5 }
+export enum Way: u32 { begin = 0 move = 1 end = 2 turn = 3 cancel = 4 place = 5 leave = 6 }
 
 /// One thing that the page tells. It writes them itself, so nothing may move ([page.js](../../host/web/page.js)).
 export struct Heard {
@@ -152,6 +155,17 @@ export positional fn hear(h: &State, one: Heard, ring: &Devices.Ring, now: u32) 
         value = Controls.pair(one.y, one.x),
         time = time,
       )
+      let _ = ring.put(
+        kind = .window,
+        code = u16(Devices.Told.density),
+        device = 0,
+        value = Controls.pair(Viewports.usual_ratio, i32(clamp(one.more, Viewports.least_ratio, Viewports.finest))),
+        time = time,
+      )
+    }
+    media {
+      let value = i32(min(one.id, greatest(u16)))
+      let _ = ring.put(kind = .window, code = u16(Devices.Told.media), device = 0, value = value, time = time)
     }
     leave { let _ = ring.put(kind = .window, code = u16(Devices.Told.leave), device = 0, value = 1, time = time) }
   }
@@ -167,6 +181,7 @@ positional fn tell_mouse(one: Heard, ring: &Devices.Ring, time: u32) {
       let value = Controls.pair(one.x, one.y)
       let _ = ring.put(kind = .pointer, code = u16(Devices.Pointer.place), device = 0, value = value, time = time)
     }
+    leave { let _ = ring.put(kind = .pointer, code = u16(Devices.Pointer.away), device = 0, value = 0, time = time) }
     turn {
       if one.y != 0 {
         let _ = ring.put(

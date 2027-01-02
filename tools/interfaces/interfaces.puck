@@ -53,6 +53,7 @@ struct Work {
   tag: [u8]
   letters: [u8]
   bold_letters: [u8]
+  texels: [u8]
   module_name: [u8]
   name: [u8]
   source_dir: [u8]
@@ -62,6 +63,7 @@ struct Work {
   lanes: [u8]
   is_live: bool
   has_theme: bool
+  has_keyframes: bool
   has_says: bool
   direct_says: bool
   has_attributes: bool
@@ -88,6 +90,14 @@ positional fn read_command(w: &Work, words: [[u8]], text: &Texts.Writer) -> Comm
         says = "Bake the font and make the drawn targets.",
       ),
       CommandLines.Option(name = "--bold-letters", value = "<font.ttf>", kind = .text, says = "Bake a bold face too."),
+      CommandLines.Option(
+        name = "--texels",
+        value = "<count>",
+        kind = .number,
+        low = 16,
+        high = 128,
+        says = "Bake letters this fine to an em. 48 if it is left out.",
+      ),
       CommandLines.Option(
         name = "--image",
         value = "<path.png>",
@@ -121,6 +131,7 @@ positional fn read_command(w: &Work, words: [[u8]], text: &Texts.Writer) -> Comm
     ],
     rules = [
       CommandLines.Rule(option = "--bold-letters", other = "--letters"),
+      CommandLines.Rule(option = "--texels", other = "--letters"),
       CommandLines.Rule(option = "--image", other = "--letters")
     ],
   ))
@@ -144,6 +155,8 @@ positional fn read_command(w: &Work, words: [[u8]], text: &Texts.Writer) -> Comm
       w.letters = it.value
     } else if it.name == "--bold-letters" {
       w.bold_letters = it.value
+    } else if it.name == "--texels" {
+      w.texels = it.value
     } else if it.name == "--tag" {
       w.tag = it.value
     } else if it.name == "--puckc" {
@@ -223,6 +236,7 @@ positional fn made(w: &Work) -> bool {
   }
   w.is_live = Texts.contains(text = w.text, part = "export fn update(")
   w.has_theme = Texts.contains(text = w.text, part = "export const theme")
+  w.has_keyframes = Texts.contains(text = w.text, part = "export const keyframes")
   w.has_says = Texts.contains(text = w.text, part = "export fn says(")
   w.direct_says = w.has_says and can_send_fields(&w)
   w.has_attributes = Texts.contains(text = w.text, part = "export struct Attributes")
@@ -230,21 +244,24 @@ positional fn made(w: &Work) -> bool {
   w.has_effects = Texts.contains(text = w.text, part = "do: &Requests.Wants(")
   w.begins = Texts.contains(text = w.text, part = "export fn begin(")
   w.made = w.p.room.joined([w.out, "/made"])
-  if not FileSystem.create_folders(w.made, .stored, &w.why) { return false }
+  if not FileSystem.create_folders(w.made, .visible, &w.why) { return false }
   // Create the font first, because the drawn targets measure text with it.
   let letters = w.p.room.joined([w.made, "/", w.name, "_letters.puck"])
   let font_name = Paths.name_of(w.letters)
   if w.letters != "" {
+    let texels = if w.texels == "" then "48" else w.texels
     let baker = w.p.room.joined([w.made, "/letters", Environment.program_end()])
     if not linked(&w, "tools/letters/letterbaker.puck", false, baker) { return false }
-    if not run(&w, baker, [w.letters, letters, w.p.room.joined([w.module_name, "Letters"]), "24", "3"]) { return false }
+    if not run(&w, baker, [w.letters, letters, w.p.room.joined([w.module_name, "Letters"]), texels, "4"]) {
+      return false
+    }
     if not copied(&w, w.letters, font_name) { return false }
     if w.bold_letters != "" {
       let bold_letters = w.p.room.joined([w.made, "/", w.name, "_bold_letters.puck"])
       if not run(
         &w,
         baker,
-        [w.bold_letters, bold_letters, w.p.room.joined([w.module_name, "BoldLetters"]), "24", "3"],
+        [w.bold_letters, bold_letters, w.p.room.joined([w.module_name, "BoldLetters"]), texels, "4"],
       ) {
         return false
       }
@@ -331,8 +348,8 @@ positional fn bake_pictures(w: &Work) -> bool {
       return false
     }
     let target = room.joined([w.out, "/", src])
-    if not FileSystem.create_folders(Paths.folder_of(target), .stored, &w.why)
-        or not FileSystem.write(target, raw, .stored, FileSystem.How(), &w.why) {
+    if not FileSystem.create_folders(Paths.folder_of(target), .visible, &w.why)
+        or not FileSystem.write(target, raw, .visible, FileSystem.How(), &w.why) {
       return false
     }
     let offset = pixels.count
@@ -378,7 +395,7 @@ positional fn bake_pictures(w: &Work) -> bool {
   out.write("\n]\n")
   let path = room.joined([w.made, "/", w.name, "_pictures.puck"])
   let code = out.written() else { Console.write_error("the image module did not fit\n") return false }
-  return FileSystem.write(path, code, .stored, FileSystem.How(), &w.why)
+  return FileSystem.write(path, code, .visible, FileSystem.How(), &w.why)
 }
 
 // ---- Reading the module
@@ -499,6 +516,7 @@ positional fn snake(room: &Supplies.Supply, name: [u8]) -> [u8] {
 positional fn is_on(w: &Work, flag: [u8]) -> bool {
   if flag == "live" { return w.is_live }
   if flag == "theme" { return w.has_theme }
+  if flag == "keyframes" { return w.has_keyframes }
   if flag == "fields" { return w.direct_says }
   if flag == "json" { return w.has_says and not w.direct_says }
   if flag == "says" { return w.has_says }
@@ -552,7 +570,7 @@ positional fn written(w: &Work, path: [u8], form: [u8], font: [u8]) -> bool {
     room.push(&to, '\n')
   }
   if room.short { Console.write_error("not enough memory to fill the template\n") return false }
-  return FileSystem.write(path, to.used(), .stored, FileSystem.How(), &w.why)
+  return FileSystem.write(path, to.used(), .visible, FileSystem.How(), &w.why)
 }
 
 // A pair of braces can be part of the source. Only a known placeholder is replaced, even when its value is empty.
@@ -579,6 +597,8 @@ positional fn value_of(w: &Work, word: [u8], font: [u8]) -> [u8]? {
   if word == "source" { return w.source }
   if word == "index" { return if w.tag == "" then "index.html" else "part.html" }
   if word == "tag" { return w.tag }
+  // With more than 256 classes the number of one needs two bytes.
+  if word == "class_size" { return if Texts.contains(text = w.text, part = "enum Class: u16") then "u16" else "u8" }
   if word == "font" { return font }
   return event_code(&w, word)
 }
@@ -610,7 +630,7 @@ example {
 
 positional fn copied(w: &Work, from: [u8], name: [u8]) -> bool {
   let to = w.p.room.joined([w.out, "/", name])
-  return FileSystem.copy(from, to, 1 << 26, .stored, FileSystem.How(), &w.p.room, &w.why)
+  return FileSystem.copy(from, to, 1 << 26, .visible, FileSystem.How(), &w.p.room, &w.why)
 }
 
 // Compiles [module] with the modules that it needs into a program for the web or for this system.
@@ -636,7 +656,7 @@ positional fn linked(w: &Work, module: [u8], is_web: bool, to: [u8]) -> bool {
     room.push(&words, w.source)
     for one in w.others.used() { room.push(&words, one) }
   }
-  let platform: [u8] = if is_web then "web" else if Environment.is_windows() then "windows" else "linux"
+  let platform: [u8] = if is_web then "web" else Environment.system()
   for one in stack(["--platform", platform, "--out-file", to]) { room.push(&words, one) }
   if w.cores != "" { room.push(&words, "--cores") room.push(&words, w.cores) }
   if w.cache_at != "" { room.push(&words, "--cache-at") room.push(&words, w.cache_at) }
@@ -976,7 +996,7 @@ positional fn types(w: &Work) -> bool {
       )
     }
   }
-  return FileSystem.write(room.joined([w.out, "/", w.name, ".d.ts"]), to.used(), .stored, FileSystem.How(), &w.why)
+  return FileSystem.write(room.joined([w.out, "/", w.name, ".d.ts"]), to.used(), .visible, FileSystem.How(), &w.why)
 }
 
 // Returns the name of the enum of its messages to the page, which is the type of the member `what`.

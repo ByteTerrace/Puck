@@ -205,6 +205,17 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   }
   if not Inheriting.all(&c.s, given.before) { return false }
   Establishing.constants(&to.proving, &c)
+  var inputs: [u8] = ""
+  if given.stamps {
+    let ran = stack(Lists.List(Recalling.Ran))
+    // Code that was handed in is of a constant, whose text the stamp has.
+    if to.machine.has_run {
+      for one in to.machine.made.all.used() {
+        if one.function != nowhere { c.s.work.push(&ran, Recalling.Ran(home = one.home, function = one.function)) }
+      }
+    }
+    inputs = Recalling.inputs(&c, given.imported, ran.used(), given.texts, given.beside)
+  }
   // What a call does is part of what a proof knows of it, so the summaries come first.
   if not given.is_wrong and not given.skims and c.s.m.stops == 0 {
     let tree = &c.s.tree
@@ -215,13 +226,12 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
     var key: [u8] = ""
     var had: [Auditing.Found] = []
     if let cache = &store[0] {
-      if cache.is_open and given.stamps {
+      if cache.is_open and inputs != "" {
         let rests = KeptSummaries.Rests(
           compiler = cache.compiler,
-          imported = given.imported,
+          inputs = inputs,
           texts = given.texts,
           lies = given.lies,
-          beside = given.beside,
           effort = given.effort,
         )
         key = KeptSummaries.key(&c, node, rests)
@@ -256,16 +266,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
     }
     if not checked_constants(&c.s) { return false }
   }
-  if given.stamps {
-    let ran = stack(Lists.List(Recalling.Ran))
-    // Code that was handed in is of a constant, whose text the stamp has.
-    if to.machine.has_run {
-      for one in to.machine.made.all.used() {
-        if one.function != nowhere { c.s.kept.push(&ran, Recalling.Ran(home = one.home, function = one.function)) }
-      }
-    }
-    to.stamp = Recalling.stamp(&c, node, given.imported, given.compiler, ran.used(), given.texts)
-  }
+  if inputs != "" { to.stamp = Recalling.stamp(&c, node, inputs, given.compiler) }
   Cycles.number(&c)
   // Loops and calls are counted by what was proved of them.
   if given.proves and cores > 1 {
@@ -285,7 +286,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
     nothing_silent(&c.s)
     Conforming.all(&c.s, node)
   }
-  return has_room(&c.s) and not c.work.short
+  return has_room(&c.s) and not c.work.short and not to.proving.proof.arena.lacks and not to.proving.proof.lasting.lacks
 }
 
 // The calls of constants need the same summaries as calls in function bodies, including through a named callback.
@@ -631,7 +632,7 @@ export positional fn tests(
   let types = &c.s.desk.types[0] else { return false }
   if not checked_constants(&c.s) { return false }
   Effects.isolated(&types, &c.s.m, &tree, &c.s.book)
-  return has_room(&c.s) and not c.work.short
+  return has_room(&c.s) and not c.work.short and not to.proving.proof.arena.lacks and not to.proving.proof.lasting.lacks
 }
 
 // Whether the function [at] chooses among the functions in the constant [of].

@@ -58,7 +58,7 @@ const nowhere: u32 = Grammar.nowhere
 
 // The file of the store, in the folder of the cache, and the form of what is in it.
 const file: [u8] = "/names"
-const form: u32 = 1
+const form: u32 = 2
 
 /// The programs that the words of a command name. [paths] has `--and` between programs.
 export struct Scope { paths: Lists.List(Shell.Path) }
@@ -84,7 +84,9 @@ export struct Group {
   homes: Lists.List(Home)    // and by them who has each.
   ways: Lists.List(u32)      // The sources that others lead to,
   leads: &[Spans.Span]       // and by source which of these it does.
-  relied: Lists.List(u32)    // Implicit calls and files that set bindings.
+  relied: Lists.List(u32)    // Implicit calls.
+  choosers: Lists.List(u32)  // Files that choose for all others ([SourceFacts.Facts.choices]),
+  chosen: Lists.List(u32)    // and what every source can use by these.
   parts: &[u128]             // By source what a stamp has of it for others, or 0 before somebody asked.
 }
 
@@ -430,8 +432,11 @@ positional fn connect(e: &Edition) {
     index_homes(&e, &g, files)
     for at in files {
       let facts = e.facts[at] else { continue }
-      // A binding can be in a file without a module. Its name need not occur in any caller.
-      if facts.configures { t.room.push(&g.relied, at) }
+      // A choice can be in a file without a module. Its name need not occur in any caller.
+      if facts.choices != "" { t.room.push(&g.choosers, at) }
+      for name in facts.settings {
+        for home in homes_of(&g, name) { if home.source != at { t.room.push(&g.chosen, home.source) } }
+      }
       let from = g.ways.count
       for names in stack([facts.names, facts.tests]) {
         for name in names {
@@ -544,8 +549,14 @@ positional fn stamp(b: &Book, e: &Edition, g: &Group, at: u32) -> [u8] {
   let marks: &[bool] = room.zeros(e.table.sources.count)
   spread(&e, &g, stack([at]), marks)
   spread(&e, &g, g.relied.used(), marks)
+  spread(&e, &g, g.chosen.used(), marks)
   var all: u128 = 0
   for k in 0..length(marks) { if marks[k] and k != at { wrap(all += part(&e, &g, wrap(u32(k)))) } }
+  for k in g.choosers.used() {
+    let choices = (e.facts[k] else SourceFacts.Facts()).choices
+    let bytes = choices[0..size(u128)] else { continue }
+    wrap(all += load(u128, bytes))
+  }
   let p = stack(Pens.Pen)
   p.write(&room.from)
   let _ = p.string("names")
@@ -710,6 +721,7 @@ positional fn read_all(b: &Book, m: &Shell.Shell, e: &Edition, program: u32, ask
   let marks: &[bool] = m.room.zeros(t.sources.count)
   spread(&e, &g, asked, marks)
   spread(&e, &g, g.relied.used(), marks)
+  spread(&e, &g, g.choosers.used(), marks)
   let is_asked: &[bool] = m.room.zeros(t.sources.count)
   for at in asked { is_asked[at] = true else { break } }
   let units = stack(Lists.List(u32))
@@ -786,7 +798,7 @@ export positional fn add_all(
     let facts = e.facts[at] else { continue }
     let is_marked = marks[at] else false
     if is_marked and source.file != 0 {
-      Sourcing.add_read(&p, source.path, source.file, asked[at] else false)
+      Sourcing.add_read(&p, source.path, source.file, asked[at] else false, true)
       for name in facts.beside {
         let folder = Paths.folder_of(m.whole(source.path))
         if let bytes = m.read(if folder == "" then name else m.room.joined([folder, "/", name])) {
@@ -812,6 +824,7 @@ export positional fn mark_needed(e: &Edition, program: u32, first: [u32], marks:
   let g = &e.groups[program] else { return }
   spread(&e, &g, first, marks)
   spread(&e, &g, g.relied.used(), marks)
+  spread(&e, &g, g.choosers.used(), marks)
 }
 
 /// Marks what the links in the comments of the sources [first] lead to, with what that needs.

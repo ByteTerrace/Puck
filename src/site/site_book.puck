@@ -1,0 +1,473 @@
+/// A document to read in parts: the list of its sections, or one of them. It shows the Markdown that `spec/lang.md`
+/// has: headings, paragraphs, bullets, samples and tables, with code, strong words and links in the lines.
+///
+/// The app has the language reference from here. The website makes one page of the same file when it is built
+/// (`tools/site/reference.puck`).
+module SiteBook
+import HtmlTexts
+import Parts
+import SiteLooks
+import Styles
+import Texts
+
+export const theme = SiteLooks.reading
+export const parts: u32 = 4096
+export const bytes: u32 = 262144
+
+export enum Class: u8 {
+  page = 0
+  bar = 1
+  brand = 2
+  way = 3
+  mark = 4
+  links = 5
+  content = 6
+  title = 7
+  name = 8
+  small_name = 9
+  text = 10
+  sample = 11
+  bullet = 12
+  dot = 13
+  item = 14
+  table2 = 15
+  table3 = 16
+  table4 = 17
+  head = 18
+  cell = 19
+  find = 20
+  rows = 21
+  row = 22
+  row_in = 23
+  steps = 24
+  second = 25
+  link = 26
+  quiet = 27
+}
+
+positional fn table_of(columns: u32 in 2..=4) -> Styles.Style {
+  return Styles.Style(
+    flow = .grid,
+    columns = .equal(columns),
+    overflow = .hidden,
+    font_size = .rem(0.9375),
+    border_color = .line,
+    border_width = 1,
+    border_radius = .px(9),
+  )
+}
+
+export const styles: [Styles.Style; Class] = [
+  page = Styles.Style(flow = .column, min_height = .window(100)),
+  bar = Styles.Style(
+    flow = .row,
+    align_items = .center,
+    gap = .rem(0.75),
+    is_rigid = true,
+    is_centered = true,
+    width = .percent(100),
+    max_width = .rem(56),
+    min_height = SiteLooks.bar_high,
+    padding = Styles.sides(.rem(0.375), .rem(1.25)),
+  ),
+  brand = SiteLooks.brand,
+  way = Styles.Style(is_rigid = true, font_weight = .medium, color = .text, hover = Styles.Look(color = .accent)),
+  mark = SiteLooks.mark,
+  links = Styles.Style(flow = .row, wraps = true, gap = .rem(1.25)),
+  content = Styles.Style(
+    flow = .column,
+    gap = .rem(1),
+    is_centered = true,
+    width = .percent(100),
+    max_width = .rem(48),
+    padding = Styles.sides(.rem(1.25), .rem(1.25)),
+  ),
+  title = Styles.Style(font_size = .rem(2), font_weight = .bold, line_height = 1.2),
+  name = Styles.Style(font_size = .rem(1.375), font_weight = .semibold, line_height = 1.3),
+  small_name = Styles.Style(font_size = .rem(1.125), font_weight = .semibold, line_height = 1.3),
+  text = Styles.Style(line_height = 1.7),
+  sample = Styles.Style(
+    padding = Styles.sides(.rem(0.875), .rem(1)),
+    overflow = .scroll,
+    font_size = .rem(0.875),
+    line_height = 1.6,
+    face = .code,
+    white_space = .pre,
+    background = .surface,
+    border_color = .line,
+    border_width = 1,
+    border_radius = .px(9),
+  ),
+  bullet = Styles.Style(flow = .row, gap = .rem(0.625)),
+  dot = Styles.Style(is_rigid = true, line_height = 1.7, color = .accent),
+  item = Styles.Style(grow = 1, width = .px(0), min_width = .px(0), line_height = 1.7),
+  table2 = table_of(2),
+  table3 = table_of(3),
+  table4 = table_of(4),
+  head = Styles.Style(padding = Styles.sides(.rem(0.5), .rem(0.75)), font_weight = .semibold, background = .raised),
+  cell = Styles.Style(
+    padding = Styles.sides(.rem(0.5), .rem(0.75)),
+    line_height = 1.5,
+    border_color = .line,
+    border_width = 1,
+  ),
+  find = SiteLooks.field,
+  rows = Styles.Style(flow = .column),
+  row = row_of(.rem(0.5), .semibold, .text),
+  row_in = row_of(.rem(1.5), .regular, .quiet),
+  steps = Styles.Style(
+    flow = .row,
+    wraps = true,
+    justify_content = .between,
+    gap = .rem(0.75),
+    padding = Styles.sides(.rem(1), .px(0)),
+  ),
+  second = SiteLooks.second,
+  link = Styles.Style(color = .accent_strong, hover = Styles.Look(color = .text)),
+  quiet = Styles.Style(color = .quiet)
+]
+
+positional fn row_of(left: Styles.Length, weight: Styles.Weight, color: Styles.Paint) -> Styles.Style {
+  return Styles.Style(
+    is_rigid = true,
+    padding = Styles.Edges(top = .rem(0.625), right = .rem(0.5), bottom = .rem(0.625), left = left),
+    font_weight = weight,
+    text_align = .start,
+    color = color,
+    border_radius = SiteLooks.round,
+    hover = Styles.Look(color = .text, background = .raised),
+  )
+}
+
+export enum Event { contents section(u32) find }
+
+/// Which section shows, from 1 on, or 0 for the list of them, and what the list shows alone.
+export struct Model { section: u32 find: Parts.Written(64) }
+
+export positional fn update(m: &Model, event: Event, value: [u8]) {
+  match event {
+    contents { m.section = 0 }
+    section(n) { m.section = n }
+    find { m.find.set(value) }
+  }
+}
+
+// ---- The sections of a document
+
+/// Calls [does] with each section of [text]: its number from 1 on, the depth and the name of its heading, and its lines
+/// with that. One begins at each heading of the second and the third depth. It ends when [does] returns `false`.
+export positional fn sections(text: [u8], does: fn(n: u32, depth: u32, name: [u8], lines: [u8]) -> bool) {
+  let r = stack(Texts.Cursor(rest = text))
+  var is_sample = false
+  var n: u32 = 0
+  var depth: u32 = 0
+  var name: [u8] = ""
+  var from: u64 = 0
+  while r.rest != "" bound greatest(u32) {
+    let at = sat(length(text) - length(r.rest))
+    let line = r.read_line()
+    if Texts.starts_with(text = Texts.trimmed(line), front = "```") { is_sample = not is_sample }
+    let deep = if is_sample then 0 else depth_of(line)
+    if deep != 2 and deep != 3 { continue }
+    if n > 0 and not does(n = n, depth = depth, name = name, lines = text[from..at] else "") { return }
+    n = clamp(u64(n) + 1)
+    depth = deep
+    name = Texts.trimmed(line[deep..] else "")
+    from = at
+  }
+  if n > 0 { let _ = does(n = n, depth = depth, name = name, lines = text[from..] else "") }
+}
+
+// How many `#` a heading has, or 0 for another line.
+positional fn depth_of(line: [u8]) -> u32 {
+  let count = Texts.end_of_part(line, ' ')
+  let marks = line[0..count]
+  if count == 0 or count > 6 or not all(for c in marks { c == '#' }) { return 0 }
+  return u32(count)
+}
+
+/// The section that a link to `#` and [anchor] means, or 0 for none of them. A heading within a section leads to it.
+export positional fn section_at(text: [u8], anchor: [u8]) -> u32 {
+  let found = stack([0u32])
+  sections(text, (n, depth, name, lines) {
+    let r = stack(Texts.Cursor(rest = lines))
+    var is_sample = false
+    while r.rest != "" bound greatest(u32) {
+      let line = r.read_line()
+      if Texts.starts_with(text = Texts.trimmed(line), front = "```") { is_sample = not is_sample }
+      let deep = if is_sample then 0 else depth_of(line)
+      if deep > 0 and is_anchor(Texts.trimmed(line[deep..] else ""), anchor) { found[0] = n break }
+    }
+    found[0] == 0
+  })
+  return found[0]
+}
+
+// Whether [anchor] is the one of a heading with the [title], as a page on the web has it.
+positional fn is_anchor(title: [u8], anchor: [u8]) -> bool {
+  let w = stack(Texts.Writer(to = stack([u8; 256])))
+  for c in title {
+    if c == ' ' { w.write("-") }
+    if Texts.is_name_byte(c = c) or c == '-' { w.write([Texts.lowercase(c = c)]) }
+  }
+  return w.shortened() == anchor
+}
+
+const sample: [u8] = "# All\n\nFirst.\n\n## One `a`\n\nText\n\n```\n## no\n```\n\n### Two\n\n#### In two\n\nEnd\n## Three\n"
+example {
+  section_at(sample, "one-a") == 1 and section_at(sample, "in-two") == 2 and section_at(sample, "three") == 3
+  section_at(sample, "no") == 0 and section_at(sample, "all") == 0
+}
+
+// ---- The page
+
+export fn view(ui: &Parts.Ui(Class, Event, parts, bytes), model: Model, title: [u8], text: [u8]) {
+  ui.page(.page, () {
+    ui.header(.bar, () {
+      ui.image(.mark, "puck-48.png", "", 48, 48)
+      ui.link(.brand, "Puck", "./", false)
+      ui.nav(.links, "Main", () {
+        ui.link(.way, "Workshop", "workshop.html", false)
+        ui.link(.way, "Reference", SiteLooks.language, true)
+      })
+    })
+    ui.main(.content, () {
+      if model.section == 0 {
+        contents_of(&ui, model, title, text)
+      } else {
+        let count = stack([0u32])
+        sections(text, (n, depth, name, lines) {
+          count[0] = n
+          if n == model.section { lines_of(&ui, lines) }
+          true
+        })
+        parts_of(&ui, model, text)
+        ui.group(.steps, () {
+          ui.button(.second, "All sections", .contents)
+          if model.section < count[0] { ui.button(.second, "Next section", .section(model.section + 1)) }
+        })
+      }
+    })
+  })
+}
+
+// A chapter ends with the list of its sections.
+positional fn parts_of(ui: &Parts.Ui(Class, Event, parts, bytes), model: Model, text: [u8]) {
+  let is_in = stack([false])
+  sections(text, (n, depth, name, lines) {
+    if n > model.section and depth == 2 { is_in[0] = false }
+    if n > model.section and is_in[0] { row_for(&ui, .row, n, name) }
+    if n == model.section { is_in[0] = depth == 2 }
+    n <= model.section or is_in[0]
+  })
+}
+
+positional fn row_for(ui: &Parts.Ui(Class, Event, parts, bytes), class: Class, n: u32, name: [u8]) {
+  let w = stack(Texts.Writer(to = stack([u8; 256])))
+  write_plain(&w, name)
+  ui.button(class, w.shortened(), .section(n))
+}
+
+positional fn contents_of(ui: &Parts.Ui(Class, Event, parts, bytes), model: Model, title: [u8], text: [u8]) {
+  ui.heading(.title, 1, title)
+  let how = Parts.Field(value = model.find.shown(), entry = .search, hint = "Find a section", label = "Find a section")
+  ui.field(.find, .find, how)
+  let part = Texts.trimmed(model.find.shown())
+  let has_any = stack([false])
+  ui.nav(.rows, "Sections", () {
+    sections(text, (n, depth, name, lines) {
+      if has_part(name, part) {
+        has_any[0] = true
+        row_for(&ui, if depth == 2 then .row else .row_in, n, name)
+      }
+      true
+    })
+  })
+  if not has_any[0] { ui.status(.quiet, "No matching sections") }
+}
+
+// Whether [name] has [part], whatever the size of the letters.
+positional fn has_part(name: [u8], part: [u8]) -> bool {
+  if part == "" { return true }
+  for from in 0..length(name) {
+    let here = name[from..]
+    if length(here) < length(part) { return false }
+    if all(for k in 0..length(part) { Texts.lowercase(c = here[k] else 0) == Texts.lowercase(c = part[k] else 0) }) {
+      return true
+    }
+  }
+  return false
+}
+
+// ---- What stands in a section
+
+enum Sort: u8 { none = 0 heading = 1 bullet = 2 table = 3 sample = 4 text = 5 }
+
+positional fn sort_of(line: [u8]) -> Sort {
+  if line == "" { return .none }
+  if Texts.starts_with(text = line, front = "```") { return .sample }
+  if Texts.starts_with(text = line, front = "- ") { return .bullet }
+  if (line[0] else 0) == '|' { return .table }
+  return if depth_of(line) > 0 then .heading else .text
+}
+
+positional fn lines_of(ui: &Parts.Ui(Class, Event, parts, bytes), lines: [u8]) {
+  let r = stack(Texts.Cursor(rest = lines))
+  while r.rest != "" bound greatest(u32) {
+    let all = r.rest
+    let line = Texts.trimmed(r.read_line())
+    match sort_of(line) {
+      none { }
+      heading {
+        let depth = depth_of(line)
+        let w = stack(Texts.Writer(to = stack([u8; 256])))
+        write_plain(&w, Texts.trimmed(line[depth..] else ""))
+        // Each section is a page of its own, so its heading is the first one.
+        let level: u32 in 1..=6 = if depth <= 3 then 1 else clamp(sat(depth - 2))
+        ui.heading(if depth <= 3 then Class.title else if depth == 4 then .name else .small_name, level, w.shortened())
+      }
+      sample {
+        let inside = r.rest
+        var past: u64 = 0
+        while r.rest != "" bound greatest(u32) {
+          past = sat(length(inside) - length(r.rest))
+          if Texts.starts_with(text = Texts.trimmed(r.read_line()), front = "```") { break }
+        }
+        ui.text(.sample, Texts.trimmed_end(inside[0..past] else ""))
+      }
+      table {
+        while sort_of(Texts.trimmed(r.rest[0..Texts.end_of_part(r.rest, '\n')] else "")) == .table bound greatest(u32) {
+          let _ = r.read_line()
+        }
+        table_in(&ui, all[0..sat(length(all) - length(r.rest))] else "")
+      }
+      bullet, text {
+        // It goes on until an empty line or something else begins.
+        while r.rest != "" bound greatest(u32) {
+          if sort_of(Texts.trimmed(r.rest[0..Texts.end_of_part(r.rest, '\n')] else "")) != .text { break }
+          let _ = r.read_line()
+        }
+        let whole = Texts.trimmed(all[0..sat(length(all) - length(r.rest))] else "")
+        if sort_of(line) == .text {
+          ui.passage(.text, () { words_of(&ui, whole) })
+        } else {
+          ui.group(.bullet, () {
+            ui.text(.dot, "\u{2022}")
+            ui.passage(.item, () { words_of(&ui, whole[2..] else "") })
+          })
+        }
+      }
+    }
+  }
+}
+
+positional fn table_in(ui: &Parts.Ui(Class, Event, parts, bytes), lines: [u8]) {
+  let first = Texts.trimmed(lines[0..Texts.end_of_part(lines, '\n')] else "")
+  let columns = sat(count_of_cells(first) - 0)
+  ui.group(if columns <= 2 then Class.table2 else if columns == 3 then .table3 else .table4, () {
+    let r = stack(Texts.Cursor(rest = lines))
+    var nth: u32 = 0
+    while r.rest != "" bound 4096 {
+      let line = Texts.trimmed(r.read_line())
+      nth = sat(nth + 1)
+      // The second line only draws one.
+      if line == "" or nth == 2 { continue }
+      var from: u64 = 1
+      for i in 1..max(1, length(line)) {
+        if (line[i] else 0) != '|' or (line[i - 1] else 0) == '\\' { continue }
+        let cell = Texts.trimmed(line[from..i] else "")
+        ui.passage(if nth == 1 then Class.head else .cell, () { words_of(&ui, cell) })
+        from = i + 1
+      }
+    }
+  })
+}
+
+positional fn count_of_cells(line: [u8]) -> u32 {
+  return sum(for i in 1..max(1, length(line)) {
+    if (line[i] else 0) == '|' and (line[i - 1] else 0) != '\\' then u32(1) else 0
+  })
+}
+
+// The parts of a line: words, code, strong words and links.
+positional fn words_of(ui: &Parts.Ui(Class, Event, parts, bytes), text: [u8]) {
+  var from: u64 = 0
+  var at: u64 = 0
+  while at < length(text) bound greatest(u32) {
+    let c = text[at] else 0
+    let rest = text[at + 1..] else ""
+    if c == '`' {
+      let end = Texts.end_of_part(rest, '`')
+      if end < length(rest) {
+        say(&ui, text[from..at] else "")
+        let w = stack(Texts.Writer(to = stack([u8; 1024])))
+        w.write_replaced(text = rest[0..end], part = "\\|", with = "|")
+        ui.code(w.shortened())
+        at = sat(at + end + 2)
+        from = at
+        continue
+      }
+    } else if c == '*' and (rest[0] else 0) == '*' {
+      if let end = Texts.find(text = rest[1..] else "", part = "**") {
+        say(&ui, text[from..at] else "")
+        let w = stack(Texts.Writer(to = stack([u8; 1024])))
+        write_plain(&w, rest[1..][0..end] else "")
+        ui.strong(w.shortened())
+        at = sat(at + end + 4)
+        from = at
+        continue
+      }
+    } else if c == '[' {
+      if let end = Texts.find(text = rest, part = "](") {
+        let target = rest[end + 2..] else ""
+        let past = Texts.end_of_part(target, ')')
+        // An interval that is half open can stand before a link.
+        if Texts.end_of_part(rest[0..end] else "", '[') >= end and past < length(target) {
+          say(&ui, text[from..at] else "")
+          link_of(&ui, rest[0..end] else "", target[0..past])
+          at = sat(at + end + past + 4)
+          from = at
+          continue
+        }
+      }
+    }
+    at = sat(at + 1)
+  }
+  say(&ui, text[from..] else "")
+}
+
+positional fn say(ui: &Parts.Ui(Class, Event, parts, bytes), text: [u8]) { if text != "" { ui.words(text) } }
+
+// Examples and other documents are beside `spec/lang.md` in the repository.
+positional fn link_of(ui: &Parts.Ui(Class, Event, parts, bytes), text: [u8], target: [u8]) {
+  let name = stack(Texts.Writer(to = stack([u8; 512])))
+  write_plain(&name, text)
+  let to = stack(Texts.Writer(to = stack([u8; 1024])))
+  if (target[0] else '#') != '#' and not Texts.starts_with(text = target, front = "https://") { to.write(beside) }
+  to.write(target)
+  if HtmlTexts.is_safe(to.shortened()) {
+    ui.link(.link, name.shortened(), to.shortened(), false)
+  } else {
+    say(&ui, name.shortened())
+  }
+}
+const beside: [u8] = "https://github.com/ByteTerrace/Puck/blob/vnext-0.0.1/spec/"
+
+// Writes [text] without the signs for code and strong words.
+positional fn write_plain(w: &Texts.Writer, text: [u8]) {
+  for c in text { if c != '`' and c != '*' { w.write([if c == '\n' then ' ' else c]) } }
+}
+
+example {
+  let ui = stack(Parts.Ui(Class, Event, parts, bytes))
+  let text = "## A `b`\n\nOne `x|y` and **two\nmore** of [the `c`](#a-b), in [0, 1).\n\n- first\n  goes on\n- second\n\n| a | b |\n|---|---|\n| `1 \\| 2` | z |\n\n```\nlet x\n  = 1\n```\nEnd\n"
+  let model = stack(Model(section = 1))
+  view(ui = &ui, model = model, title = "T", text = text)
+  not ui.short and not ui.misplaced
+  count(for i in 0..ui.count where ui.parts[i].kind == .passage) == 8
+  any(for i in 0..ui.count { ui.parts[i].kind == .code and ui.text_of(ui.parts[i].text) == "1 | 2" })
+  any(for i in 0..ui.count { ui.parts[i].kind == .strong and ui.text_of(ui.parts[i].text) == "two more" })
+  any(for i in 0..ui.count { ui.parts[i].kind == .link and ui.text_of(ui.parts[i].link) == "#a-b" })
+  any(for i in 0..ui.count { ui.text_of(ui.parts[i].text) == "let x\n  = 1" })
+  any(for i in 0..ui.count { ui.text_of(ui.parts[i].text) == ", in [0, 1)." })
+}

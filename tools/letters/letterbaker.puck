@@ -2,8 +2,8 @@
 ///
 /// The module has [Fonts] words for a layout, and ink for [FontInks] with four texels to a word: the true distance
 /// alone, so an outline stays smooth at every size, and a corner gets as round as a texel is wide. It has the letters
-/// of Western Europe and the signs that an interface needs. Kerning and ligatures are left out, so a page that has to
-/// look the same switches both off.
+/// of Western Europe and the signs that an interface needs, and how the font kerns them. Ligatures are left out, so a
+/// page that has to look the same switches those off.
 module LetterBaker
 import Console
 import Environment
@@ -39,6 +39,9 @@ struct Work {
   to: [fixed64x2; TrueTypes.most_lines]
 }
 
+// The most glyphs that the runs can have, besides glyph 0.
+const most_glyphs: u32 = 512
+
 entry(start: ptr) -> u32 {
   let p = stack(Program.Program)
   let why = stack(SystemErrors.Failure)
@@ -60,6 +63,9 @@ entry(start: ptr) -> u32 {
   let rows = stack(Lists.List(u32))
   let ranges = stack(Lists.List(u32))
   let ink = stack(Lists.List(u8))
+  // The glyphs in the font file that those of the table come from.
+  let origins = stack(Lists.List(u32))
+  p.room.push(&origins, 0)
   // Glyph 0 stands for what is not there.
   bake(&p, face, 0, texels, band, &work, &rows, &ink)
   var glyphs: u32 = 1
@@ -71,6 +77,8 @@ entry(start: ptr) -> u32 {
         if first == none { first = scalar p.room.push_all(&ranges, [scalar, scalar, glyphs]) }
         if ranges.count >= 2 { let _ = ranges.set(index = ranges.count - 2, item = scalar) }
         bake(&p, face, glyph, texels, band, &work, &rows, &ink)
+        // A space stands between two words, each of which is laid out for itself.
+        p.room.push(&origins, if scalar == 0x20 or scalar == 0xA0 then 0 else glyph)
         sat(glyphs += 1)
       } else {
         first = none
@@ -81,6 +89,8 @@ entry(start: ptr) -> u32 {
     Console.write_error("a letter is too wide for its texels, or its outline is too long, stands too deep or is placed by points\n")
     return p.end(1)
   }
+  let kerning = stack(Lists.List(u32))
+  let classes = kern(&p, face, origins.used(), &rows, &kerning)
   let all = stack(Lists.List(u32))
   let cap: u32 = wrap(face.cap_height)
   p.room.push_all(
@@ -99,14 +109,14 @@ entry(start: ptr) -> u32 {
       face.underline_size,
       ranges.count / 3,
       glyphs,
-      1,
-      1,
+      classes.x,
+      classes.y,
       0
     ],
   )
   p.room.push_all(&all, ranges.used())
   p.room.push_all(&all, rows.used())
-  p.room.push(&all, 0)
+  p.room.push_all(&all, kerning.used())
   let to = stack(Texts.Writer(to = p.room.zeros(all.count * 12 + u64(ink.count) * 6 + 4096)))
   to.write("/// The letters of a font, baked by `tools/letters`: ")
   to.write_number(texels)
@@ -124,6 +134,68 @@ entry(start: ptr) -> u32 {
     return failed(&p, &why)
   }
   return p.end(0)
+}
+
+// Puts the classes of all glyphs into their [rows] and the kerning of each pair of classes behind [to]. Returns how many
+// classes there are for a left and for a right glyph. [origins] are the glyphs in the font, with 0 for one that never
+// kerns. Glyphs that kern alike with all others share a class, so the table is small.
+positional fn kern(
+  p: &Program.Program,
+  face: TrueTypes.Face,
+  origins: [u32],
+  rows: &Lists.List(u32),
+  to: &Lists.List(u32),
+) -> u32x2 {
+  let many: u32 in 0..=most_glyphs = clamp(length(origins))
+  let kerns = stack(TrueTypes.Kerns)
+  TrueTypes.find_kerns(face, &kerns)
+  let pairs: &[u8] = p.room.zeros(u64(many) * many * 2)
+  for left in 0..many {
+    for right in 0..many {
+      let a = origins[left] else 0
+      let b = origins[right] else 0
+      let by = if a == 0 or b == 0 then 0 else TrueTypes.kerning(face, &kerns, a, b)
+      let units: i16 = clamp(by)
+      let at = (u64(left) * many + right) * 2
+      store(u16, &pairs[at..], wrap(units)) else { }
+    }
+  }
+  if kerns.has_more { Console.write_error("the font also moves letters in ways that are passed over\n") }
+  // The first glyph of each class.
+  let lefts = stack([u32; most_glyphs])
+  let rights = stack([u32; most_glyphs])
+  var left_count: u32 in 0..=most_glyphs = 0
+  var right_count: u32 in 0..=most_glyphs = 0
+  for n in 0..many {
+    var left: u32 = left_count
+    for k in 0..left_count { if is_same(pairs, many, lefts[k], n, true) { left = k break } }
+    if left == left_count and left_count < most_glyphs { lefts[left_count] = n left_count += 1 }
+    var right: u32 = right_count
+    for k in 0..right_count { if is_same(pairs, many, rights[k], n, false) { right = k break } }
+    if right == right_count and right_count < most_glyphs { rights[right_count] = n right_count += 1 }
+    let _ = rows.set(index = n * Fonts.glyph_words + 4, item = left | (right << 16))
+  }
+  var half: u32? = none
+  for row in 0..left_count {
+    for column in 0..right_count {
+      let by = pair_at(pairs, many, lefts[row], rights[column])
+      if let low = half { p.room.push(&to, low | (by << 16)) half = none } else { half = by }
+    }
+  }
+  if let low = half { p.room.push(&to, low) }
+  return (left_count, right_count)
+}
+positional fn pair_at(pairs: [u8], many: u32, left: u32, right: u32) -> u32 {
+  return Views.read_number(pairs, (u64(min(left, most_glyphs)) * min(many, most_glyphs) + right) * 2, 2, 0u32)
+}
+// Whether two glyphs kern alike with all others, as the left or as the right one.
+positional fn is_same(pairs: [u8], many: u32, a: u32, b: u32, as_left: bool) -> bool {
+  for n in 0..many {
+    let one = if as_left then pair_at(pairs, many, a, n) else pair_at(pairs, many, n, a)
+    let two = if as_left then pair_at(pairs, many, b, n) else pair_at(pairs, many, n, b)
+    if one != two { return false }
+  }
+  return true
 }
 
 // The number that the word [nth] of [given] is, or [other] if there is none.

@@ -12,8 +12,16 @@ import Texts
 /// reads, so that nobody takes it to have told it something ([reads_variable]).
 export const variable_front: [u8] = "PUCK_"
 
-/// Those that are read, each by its whole name, by the push hook of this repository.
-const read_variables: [[u8]] = ["PUCK_ALLOW_MAIN_PUSH", "PUCK_ALLOW_FORCE_PUSH"]
+/// Those that are read, each by its whole name: by the push hook of this repository, by the app, which has its files at
+/// the first of the others, and by a world that the app shows in a page of its own.
+const read_variables: [[u8]] = [
+  "PUCK_ALLOW_MAIN_PUSH",
+  "PUCK_ALLOW_FORCE_PUSH",
+  "PUCK_HOME",
+  "PUCK_PANE",
+  "PUCK_PARENT",
+  "PUCK_CLOCK",
+]
 
 /// What the names of the credentials and places of the live trials begin with, which stay in the environment.
 const live_front: [u8] = "PUCK_LIVE_"
@@ -176,9 +184,9 @@ export const opt_target: CommandLines.Option = CommandLines.Option(
 )
 const opt_platform_link: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
-  value = "windows|linux|web|uefi",
+  value = "windows|linux|android|web|uefi",
   kind = .choice,
-  says = "Select the target system. UEFI is the firmware of a machine with no system.",
+  says = "Select the target system. UEFI is the firmware of a machine with no system. Android gets the library of an app for ARM64.",
 )
 export const opt_arch: CommandLines.Option = CommandLines.Option(
   name = "--arch",
@@ -534,7 +542,15 @@ export const opt_each: CommandLines.Option = CommandLines.Option(
 )
 export const opt_unjudged: CommandLines.Option = CommandLines.Option(
   name = "--unjudged",
-  says = "List the functions that the memory check left before their end, each with the module it is in.",
+  says = "List the functions that the memory check did not judge whole, and those that call them or rest on them.",
+)
+export const opt_memory_work: CommandLines.Option = CommandLines.Option(
+  name = "--memory-work",
+  value = "<number>",
+  kind = .number,
+  low = 1,
+  high = u64(greatest(u32)),
+  says = "Give the memory check this much work for each function, in place of what it has by itself.",
 )
 export const opt_one_way: CommandLines.Option = CommandLines.Option(
   name = "--one-way",
@@ -899,11 +915,18 @@ const verb_loops: [u8] = "loops"
 export const verb_emulate: [u8] = "emulate"
 
 const verb_package: [u8] = "package"
+/// Whom the page is for: a browser, or an app that has a compiler of its own.
+export const opt_platform_page: CommandLines.Option = CommandLines.Option(
+  name = opt_platform.name,
+  value = "windows|linux|android",
+  kind = .choice,
+  says = "Write only the sources, the host and the node, for the compiler of an app of this system.",
+)
 const opt_platform_package: CommandLines.Option = CommandLines.Option(
   name = opt_platform.name,
-  value = "windows|linux|uefi",
+  value = "windows|linux|android|uefi|web",
   kind = .choice,
-  says = "Build a portable x86-64 game for this system, or for a machine that starts it with no system.",
+  says = "Build a portable game for this system, for a machine that starts it with no system, or for a page.",
 )
 
 /// The names of the commands, in the order of the general and compiler help pages.
@@ -1053,7 +1076,7 @@ export positional fn with_command(
       details = "For sources, supply paths or a program. Use check --links [<path>...] for documents. JSON Lines contain diagnostics. Files with // says pass when the messages match. Separate programs cannot share a trace.",
       options = [
         opt_links, opt_unreached, opt_program, opt_fix, opt_json, opt_each, opt_platform_web_check, opt_unjudged,
-        opt_one_way, opt_passes, check_isa, opt_scribble, opt_arm64, opt_update_cases, opt_worker
+        opt_memory_work, opt_one_way, opt_passes, check_isa, opt_scribble, opt_arm64, opt_update_cases, opt_worker
       ],
       rules = [wants(opt_worker, opt_each)],
     ))
@@ -1108,7 +1131,7 @@ export positional fn with_command(
       name = verb_package,
       operands = "<folder>",
       summary = "Build a game that runs without puckc, and start nothing.",
-      details = "Give --platform and a new --out directory. The portable store is under run in that directory, with its launcher. For UEFI the folder there that ends in -uefi holds what goes onto a FAT32 drive.",
+      details = "Give --platform and a new --out directory. The portable store is under run in that directory, with its launcher. For UEFI the folder there that ends in -uefi holds what goes onto a FAT32 drive. For Android the store has no launcher, because an app starts its host. For a page it writes only play and plays, which a page with this game alone has beside what every page has.",
       least = 1,
       most = 1,
       options = [opt_platform_package, opt_out],
@@ -1121,7 +1144,9 @@ export positional fn with_command(
       operands = "[<folder>...]",
       summary = "Build a browser page with worlds and a compiler.",
       details = "Includes the checkout worlds and any extra folders. Defaults to out/page. Serving binds 127.0.0.1. A port implies serving.",
-      options = [opt_out, opt_compiler_sources, opt_serve, opt_serve_existing, opt_port, opt_network],
+      options = [
+        opt_out, opt_compiler_sources, opt_platform_page, opt_serve, opt_serve_existing, opt_port, opt_network
+      ],
       rules = [
         CommandLines.Rule(option = opt_compiler_sources.name, other = opt_serve_existing.name, relation = .excludes)
       ],
@@ -1458,6 +1483,9 @@ positional fn link_combinations(parsed: &CommandLines.Parsed, n: u64) -> Command
   }
   if platform == "" { return CommandLines.Problem(fault = .missing_option, word = opt_platform.name) }
   if platform != "uefi" and CommandLines.given(&parsed, opt_arch) { return refused("only UEFI takes", opt_arch.name) }
+  if platform == "android" and CommandLines.given(&parsed, opt_isa) {
+    return refused("Android has one kind of code and takes no", opt_isa.name)
+  }
   if platform == "uefi" and (CommandLines.value(&parsed, opt_isa) else "") == "upper" {
     return refused("a program for UEFI is made for every processor and takes no", opt_isa.name)
   }
@@ -1819,7 +1847,7 @@ example {
   accepts("package", ["game", "--platform", "windows", "--out", "win"])
   accepts("package", ["game", "--platform", "linux", "--out", "linux"])
   accepts("package", ["game", "--platform", "uefi", "--out", "uefi"])
-  not accepts("package", ["game", "--platform", "web", "--out", "web"])
+  accepts("package", ["game", "--platform", "web", "--out", "web"])
   not accepts("package", ["game", "--out", "win"])
   not accepts("package", ["game", "--platform", "linux"])
   accepts("run", ["a", "--platform", "web", "--isa", "upper", "--ticks", "3"])
@@ -1882,6 +1910,8 @@ example {
   accepts("page", ["--compiler-sources", "--serve"])
   accepts("link", ["a", "--platform", "linux", "--out-file", "b"])
   accepts("link", ["a", "--platform", "uefi", "--arch", "arm64"])
+  accepts("link", ["a", "--platform", "android"])
+      and not accepts("link", ["a", "--platform", "android", "--isa", "upper"])
   not accepts("link", ["a", "--platform", "linux", "--arch", "arm64"])
   not accepts("link", ["a", "--platform", "uefi", "--isa", "upper"])
   accepts("cache", ["--remove", "--older", "7"])

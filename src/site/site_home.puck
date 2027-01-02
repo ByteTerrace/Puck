@@ -45,50 +45,50 @@ export enum Class: u8 {
 }
 
 export const styles: [Styles.Style; Class] = [
-  page = Styles.Style(flow = .column, least_height = .window(100)),
+  page = Styles.Style(flow = .column, min_height = .window(100)),
   bar = Styles.Style(
     flow = .row,
-    align = .center,
+    align_items = .center,
     gap = .rem(0.75),
     is_rigid = true,
     is_centered = true,
     width = .percent(100),
-    most_width = .rem(72),
-    least_height = SiteLooks.bar_high,
+    max_width = .rem(72),
+    min_height = SiteLooks.bar_high,
     padding = Styles.sides(.rem(0.375), .rem(1.25)),
   ),
   brand = SiteLooks.brand,
-  way = Styles.Style(is_rigid = true, weight = .medium, color = .text, hover = Styles.Look(color = .accent)),
+  way = Styles.Style(is_rigid = true, font_weight = .medium, color = .text, hover = Styles.Look(color = .accent)),
   account = SiteLooks.account,
   content = Styles.Style(
     flow = .column,
     gap = .rem(3.5),
     is_centered = true,
     width = .percent(100),
-    most_width = .rem(72),
+    max_width = .rem(72),
     padding = Styles.sides(.rem(2), .rem(1.25)),
   ),
   // The words stand beside the picture where there is room for both.
   opening = Styles.Style(
     flow = .grid,
-    align = .center,
+    align_items = .center,
     gap = .rem(2),
     wide = Styles.Change(from = .rem(56), columns = .equal(2)),
   ),
   title = Styles.Style(
-    size = .rem(2.25),
-    weight = .bold,
-    line = 1.1,
-    wide = Styles.Change(from = .rem(56), size = .rem(3)),
+    font_size = .rem(2.25),
+    font_weight = .bold,
+    line_height = 1.1,
+    wide = Styles.Change(from = .rem(56), font_size = .rem(3)),
   ),
-  lead = Styles.Style(size = .rem(1.125), color = .quiet),
+  lead = Styles.Style(font_size = .rem(1.125), color = .quiet),
   buttons = Styles.Style(flow = .row, wraps = true, gap = .rem(0.75)),
   first = SiteLooks.first,
   second = SiteLooks.second,
   part = Styles.Style(flow = .column, gap = .rem(1.25)),
-  name = Styles.Style(size = .rem(1.5), weight = .bold),
-  card_name = Styles.Style(size = .rem(1.125), weight = .semibold),
-  quiet = Styles.Style(grows = 1, size = .rem(0.9375), color = .quiet),
+  name = Styles.Style(font_size = .rem(1.5), font_weight = .bold),
+  card_name = Styles.Style(font_size = .rem(1.125), font_weight = .semibold),
+  quiet = Styles.Style(grow = 1, font_size = .rem(0.9375), color = .quiet),
   links = Styles.Style(flow = .row, wraps = true, gap = .rem(1.25)),
   facts = Styles.Style(flow = .grid, gap = .rem(1.5), columns = .fill(.rem(18))),
   fact = Styles.Style(flow = .column, gap = .rem(0.375)),
@@ -98,17 +98,17 @@ export const styles: [Styles.Style; Class] = [
     gap = .rem(1.25),
     is_centered = true,
     width = .percent(100),
-    most_width = .rem(72),
+    max_width = .rem(72),
     padding = Styles.sides(.rem(1.5), .rem(1.25)),
-    size = .rem(0.875),
+    font_size = .rem(0.875),
     color = .quiet,
   ),
-  lead_picture = Styles.Style(width = .percent(100), height = .auto, round = .px(10), shadow = .low),
+  lead_picture = Styles.Style(width = .percent(100), height = .auto, border_radius = .px(10), shadow = .low),
   words = Styles.Style(flow = .column, gap = .rem(1.25)),
   mark = SiteLooks.mark,
-  label = Styles.Style(size = .rem(0.8125), face = .code, color = .good),
-  needs = Styles.Style(size = .rem(0.9375), color = .quiet),
-  cannot = Styles.Style(weight = .semibold, color = .danger)
+  label = Styles.Style(font_size = .rem(0.8125), face = .code, color = .good),
+  needs = Styles.Style(font_size = .rem(0.9375), color = .quiet),
+  cannot = Styles.Style(font_weight = .semibold, color = .danger)
 ]
 
 /// A world of the website, by its source name, and what it is.
@@ -122,6 +122,12 @@ export const cards: [Card] = [
   ("humblegamingdeck", "Play an NES cartridge file in iNES or NES 2.0 format."),
   ("doom", "Play Doom with your own WAD file.")
 ]
+/// Whether the website has the world in [folder].
+export positional fn has(folder: [u8]) -> bool { return any(for card in cards { card.name == folder }) }
+
+example {
+  has("pinball") and not has("cells")
+}
 const picture_wide: u32 = 640
 const picture_high: u32 = 360
 
@@ -167,7 +173,7 @@ export fn view(ui: &Parts.Ui(Class, bool, 160, 8192)) {
           fact_of(
             &ui,
             "Build in your browser",
-            "Your code stays on your machine. You can edit and rebuild the Puck compiler and standard library in the Workshop.",
+            "Your code stays on your machine. You can edit and rebuild the Puck compiler, its standard library and the Workshop right there.",
           )
           fact_of(
             &ui,
