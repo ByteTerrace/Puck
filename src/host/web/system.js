@@ -76,6 +76,13 @@ export class Files {
     this.all.set(path, { bytes, count: bytes.length, stamp: ++this.stamps, ...this.mark() });
   }
 
+  // Puts a program there whose code the browser has made already. Its file is empty, for nobody reads it.
+  put_program(path, module) {
+    this.put(path, new Uint8Array());
+    const file = this.all.get(this.whole(path));
+    file.made = { stamp: file.stamp, module: Promise.resolve(module) };
+  }
+
   get(path) {
     const file = this.all.get(this.whole(path));
     return file && file.bytes.subarray(0, file.count);
@@ -675,6 +682,29 @@ export class Input {
   }
 }
 
+// A program that another one has started, over the same files ([Program], `starts`). What it says to the other one waits
+// here until that reads it.
+class Child {
+  constructor(program) { Object.assign(this, { program, said: [], ends: undefined, rings: [] }); }
+  // Notes something that somebody can wait for.
+  ring() { for (const one of this.rings.splice(0)) one(); }
+  // Waits until [has] gives something, or so many nanoseconds are over, and returns what it gave last.
+  async until(has, time) {
+    const late = time === never ? undefined : performance.now() + Number(time) / 1e6;
+    for (;;) {
+      const found = has();
+      const left = late === undefined ? undefined : late - performance.now();
+      if (found || left <= 0) return found;
+      let timer;
+      await new Promise(done => {
+        this.rings.push(done);
+        if (left !== undefined) timer = setTimeout(done, Math.min(left, 2 ** 31 - 1));
+      });
+      clearTimeout(timer);
+    }
+  }
+}
+
 // Resolves once everything else that waits for a turn of the page had one. A timer would wait for 4 ms and more. Node has
 // a call for it, and hands out the messages of one channel by the thousand before it looks at another.
 const turns = [], bell = globalThis.setImmediate ? null : new MessageChannel();
@@ -693,7 +723,7 @@ const row_bytes = 64;
 
 // A program in memory of its own, of at most `most` pages of 64 KiB, else 4 GiB. [more] can have `say(kind, text)`,
 // `input` (an [Input]), `run(path, words)`, `end(hard)`, `events(program, to, most, bell)`, `keys(names)`, `variables`,
-// `imports`, `sound` (a `Sound`), `low` for the code that every browser takes, and `shared` for one whose helpers work beside it.
+// `imports`, `starts` if it may start programs that lie in its files, `sound` (a `Sound`), `low` for the code that every browser takes, and `shared` for one whose helpers work beside it.
 export class Program {
   constructor(files, args, more = {}) {
     this.files = files;
@@ -714,12 +744,15 @@ export class Program {
     this.elapsed = 0;
     this.threads = [];
     this.last = 0;
+    this.last_child = 0;
     this.dead = false;
     this.images = [];
     this.trials = [];
     this.helpers = [];
     this.spare = [];
     this.lists = [];
+    this.children = new Map();
+    this.words_of_child = [];
     this.calls = this.system();
   }
 
@@ -771,7 +804,9 @@ export class Program {
     }
   }
 
-  say(kind, text) { this.more.say?.(kind, text); }
+  say(kind, text) {
+    if (!this.more.wrote?.(kind, this.bytes.encode(text))) this.more.say?.(kind, text);
+  }
 
   // Puts [module] into the memory, with its constants at [base] and its functions from [first] on.
   place(module, base, first, called = {}) {
@@ -829,6 +864,52 @@ export class Program {
     return WebAssembly.promising(start)(given).finally(() => {
       this.threads = this.threads.filter(one => one !== own);
     });
+  }
+
+  // ---- Other programs
+
+  // Starts the program in the file [path] with [words], in the folder [folder], and returns its number, or one of [errors]
+  // with a minus. [streams] has 1 and 2 for what it writes as output and as an error where that goes to this program, and 4
+  // and 8 where it goes where that of this one goes.
+  start_child(path, words, folder, streams) {
+    if (!this.more.starts) return -errors.not_supported;
+    const file = this.files.all.get(path);
+    if (!file) return this.files.folders.has(path) ? -errors.folder : -errors.absent;
+    if (folder && !this.files.folders.has(folder)) return -errors.absent;
+    const { variables, ...more } = this.more, number = ++this.last_child;
+    const child = new Child(new Program(this.files, [path, ...words], {
+      ...more, input: undefined, run: undefined, end: undefined,
+      variables: folder ? { ...variables, PWD: folder } : variables,
+      // The bytes come as they are, since one piece can end inside a character.
+      wrote: (kind, bytes) => {
+        if (streams & kind) { child.said.push(bytes); child.ring(); }
+        else if (streams & kind * 4) this.calls.say_bytes(kind, bytes);
+        return true;
+      },
+    }));
+    this.children.set(number, child);
+    // The one that runs a second time takes the code that the browser made of it.
+    if (file.made?.stamp !== file.stamp) {
+      file.made = { stamp: file.stamp, module: WebAssembly.compile(file.bytes.slice(0, file.count)) };
+      file.made.module.catch(() => {});
+    }
+    const own = child.program, ends = code => { child.ends = BigInt(code); child.ring(); };
+    file.made.module.then(module => (own.dead ? 0 : own.run(module))).then(code => ends(code >>> 0), error => {
+      if (own.killed) return;
+      own.say(2, `${error?.message ?? error}\n`);
+      // As a program that stops itself on Linux: signal 6, above the code that a shell makes of it.
+      ends((6n << 32n) + 134n);
+    });
+    return number;
+  }
+
+  // Ends [child] at once, as a signal 9 does.
+  end_child(child) {
+    if (child.ends !== undefined) return;
+    child.program.killed = true;
+    child.program.stop(true);
+    child.ends = (9n << 32n) + 137n;
+    child.ring();
   }
 
   // ---- Waiting
@@ -921,6 +1002,7 @@ export class Program {
     if (hard) {
       this.dead = true;
       for (const one of [...this.helpers, ...this.spare]) one.terminate();
+      for (const one of this.children.values()) one.program.stop(true);
       return;
     }
     // A program that is held sees no wait end, and could not save.
@@ -1103,10 +1185,36 @@ export class Program {
     return {
       ...disk(this),
       // What a program writes in pieces can be cut inside a character, which then waits for its rest.
-      say: (kind, at, count) => {
+      say: (kind, at, count) => this.calls.say_bytes(kind, this.view(at, count).slice()),
+      say_bytes: (kind, bytes) => {
+        if (this.more.wrote?.(kind, bytes)) return;
         const text = this.written[kind] ??= new TextDecoder();
-        this.say(kind, text.decode(this.view(at, count).slice(), { stream: true }));
+        this.more.say?.(kind, text.decode(bytes, { stream: true }));
       },
+      child_word: (at, count) => { this.words_of_child.push(this.decode(at, count)); },
+      child_start: (at, count, folder, folder_count, streams) => {
+        const whole = (at, count) => f.whole(this.decode(at, count));
+        return BigInt(this.start_child(whole(at, count), this.words_of_child.splice(0), folder_count ? whole(folder, folder_count) : '', streams));
+      },
+      child_wait: waits(async (nth, time) => {
+        const child = this.children.get(nth);
+        return await child.until(() => child.ends !== undefined, time) ? child.ends : -1n;
+      }),
+      child_end: nth => this.end_child(this.children.get(nth)),
+      child_forget: nth => { this.children.delete(nth); },
+      child_ready: waits(async (nth, time) => {
+        const child = this.children.get(nth);
+        return await child.until(() => (child.said.length ? 1 : child.ends !== undefined ? 2 : 0), time);
+      }),
+      child_read: waits(async (nth, to, room) => {
+        const child = this.children.get(Number(nth));
+        await child.until(() => child.said.length || child.ends !== undefined, never);
+        if (!child.said.length) return 0n;
+        const some = child.said[0].subarray(0, Number(room));
+        this.view(to, some.length).set(some);
+        if (some.length === child.said[0].length) child.said.shift(); else child.said[0] = child.said[0].subarray(some.length);
+        return BigInt(some.length);
+      }),
       read_input: waits(async (to, count) => {
         const some = await this.more.input?.read(Number(count));
         if (some) this.view(to, some.length).set(some);
@@ -1296,19 +1404,21 @@ function help({ module, memory, base, places, start, given, end, id }) {
 
 // The sleep after which a command has looked at its files often enough to have seen the last change.
 const rest_ms = 1500;
-// Runs a command of `puckc` over the files that come along. What it changes goes back as it changes. With [hears] it
+// Runs a command of `puckc` over the files that come along. With [programs], pairs of a path and a module, it can start
+// these and what it builds itself, as the maker of the website does. What it changes goes back as it changes. With [hears] it
 // reads what the page sends it, as a language server does.
 let here;
-async function command({ module, args, files: given, variables, hears }) {
+async function command({ module, args, files: given, variables, hears, programs }) {
   const files = new Files();
   files.take(given);
+  for (const [path, one] of programs ?? []) files.put_program(path, one);
   // SiteFiles stages playable web exports under /pack before the ZIP worker takes over.
   const goes_back = ([path]) => path.startsWith('/out/') || path.startsWith('/worlds/')
     || (args[0] === 'site_files' && path.startsWith('/pack/'));
   files.listeners.push(all => postMessage({ files: all.filter(goes_back) }));
   const input = hears ? new Input() : undefined;
   const program = new Program(files, args, {
-    variables, input,
+    variables, input, starts: !!programs,
     say: (kind, text) => postMessage({ kind, text }),
     run: (path, words) => new Promise(done => { here.ended = done; files.tell(); postMessage({ run: words }); }),
     end: hard => postMessage({ end: hard ? 'hard' : 'soft' }),

@@ -1735,7 +1735,7 @@ export enum Menu: u8 {
 /// What the menus do that no other part does.
 export enum Act: u8 {
   rename_world = 0 rename_file = 1 delete_file = 2 find_file = 3 copy_path = 4 download_file = 5 open_repository = 6
-  publish = 7 bundled_compiler = 8 save_compiler = 9 save_log = 10 compare = 11 open_changed = 12 revert = 13
+  publish = 7 other_workshop = 8 save_compiler = 9 save_log = 10 compare = 11 open_changed = 12 revert = 13
 }
 /// What the build of the world that somebody asked for came to.
 export enum Build: u8 { nothing = 0 runs = 1 can_stop = 2 good = 3 bad = 4 waits = 5 over = 6 }
@@ -1847,10 +1847,12 @@ export struct Model {
   builds: u32 = 0                      /// Counts what was told of it, so that only the last stays for its time.
   tools: Parts.Written(512)            /// What there is to say of the compiler in use.
   has_own_compiler: bool = false       /// Whether the user's own compiler is in use, and whether there is one to save.
+  is_own_workshop: bool = false        /// Whether this is a workshop that somebody built.
+  has_own_workshop: bool = false       /// Whether they have one.
   has_built: bool = false
   has_log: bool = false
   has_drafts: bool = false             /// Whether its sources have edits that are not built.
-  sources_say: Parts.Written(256)      /// Why the sources of the compiler or the library do not show.
+  sources_say: Parts.Written(256)      /// What there is to say of the sources that were chosen.
   loading: Parts.Written(256)          /// What is to come before the world shows, or why it does not.
   /// Whether fingers write here, and then whether the keyboard is for the code.
   has_fingers: bool = false
@@ -1917,6 +1919,15 @@ export fn hear_files(model: &Model, all: [u8]) { Panel.hear_files(model = &model
 export fn hear_file(model: &Model, name: [u8]) {
   if model.panel.file.shown() != name { open_around(&model, name) SiteDiffs.close(&model.diff) }
   Panel.hear_file(model = &model.panel, name = name)
+}
+
+/// Chooses a list of sources, as the field for it does.
+export fn hear_scope(model: &Model, scope: [u8]) {
+  model.scope.set(scope)
+  model.catalog.set("")
+  model.changes.set("")
+  SiteDiffs.close(&model.diff)
+  model.filter.set("")
 }
 
 /// A response may arrive after a change of source or world.
@@ -2079,7 +2090,12 @@ export fn hear_tools(model: &Model, text: [u8], own: bool, drafts: bool, built: 
   model.has_built = built
   model.has_log = logged
 }
-/// Why the sources that were chosen do not show, or "".
+/// Whether this is a workshop that somebody built, and whether they have one.
+export fn hear_workshops(model: &Model, is_own: bool, has_own: bool) {
+  model.is_own_workshop = is_own
+  model.has_own_workshop = has_own
+}
+/// What there is to say of the sources that were chosen: why they do not show, or what changed below them, or "".
 export fn hear_sources(model: &Model, text: [u8]) { model.sources_say.set(text) }
 /// What somebody changed in the files that were chosen ([Model.changes]).
 export fn hear_changes(model: &Model, all: [u8]) { model.changes.set(all) }
@@ -2778,7 +2794,7 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
           path.set(model.from.shown())
           hear_manage(model = &model, action = if what == .rename_file then "rename" else "delete", path = path.shown())
         }
-        find_file, copy_path, download_file, open_repository, publish, bundled_compiler, save_compiler, save_log { }
+        find_file, copy_path, download_file, open_repository, publish, other_workshop, save_compiler, save_log { }
         compare { model.is_comparing = true }
         open_changed { SiteDiffs.close(&model.diff) model.area = .code }
         revert { open(&model, .revert) }
@@ -2791,11 +2807,7 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
     world(n) { go_to(&model, Texts.nth_part(model.panel.worlds.shown(), '\n', n)) }
     own_world(n) { go_to(&model, Texts.nth_part(model.own.shown(), '\n', n)) }
     browse {
-      model.scope.set(if value == "world" then "" else value)
-      model.catalog.set("")
-      model.changes.set("")
-      SiteDiffs.close(&model.diff)
-      model.filter.set("")
+      hear_scope(model = &model, scope = if value == "world" then "" else value)
     }
     file(n) {
       model.panel.file.set(Texts.nth_part(
@@ -3200,10 +3212,11 @@ export enum Saying {
   reviews
   /// The panes stand as the `text` says, for [hear_docks] another day.
   arranges
-  /// Builds the world as it is now, with the compiler of the user if that has edits, or ends that.
+  /// Builds the world as it is now, and first what the user changed of the workshop itself, or ends that.
   builds ends_build
-  /// Takes the compiler of the page again, and gives the user their own one or what it said.
-  bundled saves_compiler saves_log
+  /// Leads to the workshop that somebody built or back to that of the website, and gives the user their own compiler or
+  /// what the build said.
+  leads saves_compiler saves_log
   /// Whether the code takes what somebody writes now, and not only what they read.
   edits
 }
@@ -3307,7 +3320,7 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
         download_file { say(said = Said(what = .saves, file = model.from.shown())) }
         open_repository { say(said = Said(what = .github, text = "open")) }
         publish { say(said = Said(what = .github)) }
-        bundled_compiler { say(said = Said(what = .bundled)) }
+        other_workshop { say(said = Said(what = .leads)) }
         save_compiler { say(said = Said(what = .saves_compiler)) }
         save_log { say(said = Said(what = .saves_log)) }
         compare { say(said = Said(what = .compares, file = model.from.shown())) }
@@ -3755,17 +3768,17 @@ positional fn settings_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), model
       set_row(&ui, model, .waits, "Start games paused", "Applies when you open or restart a world.")
     })
   })
-  if model.tools.count > 0 or model.has_own_compiler or model.has_built or model.has_log {
+  if model.tools.count > 0 or model.is_own_workshop or model.has_own_workshop or model.has_built or model.has_log {
     ui.group(.sheet_section, () {
-      ui.heading(.sheet_kicker, 3, "Compiler")
+      ui.heading(.sheet_kicker, 3, "Website")
       if model.tools.count > 0 { ui.status(.tool_says, model.tools.shown()) }
       ui.group(.sheet_rows, () {
         let is_busy = model.build == .runs or model.build == .can_stop
-        if model.has_own_compiler and model.build != .can_stop {
+        if model.is_own_workshop or model.has_own_workshop {
           ui.press_button(
             .sheet_plain,
-            "Use bundled compiler",
-            .act(.bundled_compiler),
+            if model.is_own_workshop then "Open the original workshop" else "Open your workshop",
+            .act(.other_workshop),
             Parts.Press(is_disabled = is_busy),
           )
         }
@@ -3973,6 +3986,7 @@ positional fn files_of(ui: &Parts.Ui(Class, Event, most_parts, 458752), model: M
     ui.pick(.scope, .browse, "source-scope", "Source files", () {
       ui.option("Compiler", "compiler", scope == "compiler")
       ui.option("Standard library", "std", scope == "std")
+      ui.option("Workshop", "workshop", scope == "workshop")
       ui.option("World files", "world", scope == "")
     })
     if scope == "" {
@@ -4047,7 +4061,7 @@ example {
       choices.write("\n")
     }
   }
-  choices.shortened() == "Compiler\nStandard library\nWorld files\n"
+  choices.shortened() == "Compiler\nStandard library\nWorkshop\nWorld files\n"
   hear_sources(model = &model, text = "Loading sources\u{2026}")
   let waits = stack(Parts.Ui(Class, Event, most_parts, 458752))
   files_of(&waits, model)
@@ -4307,10 +4321,10 @@ positional fn build_of_world(ui: &Parts.Ui(Class, Event, most_parts, 458752), mo
   )
   let can_stop = model.build == .can_stop
   let tip = stack(Texts.Writer(to = stack([u8; 640])))
-  tip.write(if can_stop then "Cancel compiler build"
+  tip.write(if can_stop then "Cancel the build"
       else if model.build == .runs then "Building the current world"
       else if model.is_app then "Build the current world again"
-      else "Rebuild the current world with your compiler and standard library edits")
+      else "Rebuild the current world, with your edits of the website’s own sources")
   if model.tools.count > 0 and not can_stop and model.build != .runs { tip.write("\n") tip.write(model.tools.shown()) }
   let class: Class = if model.build == .bad then .build_failed
       else if model.has_drafts then .build_draft

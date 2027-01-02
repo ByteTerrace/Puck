@@ -40,8 +40,9 @@
 /// takes a process between the two, which holds the memory that this one had at the start. Nothing holds what another
 /// user runs, as behind `sudo`, or what somebody started who then ended that process by hand.
 ///
-/// A page of the web starts nothing: all is refused with `not_supported`. In examples a function of the trial plays the
-/// program ([Processes](memory/processes.puck)).
+/// In a page of the web only a command that builds can start others, each a WebAssembly module in a file. They read
+/// nothing and end with this one (`spec/web.md` §5). All else there is refused with `not_supported`. In examples a
+/// function of the trial plays the program ([Processes](memory/processes.puck)).
 module Children
 import Disk
 import Durations

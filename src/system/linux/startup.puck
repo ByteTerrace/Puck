@@ -22,6 +22,8 @@ unsafe {
 
 export fn rules() -> Paths.Rules { return .linux }
 
+export fn system() -> [u8] { return "linux" }
+
 const is_missing: u32 = 2
 const broken_off: u32 = 4
 const too_long: u32 = 36
