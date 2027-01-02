@@ -379,7 +379,8 @@ example {
 // What of [path] stands behind the checkout at [home], from its `/` on, or `none` if it is not in there.
 positional fn below(path: [u8], home: [u8]) -> [u8]? {
   if home == "" or not is_under(path, home) { return none }
-  return path[length(Texts.trimmed_end_where(home, (c) { c == '/' }))..]
+  let rest = path[length(Texts.trimmed_end_where(home, (c) { c == '/' }))..] else { return none }
+  return rest
 }
 
 example {
