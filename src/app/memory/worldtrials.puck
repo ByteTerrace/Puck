@@ -53,6 +53,54 @@ positional fn own_world(b: &Bench) -> bool {
       and put(&b, "/out/own/x/save", "s1")
 }
 
+// A deleted file comes back alone: what was written and saved since stays.
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  own_world(&b)
+  WorldFolders.set_aside(b.home, "/worlds/x/b.puck", &b.room, &b.why)
+  is_absent(&b, "/tree/worlds/x/b.puck") and is_absent(&b, "/mine/own/worlds/x/b.puck")
+  WorldFolders.write(b.home, "/worlds/x/a.puck", "a2", &b.room, &b.why) and put(&b, "/out/own/x/save", "s2")
+  WorldFolders.give_back(b.home, "/worlds/x/b.puck", &b.room, &b.why) == .back
+  has(&b, "/tree/worlds/x/b.puck", "b1") and has(&b, "/mine/own/worlds/x/b.puck", "b1")
+  has(&b, "/tree/worlds/x/a.puck", "a2") and has(&b, "/mine/own/worlds/x/a.puck", "a2")
+  has(&b, "/out/own/x/save", "s2") and is_absent(&b, "/mine/worlds")
+}
+
+// A file that has the name again is not written over.
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  own_world(&b)
+  WorldFolders.set_aside(b.home, "/worlds/x/b.puck", &b.room, &b.why)
+  WorldFolders.write(b.home, "/worlds/x/b.puck", "new", &b.room, &b.why)
+  WorldFolders.give_back(b.home, "/worlds/x/b.puck", &b.room, &b.why) == .taken
+  has(&b, "/tree/worlds/x/b.puck", "new") and has(&b, "/mine/own/worlds/x/b.puck", "new")
+}
+
+// Taking a rename back takes back the sources and the new name, and leaves the saves.
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  own_world(&b)
+  WorldFolders.keep_sources(b.home, "x", "/gone", &b.room, &b.why)
+  WorldFolders.write(b.home, "/worlds/x/a.puck", "a2", &b.room, &b.why)
+  WorldFolders.drop_file(b.home, "/worlds/x/b.puck", &b.room, &b.why)
+  WorldFolders.write(b.home, "/worlds/x/c.puck", "b1", &b.room, &b.why) and put(&b, "/out/own/x/save", "s2")
+  WorldFolders.restore_sources(
+    home = b.home,
+    folder = "x",
+    added = "/worlds/x/c.puck",
+    room = &b.room,
+    why = &b.why,
+    changed = (path, bytes) { },
+    gone = (path) { },
+  )
+  has(&b, "/tree/worlds/x/a.puck", "a1") and has(&b, "/mine/own/worlds/x/b.puck", "b1")
+  is_absent(&b, "/tree/worlds/x/c.puck") and is_absent(&b, "/mine/own/worlds/x/c.puck")
+  has(&b, "/out/own/x/save", "s2")
+}
+
 // What a command changed, made and took away reaches the user's own, and only that.
 example {
   let b = stack(Bench)

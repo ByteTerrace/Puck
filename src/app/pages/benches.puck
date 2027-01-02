@@ -68,6 +68,14 @@ export struct Step {
   name: Parts.Written(256)
 }
 
+/// What the last step can take back.
+export enum Back: u8 {
+  nothing = 0
+  world = 1            /// A world that was deleted or set back.
+  file = 2             /// A source that was deleted.
+  rename = 3           /// A source that got another name, until somebody edits.
+}
+
 export struct Bench {
   app: ptr
   start: BenchFiles.Start
@@ -141,9 +149,13 @@ export struct Bench {
   gives: bool
   // Whether the world was looked at for what it takes since somebody turned to it.
   has_asked: bool
-  // The world that the last step changed, which [BenchFiles.bring_back] has as it was, and the file to show then.
+  // What the last step can take back, the folder of the world that it changed, the source that it took away or
+  // renamed, and the name that a rename gave it.
+  back_is: Back = .nothing
   back: Parts.Written(64)
   back_file: Parts.Written(256)
+  back_added: Parts.Written(256)
+  reviewed: u64                             // What was in the file when the user was asked whether to revert it.
 }
 
 // ---- The page
@@ -584,6 +596,8 @@ positional fn send_editor(b: &Bench, event: Editor.Event, value: [u8], now: i64)
 // Writes an edit, which the compiler takes from there.
 positional fn keep(b: &Bench, path: [u8], text: [u8], now: i64) {
   if not BenchFiles.is_editable(path) { return }
+  // Taking a rename back would take the edit along. A command that renames writes here before it is over.
+  if b.back_is == .rename and not b.renames { b.back_is = .nothing }
   BenchFiles.with_room(&b.start, (room) {
     let is_kept = BenchFiles.write(b.home.shown(), path, text, &room, stack(SystemErrors.Failure))
     SiteWorkshop.hear_builds(model = &b.model)
@@ -1349,8 +1363,11 @@ positional fn do_step(
   let folder = folder_of(&b, name)
   let file = b.step.file.shown()
   let text = b.step.text.shown()
-  // What can be taken back is so until the next step.
-  if b.step.what != .undoes { b.back.set("") b.back_file.set("") }
+  // What can be taken back is so until the next step. A deleted file comes back alone, so a new file leaves it so.
+  if b.step.what != .undoes and b.back_is != .nothing and not (b.step.what == .adds and b.back_is == .file) {
+    b.back_is = .nothing
+    SiteWorkshop.hear_notice(model = &b.model, text = "", can_undo = false, stays = false)
+  }
   match b.step.what {
     makes {
       for root in stack([mine, tree]) {
@@ -1399,7 +1416,9 @@ positional fn do_step(
       gone.set(name)
       tell_worlds(&b, &room)
       go(&b, Texts.nth_part(b.model.panel.worlds.shown(), '\n', 0), now)
+      b.back_is = .world
       b.back.set(gone.shown())
+      b.back_file.set("")
       tell_back(&b, room.joined(["Deleted the world ", gone.shown(), "."]), true)
     }
     restores {
@@ -1415,7 +1434,9 @@ positional fn do_step(
       let back = room.joined([folder])
       tell_worlds(&b, &room)
       go(&b, room.joined([name]), now)
+      b.back_is = .world
       b.back.set(back)
+      b.back_file.set("")
       tell_back(&b, room.joined([SiteNames.title_of(b.name.shown()), " is as it came again."]), false)
     }
     adds {
@@ -1428,11 +1449,8 @@ positional fn do_step(
       SiteWorkshop.hear_builds(model = &b.model)
     }
     drops {
-      let bytes = BenchFiles.read(home, file, &room) else { return false }
-      if length(bytes) == 0 and file == "" { return false }
-      if not BenchFiles.keep_back(home, folder, &room, &why) or not BenchFiles.drop_file(home, file, &room, &why) {
-        return false
-      }
+      if not WorldFolders.set_aside(home, file, &room, &why) { return false }
+      b.back_is = .file
       b.back.set(folder)
       b.back_file.set(file)
       tell_worlds(&b, &room)
@@ -1444,38 +1462,81 @@ positional fn do_step(
       SiteWorkshop.hear_builds(model = &b.model)
     }
     moves {
-      if not BenchFiles.keep_back(home, folder, &room, &why) { return false }
+      let bytes = BenchFiles.read(home, file, &room) else { return false }
+      if not WorldFolders.keep_sources(home, folder, "/gone", &room, &why) { return false }
+      b.back_is = .rename
       b.back.set(folder)
       b.back_file.set(file)
-      let bytes = BenchFiles.read(home, file, &room) else { return false }
+      b.back_added.set(text)
       if SiteSources.module_in(bytes) == b.step.was.shown() and b.step.was.shown() != b.step.name.shown() {
         // The compiler gives the module its name in all sources, and then the file goes.
         b.renames = true
         command(&b, room.joined(["rename ", b.step.was.shown(), " ", b.step.name.shown(), " /worlds/", folder]), now)
+        // Nothing ran, so nothing will be over.
+        if b.ran.count == 0 { b.renames = false return false }
         return true
       }
       return end_move(&b, &room, &why, now)
     }
-    undoes {
-      let back = b.back.shown()
-      if back == "" { return true }
-      if not BenchFiles.bring_back(home, back, &room, &why) { return false }
-      let is_world = b.back_file.count == 0
-      let other = room.joined([back])
-      let shown = room.joined([b.back_file.shown()])
-      b.back.set("")
-      b.back_file.set("")
-      tell_worlds(&b, &room)
-      if is_world {
-        go(&b, if SiteNames.has_line(b.model.own.shown(), other) then other else name_in(&b, other), now)
-      } else {
-        show_file(&b, shown, now)
-        tell_sources(&b)
-        begin_world(&b, false, now)
-      }
-    }
+    undoes { return take_back(&b, &room, &why, now) }
     else { }
   }
+  return true
+}
+
+// Takes back what the last step did.
+positional fn take_back(b: &Bench, room: &Supplies.Supply, why: &SystemErrors.Failure, now: i64) -> bool {
+  let what = b.back_is
+  if what == .nothing { return true }
+  let home = b.home.shown()
+  let back = room.joined([b.back.shown()])
+  let file = room.joined([b.back_file.shown()])
+  let other = if SiteNames.has_line(b.model.own.shown(), back) then back else name_in(&b, back)
+  if what == .world {
+    if not WorldFolders.bring_back(home, back, &room, &why) { return false }
+    b.back_is = .nothing
+    tell_worlds(&b, &room)
+    go(&b, if SiteNames.has_line(b.model.own.shown(), back) then back else other, now)
+    return true
+  }
+  // The file is of the world in which it was deleted or renamed.
+  if folder_of(&b, b.name.shown()) != back { go(&b, other, now) }
+  if what == .file {
+    let gave = WorldFolders.give_back(home, file, &room, &why)
+    if gave == .failed { return false }
+    b.back_is = .nothing
+    if gave == .taken {
+      let said = room.joined([
+        "A file with the name ",
+        Texts.last_part(file, '/'),
+        " is there again, so the deleted one did not come back."
+      ])
+      tell_missing(&b, said)
+      return true
+    }
+  } else {
+    let is_back = WorldFolders.restore_sources(
+      home = home,
+      folder = back,
+      added = room.joined([b.back_added.shown()]),
+      room = &room,
+      why = &why,
+      changed = (path, bytes) {
+        Editor.hear_file(model = &b.editor, file = path, text = bytes, fixed = false, do = &b.do)
+        take_wants(&b, now)
+      },
+      gone = (path) {
+        Editor.hear_gone(model = &b.editor, file = path, do = &b.do)
+        take_wants(&b, now)
+      },
+    )
+    if not is_back { return false }
+    b.back_is = .nothing
+  }
+  tell_worlds(&b, &room)
+  show_file(&b, file, now)
+  tell_sources(&b)
+  begin_world(&b, false, now)
   return true
 }
 
