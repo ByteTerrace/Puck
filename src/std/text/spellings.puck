@@ -11,14 +11,20 @@ const longest_word: u32 = 24
 const longest_name: u32 = 64
 
 // The distance of [a] and [b] in single edits, where two neighbours that changed places count as one (restricted
-// Damerau-Levenshtein). Only the row that is filled and the two above it are kept.
-positional fn distance(a: [u8], b: [u8]) -> u32 {
+// Damerau-Levenshtein), or any number above [most] if it is more than that. Only the row that is filled and the two
+// above it are kept.
+positional fn distance(a: [u8], b: [u8], most: u32) -> u32 {
   if length(a) > longest_name or length(b) > longest_name { return Views.most }
+  // Each edit makes a text longer or shorter by one byte at the most.
+  if max(length(a), length(b)) - min(length(a), length(b)) > most { return Views.most }
   let steps = stack([[u32; longest_name + 1]; 3])
+  // The least of the row that was filled last, by which every way to the end goes, or by the one before for one more.
+  var before: u32 = 0
   for i in 0..=length(a) {
     let row = i % 3
     let above = (i + 2) % 3
     let higher = (i + 1) % 3
+    var lowest: u32 = Views.most
     for j in 0..=length(b) {
       var least = max(i, j)
       if i > 0 and j > 0 {
@@ -29,7 +35,10 @@ positional fn distance(a: [u8], b: [u8]) -> u32 {
         }
       }
       steps[row][j] = least
+      lowest = min(lowest, least)
     }
+    if lowest > most and before >= most { return Views.most }
+    before = lowest
   }
   return steps[length(a) % 3][length(b)]
 }
@@ -39,9 +48,12 @@ positional fn distance(a: [u8], b: [u8]) -> u32 {
 /// longest start with it is closer, and then the first by its bytes.
 export positional fn closer(word: [u8], a: [u8], b: [u8]) -> bool {
   if length(word) > longest_word or length(a) > longest_word { return false }
-  let away = distance(word, a)
-  if away > max(1, max(length(word), length(a)) / 3) { return false }
-  if b == "" or away != distance(word, b) { return b == "" or away < distance(word, b) }
+  let most: u32 = max(1, max(length(word), length(a)) / 3)
+  let away = distance(word, a, most)
+  if away > most { return false }
+  if b == "" { return true }
+  let other = distance(word, b, away)
+  if away != other { return away < other }
   let alike = Texts.shared_prefix_length(a = word, b = a)
   return if alike == Texts.shared_prefix_length(a = word, b = b) then Views.is_less(a = a, b = b)
       else alike > Texts.shared_prefix_length(a = word, b = b)
@@ -75,8 +87,8 @@ export positional fn offer(best: &Closest, name: [u8]) {
   let word = best.word
   let short = min(length(word), length(name))
   if short <= 1 or word == name { return }
-  let edits = distance(word, name)
   let most: u32 = if short <= 3 then 1 else 2
+  let edits = distance(word, name, most)
   if edits > most or 2 * u64(edits) > max(length(word), length(name)) or edits >= best.edits { return }
   best = Closest(word = word, name = name, edits = edits)
 }
@@ -96,6 +108,15 @@ fn is_one_edit(a: [u8], b: [u8]) -> bool {
   return any(for out in 0..length(long) {
     all(for i in 0..length(short) { short[i] == long[i + (if i < out then 0 else 1)] })
   })
+}
+
+// A distance that is asked up to a limit is the whole one or above the limit.
+property(letters: u32, n: u32 in 0..=8, m: u32 in 0..=8, most: u32 in 0..=8) {
+  let room = stack([u8; 16])
+  for i in 0..16 { room[i] = 'a' + ((letters >> (2 * i)) & 3) }
+  let whole = distance(room[0..n], room[8..8 + m], longest_name)
+  let some = distance(room[0..n], room[8..8 + m], most)
+  some == whole or (whole > most and some > most)
 }
 
 // Names of up to 3 letters are meant just where they are one edit apart, and of two the first stays.
