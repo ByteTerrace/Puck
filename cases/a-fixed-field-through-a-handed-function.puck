@@ -1,0 +1,30 @@
+// A function that a stage calls reads a field that stays as it is through a block of the stage, beside one that moves.
+// puckc run --fresh --card software --frames 2 --out out/own prints "picture: 4b68a67e179c289b4b6fd27bdd47a5785fbc5d1aa91d8fd4ef799394cbd7b03b"
+module Read
+export state {
+  table: [u32; 64]
+  moves: u32 = 0
+}
+begin { for i in 0..64 { table[i] = i * 4 } }
+tick { wrap(moves += 1) }
+
+// Enough work that it stays a function of its own.
+fn middle(from: u32, read: fn(n: u32) -> u32) -> float32 {
+  let a = float32(read(n = wrap(from + 1)))
+  let b = float32(read(n = wrap(from + 3)))
+  return (a + b) / 510
+}
+
+pass show: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index, n: instance_index) -> (position, nth: u32) {
+    let c = corner(i)
+    ((c.x * 4, c.y * 4, 0, 1), if latest(moves) == 0 then 0 else 60)
+  }
+  fragment(nth: u32) -> color0 {
+    let g = middle(from = nth, read = (k) { latest(table[k % 64]) })
+    (g, g, g, 1)
+  }
+  draw 3
+}
+
+world read { rate 60 Read() budget { cpu 1 MiB, gpu 1 MiB } }
