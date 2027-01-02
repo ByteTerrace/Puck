@@ -7,11 +7,9 @@
 ///     if length(had) == 0 { KeptSummaries.keep(&c, cache, key, learned) }
 ///
 /// **The key** has all that they hang on: the compiler, how hard the check looks, all tokens of the module with its
-/// bodies ([Recalling.whole]), the stamps of the modules that it names, the bodies of other modules that the walks can
-/// read, the files beside it, and what those that it sees learned of where views lie. A comment is in none of these.
-/// Where a call can hand over one place twice, the walk that makes a summary reads the body of what is called, and no
-/// stamp has that ([Recalling.put_joined]). So an edit of one body leaves the summaries of all modules that do not call
-/// that function in such a way, as long as its own summary stays.
+/// bodies ([Recalling.whole]), its imports and what its constants read ([Recalling.inputs]), and what those that it
+/// sees learned of where views lie. Where a call can hand over one place twice, the walk that makes a summary reads the
+/// body of what is called. [Recalling.put_joined] adds those bodies even where the imported stamp leaves them out.
 ///
 /// **What is kept** is what each function says it does with memory, and what the module learned of where views lie. Of
 /// the rest, which costs little, nothing is kept: it is worked out each time. Nothing is kept of a module of which
@@ -26,7 +24,6 @@ import Modules
 import Pens
 import Recalling
 import Said
-import Subjects
 import Summaries
 import Supplies
 import Types
@@ -39,10 +36,9 @@ const form: u32 = 1
 /// What the key of the summaries of a module is made of beside the module itself.
 export struct Rests {
   compiler: [u8] = ""
-  imported: [u8] = ""        /// The stamps of the modules that it names,
+  inputs: [u8] = ""          /// What its constants and imports contribute ([Recalling.inputs]),
   texts: [Recalling.Text] = []  /// and where the texts of those that it sees stand.
   lies: [Summaries.Lies] = []
-  beside: [Subjects.Beside] = []
   effort: Effort.Effort = Effort.Effort()
 }
 
@@ -54,19 +50,13 @@ export positional fn key(c: &Writing.Writer, node: u32, of: Rests) -> [u8] {
   let _ = p.word(form)
   let _ = p.long_text(of.compiler)
   Effort.write_marks(&p, of.effort)
-  let _ = p.long_text(of.imported)
+  let _ = p.long_text(of.inputs)
   let bodies = stack(Lists.List(u8))
   if not Recalling.put_joined(&c, &c.s.work, &bodies, &stack(Recalling.Joins), 0, c.s.m.functions.count, of.texts) {
     return ""
   }
   let _ = p.long_text(bodies.used())
   let _ = p.long_text(Recalling.whole(&c, node))
-  let _ = p.word(u32(min(length(of.beside), greatest(u32))))
-  for one in of.beside {
-    let _ = p.long_text(one.name)
-    let _ = p.flag(one.is_there)
-    let _ = p.long_text(Recalling.hashed(&c, one.text))
-  }
   let said = stack(Lists.List([u8]))
   let read = stack(Recalling.Read)
   read.room.open(&c.s.work.from)
@@ -74,14 +64,29 @@ export positional fn key(c: &Writing.Writer, node: u32, of: Rests) -> [u8] {
   c.s.work.sort(items = &said.used(), less = (a, b) { Views.is_less(a = a, b = b) })
   let _ = p.word(said.count)
   for one in said.used() { let _ = p.long_text(one) }
-  return if p.is_whole() then Recalling.hashed(&c, p.text.used()) else ""
+  return if p.is_whole() and not c.s.work.short and not read.room.short and not c.s.kept.short
+      then Recalling.hashed(&c, p.text.used())
+      else ""
 }
 
 positional fn lie_said(c: &Writing.Writer, r: &Recalling.Read, one: Summaries.Lies) -> [u8] {
   let p = stack(Pens.Pen)
   p.write(&c.s.work.from)
   put_lie(&c, &r, &p, one)
+  if not p.is_whole() { c.s.work.mark_short() }
   return p.text.used()
+}
+
+example {
+  let c = stack(Writing.Writer)
+  c.s.desk.types = stack([Types.Table; 1])
+  let work = stack(Arenas.Arena)
+  work.over(stack([u8; 1]))
+  c.s.work.open(&work.source)
+  let read = stack(Recalling.Read)
+  read.room.open(&work.source)
+  let _ = lie_said(&c, &read, Summaries.Lies())
+  c.s.work.short
 }
 
 positional fn put_lie(c: &Writing.Writer, r: &Recalling.Read, p: &Pens.Pen, one: Summaries.Lies) {
@@ -179,7 +184,7 @@ export positional fn keep(
   read.room.open(&c.s.work.from)
   let _ = p.word(u32(min(length(learned), greatest(u32))))
   for one in learned { put_lie(&c, &read, &p, one) }
-  if not p.is_whole() { return }
+  if not p.is_whole() or read.room.short or c.s.kept.short or c.s.work.short or m.stops != 0 { return }
   Crews.take(turn)
   cache.put(name, p.text.used())
   Crews.give_up(turn)
@@ -219,41 +224,83 @@ export positional fn find(
   let read = stack(Recalling.Read)
   read.room.open(&c.s.work.from)
   let learned = stack(Lists.List(Summaries.Lies))
-  for _ in 0..p.word(0) {
+  let count = p.word(0)
+  var past: u32 = 0
+  if count != 0 {
+    let types = &c.s.desk.types[0] else { return [] }
+    past = types.published()
+  }
+  for _ in 0..count {
     let home = p.long_text("")
     let own = p.long_text("")
     let digest = p.digest("")
-    let how = p.byte(0)
+    let how = Summaries.How(p.byte(0)) else { return [] }
     var view: u128 = p.long(0)
     view = view | (u128(p.long(0)) << 64)
     var source: u128 = p.long(0)
     source = source | (u128(p.long(0)) << 64)
-    if not p.is_whole() or how > u32(u8(Summaries.How.copy)) { return [] }
-    let type = type_of(&c, &read, home, own, digest) else { return [] }
-    c.s.kept.push(
-      &learned,
-      Summaries.Lies(
-        type = type,
-        how = if how == 0 then .taken else if how == 1 then .shows else .copy,
-        view = view,
-        source = source,
-      ),
-    )
+    if not p.is_whole() { return [] }
+    let type = type_of(&c, &read, past, home, own, digest) else { return [] }
+    c.s.kept.push(&learned, Summaries.Lies(type = type, how = how, view = view, source = source))
   }
-  if not p.is_whole() or c.s.kept.short or c.s.work.short { return [] }
+  if not p.is_whole() or length(p.bytes.rest) != 0 or read.room.short or c.s.kept.short or c.s.work.short { return [] }
   for one in learned.used() { lies.note(&c.s.kept, one) }
   let found: &[Auditing.Found] = c.s.kept.zeros(1)
   found[0] = Auditing.Found(says = says) else { return [] }
   return found
 }
 
+example {
+  let cache = stack(BuildCaches.Cache)
+  cache.over(stack([u8; 8192]))
+  cache.begin("summary")
+  let c = stack(Writing.Writer)
+  let tables = stack([Types.Table; 1])
+  c.s.desk.types = &tables
+  let row = Types.Row(is = Types.Type())
+  tables[0].rows = Lists.List(memory = stack([row, row]), count = 2)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  c.s.kept.open(&arena.source)
+  c.s.work.open(&arena.source)
+  let name = Recalling.hashed(&c, "kin")
+  let one = Summaries.Lies(type = 1, how = .kin, view = 4, source = 3)
+  keep(&c, &cache, name, stack([one]), Crews.Turn())
+  let lies = stack(Summaries.Shapes)
+  let extra = Recalling.hashed(&c, "extra")
+  cache.put(extra, c.s.work.joined([cache.find(name), "x"]))
+  length(find(&c, &cache, extra, &lies, Crews.Turn())) == 0 and lies.count_of() == 0
+  length(find(&c, &cache, name, &lies, Crews.Turn())) == 1
+  lies.count_of() == 1 and lies.row(1) == one
+}
+
 // The type [name] of the module [home] that has the digest [digest], if the process has it.
-positional fn type_of(c: &Writing.Writer, r: &Recalling.Read, home: [u8], name: [u8], digest: [u8]) -> u32? {
+positional fn type_of(c: &Writing.Writer, r: &Recalling.Read, past: u32, home: [u8], name: [u8], digest: [u8]) -> u32? {
   let t = &c.s.desk.types[0] else { return none }
-  for k in 1..max(t.rows.count, 1) {
+  for k in 1..max(past, 1) {
     let is = t.row(k).is
     if t.run(is.name) != name or t.run(is.home) != home { continue }
     if Recalling.type_digest(&t, &r, k) == digest { return k }
   }
   return none
+}
+
+// A row entered by another thread after the lookup began cannot be part of the search.
+example {
+  let c = stack(Writing.Writer)
+  let tables = stack([Types.Table; 1])
+  c.s.desk.types = &tables
+  let t = &tables[0]
+  let row = Types.Row(is = Types.Type())
+  t.rows = Lists.List(memory = stack([row, row]), count = 1)
+  let past = t.published()
+  Lists.push(to = &t.rows, item = row)
+  let read = stack(Recalling.Read)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  read.room.open(&arena.source)
+  let key = Recalling.type_digest(&t, &read, 1)
+  length(key) == Pens.digest_bytes
+  type_of(&c, &read, past, "", "", key) == none
+  type_of(&c, &read, t.published(), "", "", key) == 1
 }

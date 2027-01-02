@@ -80,24 +80,35 @@ export struct Ran { home: u32 = nowhere function: u32 = nowhere }
 /// Where the text of a module stands: its node [node] of [tree], or nothing for a module that this one does not see.
 export struct Text { tree: &[Grammar.Tree] = [] node: u32 = 0 }
 
-/// The stamp of the module that [c] has read, whose node is [node]. [imported] has the stamps of the modules that it
-/// imports, one behind the other, [compiler] names the build, and [ran] has all functions that its constants could
-/// reach, each itself and not only by who calls it. [texts] has the text of each module by its number. Nothing where a
-/// text is missing: then no result of this module is kept, nor of one that imports it.
-export positional fn stamp(
+/// What both the summaries and the stamp depend on besides the module's own text. A constant can choose an element
+/// whose memory a function returns. Its value can change with a file or with a body left out of an imported stamp.
+/// Without the text of every function it could run there is no key.
+export positional fn inputs(
   c: &Writing.Writer,
-  node: u32,
   imported: [u8],
-  compiler: [u8],
   ran: [Ran],
   texts: [Text],
+  beside: [Subjects.Beside],
 ) -> [u8] {
+  let room = &c.s.work
+  let all = stack(Lists.List(u8))
+  put_text(&room, &all, imported)
+  if not put_ran(&c, &room, &all, ran, texts) { return "" }
+  for one in beside {
+    put_text(&room, &all, one.name)
+    room.push(&all, if one.is_there then 1 else 0)
+    digest(&room, &all, one.text)
+  }
+  return if room.short or c.s.kept.short then "" else all.used()
+}
+
+/// The stamp of the module at [node], with [inputs] from its imports and constants, and [compiler] naming the build.
+export positional fn stamp(c: &Writing.Writer, node: u32, inputs: [u8], compiler: [u8]) -> [u8] {
   // All but the stamp itself goes with the item under way: it is as much as the module and all that its summaries say.
   let room = &c.s.work
   let all = stack(Lists.List(u8))
   room.push_all(&all, compiler)
-  room.push_all(&all, imported)
-  if not put_ran(&c, &room, &all, ran, texts) { return "" }
+  room.push_all(&all, inputs)
   // The tokens of the module, around the bodies that nothing outside of them hangs on. Those that a constant ran are
   // in [put_ran].
   let bodies = stack(Lists.List(u32))
@@ -133,9 +144,22 @@ export positional fn stamp(
     for n in 0..rows.count { put_kept(&room, &said, Modules.sentence(rows, n)) }
   }
   digest(&room, &all, said.used())
+  if room.short or read.room.short or c.s.kept.short or c.s.m.stops != 0 { return "" }
   let made = stack(Lists.List(u8))
   digest(&c.s.kept, &made, all.used())
   return made.used()
+}
+
+// The digest of the part that fit is not the stamp.
+example {
+  let c = stack(Writing.Writer)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  c.s.kept.open(&arena.source)
+  let work = stack(Arenas.Arena)
+  work.over(stack([u8; 1]))
+  c.s.work.open(&work.source)
+  stamp(&c, 0, "inputs", "compiler") == "" and c.s.work.short
 }
 
 // Puts behind [to] the texts of the functions [ran], with their bodies and each with the name of its module, in an order
@@ -828,20 +852,32 @@ positional fn put_body(c: &Writing.Writer, r: &Read, to: &Lists.List(u8), f: Mod
   }
 }
 
+const proof_end: u64 = 2u64 << 32
+
+const cut_bits: u64 = 0x100 | 0x200 | 0x400
+
 /// Keeps under [name], the [key] of the function [at], what its walk left behind: how often its loops turn, and the
 /// calls that it noted in [Writing.Writer.loose] from [from] on.
 export positional fn keep_proof(c: &Writing.Writer, cache: &BuildCaches.Cache, name: [u8], at: u32, from: u32) {
   let f = c.s.m.functions.get(at) else { return }
-  if length(name) == 0 { return }
+  if length(name) == 0
+      or c.s.m.stops != 0
+      or c.s.book.supply.short
+      or c.work.short
+      or c.s.work.short
+      or c.s.code.short
+      or c.s.desk.room.short {
+    return
+  }
   let made = stack(Lists.List(u8))
   let steps = f.code.steps
   for k in 0..steps.count {
-    let step = c.s.m.core.steps.used()[u64(steps.at) + k] else { break }
+    let step = c.s.m.core.steps.used()[u64(steps.at) + k] else { return }
     if step.op == .loop { put(&c.s.kept, &made, step.other) }
     // What cards may do differently is noted in the step and nowhere else, so such a function is proved each time.
     if (step.op == .divide or step.op == .remainder) and step.sort != 0 { return }
   }
-  let noted = c.loose.used()[u64(from)..] else []
+  let noted = c.loose.used()[u64(from)..] else { return }
   // Above the step stand a 1, which says that a call follows, and the limits that the search for its depth stopped at.
   for one in noted {
     var tag: u32 = 1
@@ -851,8 +887,8 @@ export positional fn keep_proof(c: &Writing.Writer, cache: &BuildCaches.Cache, n
     put(&c.s.kept, &made, Integers.u64_of(high = tag, low = one.step))
   }
   // A result with nothing in it is still one.
-  put(&c.s.kept, &made, 2u64 << 32)
-  cache.put(name, made.used())
+  put(&c.s.kept, &made, proof_end)
+  if not c.s.kept.short { cache.put(name, made.used()) }
 }
 
 /// Does what the walk of the function [at], whose [key] is [name], would leave behind, if the store has that. Returns
@@ -862,29 +898,77 @@ export positional fn proof(c: &Writing.Writer, cache: &BuildCaches.Cache, name: 
   if cache.verifies or length(name) == 0 { return false }
   let f = c.s.m.functions.get(at) else { return false }
   let had = cache.find(name)
-  if length(had) == 0 { return false }
+  // Validate the complete record before replacing even the first loop bound.
+  let end = length(had) - 8 else { return false }
+  if end % 8 != 0 or Views.read_number(had, end, 8, 0u64) != proof_end { return false }
   let steps = f.code.steps
-  var from: u32 = 0
+  let body = steps.view(c.s.m.core.steps.used()) else { return false }
+  let loops = count(for step in body where step.op == .loop)
+  if loops > end / 8 { return false }
+  for k in 0..end / 8 {
+    let word = Views.read_number(had, k * 8, 8, 0u64)
+    let tag = word >> 32
+    if k < loops {
+      if tag != 0 { return false }
+    } else if tag & ~cut_bits != 1 or (word & greatest(u32)) >= steps.count {
+      return false
+    }
+  }
+  c.s.kept.reserve(&c.loose, u64(c.loose.count) + end / 8 - loops)
+  if c.s.kept.short { return false }
+  var from: u64 = 0
   for k in 0..steps.count {
     let nth = u64(steps.at) + k
     let step = c.s.m.core.steps.used()[nth] else { break }
     if step.op != .loop { continue }
     let turns: u64 = Views.read_number(had, from, 8, 0u64)
     if let own = &c.s.m.core.steps.used()[nth] { own.other = wrap(u32(turns & 0xFFFFFFFF)) }
-    from = (from + 8)
+    from = from + 8
   }
-  while u64(from) + 8 <= length(had) bound nowhere {
+  while from < end bound nowhere {
     let one: u64 = Views.read_number(had, from, 8, 0u64)
     let tag = one >> 32
-    if tag & 0xFF != 1 { break }
     var cuts: Proven.Cuts = .none
     if tag & 0x100 != 0 { cuts = cuts | .joined }
     if tag & 0x200 != 0 { cuts = cuts | .spent }
     if tag & 0x400 != 0 { cuts = cuts | .choices }
     c.s.kept.push(&c.loose, Writing.Loose(function = at, step = wrap(u32(one & 0xFFFFFFFF)), cuts = cuts))
-    from = (from + 8)
+    from = from + 8
   }
-  return true
+  return not c.s.kept.short
+}
+
+// A proof cut behind a loop count must leave the loop alone. A shortage when saving the same proof must leave no entry.
+example {
+  let cache = stack(BuildCaches.Cache)
+  cache.over(stack([u8; 8192]))
+  cache.begin("proof")
+  let c = stack(Writing.Writer)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  c.s.kept.open(&arena.source)
+  let f = Modules.Function(code = Core.Code(steps = Spans.Span(count = 1)))
+  let steps = stack([Core.Step(op = .loop, other = 17)])
+  c.s.m.functions = Lists.List(memory = stack([f]), count = 1)
+  c.s.m.core.steps = Lists.List(memory = steps, count = 1)
+  let name = hashed(&c, "whole")
+  keep_proof(&c, &cache, name, 0, 0)
+  let bytes = cache.find(name)
+  length(bytes) == 16
+  steps[0].other = 5
+  let cut = hashed(&c, "cut")
+  cache.put(cut, bytes[0..8])
+  not proof(&c, &cache, cut, 0) and steps[0].other == 5
+  proof(&c, &cache, name, 0) and steps[0].other == 17
+  let short = hashed(&c, "short")
+  let before = cache.made
+  c.s.m.stops = 1
+  keep_proof(&c, &cache, short, 0, 0)
+  cache.made == before
+  c.s.m.stops = 0
+  c.s.kept.mark_short()
+  keep_proof(&c, &cache, short, 0, 0)
+  cache.made == before
 }
 
 // A run has a different number in another process. Its length and the digests of the types identify it there too.

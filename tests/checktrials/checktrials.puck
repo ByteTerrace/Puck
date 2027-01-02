@@ -2025,6 +2025,8 @@ positional fn try_joined_beside(r: &Run) {
   write(&r, "beside/lower.puck", plain)
   let words = stack([
     "link",
+    "--cores",
+    "4",
     above[0],
     above[1],
     below,
@@ -2039,10 +2041,16 @@ positional fn try_joined_beside(r: &Run) {
   ])
   let is_known: [u8] = "\"name\":\"Middle\",\"args\":{\"kept\":true}"
   says(&r, "a module that hands a place over twice is linked", words, true, "")
-  hold(&r, "  and nothing was known of it", not has(text_of(&r, "beside/trace.json"), is_known), "")
+  let first = text_of(&r, "beside/trace.json")
+  hold(&r, "  and nothing was known of it", first != "" and not Texts.contains(text = first, part = is_known), first)
   write(&r, "beside/lower.puck", edited(&r, plain, "n & 3", "n & 7"))
   says(&r, "  and again with another body beside the one that it reads", words, true, "")
-  hold(&r, "  and then its summaries are known", has(text_of(&r, "beside/trace.json"), is_known), "")
+  hold(
+    &r,
+    "  and then its summaries are known",
+    Texts.contains(text = text_of(&r, "beside/trace.json"), part = is_known),
+    "",
+  )
 }
 
 const joined_deep: [u8] = """
@@ -2159,7 +2167,9 @@ positional fn try_joined_through(r: &Run) {
   write(&r, "through/top.puck", joined_top)
   write(&r, "through/middle.puck", joined_between)
   write(&r, "through/lower.puck", joined_below)
-  let words = stack(["link", above, between, below, "--platform", system, "--out-file", out, "--cache-at", kept])
+  let words = stack([
+    "link", "--cores", "4", above, between, below, "--platform", system, "--out-file", out, "--cache-at", kept
+  ])
   says(&r, "a place that a module between hands over twice is linked", words, true, "")
   let late = edited(&r, edited(&r, joined_below, "  let had = p.x\n", ""), "return had", "return p.x")
   write(&r, "through/lower.puck", late)
@@ -2167,8 +2177,44 @@ positional fn try_joined_through(r: &Run) {
   let is_told = warm.code != 0 and Texts.contains(text = warm.text, part = "error E019")
   hold(&r, "  and refused once the lowest reads it behind what it puts there", is_told, warm.text)
   let anew = path(&r, "through/anew")
-  let cold = said_of(&r, ["link", above, between, below, "--platform", system, "--out-file", out, "--cache-at", anew])
+  let cold = said_of(
+    &r,
+    ["link", "--cores", "1", above, between, below, "--platform", system, "--out-file", out, "--cache-at", anew],
+  )
   hold(&r, "  in the words of a link with nothing cached", cold.code == warm.code and cold.text == warm.text, cold.text)
+  // Only the body that supplies the constant changes. That constant selects whose memory the middle function gives.
+  let choice: [u8] = "export fn pick() -> u32 in 0..2 { return 0 }\n"
+  let early = r.program.room.joined([joined_below, choice])
+  write(&r, "through/lower.puck", early)
+  write(
+    &r,
+    "through/middle.puck",
+    """
+    module Middle
+    import Arenas
+    import Lower
+    const pick: u32 = Lower.pick()
+    export fn both(p: &Lower.Pair, a: &Arenas.Arena) -> [u8] {
+      let own = alloc([u8; 4], &a.source) else { return "" }
+      let views = stack([p.x, own])
+      return views[pick]
+    }
+
+    """,
+  )
+  says(&r, "a constant selects the caller's view", words, true, "")
+  write(&r, "through/lower.puck", edited(&r, early, "return 0 }", "return 1 }"))
+  says(&r, "  and then selects the released view", words, false, "error E019")
+  says(
+    &r,
+    "  also with the summaries made anew",
+    [
+      "link", "--cores", "1", above, between, below, "--platform", system, "--out-file", out, "--cache-at", anew,
+      "--cache-verify"
+    ],
+    false,
+    "error E019",
+  )
 }
 // A caller whose text stays while what its callee says changes, so that the proof of before must not be taken, and one
 // into which the callee is written, so that the code of before must not be.

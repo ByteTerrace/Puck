@@ -70,8 +70,7 @@ export positional fn close(p: &Provers) {
 
 /// Tells as a fault of the compiler that the proof of the function with the name [name], or of the code of a constant
 /// for 0, went back and did not find all as it had left it ([Prover.took_difference]).
-export positional fn differed(c: &Writing.Writer, name: u32) {
-  c.differed = name
+positional fn differed(c: &Writing.Writer, name: u32) {
   let why = if name == 0 then "the proof of a constant did not find all as it was behind a step back"
       else c.work.joined(["the proof of `", c.s.text(name), "` did not find all as it was behind a step back"])
   c.s.stop(c.s.node, why)
