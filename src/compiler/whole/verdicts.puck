@@ -77,10 +77,10 @@ import Views
 const file: [u8] = "/verdicts"
 
 // What a result says, and how: another way to make one gets another number.
-const facts_form: u32 = 5
-const lies_form: u32 = 1
+const facts_form: u32 = 7
+const lies_form: u32 = 2
 const before_form: u32 = 1
-const stamp_form: u32 = 4
+const stamp_form: u32 = 5
 const verdict_form: u32 = 1
 
 /// How many blocks of each sort a source has.
@@ -134,6 +134,8 @@ export struct Book {
   by_links: &[Spans.Span]        // and by the links in its comments.
   relied: Lists.List(u32)        // Those that the language calls by itself,
   plans: Lists.List(u32)         // and those with a world or a node.
+  choosers: Lists.List(u32)      // Those with a target, a program or a binding ([SourceFacts.Facts.choices]),
+  chosen: Lists.List(u32)        // and what every source can use by these ([SourceFacts.Facts.settings]).
   parts: &[Part]                 // What a stamp has of each source.
   stamps: &[[u8]]
   bare_stamps: &[[u8]]           // The same without the comments of the source itself ([comments_hold]).
@@ -332,6 +334,7 @@ positional fn reach(m: &Shell.Shell, v: &Book, at: u32) -> &[bool] {
   let marks: &[bool] = m.room.zeros(length(v.sources))
   marks[at] = true else { return marks }
   mark(v.relied.used(), marks)
+  mark(v.chosen.used(), marks)
   mark((v.by_tests[at] else Spans.Span()).view(v.ways.used()) else [], marks)
   if is_plan(&v, at) { mark(v.plans.used(), marks) }
   spread(&m, &v, marks)
@@ -390,6 +393,17 @@ positional fn put_all(m: &Shell.Shell, v: &Book, p: &Pens.Pen, marks: [bool], he
   for one in all.used() { let _ = p.digest(one) }
 }
 
+// Puts what all sources choose with [p], in an order that does not hang on that of the command. What is bound reaches a
+// source only through the interface, and that leads to all who implement it. So the text of a binding counts for every
+// source, and what it binds does not.
+positional fn put_choices(m: &Shell.Shell, v: &Book, p: &Pens.Pen) {
+  let all = stack(Lists.List([u8]))
+  for k in v.choosers.used() { m.room.push(&all, (v.facts[k] else SourceFacts.Facts()).choices) }
+  m.room.sort(items = &all.used(), less = (a, b) { Views.is_less(a = a, b = b) })
+  let _ = p.word(all.count)
+  for one in all.used() { let _ = p.digest(one) }
+}
+
 // The stamp of the source [at], whose check can look into [marks], or nothing without memory. With [is_bare] nothing in
 // it is of the comments and the blanks of the source itself.
 positional fn stamp(m: &Shell.Shell, v: &Book, at: u32, marks: [bool], is_bare: bool) -> [u8] {
@@ -404,6 +418,7 @@ positional fn stamp(m: &Shell.Shell, v: &Book, at: u32, marks: [bool], is_bare: 
   let facts = v.facts[at] else SourceFacts.Facts()
   let _ = p.digest(if is_bare then facts.tokens else CacheDigests.digest(&m.room, one.text))
   put_bare(&v, &p, (v.facts[at] else SourceFacts.Facts()).bare_tests)
+  put_choices(&m, &v, &p)
   put_all(&m, &v, &p, marks, false)
   // A link leads to a declaration, and through its type to one of another module.
   let linked: &[bool] = m.room.zeros(length(v.sources))
@@ -431,6 +446,7 @@ positional fn lie_key(m: &Shell.Shell, v: &Book, at: u32) -> [u8] {
   let marks: &[bool] = m.room.zeros(length(v.sources))
   mark(stack([at]), marks)
   mark(v.relied.used(), marks)
+  mark(v.chosen.used(), marks)
   spread(&m, &v, marks)
   let p = stack(Pens.Pen)
   p.write(&m.room.from)
@@ -438,6 +454,7 @@ positional fn lie_key(m: &Shell.Shell, v: &Book, at: u32) -> [u8] {
   let _ = p.word(lies_form)
   let _ = p.digest(v.front)
   let _ = p.digest(part(&m, &v, at, false))
+  put_choices(&m, &v, &p)
   put_all(&m, &v, &p, marks, false)
   let made = if p.is_whole() and not m.lacks() then CacheDigests.digest(&m.room, p.text.used()) else ""
   v.lie_keys[at] = made else { return "" }
@@ -509,6 +526,7 @@ positional fn from_outside(m: &Shell.Shell, v: &Book, marks: [bool], taken: [boo
 positional fn taken_in(m: &Shell.Shell, v: &Book) -> &[bool] {
   let taken: &[bool] = m.room.zeros(length(v.sources))
   mark(v.relied.used(), taken)
+  mark(v.choosers.used(), taken)
   for at in 0..count_of(&v) {
     let one = v.sources[at] else { break }
     if not one.is_asked { continue }
@@ -525,6 +543,7 @@ positional fn taken_in(m: &Shell.Shell, v: &Book) -> &[bool] {
 export positional fn reach_all(m: &Shell.Shell, v: &Book, names: [[u8]], has_tests: bool) {
   var has_plan = false
   mark(v.relied.used(), v.reached)
+  mark(v.choosers.used(), v.reached)
   for name in names {
     let run = v.names.find(name) else { continue }
     for home in homes_of(&v, run) { v.reached[home.source] = true else { continue } }
@@ -620,7 +639,7 @@ positional fn connect(m: &Shell.Shell, v: &Book) {
       }
     }
     if is_plan(&v, k) { m.room.push(&v.plans, k) }
-    if (v.facts[k] else SourceFacts.Facts()).configures { m.room.push(&v.relied, k) }
+    if (v.facts[k] else SourceFacts.Facts()).choices != "" { m.room.push(&v.choosers, k) }
   }
   m.room.sort(items = &v.homes.used(), less = (a, b) {
     Interners.order_of(a.name) < Interners.order_of(b.name) or (a.name == b.name and a.source < b.source)
@@ -630,6 +649,10 @@ positional fn connect(m: &Shell.Shell, v: &Book) {
     v.by_code[k] = led_to(&m, &v, facts.names, k) else { break }
     v.by_tests[k] = led_to(&m, &v, facts.tests, k) else { break }
     v.by_links[k] = led_to(&m, &v, facts.links, k) else { break }
+    for name in facts.settings {
+      let run = v.names.find(name) else { continue }
+      for home in homes_of(&v, run) { if home.source != k { m.room.push(&v.chosen, home.source) } }
+    }
   }
   for nth in 0..Sourcing.relied_count {
     let run = v.names.find(Sourcing.relied(nth)) else { continue }
@@ -812,13 +835,16 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
     v.how[at] = how else { break }
   }
   if v.left == 0 { return }
+  // A choice in any of these decides for every source, so each is read, with what it leads to.
+  mark(v.choosers.used(), v.reached)
   // All that the code of what is reached leads to is reached with it.
   spread(&m, &v, v.reached)
   // What the others learned of the types of these counts here too. The store has it, so nobody reads them for it: each
-  // leads to much that nothing here asks for. One that learned only of other types says nothing that the key of a verdict
+  // leads to much that nothing here asks for. That one is reached does not say that somebody reads its code: what only a
+  // binding leads to is there for its name. One that learned only of other types says nothing that the key of a verdict
   // here has ([from_outside]).
   for at in 0..count {
-    let is_outside = (taken[at] else false) and not (v.reached[at] else true)
+    let is_outside = (taken[at] else false) and how_of(&v, at) != .asked
     let learned = v.lies[at] else Learned()
     v.taught[at] = is_outside and any(for one in learned.all { is_of(&v, one, v.reached) }) else { break }
   }
@@ -1038,7 +1064,7 @@ export positional fn hand_over(m: &Shell.Shell, v: &Book, h: &Making.Making) {
     let one = v.sources[at] else { break }
     let is_reached = v.reached[at] else false
     if is_reached {
-      Examining.add_read(&m, &h, one.path, one.text, v.trees[at] else 0, how_of(&v, at) == .asked)
+      Examining.add_read(&m, &h, one.path, one.text, v.trees[at] else 0, how_of(&v, at) == .asked, one.is_asked)
       v.trees[at] = 0 else { break }
     } else {
       for page in (v.facts[at] else SourceFacts.Facts()).pages {
