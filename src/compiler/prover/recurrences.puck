@@ -61,6 +61,9 @@ export const patient: u32 = 4
 const most_moving: u32 = 24
 const most_guesses: u32 = 24
 
+// Up to so many numbers, each pair gets a guess although nothing compares the two. It is a choice.
+const most_alike: u32 = 6
+
 // So many sums are asked for each fact more whether a guess holds again. Nobody wrote the guess, and nearly all that
 // hold are found by the ranges or by one fact.
 const asked_of_a_turn: u32 = 120
@@ -282,11 +285,16 @@ export positional fn begins_anew(k: &Proof.Knowledge, found: Proof.Found, over: 
 // begin at the row [first], and its guesses at [from].
 export positional fn guesses(k: &Proof.Knowledge, at: u32, end: u32, own: Core.Step, from: u32, first: u32) {
   if k.moving.count == first { return }
-  // Few numbers can count alike, whether something compares them or not.
-  if k.moving.count - first <= 6 {
+  // Few numbers can count alike, whether something compares them or not. The limit counts the variables of the step
+  // apart from the numbers in memory. Otherwise, knowing more memory removes a guess between two variables, and a proof
+  // that needs it fails.
+  let is_few = k.moving.count - first <= most_alike
+  let variables = count(for x in first..k.moving.count where is_variable(&k, x))
+  if variables <= most_alike {
     for x in first..k.moving.count {
       for y in first..k.moving.count {
         if x == y or not is_counted(&k, x) or not is_counted(&k, y) { continue }
+        if not is_few and not (is_variable(&k, x) and is_variable(&k, y)) { continue }
         guess_at(&k, from, stack([
             Relations.Term(atom = x | from_moving, times = 1),
             Relations.Term(atom = y | from_moving, times = -1)
@@ -412,6 +420,12 @@ positional fn carried_as(k: &Proof.Knowledge, own: Core.Step, v: u32) -> u32 {
     region = (k.body.regions[region] else Core.Region()).beside
   }
   return nowhere
+}
+
+// Whether the number [nth] that goes on is a value that the step carries, and not a number in memory.
+positional fn is_variable(k: &Proof.Knowledge, nth: u32) -> bool {
+  let one = k.moving.get(nth) else { return false }
+  return one.spot == nowhere
 }
 
 // Whether the number [nth] that goes on is a whole one, and no truth value.
