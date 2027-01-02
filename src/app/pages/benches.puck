@@ -18,6 +18,7 @@ import Paths
 import Requests
 import Screens
 import Servers
+import Services
 import Lists
 import Shelves
 import Sorts
@@ -35,6 +36,7 @@ import Supplies
 import SystemErrors
 import Texts
 import Utf8
+import WorldFolders
 
 /// The parts that the page and the editor in it can have.
 export const shop_parts: u32 = SiteWorkshop.most_parts
@@ -46,6 +48,10 @@ const rest: i64 = 350
 // How long after the last key an edit has the compiler begin anew, where it does not run.
 const late: i64 = 300
 const most_marked: u32 = 256
+// The most bytes of a file that somebody gives a world.
+const most_given: u64 = 1 << 30
+// The most bytes of a file that the app saves among the files of the user.
+const most_saved: u64 = 1 << 28
 
 /// Who has the keys.
 export enum Ears: u8 { shop = 0 editor = 1 world = 2 }
@@ -923,7 +929,7 @@ positional fn told(b: &Bench, now: i64) {
 positional fn each_original(b: &Bench, room: &Supplies.Supply, does: fn(path: [u8], bytes: [u8])) {
   let folder = folder_of(&b, b.name.shown())
   if Shelves.place_of(b.plays.shown(), b.name.shown()) == none {
-    let _ = BenchFiles.begin_was(b.home.shown(), folder, &room, stack(SystemErrors.Failure))
+    let _ = WorldFolders.begin_was(b.home.shown(), folder, &room, stack(SystemErrors.Failure))
     BenchFiles.each_was(b.home.shown(), folder, &room, (path, bytes) { does(path = path, bytes = bytes) })
     return
   }
@@ -1093,8 +1099,11 @@ positional fn fill_data(b: &Bench, is_first: bool) {
       if key == "" { continue }
       let path = room.joined([objects, line.rest])
       let why = stack(SystemErrors.Failure)
-      let saved = if line.rest == "" then "" else (FileSystem.read(path, BenchFiles.most_bytes, &room, &why) else "")
-      let has = SiteData.Saved(bytes = length(saved), saved = if length(saved) <= 64 then saved else "")
+      let seen = stack(Services.Seen)
+      let size: u64 = if line.rest != "" and FileSystem.look_at(path, true, &seen, &why) then seen.size else 0
+      // Only a few words are shown, so a store of any size is not read.
+      let saved = if size == 0 or size > 64 then "" else (FileSystem.read(path, 64, &room, &why) else "")
+      let has = SiteData.Saved(bytes = size, saved = saved)
       let _ = SiteData.hear_row(&data, key, has, line.rest != "")
     }
   })
@@ -1145,12 +1154,15 @@ positional fn take_look(b: &Bench, path: [u8]) {
       let n: u32 = sat(b.chooses - 1)
       b.chooses = 0
       let why = stack(SystemErrors.Failure)
-      let bytes = FileSystem.read(path, BenchFiles.most_bytes, &room, &why) else ""
-      if bytes != "" and FileSystem.write(given_path(&b, n, &room), bytes, .stored, FileSystem.How(), &why) {
+      let to = given_path(&b, n, &room)
+      let seen = stack(Services.Seen)
+      let is_copied = FileSystem.copy(path, to, most_given, .stored, FileSystem.How(), &room, &why)
+          and FileSystem.look_at(to, true, &seen, &why)
+      if is_copied and seen.size > 0 {
         if n == SiteData.most_rows {
           SiteWorkshop.hear_given(model = &b.model, name = Paths.name_of(path))
         } else {
-          SiteData.hear_picked(&b.model.data, n, Paths.name_of(path), length(bytes))
+          SiteData.hear_picked(&b.model.data, n, Paths.name_of(path), seen.size)
         }
       } else {
         tell_missing(&b, "That file could not be read.")
@@ -1360,14 +1372,12 @@ positional fn do_step(
       go(&b, file, now)
     }
     names {
-      if not BenchFiles.move_world(home, name, text, &room, &why) { return false }
+      if not WorldFolders.move_world(home, name, text, &room, &why) { return false }
       tell_worlds(&b, &room)
       go(&b, text, now)
     }
     deletes {
-      if not BenchFiles.keep_back(home, name, &room, &why) or not BenchFiles.drop_world(home, name, &room, &why) {
-        return false
-      }
+      if not WorldFolders.take_away(home, name, &room, &why) { return false }
       let gone = stack(Parts.Written(64))
       gone.set(name)
       tell_worlds(&b, &room)
@@ -1376,14 +1386,15 @@ positional fn do_step(
       tell_back(&b, room.joined(["Deleted the world ", gone.shown(), "."]), true)
     }
     restores {
-      if not BenchFiles.keep_back(home, folder, &room, &why) or not BenchFiles.drop_world(home, folder, &room, &why) {
-        return false
-      }
+      if not WorldFolders.take_away(home, folder, &room, &why) { return false }
       let front = room.joined(["/worlds/", folder, "/"])
       let is_laid = Shelves.each(all = worlds, does = (path, bytes) {
         not Texts.starts_with(text = path, front = front) or BenchFiles.write_tree(home, path, bytes, &room, &why)
       })
-      if not is_laid { return false }
+      if not is_laid {
+        let _ = WorldFolders.bring_back(home, folder, &room, stack(SystemErrors.Failure))
+        return false
+      }
       let back = room.joined([folder])
       tell_worlds(&b, &room)
       go(&b, room.joined([name]), now)

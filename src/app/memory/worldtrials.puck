@@ -1,0 +1,104 @@
+/// Examples of what the app does with the folders of its worlds, over a disk of memory ([MemoryDisk.World]), where each
+/// call can be refused.
+module WorldTrials
+import Arenas
+import FileSystem
+import MemoryDisk
+import MemoryStartup
+import Supplies
+import SystemErrors
+import Texts
+import WorldFolders
+
+// A disk with room for the paths and the texts of an example. Begin it with [begin].
+struct Bench {
+  world: MemoryDisk.World
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  home: [u8]
+  why: SystemErrors.Failure
+}
+
+const room_bytes: u32 = 1 << 18
+
+positional fn begin(b: &Bench, memory: &[u8]) {
+  b.arena.over(memory)
+  b.room.open(&b.arena.source)
+  b.home = MemoryDisk.begin(&b.world)
+}
+
+positional fn at(b: &Bench, path: [u8]) -> [u8] { return b.room.joined([b.home, path]) }
+
+positional fn put(b: &Bench, path: [u8], bytes: [u8]) -> bool {
+  let to = at(&b, path)
+  let cut = Texts.last_position(to, '/') else { return false }
+  return FileSystem.create_folders(to[0..cut], .visible, &b.why)
+      and FileSystem.write(to, bytes, .visible, FileSystem.How(), &b.why)
+}
+
+positional fn has(b: &Bench, path: [u8], bytes: [u8]) -> bool {
+  return FileSystem.read(at(&b, path), 100, &b.room, stack(SystemErrors.Failure)) == bytes
+}
+
+positional fn is_absent(b: &Bench, path: [u8]) -> bool {
+  return FileSystem.kind_of(at(&b, path), stack(SystemErrors.Failure)) == .absent
+}
+
+// A world of the user with two sources and a save.
+positional fn own_world(b: &Bench) -> bool {
+  return put(&b, "/mine/own/worlds/x/a.puck", "a1")
+      and put(&b, "/tree/worlds/x/a.puck", "a1")
+      and put(&b, "/mine/own/worlds/x/b.puck", "b1")
+      and put(&b, "/tree/worlds/x/b.puck", "b1")
+      and put(&b, "/out/own/x/save", "s1")
+}
+
+// A deleted world comes back with its saves, which move and are not read.
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  own_world(&b)
+  WorldFolders.take_away(b.home, "x", &b.room, &b.why)
+  is_absent(&b, "/mine/own/worlds/x") and is_absent(&b, "/tree/worlds/x") and is_absent(&b, "/out/own/x")
+  WorldFolders.bring_back(b.home, "x", &b.room, &b.why)
+  has(&b, "/mine/own/worlds/x/a.puck", "a1") and has(&b, "/out/own/x/save", "s1")
+  // Nothing is kept any more, so nothing goes.
+  not WorldFolders.bring_back(b.home, "x", &b.room, &b.why) and has(&b, "/out/own/x/save", "s1")
+}
+
+// A move that fails at any of its calls leaves the world whole under one of its two names.
+fn moves_whole(nth: u32 in 1..) -> bool {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  if not own_world(&b) { return false }
+  MemoryDisk.refuse(&b.world, nth, 28, 1)
+  let is_moved = WorldFolders.move_world(b.home, "x", "y", &b.room, &b.why)
+  b.world.refuses_for = 0
+  let front: [u8] = if is_moved then "y" else "x"
+  let other: [u8] = if is_moved then "x" else "y"
+  return has(&b, b.room.joined(["/mine/own/worlds/", front, "/a.puck"]), "a1")
+      and has(&b, b.room.joined(["/tree/worlds/", front, "/b.puck"]), "b1")
+      and has(&b, b.room.joined(["/out/own/", front, "/save"]), "s1")
+      and is_absent(&b, b.room.joined(["/mine/own/worlds/", other]))
+      and is_absent(&b, b.room.joined(["/out/own/", other]))
+}
+
+example {
+  for nth in 1..=40u32 { moves_whole(nth = nth) }
+}
+
+// A copy of a folder is there with all its files or not at all.
+fn copies_whole(nth: u32 in 1..) -> bool {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  if not own_world(&b) { return false }
+  MemoryDisk.refuse(&b.world, nth, 28, 1)
+  let is_copied = WorldFolders.copy_folder(at(&b, "/tree/worlds/x"), at(&b, "/copy"), &b.room, &b.why)
+  b.world.refuses_for = 0
+  if is_copied { return has(&b, "/copy/a.puck", "a1") and has(&b, "/copy/b.puck", "b1") }
+  return is_absent(&b, "/copy") and is_absent(&b, "/copy.new")
+}
+
+example {
+  for nth in 1..=40u32 { copies_whole(nth = nth) }
+}

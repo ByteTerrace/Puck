@@ -1,0 +1,349 @@
+/// The folders that hold the worlds of the workshop on the disk, and the steps that take them away, move them, copy
+/// them and bring them back.
+///
+/// Below the folder of the app, `home`, a world with the folder `x` has these:
+///
+/// | Folder | What |
+/// |---|---|
+/// | `mine/worlds/x` | what the user changed in a sample of the app |
+/// | `mine/own/worlds/x` | the sources of a world of the user, which no sample of a later release can take |
+/// | `tree/worlds/x` | what the compiler reads |
+/// | `out/own/x` | what the compiler built of a world of the user, with its saves |
+/// | `was/worlds/x` | the sources of a world of the user as they began |
+///
+/// `gone` holds what the last step took away, for its undo, and `before` the sources as a command found them.
+module WorldFolders
+import FileSystem
+import Lists
+import Supplies
+import SystemErrors
+import Texts
+
+// The most bytes of a source. Nothing larger is copied: folders with saves and builds move as they are.
+const most_source: u64 = 1 << 24
+
+/// Where the worlds of the user lie, below the folder of the app.
+export const own_part: [u8] = "/mine/own"
+
+// The folders that a world can have, each up to its name.
+const halves: [[u8]] = ["/mine/own/worlds/", "/mine/worlds/", "/tree/worlds/", "/out/own/", "/was/worlds/"]
+
+/// Whether the world with [folder] is one of the user.
+export positional fn is_own(home: [u8], folder: [u8], room: &Supplies.Supply) -> bool {
+  return FileSystem.is_folder(room.joined([home, own_part, "/worlds/", folder]))
+}
+
+// The folder of the world in the path [path], which begins with `/worlds/`.
+positional fn folder_in(path: [u8]) -> [u8] { return Texts.nth_part(path, '/', 2) }
+
+// Where what the user writes to [path] stays.
+positional fn users(home: [u8], path: [u8], room: &Supplies.Supply) -> [u8] {
+  let part: [u8] = if is_own(home, folder_in(path), &room) then own_part else "/mine"
+  return room.joined([home, part, path])
+}
+
+positional fn put(
+  to: [u8],
+  bytes: [u8],
+  how: FileSystem.How,
+  room: &Supplies.Supply,
+  why: &SystemErrors.Failure,
+) -> bool {
+  let cut = Texts.last_position(to, '/') else { return false }
+  return FileSystem.create_folders(to[0..cut], .visible, &why) and FileSystem.write(to, bytes, .visible, how, &why)
+}
+
+/// Writes [bytes] to the source [path], such as `/worlds/x/x.puck`. The user's own comes first, so that what the
+/// compiler takes is never all there is.
+export positional fn write(
+  home: [u8],
+  path: [u8],
+  bytes: [u8],
+  room: &Supplies.Supply,
+  why: &SystemErrors.Failure,
+) -> bool {
+  return put(users(home, path, &room), bytes, FileSystem.How(), &room, &why)
+      and put(room.joined([home, "/tree", path]), bytes, FileSystem.How(), &room, &why)
+}
+
+// Takes what the user wrote at [path] away, in both places where it can be.
+positional fn forget(home: [u8], path: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> bool {
+  for part in stack([own_part, "/mine"]) {
+    let one = room.joined([home, part, path])
+    if FileSystem.is_file(one) and not FileSystem.remove(one, &why) { return false }
+  }
+  return true
+}
+
+/// Takes the source [path] away.
+export positional fn drop_file(home: [u8], path: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> bool {
+  let read = room.joined([home, "/tree", path])
+  return forget(home, path, &room, &why) and (not FileSystem.is_file(read) or FileSystem.remove(read, &why))
+}
+
+// Whether a folder is at [path], or `none` if the system does not tell. A step that moves or copies has to know.
+positional fn holds(path: [u8], why: &SystemErrors.Failure) -> bool? {
+  let kind = FileSystem.kind_behind(path, &why) else { return none }
+  return kind == .folder
+}
+
+positional fn clear(folder: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> bool {
+  let is_there = holds(folder, &why) else { return false }
+  return not is_there or FileSystem.remove_all(folder, &room, &why)
+}
+
+// Gives the folder [from], if there is one, the name [to], which nothing has.
+positional fn shift(from: [u8], to: [u8], why: &SystemErrors.Failure) -> bool {
+  let is_there = holds(from, &why) else { return false }
+  if not is_there { return true }
+  let cut = Texts.last_position(to, '/') else { return false }
+  return FileSystem.create_folders(to[0..cut], .visible, &why) and FileSystem.move(from, to, .visible, .nothing, &why)
+}
+
+/// Copies the files below [from] into the folder [to], which is not there yet. It is there with all of them or not at
+/// all.
+export positional fn copy_folder(from: [u8], to: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> bool {
+  let is_there = holds(from, &why) else { return false }
+  if not is_there { return true }
+  let half_done = room.joined([to, ".new"])
+  if not clear(half_done, &room, &why) { return false }
+  let files = stack(Lists.List(FileSystem.Entry))
+  var is_whole = FileSystem.list_all(from, &room, &files, &why)
+  for one in files.used() {
+    if not is_whole { break }
+    if one.kind != .file { continue }
+    let rest = one.path[length(from)..] else ""
+    let path = room.joined([half_done, rest])
+    if let bytes = FileSystem.read(one.path, most_source, &room, &why) {
+      is_whole = put(path, bytes, FileSystem.How(), &room, &why)
+    } else {
+      is_whole = false
+    }
+  }
+  if is_whole and shift(half_done, to, &why) { return true }
+  let _ = clear(half_done, &room, stack(SystemErrors.Failure))
+  return false
+}
+
+// Moves each half of [folder] below [from] to [to_folder] below [to]. If one stays where it is, those that moved come
+// back.
+positional fn shift_halves(
+  from: [u8],
+  folder: [u8],
+  to: [u8],
+  to_folder: [u8],
+  room: &Supplies.Supply,
+  why: &SystemErrors.Failure,
+) -> bool {
+  for n in 0..length(halves) {
+    let half = halves[n]
+    if not shift(room.joined([from, half, folder]), room.joined([to, half, to_folder]), &why) {
+      for k in 0..n {
+        let other = halves[k]
+        let back = room.joined([from, other, folder])
+        let _ = shift(room.joined([to, other, to_folder]), back, stack(SystemErrors.Failure))
+      }
+      return false
+    }
+  }
+  return true
+}
+
+/// Takes the world in [folder] away with its saves, and keeps it for [bring_back] in place of what was kept before.
+/// Nothing is copied, so the size of the saves does not matter.
+export positional fn take_away(home: [u8], folder: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> bool {
+  let gone = room.joined([home, "/gone"])
+  return clear(gone, &room, &why) and shift_halves(home, folder, gone, folder, &room, &why)
+}
+
+/// Has the world in [folder] be as [take_away] found it. What is in the folder now goes. Returns `false` and changes
+/// nothing if nothing is kept of it.
+export positional fn bring_back(home: [u8], folder: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> bool {
+  let gone = room.joined([home, "/gone"])
+  if not any(for half in halves { FileSystem.is_folder(room.joined([gone, half, folder])) }) { return false }
+  for half in halves { if not clear(room.joined([home, half, folder]), &room, &why) { return false } }
+  return shift_halves(gone, folder, home, folder, &room, &why)
+}
+
+/// Gives the world of the user in the folder [from] the folder [to], with its saves. Returns `false` and changes
+/// nothing if [to] has sources of the user.
+export positional fn move_world(
+  home: [u8],
+  from: [u8],
+  to: [u8],
+  room: &Supplies.Supply,
+  why: &SystemErrors.Failure,
+) -> bool {
+  if is_own(home, to, &room) or FileSystem.is_folder(room.joined([home, "/mine/worlds/", to])) { return false }
+  // What else bears the name is left over, and can be made anew.
+  for half in stack(["/tree/worlds/", "/out/own/", "/was/worlds/"]) {
+    if not clear(room.joined([home, half, to]), &room, &why) { return false }
+  }
+  return shift_halves(home, from, home, to, &room, &why)
+}
+
+/// Takes a new world with [folder] away again, whose making failed.
+export positional fn drop_new(home: [u8], folder: [u8], room: &Supplies.Supply) {
+  for part in stack(["/mine/own/worlds/", "/tree/worlds/"]) {
+    let _ = clear(room.joined([home, part, folder]), &room, stack(SystemErrors.Failure))
+  }
+}
+
+/// Keeps the sources of the user's world in [folder] as they are now, if nothing is kept of them yet: what they change
+/// from here on is compared with that.
+export positional fn begin_was(home: [u8], folder: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> bool {
+  let was = room.joined([home, "/was/worlds/", folder])
+  return FileSystem.is_folder(was) or copy_folder(room.joined([home, "/tree/worlds/", folder]), was, &room, &why)
+}
+
+// ---- One file that was deleted
+
+/// Keeps the source [path] for [give_back], and takes it away.
+export positional fn set_aside(home: [u8], path: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> bool {
+  let bytes = FileSystem.read(room.joined([home, "/tree", path]), most_source, &room, &why) else { return false }
+  return clear(room.joined([home, "/gone"]), &room, &why)
+      and put(room.joined([home, "/gone/file"]), bytes, FileSystem.How(), &room, &why)
+      and drop_file(home, path, &room, &why)
+}
+
+/// What came of [give_back].
+export enum Gave: u8 {
+  back = 0
+  taken = 1            /// A file has the name again, and stays as it is.
+  failed = 2
+}
+
+/// Puts the source that [set_aside] kept back at [path], and nothing else.
+export positional fn give_back(home: [u8], path: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> Gave {
+  let read = room.joined([home, "/tree", path])
+  let mine = users(home, path, &room)
+  for one in stack([read, mine]) {
+    let kind = FileSystem.kind_of(one, &why) else { return .failed }
+    if kind != .absent { return .taken }
+  }
+  let bytes = FileSystem.read(room.joined([home, "/gone/file"]), most_source, &room, &why) else { return .failed }
+  let how = FileSystem.How(over = .nothing)
+  if not put(mine, bytes, how, &room, &why) { return .failed }
+  if put(read, bytes, how, &room, &why) { return .back }
+  let _ = FileSystem.remove(mine, stack(SystemErrors.Failure))
+  return .failed
+}
+
+// ---- The sources of one world, before and after
+
+/// Keeps the sources that the compiler reads in [folder] in [place] below [home], such as `/before`, in place of what
+/// was there.
+export positional fn keep_sources(
+  home: [u8],
+  folder: [u8],
+  place: [u8],
+  room: &Supplies.Supply,
+  why: &SystemErrors.Failure,
+) -> bool {
+  let to = room.joined([home, place])
+  return clear(to, &room, &why)
+      and copy_folder(room.joined([home, "/tree/worlds/", folder]), room.joined([to, "/worlds/", folder]), &room, &why)
+}
+
+/// Makes the user's own of each source in [folder] that a command changed or made since [keep_sources] kept it in
+/// `/before`, and forgets what it took away. Calls [changed] and [gone] with their paths. Does nothing if the folder is
+/// not there any more.
+export fn take_changes(
+  home: [u8],
+  folder: [u8],
+  room: &Supplies.Supply,
+  why: &SystemErrors.Failure,
+  changed: fn(path: [u8], bytes: [u8]),
+  gone: fn(path: [u8]),
+) -> bool {
+  let tree = room.joined([home, "/tree"])
+  let before = room.joined([home, "/before"])
+  let now = room.joined([tree, "/worlds/", folder])
+  if not FileSystem.is_folder(now) { return true }
+  let files = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list_all(now, &room, &files, &why) { return false }
+  for one in files.used() {
+    if one.kind != .file { continue }
+    let path = one.path[length(tree)..] else ""
+    let bytes = FileSystem.read(one.path, most_source, &room, &why) else { return false }
+    let no = stack(SystemErrors.Failure)
+    if let had = FileSystem.read(room.joined([before, path]), most_source, &room, &no) {
+      if had == bytes { continue }
+    }
+    if not put(users(home, path, &room), bytes, FileSystem.How(), &room, &why) { return false }
+    changed(path = path, bytes = bytes)
+  }
+  let had = stack(Lists.List(FileSystem.Entry))
+  let was = room.joined([before, "/worlds/", folder])
+  if not FileSystem.is_folder(was) { return true }
+  if not FileSystem.list_all(was, &room, &had, &why) { return false }
+  for one in had.used() {
+    if one.kind != .file { continue }
+    let path = one.path[length(before)..] else ""
+    if FileSystem.is_file(room.joined([tree, path])) { continue }
+    if not forget(home, path, &room, &why) { return false }
+    gone(path = path)
+  }
+  return true
+}
+
+/// Takes back a rename: writes each source of [folder] that is not as `/gone` has it, and takes [added] away if `/gone`
+/// has no file by that name. Calls [changed] and [gone] with their paths.
+export fn restore_sources(
+  home: [u8],
+  folder: [u8],
+  added: [u8],
+  room: &Supplies.Supply,
+  why: &SystemErrors.Failure,
+  changed: fn(path: [u8], bytes: [u8]),
+  gone: fn(path: [u8]),
+) -> bool {
+  let kept = room.joined([home, "/gone"])
+  let files = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list_all(room.joined([kept, "/worlds/", folder]), &room, &files, &why) { return false }
+  for one in files.used() {
+    if one.kind != .file { continue }
+    let path = one.path[length(kept)..] else ""
+    let bytes = FileSystem.read(one.path, most_source, &room, &why) else { return false }
+    let no = stack(SystemErrors.Failure)
+    if let now = FileSystem.read(room.joined([home, "/tree", path]), most_source, &room, &no) {
+      if now == bytes { continue }
+    }
+    if not write(home, path, bytes, &room, &why) { return false }
+    changed(path = path, bytes = bytes)
+  }
+  if added != "" and not FileSystem.is_file(room.joined([kept, added])) {
+    if not drop_file(home, added, &room, &why) { return false }
+    gone(path = added)
+  }
+  return true
+}
+
+// ---- A file among the user's own
+
+// How many names [keep_new] tries.
+const most_names: u32 = 1000
+
+/// Writes [bytes] as a new file [name] in [folder], and never over anything: if the name is taken, it is `name (2)`
+/// with the same ending, and so on. Returns the path that it wrote.
+export positional fn keep_new(
+  folder: [u8],
+  name: [u8],
+  bytes: [u8],
+  room: &Supplies.Supply,
+  why: &SystemErrors.Failure,
+) -> [u8]? {
+  let dot = Texts.last_position(name, '.') else length(name)
+  let cut = if dot == 0 then length(name) else dot
+  for n in 1..=most_names {
+    let path = if n == 1 then room.joined([folder, "/", name])
+        else room.joined([folder, "/", name[0..cut], " (", room.decimal(n), ")", name[cut..]])
+    let no = stack(SystemErrors.Failure)
+    if FileSystem.write(path, bytes, .stored, FileSystem.How(over = .nothing), &no) { return path }
+    if no.kind != .there_already and no.kind != .is_folder and no.kind != .is_link {
+      why = no
+      return none
+    }
+  }
+  return none
+}
