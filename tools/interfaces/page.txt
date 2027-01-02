@@ -49,12 +49,16 @@ entry(start: ptr) -> u32 {
 %begins:%!effects:  {Name}.begin(model = &model)
 %live:  {Name}.view(ui = &ui, model = model)
 %!live:  {Name}.view(ui = &ui)
+%keyframes:  let moments = stack([Styles.Keyframe; length({Name}.keyframes)])
+%keyframes:  for k in 0..length(moments) { moments[k] = {Name}.keyframes[k] }
   // Report all faults before writing any file.
   var faults: u32 = 0
   Reviews.check(
     ui = &ui,
     style = (class) { {Name}.styles[class] },
     theme = theme,
+%keyframes:    keyframes = moments,
+%!keyframes:    keyframes = [],
     is_live = {is_live},
     is_part = {is_part},
     tell = (fault, part) {
@@ -92,7 +96,7 @@ entry(start: ptr) -> u32 {
 %font:    p.room.push(&paths, '\n')
 %font:  }
 %font:  let list = p.room.joined([folder, "/made/images.txt"])
-%font:  if p.room.short or not FileSystem.write(list, paths.used(), .stored, FileSystem.How(), &why) {
+%font:  if p.room.short or not FileSystem.write(list, paths.used(), .visible, FileSystem.How(), &why) {
 %font:    Console.write_error("cannot write the list of images\n")
 %font:    return p.end(1)
 %font:  }
@@ -126,16 +130,17 @@ entry(start: ptr) -> u32 {
       is_part = {is_part},
 %font:      text_file = "{font}",
 %bold_font:      bold_text_file = "{bold_font}",
+%keyframes:      keyframes = moments,
     ),
-    style = (n) { {Name}.styles[{Name}.Class(u8(n % classes))] },
-    name = (w, n) { name(&w, {Name}.Class(u8(n % classes))) },
+    style = (n) { {Name}.styles[{Name}.Class({class_size}(n % classes))] },
+    name = (w, n) { name(&w, {Name}.Class({class_size}(n % classes))) },
   )
   let one = p.room.joined([folder, "/{index}"])
   let two = p.room.joined([folder, "/{name}.css"])
   let document = html.written() else { Console.write_error("the page is too large\n") return p.end(1) }
   let sheet = css.written() else { Console.write_error("the style sheet is too large\n") return p.end(1) }
-  let is_there = FileSystem.write(one, document, .stored, FileSystem.How(), &why)
-      and FileSystem.write(two, sheet, .stored, FileSystem.How(), &why)
+  let is_there = FileSystem.write(one, document, .visible, FileSystem.How(), &why)
+      and FileSystem.write(two, sheet, .visible, FileSystem.How(), &why)
   if is_there { return p.end(0) }
   for part in stack([why.path, ": ", p.reason(&why), "\n"]) { Console.write_error(part) }
   return p.end(1)

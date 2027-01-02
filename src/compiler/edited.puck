@@ -161,6 +161,42 @@ export positional fn own_names(from: &Supplies.Supply, m: &Pir.Module) {
   m.shape_index.slots = from.copy(m.shape_index.slots)
 }
 
+/// Does [own_names] for a module that shares no row of its functions, tables and externals, and leaves behind what none
+/// of these has: the numbers of other tables, and the parameters and results of other functions. So what
+/// [Merged.keep_shared] leaves of a large module costs what it has, and not what the large one had. Returns `false` if
+/// a row of [m] names numbers, parameters or results that [m] does not have, and then [m] is not to be used. Whether
+/// there was memory for all says [from].
+export positional fn own_reached(from: &Supplies.Supply, m: &Pir.Module) -> bool {
+  let params = stack(Lists.List(Pir.Param))
+  let outcomes = stack(Lists.List(Pir.Outcome))
+  let data = stack(Lists.List(u8))
+  for k in 0..m.functions.count {
+    let f = &m.functions.used()[k] else { return false }
+    let takes = f.params.view(m.params.used()) else { return false }
+    let gives = f.gives.view(m.outcomes.used()) else { return false }
+    f.params = from.put_all(&params, takes)
+    f.gives = from.put_all(&outcomes, gives)
+  }
+  for k in 0..m.externals.count {
+    let one = &m.externals.used()[k] else { return false }
+    let takes = one.params.view(m.params.used()) else { return false }
+    let gives = one.outcomes.view(m.outcomes.used()) else { return false }
+    one.params = from.put_all(&params, takes)
+    one.outcomes = from.put_all(&outcomes, gives)
+  }
+  for k in 0..m.tables.count {
+    let one = &m.tables.used()[k] else { return false }
+    let bytes: u32 = Pir.table_bytes(of = one) else { return false }
+    let numbers = Spans.view(span = Spans.Span(at = one.at, count = bytes), items = m.data.used()) else { return false }
+    one.at = from.put_all(&data, numbers).at
+  }
+  m.params = params
+  m.outcomes = outcomes
+  m.data = data
+  own_names(&from, &m)
+  return true
+}
+
 /// Puts [items] behind [Code.operands].
 export positional fn list(c: &Code, items: [u32]) -> Spans.Span { return c.room.put_all(&c.operands, items) }
 

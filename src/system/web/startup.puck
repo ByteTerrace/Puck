@@ -24,6 +24,8 @@ unsafe {
 
 export fn rules() -> Paths.Rules { return .linux }
 
+export fn system() -> [u8] { return "web" }
+
 // The numbers of Linux (errno.h) and of `VirtualAlloc` and `VirtualFree` (memoryapi.h).
 const not_supported: u32 = 95
 const mem_reserve = 0x2000

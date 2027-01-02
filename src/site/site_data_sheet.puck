@@ -1,0 +1,346 @@
+/// The dialog in which somebody gives a world what it takes beside its sources: the rows of [SiteData.Model], the one
+/// that the world is there for above the others.
+///
+/// A page that shows it has a class for each [Look], in their order, and an event for what happens in it:
+///
+///     data_sheet = SiteDataSheet.looks[.sheet]
+///
+///     SiteDataSheet.view(
+///       &ui,
+///       model.data,
+///       (look) { Class(u8(Class.data_sheet) + u8(look)) },
+///       (event) { .data(event) },
+///     )
+module SiteDataSheet
+import Parts
+import SiteData
+import SiteLooks
+import Styles
+import Texts
+
+/// The parts that have a look of their own.
+export enum Look: u8 {
+  sheet = 0 form = 1 head = 2 headline = 3 world = 4 close = 5 end = 6 line = 7 note = 8 rows = 9 row = 10 words = 11
+  name = 12 saved = 13 pending = 14 undo = 15 mode = 16 drop = 17 drop_small = 18 told = 19 give = 20 file = 21
+  detail = 22 over = 23 text = 24 more = 25 more_open = 26 count = 27 foot = 28 local = 29 apply = 30 no = 31 pick = 32
+}
+
+const small: Styles.Length = .rem(0.8125)
+// Above this width the dialog has its full size.
+const wide: Styles.Length = .rem(34)
+
+/// The style of each.
+export const looks: [Styles.Style; Look] = [
+  sheet = Styles.Style(
+    width = .percent(100),
+    max_width = .rem(36),
+    max_height = .window(96),
+    overflow = .scroll_y,
+    background = .raised,
+    border_color = .line,
+    border_width = 1,
+    border_radius = .px(14),
+    shadow = .high,
+  ),
+  form = Styles.Style(flow = .column, max_height = .window(95)),
+  head = Styles.Style(
+    flow = .row,
+    align_items = .center,
+    gap = .rem(0.875),
+    is_rigid = true,
+    padding = Styles.Edges(top = .rem(0.625), right = .rem(0.875), bottom = .rem(0.625), left = .rem(1.25)),
+  ),
+  headline = Styles.Style(is_rigid = true, font_size = .rem(1.125), font_weight = .semibold),
+  world = Styles.Style(
+    min_width = .px(0),
+    padding = Styles.sides(.rem(0.125), .rem(0.5)),
+    overflow = .hidden,
+    font_size = small,
+    face = .code,
+    color = .quiet,
+    background = .page,
+    border_color = .line,
+    border_width = 1,
+    border_radius = .px(6),
+  ),
+  close = Styles.Style(
+    is_rigid = true,
+    width = .rem(2.5),
+    height = .rem(2.5),
+    color = .quiet,
+    border_radius = .px(6),
+    sign = u8(SiteLooks.Sign.close),
+    is_sign_alone = true,
+    hover = Styles.Look(color = .text, background = .soft),
+  ),
+  end = Styles.Style(flow = .row, justify_content = .end, grow = 1),
+  // Between two areas of it.
+  line = Styles.Style(is_rigid = true, height = .px(1), background = .line),
+  note = Styles.Style(
+    is_rigid = true,
+    padding = Styles.Edges(top = .rem(0.875), right = .rem(1.25), left = .rem(1.25)),
+    font_size = .rem(0.875),
+  ),
+  rows = Styles.Style(
+    flow = .column,
+    gap = .rem(1),
+    grow = 1,
+    padding = Styles.sides(.rem(0.875), .rem(1)),
+    overflow = .scroll_y,
+    wide = Styles.Change(
+      from = wide,
+      padding = Styles.Edges(top = .rem(1), right = .rem(1.25), bottom = .rem(1.25), left = .rem(1.25)),
+    ),
+  ),
+  row = Styles.Style(flow = .column, gap = .rem(0.625), is_rigid = true),
+  words = Styles.Style(flow = .row, align_items = .center, gap = .rem(0.625)),
+  name = Styles.Style(is_rigid = true, font_weight = .semibold),
+  saved = Styles.Style(grow = 1, font_size = small, font_weight = .medium, color = .good),
+  pending = Styles.Style(grow = 1, font_size = small, font_weight = .medium, color = .accent_strong),
+  undo = Styles.Style(
+    is_rigid = true,
+    padding = Styles.all(.rem(0.375)),
+    font_size = small,
+    color = .accent_strong,
+    hover = Styles.Look(color = .text),
+  ),
+  mode = Styles.Style(
+    is_rigid = true,
+    height = .rem(2.5),
+    padding = Styles.Edges(right = .rem(1.75), left = .rem(0.625)),
+    font_size = .rem(1),
+    background = .page,
+    border_color = .line,
+    border_width = 1,
+    border_radius = .px(6),
+    hover = Styles.Look(border_color = .quiet),
+    wide = Styles.Change(from = wide, height = .rem(2), font_size = .rem(0.875)),
+  ),
+  drop = drop_of(.rem(1.25)),
+  drop_small = drop_of(.rem(0.75)),
+  told = Styles.Style(flow = .column, align_items = .center, gap = .rem(0.25), width = .percent(100)),
+  give = Styles.Style(
+    color = .accent_strong,
+    sign = u8(SiteLooks.Sign.give),
+    sign_size = .rem(1.75),
+    sign_gap = .px(0),
+  ),
+  file = Styles.Style(font_weight = .semibold, text_align = .center),
+  detail = Styles.Style(font_size = small, text_align = .center, color = .quiet),
+  // It takes the press for all of the place. `world_data.css` hides the words that a browser gives it.
+  over = Styles.Style(width = .percent(100), height = .percent(100)),
+  text = Styles.Style(
+    width = .percent(100),
+    padding = Styles.all(.rem(0.75)),
+    font_size = .rem(1),
+    background = .page,
+    border_color = .line,
+    border_width = 1,
+    border_radius = .px(10),
+    wide = Styles.Change(from = wide, font_size = .rem(0.9375)),
+  ),
+  more = more_of(.right),
+  more_open = more_of(.down),
+  count = Styles.Style(grow = 1, font_size = small, text_align = .end, color = .quiet),
+  foot = Styles.Style(
+    flow = .row,
+    wraps = true,
+    justify_content = .end,
+    align_items = .center,
+    gap = .rem(0.5),
+    is_rigid = true,
+    padding = Styles.sides(.rem(0.75), .rem(1)),
+    background = .page,
+    border_radius = .px(13),
+    wide = Styles.Change(from = wide, padding = Styles.sides(.rem(0.875), .rem(1.25))),
+  ),
+  local = Styles.Style(
+    grow = 1,
+    width = .percent(100),
+    font_size = small,
+    color = .quiet,
+    sign = u8(SiteLooks.Sign.lock),
+    sign_size = .rem(1),
+    sign_gap = .rem(0.375),
+    wide = Styles.Change(from = wide, width = .auto),
+  ),
+  // On a small screen the two share the line.
+  apply = Styles.Style(
+    is_rigid = true,
+    width = .percent(48),
+    height = .rem(2.625),
+    padding = Styles.sides(.rem(0.375), .rem(0.5)),
+    font_weight = .semibold,
+    color = .on_accent,
+    background = .accent,
+    border_radius = SiteLooks.round,
+    hover = Styles.Look(background = .accent_strong),
+    disabled = Styles.Look(color = .quiet, background = .line, opacity = 0.5),
+    transition = .quick,
+    wide = Styles.Change(
+      from = wide,
+      padding = Styles.sides(.px(0), .rem(1)),
+      width = .auto,
+      height = SiteLooks.control,
+    ),
+  ),
+  no = Styles.Style(
+    is_rigid = true,
+    width = .percent(48),
+    height = .rem(2.625),
+    padding = Styles.sides(.rem(0.3125), .rem(0.5)),
+    font_weight = .medium,
+    background = .raised,
+    border_color = SiteLooks.edge,
+    border_width = 1,
+    border_radius = SiteLooks.round,
+    hover = Styles.Look(border_color = .accent),
+    transition = .quick,
+    wide = Styles.Change(
+      from = wide,
+      padding = Styles.sides(.px(0), .rem(1)),
+      width = .auto,
+      height = SiteLooks.control,
+    ),
+  ),
+  // As wide as what it holds.
+  pick = Styles.Style(is_rigid = true)
+]
+// The place for a file. The part that takes the press lies over its words.
+positional fn drop_of(inside: Styles.Length) -> Styles.Style {
+  return Styles.Style(
+    flow = .layers,
+    width = .percent(100),
+    padding = Styles.sides(inside, .rem(1)),
+    background = .page,
+    border_color = SiteLooks.edge,
+    border_width = 1,
+    border_radius = .px(10),
+    hover = Styles.Look(background = .soft, border_color = .accent),
+  )
+}
+// What shows the other rows.
+positional fn more_of(sign: SiteLooks.Sign) -> Styles.Style {
+  return Styles.Style(
+    is_rigid = true,
+    padding = Styles.sides(.rem(0.375), .px(0)),
+    font_size = .rem(0.9375),
+    font_weight = .semibold,
+    text_align = .start,
+    sign = u8(sign),
+    sign_size = .rem(1),
+    sign_gap = .rem(0.625),
+    hover = Styles.Look(color = .accent_strong),
+  )
+}
+
+/// Adds the dialog. [class] says which class of the page has a look, and [hears] which of its events is one of here.
+export positional fn view(
+  ui: &Parts.Ui(C, E, N, B),
+  m: SiteData.Model,
+  class: fn(look: Look) -> C,
+  hears: fn(event: SiteData.Event) -> E,
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let close = Parts.Press(label = "Close", tip = "Close")
+  ui.dialog(class(look = .sheet), "World data", hears(event = .close), () {
+    ui.form(class(look = .form), "", hears(event = .apply), () {
+      ui.group(class(look = .head), () {
+        ui.heading(class(look = .headline), 2, "World data")
+        ui.text(class(look = .world), m.title.shown())
+        ui.group(class(look = .end), () {
+          ui.press_button(class(look = .close), "Close", hears(event = .close), close)
+        })
+      })
+      ui.group(class(look = .line), () { })
+      if m.note.count > 0 { ui.paragraph(class(look = .note), m.note.shown()) }
+      ui.group(class(look = .rows), () {
+        let first = SiteData.first_of(m) else SiteData.most_rows
+        if first < m.count { row_of(&ui, m, first, true, class, hears) }
+        if first < m.count and m.count > 1 {
+          ui.group(class(look = .line), () { })
+          let more = stack(Texts.Writer(to = stack([u8; 80])))
+          SiteData.more_of(m, &more)
+          ui.group(class(look = .words), () {
+            let look: Look = if m.shows_more then .more_open else .more
+            ui.press_button(
+              class(look = look),
+              "Optional inputs",
+              hears(event = .more),
+              Parts.Press(is_chosen = m.shows_more),
+            )
+            ui.text(class(look = .count), more.shortened())
+          })
+        }
+        if first >= m.count or m.shows_more {
+          for n in 0..m.count { if n != first { row_of(&ui, m, n, false, class, hears) } }
+        }
+      })
+      ui.group(class(look = .line), () { })
+      ui.group(class(look = .foot), () {
+        ui.text(class(look = .local), m.stays.shown())
+        // Enter presses the one that changes nothing.
+        ui.press_button(class(look = .no), m.no.shown(), hears(event = .close), Parts.Press(is_first = true))
+        ui.press_send(class(look = .apply), m.yes.shown(), Parts.Press(is_disabled = not SiteData.can_apply(m)))
+      })
+    })
+  })
+}
+
+positional fn row_of(
+  ui: &Parts.Ui(C, E, N, B),
+  m: SiteData.Model,
+  n: u32 in 0..SiteData.most_rows,
+  is_first: bool,
+  class: fn(look: Look) -> C,
+  hears: fn(event: SiteData.Event) -> E,
+) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+  let w = stack(Texts.Writer(to = stack([u8; 900])))
+  SiteData.name_of(m, n, &w)
+  let name = w.shortened()
+  let key = m.rows[n].key.shown()
+  let is_changed = SiteData.is_changed(m, n)
+  ui.group(class(look = .row), () {
+    ui.group(class(look = .words), () {
+      ui.text(class(look = .name), name)
+      ui.status(
+        class(look = if is_changed then Look.pending else .saved),
+        if is_changed then "Pending" else if m.rows[n].is_saved then "Saved" else "",
+      )
+      if is_changed {
+        let undo = Parts.Press(label = "Undo the changes here")
+        ui.press_button(class(look = .undo), "Undo", hears(event = .undo(n)), undo)
+      }
+      ui.group(class(look = .pick), () {
+        ui.pick(class(look = .mode), hears(event = .mode(n)), "", name, () {
+          SiteData.modes_of(m, n, (mode, title, is_on) {
+            let value = stack(Texts.Writer(to = stack([u8; 8])))
+            value.write_number(mode)
+            ui.option(title, value.shortened(), is_on)
+          })
+        })
+      })
+    })
+    if m.rows[n].mode == u32(SiteData.Mode.words) {
+      let how = Parts.Field(
+        value = m.rows[n].words.shown(),
+        hint = "Enter text",
+        label = name,
+        is_first = m.rows[n].turned,
+      )
+      ui.field(class(look = .text), hears(event = .words(n)), how)
+    } else if not SiteData.is_choice(m, n) {
+      let file = stack(Texts.Writer(to = stack([u8; 256])))
+      let more = stack(Texts.Writer(to = stack([u8; 128])))
+      SiteData.file_of(m, n, &file)
+      SiteData.detail_of(m, n, &more)
+      ui.group(class(look = if is_first then Look.drop else .drop_small), () {
+        ui.group(class(look = .told), () {
+          if is_first { ui.text(class(look = .give), "") }
+          ui.text(class(look = .file), file.shortened())
+          if more.used > 0 { ui.text(class(look = .detail), more.shortened()) }
+        })
+        ui.file(class(look = .over), hears(event = .file(n)), key, name, "")
+      })
+    }
+  })
+}

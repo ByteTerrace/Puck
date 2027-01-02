@@ -3,6 +3,7 @@
 /// keyboard (`canvas.js`).
 module {Name}Canvas
 import Arenas
+import DrawnPages
 import Drawings
 import FontInks
 import Gestures
@@ -19,6 +20,7 @@ import {Letters}
 %pictures:import {Pictures}
 import {Name}Steps
 import Styles
+import Viewports
 
 unsafe { foreign sysv "ui" {
   /// Reports once the address of the live part, through which the page passes its input, and that of the part
@@ -67,11 +69,13 @@ struct Told {
   now: u32 = 0                       // In milliseconds.
   x: i32 = 0                         // In 1/64 CSS pixel.
   y: i32 = 0
-  pointer: u32 = 0                   // Bits: 1 is present, 2 went down, 4 went up.
+  // Bits: 1 is present, 2 went down, 4 went up, 8 was taken away, 16 asks what can be done, 32 came to rest.
+  pointer: u32 = 0
   wheel: i32 = 0
   keys: u32 = 0                      // `Gestures.Keys`
-  is_dark: u32 = 0
-  // 1 if a part in the canvas received the focus, with its path in `LivePages.Told.way`. 2 if the canvas lost it.
+  media: u32 = 0                     // `Viewports.Media`
+  // 1 if a part in the canvas received the focus, with its path in `LivePages.Told.way`, and 3 if the browser would show
+  // no ring for it, as after a press of the mouse. 2 if the canvas lost it.
   is_focused: u32 = 0
   count: u32 = 0
   typed: [u8; 4048]
@@ -83,9 +87,7 @@ struct Shown {
   told: Told
   is_open: bool
   live: {Name}Steps.Live
-  value: Parts.Written(65536)
-  touched: Drawings.Touched
-  moods: Drawings.Moods
+  page: DrawnPages.Page
   way: [u32; Parts.deepest]
   ui: Parts.Ui({Name}.Class, {Event}, {parts}, {bytes})
   screen_memory: [u8; screen_bytes]
@@ -111,14 +113,15 @@ fn show(
   ui.clear()
 %live:  {Name}.view(ui = &ui, model = s.live.model)
 %!live:  {Name}.view(ui = &ui)
-  if not Screens.lay(
+  let _ = Screens.lay_what_fits(
     ui = &ui,
     screen = &screen,
     window = window,
     style = (class) { {Name}.styles[class] },
-    turned = s.touched.turned,
+    turned = s.page.touched.turned,
     faces = faces(),
-  ) { fault("the interface did not fit in its layout storage") }
+  )
+  if ui.short { fault("the view builds more parts or text than it declares") }
 }
 
 /// Handles all input except requests for a picture as a live page does. Without an address, returns the size of the
@@ -151,71 +154,67 @@ fn draw_frame(s: &Shown, screen: &Screens.Screen) -> u32 {
   let ui = &s.ui
   let drawing = &s.drawing
   let told = &s.told
-  let window = Screens.Window(wide = clamp(told.wide), high = clamp(told.high))
-  show(s = &s, ui = &ui, screen = &screen, window = window)
-  if told.is_focused == 2 { s.touched.focused = 0 }
-  if told.is_focused == 1 {
+  let touched = &s.page.touched
+  // The program draws in CSS pixels and paints each of them as several ([Told.scale]).
+  let usual = Viewports.usual_ratio
+  var window = Viewports.of(wide = max(told.wide, 1), high = max(told.high, 1), per = usual, ratio = usual)
+  window.media = Viewports.Media(u16(told.media & greatest(u16)))
+  s.page.window = window
+  if told.is_focused == 2 { touched.focused = 0 }
+  if told.is_focused & 1 != 0 {
+    show(s = &s, ui = &ui, screen = &screen, window = DrawnPages.window_of(window))
     let at = Patches.part_at(&ui, s.live.page.told.way[0..s.live.page.told.depth]) else 0
-    if at > 0 { Gestures.focus(&ui, &screen, &s.touched, at % parts) }
-  }
-  let had = s.touched.focused
-  let done = stack(Gestures.Done({Event}))
-  Gestures.take(
-    ui = &ui,
-    screen = &screen,
-    touched = &s.touched,
-    given = Gestures.Given(
-      x = fixed64(told.x) / 64,
-      y = fixed64(told.y) / 64,
-      is_there = told.pointer & 1 != 0,
-      went_down = told.pointer & 2 != 0,
-      went_up = told.pointer & 4 != 0,
-      wheel = told.wheel,
-      keys = Gestures.Keys(told.keys),
-      typed = told.typed[0..min(told.count, 4048)],
-    ),
-    faces = faces(),
-    value = &s.value,
-    done = &done,
-  )
-  if done.copies.bytes > 0 {
-    let text = ui.text_of(done.copies)
-    unsafe { copy(text = address(text), count = length(text)) }
-  }
-  if let link = done.follows {
-    let text = ui.text_of(ui.parts[link % parts].link)
-    // An unsafe address is passed on as an empty one.
-    unsafe { follow(link = address(text), count = if HtmlTexts.is_safe(text) then length(text) else 0) }
-  }
-  if let part = done.picks {
-    let many = screen.way_of(part % parts, &s.way)
-    unsafe { pick(way = address(s.way), count = many) }
-  }
-%live:  if let event = done.event { {Name}Steps.happen(&s.live, event, s.value.shown()) }
-  let was_used = done.is_changed or done.event != none
-  if done.is_changed { show(s = &s, ui = &ui, screen = &screen, window = window) }
-  if s.touched.focused != had and s.touched.focused != 0 {
-    if let part = Gestures.find(&ui, &screen, s.touched.focused) {
-      let many = screen.way_of(part % parts, &s.way)
-      unsafe { focus(way = address(s.way), count = many) }
+    if at > 0 {
+      Gestures.focus(&ui, &screen, &touched, at % parts)
+      touched.shows_focus = told.is_focused == 1
     }
   }
+  let had = touched.focused
+  let given = Gestures.Given(
+    x = fixed64(told.x) / 64,
+    y = fixed64(told.y) / 64,
+    is_there = told.pointer & 1 != 0,
+    went_down = told.pointer & 2 != 0,
+    went_up = told.pointer & 4 != 0,
+    was_cancelled = told.pointer & 8 != 0,
+    asks = told.pointer & 16 != 0,
+    wheel = told.wheel,
+    rests = told.pointer & 32 != 0,
+    keys = Gestures.Keys(told.keys),
+    typed = told.typed[0..min(told.count, 4048)],
+  )
 %theme:  let theme = {Name}.theme
 %!theme:  let theme = Styles.Theme()
 %pictures:  let pics = stack([Drawings.Picture; {Pictures}.count])
 %pictures:  {Pictures}.pictures(&pics)
-  let is_moving = Drawings.draw(
+%keyframes:  let moments = stack([Styles.Keyframe; length({Name}.keyframes)])
+%keyframes:  for k in 0..length(moments) { moments[k] = {Name}.keyframes[k] }
+  let _ = DrawnPages.turn(
+    page = &s.page,
     ui = &ui,
     screen = &screen,
-    touched = &s.touched,
-    moods = &s.moods,
-    how = Drawings.How(theme = theme, is_dark = told.is_dark != 0, now = told.now),
+    given = given,
+    theme = theme,
     faces = faces(),
 %pictures:    pictures = pics,
 %!pictures:    pictures = [],
+%keyframes:    keyframes = moments,
+%!keyframes:    keyframes = [],
+    now = told.now,
+%live:    view = (tree) { {Name}.view(ui = &tree, model = s.live.model) },
+%!live:    view = (tree) { {Name}.view(ui = &tree) },
+    style = (class) { {Name}.styles[class] },
+    answer = (done, value) { answer(s = &s, screen = &screen, done = done, value = value) },
     to = &drawing,
   )
-  if drawing.short { fault("the drawing ran out of marks") }
+  // A window can be too small or too large for all of it, which leaves parts out and stops nothing.
+  if ui.short { fault("the view builds more parts or text than it declares") }
+  if touched.focused != had and touched.focused != 0 {
+    if let part = Gestures.find(&ui, &screen, touched.focused) {
+      let many = screen.way_of(part % parts, &s.way)
+      unsafe { focus(way = address(s.way), count = many) }
+    }
+  }
   s.room = parts
   s.count = ui.count
   for i in 0..ui.count {
@@ -223,14 +222,13 @@ fn draw_frame(s: &Shown, screen: &Screens.Screen) -> u32 {
     let is = (screen.page.items[i] else Placements.Item()).size
     s.places[i] = Place(x = at.x, y = at.y, wide = is.x, high = is.y)
   }
-  let used: u32 = if was_used then 4 else 0
+  let used: u32 = if s.page.was_used then 4 else 0
   if told.scale == 0 { return used }
   let scale: u32 in 1..=8 = clamp(told.scale)
   let wide: u32 in 1..=16384 = clamp(u64(told.wide) * scale)
   let many = u64(wide) * clamp(u64(told.high) * scale, 0, 16384)
   let pixels = s.pixels[0..many] else { return 0 }
-  let page = if Styles.is_night(theme, told.is_dark != 0) then theme.page.dark else theme.page.light
-  let back = 0xFF000000 | ((page & 255) << 16) | (page & 0xFF00) | (page >> 16)
+  let back = Drawings.page_of(DrawnPages.how_of(v = window, theme = theme, now = told.now))
   let high: u32 in 0..=16384 = clamp(length(pixels) / wide)
   let shows_as: u32x4 = (wide, high, scale, back)
   if s.shown_as == shows_as {
@@ -260,9 +258,26 @@ fn draw_frame(s: &Shown, screen: &Screens.Screen) -> u32 {
   }
   s.shown.count = drawing.count
   for k in 0..drawing.count { s.shown.marks[k] = drawing.marks[k] }
-  var says: u32 = used | (if is_moving then 1 else 0)
-  if let f = Gestures.find(&ui, &screen, s.touched.focused) {
-    if ui.parts[f].kind == .field or ui.parts[f].kind == .area { says = says | 2 }
-  }
+  var says: u32 = used | (if s.page.is_moving then 1 else 0)
+  if s.page.writing.on { says = says | 2 }
   return says
+}
+
+// Does what the page has to do for the input, and hands the event to the live page, which has the model.
+fn answer(s: &Shown, screen: &Screens.Screen, done: Gestures.Done({Event}), value: [u8]) {
+  let ui = &s.ui
+  if done.copies.bytes > 0 {
+    let text = ui.text_of(done.copies)
+    unsafe { copy(text = address(text), count = length(text)) }
+  }
+  if let link = done.follows {
+    let text = ui.text_of(ui.parts[link % parts].link)
+    // An unsafe address is passed on as an empty one.
+    unsafe { follow(link = address(text), count = if HtmlTexts.is_safe(text) then length(text) else 0) }
+  }
+  if let part = done.picks {
+    let many = screen.way_of(part % parts, &s.way)
+    unsafe { pick(way = address(s.way), count = many) }
+  }
+%live:  if let event = done.event { {Name}Steps.happen(&s.live, event, value) }
 }

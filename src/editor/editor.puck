@@ -56,7 +56,8 @@ export enum Class: u8 {
   status_action = 93 palette = 94 prompt = 95 choice = 96 shortcut = 97 pick_head = 98 guidance = 99 ready = 100
   pick_close = 101 pick_foot = 102 issue_rows = 103 issue = 104 issue_error = 105 issue_warning = 106 issue_note = 107
   issue_location = 108 submit = 109 invalid = 110 issue_meta = 111
-  workspace = 112 jump_panel = 113 find_row = 114 tools = 115
+  workspace = 112 jump_panel = 113 find_row = 114 tools = 115 menu = 116 menu_row = 117 menu_line = 118 anchor = 119
+  touch_button = 120
 }
 
 // A card with words that is at most so high.
@@ -64,15 +65,15 @@ positional fn card_of(most: Styles.Length) -> Styles.Style {
   return Styles.Style(
     flow = .column,
     gap = .rem(0.5),
-    most_height = most,
+    max_height = most,
     padding = Styles.all(.rem(0.625)),
-    overflow = .scrolled,
-    size = small_size,
+    overflow = .scroll_y,
+    font_size = small_size,
     color = .text,
     background = .raised,
-    border = .line,
+    border_color = .line,
     border_width = 1,
-    round = .px(4),
+    border_radius = .px(4),
     shadow = .high,
   )
 }
@@ -81,15 +82,15 @@ positional fn card_of(most: Styles.Length) -> Styles.Style {
 positional fn info_style(high: Styles.Length) -> Styles.Style {
   return Styles.Style(
     flow = .column,
-    most_height = high,
-    overflow = if high == .auto then .scrolled else .cut,
-    size = small_size,
-    line = 1.5,
+    max_height = high,
+    overflow = if high == .auto then .scroll_y else .hidden,
+    font_size = small_size,
+    line_height = 1.5,
     face = .text,
     background = .surface,
-    border = .line,
+    border_color = .line,
     border_width = 1,
-    round = .rem(0.5),
+    border_radius = .rem(0.5),
     shadow = .high,
   )
 }
@@ -99,7 +100,7 @@ positional fn ink(light: u32 in 0..1 << 24, dark: u32 in 0..1 << 24) -> Styles.S
   return Styles.Style(color = .pair(Styles.Shade(light, dark)))
 }
 positional fn lit(light: u32 in 0..1 << 24, dark: u32 in 0..1 << 24) -> Styles.Style {
-  return Styles.Style(color = .clear, background = .pair(Styles.Shade(light, dark)), round = .px(2))
+  return Styles.Style(color = .clear, background = .pair(Styles.Shade(light, dark)), border_radius = .px(2))
 }
 positional fn bar(light: u32 in 0..1 << 24, dark: u32 in 0..1 << 24) -> Styles.Style {
   return Styles.Style(background = .pair(Styles.Shade(light, dark)))
@@ -115,14 +116,14 @@ const quiet_button: Styles.Look = Styles.Look(color = .text, background = .soft)
 positional fn panel_style(wide: Styles.Length) -> Styles.Style {
   return Styles.Style(
     width = wide,
-    most_width = .percent(96),
+    max_width = .percent(96),
     padding = Styles.all(.rem(1)),
-    size = .rem(0.875),
+    font_size = .rem(0.875),
     color = .text,
     background = .surface,
-    border = .line,
+    border_color = .line,
     border_width = 1,
-    round = .px(12),
+    border_radius = .px(12),
     shadow = .high,
   )
 }
@@ -131,102 +132,141 @@ positional fn floating_panel(wide: Styles.Length, edge: Placements.Align) -> Sty
   var panel = panel_style(wide)
   // Keep each panel above the positioned text and gutter in the same grid cell.
   panel.flow = .layers
-  panel.own = .center
-  panel.own_down = edge
+  panel.justify_self = .center
+  panel.align_self = edge
   // A fixed width would also set the minimum width of the workspace's grid column.
   panel.width = .percent(96)
-  panel.most_width = wide
-  panel.least_width = .px(0)
-  panel.most_height = .percent(96)
-  panel.overflow = .scrolled
+  panel.max_width = wide
+  panel.min_width = .px(0)
+  panel.max_height = .percent(96)
+  panel.overflow = .scroll_y
   panel.padding = Styles.all(.rem(0.75))
   panel.background = .page
-  panel.round = .px(9)
+  panel.border_radius = .px(9)
   return panel
 }
 
 positional fn test_mark(fill: Styles.Paint, ink: Styles.Paint) -> Styles.Style {
   return Styles.Style(
     flow = .row,
-    spread = .center,
-    align = .center,
-    weight = .bold,
+    justify_content = .center,
+    align_items = .center,
+    font_weight = .bold,
     color = ink,
     background = fill,
-    border = .surface,
+    border_color = .surface,
     border_width = 1,
-    round = .px(5),
-    hover = Styles.Look(border = .text),
+    border_radius = .px(5),
+    hover = Styles.Look(border_color = .text),
   )
 }
 
 export const styles: [Styles.Style; Class] = [
-  frame = Styles.Style(flow = .column, height = .percent(100), size = small_size, color = .text, background = .surface),
-  workspace = Styles.Style(flow = .layers, grows = 1, height = .px(0)),
+  frame = Styles.Style(
+    flow = .column,
+    height = .percent(100),
+    font_size = small_size,
+    color = .text,
+    background = .surface,
+  ),
+  workspace = Styles.Style(flow = .layers, grow = 1, height = .px(0)),
+  // What hangs where the user asked what can be done with a name.
+  menu = Styles.Style(
+    flow = .column,
+    width = .rem(17),
+    max_width = .window(96),
+    padding = Styles.all(.rem(0.25)),
+    font_size = .rem(0.875),
+    face = .text,
+    background = .raised,
+    border_color = .line,
+    border_width = 1,
+    border_radius = .px(8),
+    shadow = .high,
+  ),
+  menu_row = Styles.Style(
+    is_rigid = true,
+    height = .rem(2.75),
+    padding = Styles.sides(.rem(0.25), .rem(0.75)),
+    text_align = .start,
+    white_space = .pre,
+    color = .text,
+    border_radius = .px(4),
+    hover = Styles.Look(background = .soft),
+    wide = Styles.Change(with_mouse = true, height = .rem(1.875)),
+  ),
+  menu_line = Styles.Style(is_rigid = true, height = .px(1), background = .line),
+  anchor = Styles.Style(width = .px(1)),
   tools = floating_panel(.rem(38), .start),
   bar = Styles.Style(flow = .column, gap = .rem(0.5)),
-  find_row = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.375)),
+  find_row = Styles.Style(flow = .row, wraps = true, align_items = .center, gap = .rem(0.375)),
   jump_panel = Styles.Style(flow = .column),
   // For fingers the letters are as large as elsewhere, since a phone enlarges the page for a field with smaller ones.
   scroller = Styles.Style(
-    grows = 1,
+    grow = 1,
     width = .px(0),
-    overflow = .panned,
-    size = code_size,
-    line = 1.5,
+    overflow = .scroll,
+    font_size = code_size,
+    line_height = 1.5,
     face = .code,
-    wide = Styles.Change(with_mouse = true, size = .rem(0.875)),
+    wide = Styles.Change(with_mouse = true, font_size = .rem(0.875)),
   ),
-  sheet = Styles.Style(flow = .layers, least_width = .percent(100), least_height = .percent(100)),
-  area = Styles.Style(line = 1.5, face = .code, blanks = .whole, is_overlaid = true),
-  row = Styles.Style(blanks = .whole),
+  sheet = Styles.Style(flow = .layers, min_width = .percent(100), min_height = .percent(100)),
+  area = Styles.Style(line_height = 1.5, face = .code, white_space = .pre, is_overlaid = true),
+  row = Styles.Style(white_space = .pre),
   now = Styles.Style(background = .pair(Styles.Shade(0xF3EEE3, 0x272233))),
-  gutter = Styles.Style(flow = .layers, own = .start, own_down = .start, background = .surface, sticks = true),
-  count = Styles.Style(lean = .end, color = quiet_ink),
+  gutter = Styles.Style(
+    flow = .layers,
+    align_self = .start,
+    justify_self = .start,
+    background = .surface,
+    sticks = true,
+  ),
+  count = Styles.Style(text_align = .end, color = quiet_ink),
   run = test_mark(.accent, .on_accent),
-  fold = Styles.Style(lean = .center, color = quiet_ink, hover = quiet_button),
+  fold = Styles.Style(text_align = .center, color = quiet_ink, hover = quiet_button),
   popup = Styles.Style(
     flow = .column,
-    size = small_size,
+    font_size = small_size,
     color = .text,
     background = .raised,
-    border = .line,
+    border_color = .line,
     border_width = 1,
-    round = .px(4),
+    border_radius = .px(4),
     shadow = .high,
   ),
-  offers = Styles.Style(flow = .column, most_height = .rem(13), overflow = .scrolled),
+  offers = Styles.Style(flow = .column, max_height = .rem(13), overflow = .scroll_y),
   offer = Styles.Style(
     flow = .row,
     gap = .rem(0.75),
     is_rigid = true,
     padding = Styles.sides(.rem(0.1875), .rem(0.5)),
-    overflow = .cut,
-    blanks = .whole,
+    overflow = .hidden,
+    white_space = .pre,
     hover = plain_button,
     chosen = Styles.Look(background = .soft),
   ),
-  offer_detail = Styles.Style(grows = 1, overflow = .cut, lean = .end, color = .quiet),
+  offer_detail = Styles.Style(grow = 1, overflow = .hidden, text_align = .end, color = .quiet),
   says = Styles.Style(
     flow = .column,
     gap = .rem(0.25),
-    most_height = .rem(8),
+    max_height = .rem(8),
     padding = Styles.sides(.rem(0.375), .rem(0.5)),
-    overflow = .scrolled,
-    blanks = .kept,
+    overflow = .scroll_y,
+    white_space = .pre_wrap,
     color = .text,
   ),
   card = card_of(.rem(18)),
-  card_code = Styles.Style(face = .code, blanks = .kept),
-  card_text = Styles.Style(is_rigid = true, face = .text, blanks = .kept),
+  card_code = Styles.Style(face = .code, white_space = .pre_wrap),
+  card_text = Styles.Style(is_rigid = true, face = .text, white_space = .pre_wrap),
   foot = Styles.Style(
     flow = .row,
     wraps = true,
-    align = .center,
+    align_items = .center,
     gap = .rem(0.125),
     is_rigid = true,
     padding = Styles.sides(.rem(0.1875), .rem(0.375)),
-    size = .rem(0.8125),
+    font_size = .rem(0.8125),
     background = .surface,
   ),
   touch = Styles.Style(
@@ -234,55 +274,68 @@ export const styles: [Styles.Style; Class] = [
     gap = .rem(0.25),
     is_rigid = true,
     padding = Styles.all(.rem(0.25)),
+    overflow = .scroll,
     background = .page,
     wide = Styles.Change(with_mouse = true, flow = .gone),
   ),
-  button = Styles.Style(
+  touch_button = Styles.Style(
+    grow = 1,
     is_rigid = true,
-    least_width = .rem(2.25),
+    min_width = .rem(2.25),
+    min_height = .rem(2.75),
     padding = Styles.sides(.rem(0.25), .rem(0.5)),
     background = .raised,
-    border = .line,
+    border_color = .line,
     border_width = 1,
-    round = .px(4),
+    border_radius = .px(4),
+    hover = Styles.Look(background = .soft),
+  ),
+  button = Styles.Style(
+    is_rigid = true,
+    min_width = .rem(2.25),
+    padding = Styles.sides(.rem(0.25), .rem(0.5)),
+    background = .raised,
+    border_color = .line,
+    border_width = 1,
+    border_radius = .px(4),
     hover = plain_button,
     chosen = Styles.Look(color = .on_accent, background = .accent),
     disabled = Styles.Look(opacity = 0.5),
   ),
   input = Styles.Style(
-    grows = 1,
+    grow = 1,
     width = .rem(11),
-    least_width = .px(0),
+    min_width = .px(0),
     padding = Styles.sides(.rem(0.375), .rem(0.5)),
-    size = .rem(1),
+    font_size = .rem(1),
     face = .code,
     background = .surface,
-    border = .line,
+    border_color = .line,
     border_width = 1,
-    round = .px(4),
-    wide = Styles.Change(with_mouse = true, size = small_size),
+    border_radius = .px(4),
+    wide = Styles.Change(with_mouse = true, font_size = small_size),
   ),
-  news = Styles.Style(grows = 1, width = .px(0), overflow = .cut, blanks = .whole, color = .quiet),
+  news = Styles.Style(grow = 1, width = .px(0), overflow = .hidden, white_space = .pre, color = .quiet),
   rename_panel = floating_panel(.rem(29), .center),
-  form = Styles.Style(flow = .column, gap = .rem(0.5), least_width = .px(0), least_height = .px(0)),
-  rows = Styles.Style(flow = .column, height = .rem(22.5), most_height = .window(48), overflow = .scrolled),
+  form = Styles.Style(flow = .column, gap = .rem(0.5), min_width = .px(0), min_height = .px(0)),
+  rows = Styles.Style(flow = .column, height = .rem(22.5), max_height = .window(48), overflow = .scroll_y),
   note = Styles.Style(color = .quiet),
   wrong_button = Styles.Style(
     is_rigid = true,
     padding = Styles.sides(.rem(0.25), .rem(0.5)),
     color = .danger,
     background = .raised,
-    border = .danger,
+    border_color = .danger,
     border_width = 1,
-    round = .px(4),
+    border_radius = .px(4),
     hover = Styles.Look(color = .on_danger, background = .danger),
   ),
   passed = test_mark(.good, .surface),
   failed = test_mark(.danger, .on_danger),
-  current = Styles.Style(lean = .end, color = .text),
+  current = Styles.Style(text_align = .end, color = .text),
   empty = Styles.Style(padding = Styles.all(.rem(1)), color = .quiet),
-  dots = Styles.Style(color = quiet_ink, background = .soft, round = .px(3)),
-  title = Styles.Style(is_rigid = true, size = .rem(1), weight = .semibold),
+  dots = Styles.Style(color = quiet_ink, background = .soft, border_radius = .px(3)),
+  title = Styles.Style(is_rigid = true, font_size = .rem(1), font_weight = .semibold),
   chord = Styles.Style(face = .code, color = .quiet),
   comment = ink(0x6B6478, 0x9A92A8),
   doc = ink(0x4A6B4E, 0x93B79A),
@@ -308,22 +361,22 @@ export const styles: [Styles.Style; Class] = [
   stop = lit(0xDDEDEA, 0x3A3130),
   found = lit(0xFCE7A8, 0x5A4A1C),
   found_now = lit(0xFFCB6B, 0x8A6A1E),
-  small_offers = Styles.Style(flow = .column, most_height = .rem(5), overflow = .scrolled),
+  small_offers = Styles.Style(flow = .column, max_height = .rem(5), overflow = .scroll_y),
   small_card = card_of(.rem(5)),
   picked = lit(0xBFD7F2, 0x35507A),
   caret = Styles.Style(width = .px(2), background = .text),
-  row_of_parts = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.375)),
+  row_of_parts = Styles.Style(flow = .row, wraps = true, align_items = .center, gap = .rem(0.375)),
   outer = ink(0x8A5A00, 0xF2C66D),
   middle = ink(0x8B3A8F, 0xE0A1E6),
   inner = ink(0x1F6788, 0x8CCBEA),
-  panes = Styles.Style(flow = .row, least_width = .px(0), least_height = .px(0)),
+  panes = Styles.Style(flow = .row, min_width = .px(0), min_height = .px(0)),
   // The picture of the whole text, which only a mouse can use. It has the letters of the text, so its cells are as large.
   map = Styles.Style(
     flow = .gone,
     is_rigid = true,
-    overflow = .cut,
-    size = .rem(0.875),
-    line = 1.5,
+    overflow = .hidden,
+    font_size = .rem(0.875),
+    line_height = 1.5,
     face = .code,
     wide = Styles.Change(with_mouse = true, flow = .layers),
   ),
@@ -349,28 +402,28 @@ export const styles: [Styles.Style; Class] = [
   ),
   info_top = Styles.Style(
     flow = .row,
-    align = .center,
+    align_items = .center,
     gap = .rem(0.5),
     is_rigid = true,
     padding = Styles.sides(.rem(0.25), .rem(0.625)),
-    size = .rem(0.75),
+    font_size = .rem(0.75),
     color = .quiet,
     background = .raised,
   ),
-  info_origin = Styles.Style(grows = 1, least_width = .px(0), weight = .semibold),
+  info_origin = Styles.Style(grow = 1, min_width = .px(0), font_weight = .semibold),
   info_body = Styles.Style(
     flow = .column,
     gap = .rem(0.5),
     padding = Styles.sides(.rem(0.625), .rem(0.875)),
-    overflow = .scrolled,
+    overflow = .scroll_y,
     color = .text,
   ),
-  info_code = Styles.Style(is_rigid = true, size = .rem(0.875), face = .code, blanks = .kept),
+  info_code = Styles.Style(is_rigid = true, font_size = .rem(0.875), face = .code, white_space = .pre_wrap),
   info_word = Styles.Style(face = .code, color = .accent),
   info_actions = Styles.Style(
     flow = .row,
     wraps = true,
-    align = .center,
+    align_items = .center,
     gap = .rem(0.125),
     is_rigid = true,
     padding = Styles.sides(.rem(0.25), .rem(0.375)),
@@ -378,105 +431,109 @@ export const styles: [Styles.Style; Class] = [
   ),
   info_action = Styles.Style(
     padding = Styles.sides(.rem(0.1875), .rem(0.5)),
-    weight = .medium,
+    font_weight = .medium,
     color = .accent,
-    round = .px(4),
+    border_radius = .px(4),
     hover = plain_button,
   ),
-  info_error = Styles.Style(grows = 1, weight = .semibold, color = .danger),
-  info_warning = Styles.Style(grows = 1, weight = .semibold, color = .pair(Styles.Shade(0x8A5A00, 0xE3B45C))),
+  info_error = Styles.Style(grow = 1, font_weight = .semibold, color = .danger),
+  info_warning = Styles.Style(grow = 1, font_weight = .semibold, color = .pair(Styles.Shade(0x8A5A00, 0xE3B45C))),
   status_action = Styles.Style(
     is_rigid = true,
     padding = Styles.sides(.rem(0.25), .rem(0.5)),
     color = .quiet,
-    round = .px(4),
+    border_radius = .px(4),
     hover = Styles.Look(color = .text, background = .raised),
   ),
   palette = floating_panel(.rem(38), .center),
-  pick_head = Styles.Style(flow = .row, align = .center, gap = .rem(0.75)),
+  pick_head = Styles.Style(flow = .row, align_items = .center, gap = .rem(0.75)),
   pick_close = Styles.Style(
     is_rigid = true,
     width = .rem(2),
     height = .rem(2),
-    size = .rem(1.375),
+    font_size = .rem(1.375),
     color = .quiet,
-    round = .px(6),
+    border_radius = .px(6),
     hover = Styles.Look(color = .text, background = .raised),
   ),
   pick_foot = Styles.Style(
     flow = .gone,
     wraps = true,
-    align = .center,
+    align_items = .center,
     gap = .rem(0.375),
     wide = Styles.Change(with_mouse = true, flow = .row),
   ),
-  issue_meta = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.625)),
+  issue_meta = Styles.Style(flow = .row, wraps = true, align_items = .center, gap = .rem(0.625)),
   issue_rows = Styles.Style(
     flow = .column,
     gap = .rem(0.25),
-    least_height = .rem(4.125),
-    most_height = .window(48),
-    overflow = .scrolled,
+    min_height = .rem(4.125),
+    max_height = .window(48),
+    overflow = .scroll_y,
   ),
   issue = Styles.Style(
     flow = .column,
     gap = .rem(0.25),
     is_rigid = true,
     padding = Styles.sides(.rem(0.625), .rem(0.75)),
-    round = .px(7),
+    border_radius = .px(7),
     hover = Styles.Look(background = .raised),
     chosen = Styles.Look(background = .soft),
   ),
-  issue_error = Styles.Style(size = small_size, weight = .semibold, color = .danger),
-  issue_warning = Styles.Style(size = small_size, weight = .semibold, color = .pair(Styles.Shade(0x8A5A00, 0xE3B45C))),
-  issue_note = Styles.Style(size = small_size, weight = .semibold, color = .good),
-  issue_location = Styles.Style(size = .rem(0.75), face = .code, color = .quiet),
+  issue_error = Styles.Style(font_size = small_size, font_weight = .semibold, color = .danger),
+  issue_warning = Styles.Style(
+    font_size = small_size,
+    font_weight = .semibold,
+    color = .pair(Styles.Shade(0x8A5A00, 0xE3B45C)),
+  ),
+  issue_note = Styles.Style(font_size = small_size, font_weight = .semibold, color = .good),
+  issue_location = Styles.Style(font_size = .rem(0.75), face = .code, color = .quiet),
   submit = Styles.Style(
     is_rigid = true,
-    least_width = .rem(4.5),
+    min_width = .rem(4.5),
     padding = Styles.sides(.rem(0.625), .rem(1)),
-    weight = .semibold,
+    font_weight = .semibold,
     color = .on_accent,
     background = .accent,
-    round = .px(6),
+    border_radius = .px(6),
     hover = Styles.Look(background = .accent_strong),
     disabled = Styles.Look(color = .quiet, background = .raised),
   ),
-  invalid = Styles.Style(size = small_size, color = .danger),
+  invalid = Styles.Style(font_size = small_size, color = .danger),
   prompt = Styles.Style(
     width = .percent(100),
-    least_width = .px(0),
+    min_width = .px(0),
     padding = Styles.sides(.rem(0.625), .rem(0.75)),
-    size = .rem(1),
+    font_size = .rem(1),
     background = .surface,
-    border = .line,
+    border_color = .line,
     border_width = 1,
-    round = .px(6),
-    wide = Styles.Change(with_mouse = true, size = .rem(0.875)),
+    border_radius = .px(6),
+    wide = Styles.Change(with_mouse = true, font_size = .rem(0.875)),
   ),
   choice = Styles.Style(
     flow = .row,
-    align = .center,
+    align_items = .center,
     gap = .rem(0.5),
     is_rigid = true,
-    least_height = .rem(2.5),
+    min_height = .rem(2.5),
     padding = Styles.sides(.rem(0.375), .rem(0.625)),
-    round = .px(6),
+    border_radius = .px(6),
     hover = Styles.Look(background = .raised),
     chosen = Styles.Look(background = .soft),
   ),
   shortcut = Styles.Style(
     is_rigid = true,
     padding = Styles.sides(.rem(0.125), .rem(0.375)),
-    size = .rem(0.75),
+    font_size = .rem(0.75),
     face = .code,
     color = .quiet,
     background = .page,
-    border = .line,
+    border_color = .line,
     border_width = 1,
-    round = .px(4),
+    border_radius = .px(4),
   ),
-  guidance = Styles.Style(size = .rem(0.8125), color = .quiet),
+  guidance = Styles.Style(font_size = .rem(0.8125), color = .quiet),
   ready = Styles.Style(is_rigid = true, padding = Styles.sides(.rem(0.125), .rem(0.375)), color = .good)
 ]
 
@@ -698,6 +755,12 @@ export struct Model {
   is_on_card: bool = false
   /// How often the language server ended in the last minutes. It starts again with an edit, but not for ever.
   downs: u32 in 0..=most_downs = 0
+  /// Whether a right click and a long press bring a menu of the editor, and whether that is open, at this cell.
+  has_menu: bool = true
+  is_menu_open: bool = false
+  menu_cell: Parts.Written(64)
+  /// Whether the user only reads, as on a phone until they want the keyboard.
+  is_reading: bool = false
   header_commands: bool = false       /// The page has its own field for the command palette.
   // What the page hears after this event.
   sends_commands: bool = false
@@ -725,7 +788,10 @@ export enum Event {
   card_rested card_more card_go(EditorWires.What)
   map_seen map_hit
   added copied drop_carets motion(Motion)
+  asked menu_close symbol(Symbol)
 }
+/// What can be done with the name where the user asked for it.
+export enum Symbol: u8 { definition = 0 references = 1 rename = 2 }
 
 /// A key that moves all carets while there are several.
 export struct Motion { how: EditorMoves.Move = .left selects: bool = false }
@@ -942,13 +1008,16 @@ positional fn turned(model: &Model, at: u32) {
 ///
 /// - `tries yes` or `tries no`: whether saving a file runs its tests.
 /// - `hover expanded` or `hover compact`: how a declaration opens. The page keeps this preference.
+/// - `menu yes` or `menu no`: whether a right click brings the menu of the editor, or that of the browser.
 /// - `map yes` or `map no`: whether a picture of the whole text is beside it.
 /// - `program <path>`: a folder or file of the program that the files belong to, as `puckc check` takes it. May repeat.
 ///   The next server hears of it.
+/// - `root <path>`: the folder from which the paths of the files count, where that is not the one of the whole disk.
 ///
 /// A name that this editor does not know is left alone, so older and newer pages understand each other.
 export fn hear_settings(model: &Model, all: [u8]) {
   model.desk.programs.set("")
+  model.desk.root.set("")
   let programs = stack(Texts.Writer(to = stack([u8; 4096])))
   let lines = stack(Texts.Cursor(rest = all))
   var is_too_long = false
@@ -960,8 +1029,10 @@ export fn hear_settings(model: &Model, all: [u8]) {
       model.aids.compact_cards = value == "compact"
       model.aids.card_open = not model.aids.compact_cards
     }
+    if name == "menu" { model.has_menu = value != "no" }
     if name == "map" { model.has_map = value != "no" }
     if name == "tries" { model.desk.tries_on_save = value != "no" }
+    if name == "root" { model.desk.root.set(value) }
     // Each is kept whole or not at all: a path that is cut names another folder.
     if name == "program" and value != "" {
       if u64(programs.used) + length(value) < length(programs.to) {
@@ -981,6 +1052,13 @@ export fn hear_go(model: &Model, file: [u8], line: u32, column: u32, do: &Reques
   open_event(&model)
   EditorAids.go_to(&model.aids, file, sat(line - 1), sat(column - 1))
   go_on(&model, &do)
+}
+
+/// Whether the user only reads the code now. Then it takes no letters, a phone shows no keyboard for it, and the
+/// buttons that change it are gone.
+export fn hear_reading(model: &Model, is: bool) {
+  if is and not model.is_reading { model.aids.close_cards() }
+  model.is_reading = is
 }
 
 /// Gives the text the focus.
@@ -1077,31 +1155,28 @@ example {
   model.aids.pick == .none and not model.has_map
 }
 
-/// Runs a symbol command where the user opened a menu. With a keyboard menu the [cell] is empty and the caret decides.
-/// A pointer can be inside a selection, far from either of its ends.
-export fn hear_symbol(model: &Model, command: [u8], cell: [u8], do: &Requests.Wants(Event)) {
-  open_event(&model)
+// Does what the user chose for the name where they asked. With the key for the menu the cell is empty and the caret
+// decides. A pointer can be inside a selection, far from either of its ends.
+positional fn run_symbol(model: &Model, what: Symbol) {
   let one = &shown(&model)[0] else { return }
   model.aids.close_cards()
   var at = one.text.selection.caret
-  if cell != "" {
-    let place = place_at(&model, cell) else {
+  if model.menu_cell.count > 0 {
+    let cell = stack(Parts.Written(64))
+    cell.set(model.menu_cell.shown())
+    at = place_at(&model, cell.shown()) else {
       model.aids.say("There is no name here")
       return
     }
-    at = place
   }
-  if command == "rename" {
-    if one.is_fixed { model.aids.say("This file can only be read") return }
-    ask_place(&model, .prepare, at)
-  } else if command == "definition" {
-    ask_place(&model, .definition, at)
-  } else if command == "references" {
-    ask_place(&model, .references, at)
-  } else {
-    return
+  match what {
+    rename {
+      if one.is_fixed or model.is_reading { model.aids.say("This file can only be read") return }
+      ask_place(&model, .prepare, at)
+    }
+    definition { ask_place(&model, .definition, at) }
+    references { ask_place(&model, .references, at) }
   }
-  go_on(&model, &do)
 }
 
 example {
@@ -1114,13 +1189,16 @@ example {
   goes_on(&model)
   hear_body(&model, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"capabilities\":{}}}", &do)
   goes_on(&model)
-  hear_symbol(model = &model, command = "rename", cell = "4 1 1 1", do = &do)
-  goes_on(&model)
+  does(&model, .asked, "4 1 1 1")
+  model.is_menu_open
+  does(&model, .symbol(.rename), "")
+  not model.is_menu_open
   is_said(model, .server, "textDocument/prepareRename") and is_said(model, .server, "\"line\":1,\"character\":4")
-  hear_symbol(model = &model, command = "rename", cell = "", do = &do)
-  goes_on(&model)
+  does(&model, .asked, "")
+  does(&model, .symbol(.rename), "")
   is_said(model, .server, "\"line\":0,\"character\":7")
-  hear_symbol(model = &model, command = "rename", cell = "80 0 1 1", do = &do)
+  does(&model, .asked, "80 0 1 1")
+  does(&model, .symbol(.rename), "")
   not is_said(model, .server, "textDocument/prepareRename")
 }
 
@@ -1221,7 +1299,10 @@ export fn update(model: &Model, event: Event, value: [u8], do: &Requests.Wants(E
     copied { copied(&model, value == "cut") }
     drop_carets { EditorCarets.drop(&model.desk) }
     motion(it) { EditorMoves.move(&model.desk, it.how, it.selects) model.aids.close_cards() reveal(&model, 1) }
-    act(what) { act(&model, what, &do) }
+    act(what) { model.is_menu_open = false act(&model, what, &do) }
+    asked { model.aids.close_cards() model.is_menu_open = true model.menu_cell.set(value) }
+    menu_close { model.is_menu_open = false }
+    symbol(what) { model.is_menu_open = false run_symbol(&model, what) }
     offer(k) { model.aids.offers.chosen = k take_offer(&model) }
     offer_up { model.aids.offers.move(-1) EditorAids.ask_offer_says(&model.desk, &model.aids) }
     offer_down { model.aids.offers.move(1) EditorAids.ask_offer_says(&model.desk, &model.aids) }
@@ -2462,10 +2543,12 @@ export fn view(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model) {
       }
     })
     ui.group(.touch, () {
-      touch_button(&ui, "Undo", .undo)
-      touch_button(&ui, "Redo", .redo)
-      touch_button(&ui, "Tab", .tab)
-      touch_button(&ui, "Complete", .offers)
+      if not model.is_reading {
+        touch_button(&ui, "Undo", .undo)
+        touch_button(&ui, "Redo", .redo)
+        touch_button(&ui, "Tab", .tab)
+        touch_button(&ui, "Complete", .offers)
+      }
       touch_button(&ui, "Find", .find)
       touch_button(&ui, "More", .commands)
     })
@@ -2492,7 +2575,7 @@ positional fn is_of_text(what: Command) -> bool {
 }
 
 positional fn touch_button(ui: &Parts.Ui(Class, Event, nodes, bytes), text: [u8], what: Command) {
-  ui.button(.button, text, .act(what))
+  ui.button(.touch_button, text, .act(what))
 }
 
 // Returns a number of columns that every line of the text [n] fits in. A character has at least as many bytes as columns,
@@ -2566,8 +2649,26 @@ positional fn show_sheet(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model
   ui.place_on(.large, Parts.Cells(columns = 1, lines = of.rows))
   ui.decoration(none, () { show_carets(&ui, model, of) })
   show_area(&ui, model, of)
+  if model.is_menu_open { show_menu(&ui, model, of) }
   show_gutter(&ui, model, of)
   show_popups(&ui, model, of, here)
+}
+
+// What can be done with a name. It stands where the user asked, or at the caret for the key.
+positional fn show_menu(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model, of: Sheet) {
+  let caret = cell_of(model, of, model.desk.documents[of.n].text.selection.caret)
+  ui.group(.anchor, () { })
+  ui.place_on(.at, Parts.Cells(column = caret.column, line = caret.line, lines = 1))
+  ui.menu(.menu, "Symbol actions", .menu_close, () {
+    ui.press_button(.menu_row, "Go to definition", .symbol(.definition), Parts.Press(keys = "F12"))
+    ui.press_button(.menu_row, "Find all references", .symbol(.references), Parts.Press(keys = "Shift+F12"))
+    if not model.desk.documents[of.n].is_fixed and not model.is_reading {
+      ui.group(.menu_line, () { })
+      ui.press_button(.menu_row, "Rename symbol\u{2026}", .symbol(.rename), Parts.Press(keys = "F2"))
+    }
+    ui.group(.menu_line, () { })
+    ui.press_button(.menu_row, "Command palette\u{2026}", .act(.commands), Parts.Press(keys = "F1"))
+  })
 }
 
 // The browser shows the caret of the field, and the others are here.
@@ -2656,7 +2757,14 @@ positional fn show_area(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model,
     ui.area(
       .area,
       .typed,
-      Parts.Field(value = all, entry = .code, name = "source", label = label.shortened(), selection = now),
+      Parts.Field(
+        value = all,
+        entry = .code,
+        name = "source",
+        label = label.shortened(),
+        is_read = model.is_reading,
+        selection = now,
+      ),
     )
   } else {
     show_folded(&ui, model, n, label.shortened(), now)
@@ -2668,6 +2776,7 @@ positional fn show_area(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model,
   ui.on(.follow, .followed)
   ui.on(.compose, .composed)
   ui.on(.add, .added)
+  if model.has_menu { ui.on(.options, .asked) }
   ui.copies(copied_text(model, stack([u8; 65536])), .copied)
   if model.desk.other_count > 0 {
     for it in motions {
@@ -2720,7 +2829,15 @@ positional fn show_folded(
 ) {
   let room = stack([u8; EditorTexts.most_bytes])
   let all = EditorFolds.write(model.desk.documents[n].folds, model.desk.documents[n].text, &room)
-  ui.area(.area, .typed, Parts.Field(value = all, entry = .code, name = "source", label = label, selection = now))
+  let how = Parts.Field(
+    value = all,
+    entry = .code,
+    name = "source",
+    label = label,
+    is_read = model.is_reading,
+    selection = now,
+  )
+  ui.area(.area, .typed, how)
 }
 
 // ---- The picture of the whole text
@@ -3362,7 +3479,7 @@ positional fn show_foot(ui: &Parts.Ui(Class, Event, nodes, bytes), model: Model)
         w.write(" carets")
       }
       ui.press_button(.status_action, w.shortened(), .act(.line), Parts.Press(tip = "Go to a line"))
-      if not model.desk.documents[n].is_fixed {
+      if not model.desk.documents[n].is_fixed and not model.is_reading {
         ui.press_button(
           .status_action,
           "Format",

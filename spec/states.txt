@@ -9,7 +9,7 @@ court tick 36000 holds 48dc4a566bfdcd42defc36bc69cc464e
 doom tick 36000 holds 4417cdba37e7120343566a7132aecb9d
 east tick 36000 holds 203fe19e46d72cd122e15c3109b50838
 fell tick 12000 holds 24920a69a959df3efa6e876cb8e4a4bf
-gloves tick 36000 holds a4f547b306dab447723fc5cb01674f5d
+gloves tick 36000 holds bb3b15535c0a15f60c307d66a0cb05a4
 humblegamingbrick tick 36000 holds cf859d9b11b96d56a0d9de60a8cf3501
 humblegamingdeck tick 36000 holds 6e505d5a875e5d9385379a021e2e433e
 marks tick 36000 holds bd615bf46b870a7702a31f36d4a1ab83

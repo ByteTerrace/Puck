@@ -9,9 +9,15 @@ run in the browser. The site also handles sign-in and account setup. All pages a
 | [`SiteHome`](site_home.puck) | the world catalog and the stylesheet used by the reference page |
 | [Language reference](../../tools/site/reference.puck) | builds `reference.html` from [the language rules](../../spec/lang.md) with a section index. The text and links work without JavaScript. |
 | [`SiteWorkshop`](site_workshop.puck) | the view of the workshop, over the model of the [panel](../host/web/panel/panel.puck) of `puckc page` |
+| [`SiteDocks`](site_docks.puck) | where the panes of the workshop stand, and how dragging moves them |
+| [`SiteDiffs`](site_diffs.puck) | the comparison of a file with what it was |
+| [`SiteBook`](site_book.puck) | the language reference as pages of the app, a section at a time |
+| [`SitePads`](site_pads.puck) | the buttons of a world on a screen for fingers, which the app shows |
+| [`SiteData`](site_data.puck) | what a world takes beside its sources: the rows of the dialog for it, and what changed in them |
+| [`SiteDataSheet`](site_data_sheet.puck) | that dialog, for the workshop, `play.html`, a world that somebody took out, and the app |
 | [`names.js`](names.js) | how the scripts write the name of a world, as `SiteNames` does |
 | [`SiteNames`](site_names.puck) [`SiteProblems`](site_problems.puck) | which names worlds and files can have, and how to read what the compiler tells |
-| [`SiteFiles`](site_files.puck) [`SiteZips`](site_zips.puck) | the program that makes, copies, packs and unpacks worlds |
+| [`SiteFiles`](site_files.puck) [`SiteSources`](site_sources.puck) [`SiteZips`](site_zips.puck) | the program that makes, copies, packs and unpacks worlds, and what the app does of that on the disk |
 | [`starter.puck`](starter/starter.puck) | the world that a new one begins as |
 | [`SiteGame`](site_game.puck) | the view of `play.html` and of a world that somebody took out |
 | [`SiteAccount`](site_account.puck) | the element `<puck-account>` in the bar of each page |
@@ -23,13 +29,15 @@ run in the browser. The site also handles sign-in and account setup. All pages a
 | [`github.js`](github.js) [`git_worker.js`](git_worker.js) | put the element into the workshop, and run its program in a worker that alone has the key |
 | [`SiteLooks`](site_looks.puck) | the looks that the pages share |
 | [`account.js`](account.js) [`workshop.js`](workshop.js) [`panel.js`](panel.js) | start the program, load the workshop, and give [`page.js`](../host/web/page.js) its view |
-| [`studio.js`](studio.js) | does what the workshop asks for beside that ([a studio](../../spec/web.md#14-a-panel-of-ones-own)) |
+| [`studio.js`](studio.js) | does what the workshop asks for beside that ([a studio](../../spec/web.md#14-a-panel-of-ones-own)). It draws nothing. |
+| [`toolchain.js`](toolchain.js) | builds the workshop, the compiler and the library from the edits of a visitor, with [`site_maker`](../../tools/site/site_maker.puck) |
+| [`keeper.js`](own/keeper.js) [`guard.js`](own/guard.js) [`index.html`](own/index.html) | give out the workshop that a visitor built, and lead back from it |
 | [`base.css`](base.css) [fonts](fonts/LICENSE.txt) | the web fonts, which an interface can name and not bring |
 
 ## Building it
 
 ```
-puckc link tools/site src/site/site_home.puck src/site/site_looks.puck --platform linux --out-file out/sitemaker
+puckc link tools/site src/site/site_home.puck src/site/site_looks.puck src/site/site_exports.puck src/site/site_zips.puck --platform linux --out-file out/sitemaker
 out/sitemaker --out out/site
 puckc page --serve-existing --out out/site --port 8080
 ```
@@ -60,8 +68,8 @@ Use the world menu or the world folder’s actions to make a copy.
 
 Use **Files** and **Changes** at the bottom of the sidebar to switch between the whole tree and
 changed files in the selected source list. The count includes added (A), modified (M) and deleted (D)
-paths, even when filtered. A rename removes one path and adds another. Built-in worlds, the compiler
-and the standard library are compared with their bundled sources. Personal worlds are compared with
+paths, even when filtered. A rename removes one path and adds another. Built-in worlds, the compiler,
+the standard library and the workshop are compared with their bundled sources. Personal worlds are compared with
 their contents when this tab opened or when you created or imported them. Autosave keeps the comparison
 intact. Reloading starts a new comparison for personal worlds.
 
@@ -94,12 +102,42 @@ The command list calls it **Format Document**. One undo restores the previous fo
 World edits build as you type. **Build** beside the filename rebuilds the world on demand.
 The button shows **Building…** until the compiler starts the game. A check mark confirms success.
 If the build fails, see **Problems** or **Console** for details.
-Select **Compiler** or **Standard library** and open **Changes** to review edits to that source list.
-From either list, or with pending compiler or library edits, **Build** first builds both with
-the bundled compiler. The button becomes **Cancel** while the build runs. See **Console** for output.
-If those sources still match, this tab uses the result to rebuild the world. If you edited them
-while building, build again. **Settings** → **Compiler** lets you save the result and log or
-switch back to the bundled compiler without discarding edits.
+The workshop also edits what it is made of. See [below](#a-workshop-that-edits-itself).
+
+## A workshop that edits itself
+
+Beside **World files** the source list has **Compiler**, **Standard library** and **Workshop**. The last has the
+[editor](../editor/README.md), the pages, programs, scripts and style sheets of this website and the program that makes
+the website of them. Open **Changes** to review the edits of a list. From any of these lists, or with edits of theirs at
+hand, **Build** makes what the edits reach. The button becomes **Cancel** while it runs, and the **Console** has its output.
+
+- **One maker.** [`site_maker`](../../tools/site/site_maker.puck) makes the whole website on an author's machine, and the same
+  program makes the edited parts in the page. It starts `puckc` and the [interface tool](../../tools/interfaces/README.md) there
+  as it does elsewhere. If it was edited itself, the new one is built first and does the rest.
+- **The edited compiler goes first.** It is built by the compiler of this page and then builds the workshop. In a workshop
+  that somebody built, the compiler of the page is the one that was built with it, so the next build is its work.
+- **What was built takes over.** It opens below `own/` in place of this workshop, at the same file and line. Worlds, saves and
+  edits are the same there, since they lie in the same store of the browser. Files with the same bytes as those of the
+  website are left out. The undo history begins anew. Where the next build has only another compiler or library, the
+  workshop stays as it is, uses them and rebuilds the world.
+- **The way back.** `/` always is the website as it was published. `own/` is given out by
+  [`keeper.js`](own/keeper.js), a service worker for these addresses alone, from a store of the browser. It puts
+  [`guard.js`](own/guard.js) before everything else on each page. That says what a workshop that does not start complains
+  of, and leads to the one before or to the website, with the edits since then or without them. Nobody can edit these files in
+  the workshop. Once every edit is reverted, **Build** ends the workshop of one's own.
+- **A newer website.** The edits stay when the website changes. If it changed a file that somebody had edited, the source list
+  says so, and **Changes** compares the edit with the new file. A workshop that was built from an older website says that too.
+  The next build begins with the compiler of the website then.
+
+**Settings** → **Website** saves the built compiler and the log and leads from one workshop to the other. So a compiler that
+no longer builds anything is no end: the original workshop builds with the bundled one.
+
+A workshop that somebody built runs at the address of the website and can do what its scripts do, with the worlds, the sign-in
+and a key for GitHub that is typed into it. Only the edits of the same browser can make one: a shared link, an import and a
+repository bring sources of worlds and nothing else. The headers of each file are those of the website, and so is the
+[policy](#what-a-server-has-to-send).
+
+Not in there: the runtime of the worlds (`host.wasm`), the catalog and its pictures, the fonts, and the three files of `own/`.
 
 ## What a world that is taken out needs
 
@@ -187,7 +225,7 @@ Select **Forget token**, reload the page or close the tab to clear the token fro
 Your password manager can save a separate copy if you ask it to.
 
 Worlds and compilers are WebAssembly without `fetch`, in memories of their own, so they do not reach it. What does not
-protect it: a script that somebody gets onto this website, an extension of the browser that may read its pages, and a
+protect it: a script that somebody gets onto this website or puts into a workshop of their own, an extension of the browser that may read its pages, and a
 visitor who types it into a world that draws such a dialog. On GitHub, **Settings** → **Developer settings** → **Personal
 access tokens** shows the key with its last use, and **Delete** there ends it at once.
 
@@ -204,7 +242,8 @@ runs. `AZURE_AUTHORITY_HOST` sends the sign-in to a stand-in.
 
 - **Headers for threads.** With `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy:
   require-corp` on each file, a world plays on several threads. Without them it plays on one.
-- **The files as they are.** `sources`, `desktop`, `plays`, `code/files` and `version` have names without an ending.
+- **The files as they are.** `sources`, `desktop`, `workshop`, `plays`, `code/files`, `version` and `own/of` have names without
+  an ending.
   Serve `code/<folder>.zlib` and `play/<folder>.zlib` as binary files. The page decompresses them, so leave
   their HTTP `Content-Encoding` unset. A server that answers a file request with the first page breaks
   the workshop. `tree` is the one that may be missing, and the answer then has to be 404.
@@ -220,4 +259,4 @@ runs. `AZURE_AUTHORITY_HOST` sends the sign-in to a stand-in.
 
 The Workshop restores its layout before first paint and loads the selected folder alongside the editor.
 The file picker uses the path list. The language server and compiler load all folders on demand and reuse
-those already fetched. A server should compress `puckc.wasm` (13 MB) and `sources` (12 MB) and let browsers keep them.
+those already fetched. `workshop` (2.4 MB) and `site_maker.wasm` come only for who edits the workshop or builds. A server should compress `puckc.wasm` (13 MB) and `sources` (12 MB) and let browsers keep them.

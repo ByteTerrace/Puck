@@ -1,0 +1,168 @@
+/// Writes the one class that an app has to bring for Android, as a file of its machine for Java ([DEX](
+/// https://source.android.com/docs/core/runtime/dex-format)).
+///
+/// All else of the system can be called from native code through its `NativeActivity`. What the user chose in a dialog
+/// of another app, such as a file, comes as a call of a method that only a class of one's own can replace. So this is
+/// that class, and the method is native code of the app too:
+///
+///     public class <name> extends android.app.NativeActivity {
+///       protected native void onActivityResult(int request, int result, android.content.Intent data);
+///     }
+module AndroidClasses
+import Adler32
+import Arenas
+import Lists
+import Sha1
+import Supplies
+import Texts
+
+// The order of each table is part of the format: texts by their letters, and all others by the numbers that they begin
+// with. The name of the class stands between `Landroid` and `V`, as all names that begin with `Lc` do.
+enum Word: u32 { constructor = 0 int = 1 parent = 2 intent = 3 own = 4 nothing = 5 form_of_result = 6 result = 7 }
+enum Type: u32 { int = 0 parent = 1 intent = 2 own = 3 nothing = 4 }
+enum Form: u32 { plain = 0 of_result = 1 }
+enum Method: u32 { parent_constructor = 0 constructor = 1 result = 2 }
+
+const header_bytes: u32 = 112
+const no_index: u32 = 0xFFFFFFFF
+const is_public = 1
+const is_protected = 4
+const is_native = 0x100
+const is_constructor = 0x10000
+
+positional fn put16(room: &Supplies.Supply, to: &Lists.List(u8), n: u16) { room.push_bytes(&to, n) }
+positional fn put32(room: &Supplies.Supply, to: &Lists.List(u8), n: u32) { room.push_bytes(&to, n) }
+
+// A number in groups of 7 bits, the lowest first (ULEB128).
+positional fn put_short(room: &Supplies.Supply, to: &Lists.List(u8), n: u32) {
+  var rest = n
+  while rest >= 0x80 bound 5 {
+    room.push_all(&to, [u8(rest & 0x7F) | 0x80])
+    rest = rest >> 7
+  }
+  room.push_all(&to, [u8(rest & 0x7F)])
+}
+
+// A part of the file, in the order of the file.
+struct Section { sort: u32 count: u32 at: u32 }
+
+/// Returns the file with the class [name], such as `Lcom/byteterrace/puck/Activity;`, which begins with `Lc` and has
+/// letters of ASCII alone.
+export positional fn activity(room: &Supplies.Supply, name: [u8]) -> [u8] {
+  let words = stack([
+    "<init>", "I", "Landroid/app/NativeActivity;", "Landroid/content/Intent;", name, "V", "VIIL", "onActivityResult"
+  ])
+  let types = stack([Word.int, .parent, .intent, .own, .nothing])
+  let texts_at = header_bytes
+  let types_at = texts_at + 4 * 8
+  let forms_at = types_at + 4 * 5
+  let methods_at = forms_at + 12 * 2
+  let classes_at = methods_at + 8 * 3
+  let code_at = classes_at + 32
+  let list_at = code_at + 24
+
+  // What the tables point to, from `code_at` on.
+  let data = stack(Lists.List(u8))
+  // The constructor calls the one of the parent: one register, which has the object, and four words of code.
+  for n in stack([u16(1), 1, 1, 0, 0, 0, 4, 0, 0x1070, u16(u32(Method.parent_constructor)), 0, 0x000E]) {
+    put16(&room, &data, n)
+  }
+  // What the method of the result takes.
+  put32(&room, &data, 3)
+  for one in stack([Type.int, .int, .intent]) { put16(&room, &data, u16(u32(one))) }
+  let places = stack([u32; 8])
+  for k in 0..8 {
+    let word = words[k]
+    places[k] = at_of(data, code_at)
+    put_short(&room, &data, clamp(length(word)))
+    room.push_all(&data, word)
+    room.push_all(&data, [0])
+  }
+  let class_at = at_of(data, code_at)
+  // No fields, one method that is called by its class alone, and one that is called by the object.
+  for n in stack([0u32, 0, 1, 1]) { put_short(&room, &data, n) }
+  for n in stack([u32(Method.constructor), is_public | is_constructor, code_at]) { put_short(&room, &data, n) }
+  for n in stack([u32(Method.result), is_protected | is_native, 0]) { put_short(&room, &data, n) }
+  while data.count % 4 != 0 bound 3 { room.push_all(&data, [0]) }
+  let map_at = at_of(data, code_at)
+  let sections = stack([
+    Section(sort = 0, count = 1, at = 0),
+    Section(sort = 1, count = 8, at = texts_at),
+    Section(sort = 2, count = 5, at = types_at),
+    Section(sort = 3, count = 2, at = forms_at),
+    Section(sort = 5, count = 3, at = methods_at),
+    Section(sort = 6, count = 1, at = classes_at),
+    Section(sort = 0x2001, count = 1, at = code_at),
+    Section(sort = 0x1001, count = 1, at = list_at),
+    Section(sort = 0x2002, count = 8, at = places[0]),
+    Section(sort = 0x2000, count = 1, at = class_at),
+    Section(sort = 0x1000, count = 1, at = map_at)
+  ])
+  put32(&room, &data, 11)
+  for one in sections {
+    put32(&room, &data, one.sort)
+    put32(&room, &data, one.count)
+    put32(&room, &data, one.at)
+  }
+
+  // All of the file behind its two sums, and then the sums.
+  let rest = stack(Lists.List(u8))
+  let whole = at_of(data, code_at)
+  for n in stack([
+    whole,
+    header_bytes,
+    0x12345678,
+    0,
+    0,
+    map_at,
+    8,
+    texts_at,
+    5,
+    types_at,
+    2,
+    forms_at,
+    0,
+    0,
+    3,
+    methods_at,
+    1,
+    classes_at,
+    sat(whole - code_at),
+    code_at
+  ]) { put32(&room, &rest, n) }
+  for at in places { put32(&room, &rest, at) }
+  for one in types { put32(&room, &rest, u32(one)) }
+  for n in stack([u32(Word.nothing), u32(Type.nothing), 0]) { put32(&room, &rest, n) }
+  for n in stack([u32(Word.form_of_result), u32(Type.nothing), list_at]) { put32(&room, &rest, n) }
+  put_method(&room, &rest, .parent, .plain, .constructor)
+  put_method(&room, &rest, .own, .plain, .constructor)
+  put_method(&room, &rest, .own, .of_result, .result)
+  for n in stack([u32(Type.own), is_public, u32(Type.parent), 0, no_index, 0, class_at, 0]) { put32(&room, &rest, n) }
+  room.push_all(&rest, data.used())
+  let digest = stack([u8; Sha1.digest_bytes])
+  Sha1.hash(data = rest.used(), out = digest)
+  let signed = room.joined([digest, rest.used()])
+  let sum = stack(Lists.List(u8))
+  put32(&room, &sum, Adler32.of(signed))
+  return room.joined(["dex\n035\0", sum.used(), signed])
+}
+
+positional fn at_of(data: Lists.List(u8), from: u32) -> u32 { return clamp(data.count + from) }
+
+positional fn put_method(room: &Supplies.Supply, to: &Lists.List(u8), class: Type, form: Form, name: Word) {
+  put16(&room, &to, clamp(u32(class)))
+  put16(&room, &to, clamp(u32(form)))
+  put32(&room, &to, u32(name))
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let all = activity(&room, "Lcom/example/Own;")
+  // `dexdump` of Android takes this one.
+  not room.short and length(all) % 4 == 0 and Texts.starts_with(text = all, front = "dex\n035\0")
+  Texts.find(text = all, part = "\x10Lcom/example/Own;") == none
+      and Texts.find(text = all, part = "\x11Lcom/example/Own;\0") != none
+}

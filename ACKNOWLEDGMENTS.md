@@ -32,6 +32,16 @@ Copyright 2020 The JetBrains Mono Project Authors. SIL Open Font License, Versio
 The website has it in two weights as web fonts, with fewer characters, in [src/site/fonts](src/site/fonts/LICENSE.txt). The
 license stands with them in [LICENSE.txt](src/site/fonts/LICENSE.txt).
 
+## Inter
+
+By the Inter Project Authors: <https://github.com/rsms/inter>.
+
+The [app](src/app/README.md) has it in two weights, with fewer characters, and the letters baked from it in
+[src/app/fonts](src/app/fonts/LICENSE.txt).
+
+Copyright 2016 The Inter Project Authors. SIL Open Font License, Version 1.1; it stands with the files in
+[LICENSE.txt](src/app/fonts/LICENSE.txt) and stays with them.
+
 ## Lora
 
 By the Lora Project Authors: <https://github.com/cyrealtype/Lora-Cyrillic>.

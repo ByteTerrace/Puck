@@ -349,7 +349,7 @@ export positional fn lend(to: &Program, from: &Program, path: [u8], at: u64, by:
   to.keeps_names = from.keeps_names
   to.was_sound = from.sound
   to.room.push_all(&to.beside, from.beside.used())
-  add_read(&to, path, at, true)
+  add_read(&to, path, at, true, true)
   // Binding changes can alter any caller, including one in a file that did not change.
   if from.entry != none or from.world != "" or to.compositions.count != 0 { return .others }
   let new = to.room.copy(to.units.used())
@@ -442,12 +442,13 @@ export positional fn file_of(p: &Program, k: u32) -> &[Files.File] {
 /// Takes the file [path] with the [text], whose modules are compiled if [is_asked] and else only known by name. The
 /// text has to stay as long as the program.
 export positional fn add(p: &Program, path: [u8], text: [u8], is_asked: bool, by: &Pages.System) {
-  unsafe { add_read(&p, path, u64(Files.read(source = text, asked = .tree, by = &by)), is_asked) }
+  unsafe { add_read(&p, path, u64(Files.read(source = text, asked = .tree, by = &by)), is_asked, is_asked) }
 }
 
 /// Does [add] for a file that was read into the [Files.File] at the address [at], which goes with the program from here
-/// on.
-export positional fn add_read(p: &Program, path: [u8], at: u64, is_asked: bool) {
+/// on. With [is_given] the command named it, also where it is known as right and not asked again: a program in it still
+/// chooses for all others.
+export positional fn add_read(p: &Program, path: [u8], at: u64, is_asked: bool, is_given: bool) {
   let t = &table(&p)[0] else { return }
   if at == 0 {
     complain(&p, path, "cannot read this file: it is too large, or there is too little memory")
@@ -462,9 +463,9 @@ export positional fn add_read(p: &Program, path: [u8], at: u64, is_asked: bool) 
   let first = p.compositions.count
   while id < end bound greatest(u32) {
     let kind = tree.kind(id)
-    // A cached target or override still supplies the bindings for each newly checked caller.
-    let configures = kind == .Target or (kind == .Program and tree.child(id, .Binding) != nowhere)
-    if configures or (is_asked and (kind == .Program or kind == .World or kind == .Node)) {
+    // A cached target or program still chooses for each newly checked caller.
+    let chooses = kind == .Target or (kind == .Program and (is_given or tree.child(id, .Binding) != nowhere))
+    if chooses or (is_asked and (kind == .World or kind == .Node)) {
       p.room.push(
         &p.compositions,
         Composition(tree = tree, file = at, node = id, path = p.room.copy(path), name = tree.own_name(id, 1)),
@@ -488,6 +489,16 @@ export positional fn add_read(p: &Program, path: [u8], at: u64, is_asked: bool) 
     id = max(tree.node(id).next, id + 1)
   }
   if p.units.count == before and p.compositions.count != first { p.room.push(&p.detached, at) }
+}
+
+/// Whether [p] has a target or a program.
+export positional fn chooses(p: &Program) -> bool {
+  for k in 0..p.compositions.count {
+    let c = &p.compositions.used()[k] else { break }
+    let kind = c.tree.kind(c.node)
+    if kind == .Target or kind == .Program { return true }
+  }
+  return false
 }
 
 /// Has the program know that there is a module or an interface [name] somewhere, which nothing that is compiled leads
@@ -692,6 +703,11 @@ positional fn target_fields(p: &Program, c: &Composition) {
   let entry = field(&p, &c, "entry")
   let x64 = chip == "x86_64" and (isa == "baseline" or isa == "upper")
   let elf = abi == "sysv" and format == "elf" and entry == "exit"
+  // Android starts programs as Linux does, and loads an app into a process of its own, where `entry` is an event.
+  let android = chip == "arm64"
+      and isa == "baseline"
+      and abi == "sysv"
+      and ((format == "elf_android" and entry == "exit") or (format == "elf_app" and entry == "return"))
   let pe = abi == "win64" and (format == "pe_console" or format == "pe_gui") and entry == "exit"
   let web = chip == "wasm32" and abi == "web" and format == "wasm" and entry == "return" and isa == "baseline"
   let firmware = (chip == "x86_64" or chip == "arm64")
@@ -699,7 +715,7 @@ positional fn target_fields(p: &Program, c: &Composition) {
       and abi == "win64"
       and format == "pe_efi"
       and entry == "return"
-  if (x64 and (elf or pe)) or web or firmware { return }
+  if (x64 and (elf or pe)) or web or firmware or android { return }
   let why = p.room.joined([
     "Unsupported target combination for ", c.name, ": ", chip, " ", isa, " ", abi, " ", format, " ", entry
   ])
@@ -1234,27 +1250,126 @@ export const untold: [u8] = " not judged whole for memory: a use after its relea
 // Why a function is not judged whole, in the order in which [unjudged_words] says them.
 const reasons: [Summaries.Gaps; 5] = [.work, .turns, .deep, .places, .unread]
 
-/// How many functions of the unit [n] the memory check did not judge whole ([Auditing.halves]), with a line
-/// `Module.function flags` for each behind [names], in memory of [room], where the flags are [Summaries.Gaps].
-export positional fn halves_of(p: &Program, n: u32, room: &Supplies.Supply, names: &Lists.List(u8)) -> u32 {
-  let types = &table(&p)[0] else { return 0 }
-  let one = p.shown.get(n) else { return 0 }
-  let own = &one.module[0] else { return 0 }
+/// The functions that the memory check did not judge whole and those that rest on them ([Summaries.Resting]), each a
+/// line: of [names] `Module.function flags`, where the flags are [Summaries.Gaps], and of [calls] and [above]
+/// `Module.function`.
+export struct Doubts {
+  names: Lists.List(u8)
+  calls: Lists.List(u8)
+  above: Lists.List(u8)
+}
+
+/// Puts the functions of the unit [n] that the memory check did not judge whole ([Auditing.halves]), and those that
+/// rest on them, behind the lists of [to], in memory of [room].
+export positional fn doubts_of(p: &Program, n: u32, room: &Supplies.Supply, to: &Doubts) {
+  let types = &table(&p)[0] else { return }
+  let one = p.shown.get(n) else { return }
+  let own = &one.module[0] else { return }
   let all = stack(Lists.List(u32))
   Auditing.halves(&own, &all, &room)
   for k in all.used() {
     let f = own.functions.get(k) else { continue }
     let why = Summaries.gaps(Modules.sentences(&own, f.keeps))
     let number = room.decimal(u64(u8(why)))
-    room.push_all(&names, room.joined([types.run(own.name), ".", types.run(f.name), " ", number, "\n"]))
+    room.push_all(&to.names, room.joined([types.run(own.name), ".", types.run(f.name), " ", number, "\n"]))
   }
-  return all.count
+  for f in own.functions.used() {
+    if f.marks & .imported != .none { continue }
+    let how = Summaries.resting(Modules.sentences(&own, f.keeps))
+    if how == .none { continue }
+    let line = room.joined([types.run(own.name), ".", types.run(f.name), "\n"])
+    if how == .calls { room.push_all(&to.calls, line) } else { room.push_all(&to.above, line) }
+  }
 }
 
-/// The sentence on the [count] functions that were not judged whole, whose lines [names] has as [halves_of] makes them:
-/// what can stand untold, and behind that how many have which reason. [work] and [walks] are the limits that the check
-/// went by ([Effort.Effort]). A function can have several reasons, so the numbers can add up to more than [count].
-/// There is no full stop at its end.
+/// How many lines [text] has.
+export positional fn lines_of(text: [u8]) -> u32 {
+  return u32(min(count(for c in text where c == '\n'), greatest(u32)))
+}
+
+/// How the report of a check begins in which nothing failed, each block ran every way and the memory check did not
+/// judge every function.
+export const not_every_function: [u8] = "No check failed, but not every function was judged for memory."
+
+/// What the end of a report says of the [count] functions that the memory check did not judge whole, with a blank in
+/// front, or nothing where there are none.
+export positional fn not_judged_words(room: &Supplies.Supply, count: u32) -> [u8] {
+  if count == 0 { return "" }
+  let were: [u8] = if count == 1 then " function was" else " functions were"
+  return room.joined([" ", room.decimal(count), were, " not judged whole for memory."])
+}
+
+/// What stands in front of the number of the functions that call one that was not judged whole ([report_words]). `puckc
+/// land` looks for it ([Landings]).
+export const resting_here: [u8] = "Functions that call one of these directly: "
+
+// The sentence on the [calls] functions that call one that was not judged whole and the [above] that rest on one through
+// them, or nothing where there are none. There is no full stop at its end.
+positional fn resting_words(room: &Supplies.Supply, calls: u32, above: u32) -> [u8] {
+  if calls == 0 and above == 0 { return "" }
+  return room.joined([
+    resting_here,
+    room.decimal(calls),
+    ", and functions above those: ",
+    room.decimal(above),
+    "; a use after its release can stand untold in them too"
+  ])
+}
+
+/// What is said of the functions that the memory check did not judge whole, in whole lines, or nothing where there are
+/// none: the sentences of [unjudged_words] and on those that rest on them, and with [lists] their names behind these,
+/// each sentence in front of its own. [names], [calls] and [above] are the lines of [Doubts], and [work] and [walks]
+/// the limits that the check went by.
+export positional fn report_words(
+  room: &Supplies.Supply,
+  names: [u8],
+  calls: [u8],
+  above: [u8],
+  work: u32,
+  walks: u32,
+  lists: bool,
+) -> [u8] {
+  let count = lines_of(names)
+  if count == 0 { return "" }
+  let words = unjudged_words(&room, count, names, work, walks)
+  let resting = resting_words(&room, lines_of(calls), lines_of(above))
+  let between: [u8] = if resting == "" then "" else ". "
+  if not lists {
+    return room.joined([words, between, resting, ". `puckc check .. --unjudged` lists them.\n"])
+  }
+  // The names of the functions not judged stand directly behind their sentence ([Landings.put_unjudged]).
+  let text = stack(Lists.List(u8))
+  room.push_all(&text, room.joined([words, ":\n", names]))
+  if resting != "" { room.push_all(&text, room.joined([resting, ":\n", calls])) }
+  if above != "" { room.push_all(&text, room.joined(["Above those:\n", above])) }
+  return text.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  report_words(&room, "", "", "", 6000, 24, false) == ""
+  let words = unjudged_words(&room, 1, "a.f 16\n", 6000, 24)
+  report_words(&room, "a.f 16\n", "", "", 6000, 24, false) == room.joined([
+        words, ". `puckc check .. --unjudged` lists them.\n"
+      ])
+  let resting = room.joined([
+    resting_here, "1, and functions above those: 2; a use after its release can stand untold in them too"
+  ])
+  report_words(&room, "a.f 16\n", "a.g\n", "b.h\nb.i\n", 6000, 24, false) == room.joined([
+        words, ". ", resting, ". `puckc check .. --unjudged` lists them.\n"
+      ])
+  report_words(&room, "a.f 16\n", "a.g\n", "b.h\nb.i\n", 6000, 24, true) == room.joined([
+        words, ":\na.f 16\n", resting, ":\na.g\nAbove those:\nb.h\nb.i\n"
+      ])
+}
+
+/// The sentence on the [count] functions that were not judged whole, whose lines [names] has as [Doubts] does: what can
+/// stand untold, and behind that how many have which reason. [work] and [walks] are the limits that the check went by
+/// ([Effort.Effort]). A function can have several reasons, so the numbers can add up to more than [count]. There is no
+/// full stop at its end.
 export positional fn unjudged_words(room: &Supplies.Supply, count: u32, names: [u8], work: u32, walks: u32) -> [u8] {
   let counts = stack([u32; 5])
   let lines = stack(Texts.Cursor(rest = names))
@@ -1302,15 +1417,14 @@ example {
       ])
 }
 
-/// What a command that makes a program says of all its functions that were not judged whole, a line, or nothing where
-/// there are none.
+/// What a command that makes a program says of all its functions that were not judged whole and of those that rest on
+/// them, a line, or nothing where there are none.
 export positional fn unjudged_line(p: &Program, room: &Supplies.Supply) -> [u8] {
-  var count: u32 = 0
-  let names = stack(Lists.List(u8))
-  for n in 0..p.shown.count { count = sat(count + halves_of(&p, n, &room, &names)) }
-  if count == 0 { return "" }
-  let words = unjudged_words(&room, count, names.used(), p.effort.memory_work, p.effort.memory_walks)
-  return room.joined([words, ". `puckc check .. --unjudged` lists them.\n"])
+  let found = stack(Doubts)
+  for n in 0..p.shown.count { doubts_of(&p, n, &room, &found) }
+  let work = p.effort.memory_work
+  let walks = p.effort.memory_walks
+  return report_words(&room, found.names.used(), found.calls.used(), found.above.used(), work, walks, false)
 }
 
 /// Lists behind [to], in memory of [room], what the unit [k] learned of the types of others.
@@ -2234,6 +2348,7 @@ positional fn vetted_key(p: &Program, c: &Writing.Writer, keys: [[u8]]) -> [u8] 
     p.room.push(&all, ' ')
     p.room.push_all(&all, one)
   }
+  if p.room.short { return "" }
   return Recalling.hashed(&c, all.used())
 }
 
@@ -2301,7 +2416,25 @@ positional fn vetting_stamp(p: &Program, unit: &Unit, c: &Writing.Writer) -> [u8
   p.room.push_all(&all, unit.stamp)
   // And on how hard it was looked at.
   Effort.push_marks(&p.room, &all, p.effort)
+  if p.room.short { return "" }
   return Recalling.hashed(&c, all.used())
+}
+
+// A truncated input in [Program.room] must produce no key even where the module's own arena still has space.
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1024]))
+  let c = stack(Writing.Writer)
+  c.s.kept.open(&kept.source)
+  let p = stack(Program)
+  let small = stack(Arenas.Arena)
+  small.over(stack([u8; 1]))
+  p.room.open(&small.source)
+  let store = stack([ResultCaches.Cache; 1])
+  p.vetted = &store
+  let unit = stack(Unit(stamp = "a-stamp-longer-than-one-byte"))
+  vetting_stamp(&p, &unit, &c) == ""
+  vetted_key(&p, &c, stack(["a-key-longer-than-one-byte"])) == ""
 }
 
 // Makes the keys of the functions of one unit after the other, until all have theirs.
@@ -2336,9 +2469,10 @@ positional fn make_keys(p: &Program, to: &Vetted, by: &Pages.System) {
   }
   let joins = stack(Recalling.Joins)
   for n in 0..length(to.all_keys) {
-    // Where a call can hand over one place twice the memory check walks the body of the callee for it.
+    // Where a call can hand over one place twice the memory check walks the body of the callee for it, and asks there
+    // what is known of where views lie.
     let bodies = stack(Lists.List(u8))
-    if not Recalling.put_joined(&c, &room, &bodies, &joins, u32(n), u32(n) + 1, texts) { continue }
+    if not Recalling.put_joined_check(&c, &made.read, &bodies, &joins, u32(n), u32(n) + 1, texts) { continue }
     let key = Recalling.key(&c, &made, "check", to.of, u32(n), bodies.used())
     to.all_keys[n] = key else { break }
   }

@@ -1,0 +1,89 @@
+/// The picture that a world fills, as far as an interface in it has to know: how large it is, how fine the display is,
+/// where the mouse rests, and what the player has asked the system for, such as light or dark colors. It is to a world
+/// what the viewport and the media features of CSS are to a page.
+///
+/// A world takes `input window: Viewports.Viewport` on a `seat`, and no player sits there. Like all input of a tick it
+/// is recorded, so a replay lays out and draws what somebody saw (`spec/input.md` §7).
+module Viewports
+
+/// So many pixels of the display are as many CSS pixels where nobody enlarges anything.
+export const usual_ratio: u32 = 96
+/// The coarsest and the finest display that count, with a quarter of a pixel for one of CSS and with eight.
+export const least_ratio: u32 = 24
+export const finest: u32 = 768
+/// The widest and the highest picture, in CSS pixels.
+export const widest: u32 = 16384
+/// The far edge of the picture in [Viewport.x] and [Viewport.y].
+export const whole = 65535
+
+/// What the system says of the display and of its user, as the media features of CSS have it. Neither [light] nor
+/// [dark] says that nothing is known.
+export flags Media: u16 {
+  none = 0
+  light = 1            /// `prefers-color-scheme: light`
+  dark = 2             /// `prefers-color-scheme: dark`
+  still = 4            /// `prefers-reduced-motion: reduce`
+  coarse = 8           /// `pointer: coarse`: fingers, or a stick from across a room.
+}
+
+/// All zeros say that nothing is known, as where nobody has a window or the world is not shown.
+export struct Viewport {
+  /// The picture in CSS pixels, and rounded up, so that it has no edge that nobody fills.
+  wide: u16 in 0..=widest = 0
+  high: u16 in 0..=widest = 0
+  ratio: u16 in 0..=finest = 0         /// So many pixels of the display are 96 of CSS.
+  media: Media = .none
+  /// Where the mouse rests, in 1/65,535 of the picture. Only the world that has the focus is told.
+  x: u16 = 0
+  y: u16 = 0
+  is_pointed: bool = false             /// Whether the mouse is over the picture at all.
+}
+
+/// How many pixels of the display a pixel of CSS has, or 1 if nobody knows.
+export positional fn scale_of(v: Viewport) -> fixed64 in 0.25..=8 {
+  return clamp(fixed64(if v.ratio == 0 then usual_ratio else v.ratio) / usual_ratio)
+}
+
+/// Whether the colors are those of the night. Without a word of the system they are: a game is dark around its
+/// interface more often than not.
+export positional fn is_dark(v: Viewport) -> bool { return v.media & .light == .none }
+
+/// The picture of [wide] × [high] pixels of which [per] are 96 of CSS, on a display where [ratio] are.
+export fn of(wide: u32, high: u32, per: u32, ratio: u32) -> Viewport {
+  let by = if per == 0 then usual_ratio else per
+  return Viewport(
+    wide = in_css(wide, by),
+    high = in_css(high, by),
+    ratio = clamp(if ratio == 0 then by else ratio, least_ratio, finest),
+  )
+}
+
+positional fn in_css(pixels: u32, per: u32 in 1..) -> u16 in 0..=widest {
+  return clamp((u64(pixels) * usual_ratio + per - 1) / per)
+}
+
+/// The ratio of a display of [high] pixels whose system says none: 96 for each 1,080 of them, as the usual size of a
+/// television of 2,160 is twice that of one with half the lines.
+export positional fn ratio_of_display(high: u32) -> u32 in usual_ratio..=finest {
+  return clamp(min(high / 1080, 8) * usual_ratio)
+}
+
+example {
+  // A display of a laptop at 150 %.
+  let v = of(wide = 2880, high = 1801, per = 144, ratio = 144)
+  v.wide == 1920 and v.high == 1201 and scale_of(v) == 1.5 and is_dark(v)
+  // A browser counts in CSS pixels itself.
+  of(wide = 390, high = 844, per = 96, ratio = 288) == Viewport(wide = 390, high = 844, ratio = 288)
+  of(wide = 1280, high = 720, per = 0, ratio = 0) == Viewport(wide = 1280, high = 720, ratio = 96)
+  of(wide = 0, high = 0, per = 0, ratio = 0).wide == 0
+  ratio_of_display(800) == 96 and ratio_of_display(1440) == 96 and ratio_of_display(2160) == 192
+  ratio_of_display(0) == 96 and ratio_of_display(greatest(u32)) == 768
+  scale_of(Viewport()) == 1 and not is_dark(Viewport(media = .light | .still))
+}
+
+// No edge of the picture stays empty, and nothing lies a whole CSS pixel beside it.
+property(wide: u32 in 1..=8192, ratio: u32 in usual_ratio..=finest) {
+  let v = of(wide = wide, high = 1, per = ratio, ratio = ratio)
+  let drawn = u64(v.wide) * ratio
+  drawn >= u64(wide) * usual_ratio and drawn < u64(wide) * usual_ratio + ratio
+}

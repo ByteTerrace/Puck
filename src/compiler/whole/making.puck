@@ -27,6 +27,7 @@ import Deepening
 import Depths
 import Edited
 import Effort
+import Embarking
 import Grains
 import Guarding
 import Hearing
@@ -159,6 +160,8 @@ export struct Making {
   passed: Pir.Module               // what the passes made of them, for who runs them in several ways ([begin_way]).
   is_shared: bool                  // Whether somebody does,
   has_passed: bool                 // and whether [passed] is there.
+  unappended: Pir.Module           // What the versions showed before the first [append] since the last [end_way],
+  is_appended: bool                // and whether there was one.
   again: Edited.Code               // What [through_web] works in, which holds steps until [end_way].
   is_again: bool
   way: Reserves.Reserve
@@ -206,9 +209,9 @@ export positional fn add(h: &Making, path: [u8], text: [u8], is_asked: bool) {
 
 /// Does [add] for a file whose [text] was read into the [Files.File] at the address [at], which goes with [h] from here
 /// on.
-export positional fn add_read(h: &Making, path: [u8], text: [u8], at: u64, is_asked: bool) {
+export positional fn add_read(h: &Making, path: [u8], text: [u8], at: u64, is_asked: bool, is_given: bool) {
   note_file(&h, path, text, is_asked)
-  Sourcing.add_read(&h.program, path, at, is_asked)
+  Sourcing.add_read(&h.program, path, at, is_asked, is_given)
 }
 
 /// Notes a file as one that the program hangs on, for who adds it to [Making.program] later, once the cache has no
@@ -266,6 +269,8 @@ positional fn fits_target(p: &Sourcing.Program, order: Order) -> bool {
   let chip: Targets.Which = if p.chip == "arm64" then .arm64 else if p.isa == "upper" then .x64_wide else .x64
   if order.target != chip { return false }
   if p.format == "elf" { return order.system == .linux }
+  if p.format == "elf_android" { return order.system == .android and not order.window }
+  if p.format == "elf_app" { return order.system == .android and order.window }
   if p.format == "pe_efi" { return order.system == .uefi }
   return order.system == .windows and order.window == (p.format == "pe_gui")
 }
@@ -612,19 +617,24 @@ positional fn made(h: &Making, order: Order) -> bool {
     h.lacks_entry = true
     return refuse(&h, "no module declares an `entry` function, where a program begins")
   }
-  if order.examples or is_guarded(order) or deepens(order) or asked.hear != 0 {
+  if order.examples or is_guarded(order) or deepens(order) or embarks(order) or asked.hear != 0 {
     if not put_behind(&h, order, asked, &told) {
       // What [Trying] could not draw it has told already.
       if h.program.wrong > 0 { return false }
       return said(&h, "puckc bug reading generated tests. Report with the smallest failing program. ", &told)
     }
   }
+  // The lines with `=>` are decided from the tests of the modules, and a wrong one is told with its source.
+  if not lines_hold(&h, order.crew) { return false }
   // All steps are made: a program that runs no examples asks no body again, and none of its sources unless its steps
   // say where they come from. So the front goes before the back takes memory of its own.
   if not order.examples { Sourcing.bare(&h.program, order.tells) }
   let origins = stack(Inspecting.Origins)
   Inspecting.counted(&origins, &h.versions, &h.room)
-  let calls = if deepens(order) then Deepening.first else if asked.hear != 0 then Hearing.first else begins(order)
+  let calls = if embarks(order) then Embarking.first
+      else if deepens(order) then Deepening.first
+      else if asked.hear != 0 then Hearing.first
+      else begins(order)
   let roots = stack([u32; 3])
   roots[0] = Pir.find(of = &h.steps, name = calls) else 0
   roots[1] = Pir.find(of = &h.steps, name = "entry") else 0
@@ -632,15 +642,19 @@ positional fn made(h: &Making, order: Order) -> bool {
   roots[2] = Pir.find(of = &h.steps, name = Guarding.first) else 0
   // The page calls what a module exports too.
   let asked_for: [u32] = roots[0..if row.way == .module then 0 else length(roots)]
+  // The guard of a program for ISA 2 is made for every processor, and all that goes into it too. So what it guards, a
+  // root like itself, stays a function of its own.
+  let apart = stack(Lists.List(u32))
+  h.room.push_all(&apart, h.own.reach.apart.used())
+  if is_guarded(order) { h.room.push_all(&apart, asked_for) }
   let how = Polishing.Order(
     roots = asked_for,
-    apart = h.own.reach.apart.used(),
+    apart = apart.used(),
     writes_over = true,
     crew = order.crew,
     cache = kept_in(&h),
   )
   let before = census(&h.steps)
-  if not lines_hold(&h, order.crew) { return false }
   // The passes write over the code that the versions share. So those have none from here on, in front of that: who asks
   // them for some finds nothing, and never what came in its place.
   Polishing.forgets_code(&h.versions.o.m)
@@ -656,7 +670,7 @@ positional fn made(h: &Making, order: Order) -> bool {
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
   if row.way == .module { return web(&h, &origins, asked.root, begins(order), order.crew, &told) }
   if row.way == .none { return refuse(&h, "this target does not support code generation") }
-  if not h.press.open(order.target, order.system, h.is_polished, order.crew, &by) {
+  if not h.press.open(order.target, order.system, order.window, h.is_polished, order.crew, &by) {
     return refuse(&h, no_memory)
   }
   h.pressed = true
@@ -670,7 +684,6 @@ positional fn made(h: &Making, order: Order) -> bool {
     &origins,
     &h.versions,
     calls,
-    order.window,
     &h.cache,
     &by,
     &told,
@@ -697,7 +710,7 @@ export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -
   let origins = stack(Inspecting.Origins)
   Inspecting.counted(&origins, &h.versions, &h.way_room)
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.way_room)
-  if not h.press.open(order.target, order.system, h.is_polished, order.crew, &by) {
+  if not h.press.open(order.target, order.system, order.window, h.is_polished, order.crew, &by) {
     return refuse(&h, no_memory)
   }
   h.pressed = true
@@ -755,7 +768,15 @@ export positional fn polish(h: &Making, names: [[u8]], crew: Crews.Crew) -> bool
     Edited.own_rows(&h.versions.o.room, &h.steps)
     if h.versions.o.room.short { return refuse(&h, no_memory) }
   }
-  let how = Polishing.Order(roots = roots.used(), writes_over = true, crew = crew, cache = kept_in(&h))
+  // [program] links what the first of them calls, and each of them is asked for by its name there ([entry_at]). So none
+  // goes into another.
+  let how = Polishing.Order(
+    roots = roots.used(),
+    apart = roots.used(),
+    writes_over = true,
+    crew = crew,
+    cache = kept_in(&h),
+  )
   if not passed(&h, how) { return false }
   return verified(&h, crew, &told)
 }
@@ -814,8 +835,10 @@ export positional fn end_way(h: &Making) {
   h.steps = h.written
   h.is_polished = false
   h.is_own = false
-  // [append] has the versions show steps of the way.
-  if h.is_shared { h.versions.o.m = h.written }
+  // [append] has the versions show steps of the way, whose rows go here. Where ways share their steps they show what is
+  // written, and else what they showed before the first [append].
+  if h.is_shared { h.versions.o.m = h.written } else if h.is_appended { h.versions.o.m = h.unappended }
+  h.is_appended = false
   h.way.reset()
   h.way_room.open(&h.way.source)
   h.copied.reset()
@@ -830,6 +853,11 @@ export positional fn append(h: &Making, text: [u8], roots: [[u8]]) -> bool {
   let room = &h.room
   if not PirText.read(source = text, to = &behind, told = &told, from = &room.from) {
     return said(&h, "puckc bug reading generated steps. Report with the smallest failing program. ", &told)
+  }
+  // [end_way] has the versions show this again, since what they show from here on are steps of the way.
+  if not h.is_appended {
+    h.unappended = h.versions.o.m
+    h.is_appended = true
   }
   h.versions.o.m = h.steps
   Merging.module(&h.versions.o, &behind)
@@ -1005,10 +1033,15 @@ const clearer: [u8] = "'examples.clear"
 // The function that a program of [order] calls.
 positional fn begins(order: Order) -> [u8] { return if order.examples then runner else "entry" }
 
-// Whether something runs first that lets the stack grow ([Deepening]): in a program that Linux starts.
+// Whether something runs first that lets the stack grow ([Deepening]): in a program that Linux starts, or Android. An app
+// runs in a process that it did not start.
 positional fn deepens(order: Order) -> bool {
-  return order.system == .linux and Targets.row(order.target).way != .module
+  if embarks(order) { return false }
+  return (order.system == .linux or order.system == .android) and Targets.row(order.target).way != .module
 }
+
+// Whether Android loads the program into the process of an app and calls it there ([Embarking]).
+positional fn embarks(order: Order) -> bool { return order.system == .android and order.window }
 
 // Whether a handler of stops is put in front of the program: in each one for x86-64 that the system starts. ARM64,
 // UEFI and the web have none.
@@ -1321,6 +1354,10 @@ positional fn merged_behind(
     Deepening.put(&room, &text, Binaries.machine(Targets.row(order.target).chip).libc, first)
     first = Deepening.first
   }
+  if embarks(order) {
+    Embarking.put(&room, &text, first)
+    first = Embarking.first
+  }
   if is_guarded(order) {
     let older = Pir.text(of = &h.versions.o.m, symbol = asked.older)
     let newer = Pir.text(of = &h.versions.o.m, symbol = asked.newer)
@@ -1486,9 +1523,10 @@ export positional fn reveals(h: &Making) -> [u8] {
   return h.press.linked.reveals.used()
 }
 
-/// How many functions of unit [n] the check of lifetimes did not judge whole, each listed behind [names].
-export positional fn halves_of(h: &Making, n: u32, names: &Lists.List(u8)) -> u32 {
-  return Sourcing.halves_of(&h.program, n, &h.room, &names)
+/// Does [Sourcing.doubts_of] for the program of [h]: the functions of the unit [n] that the check of lifetimes did not
+/// judge whole, and those that rest on them.
+export positional fn doubts_of(h: &Making, n: u32, to: &Sourcing.Doubts) {
+  Sourcing.doubts_of(&h.program, n, &h.room, &to)
 }
 
 /// Gives back all memory, and with that all that was made.

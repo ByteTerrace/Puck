@@ -1,0 +1,64 @@
+/// Hands what the user does on to a world in a page, as a page of the web tells it ([WebInput]).
+module PlayerHands
+import Devices
+import Panes
+import PlayerDevices
+import Stages
+import WebInput
+
+/// How many pixels a world draws for [box] of the window.
+export positional fn size_for(box: Stages.Box) -> u32x2 {
+  return (u32(clamp(i64(box.past) - box.left, 1, 16384)), u32(clamp(i64(box.below) - box.top, 1, 16384)))
+}
+
+/// Tells the world that shows at [box] of the window of a [touch], which can go on outside.
+export positional fn touch(pane: &Stages.Pane, box: Stages.Box, touch: Stages.Touch) {
+  let size = size_for(box)
+  let x = i32(clamp(floor(touch.x - clamp(box.left, 0, 16384)), 0, i32(min(size.x, 16384))))
+  let y = i32(clamp(floor(touch.y - clamp(box.top, 0, 16384)), 0, i32(min(size.y, 16384))))
+  if touch.is_mouse {
+    let turned = i32(clamp(floor(clamp(touch.turned, -10, 10) * Devices.wheel_step), -1200, 1200))
+    if touch.does == .wheel { mouse(&pane, .turn, 0, 0, turned) return }
+    if touch.does == .leaves { return }
+    mouse(&pane, .place, 0, x, y)
+    if touch.does == .down { mouse(&pane, .begin, touch.button, 0, 0) }
+    if touch.does == .up or touch.does == .cancelled { mouse(&pane, .end, touch.button, 0, 0) }
+    return
+  }
+  let way: WebInput.Way = match touch.does {
+    down { .begin }
+    moves { .move }
+    up { .end }
+    cancelled { .cancel }
+    hovers, wheel, leaves { return }
+  }
+  Panes.tell(
+    &pane,
+    WebInput.Heard(
+      sort = .touch,
+      way = way,
+      id = wrap(u32(touch.finger)) & 63,
+      x = x,
+      y = y,
+      more = PlayerDevices.whole,
+      buttons = u32(PlayerDevices.Sort.finger),
+    ),
+  )
+}
+
+positional fn mouse(pane: &Stages.Pane, way: WebInput.Way, id: u32, x: i32, y: i32) {
+  Panes.tell(&pane, WebInput.Heard(sort = .mouse, way = way, id = id, x = x, y = y))
+}
+
+export positional fn key(pane: &Stages.Pane, key: Stages.Key) {
+  if key.place == 0 { return }
+  Panes.tell(&pane, WebInput.Heard(sort = .key, way = if key.is_down then .begin else .end, id = key.place))
+}
+/// The user wrote [letter].
+export positional fn letter(pane: &Stages.Pane, letter: u32) {
+  Panes.tell(&pane, WebInput.Heard(sort = .text, id = letter))
+}
+/// Lets go of all keys, when they go to the page again.
+export positional fn let_go(pane: &Stages.Pane) {
+  Panes.tell(&pane, WebInput.Heard(sort = .key, way = .end, id = greatest(u32)))
+}

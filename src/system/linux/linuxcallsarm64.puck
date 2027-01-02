@@ -1,0 +1,6 @@
+/// The calls of Linux on ARM64, which are those of all newer processors (`asm-generic/unistd.h`).
+module LinuxCallsArm64 implements LinuxCalls
+
+export fn futex() -> i64 { return 98 }
+export fn getdents64() -> i64 { return 61 }
+export fn directory_only() -> i32 { return 0x4000 }

@@ -1,0 +1,2 @@
+// The website as an app of Android.
+program PuckApp { entry App bind Stage = Activities bind Panes = AndroidPanes }

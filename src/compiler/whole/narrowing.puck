@@ -128,7 +128,7 @@ export positional fn add(m: &Shell.Shell, n: &Narrowed, h: &Making.Making, gives
     if one.is_away {
       Assembling.add_names(&h.program, one)
     } else {
-      Sourcing.add_read(&h.program, m.shown(one.path), one.file, one.is_asked)
+      Sourcing.add_read(&h.program, m.shown(one.path), one.file, one.is_asked, one.is_asked)
     }
   }
   for one in n.beside.used() { Sourcing.put_beside(&h.program, one.path, one.name, one.text, one.is_there) }

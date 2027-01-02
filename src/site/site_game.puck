@@ -5,7 +5,10 @@ import HtmlTexts
 import Logs
 import Panel
 import Parts
+import SiteData
+import SiteDataSheet
 import SiteLooks
+import SiteNames
 import Styles
 
 export const page = HtmlTexts.Document(title = "Puck", language = "en", icon = "puck-32.png", script = "page.js")
@@ -14,6 +17,40 @@ export const theme = SiteLooks.theme
 export enum Class: u8 {
   page = 0 whole = 1 over = 2 log = 3 wrong = 4 own = 5 dialog = 6 form = 7 row = 8 name = 9 half = 10 buttons = 11
   first = 12 second = 13 hidden = 14 loading = 15
+  // The dialog for what the world takes: those of [SiteDataSheet.Look], in their order.
+  data_sheet = 16
+  data_form = 17
+  data_head = 18
+  data_headline = 19
+  data_world = 20
+  data_close = 21
+  data_end = 22
+  data_line = 23
+  data_note = 24
+  data_rows = 25
+  data_row = 26
+  data_words = 27
+  data_name = 28
+  data_saved = 29
+  data_pending = 30
+  data_undo = 31
+  data_mode = 32
+  data_drop = 33
+  data_drop_small = 34
+  data_told = 35
+  data_give = 36
+  data_file = 37
+  data_detail = 38
+  data_over = 39
+  data_text = 40
+  data_more = 41
+  data_more_open = 42
+  data_count = 43
+  data_foot = 44
+  data_local = 45
+  data_apply = 46
+  data_no = 47
+  data_pick = 48
 }
 
 export const styles: [Styles.Style; Class] = [
@@ -21,45 +58,78 @@ export const styles: [Styles.Style; Class] = [
   whole = Styles.Style(height = .percent(100)),
   over = Styles.Style(
     flow = .row,
-    align = .center,
-    own = .stretch,
-    own_down = .start,
+    align_items = .center,
+    align_self = .start,
+    justify_self = .stretch,
     padding = Styles.sides(.rem(0.25), .rem(0.5)),
     background = .page,
   ),
   log = Styles.Style(
-    grows = 1,
-    least_width = .px(0),
-    most_height = .rem(5),
+    grow = 1,
+    min_width = .px(0),
+    max_height = .rem(5),
     padding = Styles.sides(.rem(0.5), .rem(0.75)),
-    overflow = .scrolled,
-    size = .rem(0.8125),
+    overflow = .scroll_y,
+    font_size = .rem(0.8125),
     face = .code,
-    blanks = .kept,
+    white_space = .pre_wrap,
   ),
   wrong = Styles.Style(color = .danger),
   own = Styles.Style(color = .quiet),
   dialog = SiteLooks.dialog,
   form = Styles.Style(flow = .column, gap = .rem(1)),
-  row = Styles.Style(flow = .row, wraps = true, align = .center, gap = .rem(0.75)),
+  row = Styles.Style(flow = .row, wraps = true, align_items = .center, gap = .rem(0.75)),
   name = Styles.Style(is_rigid = true, width = .rem(5)),
-  half = Styles.Style(grows = 1, width = .rem(8), least_width = .px(0)),
+  half = Styles.Style(grow = 1, width = .rem(8), min_width = .px(0)),
   buttons = Styles.Style(flow = .row, wraps = true, gap = .rem(0.5)),
   first = SiteLooks.first,
   second = SiteLooks.second,
   hidden = Styles.Style(flow = .gone, background = .page),
   loading = Styles.Style(
-    own = .center,
-    own_down = .center,
+    align_self = .center,
+    justify_self = .center,
     padding = Styles.all(.rem(0.75)),
     color = .text,
     background = .page,
-  )
+  ),
+  data_sheet = SiteDataSheet.looks[.sheet],
+  data_form = SiteDataSheet.looks[.form],
+  data_head = SiteDataSheet.looks[.head],
+  data_headline = SiteDataSheet.looks[.headline],
+  data_world = SiteDataSheet.looks[.world],
+  data_close = SiteDataSheet.looks[.close],
+  data_end = SiteDataSheet.looks[.end],
+  data_line = SiteDataSheet.looks[.line],
+  data_note = SiteDataSheet.looks[.note],
+  data_rows = SiteDataSheet.looks[.rows],
+  data_row = SiteDataSheet.looks[.row],
+  data_words = SiteDataSheet.looks[.words],
+  data_name = SiteDataSheet.looks[.name],
+  data_saved = SiteDataSheet.looks[.saved],
+  data_pending = SiteDataSheet.looks[.pending],
+  data_undo = SiteDataSheet.looks[.undo],
+  data_mode = SiteDataSheet.looks[.mode],
+  data_drop = SiteDataSheet.looks[.drop],
+  data_drop_small = SiteDataSheet.looks[.drop_small],
+  data_told = SiteDataSheet.looks[.told],
+  data_give = SiteDataSheet.looks[.give],
+  data_file = SiteDataSheet.looks[.file],
+  data_detail = SiteDataSheet.looks[.detail],
+  data_over = SiteDataSheet.looks[.over],
+  data_text = SiteDataSheet.looks[.text],
+  data_more = SiteDataSheet.looks[.more],
+  data_more_open = SiteDataSheet.looks[.more_open],
+  data_count = SiteDataSheet.looks[.count],
+  data_foot = SiteDataSheet.looks[.foot],
+  data_local = SiteDataSheet.looks[.local],
+  data_apply = SiteDataSheet.looks[.apply],
+  data_no = SiteDataSheet.looks[.no],
+  data_pick = SiteDataSheet.looks[.pick]
 ]
 
-/// What [Panel] keeps is all there is.
-export struct Model { panel: Panel.Model }
-export enum Event { panel(Panel.Event) dismiss }
+/// What [Panel] keeps, and the dialog for what the world takes.
+export struct Model { panel: Panel.Model data: SiteData.Model }
+export enum Event { panel(Panel.Event) dismiss data(SiteData.Event) }
 
 export fn hear_data(model: &Model, has: bool) { Panel.hear_data(model = &model.panel, has = has) }
 export fn hear_frames(model: &Model, text: [u8]) { Panel.hear_frames(model = &model.panel, text = text) }
@@ -84,20 +154,65 @@ export fn hear_field(model: &Model, name: [u8], words: [u8]) {
   Panel.hear_field(model = &model.panel, name = name, words = words)
 }
 
+/// Opens the dialog for what the world [name] takes, without its rows. [yes] and [no] are its buttons, [stays] says
+/// where what it gets goes, and [note] is what else there is to say.
+export fn hear_takes(model: &Model, name: [u8], yes: [u8], no: [u8], stays: [u8], note: [u8]) {
+  SiteData.open(
+    &model.data,
+    SiteData.Opening(
+      name = name,
+      title = SiteNames.title_of(name),
+      yes = yes,
+      no = no,
+      stays = stays,
+      note = note,
+      is_dropped = true,
+    ),
+  )
+}
+/// Adds the row [key] to it. The world has [bytes] of it if it [is_saved], which are [saved] if they are a few words,
+/// and a link offers [words] for it.
+export fn hear_row(model: &Model, key: [u8], is_saved: bool, bytes: u32, saved: [u8], words: [u8]) {
+  if SiteData.hear_row(&model.data, key, SiteData.Saved(bytes = bytes, saved = saved, words = words), is_saved) {
+    return
+  }
+  hear_line(model = &model, kind = 2, text = "The page has no room for all that it was to ask for `")
+  hear_line(model = &model, kind = 2, text = key)
+  hear_line(model = &model, kind = 2, text = "`.\n")
+}
+/// The user chose the file [name] for the row [row].
+export fn hear_picked(model: &Model, row: u32, name: [u8], bytes: u32) {
+  SiteData.hear_picked(&model.data, row, name, bytes)
+}
+
 export fn update(model: &Model, event: Event, value: [u8]) {
   match event {
     dismiss { model.panel.has_wrong = false model.panel.said.clear() }
+    data(own) { SiteData.update(&model.data, own, value) }
     panel(own) { Panel.update(model = &model.panel, event = own, value = value) }
   }
 }
 
-/// What a world that plays alone asks for.
-export enum Saying { nothing words answer }
-export struct Said { what: Saying file: [u8] = "" text: [u8] = "" is_yes: bool = false }
+/// What a world that plays alone asks for. What the dialog for its data says is as in [SiteWorkshop.Saying].
+export enum Saying { nothing words answer chooses given gives }
+export struct Said { what: Saying file: [u8] = "" text: [u8] = "" line: u32 = 0 is_yes: bool = false }
 
 export fn says(event: Event, model: Model, say: fn(said: Said)) {
   match event {
     dismiss { }
+    data(own) {
+      match own {
+        file(n) { say(said = Said(what = .chooses, line = n, file = SiteData.key_of(model.data, n))) }
+        apply {
+          SiteData.gives(model.data, (n, key, words, is_file) {
+            say(said = Said(what = .given, file = key, text = words, line = n, is_yes = is_file))
+          })
+          say(said = Said(what = .gives, is_yes = true))
+        }
+        close { say(said = Said(what = .gives)) }
+        else { }
+      }
+    }
     panel(own) {
       Panel.says(event = own, model = model.panel, say = (one) {
         let what: Saying = match one.what { words { .words } answer { .answer } else { .nothing } }
@@ -120,21 +235,26 @@ example {
 }
 
 export fn view(ui: &Parts.Ui(Class, Event, 2100, 393216), model: Model) {
-  page_of(&ui, model.panel)
+  page_of(&ui, model)
 }
 
-positional fn page_of(ui: &Parts.Ui(Class, Event, 2100, 393216), own: Panel.Model) {
+positional fn page_of(ui: &Parts.Ui(Class, Event, 2100, 393216), model: Model) {
   ui.page(.page, () {
     ui.main(.whole, () { ui.place(.whole, "world") })
     ui.heading(.hidden, 1, "Puck game")
-    if own.frames.count == 0 and not own.is_asked { ui.status(.loading, "Loading game…") }
-    if own.has_wrong {
+    if model.panel.frames.count == 0 and not model.panel.is_asked and not model.data.is_open {
+      ui.status(.loading, "Loading game…")
+    }
+    if model.panel.has_wrong {
       ui.group(.over, () {
-        log_of(&ui, own)
+        log_of(&ui, model.panel)
         ui.button(.second, "Dismiss", .dismiss)
       })
     }
-    if own.is_asked { question_of(&ui, own) }
+    if model.panel.is_asked { question_of(&ui, model.panel) }
+    if model.data.is_open {
+      SiteDataSheet.view(&ui, model.data, (look) { Class(u8(Class.data_sheet) + u8(look)) }, (event) { .data(event) })
+    }
   })
 }
 

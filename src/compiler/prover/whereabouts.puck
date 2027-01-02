@@ -6,7 +6,9 @@
 /// - [loaded], [stores]: two reads of one place with no write between them give one number.
 /// - [begun]: a struct that begins holds the start values of its members.
 /// - [looked_up]: an element of a constant table is one of the numbers that stand in it.
-/// - [reaches]: nothing is learned here, but what a callee can write is forgotten, and all of it where it is unknown.
+/// - [reaches]: a call learns no fact here. It forgets the memory that the callee can write, and all memory if that is
+///   unknown. A callee marked [Modules.Marks.writes_nothing] can write none, so the facts remain. The prover still
+///   records the addresses that the callee receives, because it can return one.
 module Whereabouts
 import Bounding
 import Bounds
@@ -625,6 +627,7 @@ positional fn reaches(k: &Proof.Knowledge, own: Core.Step) {
     k.c.all_written()
     return
   }
+  let writes_nothing = f.marks & .writes_nothing != .none
   var nth: u32 = 0
   var goes_on = false
   var blocks: u32 = 0
@@ -651,7 +654,7 @@ positional fn reaches(k: &Proof.Knowledge, own: Core.Step) {
         goes_on = goes_on or Proof.row(&k, is.of).traits & .writes_through != .none
         continue
       }
-      written(&k, spot, runs_on(&k, spot, is.of))
+      if not writes_nothing { written(&k, spot, runs_on(&k, spot, is.of)) }
       goes_on = goes_on or Proof.row(&k, is.of).traits & .writes_through != .none
     } else if is.form == .view {
       let address = Proof.atom_of(&k, v, 0)
@@ -661,12 +664,11 @@ positional fn reaches(k: &Proof.Knowledge, own: Core.Step) {
       }
       let spot = spot_of(&k, address)
       k.c.lend(spot)
-      if is.marks & .writes != .none { written(&k, spot, true) }
+      if is.marks & .writes != .none and not writes_nothing { written(&k, spot, true) }
       goes_on = goes_on or Proof.row(&k, is.of).traits & .writes_through != .none
     } else if Proof.row(&k, type).traits & (.writes_through | .holds_address | .open) != .none {
       goes_on = true
     }
   }
-  if goes_on { k.c.all_written() }
-  if u8(f.effect) >= u8(Pir.Effect.node) { k.c.all_written() }
+  if (goes_on and not writes_nothing) or u8(f.effect) >= u8(Pir.Effect.node) { k.c.all_written() }
 }

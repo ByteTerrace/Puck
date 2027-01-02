@@ -1,0 +1,102 @@
+/// A call forgets the facts about memory that the callee can write. Each module reads a number below 4, makes a call
+/// that can change it and then uses the number as an index into four elements.
+module TheCalleeStoresThroughItsView
+struct Held { memory: &[u32] }
+positional fn poke(h: Held) { if length(h.memory) != 0 { h.memory[0] = 9 } }
+fn f(table: [u8; 4]) -> u8 {
+  let a = stack([u32(1)])
+  let h = stack(Held(memory = a))
+  if a[0] >= 4 { return 0 }
+  poke(h)
+  return table[a[0]]  // says R011
+}
+
+module TheCalleeWritesTheCount
+struct H { memory: &[u32] count: u32 = 0 } where count <= length(memory)
+positional fn fill(l: &H) { l.count = length(l.memory) }
+fn f(table: [u8; 4], l: &H) -> u8 {
+  if l.count >= 4 { return 0 }
+  fill(&l)
+  return table[l.count]  // says R011
+}
+
+module TheCalleeOfTheCalleeWrites
+struct Held { memory: &[u32] }
+positional fn poke(h: Held) { if length(h.memory) != 0 { h.memory[0] = 9 } }
+positional fn pass_on(h: Held) { poke(h) }
+fn f(table: [u8; 4]) -> u8 {
+  let a = stack([u32(1)])
+  let h = stack(Held(memory = a))
+  if a[0] >= 4 { return 0 }
+  pass_on(h)
+  return table[a[0]]  // says R011
+}
+
+module TheCalleeRunsABlock
+struct H { memory: &[u32] count: u32 = 0 } where count <= length(memory)
+positional fn run(l: &H, change: fn()) { change() }
+fn f(table: [u8; 4], l: &H) -> u8 {
+  if l.count >= 4 { return 0 }
+  run(&l, () { l.count = length(l.memory) })
+  return table[l.count]  // says R011
+}
+
+module TheCalleeRunsAFunctionHandedByName
+struct Held { memory: &[u32] }
+positional fn poke(h: Held) { if length(h.memory) != 0 { h.memory[0] = 9 } }
+positional fn run(h: Held, change: fn(h: Held)) { change(h = h) }
+fn f(table: [u8; 4]) -> u8 {
+  let a = stack([u32(1)])
+  let h = stack(Held(memory = a))
+  if a[0] >= 4 { return 0 }
+  run(h, poke)
+  return table[a[0]]  // says R011
+}
+
+module OneOfTwoCalleesThatCallEachOtherWrites
+struct Held { memory: &[u32] }
+positional fn ping(h: Held, left: u32) bound 8 { if left != 0 { pong(h, left - 1) } }
+positional fn pong(h: Held, left: u32) {
+  if length(h.memory) != 0 { h.memory[0] = 9 }
+  ping(h, left)
+}
+fn f(table: [u8; 4]) -> u8 {
+  let a = stack([u32(1)])
+  let h = stack(Held(memory = a))
+  if a[0] >= 4 { return 0 }
+  ping(h, 1)
+  return table[a[0]]  // says R011
+}
+
+// The implementation can write, whatever the interface declares about its effect.
+interface Pokes { positional fn poke(at: &[u32]) sim }
+
+module TheCalleeIsAnInterfaceFunction
+import Pokes
+fn f(table: [u8; 4]) -> u8 {
+  let a = stack([u32(1)])
+  if a[0] >= 4 { return 0 }
+  Pokes.poke(a)
+  return table[a[0]]  // says R011
+}
+
+module TheCalleeIsImportedAndWrites
+import Lists
+fn f(table: [u8; 4], l: &Lists.List(u32)) -> u8 {
+  if l.count >= 4 { return 0 }
+  let _ = l.push(1)
+  return table[l.count]  // says R011
+}
+
+// The callee writes nothing and returns the view, and the caller then writes through it.
+module TheCalleeReturnsTheView
+struct Held { memory: &[u32] }
+positional fn shown(h: &Held) -> &[u32] { return h.memory }
+fn f(table: [u8; 4]) -> u8 {
+  let a = stack([u32(1)])
+  let h = stack(Held(memory = a))
+  if a[0] >= 4 { return 0 }
+  let v = shown(&h)
+  if length(v) != 0 { v[0] = 9 }
+  return table[a[0]]  // says R011
+}

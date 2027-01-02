@@ -59,7 +59,7 @@ node tests/pagevisits/builds.mjs out/page
 node tests/pagevisits/builds.mjs <path of puckc> out/page [<path of Chrome>]
 ```
 
-[`visits.mjs`](visits.mjs), `editor.mjs`, `builds.mjs` and `doom.mjs` drive Chrome by [`chrome.mjs`](chrome.mjs).
+[`visits.mjs`](visits.mjs), `editor.mjs`, `builds.mjs`, `own.mjs` and `doom.mjs` drive Chrome by [`chrome.mjs`](chrome.mjs).
 
 [`holds.mjs`](holds.mjs) holds what a page folder has of the compiler's sources. It has `puckc` make a page with
 `--compiler-sources` in the folder, which has to write `tree` for that page, and then one without it in the same folder,
@@ -133,6 +133,15 @@ node tests/pagevisits/exports.mjs out/site <path of puckc> [<world> [<folder>]]
 ```
 
 Node 24 needs `--experimental-wasm-jspi` in front of the path. Node 26 has no such option and needs none.
+
+[`own.mjs`](own.mjs) changes the [workshop](../../src/site/README.md#a-workshop-that-edits-itself) of that website in the workshop
+and has the page build it. The edited editor has to open at the same line, build the next one, lead back from one that stops
+at once, also after a reload, and end when no edit is left. With `compiler` at the end it edits the compiler in place of the
+editor: that one has to build the same workshop and then the next compiler, which takes about ten minutes.
+
+```
+node tests/pagevisits/own.mjs <path of puckc> out/site <path of Chrome> [compiler]
+```
 
 [`doom.mjs`](doom.mjs) plays [Doom](../../worlds/doom/README.md) in a page and has the page's compiler rebuild it
 while it plays. It needs a data file of the game, which is not in the repository, such as `freedoom1.wad` of

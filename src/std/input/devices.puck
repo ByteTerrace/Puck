@@ -24,6 +24,7 @@ import SharedWords
 import SplitMix64
 import TextInput
 import Utf8
+import Viewports
 import Views
 
 /// What an event is.
@@ -46,10 +47,13 @@ export enum Kind: u16 {
 }
 export enum Axis: u16 { left_x = 0 left_y = 1 left_trigger = 2 right_x = 3 right_y = 4 right_trigger = 5 }
 /// Where the pointer is in pixels, steps of its wheels (120 each), or how far the mouse went while a world has it for
-/// itself. Both numbers of a place stand in one value, x in the lower half.
-export enum Pointer: u16 { place = 0 wheel = 1 wheel_across = 2 motion = 3 }
-/// What the window tells. [Told.leave] says that it may not come back.
-export enum Told: u16 { size = 1 close = 2 leave = 3 blur = 4 }
+/// itself. Both numbers of a place stand in one value, x in the lower half. [Pointer.away] says that it left the
+/// window.
+export enum Pointer: u16 { place = 0 wheel = 1 wheel_across = 2 motion = 3 away = 4 }
+/// What the window tells. [Told.leave] says that it may not come back. [Told.density] has two numbers as a place has
+/// them: how many pixels of [Told.size] are 96 of CSS, and above it how many of the display are. They differ only where
+/// a browser counts in CSS pixels. [Told.media] has the bits of [Viewports.Media].
+export enum Told: u16 { size = 1 close = 2 leave = 3 blur = 4 density = 5 media = 6 }
 /// What a contact does.
 export enum Phase: u16 { begin = 0 move = 1 end = 2 cancel = 3 }
 
@@ -253,6 +257,8 @@ export struct Connected {
   keys: Keys
   width: u32                   /// Of the window, in pixels.
   height: u32
+  density: i32                 // As [Told.density] has it, or 0.
+  media: Viewports.Media
   focus: Focus.Router          /// What the window shows, and who of them has the focus.
 }
 
@@ -272,6 +278,10 @@ export fn take(ring: &Ring, state: &Connected) -> bool {
           state.height = u32(event.value & 0xFFFF)
         }
         if event.code == u16(Told.blur) { state.let_go(event.time) }
+        if event.code == u16(Told.density) { state.density = event.value }
+        if event.code == u16(Told.media) {
+          state.media = Viewports.Media(u16(clamp(event.value, 0, greatest(u16)))) & every_media
+        }
       }
       axis, button, gamepad, motion, power { state.turn(&event) }
       contact, force { if event.device == 0 { state.touch(&event) } else { state.turn(&event) } }
@@ -284,6 +294,8 @@ export fn take(ring: &Ring, state: &Connected) -> bool {
   }
   return closing
 }
+
+const every_media: Viewports.Media = .light | .dark | .still | .coarse
 
 /// Lets all that waits in [ring] go by unheard, but for what the window tells of itself, for whoever has other players
 /// than those at this machine. Returns `true` if the window is to be closed.
@@ -362,6 +374,33 @@ export fn hover(state: &Connected) -> Hover {
   let one = Hover(under = state.under_pointer(), wheel = keys.passing[0], wheel_across = keys.passing[1])
   keys.passing = 0
   return one
+}
+
+/// What the world [way] of those that players sit in has to know of the window ([Focus.world_of]). It is told where the
+/// mouse rests if the first player has the focus there and [is_heard].
+export fn viewport_of(state: &Connected, way: u32, is_heard: bool) -> Viewports.Viewport {
+  let nothing = Viewports.Viewport(media = state.media)
+  if state.width == 0 or state.height == 0 { return nothing }
+  var part: fixed64x2 = (1, 1)
+  let focus = &state.focus
+  if focus.count != 0 {
+    part = focus.extent_of(way) else { return nothing }
+  }
+  var v = Viewports.of(
+    wide = u32(clamp(floor(part.x * clamp(state.width, 0, Viewports.widest)))),
+    high = u32(clamp(floor(part.y * clamp(state.height, 0, Viewports.widest)))),
+    per = u32(clamp(Controls.lower(state.density), 0, greatest(i16))),
+    ratio = u32(clamp(Controls.upper(state.density), 0, greatest(i16))),
+  )
+  v.media = state.media
+  if not is_heard or not state.keys.is_over or focus.is_alone() or focus.world_of(0) != way { return v }
+  let at = state.part_of(state.keys.pointer[0], state.keys.pointer[1])
+  if at.x < 0 or at.x > 1 or at.y < 0 or at.y > 1 { return v }
+  v.is_pointed = true
+  let place = state.place_of(state.keys.pointer[0], state.keys.pointer[1])
+  v.x = u16(place.x)
+  v.y = u16(place.y)
+  return v
 }
 
 positional fn size_of(state: &Connected) -> fixed64x2 { return (state.width, state.height) }
@@ -847,6 +886,8 @@ positional fn type_or_point(state: &Connected, event: &Event) {
         let down = if nth == 0 then Controls.wheel_down else Controls.wheel_left
         slot.steps(if event.value > 0 then up else down, event.value, event.time)
       }
+      // A drag goes on beside the window, and its end still has to be heard.
+      away { if keys.buttons == 0 { keys.is_over = false } }
       motion {
         sat(keys.moved[0] += Controls.lower(event.value))
         sat(keys.moved[1] += Controls.upper(event.value))
@@ -854,7 +895,7 @@ positional fn type_or_point(state: &Connected, event: &Event) {
       }
     }
     // The pointer that only passes by takes nothing up.
-    if what == .place { return }
+    if what == .place or what == .away { return }
   }
   keys.here = true
 }
@@ -1140,10 +1181,17 @@ export fn devices_of(state: &Connected, player: u32 in 0..Focus.people, now: u32
   return devices
 }
 
-// A place of the window in 1/65,535 of the picture that has the focus of the first player.
+// A place of the window as a part of the picture that has the focus of the first player, and less than 0 or more than
+// 1 beside it.
+positional fn part_of(state: &Connected, x: i32, y: i32) -> fixed64x2 {
+  if state.focus.count != 0 { return state.focus.on_holder(window = state.size_of(), point = (x, y)) }
+  return (fixed64(x) / max(state.width, 1), fixed64(y) / max(state.height, 1))
+}
+
+// The same in 1/65,535, and no place beside it.
 positional fn place_of(state: &Connected, x: i32, y: i32) -> u32x2 in 0..=PlayerDevices.whole {
   if state.focus.count == 0 { return (in_window(x, state.width), in_window(y, state.height)) }
-  let at = state.focus.on_holder(window = state.size_of(), point = (x, y))
+  let at = state.part_of(x, y)
   return (u32(floor(clamp(at.x, 0, 1) * PlayerDevices.whole)), u32(floor(clamp(at.y, 0, 1) * PlayerDevices.whole)))
 }
 positional fn in_window(at: i32, size: u32) -> u16 {
@@ -1394,6 +1442,75 @@ example {
   let reader = stack(Bindings.Reader)
   let binds = stack([Bindings.Bind(control = 262, command = 4)])
   t.state.given_of(reader = &reader, binds = binds, player = 0, now = 32000) == Bindings.Given()
+}
+
+// What a world has to know of its window: the size in CSS pixels, and the mouse while it is over the picture.
+example {
+  let t = stack(Trial)
+  t.begins()
+  t.state.viewport_of(way = 0, is_heard = true) == Viewports.Viewport()
+  t.says(.window, u16(Told.size), 0, (2560 << 16) | 1600, 0)
+  t.says(.window, u16(Told.density), 0, Controls.pair(192, 192), 0)
+  t.says(.window, u16(Told.media), 0, u16(Viewports.Media.light) | (1 << 9), 0)
+  t.says(.pointer, u16(Pointer.place), 0, Controls.pair(2559, 0), 1)
+  not t.takes()
+  var sees = Viewports.Viewport(wide = 1280, high = 800, ratio = 192, media = .light)
+  t.state.viewport_of(way = 0, is_heard = false) == sees
+  sees.is_pointed = true
+  sees.x = 65535
+  t.state.viewport_of(way = 0, is_heard = true) == sees
+  sees.is_pointed = false
+  sees.x = 0
+  // A drag that goes on beside the window is there until the button is up, but the mouse is not over the picture.
+  t.says(.pointer_button, 1, 0, 1, 2)
+  t.says(.pointer, u16(Pointer.away), 0, 0, 3)
+  t.says(.pointer, u16(Pointer.place), 0, Controls.pair(-9, 20), 3)
+  not t.takes()
+  t.state.viewport_of(way = 0, is_heard = true) == sees
+  PlayerDevices.touch(devices = t.state.devices_of(player = 0, now = 9000, moves = false), nth = 0) != none
+  t.says(.pointer_button, 1, 0, 0, 4)
+  t.says(.pointer, u16(Pointer.place), 0, 0, 5)
+  not t.takes()
+  t.state.viewport_of(way = 0, is_heard = true).is_pointed
+  t.says(.pointer, u16(Pointer.away), 0, 0, 6)
+  not t.takes()
+  t.state.viewport_of(way = 0, is_heard = true) == sees
+}
+
+// Of two worlds each has its part of the window, and only the one with the focus the mouse.
+example {
+  let t = stack(Trial)
+  t.begins()
+  let all = stack([
+    Focus.Part(
+      id = 1,
+      of = .world,
+      number = 0,
+      pane = HitTests.Pane(extent = (1, 1)),
+      picture = HitTests.Picture(width = 1, height = 1),
+    ),
+    Focus.Part(
+      id = 2,
+      within = 1,
+      of = .world,
+      number = 1,
+      pane = HitTests.Pane(at = (0.5, 0.5), extent = (0.5, 0.25)),
+      picture = HitTests.Picture(width = 1, height = 1),
+    )
+  ])
+  t.state.focus.arrange(all)
+  t.says(.window, u16(Told.size), 0, (800 << 16) | 400, 0)
+  t.says(.pointer, u16(Pointer.place), 0, Controls.pair(600, 250), 1)
+  not t.takes()
+  let main = t.state.viewport_of(way = 0, is_heard = true)
+  main.wide == 800 and main.high == 400 and main.is_pointed
+  let other = t.state.viewport_of(way = 1, is_heard = true)
+  other.wide == 400 and other.high == 100 and not other.is_pointed
+  t.state.viewport_of(way = 2, is_heard = true) == Viewports.Viewport()
+  t.state.focus.give(0, 2)
+  let now = t.state.viewport_of(way = 1, is_heard = true)
+  now.is_pointed and now.x == 32767 and now.y == 32767
+  not t.state.viewport_of(way = 0, is_heard = true).is_pointed
 }
 
 // The keyboard, the mouse and a finger stand for a gamepad where a world has a seat for nothing else.

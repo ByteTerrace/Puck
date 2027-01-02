@@ -184,6 +184,9 @@ number is one that never comes. `~` marks what may let other threads run.
 | `try_trial(target, context, end, came) -> i32` | calls `target(context)` of such a module with its stack in memory ending at `end`. 0 if it returned, with what it returned at `came`, else why not: a [cause](abi.md#9-a-fault-in-the-code-of-a-world) with its words behind that at `came`, or 6 for a call that needs more of the browser's stack than there is |
 | `attempt(call, target, context, from, to, place, cause, text) -> i32`, `end_attempt(call)` | calls `target(context, from, to, place)`. A fault in it writes its [cause](abi.md#9-a-fault-in-the-code-of-a-world) and returns 0. The second leaves the call. |
 | `~run_program_at(path, words, count, started) -> i64` | has the page play a store: what `puckc run` starts |
+| `child_word(text, count)`, `child_start(path, count, folder, folder_count, streams) -> i64` | a word for the next program, and starts the module in the file at `path` with these words, over the same files and with a memory of its own. `streams` has 1 and 2 for output and errors that this program reads, and 4 and 8 for those that go where its own go. Gives the number of the program, or below 0 a number of Linux for why not: 95 where the page lets no program start others, as for a world. |
+| `~child_wait(child, time) -> i64`, `child_end(child)`, `child_forget(child)` | its exit code with the signal above it (`code + (signal << 32)`), or −1 if the time is over; ends it; and gives back what is kept of it. It ends with the program that started it. |
+| `~child_ready(child, time) -> i32`, `~child_read(child, to, room) -> i64` | 1 once it said something, 2 if it ended before that and 0 if the time is over; and the next bytes of what it said, or 0 at its end |
 | `use_keys(names, count, requests)` | the keys that the program wants, by their names in a browser and their places, with a blank behind each. The others do what they always do. `requests` has 1 for a world with a seat for the keyboard, 2 for one that wants the mouse for itself, 4 for one that asks for motion and 8 while somebody writes. |
 | `write_at(place, height)` | where somebody writes, in 1/65,535 of the picture: x in the lower half of `place` and y in the upper one |
 | `rumble(gamepad, motors)` | the motors of a gamepad, a byte for each: the large and the small one, and those of its triggers |
@@ -228,13 +231,16 @@ The page says what happened, 40 bytes for each thing, and [`WebInput`](../src/os
 
 ```
 0   u32 sort     1 a key, 2 a finger, pen or mouse, 3 a gamepad, 4 the page is hidden, 5 the mouse, 6 a character, 7 one that is not
-                 decided, 8 a letter of the layout, 9 the size of the picture
-4   u32 way      0 it begins, 1 it moves, 2 it ends, 3 a wheel turns, 4 it is taken away, 5 the pointer is there
-8   u32 id       the finger, gamepad or button of the mouse, the place of a key, where all ones stand for every key, or a character
+                 decided, 8 a letter of the layout, 9 the size of the picture, 10 what the player has chosen for all pages
+4   u32 way      0 it begins, 1 it moves, 2 it ends, 3 a wheel turns, 4 it is taken away, 5 the pointer is there,
+                 6 it has left the picture
+8   u32 id       the finger, gamepad or button of the mouse, the place of a key, where all ones stand for every key, a
+                 character, or the bits of [`Viewports.Media`](../src/std/input/viewports.puck)
 12  u32 age      how many microseconds ago it was: the page and the program have clocks of their own
 16  i32 x, y     a place or a way in CSS pixels, as the size of the picture has them (what is drawn has these times
                  `devicePixelRatio`), or the left stick from -32767 to 32767, +y down
-24  u32 more     the right stick, with y in the upper half, or how hard something is touched
+24  u32 more     the right stick, with y in the upper half, how hard something is touched, or with the size how many
+                 pixels of the display are 96 CSS pixels
 28  u32 buttons  those of a gamepad, by bits in the order of a browser, or 1 the mouse, 2 a finger, 3 a pen
 32  u32 triggers how far they are pulled, the right one in the upper half
 36  u32 device   the numbers of the maker and of the device, if the browser says them
@@ -354,12 +360,13 @@ The page calls `editor.tell(name, …)`:
 | `go` with file, line and column from 1 | goes to the place of a message |
 | `settings` with the stored text | gives the settings back |
 | `picker` with `commands` or `files` | opens the command palette or the file list |
-| `symbol` with `definition`, `references` or `rename` and a cell | acts at the text cell returned by `cell_at`, or at the caret for an empty string |
+| `reading` with a bool | whether the user only reads: then the text takes no letters, a phone shows no keyboard, and the buttons that change it are gone |
 | `focus` | moves the focus into the text |
 
 **Settings** are lines of a name, a space and a value: `tries yes` or `tries no` states whether saving runs the tests of
 the file, and `map yes` or `map no` whether a picture of the whole text shows beside it. `hover expanded` (the default)
-or `hover compact` determines how each new hover card opens. Each `program <path>` names a folder or file of the program
+or `hover compact` determines how each new hover card opens. `menu yes` (the default) has a right click and a long
+press bring the editor's menu for the name there, and `menu no` leaves them to the browser. Each `program <path>` names a folder or file of the program
 to check, as the arguments of `puckc check` do.
 
 **What later versions keep.** These names and their meanings stay. New events, calls and settings can be added. The page
@@ -384,12 +391,17 @@ at these other exports and page properties.
   from `worlds`. `code/files` lists every original path, one per line, so file search works before
   all folders are loaded. Worlds in a shared folder use the same bundle.
   Without it, and for a game exported with `data-alone`, the page fetches the original path directly.
+- **A dialog for the data of a world.** With `has_data_sheet` set, the page asks for [what a player gives](#9-what-a-player-gives)
+  in the view of the panel and not in a dialog of its own. The panel then hears `takes` with the name of the world and the
+  words on the dialog, and `row` for each input: its name, whether there is something, how many bytes, its text, and a
+  text from the link. It says `chooses` for a file, `given` and `gives`. [`SiteData`](../src/site/site_data.puck)
+  has the rules.
 - **A page that only plays.** If nothing in it has the id `editor`, the page plays one world and loads no editor, as with
   `play=`. With the attribute `data-alone` on `body` it also has no compiler: an author took the world out. Then `seed`
   says nothing, a page with another `version` begins the world anew, and the database and the lock of §11 are
   `puck <path>`, since such pages can stand side by side at one address.
 - **A studio.** If `panel.js` exports the function `studio` too, the page calls it once the editor is there, with functions
-  that change the sources, build a store and play a world ([`studio.js`](../src/site/studio.js) uses all of them). The
+  that change the sources, run the compiler and play a world ([`studio.js`](../src/site/studio.js) uses all of them). The
   panel then hears this too:
 
 | Call | Meaning |
@@ -401,6 +413,7 @@ at these other exports and page properties.
 | `builds`, `rested` | An edit went to the compiler, and nothing more comes of it. A worker says that once the compiler has slept 1.5 seconds since its last files, because it prints nothing for an edit that leaves the world as it was. |
 | `built` with an exit code | the compiler ended |
 | `began`, `fell` with an exit code | a world plays, or ended by a mistake |
+| `loading` with a text | what stands in the place of the game until it shows, or "" once it does |
 
 `Program.hold(is)` stops the clock of a program, and `step(ms)` moves it. The program still hears the page meanwhile, and its
 worlds take an edit with the next step or once they go on.

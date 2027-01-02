@@ -1,0 +1,471 @@
+/// Asks a Linux desktop whether the player wants light or dark colors, and less motion. Every desktop answers that by
+/// one portal (`org.freedesktop.portal.Settings`), which is reached by D-Bus, so this speaks as much of D-Bus as the
+/// two questions and the news of a change take. Without a desktop, as on a Steam Deck in its gaming mode, nobody
+/// answers, and nothing is known.
+module DesktopChoices
+import Bytes
+import Integers
+import Texts
+import Viewports
+
+unsafe {
+  foreign c {
+    fn libc_socket(family: i32, kind: i32, protocol: i32) -> i32
+    fn libc_connect(s: i32, place: ptr, length: u32) -> i32
+    fn libc_read(fd: i32, to: ptr, count: u64) -> i64
+    fn libc_write(fd: i32, from: ptr, count: u64) -> i64
+    fn libc_close(fd: i32)
+    fn libc_getenv(name: ptr) -> ptr
+    fn libc_getuid() -> u32
+  }
+}
+
+// The numbers of Linux (socket.h) and of the D-Bus specification (§ Message Protocol).
+const af_unix: i32 = 1
+const sock_stream: i32 = 0x1
+const sock_nonblock: i32 = 0x800
+const sock_cloexec: i32 = 0x80000
+const path_most = 108
+const head_bytes: u32 = 16
+const calls = 1
+const returns = 2
+const signals = 4
+const field_path: u8 = 1
+const field_interface: u8 = 2
+const field_member: u8 = 3
+const field_reply: u8 = 5
+const field_to: u8 = 6
+const field_signature: u8 = 8
+
+const room_bytes = 4096
+export enum Phase: u8 { closed = 0 asks_in = 1 open = 2 }
+
+/// What is kept for the connection. Zeros are none.
+export struct State {
+  phase: Phase                   // How far it came.
+  fd: i32
+  count: u32 in 0..=room_bytes
+  skips: u32                     // So many bytes of a message that is too long for [came] go by unread.
+  known: bool                    /// Whether the desktop has answered for the colors.
+  colors: u32                    // `color-scheme`: 0 no wish, 1 dark, 2 light.
+  motion: u32                    // `reduced-motion`: 1 less.
+  fn_read: ptr
+  fn_write: ptr
+  fn_close: ptr
+  came: [u8; room_bytes]
+}
+
+/// What the desktop has said so far. Who wishes nothing gets light colors from every other program, and so here.
+export fn media_of(s: &State) -> Viewports.Media {
+  if not s.known { return if s.motion == 1 then .still else .none }
+  return (if s.colors == 1 then Viewports.Media.dark else .light)
+      | (if s.motion == 1 then Viewports.Media.still else .none)
+}
+
+// ---- Messages
+
+struct SocketPlace { family: u16 path: [u8; path_most] }
+
+// The questions by the numbers that their answers name.
+const hello_number: u32 = 1
+const match_number: u32 = 2
+const colors_number: u32 = 3
+const motion_number: u32 = 4
+const portal: [u8] = "org.freedesktop.portal.Desktop"
+const portal_path: [u8] = "/org/freedesktop/portal/desktop"
+const settings: [u8] = "org.freedesktop.portal.Settings"
+const bus: [u8] = "org.freedesktop.DBus"
+const appearance: [u8] = "org.freedesktop.appearance"
+const colors_key: [u8] = "color-scheme"
+const motion_key: [u8] = "reduced-motion"
+
+positional fn pad(w: &Texts.Writer, to: u32 in 1..=8) {
+  for _ in 0..8 { if w.used % to == 0 { break } w.write("\0") }
+}
+positional fn put_text(w: &Texts.Writer, text: [u8]) {
+  pad(&w, 4)
+  w.write_value(u32(length(text)))
+  w.write(text)
+  w.write("\0")
+}
+positional fn put_field(w: &Texts.Writer, code: u8, kind: [u8], text: [u8]) {
+  pad(&w, 8)
+  w.write([code, 1])
+  w.write(kind)
+  w.write("\0")
+  if kind == "g" {
+    w.write([clamp(length(text))])
+    w.write(text)
+    w.write("\0")
+  } else {
+    put_text(&w, text)
+  }
+}
+
+// Writes the call [number] of a method whose arguments are all texts. What follows it begins right behind it, and counts
+// its own steps of 8 bytes from there.
+fn call(w: &Texts.Writer, number: u32, to: [u8], path: [u8], interface: [u8], member: [u8], arguments: [[u8]]) {
+  let body = stack(Texts.Writer(to = stack([u8; 512])))
+  for one in arguments { put_text(&body, one) }
+  let all = body.written() else { return }
+  let fields = stack(Texts.Writer(to = stack([u8; 512])))
+  put_field(&fields, field_path, "o", path)
+  put_field(&fields, field_to, "s", to)
+  put_field(&fields, field_interface, "s", interface)
+  put_field(&fields, field_member, "s", member)
+  let signature: [u8] = "ssss"
+  if length(arguments) > 0 { put_field(&fields, field_signature, "g", signature[0..length(arguments)] else "") }
+  let heads = fields.written() else { return }
+  let one = stack(Texts.Writer(to = stack([u8; 1024])))
+  one.write("l")
+  one.write([calls, 0, 1])
+  one.write_value(u32(length(all)))
+  one.write_value(number)
+  one.write_value(u32(length(heads)))
+  one.write(heads)
+  pad(&one, 8)
+  one.write(all)
+  w.write(one.written() else "")
+}
+
+// What all questions are, once the bus has let this program in.
+positional fn put_questions(w: &Texts.Writer) {
+  call(
+    w = &w,
+    number = hello_number,
+    to = bus,
+    path = "/org/freedesktop/DBus",
+    interface = bus,
+    member = "Hello",
+    arguments = [],
+  )
+  call(
+    w = &w,
+    number = match_number,
+    to = bus,
+    path = "/org/freedesktop/DBus",
+    interface = bus,
+    member = "AddMatch",
+    arguments = [
+      "type='signal',interface='org.freedesktop.portal.Settings',member='SettingChanged',arg0='org.freedesktop.appearance'"
+    ],
+  )
+  for one in stack([Question(colors_number, colors_key), Question(motion_number, motion_key)]) {
+    call(
+      w = &w,
+      number = one.number,
+      to = portal,
+      path = portal_path,
+      interface = settings,
+      member = "Read",
+      arguments = [appearance, one.key],
+    )
+  }
+}
+positional struct Question { number: u32 key: [u8] }
+
+// Reads a message from its front on. Whoever reads beyond its end gets nothing.
+struct Reader { all: [u8] at: u32 = 0 }
+positional fn align(r: &Reader, to: u32 in 1..=8) { r.at = Integers.align_up_sat(x = min(r.at, room_bytes), to = to) }
+positional fn word(r: &Reader) -> u32 {
+  r.align(4)
+  let bytes = r.all[r.at..][0..4] else { return 0 }
+  r.at = r.at + 4
+  return load(u32, bytes)
+}
+positional fn byte(r: &Reader) -> u8 {
+  let one = r.all[r.at] else { return 0 }
+  r.at = r.at + 1
+  return one
+}
+positional fn text(r: &Reader, many: u32) -> [u8] {
+  let bytes = r.all[r.at..][0..many] else { return "" }
+  r.at = r.at + many
+  r.at = sat(r.at + 1)
+  return bytes
+}
+// Goes over the signature of a variant, and the same of one in it, to a number. Anything else is no answer.
+positional fn number_in(r: &Reader) -> u32? {
+  for _ in 0..4 {
+    let many = r.byte()
+    let kind = r.text(many)
+    if kind == "u" { return r.word() }
+    if kind != "v" { return none }
+  }
+  return none
+}
+
+// How long the message is that begins [all], or 0 if its front is not there yet.
+positional fn length_of(all: [u8]) -> u64 in 0..=1 << 34 {
+  let front = all[0..head_bytes] else { return 0 }
+  let body = u64(load(u32, front[4..8]))
+  let fields = u64(load(u32, front[12..16]))
+  return min(Integers.align_up_sat(x = head_bytes + fields, to = 8), 1 << 33) + body
+}
+
+// Takes one whole message, and returns whether it says something new.
+positional fn take(s: &State, message: [u8]) -> bool {
+  let r = stack(Reader(all = message))
+  // A bus of this machine speaks in the order of its bytes, and Puck runs on no other than this one.
+  if r.byte() != 'l' { return false }
+  let type = r.byte()
+  r.at = 12
+  let fields = r.word()
+  let end = min(u64(r.at) + fields, length(message))
+  var reply: u32 = 0
+  var member: [u8] = ""
+  while r.at < end bound 64 {
+    r.align(8)
+    let code = r.byte()
+    let many = r.byte()
+    let kind = r.text(many)
+    if kind == "u" {
+      let value = r.word()
+      if code == field_reply { reply = value }
+    } else if kind == "g" {
+      let some = r.byte()
+      let _ = r.text(some)
+    } else {
+      let some = r.word()
+      let value = r.text(some)
+      if code == field_member { member = value }
+    }
+  }
+  r.at = u32(min(end, room_bytes))
+  r.align(8)
+  var key: [u8] = ""
+  if type == returns {
+    key = if reply == colors_number then colors_key else if reply == motion_number then motion_key else ""
+  } else if type == signals and member == "SettingChanged" {
+    let space = r.word()
+    if r.text(space) != appearance { return false }
+    let some = r.word()
+    key = r.text(some)
+  }
+  if key != colors_key and key != motion_key { return false }
+  let value = r.number_in() else { return false }
+  let was = media_of(s = &s)
+  if key == colors_key {
+    s.colors = value
+    s.known = true
+  } else {
+    s.motion = value
+  }
+  return media_of(s = &s) != was
+}
+
+// Takes all whole messages of [State.came]. Returns whether one of them says something new.
+positional fn take_all(s: &State) -> bool {
+  var is_new = false
+  var at: u32 in 0..=room_bytes = 0
+  while at < s.count bound room_bytes {
+    let rest: [u8] = s.came[at..s.count]
+    let long = length_of(rest)
+    if long == 0 { break }
+    if long > room_bytes {
+      // Nothing that this asked for is so long.
+      s.skips = clamp(long - length(rest))
+      at = s.count
+      break
+    }
+    if long > length(rest) { break }
+    if s.take(rest[0..long]) { is_new = true }
+    at = min(at + u32(long), s.count)
+  }
+  let left: u32 in 0..=room_bytes = clamp(i64(s.count) - at)
+  for i in 0..left { s.came[i] = s.came[(at + i) % room_bytes] }
+  s.count = left
+  return is_new
+}
+
+// ---- The connection
+
+positional unsafe fn libc(host: Host, symbol: ptr) -> ptr { return host.sym(library = "libc.so.6", symbol = symbol) }
+
+// The path of a socket in the address of a bus, as `unix:path=/run/user/1000/bus,guid=..`, with the first byte zero for
+// one that has no file. Of several addresses the first one counts.
+positional fn place_in(address: [u8], to: &[u8; path_most]) -> u32? {
+  let all = stack(Texts.Cursor(rest = address))
+  let first = all.read_part(';')
+  let own = Texts.without_start(text = first, front = "unix:") else { return none }
+  let parts = stack(Texts.Cursor(rest = own))
+  while length(parts.rest) > 0 bound 16 {
+    let one = parts.read_part(',')
+    let has_file = Texts.starts_with(text = one, front = "path=")
+    let path = Texts.without_start(text = one, front = if has_file then "path=" else "abstract=") else { continue }
+    var count: u32 = if has_file then 0 else 1
+    to[0] = 0
+    var at: u32 = 0
+    while at < length(path) bound path_most * 3 {
+      var c = path[at]
+      if c == '%' {
+        let high = Texts.hex_digit(c = path[at + 1] else ' ') else { return none }
+        let low = Texts.hex_digit(c = path[at + 2] else ' ') else { return none }
+        c = high * 16 + low
+        at = at + 2
+      }
+      at = at + 1
+      if count >= path_most - 1 { return none }
+      to[count] = c
+      count += 1
+    }
+    return count
+  }
+  return none
+}
+
+/// Connects to the bus of the session, if there is one. It never waits.
+export positional fn open(host: Host, s: &State) {
+  let name = unsafe { libc_getenv(at = libc(host, "getenv"), name = "DBUS_SESSION_BUS_ADDRESS") }
+  if unsafe { name == null } { return }
+  let said = unsafe { view_from_pointer([u8], name, Bytes.c_string_length(text = name, limit = 512)) }
+  let to = stack(SocketPlace)
+  to.family = u16(af_unix)
+  let count = place_in(said, &to.path) else { return }
+  unsafe { s.fn_read = libc(host, "read") }
+  unsafe { s.fn_write = libc(host, "write") }
+  unsafe { s.fn_close = libc(host, "close") }
+  let fd = unsafe {
+    libc_socket(
+      at = libc(host, "socket"),
+      family = af_unix,
+      kind = sock_stream | sock_nonblock | sock_cloexec,
+      protocol = 0,
+    )
+  }
+  if fd < 0 { return }
+  s.fd = fd
+  s.phase = .asks_in
+  let bytes = 2 + min(count, path_most)
+  if unsafe { libc_connect(at = libc(host, "connect"), s = fd, place = address(to), length = bytes) != 0 } {
+    close(&s)
+    return
+  }
+  // The number of the user in digits, and those in base 16: so a bus takes everybody who owns the socket.
+  let digits = stack([u8; Texts.longest_number])
+  let user = Texts.decimal(unsafe { libc_getuid(at = libc(host, "getuid")) }, &digits)
+  let w = stack(Texts.Writer(to = stack([u8; 128])))
+  w.write("\0AUTH EXTERNAL ")
+  w.write_hex(bytes = user)
+  w.write("\r\n")
+  s.send(w.written() else "")
+}
+
+// What does not go out at once is given up, since nothing here is worth a wait.
+positional fn send(s: &State, bytes: [u8]) {
+  let sent = unsafe { libc_write(at = s.fn_write, fd = s.fd, from = address(bytes), count = length(bytes)) }
+  if sent != i64(length(bytes)) { close(&s) }
+}
+
+/// Takes what the desktop says. Returns whether [media_of] is another one now.
+export positional fn pump(s: &State) -> bool {
+  if s.phase == .closed { return false }
+  var is_new = false
+  for _ in 0..8 {
+    let to = &s.came[s.count..]
+    let many = unsafe { libc_read(at = s.fn_read, fd = s.fd, to = address(to), count = length(to)) }
+    if many == 0 { close(&s) }
+    if many <= 0 { break }
+    var came: u32 in 0..=room_bytes = clamp(many)
+    if s.skips > 0 {
+      let over = min(s.skips, came)
+      s.skips = sat(s.skips - over)
+      for i in 0..came - over { s.came[i] = s.came[(over + i) % room_bytes] }
+      came = came - over
+    }
+    s.count = min(s.count + came, room_bytes)
+    if s.phase == .asks_in {
+      let end = first_position(for c in s.came[0..s.count] where c == '\n') else { break }
+      let is_in = Texts.starts_with(text = s.came[0..end], front = "OK ")
+      s.count = 0
+      if not is_in {
+        close(&s)
+        break
+      }
+      s.phase = .open
+      s.send("BEGIN\r\n")
+      let w = stack(Texts.Writer(to = stack([u8; 2048])))
+      put_questions(&w)
+      if s.phase == .open { s.send(w.written() else "") }
+      continue
+    }
+    if s.take_all() { is_new = true }
+  }
+  return is_new
+}
+
+export positional fn close(s: &State) {
+  if s.phase == .closed { return }
+  unsafe { libc_close(at = s.fn_close, fd = s.fd) }
+  s.phase = .closed
+}
+
+// ---- Examples
+
+example {
+  let to = stack([u8; path_most])
+  place_in("unix:path=/run/user/1000/bus,guid=5f", &to) == 18 and to[0..18] == "/run/user/1000/bus"
+  place_in("unix:abstract=/tmp/a%20b;unix:path=/no", &to) == 9 and to[0..9] == "\0/tmp/a b"
+  place_in("tcp:host=localhost", &to) == none and place_in("unix:path=/a%2", &to) == none and place_in("", &to) == none
+}
+
+// Each question is as long as it says, and the next one begins right behind it.
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 2048])))
+  put_questions(&w)
+  let all = w.written() else ""
+  var at: u64 = 0
+  var count: u32 = 0
+  while at < length(all) bound 16 {
+    let long = length_of(all[at..])
+    let number = all[at..][8..12] else ""
+    long > head_bytes and length(number) == 4 and load(u32, number) == count + 1
+    at += long
+    count += 1
+  }
+  at == length(all) and count == 4
+}
+
+// What a desktop answers with a variant in a variant, and tells of a change with one. It comes in pieces, and something
+// else in between.
+fn answers(s: &State, reply: u32, value: u32) -> bool {
+  let w = stack(Texts.Writer(to = stack([u8; 64])))
+  w.write("l")
+  w.write([returns, 1, 1])
+  w.write_value(12u32)
+  w.write_value(9u32)
+  w.write_value(15u32)
+  w.write([field_reply, 1, 'u', 0])
+  w.write_value(reply)
+  w.write([field_signature, 1, 'g', 0, 1, 'v', 0])
+  pad(&w, 8)
+  w.write([1, 'v', 0, 1, 'u', 0])
+  pad(&w, 4)
+  w.write_value(value)
+  let all = w.written() else { return false }
+  var is_new = false
+  for c in all {
+    s.came[s.count % room_bytes] = c
+    s.count = min(s.count + 1, room_bytes)
+    if s.take_all() { is_new = true }
+  }
+  return is_new and s.count == 0
+}
+example {
+  let s = stack(State)
+  media_of(s = &s) == .none
+  answers(s = &s, reply = colors_number, value = 1) and media_of(s = &s) == .dark
+  not answers(s = &s, reply = colors_number, value = 1) and not answers(s = &s, reply = hello_number, value = 2)
+  answers(s = &s, reply = motion_number, value = 1) and media_of(s = &s) == Viewports.Media.dark | .still
+  answers(s = &s, reply = colors_number, value = 0) and media_of(s = &s) == Viewports.Media.light | .still
+}
+
+// Whatever stands in a message, reading it ends, and nothing beyond it is read.
+property(bytes: [u8; 64], many: u32 in 0..=64) {
+  let s = stack(State)
+  for i in 0..many { s.came[i] = bytes[i] }
+  s.came[0] = 'l'
+  s.count = many
+  let _ = s.take_all()
+  s.count <= many
+}
