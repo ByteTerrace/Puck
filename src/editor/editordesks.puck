@@ -82,6 +82,7 @@ export struct Desk {
   server: Server = .none
   tries_on_save: bool = true
   programs: Parts.Written(4096)
+  root: Parts.Written(1024)
   wire: EditorWires.Wire
   /// Edits of one text that the server has to hear, as the elements of a JSON list.
   changed: u32 = nowhere
@@ -219,7 +220,7 @@ positional fn tell_change(desk: &Desk, path: [u8], is_gone: bool) {
   desk.flush()
   desk.wire.tell("workspace/didChangeWatchedFiles", (w) {
     EditorWires.raw(&w, "{\"changes\":[{\"uri\":")
-    EditorWires.uri(&w, path)
+    EditorWires.uri(&w, desk.root.shown(), path)
     EditorWires.raw(&w, if is_gone then ",\"type\":3}]}" else ",\"type\":2}]}")
   })
 }
@@ -475,7 +476,7 @@ positional fn moved(span: Parts.Span, by: EditorTexts.Change) -> Parts.Span {
 /// Writes the member `textDocument` for the text [n], behind the brace that opens the parameters, and then [rest].
 export positional fn document_of(w: &Json.Writer, desk: &Desk, n: u32, rest: [u8]) {
   EditorWires.raw(&w, "{\"textDocument\":{\"uri\":")
-  EditorWires.uri(&w, desk.documents[n % most_documents].path.shown())
+  EditorWires.uri(&w, desk.root.shown(), desk.documents[n % most_documents].path.shown())
   EditorWires.raw(&w, "}")
   EditorWires.raw(&w, rest)
 }
@@ -489,7 +490,7 @@ export positional fn tell_open(desk: &Desk, n: u32) {
   one.is_told = true
   desk.wire.tell("textDocument/didOpen", (w) {
     EditorWires.raw(&w, "{\"textDocument\":{\"uri\":")
-    EditorWires.uri(&w, one.path.shown())
+    EditorWires.uri(&w, desk.root.shown(), one.path.shown())
     EditorWires.raw(&w, ",\"languageId\":\"puck\",\"version\":")
     EditorWires.number(&w, one.text.version)
     EditorWires.raw(&w, ",\"text\":")
@@ -528,7 +529,7 @@ export positional fn flush(desk: &Desk) {
   if one.is_told and desk.server == .ready {
     desk.wire.tell("textDocument/didChange", (w) {
       EditorWires.raw(&w, "{\"textDocument\":{\"uri\":")
-      EditorWires.uri(&w, one.path.shown())
+      EditorWires.uri(&w, desk.root.shown(), one.path.shown())
       EditorWires.raw(&w, ",\"version\":")
       EditorWires.number(&w, one.text.version)
       EditorWires.raw(&w, "},\"contentChanges\":[")

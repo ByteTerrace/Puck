@@ -27,6 +27,7 @@ import Deepening
 import Depths
 import Edited
 import Effort
+import Embarking
 import Grains
 import Guarding
 import Hearing
@@ -266,6 +267,8 @@ positional fn fits_target(p: &Sourcing.Program, order: Order) -> bool {
   let chip: Targets.Which = if p.chip == "arm64" then .arm64 else if p.isa == "upper" then .x64_wide else .x64
   if order.target != chip { return false }
   if p.format == "elf" { return order.system == .linux }
+  if p.format == "elf_android" { return order.system == .android and not order.window }
+  if p.format == "elf_app" { return order.system == .android and order.window }
   if p.format == "pe_efi" { return order.system == .uefi }
   return order.system == .windows and order.window == (p.format == "pe_gui")
 }
@@ -612,7 +615,7 @@ positional fn made(h: &Making, order: Order) -> bool {
     h.lacks_entry = true
     return refuse(&h, "no module declares an `entry` function, where a program begins")
   }
-  if order.examples or is_guarded(order) or deepens(order) or asked.hear != 0 {
+  if order.examples or is_guarded(order) or deepens(order) or embarks(order) or asked.hear != 0 {
     if not put_behind(&h, order, asked, &told) {
       // What [Trying] could not draw it has told already.
       if h.program.wrong > 0 { return false }
@@ -624,7 +627,10 @@ positional fn made(h: &Making, order: Order) -> bool {
   if not order.examples { Sourcing.bare(&h.program, order.tells) }
   let origins = stack(Inspecting.Origins)
   Inspecting.counted(&origins, &h.versions, &h.room)
-  let calls = if deepens(order) then Deepening.first else if asked.hear != 0 then Hearing.first else begins(order)
+  let calls = if embarks(order) then Embarking.first
+      else if deepens(order) then Deepening.first
+      else if asked.hear != 0 then Hearing.first
+      else begins(order)
   let roots = stack([u32; 3])
   roots[0] = Pir.find(of = &h.steps, name = calls) else 0
   roots[1] = Pir.find(of = &h.steps, name = "entry") else 0
@@ -656,7 +662,7 @@ positional fn made(h: &Making, order: Order) -> bool {
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
   if row.way == .module { return web(&h, &origins, asked.root, begins(order), order.crew, &told) }
   if row.way == .none { return refuse(&h, "this target does not support code generation") }
-  if not h.press.open(order.target, order.system, h.is_polished, order.crew, &by) {
+  if not h.press.open(order.target, order.system, order.window, h.is_polished, order.crew, &by) {
     return refuse(&h, no_memory)
   }
   h.pressed = true
@@ -670,7 +676,6 @@ positional fn made(h: &Making, order: Order) -> bool {
     &origins,
     &h.versions,
     calls,
-    order.window,
     &h.cache,
     &by,
     &told,
@@ -697,7 +702,7 @@ export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -
   let origins = stack(Inspecting.Origins)
   Inspecting.counted(&origins, &h.versions, &h.way_room)
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.way_room)
-  if not h.press.open(order.target, order.system, h.is_polished, order.crew, &by) {
+  if not h.press.open(order.target, order.system, order.window, h.is_polished, order.crew, &by) {
     return refuse(&h, no_memory)
   }
   h.pressed = true
@@ -1005,10 +1010,15 @@ const clearer: [u8] = "'examples.clear"
 // The function that a program of [order] calls.
 positional fn begins(order: Order) -> [u8] { return if order.examples then runner else "entry" }
 
-// Whether something runs first that lets the stack grow ([Deepening]): in a program that Linux starts.
+// Whether something runs first that lets the stack grow ([Deepening]): in a program that Linux starts, or Android. An app
+// runs in a process that it did not start.
 positional fn deepens(order: Order) -> bool {
-  return order.system == .linux and Targets.row(order.target).way != .module
+  if embarks(order) { return false }
+  return (order.system == .linux or order.system == .android) and Targets.row(order.target).way != .module
 }
+
+// Whether Android loads the program into the process of an app and calls it there ([Embarking]).
+positional fn embarks(order: Order) -> bool { return order.system == .android and order.window }
 
 // Whether a handler of stops is put in front of the program: in each one for x86-64 that the system starts. ARM64,
 // UEFI and the web have none.
@@ -1320,6 +1330,10 @@ positional fn merged_behind(
   if deepens(order) {
     Deepening.put(&room, &text, Binaries.machine(Targets.row(order.target).chip).libc, first)
     first = Deepening.first
+  }
+  if embarks(order) {
+    Embarking.put(&room, &text, first)
+    first = Embarking.first
   }
   if is_guarded(order) {
     let older = Pir.text(of = &h.versions.o.m, symbol = asked.older)

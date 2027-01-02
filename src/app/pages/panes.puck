@@ -1,0 +1,40 @@
+/// Worlds in the pages of the app. The host of a world is a program of its own, which these start and end, so a world
+/// that falls takes nothing along. The system shows its pictures at the place that the page has for it.
+///
+/// The host keeps the world by itself, as on every system: it saves when it is to end, and also when the app is gone,
+/// and the next [begin] goes on from there.
+interface Panes {
+  import Stages
+  import WebInput
+
+  /// Starts [program] with [words] behind its own name, all of which end in a NUL: the host of a world, or the
+  /// compiler, which starts one. It stands in [folder], and the world draws [size] pixels. Returns `false` once the log
+  /// of the system has why it does not.
+  positional unsafe fn begin(
+    p: &Stages.Pane,
+    app: &Stages.App,
+    program: [u8],
+    words: [[u8]],
+    folder: [u8],
+    size: u32x2,
+  ) -> bool node
+  /// Shows the world at [place] of the window, in its pixels. Only what of it lies in [free] is seen: the system has it
+  /// over all that the page draws. An empty place hides it.
+  positional unsafe fn show(p: &Stages.Pane, app: &Stages.App, place: Stages.Box, free: Stages.Box) node
+  /// Has the world draw [size] pixels from now on.
+  positional fn resize(p: &Stages.Pane, size: u32x2) node
+  /// Has the world go on at [rate] of the time of the system, which is 0 to hold it, and has it be [more] nanoseconds
+  /// later at once. That lasts until the next world begins.
+  positional fn pace(p: &Stages.Pane, rate: fixed64 in 0..=16, more: u64) node
+  /// Tells the world what the player did. A world that has ended hears nothing.
+  positional fn tell(p: &Stages.Pane, one: WebInput.Heard) node
+  /// Gives what the host said since the last time to [does], piece by piece. Returns whether that was anything.
+  positional fn take_said(p: &Stages.Pane, does: fn(kind: Stages.Kind, text: [u8])) -> bool node
+  positional fn state_of(p: &Stages.Pane) -> Stages.State node
+  /// Whether the world has its first picture there. Time that passes at once ([pace]) counts for it only from then on.
+  positional fn has_drawn(p: &Stages.Pane) -> bool node
+  /// Has the host save and end. With [milliseconds] it waits so long for that, and returns whether it came to pass.
+  positional unsafe fn end(p: &Stages.Pane, milliseconds: u32) -> bool node
+  /// Gives back all that a world had that is over, so that the next can [begin] here.
+  positional unsafe fn clear(p: &Stages.Pane) node
+}

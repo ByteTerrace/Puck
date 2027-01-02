@@ -1,5 +1,6 @@
 /// Threads of Linux ([Threads]).
 module LinuxThreads implements Threads
+import LinuxCalls
 
 unsafe {
   foreign sysv "libc.so.6" {
@@ -67,13 +68,10 @@ export unsafe fn start(work: ptr, given: ptr, stack: u64) -> u32 {
   return 0
 }
 
-// The C library has no name for this call. It is 98 on ARM64.
-const futex: i64 = 202
-
 export unsafe fn wait(at: ptr, expected: u32, time: u64) -> bool {
   let until = stack([i64(min(time / second_ns, int_max)), i64(time % second_ns)])
   let done = c_syscall(
-    futex,
+    LinuxCalls.futex(),
     at,
     futex_wait | futex_private_flag,
     expected,
@@ -85,5 +83,5 @@ export unsafe fn wait(at: ptr, expected: u32, time: u64) -> bool {
 }
 
 export unsafe fn wake(at: ptr, count: u32) {
-  let _ = c_syscall(futex, at, futex_wake | futex_private_flag, min(count, int_max), 0, 0, 0)
+  let _ = c_syscall(LinuxCalls.futex(), at, futex_wake | futex_private_flag, min(count, int_max), 0, 0, 0)
 }

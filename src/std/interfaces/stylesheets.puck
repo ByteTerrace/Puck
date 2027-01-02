@@ -7,6 +7,7 @@
 /// syntax in media queries.
 module StyleSheets
 import Parts
+import Signs
 import Styles
 import Texts
 import Placements
@@ -34,9 +35,14 @@ export positional fn kinds_of(
   ui: &Parts.Ui(C, E, N, B),
 ) -> u64 where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   var all: u64 = 0
-  for i in 0..ui.count { all = all | (1u64 << (u8(ui.parts[i].kind) & 63)) }
+  for i in 0..ui.count {
+    all = all | (1u64 << (u8(ui.parts[i].kind) & 63))
+    if ui.parts[i].keys.bytes != 0 { all = all | shows_keys }
+  }
   return all
 }
+// A bit beside those of the kinds: some button shows its keys ([Parts.Press.keys]).
+const shows_keys: u64 = 1 << 63
 
 positional fn has(kinds: u64, kind: Parts.Kind) -> bool { return (kinds >> (u8(kind) & 63)) & 1 != 0 }
 
@@ -50,14 +56,20 @@ export fn write(
 ) {
   var paints: u64 = 0
   var shadows: u32 = 0
+  var turns = false
   // The colors that the base rules use.
   paints = mark(mark(paints, .page), .text)
   if has(sheet.kinds, .field) or has(sheet.kinds, .area) { paints = mark(paints, .quiet) }
+  if has(sheet.kinds, .check) { paints = mark(mark(paints, .quiet), .on_accent) }
+  if has(sheet.kinds, .pick) { paints = mark(mark(mark(paints, .line), .raised), .soft) }
   if has(sheet.kinds, .rule) or has(sheet.kinds, .range) { paints = mark(paints, .line) }
+  if sheet.kinds & shows_keys != 0 { paints = mark(mark(mark(paints, .quiet), .line), .surface) }
   paints = mark(paints, .accent)
   for n in 0..sheet.classes bound 65536 {
     let s = style(n = n)
-    paints = mark(mark(mark(paints, s.color else .clear), s.background), s.border)
+    paints = mark(mark(mark(mark(paints, s.color else .clear), s.background), s.border), s.sign_color else .clear)
+    paints = mark(paints, s.ruled)
+    if s.is_sign_turning { turns = true }
     shadows = shadows | (1u32 << (u8(s.shadow) & 3))
     paints = mark_look(paints, s.hover)
     paints = mark_look(paints, s.pressed)
@@ -72,6 +84,7 @@ export fn write(
   font_file(&to, fonts.theme.code_font, fonts.code_file, "400")
   root(&to, fonts, paints, shadows)
   base(&to, fonts)
+  if turns { to.write("\n@keyframes sign-turns {\n  to {\n    rotate: 1turn;\n  }\n}\n") }
   for n in 0..fonts.classes bound 65536 {
     let s = style(n = n)
     // A class with the default style gets no rule.
@@ -90,7 +103,8 @@ positional fn mark(paints: u64, paint: Styles.Paint) -> u64 {
 }
 positional fn mark_look(paints: u64, look: Styles.Look?) -> u64 {
   let l = look else { return paints }
-  return mark(mark(mark(paints, l.color else .clear), l.background else .clear), l.border else .clear)
+  let most = mark(mark(mark(paints, l.color else .clear), l.background else .clear), l.border else .clear)
+  return mark(most, l.sign else .clear)
 }
 positional fn shadow_bit(look: Styles.Look?) -> u32 {
   let l = look else { return 0 }
@@ -205,6 +219,17 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
   if has(k, .button) {
     w.write("\nbutton {\n  cursor: pointer;\n\n  &:disabled {\n    cursor: default;\n  }\n}\n")
   }
+  if k & shows_keys != 0 {
+    w.write("\n[data-keys] {\n  display: flex;\n  align-items: center;\n  gap: 0.625rem;\n\n  &::after {\n    content: attr(data-keys);\n    flex: none;\n    margin-left: auto;\n    padding: 0.0625rem 0.375rem;\n    border: 1px solid ")
+    w.write(if sheet.is_part then "var(--_line)" else "var(--line)")
+    w.write(";\n    border-radius: 0.25rem;\n    background: ")
+    w.write(if sheet.is_part then "var(--_surface)" else "var(--surface)")
+    w.write(";\n    color: ")
+    w.write(if sheet.is_part then "var(--_quiet)" else "var(--quiet)")
+    w.write(";\n    font: 400 0.75rem/1.5 ")
+    w.write(font_of(sheet.theme, .code))
+    w.write(";\n  }\n}\n")
+  }
   // Browsers give a field a default width, which differs between them.
   if has(k, .field) or has(k, .file) { w.write("\ninput {\n  width: 100%;\n}\n") }
   if has(k, .pick) {
@@ -212,6 +237,19 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
     w.write("\nselect {\n  appearance: none;\n  width: 100%;\n  background: linear-gradient(45deg, transparent 50%, currentcolor 50%) right 0.75rem center / 0.375rem 0.375rem no-repeat, linear-gradient(-45deg, transparent 50%, currentcolor 50%) right 0.375rem center / 0.375rem 0.375rem no-repeat;\n  text-overflow: ellipsis;\n}\n")
     // The open list takes its colors from the system instead of the class.
     w.write("\noption {\n  background: canvas;\n  color: canvastext;\n}\n")
+    // A browser that can draws the list as a program does, in the colors of the theme.
+    let front = if sheet.is_part then "--_" else "--"
+    w.write("\n@supports (appearance: base-select) {\n  select, ::picker(select) {\n    appearance: base-select;\n  }\n\n  select {\n    align-items: center;\n  }\n\n  ::picker-icon {\n    display: none;\n  }\n\n  ::picker(select) {\n    margin-block: 0.25rem;\n    padding: 0.25rem;\n    border: 1px solid var(")
+    w.write(front)
+    w.write("line);\n    border-radius: 0.5rem;\n    background: var(")
+    w.write(front)
+    w.write("raised);\n    color: var(")
+    w.write(front)
+    w.write("text);\n  }\n\n  option {\n    min-height: 1.875rem;\n    padding: 0.25rem 0.75rem;\n    border-radius: 0.25rem;\n    background: none;\n    color: inherit;\n\n    &:hover, &:focus-visible {\n      outline: none;\n      background: var(")
+    w.write(front)
+    w.write("soft);\n    }\n  }\n\n  ::checkmark {\n    order: 1;\n    margin-left: auto;\n    color: var(")
+    w.write(front)
+    w.write("accent);\n  }\n}\n")
   }
   if has(k, .range) {
     w.write("\n[type=\"range\"] {\n  width: 100%;\n  height: 1.25rem;\n  accent-color: ")
@@ -219,7 +257,7 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
     w.write(";\n}\n")
   }
   if has(k, .dialog) {
-    w.write("\ndialog {\n  max-width: calc(100% - 2rem);\n  max-height: calc(100% - 2rem);\n  margin: auto;\n  border: 0;\n  background: none;\n  color: inherit;\n\n  &::backdrop {\n    background: rgb(0 0 0 / 0.5);\n  }\n}\n")
+    w.write("\ndialog {\n  max-width: calc(100% - 2rem);\n  max-height: calc(100% - 2rem);\n  margin: auto;\n  border: 0;\n  background: none;\n  color: inherit;\n\n  &::backdrop {\n    background: rgb(0 0 0 / 0.5);\n  }\n\n  &[data-beside]::backdrop {\n    background: none;\n  }\n}\n")
   }
   if has(k, .slot) { w.write("\nslot {\n  display: block;\n}\n") }
   if has(k, .area) { w.write("\ntextarea {\n  width: 100%;\n  height: 6rem;\n  resize: none;\n}\n") }
@@ -232,6 +270,18 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
     w.write("\n[type=\"checkbox\"], [type=\"radio\"] {\n  flex: none;\n  width: 1.25rem;\n  height: 1.25rem;\n  accent-color: ")
     paint(&w, .accent, sheet.is_part)
     w.write(";\n}\n")
+  }
+  if has(k, .check) {
+    let accent = if sheet.is_part then "var(--_accent)" else "var(--accent)"
+    w.write("\n[role=\"switch\"] {\n  appearance: none;\n  display: flex;\n  align-items: center;\n  width: 2.375rem;\n  height: 1.375rem;\n  padding: 0 0.1875rem;\n  border: 1px solid;\n  border-radius: 1rem;\n  color: ")
+    w.write(if sheet.is_part then "var(--_quiet)" else "var(--quiet)")
+    w.write(";\n  cursor: pointer;\n\n  &::before {\n    content: \"\";\n    width: 0.875rem;\n    height: 0.875rem;\n    border-radius: 50%;\n    background: currentcolor;\n  }\n\n  &:checked {\n    justify-content: flex-end;\n    background: ")
+    w.write(accent)
+    w.write(";\n    border-color: ")
+    w.write(accent)
+    w.write(";\n    color: ")
+    w.write(if sheet.is_part then "var(--_on-accent)" else "var(--on-accent)")
+    w.write(";\n  }\n}\n")
   }
   if has(k, .code) {
     w.write("\ncode {\n  font-family: ")
@@ -255,6 +305,10 @@ positional fn base(w: &Texts.Writer, sheet: Sheet) {
   w.write("\n:focus-visible {\n  outline: 3px solid ")
   paint(&w, .accent, sheet.is_part)
   w.write(";\n  outline-offset: 2px;\n}\n")
+  // A menu cuts off what lies outside of it, so a line around one of its parts lies inside.
+  if has(k, .dialog) {
+    w.write("\n[data-beside] :focus-visible {\n  outline-width: 1px;\n  outline-offset: -1px;\n}\n")
+  }
 }
 
 // ---- One class
@@ -269,6 +323,11 @@ positional fn length_of(w: &Texts.Writer, of: Styles.Length) {
     most { w.write("max-content") }
     window(n) { Texts.write_fixed64(w = &w, value = n) w.write("dvh") }
   }
+}
+
+// The same for a width, whose share of the window is one of its width.
+positional fn width_of(w: &Texts.Writer, of: Styles.Length) {
+  match of { window(n) { Texts.write_fixed64(w = &w, value = n) w.write("dvw") } else { length_of(&w, of) } }
 }
 
 positional fn track(w: &Texts.Writer, of: Styles.Track) {
@@ -377,7 +436,7 @@ positional fn flow_of(w: &Texts.Writer, deep: u32, flow: Styles.Flow, was: Style
       says_text(&w, deep, "display", "flex")
       says_text(&w, deep, "flex-direction", "column")
     }
-    grid, layers { says_text(&w, deep, "display", "grid") }
+    grid, layers, shares { says_text(&w, deep, "display", "grid") }
     gone { says_text(&w, deep, "display", "none") }
   }
 }
@@ -389,7 +448,7 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
   if s.columns != .one { says(&w, 1, "grid-template-columns", () { tracks(&w, s.columns) }) }
   if s.spread != .start { says_text(&w, 1, "justify-content", spread_name(s.spread)) }
   if s.align != .stretch {
-    says_text(&w, 1, if s.flow == .layers then "place-items" else "align-items", align_name(s.align))
+    says_text(&w, 1, if Styles.is_layered(s.flow) then "place-items" else "align-items", align_name(s.align))
   }
   if s.gap != .px(0) { says(&w, 1, "gap", () { length_of(&w, s.gap) }) }
   if s.grows != 0 { says(&w, 1, "flex-grow", () { Texts.write_fixed64(w = &w, value = s.grows) }) }
@@ -403,9 +462,9 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
   if s.is_centered { says_text(&w, 1, "margin-inline", "auto") }
   if s.columns_wide != 1 { says(&w, 1, "grid-column", () { w.write("span ") w.write_number(s.columns_wide) }) }
   if s.rows_high != 1 { says(&w, 1, "grid-row", () { w.write("span ") w.write_number(s.rows_high) }) }
-  if s.width != .auto { says(&w, 1, "width", () { length_of(&w, s.width) }) }
-  if s.least_width != .auto { says(&w, 1, "min-width", () { length_of(&w, s.least_width) }) }
-  if s.most_width != .auto { says(&w, 1, "max-width", () { length_of(&w, s.most_width) }) }
+  if s.width != .auto { says(&w, 1, "width", () { width_of(&w, s.width) }) }
+  if s.least_width != .auto { says(&w, 1, "min-width", () { width_of(&w, s.least_width) }) }
+  if s.most_width != .auto { says(&w, 1, "max-width", () { width_of(&w, s.most_width) }) }
   if s.height != .auto { says(&w, 1, "height", () { length_of(&w, s.height) }) }
   if s.least_height != .auto { says(&w, 1, "min-height", () { length_of(&w, s.least_height) }) }
   if s.most_height != .auto { says(&w, 1, "max-height", () { length_of(&w, s.most_height) }) }
@@ -426,7 +485,15 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
   }
   if s.round != .px(0) { says(&w, 1, "border-radius", () { length_of(&w, s.round) }) }
   if s.background != .clear { says(&w, 1, "background-color", () { paint(&w, s.background, is_part) }) }
-  if s.shadow != .none { says_text(&w, 1, "box-shadow", shadow_name(s.shadow)) }
+  if s.ruled != .clear {
+    says(&w, 1, "box-shadow", () {
+      w.write("inset 0 -1px ")
+      paint(&w, s.ruled, is_part)
+      if s.shadow != .none { w.write(", ") w.write(shadow_name(s.shadow)) }
+    })
+  } else if s.shadow != .none {
+    says_text(&w, 1, "box-shadow", shadow_name(s.shadow))
+  }
   if let color = if s.is_overlaid then none else s.color { says(&w, 1, "color", () { paint(&w, color, is_part) }) }
   if let face = s.face { says_text(&w, 1, "font-family", font_of(sheet.theme, face)) }
   if let size = s.size { says(&w, 1, "font-size", () { length_of(&w, size) }) }
@@ -461,9 +528,60 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
     w.write("\n  &:focus-visible {\n    outline: none;\n  }\n")
     w.write("\n  @supports (-webkit-touch-callout: none) {\n    margin-left: -3px;\n  }\n")
   }
-  if s.flow == .layers {
-    if not s.sticks { says_text(&w, 1, "position", "relative") }
-    w.write("\n  > * {\n    grid-area: 1 / 1;\n  }\n")
+  if Styles.is_layered(s.flow) {
+    layered(&w, 1, s)
+    if s.flow == .shares { shared(&w, 1) }
+  }
+  if s.sign != 0 {
+    let is_over = s.sign_from != .auto or s.sign_to != .auto
+    if is_over and not Styles.is_layered(s.flow) and not s.sticks { says_text(&w, 1, "position", "relative") }
+    // The text stands beside the middle of its sign. A browser does that by itself for a button, and not for a link.
+    if s.flow == .stack and s.height != .auto { says_text(&w, 1, "align-content", "center") }
+    // The name stays for screen readers.
+    if s.is_sign_alone {
+      says_text(&w, 1, "font-size", "0")
+      if sheet.kinds & shows_keys != 0 { rule(&w, 1, "&[data-keys]::after", ["display: none"]) }
+    }
+    if s.is_sign_above {
+      says_text(&w, 1, "display", "flex")
+      says_text(&w, 1, "flex-direction", "column")
+      says_text(&w, 1, "align-items", "center")
+      says_text(&w, 1, "justify-content", "center")
+    }
+    w.write("\n  &::before, [open] > &::before {\n    content: \"\";\n    display: inline-block;\n    flex: none;\n")
+    says(&w, 2, "width", () { length_of(&w, s.sign_size) })
+    says(&w, 2, "height", () { length_of(&w, s.sign_size) })
+    if is_over {
+      says_text(&w, 2, "position", "absolute")
+      if s.sign_to != .auto {
+        says(&w, 2, "right", () { length_of(&w, s.sign_to) })
+      } else {
+        says(&w, 2, "left", () { length_of(&w, s.sign_from) })
+      }
+      says(&w, 2, "top", () { w.write("calc(50% - ") length_of(&w, s.sign_size) w.write(" / 2)") })
+      says_text(&w, 2, "pointer-events", "none")
+    } else if not s.is_sign_alone {
+      says(&w, 2, if s.is_sign_above then "margin-bottom" else "margin-right", () { length_of(&w, s.sign_gap) })
+    }
+    w.write("    vertical-align: middle;\n")
+    says(&w, 2, "background", () {
+      if let color = s.sign_color { paint(&w, color, is_part) } else { w.write("currentcolor") }
+    })
+    says(&w, 2, "mask", () {
+      sign_image(&w, Signs.nth(sheet.theme.signs, s.sign), "black")
+      w.write(" center / contain no-repeat")
+    })
+    w.write("  }\n")
+    if s.is_sign_turning {
+      w.write("\n  @media (prefers-reduced-motion: no-preference) {\n    &::before {\n      animation: sign-turns 1s linear infinite;\n    }\n  }\n")
+    }
+    if s.chosen_sign != 0 {
+      w.write("\n  ")
+      chosen(&w, sheet.kinds)
+      w.write("::before {\n")
+      says(&w, 2, "mask-image", () { sign_image(&w, Signs.nth(sheet.theme.signs, s.chosen_sign), "black") })
+      w.write("  }\n")
+    }
   }
   if s.motion != .none and moves(s, (l) { l != Styles.Look() }) {
     w.write("\n  @media (prefers-reduced-motion: no-preference) {\n    transition: ")
@@ -487,6 +605,20 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
     look_of(&w, 3, look, is_part)
     w.write("    }\n  }\n")
   }
+  if s.arrow_from != .auto {
+    // A picture in the background has no colors of the theme. This gray shows on a light and on a dark one.
+    for at in 0..2u32 {
+      w.write(if at == 0 then "\n  &" else "\n  [open] > &")
+      w.write(" {\n")
+      says(&w, 2, "background-image", () { sign_image(&w, Signs.arrows[at], "%239e96ad") })
+      if at == 0 {
+        says(&w, 2, "background-position", () { length_of(&w, s.arrow_from) w.write(" center") })
+        says(&w, 2, "background-size", () { w.write_number(Signs.arrow_side) w.write("px") })
+        says_text(&w, 2, "background-repeat", "no-repeat")
+      }
+      w.write("  }\n")
+    }
+  }
   state(&w, "&:active", s.pressed, is_part)
   if let look = s.chosen {
     w.write("\n  ")
@@ -496,8 +628,60 @@ positional fn body(w: &Texts.Writer, s: Styles.Style, sheet: Sheet) {
     w.write("  }\n")
   }
   state(&w, "&:disabled", s.disabled, is_part)
-  change(&w, s, s.wide, is_part)
-  change(&w, s, s.wider, is_part)
+  change(&w, s, s.wide, is_part, sheet.kinds & shows_keys != 0)
+  change(&w, s, s.wider, is_part, sheet.kinds & shows_keys != 0)
+}
+
+// Writes how the parts in such a box lie, which a wide window can also bring.
+positional fn layered(w: &Texts.Writer, deep: u32, s: Styles.Style) {
+  if not s.sticks { says_text(&w, deep, "position", "relative") }
+  // As in a drawn target, each child lies over those before it, whatever one of them has of its own position.
+  rule(&w, deep, "> *", ["grid-area: 1 / 1", "z-index: 0"])
+}
+positional fn shared(w: &Texts.Writer, deep: u32) {
+  // `interface.js` gives each its numbers.
+  rule(
+    &w,
+    deep,
+    "> [data-at^=\"share\"]",
+    ["position: absolute", "left: var(--at-left)", "top: var(--at-top)", "translate: var(--at-by)"],
+  )
+  rule(&w, deep, "> [data-at^=\"share\"]:not([data-keeps*=\"wide\"])", ["width: var(--at-wide)", "min-width: 0"])
+  rule(&w, deep, "> [data-at^=\"share\"]:not([data-keeps*=\"high\"])", ["height: var(--at-high)", "min-height: 0"])
+}
+positional fn rule(w: &Texts.Writer, deep: u32, selector: [u8], all: [[u8]]) {
+  w.write("\n")
+  for _ in 0..deep bound 16 { w.write("  ") }
+  w.write(selector)
+  w.write(" {\n")
+  for one in all {
+    for _ in 0..=deep bound 16 { w.write("  ") }
+    w.write(one)
+    w.write(";\n")
+  }
+  for _ in 0..deep bound 16 { w.write("  ") }
+  w.write("}\n")
+}
+
+// Writes a sign as an image whose opaque part is what shows of it.
+positional fn sign_image(w: &Texts.Writer, sign: Signs.Sign, ink: [u8]) {
+  w.write("url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ")
+  w.write_number(sign.side)
+  w.write(" ")
+  w.write_number(sign.side)
+  w.write("' fill='")
+  w.write(if sign.is_filled then ink else "none")
+  w.write("'")
+  if sign.thick > 0 {
+    w.write(" stroke='")
+    w.write(ink)
+    w.write("' stroke-linecap='round' stroke-linejoin='round' stroke-width='")
+    Texts.write_fixed64(w = &w, value = sign.thick)
+    w.write("'")
+  }
+  w.write("%3E%3Cpath d='")
+  w.write(sign.path)
+  w.write("'/%3E%3C/svg%3E\")")
 }
 
 positional fn shadow_name(of: Styles.Shadow) -> [u8] {
@@ -516,7 +700,8 @@ positional fn chosen(w: &Texts.Writer, kinds: u64) {
     if has(kinds, .link) then "[aria-current=\"page\"]" else "",
     if has(kinds, .button) then "[aria-pressed=\"true\"]" else "", if has(kinds, .details) then "[open]" else "",
     if has(kinds, .offer) then "[aria-selected=\"true\"]" else "",
-    if has(kinds, .check) or has(kinds, .choice) then ":checked" else ""
+    if has(kinds, .check) or has(kinds, .choice) then ":checked" else "",
+    if has(kinds, .summary) then ":is([open] > summary)" else ""
   ])
   let many = count(for way in ways where way != "")
   w.write(if many > 1 then "&:is(" else "&")
@@ -548,9 +733,17 @@ positional fn look_of(w: &Texts.Writer, deep: u32, l: Styles.Look, is_part: bool
       () { w.write("0 ") Texts.write_fixed64(w = &w, value = -by) if by != 0 { w.write("px") } },
     )
   }
+  if let c = l.sign {
+    w.write("\n")
+    for _ in 0..deep { w.write("  ") }
+    w.write("&::before {\n")
+    says(&w, sat(deep + 1), "background", () { paint(&w, c, is_part) })
+    for _ in 0..deep { w.write("  ") }
+    w.write("}\n")
+  }
 }
 
-positional fn change(w: &Texts.Writer, s: Styles.Style, change: Styles.Change?, is_part: bool) {
+positional fn change(w: &Texts.Writer, s: Styles.Style, change: Styles.Change?, is_part: bool, has_keys: bool) {
   let c = change else { return }
   // A condition on the mouse alone needs no width. With both, the one stands in the other.
   let has_width = c.from != .px(0) or not c.with_mouse
@@ -568,29 +761,43 @@ positional fn change(w: &Texts.Writer, s: Styles.Style, change: Styles.Change?, 
     says_text(&w, deep, "justify-content", if spread == .start then "normal" else spread_name(spread))
   }
   // In layers the alignment applies to both axes.
-  let is_layers = (c.flow else s.flow) == .layers
-  if c.align != none or (is_layers and s.flow != .layers and s.align != .stretch) {
+  let is_layers = Styles.is_layered(c.flow else s.flow)
+  if c.align != none or (is_layers and not Styles.is_layered(s.flow) and s.align != .stretch) {
     says_text(&w, deep, if is_layers then "place-items" else "align-items", align_name(c.align else s.align))
   }
   if let gap = c.gap { says(&w, deep, "gap", () { length_of(&w, gap) }) }
   if let n = c.columns_wide { says(&w, deep, "grid-column", () { w.write("span ") w.write_number(n) }) }
-  if let width = c.width { says(&w, deep, "width", () { length_of(&w, width) }) }
+  if let width = c.width { says(&w, deep, "width", () { width_of(&w, width) }) }
   if let height = c.height { says(&w, deep, "height", () { length_of(&w, height) }) }
   if let padding = c.padding { edges(&w, deep, padding) }
   if let size = c.size { says(&w, deep, "font-size", () { length_of(&w, size) }) }
+  if let flow = c.flow {
+    if Styles.is_layered(flow) and not Styles.is_layered(s.flow) { layered(&w, deep, s) }
+    if flow == .shares and s.flow != .shares { shared(&w, deep) }
+  }
+  if c.is_sign_alone == false and s.is_sign_alone {
+    // The text shows again, in the size that it has, and away from the sign.
+    if c.size == none {
+      says(&w, deep, "font-size", () { if let size = s.size { length_of(&w, size) } else { w.write("inherit") } })
+    }
+    for part in stack(["\n", "    &::before {\n", "  "]) { w.write(part) }
+    says(&w, deep, "margin-right", () { length_of(&w, s.sign_gap) })
+    w.write("    }\n")
+    if has_keys { rule(&w, deep, "&[data-keys]::after", ["display: block"]) }
+  }
   w.write(if deep == 3 then "    }\n  }\n" else "  }\n")
 }
 
 example {
   let w = stack(Texts.Writer(to = stack([u8; 256])))
   let wide = Styles.Change(from = .px(9), align = .end)
-  change(&w, Styles.Style(flow = .layers), wide, false)
+  change(&w, Styles.Style(flow = .layers), wide, false, true)
   Texts.contains(text = w.shortened(), part = "    place-items: end;\n")
   w.used = 0
-  change(&w, Styles.Style(flow = .row), wide, false)
+  change(&w, Styles.Style(flow = .row), wide, false, true)
   Texts.contains(text = w.shortened(), part = "    align-items: end;\n")
   w.used = 0
-  change(&w, Styles.Style(align = .center), Styles.Change(from = .px(9), flow = .layers), false)
+  change(&w, Styles.Style(align = .center), Styles.Change(from = .px(9), flow = .layers), false, true)
   Texts.contains(text = w.shortened(), part = "    place-items: center;\n")
 }
 
@@ -598,10 +805,10 @@ example {
 example {
   let w = stack(Texts.Writer(to = stack([u8; 256])))
   let style = Styles.Style()
-  change(&w, style, Styles.Change(with_mouse = true, flow = .gone), true)
+  change(&w, style, Styles.Change(with_mouse = true, flow = .gone), true, true)
   w.shortened() == "\n  @media (pointer: fine) {\n    display: none;\n  }\n"
   w.used = 0
-  change(&w, style, Styles.Change(from = .rem(9), with_mouse = true, flow = .gone), true)
+  change(&w, style, Styles.Change(from = .rem(9), with_mouse = true, flow = .gone), true, true)
   w.shortened() == "\n  @container (width >= 9rem) {\n    @media (pointer: fine) {\n      display: none;\n    }\n  }\n"
 }
 
@@ -642,4 +849,47 @@ example {
   Texts.contains(text = all, part = "font-family: InterfaceText;")
   Texts.contains(text = all, part = "url(\"two.ttf\");\n  font-weight: 700;")
   Texts.contains(text = all, part = "InterfaceText, sans-serif;")
+}
+
+// A sign in place of the text of a button, and one over the edge of a box.
+example {
+  let to = stack(Texts.Writer(to = stack([u8; 8192])))
+  write(
+    to = &to,
+    sheet = Sheet(theme = Styles.Theme(signs = "1.75 M12 5v14\n*0 M1 1h2v2Z"), classes = 2, kinds = 0),
+    style = (n) {
+      if n == 0 then Styles.Style(sign = 1, is_sign_alone = true)
+          else Styles.Style(sign = 2, sign_from = .rem(1), sign_color = .quiet)
+    },
+    name = (w, n) { w.write_number(n) },
+  )
+  let all = to.written() else { return false }
+  Texts.find(text = all, part = "  font-size: 0;\n") != none
+  Texts.find(text = all, part = "stroke-width='1.75'%3E%3Cpath d='M12 5v14'/%3E") != none
+  Texts.find(text = all, part = "    left: 1rem;\n    top: calc(50% - 1rem / 2);\n") != none
+  Texts.find(text = all, part = "fill='black'%3E%3Cpath d='M1 1h2v2Z'") != none
+  Texts.find(text = all, part = "--quiet:") != none
+}
+
+// A tile with its sign above its text, whose state has a color for it, and a folder with an arrow, a sign at its right
+// edge and a line along its bottom.
+example {
+  let to = stack(Texts.Writer(to = stack([u8; 8192])))
+  write(
+    to = &to,
+    sheet = Sheet(theme = Styles.Theme(signs = "1.75 M12 5v14"), classes = 2, kinds = 1u64 << u8(Parts.Kind.button)),
+    style = (n) {
+      if n == 0 then Styles.Style(sign = 1, is_sign_above = true, chosen = Styles.Look(sign = .accent))
+          else Styles.Style(height = .rem(2), ruled = .line, sign = 1, sign_to = .rem(1), arrow_from = .rem(0.25))
+    },
+    name = (w, n) { w.write_number(n) },
+  )
+  let all = to.written() else { return false }
+  Texts.find(text = all, part = "  flex-direction: column;\n") != none
+  Texts.find(text = all, part = "    &::before {\n      background: var(--accent);\n    }\n") != none
+  Texts.find(text = all, part = "    right: 1rem;\n") != none
+      and Texts.find(text = all, part = "  align-content: center;\n") != none
+  Texts.find(text = all, part = "stroke='%239e96ad'") != none
+      and Texts.find(text = all, part = "0.25rem center;\n") != none
+  Texts.find(text = all, part = "box-shadow: inset 0 -1px var(--line);\n") != none
 }

@@ -1,0 +1,16 @@
+// An app of Android, which the system loads into a process of its own and calls there. What runs beside it as a program
+// is an AndroidProgram. Both take the C library by the names that Linux has for it.
+target Android {
+  chip arm64
+  isa baseline
+  abi sysv
+  format elf_app
+  entry return
+  bind Disk = LinuxDisk
+  bind Startup = LinuxStartup
+  bind Processes = LinuxProcesses
+  bind Streams = LinuxStreams
+  bind Threads = LinuxThreads
+  bind LinuxCalls = LinuxCallsArm64
+  bind Network = Native
+}

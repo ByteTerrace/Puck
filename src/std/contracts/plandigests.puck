@@ -9,7 +9,7 @@ import Sha256
 /// The first bytes of a plan: "PUCKPLN" and the number of the order of its bytes.
 export const magic: [u8] = "PUCKPLN\u{7}"
 /// The systems for which there are nodes, by their numbers in a node plan (`spec/plan.md` §3). A world plan has none.
-export enum Platform: u32 { windows = 1 linux = 2 web = 3 uefi = 4 }
+export enum Platform: u32 { windows = 1 linux = 2 web = 3 uefi = 4 android = 5 }
 
 /// Whether [number] is that of one of them.
 export fn is_platform(number: u32) -> bool {

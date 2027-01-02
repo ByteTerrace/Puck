@@ -1,0 +1,313 @@
+/// A world in a page of the app. The host runs as a program of its own, which this starts and ends, and the node in it
+/// draws into buffers that come over a socket ([PaneWires]). The system shows them over the window, at the place that
+/// the page has for the world, so no picture is copied and a world that falls takes nothing along.
+///
+/// The host keeps the world by itself, as on every other system: it saves when this program lets go of the pipe that
+/// both hold ([end]) or is gone, and the next [begin] goes on from there.
+///
+/// A thread for each world takes the pictures and what the host says. All else here is for the one thread that has the
+/// pages.
+module AndroidPanes implements Panes
+import Activities
+import PaneHosts
+import PaneWires
+import Stage
+import Stages
+import WebInput
+
+unsafe {
+  foreign sysv "libandroid.so" {
+    fn a_buffer_take(socket: i32, out: ptr) -> i32 as "AHardwareBuffer_recvHandleFromUnixSocket"
+    fn a_buffer_drop(buffer: ptr) as "AHardwareBuffer_release"
+    fn a_surface_make(window: ptr, name: ptr) -> ptr as "ASurfaceControl_createFromWindow"
+    fn a_surface_drop(surface: ptr) as "ASurfaceControl_release"
+    fn a_change_make() -> ptr as "ASurfaceTransaction_create"
+    fn a_change_drop(change: ptr) as "ASurfaceTransaction_delete"
+    fn a_change_apply(change: ptr) as "ASurfaceTransaction_apply"
+    fn a_change_parent(change: ptr, surface: ptr, parent: ptr) as "ASurfaceTransaction_reparent"
+    fn a_change_shows(change: ptr, surface: ptr, shows: i8) as "ASurfaceTransaction_setVisibility"
+    fn a_change_order(change: ptr, surface: ptr, order: i32) as "ASurfaceTransaction_setZOrder"
+    fn a_change_buffer(change: ptr, surface: ptr, buffer: ptr, fence: i32) as "ASurfaceTransaction_setBuffer"
+    fn a_change_solid(change: ptr, surface: ptr, how: i8) as "ASurfaceTransaction_setBufferTransparency"
+    fn a_change_place(change: ptr, surface: ptr, from: ptr, to: ptr, turn: i32) as "ASurfaceTransaction_setGeometry"
+    fn a_change_done(change: ptr, given: ptr, does: ptr) as "ASurfaceTransaction_setOnComplete"
+    fn a_done_fence(said: ptr, surface: ptr) -> i32 as "ASurfaceTransactionStats_getPreviousReleaseFenceFd"
+  }
+}
+// A picture that took the place of another one. Once the system is done with that its buffer goes back.
+export struct Turn { pane: ptr surface: ptr buffer: u32 process: i32 }
+const turns: u32 = 16
+
+const nobody: u32 = PaneWires.buffers
+
+// A world in a page.
+struct Pane {
+  host: PaneHosts.Host
+  // What follows is for whoever has it ([PaneHosts.take]).
+  window: ptr
+  surface: ptr
+  place: Stages.Box
+  free: Stages.Box
+  buffers: [ptr; PaneWires.buffers]
+  sizes: [u32x2; PaneWires.buffers]
+  shown: u32                  // The buffer that the system shows, or [nobody],
+  waiting: u32                // and the one that would be shown if there were a window,
+  waiting_fence: i32          // with the file that says when it is drawn, or less than 0.
+  turn: u32
+  all: [Turn; turns]
+  asks: u32                   // What the world wants of the player.
+  pictures: u32
+}
+
+// ---- Where it is
+
+// Shows the world at [place] of [window], in its pixels, or nowhere if [window] is `null`. Only what of it lies in
+// [free] is seen, because the system has it over all that the page draws. Call it with `null` before the window goes.
+positional unsafe fn own_show(p: &Pane, window: ptr, place: Stages.Box, free: Stages.Box) {
+  PaneHosts.take(&p.host)
+  let has_moved = place != p.place or free != p.free
+  if window != p.window { change_window(&p, window) }
+  if p.surface != null and has_moved and p.shown < PaneWires.buffers {
+    p.place = place
+    p.free = free
+    let change = a_change_make()
+    put_place(&p, change, p.shown)
+    a_change_apply(change = change)
+    a_change_drop(change = change)
+  }
+  p.place = place
+  p.free = free
+  if p.surface != null and p.waiting < PaneWires.buffers {
+    let next = p.waiting
+    let fence = p.waiting_fence
+    p.waiting = nobody
+    p.waiting_fence = -1
+    turn_to(&p, next, fence)
+  }
+  PaneHosts.leave(&p.host)
+}
+
+positional unsafe fn change_window(p: &Pane, window: ptr) {
+  if p.surface != null {
+    let change = a_change_make()
+    a_change_parent(change = change, surface = p.surface, parent = null)
+    a_change_apply(change = change)
+    a_change_drop(change = change)
+    a_surface_drop(surface = p.surface)
+  }
+  p.surface = null
+  p.window = window
+  // What was on the screen comes back with the next window.
+  if p.shown < PaneWires.buffers and p.waiting >= PaneWires.buffers {
+    p.waiting = p.shown
+  } else {
+    give_back(&p, p.shown, -1)
+  }
+  p.shown = nobody
+  if window == null { return }
+  p.surface = a_surface_make(window = window, name = "world")
+  if p.surface == null { Stage.log("the system gives no place for a world\0") }
+}
+
+// What of the picture is seen and where: [place] and what of it lies in [free], for a picture of [size]. It is empty
+// where nothing is.
+positional fn cut(place: Stages.Box, free: Stages.Box, size: u32x2, from: &Stages.Box) -> Stages.Box {
+  let to = Stages.Box(
+    left = max(place.left, free.left),
+    top = max(place.top, free.top),
+    past = min(place.past, free.past),
+    below = min(place.below, free.below),
+  )
+  let wide = i64(place.past) - place.left
+  let high = i64(place.below) - place.top
+  if to.left >= to.past or to.top >= to.below or wide <= 0 or high <= 0 { return Stages.Box() }
+  from = Stages.Box(
+    left = part(i64(to.left) - place.left, wide, size.x),
+    top = part(i64(to.top) - place.top, high, size.y),
+    past = part(i64(to.past) - place.left, wide, size.x),
+    below = part(i64(to.below) - place.top, high, size.y),
+  )
+  return to
+}
+
+// The place [at] of [all] in a picture that has [many] pixels for them.
+positional fn part(at: i64, all: i64, many: u32) -> i32 {
+  return i32(clamp((clamp(at, 0, 1 << 31) * i64(min(many, 16384)) + all / 2) / max(all, 1), 0, 16384))
+}
+
+example {
+  let from = stack(Stages.Box())
+  let place = Stages.Box(left = 0, top = 100, past = 1080, below = 1100)
+  let free = Stages.Box(left = 0, top = 600, past = 1080, below = 2000)
+  cut(place, free, (540, 500), &from) == Stages.Box(left = 0, top = 600, past = 1080, below = 1100)
+  from == Stages.Box(left = 0, top = 250, past = 540, below = 500)
+  cut(place, Stages.Box(left = 0, top = 1100, past = 1080, below = 2000), (540, 500), &from) == Stages.Box()
+}
+
+positional unsafe fn put_place(p: &Pane, change: ptr, buffer: u32) {
+  let from = stack(Stages.Box())
+  let to = stack(cut(p.place, p.free, p.sizes[buffer % PaneWires.buffers], &from))
+  let is_seen = to.left < to.past and from.left < from.past and from.top < from.below
+  a_change_shows(change = change, surface = p.surface, shows = if is_seen then 1 else 0)
+  if is_seen { a_change_place(change = change, surface = p.surface, from = address(from), to = address(to), turn = 0) }
+}
+
+// Tells the node that it can draw into [buffer] again once [fence] is over, which goes along and is closed here.
+positional unsafe fn give_back(p: &Pane, buffer: u32, fence: i32) {
+  if buffer < PaneWires.buffers {
+    let letter = stack(PaneWires.Letter)
+    let head = PaneWires.write(&letter, PaneWires.Word(kind = u32(PaneWires.Kind.free), a = buffer), fence)
+    PaneHosts.send_letter(&p.host, head)
+  }
+  if fence >= 0 { PaneHosts.close(fence) }
+}
+
+// Shows [buffer] in place of the one that is shown, once it is drawn, which [fence] says.
+positional unsafe fn turn_to(p: &Pane, buffer: u32, fence: i32) {
+  let change = a_change_make()
+  let is_opaque: i8 = 2                       // ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE
+  // The system closes the file.
+  a_change_buffer(change = change, surface = p.surface, buffer = p.buffers[buffer % PaneWires.buffers], fence = fence)
+  a_change_solid(change = change, surface = p.surface, how = is_opaque)
+  put_place(&p, change, buffer)
+  a_change_order(change = change, surface = p.surface, order = 1)
+  if p.shown < PaneWires.buffers and p.shown != buffer {
+    let one = &p.all[p.turn % turns]
+    p.turn = wrap(p.turn + 1)
+    one = Turn(pane = address(p), surface = p.surface, buffer = p.shown, process = p.host.process)
+    a_change_done(change = change, given = address(one), does = address(turned))
+  }
+  p.shown = buffer
+  a_change_apply(change = change)
+  a_change_drop(change = change)
+}
+
+unsafe {
+  foreign sysv {
+    // On a thread of the system, once what [turn_to] asked for is on the screen. The buffer before it may still be read
+    // until its fence says so.
+    fn turned(given: ptr, said: ptr) {
+      let one = &Turn(given)
+      let fence = a_done_fence(said = said, surface = one.surface)
+      let p = &Pane(one.pane)
+      // Another world may be there by now.
+      give_back(&p, if p.host.process == one.process then one.buffer else nobody, fence)
+    }
+  }
+}
+
+// ---- What the node tells
+
+// Takes one packet of the node. Returns `false` once it has closed its end.
+unsafe {
+  foreign puck {
+    // On the thread of the host.
+    fn heard(given: ptr) -> bool { return hear(&Pane(given)) }
+  }
+}
+
+positional unsafe fn hear(p: &Pane) -> bool {
+  let word = stack(PaneWires.Word)
+  let letter = stack(PaneWires.Letter)
+  let head = PaneWires.clear(&letter, address(word), size(PaneWires.Word))
+  let came = PaneHosts.take_letter(&p.host, head)
+  if came == 0 { return false }
+  let fence = PaneWires.fence_of(&letter)
+  let is_frame = came == size(PaneWires.Word) and word.kind == u32(PaneWires.Kind.frame) and word.a < PaneWires.buffers
+  if not is_frame and fence >= 0 { PaneHosts.close(fence) }
+  if came != size(PaneWires.Word) { return true }
+  if word.kind == u32(PaneWires.Kind.asks) { store_release(u32, address(p.asks), word.a) return true }
+  if word.a >= PaneWires.buffers { return true }
+  if word.kind == u32(PaneWires.Kind.buffer) {
+    let place = stack([ptr; 1])
+    if a_buffer_take(socket = p.host.socket, out = address(place)) != 0 {
+      Stage.log("the system does not hand over a buffer\0")
+      return false
+    }
+    PaneHosts.take(&p.host)
+    let own = word.a % PaneWires.buffers
+    if p.buffers[own] != null { a_buffer_drop(buffer = p.buffers[own]) }
+    p.buffers[own] = place[0]
+    p.sizes[own] = (word.b, word.c)
+    PaneHosts.leave(&p.host)
+    return true
+  }
+  if word.kind != u32(PaneWires.Kind.frame) { return true }
+  PaneHosts.take(&p.host)
+  if p.surface != null {
+    turn_to(&p, word.a, fence)
+  } else {
+    give_back(&p, p.waiting, p.waiting_fence)
+    p.waiting = word.a
+    p.waiting_fence = fence
+  }
+  store_release(u32, address(p.pictures), wrap(p.pictures + 1))
+  PaneHosts.leave(&p.host)
+  if p.pictures == 1 { Stage.wake(&Stages.App(p.host.app)) }
+  return true
+}
+
+// Gives back all that a world had that is over, so that the next can [begin] here.
+positional unsafe fn own_clear(p: &Pane) {
+  own_show(&p, null, Stages.Box(), Stages.Box())
+  for k in 0..PaneWires.buffers {
+    if p.buffers[k] != null { a_buffer_drop(buffer = p.buffers[k]) }
+    p.buffers[k] = null
+  }
+  p.shown = nobody
+  p.waiting = nobody
+  PaneHosts.close(p.waiting_fence)
+  p.waiting_fence = -1
+  PaneHosts.clear(&p.host)
+}
+
+// ---- The panes
+
+positional unsafe fn own_of(p: &Stages.Pane) -> ptr { return address(p.own) }
+
+export positional unsafe fn begin(
+  p: &Stages.Pane,
+  app: &Stages.App,
+  program: [u8],
+  words: [[u8]],
+  folder: [u8],
+  size: u32x2,
+) -> bool {
+  if size(Pane) > size(Stages.Pane) { return false }
+  let own = &Pane(own_of(&p))
+  own.shown = nobody
+  own.waiting = nobody
+  own.waiting_fence = -1
+  own.pictures = 0
+  own.asks = 0
+  if not PaneHosts.begin(&own.host, &app, program, words, folder, "", address(heard), address(own)) { return false }
+  PaneHosts.resize(&own.host, size)
+  return true
+}
+export positional unsafe fn show(p: &Stages.Pane, app: &Stages.App, place: Stages.Box, free: Stages.Box) {
+  let is_empty = place.left >= place.past or place.top >= place.below
+  own_show(&Pane(own_of(&p)), if is_empty then null else Activities.window_of(&app), place, free)
+}
+export positional fn resize(p: &Stages.Pane, size: u32x2) { PaneHosts.resize(unsafe { &Pane(own_of(&p)).host }, size) }
+export positional fn pace(p: &Stages.Pane, rate: fixed64 in 0..=16, more: u64) {
+  PaneHosts.pace(unsafe { &Pane(own_of(&p)).host }, rate, more)
+}
+export positional fn tell(p: &Stages.Pane, one: WebInput.Heard) {
+  PaneHosts.tell(unsafe { &Pane(own_of(&p)).host }, one)
+}
+export positional fn take_said(p: &Stages.Pane, does: fn(kind: Stages.Kind, text: [u8])) -> bool {
+  return PaneHosts.take_said(
+    p = unsafe { &Pane(own_of(&p)).host },
+    does = (kind, text) { does(kind = kind, text = text) },
+  )
+}
+export positional fn state_of(p: &Stages.Pane) -> Stages.State {
+  return PaneHosts.state_of(unsafe { &Pane(own_of(&p)).host })
+}
+export positional fn has_drawn(p: &Stages.Pane) -> bool {
+  return unsafe { load_acquire(u32, address(Pane(own_of(&p)).pictures)) } != 0
+}
+export positional unsafe fn end(p: &Stages.Pane, milliseconds: u32) -> bool {
+  return PaneHosts.end(&Pane(own_of(&p)).host, milliseconds)
+}
+export positional unsafe fn clear(p: &Stages.Pane) { own_clear(&Pane(own_of(&p))) }

@@ -9,7 +9,8 @@ const holder = document.createElement('template');
 const policy = globalThis.trustedTypes?.createPolicy('puck', { createHTML: text => text });
 // `LivePages.Act`, and the browser events for some of them.
 const acts = { press: 1, write: 2, turn: 3, send: 4, given: 5, begin: 6, key: 7, close: 8, answer: 9, hear: 10, draw: 11,
-  select: 12, scroll: 13, point: 14, follow: 15, compose: 16, add: 17, copy: 18, hit: 19 };
+  select: 12, scroll: 13, point: 14, follow: 15, compose: 16, add: 17, copy: 18, hit: 19, options: 20, open: 21,
+  drag: 22, twice: 23 };
 const events = { click: acts.press, input: acts.write, change: acts.turn, submit: acts.send };
 // `Parts.Key`, by the key names of the browser.
 const keys = ['', 'Enter', 'Escape', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End',
@@ -59,6 +60,7 @@ function adopt(element) {
     all = [...element.children];
   }
   kin.set(element, all);
+  if (element.tagName === 'DETAILS') unfolded.set(element, element.open);
   set_on_grid(element);
   all.forEach(adopt);
   return element;
@@ -79,23 +81,34 @@ function dress(element, other, flags) {
   }
   if (flags & 2) {
     if (element.tagName === 'OPTION') element.selected = other.selected;
-    if (element.tagName === 'DETAILS') element.open = other.open;
+    if (element.tagName === 'DETAILS') { element.open = other.open; unfolded.set(element, other.open); }
     if ('checked' in element) element.checked = other.checked;
   }
   if (is_typed && flags & 1) write(element, other.value);
   set_on_grid(element);
 }
+// Whether the program knows that details are open.
+const unfolded = new WeakMap();
 // Gives a part its place on the grid of characters (`Parts.Cells`), or takes it away. A policy for the page can forbid
 // styles in HTML but not these.
-function set_on_grid(element) {
+export function set_on_grid(element) {
   cut_out(element);
   if (element.dataset?.tells?.includes('hit')) element.style.cursor = 'pointer';
   else if (element.style?.cursor === 'pointer') element.style.cursor = '';
+  // A finger that drags it does not scroll.
+  if (element.dataset?.tells?.includes('drag')) element.style.touchAction = 'none';
+  else if (element.style?.touchAction) element.style.touchAction = '';
   const said = element.dataset?.at ?? '';
   if (said === (grids.get(element) ?? '')) return;
   grids.set(element, said);
   const [placed, column, line, columns, lines, per = 1] = said.split(' '), style = element.style;
   const across = count => `calc(${count / per} * var(--cell-wide, 1ch))`, down = count => `calc(${count / per} * var(--cell-high, 1lh))`;
+  // Only a box with `Styles.Flow.shares` has a use for these.
+  const far = (from, size) => `calc(${size}%${Number(from) + Number(size) < 100 ? ' - 1px' : ''})`;
+  for (const [name, text] of [['left', `${column}%`], ['top', `${line}%`], ['wide', far(column, columns)], ['high', far(line, lines)],
+    ['by', `${columns === '0' ? '-50%' : 0} ${lines === '0' ? '-50%' : 0}`]]) {
+    if (placed === 'share') style.setProperty(`--at-${name}`, text); else style.removeProperty(`--at-${name}`);
+  }
   const is_over = placed === 'at' || placed === 'above';
   style.position = is_over ? 'absolute' : '';
   style.left = is_over ? across(column) : '';
@@ -160,10 +173,27 @@ function apply(root, top, steps, is_drawn = false) {
   return now;
 }
 
+// Where the pointer was when the user asked what can be done with a part, and the menus that came of it.
+let asked_at = null;
+const hung = new WeakMap();
+// Puts a menu under the part before it, or over that where there is no room. One that was asked for at a place stands
+// there, and one that covers that part has its middle there.
+function hang(menu) {
+  if (!hung.has(menu)) hung.set(menu, asked_at);
+  const place = hung.get(menu);
+  const by = place ?? menu.previousElementSibling?.getBoundingClientRect(), edge = 8, covers = !place && 'covers' in menu.dataset, gap = place ? 0 : 4;
+  if (!by) return;
+  const { width, height } = menu.getBoundingClientRect();
+  const top = covers ? by.top : by.bottom + gap + height + edge <= innerHeight || by.top - gap - height < edge ? by.bottom + gap : by.top - gap - height;
+  const within = (at, most) => Math.max(edge, Math.min(at, most - edge)) + 'px';
+  Object.assign(menu.style, { margin: 0, inset: 'auto', left: within(covers ? (by.left + by.right - width) / 2 : by.left, innerWidth - width), top: within(top, innerHeight - height) });
+}
+
 // Updates what only the browser controls for the current parts: open dialogs, scrolled logs and the initial focus.
 function settle(root, left = new Set(), is_drawn = false) {
   const dialogs = own(root, 'dialog');
   for (const dialog of dialogs) if (!dialog.open) { if (is_drawn) dialog.show(); else dialog.showModal(); }
+  for (const dialog of dialogs) if ('beside' in dialog.dataset && !is_drawn) hang(dialog);
   if (is_drawn) {
     // The dialog of a drawn target is invisible and must not block the pointer, so it is not modal. Everything outside
     // it becomes inert instead.
@@ -190,6 +220,46 @@ function settle(root, left = new Set(), is_drawn = false) {
 }
 
 const numbers = new WeakMap();
+
+// Moves the focus by the arrow keys through the rows of the part around it that `Parts.walk_by_arrows` names, and
+// returns whether the key was for that. `Gestures.walk` does the same for a drawn page.
+const arrows = ['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Home', 'End'];
+function walk_rows(event, element) {
+  const { key } = event;
+  if (!arrows.includes(key) || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return false;
+  const box = element.closest('[data-walks]');
+  if (!box || element.matches('textarea, select, [type=range], [type=number]')) return false;
+  if (element.matches('input:not([type=checkbox], [type=radio], [type=file])') && key !== 'ArrowDown' && key !== 'ArrowUp') return false;
+  const rows = [...box.querySelectorAll('button:enabled, a[href], summary, input:enabled, select:enabled')]
+    .filter(one => one.checkVisibility()).map(one => ({ one, at: one.getBoundingClientRect() }));
+  const is_title = element.tagName === 'SUMMARY', fold = element.closest('details');
+  let way = key;
+  if (key === 'ArrowLeft' || key === 'ArrowRight') {
+    if (is_title && fold.open === (key === 'ArrowLeft')) { element.click(); return true; }
+    if (is_title && key === 'ArrowRight') way = 'ArrowDown';
+    const around = is_title ? fold.parentElement.closest('details') : fold;
+    if (key === 'ArrowLeft' && around && box.contains(around)) { around.firstElementChild.focus(); return true; }
+  }
+  const here = rows.find(({ one }) => one === element)?.at, others = rows.filter(({ one }) => one !== element);
+  const in_row = (a, b) => { const middle = (b.top + b.bottom) / 2; return middle >= a.top && middle < a.bottom; };
+  const beside = (a, b) => in_row(a, b) || in_row(b, a);
+  const fits = ({ at }) => !here || way === 'Home' || way === 'End' ||
+    (way === 'ArrowDown' ? at.top >= here.top && !beside(here, at) : way === 'ArrowUp' ? at.top <= here.top && !beside(here, at)
+      : way === 'ArrowRight' ? in_row(here, at) && at.left >= here.right : in_row(here, at) && at.right <= here.left);
+  // Of two in one row the left one comes first, but for a key that goes along the row.
+  const nearest = (all, goes) => all.reduce((last, one) => {
+    if (!last) return one;
+    if (goes === 'ArrowRight') return one.at.left < last.at.left ? one : last;
+    if (goes === 'ArrowLeft') return one.at.right > last.at.right ? one : last;
+    if (beside(last.at, one.at)) return one.at.left < last.at.left ? one : last;
+    return one.at.top < last.at.top === (goes === 'ArrowDown' || goes === 'Home') ? one : last;
+  }, null);
+  let to = nearest(others.filter(fits), way);
+  // A menu goes round.
+  if (!to && 'beside' in box.dataset && /^Arrow(Down|Up)$/.test(way)) to = nearest(others, way === 'ArrowDown' ? 'Home' : 'End');
+  to?.one.focus();
+  return true;
+}
 
 // Has a screen reader read the chosen one of the offers while the focus stays in the field.
 let offered = 0;
@@ -613,7 +683,7 @@ export async function open(module, root = document.body, blank = {}, how = null,
     // takes another one.
     if (event.key === 'Escape') leaves = !becomes || was_escape;
     was_escape = event.key === 'Escape';
-    if (becomes) event.preventDefault();
+    if (becomes || (element && walk_rows(event, element))) event.preventDefault();
     if (becomes === 2 && !element.readOnly) {
       // Insert the spaces as if typed, so that a single undo removes them.
       if (!document.execCommand?.('insertText', false, '  ')) {
@@ -643,6 +713,16 @@ export async function open(module, root = document.body, blank = {}, how = null,
       hear_selection();
       tell_part(field, 'add', cell_at(field, event, 0.5));
     });
+    // What can be done with a part. Shift always leads to the menu of the browser. The key for it has no place.
+    root.addEventListener('contextmenu', event => {
+      const element = event.shiftKey ? null : own_path(event, '[data-tells~=options]');
+      if (!element || event.defaultPrevented) return;
+      const has_place = event.button === 2 && (event.clientX || event.clientY);
+      const { clientX: x, clientY: y } = event;
+      asked_at = has_place ? { left: x, right: x, top: y, bottom: y } : null;
+      if (tell_part(element, 'options', has_place && element.closest('[data-tells~=scroll]') ? cell_at(element, event) : '')) event.preventDefault();
+      asked_at = null;
+    });
     // What the user presses and drags, until the button is up again.
     let held_at = null;
     const hit = event => {
@@ -659,14 +739,64 @@ export async function open(module, root = document.body, blank = {}, how = null,
       held_at = [element, ''];
       hit(event);
     });
-    for (const name of ['pointerup', 'pointercancel']) root.addEventListener(name, () => { held_at = null; });
+    // What the user presses and moves on with. Only then it is no press.
+    let dragged = null;
+    const inner = 'a, button, input, select, textarea, summary, label';
+    const drag = (event, what) => {
+      const { element, last } = dragged, box = shares_of(element).getBoundingClientRect();
+      const at = [(event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height].map(one => Math.floor(one * 100 + 0.001)).join(' ');
+      if (what === 1 && at === last) return;
+      dragged.last = at;
+      if (root.contains(element)) tell_part(element, 'drag', `${at} ${what}`);
+    };
+    const shares_of = element => { while (element.parentElement && !/^share/.test(element.dataset.at ?? '')) element = element.parentElement; return element.parentElement ?? element; };
+    root.addEventListener('pointerdown', event => {
+      dragged = null;
+      const element = event.button === 0 ? own_path(event, '[data-tells~=drag]') : null;
+      if (!element || (event.target !== element && element.contains(event.target.closest(inner)) && event.target.closest(inner) !== element)) return;
+      dragged = { element, x: event.clientX, y: event.clientY, is_far: false, last: '' };
+    });
+    for (const name of ['pointerup', 'pointercancel']) root.addEventListener(name, event => {
+      held_at = null;
+      if (dragged?.is_far) {
+        // The click that ends it is none.
+        const stop = one => { one.stopPropagation(); one.preventDefault(); };
+        root.addEventListener('click', stop, { capture: true, once: true });
+        setTimeout(() => root.removeEventListener('click', stop, { capture: true }));
+        drag(event, name === 'pointerup' ? 2 : 0);
+      }
+      dragged = null;
+    });
+    root.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !dragged?.is_far) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (root.contains(dragged.element)) tell_part(dragged.element, 'drag', `${dragged.last} 0`);
+      dragged = null;
+    }, true);
+    root.addEventListener('dblclick', event => {
+      const element = own_path(event, '[data-tells~=twice]');
+      if (element) tell_part(element, 'twice');
+    });
     root.addEventListener('pointermove', event => {
       if (held_at) hit(event);
+      if (dragged && !dragged.is_far && Math.max(Math.abs(event.clientX - dragged.x), Math.abs(event.clientY - dragged.y)) > 4) {
+        dragged.is_far = true;
+        if (event.isTrusted) dragged.element.setPointerCapture(event.pointerId);
+      }
+      if (dragged?.is_far) drag(event, 1);
       if (event.pointerType !== 'touch') rest(event, event.buttons === 0 ? own_path(event, '[data-tells~=point]') : null);
     }, { passive: true });
     (root.host ?? root).addEventListener('pointerleave', event => rest(event, null));
   }
   root.addEventListener('focusout', () => { leaves = false; });
+  // The browser also tells this of what the program opened itself.
+  root.addEventListener('toggle', event => {
+    const element = own_of(event);
+    if (!element || !tells(element, 'open') || unfolded.get(element) === element.open) return;
+    unfolded.set(element, element.open);
+    tell_part(element, 'open', element.open ? 'on' : '');
+  }, true);
   // The program decides whether a dialog closes. If the browser closes it anyway and it is still in the view, open it
   // again.
   root.addEventListener('cancel', event => {
@@ -674,6 +804,30 @@ export async function open(module, root = document.body, blank = {}, how = null,
     event.preventDefault();
     hear(acts.close, event.target);
   }, true);
+  // A press outside a menu closes it. What is around it is part of the dialog for the browser, so the press goes on from
+  // here to what lies there, but for the part at which the menu hangs.
+  root.addEventListener('pointerdown', event => {
+    const menu = own_of(event), { clientX: x, clientY: y } = event;
+    if (menu?.tagName !== 'DIALOG' || !('beside' in menu.dataset)) return;
+    const lies_in = element => {
+      const { left, right, top, bottom } = element?.getBoundingClientRect() ?? {};
+      return x >= left && x <= right && y >= top && y <= bottom;
+    };
+    if (lies_in(menu)) return;
+    const is_opener = lies_in(menu.previousElementSibling);
+    hear(acts.close, menu);
+    if (menu.isConnected || is_opener || event.button !== 0) return;
+    const there = () => (root.host?.shadowRoot ?? document).elementFromPoint(x, y)?.closest('a, button, input, select, textarea, summary, label, [tabindex]');
+    const under = there();
+    if (!under) return;
+    // The browser moves the focus after this, and from a press that it gave to the menu only away.
+    event.preventDefault();
+    under.focus({ preventScroll: true });
+    addEventListener('pointerup', up => {
+      if (up.pointerId === event.pointerId && there() === under && !/^(INPUT|TEXTAREA|SELECT)$/.test(under.tagName)) under.click();
+      else if (/^(checkbox|radio)$/.test(under.type)) under.click();
+    }, { once: true });
+  });
   root.addEventListener('close', event => {
     const dialog = own_of(event);
     if (dialog?.tagName !== 'DIALOG' || dialog.open || !dialog.isConnected) return;

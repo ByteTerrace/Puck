@@ -1,0 +1,91 @@
+/// What a node hears from the app that shows its world in a page ([PaneWires]), on a system where the node has a window
+/// of its own inside that of the app. The app alone gets the keys, the mouse and the fingers, as a page of the web
+/// does, and hands on what is for the world.
+module PaneEars
+import Devices
+import InputRequests
+import PaneWires
+import TextInput
+import WebInput
+
+unsafe {
+  foreign c {
+    fn get_word(name: ptr) -> ptr
+    fn receive(socket: i32, to: ptr, bytes: u64, flags: i32) -> i64
+    fn send(socket: i32, from: ptr, bytes: u64, flags: i32) -> i64
+  }
+}
+const no_wait: i32 = 0x40                    // MSG_DONTWAIT
+const no_signal: i32 = 0x4000                // MSG_NOSIGNAL
+
+/// What belongs to the app that a node is in, or zeros for a node with a window of its own.
+export struct Ears {
+  receive: ptr
+  send: ptr
+  socket: i32
+  is_open: bool
+  /// The window of the app that the one of the node goes into, by the number that the system has for it.
+  parent: u64
+  requests: u32
+  writing: TextInput.Writing
+  told: WebInput.State
+}
+
+/// The variable with the window of the app, in decimal digits.
+export const parent_variable: [u8] = "PUCK_PARENT\0"
+
+positional unsafe fn number_in(word: ptr) -> u64 {
+  if word == null { return 0 }
+  var n: u64 = 0
+  for k in 0..20u32 {
+    let c = load(u8, word + k)
+    if c < '0' or c > '9' { break }
+    n = sat(n * 10 + (c - '0'))
+  }
+  return n
+}
+
+/// Looks whether an app started this node, by its variables. [getenv], [recv] and [send] are those of the C library.
+export positional unsafe fn open(e: &Ears, getenv: ptr, recv: ptr, sends: ptr) {
+  if getenv == null or recv == null or sends == null { return }
+  let socket = number_in(get_word(at = getenv, name = address(PaneWires.variable)))
+  if socket == 0 or socket > 1024 { return }
+  e.parent = number_in(get_word(at = getenv, name = address(parent_variable)))
+  e.socket = i32(socket)
+  e.receive = recv
+  e.send = sends
+  e.is_open = true
+}
+
+/// Puts what the app said into [ring], with the time [now] of its events, and tells the app what the world wants of the
+/// player by [requests], which can be `null`.
+export positional unsafe fn pump(e: &Ears, ring: &Devices.Ring, requests: ptr, now: u32) {
+  if not e.is_open { return }
+  let packet = stack(PaneWires.Heard)
+  for _ in 0..1024u32 {
+    let came = receive(
+      at = e.receive,
+      socket = e.socket,
+      to = address(packet),
+      bytes = size(PaneWires.Heard),
+      flags = no_wait,
+    )
+    if came < i64(size(PaneWires.Word)) { break }
+    if packet.word.kind != u32(PaneWires.Kind.heard) { continue }
+    let more = (u64(came) - size(PaneWires.Word)) / size(WebInput.Heard)
+    for k in 0..u32(min(u64(packet.word.a), more, PaneWires.most_heard)) {
+      // The window has its size by itself.
+      if packet.of[k].sort != .size { e.told.hear(packet.of[k], &ring, now) }
+    }
+  }
+  if requests == null { return }
+  let all = &InputRequests.Requests(requests)
+  let some = InputRequests.requested(&all)
+  let writing = if some & InputRequests.text != 0 then all.writing else e.writing
+  if e.requests == some and writing == e.writing { return }
+  e.requests = some
+  e.writing = writing
+  let place = (u32(writing.y) << 16) | writing.x
+  let word = stack(PaneWires.Word(kind = u32(PaneWires.Kind.asks), a = some, b = place, c = writing.height))
+  let _ = send(at = e.send, socket = e.socket, from = address(word), bytes = size(PaneWires.Word), flags = no_signal)
+}

@@ -34,7 +34,7 @@ export enum Length {
   least
   /// The width of the content without line breaks.
   most
-  /// A percentage of the window height. Valid only for heights.
+  /// A percentage of the window: of its height for a height, and of its width for a width.
   window(fixed64 in 0..=1000)
 }
 
@@ -81,6 +81,9 @@ export enum Flow: u8 {
   /// All in the same place, later ones on top. Parts with a place of their own ([Parts.place_on]) count from its
   /// corner.
   layers = 4
+  /// Like [layers], but a part with [Parts.Placed.share] gets a share of this box, and so several lie beside each
+  /// other. A program can move the line between them, and with [Change.flow] they do so only where there is room.
+  shares = 6
   /// Not displayed, and not read by screen readers either.
   gone = 5
 }
@@ -151,6 +154,18 @@ export struct Theme {
   /// The font families, as CSS writes them, including the fallback fonts of the system. "" selects default fonts.
   text_font: [u8] = ""
   code_font: [u8] = ""
+  /// The signs of the interface, as [Signs.nth] takes them, which a style names by their numbers ([Style.sign]).
+  signs: [u8] = ""
+}
+
+/// Returns the theme [own] as it is inside of a page with the theme [around]: the colors are those of the page, and the
+/// fonts and signs its own. In a browser a component takes them over by itself.
+export positional fn within(own: Theme, around: Theme) -> Theme {
+  let all = stack(around)
+  all.text_font = own.text_font
+  all.code_font = own.code_font
+  all.signs = own.signs
+  return all
 }
 
 /// The size of the shadow under a part, which makes it look raised.
@@ -161,6 +176,7 @@ export struct Look {
   color: Paint? = none
   background: Paint? = none
   border: Paint? = none
+  sign: Paint? = none                /// The color of [Style.sign], instead of [Style.sign_color].
   shadow: Shadow? = none
   underlined: bool? = none
   /// From 0, invisible, to 1, opaque.
@@ -175,6 +191,9 @@ export enum Motion: u16 { none = 0 quick = 120 calm = 240 slow = 480 }
 
 /// The padding on the four sides of a box.
 export struct Edges { top: Length = .px(0) right: Length = .px(0) bottom: Length = .px(0) left: Length = .px(0) }
+/// Returns whether all parts in such a box begin in the same place.
+export positional fn is_layered(flow: Flow) -> bool { return flow == .layers or flow == .shares }
+
 /// Returns the same padding for all sides.
 export positional fn all(by: Length) -> Edges { return Edges(top = by, right = by, bottom = by, left = by) }
 /// Returns one padding for top and bottom and one for left and right.
@@ -199,6 +218,7 @@ export struct Change {
   size: Length? = none
   align: Placements.Align? = none
   spread: Placements.Spread? = none
+  is_sign_alone: bool? = none
 }
 
 /// The appearance and layout of a class. A member that is left out has the value of a box without a style.
@@ -245,6 +265,8 @@ export struct Style {
   border_width: fixed64 in 0..=64 = 0     /// In pixels, on all sides, even if [border] is clear.
   round: Length = .px(0)                  /// The corner radius.
   shadow: Shadow = .none
+  /// A line of a pixel along the inside of its bottom edge, which takes no room from what it holds.
+  ruled: Paint = .clear
   underlined: bool? = none
   /// The color of a wavy line under its text, as under a mistake.
   wave: Paint? = none
@@ -253,10 +275,31 @@ export struct Style {
   is_overlaid: bool = false
   /// Whether it stays at the left edge when its box is scrolled sideways.
   sticks: bool = false
+  // Its sign.
+  /// A sign in front of its text. In the title of [Parts.details] it stands for their arrow. In a box with other parts
+  /// it takes no room, and lies [sign_from] from the left edge in the middle of the height. With one of the two lengths
+  /// it lies over a text in the same way.
+  sign: u8 = 0                                /// Its number in [Theme.signs], from 1 on, or 0 for none.
+  chosen_sign: u8 = 0                         /// The one in its place while the part is [chosen], if that is one.
+  sign_size: Length = .rem(1)                 /// The side of its square, in `rem` or `px`.
+  sign_gap: Length = .rem(0.5)                /// The space between it and the text.
+  sign_from: Length = .auto
+  sign_to: Length = .auto                     /// How far it is from the right edge, instead of the left one.
+  sign_color: Paint? = none                   /// Its color, if it is not that of the text.
+  /// How far from the left edge of a [Parts.summary] an arrow lies that points down while its details are open. It
+  /// takes no room, so the [padding] has to leave some.
+  arrow_from: Length = .auto
+  /// Whether the sign shows in place of the text, which screen readers still read.
+  is_sign_alone: bool = false
+  /// Whether the sign stands above the middle of a short text, as in a tile.
+  is_sign_above: bool = false
+  /// Whether the sign turns around its middle, once in a second, for work that goes on. It stands still if the user
+  /// asked the system for reduced motion.
+  is_sign_turning: bool = false
   // What changes in each state. Later states override earlier ones.
   hover: Look? = none
   pressed: Look? = none
-  chosen: Look? = none                    /// Checked, open, pressed, or the current page.
+  chosen: Look? = none                    /// Checked, open, pressed, the current page, or the title of open details.
   disabled: Look? = none
   motion: Motion = .none
   // What changes with the width of the interface, and for somebody with a mouse.

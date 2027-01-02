@@ -11,6 +11,7 @@ import Pkm
 import Plan
 import Pool
 import Readers
+import Release
 import Team
 import Terminal
 import Texts
@@ -82,7 +83,7 @@ fn check(plan: &Plan.Plan, entries: &[Entry]) -> HostTables.Refusal {
     let refused = Pkm.read(file = e.file, image = &e.image)
     if refused != .none { return refused }
     // Code for ISA 2 under another number would run on a processor without it.
-    if e.image.isa != next.isa { return .header }
+    if e.image.isa != next.isa or e.image.arm64 != (Release.processor() == .arm64) { return .header }
     if e.image.needs_node and not plan.node { return .node_effect }
     if not e.paired(plan.codes) { return .slot }
   }
@@ -172,7 +173,9 @@ fn fill_slots(e: &Entry, entries: &[Entry]) -> HostTables.Refusal {
         unsafe { to[i] = other.at + export.at }
       }
       cell { unsafe { to[i] = e.cells + u64(i) * cell_stride } }
-      platform { unsafe { to[i] = e.at + (if Os.system == "linux" then import.ordinal else import.win64) } }
+      platform {
+        unsafe { to[i] = e.at + (if Os.platform == 2 or Os.platform == 5 then import.ordinal else import.win64) }
+      }
       split {
         unsafe { to[i] = Team.entry_point(signature = import.signature) }
         if unsafe { to[i] == null } { return .signature }

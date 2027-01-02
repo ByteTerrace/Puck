@@ -190,7 +190,7 @@ was put in the place of its call.
 off      size  field
 0        8     magic 50 55 43 4B 50 4C 4E 07 ("PUCKPLN", version 7; PLN02)
 8        4     kind: 1 world plan, 2 node plan (PLN03)
-12       4     os (platform): 0 for a world plan, 1 Windows, 2 Linux, 3 a page of the web or 4 UEFI for a node plan (PLN03)
+12       4     os (platform): 0 for a world plan, 1 Windows, 2 Linux, 3 a page of the web, 4 UEFI or 5 Android for a node plan (PLN03)
 16       4     rules section size R
 20       4     history section size H
 24       4     present section size P

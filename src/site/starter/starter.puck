@@ -40,8 +40,10 @@ example {
 pass draw: graphics(screen, clear = (0.011, 0.01, 0.018, 1)) {
   vertex(i: vertex_index) -> (position, place: float32x2) {
     let place = (corner(i) + (0, 0.191)) * 3.3
-    let narrow = (screen_size.y / screen_size.x, 1)
-    return (((shown(at) + place * float32(size)) * narrow, 0, 1), place)
+    // All of the ice is on the screen, also on a tall one.
+    let high = min(1, screen_size.x / screen_size.y / 1.7)
+    let scale = (high * screen_size.y / screen_size.x, high)
+    return (((shown(at) + place * float32(size)) * scale, 0, 1), place)
   }
   fragment(place: float32x2) -> color0 {
     let far = sqrt(place.x * place.x + place.y * place.y)

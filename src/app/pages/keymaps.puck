@@ -1,0 +1,80 @@
+/// What keys mean for a page: what a field does with them, and the chord that a program hears ([Parts.Chord]), from the
+/// place of a key on a keyboard ([Stages.Key]).
+module Keymaps
+import Gestures
+import Parts
+import Stages
+
+positional struct Row { place: u32 key: Parts.Key does: Gestures.Keys }
+const rows: [Row] = [
+  (1, .escape, .escape), (14, .none, .backspace), (15, .tab, .tab), (28, .enter, .enter), (57, .none, .space),
+  (96, .enter, .enter), (102, .home, .home), (103, .up, .up), (104, .page_up, .page_up), (105, .left, .left),
+  (106, .right, .right), (107, .end, .end), (108, .down, .down), (109, .page_down, .page_down), (111, .none, .delete),
+  (59, .f1, .f1), (60, .f2, .f2), (61, .f3, .f3), (62, .f4, .f4), (63, .f5, .f5), (64, .f6, .f6), (65, .f7, .f7),
+  (66, .f8, .f8), (67, .f9, .f9), (68, .f10, .f10), (87, .f11, .f11), (88, .f12, .f12), (127, .none, .menu)
+]
+
+positional struct Line { first: u32 letters: [u8] }
+// What the keys write alone on a keyboard of the United States, by the place of the first of each line. A chord is one
+// of these, as a browser takes it where a layout writes no letter of this alphabet.
+const lines: [Line] = [(2, "1234567890-="), (16, "qwertyuiop[]"), (30, "asdfghjkl;'`"), (43, "\\zxcvbnm,./"), (57, " ")]
+
+/// The character that the key at [place] writes alone, or 0.
+export positional fn letter_at(place: u32) -> u8 {
+  for line in lines { if place >= line.first { if let c = line.letters[place - line.first] { return c } } }
+  return 0
+}
+
+const signs: [u8] = "!@#$%^&*()_+{}:\"~|<>?"
+const unsigned: [u8] = "1234567890-=[];'`\\,./"
+
+/// The character that the key at [place] writes on a keyboard of the United States, or 0. It is for where no system
+/// says what the keys of the user write.
+export positional fn written_at(place: u32, with_shift: bool) -> u8 {
+  let alone = letter_at(place)
+  if not with_shift { return alone }
+  if alone >= 'a' and alone <= 'z' { return clamp(i64(alone) - 32) }
+  for k in 0..length(unsigned) { if unsigned[k] == alone { return signs[k] } }
+  return alone
+}
+
+/// The keys held with another one, where either of Control and the Command key of a Mac is for commands.
+export positional fn held_of(held: Stages.Held) -> Parts.Held {
+  return (if held & .control != .none then Parts.Held.command else .none)
+      | (if held & .shift != .none then .shift else .none)
+      | (if held & .alt != .none then .alt else .none)
+}
+
+/// What a page hears of a key that goes down. What it writes comes as a letter of its own.
+export positional fn given_of(key: Stages.Key) -> Gestures.Given {
+  var g = Gestures.Given(held = held_of(key.held))
+  for row in rows { if row.place == key.place { g.keys = row.does g.chord.key = row.key } }
+  let is_command = key.held & (.control | .alt) != .none
+  if g.chord.key == .none and is_command { g.chord.character = letter_at(key.place) }
+  if g.chord.key != .none or g.chord.character != 0 { g.chord.held = g.held }
+  if key.held & .shift != .none { g.keys = g.keys | .shift }
+  if key.held & .control != .none and key.held & .alt == .none {
+    match g.chord.character {
+      'a' { g.keys = g.keys | .all }
+      'c' { g.keys = g.keys | .copy }
+      'x' { g.keys = g.keys | .cut }
+      else { }
+    }
+  }
+  return g
+}
+
+example {
+  letter_at(44) == 'z' and letter_at(25) == 'p' and letter_at(11) == '0' and letter_at(57) == ' ' and letter_at(1) == 0
+  written_at(30, true) == 'A'
+      and written_at(30, false) == 'a'
+      and written_at(2, true) == '!'
+      and written_at(40, true) == '"'
+  written_at(53, true) == '?' and written_at(57, true) == ' '
+  let undo = given_of(Stages.Key(is_down = true, place = 44, held = .control | .shift))
+  undo.chord == Parts.Chord(character = 'z', held = .command | .shift) and undo.keys == .shift
+  given_of(Stages.Key(is_down = true, place = 46, held = .control)).keys == .copy
+  let up = given_of(Stages.Key(is_down = true, place = 103))
+  up.chord == Parts.Chord(key = .up) and up.keys == .up
+  given_of(Stages.Key(is_down = true, place = 30)).chord == Parts.Chord()
+}
