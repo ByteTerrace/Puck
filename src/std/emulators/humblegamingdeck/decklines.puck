@@ -135,7 +135,7 @@ export positional fn go(
     if not is_calm(p) {
       catch_up(&p, &notes)
       now = next
-      if p.spoils { notes.has_rows = false }
+      if p.spoils or (p.dot < 8 and p.line == p.last_line() and p.object_at >= 8) { notes.has_rows = false }
       p.step(&board, chips, &to, next)
       continue
     }
@@ -184,13 +184,32 @@ export positional fn go(
     if p.dot != DeckPictures.dots - 1 and not p.skips { catch_up(&p, &notes) }
     now = next
     // A row of objects is lost if this is the first dot of the drawing since it was stopped.
-    if p.spoils { notes.has_rows = false }
+    if p.spoils or (p.dot < 8 and p.line == p.last_line() and p.object_at >= 8) { notes.has_rows = false }
     p.step(&board, chips, &to, next)
     if p.dot == 0 and p.line < DeckPictures.tall and DeckPictures.draws(p) and not p.spoils {
       notes.lags = p.found_at == 0 and not p.is_full and p.object_at == 0 and p.begins_wait == 0
     }
   }
   return now
+}
+// Enter pre-render with cached rows and a nonzero OAM row. Exercise both a whole line and a stop within the copy.
+example {
+  let p = stack(DeckPictures.Picture(line = DeckPictures.ready_line - 1, dot = 340, mask = 8, object_at = 8))
+  let b = stack(DeckBoards.Board)
+  let chips = DeckBoards.Chips(image = [], memory = [])
+  let to = stack([u16; DeckPictures.pixels])
+  let notes = stack(Notes)
+  p.objects[8] = 37
+  note_rows(p, &notes)
+  notes.rows[37] & 1 == 0
+  go(&p, &notes, &b, chips, &to, 0, 1364, 0, false) == 1364
+  p.objects[0] == 37
+  note_rows(p, &notes)
+  notes.rows[37] & 1 != 0
+  p.dot = 0
+  p.object_at = 16
+  go(&p, &notes, &b, chips, &to, 1364, 1368, 0, false) == 1368
+  not notes.has_rows and p.objects[0] == 0
 }
 
 // PAL blanks the signal after the sprites and background interact. Only touch the part already drawn.
@@ -222,10 +241,7 @@ positional fn rest(
     return 0
   }
   let count = u32(min(many, DeckPictures.dots - 1 - dot))
-  if p.refreshing() {
-    let reads = (dot + count) / 2 - dot / 2
-    p.object_at = wrap(p.object_at + reads)
-  }
+  if p.refreshing() { p.refresh(dot, dot + count) }
   p.object_shown = p.object
   if line < DeckPictures.tall and dot < DeckPictures.wide {
     let shown = min(count, DeckPictures.wide - dot)
@@ -255,7 +271,7 @@ positional fn rest(
 // Whether the next line is one that [whole] can do.
 positional fn begins_well(p: DeckPictures.Picture) -> bool {
   if not DeckPictures.draws(p) or p.spoils or p.loads { return false }
-  if p.line == p.last_line() - 1 { return p.begins_wait == 0 }
+  if p.line == p.last_line() - 1 { return p.begins_wait == 0 and p.object_at < 8 }
   if p.line >= DeckPictures.tall - 1 and p.line != p.last_line() { return false }
   if p.found_at != 0 or p.is_full or p.object_at != 0 { return false }
   if not is_even(p.shift_attribute_low) or not is_even(p.shift_attribute_high) { return false }

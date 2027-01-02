@@ -73,6 +73,30 @@ export positional fn refreshing(p: Picture) -> bool {
   return p.is_pal and p.line >= refresh_line and p.line < pal_lines - 1
 }
 
+/// PAL refresh advances the OAM address even with the layers disabled. During sprite fetches with rendering enabled the
+/// address is held at zero, as on visible lines.
+export positional fn refresh(p: &Picture, before: u32 in 0..dots, through: u32 in 0..dots) {
+  if through <= before { return }
+  if draws(p) and through > wide {
+    if before < 320 { p.object_at = 0 }
+    return
+  }
+  wrap(p.object_at += through / 2 - before / 2)
+}
+
+example {
+  let p = stack(Picture(is_pal = true, line = refresh_line, mask = 8, object_at = 8))
+  p.refresh(254, 256)
+  p.object_at == 9
+  p.refresh(256, 257)
+  p.object_at == 0
+  p.refresh(257, 340)
+  p.object_at == 0
+  p.mask = 0
+  p.refresh(256, 340)
+  p.object_at == 42
+}
+
 /// Emphasis bits in the order used by the output palette. The 2C07 exchanges red and green.
 export positional fn emphasis(p: Picture) -> u16 {
   let bits = (u16(p.mask) & 0xE0) << 1
@@ -297,7 +321,7 @@ export positional fn step(
   }
   let dot = p.dot
   let line = p.line
-  if refreshing(p) and dot != 0 and dot & 1 == 0 { wrap(p.object_at += 1) }
+  if refreshing(p) and dot != 0 { p.refresh(dot - 1, dot) }
   p.object_shown = p.object
   let restarts = p.restarts
   p.restarts = false
@@ -310,7 +334,13 @@ export positional fn step(
   let reads = is_read_line(p) and draws(p)
   if reads {
     if p.spoils { spoil(&p) }
-    if line < tall { look(&p) }
+    if line < tall {
+      look(&p)
+    } else if dot >= 1 and dot <= 8 and p.object_at >= 8 {
+      // During pre-render the selected OAM row replaces the first, one byte per dot.
+      let at = dot - 1
+      p.objects[at] = p.objects[(p.object_at & 0xF8) + at]
+    }
     // The first two tiles belong to the next line. Start its split row before either name is read.
     if board.kind == .mmc5 and dot == 321 {
       let f = &board.five
@@ -370,6 +400,28 @@ export positional fn step(
   first_half(&p.reads)
   first_half(&p.writes)
   if board.watches() { board.see(lines_of(p), now) }
+}
+
+// SNDTEST leaves $2003 at eight after writing two cursors. The low three address bits do not select the row.
+example {
+  let p = stack(Picture(line = ready_line, dot = 0, mask = 8, object_at = 255))
+  let b = stack(DeckBoards.Board)
+  let chips = DeckBoards.Chips(image = [], memory = [])
+  let to = stack([u16; pixels])
+  for i in 0..8 { p.objects[248 + i] = u8(i + 1) }
+  for i in 1..5 { p.step(&b, chips, &to, i * 4) }
+  p.objects[0] == 1 and p.objects[3] == 4 and p.objects[4] == 0
+  p.object_at = 7
+  p.step(&b, chips, &to, 20)
+  p.objects[4] == 0
+  p.object_at = 248
+  for i in 6..10 { p.step(&b, chips, &to, i * 4) }
+  p.objects[5] == 6 and p.objects[7] == 8 and p.object_at == 248
+  p.dot = 0
+  p.mask = 0
+  p.objects[0] = 0
+  p.step(&b, chips, &to, 40)
+  p.objects[0] == 0
 }
 
 /// Does what falls into the middle of a dot.
