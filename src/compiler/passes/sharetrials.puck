@@ -11,6 +11,7 @@ import Interpreter
 import Lists
 import Pir
 import PirText
+import Random
 import RunTrials
 import Shares
 import SplitMix64
@@ -94,12 +95,8 @@ positional fn spread(
   }
   if room.short { return .full }
   let all = pieces.used()
-  for k in 0..length(all) {
-    let other = chance.next_below(sat(pieces.count - k) + 1) + k
-    let one = all[k]
-    all[k] = all[other] else one
-    all[other] = one else { continue }
-  }
+  let order = chance.next()
+  Random.shuffle(items = all, seed = (wrap(u32(order)), u32(order >> 32)))
   var first: u32 = count
   var fault: u64 = 0
   let open = r.open_calls()
