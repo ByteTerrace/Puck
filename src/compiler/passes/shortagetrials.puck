@@ -10,11 +10,13 @@ import Clearings
 import Edited
 import Forks
 import KnownTrials
+import Lists
 import Memory
 import MemoryTrials
 import Merged
 import Pairing
 import Pir
+import PirText
 import Polishing
 import Pools
 import Pourings
@@ -314,6 +316,79 @@ property(left: u32 in 0..64, refuses: u32 in 1..=3, is_shared: bool) {
 example {
   reached(greatest(u32), 1, true) == .right and reached(greatest(u32), 1, false) == .right
   reached(0, 1, true) == .said and reached(0, 1, false) == .said
+}
+
+// Of each kind of row that lies in a list of the whole module one that `main` reaches, behind one that it does not.
+const mixed: [u8] = """
+module m
+
+table @unread u64 [1, 2, 3, 4, 5]
+
+table @read u32 [7, 8, 9]
+
+extern @unasked win64 "lib" "unasked" (ptr, secret u32) -> (u32) effect node
+
+extern @asked win64 "lib" "asked" (secret u32, u64) -> (secret u32) effect node
+
+fn @other(%a: u64, %b: u64, %c: u64) -> (u64, u64) effect pure {
+  return %a, %b
+}
+
+fn @main(%n: u32, %k: u64) -> (u32, u64) effect node {
+  %i = prove %n, 0, 2
+  %a = lookup u32, @read, %i
+  %b = call @asked(%a, %k) -> (u32)
+  return %a, %k
+}
+"""
+
+// What [Edited.own_reached] makes of what [Merged.keep_shared] leaves of [mixed] for `main`, with memory for [left]
+// requests and no more. If it [is_cut] the table of `main` ends behind the numbers that the module has. It is right if
+// it says what it said before in PIR, and has no row of what is gone.
+positional fn taken_along(left: u32, is_cut: bool) -> End {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let m = stack(Pir.Module)
+  if RunTrials.read(mixed, &m, &from) != .same { return .unread }
+  let main = Pir.find(of = &m, name = "main") else { return .unread }
+  let c = stack(Edited.Code)
+  c.room.open(&from.source)
+  c.rows.open(&from.source)
+  if not Merged.keep_shared(&c, &m, stack([main]), false) { return .unread }
+  let before = stack(Lists.List(u8))
+  if not PirText.write(to = &before, of = &m, from = &from.source) { return .unread }
+  if is_cut { if let table = &m.tables.used()[0] { table.at = m.data.count - 1 else { return .unread } } }
+  let own = stack(Arenas.Arena)
+  own.over(stack([u8; 1 << 17]))
+  let ration = stack(Ration)
+  let source = stack(Memory.Source)
+  source = rationed(&ration, &own, left)
+  let rows = stack(Supplies.Supply)
+  rows.open(&source)
+  let is_whole = Edited.own_reached(&rows, &m)
+  if not is_whole or rows.short { return .said }
+  let after = stack(Lists.List(u8))
+  if not PirText.write(to = &after, of = &m, from = &from.source) { return .unread }
+  if not RunTrials.verifies(&m, &from) or before.used() != after.used() { return .broken }
+  let external = m.externals.get(0) else { return .wrong }
+  let has_only = m.data.count == 3 * size(u32)
+      and m.params.count == 2 + external.params.count
+      and m.outcomes.count == 2 + external.outcomes.count
+  return if has_only then .right else .wrong
+}
+
+example {
+  taken_along(greatest(u32), false) == .right
+  // A row that leads out of the module is told, and no table without numbers comes of it.
+  taken_along(greatest(u32), true) == .said
+  taken_along(0, false) == .said
+}
+
+property(left: u32 in 0..64) {
+  let came = taken_along(left, false)
+  came == .right or came == .said
 }
 
 // ---- Calls that are worked out
