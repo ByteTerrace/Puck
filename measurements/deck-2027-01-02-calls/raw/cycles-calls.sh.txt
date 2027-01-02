@@ -1,0 +1,19 @@
+#!/bin/bash
+# cycles.sh <rounds> <out.tsv>: cycles and instructions of user code of the whole process, pinned to cpu 2.
+# "start" rows are the same command with one tick: what starting, loading and saving take.
+S=/path/to/scratch; W=/path/to/checkout/.worktrees
+one() { side=$1; label=$2; shift 2; cd $W/measure-$side; dir=$S/runs/$side-$label; rm -rf "$dir"
+  log=$(taskset -c 2 perf stat -x, -o $S/perf.txt -e cycles:u,instructions:u,branch-misses:u out/gen1/puckc run "$@" --headless --fresh --out $dir --cache-at $S/cache-$side 2>&1); code=$?
+  ns=$(grep -oE 'ticks took [0-9]+' <<<"$log" | head -1 | grep -oE '[0-9]+'); holds=$(grep -oE 'holds [0-9a-f]{32}' <<<"$log" | tail -1 | cut -d' ' -f2)
+  printf '%s\t%s\t%s\t%s\t%s\t%s\texit%s\n' $label $side $r "$(grep -v '^#' $S/perf.txt | grep . | cut -d, -f1 | paste -sd'\t')" $ns $holds $code >> $OUT; }
+OUT=$2; printf 'world\tside\tround\tcycles\tinstructions\tbranch_misses\tns\tholds\tnote\n' > $OUT
+read -ra sides <<<"${SIDES:-n-base n-16 n-8 n-32}"; k=${#sides[@]}
+for r in $(seq 1 $1); do order=""; for ((i=0;i<k;i++)); do order+=" ${sides[((i+r)%k)]}"; done   # another side begins each round
+  ((r%2)) || order=$(tr ' ' '\n' <<<"$order" | grep . | tac | tr '\n' ' ')                        # and every second round goes backwards
+  for side in $order; do
+    one $side wolf worlds/wolf --ticks 60000 --seed 7
+    one $side wolf-start worlds/wolf --ticks 1 --seed 7
+    one $side millipede-replay worlds/millipede --replay worlds/millipede/coupling.replay
+    one $side millipede-start worlds/millipede --ticks 1 --seed 7
+  done
+done

@@ -1,0 +1,13 @@
+Functions of: ticks (9219 samples)
+   49.7 %  Howls.tick
+   32.7 %  Wolf.tick
+    5.7 %  Headings.from_angle
+    5.6 %  Wolf.unit
+    1.5 %  Wolf.mixed
+    0.8 %  Scheduler.turn
+    0.5 %  Sha256.compress_sha_ni
+    0.3 %  ([vdso])
+    0.2 %  Scheduler.seal
+    0.2 %  Os.now_ns
+    0.2 %  Xxh128.read_stripes
+

@@ -1,0 +1,14 @@
+import csv,statistics as st,collections,sys
+d=collections.defaultdict(list);h=collections.defaultdict(set);sides=[]
+for r in csv.DictReader(open(sys.argv[1]),delimiter='\t'):
+    h[r['world']].add((r['holds'],r['note'])); s=r['side']
+    if s not in sides: sides.append(s)
+    for k in('cycles','instructions','branch_misses'): d[r['world'],s,k].append(int(r[k]))
+for w in h: print(w,'holds and exits:',h[w])
+sides.sort(key=lambda s:('base' not in s,s)); b=sides[0]
+for w,s0,t in(('wolf','wolf-start',60000),('millipede-replay','millipede-start',2200)):
+  for k in('cycles','instructions','branch_misses'):
+    v={s:sorted((x-st.median(d[s0,s,k]))/t for x in d[w,s,k]) for s in sides}
+    for s in sides:
+      u=sum(x<y for x in v[s] for y in v[b]); n=len(v[s])*len(v[b])
+      print(f"{w:17}{k:14}{s:12}{v[s][0]:11.0f}{st.median(v[s]):11.0f}{v[s][-1]:11.0f}  {100*(st.median(v[s])/st.median(v[b])-1):+.2f}%  less than {b} in {u} of {n}")
